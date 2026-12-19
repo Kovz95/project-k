@@ -3,7 +3,9 @@
 // weekly-timeframe features and the HARSI weekly × daily decile study.
 // Pure (worker-safe).
 
-/** ISO week key ("2024-W05") for grouping daily bars into weeks. */
+import { periodRanges, periodValues, type PeriodFreq } from "@shared/periodBars";
+
+/** ISO week label ("2024-W05"): the same Monday-to-Sunday weeks as the one period rule (shared/periodBars.ts). */
 export function isoWeekOf(dateStr: string): string {
   const a = new Date(dateStr + "T00:00:00Z");
   if (isNaN(a.getTime())) return dateStr;
@@ -24,49 +26,30 @@ export interface WeeklyFromDaily {
   oneBarPerWeek: boolean;
 }
 
-/** ISO-week bars: close = last close, high = max, low = min of the week. */
-export function weeklyBarsFromDaily(dates: string[], closes: number[], highs: number[], lows: number[]): WeeklyFromDaily {
+/** The bars of each period by the one period rule (shared/periodBars.ts, the alert database's): close = last
+ *  close, high = the highest, low = the lowest above 0. */
+function periodBarsFromDaily(dates: string[], closes: number[], highs: number[], lows: number[], freq: PeriodFreq): WeeklyFromDaily {
   const n = closes.length;
   const weekOfBar = new Array<number>(n);
-  const wC: number[] = [], wH: number[] = [], wL: number[] = [];
-  let curKey = "";
-  for (let i = 0; i < n; i++) {
-    const key = isoWeekOf(dates[i] ?? "");
-    if (key !== curKey || wC.length === 0) {
-      curKey = key;
-      wC.push(closes[i]); wH.push(highs[i]); wL.push(lows[i]);
-    } else {
-      const k = wC.length - 1;
-      wC[k] = closes[i];
-      if (highs[i] > wH[k]) wH[k] = highs[i];
-      if (lows[i] < wL[k]) wL[k] = lows[i];
-    }
-    weekOfBar[i] = wC.length - 1;
+  const c: number[] = [], h: number[] = [], l: number[] = [];
+  const { start, end } = periodRanges(dates, freq, 0, n);
+  for (let k = 0; k < start.length; k++) {
+    const v = periodValues({ closes, highs, lows }, start[k], end[k]);
+    c.push(v.close); h.push(v.high); l.push(v.low);
+    for (let i = start[k]; i <= end[k]; i++) weekOfBar[i] = k;
   }
-  return { closes: wC, highs: wH, lows: wL, weekOfBar, oneBarPerWeek: wC.length === n };
+  return { closes: c, highs: h, lows: l, weekOfBar, oneBarPerWeek: c.length === n };
+}
+
+/** Week bars (Monday to Sunday): close = last close, high = max, low = min of the week. */
+export function weeklyBarsFromDaily(dates: string[], closes: number[], highs: number[], lows: number[]): WeeklyFromDaily {
+  return periodBarsFromDaily(dates, closes, highs, lows, "weekly");
 }
 
 /** Calendar-month bars in the same shape (weekOfBar = the bar's month index), so
  *  projectCompletedWeeks gives each day the last COMPLETED month (frequency plan F3 #9). */
 export function monthlyBarsFromDaily(dates: string[], closes: number[], highs: number[], lows: number[]): WeeklyFromDaily {
-  const n = closes.length;
-  const weekOfBar = new Array<number>(n);
-  const mC: number[] = [], mH: number[] = [], mL: number[] = [];
-  let curKey = "";
-  for (let i = 0; i < n; i++) {
-    const key = (dates[i] ?? "").slice(0, 7);
-    if (key !== curKey || mC.length === 0) {
-      curKey = key;
-      mC.push(closes[i]); mH.push(highs[i]); mL.push(lows[i]);
-    } else {
-      const k = mC.length - 1;
-      mC[k] = closes[i];
-      if (highs[i] > mH[k]) mH[k] = highs[i];
-      if (lows[i] < mL[k]) mL[k] = lows[i];
-    }
-    weekOfBar[i] = mC.length - 1;
-  }
-  return { closes: mC, highs: mH, lows: mL, weekOfBar, oneBarPerWeek: mC.length === n };
+  return periodBarsFromDaily(dates, closes, highs, lows, "monthly");
 }
 
 /** Project a series computed on the weekly bars back onto the daily bars:

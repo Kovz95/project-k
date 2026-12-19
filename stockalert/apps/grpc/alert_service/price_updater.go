@@ -376,55 +376,25 @@ type weeklyBar struct {
 	volume     int64
 }
 
+// resampleDailyToWeekly builds the weeks of `rows` by the one rule, calendar.WeeklyBars (Monday to Sunday,
+// stamped Friday), oldest first.
 func resampleDailyToWeekly(rows []dailyRow) []weeklyBar {
-	type dated struct {
-		date time.Time
-		r    dailyRow
+	ps := calendar.WeeklyBars(dayBars(rows))
+	if len(ps) == 0 {
+		return nil
 	}
-	var list []dated
-	for _, r := range rows {
-		date, err := time.Parse("2006-01-02", r.Date)
-		if err != nil {
-			continue
-		}
-		list = append(list, dated{date, r})
+	out := make([]weeklyBar, 0, len(ps))
+	for _, p := range ps {
+		out = append(out, weeklyBar{weekEnding: p.End, open: p.Open, high: p.High, low: p.Low, close: p.Close, volume: p.Volume})
 	}
-	for i := 0; i < len(list); i++ {
-		for j := i + 1; j < len(list); j++ {
-			if list[j].date.Before(list[i].date) {
-				list[i], list[j] = list[j], list[i]
-			}
-		}
-	}
-	byWeek := make(map[string]*weeklyBar)
-	for _, d := range list {
-		date, r := d.date, d.r
-		// A weekend session joins the Monday-to-Sunday week it ends.
-		friday := calendar.WeekEndingFriday(date)
-		key := friday.Format("2006-01-02")
-		if b, ok := byWeek[key]; ok {
-			if r.High > b.high {
-				b.high = r.High
-			}
-			if r.Low < b.low {
-				b.low = r.Low
-			}
-			b.close = r.Close
-			b.volume += r.Volume
-		} else {
-			byWeek[key] = &weeklyBar{
-				weekEnding: friday,
-				open:       r.Open,
-				high:       r.High,
-				low:        r.Low,
-				close:      r.Close,
-				volume:     r.Volume,
-			}
-		}
-	}
-	var out []weeklyBar
-	for _, b := range byWeek {
-		out = append(out, *b)
+	return out
+}
+
+// dayBars is `rows` as the period rule reads them.
+func dayBars(rows []dailyRow) []calendar.DayBar {
+	out := make([]calendar.DayBar, len(rows))
+	for i, r := range rows {
+		out[i] = calendar.DayBar{Date: r.Date, Open: r.Open, High: r.High, Low: r.Low, Close: r.Close, Volume: r.Volume}
 	}
 	return out
 }
@@ -438,57 +408,16 @@ type monthlyBar struct {
 	volume      int64
 }
 
-// resampleDailyToMonthly groups daily rows by calendar month. month_ending is the
-// last daily bar's date in each month; Open=first, Close=last, High/Low=max/min,
-// Volume=sum. Mirrors resampleDailyToWeekly.
+// resampleDailyToMonthly builds the calendar months of `rows` by the one rule, calendar.MonthlyBars
+// (stamped with each month's last daily bar), oldest first.
 func resampleDailyToMonthly(rows []dailyRow) []monthlyBar {
-	type dated struct {
-		date time.Time
-		r    dailyRow
+	ps := calendar.MonthlyBars(dayBars(rows))
+	if len(ps) == 0 {
+		return nil
 	}
-	var list []dated
-	for _, r := range rows {
-		date, err := time.Parse("2006-01-02", r.Date)
-		if err != nil {
-			continue
-		}
-		list = append(list, dated{date, r})
-	}
-	for i := 0; i < len(list); i++ {
-		for j := i + 1; j < len(list); j++ {
-			if list[j].date.Before(list[i].date) {
-				list[i], list[j] = list[j], list[i]
-			}
-		}
-	}
-	byMonth := make(map[string]*monthlyBar)
-	for _, d := range list {
-		date, r := d.date, d.r
-		key := date.Format("2006-01")
-		if b, ok := byMonth[key]; ok {
-			if r.High > b.high {
-				b.high = r.High
-			}
-			if r.Low < b.low {
-				b.low = r.Low
-			}
-			b.close = r.Close
-			b.volume += r.Volume
-			b.monthEnding = date // ascending order → last date in month
-		} else {
-			byMonth[key] = &monthlyBar{
-				monthEnding: date,
-				open:        r.Open,
-				high:        r.High,
-				low:         r.Low,
-				close:       r.Close,
-				volume:      r.Volume,
-			}
-		}
-	}
-	var out []monthlyBar
-	for _, b := range byMonth {
-		out = append(out, *b)
+	out := make([]monthlyBar, 0, len(ps))
+	for _, p := range ps {
+		out = append(out, monthlyBar{monthEnding: p.End, open: p.Open, high: p.High, low: p.Low, close: p.Close, volume: p.Volume})
 	}
 	return out
 }

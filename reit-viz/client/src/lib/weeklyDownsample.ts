@@ -4,6 +4,7 @@
 
 import type { OHLCVBar } from "@/lib/fetchTickerOHLCV";
 import type { OHLCVResult } from "@/lib/fetchTickerOHLCV";
+import { periodRanges, periodValues } from "@shared/periodBars";
 
 export { OHLCVBar };
 
@@ -21,16 +22,15 @@ export interface WeeklyResult {
 }
 
 /**
- * Down-samples daily OHLCV data into weekly bars ending on Friday
- * (or the last trading day of the week when Friday is missing).
+ * Down-samples daily OHLCV data into weekly bars by the one period rule (shared/periodBars.ts: Monday-to-Sunday
+ * weeks, each drawn at its last trading day), the alert database's.
  *
  * Accepts either:
  *  - An array of OHLCVBar objects
  *  - A parallel-arrays object { dates, closes, adjCloses?, highs?, lows?, volumes? }
- * Second argument is the bucket mode: "monthly" buckets by calendar month
- * (flush on month change); anything else (incl. omitted/"weekly") keeps the
- * default Friday-ending weekly buckets. Aggregation per bucket is identical:
- * last close, max high, min low, first open, summed volume.
+ * Second argument is the bucket mode: "monthly" buckets by calendar month; anything else (incl. omitted/"weekly")
+ * by week. Aggregation per bucket is the rule's: last close, highest high, lowest low above 0, first open, summed
+ * volume.
  */
 export function weeklyDownsample(
   bars: OHLCVBar[] | { dates: string[]; closes: number[]; adjCloses?: number[]; highs?: number[]; lows?: number[]; opens?: number[]; volumes?: number[] } | any,
@@ -75,7 +75,6 @@ export function weeklyDownsample(
     return { dates, closes, adjCloses, highs, lows, opens, volumes, dailyIndexMap: dates.map((_, i) => i) };
   }
 
-  const n = dates.length;
   const wDates: string[] = [];
   const wCloses: number[] = [];
   const wAdjCloses: number[] = [];
@@ -84,59 +83,22 @@ export function weeklyDownsample(
   const wOpens: number[] = [];
   const wVolumes: number[] = [];
   const wDailyIndexMap: number[] = [];
-
-  let weekStart = 0;
-
-  function flush(endIdx: number) {
-    if (weekStart > endIdx) return;
-    let wHigh = -Infinity, wLow = Infinity, wVol = 0;
-    for (let i = weekStart; i <= endIdx; i++) {
-      if (highs[i] > wHigh) wHigh = highs[i];
-      if (lows[i] < wLow) wLow = lows[i];
-      wVol += volumes[i] ?? 0;
-    }
-    wDates.push(dates[endIdx]);
-    wCloses.push(closes[endIdx]);
-    wAdjCloses.push(adjCloses[endIdx]);
-    wHighs.push(isFinite(wHigh) ? wHigh : closes[endIdx]);
-    wLows.push(isFinite(wLow) ? wLow : closes[endIdx]);
-    wOpens.push(opens[weekStart]);
-    wVolumes.push(wVol);
-    wDailyIndexMap.push(endIdx);
-    weekStart = endIdx + 1;
+  // The one period rule (shared/periodBars.ts, the alert database's): Monday-to-Sunday weeks, so a real weekend
+  // session (India, crypto) joins the week it ends; calendar months.
+  const { start, end } = periodRanges(dates, mode === "monthly" ? "monthly" : "weekly");
+  const cols = { opens, highs, lows, closes, volumes };
+  for (let k = 0; k < start.length; k++) {
+    const s = start[k], e = end[k];
+    const v = periodValues(cols, s, e);
+    wDates.push(dates[e]);
+    wCloses.push(closes[e]);
+    wAdjCloses.push(adjCloses[e]);
+    wHighs.push(Number.isFinite(v.high) ? v.high : closes[e]);
+    wLows.push(Number.isFinite(v.low) ? v.low : closes[e]);
+    wOpens.push(opens[s]);
+    wVolumes.push(v.volume ?? 0);
+    wDailyIndexMap.push(e);
   }
-
-  const monthly = mode === "monthly";
-  for (let i = 0; i < n; i++) {
-    const isLastBar = i === n - 1;
-
-    if (monthly) {
-      // Calendar-month buckets: flush on the last bar of each month.
-      if (isLastBar || (dates[i + 1] || "").slice(0, 7) !== (dates[i] || "").slice(0, 7)) {
-        flush(i);
-      }
-      continue;
-    }
-
-    const d = new Date(dates[i] + "T00:00:00Z");
-    const dow = d.getUTCDay(); // 0=Sun, 5=Fri
-    const isFriday = dow === 5;
-
-    if (isFriday || isLastBar) {
-      flush(i);
-    } else if (i < n - 1) {
-      const nextD = new Date(dates[i + 1] + "T00:00:00Z");
-      const currSunday = new Date(d);
-      currSunday.setUTCDate(d.getUTCDate() + (7 - dow) % 7);
-      const nextSunday = new Date(nextD);
-      const nextDow = nextD.getUTCDay();
-      nextSunday.setUTCDate(nextD.getUTCDate() + (7 - nextDow) % 7);
-      if (currSunday.getTime() !== nextSunday.getTime()) {
-        flush(i);
-      }
-    }
-  }
-
   return {
     dates: wDates,
     closes: wCloses,
@@ -166,20 +128,9 @@ export function mapWeeklyIndexToDaily(
 
 // ── weekly_on_daily helpers (recovered verbatim from weeklyDownsample-BzVm8wGH.js) ──
 
-/** ISO week key like "2024-W05" for grouping daily bars into weeks (bundle `u`). */
-function isoWeekKey(dateStr: string): string {
-  const a = new Date(dateStr + "T00:00:00Z");
-  if (isNaN(a.getTime())) return dateStr;
-  const t = new Date(Date.UTC(a.getUTCFullYear(), a.getUTCMonth(), a.getUTCDate()));
-  t.setUTCDate(t.getUTCDate() + 4 - (t.getUTCDay() || 7));
-  const r = new Date(Date.UTC(t.getUTCFullYear(), 0, 1));
-  const e = Math.ceil(((t.getTime() - r.getTime()) / 864e5 + 1) / 7);
-  return `${t.getUTCFullYear()}-W${String(e).padStart(2, "0")}`;
-}
-
 /**
  * weekly_on_daily aggregate (bundle export `d`/`T`): collapse a daily price series into
- * one value per ISO week (the last bar of each week), returning the weekly prices and,
+ * one value per week (the last bar of each week, by the one period rule), returning the weekly prices and,
  * for each weekly bar, the DAILY index of that week's last bar.
  */
 export function weeklyDownsamplePrices(
@@ -187,22 +138,10 @@ export function weeklyDownsamplePrices(
   dates: string[],
   mode?: string
 ): { prices: number[]; weekIndex: number[] } {
-  const monthly = mode === "monthly";
   const outPrices: number[] = [];
   const weekIndex: number[] = [];
-  let curWeek = "";
-  let lastPrice = NaN;
-  let lastIdx = -1;
-  for (let o = 0; o < prices.length; o++) {
-    const wk = monthly ? (dates[o] || "").slice(0, 7) : isoWeekKey(dates[o]);
-    if (wk !== curWeek) {
-      if (lastIdx >= 0) { outPrices.push(lastPrice); weekIndex.push(lastIdx); }
-      curWeek = wk;
-    }
-    lastPrice = prices[o];
-    lastIdx = o;
-  }
-  if (lastIdx >= 0) { outPrices.push(lastPrice); weekIndex.push(lastIdx); }
+  const { end } = periodRanges(dates, mode === "monthly" ? "monthly" : "weekly", 0, prices.length);
+  for (const e of end) { outPrices.push(prices[e]); weekIndex.push(e); }
   return { prices: outPrices, weekIndex };
 }
 

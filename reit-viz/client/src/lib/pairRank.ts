@@ -26,6 +26,7 @@ import type { IndicatorPipe } from "./pairRankPipe";
 import { kernelLines, type KernelRead } from "./engine/charts";
 import { EARNINGS_DRIFT_METRIC, aggregate, aggregateGrouped, isDecided, mean, monthEndIndices, neweyWestT, pairCount, rankArray, sgn, spearman, std } from "./pairRankStats";
 import type { Aggregation, FitRow, PairGroup, Triangle, TriangleCensus, VerdictMatrix } from "./pairRankStats";
+import { monthNumber, weekNumber } from "@shared/periodBars";
 export { EARNINGS_DRIFT_METRIC, WITHIN_CONF_MIN, aggregate, aggregateGrouped, decayedEventSeries, deriveResult, fitMemberWeights, isDecided, monthEndIndices, nameStats, neweyWestT, orderByScore, orderConflicts, pairCount, ridgeSolve, spearman, strongestCalls, subMatrix, triangleCensusBits } from "./pairRankStats";
 export type { Aggregation, Conflict, DerivedCore, FitRow, FitWeightsResult, GroupStat, GroupedAggregate, NameStats, PairGroup, Triangle, TriangleCensus, VerdictMatrix } from "./pairRankStats";
 
@@ -1062,16 +1063,10 @@ export function basisKey(basis: string, mode: BasisMode): string {
   return mode === "spread" ? `${basis} [spread]` : basis;
 }
 
-/** Monday-start week ordinal of a YYYY-MM-DD date string. */
-export function weekKey(date: string): number {
-  const y = +date.slice(0, 4), m = +date.slice(5, 7), d = +date.slice(8, 10);
-  const days = Math.floor(Date.UTC(y, m - 1, d) / 86400000);
-  return Math.floor((days + 3) / 7);
-}
+/** Monday-to-Sunday week ordinal of a YYYY-MM-DD date string (the one period rule, shared/periodBars.ts). */
+export const weekKey = (date: string): number => weekNumber(date);
 /** Calendar-month ordinal of a YYYY-MM-DD date string. */
-export function monthKey(date: string): number {
-  return (+date.slice(0, 4)) * 12 + (+date.slice(5, 7) - 1);
-}
+export const monthKey = (date: string): number => monthNumber(date);
 /** Period keys for a resampled frequency over dates[0, end) — null for bar-native frequencies. */
 export function periodKeys(dates: string[], freq: Frequency, end = dates.length): Int32Array | null {
   if (freq === "weekly") return Int32Array.from(dates.slice(0, end), weekKey);

@@ -818,7 +818,31 @@ Each step follows the usual pattern:
      - The store check 8/8, the probe 16/16, `what=valuation action=server` 8/8, the checker 167/167; `/api/kv` and
        `/api/workspaces` unchanged; 0 artifacts.
 7. **Weekly, monthly and hourly:** the store's bars and the one forming-period rule; hourly from the store; forming
-   bars apart (F1). viz's hourly store retires.
+   bars apart (F1). viz's hourly store retires. In three parts.
+   - **Part 1, one period rule (2026-12-19):** before viz could read the store's weeks and months as its own, the two
+     sides had to build them alike. They didn't, and neither did the store's own writers:
+     - the three Go writers (the worker, price_service's manual update, alert_service's updater) each had a copy. On a
+       0 low (FMP writes 0 for a low it lacks) the worker's let it give way to the next day's low, losing the days
+       before it; the others, and migrations 014, 024 and 029, took the plain minimum. None returned the periods in
+       order;
+     - viz had six resamplers. All but one grouped Monday to Sunday; `weeklyDownsample` flushed at every Friday, so an
+       Indian Sunday session became a week of its own. Their period volume dropped what came before a missing day.
+   - Now one rule, `calendar.WeeklyBars` / `MonthlyBars` (`stockalert/calendar/period_bars.go`), and its TypeScript copy
+     `shared/periodBars.ts`:
+     - a week runs Monday to Sunday and the store stamps it Friday; viz still draws it at its last day, so its candle
+       lands on a day the chart has. A month is the calendar month, stamped with its last daily bar;
+     - first open, highest high, lowest low above 0 (0 only when no day has one), last close, volumes summed (viz: none
+       when the last day has none).
+   - All three Go writers call it. In viz, Charts' frequency switch and the indicator registry's resampler
+     (`lib/periodCandles.ts`), `weeklyDownsample`, `completedWeeks`, Pair Rank's and Direction Ranks' keys and a pair's
+     legs go through it. Pair Rank's keys are the same numbers, so `judgeHash` and saved lists don't move.
+   - `stockalert/calendar/testdata/period_bars.json`, written by Go (`UPDATE_PERIOD_BARS=1`), holds the Go rule, each
+     writer's wrapper (`TestPeriodRuleIsTheFixture`) and the TypeScript rule to the same bars. `period-bars` holds every
+     viz resampler to the rule on series with gaps, weekend sessions and 0 lows, and fails on an old grouping.
+   - `verify-prod.yml what=bars action=periods` (`server/bars/periodsCheck.ts`, `GET /api/bars/periods`) runs the rule
+     on every ticker's daily bars in the copy against its stored weeks and months: how many agree, which fields differ,
+     and which old rule a differing low matches. What it finds decides whether stored periods are rebuilt.
+   - Part 2: forming bars apart (F1). Part 3: hourly from the store (H1), and viz's hourly store retires.
 8. **Close it:** Yahoo removed; the source test; `what=onesource`; this doc's "as built", CLAUDE.md, and the gaps
    plan's steps 4–7 rebased on the one store.
 

@@ -11,8 +11,9 @@
 //    day — "daily RSI under hourly price").
 
 import type { IntradayBar } from "@/lib/fetchIntradayBars";
-import { periodVolume } from "@/lib/candleIndicators";
 import { resampleRatio } from "@/lib/ratioCandles";
+import { periodCandles } from "@/lib/periodCandles";
+import { weekNumber } from "@shared/periodBars";
 
 export type ChartFrequency = "hourly" | "daily" | "weekly" | "monthly";
 
@@ -31,16 +32,12 @@ type OhlcBar = { time: string; open: number; high: number; low: number; close: n
 /** Coarse bars. Quarterly is for Correlation's Pair tab; Charts stops at monthly. */
 export type CoarseFrequency = "weekly" | "monthly" | "quarterly";
 
+/** The period a date is in, as a key: its month, quarter, or Monday-to-Sunday week (the one period rule,
+ *  shared/periodBars.ts). */
 export function periodKey(date: string, freq: CoarseFrequency): string {
   if (freq === "monthly") return date.slice(0, 7);
   if (freq === "quarterly") return `${date.slice(0, 4)}-Q${Math.ceil(Number(date.slice(5, 7)) / 3)}`;
-  // ISO week key
-  const dt = new Date(date + "T00:00:00Z");
-  const tmp = new Date(dt);
-  tmp.setUTCDate(tmp.getUTCDate() + 4 - (tmp.getUTCDay() || 7));
-  const yearStart = new Date(Date.UTC(tmp.getUTCFullYear(), 0, 1));
-  const week = Math.ceil(((tmp.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
-  return `${tmp.getUTCFullYear()}-W${week}`;
+  return `W${weekNumber(date)}`;
 }
 
 // ── Weekly / monthly downsampling ────────────────────────────────────────────
@@ -62,35 +59,11 @@ export function downsampleSeries(data: TimeValue[], freq: CoarseFrequency): Time
   return out;
 }
 
-/** OHLC aggregate per period (first open, max high, min low, last close). A pair's candles stay a pair's, the
- *  engine's from each leg's own periods (lib/ratioCandles). */
+/** One bar a week or month by the one period rule (lib/periodCandles: the alert database's), drawn at the period's
+ *  last day. A pair's candles stay a pair's, the engine's from each leg's own periods (lib/ratioCandles). */
 export function downsampleOhlc(bars: OhlcBar[], freq: "weekly" | "monthly"): OhlcBar[] {
   if (!Array.isArray(bars) || bars.length === 0) return bars ?? [];
-  return resampleRatio(bars, freq, downsampleOhlcPlain) ?? downsampleOhlcPlain(bars, freq);
-}
-
-function downsampleOhlcPlain(bars: OhlcBar[], freq: "weekly" | "monthly"): OhlcBar[] {
-  const out: OhlcBar[] = [];
-  let curKey = "";
-  for (const b of bars) {
-    if (!b || typeof b.time !== "string") continue;
-    const k = periodKey(b.time, freq);
-    if (k === curKey && out.length) {
-      const agg = out[out.length - 1];
-      out[out.length - 1] = {
-        ...agg,
-        time: b.time,
-        high: Math.max(agg.high, b.high),
-        low: Math.min(agg.low, b.low),
-        close: b.close,
-        volume: periodVolume(agg.volume, b.volume),
-      };
-    } else {
-      out.push({ ...b });
-      curKey = k;
-    }
-  }
-  return out;
+  return resampleRatio(bars, freq, periodCandles) ?? periodCandles(bars, freq);
 }
 
 // ── Hourly transforms ────────────────────────────────────────────────────────

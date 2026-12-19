@@ -252,6 +252,17 @@ first line still names the Next file they came from. How it fits together:
       (`server/bars/daily.ts`), the Yahoo hub's answers (the cache file keeps what Yahoo sent), Chart says' worker and
       the price extension's new days, and counts it in `/api/source-health` (`weekendBars`). The alert worker drops
       them too (`calendar.WeekendDuplicates`, migration 029). Tests: `weekend-bars`.
+    - **One period rule** (step 7 part 1): every weekly and monthly bar, in the alert database and in viz, is built by
+      one rule: `calendar.WeeklyBars` / `MonthlyBars` (`stockalert/calendar/period_bars.go`), which all three Go
+      writers call, and its copy `shared/periodBars.ts`, through which every viz resampler groups and aggregates
+      (Charts' frequency switch and the indicator registry's through `lib/periodCandles.ts`, `weeklyDownsample`,
+      `completedWeeks`, Pair Rank's and Direction Ranks' week and month keys, a pair's legs). Weeks run Monday to
+      Sunday (the store stamps them Friday, viz draws them at their last day), months are calendar months; first
+      open, highest high, lowest low above 0 (FMP writes 0 for a low it lacks), last close, volumes summed. A new
+      resampler goes through it. `stockalert/calendar/testdata/period_bars.json` holds both sides (Go writes it:
+      `UPDATE_PERIOD_BARS=1 go test ./calendar`). Check: `verify-prod.yml what=bars action=periods` (the rule on the
+      copy's dailies against the store's own weeks and months, `server/bars/periodsCheck.ts`). Tests: `period-bars`,
+      `go test ./calendar` and each writer's `TestPeriodRuleIsTheFixture`.
     - Chart says' nightly run reads its Global names from the copy where the hub would answer from it
       (`storeDailySymbol`), else from the Yahoo cache files, which aren't refreshed for names the copy answers.
     - One file per ticker and kind (`format.ts`: raw typed arrays), and a manifest (`store.ts`).
