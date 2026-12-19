@@ -1007,6 +1007,13 @@ Each step follows the usual pattern:
          - the forming candle newer than the stored ones;
          - ^GSPC on New York's :30 slots, against viz's own hourly store;
          - no FMP fetch on a second ask, and `fresh` fetching again.
+       - **On prod** (PR #117, deployed 2026-12-19 23:01 UTC):
+         - `what=bars action=hourly` passed 11/11. First fills took 7 to 12 s for five years: ^GSPC 8,755 candles
+           from 2021-12-20, BTCUSD 43,818, GBPUSD and USDJPY about 30,600 each. All 8 sampled listings were kept and
+           filled (NYSE, NASDAQ, Hong Kong, XETRA, ASX), none with a problem, 29 s in all;
+         - ^GSPC's closes matched viz's own hourly store on all 8,755 times both hold;
+         - a second ask made no FMP fetch (0 of 12), and `fresh` fetched again;
+         - the checker passed 167/167.
      - **3b, viz reads it:** `/api/intraday/:ticker` answers a name the copy holds from the store (behind a switch, as
        the daily hub was), with each bar's session day, and Yahoo for the rest until step 8. Every hourly reader keys
        its days on the session day. viz stops calling FMP for hourly bars.
