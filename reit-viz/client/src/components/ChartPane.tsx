@@ -89,7 +89,8 @@ import {
   type PublishedSource,
 } from "@/lib/indicatorLines";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
-import { downsampleSeries, downsampleOhlc } from "@/lib/chartFrequency";
+import { downsampleSeries, downsampleOhlc, isPriceLine, splitFormingOhlc, splitFormingSeries, splitPaneForming, formingTitle, type FormingPoint } from "@/lib/chartFrequency";
+import { finishRuleFor } from "@shared/formingPeriod";
 import { inferMacroFreq, isMacroSeries, macroPeriodLabel, type MacroFreq } from "@/lib/macroOverlay";
 import { useIndicatorColors } from "@/lib/indicatorColorsContext";
 import { GradientLinePrimitive } from "@/lib/gradientLinePrimitive";
@@ -2460,8 +2461,8 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   compareProp,
   onCompareChange,
   onLogScaleChange,
-  series: paneSeries,
-  ohlcData,
+  series: paneSeriesIn,
+  ohlcData: ohlcDataIn,
   activeTicker,
   chartConfig,
   activeIndicators,
@@ -2512,6 +2513,19 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   onMovePaneDown,
 }, ref) => {
   const allPanesDrawings = drawingRegistry(eventScope);
+  // The week or month still forming (F1, shared/formingPeriod.ts). On a weekly or monthly chart the host hands over
+  // period bars whose last may still be forming: it is split off here, before anything reads the pane's bars, so the
+  // candles, the price lines and every indicator hold finished periods only. The forming bar is drawn apart (below).
+  const hostPeriod: "weekly" | "monthly" | null = !intraday
+    && ((chartConfig as { frequency?: string }).frequency === "weekly" || (chartConfig as { frequency?: string }).frequency === "monthly")
+    ? (chartConfig as { frequency?: string }).frequency as "weekly" | "monthly"
+    : null;
+  const hostSplit = useMemo(
+    () => splitPaneForming(paneSeriesIn, ohlcDataIn, hostPeriod, activeTicker),
+    [paneSeriesIn, ohlcDataIn, hostPeriod, activeTicker],
+  );
+  const paneSeries = hostSplit.series;
+  const ohlcData = hostSplit.ohlc;
   // A broadcast from another host's panes (see eventScope) is not for this one.
   const inScope = (ev: Event) => (((ev as CustomEvent).detail?.scope as string | undefined) ?? "") === eventScope;
   const containerRef = useRef<HTMLDivElement>(null);
@@ -2522,6 +2536,9 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   const seriesMapRef = useRef<Map<string, ISeriesApi<any>>>(new Map());
   const { colors: IC, widths: IC_W, styles: IC_S, opacities: IC_O, gradients: IC_G } = useIndicatorColors();
   const indicatorSeriesRef = useRef<ISeriesApi<any>[]>([]);
+  // The bar still forming, drawn apart (F1): rebuilt with the indicators on every draw, read by the hover readout and
+  // the Labels toggle, never offered as an indicator's line.
+  const formingSeriesRef = useRef<ISeriesApi<any>[]>([]);
   // What the Alert indicator's store draws on the candles (the Alert indicator, the engine's own overlays) draws again
   // when the server's answer arrives (stock-alerts/viz/alert-series).
   const alertOverlayRev = useAlertStoreRev(activeIndicators);
@@ -2809,24 +2826,35 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     },
     [paneFreqEff, chartConfig],
   );
+  // A coarser bar size than the chart's is resampled here from the host's bars as handed over (the forming period
+  // included, so a forming month holds the week still forming), then split at the period still forming (F1).
   const freqPaneSeries = useMemo(() => {
     let changed = false;
-    const out = paneSeries.map((s: any) => {
+    const out = paneSeries.map((s: any, i: number) => {
       const f = seriesFreqEff(s);
       if (!f) return s;
       changed = true;
-      return { ...s, data: downsampleSeries((s.data ?? []) as any, f) };
+      const data = downsampleSeries(((paneSeriesIn[i] ?? s).data ?? []) as any, f);
+      if (!isPriceLine(s)) return { ...s, data, forming: undefined };
+      const { final, forming } = splitFormingSeries(data, f, finishRuleFor(closeRatioPair(s) ?? s.ticker));
+      return { ...s, data: final, forming: forming ? ({ time: String(forming.time), value: forming.value, period: f } satisfies FormingPoint) : undefined };
     });
     return changed ? out : paneSeries;
-  }, [paneSeries, seriesFreqEff]);
-  const freqOhlcData = useMemo(() => {
+  }, [paneSeries, paneSeriesIn, seriesFreqEff]);
+  const freqOhlc = useMemo(() => {
     // Candles follow the close series' (or a pair's price ratio's) own frequency when set, else the pane chip.
     const closeS = paneSeries.find((s: any) => (s.metric === "close" && s.ticker === activeTicker) || closeRatioPair(s));
     const f = closeS ? seriesFreqEff(closeS) : paneFreqEff;
-    return f && Array.isArray(ohlcData) && ohlcData.length > 0
-      ? downsampleOhlc(ohlcData as any, f)
-      : ohlcData;
-  }, [ohlcData, paneSeries, activeTicker, seriesFreqEff, paneFreqEff]);
+    if (!f || !Array.isArray(ohlcDataIn) || ohlcDataIn.length === 0) return { data: ohlcData, forming: hostSplit.forming };
+    const { final, forming } = splitFormingOhlc(downsampleOhlc(ohlcDataIn as any, f), f, finishRuleFor((closeS && closeRatioPair(closeS)) || activeTicker));
+    return { data: final, forming: forming ? { bar: forming, period: f } : null };
+  }, [ohlcData, ohlcDataIn, hostSplit, paneSeries, activeTicker, seriesFreqEff, paneFreqEff]);
+  const freqOhlcData = freqOhlc.data;
+  const formingCandle = freqOhlc.forming;
+  // The pane's label row names the period still forming, when there is one.
+  const formingPeriod = formingCandle?.period
+    ?? (freqPaneSeries as { visible?: boolean; forming?: FormingPoint }[]).find((s) => s.visible && s.forming)?.forming?.period
+    ?? null;
   // Track data fingerprint so we only fitContent when actual series data changes,
   // not on indicator/marker/transform toggles that cause scroll bounce-back
   const prevDataFingerprintRef = useRef<string>("");
@@ -3437,6 +3465,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       chartRef.current = null;
       seriesMapRef.current.clear();
       indicatorSeriesRef.current = [];
+      formingSeriesRef.current = [];
       fractalLinesRef.current = [];
       spacerSeriesRef.current = null;
       setChartReady(false);
@@ -3580,6 +3609,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         setChartReady(false);
         seriesMapRef.current.clear();
         indicatorSeriesRef.current = [];
+        formingSeriesRef.current = [];
         fractalLinesRef.current = [];
         spacerSeriesRef.current = null;
       }
@@ -3659,6 +3689,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     const allSeries: Iterable<ISeriesApi<any>> = (function* () {
       for (const [, s] of seriesMapRef.current) yield s;
       for (const s of indicatorSeriesRef.current) yield s;
+      for (const s of formingSeriesRef.current) yield s;
     })();
     const asOf: Record<string, string> = {};
     const notes: Record<string, string> = {};
@@ -4776,6 +4807,10 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       try { chart.removeSeries(s); } catch {}
     }
     indicatorSeriesRef.current = [];
+    for (const s of formingSeriesRef.current) {
+      try { chart.removeSeries(s); } catch {}
+    }
+    formingSeriesRef.current = [];
     fractalLinesRef.current = [];
 
     // Add OHLC candlestick if this pane has the close series AND chart type is candlestick
@@ -5012,6 +5047,47 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     // Hide left scale if no overlays (compare mode keeps everything on the right)
     if (!useLeftScale || compare) {
       chart.applyOptions({ leftPriceScale: { visible: false } });
+    }
+
+    // The bar still forming (F1): drawn apart from the finished bars and labelled, in no indicator's input. Candles
+    // get a hollow candle after the last finished one, a price line a dot (its line ends at the last finished
+    // period). Raw values only: a transform or Compare % reads finished bars alone.
+    if (dataTransform === "raw" && !compare) {
+      if (candleOn && formingCandle && activeTicker) {
+        const b = formingCandle.bar;
+        const fc = chart.addSeries(CandlestickSeries, {
+          upColor: "rgba(0,0,0,0)",
+          downColor: "rgba(0,0,0,0)",
+          borderUpColor: "#22c55e",
+          borderDownColor: "#ef4444",
+          wickUpColor: "#22c55e",
+          wickDownColor: "#ef4444",
+          title: formingTitle(formingCandle.period),
+          priceLineVisible: false,
+          priceFormat: fmtFor({ ticker: activeTicker, metric: "close" }),
+        });
+        fc.setData([{ time: b.time as Time, open: b.open, high: b.high, low: b.low, close: b.close }]);
+        formingSeriesRef.current.push(fc);
+      }
+      for (const ps of transformedPaneSeries) {
+        const fp = (ps as { forming?: FormingPoint }).forming;
+        if (!fp || !ps.visible || (candleOn && ps === closePs) || !Number.isFinite(fp.value)) continue;
+        let scale = "right";
+        try { scale = seriesMapRef.current.get(ps.id)?.options().priceScaleId || "right"; } catch {}
+        const dot = chart.addSeries(LineSeries, {
+          color: ps.color,
+          lineVisible: false,
+          pointMarkersVisible: true,
+          pointMarkersRadius: 3,
+          crosshairMarkerVisible: true,
+          title: `${ps.label} · ${formingTitle(fp.period)}`,
+          priceLineVisible: false,
+          priceFormat: fmtFor(ps),
+          ...(scale === "left" ? { priceScaleId: "left" } : {}),
+        });
+        dot.setData([{ time: fp.time as Time, value: fp.value }]);
+        formingSeriesRef.current.push(dot);
+      }
     }
 
     // LWC labels a price scale with its FIRST series' formatter — on the
@@ -5853,6 +5929,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         const o = seriesChromeOverride(s, chrome);
         setSeriesAxisLabels(s, labelsOn && !o?.labelsOff, pxLinesOn && !o?.priceLineOff);
       }
+      for (const s of formingSeriesRef.current) setSeriesAxisLabels(s, labelsOn, false);
     }
 
     // Notify parent about current series map for crosshair sync
@@ -5864,7 +5941,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         data: seriesPoints(s),
       })));
     }
-  }, [paneSeries, freqPaneSeries, ohlcData, freqOhlcData, paneFreq, seriesFreqEff, activeTicker, compare, chartConfig, activeIndicators, alertOverlayRev, engineRev, chartReady, earningsDates, exDivDates, macroEventLines, fyBoundaryLines, heldFrom, dataTransform, zScoreWindow, showQuarterShading, regimeBands, colorByData, IC, IC_W, IC_S, IC_O, IC_G, detectorOhlc, autoTrendlineResults, tvAnchorIdx, tvAnchorDate, srLevelResults, fibLevelResults, patternResults, patternBars, keyBreakMarkers, keyLinesOnly]);
+  }, [paneSeries, freqPaneSeries, ohlcData, freqOhlcData, formingCandle, paneFreq, seriesFreqEff, activeTicker, compare, chartConfig, activeIndicators, alertOverlayRev, engineRev, chartReady, earningsDates, exDivDates, macroEventLines, fyBoundaryLines, heldFrom, dataTransform, zScoreWindow, showQuarterShading, regimeBands, colorByData, IC, IC_W, IC_S, IC_O, IC_G, detectorOhlc, autoTrendlineResults, tvAnchorIdx, tvAnchorDate, srLevelResults, fibLevelResults, patternResults, patternBars, keyBreakMarkers, keyLinesOnly]);
 
   // Toolbar "Labels" toggle: hide/show the right-axis last-value badges +
   // price lines on every series in this pane. Runs AFTER the render effect
@@ -5888,6 +5965,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       const o = seriesChromeOverride(s, chrome);
       setSeriesAxisLabels(s, axisLabelsOn && !o?.labelsOff, priceLinesOn && !o?.priceLineOff);
     }
+    for (const s of formingSeriesRef.current) setSeriesAxisLabels(s, axisLabelsOn, false);
   }, [axisLabelsOn, priceLinesOn, chartReady, paneSeries, ohlcData, activeIndicators, chartConfig, dataTransform, IC, IC_W, IC_S, IC_O, IC_G, colorByData]);
 
   // ── Seed persistence: clear any previously-applied seed series when the ticker changes ──
@@ -6500,6 +6578,12 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     if (ohlcData?.length) {
       realTimes.push(String(ohlcData[0].time), String(ohlcData[ohlcData.length - 1].time));
     }
+    // The bar still forming is drawn after the last finished one: keep it in the window.
+    if (formingCandle) realTimes.push(String(formingCandle.bar.time));
+    for (const s of freqPaneSeries) {
+      const fp = (s as { forming?: FormingPoint }).forming;
+      if (s.visible && fp) realTimes.push(fp.time);
+    }
     if (!realTimes.length) {
       // Nothing loaded yet — rangeDataKey re-runs this effect once data lands.
       try { chart.timeScale().fitContent(); } catch {}
@@ -6750,6 +6834,15 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         {paneSeries.length > 0 && (
           <span className="text-[10px] text-muted-foreground dark:text-muted-foreground/85">
             {paneSeries.length} series
+          </span>
+        )}
+        {formingPeriod && (
+          <span
+            className="text-[10px] text-muted-foreground dark:text-muted-foreground/85 border border-dashed border-border rounded px-1 py-0.5 whitespace-nowrap"
+            title={`The ${formingPeriod === "weekly" ? "week" : "month"} still forming is drawn apart from the finished bars (a hollow candle, or a dot after a price line). Indicators read finished ${formingPeriod === "weekly" ? "weeks" : "months"} only, as alerts do.`}
+            data-testid={`pane-forming-${paneId}`}
+          >
+            {formingTitle(formingPeriod)}
           </span>
         )}
         {intraday && !hideValuationAsOf && <DailyValuationMark series={paneSeries as any} />}

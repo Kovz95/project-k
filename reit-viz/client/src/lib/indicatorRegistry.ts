@@ -21,7 +21,8 @@ import { LineSeries, LineStyle, LineType, HistogramSeries, CandlestickSeries, cr
 import { computeKalmanTrend, computeCusumChangePoints, computeHmmRegimes } from "./adaptiveModels";
 import type { OhlcBar } from "./indicators";
 import { periodCandles } from "./periodCandles";
-import { resampleRatio } from "./ratioCandles";
+import { keepRatioTag, resampleRatio } from "./ratioCandles";
+import { finishRuleFor, splitForming, type FinishRule } from "@shared/formingPeriod";
 import { alertSeriesFor } from "@/stock-alerts/viz/alert-series/alert-series";
 import { ENGINE_INDICATORS, engineLinesOf } from "./engineIndicators";
 import { MA_TYPES } from "./maEngine";
@@ -147,9 +148,19 @@ export type RegistryIndicatorState = {
 /** Resample bars to weekly/monthly periods by the one period rule (lib/periodCandles: the alert database's). Each
  *  output bar carries the period's LAST trading date as its time (so points land on existing chart dates, using
  *  only data available by that date — no lookahead). A pair's candles are each leg's own periods, divided, as the
- *  engine's (lib/ratioCandles). */
-export function resampleIndicatorBars(bars: OhlcBar[], freq: "weekly" | "monthly"): OhlcBar[] {
-  return resampleRatio(bars, freq, resampleBarsPlain) ?? resampleBarsPlain(bars, freq);
+ *  engine's (lib/ratioCandles).
+ *  Finished periods only (F1, shared/formingPeriod.ts): an indicator never reads the week or month still forming, as
+ *  an alert never does. `finish` says when a period is finished (default: today, no holidays known); null keeps the
+ *  forming one, for a reading that asks for it by name. */
+export function resampleIndicatorBars(
+  bars: OhlcBar[],
+  freq: "weekly" | "monthly",
+  finish: FinishRule | null = finishRuleFor(null),
+): OhlcBar[] {
+  const out = resampleRatio(bars, freq, resampleBarsPlain) ?? resampleBarsPlain(bars, freq);
+  if (!finish || out === bars) return out;
+  const { final } = splitForming(out, freq, finish);
+  return final === out ? out : keepRatioTag(out, final);
 }
 
 function resampleBarsPlain(bars: OhlcBar[], freq: "weekly" | "monthly"): OhlcBar[] {
