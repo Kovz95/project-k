@@ -5,7 +5,10 @@
 // BARS_ACTION=check runs a full check first and waits for it (it writes only the copy: a ticker that
 // differs is read again whole); BARS_ACTION=sync runs a sync first. BARS_ACTION=compare (step 5) compares every
 // Global Universe name's store prices (read.ts) with its Yahoo cache, never fetching: closes and the dividend
-// adjustment, counted overall and by exchange suffix.
+// adjustment, counted overall and by exchange suffix. BARS_ACTION=store-on / store-off (step 5 part 2) sets the price
+// source switch (server/bars/switch.ts: the Yahoo hub answers a name the copy holds from it), and with
+// BARS_ACTION=source only reads it; all three then ask the hub's route for a sample of listed Global Universe names
+// and count which the store answered, and whether its bars are the copy's.
 // Counts only: the repository is public, so no ticker is printed. /api/kv and /api/workspaces are
 // compared before and after.
 const BASE = (process.argv[2] || "https://45-63-20-126.sslip.io").replace(/\/$/, "");
@@ -42,6 +45,45 @@ const age = (iso) => (iso ? ((Date.now() - Date.parse(iso)) / 60_000).toFixed(0)
 let s = await get("/api/bars/status");
 check("the status route answers", s.status === 200 && s.body?.held, `HTTP ${s.status}${s.body ? `, scheduled ${s.body.scheduled ? "on" : "off"}` : ""}`);
 if (s.status !== 200) await finish();
+
+if (ACTION === "store-on" || ACTION === "store-off" || ACTION === "source") {
+  if (ACTION !== "source") {
+    const on = ACTION === "store-on";
+    const r = await post(`/api/bars/source?store=${on ? 1 : 0}`);
+    check(`the price source switch is set ${on ? "on" : "off"}`, r.status === 200 && r.body?.store === on, `HTTP ${r.status}`);
+  }
+  const src = await get("/api/bars/source");
+  const sw = src.body ?? {};
+  check("the switch answers", src.status === 200 && typeof sw.store === "boolean", `HTTP ${src.status}`);
+  console.log(`  switch ${sw.store ? "ON: the hub answers held names from the copy" : "off: Yahoo answers"} (set ${sw.at ?? "never"}); copy synced ${sw.synced ? "yes" : "no"}, ${sw.held} tickers held`);
+  const a = sw.asks ?? {};
+  console.log(`  since the server started (${a.since}): ${a.answered} answered from the copy, ${a.notHeld} not held, ${a.failed} failed, ${a.ms} ms reading it`);
+  // A sample through the hub's own route: every 50th listed name with a store listing, at most 40.
+  const gu = (await get("/api/global-universe/live")).body;
+  const rows = (Array.isArray(gu) ? gu : gu?.records ?? []).filter((r) => r?.ticker && r.alertSymbol && r.listed !== false);
+  const sample = rows.filter((_, i) => i % 50 === 0).slice(0, 40);
+  let fromStore = 0, sameAsCopy = 0, from2010 = 0, yahoo = 0, failed = 0, held = 0;
+  for (const r of sample) {
+    const t = encodeURIComponent(String(r.ticker));
+    const [hub, copy] = await Promise.all([get(`/api/yahoo-prices/${t}`), get(`/api/bars/prices/${t}`)]);
+    if (copy.status === 200) held++;
+    if (hub.status !== 200 || !hub.body?.dates?.length) { failed++; continue; }
+    if (hub.body.source !== "store") { yahoo++; continue; }
+    fromStore++;
+    const h = hub.body, c = copy.body;
+    if (h.dates[0] >= "2010-01-01") from2010++;
+    const n = h.dates.length, m = c?.dates?.length ?? 0;
+    if (m && h.dates[n - 1] === c.dates[m - 1] && h.closes[n - 1] === c.closes[m - 1] && h.adjCloses[n - 1] === c.adjCloses[m - 1]) sameAsCopy++;
+  }
+  console.log(`  sample of ${sample.length} listed names (${held} held by the copy): ${fromStore} from the store, ${yahoo} from Yahoo, ${failed} unanswered`);
+  if (sw.store) {
+    check("with the switch on, the store answers every sampled name the copy holds", fromStore === held, `${fromStore} of ${held}`);
+    check("the hub's bars are the copy's (newest day, close and adjusted close)", sameAsCopy === fromStore, `${sameAsCopy} of ${fromStore}`);
+    check("the hub's bars start in 2010, the span Yahoo's held", from2010 === fromStore, `${from2010} of ${fromStore}`);
+  } else {
+    check("with the switch off, the store answers nothing", fromStore === 0, `${fromStore} from the store`);
+  }
+}
 
 if (ACTION === "check" || ACTION === "sync") {
   const key = ACTION === "check" ? "lastCheck" : "lastSync";

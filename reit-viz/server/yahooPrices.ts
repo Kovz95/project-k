@@ -38,11 +38,28 @@ export interface YahooPriceData {
   fromAlerts?: string[];
   /** The newest day when stand-ins were last looked up in the alert database (yahooStandIns.ts). */
   standInsCheckedThrough?: string;
+  /** "store": the bars are viz's copy of the alert price store's, not Yahoo's (server/bars/hub.ts, behind the switch of
+   *  docs/one-price-source-plan.md step 5 part 2). */
+  source?: "store";
 }
 
 const CACHE_DIR = path.join(process.cwd(), "data", "yahoo-cache");
 const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour — refresh endpoints bypass this via forceRefresh
-const HISTORY_START = "2010-01-01"; // generous lookback for vol / return-distribution math
+export const HISTORY_START = "2010-01-01"; // generous lookback for vol / return-distribution math
+
+// The copy of the alert price store answers first (docs/one-price-source-plan.md step 5 part 2): server/bars installs
+// its reader at boot, which answers a name the copy holds while the switch is on (server/bars/hub.ts, switch.ts), else null,
+// and Yahoo answers. A caller that needs Yahoo itself says so ({ yahoo: true }): the price extension (workbook closes,
+// which valuations are built on, until step 6), ADV (the listing's currency, until part 3) and the store's comparison
+// with Yahoo. A forced whole download ({ full: true }) is a repair of the Yahoo cache, so it is Yahoo's too.
+export type StorePriceSource = (ticker: string, sym: string) => YahooPriceData | null;
+let storeSource: StorePriceSource | null = null;
+export function setStorePriceSource(source: StorePriceSource | null): void {
+  storeSource = source;
+}
+const fromStore = (ticker: string, sym: string): YahooPriceData | null => (storeSource ? storeSource(ticker, sym) : null);
+/** Whether a call asks the store first: not when it asks for Yahoo itself, or for a whole Yahoo download. */
+export const asksStore = (opts: { full?: boolean; yahoo?: boolean } = {}): boolean => !opts.yahoo && !opts.full;
 
 // Global Universe row id → price symbol (advNightly installs it at boot; this
 // module can't import that one back).
@@ -90,9 +107,14 @@ function readCache(ticker: string): YahooPriceData | null {
 /** Cache read that tolerates staleness (default 7 days) — for bulk consumers
  *  (e.g. pair-correlation columns) that prefer yesterday's nightly bars over
  *  kicking off a live Yahoo fetch storm. Returns null when absent/too old. */
-export function readCachedPrices(ticker: string, maxAgeMs = 7 * 24 * 60 * 60 * 1000): YahooPriceData | null {
+export function readCachedPrices(ticker: string, maxAgeMs = 7 * 24 * 60 * 60 * 1000, opts: { yahoo?: boolean } = {}): YahooPriceData | null {
+  const sym = resolvePriceSymbol(ticker);
+  if (asksStore(opts)) {
+    const stored = fromStore(ticker, sym);
+    if (stored) return stored;
+  }
   try {
-    const fp = cacheFile(resolvePriceSymbol(ticker));
+    const fp = cacheFile(sym);
     const stat = fs.statSync(fp);
     if (Date.now() - stat.mtimeMs > maxAgeMs) return null;
     return JSON.parse(fs.readFileSync(fp, "utf-8")) as YahooPriceData;
@@ -532,10 +554,14 @@ export function datedInUtc(prev: YahooPriceData | null, bars: ChartBars): boolea
 export async function fetchYahooPrices(
   ticker: string,
   forceRefresh = false,
-  opts: { full?: boolean } = {},
+  opts: { full?: boolean; yahoo?: boolean } = {},
 ): Promise<YahooPriceData> {
   const sym = resolvePriceSymbol(ticker);
   if (!sym) throw new Error("ticker is required");
+  if (asksStore(opts)) {
+    const stored = fromStore(ticker, sym);
+    if (stored) return stored;
+  }
 
   if (!forceRefresh && !opts.full) {
     const cached = readCache(sym);
@@ -611,6 +637,8 @@ function saveMissesSoon(): void {
 }
 export async function fetchYahooPricesPaced(ticker: string): Promise<YahooPriceData> {
   const sym = resolvePriceSymbol(ticker);
+  const stored = fromStore(ticker, sym);
+  if (stored) return stored;
   const cached = readCache(sym);
   if (cached) return cached;
   loadMisses();

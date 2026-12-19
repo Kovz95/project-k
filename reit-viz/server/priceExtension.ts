@@ -284,7 +284,9 @@ async function runOnce(force: boolean, mode?: DataMode): Promise<string> {
   const tickers = files.map((f) => f.slice(0, -5));
   const yahoo = new Map<string, YahooPriceData | string>();
   await mapLimit(tickers, CONCURRENCY, async (t) => {
-    try { yahoo.set(t, await fetchYahooPrices(t, force)); } catch (e: any) { yahoo.set(t, e?.message ?? String(e)); }
+    // Yahoo's own, not the store's (fetchYahooPrices' switch): valuations are built on these closes until step 6's
+    // units check (docs/one-price-source-plan.md).
+    try { yahoo.set(t, await fetchYahooPrices(t, force, { yahoo: true })); } catch (e: any) { yahoo.set(t, e?.message ?? String(e)); }
   });
   // The second source: the alert app's price database, from well before the workbook's last date.
   const alertFrom = (() => {

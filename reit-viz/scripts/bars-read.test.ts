@@ -1,6 +1,7 @@
 // Reading viz's copy of the alert price store by viz ticker (server/bars/read.ts, docs/one-price-source-plan.md
-// step 5): the dividend adjustment (shared/adjustedCloses.ts), the store's bars in the Yahoo readers' shape, and the
-// comparison the prod check counts (server/bars/compareRead.ts).
+// step 5): the dividend adjustment (shared/adjustedCloses.ts), the store's bars in the Yahoo readers' shape, the
+// comparison the prod check counts (server/bars/compareRead.ts), and the Yahoo hub answering from the store behind
+// its switch (server/bars/hub.ts, switch.ts; part 2).
 // npx tsx --tsconfig tsconfig.json --test scripts/bars-read.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -13,6 +14,9 @@ import { BarStore } from "../server/bars/store";
 import { storePrices, storePricesOfSymbol, storeSymbolOf } from "../server/bars/read";
 import { compareRead, dividendDiff, totalsOf } from "../server/bars/compareRead";
 import { centShare, exchangeOf, fmpFactor, opinionOf, sampleSpread } from "../server/bars/thirdOpinion";
+import { storeAnswer, sourceStats } from "../server/bars/hub";
+import { setSourceSwitch, sourceStamp, sourceSwitch } from "../server/bars/switch";
+import { asksStore, fetchYahooPrices, fetchYahooPricesPaced, readCachedPrices, setStorePriceSource, type YahooPriceData } from "../server/yahooPrices";
 
 const close = (a: number, b: number, tol = 1e-12) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
 
@@ -210,4 +214,68 @@ test("why two adjustments part, dividend by dividend: the same, 100× apart, apa
   assert.deepEqual([t.dividends.units, t.dividends.same, t.partedBy.units, t.partedBy.none], [0, 1, 0, 0]);
   assert.equal(t.dividends.size, 1);
   assert.equal(t.partedBy.size, 1);
+});
+
+test("the switch: the hub answers a name the copy holds from it, from 2010, only while it is on", () => {
+  const s = storeWith({
+    "VOD.L": { days: ["2009-12-30", "2009-12-31", "2010-01-04", "2010-01-05"], closes: [100, 100, 98, 97], divs: [["2010-01-04", 2]] },
+    "OLD.L": { days: ["2008-01-02", "2009-06-01"], closes: [5, 6] },
+  });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bars-switch-"));
+  // Off: nothing is answered, and the data stamp is as before.
+  setSourceSwitch(false, dir);
+  s.read().cursor = "2026-12-19T00:00:00Z";
+  assert.equal(storeAnswer(s, "VOD.L", "VOD.L"), null);
+  assert.equal(sourceStamp(), "");
+  // On, and kept in the copy's folder.
+  const on = setSourceSwitch(true, dir);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, "source.json"), "utf8")), on);
+  assert.equal(sourceSwitch().store, true);
+  assert.equal(sourceStamp(), `store:${on.at}`);
+  const before = sourceStats();
+  const a = storeAnswer(s, "vod.l", "VOD.L")!;
+  assert.equal(a.source, "store");
+  assert.equal(a.ticker, "VOD.L");
+  // From 2010, as the Yahoo cache holds; adjusted over the whole history first (1 − 2 ÷ 100 before 2010-01-04).
+  assert.deepEqual(a.dates, ["2010-01-04", "2010-01-05"]);
+  assert.deepEqual(a.closes, [98, 97]);
+  assert.deepEqual(a.adjCloses, [98, 97]);
+  assert.equal(a.finalThrough, "2010-01-05");
+  assert.ok(!("symbol" in a) && !("dividends" in a), "the hub's shape only");
+  // A name the copy doesn't hold, or holds only before 2010: Yahoo answers.
+  assert.equal(storeAnswer(s, "MSFT", "MSFT"), null);
+  assert.equal(storeAnswer(s, "OLD.L", "OLD.L"), null);
+  // Looked up by the resolved symbol when the ticker as asked isn't held (a Global Universe id → its listing).
+  assert.equal(storeAnswer(s, "054052", "VOD.L")?.ticker, "VOD.L");
+  const after = sourceStats();
+  assert.deepEqual([after.answered - before.answered, after.notHeld - before.notHeld], [2, 2]);
+  // A copy that hasn't finished its first sync answers nothing.
+  s.read().cursor = null;
+  assert.equal(storeAnswer(s, "VOD.L", "VOD.L"), null);
+  setSourceSwitch(false, dir);
+});
+
+test("the hub asks the store first; the price extension, ADV, the comparison and a Yahoo repair ask Yahoo", async () => {
+  const stored: YahooPriceData = {
+    ticker: "ZZSTORE", dates: ["2026-12-17", "2026-12-18"], opens: [1, 1], highs: [1, 1], lows: [1, 1], closes: [1, 2],
+    adjCloses: [1, 2], volumes: [0, 0], fetchedAt: "", source: "store",
+  };
+  const asked: string[] = [];
+  setStorePriceSource((ticker, sym) => { asked.push(`${ticker}>${sym}`); return ticker === "ZZSTORE" ? stored : null; });
+  try {
+    assert.equal(readCachedPrices("ZZSTORE"), stored);
+    assert.equal(await fetchYahooPrices("ZZSTORE"), stored);
+    assert.equal(await fetchYahooPrices("ZZSTORE", true), stored);
+    assert.equal(await fetchYahooPricesPaced("ZZSTORE"), stored);
+    // Yahoo itself: no cache file for it here, and the store isn't asked.
+    const n = asked.length;
+    assert.equal(readCachedPrices("ZZSTORE", 7 * 86400_000, { yahoo: true }), null);
+    assert.equal(asked.length, n, "a Yahoo-only call asked the store");
+    // fetchYahooPrices' rule (without going to Yahoo here): the extension and ADV pass yahoo, a repair full.
+    assert.deepEqual([asksStore(), asksStore({ yahoo: true }), asksStore({ full: true }), asksStore({ full: false })], [true, false, false, true]);
+    // A name the store doesn't answer reads Yahoo's cache (none here).
+    assert.equal(readCachedPrices("ZZNOSTORE"), null);
+  } finally {
+    setStorePriceSource(null);
+  }
 });
