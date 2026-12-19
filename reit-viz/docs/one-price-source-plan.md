@@ -918,9 +918,34 @@ Each step follows the usual pattern:
          - Charts asks once on opening, and shows no "Day forming" with every market shut; the month tags are as before;
          - probe 14/14, checker 167/167.
          - The tag itself is to be seen in a trading session.
-     - Research pages that build weeks and months themselves (the optimizers, Sigma, MTF Setups, the
-       Trend Template screener, pattern detection) are not changed here: a census of what they do with the forming
-       period follows. Pair Rank's "forming bar" switch already asks for it by name.
+     - **Research pages** (part 2c): they read finished weeks and months only too.
+       - The census found no look-ahead: every page that builds weeks and months reads a period only at its last day.
+         But about twenty readings "as of now" kept the period still forming as their newest bar: the optimizers' "signal
+         now" and their screens, the Trend Template, strength and RS ranks, Analogs (and its nightly alert), the
+         dislocation scan, MTF Setups, the SI and ratings backtests, pattern and level screens, fractal trendlines.
+         Pages that already dropped it: the universal screener, Pair Rank's pipe, MA Slope, `completedWeeks`' readers.
+       - The shared resamplers leave it out by default:
+         - `weeklyDownsample`, `weeklyDownsamplePrices` (`lib/weeklyDownsample.ts`), Trend Template's `toFrameBars`
+           and `resampleIndicatorBars`;
+         - a series' rule is read from its own days (`finishRuleForDates`): weekend days mean it trades every day,
+           so its week ends on Sunday;
+         - `null` keeps the forming period.
+       - Week builders of their own drop the same period: MA Cross's `weeklyClose` (now `weeklyDownsamplePrices`)
+         and `weeklyHighLow` (the rule's periods), its benchmark and ROC's, the pattern screen's, the fractal
+         trendlines' and the level rank's.
+       - `finishedPeriods` (`lib/chartFrequency.ts`) splits it off `downsampleOhlc` / `downsampleSeries` as of a
+         reading's day (an Analogs reading as of a past Wednesday leaves out that week). It is used by Analogs, its
+         rank and nightly alert, the dislocation scan, the SI and ratings backtests (monthly) and Correlation (weekly,
+         monthly; quarterly isn't an alert bar size).
+       - What keeps the forming period, by name:
+         - Sigma: its live move is the week or month so far. Its σ now reads only the closed periods, as its
+           percentile did, and the group rows mark the period so far as the others do;
+         - the universal screener drops it by its own rule, which knows the market's holidays.
+       - MTF Setups' and MA Slope's "the last bar is a Friday" tests are gone. They dropped a finished week whose
+         last session was a Thursday (a Good Friday week).
+       - Left as they were: Charts' data table (a list of what the chart holds) and the Event Lab's bar modes, which
+         measure a period so far on purpose.
+       - Pair Rank's "forming bar" switch asks for it by name.
      - Tests: `forming-bars`.
      - On prod (2026-12-19, PR #114, deployed 20:59 UTC), a Saturday:
        - a browser probe with every write refused: on the saved Charts layout at monthly, both panes are tagged "Month

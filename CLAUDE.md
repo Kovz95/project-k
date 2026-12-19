@@ -276,6 +276,10 @@ first line still names the Next file they came from. How it fits together:
       forming". MiniChart likewise. A new Charts resampler splits it too. While a market trades, Charts' panes draw
       today's session so far apart the same way ("Day forming", folded into the week or month forming), from the live
       quote, which now carries its session's day and bar (`lib/liveBar.ts`, `withLiveBar`; ChartPane's `liveDay`).
+      Research pages read finished periods too (part 2c). `weeklyDownsample`, `weeklyDownsamplePrices`, `toFrameBars`
+      and `resampleIndicatorBars` leave the forming one out (`null` keeps it: Sigma's live move, the universal
+      screener's own rule). `finishedPeriods` (`lib/chartFrequency.ts`) splits it off `downsampleOhlc` /
+      `downsampleSeries` as of a reading's day. A new resampler leaves it out too.
       Tests: `forming-bars`.
     - Chart says' nightly run reads its Global names from the copy where the hub would answer from it
       (`storeDailySymbol`), else from the Yahoo cache files, which aren't refreshed for names the copy answers.
