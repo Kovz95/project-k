@@ -387,7 +387,8 @@ stay at the workbook's day on purpose (no share count).
 **Workbook names on FMP's prices** (`reit-viz/docs/one-price-source-plan.md` step 6 part 1,
 `server/workbookPrices.ts`): each price update checks every workbook name's closes against the copy of the store
 over its whole history.
-- With the workbook switch on (`workbook` in `BARS_DIR/source.json`, `POST /api/bars/source?workbook=1`), a name that
+- With the workbook switch on (`workbook` in `BARS_DIR/source.json`, `POST /api/bars/source?workbook=1`; on in
+  production since 2026-12-19 04:52 UTC, 60 of 72 names rebuilt, `action=workbook-off` undoes it), a name that
   passes is rebuilt on the store's bars: OHLC, P/x multiples and yields moved with the close (FMP's close ÷ the
   workbook's own estimate), price statistics computed again, EV, estimates and fundamentals the workbook's.
 - A name that disagrees is held on the workbook's prices until it is decided in Data Management › "Workbook names'
