@@ -95,6 +95,19 @@ export function fromDay(p: StorePriceData, since: string): YahooPriceData | null
   };
 }
 
+/** Where the copy holds a ticker the hub resolved to `sym`: the store symbol, whether its prices are inverted (an FX
+ *  rate held the other way round), and a series' currency. Looked up by the ticker as asked (the Global Universe's
+ *  join), then by the resolved symbol; a series that isn't a listing by its spellings (seriesSpellings). Null when
+ *  the copy doesn't hold it. Search and live quotes resolve as the price answers do. */
+export function resolveHeld(store: BarStore, ticker: string, sym: string): { symbol: string; invert: boolean; currency?: string } | null {
+  const m = store.read();
+  const asked = ticker.trim().toUpperCase();
+  const series = [...seriesSpellings(asked), ...(sym ? seriesSpellings(sym) : [])].find((x) => m.tickers[x.symbol]);
+  if (series) return series;
+  const symbol = storeSymbolOf(store, asked) ?? (sym && sym !== asked ? storeSymbolOf(store, sym) : null);
+  return symbol ? { symbol, invert: false } : null;
+}
+
 /** The hub's answer for a ticker it resolved to `sym`, or null (Yahoo answers): the switch is off, the copy hasn't
  *  finished its first sync, or it doesn't hold the name. The copy is looked up by the ticker as asked (the Global
  *  Universe's join), then by the resolved symbol; a series that isn't a listing by its spellings (seriesSpellings); the answer is
@@ -105,14 +118,13 @@ export function storeAnswer(store: BarStore, ticker: string, sym: string, curren
   const t0 = performance.now();
   try {
     const asked = ticker.trim().toUpperCase();
-    // A series that isn't a listing: held under FMP's spelling, perhaps the other way round (an FX rate).
-    const series = [...seriesSpellings(asked), ...(sym ? seriesSpellings(sym) : [])].find((x) => m.tickers[x.symbol]);
-    const symbol = series?.symbol ?? storeSymbolOf(store, asked) ?? (sym && sym !== asked ? storeSymbolOf(store, sym) : null);
-    const p = symbol ? storePricesOfSymbol(store, symbol, sym || asked) : null;
+    // A series that isn't a listing is held under FMP's spelling, perhaps the other way round (an FX rate).
+    const where = resolveHeld(store, asked, sym);
+    const p = where ? storePricesOfSymbol(store, where.symbol, sym || asked) : null;
     const held = p ? fromDay(p, HISTORY_START) : null;
-    const out = held && series?.invert ? invertPrices(held) : held;
+    const out = held && where?.invert ? invertPrices(held) : held;
     if (out) {
-      const currency = series ? series.currency : currencyOf?.(symbol!);
+      const currency = where?.currency ?? currencyOf?.(where!.symbol);
       if (currency) out.currency = currency;
       stats.answered++;
     } else stats.notHeld++;

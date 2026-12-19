@@ -25,12 +25,15 @@ import { BAR_KINDS, KIND_COLUMNS, isoOf } from "./format";
 import { BarStore } from "./store";
 import { checkBars, syncBars, type CheckResult, type SyncResult } from "./sync";
 import { storePrices, storePricesOfSymbol } from "./read";
-import { isReferenceSeries, storeAnswer, sourceStats, yahooSpelling } from "./hub";
+import { isReferenceSeries, resolveHeld, storeAnswer, sourceStats, yahooSpelling } from "./hub";
+import { searchStore, seriesHits, type SearchHit } from "./search";
+import { fmpQuotes } from "./quotes";
+import type { LiveQuote } from "../liveQuotes";
 import { setSourceSwitch, sourceSwitch } from "./switch";
 import { compareRead, seriesAgreement, totalsOf, type ReadCompare, type ReadCompareTotals } from "./compareRead";
 import { centShare, emptyCounts, exchangeOf, fmpFactor, opinionOf, sampleSpread, type Opinion, type OpinionCounts } from "./thirdOpinion";
 import { getActiveMode } from "../dataMode";
-import { listingCurrency, liveGlobalUniverse } from "../universeSync";
+import { currentListings, listingCurrency, liveGlobalUniverse } from "../universeSync";
 import { HISTORY_START, fetchYahooPrices, readCachedPrices, setStorePriceSource, type YahooPriceData } from "../yahooPrices";
 
 const SYNC_EVERY_MS = 15 * 60_000;
@@ -47,6 +50,34 @@ export interface BarsStatus {
 
 let store: BarStore | null = null;
 const getStore = () => (store ??= new BarStore());
+
+/** Whether the hub answers from the copy: the switch is on and the copy has finished its first sync. */
+const storeOn = (): boolean => sourceSwitch().store && !!getStore().read().cursor;
+
+/** /api/yahoo-search with the price source switch on (part 4): the listings and series the copy holds, or null when
+ *  it is off (Yahoo answers as before). */
+export async function storeSearch(q: string): Promise<SearchHit[] | null> {
+  if (!storeOn()) return null;
+  const m = getStore().read();
+  const listings = await currentListings().catch(() => null);
+  if (!listings) return null;
+  return searchStore(q, listings, (s) => !!m.tickers[s], seriesHits(Object.keys(m.tickers).filter(isReferenceSeries).sort()));
+}
+
+/** Whether the copy holds a Yahoo symbol (a search hit of Yahoo's): such a hit is left out of the Yahoo tail. */
+export const storeHolds = (sym: string): boolean => !!resolveHeld(getStore(), sym, sym);
+
+/** /api/quotes/live with the price source switch on (part 4): FMP's quotes for the asked symbols the copy holds, by
+ *  index (`resolved[i]`: the Yahoo symbol the route would ask), or an empty map (Yahoo answers them all). */
+export async function storeQuotes(asked: string[], resolved: string[]): Promise<Map<number, LiveQuote>> {
+  const key = process.env.FMP_API_KEY?.trim() ?? "";
+  if (!storeOn() || !key) return new Map();
+  const s = getStore();
+  const held = asked.map((t, i) => resolveHeld(s, t, resolved[i] ?? t));
+  const { getMarketHolidays } = await import("../marketHolidays");
+  const holidays = await getMarketHolidays().then((h) => h.exchanges).catch(() => undefined);
+  return fmpQuotes(asked, held, (h) => h.currency ?? listingCurrency(h.symbol) ?? null, key, { holidays });
+}
 let running: "sync" | "check" | null = null;
 /** Runs one at a time, in order; asking for one already waiting adds nothing. */
 let chain: Promise<void> = Promise.resolve();

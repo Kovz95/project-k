@@ -240,6 +240,11 @@ first line still names the Next file they came from. How it fits together:
       `ILA` are hundredths) through `listingCurrency` (`server/universeSync.ts`), so ADV reads the hub and converts by
       the store's rates; a listing without one asks Yahoo. `verify-prod.yml what=bars action=reference` compares each
       series with Yahoo's.
+    - **Search and live quotes** (part 4) follow the switch. `/api/yahoo-search` answers from the listings and series
+      the copy holds (`server/bars/search.ts`, Charts' spellings, by symbol, ISIN or name), then Yahoo's hits for names
+      it doesn't hold, tagged `source: "yahoo"` (shown as "Yahoo") until step 8. `/api/quotes/live` asks FMP's batch
+      quote for every held name (`server/bars/quotes.ts`, a rate inverted where held the other way), with the market
+      state from `shared/marketHours.ts`, and Yahoo for the rest.
     - One file per ticker and kind (`format.ts`: raw typed arrays), and a manifest (`store.ts`).
     - `sync.ts` syncs every 15 minutes through PriceService's `GetBarTickers` / `StreamBars`
       (`price_ticker_changes`: changed rows merged; a moved history version read whole). It checks every Saturday

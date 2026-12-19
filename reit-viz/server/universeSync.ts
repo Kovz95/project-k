@@ -215,6 +215,9 @@ export function joinUniverse(fileRows: UniverseRow[], listings: AlertListing[], 
 let listingsCache: { at: number; rows: AlertListing[]; currency: Map<string, string> } | null = null;
 let listingsLoading: Promise<AlertListing[]> | null = null;
 
+/** The alert database's listings (cached 30 minutes): the store's symbol search reads them. */
+export const currentListings = (): Promise<AlertListing[]> => alertListings();
+
 async function alertListings(force = false): Promise<AlertListing[]> {
   if (!force && listingsCache && Date.now() - listingsCache.at < TTL_MS) return listingsCache.rows;
   listingsLoading ??= (async () => {

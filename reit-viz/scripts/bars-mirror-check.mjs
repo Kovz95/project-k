@@ -110,6 +110,24 @@ if (ACTION === "store-on" || ACTION === "store-off" || ACTION === "source") {
   } else {
     check("with the switch off, the store answers no series", sStore.length === 0, `${sStore.length}`);
   }
+  // Part 4: search and live quotes follow the switch. Public queries and symbols only; counts printed.
+  let storeHits = 0, yahooHits = 0, untagged = 0;
+  for (const q of ["apple", "VIX", "JPY", "bitcoin"]) {
+    const r = await get(`/api/yahoo-search?q=${encodeURIComponent(q)}`);
+    for (const h of r.body?.results ?? []) h.source === "store" ? storeHits++ : h.source === "yahoo" ? yahooHits++ : untagged++;
+  }
+  console.log(`  search (4 public queries): ${storeHits} hits from the price database, ${yahooHits} Yahoo-only, ${untagged} from Yahoo's search`);
+  const LIVE = ["SPY", "^VIX", "JPYUSD=X", "BTC-USD"];
+  const lq = await fetch(`${BASE}/api/quotes/live`, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify({ symbols: LIVE }) });
+  const quotes = (await lq.json().catch(() => null))?.quotes ?? [];
+  const fmpQ = quotes.filter((x) => x?.source === "fmp" && x.last > 0).length, priced = quotes.filter((x) => x?.last > 0).length;
+  console.log(`  live quotes (${LIVE.join(" ")}): ${priced} priced, ${fmpQ} from FMP`);
+  if (sw.store) {
+    check("with the switch on, search answers from the price database first", storeHits > 0 && untagged === 0, `${storeHits} store, ${untagged} untagged`);
+    check("with the switch on, FMP quotes the held names live", lq.status === 200 && fmpQ === LIVE.length, `${fmpQ} of ${LIVE.length}`);
+  } else {
+    check("with the switch off, search and live quotes are Yahoo's", storeHits === 0 && fmpQ === 0, `${storeHits} store hits, ${fmpQ} FMP quotes`);
+  }
 }
 
 if (ACTION === "reference") {
@@ -133,7 +151,12 @@ if (ACTION === "reference") {
   const tight = compared.filter((x) => !isFx(x.series));
   const bad = tight.filter((x) => x.sameDay.over1 / x.sameDay.days > 0.02);
   check("indices and crypto agree with Yahoo since 2021: under 2% of days over 1% apart", bad.length === 0, bad.map((x) => `${x.series} ${agree(x.sameDay)}`).join(", ") || `${tight.length} series`);
-  const fx = compared.filter((x) => isFx(x.series));
+  // Yahoo's own faults, measured (docs/one-price-source-plan.md, part 3 on prod): left out of the rule, still printed.
+  const YAHOO_FAULTS = {
+    USDCLP: "Yahoo's CLP=X: stuck at 1,050.26 for 2022-07-18..20 while FMP's fell to 926, 16 one-day spikes since 2021 against FMP's 7, about 0.4% off FMP from 2023",
+  };
+  for (const [s, why] of Object.entries(YAHOO_FAULTS)) if (rows.some((x) => x.series === s)) console.log(`  known Yahoo fault, not judged: ${s}: ${why}`);
+  const fx = compared.filter((x) => isFx(x.series) && !YAHOO_FAULTS[x.series]);
   const fxBad = fx.filter((x) => !(x.dayBefore.medianPct < 0.3 && x.dayBefore.over1 / x.dayBefore.days < 0.06));
   check("FX rates agree with Yahoo's next day since 2021 (median under 0.3%, under 6% of days over 1%)", fx.length && fxBad.length === 0, fxBad.map((x) => `${x.series} ${agree(x.dayBefore)}`).join(", ") || `${fx.length} rates`);
   const inverted = rows.filter((x) => /^(ARS|BRL|CAD|CHF|CLP|CNY|CZK|DKK|HKD|HUF|IDR|ILS|INR|ISK|JPY|KRW|MXN|MYR|NOK|PLN|SEK|SGD|THB|TRY|TWD|ZAR)USD$/.test(x.series));

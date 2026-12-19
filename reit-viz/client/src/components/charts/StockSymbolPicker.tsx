@@ -8,7 +8,7 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { GlobalPickerSwitch } from "@/components/GlobalTickerPicker";
 import { useTickerClassFilter, ClassFilterRow, TagPills } from "@/components/ClassificationFilters";
 import { tagSearchText } from "@/lib/tickerTags";
-import { useYahooSearch } from "@/lib/useYahooSearch";
+import { YAHOO_ONLY_TITLE, useYahooSearch } from "@/lib/useYahooSearch";
 import { rememberSymbolName } from "@/lib/symbolNames";
 
 export interface PickerTicker { ticker: string; name?: string; subindustry?: string; [k: string]: unknown }
@@ -62,7 +62,7 @@ export function StockSymbolPicker({ tickers, onPick, selected, testIdPrefix, hei
           </CommandGroup>
           {q && !q.includes("/") && (
             // forceMount: cmdk would otherwise filter these out (their values don't fuzzy-match).
-            <CommandGroup heading="Yahoo Finance (daily prices)" forceMount>
+            <CommandGroup heading={yahoo.results.some((r) => r.source === "store") ? "Price database (daily prices)" : "Yahoo Finance (daily prices)"} forceMount>
               {showTyped && (
                 <CommandItem value={`yahoo-typed ${up}`} forceMount onSelect={() => pick(up)} className="text-xs" data-testid={`${testIdPrefix}-yahoo-typed`}>
                   <Plus className="w-3 h-3 mr-1.5 flex-shrink-0 text-primary" />
@@ -75,6 +75,7 @@ export function StockSymbolPicker({ tickers, onPick, selected, testIdPrefix, hei
                   <Globe className="w-3 h-3 mr-1.5 flex-shrink-0 text-sky-700 dark:text-sky-300" />
                   <span className="font-mono font-semibold mr-2">{r.symbol}</span>
                   <span className="text-muted-foreground truncate">{r.name}</span>
+                  {r.source === "yahoo" && <span className="ml-2 px-1 rounded text-[9px] bg-amber-500/15 text-amber-800 dark:text-amber-300 whitespace-nowrap" title={YAHOO_ONLY_TITLE}>Yahoo</span>}
                   {r.exchange && <span className="ml-auto pl-2 text-[9px] text-muted-foreground whitespace-nowrap">{r.exchange}</span>}
                 </CommandItem>
               ))}

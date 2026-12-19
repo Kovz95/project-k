@@ -30,7 +30,8 @@ name: Verify prod (signed in)
 #             "store-on" / "store-off" set the price source switch (the Yahoo hub answers
 #             held names from the copy; step 5 part 2), "source" reads it, and all three
 #             count which source the hub's route answers a sample of names from, and
-#             the series that aren't listings (indices, FX, crypto; part 3);
+#             the series that aren't listings (indices, FX, crypto; part 3), and
+#             search and live quotes (part 4);
 #             "reference" compares each such series in the copy with Yahoo's own
 #   indicators — every engine expression of the indicator list's parity fixture on
 #             prod's bars, Charts' TypeScript against the alert engine built as
