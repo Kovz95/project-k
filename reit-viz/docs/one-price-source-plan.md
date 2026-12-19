@@ -912,6 +912,12 @@ Each step follows the usual pattern:
          candle and a dot after the close line, "Day forming", after the last finished day; at a week or month folded
          into the period's forming candle (`withLiveBar`). Never read by an indicator: it joins them once the day is
          final.
+       - On prod (2026-12-19, PR #115, deployed 21:38 UTC, a Saturday):
+         - the route's quotes carry their session's day and bar (3 of 3, all from FMP), and a repeat inside 30 s gets the
+           same quote;
+         - Charts asks once on opening, and shows no "Day forming" with every market shut; the month tags are as before;
+         - probe 14/14, checker 167/167.
+         - The tag itself is to be seen in a trading session.
      - Research pages that build weeks and months themselves (the optimizers, Sigma, MTF Setups, the
        Trend Template screener, pattern detection) are not changed here: a census of what they do with the forming
        period follows. Pair Rank's "forming bar" switch already asks for it by name.
