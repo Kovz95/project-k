@@ -288,6 +288,17 @@ func main() {
 		logger.Info("price history check off (PRICE_HISTORY_CHECK)")
 	}
 
+	// Once a session, the series viz reads that aren't listings (US indices, FX
+	// rates, crypto), and once a week the listings' quote currencies, each on
+	// an FMP client of its own at one request a second.
+	if cfg.ReferencePrices {
+		refFMP := price.NewFMPClientEvery(cfg.FMPAPIKey, price.HistoryCheckFMPInterval)
+		refUpdater := price.NewUpdater(queries, refFMP, logger, 2, 2, 2, 2)
+		go price.NewReferencePrices(queries, refFMP, refUpdater, logger).Run(ctx)
+	} else {
+		logger.Info("reference prices off (REFERENCE_PRICES)")
+	}
+
 	jobTypes := []string{"daily", "weekly", "monthly", "hourly"}
 	for _, jt := range jobTypes {
 		logger.Info("worker starting", "job_type", jt)

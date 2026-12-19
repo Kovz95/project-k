@@ -2,11 +2,13 @@ name: Server price history check (read-only)
 
 # The alert worker's monthly price history check, its one-time backfill
 # (PRICE_BACKFILL), its dividend refresh and its dividend calendar
-# (stockalert/apps/scheduler/internal/price/history_check.go): their progress
+# (stockalert/apps/scheduler/internal/price/history_check.go), and its
+# reference series and listing currencies (price/reference.go): their progress
 # and counts, read from app_documents with default_transaction_read_only=on;
 # the dividends and price_ticker_changes tables counted; and the worker's log
-# lines counted by message. Prints counts and dates only, never a ticker (the
-# repo is public).
+# lines counted by message. Prints counts and dates only, never a listing's
+# ticker (the repo is public); the reference series' symbols are the fixed
+# indices, FX rates and crypto in price/reference.go.
 
 on:
   workflow_dispatch:
@@ -41,6 +43,7 @@ jobs:
             docker inspect -f 'started={{.State.StartedAt}}|restarts={{.RestartCount}}|status={{.State.Status}}' stockalert-worker
             echo "PRICE_HISTORY_CHECK in .env: '$(val PRICE_HISTORY_CHECK || true)' (empty = on)"
             echo "PRICE_BACKFILL in .env: '$(val PRICE_BACKFILL || true)' (empty = off)"
+            echo "REFERENCE_PRICES in .env: '$(val REFERENCE_PRICES || true)' (empty = on)"
             q "select 'last migration', max(version) from schema_migrations"
             q "select 'listings', count(*) from stock_metadata"
             h "history check: the pass under way (current), then the last finished one (last)"
@@ -66,13 +69,28 @@ jobs:
                  from (select payload->'$k' p from app_documents where document_key = 'dividend_refresh') x where p is not null"
             done
             q "select 'saved', updated_at from app_documents where document_key = 'dividend_refresh'"
+            h "reference series (indices, FX, crypto: price/reference.go), by calendar: the last refresh; missing = no bars at all, behind = without the session's bar"
+            echo "calendar | session | at | series | updated | failed | done | missing | behind"
+            q "select g.key, g.value->>'session', g.value->>'at', jsonb_array_length(g.value->'symbols'), g.value->>'updated', g.value->>'failed', g.value->>'done',
+                      coalesce((select string_agg(x, ' ') from jsonb_array_elements_text(g.value->'missing') x), '-'),
+                      coalesce((select string_agg(x, ' ') from jsonb_array_elements_text(g.value->'behind') x), '-')
+                 from app_documents d, jsonb_each(d.payload->'groups') g where d.document_key = 'reference_prices' order by g.key"
+            echo "series | daily bars | first | newest | weekly | monthly"
+            q "with s as (select jsonb_array_elements_text(g.value->'symbols') t from app_documents d, jsonb_each(d.payload->'groups') g where d.document_key = 'reference_prices')
+               select s.t, (select count(*) from daily_prices p where p.ticker = s.t), (select min(date) from daily_prices p where p.ticker = s.t),
+                      (select max(date) from daily_prices p where p.ticker = s.t), (select count(*) from weekly_prices p where p.ticker = s.t),
+                      (select count(*) from monthly_prices p where p.ticker = s.t) from s order by s.t"
+            h "listing currencies (FMP profiles, weekly): the last pass, then listings by currency"
+            q "select 'pass', payload->'currencies'->>'at', 'listings', payload->'currencies'->>'listings', 'found', payload->'currencies'->>'found', 'changed', payload->'currencies'->>'changed', 'failed requests', payload->'currencies'->>'failed'
+                 from app_documents where document_key = 'reference_prices'"
+            q "select coalesce(currency, '(none)'), count(*) from stock_metadata group by 1 order by 2 desc"
             h "dividends, the dividend calendar and price_ticker_changes (counts)"
             q "select 'dividend calendar', payload->>'last', 'rows', payload->>'rows', 'stored', payload->>'stored' from app_documents where document_key = 'dividend_calendar'"
             q "select 'dividends', count(*), 'tickers', count(distinct ticker), 'ex-dates', min(ex_date), max(ex_date) from dividends"
             q "select 'price_ticker_changes', count(*), 'with a delete', count(*) filter (where history_version > 0), 'last change', max(changed_at) from price_ticker_changes"
             q "select 'daily bars', count(*) filter (where date < '2021-03-01'), 'before 2021-03-01, tickers', count(distinct ticker) filter (where date < '2021-03-01'), 'first day', min(date) from daily_prices"
-            h "worker log since it started: history check, backfill, dividend refresh and dividend calendar messages (count)"
-            docker logs stockalert-worker 2>&1 | grep -oE '"msg":"(price history check|price backfill|dividend refresh|dividend calendar)[^"]*"' | sort | uniq -c || true
+            h "worker log since it started: history check, backfill, dividend refresh, dividend calendar, reference series and currency messages (count)"
+            docker logs stockalert-worker 2>&1 | grep -oE '"msg":"(price history check|price backfill|dividend refresh|dividend calendar|reference prices|listing currencies)[^"]*"' | sort | uniq -c || true
             h "worker log: whole histories the jobs rewrote (lines, tickers, days deleted, days kept)"
             docker logs stockalert-worker 2>&1 | grep '"msg":"rewrote whole daily histories' | \
               sed -E 's/.*"tickers":([0-9]+).*"days_fmp_no_longer_has_deleted":([0-9]+).*"days_fmp_no_longer_has_kept":([0-9]+).*/\1 \2 \3/' | \

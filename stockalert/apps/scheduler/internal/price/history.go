@@ -91,11 +91,11 @@ func writeDailyRows(ctx context.Context, store priceStore, ticker string, rows [
 }
 
 // writeWeeks upserts the weeks that have finished on the exchange
-// (calendar.BarPeriodClosed) and returns how many it wrote.
+// (calendar.WeekClosed) and returns how many it wrote.
 func writeWeeks(ctx context.Context, store priceStore, exchange, ticker string, weeks []weeklyBar, now time.Time) (int, error) {
 	n := 0
 	for _, w := range weeks {
-		if !calendar.BarPeriodClosed(exchange, w.WeekEnding, now) {
+		if !calendar.WeekClosed(exchange, w.WeekEnding, now) {
 			continue
 		}
 		arg := db.UpsertWeeklyPriceParams{
@@ -140,14 +140,14 @@ func writeMonths(ctx context.Context, store priceStore, exchange, ticker string,
 	return n, nil
 }
 
-// replaceWeeks writes a ticker's finished weeks (calendar.BarPeriodClosed) in
+// replaceWeeks writes a ticker's finished weeks (calendar.WeekClosed) in
 // one statement and deletes every other stored weekly row in the span they
 // cover, Monday of the first to Sunday of the last: a week whose days are gone,
 // or a second row in one week. It returns the weeks written and rows removed.
 func replaceWeeks(ctx context.Context, store priceStore, exchange, ticker string, weeks []weeklyBar, now time.Time) (int, int, error) {
 	arg := db.BulkUpsertWeeklyPricesParams{Ticker: ticker}
 	for _, w := range weeks {
-		if !calendar.BarPeriodClosed(exchange, w.WeekEnding, now) {
+		if !calendar.WeekClosed(exchange, w.WeekEnding, now) {
 			continue
 		}
 		arg.WeekEndings = append(arg.WeekEndings, pgDate(w.WeekEnding))

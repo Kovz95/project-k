@@ -364,6 +364,9 @@ type FullStockMetadata struct {
 	EtfNiche      string   `protobuf:"bytes,22,opt,name=etf_niche,json=etfNiche,proto3" json:"etf_niche,omitempty"`
 	ExpenseRatio  *float64 `protobuf:"fixed64,23,opt,name=expense_ratio,json=expenseRatio,proto3,oneof" json:"expense_ratio,omitempty"`
 	Aum           *float64 `protobuf:"fixed64,24,opt,name=aum,proto3,oneof" json:"aum,omitempty"`
+	// The quote currency from FMP's profile ("USD", "JPY"; minor units "GBp",
+	// "ZAc", "ILA"), empty until the worker has read it (migration 027).
+	Currency      string `protobuf:"bytes,25,opt,name=currency,proto3" json:"currency,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -564,6 +567,13 @@ func (x *FullStockMetadata) GetAum() float64 {
 		return *x.Aum
 	}
 	return 0
+}
+
+func (x *FullStockMetadata) GetCurrency() string {
+	if x != nil {
+		return x.Currency
+	}
+	return ""
 }
 
 type GetFullStockMetadataRequest struct {
@@ -6988,7 +6998,7 @@ const file_price_v1_price_proto_rawDesc = "" +
 	"\x04isin\x18\x04 \x01(\tR\x04isin\"\x1c\n" +
 	"\x1aGetStockMetadataMapRequest\"W\n" +
 	"\x1bGetStockMetadataMapResponse\x128\n" +
-	"\x05items\x18\x01 \x03(\v2\".stockalert.price.v1.StockMetadataR\x05items\"\xb9\a\n" +
+	"\x05items\x18\x01 \x03(\v2\".stockalert.price.v1.StockMetadataR\x05items\"\xd5\a\n" +
 	"\x11FullStockMetadata\x12\x16\n" +
 	"\x06symbol\x18\x01 \x01(\tR\x06symbol\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1a\n" +
@@ -7017,7 +7027,8 @@ const file_price_v1_price_proto_rawDesc = "" +
 	"\tetf_focus\x18\x15 \x01(\tR\betfFocus\x12\x1b\n" +
 	"\tetf_niche\x18\x16 \x01(\tR\betfNiche\x12(\n" +
 	"\rexpense_ratio\x18\x17 \x01(\x01H\x04R\fexpenseRatio\x88\x01\x01\x12\x15\n" +
-	"\x03aum\x18\x18 \x01(\x01H\x05R\x03aum\x88\x01\x01B\x10\n" +
+	"\x03aum\x18\x18 \x01(\x01H\x05R\x03aum\x88\x01\x01\x12\x1a\n" +
+	"\bcurrency\x18\x19 \x01(\tR\bcurrencyB\x10\n" +
 	"\x0e_closing_priceB\x0f\n" +
 	"\r_market_valueB\b\n" +
 	"\x06_salesB\x13\n" +

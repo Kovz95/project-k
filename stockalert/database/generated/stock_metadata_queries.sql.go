@@ -61,6 +61,37 @@ func (q *Queries) GetStockMetadataBySymbol(ctx context.Context, symbol string) (
 	return i, err
 }
 
+const listListingCurrencies = `-- name: ListListingCurrencies :many
+SELECT symbol, currency FROM stock_metadata ORDER BY symbol
+`
+
+type ListListingCurrenciesRow struct {
+	Symbol   string
+	Currency pgtype.Text
+}
+
+// Every listing and its quote currency (migration 027; NULL until the worker's
+// currency pass has read it: apps/scheduler/internal/price/reference.go).
+func (q *Queries) ListListingCurrencies(ctx context.Context) ([]ListListingCurrenciesRow, error) {
+	rows, err := q.db.Query(ctx, listListingCurrencies)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListListingCurrenciesRow
+	for rows.Next() {
+		var i ListListingCurrenciesRow
+		if err := rows.Scan(&i.Symbol, &i.Currency); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listStockMetadataForAlerts = `-- name: ListStockMetadataForAlerts :many
 
 SELECT symbol, name, isin, exchange, country, rbics_economy, asset_type
@@ -143,4 +174,28 @@ func (q *Queries) ResolveStockListing(ctx context.Context, ticker string) (Resol
 	var i ResolveStockListingRow
 	err := row.Scan(&i.Symbol, &i.Exchange, &i.Country)
 	return i, err
+}
+
+const setListingCurrencies = `-- name: SetListingCurrencies :execrows
+UPDATE stock_metadata AS s SET currency = v.currency
+FROM (
+    SELECT unnest($1::text[])    AS symbol,
+           unnest($2::text[]) AS currency
+) AS v
+WHERE s.symbol = v.symbol AND s.currency IS DISTINCT FROM v.currency
+`
+
+type SetListingCurrenciesParams struct {
+	Symbols    []string
+	Currencies []string
+}
+
+// The quote currencies FMP's profiles give; a row is written only when its
+// currency changes.
+func (q *Queries) SetListingCurrencies(ctx context.Context, arg SetListingCurrenciesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setListingCurrencies, arg.Symbols, arg.Currencies)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

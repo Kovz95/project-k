@@ -70,9 +70,9 @@ func earlyCloseFor(exchange, localDate string) (clockHM, bool) {
 }
 
 // isTradingDay reports whether the exchange trades on the given local day
-// (a weekday that is not a holiday).
+// (a weekday that is not a holiday; any day for a series trading every day).
 func isTradingDay(exchange string, dayLocal time.Time) bool {
-	if wd := dayLocal.Weekday(); wd == time.Saturday || wd == time.Sunday {
+	if wd := dayLocal.Weekday(); (wd == time.Saturday || wd == time.Sunday) && !sevenDaySeries[exchange] {
 		return false
 	}
 	return !isHoliday(exchange, dayLocal.Format(dateLayout))

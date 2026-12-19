@@ -48,6 +48,9 @@ message FullStockMetadata {
   string etf_niche = 22;
   optional double expense_ratio = 23;
   optional double aum = 24;
+  // The quote currency from FMP's profile ("USD", "JPY"; minor units "GBp",
+  // "ZAc", "ILA"), empty until the worker has read it (migration 027).
+  string currency = 25;
 }
 
 message GetFullStockMetadataRequest {}

@@ -72,6 +72,7 @@ func (s *Server) GetFullStockMetadata(ctx context.Context, req *pricev1.GetFullS
 			RbicsIndustry:      pgTextString(r.RbicsIndustry),
 			RbicsSubindustry:   pgTextString(r.RbicsSubindustry),
 			DataSource:         pgTextString(r.DataSource),
+			Currency:           pgTextString(r.Currency),
 			EtfIssuer:          interfaceToString(r.EtfIssuer),
 			EtfAssetClass:      interfaceToString(r.EtfAssetClass),
 			EtfFocus:           interfaceToString(r.EtfFocus),

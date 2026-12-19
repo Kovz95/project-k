@@ -548,6 +548,33 @@ Each step follows the usual pattern:
      - viz's spellings mapped to them (`BTC-USD` → `BTCUSD`, `GBPUSD=X` → `GBPUSD`);
      - then Event Lab's Sigma universe and ADV's currency conversion move. ADV also needs each listing's currency,
        which the copy doesn't hold yet.
+     - **What prod's copy held first** (2026-12-19, every Sigma index-universe symbol and the 15 FX rates viz had cached):
+       - 44 of Sigma's 49 symbols, all of them ETFs, from 2003 or their first day: SPY, VNQ, TLT and the rest are listings.
+       - Missing: `^TNX`, `^VIX`, `VXX`, `BTC-USD`, `ETH-USD` and every FX rate.
+     - **FMP has them all** (checked 2026-12-19):
+       - `^VIX`, `^TNX` and `^GSPC` from 2003, with no volume;
+       - FX `XXXUSD` from 2003;
+       - `BTCUSD` from 2009, seven days a week;
+       - `VXX`.
+     - **When FMP's bars end:**
+       - FX's daily bar ends at 17:00 New York: GBPUSD's bar for 2026-12-18 closes with that day's 16:00 hourly candle.
+       - Since 2025-03-30 FMP also has a short Sunday-evening FX bar, whose open is Monday's. Yahoo has none.
+       - Crypto's bar is a UTC day.
+     - **Currencies:** FMP's company profile gives each listing's quote currency, 200 symbols a request. Minor units are
+       spelled `GBp`, `ZAc` and `ILA`.
+     - **As built, the alert side:**
+       - The worker keeps these series in the same price tables, so the copy syncs them as it syncs any ticker
+         (`stockalert/apps/scheduler/internal/price/reference.go`).
+       - The series are `^GSPC`, `^TNX`, `^VIX` and `VXX` on NYSE's calendar, `BTCUSD` and `ETHUSD`, and an
+         `XXXUSD` for every currency a listing is quoted in, plus the 15 viz used.
+       - FX and crypto get calendars of their own (`stockalert/calendar/series.go`). They are in no job schedule, and
+         say only when a bar is final: FX at 17:00 New York + 40 minutes, Monday to Friday, its Sunday bars dropped
+         as weekend duplicates; crypto at midnight UTC + 40, every day, its week ending on Sunday
+         (`calendar.WeekClosed`).
+       - Once a session, each group is refreshed through the jobs' own tail-or-whole-history refresh. A series
+         without the session's bar is asked again until 3 hours after it was due. FMP's profiles are read once a
+         week into `stock_metadata.currency` (migration 027), which `GetFullStockMetadata` returns.
+       - `server-price-history.yml` shows each series' bars and the listings by currency.
    - **Part 4, search and live quotes:** the store's listings and FMP's quotes. Yahoo then has no reader outside the
      price extension (step 6) and hourly (step 7).
 6. **Workbook names switch:**

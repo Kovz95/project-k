@@ -1058,6 +1058,7 @@ SELECT
     data_source,
     last_updated,
     asset_type,
+    currency,
     raw_payload->>'etf_issuer' AS etf_issuer,
     raw_payload->>'asset_class' AS etf_asset_class,
     raw_payload->>'etf_focus' AS etf_focus,
@@ -1087,6 +1088,7 @@ type ListFullStockMetadataRow struct {
 	DataSource         pgtype.Text
 	LastUpdated        pgtype.Timestamptz
 	AssetType          pgtype.Text
+	Currency           pgtype.Text
 	EtfIssuer          interface{}
 	EtfAssetClass      interface{}
 	EtfFocus           interface{}
@@ -1124,6 +1126,7 @@ func (q *Queries) ListFullStockMetadata(ctx context.Context) ([]ListFullStockMet
 			&i.DataSource,
 			&i.LastUpdated,
 			&i.AssetType,
+			&i.Currency,
 			&i.EtfIssuer,
 			&i.EtfAssetClass,
 			&i.EtfFocus,

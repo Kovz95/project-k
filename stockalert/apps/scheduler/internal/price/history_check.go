@@ -691,7 +691,7 @@ func (h *HistoryCheck) checkPeriods(ctx context.Context, exchange, ticker string
 	} else {
 		want := make(map[string]float64, len(weeks))
 		for _, w := range weeks {
-			if calendar.BarPeriodClosed(exchange, w.WeekEnding, now) {
+			if calendar.WeekClosed(exchange, w.WeekEnding, now) {
 				want[w.WeekEnding.Format("2006-01-02")] = w.Close
 			}
 		}

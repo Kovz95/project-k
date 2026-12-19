@@ -277,6 +277,11 @@ The recurring engine, separate from the gRPC services:
   ticker's history since 2003, the stats and newest-bar queries read indexes rather
   than every bar (`GetDailyStats` took 47 s), and Breadth stays at 2021-03-01.
   Migration 026 dropped the duplicate `(ticker, x DESC)` indexes (932 MB).
+  The worker also keeps series viz reads that aren't listings (US indices, FX
+  rates, crypto) in the same tables, on calendars of their own
+  (`calendar/series.go`), and each listing's quote currency from FMP's profiles
+  (`stock_metadata.currency`, migration 027): `apps/scheduler/internal/price/reference.go`,
+  described in `apps/scheduler/CLAUDE.md`.
 - **One bar per week and per month.** `UpsertWeeklyPrice` / `UpsertMonthlyPrice`
   (and alert_service's bulk equivalents) replace the period's bar: they delete
   any other row of the ticker in the same Monday-to-Sunday week or calendar
