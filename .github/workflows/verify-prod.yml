@@ -260,6 +260,15 @@ jobs:
           cd "$GITHUB_WORKSPACE/reit-viz"
           CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable)" PUPPETEER_DIR="$RUNNER_TEMP/pp/node_modules/" node scripts/price-sources-check.mjs "$VIZ"
 
+      - name: Probe (one-off, throwaway branch)
+        if: github.event.inputs.what == 'probe'
+        run: |
+          mkdir -p "$RUNNER_TEMP/pp" && cd "$RUNNER_TEMP/pp" && npm init -y > /dev/null && npm i --silent puppeteer-core@25.1.0
+          cd "$GITHUB_WORKSPACE/reit-viz"
+          CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable)" \
+          PUPPETEER_DIR="$RUNNER_TEMP/pp/node_modules/" \
+            node scripts/store-research-probe.mjs "$VIZ"
+
       - name: The copy of the alert price database
         if: github.event.inputs.what == 'bars'
         env:
