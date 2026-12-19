@@ -410,6 +410,14 @@ export const CHARTS_KNOWN: { match: RegExp; why: string; allow: (d: CaseDiff, ki
     allow: (d) => d.onlyTs === d.onlyTsUnmoved && d.onlyEngine === 0 && d.differ <= d.both / 10,
   },
   {
+    match: /^computeMacdSr\(bars, \{"oscMa":"SMA","sigMa":"SMA"/,
+    why: "ties: with SMA smoothing MACD's oscillator and signal are window sums, Charts' kept running and the engine's " +
+      "summed again, which can differ in the last bits (1e-13 on a prod series, 2026-12-19); where the two lines meet " +
+      "exactly in one arithmetic, the cross falls a bar later in the other, so a level is created a bar apart: as many " +
+      "readings move one way as the other, and no value differs",
+    allow: (d) => d.differ === 0 && d.worst <= 1e-12 && d.onlyTs === d.onlyEngine && d.onlyTsUnmoved === 0 && d.onlyEngine <= 10,
+  },
+  {
     match: /^computePercentRankBands\(.*, RMA \d+ \//,
     why: "RMA smoothing is the engine's rma, which starts at the first value; Charts' started n − 1 bars later at the " +
       "first values' SMA: the bands start sooner and differ at first, the difference fading (a short weekly history " +

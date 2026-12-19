@@ -184,7 +184,7 @@ test("the prod check (server/bars/periodsCheck.ts): the store's bars as Go write
       const r = comparePeriods(asSeries("daily", ok), asSeries(freq, c[freq]), freq);
       assert.equal(r.compared, c[freq].length, `${c.name} ${freq}`);
       assert.equal(r.equal, r.compared, `${c.name} ${freq}: ${JSON.stringify(r)}`);
-      assert.equal(r.stampDiffer + r.storeOnly + r.ruleOnlyInside + r.ruleOnlyAfter, 0);
+      assert.equal(r.stampDiffer + r.storeBefore + r.storeOnly + r.ruleOnlyInside + r.ruleOnlyAfter + r.forming, 0);
     }
   }
   // The 0-low case as the old rules wrote it: week 1 (lows 0, 9.5, 9.8) and week 3 (9.7, 9.4, 0) by the plain
@@ -197,16 +197,37 @@ test("the prod check (server/bars/periodsCheck.ts): the store's bars as Go write
   assert.deepEqual([r.compared, r.equal, r.differ, r.fields.low, r.fields.close], [3, 0, 3, 3, 0]);
   assert.deepEqual(r.lowOld, { plainMin: 2, workerRule: 1, neither: 0 });
   assert.deepEqual([r.ruleOnlyAfter, r.behind], [1, 0]);
+  // On 2026-12-30 that week is the one forming: not after, not behind.
+  const f = comparePeriods(asSeries("daily", zero.days), asSeries("weekly", old.slice(0, 3)), "weekly", dayOf("2026-12-30"));
+  assert.deepEqual([f.ruleOnlyAfter, f.forming, f.behind], [0, 1, 0]);
+  // Two finished weeks unwritten are behind.
+  const b = comparePeriods(asSeries("daily", zero.days), asSeries("weekly", zero.weekly.slice(0, 2)), "weekly", dayOf("2027-01-04"));
+  assert.deepEqual([b.ruleOnlyAfter, b.forming, b.behind], [2, 0, 1]);
   assert.deepEqual([r.fieldSets, r.byYear.differ], [{ low: 3 }, { "2026": 3 }]);
   // A close the dailies no longer give (FMP revised a day after the week was written), and a gap.
   const moved = zero.weekly.map((w, i) => (i === 1 ? { ...w, close: w.close + 1 } : w)).filter((_, i) => i !== 2);
   const m = comparePeriods(asSeries("daily", zero.days), asSeries("weekly", moved), "weekly");
   assert.deepEqual([m.differ, m.fields.close, m.ruleOnlyInside, m.ruleOnlyAfter], [1, 1, 1, 0]);
   assert.deepEqual([m.fieldSets, m.byYear.ruleOnlyInside, m.byYear.storeOnly], [{ close: 1 }, { "2026": 1 }, {}]);
-  // A stored week with no daily bar in it (dailies deleted since) is counted by its year.
+  // A stored week before the first daily bar is apart; one inside whose days are gone is counted by its year.
   const extra = [{ date: "2019-06-07", open: 1, high: 1, low: 1, close: 1, volume: 1 }, ...zero.weekly];
   const x = comparePeriods(asSeries("daily", zero.days), asSeries("weekly", extra), "weekly");
-  assert.deepEqual([x.storeOnly, x.byYear.storeOnly, x.equal], [1, { "2019": 1 }, zero.weekly.length]);
+  assert.deepEqual([x.storeBefore, x.storeOnly, x.equal], [1, 0, zero.weekly.length]);
+  const gone = zero.days.filter((d) => d.date < "2026-12-14" || d.date > "2026-12-20");
+  const y = comparePeriods(asSeries("daily", gone), asSeries("weekly", zero.weekly), "weekly");
+  assert.deepEqual([y.storeBefore, y.storeOnly, y.byYear.storeOnly], [0, 1, { "2026": 1 }]);
+  // A day without an open, high or low: the copy holds the store's NULL as NaN, which the check reads as 0, as the
+  // store's writers do. A stored open that is its first day's missing one (the rule before 2026-12-19) is named.
+  const missing = fixture.cases.find((c) => c.name.startsWith("a day without an open"))!;
+  assert.deepEqual(missing.weekly.map((w) => w.open), [10.2, 10.7, 0]);
+  const nulls = missing.days.map((d) => (d.open === 0 ? { ...d, open: NaN, high: NaN, low: NaN } : d));
+  for (const freq of ["weekly", "monthly"] as const) {
+    const n = comparePeriods(asSeries("daily", nulls), asSeries(freq, missing[freq]), freq);
+    assert.deepEqual([n.compared, n.equal], [missing[freq].length, missing[freq].length], freq);
+  }
+  const oldOpen = missing.weekly.map((w, i) => (i === 0 ? { ...w, open: 0 } : w));
+  const o = comparePeriods(asSeries("daily", nulls), asSeries("weekly", oldOpen), "weekly");
+  assert.deepEqual([o.differ, o.fieldSets, o.openOld], [1, { open: 1 }, { firstDay: 1, neither: 0 }]);
 });
 
 test("every resampler reads the one rule, and their own groupings are gone", () => {

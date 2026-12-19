@@ -14,11 +14,15 @@ import (
 //   - A week runs Monday to Sunday and is stamped with its Friday (WeekEndingFriday): a real weekend session (India,
 //     crypto) joins the week it ends.
 //   - A month is the calendar month, stamped with its last daily bar's date.
-//   - A period's bar is its first day's open, its highest high, its lowest low above 0 (0 when no day has one: FMP
-//     writes 0 for a low it lacks), its last close and its volumes summed.
+//   - A period's bar is its first open above 0, its highest high, its lowest low above 0, its last close and its
+//     volumes summed. FMP writes 0 for a value it lacks, and the writers read a NULL as 0: the open and the low skip
+//     such a day (0 when no day has one).
 //
 // Until 2026-12-19 each writer had its own copy: the worker's let a 0 low give way to the next day's (losing the
-// days before it), the others took the plain minimum, and none returned the periods in order.
+// days before it), the others took the plain minimum, and none returned the periods in order. Until the same day a
+// period whose first day had no open opened at 0. The worker's period rebuild (apps/scheduler/internal/price,
+// period_rebuild.go) builds every stored week and month again by this rule once for each version: raise
+// periodRebuildVersion after changing the rule.
 
 // DayBar is a daily bar as the period rule reads it.
 type DayBar struct {
@@ -83,6 +87,12 @@ func periodBars(days []DayBar, period func(time.Time) (key string, end time.Time
 func periodOf(days []datedBar, end time.Time) PeriodBar {
 	first := days[0].bar
 	p := PeriodBar{End: end, Open: first.Open, High: first.High, Close: days[len(days)-1].bar.Close}
+	for _, d := range days {
+		if d.bar.Open > 0 {
+			p.Open = d.bar.Open
+			break
+		}
+	}
 	low, lowAbove0 := 0.0, math.NaN()
 	for i, d := range days {
 		b := d.bar

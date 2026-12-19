@@ -69,6 +69,15 @@ jobs:
                  from (select payload->'$k' p from app_documents where document_key = 'dividend_refresh') x where p is not null"
             done
             q "select 'saved', updated_at from app_documents where document_key = 'dividend_refresh'"
+            h "period rebuild (every ticker's weeks and months built again from its dailies by the one rule, once per version; no FMP): the pass under way (current), then the last finished one (last)"
+            echo "pass | version | started | finished | checked | failed | weeks_rebuilt | weeks_differ | weeks_missing | weeks_removed | months_rebuilt | months_differ | months_missing | months_removed"
+            for k in current last; do
+              q "select '$k', coalesce(p->>'version','0'), p->>'started', coalesce(p->>'finished','-'), p->>'checked', p->>'failed',
+                   p->>'weeks_rebuilt', coalesce(p->>'weeks_differ','0'), coalesce(p->>'weeks_missing','0'), coalesce(p->>'weeks_removed','0'),
+                   p->>'months_rebuilt', coalesce(p->>'months_differ','0'), coalesce(p->>'months_missing','0'), coalesce(p->>'months_removed','0')
+                 from (select payload->'$k' p from app_documents where document_key = 'period_rebuild') x where p is not null"
+            done
+            q "select 'saved', updated_at from app_documents where document_key = 'period_rebuild'"
             h "reference series (indices, FX, crypto: price/reference.go), by calendar: the last refresh; missing = no bars at all, behind = without the session's bar"
             echo "calendar | session | at | series | updated | failed | done | missing | behind"
             q "select g.key, g.value->>'session', g.value->>'at', jsonb_array_length(g.value->'symbols'), g.value->>'updated', g.value->>'failed', g.value->>'done',

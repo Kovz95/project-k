@@ -127,6 +127,11 @@ func periodCases() []fixtureCase {
 		}},
 		{"days in any order; a date that doesn't parse is left out", append(shuffled, day("2026-06-3x", 1, 1, 1, 1, 1))},
 		{"one day alone", []DayBar{day("2026-07-15", 5, 6, 4, 5.5, 77)}},
+		{"a day without an open, high or low (0, as a NULL reads) at a period's start, inside and alone", []DayBar{
+			day("2026-08-03", 0, 0, 0, 10, 5), day("2026-08-04", 10.2, 10.8, 9.9, 10.5, 6), day("2026-08-05", 10.5, 11, 10.1, 10.7, 7),
+			day("2026-08-10", 10.7, 11.2, 10.4, 11, 8), day("2026-08-11", 0, 0, 0, 11.1, 0), day("2026-08-12", 11.1, 11.5, 10.9, 11.4, 9),
+			day("2026-08-17", 0, 0, 0, 11.6, 0),
+		}},
 		{"a seeded history: gaps, weekend sessions, 0 lows", seeded()},
 	}
 	out := make([]fixtureCase, 0, len(cases))
@@ -211,6 +216,13 @@ func TestPeriodBarsRule(t *testing.T) {
 	}
 	if p := MonthlyBars([]DayBar{day("2026-12-07", 6, 7, 0, 6, 1)}); p[0].Low != 0 {
 		t.Errorf("a lone 0 low: %v", p[0].Low)
+	}
+	// The first open above 0: a period whose first day lacks one opens at the next day's.
+	if p := WeeklyBars([]DayBar{day("2026-12-07", 0, 7, 5, 6, 1), day("2026-12-08", 6.5, 7, 5, 6, 1)}); p[0].Open != 6.5 {
+		t.Errorf("a missing first open: %v", p[0].Open)
+	}
+	if p := WeeklyBars([]DayBar{day("2026-12-07", 0, 7, 5, 6, 1)}); p[0].Open != 0 {
+		t.Errorf("no open at all: %v", p[0].Open)
 	}
 	// Months are stamped with their last daily bar, oldest first.
 	m := MonthlyBars([]DayBar{day("2026-02-02", 1, 1, 1, 1, 1), day("2026-01-30", 1, 1, 1, 1, 1), day("2026-01-05", 1, 1, 1, 1, 1)})

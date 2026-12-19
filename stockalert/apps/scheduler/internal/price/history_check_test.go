@@ -24,8 +24,12 @@ type fakeStore struct {
 	daily   map[string]map[string]DailyRow
 	weekly  map[string]map[string]float64 // closes
 	monthly map[string]map[string]float64
-	docs    map[string][]byte
-	deleted int
+	// The rest of each weekly and monthly bar, by the same keys; a row's close
+	// is weekly's or monthly's, so a test can set a stale close alone.
+	weeklyRest  map[string]map[string]periodRest
+	monthlyRest map[string]map[string]periodRest
+	docs        map[string][]byte
+	deleted     int
 	// dividends: ticker -> ex-date -> amount
 	dividends map[string]map[string]float64
 	// statements: bulk daily writes made, rows removed by DeleteWeekly/MonthlyPricesNotIn
@@ -33,13 +37,27 @@ type fakeStore struct {
 	periodsRemoved  int
 }
 
+type periodRest struct {
+	Open, High, Low float64
+	Volume          int64
+}
+
+func setRest(m map[string]map[string]periodRest, ticker, d string, r periodRest) {
+	if m[ticker] == nil {
+		m[ticker] = map[string]periodRest{}
+	}
+	m[ticker][d] = r
+}
+
 func newFakeStore() *fakeStore {
 	return &fakeStore{
-		daily:     map[string]map[string]DailyRow{},
-		weekly:    map[string]map[string]float64{},
-		monthly:   map[string]map[string]float64{},
-		docs:      map[string][]byte{},
-		dividends: map[string]map[string]float64{},
+		daily:       map[string]map[string]DailyRow{},
+		weekly:      map[string]map[string]float64{},
+		monthly:     map[string]map[string]float64{},
+		weeklyRest:  map[string]map[string]periodRest{},
+		monthlyRest: map[string]map[string]periodRest{},
+		docs:        map[string][]byte{},
+		dividends:   map[string]map[string]float64{},
 	}
 }
 
@@ -66,6 +84,7 @@ func (s *fakeStore) BulkUpsertWeeklyPrices(_ context.Context, arg db.BulkUpsertW
 	}
 	for i, d := range arg.WeekEndings {
 		s.weekly[arg.Ticker][day(d)] = arg.Closes[i]
+		setRest(s.weeklyRest, arg.Ticker, day(d), periodRest{arg.Opens[i], arg.Highs[i], arg.Lows[i], arg.Volumes[i]})
 	}
 	return int64(len(arg.WeekEndings)), nil
 }
@@ -76,6 +95,7 @@ func (s *fakeStore) BulkUpsertMonthlyPrices(_ context.Context, arg db.BulkUpsert
 	}
 	for i, d := range arg.MonthEndings {
 		s.monthly[arg.Ticker][day(d)] = arg.Closes[i]
+		setRest(s.monthlyRest, arg.Ticker, day(d), periodRest{arg.Opens[i], arg.Highs[i], arg.Lows[i], arg.Volumes[i]})
 	}
 	return int64(len(arg.MonthEndings)), nil
 }
@@ -162,7 +182,12 @@ func (s *fakeStore) GetWeeklyPricesBatch(_ context.Context, arg db.GetWeeklyPric
 	for _, t := range arg.Tickers {
 		for d, c := range s.weekly[t] {
 			date, _ := time.Parse("2006-01-02", d)
-			out = append(out, db.GetWeeklyPricesBatchRow{Ticker: t, WeekEnding: pgtype.Date{Time: date, Valid: true}, Close: c})
+			if d < day(arg.SinceDate) {
+				continue
+			}
+			r := s.weeklyRest[t][d]
+			out = append(out, db.GetWeeklyPricesBatchRow{Ticker: t, WeekEnding: pgtype.Date{Time: date, Valid: true}, Close: c,
+				Open: f8(r.Open), High: f8(r.High), Low: f8(r.Low), Volume: pgtype.Int8{Int64: r.Volume, Valid: true}})
 		}
 	}
 	return out, nil
@@ -173,7 +198,12 @@ func (s *fakeStore) GetMonthlyPricesBatch(_ context.Context, arg db.GetMonthlyPr
 	for _, t := range arg.Tickers {
 		for d, c := range s.monthly[t] {
 			date, _ := time.Parse("2006-01-02", d)
-			out = append(out, db.GetMonthlyPricesBatchRow{Ticker: t, MonthEnding: pgtype.Date{Time: date, Valid: true}, Close: c})
+			if d < day(arg.SinceDate) {
+				continue
+			}
+			r := s.monthlyRest[t][d]
+			out = append(out, db.GetMonthlyPricesBatchRow{Ticker: t, MonthEnding: pgtype.Date{Time: date, Valid: true}, Close: c,
+				Open: f8(r.Open), High: f8(r.High), Low: f8(r.Low), Volume: pgtype.Int8{Int64: r.Volume, Valid: true}})
 		}
 	}
 	return out, nil
@@ -201,6 +231,7 @@ func (s *fakeStore) UpsertWeeklyPrice(_ context.Context, arg db.UpsertWeeklyPric
 		}
 	}
 	s.weekly[arg.Ticker][day(arg.WeekEnding)] = arg.Close
+	setRest(s.weeklyRest, arg.Ticker, day(arg.WeekEnding), periodRest{arg.Open.Float64, arg.High.Float64, arg.Low.Float64, arg.Volume.Int64})
 	return nil
 }
 
@@ -214,6 +245,7 @@ func (s *fakeStore) UpsertMonthlyPrice(_ context.Context, arg db.UpsertMonthlyPr
 		}
 	}
 	s.monthly[arg.Ticker][day(arg.MonthEnding)] = arg.Close
+	setRest(s.monthlyRest, arg.Ticker, day(arg.MonthEnding), periodRest{arg.Open.Float64, arg.High.Float64, arg.Low.Float64, arg.Volume.Int64})
 	return nil
 }
 
@@ -231,6 +263,27 @@ func (s *fakeStore) DeleteDailyPricesOnDates(_ context.Context, arg db.DeleteDai
 
 func (s *fakeStore) ListStockMetadataForAlerts(context.Context) ([]db.ListStockMetadataForAlertsRow, error) {
 	return s.meta, nil
+}
+
+// LastDailyPerTicker: every ticker with daily bars, its exchange where it is listed.
+func (s *fakeStore) LastDailyPerTicker(context.Context) ([]db.LastDailyPerTickerRow, error) {
+	ex := map[string]pgtype.Text{}
+	for _, m := range s.meta {
+		ex[m.Symbol] = m.Exchange
+	}
+	var out []db.LastDailyPerTickerRow
+	for t, rows := range s.daily {
+		last := ""
+		for d := range rows {
+			if d > last {
+				last = d
+			}
+		}
+		if last != "" {
+			out = append(out, db.LastDailyPerTickerRow{Ticker: t, LastDate: pgDay(last), Exchange: ex[t]})
+		}
+	}
+	return out, nil
 }
 
 func (s *fakeStore) GetAppDocument(_ context.Context, key string) (db.AppDocument, error) {
@@ -258,10 +311,12 @@ func (s *fakeStore) put(t string, rows []DailyRow) {
 			Open: f8(r.Open), High: f8(r.High), Low: f8(r.Low), Close: r.Close, Volume: pgtype.Int8{Int64: r.Volume, Valid: true}})
 	}
 	for _, w := range resampleDailyToWeekly(rows) {
-		_ = s.UpsertWeeklyPrice(context.Background(), db.UpsertWeeklyPriceParams{Ticker: t, WeekEnding: pgtype.Date{Time: w.WeekEnding, Valid: true}, Close: w.Close})
+		_ = s.UpsertWeeklyPrice(context.Background(), db.UpsertWeeklyPriceParams{Ticker: t, WeekEnding: pgtype.Date{Time: w.WeekEnding, Valid: true},
+			Open: f8(w.Open), High: f8(w.High), Low: f8(w.Low), Close: w.Close, Volume: pgtype.Int8{Int64: w.Volume, Valid: true}})
 	}
 	for _, mo := range resampleDailyToMonthly(rows) {
-		_ = s.UpsertMonthlyPrice(context.Background(), db.UpsertMonthlyPriceParams{Ticker: t, MonthEnding: pgtype.Date{Time: mo.MonthEnding, Valid: true}, Close: mo.Close})
+		_ = s.UpsertMonthlyPrice(context.Background(), db.UpsertMonthlyPriceParams{Ticker: t, MonthEnding: pgtype.Date{Time: mo.MonthEnding, Valid: true},
+			Open: f8(mo.Open), High: f8(mo.High), Low: f8(mo.Low), Close: mo.Close, Volume: pgtype.Int8{Int64: mo.Volume, Valid: true}})
 	}
 }
 
@@ -428,7 +483,7 @@ func TestHistoryCheckRewritesTheOldLevel(t *testing.T) {
 	if saved.Current != nil || p == nil || p.Finished == nil {
 		t.Fatalf("the pass should be finished: %+v", saved)
 	}
-	want := historyPass{Checked: 3, Agreed: 1, Rewritten: 1, Unclear: 1, DaysDeleted: 1, WeeksRebuilt: 1}
+	want := historyPass{Checked: 3, Agreed: 1, Rewritten: 1, Unclear: 1, DaysDeleted: 1, WeeksRebuilt: 1, WeeksDiffer: 1}
 	got := *p
 	got.Started, got.Finished, got.After = time.Time{}, nil, ""
 	if got != want {

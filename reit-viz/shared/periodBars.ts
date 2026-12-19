@@ -8,8 +8,9 @@
 // - A week runs Monday to Sunday: a real weekend session (India, crypto) joins the week it ends. The store stamps it
 //   with its Friday (`end`).
 // - A month is the calendar month, stamped with its last daily bar.
-// - A period's bar: its first day's open, its highest high, its lowest low above 0 (0 when no day has one: FMP
-//   writes 0 for a low it lacks), its last close, its volumes summed.
+// - A period's bar: its first open above 0, its highest high, its lowest low above 0, its last close, its volumes
+//   summed. FMP writes 0 for a value it lacks and the store's writers read a NULL as 0 (the copy holds it as NaN): the
+//   open and the low skip such a day, and a missing high never wins. With no day that has one, the first day's.
 //
 // viz draws a period at its last daily bar (`last`), so a weekly candle lands on a day the chart already has; the
 // store's stamp is `end`. The values are the same.
@@ -129,9 +130,16 @@ export interface PeriodValues {
 /** One period's bar from the days [start, end] (calendar.periodOf). */
 export function periodValues(c: DailyColumns, start: number, end: number): PeriodValues {
   const opens = c.opens ?? c.closes, highs = c.highs ?? c.closes, lows = c.lows ?? c.closes, vols = c.volumes;
+  let open = opens[start];
+  for (let i = start; i <= end; i++) {
+    if (opens[i] > 0) {
+      open = opens[i];
+      break;
+    }
+  }
   let high = highs[start], low = lows[start], lowAbove0 = NaN, volume = 0;
   for (let i = start; i <= end; i++) {
-    if (i > start && highs[i] > high) high = highs[i];
+    if (highs[i] > high || Number.isNaN(high)) high = highs[i];
     if (lows[i] < low) low = lows[i];
     if (lows[i] > 0 && (Number.isNaN(lowAbove0) || lows[i] < lowAbove0)) lowAbove0 = lows[i];
     const v = vols?.[i];
@@ -139,7 +147,7 @@ export function periodValues(c: DailyColumns, start: number, end: number): Perio
   }
   const lastVolume = vols?.[end];
   return {
-    open: opens[start],
+    open,
     high,
     low: lowAbove0 > 0 ? lowAbove0 : low,
     close: c.closes[end],
