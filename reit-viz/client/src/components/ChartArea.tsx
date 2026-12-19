@@ -162,6 +162,8 @@ interface Annotation {
 interface ChartAreaProps {
   plottedSeries: PlottedSeries[];
   panes: PaneInfo[];
+  /** Draw today's session so far apart on each pane (ChartPane `liveDay`): Charts only. */
+  liveDay?: boolean;
   /** Temporary research view (a research "Plot on Charts") — shows a banner
    *  with "Restore my layout". null/undefined = normal Charts. */
   researchView?: { label: string; seriesLabel: string; ticker: string; activatedAt?: number; range?: string; source?: string; periods?: RegimeBand[] } | null;
@@ -318,6 +320,7 @@ export default function ChartArea({
   onPaneFreqChange,
   onPaneTransformChange,
   onPaneLogChange,
+  liveDay = false,
   activeTicker,
   activeTickerLabel,
   chartConfig,
@@ -3411,6 +3414,7 @@ export default function ChartArea({
                   activeTicker={paneTicker}
                   chartConfig={chartConfig}
                   intraday={isIntraday}
+                  liveDay={liveDay}
                   spacerTimes={freqView ? freqView.spacerTimes : null}
                   activeIndicators={indicatorsMap[pane.id] || EMPTY_INDICATORS}
                   timeRange={timeRange}

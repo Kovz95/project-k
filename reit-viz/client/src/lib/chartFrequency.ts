@@ -13,7 +13,7 @@
 import type { IntradayBar } from "@/lib/fetchIntradayBars";
 import { closeRatioPair, keepRatioTag, resampleRatio } from "@/lib/ratioCandles";
 import { periodCandles } from "@/lib/periodCandles";
-import { weekNumber } from "@shared/periodBars";
+import { dayNumber, periodOfDay, weekNumber } from "@shared/periodBars";
 import { finishRuleFor, splitForming, utcToday, type FinishRule } from "@shared/formingPeriod";
 
 export type ChartFrequency = "hourly" | "daily" | "weekly" | "monthly";
@@ -85,14 +85,46 @@ export function splitFormingSeries<T extends TimeValue>(points: T[], freq: "week
   return splitForming(points, freq, rule);
 }
 
+/** The bar size a forming bar is: today's session (from the live quote, lib/liveBar.ts), or a week or month. */
+export type FormingPeriod = "daily" | "weekly" | "monthly";
 /** A price line's point still forming, kept beside its finished points (PlottedSeries.forming). */
-export type FormingPoint = { time: string; value: number; period: "weekly" | "monthly" };
+export type FormingPoint = { time: string; value: number; period: FormingPeriod };
 /** The candle still forming, kept beside the finished ones. */
-export type FormingCandle = { bar: OhlcBar; period: "weekly" | "monthly" };
+export type FormingCandle = { bar: OhlcBar; period: FormingPeriod };
 
 /** The label a forming bar carries on the chart. */
-export function formingTitle(period: "weekly" | "monthly"): string {
-  return period === "weekly" ? "Week forming" : "Month forming";
+export function formingTitle(period: FormingPeriod): string {
+  return period === "daily" ? "Day forming" : period === "weekly" ? "Week forming" : "Month forming";
+}
+
+/** The pane's candle still forming once today's session so far (lib/liveBar.ts `LiveBar`) is in it: on a daily pane
+ *  the session itself, at a week or month the period's forming candle with the session folded in (opened by the
+ *  period's first finished day, the session's high, low and last price on top), or the session alone as a new period's
+ *  first day. `finalBars` are the finished bars the pane draws, `forming` the period split off them. A session the bars
+ *  already hold (the date axis has it) changes nothing. A session in a later period than a forming one (a holiday the
+ *  finishing rule didn't know) leaves the forming one as it is. */
+export function withLiveBar(
+  finalBars: OhlcBar[] | null | undefined,
+  forming: FormingCandle | null,
+  live: { time: string; open: number; high: number; low: number; close: number; volume?: number } | null | undefined,
+  period: FormingPeriod,
+): FormingCandle | null {
+  if (!live) return forming;
+  const lastFinal = finalBars?.length ? String(finalBars[finalBars.length - 1].time) : "";
+  const lastDay = forming && String(forming.bar.time) > lastFinal ? String(forming.bar.time) : lastFinal;
+  if (!lastDay || live.time <= lastDay) return forming;
+  const bar: OhlcBar = { time: live.time, open: live.open, high: live.high, low: live.low, close: live.close, ...(live.volume !== undefined ? { volume: live.volume } : {}) };
+  if (period === "daily") return { bar, period };
+  const p = periodOfDay(dayNumber(live.time), period);
+  if (forming) {
+    if (periodOfDay(dayNumber(String(forming.bar.time)), period) !== p) return forming;
+    const f = forming.bar;
+    const volume = f.volume !== undefined && live.volume !== undefined ? f.volume + live.volume : undefined;
+    return { bar: { time: live.time, open: f.open, high: Math.max(f.high, live.high), low: Math.min(f.low, live.low), close: live.close, ...(volume !== undefined ? { volume } : {}) }, period };
+  }
+  // The newest finished bar's period is over (else it would be forming): the session opens a new one.
+  if (lastFinal && periodOfDay(dayNumber(lastFinal), period) >= p) return null;
+  return { bar, period };
 }
 
 /** A price line: a stock's close (its pane's own or a compared one) or a pair's price ratio. Its period still forming

@@ -89,8 +89,9 @@ import {
   type PublishedSource,
 } from "@/lib/indicatorLines";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
-import { downsampleSeries, downsampleOhlc, isPriceLine, splitFormingOhlc, splitFormingSeries, splitPaneForming, formingTitle, type FormingPoint } from "@/lib/chartFrequency";
+import { downsampleSeries, downsampleOhlc, isPriceLine, splitFormingOhlc, splitFormingSeries, splitPaneForming, formingTitle, withLiveBar, type FormingPoint } from "@/lib/chartFrequency";
 import { finishRuleFor } from "@shared/formingPeriod";
+import { useLiveBar } from "@/lib/liveBar";
 import { inferMacroFreq, isMacroSeries, macroPeriodLabel, type MacroFreq } from "@/lib/macroOverlay";
 import { useIndicatorColors } from "@/lib/indicatorColorsContext";
 import { GradientLinePrimitive } from "@/lib/gradientLinePrimitive";
@@ -910,6 +911,9 @@ interface ChartPaneProps {
   /** Hourly-frequency mode: series use epoch-second times; date-keyed extras
    *  (seeds, annotations, quarter shading) are skipped. */
   intraday?: boolean;
+  /** Draw today's session so far (the live quote, lib/liveBar.ts) apart after the finished bars, and fold it into
+   *  the week or month still forming. Never read by an indicator. Charts' own panes only. */
+  liveDay?: boolean;
   /** Override for the invisible spacer axis (non-daily frequencies). When set,
    *  the pane's shared time axis uses these times instead of the global daily
    *  date list, keeping logical-range sync aligned across panes. */
@@ -2463,6 +2467,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   onLogScaleChange,
   series: paneSeriesIn,
   ohlcData: ohlcDataIn,
+  liveDay = false,
   activeTicker,
   chartConfig,
   activeIndicators,
@@ -2526,6 +2531,10 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   );
   const paneSeries = hostSplit.series;
   const ohlcData = hostSplit.ohlc;
+  // Today's session so far, for a stock's own candles (a pair's ratio has no one quote).
+  const liveBar = useLiveBar(
+    liveDay && !intraday && activeTicker && !paneSeriesIn.some((s: any) => closeRatioPair(s)) ? activeTicker : null,
+  );
   // A broadcast from another host's panes (see eventScope) is not for this one.
   const inScope = (ev: Event) => (((ev as CustomEvent).detail?.scope as string | undefined) ?? "") === eventScope;
   const containerRef = useRef<HTMLDivElement>(null);
@@ -2845,10 +2854,12 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     // Candles follow the close series' (or a pair's price ratio's) own frequency when set, else the pane chip.
     const closeS = paneSeries.find((s: any) => (s.metric === "close" && s.ticker === activeTicker) || closeRatioPair(s));
     const f = closeS ? seriesFreqEff(closeS) : paneFreqEff;
-    if (!f || !Array.isArray(ohlcDataIn) || ohlcDataIn.length === 0) return { data: ohlcData, forming: hostSplit.forming };
+    if (!f || !Array.isArray(ohlcDataIn) || ohlcDataIn.length === 0) {
+      return { data: ohlcData, forming: withLiveBar(ohlcData as any, hostSplit.forming, liveBar, hostPeriod ?? "daily") };
+    }
     const { final, forming } = splitFormingOhlc(downsampleOhlc(ohlcDataIn as any, f), f, finishRuleFor((closeS && closeRatioPair(closeS)) || activeTicker));
-    return { data: final, forming: forming ? { bar: forming, period: f } : null };
-  }, [ohlcData, ohlcDataIn, hostSplit, paneSeries, activeTicker, seriesFreqEff, paneFreqEff]);
+    return { data: final, forming: withLiveBar(final, forming ? { bar: forming, period: f } : null, liveBar, f) };
+  }, [ohlcData, ohlcDataIn, hostSplit, hostPeriod, paneSeries, activeTicker, seriesFreqEff, paneFreqEff, liveBar]);
   const freqOhlcData = freqOhlc.data;
   const formingCandle = freqOhlc.forming;
   // The pane's label row names the period still forming, when there is one.
@@ -5070,7 +5081,10 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         formingSeriesRef.current.push(fc);
       }
       for (const ps of transformedPaneSeries) {
-        const fp = (ps as { forming?: FormingPoint }).forming;
+        // The pane's own close takes the forming candle's (today's session folded in) where there is one.
+        const fp: FormingPoint | undefined = formingCandle && ps.metric === "close" && ps.ticker === activeTicker
+          ? { time: String(formingCandle.bar.time), value: formingCandle.bar.close, period: formingCandle.period }
+          : (ps as { forming?: FormingPoint }).forming;
         if (!fp || !ps.visible || (candleOn && ps === closePs) || !Number.isFinite(fp.value)) continue;
         let scale = "right";
         try { scale = seriesMapRef.current.get(ps.id)?.options().priceScaleId || "right"; } catch {}
@@ -6839,7 +6853,9 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         {formingPeriod && (
           <span
             className="text-[10px] text-muted-foreground dark:text-muted-foreground/85 border border-dashed border-border rounded px-1 py-0.5 whitespace-nowrap"
-            title={`The ${formingPeriod === "weekly" ? "week" : "month"} still forming is drawn apart from the finished bars (a hollow candle, or a dot after a price line). Indicators read finished ${formingPeriod === "weekly" ? "weeks" : "months"} only, as alerts do.`}
+            title={formingPeriod === "daily"
+              ? "Today's session so far, from the live quote, is drawn apart from the finished days (a hollow candle, or a dot after the price line). Indicators read finished days only, as alerts do; the day joins them once it is final."
+              : `The ${formingPeriod === "weekly" ? "week" : "month"} still forming is drawn apart from the finished bars (a hollow candle, or a dot after a price line)${liveBar ? ", today's session so far folded in" : ""}. Indicators read finished ${formingPeriod === "weekly" ? "weeks" : "months"} only, as alerts do.`}
             data-testid={`pane-forming-${paneId}`}
           >
             {formingTitle(formingPeriod)}

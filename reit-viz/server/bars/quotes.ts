@@ -39,10 +39,22 @@ export function marketStateOf(fmpExchange: string, nowUtc: number, holidays?: Ho
 
 export interface HeldQuote { symbol: string; invert: boolean; currency?: string }
 
+/** The calendar day of a quote's last trade in its exchange's zone (crypto: UTC), or null where unknown (FX, whose
+ *  day ends at 17:00 New York, and an exchange viz's table lacks). */
+export function quoteDayOf(fmpExchange: string, timestampSec: unknown): string | null {
+  if (typeof timestampSec !== "number" || !Number.isFinite(timestampSec) || timestampSec <= 0) return null;
+  const ex = String(fmpExchange || "").toUpperCase();
+  if (ex === "CRYPTO") return new Date(timestampSec * 1000).toISOString().slice(0, 10);
+  const def = EXCHANGES.find((e) => e.id === FMP_EXCHANGE[ex]);
+  return def ? dateInZone(timestampSec * 1000, def.tz) : null;
+}
+
 /** One live quote from an FMP quote row, named as asked; a rate held the other way round is inverted. */
 export function quoteFromFmp(asked: string, row: any, held: HeldQuote, currency: string | null, nowUtc: number, holidays?: HolidayMap): LiveQuote {
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null);
   const inv = (v: number | null) => (v !== null && held.invert ? 1 / v : v);
+  // Inverted, the day's high is the held quote's low over one.
+  const [hi, lo] = held.invert ? [row?.dayLow, row?.dayHigh] : [row?.dayHigh, row?.dayLow];
   return {
     symbol: asked,
     last: inv(num(row?.price)),
@@ -51,6 +63,11 @@ export function quoteFromFmp(asked: string, row: any, held: HeldQuote, currency:
     currency,
     marketState: marketStateOf(row?.exchange, nowUtc, holidays),
     source: "fmp",
+    day: quoteDayOf(row?.exchange, row?.timestamp),
+    open: inv(num(row?.open)),
+    high: inv(num(hi)),
+    low: inv(num(lo)),
+    volume: typeof row?.volume === "number" && Number.isFinite(row.volume) && row.volume >= 0 ? row.volume : null,
   };
 }
 

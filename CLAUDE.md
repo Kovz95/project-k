@@ -273,7 +273,10 @@ first line still names the Next file they came from. How it fits together:
       daily bar (US holidays known, crypto's week ends Sunday), or the period over. `resampleIndicatorBars` leaves the
       forming one out (`finish: null` keeps it), and ChartPane splits it off its weekly and monthly bars before anything
       reads them (`splitPaneForming`): drawn apart, a hollow candle or a dot, labelled "Week forming" / "Month
-      forming". MiniChart likewise. A new Charts resampler splits it too. Tests: `forming-bars`.
+      forming". MiniChart likewise. A new Charts resampler splits it too. While a market trades, Charts' panes draw
+      today's session so far apart the same way ("Day forming", folded into the week or month forming), from the live
+      quote, which now carries its session's day and bar (`lib/liveBar.ts`, `withLiveBar`; ChartPane's `liveDay`).
+      Tests: `forming-bars`.
     - Chart says' nightly run reads its Global names from the copy where the hub would answer from it
       (`storeDailySymbol`), else from the Yahoo cache files, which aren't refreshed for names the copy answers.
     - One file per ticker and kind (`format.ts`: raw typed arrays), and a manifest (`store.ts`).
