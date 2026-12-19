@@ -22,7 +22,7 @@ import { computeKalmanTrend, computeCusumChangePoints, computeHmmRegimes } from 
 import type { OhlcBar } from "./indicators";
 import { periodCandles } from "./periodCandles";
 import { keepRatioTag, resampleRatio } from "./ratioCandles";
-import { finishRuleFor, splitForming, type FinishRule } from "@shared/formingPeriod";
+import { finishRuleForDates, splitForming, type FinishRule } from "@shared/formingPeriod";
 import { alertSeriesFor } from "@/stock-alerts/viz/alert-series/alert-series";
 import { ENGINE_INDICATORS, engineLinesOf } from "./engineIndicators";
 import { MA_TYPES } from "./maEngine";
@@ -150,16 +150,17 @@ export type RegistryIndicatorState = {
  *  only data available by that date — no lookahead). A pair's candles are each leg's own periods, divided, as the
  *  engine's (lib/ratioCandles).
  *  Finished periods only (F1, shared/formingPeriod.ts): an indicator never reads the week or month still forming, as
- *  an alert never does. `finish` says when a period is finished (default: today, no holidays known); null keeps the
- *  forming one, for a reading that asks for it by name. */
+ *  an alert never does. `finish` says when a period is finished (default: today, no holidays known, every day a session
+ *  when the bars hold weekend days: finishRuleForDates); null keeps the forming one, for a reading that asks for it
+ *  by name. */
 export function resampleIndicatorBars(
   bars: OhlcBar[],
   freq: "weekly" | "monthly",
-  finish: FinishRule | null = finishRuleFor(null),
+  finish?: FinishRule | null,
 ): OhlcBar[] {
   const out = resampleRatio(bars, freq, resampleBarsPlain) ?? resampleBarsPlain(bars, freq);
-  if (!finish || out === bars) return out;
-  const { final } = splitForming(out, freq, finish);
+  if (finish === null || out === bars) return out;
+  const { final } = splitForming(out, freq, finish ?? finishRuleForDates(bars.slice(-60).map((b) => String(b.time))));
   return final === out ? out : keepRatioTag(out, final);
 }
 

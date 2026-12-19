@@ -15,7 +15,7 @@ import {
 
 const fmtSigned = (v: number, dp = 2) => `${v >= 0 ? "+" : ""}${v.toFixed(dp)}`;
 
-import { downsampleSeries } from "@/lib/chartFrequency";
+import { downsampleSeries, finishedPeriods } from "@/lib/chartFrequency";
 
 /** Monthly-bar preset: windows/horizons in MONTHS (36mo pctile window, 1-bar
  *  step, 1/3/6-month horizons) — the kernel is bar-agnostic. */
@@ -57,8 +57,10 @@ export default function SIBacktestModal({ ticker, name, onClose, metric = "Short
   const result = useMemo(() => {
     if (!data) return null;
     try {
-      const sig = barMode === "monthly" ? (downsampleSeries(data.si as any, "monthly") as TV[]) : data.si;
-      const px = barMode === "monthly" ? (downsampleSeries(data.close as any, "monthly") as TV[]) : data.close;
+      // Finished months only (F1): the month still forming is no month's reading yet (its "today" state is last month's).
+      const days = (data.close as TV[]).slice(-60).map((p) => String(p.time));
+      const sig = barMode === "monthly" ? (finishedPeriods(downsampleSeries(data.si as any, "monthly"), "monthly", days) as TV[]) : data.si;
+      const px = barMode === "monthly" ? (finishedPeriods(downsampleSeries(data.close as any, "monthly"), "monthly", days) as TV[]) : data.close;
       return runSIVerdictBacktest(sig, px, params);
     } catch { return null; }
   }, [data, params, barMode]);

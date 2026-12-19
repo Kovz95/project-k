@@ -17,6 +17,7 @@
 // 10 / 30 / 40-week form). Too little history → criterion `pass: null`, never a fail.
 import { smaSeries } from "@/lib/maEngine";
 import { downsampleOhlc } from "@/lib/chartFrequency";
+import { finishRuleForDates, splitForming, type FinishRule } from "@shared/formingPeriod";
 
 export type TrendFrame = "daily" | "weekly" | "monthly";
 
@@ -170,10 +171,14 @@ export function frameOfDates(dates: string[]): TrendFrame | null {
 }
 
 /** Daily bars → the frame's bars (weekly / monthly via the Charts downsampler). */
-export function toFrameBars(bars: TrendBar[], frame: TrendFrame): TrendBar[] {
+/** Daily bars in a frame's periods: finished weeks or months only (F1, shared/formingPeriod.ts: the one still forming
+ *  is left out, as an alert never reads it; `finish: null` keeps it, default today and the bars' own days). */
+export function toFrameBars(bars: TrendBar[], frame: TrendFrame, finish?: FinishRule | null): TrendBar[] {
   if (frame === "daily") return bars;
   const ohlc = bars.map((b) => ({ time: b.time, open: b.close, high: b.high ?? b.close, low: b.low ?? b.close, close: b.close }));
-  return downsampleOhlc(ohlc as any, frame).map((b: any) => ({ time: b.time, close: b.close, high: b.high, low: b.low }));
+  const out = downsampleOhlc(ohlc as any, frame).map((b: any) => ({ time: b.time, close: b.close, high: b.high, low: b.low }));
+  if (finish === null) return out;
+  return splitForming(out, frame, finish ?? finishRuleForDates(bars.slice(-60).map((b) => String(b.time)))).final;
 }
 
 /** What the grade reads on each bar. The door (lib/engine/charts gradeTrendTemplate) fills it from the engine's

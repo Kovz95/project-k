@@ -379,10 +379,9 @@ function assembleBundle(label: string, daily0: DailySeriesInput, hourlyBars: Int
   const weekly = mkTf("W", w.dates, w.opens, w.highs, w.lows, w.closes);
   const weeklyEndDates = w.dates;
   const weeklyDailyIndexMap = w.dailyIndexMap;
-  const lastEnd = weeklyEndDates[weeklyEndDates.length - 1];
-  // getUTCDay: 5 = Friday. weeklyDownsample flushes a trailing partial week,
-  // so a non-Friday final bar means "this week, still forming".
-  const lastWeeklyComplete = !!lastEnd && new Date(lastEnd + "T00:00:00Z").getUTCDay() === 5;
+  // weeklyDownsample gives finished weeks and months only (F1, shared/formingPeriod.ts): the newest is complete. (A
+  // "last bar is a Friday" test here dropped a finished week that ended on a Thursday holiday.)
+  const lastWeeklyComplete = weeklyEndDates.length > 0;
 
   // Monthly derived the same way (calendar-month buckets).
   const m = weeklyDownsample({
@@ -397,7 +396,7 @@ function assembleBundle(label: string, daily0: DailySeriesInput, hourlyBars: Int
   const monthly = mkTf("M", m.dates, m.opens, m.highs, m.lows, m.closes);
   const monthlyEndDates = m.dates;
   const monthlyDailyIndexMap = m.dailyIndexMap;
-  const lastMonthlyComplete = isMonthComplete(monthlyEndDates[monthlyEndDates.length - 1] ?? "");
+  const lastMonthlyComplete = monthlyEndDates.length > 0;
 
   // Hourly (may be unavailable/thin — Yahoo 60m, raw closes).
   let hourly: TfSeries | null = null;

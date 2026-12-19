@@ -3,6 +3,7 @@
 // computeKeyTechnicals on the trailing `window`, the Fibonacci swing of the
 // trailing `fibLookback`, and gaps not yet filled by m.
 import { computeKeyTechnicals, trendlineValueAt } from "@/lib/keyTechnicals";
+import { finishRuleForDates, formingCount } from "@shared/formingPeriod";
 import { computeFibSwing, FIB_RETRACEMENTS } from "@/lib/fibAnalysis";
 import { detectGaps, type GapEvent } from "@/lib/gapAnalysis";
 import { atrSeries } from "@/lib/engine/charts";
@@ -30,6 +31,10 @@ export function weeklyLRBars(b: LRBars): LRBars {
     if (b.highs[i] > out.highs[j]) out.highs[j] = b.highs[i];
     if (b.lows[i] < out.lows[j]) out.lows[j] = b.lows[i];
     out.closes[j] = b.closes[i]; out.adj[j] = b.adj[i];
+  }
+  // Finished weeks only (F1, shared/formingPeriod.ts): the week still forming is left out, as an alert leaves it.
+  if (out.dates.length && formingCount(out.dates[out.dates.length - 1].slice(0, 10), "weekly", finishRuleForDates(b.dates.slice(-60)))) {
+    for (const a of [out.dates, out.opens, out.highs, out.lows, out.closes, out.adj] as unknown[][]) a.pop();
   }
   return out;
 }

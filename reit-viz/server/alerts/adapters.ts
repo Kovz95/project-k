@@ -85,7 +85,7 @@ const analogSetup: Adapter = async (spec) => {
   const { loadExternal } = await import("@/lib/analogExternal");
   const { fetchTickerOHLCV } = await import("@/lib/fetchTickerOHLCV");
   const { MEASURE_BY_ID, formatReading, measureName } = await import("@/lib/analogMeasures");
-  const { downsampleOhlc } = await import("@/lib/chartFrequency");
+  const { downsampleOhlc, finishedPeriods } = await import("@/lib/chartFrequency");
   const { ratioOhlcv } = await import("@/lib/analogPair");
   // The page's bar size (absent = daily, every alert saved before 2026-11-20): the bands were
   // read on these bars, so check them on the same bars, resampled exactly as the page does.
@@ -101,7 +101,8 @@ const analogSetup: Adapter = async (spec) => {
     const o = legB ? ratioOhlcv(raw, legB) : raw;
     if (!o.dates.length) { noteSkipped(ticker); continue; }
     const daily = o.dates.map((time, i) => ({ time, open: o.opens[i], high: o.highs[i], low: o.lows[i], close: o.closes[i] }));
-    const bars = freq ? downsampleOhlc(daily, freq) : daily;
+    // Finished weeks or months only (F1), as the page reads them now.
+    const bars = freq ? finishedPeriods(downsampleOhlc(daily, freq), freq, o.dates) : daily;
     const times = bars.map((b) => String(b.time));
     const bands = [];
     for (const b of spec.bands) bands.push({ ...b, extra: await loadExternal(b.measure, b.params, ticker, times) });

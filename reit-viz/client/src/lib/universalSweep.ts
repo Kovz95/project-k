@@ -373,6 +373,8 @@ function resampleBundleAll(b: SeriesBundle, mode: "weekly" | "monthly"): SeriesB
       opens: b.opens ?? b.closes, volumes: b.volumes ?? [],
     },
     mode,
+    // Every period: resampleBundle drops the one forming by its own rule (with the market's holidays).
+    null,
   );
   const map = ds.dailyIndexMap;
   return {

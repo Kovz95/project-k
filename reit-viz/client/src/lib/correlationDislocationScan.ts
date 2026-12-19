@@ -27,7 +27,7 @@
 
 import { resolveSeriesDataStatic, DataPoint } from "./macroStatic";
 import { fetchIntradayBars } from "./fetchIntradayBars";
-import { downsampleSeries } from "./chartFrequency";
+import { downsampleSeries, finishedPeriods } from "./chartFrequency";
 import {
   alignKeyed, idioGroupRows, legMoveStats, logReturnsKeyed, scanPairRow,
   type DislocationRow, type DislocationScanResult, type IdioRow, type LegAligner, type ScanMode, type ScanParams, type ScanLeg, type ScanTF,
@@ -127,7 +127,8 @@ export async function runDislocationScan(opts: DislocationScanOptions): Promise<
     try {
       const daily = await (loadDaily ? loadDaily(ticker) : resolveSeriesDataStatic(`${ticker}:close`));
       if (!daily || daily.length < window + 40) return null;
-      const weekly = downsampleSeries(daily as DataPoint[], "weekly");
+      // Finished weeks only (F1): the scan's weekly ρ is the last finished week's, as an alert would read it.
+      const weekly = finishedPeriods(downsampleSeries(daily as DataPoint[], "weekly"), "weekly", (daily as DataPoint[]).slice(-60).map((p) => String(p.time)));
       let hourlyPts: { time: string; value: number }[] = [];
       if (mode === "crossTF") {
         try {

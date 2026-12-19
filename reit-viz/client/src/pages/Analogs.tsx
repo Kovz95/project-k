@@ -32,7 +32,7 @@ import { metricView } from "@/lib/metricView";
 import { normalizeMetricParam, carryForwardOntoDates, type ChangeMode, type ChangeUnitLabel } from "@shared/metricChange";
 import { densityGate } from "@shared/metricDensity";
 import { fmtOutcome, outUnit, diffUnit, type AnalogOutcome } from "@/lib/analogOutcome";
-import { downsampleOhlc, downsampleSeries } from "@/lib/chartFrequency";
+import { downsampleOhlc, downsampleSeries, finishedPeriods } from "@/lib/chartFrequency";
 import { createSweepPool, untilAborted } from "@/lib/sweepPool";
 import { usePersistedState } from "@/lib/persistedState";
 import { useAlertApply } from "@/lib/alerts";
@@ -385,7 +385,8 @@ export default function Analogs() {
       }
       const keep = dates.filter((d) => !cfg.asOf || d <= cfg.asOf).length;
       const daily: OhlcBar[] = dates.slice(0, keep).map((time, i) => ({ time, open: opens[i], high: highs[i], low: lows[i], close: closes[i] }));
-      const bars = cfg.freq === "daily" ? daily : downsampleOhlc(daily, cfg.freq);
+      // Finished weeks or months only, as of the reading's day (F1): today's reading is the last finished period's.
+      const bars = cfg.freq === "daily" ? daily : finishedPeriods(downsampleOhlc(daily, cfg.freq), cfg.freq, dates.slice(0, keep), cfg.asOf);
       return { key: dataKey, bars, prices: pricesFor(bars, dates.slice(0, keep), adj.slice(0, keep), cfg.freq) };
     };
     load().then((s) => { if (live) setSeries(s); }).catch((e) => { if (live) setSeries({ key: dataKey, bars: [], prices: [], error: e?.message ?? "Couldn't load prices." }); });

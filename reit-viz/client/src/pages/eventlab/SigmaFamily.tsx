@@ -1125,12 +1125,14 @@ export default function SigmaFamily({ onOpenStudy }: {
         });
         let closes: number[] = (item.values || []).map((v: number | null) => v ?? NaN);
         if (effFreq !== "daily") {
-          // Collapse to one close per week/month (last bar of each bucket).
-          closes = weeklyDownsamplePrices(closes, item.dates || [], effFreq).prices;
+          // Collapse to one close per week/month (last bar of each bucket). The period still forming is kept: the
+          // live move is the period so far (formingTail); σ and the percentile history read the closed ones.
+          closes = weeklyDownsamplePrices(closes, item.dates || [], effFreq, null).prices;
         }
+        const tail = formingOf((item.dates || [])[(item.dates || []).length - 1]);
         const { sigmaDaily, sigmaEwmaDaily, hvWindow } = computeVolAndDistribution(
           closes,
-          closes.length - 1,
+          closes.length - (tail ? 2 : 1),
           lookbackDays,
           horizonN,
           lvl,
@@ -1141,7 +1143,7 @@ export default function SigmaFamily({ onOpenStudy }: {
           sector: item.sector || "",
           subindustry: item.subindustry || "",
           closes,
-          formingTail: formingOf((item.dates || [])[(item.dates || []).length - 1]),
+          formingTail: tail,
           last: null,
           previousClose: null,
           quoteTime: null,
@@ -1201,11 +1203,12 @@ export default function SigmaFamily({ onOpenStudy }: {
               const dates = (hist.dates || []).slice(-minBars);
               if (closes.length < 2) { failed.push(tk); return; }
               if (effFreq !== "daily") {
-                closes = weeklyDownsamplePrices(closes, dates, effFreq).prices;
+                closes = weeklyDownsamplePrices(closes, dates, effFreq, null).prices;
               }
+              const tail = formingOf(dates[dates.length - 1]);
               const { sigmaDaily, sigmaEwmaDaily, hvWindow } = computeVolAndDistribution(
                 closes,
-                closes.length - 1,
+                closes.length - (tail ? 2 : 1),
                 lookbackDays,
                 horizonN,
               );
@@ -1215,7 +1218,7 @@ export default function SigmaFamily({ onOpenStudy }: {
                 sector: "Custom",
                 subindustry: "",
                 closes,
-                formingTail: formingOf(dates[dates.length - 1]),
+                formingTail: tail,
                 last: null,
                 previousClose: null,
                 quoteTime: null,
@@ -1280,11 +1283,12 @@ export default function SigmaFamily({ onOpenStudy }: {
               const dates = joinedDates.slice(-minBars);
               if (closes.length < 2) { failed.push(pair); return; }
               if (effFreq !== "daily") {
-                closes = weeklyDownsamplePrices(closes, dates, effFreq).prices;
+                closes = weeklyDownsamplePrices(closes, dates, effFreq, null).prices;
               }
+              const tail = formingOf(dates[dates.length - 1]);
               const { sigmaDaily, sigmaEwmaDaily, hvWindow } = computeVolAndDistribution(
                 closes,
-                closes.length - 1,
+                closes.length - (tail ? 2 : 1),
                 lookbackDays,
                 horizonN,
               );
@@ -1294,7 +1298,7 @@ export default function SigmaFamily({ onOpenStudy }: {
                 sector: "Pair",
                 subindustry: "",
                 closes,
-                formingTail: formingOf(dates[dates.length - 1]),
+                formingTail: tail,
                 last: null,
                 previousClose: null,
                 quoteTime: null,
@@ -1341,10 +1345,12 @@ export default function SigmaFamily({ onOpenStudy }: {
               analogHistoryRef.current.set(sym, { dates: b.dates, closes: all });
               let closes = all.slice(-minBars);
               const barDates = b.dates.slice(-minBars);
-              if (effFreq !== "daily") closes = weeklyDownsamplePrices(closes, barDates, effFreq).prices;
-              const { sigmaDaily, sigmaEwmaDaily, hvWindow } = computeVolAndDistribution(closes, closes.length - 1, lookbackDays, horizonN);
+              if (effFreq !== "daily") closes = weeklyDownsamplePrices(closes, barDates, effFreq, null).prices;
+              // As the workbook rows: the live move is the period so far, σ reads the closed periods.
+              const tail = formingOf(barDates[barDates.length - 1]);
+              const { sigmaDaily, sigmaEwmaDaily, hvWindow } = computeVolAndDistribution(closes, closes.length - (tail ? 2 : 1), lookbackDays, horizonN);
               rows.push({
-                ticker: sym, name: g.name, sector: g.sector, subindustry: g.subindustry, closes,
+                ticker: sym, name: g.name, sector: g.sector, subindustry: g.subindustry, closes, formingTail: tail,
                 last: null, previousClose: null, quoteTime: null, marketState: null,
                 dollarChange: null, pctChange: null, logReturnToday: null, logReturnN: null, pctChangeN: null,
                 sigmaDaily, sigmaAnnualized: sigmaDaily != null ? sigmaDaily * effAnnFactor : null,
@@ -1565,7 +1571,7 @@ export default function SigmaFamily({ onOpenStudy }: {
         const rawCloses: number[] = history?.closes ?? [];
         const rawDates: string[] = history?.dates ?? [];
         const coarse = idxFreq !== "daily" && rawDates.length === rawCloses.length && rawCloses.length > 0;
-        const closes = coarse ? weeklyDownsamplePrices(rawCloses, rawDates, idxFreq).prices : rawCloses;
+        const closes = coarse ? weeklyDownsamplePrices(rawCloses, rawDates, idxFreq, null).prices : rawCloses;
         const forming = coarse ? barKey(String(rawDates[rawDates.length - 1]).slice(0, 10), idxFreq as "weekly" | "monthly") === barKey(todayIso, idxFreq as "weekly" | "monthly") : false;
         const { sigmaDaily, sigmaEwmaDaily, hvWindow, nDayReturnDistribution } = computeVolAndDistribution(
           closes,
@@ -2170,7 +2176,7 @@ export default function SigmaFamily({ onOpenStudy }: {
           if (freq !== "daily") {
             // The row's bars (same helper as its σ): one close per week / month. The current
             // period's bar is the move being matched (or still forming) — never its own analog.
-            const ds = weeklyDownsamplePrices(bundle.closes, bundle.dates, freq);
+            const ds = weeklyDownsamplePrices(bundle.closes, bundle.dates, freq, null);
             bundle = { dates: ds.weekIndex.map((i) => bundle.dates[i]), closes: ds.prices };
             const lastD = bundle.dates[bundle.dates.length - 1];
             if (lastD && (isMetric || barKey(lastD.slice(0, 10), freq) === barKey(todayIso, freq))) bundle = { dates: bundle.dates.slice(0, -1), closes: bundle.closes.slice(0, -1) };

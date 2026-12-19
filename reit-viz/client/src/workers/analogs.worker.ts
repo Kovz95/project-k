@@ -13,7 +13,7 @@
 import { readToday, runAnalogs } from "@/lib/analogEngine";
 import { analyzeName, makeShifts, poolRegime, summarizePool, type NameResult } from "@/lib/analogPool";
 import { loadBars } from "@/lib/yahooBars";
-import { downsampleOhlc, downsampleSeries } from "@/lib/chartFrequency";
+import { downsampleOhlc, downsampleSeries, finishedPeriods } from "@/lib/chartFrequency";
 import type { OhlcBar } from "@/lib/indicators";
 import { carryForwardOntoDates } from "@shared/metricChange";
 import { rankName, validateAnalogRank, analogScorePanels, type AnalogRankRow, type RankName } from "@/lib/analogRank";
@@ -58,7 +58,8 @@ async function runPool(msg: any) {
         const dates = r.dates.slice(0, keep);
         const daily: OhlcBar[] = dates.map((time, i) => ({ time, open: r.opens![i], high: r.highs![i], low: r.lows![i], close: r.closes![i] }));
         const adj = dates.map((time, i) => ({ time, value: r.adjCloses![i] }));
-        const bars = freq === "daily" ? daily : downsampleOhlc(daily, freq);
+        // Finished weeks or months only, as of the run's day (F1).
+        const bars = freq === "daily" ? daily : finishedPeriods(downsampleOhlc(daily, freq), freq, dates, asOf);
         const label = labels.get(sym) ?? sym;
         let out;
         if (outcome) {
@@ -67,7 +68,7 @@ async function runPool(msg: any) {
           const metric = carryForwardOntoDates(pts, bars.map((b) => String(b.time)), outcome.metric ? maxStaleBars(outcome.metric, freq) : Infinity).map((v) => (v == null ? NaN : v));
           out = analyzeName({ label, bars, prices: metric, change: outcome.change }, bands, horizons, gap, shifts, split);
         } else {
-          const prices = (freq === "daily" ? adj : downsampleSeries(adj, freq)).map((p) => p.value);
+          const prices = (freq === "daily" ? adj : finishedPeriods(downsampleSeries(adj, freq), freq, dates, asOf)).map((p) => p.value);
           out = analyzeName({ label, bars, prices }, bands, horizons, gap, shifts, split);
         }
         if (out) results.push(out); else short.push(label);

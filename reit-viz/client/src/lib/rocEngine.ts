@@ -4,6 +4,7 @@
 // the same code. The screen's firing comes from the grid-of-one sweep's dated
 // bull/bear entries (firingFromDates).
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
+import { finishRuleForDates, formingCount } from "@shared/formingPeriod";
 import { getBasketOhlc } from "@/lib/basketOhlc";
 import { type GridCombo, type CategoryResult } from "@/lib/rocSweep";
 import { getGroupMedianByIndex } from "@/lib/dataService";
@@ -279,6 +280,8 @@ export async function loadRocWork(
                 if (Number.isFinite(peerMapped[j])) lastVal = peerMapped[j];
               }
               if (started) wl.push(lastVal);
+              // The week (month) still forming is left out, as downsampleWeekly leaves it out of the stock's closes.
+              if (wl.length && formingCount(priceDates[peerMapped.length - 1], frequency, finishRuleForDates(priceDates))) wl.pop();
               benchmarkSeries = wl;
             } else {
               benchmarkSeries = peerMapped;

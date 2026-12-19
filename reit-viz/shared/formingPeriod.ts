@@ -37,6 +37,25 @@ export function finishRuleFor(symbol: string | null | undefined, today: string =
   return { today, isHoliday: symbol ? holidayCalendarFor(symbol) : undefined, ...(weekends ? { weekends } : {}) };
 }
 
+/** The rule for bars whose symbol isn't known (a research engine's series): no holidays, and every day a session when
+ *  the series' recent days hold a weekend one (crypto; India's special sessions too, which only makes a period
+ *  finish later). */
+export function finishRuleForDates(dates: readonly string[], today: string = utcToday()): FinishRule {
+  for (let i = Math.max(0, dates.length - 60); i < dates.length; i++) {
+    const d = dayNumber(String(dates[i] ?? "").slice(0, 10));
+    if (!Number.isFinite(d)) continue;
+    const dow = (((d + 4) % 7) + 7) % 7;
+    if (dow === 0 || dow === 6) return { today, weekends: true };
+  }
+  return { today };
+}
+
+/** How many of a period series' newest entries to keep so that it ends at its last finished period: the period
+ *  series' entries are stamped with (or index) their last daily day, `lastDay` the newest. 0 or 1 to drop. */
+export function formingCount(lastDay: string | undefined, freq: PeriodFreq, rule: FinishRule): 0 | 1 {
+  return lastDay && !periodFinished(String(lastDay).slice(0, 10), freq, rule) ? 1 : 0;
+}
+
 /** Is the week or month holding `lastDay` (a series' newest daily bar, or a period bar stamped with its last day)
  *  finished? A day that isn't a date is a period of its own: finished. */
 export function periodFinished(lastDay: string, freq: PeriodFreq, rule: FinishRule): boolean {

@@ -32,7 +32,7 @@ const DEFAULT_RATINGS_BT: SIBtParams = {
   horizons: [21, 63, 126], stepDays: 5, minN: 8, primaryHorizon: 63,
 };
 
-import { downsampleSeries } from "@/lib/chartFrequency";
+import { downsampleSeries, finishedPeriods } from "@/lib/chartFrequency";
 
 /** Monthly-bar preset: windows/horizons in MONTHS (36mo pctile window, 1-bar
  *  step, 1/3/6-month horizons) — the kernel is bar-agnostic. */
@@ -84,8 +84,10 @@ export default function RatingsBacktestModal({ ticker, name, onClose }: { ticker
   const result = useMemo(() => {
     if (!data) return null;
     try {
-      const sig = barMode === "monthly" ? (downsampleSeries(data.buyPct as any, "monthly") as TV[]) : data.buyPct;
-      const px = barMode === "monthly" ? (downsampleSeries(data.close as any, "monthly") as TV[]) : data.close;
+      // Finished months only (F1): the month still forming is no month's reading yet (its "today" state is last month's).
+      const days = (data.close as TV[]).slice(-60).map((p) => String(p.time));
+      const sig = barMode === "monthly" ? (finishedPeriods(downsampleSeries(data.buyPct as any, "monthly"), "monthly", days) as TV[]) : data.buyPct;
+      const px = barMode === "monthly" ? (finishedPeriods(downsampleSeries(data.close as any, "monthly"), "monthly", days) as TV[]) : data.close;
       return runSIVerdictBacktest(sig, px, params);
     } catch { return null; }
   }, [data, params, barMode]);

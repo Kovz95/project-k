@@ -7,8 +7,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { finishRuleFor, periodFinished, splitForming, utcToday } from "../shared/formingPeriod";
-import { downsampleOhlc, downsampleSeries, formingTitle, isPriceLine, splitPaneForming, withLiveBar } from "@/lib/chartFrequency";
+import { finishRuleFor, finishRuleForDates, periodFinished, splitForming, utcToday } from "../shared/formingPeriod";
+import { downsampleOhlc, downsampleSeries, finishedPeriods, formingTitle, isPriceLine, splitPaneForming, withLiveBar } from "@/lib/chartFrequency";
+import { weeklyDownsample, weeklyDownsamplePrices } from "@/lib/weeklyDownsample";
+import { toFrameBars } from "@/lib/trendTemplate";
+import { weeklyClose, weeklyHighLow } from "@/lib/maCrossEngine";
 import { liveBarFrom } from "@/lib/liveBar";
 import { quoteDayOf, quoteFromFmp } from "../server/bars/quotes";
 import { quoteFromBlock } from "../server/liveQuotes";
@@ -165,7 +168,7 @@ test("Charts and MiniChart split it off and draw it apart, labelled", () => {
   assert.match(mini, /splitFormingSeries\(downsampleSeries\(dataProp/);
   assert.match(mini, /formingDot\(formingPoint, color, title\)/);
   // The resampler every Charts indicator with its own bar size reads.
-  assert.match(src("client/src/lib/indicatorRegistry.ts"), /finish: FinishRule \| null = finishRuleFor\(null\)/);
+  assert.match(src("client/src/lib/indicatorRegistry.ts"), /if \(finish === null \|\| out === bars\) return out;/);
 });
 
 // ── Today's session so far (the live quote) ──────────────────────────────────
@@ -236,4 +239,88 @@ test("Charts draws today's bar apart and no indicator reads it", () => {
   }
   assert.match(src("client/src/pages/Dashboard.tsx"), /liveDay=\{!researchView\}/);
   assert.match(src("client/src/components/ChartArea.tsx"), /liveDay=\{liveDay\}/);
+});
+
+// ── Research pages (part 2c): their own weeks and months are finished ones too ──
+
+test("research resamplers leave the period still forming out by default (null keeps it)", () => {
+  const days = weekdays("2026-11-02", "2026-12-16");
+  const dates = days.map((d) => d.time as string);
+  const closes = days.map((d) => d.close);
+  const mid = { today: "2026-12-17" };
+  const all = weeklyDownsample({ dates, closes }, "weekly", null);
+  const fin = weeklyDownsample({ dates, closes }, "weekly", mid);
+  assert.equal(all.dates.at(-1), "2026-12-16");
+  assert.equal(fin.dates.length, all.dates.length - 1);
+  assert.equal(fin.dates.at(-1), "2026-12-11");
+  for (const k of ["closes", "adjCloses", "highs", "lows", "opens", "volumes", "dailyIndexMap"] as const) assert.equal(fin[k].length, fin.dates.length, k);
+  const p = weeklyDownsamplePrices(closes, dates, "weekly", mid);
+  assert.deepEqual(p.weekIndex, fin.dailyIndexMap);
+  assert.equal(weeklyDownsamplePrices(closes, dates, "monthly", mid).weekIndex.length, weeklyDownsamplePrices(closes, dates, "monthly", null).weekIndex.length - 1);
+  // A history that ended long ago: nothing forming, the default changes nothing.
+  const old = weekdays("2025-01-06", "2025-03-05");
+  const od = old.map((d) => d.time as string), oc = old.map((d) => d.close);
+  assert.deepEqual(weeklyDownsample({ dates: od, closes: oc }, "weekly").dates, weeklyDownsample({ dates: od, closes: oc }, "weekly", null).dates);
+  // "daily" passes through.
+  assert.equal(weeklyDownsample({ dates, closes }, "daily").dates.length, dates.length);
+  // Trend Template's frames.
+  const tb = days.map((d) => ({ time: d.time as string, close: d.close, high: d.high, low: d.low }));
+  assert.equal(toFrameBars(tb, "weekly", mid).at(-1)?.time, "2026-12-11");
+  assert.equal(toFrameBars(tb, "weekly", null).at(-1)?.time, "2026-12-16");
+  assert.equal(toFrameBars(tb, "monthly", mid).at(-1)?.time, "2026-11-30");
+});
+
+test("a series with weekend days is read as trading every day (later, never earlier)", () => {
+  assert.equal(finishRuleForDates(["2026-12-14", "2026-12-15"], "2026-12-16").weekends, undefined);
+  const crypto = ["2026-12-12", "2026-12-13", "2026-12-14"];
+  const rule = finishRuleForDates(crypto, "2026-12-19");
+  assert.equal(rule.weekends, true);
+  // Friday's bar on Saturday: Saturday and Sunday are still to come.
+  assert.equal(periodFinished("2026-12-18", "weekly", rule), false);
+});
+
+test("MA Cross's week builders follow the one rule and drop the same week", () => {
+  const days = weekdays("2026-11-02", "2026-12-16");
+  const dates = days.map((d) => d.time as string);
+  const wc = weeklyClose(days.map((d) => d.close), dates, "weekly");
+  const hl = weeklyHighLow(days.map((d) => d.high), days.map((d) => d.low), dates, "weekly");
+  assert.equal(hl.highs.length, wc.prices.length);
+  assert.equal(hl.lows.length, wc.prices.length);
+  if (!periodFinished("2026-12-16", "weekly", { today: utcToday() })) assert.equal(wc.prices.length, weeklyDownsamplePrices(days.map((d) => d.close), dates, "weekly", null).prices.length - 1);
+});
+
+test("a reading as of a past day leaves out that day's week (finishedPeriods)", () => {
+  const days = weekdays("2025-03-03", "2025-03-19"); // through Wednesday 19 March 2025
+  const dates = days.map((d) => d.time as string);
+  const weeks = downsampleOhlc(days, "weekly");
+  assert.equal(finishedPeriods(weeks, "weekly", dates, "2025-03-19").at(-1)?.time, "2025-03-14");
+  assert.equal(finishedPeriods(weeks, "weekly", dates, "2025-03-21").at(-1)?.time, "2025-03-14"); // Thu/Fri unseen: still forming
+  assert.equal(finishedPeriods(weeks, "weekly", dates).at(-1)?.time, "2025-03-19"); // as of today, long over
+  assert.equal(finishedPeriods(downsampleSeries(days.map((d) => ({ time: d.time as string, value: d.close })), "weekly"), "weekly", dates, "2025-03-19").length, weeks.length - 1);
+});
+
+test("every research page reads finished periods; Sigma keeps its period so far by name", () => {
+  const read = (f: string) => src(f);
+  // Sigma's live move is the period so far (formingTail); its σ reads the closed periods.
+  const sigma = read("client/src/pages/eventlab/SigmaFamily.tsx");
+  const sigmaCalls = sigma.match(/weeklyDownsamplePrices\([^;]*?\)/g) ?? [];
+  assert.ok(sigmaCalls.length >= 6);
+  for (const c of sigmaCalls) assert.match(c, /, null\)/, c);
+  assert.equal((sigma.match(/closes\.length - \(tail \? 2 : 1\)/g) ?? []).length, 4);
+  assert.match(sigma, /closes, formingTail: tail,/);
+  // Only Sigma and the universal screener (its own rule, with holidays) keep the forming period.
+  const keepers = new Set(["client/src/pages/eventlab/SigmaFamily.tsx", "client/src/lib/universalSweep.ts"]);
+  const files = fs.readdirSync(path.join(ROOT, "client/src"), { recursive: true }) as string[];
+  for (const f of files.filter((x) => /\.(ts|tsx)$/.test(x)).map((x) => `client/src/${x.replace(/\\/g, "/")}`)) {
+    const t = read(f);
+    if (!/weeklyDownsample(Prices)?\(/.test(t) || keepers.has(f) || f.endsWith("lib/weeklyDownsample.ts")) continue;
+    assert.doesNotMatch(t, /weeklyDownsample(Prices)?\([^;]*?,\s*null\s*\)/, `${f} keeps the forming period`);
+  }
+  // No "last bar is a Friday" rule left beside a resampler that already drops it.
+  for (const f of ["client/src/lib/mtfData.ts", "client/src/lib/maSlopeData.ts"]) assert.doesNotMatch(read(f), /getUTCDay\(\) (===|!==) 5/, f);
+  for (const f of ["client/src/lib/patternScreenEngine.ts", "client/src/lib/fractalTrendlines.ts"]) assert.match(read(f), /splitForming\(out, /, f);
+  for (const f of ["client/src/lib/levelRankRun.ts", "client/src/lib/rocEngine.ts", "client/src/lib/maCrossEngine.ts"]) assert.match(read(f), /formingCount\(/, f);
+  for (const f of ["client/src/workers/analogs.worker.ts", "client/src/lib/analogRankBuild.ts", "client/src/pages/Analogs.tsx", "client/src/lib/correlationDislocationScan.ts", "client/src/components/SIBacktestModal.tsx", "client/src/components/RatingsBacktestModal.tsx", "server/alerts/adapters.ts"]) {
+    assert.match(read(f), /finishedPeriods\(/, f);
+  }
 });

@@ -5,6 +5,7 @@
 import type { OHLCVBar } from "@/lib/fetchTickerOHLCV";
 import type { OHLCVResult } from "@/lib/fetchTickerOHLCV";
 import { periodRanges, periodValues } from "@shared/periodBars";
+import { finishRuleForDates, formingCount, type FinishRule } from "@shared/formingPeriod";
 
 export { OHLCVBar };
 
@@ -31,10 +32,16 @@ export interface WeeklyResult {
  * Second argument is the bucket mode: "monthly" buckets by calendar month; anything else (incl. omitted/"weekly")
  * by week. Aggregation per bucket is the rule's: last close, highest high, lowest low above 0, first open, summed
  * volume.
+ *
+ * Finished periods only (docs/one-price-source-plan.md step 7 part 2, F1): the week or month still forming is left
+ * out, as an alert never reads it (`finish`: when a period is finished, shared/formingPeriod.ts; by default today
+ * and the series' own days, finishRuleForDates). `finish: null` keeps it, for a reading of the period so far by name
+ * (Sigma's live move).
  */
 export function weeklyDownsample(
   bars: OHLCVBar[] | { dates: string[]; closes: number[]; adjCloses?: number[]; highs?: number[]; lows?: number[]; opens?: number[]; volumes?: number[] } | any,
-  mode?: string
+  mode?: string,
+  finish?: FinishRule | null,
 ): WeeklyResult {
   // Normalise input into parallel arrays
   let dates: string[];
@@ -99,6 +106,10 @@ export function weeklyDownsample(
     wVolumes.push(v.volume ?? 0);
     wDailyIndexMap.push(e);
   }
+  const freq = mode === "monthly" ? "monthly" : "weekly";
+  if (finish !== null && wDates.length && formingCount(wDates[wDates.length - 1], freq, finish ?? finishRuleForDates(dates))) {
+    for (const a of [wDates, wCloses, wAdjCloses, wHighs, wLows, wOpens, wVolumes, wDailyIndexMap] as unknown[][]) a.pop();
+  }
   return {
     dates: wDates,
     closes: wCloses,
@@ -131,17 +142,24 @@ export function mapWeeklyIndexToDaily(
 /**
  * weekly_on_daily aggregate (bundle export `d`/`T`): collapse a daily price series into
  * one value per week (the last bar of each week, by the one period rule), returning the weekly prices and,
- * for each weekly bar, the DAILY index of that week's last bar.
+ * for each weekly bar, the DAILY index of that week's last bar. Finished periods only, as weeklyDownsample
+ * (`finish: null` keeps the one forming).
  */
 export function weeklyDownsamplePrices(
   prices: number[],
   dates: string[],
-  mode?: string
+  mode?: string,
+  finish?: FinishRule | null,
 ): { prices: number[]; weekIndex: number[] } {
   const outPrices: number[] = [];
   const weekIndex: number[] = [];
-  const { end } = periodRanges(dates, mode === "monthly" ? "monthly" : "weekly", 0, prices.length);
+  const freq = mode === "monthly" ? "monthly" : "weekly";
+  const { end } = periodRanges(dates, freq, 0, prices.length);
   for (const e of end) { outPrices.push(prices[e]); weekIndex.push(e); }
+  if (finish !== null && weekIndex.length && formingCount(dates[weekIndex[weekIndex.length - 1]], freq, finish ?? finishRuleForDates(dates))) {
+    outPrices.pop();
+    weekIndex.pop();
+  }
   return { prices: outPrices, weekIndex };
 }
 
