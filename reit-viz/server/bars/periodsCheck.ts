@@ -8,7 +8,7 @@
 // 014, 024 and 029. The one rule takes the lowest low above 0. A stored low the rule doesn't give is counted by
 // which old rule it matches (the plain minimum first, where both give it).
 import { fridayOfDay, periodOfDay, periodRangesOfDays, periodValues, type PeriodFreq } from "../../shared/periodBars";
-import { dayOf, type BarSeries } from "./format";
+import { dayOf, isoOf, type BarSeries } from "./format";
 
 const FIELDS = ["open", "high", "low", "close", "volume"] as const;
 type Field = (typeof FIELDS)[number];
@@ -39,6 +39,10 @@ export interface PeriodCounts {
   ruleOnlyAfter: number;
   /** Tickers with more than one rule period after the newest stored bar (one is the period still forming). */
   behind: number;
+  /** Bars by the year of their stamp (a rule period's last day for one not stored). */
+  byYear: { differ: Record<string, number>; storeOnly: Record<string, number>; ruleOnlyInside: Record<string, number> };
+  /** Differing bars by which fields are off ("open+volume"). */
+  fieldSets: Record<string, number>;
 }
 
 export function emptyPeriodCounts(): PeriodCounts {
@@ -47,13 +51,19 @@ export function emptyPeriodCounts(): PeriodCounts {
     fields: { open: 0, high: 0, low: 0, close: 0, volume: 0 },
     lowOld: { plainMin: 0, workerRule: 0, neither: 0 },
     differSince2021: 0, differRecent: 0, stampDiffer: 0, storeOnly: 0, ruleOnlyInside: 0, ruleOnlyAfter: 0, behind: 0,
+    byYear: { differ: {}, storeOnly: {}, ruleOnlyInside: {} }, fieldSets: {},
   };
 }
+
+const bump = (m: Record<string, number>, k: string, n = 1) => { m[k] = (m[k] ?? 0) + n; };
+const yearOf = (day: number) => isoOf(day).slice(0, 4);
 
 export function addPeriodCounts(into: PeriodCounts, c: PeriodCounts): PeriodCounts {
   for (const k of ["compared", "equal", "differ", "differSince2021", "differRecent", "stampDiffer", "storeOnly", "ruleOnlyInside", "ruleOnlyAfter", "behind"] as const) into[k] += c[k];
   for (const f of FIELDS) into.fields[f] += c.fields[f];
   for (const k of ["plainMin", "workerRule", "neither"] as const) into.lowOld[k] += c.lowOld[k];
+  for (const k of ["differ", "storeOnly", "ruleOnlyInside"] as const) for (const [y, n] of Object.entries(c.byYear[k])) bump(into.byYear[k], y, n);
+  for (const [s, n] of Object.entries(c.fieldSets)) bump(into.fieldSets, s, n);
   return into;
 }
 
@@ -75,7 +85,7 @@ export function comparePeriods(daily: BarSeries, stored: BarSeries | null, freq:
     const day = stored!.days[i];
     const p = periodOfDay(day, freq);
     const k = rule.get(p);
-    if (k === undefined) { out.storeOnly++; continue; }
+    if (k === undefined) { out.storeOnly++; bump(out.byYear.storeOnly, yearOf(day)); continue; }
     seen.add(p);
     out.compared++;
     const s = start[k], e = end[k];
@@ -84,12 +94,14 @@ export function comparePeriods(daily: BarSeries, stored: BarSeries | null, freq:
     if (stamp !== day) out.stampDiffer++;
     const got = stored!.cols;
     let off = false;
+    const offFields: string[] = [];
     for (let f = 0; f < FIELDS.length; f++) {
       const g = got[f][i];
       const w = f === 4 ? want.volume : [want.open, want.high, want.low, want.close][f];
       if (f === 4 && (w === undefined || !Number.isFinite(g))) continue; // a volume either side lacks
       if (same(g, w as number)) continue;
       off = true;
+      offFields.push(FIELDS[f]);
       out.fields[FIELDS[f]]++;
       if (f === 2) {
         let plain = l[s], worker = l[s];
@@ -104,6 +116,8 @@ export function comparePeriods(daily: BarSeries, stored: BarSeries | null, freq:
     }
     if (off) {
       out.differ++;
+      bump(out.byYear.differ, yearOf(day));
+      bump(out.fieldSets, offFields.join("+"));
       if (day >= BACKFILL_DAY) out.differSince2021++;
       if (day >= newest - RECENT_DAYS) out.differRecent++;
     } else out.equal++;
@@ -113,7 +127,7 @@ export function comparePeriods(daily: BarSeries, stored: BarSeries | null, freq:
     const p = periodOfDay(daily.days[start[k]], freq);
     if (seen.has(p)) continue;
     if (daily.days[end[k]] > newest) after++;
-    else out.ruleOnlyInside++;
+    else { out.ruleOnlyInside++; bump(out.byYear.ruleOnlyInside, yearOf(daily.days[end[k]])); }
   }
   out.ruleOnlyAfter = after;
   if (after > 1) out.behind = 1;
