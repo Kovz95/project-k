@@ -31,6 +31,7 @@ import { checkBars, syncBars, type CheckResult, type SyncResult } from "./sync";
 import { storePrices, storePricesOfSymbol } from "./read";
 import { isReferenceSeries, resolveHeld, storeAnswer, sourceStats, yahooSpelling } from "./hub";
 import { searchStore, seriesHits, type SearchHit } from "./search";
+import { storeHourly } from "./hourly";
 import { fmpQuotes } from "./quotes";
 import type { LiveQuote } from "../liveQuotes";
 import { setSourceSwitch, setWorkbookSwitch, sourceSwitch } from "./switch";
@@ -499,6 +500,25 @@ export function registerBarsRoutes(app: Express, schedule: boolean): void {
     }
     if (!entry && !Object.keys(kinds).length) return res.status(404).json({ error: "not held" });
     res.json({ ticker, historyVersion: entry?.v ?? null, kinds });
+  });
+  // Step 7 part 3: a name's hourly candles from the store (hourly.ts), filled from FMP the first time it is asked
+  // for. ?since= and ?fresh= take epoch ms or an ISO time; ?forming=1 adds the candle still forming.
+  app.get("/api/bars/hourly/:ticker", async (req, res) => {
+    const time = (x: unknown): Date | undefined => {
+      const s = String(x ?? "");
+      if (!s) return undefined;
+      const d = new Date(/^\d+$/.test(s) ? Number(s) : s);
+      return Number.isNaN(d.getTime()) ? undefined : d;
+    };
+    try {
+      const a = await storeHourly(getStore(), String(req.params.ticker), {
+        since: time(req.query.since), freshFrom: time(req.query.fresh), forming: req.query.forming === "1",
+      });
+      if (!a) return res.status(404).json({ error: "the store doesn't keep this name" });
+      res.json(a);
+    } catch (e) {
+      res.status(502).json({ error: (e as Error).message });
+    }
   });
   // Answer at once; the run waits for one in progress.
   app.post("/api/bars/sync", (_req, res) => {

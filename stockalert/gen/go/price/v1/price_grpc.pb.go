@@ -44,6 +44,7 @@ const (
 	PriceService_GetBarTickers_FullMethodName        = "/stockalert.price.v1.PriceService/GetBarTickers"
 	PriceService_StreamBars_FullMethodName           = "/stockalert.price.v1.PriceService/StreamBars"
 	PriceService_GetBarDigests_FullMethodName        = "/stockalert.price.v1.PriceService/GetBarDigests"
+	PriceService_GetHourlyBars_FullMethodName        = "/stockalert.price.v1.PriceService/GetHourlyBars"
 )
 
 // PriceServiceClient is the client API for PriceService service.
@@ -77,6 +78,7 @@ type PriceServiceClient interface {
 	GetBarTickers(ctx context.Context, in *GetBarTickersRequest, opts ...grpc.CallOption) (*GetBarTickersResponse, error)
 	StreamBars(ctx context.Context, in *StreamBarsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamBarsResponse], error)
 	GetBarDigests(ctx context.Context, in *GetBarDigestsRequest, opts ...grpc.CallOption) (*GetBarDigestsResponse, error)
+	GetHourlyBars(ctx context.Context, in *GetHourlyBarsRequest, opts ...grpc.CallOption) (*GetHourlyBarsResponse, error)
 }
 
 type priceServiceClient struct {
@@ -355,6 +357,16 @@ func (c *priceServiceClient) GetBarDigests(ctx context.Context, in *GetBarDigest
 	return out, nil
 }
 
+func (c *priceServiceClient) GetHourlyBars(ctx context.Context, in *GetHourlyBarsRequest, opts ...grpc.CallOption) (*GetHourlyBarsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetHourlyBarsResponse)
+	err := c.cc.Invoke(ctx, PriceService_GetHourlyBars_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // PriceServiceServer is the server API for PriceService service.
 // All implementations must embed UnimplementedPriceServiceServer
 // for forward compatibility.
@@ -386,6 +398,7 @@ type PriceServiceServer interface {
 	GetBarTickers(context.Context, *GetBarTickersRequest) (*GetBarTickersResponse, error)
 	StreamBars(*StreamBarsRequest, grpc.ServerStreamingServer[StreamBarsResponse]) error
 	GetBarDigests(context.Context, *GetBarDigestsRequest) (*GetBarDigestsResponse, error)
+	GetHourlyBars(context.Context, *GetHourlyBarsRequest) (*GetHourlyBarsResponse, error)
 	mustEmbedUnimplementedPriceServiceServer()
 }
 
@@ -470,6 +483,9 @@ func (UnimplementedPriceServiceServer) StreamBars(*StreamBarsRequest, grpc.Serve
 }
 func (UnimplementedPriceServiceServer) GetBarDigests(context.Context, *GetBarDigestsRequest) (*GetBarDigestsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetBarDigests not implemented")
+}
+func (UnimplementedPriceServiceServer) GetHourlyBars(context.Context, *GetHourlyBarsRequest) (*GetHourlyBarsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetHourlyBars not implemented")
 }
 func (UnimplementedPriceServiceServer) mustEmbedUnimplementedPriceServiceServer() {}
 func (UnimplementedPriceServiceServer) testEmbeddedByValue()                      {}
@@ -928,6 +944,24 @@ func _PriceService_GetBarDigests_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PriceService_GetHourlyBars_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetHourlyBarsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PriceServiceServer).GetHourlyBars(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PriceService_GetHourlyBars_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PriceServiceServer).GetHourlyBars(ctx, req.(*GetHourlyBarsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // PriceService_ServiceDesc is the grpc.ServiceDesc for PriceService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1026,6 +1060,10 @@ var PriceService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetBarDigests",
 			Handler:    _PriceService_GetBarDigests_Handler,
+		},
+		{
+			MethodName: "GetHourlyBars",
+			Handler:    _PriceService_GetHourlyBars_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

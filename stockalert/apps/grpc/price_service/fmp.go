@@ -118,3 +118,37 @@ func (c *fmpClient) FetchHourly(ctx context.Context, ticker string) ([]hourlyRow
 	}
 	return rows, nil
 }
+
+// FetchHourlyRange fetches a ticker's hourly candles between two days (FMP's
+// from and to are dates, both included), newest first as FMP sends them, the
+// candle still forming included. Its times are the exchange's local time
+// (calendar.LocationFor). GetHourlyBars fills names with it.
+func (c *fmpClient) FetchHourlyRange(ctx context.Context, ticker string, from, to time.Time) ([]hourlyRow, error) {
+	if c.apiKey == "" {
+		return nil, fmt.Errorf("FMP_API_KEY not set")
+	}
+	u, _ := url.Parse(fmpBaseURL + "/historical-chart/1hour/" + url.PathEscape(ticker))
+	u.RawQuery = url.Values{
+		"from":   {from.UTC().Format("2006-01-02")},
+		"to":     {to.UTC().Format("2006-01-02")},
+		"apikey": {c.apiKey},
+	}.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("FMP API %s", resp.Status)
+	}
+	var rows []hourlyRow
+	if err := json.NewDecoder(resp.Body).Decode(&rows); err != nil {
+		// FMP answers an error ("Limit Reach", a bad key) as an object, not a list.
+		return nil, fmt.Errorf("FMP hourly answer for %s: %w", ticker, err)
+	}
+	return rows, nil
+}

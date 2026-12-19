@@ -1222,6 +1222,76 @@ export interface StreamBarsResponse {
   dividend: number[];
 }
 
+/**
+ * GetHourlyBars: one name's hourly candles from hourly_prices, filled from FMP
+ * on demand (apps/grpc/price_service/hourly_bars.go; reit-viz/docs/
+ * one-price-source-plan.md step 7 part 3). Any listing or series the worker
+ * keeps: the first ask fills five years, later ones fetch the tail when a
+ * candle can have closed since.
+ */
+export interface GetHourlyBarsRequest {
+  /** the store's spelling (FMP's): BHP.AX, ^GSPC, GBPUSD */
+  ticker: string;
+  /** Candles opening at or after this. Unset: the five years a fill holds. */
+  since?:
+    | Date
+    | undefined;
+  /**
+   * Fetch from FMP again unless fetched at or after this (a caller that waited
+   * for a candle to close).
+   */
+  freshFrom?:
+    | Date
+    | undefined;
+  /** Also the candle still forming, never stored (Charts draws it apart). */
+  forming: boolean;
+}
+
+/**
+ * The closed candles, oldest first, in columns: each candle's open time
+ * (epoch seconds, UTC), its prices and volume (a NULL is the close; volume NaN),
+ * and its session day ("2006-01-02", calendar.HourlyBarDay: the day of the
+ * daily bar it belongs to).
+ */
+export interface GetHourlyBarsResponse {
+  ticker: string;
+  /** false: not a listing or a series the store keeps; the caller asks elsewhere. */
+  held: boolean;
+  exchange: string;
+  /** FMP has no hourly history for it (asked again a week after miss_at). */
+  noHistory: boolean;
+  times: number[];
+  open: number[];
+  high: number[];
+  low: number[];
+  close: number[];
+  volume: number[];
+  days: string[];
+  /**
+   * The candle still forming when asked for and known (from a fetch at most
+   * five minutes old), else unset. Its fields as one row of the columns.
+   */
+  forming?:
+    | HourlyCandle
+    | undefined;
+  /** The newest fetch from FMP for this name; unset when never. */
+  fetchedAt?:
+    | Date
+    | undefined;
+  /** Why FMP couldn't be asked just now (the stored candles are answered). */
+  fetchError: string;
+}
+
+export interface HourlyCandle {
+  time: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  day: string;
+}
+
 export interface GetBarDigestsRequest {
   /** at most 500 */
   tickers: string[];
@@ -13271,6 +13341,643 @@ export const StreamBarsResponse: MessageFns<StreamBarsResponse> = {
   },
 };
 
+function createBaseGetHourlyBarsRequest(): GetHourlyBarsRequest {
+  return { ticker: "", since: undefined, freshFrom: undefined, forming: false };
+}
+
+export const GetHourlyBarsRequest: MessageFns<GetHourlyBarsRequest> = {
+  encode(message: GetHourlyBarsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.ticker !== "") {
+      writer.uint32(10).string(message.ticker);
+    }
+    if (message.since !== undefined) {
+      Timestamp.encode(toTimestamp(message.since), writer.uint32(18).fork()).join();
+    }
+    if (message.freshFrom !== undefined) {
+      Timestamp.encode(toTimestamp(message.freshFrom), writer.uint32(26).fork()).join();
+    }
+    if (message.forming !== false) {
+      writer.uint32(32).bool(message.forming);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetHourlyBarsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseGetHourlyBarsRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.ticker = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.since = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.freshFrom = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 4: {
+          if (tag !== 32) {
+            break;
+          }
+
+          message.forming = reader.bool();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): GetHourlyBarsRequest {
+    return {
+      ticker: isSet(object.ticker) ? globalThis.String(object.ticker) : "",
+      since: isSet(object.since) ? fromJsonTimestamp(object.since) : undefined,
+      freshFrom: isSet(object.freshFrom)
+        ? fromJsonTimestamp(object.freshFrom)
+        : isSet(object.fresh_from)
+        ? fromJsonTimestamp(object.fresh_from)
+        : undefined,
+      forming: isSet(object.forming) ? globalThis.Boolean(object.forming) : false,
+    };
+  },
+
+  toJSON(message: GetHourlyBarsRequest): unknown {
+    const obj: any = {};
+    if (message.ticker !== "") {
+      obj.ticker = message.ticker;
+    }
+    if (message.since !== undefined) {
+      obj.since = message.since.toISOString();
+    }
+    if (message.freshFrom !== undefined) {
+      obj.freshFrom = message.freshFrom.toISOString();
+    }
+    if (message.forming !== false) {
+      obj.forming = message.forming;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<GetHourlyBarsRequest>, I>>(base?: I): GetHourlyBarsRequest {
+    return GetHourlyBarsRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetHourlyBarsRequest>, I>>(object: I): GetHourlyBarsRequest {
+    const message = createBaseGetHourlyBarsRequest();
+    message.ticker = object.ticker ?? "";
+    message.since = object.since ?? undefined;
+    message.freshFrom = object.freshFrom ?? undefined;
+    message.forming = object.forming ?? false;
+    return message;
+  },
+};
+
+function createBaseGetHourlyBarsResponse(): GetHourlyBarsResponse {
+  return {
+    ticker: "",
+    held: false,
+    exchange: "",
+    noHistory: false,
+    times: [],
+    open: [],
+    high: [],
+    low: [],
+    close: [],
+    volume: [],
+    days: [],
+    forming: undefined,
+    fetchedAt: undefined,
+    fetchError: "",
+  };
+}
+
+export const GetHourlyBarsResponse: MessageFns<GetHourlyBarsResponse> = {
+  encode(message: GetHourlyBarsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.ticker !== "") {
+      writer.uint32(10).string(message.ticker);
+    }
+    if (message.held !== false) {
+      writer.uint32(16).bool(message.held);
+    }
+    if (message.exchange !== "") {
+      writer.uint32(26).string(message.exchange);
+    }
+    if (message.noHistory !== false) {
+      writer.uint32(32).bool(message.noHistory);
+    }
+    writer.uint32(42).fork();
+    for (const v of message.times) {
+      writer.int64(v);
+    }
+    writer.join();
+    writer.uint32(50).fork();
+    for (const v of message.open) {
+      writer.double(v);
+    }
+    writer.join();
+    writer.uint32(58).fork();
+    for (const v of message.high) {
+      writer.double(v);
+    }
+    writer.join();
+    writer.uint32(66).fork();
+    for (const v of message.low) {
+      writer.double(v);
+    }
+    writer.join();
+    writer.uint32(74).fork();
+    for (const v of message.close) {
+      writer.double(v);
+    }
+    writer.join();
+    writer.uint32(82).fork();
+    for (const v of message.volume) {
+      writer.double(v);
+    }
+    writer.join();
+    for (const v of message.days) {
+      writer.uint32(90).string(v!);
+    }
+    if (message.forming !== undefined) {
+      HourlyCandle.encode(message.forming, writer.uint32(98).fork()).join();
+    }
+    if (message.fetchedAt !== undefined) {
+      Timestamp.encode(toTimestamp(message.fetchedAt), writer.uint32(106).fork()).join();
+    }
+    if (message.fetchError !== "") {
+      writer.uint32(114).string(message.fetchError);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetHourlyBarsResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseGetHourlyBarsResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.ticker = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.held = reader.bool();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.exchange = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 32) {
+            break;
+          }
+
+          message.noHistory = reader.bool();
+          continue;
+        }
+        case 5: {
+          if (tag === 40) {
+            message.times.push(longToNumber(reader.int64()));
+
+            continue;
+          }
+
+          if (tag === 42) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.times.push(longToNumber(reader.int64()));
+            }
+
+            continue;
+          }
+
+          break;
+        }
+        case 6: {
+          if (tag === 49) {
+            message.open.push(reader.double());
+
+            continue;
+          }
+
+          if (tag === 50) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.open.push(reader.double());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+        case 7: {
+          if (tag === 57) {
+            message.high.push(reader.double());
+
+            continue;
+          }
+
+          if (tag === 58) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.high.push(reader.double());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+        case 8: {
+          if (tag === 65) {
+            message.low.push(reader.double());
+
+            continue;
+          }
+
+          if (tag === 66) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.low.push(reader.double());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+        case 9: {
+          if (tag === 73) {
+            message.close.push(reader.double());
+
+            continue;
+          }
+
+          if (tag === 74) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.close.push(reader.double());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+        case 10: {
+          if (tag === 81) {
+            message.volume.push(reader.double());
+
+            continue;
+          }
+
+          if (tag === 82) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.volume.push(reader.double());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+        case 11: {
+          if (tag !== 90) {
+            break;
+          }
+
+          message.days.push(reader.string());
+          continue;
+        }
+        case 12: {
+          if (tag !== 98) {
+            break;
+          }
+
+          message.forming = HourlyCandle.decode(reader, reader.uint32());
+          continue;
+        }
+        case 13: {
+          if (tag !== 106) {
+            break;
+          }
+
+          message.fetchedAt = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 14: {
+          if (tag !== 114) {
+            break;
+          }
+
+          message.fetchError = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): GetHourlyBarsResponse {
+    return {
+      ticker: isSet(object.ticker) ? globalThis.String(object.ticker) : "",
+      held: isSet(object.held) ? globalThis.Boolean(object.held) : false,
+      exchange: isSet(object.exchange) ? globalThis.String(object.exchange) : "",
+      noHistory: isSet(object.noHistory)
+        ? globalThis.Boolean(object.noHistory)
+        : isSet(object.no_history)
+        ? globalThis.Boolean(object.no_history)
+        : false,
+      times: globalThis.Array.isArray(object?.times) ? object.times.map((e: any) => globalThis.Number(e)) : [],
+      open: globalThis.Array.isArray(object?.open) ? object.open.map((e: any) => globalThis.Number(e)) : [],
+      high: globalThis.Array.isArray(object?.high) ? object.high.map((e: any) => globalThis.Number(e)) : [],
+      low: globalThis.Array.isArray(object?.low) ? object.low.map((e: any) => globalThis.Number(e)) : [],
+      close: globalThis.Array.isArray(object?.close) ? object.close.map((e: any) => globalThis.Number(e)) : [],
+      volume: globalThis.Array.isArray(object?.volume) ? object.volume.map((e: any) => globalThis.Number(e)) : [],
+      days: globalThis.Array.isArray(object?.days) ? object.days.map((e: any) => globalThis.String(e)) : [],
+      forming: isSet(object.forming) ? HourlyCandle.fromJSON(object.forming) : undefined,
+      fetchedAt: isSet(object.fetchedAt)
+        ? fromJsonTimestamp(object.fetchedAt)
+        : isSet(object.fetched_at)
+        ? fromJsonTimestamp(object.fetched_at)
+        : undefined,
+      fetchError: isSet(object.fetchError)
+        ? globalThis.String(object.fetchError)
+        : isSet(object.fetch_error)
+        ? globalThis.String(object.fetch_error)
+        : "",
+    };
+  },
+
+  toJSON(message: GetHourlyBarsResponse): unknown {
+    const obj: any = {};
+    if (message.ticker !== "") {
+      obj.ticker = message.ticker;
+    }
+    if (message.held !== false) {
+      obj.held = message.held;
+    }
+    if (message.exchange !== "") {
+      obj.exchange = message.exchange;
+    }
+    if (message.noHistory !== false) {
+      obj.noHistory = message.noHistory;
+    }
+    if (message.times?.length) {
+      obj.times = message.times.map((e) => Math.round(e));
+    }
+    if (message.open?.length) {
+      obj.open = message.open;
+    }
+    if (message.high?.length) {
+      obj.high = message.high;
+    }
+    if (message.low?.length) {
+      obj.low = message.low;
+    }
+    if (message.close?.length) {
+      obj.close = message.close;
+    }
+    if (message.volume?.length) {
+      obj.volume = message.volume;
+    }
+    if (message.days?.length) {
+      obj.days = message.days;
+    }
+    if (message.forming !== undefined) {
+      obj.forming = HourlyCandle.toJSON(message.forming);
+    }
+    if (message.fetchedAt !== undefined) {
+      obj.fetchedAt = message.fetchedAt.toISOString();
+    }
+    if (message.fetchError !== "") {
+      obj.fetchError = message.fetchError;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<GetHourlyBarsResponse>, I>>(base?: I): GetHourlyBarsResponse {
+    return GetHourlyBarsResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetHourlyBarsResponse>, I>>(object: I): GetHourlyBarsResponse {
+    const message = createBaseGetHourlyBarsResponse();
+    message.ticker = object.ticker ?? "";
+    message.held = object.held ?? false;
+    message.exchange = object.exchange ?? "";
+    message.noHistory = object.noHistory ?? false;
+    message.times = object.times?.map((e) => e) || [];
+    message.open = object.open?.map((e) => e) || [];
+    message.high = object.high?.map((e) => e) || [];
+    message.low = object.low?.map((e) => e) || [];
+    message.close = object.close?.map((e) => e) || [];
+    message.volume = object.volume?.map((e) => e) || [];
+    message.days = object.days?.map((e) => e) || [];
+    message.forming = (object.forming !== undefined && object.forming !== null)
+      ? HourlyCandle.fromPartial(object.forming)
+      : undefined;
+    message.fetchedAt = object.fetchedAt ?? undefined;
+    message.fetchError = object.fetchError ?? "";
+    return message;
+  },
+};
+
+function createBaseHourlyCandle(): HourlyCandle {
+  return { time: 0, open: 0, high: 0, low: 0, close: 0, volume: 0, day: "" };
+}
+
+export const HourlyCandle: MessageFns<HourlyCandle> = {
+  encode(message: HourlyCandle, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.time !== 0) {
+      writer.uint32(8).int64(message.time);
+    }
+    if (message.open !== 0) {
+      writer.uint32(17).double(message.open);
+    }
+    if (message.high !== 0) {
+      writer.uint32(25).double(message.high);
+    }
+    if (message.low !== 0) {
+      writer.uint32(33).double(message.low);
+    }
+    if (message.close !== 0) {
+      writer.uint32(41).double(message.close);
+    }
+    if (message.volume !== 0) {
+      writer.uint32(49).double(message.volume);
+    }
+    if (message.day !== "") {
+      writer.uint32(58).string(message.day);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): HourlyCandle {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseHourlyCandle();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.time = longToNumber(reader.int64());
+          continue;
+        }
+        case 2: {
+          if (tag !== 17) {
+            break;
+          }
+
+          message.open = reader.double();
+          continue;
+        }
+        case 3: {
+          if (tag !== 25) {
+            break;
+          }
+
+          message.high = reader.double();
+          continue;
+        }
+        case 4: {
+          if (tag !== 33) {
+            break;
+          }
+
+          message.low = reader.double();
+          continue;
+        }
+        case 5: {
+          if (tag !== 41) {
+            break;
+          }
+
+          message.close = reader.double();
+          continue;
+        }
+        case 6: {
+          if (tag !== 49) {
+            break;
+          }
+
+          message.volume = reader.double();
+          continue;
+        }
+        case 7: {
+          if (tag !== 58) {
+            break;
+          }
+
+          message.day = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): HourlyCandle {
+    return {
+      time: isSet(object.time) ? globalThis.Number(object.time) : 0,
+      open: isSet(object.open) ? globalThis.Number(object.open) : 0,
+      high: isSet(object.high) ? globalThis.Number(object.high) : 0,
+      low: isSet(object.low) ? globalThis.Number(object.low) : 0,
+      close: isSet(object.close) ? globalThis.Number(object.close) : 0,
+      volume: isSet(object.volume) ? globalThis.Number(object.volume) : 0,
+      day: isSet(object.day) ? globalThis.String(object.day) : "",
+    };
+  },
+
+  toJSON(message: HourlyCandle): unknown {
+    const obj: any = {};
+    if (message.time !== 0) {
+      obj.time = Math.round(message.time);
+    }
+    if (message.open !== 0) {
+      obj.open = message.open;
+    }
+    if (message.high !== 0) {
+      obj.high = message.high;
+    }
+    if (message.low !== 0) {
+      obj.low = message.low;
+    }
+    if (message.close !== 0) {
+      obj.close = message.close;
+    }
+    if (message.volume !== 0) {
+      obj.volume = message.volume;
+    }
+    if (message.day !== "") {
+      obj.day = message.day;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<HourlyCandle>, I>>(base?: I): HourlyCandle {
+    return HourlyCandle.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<HourlyCandle>, I>>(object: I): HourlyCandle {
+    const message = createBaseHourlyCandle();
+    message.time = object.time ?? 0;
+    message.open = object.open ?? 0;
+    message.high = object.high ?? 0;
+    message.low = object.low ?? 0;
+    message.close = object.close ?? 0;
+    message.volume = object.volume ?? 0;
+    message.day = object.day ?? "";
+    return message;
+  },
+};
+
 function createBaseGetBarDigestsRequest(): GetBarDigestsRequest {
   return { tickers: [], kinds: [] };
 }
@@ -13793,6 +14500,14 @@ export const PriceServiceDefinition = {
       responseStream: false,
       options: {},
     },
+    getHourlyBars: {
+      name: "GetHourlyBars",
+      requestType: GetHourlyBarsRequest,
+      requestStream: false,
+      responseType: GetHourlyBarsResponse,
+      responseStream: false,
+      options: {},
+    },
   },
 } as const;
 
@@ -13894,6 +14609,10 @@ export interface PriceServiceImplementation<CallContextExt = {}> {
     request: GetBarDigestsRequest,
     context: CallContext & CallContextExt,
   ): Promise<DeepPartial<GetBarDigestsResponse>>;
+  getHourlyBars(
+    request: GetHourlyBarsRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<GetHourlyBarsResponse>>;
 }
 
 export interface PriceServiceClient<CallOptionsExt = {}> {
@@ -13994,6 +14713,10 @@ export interface PriceServiceClient<CallOptionsExt = {}> {
     request: DeepPartial<GetBarDigestsRequest>,
     options?: CallOptions & CallOptionsExt,
   ): Promise<GetBarDigestsResponse>;
+  getHourlyBars(
+    request: DeepPartial<GetHourlyBarsRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<GetHourlyBarsResponse>;
 }
 
 type Builtin = Date | Function | Uint8Array | string | number | boolean | undefined;
