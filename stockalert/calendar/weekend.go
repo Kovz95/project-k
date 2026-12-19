@@ -28,10 +28,11 @@ var weekendSessionExchanges = map[string]bool{
 // duplicate to drop: a Sunday whose Monday is also among dates, or a Saturday
 // whose Friday is. A weekend date without that weekday neighbour is kept: it
 // may be the only record of the session. Exchanges without session data, and
-// those with real weekend sessions, report none.
+// those with real weekend sessions, report none. FX (series.go) counts as an
+// exchange here: its Sunday-evening bars go; crypto trades every day.
 func WeekendDuplicates(exchange string, dates []time.Time) []bool {
 	out := make([]bool, len(dates))
-	if _, ok := RegularSessionClose[exchange]; !ok || weekendSessionExchanges[exchange] {
+	if _, ok := regularClose(exchange); !ok || weekendSessionExchanges[exchange] || sevenDaySeries[exchange] {
 		return out
 	}
 	have := make(map[time.Time]bool, len(dates))

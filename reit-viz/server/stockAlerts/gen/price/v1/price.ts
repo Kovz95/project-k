@@ -204,7 +204,14 @@ export interface FullStockMetadata {
   etfFocus: string;
   etfNiche: string;
   expenseRatio?: number | undefined;
-  aum?: number | undefined;
+  aum?:
+    | number
+    | undefined;
+  /**
+   * The quote currency from FMP's profile ("USD", "JPY"; minor units "GBp",
+   * "ZAc", "ILA"), empty until the worker has read it (migration 027).
+   */
+  currency: string;
 }
 
 export interface GetFullStockMetadataRequest {
@@ -1479,6 +1486,7 @@ function createBaseFullStockMetadata(): FullStockMetadata {
     etfNiche: "",
     expenseRatio: undefined,
     aum: undefined,
+    currency: "",
   };
 }
 
@@ -1555,6 +1563,9 @@ export const FullStockMetadata: MessageFns<FullStockMetadata> = {
     }
     if (message.aum !== undefined) {
       writer.uint32(193).double(message.aum);
+    }
+    if (message.currency !== "") {
+      writer.uint32(202).string(message.currency);
     }
     return writer;
   },
@@ -1758,6 +1769,14 @@ export const FullStockMetadata: MessageFns<FullStockMetadata> = {
           message.aum = reader.double();
           continue;
         }
+        case 25: {
+          if (tag !== 202) {
+            break;
+          }
+
+          message.currency = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1861,6 +1880,7 @@ export const FullStockMetadata: MessageFns<FullStockMetadata> = {
         ? globalThis.Number(object.expense_ratio)
         : undefined,
       aum: isSet(object.aum) ? globalThis.Number(object.aum) : undefined,
+      currency: isSet(object.currency) ? globalThis.String(object.currency) : "",
     };
   },
 
@@ -1938,6 +1958,9 @@ export const FullStockMetadata: MessageFns<FullStockMetadata> = {
     if (message.aum !== undefined) {
       obj.aum = message.aum;
     }
+    if (message.currency !== "") {
+      obj.currency = message.currency;
+    }
     return obj;
   },
 
@@ -1970,6 +1993,7 @@ export const FullStockMetadata: MessageFns<FullStockMetadata> = {
     message.etfNiche = object.etfNiche ?? "";
     message.expenseRatio = object.expenseRatio ?? undefined;
     message.aum = object.aum ?? undefined;
+    message.currency = object.currency ?? "";
     return message;
   },
 };

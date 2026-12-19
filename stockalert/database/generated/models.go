@@ -289,6 +289,7 @@ type StockMetadatum struct {
 	LastUpdated        pgtype.Timestamptz
 	AssetType          pgtype.Text
 	RawPayload         []byte
+	Currency           pgtype.Text
 }
 
 type TickerMetadatum struct {

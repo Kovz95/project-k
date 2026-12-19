@@ -168,7 +168,8 @@ CREATE TABLE IF NOT EXISTS stock_metadata (
     data_source           TEXT,
     last_updated          TIMESTAMPTZ,
     asset_type            TEXT,
-    raw_payload           JSONB
+    raw_payload           JSONB,
+    currency              TEXT   -- FMP profile's quote currency ("GBp" = pence); migration 027
 );
 
 CREATE INDEX IF NOT EXISTS idx_stock_metadata_exchange

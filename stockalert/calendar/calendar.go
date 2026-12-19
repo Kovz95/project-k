@@ -401,7 +401,7 @@ type localClose struct {
 // closeLocation returns the IANA location and local close (hour, minute) for the
 // exchange, plus ok=false if the exchange is unknown or its timezone won't load.
 func closeLocation(exchange string) (loc *time.Location, h, m int, ok bool) {
-	spec, found := RegularSessionClose[exchange]
+	spec, found := regularClose(exchange)
 	if !found {
 		return nil, 0, 0, false
 	}

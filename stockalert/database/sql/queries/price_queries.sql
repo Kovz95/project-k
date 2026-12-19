@@ -102,6 +102,7 @@ SELECT
     data_source,
     last_updated,
     asset_type,
+    currency,
     raw_payload->>'etf_issuer' AS etf_issuer,
     raw_payload->>'asset_class' AS etf_asset_class,
     raw_payload->>'etf_focus' AS etf_focus,

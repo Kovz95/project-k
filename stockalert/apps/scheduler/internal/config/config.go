@@ -55,6 +55,10 @@ type Config struct {
 	// (price/history_check.go, the backfill). Default false; PRICE_BACKFILL=1 or
 	// true turns it on. It needs HistoryCheck, whose loop runs it.
 	PriceBackfill bool
+	// ReferencePrices: keep the series viz reads that aren't listings (indices,
+	// FX, crypto) and the listings' quote currencies (price/reference.go).
+	// Default true; REFERENCE_PRICES=0 or false turns it off.
+	ReferencePrices bool
 }
 
 // Load reads configuration from environment variables.
@@ -81,6 +85,7 @@ func Load() *Config {
 		ShadowOutputDir:  os.Getenv("SCHEDULER_SHADOW_OUTPUT_DIR"),
 		HistoryCheck:     os.Getenv("PRICE_HISTORY_CHECK") != "0" && os.Getenv("PRICE_HISTORY_CHECK") != "false",
 		PriceBackfill:    os.Getenv("PRICE_BACKFILL") == "1" || os.Getenv("PRICE_BACKFILL") == "true",
+		ReferencePrices:  os.Getenv("REFERENCE_PRICES") != "0" && os.Getenv("REFERENCE_PRICES") != "false",
 	}
 	if c.ShadowOutputDir == "" {
 		c.ShadowOutputDir = "shadow_results"

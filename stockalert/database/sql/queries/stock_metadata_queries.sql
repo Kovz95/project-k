@@ -38,3 +38,18 @@ ORDER BY CASE upper(symbol)
          END,
          symbol
 LIMIT 1;
+
+-- name: ListListingCurrencies :many
+-- Every listing and its quote currency (migration 027; NULL until the worker's
+-- currency pass has read it: apps/scheduler/internal/price/reference.go).
+SELECT symbol, currency FROM stock_metadata ORDER BY symbol;
+
+-- name: SetListingCurrencies :execrows
+-- The quote currencies FMP's profiles give; a row is written only when its
+-- currency changes.
+UPDATE stock_metadata AS s SET currency = v.currency
+FROM (
+    SELECT unnest(@symbols::text[])    AS symbol,
+           unnest(@currencies::text[]) AS currency
+) AS v
+WHERE s.symbol = v.symbol AND s.currency IS DISTINCT FROM v.currency;
