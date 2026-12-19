@@ -89,11 +89,16 @@ if (ACTION === "store-on" || ACTION === "store-off" || ACTION === "source") {
   // The series that aren't listings, as viz asks for them.
   const SERIES = ["^GSPC", "^TNX", "^VIX", "VXX", "BTC-USD", "ETH-USD",
     ..."AUD BRL CAD CHF CNY DKK EUR GBP HKD INR JPY KRW SEK TRY TWD".split(" ").map((c) => `${c}USD=X`)];
-  const spelled = (y) => y.replace(/^([A-Z]{3})USD=X$/, "$1USD").replace(/^(BTC|ETH)-USD$/, "$1USD");
+  // Held as asked, or (an FX rate) the other way round: the worker keeps each currency's convention quote.
+  const spellings = (y) => {
+    const fx = /^([A-Z]{3})USD=X$/.exec(y);
+    if (fx) return [`${fx[1]}USD`, `USD${fx[1]}`];
+    return [y.replace(/^(BTC|ETH)-USD$/, "$1USD")];
+  };
   const sHeld = [], sStore = [], sDollars = [], sOther = [];
   for (const y of SERIES) {
-    const [hub, name] = await Promise.all([get(`/api/yahoo-prices/${encodeURIComponent(y)}`), get(`/api/bars/name/${encodeURIComponent(spelled(y))}`)]);
-    if (name.status === 200) sHeld.push(y);
+    const [hub, ...names] = await Promise.all([get(`/api/yahoo-prices/${encodeURIComponent(y)}`), ...spellings(y).map((s) => get(`/api/bars/name/${encodeURIComponent(s)}`))]);
+    if (names.some((n) => n.status === 200)) sHeld.push(y);
     if (hub.status === 200 && hub.body?.source === "store") { sStore.push(y); if (hub.body.currency === "USD") sDollars.push(y); }
     else sOther.push(y);
   }
@@ -111,20 +116,28 @@ if (ACTION === "reference") {
   const r = await get("/api/bars/compare/reference");
   const rows = r.body?.rows ?? [];
   check("the reference comparison answers", r.status === 200 && Array.isArray(r.body?.rows), `HTTP ${r.status}, ${rows.length} series`);
-  console.log("  series | Yahoo | store first..last | Yahoo last | shared days | over 1% | over 0.1% | only Yahoo | only store");
+  // Since 2021: the median gap and days over 1% apart, on the same day and against the store's day before.
+  const agree = (a) => (a?.days ? `${a.medianPct.toFixed(3)}% ${a.over1}/${a.days}` : "-");
+  console.log("  series | Yahoo | store first..last | Yahoo last | all days from 2010: shared, over 1%, over 0.1%, only Yahoo, only store | since 2021, same day: median, over 1% | day before");
   for (const x of rows) {
-    console.log(`  ${x.series} | ${x.yahoo} | ${x.first ?? "-"}..${x.last ?? "-"} | ${x.yahooLast ?? "-"} | ${x.note ?? `${x.shared} | ${x.over1} | ${x.over01} | ${x.onlyYahoo} | ${x.onlyStore}`}`);
+    console.log(`  ${x.series} | ${x.yahoo} | ${x.first ?? "-"}..${x.last ?? "-"} | ${x.yahooLast ?? "-"} | ${x.note ?? `${x.shared}, ${x.over1}, ${x.over01}, ${x.onlyYahoo}, ${x.onlyStore} | ${agree(x.sameDay)} | ${agree(x.dayBefore)}`}`);
   }
-  const compared = rows.filter((x) => x.shared);
+  const compared = rows.filter((x) => x.sameDay?.days);
   check("every series the copy holds has bars", rows.every((x) => x.note !== "no bars"), `${rows.filter((x) => x.note === "no bars").length} without`);
-  // Indices and crypto close at the same moment on both sides; FX days end at different hours (FMP 17:00 New York,
-  // Yahoo London midnight), so only a gross gap is a failure there.
-  const tight = compared.filter((x) => !/USD$/.test(x.series) || /^(BTC|ETH)USD$/.test(x.series));
-  const bad = tight.filter((x) => x.over1 / x.shared > 0.02);
-  check("indices and crypto agree with Yahoo within 1% on 98% of shared days", bad.length === 0, bad.map((x) => `${x.series} ${x.over1}/${x.shared}`).join(", ") || `${tight.length} series`);
-  const fx = compared.filter((x) => !tight.includes(x));
-  const fxBad = fx.filter((x) => x.over1 / x.shared > 0.25);
-  check("FX rates track Yahoo's (under a quarter of shared days over 1% apart: the days end at different hours)", fxBad.length === 0, fxBad.map((x) => `${x.series} ${x.over1}/${x.shared}`).join(", ") || `${fx.length} rates`);
+  const NYSE = ["^GSPC", "^TNX", "^VIX", "VXX"];
+  check("the copy holds the US index series", NYSE.every((s) => rows.some((x) => x.series === s)), NYSE.filter((s) => !rows.some((x) => x.series === s)).join(" ") || "all 4");
+  // Indices and crypto close at the same moment on both sides. FMP's FX day ends at 17:00 New York, and Yahoo dates
+  // its FX bars a day later, so an FX rate is held to Yahoo's next day. Yahoo's own FX history has bad prints (USDZAR
+  // 14.86 on 2024-11-15, when it was 18.14), so the bar is loose: a median gap under 0.3% and under 6% of days over 1%.
+  const isFx = (s) => /^USD[A-Z]{3}$/.test(s) || (/^[A-Z]{3}USD$/.test(s) && !/^(BTC|ETH)USD$/.test(s));
+  const tight = compared.filter((x) => !isFx(x.series));
+  const bad = tight.filter((x) => x.sameDay.over1 / x.sameDay.days > 0.02);
+  check("indices and crypto agree with Yahoo since 2021: under 2% of days over 1% apart", bad.length === 0, bad.map((x) => `${x.series} ${agree(x.sameDay)}`).join(", ") || `${tight.length} series`);
+  const fx = compared.filter((x) => isFx(x.series));
+  const fxBad = fx.filter((x) => !(x.dayBefore.medianPct < 0.3 && x.dayBefore.over1 / x.dayBefore.days < 0.06));
+  check("FX rates agree with Yahoo's next day since 2021 (median under 0.3%, under 6% of days over 1%)", fx.length && fxBad.length === 0, fxBad.map((x) => `${x.series} ${agree(x.dayBefore)}`).join(", ") || `${fx.length} rates`);
+  const inverted = rows.filter((x) => /^(ARS|BRL|CAD|CHF|CLP|CNY|CZK|DKK|HKD|HUF|IDR|ILS|INR|ISK|JPY|KRW|MXN|MYR|NOK|PLN|SEK|SGD|THB|TRY|TWD|ZAR)USD$/.test(x.series));
+  check("no rate is held the other way round from its convention quote (migration 028)", inverted.length === 0, inverted.map((x) => x.series).join(" ") || "none");
 }
 
 if (ACTION === "check" || ACTION === "sync") {

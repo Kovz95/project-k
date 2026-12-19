@@ -35,13 +35,17 @@ func TestCurrencyMajor(t *testing.T) {
 func TestReferenceGroups(t *testing.T) {
 	g := referenceGroups([]string{"GBp", "NOK", "USD", "ZAc", "ILA", "bad1"})
 	fx := strings.Join(g[calendar.ExchangeFX], " ")
-	for _, s := range []string{"GBPUSD", "NOKUSD", "ZARUSD", "ILSUSD", "EURUSD", "TWDUSD"} {
+	// Each currency's market-convention quote: FMP's other direction is
+	// rounded to six decimals (IDRUSD 0.000054).
+	for _, s := range []string{"GBPUSD", "USDNOK", "USDZAR", "USDILS", "EURUSD", "USDTWD", "AUDUSD", "USDJPY"} {
 		if !strings.Contains(fx, s) {
 			t.Errorf("FX lacks %s: %s", s, fx)
 		}
 	}
-	if strings.Contains(fx, "USDUSD") || strings.Contains(fx, "BAD") {
-		t.Errorf("FX: %s", fx)
+	for _, s := range []string{"USDUSD", "BAD", "JPYUSD", "ZARUSD", "USDGBP", "USDEUR"} {
+		if strings.Contains(fx, s) {
+			t.Errorf("FX has %s: %s", s, fx)
+		}
 	}
 	if got := strings.Join(g[calendar.ExchangeNYSE], " "); got != "VXX ^GSPC ^TNX ^VIX" {
 		t.Errorf("NYSE: %s", got)
@@ -221,7 +225,7 @@ func TestReferenceCycleOncePerSession(t *testing.T) {
 		t.Fatalf("currency pass: %+v", st.Currencies)
 	}
 	fx := st.Groups[calendar.ExchangeFX]
-	if fx == nil || fx.Session != "2026-12-21" || !strings.Contains(strings.Join(fx.Symbols, " "), "NOKUSD") || !fx.Done {
+	if fx == nil || fx.Session != "2026-12-21" || !strings.Contains(strings.Join(fx.Symbols, " "), "USDNOK") || !fx.Done {
 		t.Fatalf("FX group: %+v", fx)
 	}
 	if c := st.Groups[calendar.ExchangeCrypto]; c == nil || c.Session != "2026-12-20" {
@@ -254,12 +258,12 @@ func TestReferenceCycleOncePerSession(t *testing.T) {
 func TestReferenceBehindAskedAgainUntilLate(t *testing.T) {
 	store := &refFakeStore{listings: map[string]string{}}
 	prof := &refFakeProfiles{}
-	upd := &refFakeUpdater{newest: map[string]string{"EURUSD": "2026-12-18"}, bar: "2026-12-21", late: map[string]bool{"EURUSD": true, "TWDUSD": true}}
+	upd := &refFakeUpdater{newest: map[string]string{"EURUSD": "2026-12-18"}, bar: "2026-12-21", late: map[string]bool{"EURUSD": true, "USDTWD": true}}
 	now := nyTime(t, "2026-12-21 17:45")
 	r := refLoop(store, prof, upd, &now)
 	r.cycle(context.Background())
 	fx := store.state(t).Groups[calendar.ExchangeFX]
-	if fx.Done || strings.Join(fx.Behind, ",") != "EURUSD" || strings.Join(fx.Missing, ",") != "TWDUSD" {
+	if fx.Done || strings.Join(fx.Behind, ",") != "EURUSD" || strings.Join(fx.Missing, ",") != "USDTWD" {
 		t.Fatalf("behind and missing: %+v", fx)
 	}
 
@@ -302,8 +306,8 @@ func TestReferenceNewCurrencyRunsTheGroupAgain(t *testing.T) {
 	upd.asked = nil
 	now = now.Add(15 * time.Minute)
 	r.cycle(context.Background())
-	if len(upd.asked) != 2 || !strings.HasPrefix(upd.asked[0], "FX weekly") || !strings.Contains(upd.asked[0], "PLNUSD") {
-		t.Errorf("asked %v, want FX again with PLNUSD", upd.asked)
+	if len(upd.asked) != 2 || !strings.HasPrefix(upd.asked[0], "FX weekly") || !strings.Contains(upd.asked[0], "USDPLN") {
+		t.Errorf("asked %v, want FX again with USDPLN", upd.asked)
 	}
 }
 

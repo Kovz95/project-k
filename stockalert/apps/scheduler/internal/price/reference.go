@@ -16,8 +16,13 @@ package price
 // published is asked again every cycle, for those series only, until
 // referenceLateFor after the bar should have been final.
 //
-// The FX rates are XXXUSD for every currency the listings are quoted in, and
-// the ones viz converted by before any listing's currency was known. The same
+// The FX rates are each currency's market-convention quote against the dollar
+// (fxPair: EURUSD, GBPUSD, AUDUSD, NZDUSD; USDJPY, USDARS and so on for the
+// rest) for every currency the listings are quoted in, and the ones viz
+// converted by before any listing's currency was known. FMP's other direction
+// is rounded to six decimal places (IDRUSD 0.000054: 2 significant figures)
+// and was wrong for a while (ARSUSD 0.0007 in June 2024, when USDARS was 905);
+// viz inverts the stored quote for the other direction. The same
 // loop reads the listings' currencies from FMP's company profiles once a week
 // (stock_metadata.currency, migration 027), 200 a request. A rate FMP has no
 // bars for is listed as missing in the loop's document; viz then asks Yahoo
@@ -94,6 +99,19 @@ func currencyMajor(c string) string {
 
 // referenceGroups are the series to keep, by calendar, for the listings'
 // quote currencies; each list sorted.
+// usdQuoted are the currencies the market quotes as dollars per unit (EURUSD);
+// every other is quoted as units per dollar (USDJPY).
+var usdQuoted = map[string]bool{"EUR": true, "GBP": true, "AUD": true, "NZD": true}
+
+// fxPair is FMP's symbol for a currency's market-convention quote against the
+// dollar: GBP → GBPUSD, JPY → USDJPY.
+func fxPair(major string) string {
+	if usdQuoted[major] {
+		return major + "USD"
+	}
+	return "USD" + major
+}
+
 func referenceGroups(currencies []string) map[string][]string {
 	majors := map[string]bool{}
 	for _, c := range baseFXCurrencies {
@@ -107,7 +125,7 @@ func referenceGroups(currencies []string) map[string][]string {
 	delete(majors, "USD")
 	fx := make([]string, 0, len(majors))
 	for m := range majors {
-		fx = append(fx, m+"USD")
+		fx = append(fx, fxPair(m))
 	}
 	sort.Strings(fx)
 	out := map[string][]string{calendar.ExchangeFX: fx}

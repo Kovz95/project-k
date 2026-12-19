@@ -565,8 +565,10 @@ Each step follows the usual pattern:
      - **As built, the alert side:**
        - The worker keeps these series in the same price tables, so the copy syncs them as it syncs any ticker
          (`stockalert/apps/scheduler/internal/price/reference.go`).
-       - The series are `^GSPC`, `^TNX`, `^VIX` and `VXX` on NYSE's calendar, `BTCUSD` and `ETHUSD`, and an
-         `XXXUSD` for every currency a listing is quoted in, plus the 15 viz used.
+       - The series are `^GSPC`, `^TNX`, `^VIX` and `VXX` on NYSE's calendar, `BTCUSD` and `ETHUSD`, and a rate for
+         every currency a listing is quoted in, plus the 15 viz used. A rate is the currency's market-convention quote
+         against the dollar: `EURUSD`, `GBPUSD`, `AUDUSD` and `NZDUSD`, and `USDJPY`, `USDARS` and so on for the rest
+         (from 2026-12-19, PR #106 below; the first pass kept `XXXUSD` for all).
        - FX and crypto get calendars of their own (`stockalert/calendar/series.go`). They are in no job schedule, and
          say only when a bar is final: FX at 17:00 New York + 40 minutes, Monday to Friday, its Sunday bars dropped
          as weekend duplicates; crypto at midnight UTC + 40, every day, its week ending on Sunday
@@ -583,10 +585,25 @@ Each step follows the usual pattern:
            and ZAR for the listings), `^GSPC`, `^TNX`, `^VIX`, VXX, BTC and ETH. They run from 2003, or their first
            day (ETH 2015, TWD 2004), to 2026-12-18, with weekly and monthly bars. None is missing or behind.
        - The checker passed 167 of 167.
+       - **The first comparison with Yahoo** (`what=bars action=reference`, after PR #105) failed two of its checks.
+         Measured locally on each side's whole history since 2010:
+         - Yahoo dates its FX bars a day after FMP: Yahoo's GBPUSD for day D is FMP's for D−1 to a median 0.04% (0.0%
+           of days over 1% since 2021), against 0.29% on the same day. FMP's dating is the right one (its day ends at
+           17:00 New York). The comparison now holds an FX rate to Yahoo's next day.
+         - FMP rounds `XXXUSD` to six decimal places: `IDRUSD` is 0.000054, two significant figures, so it moves in
+           1.7% steps. Its `ARSUSD` was wrong in June 2024 (0.0007, 1,428 pesos a dollar, while its `USDARS` was 905.5
+           and Yahoo's 902). Its `USDXXX` quotes are precise and right: against Yahoo's `XXX=X` since 2021, `USDJPY`
+           0.06% median and 0.1% of days over 1%, `USDARS` 0.02% and 0.8%, `USDZAR` 0.08% and 0.8%, `USDIDR` 0.18% and
+           4%. The largest gaps are Yahoo's bad prints (`USDZAR` 14.86 on 2024-11-15, when it was 18.14).
+         - So the worker keeps the convention quote (`fxPair`), migration 028 deletes the 25 inverted rates it stored
+           on the first day, and viz inverts the held quote for the other direction.
+         - Bitcoin agrees since 2021 (0.03% median, 0.2% of days over 1%). Before 2021, 17% of days are more than 1%
+           apart: the two take their prices from different venues.
      - **As built, viz's side:**
-       - The hub finds a series under Yahoo's spelling (`server/bars/hub.ts` `storeSpelling`: `GBPUSD=X` → `GBPUSD`,
-         `BTC-USD` → `BTCUSD`; `^VIX` is spelled alike).
-       - Its answer is in dollars, as Yahoo's is. A listing's answer carries the listing's quote currency, from
+       - The hub finds a series under Yahoo's spelling (`server/bars/hub.ts` `seriesSpellings`: `BTC-USD` → `BTCUSD`;
+         `^VIX` is spelled alike). An FX rate is held as its convention quote: `GBPUSD=X` is `GBPUSD`, `JPYUSD=X` is
+         `USDJPY` inverted (each price its reciprocal, the high the low's), `JPY=X` is `USDJPY` as held.
+       - Its answer is in the quote currency, as Yahoo's is (dollars but for `JPY=X` and the like). A listing's answer carries the listing's quote currency, from
          `GetFullStockMetadata` through universeSync's cached listings (`listingCurrency`).
        - ADV now reads the hub. It converts by `currencyUnit`, which knows `GBp`, `GBX`, `ZAc` and `ILA` as hundredths:
          Yahoo's `ZAc` had been asked for as a "ZAC" rate, which doesn't exist. Its rates come from the hub (`GBPUSD=X`),
@@ -596,8 +613,9 @@ Each step follows the usual pattern:
          and `ETH-USD` are now series.
        - Checks: `what=bars action=source` (and `store-on` / `store-off`) also ask the hub for these series and count
          which the store answered. `action=reference` compares each series in the copy with Yahoo's own
-         (`/api/bars/compare/reference`): indices and crypto close at the same moment on both sides, while FX's days
-         end at different hours (FMP's at 17:00 New York, Yahoo's at London's midnight).
+         (`/api/bars/compare/reference`, `seriesAgreement`): since 2021, indices and crypto on the same day (under 2%
+         of days over 1% apart), FX rates against Yahoo's next day (a median under 0.3%, under 6% of days over 1%:
+         Yahoo's own FX history has bad prints). It also fails on an inverted rate left in the copy.
        - Measured before: Yahoo's `^TNX` is in FMP's units (4.979 against 4.98 on 2026-12-18), its `^VIX` closes are
          FMP's, and BTC's UTC-day close is within 0.03% of FMP's.
    - **Part 4, search and live quotes:** the store's listings and FMP's quotes. Yahoo then has no reader outside the

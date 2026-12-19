@@ -99,6 +99,24 @@ export function dividendDiff(ratioYahoo: readonly number[], ratioStore: readonly
 }
 
 /** Compare two sides on the days both hold from `since` (ISO), or null when they share none. */
+/** How closely the store's closes follow Yahoo's from `since`: on each day both hold, Yahoo's close against the
+ *  store's `lag` bars earlier (1 for FX, whose Yahoo bars are dated a day after FMP's). The median gap in percent and
+ *  how many days are over 1% apart. */
+export function seriesAgreement(yahoo: PriceSide, store: PriceSide, since: string, lag = 0): { days: number; medianPct: number; over1: number } {
+  const at = new Map<string, number>();
+  store.dates.forEach((d, j) => at.set(d, j));
+  const gaps: number[] = [];
+  for (let i = 0; i < yahoo.dates.length; i++) {
+    const d = yahoo.dates[i];
+    const j = at.get(d);
+    if (d < since || j === undefined || j - lag < 0 || !(yahoo.closes[i] > 0) || !(store.closes[j - lag] > 0)) continue;
+    gaps.push(Math.abs(store.closes[j - lag] / yahoo.closes[i] - 1));
+  }
+  gaps.sort((a, b) => a - b);
+  const mid = gaps.length ? (gaps.length % 2 ? gaps[(gaps.length - 1) / 2] : (gaps[gaps.length / 2 - 1] + gaps[gaps.length / 2]) / 2) : NaN;
+  return { days: gaps.length, medianPct: mid * 100, over1: gaps.filter((g) => g > 0.01).length };
+}
+
 export function compareRead(yahoo: PriceSide, store: PriceSide, since = ""): ReadCompare | null {
   const y = new Map<string, number>();
   for (let i = 0; i < yahoo.dates.length; i++) if (yahoo.dates[i] >= since && yahoo.closes[i] > 0) y.set(yahoo.dates[i], i);
