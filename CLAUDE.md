@@ -230,8 +230,15 @@ first line still names the Next file they came from. How it fits together:
       closes from its dividends (`read.ts`, `shared/adjustedCloses.ts`), `source: "store"`. A name it doesn't hold
       gets Yahoo. The switch is `switch.ts` (`BARS_DIR/source.json`, off until set; `/api/bars/source`), and the data
       stamp carries it, so open tabs reload their prices when it moves. A caller that needs Yahoo itself passes
-      `{ yahoo: true }`: the price extension (workbook closes, valuations, until step 6), ADV (the listing's currency,
-      until part 3) and the store's comparison with Yahoo.
+      `{ yahoo: true }`: the price extension (workbook closes, valuations, until step 6) and the store's comparison
+      with Yahoo.
+    - **Series that aren't listings** (part 3): the alert worker keeps `^GSPC`, `^TNX`, `^VIX`, `VXX`, `BTCUSD`,
+      `ETHUSD` and an `XXXUSD` rate for every listing currency (`stockalert/apps/scheduler/internal/price/reference.go`),
+      so the copy holds them; the hub finds them under Yahoo's spellings (`storeSpelling`: `GBPUSD=X`, `BTC-USD`), in
+      dollars. A listing's answer carries its quote currency (`stock_metadata.currency`, FMP's spelling: `GBp`, `ZAc`,
+      `ILA` are hundredths) through `listingCurrency` (`server/universeSync.ts`), so ADV reads the hub and converts by
+      the store's rates; a listing without one asks Yahoo. `verify-prod.yml what=bars action=reference` compares each
+      series with Yahoo's.
     - One file per ticker and kind (`format.ts`: raw typed arrays), and a manifest (`store.ts`).
     - `sync.ts` syncs every 15 minutes through PriceService's `GetBarTickers` / `StreamBars`
       (`price_ticker_changes`: changed rows merged; a moved history version read whole). It checks every Saturday

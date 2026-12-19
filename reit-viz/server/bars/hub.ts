@@ -2,10 +2,15 @@
 // it in server/yahooPrices.ts (setStorePriceSource); it answers only while the switch is on (switch.ts).
 //
 // A name the copy holds gets the store's daily bars from HISTORY_START (2010, the span the Yahoo cache holds), with
-// adjusted closes from the store's dividends (read.ts), in the Yahoo readers' shape with `source: "store"`. A name
-// it doesn't hold gets null, and Yahoo answers as before (non-stock symbols, FX and crypto until part 3; names FMP
-// can't price). The store keeps final bars only: a name's newest bar is the last session's once its job has run
-// (close + 40 minutes) and the copy has synced (15 minutes), as a workbook name's is.
+// adjusted closes from the store's dividends (read.ts), in the Yahoo readers' shape with `source: "store"`, and the
+// listing's quote currency (stock_metadata.currency, from FMP's profile). A name it doesn't hold gets null, and Yahoo
+// answers as before (names FMP can't price, and a series the worker doesn't keep). The store keeps final bars only: a
+// name's newest bar is the last session's once its job has run (close + 40 minutes) and the copy has synced (15
+// minutes), as a workbook name's is.
+//
+// Part 3: the series that aren't listings (US indices, FX rates, crypto: the worker's price/reference.go) are in the
+// copy under FMP's spellings, which storeSpelling gives for Yahoo's (`GBPUSD=X` → `GBPUSD`, `BTC-USD` → `BTCUSD`;
+// `^VIX` is spelled alike). They are quoted in dollars.
 import { HISTORY_START, type YahooPriceData } from "../yahooPrices";
 import { storePricesOfSymbol, storeSymbolOf, type StorePriceData } from "./read";
 import type { BarStore } from "./store";
@@ -26,6 +31,30 @@ export interface SourceStats {
 
 const stats: SourceStats = { since: new Date().toISOString(), answered: 0, notHeld: 0, failed: 0, ms: 0 };
 export const sourceStats = (): SourceStats => ({ ...stats, ms: Math.round(stats.ms) });
+
+/** The store's spelling of a Yahoo symbol for a series that isn't a listing: an FX rate `GBPUSD=X` is `GBPUSD`, a
+ *  crypto `BTC-USD` is `BTCUSD`. Anything else is returned as it stands (upper case). */
+export function storeSpelling(sym: string): string {
+  const s = sym.trim().toUpperCase();
+  const fx = /^([A-Z]{3})USD=X$/.exec(s);
+  if (fx) return `${fx[1]}USD`;
+  const crypto = /^([A-Z0-9]{2,6})-USD$/.exec(s);
+  if (crypto) return `${crypto[1]}USD`;
+  return s;
+}
+
+/** Whether a store symbol is one of the series the worker keeps that aren't listings (price/reference.go): an index
+ *  (`^VIX`), VXX, or an FX rate or crypto (`GBPUSD`, `BTCUSD`). */
+export const isReferenceSeries = (symbol: string): boolean => symbol.startsWith("^") || symbol === "VXX" || /^[A-Z]{3}USD$/.test(symbol);
+
+const CRYPTO = new Set(["BTC", "ETH"]);
+
+/** Yahoo's spelling of a reference series (the inverse of storeSpelling): `GBPUSD` → `GBPUSD=X`, `BTCUSD` → `BTC-USD`. */
+export function yahooSpelling(symbol: string): string {
+  const m = /^([A-Z]{3})USD$/.exec(symbol);
+  if (!m) return symbol;
+  return CRYPTO.has(m[1]) ? `${m[1]}-USD` : `${symbol}=X`;
+}
 
 /** A name's store prices from `since` on, in the hub's shape: null when it has no bar then. */
 export function fromDay(p: StorePriceData, since: string): YahooPriceData | null {
@@ -52,17 +81,32 @@ export function fromDay(p: StorePriceData, since: string): YahooPriceData | null
 
 /** The hub's answer for a ticker it resolved to `sym`, or null (Yahoo answers): the switch is off, the copy hasn't
  *  finished its first sync, or it doesn't hold the name. The copy is looked up by the ticker as asked (the Global
- *  Universe's join), then by the resolved symbol; the answer is named as Yahoo's would be (`sym`). */
-export function storeAnswer(store: BarStore, ticker: string, sym: string): YahooPriceData | null {
-  if (!sourceSwitch().store || !store.read().cursor) return null;
+ *  Universe's join), then by the resolved symbol, then by a series' store spelling (storeSpelling); the answer is
+ *  named as Yahoo's would be (`sym`). `currencyOf` gives a listing's quote currency by store symbol. */
+export function storeAnswer(store: BarStore, ticker: string, sym: string, currencyOf?: (symbol: string) => string | undefined): YahooPriceData | null {
+  const m = store.read();
+  if (!sourceSwitch().store || !m.cursor) return null;
   const t0 = performance.now();
   try {
     const asked = ticker.trim().toUpperCase();
-    const symbol = storeSymbolOf(store, asked) ?? (sym && sym !== asked ? storeSymbolOf(store, sym) : null);
+    // A series that isn't a listing: held under FMP's spelling, quoted in dollars.
+    const series = (s: string): string | null => {
+      const x = storeSpelling(s);
+      return (x !== s.trim().toUpperCase() || x.startsWith("^")) && m.tickers[x] ? x : null;
+    };
+    let symbol = storeSymbolOf(store, asked) ?? (sym && sym !== asked ? storeSymbolOf(store, sym) : null);
+    let dollars = false;
+    if (!symbol || symbol.startsWith("^")) {
+      const s = series(asked) ?? (sym ? series(sym) : null);
+      if (s) [symbol, dollars] = [s, true];
+    }
     const p = symbol ? storePricesOfSymbol(store, symbol, sym || asked) : null;
     const out = p ? fromDay(p, HISTORY_START) : null;
-    if (out) stats.answered++;
-    else stats.notHeld++;
+    if (out) {
+      const currency = dollars ? "USD" : currencyOf?.(symbol!);
+      if (currency) out.currency = currency;
+      stats.answered++;
+    } else stats.notHeld++;
     return out;
   } catch {
     stats.failed++;

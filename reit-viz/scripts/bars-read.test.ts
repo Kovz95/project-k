@@ -14,7 +14,8 @@ import { BarStore } from "../server/bars/store";
 import { storePrices, storePricesOfSymbol, storeSymbolOf } from "../server/bars/read";
 import { compareRead, dividendDiff, totalsOf } from "../server/bars/compareRead";
 import { centShare, exchangeOf, fmpFactor, opinionOf, sampleSpread } from "../server/bars/thirdOpinion";
-import { storeAnswer, sourceStats } from "../server/bars/hub";
+import { storeAnswer, storeSpelling, sourceStats } from "../server/bars/hub";
+import { currencyUnit } from "../server/adv";
 import { setSourceSwitch, sourceStamp, sourceSwitch } from "../server/bars/switch";
 import { asksStore, fetchYahooPrices, fetchYahooPricesPaced, readCachedPrices, setStorePriceSource, type YahooPriceData } from "../server/yahooPrices";
 
@@ -255,7 +256,43 @@ test("the switch: the hub answers a name the copy holds from it, from 2010, only
   setSourceSwitch(false, dir);
 });
 
-test("the hub asks the store first; the price extension, ADV, the comparison and a Yahoo repair ask Yahoo", async () => {
+test("part 3: FX rates, crypto and indices are found under FMP's spellings, in dollars; a listing carries its currency", () => {
+  assert.deepEqual(["GBPUSD=X", "jpyusd=x", "BTC-USD", "ETH-USD", "^VIX", "SPY", "7203.T", "BRK-B", "USDJPY=X"].map(storeSpelling),
+    ["GBPUSD", "JPYUSD", "BTCUSD", "ETHUSD", "^VIX", "SPY", "7203.T", "BRK-B", "USDJPY=X"]);
+  const days = ["2026-12-17", "2026-12-18"];
+  const s = storeWith({
+    GBPUSD: { days, closes: [1.278, 1.277] }, BTCUSD: { days, closes: [44784, 45724] }, "^VIX": { days, closes: [20.38, 17.39] },
+    SPY: { days, closes: [719, 727] }, "VOD.L": { days, closes: [70, 72] }, "NEW.L": { days, closes: [5, 6] },
+  });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bars-series-"));
+  setSourceSwitch(true, dir);
+  s.read().cursor = "2026-12-19T00:00:00Z";
+  const currencyOf = (sym: string) => ({ SPY: "USD", "VOD.L": "GBp" } as Record<string, string>)[sym];
+  try {
+    const fx = storeAnswer(s, "GBPUSD=X", "GBPUSD=X", currencyOf)!;
+    assert.deepEqual([fx.ticker, fx.closes, fx.currency, fx.source], ["GBPUSD=X", [1.278, 1.277], "USD", "store"]);
+    assert.deepEqual(storeAnswer(s, "BTC-USD", "BTC-USD", currencyOf)?.closes, [44784, 45724]);
+    assert.equal(storeAnswer(s, "^VIX", "^VIX", currencyOf)?.currency, "USD");
+    assert.equal(storeAnswer(s, "SPY", "SPY", currencyOf)?.currency, "USD");
+    assert.equal(storeAnswer(s, "VOD.L", "VOD.L", currencyOf)?.currency, "GBp");
+    // A listing whose currency the alert database hasn't read: none (ADV then asks Yahoo).
+    const fresh = storeAnswer(s, "NEW.L", "NEW.L", currencyOf)!;
+    assert.ok(fresh && !("currency" in fresh));
+    // A rate the store doesn't keep: Yahoo answers.
+    assert.equal(storeAnswer(s, "EURUSD=X", "EURUSD=X", currencyOf), null);
+  } finally {
+    setSourceSwitch(false, dir);
+  }
+});
+
+test("ADV's currency units: pence, Johannesburg's cents and Tel Aviv's agorot are hundredths", () => {
+  assert.deepEqual(["GBp", "GBX", "ZAc", "ILA", "USD", undefined, "", "JPY", "usd"].map((c) => currencyUnit(c)), [
+    { major: "GBP", per: 100 }, { major: "GBP", per: 100 }, { major: "ZAR", per: 100 }, { major: "ILS", per: 100 },
+    { major: "USD", per: 1 }, { major: "USD", per: 1 }, { major: "USD", per: 1 }, { major: "JPY", per: 1 }, { major: "USD", per: 1 },
+  ]);
+});
+
+test("the hub asks the store first; the price extension, the comparison and a Yahoo repair ask Yahoo", async () => {
   const stored: YahooPriceData = {
     ticker: "ZZSTORE", dates: ["2026-12-17", "2026-12-18"], opens: [1, 1], highs: [1, 1], lows: [1, 1], closes: [1, 2],
     adjCloses: [1, 2], volumes: [0, 0], fetchedAt: "", source: "store",
@@ -271,7 +308,8 @@ test("the hub asks the store first; the price extension, ADV, the comparison and
     const n = asked.length;
     assert.equal(readCachedPrices("ZZSTORE", 7 * 86400_000, { yahoo: true }), null);
     assert.equal(asked.length, n, "a Yahoo-only call asked the store");
-    // fetchYahooPrices' rule (without going to Yahoo here): the extension and ADV pass yahoo, a repair full.
+    // fetchYahooPrices' rule (without going to Yahoo here): the extension passes yahoo, a repair full (ADV asks Yahoo
+    // only for a store answer without a currency).
     assert.deepEqual([asksStore(), asksStore({ yahoo: true }), asksStore({ full: true }), asksStore({ full: false })], [true, false, false, true]);
     // A name the store doesn't answer reads Yahoo's cache (none here).
     assert.equal(readCachedPrices("ZZNOSTORE"), null);

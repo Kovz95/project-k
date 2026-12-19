@@ -104,8 +104,10 @@ function isFresh(entry: AdvEntry | undefined, window: number): boolean {
 // ── FX: convert a listing currency to USD so $ ADV is comparable across markets ──
 // Non-US names are priced in their local currency (UK closes are in GBp = pence),
 // so close × volume is a *local-currency* turnover; without this it would be
-// mislabeled as USD (off ~80× for pence). Rates come from Yahoo's FX chart
-// (e.g. "GBPUSD=X"), cached in-memory. Returns null when a rate can't be
+// mislabeled as USD (off ~80× for pence). Rates come from the price hub as
+// "GBPUSD=X": the store's GBPUSD (the alert worker keeps a rate for every
+// listing currency) with the price source switch on, else Yahoo's FX chart;
+// cached in-memory. Returns null when a rate can't be
 // resolved, so we show nothing rather than a wrong (unconverted) number.
 const fxCache = new Map<string, { usd: number; at: number }>();
 
@@ -125,25 +127,33 @@ async function majorToUsd(major: string): Promise<number | null> {
   }
 }
 
-/** USD value of one price unit quoted in `currency`. Handles pence minor units
- *  (Yahoo writes UK pence as "GBp" / "GBX" = 1/100 GBP). */
-async function currencyToUsd(currency: string | undefined): Promise<number | null> {
-  const raw = (currency ?? "USD").trim();
-  if (!raw || raw.toUpperCase() === "USD") return 1;
+/** The major currency a quote currency is a unit of, and how many units make one. Yahoo and FMP write minor units
+ *  with a lowercase last letter (London's pence "GBp", Johannesburg's cents "ZAc"); "GBX" is pence too, and FMP
+ *  writes Tel Aviv's agorot "ILA". The alert worker reads them the same way (price/reference.go currencyMajor). */
+export function currencyUnit(currency: string | undefined): { major: string; per: number } {
+  const raw = (currency ?? "USD").trim() || "USD";
   const upper = raw.toUpperCase();
-  // Minor units carry a lowercase last letter (pence "GBp") — 1/100 of the major.
-  const isMinor = raw !== upper || upper === "GBX";
-  const major = upper === "GBX" ? "GBP" : upper;
+  const MINOR: Record<string, string> = { GBX: "GBP", GBP: "GBP", ZAC: "ZAR", ILA: "ILS" };
+  if (upper === "ILA" || upper === "GBX" || /^[A-Z]{2}[a-z]$/.test(raw)) return { major: MINOR[upper] ?? upper, per: 100 };
+  return { major: upper, per: 1 };
+}
+
+/** USD value of one price unit quoted in `currency` (1/100 of the major's for a minor unit). */
+async function currencyToUsd(currency: string | undefined): Promise<number | null> {
+  const { major, per } = currencyUnit(currency);
+  if (major === "USD") return 1 / per;
   const rate = await majorToUsd(major);
   if (rate == null) return null;
-  return isMinor ? rate / 100 : rate;
+  return rate / per;
 }
 
 /** Compute the trailing-window ADV for one ticker from its (cached) Yahoo bars. */
 async function computeOne(ticker: string, window: number, forceRefresh: boolean): Promise<AdvEntry> {
-  // Yahoo's own (not the store's): the listing's currency is Yahoo's, which the store doesn't hold yet
-  // (docs/one-price-source-plan.md step 5 part 3).
-  const bars = await fetchYahooPrices(ticker, forceRefresh, { yahoo: true });
+  // The hub's: with the price source switch on, a listing the store holds is answered from it with its quote currency
+  // (stock_metadata.currency, from FMP's profile); one whose currency the alert database hasn't read yet asks Yahoo,
+  // whose answer names it (docs/one-price-source-plan.md step 5 part 3).
+  let bars = await fetchYahooPrices(ticker, forceRefresh);
+  if (bars.source === "store" && !bars.currency) bars = await fetchYahooPrices(ticker, forceRefresh, { yahoo: true });
   // USD-per-price-unit for this listing (1 for US; GBPUSD/100 for UK pence; …).
   const usdFactor = await currencyToUsd(bars.currency);
   // Pair up close × volume for valid bars only, then take the last `window`.
