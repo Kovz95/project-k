@@ -789,10 +789,10 @@ Each step follows the usual pattern:
        hourly store had none.
      - Weekly bars were all stamped Friday; monthly bars on a weekend were India's and crypto's, and one retired
        ticker's.
-   - **What changed (2026-12-19):**
+   - **What changed (2026-12-19, PRs #109 and #110):**
      - The alert worker drops every weekend bar on an exchange with session data, all of which trade Monday to Friday
        but India's, and deletes a stored one (`calendar.WeekendDuplicates`). Crypto keeps every day.
-     - Migration 029 deletes the 423 stored, rebuilds the 423 weeks and 1 month they sat in, and keeps the 5,424
+     - Migration 029 deleted the 423 stored, rebuilt the 423 weeks and 1 month they sat in, and kept the 5,424
        real weekend bars. Its selection took 2.4 s on prod in a read-only dry run.
      - viz leaves them out where daily bars come in (`shared/weekendBars.ts`, `server/weekendGuard.ts`): the copy's
        reader, the Yahoo hub's answers, Chart says' worker and the price extension's new days.
@@ -803,6 +803,20 @@ Each step follows the usual pattern:
      - Chart says' nightly run read its Global names from the Yahoo cache files, not through the hub. With the switch
        on, those files aren't refreshed for the names the copy answers, so its readings would have frozen. It now
        reads those names from the copy (`storeDailySymbol`).
+   - **On prod (2026-12-19 16:33 UTC):** #109's own deploy stopped at viz's tests: a source check in `weekend-bars`
+     matched text that a Windows checkout's CRLF hid from local runs. #110 narrowed it, and reads sources with LF so a
+     local run sees what CI sees; every test of the deploy's test step was then run on an LF checkout before merging.
+     - Migration 029 applied. The alert database's weekend bars are now India's (2,472 in 378 tickers) and crypto's
+       (2,952 in 2), and nothing else (`server-price-history.yml`).
+     - viz's copy re-read the 135 tickers 029 changed whole in its next sync (the 134 retired tickers and the ASX
+       listing), and still matches the store.
+     - Through the hub's route: `^GSPC`, `^VIX`, `^TNX` and four FX rates have no weekend bar; BTC and ETH keep theirs.
+       Of 400 sampled listed names (385 from the store), the 10 with weekend bars are all Indian (BSE 9, NSE 1:
+       2010 to the 2026-11-08 Muhurat session); the other 385 have none.
+     - Chart says ran on the new code: 9,574 of its 9,581 Global names read from the copy, names stale 101 → 33,
+       14 minutes.
+     - The store check 8/8, the probe 16/16, `what=valuation action=server` 8/8, the checker 167/167; `/api/kv` and
+       `/api/workspaces` unchanged; 0 artifacts.
 7. **Weekly, monthly and hourly:** the store's bars and the one forming-period rule; hourly from the store; forming
    bars apart (F1). viz's hourly store retires.
 8. **Close it:** Yahoo removed; the source test; `what=onesource`; this doc's "as built", CLAUDE.md, and the gaps
