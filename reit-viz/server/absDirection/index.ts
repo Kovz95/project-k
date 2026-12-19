@@ -1,12 +1,13 @@
 // "Chart says" nightly (docs/absolute-direction-plan.md §3): one absolute up/down reading
 // per name from its own chart (lib/absDirection), for every workbook name of the active
-// mode and every Global Universe name in the Yahoo disk cache, plus the walk-forward
+// mode and every Global Universe name the copy of the alert price store answers (with the
+// price source switch on, as the hub answers it) or the Yahoo disk cache holds, plus the walk-forward
 // record. Written per mode to <modeDataDir>/abs-direction.json; pages read it through
 // GET /api/abs-direction (client lib/useAbsDirection), so no page loads prices for it.
 //
 // Runs twice a day: 22:40 UTC on trading days (after the 22:15 price extension adds the
 // day's workbook bar) and 09:30 UTC (after the 07:20 ADV refresh fills the Yahoo cache with
-// the previous close for Global names); plus a catch-up after boot / a mode switch when the
+// the previous close for the Global names the store doesn't hold); plus a catch-up after boot / a mode switch when the
 // file is missing or old. The compute runs in a worker thread (~17 ms a name).
 import fs from "fs";
 import path from "path";
@@ -14,7 +15,8 @@ import { Worker } from "worker_threads";
 import type { Express } from "express";
 import { modeDataDir, getActiveMode, onDataModeChanged } from "../dataMode";
 import { loadGlobalUniverseRecords, fetchSymbolFor } from "../advNightly";
-import { resolvePriceSymbol, readCachedPrices, fetchYahooPricesPaced } from "../yahooPrices";
+import { HISTORY_START, resolvePriceSymbol, readCachedPrices, fetchYahooPricesPaced } from "../yahooPrices";
+import { storeDailySymbol } from "../bars";
 import { displaySymbolOf } from "@shared/priceSymbol";
 import { nyClock, isNyseTradingDay } from "@shared/usMarketCalendar";
 import { directionNow, type DirReading, type DirRecord } from "@/lib/absDirection";
@@ -28,7 +30,8 @@ export interface AbsDirFile {
   mode: string;
   /** Newest date read across names. */
   asOf: string | null;
-  counts: { workbook: number; global: number; missing: number; stale: number };
+  /** fromStore: Global names read from the copy of the store (the rest from the Yahoo cache); absent before 2026-12-19. */
+  counts: { workbook: number; global: number; missing: number; stale: number; fromStore?: number };
   record: { workbook: DirRecord; global: DirRecord };
   rows: Record<string, AbsDirRow>;
 }
@@ -77,24 +80,35 @@ export function computeAbsDirection(reason: string): Promise<AbsDirFile | null> 
     const mode = getActiveMode();
     let tickers: string[] = [];
     try { tickers = fs.readdirSync(path.join(dir, "tickers")).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)); } catch { /* no upload */ }
-    // Global names: one entry per Yahoo cache file, keyed by every symbol a row may carry.
+    // Global names: one entry per price symbol, keyed by every symbol a row may carry. The copy of the store answers
+    // the names the hub would answer from it (the price source switch on: docs/one-price-source-plan.md step 5), the
+    // Yahoo cache file the rest; the cache isn't refreshed for names the copy answers.
     const cacheDir = path.join(process.cwd(), "data", "yahoo-cache");
-    const bySym = new Map<string, Set<string>>();
+    const bySym = new Map<string, { keys: Set<string>; ticker: string }>();
     for (const rec of loadGlobalUniverseRecords()) {
       const sym = fetchSymbolFor(rec as any);
       if (!sym) continue;
-      const keys = bySym.get(sym) ?? new Set<string>();
-      for (const k of [rec.ticker, (rec as any).fdsTicker, displaySymbolOf(rec as any), sym]) if (k) keys.add(String(k).toUpperCase());
-      bySym.set(sym, keys);
+      const e = bySym.get(sym) ?? { keys: new Set<string>(), ticker: String(rec.ticker || sym) };
+      for (const k of [rec.ticker, (rec as any).fdsTicker, displaySymbolOf(rec as any), sym]) if (k) e.keys.add(String(k).toUpperCase());
+      bySym.set(sym, e);
     }
-    const yahoo: AbsDirInput["yahoo"] = [];
-    for (const [sym, keys] of bySym) {
-      const file = path.join(cacheDir, `${resolvePriceSymbol(sym).toUpperCase()}.json`);
-      if (fs.existsSync(file)) yahoo.push({ file, keys: [...keys] });
+    const global: AbsDirInput["global"] = [];
+    let storeDir: string | null = null, fromStore = 0;
+    for (const [sym, { keys, ticker }] of bySym) {
+      const resolved = resolvePriceSymbol(sym);
+      const held = storeDailySymbol(ticker, resolved);
+      if (held) {
+        storeDir = held.dir;
+        fromStore++;
+        global.push({ store: held.symbol, keys: [...keys] });
+        continue;
+      }
+      const file = path.join(cacheDir, `${resolved.toUpperCase()}.json`);
+      if (fs.existsSync(file)) global.push({ file, keys: [...keys] });
     }
     const today = nyClock().date;
     const since = `${Number(today.slice(0, 4)) - RECORD_YEARS}${today.slice(4)}`;
-    const res = await runWorker({ workbook: { dir, tickers }, yahoo, since });
+    const res = await runWorker({ workbook: { dir, tickers }, global, since, ...(storeDir ? { store: { dir: storeDir, from: HISTORY_START } } : {}) });
     // Global rows whose prices stopped well before the rest are dropped (stale caches,
     // delistings). Per key the reading on the later date wins — a tie goes to the workbook
     // (its prices are what workbook pages chart), so a workbook name whose price extension
@@ -115,12 +129,12 @@ export function computeAbsDirection(reason: string): Promise<AbsDirFile | null> 
       }
       if (used) { if (w) nW++; else nG++; }
     }
-    const file: AbsDirFile = { computedAt: new Date().toISOString(), mode, asOf, counts: { workbook: nW, global: nG, missing: res.missing, stale }, record: res.record, rows };
+    const file: AbsDirFile = { computedAt: new Date().toISOString(), mode, asOf, counts: { workbook: nW, global: nG, missing: res.missing, stale, fromStore }, record: res.record, rows };
     const f = fileFor();
     fs.writeFileSync(f + ".tmp", JSON.stringify(file));
     fs.renameSync(f + ".tmp", f);
     state.lastRunMs = Date.now() - t0;
-    console.log(`[abs-direction] ${mode} (${reason}): ${nW} workbook + ${nG} global names, ${res.missing} missing, ${stale} stale, as of ${asOf} · ${(state.lastRunMs / 1000).toFixed(1)}s`);
+    console.log(`[abs-direction] ${mode} (${reason}): ${nW} workbook + ${nG} global names (${fromStore} read from the store), ${res.missing} missing, ${stale} stale, as of ${asOf} · ${(state.lastRunMs / 1000).toFixed(1)}s`);
     state.lastError = null;
     return file;
   })()

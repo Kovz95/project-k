@@ -9,6 +9,7 @@
 // Node's built-in fetch (Node 18+), which is exactly what the library does internally.
 import fs from "fs";
 import path from "path";
+import { withoutWeekendBars } from "./weekendGuard";
 import { alertDbStandInSource, fillStandIns, type StandInSource } from "./yahooStandIns";
 
 const CHART_BASE = "https://query1.finance.yahoo.com/v8/finance/chart";
@@ -58,6 +59,9 @@ export function setStorePriceSource(source: StorePriceSource | null): void {
   storeSource = source;
 }
 const fromStore = (ticker: string, sym: string): YahooPriceData | null => (storeSource ? storeSource(ticker, sym) : null);
+/** A Yahoo answer without its weekend bars that can't be sessions (server/weekendGuard.ts; the store's are left out
+ *  where it is read). The cache file keeps what Yahoo sent. */
+const tradingDays = (sym: string, data: YahooPriceData): YahooPriceData => withoutWeekendBars(sym, data);
 /** Whether a call asks the store first: not when it asks for Yahoo itself, or for a whole Yahoo download. */
 export const asksStore = (opts: { full?: boolean; yahoo?: boolean } = {}): boolean => !opts.yahoo && !opts.full;
 
@@ -117,7 +121,7 @@ export function readCachedPrices(ticker: string, maxAgeMs = 7 * 24 * 60 * 60 * 1
     const fp = cacheFile(sym);
     const stat = fs.statSync(fp);
     if (Date.now() - stat.mtimeMs > maxAgeMs) return null;
-    return JSON.parse(fs.readFileSync(fp, "utf-8")) as YahooPriceData;
+    return tradingDays(sym, JSON.parse(fs.readFileSync(fp, "utf-8")) as YahooPriceData);
   } catch {
     return null;
   }
@@ -565,7 +569,7 @@ export async function fetchYahooPrices(
 
   if (!forceRefresh && !opts.full) {
     const cached = readCache(sym);
-    if (cached) return cached;
+    if (cached) return tradingDays(sym, cached);
   }
 
   const prev = readCacheAnyAge(sym);
@@ -579,7 +583,7 @@ export async function fetchYahooPrices(
         fetchStats.tail++;
         const done = await withStandIns(merged, prev);
         writeCache(done);
-        return done;
+        return tradingDays(sym, done);
       }
       fetchStats.tailRejected++;
     }
@@ -596,7 +600,7 @@ export async function fetchYahooPrices(
   const base = redate ? null : prev;
   const data = await withStandIns(fullFromBars(sym, base, bars, Date.now()), base);
   writeCache(data);
-  return data;
+  return tradingDays(sym, data);
 }
 
 // Live Yahoo requests from page traffic go through one queue, so a cold group of
@@ -640,7 +644,7 @@ export async function fetchYahooPricesPaced(ticker: string): Promise<YahooPriceD
   const stored = fromStore(ticker, sym);
   if (stored) return stored;
   const cached = readCache(sym);
-  if (cached) return cached;
+  if (cached) return tradingDays(sym, cached);
   loadMisses();
   const missedAt = recentMisses.get(sym);
   if (missedAt && Date.now() - missedAt < MISS_TTL_MS) throw new Error(`No recent data for ${sym}`);

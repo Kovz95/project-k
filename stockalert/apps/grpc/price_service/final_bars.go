@@ -15,9 +15,9 @@ import (
 
 // storableDailyRows drops the FMP rows the scheduler worker drops too: a daily
 // bar that isn't final yet on the exchange (calendar.DailyBarFinal), and a
-// weekend-dated duplicate of the adjacent weekday bar
-// (calendar.WeekendDuplicates), which FMP's ASX history and others carry on
-// exchanges that never trade at weekends, and a bar FMP holds for a day the
+// weekend-dated bar on an exchange that never trades at weekends
+// (calendar.WeekendDuplicates: FMP's ASX history and others carry a weekend
+// copy of a weekday bar, or of a suspended listing's frozen price), and a bar FMP holds for a day the
 // exchange was closed (calendar.ClosedDayBar), and one dated before the
 // database's first day (calendar.BeforeHistoryStart, 2003). Rows with an
 // unparseable date are kept (the upserts skip them anyway).
@@ -42,8 +42,8 @@ func storableDailyRows(exchange string, rows []dailyRow, now time.Time) []dailyR
 }
 
 // weekendDuplicateDates returns, as pgtype dates for DeleteDailyPricesOnDates,
-// the dates of the rows that are weekend-dated duplicates of a weekday bar in
-// the same fetch (calendar.WeekendDuplicates).
+// the dates of the rows that are weekend-dated bars on an exchange that never
+// trades at weekends (calendar.WeekendDuplicates), so a stored copy goes.
 func weekendDuplicateDates(exchange string, rows []dailyRow) []pgtype.Date {
 	dates := make([]time.Time, 0, len(rows))
 	for _, r := range rows {

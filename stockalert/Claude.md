@@ -232,15 +232,24 @@ The recurring engine, separate from the gRPC services:
   asynq re-runs it 15 minutes later (up to 4 times), and alerts whose tickers
   still lack the bar are recorded as "no price data" rather than evaluated on
   yesterday's bar, which would re-fire yesterday's triggers.
-- **No weekend-dated duplicate bars.** FMP's daily history for exchanges that
+- **No weekend bars but real sessions.** FMP's daily history for exchanges that
   never trade at weekends (ASX above all, around daylight-saving changes) holds
-  a Sunday copy of Monday's bar, or a Saturday copy of Friday's. Every daily
-  writer drops a weekend bar whose weekday neighbour is in the same fetch, and
-  deletes any stored copy (`calendar.WeekendDuplicates`, `calendar/weekend.go`),
-  except on NSE/BSE India, whose weekend sessions are real (Muhurat, special
-  Saturday and Budget-day sessions). Weekly bars group Monday-to-Sunday weeks
-  stamped Friday (`calendar.WeekEndingFriday`), so a real weekend session joins
-  the week it ends. Migration 013 cleaned up what was stored before.
+  a Sunday copy of Monday's bar, or a Saturday copy of Friday's, and a suspended
+  listing can get a Sunday copy of its frozen price with no Monday beside it.
+  Every daily writer drops every Saturday and Sunday bar on an exchange with
+  session data, and deletes any stored one (`calendar.WeekendDuplicates`,
+  `calendar/weekend.go`), except on NSE/BSE India, whose weekend sessions are
+  real (Muhurat, special Saturday and Budget-day sessions), and crypto
+  (`calendar.ExchangeCrypto`), which trades every day. Until 2026-12-19 only a
+  weekend bar with its weekday neighbour in the same fetch went. Weekly bars
+  group Monday-to-Sunday weeks stamped Friday (`calendar.WeekEndingFriday`), so
+  a real weekend session joins the week it ends. Migration 013 cleaned up the
+  copies stored before for listed tickers, and 029 every other weekend bar but
+  India's and crypto's (422 Sunday copies in 134 retired tickers' histories,
+  and one frozen ASX listing's Sunday), rebuilding the weeks and months they
+  were in. viz leaves them out too (`reit-viz/shared/weekendBars.ts`). The repo
+  root's `server-price-history.yml` counts the weekend bars stored, by kind:
+  anything but crypto and India is one to look at.
 - **No bars for closed days FMP carries.** FMP's ASX history holds a bar for
   Anzac Day 2025 (2025-04-25, the exchange closed) on nearly every ticker. Every
   daily writer drops the days listed in `calendar/closed_days.go`

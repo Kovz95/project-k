@@ -20,6 +20,7 @@ import { computeRvVerdictBatch } from "./rvVerdict";
 import { computeSeriesAudit } from "./seriesAudit";
 import { computeValuationAsOf } from "./valuationAsOf";
 import { fetchYahooPrices, fetchYahooPricesPaced, clearCache, resolvePriceSymbol, yahooFetchStats, yahooSymbolCandidates, type YahooPriceData } from "./yahooPrices";
+import { weekendGuardStats } from "./weekendGuard";
 import { sourceStamp } from "./bars/switch";
 import { fetchYahooIntraday } from "./intradayPrices";
 import { getAdvBatch } from "./adv";
@@ -5220,6 +5221,7 @@ export async function registerRoutes(server: Server, app: Express) {
         fred: { series: Object.keys(FRED_SERIES).length, ok: macroOk, overdue: macroOverdue },
         yieldCorr: yieldCorrStatus(),
         yahooFetches: yahooFetchStats(),
+        weekendBars: weekendGuardStats(),
         adv,
         earnings,
         finraShortInterest: (await import("./finraShortInterest")).finraSIStatus(),

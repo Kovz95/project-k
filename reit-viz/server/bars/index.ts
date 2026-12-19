@@ -70,6 +70,16 @@ export async function storeSearch(q: string): Promise<SearchHit[] | null> {
 /** Whether the copy holds a Yahoo symbol (a search hit of Yahoo's): such a hit is left out of the Yahoo tail. */
 export const storeHolds = (sym: string): boolean => !!resolveHeld(getStore(), sym, sym);
 
+/** Where a job that reads daily bars itself, off the main thread, finds a name the hub would answer from the copy: the
+ *  copy's folder and the store symbol, or null when the hub would ask Yahoo (the switch off, the copy not synced, a
+ *  name it doesn't hold, a rate it holds the other way round). "Chart says" (server/absDirection) reads its Global
+ *  names this way. */
+export function storeDailySymbol(ticker: string, sym: string): { dir: string; symbol: string } | null {
+  if (!storeOn()) return null;
+  const where = resolveHeld(getStore(), ticker, sym);
+  return where && !where.invert ? { dir: getStore().dir, symbol: where.symbol } : null;
+}
+
 /** The store's daily bars for workbook names (step 6, server/workbookPrices.ts), by ticker: null where the copy
  *  doesn't hold the name. `synced` is false until the copy's first sync has finished (then nothing is read). */
 export function workbookStoreBars(tickers: string[]): { synced: boolean; bars: Map<string, StorePriceData | null> } {

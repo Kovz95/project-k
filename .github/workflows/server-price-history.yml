@@ -89,6 +89,9 @@ jobs:
             q "select 'dividends', count(*), 'tickers', count(distinct ticker), 'ex-dates', min(ex_date), max(ex_date) from dividends"
             q "select 'price_ticker_changes', count(*), 'with a delete', count(*) filter (where history_version > 0), 'last change', max(changed_at) from price_ticker_changes"
             q "select 'daily bars', count(*) filter (where date < '2021-03-01'), 'before 2021-03-01, tickers', count(distinct ticker) filter (where date < '2021-03-01'), 'first day', min(date) from daily_prices"
+            # Only crypto and India have weekend sessions (calendar.WeekendDuplicates, migration 029): every other row here is one to look at.
+            h "weekend-dated daily bars, by kind (kind | bars | tickers | newest day): crypto and India are sessions, anything else is not"
+            q "SELECT CASE WHEN d.ticker IN ('BTCUSD', 'ETHUSD') THEN 'crypto' WHEN COALESCE(s.exchange, '') IN ('NSE INDIA', 'BSE INDIA') OR d.ticker ~ '\\.(NS|BO)\$' THEN 'India' ELSE 'other: ' || COALESCE(s.exchange, '(no listing)') END, count(*), count(DISTINCT d.ticker), max(d.date) FROM daily_prices d LEFT JOIN stock_metadata s ON s.symbol = d.ticker WHERE d.date = ANY (ARRAY(SELECT g::date FROM generate_series('2003-01-01'::date, CURRENT_DATE, INTERVAL '1 day') g WHERE EXTRACT(ISODOW FROM g) IN (6, 7))) GROUP BY 1 ORDER BY 1"
             h "worker log since it started: history check, backfill, dividend refresh, dividend calendar, reference series and currency messages (count)"
             docker logs stockalert-worker 2>&1 | grep -oE '"msg":"(price history check|price backfill|dividend refresh|dividend calendar|reference prices|listing currencies)[^"]*"' | sort | uniq -c || true
             h "worker log: whole histories the jobs rewrote (lines, tickers, days deleted, days kept)"

@@ -70,6 +70,12 @@ func TestStorableDailyRowsDropsWeekendDuplicates(t *testing.T) {
 	if dups := weekendDuplicateDates(calendar.ExchangeASX, rows); len(dups) != 1 || dups[0].Format("2006-01-02") != "2026-11-01" {
 		t.Errorf("weekendDuplicateDates = %v, want [2026-11-01]", dups)
 	}
+	// A suspended ASX listing's Sunday copy of its frozen price, with no Monday
+	// bar beside it (2026-12-13): no session either.
+	lone := []DailyRow{{Date: "2026-12-13", Close: 0.12}, {Date: "2026-12-11", Close: 0.12}}
+	if got := storableDailyRows(calendar.ExchangeASX, lone, now.AddDate(0, 0, 20)); len(got) != 1 || got[0].Date != "2026-12-11" {
+		t.Errorf("ASX kept %+v, want the lone Sunday dropped", got)
+	}
 	// NSE India's Sunday 2026-02-01 Budget session is real.
 	nse := []DailyRow{{Date: "2026-02-02"}, {Date: "2026-02-01"}, {Date: "2026-01-30"}}
 	if got := storableDailyRows(calendar.ExchangeNSEIndia, nse, now); len(got) != 3 {
