@@ -1341,7 +1341,10 @@ Each step follows the usual pattern:
        `withoutWeekendBars`.
      - **The price extension** takes each name's new days from one source: the copy's for a name rebuilt on it, else
        the alert price database's (`pickBars`). The automatic hiding of long-stopped names went with Yahoo (its record
-       is carried); the bad-row overlay too. The fingerprint changed, so the first run after the deploy rebuilds once.
+       is carried). The bad-row overlay (`server/priceOverlay.ts`) stays until step 6 part 3, for the held names: it
+       finds and fixes rows saved mid-session on the alert database's bars (the copy's, whole, where it holds the
+       name; else the alert read's window), as before on Yahoo's; a rebuilt name takes the store's bars there. The
+       fingerprint changed, so the first run after the deploy rebuilds once.
      - **Price sources** compares the alert database with the copy for names off the workbook: store against store,
        which agree by construction, so the report is about the workbook names. Its `charts` value is `store`
        (`yahoo` in an older report).

@@ -23,6 +23,8 @@ for (let d = new Date(`${CLOSED}T00:00:00Z`); D.length < 900; d = new Date(d.get
 const N = D.length, n = N - 3, wb = D.slice(0, n), newDays = D.slice(n);
 const px = (seed: number) => D.map((_, i) => 100 + seed + 10 * Math.sin(i / 9 + seed));
 const EST = 4;
+// A workbook row saved before the close (the close repeated, no open/high/low), shared by every name trading then.
+const BAD = n - 20;
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "price-ext-"));
 const dir = path.join(root, "mode");
@@ -33,6 +35,9 @@ const names: Record<string, Name> = {
   ZZOKA: { seed: 1, alert: 1 },
   ZZOKB: { seed: 2, alert: 1 },
   ZZOKC: { seed: 3, alert: 1 },
+  ZZOKD: { seed: 13, alert: 1 },                                     // three more, so ten names trade on the bad row
+  ZZOKE: { seed: 14, alert: 1 },
+  ZZOKF: { seed: 15, alert: 1 },
   ZZGAP: { seed: 4, alert: 0.5, alertHas: (i) => i < N - 1 },       // the database lacks the last day yet
   ZZHALF: { seed: 5, alert: 0.5 },                                   // the database at half the workbook's scale
   ZZSTOP: { seed: 6, alert: 1, last: n - 31 },                       // closes stopped 30 workbook days early
@@ -52,9 +57,10 @@ async function main() {
   for (const [t, x] of Object.entries(names)) {
     const p = px(x.seed), last = x.last ?? n - 1;
     const close = wb.map((_, i) => (i > last ? null : p[i] * (x.drift ? 1 + (i - n) * 0.001 : 1)));
+    if (close[BAD] != null) close[BAD] = close[BAD - 1];
     const raw = {
       close: rleEncode(close),
-      open: rleEncode(close.map((v) => v && v * 0.99)), high: rleEncode(close.map((v) => v && v * 1.01)), low: rleEncode(close.map((v) => v && v * 0.98)),
+      open: rleEncode(close.map((v, i) => (i === BAD ? null : v && v * 0.99))), high: rleEncode(close.map((v, i) => (i === BAD ? null : v && v * 1.01))), low: rleEncode(close.map((v, i) => (i === BAD ? null : v && v * 0.98))),
       "P/FFO FY2": rleEncode(close.map((v, i) => (i > last - (x.multLag ?? 0) ? null : v && v / EST))), "FFO FY2": rleEncode(close.map((v) => v && EST)),
       "Dividend Yield": rleEncode(close.map((v) => v && 400 / v)), "Enterprise Value": rleEncode(close.map((v) => v && v * 50)),
     };
@@ -106,16 +112,18 @@ async function main() {
   check("the yield moves the other way; EV stays empty", tail.every((i) => near(val("ZZHALF", "Dividend Yield")[i], 400 / px(5)[i]) && val("ZZHALF", "Enterprise Value")[i] == null));
   check("stopped closes are filled inside the workbook range", st.filled?.ZZSTOP?.days === 30 && st.filled.ZZSTOP.from === wb[n - 30] && st.filled.ZZSTOP.to === wb[n - 1] && wb.slice(n - 30).every((_, j) => near(val("ZZSTOP", "close")[n - 30 + j], px(6)[n - 30 + j])), st.filled);
   check("a multiple stopped before the closes is filled as close ÷ estimate, then carried on", JSON.stringify(st.lagFilled) === JSON.stringify({ ZZLAG: ["P/FFO FY2"] }) && [...Array(8).keys()].every((j) => near(val("ZZLAG", "P/FFO FY2")[n - 5 + j], px(11)[n - 5 + j] / EST)), [st.lagFilled, val("ZZLAG", "P/FFO FY2").slice(n - 6)]);
+  check("a row saved before the close is overlaid with the alert database's bar, at each name's scale", JSON.stringify(st.overlay?.dates) === JSON.stringify([wb[BAD]]) && (st.overlay?.names ?? 0) >= 8 && ["ZZOKA", "ZZHALF", "ZZOKD", "ZZLAG"].every((t) => near(val(t, "close")[BAD], px(names[t].seed)[BAD], 1e-6) && near(val(t, "high")[BAD], px(names[t].seed)[BAD] * 1.01, 1e-6) && near(val(t, "P/FFO FY2")[BAD], px(names[t].seed)[BAD] / EST, 1e-6)), st.overlay); // stored at 6 decimals
+  check("…and the overlay's record holds the workbook's values", (() => { const o = pe.readOverlay(dir); return !!o && o.dates.join() === wb[BAD] && o.cells.ZZOKA?.some((c) => c.m === "close" && c.d === wb[BAD] && c.orig === px(1)[BAD - 1]); })());
   check("the drifting name is updated and says so", JSON.stringify(st.drift) === JSON.stringify(["ZZDRIFT"]) && val("ZZDRIFT", "close")[N - 1] != null, st.drift);
   check("the rest are skipped, with the reason and their last date", JSON.stringify(Object.keys(st.skipped ?? {}).sort()) === JSON.stringify(["ZZNONE", "ZZOLD"]) && st.skipped?.ZZNONE === "the alert price database: no listing with bars" && st.skippedAsOf?.ZZNONE === wb[n - 1] && st.skippedAsOf?.ZZOLD === wb[n - 101], [st.skipped, st.skippedAsOf]);
   check("a name delisted long ago is skipped, never hidden (step 8 part 3b took the automatic hiding out)", Object.keys(st.autoExcluded ?? {}).length === 0, st.autoExcluded);
-  check("the alert database was asked and counted", asked.includes("ZZHALF") && st.alertDb?.names === 10 && !st.alertDb.error, st.alertDb);
+  check("the alert database was asked and counted", asked.includes("ZZHALF") && st.alertDb?.names === 13 && !st.alertDb.error, st.alertDb);
 
   // "Compare only": a new workbook against the last one's own values, not the app's additions.
   const { compareRatiosWithLive } = await import("../server/ratioCompare");
   const parsed = path.join(root, "parsed");
   fs.mkdirSync(path.join(parsed, "tickers"), { recursive: true });
-  for (const t of ["ZZOKA", "ZZSTOP", "ZZLAG"]) fs.writeFileSync(path.join(parsed, "tickers", `${t}.json`), JSON.stringify({ "P/FFO FY2": rleEncode(px(names[t].seed).map((v, i) => (i < n ? v / EST : v / EST * 1.1))) }));
+  for (const t of ["ZZOKA", "ZZSTOP", "ZZLAG"]) fs.writeFileSync(path.join(parsed, "tickers", `${t}.json`), JSON.stringify({ "P/FFO FY2": rleEncode(px(names[t].seed).map((v, i, a) => (i === BAD ? a[BAD - 1] / EST : i < n ? v / EST : v / EST * 1.1))) }));
   const cmp = (await compareRatiosWithLive(parsed, D, dir))["P/FFO FY2"];
   check("the compare report counts the last workbook's own days only", cmp?.ZZOKA?.n === n && cmp.ZZSTOP?.n === n - 30 && cmp.ZZLAG?.n === n - 5 && Object.values(cmp).every((a) => a.within === 1), cmp);
 

@@ -37,8 +37,9 @@
 //   - a name whose workbook closes stopped up to 63 days early is filled inside the
 //     workbook range, and multiples the vendor stopped before their closes, originals
 //     kept and put back by the strip (server/priceOverlay.ts). Rows that weren't
-//     closing prices were overlaid with Yahoo's bar until step 8 part 3b; a name rebuilt
-//     on the store's bars (below) gets the store's there.
+//     closing prices (a workbook saved mid-session) are overlaid with the alert price
+//     database's bar (Yahoo's until step 8 part 3b), kept and put back the same way; a
+//     name rebuilt on the store's bars (below) gets the store's there.
 //
 // Workbook names on the store's prices (docs/one-price-source-plan.md step 6, V1;
 // server/workbookPrices.ts): every run checks each name's workbook closes against
@@ -53,7 +54,7 @@ import crypto from "crypto";
 import { rleDecode, rleEncode, type RleArray } from "./realign";
 import { onBeforeDataWrite, onDataWritten, withDataWrite, yieldToLoop } from "./dataWriteLock";
 import { DATA_MODES, getActiveMode, type DataMode } from "./dataMode";
-import { restoreCells, type Dense, type OverlayCell, type OverlayFile } from "./priceOverlay";
+import { findBadDates, overlayName, restoreCells, type Dense, type NameSeries, type OverlayCell, type OverlayFile } from "./priceOverlay";
 import { pastRolls, rollDayFor, type Print } from "./fyRollDay";
 import { fillStoppedDays, fillStoppedMultiples, makePriceStat, tailAcrossRoll } from "./priceTail";
 import { lastClosedDay, pickBars, type BarSource, type PriceBars, type ScaledBar } from "./priceSources";
@@ -97,7 +98,7 @@ export interface ExtensionState {
   autoExcluded?: Record<string, string>;
   /** Fingerprint of the bars this extension was built from (the field keeps its old name). */
   yahooSig?: string;
-  /** Workbook rows overlaid with Yahoo's bar (server/priceOverlay.ts), until step 8 part 3b. */
+  /** Workbook rows overlaid with the alert price database's bar (server/priceOverlay.ts; Yahoo's until step 8 part 3b). */
   overlay?: { dates: string[]; names: number; cells: number };
   /** Where each extended name's new bars came from (server/priceSources.ts). */
   sources?: Record<string, BarSource>;
@@ -341,7 +342,22 @@ async function runOnce(_force: boolean, mode?: DataMode): Promise<string> {
     const checks: Record<string, WorkbookCheck> = {};
     const rebuiltOrig = new Map<string, { orig: Record<string, RleArray>; changed: Set<string> }>();
     const wbStats = { days: 0, kept: 0 };
+    let badCells = 0;
+    const badNames = new Set<string>();
 
+    // Rows that aren't closing prices: found across every name first (closes only), on the alert price database's bars.
+    // The copy of the store holds them whole (from 2010); the alert read covers only the extension's window, so it
+    // stands in for a name the copy doesn't hold (and everywhere before the copy has synced).
+    const overlayBars = (t: string): PriceBars | undefined => storeRes.bars.get(t) ?? alertRes.bars.get(t);
+    const series: NameSeries[] = [];
+    for (const t of tickers) {
+      const b = overlayBars(t);
+      if (!b) continue;
+      try { const raw = readJson(path.join(tickersDir(dir), `${t}.json`)); if (Array.isArray(raw.close)) series.push({ close: rleDecode(raw.close, n), bars: b }); } catch { /* unreadable: skipped below */ }
+      await yieldToLoop();
+    }
+    const { bad } = findBadDates(series, wbDates);
+    series.length = 0;
     const overlay: Record<string, OverlayCell[]> = {};
     const overlaid = new Map<string, { fp: string; raw: Record<string, RleArray> }>();
 
@@ -358,8 +374,8 @@ async function runOnce(_force: boolean, mode?: DataMode): Promise<string> {
         return box.dense;
       };
       const cells: OverlayCell[] = [];
-      // Step 6: the name's check against the store, on the workbook as uploaded (its placeholder rows left out), and
-      // whether it is rebuilt on the store's bars.
+      // Step 6: the name's check against the store, on the workbook as uploaded (its bad rows and placeholder rows
+      // left out), and whether it is rebuilt on the store's bars.
       const pristine: Record<string, RleArray> = { ...raw };
       const storeBars = storeRes.bars.get(t) ?? null;
       let check: WorkbookCheck | null = null;
@@ -369,12 +385,18 @@ async function runOnce(_force: boolean, mode?: DataMode): Promise<string> {
         const ohlW = ([w.open, w.high, w.low]).filter((a): a is Dense => !!a);
         check = checkWorkbookName({
           ticker: t, symbol: storeBars?.symbol ?? null, dates: wbDates, close: wc, high: w.high, low: w.low,
-          skip: (i) => isPlaceholderRow(wc, ohlW, i),
+          skip: (i) => bad.has(wbDates[i]) || isPlaceholderRow(wc, ohlW, i),
           store: storeBars, listed: listed.has(t.toUpperCase()), decision: decisions[t.toUpperCase()]?.use,
         });
         checks[t] = check;
       }
       const rebuild = wbOn && check?.use === "store" && !!storeBars;
+      // A rebuilt name's bad rows take the store's bar with the rest of its days.
+      const ob = overlayBars(t);
+      if (!rebuild && bad.size && ob) {
+        const c = overlayName(decoded(), wbDates, ob, bad, rescaleWithClose);
+        if (c.length) { cells.push(...c); badCells += c.length; badNames.add(t); }
+      }
       let close = box.dense?.close ?? rleDecode(raw.close, n);
       let lastIdx = n - 1;
       while (lastIdx >= 0 && close[lastIdx] == null) lastIdx--;
@@ -449,8 +471,11 @@ async function runOnce(_force: boolean, mode?: DataMode): Promise<string> {
 
     // The overlay's record goes down before the values it records: a value the strip finds
     // unchanged is put back, one never written is simply not there.
-    // The fills are in `filled` and `lagFilled`, and in the file.
-    if (overlaid.size) writeAtomic(overlayFile(dir), JSON.stringify({ dates: [], cells: overlay } satisfies OverlayFile));
+    // overlayInfo counts the bad rows; the fills are in `filled` and `lagFilled`. All are in the file.
+    const overlayInfo = badNames.size
+      ? { dates: [...bad].filter((d) => Object.values(overlay).some((cs) => cs.some((c) => c.d === d))).sort(), names: badNames.size, cells: badCells }
+      : undefined;
+    if (overlaid.size) writeAtomic(overlayFile(dir), JSON.stringify({ dates: overlayInfo?.dates ?? [], cells: overlay } satisfies OverlayFile));
     const planned = new Set(plans.map((p) => p.ticker));
     // A rebuilt name's record goes down before its file: one whose series the file doesn't hold is simply not used.
     const saveRecord = (t: string, written: Record<string, RleArray>) => {
@@ -461,7 +486,8 @@ async function runOnce(_force: boolean, mode?: DataMode): Promise<string> {
       for (const [t, o] of overlaid) if (all || !planned.has(t)) { saveRecord(t, o.raw); writeAtomic(o.fp, JSON.stringify(o.raw)); await yieldToLoop(); }
     };
     const nFilled = Object.keys(filled).length, nAlert = Object.values(sources).filter((s) => s === "alert-db").length;
-    const overlayMsg = (nFilled ? `; ${nFilled} names' stopped closes filled (${Object.entries(filled).map(([t, f]) => `${t} ${f.from}→${f.to}`).join(", ")})` : "")
+    const overlayMsg = (overlayInfo ? `; ${overlayInfo.dates.length} workbook rows set to the alert price database's bar (${overlayInfo.dates.join(", ")})` : "")
+      + (nFilled ? `; ${nFilled} names' stopped closes filled (${Object.entries(filled).map(([t, f]) => `${t} ${f.from}→${f.to}`).join(", ")})` : "")
       + (Object.keys(lagFilled).length ? `; stopped multiples filled (${Object.entries(lagFilled).map(([t, ms]) => `${t} ${ms.join(" + ")}`).join(", ")})` : "")
       + (nAlert ? `; ${nAlert} names with alert-database bars` : "")
       + (rebuiltOrig.size ? `; ${rebuiltOrig.size} workbook names on the store's prices` : "")
@@ -480,7 +506,7 @@ async function runOnce(_force: boolean, mode?: DataMode): Promise<string> {
     if (!ext.length || !plans.length) {
       await flushOverlay(true);
       const message = `nothing to extend past ${wbLast}${overlayMsg}`;
-      writeState(dir, { state: "clean", workbookLen: n, workbookLastDate: wbLast, skipped, autoExcluded, ...sourceInfo, lastRun: { at: new Date().toISOString(), ok: true, message } });
+      writeState(dir, { state: "clean", workbookLen: n, workbookLastDate: wbLast, skipped, autoExcluded, overlay: overlayInfo, ...sourceInfo, lastRun: { at: new Date().toISOString(), ok: true, message } });
       return message;
     }
     await flushOverlay(false);
@@ -529,7 +555,7 @@ async function runOnce(_force: boolean, mode?: DataMode): Promise<string> {
     writeState(dir, {
       yahooSig: barsSignature(tickers, wbLast, today, alertRes.bars, reports, wbDigest),
       state: "extended", workbookLen: n, workbookLastDate: wbLast, totalLen: total.length, extendedThrough: ext[ext.length - 1],
-      appliedAt, extended: plans.length, skipped, autoExcluded, ...sourceInfo, rolled, lastRun: { at: appliedAt, ok: true, message: msg },
+      appliedAt, extended: plans.length, skipped, autoExcluded, overlay: overlayInfo, ...sourceInfo, rolled, lastRun: { at: appliedAt, ok: true, message: msg },
     });
     console.log(`[price-extension] ${msg}`);
     if (opts!.afterExtend) await opts!.afterExtend(dir, appliedAt);
