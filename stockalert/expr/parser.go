@@ -520,6 +520,17 @@ func remapPositionalParams(op *Operand) {
 		}
 	}
 
+	// harsi_decile(timeperiod, min_history), harsi_week_decile: HARSI MTF's RSI length and Min history
+	// (indicator/harsi_decile.go).
+	if ind == "harsi_decile" || ind == "harsi_week_decile" {
+		for src, dst := range map[string]string{"period": "timeperiod", "_pos_1": "min_history"} {
+			if v, ok := op.Params[src]; ok {
+				op.Params[dst] = v
+				delete(op.Params, src)
+			}
+		}
+	}
+
 	// macd_sr_*(fast, slow, signal, lookback) — the MACD support/resistance
 	// family shares one positional layout (see indicator/macd_sr.go).
 	if strings.HasPrefix(ind, "macd_sr_") {

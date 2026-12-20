@@ -182,6 +182,20 @@ func gappedOHLCV(n int) *indicator.OHLCV {
 	return d
 }
 
+// onWeekdays gives d's bars weekdays from 2015-01-05 as Days (days since 1970, as viz's engine takes them), for the
+// functions that read the bars' dates (harsi_week_decile's weeks).
+func onWeekdays(d *indicator.OHLCV) *indicator.OHLCV {
+	d.Days = make([]float64, d.Len())
+	day := 16440.0 // 2015-01-05, a Monday
+	for i := range d.Days {
+		d.Days[i] = day
+		if day++; int(day+4)%7 == 6 { // 1970-01-01 was a Thursday: day+4 ≡ 6 is a Saturday
+			day += 2
+		}
+	}
+	return d
+}
+
 func sameSeries(a, b []float64) bool {
 	if len(a) != len(b) {
 		return false
@@ -203,7 +217,7 @@ func TestCatalogDrawReadsAsTheEngine(t *testing.T) {
 	if err := json.Unmarshal(raw, &cat); err != nil {
 		t.Fatal(err)
 	}
-	data := wavyOHLCV(400)
+	data := onWeekdays(wavyOHLCV(400))
 	ev := NewEvaluator(indicator.NewDefaultRegistry())
 	seriesOn := func(d *indicator.OHLCV, expr string) ([]float64, error) {
 		op, err := ParseOperand(expr)
@@ -215,7 +229,7 @@ func TestCatalogDrawReadsAsTheEngine(t *testing.T) {
 	series := func(expr string) ([]float64, error) { return seriesOn(data, expr) }
 	// Longer bars that open away from the last close, for a setting that shows only there: the TD countdown's bar-8
 	// rule (a countdown has to reach 12), TDST's true high and low (a gap).
-	rich := gappedOHLCV(3000)
+	rich := onWeekdays(gappedOHLCV(3000))
 	readOnRich := func(fn, kw string, alt interface{}) bool {
 		b, err1 := seriesOn(rich, fn+"()")
 		w, err2 := seriesOn(rich, fmt.Sprintf("%s(%s=%s)", fn, kw, literal(alt)))

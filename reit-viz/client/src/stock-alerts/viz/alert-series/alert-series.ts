@@ -8,7 +8,7 @@
 // Either way it keeps each answer by expression and bars.
 import { useSyncExternalStore } from "react";
 import type { OhlcBar } from "@/lib/indicators";
-import { engineAlertLine, engineStarted, type BarsLack, type EngineBars } from "@/lib/engine";
+import { engineAlertLine, engineDays, engineStarted, type BarsLack, type EngineBars } from "@/lib/engine";
 import { computeAlertSeries, type AlertSeries, type AlertSeriesBars } from "./alert-series-actions";
 
 /** What the bars are: the stock's own candles or a line's closes standing in, and whether they carry volume. */
@@ -92,12 +92,19 @@ function barsHash(bars: readonly OhlcBar[]): string {
 }
 
 /** The bars as the engine in the browser reads them, and what they lack: closes alone for a line's closes, candles with
- *  volume 0 when they have none (the engine then refuses what reads it, as the server does). */
+ *  volume 0 when they have none (the engine then refuses what reads it, as the server does). Daily, weekly and monthly
+ *  bars carry their days, as the server's carry their dates (a line's closes then go as candles that are the close,
+ *  with no volume: what the engine makes of closes alone). */
 function engineBarsOf(bars: readonly OhlcBar[], source: AlertSource): { bars: EngineBars | number[]; lack: BarsLack } {
-  if (!source.candles) return { bars: bars.map((b) => b.close), lack: "candles" };
+  const day = engineDays(bars.map((b) => b.time));
+  if (!source.candles) {
+    const close = bars.map((b) => b.close);
+    if (!day) return { bars: close, lack: "candles" };
+    return { bars: { open: close, high: close, low: close, close, volume: new Float64Array(close.length), day }, lack: "candles" };
+  }
   const volume = source.volume ? bars.map((b) => (Number.isFinite(b.volume) ? (b.volume as number) : 0)) : bars.map(() => 0);
   return {
-    bars: { open: bars.map((b) => b.open), high: bars.map((b) => b.high), low: bars.map((b) => b.low), close: bars.map((b) => b.close), volume },
+    bars: { open: bars.map((b) => b.open), high: bars.map((b) => b.high), low: bars.map((b) => b.low), close: bars.map((b) => b.close), volume, ...(day ? { day } : {}) },
     lack: source.volume ? "nothing" : "volume",
   };
 }

@@ -92,6 +92,8 @@ export type ConditionCategory =
   | "cusum"
   // Charts' Bases, read as known on each bar (indicator-gaps-plan.md step 5)
   | "bases"
+  // Charts' HARSI MTF Deciles, own history (indicator-gaps-plan.md step 5)
+  | "harsi_mtf"
   | "squeeze"
   | "indicator_cross"
   | "converging"
@@ -1016,6 +1018,11 @@ export type ConditionParams = {
   baseMaxHeight?: number;
   baseLength?: number; // bars a base has run, at least
   basePct?: number; // the close within this % of an edge
+  // HARSI MTF's own-history decile (1 to 10): its RSI length, Min history, the daily or last completed week's RSI
+  harsiDecPeriod?: number;
+  harsiDecMinHistory?: number;
+  harsiDecFrame?: string; // "daily" | "weekly"
+  harsiDecLevel?: number;
   // TTM Squeeze
   sqBbLength?: number;
   sqBbMult?: number;
@@ -3464,6 +3471,18 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
           return "";
       }
     }
+    case "harsi_mtf": {
+      const fn = params.harsiDecFrame === "weekly" ? "harsi_week_decile" : "harsi_decile";
+      const ind = `${fn}(${params.harsiDecPeriod ?? 7}, ${params.harsiDecMinHistory ?? 252})`;
+      switch (type) {
+        case "harsi_decile_high":
+          return `${ind}[-1] >= ${params.harsiDecLevel ?? 9}`;
+        case "harsi_decile_low":
+          return `${ind}[-1] <= ${params.harsiDecLevel ?? 2}`;
+        default:
+          return "";
+      }
+    }
     case "bases": {
       const args = `${params.baseMinBars ?? 126}, ${params.baseTightness ?? 50}, ${params.baseMaxHeight ?? 40}`;
       switch (type) {
@@ -3718,7 +3737,7 @@ export function conditionEntryLabel(entry: ConditionEntry): string {
     "coppock", "elder_ray", "klinger", "hist_vol", "squeeze",
     "bb_pctb", "bb_width", "drawdown", "eff_ratio", "vhf",
     "minmax", "iqr_pos", "rank_roc", "pctl_disp", "persistence",
-    "reg_slope", "reg_resid", "hurst", "half_life", "autocorr", "trend_template", "frac_diff", "heikin_ashi", "fibonacci", "cusum", "bases",
+    "reg_slope", "reg_resid", "hurst", "half_life", "autocorr", "trend_template", "frac_diff", "heikin_ashi", "fibonacci", "cusum", "bases", "harsi_mtf",
     "indicator_cross", "converging", "rolling_extreme", "indicator_trend", "arithmetic", "event_timing",
     "indicator_response",
     "td_demarker", "td_rei", "td_sequential", "td_tdst", "td_combo",

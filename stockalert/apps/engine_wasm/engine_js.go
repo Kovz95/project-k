@@ -68,13 +68,13 @@ func vizIO(words int32) uint32 {
 }
 
 // vizSeriesIO is vizEngineSeries through the buffer: the expression's UTF-8 in its first ceil(textBytes / 8) words,
-// then the bars (cols columns of n, Columns or the closes alone), then n words the line is written to. It returns 0, or
-// the length of the error, written as text at the buffer's start.
+// then the bars (cols columns of n: Columns, DatedColumns or the closes alone), then n words the line is written to. It
+// returns 0, or the length of the error, written as text at the buffer's start.
 //
 //go:wasmexport vizSeriesIO
 func vizSeriesIO(textBytes, n, cols int32) int32 {
-	if cols != 1 && cols != Columns {
-		return ioError(fmt.Sprintf("%d columns: send %d, or the closes alone", cols, Columns))
+	if cols != 1 && cols != Columns && cols != DatedColumns {
+		return ioError(fmt.Sprintf("%d columns: send %d (%d with the days), or the closes alone", cols, Columns, DatedColumns))
 	}
 	tw, bn := (int(textBytes)+7)/8, int(cols)*int(n)
 	if n <= 0 || textBytes < 0 || tw+bn+int(n) > len(ioWords) {
@@ -240,7 +240,7 @@ func main() {
 	ioWords = make([]float64, ioKeep)
 	closesBlock = make([]float64, ioKeep)
 	eng := engine()
-	// vizEngineSeries(expression, bars Uint8Array (Columns or 1 columns of n), n, out Uint8Array)
+	// vizEngineSeries(expression, bars Uint8Array (Columns, DatedColumns or 1 columns of n), n, out Uint8Array)
 	js.Global().Set("vizEngineSeries", js.FuncOf(func(_ js.Value, args []js.Value) any {
 		n := args[2].Int()
 		if n <= 0 {

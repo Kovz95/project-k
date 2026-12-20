@@ -31,6 +31,8 @@ const FN_NAMES: Record<string, string> = {
   cusum_mean: "CUSUM mean shift", cusum_vol: "CUSUM volatility shift",
   base_open: "In a base", base_bars: "Bars in a base", base_top_pct: "% to the base's top", base_bottom_pct: "% to the base's bottom",
   base_break: "Base breakout",
+  harsi_decile: "HARSI MTF decile",
+  harsi_week_decile: "HARSI MTF weekly decile",
 };
 
 /** Indicators that answer in their sign: 1 (or above 0) bullish, -1 bearish. */

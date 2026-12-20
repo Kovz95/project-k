@@ -575,6 +575,14 @@ const CURATED_LIBRARY: { group: string; indicators: CuratedEntry[] }[] = [
         ],
       },
       {
+        key: "harsi_mtf",
+        description: "Charts' HARSI MTF Deciles in its Own history mode: each day's HARSI RSI ranked against every value the stock's RSI has had since its first bar, ties counted half, as a decile from 1 (its lowest tenth) to 10 (its highest). Or the last completed week's RSI, each day reading the week before its own. The rank needs Min history values first, and reads the name's whole stored history, as Charts draws it. Its Fixed RSI bands mode is the HARSI RSI's level (HARSI).",
+        signals: [
+          { value: "harsi_decile_high", label: "Decile at Least", example: "harsi_decile(7, 252)[-1] >= 9" },
+          { value: "harsi_decile_low", label: "Decile at Most", example: "harsi_week_decile(7, 252)[-1] <= 2" },
+        ],
+      },
+      {
         key: "bases",
         description: "Charts' Bases: long sideways stretches, where the closes stay in a box much shorter than the stock's own typical move would cover in that time (Max height, % of that range), no taller than a share of the price, without a steady climb or slide. Read on each bar as known then: one base at a time, a break when a close leaves the box by more than a typical bar's move, and a break that soon comes back inside is a failed one, after which the base goes on. The walk carries its base from the first bar, so an alert reads the name's whole stored history, as Charts draws it. The shortest base is in the alert's bars: 126 daily, 52 weekly, 24 monthly.",
         signals: [

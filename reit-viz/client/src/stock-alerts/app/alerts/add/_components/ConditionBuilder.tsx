@@ -5335,6 +5335,15 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
               </>
             )}
 
+            {category === "harsi_mtf" && (
+              <>
+                <SelectField paramKey="harsiDecFrame" label="Ranks" options={[{ value: "daily", label: "Each day's HARSI RSI" }, { value: "weekly", label: "The last completed week's (daily alerts)" }]} params={params} setParams={setParams} defaultValue="daily" />
+                <NumberField paramKey="harsiDecPeriod" label="HARSI RSI length" params={params} setParams={setParams} min={2} max={100} defaultValue={7} />
+                <NumberField paramKey="harsiDecMinHistory" label="Min history (bars)" params={params} setParams={setParams} min={20} max={2520} defaultValue={252} />
+                <NumberField paramKey="harsiDecLevel" label="Decile (1 lowest, 10 highest)" params={params} setParams={setParams} min={1} max={10} defaultValue={type === "harsi_decile_low" ? 2 : 9} />
+              </>
+            )}
+
             {category === "bases" && (
               <>
                 <NumberField paramKey="baseMinBars" label="Shortest base (bars: 126 daily, 52 weekly, 24 monthly, 140 hourly)" params={params} setParams={setParams} min={10} max={1000} defaultValue={126} />

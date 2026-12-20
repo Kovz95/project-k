@@ -3432,6 +3432,16 @@
    ]
   },
   {
+   "id": "harsi_mtf/harsi_decile_high",
+   "label": "Decile at Least",
+   "expression": "harsi_decile(7, 252)[-1] >= 9"
+  },
+  {
+   "id": "harsi_mtf/harsi_decile_low",
+   "label": "Decile at Most",
+   "expression": "harsi_decile(7, 252)[-1] <= 2"
+  },
+  {
    "id": "squeeze/squeeze_on",
    "label": "Squeeze On (compressed)",
    "expression": "squeeze_on(bb_length=20, bb_mult=2, kc_length=20, kc_mult=1.5)[-1] == 1"

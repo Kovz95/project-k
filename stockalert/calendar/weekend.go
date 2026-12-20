@@ -46,16 +46,3 @@ func WeekendDuplicates(exchange string, dates []time.Time) []bool {
 	}
 	return out
 }
-
-// WeekEndingFriday returns the Friday that stamps the weekly bar a daily bar
-// dated date belongs to: the Friday of its Monday-to-Sunday week. A weekend
-// session (NSE India's special Saturday or Budget-day Sunday) joins the week it
-// ends, as charting platforms show it. (The old bucketing sent a weekend date
-// to date + 7, a weekend stamp, making a one-day weekly bar.)
-func WeekEndingFriday(date time.Time) time.Time {
-	wd := int(date.Weekday())
-	if wd == 0 {
-		wd = 7
-	}
-	return date.AddDate(0, 0, int(time.Friday)-wd)
-}

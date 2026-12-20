@@ -3,6 +3,7 @@ package indicator
 import (
 	"fmt"
 	"math"
+	"time"
 )
 
 // OHLCV represents a collection of Open, High, Low, Close, Volume price series.
@@ -14,6 +15,30 @@ type OHLCV struct {
 	Close  []float64
 	Volume []float64
 	Dates  []string // optional; populated when lookback scanning is used
+	// Days is each bar's day as days since 1970-01-01, where the bars carry no Dates: viz's engine
+	// (apps/engine_wasm) takes them as a sixth column. A function that reads the bars' dates reads DateStrings, which
+	// gives either.
+	Days []float64
+}
+
+// DateStrings is each bar's date (YYYY-MM-DD, or Dates as the caller wrote them), from Dates or else Days; nil when
+// the bars carry neither.
+func (o *OHLCV) DateStrings() []string {
+	n := o.Len()
+	if len(o.Dates) == n {
+		return o.Dates
+	}
+	if len(o.Days) != n {
+		return nil
+	}
+	out := make([]string, n)
+	for i, d := range o.Days {
+		if math.IsNaN(d) || math.IsInf(d, 0) {
+			continue // no date: the reader says so
+		}
+		out[i] = time.Unix(int64(math.Floor(d))*86400, 0).UTC().Format("2006-01-02")
+	}
+	return out
 }
 
 // Slice returns a sub-slice of the OHLCV ending at index end (exclusive).
@@ -31,6 +56,9 @@ func (o *OHLCV) Slice(end int) *OHLCV {
 	if len(o.Dates) >= end {
 		s.Dates = o.Dates[:end]
 	}
+	if len(o.Days) >= end {
+		s.Days = o.Days[:end]
+	}
 	return s
 }
 
@@ -47,6 +75,9 @@ func (o *OHLCV) From(start int) *OHLCV {
 	s := &OHLCV{Open: cut(o.Open), High: cut(o.High), Low: cut(o.Low), Close: o.Close[start:], Volume: cut(o.Volume)}
 	if len(o.Dates) == n {
 		s.Dates = o.Dates[start:]
+	}
+	if len(o.Days) == n {
+		s.Days = o.Days[start:]
 	}
 	return s
 }

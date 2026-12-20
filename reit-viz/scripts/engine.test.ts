@@ -12,6 +12,7 @@ import {
   engineBatchCloses,
   engineLine,
   engineMemoryBytes,
+  engineDays,
   engineSeries,
   type EngineBars,
 } from "@/lib/engine/index";
@@ -34,7 +35,15 @@ const barsOf = (s: Series): EngineBars => ({
   low: s.bars.map((b) => b[2]),
   close: s.bars.map((b) => b[3]),
   volume: s.bars.map((b) => b[4]),
+  day: engineDays(s.dates), // the functions that read the bars' dates (harsi_week_decile)
 });
+test("engineDays: a bar's date as days since 1970, only where every time is a date", () => {
+  assert.deepEqual(Array.from(engineDays(["1970-01-01", "2026-12-18", "2026-12-21"])!), [0, 20805, 20808]);
+  assert.equal(engineDays(["2026-12-18", "2026-12-18T14:30:00Z"]), undefined);
+  assert.equal(engineDays([1_766_000_000]), undefined);
+  assert.equal(engineDays(["2026-12-18", "2026-1x-05"]), undefined);
+});
+
 const same = (a: ArrayLike<number>, b: ArrayLike<number>) =>
   a.length === b.length && Array.from(a).every((x, i) => Object.is(x, b[i]) || x === b[i]);
 

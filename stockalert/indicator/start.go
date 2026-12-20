@@ -458,6 +458,9 @@ var startRules = map[string]startRule{
 	"base_top_pct":    wholeRule("the walk carries its base from the first bar"),
 	"base_bottom_pct": wholeRule("the walk carries its base from the first bar"),
 	"base_break":      wholeRule("the walk carries its base from the first bar"),
+	// HARSI MTF's deciles (harsi_decile.go): each bar ranked against every value since the first
+	"harsi_decile":      wholeRule("the rank reads every value since the first bar"),
+	"harsi_week_decile": wholeRule("the rank reads every week since the first bar"),
 
 	// Running totals, stops, counts, levels: the start never fades
 	"obv":                               wholeRule("a running total: every bar's volume since the start is in it"),

@@ -47,11 +47,16 @@ func init() {
 		`sar_trend`)
 }
 
-// frozenBars moves for `moving` bars, then holds one price (open = high = low = close) for `frozen` bars.
+// frozenBars moves for `moving` bars, then holds one price (open = high = low = close) for `frozen` bars. Its bars are
+// weekdays (Days), for the functions that read the bars' dates (harsi_week_decile).
 func frozenBars(moving, frozen int, volume float64) *OHLCV {
 	d := &OHLCV{}
-	p := 50.0
+	p, day := 50.0, 16440.0 // 2015-01-05, a Monday
 	for i := 0; i < moving+frozen; i++ {
+		d.Days = append(d.Days, day)
+		if day++; int(day+4)%7 == 6 { // 1970-01-01 was a Thursday: day+4 ≡ 6 is a Saturday
+			day += 2
+		}
 		o := p
 		if i < moving {
 			p *= 1 + 0.02*math.Sin(float64(i)/4) + 0.01*math.Cos(float64(i)/9)

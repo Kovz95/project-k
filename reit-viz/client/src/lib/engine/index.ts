@@ -13,6 +13,23 @@ export interface EngineBars {
   low: ArrayLike<number>;
   close: ArrayLike<number>;
   volume: ArrayLike<number>;
+  /** Each bar's day as days since 1970-01-01 (engineDays), for the functions that read the bars' dates
+   *  (harsi_week_decile's weeks): engineSeries sends it as a sixth column (engine.go DatedColumns). */
+  day?: ArrayLike<number>;
+}
+
+/** Each bar's day as days since 1970-01-01, for EngineBars' `day`, when every time is a date (YYYY-MM-DD: daily,
+ *  weekly and monthly bars); undefined otherwise (intraday bars, whose session day isn't their UTC date). */
+export function engineDays(times: ArrayLike<unknown>): Float64Array | undefined {
+  const out = new Float64Array(times.length);
+  for (let i = 0; i < times.length; i++) {
+    const t = times[i];
+    if (typeof t !== "string" || t.length !== 10 || t[4] !== "-" || t[7] !== "-") return undefined;
+    const ms = Date.UTC(Number(t.slice(0, 4)), Number(t.slice(5, 7)) - 1, Number(t.slice(8, 10)));
+    if (!Number.isFinite(ms)) return undefined;
+    out[i] = ms / 86_400_000;
+  }
+  return out;
 }
 
 type SeriesFn = (expression: string, bars: Uint8Array, n: number, out: Uint8Array) => string | null;
@@ -71,15 +88,17 @@ function columns(bars: EngineBars | ArrayLike<number>): { bytes: Uint8Array; n: 
     return { bytes: new Uint8Array(f.buffer, f.byteOffset, f.byteLength), n: f.length };
   }
   const n = bars.close.length;
+  const cols = bars.day ? 6 : 5;
   // One buffer for every call up to IO_KEEP: the engine copies the bars out before it answers, so the next call may
   // overwrite them. A bigger call has its own, for the collector after it.
-  if (scratch.length < 5 * n && 5 * n <= IO_KEEP) scratch = new Float64Array(Math.min(Math.max(5 * n, 2 * scratch.length), IO_KEEP));
-  const f = 5 * n <= IO_KEEP ? scratch.subarray(0, 5 * n) : new Float64Array(5 * n);
+  if (scratch.length < cols * n && cols * n <= IO_KEEP) scratch = new Float64Array(Math.min(Math.max(cols * n, 2 * scratch.length), IO_KEEP));
+  const f = cols * n <= IO_KEEP ? scratch.subarray(0, cols * n) : new Float64Array(cols * n);
   f.set(bars.open, 0);
   f.set(bars.high, n);
   f.set(bars.low, 2 * n);
   f.set(bars.close, 3 * n);
   f.set(bars.volume, 4 * n);
+  if (bars.day) f.set(bars.day, 5 * n);
   return { bytes: new Uint8Array(f.buffer, 0, f.byteLength), n };
 }
 let scratch = new Float64Array(0);
@@ -95,7 +114,7 @@ function seriesInMemory(expression: string, bars: EngineBars | ArrayLike<number>
   const closes = !("close" in bars);
   const n = closes ? bars.length : bars.close.length;
   if (n === 0) return new Float64Array(0);
-  const cols = closes ? 1 : 5;
+  const cols = closes ? 1 : bars.day ? 6 : 5;
   const text = utf8.encode(expression);
   const tw = Math.ceil(text.length / 8);
   if (tw + (cols + 1) * n > IO_KEEP || (closes && 4 * n > IO_KEEP)) return null;
@@ -109,6 +128,7 @@ function seriesInMemory(expression: string, bars: EngineBars | ArrayLike<number>
     f.set(bars.low, 2 * n);
     f.set(bars.close, 3 * n);
     f.set(bars.volume, 4 * n);
+    if (bars.day) f.set(bars.day, 5 * n);
   }
   const err = door.series(text.length, n, cols);
   if (err) throw new Error(`${expression}: ${utf8Text.decode(new Uint8Array(mem.buffer, door.words(0), err))}`);

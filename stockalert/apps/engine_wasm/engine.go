@@ -20,6 +20,11 @@ import (
 // high and low are then the close and volume is 0, as on Charts' lines drawn from closes.
 const Columns = 5
 
+// DatedColumns is Columns and a sixth: each bar's day as days since 1970-01-01 (indicator.OHLCV.Days), for the
+// functions that read the bars' dates (harsi_week_decile's weeks). Only the series doors take it (vizSeriesIO,
+// vizEngineSeries); every other function leaves it unread.
+const DatedColumns = 6
+
 // MemoryLimit is the heap the engine keeps itself under in a browser thread (debug.SetMemoryLimit).
 const MemoryLimit = 40 << 20
 
@@ -114,10 +119,10 @@ func (e *Engine) Records(text string, data *indicator.OHLCV, extra []float64) ([
 	return indicator.Records(parsed.Indicator, data, params, extra)
 }
 
-// DecodeBars reads n bars of cols columns (Columns, or 1 for closes only) from raw.
+// DecodeBars reads n bars of cols columns (Columns, DatedColumns, or 1 for closes only) from raw.
 func DecodeBars(raw []byte, n, cols int) (*indicator.OHLCV, error) {
-	if cols != 1 && cols != Columns {
-		return nil, fmt.Errorf("%d columns: send %d, or the closes alone", cols, Columns)
+	if cols != 1 && cols != Columns && cols != DatedColumns {
+		return nil, fmt.Errorf("%d columns: send %d (%d with the days), or the closes alone", cols, Columns, DatedColumns)
 	}
 	if len(raw) < cols*n*8 {
 		return nil, fmt.Errorf("%d bytes for %d bars", len(raw), n)
@@ -125,11 +130,11 @@ func DecodeBars(raw []byte, n, cols int) (*indicator.OHLCV, error) {
 	return BarsOf(DecodeValues(raw, cols*n), n, cols)
 }
 
-// BarsOf lays n bars of cols columns (Columns, or 1 for closes only) out of vals, the columns one after the other,
-// without copying them. Closes alone give open, high and low as copies of the close, and volume 0.
+// BarsOf lays n bars of cols columns (Columns, DatedColumns, or 1 for closes only) out of vals, the columns one after
+// the other, without copying them. Closes alone give open, high and low as copies of the close, and volume 0.
 func BarsOf(vals []float64, n, cols int) (*indicator.OHLCV, error) {
-	if cols != 1 && cols != Columns {
-		return nil, fmt.Errorf("%d columns: send %d, or the closes alone", cols, Columns)
+	if cols != 1 && cols != Columns && cols != DatedColumns {
+		return nil, fmt.Errorf("%d columns: send %d (%d with the days), or the closes alone", cols, Columns, DatedColumns)
 	}
 	if len(vals) < cols*n {
 		return nil, fmt.Errorf("%d values for %d bars", len(vals), n)
@@ -139,7 +144,11 @@ func BarsOf(vals []float64, n, cols int) (*indicator.OHLCV, error) {
 		c := col(0)
 		return &indicator.OHLCV{Open: slices.Clone(c), High: slices.Clone(c), Low: slices.Clone(c), Close: c, Volume: make([]float64, n)}, nil
 	}
-	return &indicator.OHLCV{Open: col(0), High: col(1), Low: col(2), Close: col(3), Volume: col(4)}, nil
+	bars := &indicator.OHLCV{Open: col(0), High: col(1), Low: col(2), Close: col(3), Volume: col(4)}
+	if cols == DatedColumns {
+		bars.Days = col(5)
+	}
+	return bars, nil
 }
 
 // DecodeValues reads n float64s from raw.

@@ -499,6 +499,9 @@ const CONDITION_ROWS: Omit<SearchableEntry, "categoryLabel">[] = [
   { category: "bases", type: "base_near_bottom", label: "In a Base, Close Near Its Bottom" },
   { category: "bases", type: "base_break_up",    label: "Breaks Out of a Base Up" },
   { category: "bases", type: "base_break_down",  label: "Breaks Out of a Base Down" },
+  // Charts' HARSI MTF Deciles, own history (indicator-gaps-plan.md step 5)
+  { category: "harsi_mtf", type: "harsi_decile_high", label: "Decile at Least" },
+  { category: "harsi_mtf", type: "harsi_decile_low",  label: "Decile at Most" },
   // TTM Squeeze
   { category: "squeeze", type: "squeeze_on",         label: "Squeeze On (compressed)" },
   { category: "squeeze", type: "squeeze_off",        label: "Squeeze Off (expanded)" },

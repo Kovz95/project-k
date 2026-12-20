@@ -124,7 +124,7 @@ func withMadeUpCandles(o *indicator.OHLCV) *indicator.OHLCV {
 	n := o.Len()
 	p := &indicator.OHLCV{
 		Open: make([]float64, n), High: make([]float64, n), Low: make([]float64, n),
-		Close: o.Close, Volume: make([]float64, n), Dates: o.Dates,
+		Close: o.Close, Volume: make([]float64, n), Dates: o.Dates, Days: o.Days,
 	}
 	for i, c := range o.Close {
 		p.Open[i] = c * 1.004
