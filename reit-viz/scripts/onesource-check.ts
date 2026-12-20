@@ -238,7 +238,11 @@ async function alertReadings(symbol: string, tf: Tf, expressions: string[]): Pro
       const c = conds.find((x) => x.condition === `${e} > -999999999`);
       const reading = (c?.readings ?? []).find((x: any) => !/^-?\d+(\.\d+)?$/.test(String(x.operand).trim()));
       const v = reading?.values?.at(-1);
-      values.set(e, typeof v === "number" && Number.isFinite(v) ? v : null);
+      // price_service's lastReading (scan.go) gives no reading for a series that is zero on every bar, which it takes
+      // for go-talib's warm-up. A condition `> -999999999` that passes had a finite value, so with no reading the
+      // series was all zeros and its value is 0 (pivot_sr with no signal in its last 20 bars).
+      const passed = Array.isArray(c?.passes) && c.passes.at(-1) === true;
+      values.set(e, typeof v === "number" && Number.isFinite(v) ? v : passed ? 0 : null);
     });
   }
   return { last, values };
