@@ -1385,6 +1385,18 @@ Each step follows the usual pattern:
        files deleted, and the three switches refused. The actions `compare`, `reference`, `store-on`/`-off`,
        `hourly-on`/`-off`, `yahoo-on`/`-off` and `yahoo-left` are gone.
      - Tests: `no-yahoo` (it also fails on a Yahoo address anywhere in viz's server, client, shared or scripts).
+     - **Live 2026-12-20 17:54 UTC** (PR #127). It had been held for Monday 12-21's nightly runs. The nightly probe
+       (`scripts/nightly-check.mjs` on a throwaway branch, counts only) answered each of their questions on Sunday,
+       from the runs after Yahoo went off: the 06:32 price update took 71 names' new days (60 from the store, 11 held
+       ones from the alert database, none from Yahoo), Chart says ran without an error, and the store answers every
+       name on both Daily Ranks lists (71 and 4) and in Direction Ranks' group (69). Monday's runs would only have
+       tested the code before the PR.
+       - After the deploy: `action=noyahoo` 18 of 18 (10,421 of Yahoo's files deleted, 3.2 GB, no error),
+         `what=valuation action=server` 8 of 8, the checker 167 of 167 (an earlier run, during the alert stack's
+         restart, failed five alert pages). The price update ran at start-up: 72 extended, 61 from the store, the 11
+         held names from the alert database, none skipped.
+       - The copy's sync after the deploy: one scheduled sync timed out while the alert stack restarted; one asked
+         for (`action=sync`) took 15 s.
    - **Part 4, as built** (2026-12-20; PRs #128, #129, #130, stacked on #127):
      - **The check, `what=onesource`** (`scripts/onesource-check.ts`, its own job in `verify-prod.yml`; counts only, no
        names, saved state checked unchanged):
