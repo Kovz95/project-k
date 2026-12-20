@@ -1279,6 +1279,12 @@ Each step follows the usual pattern:
        - the other is `none`.
      - Tests: `bars-keep`, `go test ./calendar` (`TestKeptSeriesExchange`, `TestAnyDayFinal`), price_service's
        `TestKeep*`, the worker's `TestKept*`.
+     - **Live 2026-12-20 02:43 UTC** (PR #123). `what=bars action=keep` passed 9 of 9:
+       - `^FTSE`, not held before, was kept in 7.3 s; the hub answers 4,291 days from 2010-01-04;
+       - its hourly candles come from the store, its live quote from FMP;
+       - an unknown name is `none`.
+
+       The checker passed 167 of 167.
 
 Rough size:
 - step 1: two to three days;
