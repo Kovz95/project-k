@@ -1385,6 +1385,18 @@ Each step follows the usual pattern:
        files deleted, and the three switches refused. The actions `compare`, `reference`, `store-on`/`-off`,
        `hourly-on`/`-off`, `yahoo-on`/`-off` and `yahoo-left` are gone.
      - Tests: `no-yahoo` (it also fails on a Yahoo address anywhere in viz's server, client, shared or scripts).
+     - **Live 2026-12-20 17:54 UTC** (PR #127). It had been held for Monday 12-21's nightly runs. The nightly probe
+       (`scripts/nightly-check.mjs` on a throwaway branch, counts only) answered each of their questions on Sunday,
+       from the runs after Yahoo went off: the 06:32 price update took 71 names' new days (60 from the store, 11 held
+       ones from the alert database, none from Yahoo), Chart says ran without an error, and the store answers every
+       name on both Daily Ranks lists (71 and 4) and in Direction Ranks' group (69). Monday's runs would only have
+       tested the code before the PR.
+       - After the deploy: `action=noyahoo` 18 of 18 (10,421 of Yahoo's files deleted, 3.2 GB, no error),
+         `what=valuation action=server` 8 of 8, the checker 167 of 167 (an earlier run, during the alert stack's
+         restart, failed five alert pages). The price update ran at start-up: 72 extended, 61 from the store, the 11
+         held names from the alert database, none skipped.
+       - The copy's sync after the deploy: one scheduled sync timed out while the alert stack restarted; one asked
+         for (`action=sync`) took 15 s.
    - **Part 4, as built** (2026-12-20; PRs #128, #129, #130, stacked on #127):
      - **The check, `what=onesource`** (`scripts/onesource-check.ts`, its own job in `verify-prod.yml`; counts only, no
        names, saved state checked unchanged):
@@ -1396,19 +1408,24 @@ Each step follows the usual pattern:
        - Each difference is put down to the bars, the start, both, or unexplained. Exits 1 on any.
      - **What it found on prod before part 4** (Charts on `getOhlcData`'s bars):
        - 0 OHLC differences in 29,691 daily bars, and every hourly reading agreed.
-       - Three gaps, which #128 and #129 close:
-         - The workbook names' volume: their rebuild kept the workbook's volume, with none after its last day. 12,804
-           daily bars differed, and CMF, VWAP and the other volume readings were missing.
+       - Three gaps, which #129 closes:
+         - The workbook names' volume: 12,804 daily bars differed (every bar of the three names), and CMF, VWAP and the
+           other volume readings were missing. The workbook has no daily volume series at all, only its 3- and 6-month
+           averages (found after #128 went live: `/api/ticker` holds no `Volume (shares)`, `volume` or `Volume` for
+           any workbook name sampled, rebuilt or held).
          - Sessions off the date axis: `getOhlcData` places a name's bars on the workbook's axis, so a foreign
            listing's session on a day the axis lacks wasn't drawn (456 days). Weekly (342 bars) and monthly (52)
            differed with them.
          - The start: Charts read from 2010 and an alert from the name's first stored bar. `whole` readings (OBV, A/D,
            VIDYA, McGinley, anchored VWAP…) differed by their start, and monthly Hurst, the percentile bands and the
            trend template had too few bars on Charts.
-     - **#128, the workbook names' volume.**
+     - **#128** (live 2026-12-20 18:56 UTC).
        - A name rebuilt on the store's bars takes the store's daily volume on every day it rebuilds, and on the price
-         update's new days: `DAILY_VOLUME` in `shared/valuationRules.ts`, unscaled (a count).
-       - The series built from volume (averages, dollar volume) stay the workbook's.
+         update's new days, in the series `DAILY_VOLUME` names (`shared/valuationRules.ts`), unscaled (a count). The
+         workbook has none of them, so on prod it writes nothing: Charts' volume of a rebuilt name comes from #129.
+         It is kept for a workbook that carries a daily volume.
+       - The price update keeps a newest bar with no volume (dropping it was for Yahoo's phantom "today" rows; it held
+         a quiet name back a day).
        - The update's fingerprint gained `volume-v1`.
      - **#129, Charts on each name's own bars** (§3, §3.3):
        - `GET /api/chart-bars/:ticker` (`server/bars/chartBars.ts`) answers every bar the copy holds, from the first
@@ -1426,6 +1443,9 @@ Each step follows the usual pattern:
        - `/api/chart-bars` answers 503 while the store is still getting a name ("no prices yet"); the client asks again.
        - Charts' Similar Setups panel stays on research's bars, so it lists what its page lists.
        - Not moved: MiniChart, the walls and research read `getOhlcData` as before.
+       - Live 2026-12-20 19:23 UTC. The Charts probe on prod: 27 of 27 (18 of 27 before: the route, a held name's 404,
+         a path refused, a foreign listing's 17 days off the axis drawn, a rebuilt workbook name drawn from 2003 rather
+         than the workbook's 2009); the checker 167 of 167.
      - **#130, the source test** (`scripts/one-source.test.ts`, §3.4).
        - An FMP address may appear only in the files listed with what they read: live quotes, search, the
          ex-dividend calendar, earnings, market caps, holidays.
@@ -1433,6 +1453,15 @@ Each step follows the usual pattern:
        - No other price vendor's address may appear (Yahoo's: `no-yahoo`).
        - A ticker file's close isn't banned: a rebuilt name's is the store's, and a held one's is your decision.
        - `/api/intraday` is the store's.
+     - **`what=onesource` on prod with #128 and #129 live** (2026-12-20, run from #130's branch): every bar and every
+       `same` entry agree. Daily 34,746 bars, weekly 8,349, monthly 1,909 and hourly 20,000, none differing in open,
+       high, low, close or volume; indicators 950, 959, 904 and 432 readings agree, none differ.
+       - Its first run found one reading on one side only: `pivot_sr` on one name, daily and monthly, which Charts
+         read as 0 and the alert's reading left out. price_service's `lastReading` (`scan.go`) gives no reading for a
+         series that is zero on every bar, which it takes for go-talib's warm-up; `pivot_sr` with no signal in its
+         last 20 bars is one. The condition passed, so the value was 0: the check now reads a passing `> -999999999`
+         with no reading as 0. Alerts evaluate it correctly; only the reading shown beside a condition (the scan
+         view's strip, Add Alert's test) shows none.
      - **Yield correlation** (`server/yieldCorr.ts`) asked FMP's daily history itself and fell back to Yahoo. It now
        reads the copy's adjusted closes. Data Management's source health counts the names the store priced.
 
