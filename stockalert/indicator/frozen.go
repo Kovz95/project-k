@@ -81,6 +81,11 @@ var frozenRules = map[string]frozenRule{
 	"fisher":            {frozenHL, setting("timeperiod", 9, 0)},
 	"bb_percent_b":      {frozenInput, setting("timeperiod", 20, 0)},
 
+	// The CUSUM's volatility sums (cusum.go): once the close hasn't moved for as long as its warm-up (31 returns), each
+	// return is 0 against a baseline decaying toward none, so its σ− alarms measure nothing. The first, while the
+	// baseline still remembers trading, still reads.
+	"cusum_vol": {frozenInput, func(map[string]interface{}) int { return 32 }},
+
 	// Directional movement and pressure: one movement ÷ all of it
 	"adx":         {frozenHLC, setting("timeperiod", 14, 1)},
 	"plus_di":     {frozenHLC, setting("timeperiod", 14, 1)},

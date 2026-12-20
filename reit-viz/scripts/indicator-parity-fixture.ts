@@ -20,6 +20,7 @@ import { conditionCalls, operandDrawing } from "@/stock-alerts/viz/condition-ind
 import { computeLines, type OhlcBar } from "@/lib/indicatorCompute";
 import { computeSMA, computeEMA, computeHMA, computePSAR, computeSupertrend, rollingAutocorrOfSeries, computeHeikinAshi, computeHASignals, type HASmoothType } from "@/lib/indicators";
 import { computeFibSwing, fibLevelPrices, nearestFibLevel } from "@/lib/fibAnalysis";
+import { computeCusumChangePoints } from "@/lib/adaptiveModels";
 import { atrLine, obvLine, stochLines, vwapLine } from "@/lib/candleIndicators";
 import { candleMaOptions, computeMaByType, type MaType } from "@/lib/maEngine";
 import type { HandoffIndicator } from "@/lib/chartIndicatorHandoff";
@@ -243,7 +244,25 @@ const fibCase = (out: "direction" | "depth" | "nearest") => (bars: OhlcBar[], ex
   return { label: `fibAnalysis.computeFibSwing(highs, lows, dates, ${lookback}) ${out}`, values };
 };
 
+/** Charts' Change Points (CUSUM) (adaptiveModels.computeCusumChangePoints, its markers): 1 on its up alarm of the pair,
+ *  -1 on its down one, 0 on every other bar it tests (from the 31st return, its warm-up, on the closes above 0). */
+const cusumCase = (up: "meanUp" | "volUp", down: "meanDown" | "volDown") => (bars: OhlcBar[], expr: string): Custom => {
+  const k = kw(expr), a = args(expr);
+  const [dk, dh, db] = [Number(k.k ?? a[0] ?? 0.5), Number(k.h ?? a[1] ?? 5), Number(k.baseline ?? a[2] ?? 100)];
+  const pts = bars.filter((b) => Number.isFinite(b.close) && b.close > 0).map((b) => ({ time: String(b.time), value: b.close }));
+  const tested = new Set(pts.slice(31).map((p) => p.time));
+  const values: (number | null)[] = bars.map((b) => (tested.has(String(b.time)) ? 0 : null));
+  const at = new Map(bars.map((b, i) => [String(b.time), i]));
+  for (const cp of computeCusumChangePoints(pts, dk, dh, db)) {
+    if (cp.kind === up) values[at.get(cp.time)!] = 1;
+    else if (cp.kind === down) values[at.get(cp.time)!] = -1;
+  }
+  return { label: `adaptiveModels.computeCusumChangePoints(closes, ${dk}, ${dh}, ${db}) ${up} / ${down}`, values };
+};
+
 const CUSTOM: Record<string, (bars: OhlcBar[], expr: string) => Custom> = {
+  cusum_mean: cusumCase("meanUp", "meanDown"),
+  cusum_vol: cusumCase("volUp", "volDown"),
   ha_color: haCase("color"),
   ha_flip: haCase("flip"),
   ha_streak: haCase("streak"),
@@ -458,6 +477,9 @@ export const CASES: { id: string; expression: string }[] = [
     "ha_streak(smooth='wma', period=8)", "ha_flip(smooth='ema', period=21)"].map((expression) => ({ id: "heikin_ashi", expression })),
   ...["fib_direction(252)", "fib_depth(252)", "fib_nearest(252)", "fib_direction(lookback=63)", "fib_depth(lookback=100)",
     "fib_nearest(63)"].map((expression) => ({ id: "fib_levels", expression })),
+  // Charts' Change Points (CUSUM) as its alarms (indicator-gaps-plan.md step 5).
+  ...["cusum_mean()", "cusum_vol()", "cusum_mean(0.5, 5, 100)", "cusum_vol(0.5, 5, 100)", "cusum_mean(k=0.3, h=3, baseline=50)",
+    "cusum_vol(k=0.3, h=3, baseline=50)", "cusum_mean(0.2, 2, 30)", "cusum_vol(0.2, 2, 30)"].map((expression) => ({ id: "cusum", expression })),
   ...["percentile(252, 50)", "percentile(timeperiod=63, percentile=80)", "percentile(timeperiod=40, percentile=20, method='nearest')"].map((expression) => ({ id: "pctl_bands", expression })),
   ...["reg_residual(63)", "reg_residual(timeperiod=20)"].map((expression) => ({ id: "reg_resid", expression })),
   ...["hurst(252)", "hurst(timeperiod=60)"].map((expression) => ({ id: "hurst", expression })),

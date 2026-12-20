@@ -499,6 +499,16 @@ func remapPositionalParams(op *Operand) {
 		}
 	}
 
+	// cusum_*(k, h, baseline): Charts' Change Points' Drift k, Threshold h and Baseline HL (indicator/cusum.go).
+	if ind == "cusum_mean" || ind == "cusum_vol" {
+		for src, dst := range map[string]string{"period": "k", "_pos_1": "h", "_pos_2": "baseline"} {
+			if v, ok := op.Params[src]; ok {
+				op.Params[dst] = v
+				delete(op.Params, src)
+			}
+		}
+	}
+
 	// macd_sr_*(fast, slow, signal, lookback) — the MACD support/resistance
 	// family shares one positional layout (see indicator/macd_sr.go).
 	if strings.HasPrefix(ind, "macd_sr_") {

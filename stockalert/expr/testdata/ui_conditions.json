@@ -3322,6 +3322,50 @@
    ]
   },
   {
+   "id": "cusum/cusum_mean_up",
+   "label": "Mean Shift Up (μ+)",
+   "expression": "cusum_mean(0.5, 5, 100)[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "cusum_mean(0.5, 5, 100)",
+     "onPrice": false
+    }
+   ]
+  },
+  {
+   "id": "cusum/cusum_mean_down",
+   "label": "Mean Shift Down (μ−)",
+   "expression": "cusum_mean(0.5, 5, 100)[-1] < 0",
+   "alertIndicators": [
+    {
+     "expr": "cusum_mean(0.5, 5, 100)",
+     "onPrice": false
+    }
+   ]
+  },
+  {
+   "id": "cusum/cusum_vol_up",
+   "label": "Volatility Up (σ+)",
+   "expression": "cusum_vol(0.5, 5, 100)[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "cusum_vol(0.5, 5, 100)",
+     "onPrice": false
+    }
+   ]
+  },
+  {
+   "id": "cusum/cusum_vol_down",
+   "label": "Volatility Down (σ−)",
+   "expression": "cusum_vol(0.5, 5, 100)[-1] < 0",
+   "alertIndicators": [
+    {
+     "expr": "cusum_vol(0.5, 5, 100)",
+     "onPrice": false
+    }
+   ]
+  },
+  {
    "id": "squeeze/squeeze_on",
    "label": "Squeeze On (compressed)",
    "expression": "squeeze_on(bb_length=20, bb_mult=2, kc_length=20, kc_mult=1.5)[-1] == 1"

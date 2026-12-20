@@ -5335,6 +5335,14 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
               </>
             )}
 
+            {category === "cusum" && (
+              <>
+                <NumberField paramKey="cusumK" label="Drift k (σ a bar the sums lose)" params={params} setParams={setParams} min={0.1} max={2} step="0.1" defaultValue={0.5} />
+                <NumberField paramKey="cusumH" label="Threshold h (σ that make an alarm)" params={params} setParams={setParams} min={1} max={20} step="0.5" defaultValue={5} />
+                <NumberField paramKey="cusumBase" label="Baseline half-life (bars)" params={params} setParams={setParams} min={20} max={500} defaultValue={100} />
+              </>
+            )}
+
             {category === "fibonacci" && (
               <>
                 <NumberField paramKey="fibLookback" label="Swing over the last (bars; Charts draws 252)" params={params} setParams={setParams} min={2} max={252} defaultValue={252} />
