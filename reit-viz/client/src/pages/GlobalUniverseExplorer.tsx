@@ -157,7 +157,7 @@ function UniverseSyncLine({ sync, delisted: leftOut }: { sync: GlobalUniverseSyn
       {st.notOnFmp > 0 && st.noPrices == null && (
         <>
           <span>·</span>
-          <span data-testid="gu-sync-notfmp" title="FMP, the alert app's price source, has no prices for these: viz prices them from Yahoo where it can">
+          <span data-testid="gu-sync-notfmp" title="FMP, the alert app's price source, has no prices for these: kept for lookups">
             {n(st.notOnFmp)} FMP doesn't price, kept
           </span>
         </>
@@ -166,7 +166,7 @@ function UniverseSyncLine({ sync, delisted: leftOut }: { sync: GlobalUniverseSyn
         <>
           <span>·</span>
           <details className="inline-block" data-testid="gu-sync-noprices">
-            <summary className="cursor-pointer select-none hover:text-foreground" title="FMP, the price database's source, has no prices for these, and Yahoo is off: kept for lookups, left out of the lists">
+            <summary className="cursor-pointer select-none hover:text-foreground" title="FMP, the price database's source, has no prices for these: kept for lookups, left out of the lists">
               {n(noPrices.length)} no prices: FMP has none, left out
             </summary>
             <div className="mt-1 max-h-40 overflow-y-auto rounded border border-border bg-card/60 p-1.5 font-mono leading-relaxed">

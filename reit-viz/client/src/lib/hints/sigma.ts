@@ -88,7 +88,7 @@ registerHints(SIGMA_HINTS, SIGMA_EXPLAINERS, HINT_PAGE);
 const SIGMA_DEF = "σ-move = log return ÷ (σ per bar × √N): the move in units of the name's own trailing volatility. |σ| < 1 = normal, 1–2 = 1σ, 2–3 = 2σ, ≥ 3 = 3σ+.";
 const RV_DEF = "RV σ = sample standard deviation of the 1-bar log returns inside the σ lookback. EWMA σ = λ 0.94 recursion over the same returns (seeded on the first 5–20), so recent bars weigh more.";
 const PCTILE_DEF = "Percentile = where this N-bar log return ranks among the rolling N-bar returns inside the σ lookback (ties count half), 0–100. An empirical rank for this name, not a normal-curve probability.";
-const QUOTES_NOTE = "Quotes come from Yahoo through POST /api/quotes/live and are ~15 minutes delayed in market hours. There is no auto-refresh timer: quotes are pulled when history (re)loads and on Refresh quotes.";
+const QUOTES_NOTE = "Quotes come from FMP through POST /api/quotes/live. There is no auto-refresh timer: quotes are pulled when history (re)loads and on Refresh quotes.";
 const BARS_NOTE = "Under W / M bars the series is one close per ISO week / calendar month with the current, unfinished week or month as the LAST bar; lookback, horizon and window count those bars.";
 const LIVE_UNFINISHED = "Live, so the number is unfinished until the close.";
 const HV_HEAD = "Realized vol: sample std of the 1-bar log returns over the σ lookback, annualized (√252 daily, √52 weekly, √12 monthly). Hover a cell for the per-bar σ and the number of returns in the window.";

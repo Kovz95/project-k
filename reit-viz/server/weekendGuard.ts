@@ -1,10 +1,7 @@
 // Where daily bars come into viz, their weekend bars that can't be sessions are left out (shared/weekendBars.ts):
-// the copy of the alert price store (server/bars/read.ts) and the Yahoo hub (server/yahooPrices.ts). What was left
-// out is counted since boot, in /api/source-health (`weekendBars`).
-import { weekendBarsToDrop, withoutIndexes } from "@shared/weekendBars";
-
-/** A daily series' per-bar arrays. */
-const BAR_KEYS = ["dates", "opens", "highs", "lows", "closes", "adjCloses", "volumes"] as const;
+// the copy of the alert price store's reader (server/bars/daily.ts), which every daily price in viz comes through since
+// one price source step 8 part 3b. What was left out is counted since boot, in /api/source-health (`weekendBars`).
+import { weekendBarsToDrop } from "@shared/weekendBars";
 
 const stats = {
   since: new Date().toISOString(),
@@ -28,13 +25,4 @@ export function weekendDrops(symbol: string, dates: readonly string[]): number[]
   const last = dates[drop[drop.length - 1]];
   if (last > stats.newest) stats.newest = last;
   return drop;
-}
-
-/** `data` without the weekend bars that can't be `symbol`'s sessions; `data` itself when there are none. A series
- *  whose days may be UTC days rather than the exchange's (a Yahoo file written before 2026-12-16: `exchangeDays`
- *  absent) is left as it is: a Sydney Monday dated Sunday there is a session, and that file is downloaded again
- *  whole when next fetched. */
-export function withoutWeekendBars<T extends { dates: string[]; exchangeDays?: boolean }>(symbol: string, data: T): T {
-  if (!data?.dates?.length || data.exchangeDays !== true) return data;
-  return withoutIndexes(data, weekendDrops(symbol, data.dates), BAR_KEYS);
 }

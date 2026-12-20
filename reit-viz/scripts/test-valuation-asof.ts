@@ -18,19 +18,19 @@ const raw = {
   close: rleEncode([1, 2, 3, 4, 5, 6, 7, 8]), "P/FFO FY2": rleEncode([1, 2, 3, 4, 5, 6, 7, 8]), "P/E LTM": rleEncode([1, 2, 3, null, null, null, null, null]),
   "EV/EBITDA FY2": rleEncode([9, 9, 9, 9, 9, 9, null, null]), "FFO FY2": rleEncode([1, 1, 1, 1, 1, 1, 1, 1]), __at: rleEncode([1, 1, 1, 1, 1, 1, 1, 1]),
 };
-const a = tickerAsOf(raw, dates, 6, { sources: { AAA: "yahoo" } }, "AAA");
-check("price from the added days, estimates and EV from the workbook", a.price === "2026-12-01" && a.estimates === "2026-11-27" && a.ev === "2026-11-27" && a.source === "yahoo", a);
+const a = tickerAsOf(raw, dates, 6, { sources: { AAA: "alert-db" } }, "AAA");
+check("price from the added days, estimates and EV from the workbook", a.price === "2026-12-01" && a.estimates === "2026-11-27" && a.ev === "2026-11-27" && a.source === "alert-db", a);
 check("a multiple that stops inside the workbook is listed, the rest aren't", JSON.stringify(a.older) === JSON.stringify({ "P/E LTM": "2026-11-23" }), a.older);
 const f = tickerAsOf(raw, dates, 6, { sources: { AAA: "alert-db" }, filled: { AAA: { from: "2026-11-25", to: "2026-11-27", days: 2 } } }, "AAA");
 check("days filled from a price source aren't the workbook's: estimates end before them", f.estimates === "2026-11-24" && f.source === "alert-db", f);
-const s = tickerAsOf({ close: rleEncode([1, 2, 3, 4, 5, 6, null, null]), "P/FFO FY2": rleEncode([1, 2, 3, 4, 5, 6, null, null]) }, dates, 6, { skipped: { BBB: "Yahoo: nope" } }, "BBB");
-check("a skipped name stays on the workbook's day, with the reason", s.price === "2026-11-27" && s.source === "workbook" && s.skipped === "Yahoo: nope" && !s.older, s);
+const s = tickerAsOf({ close: rleEncode([1, 2, 3, 4, 5, 6, null, null]), "P/FFO FY2": rleEncode([1, 2, 3, 4, 5, 6, null, null]) }, dates, 6, { skipped: { BBB: "the alert price database: nope" } }, "BBB");
+check("a skipped name stays on the workbook's day, with the reason", s.price === "2026-11-27" && s.source === "workbook" && s.skipped === "the alert price database: nope" && !s.older, s);
 
 // ── what a page says ──
-const t = (price: string, more = {}) => ({ price, source: "yahoo" as const, estimates: "2026-11-27", ev: "2026-11-27", ...more });
+const t = (price: string, more = {}) => ({ price, source: "alert-db" as const, estimates: "2026-11-27", ev: "2026-11-27", ...more });
 const data: ValuationAsOf = {
   mode: "factset", workbookLastDate: "2026-11-27", extendedThrough: "2026-12-08", appliedAt: "x", globalUniverse: { exportDate: "2026-06-16" },
-  tickers: { O: t("2026-12-08"), NNN: t("2026-12-08", { older: { "P/E LTM": "2026-03-02" } }), EPRT: t("2026-12-08", { source: "yahoo+alert-db" }), UDR: t("2026-11-25", { source: "workbook", skipped: "Yahoo: No data found" }) },
+  tickers: { O: t("2026-12-08"), NNN: t("2026-12-08", { older: { "P/E LTM": "2026-03-02" } }), EPRT: t("2026-12-08", { source: "store" }), UDR: t("2026-11-25", { source: "workbook", skipped: "the alert price database: no listing with bars" }) },
 };
 const sum = (m?: string[], n?: string[], h?: Set<string>) => summarizeAsOf(data, m, n, h);
 check("the chip: price, estimates, how many are older", asOfText(sum(["P/FFO FY2"])!) === "Valuations · price 12-08 · estimates 11-27 (workbook) · 1 name older", asOfText(sum(["P/FFO FY2"])!));
@@ -42,11 +42,12 @@ check("a yield counts as a valuation", !!sum(["Dividend Yield (FY1)"]));
 check("hidden names don't count", sum(["P/FFO FY2"], undefined, new Set(["UDR"]))!.older.length === 0);
 check("a pair's legs count", sum(["P/FFO FY2"], ["O/UDR"])!.older[0]?.ticker === "UDR");
 check("a metric the workbook stopped marks its name", JSON.stringify(sum(["P/E LTM"], ["O", "NNN", "EPRT"])!.older.map((o) => [o.ticker, o.date])) === JSON.stringify([["NNN", "2026-03-02"]]));
-check("the tooltip names the older ones and why", /UDR 2026-11-25: Yahoo: No data found/.test(asOfDetail(sum()!)));
+check("the tooltip names the older ones and why", /UDR 2026-11-25: the alert price database: no listing with bars/.test(asOfDetail(sum()!)));
 
 // ── one row, one cell ──
 check("a row is marked only when it is behind the rest", olderThanRest(data, "O") === null && olderThanRest(data, "UDR")?.date === "2026-11-25" && olderThanRest(data, "O/UDR", ["P/FFO FY2"])?.date === "2026-11-25" && olderThanRest(data, "UDR", ["FFO FY2"]) === null);
-check("a cell says both dates", valuationTitle(data, "O", "P/FFO FY2") === "price 12-08 (Yahoo) · estimate held from 11-27 (workbook)", valuationTitle(data, "O", "P/FFO FY2"));
+check("a cell says both dates", valuationTitle(data, "O", "P/FFO FY2") === "price 12-08 (alert price database) · estimate held from 11-27 (workbook)", valuationTitle(data, "O", "P/FFO FY2"));
+check("…a state from before step 8 part 3b says its old source", valuationTitle({ ...data, tickers: { O: { ...data.tickers.O, source: "yahoo" as any } } }, "O", "P/FFO FY2") === "price 12-08 (yahoo) · estimate held from 11-27 (workbook)");
 check("an EV cell says it is held", /^as of 11-27 \(workbook\)\. EV isn't moved/.test(valuationTitle(data, "O", "EV/EBITDA FY2") ?? ""), valuationTitle(data, "O", "EV/EBITDA FY2"));
 check("a stopped cell gives its own day; a pair both legs; other metrics nothing", /03-02/.test(valuationTitle(data, "NNN", "P/E LTM") ?? "") && valuationTitle(data, "O/EPRT", "P/E (FY1)")!.split("\n").length === 2 && valuationTitle(data, "O", "FFO FY2") === undefined && valuationTitle(data, "AAPL", "P/E LTM") === undefined);
 check("EV by name", isHeldEv("EV/EBITDA (FY2)") && isHeldEv("Enterprise Value") && isHeldEv("FCF/EV (LTM)") && !isHeldEv("P/E (FY1)") && !isHeldEv(null));

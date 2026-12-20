@@ -814,7 +814,7 @@ export default function Sidebar({
                 </div>
                 <div className="flex gap-1">
                   {([
-                    ["hourly", "1H", "Hourly bars (about five years of FMP's hourly candles; Yahoo's for a name FMP has none for). The hour in progress is drawn apart"],
+                    ["hourly", "1H", "Hourly bars (about five years of FMP's hourly candles, from the alert price store). The hour in progress is drawn apart"],
                     ["daily", "D", "Daily bars (workbook data)"],
                     ["weekly", "W", "Weekly bars (downsampled)"],
                     ["monthly", "M", "Monthly bars (downsampled)"],

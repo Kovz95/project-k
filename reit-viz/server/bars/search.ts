@@ -1,15 +1,12 @@
-// Symbol search over what the copy of the store holds (docs/one-price-source-plan.md step 5 part 4). With the price
-// source switch on, /api/yahoo-search answers from the alert database's listings the copy holds and the series that
-// aren't listings (indices, FX rates, crypto), spelled as Charts spells them (toChartSymbol), so a pick charts from
-// the store. Yahoo's own hits for names the copy doesn't hold follow, marked `source: "yahoo"`: their prices still
-// come from Yahoo until step 8.
-//
-// With Yahoo off (step 8 part 3), FMP's search finds the names the copy doesn't hold instead (fmpSearch), marked
-// `source: "fmp"`, in FMP's spelling: opening one asks the store to keep it (keep.ts).
+// Symbol search over what the copy of the store holds (docs/one-price-source-plan.md step 5 part 4). /api/yahoo-search
+// answers from the alert database's listings the copy holds and the series that aren't listings (indices, FX rates,
+// crypto), spelled as Charts spells them (toChartSymbol), so a pick charts from the store. FMP's search then finds
+// the names the copy doesn't hold (fmpSearch, step 8 part 3), marked `source: "fmp"`, in FMP's spelling: opening one
+// asks the store to keep it (keep.ts).
 import { toChartSymbol } from "../../shared/alertSymbols";
 import { yahooSpelling } from "./hub";
 
-export interface SearchHit { symbol: string; name: string; exchange: string; source: "store" | "yahoo" | "fmp" }
+export interface SearchHit { symbol: string; name: string; exchange: string; source: "store" | "fmp" }
 
 /** FMP's symbol search, then its name search (`/stable/search-symbol`, `/stable/search-name`): up to `limit` hits not
  *  held (`isHeld`), symbol hits first. A search FMP refuses or fails adds nothing. */
@@ -51,7 +48,7 @@ const SERIES_NAMES: Record<string, string> = {
   VXX: "iPath S&P 500 VIX Short-Term Futures ETN", BTCUSD: "Bitcoin in US dollars", ETHUSD: "Ethereum in US dollars",
 };
 
-/** A held series as Charts asks for it: its Yahoo spelling and name. An FX rate held as USDJPY is offered both ways,
+/** A held series as Charts asks for it: its Charts (Yahoo-style) spelling and name. An FX rate held as USDJPY is offered both ways,
  *  `JPY=X` (USD/JPY) and `JPYUSD=X` (JPY/USD), the spelling ADV asks for. */
 export function seriesHits(held: string[]): SearchHit[] {
   const out: SearchHit[] = [];

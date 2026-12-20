@@ -1,32 +1,31 @@
-// The Yahoo hub's answer from the copy of the store (docs/one-price-source-plan.md step 5 part 2). index.ts installs
-// it in server/yahooPrices.ts (setStorePriceSource); it answers only while the switch is on (switch.ts).
+// The daily price hub's answer from the copy of the store (docs/one-price-source-plan.md step 5 part 2). index.ts
+// installs it in server/yahooPrices.ts (setStorePriceSource); it answers once the copy has finished its first sync.
 //
-// A name the copy holds gets the store's daily bars from HISTORY_START (2010, the span the Yahoo cache holds), with
-// adjusted closes from the store's dividends (read.ts), in the Yahoo readers' shape with `source: "store"`, and the
-// listing's quote currency (stock_metadata.currency, from FMP's profile). A name it doesn't hold gets null, and Yahoo
-// answers as before (names FMP can't price, and a series the worker doesn't keep). The store keeps final bars only: a
+// A name the copy holds gets the store's daily bars from HISTORY_START (2010), with adjusted closes from the store's
+// dividends (read.ts), in the readers' shape with `source: "store"`, and the listing's quote currency
+// (stock_metadata.currency, from FMP's profile). A name it doesn't hold gets null: the hub then asks the store to keep
+// it (keep.ts), and a name FMP has nothing for has no prices (step 8). The store keeps final bars only: a
 // name's newest bar is the last session's once its job has run (close + 40 minutes) and the copy has synced (15
 // minutes), as a workbook name's is.
 //
 // Part 3: the series that aren't listings (US indices, FX rates, crypto: the worker's price/reference.go) are in the
 // copy under FMP's spellings, which seriesSpellings gives for Yahoo's (`BTC-USD` → `BTCUSD`; `^VIX` is spelled
 // alike). The worker keeps each currency's market-convention quote against the dollar (`GBPUSD`, `USDJPY`): a rate
-// asked the other way (`JPYUSD=X`) is the held one inverted. FMP's FX day ends at 17:00 New York; Yahoo's FX bars
-// are dated a day later (its bar dated D closes about when FMP's D−1 does), so the store's dates are a day earlier.
+// asked the other way (`JPYUSD=X`) is the held one inverted. FMP's FX day ends at 17:00 New York; Yahoo dated its FX
+// bars a day later (its bar dated D closed about when FMP's D−1 does), so the store's dates are a day earlier.
 import { HISTORY_START, type YahooPriceData } from "../yahooPrices";
 import { storePricesOfSymbol, storeSymbolOf, type StorePriceData } from "./read";
 import { keptSymbolOf } from "./keep";
 import type { BarStore } from "./store";
-import { sourceSwitch } from "./switch";
 
 /** How the hub's asks went since the server started. */
 export interface SourceStats {
   since: string;
   /** Answered from the copy. */
   answered: number;
-  /** The copy doesn't hold the name (or has no bars from HISTORY_START): Yahoo answered. */
+  /** The copy doesn't hold the name (or has no bars from HISTORY_START). */
   notHeld: number;
-  /** Reading the copy failed: Yahoo answered. */
+  /** Reading the copy failed. */
   failed: number;
   /** Time spent reading the copy, all asks. */
   ms: number;
@@ -91,7 +90,6 @@ export function fromDay(p: StorePriceData, since: string): YahooPriceData | null
     volumes: cut(p.volumes),
     fetchedAt: p.fetchedAt,
     finalThrough: p.finalThrough,
-    exchangeDays: true,
     source: "store",
   };
 }
@@ -112,13 +110,13 @@ export function resolveHeld(store: BarStore, ticker: string, sym: string): { sym
   return kept && m.tickers[kept] ? { symbol: kept, invert: false } : null;
 }
 
-/** The hub's answer for a ticker it resolved to `sym`, or null (Yahoo answers): the switch is off, the copy hasn't
- *  finished its first sync, or it doesn't hold the name. The copy is looked up by the ticker as asked (the Global
+/** The hub's answer for a ticker it resolved to `sym`, or null: the copy hasn't finished its first sync, or it doesn't
+ *  hold the name. The copy is looked up by the ticker as asked (the Global
  *  Universe's join), then by the resolved symbol; a series that isn't a listing by its spellings (seriesSpellings); the answer is
  *  named as Yahoo's would be (`sym`). `currencyOf` gives a listing's quote currency by store symbol. */
 export function storeAnswer(store: BarStore, ticker: string, sym: string, currencyOf?: (symbol: string) => string | undefined): YahooPriceData | null {
   const m = store.read();
-  if (!sourceSwitch().store || !m.cursor) return null;
+  if (!m.cursor) return null;
   const t0 = performance.now();
   try {
     const asked = ticker.trim().toUpperCase();

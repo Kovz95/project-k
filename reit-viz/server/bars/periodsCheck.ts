@@ -56,6 +56,9 @@ export interface PeriodCounts {
   fieldSets: Record<string, number>;
 }
 
+/** A store symbol's exchange suffix ("US" for none): what the periods check counts by. */
+export const exchangeOf = (symbol: string): string => /\.([A-Z]+)$/.exec(symbol)?.[1] ?? "US";
+
 export function emptyPeriodCounts(): PeriodCounts {
   return {
     compared: 0, equal: 0, differ: 0,

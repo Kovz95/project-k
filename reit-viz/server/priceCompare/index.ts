@@ -1,9 +1,14 @@
 // The Price sources report (docs/indicator-gaps-plan.md §3.3, step 2): every name Charts and the alert price
 // database both hold, Charts' daily bars against the database's, over the days both have. Charts' bars are
 // read as its panes read them: a workbook name's from the mode's ticker file (the workbook, then the price
-// extension), any other name's from the Yahoo cache, on the axis's days only. The report is kept per data
-// mode (`price-compare.json` in the mode's folder), refreshed nightly in production, and read by Data
+// extension), any other name's from the hub (server/yahooPrices.ts), on the axis's days only. The report is kept per
+// data mode (`price-compare.json` in the mode's folder), refreshed nightly in production, and read by Data
 // Management's "Price sources" panel. Comparing is ./compare.ts.
+//
+// Since one price source step 8 part 3b the hub answers every name from the copy of the alert price store, so for the
+// names that aren't the workbook's this is the store against itself: the copy (as the hub maps and adjusts it) against
+// the alert database read directly. It checks the copy's sync and the hub's spellings, not a second vendor; the
+// workbook names are the ones another source still prices.
 import fs from "fs";
 import path from "path";
 import type { Express } from "express";
@@ -19,9 +24,7 @@ import { compareBars, hasIssue, severity, type DailyBars, type PriceCompareRow, 
 export const ALERT_FROM = "2021-03-01";
 /** Alert symbols per read: ~1,460 bars each back to 2021-03 stays under the 50,000-row cap. */
 const SYMBOLS_PER_READ = 30;
-/** Yahoo bars older than this aren't Charts' bars any more (the nightly job refreshes them). */
-const YAHOO_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
-/** 09:40 UTC: after the Yahoo nightly (07:20) and Asia's daily bars, before Europe's matter. */
+/** 09:40 UTC: after Asia's daily bars, before Europe's matter. */
 const RUN_UTC = { h: 9, m: 40 };
 /** A report older than this is redone a while after a restart. */
 const STALE_MS = 20 * 60 * 60 * 1000;
@@ -38,7 +41,8 @@ export interface PriceCompareReport {
     /** Names compared: both sides have bars. */
     names: number;
     workbook: number;
-    yahoo: number;
+    /** Names whose Charts bars are the copy of the store's (`yahoo` in a report from before step 8 part 3b). */
+    store: number;
     /** No day over 1%, no flag, no day missing on Charts. */
     agree: number;
     /** Names with any shared day over 1%. */
@@ -51,8 +55,8 @@ export interface PriceCompareReport {
     noOverlap: number;
     flags: Record<PriceFlag["kind"], number>;
   };
-  /** Names one side lacks entirely: Global Universe names whose Yahoo bars aren't cached, names whose
-   *  alert symbol has no bars. */
+  /** Names one side lacks entirely: Global Universe names the hub has no prices for, names whose alert symbol has
+   *  no bars. */
   noCharts: string[];
   noAlert: { ticker: string; symbol: string }[];
   rows: PriceCompareRow[];
@@ -60,7 +64,7 @@ export interface PriceCompareReport {
   lastError?: { at: string; message: string };
 }
 
-export type Target = { ticker: string; charts: "workbook" | "yahoo"; symbols: string[] };
+export type Target = { ticker: string; charts: "workbook" | "store"; symbols: string[] };
 
 const reportFile = (mode: DataMode) => path.join(modeDataDir(mode), "price-compare.json");
 
@@ -106,9 +110,10 @@ export function workbookBars(dir: string, ticker: string, axis: string[]): Daily
   return out.dates.length ? out : null;
 }
 
-/** Any other name's: the Yahoo cache, the axis's days only, final bars only. */
-export function yahooBars(ticker: string, axis: ReadonlySet<string>): DailyBars | null {
-  const y = readCachedPrices(ticker, YAHOO_MAX_AGE_MS);
+/** Any other name's: the hub's (the copy of the store, without waiting for a name it doesn't hold), the axis's days
+ *  only, final bars only. */
+export function hubBars(ticker: string, axis: ReadonlySet<string>): DailyBars | null {
+  const y = readCachedPrices(ticker);
   if (!y?.dates?.length) return null;
   const out: DailyBars & { highs: (number | null)[]; lows: (number | null)[] } = { dates: [], closes: [], highs: [], lows: [] };
   for (let i = 0; i < y.dates.length; i++) {
@@ -137,7 +142,7 @@ async function targets(mode: DataMode, dir: string): Promise<Target[]> {
     const t = String(r.ticker ?? "").toUpperCase();
     if (!t || !r.alertSymbol || r.listed === false) continue;
     if (wb.has(t)) { guSymbol.set(t, String(r.alertSymbol).toUpperCase()); continue; }
-    out.push({ ticker: t, charts: "yahoo", symbols: [String(r.alertSymbol).toUpperCase()] });
+    out.push({ ticker: t, charts: "store", symbols: [String(r.alertSymbol).toUpperCase()] });
   }
   for (const t of workbook) {
     const symbols = [...new Set([guSymbol.get(t), ...alertSymbolCandidates(t)].filter((s): s is string => !!s).map((s) => s.toUpperCase()))];
@@ -215,7 +220,7 @@ export async function runPriceCompare(mode: DataMode = getActiveMode()): Promise
     running.total = list.length;
     const { rows, noCharts, noAlert } = await compareAll(list, {
       alertBars: (symbols) => loadAlertDaily(symbols, ALERT_FROM, SYMBOLS_PER_READ),
-      chartsBars: (t) => (t.charts === "workbook" ? workbookBars(dir, t.ticker, axisList) : yahooBars(t.ticker, axis)),
+      chartsBars: (t) => (t.charts === "workbook" ? workbookBars(dir, t.ticker, axisList) : hubBars(t.ticker, axis)),
       axis, workbookLast,
       onName: () => { if (running) running.done++; },
     });
@@ -229,7 +234,7 @@ export async function runPriceCompare(mode: DataMode = getActiveMode()): Promise
       counts: {
         names: rows.length,
         workbook: rows.filter((r) => r.charts === "workbook").length,
-        yahoo: rows.filter((r) => r.charts === "yahoo").length,
+        store: rows.filter((r) => r.charts === "store").length,
         agree: rows.filter((r) => !hasIssue(r)).length,
         over1: rows.filter((r) => r.over1 > 0).length,
         flagged: rows.filter((r) => r.flags.length > 0).length,
@@ -261,11 +266,11 @@ export async function priceCompareDetail(ticker: string, mode: DataMode = getAct
   const dir = modeDataDir(mode);
   const axisList: string[] = readJson(path.join(dir, "dates.json"));
   const axis = new Set(axisList);
-  const chartsBars = row.charts === "workbook" ? workbookBars(dir, t, axisList) : yahooBars(t, axis);
+  const chartsBars = row.charts === "workbook" ? workbookBars(dir, t, axisList) : hubBars(t, axis);
   const alert = (await loadAlertDaily([row.symbol], ALERT_FROM, 1)).get(row.symbol);
   if (!chartsBars || !alert) return { row, error: !chartsBars ? "Charts has no bars for it now" : "the alert database has no bars for it now" };
   const ext = readExtensionState(dir);
-  const fresh = compareBars({ ticker: t, symbol: row.symbol, charts: row.charts }, chartsBars, alert, axis, { workbookLast: ext.state === "extended" ? ext.workbookLastDate : undefined, detail: true });
+  const fresh = compareBars({ ticker: t, symbol: row.symbol, charts: row.charts === "workbook" ? "workbook" : "store" }, chartsBars, alert, axis, { workbookLast: ext.state === "extended" ? ext.workbookLastDate : undefined, detail: true });
   const { detail, ...rest } = fresh;
   const cap = <T,>(xs: T[]) => ({ list: xs.slice(-DETAIL_CAP), more: Math.max(0, xs.length - DETAIL_CAP) });
   return {

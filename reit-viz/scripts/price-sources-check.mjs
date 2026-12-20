@@ -72,13 +72,12 @@ const age = (Date.now() - Date.parse(rep.ranAt)) / 3_600_000;
 check("the report is from the last 30 hours", age < 30, `${age.toFixed(1)} h old, took ${Math.round(rep.tookMs / 1000)} s`);
 check("its last run didn't fail", !rep.lastError || Date.parse(rep.lastError.at) < Date.parse(rep.ranAt), rep.lastError ? rep.lastError.message.slice(0, 160) : "");
 const c = rep.counts;
-check("it compared names from both of Charts' sources", c.names >= 1000 && c.workbook > 0 && c.yahoo > 0, `${c.names} names: ${c.workbook} workbook, ${c.yahoo} Yahoo`);
+// Charts' other source is the copy of the store since one price source step 8 part 3b (`yahoo` in a report from before).
+const other = c.store ?? c.yahoo ?? 0;
+check("it compared names from both of Charts' sources", c.names >= 1000 && c.workbook > 0 && other > 0, `${c.names} names: ${c.workbook} workbook, ${other} ${c.store !== undefined ? "store" : "Yahoo"}`);
 console.log(`  agree ${c.agree} · a day over 1% ${c.over1} · flagged ${c.flagged} · missing days on Charts ${c.alertOnly} · no shared day ${c.noOverlap}`);
 console.log(`  flags: units ${c.flags.units}, scale ${c.flags.scale}, level change ${c.flags.step}, one side stops ${c.flags.stops}`);
 console.log(`  no bars on Charts' side ${rep.noCharts.length} · no bars in the alert database ${rep.noAlert.length}`);
-// Yahoo's stand-ins (server/yahooStandIns.ts) filled from the alert database since the server started.
-const si = (await get("/api/source-health")).body?.yahooFetches?.standIns;
-if (si) console.log(`  Yahoo stand-ins since the server started: ${si.filled} bars filled from the alert database, ${si.refused} runs left (sources disagree), ${si.asked} lookups, ${si.failed} failed`);
 
 // Aggregates over every row, without names: by Charts' source and by the alert symbol's exchange suffix.
 const all = (await get("/api/price-sources?all=1")).body?.report?.rows ?? [];

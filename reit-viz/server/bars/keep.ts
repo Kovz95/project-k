@@ -16,6 +16,7 @@
 // cached reader only starts the ask.
 import fs from "fs";
 import path from "path";
+import { toAlertTicker } from "../../shared/alertSymbols";
 
 export type KeepStatus = "held" | "kept" | "pending" | "none" | "unasked";
 export interface KeepAnswer { name: string; status: KeepStatus; symbol?: string; exchange?: string; reason?: string }
@@ -223,6 +224,19 @@ export class Keeper {
 }
 
 const key = (s: string): string => String(s ?? "").trim().toUpperCase();
+
+/** The spellings FMP may hold a name under, most likely first: an index as it is (`^FTSE`), a future as its commodity
+ *  against the dollar (`GC=F` → `GCUSD`), an FX rate either way round, a crypto without its dash, a listing as the
+ *  alert database spells it (shared/alertSymbols.ts) and as it is. */
+export function fmpCandidates(sym: string): string[] {
+  const s = key(sym);
+  let m: RegExpExecArray | null;
+  if ((m = /^([A-Z]{3})([A-Z]{3})=X$/.exec(s))) return [m[1] + m[2], m[2] + m[1]];
+  if ((m = /^([A-Z]{3})=X$/.exec(s))) return [`USD${m[1]}`, `${m[1]}USD`];
+  if ((m = /^([A-Z0-9]+)=F$/.exec(s))) return [`${m[1]}USD`];
+  if ((m = /^([A-Z0-9]{2,6})-USD$/.exec(s))) return [`${m[1]}USD`];
+  return [...new Set([toAlertTicker(s), s])];
+}
 
 /** The FMP spellings to ask under, most likely first: `more`'s (a universe row's alert symbol, a FactSet code's alert
  *  symbols, Yahoo's spellings of it, each as FMP spells it), then the name's own (`GC=F` → `GCUSD`). An FX rate is

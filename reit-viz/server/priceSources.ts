@@ -1,13 +1,11 @@
 // Which daily bars the price extension adds for a name, and at what scale
 // (docs/live-valuation-plan.md §4.2, P2). Pure: scripts/test-price-anchor.ts.
 //
-// Sources, in order: Yahoo, then the alert app's price database
-// (server/alertPriceBars.ts). Each is scaled to the workbook by its own k
-// (workbook close ÷ source close over the last ~20 shared days, which must be
-// steady), so a wrong symbol or a unit gap is refused rather than spliced in.
-// A name Yahoo serves keeps Yahoo's bars; the alert database adds the days
-// Yahoo doesn't have (a day Yahoo serves without a close, a name Yahoo no
-// longer knows, a ratio that isn't steady against Yahoo).
+// One source a name: the copy of the alert price store for a workbook name rebuilt on it (step 6,
+// server/workbookPrices.ts), else the alert app's price database read directly (server/alertPriceBars.ts).
+// It is scaled to the workbook by its k (workbook close ÷ source close over the last ~20 shared days,
+// which must be steady), so a wrong symbol or a unit gap is refused rather than spliced in. Until one
+// price source step 8 part 3b Yahoo came first and the alert database filled its gaps.
 import { isWeekendDay } from "@shared/weekendBars";
 
 export interface PriceBars {
@@ -20,7 +18,7 @@ export interface PriceBars {
 }
 /** A bar at the workbook's scale. */
 export interface ScaledBar { o: number | null; h: number | null; l: number | null; c: number }
-export type BarSource = "yahoo" | "alert-db" | "yahoo+alert-db" | "store";
+export type BarSource = "alert-db" | "store";
 
 /** Shared days the scale k is read over (also the extension's fingerprint window). */
 export const ANCHOR_DAYS = 20;
@@ -35,8 +33,6 @@ const MAX_STRAY_DAYS = 2;
 const DRIFT_DAYS = 5;
 const DRIFT_AGREE = 0.005;
 const MAX_DRIFT_SPREAD = 0.05;
-/** An alert-database bar joins Yahoo's only when the two agree this closely on the nearest earlier shared day. */
-const MERGE_AGREE = 0.02;
 
 /** True on a row that only repeats the previous close (no open/high/low though the day before has
  *  them): a workbook saved before that day's close. Not a price, so it says nothing about the scale. */
@@ -50,7 +46,7 @@ export function isPlaceholderRow(close: (number | null)[], ohl: (number | null)[
  *  trading day) when every other day agrees. A slow drift anchors on its newest days. */
 export function anchorK(
   wbDates: string[], wbClose: (number | null)[], lastIdx: number, y: Pick<PriceBars, "dates" | "closes">,
-  ohl: (number | null)[][] = [], label = "Yahoo",
+  ohl: (number | null)[][] = [], label = "the source",
 ): { k: number; at: number; drift?: true } | { error: string } {
   const yIdx = new Map(y.dates.map((d, i) => [d, i]));
   let ks: { k: number; i: number }[] = [];
@@ -77,7 +73,7 @@ export function anchorK(
 
 /**
  * The latest day whose US session is over: today from 16:20 New York time (the close plus
- * Yahoo's delay), else the day before. A run during the session (a deploy, a restart, a
+ * a margin), else the day before. A run during the session (a deploy, a restart, a
  * workbook upload) would otherwise store a part-day price as that day's close.
  */
 export function lastClosedDay(now = new Date()): string {
@@ -88,7 +84,7 @@ export function lastClosedDay(now = new Date()): string {
 }
 
 /** A source's bars after `after` up to `today`, by date (closes > 0, weekdays). A zero-volume
- *  LAST bar is Yahoo's phantom "today" row and is left out. The workbook's date axis is one for every
+ *  LAST bar is a phantom "today" row (Yahoo wrote them) and is left out. The workbook's date axis is one for every
  *  name and holds weekdays only, so no weekend bar joins it, not even an Indian weekend session
  *  (shared/weekendBars.ts; the sources leave out the rest already). */
 function barsAfter(y: PriceBars, after: string, today: string, k: number): Map<string, ScaledBar> {
@@ -112,49 +108,25 @@ export interface PickInput {
   lastIdx: number;
   /** Its workbook open / high / low (placeholder rows are told by them). */
   ohl: (number | null)[][];
-  yahoo: PriceBars | string | undefined;
-  alert: PriceBars | string | undefined;
+  /** The copy of the alert price store's bars, for a workbook name rebuilt on them (step 6); else absent. */
+  store?: PriceBars | string;
+  /** The alert price database's bars (or why there are none), for every other name. */
+  alert?: PriceBars | string;
   /** Bars up to this day (lastClosedDay). */
   today: string;
-  /** The first source is the copy of the alert price store, not Yahoo (a workbook name rebuilt on it, step 6). */
-  primary?: "store";
 }
 export type BarPick = { bars: Map<string, ScaledBar>; source: BarSource; drift: boolean; alertDays: number } | { error: string };
 
-/** The bars to add after the name's last workbook close, at the workbook's scale. */
+/** The bars to add after the name's last workbook close, at the workbook's scale: the store's for a name rebuilt on it,
+ *  else the alert price database's. */
 export function pickBars(p: PickInput): BarPick {
   const after = p.wbDates[p.lastIdx];
-  const errors: string[] = [];
-  const anchored = (src: PriceBars | string | undefined, label: string) => {
-    if (!src || typeof src === "string") { errors.push(`${label}: ${src || "no data"}`); return null; }
-    const a = anchorK(p.wbDates, p.close, p.lastIdx, src, p.ohl, label);
-    if ("error" in a) { errors.push(a.error); return null; }
-    return { src, a };
-  };
-  const first = p.primary === "store" ? "the store" : "Yahoo";
-  const y = anchored(p.yahoo, first);
-  const al = anchored(p.alert, "the alert price database");
-  const bars = y ? barsAfter(y.src, after, p.today, y.a.k) : new Map<string, ScaledBar>();
-  if (y && !bars.size) errors.push(`${first} has no bars after ${after}`);
-  const fromYahoo = bars.size;
-  let alertDays = 0;
-  if (al) {
-    const more = barsAfter(al.src, after, p.today, al.a.k);
-    if (!more.size) errors.push(`the alert price database has no bars after ${after}`);
-    const volume = new Map(al.src.dates.map((d, i) => [d, al.src.volumes?.[i]] as const));
-    let agree = true; // both sources are anchored on the workbook just before
-    for (const [d, b] of more) { // oldest first
-      const own = bars.get(d);
-      if (own) { agree = Math.abs(b.c / own.c - 1) <= MERGE_AGREE; continue; }
-      // Beside Yahoo's bars: not a holiday row (no volume), nor a source that has moved away since (a split).
-      if (fromYahoo && (!agree || volume.get(d) === 0)) continue;
-      bars.set(d, b);
-      alertDays++;
-    }
-  }
-  if (!bars.size) return { error: errors.join(" · ") };
-  const sorted = new Map([...bars].sort(([a], [b]) => (a < b ? -1 : 1)));
-  const source: BarSource = p.primary === "store" && fromYahoo && !alertDays ? "store" : fromYahoo && alertDays ? "yahoo+alert-db" : fromYahoo ? "yahoo" : "alert-db";
-  const drift = !!(fromYahoo ? y?.a.drift : al?.a.drift);
-  return { bars: sorted, source, drift, alertDays };
+  const [src, label, source]: [PriceBars | string | undefined, string, BarSource] = p.store !== undefined
+    ? [p.store, "the store", "store"] : [p.alert, "the alert price database", "alert-db"];
+  if (!src || typeof src === "string") return { error: `${label}: ${src || "no data"}` };
+  const a = anchorK(p.wbDates, p.close, p.lastIdx, src, p.ohl, label);
+  if ("error" in a) return { error: a.error };
+  const bars = barsAfter(src, after, p.today, a.k);
+  if (!bars.size) return { error: `${label} has no bars after ${after}` };
+  return { bars, source, drift: !!a.drift, alertDays: source === "alert-db" ? bars.size : 0 };
 }

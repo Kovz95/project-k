@@ -9,8 +9,7 @@ import path from "node:path";
 import { dayOf, seriesOf } from "../server/bars/format";
 import { BarStore } from "../server/bars/store";
 import { resolveHeld, storeAnswer } from "../server/bars/hub";
-import { Keeper, REMEMBER_MS, keepSpellings, setKeeper, type KeepAnswer, type KeepAsk } from "../server/bars/keep";
-import { setSourceSwitch } from "../server/bars/switch";
+import { Keeper, REMEMBER_MS, fmpCandidates, keepSpellings, setKeeper, type KeepAnswer, type KeepAsk } from "../server/bars/keep";
 import { fetchYahooPrices, readCachedPrices, setStoreKeeper, setStorePriceSource } from "../server/yahooPrices";
 
 const tmp = (p: string) => fs.mkdtempSync(path.join(os.tmpdir(), p));
@@ -128,11 +127,21 @@ test("spellings: the universe's first, an FX rate only as written, nothing with 
   assert.equal(keepSpellings(Array.from({ length: 12 }, (_, i) => `S${i}`), [], false).length, 8);
 });
 
+test("FMP's spellings of Charts' names", () => {
+  assert.deepEqual(fmpCandidates("^ftse"), ["^FTSE"]);
+  assert.deepEqual(fmpCandidates("GC=F"), ["GCUSD"]);
+  assert.deepEqual(fmpCandidates("EURGBP=X"), ["EURGBP", "GBPEUR"]);
+  assert.deepEqual(fmpCandidates("JPY=X"), ["USDJPY", "JPYUSD"]);
+  assert.deepEqual(fmpCandidates("SOL-USD"), ["SOLUSD"]);
+  assert.deepEqual(fmpCandidates("VOD.L"), ["VOD.L"]);
+  assert.deepEqual(fmpCandidates("BT-A.L"), ["BT-A.L"]);
+  assert.deepEqual(fmpCandidates("BRD.RO"), ["BRD.BU", "BRD.RO"], "the alert database's spelling first");
+});
+
 test("the hub finds a kept spelling, and the readers answer from the copy after the keep", async () => {
   const s = new BarStore(tmp("keep-store-"));
   putDaily(s, "VOD.L", ["2024-01-02"], [70]);
   s.read().cursor = "2026-12-20T00:00:00Z";
-  setSourceSwitch(true, tmp("keep-switch-"));
   const h = harness(s, () => ({ status: "kept", symbol: "GCUSD", exchange: "ANYDAY" }), {
     onSync: () => { putDaily(s, "GCUSD", ["2024-01-02", "2024-01-03"], [2000, 2010]); s.read().cursor = "2026-12-20T00:00:00Z"; },
   });
@@ -142,10 +151,10 @@ test("the hub finds a kept spelling, and the readers answer from the copy after 
   setStoreKeeper((ticker, sym, wait) => { waits.push(wait); return h.keeper.keep(sym || ticker, ["GCUSD"], wait); });
   try {
     assert.equal(resolveHeld(s, "GC=F", "GC=F"), null);
-    // The cached reader starts the ask and doesn't wait (no Yahoo file here: null).
+    // The cached reader starts the ask and doesn't wait (null).
     assert.equal(readCachedPrices("GC=F"), null);
     assert.deepEqual(waits, [false]);
-    // The async reader waits, and gets the copy's bars, not Yahoo's.
+    // The async reader waits, and gets the copy's bars.
     const p = await fetchYahooPrices("GC=F");
     assert.equal(p.source, "store");
     assert.deepEqual(p.closes, [2000, 2010]);
@@ -156,6 +165,5 @@ test("the hub finds a kept spelling, and the readers answer from the copy after 
     setStoreKeeper(null);
     setStorePriceSource(null);
     setKeeper(null);
-    setSourceSwitch(false, tmp("keep-switch-"));
   }
 });

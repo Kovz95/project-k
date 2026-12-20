@@ -1324,6 +1324,38 @@ Each step follows the usual pattern:
        - the universe leaves the names without prices out of its lists;
        - nothing the check asked reached Yahoo (the ledger's counts didn't move).
      - Tests: `yahoo-off`.
+   - **Part 3b, as built** (the Yahoo code deleted): viz behaves as production did with Yahoo off, minus the switches.
+     - **The daily hub** (`server/yahooPrices.ts`, its name kept) reads the copy only: a name it doesn't hold is asked of
+       the keeper, then answered or refused with the reason. Gone: the chart fetch, the cache and its tail merge,
+       `exchangeDay`, the misses file, the pacing and the `{ yahoo, full, why }` options. Where the copy isn't running
+       (outside production without `BARS_MIRROR=1`) every name says so (`STORE_OFF`).
+     - **The switches:** `source.json` keeps the workbook switch only. `POST /api/bars/source?store=`, `hourly=` or
+       `yahoo=` is refused with a 400. The data stamp is the workbook switch's.
+     - **Hourly** (`intradayPrices.ts`) is the store's only. **Quotes** are FMP's for held names, else "no quote: FMP
+       has none" (`liveQuotes.ts` deleted; `LiveQuote` lives in `bars/quotes.ts`). **Search** is the copy's listings
+       and series, then FMP's hits (tagged "FMP").
+     - **Deleted with it:** the stand-ins (`yahooStandIns.ts`), the ledger (`yahooLedger.ts`, `/api/bars/yahoo-left`,
+       Data Management's "Names still on Yahoo"), the gate (`yahooGate.ts`), the copy's comparisons with Yahoo
+       (`/api/bars/compare`, `/compare/fmp`, `/compare/reference`, `compareRead.ts`, `thirdOpinion.ts`), the Yahoo
+       repair routes, ADV's Yahoo currency fetch, the parser's Yahoo name lookup (a blank name is its ticker) and
+       `withoutWeekendBars`.
+     - **The price extension** takes each name's new days from one source: the copy's for a name rebuilt on it, else
+       the alert price database's (`pickBars`). The automatic hiding of long-stopped names went with Yahoo (its record
+       is carried); the bad-row overlay too. The fingerprint changed, so the first run after the deploy rebuilds once.
+     - **Price sources** compares the alert database with the copy for names off the workbook: store against store,
+       which agree by construction, so the report is about the workbook names. Its `charts` value is `store`
+       (`yahoo` in an older report).
+     - **The universe's priced rule** is on once the copy has synced.
+     - **Yahoo's old files** (`data/yahoo-cache`, `data/intraday-store`, `data/yahoo-intraday-cache`) are deleted a
+       minute after start-up (`server/bars/retireYahoo.ts`, counted in `/api/bars/source`' `yahooRetired`).
+     - **What keeps the name:** `/api/yahoo-prices*`, `/api/yahoo-search`, `fetchYahooPrices` and the other readers'
+       names, `yahooSymbolCandidates`, the extension state's `yahooSig`, and much of the client's help text ("price-only
+       names from Yahoo"), which a copy sweep can rename.
+     - **The check:** `what=bars action=noyahoo` (`yahoo` still works): listed names from the store, a name nobody lists
+       without prices daily, hourly and as a quote, search the store's and FMP's only, the universe's lists, Yahoo's
+       files deleted, and the three switches refused. The actions `compare`, `reference`, `store-on`/`-off`,
+       `hourly-on`/`-off`, `yahoo-on`/`-off` and `yahoo-left` are gone.
+     - Tests: `no-yahoo` (it also fails on a Yahoo address anywhere in viz's server, client, shared or scripts).
 
 Rough size:
 - step 1: two to three days;

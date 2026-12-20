@@ -10,24 +10,7 @@ import sys
 import json
 import os
 import re
-import time
-import urllib.request
 from datetime import datetime, timedelta
-
-_YAHOO_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"
-
-
-def fetch_yahoo_name(ticker, timeout=10):
-    """Best-effort fetch of company name via Yahoo chart meta. Returns '' on failure."""
-    try:
-        url = f"https://query2.finance.yahoo.com/v8/finance/chart/{ticker}?interval=1d&range=5d"
-        req = urllib.request.Request(url, headers={"User-Agent": _YAHOO_UA})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read())
-        meta = data["chart"]["result"][0]["meta"]
-        return (meta.get("longName") or meta.get("shortName") or "").strip()
-    except Exception:
-        return ""
 
 try:
     from python_calamine import CalamineWorkbook
@@ -1111,24 +1094,11 @@ def parse_workbook(file_path, output_dir=None):
             "metrics": t_info["metrics"],
         })
 
-    # Yahoo fallback: enrich any blank 'name' fields via Yahoo chart meta.
-    # Tickerlist sometimes ships with blank column B for ~35% of rows; this guarantees
-    # the Charts/Data tabs show real company names instead of just the symbol.
+    # A blank 'name' (Tickerlist sometimes ships with blank column B) defaults to the ticker symbol,
+    # marked "lookup" so it never replaces a name the app already has (server/routes.ts). Until one
+    # price source step 8 part 3b these were looked up on Yahoo first.
     if missing_name_syms:
-        print(f"  Enriching {len(missing_name_syms)} blank names via Yahoo...", file=sys.stderr)
-        name_map = {}
-        for sym in missing_name_syms:
-            nm = fetch_yahoo_name(sym)
-            if nm:
-                name_map[sym] = nm
-            time.sleep(0.25)
-        if name_map:
-            for t in tickers:
-                if not (t.get("name") or "").strip() and t["ticker"] in name_map:
-                    t["name"] = name_map[t["ticker"]]
-                    t["nameSource"] = "lookup"
-            print(f"  Yahoo name fallback filled {len(name_map)}/{len(missing_name_syms)} names", file=sys.stderr)
-        # Final fallback: any still-blank names default to the ticker symbol
+        print(f"  {len(missing_name_syms)} blank names set to their ticker", file=sys.stderr)
         for t in tickers:
             if not (t.get("name") or "").strip():
                 t["name"] = t["ticker"]

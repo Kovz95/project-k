@@ -21,7 +21,7 @@ export interface LiveBar {
   state: string;
 }
 
-/** The fields of a live quote this reads (server/liveQuotes.ts LiveQuote). */
+/** The fields of a live quote this reads (server/bars/quotes.ts LiveQuote). */
 export interface QuoteLike {
   last: number | null;
   marketState: string | null;

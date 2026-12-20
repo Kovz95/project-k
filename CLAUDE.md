@@ -206,51 +206,40 @@ first line still names the Next file they came from. How it fits together:
     **Price sources** (step 2): Data Management's "Price sources" panel compares Charts' daily bars with the alert price
     database's for every name both hold. It counts days over 0.1% and 1%, days one side lacks, and flags units (×100),
     scale, a level change (an unadjusted split) and one side stopping.
-    - Charts' bars are read as its panes read them: a workbook name's from its ticker file, any other from the Yahoo cache,
-      on the date axis's days only.
+    - Charts' bars are read as its panes read them: a workbook name's from its ticker file, any other from the copy of the
+      store (the hub), on the date axis's days only. Since step 8 part 3b a name off the workbook is store against store.
     - Code: `server/priceCompare/`. `compare.ts` is pure; `index.ts` is the job (09:40 UTC, off outside production unless
       `PRICE_SOURCES_NIGHTLY=1`) and its routes (`GET /api/price-sources`, `/name/:ticker`, `POST /run`). The report is
       `price-compare.json` in the mode's folder.
     - Check on prod with `verify-prod.yml what=prices`: counts only; action `run` compares again first. Tests: `price-sources`.
-    - A Yahoo bar's day is the exchange's own (`exchangeDay` in `server/yahooPrices.ts`, from `exchangeTimezoneName`), never its
-      UTC day: Sydney's summer open and Auckland's are the day before in UTC. Tests: `yahoo-exchange-days`.
-    - A Yahoo stand-in (a session Yahoo has no data for: volume 0, one price, the close before) takes the alert database's
-      real bar for that day, where the two agree on the real days around it (`server/yahooStandIns.ts`, before each Yahoo
-      file is written; the file lists the days in `fromAlerts`). Santiago's Yahoo history is full of them. Counted in
-      `/api/source-health` (`yahooFetches.standIns`); `YAHOO_STAND_INS=0` turns it off. Tests: `yahoo-stand-ins`.
     - Most level changes were the alert database's: after a split its worker downloaded only the last 750 bars again. It
       now downloads the whole history (since 2003: nothing older is kept), and a monthly history check in the worker repairs what was stored before
       (`stockalert/apps/scheduler/internal/price/history.go`, `history_check.go`; see `stockalert/Claude.md`).
   - **The copy of the store** (`reit-viz/docs/one-price-source-plan.md` step 4): `server/bars/` keeps every ticker's
     daily, weekly and monthly bars and dividends from the alert price database on viz's disk (`BARS_DIR`, `/state/bars`
     in the container, not backed up).
-    - **The price source switch** (step 5 part 2): with it on, the Yahoo hub (`fetchYahooPrices`,
-      `fetchYahooPricesPaced`, `readCachedPrices` in `server/yahooPrices.ts`, which every Yahoo reader but hourly goes
-      through) answers a name the copy holds from the copy (`hub.ts`): daily bars from 2010, final bars only, adjusted
-      closes from its dividends (`read.ts`, `shared/adjustedCloses.ts`), `source: "store"`. A name it doesn't hold
-      gets Yahoo. The switch is `switch.ts` (`BARS_DIR/source.json`, off until set; `/api/bars/source`; on in
-      production since 2026-12-19 03:46 UTC, `action=store-off` undoes it), and the data
-      stamp carries it, so open tabs reload their prices when it moves. A caller that needs Yahoo itself passes
-      `{ yahoo: true }`: the price extension (workbook closes, valuations, until step 6) and the store's comparison
-      with Yahoo.
+    - **The daily hub** (step 5 part 2; the only source since step 8 part 3b): `fetchYahooPrices`,
+      `fetchYahooPricesPaced` and `readCachedPrices` in `server/yahooPrices.ts` (names kept from Yahoo's days), which
+      every daily reader goes through, answer from the copy (`hub.ts`): daily bars from 2010, final bars only, adjusted
+      closes from its dividends (`read.ts`, `shared/adjustedCloses.ts`), `source: "store"`. Where the copy isn't
+      running every name says so (`STORE_OFF`). `BARS_DIR/source.json` (`switch.ts`) keeps only the workbook switch;
+      the data stamp carries it.
     - **Series that aren't listings** (part 3): the alert worker keeps `^GSPC`, `^TNX`, `^VIX`, `VXX`, `BTCUSD`,
       `ETHUSD` and each listing currency's convention quote against the dollar (`GBPUSD`, `USDJPY`;
-      `stockalert/apps/scheduler/internal/price/reference.go`), so the copy holds them; the hub finds them under Yahoo's
+      `stockalert/apps/scheduler/internal/price/reference.go`), so the copy holds them; the hub finds them under Charts' (Yahoo's old)
       spellings (`seriesSpellings`: `BTC-USD`; `JPYUSD=X` is `USDJPY` inverted, `JPY=X` as held). FMP's FX bars are
       dated a day before Yahoo's (its day ends 17:00 New York). A listing's answer carries its quote currency (`stock_metadata.currency`, FMP's spelling: `GBp`, `ZAc`,
       `ILA` are hundredths) through `listingCurrency` (`server/universeSync.ts`), so ADV reads the hub and converts by
-      the store's rates; a listing without one asks Yahoo. `verify-prod.yml what=bars action=reference` compares each
-      series with Yahoo's.
-    - **Search and live quotes** (part 4) follow the switch. `/api/yahoo-search` answers from the listings and series
-      the copy holds (`server/bars/search.ts`, Charts' spellings, by symbol, ISIN or name), then Yahoo's hits for names
-      it doesn't hold, tagged `source: "yahoo"` (shown as "Yahoo") until step 8. `/api/quotes/live` asks FMP's batch
-      quote for every held name (`server/bars/quotes.ts`, a rate inverted where held the other way), with the market
-      state from `shared/marketHours.ts`, and Yahoo for the rest.
+      the store's rates; a listing without one has no $ ADV.
+    - **Search and live quotes** (part 4). `/api/yahoo-search` answers from the listings and series the copy holds
+      (`server/bars/search.ts`, Charts' spellings, by symbol, ISIN or name), then FMP's hits for names it doesn't hold
+      (`fmpSearch`, tagged "FMP"; opening one keeps it). `/api/quotes/live` asks FMP's batch quote for every held name
+      (`server/bars/quotes.ts`, a rate inverted where held the other way), with the market state from
+      `shared/marketHours.ts`; any other name has "no quote: FMP has none".
     - **Trading days only** (2026-12-19): no daily bar dated Saturday or Sunday reaches viz but crypto's and India's
       real sessions (Muhurat, Budget days), or a market whose weekend bars are regular (8 at least, over a tenth).
       The rule is `shared/weekendBars.ts`; `server/weekendGuard.ts` applies it in the copy's reader
-      (`server/bars/daily.ts`), the Yahoo hub's answers (the cache file keeps what Yahoo sent), Chart says' worker and
-      the price extension's new days, and counts it in `/api/source-health` (`weekendBars`). The alert worker drops
+      (`server/bars/daily.ts`, which the hub and Chart says' worker read) and the price extension's new days, and counts it in `/api/source-health` (`weekendBars`). The alert worker drops
       them too (`calendar.WeekendDuplicates`, migration 029). Tests: `weekend-bars`.
     - **One period rule** (step 7 part 1): every weekly and monthly bar, in the alert database and in viz, is built by
       one rule: `calendar.WeeklyBars` / `MonthlyBars` (`stockalert/calendar/period_bars.go`), which all three Go
@@ -289,22 +278,14 @@ first line still names the Next file they came from. How it fits together:
       the forming candle is never stored. viz asks through `GET /api/bars/hourly/:ticker` (`server/bars/hourly.ts`,
       the hub's name mapping, FX inverted where held the other way). Check: `verify-prod.yml what=bars
       action=hourly`. A tail whose overlap moved over 2% (a split: FMP's hourly is adjusted) fills the name again.
-      **3b:** with the `hourly` switch on (`BARS_DIR/source.json`, `action=hourly-on` / `hourly-off`; on in
-      production since 2026-12-20 00:25 UTC),
-      `/api/intraday` answers a 60m ask for a name the store keeps from it
-      (`setStoreHourlySource` in `server/intradayPrices.ts`, `intradayFromStore`), Yahoo the rest (and every name
-      with the switch off). **3d:** viz makes no FMP hourly call of its own and answers 60m only; the old store's FMP
-      files are deleted a minute after start-up with the switch on (`retireOldHourlyStore`, counts in
-      `/api/bars/source`' `hourlyRetired`), and `data/intraday-store` keeps Yahoo's files only.
+      **3b:** `/api/intraday` answers a 60m ask from the store (`setStoreHourlySource` in `server/intradayPrices.ts`,
+      `intradayFromStore`), keeping a name first; a name it can't keep has "no hourly prices: FMP has none" (the
+      switch went in step 8 part 3b). **3d:** viz makes no hourly call of its own and answers 60m only.
       Every answer carries each bar's session day (`days`, `source`), and every hourly reader joins bars to days by
       it: `IntradayBar.day` through `barDay(b)` (`lib/chartFrequency.ts`), never a UTC or New York date of its own
       (`hourly-store` fails on one). Labels stay the bar's New York moment. **3c:** the store's hour in progress comes apart (`forming`,
       `intradayForming(ticker)`), and Charts' 1H pane draws it hollow, "Hour forming" (ChartPane's `formingHour`,
       period `hourly`), never in any indicator's bars; ChartArea fetches 1H bars again when the data stamp moves.
-    - **What still reaches Yahoo** (step 8 part 1): `server/yahooLedger.ts` notes every name Yahoo answers while the
-      switches are on (daily, hourly, quotes), each call that asks Yahoo itself and why (`{ yahoo: true, why }`: a
-      source test in `yahoo-left` fails without one), and whether FMP has each name (`/api/bars/yahoo-left?fmp=1`).
-      Data Management › "Names still on Yahoo" lists them; `verify-prod.yml what=bars action=yahoo-left` counts them.
     - **The store keeps what viz asks for** (step 8 part 2): when the copy misses a name, the hub asks
       `PriceService.KeepDailyBars` (`server/bars/keep.ts`; `apps/grpc/price_service/keep_daily.go`) under its FMP
       spellings.
@@ -317,26 +298,23 @@ first line still names the Next file they came from. How it fits together:
         so hourly and live quotes follow.
       - A listing without bars (the 467 FMP doesn't carry) is `none`, never asked of FMP.
       - `GET /api/bars/kept`; check: `verify-prod.yml what=bars action=keep`. Tests: `bars-keep`.
-    - **Yahoo off** (step 8 part 3a): the `yahooOff` switch (`BARS_DIR/source.json`, `action=yahoo-off` / `yahoo-on`), in
-      effect only with the store and hourly switches on (`yahooIsOff()`, `server/yahooGate.ts`), stops every Yahoo call.
-      - The hub, `/api/intraday`, live quotes and Chart says answer from the store or say "no prices: FMP has none"
-        (or "not yet" while a keep fills); `/api/intraday` keeps a name first.
-      - Search offers FMP's hits for names not held (`fmpSearch`, tagged "FMP"; opening one keeps it).
-      - Callers that ask Yahoo itself get "Yahoo is off": the price extension's new days come from the alert
-        database's bars, anchored on the workbook.
+    - **No Yahoo** (step 8 part 3b): nothing in viz asks Yahoo. The hub, `/api/intraday`, live quotes and Chart says
+      answer from the store or say "no prices: FMP has none" (or "not yet" while a keep fills).
       - The universe gives a row or listing the copy has no bars for `listed: false, prices: false` (out of the
-        lists, kept for lookups).
-      - A new reader that would fall back to Yahoo checks `yahooIsOff()` first. Check: `action=yahoo`. Tests:
-        `yahoo-off`.
-    - Chart says' nightly run reads its Global names from the copy where the hub would answer from it
-      (`storeDailySymbol`), else from the Yahoo cache files, which aren't refreshed for names the copy answers.
+        lists, kept for lookups) once the copy has synced.
+      - Yahoo's old files (`data/yahoo-cache`, `intraday-store`, `yahoo-intraday-cache`) are deleted a minute after
+        start-up (`server/bars/retireYahoo.ts`, `yahooRetired` in `/api/bars/source`).
+      - The names stay (`/api/yahoo-prices`, `/api/yahoo-search`, `fetchYahooPrices`, `yahooSymbolCandidates`).
+      - A Yahoo address anywhere in viz's server, client, shared or scripts fails `no-yahoo`. Check:
+        `action=noyahoo`.
+    - Chart says' nightly run reads its Global names from the copy (`storeDailySymbol`).
     - One file per ticker and kind (`format.ts`: raw typed arrays), and a manifest (`store.ts`).
     - `sync.ts` syncs every 15 minutes through PriceService's `GetBarTickers` / `StreamBars`
       (`price_ticker_changes`: changed rows merged; a moved history version read whole). It checks every Saturday
       through `GetBarDigests` and repairs what differs.
     - Production only, unless `BARS_MIRROR=1`.
-    - Check: `verify-prod.yml what=bars` (`action=compare`: the store against Yahoo's cache; `store-on`, `store-off`,
-      `source`: the switch, and which source a sample of names is answered from). Tests: `bars-mirror`, `bars-read`.
+    - Check: `verify-prod.yml what=bars` (`action=source`: which source a sample of names, the series, search and
+      quotes are answered from). Tests: `bars-mirror`, `bars-read`.
   - Tests: `condition-bridge`, `inbox-screens` and `screener-alert-conditions`
     (`npx tsx --test reit-viz/scripts/<name>.test.ts`).
 - The Inbox pop-out (`reit-viz/docs/inbox-popout-plan.md`): `?popout=inbox`
@@ -423,8 +401,8 @@ first line still names the Next file they came from. How it fits together:
   `useGlobalUniverse`, the server's nightly loaders, walls and screen alerts read
   first: file rows carry `alertSymbol`; `listed: false` = dropped there (out of
   every list, kept for lookups, so tags and baskets still resolve); `fmp: false` =
-  FMP can't price it (kept; with Yahoo off, it and every listing without bars are
-  `listed: false, prices: false`); `source: "alert"` = a listing with no file row
+  FMP can't price it (kept; once the copy of the store has synced, it and every
+  listing without bars are `listed: false, prices: false`); `source: "alert"` = a listing with no file row
   (Korea), unclassified in Bloomberg mode. A down alert stack leaves the file in
   charge. FactSet code → alert symbol is `fdsToAlertSymbols` in
   `shared/alertSymbols.ts`, the one rule for both apps. A new FactSet screen
@@ -465,7 +443,8 @@ first line still names the Next file they came from. How it fits together:
 
 `reit-viz/docs/live-valuation-plan.md`. The daily price update
 (`reit-viz/server/priceExtension.ts`) adds each finished session's close after
-the workbook's last day, from Yahoo, then the alert price database. Price ÷
+the workbook's last day, from the alert price database (the copy of the store for
+a name rebuilt on it). Price ÷
 earnings multiples and yields move with it; estimates are held; EV multiples
 stay at the workbook's day on purpose (no share count).
 

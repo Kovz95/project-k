@@ -21,7 +21,7 @@ function weekdays(n: number, start = "2024-01-01"): string[] {
 const walk = (n: number) => Array.from({ length: n }, (_, i) => 100 + 5 * Math.sin(i / 7) + i * 0.05);
 const bars = (dates: string[], closes: number[], hl = false): DailyBars =>
   hl ? { dates, closes, highs: closes.map((c) => c * 1.01), lows: closes.map((c) => c * 0.99) } : { dates, closes };
-const ids = { ticker: "TEST", symbol: "TEST", charts: "yahoo" as const };
+const ids = { ticker: "TEST", symbol: "TEST", charts: "store" as const };
 
 test("the same bars agree: every day shared, none over 0.1%, no flag", () => {
   const d = weekdays(300), c = walk(300);
@@ -56,7 +56,7 @@ test("a steady ratio far from 1 is a scale flag", () => {
 
 test("a split one side never adjusted is a step on its day, named", () => {
   const d = weekdays(300), c = walk(300);
-  // Charts is split-adjusted (Yahoo); the database kept the old prices, twice as high, before day 150.
+  // Charts is split-adjusted; the database kept the old prices, twice as high, before day 150.
   const alert = c.map((x, i) => (i < 150 ? x * 2 : x));
   const r = compareBars(ids, bars(d, c), bars(d, alert), new Set(d));
   const step = r.flags.find((f) => f.kind === "step");
@@ -138,7 +138,7 @@ test("a workbook name's days after the workbook are counted again as the extensi
   assert.deepEqual(r.tail, { after: d[89], shared: 10, over1: 10 });
   assert.equal(r.over1, 10);
   const y = compareBars(ids, bars(d, charts), bars(d, c), new Set(d), { workbookLast: d[89] });
-  assert.equal(y.tail, undefined); // a Yahoo name has no workbook part
+  assert.equal(y.tail, undefined); // a name off the workbook has no workbook part
 });
 
 test("highs and lows are compared where both sides have them", () => {
@@ -184,9 +184,9 @@ test("the job compares in batches that fit one read, each name on its first spel
   const reads: string[][] = [];
   const list = [
     { ticker: "AAA", charts: "workbook" as const, symbols: ["AAA-GB", "AAA.L"] }, // the second spelling has bars
-    { ticker: "BBB", charts: "yahoo" as const, symbols: ["BBB"] },
-    { ticker: "CCC", charts: "yahoo" as const, symbols: ["CCC"] }, // no bars in the database
-    { ticker: "DDD", charts: "yahoo" as const, symbols: ["DDD"] }, // no bars on Charts
+    { ticker: "BBB", charts: "store" as const, symbols: ["BBB"] },
+    { ticker: "CCC", charts: "store" as const, symbols: ["CCC"] }, // no bars in the database
+    { ticker: "DDD", charts: "store" as const, symbols: ["DDD"] }, // no bars on Charts
   ];
   let seen = 0;
   const out = await compareAll(list, {
@@ -198,7 +198,7 @@ test("the job compares in batches that fit one read, each name on its first spel
   });
   assert.deepEqual(reads, [["AAA-GB", "AAA.L", "BBB"], ["CCC", "DDD"]]);
   assert.equal(out.reads, 2);
-  assert.deepEqual(out.rows.map((r) => [r.ticker, r.symbol, r.charts, r.shared]), [["AAA", "AAA.L", "workbook", 40], ["BBB", "BBB", "yahoo", 40]]);
+  assert.deepEqual(out.rows.map((r) => [r.ticker, r.symbol, r.charts, r.shared]), [["AAA", "AAA.L", "workbook", 40], ["BBB", "BBB", "store", 40]]);
   assert.deepEqual(out.noAlert, [{ ticker: "CCC", symbol: "CCC" }]);
   assert.deepEqual(out.noCharts, ["DDD"]);
   assert.equal(seen, 4);

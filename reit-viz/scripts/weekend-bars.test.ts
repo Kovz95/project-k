@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isWeekendDay, weekendBarsToDrop, weekendRule, withoutIndexes } from "../shared/weekendBars";
-import { weekendGuardStats, withoutWeekendBars } from "../server/weekendGuard";
+import { weekendDrops, weekendGuardStats } from "../server/weekendGuard";
 import { dayOf, seriesOf } from "../server/bars/format";
 import { BarStore } from "../server/bars/store";
 import { storePricesOfSymbol } from "../server/bars/daily";
@@ -53,24 +53,15 @@ test("a Monday-to-Friday series loses its weekend bars; a market that trades at 
   assert.deepEqual(out, { dates: ["a", "c"], closes: [1, 3], other: [9] });
 });
 
-test("a Yahoo answer loses its weekend bars; a file still in UTC days is left alone", () => {
+test("the guard counts what it leaves out: a weekend copy goes, crypto's weekend stays", () => {
   const before = weekendGuardStats();
-  const dates = ["2026-12-17", "2026-12-18", "2026-12-19"]; // Yahoo's FX: a Saturday snapshot of Friday
-  const data = { ticker: "EURUSD=X", dates, opens: [1, 2, 3], highs: [1, 2, 3], lows: [1, 2, 3], closes: [1, 2, 2], adjCloses: [1, 2, 2], volumes: [0, 0, 0], fetchedAt: "", exchangeDays: true };
-  const out = withoutWeekendBars("EURUSD=X", data);
-  assert.deepEqual(out.dates, ["2026-12-17", "2026-12-18"]);
-  for (const k of ["opens", "highs", "lows", "closes", "adjCloses", "volumes"] as const) assert.equal(out[k].length, 2, k);
-  assert.equal(data.dates.length, 3, "the cached object itself is left as it was");
+  const dates = ["2026-12-17", "2026-12-18", "2026-12-19"]; // an FX Saturday snapshot of Friday
+  assert.deepEqual(weekendDrops("EURUSD", dates), [2]);
   const after = weekendGuardStats();
   assert.equal(after.dropped - before.dropped, 1);
   assert.equal(after.newest >= "2026-12-19", true);
-  // No weekend bar: the same object back. A file written before 2026-12-16 (UTC days): left alone.
-  const plain = { ...data, dates: ["2026-12-16", "2026-12-17", "2026-12-18"] };
-  assert.equal(withoutWeekendBars("EURUSD=X", plain), plain);
-  const utc = { ...data, exchangeDays: undefined };
-  assert.equal(withoutWeekendBars("EURUSD=X", utc), utc);
-  // Crypto keeps its Saturday.
-  assert.equal(withoutWeekendBars("BTC-USD", data), data);
+  assert.deepEqual(weekendDrops("EURUSD", ["2026-12-16", "2026-12-17", "2026-12-18"]), []);
+  assert.deepEqual(weekendDrops("BTCUSD", dates), []);
 });
 
 function storeWith(entries: Record<string, string[]>): BarStore {
@@ -107,46 +98,21 @@ test("the price extension adds no weekend day to the workbook's axis", () => {
   const src = { dates: [...wbDates, "2026-12-12"].sort(), closes: [] as number[], volumes: [] as number[] };
   for (const d of src.dates) { const i = wbDates.indexOf(d); src.closes.push(i >= 0 ? close[i] / 2 : close[lastIdx] / 2); src.volumes.push(1000); }
   const today = "2026-12-14";
-  const pick = pickBars({ wbDates, close, lastIdx, ohl: [], yahoo: src, alert: undefined, today, primary: "store" });
+  const pick = pickBars({ wbDates, close, lastIdx, ohl: [], store: src, today });
   assert.ok("bars" in pick, JSON.stringify(pick));
   const days = [...pick.bars.keys()];
   assert.deepEqual(days, wbDates.slice(lastIdx + 1).filter((d) => d <= today));
   assert.equal(days.some(isWeekendDay), false);
 });
 
-test("the Yahoo hub's answers (cache and fresh reads) leave weekend bars out, and the file keeps them", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "weekend-hub-"));
-  const cwd = process.cwd();
-  process.chdir(dir); // the hub's cache folder is the working directory's data/yahoo-cache, read when it loads
-  try {
-    const { readCachedPrices, fetchYahooPrices, fetchYahooPricesPaced, resolvePriceSymbol } = await import("../server/yahooPrices");
-    const sym = resolvePriceSymbol("ZZW.AX");
-    const dates = ["2025-10-02", "2025-10-03", "2025-10-05", "2025-10-06"];
-    const file = { ticker: sym, dates, opens: [1, 2, 3, 3], highs: [1, 2, 3, 3], lows: [1, 2, 3, 3], closes: [1, 2, 3, 3], adjCloses: [1, 2, 3, 3], volumes: [5, 5, 5, 5], fetchedAt: new Date().toISOString(), exchangeDays: true };
-    fs.mkdirSync(path.join(dir, "data", "yahoo-cache"), { recursive: true });
-    const fp = path.join(dir, "data", "yahoo-cache", `${sym.toUpperCase()}.json`);
-    fs.writeFileSync(fp, JSON.stringify(file));
-    const want = ["2025-10-02", "2025-10-03", "2025-10-06"];
-    assert.deepEqual(readCachedPrices("ZZW.AX")?.dates, want);
-    assert.deepEqual((await fetchYahooPrices("ZZW.AX")).dates, want); // fresh cache: no download
-    assert.deepEqual((await fetchYahooPricesPaced("ZZW.AX")).dates, want);
-    assert.deepEqual(JSON.parse(fs.readFileSync(fp, "utf8")).dates, dates, "the cache file keeps what Yahoo sent");
-  } finally {
-    process.chdir(cwd);
-  }
-});
-
-test("every daily reader goes through the guard: the hub, the copy's reader, Chart says' worker and the extension", () => {
+test("every daily reader goes through the guard: the copy's reader (the hub's, and Chart says' worker's) and the extension", () => {
   // LF whatever the checkout: a Windows checkout's CRLF hid a too-broad check from local runs that CI's LF caught.
   const src = (f: string) => fs.readFileSync(path.resolve(import.meta.dirname, "..", f), "utf8").replace(/\r\n/g, "\n");
-  const hub = src("server/yahooPrices.ts");
-  // fetchYahooPrices / fetchYahooPricesPaced / readCachedPrices hand back Yahoo data only through tradingDays()
-  // (readCache and readCacheAnyAge are their own, and stay unexported; the paced fetch returns fetchYahooPrices').
-  for (const bare of ["return cached;", "return done;"]) assert.equal(hub.includes(bare), false, `yahooPrices.ts: ${bare}`);
-  assert.match(hub, /return tradingDays\(sym, JSON\.parse\(/, "readCachedPrices' file goes through tradingDays");
-  assert.doesNotMatch(hub, /export function readCache(AnyAge)?\(/);
+  // The hub reads nothing but the copy (step 8 part 3b): no file of its own, no fetch.
+  assert.doesNotMatch(src("server/yahooPrices.ts"), /readFileSync|fetch\(/);
   assert.match(src("server/bars/daily.ts"), /weekendDrops\(symbol, dates\)/);
-  assert.match(src("server/absDirection/worker.ts"), /weekendBarsToDrop\(/);
+  assert.match(src("server/absDirection/worker.ts"), /storePricesOfSymbol\(/);
+  assert.doesNotMatch(src("server/absDirection/worker.ts"), /readFileSync\(file/);
   assert.match(src("server/priceSources.ts"), /isWeekendDay\(d\)/);
   assert.match(src("server/alertPriceBars.ts"), /weekend\(/);
 });

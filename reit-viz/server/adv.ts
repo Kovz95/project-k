@@ -9,7 +9,6 @@
 import fs from "fs";
 import path from "path";
 import { fetchYahooPrices } from "./yahooPrices";
-import { yahooIsOff } from "./yahooGate";
 
 const DATA_DIR = path.join(process.cwd(), "data");
 const CACHE_FILE = path.join(DATA_DIR, "adv-cache.json");
@@ -148,17 +147,14 @@ async function currencyToUsd(currency: string | undefined): Promise<number | nul
   return rate / per;
 }
 
-/** Compute the trailing-window ADV for one ticker from its (cached) Yahoo bars. */
+/** Compute the trailing-window ADV for one ticker from the store's bars (the hub's). */
 async function computeOne(ticker: string, window: number, forceRefresh: boolean): Promise<AdvEntry> {
-  // The hub's: with the price source switch on, a listing the store holds is answered from it with its quote currency
-  // (stock_metadata.currency, from FMP's profile); one whose currency the alert database hasn't read yet asks Yahoo,
-  // whose answer names it (docs/one-price-source-plan.md step 5 part 3).
-  let bars = await fetchYahooPrices(ticker, forceRefresh);
-  // Step 8 part 3: with Yahoo off, a currency the alert database hasn't read leaves $ ADV blank (never a guess).
-  const unknown = bars.source === "store" && !bars.currency && yahooIsOff();
-  if (bars.source === "store" && !bars.currency && !unknown) bars = await fetchYahooPrices(ticker, forceRefresh, { yahoo: true, why: "adv-currency" });
+  // The hub answers a listing with its quote currency (stock_metadata.currency, from FMP's profile;
+  // docs/one-price-source-plan.md step 5 part 3). A currency the alert database hasn't read leaves $ ADV blank
+  // (never a guess).
+  const bars = await fetchYahooPrices(ticker, forceRefresh);
   // USD-per-price-unit for this listing (1 for US; GBPUSD/100 for UK pence; …).
-  const usdFactor = unknown ? null : await currencyToUsd(bars.currency);
+  const usdFactor = !bars.currency ? null : await currencyToUsd(bars.currency);
   // Pair up close × volume for valid bars only, then take the last `window`.
   const valid: { close: number; vol: number; date: string }[] = [];
   for (let i = 0; i < bars.closes.length; i++) {
