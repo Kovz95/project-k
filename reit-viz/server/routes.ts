@@ -33,6 +33,7 @@ import { loadEarningsHistory } from "./earningsHistory";
 import { loadDividendHistory } from "./dividendHistory";
 import { computeBasketIndex, DenseSeries, type BasketSpec, type MemberSeries } from "./basketIndex";
 import { capSnapshotIndex, capWeightNote, yahooMemberSeries, yahooOwnCloses, type BasketCoverage } from "./basketYahoo";
+import { phantomTailEnd } from "./phantomTail";
 import { getMarketCaps, marketCapStatus } from "./marketCaps";
 import { getMarketHolidays } from "./marketHolidays";
 import { derivedPairs, isDerivedSeriesMetric, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
@@ -5639,12 +5640,8 @@ export async function registerRoutes(server: Server, app: Express) {
       const missing: string[] = [];
       const fill = (sym: string, data: Awaited<ReturnType<typeof fetchYahooPricesPaced>> | null) => {
         if (!data?.dates?.length) { missing.push(sym); return; }
-        // Yahoo pads dead names with zero-volume repeats of the last close.
-        let end = data.dates.length;
-        if (data.volumes?.length === end) {
-          const floor = Math.max(0, end - 15);
-          while (end > floor && !(data.volumes[end - 1] > 0)) end--;
-        }
+        // Yahoo pads dead names with zero-volume repeats of the last close (never the store's: phantomTail.ts).
+        const end = phantomTailEnd(data);
         if (end === 0) { missing.push(sym); return; }
         let start = 0;
         if (from) while (start < end && data.dates[start] < from) start++;
@@ -5712,12 +5709,9 @@ export async function registerRoutes(server: Server, app: Express) {
         // Yahoo pads dead/halted tickers (delistings, merger closes like
         // EQR/AVB→VMRK 2026-08-17) with zero-volume repeats of the last real
         // close — trim that phantom tail (bounded) so consumers see the series
-        // end at the last REAL bar and can flag staleness honestly.
-        let end = data.dates.length;
-        if (Array.isArray(data.volumes) && data.volumes.length === data.dates.length) {
-          const floor = Math.max(0, end - 15);
-          while (end > floor && !(data.volumes[end - 1] > 0)) end--;
-        }
+        // end at the last REAL bar and can flag staleness honestly. Never the
+        // store's answers, whose FX rates and indices have no volume (phantomTail.ts).
+        const end = phantomTailEnd(data);
         if (end === 0) continue;
         const n = Math.min(d, end);
         results[sym] = { dates: data.dates.slice(end - n, end), closes: closes.slice(end - n, end) };

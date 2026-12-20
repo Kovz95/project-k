@@ -20,6 +20,8 @@ import { hourlyFromResponse } from "../server/bars/hourly";
 import { FMP_QUOTE_BATCH, fmpQuotes, marketStateOf } from "../server/bars/quotes";
 import { currencyUnit } from "../server/adv";
 import { setSourceSwitch, sourceStamp, sourceSwitch } from "../server/bars/switch";
+import { PHANTOM_TAIL_MAX, phantomTailEnd } from "../server/phantomTail";
+import { yahooOwnCloses } from "../server/basketYahoo";
 import { asksStore, fetchYahooPrices, fetchYahooPricesPaced, readCachedPrices, setStorePriceSource, type YahooPriceData } from "../server/yahooPrices";
 
 const close = (a: number, b: number, tol = 1e-12) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
@@ -427,6 +429,19 @@ test("the hub asks the store first; the price extension, the comparison and a Ya
   } finally {
     setStorePriceSource(null);
   }
+});
+
+test("the bulk routes and baskets never cut the store's last bars: an FX rate or an index has no volume", () => {
+  const n = 40;
+  const dates = Array.from({ length: n }, (_, i) => new Date(Date.UTC(2026, 10, 2 + i)).toISOString().slice(0, 10));
+  const closes = dates.map((_, i) => 1.25 + i / 1000);
+  const fx = { ticker: "GBPUSD=X", dates, opens: closes, highs: closes, lows: closes, closes, adjCloses: closes, volumes: dates.map(() => 0), fetchedAt: "", source: "store" as const };
+  assert.equal(phantomTailEnd(fx), n);
+  assert.equal(yahooOwnCloses(fx)!.dates.length, n);
+  // Yahoo's padding of a dead name: zero-volume repeats after real bars, at most PHANTOM_TAIL_MAX left off.
+  const dead = { ...fx, source: undefined, volumes: dates.map((_, i) => (i < n - 5 ? 1000 : 0)) };
+  assert.equal(phantomTailEnd(dead), n - 5);
+  assert.equal(phantomTailEnd({ ...dead, volumes: dates.map(() => 0) }), n - PHANTOM_TAIL_MAX);
 });
 
 test("step 7 part 3: the store's hourly columns become bars, ms times, a NaN volume null, an inverted rate's high its low", () => {
