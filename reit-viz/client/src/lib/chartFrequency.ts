@@ -292,6 +292,32 @@ export function snapDatesToAxisDates(dates: string[], axisDates: string[]): stri
   return [...new Set(out)];
 }
 
+/** Another name's weekly or monthly candles on the active name's period axis (one date per period, ascending): each
+ *  moved to the axis date of its own week or month, a period the axis lacks left out (before the active name's first
+ *  bar, after its last, a week it didn't trade). Not a nearest-date snap: that piled every earlier period onto the
+ *  axis's first slot, and dropped a week whose last session fell after the active name's. The same array when every
+ *  candle already sits on its period's axis date. */
+export function barsOnPeriodAxis<T extends { time: unknown }>(bars: T[], axisDates: string[], freq: "weekly" | "monthly"): T[] {
+  if (!Array.isArray(bars) || !bars.length || !axisDates?.length) return bars ?? [];
+  const slot = new Map<number, string>();
+  for (const d of axisDates) {
+    const p = periodOfDay(dayNumber(d), freq);
+    if (Number.isFinite(p)) slot.set(p, d);
+  }
+  const out: T[] = [];
+  let moved = false;
+  for (const b of bars) {
+    const t = typeof b?.time === "string" ? b.time : null;
+    const at = t ? slot.get(periodOfDay(dayNumber(t), freq)) : undefined;
+    if (!at) { moved = true; continue; }
+    if (at !== t) moved = true;
+    const bar = at === t ? b : { ...b, time: at };
+    if (out.length && (out[out.length - 1].time as string) === at) out[out.length - 1] = bar;
+    else out.push(bar);
+  }
+  return moved || out.length !== bars.length ? out : bars;
+}
+
 /** Map dates to each date's first hourly bar timestamp (as any, for LWC). */
 export function datesToAxisTimestamps(dates: string[], axis: IntradayBar[]): any[] {
   if (!dates?.length || !axis?.length) return [];

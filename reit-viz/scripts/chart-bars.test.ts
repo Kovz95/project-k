@@ -5,7 +5,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { atWorkbookScale, chartBarsFor } from "../server/bars/chartBars";
+import { atWorkbookScale, chartBarsFor, chartBarsStatus } from "../server/bars/chartBars";
+import { barsOnPeriodAxis } from "../client/src/lib/chartFrequency";
 import { chartBarsOf, ownDailyAxis } from "../client/src/lib/chartBars";
 import { buildDailyView, newDailyViewMemo } from "../client/src/lib/dailyView";
 import type { PlottedSeries } from "../client/src/pages/Dashboard";
@@ -144,4 +145,51 @@ test("the daily view gives a pane the same arrays when its inputs didn't change 
   // A name whose bars add no day keeps the date axis itself.
   const onAxis = AXIS.map((t, i) => bar(t, i + 1));
   assert.equal(buildDailyView(AXIS, "DDD", { DDD: onAxis }, panes, memo)!.spacerTimes, AXIS);
+});
+
+test("the route: FMP has no prices is 404 (remembered), the store still getting them 503 (asked again), anything else 502", () => {
+  assert.equal(chartBarsStatus("no prices: FMP has none"), 404);
+  assert.equal(chartBarsStatus("no prices yet: the store is fetching FMP's history; try again in a minute"), 503);
+  assert.equal(chartBarsStatus("no prices yet: the copy of the alert price store hasn't finished its first sync; try again in a few minutes"), 503);
+  assert.equal(chartBarsStatus("socket hang up"), 502);
+  const routes = read("server/routes.ts");
+  assert.match(routes, /const status = chartBarsStatus\(detail\);/);
+  assert.match(read("client/src/lib/chartBars.ts"), /if \(!r\.ok && r\.status !== 404\) cache\.delete\(key\);/, "only a 404 is remembered");
+});
+
+test("the daily view keeps a compared stock's line (indexed to 100), and asks panes to keep their view", () => {
+  const aaa = ["2010-01-04", "2010-01-05", "2010-01-06"].map((t, i) => bar(t, 40 + i));
+  const cmp = { ...series("compare-AAA-close-1-0", "AAA", "close", AXIS), data: AXIS.map((time, i) => ({ time, value: 100 + i })) };
+  const v = buildDailyView(AXIS, "BBB", { AAA: aaa, BBB: aaa }, { 0: [cmp] }, newDailyViewMemo())!;
+  assert.equal(v.seriesByPane[0][0], cmp, "the indexed line is drawn as it is, not the stock's closes");
+  assert.equal(v.keepView, true);
+});
+
+test("weekly and monthly: another name's periods move onto the active name's axis; none outside it", () => {
+  // The active name's weeks end Friday 2010-01-08 and Thursday 2010-01-14 (a Friday holiday), and its months.
+  const weekAxis = ["2010-01-08", "2010-01-14", "2010-01-22"];
+  const other = [
+    { time: "2009-12-31", close: 1 }, // before the active name's first week: left out
+    { time: "2010-01-08", close: 2 }, // on the axis: kept as it is
+    { time: "2010-01-15", close: 3 }, // its week ended Friday: moved to the axis's Thursday
+    { time: "2010-01-29", close: 4 }, // a week the axis lacks: left out
+  ];
+  const w = barsOnPeriodAxis(other, weekAxis, "weekly");
+  assert.deepEqual(w.map((b) => [b.time, b.close]), [["2010-01-08", 2], ["2010-01-14", 3]]);
+  assert.equal(w[0], other[1], "a bar already on the axis is the same object");
+  const onAxis = weekAxis.map((time, i) => ({ time, close: i }));
+  assert.equal(barsOnPeriodAxis(onAxis, weekAxis, "weekly"), onAxis, "nothing to move: the same array");
+  const m = barsOnPeriodAxis([{ time: "2009-12-31", close: 1 }, { time: "2010-01-29", close: 2 }, { time: "2010-02-26", close: 3 }], ["2010-01-28", "2010-02-25"], "monthly");
+  assert.deepEqual(m.map((b) => [b.time, b.close]), [["2010-01-28", 2], ["2010-02-25", 3]]);
+});
+
+test("ChartArea: weekly and monthly put other names on the axis; 1H without bars stays on the daily view; only that view keeps the zoom", () => {
+  const area = read("client/src/components/ChartArea.tsx");
+  assert.match(area, /return paneTicker === activeTicker \? bars : barsOnPeriodAxis\(bars, axisDates, frequency\);/);
+  assert.match(area, /if \(!axis\?\.length\) return buildDailyView\(dailyAxis, activeTicker, ohlcCache, seriesByPane, dailyViewMemo\.current\);/);
+  assert.match(area, /keepViewOnAxisChange=\{!!freqView && "keepView" in freqView\}/);
+  const pane = read("client/src/components/ChartPane.tsx");
+  assert.match(pane, /if \(spacerTimes\?\.length && !keepViewOnAxisChange\) chart\.timeScale\(\)\.fitContent\(\);/);
+  // Hosts that pass no frequency (walls, the scan view) keep refitting on a new axis: not read from chartConfig.
+  assert.doesNotMatch(pane, /frequency !== "daily"\) chart\.timeScale\(\)\.fitContent/);
 });
