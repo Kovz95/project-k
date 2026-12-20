@@ -100,6 +100,9 @@ const wrongPick = pick(undefined, wrongAlert);
 check("a source that doesn't anchor: skipped, with the reason", "error" in wrongPick && /alert price database/.test(wrongPick.error), wrongPick);
 check("the alert database unread: skipped, saying why", (() => { const g = pick(undefined, "not read (turned off)"); return "error" in g && g.error === "the alert price database: not read (turned off)"; })());
 check("no source at all: skipped", "error" in pick(undefined, undefined));
+// A quiet session (no volume) on the newest day is a bar like any other: the store holds finished sessions only.
+const quiet = pick(undefined, { ...yFull, volumes: yFull.volumes.map((v, i) => (i === N - 1 ? 0 : v)) });
+check("a newest bar with no volume is added, with volume 0", "bars" in quiet && quiet.bars.size === 5 && quiet.bars.get(today)?.v === 0, "bars" in quiet ? quiet.bars.size : quiet);
 const ended = pick(undefined, { ...yFull, dates: dates.slice(0, N - 5), closes: yClose.slice(0, N - 5), volumes: undefined });
 check("a source that anchors but has nothing newer: skipped, saying so", "error" in ended && /the alert price database has no bars after/.test(ended.error), ended);
 

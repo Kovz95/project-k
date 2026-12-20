@@ -12,7 +12,7 @@ import { useRef, useEffect, useState, useMemo, useCallback } from "react";
 import { pairAnchor } from "@/lib/pairSymbol";
 import { getMacroEventDates, MACRO_EVENT_TYPES, getDates } from "@/lib/dataService";
 import { isMacroSeries, snapMacroOntoAxis } from "@/lib/macroOverlay";
-import { ownDailyAxis } from "@/lib/chartBars";
+import { buildDailyView, newDailyViewMemo } from "@/lib/dailyView";
 import { reportedEarningsDates } from "@/lib/reportedEarnings";
 import { reportedExDividendDates } from "@/lib/reportedExDividends";
 import { getChartSignals, onChartSignals, clearChartSignals } from "@/lib/chartBridge";
@@ -1396,40 +1396,10 @@ export default function ChartArea({
   // Pane sync is logical-range based, so all panes must share bar density:
   // weekly/monthly downsample everything; hourly puts every pane on the active
   // ticker's hourly timestamp axis (daily series forward-filled per day).
+  // Daily: each name on its own bars over its whole history (lib/dailyView.ts, one-price-source-plan.md step 8 part 4).
+  const dailyViewMemo = useRef(newDailyViewMemo());
   const freqView = useMemo(() => {
-    if (frequency === "daily") {
-      // Each name on its own bars over its whole history (lib/chartBars.ts, one-price-source-plan.md step 8 part 4),
-      // as weekly and monthly already are: the axis is the date axis plus the days the active name traded that it
-      // lacks (its years before 2009-12-31, a foreign session on a day the axis skips). Every pane shares it, so a
-      // logical index is one day in all of them: another name's candles and close line keep the days on it.
-      if (!dailyAxis.length) return null;
-      const own = activeTicker ? ohlcCache[activeTicker] : undefined;
-      const axisDates = ownDailyAxis(dailyAxis, own) ?? dailyAxis;
-      const on = new Set(axisDates);
-      const ownLine = (tk: string) => {
-        // A stock's close line is drawn from the bars its candles are (a basket's and a pair's are built elsewhere).
-        if (!tk || tk.startsWith("BASKET:") || tk.includes("/")) return null;
-        const bars = ohlcCache[tk];
-        if (!Array.isArray(bars) || !bars.length) return null;
-        return bars.filter((b: any) => tk === activeTicker || on.has(b.time)).map((b: any) => ({ time: b.time, value: b.close }));
-      };
-      const sbp: Record<number, PlottedSeries[]> = {};
-      for (const [pid, list] of Object.entries(seriesByPane)) {
-        sbp[Number(pid)] = (list as PlottedSeries[]).map((s) => {
-          if (isMacroSeries(s)) return { ...s, data: snapMacroOntoAxis(s.data as any, axisDates) as any };
-          const line = s.metric === "close" ? ownLine(s.ticker) : null;
-          return line ? { ...s, data: line as any } : axisDates === dailyAxis ? s : { ...s, data: snapSeriesToAxisDates(s.data as any, axisDates) as any };
-        });
-      }
-      return {
-        intraday: false as const,
-        spacerTimes: axisDates as (string | number)[],
-        seriesByPane: sbp,
-        ohlcFor: (ohlc: any[], paneTicker?: string) => (paneTicker === activeTicker ? ohlc || [] : (ohlc || []).filter((b: any) => on.has(b.time))),
-        earnings: (dates: string[]) => dates,
-        lineEntries: (entries: { time: string; color: string; label: string }[]) => entries,
-      };
-    }
+    if (frequency === "daily") return buildDailyView(dailyAxis, activeTicker, ohlcCache, seriesByPane, dailyViewMemo.current);
 
     if (frequency === "weekly" || frequency === "monthly") {
       const baseOhlc: any[] = (activeTicker ? ohlcCache[activeTicker] : ohlcData) || [];
