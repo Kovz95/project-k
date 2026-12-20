@@ -240,6 +240,31 @@ test("a Charts indicator listed beside another draws that entry's numbers (step 
   }
 });
 
+// Charts' Fractal Trendlines is auto_trendline_* (indicator-gaps-plan.md step 4; its lines and crosses by its own parity
+// cases). Its weekly and monthly pivots are read on the one period rule's bars, the store's weeks and months (highest
+// high, lowest low above 0), each dated to its last daily bar.
+test("Fractal Trendlines' weeks and months are the one period rule's (gaps plan step 4)", async () => {
+  const { resampleWeekly, resampleMonthly } = await import("@/lib/fractalTrendlines");
+  const { periodBars } = await import("@shared/periodBars");
+  const days: { time: string; high: number; low: number }[] = [];
+  for (let d = Date.UTC(2024, 0, 1), i = 0; days.length < 400; d += 864e5, i++) {
+    const wd = new Date(d).getUTCDay();
+    if (wd === 0 || wd === 6) continue;
+    const mid = 50 + 10 * Math.sin(i * 0.21);
+    days.push({ time: new Date(d).toISOString().slice(0, 10), high: mid + 1 + (i % 3), low: mid - 1 - (i % 5) });
+  }
+  days[37].low = 0; // FMP's 0 for a value it lacks: the period rule's low is the lowest above 0
+  for (const [freq, own] of [["weekly", resampleWeekly], ["monthly", resampleMonthly]] as const) {
+    const rule = periodBars({ dates: days.map((b) => b.time), highs: days.map((b) => b.high), lows: days.map((b) => b.low), closes: days.map((b) => b.high) }, freq)
+      .map((p) => ({ time: p.last, high: p.high, low: p.low }));
+    const got = own(days);
+    assert.ok(got.length >= rule.length - 1 && got.length > 10, freq);
+    assert.deepEqual(got, rule.slice(0, got.length), `${freq}: the period rule's bars`);
+    assert.ok(got.every((b) => b.low > 0), `${freq}: a 0 low is no low`);
+  }
+  // (The forming period is left out by splitForming, which forming-bars holds this file to.)
+});
+
 // Step 9 (F1): Charts' indicator panel and Add Alert's "Indicator type" (shared by the Scanner and the Indicator
 // Library) take each indicator's name and group from the list (lib/indicatorNames.ts); their layouts stay.
 const pickerList = catalog as unknown as {
