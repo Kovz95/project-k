@@ -198,14 +198,19 @@ const FMP_BATCH = 100;
 const FMP_RECHECK_MS = 7 * 24 * 3600_000;
 
 /** Asks FMP's batch quote whether it has each name the ledger lists (not asked in the last week, or `all`), under
- *  its spellings (fmpCandidates). Returns how many were asked; a batch FMP refuses leaves its names unasked. */
-export async function checkYahooLedgerOnFmp(apiKey: string, opts: { fetchFn?: typeof fetch; all?: boolean; now?: number } = {}): Promise<{ asked: number; has: number; none: number }> {
+ *  its spellings: `more`'s first (a universe row's alert symbol, a FactSet code's FMP and Yahoo spellings), then
+ *  fmpCandidates'. Returns how many were asked; a batch FMP refuses leaves its names unasked. */
+export async function checkYahooLedgerOnFmp(
+  apiKey: string,
+  opts: { fetchFn?: typeof fetch; all?: boolean; now?: number; more?: (sym: string) => string[] } = {},
+): Promise<{ asked: number; has: number; none: number }> {
   if (!config || !apiKey) return { asked: 0, has: 0, none: 0 };
   const fetchFn = opts.fetchFn ?? fetch;
   const now = opts.now ?? Date.now();
   const l = load();
   const due = Object.entries(l.names).filter(([, e]) => opts.all || !e.fmp || now - Date.parse(e.fmp.at) > FMP_RECHECK_MS);
-  const spellings = [...new Set(due.flatMap(([t]) => fmpCandidates(t)))];
+  const candidates = (t: string) => [...new Set([...(opts.more?.(t) ?? []).map(key).filter(Boolean), ...fmpCandidates(t)])];
+  const spellings = [...new Set(due.flatMap(([t]) => candidates(t)))];
   const rows = new Map<string, any>();
   const answered = new Set<string>();
   for (let i = 0; i < spellings.length; i += FMP_BATCH) {
@@ -222,7 +227,7 @@ export async function checkYahooLedgerOnFmp(apiKey: string, opts: { fetchFn?: ty
   let asked = 0, has = 0, none = 0;
   const at = new Date(now).toISOString();
   for (const [t, e] of due) {
-    const c = fmpCandidates(t);
+    const c = candidates(t);
     if (!c.every((s) => answered.has(s))) continue;
     const hit = c.find((s) => rows.has(s));
     const row = hit ? rows.get(hit) : null;
@@ -248,10 +253,17 @@ export interface YahooLeftRow {
   /** The store holds it now (it was Yahoo's when last asked). */
   heldNow: boolean;
   fmp: YahooName["fmp"] | null;
+  /** Its Global Universe row, when one prices under this symbol. */
+  gu: GuFlags | null;
 }
 
+/** What the Global Universe says of a name: its row id, whether the alert database lists it (`listed`), whether FMP
+ *  can price it (`fmp`: universe sync's verdict), its alert symbol, and whether the store holds the row (`held`: the
+ *  hub answers it when asked by the row's id; Yahoo answered because a reader asked by another spelling). */
+export interface GuFlags { ticker: string; listed: boolean; fmp: boolean; alertSymbol: string | null; held: boolean }
+
 /** The ledger for Data Management and the check: each name, newest first, and the counts. */
-export function yahooLeftReport(l: YahooLedgerFile, holds: (sym: string) => boolean) {
+export function yahooLeftReport(l: YahooLedgerFile, holds: (sym: string) => boolean, guOf: (sym: string) => GuFlags | null = () => null) {
   const rows: YahooLeftRow[] = Object.entries(l.names).map(([t, e]) => ({
     ticker: t,
     kind: yahooKind(t),
@@ -264,6 +276,7 @@ export function yahooLeftReport(l: YahooLedgerFile, holds: (sym: string) => bool
     seeded: !!e.seeded,
     heldNow: holds(t),
     fmp: e.fmp ?? null,
+    gu: guOf(t),
   })).sort((a, b) => b.last.localeCompare(a.last) || a.ticker.localeCompare(b.ticker));
   const left = rows.filter((r) => !r.heldNow);
   const byKind: Record<string, number> = {};
@@ -278,6 +291,13 @@ export function yahooLeftReport(l: YahooLedgerFile, holds: (sym: string) => bool
     fmpHas: left.filter((r) => r.fmp?.symbol).length,
     fmpNone: left.filter((r) => r.fmp && !r.fmp.symbol).length,
     fmpUnasked: left.filter((r) => !r.fmp).length,
+    gu: {
+      none: left.filter((r) => !r.gu).length,
+      retired: left.filter((r) => r.gu && !r.gu.listed).length,
+      fmpCant: left.filter((r) => r.gu?.listed && !r.gu.fmp).length,
+      listedNotHeld: left.filter((r) => r.gu?.listed && r.gu.fmp && !r.gu.held).length,
+      heldByRow: left.filter((r) => r.gu?.listed && r.gu.held).length,
+    },
   };
   const forced = Object.fromEntries(YAHOO_WHYS.filter((w) => l.forced[w]).map((w) => [w, { asks: l.forced[w]!.asks, names: l.forced[w]!.names.length }]));
   return { since: l.since, seeded: l.seeded ?? null, counts, forced, forcedNames: l.forced, searches: l.searches, rows };

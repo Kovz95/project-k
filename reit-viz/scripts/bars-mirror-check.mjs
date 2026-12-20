@@ -23,9 +23,9 @@
 // BARS_ACTION=hourly-on / hourly-off (part 3b) set the hourly switch; they and `hourly` then ask /api/intraday for the
 // same names: who answered, every answer with a session day for each bar, and with the switch on every name the store
 // keeps answered from it, as its own route does. They print what the retirement of viz's FMP hourly files did (3d).
-// BARS_ACTION=yahoo-left (step 8 part 1) reads the ledger of what still reaches Yahoo, asking FMP first about the
-// names it hasn't asked about in a week: names by kind and use, how many FMP has, the calls that ask Yahoo itself, and
-// the searches Yahoo added hits to.
+// BARS_ACTION=yahoo-left (step 8 part 1) reads the ledger of what still reaches Yahoo, asking FMP first about every
+// name: names by kind and use, how many FMP has (by exchange suffix where it has none), what the Global Universe says
+// of them, the calls that ask Yahoo itself, and the searches Yahoo added hits to.
 // Counts only: the repository is public, so no listing's ticker is printed; the series that aren't listings are
 // fixed public symbols (indices, FX rates, crypto) and are named. /api/kv and /api/workspaces are
 // compared before and after.
@@ -272,7 +272,7 @@ if (ACTION === "periods") {
 }
 
 if (ACTION === "yahoo-left") {
-  const r = await get("/api/bars/yahoo-left?fmp=1");
+  const r = await get("/api/bars/yahoo-left?fmp=1&all=1");
   const y = r.body ?? {};
   check("the ledger answers", r.status === 200 && Array.isArray(y.rows), `HTTP ${r.status}`);
   if (r.status === 200) {
@@ -287,6 +287,12 @@ if (ACTION === "yahoo-left") {
       byKindFmp[k] = (byKindFmp[k] ?? 0) + 1;
     }
     console.log(`  by kind and FMP: ${Object.entries(byKindFmp).sort().map(([k, v]) => `${k} ${v}`).join(", ") || "none"}`);
+    const g = c.gu ?? {};
+    console.log(`  Global Universe: ${g.none} not in it, ${g.retired} retired from the alert database, ${g.fmpCant} FMP can't price, ${g.listedNotHeld} listed but not in the copy, ${g.heldByRow} held under their row (a reader asked by another spelling)`);
+    const suffix = (t) => (/-[A-Z]{2}$/.test(t) ? t.slice(-3) : t.includes(".") ? t.slice(t.lastIndexOf(".")) : "(none)");
+    const bySuffix = {};
+    for (const row of y.rows.filter((x) => !x.heldNow && x.fmp && !x.fmp.symbol)) bySuffix[suffix(row.ticker)] = (bySuffix[suffix(row.ticker)] ?? 0) + 1;
+    console.log(`  FMP none, by suffix: ${Object.entries(bySuffix).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(", ") || "none"}`);
     console.log(`  asked of Yahoo itself: ${Object.entries(y.forced ?? {}).map(([w, x]) => `${w} ${x.names} name(s), ${x.asks} ask(s)`).join("; ") || "nothing"}`);
     console.log(`  searches: ${y.searches.asked}, ${y.searches.withYahooHits} with Yahoo's hits`);
     check("with the switch on, the ledger is counting", y.on === true);

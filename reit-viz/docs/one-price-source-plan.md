@@ -1175,6 +1175,15 @@ Each step follows the usual pattern:
        - a listing as the alert database spells it, then as it is.
 
        It keeps FMP's name and exchange for the hit, so a wrong match shows.
+     - **A name's universe row** (added the same night): a Global Universe name is often keyed by its FactSet code
+       (`ABC-GB`), its price symbol, which FMP doesn't know.
+       - So FMP is asked first under the row's alert symbol, the code's alert symbols (`fdsToAlertSymbols`) and
+         Yahoo's spellings of it.
+       - Each name shows what the universe says of it: retired from the alert database, FMP can't price it, listed
+         but not in the copy, or held under its row. Held under its row means the hub answers it when asked by the
+         row's id, so Yahoo answered a reader that asked by another spelling.
+       - The first count (2026-12-20 01:42 UTC, before this) found 353 names: 350 listings, 2 indices and 1 FX rate.
+         FMP had 5 under the spellings then tried.
      - **Where it shows:** Data Management › "Names still on Yahoo" lists every name, its kind, what Yahoo answered,
        when, and FMP's answer. `verify-prod.yml what=bars action=yahoo-left` prints counts only.
      - Tests: `yahoo-left`.

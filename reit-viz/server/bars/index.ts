@@ -41,9 +41,11 @@ import { compareRead, seriesAgreement, totalsOf, type ReadCompare, type ReadComp
 import { centShare, emptyCounts, exchangeOf, fmpFactor, opinionOf, sampleSpread, type Opinion, type OpinionCounts } from "./thirdOpinion";
 import { addPeriodCounts, comparePeriods, emptyPeriodCounts, type PeriodCounts } from "./periodsCheck";
 import { getActiveMode } from "../dataMode";
-import { currentListings, listingCurrency, liveGlobalUniverse } from "../universeSync";
-import { HISTORY_START, fetchYahooPrices, readCachedPrices, setStorePriceSource, type YahooPriceData } from "../yahooPrices";
-import { checkYahooLedgerOnFmp, seedYahooLedger, setYahooLedger, yahooLedger, yahooLeftReport } from "../yahooLedger";
+import { currentListings, listingCurrency, liveGlobalUniverse, liveGlobalUniverseSync } from "../universeSync";
+import { HISTORY_START, fetchYahooPrices, readCachedPrices, setStorePriceSource, yahooSymbolCandidates, type YahooPriceData } from "../yahooPrices";
+import { checkYahooLedgerOnFmp, seedYahooLedger, setYahooLedger, yahooLedger, yahooLeftReport, type GuFlags } from "../yahooLedger";
+import { priceSymbolOf } from "../../shared/priceSymbol";
+import { fdsToAlertSymbols } from "../../shared/alertSymbols";
 
 const SYNC_EVERY_MS = 15 * 60_000;
 /** After a restart: leave the deploy to settle first. */
@@ -75,6 +77,34 @@ export async function storeSearch(q: string): Promise<SearchHit[] | null> {
 
 /** Whether the copy holds a Yahoo symbol (a search hit of Yahoo's): such a hit is left out of the Yahoo tail. */
 export const storeHolds = (sym: string): boolean => !!resolveHeld(getStore(), sym, sym);
+
+/** Step 8 part 1: a price symbol's Global Universe row (by its id, FactSet code or price symbol), for the ledger. */
+let guIndex: { of: unknown; map: Map<string, any> } | null = null;
+function guRowOf(sym: string): any | null {
+  const live = liveGlobalUniverseSync(getActiveMode());
+  if (!live) return null;
+  if (guIndex?.of !== live) {
+    const map = new Map<string, any>();
+    for (const r of live.records as any[]) {
+      for (const k of [r.ticker, r.fdsTicker, priceSymbolOf(r)]) if (k && !map.has(String(k).toUpperCase())) map.set(String(k).toUpperCase(), r);
+    }
+    guIndex = { of: live, map };
+  }
+  return guIndex.map.get(sym.trim().toUpperCase()) ?? null;
+}
+const guFlagsOf = (sym: string): GuFlags | null => {
+  const r = guRowOf(sym);
+  if (!r) return null;
+  const ticker = String(r.ticker ?? "").toUpperCase();
+  return { ticker, listed: r.listed !== false, fmp: r.fmp !== false, alertSymbol: r.alertSymbol ? String(r.alertSymbol) : null, held: !!resolveHeld(getStore(), ticker, sym) };
+};
+/** The spellings FMP may hold a ledger name under besides its own: its universe row's alert symbol, a FactSet code's
+ *  alert symbols (shared/alertSymbols' one rule) and Yahoo's spellings of it. */
+const fmpSpellingsOf = (sym: string): string[] => {
+  const r = guRowOf(sym);
+  const fds = /-[A-Z]{2}$/.test(sym) ? sym : String(r?.fdsTicker ?? "");
+  return [r?.alertSymbol, ...(fds ? fdsToAlertSymbols(fds) : []), ...yahooSymbolCandidates(sym)].filter((x): x is string => !!x);
+};
 
 /** Where a job that reads daily bars itself, off the main thread, finds a name the hub would answer from the copy: the
  *  copy's folder and the store symbol, or null when the hub would ask Yahoo (the switch off, the copy not synced, a
@@ -400,9 +430,9 @@ export function registerBarsRoutes(app: Express, schedule: boolean): void {
   app.get("/api/bars/yahoo-left", async (req, res) => {
     if (!yahooLedger()) return res.status(503).json({ error: "the ledger is off" });
     const fmpCheck = req.query.fmp === "1"
-      ? await checkYahooLedgerOnFmp(process.env.FMP_API_KEY?.trim() ?? "", { all: req.query.all === "1" }).catch((e) => ({ error: String(e?.message ?? e) }))
+      ? await checkYahooLedgerOnFmp(process.env.FMP_API_KEY?.trim() ?? "", { all: req.query.all === "1", more: fmpSpellingsOf }).catch((e) => ({ error: String(e?.message ?? e) }))
       : null;
-    res.json({ on: storeOn(), hourlyOn: sourceSwitch().hourly, ...yahooLeftReport(yahooLedger()!, storeHolds), fmpCheck });
+    res.json({ on: storeOn(), hourlyOn: sourceSwitch().hourly, ...yahooLeftReport(yahooLedger()!, storeHolds, guFlagsOf), fmpCheck });
   });
   app.post("/api/bars/source", (req, res) => {
     const v = String(req.query.store ?? ""), w = String(req.query.workbook ?? ""), h = String(req.query.hourly ?? "");
