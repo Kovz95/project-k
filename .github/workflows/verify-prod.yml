@@ -271,7 +271,7 @@ jobs:
       - name: The copy of the alert price database
         if: github.event.inputs.what == 'bars'
         env:
-          BARS_ACTION: ${{ (github.event.inputs.action == 'check' || github.event.inputs.action == 'sync' || github.event.inputs.action == 'compare' || github.event.inputs.action == 'store-on' || github.event.inputs.action == 'store-off' || github.event.inputs.action == 'source' || github.event.inputs.action == 'reference' || github.event.inputs.action == 'workbook' || github.event.inputs.action == 'workbook-on' || github.event.inputs.action == 'workbook-off' || github.event.inputs.action == 'periods' || github.event.inputs.action == 'hourly' || github.event.inputs.action == 'hourly-on' || github.event.inputs.action == 'hourly-off' || github.event.inputs.action == 'yahoo-left') && github.event.inputs.action || '' }}
+          BARS_ACTION: ${{ (github.event.inputs.action == 'check' || github.event.inputs.action == 'sync' || github.event.inputs.action == 'compare' || github.event.inputs.action == 'store-on' || github.event.inputs.action == 'store-off' || github.event.inputs.action == 'source' || github.event.inputs.action == 'reference' || github.event.inputs.action == 'workbook' || github.event.inputs.action == 'workbook-on' || github.event.inputs.action == 'workbook-off' || github.event.inputs.action == 'periods' || github.event.inputs.action == 'hourly' || github.event.inputs.action == 'hourly-on' || github.event.inputs.action == 'hourly-off' || github.event.inputs.action == 'yahoo-left' || github.event.inputs.action == 'keep') && github.event.inputs.action || '' }}
         run: |
           cd "$GITHUB_WORKSPACE/reit-viz"
           node scripts/bars-mirror-check.mjs "$VIZ"

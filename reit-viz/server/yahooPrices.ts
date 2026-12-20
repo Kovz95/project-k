@@ -60,6 +60,22 @@ export function setStorePriceSource(source: StorePriceSource | null): void {
   storeSource = source;
 }
 const fromStore = (ticker: string, sym: string): YahooPriceData | null => (storeSource ? storeSource(ticker, sym) : null);
+// Step 8 part 2: a name the copy misses is asked of the store (server/bars/keep.ts), which keeps it when FMP has it;
+// the copy then answers. `wait`: the caller waits for a new name's fill (the async readers); the cached reader
+// doesn't (its next read finds it).
+export type StoreKeeper = (ticker: string, sym: string, wait: boolean) => Promise<boolean>;
+let storeKeeper: StoreKeeper | null = null;
+export function setStoreKeeper(k: StoreKeeper | null): void {
+  storeKeeper = k;
+}
+async function keptFromStore(ticker: string, sym: string): Promise<YahooPriceData | null> {
+  if (!storeKeeper) return null;
+  try {
+    return (await storeKeeper(ticker, sym, true)) ? fromStore(ticker, sym) : null;
+  } catch {
+    return null;
+  }
+}
 /** A Yahoo answer without its weekend bars that can't be sessions (server/weekendGuard.ts; the store's are left out
  *  where it is read). The cache file keeps what Yahoo sent. */
 const tradingDays = (sym: string, data: YahooPriceData): YahooPriceData => withoutWeekendBars(sym, data);
@@ -122,6 +138,7 @@ export function readCachedPrices(ticker: string, maxAgeMs = 7 * 24 * 60 * 60 * 1
   if (asksStore(opts)) {
     const stored = fromStore(ticker, sym);
     if (stored) return stored;
+    if (storeKeeper) void storeKeeper(ticker, sym, false).catch(() => undefined);
   }
   try {
     const fp = cacheFile(sym);
@@ -570,7 +587,7 @@ export async function fetchYahooPrices(
   const sym = resolvePriceSymbol(ticker);
   if (!sym) throw new Error("ticker is required");
   if (asksStore(opts)) {
-    const stored = fromStore(ticker, sym);
+    const stored = fromStore(ticker, sym) ?? (await keptFromStore(ticker, sym));
     if (stored) return stored;
   }
   noteDaily(opts, sym);
@@ -649,7 +666,7 @@ function saveMissesSoon(): void {
 }
 export async function fetchYahooPricesPaced(ticker: string): Promise<YahooPriceData> {
   const sym = resolvePriceSymbol(ticker);
-  const stored = fromStore(ticker, sym);
+  const stored = fromStore(ticker, sym) ?? (await keptFromStore(ticker, sym));
   if (stored) return stored;
   const cached = readCache(sym);
   if (cached) {

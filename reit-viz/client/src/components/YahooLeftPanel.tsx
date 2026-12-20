@@ -1,7 +1,8 @@
 // Names still on Yahoo (docs/one-price-source-plan.md step 8 part 1): every name Yahoo still answered since the price
 // source switch went on (the copy of the alert store answers the rest), by what it answered (daily bars, hourly bars,
 // live quotes), whether FMP has it, and the calls that ask Yahoo itself. These are the names Yahoo's removal would
-// cost. GET /api/bars/yahoo-left (?fmp=1 asks FMP).
+// cost. GET /api/bars/yahoo-left (?fmp=1 asks FMP). Part 2: a name the copy misses is asked of the store, which keeps
+// it when FMP has it; GET /api/bars/kept lists what was asked and how it went.
 import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, ChevronDown, ChevronRight, Loader2, RefreshCw, Unplug } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
@@ -43,6 +44,13 @@ interface Answer {
   fmpCheck: { asked: number; has: number; none: number } | { error: string } | null;
 }
 
+type KeepStatus = "held" | "kept" | "pending" | "none" | "unasked";
+interface Kept {
+  asked?: number;
+  remembered?: Record<KeepStatus, number>;
+  names?: Array<{ name: string; status: KeepStatus; symbol?: string; reason?: string; at: number }>;
+}
+
 const n = (x: number) => x.toLocaleString("en-US");
 const KIND: Record<Row["kind"], string> = { index: "Index", future: "Future", fx: "FX rate", crypto: "Crypto", listing: "Listing" };
 const USE: Record<Use, string> = { daily: "daily bars", hourly: "hourly bars", quote: "live quotes" };
@@ -59,6 +67,7 @@ export default function YahooLeftPanel() {
   const [open, setOpen] = useState(false);
   useExpandedSync("yahoo-left", open, setOpen);
   const [answer, setAnswer] = useState<Answer | null>(null);
+  const [kept, setKept] = useState<Kept | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showHeld, setShowHeld] = useState(false);
@@ -67,9 +76,13 @@ export default function YahooLeftPanel() {
     setLoading(true);
     setError(null);
     try {
-      const json = await (await apiRequest("GET", `/api/bars/yahoo-left${fmp ? "?fmp=1" : ""}`)).json();
+      const [json, k] = await Promise.all([
+        (await apiRequest("GET", `/api/bars/yahoo-left${fmp ? "?fmp=1" : ""}`)).json(),
+        apiRequest("GET", "/api/bars/kept").then((r) => r.json()).catch(() => null),
+      ]);
       if (json?.error) throw new Error(json.error);
       setAnswer(json as Answer);
+      setKept(k as Kept | null);
     } catch (e: any) {
       setError(e?.message ?? "Couldn't read it");
     } finally {
@@ -129,6 +142,21 @@ export default function YahooLeftPanel() {
           {answer && Object.keys(answer.forced).length > 0 && (
             <div className="text-muted-foreground" data-testid="yahoo-left-forced">
               Asked of Yahoo itself: {(Object.entries(answer.forced) as [Why, { asks: number; names: number }][]).map(([w, f]) => `${WHY[w]}, ${n(f.names)} name${f.names === 1 ? "" : "s"}`).join("; ")}.
+            </div>
+          )}
+          {kept?.remembered && (
+            <div className="text-muted-foreground" data-testid="yahoo-left-kept">
+              Kept on ask: a name the price database didn't hold was asked of it, which keeps it when FMP has it.{" "}
+              {(() => {
+                const r = kept.remembered!;
+                const keptNames = (kept.names ?? []).filter((x) => x.status === "held" || x.status === "kept");
+                return (
+                  <>
+                    {n(r.held + r.kept)} held or kept{keptNames.length > 0 && <> ({keptNames.slice(0, 40).map((x) => (x.symbol && x.symbol !== x.name ? `${x.name} → ${x.symbol}` : x.name)).join(", ")}{keptNames.length > 40 ? ", …" : ""})</>},{" "}
+                    {n(r.pending)} being filled, {n(r.none)} with no FMP prices{r.unasked > 0 && <>, {n(r.unasked)} to ask again</>}.
+                  </>
+                );
+              })()}
             </div>
           )}
           {answer && answer.searches.asked > 0 && (

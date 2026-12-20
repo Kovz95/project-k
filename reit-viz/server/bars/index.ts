@@ -22,6 +22,8 @@
 //                                 applied by a run of the price extension
 //   GET  /api/bars/periods        the one period rule (step 7) on every ticker's daily bars against its stored weekly
 //                                 and monthly bars (periodsCheck.ts): counts only. 202 while it runs.
+//   GET  /api/bars/kept           step 8 part 2: names the copy missed and asked the store to keep (keep.ts)
+//   POST /api/bars/kept/ask?name= ask for one name now, as a reader would on a miss
 import fs from "fs";
 import path from "path";
 import type { Express } from "express";
@@ -42,8 +44,9 @@ import { centShare, emptyCounts, exchangeOf, fmpFactor, opinionOf, sampleSpread,
 import { addPeriodCounts, comparePeriods, emptyPeriodCounts, type PeriodCounts } from "./periodsCheck";
 import { getActiveMode } from "../dataMode";
 import { currentListings, listingCurrency, liveGlobalUniverse, liveGlobalUniverseSync } from "../universeSync";
-import { HISTORY_START, fetchYahooPrices, readCachedPrices, setStorePriceSource, yahooSymbolCandidates, type YahooPriceData } from "../yahooPrices";
-import { checkYahooLedgerOnFmp, seedYahooLedger, setYahooLedger, yahooLedger, yahooLeftReport, type GuFlags } from "../yahooLedger";
+import { HISTORY_START, fetchYahooPrices, readCachedPrices, setStoreKeeper, setStorePriceSource, yahooSymbolCandidates, type YahooPriceData } from "../yahooPrices";
+import { checkYahooLedgerOnFmp, fmpCandidates, seedYahooLedger, setYahooLedger, yahooLedger, yahooLeftReport, type GuFlags } from "../yahooLedger";
+import { Keeper, keepSpellings, setKeeper, type KeepCall, type KeepStatus } from "./keep";
 import { priceSymbolOf } from "../../shared/priceSymbol";
 import { fdsToAlertSymbols } from "../../shared/alertSymbols";
 
@@ -105,6 +108,26 @@ const fmpSpellingsOf = (sym: string): string[] => {
   const fds = /-[A-Z]{2}$/.test(sym) ? sym : String(r?.fdsTicker ?? "");
   return [r?.alertSymbol, ...(fds ? fdsToAlertSymbols(fds) : []), ...yahooSymbolCandidates(sym)].filter((x): x is string => !!x);
 };
+
+/** Step 8 part 2: the FMP spellings a name the copy missed is asked of the store under (keep.ts): its universe row's,
+ *  each as FMP spells it, then its own. */
+const keepSpellingsOf = (sym: string): string[] => {
+  const s = sym.trim().toUpperCase();
+  const isFx = /=X$/.test(s);
+  return keepSpellings(fmpCandidates(s), isFx ? [] : fmpSpellingsOf(s).flatMap(fmpCandidates), isFx);
+};
+
+/** PriceService.KeepDailyBars. */
+const keepCall: KeepCall = async (asks, waitSeconds) => {
+  const { priceClient } = await import("../stockAlerts/channel");
+  const res = await priceClient.keepDailyBars({ asks, waitSeconds }, { signal: AbortSignal.timeout((waitSeconds + 30) * 1000) });
+  return res.answers.map((a) => ({
+    name: a.name, status: a.status as KeepStatus,
+    ...(a.symbol ? { symbol: a.symbol } : {}), ...(a.exchange ? { exchange: a.exchange } : {}), ...(a.reason ? { reason: a.reason } : {}),
+  }));
+};
+
+let keeperInstance: Keeper | null = null;
 
 /** Where a job that reads daily bars itself, off the main thread, finds a name the hub would answer from the copy: the
  *  copy's folder and the store symbol, or null when the hub would ask Yahoo (the switch off, the copy not synced, a
@@ -413,6 +436,16 @@ async function fmpOpinions(cmp: CompareAnswer): Promise<FmpAnswer> {
 
 export function registerBarsRoutes(app: Express, schedule: boolean): void {
   setStorePriceSource((ticker, sym) => storeAnswer(getStore(), ticker, sym, listingCurrency));
+  // Step 8 part 2: a name the copy misses is asked of the store, which keeps it when FMP has it (keep.ts).
+  keeperInstance = new Keeper({
+    file: path.join(getStore().dir, "kept.json"),
+    call: keepCall,
+    sync: () => run("sync"),
+    holds: (symbol) => !!getStore().read().tickers[symbol],
+    active: storeOn,
+  });
+  setKeeper(keeperInstance);
+  setStoreKeeper((ticker, sym, wait) => keeperInstance!.keep(sym || ticker, keepSpellingsOf(sym || ticker), wait));
   // Step 8 part 1: what still reaches Yahoo, counted while the switch that would have answered it is on.
   setYahooLedger({ dir: getStore().dir, active: (use) => (use === "hourly" ? sourceSwitch().hourly && !!getStore().read().cursor : storeOn()) });
   // Step 7 part 3b: /api/intraday's 60m bars from the store while the hourly switch is on (intradayPrices.ts).
@@ -422,11 +455,25 @@ export function registerBarsRoutes(app: Express, schedule: boolean): void {
   });
   const sourceStatus = () => {
     const m = getStore().read();
-    return { ...sourceSwitch(), synced: !!m.cursor, held: Object.keys(m.tickers).length, asks: sourceStats(), hourlyAsks: storeHourlyStats(), hourlyRetired: hourlyRetireStatus() };
+    return { ...sourceSwitch(), synced: !!m.cursor, held: Object.keys(m.tickers).length, asks: sourceStats(), hourlyAsks: storeHourlyStats(), hourlyRetired: hourlyRetireStatus(), kept: keeperInstance?.stats() ?? null };
   };
   app.get("/api/bars/source", (_req, res) => res.json(sourceStatus()));
   // Step 8 part 1: every name Yahoo still answered since the switch, by use, and whether FMP has it (?fmp=1 asks FMP's
   // quote for the names not asked in a week, ?fmp=1&all=1 for all of them).
+  // Step 8 part 2: names the copy missed and asked the store to keep (keep.ts): counts, and each name remembered.
+  app.get("/api/bars/kept", (_req, res) => {
+    res.json({ on: storeOn(), ...(keeperInstance?.stats() ?? {}), names: keeperInstance?.list() ?? [] });
+  });
+  // Asks for one name now, as a reader would on a miss, and says whether the hub answers it from the copy after.
+  app.post("/api/bars/kept/ask", async (req, res) => {
+    const name = String(req.query.name ?? "").trim().toUpperCase();
+    if (!name || name.length > 32 || !keeperInstance) return res.status(400).json({ error: "name is required" });
+    const t0 = Date.now();
+    const held = await keeperInstance.keep(name, keepSpellingsOf(name), true);
+    const answer = storeAnswer(getStore(), name, name, listingCurrency);
+    res.json({ name, on: storeOn(), held, ms: Date.now() - t0, remembered: keeperInstance.remembered(name), spellings: keepSpellingsOf(name),
+      answers: !!answer, days: answer?.dates?.length ?? 0, first: answer?.dates?.[0] ?? null, last: answer?.dates?.at(-1) ?? null });
+  });
   app.get("/api/bars/yahoo-left", async (req, res) => {
     if (!yahooLedger()) return res.status(503).json({ error: "the ledger is off" });
     const fmpCheck = req.query.fmp === "1"

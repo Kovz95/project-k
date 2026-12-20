@@ -936,6 +936,40 @@ message GetHourlyBarsResponse {
   string fetch_error = 14;
 }
 
+// KeepDailyBars (reit-viz/docs/one-price-source-plan.md step 8 part 2): has
+// the store a name's daily bars, or can it keep them? viz asks when its copy of
+// the store misses a name (apps/grpc/price_service/keep_daily.go).
+message KeepDailyBarsRequest {
+  repeated KeepAsk asks = 1;  // at most 500
+  // Wait up to this many seconds (at most 60) for new names' first fills.
+  int32 wait_seconds = 2;
+}
+
+message KeepAsk {
+  string name = 1;                // the caller's own spelling, echoed back
+  repeated string spellings = 2;  // FMP spellings to try, most likely first (at most 8)
+}
+
+message KeepDailyBarsResponse {
+  repeated KeepAnswer answers = 1;  // one per ask, in order
+}
+
+// status, for the first spelling that settles it:
+//   held: the store has daily bars under symbol (a listing, a series, a kept name);
+//   kept: a name recorded in kept_series whose bars were filled while the call waited;
+//   pending: recorded in kept_series, its fill not done yet;
+//   none: a listing FMP has no bars for, a name FMP's quote doesn't know, or one
+//     FMP quoted with no history (reason says which);
+//   unasked: FMP couldn't be asked just now, or the day's new names are used up
+//     (reason): ask again later.
+message KeepAnswer {
+  string name = 1;
+  string status = 2;
+  string symbol = 3;    // the store's spelling (held, kept, pending)
+  string exchange = 4;  // the calendar a kept name is judged on
+  string reason = 5;
+}
+
 message HourlyCandle {
   int64 time = 1;
   double open = 2;
@@ -997,4 +1031,5 @@ service PriceService {
   rpc StreamBars(StreamBarsRequest) returns (stream StreamBarsResponse);
   rpc GetBarDigests(GetBarDigestsRequest) returns (GetBarDigestsResponse);
   rpc GetHourlyBars(GetHourlyBarsRequest) returns (GetHourlyBarsResponse);
+  rpc KeepDailyBars(KeepDailyBarsRequest) returns (KeepDailyBarsResponse);
 }

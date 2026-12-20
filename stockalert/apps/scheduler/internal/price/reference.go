@@ -317,7 +317,7 @@ func (r *ReferencePrices) cycle(ctx context.Context) {
 		default:
 			ask = g.Behind // the same session: only what FMP hadn't published
 		}
-		next, allFailed := r.refresh(ctx, ex, syms, ask, last, now)
+		next, allFailed := refreshGroup(ctx, r.upd, r.logger, "reference prices", ex, syms, ask, last, now)
 		st.Groups[ex] = next
 		r.save(st)
 		if allFailed {
@@ -327,22 +327,23 @@ func (r *ReferencePrices) cycle(ctx context.Context) {
 	}
 }
 
-// refresh asks FMP for ask (of the group's syms) and judges the whole group
-// against session.
-func (r *ReferencePrices) refresh(ctx context.Context, ex string, syms, ask []string, session, now time.Time) (*referenceGroup, bool) {
+// refreshGroup asks FMP for ask (of the group's syms) and judges the whole
+// group against session. The reference loop and the kept series' (kept.go) both
+// refresh this way; label names the loop in the log.
+func refreshGroup(ctx context.Context, upd referenceUpdater, logger *slog.Logger, label, ex string, syms, ask []string, session, now time.Time) (*referenceGroup, bool) {
 	g := &referenceGroup{Session: session.Format("2006-01-02"), At: now.UTC(), Symbols: syms}
 	if len(ask) > 0 {
-		w, err := r.upd.UpdateTickers(ctx, ex, "weekly", ask)
+		w, err := upd.UpdateTickers(ctx, ex, "weekly", ask)
 		if err == nil && w != nil {
 			g.Updated, g.Failed = w.Updated, w.Failed
 		}
-		if m, err := r.upd.UpdateTickers(ctx, ex, "monthly", ask); err == nil && m != nil && m.Failed > g.Failed {
+		if m, err := upd.UpdateTickers(ctx, ex, "monthly", ask); err == nil && m != nil && m.Failed > g.Failed {
 			g.Failed = m.Failed
 		}
 	}
-	newest, err := r.upd.NewestDaily(ctx, syms)
+	newest, err := upd.NewestDaily(ctx, syms)
 	if err != nil {
-		r.logger.Warn("reference prices: reading the newest bars failed", "calendar", ex, "error", err)
+		logger.Warn(label+": reading the newest bars failed", "calendar", ex, "error", err)
 		newest = map[string]string{}
 	}
 	for _, s := range syms {
@@ -355,7 +356,7 @@ func (r *ReferencePrices) refresh(ctx context.Context, ex string, syms, ask []st
 	}
 	finalAt, _ := calendar.DailyBarFinalAt(ex, session)
 	g.Done = len(g.Behind) == 0 || !now.Before(finalAt.Add(referenceLateFor))
-	r.logger.Info("reference prices", "calendar", ex, "session", g.Session, "asked", len(ask), "updated", g.Updated,
+	logger.Info(label, "calendar", ex, "session", g.Session, "asked", len(ask), "updated", g.Updated,
 		"failed", g.Failed, "missing", len(g.Missing), "behind", len(g.Behind), "done", g.Done)
 	return g, len(ask) > 0 && g.Failed >= len(ask)
 }

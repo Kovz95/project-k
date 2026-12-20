@@ -45,6 +45,19 @@ CREATE TABLE IF NOT EXISTS hourly_fills (
     miss_at     TIMESTAMPTZ
 );
 
+-- Names viz asked for that FMP has and no listing holds, kept beside the
+-- listings (migration 031; price_service keep_daily.go, the worker's kept.go).
+CREATE TABLE IF NOT EXISTS kept_series (
+    symbol       TEXT PRIMARY KEY,
+    exchange     TEXT        NOT NULL,
+    fmp_exchange TEXT        NOT NULL DEFAULT '',
+    status       TEXT        NOT NULL DEFAULT 'pending',
+    added_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    asked_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    filled_at    TIMESTAMPTZ,
+    miss_at      TIMESTAMPTZ
+);
+
 
 CREATE TABLE IF NOT EXISTS weekly_prices (
     ticker          TEXT        NOT NULL,

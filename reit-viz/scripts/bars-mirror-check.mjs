@@ -23,6 +23,9 @@
 // BARS_ACTION=hourly-on / hourly-off (part 3b) set the hourly switch; they and `hourly` then ask /api/intraday for the
 // same names: who answered, every answer with a session day for each bar, and with the switch on every name the store
 // keeps answered from it, as its own route does. They print what the retirement of viz's FMP hourly files did (3d).
+// BARS_ACTION=keep (step 8 part 2) asks for an index the store didn't keep before (KEEP_NAME, default ^FTSE) and a name
+// nobody lists, as a reader would on a miss (/api/bars/kept/ask): the index is kept (the worker fills its whole history),
+// the hub answers it from the copy, and its hourly candles and live quote come from the store and FMP; the other is none.
 // BARS_ACTION=yahoo-left (step 8 part 1) reads the ledger of what still reaches Yahoo, asking FMP first about every
 // name: names by kind and use, how many FMP has (by exchange suffix where it has none), what the Global Universe says
 // of them, the calls that ask Yahoo itself, and the searches Yahoo added hits to.
@@ -300,6 +303,38 @@ if (ACTION === "yahoo-left") {
     check("FMP answered the ask", !f?.error, f?.error ?? "");
     check("each name left is FMP's, none, or not asked", c.fmpHas + c.fmpNone + c.fmpUnasked === c.names, `${c.fmpHas} + ${c.fmpNone} + ${c.fmpUnasked} of ${c.names}`);
   }
+  await finish();
+}
+
+if (ACTION === "keep") {
+  // Public names only: an index (KEEP_NAME, default ^FTSE) and a name nobody lists. Everything else is counts.
+  const KEEP = process.env.KEEP_NAME || "^FTSE";
+  const UNKNOWN = "ZZQXNOSUCHNAME";
+  const k0 = (await get("/api/bars/kept")).body ?? {};
+  const counts = (k) => Object.entries(k ?? {}).map(([s, n]) => `${s} ${n}`).join(", ");
+  console.log(`  since start-up: ${k0.asked ?? 0} name(s) asked about in ${k0.calls ?? 0} call(s) (${k0.failedCalls ?? 0} failed); answers: ${counts(k0.answers)}; remembered now: ${counts(k0.remembered)}`);
+  const r = await post(`/api/bars/kept/ask?name=${encodeURIComponent(KEEP)}`);
+  const a = r.body ?? {};
+  console.log(`  ${KEEP}: ${a.remembered?.status ?? "no answer"}${a.remembered?.reason ? ` (${a.remembered.reason})` : ""} in ${a.ms} ms; the hub answers ${a.days} day(s), ${a.first} to ${a.last}`);
+  check("the switch is on (the keeper asks only then)", a.on === true);
+  check(`${KEEP} is held by the store after the ask, and the hub answers it from the copy`, r.status === 200 && a.held === true && a.answers === true, `${a.remembered?.status}, HTTP ${r.status}`);
+  check("…with its daily history from 2010", a.days > 3000 && a.first <= "2010-01-31", `${a.days} days from ${a.first}`);
+  const u = await post(`/api/bars/kept/ask?name=${UNKNOWN}`);
+  check("a name FMP doesn't know is none, and not answered", u.status === 200 && u.body?.held === false && u.body?.remembered?.status === "none" && !u.body?.answers, `${u.body?.remembered?.status}: ${u.body?.remembered?.reason ?? ""}`);
+  let hr = null;
+  for (let i = 0; i < 4 && hr?.body?.source !== "store"; i++) {
+    if (i) await sleep(20_000);
+    hr = await get(`/api/intraday/${encodeURIComponent(KEEP)}?interval=60m&days=60`);
+  }
+  const src = (await get("/api/bars/source")).body ?? {};
+  console.log(`  ${KEEP} hourly: HTTP ${hr.status}, ${hr.body?.timestamps?.length ?? 0} candle(s) from ${hr.body?.source ?? "?"}`);
+  if (src.hourly) check(`${KEEP}'s hourly candles come from the store`, hr.status === 200 && hr.body?.source === "store" && hr.body.timestamps?.length > 100, `${hr.body?.source}, ${hr.body?.timestamps?.length ?? 0}`);
+  const lq = await fetch(`${BASE}/api/quotes/live`, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify({ symbols: [KEEP] }) });
+  const q = ((await lq.json().catch(() => null))?.quotes ?? [])[0];
+  console.log(`  ${KEEP} live quote: ${q?.last > 0 ? "priced" : "not priced"} by ${q?.source ?? "?"}`);
+  check(`${KEEP}'s live quote is FMP's`, q?.source === "fmp" && q.last > 0, q?.source ?? "none");
+  const k1 = (await get("/api/bars/kept")).body ?? {};
+  check("the asks were counted", (k1.asked ?? 0) >= (k0.asked ?? 0) + 2, `${k0.asked ?? 0} → ${k1.asked ?? 0}`);
   await finish();
 }
 

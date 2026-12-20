@@ -1210,40 +1210,75 @@ Each step follows the usual pattern:
        - **Decided by the user (2026-12-20): no prices, as planned.** Yahoo goes completely. A name FMP doesn't carry
          shows "no prices: FMP has none" and leaves the universe's lists, kept for lookups, as Bucharest's did. The
          other choices were Yahoo kept for FMP's gaps only, and Yahoo's bars stored for them.
-   - **Part 2, designed** (the store keeps what viz asks for):
-     - **`kept_series`** (migration 031): each name viz asked for that FMP has and no listing holds:
-       - FMP's spelling;
-       - the calendar its bars are judged on;
-       - its status: `pending` until the worker's first fill, then `kept`, or `none` (FMP has nothing, asked again
-         after a week);
-       - when it was last asked for.
-
-       Not `stock_metadata`, which the Global Universe follows: a kept name is in no list and no alert.
-     - **`PriceService.KeepDailyBars`** answers for a batch of names, each with its spellings in order:
-       - `held`: the store has bars under one of them;
-       - `none` with "listed; FMP has no bars": a listing with no bars, the 467;
-       - `none`: FMP's quote knows none of them;
-       - otherwise the first spelling FMP quotes is recorded `pending`, and the call waits up to 40 s for the fill:
-         `kept` or `pending`.
-
-       Its calendar comes from FMP's quote and the spelling (`calendar.KeptSeriesExchange`): a listing by its
-       suffix, a US one as NYSE, an FX rate or crypto as theirs, a known index by its market. Anything else takes
-       `ANYDAY`: a day is final once it has ended everywhere (UTC−12), and every day can be a session.
-     - **The worker** (`reference.go`):
-       - fills `pending` names within seconds, through the jobs' own refresh: the whole history since 2003,
-         dividends, weeks and months by the one rule;
-       - then refreshes each `kept` name asked for in the last 180 days once a session, in its calendar's group, as
-         it does the reference series.
-     - **viz:**
-       - The hub asks for a keep when the copy misses a name: the async readers wait for it, the cached reader
-         doesn't.
-       - Then it syncs the copy and answers from it.
-       - It remembers which spelling was kept for the asked one (`BARS_DIR/kept.json`, read by `resolveHeld`), so
-         hourly bars, live quotes and the ledger find the name too.
-       - Until part 3, a name that isn't kept still gets Yahoo.
      - **Where it shows:** Data Management › "Names still on Yahoo" lists every name, its kind, what Yahoo answered,
        when, and FMP's answer. `verify-prod.yml what=bars action=yahoo-left` prints counts only.
      - Tests: `yahoo-left`.
+   - **Part 2, as built** (the store keeps what viz asks for):
+     - **`kept_series`** (migration 031) holds each name viz asked for that FMP has and no listing holds:
+       - FMP's spelling;
+       - the calendar its bars are judged on, and FMP's own exchange word;
+       - its status: `pending` until the worker's first fill, then `kept`, or `none` (FMP quoted it with no
+         history: asked again after a week);
+       - when it was added and last asked for.
+
+       It is not `stock_metadata`, which the Global Universe follows: a kept name is in no list and no alert.
+     - **`PriceService.KeepDailyBars`** (`apps/grpc/price_service/keep_daily.go`) takes up to 500 names, each with
+       up to 8 spellings in order, and answers each with the first spelling that settles it:
+       - `held`: the store has bars under it;
+       - `none`, "listed; FMP has no bars for it": a listing with no bars (the 467), asked of no one;
+       - `pending`: the first spelling FMP's batch quote knows, recorded for the worker;
+       - `none`, "FMP doesn't know it": FMP's quote knows no spelling, remembered for a day;
+       - `unasked`: FMP's quote didn't answer, or 200 new names were recorded in the last day (FMP's bandwidth is
+         shared with the jobs).
+
+       A call may wait up to 60 s for the fills of the names it recorded (`kept`, or `none` when FMP had no bars).
+       A name already pending isn't waited for again: the worker is behind or down, and a page asking again
+       shouldn't wait again. An ask for a kept name moves its `asked_at`.
+     - **The calendar** (`calendar.KeptSeriesExchange`, `calendar/kept.go`):
+       - FMP's `FOREX` or `CRYPTO` first, since `SOLUSD` reads as a dollar rate;
+       - then a series `SeriesExchange` knows;
+       - a common index by its market (`^FTSE` London, `^N225` Tokyo; a table of 50);
+       - a listing by its suffix;
+       - a US listing (no suffix, a US exchange) as NYSE.
+
+       Anything else takes `ANYDAY` (`calendar/series.go`): a day is final once it has ended everywhere (midnight at
+       UTC−12, plus the usual 40 minutes), every day can be a session, and its week ends Sunday.
+     - **The worker** (`apps/scheduler/internal/price/kept.go`, its own goroutine and FMP client at one request a
+       second, off with `REFERENCE_PRICES=0`):
+       - Every 5 s it fills up to 20 pending names through the jobs' refresh (`UpdateTickers` "daily"). For a
+         ticker with nothing stored, that is its whole history since 2003, its weeks and months by the one rule,
+         and its dividends.
+       - A name FMP answers without bars is `none` at once.
+       - A lone name whose fill fails three times is `none`. A batch that fails whole is FMP refusing or down: its
+         names stay pending, and the loop leaves FMP alone for an hour.
+       - Every 15 minutes it refreshes the kept names asked for in the last 180 days, once their calendar's session
+         bar is final, as the reference series are (`refreshGroup`, shared with `reference.go`).
+       - Its document, `app_documents` `kept_series`, holds counts only: the names are what someone looked at, and
+         the workflow logs are public. That is also why the names aren't in `reference_prices`.
+     - **Hourly:** `GetHourlyBars` finds a kept name by its calendar (a listing's or kept name's own calendar comes
+       before `SeriesExchange`). The exception is `ANYDAY`: FMP's hourly times are the market's own clock, which
+       isn't known there. FMP stamps `^FTSE`'s candles 08:00–16:00, London's.
+     - **viz** (`server/bars/keep.ts`):
+       - The Yahoo hub's two async readers (`fetchYahooPrices`, `fetchYahooPricesPaced`) ask for a keep when the
+         copy misses a name, and wait: up to 30 s for a new name's fill, then up to 20 s for the copy's sync.
+       - The cached reader (`readCachedPrices`) only starts the ask. A waiting reader that joins a queued ask makes
+         it wait.
+       - Asks from one moment go as one call. Spellings: the universe row's alert symbol and the FactSet code's
+         alert symbols first, then Yahoo's spellings as FMP spells them. An FX rate is asked only as written (the hub
+         inverts the other way), and nothing with `=`.
+       - Each outcome is remembered: a held or kept name's spelling for good, `none` for a day, `pending` for 2
+         minutes, `unasked` for 10. The lasting ones are in `BARS_DIR/kept.json`. `resolveHeld` reads the kept
+         spellings (`GC=F` → `GCUSD`), so hourly bars, live quotes and the ledger find the name too.
+       - A remembered name the copy lacks is synced, at most once a minute, not asked about again.
+       - Until part 3, a name that isn't kept still gets Yahoo.
+     - **Where it shows:** `GET /api/bars/kept` (counts and each name remembered) and Data Management › "Names
+       still on Yahoo" ("Kept on ask"). `POST /api/bars/kept/ask?name=` asks for one name now. `verify-prod.yml
+       what=bars action=keep` asks for `^FTSE` and a name nobody lists, then checks each:
+       - kept, and the hub answers its daily bars from 2010;
+       - its hourly candles from the store, its live quote from FMP;
+       - the other is `none`.
+     - Tests: `bars-keep`, `go test ./calendar` (`TestKeptSeriesExchange`, `TestAnyDayFinal`), price_service's
+       `TestKeep*`, the worker's `TestKept*`.
 
 Rough size:
 - step 1: two to three days;

@@ -305,6 +305,18 @@ first line still names the Next file they came from. How it fits together:
       switches are on (daily, hourly, quotes), each call that asks Yahoo itself and why (`{ yahoo: true, why }`: a
       source test in `yahoo-left` fails without one), and whether FMP has each name (`/api/bars/yahoo-left?fmp=1`).
       Data Management › "Names still on Yahoo" lists them; `verify-prod.yml what=bars action=yahoo-left` counts them.
+    - **The store keeps what viz asks for** (step 8 part 2): when the copy misses a name, the hub asks
+      `PriceService.KeepDailyBars` (`server/bars/keep.ts`; `apps/grpc/price_service/keep_daily.go`) under its FMP
+      spellings.
+      - A name FMP's quote knows and no listing holds goes into `kept_series` (migration 031, not `stock_metadata`:
+        in no list, no alert). The worker fills its whole history within seconds and refreshes it every session
+        after (`apps/scheduler/internal/price/kept.go`), on the calendar `calendar.KeptSeriesExchange` gives it, or
+        `ANYDAY` for an unknown market.
+      - The async readers wait for the fill and the copy's sync; the cached reader only starts it.
+      - Outcomes are remembered in `BARS_DIR/kept.json`; `resolveHeld` reads the kept spellings (`GC=F` → `GCUSD`),
+        so hourly and live quotes follow.
+      - A listing without bars (the 467 FMP doesn't carry) is `none`, never asked of FMP.
+      - `GET /api/bars/kept`; check: `verify-prod.yml what=bars action=keep`. Tests: `bars-keep`.
     - Chart says' nightly run reads its Global names from the copy where the hub would answer from it
       (`storeDailySymbol`), else from the Yahoo cache files, which aren't refreshed for names the copy answers.
     - One file per ticker and kind (`format.ts`: raw typed arrays), and a manifest (`store.ts`).
