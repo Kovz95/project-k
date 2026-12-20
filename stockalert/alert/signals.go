@@ -225,6 +225,7 @@ var sideRules = map[string]sideRule{
 	"fib_direction":              {signed: true},     // 1 the swing went up, -1 down
 	"cusum_mean":                 {signed: true},     // 1 the returns' mean shifted up, -1 down
 	"cusum_vol":                  {undirected: true}, // volatility up or down: no way for the price
+	"base_break":                 {signed: true},     // 1 a break up out of a base, -1 down
 	"cross":                      {upFn: "crossover", downFn: "crossunder"},
 	"macd_sr_new_level":          {upFn: "macd_sr_new_support", downFn: "macd_sr_new_resistance"},
 	"auto_trendline_cross_any":   {byClose: true},
@@ -366,6 +367,7 @@ var higherIsUp = map[string]bool{
 	"frac_diff":      true, // the price above its long-memory weighting, as a return
 	// Heikin-Ashi: green is up, and a green streak counts up; a Fibonacci swing that went up
 	"ha_color": true, "ha_flip": true, "ha_streak": true, "fib_direction": true, "cusum_mean": true,
+	"base_break": true,
 }
 
 // events fire at 1 and have one direction.

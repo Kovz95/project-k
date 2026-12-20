@@ -3366,6 +3366,72 @@
    ]
   },
   {
+   "id": "bases/base_in",
+   "label": "In a Base",
+   "expression": "base_open(126, 50, 40)[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "base_open(126, 50, 40)",
+     "onPrice": false
+    }
+   ]
+  },
+  {
+   "id": "bases/base_long",
+   "label": "In a Base for at Least N Bars",
+   "expression": "base_bars(126, 50, 40)[-1] >= 252",
+   "alertIndicators": [
+    {
+     "expr": "base_bars(126, 50, 40)",
+     "onPrice": false
+    }
+   ]
+  },
+  {
+   "id": "bases/base_near_top",
+   "label": "In a Base, Close Near Its Top",
+   "expression": "base_top_pct(126, 50, 40)[-1] <= 2",
+   "alertIndicators": [
+    {
+     "expr": "base_top_pct(126, 50, 40)",
+     "onPrice": false
+    }
+   ]
+  },
+  {
+   "id": "bases/base_near_bottom",
+   "label": "In a Base, Close Near Its Bottom",
+   "expression": "base_bottom_pct(126, 50, 40)[-1] <= 2",
+   "alertIndicators": [
+    {
+     "expr": "base_bottom_pct(126, 50, 40)",
+     "onPrice": false
+    }
+   ]
+  },
+  {
+   "id": "bases/base_break_up",
+   "label": "Breaks Out of a Base Up",
+   "expression": "base_break(126, 50, 40)[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "base_break(126, 50, 40)",
+     "onPrice": false
+    }
+   ]
+  },
+  {
+   "id": "bases/base_break_down",
+   "label": "Breaks Out of a Base Down",
+   "expression": "base_break(126, 50, 40)[-1] < 0",
+   "alertIndicators": [
+    {
+     "expr": "base_break(126, 50, 40)",
+     "onPrice": false
+    }
+   ]
+  },
+  {
    "id": "squeeze/squeeze_on",
    "label": "Squeeze On (compressed)",
    "expression": "squeeze_on(bb_length=20, bb_mult=2, kc_length=20, kc_mult=1.5)[-1] == 1"

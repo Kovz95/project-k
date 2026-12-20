@@ -90,6 +90,8 @@ export type ConditionCategory =
   | "fibonacci"
   // Charts' Change Points (CUSUM), its alarms (indicator-gaps-plan.md step 5)
   | "cusum"
+  // Charts' Bases, read as known on each bar (indicator-gaps-plan.md step 5)
+  | "bases"
   | "squeeze"
   | "indicator_cross"
   | "converging"
@@ -1008,6 +1010,12 @@ export type ConditionParams = {
   cusumK?: number;
   cusumH?: number;
   cusumBase?: number;
+  // Bases (Charts' shortest base for the alert's bar size, Max height % of normal range, Max height % of price)
+  baseMinBars?: number;
+  baseTightness?: number;
+  baseMaxHeight?: number;
+  baseLength?: number; // bars a base has run, at least
+  basePct?: number; // the close within this % of an edge
   // TTM Squeeze
   sqBbLength?: number;
   sqBbMult?: number;
@@ -3456,6 +3464,25 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
           return "";
       }
     }
+    case "bases": {
+      const args = `${params.baseMinBars ?? 126}, ${params.baseTightness ?? 50}, ${params.baseMaxHeight ?? 40}`;
+      switch (type) {
+        case "base_in":
+          return `base_open(${args})[-1] > 0`;
+        case "base_long":
+          return `base_bars(${args})[-1] >= ${params.baseLength ?? 252}`;
+        case "base_near_top":
+          return `base_top_pct(${args})[-1] <= ${params.basePct ?? 2}`;
+        case "base_near_bottom":
+          return `base_bottom_pct(${args})[-1] <= ${params.basePct ?? 2}`;
+        case "base_break_up":
+          return `base_break(${args})[-1] > 0`;
+        case "base_break_down":
+          return `base_break(${args})[-1] < 0`;
+        default:
+          return "";
+      }
+    }
     case "cusum": {
       const args = `${params.cusumK ?? 0.5}, ${params.cusumH ?? 5}, ${params.cusumBase ?? 100}`;
       switch (type) {
@@ -3691,7 +3718,7 @@ export function conditionEntryLabel(entry: ConditionEntry): string {
     "coppock", "elder_ray", "klinger", "hist_vol", "squeeze",
     "bb_pctb", "bb_width", "drawdown", "eff_ratio", "vhf",
     "minmax", "iqr_pos", "rank_roc", "pctl_disp", "persistence",
-    "reg_slope", "reg_resid", "hurst", "half_life", "autocorr", "trend_template", "frac_diff", "heikin_ashi", "fibonacci", "cusum",
+    "reg_slope", "reg_resid", "hurst", "half_life", "autocorr", "trend_template", "frac_diff", "heikin_ashi", "fibonacci", "cusum", "bases",
     "indicator_cross", "converging", "rolling_extreme", "indicator_trend", "arithmetic", "event_timing",
     "indicator_response",
     "td_demarker", "td_rei", "td_sequential", "td_tdst", "td_combo",

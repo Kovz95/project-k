@@ -385,8 +385,9 @@ func TestCatalogDrawReadsAsTheEngine(t *testing.T) {
 				if !sameSeries(base, want) || readOnRich(fn, kw, alt) || choiceRead() {
 					readBy[key] = true
 				} else if d, ok := s.def.(float64); ok && d == math.Trunc(d) && d > 1 {
-					// A cap (max_levels) shows only when it binds: try the smallest.
-					if low, err := series(fmt.Sprintf("%s(%s=1)", fn, kw)); err == nil && !sameSeries(base, low) {
+					// A cap (max_levels) shows only when it binds: try the smallest, on the long walk too (Bases' max_height:
+					// the wavy bars' bases are under 1% tall).
+					if low, err := series(fmt.Sprintf("%s(%s=1)", fn, kw)); err == nil && !sameSeries(base, low) || readOnRich(fn, kw, 1.0) {
 						readBy[key] = true
 					}
 				}

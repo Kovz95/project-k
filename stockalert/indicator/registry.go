@@ -295,6 +295,12 @@ func newBaseRegistry() *Registry {
 	// Charts' start-dependent tools (step 5): the CUSUM change points' alarms (cusum.go)
 	r.Register("cusum_mean", CusumMean)
 	r.Register("cusum_vol", CusumVol)
+	// Bases, read as known on each bar (bases.go)
+	r.Register("base_open", BaseOpen)
+	r.Register("base_bars", BaseBars)
+	r.Register("base_top_pct", BaseTopPct)
+	r.Register("base_bottom_pct", BaseBottomPct)
+	r.Register("base_break", BaseBreak)
 
 	// Generic transforms (transforms.go) — operate on any nested indicator/column
 	r.Register("crossover", Crossover)

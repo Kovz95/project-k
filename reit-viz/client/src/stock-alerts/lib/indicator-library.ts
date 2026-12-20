@@ -575,6 +575,18 @@ const CURATED_LIBRARY: { group: string; indicators: CuratedEntry[] }[] = [
         ],
       },
       {
+        key: "bases",
+        description: "Charts' Bases: long sideways stretches, where the closes stay in a box much shorter than the stock's own typical move would cover in that time (Max height, % of that range), no taller than a share of the price, without a steady climb or slide. Read on each bar as known then: one base at a time, a break when a close leaves the box by more than a typical bar's move, and a break that soon comes back inside is a failed one, after which the base goes on. The walk carries its base from the first bar, so an alert reads the name's whole stored history, as Charts draws it. The shortest base is in the alert's bars: 126 daily, 52 weekly, 24 monthly.",
+        signals: [
+          { value: "base_in", label: "In a Base", example: "base_open(126, 50, 40)[-1] > 0" },
+          { value: "base_long", label: "In a Base for at Least N Bars", example: "base_bars(126, 50, 40)[-1] >= 252" },
+          { value: "base_near_top", label: "In a Base, Close Near Its Top", example: "base_top_pct(126, 50, 40)[-1] <= 2" },
+          { value: "base_near_bottom", label: "In a Base, Close Near Its Bottom", example: "base_bottom_pct(126, 50, 40)[-1] <= 2" },
+          { value: "base_break_up", label: "Breaks Out of a Base Up", example: "base_break(126, 50, 40)[-1] > 0" },
+          { value: "base_break_down", label: "Breaks Out of a Base Down", example: "base_break(126, 50, 40)[-1] < 0" },
+        ],
+      },
+      {
         key: "cusum",
         description: "Charts' Change Points (CUSUM): each bar's log return, standardized against an average of the returns before it (its baseline, half-life 100 bars), feeds running sums for a shift in the mean and one in the volatility, each losing k a bar; one above h is an alarm, after which the sums start again and the next 5 bars test nothing. The sums carry every bar since the first, so an alert reads the name's whole stored history, as Charts draws it.",
         signals: [

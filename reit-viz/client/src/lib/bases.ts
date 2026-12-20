@@ -92,7 +92,56 @@ const FAR_OUT = 0.5;
 /** …or its time outside, failed breaks included, reaches this share of the base's length (at least 5 bars). */
 const PATIENCE = 0.1;
 
+/** A series with more than this share of its closes not above 0 lives around or below zero: heights are in %, so it
+ *  has no bases. */
+const BAD_SHARE = 0.02;
+
 export function computeBases(closes: number[], config: Partial<BaseConfig> & { minBars: number }): BasesOut {
+  if (closes.filter((c) => !(c > 0)).length > closes.length * BAD_SHARE) return { bases: [], events: [] };
+  return walkBases(closes, config);
+}
+
+/** What each bar knew about the base, as the alert engine's base_* functions read it (indicator-gaps-plan.md step 5,
+ *  `stockalert/indicator/bases.go`): from the walk's events up to the bar, never a box a later failed break widened.
+ *  null where computeBases on the bars up to it has nothing for the series around zero. */
+export interface BaseReading {
+  /** In a base: confirmed, or back inside after a break that failed. */
+  open: boolean;
+  /** Bars since the base's first bar, this one included (0 outside a base). */
+  bars: number;
+  /** From the close up to the top and down to the bottom, in % of the close (NaN outside a base or without a close
+   *  above 0). Slightly negative when the close is beyond an edge by less than a break. */
+  topPct: number;
+  bottomPct: number;
+  /** 1 on the bar of a break up, -1 down (a break that later fails included), else 0. */
+  brk: number;
+}
+
+export function baseReadings(closes: number[], config: Partial<BaseConfig> & { minBars: number }): (BaseReading | null)[] {
+  const { events } = walkBases(closes, config);
+  const out: (BaseReading | null)[] = [];
+  let bad = 0, e = 0, open = false, startIdx = 0, top = NaN, bottom = NaN;
+  for (let t = 0; t < closes.length; t++) {
+    let brk = 0;
+    for (; e < events.length && events[e].idx === t; e++) {
+      const ev = events[e];
+      open = ev.kind === "confirmed" || ev.kind === "failed";
+      if (ev.kind === "up") brk = 1;
+      else if (ev.kind === "down") brk = -1;
+      startIdx = ev.startIdx; top = ev.top; bottom = ev.bottom;
+    }
+    const c = closes[t];
+    if (!(c > 0)) bad++;
+    if (bad > (t + 1) * BAD_SHARE) { out.push(null); continue; }
+    out.push(open
+      ? { open, bars: t - startIdx + 1, topPct: c > 0 ? ((top - c) / c) * 100 : NaN, bottomPct: c > 0 ? ((c - bottom) / c) * 100 : NaN, brk }
+      : { open, bars: 0, topPct: NaN, bottomPct: NaN, brk });
+  }
+  return out;
+}
+
+/** The walk itself: what was known on each bar. The rule about series around zero is the callers'. */
+function walkBases(closes: number[], config: Partial<BaseConfig> & { minBars: number }): BasesOut {
   const cfg = { ...BASE_DEFAULTS, ...config };
   const minBars = Math.max(10, Math.round(cfg.minBars));
   const maxHeight = Math.log(1 + cfg.maxHeightPct / 100);
@@ -100,8 +149,6 @@ export function computeBases(closes: number[], config: Partial<BaseConfig> & { m
   const bases: PriceBase[] = [];
   const events: BaseEvent[] = [];
   if (n < minBars) return { bases, events };
-  // Heights are in %, so a series that lives around or below zero has no bases.
-  if (closes.filter((c) => !(c > 0)).length > n * 0.02) return { bases, events };
 
   // Log closes (a bad print carries the previous close), |move| and regression prefix sums.
   const y = new Float64Array(n);

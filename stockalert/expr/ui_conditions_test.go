@@ -52,6 +52,8 @@ var uiConditionsRare = map[string]string{
 	"cusum/cusum_mean_up":        "a CUSUM alarm at the default threshold (5σ of drift-adjusted sums) comes a few times a year at most",
 	"cusum/cusum_mean_down":      "a CUSUM alarm at the default threshold (5σ of drift-adjusted sums) comes a few times a year at most",
 	"cusum/cusum_vol_up":         "a CUSUM alarm at the default threshold (5σ of drift-adjusted sums) comes a few times a year at most",
+	"bases/base_break_up":        "a break out of a base of 126 bars or more comes a few times a decade",
+	"bases/base_break_down":      "a break out of a base of 126 bars or more comes a few times a decade",
 }
 
 // Conditions allowed to hold on none of the bars checked, and why. A new entry

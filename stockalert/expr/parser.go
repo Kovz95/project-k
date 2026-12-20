@@ -509,6 +509,17 @@ func remapPositionalParams(op *Operand) {
 		}
 	}
 
+	// base_*(min_bars, tightness, max_height): Charts' Bases' shortest base, Max height (% of normal range) and Max
+	// height (% of price) (indicator/bases.go).
+	if strings.HasPrefix(ind, "base_") {
+		for src, dst := range map[string]string{"period": "min_bars", "_pos_1": "tightness", "_pos_2": "max_height"} {
+			if v, ok := op.Params[src]; ok {
+				op.Params[dst] = v
+				delete(op.Params, src)
+			}
+		}
+	}
+
 	// macd_sr_*(fast, slow, signal, lookback) — the MACD support/resistance
 	// family shares one positional layout (see indicator/macd_sr.go).
 	if strings.HasPrefix(ind, "macd_sr_") {

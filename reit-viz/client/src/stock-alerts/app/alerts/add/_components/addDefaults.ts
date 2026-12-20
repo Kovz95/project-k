@@ -581,6 +581,13 @@ export function resolveParamsForAdd(
     if (p.haSmooth !== "none") p.haPeriod = p.haPeriod ?? 10;
     if (type === "ha_streak_green" || type === "ha_streak_red") p.haStreak = p.haStreak ?? 3;
   }
+  if (category === "bases") {
+    p.baseMinBars = p.baseMinBars ?? 126;
+    p.baseTightness = p.baseTightness ?? 50;
+    p.baseMaxHeight = p.baseMaxHeight ?? 40;
+    if (type === "base_long") p.baseLength = p.baseLength ?? 252;
+    if (type === "base_near_top" || type === "base_near_bottom") p.basePct = p.basePct ?? 2;
+  }
   if (category === "cusum") {
     p.cusumK = p.cusumK ?? 0.5;
     p.cusumH = p.cusumH ?? 5;

@@ -5335,6 +5335,20 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
               </>
             )}
 
+            {category === "bases" && (
+              <>
+                <NumberField paramKey="baseMinBars" label="Shortest base (bars: 126 daily, 52 weekly, 24 monthly, 140 hourly)" params={params} setParams={setParams} min={10} max={1000} defaultValue={126} />
+                <NumberField paramKey="baseTightness" label="Max height (% of normal range)" params={params} setParams={setParams} min={10} max={100} defaultValue={50} />
+                <NumberField paramKey="baseMaxHeight" label="Max height (% of price)" params={params} setParams={setParams} min={2} max={200} defaultValue={40} />
+                {type === "base_long" && (
+                  <NumberField paramKey="baseLength" label="Bars in the base, at least" params={params} setParams={setParams} min={10} max={5000} defaultValue={252} />
+                )}
+                {(type === "base_near_top" || type === "base_near_bottom") && (
+                  <NumberField paramKey="basePct" label="Close within (% of the close)" params={params} setParams={setParams} min={0} max={50} step="0.5" defaultValue={2} />
+                )}
+              </>
+            )}
+
             {category === "cusum" && (
               <>
                 <NumberField paramKey="cusumK" label="Drift k (σ a bar the sums lose)" params={params} setParams={setParams} min={0.1} max={2} step="0.1" defaultValue={0.5} />

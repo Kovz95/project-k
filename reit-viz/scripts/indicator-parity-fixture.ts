@@ -21,6 +21,7 @@ import { computeLines, type OhlcBar } from "@/lib/indicatorCompute";
 import { computeSMA, computeEMA, computeHMA, computePSAR, computeSupertrend, rollingAutocorrOfSeries, computeHeikinAshi, computeHASignals, type HASmoothType } from "@/lib/indicators";
 import { computeFibSwing, fibLevelPrices, nearestFibLevel } from "@/lib/fibAnalysis";
 import { computeCusumChangePoints } from "@/lib/adaptiveModels";
+import { baseReadings, type BaseReading } from "@/lib/bases";
 import { atrLine, obvLine, stochLines, vwapLine } from "@/lib/candleIndicators";
 import { candleMaOptions, computeMaByType, type MaType } from "@/lib/maEngine";
 import type { HandoffIndicator } from "@/lib/chartIndicatorHandoff";
@@ -260,7 +261,23 @@ const cusumCase = (up: "meanUp" | "volUp", down: "meanDown" | "volDown") => (bar
   return { label: `adaptiveModels.computeCusumChangePoints(closes, ${dk}, ${dh}, ${db}) ${up} / ${down}`, values };
 };
 
+/** Charts' Bases read on each bar as known then (bases.baseReadings: its walk's events up to the bar). */
+const basesCase = (pick: (r: BaseReading) => number) => (bars: OhlcBar[], expr: string): Custom => {
+  const k = kw(expr), a = Object.keys(k).length ? [] : args(expr);
+  const [minBars, tight, maxH] = [Number(k.min_bars ?? a[0] ?? 126), Number(k.tightness ?? a[1] ?? 50), Number(k.max_height ?? a[2] ?? 40)];
+  const reads = baseReadings(bars.map((b) => b.close), { minBars, maxTightness: tight / 100, maxHeightPct: maxH });
+  return {
+    label: `bases.baseReadings(closes, { minBars: ${minBars}, maxTightness: ${tight / 100}, maxHeightPct: ${maxH} })`,
+    values: reads.map((r) => { const v = r ? pick(r) : NaN; return Number.isFinite(v) ? v : null; }),
+  };
+};
+
 const CUSTOM: Record<string, (bars: OhlcBar[], expr: string) => Custom> = {
+  base_open: basesCase((r) => (r.open ? 1 : 0)),
+  base_bars: basesCase((r) => r.bars),
+  base_top_pct: basesCase((r) => r.topPct),
+  base_bottom_pct: basesCase((r) => r.bottomPct),
+  base_break: basesCase((r) => r.brk),
   cusum_mean: cusumCase("meanUp", "meanDown"),
   cusum_vol: cusumCase("volUp", "volDown"),
   ha_color: haCase("color"),
@@ -480,6 +497,11 @@ export const CASES: { id: string; expression: string }[] = [
   // Charts' Change Points (CUSUM) as its alarms (indicator-gaps-plan.md step 5).
   ...["cusum_mean()", "cusum_vol()", "cusum_mean(0.5, 5, 100)", "cusum_vol(0.5, 5, 100)", "cusum_mean(k=0.3, h=3, baseline=50)",
     "cusum_vol(k=0.3, h=3, baseline=50)", "cusum_mean(0.2, 2, 30)", "cusum_vol(0.2, 2, 30)"].map((expression) => ({ id: "cusum", expression })),
+  // Charts' Bases, read on each bar as known then (indicator-gaps-plan.md step 5).
+  ...["base_open()", "base_bars()", "base_break()", "base_open(40)", "base_bars(30, 60, 25)", "base_break(20, 70, 30)",
+    "base_top_pct(30, 60, 30)", "base_bottom_pct(30, 60, 30)", "base_open(min_bars=20, tightness=80, max_height=15)",
+    "base_break(min_bars=20, tightness=80, max_height=15)", "base_top_pct(min_bars=52, tightness=50, max_height=40)"]
+    .map((expression) => ({ id: "bases", expression })),
   ...["percentile(252, 50)", "percentile(timeperiod=63, percentile=80)", "percentile(timeperiod=40, percentile=20, method='nearest')"].map((expression) => ({ id: "pctl_bands", expression })),
   ...["reg_residual(63)", "reg_residual(timeperiod=20)"].map((expression) => ({ id: "reg_resid", expression })),
   ...["hurst(252)", "hurst(timeperiod=60)"].map((expression) => ({ id: "hurst", expression })),
