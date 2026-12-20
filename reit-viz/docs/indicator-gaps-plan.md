@@ -1,8 +1,8 @@
 # The last indicator gaps: five that differ, twelve that can't be alerted on, two price sources
 
 Status: 2026-12-20. Step 4 is live: part 1 (Fractal Trendlines, PR #132) and part 2 (Heikin-Ashi and Fibonacci,
-PR #133), §8. Step 5 part 1 (CUSUM) is in PR #134 and part 2 (Bases) in PR #135; parts 3 and 4 (HARSI MTF's decile and
-Major Levels) need each bar's date in the browser's engine first. Step 1 (gap 3) is live (PR #55, §8); step 2 (gap 5, measure) is live (PR #58, §8), with Australia's dates, Anzac Day, Chile's stand-ins and the alert database's split histories fixed, and Mexico's and Argentina's closes left as they are. Step 3 is replaced by `one-price-source-plan.md` (2026-12-17: FMP for every bar, full history, the same start everywhere); steps 4–7 follow it, on the one store. It follows `indicator-set-parity-plan.md`, whose nine steps are live.
+PR #133), §8. Step 5 parts 1 (CUSUM, PR #134) and 2 (Bases, PR #135) are live; part 3 (HARSI MTF's deciles, with each
+bar's date in the browser's engine) is in a PR, and part 4 (Major Levels) follows it. Step 1 (gap 3) is live (PR #55, §8); step 2 (gap 5, measure) is live (PR #58, §8), with Australia's dates, Anzac Day, Chile's stand-ins and the alert database's split histories fixed, and Mexico's and Argentina's closes left as they are. Step 3 is replaced by `one-price-source-plan.md` (2026-12-17: FMP for every bar, full history, the same start everywhere); steps 4–7 follow it, on the one store. It follows `indicator-set-parity-plan.md`, whose nine steps are live.
 That plan's list (`shared/indicatorCatalog.json`) still has three kinds of gap:
 - 5 `differs` entries (gap 3);
 - 12 `never` entries (gap 4);
@@ -625,7 +625,7 @@ list entries go from `never` to `same`, and Add Alert gains a condition for each
   in the window or inside it is skipped (Fibonacci); `indicator-catalog` holds Charts' swing to the same rule. Both Go
   tests fail on the old rules.
 
-### Step 5 part 1 (gap 4, batch 2: CUSUM), 2026-12-20: built
+### Step 5 part 1 (gap 4, batch 2: CUSUM), 2026-12-20: live (PR #134)
 
 Charts' Change Points (CUSUM) is read as the alert engine's `cusum_mean` and `cusum_vol` (`stockalert/indicator/cusum.go`),
 Charts' numbers to the bit, and the list's `cusum` entry goes from `never` to `same`. It is the first of batch 2's
@@ -651,8 +651,10 @@ both sides now read every name from its first stored bar.
 - **Proof:** 8 parity cases from `computeCusumChangePoints` at three settings (the defaults written both ways), with alarms both ways on every set (up to
   29 μ+ and 23 μ− on the cent-priced one). Go: `TestCusumLeavesOutAMissingClose` (a NaN or 0 close is as if the bar
   weren't there) and the cut-series test.
+- **On prod after the deploy (22:50 UTC):** `what=indicators` ran the 8 cases on 1,193,520 bars, 0 differ (111 `same`
+  entries); `what=onesource` agrees; the checker passed 167/167 with no writes.
 
-### Step 5 part 2 (gap 4, batch 2: Bases), 2026-12-20: built
+### Step 5 part 2 (gap 4, batch 2: Bases), 2026-12-20: live (PR #135)
 
 Charts' Bases is read on each bar as known then, as the alert engine's `base_open`, `base_bars`, `base_top_pct`,
 `base_bottom_pct` and `base_break` (`stockalert/indicator/bases.go`), Charts' numbers to the bit. The list's `bases`
@@ -679,3 +681,5 @@ entry goes from `never` to `same`.
   missing close carried as Charts carries it. Both rules' tests fail on the old ones. `indicator-catalog` holds
   `baseReadings` to `computeBases` on the bars up to each bar, through a run of zeros. The draw test now tries a cap's
   smallest value on its long walk too: the wavy bars' bases are under 1% tall, so `max_height` showed nowhere.
+- **On prod after the deploy (23:10 UTC):** `what=indicators` ran the 11 cases on 1,316,613 bars, 0 differ (112 `same`
+  entries); `what=onesource` agrees; the checker passed 167/167 with no writes.
