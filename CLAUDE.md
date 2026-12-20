@@ -289,7 +289,8 @@ first line still names the Next file they came from. How it fits together:
       the forming candle is never stored. viz asks through `GET /api/bars/hourly/:ticker` (`server/bars/hourly.ts`,
       the hub's name mapping, FX inverted where held the other way). Check: `verify-prod.yml what=bars
       action=hourly`. A tail whose overlap moved over 2% (a split: FMP's hourly is adjusted) fills the name again.
-      **3b:** with the `hourly` switch on (`BARS_DIR/source.json`, `action=hourly-on` / `hourly-off`),
+      **3b:** with the `hourly` switch on (`BARS_DIR/source.json`, `action=hourly-on` / `hourly-off`; on in
+      production since 2026-12-20 00:25 UTC),
       `/api/intraday` answers a 60m ask for a name the store keeps from it
       (`setStoreHourlySource` in `server/intradayPrices.ts`, `intradayFromStore`), Yahoo the rest, never viz's FMP.
       Every answer carries each bar's session day (`days`, `source`), and every hourly reader joins bars to days by

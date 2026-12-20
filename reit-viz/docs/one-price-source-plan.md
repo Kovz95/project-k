@@ -1083,6 +1083,19 @@ Each step follows the usual pattern:
          - Names Yahoo answers keep Yahoo's own last bar, forming or not, until step 8.
          - Tests: `hourly-store` (the fetcher keeps the forming hour apart and drops it with the data; the source
            draws it with epoch-second times).
+         - Deployed 2026-12-20 00:24 UTC (PR #119). **The hourly switch went on at 00:25 UTC** (`action=hourly-on`,
+           6/6). The 11 sampled names, all held by the store, were answered from it with its own candles: 5,072 of
+           5,072 closes.
+         - Throwaway-branch probe, 18/18:
+           - BTC-USD (trading on a Sunday) came from the store with the hour in progress apart, after the last closed
+             candle. Charts at 1H drew it as "Hour forming" and the panes drew. Back on daily, no hour tag.
+           - ^GSPC, AAPL and SPY had no hour in progress while New York was shut.
+           - Direction Ranks' sheet scored and drew its hourly, daily and weekly charts on the store's bars.
+           - No console errors, saved state unchanged.
+         - Checker: 167/167.
+         - Left to see in a session (Monday 12-21): a US name's hour forming on 1H, and Direction Ranks' first hourly
+           runs on the store.
+         - `action=hourly-off` undoes the switch.
      - **3d, retire** `data/intraday-store` and the FMP half of `server/intradayPrices.ts`, once the switch has held.
 8. **Close it:** Yahoo removed; the source test; `what=onesource`; this doc's "as built", CLAUDE.md, and the gaps
    plan's steps 4–7 rebased on the one store.
