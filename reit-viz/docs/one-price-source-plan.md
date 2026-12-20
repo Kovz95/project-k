@@ -1336,7 +1336,13 @@ Each step follows the usual pattern:
        - A page probe passed 8 of 8, with no write: the Global Universe line counts 477 of 477, Charts' "No data" mark on
          such a name gives the reason, and Data Management says Yahoo is off.
        - The checker passed 167 of 167, `what=universe` 10 of 10, and `action=yahoo-left` 7 of 7.
-       - That ledger called the 477 "retired from the alert database". It now counts them as "no prices" (PR #125).
+       - That ledger called the 477 "retired from the alert database". It now counts them as "no prices" (PR #125,
+         live 04:20: 472 no prices, 2 retired).
+       - **Found while building 3b**, live since the store switch (2026-12-19): `/api/yahoo-prices/bars` and `/closes`
+         (research pages' group loads) and the basket readers cut up to 15 zero-volume newest bars. That was meant for
+         Yahoo's padding of dead names, but it also cut every store series without volume. `^VIX` and `^TNX` ended on
+         2026-11-27 there, against 12-18 on the single-name route. Fixed by PR #126 (04:35 UTC; store answers whole):
+         `what=bars action=tail` passed 6 of 6, and the checker 167 of 167.
        - The price extension's first new session without Yahoo is Monday 12-21's (the 22:15 UTC run): check it with
          `what=valuation`.
 
