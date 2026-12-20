@@ -3691,9 +3691,12 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         );
         // On a custom axis (frequency switch), any previously-saved visible
         // range points at daily logical indexes — refit to the new axis.
-        if (spacerTimes?.length) chart.timeScale().fitContent();
+        // A daily axis of the name's own (ChartArea, lib/chartBars.ts) changes with the name: the view keeps its zoom
+        // and right edge, as on the date axis, and is fitted only when the frequency changes (ChartArea).
+        if (spacerTimes?.length && (chartConfig as { frequency?: string })?.frequency !== "daily") chart.timeScale().fitContent();
       } catch {}
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chartReady, fullDates, spacerTimes]);
 
   // Store last known pointer position so we can re-extract values after scroll/zoom

@@ -39,12 +39,12 @@ export const STORE_OFF = "no prices: the copy of the alert price store is off he
 
 // The copy of the alert price store answers (server/bars installs its reader at boot): a name it holds, once its first
 // sync has finished, else null.
-export type StorePriceSource = (ticker: string, sym: string) => YahooPriceData | null;
+export type StorePriceSource = (ticker: string, sym: string, since?: string) => YahooPriceData | null;
 let storeSource: StorePriceSource | null = null;
 export function setStorePriceSource(source: StorePriceSource | null): void {
   storeSource = source;
 }
-const fromStore = (ticker: string, sym: string): YahooPriceData | null => (storeSource ? storeSource(ticker, sym) : null);
+const fromStore = (ticker: string, sym: string, since?: string): YahooPriceData | null => (storeSource ? storeSource(ticker, sym, since) : null);
 // Step 8 part 2: a name the copy misses is asked of the store (server/bars/keep.ts), which keeps it when FMP has it;
 // the copy then answers. `wait`: the caller waits for a new name's fill (the async readers); the cached reader
 // doesn't (its next read finds it).
@@ -64,10 +64,10 @@ function noPrices(ticker: string, sym: string): Error {
   try { why = keeperWhy?.(ticker, sym) || NO_PRICES; } catch { /* the plain answer */ }
   return new Error(why);
 }
-async function keptFromStore(ticker: string, sym: string): Promise<YahooPriceData | null> {
+async function keptFromStore(ticker: string, sym: string, since?: string): Promise<YahooPriceData | null> {
   if (!storeKeeper) return null;
   try {
-    return (await storeKeeper(ticker, sym, true)) ? fromStore(ticker, sym) : null;
+    return (await storeKeeper(ticker, sym, true)) ? fromStore(ticker, sym, since) : null;
   } catch {
     return null;
   }
@@ -181,6 +181,17 @@ export async function fetchYahooPrices(ticker: string, _forceRefresh = false): P
   const sym = resolvePriceSymbol(ticker);
   if (!sym) throw new Error("ticker is required");
   const stored = fromStore(ticker, sym) ?? (await keptFromStore(ticker, sym));
+  if (stored) return stored;
+  throw noPrices(ticker, sym);
+}
+
+/** A name's daily bars from the copy over its whole history (from its first stored bar, 2003 at the earliest), as
+ *  Charts draws them (/api/chart-bars, one-price-source-plan.md step 8 part 4): what an alert reads a `whole`
+ *  indicator from. The other readers answer from HISTORY_START, research's span (choice A1). */
+export async function fetchWholeHistory(ticker: string): Promise<YahooPriceData> {
+  const sym = resolvePriceSymbol(ticker);
+  if (!sym) throw new Error("ticker is required");
+  const stored = fromStore(ticker, sym, "") ?? (await keptFromStore(ticker, sym, ""));
   if (stored) return stored;
   throw noPrices(ticker, sym);
 }

@@ -321,7 +321,7 @@ export function registerBarsRoutes(app: Express, schedule: boolean): void {
   // The readers: only where the copy runs (production, or BARS_MIRROR=1). Elsewhere none is installed, and every
   // name has no prices (server/yahooPrices.ts and intradayPrices.ts say why).
   if (schedule) {
-    setStorePriceSource((ticker, sym) => storeAnswer(getStore(), ticker, sym, listingCurrency));
+    setStorePriceSource((ticker, sym, since) => storeAnswer(getStore(), ticker, sym, listingCurrency, since));
     setStoreKeeper(
       (ticker, sym, wait) => keeperInstance!.keep(sym || ticker, keepSpellingsOf(sym || ticker), wait),
       (ticker, sym) => noPricesWhy(keeperInstance!.remembered(sym || ticker), storeOn()),
