@@ -1463,7 +1463,17 @@ Each step follows the usual pattern:
          with no reading as 0. Alerts evaluate it correctly; only the reading shown beside a condition (the scan
          view's strip, Add Alert's test) shows none.
      - **Yield correlation** (`server/yieldCorr.ts`) asked FMP's daily history itself and fell back to Yahoo. It now
-       reads the copy's adjusted closes. Data Management's source health counts the names the store priced.
+       reads the copy's adjusted closes. Data Management's source health counts the names the store priced. Its first
+       build on the store is the nightly one at 23:30 UTC after #130: `/api/yc/health`'s `lastBuild.providers`.
+     - **#130 live 2026-12-20 19:41 UTC.** `what=onesource` from main: every bar and every `same` entry agree (the same
+       counts as above). The checker 167 of 167.
+     - **#131 live 2026-12-20 19:59 UTC:** the client's help text no longer says prices come from Yahoo (136 strings
+       in 58 files: "price only", "the alert price store", FMP's quotes). The clock sweep (`what=clock`): 170 page
+       loads, none failed, no writes. The checker 167 of 167; a run before that failed only its saved-state check, a
+       workspace saved at 20:05 by an open viz tab (its guard refused no workspace call).
+     - **Step 8 is done.** Every price viz shows or computes with is the alert price database's, through the copy of
+       the store; Yahoo is gone, and Charts reads each name's own bars over its whole history. Left to you: the 11
+       workbook names held on the workbook's prices (Data Management › "Workbook names' prices").
 
 Rough size:
 - step 1: two to three days;
