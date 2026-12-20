@@ -13,6 +13,7 @@
 // respected the level the historical fractals projected.
 
 import { finishRuleForDates, splitForming } from "@shared/formingPeriod";
+import { periodBars } from "@shared/periodBars";
 
 export interface FractalBar {
   time: string; // YYYY-MM-DD (lexically sortable)
@@ -58,39 +59,19 @@ const EMPTY: FractalTrendlines = {
  * onto the daily x-axis). Bars must be sorted ascending by time.
  */
 export function resampleWeekly(bars: FractalBar[]): FractalBar[] {
+  return resampleBy(bars, "weekly");
+}
+
+/** Weeks or months by the one period rule (shared/periodBars.ts: highest high, lowest low above 0), each dated to its
+ *  last daily bar, finished ones only. */
+function resampleBy(bars: FractalBar[], freq: "weekly" | "monthly"): FractalBar[] {
   if (!Array.isArray(bars) || bars.length === 0) return [];
-  const mondayKey = (dateStr: string): string => {
-    const d = new Date(dateStr + "T00:00:00Z");
-    if (Number.isNaN(d.getTime())) return dateStr;
-    const dow = (d.getUTCDay() + 6) % 7; // Mon=0 … Sun=6
-    d.setUTCDate(d.getUTCDate() - dow);
-    return d.toISOString().slice(0, 10);
-  };
-  const out: FractalBar[] = [];
-  let curKey = "";
-  let high = -Infinity;
-  let low = Infinity;
-  let lastTime = "";
-  const flush = () => {
-    if (lastTime && Number.isFinite(high) && Number.isFinite(low)) {
-      out.push({ time: lastTime, high, low });
-    }
-  };
-  for (const b of bars) {
-    const k = mondayKey(b.time);
-    if (k !== curKey) {
-      flush();
-      curKey = k;
-      high = -Infinity;
-      low = Infinity;
-    }
-    if (Number.isFinite(b.high)) high = Math.max(high, b.high);
-    if (Number.isFinite(b.low)) low = Math.min(low, b.low);
-    lastTime = b.time; // last daily bar seen in this week (input is ascending)
-  }
-  flush();
-  // Finished weeks only (F1, shared/formingPeriod.ts): the one still forming is no pivot an alert would read.
-  return splitForming(out, "weekly", finishRuleForDates(bars.slice(-60).map((b) => b.time))).final;
+  const highs = bars.map((b) => b.high), lows = bars.map((b) => b.low);
+  const out: FractalBar[] = periodBars({ dates: bars.map((b) => b.time), highs, lows, closes: highs }, freq)
+    .filter((p) => Number.isFinite(p.high) && Number.isFinite(p.low))
+    .map((p) => ({ time: p.last, high: p.high, low: p.low }));
+  // Finished periods only (F1, shared/formingPeriod.ts): the one still forming is no pivot an alert would read.
+  return splitForming(out, freq, finishRuleForDates(bars.slice(-60).map((b) => b.time))).final;
 }
 
 /**
@@ -100,31 +81,7 @@ export function resampleWeekly(bars: FractalBar[]): FractalBar[] {
  * Bars must be sorted ascending by time. Mirrors resampleWeekly.
  */
 export function resampleMonthly(bars: FractalBar[]): FractalBar[] {
-  if (!Array.isArray(bars) || bars.length === 0) return [];
-  const out: FractalBar[] = [];
-  let curKey = "";
-  let high = -Infinity;
-  let low = Infinity;
-  let lastTime = "";
-  const flush = () => {
-    if (lastTime && Number.isFinite(high) && Number.isFinite(low)) {
-      out.push({ time: lastTime, high, low });
-    }
-  };
-  for (const b of bars) {
-    const k = b.time.slice(0, 7); // YYYY-MM
-    if (k !== curKey) {
-      flush();
-      curKey = k;
-      high = -Infinity;
-      low = Infinity;
-    }
-    if (Number.isFinite(b.high)) high = Math.max(high, b.high);
-    if (Number.isFinite(b.low)) low = Math.min(low, b.low);
-    lastTime = b.time; // last daily bar seen in this month (input is ascending)
-  }
-  flush();
-  return splitForming(out, "monthly", finishRuleForDates(bars.slice(-60).map((b) => b.time))).final;
+  return resampleBy(bars, "monthly");
 }
 
 /**
@@ -218,6 +175,29 @@ export function computeFractalTrendlines(
   };
 }
 
+/**
+ * The line the tool draws on a chart ending at each bar, read at that bar: computeFractalTrendlines(bars up to t, n)'s
+ * resistance or support at its last point, for every t at once (a pivot at i is known at i + n, and its test reads
+ * bars up to i + n only, so the whole series' pivots are each slice's). The engine's auto_trendline_upper / _lower
+ * (indicator-gaps-plan.md step 4). null before two pivots are known.
+ */
+export function fractalLineSeries(bars: FractalBar[], n: number, side: "resistance" | "support"): (number | null)[] {
+  const out: (number | null)[] = bars.map(() => null);
+  const fr = computeFractalTrendlines(bars, n);
+  const at = new Map(bars.map((b, i) => [b.time, i]));
+  const piv = (side === "resistance" ? fr.pivotHighs : fr.pivotLows).map((p) => ({ i: at.get(p.time)!, v: p.value }));
+  let k = 0; // pivots known by bar t
+  for (let t = 0; t < bars.length; t++) {
+    while (k < piv.length && piv[k].i + n <= t) k++;
+    if (k < 2) continue;
+    const { i: i1, v: v1 } = piv[k - 2], { i: i2, v: v2 } = piv[k - 1];
+    // makeLine's arithmetic, its right edge at t.
+    const slope = i2 === i1 ? 0 : (v2 - v1) / (i2 - i1);
+    out[t] = v2 + slope * (t - i2);
+  }
+  return out;
+}
+
 // ── Walk-forward crosses ───────────────────────────────────────────────────────
 
 export type FractalCrossKind =
@@ -241,6 +221,9 @@ export interface FractalCrossBar {
 }
 
 /**
+ * The alert engine's auto_trendline_* are this, number for number (indicator-gaps-plan.md step 4; the parity fixture
+ * holds both to it): Charts' n is the engine's length. break_up is cross_above_upper, break_down cross_below_lower.
+ *
  * The Fractal Trendlines indicator replayed bar by bar: the resistance ("upper")
  * line is always the one through the two most recent CONFIRMED pivot highs,
  * the support ("lower") line through the two most recent confirmed pivot lows
@@ -267,7 +250,9 @@ export function computeFractalCrosses(bars: FractalCrossBar[], n: number): Fract
   };
 
   type Line = { x1: number; y1: number; x2: number; y2: number };
-  const valueAt = (l: Line, x: number) => l.y1 + ((l.y2 - l.y1) / (l.x2 - l.x1)) * (x - l.x1);
+  // Measured from the newer pivot, as computeFractalTrendlines projects it and the alert engine reads it
+  // (auto_trendline_*, stockalert/indicator/auto_trendline.go): the same arithmetic, so the same numbers to the bit.
+  const valueAt = (l: Line, x: number) => l.y2 + ((l.y2 - l.y1) / (l.x2 - l.x1)) * (x - l.x2);
   let highPivots: number[] = [];
   let lowPivots: number[] = [];
   let upper: Line | null = null;

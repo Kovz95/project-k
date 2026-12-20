@@ -240,6 +240,56 @@ test("a Charts indicator listed beside another draws that entry's numbers (step 
   }
 });
 
+// Charts' Fractal Trendlines is auto_trendline_* (indicator-gaps-plan.md step 4; its lines and crosses by its own parity
+// cases). Its weekly and monthly pivots are read on the one period rule's bars, the store's weeks and months (highest
+// high, lowest low above 0), each dated to its last daily bar.
+test("Fractal Trendlines' weeks and months are the one period rule's (gaps plan step 4)", async () => {
+  const { resampleWeekly, resampleMonthly } = await import("@/lib/fractalTrendlines");
+  const { periodBars } = await import("@shared/periodBars");
+  const days: { time: string; high: number; low: number }[] = [];
+  for (let d = Date.UTC(2024, 0, 1), i = 0; days.length < 400; d += 864e5, i++) {
+    const wd = new Date(d).getUTCDay();
+    if (wd === 0 || wd === 6) continue;
+    const mid = 50 + 10 * Math.sin(i * 0.21);
+    days.push({ time: new Date(d).toISOString().slice(0, 10), high: mid + 1 + (i % 3), low: mid - 1 - (i % 5) });
+  }
+  days[37].low = 0; // FMP's 0 for a value it lacks: the period rule's low is the lowest above 0
+  for (const [freq, own] of [["weekly", resampleWeekly], ["monthly", resampleMonthly]] as const) {
+    const rule = periodBars({ dates: days.map((b) => b.time), highs: days.map((b) => b.high), lows: days.map((b) => b.low), closes: days.map((b) => b.high) }, freq)
+      .map((p) => ({ time: p.last, high: p.high, low: p.low }));
+    const got = own(days);
+    assert.ok(got.length >= rule.length - 1 && got.length > 10, freq);
+    assert.deepEqual(got, rule.slice(0, got.length), `${freq}: the period rule's bars`);
+    assert.ok(got.every((b) => b.low > 0), `${freq}: a 0 low is no low`);
+  }
+  // (The forming period is left out by splitForming, which forming-bars holds this file to.)
+});
+
+test("Fractal Trendlines' line on each bar is the one it draws on a chart ending there (gaps plan step 4)", async () => {
+  const { computeFractalTrendlines, fractalLineSeries } = await import("@/lib/fractalTrendlines");
+  let px = 40;
+  // Whole cents, so highs and lows can still tie now and then.
+  const cents = (x: number) => Math.round(x * 100) / 100;
+  const bars = Array.from({ length: 400 }, (_, i) => {
+    const o = px;
+    px = cents(px * (1 + Math.sin(i * 0.37) * 0.03 + Math.cos(i * 1.7) * 0.02));
+    const time = new Date(Date.UTC(2021, 0, 4) + i * 864e5).toISOString().slice(0, 10);
+    return { time, high: cents(Math.max(o, px) * (1.002 + 0.004 * Math.abs(Math.sin(i * 2.3)))), low: cents(Math.min(o, px) * (0.998 - 0.004 * Math.abs(Math.cos(i * 1.9)))) };
+  });
+  for (const n of [3, 10]) {
+    for (const side of ["resistance", "support"] as const) {
+      const fast = fractalLineSeries(bars, n, side);
+      let drawn = 0;
+      for (let t = 0; t < bars.length; t++) {
+        const l = computeFractalTrendlines(bars.slice(0, t + 1), n)[side];
+        assert.equal(fast[t], l ? l.points[l.points.length - 1].value : null, `n ${n} ${side} bar ${t}`);
+        if (l) drawn++;
+      }
+      assert.ok(drawn > 300, `n ${n} ${side}: drawn on ${drawn} bars`);
+    }
+  }
+});
+
 // Step 9 (F1): Charts' indicator panel and Add Alert's "Indicator type" (shared by the Scanner and the Indicator
 // Library) take each indicator's name and group from the list (lib/indicatorNames.ts); their layouts stay.
 const pickerList = catalog as unknown as {

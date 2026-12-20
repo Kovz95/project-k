@@ -27,6 +27,7 @@ import { computeMacdSr, macdSrLevelsAt } from "@/lib/macdSrLevels";
 import { computeTDSequential } from "@/lib/quantIndicators";
 import { harsiAlert, HARSI_ALERT_MA_TYPES } from "@/lib/harsiAlert";
 import { ratioCandles } from "@/lib/ratioCandles";
+import { computeFractalCrosses, computeFractalTrendlines, fractalLineSeries, type FractalCrossKind } from "@/lib/fractalTrendlines";
 import { engineReadyNode } from "../server/engine";
 // Types only: importing the bridge's script would run its own --write.
 import type { FixtureSeries } from "./condition-bridge-fixture";
@@ -145,6 +146,46 @@ const CUSTOM_EXPR: Record<string, (bars: OhlcBar[]) => Custom> = {
     (bars: OhlcBar[]) => perBar(bars, rollingAutocorrOfSeries(bars.map((b) => ({ time: b.time, value: b.close })), lag, window), `indicators.rollingAutocorrOfSeries(closes, ${lag}, ${window})`),
   ])),
 };
+/** Charts' Fractal Trendlines tool is the engine's auto_trendline_* (indicator-gaps-plan.md step 4), its n the
+ *  engine's length: these read the tool's own code, where the hand-off's cases (ENGINE_CASES) draw the engine's
+ *  Auto Trendline. The line at each bar is the one the tool draws on a chart ending there, at its last bar; the events
+ *  are the tool's walk-forward crosses (computeFractalCrosses, which the Auto-Trendline backtest reads) and the bars
+ *  its pivots are confirmed on (a pivot at i is known at i + n). */
+const FRACTAL_EVENTS: Record<string, FractalCrossKind[] | "high" | "low" | "both"> = {
+  break_up: ["cross_above_upper"],
+  break_down: ["cross_below_lower"],
+  cross_upper: ["cross_above_upper", "cross_below_upper"],
+  cross_lower: ["cross_above_lower", "cross_below_lower"],
+  cross_any: ["cross_above_upper", "cross_below_upper", "cross_above_lower", "cross_below_lower"],
+  resistance_changed: "high",
+  support_changed: "low",
+  new: "both",
+};
+const fractalCase = (out: string, length: number) => (bars: OhlcBar[]): Custom => {
+  if (out === "upper" || out === "lower") {
+    // The line drawn on a chart ending at each bar (indicator-catalog proves fractalLineSeries is that, bar by bar).
+    const side = out === "upper" ? "resistance" : "support";
+    return { label: `fractalTrendlines.fractalLineSeries(candles, ${length}, ${side})`, values: fractalLineSeries(bars, length, side) };
+  }
+  const ev = FRACTAL_EVENTS[out];
+  const values: (number | null)[] = bars.map(() => 0);
+  if (Array.isArray(ev)) {
+    for (const c of computeFractalCrosses(bars, length)) if (ev.includes(c.kind)) values[c.barIdx] = 1;
+    return { label: `fractalTrendlines.computeFractalCrosses(candles, ${length}) ${ev.join(" | ")}`, values };
+  }
+  const fr = computeFractalTrendlines(bars, length);
+  const at = new Map(bars.map((b, i) => [String(b.time), i]));
+  for (const p of [...(ev !== "low" ? fr.pivotHighs : []), ...(ev !== "high" ? fr.pivotLows : [])]) values[at.get(String(p.time))! + length] = 1;
+  return { label: `fractalTrendlines.computeFractalTrendlines(candles, ${length}) ${ev} pivots, on the bar each is confirmed`, values };
+};
+const FRACTAL_EXPR: Record<string, (bars: OhlcBar[]) => Custom> = Object.fromEntries([
+  ...[10, 3].flatMap((n) => ["upper", "lower", ...Object.keys(FRACTAL_EVENTS)].map((out) => [`auto_trendline_${out}(length=${n})`, fractalCase(out, n)])),
+  // The engine's default (8) with no setting (its line's are ENGINE_CASES').
+  ...["break_up", "break_down", "cross_any"].map((out) => [`auto_trendline_${out}()`, fractalCase(out, 8)]),
+]);
+// The round trip through the hand-off stays with ENGINE_CASES' expressions; these are the tool's own.
+for (const e of Object.keys(FRACTAL_EXPR)) CUSTOM_EXPR[e] = FRACTAL_EXPR[e];
+
 /** The numbers of an expression's call, in order: `sar_trend(0.02, 0.2)` → [0.02, 0.2]. */
 const args = (expr: string): number[] => [...expr.matchAll(/[=(,]\s*(-?\d+(?:\.\d+)?)/g)].map((m) => Number(m[1]));
 const tdMarks = (bars: OhlcBar[], combo: 0 | 1, aggressive = 0, deferral = 0) => {
@@ -295,7 +336,7 @@ export const CASES: { id: string; expression: string }[] = [
   ...["willr(14)", "willr(21)"].map((expression) => ({ id: "willr", expression })),
   ...["td_demarker(13)", "td_demarker(8)"].map((expression) => ({ id: "td_demarker", expression })),
   ...["(5, 3, 3)", "(14, 3, 3)"].flatMap((a) => ["stoch_k", "stoch_d"].map((f) => ({ id: "stoch", expression: f + a }))),
-  ...Object.keys(CUSTOM_EXPR).map((expression) => ({ id: expression.startsWith("autocorr") ? "autocorr" : "stoch", expression })),
+  ...Object.keys(CUSTOM_EXPR).map((expression) => ({ id: expression.startsWith("autocorr") ? "autocorr" : expression.startsWith("auto_trendline") ? "auto_trendlines" : "stoch", expression })),
   // Pine's Slow Stochastic, Charts' Slow Stochastic with %K smoothed by 3 (step 5).
   ...["(14, 3)", "(smooth_k=9, smooth_d=5)"].flatMap((a) => ["slow_stoch_k", "slow_stoch_d"].map((f) => ({ id: "stoch", expression: f + a }))),
   ...["(14)", "(10)"].flatMap((a) => ["adx", "plus_di", "minus_di"].map((f) => ({ id: "adx", expression: f + a }))),

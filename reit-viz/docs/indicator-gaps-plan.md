@@ -525,3 +525,36 @@ the reload, and a browser failure is a failed check, never a skipped store compa
   - reading a ticker file;
   - the job's batches.
   - Mutation checks: six rules broken one at a time, each caught.
+
+### Step 4 part 1 (gap 4, batch 1: Fractal Trendlines), 2026-12-20: built
+
+Charts' Fractal Trendlines tool and the alert engine's `auto_trendline_*` now give the same numbers. The list's
+`fractal_lines` entry (`never`) is gone: `builtin:fractalLines` sits in `auto_trendlines` (`same`), named "Fractal
+Trendlines" there, after the engine's own Auto Trendline, which the hand-off still opens.
+- **Live alerts first.** No alert read any `auto_trendline_*` function (175 alerts, counted on prod; counts only), so
+  the engine's cross rule could move to Charts' without changing an alert.
+- **The engine** (`stockalert/indicator/auto_trendline.go`) takes Charts' rules:
+  - **Cross:** the close changing side of the line as it stands at that bar, read at the bar before and at this one.
+    The old rule compared the close with the previous bar's line, which on the bar a new pivot is confirmed was the
+    old line: a redrawn line under the close read as a break, and a cross of a line that had just appeared was
+    missed. On the tests' random walks the two rules differ on 84 bars of 6,000.
+  - **Pivots:** a missing value at the pivot or beside it is no pivot (as in Charts; the old `findPivotHighs` let a
+    missing neighbour through). The pivots were already strict on both sides.
+  - **The line** is measured from the newer pivot on both sides, the same arithmetic, so the same numbers to the bit
+    (Charts' crosses measured from the older one).
+- **The length** stays mapped, not changed: Charts' n is the engine's `length` (Charts 10 by default, Add Alert and the
+  engine 8). Changing a default would have moved the Auto Trendline on Charts and Add Alert's examples.
+- **One week rule:** the tool's weekly and monthly pivots read the one period rule's bars (`shared/periodBars.ts`:
+  highest high, lowest low above 0), the store's weeks and months. Its own grouping took a 0 low as the week's low.
+- **Proof:**
+  - The parity fixture holds 23 new cases from the tool's own code: its line on each bar is the one it draws on a chart
+    ending there (`fractalLineSeries`, which `indicator-catalog` holds to `computeFractalTrendlines` on every bar; one
+    pass, so `what=indicators` can run it on prod's whole histories), its crosses are `computeFractalCrosses` (the
+    Auto-Trendline backtest's), and its line changes are the bars its pivots are confirmed on; at lengths 10 and 3 and
+    the engine's default.
+    `indicator_parity_test.go` holds the engine to them, on every set (daily, pair, weekly, cent-priced).
+  - Go: `TestAutoTrendlineIsChartsFractalTrendlines` (the rule written out the long way, on three random walks) and
+    `TestAutoTrendlineMissingValueIsNoPivot`.
+  - `indicator-catalog`: the tool's weeks and months are the period rule's.
+  - Mutation checks: the old cross rule fails the parity test (`auto_trendline_break_up(length=10)` and two more), and
+    the old pivot rule fails the missing-value test.
