@@ -49,7 +49,7 @@ interface PriceUpdate {
 interface SourceHealth {
   checkedAt: string;
   fred: { series: number; ok: number; overdue: { id: string; label: string; lastObs: string | null; ageDays: number | null; freq: string }[] };
-  yieldCorr: { endDate: string | null; lastUpdated: string | null; tickers: number; lastBuild: { at: string; ok: boolean; message: string; providers?: { fmp: number; yahoo: number } } | null };
+  yieldCorr: { endDate: string | null; lastUpdated: string | null; tickers: number; lastBuild: { at: string; ok: boolean; message: string; providers?: { store?: number; none?: number } } | null };
   adv: { nightly: { finishedAt: string | null; withAdv: number; total: number; lastError: string | null }; entries: number; stale: number; newestAsOf: string | null } | null;
   earnings: { cacheAgeHours: number; upcoming: number } | null;
   /** server/finraShortInterest.ts finraSIStatus() (absent on older servers) */
@@ -293,9 +293,9 @@ export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown
                   </div>
                   <div className="text-muted-foreground">
                     Yield-curve build: data through {sources.yieldCorr.endDate ?? "—"}
-                    {sources.yieldCorr.lastBuild?.providers && (
-                      <span className={sources.yieldCorr.lastBuild.providers.yahoo > 0 ? "text-amber-400" : ""}>
-                        {" "}· prices FMP {sources.yieldCorr.lastBuild.providers.fmp} / Yahoo fallback {sources.yieldCorr.lastBuild.providers.yahoo}
+                    {sources.yieldCorr.lastBuild?.providers?.store != null && (
+                      <span className={(sources.yieldCorr.lastBuild.providers.none ?? 0) > 0 ? "text-amber-400" : ""}>
+                        {" "}· prices from the store {sources.yieldCorr.lastBuild.providers.store}, no prices {sources.yieldCorr.lastBuild.providers.none ?? 0}
                       </span>
                     )}
                     {sources.yieldCorr.lastBuild && !sources.yieldCorr.lastBuild.ok && <span className="text-red-400"> · last build failed: {sources.yieldCorr.lastBuild.message}</span>}
