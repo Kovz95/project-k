@@ -17,7 +17,11 @@ export interface PriceBars {
   volumes?: number[];
 }
 /** A bar at the workbook's scale. */
-export interface ScaledBar { o: number | null; h: number | null; l: number | null; c: number }
+export interface ScaledBar {
+  o: number | null; h: number | null; l: number | null; c: number;
+  /** The day's volume as the source has it (shares: no scale), null where it has none. */
+  v?: number | null;
+}
 export type BarSource = "alert-db" | "store";
 
 /** Shared days the scale k is read over (also the extension's fingerprint window). */
@@ -95,7 +99,8 @@ function barsAfter(y: PriceBars, after: string, today: string, k: number): Map<s
   for (let i = 0; i < end; i++) {
     const d = y.dates[i];
     if (d <= after || d > today || !(y.closes[i] > 0) || isWeekendDay(d)) continue;
-    out.set(d, { o: at(y.opens, i), h: at(y.highs, i), l: at(y.lows, i), c: y.closes[i] * k });
+    const v = y.volumes?.[i];
+    out.set(d, { o: at(y.opens, i), h: at(y.highs, i), l: at(y.lows, i), c: y.closes[i] * k, v: v != null && Number.isFinite(v) && v >= 0 ? v : null });
   }
   return out;
 }

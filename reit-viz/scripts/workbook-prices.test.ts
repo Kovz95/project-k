@@ -82,6 +82,21 @@ test("the rebuild: the store's bars on the workbook's days, the price-based valu
   assert.deepEqual([...r.changed].sort(), ["Dividend Yield", "P/FFO FY2", "close", "high", "low", "open"]);
 });
 
+test("a rebuilt name's daily volume is the store's, unscaled; the series built from it stay the workbook's", () => {
+  const d = days(4);
+  const metrics: Record<string, (number | null)[]> = {
+    close: [1000, 1000, 1000, 1000], "Volume (shares)": [7, 7, 7, null], "3M Avg Daily Volume (shares)": [5, 5, 5, 5], "HV 30D": [20, 20, 20, 20],
+  };
+  // Pence against pounds: the prices move ×100, the volume (shares) doesn't.
+  const store = { ...bars(d, [10, 10, 10, 10]), volumes: [100, 0, 300, 400] };
+  const r = rebuildOnStore(metrics, d, store, 100, rescaleWithClose);
+  assert.equal(r.days, 4);
+  assert.deepEqual(metrics["Volume (shares)"], [100, 0, 300, 400]);
+  assert.ok(r.changed.has("Volume (shares)"));
+  assert.deepEqual(metrics["3M Avg Daily Volume (shares)"], [5, 5, 5, 5]);
+  assert.deepEqual(metrics["HV 30D"], [20, 20, 20, 20]);
+});
+
 test("the rebuild computes the price statistics again from the rebuilt bars, where their look-back is on the axis", () => {
   const d = days(500);
   const wbClose = d.map((_, i) => 100 + 10 * Math.sin(i / 20));
@@ -153,7 +168,7 @@ test("the daily price update rebuilds the names that pass, holds the rest, and t
       const raw = {
         close: rleEncode(close), open: rleEncode(close.map((v) => v * 0.99)), high: rleEncode(close.map((v) => v * 1.01)), low: rleEncode(close.map((v) => v * 0.98)),
         "P/FFO FY2": rleEncode(close.map((v) => v / EST)), "FFO FY2": rleEncode(close.map(() => EST)), "Dividend Yield": rleEncode(close.map((v) => 400 / v)),
-        "Enterprise Value": rleEncode(close.map((v) => v * 50)),
+        "Enterprise Value": rleEncode(close.map((v) => v * 50)), "Volume (shares)": rleEncode(close.map(() => 7)),
       };
       original[t] = JSON.parse(JSON.stringify(raw));
       fs.writeFileSync(path.join(dir, "tickers", `${t}.json`), JSON.stringify(raw));
@@ -197,6 +212,9 @@ test("the daily price update rebuilds the names that pass, holds the rest, and t
       assert.ok(near(val("WBOK", "Dividend Yield")[i], 400 / ok[i]), `yield ${i}`);
     }
     assert.ok(near(val("WBOK", "Enterprise Value")[77], okP[77] * 50) && val("WBOK", "FFO FY2")[77] === EST);
+    // Its daily volume is the store's, on the workbook's days and the new ones; a held name's stays the workbook's.
+    assert.deepEqual([0, 77, n - 1, n, N - 1].map((i) => val("WBOK", "Volume (shares)")[i]), [1000, 1000, 1000, 1000, 1000]);
+    assert.deepEqual([0, n - 1].map((i) => val("WBBAD", "Volume (shares)")[i]), [7, 7]);
     assert.equal(st.sources?.WBOK, "store");
     assert.ok(near(val("WBPENCE", "close")[N - 1], px(2)[N - 1]), "pence: the store × 100");
     // A held name keeps the workbook's prices, and its new days are the alert database's (off here: none).

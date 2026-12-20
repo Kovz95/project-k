@@ -40,6 +40,10 @@ export const PRICE_STATS = new Set(["52wk High", "52wk Low", "% off 52wk High", 
 const HELD_EV = /^(EV\s*\/|Enterprise Value)|\/\s*EV\b/i;
 // "3M Avg Daily Volume (shares)", "Dollar Volume ($)", "Volume (shares)", "HV 30D"
 const VOLUME = /^(\d+M Avg Daily|Dollar Volume|Volume|HV )/i;
+/** A name's daily volume, under each spelling a workbook gives it (shares, never scaled with the price). A workbook
+ *  name rebuilt on the store's bars takes the store's (one-price-source-plan.md §2.4: workbook names "gain it"); the
+ *  series built from it ("3M Avg Daily Volume", "HV 30D") stay the workbook's. */
+export const DAILY_VOLUME: ReadonlySet<string> = new Set(["Volume (shares)", "volume", "Volume"]);
 // "P/E (FY1)", "P/FFO FY2", "P/AFFO LTM", "P / EPRA Earnings (FY1)", "P / Reported FFO (TTM)",
 // "Price to Earnings FY1", "PEG ratio", "PEG (P/FFO, NTM)"
 const PRICE_EARNINGS = [

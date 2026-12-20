@@ -113,8 +113,9 @@ export function resolveHeld(store: BarStore, ticker: string, sym: string): { sym
 /** The hub's answer for a ticker it resolved to `sym`, or null: the copy hasn't finished its first sync, or it doesn't
  *  hold the name. The copy is looked up by the ticker as asked (the Global
  *  Universe's join), then by the resolved symbol; a series that isn't a listing by its spellings (seriesSpellings); the answer is
- *  named as Yahoo's would be (`sym`). `currencyOf` gives a listing's quote currency by store symbol. */
-export function storeAnswer(store: BarStore, ticker: string, sym: string, currencyOf?: (symbol: string) => string | undefined): YahooPriceData | null {
+ *  named as Yahoo's would be (`sym`). `currencyOf` gives a listing's quote currency by store symbol. `since`: the
+ *  first day answered, HISTORY_START for the readers (research's span), "" for every bar the copy holds (Charts). */
+export function storeAnswer(store: BarStore, ticker: string, sym: string, currencyOf?: (symbol: string) => string | undefined, since: string = HISTORY_START): YahooPriceData | null {
   const m = store.read();
   if (!m.cursor) return null;
   const t0 = performance.now();
@@ -123,7 +124,7 @@ export function storeAnswer(store: BarStore, ticker: string, sym: string, curren
     // A series that isn't a listing is held under FMP's spelling, perhaps the other way round (an FX rate).
     const where = resolveHeld(store, asked, sym);
     const p = where ? storePricesOfSymbol(store, where.symbol, sym || asked) : null;
-    const held = p ? fromDay(p, HISTORY_START) : null;
+    const held = p ? fromDay(p, since) : null;
     const out = held && where?.invert ? invertPrices(held) : held;
     if (out) {
       const currency = where?.currency ?? currencyOf?.(where!.symbol);

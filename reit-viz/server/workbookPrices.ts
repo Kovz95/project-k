@@ -21,7 +21,7 @@
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
-import { PRICE_CHG_RE, PRICE_STATS } from "@shared/valuationRules";
+import { DAILY_VOLUME, PRICE_CHG_RE, PRICE_STATS } from "@shared/valuationRules";
 import { compareBars, type DailyBars, type PriceFlag } from "./priceCompare/compare";
 import { makePriceStat } from "./priceTail";
 import { rleDecode, rleEncode, type RleArray } from "./realign";
@@ -155,7 +155,7 @@ export function rebuildOnStore(
     res.changed.add(m);
   };
   const isStat = (m: string) => PRICE_CHG_RE.test(m) || PRICE_STATS.has(m);
-  const others = Object.keys(metrics).filter((m) => m !== "close" && m !== "open" && m !== "high" && m !== "low");
+  const others = Object.keys(metrics).filter((m) => m !== "close" && m !== "open" && m !== "high" && m !== "low" && !DAILY_VOLUME.has(m));
   const factors: number[] = new Array(close.length).fill(1);
   const orig = close.slice();
   for (let i = 0; i < dates.length && i < close.length; i++) {
@@ -170,6 +170,8 @@ export function rebuildOnStore(
       const v = src?.[si];
       if (v != null && Number.isFinite(v) && v > 0) set(m, i, round6(v * factor));
     }
+    const vol = store.volumes?.[si];
+    if (vol != null && Number.isFinite(vol) && vol >= 0) for (const m of DAILY_VOLUME) set(m, i, vol);
     const f = now / c;
     factors[i] = f;
     if (f === 1) continue;

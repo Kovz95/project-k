@@ -70,7 +70,14 @@ check("PEG on a new day = today's P/E ÷ the held growth", peg.every((v, k) => n
 const dy = tailFor("Dividend Yield", series((c) => 3.1 / c), input);
 check("a yield moves inversely", dy.every((v, k) => near(v, 3.1 / closeExt[k])));
 check("EV and its multiples stay empty", tailFor("Enterprise Value", series((c) => c * 50 + 900), input).every((v) => v === null) && tailFor("EV/EBITDA FY2", series(() => 17), input).every((v) => v === null));
-check("volumes stay empty", tailFor("3M Avg Daily Volume (shares)", series(() => 1e6), input).every((v) => v === null));
+check("volumes stay empty", tailFor("3M Avg Daily Volume (shares)", series(() => 1e6), input).every((v) => v === null) && tailFor("Volume (shares)", series(() => 1e6), input).every((v) => v === null));
+{
+  // A name rebuilt on the store's bars: its daily volume on the new days is the store's; what's built from it stays empty.
+  const vol = Array.from({ length: input.ext }, (_, k) => (k === 1 ? null : 1000 + k));
+  const withVol = { ...input, volume: vol };
+  check("a rebuilt name's daily volume on the new days is the store's", JSON.stringify(tailFor("Volume (shares)", series(() => 1e6), withVol)) === JSON.stringify(vol));
+  check("…and its average volume and HV stay empty", tailFor("3M Avg Daily Volume (shares)", series(() => 1e6), withVol).every((v) => v === null) && tailFor("HV 30D", series(() => 20), withVol).every((v) => v === null));
+}
 check("an estimate is carried exactly", tailFor("EPS FY2", series(() => -0.0518513), input).every((v) => v === -0.0518513));
 check("a sparse series isn't carried", tailFor("Dividend", series((_, i) => (i % 5 === 0 ? 1.2 : null)), input).every((v) => v === null));
 check("the price itself comes from the bars", tailFor("close", closeWb, input).every((v, k) => near(v, closeExt[k])) && tailFor("high", closeWb, input).every((v, k) => near(v, closeExt[k] * 1.01)));
