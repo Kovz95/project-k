@@ -127,8 +127,11 @@ const SUMMED = ["marketCapMM", "salesMM", "dollarVolMM"];
 const SNAPSHOT_COLS = new Set(["price", "marketCapMM", "peFy2"]);
 
 /** Where the list comes from: the FactSet file joined with the alert app's listings. */
-function UniverseSyncLine({ sync, delisted }: { sync: GlobalUniverseSyncInfo; delisted: GURecord[] }) {
+function UniverseSyncLine({ sync, delisted: leftOut }: { sync: GlobalUniverseSyncInfo; delisted: GURecord[] }) {
   const st = sync.stats;
+  // Step 8 part 3, Yahoo off: names FMP has no prices for are left out too (`prices: false`), apart from the delisted.
+  const delisted = leftOut.filter((r) => (r as any).prices !== false);
+  const noPrices = leftOut.filter((r) => (r as any).prices === false);
   if (sync.basis !== "live" || !st) {
     return (
       <div className="mt-1 text-[10px] text-amber-700 dark:text-amber-400" data-testid="gu-sync-line" data-basis="file">
@@ -151,12 +154,29 @@ function UniverseSyncLine({ sync, delisted }: { sync: GlobalUniverseSyncInfo; de
           <span data-testid="gu-sync-added" title={added}>{n(st.added)} added from it ({addedShort})</span>
         </>
       )}
-      {st.notOnFmp > 0 && (
+      {st.notOnFmp > 0 && st.noPrices == null && (
         <>
           <span>·</span>
           <span data-testid="gu-sync-notfmp" title="FMP, the alert app's price source, has no prices for these: viz prices them from Yahoo where it can">
             {n(st.notOnFmp)} FMP doesn't price, kept
           </span>
+        </>
+      )}
+      {noPrices.length > 0 && (
+        <>
+          <span>·</span>
+          <details className="inline-block" data-testid="gu-sync-noprices">
+            <summary className="cursor-pointer select-none hover:text-foreground" title="FMP, the price database's source, has no prices for these, and Yahoo is off: kept for lookups, left out of the lists">
+              {n(noPrices.length)} no prices: FMP has none, left out
+            </summary>
+            <div className="mt-1 max-h-40 overflow-y-auto rounded border border-border bg-card/60 p-1.5 font-mono leading-relaxed">
+              {noPrices
+                .slice()
+                .sort((a, b) => String(a.name ?? "").localeCompare(String(b.name ?? "")))
+                .map((r) => `${displaySymbolOf(r)} ${r.name ?? ""}`.trim())
+                .join(" · ")}
+            </div>
+          </details>
         </>
       )}
       {delisted.length > 0 && (

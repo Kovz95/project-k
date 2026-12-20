@@ -117,6 +117,7 @@ import ExportMenu from "@/components/ExportMenu";
 import { panePairOf, seedFitsPane } from "@/lib/seedPane";
 import { heldFromTime, useValuationAsOf } from "@/lib/valuationAsOf";
 import { DailyValuationMark } from "@/components/ValuationAsOf";
+import { priceFailureOf } from "@/lib/yahooFallback";
 
 // ── Gradient color helper for color-by-variable ──
 // Maps normalised [0,1] → red→yellow→green hex
@@ -6888,16 +6889,20 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
             {fundamentalLatest.length > 1 ? `${f.label}: ` : ""}{f.text}
           </span>
         ))}
-        {noDataSeries.map((s) => (
-          <span
-            key={s.id}
-            className="text-[10px] font-mono text-amber-700 dark:text-amber-500/80 bg-background/80 px-1.5 py-0.5 rounded max-w-[16rem] truncate"
-            title={`No data for ${s.ticker} · ${s.metric} — this series isn't in the loaded data`}
-            data-testid={`chart-pane-${paneId}-nodata`}
-          >
-            No data: {s.metric}
-          </span>
-        ))}
+        {noDataSeries.map((s) => {
+          // A name the store has no prices for says why (step 8 part 3: "no prices: FMP has none").
+          const why = priceFailureOf(s.ticker);
+          return (
+            <span
+              key={s.id}
+              className="text-[10px] font-mono text-amber-700 dark:text-amber-500/80 bg-background/80 px-1.5 py-0.5 rounded max-w-[16rem] truncate"
+              title={why ? `${s.ticker}: ${why}` : `No data for ${s.ticker} · ${s.metric} — this series isn't in the loaded data`}
+              data-testid={`chart-pane-${paneId}-nodata`}
+            >
+              {why ? `${s.ticker}: ${why}` : `No data: ${s.metric}`}
+            </span>
+          );
+        })}
         <button
           className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded transition-colors ${
             logScale && !compare

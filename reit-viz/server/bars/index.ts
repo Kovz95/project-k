@@ -20,6 +20,8 @@
 //   POST /api/bars/source?store=1 the switch on (store=0 off)
 //   POST /api/bars/source?workbook=1  workbook names' prices and valuations from the store (step 6; workbook=0 off),
 //                                 applied by a run of the price extension
+//   POST /api/bars/source?yahoo=0 step 8 part 3: nothing asks Yahoo (yahoo=1 undoes it); needs the store and hourly
+//                                 switches on
 //   GET  /api/bars/periods        the one period rule (step 7) on every ticker's daily bars against its stored weekly
 //                                 and monthly bars (periodsCheck.ts): counts only. 202 while it runs.
 //   GET  /api/bars/kept           step 8 part 2: names the copy missed and asked the store to keep (keep.ts)
@@ -33,17 +35,18 @@ import { checkBars, syncBars, type CheckResult, type SyncResult } from "./sync";
 import { storePrices, storePricesOfSymbol } from "./read";
 import { isReferenceSeries, resolveHeld, storeAnswer, sourceStats, yahooSpelling } from "./hub";
 import { searchStore, seriesHits, type SearchHit } from "./search";
-import { intradayFromStore, storeHourly } from "./hourly";
+import { forgetIntraday, intradayFromStore, storeHourly } from "./hourly";
 import { hourlyRetireStatus, retireOldHourlyStore, setStoreHourlySource, storeHourlyStats } from "../intradayPrices";
 import { fmpQuotes } from "./quotes";
 import type { LiveQuote } from "../liveQuotes";
-import { setHourlySwitch, setSourceSwitch, setWorkbookSwitch, sourceSwitch } from "./switch";
+import { setHourlySwitch, setSourceSwitch, setWorkbookSwitch, setYahooOffSwitch, sourceSwitch } from "./switch";
+import { NO_PRICES, setYahooOffRule } from "../yahooGate";
 import type { StorePriceData } from "./read";
 import { compareRead, seriesAgreement, totalsOf, type ReadCompare, type ReadCompareTotals } from "./compareRead";
 import { centShare, emptyCounts, exchangeOf, fmpFactor, opinionOf, sampleSpread, type Opinion, type OpinionCounts } from "./thirdOpinion";
 import { addPeriodCounts, comparePeriods, emptyPeriodCounts, type PeriodCounts } from "./periodsCheck";
 import { getActiveMode } from "../dataMode";
-import { currentListings, listingCurrency, liveGlobalUniverse, liveGlobalUniverseSync } from "../universeSync";
+import { currentListings, listingCurrency, liveGlobalUniverse, liveGlobalUniverseSync, setUniversePricedRule } from "../universeSync";
 import { HISTORY_START, fetchYahooPrices, readCachedPrices, setStoreKeeper, setStorePriceSource, yahooSymbolCandidates, type YahooPriceData } from "../yahooPrices";
 import { checkYahooLedgerOnFmp, fmpCandidates, seedYahooLedger, setYahooLedger, yahooLedger, yahooLeftReport, type GuFlags } from "../yahooLedger";
 import { Keeper, keepSpellings, setKeeper, type KeepCall, type KeepStatus } from "./keep";
@@ -128,6 +131,22 @@ const keepCall: KeepCall = async (asks, waitSeconds) => {
 };
 
 let keeperInstance: Keeper | null = null;
+
+/** Step 8 part 3: Yahoo off in effect (the switch set, and the store and hourly switches on with the copy synced). */
+export const yahooOffNow = (): boolean => {
+  const s = sourceSwitch();
+  return s.yahooOff && s.hourly && storeOn();
+};
+
+/** What a page shows for a name the copy doesn't hold while Yahoo is off: FMP has none, or not yet. */
+export function noPricesWhy(r: { status: KeepStatus } | null): string {
+  switch (r?.status) {
+    case "pending": return "no prices yet: the store is fetching FMP's history; try again in a minute";
+    case "unasked": return "no prices yet: the store couldn't ask FMP just now; try again later";
+    case "held": case "kept": return "no prices yet: the copy of the store hasn't synced it; try again in a minute";
+    default: return NO_PRICES;
+  }
+}
 
 /** Where a job that reads daily bars itself, off the main thread, finds a name the hub would answer from the copy: the
  *  copy's folder and the store symbol, or null when the hub would ask Yahoo (the switch off, the copy not synced, a
@@ -445,17 +464,31 @@ export function registerBarsRoutes(app: Express, schedule: boolean): void {
     active: storeOn,
   });
   setKeeper(keeperInstance);
-  setStoreKeeper((ticker, sym, wait) => keeperInstance!.keep(sym || ticker, keepSpellingsOf(sym || ticker), wait));
+  setStoreKeeper((ticker, sym, wait) => keeperInstance!.keep(sym || ticker, keepSpellingsOf(sym || ticker), wait), (ticker, sym) => noPricesWhy(keeperInstance!.remembered(sym || ticker)));
+  // Step 8 part 3: nothing asks Yahoo while its switch is set, the store and hourly switches are on and the copy has synced.
+  setYahooOffRule(yahooOffNow);
+  // ...and the universe's lists leave out the names the copy has no bars for (universeSync.ts).
+  setUniversePricedRule(() => {
+    if (!yahooOffNow()) return null;
+    const held = getStore().read().tickers;
+    return (sym) => !!held[sym.toUpperCase()];
+  });
   // Step 8 part 1: what still reaches Yahoo, counted while the switch that would have answered it is on.
   setYahooLedger({ dir: getStore().dir, active: (use) => (use === "hourly" ? sourceSwitch().hourly && !!getStore().read().cursor : storeOn()) });
   // Step 7 part 3b: /api/intraday's 60m bars from the store while the hourly switch is on (intradayPrices.ts).
   setStoreHourlySource(async (ticker, freshFrom) => {
     if (!sourceSwitch().hourly || !getStore().read().cursor) return null;
+    const r = await intradayFromStore(getStore(), ticker, freshFrom);
+    if (r !== "not-kept" || !yahooOffNow() || !keeperInstance) return r;
+    // Step 8 part 3, Yahoo off: a name the store doesn't keep is asked for as the daily hub asks (keep.ts), then the
+    // store is asked again.
+    if (!(await keeperInstance.keep(ticker, keepSpellingsOf(ticker), true))) return r;
+    forgetIntraday(ticker);
     return intradayFromStore(getStore(), ticker, freshFrom);
   });
   const sourceStatus = () => {
     const m = getStore().read();
-    return { ...sourceSwitch(), synced: !!m.cursor, held: Object.keys(m.tickers).length, asks: sourceStats(), hourlyAsks: storeHourlyStats(), hourlyRetired: hourlyRetireStatus(), kept: keeperInstance?.stats() ?? null };
+    return { ...sourceSwitch(), yahooOffNow: yahooOffNow(), synced: !!m.cursor, held: Object.keys(m.tickers).length, asks: sourceStats(), hourlyAsks: storeHourlyStats(), hourlyRetired: hourlyRetireStatus(), kept: keeperInstance?.stats() ?? null };
   };
   app.get("/api/bars/source", (_req, res) => res.json(sourceStatus()));
   // Step 8 part 1: every name Yahoo still answered since the switch, by use, and whether FMP has it (?fmp=1 asks FMP's
@@ -479,12 +512,17 @@ export function registerBarsRoutes(app: Express, schedule: boolean): void {
     const fmpCheck = req.query.fmp === "1"
       ? await checkYahooLedgerOnFmp(process.env.FMP_API_KEY?.trim() ?? "", { all: req.query.all === "1", more: fmpSpellingsOf }).catch((e) => ({ error: String(e?.message ?? e) }))
       : null;
-    res.json({ on: storeOn(), hourlyOn: sourceSwitch().hourly, ...yahooLeftReport(yahooLedger()!, storeHolds, guFlagsOf), fmpCheck });
+    res.json({ on: storeOn(), hourlyOn: sourceSwitch().hourly, yahooOff: yahooOffNow(), yahooOffAt: sourceSwitch().yahooOffAt, ...yahooLeftReport(yahooLedger()!, storeHolds, guFlagsOf), fmpCheck });
   });
   app.post("/api/bars/source", (req, res) => {
-    const v = String(req.query.store ?? ""), w = String(req.query.workbook ?? ""), h = String(req.query.hourly ?? "");
+    const v = String(req.query.store ?? ""), w = String(req.query.workbook ?? ""), h = String(req.query.hourly ?? ""), y = String(req.query.yahoo ?? "");
     const ok = (x: string) => x === "1" || x === "0";
-    if (!ok(v) && !ok(w) && !ok(h)) return res.status(400).json({ error: "store=1 (on) or store=0 (off), or workbook=1 / workbook=0, or hourly=1 / hourly=0" });
+    if (!ok(v) && !ok(w) && !ok(h) && !ok(y)) return res.status(400).json({ error: "store=1 (on) or store=0 (off), or workbook=1 / workbook=0, or hourly=1 / hourly=0, or yahoo=0 (off) / yahoo=1" });
+    if (y === "0" && !(sourceSwitch().store && sourceSwitch().hourly)) return res.status(409).json({ error: "Yahoo can go off only with the store and hourly switches on" });
+    if (ok(y)) {
+      setYahooOffSwitch(y === "0");
+      log(`Yahoo ${y === "0" ? "off: nothing asks Yahoo; a name the store can't keep has no prices" : "on: names the store doesn't hold get Yahoo"}`);
+    }
     if (ok(h)) {
       setHourlySwitch(h === "1");
       log(`hourly switch ${h === "1" ? "on: /api/intraday answers 60m bars of every name the alert store keeps from it, Yahoo the rest" : "off: Yahoo answers every name's 60m bars"}`);

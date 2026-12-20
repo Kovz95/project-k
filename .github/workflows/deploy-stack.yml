@@ -141,6 +141,7 @@ jobs:
           npx tsx --tsconfig tsconfig.json --test scripts/hourly-store.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/yahoo-left.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/bars-keep.test.ts
+          npx tsx --tsconfig tsconfig.json --test scripts/yahoo-off.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/engine.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/engine-charts.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/engine-indicators.test.ts

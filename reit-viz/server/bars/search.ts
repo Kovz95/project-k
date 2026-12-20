@@ -3,10 +3,45 @@
 // aren't listings (indices, FX rates, crypto), spelled as Charts spells them (toChartSymbol), so a pick charts from
 // the store. Yahoo's own hits for names the copy doesn't hold follow, marked `source: "yahoo"`: their prices still
 // come from Yahoo until step 8.
+//
+// With Yahoo off (step 8 part 3), FMP's search finds the names the copy doesn't hold instead (fmpSearch), marked
+// `source: "fmp"`, in FMP's spelling: opening one asks the store to keep it (keep.ts).
 import { toChartSymbol } from "../../shared/alertSymbols";
 import { yahooSpelling } from "./hub";
 
-export interface SearchHit { symbol: string; name: string; exchange: string; source: "store" | "yahoo" }
+export interface SearchHit { symbol: string; name: string; exchange: string; source: "store" | "yahoo" | "fmp" }
+
+/** FMP's symbol search, then its name search (`/stable/search-symbol`, `/stable/search-name`): up to `limit` hits not
+ *  held (`isHeld`), symbol hits first. A search FMP refuses or fails adds nothing. */
+export async function fmpSearch(
+  q: string, key: string, isHeld: (symbol: string) => boolean,
+  opts: { fetchFn?: typeof fetch; limit?: number } = {},
+): Promise<SearchHit[]> {
+  const fetchFn = opts.fetchFn ?? fetch;
+  const limit = opts.limit ?? 5;
+  if (!key || !q.trim()) return [];
+  const ask = async (kind: "symbol" | "name"): Promise<any[]> => {
+    try {
+      const r = await fetchFn(`https://financialmodelingprep.com/stable/search-${kind}?query=${encodeURIComponent(q.trim())}&limit=10&apikey=${encodeURIComponent(key)}`);
+      if (!r.ok) return [];
+      const j: any = await r.json();
+      return Array.isArray(j) ? j : []; // FMP's refusals are objects ({ "Error Message": … })
+    } catch {
+      return [];
+    }
+  };
+  const [bySymbol, byName] = await Promise.all([ask("symbol"), ask("name")]);
+  const out: SearchHit[] = [];
+  const seen = new Set<string>();
+  for (const it of [...bySymbol, ...byName]) {
+    const symbol = String(it?.symbol ?? "").trim().toUpperCase();
+    if (!symbol || seen.has(symbol) || isHeld(symbol)) continue;
+    seen.add(symbol);
+    out.push({ symbol, name: String(it?.name ?? ""), exchange: String(it?.exchange ?? it?.exchangeShortName ?? ""), source: "fmp" });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
 
 export interface SearchListing { symbol: string; name: string; exchange: string; isin?: string; marketValue?: number }
 

@@ -31,6 +31,9 @@ interface Row {
 interface Answer {
   on: boolean;
   hourlyOn: boolean;
+  /** Step 8 part 3: nothing asks Yahoo (in effect), and when the switch was set. */
+  yahooOff?: boolean;
+  yahooOffAt?: string | null;
   since: string;
   seeded: { at: string; daily: number; hourly: number } | null;
   counts: {
@@ -119,6 +122,7 @@ export default function YahooLeftPanel() {
               The price database (FMP's prices) answers every name it holds. Yahoo still answers the names below, which the
               price database doesn't hold: these are what removing Yahoo would cost, unless the price database keeps them first.
               {answer && !answer.on && <> The price source switch is off, so nothing is counted.</>}
+              {answer?.yahooOff && <span data-testid="yahoo-left-off"> Yahoo is off{answer.yahooOffAt ? <> since {formatMoment(answer.yahooOffAt, tv)}</> : null}: nothing asks it, and a name the price database can't keep has no prices.</span>}
               {answer && <> Counted since {formatMoment(answer.since, tv)}{answer.seeded && <>, with {n(answer.seeded.daily + answer.seeded.hourly)} found from the Yahoo files written since the switches went on</>}.</>}
             </span>
             <span className="flex items-center gap-3 shrink-0">

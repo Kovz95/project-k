@@ -1279,6 +1279,45 @@ Each step follows the usual pattern:
        - the other is `none`.
      - Tests: `bars-keep`, `go test ./calendar` (`TestKeptSeriesExchange`, `TestAnyDayFinal`), price_service's
        `TestKeep*`, the worker's `TestKept*`.
+   - **Part 3, in two:** 3a a switch that stops every Yahoo call (undone by setting it back), 3b the Yahoo code
+     deleted once production has run on the switch.
+   - **Part 3a, as built** (Yahoo off):
+     - **The switch:** `yahooOff` in `BARS_DIR/source.json` (`POST /api/bars/source?yahoo=0`, `yahoo=1` undoes it;
+       `verify-prod.yml what=bars action=yahoo-off` / `yahoo-on`). It takes effect only while the store and hourly
+       switches are on and the copy has synced (`yahooOffNow`, installed into `server/yahooGate.ts`). The data stamp
+       carries it, so open tabs reload their prices when it moves.
+     - **What stops asking Yahoo:**
+       - the daily hub's three readers: a name the copy doesn't hold is asked of the keeper and gets the store or an
+         error, never Yahoo's cache or chart;
+       - `/api/intraday`: a name the store doesn't keep is kept first (as the hub does), then the store is asked again;
+       - live quotes: a name FMP doesn't quote has none;
+       - search: FMP's symbol and name search (`fmpSearch`, `/stable/search-symbol` and `search-name`) finds the names
+         the copy doesn't hold, tagged "FMP", and opening one keeps it;
+       - Chart says reads no Yahoo cache file;
+       - ADV leaves $ ADV blank for a listing whose currency the alert database hasn't read.
+     - **The callers that asked Yahoo itself** are refused ("Yahoo is off"): the copy's comparisons count those names
+       as having no Yahoo, the repair fails, and the price extension takes its new days from the alert database's bars
+       alone, anchored on the workbook as before. That leaves the 12 held names' histories the workbook's. Only their
+       new days move from Yahoo to FMP, so their decision is still the user's (step 6 part 3).
+     - **What a page shows:** `/api/yahoo-prices/:t` answers 404 with the reason:
+       - "no prices: FMP has none";
+       - "no prices yet: the store is fetching FMP's history; try again in a minute";
+       - "the store couldn't ask FMP just now";
+       - "the copy hasn't synced it".
+
+       Charts' "No data" mark names it (`priceFailureOf`, `client/src/lib/yahooFallback.ts`). Hourly says "no hourly
+       prices: FMP has none", and a quote "no quote: FMP has none".
+     - **The universe:** `joinUniverse` takes a test of whether the copy has bars for an alert symbol. A file row FMP
+       can't price, and a listing (or added listing) without bars, get `listed: false, prices: false`: out of every list,
+       kept for lookups. The join is built again when the switch moves. `stats.noPrices` counts them.
+     - Data Management's "Names still on Yahoo" says when Yahoo is off.
+     - The check: `what=bars action=yahoo` (or `yahoo-off` / `yahoo-on`, which set it first) checks, with Yahoo off:
+       - listed names come from the store;
+       - a name nobody lists has no prices daily, hourly and as a quote, each saying so;
+       - search has FMP's hits and no Yahoo's;
+       - the universe leaves the names without prices out of its lists;
+       - nothing the check asked reached Yahoo (the ledger's counts didn't move).
+     - Tests: `yahoo-off`.
 
 Rough size:
 - step 1: two to three days;

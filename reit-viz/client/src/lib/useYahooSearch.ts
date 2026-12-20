@@ -4,10 +4,16 @@
 // Yahoo's hits for names the database doesn't hold (`source: "yahoo"`; docs/one-price-source-plan.md step 5 part 4).
 import { useEffect, useRef, useState } from "react";
 
-export interface YahooHit { symbol: string; name: string; exchange: string; source?: "store" | "yahoo" }
+export interface YahooHit { symbol: string; name: string; exchange: string; source?: "store" | "yahoo" | "fmp" }
 
 /** The tag on a hit the price database doesn't hold, while the database answers search. */
 export const YAHOO_ONLY_TITLE = "Not in the price database: its prices come from Yahoo";
+/** A hit FMP's search found that the price database doesn't hold yet (step 8 part 3, Yahoo off). */
+export const FMP_NEW_TITLE = "Not in the price database yet: opening it asks the store to keep FMP's prices for it";
+/** The tag a search hit carries: where its prices come from, when not the price database. */
+export function searchSourceTag(source: YahooHit["source"]): { label: string; title: string } | null {
+  return source === "yahoo" ? { label: "Yahoo", title: YAHOO_ONLY_TITLE } : source === "fmp" ? { label: "FMP", title: FMP_NEW_TITLE } : null;
+}
 
 export function useYahooSearch(query: string, enabled = true, delayMs = 220): { results: YahooHit[]; searching: boolean } {
   const [results, setResults] = useState<YahooHit[]>([]);

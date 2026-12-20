@@ -26,7 +26,14 @@ import { onDataCleared } from "@/lib/dataCaches";
 // Bounded: full-history OHLCV per symbol; eviction just refetches later.
 const YAHOO_CACHE_CAP = 150;
 const yahooCache = new Map<string, Promise<YahooDaily | null>>();
-onDataCleared(() => yahooCache.clear());
+// Why a name has no prices, as the server said (step 8 part 3, Yahoo off: "no prices: FMP has none", or not yet).
+const priceFailures = new Map<string, string>();
+onDataCleared(() => { yahooCache.clear(); priceFailures.clear(); });
+
+/** The server's reason a name has no prices ("no prices: FMP has none"), once a fetch of it has failed so. */
+export function priceFailureOf(symbol: string): string | null {
+  return priceFailures.get(symbol.toUpperCase()) ?? null;
+}
 
 /** Fetch normalized daily OHLCV for an arbitrary Yahoo symbol, or null if none. */
 export function fetchYahooDaily(symbol: string): Promise<YahooDaily | null> {
@@ -36,7 +43,12 @@ export function fetchYahooDaily(symbol: string): Promise<YahooDaily | null> {
     p = (async () => {
       try {
         const res = await fetch(`/api/yahoo-prices/${encodeURIComponent(key)}`);
-        if (!res.ok) return null;
+        if (!res.ok) {
+          const detail = await res.json().then((j) => String(j?.detail ?? ""), () => "");
+          if (/^no prices/.test(detail)) boundedSet(priceFailures, key, detail, YAHOO_CACHE_CAP);
+          return null;
+        }
+        priceFailures.delete(key);
         const ct = res.headers.get("content-type") ?? "";
         if (!ct.includes("json")) return null; // SPA index.html, not JSON
         const d = await res.json();
