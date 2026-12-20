@@ -150,7 +150,9 @@ func another(v interface{}) interface{} {
 			// The forms each side took from the other (reit-viz/docs/indicator-gaps-plan.md §3.1).
 			"demark": "off", "bar8": "off", "bar": "true_range", "abs": "signed", "standard": "aggressive",
 			// MACD S/R's break rule, Charts' "Removed by" (one-indicator-library-plan.md step 3 part 2, batch B).
-			"wick": "close", "wilder": "simple"}[x]
+			"wick": "close", "wilder": "simple",
+			// Heikin-Ashi's smoothing, Charts' Smooth (indicator-gaps-plan.md step 4 part 2).
+			"none": "ema"}[x]
 		if alt == "" {
 			return x + "x"
 		}
@@ -247,8 +249,10 @@ func TestCatalogDrawReadsAsTheEngine(t *testing.T) {
 				t.Errorf("%s: draw.fixedBy names %s, which isn't one of the entry's functions", e.ID, fn)
 			}
 		}
-		if e.Draw.Flag != "" && (len(e.Draw.Params) > 0 || len(e.Draw.Pick) > 0 || len(e.Draw.Equal) > 0) {
-			t.Errorf("%s: a switch (draw.flag) has no settings of its own: what it can draw at goes in require", e.ID)
+		// A switch's settings (Heikin-Ashi's Smooth and Period) go to it through params and pick; what one can draw at
+		// only (VWAP over 20 bars) goes in require.
+		if e.Draw.Flag != "" && len(e.Draw.Equal) > 0 {
+			t.Errorf("%s: a switch (draw.flag) holds no setting equal to another: what it can draw at goes in require", e.ID)
 		}
 		// The input: given at its position or by its keyword, and the close when neither.
 		var source *drawSetting

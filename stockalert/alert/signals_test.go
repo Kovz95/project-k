@@ -207,6 +207,7 @@ func TestEveryCodedIndicatorHasASideRule(t *testing.T) {
 		"ind_leg_analogs":                   "a count of past moves",
 		"ind_response_pctile":               "a percentile, few of them on made-up prices",
 		"trend_template":                    "a count of criteria: more is up (higherIsUp)",
+		"fib_nearest":                       "a level's ratio: which Fibonacci level is nearest, no direction",
 	}
 	data := walk(900)
 	reg := indicator.NewDefaultRegistry()

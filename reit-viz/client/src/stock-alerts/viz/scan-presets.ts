@@ -12,7 +12,7 @@ import { getMaLines, setMaLines, MA_KEYS, type ActiveIndicators, type DrawnLine,
 import { getInstances, setInstances, paneGroups, subChartKeyFor } from "@/lib/indicatorInstances";
 import { instLinePrefix } from "@/lib/indicatorLines";
 import { getIndicatorDef } from "@/lib/indicatorRegistry";
-import type { HandoffIndicator } from "@/lib/chartIndicatorHandoff";
+import { flagSetting, type HandoffFlag, type HandoffIndicator } from "@/lib/chartIndicatorHandoff";
 import { catalogEntryOf, conditionCalls, HARSI_ALERT_FUNCTIONS, ICHIMOKU_FUNCTIONS, lineOf, STATISTIC_FUNCTIONS } from "./condition-indicators";
 import { conditionLevels, type ScanChartData, type ScanChartLine, type ScanChartTf } from "./scan-charts";
 
@@ -37,7 +37,7 @@ function sameDrawing(a: HandoffIndicator, b: HandoffIndicator): boolean {
   if ((a.kind === "builtin" || a.kind === "registry") && (b.kind === "builtin" || b.kind === "registry")) {
     return sameParams(a.params, b.params) && sameParams(b.params, a.params);
   }
-  return a.kind === "flag" && b.kind === "flag";
+  return a.kind === "flag" && b.kind === "flag" && sameParams(a.params ?? {}, b.params ?? {}) && sameParams(b.params ?? {}, a.params ?? {});
 }
 
 /** Whether Charts draws this engine function the same way (the indicator list) with the scan's numbers, and why not
@@ -138,8 +138,8 @@ export interface ScanPresets {
   supplied: SuppliedPane[];
   /** MA lines the presets added to the starting setup (taken off again by `stripPresets`). */
   addedMa: { key: MaKey; p: number }[];
-  /** Switches the presets turned on (VWAP), taken off again by `stripPresets`. */
-  addedFlags: "vwap"[];
+  /** Switches the presets turned on (VWAP, Heikin-Ashi, Fibonacci), taken off again by `stripPresets`. */
+  addedFlags: HandoffFlag[];
 }
 
 /** A preset instance's id: "s1", "s2", … (the user's own are "i1", …, from nextIid). */
@@ -179,7 +179,7 @@ export function scanPresets(
   let ind: ActiveIndicators = { ...base };
   delete ind.subLevels;
   const addedMa: { key: MaKey; p: number }[] = [];
-  const addedFlags: "vwap"[] = [];
+  const addedFlags: HandoffFlag[] = [];
   const presets: ScanPreset[] = [];
   const notCarried = new Map<string, string>();
   let n = 0;
@@ -211,9 +211,9 @@ export function scanPresets(
         }
         if (!presets.some((p) => p.drawn.kind === "ma" && p.name === c.name && p.drawn.period === d.period)) presets.push({ name: c.name, drawn: d, line: "ma" });
       } else if (d.kind === "flag") {
-        // A switch at fixed settings (VWAP 20): on the candles, once.
+        // A switch (VWAP 20 on the candles, Fibonacci 252, Heikin-Ashi below them), once.
         if (!ind[d.field]) {
-          ind = { ...ind, [d.field]: true };
+          ind = { ...ind, [d.field]: flagSetting(d.field, d.params).value };
           addedFlags.push(d.field);
         }
         if (!presets.some((p) => p.name === c.name && p.drawn.kind === "flag")) presets.push({ name: c.name, drawn: d, ...(c.line ? { line: c.line } : {}) });
@@ -317,8 +317,9 @@ export function readbackFor(preset: ScanPreset, ind: ActiveIndicators): Readback
     const i = getMaLines(ind, d.maType as MaKey).findIndex((l) => l.p === d.period && (l.f ?? "chart") === "chart");
     return i < 0 ? null : { where: "price", key: `${d.maType}#${i}` };
   }
-  // A switch's one line on the candles, tagged with its name (ChartPane's VWAP).
-  if (d.kind === "flag") return ind[d.field] ? { where: "price", key: d.field } : null;
+  // A switch's one line on the candles, tagged with its name (ChartPane's VWAP). Heikin-Ashi's and Fibonacci's numbers
+  // aren't lines Charts draws ("!" in the list).
+  if (d.kind === "flag") return ind[d.field] && d.field === "vwap" ? { where: "price", key: d.field } : null;
   if ((d.kind !== "builtin" && d.kind !== "registry") || !preset.iid) return null;
   const base = d.kind === "builtin" ? d.key : d.id;
   // Changed settings (RSI 14 made 21) are another line: nothing to compare with the scan's.

@@ -27,15 +27,29 @@ import type { ActiveIndicators, SubTransformSetting } from "@/components/ChartPa
 import type { RegimeBand } from "@/lib/regimeShading";
 
 export type HandoffFreq = "chart" | "weekly" | "monthly";
+/** The Charts switches the hand-off turns on (ActiveIndicators' fields). */
+export type HandoffFlag = "vwap" | "heikinAshi" | "fibLevels";
+/** Heikin-Ashi's smoothing by the hand-off's number (indicatorCatalog's heikin_ashi draw: the engine's `smooth`). */
+export const HA_SMOOTH_TYPES = ["none", "SMA", "EMA", "WMA"] as const;
+/** What turning a switch on sets on the pane, and its chip's label. */
+export function flagSetting(field: HandoffFlag, params?: Record<string, number>): { value: unknown; label: string } {
+  if (field === "heikinAshi") {
+    const type = HA_SMOOTH_TYPES[params?.smooth ?? 0] ?? "none";
+    const period = params?.period ?? 10;
+    return type === "none" || period <= 1 ? { value: true, label: "Heikin-Ashi" } : { value: { type, period }, label: `Heikin-Ashi ${type} ${period}` };
+  }
+  return { value: true, label: field === "fibLevels" ? "Fibonacci" : field.toUpperCase() };
+}
 
 export type HandoffIndicator =
   | { kind: "ma"; maType: string; period: number; freq?: HandoffFreq }
   | { kind: "builtin"; key: "rsi" | "macd" | "atr" | "roc" | "stochastic" | "obv" | "bollinger"; params: Record<string, number>; freq?: HandoffFreq }
   /** `text`: a registry def's text settings (the Alert indicator's `expr`, an alert-engine expression). */
   | { kind: "registry"; id: string; params: Record<string, number>; text?: Record<string, string>; freq?: HandoffFreq }
-  /** A Charts switch at its fixed settings (VWAP over 20 bars), turned on for the pane. It has no weekly or monthly
-   *  form: one with a `freq` isn't applied. */
-  | { kind: "flag"; field: "vwap"; freq?: HandoffFreq }
+  /** A Charts switch, turned on for the pane: VWAP over 20 bars and Fibonacci Levels over 252 at their fixed settings,
+   *  Heikin-Ashi with its smoothing (`params.smooth`: 0 none, 1 SMA, 2 EMA, 3 WMA; `params.period`). It has no weekly
+   *  or monthly form: one with a `freq` isn't applied. */
+  | { kind: "flag"; field: HandoffFlag; params?: Record<string, number>; freq?: HandoffFreq }
   /** Charts "Fractal Trendlines" overlay (period n, pivot timeframe, optional as-of anchor). */
   | { kind: "fractalLines"; n: number; timeframe?: "daily" | "weekly" | "monthly"; anchorDate?: string; freq?: HandoffFreq }
   /** Charts "Trendlines v2" overlay (optional pivot knobs + as-of anchor). */

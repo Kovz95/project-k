@@ -72,13 +72,15 @@ export function computeFibSwing(
   const n = highs.length;
   if (n === 0) return null;
   const start = Math.max(0, n - lookbackBars);
-  let highIdx = start, lowIdx = start;
+  // A missing high or low is skipped wherever it sits (on the window's first bar it once blanked the swing).
+  let highIdx = -1, lowIdx = -1;
   for (let i = start; i < n; i++) {
-    if (highs[i] > highs[highIdx]) highIdx = i;
-    if (lows[i] < lows[lowIdx]) lowIdx = i;
+    if (Number.isFinite(highs[i]) && (highIdx < 0 || highs[i] > highs[highIdx])) highIdx = i;
+    if (Number.isFinite(lows[i]) && (lowIdx < 0 || lows[i] < lows[lowIdx])) lowIdx = i;
   }
+  if (highIdx < 0 || lowIdx < 0) return null;
   const swingHigh = highs[highIdx], swingLow = lows[lowIdx];
-  if (!Number.isFinite(swingHigh) || !Number.isFinite(swingLow) || swingHigh - swingLow <= 0) return null;
+  if (!(swingHigh - swingLow > 0)) return null;
   return {
     highIdx, lowIdx,
     highDate: dates[highIdx] ?? "",
@@ -86,6 +88,25 @@ export function computeFibSwing(
     swingHigh, swingLow,
     direction: highIdx >= lowIdx ? "up" : "down",
   };
+}
+
+/** The swing's levels: retracements measured back from the later extreme, then extensions projected past it in the
+ *  trend direction (up-swing: above the high; down: below the low). Levels at or below 0 are left out. Charts'
+ *  Fibonacci Levels draws these; the engine's fib_* (stockalert/indicator/fib.go) read them. */
+export function fibLevelPrices(swing: FibSwing): { ratio: number; kind: "retracement" | "extension"; price: number }[] {
+  const range = swing.swingHigh - swing.swingLow;
+  const up = swing.direction === "up";
+  return [
+    ...FIB_RETRACEMENTS.map((ratio) => ({ ratio, kind: "retracement" as const, price: up ? swing.swingHigh - range * ratio : swing.swingLow + range * ratio })),
+    ...FIB_EXTENSIONS.map((ratio) => ({ ratio, kind: "extension" as const, price: up ? swing.swingLow + range * ratio : swing.swingHigh - range * ratio })),
+  ].filter((l) => Number.isFinite(l.price) && l.price > 0);
+}
+
+/** The level nearest the close by |(close − price) ÷ price|, the first in fibLevelPrices' order on a tie. */
+export function nearestFibLevel<T extends { price: number }>(levels: T[], close: number): T | null {
+  let nearest: T | null = null;
+  for (const l of levels) if (!nearest || Math.abs(((close - l.price) / l.price) * 100) < Math.abs(((close - nearest.price) / nearest.price) * 100)) nearest = l;
+  return nearest;
 }
 
 export function computeFibAnalysis(
@@ -115,13 +136,7 @@ export function computeFibAnalysis(
   const recentCutoff = n - cfg.recentBounceBars;
 
   const levels: FibLevelInfo[] = [];
-  const addLevel = (ratio: number, kind: "retracement" | "extension") => {
-    // Retracements measure back from the later extreme; extensions project
-    // past it in the trend direction (up-swing: above the high; down: below the low).
-    const price = swing.direction === "up"
-      ? (kind === "retracement" ? swing.swingHigh - range * ratio : swing.swingLow + range * ratio)
-      : (kind === "retracement" ? swing.swingLow + range * ratio : swing.swingHigh - range * ratio);
-    if (!Number.isFinite(price) || price <= 0) return;
+  for (const { ratio, kind, price } of fibLevelPrices(swing)) {
     const res = evaluateTouches(price, ohlc, touchCfg);
     let recentBounce: TouchEvent | null = null;
     for (let i = res.touches.length - 1; i >= 0; i--) {
@@ -129,12 +144,8 @@ export function computeFibAnalysis(
       if (t.bouncedReverse && t.index >= recentCutoff) { recentBounce = t; break; }
     }
     levels.push({ ...res, ratio, kind, price, distancePct: ((currentPrice - price) / price) * 100, recentBounce });
-  };
-  for (const r of FIB_RETRACEMENTS) addLevel(r, "retracement");
-  for (const r of FIB_EXTENSIONS) addLevel(r, "extension");
-  if (levels.length === 0) return null;
-
-  let nearest = levels[0];
-  for (const l of levels) if (Math.abs(l.distancePct) < Math.abs(nearest.distancePct)) nearest = l;
+  }
+  const nearest = nearestFibLevel(levels, currentPrice);
+  if (!nearest) return null;
   return { swing, levels, nearest, currentPrice };
 }

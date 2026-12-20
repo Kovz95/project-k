@@ -298,6 +298,25 @@ const pickerList = catalog as unknown as {
   entries: (CatalogEntry & { conditions?: string[]; names?: Record<string, string> })[];
 };
 
+test("Fibonacci's swing skips a missing high or low wherever it sits in the window, as the engine's fib_* do (gaps plan step 4)", async () => {
+  const { computeFibSwing, fibLevelPrices, nearestFibLevel } = await import("@/lib/fibAnalysis");
+  const highs = [10, 14, 12, 11, 13], lows = [9, 8, 10, 9.5, 12], dates = highs.map((_, i) => `2026-01-0${i + 1}`);
+  const whole = computeFibSwing(highs, lows, dates, 5)!;
+  assert.deepEqual([whole.swingHigh, whole.swingLow, whole.direction], [14, 8, "up"]);
+  // A missing value first in the window once blanked the swing; inside it, it was always skipped.
+  const first = computeFibSwing([NaN, ...highs.slice(1)], [NaN, ...lows.slice(1)], dates, 5);
+  assert.deepEqual(first && [first.swingHigh, first.swingLow, first.direction], [14, 8, "up"]);
+  const inside = computeFibSwing([10, NaN, 12, 11, 13], [9, NaN, 10, 9.5, 12], dates, 5);
+  assert.deepEqual(inside && [inside.swingHigh, inside.swingLow, inside.highIdx, inside.lowIdx], [13, 9, 4, 0]);
+  assert.equal(computeFibSwing([NaN, NaN], [NaN, NaN], dates.slice(0, 2), 5), null);
+  // The levels Charts draws and the nearest one (the engine's fib_nearest): an up swing's 61.8% retracement is
+  // 14 - 6 × 0.618; a close of 10.3 sits nearest it.
+  const levels = fibLevelPrices(whole);
+  assert.deepEqual(levels.map((l) => l.ratio), [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.272, 1.618, 2.618]);
+  assert.equal(levels[4].price, 14 - 6 * 0.618);
+  assert.equal(nearestFibLevel(levels, 10.3)?.ratio, 0.618);
+});
+
 test("every group is one of the list's, and every picker item takes its name and group from the list (step 9)", async () => {
   const { ALL_CONDITIONS, CATEGORY_OPTIONS, GROUPED_CATEGORY_OPTIONS } = await import("@/stock-alerts/app/alerts/add/_components/conditionCatalog");
   const { INDICATOR_LIBRARY } = await import("@/stock-alerts/lib/indicator-library");

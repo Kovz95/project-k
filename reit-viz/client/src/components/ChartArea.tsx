@@ -103,7 +103,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { DrawToolControls, RangeButtons } from "@/components/DrawToolbar";
 import { consumeResearchOrigin, goBackToResearch } from "@/lib/researchReturn";
-import { consumeIndicatorHandoff, writeIndicatorHandoff, handoffSeriesLabel } from "@/lib/chartIndicatorHandoff";
+import { consumeIndicatorHandoff, writeIndicatorHandoff, handoffSeriesLabel, flagSetting } from "@/lib/chartIndicatorHandoff";
 import { getMaLines, setMaLines, MA_KEYS, type MaKey } from "./ChartPane";
 import { nextIid } from "@/lib/indicatorInstances";
 import { ALERT_EXPR_ID, ALERT_EXPR_PRICE_ID } from "@/lib/indicatorRegistry";
@@ -1353,10 +1353,11 @@ export default function ChartArea({
           labels.push(`Trendlines v2${d.anchorDate ? ` @ ${d.anchorDate}` : ""}`);
           applied++;
         } else if (d.kind === "flag") {
-          // A switch at fixed settings (VWAP 20) draws on the pane's own bars: it has no weekly or monthly form.
+          // A switch (VWAP 20, Fibonacci 252, Heikin-Ashi) draws on the pane's own bars: it has no weekly or monthly form.
           if (d.freq === "weekly" || d.freq === "monthly") continue;
-          ind = { ...ind, [d.field]: true };
-          labels.push(d.field.toUpperCase());
+          const { value, label } = flagSetting(d.field, d.params);
+          ind = { ...ind, [d.field]: value };
+          labels.push(label);
           applied++;
         } else {
           const key = d.kind === "builtin" ? d.key : d.id;

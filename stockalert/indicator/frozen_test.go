@@ -34,11 +34,13 @@ func init() {
 		converging ma_slope_curve_bend_dn ma_slope_curve_bend_up ma_slope_curve_early_dn ma_slope_curve_early_up
 		ma_slope_curve_turn_dn ma_slope_curve_turn_up macd_sr_break_down macd_sr_break_up macd_sr_new_level
 		macd_sr_new_resistance macd_sr_new_support pivot_sr pivot_sr_crossover pivot_sr_proximity td_setup td_countdown
-		td_perfection td_combo`)
+		td_perfection td_combo ha_flip`)
 	add("a count, level, direction or leg set before the freeze holds", `ad obv streak bars_since supertrend
 		trend_magic_signal trend_template ind_leg_analogs ind_leg_bars ind_leg_dir ind_leg_move ind_leg_price_pct
 		ind_response_pctile ind_response_ratio macd_sr_resistance macd_sr_resistance_count macd_sr_resistance_dist
 		macd_sr_support macd_sr_support_count macd_sr_support_dist tdst_resistance tdst_support ichimoku_cloud_signal`)
+	add("a Heikin-Ashi candle keeps the last move's colour: its open trails toward a frozen price and never reaches it, "+
+		"as Charts draws it", `ha_color ha_streak`)
 	add("the stop's side settles after at most one reversal: the stop then creeps toward the price and never touches it",
 		`sar_trend`)
 }

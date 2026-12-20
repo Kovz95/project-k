@@ -232,6 +232,21 @@ func maReach(t string, n int) (StartClass, int) {
 func stInt(p map[string]interface{}, key string, def int) int { return paramInt(p, key, def) }
 func stStr(p map[string]interface{}, key, def string) string  { return paramString(p, key, def) }
 
+// haReach: Heikin-Ashi's candles (heikin_ashi.go) read the close before, smoothed or not, and an open that halves its
+// start each bar.
+func haReach(p map[string]interface{}) (StartClass, int) {
+	smooth := func() (StartClass, int) { return stWin(1) }
+	if n := stInt(p, "period", 10); n > 1 {
+		switch stStr(p, "smooth", "none") {
+		case "sma", "wma":
+			smooth = func() (StartClass, int) { return stWin(n) } // the window, and the value before it
+		case "ema":
+			smooth = func() (StartClass, int) { return stAdd(stEMA(n), stW(1)) }
+		}
+	}
+	return stAdd(smooth, func() (StartClass, int) { return stConv(decayBars(0.5, 1, startWeight)) })
+}
+
 // stOne returns a rule of a single reach function.
 func stOne(f func(p map[string]interface{}) (StartClass, int)) startRule {
 	return startRule{class: StartWindow, reach: f}
@@ -423,6 +438,17 @@ var startRules = map[string]startRule{
 	"efficiency_ratio": windowOfParam("timeperiod", 20, 1),
 	"vhf":              windowOfParam("timeperiod", 28, 1),
 	"drawdown":         windowOfParam("timeperiod", 252, 0),
+
+	// Heikin-Ashi (heikin_ashi.go): the close, smoothed or not, then an open that halves its start each bar
+	"ha_color": stOne(haReach),
+	"ha_flip": stOne(func(p map[string]interface{}) (StartClass, int) {
+		return stAdd(func() (StartClass, int) { return haReach(p) }, stW(1))
+	}),
+	"ha_streak": wholeRule("counts back to the last candle of the other colour, however long ago"),
+	// Fibonacci (fib.go): the swing of the last lookback bars
+	"fib_direction": windowOfParam("lookback", 252, -1),
+	"fib_depth":     windowOfParam("lookback", 252, -1),
+	"fib_nearest":   windowOfParam("lookback", 252, -1),
 
 	// Running totals, stops, counts, levels: the start never fades
 	"obv":                               wholeRule("a running total: every bar's volume since the start is in it"),

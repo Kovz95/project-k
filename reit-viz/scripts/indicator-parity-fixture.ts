@@ -18,7 +18,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { conditionCalls, operandDrawing } from "@/stock-alerts/viz/condition-indicators";
 import { computeLines, type OhlcBar } from "@/lib/indicatorCompute";
-import { computeSMA, computeEMA, computeHMA, computePSAR, computeSupertrend, rollingAutocorrOfSeries } from "@/lib/indicators";
+import { computeSMA, computeEMA, computeHMA, computePSAR, computeSupertrend, rollingAutocorrOfSeries, computeHeikinAshi, computeHASignals, type HASmoothType } from "@/lib/indicators";
+import { computeFibSwing, fibLevelPrices, nearestFibLevel } from "@/lib/fibAnalysis";
 import { atrLine, obvLine, stochLines, vwapLine } from "@/lib/candleIndicators";
 import { candleMaOptions, computeMaByType, type MaType } from "@/lib/maEngine";
 import type { HandoffIndicator } from "@/lib/chartIndicatorHandoff";
@@ -192,7 +193,63 @@ const tdMarks = (bars: OhlcBar[], combo: 0 | 1, aggressive = 0, deferral = 0) =>
   const at = new Map(bars.map((b, i) => [String(b.time), i]));
   return computeTDSequential(bars, 0, aggressive, combo, deferral).map((m) => ({ ...m, i: at.get(String(m.time))! }));
 };
+/** Charts' Heikin-Ashi candles (indicators.computeHeikinAshi, from the close alone, as its HA pane draws them) at an
+ *  expression's smoothing (Charts' Smooth): each candle's colour (1 green: close at or above open, -1 red), the flips
+ *  its HA Signals arrows mark (computeHASignals; 0 on a candle with none), and how many candles in a row have been
+ *  that colour (signed). */
+const HA_SMOOTH: Record<string, HASmoothType> = { none: "none", sma: "SMA", ema: "EMA", wma: "WMA" };
+const haCase = (out: "color" | "flip" | "streak") => (bars: OhlcBar[], expr: string): Custom => {
+  const k = kw(expr);
+  const smoothing = { type: HA_SMOOTH[k.smooth ?? "none"], period: Number(k.period ?? 10) };
+  // The close line's points, as ChartPane hands it its series: a bar without a close isn't one.
+  const closes = bars.filter((b) => Number.isFinite(b.close)).map((b) => ({ time: String(b.time), value: b.close }));
+  const candles = computeHeikinAshi(closes, smoothing);
+  const at = new Map(bars.map((b, i) => [String(b.time), i]));
+  const color: (number | null)[] = bars.map(() => null);
+  for (const c of candles) color[at.get(String(c.time))!] = c.close >= c.open ? 1 : -1;
+  const label = `indicators.computeHeikinAshi(closes, ${JSON.stringify(smoothing)})`;
+  if (out === "color") return { label: `${label} colour`, values: color };
+  if (out === "flip") {
+    const from = candles.length > 1 ? at.get(String(candles[1].time))! : bars.length;
+    const v: (number | null)[] = bars.map((_, i) => (i < from || color[i] === null ? null : 0));
+    for (const s of computeHASignals(closes, smoothing)) v[at.get(s.time)!] = s.direction === "bullish" ? 1 : -1;
+    return { label: `indicators.computeHASignals(closes, ${JSON.stringify(smoothing)})`, values: v };
+  }
+  let run = 0;
+  return { label: `${label} colour, candles in a row`, values: color.map((c) => (c === null ? null : (run = Math.sign(run) === c ? run + c : c))) };
+};
+/** Charts' Fibonacci Levels' swing (fibAnalysis.computeFibSwing, which Charts draws over 252 bars) on the bars up to
+ *  each one: its way (1 up), where the close sits in it (the retracement ratio × 100, from the later extreme), and the
+ *  ratio of the level nearest the close (fibLevelPrices and nearestFibLevel, as the Fib screener's Nearest). */
+const fibCase = (out: "direction" | "depth" | "nearest") => (bars: OhlcBar[], expr: string): Custom => {
+  const k = kw(expr);
+  const lookback = Number(k.lookback ?? first(expr));
+  const highs = bars.map((b) => b.high), lows = bars.map((b) => b.low), dates = bars.map((b) => String(b.time));
+  const values = bars.map((b, t) => {
+    // The window alone: computeFibSwing on the bars to t searches the same last `lookback` of them.
+    const lo = Math.max(0, t + 1 - lookback);
+    const swing = computeFibSwing(highs.slice(lo, t + 1), lows.slice(lo, t + 1), dates.slice(lo, t + 1), lookback);
+    if (!swing) return null;
+    const c = b.close;
+    if (out === "direction") return swing.direction === "up" ? 1 : -1;
+    const range = swing.swingHigh - swing.swingLow;
+    if (out === "depth") {
+      const d = swing.direction === "up" ? ((swing.swingHigh - c) / range) * 100 : ((c - swing.swingLow) / range) * 100;
+      return Number.isFinite(d) ? d : null;
+    }
+    if (!Number.isFinite(c) || c <= 0) return null;
+    return nearestFibLevel(fibLevelPrices(swing), c)?.ratio ?? null;
+  });
+  return { label: `fibAnalysis.computeFibSwing(highs, lows, dates, ${lookback}) ${out}`, values };
+};
+
 const CUSTOM: Record<string, (bars: OhlcBar[], expr: string) => Custom> = {
+  ha_color: haCase("color"),
+  ha_flip: haCase("flip"),
+  ha_streak: haCase("streak"),
+  fib_direction: fibCase("direction"),
+  fib_depth: fibCase("depth"),
+  fib_nearest: fibCase("nearest"),
   ...Object.fromEntries(["ma", "slope", "curve", "turn_up", "turn_dn", "bend_up", "bend_dn"].map((out) => [`ma_slope_curve_${out}`, (bars: OhlcBar[], expr: string): Custom => {
     const k = kw(expr);
     const params = { ...defaultMaSlopeParams(k.ma_type as MaType, Number(k.period)), slopeLookback: Number(k.slope_lookback ?? 3) };
@@ -396,6 +453,11 @@ export const CASES: { id: string; expression: string }[] = [
   ...["reg_slope(63)", "reg_slope(timeperiod=20)", "reg_r2(63)", "reg_r2(timeperiod=20)"].map((expression) => ({ id: "reg_slope", expression })),
   ...["trend_template()", "trend_template('weekly')", "trend_template(frame='monthly')", "trend_template(above_low=25, within_high=15, slope_months=2)"].map((expression) => ({ id: "trend_template", expression })),
   ...["frac_diff(0.4)", "frac_diff(1)", "frac_diff(d=0.7)", "frac_diff(0.1)"].map((expression) => ({ id: "frac_diff", expression })),
+  // Charts' Heikin-Ashi candles and Fibonacci swing, as numbers (indicator-gaps-plan.md step 4 part 2).
+  ...["ha_color()", "ha_flip()", "ha_streak()", "ha_color(smooth='ema', period=10)", "ha_flip(smooth='sma', period=5)",
+    "ha_streak(smooth='wma', period=8)", "ha_flip(smooth='ema', period=21)"].map((expression) => ({ id: "heikin_ashi", expression })),
+  ...["fib_direction(252)", "fib_depth(252)", "fib_nearest(252)", "fib_direction(lookback=63)", "fib_depth(lookback=100)",
+    "fib_nearest(63)"].map((expression) => ({ id: "fib_levels", expression })),
   ...["percentile(252, 50)", "percentile(timeperiod=63, percentile=80)", "percentile(timeperiod=40, percentile=20, method='nearest')"].map((expression) => ({ id: "pctl_bands", expression })),
   ...["reg_residual(63)", "reg_residual(timeperiod=20)"].map((expression) => ({ id: "reg_resid", expression })),
   ...["hurst(252)", "hurst(timeperiod=60)"].map((expression) => ({ id: "hurst", expression })),
