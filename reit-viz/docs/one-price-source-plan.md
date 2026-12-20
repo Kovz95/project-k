@@ -1324,6 +1324,21 @@ Each step follows the usual pattern:
        - the universe leaves the names without prices out of its lists;
        - nothing the check asked reached Yahoo (the ledger's counts didn't move).
      - Tests: `yahoo-off`.
+     - **Deployed 2026-12-20 03:06 UTC** (PR #124). **Yahoo has been off in production since 03:09 UTC**
+       (`action=yahoo-off`; `action=yahoo-on` undoes it).
+       - Before the switch, `action=yahoo` passed 9 of 9. With Yahoo on, the new code changed nothing: an unknown name
+         still went to Yahoo, and the universe left nothing out.
+       - After it, the check passed 16 of 16:
+         - 477 names without prices left the lists (10,049 → 9,572);
+         - search "gold" gave 10 hits from the store and 5 from FMP;
+         - an unknown name gets "no prices: FMP has none" daily, hourly and as a quote;
+         - the ledger didn't move while the check ran.
+       - A page probe passed 8 of 8, with no write: the Global Universe line counts 477 of 477, Charts' "No data" mark on
+         such a name gives the reason, and Data Management says Yahoo is off.
+       - The checker passed 167 of 167, `what=universe` 10 of 10, and `action=yahoo-left` 7 of 7.
+       - That ledger called the 477 "retired from the alert database". It now counts them as "no prices" (PR #125).
+       - The price extension's first new session without Yahoo is Monday 12-21's (the 22:15 UTC run): check it with
+         `what=valuation`.
    - **Part 3b, as built** (the Yahoo code deleted): viz behaves as production did with Yahoo off, minus the switches.
      - **The daily hub** (`server/yahooPrices.ts`, its name kept) reads the copy only: a name it doesn't hold is asked of
        the keeper, then answered or refused with the reason. Gone: the chart fetch, the cache and its tail merge,
@@ -1351,7 +1366,8 @@ Each step follows the usual pattern:
      - **The universe's priced rule** is on once the copy has synced.
      - **The bulk routes** (`/api/yahoo-prices/bars`, `/closes`; `server/bars/bulkRows.ts`) send each series to its
        last bar. Their trim of up to 15 zero-volume newest bars was for Yahoo's padding of dead names; on the store it
-       cut the newest 15 bars off every FX rate and index (volume 0), so it is deleted.
+       cut the newest 15 bars off every index without volume (`^VIX`, `^TNX` ended 2026-11-27 on 12-20). PR #126
+       left store answers whole first; here the trim is deleted, the baskets' too. Check: `what=bars action=tail`.
      - **Yahoo's old files** (`data/yahoo-cache`, `data/intraday-store`, `data/yahoo-intraday-cache`) are deleted a
        minute after start-up (`server/bars/retireYahoo.ts`, counted in `/api/bars/source`' `yahooRetired`).
      - **What keeps the name:** `/api/yahoo-prices*`, `/api/yahoo-search`, `fetchYahooPrices` and the other readers'

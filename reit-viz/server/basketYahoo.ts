@@ -34,12 +34,8 @@ export function yahooMemberSeries(
 ): Omit<MemberSeries, "cap"> | null {
   const len = y.dates?.length ?? 0;
   if (!len) return null;
-  // Yahoo pads dead names with zero-volume repeats of the last close.
-  let end = len;
-  if (y.volumes?.length === len) {
-    const floor = Math.max(0, end - 15);
-    while (end > floor && !(y.volumes[end - 1] > 0)) end--;
-  }
+  // The store's final bars, to the last one (Yahoo's zero-volume padding of dead names was cut here until step 8 part 3b).
+  const end = len;
   const close = new Array<number | null>(n).fill(null);
   const open = new Array<number | null>(n).fill(null);
   const high = new Array<number | null>(n).fill(null);
@@ -69,14 +65,9 @@ export function yahooMemberSeries(
 }
 
 /** Price-return closes (split-adjusted, no dividends, like workbook closes) on the
- *  name's own calendar, dead tail cut. Null when empty. */
+ *  name's own calendar. Null when empty. */
 export function yahooOwnCloses(y: YahooPriceData): { dates: string[]; closeMap: Map<number, number> } | null {
-  const len = y.dates?.length ?? 0;
-  let end = len;
-  if (y.volumes?.length === len) {
-    const floor = Math.max(0, end - 15);
-    while (end > floor && !(y.volumes[end - 1] > 0)) end--;
-  }
+  const end = y.dates?.length ?? 0;
   if (!end) return null;
   const dates = y.dates.slice(0, end);
   const closeMap = new Map<number, number>();

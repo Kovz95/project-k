@@ -20,6 +20,7 @@ import { currencyUnit } from "../server/adv";
 import { resetSourceSwitchForTests, setWorkbookSwitch, sourceStamp, sourceSwitch } from "../server/bars/switch";
 import { exchangeOf } from "../server/bars/periodsCheck";
 import { BAR_FIELDS, barsRow, closesTail } from "../server/bars/bulkRows";
+import { yahooMemberSeries, yahooOwnCloses } from "../server/basketYahoo";
 import { fetchYahooPrices, fetchYahooPricesPaced, readCachedPrices, setStorePriceSource, type YahooPriceData } from "../server/yahooPrices";
 
 const close = (a: number, b: number, tol = 1e-12) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
@@ -304,6 +305,16 @@ test("every reader asks the store: the cached reader, the async reader and the p
   } finally {
     setStorePriceSource(null);
   }
+});
+
+test("baskets read a store series to its last bar: an FX rate or an index has no volume", () => {
+  const n = 40;
+  const dates = Array.from({ length: n }, (_, i) => new Date(Date.UTC(2026, 10, 2 + i)).toISOString().slice(0, 10));
+  const closes = dates.map((_, i) => 1.25 + i / 1000);
+  const fx = { ticker: "GBPUSD=X", dates, opens: closes, highs: closes, lows: closes, closes, adjCloses: closes, volumes: dates.map(() => 0), fetchedAt: "", source: "store" as const };
+  assert.equal(yahooOwnCloses(fx)!.dates.length, n);
+  const member = yahooMemberSeries("GBPUSD=X", fx, new Map(dates.map((d, i) => [d, i])), n)!;
+  assert.equal(member.close.get(n - 1), closes[n - 1]);
 });
 
 test("step 7 part 3: the store's hourly columns become bars, ms times, a NaN volume null, an inverted rate's high its low", () => {
