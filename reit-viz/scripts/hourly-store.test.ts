@@ -7,7 +7,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { dayIn, fetchYahooIntraday, setStoreHourlySource, storeHourlyStats, withDays, type IntradayPriceData } from "../server/intradayPrices";
+import { dayIn, fetchYahooIntraday, retireOldHourlyStore, setStoreHourlySource, storeHourlyStats, withDays, type IntradayPriceData } from "../server/intradayPrices";
+import os from "node:os";
 import { intradayFromHourly, type HourlyStoreAnswer } from "../server/bars/hourly";
 import { barDay, datesToAxisTimestamps, fillDailyOntoHourlyAxis } from "../client/src/lib/chartFrequency";
 import { adjustHourly } from "../client/src/lib/hourlyRsiData";
@@ -20,17 +21,47 @@ import type { IntradayBar } from "../client/src/lib/fetchIntradayBars";
 const T1 = Date.UTC(2026, 11, 16, 23, 0) / 1000, T2 = Date.UTC(2026, 11, 17, 0, 0) / 1000;
 const asx = (t: number, c: number, day?: string): IntradayBar => ({ time: t, open: c, high: c, low: c, close: c, volume: 1, ...(day ? { day } : {}) });
 
-test("the server dates this file's FMP bars on New York's wall date and Yahoo's in the exchange's zone", () => {
+test("Yahoo's bars are dated in the exchange's zone (New York's for a file kept before its zone was)", () => {
   assert.equal(dayIn(T1, "Australia/Sydney"), "2026-12-17");
   assert.equal(dayIn(T1), "2026-12-16"); // New York
   assert.equal(dayIn(T1, "Not/AZone"), "2026-12-16");
   const base = { ticker: "X", interval: "60m", timestamps: [T1], opens: [1], highs: [1], lows: [1], closes: [1], volumes: [0], fetchedAt: "" };
-  const yahoo = withDays({ ...base, provider: "yahoo", tz: "Australia/Sydney" } as IntradayPriceData);
+  const yahoo = withDays({ ...base, provider: "yahoo", tz: "Australia/Sydney", backfilled: false } as IntradayPriceData);
   assert.deepEqual([yahoo.days, yahoo.source], [["2026-12-17"], "yahoo"]);
-  assert.equal((yahoo as any).provider, undefined);
-  // FMP's "2026-12-17 10:00" read as New York time: New York's date is the date FMP wrote.
-  const fmp = withDays({ ...base, provider: "fmp" } as IntradayPriceData);
-  assert.deepEqual([fmp.days, fmp.source], [["2026-12-16"], "fmp"]);
+  for (const k of ["provider", "tz", "backfilled"]) assert.equal((yahoo as any)[k], undefined, k);
+  const old = withDays({ ...base, provider: "yahoo" } as IntradayPriceData);
+  assert.deepEqual([old.days, old.source], [["2026-12-16"], "yahoo"]);
+});
+
+test("3d: 60m only, and the retirement deletes the FMP half and keeps Yahoo's files", async () => {
+  await assert.rejects(fetchYahooIntraday("ZZ", "30m"), /unsupported interval "30m" \(use 60m\)/);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "hourly-retire-"));
+  const dir = path.join(root, "intraday-store"), legacy = path.join(root, "yahoo-intraday-cache");
+  fs.mkdirSync(dir); fs.mkdirSync(legacy);
+  const put = (f: string, body: string) => fs.writeFileSync(path.join(dir, f), body);
+  put("AAA-60m.json", JSON.stringify({ provider: "fmp", timestamps: [1] }));
+  put("BBB-60m.json", JSON.stringify({ provider: "fmp", timestamps: [1, 2] }));
+  put("CCC-60m.json", JSON.stringify({ provider: "yahoo", timestamps: [1] }));
+  put("CCC-30m.json", JSON.stringify({ provider: "yahoo", timestamps: [1] }));
+  put("DDD-60m.json", "{not json");
+  put("notes.txt", "kept");
+  fs.writeFileSync(path.join(legacy, "EEE-60m.json"), "{}");
+  try {
+    const r = await retireOldHourlyStore(dir, legacy);
+    assert.deepEqual([r.fmpDeleted, r.otherDeleted, r.yahooKept, r.legacyDeleted, r.errors], [2, 2, 1, 1, 0]);
+    assert.ok(r.bytesFreed > 0);
+    assert.deepEqual(fs.readdirSync(dir).sort(), ["CCC-60m.json", "notes.txt"]);
+    assert.equal(fs.existsSync(legacy), false);
+    const again = await retireOldHourlyStore(dir, legacy);
+    assert.deepEqual([again.fmpDeleted, again.otherDeleted, again.yahooKept, again.legacyDeleted], [0, 0, 1, 0]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("source: viz makes no FMP hourly call of its own (part 3d)", () => {
+  const src = fs.readFileSync(path.join(process.cwd(), "server", "intradayPrices.ts"), "utf8");
+  assert.doesNotMatch(src, /financialmodelingprep|historical-chart|FMP_API_KEY/);
 });
 
 test("the store's answer becomes /api/intraday's shape; no candle is no answer (Yahoo asks)", () => {

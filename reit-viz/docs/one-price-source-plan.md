@@ -1084,6 +1084,27 @@ Each step follows the usual pattern:
          - Tests: `hourly-store` (the fetcher keeps the forming hour apart and drops it with the data; the source
            draws it with epoch-second times).
      - **3d, retire** `data/intraday-store` and the FMP half of `server/intradayPrices.ts`, once the switch has held.
+       - As built (2026-12-20; the user asked for it the night the switch went on, before a weekday session):
+         - **`server/intradayPrices.ts` is now the alert store and Yahoo:**
+           - FMP's hourly fetches are gone: the windowed five-year backfill, the tail refresh, the misses, the backoff,
+             and the New York reading of FMP's times.
+           - So are the 30m and 15m sizes (no caller) and the pre-store cache migration.
+           - Yahoo answers what the store doesn't: names it doesn't keep, every name while the switch is off, and when
+             the alert stack doesn't answer. Its merging cache stays in `data/intraday-store`, Yahoo's files only,
+             until step 8.
+           - A source test fails on an FMP call there.
+         - **The retirement** (`retireOldHourlyStore`), a minute after start-up with the switch on:
+           - deletes the store's FMP files, its files at other sizes or unreadable, and the pre-store cache folder
+             (`data/yahoo-intraday-cache`);
+           - keeps Yahoo's 60m files;
+           - counts what it did in `/api/bars/source`' `hourlyRetired`, which `what=bars action=hourly` prints and
+             checks. It finds nothing to do when run again.
+           - The deploy's data backup, taken before the new release starts, holds what it deleted.
+         - **The warm-up is gone** (route, check action): it filled the names the old store held, which it no longer
+           does.
+         - `hourly-off` now means Yahoo for every name.
+         - Tests: `hourly-store` (60m only, the retirement on a scratch folder, no FMP call).
+         - Left for step 8: Yahoo's names keep Yahoo's last bar, forming or not.
 8. **Close it:** Yahoo removed; the source test; `what=onesource`; this doc's "as built", CLAUDE.md, and the gaps
    plan's steps 4–7 rebased on the one store.
 
