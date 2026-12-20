@@ -1,8 +1,9 @@
 // verify-prod what=onesource (docs/one-price-source-plan.md §3.4, step 8 part 4): one price source, one set of numbers.
 // For a fixed sample of names it reads each timeframe two ways and compares them:
 //   - Charts' bars, as Charts loads them: a Global Universe name's daily bars from the hub (/api/yahoo-prices), a
-//     workbook name's from its ticker file (/api/ticker), the weeks and months built from those dailies by the one
-//     period rule (shared/periodBars.ts), the hours from /api/intraday;
+//     workbook name's from its ticker file (/api/ticker), each placed on the date axis (/api/dates) as getOhlcData
+//     places them (a day off the axis is dropped), the weeks and months built from those dailies by the one period
+//     rule (shared/periodBars.ts), the hours from /api/intraday;
 //   - the alert price database's, as an alert reads them: PriceService.GetIndicatorSeries over every bar it holds
 //     (scanner-actions.getIndicatorSeries, full history), the call the Scanner's chart view makes.
 // Bars: every bar both hold over the span they share must have the same open, high, low and close (the workbook's
@@ -146,6 +147,21 @@ const expandRLE = (arr: unknown[]): unknown[] =>
     ? arr.flatMap((v) => (typeof v === "string" && v.startsWith("~") ? Array.from({ length: parseInt(v.slice(1), 10) }, () => null) : [v]))
     : arr;
 
+/** Bars on the date axis only, as getOhlcData (client/src/lib/dataService.ts) draws them. */
+function onAxis(b: Bars, axis: Set<string>): Bars {
+  const out = empty();
+  b.keys.forEach((k, i) => {
+    if (!axis.has(k)) return;
+    out.keys.push(k);
+    out.open.push(b.open[i]);
+    out.high.push(b.high[i]);
+    out.low.push(b.low[i]);
+    out.close.push(b.close[i]);
+    out.volume.push(b.volume[i]);
+  });
+  return out;
+}
+
 /** Charts' daily bars of a name: the workbook's ticker file (in the store's units: ÷ factor), else the hub. */
 async function chartsDaily(t: { ticker: string; workbook: boolean; factor: number }): Promise<Bars | null> {
   if (t.workbook) {
@@ -281,11 +297,17 @@ async function main(): Promise<void> {
       `${exprs.length} \`same\` entries of the indicator list, one expression each`,
   );
 
+  const axisDates: string[] = await getJson("/api/dates");
+  const axis = new Set(axisDates);
+  console.log(`the date axis: ${axisDates.length} days, ${axisDates[0]} to ${axisDates.at(-1)}`);
+  let offAxis = 0;
   const tallies: Record<Tf, TfTally> = { daily: tally(), weekly: tally(), monthly: tally(), hourly: tally() };
   let failedCalls = 0;
 
   for (const [k, n] of names.entries()) {
-    const daily = await chartsDaily(n).catch(() => null);
+    const raw = await chartsDaily(n).catch(() => null);
+    const daily = raw && onAxis(raw, axis);
+    if (raw && daily) offAxis += raw.keys.length - daily.keys.length;
     const frames: [Tf, Bars | null][] = [
       ["daily", daily],
       ["weekly", daily && periodsOf(daily, "weekly")],
@@ -404,6 +426,7 @@ async function main(): Promise<void> {
     console.log(`\n${tf}: the entries one side reads (names: Charts only; the alert only)`);
     for (const [id, [c, a]] of list) console.log(`  ${id} [${entryOf.get(id)?.start ?? "?"}]: ${c}; ${a}`);
   }
+  console.log(`\nCharts' daily bars off the date axis, so not drawn: ${offAxis} (in the sample's names)`);
   if (failedCalls) console.log(`\n${failedCalls} calls failed`);
   const after = await snapshot();
   const same = JSON.stringify(before) === JSON.stringify(after);
