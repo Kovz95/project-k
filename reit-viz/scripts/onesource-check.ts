@@ -9,11 +9,13 @@
 // units for a workbook name). Indicators: for every `same` entry of the indicator list (one expression each, from the
 // parity fixture), Charts' value on the alert's last bar (the engine on Charts' bars, as Charts draws a `same` entry)
 // must equal what the alert reads there (the condition's reading), to the printed decimal: within a unit of the second
-// decimal, the fourth under 1. A difference is put down to one of:
-//   - the bars: the engine on the database's bars over Charts' own span agrees with the alert, not with Charts;
-//   - the start: Charts' bars equal the database's, but Charts' series starts later than what the alert reads (an
-//     entry the list calls `whole` or `converge` remembers its start; `start` is the list's class);
-//   - unexplained.
+// decimal, the fourth under 1. Volumes are compared apart (the OHLC check leaves them out). A difference is put down
+// by the engine on the database's bars over Charts' own span (from Charts' first bar):
+//   - the bars: that agrees with the alert, not with Charts (Charts' bars differ, its volume above all);
+//   - the start: that agrees with Charts, not with the alert (Charts' series starts later than what the alert reads;
+//     the list's `start` class is printed beside each entry);
+//   - both: it agrees with neither;
+//   - unexplained: no reading there, or it agrees with both.
 // It signs in, picks the names itself and never prints one (the repo is public): counts, timeframes and the list's
 // entry ids only. Saved state (/api/kv, /api/workspaces) must not move. Exits 1 on any difference.
 //   node scripts/build-engine.mjs
@@ -219,12 +221,15 @@ async function alertReadings(symbol: string, tf: Tf, expressions: string[]): Pro
 const agrees = (a: number, b: number): boolean => Math.abs(a - b) <= (Math.abs(b) >= 1 ? 0.01 : 1e-4) + 1e-12 * Math.abs(b);
 const close6 = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(b));
 
-type Reason = "bars" | "start" | "unexplained";
+type Reason = "bars" | "start" | "both" | "unexplained";
+const REASONS: Reason[] = ["bars", "start", "both", "unexplained"];
+const noReasons = (): Record<Reason, number> => ({ bars: 0, start: 0, both: 0, unexplained: 0 });
 interface TfTally {
   names: number;
   noBars: number;
   barsShared: number;
   barsDiffer: number;
+  volumeDiffer: number;
   chartsOnly: number;
   storeOnly: number;
   chartsStartsLater: number;
@@ -234,8 +239,10 @@ interface TfTally {
   oneSide: number;
   differ: Record<Reason, number>;
   entries: Map<string, Record<Reason, number>>;
+  /** Entries only one side reads: [Charts only, the alert only]. */
+  oneSided: Map<string, [number, number]>;
 }
-const tally = (): TfTally => ({ names: 0, noBars: 0, barsShared: 0, barsDiffer: 0, chartsOnly: 0, storeOnly: 0, chartsStartsLater: 0, behind: 0, agree: 0, neither: 0, oneSide: 0, differ: { bars: 0, start: 0, unexplained: 0 }, entries: new Map() });
+const tally = (): TfTally => ({ names: 0, noBars: 0, barsShared: 0, barsDiffer: 0, volumeDiffer: 0, chartsOnly: 0, storeOnly: 0, chartsStartsLater: 0, behind: 0, agree: 0, neither: 0, oneSide: 0, differ: noReasons(), entries: new Map(), oneSided: new Map() });
 
 async function main(): Promise<void> {
   const t0 = Date.now();
@@ -275,7 +282,6 @@ async function main(): Promise<void> {
   );
 
   const tallies: Record<Tf, TfTally> = { daily: tally(), weekly: tally(), monthly: tally(), hourly: tally() };
-  const startOf = new Map(exprs.map((x) => [x.expression, x]));
   let failedCalls = 0;
 
   for (const [k, n] of names.entries()) {
@@ -315,6 +321,7 @@ async function main(): Promise<void> {
         }
         t.barsShared++;
         if (!(close6(charts.open[i], store.open[j]) && close6(charts.high[i], store.high[j]) && close6(charts.low[i], store.low[j]) && close6(charts.close[i], store.close[j]))) t.barsDiffer++;
+        if (!close6(charts.volume[i] || 0, store.volume[j] || 0)) t.volumeDiffer++;
       }
       for (const key of store.keys) if (key >= lo && key <= hi && !chartsAt.has(key)) t.storeOnly++;
 
@@ -355,19 +362,19 @@ async function main(): Promise<void> {
         }
         if (got === null || want === null) {
           t.oneSide++;
+          const o = t.oneSided.get(x.id) ?? [0, 0];
+          o[got === null ? 1 : 0]++;
+          t.oneSided.set(x.id, o);
           continue;
         }
         if (agrees(got, want)) {
           t.agree++;
           continue;
         }
-        const reason: Reason = span !== null && agrees(span, want) && !agrees(span, got)
-          ? "bars"
-          : span !== null && agrees(span, got) && (startOf.get(x.expression)?.start ?? "") !== "window"
-            ? "start"
-            : "unexplained";
+        const withAlert = span !== null && agrees(span, want), withCharts = span !== null && agrees(span, got);
+        const reason: Reason = span === null || (withAlert && withCharts) ? "unexplained" : withAlert ? "bars" : withCharts ? "start" : "both";
         t.differ[reason]++;
-        const e = t.entries.get(x.id) ?? { bars: 0, start: 0, unexplained: 0 };
+        const e = t.entries.get(x.id) ?? noReasons();
         e[reason]++;
         t.entries.set(x.id, e);
       }
@@ -375,21 +382,27 @@ async function main(): Promise<void> {
   }
 
   let bad = failedCalls > 0;
-  console.log("\ntimeframe | names (no bars) | bars both hold over the shared span: compared, differ | only Charts, only the database | Charts starts later | the copy behind the database | indicators: agree, differ (the bars; the start; unexplained), one side only, neither reads");
+  console.log("\ntimeframe | names (no bars) | bars both hold over the shared span: compared, OHLC differ, volume differs | only Charts, only the database | Charts starts later | the copy behind the database | indicators: agree, differ (the bars; the start; both; unexplained), one side only, neither reads");
   for (const tf of ["daily", "weekly", "monthly", "hourly"] as Tf[]) {
     const t = tallies[tf];
-    const differ = t.differ.bars + t.differ.start + t.differ.unexplained;
+    const differ = REASONS.reduce((a, r) => a + t.differ[r], 0);
     console.log(
-      `${tf} | ${t.names} (${t.noBars}) | ${t.barsShared}, ${t.barsDiffer} | ${t.chartsOnly}, ${t.storeOnly} | ${t.chartsStartsLater} | ${t.behind} | ` +
-        `${t.agree}, ${differ} (${t.differ.bars}; ${t.differ.start}; ${t.differ.unexplained}), ${t.oneSide}, ${t.neither}`,
+      `${tf} | ${t.names} (${t.noBars}) | ${t.barsShared}, ${t.barsDiffer}, ${t.volumeDiffer} | ${t.chartsOnly}, ${t.storeOnly} | ${t.chartsStartsLater} | ${t.behind} | ` +
+        `${t.agree}, ${differ} (${REASONS.map((r) => t.differ[r]).join("; ")}), ${t.oneSide}, ${t.neither}`,
     );
-    if (t.barsDiffer || t.chartsOnly || t.storeOnly || differ || t.oneSide || t.noBars) bad = true;
+    if (t.barsDiffer || t.volumeDiffer || t.chartsOnly || t.storeOnly || differ || t.oneSide || t.noBars) bad = true;
   }
   for (const tf of ["daily", "weekly", "monthly", "hourly"] as Tf[]) {
     const list = [...tallies[tf].entries].sort(([a], [b]) => (a < b ? -1 : 1));
     if (!list.length) continue;
-    console.log(`\n${tf}: the entries that differ (names: the bars; the start; unexplained), with the list's start class`);
-    for (const [id, e] of list) console.log(`  ${id} [${entryOf.get(id)?.start ?? "?"}]: ${e.bars}; ${e.start}; ${e.unexplained}`);
+    console.log(`\n${tf}: the entries that differ (names: the bars; the start; both; unexplained), with the list's start class`);
+    for (const [id, e] of list) console.log(`  ${id} [${entryOf.get(id)?.start ?? "?"}]: ${REASONS.map((r) => e[r]).join("; ")}`);
+  }
+  for (const tf of ["daily", "weekly", "monthly", "hourly"] as Tf[]) {
+    const list = [...tallies[tf].oneSided].sort(([a], [b]) => (a < b ? -1 : 1));
+    if (!list.length) continue;
+    console.log(`\n${tf}: the entries one side reads (names: Charts only; the alert only)`);
+    for (const [id, [c, a]] of list) console.log(`  ${id} [${entryOf.get(id)?.start ?? "?"}]: ${c}; ${a}`);
   }
   if (failedCalls) console.log(`\n${failedCalls} calls failed`);
   const after = await snapshot();
