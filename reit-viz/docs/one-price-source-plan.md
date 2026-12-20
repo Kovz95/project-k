@@ -1207,6 +1207,40 @@ Each step follows the usual pattern:
        - So §3.2's rule, "a name FMP can't price shows no prices", which assumed Bucharest's handful, would take the
          prices off about 467 listings, close to half of Istanbul and almost a third of Korea. The alert app already
          can't alert on them (no bars). What happens to them is the user's decision, asked 2026-12-20.
+       - **Decided by the user (2026-12-20): no prices, as planned.** Yahoo goes completely. A name FMP doesn't carry
+         shows "no prices: FMP has none" and leaves the universe's lists, kept for lookups, as Bucharest's did. The
+         other choices were Yahoo kept for FMP's gaps only, and Yahoo's bars stored for them.
+   - **Part 2, designed** (the store keeps what viz asks for):
+     - **`kept_series`** (migration 031): each name viz asked for that FMP has and no listing holds:
+       - FMP's spelling;
+       - the calendar its bars are judged on;
+       - its status: `pending` until the worker's first fill, then `kept`, or `none` (FMP has nothing, asked again
+         after a week);
+       - when it was last asked for.
+
+       Not `stock_metadata`, which the Global Universe follows: a kept name is in no list and no alert.
+     - **`PriceService.KeepDailyBars`** answers for a batch of names, each with its spellings in order:
+       - `held`: the store has bars under one of them;
+       - `none` with "listed; FMP has no bars": a listing with no bars, the 467;
+       - `none`: FMP's quote knows none of them;
+       - otherwise the first spelling FMP quotes is recorded `pending`, and the call waits up to 40 s for the fill:
+         `kept` or `pending`.
+
+       Its calendar comes from FMP's quote and the spelling (`calendar.KeptSeriesExchange`): a listing by its
+       suffix, a US one as NYSE, an FX rate or crypto as theirs, a known index by its market. Anything else takes
+       `ANYDAY`: a day is final once it has ended everywhere (UTC−12), and every day can be a session.
+     - **The worker** (`reference.go`):
+       - fills `pending` names within seconds, through the jobs' own refresh: the whole history since 2003,
+         dividends, weeks and months by the one rule;
+       - then refreshes each `kept` name asked for in the last 180 days once a session, in its calendar's group, as
+         it does the reference series.
+     - **viz:**
+       - The hub asks for a keep when the copy misses a name: the async readers wait for it, the cached reader
+         doesn't.
+       - Then it syncs the copy and answers from it.
+       - It remembers which spelling was kept for the asked one (`BARS_DIR/kept.json`, read by `resolveHeld`), so
+         hourly bars, live quotes and the ledger find the name too.
+       - Until part 3, a name that isn't kept still gets Yahoo.
      - **Where it shows:** Data Management › "Names still on Yahoo" lists every name, its kind, what Yahoo answered,
        when, and FMP's answer. `verify-prod.yml what=bars action=yahoo-left` prints counts only.
      - Tests: `yahoo-left`.
