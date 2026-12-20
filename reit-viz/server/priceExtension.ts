@@ -28,7 +28,9 @@
 //   - 1M/3M/6M/1Y price change, 52-week high/low, % off 52-week high/low:
 //     rebuilt from the extended bars with the workbook's conventions.
 //   - Enterprise Value and EV multiples, volumes: left empty on the new days
-//     (EV needs a share count and net debt the workbook doesn't give).
+//     (EV needs a share count and net debt the workbook doesn't give), but a name
+//     rebuilt on the store's bars takes the store's daily volume there as on its
+//     workbook days.
 //   - everything else that is a DAILY series at the workbook's end (estimates,
 //     guidance, ratings, short interest …): carried at its last workbook value,
 //     "as of the workbook". Without this the shared freshness rule (63 trading
@@ -239,7 +241,7 @@ async function stripInPlace(dir: string): Promise<boolean> {
  *  lag-v1: multiples stopped before their closes filled as close ÷ estimate.
  *  fyroll-v1: FY1 takes the workbook's FY2 estimate from a name's Q4 report.
  *  one-source-v1: one source a name, no Yahoo (one price source step 8 part 3b). */
-const RULES = "anchor-v2+overlay-v1+valuation-v1+sources-v1+lag-v1+fyroll-v1+store-v1+one-source-v1";
+const RULES = "anchor-v2+overlay-v1+valuation-v1+sources-v1+lag-v1+fyroll-v1+store-v1+one-source-v1+volume-v1";
 /** Fingerprint of the bars an extension is built from: every alert-database bar read, up to the last closed session
  *  `upTo`; every earnings report since `wbLast` (it can move a name's fiscal year on); and the workbook switch's
  *  digest (the store's bars of the names rebuilt on them). */
@@ -525,7 +527,8 @@ async function runOnce(_force: boolean, mode?: DataMode): Promise<string> {
         [...(Array.isArray(p.raw.high) ? rleDecode(p.raw.high, n) : closeWb), ...highExt],
         [...(Array.isArray(p.raw.low) ? rleDecode(p.raw.low, n) : closeWb), ...lowExt],
       );
-      const input = { n, ext: ext.length, closeWb, closeExt, bars: { open: barAt("o"), high: highExt, low: lowExt }, lastIdx: p.lastIdx, priceStat };
+      const volume = rebuiltOrig.has(p.ticker) ? ext.map((d) => p.bars.get(d)?.v ?? null) : undefined;
+      const input = { n, ext: ext.length, closeWb, closeExt, bars: { open: barAt("o"), high: highExt, low: lowExt }, lastIdx: p.lastIdx, priceStat, volume };
       const decoded = new Map<string, Dense>();
       const get = (m: string): Dense | undefined => {
         const had = decoded.get(m);
