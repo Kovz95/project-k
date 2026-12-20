@@ -1184,6 +1184,29 @@ Each step follows the usual pattern:
          row's id, so Yahoo answered a reader that asked by another spelling.
        - The first count (2026-12-20 01:42 UTC, before this) found 353 names: 350 listings, 2 indices and 1 FX rate.
          FMP had 5 under the spellings then tried.
+     - **What part 1 found** (2026-12-20 02:00 UTC, PRs #121 and #122):
+       - **Yahoo still answers 353 names:** 351 with daily bars and 2 with hourly. None got a live quote or a Yahoo
+         search hit.
+         - FMP has 5 of them: 2 indices, 1 FX rate and 2 listings.
+         - 7 more FMP can't price by universe sync's rule (Bucharest), 2 are retired from the alert database, and 3
+           aren't in the Global Universe.
+         - The other 341 are listed in the alert database but the copy holds no bars for them. By FactSet region:
+           Turkey 154, Korea 122, Malaysia 18, Taiwan 10, Indonesia 8, Brazil 7, Bucharest 5, Italy 4, Germany,
+           Sweden and Norway 3 each, Thailand 2, and 1 each elsewhere.
+       - **The alert database lists 467 listings with no daily bar at all** (of 11,042; the backfill's `empty`
+         count). None has a quote currency, so FMP's profile lookup found nothing for them either.
+         - By exchange: Korea 241 of 814, Istanbul 154 of 326, Malaysia 18 of 103, Taiwan 10, Indonesia 8,
+           São Paulo 7, XETRA 5, BSE India 4, Milan 4, Oslo 3, and 1 or 2 elsewhere.
+         - The 241 Korean ones are `stockalert/migration/korea_fmp_uncovered.csv`: codes on neither of FMP's boards
+           when the universe was loaded.
+       - **FMP doesn't carry them.** FMP's current API (stable batch quote, symbol and ISIN search, checked
+         locally, not in CI) has no quote for them under any spelling: Korea under `.KS` or `.KQ`, and Turkey's
+         real-estate trusts and holdings by symbol or name. The Global Universe file gives the same counts by market:
+         Turkey 154 of 326, Malaysia 18 of 104, Taiwan 10, Indonesia 8, Brazil 7, Germany 5, Italy 4, Norway and
+         Sweden 3, Thailand 2.
+       - So §3.2's rule, "a name FMP can't price shows no prices", which assumed Bucharest's handful, would take the
+         prices off about 467 listings, close to half of Istanbul and almost a third of Korea. The alert app already
+         can't alert on them (no bars). What happens to them is the user's decision, asked 2026-12-20.
      - **Where it shows:** Data Management › "Names still on Yahoo" lists every name, its kind, what Yahoo answered,
        when, and FMP's answer. `verify-prod.yml what=bars action=yahoo-left` prints counts only.
      - Tests: `yahoo-left`.
