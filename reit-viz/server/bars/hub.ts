@@ -15,6 +15,7 @@
 // are dated a day later (its bar dated D closes about when FMP's D−1 does), so the store's dates are a day earlier.
 import { HISTORY_START, type YahooPriceData } from "../yahooPrices";
 import { storePricesOfSymbol, storeSymbolOf, type StorePriceData } from "./read";
+import { keptSymbolOf } from "./keep";
 import type { BarStore } from "./store";
 import { sourceSwitch } from "./switch";
 
@@ -105,7 +106,10 @@ export function resolveHeld(store: BarStore, ticker: string, sym: string): { sym
   const series = [...seriesSpellings(asked), ...(sym ? seriesSpellings(sym) : [])].find((x) => m.tickers[x.symbol]);
   if (series) return series;
   const symbol = storeSymbolOf(store, asked) ?? (sym && sym !== asked ? storeSymbolOf(store, sym) : null);
-  return symbol ? { symbol, invert: false } : null;
+  if (symbol) return { symbol, invert: false };
+  // Step 8 part 2: a name the store found or kept under another spelling (keep.ts: `GC=F` → `GCUSD`).
+  const kept = keptSymbolOf(asked) ?? (sym ? keptSymbolOf(sym) : null);
+  return kept && m.tickers[kept] ? { symbol: kept, invert: false } : null;
 }
 
 /** The hub's answer for a ticker it resolved to `sym`, or null (Yahoo answers): the switch is off, the copy hasn't

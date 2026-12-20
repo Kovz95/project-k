@@ -158,13 +158,15 @@ func (f *hourlyFiller) answer(ctx context.Context, ticker string, since, freshFr
 	if ticker == "" {
 		return nil, status.Error(codes.InvalidArgument, "ticker is required")
 	}
-	exchange, held := calendar.SeriesExchange(ticker)
+	// A listing's or kept name's own calendar first: SOLUSD, kept as crypto,
+	// reads as a dollar rate to SeriesExchange.
+	exchange, err := f.db.exchangeOf(ctx, ticker)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "look up %s: %v", ticker, err)
+	}
+	held := exchange != ""
 	if !held {
-		ex, err := f.db.exchangeOf(ctx, ticker)
-		if err != nil {
-			return nil, status.Errorf(codes.Internal, "look up %s: %v", ticker, err)
-		}
-		exchange, held = ex, ex != ""
+		exchange, held = calendar.SeriesExchange(ticker)
 	}
 	resp := &pricev1.GetHourlyBarsResponse{Ticker: ticker, Held: held, Exchange: exchange}
 	if !held {
@@ -514,9 +516,16 @@ func tradedSince(exchange string, from, now time.Time) bool {
 // pgHourlyDB is hourlyDB on the database.
 type pgHourlyDB struct{ pool *pgxpool.Pool }
 
+// exchangeOf: a listing's exchange, else a kept series' calendar (kept_series,
+// keep_daily.go), except ANYDAY's: FMP's hourly times are the market's own
+// clock, which isn't known for those.
 func (d pgHourlyDB) exchangeOf(ctx context.Context, ticker string) (string, error) {
 	var ex *string
-	err := d.pool.QueryRow(ctx, `SELECT exchange FROM stock_metadata WHERE symbol = $1`, ticker).Scan(&ex)
+	err := d.pool.QueryRow(ctx, `
+SELECT exchange FROM stock_metadata WHERE symbol = $1
+UNION ALL
+SELECT exchange FROM kept_series WHERE symbol = $1 AND status = 'kept' AND exchange <> $2
+LIMIT 1`, ticker, calendar.ExchangeAnyDay).Scan(&ex)
 	if errors.Is(err, pgx.ErrNoRows) || ex == nil {
 		return "", nil
 	}

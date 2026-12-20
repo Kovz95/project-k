@@ -295,6 +295,11 @@ func main() {
 		refFMP := price.NewFMPClientEvery(cfg.FMPAPIKey, price.HistoryCheckFMPInterval)
 		refUpdater := price.NewUpdater(queries, refFMP, logger, 2, 2, 2, 2)
 		go price.NewReferencePrices(queries, refFMP, refUpdater, logger).Run(ctx)
+		// Names viz asked for that FMP has and no listing holds (kept.go): their own
+		// FMP client, so a fill never waits behind the reference loop's requests.
+		keptFMP := price.NewFMPClientEvery(cfg.FMPAPIKey, price.HistoryCheckFMPInterval)
+		keptUpdater := price.NewUpdater(queries, keptFMP, logger, 2, 2, 2, 2)
+		go price.NewKeptSeries(price.PgKeptStore{Pool: pool}, queries, keptUpdater, logger).Run(ctx)
 	} else {
 		logger.Info("reference prices off (REFERENCE_PRICES)")
 	}

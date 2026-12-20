@@ -22,6 +22,11 @@ import "time"
 const (
 	ExchangeFX     = "FX"
 	ExchangeCrypto = "CRYPTO"
+	// ExchangeAnyDay is the calendar of a kept series whose market isn't known
+	// (kept.go): its day is final once that day has ended everywhere (midnight
+	// at UTC-12), and any day of the week can be a session (a Sunday-to-Thursday
+	// market keeps its Sundays).
+	ExchangeAnyDay = "ANYDAY"
 )
 
 // ReferenceSeries are the series the worker keeps that are neither listings nor
@@ -62,11 +67,12 @@ func isUpperLetters(s string) bool {
 var seriesCloses = map[string]localClose{
 	ExchangeFX:     {"America/New_York", 17, 0},
 	ExchangeCrypto: {"UTC", 24, 0},
+	ExchangeAnyDay: {"Etc/GMT+12", 24, 0}, // IANA's sign: GMT+12 is UTC-12
 }
 
 // sevenDaySeries trade every day: their weekend bars are sessions, and their
 // week ends on Sunday.
-var sevenDaySeries = map[string]bool{ExchangeCrypto: true}
+var sevenDaySeries = map[string]bool{ExchangeCrypto: true, ExchangeAnyDay: true}
 
 // regularClose is the exchange's or series' regular close in local time.
 func regularClose(exchange string) (localClose, bool) {

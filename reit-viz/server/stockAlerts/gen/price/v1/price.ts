@@ -1282,6 +1282,50 @@ export interface GetHourlyBarsResponse {
   fetchError: string;
 }
 
+/**
+ * KeepDailyBars (reit-viz/docs/one-price-source-plan.md step 8 part 2): has
+ * the store a name's daily bars, or can it keep them? viz asks when its copy of
+ * the store misses a name (apps/grpc/price_service/keep_daily.go).
+ */
+export interface KeepDailyBarsRequest {
+  /** at most 500 */
+  asks: KeepAsk[];
+  /** Wait up to this many seconds (at most 60) for new names' first fills. */
+  waitSeconds: number;
+}
+
+export interface KeepAsk {
+  /** the caller's own spelling, echoed back */
+  name: string;
+  /** FMP spellings to try, most likely first (at most 8) */
+  spellings: string[];
+}
+
+export interface KeepDailyBarsResponse {
+  /** one per ask, in order */
+  answers: KeepAnswer[];
+}
+
+/**
+ * status, for the first spelling that settles it:
+ *   held: the store has daily bars under symbol (a listing, a series, a kept name);
+ *   kept: a name recorded in kept_series whose bars were filled while the call waited;
+ *   pending: recorded in kept_series, its fill not done yet;
+ *   none: a listing FMP has no bars for, a name FMP's quote doesn't know, or one
+ *     FMP quoted with no history (reason says which);
+ *   unasked: FMP couldn't be asked just now, or the day's new names are used up
+ *     (reason): ask again later.
+ */
+export interface KeepAnswer {
+  name: string;
+  status: string;
+  /** the store's spelling (held, kept, pending) */
+  symbol: string;
+  /** the calendar a kept name is judged on */
+  exchange: string;
+  reason: string;
+}
+
 export interface HourlyCandle {
   time: number;
   open: number;
@@ -13822,6 +13866,348 @@ export const GetHourlyBarsResponse: MessageFns<GetHourlyBarsResponse> = {
   },
 };
 
+function createBaseKeepDailyBarsRequest(): KeepDailyBarsRequest {
+  return { asks: [], waitSeconds: 0 };
+}
+
+export const KeepDailyBarsRequest: MessageFns<KeepDailyBarsRequest> = {
+  encode(message: KeepDailyBarsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.asks) {
+      KeepAsk.encode(v!, writer.uint32(10).fork()).join();
+    }
+    if (message.waitSeconds !== 0) {
+      writer.uint32(16).int32(message.waitSeconds);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): KeepDailyBarsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseKeepDailyBarsRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.asks.push(KeepAsk.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.waitSeconds = reader.int32();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): KeepDailyBarsRequest {
+    return {
+      asks: globalThis.Array.isArray(object?.asks) ? object.asks.map((e: any) => KeepAsk.fromJSON(e)) : [],
+      waitSeconds: isSet(object.waitSeconds)
+        ? globalThis.Number(object.waitSeconds)
+        : isSet(object.wait_seconds)
+        ? globalThis.Number(object.wait_seconds)
+        : 0,
+    };
+  },
+
+  toJSON(message: KeepDailyBarsRequest): unknown {
+    const obj: any = {};
+    if (message.asks?.length) {
+      obj.asks = message.asks.map((e) => KeepAsk.toJSON(e));
+    }
+    if (message.waitSeconds !== 0) {
+      obj.waitSeconds = Math.round(message.waitSeconds);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<KeepDailyBarsRequest>, I>>(base?: I): KeepDailyBarsRequest {
+    return KeepDailyBarsRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<KeepDailyBarsRequest>, I>>(object: I): KeepDailyBarsRequest {
+    const message = createBaseKeepDailyBarsRequest();
+    message.asks = object.asks?.map((e) => KeepAsk.fromPartial(e)) || [];
+    message.waitSeconds = object.waitSeconds ?? 0;
+    return message;
+  },
+};
+
+function createBaseKeepAsk(): KeepAsk {
+  return { name: "", spellings: [] };
+}
+
+export const KeepAsk: MessageFns<KeepAsk> = {
+  encode(message: KeepAsk, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.name !== "") {
+      writer.uint32(10).string(message.name);
+    }
+    for (const v of message.spellings) {
+      writer.uint32(18).string(v!);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): KeepAsk {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseKeepAsk();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.name = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.spellings.push(reader.string());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): KeepAsk {
+    return {
+      name: isSet(object.name) ? globalThis.String(object.name) : "",
+      spellings: globalThis.Array.isArray(object?.spellings)
+        ? object.spellings.map((e: any) => globalThis.String(e))
+        : [],
+    };
+  },
+
+  toJSON(message: KeepAsk): unknown {
+    const obj: any = {};
+    if (message.name !== "") {
+      obj.name = message.name;
+    }
+    if (message.spellings?.length) {
+      obj.spellings = message.spellings;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<KeepAsk>, I>>(base?: I): KeepAsk {
+    return KeepAsk.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<KeepAsk>, I>>(object: I): KeepAsk {
+    const message = createBaseKeepAsk();
+    message.name = object.name ?? "";
+    message.spellings = object.spellings?.map((e) => e) || [];
+    return message;
+  },
+};
+
+function createBaseKeepDailyBarsResponse(): KeepDailyBarsResponse {
+  return { answers: [] };
+}
+
+export const KeepDailyBarsResponse: MessageFns<KeepDailyBarsResponse> = {
+  encode(message: KeepDailyBarsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.answers) {
+      KeepAnswer.encode(v!, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): KeepDailyBarsResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseKeepDailyBarsResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.answers.push(KeepAnswer.decode(reader, reader.uint32()));
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): KeepDailyBarsResponse {
+    return {
+      answers: globalThis.Array.isArray(object?.answers) ? object.answers.map((e: any) => KeepAnswer.fromJSON(e)) : [],
+    };
+  },
+
+  toJSON(message: KeepDailyBarsResponse): unknown {
+    const obj: any = {};
+    if (message.answers?.length) {
+      obj.answers = message.answers.map((e) => KeepAnswer.toJSON(e));
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<KeepDailyBarsResponse>, I>>(base?: I): KeepDailyBarsResponse {
+    return KeepDailyBarsResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<KeepDailyBarsResponse>, I>>(object: I): KeepDailyBarsResponse {
+    const message = createBaseKeepDailyBarsResponse();
+    message.answers = object.answers?.map((e) => KeepAnswer.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseKeepAnswer(): KeepAnswer {
+  return { name: "", status: "", symbol: "", exchange: "", reason: "" };
+}
+
+export const KeepAnswer: MessageFns<KeepAnswer> = {
+  encode(message: KeepAnswer, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.name !== "") {
+      writer.uint32(10).string(message.name);
+    }
+    if (message.status !== "") {
+      writer.uint32(18).string(message.status);
+    }
+    if (message.symbol !== "") {
+      writer.uint32(26).string(message.symbol);
+    }
+    if (message.exchange !== "") {
+      writer.uint32(34).string(message.exchange);
+    }
+    if (message.reason !== "") {
+      writer.uint32(42).string(message.reason);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): KeepAnswer {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseKeepAnswer();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.name = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.status = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.symbol = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.exchange = reader.string();
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.reason = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): KeepAnswer {
+    return {
+      name: isSet(object.name) ? globalThis.String(object.name) : "",
+      status: isSet(object.status) ? globalThis.String(object.status) : "",
+      symbol: isSet(object.symbol) ? globalThis.String(object.symbol) : "",
+      exchange: isSet(object.exchange) ? globalThis.String(object.exchange) : "",
+      reason: isSet(object.reason) ? globalThis.String(object.reason) : "",
+    };
+  },
+
+  toJSON(message: KeepAnswer): unknown {
+    const obj: any = {};
+    if (message.name !== "") {
+      obj.name = message.name;
+    }
+    if (message.status !== "") {
+      obj.status = message.status;
+    }
+    if (message.symbol !== "") {
+      obj.symbol = message.symbol;
+    }
+    if (message.exchange !== "") {
+      obj.exchange = message.exchange;
+    }
+    if (message.reason !== "") {
+      obj.reason = message.reason;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<KeepAnswer>, I>>(base?: I): KeepAnswer {
+    return KeepAnswer.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<KeepAnswer>, I>>(object: I): KeepAnswer {
+    const message = createBaseKeepAnswer();
+    message.name = object.name ?? "";
+    message.status = object.status ?? "";
+    message.symbol = object.symbol ?? "";
+    message.exchange = object.exchange ?? "";
+    message.reason = object.reason ?? "";
+    return message;
+  },
+};
+
 function createBaseHourlyCandle(): HourlyCandle {
   return { time: 0, open: 0, high: 0, low: 0, close: 0, volume: 0, day: "" };
 }
@@ -14508,6 +14894,14 @@ export const PriceServiceDefinition = {
       responseStream: false,
       options: {},
     },
+    keepDailyBars: {
+      name: "KeepDailyBars",
+      requestType: KeepDailyBarsRequest,
+      requestStream: false,
+      responseType: KeepDailyBarsResponse,
+      responseStream: false,
+      options: {},
+    },
   },
 } as const;
 
@@ -14613,6 +15007,10 @@ export interface PriceServiceImplementation<CallContextExt = {}> {
     request: GetHourlyBarsRequest,
     context: CallContext & CallContextExt,
   ): Promise<DeepPartial<GetHourlyBarsResponse>>;
+  keepDailyBars(
+    request: KeepDailyBarsRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<KeepDailyBarsResponse>>;
 }
 
 export interface PriceServiceClient<CallOptionsExt = {}> {
@@ -14717,6 +15115,10 @@ export interface PriceServiceClient<CallOptionsExt = {}> {
     request: DeepPartial<GetHourlyBarsRequest>,
     options?: CallOptions & CallOptionsExt,
   ): Promise<GetHourlyBarsResponse>;
+  keepDailyBars(
+    request: DeepPartial<KeepDailyBarsRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<KeepDailyBarsResponse>;
 }
 
 type Builtin = Date | Function | Uint8Array | string | number | boolean | undefined;

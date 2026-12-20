@@ -22,6 +22,9 @@ type Server struct {
 	// hourly fills names' hourly candles from FMP on demand (hourly_bars.go).
 	hourlyOnce sync.Once
 	hourly     *hourlyFiller
+	// keep records names viz asks for that the store lacks (keep_daily.go).
+	keepOnce sync.Once
+	keep     *keeper
 }
 
 // NewServer creates a new PriceService server.
