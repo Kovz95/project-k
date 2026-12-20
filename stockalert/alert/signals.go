@@ -220,6 +220,9 @@ var sideRules = map[string]sideRule{
 	"td_perfection":              {signed: true},
 	"td_combo":                   {signed: true},
 	"ind_leg_dir":                {signed: true},
+	"ha_color":                   {signed: true}, // 1 a green Heikin-Ashi candle, -1 a red one
+	"ha_flip":                    {signed: true}, // 1 turned green, -1 turned red
+	"fib_direction":              {signed: true}, // 1 the swing went up, -1 down
 	"cross":                      {upFn: "crossover", downFn: "crossunder"},
 	"macd_sr_new_level":          {upFn: "macd_sr_new_support", downFn: "macd_sr_new_resistance"},
 	"auto_trendline_cross_any":   {byClose: true},
@@ -359,6 +362,8 @@ var higherIsUp = map[string]bool{
 	"rank_roc": true, "reg_slope": true, "reg_residual": true, // the trend's way, as linear_reg_slope and ma_distance_pct
 	"trend_template": true, // more of its uptrend criteria hold
 	"frac_diff":      true, // the price above its long-memory weighting, as a return
+	// Heikin-Ashi: green is up, and a green streak counts up; a Fibonacci swing that went up
+	"ha_color": true, "ha_flip": true, "ha_streak": true, "fib_direction": true,
 }
 
 // events fire at 1 and have one direction.

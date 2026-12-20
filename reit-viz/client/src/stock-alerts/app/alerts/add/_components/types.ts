@@ -85,6 +85,9 @@ export type ConditionCategory =
   | "autocorr"
   | "trend_template"
   | "frac_diff"
+  // Charts' Heikin-Ashi and Fibonacci Levels, read as numbers (indicator-gaps-plan.md step 4)
+  | "heikin_ashi"
+  | "fibonacci"
   | "squeeze"
   | "indicator_cross"
   | "converging"
@@ -989,6 +992,16 @@ export type ConditionParams = {
   fdOperator?: string;
   fdLevel?: number;
   fdLevel2?: number;
+  // Heikin-Ashi (Charts' candles, from the close alone)
+  haSmooth?: string; // "none" (the default) | "sma" | "ema" | "wma": Charts' Smooth
+  haPeriod?: number; // its Period (10)
+  haStreak?: number; // candles of one colour in a row
+  // Fibonacci swing (the highest high and lowest low of the lookback)
+  fibLookback?: number;
+  fibOperator?: string;
+  fibLevel?: number;
+  fibLevel2?: number;
+  fibRatio?: string; // the level nearest the close: "0", "0.236", … "2.618" (FIB_RATIOS)
   // TTM Squeeze
   sqBbLength?: number;
   sqBbMult?: number;
@@ -1427,6 +1440,9 @@ function maybeWrapZScore(expr: string, params: ConditionParams): string {
  * which the Go evaluator handles as a single condition (see expr.tryEvalCompound).
  */
 export const BETWEEN_OPERATOR = "between";
+
+/** The engine's Fibonacci levels (stockalert/indicator/fib.go): the retracements, then the extensions. */
+export const FIB_RATIOS: readonly number[] = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.272, 1.618, 2.618];
 
 /**
  * Build an inclusive range expression for a "between" operator selection.
@@ -3393,6 +3409,47 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
           return "";
       }
     }
+    case "heikin_ashi": {
+      // The engine's ha_* are Charts' Heikin-Ashi candles, smoothing included (keywords only: no smoothing writes none).
+      const smooth = params.haSmooth ?? "none";
+      const args = smooth === "none" ? "" : `smooth='${smooth}', period=${params.haPeriod ?? 10}`;
+      const n = Math.max(1, Math.round(params.haStreak ?? 3));
+      switch (type) {
+        case "ha_green":
+          return `ha_color(${args})[-1] > 0`;
+        case "ha_red":
+          return `ha_color(${args})[-1] < 0`;
+        case "ha_turned_green":
+          return `ha_flip(${args})[-1] > 0`;
+        case "ha_turned_red":
+          return `ha_flip(${args})[-1] < 0`;
+        case "ha_streak_green":
+          return `ha_streak(${args})[-1] >= ${n}`;
+        case "ha_streak_red":
+          return `ha_streak(${args})[-1] <= -${n}`;
+        default:
+          return "";
+      }
+    }
+    case "fibonacci": {
+      const lb = Math.max(2, Math.round(params.fibLookback ?? 252));
+      switch (type) {
+        case "fib_up":
+          return `fib_direction(${lb})[-1] > 0`;
+        case "fib_down":
+          return `fib_direction(${lb})[-1] < 0`;
+        case "fib_golden":
+          return buildBetweenExpr(`fib_depth(${lb})[-1]`, 50, 61.8);
+        case "fib_depth_level":
+          return levelCompare(`fib_depth(${lb})`, params.fibOperator ?? ">=", params.fibLevel ?? 61.8, params.fibLevel2);
+        case "fib_nearest": {
+          const r = Number(params.fibRatio ?? "0.618");
+          return FIB_RATIOS.includes(r) ? `fib_nearest(${lb})[-1] == ${r}` : "";
+        }
+        default:
+          return "";
+      }
+    }
     case "frac_diff": {
       // At a small d the line keeps the price's level, so it is read against itself: a level means something on one stock.
       const ind = `frac_diff(${params.fdD ?? 0.4})`;
@@ -3613,7 +3670,7 @@ export function conditionEntryLabel(entry: ConditionEntry): string {
     "coppock", "elder_ray", "klinger", "hist_vol", "squeeze",
     "bb_pctb", "bb_width", "drawdown", "eff_ratio", "vhf",
     "minmax", "iqr_pos", "rank_roc", "pctl_disp", "persistence",
-    "reg_slope", "reg_resid", "hurst", "half_life", "autocorr", "trend_template", "frac_diff",
+    "reg_slope", "reg_resid", "hurst", "half_life", "autocorr", "trend_template", "frac_diff", "heikin_ashi", "fibonacci",
     "indicator_cross", "converging", "rolling_extreme", "indicator_trend", "arithmetic", "event_timing",
     "indicator_response",
     "td_demarker", "td_rei", "td_sequential", "td_tdst", "td_combo",

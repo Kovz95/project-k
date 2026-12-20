@@ -475,6 +475,18 @@ const CONDITION_ROWS: Omit<SearchableEntry, "categoryLabel">[] = [
   { category: "frac_diff", type: "fd_rising",  label: "Rising (Above N Bars Ago)" },
   { category: "frac_diff", type: "fd_falling", label: "Falling (Below N Bars Ago)" },
   { category: "frac_diff", type: "fd_level",      label: "Fractional Difference vs Level" },
+  // Charts' Heikin-Ashi candles and Fibonacci swing, as numbers (indicator-gaps-plan.md step 4)
+  { category: "heikin_ashi", type: "ha_green",        label: "Candle Green" },
+  { category: "heikin_ashi", type: "ha_red",          label: "Candle Red" },
+  { category: "heikin_ashi", type: "ha_turned_green", label: "Turned Green (Red Before)" },
+  { category: "heikin_ashi", type: "ha_turned_red",   label: "Turned Red (Green Before)" },
+  { category: "heikin_ashi", type: "ha_streak_green", label: "Green N Candles in a Row" },
+  { category: "heikin_ashi", type: "ha_streak_red",   label: "Red N Candles in a Row" },
+  { category: "fibonacci", type: "fib_up",          label: "Swing Up (Low Before High)" },
+  { category: "fibonacci", type: "fib_down",        label: "Swing Down (High Before Low)" },
+  { category: "fibonacci", type: "fib_golden",      label: "In the Golden Zone (50–61.8% Back)" },
+  { category: "fibonacci", type: "fib_depth_level", label: "Retracement Depth vs Level" },
+  { category: "fibonacci", type: "fib_nearest",     label: "Nearest Level Is" },
   // TTM Squeeze
   { category: "squeeze", type: "squeeze_on",         label: "Squeeze On (compressed)" },
   { category: "squeeze", type: "squeeze_off",        label: "Squeeze Off (expanded)" },

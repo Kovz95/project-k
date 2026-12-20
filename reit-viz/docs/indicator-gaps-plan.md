@@ -558,3 +558,51 @@ Trendlines" there, after the engine's own Auto Trendline, which the hand-off sti
   - `indicator-catalog`: the tool's weeks and months are the period rule's.
   - Mutation checks: the old cross rule fails the parity test (`auto_trendline_break_up(length=10)` and two more), and
     the old pivot rule fails the missing-value test.
+
+### Step 4 part 2 (gap 4, batch 1: Heikin-Ashi and Fibonacci), 2026-12-20: built
+
+Charts' Heikin-Ashi and Fibonacci Levels are read as numbers by the alert engine, each with Charts' own numbers. Both
+list entries go from `never` to `same`, and Add Alert gains a condition for each.
+- **Live alerts first:** none of the 175 alerts reads a Heikin-Ashi, Fibonacci or Donchian function (counted on prod;
+  counts only). `harsi_flip` (59 alerts) is HARSI's, a different Heikin-Ashi, and is untouched.
+- **Heikin-Ashi** (`stockalert/indicator/heikin_ashi.go`) is Charts' HA pane: candles built from the close alone (each
+  candle's open is the close before, as `computeHeikinAshi` makes them from a line), smoothed first by Charts' Smooth
+  (`smooth` = none, sma, ema or wma, `period` = its Period, 10), with Charts' own SMA, EMA and WMA arithmetic.
+  - `ha_color` is the candle's colour: 1 green (close at or above open), -1 red.
+  - `ha_flip` is a change of colour, the HA Signals arrows: 1 turned green, -1 turned red, 0 otherwise.
+  - `ha_streak` counts candles of one colour in a row, signed.
+  - On a frozen price the open trails toward the price and never reaches it, so the candle keeps the last move's
+    colour, as Charts draws it: `ha_color` and `ha_streak` are listed as real on a frozen price (`realOnFrozen`, E1),
+    and `ha_flip` reads 0 there.
+  - A bar without a close has no candle, and the next candle opens on the close before it: Charts builds the candles
+    from the close line's points, the values it has. A run of one colour goes on past such a bar.
+  - `harsi_charts_*` read another Heikin-Ashi close, from real highs and lows; nothing there changes.
+- **Fibonacci** (`stockalert/indicator/fib.go`) is the swing Charts' Fibonacci Levels draws (`computeFibSwing` over
+  252 bars), read on the bars up to each one (§3.2: a reading known at bar t):
+  - `fib_direction`: 1 when the window's highest high came at or after its lowest low, else -1 (the first of each where
+    several tie);
+  - `fib_depth`: where the close sits in the swing, as the retracement ratio × 100 measured back from the later end
+    (0 at it, 61.8 on the 61.8% level, 100 back at the start; beyond 0 or 100 outside it);
+  - `fib_nearest`: the ratio of the level nearest the close (the Fib screener's Nearest, extensions included, the first
+    on a tie). A one-price window has no swing, so no reading (E1 holds without a rule).
+  - Every function takes `lookback` (252), positional or by keyword.
+  - **A fix on both sides:** a missing high or low is skipped wherever it sits in the window. Charts' `computeFibSwing`
+    started its search from the window's first bar, so a missing value there blanked the swing for that bar (inside
+    the window it was always skipped). Charts' Fibonacci Levels and the Fib screener take the fix too; with no missing
+    value, nothing moves.
+  - Charts' level arithmetic is one function now, `fibLevelPrices` (`lib/fibAnalysis.ts`), which Charts' Fibonacci
+    Levels, `computeFibAnalysis` (the Fib screener) and the parity fixture call, with `nearestFibLevel` for the nearest.
+- **The hand-off:** a switch (`flag`) carries settings now. Open in Charts turns on Charts' Heikin-Ashi with the
+  alert's smoothing (`flagSetting` in `lib/chartIndicatorHandoff.ts`: "Heikin-Ashi EMA 21"), and Charts' Fibonacci
+  Levels for a 252-bar swing (another lookback opens as the engine's line only). The numbers themselves aren't lines
+  Charts draws (`draw.lines` "!"), so each also opens as the Alert indicator. The scan view takes the same switches.
+  `catalog_draw_test.go` lets a switch carry settings; only `equal` stays refused.
+- **Add Alert:** Heikin-Ashi (green, red, turned green, turned red, green or red N in a row; Smooth and its period) and
+  Fibonacci (swing up, swing down, the golden zone 50 to 61.8% back, depth against a level, nearest level is; the
+  lookback). Signals read green and an up swing as up (`alert/signals.go`); `fib_nearest` has no side.
+- **Proof:** 13 parity cases from Charts' own code: `computeHeikinAshi` and `computeHASignals` at four smoothings,
+  and `computeFibSwing` with `fibLevelPrices` / `nearestFibLevel` at three lookbacks. `indicator_parity_test.go` holds
+  the engine to them on every set. The fixture's bars have no missing value, so Go's `heikin_fib_test.go` holds that
+  a bar without a close is as if it weren't there (Heikin-Ashi, three smoothings), and that a missing high or low first
+  in the window or inside it is skipped (Fibonacci); `indicator-catalog` holds Charts' swing to the same rule. Both Go
+  tests fail on the old rules.

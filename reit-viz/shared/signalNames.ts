@@ -26,6 +26,8 @@ const FN_NAMES: Record<string, string> = {
   band_persistence: "Band persistence", reg_slope: "Regression slope", reg_r2: "Regression R²", reg_residual: "Regression residual",
   hurst: "Hurst exponent", half_life: "Half-life", autocorr: "Autocorrelation",
   trend_template: "Trend Template", frac_diff: "Fractional difference",
+  ha_color: "Heikin-Ashi colour", ha_flip: "Heikin-Ashi flip", ha_streak: "Heikin-Ashi streak",
+  fib_direction: "Fibonacci swing", fib_depth: "Fibonacci depth", fib_nearest: "Nearest Fibonacci level",
 };
 
 /** Indicators that answer in their sign: 1 (or above 0) bullish, -1 bearish. */

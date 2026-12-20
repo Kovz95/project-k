@@ -207,7 +207,11 @@ first line still names the Next file they came from. How it fits together:
     engine's `auto_trendline_*` number for number, listed in `auto_trendlines` beside the engine's own Auto Trendline:
     its n is `length` (10 on Charts, 8 in the engine), a cross is the close changing side of the line as it stands at
     that bar, a missing value is no pivot, and its weeks and months are the period rule's. The parity fixture's cases
-    for it read the tool's own code (`FRACTAL_EXPR`).
+    for it read the tool's own code (`FRACTAL_EXPR`). Batch 1 part 2: Charts' Heikin-Ashi (from the close, with its
+    Smooth) is `ha_color` / `ha_flip` / `ha_streak` (`indicator/heikin_ashi.go`), and its Fibonacci Levels' 252-bar
+    swing is `fib_direction` / `fib_depth` / `fib_nearest` (`indicator/fib.go`; Charts' levels are `fibLevelPrices`).
+    Both open in Charts as their switch, which a hand-off `flag` now carries settings to (`flagSetting`), beside the
+    engine's line.
     **Price sources** (step 2): Data Management's "Price sources" panel compares Charts' daily bars with the alert price
     database's for every name both hold. It counts days over 0.1% and 1%, days one side lacks, and flags units (×100),
     scale, a level change (an unadjusted split) and one side stopping.

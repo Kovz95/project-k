@@ -576,6 +576,16 @@ export function resolveParamsForAdd(
     p.ttSlopeMonths = p.ttSlopeMonths ?? 1;
     if (type === "tt_level") level("ttOperator", "ttLevel", "ttLevel2", ">=", 6, 7);
   }
+  if (category === "heikin_ashi") {
+    p.haSmooth = p.haSmooth ?? "none";
+    if (p.haSmooth !== "none") p.haPeriod = p.haPeriod ?? 10;
+    if (type === "ha_streak_green" || type === "ha_streak_red") p.haStreak = p.haStreak ?? 3;
+  }
+  if (category === "fibonacci") {
+    p.fibLookback = p.fibLookback ?? 252;
+    if (type === "fib_depth_level") level("fibOperator", "fibLevel", "fibLevel2", ">=", 61.8, 78.6);
+    if (type === "fib_nearest") p.fibRatio = p.fibRatio ?? "0.618";
+  }
   if (category === "frac_diff") {
     p.fdD = p.fdD ?? 0.4;
     p.fdBars = p.fdBars ?? 5;

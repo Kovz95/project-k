@@ -480,6 +480,9 @@ func remapPositionalParams(op *Operand) {
 			"reg_slope", "reg_r2", "reg_residual", "hurst", "half_life":
 			op.Params["timeperiod"] = period
 			delete(op.Params, "period")
+		case "fib_direction", "fib_depth", "fib_nearest": // the swing's bars (indicator/fib.go)
+			op.Params["lookback"] = period
+			delete(op.Params, "period")
 		}
 		if strings.HasPrefix(ind, "ma_slope_curve") {
 			op.Params["ma_len"] = period

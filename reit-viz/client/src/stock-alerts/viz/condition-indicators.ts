@@ -10,7 +10,7 @@
 // version)", a copy of the engine's; Charts' own HARSI is computed differently, and is what harsi_charts_* reads.
 
 import catalog from "@shared/indicatorCatalog.json";
-import type { HandoffFreq, HandoffIndicator } from "@/lib/chartIndicatorHandoff";
+import type { HandoffFlag, HandoffFreq, HandoffIndicator } from "@/lib/chartIndicatorHandoff";
 import { MA_KEYS } from "@/components/ChartPane";
 import { ALERT_EXPR_ID, ALERT_EXPR_PRICE_ID, getIndicatorDef } from "@/lib/indicatorRegistry";
 import { BUILTIN_INSTANCE_DEFS } from "@/lib/indicatorInstances";
@@ -77,8 +77,9 @@ export interface DrawSpec extends DrawSettings {
   source?: { param: string; period: string; at: DrawSetting; from: DrawSourceChoice[] };
   /** A Charts setting fixed by which function it is (Indicator Response's Plot). */
   fixedBy?: Record<string, Record<string, number>>;
-  /** Charts draws it as a switch at fixed settings (VWAP over 20 bars), which `require` holds. */
-  flag?: "vwap";
+  /** Charts draws it as a switch (VWAP over 20 bars, which `require` holds; Heikin-Ashi with its smoothing, from
+   *  `params` and `pick`). */
+  flag?: HandoffFlag;
   /** One function's own settings, in place of all the entry's (slow_stoch_k on the Stochastic). */
   byFunction?: Record<string, DrawSettings>;
   /** Code for what the settings alone don't say (lib below). */
@@ -209,7 +210,7 @@ function drawFrom(c: Call, e: CatalogEntry, d: DrawSpec): HandoffIndicator | str
     const smoothed = (len: string | undefined, kind: string | undefined, dflt: number) => given(len, dflt) >= 2 && !!kind && kind !== "none";
     if (smoothed(c.named.smooth, c.named.smooth_type, 0) || smoothed(c.named.output_smooth_len, c.named.output_smooth, 3)) return `${label}, smoothed`;
   }
-  if (d.flag) return { kind: "flag", field: d.flag };
+  if (d.flag) return { kind: "flag", field: d.flag, ...(Object.keys(params).length ? { params } : {}) };
   const [kind, key] = (e.charts?.[0] ?? "").split(":");
   if (kind === "ma") {
     const period = params.period;

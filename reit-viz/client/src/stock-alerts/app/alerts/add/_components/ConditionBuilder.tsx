@@ -26,6 +26,7 @@ import {
   transformNeedsPeriod,
   isConvergingSignal,
   convergePair,
+  FIB_RATIOS,
 } from "@/stock-alerts/app/alerts/add/_components/types";
 import {
   MA_INPUT_SOURCES,
@@ -5318,6 +5319,30 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                 )}
                 {type === "fd_level" && (
                   <LevelCompareField operatorKey="fdOperator" levelKey="fdLevel" level2Key="fdLevel2" params={params} setParams={setParams} step="0.05" lowerLabel="Fractional difference (its level follows the stock's price)" defaultLevel={0.3} defaultOperator=">" />
+                )}
+              </>
+            )}
+
+            {category === "heikin_ashi" && (
+              <>
+                <SelectField paramKey="haSmooth" label="Smooth the close first (Charts' Smooth)" options={[{ value: "none", label: "None (Charts' default)" }, { value: "sma", label: "SMA" }, { value: "ema", label: "EMA" }, { value: "wma", label: "WMA" }]} params={params} setParams={setParams} defaultValue="none" />
+                {(params.haSmooth ?? "none") !== "none" && (
+                  <NumberField paramKey="haPeriod" label="Smoothing period" params={params} setParams={setParams} min={2} max={200} defaultValue={10} />
+                )}
+                {(type === "ha_streak_green" || type === "ha_streak_red") && (
+                  <NumberField paramKey="haStreak" label="Candles in a row, at least" params={params} setParams={setParams} min={1} max={100} defaultValue={3} />
+                )}
+              </>
+            )}
+
+            {category === "fibonacci" && (
+              <>
+                <NumberField paramKey="fibLookback" label="Swing over the last (bars; Charts draws 252)" params={params} setParams={setParams} min={2} max={252} defaultValue={252} />
+                {type === "fib_depth_level" && (
+                  <LevelCompareField operatorKey="fibOperator" levelKey="fibLevel" level2Key="fibLevel2" params={params} setParams={setParams} step="0.1" lowerLabel="Depth % (0 at the swing's later end, 100 back at its start)" defaultLevel={61.8} defaultOperator=">=" />
+                )}
+                {type === "fib_nearest" && (
+                  <SelectField paramKey="fibRatio" label="Level" options={FIB_RATIOS.map((r) => ({ value: String(r), label: `${+(r * 100).toFixed(1)}% ${r <= 1 ? "retracement" : "extension"}` }))} params={params} setParams={setParams} defaultValue="0.618" />
                 )}
               </>
             )}

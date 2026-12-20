@@ -109,7 +109,7 @@ import { IchimokuCloudPrimitive, type CloudPoint } from "@/lib/ichimokuCloudPrim
 import { LookbackWindowPrimitive, type LookbackEntry } from "@/lib/lookbackWindowPrimitive";
 import { detectTrendlines, detectTrendlinesAsOf, TrendlinesPanel as TRENDLINE_CFG, type TrendlineResult } from "@/lib/trendlines";
 import { d as detectSRLevels, D as DEFAULT_SR_CFG } from "@/components/SupportResistance";
-import { FIB_RETRACEMENTS, FIB_EXTENSIONS, computeFibSwing } from "@/lib/fibAnalysis";
+import { computeFibSwing, fibLevelPrices } from "@/lib/fibAnalysis";
 import { detectChartPatterns, rankRelevance } from "@/lib/detectChartPatterns";
 import { KEY_DEFAULTS, selectKeyDiagonals, selectKeyLevels, selectKeyPatterns, lastCross, lineBreak, trendlineValueAt } from "@/lib/keyTechnicals";
 import { getPatternSettings } from "@/lib/patternSettings";
@@ -3064,21 +3064,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   const fibLevelResults = useMemo(() => {
     if (!activeIndicators.fibLevels || !detectorOhlc) return [];
     const swing = computeFibSwing(detectorOhlc.highs, detectorOhlc.lows, detectorOhlc.dates, 252);
-    if (!swing) return [];
-    const range = swing.swingHigh - swing.swingLow;
-    const up = swing.direction === "up";
-    return [
-      ...FIB_RETRACEMENTS.map((r) => ({
-        ratio: r,
-        kind: "retracement" as const,
-        price: up ? swing.swingHigh - range * r : swing.swingLow + range * r,
-      })),
-      ...FIB_EXTENSIONS.map((r) => ({
-        ratio: r,
-        kind: "extension" as const,
-        price: up ? swing.swingLow + range * r : swing.swingHigh - range * r,
-      })),
-    ].filter((l) => l.price > 0);
+    return swing ? fibLevelPrices(swing) : [];
   }, [activeIndicators.fibLevels, detectorOhlc]);
 
   // ── Pattern Recognition ──

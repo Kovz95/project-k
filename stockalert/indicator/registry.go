@@ -284,6 +284,15 @@ func newBaseRegistry() *Registry {
 	r.Register("trend_template", TrendTemplate)
 	r.Register("frac_diff", FracDiff)
 
+	// Charts' honest readings of its drawings (reit-viz/docs/indicator-gaps-plan.md step 4): Heikin-Ashi's candle
+	// colour, flips and streak (heikin_ashi.go), and the Fibonacci swing's direction, depth and nearest level (fib.go)
+	r.Register("ha_color", HAColor)
+	r.Register("ha_flip", HAFlip)
+	r.Register("ha_streak", HAStreak)
+	r.Register("fib_direction", FibDirection)
+	r.Register("fib_depth", FibDepth)
+	r.Register("fib_nearest", FibNearest)
+
 	// Generic transforms (transforms.go) — operate on any nested indicator/column
 	r.Register("crossover", Crossover)
 	r.Register("crossunder", Crossunder)

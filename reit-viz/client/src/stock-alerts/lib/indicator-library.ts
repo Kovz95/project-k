@@ -563,6 +563,29 @@ const CURATED_LIBRARY: { group: string; indicators: CuratedEntry[] }[] = [
         ],
       },
       {
+        key: "heikin_ashi",
+        description: "Charts' Heikin-Ashi candles, built from the close alone as Charts draws them (each candle's own open is the close before), smoothed first if Charts' Smooth is set: green when the candle closes at or above its open. A flip is a change of colour (Charts' HA Signals arrows); a streak counts candles of one colour in a row. Its open trails a price that stops moving and never reaches it, so a frozen price keeps the last move's colour.",
+        signals: [
+          { value: "ha_green", label: "Candle Green", example: "ha_color()[-1] > 0" },
+          { value: "ha_red", label: "Candle Red", example: "ha_color()[-1] < 0" },
+          { value: "ha_turned_green", label: "Turned Green (Red Before)", example: "ha_flip()[-1] > 0" },
+          { value: "ha_turned_red", label: "Turned Red (Green Before)", example: "ha_flip()[-1] < 0" },
+          { value: "ha_streak_green", label: "Green N Candles in a Row", example: "ha_streak()[-1] >= 3" },
+          { value: "ha_streak_red", label: "Red N Candles in a Row", example: "ha_streak()[-1] <= -3" },
+        ],
+      },
+      {
+        key: "fibonacci",
+        description: "Charts' Fibonacci Levels' swing: the highest high and lowest low of the last 252 bars, up when the high came after the low. Depth is how far the close has come back from the later end, as a % of the swing (0 at it, 61.8 at the 61.8% level, 100 back at the start); the nearest level is the Fib screener's, extensions included. An alert loads about 280 daily or 285 weekly bars.",
+        signals: [
+          { value: "fib_up", label: "Swing Up (Low Before High)", example: "fib_direction(252)[-1] > 0" },
+          { value: "fib_down", label: "Swing Down (High Before Low)", example: "fib_direction(252)[-1] < 0" },
+          { value: "fib_golden", label: "In the Golden Zone (50–61.8% Back)", example: "(fib_depth(252)[-1] >= 50) and (fib_depth(252)[-1] <= 61.8)" },
+          { value: "fib_depth_level", label: "Retracement Depth vs Level", example: "fib_depth(252)[-1] >= 61.8" },
+          { value: "fib_nearest", label: "Nearest Level Is", example: "fib_nearest(252)[-1] == 0.618" },
+        ],
+      },
+      {
         key: "minmax",
         description: "Where the close sits in its range over the window: 0 at the window's low, 100 at its high. Charts' Min-Max Normalize.",
         signals: [
