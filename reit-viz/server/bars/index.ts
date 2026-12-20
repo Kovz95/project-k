@@ -31,8 +31,8 @@ import { checkBars, syncBars, type CheckResult, type SyncResult } from "./sync";
 import { storePrices, storePricesOfSymbol } from "./read";
 import { isReferenceSeries, resolveHeld, storeAnswer, sourceStats, yahooSpelling } from "./hub";
 import { searchStore, seriesHits, type SearchHit } from "./search";
-import { hourlyWarmStatus, intradayFromStore, startHourlyWarm, storeHourly } from "./hourly";
-import { intradayStoreTickers, setStoreHourlySource, storeHourlyStats } from "../intradayPrices";
+import { intradayFromStore, storeHourly } from "./hourly";
+import { hourlyRetireStatus, retireOldHourlyStore, setStoreHourlySource, storeHourlyStats } from "../intradayPrices";
 import { fmpQuotes } from "./quotes";
 import type { LiveQuote } from "../liveQuotes";
 import { setHourlySwitch, setSourceSwitch, setWorkbookSwitch, sourceSwitch } from "./switch";
@@ -389,7 +389,7 @@ export function registerBarsRoutes(app: Express, schedule: boolean): void {
   });
   const sourceStatus = () => {
     const m = getStore().read();
-    return { ...sourceSwitch(), synced: !!m.cursor, held: Object.keys(m.tickers).length, asks: sourceStats(), hourlyAsks: storeHourlyStats() };
+    return { ...sourceSwitch(), synced: !!m.cursor, held: Object.keys(m.tickers).length, asks: sourceStats(), hourlyAsks: storeHourlyStats(), hourlyRetired: hourlyRetireStatus() };
   };
   app.get("/api/bars/source", (_req, res) => res.json(sourceStatus()));
   app.post("/api/bars/source", (req, res) => {
@@ -398,7 +398,7 @@ export function registerBarsRoutes(app: Express, schedule: boolean): void {
     if (!ok(v) && !ok(w) && !ok(h)) return res.status(400).json({ error: "store=1 (on) or store=0 (off), or workbook=1 / workbook=0, or hourly=1 / hourly=0" });
     if (ok(h)) {
       setHourlySwitch(h === "1");
-      log(`hourly switch ${h === "1" ? "on: /api/intraday answers 60m bars of every name the alert store keeps from it, Yahoo the rest" : "off: viz's own hourly store answers"}`);
+      log(`hourly switch ${h === "1" ? "on: /api/intraday answers 60m bars of every name the alert store keeps from it, Yahoo the rest" : "off: Yahoo answers every name's 60m bars"}`);
     }
     if (ok(v)) {
       setSourceSwitch(v === "1");
@@ -511,12 +511,6 @@ export function registerBarsRoutes(app: Express, schedule: boolean): void {
     if (!entry && !Object.keys(kinds).length) return res.status(404).json({ error: "not held" });
     res.json({ ticker, historyVersion: entry?.v ?? null, kinds });
   });
-  // Step 7 part 3b: fill every name viz's own hourly store holds before the switch goes on (counts only).
-  app.get("/api/bars/hourly-warm", (_req, res) => res.json({ ...hourlyWarmStatus(), ownStoreNames: intradayStoreTickers("60m").length }));
-  app.post("/api/bars/hourly-warm", (_req, res) => {
-    const started = startHourlyWarm(getStore(), intradayStoreTickers("60m"));
-    res.status(started ? 202 : 200).json({ started, ...hourlyWarmStatus() });
-  });
   // Step 7 part 3: a name's hourly candles from the store (hourly.ts), filled from FMP the first time it is asked
   // for. ?since= and ?fresh= take epoch ms or an ISO time; ?forming=1 adds the candle still forming.
   app.get("/api/bars/hourly/:ticker", async (req, res) => {
@@ -549,6 +543,11 @@ export function registerBarsRoutes(app: Express, schedule: boolean): void {
   });
 
   if (!schedule) return;
+  // Step 7 part 3d: once the store answers hourly bars, viz's own FMP hourly files go (counts in /api/bars/source).
+  setTimeout(() => {
+    if (!sourceSwitch().hourly) return;
+    void retireOldHourlyStore().then((r) => log(`old hourly store retired: ${r.fmpDeleted} FMP file(s) and ${r.otherDeleted} other(s) deleted (${Math.round(r.bytesFreed / 1e6)} MB), ${r.yahooKept} Yahoo file(s) kept, ${r.legacyDeleted} legacy file(s), ${r.errors} error(s)`));
+  }, 60_000);
   const syncLoop = (ms: number) => setTimeout(() => { void run("sync").finally(() => syncLoop(SYNC_EVERY_MS)); }, ms);
   syncLoop(FIRST_SYNC_MS);
   const checkLoop = () => setTimeout(() => { void run("check").finally(checkLoop); }, msUntilCheck());

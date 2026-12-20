@@ -20,10 +20,9 @@
 // for four public series and a sample of listed names, which fills those from FMP the first time: candles in order,
 // each with its session day, none on a weekend but crypto's, the forming one apart and newer, no second FMP fetch
 // on a second ask, ?fresh= fetching again, and ^GSPC's candles against viz's own hourly store on the times both hold.
-// BARS_ACTION=hourly-warm (part 3b) starts the warm-up (every name viz's own hourly store holds, filled in the alert
-// store) and waits up to 25 minutes, printing its counts; run again, it reads them. hourly-on / hourly-off set the
-// hourly switch; they and `hourly` then ask /api/intraday for the same names: who answered, every answer with a
-// session day for each bar, and with the switch on every name the store keeps answered from it, as its own route does.
+// BARS_ACTION=hourly-on / hourly-off (part 3b) set the hourly switch; they and `hourly` then ask /api/intraday for the
+// same names: who answered, every answer with a session day for each bar, and with the switch on every name the store
+// keeps answered from it, as its own route does. They print what the retirement of viz's FMP hourly files did (3d).
 // Counts only: the repository is public, so no listing's ticker is printed; the series that aren't listings are
 // fixed public symbols (indices, FX rates, crypto) and are named. /api/kv and /api/workspaces are
 // compared before and after.
@@ -269,23 +268,6 @@ if (ACTION === "periods") {
   await finish();
 }
 
-if (ACTION === "hourly-warm") {
-  const started = await post("/api/bars/hourly-warm");
-  check("the warm-up answers", [200, 202].includes(started.status), `HTTP ${started.status}, ${started.body?.started ? "started" : "already running or done"}`);
-  const t0 = Date.now();
-  let w = started.body ?? {};
-  while (w.running && Date.now() - t0 < 25 * 60_000) {
-    await sleep(30_000);
-    w = (await get("/api/bars/hourly-warm")).body ?? {};
-    console.log(`  ${Math.round((Date.now() - t0) / 60_000)} min: ${w.done}/${w.total} (filled ${w.filled}, not kept ${w.notKept}, no history ${w.noHistory}, failed ${w.failed})`);
-  }
-  console.log(`  viz's own hourly store holds ${w.ownStoreNames ?? "?"} names; warm-up ${w.running ? "STILL RUNNING" : "finished"} (${w.startedAt} → ${w.finishedAt ?? "-"})`);
-  console.log(`  ${w.done}/${w.total}: filled ${w.filled}, not kept by the store ${w.notKept}, no FMP hourly history ${w.noHistory}, failed ${w.failed}${w.error ? `; first error: ${w.error}` : ""}`);
-  check("no name failed", w.failed === 0, `${w.failed} failed`);
-  check("the store filled names", w.filled > 0, `${w.filled}`);
-  await finish();
-}
-
 if (ACTION === "hourly-on" || ACTION === "hourly-off") {
   const on = ACTION === "hourly-on";
   const r = await post(`/api/bars/source?hourly=${on ? 1 : 0}`);
@@ -295,7 +277,10 @@ if (ACTION === "hourly-on" || ACTION === "hourly-off") {
 if (ACTION === "hourly" || ACTION === "hourly-on" || ACTION === "hourly-off") {
   const src = (await get("/api/bars/source")).body ?? {};
   const a = src.hourlyAsks ?? {};
-  console.log(`  hourly switch ${src.hourly ? "ON: /api/intraday answers kept names from the alert store" : "off: viz's own hourly store answers"} (set ${src.hourlyAt ?? "never"}); since ${a.since}: ${a.store} from the store, ${a.notKept} not kept (Yahoo), ${a.failed} alert stack didn't answer`);
+  console.log(`  hourly switch ${src.hourly ? "ON: /api/intraday answers kept names from the alert store" : "off: Yahoo answers every name"} (set ${src.hourlyAt ?? "never"}); since ${a.since}: ${a.store} from the store, ${a.notKept} not kept (Yahoo), ${a.failed} alert stack didn't answer`);
+  const rt = src.hourlyRetired;
+  console.log(`  viz's FMP hourly files (part 3d): ${rt ? `retired ${rt.at}: ${rt.fmpDeleted} FMP and ${rt.otherDeleted} other file(s) deleted (${Math.round(rt.bytesFreed / 1e6)} MB), ${rt.yahooKept} Yahoo file(s) kept, ${rt.legacyDeleted} legacy, ${rt.errors} error(s)` : "not retired since the server started"}`);
+  if (src.hourly && rt) check("the old hourly store's FMP files are gone, without errors", rt.errors === 0, `${rt.fmpDeleted} deleted, ${rt.errors} errors`);
   const SAMPLE_SERIES = ["^GSPC", "BTC-USD", "GBPUSD=X"];
   const gu = (await get("/api/global-universe/live")).body;
   const listed = (Array.isArray(gu) ? gu : gu?.records ?? []).filter((r) => r?.ticker && r.alertSymbol && r.listed !== false);
@@ -389,15 +374,15 @@ if (ACTION === "hourly") {
   const offDay = g.filter((x) => { const p = parts(x.t); return `${p.year}-${p.month}-${p.day}` !== x.day; }).length;
   const offSlot = g.filter((x) => { const p = parts(x.t); return p.minute !== "30" || p.hour < "09" || p.hour > "15"; }).length;
   check("^GSPC: every candle opens at :30 between 09:30 and 15:30 New York, on its own New York day", g.length && !offDay && !offSlot, `${offDay} off their day, ${offSlot} off the slots`);
-  // Against viz's own hourly store (FMP's too, read in New York time, right for ^GSPC), on the times both hold.
+  // Against /api/intraday's (the store's with the switch on, Yahoo's with it off), on the times both hold.
   const own = (await get(`/api/intraday/${encodeURIComponent("^GSPC")}`)).body;
   if (own?.timestamps?.length) {
     const at = new Map(own.timestamps.map((s, i) => [s * 1000, own.closes[i]]));
     const shared = g.filter((x) => at.has(x.t));
     const same = shared.filter((x) => Math.abs(x.c / at.get(x.t) - 1) < 0.0005).length;
-    console.log(`  ^GSPC against viz's own hourly store: ${shared.length} times both hold, ${same} closes within 0.05%`);
-    check("^GSPC's closes are viz's own on at least 99% of the times both hold", shared.length > 100 && same / shared.length >= 0.99, `${same} of ${shared.length}`);
-  } else console.log("  viz's own hourly store had no ^GSPC answer: not compared");
+    console.log(`  ^GSPC against /api/intraday's (${own.source ?? "?"}): ${shared.length} times both hold, ${same} closes within 0.05%`);
+    check("^GSPC's closes are /api/intraday's on at least 99% of the times both hold", shared.length > 100 && same / shared.length >= 0.99, `${same} of ${shared.length}`);
+  } else console.log("  /api/intraday had no ^GSPC answer: not compared");
   // A second ask fetches nothing new; ?fresh= after a minute fetches again.
   const again = [];
   for (const t of [...SERIES, ...sample]) if (first.get(t).status === 200 && first.get(t).body?.fetchedAt) again.push([t, (await get(`/api/bars/hourly/${encodeURIComponent(t)}`)).body]);

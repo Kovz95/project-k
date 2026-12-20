@@ -292,11 +292,13 @@ first line still names the Next file they came from. How it fits together:
       **3b:** with the `hourly` switch on (`BARS_DIR/source.json`, `action=hourly-on` / `hourly-off`; on in
       production since 2026-12-20 00:25 UTC),
       `/api/intraday` answers a 60m ask for a name the store keeps from it
-      (`setStoreHourlySource` in `server/intradayPrices.ts`, `intradayFromStore`), Yahoo the rest, never viz's FMP.
+      (`setStoreHourlySource` in `server/intradayPrices.ts`, `intradayFromStore`), Yahoo the rest (and every name
+      with the switch off). **3d:** viz makes no FMP hourly call of its own and answers 60m only; the old store's FMP
+      files are deleted a minute after start-up with the switch on (`retireOldHourlyStore`, counts in
+      `/api/bars/source`' `hourlyRetired`), and `data/intraday-store` keeps Yahoo's files only.
       Every answer carries each bar's session day (`days`, `source`), and every hourly reader joins bars to days by
       it: `IntradayBar.day` through `barDay(b)` (`lib/chartFrequency.ts`), never a UTC or New York date of its own
-      (`hourly-store` fails on one). Labels stay the bar's New York moment. `action=hourly-warm` fills every name
-      viz's own hourly store holds. **3c:** the store's hour in progress comes apart (`forming`,
+      (`hourly-store` fails on one). Labels stay the bar's New York moment. **3c:** the store's hour in progress comes apart (`forming`,
       `intradayForming(ticker)`), and Charts' 1H pane draws it hollow, "Hour forming" (ChartPane's `formingHour`,
       period `hourly`), never in any indicator's bars; ChartArea fetches 1H bars again when the data stamp moves.
     - Chart says' nightly run reads its Global names from the copy where the hub would answer from it

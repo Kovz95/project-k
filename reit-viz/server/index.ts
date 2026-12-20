@@ -10,7 +10,7 @@ import fs from "fs";
 import path from "path";
 
 // Load ./.env (KEY=VALUE lines; gitignored) without overriding variables that are
-// already set — e.g. FMP_API_KEY for intraday bars, the earnings calendar and the
+// already set — e.g. FMP_API_KEY for the earnings calendar, live quotes and the
 // yield-correlation dataset. Optional: every consumer falls back without it.
 try {
   const envPath = path.join(process.cwd(), ".env");
