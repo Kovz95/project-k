@@ -37,7 +37,9 @@ for (const file of ["global-universe.json", "global-universe.factset.json"]) {
     return s && (/^\*/.test(s) || (!/-[A-Z]{2}$/.test(s) && /^\d/.test(s)));
   });
   check(`${file}: ${rows.length} rows`, rows.length === 9414);
-  check(`${file}: unmappable only`, noSym.length === 14 && noSym.every((r) => !isYahooMappable(r.fdsTicker)), `${noSym.length}`);
+  // At most the 14 there were when this was written (universe refreshes have mapped some since): each one a code the
+  // mapper rejects, never a row it could map but didn't.
+  check(`${file}: unmappable only`, noSym.length <= 14 && noSym.every((r) => !isYahooMappable(r.fdsTicker)), `${noSym.length}`);
   check(`${file}: no id reaches a price source`, noPlainBad.length === 0, noPlainBad.slice(0, 3).map((r) => r.ticker).join(" "));
   const aliases = rows.filter(needsPriceAlias).length;
   const usKeysKept = rows.filter((r) => /-US$/.test(r.fdsTicker) && !String(r.ticker).includes(".") && r.nation === "UNITED STATES" && priceSymbolOf(r) !== r.ticker);
