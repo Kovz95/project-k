@@ -24,6 +24,7 @@ interface Row {
   seeded: boolean;
   heldNow: boolean;
   fmp: { symbol: string | null; name?: string; exchange?: string; at: string } | null;
+  gu: { ticker: string; listed: boolean; fmp: boolean; alertSymbol: string | null; held: boolean } | null;
 }
 
 interface Answer {
@@ -31,7 +32,10 @@ interface Answer {
   hourlyOn: boolean;
   since: string;
   seeded: { at: string; daily: number; hourly: number } | null;
-  counts: { names: number; heldNow: number; byKind: Record<string, number>; daily: number; hourly: number; quote: number; fmpHas: number; fmpNone: number; fmpUnasked: number };
+  counts: {
+    names: number; heldNow: number; byKind: Record<string, number>; daily: number; hourly: number; quote: number; fmpHas: number; fmpNone: number; fmpUnasked: number;
+    gu: { none: number; retired: number; fmpCant: number; listedNotHeld: number; heldByRow: number };
+  };
   forced: Partial<Record<Why, { asks: number; names: number }>>;
   forcedNames: Partial<Record<Why, { asks: number; names: string[] }>>;
   searches: { asked: number; withYahooHits: number };
@@ -119,6 +123,7 @@ export default function YahooLeftPanel() {
               : Yahoo answered {n(c.daily)} with daily bars, {n(c.hourly)} with hourly bars, {n(c.quote)} with live quotes.
               FMP has {n(c.fmpHas)}, none for {n(c.fmpNone)}{c.fmpUnasked > 0 && <>, {n(c.fmpUnasked)} not asked yet</>}.
               {c.heldNow > 0 && <> {n(c.heldNow)} more are held now.</>}
+              {" "}In the Global Universe: {n(c.gu.retired)} retired from the alert database, {n(c.gu.fmpCant)} FMP can't price, {n(c.gu.listedNotHeld)} listed but not in the price database, {n(c.gu.heldByRow)} held under their row (a page asked by another spelling), {n(c.gu.none)} not in it.
             </div>
           )}
           {answer && Object.keys(answer.forced).length > 0 && (
@@ -138,6 +143,7 @@ export default function YahooLeftPanel() {
                   <th className="py-1 pr-2 font-medium">Kind</th>
                   <th className="py-1 pr-2 font-medium">Yahoo answered</th>
                   <th className="py-1 pr-2 font-medium">Last asked</th>
+                  <th className="py-1 pr-2 font-medium">Global Universe</th>
                   <th className="py-1 font-medium">FMP</th>
                 </tr>
               </thead>
@@ -148,6 +154,13 @@ export default function YahooLeftPanel() {
                     <td className="py-1 pr-2">{KIND[r.kind]}</td>
                     <td className="py-1 pr-2">{r.uses.map((u) => (r[u] > 0 ? `${USE[u]} ×${n(r[u])}` : USE[u])).join(", ")}</td>
                     <td className="py-1 pr-2 whitespace-nowrap">{formatMoment(r.last, tv)}</td>
+                    <td className="py-1 pr-2">
+                      {!r.gu ? <span className="text-muted-foreground">not in it</span>
+                        : !r.gu.listed ? "retired from the alert database"
+                        : !r.gu.fmp ? "FMP can't price"
+                        : r.gu.held ? <>held as <span className="font-mono">{r.gu.alertSymbol}</span></>
+                        : <>listed as <span className="font-mono">{r.gu.alertSymbol ?? "?"}</span>, not in the price database</>}
+                    </td>
                     <td className="py-1">
                       {!r.fmp ? <span className="text-muted-foreground">not asked</span>
                         : r.fmp.symbol ? <><span className="font-mono">{r.fmp.symbol}</span>{r.fmp.name && <span className="text-muted-foreground"> {r.fmp.name}{r.fmp.exchange ? ` (${r.fmp.exchange})` : ""}</span>}</>

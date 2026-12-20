@@ -122,6 +122,21 @@ test("asking FMP: each name's first spelling FMP quotes, none, or left unasked w
     const rep = yahooLeftReport(l, (s) => s === "^FTSE");
     assert.deepEqual([rep.counts.names, rep.counts.heldNow, rep.counts.fmpHas, rep.counts.fmpNone, rep.counts.fmpUnasked], [2, 1, 1, 1, 0]);
     assert.deepEqual(rep.counts.byKind, { fx: 1, listing: 1 });
+    // A FactSet code: FMP is asked under the spellings given first (a universe row's alert symbol), then its own.
+    noteYahoo("daily", "VOD-GB");
+    let seen: string[] = [];
+    const quoteVod = (async (url: string) => {
+      const syms = decodeURIComponent(String(url).split("/quote/")[1].split("?")[0]).split(",");
+      seen = syms;
+      return { ok: true, json: async () => syms.filter((s) => s === "VOD.L").map((s) => ({ symbol: s, price: 1 })) } as any;
+    }) as typeof fetch;
+    assert.deepEqual(await checkYahooLedgerOnFmp("k", { fetchFn: quoteVod, more: (s) => (s === "VOD-GB" ? ["vod.l"] : []) }), { asked: 1, has: 1, none: 0 });
+    assert.deepEqual(seen, ["VOD.L", "VOD-GB"]);
+    assert.equal(yahooLedger()!.names["VOD-GB"].fmp?.symbol, "VOD.L");
+    const gu = { ticker: "VOD", listed: true, fmp: true, alertSymbol: "VOD.L", held: true };
+    const rep2 = yahooLeftReport(yahooLedger()!, () => false, (s) => (s === "VOD-GB" ? gu : s === "ZZZZ.XX" ? { ...gu, listed: false, held: false } : null));
+    assert.deepEqual(rep2.rows.find((r) => r.ticker === "VOD-GB")!.gu, gu);
+    assert.deepEqual(rep2.counts.gu, { none: 2, retired: 1, fmpCant: 0, listedNotHeld: 0, heldByRow: 1 });
   } finally {
     setYahooLedger(null);
     fs.rmSync(dir, { recursive: true, force: true });
