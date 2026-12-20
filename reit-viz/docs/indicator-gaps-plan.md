@@ -1,6 +1,7 @@
 # The last indicator gaps: five that differ, twelve that can't be alerted on, two price sources
 
-Status: 2026-12-16. Step 1 (gap 3) is live (PR #55, §8); step 2 (gap 5, measure) is live (PR #58, §8), with Australia's dates, Anzac Day, Chile's stand-ins and the alert database's split histories fixed, and Mexico's and Argentina's closes left as they are. Step 3 is replaced by `one-price-source-plan.md` (2026-12-17: FMP for every bar, full history, the same start everywhere); steps 4–7 follow it, on the one store. It follows `indicator-set-parity-plan.md`, whose nine steps are live.
+Status: 2026-12-20. Step 4 part 1 (Fractal Trendlines) is live (PR #132, §8); part 2 (Heikin-Ashi and Fibonacci) is
+in PR #133. Step 1 (gap 3) is live (PR #55, §8); step 2 (gap 5, measure) is live (PR #58, §8), with Australia's dates, Anzac Day, Chile's stand-ins and the alert database's split histories fixed, and Mexico's and Argentina's closes left as they are. Step 3 is replaced by `one-price-source-plan.md` (2026-12-17: FMP for every bar, full history, the same start everywhere); steps 4–7 follow it, on the one store. It follows `indicator-set-parity-plan.md`, whose nine steps are live.
 That plan's list (`shared/indicatorCatalog.json`) still has three kinds of gap:
 - 5 `differs` entries (gap 3);
 - 12 `never` entries (gap 4);
@@ -526,7 +527,15 @@ the reload, and a browser failure is a failed check, never a skipped store compa
   - the job's batches.
   - Mutation checks: six rules broken one at a time, each caught.
 
-### Step 4 part 1 (gap 4, batch 1: Fractal Trendlines), 2026-12-20: built
+### Step 4 part 1 (gap 4, batch 1: Fractal Trendlines), 2026-12-20: live (PR #132)
+
+- **On prod after the deploy** (21:04 UTC):
+  - `what=indicators`: `auto_trendlines` 26 cases, 3,878,940 bars compared, 0 differ. All 108 `same` entries agree on
+    every moving bar of each series' last 150 apart from the known (Indicator Response), and every difference of
+    Charts' functions is a warm-up, E1 or listed.
+  - `what=onesource`: Charts' bars equal the alert database's on daily, weekly and monthly (0 OHLC differ), and the
+    indicators' last-bar values agree (0 differ).
+  - The checker: 167/167, no writes to `/api/kv`.
 
 Charts' Fractal Trendlines tool and the alert engine's `auto_trendline_*` now give the same numbers. The list's
 `fractal_lines` entry (`never`) is gone: `builtin:fractalLines` sits in `auto_trendlines` (`same`), named "Fractal
