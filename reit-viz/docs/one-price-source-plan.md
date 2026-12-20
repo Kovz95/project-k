@@ -1419,7 +1419,11 @@ Each step follows the usual pattern:
        - Charts loads every candle series through `client/src/lib/chartBars.ts` (falling back to `getOhlcData`).
        - Daily is a view of its own, like weekly and monthly. Its axis is the date axis plus the days the active name
          traded that it lacks (`ownDailyAxis`). Every pane shares it, so another name keeps the days on it.
-       - Weekly and monthly are built from the same bars, so all three start at the first stored bar.
+       - Weekly and monthly are built from the same bars, so all three start at the first stored bar. Another name's
+         weeks and months are placed on the active name's by period (`barsOnPeriodAxis`), none outside them.
+       - A compared stock (indexed to 100) keeps its own line. Only the daily view keeps the zoom when its axis changes
+         (ChartPane's `keepViewOnAxisChange`), and 1H without bars stays on it.
+       - `/api/chart-bars` answers 503 while the store is still getting a name ("no prices yet"); the client asks again.
        - Charts' Similar Setups panel stays on research's bars, so it lists what its page lists.
        - Not moved: MiniChart, the walls and research read `getOhlcData` as before.
      - **#130, the source test** (`scripts/one-source.test.ts`, §3.4).
