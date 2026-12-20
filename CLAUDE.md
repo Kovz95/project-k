@@ -307,6 +307,23 @@ first line still names the Next file they came from. How it fits together:
       - The names stay (`/api/yahoo-prices`, `/api/yahoo-search`, `fetchYahooPrices`, `yahooSymbolCandidates`).
       - A Yahoo address anywhere in viz's server, client, shared or scripts fails `no-yahoo`. Check:
         `action=noyahoo`.
+    - **One source, checked** (step 8 part 4):
+      - **Charts draws each name on its own bars over its whole history**, from its first stored bar.
+        - The server: `GET /api/chart-bars/:ticker` (`server/bars/chartBars.ts`, `fetchWholeHistory`). A rebuilt
+          workbook name gets the store's bars × its factor; a held one gets 404 and is drawn from the workbook.
+        - The client: `client/src/lib/chartBars.ts`, through Dashboard's `chartOhlc`.
+        - Daily is a view in ChartArea on `ownDailyAxis`: the date axis plus the active name's own days, shared by
+          every pane.
+        - The hub's other readers, research, MiniChart and the walls keep 2010 and the date axis (`getOhlcData`,
+          choice A1). So does Charts' Similar Setups panel.
+      - **The source test** (`one-source`): an FMP address only in the files it lists with what they read; FMP's
+        price endpoints only for live quotes and the ex-dividend calendar; no other price vendor. Yield correlation
+        reads the copy.
+      - **The check**: `verify-prod.yml what=onesource` (`scripts/onesource-check.ts`). For a sample, each
+        timeframe's Charts bars must equal the alert database's, and every `same` entry's last-bar value must equal
+        the alert's reading. Counts only.
+      - A rebuilt workbook name takes the store's daily volume (`DAILY_VOLUME`).
+      - Tests: `chart-bars`, `one-source`.
     - Chart says' nightly run reads its Global names from the copy (`storeDailySymbol`).
     - One file per ticker and kind (`format.ts`: raw typed arrays), and a manifest (`store.ts`).
     - `sync.ts` syncs every 15 minutes through PriceService's `GetBarTickers` / `StreamBars`

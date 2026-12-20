@@ -128,10 +128,13 @@ On top of that:
   stay as they are. Where a drawing back-fills (a trendline drawn from its older pivot, a base box widened by a later
   failed break), the indicator's tooltip says so, and the readings never do it.
 - **Start-dependent tools load everything.** Major Levels, Bases, HARSI MTF (own-history deciles) and CUSUM go into
-  `expr.RequiredHistoryBars` with "all", as `trend_template` and `frac_diff` did. They read from 2021-03 (all the
-  database holds). Their entries are marked `startDependent`. Open in Charts and the hand-off open them on alert prices
-  (§3.3), the only way their numbers can match. On Charts' own prices, with a longer history, the panel says the
-  alert reads a shorter history.
+  `expr.RequiredHistoryBars` with "all", as `trend_template` and `frac_diff` did. Their entries are marked
+  `startDependent`.
+  - *Rebased on the one store (2026-12-20, `one-price-source-plan.md` step 8 part 4).* Both sides now read the same bars
+    from the same first bar. The alert database holds each name from its first FMP bar (2003 at the earliest). Charts
+    draws every name on those bars over its whole history (`/api/chart-bars`).
+  - So these tools need no "alert prices" switch, and no note about a shorter history. Open in Charts and the hand-off
+    open them on Charts' own bars.
 - **Fractal Trendlines first.** The engine already has it, so this is a `differs`-to-`same` job: settle the cross
   rule (the current line, Charts' way, unless the live alert count says otherwise), use one week bucketing, and map
   the length.
@@ -181,6 +184,13 @@ On top of that:
 
 ## 5. Build steps (with the recommendations: H1, K1, G2, O1)
 
+*Steps 4–7 on the one store (2026-12-20).* Since `one-price-source-plan.md` there is one price source: the alert
+database's bars, which Charts, research and the alerts all read (Charts from each name's first bar, research from
+2009-12-31). So:
+- step 3's "alert prices" is gone (replaced);
+- steps 4–7 port each tool against the bars both sides already share;
+- `what=onesource` checks every `same` entry's last-bar reading on prod.
+
 Every step follows the usual pattern:
 - an engine change first counts the live alerts it touches;
 - the local gate, the PR's checks, and a prod probe before merging, showing only expected fails with stores unchanged;
@@ -214,8 +224,9 @@ Every step follows the usual pattern:
 5. **Gap 4, batch 2: start-dependent.**
    - Major Levels' distances, Bases' readings, HARSI MTF's own-history decile and CUSUM's alarms.
    - Each goes into `RequiredHistoryBars` as "all" and is marked `startDependent`.
-   - Fixtures are built on a series that starts where the alert database starts.
-   - Prod probe on alert prices.
+   - Fixtures are built on a series read from its first bar, as both sides now read it.
+   - Prod probe: on Charts' own bars, which are the store's, Charts' last-bar reading equals the alert's.
+     `what=onesource` (one price source step 8 part 4) reads every `same` entry, so each new port joins it there.
 6. **Gap 4, batch 3: Trendlines v2 and Kalman.**
    - Trendlines v2's break and distance readings.
    - Kalman's trailing noise estimate on both sides, then its port.
@@ -245,10 +256,12 @@ Rough size:
 ## 7. Out of scope
 
 - Gap 1's remaining part: volume on Charts' own prices for workbook names. The workbook carries none, and Alert
-  prices covers the alert names.
+  prices covers the alert names. *Done by the one store (2026-12-20). A workbook name rebuilt on the store's bars takes
+  the store's volume (one price source step 8 part 4). A name held on the workbook's prices keeps the workbook's.*
 - Gap 2: the 38 engine-only indicators as named Charts items (A3's optional second half).
 - Deepening the alert database before 2021-03. FMP has history to 2004, but backfilling it is its own decision: it
-  changes Breadth, Signal Performance and every scan's history.
+  changes Breadth, Signal Performance and every scan's history. *Done since: `one-price-source-plan.md` step 2
+  backfilled every name to 2003 (2026-12-17).*
 - A "Create alert from this indicator" button on Charts' panes. Today Charts' Create alert fills in only the symbol.
   It would be the natural next step after gap 3.
 

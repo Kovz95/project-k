@@ -205,7 +205,8 @@ No list in code says which function is which. The gaps plan's `startDependent` f
 ### 3.3 One set of numbers: the same start everywhere
 
 - **The rule:** a series starts at the name's first stored bar, everywhere.
-  - Charts already reads the whole history.
+  - Charts already reads the whole history. *Not so, as `what=onesource` found (step 8 part 4): Charts read each name
+    on the workbook's date axis from 2009-12-31. Since #129 it reads every bar the store holds (`/api/chart-bars`).*
   - The engine loads, per expression, enough bars that its last values equal the whole-history values. By class:
     - **window:** the window, exact;
     - **converge:** warm-up until the start's weight is under 1e-9 (about 10× the period for an EMA, 20× for Wilder
@@ -1378,6 +1379,52 @@ Each step follows the usual pattern:
        files deleted, and the three switches refused. The actions `compare`, `reference`, `store-on`/`-off`,
        `hourly-on`/`-off`, `yahoo-on`/`-off` and `yahoo-left` are gone.
      - Tests: `no-yahoo` (it also fails on a Yahoo address anywhere in viz's server, client, shared or scripts).
+   - **Part 4, as built** (2026-12-20; PRs #128, #129, #130, stacked on #127):
+     - **The check, `what=onesource`** (`scripts/onesource-check.ts`, its own job in `verify-prod.yml`; counts only, no
+       names, saved state checked unchanged):
+       - Names: 6 Global Universe listings and 3 workbook names rebuilt on the store's bars, picked by rule.
+       - Bars: each timeframe's bars as Charts loads them, against the alert database's (`GetIndicatorSeries`, full
+         history). Open, high, low and close must be equal; volume is compared apart.
+       - Indicators: every `same` entry of the indicator list (one expression each, from the parity fixture). Charts'
+         value on the alert's last bar must equal the alert's reading to the printed decimal.
+       - Each difference is put down to the bars, the start, both, or unexplained. Exits 1 on any.
+     - **What it found on prod before part 4** (Charts on `getOhlcData`'s bars):
+       - 0 OHLC differences in 29,691 daily bars, and every hourly reading agreed.
+       - Three gaps, which #128 and #129 close:
+         - The workbook names' volume: their rebuild kept the workbook's volume, with none after its last day. 12,804
+           daily bars differed, and CMF, VWAP and the other volume readings were missing.
+         - Sessions off the date axis: `getOhlcData` places a name's bars on the workbook's axis, so a foreign
+           listing's session on a day the axis lacks wasn't drawn (456 days). Weekly (342 bars) and monthly (52)
+           differed with them.
+         - The start: Charts read from 2010 and an alert from the name's first stored bar. `whole` readings (OBV, A/D,
+           VIDYA, McGinley, anchored VWAP…) differed by their start, and monthly Hurst, the percentile bands and the
+           trend template had too few bars on Charts.
+     - **#128, the workbook names' volume.**
+       - A name rebuilt on the store's bars takes the store's daily volume on every day it rebuilds, and on the price
+         update's new days: `DAILY_VOLUME` in `shared/valuationRules.ts`, unscaled (a count).
+       - The series built from volume (averages, dollar volume) stay the workbook's.
+       - The update's fingerprint gained `volume-v1`.
+     - **#129, Charts on each name's own bars** (§3, §3.3):
+       - `GET /api/chart-bars/:ticker` (`server/bars/chartBars.ts`) answers every bar the copy holds, from the first
+         (`fetchWholeHistory`; the hub's `since`).
+         - A rebuilt workbook name gets the store's bars at the workbook's scale.
+         - A held one gets 404, and Charts draws the workbook's.
+         - The other readers keep 2010, research's span (choice A1).
+       - Charts loads every candle series through `client/src/lib/chartBars.ts` (falling back to `getOhlcData`).
+       - Daily is a view of its own, like weekly and monthly. Its axis is the date axis plus the days the active name
+         traded that it lacks (`ownDailyAxis`). Every pane shares it, so another name keeps the days on it.
+       - Weekly and monthly are built from the same bars, so all three start at the first stored bar.
+       - Charts' Similar Setups panel stays on research's bars, so it lists what its page lists.
+       - Not moved: MiniChart, the walls and research read `getOhlcData` as before.
+     - **#130, the source test** (`scripts/one-source.test.ts`, §3.4).
+       - An FMP address may appear only in the files listed with what they read: live quotes, search, the
+         ex-dividend calendar, earnings, market caps, holidays.
+       - FMP's price endpoints may appear only for live quotes and the ex-dividend calendar.
+       - No other price vendor's address may appear (Yahoo's: `no-yahoo`).
+       - A ticker file's close isn't banned: a rebuilt name's is the store's, and a held one's is your decision.
+       - `/api/intraday` is the store's.
+     - **Yield correlation** (`server/yieldCorr.ts`) asked FMP's daily history itself and fell back to Yahoo. It now
+       reads the copy's adjusted closes. Data Management's source health counts the names the store priced.
 
 Rough size:
 - step 1: two to three days;
