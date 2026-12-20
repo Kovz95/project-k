@@ -1,12 +1,36 @@
-// Live quotes from FMP for the names the copy of the store holds (docs/one-price-source-plan.md step 5 part 4). With
-// the price source switch on, /api/quotes/live asks FMP's batch quote (100 symbols a request) for every name the
-// copy holds, under the store's spelling (resolveHeld: the listing, or a series, a rate perhaps held the other way
-// round), and Yahoo (server/liveQuotes.ts) for the rest. A quote is in the shape the Yahoo path gives, so Event Lab's
-// Sigma and Earnings pages read either. FMP's quote has no market state: it is worked out from viz's own session
-// table (shared/marketHours.ts) for the quote's exchange, FX's week (Sunday to Friday 17:00 New York) and crypto's
-// every day, and left out for an exchange the table lacks.
+// Live quotes from FMP for the names the copy of the store holds (docs/one-price-source-plan.md step 5 part 4).
+// /api/quotes/live asks FMP's batch quote (100 symbols a request) for every name the copy holds, under the store's
+// spelling (resolveHeld: the listing, or a series, a rate perhaps held the other way round); the rest get the error
+// quote NO_QUOTE (step 8 part 3b: nothing else answers). FMP's quote has no market state: it is worked out from viz's
+// own session table (shared/marketHours.ts) for the quote's exchange, FX's week (Sunday to Friday 17:00 New York) and
+// crypto's every day, and left out for an exchange the table lacks.
 import { EXCHANGES, dateInZone, statusAt, timeInZone, weekdayOf, type HolidayMap } from "../../shared/marketHours";
-import type { LiveQuote } from "../liveQuotes";
+
+/** One name's live quote, as Event Lab's Sigma and Earnings pages and Charts' forming day read it. */
+export interface LiveQuote {
+  symbol: string;
+  last: number | null;
+  previousClose: number | null;
+  regularMarketTime: number | null; // unix seconds
+  currency: string | null;
+  marketState: string | null;
+  error?: string;
+  /** Who answered: FMP. */
+  source?: "fmp";
+  /** The session the quote's prices belong to: its calendar day in the exchange's zone (crypto: UTC). Unset where
+   *  unknown. With `open`, `high`, `low` and `volume`, that session's bar so far: Charts draws it apart as the day
+   *  still forming (docs/one-price-source-plan.md step 7 part 2). */
+  day?: string | null;
+  open?: number | null;
+  high?: number | null;
+  low?: number | null;
+  volume?: number | null;
+}
+
+/** The quote of a name FMP has no quote for. */
+export const NO_QUOTE = "no quote: FMP has none";
+export const emptyQuote = (symbol: string, error: string): LiveQuote =>
+  ({ symbol, last: null, previousClose: null, regularMarketTime: null, currency: null, marketState: null, error });
 
 /** FMP's batch quote takes many symbols; 100 keeps a URL short. */
 export const FMP_QUOTE_BATCH = 100;
@@ -18,7 +42,7 @@ const FMP_EXCHANGE: Record<string, string> = {
   HKSE: "hkex", SHH: "china", SHZ: "china", NSE: "nse", BSE: "nse", KSC: "krx", KOE: "krx", ASX: "asx",
 };
 
-/** Yahoo's market state words, which the pages read ("REGULAR" lights Sigma's live dot). */
+/** The market state words the pages read ("REGULAR" lights Sigma's live dot; Yahoo's words, kept). */
 const STATE: Record<string, string> = { open: "REGULAR", auction: "REGULAR", lunch: "REGULAR", pre: "PRE", post: "POST", overnight: "POST", closed: "CLOSED" };
 
 

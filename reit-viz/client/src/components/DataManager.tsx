@@ -20,7 +20,6 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import SeriesHealthPanel from "@/components/SeriesHealthPanel";
 import PriceSourcesPanel from "@/components/PriceSourcesPanel";
 import WorkbookPricesPanel from "@/components/WorkbookPricesPanel";
-import YahooLeftPanel from "@/components/YahooLeftPanel";
 import TickerRenamesPanel from "@/components/TickerRenamesPanel";
 import DeleteTickerPanel from "@/components/DeleteTickerPanel";
 import ExcelFormatGuide from "@/components/ExcelFormatGuide";
@@ -1620,9 +1619,6 @@ export default function DataManager() {
 
         {/* Price sources — Charts' daily bars against the alert price database's, compared nightly */}
         <PriceSourcesPanel />
-
-        {/* Names still on Yahoo — what Yahoo's removal would cost (one price source step 8) */}
-        <YahooLeftPanel />
 
         {/* Ticker renames — carry a symbol change through every saved item */}
         <TickerRenamesPanel refreshKey={uploadResult} />

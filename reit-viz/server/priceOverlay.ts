@@ -1,18 +1,19 @@
-// Workbook rows that aren't closing prices, overlaid with Yahoo's bar while the price extension is on.
+// Workbook rows that aren't closing prices, overlaid with the alert price database's bar while the price
+// extension is on (Yahoo's until one price source step 8 part 3b; the extension passes the copy of the store's
+// bars, else the alert database's).
 //
 // A workbook saved before the close repeats the previous close with no open/high/low; one saved
-// during the session carries that moment's prices. Either way most names disagree with Yahoo on
-// that one date, while on every other date almost none do (FactSet data, 2010–2026: five dates at
-// 68–97 % of names, no other date above 4 %). So a date is a bad row when at least BAD_SHARE of the
-// names with Yahoo bars are off their neighbouring days' workbook ÷ Yahoo ratio by more than
-// OVERLAY_DEV.
+// during the session carries that moment's prices. Either way most names disagree with the bars on
+// that one date, while on every other date almost none do (FactSet data against Yahoo, 2010–2026: five
+// dates at 68–97 % of names, no other date above 4 %). So a date is a bad row when at least BAD_SHARE of
+// the names with bars are off their neighbouring days' workbook ÷ bars ratio by more than OVERLAY_DEV.
 //
-// On a bad row each name gets Yahoo's open/high/low/close × that ratio, and the price-based values
+// On a bad row each name gets the bar's open/high/low/close × that ratio, and the price-based values
 // on the row (P/x multiples, yields, N-month change, % off the 52-week high/low) move with the
-// close. Names whose neighbouring days don't agree with Yahoo (a corporate action, a wrong symbol)
+// close. Names whose neighbouring days don't agree with the bars (a corporate action, a wrong symbol)
 // are left alone. The originals are kept in DATA_DIR/price-overlay.json and put back by the strip,
 // so an upload or merge still sees the workbook exactly as uploaded.
-import type { YahooPriceData } from "./yahooPrices";
+import type { PriceBars } from "./priceSources";
 
 export const OVERLAY_DEV = 0.0025;
 export const BAD_SHARE = 0.3;
@@ -21,24 +22,22 @@ const NEIGHBOURS = 10;
 const MAX_NEIGHBOUR_SPREAD = 0.015;
 
 export type Dense = (number | null)[];
-type Bars = Pick<YahooPriceData, "dates" | "closes"> & Partial<Pick<YahooPriceData, "opens" | "highs" | "lows" | "volumes">>;
-export interface NameSeries { close: Dense; yahoo: Bars }
+type Bars = PriceBars;
+export interface NameSeries { close: Dense; bars: Bars }
 /** One overlaid value: metric, date, the workbook's value and the one written. */
 export interface OverlayCell { m: string; d: string; orig: number | null; now: number | null }
 export interface OverlayFile { dates: string[]; cells: Record<string, OverlayCell[]> }
 
 const round6 = (v: number) => Math.round(v * 1e6) / 1e6;
 
-/** Yahoo's bars by date, without a zero-volume last bar (Yahoo's phantom "today" row). */
+/** The bars by date (final bars: the alert database keeps no "today" row, so none is dropped). */
 function barIndex(y: Bars): Map<string, number> {
-  let end = y.dates.length;
-  if (end > 0 && y.volumes && y.volumes[end - 1] === 0) end--;
   const m = new Map<string, number>();
-  for (let i = 0; i < end; i++) if (y.closes[i] > 0) m.set(y.dates[i], i);
+  for (let i = 0; i < y.dates.length; i++) if (y.closes[i] > 0) m.set(y.dates[i], i);
   return m;
 }
 
-/** Workbook close ÷ Yahoo close on every day both have. */
+/** Workbook close ÷ the bar's close on every day both have. */
 function ratios(close: Dense, dates: string[], yIdx: Map<string, number>, y: Bars): { i: number; r: number }[] {
   const out: { i: number; r: number }[] = [];
   for (let i = 0; i < close.length && i < dates.length; i++) {
@@ -58,12 +57,12 @@ function neighbours(pts: { i: number; r: number }[], k: number, skip?: Set<numbe
   return out;
 }
 
-/** Dates where most names' closes disagree with Yahoo. */
+/** Dates where most names' closes disagree with their bars. */
 export function findBadDates(names: NameSeries[], dates: string[]): { bad: Set<string>; share: Map<string, { off: number; seen: number }> } {
   const share = new Map<string, { off: number; seen: number }>();
   for (const s of names) {
-    const yIdx = barIndex(s.yahoo);
-    const pts = ratios(s.close, dates, yIdx, s.yahoo);
+    const yIdx = barIndex(s.bars);
+    const pts = ratios(s.close, dates, yIdx, s.bars);
     for (let k = 0; k < pts.length; k++) {
       const nb = neighbours(pts, k);
       if (nb.length < NEIGHBOURS) continue;

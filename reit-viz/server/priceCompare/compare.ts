@@ -3,8 +3,8 @@
 // (./index.ts) reads the bars, this compares them.
 //
 // Charts' bars sit on its own date axis (dates.json): a workbook name's are the workbook's, then the
-// price extension's; any other name's are Yahoo's, kept only on the axis's days, as Charts' panes keep
-// them. The alert database's are its exchange's own trading days. So a day the alert database has and
+// price extension's; any other name's are the copy of the store's (the hub's), kept only on the axis's days, as
+// Charts' panes keep them. The alert database's are its exchange's own trading days. So a day the alert database has and
 // the axis lacks can never be on Charts (`offAxis`), unlike one the axis has and Charts left empty
 // (`alertOnly`).
 
@@ -30,8 +30,9 @@ export interface PriceCompareRow {
   ticker: string;
   /** The alert database's symbol. */
   symbol: string;
-  /** Where Charts' daily bars come from. */
-  charts: "workbook" | "yahoo";
+  /** Where Charts' daily bars come from: the workbook, or the copy of the store (a report from before one price
+   *  source step 8 part 3b says "yahoo" for the latter). */
+  charts: "workbook" | "store";
   chartsFirst: string;
   chartsLast: string;
   alertFirst: string;
@@ -127,7 +128,7 @@ export function splitName(change: number): string | undefined {
  * names only: shared days after it are counted again as `tail`). With `detail`, the days themselves too.
  */
 export function compareBars(
-  ids: { ticker: string; symbol: string; charts: "workbook" | "yahoo" },
+  ids: { ticker: string; symbol: string; charts: "workbook" | "store" },
   charts: DailyBars,
   alert: DailyBars,
   axis: ReadonlySet<string>,

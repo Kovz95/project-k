@@ -8,12 +8,14 @@
 //   - A file row whose listing is gone (delisted and retired there, or never
 //     listed) gets `listed: false`. The client leaves it out of every list but
 //     keeps it for lookups, so tags, baskets and overrides on it still resolve.
-//     A row FMP has no prices for (Bucharest, Zagreb, Sofia, Ljubljana, two more)
-//     stays listed with `fmp: false`: viz prices it from Yahoo.
-//   - With Yahoo off (docs/one-price-source-plan.md step 8 part 3), a row or
-//     listing the copy of the store has no bars for (those `fmp: false` rows, and
+//     A row FMP has no listing for (Bucharest, Zagreb, Sofia, Ljubljana, two more)
+//     is marked `fmp: false`.
+//   - Once the copy of the store has synced (docs/one-price-source-plan.md step 8
+//     part 3), a row or listing it has no bars for (those `fmp: false` rows, and
 //     the ~467 listings FMP doesn't carry) gets `listed: false, prices: false`:
 //     out of every list, kept for lookups, its prices "no prices: FMP has none".
+//     Before the copy's first sync (and outside production) the file is in charge
+//     and nothing is left out for want of prices.
 //   - An alert stock listing no file row matches (Korea, a later manual listing)
 //     is added from its stock_metadata row, `source: "alert"`.
 //
@@ -46,7 +48,7 @@ export interface UniverseRow {
   alertSymbol?: string | null;
   listed?: boolean;
   fmp?: boolean;
-  /** false: FMP has no prices for it, and Yahoo is off (step 8 part 3): left out of lists like `listed: false`. */
+  /** false: the store has no prices for it (step 8 part 3): left out of lists like `listed: false`. */
   prices?: boolean;
   source?: "alert";
   [k: string]: unknown;
@@ -91,7 +93,7 @@ export interface UniverseSyncStats {
   alertEtfs: number;
   /** File rows matched to a listing whose name or nation differs (first 50 of each). */
   drift: { name: number; nation: number; samples: { ticker: string; alertSymbol: string; field: string; file: string; alert: string }[] };
-  /** With Yahoo off: rows and listings left out because the store has no prices for them (step 8 part 3). */
+  /** Rows and listings left out because the store has no prices for them (step 8 part 3), once the copy has synced. */
   noPrices?: number;
 }
 
@@ -146,7 +148,7 @@ export function loadUniverseFile(mode: DataMode): { records: UniverseRow[]; meta
 const FORM_WORDS: [RegExp, string][] = [[/\bpublic limited company\b/g, "plc"], [/\blimited\b/g, "ltd"], [/\bincorporated\b/g, "inc"], [/\bcorporation\b/g, "corp"], [/\bcompany\b/g, "co"]];
 const norm = (s: unknown) => FORM_WORDS.reduce((v, [re, to]) => v.replace(re, to), String(s ?? "").toLowerCase()).replace(/[^a-z0-9]/g, "");
 
-/** Join the file with the alert listings (pure; exported for tests). `priced` (Yahoo off, step 8 part 3): whether the
+/** Join the file with the alert listings (pure; exported for tests). `priced` (step 8 part 3): whether the
  *  store has prices for an alert symbol; a row or listing without them leaves the lists (`listed: false, prices: false`). */
 export function joinUniverse(fileRows: UniverseRow[], listings: AlertListing[], mode: DataMode, priced?: ((alertSymbol: string) => boolean) | null): { records: UniverseRow[]; stats: UniverseSyncStats } {
   const bySymbol = new Map<string, AlertListing>();
@@ -283,7 +285,7 @@ function num(v: unknown): number | undefined {
 const live = new Map<DataMode, { at: number; value: LiveUniverse; json?: string; pricedOn?: boolean }>();
 
 // Step 8 part 3: server/bars installs the rule. It gives a test of whether the store has prices for an alert symbol
-// while Yahoo is off, else null; the join is built again when that changes.
+// once the copy has synced, else null; the join is built again when that changes.
 let pricedRule: (() => ((alertSymbol: string) => boolean) | null) | null = null;
 export function setUniversePricedRule(rule: (() => ((alertSymbol: string) => boolean) | null) | null): void {
   pricedRule = rule;
@@ -315,7 +317,7 @@ export async function liveGlobalUniverse(mode: DataMode, force = false): Promise
       live.set(mode, { at: Date.now(), value, pricedOn: !!priced });
       if (value.basis === "live" && value.stats) {
         const s = value.stats;
-        console.log(`[universe-sync] ${mode}: ${s.matched}/${s.fileRows} file rows listed, ${s.hidden.length} hidden, ${s.notOnFmp.length} not on FMP, ${s.added} added from the alert database${s.noPrices != null ? `, ${s.noPrices} without prices (Yahoo off)` : ""}`);
+        console.log(`[universe-sync] ${mode}: ${s.matched}/${s.fileRows} file rows listed, ${s.hidden.length} hidden, ${s.notOnFmp.length} not on FMP, ${s.added} added from the alert database${s.noPrices != null ? `, ${s.noPrices} without prices` : ""}`);
       }
       return value;
     }).finally(() => building.delete(mode));

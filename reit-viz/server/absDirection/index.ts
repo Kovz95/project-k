@@ -1,13 +1,12 @@
 // "Chart says" nightly (docs/absolute-direction-plan.md §3): one absolute up/down reading
 // per name from its own chart (lib/absDirection), for every workbook name of the active
-// mode and every Global Universe name the copy of the alert price store answers (with the
-// price source switch on, as the hub answers it) or the Yahoo disk cache holds, plus the walk-forward
+// mode and every Global Universe name the copy of the alert price store holds, plus the walk-forward
 // record. Written per mode to <modeDataDir>/abs-direction.json; pages read it through
 // GET /api/abs-direction (client lib/useAbsDirection), so no page loads prices for it.
 //
 // Runs twice a day: 22:40 UTC on trading days (after the 22:15 price extension adds the
-// day's workbook bar) and 09:30 UTC (after the 07:20 ADV refresh fills the Yahoo cache with
-// the previous close for the Global names the store doesn't hold); plus a catch-up after boot / a mode switch when the
+// day's workbook bar) and 09:30 UTC (after the copy has the previous close of the markets that closed overnight);
+// plus a catch-up after boot / a mode switch when the
 // file is missing or old. The compute runs in a worker thread (~17 ms a name).
 import fs from "fs";
 import path from "path";
@@ -17,8 +16,6 @@ import { modeDataDir, getActiveMode, onDataModeChanged } from "../dataMode";
 import { loadGlobalUniverseRecords, fetchSymbolFor } from "../advNightly";
 import { HISTORY_START, resolvePriceSymbol, readCachedPrices, fetchYahooPricesPaced } from "../yahooPrices";
 import { storeDailySymbol } from "../bars";
-import { noteYahoo } from "../yahooLedger";
-import { yahooIsOff } from "../yahooGate";
 import { displaySymbolOf } from "@shared/priceSymbol";
 import { nyClock, isNyseTradingDay } from "@shared/usMarketCalendar";
 import { directionNow, type DirReading, type DirRecord } from "@/lib/absDirection";
@@ -32,7 +29,7 @@ export interface AbsDirFile {
   mode: string;
   /** Newest date read across names. */
   asOf: string | null;
-  /** fromStore: Global names read from the copy of the store (the rest from the Yahoo cache); absent before 2026-12-19. */
+  /** fromStore: Global names read from the copy of the store (all since step 8 part 3b); absent before 2026-12-19. */
   counts: { workbook: number; global: number; missing: number; stale: number; fromStore?: number };
   record: { workbook: DirRecord; global: DirRecord };
   rows: Record<string, AbsDirRow>;
@@ -82,10 +79,8 @@ export function computeAbsDirection(reason: string): Promise<AbsDirFile | null> 
     const mode = getActiveMode();
     let tickers: string[] = [];
     try { tickers = fs.readdirSync(path.join(dir, "tickers")).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)); } catch { /* no upload */ }
-    // Global names: one entry per price symbol, keyed by every symbol a row may carry. The copy of the store answers
-    // the names the hub would answer from it (the price source switch on: docs/one-price-source-plan.md step 5), the
-    // Yahoo cache file the rest; the cache isn't refreshed for names the copy answers.
-    const cacheDir = path.join(process.cwd(), "data", "yahoo-cache");
+    // Global names: one entry per price symbol, keyed by every symbol a row may carry, read from the copy of the store
+    // (docs/one-price-source-plan.md step 5). A name it doesn't hold has no reading.
     const bySym = new Map<string, { keys: Set<string>; ticker: string }>();
     for (const rec of loadGlobalUniverseRecords()) {
       const sym = fetchSymbolFor(rec as any);
@@ -103,14 +98,6 @@ export function computeAbsDirection(reason: string): Promise<AbsDirFile | null> 
         storeDir = held.dir;
         fromStore++;
         global.push({ store: held.symbol, keys: [...keys] });
-        continue;
-      }
-      // Step 8 part 3: with Yahoo off, a name the copy doesn't hold has no reading (no Yahoo cache file).
-      if (yahooIsOff()) continue;
-      const file = path.join(cacheDir, `${resolved.toUpperCase()}.json`);
-      if (fs.existsSync(file)) {
-        global.push({ file, keys: [...keys] });
-        noteYahoo("daily", resolved); // step 8 part 1's ledger: a name read from Yahoo's cache
       }
     }
     const today = nyClock().date;

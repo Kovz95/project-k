@@ -436,7 +436,7 @@ function AfterUploadTab() {
           <><strong>Current Data</strong> shows the ticker count and latest date you expect.</>,
           <><strong>Uploaded market-data workbooks</strong> lists each company with its dates and metrics — a company with very few metrics usually means its row labels didn't match.</>,
           <><strong>Series Health</strong> flags companies or series that stopped updating.</>,
-          <>Prices are extended past the workbook's last date from Yahoo. If a company stays stuck at the workbook date, check its ticker symbol.</>,
+          <>Prices are extended past the workbook's last date from the alert price database. If a company stays stuck at the workbook date, check its ticker symbol.</>,
           <>Fundamentals: <strong>Uploaded fundamentals workbooks</strong> and <strong>Coverage of the universe</strong> show which companies are complete.</>,
         ]} />
       </Section>

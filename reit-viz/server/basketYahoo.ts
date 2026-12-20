@@ -2,7 +2,6 @@
 // from Yahoo bars laid onto the global date axis. Pure, so tests can reach it.
 import { DenseSeries, type MemberSeries } from "./basketIndex";
 import type { YahooPriceData } from "./yahooPrices";
-import { phantomTailEnd } from "./phantomTail";
 import { priceSymbolOf } from "@shared/priceSymbol";
 
 type CapRecord = Parameters<typeof priceSymbolOf>[0] & { marketCapMM?: number | null };
@@ -35,8 +34,8 @@ export function yahooMemberSeries(
 ): Omit<MemberSeries, "cap"> | null {
   const len = y.dates?.length ?? 0;
   if (!len) return null;
-  // Yahoo pads dead names with zero-volume repeats of the last close (never the store's: phantomTail.ts).
-  const end = phantomTailEnd(y);
+  // The store's final bars, to the last one (Yahoo's zero-volume padding of dead names was cut here until step 8 part 3b).
+  const end = len;
   const close = new Array<number | null>(n).fill(null);
   const open = new Array<number | null>(n).fill(null);
   const high = new Array<number | null>(n).fill(null);
@@ -66,10 +65,9 @@ export function yahooMemberSeries(
 }
 
 /** Price-return closes (split-adjusted, no dividends, like workbook closes) on the
- *  name's own calendar, dead tail cut. Null when empty. */
+ *  name's own calendar. Null when empty. */
 export function yahooOwnCloses(y: YahooPriceData): { dates: string[]; closeMap: Map<number, number> } | null {
-  if (!y.dates?.length) return null;
-  const end = phantomTailEnd(y);
+  const end = y.dates?.length ?? 0;
   if (!end) return null;
   const dates = y.dates.slice(0, end);
   const closeMap = new Map<number, number>();

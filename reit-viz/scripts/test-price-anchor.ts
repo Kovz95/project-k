@@ -1,5 +1,6 @@
-// Price extension: the workbook ÷ source scale (server/priceSources.ts anchorK), the
-// choice between Yahoo and the alert price database, and the stopped-name fill (P2).
+// Price extension: the workbook ÷ source scale (server/priceSources.ts anchorK), each name's one source (the store's
+// bars for a name rebuilt on them, else the alert price database's; one price source step 8 part 3b), and the
+// stopped-name fill (P2).
 // Run from reit-viz/: npx tsx scripts/test-price-anchor.ts
 import { anchorK, isPlaceholderRow } from "../server/priceExtension";
 import { lastClosedDay, pickBars } from "../server/priceSources";
@@ -18,7 +19,7 @@ const dates: string[] = [];
 for (let t = Date.UTC(2026, 8, 1); dates.length < N; t += 86_400_000) { const d = new Date(t); if (d.getUTCDay() % 6) dates.push(d.toISOString().slice(0, 10)); }
 const yClose = dates.map((_, i) => 100 + 3 * Math.sin(i / 2) + i * 0.1);
 const y = { dates, closes: yClose };
-/** A workbook at `scale` × Yahoo, with full open/high/low. */
+/** A workbook at `scale` × the source, with full open/high/low. */
 const book = (scale = 1) => {
   const close: (number | null)[] = yClose.map((v) => v * scale);
   return { close, ohl: [close.map((v) => v! * 0.99), close.map((v) => v! * 1.01), close.map((v) => v! * 0.98)] as (number | null)[][] };
@@ -29,7 +30,7 @@ const isK = (r: ReturnType<typeof anchorK>, want: number) => "k" in r && Math.ab
 
 check("a clean workbook gives its scale", isK(kOf(book()), 1) && isK(kOf(book(2)), 2));
 
-// Yahoo moves 4% on the workbook's last day, which only repeats the day before (the 2026-11-19 upload).
+// The source moves 4% on the workbook's last day, which only repeats the day before (the 2026-11-19 upload).
 const jump = { dates, closes: yClose.map((v, i) => (i === N - 1 ? yClose[N - 2] * 1.04 : v)) };
 const rep = book(); placeholder(rep, N - 1);
 check("the repeated row is recognised, the others aren't", isPlaceholderRow(rep.close, rep.ohl, N - 1) && !isPlaceholderRow(rep.close, rep.ohl, N - 2));
@@ -85,37 +86,26 @@ check("a day counts once the US session is over (16:20 New York, winter and summ
     .every(([at, day]) => lastClosedDay(new Date(at)) === day), lastClosedDay(new Date("2026-12-09T17:35:00Z")));
 const yFull = { dates, closes: yClose, opens: yClose.map((v) => v * 0.99), highs: yClose.map((v) => v * 1.01), lows: yClose.map((v) => v * 0.98), volumes: yClose.map(() => 1000) };
 const alertAt = (scale: number) => ({ dates, closes: yClose.map((v) => v * scale) });
-const pick = (yahoo: any, alert: any, close = wbClose, lastIdx = N - 6) => pickBars({ wbDates, close, lastIdx, ohl: wbOhl, yahoo, alert, today });
+const pick = (store: any, alert: any, close = wbClose, lastIdx = N - 6) => pickBars({ wbDates, close, lastIdx, ohl: wbOhl, store, alert, today });
 const newDays = dates.slice(N - 5);
 
-const ya = pick(yFull, alertAt(0.5));
-check("Yahoo serves the name: its bars, at the workbook's scale", "bars" in ya && ya.source === "yahoo" && newDays.every((d, j) => Math.abs(ya.bars.get(d)!.c - yClose[N - 5 + j]) < 1e-9) && ya.bars.get(newDays[0])!.h! > ya.bars.get(newDays[0])!.c);
-// Yahoo serves the last day without a close (12-08: 18 names): the alert database adds it.
-const yGap = { ...yFull, dates: dates.slice(0, N - 1), closes: yClose.slice(0, N - 1), volumes: yClose.slice(0, N - 1).map(() => 1000) };
-const gap = pick(yGap, alertAt(0.5));
-check("a day Yahoo lacks comes from the alert database, at the workbook's scale", "bars" in gap && gap.source === "yahoo+alert-db" && gap.alertDays === 1 && Math.abs(gap.bars.get(today)!.c - yClose[N - 1]) < 1e-9, "bars" in gap ? [...gap.bars.keys()] : gap);
-// …but not a holiday row (no volume), nor once the two sources have parted (a split one of them hasn't restated).
-const iLast = dates.length - 1;
-check("an alert bar without volume doesn't fill a Yahoo gap", (() => {
-  const g = pick({ ...yGap, dates: dates.filter((_, i) => i !== iLast - 1), closes: yClose.filter((_, i) => i !== iLast - 1), volumes: yClose.slice(1).map(() => 1000) }, { ...alertAt(0.5), volumes: dates.map((_, i) => (i === iLast - 1 ? 0 : 500)) });
-  return "bars" in g && g.source === "yahoo" && !g.bars.has(dates[iLast - 1]);
-})());
-check("an alert bar that has parted from Yahoo doesn't either", (() => {
-  const a = alertAt(0.5); const g = pick(yGap, { ...a, closes: a.closes.map((v, i) => (i >= N - 3 ? v / 2 : v)) });
-  return "bars" in g && g.source === "yahoo" && !g.bars.has(today);
-})());
-const yDead = pick("No data found, symbol may be delisted", alertAt(2));
-check("Yahoo has nothing: the alert database alone", "bars" in yDead && yDead.source === "alert-db" && Math.abs(yDead.bars.get(today)!.c - yClose[N - 1]) < 1e-9);
+const al = pick(undefined, { ...yFull, closes: yClose.map((v) => v * 0.5), opens: yFull.opens.map((v) => v * 0.5), highs: yFull.highs.map((v) => v * 0.5), lows: yFull.lows.map((v) => v * 0.5) });
+check("the alert database serves the name: its bars, at the workbook's scale", "bars" in al && al.source === "alert-db" && al.alertDays === 5 && newDays.every((d, j) => Math.abs(al.bars.get(d)!.c - yClose[N - 5 + j]) < 1e-9) && al.bars.get(newDays[0])!.h! > al.bars.get(newDays[0])!.c);
+const st = pick(yFull, alertAt(0.5));
+check("a name rebuilt on the store: the store's bars, never the alert database's", "bars" in st && st.source === "store" && st.alertDays === 0 && Math.abs(st.bars.get(today)!.c - yClose[N - 1]) < 1e-9);
+const noStore = pick("no data", alertAt(2));
+check("…and a store without bars for it is a skip, not the alert database", "error" in noStore && /^the store: no data/.test(noStore.error), noStore);
 const wrongAlert = { dates, closes: dates.map((_, i) => 50 + ((i * 37) % 23)) };
-const neither = pick("No data found, symbol may be delisted", wrongAlert);
-check("neither source anchors: skipped, with both reasons (still auto-excludable)", "error" in neither && /Yahoo: No data found/.test(neither.error) && /alert price database/.test(neither.error) && /delisted/.test(neither.error), neither);
+const wrongPick = pick(undefined, wrongAlert);
+check("a source that doesn't anchor: skipped, with the reason", "error" in wrongPick && /alert price database/.test(wrongPick.error), wrongPick);
+check("the alert database unread: skipped, saying why", (() => { const g = pick(undefined, "not read (turned off)"); return "error" in g && g.error === "the alert price database: not read (turned off)"; })());
 check("no source at all: skipped", "error" in pick(undefined, undefined));
-const ended = pick({ ...yFull, dates: dates.slice(0, N - 5), closes: yClose.slice(0, N - 5), volumes: undefined }, undefined);
-check("Yahoo anchors but has nothing newer: skipped, saying so", "error" in ended && /Yahoo has no bars after/.test(ended.error), ended);
+const ended = pick(undefined, { ...yFull, dates: dates.slice(0, N - 5), closes: yClose.slice(0, N - 5), volumes: undefined });
+check("a source that anchors but has nothing newer: skipped, saying so", "error" in ended && /the alert price database has no bars after/.test(ended.error), ended);
 
 // A name whose closes stop 3 workbook days early: bars from the day after its last close.
 const stopped = wbClose.map((v, i) => (i > N - 9 ? null : v));
-const sp = pick(yFull, undefined, stopped, N - 9);
+const sp = pick(undefined, yFull, stopped, N - 9);
 check("bars start after the name's own last close", "bars" in sp && [...sp.bars.keys()][0] === dates[N - 8] && sp.bars.size === 8, "bars" in sp ? [...sp.bars.keys()] : sp);
 
 // The fill inside the workbook range follows the same rules as the new days.
@@ -128,7 +118,7 @@ check("bars start after the name's own last close", "bars" in sp && [...sp.bars.
     "Enterprise Value": wbClose.map((v, i) => (i > last ? null : v! * 10)),
     "Short Interest%": wbClose.map((_, i) => (i === n - 2 ? 4.4 : i > last ? null : 4.2)), // a value the workbook does have
   };
-  const src = pick(yFull, undefined, m.close, last);
+  const src = pick(undefined, yFull, m.close, last);
   const cells = "bars" in src ? fillStoppedDays(m, wbDates, last, (d) => src.bars.get(d)) : [];
   const gapIdx = [n - 3, n - 2, n - 1];
   check("the stopped days get closes (stored at 10 significant figures)", gapIdx.every((i) => Math.abs(m.close[i]! / yClose[i] - 1) < 1e-9));

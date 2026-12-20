@@ -10,7 +10,7 @@ import { fyLabelOf } from "./fyLabels";
 import { classifyPriceSeries, type PriceSeriesKind } from "./valuationRules";
 
 /** "store": a workbook name rebuilt on the alert price store's bars (docs/one-price-source-plan.md step 6). */
-export type PriceSource = "workbook" | "yahoo" | "alert-db" | "yahoo+alert-db" | "store";
+export type PriceSource = "workbook" | "alert-db" | "store";
 
 export interface TickerAsOf {
   /** Its last close: the day its price multiples and yields are at. */
@@ -64,8 +64,7 @@ export function shortDay(d: string | null | undefined, ref?: string | null): str
 const ROLLED_WHY = "The workbook has no later estimate, so FY1 and FY2 are the same year until the next upload.";
 
 const SOURCE_LABEL: Record<PriceSource, string> = {
-  workbook: "workbook", yahoo: "Yahoo", "alert-db": "alert price database", "yahoo+alert-db": "Yahoo + alert price database",
-  store: "price database (FMP)",
+  workbook: "workbook", "alert-db": "alert price database", store: "price database (FMP)",
 };
 
 /** Names a symbol stands for: "A/B" is a pair, anything else itself. */
@@ -102,7 +101,8 @@ export function valuationTitle(data: ValuationAsOf | null | undefined, ticker: s
     if (a.stopped) return `${who}last value ${shortDay(a.price, ref)}: the workbook has none after it.`;
     const rolled = data!.tickers[l].rolled, fy = rolled ? fyLabelOf(metric) : null;
     const roll = fy === 1 ? ` · FY1 is the next year since ${shortDay(rolled, ref)} (Q4 reported): the workbook's FY2 estimate` : fy === 2 ? ` · the same year as FY1 since ${shortDay(rolled, ref)} (Q4 reported), until the next upload` : "";
-    return `${who}price ${shortDay(a.price, ref)} (${SOURCE_LABEL[a.source]}) · estimate held from ${shortDay(a.estimates, ref)} (workbook)${roll}${a.skipped ? ` · price not updated: ${a.skipped}` : ""}`;
+    // `?? a.source`: a state written before one price source step 8 part 3b may still say "yahoo" until its next run.
+    return `${who}price ${shortDay(a.price, ref)} (${SOURCE_LABEL[a.source] ?? a.source}) · estimate held from ${shortDay(a.estimates, ref)} (workbook)${roll}${a.skipped ? ` · price not updated: ${a.skipped}` : ""}`;
   });
   const text = parts.filter(Boolean).join("\n");
   return text || undefined;

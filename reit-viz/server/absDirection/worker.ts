@@ -1,7 +1,6 @@
 // "Chart says" nightly worker thread (server/absDirection/index.ts): reads each name's
 // prices straight from disk (workbook ticker files of the active mode; for Global Universe
-// names the copy of the alert price store where the hub would answer from it, else the Yahoo
-// disk cache), runs lib/absDirection, and returns today's reading per name plus the
+// names the copy of the alert price store), runs lib/absDirection, and returns today's reading per name plus the
 // walk-forward record (month-end verdict vs the next 1 / 3 months' price move).
 // Pure compute + fs: no HTTP, no browser stand-ins.
 import fs from "fs";
@@ -10,14 +9,12 @@ import { parentPort, workerData } from "worker_threads";
 import { engineOnNode } from "../engine";
 import { storePricesOfSymbol } from "../bars/daily";
 import { BarStore } from "../bars/store";
-import { weekendBarsToDrop } from "@shared/weekendBars";
 import { buildRecord, directionSeries, monthEndObs, readingAt, type DirObs, type DirReading, type DirRecord } from "@/lib/absDirection";
 
 export interface AbsDirInput {
   workbook: { dir: string; tickers: string[] };
-  /** Global names: where their prices are (the copy's store symbol, else the Yahoo cache file) + every key a page
-   *  may carry for the row. */
-  global: Array<{ store?: string; file?: string; keys: string[] }>;
+  /** Global names: their symbol in the copy of the store + every key a page may carry for the row. */
+  global: Array<{ store: string; keys: string[] }>;
   /** The copy of the alert price store, for the names it answers (server/bars), and the hub's first day. */
   store?: { dir: string; from: string };
   /** Record window start (YYYY-MM-DD). */
@@ -44,14 +41,6 @@ function workbookBars(dir: string, t: string, dates: string[]): Bars {
   const c = rle(raw.close ?? raw.Close), h = rle(raw.high ?? raw.High), l = rle(raw.low ?? raw.Low);
   const o = empty();
   for (let i = 0; i < Math.min(dates.length, c.length); i++) { const v = c[i]; if (v == null || !(v > 0)) continue; o.dates.push(dates[i]); o.closes.push(v); o.highs.push(h[i] ?? v); o.lows.push(l[i] ?? v); }
-  return o;
-}
-function yahooBars(file: string): Bars {
-  const p = JSON.parse(fs.readFileSync(file, "utf8"));
-  const o = empty();
-  // Weekend bars that can't be sessions are left out, as the hub leaves them out (server/weekendGuard.ts).
-  const weekend = p.exchangeDays === true && p.dates?.length ? new Set(weekendBarsToDrop(path.basename(file, ".json"), p.dates).drop) : null;
-  for (let i = 0; i < (p.dates?.length ?? 0); i++) { const v = p.closes?.[i]; if (!(v > 0) || weekend?.has(i)) continue; o.dates.push(p.dates[i]); o.closes.push(v); o.highs.push(p.highs?.[i] ?? v); o.lows.push(p.lows?.[i] ?? v); }
   return o;
 }
 /** A name's bars from the copy, as the hub answers them (server/bars/hub.ts: from its first day on). */
@@ -87,7 +76,8 @@ function main(): void {
   }
   const store = inp.store ? new BarStore(inp.store.dir) : null;
   for (const g of inp.global) {
-    try { one(g.store && store ? storeBars(store, g.store, inp.store!.from) : yahooBars(g.file!), g.keys, false); } catch { out.missing++; }
+    if (!store) { out.missing++; continue; }
+    try { one(storeBars(store, g.store, inp.store!.from), g.keys, false); } catch { out.missing++; }
   }
   out.record = { workbook: buildRecord(obsW, nW, inp.since), global: buildRecord(obsG, nG, inp.since) };
   out.ms = Date.now() - t0;

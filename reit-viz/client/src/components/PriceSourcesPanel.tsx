@@ -18,7 +18,8 @@ type Flag =
 interface Row {
   ticker: string;
   symbol: string;
-  charts: "workbook" | "yahoo";
+  /** "yahoo" in a report from before one price source step 8 part 3b: the store's since. */
+  charts: "workbook" | "store" | "yahoo";
   chartsFirst: string;
   chartsLast: string;
   alertFirst: string;
@@ -45,7 +46,7 @@ interface Report {
   tookMs: number;
   alertFrom: string;
   workbookLast?: string;
-  counts: { names: number; workbook: number; yahoo: number; agree: number; over1: number; flagged: number; alertOnly: number; noOverlap: number; flags: Record<Flag["kind"], number> };
+  counts: { names: number; workbook: number; store?: number; yahoo?: number; agree: number; over1: number; flagged: number; alertOnly: number; noOverlap: number; flags: Record<Flag["kind"], number> };
   noCharts: string[];
   noAlert: { ticker: string; symbol: string }[];
   rows: Row[];
@@ -99,7 +100,7 @@ export default function PriceSourcesPanel() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<View>("issues");
-  const [source, setSource] = useState<"all" | "workbook" | "yahoo">("all");
+  const [source, setSource] = useState<"all" | "workbook" | "store">("all");
   const [search, setSearch] = useState("");
   const [shown, setShown] = useState(PAGE);
   const [picked, setPicked] = useState<string | null>(null);
@@ -156,7 +157,7 @@ export default function PriceSourcesPanel() {
     if (!report) return [];
     const keep = VIEWS.find((v) => v.id === view)!.keep;
     const q = search.trim().toUpperCase();
-    return report.rows.filter((r) => keep(r) && (source === "all" || r.charts === source) && (!q || r.ticker.includes(q) || r.symbol.includes(q)));
+    return report.rows.filter((r) => keep(r) && (source === "all" || (r.charts === "workbook" ? "workbook" : "store") === source) && (!q || r.ticker.includes(q) || r.symbol.includes(q)));
   }, [report, view, source, search]);
   useEffect(() => setShown(PAGE), [view, source, search]);
 
@@ -210,13 +211,13 @@ export default function PriceSourcesPanel() {
           {c && (
             <div className="space-y-1" data-testid="price-sources-counts">
               <div>
-                <span className="font-medium">{c.names.toLocaleString("en-US")} names</span> both hold ({c.workbook} workbook, {c.yahoo.toLocaleString("en-US")} Yahoo on Charts):{" "}
+                <span className="font-medium">{c.names.toLocaleString("en-US")} names</span> both hold ({c.workbook} workbook, {(c.store ?? c.yahoo ?? 0).toLocaleString("en-US")} from the copy of the store on Charts):{" "}
                 {c.agree.toLocaleString("en-US")} agree to 1% on every shared day · {c.over1.toLocaleString("en-US")} have a day over 1% · {c.flagged.toLocaleString("en-US")} flagged · {c.alertOnly.toLocaleString("en-US")} missing days on Charts
                 {c.noOverlap > 0 && <> · {c.noOverlap} share no day</>}
               </div>
               <div className="text-muted-foreground">
                 Flags: units {c.flags.units} · scale {c.flags.scale} · level change {c.flags.step} · one side stops {c.flags.stops}.
-                {report!.noCharts.length > 0 && <> {report!.noCharts.length.toLocaleString("en-US")} names have no bars on Charts' side (Yahoo not cached).</>}
+                {report!.noCharts.length > 0 && <> {report!.noCharts.length.toLocaleString("en-US")} names have no bars on Charts' side (no prices yet).</>}
                 {report!.noAlert.length > 0 && <> {report!.noAlert.length.toLocaleString("en-US")} have no bars in the alert database.</>}
               </div>
               <div className="text-muted-foreground">
@@ -236,7 +237,7 @@ export default function PriceSourcesPanel() {
                 <select className="bg-background border border-border rounded px-1 py-0.5" value={source} onChange={(e) => setSource(e.target.value as typeof source)} aria-label="Charts' prices">
                   <option value="all">Any source on Charts</option>
                   <option value="workbook">Workbook names</option>
-                  <option value="yahoo">Yahoo names</option>
+                  <option value="store">Other names (the store's)</option>
                 </select>
                 <input className="bg-background border border-border rounded px-2 py-0.5 w-40" placeholder="Ticker or symbol" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Find a name" />
                 <span className="text-muted-foreground">{rows.length.toLocaleString("en-US")} names</span>
@@ -282,7 +283,7 @@ function PriceRow({ r, open, onPick, detail, detailError }: { r: Row; open: bool
       <tr className="border-t border-border/50 hover:bg-muted/40 cursor-pointer align-top" onClick={onPick} data-testid="price-sources-row">
         <td className="py-1 pr-2 font-mono">{open ? "▾ " : "▸ "}{r.ticker}</td>
         <td className="py-1 pr-2 font-mono text-muted-foreground">{r.symbol}</td>
-        <td className="py-1 pr-2">{r.charts === "workbook" ? "Workbook" : "Yahoo"}</td>
+        <td className="py-1 pr-2">{r.charts === "workbook" ? "Workbook" : "Store"}</td>
         <td className="py-1 pr-2 text-right tabular-nums">{r.shared.toLocaleString("en-US")}</td>
         <td className="py-1 pr-2 text-right tabular-nums">{r.over01.toLocaleString("en-US")}</td>
         <td className={`py-1 pr-2 text-right tabular-nums ${r.over1 > 0 ? "text-amber-700 dark:text-amber-400" : ""}`}>{r.over1.toLocaleString("en-US")}</td>

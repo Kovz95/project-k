@@ -1,6 +1,7 @@
 // Daily bars from the alert app's price database (PriceService.LoadPriceData over
-// gRPC), the price extension's second source after Yahoo
-// (docs/live-valuation-plan.md §4.2, P2). The alert scheduler stores each
+// gRPC): the price extension's source for a workbook name not rebuilt on the copy of
+// the store (docs/live-valuation-plan.md §4.2, P2; its only one since one price
+// source step 8 part 3b). The alert scheduler stores each
 // market's daily bar by its close + 40 min, before the 22:15 UTC run.
 //
 // A viz ticker is looked up under every alert spelling Breadth uses

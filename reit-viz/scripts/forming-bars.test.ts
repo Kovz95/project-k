@@ -14,7 +14,6 @@ import { toFrameBars } from "@/lib/trendTemplate";
 import { weeklyClose, weeklyHighLow } from "@/lib/maCrossEngine";
 import { liveBarFrom } from "@/lib/liveBar";
 import { quoteDayOf, quoteFromFmp } from "../server/bars/quotes";
-import { quoteFromBlock } from "../server/liveQuotes";
 import { resampleIndicatorBars } from "@/lib/indicatorRegistry";
 import { makeFreqSourceCache } from "@/lib/indicatorInstances";
 import { isRatioCandles, pairDisplayCandles } from "@/lib/ratioCandles";
@@ -188,14 +187,6 @@ test("a quote carries its session's day and bar so far", () => {
   const fx = quoteFromFmp("JPYUSD=X", { ...row, price: 150, open: 151, dayHigh: 152, dayLow: 148, exchange: "FOREX" }, { symbol: "USDJPY", invert: true }, null, now);
   assert.equal(fx.high, 1 / 148);
   assert.equal(fx.low, 1 / 152);
-  // Yahoo: the block's bar on the quote's own day.
-  const at = (d: string) => Date.parse(`${d}T14:30:00Z`) / 1000;
-  const yq = quoteFromBlock("X", {
-    meta: { regularMarketPrice: 11, regularMarketTime: at("2026-12-17") + 3600, gmtoffset: -18000, marketState: "REGULAR" },
-    timestamp: ["2026-12-15", "2026-12-16", "2026-12-17"].map(at),
-    indicators: { quote: [{ open: [9, 10, 10.5], high: [9.5, 10.6, 11.2], low: [8.8, 9.9, 10.4], close: [9.2, 10.4, 11], volume: [5, 6, 7] }] },
-  });
-  assert.deepEqual([yq.day, yq.open, yq.high, yq.low, yq.volume], ["2026-12-17", 10.5, 11.2, 10.4, 7]);
 });
 
 test("today's bar is drawn while its market trades, never on a weekend day", () => {

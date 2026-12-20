@@ -1,13 +1,15 @@
 // Hourly bars from the alert store (docs/one-price-source-plan.md step 7 part 3b): the session day every
 // /api/intraday answer carries, the store's answer in /api/intraday's shape, the hook that answers 60m from the store
-// while the hourly switch is on, and every hourly reader joining bars to days by that session day, never by a UTC or
+// (the only source since step 8 part 3b), Yahoo's old files retired, and every hourly reader joining bars to days by
+// that session day, never by a UTC or
 // New York date (an ASX bar opening 10:00 Sydney is 23:00 UTC the day before).
 // npx tsx --tsconfig tsconfig.json --test scripts/hourly-store.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { dayIn, fetchYahooIntraday, retireOldHourlyStore, setStoreHourlySource, storeHourlyStats, withDays, type IntradayPriceData } from "../server/intradayPrices";
+import { fetchYahooIntraday, setStoreHourlySource, storeHourlyStats, type IntradayPriceData } from "../server/intradayPrices";
+import { retireYahooFiles } from "../server/bars/retireYahoo";
 import os from "node:os";
 import { intradayFromHourly, type HourlyStoreAnswer } from "../server/bars/hourly";
 import { barDay, datesToAxisTimestamps, fillDailyOntoHourlyAxis } from "../client/src/lib/chartFrequency";
@@ -21,50 +23,38 @@ import type { IntradayBar } from "../client/src/lib/fetchIntradayBars";
 const T1 = Date.UTC(2026, 11, 16, 23, 0) / 1000, T2 = Date.UTC(2026, 11, 17, 0, 0) / 1000;
 const asx = (t: number, c: number, day?: string): IntradayBar => ({ time: t, open: c, high: c, low: c, close: c, volume: 1, ...(day ? { day } : {}) });
 
-test("Yahoo's bars are dated in the exchange's zone (New York's for a file kept before its zone was)", () => {
-  assert.equal(dayIn(T1, "Australia/Sydney"), "2026-12-17");
-  assert.equal(dayIn(T1), "2026-12-16"); // New York
-  assert.equal(dayIn(T1, "Not/AZone"), "2026-12-16");
-  const base = { ticker: "X", interval: "60m", timestamps: [T1], opens: [1], highs: [1], lows: [1], closes: [1], volumes: [0], fetchedAt: "" };
-  const yahoo = withDays({ ...base, provider: "yahoo", tz: "Australia/Sydney", backfilled: false } as IntradayPriceData);
-  assert.deepEqual([yahoo.days, yahoo.source], [["2026-12-17"], "yahoo"]);
-  for (const k of ["provider", "tz", "backfilled"]) assert.equal((yahoo as any)[k], undefined, k);
-  const old = withDays({ ...base, provider: "yahoo" } as IntradayPriceData);
-  assert.deepEqual([old.days, old.source], [["2026-12-16"], "yahoo"]);
-});
-
-test("3d: 60m only, and the retirement deletes the FMP half and keeps Yahoo's files", async () => {
-  await assert.rejects(fetchYahooIntraday("ZZ", "30m"), /unsupported interval "30m" \(use 60m\)/);
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "hourly-retire-"));
-  const dir = path.join(root, "intraday-store"), legacy = path.join(root, "yahoo-intraday-cache");
-  fs.mkdirSync(dir); fs.mkdirSync(legacy);
-  const put = (f: string, body: string) => fs.writeFileSync(path.join(dir, f), body);
-  put("AAA-60m.json", JSON.stringify({ provider: "fmp", timestamps: [1] }));
-  put("BBB-60m.json", JSON.stringify({ provider: "fmp", timestamps: [1, 2] }));
-  put("CCC-60m.json", JSON.stringify({ provider: "yahoo", timestamps: [1] }));
-  put("CCC-30m.json", JSON.stringify({ provider: "yahoo", timestamps: [1] }));
-  put("DDD-60m.json", "{not json");
-  put("notes.txt", "kept");
-  fs.writeFileSync(path.join(legacy, "EEE-60m.json"), "{}");
+test("60m only, and Yahoo's files go once: the daily cache, the hourly store and the cache before it", async () => {
+  setStoreHourlySource(async () => null);
   try {
-    const r = await retireOldHourlyStore(dir, legacy);
-    assert.deepEqual([r.fmpDeleted, r.otherDeleted, r.yahooKept, r.legacyDeleted, r.errors], [2, 2, 1, 1, 0]);
-    assert.ok(r.bytesFreed > 0);
-    assert.deepEqual(fs.readdirSync(dir).sort(), ["CCC-60m.json", "notes.txt"]);
-    assert.equal(fs.existsSync(legacy), false);
-    const again = await retireOldHourlyStore(dir, legacy);
-    assert.deepEqual([again.fmpDeleted, again.otherDeleted, again.yahooKept, again.legacyDeleted], [0, 0, 1, 0]);
+    await assert.rejects(fetchYahooIntraday("ZZ", "30m"), /unsupported interval "30m" \(use 60m\)/);
+  } finally {
+    setStoreHourlySource(null);
+  }
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "yahoo-retire-"));
+  const put = (dir: string, f: string, body: string) => { fs.mkdirSync(path.join(root, dir), { recursive: true }); fs.writeFileSync(path.join(root, dir, f), body); };
+  put("yahoo-cache", "VOD.L.json", JSON.stringify({ dates: ["2026-12-17"] }));
+  put("yahoo-cache", "AAPL.json", "{}");
+  put("intraday-store", "CCC-60m.json", JSON.stringify({ provider: "yahoo", timestamps: [1] }));
+  put("yahoo-intraday-cache/old", "EEE-60m.json", "{}");
+  put("modes", "keep.json", "{}");
+  try {
+    const r = await retireYahooFiles(root);
+    assert.deepEqual([r.folders["yahoo-cache"].files, r.folders["intraday-store"].files, r.folders["yahoo-intraday-cache"].files, r.files, r.errors], [2, 1, 1, 4, 0]);
+    assert.ok(r.bytes > 0);
+    assert.deepEqual(fs.readdirSync(root).sort(), ["modes"], "only Yahoo's folders go");
+    const again = await retireYahooFiles(root);
+    assert.deepEqual([again.files, again.errors], [0, 0]);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("source: viz makes no FMP hourly call of its own (part 3d)", () => {
+test("source: viz makes no hourly call of its own (part 3d, step 8 part 3b)", () => {
   const src = fs.readFileSync(path.join(process.cwd(), "server", "intradayPrices.ts"), "utf8");
-  assert.doesNotMatch(src, /financialmodelingprep|historical-chart|FMP_API_KEY/);
+  assert.doesNotMatch(src, /financialmodelingprep|historical-chart|FMP_API_KEY|fetch\(/);
 });
 
-test("the store's answer becomes /api/intraday's shape; no candle is no answer (Yahoo asks)", () => {
+test("the store's answer becomes /api/intraday's shape; no candle is no answer", () => {
   const a: HourlyStoreAnswer = {
     ticker: "BHP-AU", symbol: "BHP.AX", inverted: false, exchange: "ASX", noHistory: false, fetchError: "",
     bars: [{ t: T1 * 1000, o: 1, h: 2, l: 0.5, c: 1.5, v: null, day: "2026-12-17" }],

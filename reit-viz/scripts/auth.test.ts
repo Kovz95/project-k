@@ -256,7 +256,7 @@ test("worker fetch stand-in sends the internal token to this server only", async
     installBrowserStandIns("http://127.0.0.1:5999");
     await g.fetch("/api/baskets");
     await g.fetch("data/macro/x.json", { headers: { "x-extra": "1" } });
-    await g.fetch("https://query1.finance.yahoo.com/v8/x");
+    await g.fetch("https://financialmodelingprep.com/stable/x");
     await g.fetch("http://127.0.0.1:5999.evil.com/api");
   } finally {
     Object.assign(g, saved);
@@ -265,7 +265,7 @@ test("worker fetch stand-in sends the internal token to this server only", async
   assert.deepEqual(seen, [
     { url: "http://127.0.0.1:5999/api/baskets", token, extra: null },
     { url: "http://127.0.0.1:5999/data/macro/x.json", token, extra: "1" },
-    { url: "https://query1.finance.yahoo.com/v8/x", token: null, extra: null },
+    { url: "https://financialmodelingprep.com/stable/x", token: null, extra: null },
     { url: "http://127.0.0.1:5999.evil.com/api", token: null, extra: null },
   ]);
 });

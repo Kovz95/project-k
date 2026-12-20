@@ -126,9 +126,6 @@ jobs:
           npx tsx --test scripts/indicator-parity.test.ts
           npx tsx --test scripts/alert-indicator.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/pair-candles.test.ts
-          npx tsx --test scripts/yahoo-cache-merge.test.ts
-          npx tsx --tsconfig tsconfig.json --test scripts/yahoo-exchange-days.test.ts
-          npx tsx --tsconfig tsconfig.json --test scripts/yahoo-stand-ins.test.ts
           npx tsx --test scripts/phone-app.test.ts
           npx tsx --test scripts/time-zone.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/price-sources.test.ts
@@ -139,9 +136,8 @@ jobs:
           npx tsx --tsconfig tsconfig.json --test scripts/period-bars.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/forming-bars.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/hourly-store.test.ts
-          npx tsx --tsconfig tsconfig.json --test scripts/yahoo-left.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/bars-keep.test.ts
-          npx tsx --tsconfig tsconfig.json --test scripts/yahoo-off.test.ts
+          npx tsx --tsconfig tsconfig.json --test scripts/no-yahoo.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/engine.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/engine-charts.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/engine-indicators.test.ts

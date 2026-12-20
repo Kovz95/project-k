@@ -133,8 +133,7 @@ test("the daily price update rebuilds the names that pass, holds the rest, and t
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "wb-prices-"));
   const dir = path.join(root, "mode"), barsDir = path.join(root, "bars");
   fs.mkdirSync(path.join(dir, "tickers"), { recursive: true });
-  fs.mkdirSync(path.join(root, "data", "yahoo-cache"), { recursive: true });
-  const cwd = process.cwd();
+  const realFetch = globalThis.fetch;
   try {
     // Workbook closes p; the store's per name.
     const names: Record<string, { seed: number; wbAt?: (p: number, i: number) => number; store?: (p: number, i: number) => number }> = {
@@ -158,9 +157,6 @@ test("the daily price update rebuilds the names that pass, holds the rest, and t
       };
       original[t] = JSON.parse(JSON.stringify(raw));
       fs.writeFileSync(path.join(dir, "tickers", `${t}.json`), JSON.stringify(raw));
-      // Yahoo at the workbook's scale, for a held name's new days.
-      const yc = D.map((_, i) => p[i]);
-      fs.writeFileSync(path.join(root, "data", "yahoo-cache", `${t}.json`), JSON.stringify({ ticker: t, dates: D, opens: yc, highs: yc, lows: yc, closes: yc, adjCloses: yc, volumes: D.map(() => 1000), fetchedAt: new Date().toISOString() }));
       if (x.store) {
         const c = D.map((_, i) => x.store!(p[i], i));
         s.put(t, 1, { daily: seriesOf("daily", D.map(dayOf), [c.map((v) => v * 0.99), c.map((v) => v * 1.01), c.map((v) => v * 0.98), c, c.map(() => 1000)]) }, true);
@@ -171,9 +167,9 @@ test("the daily price update rebuilds the names that pass, holds the rest, and t
     fs.writeFileSync(path.join(dir, "dates.json"), JSON.stringify(wb));
 
     process.env.BARS_DIR = barsDir;
+    // No alert database here: a held name gets no new days (its only source since step 8 part 3b), and nothing is fetched.
     process.env.PRICE_EXTENSION_ALERT_DB = "0";
-    globalThis.fetch = (async () => new Response(JSON.stringify({ chart: { result: null, error: { code: "Not Found", description: "No data found" } } }), { status: 404 })) as typeof fetch;
-    process.chdir(root); // the Yahoo cache is under the working directory
+    globalThis.fetch = (async (u: unknown) => { throw new Error(`no network in this test: ${String(u)}`); }) as typeof fetch;
     const { setWorkbookSwitch } = await import("../server/bars/switch");
     setWorkbookSwitch(true, barsDir);
     const pe = await import("../server/priceExtension");
@@ -203,9 +199,10 @@ test("the daily price update rebuilds the names that pass, holds the rest, and t
     assert.ok(near(val("WBOK", "Enterprise Value")[77], okP[77] * 50) && val("WBOK", "FFO FY2")[77] === EST);
     assert.equal(st.sources?.WBOK, "store");
     assert.ok(near(val("WBPENCE", "close")[N - 1], px(2)[N - 1]), "pence: the store × 100");
-    // A held name keeps the workbook's prices, and Yahoo's new days.
+    // A held name keeps the workbook's prices, and its new days are the alert database's (off here: none).
     assert.deepEqual(rleDecode(read("WBBAD").close, n), rleDecode((original.WBBAD as any).close, n));
-    assert.equal(st.sources?.WBBAD, "yahoo");
+    assert.equal(st.sources?.WBBAD, undefined);
+    assert.match(st.skipped?.WBBAD ?? "", /alert price database/);
     assert.deepEqual(wp.rebuiltTickers(dir).sort(), ["WBOK", "WBPENCE"]);
     assert.match(await pe.runPriceExtension(), /no new bars/);
 
@@ -229,9 +226,10 @@ test("the daily price update rebuilds the names that pass, holds the rest, and t
     const off = pe.readExtensionState(dir).workbook!;
     assert.ok(!off.on && off.rebuilt === 0 && off.names.WBOK.use === "store", JSON.stringify(off.names.WBOK));
     assert.deepEqual(rleDecode(read("WBOK").close, n), rleDecode((original.WBOK as any).close, n));
-    assert.equal(pe.readExtensionState(dir).sources?.WBOK, "yahoo");
+    assert.equal(pe.readExtensionState(dir).sources?.WBOK, undefined);
+    assert.match(pe.readExtensionState(dir).skipped?.WBOK ?? "", /alert price database/);
   } finally {
-    process.chdir(cwd);
+    globalThis.fetch = realFetch;
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

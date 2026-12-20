@@ -19,7 +19,7 @@ import { realignTickerData, realignTickerFiles, realignTickerFilesAsync, mergeTi
 import { computeRvVerdictBatch } from "./rvVerdict";
 import { computeSeriesAudit } from "./seriesAudit";
 import { computeValuationAsOf } from "./valuationAsOf";
-import { fetchYahooPrices, fetchYahooPricesPaced, clearCache, resolvePriceSymbol, yahooFetchStats, yahooSymbolCandidates, type YahooPriceData } from "./yahooPrices";
+import { fetchYahooPrices, fetchYahooPricesPaced, resolvePriceSymbol, yahooSymbolCandidates, type YahooPriceData } from "./yahooPrices";
 import { weekendGuardStats } from "./weekendGuard";
 import { sourceStamp } from "./bars/switch";
 import { fetchYahooIntraday } from "./intradayPrices";
@@ -33,7 +33,6 @@ import { loadEarningsHistory } from "./earningsHistory";
 import { loadDividendHistory } from "./dividendHistory";
 import { computeBasketIndex, DenseSeries, type BasketSpec, type MemberSeries } from "./basketIndex";
 import { capSnapshotIndex, capWeightNote, yahooMemberSeries, yahooOwnCloses, type BasketCoverage } from "./basketYahoo";
-import { phantomTailEnd } from "./phantomTail";
 import { getMarketCaps, marketCapStatus } from "./marketCaps";
 import { getMarketHolidays } from "./marketHolidays";
 import { derivedPairs, isDerivedSeriesMetric, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
@@ -145,7 +144,7 @@ function tickerDataSignature(tickerDir: string, files: string[], withClassOverri
 const SCAN_CACHE_MAX = 24;
 /** /api/quotes/live answers a symbol asked for again within this from the quote fetched then. */
 const LIVE_QUOTE_TTL_MS = 30_000;
-const liveQuoteCache = new Map<string, { at: number; quote: import("./liveQuotes").LiveQuote }>();
+const liveQuoteCache = new Map<string, { at: number; quote: import("./bars/quotes").LiveQuote }>();
 const scanCache = new Map<string, { sig: string; value: unknown }>();
 const scanInflight = new Map<string, Promise<unknown>>();
 
@@ -204,7 +203,7 @@ function cachedScanRoute(name: string, handler: (req: Request, res: Response) =>
 // without a Tickerlist (e.g. Bloomberg BQL sheets) carry no classification —
 // the parser fills "" / "Other" / the bare symbol — so a field that says
 // nothing keeps the existing value instead of wiping the ticker's sector.
-// A name the parser only looked up online (nameSource "lookup") never replaces
+// A name the parser only made up (nameSource "lookup": the ticker for a blank name) never replaces
 // an existing name. updateMode ("Update Dates") also unions the metric list.
 /** Batch uploads: one ratio report across the job's workbooks. */
 function mergeRatioReports(a: RatioReport | undefined, b: RatioReport | undefined): RatioReport | undefined {
@@ -441,7 +440,7 @@ export async function registerRoutes(server: Server, app: Express) {
     }
   });
 
-  // ── Price extension: Yahoo daily bars past the workbook's last date ──
+  // ── Price extension: the store's daily bars past the workbook's last date ──
   // (server/priceExtension.ts). The before-write hook is always installed —
   // an extended dataset must be stripped before any other write even when the
   // scheduler is off; runs are scheduled in production or with PRICE_EXTEND=1.
@@ -2582,43 +2581,32 @@ export async function registerRoutes(server: Server, app: Express) {
     console.log("[macro-refresh] scheduled: catch-up in 2min, then every 3h");
   }
 
-  // ── Live quotes (Yahoo Finance proxy) ──
-  // Yahoo's free spark and chart endpoints (no auth/key needed), see
-  // server/liveQuotes.ts. Returns last price and previous close for a batch of
-  // symbols. ~15-min delayed during market hours.
+  // ── Live quotes (FMP) ──
+  // FMP's quote for every name the copy of the store holds (server/bars/quotes.ts): last price, previous close and
+  // the session so far. A name it doesn't hold has no quote ("no quote: FMP has none"; one price source step 8).
   app.post("/api/quotes/live", express.json(), async (req, res) => {
     const symbols: string[] = Array.isArray(req.body?.symbols) ? req.body.symbols : [];
     if (!symbols.length) return res.status(400).json({ error: "symbols array required" });
 
-    // A regional listing (HSBA-GB) needs Yahoo's venue suffix, and some countries
-    // have two venues. Anything else: dots to dashes (BRK.B = BRK-B on Yahoo).
-    // resolvePriceSymbol also maps a retired ticker to its successor (EQR → VMRK).
-    const candidates = (sym: string) => {
+    // Charts' spelling of a name: a regional listing (HSBA-GB) takes its venue suffix (the first of a country's
+    // venues), anything else dots to dashes (BRK.B = BRK-B). resolvePriceSymbol also maps a retired ticker to its
+    // successor (EQR → VMRK).
+    const spelling = (sym: string) => {
       const r = resolvePriceSymbol(sym);
-      return /-[A-Z]{2}$/.test(r) ? yahooSymbolCandidates(sym) : [r.replace(/\./g, "-")];
+      return (/-[A-Z]{2}$/.test(r) ? yahooSymbolCandidates(sym)[0] : r.replace(/\./g, "-")) ?? sym;
     };
-    const { fetchLiveQuotes } = await import("./liveQuotes");
     // A quote asked for again within LIVE_QUOTE_TTL_MS is the one fetched then: every open Charts tab polls its
     // names (the day still forming), and Event Lab's pages poll theirs.
     const now = Date.now();
     const fresh = (s: string) => { const c = liveQuoteCache.get(s); return c && now - c.at < LIVE_QUOTE_TTL_MS ? c.quote : undefined; };
     const ask = [...new Set(symbols.filter((s) => !fresh(s)))];
     if (ask.length) {
-      // With the price source switch on, FMP quotes every name the store holds (server/bars/quotes.ts), Yahoo the rest.
       const { storeQuotes } = await import("./bars");
-      const fmp = await storeQuotes(ask, ask.map((s) => candidates(s)[0] ?? s)).catch(() => new Map());
-      const rest = ask.map((_, i) => i).filter((i) => !fmp.has(i));
-      // Step 8 part 3: with Yahoo off, a name FMP doesn't quote has no quote.
-      const { yahooIsOff } = await import("./yahooGate");
-      const off = yahooIsOff();
-      if (rest.length && !off) { const { noteYahoo } = await import("./yahooLedger"); for (const i of rest) noteYahoo("quote", ask[i]); }
-      const yahoo = !rest.length ? []
-        : off ? rest.map((i) => ({ symbol: ask[i], last: null, previousClose: null, regularMarketTime: null, currency: null, marketState: null, error: "no quote: FMP has none" }))
-        : await fetchLiveQuotes(rest.map((i) => ask[i]), candidates);
-      const yahooAt = new Map(rest.map((i, k) => [i, yahoo[k]]));
+      const { NO_QUOTE, emptyQuote } = await import("./bars/quotes");
+      const fmp = await storeQuotes(ask, ask.map(spelling)).catch(() => new Map());
       if (liveQuoteCache.size > 2000) liveQuoteCache.clear();
-      ask.forEach((s, i) => { const q = fmp.get(i) ?? yahooAt.get(i); if (q && !q.error) liveQuoteCache.set(s, { at: now, quote: q }); else liveQuoteCache.delete(s); });
-      const got = new Map(ask.map((s, i) => [s, fmp.get(i) ?? yahooAt.get(i)]));
+      const got = new Map(ask.map((s, i) => [s, fmp.get(i) ?? emptyQuote(s, NO_QUOTE)]));
+      for (const [s, q] of got) { if (!q.error) liveQuoteCache.set(s, { at: now, quote: q }); else liveQuoteCache.delete(s); }
       return res.json({ quotes: symbols.map((s) => fresh(s) ?? got.get(s)), fetchedAt: new Date(now).toISOString() });
     }
     res.json({ quotes: symbols.map((s) => fresh(s)), fetchedAt: new Date(now).toISOString() });
@@ -5239,7 +5227,6 @@ export async function registerRoutes(server: Server, app: Express) {
         dataMode: getActiveMode(),
         fred: { series: Object.keys(FRED_SERIES).length, ok: macroOk, overdue: macroOverdue },
         yieldCorr: yieldCorrStatus(),
-        yahooFetches: yahooFetchStats(),
         weekendBars: weekendGuardStats(),
         adv,
         earnings,
@@ -5581,9 +5568,9 @@ export async function registerRoutes(server: Server, app: Express) {
     }
   });
 
-  // ── Yahoo Finance price history routes ──────────────────────────────────
+  // ── Price history routes (the copy of the alert price store; the paths keep their old names) ──
 
-  // GET /api/intraday/:ticker?interval=60m&days=180 — intraday bars (Yahoo).
+  // GET /api/intraday/:ticker?interval=60m&days=180 — hourly bars from the alert store (server/intradayPrices.ts).
   // &freshFrom=<epoch ms>: fetch again unless they were fetched since then (Direction Ranks, after each candle).
   app.get("/api/intraday/:ticker", async (req, res) => {
     const ticker = req.params.ticker.toUpperCase();
@@ -5601,7 +5588,7 @@ export async function registerRoutes(server: Server, app: Express) {
     }
   });
 
-  // GET /api/yahoo-prices/:ticker  — returns PriceBars JSON (the store's, else Yahoo's until step 8 part 3)
+  // GET /api/yahoo-prices/:ticker  — returns PriceBars JSON from the copy of the store (server/yahooPrices.ts)
   app.get("/api/yahoo-prices/:ticker", async (req, res) => {
     const ticker = req.params.ticker.toUpperCase();
     try {
@@ -5610,7 +5597,7 @@ export async function registerRoutes(server: Server, app: Express) {
       res.json(data);
     } catch (e: any) {
       const detail = e?.message ?? String(e);
-      // Step 8 part 3: a name the store can't price says so ("no prices: FMP has none", or not yet), not "Yahoo".
+      // A name the store can't price says so ("no prices: FMP has none", or not yet).
       res.status(/^no prices/.test(detail) ? 404 : 502).json({
         error: /^no prices/.test(detail) ? `${ticker}: ${detail}` : `Could not load price history for ${ticker}`,
         detail,
@@ -5620,9 +5607,9 @@ export async function registerRoutes(server: Server, app: Express) {
 
   // POST /api/yahoo-prices/bars  Body: { tickers: string[], since?: "YYYY-MM-DD", fields?: string[] }
   // Bulk bars for a group run (docs/group-scope-plan.md §2.4). Tickers may be
-  // Global Universe row ids. Warm names read the disk cache (the nightly job
-  // keeps most of the universe there); cold names go through the paced queue.
-  // Names Yahoo has nothing for come back in `missing`, never silently dropped.
+  // Global Universe row ids. Names the copy of the store holds answer at once;
+  // the rest wait for their keep (keep.ts), within a budget.
+  // Names with no prices come back in `missing`, never silently dropped.
   // A series whose last real bar is well behind the group's newest is `stale`.
   const BARS_COLD_BUDGET_MS = 6_000;
   app.post("/api/yahoo-prices/bars", async (req, res) => {
@@ -5631,7 +5618,7 @@ export async function registerRoutes(server: Server, app: Express) {
       if (!Array.isArray(tickers) || tickers.length === 0) {
         return res.status(400).json({ error: "Body must include tickers: string[]" });
       }
-      const BAR_FIELDS = ["opens", "highs", "lows", "closes", "adjCloses", "volumes"] as const;
+      const { BAR_FIELDS, barsRow } = await import("./bars/bulkRows");
       const want = Array.isArray(fields) ? BAR_FIELDS.filter((f) => (fields as unknown[]).includes(f)) : [...BAR_FIELDS];
       const from = typeof since === "string" ? since : "";
       const { readCachedPrices } = await import("./yahooPrices");
@@ -5639,19 +5626,11 @@ export async function registerRoutes(server: Server, app: Express) {
       const lastBar: Record<string, string> = {};
       const missing: string[] = [];
       const fill = (sym: string, data: Awaited<ReturnType<typeof fetchYahooPricesPaced>> | null) => {
-        if (!data?.dates?.length) { missing.push(sym); return; }
-        // Yahoo pads dead names with zero-volume repeats of the last close (never the store's: phantomTail.ts).
-        const end = phantomTailEnd(data);
-        if (end === 0) { missing.push(sym); return; }
-        let start = 0;
-        if (from) while (start < end && data.dates[start] < from) start++;
-        const row: Record<string, unknown> = { dates: data.dates.slice(start, end) };
-        for (const f of want) {
-          const col = (f === "adjCloses" && data.adjCloses?.length !== data.dates.length ? data.closes : data[f]) as number[] | undefined;
-          if (Array.isArray(col)) row[f] = col.slice(start, end);
-        }
-        results[sym] = row;
-        lastBar[sym] = data.dates[end - 1];
+        // The store's final bars, to the last one (bars/bulkRows.ts: no zero-volume tail is trimmed since step 8 part 3b).
+        const r = data ? barsRow(data, from, want) : null;
+        if (!r) { missing.push(sym); return; }
+        results[sym] = r.row;
+        lastBar[sym] = r.last;
       };
       // Good names never wait on bad ones: warm names answer now, cold names get
       // a short budget, and any still going come back `pending` while their
@@ -5688,9 +5667,9 @@ export async function registerRoutes(server: Server, app: Express) {
   });
 
   // POST /api/yahoo-prices/closes  Body: { tickers: string[], days?: number }
-  // Cache-only tail read (dates + adjusted closes) for bulk consumers like the
-  // Liquidity Capacity pair-correlation column. Names without a warm cache
-  // file are simply absent from results — no live Yahoo fetch is triggered.
+  // Tail read from the copy of the store (dates + adjusted closes) for bulk consumers like the
+  // Liquidity Capacity pair-correlation column. Names the copy doesn't hold are absent from
+  // results (their keep starts; nothing waits for it).
   app.post("/api/yahoo-prices/closes", async (req, res) => {
     try {
       const { tickers, days } = req.body as { tickers?: unknown; days?: unknown };
@@ -5699,70 +5678,19 @@ export async function registerRoutes(server: Server, app: Express) {
       }
       const d = Math.min(Math.max(Math.floor(Number(days)) || 80, 10), 300);
       const { readCachedPrices } = await import("./yahooPrices");
+      const { closesTail } = await import("./bars/bulkRows");
       const results: Record<string, { dates: string[]; closes: number[] }> = {};
       for (const raw of (tickers as string[]).slice(0, 250)) {
         const sym = String(raw).toUpperCase();
         const data = readCachedPrices(sym);
-        if (!data || !Array.isArray(data.dates) || data.dates.length === 0) continue;
-        const closes = data.adjCloses?.length === data.dates.length ? data.adjCloses : data.closes;
-        if (!Array.isArray(closes)) continue;
-        // Yahoo pads dead/halted tickers (delistings, merger closes like
-        // EQR/AVB→VMRK 2026-08-17) with zero-volume repeats of the last real
-        // close — trim that phantom tail (bounded) so consumers see the series
-        // end at the last REAL bar and can flag staleness honestly. Never the
-        // store's answers, whose FX rates and indices have no volume (phantomTail.ts).
-        const end = phantomTailEnd(data);
-        if (end === 0) continue;
-        const n = Math.min(d, end);
-        results[sym] = { dates: data.dates.slice(end - n, end), closes: closes.slice(end - n, end) };
+        // To the last bar: the zero-volume tail trim was Yahoo's (bars/bulkRows.ts).
+        const tail = data ? closesTail(data, d) : null;
+        if (tail) results[sym] = tail;
       }
       res.json({ days: d, results });
     } catch (e: any) {
       res.status(500).json({ error: e?.message ?? "failed to read cached closes" });
     }
-  });
-
-  // POST /api/yahoo-prices/:ticker/refresh  — force re-fetch
-  app.post("/api/yahoo-prices/:ticker/refresh", async (req, res) => {
-    const ticker = req.params.ticker.toUpperCase();
-    try {
-      const data = await fetchYahooPrices(ticker, true, { full: true, why: "repair" });
-      res.json({ ok: true, ticker, bars: data.dates.length, fetchedAt: data.fetchedAt });
-    } catch (e: any) {
-      res.status(502).json({
-        error: `Could not refresh price history for ${ticker} from Yahoo Finance`,
-        detail: e?.message ?? String(e),
-      });
-    }
-  });
-
-  // POST /api/yahoo-prices/refresh-batch  — bulk refresh up to 50 tickers
-  app.post("/api/yahoo-prices/refresh-batch", async (req, res) => {
-    const { tickers } = req.body as { tickers?: unknown };
-    if (!Array.isArray(tickers) || tickers.length === 0) {
-      return res.status(400).json({ error: "Body must include tickers: string[]" });
-    }
-    const batch = (tickers as string[])
-      .slice(0, 50)
-      .map((t) => String(t).toUpperCase());
-
-    let ok = 0;
-    let failed = 0;
-    const errors: Record<string, string> = {};
-
-    await Promise.allSettled(
-      batch.map(async (ticker) => {
-        try {
-          await fetchYahooPrices(ticker, true, { full: true, why: "repair" });
-          ok++;
-        } catch (e: any) {
-          failed++;
-          errors[ticker] = e?.message ?? String(e);
-        }
-      })
-    );
-
-    res.json({ ok, failed, errors });
   });
 
   // ── Liquidity: trailing-window $ ADV from the Yahoo volume feed ──────────
@@ -5858,54 +5786,19 @@ export async function registerRoutes(server: Server, app: Express) {
     }
   });
 
-  // ── Yahoo Finance symbol search ─────────────────────────────────────────
-  // GET /api/yahoo-search?q=...  → { results: [{ symbol, name, exchange }] }
-  // Proxies Yahoo's public v1 search/autocomplete endpoint.
-  // With the price source switch on (docs/one-price-source-plan.md step 5 part 4) the store's listings and series
-  // answer first (server/bars/search.ts), then Yahoo's hits for names the store doesn't hold, marked source "yahoo".
+  // ── Symbol search ───────────────────────────────────────────────────────
+  // GET /api/yahoo-search?q=...  → { results: [{ symbol, name, exchange, source? }] } (the route keeps its old name)
+  // The copy of the store's listings and series (server/bars/search.ts, docs/one-price-source-plan.md step 5 part 4),
+  // then FMP's hits for names it doesn't hold, marked source "fmp" (step 8 part 3: opening one keeps it).
   app.get("/api/yahoo-search", async (req, res) => {
     const q = String(req.query.q ?? "").trim();
     if (!q) return res.json({ results: [] });
     const { storeSearch, storeHolds } = await import("./bars");
+    const { fmpSearch } = await import("./bars/search");
     const fromStore = await storeSearch(q).catch(() => null);
-    // Step 8 part 3: with Yahoo off, FMP's search finds the names the copy doesn't hold (opening one keeps it).
-    if ((await import("./yahooGate")).yahooIsOff()) {
-      const { fmpSearch } = await import("./bars/search");
-      const mine = new Set((fromStore ?? []).map((h) => h.symbol.toUpperCase()));
-      const others = await fmpSearch(q, process.env.FMP_API_KEY?.trim() ?? "", (s) => mine.has(s) || storeHolds(s));
-      return res.json({ results: [...(fromStore ?? []), ...others] });
-    }
-    try {
-      const url =
-        `https://query1.finance.yahoo.com/v1/finance/search` +
-        `?q=${encodeURIComponent(q)}&quotesCount=10&newsCount=0&listsCount=0`;
-      const resp = await fetch(url, {
-        headers: {
-          "User-Agent":
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
-          Accept: "application/json",
-        },
-      });
-      if (!resp.ok) throw new Error(`Yahoo search HTTP ${resp.status}`);
-      const json: any = await resp.json();
-      const results = (json?.quotes ?? [])
-        .filter((it: any) => it && it.symbol)
-        .map((it: any) => ({
-          symbol: String(it.symbol),
-          name: String(it.shortname ?? it.longname ?? it.shortName ?? ""),
-          exchange: String(it.exchDisp ?? it.exchange ?? ""),
-        }));
-      if (fromStore) {
-        const mine = new Set(fromStore.map((h) => h.symbol.toUpperCase()));
-        const others = results.filter((r: any) => !mine.has(r.symbol.toUpperCase()) && !storeHolds(r.symbol)).map((r: any) => ({ ...r, source: "yahoo" }));
-        (await import("./yahooLedger")).noteYahooSearch(others.length > 0);
-        return res.json({ results: [...fromStore, ...others.slice(0, 5)] });
-      }
-      res.json({ results });
-    } catch (e: any) {
-      if (fromStore) return res.json({ results: fromStore });
-      res.status(502).json({ results: [], error: e?.message ?? String(e) });
-    }
+    const mine = new Set((fromStore ?? []).map((h) => h.symbol.toUpperCase()));
+    const others = await fmpSearch(q, process.env.FMP_API_KEY?.trim() ?? "", (s) => mine.has(s) || storeHolds(s)).catch(() => []);
+    res.json({ results: [...(fromStore ?? []), ...others] });
   });
 
   // ── Classification overrides (per-ticker industry/sector reassignment) ───

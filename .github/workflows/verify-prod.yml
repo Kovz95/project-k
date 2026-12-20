@@ -25,15 +25,13 @@ name: Verify prod (signed in)
 #             action "run" compares every name again first, "server" skips the browser
 #   bars    — viz's copy of the alert price database (server/bars): what it holds, its
 #             last sync and check, counts only: reit-viz/scripts/bars-mirror-check.mjs;
-#             action "check" runs a full check first, "sync" a sync, "compare" compares
-#             every Global Universe name's store prices with its Yahoo cache (step 5);
-#             "store-on" / "store-off" set the price source switch (the Yahoo hub answers
-#             held names from the copy; step 5 part 2), "source" reads it, and all three
-#             count which source the hub's route answers a sample of names from, and
-#             the series that aren't listings (indices, FX, crypto; part 3), and
-#             search and live quotes (part 4);
-#             "reference" compares each such series in the copy with Yahoo's own;
-#             "workbook" reads the price update's check of the workbook names against
+#             action "check" runs a full check first, "sync" a sync; "source" counts
+#             which source the hub's route answers a sample of names from, and the
+#             series that aren't listings (indices, FX, crypto), search and live
+#             quotes; "hourly" the hourly store and /api/intraday; "keep" a name the
+#             store keeps on a miss; "noyahoo" that nothing asks Yahoo (step 8 part 3b
+#             took the store, hourly and Yahoo switches and the comparisons with Yahoo
+#             out); "workbook" reads the price update's check of the workbook names against
 #             the copy (step 6: how many pass, how many are held and why, counts only),
 #             "workbook-on" / "workbook-off" set the workbook switch and wait for the
 #             run it starts; "periods" runs the one period rule (step 7) on every
@@ -271,7 +269,7 @@ jobs:
       - name: The copy of the alert price database
         if: github.event.inputs.what == 'bars'
         env:
-          BARS_ACTION: ${{ (github.event.inputs.action == 'check' || github.event.inputs.action == 'sync' || github.event.inputs.action == 'compare' || github.event.inputs.action == 'store-on' || github.event.inputs.action == 'store-off' || github.event.inputs.action == 'source' || github.event.inputs.action == 'reference' || github.event.inputs.action == 'workbook' || github.event.inputs.action == 'workbook-on' || github.event.inputs.action == 'workbook-off' || github.event.inputs.action == 'periods' || github.event.inputs.action == 'hourly' || github.event.inputs.action == 'hourly-on' || github.event.inputs.action == 'hourly-off' || github.event.inputs.action == 'yahoo-left' || github.event.inputs.action == 'keep' || github.event.inputs.action == 'yahoo' || github.event.inputs.action == 'yahoo-off' || github.event.inputs.action == 'yahoo-on' || github.event.inputs.action == 'tail') && github.event.inputs.action || '' }}
+          BARS_ACTION: ${{ (github.event.inputs.action == 'check' || github.event.inputs.action == 'sync' || github.event.inputs.action == 'source' || github.event.inputs.action == 'workbook' || github.event.inputs.action == 'workbook-on' || github.event.inputs.action == 'workbook-off' || github.event.inputs.action == 'periods' || github.event.inputs.action == 'hourly' || github.event.inputs.action == 'keep' || github.event.inputs.action == 'tail' || github.event.inputs.action == 'noyahoo' || github.event.inputs.action == 'yahoo') && github.event.inputs.action || '' }}
         run: |
           cd "$GITHUB_WORKSPACE/reit-viz"
           node scripts/bars-mirror-check.mjs "$VIZ"

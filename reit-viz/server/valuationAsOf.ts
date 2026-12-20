@@ -47,7 +47,7 @@ export function tickerAsOf(raw: Record<string, unknown>, dates: string[], wbLen:
   }
   return {
     price: at(closeIdx),
-    source: ext.sources?.[ticker] ?? (closeIdx >= wbLen ? "yahoo" : "workbook"),
+    source: ext.sources?.[ticker] ?? (closeIdx >= wbLen ? "alert-db" : "workbook"),
     estimates: at(est),
     ev: at(ev),
     ...(ext.skipped?.[ticker] ? { skipped: ext.skipped[ticker] } : {}),

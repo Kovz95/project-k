@@ -13,7 +13,7 @@ import { rememberSymbolName } from "@/lib/symbolNames";
 
 export interface PickerTicker { ticker: string; name?: string; subindustry?: string; [k: string]: unknown }
 
-export function StockSymbolPicker({ tickers, onPick, selected, testIdPrefix, height = 250, placeholder = "Search ticker / name, or any Yahoo symbol…" }: {
+export function StockSymbolPicker({ tickers, onPick, selected, testIdPrefix, height = 250, placeholder = "Search ticker / name, or any symbol…" }: {
   /** The workbook universe (TickerMeta rows). */
   tickers: PickerTicker[];
   onPick: (symbol: string) => void;
@@ -62,7 +62,7 @@ export function StockSymbolPicker({ tickers, onPick, selected, testIdPrefix, hei
           </CommandGroup>
           {q && !q.includes("/") && (
             // forceMount: cmdk would otherwise filter these out (their values don't fuzzy-match).
-            <CommandGroup heading={yahoo.results.some((r) => r.source === "store") ? "Price database (daily prices)" : "Yahoo Finance (daily prices)"} forceMount>
+            <CommandGroup heading="Price database (daily prices)" forceMount>
               {showTyped && (
                 <CommandItem value={`yahoo-typed ${up}`} forceMount onSelect={() => pick(up)} className="text-xs" data-testid={`${testIdPrefix}-yahoo-typed`}>
                   <Plus className="w-3 h-3 mr-1.5 flex-shrink-0 text-primary" />
@@ -80,7 +80,7 @@ export function StockSymbolPicker({ tickers, onPick, selected, testIdPrefix, hei
                 </CommandItem>
               ))}
               {yahoo.searching && (
-                <div className="flex items-center gap-1.5 px-2 py-1 text-[10px] text-muted-foreground"><Loader2 className="w-3 h-3 animate-spin" /> searching Yahoo…</div>
+                <div className="flex items-center gap-1.5 px-2 py-1 text-[10px] text-muted-foreground"><Loader2 className="w-3 h-3 animate-spin" /> searching…</div>
               )}
             </CommandGroup>
           )}

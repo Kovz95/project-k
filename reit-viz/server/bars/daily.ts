@@ -62,7 +62,6 @@ export function storePricesOfSymbol(store: BarStore, symbol: string, ticker = sy
     fetchedAt: new Date().toISOString(),
     // The store keeps final bars only (calendar.DailyBarFinal).
     finalThrough: last,
-    exchangeDays: true,
     dividends: { count: exDays.length, applied },
   };
 }
