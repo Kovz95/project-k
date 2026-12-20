@@ -68,6 +68,8 @@ export interface GlobalUniverseSyncInfo {
     matched: number;
     hidden: number;
     notOnFmp: number;
+    /** With Yahoo off (step 8 part 3): rows and listings left out because the store has no prices for them. */
+    noPrices?: number;
     added: number;
     addedByCountry: Record<string, number>;
     alertListings: number;

@@ -3,7 +3,9 @@
 // With the hourly switch on (server/bars/switch.ts), a name the alert price database keeps is answered from it
 // (PriceService.GetHourlyBars, through setStoreHourlySource): its closed candles, each with its session day, and
 // the hour in progress apart. Every other name, and every name while the switch is off or the alert stack doesn't
-// answer, is answered from Yahoo (v8 chart, 60m, about two years) until step 8.
+// answer, is answered from Yahoo (v8 chart, 60m, about two years) until step 8. With Yahoo off (step 8 part 3,
+// server/yahooGate.ts) the store's answer is the only one: a name it doesn't keep is asked for (server/bars/keep.ts),
+// and one FMP has no hours for has none.
 //
 // Yahoo's answers are kept in a merging store (data/intraday-store): bars ever fetched are kept, and a refresh
 // pulls Yahoo's window again at most every REFRESH_TTL_MS. If a refresh fails, the stale store is served.
@@ -16,6 +18,7 @@ import fs from "fs";
 import path from "path";
 import { toYahooSymbol } from "./yahooPrices";
 import { noteYahoo } from "./yahooLedger";
+import { yahooIsOff } from "./yahooGate";
 
 const CHART_BASE = "https://query1.finance.yahoo.com/v8/finance/chart";
 const STORE_DIR = path.join(process.cwd(), "data", "intraday-store");
@@ -201,6 +204,10 @@ export async function fetchYahooIntraday(
     else if (r) {
       hourlyStats.store++;
       return sliceToDays(r, rangeDays);
+    }
+    // Step 8 part 3: with Yahoo off, the store's answer is the only one.
+    if (yahooIsOff()) {
+      throw new Error(r === "not-kept" ? "no hourly prices: FMP has none" : "no hourly prices yet: the alert store didn't answer; try again later");
     }
   }
   noteYahoo("hourly", sym);

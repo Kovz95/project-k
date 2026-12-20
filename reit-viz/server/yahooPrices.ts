@@ -12,6 +12,7 @@ import path from "path";
 import { withoutWeekendBars } from "./weekendGuard";
 import { alertDbStandInSource, fillStandIns, type StandInSource } from "./yahooStandIns";
 import { noteYahoo, noteYahooForced, type YahooWhy } from "./yahooLedger";
+import { NO_PRICES, YAHOO_OFF, yahooIsOff } from "./yahooGate";
 
 const CHART_BASE = "https://query1.finance.yahoo.com/v8/finance/chart";
 
@@ -64,9 +65,19 @@ const fromStore = (ticker: string, sym: string): YahooPriceData | null => (store
 // the copy then answers. `wait`: the caller waits for a new name's fill (the async readers); the cached reader
 // doesn't (its next read finds it).
 export type StoreKeeper = (ticker: string, sym: string, wait: boolean) => Promise<boolean>;
+/** Why a name the copy doesn't hold has no prices (step 8 part 3, Yahoo off): FMP has none, or not yet. */
+export type StoreKeeperWhy = (ticker: string, sym: string) => string;
 let storeKeeper: StoreKeeper | null = null;
-export function setStoreKeeper(k: StoreKeeper | null): void {
+let keeperWhy: StoreKeeperWhy | null = null;
+export function setStoreKeeper(k: StoreKeeper | null, why: StoreKeeperWhy | null = null): void {
   storeKeeper = k;
+  keeperWhy = why;
+}
+/** The error a reader gets for a name the store can't answer while Yahoo is off. */
+function noPrices(ticker: string, sym: string): Error {
+  let why = NO_PRICES;
+  try { why = keeperWhy?.(ticker, sym) || NO_PRICES; } catch { /* the plain answer */ }
+  return new Error(why);
 }
 async function keptFromStore(ticker: string, sym: string): Promise<YahooPriceData | null> {
   if (!storeKeeper) return null;
@@ -140,6 +151,7 @@ export function readCachedPrices(ticker: string, maxAgeMs = 7 * 24 * 60 * 60 * 1
     if (stored) return stored;
     if (storeKeeper) void storeKeeper(ticker, sym, false).catch(() => undefined);
   }
+  if (yahooIsOff()) return null;
   try {
     const fp = cacheFile(sym);
     const stat = fs.statSync(fp);
@@ -590,6 +602,7 @@ export async function fetchYahooPrices(
     const stored = fromStore(ticker, sym) ?? (await keptFromStore(ticker, sym));
     if (stored) return stored;
   }
+  if (yahooIsOff()) throw asksStore(opts) ? noPrices(ticker, sym) : new Error(YAHOO_OFF);
   noteDaily(opts, sym);
 
   if (!forceRefresh && !opts.full) {
@@ -668,6 +681,7 @@ export async function fetchYahooPricesPaced(ticker: string): Promise<YahooPriceD
   const sym = resolvePriceSymbol(ticker);
   const stored = fromStore(ticker, sym) ?? (await keptFromStore(ticker, sym));
   if (stored) return stored;
+  if (yahooIsOff()) throw noPrices(ticker, sym);
   const cached = readCache(sym);
   if (cached) {
     noteYahoo("daily", sym);

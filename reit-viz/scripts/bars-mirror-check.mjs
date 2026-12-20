@@ -26,6 +26,10 @@
 // BARS_ACTION=keep (step 8 part 2) asks for an index the store didn't keep before (KEEP_NAME, default ^FTSE) and a name
 // nobody lists, as a reader would on a miss (/api/bars/kept/ask): the index is kept (the worker fills its whole history),
 // the hub answers it from the copy, and its hourly candles and live quote come from the store and FMP; the other is none.
+// BARS_ACTION=yahoo-off / yahoo-on (step 8 part 3) set the Yahoo switch; they and `yahoo` then check, with Yahoo off,
+// that a listed name is answered from the store, a name nobody lists has no prices ("no prices: FMP has none") daily,
+// hourly and as a quote, search offers FMP's hits and no Yahoo's, the universe leaves the names without prices out of
+// its lists, and nothing the check asked reached Yahoo (the ledger's counts don't move). Counts only.
 // BARS_ACTION=yahoo-left (step 8 part 1) reads the ledger of what still reaches Yahoo, asking FMP first about every
 // name: names by kind and use, how many FMP has (by exchange suffix where it has none), what the Global Universe says
 // of them, the calls that ask Yahoo itself, and the searches Yahoo added hits to.
@@ -304,6 +308,52 @@ if (ACTION === "yahoo-left") {
     check("each name left is FMP's, none, or not asked", c.fmpHas + c.fmpNone + c.fmpUnasked === c.names, `${c.fmpHas} + ${c.fmpNone} + ${c.fmpUnasked} of ${c.names}`);
   }
   await finish();
+}
+
+if (ACTION === "yahoo-off" || ACTION === "yahoo-on") {
+  const off = ACTION === "yahoo-off";
+  const r = await post(`/api/bars/source?yahoo=${off ? 0 : 1}`);
+  check(`the Yahoo switch is set ${off ? "off" : "on"}`, r.status === 200 && r.body?.yahooOff === off, `HTTP ${r.status}${r.body?.error ? `: ${r.body.error}` : ""}`);
+}
+
+if (ACTION === "yahoo" || ACTION === "yahoo-off" || ACTION === "yahoo-on") {
+  const UNKNOWN = "ZZQXNOSUCHNAME";
+  const src = (await get("/api/bars/source")).body ?? {};
+  console.log(`  Yahoo ${src.yahooOff ? "OFF" : "on"} (set ${src.yahooOffAt ?? "never"}); in effect: ${src.yahooOffNow ? "yes" : "no"} (store ${src.store ? "on" : "off"}, hourly ${src.hourly ? "on" : "off"}, copy ${src.synced ? "synced" : "not synced"})`);
+  const ledgerSum = async () => {
+    const l = (await get("/api/bars/yahoo-left")).body ?? {};
+    const rows = Array.isArray(l.rows) ? l.rows : [];
+    const forced = Object.values(l.forced ?? {}).reduce((n, f) => n + (f?.asks ?? 0), 0);
+    return rows.reduce((n, x) => n + (x.daily ?? 0) + (x.hourly ?? 0) + (x.quote ?? 0), 0) + forced + (l.searches?.asked ?? 0);
+  };
+  const before = await ledgerSum();
+  const gu = (await get("/api/global-universe/live")).body ?? {};
+  const recs = Array.isArray(gu) ? gu : gu.records ?? [];
+  const noPrices = recs.filter((x) => x?.prices === false);
+  console.log(`  universe: ${recs.length} rows, ${recs.filter((x) => x?.listed !== false).length} in the lists, ${noPrices.length} without prices (stats: ${gu.stats?.noPrices ?? "none"})`);
+  const sample = recs.filter((x) => x?.ticker && x.alertSymbol && x.listed !== false).filter((_, i) => i % 500 === 0).slice(0, 5).map((x) => String(x.ticker));
+  let fromStore = 0;
+  for (const t of sample) { const p = await get(`/api/yahoo-prices/${encodeURIComponent(t)}`); if (p.status === 200 && p.body?.source === "store") fromStore++; }
+  const u = await get(`/api/yahoo-prices/${UNKNOWN}`);
+  const ui = await get(`/api/intraday/${UNKNOWN}?interval=60m&days=30`);
+  const uq = (await fetch(BASE + "/api/quotes/live", { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ symbols: [UNKNOWN] }) }).then((x) => x.json()).catch(() => null))?.quotes?.[0];
+  const sr = (await get("/api/yahoo-search?q=gold")).body?.results ?? [];
+  const bySource = {};
+  for (const h of sr) bySource[h.source ?? "untagged"] = (bySource[h.source ?? "untagged"] ?? 0) + 1;
+  console.log(`  search "gold": ${Object.entries(bySource).map(([k, n]) => `${k} ${n}`).join(", ") || "no hits"}`);
+  const after = await ledgerSum();
+  console.log(`  ${sample.length} listed name(s) asked: ${fromStore} from the store; ${UNKNOWN}: daily HTTP ${u.status} "${u.body?.detail ?? ""}", hourly HTTP ${ui.status} "${ui.body?.detail ?? ""}", quote "${uq?.error ?? (uq?.last != null ? "priced" : "none")}"; the ledger's Yahoo answers ${before} → ${after}`);
+  if (src.yahooOffNow) {
+    check("listed names are answered from the store", sample.length > 0 && fromStore === sample.length, `${fromStore} of ${sample.length}`);
+    check("a name nobody lists has no daily prices, and says so", u.status === 404 && u.body?.detail === "no prices: FMP has none", `HTTP ${u.status}`);
+    check("…no hourly prices", ui.status === 502 && ui.body?.detail === "no hourly prices: FMP has none", `HTTP ${ui.status}`);
+    check("…and no quote", uq?.error === "no quote: FMP has none", uq?.error ?? "priced");
+    check("search offers FMP's hits and no Yahoo's", !bySource.yahoo && (bySource.fmp ?? 0) + (bySource.store ?? 0) > 0, JSON.stringify(bySource));
+    check("the universe leaves the names without prices out of its lists", noPrices.length > 0 && noPrices.every((x) => x.listed === false) && gu.stats?.noPrices === noPrices.length, `${noPrices.length} rows, stats ${gu.stats?.noPrices}`);
+    check("nothing the check asked reached Yahoo", after === before, `${before} → ${after}`);
+  } else {
+    check("with Yahoo on, the universe keeps every name with a listing in its lists", noPrices.length === 0, `${noPrices.length} without prices`);
+  }
 }
 
 if (ACTION === "keep") {

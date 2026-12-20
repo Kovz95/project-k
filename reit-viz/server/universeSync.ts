@@ -10,6 +10,10 @@
 //     keeps it for lookups, so tags, baskets and overrides on it still resolve.
 //     A row FMP has no prices for (Bucharest, Zagreb, Sofia, Ljubljana, two more)
 //     stays listed with `fmp: false`: viz prices it from Yahoo.
+//   - With Yahoo off (docs/one-price-source-plan.md step 8 part 3), a row or
+//     listing the copy of the store has no bars for (those `fmp: false` rows, and
+//     the ~467 listings FMP doesn't carry) gets `listed: false, prices: false`:
+//     out of every list, kept for lookups, its prices "no prices: FMP has none".
 //   - An alert stock listing no file row matches (Korea, a later manual listing)
 //     is added from its stock_metadata row, `source: "alert"`.
 //
@@ -42,6 +46,8 @@ export interface UniverseRow {
   alertSymbol?: string | null;
   listed?: boolean;
   fmp?: boolean;
+  /** false: FMP has no prices for it, and Yahoo is off (step 8 part 3): left out of lists like `listed: false`. */
+  prices?: boolean;
   source?: "alert";
   [k: string]: unknown;
 }
@@ -85,6 +91,8 @@ export interface UniverseSyncStats {
   alertEtfs: number;
   /** File rows matched to a listing whose name or nation differs (first 50 of each). */
   drift: { name: number; nation: number; samples: { ticker: string; alertSymbol: string; field: string; file: string; alert: string }[] };
+  /** With Yahoo off: rows and listings left out because the store has no prices for them (step 8 part 3). */
+  noPrices?: number;
 }
 
 export interface LiveUniverse {
@@ -138,8 +146,9 @@ export function loadUniverseFile(mode: DataMode): { records: UniverseRow[]; meta
 const FORM_WORDS: [RegExp, string][] = [[/\bpublic limited company\b/g, "plc"], [/\blimited\b/g, "ltd"], [/\bincorporated\b/g, "inc"], [/\bcorporation\b/g, "corp"], [/\bcompany\b/g, "co"]];
 const norm = (s: unknown) => FORM_WORDS.reduce((v, [re, to]) => v.replace(re, to), String(s ?? "").toLowerCase()).replace(/[^a-z0-9]/g, "");
 
-/** Join the file with the alert listings (pure; exported for tests). */
-export function joinUniverse(fileRows: UniverseRow[], listings: AlertListing[], mode: DataMode): { records: UniverseRow[]; stats: UniverseSyncStats } {
+/** Join the file with the alert listings (pure; exported for tests). `priced` (Yahoo off, step 8 part 3): whether the
+ *  store has prices for an alert symbol; a row or listing without them leaves the lists (`listed: false, prices: false`). */
+export function joinUniverse(fileRows: UniverseRow[], listings: AlertListing[], mode: DataMode, priced?: ((alertSymbol: string) => boolean) | null): { records: UniverseRow[]; stats: UniverseSyncStats } {
   const bySymbol = new Map<string, AlertListing>();
   for (const l of listings) bySymbol.set(l.symbol.toUpperCase(), l);
   const used = new Set<string>();
@@ -148,6 +157,11 @@ export function joinUniverse(fileRows: UniverseRow[], listings: AlertListing[], 
     fileRows: fileRows.length, matched: 0, hidden: [], notOnFmp: [], added: 0, addedByCountry: {},
     alertListings: listings.length, alertEtfs: listings.filter((l) => l.assetType === "ETF").length,
     drift: { name: 0, nation: 0, samples: [] },
+    ...(priced ? { noPrices: 0 } : {}),
+  };
+  const unpriced = (r: UniverseRow): UniverseRow => {
+    stats.noPrices = (stats.noPrices ?? 0) + 1;
+    return { ...r, listed: false, prices: false };
   };
   for (const r of fileRows) {
     const code = String(r.fdsTicker || r.ticker || "");
@@ -156,7 +170,7 @@ export function joinUniverse(fileRows: UniverseRow[], listings: AlertListing[], 
     if (hit) {
       used.add(hit);
       stats.matched++;
-      records.push({ ...r, alertSymbol: hit });
+      records.push(priced && !priced(hit) ? unpriced({ ...r, alertSymbol: hit }) : { ...r, alertSymbol: hit });
       const l = bySymbol.get(hit)!;
       for (const [field, a, b] of [["name", r.name, l.name], ["nation", r.nation, l.country]] as const) {
         if (!a || !b || norm(a) === norm(b)) continue;
@@ -168,7 +182,7 @@ export function joinUniverse(fileRows: UniverseRow[], listings: AlertListing[], 
     const listing = String(r.fdsTicker || r.ticker);
     if (!fdsOnFmp(code)) {
       stats.notOnFmp.push({ ticker: r.ticker, listing, name: String(r.name ?? ""), nation: String(r.nation ?? "") });
-      records.push({ ...r, alertSymbol: null, fmp: false });
+      records.push(priced ? unpriced({ ...r, alertSymbol: null, fmp: false }) : { ...r, alertSymbol: null, fmp: false });
       continue;
     }
     stats.hidden.push({ ticker: r.ticker, listing, alertSymbol: cands[0] ?? "", name: String(r.name ?? ""), nation: String(r.nation ?? "") });
@@ -183,7 +197,8 @@ export function joinUniverse(fileRows: UniverseRow[], listings: AlertListing[], 
     if (used.has(sym) || l.assetType === "ETF") continue;
     const price = l.closingPrice ?? null;
     const adv = l.avgDailyVolume ?? null;
-    records.push({
+    const add = (r: UniverseRow) => records.push(priced && !priced(sym) ? unpriced(r) : r);
+    add({
       ticker: sym,
       name: l.name || sym,
       nation: l.country || "",
@@ -265,12 +280,21 @@ function num(v: unknown): number | undefined {
 
 // ── the joined universe, per mode ───────────────────────────────────────────
 
-const live = new Map<DataMode, { at: number; value: LiveUniverse; json?: string }>();
+const live = new Map<DataMode, { at: number; value: LiveUniverse; json?: string; pricedOn?: boolean }>();
+
+// Step 8 part 3: server/bars installs the rule. It gives a test of whether the store has prices for an alert symbol
+// while Yahoo is off, else null; the join is built again when that changes.
+let pricedRule: (() => ((alertSymbol: string) => boolean) | null) | null = null;
+export function setUniversePricedRule(rule: (() => ((alertSymbol: string) => boolean) | null) | null): void {
+  pricedRule = rule;
+}
 const building = new Map<DataMode, Promise<LiveUniverse>>();
 
 /** The mode's live Global Universe (rebuilt at most every 30 minutes). */
 export async function liveGlobalUniverse(mode: DataMode, force = false): Promise<LiveUniverse> {
-  const hit = live.get(mode);
+  const priced = pricedRule?.() ?? null;
+  const hit0 = live.get(mode);
+  const hit = hit0 && !!hit0.pricedOn === !!priced ? hit0 : undefined;
   if (!force && hit && hit.value.basis === "live" && Date.now() - hit.at < TTL_MS) return hit.value;
   // A file-basis answer (alert stack down) is retried after a minute, not 30.
   if (!force && hit && hit.value.basis === "file" && Date.now() - hit.at < 60_000) return hit.value;
@@ -280,7 +304,7 @@ export async function liveGlobalUniverse(mode: DataMode, force = false): Promise
       const file = loadUniverseFile(mode);
       try {
         const listings = await alertListings(force);
-        const { records, stats } = joinUniverse(file.records, listings, mode);
+        const { records, stats } = joinUniverse(file.records, listings, mode, priced);
         return { mode, builtAt: new Date().toISOString(), basis: "live", records, stats };
       } catch (e: any) {
         const error = e?.message ?? String(e);
@@ -288,10 +312,10 @@ export async function liveGlobalUniverse(mode: DataMode, force = false): Promise
         return { mode, builtAt: new Date().toISOString(), basis: "file", error, records: file.records, stats: null };
       }
     })().then((value) => {
-      live.set(mode, { at: Date.now(), value });
+      live.set(mode, { at: Date.now(), value, pricedOn: !!priced });
       if (value.basis === "live" && value.stats) {
         const s = value.stats;
-        console.log(`[universe-sync] ${mode}: ${s.matched}/${s.fileRows} file rows listed, ${s.hidden.length} hidden, ${s.notOnFmp.length} not on FMP, ${s.added} added from the alert database`);
+        console.log(`[universe-sync] ${mode}: ${s.matched}/${s.fileRows} file rows listed, ${s.hidden.length} hidden, ${s.notOnFmp.length} not on FMP, ${s.added} added from the alert database${s.noPrices != null ? `, ${s.noPrices} without prices (Yahoo off)` : ""}`);
       }
       return value;
     }).finally(() => building.delete(mode));

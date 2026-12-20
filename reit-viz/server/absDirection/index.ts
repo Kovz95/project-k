@@ -18,6 +18,7 @@ import { loadGlobalUniverseRecords, fetchSymbolFor } from "../advNightly";
 import { HISTORY_START, resolvePriceSymbol, readCachedPrices, fetchYahooPricesPaced } from "../yahooPrices";
 import { storeDailySymbol } from "../bars";
 import { noteYahoo } from "../yahooLedger";
+import { yahooIsOff } from "../yahooGate";
 import { displaySymbolOf } from "@shared/priceSymbol";
 import { nyClock, isNyseTradingDay } from "@shared/usMarketCalendar";
 import { directionNow, type DirReading, type DirRecord } from "@/lib/absDirection";
@@ -104,6 +105,8 @@ export function computeAbsDirection(reason: string): Promise<AbsDirFile | null> 
         global.push({ store: held.symbol, keys: [...keys] });
         continue;
       }
+      // Step 8 part 3: with Yahoo off, a name the copy doesn't hold has no reading (no Yahoo cache file).
+      if (yahooIsOff()) continue;
       const file = path.join(cacheDir, `${resolved.toUpperCase()}.json`);
       if (fs.existsSync(file)) {
         global.push({ file, keys: [...keys] });

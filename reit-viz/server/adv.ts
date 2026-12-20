@@ -9,6 +9,7 @@
 import fs from "fs";
 import path from "path";
 import { fetchYahooPrices } from "./yahooPrices";
+import { yahooIsOff } from "./yahooGate";
 
 const DATA_DIR = path.join(process.cwd(), "data");
 const CACHE_FILE = path.join(DATA_DIR, "adv-cache.json");
@@ -153,9 +154,11 @@ async function computeOne(ticker: string, window: number, forceRefresh: boolean)
   // (stock_metadata.currency, from FMP's profile); one whose currency the alert database hasn't read yet asks Yahoo,
   // whose answer names it (docs/one-price-source-plan.md step 5 part 3).
   let bars = await fetchYahooPrices(ticker, forceRefresh);
-  if (bars.source === "store" && !bars.currency) bars = await fetchYahooPrices(ticker, forceRefresh, { yahoo: true, why: "adv-currency" });
+  // Step 8 part 3: with Yahoo off, a currency the alert database hasn't read leaves $ ADV blank (never a guess).
+  const unknown = bars.source === "store" && !bars.currency && yahooIsOff();
+  if (bars.source === "store" && !bars.currency && !unknown) bars = await fetchYahooPrices(ticker, forceRefresh, { yahoo: true, why: "adv-currency" });
   // USD-per-price-unit for this listing (1 for US; GBPUSD/100 for UK pence; …).
-  const usdFactor = await currencyToUsd(bars.currency);
+  const usdFactor = unknown ? null : await currencyToUsd(bars.currency);
   // Pair up close × volume for valid bars only, then take the last `window`.
   const valid: { close: number; vol: number; date: string }[] = [];
   for (let i = 0; i < bars.closes.length; i++) {

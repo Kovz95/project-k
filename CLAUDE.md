@@ -317,6 +317,17 @@ first line still names the Next file they came from. How it fits together:
         so hourly and live quotes follow.
       - A listing without bars (the 467 FMP doesn't carry) is `none`, never asked of FMP.
       - `GET /api/bars/kept`; check: `verify-prod.yml what=bars action=keep`. Tests: `bars-keep`.
+    - **Yahoo off** (step 8 part 3a): the `yahooOff` switch (`BARS_DIR/source.json`, `action=yahoo-off` / `yahoo-on`), in
+      effect only with the store and hourly switches on (`yahooIsOff()`, `server/yahooGate.ts`), stops every Yahoo call.
+      - The hub, `/api/intraday`, live quotes and Chart says answer from the store or say "no prices: FMP has none"
+        (or "not yet" while a keep fills); `/api/intraday` keeps a name first.
+      - Search offers FMP's hits for names not held (`fmpSearch`, tagged "FMP"; opening one keeps it).
+      - Callers that ask Yahoo itself get "Yahoo is off": the price extension's new days come from the alert
+        database's bars, anchored on the workbook.
+      - The universe gives a row or listing the copy has no bars for `listed: false, prices: false` (out of the
+        lists, kept for lookups).
+      - A new reader that would fall back to Yahoo checks `yahooIsOff()` first. Check: `action=yahoo`. Tests:
+        `yahoo-off`.
     - Chart says' nightly run reads its Global names from the copy where the hub would answer from it
       (`storeDailySymbol`), else from the Yahoo cache files, which aren't refreshed for names the copy answers.
     - One file per ticker and kind (`format.ts`: raw typed arrays), and a manifest (`store.ts`).
@@ -412,7 +423,8 @@ first line still names the Next file they came from. How it fits together:
   `useGlobalUniverse`, the server's nightly loaders, walls and screen alerts read
   first: file rows carry `alertSymbol`; `listed: false` = dropped there (out of
   every list, kept for lookups, so tags and baskets still resolve); `fmp: false` =
-  FMP can't price it (kept); `source: "alert"` = a listing with no file row
+  FMP can't price it (kept; with Yahoo off, it and every listing without bars are
+  `listed: false, prices: false`); `source: "alert"` = a listing with no file row
   (Korea), unclassified in Bloomberg mode. A down alert stack leaves the file in
   charge. FactSet code → alert symbol is `fdsToAlertSymbols` in
   `shared/alertSymbols.ts`, the one rule for both apps. A new FactSet screen

@@ -118,7 +118,7 @@ import {
 } from "@/components/ui/command";
 
 import { macroListDate } from "@/lib/macroOverlay";
-import { YAHOO_ONLY_TITLE, type YahooHit } from "@/lib/useYahooSearch";
+import { searchSourceTag, type YahooHit } from "@/lib/useYahooSearch";
 
 type AddMode = "overlay" | "new-all" | "new-each";
 
@@ -1011,9 +1011,9 @@ export default function Sidebar({
                               {r.symbol}
                             </span>
                             <span className="truncate flex-1">{r.name}</span>
-                            {r.source === "yahoo" && (
-                              <span className="px-1 rounded text-[9px] bg-amber-500/15 text-amber-800 dark:text-amber-300 shrink-0" title={YAHOO_ONLY_TITLE}>
-                                Yahoo
+                            {searchSourceTag(r.source) && (
+                              <span className="px-1 rounded text-[9px] bg-amber-500/15 text-amber-800 dark:text-amber-300 shrink-0" title={searchSourceTag(r.source)!.title}>
+                                {searchSourceTag(r.source)!.label}
                               </span>
                             )}
                             <span className="text-[10px] text-muted-foreground shrink-0">

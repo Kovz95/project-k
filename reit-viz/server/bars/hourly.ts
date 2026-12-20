@@ -114,6 +114,11 @@ const MEMO_CAP = 400;
 const memo = new Map<string, { at: number; value: StoreIntraday | "not-kept" }>();
 const running = new Map<string, Promise<StoreIntraday | "not-kept">>();
 
+/** Forgets what the store said of a name's 60m bars (a name kept since: step 8 part 3). */
+export function forgetIntraday(ticker: string): void {
+  memo.delete(ticker.trim().toUpperCase());
+}
+
 /** A viz ticker's 60m bars from the store for /api/intraday, or "not-kept" (Yahoo answers). Asked again at most once
  *  a minute per name, unless `freshFrom` (epoch ms) is after the last answer; one ask per name at a time. Throws when
  *  the alert stack doesn't answer. */

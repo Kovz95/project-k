@@ -10,6 +10,11 @@
 // Its third, `hourly` (step 7 part 3b): /api/intraday answers hourly bars from the alert store
 // (PriceService.GetHourlyBars, hourly.ts) for every name it keeps, Yahoo for the rest, and viz asks FMP for none.
 // Off until it is switched on (POST /api/bars/source?hourly=1; verify-prod.yml what=bars action=hourly-on).
+//
+// Its fourth, `yahooOff` (step 8 part 3): nothing asks Yahoo. A name the store can't keep has no prices ("no prices:
+// FMP has none"), and the universe's lists leave it out. It takes effect only while the store and hourly switches are
+// on and the copy has synced (yahooIsOff, server/yahooGate.ts). Off until it is set (POST /api/bars/source?yahoo=0;
+// verify-prod.yml what=bars action=yahoo-off; yahoo=1 / yahoo-on undoes it).
 import fs from "fs";
 import path from "path";
 import { barsDir } from "./store";
@@ -27,6 +32,10 @@ export interface SourceSwitch {
   hourly: boolean;
   /** When that was last set (null: never). */
   hourlyAt: string | null;
+  /** Nothing asks Yahoo (step 8 part 3). */
+  yahooOff: boolean;
+  /** When that was last set (null: never). */
+  yahooOffAt: string | null;
 }
 
 let current: SourceSwitch | null = null;
@@ -41,9 +50,10 @@ export function sourceSwitch(dir = barsDir()): SourceSwitch {
       store: j?.store === true, at: typeof j?.at === "string" ? j.at : null,
       workbook: j?.workbook === true, workbookAt: typeof j?.workbookAt === "string" ? j.workbookAt : null,
       hourly: j?.hourly === true, hourlyAt: typeof j?.hourlyAt === "string" ? j.hourlyAt : null,
+      yahooOff: j?.yahooOff === true, yahooOffAt: typeof j?.yahooOffAt === "string" ? j.yahooOffAt : null,
     };
   } catch {
-    current = { store: false, at: null, workbook: false, workbookAt: null, hourly: false, hourlyAt: null };
+    current = { store: false, at: null, workbook: false, workbookAt: null, hourly: false, hourlyAt: null, yahooOff: false, yahooOffAt: null };
   }
   return current;
 }
@@ -56,6 +66,11 @@ export function setSourceSwitch(store: boolean, dir = barsDir()): SourceSwitch {
 /** Sets the hourly switch and saves it. */
 export function setHourlySwitch(hourly: boolean, dir = barsDir()): SourceSwitch {
   return save({ ...sourceSwitch(dir), hourly, hourlyAt: new Date().toISOString() }, dir);
+}
+
+/** Sets the Yahoo switch (true: nothing asks Yahoo) and saves it. */
+export function setYahooOffSwitch(yahooOff: boolean, dir = barsDir()): SourceSwitch {
+  return save({ ...sourceSwitch(dir), yahooOff, yahooOffAt: new Date().toISOString() }, dir);
 }
 
 /** Sets the workbook switch and saves it. */
@@ -75,7 +90,10 @@ function save(next: SourceSwitch, dir: string): SourceSwitch {
  *  (client lib/dataRefresh). Empty while it is off, so a server with it off stamps as before. */
 export function sourceStamp(): string {
   const s = sourceSwitch();
-  return [s.store ? `store:${s.at}` : "", s.workbook ? `workbook:${s.workbookAt}` : "", s.hourly ? `hourly:${s.hourlyAt}` : ""].filter(Boolean).join("|");
+  return [
+    s.store ? `store:${s.at}` : "", s.workbook ? `workbook:${s.workbookAt}` : "", s.hourly ? `hourly:${s.hourlyAt}` : "",
+    s.yahooOff ? `noyahoo:${s.yahooOffAt}` : "",
+  ].filter(Boolean).join("|");
 }
 
 /** For tests: forget the switch read, so the next read is from disk. */

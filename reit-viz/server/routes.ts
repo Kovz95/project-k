@@ -2607,8 +2607,13 @@ export async function registerRoutes(server: Server, app: Express) {
       const { storeQuotes } = await import("./bars");
       const fmp = await storeQuotes(ask, ask.map((s) => candidates(s)[0] ?? s)).catch(() => new Map());
       const rest = ask.map((_, i) => i).filter((i) => !fmp.has(i));
-      if (rest.length) { const { noteYahoo } = await import("./yahooLedger"); for (const i of rest) noteYahoo("quote", ask[i]); }
-      const yahoo = rest.length ? await fetchLiveQuotes(rest.map((i) => ask[i]), candidates) : [];
+      // Step 8 part 3: with Yahoo off, a name FMP doesn't quote has no quote.
+      const { yahooIsOff } = await import("./yahooGate");
+      const off = yahooIsOff();
+      if (rest.length && !off) { const { noteYahoo } = await import("./yahooLedger"); for (const i of rest) noteYahoo("quote", ask[i]); }
+      const yahoo = !rest.length ? []
+        : off ? rest.map((i) => ({ symbol: ask[i], last: null, previousClose: null, regularMarketTime: null, currency: null, marketState: null, error: "no quote: FMP has none" }))
+        : await fetchLiveQuotes(rest.map((i) => ask[i]), candidates);
       const yahooAt = new Map(rest.map((i, k) => [i, yahoo[k]]));
       if (liveQuoteCache.size > 2000) liveQuoteCache.clear();
       ask.forEach((s, i) => { const q = fmp.get(i) ?? yahooAt.get(i); if (q && !q.error) liveQuoteCache.set(s, { at: now, quote: q }); else liveQuoteCache.delete(s); });
@@ -5595,7 +5600,7 @@ export async function registerRoutes(server: Server, app: Express) {
     }
   });
 
-  // GET /api/yahoo-prices/:ticker  — returns PriceBars JSON
+  // GET /api/yahoo-prices/:ticker  — returns PriceBars JSON (the store's, else Yahoo's until step 8 part 3)
   app.get("/api/yahoo-prices/:ticker", async (req, res) => {
     const ticker = req.params.ticker.toUpperCase();
     try {
@@ -5603,9 +5608,11 @@ export async function registerRoutes(server: Server, app: Express) {
       res.set("Cache-Control", "public, max-age=300");
       res.json(data);
     } catch (e: any) {
-      res.status(502).json({
-        error: `Could not load price history for ${ticker} from Yahoo Finance`,
-        detail: e?.message ?? String(e),
+      const detail = e?.message ?? String(e);
+      // Step 8 part 3: a name the store can't price says so ("no prices: FMP has none", or not yet), not "Yahoo".
+      res.status(/^no prices/.test(detail) ? 404 : 502).json({
+        error: /^no prices/.test(detail) ? `${ticker}: ${detail}` : `Could not load price history for ${ticker}`,
+        detail,
       });
     }
   });
@@ -5867,6 +5874,13 @@ export async function registerRoutes(server: Server, app: Express) {
     if (!q) return res.json({ results: [] });
     const { storeSearch, storeHolds } = await import("./bars");
     const fromStore = await storeSearch(q).catch(() => null);
+    // Step 8 part 3: with Yahoo off, FMP's search finds the names the copy doesn't hold (opening one keeps it).
+    if ((await import("./yahooGate")).yahooIsOff()) {
+      const { fmpSearch } = await import("./bars/search");
+      const mine = new Set((fromStore ?? []).map((h) => h.symbol.toUpperCase()));
+      const others = await fmpSearch(q, process.env.FMP_API_KEY?.trim() ?? "", (s) => mine.has(s) || storeHolds(s));
+      return res.json({ results: [...(fromStore ?? []), ...others] });
+    }
     try {
       const url =
         `https://query1.finance.yahoo.com/v1/finance/search` +
