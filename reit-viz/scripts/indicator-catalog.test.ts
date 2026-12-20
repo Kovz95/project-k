@@ -265,6 +265,31 @@ test("Fractal Trendlines' weeks and months are the one period rule's (gaps plan 
   // (The forming period is left out by splitForming, which forming-bars holds this file to.)
 });
 
+test("Fractal Trendlines' line on each bar is the one it draws on a chart ending there (gaps plan step 4)", async () => {
+  const { computeFractalTrendlines, fractalLineSeries } = await import("@/lib/fractalTrendlines");
+  let px = 40;
+  // Whole cents, so highs and lows can still tie now and then.
+  const cents = (x: number) => Math.round(x * 100) / 100;
+  const bars = Array.from({ length: 400 }, (_, i) => {
+    const o = px;
+    px = cents(px * (1 + Math.sin(i * 0.37) * 0.03 + Math.cos(i * 1.7) * 0.02));
+    const time = new Date(Date.UTC(2021, 0, 4) + i * 864e5).toISOString().slice(0, 10);
+    return { time, high: cents(Math.max(o, px) * (1.002 + 0.004 * Math.abs(Math.sin(i * 2.3)))), low: cents(Math.min(o, px) * (0.998 - 0.004 * Math.abs(Math.cos(i * 1.9)))) };
+  });
+  for (const n of [3, 10]) {
+    for (const side of ["resistance", "support"] as const) {
+      const fast = fractalLineSeries(bars, n, side);
+      let drawn = 0;
+      for (let t = 0; t < bars.length; t++) {
+        const l = computeFractalTrendlines(bars.slice(0, t + 1), n)[side];
+        assert.equal(fast[t], l ? l.points[l.points.length - 1].value : null, `n ${n} ${side} bar ${t}`);
+        if (l) drawn++;
+      }
+      assert.ok(drawn > 300, `n ${n} ${side}: drawn on ${drawn} bars`);
+    }
+  }
+});
+
 // Step 9 (F1): Charts' indicator panel and Add Alert's "Indicator type" (shared by the Scanner and the Indicator
 // Library) take each indicator's name and group from the list (lib/indicatorNames.ts); their layouts stay.
 const pickerList = catalog as unknown as {

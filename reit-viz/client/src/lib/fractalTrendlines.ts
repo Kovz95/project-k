@@ -175,6 +175,29 @@ export function computeFractalTrendlines(
   };
 }
 
+/**
+ * The line the tool draws on a chart ending at each bar, read at that bar: computeFractalTrendlines(bars up to t, n)'s
+ * resistance or support at its last point, for every t at once (a pivot at i is known at i + n, and its test reads
+ * bars up to i + n only, so the whole series' pivots are each slice's). The engine's auto_trendline_upper / _lower
+ * (indicator-gaps-plan.md step 4). null before two pivots are known.
+ */
+export function fractalLineSeries(bars: FractalBar[], n: number, side: "resistance" | "support"): (number | null)[] {
+  const out: (number | null)[] = bars.map(() => null);
+  const fr = computeFractalTrendlines(bars, n);
+  const at = new Map(bars.map((b, i) => [b.time, i]));
+  const piv = (side === "resistance" ? fr.pivotHighs : fr.pivotLows).map((p) => ({ i: at.get(p.time)!, v: p.value }));
+  let k = 0; // pivots known by bar t
+  for (let t = 0; t < bars.length; t++) {
+    while (k < piv.length && piv[k].i + n <= t) k++;
+    if (k < 2) continue;
+    const { i: i1, v: v1 } = piv[k - 2], { i: i2, v: v2 } = piv[k - 1];
+    // makeLine's arithmetic, its right edge at t.
+    const slope = i2 === i1 ? 0 : (v2 - v1) / (i2 - i1);
+    out[t] = v2 + slope * (t - i2);
+  }
+  return out;
+}
+
 // ── Walk-forward crosses ───────────────────────────────────────────────────────
 
 export type FractalCrossKind =

@@ -27,7 +27,7 @@ import { computeMacdSr, macdSrLevelsAt } from "@/lib/macdSrLevels";
 import { computeTDSequential } from "@/lib/quantIndicators";
 import { harsiAlert, HARSI_ALERT_MA_TYPES } from "@/lib/harsiAlert";
 import { ratioCandles } from "@/lib/ratioCandles";
-import { computeFractalCrosses, computeFractalTrendlines, type FractalCrossKind } from "@/lib/fractalTrendlines";
+import { computeFractalCrosses, computeFractalTrendlines, fractalLineSeries, type FractalCrossKind } from "@/lib/fractalTrendlines";
 import { engineReadyNode } from "../server/engine";
 // Types only: importing the bridge's script would run its own --write.
 import type { FixtureSeries } from "./condition-bridge-fixture";
@@ -163,12 +163,9 @@ const FRACTAL_EVENTS: Record<string, FractalCrossKind[] | "high" | "low" | "both
 };
 const fractalCase = (out: string, length: number) => (bars: OhlcBar[]): Custom => {
   if (out === "upper" || out === "lower") {
-    const values = bars.map((_, i) => {
-      const fr = computeFractalTrendlines(bars.slice(0, i + 1), length);
-      const l = out === "upper" ? fr.resistance : fr.support;
-      return l ? l.points[l.points.length - 1].value : null;
-    });
-    return { label: `fractalTrendlines.computeFractalTrendlines(candles to each bar, ${length}) ${out === "upper" ? "resistance" : "support"} at its last bar`, values };
+    // The line drawn on a chart ending at each bar (indicator-catalog proves fractalLineSeries is that, bar by bar).
+    const side = out === "upper" ? "resistance" : "support";
+    return { label: `fractalTrendlines.fractalLineSeries(candles, ${length}, ${side})`, values: fractalLineSeries(bars, length, side) };
   }
   const ev = FRACTAL_EVENTS[out];
   const values: (number | null)[] = bars.map(() => 0);

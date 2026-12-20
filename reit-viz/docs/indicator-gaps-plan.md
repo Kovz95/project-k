@@ -548,8 +548,10 @@ Trendlines" there, after the engine's own Auto Trendline, which the hand-off sti
   highest high, lowest low above 0), the store's weeks and months. Its own grouping took a 0 low as the week's low.
 - **Proof:**
   - The parity fixture holds 23 new cases from the tool's own code: its line on each bar is the one it draws on a chart
-    ending there (`computeFractalTrendlines`), its crosses are `computeFractalCrosses` (the Auto-Trendline backtest's),
-    and its line changes are the bars its pivots are confirmed on; at lengths 10 and 3 and the engine's default.
+    ending there (`fractalLineSeries`, which `indicator-catalog` holds to `computeFractalTrendlines` on every bar; one
+    pass, so `what=indicators` can run it on prod's whole histories), its crosses are `computeFractalCrosses` (the
+    Auto-Trendline backtest's), and its line changes are the bars its pivots are confirmed on; at lengths 10 and 3 and
+    the engine's default.
     `indicator_parity_test.go` holds the engine to them, on every set (daily, pair, weekly, cent-priced).
   - Go: `TestAutoTrendlineIsChartsFractalTrendlines` (the rule written out the long way, on three random walks) and
     `TestAutoTrendlineMissingValueIsNoPivot`.
