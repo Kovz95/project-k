@@ -815,9 +815,9 @@ export default function Sidebar({
                 <div className="flex gap-1">
                   {([
                     ["hourly", "1H", "Hourly bars (about five years of FMP's hourly candles, from the alert price store). The hour in progress is drawn apart"],
-                    ["daily", "D", "Daily bars (workbook data)"],
-                    ["weekly", "W", "Weekly bars (downsampled)"],
-                    ["monthly", "M", "Monthly bars (downsampled)"],
+                    ["daily", "D", "Daily bars: each name's own trading days over its whole history, from the alert price store (a workbook name held on the workbook's prices: the workbook's)"],
+                    ["weekly", "W", "Weekly bars, built from the daily bars (Monday to Sunday). The week in progress is drawn apart"],
+                    ["monthly", "M", "Monthly bars, built from the daily bars. The month in progress is drawn apart"],
                   ] as const).map(([key, label, title]) => (
                     <Button
                       key={key}
