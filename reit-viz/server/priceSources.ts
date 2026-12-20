@@ -87,14 +87,14 @@ export function lastClosedDay(now = new Date()): string {
   return new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
 }
 
-/** A source's bars after `after` up to `today`, by date (closes > 0, weekdays). A zero-volume
- *  LAST bar is a phantom "today" row (Yahoo wrote them) and is left out. The workbook's date axis is one for every
- *  name and holds weekdays only, so no weekend bar joins it, not even an Indian weekend session
- *  (shared/weekendBars.ts; the sources leave out the rest already). */
+/** A source's bars after `after` up to `today`, by date (closes > 0, weekdays). Every bar counts, the newest too,
+ *  whatever its volume: the store and the alert database hold finished sessions only. (A zero-volume newest bar was
+ *  left out while Yahoo wrote phantom "today" rows; on the store it held a quiet name back a day.) The workbook's
+ *  date axis is one for every name and holds weekdays only, so no weekend bar joins it, not even an Indian weekend
+ *  session (shared/weekendBars.ts; the sources leave out the rest already). */
 function barsAfter(y: PriceBars, after: string, today: string, k: number): Map<string, ScaledBar> {
   const out = new Map<string, ScaledBar>();
-  let end = y.dates.length;
-  if (end > 0 && y.volumes && y.volumes[end - 1] === 0) end--;
+  const end = y.dates.length;
   const at = (a: number[] | undefined, i: number) => { const v = a?.[i]; return v != null && Number.isFinite(v) && v > 0 ? v * k : null; };
   for (let i = 0; i < end; i++) {
     const d = y.dates[i];
