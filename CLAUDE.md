@@ -312,8 +312,9 @@ first line still names the Next file they came from. How it fits together:
         - The server: `GET /api/chart-bars/:ticker` (`server/bars/chartBars.ts`, `fetchWholeHistory`). A rebuilt
           workbook name gets the store's bars × its factor; a held one gets 404 and is drawn from the workbook.
         - The client: `client/src/lib/chartBars.ts`, through Dashboard's `chartOhlc`.
-        - Daily is a view in ChartArea on `ownDailyAxis`: the date axis plus the active name's own days, shared by
-          every pane.
+        - Daily is a view (`client/src/lib/dailyView.ts`) on `ownDailyAxis`: the date axis plus the active name's own
+          days, shared by every pane. Weekly and monthly place another name's periods on the active name's
+          (`barsOnPeriodAxis`). A new candle path for other panes goes onto the shared axis the same way.
         - The hub's other readers, research, MiniChart and the walls keep 2010 and the date axis (`getOhlcData`,
           choice A1). So does Charts' Similar Setups panel.
       - **The source test** (`one-source`): an FMP address only in the files it lists with what they read; FMP's
