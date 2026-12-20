@@ -2607,6 +2607,7 @@ export async function registerRoutes(server: Server, app: Express) {
       const { storeQuotes } = await import("./bars");
       const fmp = await storeQuotes(ask, ask.map((s) => candidates(s)[0] ?? s)).catch(() => new Map());
       const rest = ask.map((_, i) => i).filter((i) => !fmp.has(i));
+      if (rest.length) { const { noteYahoo } = await import("./yahooLedger"); for (const i of rest) noteYahoo("quote", ask[i]); }
       const yahoo = rest.length ? await fetchLiveQuotes(rest.map((i) => ask[i]), candidates) : [];
       const yahooAt = new Map(rest.map((i, k) => [i, yahoo[k]]));
       if (liveQuoteCache.size > 2000) liveQuoteCache.clear();
@@ -5724,7 +5725,7 @@ export async function registerRoutes(server: Server, app: Express) {
   app.post("/api/yahoo-prices/:ticker/refresh", async (req, res) => {
     const ticker = req.params.ticker.toUpperCase();
     try {
-      const data = await fetchYahooPrices(ticker, true, { full: true });
+      const data = await fetchYahooPrices(ticker, true, { full: true, why: "repair" });
       res.json({ ok: true, ticker, bars: data.dates.length, fetchedAt: data.fetchedAt });
     } catch (e: any) {
       res.status(502).json({
@@ -5751,7 +5752,7 @@ export async function registerRoutes(server: Server, app: Express) {
     await Promise.allSettled(
       batch.map(async (ticker) => {
         try {
-          await fetchYahooPrices(ticker, true, { full: true });
+          await fetchYahooPrices(ticker, true, { full: true, why: "repair" });
           ok++;
         } catch (e: any) {
           failed++;
@@ -5889,6 +5890,7 @@ export async function registerRoutes(server: Server, app: Express) {
       if (fromStore) {
         const mine = new Set(fromStore.map((h) => h.symbol.toUpperCase()));
         const others = results.filter((r: any) => !mine.has(r.symbol.toUpperCase()) && !storeHolds(r.symbol)).map((r: any) => ({ ...r, source: "yahoo" }));
+        (await import("./yahooLedger")).noteYahooSearch(others.length > 0);
         return res.json({ results: [...fromStore, ...others.slice(0, 5)] });
       }
       res.json({ results });

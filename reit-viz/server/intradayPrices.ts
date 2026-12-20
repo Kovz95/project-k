@@ -15,6 +15,7 @@
 import fs from "fs";
 import path from "path";
 import { toYahooSymbol } from "./yahooPrices";
+import { noteYahoo } from "./yahooLedger";
 
 const CHART_BASE = "https://query1.finance.yahoo.com/v8/finance/chart";
 const STORE_DIR = path.join(process.cwd(), "data", "intraday-store");
@@ -202,6 +203,7 @@ export async function fetchYahooIntraday(
       return sliceToDays(r, rangeDays);
     }
   }
+  noteYahoo("hourly", sym);
 
   const key = `${sym}|${interval}`;
   const running = inflight.get(key);

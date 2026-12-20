@@ -301,6 +301,10 @@ first line still names the Next file they came from. How it fits together:
       (`hourly-store` fails on one). Labels stay the bar's New York moment. **3c:** the store's hour in progress comes apart (`forming`,
       `intradayForming(ticker)`), and Charts' 1H pane draws it hollow, "Hour forming" (ChartPane's `formingHour`,
       period `hourly`), never in any indicator's bars; ChartArea fetches 1H bars again when the data stamp moves.
+    - **What still reaches Yahoo** (step 8 part 1): `server/yahooLedger.ts` notes every name Yahoo answers while the
+      switches are on (daily, hourly, quotes), each call that asks Yahoo itself and why (`{ yahoo: true, why }`: a
+      source test in `yahoo-left` fails without one), and whether FMP has each name (`/api/bars/yahoo-left?fmp=1`).
+      Data Management › "Names still on Yahoo" lists them; `verify-prod.yml what=bars action=yahoo-left` counts them.
     - Chart says' nightly run reads its Global names from the copy where the hub would answer from it
       (`storeDailySymbol`), else from the Yahoo cache files, which aren't refreshed for names the copy answers.
     - One file per ticker and kind (`format.ts`: raw typed arrays), and a manifest (`store.ts`).
