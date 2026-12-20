@@ -38,7 +38,8 @@ export function fetchChartBars(ticker: string): Promise<OhlcPoint[] | null> {
     p = (async () => {
       try {
         const r = await fetch(`/api/chart-bars/${encodeURIComponent(key)}`);
-        // 404: held on the workbook's prices, or no prices (remembered). Anything else failed: asked again next time.
+        // 404: held on the workbook's prices, or FMP has no prices (remembered). Anything else, 503 "no prices yet"
+        // (the store still getting them) included: drawn the old way now, asked again next time.
         if (!r.ok && r.status !== 404) cache.delete(key);
         if (!r.ok || !(r.headers.get("content-type") ?? "").includes("json")) return null;
         const bars = chartBarsOf(await r.json());

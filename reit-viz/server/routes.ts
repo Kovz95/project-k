@@ -20,7 +20,7 @@ import { computeRvVerdictBatch } from "./rvVerdict";
 import { computeSeriesAudit } from "./seriesAudit";
 import { computeValuationAsOf } from "./valuationAsOf";
 import { fetchWholeHistory, fetchYahooPrices, fetchYahooPricesPaced, resolvePriceSymbol, yahooSymbolCandidates, type YahooPriceData } from "./yahooPrices";
-import { chartBarsFor, type WorkbookNameState } from "./bars/chartBars";
+import { chartBarsFor, chartBarsStatus, type WorkbookNameState } from "./bars/chartBars";
 import { weekendGuardStats } from "./weekendGuard";
 import { sourceStamp } from "./bars/switch";
 import { fetchYahooIntraday } from "./intradayPrices";
@@ -5623,8 +5623,10 @@ export async function registerRoutes(server: Server, app: Express) {
       res.json(a.data);
     } catch (e: any) {
       const detail = e?.message ?? String(e);
-      res.status(/^no prices/.test(detail) ? 404 : 502).json({
-        error: /^no prices/.test(detail) ? `${ticker}: ${detail}` : `Could not load price history for ${ticker}`,
+      const status = chartBarsStatus(detail);
+      if (status === 503) res.set("Retry-After", "60");
+      res.status(status).json({
+        error: status === 502 ? `Could not load price history for ${ticker}` : `${ticker}: ${detail}`,
         detail,
       });
     }
