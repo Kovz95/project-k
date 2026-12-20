@@ -102,7 +102,7 @@ const guFlagsOf = (sym: string): GuFlags | null => {
   const r = guRowOf(sym);
   if (!r) return null;
   const ticker = String(r.ticker ?? "").toUpperCase();
-  return { ticker, listed: r.listed !== false, fmp: r.fmp !== false, alertSymbol: r.alertSymbol ? String(r.alertSymbol) : null, held: !!resolveHeld(getStore(), ticker, sym) };
+  return { ticker, listed: r.listed !== false, fmp: r.fmp !== false, prices: r.prices !== false, alertSymbol: r.alertSymbol ? String(r.alertSymbol) : null, held: !!resolveHeld(getStore(), ticker, sym) };
 };
 /** The spellings FMP may hold a ledger name under besides its own: its universe row's alert symbol, a FactSet code's
  *  alert symbols (shared/alertSymbols' one rule) and Yahoo's spellings of it. */

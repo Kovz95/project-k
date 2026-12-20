@@ -295,7 +295,7 @@ if (ACTION === "yahoo-left") {
     }
     console.log(`  by kind and FMP: ${Object.entries(byKindFmp).sort().map(([k, v]) => `${k} ${v}`).join(", ") || "none"}`);
     const g = c.gu ?? {};
-    console.log(`  Global Universe: ${g.none} not in it, ${g.retired} retired from the alert database, ${g.fmpCant} FMP can't price, ${g.listedNotHeld} listed but not in the copy, ${g.heldByRow} held under their row (a reader asked by another spelling)`);
+    console.log(`  Global Universe: ${g.none} not in it, ${g.noPrices ?? 0} with no prices (left out), ${g.retired} retired from the alert database, ${g.fmpCant} FMP can't price, ${g.listedNotHeld} listed but not in the copy, ${g.heldByRow} held under their row (a reader asked by another spelling)`);
     const suffix = (t) => (/-[A-Z]{2}$/.test(t) ? t.slice(-3) : t.includes(".") ? t.slice(t.lastIndexOf(".")) : "(none)");
     const bySuffix = {};
     for (const row of y.rows.filter((x) => !x.heldNow && x.fmp && !x.fmp.symbol)) bySuffix[suffix(row.ticker)] = (bySuffix[suffix(row.ticker)] ?? 0) + 1;
