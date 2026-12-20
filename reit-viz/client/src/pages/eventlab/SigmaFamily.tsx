@@ -2524,7 +2524,7 @@ export default function SigmaFamily({ onOpenStudy }: {
                 ? `Sigma move on each earnings print. ${horizonN}-day log return scaled by σ (RV / EWMA) over a ${lookbackDays}-day window ending the trading day before the print.`
                 : isPeriodMode
                 ? `Trailing ${periodWindow}-${barUnit} move scaled by ${lookbackDays}-${barUnit} log-return vol (RV / EWMA λ=${EWMA_LAMBDA}) + empirical percentile rank. Historical closes only — no live quotes.${freq !== "daily" ? ` Bars = ${freq}.` : ""}`
-                : `${horizonN === 1 ? "Today's move" : `${horizonN}-${barUnit} move`} scaled by ${lookbackDays}-${barUnit} log-return vol (RV / EWMA λ=${EWMA_LAMBDA}) + empirical percentile rank. Live quotes via Yahoo Finance (~15-min delayed).${freq !== "daily" ? ` Bars = ${freq} (today's live move in ${freq}-bar σ units).` : ""}`}
+                : `${horizonN === 1 ? "Today's move" : `${horizonN}-${barUnit} move`} scaled by ${lookbackDays}-${barUnit} log-return vol (RV / EWMA λ=${EWMA_LAMBDA}) + empirical percentile rank. Live quotes from FMP.${freq !== "daily" ? ` Bars = ${freq} (today's live move in ${freq}-bar σ units).` : ""}`}
             </span>
             {isMetric && (
               <Hinted id="sigma-metric-summary" span><span className="text-[10px] text-amber-300 dark:text-amber-300/90" data-testid="sigma-metric-summary">

@@ -74,7 +74,7 @@ export function PcaResidRankPanel({ tickers, outside = [] }: {
     }
     if (cancel.current) { setBusy(""); return; }
     if (series.length < 8) {
-      setErr(`Only ${series.length} of ${total} names had enough price history (more than ${cfg.W + cfg.L} days) — need at least 8.${outside.length ? " Prices for names outside the workbook come from Yahoo; try again in a minute if they were still loading." : ""}`);
+      setErr(`Only ${series.length} of ${total} names had enough price history (more than ${cfg.W + cfg.L} days) — need at least 8.${outside.length ? " Prices for names outside the workbook come from the alert price store; try again in a minute if they were still loading." : ""}`);
       setBusy(""); return;
     }
     setBusy("factoring month-ends");
@@ -147,7 +147,7 @@ export function PcaResidRankPanel({ tickers, outside = [] }: {
             ) : (
               <Button size="sm" className="h-6 text-[10px] gap-1" disabled={total < 8} onClick={() => void run()} data-testid="prr-run"><Play className="w-3 h-3" /> Rank {total.toLocaleString()} names</Button>
             )}
-            {outside.length > 0 && !busy && <span data-testid="prr-outside" title="Names outside the workbook use Yahoo adjusted closes; a name needs a full PCA window with no gaps on the shared calendar, so names on other exchanges' holiday calendars mostly drop out">{outside.length.toLocaleString()} outside the workbook (Yahoo prices){total > LARGE_RUN ? ` · large run — expect a few minutes` : ""}</span>}
+            {outside.length > 0 && !busy && <span data-testid="prr-outside" title="Names outside the workbook use the alert price store's dividend-adjusted closes; a name needs a full PCA window with no gaps on the shared calendar, so names on other exchanges' holiday calendars mostly drop out">{outside.length.toLocaleString()} outside the workbook (price only){total > LARGE_RUN ? ` · large run — expect a few minutes` : ""}</span>}
             {busy && <span className="inline-flex items-center gap-1" data-testid="prr-busy"><Loader2 className="w-3 h-3 animate-spin" /> {busy} {progress[0]}/{progress[1]}</span>}
             {current?.now && <span data-testid="prr-read">{ranked.length} of {current.now.rows.length} names with a full {cfg.W}-day window · factors explain {(current.now.explained * 100).toFixed(0)}% of variance · as of {current.now.date}{current.missing.length ? ` · ${current.missing.length} without enough history` : ""} · {(current.ms / 1000).toFixed(0)}s</span>}
             {current?.now && <Button size="sm" variant="outline" className="h-6 px-2 text-[10px] ml-auto" onClick={csv} data-testid="prr-csv"><Download className="w-3 h-3 mr-1" />CSV</Button>}

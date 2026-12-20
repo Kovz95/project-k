@@ -50,7 +50,7 @@ export const PRK_HINTS: HintCatalog = {
   // ── Scope ─────────────────────────────────────────────────────────────────
   "prk-add-input": {
     does: "Type a ticker and press Enter (or Add) to put an extra leg into the tournament beyond the basket scope.",
-    read: "Any Yahoo symbol works; off-universe names load through the Yahoo fallback.",
+    read: "Any symbol works; off-universe names load from the alert price store.",
   },
   "prk-add-btn": { does: "Add the typed ticker as a leg." },
   "prk-pairing": {
@@ -290,7 +290,7 @@ export const PRK_HINTS: HintCatalog = {
   },
 
   // ── Setups tab ────────────────────────────────────────────────────────────
-  "prk-setups-run": { does: "Load every name's Yahoo prices (dividend-adjusted) and VNQ, compute each pair's criteria, fit the model at every month-end and score today's pairs." },
+  "prk-setups-run": { does: "Load every name's prices from the alert price store (dividend-adjusted) and VNQ, compute each pair's criteria, fit the model at every month-end and score today's pairs." },
   "prk-setups-h": { does: "Holding period for the calls and the ranking: 1, 2 or 3 months (21 / 42 / 63 trading days). Each horizon has its own model, so switching re-ranks." },
   "prk-setups-detail-close": { does: "Close the pair's detail panel and go back to the list." },
   "prk-setups-pairs-more": { does: "Show the next block of pairs (the table renders a few hundred at a time to stay fast)." },

@@ -1300,7 +1300,7 @@ export default function LevelsAndTrendlines() {
             {source === "pairCombo" ? `${pcLegs.length} leg${pcLegs.length === 1 ? "" : "s"} → ${queuedCount.toLocaleString()} pair${queuedCount === 1 ? "" : "s"} queued` : `${queuedCount} ticker${queuedCount === 1 ? "" : "s"} queued`}
           </span>
           {source === "pairCombo" && queuedCount >= PC_WARN_PAIRS && (
-            <span className="text-[10px] font-bold text-amber-400" title="Heads up: many pairs queued. Each pair fetches two Yahoo series and runs full S/R + trendline detection. Larger scans take longer.">⚠ {queuedCount.toLocaleString()} pairs — this may take a while</span>
+            <span className="text-[10px] font-bold text-amber-400" title="Heads up: many pairs queued. Each pair fetches two price series and runs full S/R + trendline detection. Larger scans take longer.">⚠ {queuedCount.toLocaleString()} pairs — this may take a while</span>
           )}
         </div>
 

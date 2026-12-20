@@ -112,7 +112,7 @@ export const CORR_HINTS: HintCatalog = {
 
   // ── Pairwise sidebar ──────────────────────────────────────────────────────
   "corr-freq-hourly": {
-    does: "Compute on 60-minute bars from the server's intraday store (about 7 per session; ~5 y with the FMP feed, ~2 y on the Yahoo fallback).",
+    does: "Compute on 60-minute bars from the alert price store (about 7 per session; about five years of history).",
     read: "Windows and lag count hourly bars: 60 bars ≈ 9 sessions. Daily series (macro, workbook metrics) forward-fill with a strict 1-day lag.",
   },
   "corr-freq-daily": {
@@ -144,11 +144,11 @@ export const CORR_HINTS: HintCatalog = {
   "corr-mode": {
     does: "How each leg is transformed before correlating.",
     read: MODE_LINES + "\n" + SENS_LINE,
-    note: "Changes in a Yahoo name (SPY, TLT, any name outside the workbook) use its dividend-adjusted closes, as in Matrix, Disloc and Macro Sensitivity; Levels and the Levels chart show the price. Cointegration is only tested in Levels mode or when both legs fail the ADF test. In Log Returns a Pearson–Spearman gap above 0.15 is flagged as outlier-driven.",
+    note: "Changes in a price-only name (SPY, TLT, any name outside the workbook) use its dividend-adjusted closes, as in Matrix, Disloc and Macro Sensitivity; Levels and the Levels chart show the price. Cointegration is only tested in Levels mode or when both legs fail the ADF test. In Log Returns a Pearson–Spearman gap above 0.15 is flagged as outlier-driven.",
   },
   "corr-sample": {
     does: "How much history the cards, scatter, lag profile, ACF, TF Divergence and diagnostics use. Rolling lines and levels always use all of it.",
-    read: "All is the default. Opening a row from Macro Sensitivity sets it to that run's lookback, so the beta matches its table; opening a Disloc group-run pair with a Yahoo name sets 10Y, the history that run read.",
+    read: "All is the default. Opening a row from Macro Sensitivity sets it to that run's lookback, so the beta matches its table; opening a Disloc group-run pair with a price-only name sets 10Y, the history that run read.",
   },
   "corr-lag-dec": { does: "Shift the lag one bar lower (towards A leading B)." },
   "corr-lag-input": {
@@ -438,7 +438,7 @@ export const CORR_PARTS: Record<string, Hint> = {
   },
   "leg-ticker-filter-clear": { does: "Clear the classification chips in this picker." },
   "leg-ticker-custom": {
-    does: "Type any symbol (e.g. LMT) and press Enter to use it even outside the universe; prices load through the Yahoo fallback.",
+    does: "Type any symbol (e.g. LMT) and press Enter to use it even outside the universe; prices load from the alert price store.",
   },
   "leg-basket": { does: "Which basket's aggregate close this leg uses." },
   "leg-transform": {

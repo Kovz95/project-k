@@ -1631,13 +1631,13 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
                 <div
                   className={isBasketTicker(ticker) ? "opacity-40 pointer-events-none" : ""}
                   data-testid="study-picker-single"
-                  title="Search the workbook by ticker/name, or type any Yahoo/FMP symbol and press Enter. Earnings/ex-div conditions exist only for workbook tickers."
+                  title="Search the workbook by ticker/name, or type any symbol and press Enter. Earnings/ex-div conditions exist only for workbook tickers."
                 >
                   <UnifiedTickerPicker
                     tickers={filteredTickers}
                     value={isBasketTicker(ticker) ? "" : ticker}
                     onChange={(t) => pickSymbol(t, "a")}
-                    label="Ticker — search or any Yahoo symbol"
+                    label="Ticker — search or any symbol"
                   />
                 </div>
                 <div className="flex flex-col gap-1">

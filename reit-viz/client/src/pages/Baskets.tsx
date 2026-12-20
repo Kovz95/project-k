@@ -45,7 +45,7 @@ export default function Baskets() {
           Centralized basket library. Baskets created here are available across
           Charts, Pairs, Scanner, Premium/Discount, Distributions, and every
           optimizer. Each basket stores its ticker list, weighting scheme
-          (equal, market-cap from workbook, Yahoo cap, inverse-vol, price, or
+          (equal, market-cap from workbook, today's cap snapshot, inverse-vol, price, or
           custom) and rebalance frequency. Expand any saved basket below to edit
           its tickers and weighting, see how each weight is derived, and open the
           metric inspector to view the exact aggregation math.
@@ -78,7 +78,7 @@ export default function Baskets() {
                 : "bg-ink/5 dark:bg-slate-800/40 border-border dark:border-slate-700 text-slate-400 hover:text-slate-200 hover:border-slate-500"
             }`}
             data-testid="baskets-source-global"
-            title="FactSet/RBICS GLOBAL universe (~9,000 tickers, Yahoo-priced)"
+            title="FactSet/RBICS GLOBAL universe (~9,000 tickers, priced from the alert price store)"
           >
             Global{" "}
             {source === "global"

@@ -161,7 +161,7 @@ export const SHARED_WIDGET_HINTS: HintCatalog = {
 
   // ── BasketScopeSelect ──────────────────────────────────────────────────────
   "shared-basketscope-select": {
-    does: "Restrict this page to the members of one basket: names outside it drop out of every table, chart and scan on the page. Members outside the workbook run on Yahoo price where the page can use it; pages that need fundamentals say how many were left out.",
+    does: "Restrict this page to the members of one basket: names outside it drop out of every table, chart and scan on the page. Members outside the workbook run on the alert price store's price where the page can use it; pages that need fundamentals say how many were left out.",
     read: "All tickers = no restriction (the app-wide universe filter still applies). Then your saved baskets and the automatic classification baskets, each with its member count; a basket saved in the other data source carries that mode's label.",
     note: "Most pages remember the choice in this browser. Baskets themselves are server-stored (Baskets page); auto baskets are rebuilt from the universe and cannot be edited.",
   },
@@ -176,15 +176,15 @@ export const SHARED_WIDGET_HINTS: HintCatalog = {
   "shared-basketpicker-chip": { does: "A ticker in this list; the ✕ removes it." },
   "shared-basketpicker-chip-workbook": {
     does: "A ticker from the loaded workbook universe; the ✕ removes it.",
-    read: "Blue = in the universe, so workbook metrics are available for it (prices still come from Yahoo).",
+    read: "Blue = in the universe, so workbook metrics are available for it (prices are the alert price store's unless held on the workbook's).",
   },
   "shared-basketpicker-chip-yahoo": {
-    does: "A symbol outside the loaded workbook, fetched from Yahoo exactly as typed; the ✕ removes it.",
+    does: "A symbol outside the loaded workbook, priced from the alert price store exactly as typed; the ✕ removes it.",
     read: "Amber = not in the universe, so workbook metrics are not available for it.",
   },
   "shared-basketpicker-input": {
     does: "Type a ticker and press Enter, Tab, comma or space to add it; arrow keys pick from the workbook suggestions; paste a list to add many at once.",
-    note: "Text matching no workbook ticker is added as a Yahoo symbol. Backspace in the empty box removes the last ticker. Locked once the list reaches its maximum.",
+    note: "Text matching no workbook ticker is added as a price-only symbol. Backspace in the empty box removes the last ticker. Locked once the list reaches its maximum.",
   },
   "shared-basketpicker-save-name": { does: "Name for the basket: Enter saves, Esc closes. An existing basket with this name has its members replaced." },
   "shared-basketpicker-save-confirm": { does: "Create the basket (or overwrite the one with this name) from the current tickers and close the panel." },
@@ -231,7 +231,7 @@ export const SHARED_WIDGET_HINTS: HintCatalog = {
   // ── AddPairControl ─────────────────────────────────────────────────────────
   "shared-addpair-open": {
     does: "Open the pair builder: add legs to get every pair they can form, or pick two legs / type A/B for a single ratio A ÷ B.",
-    read: "Any workbook ticker or Yahoo symbol works as a leg (WELL/VTR, XLRE/SPY, ^TNX). The count on the button is how many pairs are active. Order does not matter for which pairs exist; A/B and B/A are one pair.",
+    read: "Any workbook ticker or other symbol works as a leg (WELL/VTR, XLRE/SPY, ^TNX). The count on the button is how many pairs are active. Order does not matter for which pairs exist; A/B and B/A are one pair.",
   },
   "shared-addpair-quick": { does: "Type the pair as A/B and press Enter to add it; it is validated the same way as the pickers (two different plain symbols, not already added)." },
   "shared-addpair-remove": { does: "Remove this pair ratio from the page. A pair the legs still form stays out until it is added again." },

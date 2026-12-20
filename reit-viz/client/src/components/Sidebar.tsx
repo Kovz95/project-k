@@ -945,7 +945,7 @@ export default function Sidebar({
                     <div className="relative flex-1">
                       <Globe className="absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-sky-400 pointer-events-none" />
                       <Input
-                        placeholder="Yahoo symbol (AAPL)…"
+                        placeholder="Any symbol (AAPL)…"
                         value={yahooQuery}
                         onChange={(e) => {
                           setYahooQuery(e.target.value.toUpperCase());
@@ -1032,7 +1032,7 @@ export default function Sidebar({
                   disabled={!yahooQuery.trim()}
                   onClick={() => addYahooTicker(yahooQuery)}
                   data-testid="yahoo-ticker-add"
-                  title="Add Yahoo ticker"
+                  title="Add this symbol (price only)"
                 >
                   <Plus className="w-3 h-3" />
                 </Button>
@@ -1052,7 +1052,7 @@ export default function Sidebar({
                           <ChevronRight className="w-3 h-3 flex-shrink-0" />
                         )}
                         <Globe className="w-3 h-3 flex-shrink-0" />
-                        <span className="truncate">Yahoo</span>
+                        <span className="truncate">Price only</span>
                       </button>
                       <span className="flex-shrink-0 text-[10px] opacity-50 ml-1">
                         {yahooTickers.length}
@@ -1061,7 +1061,7 @@ export default function Sidebar({
                     {expandedGroups.has("__yahoo__") &&
                       yahooTickers.map((sym) => {
                         // Plot the BARE symbol — the data layer auto-detects an
-                        // off-universe ticker and pulls daily OHLCV from Yahoo
+                        // off-universe ticker and pulls daily OHLCV from the store
                         // (dataService/tickerData fallbacks). A "YAHOO:" prefix id
                         // would be treated as an unknown ticker everywhere
                         // downstream and never plot.
@@ -1080,7 +1080,7 @@ export default function Sidebar({
                                 {sym}
                               </span>
                               <span className="text-muted-foreground truncate text-[10px]">
-                                Yahoo
+                                Price only
                               </span>
                             </button>
                             {onAddStock && activeTicker !== sym && (

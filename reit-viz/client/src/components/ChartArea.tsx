@@ -2020,7 +2020,7 @@ export default function ChartArea({
                 {(() => {
                   // Off-universe symbol: anything typed that isn't a ratio and
                   // isn't already a curated workbook ticker can be plotted with
-                  // live daily price data pulled from Yahoo (mapped onto the
+                  // daily price data from the alert price store (mapped onto the
                   // global date axis by the data layer). This is the Charts entry
                   // point for "add a symbol that isn't in the uploaded universe".
                   const q = tickerQuery.trim();
@@ -2043,7 +2043,7 @@ export default function ChartArea({
                         <Plus className="w-3 h-3 mr-1.5 flex-shrink-0 text-primary" />
                         <span className="font-mono font-semibold mr-2">{up}</span>
                         <span className="text-muted-foreground">
-                          add daily price data from Yahoo (not in the workbook)
+                          add daily prices from the alert price store (not in the workbook)
                         </span>
                       </CommandItem>
                     </CommandGroup>
@@ -2102,7 +2102,7 @@ export default function ChartArea({
             <PopoverTrigger asChild>
               <Button
                 variant="outline" size="sm" className="h-7 text-[11px] gap-1 px-2 ml-1"
-                title="Add another stock's price chart below (any workbook name, Global Universe name or Yahoo symbol). It stays when you switch the main ticker."
+                title="Add another stock's price chart below (any workbook name, Global Universe name or other symbol). It stays when you switch the main ticker."
                 data-testid="add-stock-btn"
               >
                 <Plus className="w-3 h-3" /> Add stock{comparedStocks.length ? ` (${comparedStocks.length})` : ""}

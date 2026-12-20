@@ -251,7 +251,7 @@ export function GroupScopeControl({
             )}
           </div>
         )}
-        {scope.priceOnlyCount > 0 && <div>Price-only names have Yahoo price and volume in their local currency, with no fundamentals.</div>}
+        {scope.priceOnlyCount > 0 && <div>Price-only names have the alert price store's price and volume in their local currency, with no fundamentals.</div>}
         {n >= LARGE_RUN_NAMES && (
           <div className="text-yellow-400" data-testid={`${p}-size-note`}>
             Large run: {fmt(size.names)} names{pairs ? `, ${fmt(size.pairs)} pairs` : ""}, up to about {fmt(size.mb)} MB. It may take a while. Top N shortens it.

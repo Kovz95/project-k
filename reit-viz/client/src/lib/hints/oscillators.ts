@@ -134,8 +134,8 @@ export const OSC_HINTS: HintCatalog = {
 
   // ── Optimize view: header ─────────────────────────────────────────────────
   "osc-refresh-cache": {
-    does: "Force-refresh the Yahoo price cache for the selected ticker, then stamp 'Last fetched'.",
-    note: "Only the Single-mode ticker is refreshed; a full sweep re-reads whatever is cached.",
+    does: "Stamps 'Last fetched' only. Prices come from the alert price store, whose copy updates itself every 15 minutes, so there is no cache to refresh.",
+    note: "A full sweep reads the same store, so it needs no refresh either.",
   },
   "osc-indicator-stoch": {
     does: "Sweep the slow stochastic: 162 configs per name — K period {5, 14, 21} × smooth K {1, 3, 5} × smooth D {3, 5} × oversold {15, 20, 25} × overbought {75, 80, 85}.",

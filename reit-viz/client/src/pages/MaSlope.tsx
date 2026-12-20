@@ -1222,7 +1222,7 @@ export default function MaSlope() {
           {tab === "deep" && (
             <>
               <label className="flex flex-col gap-1 text-xs">
-                <span className="text-muted-foreground text-[10px]" title="Any Yahoo symbol (SPY, AAPL, ^TNX) or an A/B ratio pair (PLD/O) — not limited to the workbook">Symbol or A/B pair</span>
+                <span className="text-muted-foreground text-[10px]" title="Any symbol (SPY, AAPL, ^TNX) or an A/B ratio pair (PLD/O) — not limited to the workbook">Symbol or A/B pair</span>
                 <div className="flex items-center gap-1">
                   <input className={`${inputCls} w-32 uppercase`} value={ddTicker} list="ma-slope-tickers"
                     placeholder="PLD · SPY · PLD/O" data-testid="dd-ticker-input"
@@ -1349,7 +1349,7 @@ export default function MaSlope() {
         {tab === "scan" && scanScope === "list" && (
           <div className="flex flex-col gap-1" data-testid="ma-slope-list-input">
             <span className="text-muted-foreground text-[10px]">
-              Any Yahoo symbols — space/comma separated (e.g. SPY XLRE ^TNX AAPL); not limited to the workbook
+              Any symbols — space/comma separated (e.g. SPY XLRE ^TNX AAPL); not limited to the workbook
             </span>
             <textarea rows={2} className={`${inputCls} font-mono uppercase`} value={settings.listText}
               placeholder="SPY XLRE IYR AAPL MSFT ..."

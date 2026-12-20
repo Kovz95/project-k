@@ -270,7 +270,7 @@ export async function buildMtfBundle(ticker: string, asOf?: string, opts?: MtfBu
     fetchDailyAnySymbol(ticker),
     opts?.skipHourly ? ([] as IntradayBar[]) : fetchIntradayBars(ticker, "60m", MAX_HOURLY_DAYS).catch(() => [] as IntradayBar[]),
   ]);
-  if (!daily0 || !daily0.dates.length) throw new Error(`No daily data for ${ticker} (workbook or Yahoo)`);
+  if (!daily0 || !daily0.dates.length) throw new Error(`No daily data for ${ticker} (workbook or alert price store)`);
   const cut = cutMtfInputsAsOf(daily0, hourlyBars, asOf);
   if (!cut.daily.dates.length) throw new Error(`No daily data for ${ticker} on or before ${asOf}`);
   return assembleBundle(ticker.toUpperCase(), cut.daily, cut.hourly);

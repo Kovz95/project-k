@@ -302,7 +302,7 @@ export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown
                   </div>
                   {sources.adv && (
                     <div className="text-muted-foreground">
-                      ADV (Yahoo, nightly): {sources.adv.entries - sources.adv.stale} names current · through {sources.adv.newestAsOf ?? "—"}
+                      ADV (from the store, nightly): {sources.adv.entries - sources.adv.stale} names current · through {sources.adv.newestAsOf ?? "—"}
                       {" "}· {sources.adv.nightly.finishedAt ? `last run ${formatMoment(sources.adv.nightly.finishedAt, tv)}` : "nightly job hasn't run since the last server restart"}
                       {sources.adv.stale > 0 && <span className="text-amber-400"> · {sources.adv.stale} stopped trading (hidden)</span>}
                       {sources.adv.nightly.lastError && <span className="text-red-400"> · {sources.adv.nightly.lastError}</span>}

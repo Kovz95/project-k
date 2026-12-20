@@ -272,7 +272,7 @@ function BasketPicker({
         <div className="absolute z-50 mt-0.5 top-full left-0 w-[420px] max-h-[300px] overflow-auto bg-popover border border-border rounded shadow-lg">
           {filteredTickers.length === 0 && !inputValue.trim() ? (
             <div className="px-2 py-1.5 text-[11px] font-mono text-muted-foreground">
-              All workbook tickers are already in the basket, or type any Yahoo symbol and press
+              All workbook tickers are already in the basket, or type any symbol and press
               Enter.
             </div>
           ) : filteredTickers.length === 0 ? (
@@ -281,7 +281,7 @@ function BasketPicker({
               <span className="text-foreground font-bold">
                 {inputValue.trim().toUpperCase() || "—"}
               </span>{" "}
-              {"as a Yahoo symbol."}
+              {"as a price-only symbol."}
             </div>
           ) : (
             filteredTickers.map((entry, idx) => (
@@ -316,9 +316,9 @@ function BasketPicker({
                 }}
               >
                 <span className="font-bold w-14 shrink-0">{inputValue.trim().toUpperCase()}</span>
-                <span className="text-muted-foreground flex-1">Add as Yahoo symbol</span>
+                <span className="text-muted-foreground flex-1">Add as price-only symbol</span>
                 <span className="text-[9px] font-mono px-1 rounded bg-amber-500/15 text-amber-800 dark:text-amber-400 shrink-0">
-                  Yahoo
+                  Price only
                 </span>
               </button>
             )}

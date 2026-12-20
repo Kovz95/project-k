@@ -263,7 +263,7 @@ async function getYahooPrices(ticker: string): Promise<YahooPrices> {
   const resp = await fetch(`${API_BASE}/api/yahoo-prices/${encodeURIComponent(ticker.toUpperCase())}`);
   if (!resp.ok) {
     const body = await resp.json().catch(() => ({} as any));
-    throw new Error(body?.error ?? `Could not load price history for ${ticker} from Yahoo Finance`);
+    throw new Error(body?.error ?? `Could not load price history for ${ticker} from the alert price store`);
   }
   return resp.json();
 }

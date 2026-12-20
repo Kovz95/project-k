@@ -57,7 +57,7 @@ interface RatioColCtx { lb: string; lbLong: string; local: boolean }
 function ratioColumns(ctx: RatioColCtx): Array<FilterColumn<RatioPair> & { hint: Hint }> {
   return [
     { key: "pair", type: "text", label: "Pair (A/B)", hint: { does: "Leg A / leg B. Click a row to open the ratio on Charts; the expand button opens the detail charts." }, get: (p) => pairLabel(p) },
-    { key: "ratio", type: "num", label: ctx.local ? `${PS.ratioNow} (local ccy)` : PS.ratioNow, hint: ctx.local ? { ...PSH.ratioNow(), note: "Some legs are Yahoo prices in their own currency, so the ratio is in local units." } : PSH.ratioNow(), get: (p) => p.currentRatio },
+    { key: "ratio", type: "num", label: ctx.local ? `${PS.ratioNow} (local ccy)` : PS.ratioNow, hint: ctx.local ? { ...PSH.ratioNow(), note: "Some legs are price-only names in their own currency, so the ratio is in local units." } : PSH.ratioNow(), get: (p) => p.currentRatio },
     { key: "zscore", type: "num", label: PS.z("logRatio", ctx.lb), hint: { ...PSH.z("logRatio", ctx.lbLong), note: "The Avg ratio / Ratio std dev columns are the plain ratio's, so they won't reproduce this z exactly." }, get: (p) => p.zScore },
     { key: "mean", type: "num", label: PS.avgRatio(ctx.lb), hint: PSH.avgRatio(ctx.lbLong), get: (p) => p.mean },
     { key: "std", type: "num", label: PS.ratioSd(ctx.lb), hint: PSH.ratioSd(ctx.lbLong), get: (p) => p.std },

@@ -1841,7 +1841,7 @@ export default function Oscillators() {
                     <svg xmlns="http://www.w3.org/2000/svg" width="8" height="8" viewBox="0 0 24 24" fill="currentColor">
                       <circle cx="12" cy="12" r="10" />
                     </svg>
-                    Yahoo Finance
+                    Alert price store
                   </span>
                   {lastFetchTime && (
                     <span className="text-[9px] font-mono text-muted-foreground">

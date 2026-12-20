@@ -429,7 +429,7 @@ export default function TVAOptimizer() {
           const ym = await fetchYahooVolumesByDate(ticker);
           vols = (filtered.dates as string[]).map((d) => ym.get(String(d).slice(0, 10)) ?? 0);
         }
-        if (sumVol(vols) <= 0) { setEvalNote(`No daily volume for ${ticker} — TVA needs volume (workbook has none and Yahoo returned none).`); setEvaluating(false); return; }
+        if (sumVol(vols) <= 0) { setEvalNote(`No daily volume for ${ticker} — TVA needs volume (neither the workbook nor the alert price store has any).`); setEvaluating(false); return; }
         prices = filtered.adjCloses; volumes = vols; rawVolumes = vols;
         highs = filtered.highs.map((h: number, i: number) => {
           const c = filtered.closes[i], adj = filtered.adjCloses[i];
@@ -1269,7 +1269,7 @@ export default function TVAOptimizer() {
 
             {rankedResults.length === 0 && !running && (
               <div className="p-6 text-xs font-mono text-muted-foreground text-center">
-                Configure the grid and click Run Optimization. TVA needs Yahoo price data with non-zero volume — tickers without volume will be skipped.
+                Configure the grid and click Run Optimization. TVA needs price data with non-zero volume — tickers without volume will be skipped.
               </div>
             )}
 

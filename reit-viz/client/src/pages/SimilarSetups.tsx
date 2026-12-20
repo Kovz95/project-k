@@ -2626,7 +2626,7 @@ export default function SimilarSetups() {
 
           <label
             className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider"
-            title="How far back to search for similar setups. Default (All) uses every bar Yahoo returns — for older REITs that can reach back to the 1990s."
+            title="How far back to search for similar setups. Default (All) uses every bar loaded for the name — a workbook name's whole series, any other name's from 2010."
           >
             Search history
           </label>

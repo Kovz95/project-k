@@ -34,7 +34,7 @@ export function ScopeSummary({
           </>
         )}
       </div>
-      {priceOnly > 0 && <div>Price-only names have Yahoo price and volume in their local currency, with no fundamentals.</div>}
+      {priceOnly > 0 && <div>Price-only names have the alert price store's price and volume in their local currency, with no fundamentals.</div>}
       {n >= LARGE_RUN_NAMES && (
         <div className="text-yellow-400" data-testid={`${p}-size-note`}>
           Large run: {fmt(size.names)} names{pairs ? `, ${fmt(size.pairs)} pairs` : ""}, up to about {fmt(size.mb)} MB. It may take a while.
@@ -52,7 +52,7 @@ export function ScopeSummary({
 /** Marks a result row whose name has price and volume only. */
 export function PriceOnlyBadge() {
   return (
-    <span className="px-1 rounded border border-sky-500/40 text-sky-300 text-[9px] font-normal" title="Not in the workbook: Yahoo price and volume in local currency, no fundamentals.">
+    <span className="px-1 rounded border border-sky-500/40 text-sky-300 text-[9px] font-normal" title="Not in the workbook: the alert price store's price and volume in local currency, no fundamentals.">
       Price-only
     </span>
   );

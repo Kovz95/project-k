@@ -898,7 +898,7 @@ function ParamBar({ spec, setSpec, catalog, testPrefix: tp, lead, trail, resolve
         <Input value={tickerDraft} onChange={(e) => setTickerDraft(e.target.value.toUpperCase())}
           onKeyDown={(e) => { if (e.key === "Enter" && tickerDraft.trim()) pickCustom({ kind: "ticker", id: tickerDraft.trim() }); }}
           onBlur={() => { if (tickerDraft.trim() && tickerDraft.trim() !== custom.id) pickCustom({ kind: "ticker", id: tickerDraft.trim() }); }}
-          placeholder="e.g. TLT, ^VIX, VNQ" className="h-6 w-28 text-[11px] font-mono" data-testid={`${tp}-ticker`} title="Any workbook name or Yahoo symbol; press Enter" />
+          placeholder="e.g. TLT, ^VIX, VNQ" className="h-6 w-28 text-[11px] font-mono" data-testid={`${tp}-ticker`} title="Any workbook name or other symbol; press Enter" />
       )}
       {custom?.kind === "ticker" && (
         <GlobalPickButton testId={`${tp}-ticker-global`} className="h-6" onPick={(sym) => { setTickerDraft(sym); pickCustom({ kind: "ticker", id: sym }); }} />
