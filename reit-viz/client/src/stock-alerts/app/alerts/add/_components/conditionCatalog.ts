@@ -492,6 +492,13 @@ const CONDITION_ROWS: Omit<SearchableEntry, "categoryLabel">[] = [
   { category: "cusum", type: "cusum_mean_down", label: "Mean Shift Down (μ−)" },
   { category: "cusum", type: "cusum_vol_up",    label: "Volatility Up (σ+)" },
   { category: "cusum", type: "cusum_vol_down",  label: "Volatility Down (σ−)" },
+  // Charts' Bases, read as known on each bar (indicator-gaps-plan.md step 5)
+  { category: "bases", type: "base_in",          label: "In a Base" },
+  { category: "bases", type: "base_long",        label: "In a Base for at Least N Bars" },
+  { category: "bases", type: "base_near_top",    label: "In a Base, Close Near Its Top" },
+  { category: "bases", type: "base_near_bottom", label: "In a Base, Close Near Its Bottom" },
+  { category: "bases", type: "base_break_up",    label: "Breaks Out of a Base Up" },
+  { category: "bases", type: "base_break_down",  label: "Breaks Out of a Base Down" },
   // TTM Squeeze
   { category: "squeeze", type: "squeeze_on",         label: "Squeeze On (compressed)" },
   { category: "squeeze", type: "squeeze_off",        label: "Squeeze Off (expanded)" },

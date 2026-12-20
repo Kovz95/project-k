@@ -642,3 +642,31 @@ both sides now read every name from its first stored bar.
 - **Proof:** 8 parity cases from `computeCusumChangePoints` at three settings (the defaults written both ways), with alarms both ways on every set (up to
   29 μ+ and 23 μ− on the cent-priced one). Go: `TestCusumLeavesOutAMissingClose` (a NaN or 0 close is as if the bar
   weren't there) and the cut-series test.
+
+### Step 5 part 2 (gap 4, batch 2: Bases), 2026-12-20: built
+
+Charts' Bases is read on each bar as known then, as the alert engine's `base_open`, `base_bars`, `base_top_pct`,
+`base_bottom_pct` and `base_break` (`stockalert/indicator/bases.go`), Charts' numbers to the bit. The list's `bases`
+entry goes from `never` to `same`.
+- **Charts' readings:** `baseReadings` (`lib/bases.ts`) reads the walk's events up to each bar: in a base (confirmed, or
+  back inside after a failed break), its bars so far, the close's distance to its top and bottom in % of the close, and
+  a break up or down on the bar it happens (one that later fails included). The readings never carry a box a later
+  failed break widened, as the drawn box can; the walk itself was already causal (`scripts/test-bases.ts`).
+- **A fix on Charts' side:** its rule for a series around zero (more than 2% of the closes not above 0: no bases) read the
+  whole series, so a later run of bad closes erased earlier bases. The walk is now apart from the rule
+  (`walkBases`): the drawing applies it as of its last bar, as before, and the readings as of each bar.
+- **On the bars' own size:** `min_bars` is Charts' shortest base for the chart's bar size (126 daily, 52 weekly, 24
+  monthly, 140 hourly). Add Alert asks for it, and Open in Charts sets the daily one. Charts' weekly and monthly boxes on
+  a daily chart come from its own resampled closes and aren't these readings. `tightness` and `max_height` are Charts'
+  two Max heights, in the same units.
+- **The whole history:** the walk carries one base at a time from the first bar, and σ reads 500 bars, so the start
+  rule is "whole".
+- **A frozen price (E1):** the readings are real there: a base is a box of real closes, and a price frozen inside it
+  stays in it. A window of only the frozen price has no height, so it is never a base. `base_break` reads 0.
+- **Add Alert:** In a Base, In a Base for at Least N Bars, Close Near Its Top / Bottom (within x% of the close), Breaks
+  Out Up / Down. Signals read a break up as up; being in a base has no direction.
+- **Proof:** 11 parity cases from `baseReadings` at five settings, with bases on every set of 150 bars or more and breaks
+  both ways. Go: the series cut at seven bars reads what the whole one did; the rule about zeros as of each bar; a
+  missing close carried as Charts carries it. Both rules' tests fail on the old ones. `indicator-catalog` holds
+  `baseReadings` to `computeBases` on the bars up to each bar, through a run of zeros. The draw test now tries a cap's
+  smallest value on its long walk too: the wavy bars' bases are under 1% tall, so `max_height` showed nowhere.

@@ -29,6 +29,8 @@ const FN_NAMES: Record<string, string> = {
   ha_color: "Heikin-Ashi colour", ha_flip: "Heikin-Ashi flip", ha_streak: "Heikin-Ashi streak",
   fib_direction: "Fibonacci swing", fib_depth: "Fibonacci depth", fib_nearest: "Nearest Fibonacci level",
   cusum_mean: "CUSUM mean shift", cusum_vol: "CUSUM volatility shift",
+  base_open: "In a base", base_bars: "Bars in a base", base_top_pct: "% to the base's top", base_bottom_pct: "% to the base's bottom",
+  base_break: "Base breakout",
 };
 
 /** Indicators that answer in their sign: 1 (or above 0) bullish, -1 bearish. */

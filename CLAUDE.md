@@ -213,7 +213,9 @@ first line still names the Next file they came from. How it fits together:
     Both open in Charts as their switch, which a hand-off `flag` now carries settings to (`flagSetting`), beside the
     engine's line. Batch 2 (start-dependent) part 1: Charts' Change Points (CUSUM) is `cusum_mean` / `cusum_vol`
     (`indicator/cusum.go`), whole-history (the start rule makes an alert load every stored bar), each bar judged on the
-    bars up to it on both sides (Charts' old 40-point gate is gone).
+    bars up to it on both sides (Charts' old 40-point gate is gone). Part 2: Charts' Bases is `base_open`, `base_bars`,
+    `base_top_pct`, `base_bottom_pct` and `base_break` (`indicator/bases.go`), read from the walk's events up to each bar
+    (Charts' `baseReadings`), whole-history; `min_bars` is the shortest base in the alert's own bars.
     **Price sources** (step 2): Data Management's "Price sources" panel compares Charts' daily bars with the alert price
     database's for every name both hold. It counts days over 0.1% and 1%, days one side lacks, and flags units (×100),
     scale, a level change (an unadjusted split) and one side stopping.

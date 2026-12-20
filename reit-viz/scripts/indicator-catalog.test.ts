@@ -317,6 +317,49 @@ test("Fibonacci's swing skips a missing high or low wherever it sits in the wind
   assert.equal(nearestFibLevel(levels, 10.3)?.ratio, 0.618);
 });
 
+test("Bases' reading on each bar is what Charts' walk on the bars up to it knows, as the engine's base_* read it (gaps plan step 5)", async () => {
+  const { baseReadings, computeBases } = await import("@/lib/bases");
+  // Legs and sideways boxes, now and then a bar poking out of a box and back: bases form, break both ways and fail.
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0), (seed >>> 8) / (1 << 24));
+  const closes: number[] = [];
+  let px = 50;
+  while (closes.length < 900) {
+    const drift = rnd() < 0.5 ? -0.006 : 0.006;
+    for (let j = 0, leg = 30 + Math.floor(rnd() * 50); j < leg; j++) closes.push(Math.round((px *= 1 + drift + (rnd() - 0.5) * 0.02) * 100) / 100);
+    const lvl = px;
+    for (let j = 0, box = 60 + Math.floor(rnd() * 140); j < box; j++) {
+      px = lvl * (1 + (rnd() < 0.02 ? Math.sign(rnd() - 0.5) * 0.09 : (rnd() - 0.5) * 0.08));
+      closes.push(Math.round(px * 100) / 100);
+    }
+  }
+  // Late zeros: past 2% of the closes so far, a series around zero has no bases.
+  for (let i = 700; i < 730; i++) closes[i] = 0;
+  const cfg = { minBars: 40 };
+  const reads = baseReadings(closes, cfg);
+  const kinds = new Set(computeBases(closes.slice(0, 700), cfg).events.map((e) => e.kind));
+  assert.deepEqual([...kinds].sort(), ["confirmed", "down", "failed", "up"], "the series shows every kind of event");
+  let open = 0, none = 0;
+  for (let t = 39; t < closes.length; t += 3) {
+    const { bases, events } = computeBases(closes.slice(0, t + 1), cfg);
+    const r = reads[t];
+    if (r == null) {
+      assert.equal(bases.length + events.length, 0, `bar ${t}: no reading, and Charts draws nothing on the bars up to it`);
+      none++;
+      continue;
+    }
+    const last = bases.at(-1);
+    const ev = events.at(-1);
+    assert.equal(r.brk, ev?.idx === t && ev.kind === "up" ? 1 : ev?.idx === t && ev.kind === "down" ? -1 : 0, `bar ${t}: break`);
+    if (last?.status !== "open") { assert.equal(r.open, false, `bar ${t}: no base open`); continue; }
+    open++;
+    const c = closes[t], pct = (x: number) => (c > 0 ? (x / c) * 100 : NaN); // a bar without a close has no distance
+    assert.deepStrictEqual([r.open, r.bars, r.topPct, r.bottomPct],
+      [true, t - last.startIdx + 1, pct(last.top - c), pct(c - last.bottom)], `bar ${t}: the open base`);
+  }
+  assert.ok(open > 30 && none > 30, `${open} bars in a base, ${none} without a reading`);
+});
+
 test("every group is one of the list's, and every picker item takes its name and group from the list (step 9)", async () => {
   const { ALL_CONDITIONS, CATEGORY_OPTIONS, GROUPED_CATEGORY_OPTIONS } = await import("@/stock-alerts/app/alerts/add/_components/conditionCatalog");
   const { INDICATOR_LIBRARY } = await import("@/stock-alerts/lib/indicator-library");

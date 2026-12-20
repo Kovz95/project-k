@@ -452,6 +452,12 @@ var startRules = map[string]startRule{
 	// CUSUM (cusum.go): an EWMA baseline and sums that go back to 0 only at an alarm
 	"cusum_mean": wholeRule("its baseline and sums carry every bar since the first"),
 	"cusum_vol":  wholeRule("its baseline and sums carry every bar since the first"),
+	// Bases (bases.go): the walk carries one base at a time from the first bar, so a base found then runs on today
+	"base_open":       wholeRule("the walk carries its base from the first bar"),
+	"base_bars":       wholeRule("the walk carries its base from the first bar"),
+	"base_top_pct":    wholeRule("the walk carries its base from the first bar"),
+	"base_bottom_pct": wholeRule("the walk carries its base from the first bar"),
+	"base_break":      wholeRule("the walk carries its base from the first bar"),
 
 	// Running totals, stops, counts, levels: the start never fades
 	"obv":                               wholeRule("a running total: every bar's volume since the start is in it"),
