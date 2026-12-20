@@ -121,3 +121,43 @@ test("source: no hourly reader dates a bar by its UTC or New York time itself", 
   }
   assert.deepEqual(bad, []);
 });
+
+test("3c: the store's forming hour reaches Charts apart from the closed candles, labelled, and goes with the data", async () => {
+  const { fetchIntradayBars, intradayForming } = await import("../client/src/lib/fetchIntradayBars");
+  // dataService's clearAllCaches runs these (it needs a browser to import).
+  const { clearRegisteredCaches } = await import("../client/src/lib/dataCaches");
+  const { formingTitle } = await import("../client/src/lib/chartFrequency");
+  const answer = {
+    ticker: "ZZFORM", interval: "60m", timestamps: [T1], opens: [1], highs: [2], lows: [0.5], closes: [1.5], volumes: [0],
+    days: ["2026-12-17"], source: "store", fetchedAt: "2026-12-17T00:30:00.000Z",
+    forming: { t: T2 * 1000, o: 1.5, h: 1.6, l: 1.4, c: 1.55, v: 10, day: "2026-12-17" },
+  };
+  const realFetch = globalThis.fetch;
+  let asks = 0;
+  globalThis.fetch = (async () => { asks++; return new Response(JSON.stringify(answer), { headers: { "content-type": "application/json" } }); }) as typeof fetch;
+  try {
+    const bars = await fetchIntradayBars("zzform");
+    assert.deepEqual(bars.map((b) => [b.time, b.close, b.day]), [[T1, 1.5, "2026-12-17"]]); // the forming hour isn't a bar
+    assert.deepEqual(intradayForming("ZZFORM"), { time: T2, open: 1.5, high: 1.6, low: 1.4, close: 1.55, volume: 10, day: "2026-12-17" });
+    assert.equal(formingTitle("hourly"), "Hour forming");
+    await fetchIntradayBars("ZZFORM");
+    assert.equal(asks, 1); // cached
+    clearRegisteredCaches(); // a data refresh (the hourly switch moving) drops them
+    assert.equal(intradayForming("ZZFORM"), null);
+    await fetchIntradayBars("ZZFORM");
+    assert.equal(asks, 2);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("3c source: Charts draws the forming hour apart, with epoch-second times, and refetches on new data", () => {
+  const read = (f: string) => fs.readFileSync(path.join(process.cwd(), "client", "src", f), "utf8");
+  const area = read("components/ChartArea.tsx"), pane = read("components/ChartPane.tsx");
+  assert.match(area, /setFormingHours\(\(prev\) => \(\{ \.\.\.prev, \[t\]: intradayForming\(t\) \}\)\)/);
+  assert.match(area, /formingHour=\{freqView/);
+  assert.match(area, /dataRevSeen\.current = dataRev;\s*setIntradayCache\(\{\}\);/);
+  assert.match(pane, /period: "hourly" as const/);
+  assert.match(pane, /time: \(intraday \? Number\(b\.time\) : b\.time\) as Time/);
+  assert.match(pane, /time: \(intraday \? Number\(fp\.time\) : fp\.time\) as Time/);
+});
