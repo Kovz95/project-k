@@ -41,6 +41,11 @@ name: Verify prod (signed in)
 #             WebAssembly: reit-viz/scripts/indicators-check.ts, counts only, never a
 #             name (docs/one-indicator-library-plan.md step 2); its own job, as it
 #             needs the whole client and Go
+#   onesource — one price source, one set of numbers (docs/one-price-source-plan.md
+#             §3.4): for a sample of names, Charts' bars on each timeframe against
+#             the alert price database's, and Charts' last value of every `same`
+#             indicator against what an alert reads: reit-viz/scripts/
+#             onesource-check.ts, counts only, never a name; its own job (Go)
 #   login   — the login itself: wrong password refused, right one signs in,
 #             pages and API locked without it, the bridge works with it,
 #             /healthz open, plain-HTTP :8090 closed
@@ -49,7 +54,7 @@ on:
   workflow_dispatch:
     inputs:
       what:
-        description: "checker | read | si | universe | valuation | prices | bars | clock | indicators | login"
+        description: "checker | read | si | universe | valuation | prices | bars | clock | indicators | onesource | login"
         required: true
         default: login
       action:
@@ -323,3 +328,30 @@ jobs:
         run: node scripts/build-engine.mjs
       - name: Charts' TypeScript against the engine on prod's bars (counts only)
         run: npx tsx --tsconfig tsconfig.json scripts/indicators-check.ts "$VIZ"
+
+  onesource:
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.what == 'onesource'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VIZ: https://45-63-20-126.sslip.io
+      VIZ_PASSWORD: ${{ secrets.VIZ_LOGIN_PASSWORD }}
+    defaults:
+      run:
+        working-directory: reit-viz
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: reit-viz/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: stockalert/go.work
+          cache-dependency-path: "stockalert/**/go.sum"
+      - run: npm ci --no-audit --no-fund
+      - name: Build the engine
+        run: node scripts/build-engine.mjs
+      - name: Charts' bars and indicators against what an alert reads (counts only)
+        run: npx tsx --tsconfig tsconfig.json scripts/onesource-check.ts "$VIZ"

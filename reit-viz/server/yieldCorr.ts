@@ -6,8 +6,9 @@
 // Data: data/yield-corr/data.json — { tickers, timeSeries: [{date, yield2y,
 // yield5y, yield10y, realYield10y, breakeven10y, <TICKER>: adjClose, …}],
 // startDate, endDate, dataPoints, lastUpdated }. Rebuilt daily in-process
-// (buildYieldCorrData) from FRED yields + adjusted closes (FMP when FMP_API_KEY
-// is set, else Yahoo). The dataset is re-read whenever the file changes.
+// (buildYieldCorrData) from FRED yields + adjusted closes from the copy of the
+// alert price store (the hub, server/yahooPrices.ts: one price source). The
+// dataset is re-read whenever the file changes.
 //
 // Endpoints (all GET unless noted):
 //   /api/yc/dashboard?window=W&ticker=T   /api/yc/sector-heatmap   /api/yc/curve-ranking
@@ -17,7 +18,6 @@
 import type { Express } from "express";
 import fs from "fs";
 import path from "path";
-import https from "https";
 import { execFileSync } from "child_process";
 import { fetchYahooPrices } from "./yahooPrices";
 import { DATA_MODES, modeDataDir, getActiveMode, onDataModeChanged, type DataMode } from "./dataMode";
@@ -541,76 +541,25 @@ function cached<T>(key: string, build: () => T): T {
 
 // ---------- Data build (FRED yields + adjusted closes) ----------
 let building: Promise<void> | null = null;
-let lastBuild: { at: string; ok: boolean; message: string; providers?: { fmp: number; yahoo: number; fmpTail?: number } } | null = null;
-// Which source actually supplied each ticker's closes in the current build —
-// FMP's legacy v3 endpoint can stop answering and the Yahoo fallback is
-// silent, so the counts make that visible in /api/yc/health.
-let providerCounts = { fmp: 0, yahoo: 0, fmpTail: 0 };
+let lastBuild: { at: string; ok: boolean; message: string; providers?: { store: number; none: number } } | null = null;
+// How many tickers the copy of the store priced in the current build, and how many it had no prices for (shown in
+// /api/yc/health and Data Management's source health).
+let providerCounts = { store: 0, none: 0 };
 
-function httpsGet(url: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const req = https.get(url, { headers: { "User-Agent": "reit-viz-yc" } }, (res) => {
-      let buf = "";
-      res.on("data", (c) => (buf += c));
-      res.on("end", () => (res.statusCode === 200 ? resolve(buf) : reject(new Error(`${res.statusCode}`))));
-    });
-    req.setTimeout(45000, () => req.destroy(new Error("timeout")));
-    req.on("error", reject);
-  });
-}
-
-// Tail refresh: with the previous build's closes for a ticker, ask FMP only for
-// the bars from TAIL_OVERLAP_DAYS before its last stored date instead of the
-// full history since START_DATE. Adjusted closes shift retroactively on
-// distributions, so the overlap is checked first (stored values are rounded to
-// cents); any mismatch, or too little overlap, re-downloads the full history.
-const TAIL_OVERLAP_DAYS = 14;
-
-async function fmpCloses(ticker: string, fmpKey: string, from: string): Promise<Map<string, number>> {
+/** A ticker's adjusted closes from START_DATE, from the copy of the alert price store (the hub: adjusted by its
+ *  dividends, docs/one-price-source-plan.md). Before step 8 part 4 it asked FMP's daily history itself and fell
+ *  back to Yahoo; the copy answers from disk, so the whole span is read each build (adjusted closes move at every
+ *  dividend, so a stored tail would go stale). */
+async function fetchCloses(ticker: string): Promise<Map<string, number>> {
   const m = new Map<string, number>();
-  const raw = JSON.parse(await httpsGet(`https://financialmodelingprep.com/api/v3/historical-price-full/${encodeURIComponent(ticker)}?from=${from}&apikey=${fmpKey}`));
-  for (const h of raw?.historical ?? []) if (h?.date && Number.isFinite(h.adjClose)) m.set(h.date, h.adjClose);
-  return m;
-}
-
-function mergeTail(prev: Map<string, number>, tail: Map<string, number>): Map<string, number> | null {
-  if (tail.size === 0) return null;
-  const prevDates = [...prev.keys()].sort();
-  const lastDate = prevDates[prevDates.length - 1];
-  const cut = [...tail.keys()].sort()[0];
-  let compared = 0;
-  for (const [d, v] of tail) {
-    if (d >= lastDate) continue; // newest stored bar may have been revised since
-    const old = prev.get(d);
-    if (old == null) continue;
-    if (Math.abs(Math.round(v * 100) / 100 - old) > 0.011) return null;
-    compared++;
+  try {
+    const y = await fetchYahooPrices(ticker);
+    y.dates.forEach((d, i) => { if (d >= START_DATE && Number.isFinite(y.adjCloses[i])) m.set(d, y.adjCloses[i]); });
+  } catch (e) {
+    providerCounts.none++;
+    throw e;
   }
-  if (compared < 2) return null;
-  const merged = new Map<string, number>();
-  for (const d of prevDates) if (d < cut) merged.set(d, prev.get(d)!);
-  for (const [d, v] of tail) merged.set(d, v);
-  return merged;
-}
-
-async function fetchCloses(ticker: string, fmpKey: string, prev?: Map<string, number>): Promise<Map<string, number>> {
-  if (fmpKey) {
-    try {
-      if (prev && prev.size > 0) {
-        const lastDate = [...prev.keys()].sort().pop()!;
-        const from = new Date(Date.parse(`${lastDate}T00:00:00Z`) - TAIL_OVERLAP_DAYS * 86400000).toISOString().slice(0, 10);
-        const merged = mergeTail(prev, await fmpCloses(ticker, fmpKey, from));
-        if (merged) { providerCounts.fmp++; providerCounts.fmpTail++; return merged; }
-      }
-      const m = await fmpCloses(ticker, fmpKey, START_DATE);
-      if (m.size > 0) { providerCounts.fmp++; return m; }
-    } catch { /* fall through to Yahoo */ }
-  }
-  const m = new Map<string, number>();
-  providerCounts.yahoo++;
-  // Yahoo's own cache refresh is incremental (yahooPrices refreshTail).
-  const y = await fetchYahooPrices(ticker, true);
-  y.dates.forEach((d, i) => { if (d >= START_DATE && Number.isFinite(y.adjCloses[i])) m.set(d, y.adjCloses[i]); });
+  providerCounts.store++;
   return m;
 }
 
@@ -624,8 +573,7 @@ export function buildYieldCorrData(mode?: DataMode): Promise<void> {
   building = (async () => {
     const t0 = Date.now();
     const outPath = dataPath(mode);
-    const fmpKey = process.env.FMP_API_KEY || "";
-    providerCounts = { fmp: 0, yahoo: 0, fmpTail: 0 };
+    providerCounts = { store: 0, none: 0 };
     try {
       // FRED blackholes node's HTTPS client but serves curl fine — shell out.
       const csv = execFileSync("curl", ["-s", "--max-time", "90", "--fail",
@@ -640,21 +588,9 @@ export function buildYieldCorrData(mode?: DataMode): Promise<void> {
 
       const uni = ycUniverse(mode);
       const TICKERS = uni.tickers;
-      // Previous build's closes per ticker — the base each tail refresh merges onto
-      // (an inactive mode's file is read directly; dataset() caches the active one).
-      let prevDs: Dataset | null = null;
-      if (mode && mode !== getActiveMode()) { try { prevDs = JSON.parse(fs.readFileSync(outPath, "utf8")); } catch { prevDs = null; } }
-      else prevDs = dataset();
-      const prevCloses = new Map<string, Map<string, number>>();
-      for (const t of prevDs?.tickers ?? []) {
-        const m = new Map<string, number>();
-        for (const row of prevDs!.timeSeries) if (row[t] != null) m.set(row.date, row[t] as number);
-        prevCloses.set(t, m);
-      }
       const px = new Map<string, Map<string, number>>();
       for (const t of TICKERS) {
-        try { px.set(t, await fetchCloses(t, fmpKey, prevCloses.get(t))); } catch (e: any) { console.error(`[yc] ${t} failed: ${e.message}`); px.set(t, new Map()); }
-        await new Promise((r) => setTimeout(r, fmpKey ? 250 : 400));
+        try { px.set(t, await fetchCloses(t)); } catch (e: any) { console.error(`[yc] ${t} failed: ${e.message}`); px.set(t, new Map()); }
       }
 
       // Rows = VNQ trading days (the anchor series); yields forward-filled.
@@ -690,7 +626,7 @@ export function buildYieldCorrData(mode?: DataMode): Promise<void> {
       if (fs.existsSync(outPath)) fs.copyFileSync(outPath, outPath + ".bak");
       fs.writeFileSync(outPath + ".tmp", JSON.stringify(next));
       fs.renameSync(outPath + ".tmp", outPath);
-      lastBuild = { at: new Date().toISOString(), ok: true, message: `${timeSeries.length} rows → ${next.endDate} — closes via FMP ${providerCounts.fmp} (${providerCounts.fmpTail} tail-only), Yahoo fallback ${providerCounts.yahoo} — in ${Math.round((Date.now() - t0) / 1000)}s`, providers: { ...providerCounts } };
+      lastBuild = { at: new Date().toISOString(), ok: true, message: `${timeSeries.length} rows → ${next.endDate} — closes from the store ${providerCounts.store}, no prices ${providerCounts.none} — in ${Math.round((Date.now() - t0) / 1000)}s`, providers: { ...providerCounts } };
       console.log(`[yc] data rebuilt: ${lastBuild.message}`);
     } catch (e: any) {
       lastBuild = { at: new Date().toISOString(), ok: false, message: e.message };
