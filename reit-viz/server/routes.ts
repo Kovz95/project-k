@@ -5618,7 +5618,7 @@ export async function registerRoutes(server: Server, app: Express) {
       if (!Array.isArray(tickers) || tickers.length === 0) {
         return res.status(400).json({ error: "Body must include tickers: string[]" });
       }
-      const BAR_FIELDS = ["opens", "highs", "lows", "closes", "adjCloses", "volumes"] as const;
+      const { BAR_FIELDS, barsRow } = await import("./bars/bulkRows");
       const want = Array.isArray(fields) ? BAR_FIELDS.filter((f) => (fields as unknown[]).includes(f)) : [...BAR_FIELDS];
       const from = typeof since === "string" ? since : "";
       const { readCachedPrices } = await import("./yahooPrices");
@@ -5626,23 +5626,11 @@ export async function registerRoutes(server: Server, app: Express) {
       const lastBar: Record<string, string> = {};
       const missing: string[] = [];
       const fill = (sym: string, data: Awaited<ReturnType<typeof fetchYahooPricesPaced>> | null) => {
-        if (!data?.dates?.length) { missing.push(sym); return; }
-        // Yahoo pads dead names with zero-volume repeats of the last close.
-        let end = data.dates.length;
-        if (data.volumes?.length === end) {
-          const floor = Math.max(0, end - 15);
-          while (end > floor && !(data.volumes[end - 1] > 0)) end--;
-        }
-        if (end === 0) { missing.push(sym); return; }
-        let start = 0;
-        if (from) while (start < end && data.dates[start] < from) start++;
-        const row: Record<string, unknown> = { dates: data.dates.slice(start, end) };
-        for (const f of want) {
-          const col = (f === "adjCloses" && data.adjCloses?.length !== data.dates.length ? data.closes : data[f]) as number[] | undefined;
-          if (Array.isArray(col)) row[f] = col.slice(start, end);
-        }
-        results[sym] = row;
-        lastBar[sym] = data.dates[end - 1];
+        // The store's final bars, to the last one (bars/bulkRows.ts: no zero-volume tail is trimmed since step 8 part 3b).
+        const r = data ? barsRow(data, from, want) : null;
+        if (!r) { missing.push(sym); return; }
+        results[sym] = r.row;
+        lastBar[sym] = r.last;
       };
       // Good names never wait on bad ones: warm names answer now, cold names get
       // a short budget, and any still going come back `pending` while their
@@ -5690,25 +5678,14 @@ export async function registerRoutes(server: Server, app: Express) {
       }
       const d = Math.min(Math.max(Math.floor(Number(days)) || 80, 10), 300);
       const { readCachedPrices } = await import("./yahooPrices");
+      const { closesTail } = await import("./bars/bulkRows");
       const results: Record<string, { dates: string[]; closes: number[] }> = {};
       for (const raw of (tickers as string[]).slice(0, 250)) {
         const sym = String(raw).toUpperCase();
         const data = readCachedPrices(sym);
-        if (!data || !Array.isArray(data.dates) || data.dates.length === 0) continue;
-        const closes = data.adjCloses?.length === data.dates.length ? data.adjCloses : data.closes;
-        if (!Array.isArray(closes)) continue;
-        // A dead or halted listing can end in zero-volume repeats of its last real
-        // close (Yahoo padded EQR/AVB→VMRK 2026-08-17 so) — trim that phantom tail
-        // (bounded) so consumers see the series end at the last REAL bar and can
-        // flag staleness honestly.
-        let end = data.dates.length;
-        if (Array.isArray(data.volumes) && data.volumes.length === data.dates.length) {
-          const floor = Math.max(0, end - 15);
-          while (end > floor && !(data.volumes[end - 1] > 0)) end--;
-        }
-        if (end === 0) continue;
-        const n = Math.min(d, end);
-        results[sym] = { dates: data.dates.slice(end - n, end), closes: closes.slice(end - n, end) };
+        // To the last bar: the zero-volume tail trim was Yahoo's (bars/bulkRows.ts).
+        const tail = data ? closesTail(data, d) : null;
+        if (tail) results[sym] = tail;
       }
       res.json({ days: d, results });
     } catch (e: any) {

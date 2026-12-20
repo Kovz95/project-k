@@ -1349,6 +1349,9 @@ Each step follows the usual pattern:
        which agree by construction, so the report is about the workbook names. Its `charts` value is `store`
        (`yahoo` in an older report).
      - **The universe's priced rule** is on once the copy has synced.
+     - **The bulk routes** (`/api/yahoo-prices/bars`, `/closes`; `server/bars/bulkRows.ts`) send each series to its
+       last bar. Their trim of up to 15 zero-volume newest bars was for Yahoo's padding of dead names; on the store it
+       cut the newest 15 bars off every FX rate and index (volume 0), so it is deleted.
      - **Yahoo's old files** (`data/yahoo-cache`, `data/intraday-store`, `data/yahoo-intraday-cache`) are deleted a
        minute after start-up (`server/bars/retireYahoo.ts`, counted in `/api/bars/source`' `yahooRetired`).
      - **What keeps the name:** `/api/yahoo-prices*`, `/api/yahoo-search`, `fetchYahooPrices` and the other readers'

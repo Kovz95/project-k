@@ -19,6 +19,7 @@ import { FMP_QUOTE_BATCH, fmpQuotes, marketStateOf } from "../server/bars/quotes
 import { currencyUnit } from "../server/adv";
 import { resetSourceSwitchForTests, setWorkbookSwitch, sourceStamp, sourceSwitch } from "../server/bars/switch";
 import { exchangeOf } from "../server/bars/periodsCheck";
+import { BAR_FIELDS, barsRow, closesTail } from "../server/bars/bulkRows";
 import { fetchYahooPrices, fetchYahooPricesPaced, readCachedPrices, setStorePriceSource, type YahooPriceData } from "../server/yahooPrices";
 
 const close = (a: number, b: number, tol = 1e-12) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
@@ -264,6 +265,25 @@ test("ADV's currency units: pence, Johannesburg's cents and Tel Aviv's agorot ar
     { major: "GBP", per: 100 }, { major: "GBP", per: 100 }, { major: "ZAR", per: 100 }, { major: "ILS", per: 100 },
     { major: "USD", per: 1 }, { major: "USD", per: 1 }, { major: "USD", per: 1 }, { major: "JPY", per: 1 }, { major: "USD", per: 1 },
   ]);
+});
+
+test("the bulk routes send a store FX series to its last bar: its zero volumes trim nothing", () => {
+  const dates = Array.from({ length: 40 }, (_, i) => new Date(Date.UTC(2026, 9, 1 + i)).toISOString().slice(0, 10));
+  const c = dates.map((_, i) => 1.25 + i / 1000);
+  const fx: YahooPriceData = { ticker: "GBPUSD=X", dates, opens: c, highs: c, lows: c, closes: c, adjCloses: c, volumes: dates.map(() => 0), fetchedAt: "", source: "store" };
+  const r = barsRow(fx, dates[10], BAR_FIELDS)!;
+  assert.equal(r.last, dates[39]);
+  assert.deepEqual([(r.row.dates as string[]).length, (r.row.dates as string[]).at(-1), (r.row.closes as number[]).at(-1), (r.row.volumes as number[]).at(-1)], [30, dates[39], c[39], 0]);
+  assert.deepEqual(Object.keys(barsRow(fx, "", ["closes"])!.row), ["dates", "closes"]);
+  const t = closesTail(fx, 20)!;
+  assert.deepEqual([t.dates.length, t.dates.at(-1), t.closes.at(-1)], [20, dates[39], c[39]]);
+  // Adjusted closes fall back to the closes when they don't line up; no bar, no row.
+  assert.deepEqual((barsRow({ ...fx, adjCloses: [] }, "", ["adjCloses"])!.row.adjCloses as number[]).at(-1), c[39]);
+  assert.equal(barsRow({ ...fx, dates: [] }, "", BAR_FIELDS), null);
+  assert.equal(closesTail({ ...fx, dates: [] }, 5), null);
+  // routes.ts trims no zero-volume tail any more.
+  const src = fs.readFileSync(path.resolve("server/routes.ts"), "utf8");
+  assert.doesNotMatch(src, /volumes\[end - 1\] > 0/);
 });
 
 test("every reader asks the store: the cached reader, the async reader and the paced one", async () => {
