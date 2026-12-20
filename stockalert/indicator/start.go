@@ -449,6 +449,9 @@ var startRules = map[string]startRule{
 	"fib_direction": windowOfParam("lookback", 252, -1),
 	"fib_depth":     windowOfParam("lookback", 252, -1),
 	"fib_nearest":   windowOfParam("lookback", 252, -1),
+	// CUSUM (cusum.go): an EWMA baseline and sums that go back to 0 only at an alarm
+	"cusum_mean": wholeRule("its baseline and sums carry every bar since the first"),
+	"cusum_vol":  wholeRule("its baseline and sums carry every bar since the first"),
 
 	// Running totals, stops, counts, levels: the start never fades
 	"obv":                               wholeRule("a running total: every bar's volume since the start is in it"),

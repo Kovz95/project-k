@@ -211,7 +211,9 @@ first line still names the Next file they came from. How it fits together:
     Smooth) is `ha_color` / `ha_flip` / `ha_streak` (`indicator/heikin_ashi.go`), and its Fibonacci Levels' 252-bar
     swing is `fib_direction` / `fib_depth` / `fib_nearest` (`indicator/fib.go`; Charts' levels are `fibLevelPrices`).
     Both open in Charts as their switch, which a hand-off `flag` now carries settings to (`flagSetting`), beside the
-    engine's line.
+    engine's line. Batch 2 (start-dependent) part 1: Charts' Change Points (CUSUM) is `cusum_mean` / `cusum_vol`
+    (`indicator/cusum.go`), whole-history (the start rule makes an alert load every stored bar), each bar judged on the
+    bars up to it on both sides (Charts' old 40-point gate is gone).
     **Price sources** (step 2): Data Management's "Price sources" panel compares Charts' daily bars with the alert price
     database's for every name both hold. It counts days over 0.1% and 1%, days one side lacks, and flags units (×100),
     scale, a level change (an unadjusted split) and one side stopping.

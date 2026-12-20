@@ -151,7 +151,9 @@ export function computeKalmanHedge(y: number[], x: number[], delta = 1e-4): Kalm
 // Two-sided Page CUSUM on standardized log returns against a LAGGED EWMA
 // baseline (halflife `baselineHl` bars): mean shifts via z, volatility shifts
 // via (z²−1)/√2. Alarm at S > h with drift k; alarms reset the statistics and
-// start a short refractory window so one break doesn't spray markers.
+// start a short refractory window so one break doesn't spray markers. Each bar
+// is judged on the bars up to it: the alert engine's cusum_mean / cusum_vol
+// (stockalert/indicator/cusum.go) are these alarms, number for number.
 
 export type ChangePointKind = "meanUp" | "meanDown" | "volUp" | "volDown";
 export interface ChangePoint { time: string; kind: ChangePointKind }
@@ -165,7 +167,8 @@ export function computeCusumChangePoints(
   const pts = closes.filter((p) => Number.isFinite(p.value) && p.value > 0);
   const n = pts.length;
   const cps: ChangePoint[] = [];
-  if (n < 40) return cps;
+  // No gate on the series' length: one (under 40 points, nothing) made a bar's alarm depend on how many bars came after.
+  if (n < 2) return cps;
 
   const alpha = 1 - Math.exp(-Math.LN2 / Math.max(5, baselineHl));
   let mu = 0, va = 0;

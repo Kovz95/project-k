@@ -487,6 +487,11 @@ const CONDITION_ROWS: Omit<SearchableEntry, "categoryLabel">[] = [
   { category: "fibonacci", type: "fib_golden",      label: "In the Golden Zone (50–61.8% Back)" },
   { category: "fibonacci", type: "fib_depth_level", label: "Retracement Depth vs Level" },
   { category: "fibonacci", type: "fib_nearest",     label: "Nearest Level Is" },
+  // Charts' Change Points (CUSUM): an alarm on this bar (indicator-gaps-plan.md step 5)
+  { category: "cusum", type: "cusum_mean_up",   label: "Mean Shift Up (μ+)" },
+  { category: "cusum", type: "cusum_mean_down", label: "Mean Shift Down (μ−)" },
+  { category: "cusum", type: "cusum_vol_up",    label: "Volatility Up (σ+)" },
+  { category: "cusum", type: "cusum_vol_down",  label: "Volatility Down (σ−)" },
   // TTM Squeeze
   { category: "squeeze", type: "squeeze_on",         label: "Squeeze On (compressed)" },
   { category: "squeeze", type: "squeeze_off",        label: "Squeeze Off (expanded)" },

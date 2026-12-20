@@ -624,3 +624,30 @@ list entries go from `never` to `same`, and Add Alert gains a condition for each
   a bar without a close is as if it weren't there (Heikin-Ashi, three smoothings), and that a missing high or low first
   in the window or inside it is skipped (Fibonacci); `indicator-catalog` holds Charts' swing to the same rule. Both Go
   tests fail on the old rules.
+
+### Step 5 part 1 (gap 4, batch 2: CUSUM), 2026-12-20: built
+
+Charts' Change Points (CUSUM) is read as the alert engine's `cusum_mean` and `cusum_vol` (`stockalert/indicator/cusum.go`),
+Charts' numbers to the bit, and the list's `cusum` entry goes from `never` to `same`. It is the first of batch 2's
+start-dependent tools, and the one-price-source plan made it simple: the alarms carry every bar since the first, and
+both sides now read every name from its first stored bar.
+- **The readings:** `cusum_mean` is Charts' μ+ (1) and μ− (-1), `cusum_vol` its σ+ and σ− markers; 0 on a bar the
+  CUSUM tests without an alarm (refractory bars included), no reading in its 30-return warm-up or on a bar without a
+  close above 0. `k`, `h` and `baseline` are Charts' Drift k, Threshold h and Baseline HL, positional in that order.
+- **The whole history:** the start rule is "whole", so `expr.RequiredBars` gives an alert using it every stored bar,
+  the bars Charts draws it on.
+- **A fix on Charts' side:** it drew nothing on a series under 40 points, so a new listing's first alarms appeared
+  only once it had 40, after the fact. The gate is gone: each bar is judged on the bars up to it, on both sides
+  (`TestCusumReadsEachBarOnTheBarsUpToIt` cuts the series at seven bars, 39 among them). A chart of 40 points or more
+  doesn't change.
+- **A frozen price (E1):** once the close hasn't moved for 31 returns (the warm-up's length), `cusum_vol` has no
+  reading. Each return is then 0 against a baseline decaying toward none, so its σ− alarms measure nothing; on a price
+  frozen from the start they would fire every 30 bars on the 1e-10 floor. Charts, which draws CUSUM in TypeScript,
+  still marks them (E1's "the rest still holds a value"). `cusum_mean` reads 0 there, an event that doesn't happen.
+- **Add Alert:** Mean Shift Up / Down and Volatility Up / Down, with k, h and the baseline. Signals read a mean shift up
+  as up; a volatility shift has no direction. `ui_conditions_test.go` checks the alarms as rare (every bar a full
+  window reaches). σ− at the defaults needs about 24 very quiet bars in a row, which none of its three series has, so
+  it is excused there with that reason; the parity cases hold σ− to Charts'.
+- **Proof:** 8 parity cases from `computeCusumChangePoints` at three settings (the defaults written both ways), with alarms both ways on every set (up to
+  29 μ+ and 23 μ− on the cent-priced one). Go: `TestCusumLeavesOutAMissingClose` (a NaN or 0 close is as if the bar
+  weren't there) and the cut-series test.

@@ -88,6 +88,8 @@ export type ConditionCategory =
   // Charts' Heikin-Ashi and Fibonacci Levels, read as numbers (indicator-gaps-plan.md step 4)
   | "heikin_ashi"
   | "fibonacci"
+  // Charts' Change Points (CUSUM), its alarms (indicator-gaps-plan.md step 5)
+  | "cusum"
   | "squeeze"
   | "indicator_cross"
   | "converging"
@@ -1002,6 +1004,10 @@ export type ConditionParams = {
   fibLevel?: number;
   fibLevel2?: number;
   fibRatio?: string; // the level nearest the close: "0", "0.236", … "2.618" (FIB_RATIOS)
+  // CUSUM change points (Charts' Drift k, Threshold h, Baseline HL)
+  cusumK?: number;
+  cusumH?: number;
+  cusumBase?: number;
   // TTM Squeeze
   sqBbLength?: number;
   sqBbMult?: number;
@@ -3450,6 +3456,21 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
           return "";
       }
     }
+    case "cusum": {
+      const args = `${params.cusumK ?? 0.5}, ${params.cusumH ?? 5}, ${params.cusumBase ?? 100}`;
+      switch (type) {
+        case "cusum_mean_up":
+          return `cusum_mean(${args})[-1] > 0`;
+        case "cusum_mean_down":
+          return `cusum_mean(${args})[-1] < 0`;
+        case "cusum_vol_up":
+          return `cusum_vol(${args})[-1] > 0`;
+        case "cusum_vol_down":
+          return `cusum_vol(${args})[-1] < 0`;
+        default:
+          return "";
+      }
+    }
     case "frac_diff": {
       // At a small d the line keeps the price's level, so it is read against itself: a level means something on one stock.
       const ind = `frac_diff(${params.fdD ?? 0.4})`;
@@ -3670,7 +3691,7 @@ export function conditionEntryLabel(entry: ConditionEntry): string {
     "coppock", "elder_ray", "klinger", "hist_vol", "squeeze",
     "bb_pctb", "bb_width", "drawdown", "eff_ratio", "vhf",
     "minmax", "iqr_pos", "rank_roc", "pctl_disp", "persistence",
-    "reg_slope", "reg_resid", "hurst", "half_life", "autocorr", "trend_template", "frac_diff", "heikin_ashi", "fibonacci",
+    "reg_slope", "reg_resid", "hurst", "half_life", "autocorr", "trend_template", "frac_diff", "heikin_ashi", "fibonacci", "cusum",
     "indicator_cross", "converging", "rolling_extreme", "indicator_trend", "arithmetic", "event_timing",
     "indicator_response",
     "td_demarker", "td_rei", "td_sequential", "td_tdst", "td_combo",

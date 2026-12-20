@@ -581,6 +581,11 @@ export function resolveParamsForAdd(
     if (p.haSmooth !== "none") p.haPeriod = p.haPeriod ?? 10;
     if (type === "ha_streak_green" || type === "ha_streak_red") p.haStreak = p.haStreak ?? 3;
   }
+  if (category === "cusum") {
+    p.cusumK = p.cusumK ?? 0.5;
+    p.cusumH = p.cusumH ?? 5;
+    p.cusumBase = p.cusumBase ?? 100;
+  }
   if (category === "fibonacci") {
     p.fibLookback = p.fibLookback ?? 252;
     if (type === "fib_depth_level") level("fibOperator", "fibLevel", "fibLevel2", ">=", 61.8, 78.6);

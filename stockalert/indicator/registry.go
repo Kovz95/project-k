@@ -292,6 +292,9 @@ func newBaseRegistry() *Registry {
 	r.Register("fib_direction", FibDirection)
 	r.Register("fib_depth", FibDepth)
 	r.Register("fib_nearest", FibNearest)
+	// Charts' start-dependent tools (step 5): the CUSUM change points' alarms (cusum.go)
+	r.Register("cusum_mean", CusumMean)
+	r.Register("cusum_vol", CusumVol)
 
 	// Generic transforms (transforms.go) — operate on any nested indicator/column
 	r.Register("crossover", Crossover)

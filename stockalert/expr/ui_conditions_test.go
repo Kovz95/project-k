@@ -49,6 +49,9 @@ const (
 var uiConditionsRare = map[string]string{
 	"td_combo/buy_combo":         "a TD Combo buy completes (13) a few times a year at most",
 	"td_combo/buy_combo_reaches": "a TD Combo buy count reaches 12 a few times a year at most",
+	"cusum/cusum_mean_up":        "a CUSUM alarm at the default threshold (5σ of drift-adjusted sums) comes a few times a year at most",
+	"cusum/cusum_mean_down":      "a CUSUM alarm at the default threshold (5σ of drift-adjusted sums) comes a few times a year at most",
+	"cusum/cusum_vol_up":         "a CUSUM alarm at the default threshold (5σ of drift-adjusted sums) comes a few times a year at most",
 }
 
 // Conditions allowed to hold on none of the bars checked, and why. A new entry
@@ -57,6 +60,9 @@ var uiConditionsNeverHold = map[string]string{
 	"price/price_equals": "the close exactly 100.00",
 	"kalman_roc_stoch/krs_above_60": "the line is (ROC% + Stochastic %D) ÷ 2, so above 60 needs a 9-bar rise of over 20% " +
 		"at the top of the range; the test's series peak at 59",
+	"cusum/cusum_vol_down": "σ− needs volatility under its baseline for weeks: the sum gains (1 − z²) ÷ √2 − k a bar, at most 0.21 " +
+		"at k 0.5 (a bar with no move), so h 5 takes 24 such bars in a row; the test's series never quiet down that long. " +
+		"The parity fixture's cusum_vol cases at k 0.3, h 3 hold its σ− alarms to Charts'",
 }
 
 // Conditions allowed to hold on every bar checked, and why.

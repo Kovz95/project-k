@@ -575,6 +575,16 @@ const CURATED_LIBRARY: { group: string; indicators: CuratedEntry[] }[] = [
         ],
       },
       {
+        key: "cusum",
+        description: "Charts' Change Points (CUSUM): each bar's log return, standardized against an average of the returns before it (its baseline, half-life 100 bars), feeds running sums for a shift in the mean and one in the volatility, each losing k a bar; one above h is an alarm, after which the sums start again and the next 5 bars test nothing. The sums carry every bar since the first, so an alert reads the name's whole stored history, as Charts draws it.",
+        signals: [
+          { value: "cusum_mean_up", label: "Mean Shift Up (μ+)", example: "cusum_mean(0.5, 5, 100)[-1] > 0" },
+          { value: "cusum_mean_down", label: "Mean Shift Down (μ−)", example: "cusum_mean(0.5, 5, 100)[-1] < 0" },
+          { value: "cusum_vol_up", label: "Volatility Up (σ+)", example: "cusum_vol(0.5, 5, 100)[-1] > 0" },
+          { value: "cusum_vol_down", label: "Volatility Down (σ−)", example: "cusum_vol(0.5, 5, 100)[-1] < 0" },
+        ],
+      },
+      {
         key: "fibonacci",
         description: "Charts' Fibonacci Levels' swing: the highest high and lowest low of the last 252 bars, up when the high came after the low. Depth is how far the close has come back from the later end, as a % of the swing (0 at it, 61.8 at the 61.8% level, 100 back at the start); the nearest level is the Fib screener's, extensions included. An alert loads about 280 daily or 285 weekly bars.",
         signals: [
