@@ -85,8 +85,9 @@ export function splitFormingSeries<T extends TimeValue>(points: T[], freq: "week
   return splitForming(points, freq, rule);
 }
 
-/** The bar size a forming bar is: today's session (from the live quote, lib/liveBar.ts), or a week or month. */
-export type FormingPeriod = "daily" | "weekly" | "monthly";
+/** The bar size a forming bar is: the hour in progress on a 1H chart (the alert store's forming candle), today's
+ *  session (from the live quote, lib/liveBar.ts), or a week or month. */
+export type FormingPeriod = "hourly" | "daily" | "weekly" | "monthly";
 /** A price line's point still forming, kept beside its finished points (PlottedSeries.forming). */
 export type FormingPoint = { time: string; value: number; period: FormingPeriod };
 /** The candle still forming, kept beside the finished ones. */
@@ -94,7 +95,7 @@ export type FormingCandle = { bar: OhlcBar; period: FormingPeriod };
 
 /** The label a forming bar carries on the chart. */
 export function formingTitle(period: FormingPeriod): string {
-  return period === "daily" ? "Day forming" : period === "weekly" ? "Week forming" : "Month forming";
+  return period === "hourly" ? "Hour forming" : period === "daily" ? "Day forming" : period === "weekly" ? "Week forming" : "Month forming";
 }
 
 /** The pane's candle still forming once today's session so far (lib/liveBar.ts `LiveBar`) is in it: on a daily pane
@@ -107,7 +108,7 @@ export function withLiveBar(
   finalBars: OhlcBar[] | null | undefined,
   forming: FormingCandle | null,
   live: { time: string; open: number; high: number; low: number; close: number; volume?: number } | null | undefined,
-  period: FormingPeriod,
+  period: Exclude<FormingPeriod, "hourly">,
 ): FormingCandle | null {
   if (!live) return forming;
   const lastFinal = finalBars?.length ? String(finalBars[finalBars.length - 1].time) : "";

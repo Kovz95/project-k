@@ -1068,6 +1068,21 @@ Each step follows the usual pattern:
            - Warm-up (`action=hourly-warm`, 3 minutes): of the 112 names viz's own hourly store holds, 108 were filled
              and 4 the store doesn't keep. None failed.
      - **3c, the forming hour apart** on Charts (F1): drawn hollow, "Hour forming", never read by an indicator.
+       - As built:
+         - The store's answer sends the hour in progress apart (`forming`). `fetchIntradayBars` keeps it beside the
+           name's bars (`intradayForming(ticker)`), never among them, so no indicator or research page reads it.
+         - ChartArea keeps each name's (`formingHours`) and hands the candles' pane its own (`formingHour`).
+         - ChartPane draws it as a forming bar of period `hourly`, the way 2a draws the week or month still forming:
+           - a hollow candle, or a dot after the price line;
+           - titled "Hour forming", with the pane's `pane-forming-<id>` tag;
+           - its time an epoch second, as every 1H time is;
+           - only after the last closed candle.
+         - It is the hour as of the fetch: Charts fetches a name's 1H bars once, as before.
+         - ChartArea now fetches them again when the data stamp moves (`useDataRev`), so a 1H chart follows the
+           switch.
+         - Names Yahoo answers keep Yahoo's own last bar, forming or not, until step 8.
+         - Tests: `hourly-store` (the fetcher keeps the forming hour apart and drops it with the data; the source
+           draws it with epoch-second times).
      - **3d, retire** `data/intraday-store` and the FMP half of `server/intradayPrices.ts`, once the switch has held.
 8. **Close it:** Yahoo removed; the source test; `what=onesource`; this doc's "as built", CLAUDE.md, and the gaps
    plan's steps 4–7 rebased on the one store.

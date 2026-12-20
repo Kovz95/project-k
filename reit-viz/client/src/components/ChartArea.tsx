@@ -15,7 +15,8 @@ import { isMacroSeries, snapMacroOntoAxis } from "@/lib/macroOverlay";
 import { reportedEarningsDates } from "@/lib/reportedEarnings";
 import { reportedExDividendDates } from "@/lib/reportedExDividends";
 import { getChartSignals, onChartSignals, clearChartSignals } from "@/lib/chartBridge";
-import { fetchIntradayBars, type IntradayBar } from "@/lib/fetchIntradayBars";
+import { fetchIntradayBars, intradayForming, type IntradayBar } from "@/lib/fetchIntradayBars";
+import { useDataRev } from "@/lib/dataRefresh";
 import {
   downsampleSeries,
   downsampleOhlc,
@@ -1256,6 +1257,18 @@ export default function ChartArea({
   // ── Price-bar frequency (chartConfig.frequency): hourly / daily / weekly / monthly ──
   const frequency: ChartFrequency = (chartConfig.frequency as ChartFrequency) ?? "daily";
   const [intradayCache, setIntradayCache] = useState<Record<string, IntradayBar[]>>({});
+  // The hour still forming, per name: the alert store answers it apart from the closed candles (one-price-source
+  // plan step 7 part 3c). Drawn apart by the pane ("Hour forming"), never in `intradayCache`, so no indicator reads it.
+  const [formingHours, setFormingHours] = useState<Record<string, IntradayBar | null>>({});
+  // New data under the page (the hourly switch moving among it): the bars are fetched again.
+  const dataRev = useDataRev();
+  const dataRevSeen = useRef(dataRev);
+  useEffect(() => {
+    if (dataRevSeen.current === dataRev) return;
+    dataRevSeen.current = dataRev;
+    setIntradayCache({});
+    setFormingHours({});
+  }, [dataRev]);
   useEffect(() => {
     if (frequency !== "hourly") return;
     let alive = true;
@@ -1271,6 +1284,7 @@ export default function ChartArea({
       fetchIntradayBars(t).then((bars) => {
         if (!alive || !bars.length) return;
         setIntradayCache((prev) => (prev[t] ? prev : { ...prev, [t]: bars }));
+        setFormingHours((prev) => ({ ...prev, [t]: intradayForming(t) }));
       });
     }
     return () => { alive = false; };
@@ -1443,6 +1457,8 @@ export default function ChartArea({
       seriesByPane: sbp,
       ohlcFor: (_ohlc: any[], paneTicker?: string) =>
         paneTicker === activeTicker ? intradayToOhlc(axis) : [],
+      // The candles' hour in progress (the pane whose candles are the axis's).
+      formingFor: (paneTicker?: string) => (paneTicker && paneTicker === activeTicker ? formingHours[activeTicker] ?? null : null),
       earnings: (dates: string[]) => datesToAxisTimestamps(dates, axis) as any,
       lineEntries: (entries: { time: string; color: string; label: string }[]) => {
         const out: { time: any; color: string; label: string }[] = [];
@@ -1453,7 +1469,7 @@ export default function ChartArea({
         return out;
       },
     };
-  }, [frequency, seriesByPane, ohlcCache, ohlcData, activeTicker, intradayCache]);
+  }, [frequency, seriesByPane, ohlcCache, ohlcData, activeTicker, intradayCache, formingHours]);
 
   // Vertical-line props + per-pane OHLC, derived ONCE per input change. These
   // are deps of ChartPane's series-sync effect, and ChartArea re-renders on
@@ -3415,6 +3431,7 @@ export default function ChartArea({
                   chartConfig={chartConfig}
                   intraday={isIntraday}
                   liveDay={liveDay}
+                  formingHour={freqView && "formingFor" in freqView && freqView.formingFor ? freqView.formingFor(paneTicker ?? undefined) : null}
                   spacerTimes={freqView ? freqView.spacerTimes : null}
                   activeIndicators={indicatorsMap[pane.id] || EMPTY_INDICATORS}
                   timeRange={timeRange}

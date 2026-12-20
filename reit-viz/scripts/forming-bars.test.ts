@@ -235,7 +235,7 @@ test("Charts draws today's bar apart and no indicator reads it", () => {
   const uses = pane.split("\n").filter((l) => /(?<!\/)\bliveBar\b(?!\.ts)/.test(l) && !l.startsWith("import ")).map((l) => l.trim());
   assert.ok(uses.length > 0);
   for (const l of uses) {
-    assert.match(l, /^(const liveBar = useLiveBar\(|return \{ data: ohlcData, forming: withLiveBar\(|return \{ data: final, forming: withLiveBar\(|\}, \[ohlcData, ohlcDataIn, hostSplit, hostPeriod, paneSeries, activeTicker, seriesFreqEff, paneFreqEff, liveBar\]\);|: `The \$\{formingPeriod)/, l);
+    assert.match(l, /^(const liveBar = useLiveBar\(|return \{ data: ohlcData, forming: withLiveBar\(|return \{ data: final, forming: withLiveBar\(|\}, \[ohlcData, ohlcDataIn, hostSplit, hostPeriod, paneSeries, activeTicker, seriesFreqEff, paneFreqEff, liveBar, intraday, formingHour\]\);|: `The \$\{formingPeriod)/, l);
   }
   assert.match(src("client/src/pages/Dashboard.tsx"), /liveDay=\{!researchView\}/);
   assert.match(src("client/src/components/ChartArea.tsx"), /liveDay=\{liveDay\}/);
