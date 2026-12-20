@@ -1324,6 +1324,21 @@ Each step follows the usual pattern:
        - the universe leaves the names without prices out of its lists;
        - nothing the check asked reached Yahoo (the ledger's counts didn't move).
      - Tests: `yahoo-off`.
+     - **Deployed 2026-12-20 03:06 UTC** (PR #124). **Yahoo has been off in production since 03:09 UTC**
+       (`action=yahoo-off`; `action=yahoo-on` undoes it).
+       - Before the switch, `action=yahoo` passed 9 of 9. With Yahoo on, the new code changed nothing: an unknown name
+         still went to Yahoo, and the universe left nothing out.
+       - After it, the check passed 16 of 16:
+         - 477 names without prices left the lists (10,049 → 9,572);
+         - search "gold" gave 10 hits from the store and 5 from FMP;
+         - an unknown name gets "no prices: FMP has none" daily, hourly and as a quote;
+         - the ledger didn't move while the check ran.
+       - A page probe passed 8 of 8, with no write: the Global Universe line counts 477 of 477, Charts' "No data" mark on
+         such a name gives the reason, and Data Management says Yahoo is off.
+       - The checker passed 167 of 167, `what=universe` 10 of 10, and `action=yahoo-left` 7 of 7.
+       - That ledger called the 477 "retired from the alert database". It now counts them as "no prices" (PR #125).
+       - The price extension's first new session without Yahoo is Monday 12-21's (the 22:15 UTC run): check it with
+         `what=valuation`.
 
 Rough size:
 - step 1: two to three days;
