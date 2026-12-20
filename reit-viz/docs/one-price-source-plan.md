@@ -1118,6 +1118,20 @@ Each step follows the usual pattern:
          - `hourly-off` now means Yahoo for every name.
          - Tests: `hourly-store` (60m only, the retirement on a scratch folder, no FMP call).
          - Left for step 8: Yahoo's names keep Yahoo's last bar, forming or not.
+         - On prod 2026-12-20 01:04 UTC (PR #120; the deploy's data backup, 225 MB, was taken first):
+           - The retirement ran at 01:05:40. It deleted 110 FMP files (42 MB) and the pre-store cache folder's 6
+             files, kept 2 Yahoo files, with 0 errors.
+           - 2 of the 110 were names the alert store doesn't keep (the warm-up's 4 "not kept" were these 2 and the 2
+             Yahoo files). They now come from Yahoo, about two years deep instead of FMP's five.
+           - `action=hourly`: 15/15, including the retirement's check. The 11 sampled names came from the store, and
+             ^GSPC's 8,755 closes are the store's.
+           - Throwaway-branch probe, 4/4:
+             - ^FTSE and ^N225, which the store doesn't keep, came from Yahoo with a day for each bar (725 days, no
+               weekend day) and counted as not kept;
+             - a 30m ask is refused.
+           - Checker: 167/167.
+         - **Part 3 is done, and with it step 7.** Left in step 6 (part 3, the price extension's Yahoo, once no
+           workbook name is held) and step 8 (Yahoo removed).
 8. **Close it:** Yahoo removed; the source test; `what=onesource`; this doc's "as built", CLAUDE.md, and the gaps
    plan's steps 4–7 rebased on the one store.
 
