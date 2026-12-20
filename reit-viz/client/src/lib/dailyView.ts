@@ -18,6 +18,8 @@ export const newDailyViewMemo = (): DailyViewMemo => ({ axis: null, byAxis: new 
 
 export interface DailyView {
   intraday: false;
+  /** The axis changes with the name: panes keep their view when it does (ChartPane's keepViewOnAxisChange). */
+  keepView: true;
   spacerTimes: (string | number)[];
   seriesByPane: Record<number, PlottedSeries[]>;
   ohlcFor: (ohlc: any[], paneTicker?: string) => any[];
@@ -54,10 +56,12 @@ export function buildDailyView(
     return res;
   };
   /** A series as drawn: a stock's close line from the bars its candles are (a basket's and a pair's are built
-   *  elsewhere), a macro series snapped onto the axis, any other series' days snapped onto it. */
+   *  elsewhere, and a compared stock's is indexed to 100: it keeps its own), a macro series snapped onto the axis, any
+   *  other series' days snapped onto it. */
   const drawn = (s: PlottedSeries): PlottedSeries => {
     const tk = s.ticker;
-    const bars = s.metric === "close" && tk && !tk.startsWith("BASKET:") && !tk.includes("/") ? ohlcCache[tk] : undefined;
+    const ownBars = s.metric === "close" && tk && !tk.startsWith("BASKET:") && !tk.includes("/") && !s.id.startsWith("compare-");
+    const bars = ownBars ? ohlcCache[tk] : undefined;
     const src = Array.isArray(bars) && bars.length ? bars : null;
     const active = tk === activeTicker;
     const hit = cache.get(s) as { src: unknown; active: boolean; out: PlottedSeries } | undefined;
@@ -77,6 +81,7 @@ export function buildDailyView(
   for (const [pid, list] of Object.entries(seriesByPane)) sbp[Number(pid)] = (list as PlottedSeries[]).map(drawn);
   return {
     intraday: false,
+    keepView: true,
     spacerTimes: axisDates,
     seriesByPane: sbp,
     ohlcFor: (ohlc, paneTicker) => (paneTicker === activeTicker || !Array.isArray(ohlc) ? ohlc || [] : onAxisBars(ohlc)),

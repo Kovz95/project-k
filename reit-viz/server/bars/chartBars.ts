@@ -25,6 +25,14 @@ export function atWorkbookScale(s: YahooPriceData, ticker: string, factor: numbe
   return { ...s, ticker, opens: k(s.opens), highs: k(s.highs), lows: k(s.lows), closes: k(s.closes), adjCloses: k(s.adjCloses) };
 }
 
+/** The HTTP status for a failed read: 404 when FMP has no prices for the name (Charts draws what it had), 503 while
+ *  the store is still getting them ("no prices yet": a first sync, a keep filling; not remembered by the client),
+ *  502 for anything else. */
+export function chartBarsStatus(detail: string): 404 | 502 | 503 {
+  if (/^no prices yet/.test(detail)) return 503;
+  return /^no prices/.test(detail) ? 404 : 502;
+}
+
 /** Charts' answer for a ticker: `workbook` says whether the mode's workbook holds it, `state` what the last price run
  *  did with it, `whole` reads a symbol's whole history (it throws why there are no prices). */
 export async function chartBarsFor(

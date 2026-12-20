@@ -27,6 +27,7 @@ import {
   alignIntradayToAxis,
   snapDatesToAxisDates,
   snapSeriesToAxisDates,
+  barsOnPeriodAxis,
   datesToAxisTimestamps,
   type ChartFrequency,
 } from "@/lib/chartFrequency";
@@ -1418,7 +1419,12 @@ export default function ChartArea({
         intraday: false as const,
         spacerTimes: axisDates as (string | number)[],
         seriesByPane: sbp,
-        ohlcFor: (ohlc: any[], _paneTicker?: string) => downsampleOhlc(ohlc || [], frequency),
+        // Another name's periods on the active name's axis: each in its own week or month, none outside it (its
+        // whole history may start years before the active name's).
+        ohlcFor: (ohlc: any[], paneTicker?: string) => {
+          const bars = downsampleOhlc(ohlc || [], frequency);
+          return paneTicker === activeTicker ? bars : barsOnPeriodAxis(bars, axisDates, frequency);
+        },
         earnings: (dates: string[]) => snapDatesToAxisDates(dates, axisDates),
         lineEntries: (entries: { time: string; color: string; label: string }[]) => {
           const out: { time: any; color: string; label: string }[] = [];
@@ -1433,7 +1439,8 @@ export default function ChartArea({
 
     // hourly
     const axis = activeTicker ? intradayCache[activeTicker] : undefined;
-    if (!axis?.length) return null; // bars still loading (or unavailable) → stay daily
+    // Hourly bars still loading, or none for the name: stay on the daily view (each name's own bars on one axis).
+    if (!axis?.length) return buildDailyView(dailyAxis, activeTicker, ohlcCache, seriesByPane, dailyViewMemo.current);
     const sbp: Record<number, PlottedSeries[]> = {};
     for (const [pid, list] of Object.entries(seriesByPane)) {
       sbp[Number(pid)] = (list as PlottedSeries[]).map((s) => {
@@ -3447,6 +3454,7 @@ export default function ChartArea({
                   liveDay={liveDay}
                   formingHour={freqView && "formingFor" in freqView && freqView.formingFor ? freqView.formingFor(paneTicker ?? undefined) : null}
                   spacerTimes={freqView ? freqView.spacerTimes : null}
+                  keepViewOnAxisChange={!!freqView && "keepView" in freqView}
                   activeIndicators={indicatorsMap[pane.id] || EMPTY_INDICATORS}
                   timeRange={timeRange}
                   activeTool={isIntraday ? "none" : activeTool}
