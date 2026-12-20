@@ -258,9 +258,10 @@ export interface YahooLeftRow {
 }
 
 /** What the Global Universe says of a name: its row id, whether the alert database lists it (`listed`), whether FMP
- *  can price it (`fmp`: universe sync's verdict), its alert symbol, and whether the store holds the row (`held`: the
- *  hub answers it when asked by the row's id; Yahoo answered because a reader asked by another spelling). */
-export interface GuFlags { ticker: string; listed: boolean; fmp: boolean; alertSymbol: string | null; held: boolean }
+ *  can price it (`fmp`: universe sync's verdict), whether it has prices (`prices`: false = Yahoo is off and the copy
+ *  has no bars for it, so the universe left it out of its lists), its alert symbol, and whether the store holds the row
+ *  (`held`: the hub answers it when asked by the row's id; Yahoo answered because a reader asked by another spelling). */
+export interface GuFlags { ticker: string; listed: boolean; fmp: boolean; prices?: boolean; alertSymbol: string | null; held: boolean }
 
 /** The ledger for Data Management and the check: each name, newest first, and the counts. */
 export function yahooLeftReport(l: YahooLedgerFile, holds: (sym: string) => boolean, guOf: (sym: string) => GuFlags | null = () => null) {
@@ -293,7 +294,8 @@ export function yahooLeftReport(l: YahooLedgerFile, holds: (sym: string) => bool
     fmpUnasked: left.filter((r) => !r.fmp).length,
     gu: {
       none: left.filter((r) => !r.gu).length,
-      retired: left.filter((r) => r.gu && !r.gu.listed).length,
+      noPrices: left.filter((r) => r.gu?.prices === false).length,
+      retired: left.filter((r) => r.gu && !r.gu.listed && r.gu.prices !== false).length,
       fmpCant: left.filter((r) => r.gu?.listed && !r.gu.fmp).length,
       listedNotHeld: left.filter((r) => r.gu?.listed && r.gu.fmp && !r.gu.held).length,
       heldByRow: left.filter((r) => r.gu?.listed && r.gu.held).length,

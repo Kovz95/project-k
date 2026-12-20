@@ -136,7 +136,10 @@ test("asking FMP: each name's first spelling FMP quotes, none, or left unasked w
     const gu = { ticker: "VOD", listed: true, fmp: true, alertSymbol: "VOD.L", held: true };
     const rep2 = yahooLeftReport(yahooLedger()!, () => false, (s) => (s === "VOD-GB" ? gu : s === "ZZZZ.XX" ? { ...gu, listed: false, held: false } : null));
     assert.deepEqual(rep2.rows.find((r) => r.ticker === "VOD-GB")!.gu, gu);
-    assert.deepEqual(rep2.counts.gu, { none: 2, retired: 1, fmpCant: 0, listedNotHeld: 0, heldByRow: 1 });
+    assert.deepEqual(rep2.counts.gu, { none: 2, noPrices: 0, retired: 1, fmpCant: 0, listedNotHeld: 0, heldByRow: 1 });
+    // With Yahoo off, a listing the copy has no bars for is out of the lists for that reason, not retired.
+    const rep3 = yahooLeftReport(yahooLedger()!, () => false, (s) => (s === "ZZZZ.XX" ? { ...gu, listed: false, prices: false, held: false } : null));
+    assert.deepEqual([rep3.counts.gu.noPrices, rep3.counts.gu.retired], [1, 0]);
   } finally {
     setYahooLedger(null);
     fs.rmSync(dir, { recursive: true, force: true });
