@@ -215,7 +215,13 @@ first line still names the Next file they came from. How it fits together:
     (`indicator/cusum.go`), whole-history (the start rule makes an alert load every stored bar), each bar judged on the
     bars up to it on both sides (Charts' old 40-point gate is gone). Part 2: Charts' Bases is `base_open`, `base_bars`,
     `base_top_pct`, `base_bottom_pct` and `base_break` (`indicator/bases.go`), read from the walk's events up to each bar
-    (Charts' `baseReadings`), whole-history; `min_bars` is the shortest base in the alert's own bars.
+    (Charts' `baseReadings`), whole-history; `min_bars` is the shortest base in the alert's own bars. Part 3: HARSI MTF
+    Deciles' own-history lines are `harsi_decile` (daily) and `harsi_week_decile` (the last completed week's; a name
+    ending `_weekly` would be read as a timeframe), `indicator/harsi_decile.go`. The weekly one reads the bars' dates:
+    the browser's engine takes each bar's day as a sixth column (`EngineBars.day` from `engineDays`, Go
+    `OHLCV.Days`; read through `OHLCV.DateStrings`), which the Alert indicator store sends for daily, weekly and monthly
+    bars. The period rule is `calendar/periods` (calendar keeps its names), which the engine imports without calendar's
+    time zone database.
     **Price sources** (step 2): Data Management's "Price sources" panel compares Charts' daily bars with the alert price
     database's for every name both hold. It counts days over 0.1% and 1%, days one side lacks, and flags units (×100),
     scale, a level change (an unadjusted split) and one side stopping.

@@ -679,3 +679,42 @@ entry goes from `never` to `same`.
   missing close carried as Charts carries it. Both rules' tests fail on the old ones. `indicator-catalog` holds
   `baseReadings` to `computeBases` on the bars up to each bar, through a run of zeros. The draw test now tries a cap's
   smallest value on its long walk too: the wavy bars' bases are under 1% tall, so `max_height` showed nowhere.
+
+### Step 5 part 3 (gap 4, batch 2: HARSI MTF's deciles), 2026-12-20: built
+
+Charts' HARSI MTF Deciles in its Own history mode is the alert engine's `harsi_decile` (its daily line) and
+`harsi_week_decile` (its weekly line), `stockalert/indicator/harsi_decile.go`, Charts' numbers to the bit. The list's
+`harsi_mtf` entry goes from `never` to `same`; its note's reason (an alert's year of bars can't hold an expanding rank)
+went with the one-price-source plan, which gave every alert every stored bar.
+- **The reading:** each bar's HARSI RSI (Charts' HARSI at HARSI MTF's settings: `harsi_charts_rsi`, read 0 to 100, on
+  the bars Charts' door builds) ranked against every value since the first bar, the bar's own included, ties counted
+  half, as a decile drawn 1 to 10; none until Min history values. `timeperiod` and `min_history` are its HARSI RSI
+  length and Min history. Its Fixed RSI bands mode is the HARSI RSI's level, which `harsi_charts_rsi` already is.
+- **The weekly line:** the last completed week's RSI, each day reading the week before its own, so a week's value counts
+  once on each of the next week's days, as Charts ranks it (the decile can move mid-week; the RSI can't). The weeks are
+  the one period rule's (`calendar.WeeklyBars`). On bars that are already weeks, it is the daily line. It is named
+  `harsi_week_decile` because the parser reads any name ending `_weekly` as a timeframe suffix, even after its
+  settings.
+- **Each bar's date in the browser's engine:** the weekly line is the first engine function to read the bars' dates,
+  which only the server's bars carried (`OHLCV.Dates`). The browser's engine now takes each bar's day (days since 1970)
+  as a sixth column (`DatedColumns`; `EngineBars.day`, made by `engineDays` from daily, weekly and monthly bars'
+  dates), kept as numbers (`OHLCV.Days`) and turned into dates only by a function that reads them
+  (`OHLCV.DateStrings`), so no other call pays for it. The Alert indicator store sends it, a line's closes as candles
+  that are the close (what the engine makes of closes alone). Intraday bars send none: their session day isn't their
+  UTC date, and the weekly line refuses intraday bars on the server too.
+- **The period rule moved** to `calendar/periods`, which imports nothing but Go's own: `calendar` imports the time zone
+  database, which made the engine 6.4 MB instead of 4.5. `calendar` keeps every name (`WeeklyBars`, `MonthlyBars`,
+  `DayBar`, `WeekEndingFriday`), so no writer changed.
+- **A frozen price (E1):** the HARSI RSI has no reading once the bars haven't moved for its length and one, as the
+  `harsi_charts` record has it, so a frozen price never enters the rank.
+- **The whole history:** the rank reads every value since the first bar, so the start rule is "whole".
+- **Add Alert:** HARSI MTF Deciles, Decile at Least / at Most, on each day's RSI or the last completed week's. Both are
+  levels (no direction in Signals).
+- **Open in Charts** draws HARSI MTF itself (its lines are `daily` and `weekly`), and the Scanner's chart view carries
+  it as Charts' own.
+- **Proof:** 7 parity cases from `harsiCellSeries` (four daily, three weekly, at four settings). Go: ties counted half
+  against a count, each bar read on the bars up to it (cuts on each day of a week), days and dates giving the same
+  weeks, the week's RSI changing only on a Monday, the weekly line on weeks being the daily one, and refusals (no dates,
+  intraday). Each test fails on its mutation (ties counted whole, a day reading its own week, no pass-through on weeks).
+  `alert-indicator` computes the weekly line in the browser's engine on daily bars, and `engine` holds `engineDays`.
+  The frozen-price test's bars and the draw test's carry days now, so every function that reads dates is in them.
