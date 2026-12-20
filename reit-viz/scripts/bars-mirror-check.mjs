@@ -388,6 +388,26 @@ if (ACTION === "keep") {
   await finish();
 }
 
+if (ACTION === "tail") {
+  // The bulk routes keep a store series' newest bars (server/phantomTail.ts): an FX rate or an index has no volume, and
+  // until 2026-12-20 its newest 15 days were cut from /bars and /closes. Public series and one US listing only.
+  const NAMES = ["^VIX", "^TNX", "GBPUSD=X", "AAPL"];
+  const postJson = async (p, body) => {
+    const res = await fetch(BASE + p, { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(body) });
+    return { status: res.status, body: await res.json().catch(() => null) };
+  };
+  const closes = (await postJson("/api/yahoo-prices/closes", { tickers: NAMES, days: 30 })).body?.results ?? {};
+  const bars = (await postJson("/api/yahoo-prices/bars", { tickers: NAMES, fields: ["closes"] })).body ?? {};
+  for (const t of NAMES) {
+    const one = await get(`/api/yahoo-prices/${encodeURIComponent(t)}`);
+    const last = one.body?.dates?.at(-1);
+    const c = closes[t]?.dates?.at(-1);
+    const b = bars.lastBar?.[t] ?? bars.results?.[t]?.dates?.at(-1);
+    check(`${t}: /closes and /bars end on the name's last bar`, !!last && c === last && b === last, `${one.body?.source ?? "?"}: last ${last}, closes ${c}, bars ${b}`);
+  }
+  await finish();
+}
+
 if (ACTION === "hourly-on" || ACTION === "hourly-off") {
   const on = ACTION === "hourly-on";
   const r = await post(`/api/bars/source?hourly=${on ? 1 : 0}`);
