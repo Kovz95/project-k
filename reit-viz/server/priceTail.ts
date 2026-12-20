@@ -3,7 +3,7 @@
 // come from shared/valuationRules.ts; server/priceExtension.ts calls tailFor()
 // for every series of every extended name.
 import { nextYearSeries } from "@shared/fyLabels";
-import { classifyPriceSeries, movesWithPrice, PRICE_CHG_RE, priceEarningsEstimate } from "@shared/valuationRules";
+import { classifyPriceSeries, DAILY_VOLUME, movesWithPrice, PRICE_CHG_RE, priceEarningsEstimate } from "@shared/valuationRules";
 
 type Dense = (number | null)[];
 
@@ -25,6 +25,9 @@ export interface TailInput {
   bars: Record<"open" | "high" | "low", Dense>;
   /** Index of the name's last workbook close. */
   lastIdx: number;
+  /** The daily volume on the new days, for a workbook name rebuilt on the store's bars (its workbook days carry the
+   *  store's too); absent for any other name, whose new days have none. */
+  volume?: Dense;
   /** A price statistic at axis index i (makePriceStat). */
   priceStat: (m: string, i: number) => number | null;
 }
@@ -65,8 +68,9 @@ export function tailFor(m: string, dense: Dense, t: TailInput): Dense {
       const v0 = mi >= 0 ? dense[mi] : null;
       return v0 != null && Number.isFinite(v0) && mi >= t.lastIdx - MAX_METRIC_LAG && set >= CARRY_MIN_DENSITY ? Array.from({ length: t.ext }, () => v0) : none();
     }
-    case "held-ev":
     case "volume":
+      return t.volume && DAILY_VOLUME.has(m) ? t.volume.slice() : none();
+    case "held-ev":
       return none();
   }
 }
