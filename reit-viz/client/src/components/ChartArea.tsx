@@ -1396,6 +1396,13 @@ export default function ChartArea({
   // Pane sync is logical-range based, so all panes must share bar density:
   // weekly/monthly downsample everything; hourly puts every pane on the active
   // ticker's hourly timestamp axis (daily series forward-filled per day).
+  // The daily view is rebuilt whenever any name's bars load. What it derives (the axis, another name's candles on it,
+  // a series snapped onto it) is kept by identity, so a pane whose inputs didn't change gets the same arrays and
+  // doesn't re-run its indicators.
+  const dailyViewMemo = useRef({
+    axis: null as null | { base: string[]; own: unknown; out: string[] },
+    byAxis: new WeakMap<string[], WeakMap<object, unknown>>(),
+  });
   const freqView = useMemo(() => {
     if (frequency === "daily") {
       // Each name on its own bars over its whole history (lib/chartBars.ts, one-price-source-plan.md step 8 part 4),
@@ -1404,28 +1411,52 @@ export default function ChartArea({
       // logical index is one day in all of them: another name's candles and close line keep the days on it.
       if (!dailyAxis.length) return null;
       const own = activeTicker ? ohlcCache[activeTicker] : undefined;
-      const axisDates = ownDailyAxis(dailyAxis, own) ?? dailyAxis;
-      const on = new Set(axisDates);
-      const ownLine = (tk: string) => {
-        // A stock's close line is drawn from the bars its candles are (a basket's and a pair's are built elsewhere).
-        if (!tk || tk.startsWith("BASKET:") || tk.includes("/")) return null;
-        const bars = ohlcCache[tk];
-        if (!Array.isArray(bars) || !bars.length) return null;
-        return bars.filter((b: any) => tk === activeTicker || on.has(b.time)).map((b: any) => ({ time: b.time, value: b.close }));
+      const memo = dailyViewMemo.current;
+      if (!memo.axis || memo.axis.base !== dailyAxis || memo.axis.own !== own) {
+        memo.axis = { base: dailyAxis, own, out: ownDailyAxis(dailyAxis, own) ?? dailyAxis };
+      }
+      const axisDates = memo.axis.out;
+      let derived = memo.byAxis.get(axisDates);
+      if (!derived) { derived = new WeakMap(); memo.byAxis.set(axisDates, derived); }
+      const kept = derived;
+      let onSet: Set<string> | null = null;
+      const on = () => (onSet ??= new Set(axisDates));
+      /** Another name's bars on the axis (the same array when all of them are on it). */
+      const onAxisBars = (bars: any[]): any[] => {
+        const hit = kept.get(bars) as any[] | undefined;
+        if (hit) return hit;
+        const out = bars.filter((b: any) => on().has(b.time));
+        const res = out.length === bars.length ? bars : out;
+        kept.set(bars, res);
+        return res;
+      };
+      /** A series as drawn: a stock's close line from the bars its candles are (a basket's and a pair's are built
+       *  elsewhere), a macro series snapped onto the axis, any other series' days snapped onto it. */
+      const drawn = (s: PlottedSeries): PlottedSeries => {
+        const tk = s.ticker;
+        const bars = s.metric === "close" && tk && !tk.startsWith("BASKET:") && !tk.includes("/") ? ohlcCache[tk] : undefined;
+        const src = Array.isArray(bars) && bars.length ? bars : null;
+        const hit = kept.get(s) as { src: unknown; active: boolean; out: PlottedSeries } | undefined;
+        const active = tk === activeTicker;
+        if (hit && hit.src === src && hit.active === active) return hit.out;
+        let out: PlottedSeries;
+        if (src) out = { ...s, data: (active ? src : onAxisBars(src)).map((b: any) => ({ time: b.time, value: b.close })) };
+        else if (isMacroSeries(s)) out = { ...s, data: snapMacroOntoAxis(s.data as any, axisDates) as any };
+        else if (axisDates === dailyAxis) out = s;
+        else {
+          const data = snapSeriesToAxisDates(s.data as any, axisDates);
+          out = data === s.data ? s : { ...s, data: data as any };
+        }
+        kept.set(s, { src, active, out });
+        return out;
       };
       const sbp: Record<number, PlottedSeries[]> = {};
-      for (const [pid, list] of Object.entries(seriesByPane)) {
-        sbp[Number(pid)] = (list as PlottedSeries[]).map((s) => {
-          if (isMacroSeries(s)) return { ...s, data: snapMacroOntoAxis(s.data as any, axisDates) as any };
-          const line = s.metric === "close" ? ownLine(s.ticker) : null;
-          return line ? { ...s, data: line as any } : axisDates === dailyAxis ? s : { ...s, data: snapSeriesToAxisDates(s.data as any, axisDates) as any };
-        });
-      }
+      for (const [pid, list] of Object.entries(seriesByPane)) sbp[Number(pid)] = (list as PlottedSeries[]).map(drawn);
       return {
         intraday: false as const,
         spacerTimes: axisDates as (string | number)[],
         seriesByPane: sbp,
-        ohlcFor: (ohlc: any[], paneTicker?: string) => (paneTicker === activeTicker ? ohlc || [] : (ohlc || []).filter((b: any) => on.has(b.time))),
+        ohlcFor: (ohlc: any[], paneTicker?: string) => (paneTicker === activeTicker || !Array.isArray(ohlc) ? ohlc || [] : onAxisBars(ohlc)),
         earnings: (dates: string[]) => dates,
         lineEntries: (entries: { time: string; color: string; label: string }[]) => entries,
       };
