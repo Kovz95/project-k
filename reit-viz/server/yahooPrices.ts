@@ -11,6 +11,7 @@ import fs from "fs";
 import path from "path";
 import { withoutWeekendBars } from "./weekendGuard";
 import { alertDbStandInSource, fillStandIns, type StandInSource } from "./yahooStandIns";
+import { noteYahoo, noteYahooForced, type YahooWhy } from "./yahooLedger";
 
 const CHART_BASE = "https://query1.finance.yahoo.com/v8/finance/chart";
 
@@ -64,6 +65,11 @@ const fromStore = (ticker: string, sym: string): YahooPriceData | null => (store
 const tradingDays = (sym: string, data: YahooPriceData): YahooPriceData => withoutWeekendBars(sym, data);
 /** Whether a call asks the store first: not when it asks for Yahoo itself, or for a whole Yahoo download. */
 export const asksStore = (opts: { full?: boolean; yahoo?: boolean } = {}): boolean => !opts.yahoo && !opts.full;
+/** How a caller that asks Yahoo itself says so: `yahoo`, and why (step 8 part 1's ledger, server/yahooLedger.ts). */
+export interface YahooOpts { full?: boolean; yahoo?: boolean; why?: YahooWhy }
+/** Yahoo answered a name's daily bars: the store didn't hold it, or the caller asked Yahoo itself (the ledger). */
+const noteDaily = (opts: YahooOpts, sym: string): void =>
+  asksStore(opts) ? noteYahoo("daily", sym) : noteYahooForced(opts.full ? "repair" : opts.why ?? "other", sym);
 
 // Global Universe row id → price symbol (advNightly installs it at boot; this
 // module can't import that one back).
@@ -111,7 +117,7 @@ function readCache(ticker: string): YahooPriceData | null {
 /** Cache read that tolerates staleness (default 7 days) — for bulk consumers
  *  (e.g. pair-correlation columns) that prefer yesterday's nightly bars over
  *  kicking off a live Yahoo fetch storm. Returns null when absent/too old. */
-export function readCachedPrices(ticker: string, maxAgeMs = 7 * 24 * 60 * 60 * 1000, opts: { yahoo?: boolean } = {}): YahooPriceData | null {
+export function readCachedPrices(ticker: string, maxAgeMs = 7 * 24 * 60 * 60 * 1000, opts: YahooOpts = {}): YahooPriceData | null {
   const sym = resolvePriceSymbol(ticker);
   if (asksStore(opts)) {
     const stored = fromStore(ticker, sym);
@@ -121,6 +127,7 @@ export function readCachedPrices(ticker: string, maxAgeMs = 7 * 24 * 60 * 60 * 1
     const fp = cacheFile(sym);
     const stat = fs.statSync(fp);
     if (Date.now() - stat.mtimeMs > maxAgeMs) return null;
+    noteDaily(opts, sym);
     return tradingDays(sym, JSON.parse(fs.readFileSync(fp, "utf-8")) as YahooPriceData);
   } catch {
     return null;
@@ -558,7 +565,7 @@ export function datedInUtc(prev: YahooPriceData | null, bars: ChartBars): boolea
 export async function fetchYahooPrices(
   ticker: string,
   forceRefresh = false,
-  opts: { full?: boolean; yahoo?: boolean } = {},
+  opts: YahooOpts = {},
 ): Promise<YahooPriceData> {
   const sym = resolvePriceSymbol(ticker);
   if (!sym) throw new Error("ticker is required");
@@ -566,6 +573,7 @@ export async function fetchYahooPrices(
     const stored = fromStore(ticker, sym);
     if (stored) return stored;
   }
+  noteDaily(opts, sym);
 
   if (!forceRefresh && !opts.full) {
     const cached = readCache(sym);
@@ -644,7 +652,10 @@ export async function fetchYahooPricesPaced(ticker: string): Promise<YahooPriceD
   const stored = fromStore(ticker, sym);
   if (stored) return stored;
   const cached = readCache(sym);
-  if (cached) return tradingDays(sym, cached);
+  if (cached) {
+    noteYahoo("daily", sym);
+    return tradingDays(sym, cached);
+  }
   loadMisses();
   const missedAt = recentMisses.get(sym);
   if (missedAt && Date.now() - missedAt < MISS_TTL_MS) throw new Error(`No recent data for ${sym}`);

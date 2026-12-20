@@ -17,6 +17,7 @@ import { modeDataDir, getActiveMode, onDataModeChanged } from "../dataMode";
 import { loadGlobalUniverseRecords, fetchSymbolFor } from "../advNightly";
 import { HISTORY_START, resolvePriceSymbol, readCachedPrices, fetchYahooPricesPaced } from "../yahooPrices";
 import { storeDailySymbol } from "../bars";
+import { noteYahoo } from "../yahooLedger";
 import { displaySymbolOf } from "@shared/priceSymbol";
 import { nyClock, isNyseTradingDay } from "@shared/usMarketCalendar";
 import { directionNow, type DirReading, type DirRecord } from "@/lib/absDirection";
@@ -104,7 +105,10 @@ export function computeAbsDirection(reason: string): Promise<AbsDirFile | null> 
         continue;
       }
       const file = path.join(cacheDir, `${resolved.toUpperCase()}.json`);
-      if (fs.existsSync(file)) global.push({ file, keys: [...keys] });
+      if (fs.existsSync(file)) {
+        global.push({ file, keys: [...keys] });
+        noteYahoo("daily", resolved); // step 8 part 1's ledger: a name read from Yahoo's cache
+      }
     }
     const today = nyClock().date;
     const since = `${Number(today.slice(0, 4)) - RECORD_YEARS}${today.slice(4)}`;

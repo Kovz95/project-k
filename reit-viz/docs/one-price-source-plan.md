@@ -1134,6 +1134,50 @@ Each step follows the usual pattern:
            workbook name is held) and step 8 (Yahoo removed).
 8. **Close it:** Yahoo removed; the source test; `what=onesource`; this doc's "as built", CLAUDE.md, and the gaps
    plan's steps 4–7 rebased on the one store.
+   - **What still reaches Yahoo** (2026-12-20, after step 7):
+     - the daily hub's answer for a name the copy doesn't hold (`server/yahooPrices.ts`), and Chart says' reads of
+       the Yahoo cache files for the Global Universe names the copy lacks;
+     - `/api/intraday` for a name the store doesn't keep;
+     - live quotes and search for names the copy doesn't hold;
+     - the callers that ask Yahoo itself: the price extension (workbook closes: step 6 part 3, held names), ADV for
+       a listing without a quote currency, the copy's comparisons with Yahoo, Data Management's Yahoo repair.
+   - Nothing recorded which names those are, so what removing Yahoo would cost wasn't known.
+   - **In parts:**
+     - part 1, **the ledger**: every name Yahoo still answers, by use, the calls that ask Yahoo itself and why, and
+       whether FMP has each name; listed in Data Management, counted by `what=bars action=yahoo-left`.
+     - part 2, **the store keeps what viz asks for**: a name FMP has that the store doesn't is kept by the alert
+       worker (its whole history on first ask, then each session, on its market's calendar), so the hub, hourly,
+       quotes and search answer it from the store. Built from what part 1 finds.
+     - part 3, **Yahoo removed**: the daily fallback, Yahoo's hourly, quotes and search, the Yahoo cache, stand-ins,
+       the comparisons with Yahoo. A name FMP has none for shows "no prices: FMP has none" (§3.2). The price
+       extension's Yahoo goes with step 6 part 3, once the held workbook names are decided (the user's).
+     - part 4, **the guard and the close**: the source test (§3.4), `what=onesource`, this doc's "as built",
+       CLAUDE.md, the gaps plan's steps 4–7.
+   - **Part 1, as built** (`server/yahooLedger.ts`):
+     - **What it notes:**
+       - Each answer Yahoo gives is noted under the name's Yahoo spelling: daily (the hub's three readers, and Chart
+         says' cache reads), hourly (`fetchYahooIntraday`'s Yahoo path), quote (`/api/quotes/live`'s Yahoo names).
+       - A call that asks Yahoo itself (`{ yahoo: true }` or `{ full: true }`) says why (`why`: `extension`,
+         `adv-currency`, `compare`, `repair`). A source test fails on one that doesn't.
+       - Searches count whether Yahoo added hits.
+       - A use counts only while the switch that would have answered it is on: the price source switch, or the
+         hourly switch for hourly.
+     - **Where it's kept:** `BARS_DIR/yahoo-left.json`, written 30 s after a change.
+     - **What it found before it existed:** a minute after start-up, once, the server reads the Yahoo files written
+       since each switch went on, which aren't written for a name the store answers. A name the store holds is left
+       out: the callers that ask Yahoo itself write theirs.
+     - **FMP's answer:** `GET /api/bars/yahoo-left?fmp=1` asks FMP's batch quote, at most once a week a name, under
+       each spelling FMP may use:
+       - an index as it is;
+       - a future as its commodity against the dollar (`GC=F` → `GCUSD`);
+       - an FX rate either way round;
+       - a crypto without its dash;
+       - a listing as the alert database spells it, then as it is.
+
+       It keeps FMP's name and exchange for the hit, so a wrong match shows.
+     - **Where it shows:** Data Management › "Names still on Yahoo" lists every name, its kind, what Yahoo answered,
+       when, and FMP's answer. `verify-prod.yml what=bars action=yahoo-left` prints counts only.
+     - Tests: `yahoo-left`.
 
 Rough size:
 - step 1: two to three days;

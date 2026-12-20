@@ -43,6 +43,7 @@ import { addPeriodCounts, comparePeriods, emptyPeriodCounts, type PeriodCounts }
 import { getActiveMode } from "../dataMode";
 import { currentListings, listingCurrency, liveGlobalUniverse } from "../universeSync";
 import { HISTORY_START, fetchYahooPrices, readCachedPrices, setStorePriceSource, type YahooPriceData } from "../yahooPrices";
+import { checkYahooLedgerOnFmp, seedYahooLedger, setYahooLedger, yahooLedger, yahooLeftReport } from "../yahooLedger";
 
 const SYNC_EVERY_MS = 15 * 60_000;
 /** After a restart: leave the deploy to settle first. */
@@ -208,7 +209,7 @@ async function compareAllNames(since: string): Promise<CompareAnswer> {
     if (++k % 20 === 0) await new Promise<void>((res) => setImmediate(res));
     const store = storePrices(s, ticker);
     if (!store) { noStore++; continue; }
-    const yahoo = readCachedPrices(ticker, COMPARE_YAHOO_AGE_MS, { yahoo: true });
+    const yahoo = readCachedPrices(ticker, COMPARE_YAHOO_AGE_MS, { yahoo: true, why: "compare" });
     if (!yahoo?.dates?.length) { noYahoo++; continue; }
     const c = compareRead(yahoo, store, since);
     if (c) rows.push({ ticker, symbol: store.symbol, ...c });
@@ -382,6 +383,8 @@ async function fmpOpinions(cmp: CompareAnswer): Promise<FmpAnswer> {
 
 export function registerBarsRoutes(app: Express, schedule: boolean): void {
   setStorePriceSource((ticker, sym) => storeAnswer(getStore(), ticker, sym, listingCurrency));
+  // Step 8 part 1: what still reaches Yahoo, counted while the switch that would have answered it is on.
+  setYahooLedger({ dir: getStore().dir, active: (use) => (use === "hourly" ? sourceSwitch().hourly && !!getStore().read().cursor : storeOn()) });
   // Step 7 part 3b: /api/intraday's 60m bars from the store while the hourly switch is on (intradayPrices.ts).
   setStoreHourlySource(async (ticker, freshFrom) => {
     if (!sourceSwitch().hourly || !getStore().read().cursor) return null;
@@ -392,6 +395,15 @@ export function registerBarsRoutes(app: Express, schedule: boolean): void {
     return { ...sourceSwitch(), synced: !!m.cursor, held: Object.keys(m.tickers).length, asks: sourceStats(), hourlyAsks: storeHourlyStats(), hourlyRetired: hourlyRetireStatus() };
   };
   app.get("/api/bars/source", (_req, res) => res.json(sourceStatus()));
+  // Step 8 part 1: every name Yahoo still answered since the switch, by use, and whether FMP has it (?fmp=1 asks FMP's
+  // quote for the names not asked in a week, ?fmp=1&all=1 for all of them).
+  app.get("/api/bars/yahoo-left", async (req, res) => {
+    if (!yahooLedger()) return res.status(503).json({ error: "the ledger is off" });
+    const fmpCheck = req.query.fmp === "1"
+      ? await checkYahooLedgerOnFmp(process.env.FMP_API_KEY?.trim() ?? "", { all: req.query.all === "1" }).catch((e) => ({ error: String(e?.message ?? e) }))
+      : null;
+    res.json({ on: storeOn(), hourlyOn: sourceSwitch().hourly, ...yahooLeftReport(yahooLedger()!, storeHolds), fmpCheck });
+  });
   app.post("/api/bars/source", (req, res) => {
     const v = String(req.query.store ?? ""), w = String(req.query.workbook ?? ""), h = String(req.query.hourly ?? "");
     const ok = (x: string) => x === "1" || x === "0";
@@ -480,7 +492,7 @@ export function registerBarsRoutes(app: Express, schedule: boolean): void {
       const store = storePricesOfSymbol(s, symbol, ysym);
       if (!store) { rows.push({ series: symbol, yahoo: ysym, note: "no bars" }); continue; }
       let yahoo: YahooPriceData | null = null;
-      try { yahoo = await fetchYahooPrices(ysym, false, { yahoo: true }); } catch { /* counted as no Yahoo */ }
+      try { yahoo = await fetchYahooPrices(ysym, false, { yahoo: true, why: "compare" }); } catch { /* counted as no Yahoo */ }
       const c = yahoo?.dates?.length ? compareRead(yahoo, store, HISTORY_START) : null;
       rows.push({ series: symbol, yahoo: ysym, first: store.dates[0], last: store.dates[store.dates.length - 1], yahooLast: yahoo?.dates?.[yahoo.dates.length - 1] ?? null,
         ...(c ? { shared: c.shared, over1: c.over1, over01: c.over01, onlyYahoo: c.onlyYahoo, onlyStore: c.onlyStore,
@@ -545,6 +557,16 @@ export function registerBarsRoutes(app: Express, schedule: boolean): void {
   if (!schedule) return;
   // Step 7 part 3d: once the store answers hourly bars, viz's own FMP hourly files go (counts in /api/bars/source).
   setTimeout(() => {
+    // Step 8 part 1: the names Yahoo answered before the ledger kept count, once, from the cache files written since.
+    const sw = sourceSwitch();
+    const seeded = seedYahooLedger({
+      dailyDir: path.join(process.cwd(), "data", "yahoo-cache"),
+      hourlyDir: path.join(process.cwd(), "data", "intraday-store"),
+      dailySince: storeOn() && sw.at ? Date.parse(sw.at) : null,
+      hourlySince: sw.hourly && sw.hourlyAt ? Date.parse(sw.hourlyAt) : null,
+      holds: storeHolds,
+    });
+    if (seeded) log(`Yahoo ledger seeded: ${seeded.daily} daily and ${seeded.hourly} hourly name(s) Yahoo answered since the switches went on`);
     if (!sourceSwitch().hourly) return;
     void retireOldHourlyStore().then((r) => log(`old hourly store retired: ${r.fmpDeleted} FMP file(s) and ${r.otherDeleted} other(s) deleted (${Math.round(r.bytesFreed / 1e6)} MB), ${r.yahooKept} Yahoo file(s) kept, ${r.legacyDeleted} legacy file(s), ${r.errors} error(s)`));
   }, 60_000);

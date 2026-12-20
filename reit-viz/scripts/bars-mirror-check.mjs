@@ -23,6 +23,9 @@
 // BARS_ACTION=hourly-on / hourly-off (part 3b) set the hourly switch; they and `hourly` then ask /api/intraday for the
 // same names: who answered, every answer with a session day for each bar, and with the switch on every name the store
 // keeps answered from it, as its own route does. They print what the retirement of viz's FMP hourly files did (3d).
+// BARS_ACTION=yahoo-left (step 8 part 1) reads the ledger of what still reaches Yahoo, asking FMP first about the
+// names it hasn't asked about in a week: names by kind and use, how many FMP has, the calls that ask Yahoo itself, and
+// the searches Yahoo added hits to.
 // Counts only: the repository is public, so no listing's ticker is printed; the series that aren't listings are
 // fixed public symbols (indices, FX rates, crypto) and are named. /api/kv and /api/workspaces are
 // compared before and after.
@@ -264,6 +267,32 @@ if (ACTION === "periods") {
     const ex = Object.entries(a.byExchange).filter(([, x]) => x.weeklyDiffer || x.monthlyDiffer).sort((p, q) => q[1].weeklyDiffer + q[1].monthlyDiffer - p[1].weeklyDiffer - p[1].monthlyDiffer);
     console.log(`  exchanges with differing bars (suffix: tickers, weekly, monthly): ${ex.slice(0, 20).map(([k, x]) => `${k} ${x.tickers}/${x.weeklyDiffer}/${x.monthlyDiffer}`).join(", ") || "none"}`);
     check("it compared every ticker the copy holds", a.tickers >= 11_000 && a.weekly.compared > 1e6 && a.monthly.compared > 2e5, `${a.weekly.compared} weeks, ${a.monthly.compared} months`);
+  }
+  await finish();
+}
+
+if (ACTION === "yahoo-left") {
+  const r = await get("/api/bars/yahoo-left?fmp=1");
+  const y = r.body ?? {};
+  check("the ledger answers", r.status === 200 && Array.isArray(y.rows), `HTTP ${r.status}`);
+  if (r.status === 200) {
+    const c = y.counts;
+    console.log(`  price source switch ${y.on ? "on" : "off"}, hourly switch ${y.hourlyOn ? "on" : "off"}; counted since ${y.since}${y.seeded ? `, seeded ${y.seeded.at} with ${y.seeded.daily} daily and ${y.seeded.hourly} hourly name(s) from Yahoo's files` : ", not seeded yet (a minute after start-up)"}`);
+    console.log(`  names Yahoo still answers: ${c.names} (${Object.entries(c.byKind).map(([k, v]) => `${k} ${v}`).join(", ") || "none"}); daily ${c.daily}, hourly ${c.hourly}, live quotes ${c.quote}; ${c.heldNow} more are held now`);
+    const f = y.fmpCheck;
+    console.log(`  FMP: has ${c.fmpHas}, none ${c.fmpNone}, not asked ${c.fmpUnasked}${f ? (f.error ? `; this ask failed: ${f.error}` : `; asked now about ${f.asked}`) : ""}`);
+    const byKindFmp = {};
+    for (const row of y.rows.filter((x) => !x.heldNow)) {
+      const k = `${row.kind} ${row.fmp ? (row.fmp.symbol ? "has" : "none") : "unasked"}`;
+      byKindFmp[k] = (byKindFmp[k] ?? 0) + 1;
+    }
+    console.log(`  by kind and FMP: ${Object.entries(byKindFmp).sort().map(([k, v]) => `${k} ${v}`).join(", ") || "none"}`);
+    console.log(`  asked of Yahoo itself: ${Object.entries(y.forced ?? {}).map(([w, x]) => `${w} ${x.names} name(s), ${x.asks} ask(s)`).join("; ") || "nothing"}`);
+    console.log(`  searches: ${y.searches.asked}, ${y.searches.withYahooHits} with Yahoo's hits`);
+    check("with the switch on, the ledger is counting", y.on === true);
+    check("every name has a kind and its uses", y.rows.every((x) => x.kind && Array.isArray(x.uses)), `${y.rows.length} rows`);
+    check("FMP answered the ask", !f?.error, f?.error ?? "");
+    check("each name left is FMP's, none, or not asked", c.fmpHas + c.fmpNone + c.fmpUnasked === c.names, `${c.fmpHas} + ${c.fmpNone} + ${c.fmpUnasked} of ${c.names}`);
   }
   await finish();
 }
