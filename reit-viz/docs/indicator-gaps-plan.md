@@ -1,7 +1,8 @@
 # The last indicator gaps: five that differ, twelve that can't be alerted on, two price sources
 
-Status: 2026-12-20. Step 4 part 1 (Fractal Trendlines) is live (PR #132, §8); part 2 (Heikin-Ashi and Fibonacci) is
-in PR #133. Step 1 (gap 3) is live (PR #55, §8); step 2 (gap 5, measure) is live (PR #58, §8), with Australia's dates, Anzac Day, Chile's stand-ins and the alert database's split histories fixed, and Mexico's and Argentina's closes left as they are. Step 3 is replaced by `one-price-source-plan.md` (2026-12-17: FMP for every bar, full history, the same start everywhere); steps 4–7 follow it, on the one store. It follows `indicator-set-parity-plan.md`, whose nine steps are live.
+Status: 2026-12-20. Step 4 is live: part 1 (Fractal Trendlines, PR #132) and part 2 (Heikin-Ashi and Fibonacci,
+PR #133), §8. Step 5 part 1 (CUSUM) is in PR #134 and part 2 (Bases) in PR #135; parts 3 and 4 (HARSI MTF's decile and
+Major Levels) need each bar's date in the browser's engine first. Step 1 (gap 3) is live (PR #55, §8); step 2 (gap 5, measure) is live (PR #58, §8), with Australia's dates, Anzac Day, Chile's stand-ins and the alert database's split histories fixed, and Mexico's and Argentina's closes left as they are. Step 3 is replaced by `one-price-source-plan.md` (2026-12-17: FMP for every bar, full history, the same start everywhere); steps 4–7 follow it, on the one store. It follows `indicator-set-parity-plan.md`, whose nine steps are live.
 That plan's list (`shared/indicatorCatalog.json`) still has three kinds of gap:
 - 5 `differs` entries (gap 3);
 - 12 `never` entries (gap 4);
@@ -568,7 +569,15 @@ Trendlines" there, after the engine's own Auto Trendline, which the hand-off sti
   - Mutation checks: the old cross rule fails the parity test (`auto_trendline_break_up(length=10)` and two more), and
     the old pivot rule fails the missing-value test.
 
-### Step 4 part 2 (gap 4, batch 1: Heikin-Ashi and Fibonacci), 2026-12-20: built
+### Step 4 part 2 (gap 4, batch 1: Heikin-Ashi and Fibonacci), 2026-12-20: live (PR #133)
+
+- **On prod after the deploy** (22:12 UTC):
+  - `what=indicators`: `heikin_ashi` 7 cases, 1,044,330 bars compared, and `fib_levels` 6 cases, 895,140 bars, 0
+    differ. All 110 `same` entries agree on every moving bar of each series' last 150 apart from the known (Indicator
+    Response), and every difference of Charts' functions is a warm-up, E1 or listed.
+  - `what=onesource`: every bar and every `same` entry agree.
+  - The checker: 167/167, no writes to `/api/kv`. A first run minutes after the deploy timed out waiting for Add Alert's
+    prefilled ticker (163/166: its two save checks counted one save short); the rerun passed.
 
 Charts' Heikin-Ashi and Fibonacci Levels are read as numbers by the alert engine, each with Charts' own numbers. Both
 list entries go from `never` to `same`, and Add Alert gains a condition for each.
