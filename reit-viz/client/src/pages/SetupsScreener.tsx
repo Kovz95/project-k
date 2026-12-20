@@ -524,7 +524,7 @@ export default function SetupsScreener() {
             <button key={mode} onClick={() => { if (mode === "global" && universeMode !== "global") setGlobalStart("blank"); setUniverseMode(mode); }}
               className={`text-[11px] font-mono px-2.5 py-1 transition-colors ${universeMode === mode ? "bg-amber-500/15 text-amber-300 border-r border-border last:border-r-0" : "bg-card text-muted-foreground hover:text-foreground hover:bg-accent border-r border-border last:border-r-0"}`}
               data-testid={`ss-univ-${mode}`}
-              title={mode === "global" ? "FactSet/RBICS GLOBAL universe (~9,000 tickers, Yahoo-priced)" : undefined}>
+              title={mode === "global" ? "FactSet/RBICS GLOBAL universe (~9,000 tickers, priced from the alert price store)" : undefined}>
               {mode}
             </button>
           ))}

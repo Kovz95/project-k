@@ -640,7 +640,7 @@ export default function Analogs() {
           <div className="text-[11px] text-muted-foreground">
             {current.bars.toLocaleString()} bars from {current.from} to {current.asOf}. {outcome
               ? <span data-testid="analogs-outcome-note">Outcomes are the change in {outcome.label} from each episode's first bar, carried as of each date; "vs normal" is against its own every-day change.</span>
-              : <>Returns are from each episode's first bar{cfg.bench ? `, relative to ${cfg.bench}` : ""}. Workbook names use price returns; names from Yahoo include dividends.</>}
+              : <>Returns are from each episode's first bar{cfg.bench ? `, relative to ${cfg.bench}` : ""}. Workbook names use price returns; price-only names include dividends.</>}
           </div>
 
           <div className="overflow-x-auto">

@@ -58,9 +58,9 @@ export const LEVELS_HINTS: HintCatalog = {
     does: "Build every unordered A/B pair from a classification-filter selection and scan each ratio (A/B and B/A count once).",
     read: "n legs give n·(n−1)/2 pairs, with no cap. Each pair fetches two series and runs the full detection, so 50+ pairs is a long run.",
   },
-  "cs-source-basket": { does: "Scan every member of a saved basket; names outside the workbook are fetched through the Yahoo fallback." },
+  "cs-source-basket": { does: "Scan every member of a saved basket; names outside the workbook are priced from the alert price store." },
   "cs-source-universe": { does: "Scan the group chosen below. On Workbook that is the app-wide universe (geo / liquidity filter) narrowed by the levels below; on Global it is any listed name in the chosen levels, with price and volume only." },
-  "cs-single-ticker": { does: "Ticker to scan in Single mode; any Yahoo symbol works, upper-cased as you type.", note: "A basket picked beside it writes BASKET:<id> here." },
+  "cs-single-ticker": { does: "Ticker to scan in Single mode; any symbol works, upper-cased as you type.", note: "A basket picked beside it writes BASKET:<id> here." },
   "cs-single-basket": {
     does: "Scan a basket's weighted aggregate price as if it were one ticker.",
     note: "Close-only when the basket endpoint carries no aggregate highs / lows, so wick-based touches and MACD S/R wick breaks degrade to closes.",

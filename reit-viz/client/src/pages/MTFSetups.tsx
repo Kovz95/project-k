@@ -1269,8 +1269,8 @@ export default function MTFSetups() {
 
         {/* Caveats */}
         <div className="px-3 py-2 text-[9px] text-muted-foreground border-t border-border">
-          Hourly bars: Yahoo 60m caps at ≤729 days, but the server stores every bar it has ever fetched, so hourly history accumulates
-          over time (and goes back years immediately when an FMP key is configured server-side). Raw unadjusted closes (small return bias
+          Hourly bars come from the alert price store, about five years deep; the store keeps every bar, so hourly history grows
+          over time. Raw unadjusted closes (small return bias
           across ex-dividend dates), regular session only, up to ~20 min stale. Higher-timeframe conditions use only completed daily/weekly/monthly
           bars — no lookahead. Some symbols (esp. non-US) have thin hourly data and fall back to Daily base. Pair scopes scan the A/B ratio;
           per-bar ratio highs/lows are approximations (only stochastic-family conditions read them).

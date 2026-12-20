@@ -99,7 +99,7 @@ function GlobalTickerList({
                 onClick={() => sym && onPick(sym, r.name ? String(r.name) : undefined)}
                 className="w-full h-full flex items-center gap-2 px-3 text-xs hover:bg-accent/50 disabled:opacity-40"
                 data-testid={`${testIdPrefix}-global-pick-${sym ?? r.ticker}`}
-                title={r.inWorkbook ? "In the workbook: full data" : "Yahoo price and volume only, local currency"}
+                title={r.inWorkbook ? "In the workbook: full data" : "Price only: the alert price store's price and volume, local currency"}
               >
                 <span className="font-mono font-semibold whitespace-nowrap">{sym ?? String(r.fdsTicker ?? r.ticker)}</span>
                 <span className="text-muted-foreground truncate flex-1 text-left">{r.name}</span>

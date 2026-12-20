@@ -143,7 +143,7 @@ export const BOOK_EXPLAINERS: ExplainerCatalog = {
     title: "Long/Short Book",
     intro: "List what you're long and short. For each name the page finds what it trades with, inside the book and in the Compare against pool (the REIT workbook unless you change it). Your book is also a Book filter (Long / Short) on every page.",
     rows: [
-      { label: "+ Add long / + Add short", does: "The same ticker search as Charts: sector chips, a Global switch, any Yahoo symbol; paste a list to add several.", reads: "A name on the other side moves over with its date, size and note." },
+      { label: "+ Add long / + Add short", does: "The same ticker search as Charts: sector chips, a Global switch, any symbol; paste a list to add several.", reads: "A name on the other side moves over with its date, size and note." },
       { label: "Top correlated", does: "Each position's most correlated names in the pool plus your book.", reads: "A long's top names are short candidates that would hedge it; for a short, long candidates." },
       { label: "Best hedge", does: "The other-side position each name moves with most.", reads: "Low = unhedged inside the book." },
       { label: "Hedged / Doubled up", does: "Average ρ long vs short, and same side.", reads: "High hedged = a working hedge. High doubled up = the same bet held twice." },

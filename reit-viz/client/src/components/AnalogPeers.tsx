@@ -212,7 +212,7 @@ export function AnalogPeers({
               </tbody>
             </table>
             <div className="text-[10px] text-muted-foreground mt-1">
-              Peers move together, so these count months, not just episodes. "Luck odds (shifted dates)" slides every name's dates by the same amount, which keeps that clustering, and asks how often the result was this strong. {pairLeg ? "Pair ratios are built like the study's: workbook legs from the workbook, others from Yahoo." : "Peer prices come from Yahoo, in local currency, with dividends."}
+              Peers move together, so these count months, not just episodes. "Luck odds (shifted dates)" slides every name's dates by the same amount, which keeps that clustering, and asks how often the result was this strong. {pairLeg ? "Pair ratios are built like the study's: workbook legs from the workbook, others from the alert price store." : "Peer prices come from the alert price store, in local currency, with dividends."}
             </div>
           </div>
           {current.regime && <AnalogPeerRegimeTable regime={current.regime} seriesName={regimeName} horizons={horizons} hPick={hPick} u={outcome?.unit} />}

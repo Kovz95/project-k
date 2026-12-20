@@ -515,7 +515,7 @@ export default function Universe() {
             return delisted ? (
               <span
                 className="ml-1.5 align-middle text-[8px] font-sans font-medium uppercase tracking-wide px-1 py-px rounded bg-rose-500/15 text-rose-800 dark:text-rose-400 border border-rose-500/30"
-                title="No live market data — Yahoo reports this symbol as delisted"
+                title="No live market data — this symbol is reported as delisted"
               >
                 delisted
               </span>
@@ -560,7 +560,7 @@ export default function Universe() {
           const title = !hasDv
             ? "No $ ADV data for this ticker"
             : info?.source === "yahoo90"
-              ? `90-day ADV (Yahoo): ${fmtUsdMM(dv)}` +
+              ? `90-day ADV (alert price store): ${fmtUsdMM(dv)}` +
                 (shares ? ` · ${shares}` : "") +
                 (px ? ` × ${px}` : "") +
                 curNote +
@@ -604,7 +604,7 @@ export default function Universe() {
               className={`py-1 px-2 text-right font-mono tabular-nums ${has30 ? "text-foreground" : "text-muted-foreground"}`}
               title={
                 has30
-                  ? `30-day ADV (Yahoo): ${fmtUsdMM(dv30)}` +
+                  ? `30-day ADV (alert price store): ${fmtUsdMM(dv30)}` +
                     (sh30 ? ` · ${sh30}` : "") +
                     (px30 ? ` × ${px30}` : "") +
                     curNote30 +
@@ -886,7 +886,7 @@ export default function Universe() {
             onClick={refreshAdv}
             disabled={advLoading}
             className="inline-flex items-center gap-1 h-6 px-1.5 text-[10px] font-mono text-muted-foreground hover:text-foreground disabled:opacity-50"
-            title="Recompute $ ADV (30 & 90 day) from the live Yahoo volume feed"
+            title="Recompute $ ADV (30 & 90 day) from the alert price store's daily bars"
           >
             {advLoading ? (
               <Loader2 className="w-3 h-3 animate-spin" />

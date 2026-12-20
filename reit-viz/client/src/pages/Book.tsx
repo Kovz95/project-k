@@ -1114,7 +1114,7 @@ function SideCard(props: {
               testId={`book-add-input-${side}`}
               hint={{
                 does: `Search the workbook (or switch to Global) and pick a name to add it as a ${side}. The list stays open so you can add several.`,
-                note: "Any Yahoo symbol works too: type it and press Enter. Paste a list (O, PLD, AVB) and press Enter to add them all. A name on the other side moves over with its date, size and note.",
+                note: "Any other symbol works too: type it and press Enter. Paste a list (O, PLD, AVB) and press Enter to add them all. A name on the other side moves over with its date, size and note.",
               }}
             />
           </div>
@@ -1362,7 +1362,7 @@ function LookupPanel(props: {
           placeholder="Search any ticker or name…"
           testId="book-lookup-input"
           hint={{
-            does: "Pick any ticker (workbook, Global, or a Yahoo symbol) to list the names it moves with most in the pool.",
+            does: "Pick any ticker (workbook, Global, or any other symbol) to list the names it moves with most in the pool.",
             note: "Nothing is saved; it doesn't touch the book.",
           }}
         />

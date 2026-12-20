@@ -41,8 +41,8 @@ export const VIEW_EVALUATE: Hint = {
   read: "Pick the config here by hand, or send one across from a results row with Screen / Plot.",
 };
 export const REFRESH: Hint = {
-  does: "Re-download the selected ticker's Yahoo price history, bypassing the server cache, so the next run sees today's bar.",
-  note: "Works on the Single-mode ticker only; universe runs use whatever the cache holds (refreshed nightly).",
+  does: "Stamps the time only. Prices come from the alert price store, whose copy updates itself every 15 minutes, so there is nothing to re-download.",
+  note: "Universe runs read the same store, so they need no refresh either.",
 };
 
 // ── Evaluate controls ───────────────────────────────────────────────────────

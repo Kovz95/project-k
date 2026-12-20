@@ -385,7 +385,7 @@ export default function GapAnalysis({ initialTab }: { initialTab?: Tab } = {}) {
                     placeholder="Ticker or A/B pair" className={`${inputCls} w-44`} data-testid="gapan-single" />
                 </Hinted>
                 <GlobalPickButton testId="gapan-single-global" onPick={(sym) => set("single", sym)} />
-                <span className="text-[10px] text-muted-foreground">Any symbol Yahoo has; type A/B for a pair ratio.</span>
+                <span className="text-[10px] text-muted-foreground">Any symbol FMP has prices for; type A/B for a pair ratio.</span>
               </div>
             )}
             {s.scope === "universe" && (<>

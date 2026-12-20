@@ -105,7 +105,7 @@ const LIQ_PAIR_COLS: Record<string, { label: string; hint: Hint }> = {
 const LIQ_NAME_COLS: Record<string, { label: string; hint: Hint }> = {
   bucket: { label: "Size tier", hint: { does: "Largest sizing tier this name's $ ADV (your ADV basis, after the stress haircut) clears at your build/exit settings.", read: "\"Below floor\" = clears no tier." } },
   medianMM: { label: "Median $ ADV 3M ($M)", hint: { does: `Median daily $ volume over the last ${ADV_WINDOW} sessions (close × volume, USD).`, read: "Resists one-off volume spikes.", note: "Blank = the name is still on the snapshot fallback." } },
-  meanMM: { label: "Mean $ ADV 3M ($M)", hint: { does: `Mean daily $ volume over the last ${ADV_WINDOW} sessions (close × volume, USD).`, note: "Global mode: a name the nightly live Yahoo job hasn't reached shows the FactSet snapshot mean instead, tagged \"snap\" (a different source and window). Its size tier and max position use that snapshot too, whatever the ADV basis. Filter on ADV source to see or drop them." } },
+  meanMM: { label: "Mean $ ADV 3M ($M)", hint: { does: `Mean daily $ volume over the last ${ADV_WINDOW} sessions (close × volume, USD).`, note: "Global mode: a name the nightly ADV job (from the alert price store) hasn't reached shows the FactSet snapshot mean instead, tagged \"snap\" (a different source and window). Its size tier and max position use that snapshot too, whatever the ADV basis. Filter on ADV source to see or drop them." } },
   p25MM: { label: "Quiet-day $ ADV 3M ($M)", hint: { does: `25th-percentile daily $ volume over the last ${ADV_WINDOW} sessions.`, read: "What a quiet tape offers: 3 days in 4 trade more than this." } },
   maxPosPct: { label: "Max position (% AUM)", hint: { does: "Largest position this name's $ ADV supports at your build days, participation and exit settings, as % of AUM." } },
   maxPosMM: { label: "Max position ($M)", hint: { does: "The same max position, in dollars (max position % × AUM)." } },
@@ -300,7 +300,7 @@ export default function LiquidityCapacity() {
     { key: "maxPosPct", type: "num", label: LIQ_NAME_COLS.maxPosPct.label, get: (r) => r.maxPosPct },
     { key: "maxPosMM", type: "num", label: LIQ_NAME_COLS.maxPosMM.label, scale: 1e6, get: (r) => r.maxPosMM },
     { key: "exitDays", type: "num", label: LIQ_NAME_COLS.exitDays.label, get: (r) => r.exitDays },
-    ...(isGlobal ? [{ key: "advSource", type: "cat", label: "ADV source", get: (r: Row) => (r.advSource === "live" ? `Live (Yahoo ${advWin}d)` : r.advSource === "snapshot" ? "FactSet snapshot" : null) } as FilterColumn<Row>] : []),
+    ...(isGlobal ? [{ key: "advSource", type: "cat", label: "ADV source", get: (r: Row) => (r.advSource === "live" ? `Live (store ${advWin}d)` : r.advSource === "snapshot" ? "FactSet snapshot" : null) } as FilterColumn<Row>] : []),
   ], [isGlobal, groupBy, filterBucketLabel, advWin, advLbl]);
   const cf = useColumnFilters(nameFilterColumns, { persistKey: "liquidity-names" });
   // Corr / spread z live in pairStats (computed further down) — read via ref.
@@ -847,7 +847,7 @@ export default function LiquidityCapacity() {
           </div>
           <div className="flex flex-col">
             <label className={labelCls} title={isGlobal
-              ? "Live nightly Yahoo ADV where available; names the nightly job can't reach fall back to the snapshot mean regardless of basis."
+              ? "Live nightly ADV from the alert price store where available; names the nightly job can't reach fall back to the snapshot mean regardless of basis."
               : "Median ignores earnings/rebalance volume spikes — the honest sizing number. P25 is a quiet-tape read."}>ADV basis</label>
             <select value={effBasis}
               onChange={(e) => patchCfg({ advBasis: e.target.value as AdvBasis })}
@@ -885,7 +885,7 @@ export default function LiquidityCapacity() {
               <>
                 <button onClick={() => setRefreshToken(Date.now())} disabled={loading}
                   className="text-[10px] px-2 py-1 rounded border border-border text-muted-foreground hover:text-foreground hover:bg-card/80 disabled:opacity-50"
-                  data-testid="liqcap-refresh" title="Force a fresh Yahoo re-pull server-side">
+                  data-testid="liqcap-refresh" title="Recompute $ ADV on the server from the alert price store's bars; the store's copy updates itself every 15 minutes">
                   {loading ? "Loading ADV…" : "Refresh ADV"}
                 </button>
                 {asOf && <span className="text-[9px] text-muted-foreground">as of {asOf}</span>}
@@ -1132,8 +1132,8 @@ export default function LiquidityCapacity() {
 
         <p className="text-[9px] text-muted-foreground">
           {isGlobal
-            ? `Global mode: a nightly server job pulls fresh Yahoo daily volume for the whole ~9.4k-name universe (close × volume, FX→USD, ${ADV_WINDOW} trading days), so median/mean/p25 re-rank every day. Names Yahoo can't resolve keep the FactSet snapshot mean (blank median column). Manually added symbols fetch live immediately.`
-            : `Workbook mode: $ ADV from Yahoo daily bars (close × volume, FX-converted to USD), ${ADV_WINDOW} trading days ≈ 3 months. Server cache refreshes daily, so the buckets re-rank every day. Add off-universe symbols (AAPL, …) via the +Ticker filter.`}
+            ? `Global mode: a nightly server job computes $ ADV from the alert price store's daily volume for the whole ~9.4k-name universe (close × volume, FX→USD, ${ADV_WINDOW} trading days), so median/mean/p25 re-rank every day. Names the store has no prices for keep the FactSet snapshot mean (blank median column). Manually added symbols load at once.`
+            : `Workbook mode: $ ADV from the alert price store's daily bars (close × volume, FX-converted to USD), ${ADV_WINDOW} trading days ≈ 3 months. Server cache refreshes daily, so the buckets re-rank every day. Add off-universe symbols (AAPL, …) via the +Ticker filter.`}
         </p>
       </div>
     </div>
@@ -1230,7 +1230,7 @@ function NameRow({ row, groupBy, bucketName, isGlobal }: {
             <button onClick={() => navigateToTicker(row.ticker.toUpperCase())} className="hover:text-primary hover:underline" title="Open in Charts">
               {row.display}
             </button>
-            {row.delisted && <span className="ml-1 px-1 rounded text-[9px] bg-muted text-muted-foreground" title="Yahoo reports this symbol as not found / delisted">del</span>}
+            {row.delisted && <span className="ml-1 px-1 rounded text-[9px] bg-muted text-muted-foreground" title="No prices: this symbol was not found or is delisted">del</span>}
           </td>
           <td className="px-2 py-1 text-muted-foreground max-w-[180px] truncate">{row.name}</td>
           {isGlobal && <td className="px-2 py-1 text-muted-foreground whitespace-nowrap">{row.nation || "—"}</td>}
@@ -1238,7 +1238,7 @@ function NameRow({ row, groupBy, bucketName, isGlobal }: {
           <td className="px-2 py-1 text-muted-foreground">{row.subsector}</td>
           {groupBy !== "bucket" && <td className="px-2 py-1">{bucketName(row.bucket)}</td>}
           <td className="px-2 py-1 text-right font-bold">{fmtUsdMM(row.medianMM)}</td>
-          <td className="px-2 py-1 text-right text-muted-foreground whitespace-nowrap">{fmtUsdMM(row.meanMM)}{row.advSource === "snapshot" && <span className="ml-1 px-1 rounded text-[9px] bg-amber-500/15 text-amber-300" title="FactSet snapshot mean $ ADV — the nightly live Yahoo figure isn't available for this name yet" data-testid={`liqcap-snap-${row.ticker}`}>snap</span>}</td>
+          <td className="px-2 py-1 text-right text-muted-foreground whitespace-nowrap">{fmtUsdMM(row.meanMM)}{row.advSource === "snapshot" && <span className="ml-1 px-1 rounded text-[9px] bg-amber-500/15 text-amber-300" title="FactSet snapshot mean $ ADV — the nightly figure from the alert price store isn't available for this name yet" data-testid={`liqcap-snap-${row.ticker}`}>snap</span>}</td>
           <td className="px-2 py-1 text-right text-muted-foreground">{fmtUsdMM(row.p25MM)}</td>
           <td className="px-2 py-1 text-right font-bold">{row.maxPosPct == null ? "—" : `${row.maxPosPct.toFixed(2)}%`}</td>
           <td className="px-2 py-1 text-right text-muted-foreground">{fmtUsdMM(row.maxPosMM)}</td>

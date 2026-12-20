@@ -23,7 +23,7 @@ export const GAPAN_HINTS: HintCatalog = {
   "gapan-tab-open": { does: "The Gap Fill screen: still-open daily full gaps now, each with the name's own historical fill odds for that size.", note: "Has its own scope, presets and nightly alert." },
 
   // ── Scope ──
-  "gapan-scope-single": { does: "Analyse one symbol, or one A/B pair ratio. Any symbol Yahoo has works." },
+  "gapan-scope-single": { does: "Analyse one symbol, or one A/B pair ratio. Any symbol FMP has prices for works." },
   "gapan-scope-universe": { does: "Analyse every name in the source, classification, geography and basket filters below. Global starts blank: add groups or typed names." },
   "gapan-scope-pairs": { does: "Analyse a typed list of A/B pair ratios." },
   "gapan-scope-combos": { does: "Analyse every unordered pair from a leg set (up to 32 legs, 496 pairs). A/B and B/A have the same gaps with the direction flipped, so each pair runs once." },

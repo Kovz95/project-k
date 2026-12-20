@@ -129,7 +129,7 @@ export default function TickerRenamesPanel({ refreshKey }: { refreshKey?: unknow
                   <span className="font-mono font-semibold">{d.ticker}</span>
                   <span className="text-muted-foreground truncate flex-1" title={d.places.join("\n")}>{d.places.length} place{d.places.length === 1 ? "" : "s"}{d.excluded ? " · excluded" : ""}</span>
                   <button className="underline text-muted-foreground hover:text-foreground" onClick={() => { setFrom(d.ticker); setTo(""); void doPreview(d.ticker); }} data-testid={`ticker-renames-pick-${d.ticker}`}>rename…</button>
-                  <button className="text-muted-foreground hover:text-foreground" onClick={() => dismiss(d.ticker)} title="Hide (e.g. an outside Yahoo symbol you plot on purpose)">×</button>
+                  <button className="text-muted-foreground hover:text-foreground" onClick={() => dismiss(d.ticker)} title="Hide (e.g. a price-only symbol you plot on purpose)">×</button>
                 </div>
               ))}
             </div>

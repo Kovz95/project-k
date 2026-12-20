@@ -102,7 +102,7 @@ export const TVA_HINTS: HintCatalog = {
   "tva-eval-run": {
     does: "Compute TVA with these exact parameters on the selected ticker or pair, find the chosen side's signals, and measure their 1W–6M forward returns (3M is the headline horizon).",
     read: "Fills the result panel below and, with 10+ signals, the Hit Conditions profile. An amber note explains an empty result (no volume, too little history).",
-    note: "TVA needs daily volume: workbook 'Volume (shares)' first, Yahoo volumes as fallback.",
+    note: "TVA needs daily volume: workbook 'Volume (shares)' first, the alert price store's volumes as fallback.",
   },
   "plot-on-charts-eval": PLOT_EVAL_HINT,
 

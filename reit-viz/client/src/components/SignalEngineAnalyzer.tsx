@@ -1071,7 +1071,7 @@ async function fetchYahooPrices(ticker: string): Promise<YahooPricesResponse> {
   if (!resp.ok) {
     const body = await resp.json().catch(() => ({}));
     throw new Error(
-      body?.error ?? `Could not load price history for ${symbol} from Yahoo Finance`
+      body?.error ?? `Could not load price history for ${symbol} from the alert price store`
     );
   }
   return resp.json();
@@ -1536,8 +1536,8 @@ function ResultView({
                       <th className="text-left px-2 py-1"><SortHeader label="Signal" columnKey="signal" sort={sort} hint={{ does: "The indicator and its trigger rule being tested on this series." }} filter={fb("signal")} /></th>
                       <th className="text-right px-2 py-1"><SortHeader label="Value now" columnKey="now" sort={sort} align="right" hint={{ does: "Latest indicator value." }} filter={fb("now")} /></th>
                       <th className="text-right px-2 py-1"><SortHeader label="Firing now" columnKey="firing" sort={sort} align="right" hint={{ does: "LONG / SHORT if today's value is in a signal zone." }} filter={fb("firing")} /></th>
-                      <th className="text-right px-2 py-1"><SortHeader label="Avg fwd 20d %" columnKey="edge" sort={sort} align="right" hint={{ does: "Mean 20-bar return after past triggers (needs 5+ triggers).", read: "Raw average with no baseline subtracted, so it is not an edge over buy-and-hold.", note: "Bars are always daily (Yahoo daily closes), whatever frequency the chart is on, so 20d = 20 daily bars = 20 trading days." }} filter={fb("edge")} /></th>
-                      <th className="text-right px-2 py-1"><SortHeader label="Right sign 20d %" columnKey="hit" sort={sort} align="right" hint={{ does: "Share of past triggers whose 20-bar return went the trigger's way (up for LONG, down for SHORT); size ignored.", note: "Bars are always daily (Yahoo daily closes), whatever frequency the chart is on, so 20d = 20 daily bars = 20 trading days." }} filter={fb("hit")} /></th>
+                      <th className="text-right px-2 py-1"><SortHeader label="Avg fwd 20d %" columnKey="edge" sort={sort} align="right" hint={{ does: "Mean 20-bar return after past triggers (needs 5+ triggers).", read: "Raw average with no baseline subtracted, so it is not an edge over buy-and-hold.", note: "Bars are always daily (the alert price store's daily closes), whatever frequency the chart is on, so 20d = 20 daily bars = 20 trading days." }} filter={fb("edge")} /></th>
+                      <th className="text-right px-2 py-1"><SortHeader label="Right sign 20d %" columnKey="hit" sort={sort} align="right" hint={{ does: "Share of past triggers whose 20-bar return went the trigger's way (up for LONG, down for SHORT); size ignored.", note: "Bars are always daily (the alert price store's daily closes), whatever frequency the chart is on, so 20d = 20 daily bars = 20 trading days." }} filter={fb("hit")} /></th>
                       <th className="text-right px-2 py-1"><SortHeader label="Bars in current bucket" columnKey="n" sort={sort} align="right" hint={{ does: "History bars whose value fell in today's value bucket: the sample behind the bucket stats." }} filter={fb("n")} /></th>
                       <th className="text-right px-2 py-1"><SortHeader label="Triggers (n)" columnKey="trig" sort={sort} align="right" hint={{ does: "Number of past trigger events for this signal." }} filter={fb("trig")} /></th>
                       <th className="text-right px-2 py-1 w-[20px]" />
@@ -1713,7 +1713,7 @@ function SignalDetail({ sig }: { sig: SignalResult }) {
               <th className="text-right px-2 py-1"><Hinted id="se-col-bars-n" hint="History bars in this bucket." span><span>Bars (n)</span></Hinted></th>
               <th className="text-right px-2 py-1"><Hinted id="se-col-fwd-5d-avg-right-sign" hint="For bars in this bucket: mean 5-bar forward return / share whose return went the expected way." span><span>Fwd 5d: avg % / right sign %</span></Hinted></th>
               <th className="text-right px-2 py-1"><Hinted id="se-col-fwd-10d-avg-right-sign" hint="For bars in this bucket: mean 10-bar forward return / share whose return went the expected way." span><span>Fwd 10d: avg % / right sign %</span></Hinted></th>
-              <th className="text-right px-2 py-1"><Hinted id="se-col-fwd-20d-avg-right-sign" hint="For bars in this bucket: mean 20-bar forward return / share whose return went the expected way. Bars are always daily (Yahoo daily closes), whatever frequency the chart is on, so 20d = 20 daily bars = 20 trading days." span><span>Fwd 20d: avg % / right sign %</span></Hinted></th>
+              <th className="text-right px-2 py-1"><Hinted id="se-col-fwd-20d-avg-right-sign" hint="For bars in this bucket: mean 20-bar forward return / share whose return went the expected way. Bars are always daily (the alert price store's daily closes), whatever frequency the chart is on, so 20d = 20 daily bars = 20 trading days." span><span>Fwd 20d: avg % / right sign %</span></Hinted></th>
               <th className="text-right px-2 py-1"><Hinted id="se-col-fwd-60d-avg-right-sign" hint="For bars in this bucket: mean 60-bar forward return / share whose return went the expected way." span><span>Fwd 60d: avg % / right sign %</span></Hinted></th>
               <th className="text-right px-2 py-1"><Hinted id="se-col-bucket-quality" hint="|avg 20d| × (right sign 20d − 50) × log10(n + 1) / 100, signed by the 20d average. |Q| ≥ 1.5 is highlighted." span><span>Bucket quality</span></Hinted></th>
             </tr>

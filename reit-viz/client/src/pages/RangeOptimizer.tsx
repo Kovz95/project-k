@@ -1849,7 +1849,7 @@ export default function RangeOptimizer() {
       return;
     }
     const raw = withPriceVariant(await (fetchTickerOHLCV as any)(selectedTicker), priceVariantOf(inputSelection));
-    if (!raw) throw new Error(`No Yahoo data for ${selectedTicker}.`);
+    if (!raw) throw new Error(`No price data for ${selectedTicker}.`);
 
     const n = raw.adjCloses.length;
     const adjHighs = new Array(n);
@@ -2058,7 +2058,7 @@ export default function RangeOptimizer() {
     await Promise.all(workers);
 
     setPoolDone(poolItems.map((p) => ({ ticker: p.ticker })));
-    if (poolItems.length === 0) throw new Error("No tickers had sufficient Yahoo history.");
+    if (poolItems.length === 0) throw new Error("No tickers had sufficient price history.");
 
     setProgress({ current: 0, total: 0, stage: "search", fetched: poolItems.length, fetchTotal: poolItems.length });
     captureRunMeta(null, poolItems[0].dates);
@@ -2149,7 +2149,7 @@ export default function RangeOptimizer() {
     });
     await Promise.all(workers);
 
-    if (poolItems.length === 0) throw new Error("No basket tickers had sufficient Yahoo history.");
+    if (poolItems.length === 0) throw new Error("No basket tickers had sufficient price history.");
 
     setProgress({ current: 0, total: 0, stage: "search", fetched: poolItems.length, fetchTotal: poolItems.length });
     captureRunMeta(null, poolItems[0].dates);
@@ -2217,7 +2217,7 @@ export default function RangeOptimizer() {
           Discover combinations of indicator value ranges where forward returns are systematically
           better (long bands) or worse (short bands) than baseline. Build any combination of RSI,
           ROC, Stochastic, MA-based features, and HARSI bands — quantile-bucketed across selected
-          indicators; uses Yahoo adjusted closes only.
+          indicators; uses adjusted closes only.
         </p>
       </div>
 

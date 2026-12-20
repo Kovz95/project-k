@@ -377,7 +377,7 @@ function TickerSelect({
           className="h-7 text-[11px] border border-border bg-muted/20 rounded-md px-2 flex items-center justify-between gap-1 truncate font-mono hover:bg-muted/40 focus:outline-none focus:ring-0"
           style={{ width }}
           data-testid="select-ticker2"
-          title={selected ? `${selected.ticker} — ${selected.name}` : value ? `${value} (Global / Yahoo prices)` : "Select ticker"}
+          title={selected ? `${selected.ticker} — ${selected.name}` : value ? `${value} (Global / price only)` : "Select ticker"}
         >
           <span className="truncate">
             {selected ? (

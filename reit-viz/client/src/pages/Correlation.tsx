@@ -4112,7 +4112,7 @@ export default function Correlation() {
             <div className="border border-border/20 rounded p-2 bg-card/20 text-[10px] text-muted-foreground space-y-1">
               <div className="font-semibold text-foreground/70">Notes</div>
               <div>Windows are in bars of each timeframe (60 hourly bars ≈ 9 sessions; 60 weekly bars ≈ 14 months).</div>
-              <div>Hourly legs use the server's cached intraday store (~5y deep with the FMP feed, ~2y on Yahoo fallback); pairs without intraday data fall back to daily-vs-weekly mismatches.</div>
+              <div>Hourly legs use the alert price store's hourly bars (about five years deep); pairs without intraday data fall back to daily-vs-weekly mismatches.</div>
               <div>Scope follows the Universe tab's filters, or pick a basket.</div>
             </div>
           </div>
@@ -4148,8 +4148,8 @@ export default function Correlation() {
               {corrFreq === "hourly" && <HourlyTimeZone />}
               {corrFreq === "hourly" && (
                 <div className="text-[9px] text-muted-foreground leading-snug">
-                  60-min bars from the server's intraday store — up to ~5y with the FMP feed, ~2y on the
-                  Yahoo fallback; history is cached permanently and grows over time. Windows are in bars.
+                  60-min bars from the alert price store, about five years deep; the store keeps every
+                  bar, so history grows over time. Windows are in bars.
                   Daily series (macro, workbook metrics) forward-fill with a strict 1-day lag.
                 </div>
               )}

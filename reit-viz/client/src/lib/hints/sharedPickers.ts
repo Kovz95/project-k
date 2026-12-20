@@ -45,13 +45,13 @@ export const HINT_PAGE: HintPageSpec = {
 };
 
 const SOURCE_SWITCH_NOTE = "Switching source empties the classification chips, the search box and the manually added names.";
-const GLOBAL_UNIVERSE = "the global universe: ~9,400 listed names classified by the active data mode's taxonomy (Bloomberg BICS or FactSet RBICS) and priced from Yahoo";
+const GLOBAL_UNIVERSE = "the global universe: ~9,400 listed names classified by the active data mode's taxonomy (Bloomberg BICS or FactSet RBICS) and priced from the alert price store";
 
 export const SHARED_PICKER_HINTS: HintCatalog = {
   // ── UnifiedTickerPicker ───────────────────────────────────────────────────
   "shared-ticker-search": {
     does: "Type part of a ticker or company name to filter the universe list (first 50 matches); Enter takes the exact symbol, or the highlighted row after arrow-key navigation.",
-    read: "Any Yahoo symbol works when no universe name matches (AAPL, ^GSPC, BRK-B, EURUSD=X): Enter, or the 'Use as Yahoo symbol' row, loads live Yahoo prices instead of workbook data.",
+    read: "Any symbol works when no universe name matches (AAPL, ^GSPC, BRK-B, EURUSD=X): Enter, or the 'Use as price-only symbol' row, loads its prices from the alert price store instead of workbook data.",
     note: "The chips above the list narrow it by classification level. Esc closes; clicking outside the box closes it too.",
   },
   // Universe-only pickers (allowYahoo=false): pages whose data is workbook-only.
@@ -61,11 +61,11 @@ export const SHARED_PICKER_HINTS: HintCatalog = {
     note: "The chips above the list narrow it by classification level. Esc closes; clicking outside the box closes it too.",
   },
   "shared-ticker-yahoo-row": {
-    does: "Use this exact symbol as an off-universe Yahoo name: the page loads its prices live from Yahoo Finance instead of the workbook.",
+    does: "Use this exact symbol as an off-universe name: the page loads its prices from the alert price store instead of the workbook. A name the store doesn't hold yet can take a few seconds the first time.",
     note: "Prices (and series derived from them) only — workbook metrics, estimates and classifications are empty for an off-universe name.",
   },
   "shared-ticker-source-badge": {
-    does: "Where the current pick's data comes from: Universe = the uploaded workbook (metrics, estimates, classifications); Yahoo = an off-universe symbol with live Yahoo prices only.",
+    does: "Where the current pick's data comes from: Universe = the uploaded workbook (metrics, estimates, classifications); Price only = an off-universe symbol with the alert price store's prices only.",
   },
 
   // ── FilterDropdown (classification level chips, in filter bars and inside ticker pickers) ──
@@ -118,10 +118,10 @@ export const SHARED_PICKER_HINTS: HintCatalog = {
   "shared-clf-manual-add": {
     does: "Force a name into the scope by symbol or company name, whatever the chips and search exclude; Enter takes the exact match, else the top suggestion.",
     read: "Suggestions rank symbol-prefix matches first, then name-prefix, then substrings (8 shown). Added names appear as removable chips to the right.",
-    note: "Where the page allows it, a symbol absent from the universe (AAPL, ^GSPC) is added as an off-universe Yahoo name: prices only, no workbook metrics.",
+    note: "Where the page allows it, a symbol absent from the universe (AAPL, ^GSPC) is added as an off-universe name: prices from the alert price store only, no workbook metrics.",
   },
   "shared-clf-manual-add-unknown": {
-    does: "Add this exact symbol although no universe name matches; the page loads it from Yahoo (prices only, no workbook metrics or classification).",
+    does: "Add this exact symbol although no universe name matches; the page loads it from the alert price store (prices only, no workbook metrics or classification).",
   },
   "shared-clf-manual-remove": {
     does: "Drop this manually added name from the scope (the chips and search are unchanged).",
@@ -133,8 +133,8 @@ export const SHARED_PICKER_HINTS: HintCatalog = {
 
   // ── Group scope (GroupScopeControl, docs/group-scope-plan.md) ──
   "shared-scope-add-ticker": {
-    does: "Add a name to the run: type part of a company name or ticker and pick it from the list, or type any Yahoo symbol (XLK, HSBA-GB) and press Enter.",
-    note: "Typed names ignore the filters and Top N. With Start from Blank and no group picked, the run is just the names you add. A symbol Yahoo doesn't know shows up as skipped after the run.",
+    does: "Add a name to the run: type part of a company name or ticker and pick it from the list, or type any symbol (XLK, HSBA-GB) and press Enter.",
+    note: "Typed names ignore the filters and Top N. With Start from Blank and no group picked, the run is just the names you add. A symbol FMP has no prices for shows up as skipped after the run.",
   },
   "shared-scope-start": {
     does: "What the run covers before you pick anything. Blank: nothing until you pick a group or add names (Global starts here). All names: every name in the source, narrowed by any filter (Workbook starts here).",
@@ -156,7 +156,7 @@ export const SHARED_PICKER_HINTS: HintCatalog = {
   },
   "shared-global-search": {
     does: "Search the Global Universe by listing or company name.",
-    note: "Names outside the workbook carry Yahoo price and volume only.",
+    note: "Names outside the workbook carry the alert price store's price and volume only.",
   },
   "shared-pair-combo-add-group": {
     does: "Add every name in the current group to the leg set, so all their pairs run.",
@@ -168,12 +168,12 @@ export const SHARED_PICKER_HINTS: HintCatalog = {
   },
   "shared-run-cancel": { does: "Stop this run. Names already loaded stay on the page, and the note says how far it got." },
   "shared-picker-global-switch": {
-    does: "Swap this list for the whole Global Universe, with classification filters and search. Names outside the workbook plot from Yahoo.",
+    does: "Swap this list for the whole Global Universe, with classification filters and search. Names outside the workbook plot from the alert price store.",
     note: "Price-only names have close, open, high, low and volume. Their prices are in local currency.",
   },
   "shared-global-pick-button": {
     does: "Pick a name from the whole Global Universe, with classification filters and search. It goes into the box next to it; you can still type any symbol.",
-    note: "Names outside the workbook plot from Yahoo: close, open, high, low and volume, in local currency.",
+    note: "Names outside the workbook plot from the alert price store: close, open, high, low and volume, in local currency.",
   },
   "shared-tag-add-column": {
     does: "Add your own tag column (e.g. Theme, Book). It appears on Universe › Workbook and Global; click a name's cell to type its value.",
@@ -204,7 +204,7 @@ export const SHARED_PICKER_HINTS: HintCatalog = {
   },
   "shared-scope-go-global": {
     does: "Swap the workbook filters for the group control, so the page can run on any group in the Global Universe.",
-    note: "Names outside the workbook get Yahoo price and volume only, in local currency. The Workbook button there brings the old filters back.",
+    note: "Names outside the workbook get the alert price store's price and volume only, in local currency. The Workbook button there brings the old filters back.",
   },
   "shared-scope-run-on-group": {
     does: "Open a page with this group already chosen in its group control, source Global.",
@@ -212,7 +212,7 @@ export const SHARED_PICKER_HINTS: HintCatalog = {
   },
   "shared-scope-save-basket": {
     does: "Save the names in this group as a basket, equal weight. The basket then works on every page that takes baskets, in Charts and as a ratio leg.",
-    note: "It stores today's names, so it won't follow later universe changes. Names outside the workbook price from Yahoo, in local currency.",
+    note: "It stores today's names, so it won't follow later universe changes. Names outside the workbook price from the alert price store, in local currency.",
   },
   "shared-scope-clear": {
     does: "Clear the group, country, exchange, typed names and Top N in one click, and go back to the source's starting point (Global: Blank, Workbook: All names).",
@@ -274,7 +274,7 @@ export const SHARED_PICKER_HINTS: HintCatalog = {
   // ── usePairComboPicker (leg set → all A/B combinations) ──────────────────
   "shared-pair-combo-add-leg": {
     does: "Add a name to the leg set; the scope becomes every A/B pair the legs can form (N·(N−1)/2), each as a ratio series.",
-    read: "Any universe name or Yahoo symbol; duplicates are ignored. The box clears after each add so the next leg can be typed straight away.",
+    read: "Any universe name or other symbol; duplicates are ignored. The box clears after each add so the next leg can be typed straight away.",
     note: "Capped at 32 legs = 496 pairs (500 pairs max). The leg set is remembered in this browser per page.",
   },
   "shared-pair-combo-clear-legs": {
@@ -379,7 +379,7 @@ export const SHARED_PICKER_EXPLAINERS: ExplainerCatalog = {
     intro: "Which pool the classification chips, search and manual add draw from. Switching clears all three.",
     rows: [
       { label: "REIT Workbook", does: "The uploaded workbook's names, with their metrics, estimates, fundamentals and classifications.", reads: "Full data; the default." },
-      { label: "Global", does: "~9,400 listed names classified by the active data mode's taxonomy (Bloomberg BICS or FactSet RBICS), priced from Yahoo.", reads: "Prices and classification only — no workbook metrics." },
+      { label: "Global", does: "~9,400 listed names classified by the active data mode's taxonomy (Bloomberg BICS or FactSet RBICS), priced from the alert price store.", reads: "Prices and classification only — no workbook metrics." },
     ],
   },
   "shared-freq": {

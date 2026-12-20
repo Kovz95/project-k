@@ -169,7 +169,7 @@ export function PairSetupsTab({ legs, settings, onSettings }: { legs: string[]; 
           <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground" data-testid="prk-setups-status">
             <span>as of <span className="text-foreground">{result.asOf}</span></span>
             <span>{result.legs.length} names · {H.calls.length.toLocaleString()} pairs</span>
-            {result.dropped.length + missing.length > 0 && <span className="text-amber-300" title={[...result.dropped, ...missing].join(", ")}>{result.dropped.length + missing.length} left out (short or no Yahoo history)</span>}
+            {result.dropped.length + missing.length > 0 && <span className="text-amber-300" title={[...result.dropped, ...missing].join(", ")}>{result.dropped.length + missing.length} left out (short or no price history)</span>}
             <span>{result.cfg.maDaily.type} {result.cfg.maDaily.len} d · {result.cfg.maWeekly.type} {result.cfg.maWeekly.len} w</span>
             {!result.marketUsed && <span>market HARSI off</span>}
             <span>{(result.ms / 1000).toFixed(1)} s</span>

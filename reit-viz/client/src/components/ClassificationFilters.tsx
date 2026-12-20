@@ -573,7 +573,7 @@ function ManualTickerAdd({
                 data-testid="manual-ticker-add-unknown"
               >
                 <span className="font-mono flex-shrink-0">{rawSymbol}</span>
-                <span className="truncate text-muted-foreground">add off-universe (Yahoo)</span>
+                <span className="truncate text-muted-foreground">add off-universe (price only)</span>
               </button>
               </Hinted>
             )}

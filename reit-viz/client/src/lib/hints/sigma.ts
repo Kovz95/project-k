@@ -70,7 +70,7 @@ export const SIGMA_EXPLAINERS: ExplainerCatalog = {
       { label: "Band vs at-least", does: "Band = today's |σ| ± 0.5σ (min 1σ wide, floor 1σ). At-least = every day ≥ today's |σ| floored to 0.1σ.", reads: "Band is the default; at-least matches the old study hand-off." },
       { label: "Earnings", does: "Days within ±1 bar of an earnings date are dropped (default) or struck through in the panel.", reads: "Keeps prints from masquerading as technical moves." },
     ],
-    finding: LIVE_NOTE + " History comes from the workbook close series (Yahoo-extended), so the sample is the full stored history, not the tab's lookback.",
+    finding: LIVE_NOTE + " History comes from the workbook close series (extended from the alert price store), so the sample is the full stored history, not the tab's lookback.",
     more: "docs/sigma-analogs-plan.md",
   },
 };
@@ -116,15 +116,15 @@ const indexGroupHints = (): HintCatalog => Object.fromEntries(Object.keys(INDEX_
   {
     does: `Show or hide the ${INDEX_GROUP_NAMES[g]} benchmarks: ${INDEX_GROUP_MEMBERS[g]}.`,
     read: "Active groups get a chip row here, highlighted rows at the top of the Live table, and (Earnings) feed the SPY / VNQ / Stock − SPY columns when Broad / REITs are on.",
-    note: "Benchmark σ is always computed on daily Yahoo closes, whatever the FREQ setting.",
+    note: "Benchmark σ is always computed on daily closes from the alert price store, whatever the FREQ setting.",
   },
 ]));
 
 export const SIGMA_TAB_HINTS: HintCatalog = {
   // ── Mode ──────────────────────────────────────────────────────────────────
   "sigma-mode-live": {
-    does: "Score every name's move right now: ln(last ÷ previous close) from a live Yahoo quote, divided by its trailing σ per bar (× √N for a longer horizon).",
-    read: "Only this mode has live quotes, the Past-moves columns and the study flask. Added Yahoo symbols and A/B pairs get rows too.",
+    does: "Score every name's move right now: ln(last ÷ previous close) from FMP's live quote, divided by its trailing σ per bar (× √N for a longer horizon).",
+    read: "Only this mode has live quotes, the Past-moves columns and the study flask. Added symbols and A/B pairs get rows too.",
     note: QUOTES_NOTE + " " + LIVE_UNFINISHED,
   },
   "sigma-mode-earnings": {
@@ -134,7 +134,7 @@ export const SIGMA_TAB_HINTS: HintCatalog = {
   },
   "sigma-mode-period": {
     does: "Trailing-window move from stored closes only: ln(last stored close ÷ close W bars earlier) divided by σ per bar × √W. No live quotes.",
-    read: "Pick W with the Window buttons (the Horizon buttons hide: W replaces N). The last close is the latest stored bar — Yahoo-extended past the workbook, and the forming week / month under W / M.",
+    read: "Pick W with the Window buttons (the Horizon buttons hide: W replaces N). The last close is the latest stored bar — extended past the workbook from the alert price store, and the forming week / month under W / M.",
     note: BARS_NOTE,
   },
 
@@ -206,7 +206,7 @@ export const SIGMA_TAB_HINTS: HintCatalog = {
 
   // ── Status ────────────────────────────────────────────────────────────────
   "sigma-status-market": {
-    does: "Yahoo market state reported with the quotes (REGULAR pulses green; PRE / POST / CLOSED amber).",
+    does: "Market state sent with the quotes, worked out from the exchange's session hours (REGULAR pulses green; PRE / POST / CLOSED amber).",
     note: "While REGULAR, every live σ-move is a partial-day number.",
   },
   "sigma-status-quotes": {
@@ -215,7 +215,7 @@ export const SIGMA_TAB_HINTS: HintCatalog = {
   },
   "sigma-status-count": {
     does: "Tickers passing the classification, geo and basket filters out of the rows loaded (Earnings: prints computed, then filtered ÷ universe tickers).",
-    read: "Added Yahoo symbols and pairs always count as passing — the filters have no classification for them.",
+    read: "Added symbols and pairs always count as passing — the filters have no classification for them.",
   },
 
   // ── Search / add ──────────────────────────────────────────────────────────
@@ -225,7 +225,7 @@ export const SIGMA_TAB_HINTS: HintCatalog = {
   },
   "btn-clear-ticker-search": { does: "Clear the search text and show every row again." },
   "input-custom-ticker": {
-    does: "Type any Yahoo Finance symbol and press Enter (or Add) to give it its own row: daily history from Yahoo, quotes in the same live batch, identical σ and Past-moves math.",
+    does: "Type any symbol and press Enter (or Add) to give it its own row: daily history from the alert price store, quotes in the same live batch, identical σ and Past-moves math.",
     read: "Live and Period only — Earnings needs stored earnings dates. Added names bypass the classification filters and are remembered in this browser.",
   },
   "btn-add-custom-ticker": {
@@ -271,7 +271,7 @@ export const SIGMA_TAB_HINTS: HintCatalog = {
   // ── Index banner ──────────────────────────────────────────────────────────
   "sigma-index-label": {
     does: "Benchmark ETFs and indices on the same σ definition, in groups. Live: today's σ-move per benchmark. Earnings: each benchmark's average |σ| and share ≥ 1σ across the universe's reaction dates.",
-    note: "Benchmark σ is always computed on daily Yahoo closes with the σ lookback and horizon above, whatever the FREQ setting.",
+    note: "Benchmark σ is always computed on daily closes from the alert price store with the σ lookback and horizon above, whatever the FREQ setting.",
   },
   ...indexGroupHints(),
   "btn-hide-indices": { does: "Hide the benchmark banner, the benchmark rows at the top of the Live table and the SPY / VNQ / Stock − SPY columns in Earnings mode." },
@@ -299,10 +299,10 @@ export const SIGMA_TAB_HINTS: HintCatalog = {
   },
 
   // ── Live table headers ────────────────────────────────────────────────────
-  "sigma-live-head-ticker": { does: "The symbol: a workbook ticker, an added Yahoo symbol or an A/B pair (the ratio of the two). Benchmark rows stay pinned above when sorted." },
+  "sigma-live-head-ticker": { does: "The symbol: a workbook ticker, an added symbol or an A/B pair (the ratio of the two). Benchmark rows stay pinned above when sorted." },
   "sigma-live-head-name": { does: "Company name from the workbook (hover a cell for the full text). Filter only — not sortable." },
-  "sigma-live-head-last": { does: "Live last price from Yahoo (~15-min delayed); pairs show lastA ÷ lastB. Dashes until the first quote batch lands." },
-  "sigma-live-head-prev": { does: "Yahoo's previous regular-session close — the base of today's 1-bar move. Filter only." },
+  "sigma-live-head-last": { does: "Live last price from FMP's quote; pairs show lastA ÷ lastB. Dashes until the first quote batch lands." },
+  "sigma-live-head-prev": { does: "The quote's previous close — the base of today's 1-bar move. Filter only." },
   "sigma-live-head-dollar": { does: "Last − previous close, in price units." },
   "sigma-live-head-pct": { does: "(Last − previous close) ÷ previous close: the simple % version of the move the σ columns rescale." },
   "sigma-live-head-hv": { does: HV_HEAD },
@@ -314,7 +314,7 @@ export const SIGMA_TAB_HINTS: HintCatalog = {
   "sigma-live-head-study": { does: "Flask per row: open the Event Study pre-set to this move (band, direction, σ window)." },
 
   // ── Period table headers ──────────────────────────────────────────────────
-  "sigma-period-head-ticker": { does: "The symbol: a workbook ticker, an added Yahoo symbol or an A/B pair (the ratio of the two)." },
+  "sigma-period-head-ticker": { does: "The symbol: a workbook ticker, an added symbol or an A/B pair (the ratio of the two)." },
   "sigma-period-head-name": { does: "Company name from the workbook (hover a cell for the full text). Filter only — not sortable." },
   "sigma-period-head-last": { does: "Latest stored close — historical, not live. Under W / M it is the forming week's / month's latest close." },
   "sigma-period-head-ago": { does: "The stored close W bars before the last one — the start of the window. W counts bars of the chosen frequency, so under W / M it is W weeks / months ago. Filter only." },
@@ -362,7 +362,7 @@ export const SIGMA_TAB_EXPLAINERS: ExplainerCatalog = {
     title: "Live / Earnings days / Period — what a row's σ-move means",
     intro: SIGMA_DEF + "\n" + RV_DEF,
     rows: [
-      { label: "Live (today)", does: "ln(live last ÷ Yahoo previous close) ÷ (σ per bar × √N). Horizon N > 1 uses the stored close N bars back. Quotes ~15-min delayed; no auto-refresh timer.", reads: "How unusual today is for this name, so far." },
+      { label: "Live (today)", does: "ln(live last ÷ the quote's previous close) ÷ (σ per bar × √N). Horizon N > 1 uses the stored close N bars back. Quotes from FMP; no auto-refresh timer.", reads: "How unusual today is for this name, so far." },
       { label: "Earnings days", does: "One row per stored earnings date in the lookback. Reaction day = first trading day on or after the date; move = ln(close on day N−1 after it ÷ close the day before) with σ measured over the lookback ending the day BEFORE the print. Daily bars forced.", reads: "How violent each print was relative to the vol going in." },
       { label: "Period", does: "ln(last stored close ÷ close W bars earlier) ÷ (σ × √W) from stored closes only — no live quotes. W from the Window buttons.", reads: "Is the trailing week / month / quarter a big move for this name?" },
       { label: "Percentile", does: PCTILE_DEF, reads: "50 = median; under 1 or over 99 = the window's extreme." },
@@ -386,7 +386,7 @@ export const SIGMA_TAB_EXPLAINERS: ExplainerCatalog = {
   },
   "sigma-index": {
     title: "Index σ groups — benchmark context on the same σ definition",
-    intro: "Each chip is a benchmark on the same math as the universe: daily Yahoo closes, the σ lookback and horizon above. Live: today's σ-move. Earnings: average |σ| across the universe's reaction dates and the share of those dates at or above 1σ.",
+    intro: "Each chip is a benchmark on the same math as the universe: daily closes from the alert price store, the σ lookback and horizon above. Live: today's σ-move. Earnings: average |σ| across the universe's reaction dates and the share of those dates at or above 1σ.",
     rows: Object.keys(INDEX_GROUP_MEMBERS).map((g) => ({ label: INDEX_GROUP_NAMES[g], does: INDEX_GROUP_MEMBERS[g], reads: g === "broad" ? "SPY also feeds the Earnings \"SPY move in σ\" and \"Stock − SPY (σ)\" columns." : g === "reit" ? "VNQ also feeds the Earnings \"VNQ move in σ\" column." : g === "rates_bonds" ? "^TNX is a yield level, so its σ-move is a move in yield, not price." : undefined })),
     finding: "Benchmark rows ignore the FREQ setting (always daily bars, √252), so under W / M they are not on the same bar basis as the universe rows. Default groups: Broad, REITs, Rates.",
   },

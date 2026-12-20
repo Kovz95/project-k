@@ -42,7 +42,7 @@ function UnifiedTickerPicker({
   onChange,
   disabled,
   label = "Ticker",
-  placeholder = "Ticker, name or Yahoo symbol…",
+  placeholder = "Ticker, name or any symbol…",
   clearOnSelect = false,
   testId = "input-ticker-unified",
   allowYahoo = true,
@@ -207,7 +207,7 @@ function UnifiedTickerPicker({
                       <span className="text-foreground font-bold">
                         {inputValue.trim().toUpperCase() || "—"}
                       </span>{" "}
-                      {"as a Yahoo symbol."}
+                      {"as a price-only symbol."}
                     </>
                   ) : "No match."}
                 </div>
@@ -263,9 +263,9 @@ function UnifiedTickerPicker({
                     <span className="font-bold w-14 shrink-0">
                       {inputValue.trim().toUpperCase()}
                     </span>
-                    <span className="text-muted-foreground flex-1">Use as Yahoo symbol</span>
+                    <span className="text-muted-foreground flex-1">Use as price-only symbol</span>
                     <span className="text-[9px] font-mono px-1 rounded bg-amber-500/15 text-amber-800 dark:text-amber-400 shrink-0">
-                      Yahoo
+                      Price only
                     </span>
                   </button>
                   </Hinted>
@@ -276,11 +276,11 @@ function UnifiedTickerPicker({
           )}
         </div>
         {value && allowYahoo && (
-          <Hinted id="shared-ticker-source-badge" hint={{ ...SHARED_PICKER_HINTS["shared-ticker-source-badge"], read: isInUniverse ? `${value}: from the workbook universe.` : `${value}: live from Yahoo Finance.` }}>
+          <Hinted id="shared-ticker-source-badge" hint={{ ...SHARED_PICKER_HINTS["shared-ticker-source-badge"], read: isInUniverse ? `${value}: from the workbook universe.` : `${value}: price only, from the alert price store.` }}>
           <span
             className={`text-[9px] font-mono px-1 py-0.5 rounded shrink-0 ${isInUniverse ? "bg-blue-500/15 text-blue-700 dark:text-blue-400" : "bg-amber-500/15 text-amber-800 dark:text-amber-400"}`}
           >
-            {isInUniverse ? "Universe" : "Yahoo"}
+            {isInUniverse ? "Universe" : "Price only"}
           </span>
           </Hinted>
         )}

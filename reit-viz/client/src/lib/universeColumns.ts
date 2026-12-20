@@ -21,7 +21,7 @@ export const UNIVERSE_COLS = {
   advUsd: {
     label: "$ ADV 90d",
     hint: {
-      does: "Average daily $ volume (close × volume) over the last 90 days, from the Yahoo feed.",
+      does: "Average daily $ volume (close × volume) over the last 90 days, from the alert price store's daily bars.",
       read: "Italic \"~\" = the static Global-dataset estimate (live figure still loading or unavailable).",
       note: "The $ ADV filter above targets this column when its 90d toggle is selected.",
     },
@@ -29,7 +29,7 @@ export const UNIVERSE_COLS = {
   advUsd30: {
     label: "$ ADV 30d",
     hint: {
-      does: "Average daily $ volume (close × volume) over the last 30 days, from the Yahoo feed.",
+      does: "Average daily $ volume (close × volume) over the last 30 days, from the alert price store's daily bars.",
       read: "Live values only (no static fallback); — = no live data.",
     },
   },
@@ -89,7 +89,7 @@ export const GLOBAL_COLS = {
     label: "$ ADV ($M)",
     hint: {
       does: "Average daily $ volume = Price × Avg daily vol, from the static snapshot.",
-      read: "A frozen snapshot, unlike the live Yahoo $ ADV on Universe › Workbook and Liquidity Capacity.",
+      read: "A frozen snapshot, unlike the alert price store's $ ADV on Universe › Workbook and Liquidity Capacity.",
     },
   },
   peFy2: { label: "P/E FY2", hint: { does: "Price ÷ consensus EPS for fiscal year 2 (the year after the current one), from the static snapshot." } },

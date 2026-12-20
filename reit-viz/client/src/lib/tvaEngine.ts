@@ -116,7 +116,7 @@ export async function loadTvaWork(
       if (yv.reduce((a: number, v: number) => a + v, 0) > 0) {
         filtered.volumes = yv;
       } else {
-        return { skip: "no volume (workbook or Yahoo)" };
+        return { skip: "no volume (workbook or alert price store)" };
       }
     }
     rawVolumes2 = filtered.volumes;

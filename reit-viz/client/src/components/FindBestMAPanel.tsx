@@ -160,13 +160,13 @@ export function FindBestMAPanel({
         <>
           <div className="space-y-1">
             <span className="text-[10px] text-muted-foreground">Metric</span>
-            {/* Shared searchable picker; "close" = the Yahoo-adjusted close,
+            {/* Shared searchable picker; "close" = the dividend-adjusted close,
                 anything else = a workbook metric of this ticker. */}
             <MetricPicker
               value={input.kind === "close" ? "close" : input.metric}
               onChange={(m) => setInput(m === "close" ? { kind: "close" } : { kind: "workbook", metric: m })}
               metrics={findBestMaMetricList}
-              labelOf={(m) => (m === "close" ? "Close (Yahoo adjusted)" : m)}
+              labelOf={(m) => (m === "close" ? "Close (dividend-adjusted)" : m)}
               disabled={running}
               testId="find-best-ma-metric"
               triggerClassName="w-full text-xs font-mono"

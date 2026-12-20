@@ -77,7 +77,7 @@ export function BasketPriceOnlyNote({ scope, count }: { scope: BasketScope; coun
   if (!scope.members || count === 0) return null;
   return (
     <div className="text-[10px] text-sky-300" data-testid="basket-price-only-note">
-      {count.toLocaleString()} of {scope.members.size.toLocaleString()} basket members are outside the workbook: price-only, from Yahoo, local-currency returns.
+      {count.toLocaleString()} of {scope.members.size.toLocaleString()} basket members are outside the workbook: price-only, from the alert price store, local-currency returns.
     </div>
   );
 }
