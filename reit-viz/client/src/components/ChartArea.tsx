@@ -12,6 +12,7 @@ import { useRef, useEffect, useState, useMemo, useCallback } from "react";
 import { pairAnchor } from "@/lib/pairSymbol";
 import { getMacroEventDates, MACRO_EVENT_TYPES, getDates } from "@/lib/dataService";
 import { isMacroSeries, snapMacroOntoAxis } from "@/lib/macroOverlay";
+import { buildDailyView, newDailyViewMemo } from "@/lib/dailyView";
 import { reportedEarningsDates } from "@/lib/reportedEarnings";
 import { reportedExDividendDates } from "@/lib/reportedExDividends";
 import { getChartSignals, onChartSignals, clearChartSignals } from "@/lib/chartBridge";
@@ -26,6 +27,7 @@ import {
   alignIntradayToAxis,
   snapDatesToAxisDates,
   snapSeriesToAxisDates,
+  barsOnPeriodAxis,
   datesToAxisTimestamps,
   type ChartFrequency,
 } from "@/lib/chartFrequency";
@@ -1395,8 +1397,10 @@ export default function ChartArea({
   // Pane sync is logical-range based, so all panes must share bar density:
   // weekly/monthly downsample everything; hourly puts every pane on the active
   // ticker's hourly timestamp axis (daily series forward-filled per day).
+  // Daily: each name on its own bars over its whole history (lib/dailyView.ts, one-price-source-plan.md step 8 part 4).
+  const dailyViewMemo = useRef(newDailyViewMemo());
   const freqView = useMemo(() => {
-    if (frequency === "daily") return null;
+    if (frequency === "daily") return buildDailyView(dailyAxis, activeTicker, ohlcCache, seriesByPane, dailyViewMemo.current);
 
     if (frequency === "weekly" || frequency === "monthly") {
       const baseOhlc: any[] = (activeTicker ? ohlcCache[activeTicker] : ohlcData) || [];
@@ -1415,7 +1419,12 @@ export default function ChartArea({
         intraday: false as const,
         spacerTimes: axisDates as (string | number)[],
         seriesByPane: sbp,
-        ohlcFor: (ohlc: any[], _paneTicker?: string) => downsampleOhlc(ohlc || [], frequency),
+        // Another name's periods on the active name's axis: each in its own week or month, none outside it (its
+        // whole history may start years before the active name's).
+        ohlcFor: (ohlc: any[], paneTicker?: string) => {
+          const bars = downsampleOhlc(ohlc || [], frequency);
+          return paneTicker === activeTicker ? bars : barsOnPeriodAxis(bars, axisDates, frequency);
+        },
         earnings: (dates: string[]) => snapDatesToAxisDates(dates, axisDates),
         lineEntries: (entries: { time: string; color: string; label: string }[]) => {
           const out: { time: any; color: string; label: string }[] = [];
@@ -1430,7 +1439,8 @@ export default function ChartArea({
 
     // hourly
     const axis = activeTicker ? intradayCache[activeTicker] : undefined;
-    if (!axis?.length) return null; // bars still loading (or unavailable) → stay daily
+    // Hourly bars still loading, or none for the name: stay on the daily view (each name's own bars on one axis).
+    if (!axis?.length) return buildDailyView(dailyAxis, activeTicker, ohlcCache, seriesByPane, dailyViewMemo.current);
     const sbp: Record<number, PlottedSeries[]> = {};
     for (const [pid, list] of Object.entries(seriesByPane)) {
       sbp[Number(pid)] = (list as PlottedSeries[]).map((s) => {
@@ -1469,7 +1479,7 @@ export default function ChartArea({
         return out;
       },
     };
-  }, [frequency, seriesByPane, ohlcCache, ohlcData, activeTicker, intradayCache, formingHours]);
+  }, [frequency, seriesByPane, ohlcCache, ohlcData, activeTicker, intradayCache, formingHours, dailyAxis]);
 
   // Vertical-line props + per-pane OHLC, derived ONCE per input change. These
   // are deps of ChartPane's series-sync effect, and ChartArea re-renders on
@@ -1519,10 +1529,21 @@ export default function ChartArea({
     return paneTicker || undefined;
   };
 
+  // Similar Setups is research (choice A1): the panel reads the active name's bars on the date axis, as its page does
+  // (getOhlcData), not Charts' whole history, so the two list the same analogs.
+  const activeOwnBars = activeTicker ? ohlcCache[activeTicker] : undefined;
+  const similarSetupsBars = useMemo(() => {
+    if (!Array.isArray(activeOwnBars) || !activeOwnBars.length || !dailyAxis.length) return activeOwnBars;
+    const on = new Set(dailyAxis);
+    const out = activeOwnBars.filter((b: any) => on.has(b.time));
+    return out.length === activeOwnBars.length ? activeOwnBars : out;
+  }, [activeOwnBars, dailyAxis]);
+
   // After a frequency/axis switch, force a coordinated fit across all panes —
   // the logical-range sync can otherwise echo a stale range (saved from the
   // previous axis) over the per-pane refits, leaving the viewport in dead space.
-  const freqAxisKey = `${frequency}|${freqView?.spacerTimes?.length ?? 0}`;
+  // Daily's own axis (the active name's bars, lib/chartBars.ts) changes with the name: cycling names keeps the zoom.
+  const freqAxisKey = frequency === "daily" ? "daily" : `${frequency}|${freqView?.spacerTimes?.length ?? 0}`;
   useEffect(() => {
     const t = setTimeout(() => {
       syncingRef.current = true;
@@ -3433,6 +3454,7 @@ export default function ChartArea({
                   liveDay={liveDay}
                   formingHour={freqView && "formingFor" in freqView && freqView.formingFor ? freqView.formingFor(paneTicker ?? undefined) : null}
                   spacerTimes={freqView ? freqView.spacerTimes : null}
+                  keepViewOnAxisChange={!!freqView && "keepView" in freqView}
                   activeIndicators={indicatorsMap[pane.id] || EMPTY_INDICATORS}
                   timeRange={timeRange}
                   activeTool={isIntraday ? "none" : activeTool}
@@ -3676,7 +3698,7 @@ export default function ChartArea({
           {showSimilarSetups && maximizedSidePanel !== "pd" && maximizedSidePanel !== "legs" && (
             <ChartsSimilarSetupsPanel
               ticker={activeTicker}
-              ohlcData={activeTicker ? ohlcCache[activeTicker] : undefined}
+              ohlcData={similarSetupsBars}
               chartFrequency={frequency}
               maximized={maximizedSidePanel === "similar"}
               onMaximizeChange={(m) => setMaximizedSidePanel(m ? "similar" : null)}

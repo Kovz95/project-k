@@ -21,7 +21,7 @@ import { resetSourceSwitchForTests, setWorkbookSwitch, sourceStamp, sourceSwitch
 import { exchangeOf } from "../server/bars/periodsCheck";
 import { BAR_FIELDS, barsRow, closesTail } from "../server/bars/bulkRows";
 import { yahooMemberSeries, yahooOwnCloses } from "../server/basketYahoo";
-import { fetchYahooPrices, fetchYahooPricesPaced, readCachedPrices, setStorePriceSource, type YahooPriceData } from "../server/yahooPrices";
+import { fetchWholeHistory, fetchYahooPrices, fetchYahooPricesPaced, readCachedPrices, setStorePriceSource, type YahooPriceData } from "../server/yahooPrices";
 
 const close = (a: number, b: number, tol = 1e-12) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
 
@@ -137,6 +137,23 @@ test("the hub answers a name the copy holds from it, from 2010, once the copy ha
   // A copy that hasn't finished its first sync answers nothing.
   s.read().cursor = null;
   assert.equal(storeAnswer(s, "VOD.L", "VOD.L"), null);
+});
+
+test("Charts' answer is a name's whole history, from its first stored bar, adjusted as the hub's (step 8 part 4)", () => {
+  const s = storeWith({
+    "VOD.L": { days: ["2009-12-30", "2009-12-31", "2010-01-04", "2010-01-05"], closes: [100, 100, 98, 97], divs: [["2010-01-04", 2]] },
+    "OLD.L": { days: ["2008-01-02", "2009-06-01"], closes: [5, 6] },
+  });
+  s.read().cursor = "2026-12-19T00:00:00Z";
+  const whole = storeAnswer(s, "VOD.L", "VOD.L", undefined, "")!;
+  assert.deepEqual(whole.dates, ["2009-12-30", "2009-12-31", "2010-01-04", "2010-01-05"]);
+  assert.deepEqual(whole.closes, [100, 100, 98, 97]);
+  // The same adjustment as the hub's 2010 answer: the days they share agree.
+  assert.deepEqual(whole.adjCloses.slice(2), storeAnswer(s, "VOD.L", "VOD.L")!.adjCloses);
+  assert.ok(close(whole.adjCloses[0], 98));
+  // A name held only before 2010 has its bars for Charts, none for the 2010 readers.
+  assert.deepEqual(storeAnswer(s, "OLD.L", "OLD.L", undefined, "")?.closes, [5, 6]);
+  assert.equal(storeAnswer(s, "OLD.L", "OLD.L"), null);
 });
 
 test("part 3: FX rates, crypto and indices are found under FMP's spellings, a rate either way round; a listing carries its currency", () => {
@@ -302,6 +319,22 @@ test("every reader asks the store: the cached reader, the async reader and the p
     assert.equal(asked.length, 4);
     // A name the store doesn't answer: nothing (no keeper here).
     assert.equal(readCachedPrices("ZZNOSTORE"), null);
+  } finally {
+    setStorePriceSource(null);
+  }
+});
+
+test("Charts' reader asks the store for the whole history; the others for the hub's span", async () => {
+  const stored: YahooPriceData = {
+    ticker: "ZZSTORE", dates: ["2004-01-02"], opens: [1], highs: [1], lows: [1], closes: [1], adjCloses: [1], volumes: [0], fetchedAt: "", source: "store",
+  };
+  const since: Array<string | undefined> = [];
+  setStorePriceSource((ticker, _sym, from) => { since.push(from); return ticker === "ZZSTORE" ? stored : null; });
+  try {
+    assert.equal(await fetchWholeHistory("ZZSTORE"), stored);
+    assert.equal(await fetchYahooPrices("ZZSTORE"), stored);
+    assert.deepEqual(since, ["", undefined]);
+    await assert.rejects(fetchWholeHistory("ZZNOSTORE"), /no prices/);
   } finally {
     setStorePriceSource(null);
   }

@@ -19,7 +19,8 @@ import { realignTickerData, realignTickerFiles, realignTickerFilesAsync, mergeTi
 import { computeRvVerdictBatch } from "./rvVerdict";
 import { computeSeriesAudit } from "./seriesAudit";
 import { computeValuationAsOf } from "./valuationAsOf";
-import { fetchYahooPrices, fetchYahooPricesPaced, resolvePriceSymbol, yahooSymbolCandidates, type YahooPriceData } from "./yahooPrices";
+import { fetchWholeHistory, fetchYahooPrices, fetchYahooPricesPaced, resolvePriceSymbol, yahooSymbolCandidates, type YahooPriceData } from "./yahooPrices";
+import { chartBarsFor, chartBarsStatus, type WorkbookNameState } from "./bars/chartBars";
 import { weekendGuardStats } from "./weekendGuard";
 import { sourceStamp } from "./bars/switch";
 import { fetchYahooIntraday } from "./intradayPrices";
@@ -5600,6 +5601,32 @@ export async function registerRoutes(server: Server, app: Express) {
       // A name the store can't price says so ("no prices: FMP has none", or not yet).
       res.status(/^no prices/.test(detail) ? 404 : 502).json({
         error: /^no prices/.test(detail) ? `${ticker}: ${detail}` : `Could not load price history for ${ticker}`,
+        detail,
+      });
+    }
+  });
+
+  // GET /api/chart-bars/:ticker — a name's daily bars as Charts draws them, from its first stored bar, on its own
+  // trading days, as an alert reads them (server/bars/chartBars.ts, docs/one-price-source-plan.md step 8 part 4). A
+  // workbook name held on the workbook's prices answers 404, and Charts draws the workbook's.
+  app.get("/api/chart-bars/:ticker", async (req, res) => {
+    const ticker = req.params.ticker.toUpperCase();
+    if (!ticker || ticker.length > 40 || /[\\/]|\.\./.test(ticker)) return res.status(400).json({ error: "a ticker is required" });
+    try {
+      const workbook = fs.existsSync(path.join(modeDataDir(), "tickers", `${ticker}.json`));
+      const state = workbook
+        ? (readExtensionStateSync() as { workbook?: { names?: Record<string, WorkbookNameState> } }).workbook?.names?.[ticker]
+        : undefined;
+      const a = await chartBarsFor(ticker, workbook, state, fetchWholeHistory);
+      if ("held" in a) return res.status(404).json({ error: a.held, detail: "workbook" });
+      res.set("Cache-Control", "public, max-age=300");
+      res.json(a.data);
+    } catch (e: any) {
+      const detail = e?.message ?? String(e);
+      const status = chartBarsStatus(detail);
+      if (status === 503) res.set("Retry-After", "60");
+      res.status(status).json({
+        error: status === 502 ? `Could not load price history for ${ticker}` : `${ticker}: ${detail}`,
         detail,
       });
     }

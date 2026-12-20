@@ -5,6 +5,11 @@ import { allMetricsAvailable, isMetricUnavailable } from "@/lib/metricCategories
 import { DATA_MODE_LABEL } from "@/lib/dataMode";
 import { BOOT_DATA_MODE } from "@/lib/dataModeBoot";
 import { getTickers, getOhlcData, getMetricSeries, getPairsData } from "@/lib/dataService";
+import { fetchChartBars } from "@/lib/chartBars";
+
+/** A name's candles on Charts: its own bars over its whole history from the store (lib/chartBars.ts), else the
+ *  workbook axis's (a held workbook name, or no answer). */
+const chartOhlc = async (tk: string, slim?: boolean) => (await fetchChartBars(tk)) ?? getOhlcData(tk, slim ? { slim: true } : undefined);
 import type { PairsData } from "@/lib/dataService";
 import { emptyClassFilters, applyClassFilters, type ClassFilters } from "@/components/ClassificationFilters";
 import { CLASSIFICATION_KEYS } from "@/lib/classificationKeys";
@@ -710,7 +715,7 @@ export default function Dashboard() {
       // here, and that cached [] stopped the effect from ever building them
       // (blank pair price pane after a restore / Ctrl+Z).
       if (parsePairTicker(tk)) continue;
-      getOhlcData(tk).then(data => {
+      chartOhlc(tk).then(data => {
         setOhlcCache(prev => ({ ...prev, [tk]: data }));
       }).catch(() => {});
     }
@@ -953,7 +958,7 @@ export default function Dashboard() {
               const res = await fetchBasketOhlc(leg, resolveBasket);
               return res ? basketOhlcToCandles(res) : [];
             }
-            return getOhlcData(leg, { slim: true });
+            return chartOhlc(leg, true);
           };
           Promise.all([legCandles(pair.a), legCandles(pair.b)]).then(([ca, cb]) => {
             if (!Array.isArray(ca) || !Array.isArray(cb)) return;
@@ -968,7 +973,7 @@ export default function Dashboard() {
           }).catch(() => {});
           continue;
         }
-        getOhlcData(tk).then(data => {
+        chartOhlc(tk).then(data => {
           setOhlcCache(prev => ({ ...prev, [tk]: data }));
         }).catch(() => {});
       }

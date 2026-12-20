@@ -131,6 +131,7 @@ jobs:
           npx tsx --tsconfig tsconfig.json --test scripts/price-sources.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/bars-mirror.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/bars-read.test.ts
+          npx tsx --tsconfig tsconfig.json --test scripts/chart-bars.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/workbook-prices.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/weekend-bars.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/period-bars.test.ts

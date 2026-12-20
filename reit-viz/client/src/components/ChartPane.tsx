@@ -922,6 +922,9 @@ interface ChartPaneProps {
    *  the pane's shared time axis uses these times instead of the global daily
    *  date list, keeping logical-range sync aligned across panes. */
   spacerTimes?: (string | number)[] | null;
+  /** The spacer is Charts' daily view (lib/dailyView.ts), whose axis changes with the name: keep the view's zoom and
+   *  right edge when it changes, as on the date axis. Any other spacer refits the chart when it changes. */
+  keepViewOnAxisChange?: boolean;
   drawColor: string;
   /** Measure tool: fill the shaded rectangle (vs. line + box only). */
   measureShade?: boolean;
@@ -2480,6 +2483,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   activeTool,
   intraday = false,
   spacerTimes = null,
+  keepViewOnAxisChange = false,
   drawColor,
   measureShade = true,
   measureMagnet = false,
@@ -3691,9 +3695,12 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         );
         // On a custom axis (frequency switch), any previously-saved visible
         // range points at daily logical indexes — refit to the new axis.
-        if (spacerTimes?.length) chart.timeScale().fitContent();
+        // A daily axis of the name's own (ChartArea, lib/dailyView.ts) changes with the name: the view keeps its zoom
+        // and right edge, as on the date axis, and is fitted only when the frequency changes (ChartArea).
+        if (spacerTimes?.length && !keepViewOnAxisChange) chart.timeScale().fitContent();
       } catch {}
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chartReady, fullDates, spacerTimes]);
 
   // Store last known pointer position so we can re-extract values after scroll/zoom
