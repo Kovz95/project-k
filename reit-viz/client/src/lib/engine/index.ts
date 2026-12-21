@@ -193,7 +193,8 @@ function recordsInMemory(
   const n = closes ? bars.length : bars.close.length;
   if (n === 0) return { width: 0, rows: new Float64Array(0) };
   if (extra && extra.length !== n) return null;
-  const cols = closes ? 1 : 5;
+  // A function that reads the bars' days (Major Levels' bar size and weeks) gets them as a sixth column.
+  const cols = closes ? 1 : bars.day ? 6 : 5;
   const text = utf8.encode(expression);
   const tw = Math.ceil(text.length / 8), xn = extra ? n : 0, room = Math.max(1, Math.ceil(perBar ?? RECORD_ROOM)) * n;
   const words = tw + cols * n + xn + 1 + room;
@@ -208,6 +209,7 @@ function recordsInMemory(
     f.set(bars.low, 2 * n);
     f.set(bars.close, 3 * n);
     f.set(bars.volume, 4 * n);
+    if (bars.day) f.set(bars.day, 5 * n);
   }
   if (extra) f.set(extra, cols * n);
   const width = call(text.length, n, cols, extra ? 1 : 0, room);

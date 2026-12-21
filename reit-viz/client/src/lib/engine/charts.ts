@@ -18,7 +18,7 @@
 //
 // A bar the engine has no reading for (an indicator's warm-up, or a window whose price hasn't moved: E1) is left out of
 // the line, as the TypeScript left out its own warm-up. Settings the engine refuses give no line (logged once).
-import { engineBatchCloses, engineRecords, engineSeries, engineStarted, type EngineBars } from "./index";
+import { engineBatchCloses, engineDays, engineRecords, engineSeries, engineStarted, type EngineBars } from "./index";
 import type * as ts from "../indicators";
 import type * as quant from "../quantIndicators";
 import * as candle from "../candleIndicators";
@@ -31,6 +31,9 @@ import type * as resp from "../responseAnalog";
 import * as trend from "../trendTemplate";
 import type * as tvaTs from "../tva";
 import type * as adaptive from "../adaptiveModels";
+import type * as fibTs from "../fibAnalysis";
+import type * as basesTs from "../bases";
+import { MAJOR_DEFAULTS, type MajorBars, type MajorCfg, type MajorLevel, type MajorRead, type MajorSide, type MajorSource } from "../majorLevels";
 import * as setupsTs from "../similarSetupsAlgorithms";
 import type { AutocorrSource, DataPoint, OhlcBar } from "../indicators";
 
@@ -1397,4 +1400,179 @@ export function ownHistoryDeciles(v: readonly (number | null)[], minHistory: num
   const [d] = barColumns(vals.length, r);
   for (let k = 0; k < at.length; k++) out[at[k]] = d[k];
   return out;
+}
+// ── Fibonacci, Bases and Major Levels (step 8 part 2, batch B) ─────────────────────────────────────────────────────
+
+/** Values as the engine reads them: a missing one (null, undefined) is NaN, never 0. */
+/** Values as the engine reads them, a missing one NaN (a loop: Float64Array.from with a map function cost Fibonacci's
+ *  draw most of a millisecond on 2,500 bars). */
+const f64n = (v: ArrayLike<number | null | undefined>): Float64Array => {
+  const out = new Float64Array(v.length);
+  for (let i = 0; i < v.length; i++) {
+    const x = v[i];
+    out[i] = typeof x === "number" ? x : NaN;
+  }
+  return out;
+};
+/** Marks for the bars a record function is read at (its extra column), or undefined for the last bar. */
+function marksOf(n: number, at?: readonly number[]): Float64Array | undefined {
+  if (!at) return undefined;
+  const m = new Float64Array(n);
+  for (const i of at) if (i >= 0 && i < n) m[i] = 1;
+  return m;
+}
+
+/** Fibonacci's ratios in the order of the engine's ladder (fib_levels' ten levels): the retracements, then the
+ *  extensions past the later extreme. */
+export const FIB_RETRACEMENTS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1] as const;
+export const FIB_EXTENSIONS = [1.272, 1.618, 2.618] as const;
+const FIB_LADDER: readonly number[] = [...FIB_RETRACEMENTS, ...FIB_EXTENSIONS];
+
+/** A Fibonacci level: its ratio, whether it retraces the swing or extends it, and its price. */
+export interface FibLevelPrice { ratio: number; kind: "retracement" | "extension"; price: number }
+/** Fibonacci as of a bar: the swing, its levels above 0 in the ladder's order, and the place among them of the level
+ *  nearest the close (-1 without a close above 0). */
+export interface FibRead { swing: fibTs.FibSwing; levels: FibLevelPrice[]; nearest: number }
+export interface FibBars { highs: readonly number[]; lows: readonly number[]; closes?: readonly number[]; dates?: readonly string[] }
+
+/** Fibonacci as of each bar in `at` (the last bar by default), from the engine's fib_levels: the swing is the highest
+ *  high and the lowest low of the last `lookbackBars` bars, the first of each where several tie, a missing value
+ *  skipped; "up" when the high came at or after the low. A bar whose swing has no range has none. */
+export function fibLevelsAt(o: FibBars, lookbackBars: number, at?: readonly number[]): Map<number, FibRead> {
+  const out = new Map<number, FibRead>();
+  const n = o.highs.length;
+  if (!n) return out;
+  const c = o.closes ? f64n(o.closes) : new Float64Array(n).fill(NaN);
+  const look = Math.max(0, Math.round(Number.isFinite(lookbackBars) ? lookbackBars : 0));
+  const r = records(`fib_levels(lookback=${look})`, { open: c, high: f64n(o.highs), low: f64n(o.lows), close: c, volume: new Float64Array(n) }, marksOf(n, at));
+  if (!r) return out;
+  const x = r.rows;
+  for (let k = 0; k + r.width <= x.length; k += r.width) {
+    const hi = x[k + 3], lo = x[k + 4], near = x[k + 6];
+    const levels: FibLevelPrice[] = [];
+    let nearest = -1;
+    FIB_LADDER.forEach((ratio, j) => {
+      const price = x[k + 7 + j];
+      if (!Number.isFinite(price)) return;
+      if (j === near) nearest = levels.length;
+      levels.push({ ratio, kind: j < FIB_RETRACEMENTS.length ? "retracement" : "extension", price });
+    });
+    out.set(x[k], {
+      swing: {
+        highIdx: hi, lowIdx: lo, highDate: o.dates?.[hi] ?? "", lowDate: o.dates?.[lo] ?? "",
+        swingHigh: x[k + 1], swingLow: x[k + 2], direction: x[k + 5] > 0 ? "up" : "down",
+      },
+      levels, nearest,
+    });
+  }
+  return out;
+}
+/** Fibonacci as of the last bar. */
+export function fibLevels(o: FibBars, lookbackBars = 252): FibRead | null {
+  return fibLevelsAt(o, lookbackBars).get(o.highs.length - 1) ?? null;
+}
+/** The swing Fibonacci's levels are drawn on, as of the last bar. */
+export function computeFibSwing(highs: readonly number[], lows: readonly number[], dates: readonly string[], lookbackBars: number): fibTs.FibSwing | null {
+  return fibLevels({ highs, lows, dates }, lookbackBars)?.swing ?? null;
+}
+
+const BASE_EVENTS: basesTs.BaseEvent["kind"][] = ["confirmed", "up", "down", "failed"];
+
+/** Charts' Bases on these closes, from the engine's bases: the bases as the walk ended them (a box a later failed break
+ *  widened is drawn widened) and the walk's events, each on the bar it was known. None on a series more than 2% of
+ *  whose closes aren't above 0. */
+export function computeBases(closes: readonly number[], config: Partial<basesTs.BaseConfig> & { minBars: number }): basesTs.BasesOut {
+  const out: basesTs.BasesOut = { bases: [], events: [] };
+  if (!closes.length) return out;
+  const set = [`min_bars=${num(config.minBars)}`];
+  if (config.maxTightness != null) set.push(`max_tightness=${num(config.maxTightness)}`);
+  if (config.maxHeightPct != null) set.push(`max_height=${num(config.maxHeightPct)}`);
+  const r = records(`bases(${set.join(", ")})`, f64n(closes));
+  if (!r) return out;
+  const x = r.rows;
+  for (let k = 0; k + r.width <= x.length; k += r.width) {
+    if (x[k] === 0) {
+      out.bases.push({
+        startIdx: x[k + 1], endIdx: x[k + 2], confirmedIdx: x[k + 3], top: x[k + 4], bottom: x[k + 5], bars: x[k + 6],
+        heightPct: x[k + 7], tightness: x[k + 8], status: x[k + 9] === 0 ? "open" : x[k + 9] > 0 ? "up" : "down",
+        breakIdx: Number.isFinite(x[k + 10]) ? x[k + 10] : null, failedBreaks: x[k + 11],
+      });
+    } else {
+      out.events.push({ idx: x[k + 1], kind: BASE_EVENTS[x[k + 2]], startIdx: x[k + 3], top: x[k + 4], bottom: x[k + 5] });
+    }
+  }
+  return out;
+}
+
+/** Major Levels on a chart's bars, read at any bar with majorLevelsAt / majorReadsAt (the engine's major_levels).
+ *  Hourly bars are read as daily ones: an hourly chart only holds about 2 years, so it can miss levels a daily chart
+ *  shows. */
+export interface MajorSeries {
+  bars: MajorBars;
+  freq: macdSr.BarFrequency;
+  cfg: MajorCfg;
+  /** Input bar of each bar (hourly input is read daily). */
+  last: number[];
+  /** The readings asked for so far, by bar of `bars`. */
+  reads: Map<number, MajorRead | null>;
+}
+export function majorSeries(input: MajorBars, config: Partial<MajorCfg> = {}): MajorSeries {
+  const cfg = { ...MAJOR_DEFAULTS, ...config };
+  let freq = macdSr.inferBarFrequency(input.times);
+  let bars = input;
+  let last = input.times.map((_, i) => i);
+  if (freq === "hourly") {
+    const d = macdSr.resampleToTf(input.times, input, "daily");
+    last = d.ranges.map((r) => r.last);
+    bars = { times: last.map((i) => macdSr.barDate(input.times[i])), highs: d.highs, lows: d.lows, closes: d.closes };
+    freq = "daily";
+  }
+  return { bars, freq, cfg, last, reads: new Map() };
+}
+
+const MAJOR_SOURCES: (MajorSource | undefined)[] = [undefined, "turns", "recordHigh", "recordLow", "yearHigh", "yearLow", "baseTop", "baseBottom"];
+
+/** Levels and the nearest one each side as known at each bar of `ms` (bars of s.bars), in one engine call: null where
+ *  there is no reading (no close above 0, or no ATR yet). */
+export function majorReadsAt(s: MajorSeries, ms: readonly number[]): (MajorRead | null)[] {
+  const n = s.bars.closes.length;
+  const want = [...new Set(ms)].filter((m) => m >= 0 && m < n && !s.reads.has(m));
+  if (want.length) {
+    for (const m of want) s.reads.set(m, null);
+    const c = f64n(s.bars.closes);
+    const bars: EngineBars = {
+      open: c, high: f64n(s.bars.highs), low: f64n(s.bars.lows), close: c, volume: new Float64Array(n),
+      day: engineDays(s.bars.times.map((t) => macdSr.barDate(t))),
+    };
+    const { minTurns, years, swingAtr } = s.cfg;
+    const r = records(`major_levels(min_turns=${num(minTurns)}, years=${num(years)}, swing_atr=${num(swingAtr)})`, bars, marksOf(n, want));
+    const x = r?.rows ?? new Float64Array(0), w = r?.width ?? 1;
+    for (let k = 0; k + w <= x.length; ) {
+      const m = x[k], a = x[k + 5];
+      const levels: MajorLevel[] = [];
+      for (; k + w <= x.length && x[k] === m; k += w) {
+        const place = x[k + 1];
+        if (!Number.isFinite(place)) continue;
+        if (!levels[place]) {
+          const sources: MajorSource[] = [];
+          for (let code = x[k + 3]; code > 0; code = Math.floor(code / 8)) sources.push(MAJOR_SOURCES[code % 8]!);
+          levels[place] = { price: x[k + 2], turns: [], sources };
+        }
+        if (Number.isFinite(x[k + 4])) levels[place].turns.push(x[k + 4]);
+      }
+      const close = s.bars.closes[m];
+      const side = (l: MajorLevel | undefined): MajorSide | null =>
+        (l ? { ...l, distPct: (Math.abs(l.price - close) / close) * 100, distAtr: Math.abs(l.price - close) / a } : null);
+      const support = side(levels.filter((l) => l.price <= close).at(-1)), resistance = side(levels.find((l) => l.price > close));
+      s.reads.set(m, {
+        idx: m, close, atr: a, levels, support, resistance,
+        upDown: support && resistance && support.distPct > 0 ? resistance.distPct / support.distPct : null,
+      });
+    }
+  }
+  return ms.map((m) => s.reads.get(m) ?? null);
+}
+/** Levels and the nearest one each side, as known at bar `m` of `s.bars` (default: the last bar). */
+export function majorLevelsAt(s: MajorSeries, m = s.bars.closes.length - 1): MajorRead | null {
+  return majorReadsAt(s, [m])[0];
 }

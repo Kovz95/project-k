@@ -4,8 +4,9 @@ import (
 	"math"
 )
 
-// Bases: Charts' Bases (long sideways stretches; reit-viz client/src/lib/bases.ts, computeBases' walk), read on each
-// bar as known on that bar (indicator-gaps-plan.md step 5; Charts' baseReadings), number for number.
+// Bases: Charts' Bases (long sideways stretches), read on each bar as known on that bar (indicator-gaps-plan.md step 5).
+// Since one-indicator-library step 8 part 2 Charts draws its boxes from here: the record function bases, which the
+// door reads (reit-viz client/src/lib/engine/charts.ts computeBases).
 //
 // A base is a run of at least min_bars bars whose closes stay in a box much shorter than a random walk with the
 // stock's own typical move would cover in that time (tightness, % of that range), no taller than max_height % and
@@ -55,18 +56,32 @@ type baseEvent struct {
 }
 
 type baseBox struct {
-	s           int
-	lo, hi      float64
-	failed, out int
+	s, confirmed int
+	lo, hi       float64
+	failed, out  int
 }
 
-// walkBases is computeBases' walk: the events, each on the bar it was known.
-func walkBases(closes []float64, minBarsIn, maxTightness, maxHeightPct float64) []baseEvent {
+// baseFound is a base as the walk ends it: its first, last and confirming bar, box, length, height in %, tightness at
+// its last bar, status (0 open at the last bar, 1 broke up, -1 down), the bar of the close that left it for good (-1
+// while open) and its failed breaks.
+type baseFound struct {
+	start, end, confirmed        int
+	top, bottom                  float64
+	bars                         int
+	heightPct, tightness         float64
+	status, breakIdx, failedBrks int
+}
+
+// walkBases is Charts' Bases' walk: the events, each on the bar it was known, and the bases as they ended (a box a
+// later failed break widened is drawn widened). The search for a base's start is most of its time, so it is written for
+// it: no closure per window, √L and the regression's Σ(x−x̄)² per window length from tables, the drift only for a window
+// that would be the tightest so far. Every decision is the first walk's (bases_ref_test.go), bit for bit.
+func walkBases(closes []float64, minBarsIn, maxTightness, maxHeightPct float64) ([]baseEvent, []baseFound) {
 	minBars := int(math.Max(10, jsRound(minBarsIn)))
 	maxHeight := math.Log(1 + maxHeightPct/100)
 	n := len(closes)
 	if n < minBars {
-		return nil
+		return nil, nil
 	}
 	// Log closes (a bad print carries the previous close), |move| and regression prefix sums.
 	y := make([]float64, n)
@@ -87,42 +102,89 @@ func walkBases(closes []float64, minBarsIn, maxTightness, maxHeightPct float64) 
 		cumY[i+1] = cumY[i] + y[i]
 		cumXY[i+1] = cumXY[i] + float64(i)*y[i]
 	}
-	sigmaAt := func(i int) float64 {
-		w := basesVolBars
-		if i < w {
-			w = i
+	// The lowest and highest log close of any run of bars, from tables of runs of 2^k bars (the search's jumps).
+	levels := 1
+	for 1<<levels <= n {
+		levels++
+	}
+	runMin, runMax := make([]float64, levels*n), make([]float64, levels*n)
+	copy(runMin, y)
+	copy(runMax, y)
+	for k := 1; k < levels; k++ {
+		half, row, prev := 1<<(k-1), k*n, (k-1)*n
+		for i := 0; i+(1<<k) <= n; i++ {
+			a, b := runMin[prev+i], runMin[prev+i+half]
+			if b < a {
+				a = b
+			}
+			runMin[row+i] = a
+			a, b = runMax[prev+i], runMax[prev+i+half]
+			if b > a {
+				a = b
+			}
+			runMax[row+i] = a
 		}
+	}
+	rangeMinMax := func(a, b int) (float64, float64) {
+		k := 0
+		for 1<<(k+1) <= b-a+1 {
+			k++
+		}
+		row, j := k*n, b-(1<<k)+1
+		lo, hi := runMin[row+a], runMax[row+a]
+		if v := runMin[row+j]; v < lo {
+			lo = v
+		}
+		if v := runMax[row+j]; v > hi {
+			hi = v
+		}
+		return lo, hi
+	}
+	// Per window length L: √L, and L(L²−1)/12, the regression's Σ(x−x̄)².
+	rootL, sxx := make([]float64, n+1), make([]float64, n+1)
+	for L := 1; L <= n; L++ {
+		l := float64(L)
+		rootL[L], sxx[L] = math.Sqrt(l), (l*(l*l-1))/12
+	}
+	sigmaAt := func(i int) float64 {
+		w := min(basesVolBars, i)
 		if w <= 0 {
 			return 0
 		}
 		return ((cumAbs[i+1] - cumAbs[i+1-w]) / float64(w)) * basesMadToSigma
 	}
-	// The fitted change from the first to the last bar of [s, e].
-	driftOf := func(s, e int) float64 {
-		l := float64(e - s + 1)
-		mx := float64(s+e) / 2
-		sxy := cumXY[e+1] - cumXY[s] - mx*(cumY[e+1]-cumY[s])
-		return (sxy / ((l * (l*l - 1)) / 12)) * (l - 1)
-	}
-	// The tightness of [s, e] with box [lo, hi], and whether it is a base.
+	// The tightness of [s, e] with box [lo, hi], and whether it is a base (the failed break's wider box).
 	grade := func(s, e int, lo, hi, sigma float64) (float64, bool) {
 		h := hi - lo
 		if !(h > 0) || !(sigma > 0) || h > maxHeight {
 			return 0, false
 		}
-		t := h / (basesRangeK * sigma * math.Sqrt(float64(e-s+1)))
-		if t <= maxTightness && math.Abs(driftOf(s, e)) <= basesMaxDrift*h {
+		L := e - s + 1
+		t := h / (basesRangeK * sigma * rootL[L])
+		mx := float64(s+e) / 2
+		sxy := cumXY[e+1] - cumXY[s] - mx*(cumY[e+1]-cumY[s])
+		if t <= maxTightness && math.Abs((sxy/sxx[L])*float64(L-1)) <= basesMaxDrift*h {
 			return t, true
 		}
 		return 0, false
 	}
 
 	var events []baseEvent
+	var found []baseFound
 	note := func(idx, kind int, b *baseBox) {
 		events = append(events, baseEvent{idx: idx, kind: kind, startIdx: b.s, top: math.Exp(b.hi), bottom: math.Exp(b.lo)})
 	}
+	push := func(b *baseBox, endIdx, status, breakIdx int) {
+		bars := endIdx - b.s + 1
+		found = append(found, baseFound{
+			start: b.s, end: endIdx, confirmed: b.confirmed, top: math.Exp(b.hi), bottom: math.Exp(b.lo), bars: bars,
+			heightPct: (math.Exp(b.hi-b.lo) - 1) * 100,
+			tightness: (b.hi - b.lo) / (basesRangeK * sigmaAt(endIdx) * rootL[bars]),
+			status:    status, breakIdx: breakIdx, failedBrks: b.failed,
+		})
+	}
 	var open, broke *baseBox
-	brokeIdx := 0
+	brokeIdx, brokeDir := 0, 0
 	floor := 0 // a new base can't start before this bar
 	for t := minBars - 1; t < n; t++ {
 		sigma := sigmaAt(t)
@@ -153,6 +215,7 @@ func walkBases(closes []float64, minBarsIn, maxTightness, maxHeightPct float64) 
 			if away <= basesFarOut*(b.hi-b.lo) && b.out+t-brokeIdx < patience {
 				continue
 			}
+			push(b, brokeIdx-1, brokeDir, brokeIdx)
 			floor = brokeIdx
 			broke = nil
 		}
@@ -166,46 +229,137 @@ func walkBases(closes []float64, minBarsIn, maxTightness, maxHeightPct float64) 
 			}
 			if kind >= 0 {
 				note(t, kind, open)
+				brokeDir = 1
+				if kind == baseDown {
+					brokeDir = -1
+				}
 				broke, brokeIdx, open = open, t, nil
 			}
 			continue
 		}
-		// Searching: the tightest qualifying window that ends at this bar.
-		lo, hi, bestT := math.Inf(1), math.Inf(-1), math.Inf(1)
-		var best *baseBox
-		first := t - basesMaxBars + 1
-		if first < floor {
-			first = floor
+		// Searching: the tightest qualifying window that ends at this bar. Without a typical move nothing qualifies.
+		if !(sigma > 0) {
+			continue
 		}
-		for s := t; s >= first; s-- {
+		kSig := basesRangeK * sigma
+		lo, hi, bestT := math.Inf(1), math.Inf(-1), math.Inf(1)
+		bestS, bestLo, bestHi := -1, 0.0, 0.0
+		yt, xyt := cumY[t+1], cumXY[t+1]
+		first := max(floor, t-basesMaxBars+1)
+		check := true // whether the box or the best changed since the last look ahead
+		for s := t; s >= first; {
 			if y[s] < lo {
-				lo = y[s]
+				lo, check = y[s], true
 			}
 			if y[s] > hi {
-				hi = y[s]
+				hi, check = y[s], true
 			}
-			if hi-lo > maxHeight {
+			h := hi - lo
+			if h > maxHeight {
 				break
 			}
-			if t-s+1 < minBars {
-				continue
+			L := t - s + 1
+			if L >= minBars && h > 0 {
+				if g := h / (kSig * rootL[L]); g <= maxTightness && g < bestT {
+					mx := float64(s+t) / 2
+					sxy := xyt - cumXY[s] - mx*(yt-cumY[s])
+					if math.Abs((sxy/sxx[L])*float64(L-1)) <= basesMaxDrift*h {
+						bestT, bestS, bestLo, bestHi, check = g, s, lo, hi, true
+					}
+				}
 			}
-			if g, ok := grade(s, t, lo, hi, sigma); ok && g < bestT {
-				bestT, best = g, &baseBox{s: s, lo: lo, hi: hi}
+			// The box only grows going back, so no window shorter than (h / (kSig·limit))² is tight enough, the limit
+			// being the best so far or else the most allowed; a margin far wider than rounding keeps every window that
+			// could be. Jump to the first that can, taking the box over the bars passed from the tables. Until the box
+			// or the best changes, that length stays where it was, behind this window.
+			next := s - 1
+			if check && h > 0 {
+				check = false
+				limit := maxTightness
+				if bestT < limit {
+					limit = bestT
+				}
+				r := h / (kSig * limit)
+				if need := r * r * (1 - 1e-9); need > float64(L+1) {
+					if need >= float64(t-first+1) {
+						break // none left can be
+					}
+					next = t - int(need) + 1
+					a, b := rangeMinMax(next, s-1)
+					if a < lo {
+						lo = a
+					}
+					if b > hi {
+						hi = b
+					}
+					check = true
+				}
 			}
+			s = next
 		}
-		if best != nil {
-			open = best
-			note(t, baseConfirmed, best)
+		if bestS >= 0 {
+			open = &baseBox{s: bestS, confirmed: t, lo: bestLo, hi: bestHi}
+			note(t, baseConfirmed, open)
 		}
 	}
-	return events
+	if open != nil {
+		push(open, n-1, 0, -1)
+	} else if broke != nil {
+		push(broke, brokeIdx-1, brokeDir, brokeIdx)
+	}
+	return events, found
+}
+
+// basesWidth is the bases record's row: its kind, 0 a base or 1 an event; for a base its first, last and confirming
+// bar, top, bottom, bars, height in %, tightness, status (0 open, 1 broke up, -1 down), the bar of its break (NaN while
+// open) and failed breaks; for an event its bar, kind (0 confirmed, 1 a break up, 2 down, 3 a failed break) and the
+// base's first bar, top and bottom then, the rest NaN.
+const basesWidth = 12
+
+// Bases is Charts' Bases on these closes, for the door: the bases, then the walk's events. None on a series more than
+// 2% of whose closes aren't above 0 (heights are in %, so a series around zero has no bases). Params: min_bars (126),
+// max_tightness (a share of the normal range; else tightness, in %, 50), max_height (40).
+func Bases(data *OHLCV, params map[string]interface{}, _ []float64) ([]float64, int, error) {
+	closes := data.Close
+	bad := 0
+	for _, c := range closes {
+		if !(c > 0) {
+			bad++
+		}
+	}
+	rows := []float64{}
+	if float64(bad) > float64(len(closes))*basesBadShare {
+		return rows, basesWidth, nil
+	}
+	events, found := walkBases(closes, paramFloat(params, "min_bars", 126), basesTightness(params), paramFloat(params, "max_height", 40))
+	nan := math.NaN()
+	for _, b := range found {
+		brk := nan
+		if b.breakIdx >= 0 {
+			brk = float64(b.breakIdx)
+		}
+		rows = append(rows, 0, float64(b.start), float64(b.end), float64(b.confirmed), b.top, b.bottom, float64(b.bars),
+			b.heightPct, b.tightness, float64(b.status), brk, float64(b.failedBrks))
+	}
+	for _, e := range events {
+		rows = append(rows, 1, float64(e.idx), float64(e.kind), float64(e.startIdx), e.top, e.bottom, nan, nan, nan, nan, nan, nan)
+	}
+	return rows, basesWidth, nil
+}
+
+// basesTightness is the tallest box allowed as a share of the normal range: max_tightness as given (the door sends
+// Charts' share itself, never a percentage turned back), else tightness ÷ 100.
+func basesTightness(params map[string]interface{}) float64 {
+	if _, ok := params["max_tightness"]; ok {
+		return paramFloat(params, "max_tightness", 0.5)
+	}
+	return paramFloat(params, "tightness", 50) / 100
 }
 
 // basesRead gives each bar's reading of one kind, from the walk's events up to it.
 func basesRead(data *OHLCV, params map[string]interface{}, read func(t int, open bool, startIdx int, top, bottom, brk float64) float64) ([]float64, error) {
 	closes := data.Close
-	events := walkBases(closes, paramFloat(params, "min_bars", 126), paramFloat(params, "tightness", 50)/100,
+	events, _ := walkBases(closes, paramFloat(params, "min_bars", 126), paramFloat(params, "tightness", 50)/100,
 		paramFloat(params, "max_height", 40))
 	out := make([]float64, len(closes))
 	bad, e, open, startIdx, top, bottom := 0, 0, false, 0, math.NaN(), math.NaN()

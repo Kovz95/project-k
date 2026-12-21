@@ -47,7 +47,8 @@ func TestBasesReadEachBarOnTheBarsUpToIt(t *testing.T) {
 	d := basesSeries(1500, 7)
 	params := map[string]interface{}{"min_bars": 40.0}
 	kinds := map[int]int{}
-	for _, e := range walkBases(d.Close, 40, 0.5, 40) {
+	events, _ := walkBases(d.Close, 40, 0.5, 40)
+	for _, e := range events {
 		kinds[e.kind]++
 	}
 	for kind, name := range map[int]string{baseConfirmed: "confirmed", baseUp: "up", baseDown: "down", baseFailed: "failed"} {

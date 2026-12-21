@@ -27,6 +27,12 @@ var recordFuncs = map[string]RecordFunc{
 	"ha_candles":         HACandles,
 	"own_deciles":        OwnDeciles,
 	"kalman_trend_lines": KalmanTrendLines,
+	// Read at chosen bars (extra marks them; the last bar without): one row a bar, or more.
+	"fib_levels": FibLevelsAt,
+	// Charts' Bases: the bases on these closes, then the walk's events.
+	"bases": Bases,
+	// Charts' Major Levels at chosen bars: a row a level's turn.
+	"major_levels": MajorLevelsAt,
 	// Similar Setups' features (setup_features.go): one column a feature.
 	"setup_features": SetupFeatures,
 }

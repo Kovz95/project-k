@@ -27,6 +27,7 @@
  */
 import { KEY_DEFAULTS } from "@/lib/keyTechnicals";
 import { inferBarFrequency, resampleToTf, tfIsHigher, type BarFrequency } from "@/lib/macdSrLevels";
+import { computeBases as engineBases } from "@/lib/engine/charts";
 
 export type BaseTf = "hourly" | "daily" | "weekly" | "monthly";
 
@@ -289,13 +290,13 @@ export function computeBasesMtf(
   for (const tf of new Set<BaseTf>(tfs)) {
     const cfg = { ...rest, minBars: minBars?.[tf] ?? LONG_BASE_BARS[tf] };
     if (tf === chartFreq) {
-      for (const b of computeBases(closes, cfg).bases) out.push({ ...b, tf });
+      for (const b of engineBases(closes, cfg).bases) out.push({ ...b, tf });
       continue;
     }
     if (tf === "hourly" || !tfIsHigher(tf, chartFreq)) continue;
     const h = resampleToTf(times, { highs: closes, lows: closes, closes }, tf);
     const done = h.ranges.length - 1; // the last bucket may still be trading
-    for (const b of computeBases(h.closes.slice(0, done), cfg).bases) {
+    for (const b of engineBases(h.closes.slice(0, done), cfg).bases) {
       out.push({
         ...b, tf,
         startIdx: h.ranges[b.startIdx].first,

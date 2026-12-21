@@ -4,6 +4,7 @@
 // the trend direction — with per-level touch/bounce stats and NO touch-count
 // filtering, so a proximity screener can rank untouched levels too.
 import { evaluateTouches, DEFAULT_SR_CONFIG, type TouchResult, type TouchEvent } from "@/lib/srLevels";
+import { fibLevels } from "@/lib/engine/charts";
 
 export const FIB_RETRACEMENTS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1] as const;
 export const FIB_EXTENSIONS = [1.272, 1.618, 2.618] as const;
@@ -118,9 +119,10 @@ export function computeFibAnalysis(
   if (n === 0) return null;
   const currentPrice = ohlc.closes[n - 1];
   if (!Number.isFinite(currentPrice) || currentPrice <= 0) return null;
-  const swing = computeFibSwing(ohlc.highs, ohlc.lows, ohlc.dates, cfg.lookbackBars);
-  if (!swing) return null;
-  const range = swing.swingHigh - swing.swingLow;
+  // The swing, its levels and the one nearest the close are the engine's (fib_levels); the touches are S/R Levels'.
+  const fib = fibLevels(ohlc, cfg.lookbackBars);
+  if (!fib) return null;
+  const { swing } = fib;
   const touchCfg = {
     ...DEFAULT_SR_CONFIG,
     tolerancePct: cfg.tolerancePct,
@@ -136,7 +138,7 @@ export function computeFibAnalysis(
   const recentCutoff = n - cfg.recentBounceBars;
 
   const levels: FibLevelInfo[] = [];
-  for (const { ratio, kind, price } of fibLevelPrices(swing)) {
+  for (const { ratio, kind, price } of fib.levels) {
     const res = evaluateTouches(price, ohlc, touchCfg);
     let recentBounce: TouchEvent | null = null;
     for (let i = res.touches.length - 1; i >= 0; i--) {
@@ -145,7 +147,7 @@ export function computeFibAnalysis(
     }
     levels.push({ ...res, ratio, kind, price, distancePct: ((currentPrice - price) / price) * 100, recentBounce });
   }
-  const nearest = nearestFibLevel(levels, currentPrice);
+  const nearest = levels[fib.nearest];
   if (!nearest) return null;
   return { swing, levels, nearest, currentPrice };
 }

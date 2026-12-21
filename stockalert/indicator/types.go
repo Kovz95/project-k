@@ -36,7 +36,12 @@ func (o *OHLCV) DateStrings() []string {
 		if math.IsNaN(d) || math.IsInf(d, 0) {
 			continue // no date: the reader says so
 		}
-		out[i] = time.Unix(int64(math.Floor(d))*86400, 0).UTC().Format("2006-01-02")
+		z := int64(math.Floor(d))
+		if s, ok := dayString(z); ok {
+			out[i] = s
+		} else {
+			out[i] = time.Unix(z*86400, 0).UTC().Format("2006-01-02")
+		}
 	}
 	return out
 }

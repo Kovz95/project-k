@@ -9,6 +9,7 @@ import { normalizeMacdSrConfig, type MacdSrConfig, type MacdSrOut } from "@/lib/
 import type { HarsiAlertOptions } from "@/lib/harsiAlert";
 import type { ResponseAnalogParams } from "@/lib/responseAnalog";
 import type { TrendFrame } from "@/lib/trendTemplate";
+import { computeBasesMtf as basesMtf } from "@/lib/bases";
 
 export type Pt = { time: unknown; value: number };
 export type Lines = Record<string, Pt[]>;
@@ -220,7 +221,86 @@ export const CHARTS_CASES: ChartsCase[] = [
   })))),
   // Charts' own tools (step 8 part 2): stored while their TypeScript gave the same numbers.
   ...toolCases(),
+  ...levelToolCases(),
 ];
+
+/** Batch B: Fibonacci, Bases and Major Levels, read as lines: each reading a point at its bar (or a base's first bar). */
+function levelToolCases(): ChartsCase[] {
+  const d = C;
+  const ohlc = (b: OhlcBar[]) => ({ dates: b.map((x) => String(x.time)), highs: b.map((x) => x.high), lows: b.map((x) => x.low), closes: b.map((x) => x.close) });
+  const every = (b: OhlcBar[], k: number) => b.map((_, i) => i).filter((i) => i % k === k - 1 || i === b.length - 1);
+  const put = (L: Lines, key: string, time: unknown, v: number | null | undefined) => (L[key] ??= []).push({ time, value: v == null ? -1 : v });
+  const basesLines = (b: OhlcBar[], out: { bases: (import("@/lib/bases").PriceBase & { tf?: string })[]; events?: import("@/lib/bases").BaseEvent[] }) => {
+    const L: Lines = {};
+    for (const x of out.bases) {
+      const t = b[x.startIdx].time;
+      for (const k of ["startIdx", "endIdx", "confirmedIdx", "top", "bottom", "bars", "heightPct", "tightness", "failedBreaks"] as const) put(L, k, t, x[k]);
+      put(L, "status", t, x.status === "open" ? 0 : x.status === "up" ? 1 : 2);
+      put(L, "breakIdx", t, x.breakIdx);
+      if (x.tf) put(L, "tf", t, ["hourly", "daily", "weekly", "monthly"].indexOf(x.tf));
+    }
+    for (const e of out.events ?? []) {
+      const t = b[e.idx].time;
+      put(L, "event", t, ["confirmed", "up", "down", "failed"].indexOf(e.kind));
+      put(L, "eventStart", t, e.startIdx);
+      put(L, "eventTop", t, e.top);
+      put(L, "eventBottom", t, e.bottom);
+    }
+    return L;
+  };
+  return [
+    ...[252, 60, 20].map((look) => ({
+      name: `fibLevelsAt(bars, ${look}, every 10th bar)`, entry: "fib_levels", candles: true as const,
+      run: (b: OhlcBar[]) => {
+        const L: Lines = {};
+        for (const [m, r] of d.fibLevelsAt(ohlc(b), look, every(b, 10))) {
+          const t = b[m].time;
+          put(L, "high", t, r.swing.swingHigh);
+          put(L, "low", t, r.swing.swingLow);
+          put(L, "highIdx", t, r.swing.highIdx);
+          put(L, "lowIdx", t, r.swing.lowIdx);
+          put(L, "up", t, r.swing.direction === "up" ? 1 : 0);
+          put(L, "nearest", t, r.nearest);
+          for (const l of r.levels) put(L, `${l.kind} ${l.ratio}`, t, l.price);
+        }
+        return L;
+      },
+    })),
+    ...([{ minBars: 126 }, { minBars: 52 }, { minBars: 24, maxTightness: 0.6, maxHeightPct: 25 }, { minBars: 10, maxTightness: 0.37 }] as const).map((cfg) => ({
+      name: `computeBases(closes, ${JSON.stringify(cfg)})`, entry: "bases",
+      run: (b: OhlcBar[]) => basesLines(b, d.computeBases(b.map((x) => x.close), cfg)),
+    })),
+    ...([["daily", "weekly", "monthly"], ["weekly", "monthly"]] as const).map((tfs) => ({
+      name: `computeBasesMtf(times, closes, ${tfs.join("+")}, minBars 60/26/12)`, entry: "bases",
+      run: (b: OhlcBar[]) => basesLines(b, { bases: basesMtf(b.map((x) => String(x.time)), b.map((x) => x.close), [...tfs], { minBars: { daily: 60, weekly: 26, monthly: 12 } }) }),
+    })),
+    ...([{}, { minTurns: 1 }, { minTurns: 3, years: 2 }, { swingAtr: 3 }] as const).map((cfg) => ({
+      name: `majorReadsAt(majorSeries(bars, ${JSON.stringify(cfg)}), every 20th bar)`, entry: "major_levels", candles: true as const,
+      run: (b: OhlcBar[]) => {
+        const L: Lines = {};
+        const s = d.majorSeries({ times: b.map((x) => String(x.time)), highs: b.map((x) => x.high), lows: b.map((x) => x.low), closes: b.map((x) => x.close) }, cfg);
+        const ms = every(b, 20);
+        d.majorReadsAt(s, ms).forEach((r, k) => {
+          if (!r) return;
+          const t = b[ms[k]].time;
+          put(L, "atr", t, r.atr);
+          put(L, "support", t, r.support?.price);
+          put(L, "resistance", t, r.resistance?.price);
+          put(L, "supportAtr", t, r.support?.distAtr);
+          put(L, "upDown", t, r.upDown);
+          put(L, "levels", t, r.levels.length);
+          for (const l of r.levels) {
+            put(L, "price", t, l.price);
+            put(L, "turns", t, l.turns.length);
+            put(L, "firstTurn", t, l.turns[0]);
+            put(L, "sources", t, l.sources.reduce((code, x, j) => code + (["turns", "recordHigh", "recordLow", "yearHigh", "yearLow", "baseTop", "baseBottom"].indexOf(x) + 1) * 8 ** j, 0));
+          }
+        });
+        return L;
+      },
+    })),
+  ];
+}
 
 function toolCases(): ChartsCase[] {
   const d = C;

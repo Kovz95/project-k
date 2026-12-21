@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { ArrowUp, ArrowDown, Maximize2, Minimize2, X, Eye, EyeOff } from "lucide-react";
 import { useGridColor } from "@/lib/gridPref";
 // The indicators are the alert engine's (lib/engine/charts, one-indicator-library-plan.md step 3).
-import { computeMaByType, computeSMA, computeEMA, computeHMA, computeRSI, computeMACD, computeRollingMeanBands, computeBollingerBands, computeATR, computeROC, computeStochastic, rollingZScoreOfSeries, rollingPercentileOfSeries, computeVWAP, computeOBV, rollingAutocorrOfSeries, computeHeikinAshi } from "@/lib/engine/charts";
+import { computeMaByType, computeSMA, computeEMA, computeHMA, computeRSI, computeMACD, computeRollingMeanBands, computeBollingerBands, computeATR, computeROC, computeStochastic, rollingZScoreOfSeries, rollingPercentileOfSeries, computeVWAP, computeOBV, rollingAutocorrOfSeries, computeHeikinAshi, fibLevels } from "@/lib/engine/charts";
 import { useChartsEngineRev } from "@/lib/engine/chartsRev";
 import { computeMeanAndStdBands, computeHASignals } from "@/lib/indicators";
 import type { MaType } from "@/lib/maEngine";
@@ -36,7 +36,6 @@ import { LookbackWindowPrimitive, type LookbackEntry } from "@/lib/lookbackWindo
 import { IchimokuCloudPrimitive, type CloudPoint } from "@/lib/ichimokuCloudPrimitive";
 import { detectTrendlines, detectTrendlinesAsOf, TrendlinesPanel as TRENDLINE_CFG } from "@/lib/trendlines";
 import { detectSRLevels, DEFAULT_SR_CONFIG } from "@/lib/srLevels";
-import { FIB_RETRACEMENTS, FIB_EXTENSIONS, computeFibSwing } from "@/lib/fibAnalysis";
 import type { IndicatorOverlay } from "@/components/ChartPane";
 import { useChartChrome } from "@/lib/gridPref";
 import { ALL_REGISTRY_INDICATORS, getIndicatorDef, resolveParams, resolveParamList, resampleIndicatorBars, type RegistryIndicatorState } from "@/lib/indicatorRegistry";
@@ -2186,14 +2185,9 @@ export function MiniChart({
       }
       // Fibonacci retracements + extensions of the most recent swing
       if (activeIndicators.fibLevels && detOhlc) {
-        const swing = computeFibSwing(detOhlc.highs, detOhlc.lows, detOhlc.dates, 252);
-        if (swing) {
-          const range = swing.swingHigh - swing.swingLow;
-          const up = swing.direction === "up";
-          const fibs = [
-            ...FIB_RETRACEMENTS.map((r) => ({ ratio: r, price: up ? swing.swingHigh - range * r : swing.swingLow + range * r })),
-            ...FIB_EXTENSIONS.map((r) => ({ ratio: r, price: up ? swing.swingLow + range * r : swing.swingHigh - range * r })),
-          ].filter((l) => Number.isFinite(l.price));
+        // The engine's levels (fib_levels), those above 0.
+        const fibs = fibLevels(detOhlc, 252)?.levels ?? [];
+        if (fibs.length) {
           const FIB_COLORS: Record<string, string> = {
             "0": "#94a3b8", "0.236": "#22c55e", "0.382": "#84cc16",
             "0.5": "#eab308", "0.618": "#f59e0b", "0.786": "#f97316", "1": "#94a3b8",

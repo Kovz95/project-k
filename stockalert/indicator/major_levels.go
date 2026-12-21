@@ -3,15 +3,13 @@ package indicator
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
-	"time"
-
-	periodrule "stockalert/calendar/periods" // the one period rule (window_test.go has a periods of its own)
 )
 
-// Charts' Major Levels (reit-viz client/src/lib/majorLevels.ts majorSeries + majorLevelsAt), read on each bar as
-// known then, number for number (indicator-gaps-plan.md step 5). Charts draws the levels as of the chart's last bar;
-// these are that reading on every bar.
+// Charts' Major Levels, read on each bar as known then (indicator-gaps-plan.md step 5). Since one-indicator-library step 8
+// part 2 Charts draws them from here: the record function major_levels gives the levels with their turns and sources
+// at chosen bars, which the door reads (reit-viz client/src/lib/engine/charts.ts majorLevelsAt).
 //
 // A level is a price where the stock turned at least min_turns times within a band of one typical ATR over the last
 // `years` (a turn: a swing followed by a move of 5 ATRs the other way on daily bars, 3 weekly, 2 monthly, or swing_atr),
@@ -97,10 +95,10 @@ func majorFindTurns(h, l, c, atr []float64, k float64) []majorTurn {
 func majorFrequency(dates []string) string {
 	var gaps []float64
 	for i := 1; i < min(len(dates), 60); i++ {
-		a, errA := time.Parse("2006-01-02", dates[i-1])
-		b, errB := time.Parse("2006-01-02", dates[i])
-		if errA == nil && errB == nil {
-			gaps = append(gaps, b.Sub(a).Hours()/24)
+		a, okA := parseDay(dates[i-1])
+		b, okB := parseDay(dates[i])
+		if okA && okB {
+			gaps = append(gaps, float64(b-a))
 		}
 	}
 	if len(gaps) == 0 {
@@ -135,15 +133,22 @@ func majorBaseLines(dates []string, closes []float64, freq string) []majorBaseLi
 		own, first, last := closes, []int(nil), []int(nil)
 		if tf != freq {
 			own = nil
-			key := ""
+			key, week := "", int64(0)
 			for i, date := range dates {
-				k := date[:7]
+				// A month is its "2006-01"; a week its Friday (periods.WeekEndingFriday), one key for any date that
+				// doesn't read, as time.Parse's zero time was.
+				k, w, newKey := date[:7], int64(0), false
 				if tf == "weekly" {
-					d, _ := time.Parse("2006-01-02", date)
-					k = periodrule.WeekEndingFriday(d).Format("2006-01-02")
+					z, ok := parseDay(date)
+					if w = math.MinInt64; ok {
+						w = weekEndingFridayDay(z)
+					}
+					newKey = w != week
+				} else {
+					newKey = k != key
 				}
-				if k != key || len(own) == 0 {
-					key = k
+				if newKey || len(own) == 0 {
+					key, week = k, w
 					own, first, last = append(own, closes[i]), append(first, i), append(last, i)
 				} else {
 					own[len(own)-1], last[len(last)-1] = closes[i], i
@@ -163,7 +168,8 @@ func majorBaseLines(dates []string, closes []float64, freq string) []majorBaseLi
 			}
 			ln.badSum[k] = bad
 		}
-		for _, e := range walkBases(own, majorLongBase[tf], 0.5, 40) {
+		events, _ := walkBases(own, majorLongBase[tf], 0.5, 40)
+		for _, e := range events {
 			from, start := e.idx, e.startIdx
 			if first != nil {
 				from, start = last[e.idx]+1, first[e.startIdx]
@@ -235,21 +241,42 @@ func (b *majorOpenBases) open(m int) []majorBase {
 	return kept
 }
 
-// majorReadings is each bar's support %, resistance % and up ÷ down (NaN where there is none).
-func majorReadings(data *OHLCV, params map[string]interface{}) (sup, res, ud []float64, err error) {
+// majorLevel is a level at a bar: its price and, when the walk is asked for them, its turns' bars (oldest first) and its
+// sources in the order they joined (majorSrc*).
+type majorLevel struct {
+	price   float64
+	turns   []int
+	sources []int8
+}
+
+// A level's sources: a band of turns, the highest and lowest on record and over the past year, and an open base's edges.
+const (
+	majorSrcTurns int8 = 1 + iota
+	majorSrcRecordHigh
+	majorSrcRecordLow
+	majorSrcYearHigh
+	majorSrcYearLow
+	majorSrcBaseTop
+	majorSrcBaseBottom
+)
+
+// majorWalk reads the levels on each bar as known then and hands each bar with a reading (a close above 0 and an ATR)
+// to emit: every bar, or those `at` marks. With full, each level carries its turns and sources, a named price joins the
+// nearest level it falls on, and the levels come lowest first; else only the prices count, in no order.
+func majorWalk(data *OHLCV, params map[string]interface{}, at []bool, full bool, emit func(m int, close, a float64, levels []majorLevel)) error {
 	n := data.Len()
 	dates := data.DateStrings()
 	if dates == nil {
-		return nil, nil, nil, fmt.Errorf("major levels read the bar size from the bars' dates, which these bars don't carry")
+		return fmt.Errorf("major levels read the bar size from the bars' dates, which these bars don't carry")
 	}
 	day := make([]string, n)
 	for i, d := range dates {
 		if len(d) < 10 {
-			return nil, nil, nil, fmt.Errorf("major levels: bar %d has no date (%q)", i, d)
+			return fmt.Errorf("major levels: bar %d has no date (%q)", i, d)
 		}
 		day[i] = d[:10]
 		if i > 0 && day[i] <= day[i-1] {
-			return nil, nil, nil, fmt.Errorf("major levels read daily, weekly or monthly bars (Charts reads an hourly chart's levels on its days): bar %d is dated %s after %s", i, day[i], day[i-1])
+			return fmt.Errorf("major levels read daily, weekly or monthly bars (Charts reads an hourly chart's levels on its days): bar %d is dated %s after %s", i, day[i], day[i-1])
 		}
 	}
 	minTurns := max(1, int(jsRound(paramFloat(params, "min_turns", 2))))
@@ -280,7 +307,7 @@ func majorReadings(data *OHLCV, params map[string]interface{}) (sup, res, ud []f
 		if k > 14 {
 			v, err := ATR(&OHLCV{Open: c[f:], High: hh, Low: ll, Close: c[f:], Volume: make([]float64, k)}, map[string]interface{}{"timeperiod": 14})
 			if err != nil {
-				return nil, nil, nil, err
+				return err
 			}
 			for i, a := range v {
 				if !math.IsNaN(a) && !math.IsInf(a, 0) {
@@ -313,13 +340,11 @@ func majorReadings(data *OHLCV, params map[string]interface{}) (sup, res, ud []f
 	bases := newMajorOpenBases(majorBaseLines(day, c, freq))
 	year := majorYearBars[freq]
 
-	sup, res, ud = NaN(n), NaN(n), NaN(n)
 	recHi, recLo, awayHi, awayLo := 0, 0, 0.0, 0.0
 	var pool, free []majorTurn
-	var levels []float64
+	var levels []majorLevel
 	for m := 0; m < n; m++ {
-		// The record high and low as of m, and how far a close has come from each since (majorLevelsAt's extreme(0, …),
-		// carried bar to bar).
+		// The record high and low as of m, and how far a close has come from each since, carried bar to bar.
 		if m == 0 || h[m] >= h[recHi] {
 			recHi, awayHi = m, 0
 		}
@@ -327,6 +352,9 @@ func majorReadings(data *OHLCV, params map[string]interface{}) (sup, res, ud []f
 			recLo, awayLo = m, 0
 		}
 		awayHi, awayLo = math.Max(awayHi, h[recHi]-c[m]), math.Max(awayLo, c[m]-l[recLo])
+		if at != nil && !at[m] {
+			continue
+		}
 		open := bases.open(m)
 		atr, turns := lateAtr, lateTurns
 		if m < plain {
@@ -368,29 +396,60 @@ func majorReadings(data *OHLCV, params map[string]interface{}) (sup, res, ud []f
 				break
 			}
 			band, mid := free[from:from+count], count>>1
-			p := band[mid].price
+			lv := majorLevel{price: band[mid].price}
 			if count%2 == 0 {
-				p = (band[mid-1].price + band[mid].price) / 2
+				lv.price = (band[mid-1].price + band[mid].price) / 2
 			}
-			levels = append(levels, p)
+			if full {
+				lv.turns = make([]int, count)
+				for i, t := range band {
+					lv.turns[i] = t.idx
+				}
+				sort.Ints(lv.turns)
+				lv.sources = []int8{majorSrcTurns}
+			}
+			levels = append(levels, lv)
 			free = append(free[:from], free[from+count:]...)
 		}
-		// Named prices join a level they fall on, or stand alone.
-		add := func(p float64) {
-			for _, lv := range levels {
-				if math.Max(lv, p) <= math.Min(lv, p)*tall {
-					return
+		// Named prices join a level they fall on (the nearest), or stand alone with the free turns in their band.
+		add := func(p float64, src int8) {
+			on, onDist := -1, 0.0
+			for k := range levels {
+				q := levels[k].price
+				if math.Max(q, p) <= math.Min(q, p)*tall {
+					if !full {
+						return
+					}
+					if d := math.Abs(q - p); on < 0 || d < onDist {
+						on, onDist = k, d
+					}
 				}
 			}
-			levels = append(levels, p)
+			if on >= 0 {
+				if !slices.Contains(levels[on].sources, src) {
+					levels[on].sources = append(levels[on].sources, src)
+				}
+				return
+			}
+			lv := majorLevel{price: p}
+			if full {
+				lv.sources = []int8{src}
+				for _, t := range free {
+					if math.Max(t.price, p) <= math.Min(t.price, p)*tall {
+						lv.turns = append(lv.turns, t.idx)
+					}
+				}
+				sort.Ints(lv.turns)
+			}
+			levels = append(levels, lv)
 		}
-		named := func(p, away float64) {
+		named := func(p, away float64, src int8) {
 			if p > 0 && away >= majorAwayAtr*a {
-				add(p)
+				add(p, src)
 			}
 		}
-		named(h[recHi], awayHi)
-		named(l[recLo], awayLo)
+		named(h[recHi], awayHi, majorSrcRecordHigh)
+		named(l[recLo], awayLo, majorSrcRecordLow)
 		yFrom := max(0, m-year+1)
 		yHi, yLo := yFrom, yFrom
 		for i := yFrom; i <= m; i++ {
@@ -408,22 +467,34 @@ func majorReadings(data *OHLCV, params map[string]interface{}) (sup, res, ud []f
 		for i := yLo; i <= m; i++ {
 			yAwayLo = math.Max(yAwayLo, c[i]-l[yLo])
 		}
-		named(h[yHi], yAwayHi)
-		named(l[yLo], yAwayLo)
-		// Open bases' edges (bases.ts openBasesAt).
+		named(h[yHi], yAwayHi, majorSrcYearHigh)
+		named(l[yLo], yAwayLo, majorSrcYearLow)
+		// Open bases' edges.
 		for _, b := range open {
-			add(b.top)
-			add(b.bottom)
+			add(b.top, majorSrcBaseTop)
+			add(b.bottom, majorSrcBaseBottom)
 		}
+		if full {
+			sort.SliceStable(levels, func(x, z int) bool { return levels[x].price < levels[z].price })
+		}
+		emit(m, close, a, levels)
+	}
+	return nil
+}
 
+// majorReadings is each bar's support %, resistance % and up ÷ down (NaN where there is none).
+func majorReadings(data *OHLCV, params map[string]interface{}) (sup, res, ud []float64, err error) {
+	n := data.Len()
+	sup, res, ud = NaN(n), NaN(n), NaN(n)
+	err = majorWalk(data, params, nil, false, func(m int, close, _ float64, levels []majorLevel) {
 		// The nearest level at or below the close, and above it.
 		s, r := math.NaN(), math.NaN()
 		for _, lv := range levels {
-			if lv <= close && (math.IsNaN(s) || lv > s) {
-				s = lv
+			if lv.price <= close && (math.IsNaN(s) || lv.price > s) {
+				s = lv.price
 			}
-			if lv > close && (math.IsNaN(r) || lv < r) {
-				r = lv
+			if lv.price > close && (math.IsNaN(r) || lv.price < r) {
+				r = lv.price
 			}
 		}
 		if !math.IsNaN(s) {
@@ -435,8 +506,59 @@ func majorReadings(data *OHLCV, params map[string]interface{}) (sup, res, ud []f
 		if sup[m] > 0 && !math.IsNaN(res[m]) {
 			ud[m] = res[m] / sup[m]
 		}
+	})
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	return sup, res, ud, nil
+}
+
+// majorLevelsWidth is the major_levels record's row: the bar; the level's place among that bar's levels, lowest first;
+// its price; its sources in the order they joined, the k-th in base 8's k-th digit (1 a band of turns, 2 the highest on
+// record, 3 the lowest, 4 the past year's high, 5 its low, 6 an open base's top, 7 its bottom); one of its turns' bars;
+// and the bar's ATR. A level has a row a turn, oldest first, or one with NaN for the turn; a bar with a reading and no
+// level has one row with NaN from the place to the turn.
+const majorLevelsWidth = 6
+
+// MajorLevelsAt is Charts' Major Levels as of chosen bars, for the door (reit-viz client/src/lib/engine/charts.ts
+// majorLevelsAt): the bars whose mark (extra) isn't 0, or the last bar without marks. A bar without a close above 0 or
+// an ATR has no rows. Params as major_support_pct's.
+func MajorLevelsAt(data *OHLCV, params map[string]interface{}, marks []float64) ([]float64, int, error) {
+	n := data.Len()
+	idx, err := recordAt(n, marks)
+	if err != nil {
+		return nil, 0, err
+	}
+	at := make([]bool, n)
+	for _, i := range idx {
+		at[i] = true
+	}
+	rows := []float64{}
+	nan := math.NaN()
+	err = majorWalk(data, params, at, true, func(m int, _, a float64, levels []majorLevel) {
+		if len(levels) == 0 {
+			rows = append(rows, float64(m), nan, nan, nan, nan, a)
+			return
+		}
+		for k, lv := range levels {
+			code, unit := 0.0, 1.0
+			for _, s := range lv.sources {
+				code += float64(s) * unit
+				unit *= 8
+			}
+			if len(lv.turns) == 0 {
+				rows = append(rows, float64(m), float64(k), lv.price, code, nan, a)
+				continue
+			}
+			for _, t := range lv.turns {
+				rows = append(rows, float64(m), float64(k), lv.price, code, float64(t), a)
+			}
+		}
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	return rows, majorLevelsWidth, nil
 }
 
 func firstFinite(v []float64) int {

@@ -2,6 +2,10 @@
 import { nearestSides, validateLevels, LR_DEFAULTS, lrBars, type LRCfg, type LRTicker, type LRPoint } from "../client/src/lib/levelRank";
 import { computeLevelTicker, weeklyLRBars, type LRBars } from "../client/src/lib/levelRankRun";
 import { barKey } from "../shared/barMode";
+import { engineOnNode } from "../server/engine";
+
+// ATR, Fibonacci and Major Levels are the engine's (one-indicator-library step 8).
+await engineOnNode();
 
 let failures = 0;
 const check = (c: boolean, m: string) => { console.log(`${c ? "  ok  " : "  FAIL"} ${m}`); if (!c) failures++; };

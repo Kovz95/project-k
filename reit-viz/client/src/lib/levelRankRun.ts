@@ -4,12 +4,11 @@
 // trailing `fibLookback`, and gaps not yet filled by m.
 import { computeKeyTechnicals, trendlineValueAt } from "@/lib/keyTechnicals";
 import { finishRuleForDates, formingCount } from "@shared/formingPeriod";
-import { computeFibSwing, FIB_RETRACEMENTS } from "@/lib/fibAnalysis";
 import { detectGaps, type GapEvent } from "@/lib/gapAnalysis";
-import { atrSeries } from "@/lib/engine/charts";
+import { atrSeries, fibLevelsAt, majorLevelsAt, majorReadsAt, majorSeries, type FibRead, type MajorSeries } from "@/lib/engine/charts";
 import { monthEndIdx } from "@/lib/signalRank";
 import { lrBars, pointFrom, type Level, type LRCfg, type LRPoint, type LRTicker } from "@/lib/levelRank";
-import { majorLevelsAt, majorSeries, majorWhy, type MajorSeries, type MajorSide } from "@/lib/majorLevels";
+import { majorWhy, type MajorSide } from "@/lib/majorLevels";
 import { barKey } from "@shared/barMode";
 
 export interface LRBars { ticker: string; dates: string[]; opens: number[]; highs: number[]; lows: number[]; closes: number[]; /** Dividend-adjusted closes (forward returns). */ adj: number[] }
@@ -39,7 +38,8 @@ export function weeklyLRBars(b: LRBars): LRBars {
   return out;
 }
 
-export function levelsAt(b: LRBars, m: number, cfg: LRCfg, gaps: GapEvent[]): Level[] {
+/** `fibs`: the Fibonacci swings already read (fibLevelsAt), else read here for bar m. */
+export function levelsAt(b: LRBars, m: number, cfg: LRCfg, gaps: GapEvent[], fibs?: Map<number, FibRead>): Level[] {
   const out: Level[] = [];
   const close = b.closes[m];
   const window = lrBars(cfg.window, cfg), fibLookback = lrBars(cfg.fibLookback, cfg);
@@ -57,15 +57,9 @@ export function levelsAt(b: LRBars, m: number, cfg: LRCfg, gaps: GapEvent[]): Le
     }
   }
   if (kinds.has("fib")) {
-    const fs = Math.max(0, m - fibLookback + 1);
-    const sw = computeFibSwing(b.highs.slice(fs, m + 1), b.lows.slice(fs, m + 1), b.dates.slice(fs, m + 1), fibLookback);
-    if (sw) {
-      const range = sw.swingHigh - sw.swingLow;
-      for (const r of FIB_RETRACEMENTS) {
-        const p = sw.direction === "up" ? sw.swingHigh - range * r : sw.swingLow + range * r;
-        out.push({ price: p, kind: "fib", label: `Fib ${r}` });
-      }
-    }
+    // The swing over the last fibLookback bars and its retracements, the engine's (fib_levels).
+    const f = (fibs ?? fibLevelsAt(b, fibLookback, [m])).get(m);
+    for (const l of f?.levels ?? []) if (l.kind === "retracement") out.push({ price: l.price, kind: "fib", label: `Fib ${l.ratio}` });
   }
   if (kinds.has("gap")) {
     for (const g of gaps) {
@@ -108,14 +102,18 @@ export function computeLevelTicker(b0: LRBars, cfg: LRCfg): LRTicker | null {
     : [];
   const major = cfg.mode === "major" ? majorSeries({ times: b.dates, highs: b.highs, lows: b.lows, closes: b.closes }, cfg.minTurns ? { minTurns: cfg.minTurns } : {}) : null;
   const since = b.dates[0].slice(0, 4);
+  const from = n - 1 - Math.round(cfg.years * year) - h;
+  const ends = monthEndIdx(b.dates).filter((m) => m >= Math.max(warm, from) && m < n - 1);
+  // Every bar read at once: one engine call for the Fibonacci swings, one for the major levels.
+  const fibs = !major && cfg.kinds.includes("fib") ? fibLevelsAt(b, lrBars(cfg.fibLookback, cfg), [...ends, n - 1]) : undefined;
+  if (major) majorReadsAt(major, [...ends, n - 1]);
   const at = (m: number): LRPoint & { levels: Level[] } => {
     let lo = Infinity, hi = -Infinity; for (let i = Math.max(0, m - year + 1); i <= m; i++) { if (b.lows[i] < lo) lo = b.lows[i]; if (b.highs[i] > hi) hi = b.highs[i]; }
     const fwd = m + h < n && b.adj[m] > 0 && b.adj[m + h] > 0 ? Math.log(b.adj[m + h] / b.adj[m]) * 100 : null;
-    const lv = major ? [] : levelsAt(b, m, cfg, gaps);
+    const lv = major ? [] : levelsAt(b, m, cfg, gaps, fibs);
     const p = pointFrom(lv, b.dates[m].slice(0, 7), m, b.dates[m], b.closes[m], atr[m] ?? 0, lo, hi, fwd, cfg);
     return major ? majorPoint(major, m, p, since) : { ...p, levels: lv };
   };
-  const from = n - 1 - Math.round(cfg.years * year) - h;
-  const months = monthEndIdx(b.dates).filter((m) => m >= Math.max(warm, from) && m < n - 1).map((m) => { const { levels: _l, ...p } = at(m); return p; });
+  const months = ends.map((m) => { const { levels: _l, ...p } = at(m); return p; });
   return { ticker: b.ticker, now: at(n - 1), months, since };
 }
