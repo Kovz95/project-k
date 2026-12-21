@@ -1,38 +1,27 @@
-// Long/Short Book › Matrix › Charts (docs/long-short-candidates-plan.md §3.1): every long ÷ every short as a small ratio
-// chart, marked by whether it is going up (the long beating the short), with how many charts each long wins, how many
-// longs beat each short, and the whole long leg ÷ the whole short leg. Kernel lib/bookRatios, run by lib/bookRatiosRun
-// (Pair Rank's judge, in Pair Rank's worker).
+// Long/Short Book › Matrix › Charts (docs/long-short-candidates-plan.md §3.1, §12).
+// - Longs × shorts: every long ÷ every short as a small ratio chart, marked by whether it is going up (the long beating
+//   the short), with how many charts each long wins and how many longs beat each short.
+// - Whole book (components/book/BookWholeGrid): every name ÷ every other, in Daily Ranks' order, with what is out of
+//   line with your sides and sizes.
+// Both show the whole long leg ÷ the whole short leg. Kernel lib/bookRatios, run by lib/bookRatiosRun (Pair Rank's
+// judge, in Pair Rank's worker).
 import { useEffect, useMemo, useState } from "react";
-import { Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Loader2 } from "lucide-react";
 import { Hinted } from "@/components/Hinted";
-import { useChartTheme } from "@/lib/chartTheme";
 import { useChartsEngineRev } from "@/lib/engine/chartsRev";
 import { openRatioInChartsWindow } from "@/lib/chartIndicatorHandoff";
-import { RATIO_JUDGES, SPARK_BARS, passes, ratioJudge, tallies, type RatioCall, type RatioCell, type RatioLegInput, type RatioTf, type ShapeRead, type Tally } from "@/lib/bookRatios";
-import { runRatioGrid, type RatioGridResult } from "@/lib/bookRatiosRun";
+import { RATIO_JUDGES, SPARK_BARS, passes, ratioJudge, tallies, type RatioCell, type RatioLegInput, type RatioTf, type ShapeRead, type Tally, type WholeMember } from "@/lib/bookRatios";
+import { runRatioGrid, runWholeBook, type RatioGridResult, type WholeResult } from "@/lib/bookRatiosRun";
+import type { PlaceList } from "@/lib/dailyPlaces";
 import type { BookPosition, BookSide } from "@/lib/bookStore";
+import { CALL_CELL, CALL_MARK, CALL_WORD, LegCard, SideTag, Spark, shapeText } from "./ratioParts";
+import { WholeTable, WholeTiles, wholeRowInfo, type WholeOrder, type WholeRows } from "./BookWholeGrid";
 
 export type RatioOrder = "book" | "wins";
-export interface RatioView { judge: string; tf: RatioTf; pass: number; ratioOrder: RatioOrder }
+export interface RatioView { judge: string; tf: RatioTf; pass: number; ratioOrder: RatioOrder; wholeOrder: WholeOrder; wholeRows: WholeRows }
 
 const PASS_STEPS = [0.6, 0.7, 0.8, 0.9, 1];
 const TF_LABEL: Record<RatioTf, string> = { daily: "daily", weekly: "weekly", both: "daily and weekly" };
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-const CALL_CELL: Record<RatioCall, string> = {
-  up: "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300",
-  down: "bg-rose-500/15 text-rose-800 dark:text-rose-300",
-  unclear: "text-muted-foreground",
-};
-const CALL_MARK: Record<RatioCall, string> = { up: "▲", down: "▼", unclear: "–" };
-const CALL_WORD: Record<RatioCall, string> = { up: "Up", down: "Down", unclear: "Unclear" };
-
-const pct = (x: number, dp = 1) => (Number.isFinite(x) ? `${x >= 0 ? "+" : ""}${(x * 100).toFixed(dp)}%` : "—");
-
-function SideTag({ side }: { side: BookSide }) {
-  return <span className={`ml-0.5 text-[8px] font-sans font-semibold ${side === "long" ? "text-emerald-400" : "text-rose-400"}`}>{side === "long" ? "L" : "S"}</span>;
-}
 
 function Seg<K extends string | number>({ value, options, onChange, testId, hint }: {
   value: K;
@@ -63,33 +52,6 @@ function Seg<K extends string | number>({ value, options, onChange, testId, hint
   );
 }
 
-/** The ratio's line in a cell, with a dotted line at where it started. */
-function Spark({ values, w = 64, h = 22 }: { values: Float64Array; w?: number; h?: number }) {
-  if (values.length < 2) return <svg width={w} height={h} aria-hidden="true" />;
-  let lo = Infinity, hi = -Infinity;
-  for (const v of values) { if (v < lo) lo = v; if (v > hi) hi = v; }
-  const span = hi - lo || 1;
-  const y = (v: number) => 2 + (h - 4) * (1 - (v - lo) / span);
-  const step = w / (values.length - 1);
-  let pts = "";
-  for (let k = 0; k < values.length; k++) pts += `${(k * step).toFixed(1)},${y(values[k]).toFixed(1)} `;
-  const base = y(values[0]);
-  return (
-    <svg width={w} height={h} aria-hidden="true" className="block">
-      <line x1={0} x2={w} y1={base} y2={base} stroke="currentColor" strokeOpacity={0.35} strokeDasharray="2 2" strokeWidth={1} />
-      <polyline points={pts} fill="none" stroke="currentColor" strokeWidth={1.25} strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function shapeText(sh: ShapeRead | undefined, months: string): string {
-  if (!sh) return "";
-  const bits = [`${months}: ${pct(sh.chg)}`];
-  if (Number.isFinite(sh.r2)) bits.push(`R² ${sh.r2.toFixed(2)} (how straight)`);
-  if (Number.isFinite(sh.offHigh)) bits.push(sh.offHigh > -0.05 ? "at its high" : `${Math.abs(sh.offHigh).toFixed(1)}% below its high`);
-  return bits.join(" · ");
-}
-
 function callWords(c: RatioCell): string {
   if (c.call === "up") return "going up: the long is beating the short";
   if (c.call === "down") return "going down: the short is beating the long";
@@ -113,7 +75,9 @@ function TallyText({ t, threshold, testId, title }: { t: Tally; threshold: numbe
   );
 }
 
-export function BookRatioGrid({ legs, longs, shorts, weightOf, wLabel, endDay, asOf, nameOf, view, set }: {
+export function BookRatioGrid({ shape, legs, longs, shorts, weightOf, wLabel, endDay, asOf, nameOf, dailyList, view, set }: {
+  /** Longs × shorts, or the whole book against itself. */
+  shape: "ls" | "all";
   /** Each book name's price closes (from the Book's loaded series). */
   legs: RatioLegInput[];
   longs: BookPosition[];
@@ -123,34 +87,44 @@ export function BookRatioGrid({ legs, longs, shorts, weightOf, wLabel, endDay, a
   endDay?: number;
   asOf: string;
   nameOf: Map<string, string>;
+  /** The Daily Ranks list the Book reads its places from (live book only). */
+  dailyList: PlaceList | null;
   view: RatioView;
   set: (patch: Partial<RatioView>) => void;
 }) {
-  const ct = useChartTheme();
   const engineRev = useChartsEngineRev();
   const [res, setRes] = useState<RatioGridResult | null>(null);
+  const [whole, setWhole] = useState<WholeResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   const today = asOf || new Date().toISOString().slice(0, 10);
   const L = longs.map((p) => ({ label: p.t, weight: weightOf(p.t) }));
   const S = shorts.map((p) => ({ label: p.t, weight: weightOf(p.t) }));
-  const sideKey = JSON.stringify([L, S]);
+  const members: WholeMember[] = [
+    ...longs.map((p): WholeMember => ({ label: p.t, side: "long", size: p.w == null ? null : Math.abs(p.w) })),
+    ...shorts.map((p): WholeMember => ({ label: p.t, side: "short", size: p.w == null ? null : Math.abs(p.w) })),
+  ];
+  const sideKey = JSON.stringify([L, S, members]);
+  const ready = shape === "all" ? members.length >= 2 : L.length > 0 && S.length > 0;
   useEffect(() => {
     let live = true;
-    if (!L.length || !S.length || !legs.length) { setRes(null); setBusy(false); return; }
+    if (!ready || !legs.length) { setRes(null); setWhole(null); setBusy(false); return; }
     setBusy(true);
     setErr(null);
     const t = setTimeout(() => {
-      runRatioGrid({ legs, longs: L, shorts: S, endDay, judgeId: view.judge, tf: view.tf, today })
-        .then((r) => { if (live) setRes(r); })
+      const job = shape === "all"
+        ? runWholeBook({ legs, members, weightOf, endDay, judgeId: view.judge, tf: view.tf, today }).then((r) => { if (live) setWhole(r); })
+        : runRatioGrid({ legs, longs: L, shorts: S, endDay, judgeId: view.judge, tf: view.tf, today }).then((r) => { if (live) setRes(r); });
+      job
         .catch((e) => { if (live) setErr(e?.message ?? String(e)); })
         .finally(() => { if (live) setBusy(false); });
     }, 30);
     return () => { live = false; clearTimeout(t); };
-    // L / S are rebuilt each render: sideKey stands for them.
+    // L / S / members are rebuilt each render: sideKey stands for them (weights and sizes included).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [legs, sideKey, endDay, view.judge, view.tf, today, engineRev]);
+  }, [legs, sideKey, endDay, view.judge, view.tf, today, engineRev, shape]);
+  const info = useMemo(() => (whole ? wholeRowInfo(whole, dailyList) : null), [whole, dailyList]);
 
   const side = useMemo(() => {
     const m = new Map<string, BookSide>();
@@ -186,21 +160,7 @@ export function BookRatioGrid({ legs, longs, shorts, weightOf, wLabel, endDay, a
     return { cellAt, t, rowT, colT, rows, cols };
   }, [res, view.ratioOrder]);
 
-  const legData = useMemo(() => {
-    if (!res?.leg) return [];
-    const out: { date: string; v: number }[] = [];
-    res.leg.dates.forEach((d, k) => out.push({ date: d, v: res.leg!.values[k] * 100 }));
-    return out;
-  }, [res]);
-  const legTicks = useMemo(() => {
-    const firsts: string[] = [];
-    let last = "";
-    for (const p of legData) { const m = p.date.slice(0, 7); if (m !== last) { if (last) firsts.push(p.date); last = m; } }
-    const step = Math.max(1, Math.ceil(firsts.length / 8));
-    return firsts.filter((_, i) => i % step === 0);
-  }, [legData]);
-
-  const judge = res?.judge ?? ratioJudge(view.judge);
+  const judge = (shape === "all" ? whole?.judge : res?.judge) ?? ratioJudge(view.judge);
   const threshold = view.pass;
   const tfText = TF_LABEL[view.tf];
   const sparkMonths = `${Math.round(SPARK_BARS / 21)} months`;
@@ -235,72 +195,90 @@ export function BookRatioGrid({ legs, longs, shorts, weightOf, wLabel, endDay, a
         </Hinted>
         <Seg value={view.tf} onChange={(k) => set({ tf: k })} testId="book-ratio-tf" hint="book-ratio-tf"
           options={[{ k: "daily", label: "Daily" }, { k: "weekly", label: "Weekly" }, { k: "both", label: "Daily + weekly", title: "Up only when the daily and the weekly chart both go up" }]} />
-        <span className="text-[10px] text-muted-foreground ml-1">Pass at</span>
-        <Seg value={threshold} onChange={(k) => set({ pass: k })} testId="book-ratio-pass" hint="book-ratio-pass"
-          options={PASS_STEPS.map((x) => ({ k: x, label: `${Math.round(x * 100)}%` }))} />
-        <Seg value={view.ratioOrder} onChange={(k) => set({ ratioOrder: k })} testId="book-ratio-order" hint="book-ratio-order"
-          options={[{ k: "book", label: "Book order" }, { k: "wins", label: "Most wins first" }]} />
+        {shape === "ls" ? (
+          <>
+            <span className="text-[10px] text-muted-foreground ml-1">Pass at</span>
+            <Seg value={threshold} onChange={(k) => set({ pass: k })} testId="book-ratio-pass" hint="book-ratio-pass"
+              options={PASS_STEPS.map((x) => ({ k: x, label: `${Math.round(x * 100)}%` }))} />
+            <Seg value={view.ratioOrder} onChange={(k) => set({ ratioOrder: k })} testId="book-ratio-order" hint="book-ratio-order"
+              options={[{ k: "book", label: "Book order" }, { k: "wins", label: "Most wins first" }]} />
+          </>
+        ) : (
+          <>
+            <Seg value={view.wholeOrder} onChange={(k) => set({ wholeOrder: k })} testId="book-whole-order" hint="book-whole-order"
+              options={[{ k: "rank", label: "Rank order" }, { k: "sides", label: "Longs, then shorts" }]} />
+            <span className="text-[10px] text-muted-foreground ml-1">Rows</span>
+            <Seg value={view.wholeRows} onChange={(k) => set({ wholeRows: k })} testId="book-whole-rows" hint="book-whole-rows"
+              options={[{ k: "all", label: "All" }, { k: "long", label: "Longs" }, { k: "short", label: "Shorts" }, { k: "off", label: "Out of line", title: "Names the order is against, the nightly list is against, or whose size the ranking would change" }]} />
+          </>
+        )}
         {busy && <Loader2 className="w-3 h-3 animate-spin text-muted-foreground" data-testid="book-ratio-busy" />}
       </div>
       <div className="px-2 pb-1.5 text-[10px] text-muted-foreground space-y-0.5">
-        <div>
-          Each cell is the long ÷ the short over the last {sparkMonths}: a line going up means the long is beating the short.
-          ▲ up · ▼ down · – unclear (counts as not up). A long passes when {passWord} of its charts go up; a short passes when {passWord} of
-          the longs beat it. Judge: {judge.label}, {tfText}. {judge.question}
-        </div>
+        {shape === "ls" ? (
+          <div>
+            Each cell is the long ÷ the short over the last {sparkMonths}: a line going up means the long is beating the short.
+            ▲ up · ▼ down · – unclear (counts as not up). A long passes when {passWord} of its charts go up; a short passes when {passWord} of
+            the longs beat it. Judge: {judge.label}, {tfText}. {judge.question}
+          </div>
+        ) : (
+          <div>
+            Every name in your book against every other: each cell is the row ÷ the column over the last {sparkMonths}, ▲ when the row is
+            winning. Rows and columns are in the order Daily Ranks gives a “My Book” list (each name's average margin over its pairs), from
+            the latest close{view.tf === "both" ? ", on the daily charts" : view.tf === "weekly" ? ", on the weekly charts" : ""}. Short ÷ long cells
+            are the long ÷ short charts upside down, drawn lighter. Highlighted rows are out of line: the order is against the side you hold
+            (a long that loses to the rest of the book on balance, a short that beats it), the nightly list is, or the size Daily Ranks' rule
+            gives its place differs from yours. Judge: {judge.label}, {tfText}.
+          </div>
+        )}
         <div data-testid="book-ratio-caveat">
-          A rising chart shows the long has been winning, not that it will: on the workbook REITs, Pair Rank's Validate found no judge that
-          predicted the next month's ratio move.
+          A rising chart shows the {shape === "ls" ? "long" : "row"} has been winning, not that it will: on the workbook REITs, Pair Rank's
+          Validate found no judge that predicted the next month's ratio move, and none of Daily Ranks' ways of ranking has been shown to
+          predict returns.
         </div>
       </div>
 
       {err ? (
         <div className="px-3 py-4 text-[11px] text-rose-700 dark:text-rose-300" data-testid="book-ratio-error">The charts could not be scored: {err}</div>
-      ) : !longs.length || !shorts.length ? (
-        <div className="px-3 py-6 text-[11px] text-muted-foreground text-center" data-testid="book-ratio-need-sides">The charts need at least one long and one short.</div>
+      ) : !ready ? (
+        <div className="px-3 py-6 text-[11px] text-muted-foreground text-center" data-testid="book-ratio-need-sides">
+          {shape === "ls" ? "The charts need at least one long and one short." : "The whole book needs at least two names."}
+        </div>
+      ) : shape === "all" ? (
+        !whole || !info ? (
+          <div className="px-3 py-6 text-[11px] text-muted-foreground text-center">Scoring the charts…</div>
+        ) : (
+          <div className={busy ? "opacity-60 transition-opacity" : ""}>
+            <div className="flex items-stretch gap-2 px-2 pb-2 flex-wrap">
+              {whole.leg ? <LegCard leg={whole.leg} wLabel={wLabel} /> : null}
+              <WholeTiles whole={whole} info={info} />
+            </div>
+            <WholeTable whole={whole} info={info} order={view.wholeOrder} rowFilter={view.wholeRows} nameOf={nameOf} dailyList={dailyList} />
+            <div className="px-2 py-1 text-[10px] text-muted-foreground space-y-0.5">
+              {whole.unranked.length > 0 && <div data-testid="book-whole-unranked">Not ranked (no pair with enough shared history): {whole.unranked.join(", ")}</div>}
+              {whole.missing.length > 0 && <div data-testid="book-ratio-noprices">No prices{asOf ? ` by ${asOf}` : ""} (left out): {whole.missing.join(", ")}</div>}
+              {whole.sizes ? (
+                <div data-testid="book-whole-sizes-note">
+                  Size by rank: Daily Ranks' rule (its Sizes tab) on your book's own totals, long {whole.sizes.longPct.toFixed(1)}% and short{" "}
+                  {whole.sizes.shortPct.toFixed(1)}%, so only the split within each side moves. It leaves out what the Book doesn't hold: each
+                  stock's own reading, its volatility and the volume limits. A daily list there also averages five sessions; this one reads the
+                  latest close alone.
+                </div>
+              ) : (
+                <div data-testid="book-whole-sizes-note">Fill in each position's size % to compare your sizes with the ranking.</div>
+              )}
+              {!dailyList && <div>No Daily Ranks list holds these names yet: save a “My Book” list on Daily Ranks to see its nightly places here.</div>}
+              {whole.lastDate && <div>Price closes to {whole.lastDate}.</div>}
+            </div>
+          </div>
+        )
       ) : !res ? (
         <div className="px-3 py-6 text-[11px] text-muted-foreground text-center">Scoring the charts…</div>
       ) : (
         <div className={busy ? "opacity-60 transition-opacity" : ""}>
           {/* Long leg ÷ short leg, and the three counts */}
           <div className="flex items-stretch gap-2 px-2 pb-2 flex-wrap">
-            {res.leg ? (
-              <Hinted id="book-ratio-leg">
-                <div className="flex-1 min-w-[300px] rounded border border-border/40 bg-card/40 px-1 pt-1" data-testid="book-ratio-leg" data-call={res.leg.call} data-chg={res.leg.shape.chg} data-points={legData.length}>
-                  <div className="flex items-center gap-2 px-1.5 text-[10px] text-muted-foreground flex-wrap" title={res.leg.why}>
-                    <span className="uppercase tracking-wide">Long leg ÷ short leg{wLabel}</span>
-                    <span className={`px-1 rounded font-semibold ${CALL_CELL[res.leg.call]}`} data-testid="book-ratio-leg-call">
-                      {CALL_MARK[res.leg.call]} {CALL_WORD[res.leg.call]}
-                      {res.leg.daily && res.leg.weekly ? ` (daily ${CALL_WORD[res.leg.daily].toLowerCase()}, weekly ${CALL_WORD[res.leg.weekly].toLowerCase()})` : ""}
-                    </span>
-                    <span>{shapeText(res.leg.shape, "Last year")}</span>
-                  </div>
-                  <div className="h-[96px]">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <LineChart data={legData} margin={{ top: 4, right: 8, bottom: 0, left: -18 }}>
-                        <XAxis dataKey="date" ticks={legTicks} interval={0} tick={{ fontSize: 9, fill: ct.text }} tickFormatter={(d: string) => `${MONTHS[Number(d.slice(5, 7)) - 1]} ${d.slice(2, 4)}`} />
-                        <YAxis domain={["auto", "auto"]} tick={{ fontSize: 9, fill: ct.text }} tickFormatter={(x: number) => x.toFixed(0)} width={44} />
-                        <ReferenceLine y={100} stroke="hsl(var(--muted-foreground))" strokeOpacity={0.5} strokeDasharray="3 3" />
-                        <Tooltip
-                          cursor={{ stroke: "hsl(var(--muted-foreground))", strokeDasharray: "3 3" }}
-                          content={({ payload }) => {
-                            const p = payload?.[0]?.payload as { date: string; v: number } | undefined;
-                            if (!p) return null;
-                            return (
-                              <div className="rounded border border-border bg-popover px-2 py-1 text-[11px]">
-                                <div className="font-semibold">{p.date}</div>
-                                <div>{p.v.toFixed(1)} (100 = a year ago): the longs {p.v >= 100 ? "ahead of" : "behind"} the shorts by {Math.abs(p.v - 100).toFixed(1)}%</div>
-                              </div>
-                            );
-                          }}
-                        />
-                        <Line type="monotone" dataKey="v" stroke="hsl(var(--primary))" strokeWidth={2} dot={false} isAnimationActive={false} />
-                      </LineChart>
-                    </ResponsiveContainer>
-                  </div>
-                </div>
-              </Hinted>
-            ) : null}
+            {res.leg ? <LegCard leg={res.leg} wLabel={wLabel} /> : null}
             {grid && (
               <div className="flex flex-col gap-1.5 min-w-[150px]">
                 <Hinted id="book-ratio-tile-longs">

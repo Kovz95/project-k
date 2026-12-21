@@ -10,9 +10,17 @@
 // - The shape readings (R² of the ratio's trend, distance below its high) are the engine's reg_r2 and drawdown,
 //   through the door.
 //
+// The whole book against itself (plan §12): every name ÷ every other, ordered as Daily Ranks orders a "My Book" list
+// (lib/dailyRank's rankGroup on these verdicts), each name marked "against you" by Daily Ranks' rule
+// (lib/dailyPlaces' sidesWith), and the size Daily Ranks' rule gives its place (lib/dailySizing's planSizes) beside
+// the Book's own.
+//
 // No DOM: scorePairChunk runs here, in Pair Rank's worker, or under tsx (scripts/book-ratios.test.ts). Indicators are
 // the engine's, so whichever thread scores must have it on.
-import { JUDGE_PRESETS, minBarsForFreq, scorePairChunk, type ChunkPayload, type ChunkResult, type JudgeSpec } from "./pairRank";
+import { JUDGE_PRESETS, minBarsForFreq, pairIndexOf, scorePairChunk, type ChunkPayload, type ChunkResult, type JudgeSpec } from "./pairRank";
+import { rankGroup } from "./dailyRank";
+import { sidesWith } from "./dailyPlaces";
+import { DEFAULT_SIZES, planSizes, type SizeLine } from "./dailySizing";
 import { engineBatchCloses } from "./engine";
 import { chartsOnEngine } from "./engine/charts";
 
@@ -316,3 +324,153 @@ export function tallies(cells: RatioCell[], longs: string[], shorts: string[]): 
 export function passes(t: Tally, threshold: number): boolean {
   return t.n > 0 && t.up >= Math.ceil(threshold * t.n - 1e-9);
 }
+
+// ── The whole book against itself (plan §12) ─────────────────────────────────────────────────────────────────────
+
+export type BookSideName = "long" | "short";
+/** A book name in the whole-book grid: its side and the Book's size (% of capital, unsigned; null = not set). */
+export interface WholeMember { label: string; side: BookSideName; size: number | null }
+
+/** Every pair of `names` in Pair Rank's canonical order (pair p = pairAt(n, p), the lower index over the higher).
+ *  Null under two names. */
+export function wholePayload(panel: RatioPanel, names: string[], judge: RatioJudge, freq: "daily" | "weekly", today: string): ChunkPayload | null {
+  const n = names.length;
+  if (n < 2) return null;
+  const idx = new Map(panel.labels.map((l, i) => [l, i] as const));
+  const series = names.map((l) => {
+    const i = idx.get(l);
+    if (i === undefined) throw new Error(`no prices for ${l}`);
+    return panel.series[i];
+  });
+  return { dates: panel.dates, series, specs: judge.specs, start: 0, end: (n * (n - 1)) / 2, n, minBars: RATIO_MIN_BARS, freq, today, partial: false };
+}
+
+export interface WholeCell {
+  /** Row ÷ column. */
+  a: string;
+  b: string;
+  /** Long ÷ short, long ÷ long, short ÷ short, or short ÷ long (the long ÷ short chart upside down). */
+  kind: "ls" | "ll" | "ss" | "sl";
+  call: RatioCall;
+  daily?: RatioCall;
+  weekly?: RatioCall;
+  /** + = the row is ahead. */
+  s: number;
+  conf: number;
+  /** The judge's reasons, written for the pair as it read it (`read` ÷ the other). */
+  why: string;
+  read: string;
+  bars: number;
+  thin: boolean;
+}
+
+const flip = (c: RatioCall): RatioCall => (c === "up" ? "down" : c === "down" ? "up" : "unclear");
+
+/** The n × n cells, row-major; null on the diagonal. The judge scored each pair once, the lower index over the higher,
+ *  so a cell below the diagonal is that verdict turned round (its score negated, up and down swapped). */
+export function wholeCells(members: WholeMember[], judge: RatioJudge, tf: RatioTf, daily: ChunkResult | null, weekly: ChunkResult | null): Array<WholeCell | null> {
+  const n = members.length;
+  const out: Array<WholeCell | null> = new Array(n * n).fill(null);
+  const read = (r: ChunkResult | null, p: number, freq: "daily" | "weekly") => {
+    if (!r) return null;
+    const thin = !minBarsOk(r.bars[p], freq);
+    return { call: thin ? ("unclear" as RatioCall) : callOf(r.s[p], r.conf[p], judge.tau, judge.confMin), s: r.s[p], conf: r.conf[p], why: r.whys[p] ?? "", bars: r.bars[p], thin };
+  };
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) {
+      if (i === j) continue;
+      const lo = Math.min(i, j), hi = Math.max(i, j), turn = i > j;
+      const p = pairIndexOf(n, lo, hi);
+      const d = tf === "weekly" ? null : read(daily, p, "daily");
+      const w = tf === "daily" ? null : read(weekly, p, "weekly");
+      const main = (tf === "weekly" ? w : d) ?? { call: "unclear" as RatioCall, s: 0, conf: 0, why: "", bars: 0, thin: true };
+      const call = tf === "both" ? bothCall(d?.call ?? "unclear", w?.call ?? "unclear") : main.call;
+      const sa = members[i].side, sb = members[j].side;
+      out[i * n + j] = {
+        a: members[i].label,
+        b: members[j].label,
+        kind: sa === "long" ? (sb === "long" ? "ll" : "ls") : sb === "long" ? "sl" : "ss",
+        call: turn ? flip(call) : call,
+        ...(tf === "both" ? { daily: turn ? flip(d?.call ?? "unclear") : d?.call ?? "unclear", weekly: turn ? flip(w?.call ?? "unclear") : w?.call ?? "unclear" } : {}),
+        s: turn ? -main.s : main.s,
+        conf: main.conf,
+        why: tf === "both" ? `Daily:\n${d?.why ?? ""}\nWeekly:\n${w?.why ?? ""}` : main.why,
+        read: members[lo].label,
+        bars: main.bars,
+        thin: tf === "both" ? !!(d?.thin || w?.thin) : main.thin,
+      };
+    }
+  }
+  return out;
+}
+
+export interface WholeRank {
+  t: string;
+  side: BookSideName;
+  /** Place, 1 = beats the others by the most (Daily Ranks' order); `of` = names placed. */
+  place: number;
+  of: number;
+  /** Average margin over its pairs, −100…+100 (Daily Ranks' `s`). */
+  margin: number;
+  /** Pairs won, lost and too close to call. */
+  w: number;
+  l: number;
+  c: number;
+  /** Daily Ranks' rule: does the order side with the position? */
+  call: "with" | "against" | "close";
+}
+
+/** The whole book in Daily Ranks' order, from one timeframe's verdicts (one session, no five-day average). A pair with
+ *  too little shared history counts for neither name; a name with no pair judged is left unranked. */
+export function wholeRank(members: WholeMember[], r: ChunkResult, judge: RatioJudge, freq: "daily" | "weekly"): { rows: WholeRank[]; unranked: string[] } {
+  const conf = Float32Array.from(r.conf, (c, p) => (minBarsOk(r.bars[p], freq) ? c : 0));
+  const g = rankGroup({
+    names: members.map((m) => m.label),
+    days: [{ s: r.s, conf }],
+    specs: judge.specs,
+    confMin: judge.confMin,
+    tau: judge.tau,
+    alone: members.map(() => null),
+    cashLine: false,
+    vol: members.map(() => null),
+  });
+  const side = new Map(members.map((m) => [m.label, m.side] as const));
+  const of = g.rows.length;
+  const rows = g.rows.map((x): WholeRank => {
+    const sd = side.get(x.t)!;
+    return { t: x.t, side: sd, place: x.r, of, margin: x.s, w: x.w, l: x.l, c: x.c, call: sidesWith(x.s, sd === "long" ? 1 : -1, judge.tau) };
+  });
+  return { rows, unranked: g.unranked };
+}
+
+export interface WholeSizes {
+  /** Each ranked name's line: suggested size (% of capital), the Book's, the change and Daily Ranks' act. */
+  lines: Map<string, SizeLine>;
+  /** The Book's own totals, which the suggestion keeps. */
+  longPct: number;
+  shortPct: number;
+}
+
+/** The sizes Daily Ranks' rule gives these places (lib/dailySizing's planSizes: conviction from the place, toward the
+ *  name's side), on the Book's own long and short totals, so it only moves size within each side. The Book has no
+ *  volatility, own reading or trading-volume caps here, so those parts of Daily Ranks' Sizes are left out. Null unless
+ *  every ranked name has a size. */
+export function wholeSizes(rows: WholeRank[], members: WholeMember[], tau: number): WholeSizes | null {
+  const size = new Map(members.map((m) => [m.label, m.size] as const));
+  if (!rows.length || rows.some((r) => !(size.get(r.t)! > 0))) return null;
+  let longPct = 0, shortPct = 0;
+  for (const r of rows) { if (r.side === "long") longPct += size.get(r.t)!; else shortPct += size.get(r.t)!; }
+  const plan = planSizes(
+    rows.map((r) => ({ t: r.t, s: r.margin, place: r.place, of: r.of, a: null, v: null, held: r.side === "long" ? 1 : -1, now: size.get(r.t)!, capPct: null })),
+    { ...DEFAULT_SIZES, longPct, shortPct, maxPct: Math.max(longPct, shortPct, 0.01), useAbs: false, useVol: false, useCap: false, heldOnly: true },
+    tau,
+  );
+  return { lines: new Map(plan.lines.map((l) => [l.t, l] as const)), longPct, shortPct };
+}
+
+/** A name the grid highlights: the order is against its side, the nightly list is, or Daily Ranks' rule would change
+ *  its size by more than its band. */
+export function outOfLine(rank: WholeRank | undefined, nightly: "with" | "against" | "close" | null, size: SizeLine | undefined): boolean {
+  return rank?.call === "against" || nightly === "against" || (!!size && (size.act === "add" || size.act === "trim" || size.act === "close"));
+}
+

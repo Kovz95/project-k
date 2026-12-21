@@ -167,7 +167,7 @@ since added" to each position, so names found here can be judged by how they act
 | Phase | Scope | Size |
 |---|---|---|
 | **F1** | Part A: the Charts switch on the matrix tab (cells, margins, corner leg chart, hover, click, sort) and the judge settings | ~1 day |
-| **F1b** _(proposed 2026-12-21, §12)_ | The whole book against itself in the Charts view, in rank order | ~0.5 day |
+| **F1b** _(built 2026-12-21, §12)_ | The whole book against itself in the Charts view, in rank order, with what is out of line with your sides and sizes | ~0.5 day |
 | **F2** | Part B: the Find tab (both sides, threshold, chart strips, small-multiples view, Add to Book, practical columns, "vs other leg since added") | ~1.5 days |
 | **F3** | The test (§4), its results in §10, and the line on the Find tab | ~1 day |
 | **F4** _(optional)_ | The cheap or rich for growth filter (§3.4) | ~0.5 day |
@@ -269,7 +269,7 @@ _Not run yet._
   calls, tallies and tiles, the sparkline's move against the closes, weekly and both, the order, the Correlation view,
   the remembered view, no console errors.
 
-## 12. The whole book against itself, ranked (F1b, proposed 2026-12-21)
+## 12. The whole book against itself, ranked (F1b, built 2026-12-21)
 
 The ask: "a grid that looks at my long and my short book and then makes all the comparisons and then ranks them … or
 maybe daily ranks or weekly ranks already do this?"
@@ -301,7 +301,54 @@ maybe daily ranks or weekly ranks already do this?"
 - **Compute:** n(n − 1)/2 charts, one Pair Rank tile (a 40-name book is 780 charts, well under a second).
 - **Caveat on the page:** Daily Ranks' P0 found no way of judging that predicted returns, and the page says so.
 
-**Questions:**
-1. Should the rank be Daily Ranks' own (recommended: the same order as the nightly list) or plain wins?
-2. Should the mirrored short ÷ long block be shown lighter (recommended) or left blank?
-3. Should this be built before F2 (the finder)?
+**Questions** (decided 2026-12-21: "go with your defaults"):
+1. The rank is Daily Ranks' own, so the order is the nightly list's (not plain wins).
+2. The mirrored short ÷ long block is shown lighter.
+3. It is built before F2.
+
+**Added the same day:** "can it also filter on the side or highlight given my book and weights discrepancies to what the
+daily rank page/grid is outputting?"
+- **Rows:** All | Longs | Shorts | Out of line. The columns stay the whole book.
+- **Out of line** (highlighted amber) means any of:
+  - the live order is against your side (`sidesWith`);
+  - the nightly Daily Ranks list is against your side, read by the same rule on its margin;
+  - the size Daily Ranks' rule gives the name's place differs from yours by more than its 0.25% band (add, trim, close).
+- **Size by rank:** `planSizes` (`lib/dailySizing.ts`) on the Book's own long and short totals, so only the split within
+  each side moves. Conviction is the place toward the side: a long near the top, a short near the bottom.
+  - It leaves out what the Book doesn't hold: Daily Ranks' own-reading, volatility and volume limits. The page says so
+    and points to Daily Ranks' Sizes tab.
+  - Shown only when every ranked name has a Size %; otherwise the page asks for them.
+
+### 12.1 As built
+
+- **Kernel** (`lib/bookRatios.ts`):
+  - `wholePayload`: every pair of the book in one Pair Rank tile.
+  - `wholeCells`: the n × n grid. Below the diagonal a cell is its mirror turned round (call flipped, score negated) and
+    keeps which way the judge read it.
+  - `wholeRank`: Daily Ranks' `rankGroup`, with no own reading, no volatility and no cash line, so the order is the pair
+    scores' alone. Names too short for the minimum bars are left unranked.
+  - `wholeSizes`, `outOfLine`.
+- **Run** (`lib/bookRatiosRun.ts` `runWholeBook`): scored in Pair Rank's worker pool, like F1.
+  - Daily + weekly calls a cell up only when both are, and orders on the daily charts.
+  - The leg chart is F1's (`legRatio`, factored out).
+- **Page:**
+  - `components/book/BookWholeGrid.tsx`: the table and tiles.
+  - `ratioParts.tsx`: what both grids share (marks, spark, leg chart).
+  - `BookRatioGrid` switches on the shape; BookMatrix now shows its shape switch in the Charts view too.
+  - Book passes its Daily Ranks list (`daily`; none on a past date).
+- **Order:** Rank order, or Longs, then shorts (each side in rank order, the four blocks apart).
+- **Each row:**
+  - place;
+  - wins out of n − 1 (hover: Daily Ranks' won, lost and too close, and the average margin);
+  - "Order says" with you, against you or too close;
+  - the nightly list's place with "against";
+  - your size → the size by rank, with add, trim, close or hold.
+- **Tiles:** longs against you, shorts against you, sizes the ranking would change.
+- **Tests:** `scripts/book-ratios.test.ts` (16), which covers:
+  - each cell against its pair scored alone;
+  - the order and margins against a hand-computed confidence-weighted mean;
+  - the against calls;
+  - an unranked short history;
+  - sizes against the conviction formula;
+  - the run end-to-end.
+- **Local check** (synthetic book of 3 longs and 3 shorts, with a made-up nightly list): 30 of 30.
