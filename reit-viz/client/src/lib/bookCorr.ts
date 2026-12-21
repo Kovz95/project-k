@@ -56,6 +56,9 @@ export interface BookCorrResult {
   focusRho: number[];
   /** Row-major F×F overlapping return counts. */
   focusN: number[];
+  /** Per candidate (focus names included): its ρ with each focus name, in focusLabels order (NaN = too little
+   *  overlap, or itself). The Book's Find tab reads a candidate's ρ with the other leg from it. */
+  candidateRho: Record<string, number[]>;
   /** Most correlated candidate pairs, or null when skipped (too many names). */
   topPairs: BookPair[] | null;
   /** Candidates that had data. */
@@ -202,15 +205,18 @@ export function computeBookCorr(task: BookCorrTask): BookCorrResult {
   };
 
   const neighbors: Record<string, Neighbor[]> = {};
-  for (const f of focusLabels) {
+  const candidateRho: Record<string, number[]> = {};
+  for (const c of candLabels) candidateRho[c] = new Array<number>(focusLabels.length).fill(NaN);
+  focusLabels.forEach((f, fi) => {
     const list: Neighbor[] = [];
     for (const c of candLabels) {
       if (c === f) continue;
       const { rho, n } = pair(f, c);
+      candidateRho[c][fi] = rho;
       if (rho === rho) keepTop(list, { label: c, rho, n }, topK);
     }
     neighbors[f] = list;
-  }
+  });
 
   const F = focusLabels.length;
   const focusRho = new Array<number>(F * F).fill(NaN);
@@ -243,6 +249,7 @@ export function computeBookCorr(task: BookCorrTask): BookCorrResult {
     focusLabels,
     focusRho,
     focusN,
+    candidateRho,
     topPairs,
     candidateCount: candLabels.length,
     tooShort,
@@ -307,6 +314,18 @@ export function focusPairRho(r: BookCorrResult, a: string, b: string): { rho: nu
   return { rho: r.focusRho[i * F + j], n: r.focusN[i * F + j] };
 }
 
+/** A candidate's average ρ with some focus names (each counted once; NaN pairs left out; NaN when none has one). */
+export function candidateLegRho(r: Pick<BookCorrResult, "focusLabels" | "candidateRho">, cand: string, names: string[]): { rho: number; n: number } {
+  const row = r.candidateRho?.[cand];
+  if (!row) return { rho: NaN, n: 0 };
+  let s = 0, n = 0;
+  for (const t of new Set(names)) {
+    const v = row[r.focusLabels.indexOf(t)];
+    if (v === v && v !== undefined) { s += v; n++; }
+  }
+  return { rho: n ? s / n : NaN, n };
+}
+
 // ── Position returns ───────────────────────────────────────────────────────
 
 export interface PositionReturn {
@@ -344,6 +363,41 @@ export function positionReturn(s: Pick<BookSeries, "days" | "values">, addedDay:
     ret: s.values[lastIdx] / s.values[entryIdx] - 1,
     ret1d,
   };
+}
+
+export interface VsLeg {
+  /** The position's price return since added, and the other leg's equal-weight average over the same closes. */
+  ret: number;
+  legRet: number;
+  /** Other-leg names with a return over those closes. */
+  names: number;
+  entryDay: number;
+  lastDay: number;
+}
+
+/**
+ * A position against the other leg since it was added (docs/long-short-candidates-plan.md §4, "live record"): its own
+ * price return from its entry close to its last close, and the other leg's names' price returns over the same span,
+ * each from its own close on or before the entry day to its own last close on or before the position's last day,
+ * averaged with each name counted once. The page signs the gap: a long's ret − legRet, a short's legRet − ret.
+ */
+export function vsOtherLegSince(
+  self: Pick<BookSeries, "days" | "values">,
+  others: Pick<BookSeries, "days" | "values">[],
+  addedDay: number,
+  maxStaleDays = 7,
+): VsLeg | null {
+  const own = positionReturn(self, addedDay, maxStaleDays);
+  if (!own || !(own.ret === own.ret)) return null;
+  let s = 0, n = 0;
+  for (const o of others) {
+    const r = positionReturn(cutSeries(o, own.lastDay), own.entryDay, maxStaleDays);
+    if (!r || !(r.ret === r.ret)) continue;
+    s += r.ret;
+    n++;
+  }
+  if (!n) return null;
+  return { ret: own.ret, legRet: s / n, names: n, entryDay: own.entryDay, lastDay: own.lastDay };
 }
 
 // ── Long leg vs short leg (docs/book-corr-matrix-plan.md §4) ──────────────────

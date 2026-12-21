@@ -24,6 +24,36 @@ export function SideTag({ side }: { side: BookSide }) {
   return <span className={`ml-0.5 text-[8px] font-sans font-semibold ${side === "long" ? "text-emerald-400" : "text-rose-400"}`}>{side === "long" ? "L" : "S"}</span>;
 }
 
+/** A row of radio buttons. */
+export function Seg<K extends string | number>({ value, options, onChange, testId, hint }: {
+  value: K;
+  options: { k: K; label: string; title?: string }[];
+  onChange: (k: K) => void;
+  testId: string;
+  hint: string;
+}) {
+  return (
+    <Hinted id={hint}>
+      <div className="flex items-center rounded border border-border/50 overflow-hidden" role="radiogroup">
+        {options.map((o) => (
+          <button
+            key={String(o.k)}
+            type="button"
+            role="radio"
+            aria-checked={value === o.k}
+            title={o.title}
+            onClick={() => onChange(o.k)}
+            data-testid={`${testId}-${o.k}`}
+            className={`px-2 py-0.5 text-[10px] ${value === o.k ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent"}`}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
+    </Hinted>
+  );
+}
+
 /** The ratio's line in a cell, with a dotted line at where it started. */
 export function Spark({ values, w = 64, h = 22 }: { values: Float64Array; w?: number; h?: number }) {
   if (values.length < 2) return <svg width={w} height={h} aria-hidden="true" />;

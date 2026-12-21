@@ -14,7 +14,7 @@ import { RATIO_JUDGES, SPARK_BARS, passes, ratioJudge, tallies, type RatioCell, 
 import { runRatioGrid, runWholeBook, type RatioGridResult, type WholeResult } from "@/lib/bookRatiosRun";
 import type { PlaceList } from "@/lib/dailyPlaces";
 import type { BookPosition, BookSide } from "@/lib/bookStore";
-import { CALL_CELL, CALL_MARK, CALL_WORD, LegCard, SideTag, Spark, shapeText } from "./ratioParts";
+import { CALL_CELL, CALL_MARK, CALL_WORD, LegCard, Seg, SideTag, Spark, shapeText } from "./ratioParts";
 import { WholeTable, WholeTiles, wholeRowInfo, type WholeOrder, type WholeRows } from "./BookWholeGrid";
 
 export type RatioOrder = "book" | "wins";
@@ -22,35 +22,6 @@ export interface RatioView { judge: string; tf: RatioTf; pass: number; ratioOrde
 
 const PASS_STEPS = [0.6, 0.7, 0.8, 0.9, 1];
 const TF_LABEL: Record<RatioTf, string> = { daily: "daily", weekly: "weekly", both: "daily and weekly" };
-
-function Seg<K extends string | number>({ value, options, onChange, testId, hint }: {
-  value: K;
-  options: { k: K; label: string; title?: string }[];
-  onChange: (k: K) => void;
-  testId: string;
-  hint: string;
-}) {
-  return (
-    <Hinted id={hint}>
-      <div className="flex items-center rounded border border-border/50 overflow-hidden" role="radiogroup">
-        {options.map((o) => (
-          <button
-            key={String(o.k)}
-            type="button"
-            role="radio"
-            aria-checked={value === o.k}
-            title={o.title}
-            onClick={() => onChange(o.k)}
-            data-testid={`${testId}-${o.k}`}
-            className={`px-2 py-0.5 text-[10px] ${value === o.k ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent"}`}
-          >
-            {o.label}
-          </button>
-        ))}
-      </div>
-    </Hinted>
-  );
-}
 
 function callWords(c: RatioCell): string {
   if (c.call === "up") return "going up: the long is beating the short";

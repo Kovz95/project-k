@@ -15,6 +15,10 @@
 // (lib/dailyPlaces' sidesWith), and the size Daily Ranks' rule gives its place (lib/dailySizing's planSizes) beside
 // the Book's own.
 //
+// The finder (plan §3.2, F2): every name in the Book's pool against the other leg of the book. A new short is each of
+// your longs ÷ the name (it passes when at least the pass share of those charts go up: your longs beat it); a new long
+// is the name ÷ each of your shorts (it beats at least that share of them). Scored as F1's tiles, in blocks.
+//
 // No DOM: scorePairChunk runs here, in Pair Rank's worker, or under tsx (scripts/book-ratios.test.ts). Indicators are
 // the engine's, so whichever thread scores must have it on.
 import { JUDGE_PRESETS, minBarsForFreq, pairIndexOf, scorePairChunk, type ChunkPayload, type ChunkResult, type JudgeSpec } from "./pairRank";
@@ -474,3 +478,81 @@ export function outOfLine(rank: WholeRank | undefined, nightly: "with" | "agains
   return rank?.call === "against" || nightly === "against" || (!!size && (size.act === "add" || size.act === "trim" || size.act === "close"));
 }
 
+// ── The finder (plan §3.2, F2) ───────────────────────────────────────────────────────────────────────────────────
+
+/** What the finder looks for: a new short (judged against your longs) or a new long (against your shorts). */
+export type FindSide = "short" | "long";
+
+/** A candidate against one name on the other leg, on the ratio whose rise is good for the side sought: your long ÷ the
+ *  candidate for a new short, the candidate ÷ your short for a new long. `s` is the judge's score on that ratio. */
+export interface FindCell {
+  other: string;
+  call: RatioCall;
+  daily?: RatioCall;
+  weekly?: RatioCall;
+  s: number;
+  conf: number;
+  why: string;
+  bars: number;
+  thin: boolean;
+}
+
+export interface FindRow {
+  t: string;
+  /** One per name on the other leg, in book order. */
+  cells: FindCell[];
+  up: number;
+  down: number;
+  n: number;
+  pass: boolean;
+  /** The judge's average score over the charts with enough history (+ = good for the side sought); NaN when none. */
+  strength: number;
+}
+
+/** The ratio a finder cell draws, as [numerator, denominator]. */
+export function findRatio(side: FindSide, cand: string, other: string): [string, string] {
+  return side === "short" ? [other, cand] : [cand, other];
+}
+
+/** One block of candidates against the other leg, as one tile: book longs × candidates for a new short, candidates ×
+ *  book shorts for a new long. Null when either is empty. */
+export function findPayload(panel: RatioPanel, side: FindSide, others: string[], cands: string[], judge: RatioJudge, freq: "daily" | "weekly", today: string): ChunkPayload | null {
+  return side === "short" ? tilePayload(panel, others, cands, judge, freq, today) : tilePayload(panel, cands, others, judge, freq, today);
+}
+
+/** The block's rows, in candidate order, from its scored tiles (as `cellsOf` reads them). */
+export function findRows(side: FindSide, others: string[], cands: string[], judge: RatioJudge, tf: RatioTf, daily: ChunkResult | null, weekly: ChunkResult | null, threshold: number): FindRow[] {
+  const longs = side === "short" ? others : cands;
+  const shorts = side === "short" ? cands : others;
+  const cells = cellsOf(longs, shorts, judge, tf, daily, weekly);
+  const S = shorts.length;
+  return cands.map((t, k) => {
+    const mine: FindCell[] = others.map((o, q) => {
+      const c = cells[side === "short" ? q * S + k : k * S + q];
+      return {
+        other: o, call: c.call, ...(c.daily ? { daily: c.daily, weekly: c.weekly } : {}),
+        s: c.s, conf: c.conf, why: c.why, bars: c.bars, thin: c.thin,
+      };
+    });
+    const tally: Tally = { up: 0, down: 0, n: mine.length };
+    let ss = 0, sn = 0;
+    for (const c of mine) {
+      if (c.call === "up") tally.up++;
+      else if (c.call === "down") tally.down++;
+      if (!c.thin && c.s === c.s) { ss += c.s; sn++; }
+    }
+    return { t, cells: mine, up: tally.up, down: tally.down, n: tally.n, pass: passes(tally, threshold), strength: sn ? ss / sn : NaN };
+  });
+}
+
+/** Passing names first, then most charts up, then the strongest; a tie by name. */
+export function rankFind(rows: FindRow[]): FindRow[] {
+  const str = (r: FindRow) => (r.strength === r.strength ? r.strength : -Infinity);
+  return [...rows].sort((a, b) => Number(b.pass) - Number(a.pass) || b.up - a.up || str(b) - str(a) || (a.t < b.t ? -1 : a.t > b.t ? 1 : 0));
+}
+
+/** A row's cells with the ones going up first, then unclear, then down; book order within each. */
+export function cellsUpFirst(cells: FindCell[]): FindCell[] {
+  const rank = { up: 0, unclear: 1, down: 2 } as const;
+  return cells.map((c, i) => ({ c, i })).sort((a, b) => rank[a.c.call] - rank[b.c.call] || a.i - b.i).map((x) => x.c);
+}

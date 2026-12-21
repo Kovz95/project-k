@@ -12,6 +12,7 @@ export const HINT_PAGE: HintPageSpec = {
     "client/src/components/book/BookRatioGrid.tsx",
     "client/src/components/book/BookWholeGrid.tsx",
     "client/src/components/book/ratioParts.tsx",
+    "client/src/components/book/BookFind.tsx",
   ],
 };
 
@@ -62,6 +63,9 @@ export const BOOK_HINTS: HintCatalog = {
   "book-tab-lookup": { does: "List the names any ticker moves with most." },
   "book-tab-pairs": { does: "Every pair of your positions and how closely they move." },
   "book-tab-top": { does: "The most correlated pairs among every name in the Compare against pool." },
+  "book-tab-find": {
+    does: "Find a new short your longs beat, or a new long that beats your shorts: every name in the Compare against pool, judged on its ratio charts against the other leg of your book, the ones that pass first.",
+  },
   "book-tab-matrix": { does: "Your longs against your shorts as a grid: each long ÷ short ratio chart (is the long beating the short?), or their correlations (does the short hedge the long?)." },
   "book-matrix-shape": {
     does: "Longs × shorts: longs down the side, shorts across the top. Whole book: every position against every other (correlations in four blocks; charts in rank order, or in four blocks with Longs, then shorts).",
@@ -97,6 +101,51 @@ export const BOOK_HINTS: HintCatalog = {
   "book-ratio-tile-longs": { does: "How many longs beat at least the pass share of your shorts." },
   "book-ratio-tile-shorts": { does: "How many shorts are beaten by at least the pass share of your longs. A short that fails is beating your book." },
   "book-ratio-tile-up": { does: "How many of the long ÷ short charts go up, and how many go down (the rest are unclear)." },
+  // ── Find a long or short ─────────────────────────────────────────────────
+  "book-find-side": {
+    does: "New short: each of your longs ÷ the name, so a name passes when your longs beat it. New long: the name ÷ each of your shorts, so a name passes when it beats them.",
+  },
+  "book-find-judge": {
+    does: "What counts as a chart going up: one of Pair Rank's judges, read on each ratio, as in the Long × short matrix's charts.",
+    note: "Ride relative strength (the default) reads the ratio's 3, 6 and 12-month moves, its 50- and 200-day averages and their slope, higher highs and lows, and fresh 6-month highs.",
+  },
+  "book-find-tf": { does: "Judge the daily charts, the weekly charts, or require both to go up." },
+  "book-find-pass": {
+    does: "The share of the other leg's charts that must go up for a name to pass.",
+    read: "80% = 8 of 10; with 11 longs a new short needs 9 of them beating it. An unclear chart counts against.",
+  },
+  "book-find-hide": { does: "Leave out names already in your book. Off, they are searched too and tagged \"in book\"." },
+  "book-find-samesub": {
+    does: "Search only names in the narrowest classification (sub-industry) of at least one name on the other leg: a short from your longs' own sub-industries, a long from your shorts'.",
+  },
+  "book-find-col-rank": { does: "The finder's order: passing names first, then the most charts going up, then strength. Click to go back to it after sorting by another column." },
+  "book-find-col-name": { does: "Symbol, company name and sub-industry. Click the row for its charts against every name on the other leg." },
+  "book-find-col-pass": {
+    does: "For a new short, how many of your longs beat it; for a new long, how many of your shorts it beats. ✓ = at least the pass share.",
+    read: "The list is ranked by this: passing names first, then the most charts going up, then strength.",
+  },
+  "book-find-col-charts": {
+    does: "Each ratio against the other leg over the last 6 months, going up first. Up is always good for the side sought: your long ÷ the name for a short, the name ÷ your short for a long.",
+    note: "Hover a chart for the judge's reasons.",
+  },
+  "book-find-col-strength": { does: "The judge's average score on the name's charts (−1 to +1; + = on your side). Charts with too little history are left out." },
+  "book-find-col-rho": {
+    does: "The name's average correlation with the other leg, from the Book's own correlations (its lookback and bars).",
+    read: "For a short, high ρ with your longs means it also hedges them; for a long, a high ρ with your shorts means they hedge it.",
+  },
+  "book-find-col-adv": { does: "Average daily traded value in dollars over the last 90 sessions: how much you could trade." },
+  "book-find-col-si": { does: "Short interest as % of float: the workbook's, else FINRA's (marked ᶠ). A crowded short squeezes." },
+  "book-find-col-dtc": { does: "Days to cover (FINRA): shares short ÷ average daily volume." },
+  "book-find-col-earn": { does: "The next earnings date on FMP's calendar, and the days to it. Amber = within a week." },
+  "book-find-add": { does: "Put the name in your book on the side you are searching for, dated today." },
+  "book-find-chart": { does: "Open the name in Charts." },
+  "book-find-row": { does: "Show the name's charts against every name on the other leg, larger, with each one's move and shape." },
+  "book-find-multi": { does: "This ratio over the last 6 months. Click to open it in Charts in a new window." },
+  "book-find-wall": {
+    does: "Open these ratios as a Chart Wall (price), one tile each.",
+    note: "Walls read workbook names only: the button is off when a name isn't in the workbook.",
+  },
+  "book-find-more": { does: "Show the next 40 names." },
   "book-whole-order": {
     does: "Rank order: every name by its place in the order Daily Ranks gives a “My Book” list (each name's average margin over its pairs), longs and shorts mixed. Longs, then shorts: the same order within each side, the longs first, so the long ÷ long, long ÷ short, short ÷ long and short ÷ short blocks sit apart.",
   },
@@ -159,6 +208,10 @@ export const BOOK_HINTS: HintCatalog = {
     does: "The names this position moves with most, highest correlation first. Click one to chart the ratio, add it to the book, or list its own neighbours.",
     read: `${RHO} L / S marks a name already in your book.`,
     note: "Correlation is not a hedge ratio: a high ρ names a candidate pair; size it on volatility or beta.",
+  },
+  "book-col-vsleg": {
+    does: "The position's price return since you added it, against the other leg's average over the same days (each name counted once): a long against your shorts, a short against your longs.",
+    read: "+ = on your side: a long ahead of the shorts, or a short behind the longs. Roughly the move of its ratio against the other leg since you added it.",
   },
   "book-col-hedge": {
     does: "For a long, the short in your book it moves with most; for a short, the long it moves with most.",
