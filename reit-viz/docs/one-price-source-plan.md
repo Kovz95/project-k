@@ -1471,7 +1471,8 @@ Each step follows the usual pattern:
        00:15 deploy (#136) ended it; the file stayed at 2026-12-17. Now the build says where it is (`progress` in
        `/api/yc/health` and source health: mode, phase, names read of how many, how many over the limit), fetches FRED
        off the event loop (a synchronous curl blocked the server for up to 90 s), gives each name 120 s and the build
-       30 minutes (`server/limit.ts`), and fails rather than waits. Tests: `yc-build`.
+       30 minutes (`server/limit.ts`), and fails rather than waits. Tests: `yc-build`. Live 2026-12-21 01:15 UTC
+       (#138); the next build is 23:30 UTC that day.
      - **#130 live 2026-12-20 19:41 UTC.** `what=onesource` from main: every bar and every `same` entry agree (the same
        counts as above). The checker 167 of 167.
      - **#131 live 2026-12-20 19:59 UTC:** the client's help text no longer says prices come from Yahoo (136 strings

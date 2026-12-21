@@ -1,8 +1,8 @@
 # The last indicator gaps: five that differ, twelve that can't be alerted on, two price sources
 
 Status: 2026-12-20. Step 4 is live: part 1 (Fractal Trendlines, PR #132) and part 2 (Heikin-Ashi and Fibonacci,
-PR #133), §8. Step 5 parts 1 (CUSUM, PR #134), 2 (Bases, PR #135) and 3 (HARSI MTF's deciles, with each bar's date in
-the browser's engine, PR #136) are live; part 4 (Major Levels), which ends step 5, is in a PR. Step 1 (gap 3) is live (PR #55, §8); step 2 (gap 5, measure) is live (PR #58, §8), with Australia's dates, Anzac Day, Chile's stand-ins and the alert database's split histories fixed, and Mexico's and Argentina's closes left as they are. Step 3 is replaced by `one-price-source-plan.md` (2026-12-17: FMP for every bar, full history, the same start everywhere); steps 4–7 follow it, on the one store. It follows `indicator-set-parity-plan.md`, whose nine steps are live.
+PR #133), §8. Step 5 is live: CUSUM (PR #134), Bases (PR #135), HARSI MTF's deciles with each bar's date in the
+browser's engine (PR #136) and Major Levels (PR #137). Step 6 (Trendlines v2 and Kalman) is next. Step 1 (gap 3) is live (PR #55, §8); step 2 (gap 5, measure) is live (PR #58, §8), with Australia's dates, Anzac Day, Chile's stand-ins and the alert database's split histories fixed, and Mexico's and Argentina's closes left as they are. Step 3 is replaced by `one-price-source-plan.md` (2026-12-17: FMP for every bar, full history, the same start everywhere); steps 4–7 follow it, on the one store. It follows `indicator-set-parity-plan.md`, whose nine steps are live.
 That plan's list (`shared/indicatorCatalog.json`) still has three kinds of gap:
 - 5 `differs` entries (gap 3);
 - 12 `never` entries (gap 4);
@@ -731,7 +731,7 @@ went with the one-price-source plan, which gave every alert every stored bar.
   (113 `same` entries, the known differences unchanged); `what=onesource` agrees; the checker passed 167/167 with no
   writes.
 
-### Step 5 part 4 (gap 4, batch 2: Major Levels), 2026-12-21: built
+### Step 5 part 4 (gap 4, batch 2: Major Levels), 2026-12-21: live (PR #137)
 
 Charts' Major Levels is read on each bar as known then, as the alert engine's `major_support_pct`,
 `major_resistance_pct` and `major_updown` (`stockalert/indicator/major_levels.go`), Charts' numbers to the bit. The
@@ -769,3 +769,11 @@ list's `major_levels` entry goes from `never` to `same`, and step 5 is done.
   size (days and dates alike; no dates or intraday bars refused). Each as-of test fails on its mutation (either rule
   read on the whole series). `test-major-levels` (now in CI with `test-bases`) holds Charts' side to the bars up to
   each bar through both. A reading of every bar takes about 140 ms on 6,000 bars on Charts' side, 125 ms in the engine.
+- **On prod after the deploy (00:59 UTC):** `what=indicators` ran the 7 cases on 992,286 bars, 0 differ (114 `same`
+  entries, the known differences unchanged); the checker passed 167/167 with no writes. `what=onesource` first failed
+  ("the alert only" for Major Levels on every name): the check gave the engine no days, which the bar size reads. With
+  #138 it sends them, as the Alert indicator store does, and every bar and every `same` entry agree (01:15 UTC).
+- **The local gate had been gating the main checkout** (its script began with a `cd` there), not the PR's worktree,
+  for parts 3 and 4; each PR's LF run (the deploy's test list and build on its own commit), the direct runs in its
+  worktree and the deploy's own tests did check the branch. The gate now runs where it is started and names the
+  commit.
