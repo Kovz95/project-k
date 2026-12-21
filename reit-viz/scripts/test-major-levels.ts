@@ -78,6 +78,39 @@ test("open bases read from one pass match a fresh run on cut-off history", () =>
   assert.ok(open > 5, `${open} open-base readings compared`);
 });
 
+test("open bases read as of each bar through a run of bad closes: the rule for a series around zero is the bars up to it's", () => {
+  // 30 zeros at bars 900–929: over 2% of the bars up to 1499, under 2% of all 1800. The rule read the whole series
+  // until 2026-12-20, so those bars kept their bases although a run on the bars up to them had none.
+  const b = walk(11, 1800), tfs = ["daily", "weekly", "monthly"] as const;
+  for (let i = 900; i < 930; i++) b.closes[i] = 0;
+  const line = baseTimeline(b.times, b.closes, [...tfs]);
+  let open = 0, gated = 0;
+  for (let m = 300; m < 1800; m += 7) {
+    const a = openBasesAt(line, m).map((x) => [x.tf, x.startIdx, x.top, x.bottom]);
+    const f = mergeSameBase(computeBasesMtf(b.times.slice(0, m + 1), b.closes.slice(0, m + 1), [...tfs], {}, "daily").filter((x) => x.status === "open")).map((x) => [x.tf, x.startIdx, x.top, x.bottom]);
+    assert.deepEqual(a, f, `bar ${m}`);
+    open += a.length;
+    if (m >= 930 && m < 1499 && !a.some((x) => x[0] === "daily")) gated++;
+  }
+  assert.ok(open > 5 && gated > 50, `${open} open-base readings, ${gated} bars without a daily base`);
+});
+
+test("bars that are closes alone so far read a close-only series' ATR, until the first full candle", () => {
+  // The first 500 bars are closes alone. The rule read the whole series until 2026-12-20, so those bars read the
+  // candles' narrower ATR, which the bars up to them didn't have.
+  const full = walk(5, 1200);
+  for (let i = 0; i < 500; i++) { full.highs[i] = full.closes[i]; full.lows[i] = full.closes[i]; }
+  const s = majorSeries(full);
+  let differ = 0;
+  for (const m of [120, 250, 380, 470, 499, 500, 501, 640, 900, 1199]) {
+    const cut = { times: full.times.slice(0, m + 1), highs: full.highs.slice(0, m + 1), lows: full.lows.slice(0, m + 1), closes: full.closes.slice(0, m + 1) };
+    const q = majorLevelsAt(s, m);
+    assert.deepEqual(q, majorLevelsAt(majorSeries(cut)), `bar ${m}`);
+    if (m < 500 && q && q.atr !== majorLevelsAt({ ...s, early: undefined }, m)?.atr) differ++;
+  }
+  assert.ok(differ >= 4, `${differ} early bars read the wider ATR`);
+});
+
 test("the edges of an open base count", () => {
   const r = rng(2), closes = Array.from({ length: 120 }, (_, i) => 60 + i * 0.35);
   for (let i = 0; i < 260; i++) closes.push(106 + 4 * Math.sin(i / 6) + (r() - 0.5));

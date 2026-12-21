@@ -310,15 +310,27 @@ export function computeBasesMtf(
 }
 
 /** What was known about each time frame's base, in chart bars (`fromIdx` = first bar you could know it). */
-export interface BaseTimeline { tf: BaseTf; states: { fromIdx: number; startIdx: number; top: number; bottom: number; open: boolean }[] }
+export interface BaseTimeline {
+  tf: BaseTf;
+  states: { fromIdx: number; startIdx: number; top: number; bottom: number; open: boolean }[];
+  /** The chart bar each of the time frame's closes is known from (a week or month once the next one's first bar
+   *  exists), and how many of its closes up to each are not above 0: computeBases' rule for a series around zero,
+   *  read as of each bar. */
+  knownAt: number[];
+  bad: number[];
+}
 
-/** One pass over the history, then `openBasesAt` reads any past bar without recomputing. */
+/** One pass over the history, then `openBasesAt` reads any past bar without recomputing. Each bar reads what the
+ *  bars up to it give: the walk is causal, and the rule for a series around zero is applied as of the bar (it read
+ *  the whole series until 2026-12-20, so a later run of bad closes erased earlier bases). */
 export function baseTimeline(times: (string | number)[], closes: number[], tfs: BaseTf[], chartFreq: BarFrequency = inferBarFrequency(times)): BaseTimeline[] {
   const out: BaseTimeline[] = [];
   for (const tf of new Set<BaseTf>(tfs)) {
     if (tf !== chartFreq && (tf === "hourly" || !tfIsHigher(tf, chartFreq))) continue;
     const h = tf === chartFreq || tf === "hourly" ? null : resampleToTf(times, { highs: closes, lows: closes, closes }, tf);
-    const { events } = computeBases(h ? h.closes.slice(0, h.ranges.length - 1) : closes, { minBars: LONG_BASE_BARS[tf] });
+    const own = h ? h.closes.slice(0, h.ranges.length - 1) : closes;
+    const { events } = walkBases(own, { minBars: LONG_BASE_BARS[tf] });
+    let bad = 0;
     out.push({
       tf,
       states: events.map((e) => ({
@@ -327,14 +339,21 @@ export function baseTimeline(times: (string | number)[], closes: number[], tfs: 
         startIdx: h ? h.ranges[e.startIdx].first : e.startIdx,
         top: e.top, bottom: e.bottom, open: e.kind === "confirmed" || e.kind === "failed",
       })),
+      knownAt: own.map((_, k) => (h ? h.ranges[k].last + 1 : k)),
+      bad: own.map((c) => (bad += c > 0 ? 0 : 1)),
     });
   }
   return out;
 }
 
-/** Bases price was inside as of chart bar `m`, the same stretch on two time frames counted once. */
+/** Bases price was inside as of chart bar `m`, the same stretch on two time frames counted once. A time frame whose
+ *  closes known at `m` are more than 2% not above 0 has none (computeBases' rule on those closes). */
 export function openBasesAt(line: BaseTimeline[], m: number): { tf: BaseTf; startIdx: number; top: number; bottom: number }[] {
-  const open = line.flatMap(({ tf, states }) => {
+  const open = line.flatMap(({ tf, states, knownAt, bad }) => {
+    // k = how many closes are known at m (knownAt rises).
+    let k = 0, hi = knownAt.length;
+    while (k < hi) { const mid = (k + hi) >> 1; if (knownAt[mid] <= m) k = mid + 1; else hi = mid; }
+    if (k > 0 && bad[k - 1] > k * BAD_SHARE) return [];
     let at = -1;
     for (let i = 0; i < states.length && states[i].fromIdx <= m; i++) at = i;
     const x = states[at];

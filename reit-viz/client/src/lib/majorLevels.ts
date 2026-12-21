@@ -70,7 +70,13 @@ export interface MajorRead {
   upDown: number | null;
 }
 
-export interface MajorSeries { bars: MajorBars; freq: BarFrequency; atr: number[]; turns: Turn[]; bases: BaseTimeline[]; cfg: MajorCfg; /** Input bar of each bar (hourly input is read daily). */ last: number[] }
+export interface MajorSeries {
+  bars: MajorBars; freq: BarFrequency; atr: number[]; turns: Turn[]; bases: BaseTimeline[]; cfg: MajorCfg;
+  /** Input bar of each bar (hourly input is read daily). */ last: number[];
+  /** Bars before the first full candle of a series whose early bars are closes alone read the ATR and turns of a
+   *  close-only series, as the bars up to them give (the rule read the whole series until 2026-12-20). */
+  early?: { before: number; atr: number[]; turns: Turn[] };
+}
 
 /** Zigzag: a turn is confirmed on the close that is `k` ATRs away from the swing's extreme. */
 function findTurns(b: MajorBars, atr: number[], k: number): Turn[] {
@@ -110,15 +116,24 @@ export function majorSeries(input: MajorBars, config: Partial<MajorCfg> = {}): M
     freq = "daily";
   }
   const { highs, lows, closes } = bars;
-  const closeOnly = closes.every((c, i) => highs[i] === c && lows[i] === c);
-  const atr = atrSeries(highs, lows, closes, 14).map((a) => (a ?? 0) * (closeOnly ? CLOSE_ONLY_ATR : 1));
+  // A series of closes alone (every bar's high and low its close) reads a wider ATR, as of each bar: up to the first
+  // full candle the bars so far are closes alone.
+  const plain = closes.findIndex((c, i) => !(highs[i] === c && lows[i] === c));
+  const raw = atrSeries(highs, lows, closes, 14).map((a) => a ?? 0);
+  const atr = plain < 0 ? raw.map((a) => a * CLOSE_ONLY_ATR) : raw;
+  const k = cfg.swingAtr > 0 ? cfg.swingAtr : TURN_ATR[freq];
+  const early = plain > 0 ? raw.map((a) => a * CLOSE_ONLY_ATR) : null;
   const tfs: BaseTf[] = freq === "monthly" ? ["monthly"] : freq === "weekly" ? ["weekly", "monthly"] : ["daily", "weekly", "monthly"];
-  return { bars, freq, atr, turns: findTurns(bars, atr, cfg.swingAtr > 0 ? cfg.swingAtr : TURN_ATR[freq]), bases: baseTimeline(bars.times, closes, tfs, freq), cfg, last };
+  return {
+    bars, freq, atr, turns: findTurns(bars, atr, k), bases: baseTimeline(bars.times, closes, tfs, freq), cfg, last,
+    ...(early ? { early: { before: plain, atr: early, turns: findTurns(bars, early, k) } } : {}),
+  };
 }
 
 /** Levels and the nearest one each side, as known at bar `m` of `s.bars` (default: the last bar). */
 export function majorLevelsAt(s: MajorSeries, m = s.bars.closes.length - 1): MajorRead | null {
-  const { bars: { highs, lows, closes }, cfg, atr } = s;
+  const { bars: { highs, lows, closes }, cfg } = s;
+  const { atr, turns } = s.early && m < s.early.before ? s.early : s;
   const close = closes[m], a = atr[m];
   if (!(close > 0) || !(a > 0)) return null;
   const year = YEAR_BARS[s.freq];
@@ -128,7 +143,7 @@ export function majorLevelsAt(s: MajorSeries, m = s.bars.closes.length - 1): Maj
   const tall = 1 + (cfg.zoneAtr * sum) / cnt; // a band's top ÷ its bottom
 
   // Bands of turns, densest first. A turn belongs to one band.
-  const pool = s.turns.filter((t) => t.confirmedIdx <= m && t.idx > m - cfg.years * year && t.price > 0).sort((x, z) => x.price - z.price);
+  const pool = turns.filter((t) => t.confirmedIdx <= m && t.idx > m - cfg.years * year && t.price > 0).sort((x, z) => x.price - z.price);
   const levels: MajorLevel[] = [];
   let free = pool;
   while (free.length) {

@@ -581,6 +581,13 @@ export function resolveParamsForAdd(
     if (p.haSmooth !== "none") p.haPeriod = p.haPeriod ?? 10;
     if (type === "ha_streak_green" || type === "ha_streak_red") p.haStreak = p.haStreak ?? 3;
   }
+  if (category === "major_levels") {
+    p.majorMinTurns = p.majorMinTurns ?? 2;
+    p.majorYears = p.majorYears ?? 5;
+    p.majorSwingAtr = p.majorSwingAtr ?? 0;
+    if (type === "major_room_up") p.majorRatio = p.majorRatio ?? 2;
+    else p.majorPct = p.majorPct ?? 2;
+  }
   if (category === "harsi_mtf") {
     p.harsiDecPeriod = p.harsiDecPeriod ?? 7;
     p.harsiDecMinHistory = p.harsiDecMinHistory ?? 252;

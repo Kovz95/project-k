@@ -520,6 +520,16 @@ func remapPositionalParams(op *Operand) {
 		}
 	}
 
+	// major_*(min_turns, years, swing_atr): Charts' Major Levels settings (indicator/major_levels.go).
+	if strings.HasPrefix(ind, "major_") {
+		for src, dst := range map[string]string{"period": "min_turns", "_pos_1": "years", "_pos_2": "swing_atr"} {
+			if v, ok := op.Params[src]; ok {
+				op.Params[dst] = v
+				delete(op.Params, src)
+			}
+		}
+	}
+
 	// harsi_decile(timeperiod, min_history), harsi_week_decile: HARSI MTF's RSI length and Min history
 	// (indicator/harsi_decile.go).
 	if ind == "harsi_decile" || ind == "harsi_week_decile" {
