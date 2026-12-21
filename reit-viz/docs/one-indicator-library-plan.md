@@ -908,6 +908,17 @@ Also seen, not failures:
    - The study scripts and the one-off checks of earlier plans (`study-*`, `test-metric-*` and their `-old`
      snapshots) take the deleted functions from the door and start the engine first.
 
+   **Part 1 on prod** (2026-12-21, PR #143, deployed 12:54 UTC):
+   - `what=onesource`: every bar and every `same` entry agree.
+   - The checker: 167/167, nothing written.
+   - A probe before and after the deploy (counts only, writes refused, `/api/kv` and `/api/workspaces` unchanged),
+     12/12 both times, with the same counts:
+     - Signal Performance's direction read on the server's own thread: 3 signals, 348 fires read, 21 unreadable;
+     - the pairs screen's MA state: 66 of 66 pairs;
+     - Charts: the engine on, its panes drawn and no "Indicators are off" note, on a first load and on a reload.
+   - The engine came on in 400 ms on a first load before the deploy and in 356 ms after it, once the site was
+     quiet. A first load during the post-deploy checks took 17.9 s: don't time the first minutes after a deploy.
+
 **Rough size:**
 
 | Step | Size |
