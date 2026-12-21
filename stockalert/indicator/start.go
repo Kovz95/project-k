@@ -465,6 +465,11 @@ var startRules = map[string]startRule{
 	"major_support_pct":    wholeRule("every turn, record and base since the first bar counts"),
 	"major_resistance_pct": wholeRule("every turn, record and base since the first bar counts"),
 	"major_updown":         wholeRule("every turn, record and base since the first bar counts"),
+	// Charts' Kalman Trend (kalman_trend.go): a recursive filter whose noise is every return since the first bar
+	"kalman_trend":       wholeRule("a recursive filter on the returns' variance since the first bar"),
+	"kalman_trend_upper": wholeRule("a recursive filter on the returns' variance since the first bar"),
+	"kalman_trend_lower": wholeRule("a recursive filter on the returns' variance since the first bar"),
+	"kalman_trend_slope": wholeRule("a recursive filter on the returns' variance since the first bar"),
 
 	// Running totals, stops, counts, levels: the start never fades
 	"obv":                               wholeRule("a running total: every bar's volume since the start is in it"),

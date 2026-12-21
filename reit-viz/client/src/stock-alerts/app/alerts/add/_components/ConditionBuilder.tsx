@@ -5335,6 +5335,18 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
               </>
             )}
 
+            {category === "kalman_trend" && (
+              <>
+                <NumberField paramKey="ktWindow" label="Window (bars)" params={params} setParams={setParams} min={5} max={500} defaultValue={60} />
+                {(type === "kt_above_upper" || type === "kt_below_lower") && (
+                  <NumberField paramKey="ktBand" label="Band σ" params={params} setParams={setParams} min={0.5} max={4} step="0.5" defaultValue={2} />
+                )}
+                {(type === "kt_above_trend" || type === "kt_below_trend") && (
+                  <NumberField paramKey="ktPct" label="By at least (% of the trend)" params={params} setParams={setParams} min={0.1} max={50} step="0.1" defaultValue={2} />
+                )}
+              </>
+            )}
+
             {category === "major_levels" && (
               <>
                 <NumberField paramKey="majorMinTurns" label="Turned price at least (times)" params={params} setParams={setParams} min={1} max={10} defaultValue={2} />

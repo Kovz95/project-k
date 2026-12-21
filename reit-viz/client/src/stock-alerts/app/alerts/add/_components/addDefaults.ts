@@ -581,6 +581,11 @@ export function resolveParamsForAdd(
     if (p.haSmooth !== "none") p.haPeriod = p.haPeriod ?? 10;
     if (type === "ha_streak_green" || type === "ha_streak_red") p.haStreak = p.haStreak ?? 3;
   }
+  if (category === "kalman_trend") {
+    p.ktWindow = p.ktWindow ?? 60;
+    if (type === "kt_above_upper" || type === "kt_below_lower") p.ktBand = p.ktBand ?? 2;
+    if (type === "kt_above_trend" || type === "kt_below_trend") p.ktPct = p.ktPct ?? 2;
+  }
   if (category === "major_levels") {
     p.majorMinTurns = p.majorMinTurns ?? 2;
     p.majorYears = p.majorYears ?? 5;

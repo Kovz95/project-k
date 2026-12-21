@@ -3475,6 +3475,48 @@
    ]
   },
   {
+   "id": "kalman_trend/kt_above_trend",
+   "label": "Close Above the Trend by %",
+   "expression": "Close[-1] / kalman_trend(60)[-1] * 100 - 100 >= 2"
+  },
+  {
+   "id": "kalman_trend/kt_below_trend",
+   "label": "Close Below the Trend by %",
+   "expression": "Close[-1] / kalman_trend(60)[-1] * 100 - 100 <= -2"
+  },
+  {
+   "id": "kalman_trend/kt_above_upper",
+   "label": "Close Above the Upper Band",
+   "expression": "Close[-1] > kalman_trend_upper(60, 2)[-1]"
+  },
+  {
+   "id": "kalman_trend/kt_below_lower",
+   "label": "Close Below the Lower Band",
+   "expression": "Close[-1] < kalman_trend_lower(60, 2)[-1]"
+  },
+  {
+   "id": "kalman_trend/kt_rising",
+   "label": "Trend Rising",
+   "expression": "kalman_trend_slope(60)[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "kalman_trend_slope(60)",
+     "onPrice": false
+    }
+   ]
+  },
+  {
+   "id": "kalman_trend/kt_falling",
+   "label": "Trend Falling",
+   "expression": "kalman_trend_slope(60)[-1] < 0",
+   "alertIndicators": [
+    {
+     "expr": "kalman_trend_slope(60)",
+     "onPrice": false
+    }
+   ]
+  },
+  {
    "id": "squeeze/squeeze_on",
    "label": "Squeeze On (compressed)",
    "expression": "squeeze_on(bb_length=20, bb_mult=2, kc_length=20, kc_mult=1.5)[-1] == 1"

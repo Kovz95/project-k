@@ -18,6 +18,13 @@ export interface TimePoint { time: string; value: number }
 // the classic smoothing-bandwidth parameterization, so W behaves like an
 // adaptive moving-average length (small W = fast, large W = smooth) and the
 // filter is scale-invariant across assets.
+//
+// R is the sample variance of the log returns up to each bar (2026-12-21,
+// indicator-gaps-plan.md step 6): it was the variance of every return in the
+// series, so each bar's line depended on later bars. At the last bar the two
+// are the same returns. The filter starts on the 10th close, the fewest it
+// ever read. The alert engine's kalman_trend* (stockalert/indicator/
+// kalman_trend.go) give these numbers.
 
 export interface KalmanTrendResult {
   trend: TimePoint[];
@@ -27,6 +34,9 @@ export interface KalmanTrendResult {
   slopePct: TimePoint[];
 }
 
+/** The close the filter starts on (the 10th): fewer returns make no variance worth the name. */
+export const KALMAN_FIRST = 10;
+
 export function computeKalmanTrend(
   closes: TimePoint[],
   windowBars: number,
@@ -35,28 +45,33 @@ export function computeKalmanTrend(
   const pts = closes.filter((p) => Number.isFinite(p.value) && p.value > 0);
   const n = pts.length;
   const out: KalmanTrendResult = { trend: [], upper: [], lower: [], slopePct: [] };
-  if (n < 10) return out;
+  if (n < KALMAN_FIRST) return out;
 
   const y = pts.map((p) => Math.log(p.value));
-  let mean = 0;
-  const diffs: number[] = [];
-  for (let i = 1; i < n; i++) diffs.push(y[i] - y[i - 1]);
-  for (const d of diffs) mean += d;
-  mean /= diffs.length;
-  let R = 0;
-  for (const d of diffs) R += (d - mean) ** 2;
-  R = Math.max(R / Math.max(1, diffs.length - 1), 1e-12);
+  // The returns' sample variance as known at each close (Welford's running mean and sum of squares).
+  const Rs = new Float64Array(n);
+  let cnt = 0, mean = 0, m2 = 0;
+  for (let i = 1; i < n; i++) {
+    const d = y[i] - y[i - 1];
+    cnt++;
+    const dm = d - mean;
+    mean += dm / cnt;
+    m2 += dm * (d - mean);
+    Rs[i] = Math.max(m2 / Math.max(1, cnt - 1), 1e-12);
+  }
 
   const W = Math.max(2, windowBars);
-  const ql = R / (W * W);
-  const qs = R / (W * W * W * W);
-
-  let l = y[0];
+  const t0 = KALMAN_FIRST - 1;
+  let R = Rs[t0];
+  let l = y[t0];
   let s = 0;
   let P00 = R * 10, P01 = 0, P11 = R;
 
-  for (let t = 0; t < n; t++) {
-    if (t > 0) {
+  for (let t = t0; t < n; t++) {
+    if (t > t0) {
+      R = Rs[t];
+      const ql = R / (W * W);
+      const qs = R / (W * W * W * W);
       // Predict
       const lp = l + s;
       const P00p = P00 + 2 * P01 + P11 + ql;

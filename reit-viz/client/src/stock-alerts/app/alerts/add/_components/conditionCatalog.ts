@@ -506,6 +506,13 @@ const CONDITION_ROWS: Omit<SearchableEntry, "categoryLabel">[] = [
   { category: "major_levels", type: "major_near_support",    label: "Close Near Support" },
   { category: "major_levels", type: "major_near_resistance", label: "Close Near Resistance" },
   { category: "major_levels", type: "major_room_up",         label: "More Room Up Than Down" },
+  // Charts' Kalman Trend, its noise known at each bar (indicator-gaps-plan.md step 6)
+  { category: "kalman_trend", type: "kt_above_trend", label: "Close Above the Trend by %" },
+  { category: "kalman_trend", type: "kt_below_trend", label: "Close Below the Trend by %" },
+  { category: "kalman_trend", type: "kt_above_upper", label: "Close Above the Upper Band" },
+  { category: "kalman_trend", type: "kt_below_lower", label: "Close Below the Lower Band" },
+  { category: "kalman_trend", type: "kt_rising",      label: "Trend Rising" },
+  { category: "kalman_trend", type: "kt_falling",     label: "Trend Falling" },
   // TTM Squeeze
   { category: "squeeze", type: "squeeze_on",         label: "Squeeze On (compressed)" },
   { category: "squeeze", type: "squeeze_off",        label: "Squeeze Off (expanded)" },

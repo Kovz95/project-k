@@ -308,6 +308,11 @@ func newBaseRegistry() *Registry {
 	r.Register("major_support_pct", MajorSupportPct)
 	r.Register("major_resistance_pct", MajorResistancePct)
 	r.Register("major_updown", MajorUpDown)
+	// Charts' Kalman Trend with a trailing noise estimate (kalman_trend.go)
+	r.Register("kalman_trend", KalmanTrend)
+	r.Register("kalman_trend_upper", KalmanTrendUpper)
+	r.Register("kalman_trend_lower", KalmanTrendLower)
+	r.Register("kalman_trend_slope", KalmanTrendSlope)
 
 	// Generic transforms (transforms.go) — operate on any nested indicator/column
 	r.Register("crossover", Crossover)

@@ -584,6 +584,18 @@ const CURATED_LIBRARY: { group: string; indicators: CuratedEntry[] }[] = [
         ],
       },
       {
+        key: "kalman_trend",
+        description: "Charts' Kalman Trend: a trend line that adapts its own speed, from a Kalman filter on the log close whose noise is the variance of the returns up to each bar (the window W acts like a moving average's length), with bands at ± a σ multiple of its one-step error and a slope in % a bar. Reads the name's whole stored history, as Charts draws it. A filter of past prices: it says where the trend has been, not where it goes.",
+        signals: [
+          { value: "kt_above_trend", label: "Close Above the Trend by %", example: "Close[-1] / kalman_trend(60)[-1] * 100 - 100 >= 2" },
+          { value: "kt_below_trend", label: "Close Below the Trend by %", example: "Close[-1] / kalman_trend(60)[-1] * 100 - 100 <= -2" },
+          { value: "kt_above_upper", label: "Close Above the Upper Band", example: "Close[-1] > kalman_trend_upper(60, 2)[-1]" },
+          { value: "kt_below_lower", label: "Close Below the Lower Band", example: "Close[-1] < kalman_trend_lower(60, 2)[-1]" },
+          { value: "kt_rising", label: "Trend Rising", example: "kalman_trend_slope(60)[-1] > 0" },
+          { value: "kt_falling", label: "Trend Falling", example: "kalman_trend_slope(60)[-1] < 0" },
+        ],
+      },
+      {
         key: "harsi_mtf",
         description: "Charts' HARSI MTF Deciles in its Own history mode: each day's HARSI RSI ranked against every value the stock's RSI has had since its first bar, ties counted half, as a decile from 1 (its lowest tenth) to 10 (its highest). Or the last completed week's RSI, each day reading the week before its own. The rank needs Min history values first, and reads the name's whole stored history, as Charts draws it. Its Fixed RSI bands mode is the HARSI RSI's level (HARSI).",
         signals: [

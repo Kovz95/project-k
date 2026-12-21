@@ -520,6 +520,16 @@ func remapPositionalParams(op *Operand) {
 		}
 	}
 
+	// kalman_trend*(window, band): Charts' Kalman Trend settings (indicator/kalman_trend.go).
+	if strings.HasPrefix(ind, "kalman_trend") {
+		for src, dst := range map[string]string{"period": "window", "_pos_1": "band"} {
+			if v, ok := op.Params[src]; ok {
+				op.Params[dst] = v
+				delete(op.Params, src)
+			}
+		}
+	}
+
 	// major_*(min_turns, years, swing_atr): Charts' Major Levels settings (indicator/major_levels.go).
 	if strings.HasPrefix(ind, "major_") {
 		for src, dst := range map[string]string{"period": "min_turns", "_pos_1": "years", "_pos_2": "swing_atr"} {

@@ -367,7 +367,8 @@ var higherIsUp = map[string]bool{
 	"frac_diff":      true, // the price above its long-memory weighting, as a return
 	// Heikin-Ashi: green is up, and a green streak counts up; a Fibonacci swing that went up
 	"ha_color": true, "ha_flip": true, "ha_streak": true, "fib_direction": true, "cusum_mean": true,
-	"base_break": true,
+	"base_break":         true,
+	"kalman_trend_slope": true, // the Kalman trend's slope, as slope
 }
 
 // events fire at 1 and have one direction.
