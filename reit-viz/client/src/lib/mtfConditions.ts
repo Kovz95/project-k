@@ -8,7 +8,7 @@
 // (the universalSignalCatalog alignToBars pattern).
 
 import { type DataPoint } from "@/lib/indicators";
-import { computeRSI, computeSMA, computeEMA, computeMACD, computeSlowStochastic, computeBollingerBands, computeADX, computeCCI, computeWilliamsR, computeAroon, computeSupertrend, computePSAR, computeKeltner, computeDonchian, computeIchimoku, computeMaByType } from "@/lib/engine/charts";
+import { computeRSI, computeSMA, computeEMA, computeMACD, computeSlowStochastic, computeBollingerBands, computeADX, computeCCI, computeWilliamsR, computeAroon, computeSupertrend, computePSAR, computeKeltner, computeDonchian, computeIchimoku, computeMaByType, highestSeries, lowestSeries } from "@/lib/engine/charts";
 import { candleMaOptions, MA_TYPES, type MaType } from "@/lib/maEngine";
 import type { MtfBundle, TfSeries, Timeframe } from "@/lib/mtfData";
 
@@ -87,19 +87,9 @@ function macdDelta(tf: TfSeries): (number | null)[] {
 function stochK(tf: TfSeries): (number | null)[] {
   return memo(tf, "stochK", () => alignToKeys(tf, computeSlowStochastic(tf.bars, 14, 3, 3).k));
 }
+/** The highest or lowest close of the last `window` bars: the engine's. */
 function rollingExtreme(tf: TfSeries, window: number, kind: "max" | "min"): (number | null)[] {
-  return memo(tf, `${kind}${window}`, () => {
-    const out: (number | null)[] = new Array(tf.closes.length).fill(null);
-    for (let i = window - 1; i < tf.closes.length; i++) {
-      let ext = kind === "max" ? -Infinity : Infinity;
-      for (let j = i - window + 1; j <= i; j++) {
-        const c = tf.closes[j];
-        if (kind === "max" ? c > ext : c < ext) ext = c;
-      }
-      out[i] = ext;
-    }
-    return out;
-  });
+  return memo(tf, `${kind}${window}`, () => (kind === "max" ? highestSeries : lowestSeries)(tf.closes, window));
 }
 
 // Multi-output indicators memoize the whole aligned result object once per

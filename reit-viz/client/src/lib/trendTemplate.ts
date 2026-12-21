@@ -193,9 +193,9 @@ export interface TrendSeries {
   fast: (number | null)[];
   mid: (number | null)[];
   slow: (number | null)[];
-  /** The 52-week low and high, null before a full year. */
-  low52?: (number | null)[];
-  high52?: (number | null)[];
+  /** The 52-week low and high, null before a full year (the engine's trend_template_parts). */
+  low52: (number | null)[];
+  high52: (number | null)[];
   usesHighLow: boolean;
 }
 type Series = TrendSeries;
@@ -209,14 +209,7 @@ function priceChecks(s: Series, i: number, spec: TrendFrameSpec, p: TrendTemplat
   const f = s.fast[i], m = s.mid[i], sl = s.slow[i];
   const step = spec.month * Math.max(1, Math.round(p.slopeMonths));
   const slPrev = i - step >= 0 ? s.slow[i - step] : null;
-  let low52: number | null = null, high52: number | null = null;
-  if (s.low52 && s.high52) {
-    low52 = s.low52[i] ?? null;
-    high52 = s.high52[i] ?? null;
-  } else if (i + 1 >= spec.year) {
-    low52 = Infinity; high52 = -Infinity;
-    for (let k = i - spec.year + 1; k <= i; k++) { if (s.lows[k] < low52) low52 = s.lows[k]; if (s.highs[k] > high52) high52 = s.highs[k]; }
-  }
+  const low52 = s.low52[i] ?? null, high52 = s.high52[i] ?? null;
   const c1 = m != null && sl != null ? c > m && c > sl : null;
   const c2 = m != null && sl != null ? m > sl : null;
   const c3 = sl != null && slPrev != null ? sl > slPrev : null;

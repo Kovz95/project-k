@@ -17,6 +17,7 @@
 //    (trigger value = first condition's value under AND, first firing's under OR).
 
 import { mean, type EventBundle } from "./eventStudy";
+import { highestSeries, lowestSeries } from "./engine/charts";
 import { getMacroEventDates } from "./dataService";
 import { companyEventDates } from "./companyEvents";
 import { detectSigmaMoves, datesToBarIndices } from "./sigmaDetect";
@@ -362,12 +363,14 @@ export function metricConditionMask(
   } else {
     const ew = Math.max(2, Math.floor(opts.extremeWindow ?? 252));
     const hi = p.op === "high52";
+    // The highest or lowest of the ew values before the bar (the engine's), with at least 60% of them there.
+    const prior = (hi ? highestSeries : lowestSeries)(values, ew);
+    const had = countsUpTo(values, ok);
     for (let i = ew; i < n; i++) {
       const v = values[i];
       if (!ok(v)) continue;
-      let extreme = hi ? -Infinity : Infinity, cnt = 0;
-      for (let j = i - ew; j < i; j++) { const x = values[j]; if (ok(x)) { cnt++; if (hi ? x > extreme : x < extreme) extreme = x; } }
-      if (cnt < Math.floor(ew * 0.6)) continue;
+      const extreme = prior[i - 1];
+      if (had[i] - had[i - ew] < Math.floor(ew * 0.6) || extreme == null) continue;
       if (hi ? v > extreme : v < extreme) { raw[i] = true; rawVal[i] = v; }
     }
   }
@@ -382,6 +385,13 @@ export function metricConditionMask(
     value[i] = rawVal[i];
   }
   return { mask, value };
+}
+
+/** How many values before each index pass `has`: had[i] counts values[0 .. i−1], so had[i] − had[i − w] the w before i. */
+function countsUpTo<T>(values: readonly T[], has: (x: T) => boolean): Int32Array {
+  const out = new Int32Array(values.length + 1);
+  for (let i = 0; i < values.length; i++) out[i + 1] = out[i] + (has(values[i]) ? 1 : 0);
+  return out;
 }
 
 export function computeStudyMask(
@@ -408,20 +418,16 @@ export function computeStudyMask(
     });
     return { mask: det.mask, value: det.value };
   } else if (cond.type === "high52" || cond.type === "low52") {
+    // The highest or lowest of the closes before the bar (the engine's), with at least 60% of them there.
+    const hi = cond.type === "high52";
+    const prior = (hi ? highestSeries : lowestSeries)(closes, extremeWindow);
+    const had = countsUpTo(closes, (x) => x != null);
     for (let i = extremeWindow; i < n; i++) {
       const v = closes[i];
       if (v == null) continue;
-      let extreme = cond.type === "high52" ? -Infinity : Infinity;
-      let cnt = 0;
-      for (let j = i - extremeWindow; j < i; j++) {
-        const x = closes[j];
-        if (x != null) {
-          cnt++;
-          if (cond.type === "high52" ? x > extreme : x < extreme) extreme = x;
-        }
-      }
-      if (cnt < Math.floor(extremeWindow * 0.6)) continue;
-      if (cond.type === "high52" ? v > extreme : v < extreme) { mask[i] = true; value[i] = v; }
+      const extreme = prior[i - 1] ?? (hi ? -Infinity : Infinity);
+      if (had[i] - had[i - extremeWindow] < Math.floor(extremeWindow * 0.6)) continue;
+      if (hi ? v > extreme : v < extreme) { mask[i] = true; value[i] = v; }
     }
   } else if (cond.type === "gap") {
     for (let i = 1; i < n; i++) {

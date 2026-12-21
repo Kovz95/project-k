@@ -29,7 +29,7 @@ import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { CreateAlertButton } from "@/stock-alerts/viz/create-alert";
 import { trendAlertPrefill } from "@/stock-alerts/viz/trend-prefill";
-import { smaSeries } from "@/lib/engine/charts";
+import { highestSeries, lowestSeries, smaSeries } from "@/lib/engine/charts";
 import {
   TREND_FRAMES, TREND_TEMPLATE_DEFAULTS, toFrameBars, criterionHeader, criterionLabel,
   type CriterionId, type TrendFrame, type TrendTemplateParams,
@@ -515,12 +515,12 @@ function TrendDetail({ row, frame, params, metric, onClose }: { row: TrendRow; f
       const closes = fb.map((b) => b.close);
       const f = smaSeries(closes, spec.fast), m = smaSeries(closes, spec.mid), s = smaSeries(closes, spec.slow);
       const keep = frame === "daily" ? 504 : frame === "weekly" ? 156 : 72;
+      // The year's low and high (the engine's), from the lows and highs where the bars have them.
+      const low52 = lowestSeries(fb.map((b) => b.low ?? b.close), spec.year), high52 = highestSeries(fb.map((b) => b.high ?? b.close), spec.year);
       const from = Math.max(0, fb.length - keep);
       const out: any[] = [];
       for (let i = from; i < fb.length; i++) {
-        let lo = Infinity, hi = -Infinity;
-        for (let k = Math.max(0, i - spec.year + 1); k <= i; k++) { lo = Math.min(lo, fb[k].low ?? fb[k].close); hi = Math.max(hi, fb[k].high ?? fb[k].close); }
-        out.push({ t: fb[i].time, close: closes[i], fast: f[i], mid: m[i], slow: s[i], low52: i + 1 >= spec.year ? lo : null, high52: i + 1 >= spec.year ? hi : null });
+        out.push({ t: fb[i].time, close: closes[i], fast: f[i], mid: m[i], slow: s[i], low52: low52[i], high52: high52[i] });
       }
       setData(out);
     }).catch(() => live && setData([]));

@@ -8,6 +8,7 @@ import { Button } from "@/stock-alerts/components/ui/button";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/stock-alerts/components/ui/chart";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/stock-alerts/components/ui/sheet";
 import { ReadingBadge } from "@/components/dailyRanks/parts";
+import { smaSeries } from "@/lib/engine/charts";
 import { buildDirPanel, dayOfKey, directionOf, DIRECTION_PARTS, DIR_TFS, DIR_TF_LABEL, groupBar, ratioTo, seriesTo, type DirectionLists, type DirectionReading, type DirTf } from "@/lib/directionRank";
 import { hourlyEnd, loadDirectionPrices } from "@/lib/directionLoad";
 import { navigateToPairs } from "@/lib/navigateToPairs";
@@ -45,12 +46,8 @@ async function loadCharts(symbol: string, bars: DirectionLists["bars"], tv: Time
     const keys: number[] = [];
     for (let i = end; i >= 0 && keys.length < x.length; i--) if (panel.ln.every((s) => Number.isFinite(s[i]))) keys.unshift(panel.keys[i]);
     const p = Float64Array.from(x, Math.exp);
-    const mean = (i: number, n: number) => {
-      if (i + 1 < n) return null;
-      let s = 0;
-      for (let k = i + 1 - n; k <= i; k++) s += p[k];
-      return s / n;
-    };
+    // The 20- and 50-bar averages drawn with the price: the engine's.
+    const a20 = smaSeries(Array.from(p), 20), a50 = smaSeries(Array.from(p), 50);
     const weekly = prices.get(legs[0])!.weekly, weekDay = new Map(tf === "weekly" && weekly ? Array.from(weekly.keys, (k, i) => [k, weekly.dates[i]] as const) : []);
     const hours = prices.get(legs[0])!.hourly, start = new Map(tf === "hourly" && hours ? hours.keys.map((k, i) => [k, hours.times[i]] as const) : []);
     const label = (k: number) => (tf === "hourly" ? formatMoment(hourlyEnd(start.get(k) ?? k * 3600, isUsListedSymbol(legs[0])), tv) : formatCalendarDay(tf === "daily" ? dayOfKey(k) : weekDay.get(k) ?? ""));
@@ -59,7 +56,7 @@ async function loadCharts(symbol: string, bars: DirectionLists["bars"], tv: Time
       tf, now: directionOf(x),
       points: Array.from(p.subarray(from), (price, j) => {
         const i = from + j;
-        return { label: label(keys[i]), price, a20: mean(i, 20), a50: mean(i, 50), score: i >= p.length - HISTORY ? directionOf(x.subarray(0, i + 1))?.score ?? null : null };
+        return { label: label(keys[i]), price, a20: a20[i] ?? null, a50: a50[i] ?? null, score: i >= p.length - HISTORY ? directionOf(x.subarray(0, i + 1))?.score ?? null : null };
       }),
     };
   });

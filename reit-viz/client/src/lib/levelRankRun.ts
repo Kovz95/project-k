@@ -5,7 +5,7 @@
 import { computeKeyTechnicals, trendlineValueAt } from "@/lib/keyTechnicals";
 import { finishRuleForDates, formingCount } from "@shared/formingPeriod";
 import { detectGaps, type GapEvent } from "@/lib/gapAnalysis";
-import { atrSeries, fibLevelsAt, majorLevelsAt, majorReadsAt, majorSeries, type FibRead, type MajorSeries } from "@/lib/engine/charts";
+import { atrSeries, fibLevelsAt, highestSeries, lowestSeries, majorLevelsAt, majorReadsAt, majorSeries, type FibRead, type MajorSeries } from "@/lib/engine/charts";
 import { monthEndIdx } from "@/lib/signalRank";
 import { lrBars, pointFrom, type Level, type LRCfg, type LRPoint, type LRTicker } from "@/lib/levelRank";
 import { majorWhy, type MajorSide } from "@/lib/majorLevels";
@@ -107,8 +107,10 @@ export function computeLevelTicker(b0: LRBars, cfg: LRCfg): LRTicker | null {
   // Every bar read at once: one engine call for the Fibonacci swings, one for the major levels.
   const fibs = !major && cfg.kinds.includes("fib") ? fibLevelsAt(b, lrBars(cfg.fibLookback, cfg), [...ends, n - 1]) : undefined;
   if (major) majorReadsAt(major, [...ends, n - 1]);
+  // The trailing year's low and high (the bars so far before a year): the engine's.
+  const yearLo = lowestSeries(b.lows, year, { partial: true }), yearHi = highestSeries(b.highs, year, { partial: true });
   const at = (m: number): LRPoint & { levels: Level[] } => {
-    let lo = Infinity, hi = -Infinity; for (let i = Math.max(0, m - year + 1); i <= m; i++) { if (b.lows[i] < lo) lo = b.lows[i]; if (b.highs[i] > hi) hi = b.highs[i]; }
+    const lo = yearLo[m] ?? Infinity, hi = yearHi[m] ?? -Infinity;
     const fwd = m + h < n && b.adj[m] > 0 && b.adj[m + h] > 0 ? Math.log(b.adj[m + h] / b.adj[m]) * 100 : null;
     const lv = major ? [] : levelsAt(b, m, cfg, gaps, fibs);
     const p = pointFrom(lv, b.dates[m].slice(0, 7), m, b.dates[m], b.closes[m], atr[m] ?? 0, lo, hi, fwd, cfg);

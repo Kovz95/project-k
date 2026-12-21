@@ -156,6 +156,7 @@ jobs:
           npx tsx --tsconfig tsconfig.json --test scripts/engine-charts.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/engine-indicators.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/engine-research.test.ts
+          npx tsx --tsconfig tsconfig.json --test scripts/one-library.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/test-bases.ts
           npx tsx --tsconfig tsconfig.json --test scripts/test-major-levels.ts
           npx tsx --tsconfig tsconfig.json --test scripts/test-kalman-trend.ts

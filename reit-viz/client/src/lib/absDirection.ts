@@ -17,7 +17,7 @@
 // Pure: no React, no fetch — the server's nightly job imports it.
 import { defaultMaSlopeParams } from "@/lib/maSlope";
 import { TrendlinesPanel, tvConfigOf } from "@/lib/trendlines";
-import { computeMacdSr, computeMaSlopeSeries, computeTvTrendlines } from "@/lib/engine/charts";
+import { computeMacdSr, computeMaSlopeSeries, computeTvTrendlines, smaSeries } from "@/lib/engine/charts";
 
 export type DirVerdict = "up" | "leanUp" | "flat" | "leanDown" | "down";
 export const DIR_VERDICTS: DirVerdict[] = ["up", "leanUp", "flat", "leanDown", "down"];
@@ -78,13 +78,9 @@ export function directionSeries(b: DirBars): DirSeries {
   const highs = b.highs && b.highs.length >= n ? b.highs.slice(0, n) : c;
   const lows = b.lows && b.lows.length >= n ? b.lows.slice(0, n) : c;
 
-  // long: 200-day SMA, rising = above its value 20 bars back.
-  const L = DIR.longMa, sma = new Float64Array(n).fill(NaN);
-  let sum = 0;
+  // long: 200-day SMA (the engine's), rising = above its value 20 bars back.
+  const L = DIR.longMa, sma = Float64Array.from(smaSeries(c, L), (v) => v ?? NaN);
   for (let i = 0; i < n; i++) {
-    sum += c[i];
-    if (i >= L) sum -= c[i - L];
-    if (i >= L - 1) sma[i] = sum / L;
     const j = i - DIR.longRiseBars;
     if (j >= L - 1) {
       const up = sma[i] > sma[j], down = sma[i] < sma[j];
@@ -103,24 +99,23 @@ export function directionSeries(b: DirBars): DirSeries {
     }
   }
 
-  // weekly: 30-week SMA of weekly closes, the current week's bar = close[i] as it stands.
+  // weekly: 30-week SMA of weekly closes, the current week's bar = close[i] as it stands. The engine's SMAs of the
+  // completed weeks' closes: R weeks back the 30-week one; now the 29-week one with today's close as the 30th.
   const W = DIR.weeklyMa, R = DIR.weeklyRiseWeeks;
   const wc: number[] = []; // completed weeks' closes
-  const wma = (endExcl: number, cur: number | null): number => {
-    // average of the W weekly closes ending at completed index endExcl−1 (+ cur as the newest)
-    let s = 0;
-    if (cur == null) { for (let k = endExcl - W; k < endExcl; k++) s += wc[k]; }
-    else { for (let k = endExcl - (W - 1); k < endExcl; k++) s += wc[k]; s += cur; }
-    return s / W;
-  };
+  const doneAt = new Int32Array(n); // how many weeks had completed at bar i
   let wk = weekOf(dates[0]);
   for (let i = 0; i < n; i++) {
     const w = weekOf(dates[i]);
     if (w !== wk) { wc.push(c[i - 1]); wk = w; }
-    const done = wc.length;
-    if (done >= W - 1 + R) {
-      const now = wma(done, c[i]);
-      const then = wma(done - R + 1, null); // the 30-week average R weeks back (completed weeks)
+    doneAt[i] = wc.length;
+  }
+  const smaW = smaSeries(wc, W), smaW1 = smaSeries(wc, W - 1);
+  for (let i = 0; i < n; i++) {
+    const done = doneAt[i];
+    const before = smaW1[done - 1], then = smaW[done - R]; // the 30-week average R weeks back (completed weeks)
+    if (done >= W - 1 + R && before != null && then != null) {
+      const now = ((W - 1) * before + c[i]) / W;
       parts.weekly[i] = c[i] > now && now > then ? 1 : c[i] < now && now < then ? -1 : 0;
     }
   }

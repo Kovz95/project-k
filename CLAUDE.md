@@ -655,14 +655,23 @@ Similar Setups' features (below); part 3 puts Pair Rank and the ranks built on i
       lines are causal). The judge builder's indicators (`indicatorCompute.ts`) are the door's. Daily and Direction
       Ranks' workers make no list without the engine. Its statistics are `pairRankStats.ts` (re-exported), so the
       threads that only aggregate don't load the engine. `judgeHash` keys users' saved overrides: never change it.
+      Its breakout judge reads the engine's Aroon and its trend gate the efficiency ratio (step 8 part 3), the scans
+      they replaced to the bit, so the recipes stayed (`engine-research` holds them to those scans).
     - What stays the page's own: arithmetic on a reading (a rescale, a centring, a shift), and statistics with their
       own definitions (population-σ z-scores, correlations, trailing percentiles, returns).
     - The door reads a series as Charts does, both ways: an MA averages the values a series has (an RSI's warm-up and
       E1's holes are left out), a series is read from its first value, and an MA longer than the series has no reading
       (the engine isn't asked).
     - `scripts/engine-research.test.ts` fails on any of these: an import of Charts' TypeScript (a static one, or one
-      loaded on demand with `import()`), an indicator formula outside the door, or a worker or job that reaches the door
-      without turning the engine on. Each exception there says why.
+      loaded on demand with `import()`), or a worker or job that reaches the door without turning the engine on. Each
+      exception there says why.
+  - **No indicator maths outside the door** (step 8 part 3): `scripts/one-library.test.ts` fails on a file of the
+    client, the server or shared code that does an indicator's arithmetic itself (RSI's, an EMA's factor, a true range,
+    Heikin-Ashi's close, a path of moves, a running or trailing window's sum, high or low). A statistic with its own
+    definition is listed there with what it computes. A window's high or low of any series is the door's
+    `highestSeries` / `lowestSeries` (the engine's `highest` / `lowest`; `partial` reads the bars so far). Its list
+    test fails on a Charts indicator in the list that isn't an engine call, but HMM Regimes, S/R Levels and Chart
+    Patterns (gaps plan K1, the only TypeScript drawings left).
   - **Research-only indicators (step 4 part 2):** what only research computed is in Go too, as record functions (one
     row a bar, several lines of one computation; `stockalert/indicator/research.go`), and the door gives them under
     their TypeScript's names and shapes, each line made when first read. Batch A: `tvaCompute` (`tva`), `harsiCompute`'s
@@ -728,8 +737,9 @@ Similar Setups' features (below); part 3 puts Pair Rank and the ranks built on i
   `useAlertStoreRev(...)` (`lib/indicatorInstances.ts`) in its drawing effect's dependencies (`engine-indicators` fails
   on one that doesn't).
 - Tests: `npx tsx --tsconfig tsconfig.json --test scripts/engine.test.ts`, which holds the WebAssembly build to the parity
-  fixture, `scripts/engine-charts.test.ts`, `scripts/engine-indicators.test.ts` (the engine's own indicators), and
-  `scripts/engine-research.test.ts` (the research pages). A script or test that computes an indicator starts the
+  fixture, `scripts/engine-charts.test.ts`, `scripts/engine-indicators.test.ts` (the engine's own indicators),
+  `scripts/engine-research.test.ts` (the research pages) and `scripts/one-library.test.ts` (no indicator maths outside
+  the door). A script or test that computes an indicator starts the
   engine first (`engineOnNode()`), or gets nothing.
 - Check on prod: `verify-prod.yml what=onesource` (Charts' readings against the alerts'). `what=indicators`, Charts'
   TypeScript against the engine on prod's bars, was retired with the TypeScript (step 8 part 1).

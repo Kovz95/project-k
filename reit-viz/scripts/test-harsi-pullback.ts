@@ -2,8 +2,7 @@
 // parity with the Charts HARSI candles, weekly flip timing, no lookahead,
 // the Universal Screener detector and the MTF Deciles Today "pullback" field.
 // Run from reit-viz/: npx tsx --tsconfig tsconfig.json scripts/test-harsi-pullback.ts
-import { harsiCompute, harsiCandleColors } from "../client/src/lib/engine/charts";
-import { haCandlesOfLine } from "../client/src/lib/indicatorRegistry";
+import { computeHeikinAshi, harsiCompute, harsiCandleColors } from "../client/src/lib/engine/charts";
 import {
   harsiPullbackSeries, harsiCandleSeries, pullbackEvents, chartsHarsiOpts, runHarsiDeciles,
   PULLBACK_RULES, PULLBACK_FRESH_BARS, PULLBACK_RSI_LENGTH, harsiDailyWeekly, ownHistoryDeciles,
@@ -38,14 +37,14 @@ function walk(n: number, seed: number, drift = (_i: number) => 0): DecileTickerI
 const sliceInp = (inp: DecileTickerInput, k: number): DecileTickerInput => ({ ...inp, dates: inp.dates.slice(0, k), closes: inp.closes.slice(0, k), highs: inp.highs.slice(0, k), lows: inp.lows.slice(0, k) });
 const eq = (a: ArrayLike<number | null>, b: ArrayLike<number | null>, k = Math.min(a.length, b.length)) => { for (let i = 0; i < k; i++) if (a[i] !== b[i]) return i; return -1; };
 
-// 1. Colour parity with the Charts candles (indicatorRegistry.haCandlesOfLine), daily and weekly bars.
+// 1. Colour parity with the Charts candles (the door's computeHeikinAshi of the RSI line), daily and weekly bars.
 for (const seed of [1, 2, 3]) {
   const inp = walk(900, seed);
   for (const len of [14, 7]) {
     const out = harsiCompute(inp.closes, inp.highs, inp.lows, chartsHarsiOpts(len));
     const pts: { time: string; value: number }[] = [];
     out.rsi.forEach((v, i) => { if (v != null && Number.isFinite(v)) pts.push({ time: inp.dates[i], value: v }); });
-    const charts = new Map(haCandlesOfLine(pts).map((c) => [c.time, c.close > c.open ? 1 : c.close < c.open ? 0 : -1]));
+    const charts = new Map(computeHeikinAshi(pts).map((c) => [c.time, c.close > c.open ? 1 : c.close < c.open ? 0 : -1]));
     const mine = harsiCandleColors(out.rsi);
     let bad = 0, n = 0;
     inp.dates.forEach((d, i) => { const c = charts.get(d); if (c === undefined || c === -1) return; n++; if (mine[i] !== c) bad++; });

@@ -84,34 +84,7 @@ test("no research file loads Charts' TypeScript on demand", () => {
 });
 
 // ── Private copies ──────────────────────────────────────────────────────────────────────────────────────────────────
-
-/** An indicator's arithmetic, as the copies wrote it. */
-const FORMULAS: { what: string; re: RegExp }[] = [
-  { what: "Wilder's RSI averages", re: /\bavg(?:Gain|Loss)\b/ },
-  { what: "an EMA's smoothing factor", re: /\b2\s*\/\s*\(\s*[\w.]+\s*\+\s*1\s*\)/ },
-  { what: "a true range", re: /Math\.max\(\s*[\w.[\]]+\s*-\s*[\w.[\]]+\s*,\s*Math\.abs\([^()]*-[^()]*\)\s*,\s*Math\.abs\(/ },
-];
-/** Files that hold one, each with why. */
-const FORMULA_OK: Record<string, string> = {
-  "client/src/lib/eventStudy.ts": "avgLoss is a study's average losing return, not an RSI",
-  "client/src/lib/hints/maCrossover.ts": "help text: says how an EMA weighs its bars",
-};
-
-test("no research file computes an indicator with a copy of its own", () => {
-  const bad: string[] = [];
-  const used = new Set<string>();
-  for (const f of CLIENT) {
-    if (CHARTS_TS.test(f)) continue;
-    const src = read(f);
-    for (const { what, re } of FORMULAS) {
-      if (!re.test(src)) continue;
-      if (FORMULA_OK[f]) used.add(f);
-      else bad.push(`${f}: ${what}`);
-    }
-  }
-  assert.deepEqual(bad, [], "compute these through @/lib/engine/charts");
-  assert.deepEqual(Object.keys(FORMULA_OK).filter((f) => !used.has(f)), [], "no longer hold a formula: remove them from FORMULA_OK");
-});
+// No file of the app's (research or not) computes an indicator with a copy of its own: scripts/one-library.test.ts.
 
 // ── Threads ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -586,6 +559,53 @@ test("Pair Rank's RSI judge is the engine's RSI, and has no reading where the ra
     assert.ok(frozen.every((v) => v === 0));
     assert.deepEqual(Array.from(engineSeries("rsi(timeperiod=14)", frozen), Number.isNaN), new Array(frozen.length).fill(true), "E1");
     assert.deepEqual([rsi.score(frozen, rsi.defaults).s, rsi.score(frozen, rsi.defaults).conf], [0, 0], "a frozen ratio: no reading, not 50");
+  } finally {
+    C.chartsEngine(was);
+  }
+});
+
+// Step 8 part 3: the breakout judge and the trend gate read the engine's Aroon and efficiency ratio. Each reads what the
+// judge's own scan read, to the bit, so Daily and Direction Ranks keep their recipes (and their histories). The scans
+// below are the judges' old code, the reference.
+test("Pair Rank's breakout and trend gate read the engine's Aroon and efficiency ratio, to the bit", () => {
+  const scanDonch = (x: Float64Array, p: Record<string, number>) => {
+    const n = x.length; const L = p.win | 0;
+    if (n < L + 5) return { s: 0, conf: 0, why: "short history" };
+    let hi = -Infinity, lo = Infinity, iHi = -1, iLo = -1;
+    for (let i = n - L; i < n; i++) { if (x[i] >= hi) { hi = x[i]; iHi = i; } if (x[i] <= lo) { lo = x[i]; iLo = i; } }
+    const sinceHi = n - 1 - iHi, sinceLo = n - 1 - iLo;
+    return { s: Math.exp(-sinceHi / p.tau) - Math.exp(-sinceLo / p.tau), conf: 1, why: `${L}-bar high ${sinceHi}b ago · low ${sinceLo}b ago` };
+  };
+  const scanGate = (x: Float64Array, p: Record<string, number>) => {
+    const n = x.length, w = Math.max(p.bpd > 0 && p.bpd < 1 ? 4 : 10, p.win | 0);
+    if (n < w + 1) return { s: 0, conf: 0, why: "short history" };
+    let path = 0; for (let i = n - w; i < n; i++) path += Math.abs(x[i] - x[i - 1]);
+    const er = path > 0 ? Math.abs(x[n - 1] - x[n - 1 - w]) / path : 0;
+    let g = Math.min(1, Math.max(0, (er - p.lo) / Math.max(1e-9, p.hi - p.lo)));
+    if (p.invert) g = 1 - g;
+    return { s: 0, conf: g, why: `ER ${Math.round(er * 100) / 100}${p.invert ? " (chop)" : ""}` };
+  };
+  const was = C.chartsOnEngine();
+  try {
+    C.chartsEngine(true);
+    const { series } = pairLegs();
+    const xs = [alignedLogRatio(series[0], series[1], null), alignedLogRatio(series[1], series[2], null), alignedLogRatio(series[0], series[FX.length], null)];
+    const donch = getJudge("donch")!, gate = getJudge("gateTrend")!;
+    let frozen = 0;
+    for (const x0 of xs) for (let end = 30; end <= x0.length; end += 23) {
+      const x = x0.subarray(0, end);
+      for (const win of [1, 2, 3, 21, 126]) {
+        const p = { ...donch.defaults, win };
+        const want = scanDonch(x, p);
+        assert.deepEqual(donch.score(x, p), want, `breakout, ${end} bars, win ${win}`);
+        if (x0 === xs[2] && /high 0b ago · low 0b ago/.test(want.why)) frozen++;
+      }
+      for (const win of [4, 21, 126]) for (const bpd of [0, 0.2]) {
+        const p = { ...gate.defaults, win, bpd };
+        assert.deepEqual(gate.score(x, p), scanGate(x, p), `trend gate, ${end} bars, win ${win}, bpd ${bpd}`);
+      }
+    }
+    assert.ok(frozen > 10, "a frozen ratio (E1: Aroon has no reading) reads its high and low as the last bar");
   } finally {
     C.chartsEngine(was);
   }

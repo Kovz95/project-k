@@ -23,7 +23,7 @@ const CSS_COLS = {
   distance: { label: "Similarity distance", hint: { does: "Distance between that date's signal z-scores and today's.", read: "Lower = more similar." } },
   fwd1M: CSS_FWD("1M"), fwd3M: CSS_FWD("3M"), fwd6M: CSS_FWD("6M"), fwd1Y: CSS_FWD("1Y"),
 };
-import { computeRealizedVol, onSeries, wilderRSI } from "@/lib/engine/charts";
+import { computeRealizedVol, onSeries, smaSeries, wilderRSI } from "@/lib/engine/charts";
 import { barKey, isPeriodComplete } from "@shared/barMode";
 import { holidayCalendarFor, type HolidayFn } from "@shared/usMarketCalendar";
 
@@ -73,16 +73,9 @@ const SIGNAL_KEYS: SignalKey[] = [
 
 // ── Indicator math helpers (bundle rq / nq / wqe / Sqe / kqe / O2) ───────────
 
-/** Simple moving average over window `period` (bundle rq). */
+/** Simple moving average over window `period` (bundle rq): the engine's, NaN where it has none. */
 function simpleMovingAverage(values: number[], period: number): number[] {
-  const out = new Array(values.length).fill(NaN);
-  let sum = 0;
-  for (let i = 0; i < values.length; i++) {
-    sum += values[i];
-    if (i >= period) sum -= values[i - period];
-    if (i >= period - 1) out[i] = sum / period;
-  }
-  return out;
+  return smaSeries(values, period).map((v) => v ?? NaN);
 }
 
 /** Trailing `period`-bar percentage return (bundle nq). */
