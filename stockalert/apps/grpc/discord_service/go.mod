@@ -23,10 +23,12 @@ require (
 	golang.org/x/sys v0.31.0 // indirect
 	golang.org/x/text v0.29.0 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20250324211829-b45e905df463 // indirect
+	stockalert/calendar v0.0.0 // indirect
 	stockalert/indicator v0.0.0 // indirect
 )
 
 replace (
+	stockalert/calendar => ../../../calendar
 	stockalert/database => ../../../database
 	stockalert/discord => ../../../discord
 	stockalert/expr => ../../../expr
