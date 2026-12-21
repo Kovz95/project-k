@@ -1,7 +1,7 @@
 // Direction Ranks (docs/signal-performance-and-direction-ranks-plan.md §6): scoring, places, pairs,
 // finished bars, the schedule, the record. Run:
 //   npx tsx --tsconfig tsconfig.json --test scripts/direction-ranks.test.ts
-import test from "node:test";
+import test, { before } from "node:test";
 import assert from "node:assert/strict";
 import {
   DIR_WINDOW, agreeOf, averageOf, buildDirPanel, capPerStock, dayKey, directionOf, groupBar, isDirectionGroupKey, pairRows, pairScoresAt, placesOf, ratioTo, scoresAt, seriesTo,
@@ -11,6 +11,12 @@ import { finishedHourly, healSplits, hourlyEnd } from "../client/src/lib/directi
 import { directionStats, weeksApart, type PastList } from "../client/src/lib/directionRecord";
 import { dueSlot, minutesToNext, settledDay } from "../server/directionRanks/schedule";
 import { pairAt, weekKey } from "../client/src/lib/pairRank";
+import { engineOnNode } from "../server/engine";
+
+// Indicators are the alert engine's (lib/engine/charts, one-indicator-library step 8): they compute only where it is on.
+before(async () => {
+  await engineOnNode();
+});
 
 /** Seeded noise, so a failure repeats. */
 const rng = (seed: number) => () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32; };

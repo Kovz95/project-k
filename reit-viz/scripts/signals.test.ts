@@ -5,13 +5,19 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { before } from "node:test";
 import { signalFamily, signalLabel, signalName } from "../shared/signalNames";
 import { clusteredT, firstOfEachRun, headline, histogram, horizonStats, median, observe, verdict, type HorizonStats, type Observation, type SignalFireRow } from "../shared/signalStats";
 import { dashboardSignals, signalDetail, signalStocks, signalTable, unpack, verdicts } from "../server/stockAlerts/signals/compute";
 import { SignalReadStore } from "../server/stockAlerts/signals/reads";
 import { trendReader, type DailyCloses, type Trend, type TrendOf } from "../server/stockAlerts/signals/trend";
 import { stackSignals } from "../client/src/stock-alerts/viz/signals/activity";
+import { engineOnNode } from "../server/engine";
+
+// Indicators are the alert engine's (lib/engine/charts, one-indicator-library step 8): they compute only where it is on.
+before(async () => {
+  await engineOnNode();
+});
 
 const close = (a: number | null | undefined, b: number, eps = 1e-9) => assert.ok(a != null && Math.abs(a - b) < eps, `${a} is not ${b}`);
 

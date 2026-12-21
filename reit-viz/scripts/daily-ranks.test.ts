@@ -1,6 +1,6 @@
 // Daily Ranks, the pure parts (docs/daily-ranks-plan.md). Hermetic: made-up prices, no network.
 //   npx tsx --tsconfig tsconfig.json --test scripts/daily-ranks.test.ts
-import test from "node:test";
+import test, { before } from "node:test";
 import assert from "node:assert/strict";
 import { aggregate, assembleMatrix, buildPanel, extraPanelsFor, judgeSeriesKey, orderByScore, pairCount, scorePairChunk, scorePairsAtDates, type JudgeSeries } from "../client/src/lib/pairRank";
 import { DAILY_METHODS, aloneRanks, averageDays, cashReading, cashSpecs, judgingOf, normalizeSetupSpec, poolGroups, rankGroup, readingOf, setupHash, type DailyMethod, type DailySetupSpec } from "../client/src/lib/dailyRank";
@@ -10,6 +10,12 @@ import { nextEveningRun } from "../server/dailyRanks/schedule";
 import { groupKey, listsFor, sidesWith, type PlaceList } from "../client/src/lib/dailyPlaces";
 import { CONSENSUS, DAILY, agreementOverTime, agreementWith, buildRun, headToHead, pctOf, ranksByModel, runHas, withDaily, type DailyDay } from "../client/src/lib/vsModels";
 import { aloneRecord, expectedModel, expectedMove, nextReturn, pairRecord, type ScoredDay } from "../client/src/lib/dailyRankRecord";
+import { engineOnNode } from "../server/engine";
+
+// Indicators are the alert engine's (lib/engine/charts, one-indicator-library step 8): they compute only where it is on.
+before(async () => {
+  await engineOnNode();
+});
 
 let seed = 9;
 const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return (seed + 0.5) / 4294967296; };
