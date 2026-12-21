@@ -1,8 +1,8 @@
 # The last indicator gaps: five that differ, twelve that can't be alerted on, two price sources
 
 Status: 2026-12-20. Step 4 is live: part 1 (Fractal Trendlines, PR #132) and part 2 (Heikin-Ashi and Fibonacci,
-PR #133), §8. Step 5 parts 1 (CUSUM, PR #134) and 2 (Bases, PR #135) are live; part 3 (HARSI MTF's deciles, with each
-bar's date in the browser's engine) and part 4 (Major Levels), which ends step 5, are in PRs. Step 1 (gap 3) is live (PR #55, §8); step 2 (gap 5, measure) is live (PR #58, §8), with Australia's dates, Anzac Day, Chile's stand-ins and the alert database's split histories fixed, and Mexico's and Argentina's closes left as they are. Step 3 is replaced by `one-price-source-plan.md` (2026-12-17: FMP for every bar, full history, the same start everywhere); steps 4–7 follow it, on the one store. It follows `indicator-set-parity-plan.md`, whose nine steps are live.
+PR #133), §8. Step 5 parts 1 (CUSUM, PR #134), 2 (Bases, PR #135) and 3 (HARSI MTF's deciles, with each bar's date in
+the browser's engine, PR #136) are live; part 4 (Major Levels), which ends step 5, is in a PR. Step 1 (gap 3) is live (PR #55, §8); step 2 (gap 5, measure) is live (PR #58, §8), with Australia's dates, Anzac Day, Chile's stand-ins and the alert database's split histories fixed, and Mexico's and Argentina's closes left as they are. Step 3 is replaced by `one-price-source-plan.md` (2026-12-17: FMP for every bar, full history, the same start everywhere); steps 4–7 follow it, on the one store. It follows `indicator-set-parity-plan.md`, whose nine steps are live.
 That plan's list (`shared/indicatorCatalog.json`) still has three kinds of gap:
 - 5 `differs` entries (gap 3);
 - 12 `never` entries (gap 4);
@@ -684,7 +684,7 @@ entry goes from `never` to `same`.
 - **On prod after the deploy (23:10 UTC):** `what=indicators` ran the 11 cases on 1,316,613 bars, 0 differ (112 `same`
   entries); `what=onesource` agrees; the checker passed 167/167 with no writes.
 
-### Step 5 part 3 (gap 4, batch 2: HARSI MTF's deciles), 2026-12-20: built
+### Step 5 part 3 (gap 4, batch 2: HARSI MTF's deciles), 2026-12-21: live (PR #136)
 
 Charts' HARSI MTF Deciles in its Own history mode is the alert engine's `harsi_decile` (its daily line) and
 `harsi_week_decile` (its weekly line), `stockalert/indicator/harsi_decile.go`, Charts' numbers to the bit. The list's
@@ -722,6 +722,14 @@ went with the one-price-source plan, which gave every alert every stored bar.
   intraday). Each test fails on its mutation (ties counted whole, a day reading its own week, no pass-through on weeks).
   `alert-indicator` computes the weekly line in the browser's engine on daily bars, and `engine` holds `engineDays`.
   The frozen-price test's bars and the draw test's carry days now, so every function that reads dates is in them.
+- **The first deploy failed (00:15 UTC) in the images**, with nothing restarted: `indicator` now imports
+  `calendar/periods`, and the images build each app without `go.work`, through its go.mod's `replace` lines (a
+  dependency's aren't read). Five modules that build `indicator` had none for `calendar`; CI built with `go.work`,
+  which hid it. #139 added them, and both Go jobs now build each image's module (and `engine_wasm`) with
+  `GOWORK=off`.
+- **On prod after the deploy (00:36 UTC, with #139):** `what=indicators` ran the 7 cases on 1,044,330 bars, 0 differ
+  (113 `same` entries, the known differences unchanged); `what=onesource` agrees; the checker passed 167/167 with no
+  writes.
 
 ### Step 5 part 4 (gap 4, batch 2: Major Levels), 2026-12-21: built
 

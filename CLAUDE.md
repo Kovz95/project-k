@@ -17,7 +17,9 @@ Both run on the same Vultr box (45.63.20.126).
 A push to `main` deploys production. Since P8 Step 3 one workflow deploys
 both apps: `.github/workflows/deploy-stack.yml`. Docs-only (`*.md`,
 `reit-viz/docs/`) and workflow-only pushes don't deploy.
-- It runs Go tests, and viz's type-check, tests and build.
+- It runs Go tests, and viz's type-check, tests and build. It also builds each image's Go module with
+  `GOWORK=off`, as its Dockerfile does: a module that starts importing another needs that one's `replace` line in
+  every go.mod that builds it (#136's first deploy failed on one).
 - It ships `stockalert/` and the viz release, backs up viz's data, then runs
   `docker-compose build` and `up -d` with the `viz` profile.
 - A viz that fails its health check is replaced by the previous image.
