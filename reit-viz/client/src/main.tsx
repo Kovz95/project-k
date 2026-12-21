@@ -7,7 +7,7 @@ import "./stock-alerts/shell/alertSiteHome";
 // next: the data mode, before anything reads browser storage (see file)
 import { checkBootDataMode } from "./lib/dataModeBoot";
 import { startDataModeWatch } from "./lib/dataMode";
-import { startDataRefreshWatch } from "./lib/dataRefresh";
+import { recomputeOpenPage, startDataRefreshWatch } from "./lib/dataRefresh";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./index.css";
@@ -15,7 +15,7 @@ import "./lib/theme"; // keeps the <html> dark/light class in sync after the ind
 import { installFreezeRecorder } from "./lib/freezeRecorder";
 import { API_BASE } from "./lib/queryClient";
 import { installClassOverrideSync } from "./lib/classOverrideSync";
-import { startChartsEngine } from "./lib/engine/chartsBoot";
+import { chartsEngineState, startChartsEngine } from "./lib/engine/chartsBoot";
 import { isPhoneApp } from "./lib/phoneApp";
 import { isInboxPopout } from "./lib/popout";
 
@@ -85,12 +85,18 @@ startDataRefreshWatch();
 // Reclassifications refresh pages already built (lib/classOverrideSync).
 installClassOverrideSync();
 
-// Charts' indicators are the alert engine's (lib/engine/charts, docs/one-indicator-library-plan.md step 3). It loads
-// while the page starts, and the first render waits for it at most half a second (the plan's G1: first load no more
-// than 0.5 s slower), so charts draw the engine's numbers from the start; one that drew before it arrived draws again
-// (useChartsEngineRev). The phone app and the Inbox pop-out draw no indicators and don't load it.
-const ENGINE_WAIT_MS = 500;
+// Every indicator is the alert engine's (lib/engine/charts, docs/one-indicator-library-plan.md steps 3 and 8), with no
+// TypeScript behind it. It loads while the page starts (about 50 ms once downloaded), and the first render waits until
+// it has started or failed, at most ENGINE_WAIT_MS on a slow network. A chart drawn before it arrived draws again
+// (useChartsEngineRev), and the page computes again (recomputeOpenPage), as what computed before it had no
+// indicators. The phone app and the Inbox pop-out draw no indicators and don't load it.
+const ENGINE_WAIT_MS = 4000;
+let rendered = false;
 const engine = isPhoneApp || isInboxPopout ? Promise.resolve() : startChartsEngine();
+void engine.then(() => {
+  if (rendered && chartsEngineState() === "on") recomputeOpenPage();
+});
 void Promise.race([engine, new Promise((r) => setTimeout(r, ENGINE_WAIT_MS))]).then(() => {
+  rendered = true;
   createRoot(document.getElementById("root")!).render(<App />);
 });

@@ -74,6 +74,15 @@ async function check(): Promise<void> {
   }
 }
 
+/** The open page computes again from what it has: its own loads (useDataRev) and react-query's, nothing dropped and
+ *  nothing said. For an indicator engine that came on after the first render (main.tsx): what the page computed before
+ *  it had no indicators, as there is no TypeScript behind them (one-indicator-library step 8). */
+export function recomputeOpenPage(): void {
+  rev++;
+  for (const fn of [...subs]) fn();
+  void queryClient.invalidateQueries();
+}
+
 /** Check when the tab is shown, and every few minutes while it is. */
 export function startDataRefreshWatch(intervalMs = 5 * 60_000): void {
   if (isPhoneApp || isInboxPopout) return; // no workbook data on these

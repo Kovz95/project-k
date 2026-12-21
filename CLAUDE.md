@@ -149,7 +149,8 @@ first line still names the Next file they came from. How it fits together:
     `stockalert/expr/testdata/indicator_parity.json` holds the line Charts draws for 176 engine expressions, from Charts'
     own code (`scripts/indicator-parity-fixture.ts --write`), and `indicator_parity_test.go` fails when the engine's
     numbers don't fit an entry's status. After changing an indicator on either side, rewrite it and run both
-    (`indicator-parity` is the Charts side).
+    (`indicator-parity` is the Charts side). Since one-indicator-library step 8 Charts' code computes with the engine, so
+    the file proves the list's `draw` and the code around the engine (hand-off, registry, the tools still in TypeScript).
     An entry's `draw` is how an engine expression becomes its first Charts indicator: each setting's engine position,
     default and keywords, and which of Charts' lines each function is. The hand-off (`viz/condition-indicators.ts`) and
     the scan view (`viz/scan-presets.ts`) read only that, and draw only `same` entries. `stockalert/expr/catalog_draw_test.go`
@@ -600,12 +601,17 @@ Similar Setups' features (below); part 3 puts Pair Rank and the ranks built on i
 - A frozen price has no reading in the engine (E1, `stockalert/indicator/frozen.go`; live in alerts since 2026-12-17).
   Charts leaves a gap there for what it draws with the engine; the rest (step 3 part 2) still holds a value.
 - **Charts on the engine** (step 3): `client/src/lib/engine/charts.ts` is Charts' door.
-  - It has the same function names and shapes as Charts' TypeScript (`indicators.ts`, `quantIndicators.ts`,
+  - It has the same function names and shapes as Charts' old TypeScript (`indicators.ts`, `quantIndicators.ts`,
     `candleIndicators.ts`, `maEngine.ts`, `harsi.ts`, `harsiAlert.ts`, `trendTemplate.ts`; Indicator Response's are
-    `responseAnalogLine` and `responseAnalogDetailOnBars`). Each gives the engine's line when `chartsEngine(true)` is on in that thread,
-    else the TypeScript's.
-  - The browser's main thread turns it on in `main.tsx` → `chartsBoot.ts`. The first render waits for it at most
-    0.5 s; a chart drawn before redraws through `chartsRev.ts`'s `useChartsEngineRev`.
+    `responseAnalogLine` and `responseAnalogDetailOnBars`), and nothing behind them but the engine (step 8 part 1,
+    2026-12-21): those modules keep only types, settings and labels. A thread where the engine isn't on
+    (`engineOnInThread` sets `chartsEngine(true)`) gets no line, and Pair Rank's `kernelLines` refuses.
+  - The browser's main thread turns it on in `main.tsx` → `chartsBoot.ts`. The first render waits until it has started
+    or failed (at most 4 s, on a slow network; 0.5 s before step 8, when the TypeScript stood in). A chart drawn before
+    redraws through `chartsRev.ts`'s `useChartsEngineRev`, and the page computes again (`recomputeOpenPage`,
+    `lib/dataRefresh.ts`). A page where it failed shows `EngineOffBanner` (the reason, and Reload).
+  - `responseAnalog.ts` keeps `responseAnalogDetailAt` for the legs panel (the reversal, median and ratio the engine's
+    records lack); `engine-charts` holds its legs to the engine's.
   - **Research (step 4 part 1):** research code computes every indicator through the door too, never with a copy of
     its own or Charts' TypeScript.
     - A research worker wraps its handler in `onEngine(...)` (`lib/engine/worker.ts`): the engine starts there once,
@@ -632,7 +638,7 @@ Similar Setups' features (below); part 3 puts Pair Rank and the ranks built on i
     price candles (`harsi_charts`, which gives the RSI, %K, %D and candles in one call, the registry's lines to the
     bit), `harsiLiveRsi` (the deciles' live week, `harsi_charts_rsi_live`), `harsiCandleColors` (`line_ha_colors`),
     `computeMaSlopeSeries` (`ma_slope_series`) and `gradeTrendTemplate` (`trend_template_parts`). `engine-research`
-    holds each to its TypeScript on the fixture's series; only E1 may differ.
+    holds each to its stored numbers on the fixture's series (written while the TypeScript agreed but for E1).
     - Batch B: Similar Setups' 95 features (`computeFeatures`, read by Similar Setups, the Setups Screener and its
       nightly screen alerts) are one `setup_features(keys='…', has_open=…)` call, a column a feature, with the
       benchmark's closes as `extra` (`stockalert/indicator/setup_features.go`). Each indicator a feature reads is the
@@ -655,9 +661,10 @@ Similar Setups' features (below); part 3 puts Pair Rank and the ranks built on i
       midpoint), on both sides: its colour came from rounding.
   - ChartPane, MiniChart, `indicatorRegistry.ts` and `bandIndicators.ts` import from it; a source test fails on the old
     imports.
-  - Tests: `engine-charts` runs 285 calls on the fixture's series. Every difference must be a warm-up, E1, or listed
-    with why in `scripts/charts-engine-cases.ts`. Indicator Response's are proved to be its input's on each series
-    (`FROM_INPUT`: Charts' own code on the engine's input draws the engine's lines). `what=indicators` runs the same comparison on prod's bars.
+  - Tests: `engine-charts` runs the calls of `scripts/charts-engine-cases.ts` on the fixture's series and holds each to
+    its stored numbers (`scripts/door-golden.ts`, `scripts/fixtures/*.golden.json`, written in step 8 while the
+    TypeScript still agreed but for warm-ups, E1 and listed differences). A number moved past 1e-9 of its line's scale
+    fails; after a change made on purpose, rewrite them with `GOLDEN_WRITE=1` and say why in the PR.
 - The engine's window statistics are made for WebAssembly's costs (`stockalert/indicator/window.go`): sorted windows,
   sliding highs and lows (`highest` and `lowest` too), sums unrolled in their old order. `window_test.go` holds them to the old functions
   bit for bit, a zero's sign aside. A new rolling function should use them: Charts' bar is no indicator more than
@@ -677,9 +684,8 @@ Similar Setups' features (below); part 3 puts Pair Rank and the ranks built on i
   `harsi_charts_d` (`harsi_charts.go`); the alert version's candle is `harsi_open`, `harsi_high`, `harsi_low` beside
   `harsi_close` (no reading in the RSI's warm-up). "HARSI (alert version)" draws from the bars `harsiAlertStarts`
   (`lib/harsiAlert.ts`) names.
-- Charts' SAR and Williams %R are TA-Lib's arithmetic step for step, so a tie on cent prices goes the engine's way;
-  `engine.test` holds them to the engine bit for bit. The parity fixture's cent-priced set (`tickSeries`) is there for
-  ties.
+- A tie on cent prices (SAR touched by a low, a close at %R's window low) goes TA-Lib's way, the engine's; the parity
+  fixture's cent-priced set (`tickSeries`) is there for ties.
 - **The engine's own indicators** (part 3b): the 39 the engine had and Charts didn't (MFI, VIDYA, Fisher, Klinger,
   Trend Magic, the trendlines…) are Charts indicators, made by `client/src/lib/engineIndicators.ts` from their list
   entries' `draw` and `panel` (labels, limits, line names, levels). There is no TypeScript for them: each line is the
@@ -692,10 +698,10 @@ Similar Setups' features (below); part 3 puts Pair Rank and the ranks built on i
   on one that doesn't).
 - Tests: `npx tsx --tsconfig tsconfig.json --test scripts/engine.test.ts`, which holds the WebAssembly build to the parity
   fixture, `scripts/engine-charts.test.ts`, `scripts/engine-indicators.test.ts` (the engine's own indicators), and
-  `scripts/engine-research.test.ts` (the research pages).
-- Check on prod: `verify-prod.yml what=indicators` (`scripts/indicators-check.ts`; `--local` runs on the fixture's
-  bars). It compares Charts' TypeScript with the engine on prod's bars, the parity fixture's expressions and then
-  Charts' own calls, and prints counts only.
+  `scripts/engine-research.test.ts` (the research pages). A script or test that computes an indicator starts the
+  engine first (`engineOnNode()`), or gets nothing.
+- Check on prod: `verify-prod.yml what=onesource` (Charts' readings against the alerts'). `what=indicators`, Charts'
+  TypeScript against the engine on prod's bars, was retired with the TypeScript (step 8 part 1).
 
 ## Local
 
