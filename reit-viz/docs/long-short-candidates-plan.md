@@ -167,6 +167,7 @@ since added" to each position, so names found here can be judged by how they act
 | Phase | Scope | Size |
 |---|---|---|
 | **F1** | Part A: the Charts switch on the matrix tab (cells, margins, corner leg chart, hover, click, sort) and the judge settings | ~1 day |
+| **F1b** _(proposed 2026-12-21, §12)_ | The whole book against itself in the Charts view, in rank order | ~0.5 day |
 | **F2** | Part B: the Find tab (both sides, threshold, chart strips, small-multiples view, Add to Book, practical columns, "vs other leg since added") | ~1.5 days |
 | **F3** | The test (§4), its results in §10, and the line on the Find tab | ~1 day |
 | **F4** _(optional)_ | The cheap or rich for growth filter (§3.4) | ~0.5 day |
@@ -268,3 +269,39 @@ _Not run yet._
   calls, tallies and tiles, the sparkline's move against the closes, weekly and both, the order, the Correlation view,
   the remembered view, no console errors.
 
+## 12. The whole book against itself, ranked (F1b, proposed 2026-12-21)
+
+The ask: "a grid that looks at my long and my short book and then makes all the comparisons and then ranks them … or
+maybe daily ranks or weekly ranks already do this?"
+
+**What already does it:**
+- **Daily Ranks with the group "My Book"** (the setup editor's one-click button; longs and shorts together). Every night it
+  compares every pair of the book with Pair Rank's judge and turns that into a list 1…N: each name's won–lost, its own
+  reading against cash, suggested sizes and a record. The Book then shows each name's place in its "Daily rank" column,
+  marked "against you" when the list argues with your side (`lib/dailyPlaces.sidesWith`). It is a table, made only for a
+  saved setup, once a night.
+- **Pair Rank** does the same on demand for any scope.
+- **Weekly Ranks** is different: your own order (drag and pins), compared with the models. It doesn't compare charts.
+
+**What's missing** is seeing the comparisons themselves, live, as one grid in rank order.
+
+**The proposal:** the Charts view gets the shape switch the Correlation view already has: **Longs × shorts | Whole book**.
+- **Whole book** puts every name against every other, with rows and columns in rank order. The rank is Daily Ranks' own:
+  the mean pair score through `rankGroup`'s aggregation (`lib/dailyRank.ts`). For the same judging, it gives the order the
+  nightly list would give from today's close (without its five-day average).
+- **Four blocks**, as in the Correlation view:
+  - long ÷ short: what F1 shows;
+  - long ÷ long: which of your longs is strongest;
+  - short ÷ short: which of your shorts is weakest;
+  - short ÷ long: F1's charts upside down, drawn lighter.
+- **Each row** shows its place, its wins out of N − 1, and "against you" by Daily Ranks' rule (`sidesWith`): a long that
+  loses to the rest of the book on balance, or a short that beats it.
+- **Daily Ranks' newest place** sits beside each name when a My Book list exists, so the live grid and the nightly list
+  can be compared.
+- **Compute:** n(n − 1)/2 charts, one Pair Rank tile (a 40-name book is 780 charts, well under a second).
+- **Caveat on the page:** Daily Ranks' P0 found no way of judging that predicted returns, and the page says so.
+
+**Questions:**
+1. Should the rank be Daily Ranks' own (recommended: the same order as the nightly list) or plain wins?
+2. Should the mirrored short ÷ long block be shown lighter (recommended) or left blank?
+3. Should this be built before F2 (the finder)?
