@@ -1328,19 +1328,17 @@ function positives(closes: readonly { time: string; value: number }[]): { times:
 }
 
 /** Kalman Trend (adaptiveModels computeKalmanTrend): a local linear trend on the log close, its line and bands in price
- *  and its slope in % a bar, from the 10th close above 0. kalman_trend, kalman_trend_upper, kalman_trend_lower,
- *  kalman_trend_slope. */
+ *  and its slope in % a bar, from the 10th close above 0. kalman_trend_lines: kalman_trend, kalman_trend_upper,
+ *  kalman_trend_lower and kalman_trend_slope from one pass of the filter. */
 export function computeKalmanTrend(closes: adaptive.TimePoint[], windowBars: number, bandMult: number): adaptive.KalmanTrendResult {
   const out: adaptive.KalmanTrendResult = { trend: [], upper: [], lower: [], slopePct: [] };
   const { times, values } = positives(closes);
   if (!values.length) return out;
-  const args = `(window=${num(windowBars)}, band=${num(bandMult)})`;
-  const lines = [["trend", "kalman_trend"], ["upper", "kalman_trend_upper"], ["lower", "kalman_trend_lower"], ["slopePct", "kalman_trend_slope"]] as const;
-  for (const [key, fn] of lines) {
-    const v = run(fn + args, values);
-    if (!v) continue;
-    for (let i = 0; i < v.length; i++) if (Number.isFinite(v[i])) out[key].push({ time: times[i], value: v[i] });
-  }
+  const cols = barColumns(values.length, records(`kalman_trend_lines(window=${num(windowBars)}, band=${num(bandMult)})`, values));
+  (["trend", "upper", "lower", "slopePct"] as const).forEach((key, k) => {
+    const v = cols[k] ?? [];
+    for (let i = 0; i < v.length; i++) if (v[i] != null) out[key].push({ time: times[i], value: v[i] as number });
+  });
   return out;
 }
 

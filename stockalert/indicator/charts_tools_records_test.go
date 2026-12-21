@@ -59,6 +59,38 @@ func TestOwnDecilesIsTheRankItSays(t *testing.T) {
 	}
 }
 
+// kalman_trend_lines is the four kalman_trend functions, bit for bit.
+func TestKalmanTrendLinesAreTheFourFunctions(t *testing.T) {
+	data := walkOHLCV(900, 3)
+	data.Close[200] = math.NaN()
+	data.Close[201] = 0
+	for _, params := range []map[string]interface{}{{}, {"window": 20.0, "band": 1.5}, {"window": 200.0, "band": 3.0}} {
+		rows, width, err := Records("kalman_trend_lines", data, params, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for k, fn := range []func(*OHLCV, map[string]interface{}) ([]float64, error){KalmanTrend, KalmanTrendUpper, KalmanTrendLower, KalmanTrendSlope} {
+			want, err := fn(data, params)
+			if err != nil {
+				t.Fatal(err)
+			}
+			read := 0
+			for i, w := range want {
+				got := rows[i*width+k]
+				if math.IsNaN(w) != math.IsNaN(got) || (!math.IsNaN(w) && got != w) {
+					t.Fatalf("%v line %d bar %d: %v, the function %v", params, k, i, got, w)
+				}
+				if !math.IsNaN(w) {
+					read++
+				}
+			}
+			if read < 800 {
+				t.Fatalf("%v line %d: only %d readings", params, k, read)
+			}
+		}
+	}
+}
+
 // ha_candles' colours are ha_color's, and each candle holds its open and close.
 func TestHACandlesAreHAColorsCandles(t *testing.T) {
 	data := walkOHLCV(800, 5)

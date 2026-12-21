@@ -930,7 +930,9 @@ Also seen, not failures:
 
    **Part 2 batch A, as built** (2026-12-21):
    - **Kalman Trend and Change Points** draw from the engine's `kalman_trend*` and `cusum_mean` / `cusum_vol`,
-     through the door's `computeKalmanTrend` and `computeCusumChangePoints`. `adaptiveModels` keeps:
+     through the door's `computeKalmanTrend` and `computeCusumChangePoints`. Kalman's four lines come from one pass of
+     the filter, a record function (`kalman_trend_lines`, held bit for bit to the four functions): four calls cost
+     +0.94 ms on 2,500 bars, too close to G1's 1 ms. `adaptiveModels` keeps:
      - their types;
      - the pairs backtest's Kalman hedge ratio (a regression);
      - the HMM (K1).
@@ -951,6 +953,8 @@ Also seen, not failures:
      relabelled) and Kalman's slope moved by 1e-15. `go test ./expr` passes.
    - `test-harsi-axes`, a one-off check from the frequency plan, now starts the engine. It had no HARSI RSI since
      part 1.
+   - **G1** (Node, 2,500 bars, the median of 201 runs, engine against the deleted TypeScript): Kalman Trend +0.5 ms,
+     Change Points +0.5 ms, Heikin-Ashi +0.3 ms, the rank +0.04 ms.
 
 **Rough size:**
 

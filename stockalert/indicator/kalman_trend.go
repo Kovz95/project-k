@@ -114,3 +114,24 @@ func KalmanTrendLower(data *OHLCV, params map[string]interface{}) ([]float64, er
 func KalmanTrendSlope(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	return kalmanTrendRead(data, params, func(r kalmanTrendRow, _ float64) float64 { return r.slope * 100 })
 }
+
+// KalmanTrendLines: the four lines above from one pass of the filter, for the door (reit-viz lib/engine/charts.ts
+// computeKalmanTrend), which would otherwise run it once a line. A record function, one row a bar: the line, the upper
+// band, the lower band, the slope. Params: window, band.
+func KalmanTrendLines(data *OHLCV, params map[string]interface{}, _ []float64) ([]float64, int, error) {
+	rows := kalmanTrendRows(data, params)
+	band := paramFloat(params, "band", 2)
+	n := len(rows)
+	line, upper, lower, slope := NaN(n), NaN(n), NaN(n), NaN(n)
+	for i, r := range rows {
+		if math.IsNaN(r.level) {
+			continue
+		}
+		line[i] = math.Exp(r.level)
+		upper[i] = math.Exp(r.level + band*r.sd)
+		lower[i] = math.Exp(r.level - band*r.sd)
+		slope[i] = r.slope * 100
+	}
+	out, width := barRows(line, upper, lower, slope)
+	return out, width, nil
+}
