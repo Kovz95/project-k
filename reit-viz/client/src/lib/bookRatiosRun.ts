@@ -5,8 +5,8 @@ import { createSweepPool, type SweepPool } from "./sweepPool";
 import type { ChunkPayload, ChunkResult } from "./pairRank";
 import {
   LEG_BARS, SPARK_BARS, callOf, bothCall, cellsOf, legLogIndex, legPayload, minBarsOk, ratioJudge, ratioPanel, scoreTile, shapeReads, sparkOf, tilePayload,
-  wholeCells, wholePayload, wholeRank, wholeSizes,
-  type LegMember, type RatioCall, type RatioCell, type RatioJudge, type RatioLegInput, type RatioPanel, type RatioTf, type ShapeRead,
+  wholeCells, wholePayload, wholeRank, wholeSizes, findPayload, findRows, rankFind,
+  type FindRow, type FindSide, type LegMember, type RatioCall, type RatioCell, type RatioJudge, type RatioLegInput, type RatioPanel, type RatioTf, type ShapeRead,
   type WholeCell, type WholeMember, type WholeRank, type WholeSizes,
 } from "./bookRatios";
 
@@ -185,3 +185,106 @@ export async function runWholeBook(input: WholeInput): Promise<WholeResult> {
   return { members, missing, cells, sparks, shapes, rank: ranked.rows, rankTf, unranked: ranked.unranked, sizes, leg, judge, tf: input.tf, lastDate: panel.dates[panel.dates.length - 1] ?? "" };
 }
 
+// ── The finder (plan §3.2, F2) ───────────────────────────────────────────────────────────────────────────────────
+
+/** Candidates per tile: small enough to show progress and spread over the workers, large enough that the other leg's
+ *  lines are read few times. */
+export const FIND_BLOCK = 48;
+
+let findPool: SweepPool | null = null;
+function finders(): SweepPool {
+  const cores = (typeof navigator !== "undefined" && navigator.hardwareConcurrency) || 2;
+  return (findPool ??= createSweepPool(() => new Worker(new URL("../workers/pairRank.worker.ts", import.meta.url), { type: "module" }), Math.max(1, Math.min(3, cores - 1))));
+}
+
+export interface FindInput {
+  /** Prices for the other leg and every candidate. */
+  legs: RatioLegInput[];
+  side: FindSide;
+  /** The other leg, in book order: your longs for a new short, your shorts for a new long. */
+  others: string[];
+  cands: string[];
+  endDay?: number;
+  judgeId: string;
+  tf: RatioTf;
+  pass: number;
+  today: string;
+  /** Candidates per tile (FIND_BLOCK). */
+  block?: number;
+  /** Stop between blocks (a newer run started). */
+  isCancelled?: () => boolean;
+  onProgress?: (done: number, total: number) => void;
+}
+
+export interface FindResult {
+  side: FindSide;
+  /** The other leg's names with prices (the strip's charts), in book order. */
+  others: string[];
+  othersMissing: string[];
+  /** Ranked: passing first (lib/bookRatios rankFind). */
+  rows: FindRow[];
+  /** Candidates with no prices on the axis. */
+  missing: string[];
+  /** The axis the charts are drawn from (sparks are cut from it on demand). */
+  panel: RatioPanel;
+  judge: RatioJudge;
+  tf: RatioTf;
+  pass: number;
+  lastDate: string;
+}
+
+/** Null when cancelled. */
+export async function runFind(input: FindInput): Promise<FindResult | null> {
+  const judge = ratioJudge(input.judgeId);
+  const panel = ratioPanel(input.legs, input.endDay);
+  const priced = new Set(panel.labels.filter((_, i) => panel.series[i].some((v) => v === v)));
+  const others = input.others.filter((t) => priced.has(t));
+  const othersMissing = input.others.filter((t) => !priced.has(t));
+  const otherSet = new Set(others);
+  const cands = input.cands.filter((t, i, a) => priced.has(t) && !otherSet.has(t) && a.indexOf(t) === i);
+  const missing = input.cands.filter((t) => !priced.has(t));
+  const freqs: ("daily" | "weekly")[] = input.tf === "both" ? ["daily", "weekly"] : [input.tf];
+  const blocks: string[][] = [];
+  const size = Math.max(1, input.block ?? FIND_BLOCK);
+  for (let i = 0; i < cands.length; i += size) blocks.push(cands.slice(i, i + size));
+  const out: FindRow[][] = new Array(blocks.length);
+  const pool = finders();
+  let next = 0, done = 0;
+  input.onProgress?.(0, cands.length);
+  const lane = async () => {
+    while (next < blocks.length) {
+      if (input.isCancelled?.()) return;
+      const b = next++;
+      const block = blocks[b];
+      const tiles = await Promise.all(freqs.map(async (f) => {
+        const p = findPayload(panel, input.side, others, block, judge, f, input.today);
+        if (!p) return null;
+        const r = await pool.run<ChunkResult>({ type: "run", payload: p }, async () => scoreTile(p));
+        if (!r) throw new Error("The finder's charts returned nothing");
+        return r;
+      }));
+      const byFreq = (f: "daily" | "weekly") => (freqs.indexOf(f) >= 0 ? tiles[freqs.indexOf(f)] : null);
+      out[b] = findRows(input.side, others, block, judge, input.tf, byFreq("daily"), byFreq("weekly"), input.pass);
+      done += block.length;
+      input.onProgress?.(done, cands.length);
+    }
+  };
+  if (others.length) await Promise.all(Array.from({ length: Math.max(1, pool.size) }, lane));
+  if (input.isCancelled?.()) return null;
+  const rows = others.length ? rankFind(out.flat()) : [];
+  return {
+    side: input.side, others, othersMissing, rows, missing, panel, judge, tf: input.tf, pass: input.pass,
+    lastDate: panel.dates[panel.dates.length - 1] ?? "",
+  };
+}
+
+/** A finder row's small charts: each ratio's last SPARK_BARS bars (the side's way up), and their shape. */
+export function findSparks(res: FindResult, row: FindRow, withShape = false): { other: string; spark: Float64Array; shape: ShapeRead | null }[] {
+  const idx = new Map(res.panel.labels.map((l, i) => [l, i] as const));
+  const sparks = row.cells.map((c) => {
+    const [a, b] = res.side === "short" ? [c.other, row.t] : [row.t, c.other];
+    return sparkOf(res.panel.series[idx.get(a)!], res.panel.series[idx.get(b)!], res.panel.dates, SPARK_BARS).values;
+  });
+  const shapes = withShape ? shapeReads(sparks, SPARK_BARS) : null;
+  return row.cells.map((c, k) => ({ other: c.other, spark: sparks[k], shape: shapes ? shapes[k] : null }));
+}

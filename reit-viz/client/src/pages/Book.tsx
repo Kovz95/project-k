@@ -37,9 +37,10 @@ import {
   type BookBlob, type BookFreq as Freq, type BookPosition as Position, type BookSide as Side,
 } from "@/lib/bookStore";
 import { bookAsOf, bookChanges, type BookSnapshot } from "@/lib/bookHistory";
-import { cutSeries, focusPairRho, isoToDay, dayToIso, positionReturn, type BookCorrResult, type Neighbor } from "@/lib/bookCorr";
+import { cutSeries, focusPairRho, isoToDay, dayToIso, positionReturn, vsOtherLegSince, type BookCorrResult, type Neighbor, type VsLeg } from "@/lib/bookCorr";
 import { ensureSeries, runBookCorr, seriesFor, type LoadReport, type SeriesCache } from "@/lib/bookCorrLoad";
 import { BookMatrixPanel } from "@/components/book/BookMatrix";
+import { BookFind } from "@/components/book/BookFind";
 import { RATIO_HISTORY_DAYS, type RatioLegInput } from "@/lib/bookRatios";
 import { onDataCleared } from "@/lib/dataCaches";
 import { READING_LABEL, readingOf } from "@/lib/dailyRank";
@@ -296,9 +297,12 @@ export default function Book() {
   const windowBars = freq === "weekly" ? Math.max(8, Math.round(windowDays / 5)) : windowDays;
   const kernelK = Math.min(60, Math.max(10, topK) + bookSyms.length);
   const earliestAt = useMemo(() => [...vLongs, ...vShorts].reduce((m, p) => (p.at && p.at < m ? p.at : m), "9999-12-31"), [vLongs, vShorts]);
+  // Once the Find tab has been opened, the pool loads the history its ratio charts judge (lib/bookRatios), not only
+  // the correlation window: one loader, so a shorter load never replaces a longer one in the cache.
+  const [findOn, setFindOn] = useState(false);
   const runKey = useMemo(
-    () => JSON.stringify([focus, candidates, windowBars, freq, kernelK, earliestAt, asOf]),
-    [focus, candidates, windowBars, freq, kernelK, earliestAt, asOf],
+    () => JSON.stringify([focus, candidates, windowBars, freq, kernelK, earliestAt, asOf, findOn]),
+    [focus, candidates, windowBars, freq, kernelK, earliestAt, asOf, findOn],
   );
 
   const cacheRef = useRef<SeriesCache>(new Map());
@@ -320,7 +324,7 @@ export default function Book() {
     setRunning(true);
     setError(null);
     try {
-      const [focusL, candL, bars, fq, k, earliest, asOfKey] = JSON.parse(key) as [string[], string[], number, Freq, number, string, string];
+      const [focusL, candL, bars, fq, k, earliest, asOfKey, find] = JSON.parse(key) as [string[], string[], number, Freq, number, string, string, boolean];
       if (!focusL.length) { setResult(null); setResultKey(key); return; }
       const days = fq === "weekly" ? bars * 5 : bars;
       // The window ends where most names' data ends (lib/bookCorr), or on the as-of date:
@@ -334,10 +338,11 @@ export default function Book() {
       // Book names also load the history the Matrix's ratio charts judge (lib/bookRatios).
       const ratioSince = sinceForWindow(RATIO_HISTORY_DAYS, 0, end);
       const focusSince = [addedSince, candSince, ratioSince].sort()[0];
+      const poolSince = find ? [candSince, ratioSince].sort()[0] : candSince;
       const focusSet = new Set(focusL);
       const reqs = [
         ...focusL.map((sym) => ({ sym, workbook: workbookSet.has(sym), since: focusSince })),
-        ...candL.filter((s) => !focusSet.has(s)).map((sym) => ({ sym, workbook: workbookSet.has(sym), since: candSince })),
+        ...candL.filter((s) => !focusSet.has(s)).map((sym) => ({ sym, workbook: workbookSet.has(sym), since: poolSince })),
       ];
       setProgress({ done: 0, total: reqs.length, phase: "Loading prices" });
       const rep = await ensureSeries(reqs, cacheRef.current, {
@@ -406,6 +411,28 @@ export default function Book() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vLongs, vShorts, result, asOf, asOfDay]);
 
+  // Each position against the other leg since it was added (plan §4's live record): to the as-of date in a past view.
+  const vsLeg = useMemo(() => {
+    const m = new Map<string, VsLeg>();
+    const end = asOf ? asOfDay : undefined;
+    const seriesOf = (t: string) => {
+      const c = cacheRef.current.get(t);
+      return c ? cutSeries({ days: c.days, values: c.closes }, end) : null;
+    };
+    const sides: [Position[], Position[]][] = [[vLongs, vShorts], [vShorts, vLongs]];
+    for (const [list, other] of sides) {
+      const others = other.map((p) => seriesOf(p.t)).filter((x): x is NonNullable<typeof x> => !!x);
+      for (const p of list) {
+        const self = seriesOf(p.t);
+        const r = self && others.length ? vsOtherLegSince(self, others, isoToDay(p.at)) : null;
+        if (r) m.set(p.t, r);
+      }
+    }
+    return m;
+    // result: the cache fills during a run, which ends by setting a result.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vLongs, vShorts, result, asOf, asOfDay]);
+
   // The Matrix's ratio charts: each book name's price closes, as loaded.
   const ratioLegs = useMemo<RatioLegInput[]>(() => {
     const out: RatioLegInput[] = [];
@@ -417,6 +444,20 @@ export default function Book() {
     // result: the cache fills during a run, which ends by setting a result.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vLongs, vShorts, result]);
+
+  // The Find tab's charts: any pool name's price closes, as loaded.
+  const findLegsOf = useCallback((syms: string[]): RatioLegInput[] => {
+    const out: RatioLegInput[] = [];
+    for (const t of syms) {
+      const c = cacheRef.current.get(t);
+      if (c) out.push({ label: t, days: c.days, closes: c.closes });
+    }
+    return out;
+    // result: the cache fills during a run, which ends by setting a result.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [result]);
+  const subLevel = tax.keys[tax.keys.length - 1] ?? "";
+  const subOf = useCallback((t: string) => (subLevel ? classGet(t, subLevel) || null : null), [classGet, subLevel]);
 
   const neighborsOf = useCallback((sym: string, k: number): Neighbor[] => {
     const list = result?.neighbors[sym] ?? [];
@@ -504,7 +545,8 @@ export default function Book() {
     setNoteFor({ side, t });
   };
 
-  const [tab, setTab] = useState<"lookup" | "pairs" | "matrix" | "top">("lookup");
+  const [tab, setTab] = useState<"lookup" | "pairs" | "matrix" | "top" | "find">("lookup");
+  useEffect(() => { if (tab === "find") setFindOn(true); }, [tab]);
   const [compareOpen, setCompareOpen] = useState(false);
 
   return (
@@ -703,6 +745,7 @@ export default function Book() {
               pickerTickers={allTickers as any[]}
               nameOf={nameOf}
               perf={perf}
+              vsLeg={vsLeg}
               topK={topK}
               neighborsOf={neighborsOf}
               bestOtherSide={bestOtherSide}
@@ -729,7 +772,7 @@ export default function Book() {
         {/* Lookup | pairs in the book | top pairs in the pool */}
         <div className="border border-border/40 rounded">
           <div className="flex items-center gap-1 px-2 pt-1.5 border-b border-border/40">
-            {([["lookup", "Most correlated with"], ["pairs", "Pairs in my book"], ["matrix", "Long × short matrix"], ["top", "Top pairs in the pool"]] as const).map(([k, label]) => (
+            {([["lookup", "Most correlated with"], ["pairs", "Pairs in my book"], ["matrix", "Long × short matrix"], ["top", "Top pairs in the pool"], ["find", "Find a long or short"]] as const).map(([k, label]) => (
               <Hinted key={k} id={`book-tab-${k}`}><button
                 type="button"
                 onClick={() => setTab(k)}
@@ -761,6 +804,26 @@ export default function Book() {
           {tab === "matrix" && <BookMatrixPanel result={result} longs={vLongs} shorts={vShorts} nameOf={nameOf} freq={freq} hasResult={!!result}
             ratioLegs={ratioLegs} asOf={asOf} endDay={asOf ? asOfDay : undefined} dailyList={daily} />}
           {tab === "top" && <TopPairsPanel result={result} nameOf={nameOf} sideOf={sideOf} />}
+          {tab === "find" && (
+            <BookFind
+              pool={candidates}
+              longs={vLongs}
+              shorts={vShorts}
+              legsOf={findLegsOf}
+              corr={result}
+              ready={!!result && !stale && findOn}
+              waiting={bigScope && stale && !running ? "Press Run above to load this pool's prices." : ""}
+              asOf={asOf}
+              endDay={asOf ? asOfDay : undefined}
+              readOnly={readOnly}
+              nameOf={nameOf}
+              subOf={subOf}
+              subLabel={subLevel ? tax.label(subLevel) : "Sub-industry"}
+              workbook={workbookSet}
+              scopeLabel={scopeLabel}
+              onAdd={(side, sym) => { if (!readOnly) addTo(side, sym); }}
+            />
+          )}
         </div>
       </div>
 
@@ -1007,6 +1070,19 @@ function NeighborChip({ focus, nb, side, sideOf, nameOf, freq, testId, readOnly,
 
 // ── Longs / Shorts table ────────────────────────────────────────────────────
 
+/** A position against the other leg since added: + = on your side (a long ahead of the shorts, a short behind the longs). */
+function VsLegCell({ vs, side, t }: { vs: VsLeg | undefined; side: Side; t: string }) {
+  const sign = side === "long" ? 1 : -1;
+  const gap = vs ? sign * (vs.ret - vs.legRet) : NaN;
+  const other = side === "long" ? "shorts" : "longs";
+  return (
+    <td className={`px-1 py-1 text-right font-mono ${pnlClass(gap)}`} data-testid={`book-vsleg-${side}-${t}`} data-gap={Number.isFinite(gap) ? gap : ""}
+      title={vs ? `From the ${dayToIso(vs.entryDay)} close to the ${dayToIso(vs.lastDay)} close: ${t} ${fmtPct(vs.ret)}, your ${other} ${fmtPct(vs.legRet)} on average (${vs.names} name${vs.names === 1 ? "" : "s"}, each counted once). The ${side === "long" ? `${t} ÷ ${other}` : `${other} ÷ ${t}`} ratio's move, roughly.` : `No ${other} priced over the same days`}>
+      {vs ? fmtPct(gap) : "—"}
+    </td>
+  );
+}
+
 function SideCard(props: {
   side: Side;
   positions: Position[];
@@ -1016,6 +1092,8 @@ function SideCard(props: {
   pickerTickers: { ticker: string; name?: string }[];
   nameOf: Map<string, string>;
   perf: Map<string, Perf>;
+  /** Each position against the other leg since added. */
+  vsLeg: Map<string, VsLeg>;
   topK: number;
   neighborsOf: (sym: string, k: number) => Neighbor[];
   bestOtherSide: (side: Side, sym: string) => { label: string; rho: number; n: number } | null;
@@ -1051,6 +1129,7 @@ function SideCard(props: {
       case "at": return p.at;
       case "ret": return pf && Number.isFinite(pf.ret) ? sign * pf.ret : null;
       case "d1": return pf && Number.isFinite(pf.ret2) ? sign * pf.ret2 : null;
+      case "vs": { const x = props.vsLeg.get(p.t); return x ? sign * (x.ret - x.legRet) : null; }
       case "daily": return daily?.names[p.t]?.[0] ?? null;
       case "top": return neighborsOf(p.t, 1)[0]?.rho ?? null;
       case "hedge": return bestOtherSide(side, p.t)?.rho ?? null;
@@ -1109,7 +1188,8 @@ function SideCard(props: {
         <td />
         <td className={`px-1 py-1 text-right font-mono ${pnlClass(pnl)}`} data-testid="book-grouprow-pnl" data-value={Number.isFinite(pnl) ? pnl : undefined} title={priced(n.sums.ret)}>{fmtPct(pnl)}</td>
         <td className={`px-1 py-1 text-right font-mono ${pnlClass(pnl2)}`} data-testid="book-grouprow-pnl2" data-value={Number.isFinite(pnl2) ? pnl2 : undefined} title={priced(n.sums.d1)}>{fmtPct(pnl2, asOf ? 1 : 2)}</td>
-        <td colSpan={(daily ? 1 : 0) + 2 + (readOnly ? 0 : 1)} />
+        {/* vs the other leg, Daily rank, Top correlated, Best hedge, and the actions. */}
+        <td colSpan={1 + (daily ? 1 : 0) + 2 + (readOnly ? 0 : 1)} />
       </tr>
     );
   };
@@ -1159,6 +1239,7 @@ function SideCard(props: {
                     ? <SortHeader label={`Since ${shortDate(asOf)}`} columnKey="d1" sort={sort} align="right" hintId="book-col-since" />
                     : <SortHeader label="1D" columnKey="d1" sort={sort} align="right" hintId="book-col-pnl1d" />}
                 </th>
+                <th className="text-right px-1 py-1 font-normal"><SortHeader label={`vs ${other}s`} columnKey="vs" sort={sort} align="right" hintId="book-col-vsleg" /></th>
                 {daily && <th className="text-right px-1.5 py-1 font-normal"><SortHeader label="Daily rank" columnKey="daily" sort={sort} align="right" hintId="book-col-daily" /></th>}
                 <th className="text-left px-1.5 py-1 font-normal"><SortHeader label={`Top ${topK} correlated`} columnKey="top" sort={sort} hintId="book-col-top" /></th>
                 <th className="text-left px-1 py-1 font-normal"><SortHeader label={side === "long" ? "Best hedge" : "Best offset"} columnKey="hedge" sort={sort} hintId="book-col-hedge" /></th>
@@ -1217,6 +1298,7 @@ function SideCard(props: {
                       data-testid={`book-pnl2-${side}-${pos.t}`}>
                       {pf ? fmtPct(sign * pf.ret2, asOf ? 1 : 2) : "—"}
                     </td>
+                    <VsLegCell vs={props.vsLeg.get(pos.t)} side={side} t={pos.t} />
                     {daily && <td className="px-1.5 py-1 text-right whitespace-nowrap" data-testid={`book-daily-${side}-${pos.t}`}><DailyCell list={daily} t={pos.t} side={side} /></td>}
                     <td className="px-1.5 py-1">
                       <div className="flex flex-wrap gap-1" data-testid={`book-top-${side}-${pos.t}`}>

@@ -5,8 +5,10 @@ import assert from "node:assert/strict";
 import {
   DEFAULT_PASS, LEG_BARS, RATIO_MIN_BARS, SPARK_BARS, bothCall, callOf, cellsOf, legLogIndex, outOfLine, passes, ratioJudge, ratioPanel, scoreTile, shapeReads, sparkOf,
   tallies, tilePayload, wholeCells, wholePayload, wholeRank, wholeSizes, type RatioCell, type RatioLegInput, type WholeMember, type WholeRank,
+  cellsUpFirst, findPayload, findRatio, findRows, rankFind, type FindRow,
 } from "../client/src/lib/bookRatios";
-import { runRatioGrid, runWholeBook } from "../client/src/lib/bookRatiosRun";
+import { findSparks, runFind, runRatioGrid, runWholeBook } from "../client/src/lib/bookRatiosRun";
+import { candidateLegRho, computeBookCorr, focusPairRho, vsOtherLegSince } from "../client/src/lib/bookCorr";
 import { engineOnNode } from "../server/engine";
 
 // The judges' moving averages are the engine's (one indicator library): they compute only where it is on.
@@ -325,3 +327,136 @@ test("whole book: the run", async () => {
   assert.deepEqual(both.rank.map((x) => x.t), r.rank.map((x) => x.t));
 });
 
+// ── The finder (plan §3.2, F2) ──────────────────────────────────────────────────────────────────────────────────
+
+const LONGS3 = [leg("L1", 0.0012, 31), leg("L2", 0.0008, 32), leg("L3", 0.001, 33)];
+const SHORTS2 = [leg("S1", -0.0008, 41), leg("S2", -0.0004, 42)];
+const CANDS = [leg("C_UP", 0.0025, 51), leg("C_FLAT", 0, 52), leg("C_DOWN", -0.002, 53), leg("C_MID", 0.0009, 54), leg("C_NEW", 0.002, 55)];
+CANDS[4] = { label: "C_NEW", days: DAYS.slice(-60), closes: prices(60, 0.002, 55) };
+
+test("finder: a new short is each long ÷ the name, a new long the name ÷ each short, as F1 scores them", () => {
+  const judge = ratioJudge("trend");
+  const panel = ratioPanel([...LONGS3, ...SHORTS2, ...CANDS]);
+  const L = LONGS3.map((x) => x.label), S = SHORTS2.map((x) => x.label), C = CANDS.map((x) => x.label);
+  // New short: the tile is the book longs × the candidates; a candidate's cells are its column.
+  const ts = scoreTile(findPayload(panel, "short", L, C, judge, "daily", TODAY)!);
+  const shortRows = findRows("short", L, C, judge, "daily", ts, null, 0.8);
+  const grid = cellsOf(L, C, judge, "daily", scoreTile(tilePayload(panel, L, C, judge, "daily", TODAY)!), null);
+  shortRows.forEach((r, k) => r.cells.forEach((c, q) => {
+    const g = grid[q * C.length + k];
+    assert.equal(c.other, L[q]);
+    assert.equal(c.call, g.call);
+    assert.ok(Math.abs(c.s - g.s) < 1e-12);
+  }));
+  assert.deepEqual(findRatio("short", "C_UP", "L1"), ["L1", "C_UP"]);
+  // New long: the candidates × the book shorts; a candidate's cells are its row.
+  const tl = scoreTile(findPayload(panel, "long", S, C, judge, "daily", TODAY)!);
+  const longRows = findRows("long", S, C, judge, "daily", tl, null, 0.8);
+  const grid2 = cellsOf(C, S, judge, "daily", scoreTile(tilePayload(panel, C, S, judge, "daily", TODAY)!), null);
+  longRows.forEach((r, k) => r.cells.forEach((c, q) => assert.equal(c.call, grid2[k * S.length + q].call)));
+  assert.deepEqual(findRatio("long", "C_UP", "S1"), ["C_UP", "S1"]);
+  // The strong name beats the shorts; the falling one is a short the longs beat.
+  const byT = (rows: FindRow[], t: string) => rows.find((r) => r.t === t)!;
+  assert.equal(byT(longRows, "C_UP").up, 2, "C_UP beats both shorts");
+  assert.equal(byT(longRows, "C_UP").pass, true);
+  assert.equal(byT(shortRows, "C_DOWN").up, 3, "every long beats C_DOWN");
+  assert.equal(byT(shortRows, "C_DOWN").pass, true);
+  assert.equal(byT(shortRows, "C_UP").pass, false, "the longs don't beat C_UP");
+  // Too little history: every chart unclear, a fail, no strength.
+  const fresh = byT(shortRows, "C_NEW");
+  assert.ok(fresh.cells.every((c) => c.thin && c.call === "unclear"));
+  assert.equal(fresh.pass, false);
+  assert.ok(Number.isNaN(fresh.strength));
+  // Strength: the average score over the judged charts.
+  const up = byT(longRows, "C_UP");
+  assert.ok(Math.abs(up.strength - (up.cells[0].s + up.cells[1].s) / 2) < 1e-12);
+});
+
+test("finder: the pass share at its edges, the ranking, and up first in the strip", () => {
+  const cell = (call: "up" | "down" | "unclear", s = 0): FindRow["cells"][number] => ({ other: "X", call, s, conf: 1, why: "", bars: 500, thin: false });
+  const row = (t: string, calls: ("up" | "down" | "unclear")[], strength: number): FindRow => {
+    const up = calls.filter((c) => c === "up").length;
+    return { t, cells: calls.map((c) => cell(c)), up, down: calls.filter((c) => c === "down").length, n: calls.length, pass: passes({ up, down: 0, n: calls.length }, 0.8), strength };
+  };
+  const ten = (u: number) => [...Array(u).fill("up"), ...Array(10 - u).fill("unclear")] as ("up" | "unclear")[];
+  assert.equal(row("A", ten(8), 0).pass, true, "8 of 10 passes at 80%");
+  assert.equal(row("B", ten(7), 0).pass, false, "7 of 10 doesn't");
+  const ranked = rankFind([row("B", ten(7), 0.9), row("A", ten(8), 0.1), row("C", ten(9), 0.2), row("D", ten(8), 0.5), row("E", ten(8), NaN)]);
+  assert.deepEqual(ranked.map((r) => r.t), ["C", "D", "A", "E", "B"], "passing first, most up, strongest, no strength last");
+  const strip = cellsUpFirst([{ ...cell("down"), other: "a" }, { ...cell("up"), other: "b" }, { ...cell("unclear"), other: "c" }, { ...cell("up"), other: "d" }]);
+  assert.deepEqual(strip.map((c) => c.other), ["b", "d", "c", "a"]);
+});
+
+test("finder: the run in blocks equals one block, daily + weekly, sparks the side's way up, and cancel", async () => {
+  const legs = [...LONGS3, ...SHORTS2, ...CANDS];
+  const base = { legs, side: "short" as const, others: ["L1", "L2", "L3", "GONE"], cands: [...CANDS.map((x) => x.label), "L2", "NOPRICE"], judgeId: "trend", tf: "daily" as const, pass: 0.8, today: TODAY };
+  const one = (await runFind({ ...base, block: 100 }))!;
+  const many = (await runFind({ ...base, block: 2 }))!;
+  assert.deepEqual(one.others, ["L1", "L2", "L3"]);
+  assert.deepEqual(one.othersMissing, ["GONE"]);
+  assert.deepEqual(one.missing, ["NOPRICE"]);
+  assert.ok(!one.rows.some((r) => r.t === "L2"), "a name on the other leg is never its own candidate");
+  assert.equal(one.rows.length, 5);
+  assert.deepEqual(many.rows.map((r) => [r.t, r.up, r.pass, r.strength]), one.rows.map((r) => [r.t, r.up, r.pass, r.strength]), "blocks change nothing");
+  assert.equal(one.rows[0].pass, true);
+  for (let k = 1; k < one.rows.length; k++) assert.ok(!(one.rows[k].pass && !one.rows[k - 1].pass), "passing names first");
+  // Sparks: long ÷ candidate for a new short, so a passing name's charts mostly end above where they started.
+  const top = one.rows[0];
+  const sp = findSparks(one, top, true);
+  assert.equal(sp.length, 3);
+  assert.ok(sp.every((x) => x.spark.length === SPARK_BARS && Math.abs(x.spark[0] - 1) < 1e-12));
+  const idx = (l: string) => one.panel.labels.indexOf(l);
+  const direct = sparkOf(one.panel.series[idx("L1")], one.panel.series[idx(top.t)], one.panel.dates, SPARK_BARS).values;
+  assert.ok(Math.abs(sp[0].spark[SPARK_BARS - 1] - direct[SPARK_BARS - 1]) < 1e-12);
+  assert.ok(sp.every((x) => x.shape && Number.isFinite(x.shape.r2)), "the shape is read for the detail view");
+  // Daily + weekly: up only where both are.
+  const both = (await runFind({ ...base, tf: "both" }))!;
+  for (const r of both.rows) for (const c of r.cells) {
+    assert.ok(c.daily && c.weekly);
+    assert.equal(c.call, c.daily === c.weekly ? c.daily : "unclear");
+  }
+  // A new long: the name ÷ each short.
+  const lg = (await runFind({ ...base, side: "long", others: ["S1", "S2"], cands: CANDS.map((x) => x.label) }))!;
+  assert.equal(lg.rows[0].t, "C_UP");
+  assert.equal(lg.rows[0].pass, true);
+  // Cancelled between blocks: no result.
+  let calls = 0;
+  assert.equal(await runFind({ ...base, block: 1, isCancelled: () => ++calls > 2 }), null);
+  // No other leg: nothing to judge against.
+  const none = (await runFind({ ...base, others: [] }))!;
+  assert.equal(none.rows.length, 0);
+});
+
+test("finder: a candidate's ρ with the other leg is the Book's own, each name counted once", () => {
+  const series = [...LONGS3, ...CANDS].map((x) => ({ label: x.label, days: Int32Array.from(x.days), values: Float64Array.from(x.closes) }));
+  const r = computeBookCorr({ series, focus: ["L1", "L2", "L3"], window: 126, freq: "daily", topK: 3 });
+  for (const f of ["L2", "L3"]) {
+    const direct = focusPairRho(r, "L1", f).rho;
+    assert.ok(Math.abs(r.candidateRho["L1"][r.focusLabels.indexOf(f)] - direct) < 1e-12, "a focus name's row agrees with the focus matrix");
+  }
+  const nb = r.neighbors["L1"][0];
+  assert.ok(Math.abs(r.candidateRho[nb.label][r.focusLabels.indexOf("L1")] - nb.rho) < 1e-12, "and with the neighbour lists");
+  const row = r.candidateRho["C_UP"];
+  const want = (row[0] + row[1] + row[2]) / 3;
+  const got = candidateLegRho(r, "C_UP", ["L1", "L2", "L3", "L1"]);
+  assert.ok(Math.abs(got.rho - want) < 1e-12, "a name listed twice counts once");
+  assert.equal(got.n, 3);
+  assert.ok(Number.isNaN(r.candidateRho["L1"][r.focusLabels.indexOf("L1")]), "never itself");
+  assert.ok(Number.isNaN(candidateLegRho(r, "NOPE", ["L1"]).rho));
+});
+
+test("a position against the other leg since added: its return minus the leg's equal-weight average", () => {
+  const days = [100, 101, 102, 103, 104];
+  const self = { days, values: [10, 10, 11, 12, 13] };
+  const a = { days, values: [20, 20, 21, 22, 24] };
+  const b = { days: [100, 101, 103, 105], values: [5, 5, 4, 6] };
+  const v = vsOtherLegSince(self, [a, b], 101)!;
+  assert.equal(v.entryDay, 101);
+  assert.equal(v.lastDay, 104);
+  assert.ok(Math.abs(v.ret - 0.3) < 1e-12);
+  // a: 20 → 24 = +20%; b: its own close on 101 (5) to its last close by 104 (4, on 103) = −20%; day 105 is after.
+  assert.ok(Math.abs(v.legRet - 0) < 1e-12, `${v.legRet}`);
+  assert.equal(v.names, 2);
+  assert.equal(vsOtherLegSince(self, [{ days: [103], values: [1] }], 101), null, "no other name priced at entry");
+  assert.equal(vsOtherLegSince({ days: [200], values: [1] }, [a], 101), null, "no entry close for the position");
+});

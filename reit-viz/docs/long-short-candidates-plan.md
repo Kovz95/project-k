@@ -168,7 +168,7 @@ since added" to each position, so names found here can be judged by how they act
 |---|---|---|
 | **F1** | Part A: the Charts switch on the matrix tab (cells, margins, corner leg chart, hover, click, sort) and the judge settings | ~1 day |
 | **F1b** _(built 2026-12-21, §12)_ | The whole book against itself in the Charts view, in rank order, with what is out of line with your sides and sizes | ~0.5 day |
-| **F2** | Part B: the Find tab (both sides, threshold, chart strips, small-multiples view, Add to Book, practical columns, "vs other leg since added") | ~1.5 days |
+| **F2** _(built 2026-12-21, §13)_ | Part B: the Find tab (both sides, threshold, chart strips, small-multiples view, Add to Book, practical columns, "vs other leg since added") | ~1.5 days |
 | **F3** | The test (§4), its results in §10, and the line on the Find tab | ~1 day |
 | **F4** _(optional)_ | The cheap or rich for growth filter (§3.4) | ~0.5 day |
 
@@ -352,3 +352,64 @@ daily rank page/grid is outputting?"
   - sizes against the conviction formula;
   - the run end-to-end.
 - **Local check** (synthetic book of 3 longs and 3 shorts, with a made-up nightly list): 30 of 30.
+
+## 13. Find a new long or short (F2, built 2026-12-21)
+
+The Book's fifth tab, **Find a long or short** (`book-tab-find`, `components/book/BookFind.tsx`), as §3.2 planned it.
+
+- **Settings**, kept in `reit-viz:book:find-view`:
+  - New short (the default) or New long;
+  - the judge, the timeframe (daily, weekly, or both) and the pass share (60 to 100%, default 80%), as in F1;
+  - hide names in the Book (on);
+  - same sub-industry as a name on the other leg only (off). It reads the narrowest classification level, so with
+    no classification nothing is searched, and the tab says so.
+- **Pool:** the Book's own, the "Compare against" names and the book's.
+  - Once the tab has been opened, the Book's one load asks for the ratio charts' history (`RATIO_HISTORY_DAYS`) for
+    pool names too, not only the correlation window (`findOn` in its run key).
+  - A big pool still waits for Run, and the tab says so.
+- **Scoring** (`lib/bookRatios.ts`: `findPayload`, `findRows`, `rankFind`, `cellsUpFirst`; `lib/bookRatiosRun.ts`:
+  `runFind`, `findSparks`):
+  - A new short is each long ÷ the name; a new long is the name ÷ each short. Up is always good for the side sought.
+  - Each cell is F1's: the same tiles, so a cell equals the matrix's for the same pair.
+  - Candidates are scored in blocks of 48 across up to three of Pair Rank's workers. A newer run cancels between
+    blocks, and the tab shows progress.
+  - Strength is the judge's average score over the charts with enough history. A name with too little history is
+    unclear on every chart, fails, and has no strength.
+  - The ranking is passing names first, then the most charts up, then strength, then the name.
+  - Names on the other leg are never their own candidates. Names without prices are counted as left out, and so are
+    names on the other leg without prices.
+- **Each row:**
+  - place (sortable, which takes the table back to the finder's order);
+  - name, company and sub-industry, with "in book · long/short" when book names are shown;
+  - "n of m longs beat it" or "beats n of m shorts", with ✓ / ✗;
+  - the strip: one 6-month chart per name on the other leg, going up first, each with its judge's reasons on hover;
+  - strength;
+  - ρ with the other leg: the mean of the Book's own correlations with each name on it (`candidateRho`, now kept by
+    `computeBookCorr`; `candidateLegRho`);
+  - $ ADV (90 sessions, `useWorkbookAdv`);
+  - for a short, short interest (the workbook's, else FINRA's, marked ᶠ) and FINRA's days to cover;
+  - the next earnings date and the days to it (FMP's calendar, amber within a week);
+  - Add, which puts the name on the side searched, dated today. It is hidden on a past date.
+  - Every data column sorts. 40 rows show, with "Show more".
+- **A row click** opens its charts against every name on the other leg in book order, larger, with their 6-month
+  move, R² and distance from the high. Each opens its ratio in Charts. "Open as a pairs wall" makes a Chart Wall of
+  those ratios (price), and is off unless every name is a workbook name, since walls read workbook files.
+- **The positions' new column**, "vs shorts" on longs and "vs longs" on shorts (`book-col-vsleg`):
+  - the position's price return since it was added, minus the other leg's equal-weight average over the same days
+    (each name from its own close at the entry to its last close by the position's last close);
+  - signed for the side, cut at the as-of day in a past view (`vsOtherLegSince` in `lib/bookCorr.ts`).
+- **Caveat on the tab:** a pass says the name has been on the right side of the other leg, not that it will stay
+  there. Whether passing names go on to beat it is F3's test; Pair Rank's Validate found no judge that predicted the
+  next month's ratio move on the workbook REITs.
+- **Tests:** `scripts/book-ratios.test.ts` (21; 5 new):
+  - both sides' cells equal F1's tiles read the other way;
+  - the strong name passes as a long and the falling one as a short, while a short history fails with no strength;
+  - the pass share at its edges, the ranking and the strip's order;
+  - the run in blocks equals one block;
+  - daily + weekly, a new long's run, cancel and an empty other leg;
+  - the candidate ρ against the focus matrix and the neighbour lists, each name counted once;
+  - `vsOtherLegSince` against a hand calculation with a missing bar.
+- **Local check** (5210 verify client, 3 longs and 2 shorts, a manual pool of 8 with one unpriced and one 60 bars long,
+  synthetic prices, ADV and earnings): 39 of 39. It checked both sides, the tallies, ranking, strips, thin history, ρ,
+  ADV, earnings, the short interest columns, the detail charts' order and direction, sorting, 60%, Add, showing book
+  names, same sub-industry empty, daily + weekly, the vs-leg column against a hand calculation, and no console errors.
