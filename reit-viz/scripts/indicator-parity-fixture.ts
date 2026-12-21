@@ -20,7 +20,7 @@ import { conditionCalls, operandDrawing } from "@/stock-alerts/viz/condition-ind
 import { computeLines, type OhlcBar } from "@/lib/indicatorCompute";
 import { computeSMA, computeEMA, computeHMA, computePSAR, computeSupertrend, rollingAutocorrOfSeries, computeHeikinAshi, computeHASignals, type HASmoothType } from "@/lib/indicators";
 import { computeFibSwing, fibLevelPrices, nearestFibLevel } from "@/lib/fibAnalysis";
-import { computeCusumChangePoints } from "@/lib/adaptiveModels";
+import { computeCusumChangePoints, computeKalmanTrend } from "@/lib/adaptiveModels";
 import { baseReadings, type BaseReading } from "@/lib/bases";
 import { harsiCellSeries } from "@/lib/harsiDeciles";
 import { majorLevelsAt, majorSeries } from "@/lib/majorLevels";
@@ -264,6 +264,19 @@ const cusumCase = (up: "meanUp" | "volUp", down: "meanDown" | "volDown") => (bar
   return { label: `adaptiveModels.computeCusumChangePoints(closes, ${dk}, ${dh}, ${db}) ${up} / ${down}`, values };
 };
 
+/** Charts' Kalman Trend (adaptiveModels.computeKalmanTrend, its noise known at each bar): one of its lines, at each
+ *  close above 0 from the 10th. */
+const kalmanCase = (line: "trend" | "upper" | "lower" | "slopePct") => (bars: OhlcBar[], expr: string): Custom => {
+  const k = kw(expr), a = args(expr);
+  const [w, band] = [Number(k.window ?? a[0] ?? 60), Number(k.band ?? a[1] ?? 2)];
+  const res = computeKalmanTrend(bars.map((b) => ({ time: String(b.time), value: b.close })), w, band);
+  const got = new Map(res[line].map((p) => [p.time, p.value]));
+  return {
+    label: `adaptiveModels.computeKalmanTrend(closes, ${w}, ${band}).${line}`,
+    values: bars.map((b) => got.get(String(b.time)) ?? null),
+  };
+};
+
 /** Charts' Bases read on each bar as known then (bases.baseReadings: its walk's events up to the bar). */
 const basesCase = (pick: (r: BaseReading) => number) => (bars: OhlcBar[], expr: string): Custom => {
   const k = kw(expr), a = Object.keys(k).length ? [] : args(expr);
@@ -330,6 +343,10 @@ const CUSTOM: Record<string, (bars: OhlcBar[], expr: string) => Custom> = {
   base_top_pct: basesCase((r) => r.topPct),
   base_bottom_pct: basesCase((r) => r.bottomPct),
   base_break: basesCase((r) => r.brk),
+  kalman_trend: kalmanCase("trend"),
+  kalman_trend_upper: kalmanCase("upper"),
+  kalman_trend_lower: kalmanCase("lower"),
+  kalman_trend_slope: kalmanCase("slopePct"),
   cusum_mean: cusumCase("meanUp", "meanDown"),
   cusum_vol: cusumCase("volUp", "volDown"),
   ha_color: haCase("color"),
@@ -562,6 +579,10 @@ export const CASES: { id: string; expression: string }[] = [
   ...["major_support_pct()", "major_resistance_pct()", "major_updown()", "major_support_pct(3, 10, 0)",
     "major_resistance_pct(1, 2, 3)", "major_updown(min_turns=2, years=3, swing_atr=4)", "major_support_pct(min_turns=1, years=1, swing_atr=2)"]
     .map((expression) => ({ id: "major_levels", expression })),
+  // Charts' Kalman Trend, its noise known at each bar (indicator-gaps-plan.md step 6).
+  ...["kalman_trend()", "kalman_trend_upper()", "kalman_trend_lower()", "kalman_trend_slope()", "kalman_trend(20)",
+    "kalman_trend_upper(120, 1.5)", "kalman_trend_lower(window=10, band=3)", "kalman_trend_slope(window=200)", "kalman_trend(5, 0.5)"]
+    .map((expression) => ({ id: "kalman_charts", expression })),
   ...["percentile(252, 50)", "percentile(timeperiod=63, percentile=80)", "percentile(timeperiod=40, percentile=20, method='nearest')"].map((expression) => ({ id: "pctl_bands", expression })),
   ...["reg_residual(63)", "reg_residual(timeperiod=20)"].map((expression) => ({ id: "reg_resid", expression })),
   ...["hurst(252)", "hurst(timeperiod=60)"].map((expression) => ({ id: "hurst", expression })),

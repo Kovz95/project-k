@@ -2,7 +2,8 @@
 
 Status: 2026-12-20. Step 4 is live: part 1 (Fractal Trendlines, PR #132) and part 2 (Heikin-Ashi and Fibonacci,
 PR #133), §8. Step 5 is live: CUSUM (PR #134), Bases (PR #135), HARSI MTF's deciles with each bar's date in the
-browser's engine (PR #136) and Major Levels (PR #137). Step 6 (Trendlines v2 and Kalman) is next. Step 1 (gap 3) is live (PR #55, §8); step 2 (gap 5, measure) is live (PR #58, §8), with Australia's dates, Anzac Day, Chile's stand-ins and the alert database's split histories fixed, and Mexico's and Argentina's closes left as they are. Step 3 is replaced by `one-price-source-plan.md` (2026-12-17: FMP for every bar, full history, the same start everywhere); steps 4–7 follow it, on the one store. It follows `indicator-set-parity-plan.md`, whose nine steps are live.
+browser's engine (PR #136) and Major Levels (PR #137). Step 6 part 1 (Kalman Trend) is in a PR; part 2
+(Trendlines v2) follows. Step 1 (gap 3) is live (PR #55, §8); step 2 (gap 5, measure) is live (PR #58, §8), with Australia's dates, Anzac Day, Chile's stand-ins and the alert database's split histories fixed, and Mexico's and Argentina's closes left as they are. Step 3 is replaced by `one-price-source-plan.md` (2026-12-17: FMP for every bar, full history, the same start everywhere); steps 4–7 follow it, on the one store. It follows `indicator-set-parity-plan.md`, whose nine steps are live.
 That plan's list (`shared/indicatorCatalog.json`) still has three kinds of gap:
 - 5 `differs` entries (gap 3);
 - 12 `never` entries (gap 4);
@@ -777,3 +778,27 @@ list's `major_levels` entry goes from `never` to `same`, and step 5 is done.
   for parts 3 and 4; each PR's LF run (the deploy's test list and build on its own commit), the direct runs in its
   worktree and the deploy's own tests did check the branch. The gate now runs where it is started and names the
   commit.
+
+### Step 6 part 1 (gap 4, batch 3: Kalman Trend), 2026-12-21: built
+
+- **The look-ahead, removed on Charts' side** (`client/src/lib/adaptiveModels.ts` `computeKalmanTrend`): the noise R
+  was the sample variance of every log return in the series, and it sets both process noises (R/W², R/W⁴) and the
+  bands, so each bar's line depended on later bars. R is now the variance of the returns up to each bar (a running
+  mean and sum of squares). At the chart's last bar these are the same returns, so the drawn line moves only before
+  it, most in the first years. The filter starts on the 10th close above 0 (`KALMAN_FIRST`), the fewest it ever read,
+  with that close's R; before, it started on the first close with the whole series' R.
+- **The engine:** `kalman_trend` (the level), `kalman_trend_upper` / `kalman_trend_lower` (± band × the one-step σ)
+  and `kalman_trend_slope` (% a bar), settings `window` (60) and `band` (2), Charts' Window and Band σ
+  (`stockalert/indicator/kalman_trend.go`). Start rule "whole": it carries every bar since the first. The level and
+  bands are price lines (`expr.PaneFor`, the list's `priceUnits`). The engine's own `kalman` is another filter and
+  stays (`kalman_ma`).
+- **The list:** `kalman_charts` goes from `never` to `same`. Its lines are Charts' Kalman's three (`l0`, `l1`, `l2`);
+  the slope has none on Charts and is drawn as the engine's line. 9 parity cases at five settings.
+- **Add Alert:** a Kalman Trend category, the plan's readings: Close Above / Below the Trend by %, Close Above the
+  Upper Band, Close Below the Lower Band, Trend Rising, Trend Falling. Open in Charts draws the first four as Charts'
+  Kalman Trend.
+- **A frozen price (E1):** the readings are real there (the trend closes in on the price, the slope on 0, the bands
+  narrow). The slope's first reading is 0, the filter's start, as Charts draws it.
+- **Tests:** Go `TestKalmanTrendReadsEachBarOnTheBarsUpToIt` (with closes at 0 and NaN, which both sides skip),
+  `…StartsOnTheTenthClose`, `…BandsAndSlope`; TS `test-kalman-trend` (in CI). Both as-of tests fail when R is the
+  whole series' again (82 readings in Go, one test in TS).

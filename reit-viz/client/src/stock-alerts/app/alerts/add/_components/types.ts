@@ -96,6 +96,8 @@ export type ConditionCategory =
   | "harsi_mtf"
   // Charts' Major Levels on each bar (indicator-gaps-plan.md step 5)
   | "major_levels"
+  // Charts' Kalman Trend, its noise known at each bar (indicator-gaps-plan.md step 6)
+  | "kalman_trend"
   | "squeeze"
   | "indicator_cross"
   | "converging"
@@ -1031,6 +1033,10 @@ export type ConditionParams = {
   majorSwingAtr?: number;
   majorPct?: number; // the close within this % of the level
   majorRatio?: number; // room up at least this many times room down
+  // Charts' Kalman Trend: its window, its bands' σ multiple, and how far from the trend (%)
+  ktWindow?: number;
+  ktBand?: number;
+  ktPct?: number;
   // TTM Squeeze
   sqBbLength?: number;
   sqBbMult?: number;
@@ -3492,6 +3498,27 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
           return "";
       }
     }
+    case "kalman_trend": {
+      const w = params.ktWindow ?? 60;
+      const b = params.ktBand ?? 2;
+      const pct = params.ktPct ?? 2;
+      switch (type) {
+        case "kt_above_trend":
+          return `Close[-1] / kalman_trend(${w})[-1] * 100 - 100 >= ${pct}`;
+        case "kt_below_trend":
+          return `Close[-1] / kalman_trend(${w})[-1] * 100 - 100 <= -${pct}`;
+        case "kt_above_upper":
+          return `Close[-1] > kalman_trend_upper(${w}, ${b})[-1]`;
+        case "kt_below_lower":
+          return `Close[-1] < kalman_trend_lower(${w}, ${b})[-1]`;
+        case "kt_rising":
+          return `kalman_trend_slope(${w})[-1] > 0`;
+        case "kt_falling":
+          return `kalman_trend_slope(${w})[-1] < 0`;
+        default:
+          return "";
+      }
+    }
     case "harsi_mtf": {
       const fn = params.harsiDecFrame === "weekly" ? "harsi_week_decile" : "harsi_decile";
       const ind = `${fn}(${params.harsiDecPeriod ?? 7}, ${params.harsiDecMinHistory ?? 252})`;
@@ -3758,7 +3785,7 @@ export function conditionEntryLabel(entry: ConditionEntry): string {
     "coppock", "elder_ray", "klinger", "hist_vol", "squeeze",
     "bb_pctb", "bb_width", "drawdown", "eff_ratio", "vhf",
     "minmax", "iqr_pos", "rank_roc", "pctl_disp", "persistence",
-    "reg_slope", "reg_resid", "hurst", "half_life", "autocorr", "trend_template", "frac_diff", "heikin_ashi", "fibonacci", "cusum", "bases", "harsi_mtf", "major_levels",
+    "reg_slope", "reg_resid", "hurst", "half_life", "autocorr", "trend_template", "frac_diff", "heikin_ashi", "fibonacci", "cusum", "bases", "harsi_mtf", "major_levels", "kalman_trend",
     "indicator_cross", "converging", "rolling_extreme", "indicator_trend", "arithmetic", "event_timing",
     "indicator_response",
     "td_demarker", "td_rei", "td_sequential", "td_tdst", "td_combo",

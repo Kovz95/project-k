@@ -46,6 +46,7 @@ var zeroWarmupKept = map[string]string{
 	"td_countdown":             "a count: 0 is no countdown, a reading",
 	"td_combo":                 "a count: 0 is no combo, a reading",
 	"drawdown":                 "a reading: the first bar is the highest so far, 0% below it, as Charts draws it",
+	"kalman_trend_slope":       "the filter's own start: Kalman Trend begins with no slope and Charts draws it at 0",
 }
 
 // Every registered function's warm-up is empty, not go-talib's zeros (warmup.go). A 0 that comes first on three

@@ -210,7 +210,8 @@ test("every condition Add Alert offers: an indicator is carried exactly when the
   // engine's percentile, since its fourth; Trend Template and Fractional Difference since its fifth; Historical
   // Volatility, TD REI, TD Sequential, TDST and % from MA since the indicator-gaps plan's step 1 gave each side the
   // other's form; since one-indicator-library step 3 part 3b, every indicator only the engine had, drawn by it; and HARSI MTF
-  // Deciles since the gaps plan's step 5 part 3 put its own-history deciles in the engine).
+  // Deciles since the gaps plan's step 5 part 3 put its own-history deciles in the engine; Kalman Trend since its step 6
+  // gave Charts' filter a noise estimate known at each bar and ported it).
   assert.deepEqual([...carried].sort(), [
     "builtin:atr", "builtin:bollinger", "builtin:macd", "builtin:roc", "builtin:rsi", "builtin:vwap", "ma:alma",
     "ma:dema", "ma:ema", "ma:frama", "ma:hma", "ma:kama", "ma:lsma", "ma:sma", "ma:t3", "ma:tema", "ma:wma",
@@ -219,7 +220,7 @@ test("every condition Add Alert offers: an indicator is carried exactly when the
     "registry:connors_rsi", "registry:coppock", "registry:demarker", "registry:donchian", "registry:drawdown",
     "registry:effratio", "registry:elder_ray", "registry:entropy", "registry:ewo", "registry:fisher",
     "registry:fracdiff", "registry:halflife", "registry:harsi", "registry:harsialert", "registry:harsimtf", "registry:hurst",
-    "registry:ichimoku", "registry:indresp", "registry:iqrpos", "registry:kalman_ma", "registry:kalman_roc_stoch",
+    "registry:ichimoku", "registry:indresp", "registry:iqrpos", "registry:kalman", "registry:kalman_ma", "registry:kalman_roc_stoch",
     "registry:keltner", "registry:klinger", "registry:kurtosis", "registry:ma_spread_zscore", "registry:macdsr",
     "registry:mad", "registry:madist", "registry:maslope", "registry:mcginley", "registry:mfi", "registry:minmax",
     "registry:mom", "registry:obv_macd", "registry:pctlbands", "registry:pctldisp", "registry:pctrank",

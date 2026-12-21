@@ -41,6 +41,8 @@ func init() {
 		macd_sr_support macd_sr_support_count macd_sr_support_dist tdst_resistance tdst_support ichimoku_cloud_signal`)
 	add("a base is a box of real closes: a price frozen inside it stays in it, so many bars, so far from each edge "+
 		"(a window of only the frozen price is no base: its box has no height)", `base_open base_bars base_top_pct base_bottom_pct`)
+	add("a Kalman trend closes in on a frozen price and its slope on 0, and its bands narrow: the filter's real reading",
+		`kalman_trend kalman_trend_upper kalman_trend_lower kalman_trend_slope`)
 	add("a major level is a price the stock turned at before, or a record: a frozen close is really that far from it",
 		`major_support_pct major_resistance_pct major_updown`)
 	add("a Heikin-Ashi candle keeps the last move's colour: its open trails toward a frozen price and never reaches it, "+
