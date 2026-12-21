@@ -23,12 +23,13 @@ import path from "node:path";
 import { conditionCalls, operandDrawing } from "@/stock-alerts/viz/condition-indicators";
 import { computeLines, type OhlcBar } from "@/lib/indicatorCompute";
 import { computeHASignals, type HASmoothType } from "@/lib/indicators";
-import { tvTrendlineReadings, type TvReadings } from "@/lib/tvTrendlines";
+import { tvLineValueAt } from "@/lib/tvTrendlines";
 import { harsiCellSeries } from "@/lib/harsiDeciles";
 import {
-  atrLine, computeBases, computeCusumChangePoints, computeEMA, computeHeikinAshi, computeHMA, computeKalmanTrend, computeMaByType,
-  computeMacdSr, computeMaSlopeSeries, computePSAR, computeSMA, computeSupertrend, computeTDSequential, fibLevelsAt, harsiAlert,
-  majorReadsAt, majorSeries, obvLine, rollingAutocorrOfSeries, stochLines, vwapLine,
+  atrLine, computeBases, computeCusumChangePoints, computeEMA, computeFractalCrosses, computeFractalTrendlines, computeHeikinAshi,
+  computeHMA, computeKalmanTrend, computeMaByType, computeMacdSr, computeMaSlopeSeries, computePSAR, computeSMA, computeSupertrend,
+  computeTDSequential, computeTvTrendlines, fibLevelsAt, fractalLineSeries, harsiAlert, majorReadsAt, majorSeries, obvLine,
+  rollingAutocorrOfSeries, stochLines, vwapLine,
 } from "@/lib/engine/charts";
 import { candleMaOptions, type MaType } from "@/lib/maEngine";
 import type { HandoffIndicator } from "@/lib/chartIndicatorHandoff";
@@ -36,7 +37,7 @@ import { defaultMaSlopeParams } from "@/lib/maSlope";
 import { macdSrLevelsAt } from "@/lib/macdSrLevels";
 import { HARSI_ALERT_MA_TYPES } from "@/lib/harsiAlert";
 import { ratioCandles } from "@/lib/ratioCandles";
-import { computeFractalCrosses, computeFractalTrendlines, fractalLineSeries, type FractalCrossKind } from "@/lib/fractalTrendlines";
+import type { FractalCrossKind } from "@/lib/fractalTrendlines";
 import { engineOnNode } from "../server/engine";
 // Types only: importing the bridge's script would run its own --write.
 import type { FixtureSeries } from "./condition-bridge-fixture";
@@ -174,18 +175,18 @@ const fractalCase = (out: string, length: number) => (bars: OhlcBar[]): Custom =
   if (out === "upper" || out === "lower") {
     // The line drawn on a chart ending at each bar (indicator-catalog proves fractalLineSeries is that, bar by bar).
     const side = out === "upper" ? "resistance" : "support";
-    return { label: `fractalTrendlines.fractalLineSeries(candles, ${length}, ${side})`, values: fractalLineSeries(bars, length, side) };
+    return { label: `charts.fractalLineSeries(candles, ${length}, ${side})`, values: fractalLineSeries(bars, length, side) };
   }
   const ev = FRACTAL_EVENTS[out];
   const values: (number | null)[] = bars.map(() => 0);
   if (Array.isArray(ev)) {
     for (const c of computeFractalCrosses(bars, length)) if (ev.includes(c.kind)) values[c.barIdx] = 1;
-    return { label: `fractalTrendlines.computeFractalCrosses(candles, ${length}) ${ev.join(" | ")}`, values };
+    return { label: `charts.computeFractalCrosses(candles, ${length}) ${ev.join(" | ")}`, values };
   }
   const fr = computeFractalTrendlines(bars, length);
   const at = new Map(bars.map((b, i) => [String(b.time), i]));
   for (const p of [...(ev !== "low" ? fr.pivotHighs : []), ...(ev !== "high" ? fr.pivotLows : [])]) values[at.get(String(p.time))! + length] = 1;
-  return { label: `fractalTrendlines.computeFractalTrendlines(candles, ${length}) ${ev} pivots, on the bar each is confirmed`, values };
+  return { label: `charts.computeFractalTrendlines(candles, ${length}) ${ev} pivots, on the bar each is confirmed`, values };
 };
 const FRACTAL_EXPR: Record<string, (bars: OhlcBar[]) => Custom> = Object.fromEntries([
   ...[10, 3].flatMap((n) => ["upper", "lower", ...Object.keys(FRACTAL_EVENTS)].map((out) => [`auto_trendline_${out}(length=${n})`, fractalCase(out, n)])),
@@ -280,13 +281,30 @@ const kalmanCase = (line: "trend" | "upper" | "lower" | "slopePct") => (bars: Oh
   };
 };
 
-/** Charts' Trendlines v2 on each bar as it stands then (tvTrendlines.tvTrendlineReadings, one pass of its own walk). */
-const tl2Case = (pick: (r: TvReadings, i: number, close: number) => number) => (bars: OhlcBar[], expr: string): Custom => {
+/** What Charts' Trendlines v2 shows on a chart ending at each bar: its breaks on that bar, and its nearest lines there
+ *  (the highest support line, the lowest resistance line, NaN for none). */
+interface TvReads { breakUp: number[]; breakDown: number[]; support: number[]; resistance: number[] }
+function tvReads(bars: OhlcBar[], cfg: { pivotPeriod: number; pivotCount: number }): TvReads {
+  const n = bars.length, closes = bars.map((b) => b.close), highs = bars.map((b) => b.high), lows = bars.map((b) => b.low);
+  const r: TvReads = { breakUp: new Array(n).fill(0), breakDown: new Array(n).fill(0), support: new Array(n).fill(NaN), resistance: new Array(n).fill(NaN) };
+  for (let t = 0; t < n; t++) {
+    const tv = computeTvTrendlines({ closes: closes.slice(0, t + 1), highs: highs.slice(0, t + 1), lows: lows.slice(0, t + 1) }, cfg);
+    for (const b of tv.breaks) if (b.idx === t) (b.direction === "up" ? r.breakUp : r.breakDown)[t] = 1;
+    for (const l of tv.lines) {
+      const v = tvLineValueAt(l, t);
+      if (l.kind === "support") { if (!(v <= r.support[t])) r.support[t] = v; }
+      else if (!(v >= r.resistance[t])) r.resistance[t] = v;
+    }
+  }
+  return r;
+}
+/** Charts' Trendlines v2 on each bar as it stands then (tvReads: what it draws on the bars up to each bar). */
+const tl2Case = (pick: (r: TvReads, i: number, close: number) => number) => (bars: OhlcBar[], expr: string): Custom => {
   const k = kw(expr), a = args(expr);
   const [period, pivots] = [Number(k.period ?? a[0] ?? 20), Number(k.pivots ?? a[1] ?? 3)];
-  const r = tvTrendlineReadings({ closes: bars.map((b) => b.close), highs: bars.map((b) => b.high), lows: bars.map((b) => b.low) }, { pivotPeriod: period, pivotCount: pivots });
+  const r = tvReads(bars, { pivotPeriod: period, pivotCount: pivots });
   return {
-    label: `tvTrendlines.tvTrendlineReadings(bars, { pivotPeriod: ${period}, pivotCount: ${pivots} })`,
+    label: `charts.computeTvTrendlines(bars up to each bar, { pivotPeriod: ${period}, pivotCount: ${pivots} })`,
     values: bars.map((b, i) => { const v = pick(r, i, b.close); return Number.isFinite(v) ? v : null; }),
   };
 };

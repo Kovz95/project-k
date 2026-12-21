@@ -291,7 +291,9 @@ test("Fractal Trendlines' weeks and months are the one period rule's (gaps plan 
 });
 
 test("Fractal Trendlines' line on each bar is the one it draws on a chart ending there (gaps plan step 4)", async () => {
-  const { computeFractalTrendlines, fractalLineSeries } = await import("@/lib/fractalTrendlines");
+  // Charts' Fractal Trendlines is the engine's walk (lib/engine/charts, one-indicator-library step 8 part 2 batch C).
+  await (await import("../server/engine")).engineOnNode();
+  const { computeFractalTrendlines, fractalLineSeries } = await import("@/lib/engine/charts");
   let px = 40;
   // Whole cents, so highs and lows can still tie now and then.
   const cents = (x: number) => Math.round(x * 100) / 100;

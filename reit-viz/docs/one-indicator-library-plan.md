@@ -1000,6 +1000,36 @@ Also seen, not failures:
      - the door turns arrays into `Float64Array`s with a loop: `Float64Array.from` with a map function cost Fibonacci's
        draw most of a millisecond.
 
+   **Part 2 batch C, as built** (2026-12-21):
+   - **Two record functions** give what Charts draws, from the walks the alerts already read:
+     - `auto_trendline_events`: every pivot, with the bar it is known at, and every cross of the walk
+       `auto_trendline_*` read. The door's `computeFractalTrendlines` (as of a date too), `fractalLineSeries` and
+       `computeFractalCrosses`. Charts' Fractal Trendlines, MiniChart, the band indicators, the seeded overlays, and
+       the Auto-Trendline backtest and its nightly alert read it.
+     - `trendlines_v2_lines`: Trendlines v2's pivots, its breaks and the lines it draws on the last bar, each with the
+       bar it was first drawn on. The door's `computeTvTrendlines`; Charts' Trendlines (`trendlines.ts`), the seeded
+       overlays, Absolute Direction and Key Technicals read it. The walk now takes Charts' Lines per side and tolerance
+       as `max_lines` (3) and `tol` (0), so an alert can too; the defaults are what the alerts read before.
+   - **What stays TypeScript:** `fractalTrendlines` keeps the types and its weeks and months (the one period rule);
+     `tvTrendlines` keeps the settings, types and `tvLineValueAt`.
+   - An infinite high or low is no pivot in the engine either (Charts never counted one).
+   - **Checked before the TypeScript went.** On the parity fixture's six series and three random walks (one with holes
+     and a flat stretch), the door gave the TypeScript's numbers to the bit: 48,803 Fractal pivots, 651 lines and 8,215
+     crosses (seven lengths, seven as-of dates), and 27,310 Trendlines v2 pivots, 305 lines and 10,990 breaks (ten
+     settings, with and without highs and lows). The 108 new stored calls were written then; none of the 2,064 stored
+     before changed. The old check against a naive translation of the Pine script (`verify-tv-trendlines.mts`) passes
+     23/23 on the engine.
+   - **The parity fixture**, rewritten from the door: its 486 cases have the same numbers; 34 labels changed. Its
+     Trendlines v2 cases now read what the drawing shows on the bars up to each bar. `go test ./expr` passes. Go tests
+     hold both record functions to the alert functions (`charts_trendlines_records_test.go`).
+   - **G1** (Node, 2,500 bars, the median of 201 runs, engine against the deleted TypeScript): Fractal Trendlines
+     +0.33 ms, its crosses +0.02 ms, Trendlines v2 +0.43 ms (+0.45 ms at period 5, 6 pivots, 5 lines). The first build
+     was about +0.47 ms for each, and +1.75 ms for Trendlines v2 at those settings. Two changes got there, and made the
+     alerts' walks faster too:
+     - Trendlines v2 keeps each line's check in arrays by pivot, not a map, and makes no new slices per pivot;
+     - the Fractal walk calls no closures, works out each line's slope once, and makes no series when asked for its
+       events.
+
 **Rough size:**
 
 | Step | Size |

@@ -206,8 +206,8 @@ first line still names the Next file they came from. How it fits together:
 
     A choice keyword takes a word, read by `paramChoice` (`indicator/registry.go`), never true/false. A registry overlay
     whose line may be missing registers its lines with keys, as TDST does, so the next line doesn't take its place.
-    **Honest readings** (step 4, gap 4 batch 1): Charts' Fractal Trendlines tool (`lib/fractalTrendlines.ts`) is the
-    engine's `auto_trendline_*` number for number, listed in `auto_trendlines` beside the engine's own Auto Trendline:
+    **Honest readings** (step 4, gap 4 batch 1): Charts' Fractal Trendlines tool (drawn from the engine's walk since
+    one-indicator-library step 8 part 2) is the engine's `auto_trendline_*` number for number, listed in `auto_trendlines` beside the engine's own Auto Trendline:
     its n is `length` (10 on Charts, 8 in the engine), a cross is the close changing side of the line as it stands at
     that bar, a missing value is no pivot, and its weeks and months are the period rule's. The parity fixture's cases
     for it read the tool's own code (`FRACTAL_EXPR`). Batch 1 part 2: Charts' Heikin-Ashi (from the close, with its
@@ -229,7 +229,7 @@ first line still names the Next file they came from. How it fits together:
     and close-only ATR in them are read as of each bar (`openBasesAt`, `MajorSeries.early`). Step 6 part 1: Charts'
     Kalman Trend takes its noise from the returns up to each bar (it read every return in the series) and is
     `kalman_trend`, `_upper`, `_lower` and `_slope` (`indicator/kalman_trend.go`), whole-history. Part 2: Charts'
-    Trendlines v2 read on each bar (`tvTrendlineReadings`, one pass of its own walk) are `trendlines_v2_break_up`,
+    Trendlines v2 read on each bar (what it draws on the bars up to the bar) are `trendlines_v2_break_up`,
     `_break_down`, `_support`, `_resistance` and their `_pct` (`indicator/trendlines_v2.go`); Open in Charts turns on
     Charts' Trendlines v2 as a hand-off switch (`flag: "autoTrendlines"`). Step 7: the three that stay `never` (HMM
     Regimes, S/R Levels, Chart Patterns) say what in them reads later bars (`looksAhead`) and name the `same` entries to
@@ -630,7 +630,16 @@ Similar Setups' features (below); part 3 puts Pair Rank and the ranks built on i
     A record function read at chosen bars takes them as its `extra` column of marks (`recordAt`: not 0, or the last bar
     without marks). The base walk jumps past windows too short to be tight enough, held bit for bit to the first walk
     (`walkBasesRef`). `fibAnalysis`, `bases` and `majorLevels` keep their types, settings, labels, the touches and the
-    reading on several bar sizes.
+    reading on several bar sizes. Batch C:
+    - Fractal Trendlines: `auto_trendline_events`, every pivot (with the bar it is known at) and cross of the walk
+      `auto_trendline_*` read (`computeFractalTrendlines`, `fractalLineSeries`, and `computeFractalCrosses`, which the
+      Auto-Trendline backtest and its nightly alert read);
+    - Trendlines v2: `trendlines_v2_lines`, its pivots, breaks and the lines it draws on the last bar, from the walk
+      `trendlines_v2_*` read, which takes Charts' Lines per side and tolerance (`max_lines`, `tol`)
+      (`computeTvTrendlines`: Charts' Trendlines in `trendlines.ts`, Absolute Direction, Key Technicals).
+
+    `fractalTrendlines` keeps the types and its weeks and months, `tvTrendlines` the settings, types and
+    `tvLineValueAt`.
   - **Research (step 4 part 1):** research code computes every indicator through the door too, never with a copy of
     its own or Charts' TypeScript.
     - A research worker wraps its handler in `onEngine(...)` (`lib/engine/worker.ts`): the engine starts there once,
