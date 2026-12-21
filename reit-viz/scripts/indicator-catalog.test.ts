@@ -324,26 +324,38 @@ const pickerList = catalog as unknown as {
 };
 
 test("Fibonacci's swing skips a missing high or low wherever it sits in the window, as the engine's fib_* do (gaps plan step 4)", async () => {
-  const { computeFibSwing, fibLevelPrices, nearestFibLevel } = await import("@/lib/fibAnalysis");
-  const highs = [10, 14, 12, 11, 13], lows = [9, 8, 10, 9.5, 12], dates = highs.map((_, i) => `2026-01-0${i + 1}`);
-  const whole = computeFibSwing(highs, lows, dates, 5)!;
-  assert.deepEqual([whole.swingHigh, whole.swingLow, whole.direction], [14, 8, "up"]);
-  // A missing value first in the window once blanked the swing; inside it, it was always skipped.
-  const first = computeFibSwing([NaN, ...highs.slice(1)], [NaN, ...lows.slice(1)], dates, 5);
-  assert.deepEqual(first && [first.swingHigh, first.swingLow, first.direction], [14, 8, "up"]);
-  const inside = computeFibSwing([10, NaN, 12, 11, 13], [9, NaN, 10, 9.5, 12], dates, 5);
-  assert.deepEqual(inside && [inside.swingHigh, inside.swingLow, inside.highIdx, inside.lowIdx], [13, 9, 4, 0]);
-  assert.equal(computeFibSwing([NaN, NaN], [NaN, NaN], dates.slice(0, 2), 5), null);
-  // The levels Charts draws and the nearest one (the engine's fib_nearest): an up swing's 61.8% retracement is
-  // 14 - 6 × 0.618; a close of 10.3 sits nearest it.
-  const levels = fibLevelPrices(whole);
-  assert.deepEqual(levels.map((l) => l.ratio), [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.272, 1.618, 2.618]);
-  assert.equal(levels[4].price, 14 - 6 * 0.618);
-  assert.equal(nearestFibLevel(levels, 10.3)?.ratio, 0.618);
+  // Charts' Fibonacci Levels are the engine's fib_levels (lib/engine/charts, one-indicator-library step 8 part 2).
+  await (await import("../server/engine")).engineOnNode();
+  const { chartsEngine, computeFibSwing, fibLevels } = await import("@/lib/engine/charts");
+  chartsEngine(true);
+  try {
+    const highs = [10, 14, 12, 11, 13], lows = [9, 8, 10, 9.5, 12], dates = highs.map((_, i) => `2026-01-0${i + 1}`);
+    const whole = computeFibSwing(highs, lows, dates, 5)!;
+    assert.deepEqual([whole.swingHigh, whole.swingLow, whole.direction, whole.highDate], [14, 8, "up", "2026-01-02"]);
+    // A missing value first in the window once blanked the swing; inside it, it was always skipped.
+    const first = computeFibSwing([NaN, ...highs.slice(1)], [NaN, ...lows.slice(1)], dates, 5);
+    assert.deepEqual(first && [first.swingHigh, first.swingLow, first.direction], [14, 8, "up"]);
+    const inside = computeFibSwing([10, NaN, 12, 11, 13], [9, NaN, 10, 9.5, 12], dates, 5);
+    assert.deepEqual(inside && [inside.swingHigh, inside.swingLow, inside.highIdx, inside.lowIdx], [13, 9, 4, 0]);
+    assert.equal(computeFibSwing([NaN, NaN], [NaN, NaN], dates.slice(0, 2), 5), null);
+    // The levels Charts draws and the nearest one (the engine's fib_nearest): an up swing's 61.8% retracement is
+    // 14 - 6 × 0.618; a close of 10.3 sits nearest it.
+    const read = fibLevels({ highs, lows, closes: [10, 12, 11, 10.5, 10.3], dates }, 5)!;
+    assert.deepEqual(read.levels.map((l) => l.ratio), [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.272, 1.618, 2.618]);
+    assert.equal(read.levels[4].price, 14 - 6 * 0.618);
+    assert.equal(read.levels[read.nearest].ratio, 0.618);
+  } finally {
+    chartsEngine(false);
+  }
 });
 
 test("Bases' reading on each bar is what Charts' walk on the bars up to it knows, as the engine's base_* read it (gaps plan step 5)", async () => {
-  const { baseReadings, computeBases } = await import("@/lib/bases");
+  // Charts' Bases are the engine's bases (lib/engine/charts, one-indicator-library step 8 part 2); the alerts' base_*
+  // read the same walk bar by bar.
+  await (await import("../server/engine")).engineOnNode();
+  const { chartsEngine, computeBases } = await import("@/lib/engine/charts");
+  const { engineSeries } = await import("@/lib/engine/index");
+  chartsEngine(true);
   // Legs and sideways boxes, now and then a bar poking out of a box and back: bases form, break both ways and fail.
   let seed = 7;
   const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0), (seed >>> 8) / (1 << 24));
@@ -361,28 +373,32 @@ test("Bases' reading on each bar is what Charts' walk on the bars up to it knows
   // Late zeros: past 2% of the closes so far, a series around zero has no bases.
   for (let i = 700; i < 730; i++) closes[i] = 0;
   const cfg = { minBars: 40 };
-  const reads = baseReadings(closes, cfg);
-  const kinds = new Set(computeBases(closes.slice(0, 700), cfg).events.map((e) => e.kind));
-  assert.deepEqual([...kinds].sort(), ["confirmed", "down", "failed", "up"], "the series shows every kind of event");
-  let open = 0, none = 0;
-  for (let t = 39; t < closes.length; t += 3) {
-    const { bases, events } = computeBases(closes.slice(0, t + 1), cfg);
-    const r = reads[t];
-    if (r == null) {
-      assert.equal(bases.length + events.length, 0, `bar ${t}: no reading, and Charts draws nothing on the bars up to it`);
-      none++;
-      continue;
+  try {
+    const line = (fn: string) => engineSeries(`${fn}(min_bars=40)`, closes);
+    const [isOpen, bars, topPct, bottomPct, brk] = ["base_open", "base_bars", "base_top_pct", "base_bottom_pct", "base_break"].map(line);
+    const kinds = new Set(computeBases(closes.slice(0, 700), cfg).events.map((e) => e.kind));
+    assert.deepEqual([...kinds].sort(), ["confirmed", "down", "failed", "up"], "the series shows every kind of event");
+    let open = 0, none = 0;
+    for (let t = 39; t < closes.length; t += 3) {
+      const { bases, events } = computeBases(closes.slice(0, t + 1), cfg);
+      if (Number.isNaN(isOpen[t])) {
+        assert.equal(bases.length + events.length, 0, `bar ${t}: no reading, and Charts draws nothing on the bars up to it`);
+        none++;
+        continue;
+      }
+      const last = bases.at(-1);
+      const ev = events.at(-1);
+      assert.equal(brk[t], ev?.idx === t && ev.kind === "up" ? 1 : ev?.idx === t && ev.kind === "down" ? -1 : 0, `bar ${t}: break`);
+      if (last?.status !== "open") { assert.equal(isOpen[t], 0, `bar ${t}: no base open`); continue; }
+      open++;
+      const c = closes[t], pct = (x: number) => (c > 0 ? (x / c) * 100 : NaN); // a bar without a close has no distance
+      assert.deepStrictEqual([isOpen[t], bars[t], topPct[t], bottomPct[t]],
+        [1, t - last.startIdx + 1, pct(last.top - c), pct(c - last.bottom)], `bar ${t}: the open base`);
     }
-    const last = bases.at(-1);
-    const ev = events.at(-1);
-    assert.equal(r.brk, ev?.idx === t && ev.kind === "up" ? 1 : ev?.idx === t && ev.kind === "down" ? -1 : 0, `bar ${t}: break`);
-    if (last?.status !== "open") { assert.equal(r.open, false, `bar ${t}: no base open`); continue; }
-    open++;
-    const c = closes[t], pct = (x: number) => (c > 0 ? (x / c) * 100 : NaN); // a bar without a close has no distance
-    assert.deepStrictEqual([r.open, r.bars, r.topPct, r.bottomPct],
-      [true, t - last.startIdx + 1, pct(last.top - c), pct(c - last.bottom)], `bar ${t}: the open base`);
+    assert.ok(open > 30 && none > 30, `${open} bars in a base, ${none} without a reading`);
+  } finally {
+    chartsEngine(false);
   }
-  assert.ok(open > 30 && none > 30, `${open} bars in a base, ${none} without a reading`);
 });
 
 test("every group is one of the list's, and every picker item takes its name and group from the list (step 9)", async () => {

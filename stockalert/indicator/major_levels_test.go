@@ -82,7 +82,7 @@ func TestMajorLevelsReadEachBarOnTheBarsUpToIt(t *testing.T) {
 	}
 }
 
-// The open bases each bar reads are what the bars up to it give (bases.ts openBasesAt on a fresh run), through a run of
+// The open bases each bar reads are what the bars up to it give (a fresh walk on them), through a run of
 // bad closes: over 2% of the bars up to 1499, the daily bases are out there, though not 2% of all 2000.
 func TestMajorOpenBasesAsOfEachBar(t *testing.T) {
 	data := weekdays(basesSeries(2000, 9))

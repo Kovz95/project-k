@@ -44,8 +44,7 @@ type majorTurn struct {
 	price          float64
 }
 
-// majorFindTurns is majorLevels.ts findTurns: a zigzag whose turn is confirmed on the close k ATRs from the swing's
-// extreme. A bar without an ATR restarts it (where the data begins is not a turn).
+// majorFindTurns finds the turns: a zigzag whose turn is confirmed on the close k ATRs from the swing's extreme. A bar without an ATR restarts it (where the data begins is not a turn).
 func majorFindTurns(h, l, c, atr []float64, k float64) []majorTurn {
 	var out []majorTurn
 	dir, hi, lo, start := 0, 0, 0, 0
@@ -114,8 +113,7 @@ func majorFrequency(dates []string) string {
 	return "monthly"
 }
 
-// majorBaseLine is bases.ts BaseTimeline: one time frame's base states, by the chart bar each is known from, and its
-// closes' known-from bars and running count of closes not above 0 (the rule for a series around zero, as of a bar).
+// majorBaseLine is one time frame's base states, by the chart bar each is known from, and its closes' known-from bars and running count of closes not above 0 (the rule for a series around zero, as of a bar).
 type majorBaseLine struct {
 	rank            int
 	from, start     []int
@@ -124,7 +122,7 @@ type majorBaseLine struct {
 	knownAt, badSum []int
 }
 
-// majorBaseLines is bases.ts baseTimeline for the chart's bar size and the coarser ones: a week or month's close is its
+// majorBaseLines walks the bases (walkBases) on the chart's bar size and the coarser ones: a week or month's close is its
 // last, known once the next one's first bar exists; the period in progress at the last bar is left out.
 func majorBaseLines(dates []string, closes []float64, freq string) []majorBaseLine {
 	tfs := map[string][]string{"daily": {"daily", "weekly", "monthly"}, "weekly": {"weekly", "monthly"}, "monthly": {"monthly"}}[freq]
@@ -188,7 +186,8 @@ type majorBase struct {
 	top, bottom      float64
 }
 
-// majorOpenBases reads bases.ts openBasesAt bar by bar, m never going back.
+// majorOpenBases reads the bases price is inside as of each bar, m never going back, the same stretch on two bar sizes
+// counted once (Charts' mergeSameBase).
 type majorOpenBases struct {
 	lines     []majorBaseLine
 	known, at []int
