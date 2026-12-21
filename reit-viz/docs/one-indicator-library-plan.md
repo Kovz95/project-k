@@ -880,6 +880,15 @@ Also seen, not failures:
      (`engine-charts`: "the legs panel's legs are the engine's").
    - A page whose engine didn't start shows a red note with the reason and a Reload button (`EngineOffBanner`, kiosk
      walls included). Before, it drew the TypeScript's lines.
+   - **The server's own thread.** It had no engine until a job started one, and two routes read indicators there, on the
+     TypeScript until now:
+     - Signal Performance's direction (Pair Rank's scoring) would have thrown;
+     - the pairs screen's MA state would have come back empty.
+
+     `server/index.ts` now starts the engine at boot, and both routes await it before computing. `engine-research`
+     lists every server module whose imports reach the door, with the thread it runs on and where that thread turns
+     the engine on (`SERVER_PATHS`): a new one fails until it is listed. The tests that computed without it (Major
+     Levels, Daily Ranks, Direction Ranks, signals) start it too.
    - The first render waits until the engine has started or failed, at most 4 s (it was at most 0.5 s, when an early
      render drew the TypeScript's lines and redrew). The engine starts in about 50 ms once downloaded, so a load is
      slower only on a network slow enough to hit the cap. Then the charts redraw, and the page computes again as after a

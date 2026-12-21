@@ -617,7 +617,10 @@ Similar Setups' features (below); part 3 puts Pair Rank and the ranks built on i
     - A research worker wraps its handler in `onEngine(...)` (`lib/engine/worker.ts`): the engine starts there once,
       before the first job.
     - A server job that reaches the door calls `engineOnNode()` (`server/engine.ts`) first: screen alerts, Setups' log,
-      Vs models, and Chart says (its worker and its on-demand reading).
+      Vs models, and Chart says (its worker and its on-demand reading). The server's own thread starts it at boot
+      (`server/index.ts`), and a route that reads an indicator there awaits it (the pairs screen's MA state, Signal
+      Performance's direction). `engine-research` lists every server module whose imports reach the door
+      (`SERVER_PATHS`): list a new one with where its thread turns the engine on.
     - Pair Rank (part 3, R1): its RSI, MACD and moving-average judges say what they read (`reads`) and score from the
       engine's lines (`scoreWith`); `kernelLines` (the door) reads one indicator for many series in one engine call
       (`vizBatchIO`), once per reading for each run of 128 pairs, and once per series for every walk-forward date (the
