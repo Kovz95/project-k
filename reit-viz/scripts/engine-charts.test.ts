@@ -10,7 +10,10 @@ import path from "node:path";
 import { engineReadyNode } from "../server/engine";
 import * as C from "@/lib/engine/charts";
 import type { OhlcBar } from "@/lib/indicators";
-import { CHARTS_CASES } from "./charts-engine-cases";
+import { BATCH_A_CASES, CHARTS_CASES } from "./charts-engine-cases";
+import { computeCusumChangePoints, computeKalmanTrend } from "@/lib/adaptiveModels";
+import { computeHeikinAshi } from "@/lib/indicators";
+import { ownHistoryDeciles } from "@/lib/harsiDeciles";
 import { bridgeSeries, ratioOf, tickSeries, weeklyOf } from "./indicator-parity-fixture";
 import { golden } from "./door-golden";
 import { responseAnalogDetailAt, type ResponseAnalogParams } from "@/lib/responseAnalog";
@@ -36,6 +39,37 @@ test("each call's lines on each series are its stored ones", () => {
     C.chartsEngine(false);
   }
   stored.done("charts ");
+});
+
+// Step 8 part 2 batch A, while the tools' TypeScript is still here: the door's calls give its numbers, to 1e-9 of the
+// line's scale. The stored numbers are written from the door after this passes; the next commit deletes the TypeScript.
+test("batch A's door calls give the tools' TypeScript numbers", () => {
+  const near = (a: number, b: number, scale: number) => Math.abs(a - b) <= 1e-9 * Math.max(1, scale);
+  let compared = 0;
+  const tsDoor = { computeKalmanTrend, computeCusumChangePoints, computeHeikinAshi, ownHistoryDeciles };
+  for (const s of SERIES) {
+    const bars = barsOf(s);
+    // On: the TypeScript Heikin-Ashi smooths with the door's SMA, EMA (since step 8 part 1).
+    C.chartsEngine(true);
+    const en = BATCH_A_CASES(C).map((c) => c.run(bars));
+    const ts = BATCH_A_CASES(tsDoor).map((c) => c.run(bars));
+    C.chartsEngine(false);
+    BATCH_A_CASES(C).forEach((c, k) => {
+      const want = ts[k];
+      for (const [line, pts] of Object.entries(want)) {
+        const got = en[k][line];
+        const what = `${c.name} ${line} on ${s.name}`;
+        assert.equal(got.length, pts.length, `${what}: ${got.length} points, the TypeScript ${pts.length}`);
+        const scale = Math.max(...pts.map((p) => Math.abs(p.value)), 0);
+        pts.forEach((p, i) => {
+          assert.equal(got[i].time, p.time, `${what}: point ${i} at ${String(got[i].time)}, the TypeScript's at ${String(p.time)}`);
+          assert.ok(near(got[i].value, p.value, scale), `${what} at ${String(p.time)}: ${got[i].value} vs ${p.value}`);
+          compared++;
+        });
+      }
+    });
+  }
+  assert.ok(compared > 100_000, `only ${compared} values compared`);
 });
 
 // The legs panel (components/ResponseLegsPanel) reads Indicator Response's legs at a bar with lib/responseAnalog on the
@@ -106,7 +140,7 @@ test("a thread without the engine draws no line; with it, the engine's (a price 
 test("Charts' drawing code imports the engine's functions from the door", () => {
   const offered = new Set(Object.keys(C).filter((k) => typeof (C as Record<string, unknown>)[k] === "function" && !/^charts|^maExpression$/.test(k)));
   const files = ["client/src/components/ChartPane.tsx", "client/src/lib/indicatorRegistry.ts", "client/src/components/pairs/MiniChart.tsx", "client/src/lib/bandIndicators.ts"];
-  const tsModules = /^(?:\.\/|@\/lib\/)(?:indicators|quantIndicators|candleIndicators|maEngine|macdSrLevels|maSlope|harsi|harsiAlert|responseAnalog|trendTemplate)$/;
+  const tsModules = /^(?:\.\/|@\/lib\/)(?:indicators|quantIndicators|candleIndicators|maEngine|macdSrLevels|maSlope|harsi|harsiAlert|responseAnalog|trendTemplate|adaptiveModels|harsiDeciles)$/;
   const bad: string[] = [];
   for (const f of files) {
     const src = fs.readFileSync(path.resolve(import.meta.dirname, "..", f), "utf8");

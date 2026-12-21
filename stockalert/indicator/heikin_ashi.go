@@ -17,45 +17,73 @@ import (
 //
 // Params: smooth ('none', the default, 'sma', 'ema' or 'wma'), period (10).
 
-// haColors gives each bar its candle's colour: 1 green, -1 red, NaN where there is no candle yet.
-func haColors(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+// haCandles builds the candles Charts draws: open, high, low and close at each bar, NaN where there is no candle yet.
+// A candle's high and low take in its HA open and close as well as the two closes it is built from.
+func haCandles(data *OHLCV, params map[string]interface{}) (o, h, l, c []float64, err error) {
 	smooth, err := paramChoice(params, "smooth", "none", "none", "sma", "ema", "wma")
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, nil, err
 	}
 	period := paramInt(params, "period", 10)
 	n := data.Len()
 	// The line's points: the bars with a close, and their closes.
 	at := make([]int, 0, n)
 	src := make([]float64, 0, n)
-	for i, c := range data.Close {
-		if !math.IsNaN(c) && !math.IsInf(c, 0) {
-			at, src = append(at, i), append(src, c)
+	for i, x := range data.Close {
+		if !math.IsNaN(x) && !math.IsInf(x, 0) {
+			at, src = append(at, i), append(src, x)
 		}
 	}
 	first := 0 // the first point src holds a value on
 	if smooth != "none" && period > 1 {
 		src, first = chartsSmooth(src, smooth, period)
 	}
-	out := NaN(n)
+	o, h, l, c = NaN(n), NaN(n), NaN(n), NaN(n)
 	var haO, haC float64
 	have := false
 	for k := first + 1; k < len(src); k++ {
-		o, c := src[k-1], src[k]
-		h, l := math.Max(o, c), math.Min(o, c)
-		close := (o + h + l + c) / 4
-		open := (o + c) / 2
+		so, sc := src[k-1], src[k]
+		sh, sl := math.Max(so, sc), math.Min(so, sc)
+		close := (so + sh + sl + sc) / 4
+		open := (so + sc) / 2
 		if have {
 			open = (haO + haC) / 2
 		}
 		haO, haC, have = open, close, true
-		if close >= open {
-			out[at[k]] = 1
-		} else if close < open {
-			out[at[k]] = -1
+		i := at[k]
+		o[i], c[i] = open, close
+		h[i] = math.Max(sh, math.Max(open, close))
+		l[i] = math.Min(sl, math.Min(open, close))
+	}
+	return o, h, l, c, nil
+}
+
+// haColors gives each bar its candle's colour: 1 green, -1 red, NaN where there is no candle yet.
+func haColors(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	o, _, _, c, err := haCandles(data, params)
+	if err != nil {
+		return nil, err
+	}
+	out := NaN(len(o))
+	for i := range o {
+		if c[i] >= o[i] {
+			out[i] = 1
+		} else if c[i] < o[i] {
+			out[i] = -1
 		}
 	}
 	return out, nil
+}
+
+// HACandles: the Heikin-Ashi candles Charts draws (indicators.ts computeHeikinAshi), for the door
+// (reit-viz lib/engine/charts.ts). A record function, one row a bar: open, high, low, close. Params: smooth, period.
+func HACandles(data *OHLCV, params map[string]interface{}, _ []float64) ([]float64, int, error) {
+	o, h, l, c, err := haCandles(data, params)
+	if err != nil {
+		return nil, 0, err
+	}
+	rows, width := barRows(o, h, l, c)
+	return rows, width, nil
 }
 
 // chartsSmooth is Charts' HA smoothing of a line (indicators.ts applySmoothMA): computeSMA (each window summed newest

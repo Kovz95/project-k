@@ -30,6 +30,7 @@ import * as harsiAlertTs from "../harsiAlert";
 import type * as resp from "../responseAnalog";
 import * as trend from "../trendTemplate";
 import type * as tvaTs from "../tva";
+import type * as adaptive from "../adaptiveModels";
 import * as setupsTs from "../similarSetupsAlgorithms";
 import type { AutocorrSource, DataPoint, OhlcBar } from "../indicators";
 
@@ -1307,4 +1308,95 @@ export function kernelLines(r: KernelRead, xs: Float64Array[]): Float64Array[] {
     refuse(expr, e);
     return xs.map((x) => new Float64Array(x.length).fill(Number.NaN));
   }
+}
+
+// ── Charts' own tools (one-indicator-library step 8 part 2) ────────────────────────────────────────────────────────
+// Tools Charts drew from TypeScript of their own until step 8 part 2; the engine has given the same numbers since the
+// gaps plan (indicator-gaps-plan.md steps 4-6), and now draws them.
+
+/** A line's closes above 0, the points Kalman Trend and Change Points read, with their times. */
+function positives(closes: readonly { time: string; value: number }[]): { times: string[]; values: Float64Array } {
+  const times: string[] = [];
+  const values: number[] = [];
+  for (const p of closes) {
+    if (Number.isFinite(p.value) && p.value > 0) {
+      times.push(p.time);
+      values.push(p.value);
+    }
+  }
+  return { times, values: Float64Array.from(values) };
+}
+
+/** Kalman Trend (adaptiveModels computeKalmanTrend): a local linear trend on the log close, its line and bands in price
+ *  and its slope in % a bar, from the 10th close above 0. kalman_trend, kalman_trend_upper, kalman_trend_lower,
+ *  kalman_trend_slope. */
+export function computeKalmanTrend(closes: adaptive.TimePoint[], windowBars: number, bandMult: number): adaptive.KalmanTrendResult {
+  const out: adaptive.KalmanTrendResult = { trend: [], upper: [], lower: [], slopePct: [] };
+  const { times, values } = positives(closes);
+  if (!values.length) return out;
+  const args = `(window=${num(windowBars)}, band=${num(bandMult)})`;
+  const lines = [["trend", "kalman_trend"], ["upper", "kalman_trend_upper"], ["lower", "kalman_trend_lower"], ["slopePct", "kalman_trend_slope"]] as const;
+  for (const [key, fn] of lines) {
+    const v = run(fn + args, values);
+    if (!v) continue;
+    for (let i = 0; i < v.length; i++) if (Number.isFinite(v[i])) out[key].push({ time: times[i], value: v[i] });
+  }
+  return out;
+}
+
+/** Change Points (adaptiveModels computeCusumChangePoints): a two-sided Page CUSUM on the log returns, its alarms in
+ *  the order mean up, mean down, volatility up, volatility down. cusum_mean, cusum_vol (1 up, -1 down). */
+export function computeCusumChangePoints(closes: adaptive.TimePoint[], k: number, h: number, baselineHl: number): adaptive.ChangePoint[] {
+  const { times, values } = positives(closes);
+  if (values.length < 2) return [];
+  const args = `(k=${num(k)}, h=${num(h)}, baseline=${num(baselineHl)})`;
+  const mean = run("cusum_mean" + args, values);
+  const vol = run("cusum_vol" + args, values);
+  const cps: adaptive.ChangePoint[] = [];
+  for (let i = 0; i < values.length; i++) {
+    const m = mean?.[i], s = vol?.[i];
+    const kind: adaptive.ChangePointKind | null =
+      m === 1 ? "meanUp" : m === -1 ? "meanDown" : s === 1 ? "volUp" : s === -1 ? "volDown" : null;
+    if (kind) cps.push({ time: times[i], kind });
+  }
+  return cps;
+}
+
+/** Charts' Heikin-Ashi (indicators computeHeikinAshi): candles from the close alone, each one's open the close before,
+ *  the close first smoothed by an SMA, EMA or WMA when asked. ha_candles. */
+export function computeHeikinAshi(data: DataPoint[], smoothing?: ts.HASmoothConfig): ts.HeikinAshiCandle[] {
+  const { times, values } = closesOf(data);
+  if (values.length < 2) return [];
+  const smooth = smoothing && smoothing.type !== "none" && smoothing.period > 1
+    ? `(smooth='${smoothing.type.toLowerCase()}', period=${int(smoothing.period)})`
+    : "";
+  const r = records("ha_candles" + smooth, values);
+  const [o, h, l, c] = barColumns(values.length, r);
+  const out: ts.HeikinAshiCandle[] = [];
+  for (let i = 0; i < values.length; i++) {
+    if (o[i] == null || h[i] == null || l[i] == null || c[i] == null) continue;
+    out.push({ time: times[i] as string, open: o[i] as number, high: h[i] as number, low: l[i] as number, close: c[i] as number });
+  }
+  return out;
+}
+
+/** Each value's own-history decile (harsiDeciles ownHistoryDeciles), 0 (the lowest tenth) to 9: its rank among every
+ *  value the line has had up to and including it, ties counted half, null until minHistory values have been seen.
+ *  HARSI MTF on Charts and the research pages' HARSI deciles rank with it. own_deciles. */
+export function ownHistoryDeciles(v: readonly (number | null)[], minHistory: number): (number | null)[] {
+  const out = none(v.length);
+  const at: number[] = [];
+  const vals: number[] = [];
+  for (let i = 0; i < v.length; i++) {
+    const x = v[i];
+    if (x != null && Number.isFinite(x)) {
+      at.push(i);
+      vals.push(x);
+    }
+  }
+  if (!vals.length) return out;
+  const r = records(`own_deciles(min_history=${Math.max(0, Math.round(minHistory))})`, Float64Array.from(vals));
+  const [d] = barColumns(vals.length, r);
+  for (let k = 0; k < at.length; k++) out[at[k]] = d[k];
+  return out;
 }
