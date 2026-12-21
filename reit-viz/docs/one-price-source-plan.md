@@ -1465,6 +1465,13 @@ Each step follows the usual pattern:
      - **Yield correlation** (`server/yieldCorr.ts`) asked FMP's daily history itself and fell back to Yahoo. It now
        reads the copy's adjusted closes. Data Management's source health counts the names the store priced. Its first
        build on the store is the nightly one at 23:30 UTC after #130: `/api/yc/health`'s `lastBuild.providers`.
+     - **That build, 2026-12-20 23:30 UTC, never finished.** The first mode's failed at once on FRED's fetch (curl
+       failed). The active mode's was still running at 00:14, over 40 minutes for 72 names read from disk, with nothing
+       to show where it waited: the keeper had asked about no name since start-up, and every wait in it is bounded. The
+       00:15 deploy (#136) ended it; the file stayed at 2026-12-17. Now the build says where it is (`progress` in
+       `/api/yc/health` and source health: mode, phase, names read of how many, how many over the limit), fetches FRED
+       off the event loop (a synchronous curl blocked the server for up to 90 s), gives each name 120 s and the build
+       30 minutes (`server/limit.ts`), and fails rather than waits. Tests: `yc-build`.
      - **#130 live 2026-12-20 19:41 UTC.** `what=onesource` from main: every bar and every `same` entry agree (the same
        counts as above). The checker 167 of 167.
      - **#131 live 2026-12-20 19:59 UTC:** the client's help text no longer says prices come from Yahoo (136 strings

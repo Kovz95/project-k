@@ -18,7 +18,8 @@
 import type { Express } from "express";
 import fs from "fs";
 import path from "path";
-import { execFileSync } from "child_process";
+import { execFile } from "child_process";
+import { LimitError, withinLimit } from "./limit";
 import { fetchYahooPrices } from "./yahooPrices";
 import { DATA_MODES, modeDataDir, getActiveMode, onDataModeChanged, type DataMode } from "./dataMode";
 import { classOverrideFor, classOverridesMtime, loadClassOverrides } from "./classificationOverrides";
@@ -542,6 +543,26 @@ function cached<T>(key: string, build: () => T): T {
 // ---------- Data build (FRED yields + adjusted closes) ----------
 let building: Promise<void> | null = null;
 let lastBuild: { at: string; ok: boolean; message: string; providers?: { store: number; none: number } } | null = null;
+// Where a running build is (/api/yc/health, source health): the 2026-12-20 23:30 build ran for over 40 minutes with
+// nothing to show where it waited.
+export interface YcProgress { mode: DataMode; started: string; phase: "fred" | "closes" | "write"; done: number; of: number; current: string | null; timedOut: number }
+let progress: YcProgress | null = null;
+/** One name's closes may take this long (a name the copy lacks waits for the store's fill: 80 s at most); then the
+ *  build goes on without it. */
+export const NAME_LIMIT_MS = 120_000;
+/** The whole build may take this long; then it fails and keeps the old file. */
+export const BUILD_LIMIT_MS = 30 * 60_000;
+/** FRED's fetch (curl's own limit is 90 s). */
+const FRED_LIMIT_MS = 120_000;
+
+/** FRED's yields as CSV, off the event loop (the server answered nothing while a synchronous curl waited). */
+function fetchFred(): Promise<string> {
+  return new Promise((resolve, reject) => {
+    // FRED blackholes node's HTTPS client but serves curl fine — shell out.
+    execFile("curl", ["-s", "--max-time", "90", "--fail", "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS2,DGS5,DGS10,DFII10,T10YIE"],
+      { maxBuffer: 64 * 1024 * 1024, timeout: FRED_LIMIT_MS }, (err, stdout) => (err ? reject(new Error(`FRED: ${err.message}`)) : resolve(String(stdout))));
+  });
+}
 // How many tickers the copy of the store priced in the current build, and how many it had no prices for (shown in
 // /api/yc/health and Data Management's source health).
 let providerCounts = { store: 0, none: 0 };
@@ -574,10 +595,10 @@ export function buildYieldCorrData(mode?: DataMode): Promise<void> {
     const t0 = Date.now();
     const outPath = dataPath(mode);
     providerCounts = { store: 0, none: 0 };
+    const at: YcProgress = { mode: mode ?? getActiveMode(), started: new Date(t0).toISOString(), phase: "fred", done: 0, of: 0, current: null, timedOut: 0 };
+    progress = at;
     try {
-      // FRED blackholes node's HTTPS client but serves curl fine — shell out.
-      const csv = execFileSync("curl", ["-s", "--max-time", "90", "--fail",
-        "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS2,DGS5,DGS10,DFII10,T10YIE"], { maxBuffer: 64 * 1024 * 1024 }).toString();
+      const csv = await fetchFred();
       const num = (s: string | undefined) => (s == null || s === "." || s === "" ? null : parseFloat(s));
       const fred = new Map<string, { yield2y: Num; yield5y: Num; yield10y: Num; realYield10y: Num; breakeven10y: Num }>();
       for (const line of csv.trim().split("\n").slice(1)) {
@@ -589,9 +610,20 @@ export function buildYieldCorrData(mode?: DataMode): Promise<void> {
       const uni = ycUniverse(mode);
       const TICKERS = uni.tickers;
       const px = new Map<string, Map<string, number>>();
+      at.phase = "closes";
+      at.of = TICKERS.length;
       for (const t of TICKERS) {
-        try { px.set(t, await fetchCloses(t)); } catch (e: any) { console.error(`[yc] ${t} failed: ${e.message}`); px.set(t, new Map()); }
+        if (Date.now() - t0 > BUILD_LIMIT_MS) throw new Error(`the build took over ${BUILD_LIMIT_MS / 60_000} min: ${at.done} of ${at.of} names read, ${at.timedOut} over ${NAME_LIMIT_MS / 1000} s`);
+        at.current = t;
+        try { px.set(t, await withinLimit(fetchCloses(t), NAME_LIMIT_MS, `${t}'s closes`)); } catch (e: any) {
+          if (e instanceof LimitError) at.timedOut++;
+          console.error(`[yc] ${t} failed: ${e.message}`);
+          px.set(t, new Map());
+        }
+        at.done++;
       }
+      at.current = null;
+      at.phase = "write";
 
       // Rows = VNQ trading days (the anchor series); yields forward-filled.
       const anchor = px.get("VNQ")?.size ? px.get("VNQ")! : px.get(TICKERS[0])!;
@@ -626,13 +658,14 @@ export function buildYieldCorrData(mode?: DataMode): Promise<void> {
       if (fs.existsSync(outPath)) fs.copyFileSync(outPath, outPath + ".bak");
       fs.writeFileSync(outPath + ".tmp", JSON.stringify(next));
       fs.renameSync(outPath + ".tmp", outPath);
-      lastBuild = { at: new Date().toISOString(), ok: true, message: `${timeSeries.length} rows → ${next.endDate} — closes from the store ${providerCounts.store}, no prices ${providerCounts.none} — in ${Math.round((Date.now() - t0) / 1000)}s`, providers: { ...providerCounts } };
+      lastBuild = { at: new Date().toISOString(), ok: true, message: `${timeSeries.length} rows → ${next.endDate}${at.timedOut ? ` — ${at.timedOut} name(s) over ${NAME_LIMIT_MS / 1000} s` : ""} — closes from the store ${providerCounts.store}, no prices ${providerCounts.none} — in ${Math.round((Date.now() - t0) / 1000)}s`, providers: { ...providerCounts } };
       console.log(`[yc] data rebuilt: ${lastBuild.message}`);
     } catch (e: any) {
       lastBuild = { at: new Date().toISOString(), ok: false, message: e.message };
       console.error(`[yc] data rebuild failed (keeping old file): ${e.message}`);
     } finally {
       building = null;
+      progress = null;
     }
   })();
   return building;
@@ -685,7 +718,7 @@ export function scheduleYieldCorrNightly(): void {
 /** Snapshot for the source-health endpoint (routes.ts /api/source-health). */
 export function yieldCorrStatus() {
   const ds = dataset();
-  return { endDate: ds?.endDate ?? null, lastUpdated: ds?.lastUpdated ?? null, tickers: ds?.tickers.length ?? 0, lastBuild };
+  return { endDate: ds?.endDate ?? null, lastUpdated: ds?.lastUpdated ?? null, tickers: ds?.tickers.length ?? 0, lastBuild, building: !!building, progress };
 }
 
 export function registerYieldCorrRoutes(app: Express): void {
@@ -699,7 +732,7 @@ export function registerYieldCorrRoutes(app: Express): void {
   };
   app.get("/api/yc/health", (_req, res) => {
     const ds = dataset();
-    res.json({ ok: !!ds, lastUpdated: ds?.lastUpdated ?? null, endDate: ds?.endDate ?? null, tickers: ds?.tickers.length ?? 0, building: !!building, lastBuild });
+    res.json({ ok: !!ds, lastUpdated: ds?.lastUpdated ?? null, endDate: ds?.endDate ?? null, tickers: ds?.tickers.length ?? 0, building: !!building, progress, lastBuild });
   });
   app.get("/api/yc/dashboard", (req, res) => {
     const ds = withData(res);
