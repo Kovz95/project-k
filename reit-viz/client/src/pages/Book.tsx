@@ -40,6 +40,7 @@ import { bookAsOf, bookChanges, type BookSnapshot } from "@/lib/bookHistory";
 import { cutSeries, focusPairRho, isoToDay, dayToIso, positionReturn, type BookCorrResult, type Neighbor } from "@/lib/bookCorr";
 import { ensureSeries, runBookCorr, seriesFor, type LoadReport, type SeriesCache } from "@/lib/bookCorrLoad";
 import { BookMatrixPanel } from "@/components/book/BookMatrix";
+import { RATIO_HISTORY_DAYS, type RatioLegInput } from "@/lib/bookRatios";
 import { onDataCleared } from "@/lib/dataCaches";
 import { READING_LABEL, readingOf } from "@/lib/dailyRank";
 import { listsFor, sidesWith, type PlaceList } from "@/lib/dailyPlaces";
@@ -330,7 +331,9 @@ export default function Book() {
       const end = asOfKey ? Math.min(Date.parse(`${asOfKey}T00:00:00Z`), Date.now()) : liveEnd;
       const candSince = sinceForWindow(days, 0, end);
       const addedSince = earliest < "9999" ? dayToIso(isoToDay(earliest) - 14) : candSince;
-      const focusSince = addedSince < candSince ? addedSince : candSince;
+      // Book names also load the history the Matrix's ratio charts judge (lib/bookRatios).
+      const ratioSince = sinceForWindow(RATIO_HISTORY_DAYS, 0, end);
+      const focusSince = [addedSince, candSince, ratioSince].sort()[0];
       const focusSet = new Set(focusL);
       const reqs = [
         ...focusL.map((sym) => ({ sym, workbook: workbookSet.has(sym), since: focusSince })),
@@ -402,6 +405,18 @@ export default function Book() {
     // result: the cache fills during a run, which ends by setting a result.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vLongs, vShorts, result, asOf, asOfDay]);
+
+  // The Matrix's ratio charts: each book name's price closes, as loaded.
+  const ratioLegs = useMemo<RatioLegInput[]>(() => {
+    const out: RatioLegInput[] = [];
+    for (const p of [...vLongs, ...vShorts]) {
+      const c = cacheRef.current.get(p.t);
+      if (c) out.push({ label: p.t, days: c.days, closes: c.closes });
+    }
+    return out;
+    // result: the cache fills during a run, which ends by setting a result.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vLongs, vShorts, result]);
 
   const neighborsOf = useCallback((sym: string, k: number): Neighbor[] => {
     const list = result?.neighbors[sym] ?? [];
@@ -743,7 +758,8 @@ export default function Book() {
             />
           )}
           {tab === "pairs" && <BookPairsPanel pairs={bookPairs} hasResult={!!result} freq={result?.freq ?? freq} />}
-          {tab === "matrix" && <BookMatrixPanel result={result} longs={vLongs} shorts={vShorts} nameOf={nameOf} freq={freq} hasResult={!!result} />}
+          {tab === "matrix" && <BookMatrixPanel result={result} longs={vLongs} shorts={vShorts} nameOf={nameOf} freq={freq} hasResult={!!result}
+            ratioLegs={ratioLegs} asOf={asOf} endDay={asOf ? asOfDay : undefined} />}
           {tab === "top" && <TopPairsPanel result={result} nameOf={nameOf} sideOf={sideOf} />}
         </div>
       </div>

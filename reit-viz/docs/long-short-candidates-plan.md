@@ -1,0 +1,270 @@
+# Longs ÷ shorts: check the Book, and find a new long or short — plan
+
+_Drafted 2026-12-21. Status: **F1 built** (§11); F2 and F3 next. The §9 questions are decided: the recommended answers,
+"go with your defaults and build the charts grid first" (2026-12-21). This replaces the first draft (a valuation-led
+candidate list). That draft's one reading with evidence, "cheap for its growth", is kept as an optional filter (§3.4)._
+
+## 0. Ask (user's words)
+
+> "what i like to do is compare each one of my longs to all my shorts: number 1 long compared to all my shorts,
+> number 2 long compared to all my shorts. i want to make sure that the relative graph of a over b is good-looking and
+> upwards meaning my long will outperform my shorts. i want one leg of the book to outperform the others."
+
+> "let's say i'm looking for a new long or a new short. i want to have a feature: if i want a new short, it goes and
+> finds me one. given my long book it finds a stock whose charts for the majority of them (i don't know what that
+> threshold is, maybe 9 out of 10 or 8 out of 10) are going to outperform the longs and vice versa. if i'm looking for
+> a new long, it's going to outperform all the shorts, something like that."
+
+## 1. What it does
+
+Every chart here is a ratio: **long ÷ short**, so a chart going up means the long is beating the short.
+
+**Part A: check the Book.** A grid with your longs down the side and your shorts across the top. Each cell is the
+long ÷ short chart in miniature, coloured by whether it is going up. The margins answer the question directly:
+
+- **Each long:** "O beats 9 of 11 shorts."
+- **Each short:** "NNN is beaten by 5 of 12 longs." A short the longs don't beat is outperforming your book, and
+  is the one to look at.
+- **The corner:** the whole long leg ÷ the whole short leg as one chart. This is the line you want going up.
+
+**Part B: find a new short or a new long.** Pick a side and a scope to search (the workbook by default):
+
+- **New short.** For every name in the scope that isn't in the Book, it draws each of your longs ÷ that name. The name
+  passes when at least **80%** of those charts are going up (your "8 out of 10"), meaning your longs are beating it.
+- **New long.** For every name, it draws that name ÷ each of your shorts. The name passes when it beats at least 80% of
+  your shorts.
+- **The results:**
+  - passing names first, ranked by how many charts pass, then by how strongly;
+  - each row shows its small charts against the other leg, so you can see the 8 or 9 that pass and the 1 or 2 that
+    don't;
+  - Add to Book puts the name on that side, and Part A updates.
+
+## 2. What "the chart is going up" means
+
+One rule, used for every cell. It is **Pair Rank's "Ride relative strength" judge** (`JUDGE_PRESETS` → `trend` in
+`lib/pairRank.ts`), so the answer matches what Pair Rank and Daily Ranks say about the same pair. It reads the log of
+long ÷ short and combines four things:
+
+| Part | What it reads | Weight |
+|---|---|---|
+| Ratio momentum | The ratio's return over 3, 6 and 12 months, in units of its own volatility | 1 |
+| MA trend | The ratio against its 50- and 200-day averages, and the 200-day's slope | 1 |
+| Higher highs / lows | The share of the last six monthly windows making higher highs and higher lows | ½ |
+| Range breakout | A fresh 6-month high or low of the ratio, fading with time | ½ |
+
+`scoreSeries` returns a score (its sign says which leg is winning), a confidence, and a sentence saying why:
+
+- **Up**: the score favours the long, and the confidence is at least the preset's minimum (0.5).
+- **Down**: the score favours the short, at the same confidence.
+- **Unclear**: anything else, including too little history. Unclear counts as **not passing**.
+
+**Settings** (saved with the Book):
+
+- **Judge**: any Pair Rank preset or saved composite.
+- **Threshold**: 80% by default.
+- **Timeframe**: daily, or "up on daily and weekly".
+- **Basis**: price ratio or total-return ratio (§9 Q2).
+
+**"Good-looking".** Two readings are shown in each tile's tooltip and as sortable columns. They are not part of the
+pass rule:
+
+- **Smoothness**: R² of the log ratio's straight-line trend over 6 months, from the engine's `reg_r2` through the door.
+- **Worst setback**: the ratio's largest fall from a high over the same window.
+
+## 3. The screens
+
+### 3.1 Part A in the Book's matrix tab
+
+- The Long × short matrix tab gets a switch, **Correlation | Charts**. Charts fills each cell with:
+  - the ratio's sparkline over the judge's window;
+  - a background for Up, Down or Unclear, with a text mark as well so colour is never the only signal.
+- The margins and corner are listed in §1. The corner chart is built from `legReturns` (`lib/bookCorr.ts`), which is
+  already size-weighted with a switch.
+- **Hover**: "O ÷ NNN: up. 6-month +7.4%, above its rising 200-day, R² 0.81."
+- **Click** opens the pair in Charts as a ratio. This is the existing `openRatioInChartsWindow` hand-off.
+- **Sort**: by how many charts pass, so your weakest long and your shorts the longs don't beat come to the top or
+  bottom.
+
+### 3.2 Part B: a "Find" tab in the Book
+
+A fifth tab, beside Lookup, Pairs, Top pairs and Matrix:
+
+- **Controls:**
+  - Side (**New short** | **New long**);
+  - scope (the Book's "Compare against" scope control);
+  - threshold, judge and timeframe;
+  - hide names in the Book (on);
+  - same sub-industry only (off).
+- **Each row:**
+  - name and sub-industry;
+  - **"beats 9 of 11 shorts"** (or "8 of 10 longs beat it");
+  - a strip of small charts, one per name on the other leg, passing ones first;
+  - average strength;
+  - **correlation with the other leg**: a new short that moves with your longs hedges them better. This is the
+    Book's ρ, already computed for the compare pool;
+  - $ ADV, short interest and days to cover (for a short), and the next earnings date, each only where the data
+    exists.
+- **A row click** opens all of its charts as a grid of small multiples, in the order of the other leg. From there it
+  can open as a pairs wall (`WallSource { kind: "pairs" }`).
+- **Add to Book** as the chosen side, through `setBook`.
+
+### 3.3 Compute
+
+- **The load is the Book's.** The Book already loads every name in its compare scope, and the long ÷ short charts need
+  the same closes. Part B scores candidates × the other leg: about 75 × 12 ≈ 900 charts on the workbook, or 15,000 on
+  a 1,000-name group. That runs in the Book's worker in well under a second; the load is the slow part, and the Book
+  already does it.
+- **Rebuilding ratios.** The Book's kernel works on returns, so the worker rebuilds aligned closes and calls
+  `buildPanel` and `scoreSeries` from `lib/pairRank.ts`. These are the same functions Pair Rank uses, with the same
+  engine lines for its MA judges.
+- **As of a past date.** The Book's as-of view (a snapshot or any date) cuts every series at that day, so "what would
+  the finder have said on 1 October" works with no extra code.
+
+### 3.4 Optional filter: cheap or rich for its growth
+
+For workbook names, a checkbox keeps only new longs that are cheap for their growth, or new shorts that are rich for
+theirs. It uses "FFO yield + growth (NTM)" and "PEG (P/FFO, NTM)" as a percentile across the scope. This is the one
+reading in the app with a record across names (IC +0.07, t 4.4 at 3 months, `docs/growth-adjusted-study-results.md`).
+Off by default. The page carries `<ValuationAsOfChip>` when it is on.
+
+## 4. What the record says, and the test this feature carries
+
+The feature is built as asked. Two earlier results should be known before relying on it:
+
+- **Pair Rank's Validate.** On the ~75 workbook REITs, no judge preset, "Ride relative strength" included, predicted
+  the next month's ratio move (every |IC t| under 1.3).
+- **The REIT research series.** Across REITs, buying relative strength and shorting relative weakness lost 6–8% a
+  year: REITs have tended to swap places rather than keep trending.
+
+So a long ÷ short chart that is going up says the long **has been** beating the short. On this universe, that hasn't
+yet told us it **will**. The test below answers the exact question this feature asks.
+
+**F3. The finder's own test.** The rule is fixed here, before it runs:
+
+- **Sets.** Your current longs and current shorts, held fixed, plus 200 random sets of the same sizes from the scope,
+  so the answer doesn't hang on one book.
+- **Dates and data.** Month-ends over the prices the copy of the store holds, point in time (bars up to that day
+  only), using the same judge and threshold as the page.
+- **Question.** At each month-end, did names that passed (beat at least 80% of the other leg) beat that leg over the
+  next 1 and 3 months, by more than names that failed?
+- **Outcome.** The name's return minus the other leg's equal-weight return. Reported as a mean and a hit rate, with a
+  Newey-West t on non-overlapping blocks, and separately for the first and second half of the dates.
+- **Repeated with "Fade the extreme".** That judge favours the leg that has lagged. If passing on trend works
+  *backwards*, the page should say so plainly.
+- **Verdict wording, fixed now:**
+  - "has worked" if t ≥ 2 in both halves;
+  - "worked backwards" if t ≤ −2 in both;
+  - otherwise "no record either way".
+
+The results go into §10 of this doc. The Find tab shows them as one line beside the threshold, e.g. "In the test,
+names that passed beat the other leg by X% over 3 months (t …)". The page never calls a pass a prediction.
+
+**Live record.** The Book already records when each position was added and its P&L since. F2 adds "vs the other leg
+since added" to each position, so names found here can be judged by how they actually did.
+
+## 5. Phases
+
+| Phase | Scope | Size |
+|---|---|---|
+| **F1** | Part A: the Charts switch on the matrix tab (cells, margins, corner leg chart, hover, click, sort) and the judge settings | ~1 day |
+| **F2** | Part B: the Find tab (both sides, threshold, chart strips, small-multiples view, Add to Book, practical columns, "vs other leg since added") | ~1.5 days |
+| **F3** | The test (§4), its results in §10, and the line on the Find tab | ~1 day |
+| **F4** _(optional)_ | The cheap or rich for growth filter (§3.4) | ~0.5 day |
+
+F3 can run before F1 if you'd rather see the answer first; it changes nothing on the site.
+
+Each phase ships with:
+
+- tests in `scripts/test-book-corr.ts`, which the deploy already runs, covering:
+  - ratio direction: long ÷ short going up is Up, and swapping the legs flips it, since the judge is antisymmetric;
+  - Unclear counts as a fail;
+  - pass counts and the threshold at its edges (8 of 10 passes at 80%, 7 of 10 doesn't);
+  - the corner leg chart against an independent calculation;
+  - the as-of view cutting every chart at that day;
+  - no look-ahead in F3;
+- `tsc` from `reit-viz/`, test-hints, and a local check on the 5210 verify server with a seeded book;
+- after the deploy, a prod probe through `verify-prod.yml` on a throwaway branch, with the book seeded in
+  localStorage and every write to `/api/prefs`, `/api/kv` and `/api/book` refused. **The probe never clicks Add to
+  Book.**
+
+## 6. Files (planned)
+
+- `client/src/lib/bookRatios.ts` (pure):
+  - long ÷ short panels from the Book's series;
+  - cell verdicts through `scoreSeries`;
+  - margins, the finder's pass counts and ranking.
+- `workers/bookCorr.worker.ts`: a `ratios` message, so the scoring runs off the main thread.
+- `client/src/components/book/BookMatrix.tsx`: the Charts switch.
+- `client/src/components/book/BookFind.tsx`: the Find tab.
+- `client/src/components/book/RatioStrip.tsx`: the small charts.
+- `lib/hints/book.ts`: hints `book-find-*` and `book-matrix-charts-*`.
+- `scripts/study-book-finder.ts`: F3.
+
+## 7. What it won't do
+
+- Change Pair Rank, Daily Ranks or the Book's correlation numbers.
+- Write anything to the server except what Add to Book already writes.
+- Call a passing name a forecast.
+
+## 8. How it fits with what exists
+
+- **Pair Rank** ranks every pair in a scope. This feature asks it one narrower question: this name against that leg
+  of my book.
+- **The Book's correlation matrix** says whether a short hedges a long. The Charts view says whether the long is
+  winning. You want both: a short that moves with your longs, and lags them.
+- **Pair walls** show ratio charts. The Find tab's small-multiples view can open as one.
+
+## 9. Questions (decided 2026-12-21: the recommended answers)
+
+1. **Threshold.** 80% (8 of 10) by default? And should an unclear chart count as a fail (recommended), or be left out
+   of the count?
+2. **Basis.** The price ratio, which is what Charts draws (recommended)? Or total return, where dividends count, so a
+   high-yield short costs you its dividend?
+3. **Timeframe.** Daily charts (the judge reads 3 to 12 months), or also require the weekly chart to be up?
+4. **Weighting.** Count each name on the other leg once (recommended), or weight by position size, as in "beats
+   shorts worth 80% of the short book"?
+5. **Search scope.** The workbook by default, with any Global group allowed?
+6. **Order.** Build F1 → F2 → F3, or run the test (F3) first?
+
+Decided: 80% with an unclear chart counting as a fail; the price ratio; daily, with weekly and "daily + weekly" as
+settings; each name on the other leg counted once; the workbook as the default scope; F1 → F2 → F3.
+
+## 10. F3 results
+
+_Not run yet._
+
+## 11. As built
+
+**F1 (2026-12-21): the Charts view of the Book's Long × short matrix.**
+
+- **Where:** Book › Long × short matrix › **Charts | Correlation** (`book-matrix-metric`; Charts is the default and the
+  choice is kept in `reit-viz:book:matrix-view` with the judge, timeframe, pass share and order).
+  `components/book/BookRatioGrid.tsx`; the Correlation view is unchanged.
+- **Cells:** each long ÷ short over the last 126 bars (6 months), rebased to 1, as a sparkline with a dotted line at its
+  start. Background and a ▲ / ▼ / – mark for up, down, unclear (`data-call`). Hover: the call, the 6-month move, R² of
+  the log ratio (the engine's `reg_r2`), how far below its high (the engine's `drawdown`), and the judge's own why.
+  Click opens the ratio in Charts in a new window (`openRatioInChartsWindow`).
+- **The judge** is Pair Rank's, on the price ratio: the close-based presets (Ride relative strength by default, Fade
+  the extreme, Catch the break), "decided" as Pair Rank decides it (confidence ≥ its floor and |score| ≥ its neutral
+  band). Fewer than 126 shared bars (25 weekly) is unclear (`thin`). Daily, weekly, or both (up only when both are).
+- **Margins:** each long's "beats n of m" with ✓ / ✗ at the pass share (60 to 100%, default 80%: `ceil(share × m)`
+  charts up); each short's "beaten by" count; the corner, all charts up. Three tiles: longs passing, shorts the longs
+  beat, charts going up. "Most wins first" sorts both ways by those counts.
+- **Leg chart:** the long side ÷ the short side over the last year (252 bars, 100 = a year ago), each side the
+  weighted average of its names' daily price returns (each name's from its own previous bar; a bar with under half the
+  side's weight priced carries the level), equal or by size with the matrix's existing switch, judged like a cell.
+- **Compute:** `lib/bookRatios.ts` (pure but for the engine) builds one panel of log closes for the book's names and
+  scores the longs × shorts as one Pair Rank tile (`scorePairChunk` with `crossAt`) in Pair Rank's worker
+  (`lib/bookRatiosRun.ts`; the page scores it itself if the worker can't start). Closes come from the Book's own load,
+  which now asks for 780 trading days for book names (`RATIO_HISTORY_DAYS`: the 200-day average and the 12-month
+  term need about three years). The as-of view cuts every series at its day.
+- **Caveat on the page:** a rising chart shows the long has been winning, not that it will; Pair Rank's Validate found
+  no judge that predicted the next month's ratio move on the workbook REITs.
+- **Tests:** `scripts/book-ratios.test.ts` (in the deploy): up and down mirror with opposite scores, the tile's pair
+  order, thin history unclear, the pass share at its edges (8 of 10 passes at 80%, 7 doesn't; 9 of 11 needed), daily +
+  weekly, the leg index against a hand calculation with a missing bar, the sparkline, R² and drawdown from the engine,
+  and the as-of cut equal to scoring cut prices.
+- **Checked locally** (5210 verify client, a seeded book of 3 longs and 3 shorts with synthetic prices, 24 checks): the
+  calls, tallies and tiles, the sparkline's move against the closes, weekly and both, the order, the Correlation view,
+  the remembered view, no console errors.
+

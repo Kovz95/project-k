@@ -6,7 +6,7 @@ import { registerHints, type ExplainerCatalog, type Hint, type HintCatalog, type
 export const HINT_PAGE: HintPageSpec = {
   routes: ["book"],
   name: "Long/Short Book", prefix: "book",
-  files: ["client/src/pages/Book.tsx", "client/src/components/book/BookMatrix.tsx"],
+  files: ["client/src/pages/Book.tsx", "client/src/components/book/BookMatrix.tsx", "client/src/components/book/BookRatioGrid.tsx"],
 };
 
 const RHO = "Pearson correlation of log returns over the lookback (1 = move together, 0 = unrelated, −1 = opposite). Each pair uses the bars both names have and needs at least half the window.";
@@ -56,7 +56,7 @@ export const BOOK_HINTS: HintCatalog = {
   "book-tab-lookup": { does: "List the names any ticker moves with most." },
   "book-tab-pairs": { does: "Every pair of your positions and how closely they move." },
   "book-tab-top": { does: "The most correlated pairs among every name in the Compare against pool." },
-  "book-tab-matrix": { does: "Your longs against your shorts as a grid of correlations, with how hedged each long is, how much each short covers, and how the long side tracks the short side." },
+  "book-tab-matrix": { does: "Your longs against your shorts as a grid: each long ÷ short ratio chart (is the long beating the short?), or their correlations (does the short hedge the long?)." },
   "book-matrix-shape": {
     does: "Longs × shorts: longs down the side, shorts across the top. Whole book: every position against every other, in four blocks.",
     read: "In a long × short cell a high ρ is good (the short moves with the long, so it hedges it). In the long × long and short × short blocks a high ρ means the same bet held twice.",
@@ -66,6 +66,31 @@ export const BOOK_HINTS: HintCatalog = {
     does: "How the averages and the long-vs-short-leg figures weigh positions: equally, or by size (needs a size on every position).",
     note: "By size, a pair counts by the two sizes multiplied, and each leg is the size-weighted average of its names' returns.",
   },
+  "book-matrix-metric": {
+    does: "Charts: each cell is the long ÷ the short as a ratio chart, marked up when the long is beating the short. Correlation: each cell is how closely the two move together (how well the short hedges the long).",
+    read: "You want both: a short that moves with your longs (high ρ) and that your longs beat (charts going up).",
+  },
+  "book-ratio-judge": {
+    does: "What counts as a chart going up: one of Pair Rank's judges, read on the long ÷ short price ratio, so a pair gets the call Pair Rank gives it.",
+    note: "Ride relative strength (the default) reads the ratio's 3, 6 and 12-month moves, its 50- and 200-day averages and their slope, higher highs and lows, and fresh 6-month highs. Fade the extreme prefers the leg that is stretched low; Catch the break, a fresh breakout.",
+  },
+  "book-ratio-tf": { does: "Judge the daily charts, the weekly charts, or require both to go up (a pair is up only when its daily and its weekly chart agree)." },
+  "book-ratio-pass": {
+    does: "The share of charts that must go up: for a long, how many shorts it must beat; for a short, how many longs must beat it.",
+    read: "80% = 8 of 10; with 11 shorts a long needs 9. An unclear chart counts as not up.",
+  },
+  "book-ratio-order": { does: "Book order, or most wins first: longs by how many shorts they beat, shorts by how many longs beat them, so the weakest long and the shorts your longs don't beat sit last." },
+  "book-ratio-cell": {
+    does: "The long ÷ the short over the last 6 months (the dotted line is where it started). ▲ up: the long is beating the short. ▼ down: the short is beating the long. – unclear: no decided trend, or too little shared history.",
+    note: "Hover for the move, how straight it is (R²), how far below its high, and each part of the judge. Click to open the ratio in Charts in a new window.",
+  },
+  "book-ratio-leg": {
+    does: "Your whole long side ÷ your whole short side over the last year (100 = a year ago), each side the average of its names' daily price returns (by size when weighting by size), judged like the cells.",
+    read: "This is the line you want going up: one leg of the book beating the other.",
+  },
+  "book-ratio-tile-longs": { does: "How many longs beat at least the pass share of your shorts." },
+  "book-ratio-tile-shorts": { does: "How many shorts are beaten by at least the pass share of your longs. A short that fails is beating your book." },
+  "book-ratio-tile-up": { does: "How many of the long ÷ short charts go up, and how many go down (the rest are unclear)." },
   "book-matrix-cell": { does: "ρ between the row's and the column's names over the lookback. Click to open the pair in Pairs." },
   "book-matrix-to-whole": { does: "Show every position against every other, even with names on only one side." },
   "book-matrix-leg-rho": {
