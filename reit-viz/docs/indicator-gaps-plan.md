@@ -1,10 +1,11 @@
 # The last indicator gaps: five that differ, twelve that can't be alerted on, two price sources
 
-Status: 2026-12-20. Step 4 is live: part 1 (Fractal Trendlines, PR #132) and part 2 (Heikin-Ashi and Fibonacci,
-PR #133), §8. Step 5 is live: CUSUM (PR #134), Bases (PR #135), HARSI MTF's deciles with each bar's date in the
-browser's engine (PR #136) and Major Levels (PR #137). Step 6 part 1 (Kalman Trend, PR #140) is live; part 2
-(Trendlines v2, PR #141) and step 7 (the list's leftovers: the three `never` entries' reasons and their test) are in
-PRs. Step 1 (gap 3) is live (PR #55, §8); step 2 (gap 5, measure) is live (PR #58, §8), with Australia's dates, Anzac Day, Chile's stand-ins and the alert database's split histories fixed, and Mexico's and Argentina's closes left as they are. Step 3 is replaced by `one-price-source-plan.md` (2026-12-17: FMP for every bar, full history, the same start everywhere); steps 4–7 follow it, on the one store. It follows `indicator-set-parity-plan.md`, whose nine steps are live.
+Status: 2026-12-21, done: every step is live (§8). Of the twelve tools no alert could read, nine are `same`, read on
+every bar as known then; HMM Regimes, S/R Levels and Chart Patterns stay `never`, each naming what looks ahead and
+the honest readings to use instead (step 7, PR #142). Step 4 is live: part 1 (Fractal Trendlines, PR #132) and part 2
+(Heikin-Ashi and Fibonacci, PR #133). Step 5 is live: CUSUM (PR #134), Bases (PR #135), HARSI MTF's deciles with each
+bar's date in the browser's engine (PR #136) and Major Levels (PR #137). Step 6 is live: Kalman Trend (PR #140) and
+Trendlines v2 (PR #141). Step 1 (gap 3) is live (PR #55, §8); step 2 (gap 5, measure) is live (PR #58, §8), with Australia's dates, Anzac Day, Chile's stand-ins and the alert database's split histories fixed, and Mexico's and Argentina's closes left as they are. Step 3 is replaced by `one-price-source-plan.md` (2026-12-17: FMP for every bar, full history, the same start everywhere); steps 4–7 follow it, on the one store. It follows `indicator-set-parity-plan.md`, whose nine steps are live.
 That plan's list (`shared/indicatorCatalog.json`) still has three kinds of gap:
 - 5 `differs` entries (gap 3);
 - 12 `never` entries (gap 4);
@@ -806,7 +807,7 @@ list's `major_levels` entry goes from `never` to `same`, and step 5 is done.
 - **On prod** (deploy 01:56 UTC): `what=indicators` ran the 9 cases on 1,342,710 bars, 0 differ, before the merge and
   after it; `what=onesource` agrees on every bar and all 115 `same` entries; the checker passed 167/167 with no writes.
 
-### Step 6 part 2 (gap 4, batch 3: Trendlines v2), 2026-12-21: built
+### Step 6 part 2 (gap 4, batch 3: Trendlines v2), 2026-12-21: live (PR #141)
 
 - **Nothing looked ahead.** Charts' Trendlines v2 (`client/src/lib/tvTrendlines.ts`) confirms a pivot `period` bars
   after it prints and keeps a line until a close crosses it, reading only bars up to the one it is on. What it lacked
@@ -828,8 +829,11 @@ list's `major_levels` entry goes from `never` to `same`, and step 5 is done.
   `…BreaksAFallingLine`; TS `test-trendlines-v2` (in CI) holds each bar's reading to `computeTvTrendlines` on the bars
   up to it. Both fail when a pivot is confirmed one bar early (52 readings in Go, one test in TS).
 - The parity fixture reads a function's name with its digits (`trendlines_v2_…`); it stopped at the first one.
+- **On prod** (deploy 02:34 UTC): `what=indicators` ran the 11 cases on 953,446 bars, 0 differ, from the branch and
+  after the deploy; `what=onesource` agrees on every bar and all 116 `same` entries; the checker passed 167/167 with no
+  writes.
 
-### Step 7 (the list's leftovers), 2026-12-21: built
+### Step 7 (the list's leftovers), 2026-12-21: live (PR #142)
 
 - **The twelve, at the end.** Nine are `same`: Heikin-Ashi, Fibonacci, Fractal Trendlines, Trendlines v2, Major Levels,
   Bases, HARSI MTF's deciles, CUSUM and Kalman Trend, each read on every bar as known then, number for number on
@@ -844,3 +848,5 @@ list's `major_levels` entry goes from `never` to `same`, and step 5 is done.
   `same` (or has no engine functions), or when another entry carries them. Checked: removing an entry's `instead`, or
   naming a missing entry, fails it.
 - Nothing on a page shows these notes: labelling Charts' HMM shading "hindsight" was choice K2, not taken.
+- **On prod** (deploy 03:03 UTC): `what=indicators` unchanged (116 `same` entries, the 4,545 known differences in
+  Indicator Response, KAMA and TEMA), `what=onesource` agrees, the checker passed 167/167 with no writes.
