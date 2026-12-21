@@ -956,6 +956,15 @@ Also seen, not failures:
    - **G1** (Node, 2,500 bars, the median of 201 runs, engine against the deleted TypeScript): Kalman Trend +0.5 ms,
      Change Points +0.5 ms, Heikin-Ashi +0.3 ms, the rank +0.04 ms.
 
+   **Batch A on prod** (2026-12-21, PR #144, deployed 14:20 UTC):
+   - `what=onesource`: every bar and every `same` entry agree.
+   - The checker: 167/167, nothing written.
+   - A probe on one name before and after the deploy (counts only, writes refused, `/api/kv` and `/api/workspaces`
+     unchanged), 8/8 both times. Charts was handed Kalman Trend at two settings, Change Points, HARSI MTF and
+     Heikin-Ashi (EMA 10). It drew 19 lines: Kalman's lines and bands, HARSI MTF's weekly and daily deciles, and the
+     Heikin-Ashi candles' four prices. A digest of each line's points was the same before (the TypeScript) and after
+     (the engine). Change Points' markers aren't readable from the page; the stored numbers hold them.
+
 **Rough size:**
 
 | Step | Size |
