@@ -31,11 +31,15 @@ import { closeOnlyBars, splitOntoPrice } from "../client/src/lib/signalSeries";
 import { stochOscillator, detectSignals, computeForwardProfileOsc } from "../client/src/lib/oscillatorMath";
 import { computeForwardProfile } from "../client/src/lib/forwardReturns";
 import { weeklyDownsample } from "../client/src/lib/weeklyDownsample";
-import { harsiCompute } from "../client/src/lib/harsi";
+import { harsiCompute } from "../client/src/lib/engine/charts";
 import { detectRsiThresholdSignals } from "../client/src/lib/harsiSignals";
 import { densityGate } from "../shared/metricDensity";
 import { normalizeHarsiDecilesAlert, harsiDecilesAlertLabel, buildHarsiDecilesAlertSpec } from "../client/src/lib/harsiDecilesAlert";
 import { normalizeDecilesCfg } from "../client/src/lib/harsiDecilesCfg";
+import { engineOnNode } from "../server/engine";
+
+// Indicators are the alert engine's (client/src/lib/engine/charts): they compute only where it is on.
+await engineOnNode();
 
 let fails = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "ok  " : "FAIL"} ${name}${extra ? " — " + extra : ""}`); if (!ok) fails++; };

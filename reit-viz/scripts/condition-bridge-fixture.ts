@@ -10,13 +10,14 @@ import path from "node:path";
 import { MTF_CONDITIONS } from "@/lib/mtfConditions";
 import type { TfSeries } from "@/lib/mtfData";
 import { ALERT_BARS, bridgeEntry } from "@/stock-alerts/viz/condition-bridge";
-import { harsiCompute, harsiCandleColors } from "@/lib/harsi";
+import { harsiCandleColors, harsiCompute, trendTemplateHistory } from "@/lib/engine/charts";
+import { engineOnNode } from "../server/engine";
 import { applyIndicator, compareOp, type IndicatorConfig, type IndicatorType, type Operator, type ScreenerCondition } from "@/lib/stockScreenerEngine";
 import { screenerConditionToAlert } from "@/stock-alerts/viz/screener-prefill";
 import { universalSignalExpression } from "@/stock-alerts/viz/universal-prefill";
 import { UNIVERSAL_SIGNAL_CATALOG, type SeriesBundle } from "@/lib/universalSignalCatalog";
 import { trendCriteriaExpressions } from "@/stock-alerts/viz/trend-prefill";
-import { trendTemplateHistory, TREND_TEMPLATE_DEFAULTS } from "@/lib/trendTemplate";
+import { TREND_TEMPLATE_DEFAULTS } from "@/lib/trendTemplate";
 
 export const FIXTURE = path.resolve(import.meta.dirname, "../../stockalert/expr/testdata/viz_parity.json");
 export const STATE_BARS = 400;
@@ -155,6 +156,8 @@ export const serialise = (f: Fixture): string =>
 export const readFixture = (): Fixture => JSON.parse(fs.readFileSync(FIXTURE, "utf8"));
 
 if (process.argv.includes("--write")) {
+  // viz's indicators are the alert engine's (lib/engine/charts, one-indicator-library step 8): on only where it started.
+  await engineOnNode();
   const at = process.argv.indexOf("--bars"); // a JSON file of FixtureSeries[], to change the bars themselves
   const series: FixtureSeries[] = at > 0 ? JSON.parse(fs.readFileSync(process.argv[at + 1], "utf8")) : readFixture().series;
   fs.mkdirSync(path.dirname(FIXTURE), { recursive: true });

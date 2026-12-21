@@ -2,7 +2,7 @@
 // parity with the Charts HARSI candles, weekly flip timing, no lookahead,
 // the Universal Screener detector and the MTF Deciles Today "pullback" field.
 // Run from reit-viz/: npx tsx --tsconfig tsconfig.json scripts/test-harsi-pullback.ts
-import { harsiCompute, harsiCandleColors } from "../client/src/lib/harsi";
+import { harsiCompute, harsiCandleColors } from "../client/src/lib/engine/charts";
 import { haCandlesOfLine } from "../client/src/lib/indicatorRegistry";
 import {
   harsiPullbackSeries, harsiCandleSeries, pullbackEvents, chartsHarsiOpts, runHarsiDeciles,
@@ -11,6 +11,10 @@ import {
 } from "../client/src/lib/harsiDeciles";
 import { weeklyBarsFromDaily } from "../client/src/lib/completedWeeks";
 import { getCatalogSignal } from "../client/src/lib/universalSignalCatalog";
+import { engineOnNode } from "../server/engine";
+
+// Indicators are the alert engine's (client/src/lib/engine/charts): they compute only where it is on.
+await engineOnNode();
 
 let fails = 0;
 const check = (name: string, ok: boolean, detail: unknown = "") => { if (!ok) fails++; console.log(`${ok ? "ok  " : "FAIL"} ${name} ${detail}`); };

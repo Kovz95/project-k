@@ -8,10 +8,10 @@ import {
   featureMeta,
   timeFeatureMeta,
   featureKeys,
-  computeFeatures,
   computeTimeDim,
   dispatchAlgo,
 } from "@/lib/similarSetupsAlgorithms";
+import { computeFeatures } from "@/lib/engine/charts";
 import type { FilterColumn } from "@/lib/columnFilters";
 import type { Hint } from "@/lib/hints/types";
 

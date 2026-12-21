@@ -3,21 +3,24 @@
 // stockalert/expr/indicator_parity_test.go holds the engine to the same file. When this fails because Charts' code
 // changed on purpose, rewrite the file (scripts/indicator-parity-fixture.ts --write) and run the Go test: it says
 // which entries now agree or differ.
-import test from "node:test";
+import test, { before } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import catalog from "../shared/indicatorCatalog.json";
 import { FIXTURE, buildFixture, bridgeSeries, ratioOf, readParity, serialise } from "./indicator-parity-fixture";
-import { framaSeries, t3Series } from "@/lib/maEngine";
-import { computeATR, computeStochastic, type OhlcBar } from "@/lib/indicators";
-import { atrLine, candlesUnder, indicatorBars, obvLine, periodVolume, sourceNote, stochLines, volumesOf, vwapLine } from "@/lib/candleIndicators";
+import type { OhlcBar } from "@/lib/indicators";
+import { candlesUnder, indicatorBars, periodVolume, sourceNote, volumesOf } from "@/lib/candleIndicators";
+// Charts' indicators are the engine's (one-indicator-library step 8): these pin what Charts makes of its numbers.
+import { atrLine, computeATR, computeStochastic, computeTDSequential, framaSeries, obvLine, stochLines, t3Series, vwapLine } from "@/lib/engine/charts";
 import { downsampleOhlc } from "@/lib/chartFrequency";
 import { resampleIndicatorBars } from "@/lib/indicatorRegistry";
-import { computeTDSequential } from "@/lib/quantIndicators";
-import { engineReadyNode } from "../server/engine";
+import { engineOnNode } from "../server/engine";
+
+before(async () => {
+  await engineOnNode();
+});
 
 test("indicator_parity.json is what Charts' code computes today", async () => {
-  await engineReadyNode();
   const want = serialise(buildFixture(bridgeSeries()));
   const have = fs.readFileSync(FIXTURE, "utf8").replace(/\r\n/g, "\n");
   if (have === want) return;

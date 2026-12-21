@@ -1,14 +1,12 @@
 // Every function Charts draws with through lib/engine/charts, at its usual settings and others (one-indicator-library-
-// plan.md step 3). Each case runs the same call both ways: chartsEngine(false) is Charts' TypeScript, chartsEngine(true)
-// the engine. scripts/engine-charts.test.ts compares them on the parity fixture's bars, and scripts/indicators-check.ts
-// (verify-prod.yml what=indicators) on prod's.
+// plan.md step 3). scripts/engine-charts.test.ts holds each call's lines on the parity fixture's bars to the numbers it
+// gave when it last matched Charts' TypeScript (step 8 deleted the TypeScript, 2026-12-21).
 import * as C from "@/lib/engine/charts";
 import { candleMaOptions, MA_TYPES } from "@/lib/maEngine";
 import type { OhlcBar } from "@/lib/indicators";
 import type { TDMarker } from "@/lib/quantIndicators";
 import { normalizeMacdSrConfig, type MacdSrConfig, type MacdSrOut } from "@/lib/macdSrLevels";
 import type { HarsiAlertOptions } from "@/lib/harsiAlert";
-import * as resp from "@/lib/responseAnalog";
 import type { ResponseAnalogParams } from "@/lib/responseAnalog";
 import type { TrendFrame } from "@/lib/trendTemplate";
 
@@ -22,10 +20,6 @@ export interface ChartsCase {
   /** Reads the bars' highs, lows or volume, so a line's closes alone (o=h=l=c) aren't the same input. */
   candles?: true;
   run: (bars: OhlcBar[]) => Lines;
-  /** For a drawing read on an input (Indicator Response): the input through the door, and the lines Charts' TypeScript
-   *  draws from a given input. With them `explain` proves a difference comes from the input alone. */
-  input?: (bars: OhlcBar[]) => (number | null)[];
-  fromInput?: (bars: OhlcBar[], input: (number | null)[]) => Lines;
 }
 
 const pts = (bars: OhlcBar[]) => bars.map((b) => ({ time: b.time, value: b.close }));
@@ -212,20 +206,10 @@ export const CHARTS_CASES: ChartsCase[] = [
   ...[0, 1, 2, 3, 4, 5, 6].flatMap((source) => ([[14, RESPONSE_DEFAULT], ...(source === 0 || source === 5 ? [[9, { history: 250, reversal: 0, tol: 0.3, minAnalogs: 5 }]] : [])] as [number, ResponseAnalogParams][]).map(([period, p]) => ({
     name: `responseAnalogLine(bars, ${source}, ${period}, ${JSON.stringify(p)}, *)`, entry: "ind_response", ...(source >= 1 && source <= 5 ? { candles: true as const } : {}),
     run: (b: OhlcBar[]) => Object.fromEntries(RESPONSE_LINES.map((k) => [k, series(b, C.responseAnalogLine(b, source, period, p, k))])),
-    input: (b: OhlcBar[]) => C.resolveResponseInput(b, source, period),
-    fromInput: (b: OhlcBar[], x: (number | null)[]) => {
-      const out = resp.computeResponseAnalog(x, b.map((y) => y.close), p);
-      return Object.fromEntries(RESPONSE_LINES.map((k) => [k, series(b, out[k])]));
-    },
   }))),
   ...[[0, 14], [1, 14], [5, 20]].flatMap(([source, period]) => [0, 120].map((ago) => ({
     name: `responseAnalogDetailOnBars(bars, ${source}, ${period}, ${JSON.stringify(RESPONSE_DEFAULT)}, ${ago} bars ago)`, entry: "ind_response", ...(source ? { candles: true as const } : {}),
     run: (b: OhlcBar[]) => legLines(b, C.responseAnalogDetailOnBars(b, source, period, RESPONSE_DEFAULT, b.length - 1 - ago)),
-    input: (b: OhlcBar[]) => C.resolveResponseInput(b, source, period),
-    fromInput: (b: OhlcBar[], x: (number | null)[]) => {
-      const d = resp.responseAnalogDetailAt(x, b.map((y) => y.close), RESPONSE_DEFAULT, b.length - 1 - ago);
-      return legLines(b, d && d.dir !== 0 && d.legStart >= 0 ? d : null);
-    },
   }))),
   ...(["daily", "weekly", "monthly"] as TrendFrame[]).flatMap((frame) => [
     { aboveLowPct: 30, withinHighPct: 25, rsMin: 70, slopeMonths: 1 },
@@ -304,176 +288,4 @@ function sided(p: { time: string; value: number; trend: number }[]): Lines {
 /** A line less its first value. */
 function fromFirst(p: Pt[]): Pt[] {
   return p.length ? p.map((x) => ({ time: x.time, value: x.value - p[0].value })) : p;
-}
-
-/** How one case's lines differ between the two runs, bar by bar. */
-export interface CaseDiff {
-  /** Bars both drew. */
-  both: number;
-  /** Of those, how many differ by more than 1e-9 (relative to the value's size, at least 1), and the largest. */
-  differ: number;
-  worst: number;
-  /** Bars only one side drew; of Charts' own, those before the engine's first reading on the line (its warm-up) or whose
-   *  close is the bar before's (where E1 leaves the engine none). */
-  onlyTs: number;
-  onlyTsUnmoved: number;
-  onlyEngine: number;
-  /** The same, in the series' last `late` bars; and there the largest relative difference, and the largest on the last
-   *  bar both draw (a seed's difference fades bar by bar: a bug's doesn't). */
-  lateDiffer: number;
-  lateWorst: number;
-  lastGap: number;
-  lateOnlyTs: number;
-  lateOnlyTsUnmoved: number;
-  lateOnlyEngine: number;
-}
-
-const TOL = 1e-9;
-
-export function diffCase(tsLines: Lines, engLines: Lines, bars: readonly OhlcBar[], late: number): CaseDiff {
-  const lateFrom = new Set(bars.slice(-late).map((b) => String(b.time)));
-  const unmoved = new Set(bars.filter((b, i) => i > 0 && b.close === bars[i - 1].close).map((b) => String(b.time)));
-  const index = new Map(bars.map((b, i) => [String(b.time), i]));
-  const d: CaseDiff = { both: 0, differ: 0, worst: 0, onlyTs: 0, onlyTsUnmoved: 0, onlyEngine: 0, lateDiffer: 0, lateWorst: 0, lastGap: 0, lateOnlyTs: 0, lateOnlyTsUnmoved: 0, lateOnlyEngine: 0 };
-  for (const key of new Set([...Object.keys(tsLines), ...Object.keys(engLines)])) {
-    const a = new Map((tsLines[key] ?? []).map((p) => [String(p.time), p.value]));
-    const b = new Map((engLines[key] ?? []).map((p) => [String(p.time), p.value]));
-    const engineFrom = Math.min(...[...b.keys()].map((t) => index.get(t) ?? Infinity));
-    let lastBoth = -1, lastRel = 0;
-    for (const [t, x] of a) {
-      const y = b.get(t);
-      const isLate = lateFrom.has(t);
-      if (y === undefined) {
-        d.onlyTs++;
-        if (isLate) d.lateOnlyTs++;
-        if (unmoved.has(t) || (index.get(t) ?? Infinity) < engineFrom) {
-          d.onlyTsUnmoved++;
-          if (isLate) d.lateOnlyTsUnmoved++;
-        }
-        continue;
-      }
-      d.both++;
-      const rel = Math.abs(x - y) / Math.max(1, Math.abs(x), Math.abs(y));
-      if (rel > TOL) {
-        d.differ++;
-        if (isLate) d.lateDiffer++;
-      }
-      if (rel > d.worst) d.worst = rel;
-      if (isLate && rel > d.lateWorst) d.lateWorst = rel;
-      const at = index.get(t) ?? -1;
-      if (at > lastBoth) [lastBoth, lastRel] = [at, rel];
-    }
-    if (lastRel > d.lastGap) d.lastGap = lastRel;
-    for (const t of b.keys()) {
-      if (!a.has(t)) {
-        d.onlyEngine++;
-        if (lateFrom.has(t)) d.lateOnlyEngine++;
-      }
-    }
-  }
-  return d;
-}
-
-export type SeriesKind = "daily" | "pair" | "weekly";
-
-/** The differences Charts' lines take on with the engine, beyond E1, each with why. `allow` says whether a case's
- *  difference on one series is that and nothing else. */
-export const CHARTS_KNOWN: { match: RegExp; why: string; allow: (d: CaseDiff, kind: SeriesKind, name: string) => boolean }[] = [
-  {
-    match: /^computeMaByType\(closes, \d+, (DEMA|TEMA|KAMA)\)$|^(dema|tema|kama)Series\(closes, \d+\)$|^computeMADistance\(bars, \d+, (DEMA|TEMA|KAMA), [01]\)$|^computeMaSlope\(bars, (DEMA|TEMA|KAMA), |^computeADX|^computeMACD/,
-    why: "seeded as TA-Lib seeds them, so the early bars differ until the two converge (the list's `start: converge`); " +
-      "the gap fades by a few percent a bar, so a short history still shows it in its last bars, fading (DEMA and TEMA " +
-      "50: under 1e-8 from 800 bars), a short weekly history never gets there, and KAMA converges slowly where the " +
-      "price barely trends",
-    allow: (d, kind, name) =>
-      kind === "weekly" || /KAMA/.test(name) ||
-      (d.lateOnlyTs === d.lateOnlyTsUnmoved && d.lateOnlyEngine === 0 &&
-        (d.lateDiffer === 0 || (d.lateWorst <= 1e-2 && d.lastGap <= Math.max(1e-9, d.lateWorst / 10)))),
-  },
-  {
-    match: /^computeMADistance\(bars, \d+, T3, [01]\)$/,
-    why: "the engine's T3 reads (H+L+2C)/4, as Charts' own T3 line on candles does; Charts' % from MA read the closes",
-    allow: () => true,
-  },
-  {
-    match: /^computePercentRankBands\(.*, HMA 8 \//,
-    why: "Charts' HMA smoothing here rounded √8 to 3 where Charts' own HMA and the engine's round it down to 2 (fixed in " +
-      "Charts' HMA on 2026-12-15, missed in this copy); √n rounds the same both ways for lengths 2–6",
-    allow: (d) => d.differ > 0,
-  },
-  {
-    match: /^computePercentRankBands\(.*, (SMA|EMA|WMA|HMA) \d+ \//,
-    why: "ties: the rank counts the window's values at or below the bar's, and a moving average of cent prices can equal " +
-      "another exactly in one arithmetic and differ in its last bit in the other (Charts' running sums, the engine's " +
-      "window sums), so the count is one apart there, which an EMA of the rank carries for a few bars; the percentile " +
-      "bands themselves are the same",
-    allow: (d) => d.onlyTs === d.onlyTsUnmoved && d.onlyEngine === 0 && d.differ <= d.both / 10,
-  },
-  {
-    match: /^computeMacdSr\(bars, \{"oscMa":"SMA","sigMa":"SMA"/,
-    why: "ties: with SMA smoothing MACD's oscillator and signal are window sums, Charts' kept running and the engine's " +
-      "summed again, which can differ in the last bits (1e-13 on a prod series, 2026-12-19); where the two lines meet " +
-      "exactly in one arithmetic, the cross falls a bar later in the other, so a level is created a bar apart: as many " +
-      "readings move one way as the other, and no value differs",
-    allow: (d) => d.differ === 0 && d.worst <= 1e-12 && d.onlyTs === d.onlyEngine && d.onlyTsUnmoved === 0 && d.onlyEngine <= 10,
-  },
-  {
-    match: /^computePercentRankBands\(.*, RMA \d+ \//,
-    why: "RMA smoothing is the engine's rma, which starts at the first value; Charts' started n − 1 bars later at the " +
-      "first values' SMA: the bands start sooner and differ at first, the difference fading (a short weekly history " +
-      "still shows it)",
-    allow: (d, kind) => kind === "weekly" || (d.lateDiffer === 0 && d.lateOnlyEngine === 0 && d.lateOnlyTs === d.lateOnlyTsUnmoved),
-  },
-];
-
-/** Why a drawing read on an input (Indicator Response) differs, proved on the series: the engine's input differs from
- *  Charts' only where it has no reading (warm-up, E1) or by under 1e-9, and Charts' own TypeScript, given the engine's
- *  input, draws exactly the engine's lines. A zigzag is not continuous in its input, so such a difference can move its
- *  pivots: a last-bit tie (a flat close leaves Wilder's RSI unchanged, exactly in one arithmetic and not in the other)
- *  moves a leg's start or end a bar; a missing reading changes the legs after it, and the analogs counting them for
- *  `history` bars. */
-export const FROM_INPUT =
-  "the input: the engine's indicator, which differs from Charts' only by warm-up, E1 or a last bit; Charts' own code on " +
-  "the engine's input draws the engine's lines exactly, so the zigzag's legs move with the input (a tie at a flat close " +
-  "moves a pivot a bar; a missing reading moves the legs after it)";
-function fromInputExplains(c: ChartsCase, bars: OhlcBar[], engine: Lines): boolean {
-  if (!c.input || !c.fromInput) return false;
-  const on = C.chartsOnEngine();
-  let tsInput: (number | null)[], enInput: (number | null)[];
-  try {
-    C.chartsEngine(false);
-    tsInput = c.input(bars);
-    C.chartsEngine(true);
-    enInput = c.input(bars);
-  } finally {
-    C.chartsEngine(on);
-  }
-  const inp = diffCase({ input: series(bars, tsInput) }, { input: series(bars, enInput) }, bars, 0);
-  if (inp.differ || inp.onlyEngine || inp.onlyTs !== inp.onlyTsUnmoved) return false;
-  const same = diffCase(c.fromInput(bars, enInput), engine, bars, 0);
-  return !same.differ && !same.onlyTs && !same.onlyEngine;
-}
-
-/** Why a case's lines differ on one series: "" when they don't; "warm-up or E1" when only Charts reads some bars, each
- *  before the engine's first reading (TA-Lib's warm-up: its Stochastic gives %K from the bar %D starts on, and a first
- *  reading of exactly 0 is taken for go-talib's empty warm-up) or one whose close didn't move (E1); a CHARTS_KNOWN
- *  reason; or null when nothing explains it. */
-export function explain(c: ChartsCase, d: CaseDiff, kind: SeriesKind, drawn?: { bars: OhlcBar[]; engine: Lines }): string | null {
-  if (!d.differ && !d.onlyTs && !d.onlyEngine) return "";
-  if (!d.differ && !d.onlyEngine && d.onlyTs === d.onlyTsUnmoved) return "warm-up or E1";
-  if (drawn && fromInputExplains(c, drawn.bars, drawn.engine)) return FROM_INPUT;
-  const k = CHARTS_KNOWN.find((x) => x.match.test(c.name));
-  return k && k.allow(d, kind, c.name) ? k.why : null;
-}
-
-/** Runs a case both ways on the bars. */
-export function runBothWays(c: ChartsCase, bars: OhlcBar[]): { ts: Lines; engine: Lines } {
-  C.chartsEngine(false);
-  const tsLines = c.run(bars);
-  C.chartsEngine(true);
-  try {
-    return { ts: tsLines, engine: c.run(bars) };
-  } finally {
-    C.chartsEngine(false);
-  }
 }

@@ -3,7 +3,7 @@
 // monthly from each leg's own periods, while the candles drawn stay the envelope of the four divided fields. That the
 // rule is the engine's, bar for bar, is stockalert/expr's TestIndicatorParityRatioIsRatioOHLCV.
 // Run: npx tsx --tsconfig tsconfig.json --test scripts/pair-candles.test.ts
-import { test } from "node:test";
+import { before, test } from "node:test";
 import assert from "node:assert/strict";
 import {
   closeRatioPair,
@@ -14,7 +14,14 @@ import {
   ratioCandlesAt,
   ratioTagOf,
 } from "@/lib/ratioCandles";
-import { candlesUnder, hasVolume, obvLine, vwapLine, atrLine, stochLines } from "@/lib/candleIndicators";
+import { candlesUnder, hasVolume } from "@/lib/candleIndicators";
+import { atrLine, obvLine, stochLines, vwapLine } from "@/lib/engine/charts";
+import { engineOnNode } from "../server/engine";
+
+// Charts' indicators are the alert engine's (lib/engine/charts): they compute only where it is on.
+before(async () => {
+  await engineOnNode();
+});
 import { downsampleOhlc } from "@/lib/chartFrequency";
 import { resampleIndicatorBars } from "@/lib/indicatorRegistry";
 import { makeFreqSourceCache } from "@/lib/indicatorInstances";

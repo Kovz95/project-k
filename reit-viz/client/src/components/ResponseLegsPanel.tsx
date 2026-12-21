@@ -17,8 +17,8 @@ import type { OhlcPoint } from "@/lib/dataService";
 import { barTimeText } from "@/lib/chartTimeAxis";
 import { useTimeView } from "@/lib/timeZone";
 // The input is the engine's (lib/engine/charts), as the pane draws it; the comparison on it is lib/responseAnalog's,
-// which on the engine's input gives the engine's legs exactly (scripts/charts-engine-cases.ts FROM_INPUT) and, unlike
-// the engine's records, carries the reversal, median and ratio this table shows.
+// which on the engine's input gives the engine's legs exactly (scripts/engine-charts.test.ts "the legs panel's legs are
+// the engine's") and, unlike the engine's records, carries the reversal, median and ratio this table shows.
 import { resolveResponseInput } from "@/lib/engine/charts";
 import {
   responseAnalogDetailAt,

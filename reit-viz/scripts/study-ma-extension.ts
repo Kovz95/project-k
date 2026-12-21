@@ -9,9 +9,13 @@
 // prices.json = { TICKER: { meta:{subindustry…}, dates[], o[], h[], l[], c[], a[] } }
 // (Yahoo OHLC + adjusted close, as served by /api/yahoo-prices/:t).
 import fs from "fs";
-import { computeMaByType, MA_TYPES, type MaType } from "../client/src/lib/maEngine";
-import { harsiCompute } from "../client/src/lib/harsi";
+import { MA_TYPES, type MaType } from "../client/src/lib/maEngine";
+import { computeMaByType, harsiCompute } from "../client/src/lib/engine/charts";
 import { isoWeekOf, weeklyBarsFromDaily, projectCompletedWeeks } from "../client/src/lib/completedWeeks";
+import { engineOnNode } from "../server/engine";
+
+// Indicators are the alert engine's (client/src/lib/engine/charts): they compute only where it is on.
+await engineOnNode();
 
 const [, , PRICES = "prices.json", OUT = "study-out.json", FREQ_ARG = "D"] = process.argv;
 // D = daily bars + daily MAs; W = weekly bars + weekly MAs;

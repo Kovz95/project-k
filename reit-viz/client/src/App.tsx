@@ -52,6 +52,7 @@ import { TimeZonePicker } from "@/components/TimeZonePicker";
 import LogoutButton from "@/components/LogoutButton";
 import { useResolvedTheme } from "@/lib/theme";
 import StaleDataBanner from "@/components/StaleDataBanner";
+import EngineOffBanner from "@/components/EngineOffBanner";
 import { DataModeSwitch, EmptyDataModeBanner } from "@/components/DataModeSwitch";
 import AutoSaveManager from "@/components/AutoSaveManager";
 import { isKiosk } from "@/lib/kiosk";
@@ -847,6 +848,8 @@ function AppShell() {
         {!isKiosk && <NavBar />}
         {!isKiosk && <EmptyDataModeBanner />}
         {!isKiosk && <StaleDataBanner />}
+        {/* Walls too: a wall's indicators need the engine as much as a chart's. */}
+        <EngineOffBanner />
         <div className="flex-1 overflow-hidden">
           <ErrorBoundary>
           <Suspense fallback={<div className="flex items-center justify-center h-full gap-2 text-xs text-muted-foreground"><Loader2 className="w-3.5 h-3.5 animate-spin" />Loading page…</div>}>

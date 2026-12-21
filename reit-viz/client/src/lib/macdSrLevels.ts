@@ -1,3 +1,7 @@
+// Since one-indicator-library step 8 (2026-12-21) this module keeps MACD S/R's settings, labels and the reading of its
+// book at a bar; the indicator itself is the alert engine's, through lib/engine/charts (computeMacdSr,
+// computeMacdSrHtf, computeMacdSrMtf, macdCrosses).
+//
 // ─────────────────────────────────────────────────────────────────────────
 // MACD Support & Resistance levels — port of ChartPrime's "MACD Support and
 // Resistance MTF" (Pine v6, MPL-2.0; copy in docs/chartprime-macd-sr-mtf.pine,
@@ -117,144 +121,6 @@ export interface MacdSrOut {
 
 // ── MA helpers (NaN-padded, aligned to the input) ─────────────────────────
 
-function sma(src: number[], len: number): number[] {
-  const out = new Array<number>(src.length).fill(NaN);
-  let sum = 0;
-  let cnt = 0;
-  for (let i = 0; i < src.length; i++) {
-    const v = src[i];
-    if (Number.isFinite(v)) { sum += v; cnt++; }
-    const drop = i - len;
-    if (drop >= 0 && Number.isFinite(src[drop])) { sum -= src[drop]; cnt--; }
-    if (i >= len - 1 && cnt === len) out[i] = sum / len;
-  }
-  return out;
-}
-
-function ema(src: number[], len: number): number[] {
-  const out = new Array<number>(src.length).fill(NaN);
-  const k = 2 / (len + 1);
-  let prev = NaN;
-  let seedSum = 0;
-  let seedCnt = 0;
-  let start = -1;
-  for (let i = 0; i < src.length; i++) {
-    const v = src[i];
-    if (!Number.isFinite(v)) { continue; }
-    if (start < 0) start = i;
-    if (!Number.isFinite(prev)) {
-      seedSum += v;
-      seedCnt++;
-      if (seedCnt === len) { prev = seedSum / len; out[i] = prev; }
-      continue;
-    }
-    prev = v * k + prev * (1 - k);
-    out[i] = prev;
-  }
-  return out;
-}
-
-const ma = (src: number[], len: number, type: MacdMaType) => (type === "SMA" ? sma(src, len) : ema(src, len));
-
-/** MACD + signal + Pine-style crossover / crossunder events on any close series. */
-export function macdCrosses(closes: number[], cfg: MacdSrConfig): { macd: number[]; signal: number[]; crosses: MacdSrCross[] } {
-  const fastMa = ma(closes, cfg.fast, cfg.oscMa);
-  const slowMa = ma(closes, cfg.slow, cfg.oscMa);
-  const macd = closes.map((_, i) => (Number.isFinite(fastMa[i]) && Number.isFinite(slowMa[i]) ? fastMa[i] - slowMa[i] : NaN));
-  const signal = ma(macd, cfg.signal, cfg.sigMa);
-  const crosses: MacdSrCross[] = [];
-  for (let i = 1; i < closes.length; i++) {
-    const m = macd[i], s = signal[i], pm = macd[i - 1], ps = signal[i - 1];
-    if (!Number.isFinite(m) || !Number.isFinite(s) || !Number.isFinite(pm) || !Number.isFinite(ps)) continue;
-    // ta.crossover: m > s now and m <= s on the previous bar (mirror for under).
-    if (m > s && pm <= ps) crosses.push({ idx: i, dir: "up" });
-    else if (m < s && pm >= ps) crosses.push({ idx: i, dir: "down" });
-  }
-  return { macd, signal, crosses };
-}
-
-/** Index of the highest high / lowest low in bars (i − swing + 1 .. i); the
- *  most recent bar wins ties. null when fewer than `swing` bars exist. */
-function swingExtreme(vals: number[], i: number, swing: number, want: "max" | "min"): number | null {
-  if (i < swing - 1) return null;
-  let best = -1;
-  for (let k = i; k > i - swing; k--) {
-    const v = vals[k];
-    if (!Number.isFinite(v)) continue;
-    if (best < 0 || (want === "max" ? v > vals[best] : v < vals[best])) best = k;
-  }
-  return best < 0 ? null : best;
-}
-
-interface LevelSeed {
-  createdIdx: number;
-  side: "support" | "resistance";
-  price: number;
-  anchorIdx: number;
-  tf: MacdSrTf;
-}
-
-/** Pine `processTF` over chart bars: add seeds on their creation bar, cap at
- *  maxLevels, remove levels price trades through. */
-function buildLevels(bars: MacdSrBars, seeds: LevelSeed[], cfg: MacdSrConfig): Pick<MacdSrOut, "live" | "history" | "breaks"> {
-  const n = bars.closes.length;
-  const history: MacdSrLevel[] = [];
-  const breaks: MacdSrBreak[] = [];
-  const live: MacdSrLevel[] = [];
-  const sorted = [...seeds].sort((a, b) => a.createdIdx - b.createdIdx);
-  let si = 0;
-  for (let i = 0; i < n; i++) {
-    // Add every level created on this bar (Pine adds dn first, then up).
-    while (si < sorted.length && sorted[si].createdIdx === i) {
-      const s = sorted[si++];
-      const lv: MacdSrLevel = { side: s.side, price: s.price, anchorIdx: s.anchorIdx, createdIdx: i, endIdx: null, endReason: null, tf: s.tf };
-      history.push(lv);
-      live.push(lv);
-    }
-    while (live.length > cfg.maxLevels) {
-      const old = live.shift()!;
-      old.endIdx = i;
-      old.endReason = "evict";
-    }
-    if (!live.length) continue;
-    const hi = bars.highs[i], lo = bars.lows[i], c = bars.closes[i];
-    for (let k = live.length - 1; k >= 0; k--) {
-      const lv = live[k];
-      if (i <= lv.anchorIdx) continue;
-      const broken =
-        cfg.breakRule === "close"
-          ? (lv.side === "support" ? c < lv.price : c > lv.price)
-          : (lv.side === "support" ? lo < lv.price : hi > lv.price);
-      if (!broken) continue;
-      live.splice(k, 1);
-      lv.endIdx = i;
-      lv.endReason = "break";
-      breaks.push({ idx: i, direction: lv.side === "support" ? "down" : "up", level: lv });
-    }
-  }
-  breaks.sort((a, b) => a.idx - b.idx);
-  return { live, history, breaks };
-}
-
-/** Single-timeframe engine (the Pine `tf1` set) on the chart's own bars. */
-export function computeMacdSr(bars: MacdSrBars, cfg?: Partial<MacdSrConfig> | null, tf: MacdSrTf = "chart"): MacdSrOut {
-  const c = normalizeMacdSrConfig(cfg);
-  const n = bars.closes.length;
-  const { macd, signal, crosses } = macdCrosses(bars.closes, c);
-  const seeds: LevelSeed[] = [];
-  for (const x of crosses) {
-    if (x.dir === "down") {
-      const a = swingExtreme(bars.highs, x.idx, c.swing, "max");
-      if (a != null) seeds.push({ createdIdx: x.idx, side: "resistance", price: bars.highs[a], anchorIdx: a, tf });
-    } else {
-      const a = swingExtreme(bars.lows, x.idx, c.swing, "min");
-      if (a != null) seeds.push({ createdIdx: x.idx, side: "support", price: bars.lows[a], anchorIdx: a, tf });
-    }
-  }
-  const built = n ? buildLevels(bars, seeds, c) : { live: [], history: [], breaks: [] };
-  return { tf, macd, signal, crosses, ...built };
-}
-
 // ── Multi-timeframe ────────────────────────────────────────────────────────
 
 export type BarFrequency = "hourly" | "daily" | "weekly" | "monthly";
@@ -329,65 +195,11 @@ export function tfIsHigher(tf: MacdSrTf, chartFreq: BarFrequency): boolean {
   return tf !== "chart" && TF_RANK[tf] > TF_RANK[chartFreq];
 }
 
-/**
- * Higher-timeframe set: MACD + crosses on the resampled bars; a cross on HTF
- * bar j seeds a level that activates on chart bar `ranges[j].last + 1` (the
- * first bar after the HTF bar closes — Pine's `[1]` + `lookahead_on`), priced
- * at the HTF swing extreme and anchored at the FIRST chart bar of the extreme's
- * HTF bar (Pine draws from that bar's open time). Removal is then tested on
- * chart-TF highs/lows every chart bar. A cross on the still-open last HTF bar
- * is not active yet and is not emitted.
- */
-export function computeMacdSrHtf(times: (string | number)[], bars: MacdSrBars, tf: Exclude<MacdSrTf, "chart">, cfg?: Partial<MacdSrConfig> | null): MacdSrOut {
-  const c = normalizeMacdSrConfig(cfg);
-  const n = bars.closes.length;
-  const h = resampleToTf(times, bars, tf);
-  const { macd, signal, crosses } = macdCrosses(h.closes, c);
-  const seeds: LevelSeed[] = [];
-  for (const x of crosses) {
-    const createdIdx = h.ranges[x.idx].last + 1;
-    if (createdIdx > n - 1) continue; // HTF bar still open → not confirmed
-    if (x.dir === "down") {
-      const a = swingExtreme(h.highs, x.idx, c.swing, "max");
-      if (a != null) seeds.push({ createdIdx, side: "resistance", price: h.highs[a], anchorIdx: h.ranges[a].first, tf });
-    } else {
-      const a = swingExtreme(h.lows, x.idx, c.swing, "min");
-      if (a != null) seeds.push({ createdIdx, side: "support", price: h.lows[a], anchorIdx: h.ranges[a].first, tf });
-    }
-  }
-  const built = n ? buildLevels(bars, seeds, c) : { live: [], history: [], breaks: [] };
-  return { tf, macd, signal, crosses: crosses.map((x) => ({ idx: h.ranges[x.idx].last, dir: x.dir })), ...built, htfBars: h.ranges };
-}
-
-/** All requested sets at once; timeframes not coarser than the chart are skipped. */
-export function computeMacdSrMtf(
-  times: (string | number)[],
-  bars: MacdSrBars,
-  cfg: Partial<MacdSrConfig> | null | undefined,
-  tfs: Exclude<MacdSrTf, "chart">[],
-  chartFreq: BarFrequency = inferBarFrequency(times),
-): MacdSrOut[] {
-  const out: MacdSrOut[] = [];
-  const seen = new Set<string>();
-  for (const tf of tfs) {
-    if (seen.has(tf) || !tfIsHigher(tf, chartFreq)) continue;
-    seen.add(tf);
-    out.push(computeMacdSrHtf(times, bars, tf, cfg));
-  }
-  return out;
-}
-
 // ── Replay helpers ─────────────────────────────────────────────────────────
 
 /** Levels alive as of bar `idx` (created on or before it, not yet removed). */
 export function macdSrLevelsAt(out: Pick<MacdSrOut, "history">, idx: number): MacdSrLevel[] {
   return out.history.filter((l) => l.createdIdx <= idx && (l.endIdx == null || l.endIdx > idx));
-}
-
-/** Break events in (idx − lookback, lastIdx], most recent first. */
-export function macdSrRecentBreaks(out: Pick<MacdSrOut, "breaks">, lastIdx: number, lookbackBars: number): MacdSrBreak[] {
-  const from = lastIdx - Math.max(1, Math.floor(lookbackBars));
-  return out.breaks.filter((b) => b.idx > from && b.idx <= lastIdx).sort((a, b) => b.idx - a.idx);
 }
 
 /** 0..1 ranking strength: longer-held levels score higher (saturates at 60 bars). */

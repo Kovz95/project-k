@@ -20,13 +20,18 @@ import { replayDate, REPLAY_HORIZON, type ReplayDay, type ReplayMode } from "../
 import { analyzePairSignals } from "../client/src/lib/pairSignalAnalyzer";
 import { tradeHitOf, type ScannerPoint } from "../client/src/lib/scannerPairRow";
 import { evalConfig, edgeTStat, statsAt, baselineAt, type ConfigEval } from "../client/src/lib/maSlopeSweep";
-import { computeMaSlopeSeries, configKey, defaultMaSlopeParams, type MaSlopeParams, type InflectionEvent } from "../client/src/lib/maSlope";
+import { configKey, defaultMaSlopeParams, type MaSlopeParams, type InflectionEvent } from "../client/src/lib/maSlope";
+import { computeMaSlopeSeries } from "../client/src/lib/engine/charts";
 import { SLOPE_HORIZONS, BARS_PER_YEAR, slopeMetricRefusal, type SlopeSeriesData } from "../client/src/lib/maSlopeData";
 import { runEventStudy, type StudyResult, type HorizonStats } from "../client/src/lib/eventStudy";
 import { analyzeConditioners } from "../client/src/lib/maSlopeConditioners";
 import { msHelp, msHeader, slopeOnText } from "../client/src/lib/maSlopeColumns";
 import { alignMetricOnPrice, metricWindowGate, METRIC_MAX_STALE_DAYS } from "../client/src/lib/metricOnPrice";
 import { carryForwardOntoDates } from "../shared/metricChange";
+import { engineOnNode } from "../server/engine";
+
+// Indicators are the alert engine's (client/src/lib/engine/charts): they compute only where it is on.
+await engineOnNode();
 
 let fails = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "ok  " : "FAIL"} ${name}${extra ? " — " + extra : ""}`); if (!ok) fails++; };

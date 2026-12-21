@@ -3,7 +3,7 @@
 // fixture still holds what viz computes, and the hand-offs both ways; the alert
 // engine's side is stockalert/expr/viz_parity_test.go, on the same fixture.
 // Run: npx tsx --test scripts/condition-bridge.test.ts
-import test from "node:test";
+import test, { before } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { MTF_CONDITIONS } from "@/lib/mtfConditions";
@@ -18,6 +18,12 @@ import { conditionEntryToExpression, generateAlertNameFromConditions, type Condi
 import { TREND_TEMPLATE_DEFAULTS } from "@/lib/trendTemplate";
 import type { ScreenerCondition } from "@/lib/stockScreenerEngine";
 import { buildFixture, FIXTURE, readFixture, serialise } from "./condition-bridge-fixture";
+import { engineOnNode } from "../server/engine";
+
+// viz's indicators are the alert engine's (lib/engine/charts): they compute only where it is on.
+before(async () => {
+  await engineOnNode();
+});
 
 const asSaved = (c: AlertCondition) => conditionEntryToExpression({ id: "x", ...c } as ConditionEntry);
 const form = (category: string, type: string, params: object) => asSaved({ category, type, params } as AlertCondition);

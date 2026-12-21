@@ -47,8 +47,8 @@ const TS_MODULES = /^(?:\.\/|\.\.\/lib\/|@\/lib\/)(?:indicators|quantIndicators|
 const STILL_TS: Record<string, { names: string[]; why: string }> = {
   "client/src/components/ResponseLegsPanel.tsx": {
     names: ["responseAnalogDetailAt"],
-    why: "the comparison on the engine's input, which is the engine's legs exactly (charts-engine-cases FROM_INPUT) and " +
-      "carries the reversal, median and ratio the engine's records don't",
+    why: "the comparison on the engine's input, which is the engine's legs exactly (engine-charts: \"the legs panel's " +
+      "legs are the engine's\") and carries the reversal, median and ratio the engine's records don't",
   },
 };
 

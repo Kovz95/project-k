@@ -4,10 +4,12 @@
 import { useSyncExternalStore } from "react";
 
 let rev = 0;
+let failure: string | null = null;
 const listeners = new Set<() => void>();
 
-/** Called by ./chartsBoot once the engine has started, or failed to. */
-export function chartsEngineSettled(): void {
+/** Called by ./chartsBoot once the engine has started, or failed to (with why). */
+export function chartsEngineSettled(failed?: string): void {
+  failure = failed ?? null;
   rev++;
   for (const f of listeners) f();
 }
@@ -20,4 +22,11 @@ function subscribe(f: () => void): () => void {
 /** Changes once, when the engine starts (or fails to): put it in an effect's dependencies to draw again then. */
 export function useChartsEngineRev(): number {
   return useSyncExternalStore(subscribe, () => rev, () => 0);
+}
+
+/** Why the engine didn't start in this page, or null. With no TypeScript behind Charts' indicators since
+ *  one-indicator-library step 8, a page without the engine draws none, and says so (EngineOffBanner). */
+export function useChartsEngineFailure(): string | null {
+  useSyncExternalStore(subscribe, () => rev, () => 0);
+  return failure;
 }

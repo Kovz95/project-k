@@ -4,12 +4,16 @@
 // Read by scripts/indicator-parity.test.ts (is it still what Charts computes?) and
 // stockalert/expr/indicator_parity_test.go (does the engine agree where the list says `same`, and differ where it says
 // `differs`?).
+// Since one-indicator-library step 8 (2026-12-21) Charts computes every indicator with the engine (lib/engine/charts),
+// so the fixture is written with it on: what it proves is the list's `draw` (which call, settings and line an
+// expression becomes on Charts) and the code Charts runs around the engine (the hand-off, the registry, the tools still
+// in TypeScript), no longer a second set of maths.
 //
 // What Charts draws for an expression, and which of its lines, comes from the indicator list's `draw` through the
 // alert → Charts hand-off (viz/condition-indicators.ts operandDrawing), the same reading the scan view's presets use,
 // so the fixture proves the lines the scan view draws (a `differs` entry's too, to show where it differs): Indicator
 // Response's too, with the Input choice the list maps each input to. ChartPane's own paths (MAs; ATR, Stochastic, OBV
-// and VWAP from lib/candleIndicators, on the stock's candles) and the indicators Charts draws as a level book or markers
+// and VWAP, on the stock's candles) and the indicators Charts draws as a level book or markers
 // are read per bar (CUSTOM, CUSTOM_EXPR).
 // The bars are the condition bridge's three sets (testdata/viz_parity.json), their first two as a pair (the ratio candles
 // a Charts pair pane reads, lib/ratioCandles, which TestIndicatorParityRatioIsRatioOHLCV holds to the engine's
@@ -18,24 +22,25 @@ import fs from "node:fs";
 import path from "node:path";
 import { conditionCalls, operandDrawing } from "@/stock-alerts/viz/condition-indicators";
 import { computeLines, type OhlcBar } from "@/lib/indicatorCompute";
-import { computeSMA, computeEMA, computeHMA, computePSAR, computeSupertrend, rollingAutocorrOfSeries, computeHeikinAshi, computeHASignals, type HASmoothType } from "@/lib/indicators";
+import { computeHeikinAshi, computeHASignals, type HASmoothType } from "@/lib/indicators";
 import { computeFibSwing, fibLevelPrices, nearestFibLevel } from "@/lib/fibAnalysis";
 import { computeCusumChangePoints, computeKalmanTrend } from "@/lib/adaptiveModels";
 import { tvTrendlineReadings, type TvReadings } from "@/lib/tvTrendlines";
 import { baseReadings, type BaseReading } from "@/lib/bases";
 import { harsiCellSeries } from "@/lib/harsiDeciles";
 import { majorLevelsAt, majorSeries } from "@/lib/majorLevels";
-import { chartsEngine } from "@/lib/engine/charts";
-import { atrLine, obvLine, stochLines, vwapLine } from "@/lib/candleIndicators";
-import { candleMaOptions, computeMaByType, type MaType } from "@/lib/maEngine";
+import {
+  atrLine, computeEMA, computeHMA, computeMaByType, computeMacdSr, computeMaSlopeSeries, computePSAR, computeSMA, computeSupertrend,
+  computeTDSequential, harsiAlert, obvLine, rollingAutocorrOfSeries, stochLines, vwapLine,
+} from "@/lib/engine/charts";
+import { candleMaOptions, type MaType } from "@/lib/maEngine";
 import type { HandoffIndicator } from "@/lib/chartIndicatorHandoff";
-import { computeMaSlopeSeries, defaultMaSlopeParams } from "@/lib/maSlope";
-import { computeMacdSr, macdSrLevelsAt } from "@/lib/macdSrLevels";
-import { computeTDSequential } from "@/lib/quantIndicators";
-import { harsiAlert, HARSI_ALERT_MA_TYPES } from "@/lib/harsiAlert";
+import { defaultMaSlopeParams } from "@/lib/maSlope";
+import { macdSrLevelsAt } from "@/lib/macdSrLevels";
+import { HARSI_ALERT_MA_TYPES } from "@/lib/harsiAlert";
 import { ratioCandles } from "@/lib/ratioCandles";
 import { computeFractalCrosses, computeFractalTrendlines, fractalLineSeries, type FractalCrossKind } from "@/lib/fractalTrendlines";
-import { engineReadyNode } from "../server/engine";
+import { engineOnNode } from "../server/engine";
 // Types only: importing the bridge's script would run its own --write.
 import type { FixtureSeries } from "./condition-bridge-fixture";
 
@@ -143,14 +148,14 @@ const CUSTOM_EXPR: Record<string, (bars: OhlcBar[]) => Custom> = {
   ...Object.fromEntries(
     ([[14, 3], [9, 5]] as const).flatMap(([k, d]) => (["k", "d"] as const).map((out) => [
       `stoch_${out}(${k}, 1, ${d})`,
-      (bars: OhlcBar[]) => perBar(bars, stochLines(bars, k, d)[out], `candleIndicators.stochLines(candles, ${k}, ${d}) ${out} (builtin:stochastic)`),
+      (bars: OhlcBar[]) => perBar(bars, stochLines(bars, k, d)[out], `charts.stochLines(candles, ${k}, ${d}) ${out} (builtin:stochastic)`),
     ])),
   ),
   // The autocorrelation Charts draws of a pane's own line (rollingAutocorrOfSeries; the pairs MiniChart, the band
   // indicators), here of the close.
   ...Object.fromEntries(([[1, 63], [5, 20]] as const).map(([lag, window]) => [
     `autocorr(lag=${lag}, timeperiod=${window}, source='level')`,
-    (bars: OhlcBar[]) => perBar(bars, rollingAutocorrOfSeries(bars.map((b) => ({ time: b.time, value: b.close })), lag, window), `indicators.rollingAutocorrOfSeries(closes, ${lag}, ${window})`),
+    (bars: OhlcBar[]) => perBar(bars, rollingAutocorrOfSeries(bars.map((b) => ({ time: b.time, value: b.close })), lag, window), `charts.rollingAutocorrOfSeries(closes, ${lag}, ${window})`),
   ])),
 };
 /** Charts' Fractal Trendlines tool is the engine's auto_trendline_* (indicator-gaps-plan.md step 4), its n the
@@ -301,48 +306,37 @@ const basesCase = (pick: (r: BaseReading) => number) => (bars: OhlcBar[], expr: 
   };
 };
 
-/** Charts' HARSI MTF Deciles, own history (harsiDeciles.harsiCellSeries, as its registry indicator calls it), drawn as
- *  1 to 10. Charts draws it with its HARSI on the engine (the door), E1 included, so the door is on for this case only:
- *  the ranking and the weeks are the TypeScript's. */
 /** Charts' Major Levels read on each bar (majorLevelsAt on majorSeries, as its registry indicator reads the last bar),
- *  with its ATR on the engine (the door), as Charts' main thread has it. */
+ *  with its ATR on the engine (the door). */
 const majorCase = (bars: OhlcBar[], expr: string): Custom => {
   const k = kw(expr), a = Object.keys(k).length ? [] : args(expr);
   const cfg = { minTurns: Math.max(1, Math.round(Number(k.min_turns ?? a[0] ?? 2))), years: Number(k.years ?? a[1] ?? 5), swingAtr: Number(k.swing_atr ?? a[2] ?? 0) };
   const fn = expr.slice(0, expr.indexOf("("));
-  chartsEngine(true);
-  try {
-    const s = majorSeries({ times: bars.map((b) => String(b.time)), highs: bars.map((b) => b.high), lows: bars.map((b) => b.low), closes: bars.map((b) => b.close) }, cfg);
-    return {
-      label: `majorLevels.majorLevelsAt(majorSeries(bars, ${JSON.stringify(cfg)}), each bar).${fn === "major_support_pct" ? "support.distPct" : fn === "major_resistance_pct" ? "resistance.distPct" : "upDown"}`,
-      values: bars.map((_, m) => {
-        const q = majorLevelsAt(s, m);
-        const v = !q ? null : fn === "major_support_pct" ? q.support?.distPct : fn === "major_resistance_pct" ? q.resistance?.distPct : q.upDown;
-        return v ?? null;
-      }),
-    };
-  } finally {
-    chartsEngine(false);
-  }
+  const s = majorSeries({ times: bars.map((b) => String(b.time)), highs: bars.map((b) => b.high), lows: bars.map((b) => b.low), closes: bars.map((b) => b.close) }, cfg);
+  return {
+    label: `majorLevels.majorLevelsAt(majorSeries(bars, ${JSON.stringify(cfg)}), each bar).${fn === "major_support_pct" ? "support.distPct" : fn === "major_resistance_pct" ? "resistance.distPct" : "upDown"}`,
+    values: bars.map((_, m) => {
+      const q = majorLevelsAt(s, m);
+      const v = !q ? null : fn === "major_support_pct" ? q.support?.distPct : fn === "major_resistance_pct" ? q.resistance?.distPct : q.upDown;
+      return v ?? null;
+    }),
+  };
 };
 
+/** Charts' HARSI MTF Deciles, own history (harsiDeciles.harsiCellSeries, as its registry indicator calls it), drawn as
+ *  1 to 10, with its HARSI on the engine (the door), E1 included: the ranking and the weeks are the TypeScript's. */
 const harsiDecileCase = (bars: OhlcBar[], expr: string): Custom => {
   const k = kw(expr), a = Object.keys(k).length ? [] : args(expr);
   const [rsiLength, minHistory] = [Number(k.timeperiod ?? a[0] ?? 7), Number(k.min_history ?? a[1] ?? 252)];
   const weekly = expr.startsWith("harsi_week_decile(");
-  chartsEngine(true);
-  try {
-    const ser = harsiCellSeries(
-      { ticker: "", dates: bars.map((b) => String(b.time)), closes: bars.map((b) => b.close), highs: bars.map((b) => b.high), lows: bars.map((b) => b.low) },
-      { minHistory, weeklyMode: "completed", harsi: { rsiLength } },
-    );
-    return {
-      label: `harsiDeciles.harsiCellSeries(bars, { minHistory: ${minHistory}, harsi: { rsiLength: ${rsiLength} } }).own.${weekly ? "w" : "d"} + 1`,
-      values: (weekly ? ser.own.w : ser.own.d).map((v) => (v == null ? null : v + 1)),
-    };
-  } finally {
-    chartsEngine(false);
-  }
+  const ser = harsiCellSeries(
+    { ticker: "", dates: bars.map((b) => String(b.time)), closes: bars.map((b) => b.close), highs: bars.map((b) => b.high), lows: bars.map((b) => b.low) },
+    { minHistory, weeklyMode: "completed", harsi: { rsiLength } },
+  );
+  return {
+    label: `harsiDeciles.harsiCellSeries(bars, { minHistory: ${minHistory}, harsi: { rsiLength: ${rsiLength} } }).own.${weekly ? "w" : "d"} + 1`,
+    values: (weekly ? ser.own.w : ser.own.d).map((v) => (v == null ? null : v + 1)),
+  };
 };
 
 const CUSTOM: Record<string, (bars: OhlcBar[], expr: string) => Custom> = {
@@ -378,7 +372,7 @@ const CUSTOM: Record<string, (bars: OhlcBar[], expr: string) => Custom> = {
     const k = kw(expr);
     const params = { ...defaultMaSlopeParams(k.ma_type as MaType, Number(k.period)), slopeLookback: Number(k.slope_lookback ?? 3) };
     const r = computeMaSlopeSeries(bars.map((b) => b.close), params, { highs: bars.map((b) => b.high), lows: bars.map((b) => b.low) });
-    const label = `maSlope.computeMaSlopeSeries ${params.maType} ${params.period} L${params.slopeLookback}`;
+    const label = `charts.computeMaSlopeSeries ${params.maType} ${params.period} L${params.slopeLookback}`;
     if (out === "ma" || out === "slope") return { label: `${label} ${out}`, values: r[out] };
     if (out === "curve") return { label: `${label} curvature`, values: r.curvature };
     const [kind, direction] = out === "turn_up" ? ["slope", "up"] : out === "turn_dn" ? ["slope", "down"] : out === "bend_up" ? ["curvature", "up"] : ["curvature", "down"];
@@ -390,7 +384,7 @@ const CUSTOM: Record<string, (bars: OhlcBar[], expr: string) => Custom> = {
     const k = kw(expr);
     const cfg = { fast: Number(k.fast), slow: Number(k.slow), signal: Number(k.signal), swing: Number(k.lookback), ...(k.break_rule ? { breakRule: k.break_rule as "wick" | "close" } : {}) };
     const r = computeMacdSr({ highs: bars.map((b) => b.high), lows: bars.map((b) => b.low), closes: bars.map((b) => b.close) }, cfg);
-    const label = `macdSrLevels.computeMacdSr ${JSON.stringify(cfg)} ${out}`;
+    const label = `charts.computeMacdSr ${JSON.stringify(cfg)} ${out}`;
     if (out === "line") return { label, values: r.macd.map((x) => (Number.isFinite(x) ? x : null)) };
     if (out === "signal") return { label, values: r.signal.map((x) => (Number.isFinite(x) ? x : null)) };
     if (out === "break_down" || out === "break_up") {
@@ -420,31 +414,31 @@ const CUSTOM: Record<string, (bars: OhlcBar[], expr: string) => Custom> = {
     if (!d || typeof d === "string" || d.kind !== "registry") throw new Error(`${expr}: Charts draws nothing (${d ?? "no call"})`);
     const p = d.params;
     const h = harsiAlert(bars, { period: p.rsiLength, smoothing: p.smoothing, maPeriod: p.maPeriod, maType: HARSI_ALERT_MA_TYPES[p.maType] });
-    return { label: `harsiAlert.harsiAlert ${part} (registry:harsialert ${JSON.stringify(p)})`, values: h[part] };
+    return { label: `charts.harsiAlert ${part} (registry:harsialert ${JSON.stringify(p)})`, values: h[part] };
   }])),
   // ChartPane's ATR pane, OBV pane and VWAP overlay on a stock's candles and volume (lib/candleIndicators).
-  atr: (bars, expr) => perBar(bars, atrLine(bars, first(expr)), `candleIndicators.atrLine(candles, ${first(expr)})`),
-  obv: (bars) => perBar(bars, obvLine(bars).line, "candleIndicators.obvLine(candles)"),
-  vwap: (bars, expr) => perBar(bars, vwapLine(bars, first(expr)).line, `candleIndicators.vwapLine(candles, ${first(expr)})`),
+  atr: (bars, expr) => perBar(bars, atrLine(bars, first(expr)), `charts.atrLine(candles, ${first(expr)})`),
+  obv: (bars) => perBar(bars, obvLine(bars).line, "charts.obvLine(candles)"),
+  vwap: (bars, expr) => perBar(bars, vwapLine(bars, first(expr)).line, `charts.vwapLine(candles, ${first(expr)})`),
   // The side Charts colours Parabolic SAR's dots and SuperTrend's line by: +1 below the price, −1 above.
   sar_trend: (bars, expr) => {
     const [step, max] = args(expr);
-    return perBar(bars, computePSAR(bars, step, max).map((p) => ({ time: p.time, value: p.trend })), `indicators.computePSAR(candles, ${step}, ${max}) trend`);
+    return perBar(bars, computePSAR(bars, step, max).map((p) => ({ time: p.time, value: p.trend })), `charts.computePSAR(candles, ${step}, ${max}) trend`);
   },
   supertrend: (bars, expr) => {
     const [period, mult] = args(expr);
-    return perBar(bars, computeSupertrend(bars, period, mult).map((p) => ({ time: p.time, value: p.trend })), `indicators.computeSupertrend(candles, ${period}, ${mult}) trend`);
+    return perBar(bars, computeSupertrend(bars, period, mult).map((p) => ({ time: p.time, value: p.trend })), `charts.computeSupertrend(candles, ${period}, ${mult}) trend`);
   },
   // Setup: Charts marks each count 1..9; a bar without a mark is 0 on the engine. Buy counts are positive there.
   td_setup: (bars) => {
     const v: (number | null)[] = bars.map((_, i) => (i < 4 ? null : 0));
     for (const m of tdMarks(bars, 0)) if (m.phase === "setup") v[m.i] = m.side === "buy" ? m.count : -m.count;
-    return { label: "quantIndicators.computeTDSequential setup marks", values: v };
+    return { label: "charts.computeTDSequential setup marks", values: v };
   },
   td_perfection: (bars) => {
     const v: (number | null)[] = bars.map((_, i) => (i < 4 ? null : 0));
     for (const m of tdMarks(bars, 0)) if (m.phase === "setup" && m.count === 9 && m.perfected) v[m.i] = m.side === "buy" ? 1 : -1;
-    return { label: "quantIndicators.computeTDSequential perfected 9s", values: v };
+    return { label: "charts.computeTDSequential perfected 9s", values: v };
   },
   // Countdown: Charts marks only the bars that count, so it's compared there (the engine holds the count between). The
   // countdown's settings are the hand-off's, from the list's draw: flavor → Countdown, deferral → 13th bar.
@@ -457,7 +451,7 @@ const CUSTOM: Record<string, (bars: OhlcBar[], expr: string) => Custom> = {
     }
     const v: (number | null)[] = bars.map(() => null);
     for (const m of tdMarks(bars, combo, p.aggressive ?? 0, p.deferral ?? 0)) if (m.phase === "countdown") v[m.i] = m.side === "buy" ? m.count : -m.count;
-    return { label: `quantIndicators.computeTDSequential ${combo ? "combo" : `countdown ${JSON.stringify(p)}`} marks`, sparse: true, values: v };
+    return { label: `charts.computeTDSequential ${combo ? "combo" : `countdown ${JSON.stringify(p)}`} marks`, sparse: true, values: v };
   }])),
 };
 
@@ -754,8 +748,8 @@ export const readParity = (): ParityFixture => JSON.parse(fs.readFileSync(FIXTUR
 export const bridgeSeries = (): FixtureSeries[] => JSON.parse(fs.readFileSync(path.resolve(path.dirname(FIXTURE), "viz_parity.json"), "utf8")).series;
 
 if (process.argv.includes("--write")) {
-  // The engine's own indicators draw only where the engine is started (Charts' main thread, or here).
-  await engineReadyNode();
+  // Charts' indicators are the engine's: they draw only where it is on (Charts' main thread, or here).
+  await engineOnNode();
   fs.writeFileSync(FIXTURE, serialise(buildFixture(bridgeSeries())));
   console.log(`wrote ${FIXTURE}`);
 }
