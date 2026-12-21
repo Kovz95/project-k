@@ -1000,6 +1000,20 @@ Also seen, not failures:
      - the door turns arrays into `Float64Array`s with a loop: `Float64Array.from` with a map function cost Fibonacci's
        draw most of a millisecond.
 
+   **Batch B on prod** (2026-12-21, PR #145, deployed 17:54 UTC):
+   - A probe on one name before and after the deploy (counts only, writes refused, `/api/kv` and `/api/workspaces`
+     unchanged), 8/8 both times. Charts was handed Fibonacci, Bases (twice) and Major Levels. It drew 34 lines: ten
+     Fibonacci levels, the bases' close lines and edges, 16 major levels (four naming a base's edge) and the candles' four
+     prices. A digest of each line's points was the same before (the TypeScript) and after (the engine).
+   - The checker: 167/167, nothing written. Its first run, 166/167, found `/api/workspaces` changed while it ran: an open
+     copy of the app saving a workspace (the checker's browser sent no write; nothing on the server saves one by
+     itself).
+   - `what=onesource`: every daily, monthly and hourly bar and reading agree. One weekly bar didn't, and it isn't the
+     engine's: in the alert database, one listing's stored week to 2026-12-18 closes 0.11% away from that week's own
+     Friday daily bar (open, high and low the same), which Charts reads. Friday's daily close was revised after the
+     week was written, and nothing rewrote the week. The 43 weekly readings that differ all read that bar. A
+     throwaway diagnostic (date and fields only) found it.
+
    **Part 2 batch C, as built** (2026-12-21):
    - **Two record functions** give what Charts draws, from the walks the alerts already read:
      - `auto_trendline_events`: every pivot, with the bar it is known at, and every cross of the walk
@@ -1029,6 +1043,15 @@ Also seen, not failures:
      - Trendlines v2 keeps each line's check in arrays by pivot, not a map, and makes no new slices per pivot;
      - the Fractal walk calls no closures, works out each line's slope once, and makes no series when asked for its
        events.
+
+   **Batch C on prod** (2026-12-21, PR #146, deployed 18:55 UTC):
+   - A probe on one name before and after the deploy (counts only, writes refused, `/api/kv` and `/api/workspaces`
+     unchanged), 7/7 both times. Charts was handed Fractal Trendlines (as of a date 60% into the history, so its lines
+     run on past it) and Trendlines v2. It drew 9 lines: the two Fractal lines, three Trendlines v2 segments and the
+     candles' four prices. A digest of each line's points was the same before (the TypeScript) and after (the engine).
+   - The checker: 167/167, nothing written.
+   - `what=onesource`: as after batch B, every bar and reading agree but the one stale week in the alert database
+     (PR #148 fixes how it came about).
 
    **Part 3, as built** (2026-12-21):
    - **What was left.** A sweep of the client, the server and shared code found 17 places that still did an
@@ -1069,6 +1092,15 @@ Also seen, not failures:
      (σ units of a fit's residuals), the levels and key-technicals screens' relative volume (the bar against the 20
      sessions before that traded), and Pair Rank's higher-highs judge (its own block rule).
 
+   **Part 3 on prod** (2026-12-21, PR #147, deployed 19:49 UTC):
+   - A probe on one name before and after the deploy (counts only, writes refused, `/api/kv` and `/api/workspaces`
+     unchanged), 7/7 both times. Charts was handed HARSI and MACD S/R's oscillator at their defaults. It drew 19 lines:
+     HARSI's candles' four prices beside the price's, seven lines over the whole history (HARSI's and the oscillator's)
+     and four two-point level lines. A digest of each line's points was the same before and after.
+   - The checker: 167/167, nothing written.
+   - `what=onesource`: as after batches B and C, every bar and reading agree but the one stale week in the alert
+     database (PR #148).
+
 **Rough size:**
 
 | Step | Size |
@@ -1100,6 +1132,9 @@ Also seen, not failures:
 - **HMM, S/R Levels and Chart Patterns as alerts:** gaps plan K1. They stay TypeScript drawings, the only copy.
 
 ## 8. Where it ends (2026-12-21)
+
+Done: the last of step 8 went live on 2026-12-21 (part 1 PR #143, part 2 PRs #144–#146, part 3 PR #147), each checked
+on prod before and after its deploy (above).
 
 - **One library.** Every indicator the app draws, ranks, screens or alerts on is computed by the alert engine
   (`stockalert/indicator`, `stockalert/expr`): in Go for the alerts, as WebAssembly in viz's browser, workers and server
