@@ -239,8 +239,7 @@ func diffPeriods(want []rulePeriod, have []storedPeriod) periodDiff {
 			d.missing++
 			continue
 		}
-		if s.stamp != w.stamp || !samePeriodValue(s.open.Float64, w.open) || !samePeriodValue(s.high.Float64, w.high) ||
-			!samePeriodValue(s.low.Float64, w.low) || !samePeriodValue(s.close, w.close) || s.volume.Int64 != w.volume {
+		if !samePeriod(w, s) {
 			d.differ++
 		}
 	}
@@ -251,6 +250,12 @@ func diffPeriods(want []rulePeriod, have []storedPeriod) periodDiff {
 		}
 	}
 	return d
+}
+
+// samePeriod: the stored row is the rule's period, stamp and fields. A NULL reads as 0.
+func samePeriod(w rulePeriod, s storedPeriod) bool {
+	return s.stamp == w.stamp && samePeriodValue(s.open.Float64, w.open) && samePeriodValue(s.high.Float64, w.high) &&
+		samePeriodValue(s.low.Float64, w.low) && samePeriodValue(s.close, w.close) && s.volume.Int64 == w.volume
 }
 
 // samePeriodValue: the rule copies prices from its days, so a stored price

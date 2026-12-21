@@ -147,7 +147,15 @@ func (u *Updater) updateDaily(ctx context.Context, exchange string, tickers []st
 	if conc <= 0 {
 		conc = defaultDailyConc
 	}
-	_, updated, failed = u.refreshDaily(ctx, exchange, tickers, conc, "daily")
+	fetched, updated, failed := u.refreshDaily(ctx, exchange, tickers, conc, "daily")
+	// A finished day FMP revised since its week or month was built: that period again (revised_periods.go).
+	weeks, months, err := revisedPeriods(ctx, u.queries, exchange, fetched, time.Now())
+	if err != nil {
+		u.logger.Warn("rebuilding weeks and months after revised days failed", "exchange", exchange, "error", err)
+	}
+	if weeks+months > 0 {
+		u.logger.Info("rebuilt weeks and months whose days were revised", "exchange", exchange, "weeks", weeks, "months", months)
+	}
 	return updated, failed
 }
 
