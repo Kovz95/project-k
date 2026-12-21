@@ -156,6 +156,32 @@ yet told us it **will**. The test below answers the exact question this feature 
   - "worked backwards" if t ≤ −2 in both;
   - otherwise "no record either way".
 
+**The rule in detail** (fixed 2026-12-21, before the first run; `scripts/study-book-finder.ts`):
+
+- **Universe:** prod's workbook names less the hidden ones (the Find tab's default pool), on their daily closes as
+  the Book draws them. Price returns: the page judges the price ratio, so dividends are left out.
+- **Dates:** every month-end (the last session of each calendar month on the workbook's axis) where at least 10 names
+  have 126 bars, up to the last one with the horizon's sessions after it.
+- **Calls:** every pair's call on the price ratio from bars up to the month-end only, scored by Pair Rank's
+  walk-forward (`scorePairsAtDates`) with the page's judge, neutral band and confidence floor. Fewer than 126 shared
+  bars is unclear. Daily only. All three of the page's judges are run (Ride relative strength, Fade the extreme,
+  Catch the break), so the page can speak for whichever is picked; a test holds these calls to the page's own.
+- **Sets:** your current book (its names in the universe), and 200 random books of the same sizes, drawn from the
+  universe once (seed 20261221) and held fixed. At a date a set's leg is its names with 126 bars; a set whose leg is
+  empty skips the date.
+- **Candidates:** every universe name outside the set with 126 bars at the date and closes at entry and exit.
+- **Pass:** the page's: at least ⌈80% × the leg⌉ charts up (each long ÷ the name for a new short, the name ÷ each
+  short for a new long). Unclear counts against.
+- **Outcome** over 21 and 63 sessions, from the close of the session after the month-end (each name's last close
+  within 5 sessions at or before entry and exit): for a new short, the longs' equal-weight price return minus the
+  name's; for a new long, the name's minus the shorts'. A leg name with no return is left out of its leg's average.
+- **Spread:** at each date, each set's mean outcome of passing names minus failing names (when it has both), averaged
+  over the 200 random books. Your book's own spread is reported beside it.
+- **Statistic:** the spread's mean over dates and its Newey-West t (lag 1 at 21 sessions, 3 at 63), on all dates
+  and on each half. Hit rates: the share of passing and of failing outcomes above 0.
+- **Verdict** (random books, 63 sessions, for each judge and side): "has worked" if t ≥ 2 in both halves, "worked
+  backwards" if t ≤ −2 in both, otherwise "no record either way".
+
 The results go into §10 of this doc. The Find tab shows them as one line beside the threshold, e.g. "In the test,
 names that passed beat the other leg by X% over 3 months (t …)". The page never calls a pass a prediction.
 
