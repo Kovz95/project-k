@@ -230,7 +230,9 @@ first line still names the Next file they came from. How it fits together:
     `kalman_trend`, `_upper`, `_lower` and `_slope` (`indicator/kalman_trend.go`), whole-history. Part 2: Charts'
     Trendlines v2 read on each bar (`tvTrendlineReadings`, one pass of its own walk) are `trendlines_v2_break_up`,
     `_break_down`, `_support`, `_resistance` and their `_pct` (`indicator/trendlines_v2.go`); Open in Charts turns on
-    Charts' Trendlines v2 as a hand-off switch (`flag: "autoTrendlines"`).
+    Charts' Trendlines v2 as a hand-off switch (`flag: "autoTrendlines"`). Step 7: the three that stay `never` (HMM
+    Regimes, S/R Levels, Chart Patterns) say what in them reads later bars (`looksAhead`) and name the `same` entries to
+    use instead (`instead`); `indicator-catalog` fails on a `never` entry without both.
     **Price sources** (step 2): Data Management's "Price sources" panel compares Charts' daily bars with the alert price
     database's for every name both hold. It counts days over 0.1% and 1%, days one side lacks, and flags units (×100),
     scale, a level change (an unadjusted split) and one side stopping.

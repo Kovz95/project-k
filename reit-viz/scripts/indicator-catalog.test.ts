@@ -30,6 +30,8 @@ interface CatalogEntry {
   note?: string;
   start?: string;
   startOf?: Record<string, string>;
+  looksAhead?: string;
+  instead?: string[];
 }
 const catalog: { entries: CatalogEntry[] } = JSON.parse(
   fs.readFileSync(path.resolve(import.meta.dirname, "../shared/indicatorCatalog.json"), "utf8"),
@@ -79,6 +81,27 @@ test("entries have unique ids and the fields their status needs", () => {
     assert.ok(e.label && e.group, `${e.id} needs a label and a group`);
     if (e.status === "differs" || e.status === "never" || e.status === "bridge") assert.ok(e.note, `${e.id} is ${e.status}: say how or why in its note`);
     if (e.status === "bridge") assert.ok(!e.engine?.length && e.charts?.length, `${e.id} is a bridge: Charts keys only (it draws any engine expression)`);
+  }
+});
+
+// A tool that stays `never` because it reads later bars says what reads them, and names the honest readings to use
+// instead: `same` entries, which an alert reads as Charts draws them (indicator-gaps-plan.md step 7).
+test("every `never` entry names what in it looks ahead and the honest readings to use instead", () => {
+  const byId = new Map(catalog.entries.map((e) => [e.id, e]));
+  const never = catalog.entries.filter((e) => e.status === "never");
+  assert.ok(never.length > 0);
+  for (const e of never) {
+    assert.ok((e.looksAhead ?? "").trim().length >= 40, `${e.id} is never: say what in it reads later bars (looksAhead)`);
+    assert.ok(e.instead?.length, `${e.id} is never: name the honest readings to use instead (instead: entry ids)`);
+    for (const id of e.instead!) {
+      const x = byId.get(id);
+      assert.ok(x, `${e.id}: instead names ${id}, which isn't in the list`);
+      assert.equal(x!.status, "same", `${e.id}: instead names ${id}, which is ${x!.status}: name an entry alerts read as Charts draws it`);
+      assert.ok(x!.engine?.length, `${e.id}: instead names ${id}, which has no engine functions`);
+    }
+  }
+  for (const e of catalog.entries.filter((x) => x.status !== "never")) {
+    assert.ok(e.looksAhead === undefined && e.instead === undefined, `${e.id} is ${e.status}: only a never entry says what looks ahead`);
   }
 });
 

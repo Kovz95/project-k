@@ -3,7 +3,8 @@
 Status: 2026-12-20. Step 4 is live: part 1 (Fractal Trendlines, PR #132) and part 2 (Heikin-Ashi and Fibonacci,
 PR #133), §8. Step 5 is live: CUSUM (PR #134), Bases (PR #135), HARSI MTF's deciles with each bar's date in the
 browser's engine (PR #136) and Major Levels (PR #137). Step 6 part 1 (Kalman Trend, PR #140) is live; part 2
-(Trendlines v2) is in a PR. Step 7 (the list's leftovers) follows. Step 1 (gap 3) is live (PR #55, §8); step 2 (gap 5, measure) is live (PR #58, §8), with Australia's dates, Anzac Day, Chile's stand-ins and the alert database's split histories fixed, and Mexico's and Argentina's closes left as they are. Step 3 is replaced by `one-price-source-plan.md` (2026-12-17: FMP for every bar, full history, the same start everywhere); steps 4–7 follow it, on the one store. It follows `indicator-set-parity-plan.md`, whose nine steps are live.
+(Trendlines v2, PR #141) and step 7 (the list's leftovers: the three `never` entries' reasons and their test) are in
+PRs. Step 1 (gap 3) is live (PR #55, §8); step 2 (gap 5, measure) is live (PR #58, §8), with Australia's dates, Anzac Day, Chile's stand-ins and the alert database's split histories fixed, and Mexico's and Argentina's closes left as they are. Step 3 is replaced by `one-price-source-plan.md` (2026-12-17: FMP for every bar, full history, the same start everywhere); steps 4–7 follow it, on the one store. It follows `indicator-set-parity-plan.md`, whose nine steps are live.
 That plan's list (`shared/indicatorCatalog.json`) still has three kinds of gap:
 - 5 `differs` entries (gap 3);
 - 12 `never` entries (gap 4);
@@ -827,3 +828,19 @@ list's `major_levels` entry goes from `never` to `same`, and step 5 is done.
   `…BreaksAFallingLine`; TS `test-trendlines-v2` (in CI) holds each bar's reading to `computeTvTrendlines` on the bars
   up to it. Both fail when a pivot is confirmed one bar early (52 readings in Go, one test in TS).
 - The parity fixture reads a function's name with its digits (`trendlines_v2_…`); it stopped at the first one.
+
+### Step 7 (the list's leftovers), 2026-12-21: built
+
+- **The twelve, at the end.** Nine are `same`: Heikin-Ashi, Fibonacci, Fractal Trendlines, Trendlines v2, Major Levels,
+  Bases, HARSI MTF's deciles, CUSUM and Kalman Trend, each read on every bar as known then, number for number on
+  both sides. Three stay `never` (choice K1): HMM Regimes, S/R Levels and Chart Patterns.
+- **Their reasons** (`shared/indicatorCatalog.json`): each `never` entry now says what in it reads later bars
+  (`looksAhead`, from §2.2) and names the honest readings to use instead (`instead`, entry ids):
+  - HMM Regimes: Change Points (CUSUM), a shift in the returns' mean or volatility on the bar it is known, and
+    Historical Volatility;
+  - S/R Levels: Major Levels, the nearest support and resistance as known on each bar;
+  - Chart Patterns: Bases (a range and its break) and Trendlines v2 (a break through a sloping line).
+- **The test:** `indicator-catalog` fails when a `never` entry lacks either, when `instead` names an entry that isn't
+  `same` (or has no engine functions), or when another entry carries them. Checked: removing an entry's `instead`, or
+  naming a missing entry, fails it.
+- Nothing on a page shows these notes: labelling Charts' HMM shading "hindsight" was choice K2, not taken.
