@@ -6,7 +6,13 @@ import { registerHints, type ExplainerCatalog, type Hint, type HintCatalog, type
 export const HINT_PAGE: HintPageSpec = {
   routes: ["book"],
   name: "Long/Short Book", prefix: "book",
-  files: ["client/src/pages/Book.tsx", "client/src/components/book/BookMatrix.tsx", "client/src/components/book/BookRatioGrid.tsx"],
+  files: [
+    "client/src/pages/Book.tsx",
+    "client/src/components/book/BookMatrix.tsx",
+    "client/src/components/book/BookRatioGrid.tsx",
+    "client/src/components/book/BookWholeGrid.tsx",
+    "client/src/components/book/ratioParts.tsx",
+  ],
 };
 
 const RHO = "Pearson correlation of log returns over the lookback (1 = move together, 0 = unrelated, −1 = opposite). Each pair uses the bars both names have and needs at least half the window.";
@@ -58,8 +64,8 @@ export const BOOK_HINTS: HintCatalog = {
   "book-tab-top": { does: "The most correlated pairs among every name in the Compare against pool." },
   "book-tab-matrix": { does: "Your longs against your shorts as a grid: each long ÷ short ratio chart (is the long beating the short?), or their correlations (does the short hedge the long?)." },
   "book-matrix-shape": {
-    does: "Longs × shorts: longs down the side, shorts across the top. Whole book: every position against every other, in four blocks.",
-    read: "In a long × short cell a high ρ is good (the short moves with the long, so it hedges it). In the long × long and short × short blocks a high ρ means the same bet held twice.",
+    does: "Longs × shorts: longs down the side, shorts across the top. Whole book: every position against every other (correlations in four blocks; charts in rank order, or in four blocks with Longs, then shorts).",
+    read: "Correlation: in a long × short cell a high ρ is good (the short moves with the long, so it hedges it); in the long × long and short × short blocks a high ρ means the same bet held twice. Charts: a row going up beats its column.",
   },
   "book-matrix-order": { does: "Book order, or most hedged first: rows by their average ρ to the other side, highest first, so the least hedged longs (and the shorts that cover least) sit last." },
   "book-matrix-weights": {
@@ -91,6 +97,23 @@ export const BOOK_HINTS: HintCatalog = {
   "book-ratio-tile-longs": { does: "How many longs beat at least the pass share of your shorts." },
   "book-ratio-tile-shorts": { does: "How many shorts are beaten by at least the pass share of your longs. A short that fails is beating your book." },
   "book-ratio-tile-up": { does: "How many of the long ÷ short charts go up, and how many go down (the rest are unclear)." },
+  "book-whole-order": {
+    does: "Rank order: every name by its place in the order Daily Ranks gives a “My Book” list (each name's average margin over its pairs), longs and shorts mixed. Longs, then shorts: the same order within each side, the longs first, so the long ÷ long, long ÷ short, short ÷ long and short ÷ short blocks sit apart.",
+  },
+  "book-whole-rows": {
+    does: "Which rows to show: every name, the longs, the shorts, or only the names out of line. The columns stay the whole book.",
+    read: "Out of line: the order is against the side you hold (a long that loses to the rest of the book on balance, a short that beats it), the nightly Daily Ranks list is, or the size Daily Ranks' rule gives its place differs from yours by more than its 0.25% band.",
+  },
+  "book-whole-cell": {
+    does: "The row ÷ the column over the last 6 months. ▲ the row is beating the column, ▼ the column is beating the row, – unclear. Short ÷ long cells are the long ÷ short charts upside down, drawn lighter.",
+    note: "Hover for the move, how straight it is, how far below its high, and the judge's reasons. Click to open the ratio in Charts in a new window.",
+  },
+  "book-whole-tile-longs": { does: "Longs the order is against: each loses to the rest of the book on balance (Daily Ranks' rule, from the latest close)." },
+  "book-whole-tile-shorts": { does: "Shorts the order is against: each beats the rest of the book on balance, which is what you are short." },
+  "book-whole-tile-sizes": {
+    does: "Positions whose size Daily Ranks' rule would change by more than 0.25%: it sizes each name by its place (toward its side) on your book's own long and short totals.",
+    note: "It leaves out what the Book doesn't hold: each stock's own reading, its volatility and the volume limits Daily Ranks' Sizes tab adds.",
+  },
   "book-matrix-cell": { does: "ρ between the row's and the column's names over the lookback. Click to open the pair in Pairs." },
   "book-matrix-to-whole": { does: "Show every position against every other, even with names on only one side." },
   "book-matrix-leg-rho": {

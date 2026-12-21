@@ -759,7 +759,7 @@ export default function Book() {
           )}
           {tab === "pairs" && <BookPairsPanel pairs={bookPairs} hasResult={!!result} freq={result?.freq ?? freq} />}
           {tab === "matrix" && <BookMatrixPanel result={result} longs={vLongs} shorts={vShorts} nameOf={nameOf} freq={freq} hasResult={!!result}
-            ratioLegs={ratioLegs} asOf={asOf} endDay={asOf ? asOfDay : undefined} />}
+            ratioLegs={ratioLegs} asOf={asOf} endDay={asOf ? asOfDay : undefined} dailyList={daily} />}
           {tab === "top" && <TopPairsPanel result={result} nameOf={nameOf} sideOf={sideOf} />}
         </div>
       </div>

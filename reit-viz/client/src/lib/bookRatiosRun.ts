@@ -5,7 +5,9 @@ import { createSweepPool, type SweepPool } from "./sweepPool";
 import type { ChunkPayload, ChunkResult } from "./pairRank";
 import {
   LEG_BARS, SPARK_BARS, callOf, bothCall, cellsOf, legLogIndex, legPayload, minBarsOk, ratioJudge, ratioPanel, scoreTile, shapeReads, sparkOf, tilePayload,
-  type LegMember, type RatioCall, type RatioCell, type RatioJudge, type RatioLegInput, type RatioTf, type ShapeRead,
+  wholeCells, wholePayload, wholeRank, wholeSizes,
+  type LegMember, type RatioCall, type RatioCell, type RatioJudge, type RatioLegInput, type RatioPanel, type RatioTf, type ShapeRead,
+  type WholeCell, type WholeMember, type WholeRank, type WholeSizes,
 } from "./bookRatios";
 
 let pool: SweepPool | null = null;
@@ -84,29 +86,102 @@ export async function runRatioGrid(input: RatioGridInput): Promise<RatioGridResu
   const sparks = cells.map((c) => sparkOf(panel.series[idx.get(c.long)!], panel.series[idx.get(c.short)!], panel.dates, SPARK_BARS).values);
   const shapes = shapeReads(sparks, SPARK_BARS);
 
-  let leg: LegRatio | null = null;
-  if (L.length && S.length) {
-    const ll = legLogIndex(panel, longs), sl = legLogIndex(panel, shorts);
-    const legTiles = await Promise.all(freqs.map((f) => score(legPayload(panel.dates, ll, sl, judge, f, input.today))));
-    const reads = legTiles.map((r, k) => ({
-      call: minBarsOk(r.bars[0], freqs[k]) ? callOf(r.s[0], r.conf[0], judge.tau, judge.confMin) : ("unclear" as RatioCall),
-      s: r.s[0], conf: r.conf[0], why: r.whys[0] ?? "",
-    }));
-    const chart = sparkOf(ll, sl, panel.dates, LEG_BARS);
-    const d = input.tf === "weekly" ? null : reads[0];
-    const w = input.tf === "daily" ? null : reads[reads.length - 1];
-    const main = (input.tf === "weekly" ? w : d)!;
-    leg = {
-      call: input.tf === "both" ? bothCall(d!.call, w!.call) : main.call,
-      ...(input.tf === "both" ? { daily: d!.call, weekly: w!.call } : {}),
-      s: main.s,
-      conf: main.conf,
-      why: input.tf === "both" ? `Daily:\n${d!.why}\nWeekly:\n${w!.why}` : main.why,
-      dates: chart.dates,
-      values: chart.values,
-      shape: shapeReads([chart.values], LEG_BARS)[0],
-    };
-  }
+  const leg = L.length && S.length ? await legRatio(panel, longs, shorts, judge, input.tf, input.today) : null;
 
   return { longs: L, shorts: S, missing, cells, sparks, shapes, leg, judge, tf: input.tf, lastDate: panel.dates[panel.dates.length - 1] ?? "" };
 }
+
+/** The long leg ÷ the short leg, scored like a cell, with its last year as a chart. */
+async function legRatio(panel: RatioPanel, longs: LegMember[], shorts: LegMember[], judge: RatioJudge, tf: RatioTf, today: string): Promise<LegRatio> {
+  const freqs: ("daily" | "weekly")[] = tf === "both" ? ["daily", "weekly"] : [tf];
+  const ll = legLogIndex(panel, longs), sl = legLogIndex(panel, shorts);
+  const legTiles = await Promise.all(freqs.map((f) => score(legPayload(panel.dates, ll, sl, judge, f, today))));
+  const reads = legTiles.map((r, k) => ({
+    call: minBarsOk(r.bars[0], freqs[k]) ? callOf(r.s[0], r.conf[0], judge.tau, judge.confMin) : ("unclear" as RatioCall),
+    s: r.s[0], conf: r.conf[0], why: r.whys[0] ?? "",
+  }));
+  const chart = sparkOf(ll, sl, panel.dates, LEG_BARS);
+  const d = tf === "weekly" ? null : reads[0];
+  const w = tf === "daily" ? null : reads[reads.length - 1];
+  const main = (tf === "weekly" ? w : d)!;
+  return {
+    call: tf === "both" ? bothCall(d!.call, w!.call) : main.call,
+    ...(tf === "both" ? { daily: d!.call, weekly: w!.call } : {}),
+    s: main.s,
+    conf: main.conf,
+    why: tf === "both" ? `Daily:\n${d!.why}\nWeekly:\n${w!.why}` : main.why,
+    dates: chart.dates,
+    values: chart.values,
+    shape: shapeReads([chart.values], LEG_BARS)[0],
+  };
+}
+
+// ── The whole book against itself (plan §12) ─────────────────────────────────────────────────────────────────────
+
+export interface WholeInput {
+  legs: RatioLegInput[];
+  /** Every book name in book order (longs, then shorts), with its side and size. */
+  members: WholeMember[];
+  /** Weights for the leg chart (the matrix's Equal / By size). */
+  weightOf: (t: string) => number;
+  endDay?: number;
+  judgeId: string;
+  tf: RatioTf;
+  today: string;
+}
+
+export interface WholeResult {
+  /** The priced names, in book order (the cells' index order). */
+  members: WholeMember[];
+  missing: string[];
+  /** n × n, row-major, null on the diagonal: row ÷ column. */
+  cells: Array<WholeCell | null>;
+  sparks: Array<Float64Array | null>;
+  shapes: Array<ShapeRead | null>;
+  /** Daily Ranks' order (place 1 first), on `rankTf`: daily, unless the charts are weekly only. */
+  rank: WholeRank[];
+  rankTf: "daily" | "weekly";
+  unranked: string[];
+  /** Daily Ranks' sizes on the Book's totals; null unless every ranked name has a size. */
+  sizes: WholeSizes | null;
+  leg: LegRatio | null;
+  judge: RatioJudge;
+  tf: RatioTf;
+  lastDate: string;
+}
+
+export async function runWholeBook(input: WholeInput): Promise<WholeResult> {
+  const judge = ratioJudge(input.judgeId);
+  const panel = ratioPanel(input.legs, input.endDay);
+  const priced = new Set(panel.labels.filter((_, i) => panel.series[i].some((v) => v === v)));
+  const members = input.members.filter((m) => priced.has(m.label));
+  const missing = input.members.map((m) => m.label).filter((l) => !priced.has(l));
+  const names = members.map((m) => m.label);
+  const n = names.length;
+  const freqs: ("daily" | "weekly")[] = input.tf === "both" ? ["daily", "weekly"] : [input.tf];
+  const tiles = await Promise.all(freqs.map(async (f) => {
+    const p = wholePayload(panel, names, judge, f, input.today);
+    return p ? score(p) : null;
+  }));
+  const byFreq = (f: "daily" | "weekly") => (freqs.indexOf(f) >= 0 ? tiles[freqs.indexOf(f)] : null);
+  const cells = n >= 2 ? wholeCells(members, judge, input.tf, byFreq("daily"), byFreq("weekly")) : [];
+
+  const idx = new Map(panel.labels.map((l, i) => [l, i] as const));
+  const sparks: Array<Float64Array | null> = cells.map((c) => (c ? sparkOf(panel.series[idx.get(c.a)!], panel.series[idx.get(c.b)!], panel.dates, SPARK_BARS).values : null));
+  const drawn = sparks.map((x, k) => ({ x, k })).filter((y): y is { x: Float64Array; k: number } => y.x !== null);
+  const reads = shapeReads(drawn.map((y) => y.x), SPARK_BARS);
+  const shapes: Array<ShapeRead | null> = sparks.map(() => null);
+  drawn.forEach((y, q) => { shapes[y.k] = reads[q]; });
+
+  const rankTf: "daily" | "weekly" = input.tf === "weekly" ? "weekly" : "daily";
+  const rankTile = byFreq(rankTf);
+  const ranked = rankTile && n >= 2 ? wholeRank(members, rankTile, judge, rankTf) : { rows: [], unranked: names };
+  const sizes = wholeSizes(ranked.rows, members, judge.tau);
+
+  const longs = members.filter((m) => m.side === "long").map((m) => ({ label: m.label, weight: input.weightOf(m.label) }));
+  const shorts = members.filter((m) => m.side === "short").map((m) => ({ label: m.label, weight: input.weightOf(m.label) }));
+  const leg = longs.length && shorts.length ? await legRatio(panel, longs, shorts, judge, input.tf, input.today) : null;
+
+  return { members, missing, cells, sparks, shapes, rank: ranked.rows, rankTf, unranked: ranked.unranked, sizes, leg, judge, tf: input.tf, lastDate: panel.dates[panel.dates.length - 1] ?? "" };
+}
+

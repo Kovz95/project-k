@@ -3,10 +3,10 @@
 import test, { before } from "node:test";
 import assert from "node:assert/strict";
 import {
-  DEFAULT_PASS, LEG_BARS, RATIO_MIN_BARS, SPARK_BARS, bothCall, callOf, cellsOf, legLogIndex, passes, ratioJudge, ratioPanel, scoreTile, shapeReads, sparkOf,
-  tallies, tilePayload, type RatioCell, type RatioLegInput,
+  DEFAULT_PASS, LEG_BARS, RATIO_MIN_BARS, SPARK_BARS, bothCall, callOf, cellsOf, legLogIndex, outOfLine, passes, ratioJudge, ratioPanel, scoreTile, shapeReads, sparkOf,
+  tallies, tilePayload, wholeCells, wholePayload, wholeRank, wholeSizes, type RatioCell, type RatioLegInput, type WholeMember, type WholeRank,
 } from "../client/src/lib/bookRatios";
-import { runRatioGrid } from "../client/src/lib/bookRatiosRun";
+import { runRatioGrid, runWholeBook } from "../client/src/lib/bookRatiosRun";
 import { engineOnNode } from "../server/engine";
 
 // The judges' moving averages are the engine's (one indicator library): they compute only where it is on.
@@ -206,3 +206,122 @@ test("the whole grid: rows, columns, legs, missing names and the as-of cut", asy
   assert.equal(asOf.cells[0].s, cut.cells[0].s);
   assert.deepEqual([...asOf.sparks[0]], [...cut.sparks[0]]);
 });
+
+// ── The whole book against itself (plan §12) ──
+
+const DRIFTS: Array<[string, "long" | "short", number]> = [["L1", "long", 0.002], ["L2", "long", -0.002], ["S1", "short", 0.0005], ["S2", "short", -0.001]];
+const wholeLegs = () => DRIFTS.map(([t, , d], k) => leg(t, d, 40 + k));
+const wholeMembers = (sizes: Array<number | null> = [null, null, null, null]): WholeMember[] => DRIFTS.map(([t, side], k) => ({ label: t, side, size: sizes[k] }));
+
+test("whole book: each cell is the pair scored alone, and below the diagonal it is turned round", () => {
+  const judge = ratioJudge("trend");
+  const members = wholeMembers();
+  const names = members.map((m) => m.label);
+  const panel = ratioPanel(wholeLegs());
+  const r = scoreTile(wholePayload(panel, names, judge, "daily", TODAY)!);
+  const cells = wholeCells(members, judge, "daily", r, null);
+  const n = names.length;
+  for (let i = 0; i < n; i++) assert.equal(cells[i * n + i], null, "nothing on the diagonal");
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+    const alone = scoreTile(tilePayload(panel, [names[i]], [names[j]], judge, "daily", TODAY)!);
+    const c = cells[i * n + j]!, m = cells[j * n + i]!;
+    assert.ok(Math.abs(c.s - alone.s[0]) < 1e-6, `${names[i]}/${names[j]}: ${c.s} vs ${alone.s[0]}`);
+    assert.equal(c.call, callOf(alone.s[0], alone.conf[0], judge.tau, judge.confMin));
+    assert.equal(m.s, -c.s);
+    assert.equal(m.call, c.call === "up" ? "down" : c.call === "down" ? "up" : "unclear");
+    assert.equal(m.read, names[i], "the mirror says which way the judge read it");
+  }
+  assert.equal(cells[0 * n + 2]!.kind, "ls");
+  assert.equal(cells[2 * n + 0]!.kind, "sl");
+  assert.equal(cells[0 * n + 1]!.kind, "ll");
+  assert.equal(cells[2 * n + 3]!.kind, "ss");
+});
+
+test("whole book: Daily Ranks' order, its margins, and against you", () => {
+  const judge = ratioJudge("trend");
+  const members = wholeMembers();
+  const names = members.map((m) => m.label);
+  const r = scoreTile(wholePayload(ratioPanel(wholeLegs()), names, judge, "daily", TODAY)!);
+  const { rows, unranked } = wholeRank(members, r, judge, "daily");
+  assert.deepEqual(unranked, []);
+  assert.deepEqual(rows.map((x) => x.t), ["L1", "S1", "S2", "L2"], "strongest drift first");
+  assert.deepEqual(rows.map((x) => x.place), [1, 2, 3, 4]);
+  // The margin is each name's confidence-weighted mean score over its decided pairs, × 100 (worked out here).
+  const n = names.length;
+  const sAt = (i: number, j: number) => { const p = i < j ? i * n - (i * (i + 1)) / 2 + (j - i - 1) : j * n - (j * (j + 1)) / 2 + (i - j - 1); return { s: i < j ? r.s[p] : -r.s[p], c: r.conf[p] }; };
+  for (const row of rows) {
+    const i = names.indexOf(row.t);
+    let num = 0, den = 0;
+    for (let j = 0; j < n; j++) { if (j === i) continue; const { s: v, c } = sAt(i, j); if (c >= judge.confMin) { num += c * v; den += c; } }
+    assert.ok(Math.abs(row.margin - Math.round(1000 * (num / den)) / 10) < 1e-9, `${row.t}: ${row.margin} vs ${num / den}`);
+  }
+  const by = new Map(rows.map((x) => [x.t, x] as const));
+  assert.equal(by.get("L1")!.call, "with", "a long that beats the book");
+  assert.equal(by.get("L2")!.call, "against", "a long that loses to the book");
+  assert.equal(by.get("S1")!.call, "against", "a short that beats the book on balance");
+  assert.equal(by.get("S2")!.call, "with", "a short the book beats");
+});
+
+test("whole book: a name with too little history is left unranked", () => {
+  const judge = ratioJudge("trend");
+  const short = RATIO_MIN_BARS - 30;
+  const legs = [...wholeLegs(), { label: "NEW", days: DAYS.slice(N - short), closes: prices(short, 0.01, 9) }];
+  const members: WholeMember[] = [...wholeMembers(), { label: "NEW", side: "long", size: null }];
+  const r = scoreTile(wholePayload(ratioPanel(legs), members.map((m) => m.label), judge, "daily", TODAY)!);
+  const { rows, unranked } = wholeRank(members, r, judge, "daily");
+  assert.deepEqual(unranked, ["NEW"]);
+  assert.equal(rows.length, 4);
+  assert.ok(rows.every((x) => x.of === 4));
+  assert.ok(wholeCells(members, judge, "daily", r, null).every((c) => !c || (c.a !== "NEW" && c.b !== "NEW") || (c.call === "unclear" && c.thin)));
+});
+
+test("whole book: Daily Ranks' sizes on the Book's own totals", () => {
+  const rows: WholeRank[] = [
+    { t: "L1", side: "long", place: 1, of: 4, margin: 30, w: 3, l: 0, c: 0, call: "with" },
+    { t: "S1", side: "short", place: 2, of: 4, margin: 5, w: 1, l: 1, c: 1, call: "close" },
+    { t: "S2", side: "short", place: 3, of: 4, margin: -10, w: 1, l: 2, c: 0, call: "with" },
+    { t: "L2", side: "long", place: 4, of: 4, margin: -30, w: 0, l: 3, c: 0, call: "against" },
+  ];
+  const members = wholeMembers([10, 10, 6, 4]);
+  const z = wholeSizes(rows, members, 0.1)!;
+  assert.equal(z.longPct, 20);
+  assert.equal(z.shortPct, 10);
+  // Conviction: a long's percentile in the list, a short's 100 minus it (place 1 of 4 = 100, 2 = 66.7, 3 = 33.3, 4 = 0).
+  const pct = (place: number) => 100 * (1 - (place - 1) / 3);
+  const conv = { L1: pct(1) / 100, L2: pct(4) / 100, S1: 1 - pct(2) / 100, S2: 1 - pct(3) / 100 };
+  const want = { L1: (20 * conv.L1) / (conv.L1 + conv.L2), L2: (20 * conv.L2) / (conv.L1 + conv.L2), S1: (10 * conv.S1) / (conv.S1 + conv.S2), S2: (10 * conv.S2) / (conv.S1 + conv.S2) };
+  for (const [t, v] of Object.entries(want)) assert.ok(Math.abs(z.lines.get(t)!.size - v) < 1e-9, `${t}: ${z.lines.get(t)!.size} vs ${v}`);
+  assert.equal(z.lines.get("L2")!.act, "close", "the long ranked last gets nothing");
+  assert.equal(z.lines.get("L1")!.act, "add");
+  assert.ok(Math.abs(z.lines.get("S2")!.change! - (want.S2 - 4)) < 1e-9);
+  assert.equal(wholeSizes(rows, wholeMembers([10, null, 6, 4]), 0.1), null, "no comparison while a name has no size");
+  // What the grid highlights.
+  assert.equal(outOfLine(rows[3], null, z.lines.get("L2")), true);
+  assert.equal(outOfLine(rows[0], null, undefined), false);
+  assert.equal(outOfLine(rows[0], "against", undefined), true, "the nightly list against the side");
+  assert.equal(outOfLine(rows[0], null, { ...z.lines.get("L1")!, act: "hold" }), false);
+});
+
+test("whole book: the run", async () => {
+  const members = wholeMembers([8, 6, 5, 5]);
+  const r = await runWholeBook({ legs: wholeLegs(), members: [...members, { label: "GONE", side: "short", size: 1 }], weightOf: () => 1, judgeId: "trend", tf: "daily", today: TODAY });
+  const n = 4;
+  assert.deepEqual(r.missing, ["GONE"]);
+  assert.equal(r.cells.length, n * n);
+  assert.equal(r.rank.length, 4);
+  assert.equal(r.rankTf, "daily");
+  assert.ok(r.sizes, "every name has a size");
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+    if (i === j) { assert.equal(r.sparks[i * n + j], null); continue; }
+    const a = r.sparks[i * n + j]!, b = r.sparks[j * n + i]!;
+    assert.equal(a.length, SPARK_BARS);
+    assert.ok(Math.abs(a[a.length - 1] * b[b.length - 1] - 1) < 1e-9, "a cell's chart is its mirror's upside down");
+  }
+  assert.ok(r.leg && r.leg.values.length === LEG_BARS);
+  const weekly = await runWholeBook({ legs: wholeLegs(), members, weightOf: () => 1, judgeId: "trend", tf: "weekly", today: TODAY });
+  assert.equal(weekly.rankTf, "weekly");
+  const both = await runWholeBook({ legs: wholeLegs(), members, weightOf: () => 1, judgeId: "trend", tf: "both", today: TODAY });
+  assert.equal(both.rankTf, "daily", "daily + weekly is ordered on the daily charts");
+  assert.deepEqual(both.rank.map((x) => x.t), r.rank.map((x) => x.t));
+});
+
