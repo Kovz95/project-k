@@ -36,7 +36,9 @@ func mondayOf(t time.Time) time.Time {
 // it wrote.
 func revisedPeriods(ctx context.Context, store priceStore, exchange string, fetched []dailyFetch, now time.Time) (weeks, months int, err error) {
 	// Each ticker's first period: the Monday of its tail's first day, or that day's month's first, the earlier. Every
-	// day of a period that begins on or after it is loaded.
+	// day of a period that begins on or after it is loaded. Never before the previous month's first (floor): a stopped
+	// or thinly traded ticker's tail can begin years back, and the batch reads every ticker from the earliest start.
+	floor := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, -1, 0)
 	from := make(map[string]time.Time, len(fetched))
 	var tickers []string
 	var since time.Time
@@ -51,6 +53,9 @@ func revisedPeriods(ctx context.Context, store priceStore, exchange string, fetc
 		start := mondayOf(d0)
 		if m := time.Date(d0.Year(), d0.Month(), 1, 0, 0, 0, 0, time.UTC); m.Before(start) {
 			start = m
+		}
+		if start.Before(floor) {
+			start = floor
 		}
 		if _, dup := from[f.ticker]; !dup {
 			tickers = append(tickers, f.ticker)

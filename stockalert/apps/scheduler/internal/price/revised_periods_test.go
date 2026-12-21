@@ -5,7 +5,20 @@ import (
 	"sort"
 	"testing"
 	"time"
+
+	db "stockalert/database/generated"
 )
+
+// sinceRecorder notes where the daily batch read began.
+type sinceRecorder struct {
+	*fakeStore
+	since string
+}
+
+func (s *sinceRecorder) GetDailyPricesBatch(ctx context.Context, arg db.GetDailyPricesBatchParams) ([]db.GetDailyPricesBatchRow, error) {
+	s.since = day(arg.SinceDate)
+	return s.fakeStore.GetDailyPricesBatch(ctx, arg)
+}
 
 // TestRevisedPeriods: the daily job's tails reach back over finished weeks and months; a day FMP revised since its
 // period was built has that period built again, and nothing else is written.
@@ -48,9 +61,24 @@ func TestRevisedPeriods(t *testing.T) {
 	delete(store.weekly["E"], "2026-12-11")
 	delete(store.weeklyRest["E"], "2026-12-11")
 
-	fetched := []dailyFetch{tail("A"), tail("B"), tail("C"), tail("D"), tail("E")}
+	// F stopped trading in 2025: its tail is its last 15 bars. The batch still reads from the previous month's first
+	// only, and F has nothing after it.
+	store.put("F", bars("2025-03-03", "2025-06-30", price))
+	var fTail []DailyRow
+	for d, r := range store.daily["F"] {
+		if d >= "2025-06-10" {
+			fTail = append(fTail, r)
+		}
+	}
+	sort.Slice(fTail, func(i, j int) bool { return fTail[i].Date < fTail[j].Date })
+
+	fetched := []dailyFetch{tail("A"), tail("B"), tail("C"), tail("D"), tail("E"), {ticker: "F", rows: fTail, stopped: true}}
 	fetched[2].full, fetched[2].whole = true, true
-	weeks, months, err := revisedPeriods(context.Background(), store, "NYSE", fetched, now)
+	rec := &sinceRecorder{fakeStore: store}
+	weeks, months, err := revisedPeriods(context.Background(), rec, "NYSE", fetched, now)
+	if rec.since != "2026-11-01" {
+		t.Errorf("the days were read from %s, want 2026-11-01 (the previous month's first)", rec.since)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
