@@ -33,6 +33,9 @@ const FN_NAMES: Record<string, string> = {
   base_break: "Base breakout",
   harsi_decile: "HARSI MTF decile",
   harsi_week_decile: "HARSI MTF weekly decile",
+  major_support_pct: "% to major support",
+  major_resistance_pct: "% to major resistance",
+  major_updown: "Room up ÷ room down (major levels)",
 };
 
 /** Indicators that answer in their sign: 1 (or above 0) bullish, -1 bearish. */

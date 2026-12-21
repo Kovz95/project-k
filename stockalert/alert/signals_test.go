@@ -210,6 +210,9 @@ func TestEveryCodedIndicatorHasASideRule(t *testing.T) {
 		"fib_nearest":                       "a level's ratio: which Fibonacci level is nearest, no direction",
 		"base_open":                         "in a base or not: sideways, no direction (base_break says which way it ended)",
 		"harsi_decile":                      "a rank of the HARSI RSI, 1 to 10: a level, as the RSI is (a condition on it says which end)",
+		"major_support_pct":                 "a distance down to a level, in %: how far, not which way",
+		"major_resistance_pct":              "a distance up to a level, in %: how far, not which way",
+		"major_updown":                      "room up ÷ room down: a ratio of distances, a level as they are",
 		"harsi_week_decile":                 "the last completed week's rank of the HARSI RSI, 1 to 10: a level, as harsi_decile",
 	}
 	data := walk(900)

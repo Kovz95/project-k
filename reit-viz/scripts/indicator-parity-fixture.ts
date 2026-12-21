@@ -23,6 +23,7 @@ import { computeFibSwing, fibLevelPrices, nearestFibLevel } from "@/lib/fibAnaly
 import { computeCusumChangePoints } from "@/lib/adaptiveModels";
 import { baseReadings, type BaseReading } from "@/lib/bases";
 import { harsiCellSeries } from "@/lib/harsiDeciles";
+import { majorLevelsAt, majorSeries } from "@/lib/majorLevels";
 import { chartsEngine } from "@/lib/engine/charts";
 import { atrLine, obvLine, stochLines, vwapLine } from "@/lib/candleIndicators";
 import { candleMaOptions, computeMaByType, type MaType } from "@/lib/maEngine";
@@ -277,6 +278,28 @@ const basesCase = (pick: (r: BaseReading) => number) => (bars: OhlcBar[], expr: 
 /** Charts' HARSI MTF Deciles, own history (harsiDeciles.harsiCellSeries, as its registry indicator calls it), drawn as
  *  1 to 10. Charts draws it with its HARSI on the engine (the door), E1 included, so the door is on for this case only:
  *  the ranking and the weeks are the TypeScript's. */
+/** Charts' Major Levels read on each bar (majorLevelsAt on majorSeries, as its registry indicator reads the last bar),
+ *  with its ATR on the engine (the door), as Charts' main thread has it. */
+const majorCase = (bars: OhlcBar[], expr: string): Custom => {
+  const k = kw(expr), a = Object.keys(k).length ? [] : args(expr);
+  const cfg = { minTurns: Math.max(1, Math.round(Number(k.min_turns ?? a[0] ?? 2))), years: Number(k.years ?? a[1] ?? 5), swingAtr: Number(k.swing_atr ?? a[2] ?? 0) };
+  const fn = expr.slice(0, expr.indexOf("("));
+  chartsEngine(true);
+  try {
+    const s = majorSeries({ times: bars.map((b) => String(b.time)), highs: bars.map((b) => b.high), lows: bars.map((b) => b.low), closes: bars.map((b) => b.close) }, cfg);
+    return {
+      label: `majorLevels.majorLevelsAt(majorSeries(bars, ${JSON.stringify(cfg)}), each bar).${fn === "major_support_pct" ? "support.distPct" : fn === "major_resistance_pct" ? "resistance.distPct" : "upDown"}`,
+      values: bars.map((_, m) => {
+        const q = majorLevelsAt(s, m);
+        const v = !q ? null : fn === "major_support_pct" ? q.support?.distPct : fn === "major_resistance_pct" ? q.resistance?.distPct : q.upDown;
+        return v ?? null;
+      }),
+    };
+  } finally {
+    chartsEngine(false);
+  }
+};
+
 const harsiDecileCase = (bars: OhlcBar[], expr: string): Custom => {
   const k = kw(expr), a = Object.keys(k).length ? [] : args(expr);
   const [rsiLength, minHistory] = [Number(k.timeperiod ?? a[0] ?? 7), Number(k.min_history ?? a[1] ?? 252)];
@@ -298,6 +321,9 @@ const harsiDecileCase = (bars: OhlcBar[], expr: string): Custom => {
 
 const CUSTOM: Record<string, (bars: OhlcBar[], expr: string) => Custom> = {
   harsi_decile: harsiDecileCase,
+  major_support_pct: majorCase,
+  major_resistance_pct: majorCase,
+  major_updown: majorCase,
   harsi_week_decile: harsiDecileCase,
   base_open: basesCase((r) => (r.open ? 1 : 0)),
   base_bars: basesCase((r) => r.bars),
@@ -532,6 +558,10 @@ export const CASES: { id: string; expression: string }[] = [
   ...["harsi_decile()", "harsi_decile(7, 252)", "harsi_decile(14, 100)", "harsi_decile(timeperiod=5, min_history=40)",
     "harsi_week_decile()", "harsi_week_decile(7, 100)", "harsi_week_decile(timeperiod=10, min_history=60)"]
     .map((expression) => ({ id: "harsi_mtf", expression })),
+  // Charts' Major Levels on each bar (indicator-gaps-plan.md step 5).
+  ...["major_support_pct()", "major_resistance_pct()", "major_updown()", "major_support_pct(3, 10, 0)",
+    "major_resistance_pct(1, 2, 3)", "major_updown(min_turns=2, years=3, swing_atr=4)", "major_support_pct(min_turns=1, years=1, swing_atr=2)"]
+    .map((expression) => ({ id: "major_levels", expression })),
   ...["percentile(252, 50)", "percentile(timeperiod=63, percentile=80)", "percentile(timeperiod=40, percentile=20, method='nearest')"].map((expression) => ({ id: "pctl_bands", expression })),
   ...["reg_residual(63)", "reg_residual(timeperiod=20)"].map((expression) => ({ id: "reg_resid", expression })),
   ...["hurst(252)", "hurst(timeperiod=60)"].map((expression) => ({ id: "hurst", expression })),

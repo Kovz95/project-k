@@ -3442,6 +3442,39 @@
    "expression": "harsi_decile(7, 252)[-1] <= 2"
   },
   {
+   "id": "major_levels/major_near_support",
+   "label": "Close Near Support",
+   "expression": "major_support_pct(2, 5, 0)[-1] <= 2",
+   "alertIndicators": [
+    {
+     "expr": "major_support_pct(2, 5, 0)",
+     "onPrice": false
+    }
+   ]
+  },
+  {
+   "id": "major_levels/major_near_resistance",
+   "label": "Close Near Resistance",
+   "expression": "major_resistance_pct(2, 5, 0)[-1] <= 2",
+   "alertIndicators": [
+    {
+     "expr": "major_resistance_pct(2, 5, 0)",
+     "onPrice": false
+    }
+   ]
+  },
+  {
+   "id": "major_levels/major_room_up",
+   "label": "More Room Up Than Down",
+   "expression": "major_updown(2, 5, 0)[-1] >= 2",
+   "alertIndicators": [
+    {
+     "expr": "major_updown(2, 5, 0)",
+     "onPrice": false
+    }
+   ]
+  },
+  {
    "id": "squeeze/squeeze_on",
    "label": "Squeeze On (compressed)",
    "expression": "squeeze_on(bb_length=20, bb_mult=2, kc_length=20, kc_mult=1.5)[-1] == 1"

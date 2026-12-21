@@ -5335,6 +5335,19 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
               </>
             )}
 
+            {category === "major_levels" && (
+              <>
+                <NumberField paramKey="majorMinTurns" label="Turned price at least (times)" params={params} setParams={setParams} min={1} max={10} defaultValue={2} />
+                <NumberField paramKey="majorYears" label="Years of turns" params={params} setParams={setParams} min={1} max={30} defaultValue={5} />
+                <NumberField paramKey="majorSwingAtr" label="Size of a turn (ATRs, 0 = usual)" params={params} setParams={setParams} min={0} max={30} step="0.5" defaultValue={0} />
+                {type === "major_room_up" ? (
+                  <NumberField paramKey="majorRatio" label="Room up ÷ room down at least" params={params} setParams={setParams} min={0.1} max={20} step="0.1" defaultValue={2} />
+                ) : (
+                  <NumberField paramKey="majorPct" label="Within (% of the close)" params={params} setParams={setParams} min={0.1} max={50} step="0.1" defaultValue={2} />
+                )}
+              </>
+            )}
+
             {category === "harsi_mtf" && (
               <>
                 <SelectField paramKey="harsiDecFrame" label="Ranks" options={[{ value: "daily", label: "Each day's HARSI RSI" }, { value: "weekly", label: "The last completed week's (daily alerts)" }]} params={params} setParams={setParams} defaultValue="daily" />
