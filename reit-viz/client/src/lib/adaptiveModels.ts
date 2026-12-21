@@ -1,7 +1,11 @@
 // Adaptive / regime models for chart indicators:
-//  - Kalman local-linear-trend filter (adaptive trend + slope, no fixed lookback)
-//  - CUSUM change-point detection (mean AND volatility breaks in the returns)
-//  - Gaussian hidden Markov model regimes (EM-fitted, 2–3 states)
+//  - Kalman local-linear-trend filter (adaptive trend + slope, no fixed lookback): its types. The indicator is the
+//    alert engine's kalman_trend* since one-indicator-library step 8 part 2 (2026-12-21), through lib/engine/charts
+//    (computeKalmanTrend).
+//  - Kalman hedge ratio (pairs' dynamic beta, a regression, the pairs backtest's own).
+//  - CUSUM change-point detection (mean AND volatility breaks in the returns): its types. The indicator is the
+//    engine's cusum_mean / cusum_vol, through lib/engine/charts (computeCusumChangePoints).
+//  - Gaussian hidden Markov model regimes (EM-fitted, 2–3 states), Charts' own (K1: no alert reads a fitted model).
 //
 // All operate on closes only (log returns), so they work on ratio/derived
 // panes as well as real price series. Pure functions — no chart deps.
@@ -23,8 +27,8 @@ export interface TimePoint { time: string; value: number }
 // indicator-gaps-plan.md step 6): it was the variance of every return in the
 // series, so each bar's line depended on later bars. At the last bar the two
 // are the same returns. The filter starts on the 10th close, the fewest it
-// ever read. The alert engine's kalman_trend* (stockalert/indicator/
-// kalman_trend.go) give these numbers.
+// ever read. It is the alert engine's kalman_trend* (stockalert/indicator/
+// kalman_trend.go), which Charts draws through lib/engine/charts.
 
 export interface KalmanTrendResult {
   trend: TimePoint[];
@@ -36,66 +40,6 @@ export interface KalmanTrendResult {
 
 /** The close the filter starts on (the 10th): fewer returns make no variance worth the name. */
 export const KALMAN_FIRST = 10;
-
-export function computeKalmanTrend(
-  closes: TimePoint[],
-  windowBars: number,
-  bandMult: number,
-): KalmanTrendResult {
-  const pts = closes.filter((p) => Number.isFinite(p.value) && p.value > 0);
-  const n = pts.length;
-  const out: KalmanTrendResult = { trend: [], upper: [], lower: [], slopePct: [] };
-  if (n < KALMAN_FIRST) return out;
-
-  const y = pts.map((p) => Math.log(p.value));
-  // The returns' sample variance as known at each close (Welford's running mean and sum of squares).
-  const Rs = new Float64Array(n);
-  let cnt = 0, mean = 0, m2 = 0;
-  for (let i = 1; i < n; i++) {
-    const d = y[i] - y[i - 1];
-    cnt++;
-    const dm = d - mean;
-    mean += dm / cnt;
-    m2 += dm * (d - mean);
-    Rs[i] = Math.max(m2 / Math.max(1, cnt - 1), 1e-12);
-  }
-
-  const W = Math.max(2, windowBars);
-  const t0 = KALMAN_FIRST - 1;
-  let R = Rs[t0];
-  let l = y[t0];
-  let s = 0;
-  let P00 = R * 10, P01 = 0, P11 = R;
-
-  for (let t = t0; t < n; t++) {
-    if (t > t0) {
-      R = Rs[t];
-      const ql = R / (W * W);
-      const qs = R / (W * W * W * W);
-      // Predict
-      const lp = l + s;
-      const P00p = P00 + 2 * P01 + P11 + ql;
-      const P01p = P01 + P11;
-      const P11p = P11 + qs;
-      // Update
-      const S = P00p + R;
-      const K0 = P00p / S;
-      const K1 = P01p / S;
-      const innov = y[t] - lp;
-      l = lp + K0 * innov;
-      s = s + K1 * innov;
-      P00 = (1 - K0) * P00p;
-      P01 = (1 - K0) * P01p;
-      P11 = P11p - K1 * P01p;
-    }
-    const sd = Math.sqrt(Math.max(P00 + R, 0));
-    out.trend.push({ time: pts[t].time, value: Math.exp(l) });
-    out.upper.push({ time: pts[t].time, value: Math.exp(l + bandMult * sd) });
-    out.lower.push({ time: pts[t].time, value: Math.exp(l - bandMult * sd) });
-    out.slopePct.push({ time: pts[t].time, value: s * 100 });
-  }
-  return out;
-}
 
 // ─────────────────────────────────────────────────────────────────────────
 // Kalman time-varying hedge ratio
@@ -167,68 +111,12 @@ export function computeKalmanHedge(y: number[], x: number[], delta = 1e-4): Kalm
 // baseline (halflife `baselineHl` bars): mean shifts via z, volatility shifts
 // via (z²−1)/√2. Alarm at S > h with drift k; alarms reset the statistics and
 // start a short refractory window so one break doesn't spray markers. Each bar
-// is judged on the bars up to it: the alert engine's cusum_mean / cusum_vol
-// (stockalert/indicator/cusum.go) are these alarms, number for number.
+// is judged on the bars up to it. The alarms are the alert engine's cusum_mean
+// / cusum_vol (stockalert/indicator/cusum.go), which Charts draws through
+// lib/engine/charts.
 
 export type ChangePointKind = "meanUp" | "meanDown" | "volUp" | "volDown";
 export interface ChangePoint { time: string; kind: ChangePointKind }
-
-export function computeCusumChangePoints(
-  closes: TimePoint[],
-  k: number,
-  h: number,
-  baselineHl: number,
-): ChangePoint[] {
-  const pts = closes.filter((p) => Number.isFinite(p.value) && p.value > 0);
-  const n = pts.length;
-  const cps: ChangePoint[] = [];
-  // No gate on the series' length: one (under 40 points, nothing) made a bar's alarm depend on how many bars came after.
-  if (n < 2) return cps;
-
-  const alpha = 1 - Math.exp(-Math.LN2 / Math.max(5, baselineHl));
-  let mu = 0, va = 0;
-  let Sp = 0, Sm = 0, Vp = 0, Vm = 0;
-  let refractory = 0;
-  const WARMUP = 30;
-  const SQRT2 = Math.SQRT2;
-
-  let initialized = false;
-  let count = 0;
-  for (let i = 1; i < n; i++) {
-    const r = Math.log(pts[i].value / pts[i - 1].value);
-    if (!Number.isFinite(r)) continue;
-    count++;
-    if (!initialized) { mu = r; va = r * r + 1e-10; initialized = true; continue; }
-
-    if (count > WARMUP && refractory === 0) {
-      const sigma = Math.sqrt(Math.max(va, 1e-12));
-      const z = (r - mu) / sigma;
-      Sp = Math.max(0, Sp + z - k);
-      Sm = Math.max(0, Sm - z - k);
-      const v = (z * z - 1) / SQRT2;
-      Vp = Math.max(0, Vp + v - k);
-      Vm = Math.max(0, Vm - v - k);
-      let fired: ChangePointKind | null = null;
-      if (Sp > h) fired = "meanUp";
-      else if (Sm > h) fired = "meanDown";
-      else if (Vp > h) fired = "volUp";
-      else if (Vm > h) fired = "volDown";
-      if (fired) {
-        cps.push({ time: pts[i].time, kind: fired });
-        Sp = Sm = Vp = Vm = 0;
-        refractory = 5;
-      }
-    } else if (refractory > 0) {
-      refractory--;
-    }
-
-    // Baseline update AFTER testing (lagged baseline).
-    const d = r - mu;
-    mu += alpha * d;
-    va = (1 - alpha) * (va + alpha * d * d);
-  }
-  return cps;
-}
 
 // ─────────────────────────────────────────────────────────────────────────
 // Gaussian HMM regimes

@@ -6,6 +6,10 @@ import {
   harsiAxesSeries, harsiDailyWeekly, harsiCellSeries, runHarsiDeciles, HARSI_DECILE_DEFAULTS, type DecileTickerInput,
 } from "../client/src/lib/harsiDeciles";
 import { buildHarsiDecilesAlertSpec, harsiDecilesAlertLabel, normalizeHarsiDecilesAlert } from "../client/src/lib/harsiDecilesAlert";
+import { engineOnNode } from "../server/engine";
+
+// The HARSI RSI and the deciles' rank are the alert engine's (lib/engine/charts): start it before computing.
+await engineOnNode();
 
 let fails = 0;
 const check = (name: string, ok: boolean, detail: unknown = "") => { if (!ok) fails++; console.log(`${ok ? "ok  " : "FAIL"} ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail)}`); };

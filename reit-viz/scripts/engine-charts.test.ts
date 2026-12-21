@@ -106,7 +106,7 @@ test("a thread without the engine draws no line; with it, the engine's (a price 
 test("Charts' drawing code imports the engine's functions from the door", () => {
   const offered = new Set(Object.keys(C).filter((k) => typeof (C as Record<string, unknown>)[k] === "function" && !/^charts|^maExpression$/.test(k)));
   const files = ["client/src/components/ChartPane.tsx", "client/src/lib/indicatorRegistry.ts", "client/src/components/pairs/MiniChart.tsx", "client/src/lib/bandIndicators.ts"];
-  const tsModules = /^(?:\.\/|@\/lib\/)(?:indicators|quantIndicators|candleIndicators|maEngine|macdSrLevels|maSlope|harsi|harsiAlert|responseAnalog|trendTemplate)$/;
+  const tsModules = /^(?:\.\/|@\/lib\/)(?:indicators|quantIndicators|candleIndicators|maEngine|macdSrLevels|maSlope|harsi|harsiAlert|responseAnalog|trendTemplate|adaptiveModels|harsiDeciles)$/;
   const bad: string[] = [];
   for (const f of files) {
     const src = fs.readFileSync(path.resolve(import.meta.dirname, "..", f), "utf8");

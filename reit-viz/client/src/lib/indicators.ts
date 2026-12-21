@@ -1,8 +1,9 @@
 // Charts' price and line types, and what Charts computes besides indicators: whole-series statistics (mean and σ,
-// correlation, the autocorrelation sweep) and Heikin-Ashi's candles. Every indicator is the alert engine's, through
-// lib/engine/charts (docs/one-indicator-library-plan.md step 8).
+// correlation, the autocorrelation sweep) and Heikin-Ashi's flips, read off the engine's candles. Every indicator is the
+// alert engine's, through lib/engine/charts (docs/one-indicator-library-plan.md step 8; Heikin-Ashi's candles since
+// part 2).
 
-import { computeEMA, computeRSI, computeSMA } from "./engine/charts";
+import { computeHeikinAshi, computeRSI } from "./engine/charts";
 
 export interface DataPoint {
   time: string;
@@ -52,78 +53,6 @@ export type HASmoothType = "none" | "SMA" | "EMA" | "WMA";
 export interface HASmoothConfig {
   type: HASmoothType;
   period: number;
-}
-
-/** Weighted Moving Average helper */
-function wmaSmooth(data: DataPoint[], period: number): DataPoint[] {
-  const out: DataPoint[] = [];
-  const denom = (period * (period + 1)) / 2;
-  for (let i = period - 1; i < data.length; i++) {
-    let sum = 0;
-    for (let j = 0; j < period; j++) {
-      sum += data[i - j].value * (period - j);
-    }
-    out.push({ time: data[i].time, value: sum / denom });
-  }
-  return out;
-}
-
-/** Apply smoothing MA to a DataPoint[] array */
-function applySmoothMA(data: DataPoint[], cfg: HASmoothConfig): DataPoint[] {
-  if (cfg.type === "none" || cfg.period <= 1) return data;
-  switch (cfg.type) {
-    case "SMA": return computeSMA(data, cfg.period);
-    case "EMA": return computeEMA(data, cfg.period);
-    case "WMA": return wmaSmooth(data, cfg.period);
-    default: return data;
-  }
-}
-
-export function computeHeikinAshi(
-  data: DataPoint[],
-  smoothing?: HASmoothConfig,
-): HeikinAshiCandle[] {
-  // Pre-smooth the source data if requested (like TradingView HA smoothing)
-  const src = smoothing ? applySmoothMA(data, smoothing) : data;
-  if (src.length < 2) return [];
-
-  const result: HeikinAshiCandle[] = [];
-
-  for (let i = 1; i < src.length; i++) {
-    // Synthetic OHLC from the line series
-    const synOpen = src[i - 1].value;
-    const synClose = src[i].value;
-    const synHigh = Math.max(synOpen, synClose);
-    const synLow = Math.min(synOpen, synClose);
-
-    let haClose: number;
-    let haOpen: number;
-    let haHigh: number;
-    let haLow: number;
-
-    haClose = (synOpen + synHigh + synLow + synClose) / 4;
-
-    if (result.length === 0) {
-      // First HA candle
-      haOpen = (synOpen + synClose) / 2;
-    } else {
-      const prev = result[result.length - 1];
-      haOpen = (prev.open + prev.close) / 2;
-    }
-
-    haHigh = Math.max(synHigh, haOpen, haClose);
-    haLow = Math.min(synLow, haOpen, haClose);
-
-    result.push({
-      time: src[i].time,
-      open: haOpen,
-      high: haHigh,
-      low: haLow,
-      close: haClose,
-    });
-  }
-
-  return result;
 }
 
 /**

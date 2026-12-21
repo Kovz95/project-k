@@ -43,13 +43,10 @@ import {
   rollingZScoreOfSeries,
   rollingPercentileOfSeries,
   rollingAutocorrOfSeries,
+  computeHeikinAshi,
 } from "@/lib/engine/charts";
 import { useChartsEngineRev } from "@/lib/engine/chartsRev";
-import {
-  computeMeanAndStdBands,
-  computeHeikinAshi,
-  computeHASignals,
-} from "@/lib/indicators";
+import { computeMeanAndStdBands, computeHASignals } from "@/lib/indicators";
 import { candlesUnder, hasVolume, indicatorBars, sourceNote, VWAP_PERIOD } from "@/lib/candleIndicators";
 import { closeRatioPair, indicatorCandles, isRatioCandles, keepRatioTag } from "@/lib/ratioCandles";
 import { useAlertStoreRev } from "@/lib/indicatorInstances";

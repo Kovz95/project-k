@@ -919,6 +919,43 @@ Also seen, not failures:
    - The engine came on in 400 ms on a first load before the deploy and in 356 ms after it, once the site was
      quiet. A first load during the post-deploy checks took 17.9 s: don't time the first minutes after a deploy.
 
+   **Part 2 is in batches**, each its own PR:
+   - batch A: Kalman Trend, Change Points, Heikin-Ashi, and HARSI MTF's rank;
+   - batch B: Fibonacci, Major Levels, and Bases;
+   - batch C: Fractal Trendlines and Trendlines v2.
+
+   Each batch has two commits, as part 1 did:
+   1. The door's new calls are checked against the TypeScript still in place, and their stored numbers are written.
+   2. The TypeScript is deleted.
+
+   **Part 2 batch A, as built** (2026-12-21):
+   - **Kalman Trend and Change Points** draw from the engine's `kalman_trend*` and `cusum_mean` / `cusum_vol`,
+     through the door's `computeKalmanTrend` and `computeCusumChangePoints`. Kalman's four lines come from one pass of
+     the filter, a record function (`kalman_trend_lines`, held bit for bit to the four functions): four calls cost
+     +0.94 ms on 2,500 bars, too close to G1's 1 ms. `adaptiveModels` keeps:
+     - their types;
+     - the pairs backtest's Kalman hedge ratio (a regression);
+     - the HMM (K1).
+   - **Heikin-Ashi's candles** are a record function, `ha_candles` (from the close alone, with Charts' smoothing).
+     `ha_color` now reads it, and `computeHASignals` reads the flips off the door's candles.
+   - **HARSI MTF.** Its RSI has been the engine's since step 4. Now its own-history rank is too: `own_deciles`, the
+     rank `harsi_decile` reads. `harsiDeciles` re-exports the door's `ownHistoryDeciles`, so one rank serves:
+     - Charts' HARSI MTF;
+     - the HARSI deciles study, its monthly axes too;
+     - its nightly alert;
+     - the Universal Screener's signal.
+
+     "Fixed RSI bands" is a binning of the RSI, and stays the page's own.
+   - **Checked before the TypeScript went.** On the parity fixture's six series the door gave the TypeScript's
+     numbers: 171,378 values, with CUSUM and the rank identical, and Kalman and Heikin-Ashi within 6e-15 of the line's
+     scale. Those 84 calls' stored numbers were written then; none of the 1,902 stored before changed.
+   - **The parity fixture**, rewritten from the door: of its 486 cases, 485 are identical (21 of them only
+     relabelled) and Kalman's slope moved by 1e-15. `go test ./expr` passes.
+   - `test-harsi-axes`, a one-off check from the frequency plan, now starts the engine. It had no HARSI RSI since
+     part 1.
+   - **G1** (Node, 2,500 bars, the median of 201 runs, engine against the deleted TypeScript): Kalman Trend +0.5 ms,
+     Change Points +0.5 ms, Heikin-Ashi +0.3 ms, the rank +0.04 ms.
+
 **Rough size:**
 
 | Step | Size |

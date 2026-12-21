@@ -23,6 +23,10 @@ var recordFuncs = map[string]RecordFunc{
 	"harsi_charts":          HARSICharts,
 	"ma_slope_series":       MASlopeSeries,
 	"trend_template_parts":  TrendTemplateParts,
+	// Charts' own tools (one-indicator-library step 8 part 2): one row a bar.
+	"ha_candles":         HACandles,
+	"own_deciles":        OwnDeciles,
+	"kalman_trend_lines": KalmanTrendLines,
 	// Similar Setups' features (setup_features.go): one column a feature.
 	"setup_features": SetupFeatures,
 }

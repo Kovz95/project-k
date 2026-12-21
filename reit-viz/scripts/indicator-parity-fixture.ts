@@ -22,16 +22,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { conditionCalls, operandDrawing } from "@/stock-alerts/viz/condition-indicators";
 import { computeLines, type OhlcBar } from "@/lib/indicatorCompute";
-import { computeHeikinAshi, computeHASignals, type HASmoothType } from "@/lib/indicators";
+import { computeHASignals, type HASmoothType } from "@/lib/indicators";
 import { computeFibSwing, fibLevelPrices, nearestFibLevel } from "@/lib/fibAnalysis";
-import { computeCusumChangePoints, computeKalmanTrend } from "@/lib/adaptiveModels";
 import { tvTrendlineReadings, type TvReadings } from "@/lib/tvTrendlines";
 import { baseReadings, type BaseReading } from "@/lib/bases";
 import { harsiCellSeries } from "@/lib/harsiDeciles";
 import { majorLevelsAt, majorSeries } from "@/lib/majorLevels";
 import {
-  atrLine, computeEMA, computeHMA, computeMaByType, computeMacdSr, computeMaSlopeSeries, computePSAR, computeSMA, computeSupertrend,
-  computeTDSequential, harsiAlert, obvLine, rollingAutocorrOfSeries, stochLines, vwapLine,
+  atrLine, computeCusumChangePoints, computeEMA, computeHeikinAshi, computeHMA, computeKalmanTrend, computeMaByType, computeMacdSr,
+  computeMaSlopeSeries, computePSAR, computeSMA, computeSupertrend, computeTDSequential, harsiAlert, obvLine, rollingAutocorrOfSeries,
+  stochLines, vwapLine,
 } from "@/lib/engine/charts";
 import { candleMaOptions, type MaType } from "@/lib/maEngine";
 import type { HandoffIndicator } from "@/lib/chartIndicatorHandoff";
@@ -204,7 +204,7 @@ const tdMarks = (bars: OhlcBar[], combo: 0 | 1, aggressive = 0, deferral = 0) =>
   const at = new Map(bars.map((b, i) => [String(b.time), i]));
   return computeTDSequential(bars, 0, aggressive, combo, deferral).map((m) => ({ ...m, i: at.get(String(m.time))! }));
 };
-/** Charts' Heikin-Ashi candles (indicators.computeHeikinAshi, from the close alone, as its HA pane draws them) at an
+/** Charts' Heikin-Ashi candles (charts.computeHeikinAshi, from the close alone, as its HA pane draws them) at an
  *  expression's smoothing (Charts' Smooth): each candle's colour (1 green: close at or above open, -1 red), the flips
  *  its HA Signals arrows mark (computeHASignals; 0 on a candle with none), and how many candles in a row have been
  *  that colour (signed). */
@@ -218,7 +218,7 @@ const haCase = (out: "color" | "flip" | "streak") => (bars: OhlcBar[], expr: str
   const at = new Map(bars.map((b, i) => [String(b.time), i]));
   const color: (number | null)[] = bars.map(() => null);
   for (const c of candles) color[at.get(String(c.time))!] = c.close >= c.open ? 1 : -1;
-  const label = `indicators.computeHeikinAshi(closes, ${JSON.stringify(smoothing)})`;
+  const label = `charts.computeHeikinAshi(closes, ${JSON.stringify(smoothing)})`;
   if (out === "color") return { label: `${label} colour`, values: color };
   if (out === "flip") {
     const from = candles.length > 1 ? at.get(String(candles[1].time))! : bars.length;
@@ -254,7 +254,7 @@ const fibCase = (out: "direction" | "depth" | "nearest") => (bars: OhlcBar[], ex
   return { label: `fibAnalysis.computeFibSwing(highs, lows, dates, ${lookback}) ${out}`, values };
 };
 
-/** Charts' Change Points (CUSUM) (adaptiveModels.computeCusumChangePoints, its markers): 1 on its up alarm of the pair,
+/** Charts' Change Points (CUSUM) (charts.computeCusumChangePoints, its markers): 1 on its up alarm of the pair,
  *  -1 on its down one, 0 on every other bar it tests (from the 31st return, its warm-up, on the closes above 0). */
 const cusumCase = (up: "meanUp" | "volUp", down: "meanDown" | "volDown") => (bars: OhlcBar[], expr: string): Custom => {
   const k = kw(expr), a = args(expr);
@@ -267,10 +267,10 @@ const cusumCase = (up: "meanUp" | "volUp", down: "meanDown" | "volDown") => (bar
     if (cp.kind === up) values[at.get(cp.time)!] = 1;
     else if (cp.kind === down) values[at.get(cp.time)!] = -1;
   }
-  return { label: `adaptiveModels.computeCusumChangePoints(closes, ${dk}, ${dh}, ${db}) ${up} / ${down}`, values };
+  return { label: `charts.computeCusumChangePoints(closes, ${dk}, ${dh}, ${db}) ${up} / ${down}`, values };
 };
 
-/** Charts' Kalman Trend (adaptiveModels.computeKalmanTrend, its noise known at each bar): one of its lines, at each
+/** Charts' Kalman Trend (charts.computeKalmanTrend, its noise known at each bar): one of its lines, at each
  *  close above 0 from the 10th. */
 const kalmanCase = (line: "trend" | "upper" | "lower" | "slopePct") => (bars: OhlcBar[], expr: string): Custom => {
   const k = kw(expr), a = args(expr);
@@ -278,7 +278,7 @@ const kalmanCase = (line: "trend" | "upper" | "lower" | "slopePct") => (bars: Oh
   const res = computeKalmanTrend(bars.map((b) => ({ time: String(b.time), value: b.close })), w, band);
   const got = new Map(res[line].map((p) => [p.time, p.value]));
   return {
-    label: `adaptiveModels.computeKalmanTrend(closes, ${w}, ${band}).${line}`,
+    label: `charts.computeKalmanTrend(closes, ${w}, ${band}).${line}`,
     values: bars.map((b) => got.get(String(b.time)) ?? null),
   };
 };

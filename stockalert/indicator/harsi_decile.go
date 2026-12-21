@@ -59,7 +59,8 @@ func harsiMTFRsi(data *OHLCV, period int) []float64 {
 	return out
 }
 
-// ownHistoryDeciles is harsiDeciles.ts ownHistoryDeciles, plus one (Charts draws the decile as 1 to 10): the decile
+// ownHistoryDeciles is the own-history rank, plus one (Charts draws the decile as 1 to 10; own_deciles below gives it
+// as 0 to 9, the way the door's ownHistoryDeciles, once harsiDeciles.ts' own, always gave it): the decile
 // of v[i] among the finite values of v[0..i], ties counted half, none until minHistory values have been seen.
 func ownHistoryDeciles(v []float64, minHistory int) []float64 {
 	var vals []float64
@@ -109,6 +110,20 @@ func ownHistoryDeciles(v []float64, minHistory int) []float64 {
 }
 
 // completedWeeksRsi is the weekly frame's series on the bars: each bar the HARSI RSI of the week before its own.
+// OwnDeciles: each value's own-history decile (the door's ownHistoryDeciles), 0 (the lowest tenth) to 9: its
+// rank among every value the line has had up to and including it, ties counted half, none until min_history values
+// have been seen. The line is the bars' close; a missing value is skipped. Charts' HARSI MTF and the research pages'
+// HARSI deciles rank with it, through the door (reit-viz lib/engine/charts.ts); harsi_decile is it on the HARSI RSI,
+// plus one. A record function, one row a bar: the decile. Params: min_history (252).
+func OwnDeciles(data *OHLCV, params map[string]interface{}, _ []float64) ([]float64, int, error) {
+	d := ownHistoryDeciles(data.Close, paramInt(params, "min_history", 252))
+	for i := range d {
+		d[i]-- // NaN stays NaN
+	}
+	rows, width := barRows(d)
+	return rows, width, nil
+}
+
 func completedWeeksRsi(data *OHLCV, period int) ([]float64, error) {
 	n := data.Len()
 	dates := data.DateStrings()

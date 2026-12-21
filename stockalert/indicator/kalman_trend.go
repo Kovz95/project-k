@@ -2,8 +2,8 @@ package indicator
 
 import "math"
 
-// Charts' Kalman Trend (reit-viz client/src/lib/adaptiveModels.ts computeKalmanTrend), number for number
-// (indicator-gaps-plan.md step 6): a local linear trend [level, slope] on ln(close), whose process noise is tied to
+// Charts' Kalman Trend, written from its TypeScript number for number (indicator-gaps-plan.md step 6); Charts draws
+// these since one-indicator-library step 8 part 2 (reit-viz lib/engine/charts.ts computeKalmanTrend): a local linear trend [level, slope] on ln(close), whose process noise is tied to
 // the returns' variance R through an effective window W (q_level = R/W², q_slope = R/W⁴), so W acts like an adaptive
 // moving-average length.
 //
@@ -113,4 +113,25 @@ func KalmanTrendLower(data *OHLCV, params map[string]interface{}) ([]float64, er
 // KalmanTrendSlope is its slope, in % a bar.
 func KalmanTrendSlope(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	return kalmanTrendRead(data, params, func(r kalmanTrendRow, _ float64) float64 { return r.slope * 100 })
+}
+
+// KalmanTrendLines: the four lines above from one pass of the filter, for the door (reit-viz lib/engine/charts.ts
+// computeKalmanTrend), which would otherwise run it once a line. A record function, one row a bar: the line, the upper
+// band, the lower band, the slope. Params: window, band.
+func KalmanTrendLines(data *OHLCV, params map[string]interface{}, _ []float64) ([]float64, int, error) {
+	rows := kalmanTrendRows(data, params)
+	band := paramFloat(params, "band", 2)
+	n := len(rows)
+	line, upper, lower, slope := NaN(n), NaN(n), NaN(n), NaN(n)
+	for i, r := range rows {
+		if math.IsNaN(r.level) {
+			continue
+		}
+		line[i] = math.Exp(r.level)
+		upper[i] = math.Exp(r.level + band*r.sd)
+		lower[i] = math.Exp(r.level - band*r.sd)
+		slope[i] = r.slope * 100
+	}
+	out, width := barRows(line, upper, lower, slope)
+	return out, width, nil
 }

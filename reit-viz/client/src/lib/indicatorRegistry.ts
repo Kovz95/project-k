@@ -18,7 +18,7 @@
 // ─────────────────────────────────────────────────────────────────────────
 
 import { LineSeries, LineStyle, LineType, HistogramSeries, CandlestickSeries, createSeriesMarkers, type IChartApi, type ISeriesApi, type Time, type SeriesMarker } from "lightweight-charts";
-import { computeKalmanTrend, computeCusumChangePoints, computeHmmRegimes } from "./adaptiveModels";
+import { computeHmmRegimes } from "./adaptiveModels";
 import type { OhlcBar } from "./indicators";
 import { periodCandles } from "./periodCandles";
 import { keepRatioTag, resampleRatio } from "./ratioCandles";
@@ -91,6 +91,8 @@ import {
   responseAnalogLine,
   responseAnalogDetailOnBars,
   trendTemplateHistory,
+  computeKalmanTrend,
+  computeCusumChangePoints,
   type ResponseLine,
 } from "./engine/charts";
 import {
