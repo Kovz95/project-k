@@ -3,8 +3,9 @@
 // TypeScript; each worker that reaches it turns the engine on (lib/engine/worker onEngine), and so does each server job
 // (server/engine.ts engineOnNode), so a page, its workers and its nightly run compute alike. The exceptions are named
 // with why. Part 2's batch A put the research-only indicators the rest read into Go: TVA, HARSI's price candles and live
-// weekly RSI, MA Slope's whole reading and the Trend Template's grade, each held below to its TypeScript, which stays the
-// door's fallback; batch B Similar Setups' features. Part 3 put Pair Rank's kernel and pipes on the door (R1): its RSI,
+// weekly RSI, MA Slope's whole reading and the Trend Template's grade; batch B Similar Setups' features. Each was held
+// here to the TypeScript it replaced until step 8 deleted it, and now to the numbers it gave then
+// (fixtures/engine-research.golden.json, ./door-golden). Part 3 put Pair Rank's kernel and pipes on the door (R1): its RSI,
 // MACD and moving-average judges read the engine's lines (kernelLines), and its workers and Daily and Direction Ranks'
 // jobs start the engine like the rest.
 //   node scripts/build-engine.mjs && npx tsx --tsconfig tsconfig.json --test scripts/engine-research.test.ts
@@ -15,16 +16,16 @@ import path from "node:path";
 import { engineReadyNode } from "../server/engine";
 import * as C from "@/lib/engine/charts";
 import { engineSeries } from "@/lib/engine";
-import { wilderRSI as tsWilderRSI } from "@/lib/rsi";
-import * as harsiTs from "@/lib/harsi";
-import * as tvaTs from "@/lib/tva";
-import * as maSlopeTs from "@/lib/maSlope";
-import * as trendTs from "@/lib/trendTemplate";
-import * as setupsTs from "@/lib/similarSetupsAlgorithms";
+import { defaultMaSlopeParams, type MaSlopeParams } from "@/lib/maSlope";
+import { toFrameBars, TREND_TEMPLATE_DEFAULTS, type TrendBar } from "@/lib/trendTemplate";
+import { featureKeys, type FeatureComputeInput } from "@/lib/similarSetupsAlgorithms";
 import { weeklyBarsFromDaily } from "@/lib/completedWeeks";
 import { JUDGE_PRESETS, alignedLogRatio, getJudge, monthEndIndices, pairCount, scorePairChunk, scorePairsAtDates, scoreSeries, type JudgeSpec } from "@/lib/pairRank";
 import { DIRECTION_SPECS } from "@/lib/directionRank";
 import { bridgeSeries, tickSeries } from "./indicator-parity-fixture";
+import { golden } from "./door-golden";
+
+const stored = golden("engine-research.golden.json");
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const rel = (f: string) => path.relative(ROOT, f).split(path.sep).join("/");
@@ -179,6 +180,7 @@ test("every server job that reaches the door turns the engine on", () => {
 
 before(async () => {
   await engineReadyNode();
+  C.chartsEngine(true);
 });
 
 /** A walk with a few missing values: lib/rsi reads a change into or out of one as none. */
@@ -192,81 +194,45 @@ function walkWithGaps(gaps: number[], n = 260): number[] {
   return v;
 }
 
-// The same but where lib/rsi's changes have been none for `period` bars running (a gap's two, at period 2), where the
-// engine has no reading: E1, as wherever a price stops.
-test("the door's RSI reads missing values as lib/rsi does", () => {
-  const on = C.chartsOnEngine();
-  try {
-    C.chartsEngine(true);
-    for (const gaps of [[], [60], [60, 61, 150], [259], [5]]) {
-      const v = walkWithGaps(gaps);
-      for (const p of [14, 2]) {
-        const ts = tsWilderRSI(v, p), en = C.wilderRSI(v, p);
-        const still = (i: number) => {
-          for (let j = i - p + 1; j <= i; j++) if (j < 1 || (Number.isFinite(v[j] - v[j - 1]) && v[j] !== v[j - 1])) return false;
-          return true;
-        };
-        for (let i = 0; i < v.length; i++) {
-          const a = ts[i], b = en[i];
-          if (still(i) && (b == null || !Number.isFinite(b))) continue;
-          const fa = a != null && Number.isFinite(a), fb = b != null && Number.isFinite(b);
-          assert.equal(fb, fa, `gaps ${gaps}, rsi(${p}), bar ${i}: ${a} vs ${b}`);
-          if (fa && fb) assert.ok(Math.abs((a as number) - (b as number)) < 1e-9, `gaps ${gaps}, rsi(${p}), bar ${i}: ${a} vs ${b}`);
-        }
-      }
-    }
-  } finally {
-    C.chartsEngine(on);
+// Each read on walks with missing values, held to the numbers it gave when it last matched lib/rsi's and Charts' ATR and
+// Stochastic TypeScript (2026-12-21): a change into or out of a missing value is none, and a price whose changes have
+// been none for `period` bars running has no reading (E1).
+test("the door's RSI, ATR and Stochastic read missing values as they did", () => {
+  for (const gaps of [[], [60], [60, 61, 150], [259], [5]]) {
+    const v = walkWithGaps(gaps);
+    for (const p of [14, 2]) stored.hold(`research wilderRSI gaps [${gaps}] (${p})`, C.wilderRSI(v, p));
+  }
+  const v = walkWithGaps([100]);
+  const h = v.map((x) => x * 1.01), l = v.map((x) => x * 0.99);
+  stored.hold("research atrSeries gap 100", C.atrSeries(h, l, v, 14));
+  stored.hold("research stochSeries gap 100", C.stochSeries(h, l, v, 14, 3, 1).k);
+  stored.done("research wilderRSI ");
+  stored.done("research atrSeries ");
+  stored.done("research stochSeries ");
+});
+
+test("a moving average averages the values a series has", () => {
+  // An RSI's warm-up, then a hole such as E1 leaves (a price that didn't move for 14 bars): Charts averages the line's points.
+  const rsi = C.wilderRSI(walkWithGaps([]), 14).map((x, i) => (x == null || (i >= 120 && i < 140) ? NaN : x));
+  const defined = rsi.map((x, i) => [x, i] as const).filter(([x]) => Number.isFinite(x));
+  for (const [name, f] of [["smaSeries", C.smaSeries], ["emaSeries", C.emaSeries], ["hmaSeries", C.hmaSeries], ["wmaSeries", C.wmaSeries], ["lsmaSeries", C.lsmaSeries]] as const) {
+    const got = f(rsi, 10);
+    const own = f(defined.map(([x]) => x), 10);
+    defined.forEach(([, i], j) => assert.equal(got[i], own[j], `${name} at bar ${i}`));
+    for (let i = 120; i < 140; i++) assert.equal(got[i], null, `${name} in the hole`);
+    assert.ok(Number.isFinite(got[200] as number), `${name} reads on after the hole`);
   }
 });
 
-test("a moving average averages the values a series has; ATR and the Stochastic read a missing close as Charts' TypeScript does", () => {
-  const on = C.chartsOnEngine();
-  try {
-    const v = walkWithGaps([100]);
-    const h = v.map((x) => x * 1.01), l = v.map((x) => x * 0.99);
-    // An RSI's warm-up, then a hole such as E1 leaves (a price that didn't move for 14 bars): Charts averages the line's points.
-    const rsi = C.wilderRSI(walkWithGaps([]), 14).map((x, i) => (x == null || (i >= 120 && i < 140) ? NaN : x));
-    const defined = rsi.map((x, i) => [x, i] as const).filter(([x]) => Number.isFinite(x));
-    for (const on of [false, true]) {
-      C.chartsEngine(on);
-      for (const [name, f] of [["smaSeries", C.smaSeries], ["emaSeries", C.emaSeries], ["hmaSeries", C.hmaSeries], ["wmaSeries", C.wmaSeries], ["lsmaSeries", C.lsmaSeries]] as const) {
-        const got = f(rsi, 10);
-        const own = f(defined.map(([x]) => x), 10);
-        defined.forEach(([, i], j) => assert.equal(got[i], own[j], `${name} (engine ${on}) at bar ${i}`));
-        for (let i = 120; i < 140; i++) assert.equal(got[i], null, `${name} (engine ${on}) in the hole`);
-        assert.ok(Number.isFinite(got[200] as number), `${name} (engine ${on}) reads on after the hole`);
-      }
-    }
-    // ATR and the Stochastic read price bars: around a missing close the engine reads as Charts' TypeScript does.
-    const read = (x: number | null | undefined) => x != null && Number.isFinite(x);
-    const both = (f: () => (number | null)[]) => { C.chartsEngine(false); const a = f(); C.chartsEngine(true); return [a, f()] as const; };
-    for (const [name, f] of [["atrSeries", () => C.atrSeries(h, l, v, 14)], ["stochSeries", () => C.stochSeries(h, l, v, 14, 3, 1).k]] as const) {
-      const [ts, en] = both(f);
-      for (let i = 100; i < v.length; i++) assert.equal(read(en[i]), read(ts[i]), `${name} bar ${i}`);
-    }
-  } finally {
-    C.chartsEngine(on);
-  }
-});
-
-test("a series that starts with missing values is read from its first value, both ways", () => {
-  const on = C.chartsOnEngine();
-  try {
-    const v = walkWithGaps([]);
-    const lead = [...Array(7).fill(NaN), ...v.slice(7)];
-    for (const on of [false, true]) {
-      C.chartsEngine(on);
-      const rsi = C.wilderRSI(lead, 14), own = C.wilderRSI(v.slice(7), 14);
-      own.forEach((x, j) => assert.equal(rsi[j + 7], x, `rsi (engine ${on}) bar ${j + 7}`));
-      for (const f of [C.smaSeries, C.hmaSeries, C.kamaSeries]) {
-        const got = f(lead, 10), mine = f(v.slice(7), 10);
-        mine.forEach((x, j) => assert.equal(got[j + 7], x));
-        assert.ok(got.slice(0, 7).every((x) => x == null));
-      }
-    }
-  } finally {
-    C.chartsEngine(on);
+test("a series that starts with missing values is read from its first value", () => {
+  const v = walkWithGaps([]);
+  const lead = [...Array(7).fill(NaN), ...v.slice(7)];
+  const rsi = C.wilderRSI(lead, 14), own = C.wilderRSI(v.slice(7), 14);
+  own.forEach((x, j) => assert.equal(rsi[j + 7], x, `rsi bar ${j + 7}`));
+  for (const f of [C.smaSeries, C.hmaSeries, C.kamaSeries]) {
+    const got = f(lead, 10), mine = f(v.slice(7), 10);
+    mine.forEach((x, j) => assert.equal(got[j + 7], x));
+    assert.ok(got.slice(0, 7).every((x) => x == null));
   }
 });
 
@@ -340,95 +306,67 @@ function frozenFx(): Fx {
 const FX: Fx[] = [...(bridgeSeries() as Fx[]), tickSeries() as Fx, frozenFx()];
 const colsOf = (s: Fx) => ({ h: s.bars.map((b) => b[1]), l: s.bars.map((b) => b[2]), c: s.bars.map((b) => b[3]), v: s.bars.map((b) => b[4]) });
 
-/** The door's answer with the engine off (the TypeScript) and on. */
-function bothWays<T>(f: () => T): [T, T] {
-  const was = C.chartsOnEngine();
-  try {
-    C.chartsEngine(false);
-    const ts = f();
-    C.chartsEngine(true);
-    return [ts, f()];
-  } finally {
-    C.chartsEngine(was);
-  }
-}
 /** Two lines bar for bar: the same reading to 1e-9 of the value (or of the line's largest, with `ofLine`), or neither
  *  has one. `skip` names bars E1 may blank. */
-function sameLine(what: string, ts: readonly (number | null | undefined)[], en: readonly (number | null | undefined)[], skip?: (i: number) => boolean, ofLine = false) {
-  assert.equal(en.length, ts.length, `${what}: length`);
+function sameLine(what: string, a: readonly (number | null | undefined)[], b: readonly (number | null | undefined)[], skip?: (i: number) => boolean, ofLine = false) {
+  assert.equal(b.length, a.length, `${what}: length`);
   let top = 1;
-  if (ofLine) for (const a of ts) if (a != null && Number.isFinite(a)) top = Math.max(top, Math.abs(a));
-  for (let i = 0; i < ts.length; i++) {
-    const a = ts[i], b = en[i];
-    const fa = a != null && Number.isFinite(a), fb = b != null && Number.isFinite(b);
-    if (skip?.(i) && !fb) continue;
-    assert.equal(fb, fa, `${what}, bar ${i}: ${a} vs ${b}`);
-    if (fa && fb) assert.ok(Math.abs((a as number) - (b as number)) <= 1e-9 * Math.max(top, Math.abs(a as number)), `${what}, bar ${i}: ${a} vs ${b}`);
+  if (ofLine) for (const x of a) if (x != null && Number.isFinite(x)) top = Math.max(top, Math.abs(x));
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i], y = b[i];
+    const fx = x != null && Number.isFinite(x), fy = y != null && Number.isFinite(y);
+    if (skip?.(i) && !fy) continue;
+    assert.equal(fy, fx, `${what}, bar ${i}: ${x} vs ${y}`);
+    if (fx && fy) assert.ok(Math.abs((x as number) - (y as number)) <= 1e-9 * Math.max(top, Math.abs(x as number)), `${what}, bar ${i}: ${x} vs ${y}`);
   }
 }
 
-test("HARSI's price candles, %K, %D and RSI are the TypeScript's, through the door", () => {
+// Batch A's research-only indicators (TVA, HARSI's price candles, their colours and live weekly RSI, MA Slope's whole
+// reading, the Trend Template's grade) and batch B's Similar Setups features are record functions in Go. Each was held
+// here to the TypeScript it replaced, E1 and TA-Lib's seeds aside, until step 8 deleted it: now to the numbers it gave
+// then (2026-12-21).
+test("HARSI's price candles, %K, %D, RSI and candle colours are what they were", () => {
   for (const s of FX) {
     const { h, l, c } = colsOf(s);
     for (const opts of [{}, { candleSmoothing: 3, rsiLength: 14, stochLength: 10 }, { rsiSmoothed: false, candleLength: 7 }]) {
-      const [ts, en] = bothWays(() => C.harsiCompute(c, h, l, opts));
-      for (const k of ["haOpen", "haHigh", "haLow", "haClose", "values"] as const) sameLine(`${s.name} ${JSON.stringify(opts)} ${k}`, ts[k], en[k]);
-      // The RSI, %K and %D: E1 blanks a frozen price's.
-      for (const k of ["rsi", "stochK", "stochD"] as const) sameLine(`${s.name} ${JSON.stringify(opts)} ${k}`, ts[k], en[k], () => s.name === "FROZEN");
+      stored.hold(`research harsiCompute ${s.name} ${JSON.stringify(opts)}`, C.harsiCompute(c, h, l, opts));
     }
+    const rsi = C.harsiCompute(c, h, l, { rsiLength: 14 }).rsi;
+    [rsi, rsi.map((x) => (x == null ? null : x * 0.625 + 50)), c].forEach((line, k) => stored.hold(`research harsiCandleColors ${s.name} ${k}`, C.harsiCandleColors(line)));
   }
+  stored.done("research harsiCompute ");
+  stored.done("research harsiCandleColors ");
 });
 
-test("HARSI's candle colours of a line are the TypeScript's", () => {
-  for (const s of FX) {
-    const { h, l, c } = colsOf(s);
-    const rsi = harsiTs.harsiCompute(c, h, l, { rsiLength: 14 }).rsi;
-    for (const line of [rsi, rsi.map((x) => (x == null ? null : x * 0.625 + 50)), c]) {
-      const [ts, en] = bothWays(() => C.harsiCandleColors(line));
-      assert.deepEqual(en, ts, s.name);
-    }
-  }
-});
-
-test("HARSI's live weekly RSI is the TypeScript's, but where the price is frozen (E1)", () => {
+test("HARSI's live weekly RSI is what it was, and a frozen price has none (E1)", () => {
   for (const s of FX) {
     const { h, l, c } = colsOf(s);
     const wk = weeklyBarsFromDaily(s.dates, c, h, l);
-    for (const p of [7, 14]) {
-      const [ts, en] = bothWays(() => C.harsiLiveRsi(c, h, l, wk.weekOfBar, p));
-      sameLine(`${s.name} live(${p})`, ts, en, () => s.name === "FROZEN");
-    }
+    for (const p of [7, 14]) stored.hold(`research harsiLiveRsi ${s.name} (${p})`, C.harsiLiveRsi(c, h, l, wk.weekOfBar, p));
   }
+  stored.done("research harsiLiveRsi ");
   // E1 blanks only where the week so far and the 14 before it are alike: 100 frozen days hold 20 weeks.
   const s = frozenFx(), { h, l, c } = colsOf(s);
   const wk = weeklyBarsFromDaily(s.dates, c, h, l);
-  const [ts, en] = bothWays(() => C.harsiLiveRsi(c, h, l, wk.weekOfBar, 14));
-  const blank = en.filter((x, i) => x == null && ts[i] != null).length;
-  assert.ok(blank > 0 && blank < 40, `${blank} days blanked`);
+  const live = C.harsiLiveRsi(c, h, l, wk.weekOfBar, 14);
+  const blank = live.filter((x, i) => x == null && i >= 500 && i < 600).length;
+  assert.ok(blank > 0, "no day of the long freeze is blank");
 });
 
-test("TVA is the TypeScript's, through the door", () => {
+test("TVA is what it was", () => {
   for (const s of FX) {
     const { c, v } = colsOf(s);
-    for (const [len, smo, mult] of [[15, 3, 5], [5, 1, 2], [30, 8, 1.5]] as const) {
-      const [ts, en] = bothWays(() => C.tvaCompute(c, v, len, smo, mult));
-      for (const k of ["os_raw", "os", "a", "b", "bullPressure", "bearPressure", "values", "signal"] as const) sameLine(`${s.name} tva(${len}, ${smo}, ${mult}) ${k}`, ts[k] ?? [], en[k] ?? []);
-    }
-    const [ts, en] = bothWays(() => C.tvaCompute({ closes: c, volumes: v, period: 12, smo: 2, mult: 3 }));
-    sameLine(`${s.name} tva as an object`, ts.os, en.os);
+    for (const [len, smo, mult] of [[15, 3, 5], [5, 1, 2], [30, 8, 1.5]] as const) stored.hold(`research tvaCompute ${s.name} (${len}, ${smo}, ${mult})`, C.tvaCompute(c, v, len, smo, mult));
+    stored.hold(`research tvaCompute ${s.name} as an object`, C.tvaCompute({ closes: c, volumes: v, period: 12, smo: 2, mult: 3 }));
   }
-  // Too short, or no volume a bar: nothing, as the TypeScript.
-  const [ts, en] = bothWays(() => C.tvaCompute([1, 2, 3], [1, 1, 1], 15));
-  assert.deepEqual(en, ts);
-  assert.deepEqual(bothWays(() => C.tvaCompute([1, 2, 3, 4], [1], 2))[1].os, []);
-  assert.equal(typeof tvaTs.tvaCompute, "function");
+  // Too short, or no volume a bar: nothing.
+  stored.hold("research tvaCompute too short", C.tvaCompute([1, 2, 3], [1, 1, 1], 15));
+  assert.deepEqual(C.tvaCompute([1, 2, 3, 4], [1], 2).os, []);
+  stored.done("research tvaCompute ");
 });
 
-// DEMA, TEMA and KAMA are seeded as TA-Lib seeds them, so their slopes differ early (charts-engine-cases' CHARTS_KNOWN):
-// not here. A slope is in bps or % of ATR a bar, and an ATR that a frozen price has worn down to nothing magnifies the
-// last digit of an average, so it is held to 1e-9 of the line's largest.
-test("MA Slope's whole reading is the TypeScript's, through the door", () => {
-  const variants: Partial<maSlopeTs.MaSlopeParams>[] = [
+test("MA Slope's whole reading is what it was", () => {
+  const variants: Partial<MaSlopeParams>[] = [
     {},
     { maType: "SMA", period: 20, slopeLookback: 5, trendFilter: "counter" },
     { maType: "HMA", period: 30, measure: "regress", thresholdMode: "tstat", normalization: "atr" },
@@ -443,56 +381,38 @@ test("MA Slope's whole reading is the TypeScript's, through the door", () => {
   for (const s of FX) {
     const { h, l, c } = colsOf(s);
     for (const v of variants) {
-      const params = { ...maSlopeTs.defaultMaSlopeParams(), ...v };
+      const params = { ...defaultMaSlopeParams(), ...v };
       for (const opts of [undefined, { highs: h, lows: l }]) {
-        const what = `${s.name} ${JSON.stringify(v)}${opts ? " with highs" : ""}`;
-        const [ts, en] = bothWays(() => C.computeMaSlopeSeries(c, params, opts));
-        for (const k of ["ma", "slope", "curvature"] as const) sameLine(`${what} ${k}`, ts[k], en[k], undefined, k !== "ma");
-        assert.equal(en.warmupIdx, ts.warmupIdx, `${what} warm-up`);
-        assert.deepEqual(en.events.map((e) => [e.idx, e.kind, e.direction]), ts.events.map((e) => [e.idx, e.kind, e.direction]), `${what} events`);
-        en.events.forEach((e, k) => {
-          const t = ts.events[k];
-          assert.ok(Math.abs(e.slope - t.slope) <= 1e-7 * Math.max(1, Math.abs(e.slope)) && Math.abs(e.maValue - t.maValue) <= 1e-9 * Math.max(1, Math.abs(e.maValue)), `${what} event ${k}`);
-        });
+        const r = C.computeMaSlopeSeries(c, params, opts);
+        stored.hold(`research computeMaSlopeSeries ${s.name} ${JSON.stringify(v)}${opts ? " with highs" : ""}`, { ...r, events: r.events.map((e) => [e.idx, e.kind, e.direction, e.slope, e.maValue]) });
       }
     }
   }
+  stored.done("research computeMaSlopeSeries ");
 });
 
-test("the Trend Template's grade is the TypeScript's, through the door", () => {
+test("the Trend Template's grade is what it was", () => {
   for (const s of FX) {
     const { h, l, c } = colsOf(s);
-    const daily: trendTs.TrendBar[] = s.dates.map((time, i) => ({ time, close: c[i], high: h[i], low: l[i] }));
-    const closesOnly: trendTs.TrendBar[] = daily.map(({ time, close }) => ({ time, close }));
+    const daily: TrendBar[] = s.dates.map((time, i) => ({ time, close: c[i], high: h[i], low: l[i] }));
+    const closesOnly: TrendBar[] = daily.map(({ time, close }) => ({ time, close }));
     for (const frame of ["daily", "weekly", "monthly"] as const) {
       for (const bars of [daily, closesOnly]) {
-        const fb = trendTs.toFrameBars(bars, frame);
+        const fb = toFrameBars(bars, frame);
         for (const end of [fb.length, Math.floor(fb.length * 0.6), 30]) {
           const part = fb.slice(0, end);
           for (const rs of [null, 85]) {
-            const [ts, en] = bothWays(() => C.gradeTrendTemplate(part, frame, { ...trendTs.TREND_TEMPLATE_DEFAULTS, slopeMonths: 2 }, rs));
-            assert.deepEqual(en, ts, `${s.name} ${frame} ${bars === daily ? "" : "closes "}to ${end}, rs ${rs}`);
+            stored.hold(`research gradeTrendTemplate ${s.name} ${frame} ${bars === daily ? "" : "closes "}to ${end}, rs ${rs}`, C.gradeTrendTemplate(part, frame, { ...TREND_TEMPLATE_DEFAULTS, slopeMonths: 2 }, rs));
           }
         }
       }
     }
   }
+  stored.done("research gradeTrendTemplate ");
 });
 
 // ── Similar Setups' features (part 2, batch B) ──────────────────────────────────────────────────────────────────────
 
-/** Features whose engine indicator is seeded as TA-Lib seeds it (charts-engine-cases' CHARTS_KNOWN): they start
- *  elsewhere and agree once the seed has faded. */
-const SETUP_SEEDED = new Set(["kamaDist50", "t3Dist50", "macd_line", "macd_signal", "macd_hist", "adx14", "plusDI14", "minusDI14", "stoch_k14"]);
-/** Features whose readings next to a frozen price (E1) differ, each with why and how many bars after one. */
-const SETUP_E1_EDGE: Record<string, { why: string; bars: number }> = {
-  stoch_k14: { why: "the Stochastic's smoothing still holds frozen bars for a few bars after one", bars: 15 },
-  stoch_d14: { why: "the same, smoothed again", bars: 15 },
-  stochRsi14: { why: "the window of a frozen price's RSI is flat", bars: 15 },
-  linreg_r2_60: { why: "a window nearly all one price: the engine's centred sums keep digits the TypeScript's lose (1e-8)", bars: 15 },
-  bbPctB20: { why: "a window nearly all one price: TA-Lib's running variance is good to about 1e-8 of the price, the deviation is that small", bars: 21 },
-  bbWidth20: { why: "the same", bars: 21 },
-};
 /** A walk to be the benchmark. */
 function benchWalk(n: number): number[] {
   let seed = 99, c = 100;
@@ -500,55 +420,33 @@ function benchWalk(n: number): number[] {
   return Array.from({ length: n }, () => (c *= Math.exp((rnd() - 0.5) * 0.02)));
 }
 
-test("Similar Setups' features are the TypeScript's, through the door", () => {
-  const keys = setupsTs.featureKeys;
+test("Similar Setups' features are what they were", () => {
+  const keys = featureKeys;
   assert.equal(keys.length, 95);
-  let compared = 0;
   for (const s of FX) {
     const { h, l, c, v } = colsOf(s);
     const o = s.bars.map((b) => b[0]);
     const n = c.length;
-    // A frozen price near the bar: one of the last w closes repeats the one before.
-    const frozenNear = (i: number, w: number) => { for (let j = Math.max(1, i - w + 1); j <= i; j++) if (c[j] === c[j - 1]) return true; return false; };
-    const modes: [string, setupsTs.FeatureComputeInput][] = [
+    const modes: [string, FeatureComputeInput][] = [
       ["every price, a benchmark", { closes: c, highs: h, lows: l, opens: o, volumes: v, benchCloses: benchWalk(n) }],
       ["no opens", { closes: c, highs: h, lows: l, volumes: v }],
       ["closes only", { closes: c }],
       ["closes and volume", { closes: c, volumes: v }],
     ];
     for (const [mode, ctx] of modes) {
-      const [ts, en] = bothWays(() => C.computeFeatures(keys, ctx));
-      assert.deepEqual(Object.keys(en), Object.keys(ts), `${s.name} ${mode}: the features`);
-      for (const k of keys) {
-        const what = `${s.name} ${mode} ${k}`;
-        if (k === "framaDist50") continue; // below
-        if (SETUP_SEEDED.has(k)) {
-          // The last 100 bars agree to 1e-5 of the line's largest (KAMA's slow seed fades slowest).
-          let top = 1;
-          for (const a of ts[k]) if (Number.isFinite(a)) top = Math.max(top, Math.abs(a));
-          for (let i = n - 100; i < n; i++) {
-            if (s.name === "FROZEN" && !Number.isFinite(en[k][i])) continue;
-            assert.ok(Number.isFinite(ts[k][i]) && Number.isFinite(en[k][i]) && Math.abs(ts[k][i] - en[k][i]) <= 1e-5 * top, `${what}, bar ${i}: ${ts[k][i]} vs ${en[k][i]}`);
-          }
-          continue;
-        }
-        const edge = s.name === "FROZEN" ? SETUP_E1_EDGE[k]?.bars : undefined;
-        const near = (i: number) => edge !== undefined && frozenNear(i, edge);
-        sameLine(what, ts[k].map((x, i) => (near(i) ? NaN : x)), en[k].map((x, i) => (near(i) ? NaN : x)),
-          () => s.name === "FROZEN", true);
-        compared++;
-      }
+      const en = C.computeFeatures(keys, ctx);
+      assert.deepEqual(Object.keys(en), keys, `${s.name} ${mode}: the features`);
+      stored.hold(`research computeFeatures ${s.name} ${mode}`, en);
       // FRAMA is the engine's (Charts' framaSeries): Similar Setups' copy measured its second half-window over the whole
       // window, and started 24 bars late.
       const fr = engineSeries("frama(length=50)", { open: Float64Array.from(c), high: Float64Array.from(ctx.highs ?? c), low: Float64Array.from(ctx.lows ?? c), close: Float64Array.from(c), volume: new Float64Array(n) });
       sameLine(`${s.name} ${mode} framaDist50`, Array.from(fr, (m, i) => (Number.isFinite(m) && m > 0 ? c[i] / m - 1 : NaN)), en.framaDist50, () => s.name === "FROZEN", true);
     }
   }
-  // Every feature but the seeded ones and FRAMA, bar for bar, in each series and mode.
-  assert.equal(compared, FX.length * 4 * (keys.length - SETUP_SEEDED.size - 1));
+  stored.done("research computeFeatures ");
 });
 
-test("Similar Setups' features: what the TypeScript does with odd input, the door does", () => {
+test("Similar Setups' features: odd input reads as it did", () => {
   const { h, l, c, v } = colsOf(FX[0]);
   const ctx = { closes: c, highs: h, lows: l, volumes: v };
   for (const [what, f] of [
@@ -558,11 +456,8 @@ test("Similar Setups' features: what the TypeScript does with odd input, the doo
     ["no closes", () => C.computeFeatures(["rsi14"], { closes: [] })],
     ["a short series", () => C.computeFeatures(["rsi14", "smaDist200", "hurst100"], { closes: c.slice(0, 30) })],
     ["a short benchmark", () => C.computeFeatures(["relStr20", "rollBeta60Bench", "ratioVsBench"], { closes: c, benchCloses: c.slice(0, 300).map((x) => x * 1.1) })],
-  ] as const) {
-    const [ts, en] = bothWays(f as () => Record<string, number[]>);
-    assert.deepEqual(Object.keys(en), Object.keys(ts), what);
-    for (const k of Object.keys(ts)) if (!SETUP_SEEDED.has(k) && k !== "framaDist50") sameLine(`${what}: ${k}`, ts[k], en[k], undefined, true);
-  }
+  ] as const) stored.hold(`research oddFeatures ${what}`, (f as () => Record<string, number[]>)());
+  stored.done("research oddFeatures ");
 });
 
 // ── Pair Rank's kernel (part 3, R1) ─────────────────────────────────────────────────────────────────────────────────

@@ -11,6 +11,7 @@ import * as C from "@/lib/engine/charts";
 import type { OhlcBar } from "@/lib/indicators";
 import { CHARTS_CASES, diffCase, explain, FROM_INPUT, runBothWays, type SeriesKind } from "./charts-engine-cases";
 import { bridgeSeries, ratioOf, tickSeries, weeklyOf } from "./indicator-parity-fixture";
+import { golden } from "./door-golden";
 
 type Series = { name: string; dates: string[]; bars: number[][] };
 const base = bridgeSeries();
@@ -23,6 +24,18 @@ const barsOf = (s: Series): OhlcBar[] =>
 
 before(async () => {
   await engineReadyNode();
+});
+
+const stored = golden("engine-charts.golden.json");
+
+test("each call's lines on each series are its stored ones", () => {
+  C.chartsEngine(true);
+  try {
+    for (const c of CHARTS_CASES) for (const s of SERIES) stored.hold(`charts ${c.name} on ${s.name}`, c.run(barsOf(s)));
+  } finally {
+    C.chartsEngine(false);
+  }
+  stored.done("charts ");
 });
 
 test("each case names an entry of the list", () => {
