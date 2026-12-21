@@ -159,6 +159,7 @@ jobs:
           npx tsx --tsconfig tsconfig.json --test scripts/test-bases.ts
           npx tsx --tsconfig tsconfig.json --test scripts/test-major-levels.ts
           npx tsx --tsconfig tsconfig.json --test scripts/test-kalman-trend.ts
+          npx tsx --tsconfig tsconfig.json --test scripts/test-trendlines-v2.ts
           npx tsx scripts/test-market-hours.ts
           npx tsx --tsconfig tsconfig.json --test scripts/daily-ranks.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/direction-ranks.test.ts

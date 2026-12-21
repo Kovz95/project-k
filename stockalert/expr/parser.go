@@ -520,6 +520,14 @@ func remapPositionalParams(op *Operand) {
 		}
 	}
 
+	// trendlines_v2_*(period, pivots): Charts' Trendlines v2 settings (indicator/trendlines_v2.go).
+	if strings.HasPrefix(ind, "trendlines_v2_") {
+		if v, ok := op.Params["_pos_1"]; ok {
+			op.Params["pivots"] = v
+			delete(op.Params, "_pos_1")
+		}
+	}
+
 	// kalman_trend*(window, band): Charts' Kalman Trend settings (indicator/kalman_trend.go).
 	if strings.HasPrefix(ind, "kalman_trend") {
 		for src, dst := range map[string]string{"period": "window", "_pos_1": "band"} {

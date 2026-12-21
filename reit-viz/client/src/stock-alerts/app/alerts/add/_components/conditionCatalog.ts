@@ -513,6 +513,11 @@ const CONDITION_ROWS: Omit<SearchableEntry, "categoryLabel">[] = [
   { category: "kalman_trend", type: "kt_below_lower", label: "Close Below the Lower Band" },
   { category: "kalman_trend", type: "kt_rising",      label: "Trend Rising" },
   { category: "kalman_trend", type: "kt_falling",     label: "Trend Falling" },
+  // Charts' Trendlines v2 on each bar (indicator-gaps-plan.md step 6)
+  { category: "trendlines_v2", type: "tl2_break_up",        label: "Breaks a Falling Resistance Line Up" },
+  { category: "trendlines_v2", type: "tl2_break_down",      label: "Breaks a Rising Support Line Down" },
+  { category: "trendlines_v2", type: "tl2_near_support",    label: "Close Near a Support Line" },
+  { category: "trendlines_v2", type: "tl2_near_resistance", label: "Close Near a Resistance Line" },
   // TTM Squeeze
   { category: "squeeze", type: "squeeze_on",         label: "Squeeze On (compressed)" },
   { category: "squeeze", type: "squeeze_off",        label: "Squeeze Off (expanded)" },

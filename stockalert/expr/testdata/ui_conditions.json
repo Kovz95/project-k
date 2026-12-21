@@ -3517,6 +3517,50 @@
    ]
   },
   {
+   "id": "trendlines_v2/tl2_break_up",
+   "label": "Breaks a Falling Resistance Line Up",
+   "expression": "trendlines_v2_break_up(20, 3)[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "trendlines_v2_break_up(20, 3)",
+     "onPrice": false
+    }
+   ]
+  },
+  {
+   "id": "trendlines_v2/tl2_break_down",
+   "label": "Breaks a Rising Support Line Down",
+   "expression": "trendlines_v2_break_down(20, 3)[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "trendlines_v2_break_down(20, 3)",
+     "onPrice": false
+    }
+   ]
+  },
+  {
+   "id": "trendlines_v2/tl2_near_support",
+   "label": "Close Near a Support Line",
+   "expression": "trendlines_v2_support_pct(20, 3)[-1] <= 2",
+   "alertIndicators": [
+    {
+     "expr": "trendlines_v2_support_pct(20, 3)",
+     "onPrice": false
+    }
+   ]
+  },
+  {
+   "id": "trendlines_v2/tl2_near_resistance",
+   "label": "Close Near a Resistance Line",
+   "expression": "trendlines_v2_resistance_pct(20, 3)[-1] <= 2",
+   "alertIndicators": [
+    {
+     "expr": "trendlines_v2_resistance_pct(20, 3)",
+     "onPrice": false
+    }
+   ]
+  },
+  {
    "id": "squeeze/squeeze_on",
    "label": "Squeeze On (compressed)",
    "expression": "squeeze_on(bb_length=20, bb_mult=2, kc_length=20, kc_mult=1.5)[-1] == 1"

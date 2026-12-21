@@ -5335,6 +5335,16 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
               </>
             )}
 
+            {category === "trendlines_v2" && (
+              <>
+                <NumberField paramKey="tl2Period" label="Pivot period (bars each side)" params={params} setParams={setParams} min={1} max={100} defaultValue={20} />
+                <NumberField paramKey="tl2Pivots" label="Pivots per side" params={params} setParams={setParams} min={2} max={6} defaultValue={3} />
+                {(type === "tl2_near_support" || type === "tl2_near_resistance") && (
+                  <NumberField paramKey="tl2Pct" label="Within (% of the close)" params={params} setParams={setParams} min={0.1} max={50} step="0.1" defaultValue={2} />
+                )}
+              </>
+            )}
+
             {category === "kalman_trend" && (
               <>
                 <NumberField paramKey="ktWindow" label="Window (bars)" params={params} setParams={setParams} min={5} max={500} defaultValue={60} />

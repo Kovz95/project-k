@@ -213,7 +213,8 @@ export function scanPresets(
       } else if (d.kind === "flag") {
         // A switch (VWAP 20 on the candles, Fibonacci 252, Heikin-Ashi below them), once.
         if (!ind[d.field]) {
-          ind = { ...ind, [d.field]: flagSetting(d.field, d.params).value };
+          const { value, also } = flagSetting(d.field, d.params);
+          ind = { ...ind, ...also, [d.field]: value };
           addedFlags.push(d.field);
         }
         if (!presets.some((p) => p.name === c.name && p.drawn.kind === "flag")) presets.push({ name: c.name, drawn: d, ...(c.line ? { line: c.line } : {}) });
@@ -290,7 +291,10 @@ function sameParams(have: Record<string, number | number[]>, want: Record<string
 export function stripPresets(ind: ActiveIndicators, presets: Pick<ScanPresets, "addedMa"> & Partial<Pick<ScanPresets, "addedFlags">>): ActiveIndicators {
   let out: ActiveIndicators = { ...ind };
   delete out.subLevels;
-  for (const f of presets.addedFlags ?? []) delete out[f];
+  for (const f of presets.addedFlags ?? []) {
+    delete out[f];
+    for (const k of Object.keys(flagSetting(f).also ?? {})) delete (out as Record<string, unknown>)[k];
+  }
   for (const [key, list] of Object.entries((out.instances as Record<string, { iid: string }[]> | undefined) ?? {})) {
     const all = getInstances(out, key);
     const rest = all.filter((i) => !isPresetIid(i.iid));

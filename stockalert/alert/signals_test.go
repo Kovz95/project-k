@@ -214,6 +214,8 @@ func TestEveryCodedIndicatorHasASideRule(t *testing.T) {
 		"major_resistance_pct":              "a distance up to a level, in %: how far, not which way",
 		"major_updown":                      "room up ÷ room down: a ratio of distances, a level as they are",
 		"harsi_week_decile":                 "the last completed week's rank of the HARSI RSI, 1 to 10: a level, as harsi_decile",
+		"trendlines_v2_support_pct":         "a distance down to a trendline, in %: how far, not which way",
+		"trendlines_v2_resistance_pct":      "a distance up to a trendline, in %: how far, not which way",
 	}
 	data := walk(900)
 	reg := indicator.NewDefaultRegistry()

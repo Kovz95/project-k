@@ -376,6 +376,7 @@ var eventReads = map[string]string{
 	"crossover": ReadUp, "crossunder": ReadDown, "rising": ReadUp, "falling": ReadDown,
 	"macd_sr_break_up": ReadUp, "macd_sr_break_down": ReadDown, "macd_sr_new_support": ReadUp, "macd_sr_new_resistance": ReadDown,
 	"auto_trendline_break_up": ReadUp, "auto_trendline_break_down": ReadDown,
+	"trendlines_v2_break_up": ReadUp, "trendlines_v2_break_down": ReadDown,
 	"ma_slope_curve_turn_up": ReadUp, "ma_slope_curve_turn_dn": ReadDown, "ma_slope_curve_bend_up": ReadUp, "ma_slope_curve_bend_dn": ReadDown,
 	"ma_slope_curve_early_up": ReadUp, "ma_slope_curve_early_dn": ReadDown,
 }

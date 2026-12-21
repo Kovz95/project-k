@@ -313,6 +313,13 @@ func newBaseRegistry() *Registry {
 	r.Register("kalman_trend_upper", KalmanTrendUpper)
 	r.Register("kalman_trend_lower", KalmanTrendLower)
 	r.Register("kalman_trend_slope", KalmanTrendSlope)
+	// Charts' Trendlines v2 on each bar (trendlines_v2.go)
+	r.Register("trendlines_v2_break_up", TrendlinesV2BreakUp)
+	r.Register("trendlines_v2_break_down", TrendlinesV2BreakDown)
+	r.Register("trendlines_v2_support", TrendlinesV2Support)
+	r.Register("trendlines_v2_resistance", TrendlinesV2Resistance)
+	r.Register("trendlines_v2_support_pct", TrendlinesV2SupportPct)
+	r.Register("trendlines_v2_resistance_pct", TrendlinesV2ResistancePct)
 
 	// Generic transforms (transforms.go) — operate on any nested indicator/column
 	r.Register("crossover", Crossover)
