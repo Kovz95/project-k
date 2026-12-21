@@ -1,6 +1,7 @@
 // Charts' price and line types, and what Charts computes besides indicators: whole-series statistics (mean and σ,
-// correlation, the autocorrelation sweep) and Heikin-Ashi's candles. Every indicator is the alert engine's, through
-// lib/engine/charts (docs/one-indicator-library-plan.md step 8).
+// correlation, the autocorrelation sweep) and Heikin-Ashi's flips, read off the engine's candles. Every indicator is the
+// alert engine's, through lib/engine/charts (docs/one-indicator-library-plan.md step 8; Heikin-Ashi's candles since
+// part 2).
 
 import { computeHeikinAshi, computeRSI } from "./engine/charts";
 

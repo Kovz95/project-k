@@ -3,8 +3,8 @@
 // For every name and day t: daily HARSI RSI D(t), weekly HARSI RSI W(t) of the
 // last COMPLETED week (lib/completedWeeks — no lookahead), each bucketed into
 // deciles two ways, side by side:
-//   own   — the name's own history up to t (expanding window, Fenwick-tree
-//           percentile; no future values in the edges; minHistory bars of burn-in)
+//   own   — the name's own history up to t (expanding window percentile, the
+//           engine's own_deciles; no future values; minHistory bars of burn-in)
 //   fixed — raw RSI levels 0–10, 10–20, …, 90–100
 // then forward returns from the close at t (1W…6M) aggregated into 10 × 10
 // grids per horizon, with row / column marginals and the unconditional
