@@ -286,8 +286,11 @@ first line still names the Next file they came from. How it fits together:
       (`apps/scheduler/internal/price/period_rebuild.go`, once per `periodRebuildVersion`, no FMP) writes the rule's
       weeks and months for every ticker with dailies, retired ones too, where the stored ones differ, are missing, or
       have no daily bar; after changing the rule, raise the version. Its progress: `server-price-history.yml`. The
-      monthly history check compares the same way. Tests: `period-bars`, `go test ./calendar`, each writer's
-      `TestPeriodRuleIsTheFixture` and `TestPeriodRebuild`.
+      monthly history check compares the same way. The daily job reads its tail of finished days again every run and
+      stores FMP's revisions (a volume, sometimes a close), so it also writes the finished weeks and months its tails
+      reach where the rule's bar differs from the stored one (`revised_periods.go`, 2026-12-21: 1,948 newest weeks had
+      kept a revised day's old numbers until the next weekly job). Tests: `period-bars`, `go test ./calendar`, each
+      writer's `TestPeriodRuleIsTheFixture`, `TestPeriodRebuild` and `TestRevisedPeriods`.
     - **The bar still forming** (step 7 part 2, F1): an indicator reads finished weeks and months only, as an alert
       does. `shared/formingPeriod.ts` says when one is finished: no session of the market left in it after the newest
       daily bar (US holidays known, crypto's week ends Sunday), or the period over. `resampleIndicatorBars` leaves the
