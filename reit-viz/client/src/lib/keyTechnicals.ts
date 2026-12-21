@@ -12,11 +12,10 @@
  * Pure + worker-safe (no React / DOM).
  */
 import { detectTrendlines, TrendlinesPanel, tvConfigOf, type TrendlineResult, type TrendlineConfig } from "@/lib/trendlines";
-import { computeTvTrendlines } from "@/lib/tvTrendlines";
 import { detectSRLevels, DEFAULT_SR_CONFIG, type SRLevel } from "@/lib/srLevels";
 import { detectChartPatterns, type DetectedPattern } from "@/lib/detectChartPatterns";
 import { macdSrLevelStrength, type MacdSrConfig, type MacdSrLevel } from "@/lib/macdSrLevels";
-import { computeMacdSr } from "@/lib/engine/charts";
+import { computeMacdSr, computeTvTrendlines } from "@/lib/engine/charts";
 
 export const KEY_DEFAULTS = {
   /** Charts budget: diagonals PER SIDE (the TradingView engine's `maxline`, so

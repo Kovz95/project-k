@@ -8,7 +8,7 @@ import { isMetricInput, loadSignalSeries } from "@/lib/signalSeries";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
-import { computeFractalCrosses } from "@/lib/fractalTrendlines";
+import { computeFractalCrosses } from "@/lib/engine/charts";
 import { TRENDLINE_DIRECTION_MAP } from "@/lib/trendlineDirectionMap";
 import { g as getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { isBasketTicker, extractBasketId } from "@/lib/basketUtils";

@@ -222,7 +222,62 @@ export const CHARTS_CASES: ChartsCase[] = [
   // Charts' own tools (step 8 part 2): stored while their TypeScript gave the same numbers.
   ...toolCases(),
   ...levelToolCases(),
+  ...trendlineToolCases(),
 ];
+
+/** Batch C: Fractal Trendlines and Trendlines v2, read as lines: a pivot, cross or break a point at its bar, a line's
+ *  numbers at its older pivot's bar. */
+function trendlineToolCases(): ChartsCase[] {
+  const d = C;
+  const put = (L: Lines, key: string, time: unknown, v: number | null | undefined) => (L[key] ??= []).push({ time, value: v == null ? -1 : v });
+  const fbars = (b: OhlcBar[]) => b.map((x) => ({ time: String(x.time), high: x.high, low: x.low }));
+  return [
+    ...([[10, false], [5, false], [3, false], [10, true], [20, true]] as const).map(([n, mid]) => ({
+      name: `computeFractalTrendlines(bars, ${n}${mid ? ", the middle bar's date" : ""})`, entry: "auto_trendlines", candles: true as const,
+      run: (b: OhlcBar[]) => {
+        const L: Lines = {};
+        const fr = d.computeFractalTrendlines(fbars(b), n, mid ? String(b[b.length >> 1].time) : undefined);
+        for (const p of fr.pivotHighs) put(L, "pivotHigh", p.time, p.value);
+        for (const p of fr.pivotLows) put(L, "pivotLow", p.time, p.value);
+        for (const l of [fr.resistance, fr.support]) {
+          if (!l) continue;
+          for (const [k, p] of l.points.entries()) put(L, `${l.kind} ${k}`, p.time, p.value);
+          put(L, `${l.kind} slope`, l.pivots[0].time, l.slopePerBar);
+        }
+        if (fr.asOfTime) put(L, "asOf", fr.asOfTime, 1);
+        return L;
+      },
+    })),
+    ...[10, 4].map((n) => ({
+      name: `fractalLineSeries(bars, ${n}, resistance and support)`, entry: "auto_trendlines", candles: true as const,
+      run: (b: OhlcBar[]) => ({ resistance: series(b, d.fractalLineSeries(fbars(b), n, "resistance")), support: series(b, d.fractalLineSeries(fbars(b), n, "support")) }),
+    })),
+    ...[10, 8, 3].map((n) => ({
+      name: `computeFractalCrosses(bars, ${n})`, entry: "auto_trendlines", candles: true as const,
+      run: (b: OhlcBar[]) => {
+        const L: Lines = {};
+        for (const c of d.computeFractalCrosses(b, n)) put(L, c.kind, b[c.barIdx].time, c.price);
+        return L;
+      },
+    })),
+    ...([{}, { pivotPeriod: 5, pivotCount: 6, maxLines: 5 }, { pivotPeriod: 8, tolPct: 0.01 }, { pivotPeriod: 3, pivotCount: 2, maxLines: 1 }] as const).flatMap((cfg) => [true, false].map((hl) => ({
+      name: `computeTvTrendlines(${hl ? "bars" : "closes"}, ${JSON.stringify(cfg)})`, entry: "trendlines_v2", ...(hl ? { candles: true as const } : {}),
+      run: (b: OhlcBar[]) => {
+        const L: Lines = {};
+        const closes = b.map((x) => x.close);
+        const tv = d.computeTvTrendlines(hl ? { closes, highs: b.map((x) => x.high), lows: b.map((x) => x.low) } : { closes }, cfg);
+        for (const i of tv.pivotHighs) put(L, "pivotHigh", b[i].time, 1);
+        for (const i of tv.pivotLows) put(L, "pivotLow", b[i].time, 1);
+        const line = (key: string, time: unknown, l: import("@/lib/tvTrendlines").TvLine) => {
+          for (const k of ["i1", "i2", "price1", "price2", "slope", "drawnAt"] as const) put(L, `${key} ${l.kind} ${k}`, time, l[k]);
+        };
+        for (const x of tv.breaks) line(`break ${x.direction}`, b[x.idx].time, x.line);
+        for (const l of tv.lines) line("line", b[l.i1].time, l);
+        return L;
+      },
+    }))),
+  ];
+}
 
 /** Batch B: Fibonacci, Bases and Major Levels, read as lines: each reading a point at its bar (or a base's first bar). */
 function levelToolCases(): ChartsCase[] {

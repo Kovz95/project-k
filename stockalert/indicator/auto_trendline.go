@@ -18,10 +18,12 @@ import (
 // timeframe and slope is measured against the bar index (evenly spaced) rather
 // than time-ms. Pivot length n defaults to 8 (param "length").
 //
-// It is Charts' Fractal Trendlines (reit-viz client/src/lib/fractalTrendlines.ts; indicator-gaps-plan.md step 4),
-// number for number: Charts' n is the length here (10 by default there, 8 here). The parts both sides hold to:
-//   - a pivot high at p is higher than each of the n bars on either side (strictly; a missing value on either side,
-//     or at p, is no pivot), and is known at bar p+n;
+// It is Charts' Fractal Trendlines (indicator-gaps-plan.md step 4), number for number: Charts' n is the length here
+// (10 by default there, 8 here). Since one-indicator-library step 8 part 2 Charts draws it from here: the record
+// function auto_trendline_events gives the pivots and the crosses, which the door reads (reit-viz
+// client/src/lib/engine/charts.ts computeFractalTrendlines, computeFractalCrosses). The parts both sides hold to:
+//   - a pivot high at p is higher than each of the n bars on either side (strictly; a missing or infinite value at p,
+//     or a missing one on either side, is no pivot), and is known at bar p+n;
 //   - the line at bar i goes through the last two pivots known by i, measured from the newer one
 //     (y2 + slope*(i-x2));
 //   - a cross at bar i is the close changing side of the line as it stands at bar i, read at bar i-1 and at bar i.
@@ -37,9 +39,13 @@ type autoTrendline struct {
 }
 
 // trendPivot says whether bar p of vals is a pivot over n bars each side: above each of them for highs, below each
-// for lows. A NaN at p or among them is no pivot (every comparison with it is false), as in Charts.
+// for lows. A NaN at p or among them is no pivot (every comparison with it is false), nor an infinite value at p, as
+// in Charts.
 func trendPivot(vals []float64, p, n int, high bool) bool {
 	v := vals[p]
+	if math.IsInf(v, 0) {
+		return false
+	}
 	for k := 1; k <= n; k++ {
 		a, b := vals[p-k], vals[p+k]
 		if high {
@@ -56,69 +62,133 @@ func trendPivot(vals []float64, p, n int, high bool) bool {
 // computeAutoTrendline performs one left→right pass over the bars, keeping the last two confirmed pivot highs and
 // lows. A pivot at bar p is confirmed at bar p+n.
 func computeAutoTrendline(data *OHLCV, n int) autoTrendline {
+	return walkAutoTrendline(data, n, nil)
+}
+
+// autoTrendlineEventsWidth is auto_trendline_events' row:
+//   - a pivot: [0, its bar, the bar it is known at, its price, 1 for a high or -1 for a low];
+//   - a cross: [1, its bar, kind (0 above the resistance line, 1 below it, 2 above the support line, 3 below it), the
+//     close, NaN].
+//
+// In the walk's order: on each bar its pivots (high first), then its crosses (the resistance line's first).
+const autoTrendlineEventsWidth = 5
+
+// AutoTrendlineEvents is the record function auto_trendline_events: every pivot and cross of the walk the
+// auto_trendline_* read, from which Charts draws its Fractal Trendlines. Param: length (8).
+func AutoTrendlineEvents(data *OHLCV, params map[string]interface{}, _ []float64) ([]float64, int, error) {
+	var rows []float64
+	walkAutoTrendline(data, paramInt(params, "length", 8), &rows)
+	return rows, autoTrendlineEventsWidth, nil
+}
+
+// atLine is a side's line: through its last two pivots (have counts them, up to 2), measured from the newer one.
+type atLine struct {
+	x1, x2 int
+	y1, y2 float64
+	m      float64 // the slope, (y2-y1)/(x2-x1)
+	have   int
+}
+
+func (l *atLine) confirm(p int, v float64) {
+	l.x1, l.y1 = l.x2, l.y2
+	l.x2, l.y2 = p, v
+	if l.have < 2 {
+		l.have++
+	}
+	l.m = (l.y2 - l.y1) / float64(l.x2-l.x1)
+}
+
+func (l *atLine) at(x int) float64 { return l.y2 + l.m*float64(x-l.x2) }
+
+// crossOf says how the close crossed the line from bar i-1 to bar i, both read on the line as it stands at bar i: 1
+// upward, 2 downward, 0 not.
+func (l *atLine) crossOf(cPrev, cCur float64, i int) int {
+	vPrev, vCur := l.at(i-1), l.at(i)
+	if cPrev <= vPrev && cCur > vCur {
+		return 1
+	}
+	if cPrev >= vPrev && cCur < vCur {
+		return 2
+	}
+	return 0
+}
+
+// walkAutoTrendline is the pass. Asked for its events, it writes its pivots and crosses into them and makes no series.
+func walkAutoTrendline(data *OHLCV, n int, events *[]float64) autoTrendline {
 	length := data.Len()
-	r := autoTrendline{
-		up: NaN(length), dn: NaN(length),
-		newUp: make([]float64, length), newDn: make([]float64, length),
-		upAbove: make([]float64, length), upBelow: make([]float64, length),
-		dnAbove: make([]float64, length), dnBelow: make([]float64, length),
+	series := events == nil
+	var r autoTrendline
+	if series {
+		r = autoTrendline{
+			up: NaN(length), dn: NaN(length),
+			newUp: make([]float64, length), newDn: make([]float64, length),
+			upAbove: make([]float64, length), upBelow: make([]float64, length),
+			dnAbove: make([]float64, length), dnBelow: make([]float64, length),
+		}
 	}
 	if n < 1 || length == 0 {
 		return r
 	}
-
-	type line struct {
-		x1, x2 int
-		y1, y2 float64
-		have   int // pivots seen, up to 2
-	}
-	at := func(l *line, x int) float64 {
-		slope := (l.y2 - l.y1) / float64(l.x2-l.x1)
-		return l.y2 + slope*float64(x-l.x2)
-	}
-	confirm := func(l *line, p int, v float64) {
-		l.x1, l.y1 = l.x2, l.y2
-		l.x2, l.y2 = p, v
-		if l.have < 2 {
-			l.have++
-		}
-	}
-	cross := func(l *line, i int, above, below []float64) {
-		if l.have < 2 || i < 1 {
-			return
-		}
-		cPrev, cCur := data.Close[i-1], data.Close[i]
-		vPrev, vCur := at(l, i-1), at(l, i)
-		if math.IsNaN(cPrev) || math.IsNaN(cCur) || math.IsInf(cPrev, 0) || math.IsInf(cCur, 0) {
-			return
-		}
-		if cPrev <= vPrev && cCur > vCur {
-			above[i] = 1
-		} else if cPrev >= vPrev && cCur < vCur {
-			below[i] = 1
-		}
-	}
-
-	var hi, lo line
+	high, low, close := data.High, data.Low, data.Close
+	var hi, lo atLine
 	for i := 0; i < length; i++ {
 		if p := i - n; p >= n {
-			if trendPivot(data.High, p, n, true) {
-				confirm(&hi, p, data.High[p])
-				r.newUp[i] = 1
+			if trendPivot(high, p, n, true) {
+				hi.confirm(p, high[p])
+				if series {
+					r.newUp[i] = 1
+				} else {
+					*events = append(*events, 0, float64(p), float64(i), high[p], 1)
+				}
 			}
-			if trendPivot(data.Low, p, n, false) {
-				confirm(&lo, p, data.Low[p])
-				r.newDn[i] = 1
+			if trendPivot(low, p, n, false) {
+				lo.confirm(p, low[p])
+				if series {
+					r.newDn[i] = 1
+				} else {
+					*events = append(*events, 0, float64(p), float64(i), low[p], -1)
+				}
 			}
 		}
-		if hi.have >= 2 {
-			r.up[i] = at(&hi, i)
+		if series {
+			if hi.have >= 2 {
+				r.up[i] = hi.at(i)
+			}
+			if lo.have >= 2 {
+				r.dn[i] = lo.at(i)
+			}
 		}
-		if lo.have >= 2 {
-			r.dn[i] = at(&lo, i)
+		if i < 1 || hi.have < 2 && lo.have < 2 {
+			continue
 		}
-		cross(&hi, i, r.upAbove, r.upBelow)
-		cross(&lo, i, r.dnAbove, r.dnBelow)
+		cPrev, cCur := close[i-1], close[i]
+		if !finite(cPrev) || !finite(cCur) {
+			continue
+		}
+		// The resistance line's cross first (kinds 0 above it, 1 below it), then the support line's (2, 3).
+		for side, l := range [2]*atLine{&hi, &lo} {
+			if l.have < 2 {
+				continue
+			}
+			c := l.crossOf(cPrev, cCur, i)
+			if c == 0 {
+				continue
+			}
+			if !series {
+				*events = append(*events, 1, float64(i), float64(2*side+c-1), cCur, math.NaN())
+				continue
+			}
+			switch 2*side + c - 1 {
+			case 0:
+				r.upAbove[i] = 1
+			case 1:
+				r.upBelow[i] = 1
+			case 2:
+				r.dnAbove[i] = 1
+			default:
+				r.dnBelow[i] = 1
+			}
+		}
 	}
 	return r
 }

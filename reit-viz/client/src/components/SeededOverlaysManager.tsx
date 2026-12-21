@@ -19,8 +19,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Layers, Eye, EyeOff, Trash2, X, Anchor } from "lucide-react";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
-import { computeFractalTrendlines } from "@/lib/fractalTrendlines";
-import { computeTvTrendlines } from "@/lib/tvTrendlines";
+import { computeFractalTrendlines, computeTvTrendlines } from "@/lib/engine/charts";
 import { detectSRLevels, DEFAULT_SR_CONFIG } from "@/lib/srLevels";
 import { peekAutoTrendlinePayload, consumeAutoTrendlinePayload } from "@/lib/sendAutoTrendlineToCharts";
 

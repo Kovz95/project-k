@@ -24,7 +24,8 @@ import {
   tagLine, instLinePrefix, collectLines, seriesPoints, pickSourceLine, publishedSig, type PublishedSource,
   isRegOverlayType, regOverlayDef, regOverlayTag, regOverlayParams, lineBars, withoutOverlay,
 } from "@/lib/indicatorLines";
-import { computeFractalTrendlines, resampleWeekly, resampleMonthly } from "@/lib/fractalTrendlines";
+import { resampleWeekly, resampleMonthly } from "@/lib/fractalTrendlines";
+import { computeFractalTrendlines } from "@/lib/engine/charts";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { downsampleSeries, formingTitle, splitFormingSeries } from "@/lib/chartFrequency";
 import { finishRuleForDates } from "@shared/formingPeriod";

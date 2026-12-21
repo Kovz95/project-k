@@ -33,6 +33,10 @@ var recordFuncs = map[string]RecordFunc{
 	"bases": Bases,
 	// Charts' Major Levels at chosen bars: a row a level's turn.
 	"major_levels": MajorLevelsAt,
+	// Charts' Fractal Trendlines: every pivot and cross of the walk auto_trendline_* read.
+	"auto_trendline_events": AutoTrendlineEvents,
+	// Charts' Trendlines v2: its pivots and breaks, then the lines it draws on the last bar.
+	"trendlines_v2_lines": TrendlinesV2Lines,
 	// Similar Setups' features (setup_features.go): one column a feature.
 	"setup_features": SetupFeatures,
 }

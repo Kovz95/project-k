@@ -18,6 +18,10 @@ import { atlRowsFromBars, normalizeAtlRow, signalsUsed, atlHeader, atlHelp, atlC
 import { computeFractalCrosses } from "../client/src/lib/fractalTrendlines";
 import { weeklyDownsample } from "../client/src/lib/weeklyDownsample";
 import { msHelp } from "../client/src/lib/maSlopeColumns";
+import { engineOnNode } from "../server/engine";
+
+// The Auto-Trendline backtest's crosses are the engine's (one-indicator-library step 8 part 2 batch C).
+await engineOnNode();
 
 let fails = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "ok  " : "FAIL"} ${name}${extra ? " — " + extra : ""}`); if (!ok) fails++; };
