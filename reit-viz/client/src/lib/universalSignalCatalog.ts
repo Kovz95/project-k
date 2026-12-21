@@ -13,7 +13,7 @@
 // which naturally deduplicates consecutive firings.
 
 import { type DataPoint, type OhlcBar } from "@/lib/indicators";
-import { computeSMA, computeEMA, computeRSI, computeMACD, computeROC, computeBollingerBands, computeSlowStochastic, computeSupertrend, computeDonchian, computeWilliamsR, computeFracDiff, computeRobustZScore, computeMinMaxNorm, computeRegResidual, computeRollingPercentile, computeWinsorizedZScore, computeIqrPosition, computeRankRoc, computePersistence, computePctileDispersion, computeTDSequential, computeDeMarker, computeTDREI, computeResponseAnalogOnBars, macdCrosses, trendTemplateHistory, smaSeries, computePctBandPosition } from "@/lib/engine/charts";
+import { computeSMA, computeEMA, computeRSI, computeMACD, computeROC, computeBollingerBands, computeSlowStochastic, computeSupertrend, computeDonchian, computeWilliamsR, computeFracDiff, computeRobustZScore, computeMinMaxNorm, computeRegResidual, computeRollingPercentile, computeWinsorizedZScore, computeIqrPosition, computeRankRoc, computePersistence, computePctileDispersion, computeTDSequential, computeDeMarker, computeTDREI, computeResponseAnalogOnBars, macdCrosses, trendTemplateHistory, smaSeries, computePctBandPosition, highestSeries, lowestSeries } from "@/lib/engine/charts";
 import { printIndices, GUIDANCE_SLOT } from "@/lib/guidanceMetrics";
 import { detectFundSignal, fundSignalMetrics, type FundSignalId } from "@/lib/fundamentalSignals";
 import { walkForwardBreaks, type BreakKind } from "@/lib/keyTechnicals";
@@ -1263,17 +1263,15 @@ const eventSignals: CatalogSignal[] = [
       { id: "n252", label: "252d", params: { window: 252 } },
       { id: "n126", label: "126d", params: { window: 126 } },
     ],
-    // Long = new N-day closing high (continuation); short = new N-day low.
+    // Long = new N-day closing high (continuation); short = new N-day low. The N closes before the bar: the engine's
+    // highest or lowest on the bar before.
     detect: (b, p, dir) => {
       const w = Number(p.window);
       const out: number[] = [];
       let prevExtreme: boolean | null = null;
+      const prior = (dir === "long" ? highestSeries : lowestSeries)(b.closes, w);
       for (let i = w; i < b.closes.length; i++) {
-        let ext = dir === "long" ? -Infinity : Infinity;
-        for (let j = i - w; j < i; j++) {
-          const c = b.closes[j];
-          if (dir === "long" ? c > ext : c < ext) ext = c;
-        }
+        const ext = prior[i - 1] ?? (dir === "long" ? -Infinity : Infinity);
         const isBreak = dir === "long" ? b.closes[i] > ext : b.closes[i] < ext;
         if (prevExtreme === false && isBreak) out.push(i);
         prevExtreme = isBreak;
@@ -1392,10 +1390,11 @@ const eventSignals: CatalogSignal[] = [
       const W = inBarsB(b, 252, 12); // a year of bars
       const dd = Number(p.dd);
       const vals: (number | null)[] = new Array(b.closes.length).fill(null);
+      // The highest close of the bar and the W before it: the engine's.
+      const his = highestSeries(b.closes, W + 1);
       for (let i = W; i < b.closes.length; i++) {
-        let hi = -Infinity;
-        for (let j = i - W; j <= i; j++) if (b.closes[j] > hi) hi = b.closes[j];
-        if (hi > 0) vals[i] = (100 * (b.closes[i] - hi)) / hi;
+        const hi = his[i];
+        if (hi != null && hi > 0) vals[i] = (100 * (b.closes[i] - hi)) / hi;
       }
       return detectCrossings(vals, (v) => v <= -dd);
     },

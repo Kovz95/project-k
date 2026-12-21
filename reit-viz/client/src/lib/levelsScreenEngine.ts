@@ -15,7 +15,7 @@ import { g as getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { detectChartPatterns } from "@/lib/detectChartPatterns";
 import { patternBreakouts, lastCross, lineBreak, selectKeyLevels, selectKeyPatterns, patternBounds, patternTrigger } from "@/lib/keyTechnicals";
 import { macdSrLevelStrength, type MacdSrConfig, type MacdSrLevel } from "@/lib/macdSrLevels";
-import { barsByIndex, byBar, computeBollingerBands, computeDonchian, computeMacdSr, pointsByIndex } from "@/lib/engine/charts";
+import { barsByIndex, byBar, computeBollingerBands, computeDonchian, computeMacdSr, lowestSeries, pointsByIndex } from "@/lib/engine/charts";
 import { loadSignalSeries } from "@/lib/signalSeries";
 import { densityGate } from "@shared/metricDensity";
 
@@ -388,17 +388,17 @@ export async function scanLevelsItem(
         for (let k = start; k <= t; k++) { const v = bw[k]; if (Number.isFinite(v)) { total++; if (v <= bw[t]) below++; } }
         if (total >= 40) bwPct[t] = (below / total) * 100;
       }
+      // The lowest bandwidth percentile of the 10 bars before each (the engine's lowest): a squeeze if at most squeezePctile.
+      const lowPct = lowestSeries(bwPct, 10, { partial: true });
       for (let lb = 0; lb < effectiveLookback; lb++) {
         const t = barCount - 1 - lb;
         if (t < 20) break;
         const upBand = upper[t] ?? NaN;
         const dnBand = lower[t] ?? NaN;
         if (!Number.isFinite(upBand) || !Number.isFinite(dnBand)) continue;
-        let hadSqueeze = false, minPct = 100;
-        for (let s = Math.max(0, t - 10); s <= t - 1; s++) {
-          if (Number.isFinite(bwPct[s]) && bwPct[s] <= squeezePctile) { hadSqueeze = true; if (bwPct[s] < minPct) minPct = bwPct[s]; }
-        }
-        if (!hadSqueeze) continue;
+        const low = lowPct[t - 1];
+        if (low == null || !(low <= squeezePctile)) continue;
+        const minPct = low;
         let dir: "up" | "down" | null = null;
         let band = NaN;
         if (closes[t] > upBand) { dir = "up"; band = upBand; }

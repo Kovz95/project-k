@@ -1055,6 +1055,27 @@ export function ewoSeries(highs: number[], lows: number[], fast: number, slow: n
   return nullable(n, run(`ewo(sma1_length=${int(fast)}, sma2_length=${int(slow)}, source='Close', use_percent=false)`, mid));
 }
 
+/** The highest of each `period` values ending at it, missing values left out (the engine's highest): none before the
+ *  first full window, or where a window holds no value. With `partial`, the first windows are the values so far. */
+export function highestSeries(values: ArrayLike<number | null>, period: number, opts?: { partial?: boolean }): (number | null)[] {
+  return extremeSeries("highest", values, period, opts?.partial);
+}
+/** The lowest of each `period` values ending at it: as highestSeries. */
+export function lowestSeries(values: ArrayLike<number | null>, period: number, opts?: { partial?: boolean }): (number | null)[] {
+  return extremeSeries("lowest", values, period, opts?.partial);
+}
+function extremeSeries(fn: "highest" | "lowest", values: ArrayLike<number | null>, period: number, partial = false): (number | null)[] {
+  const n = values.length, p = Math.round(period);
+  if (!(p >= 1) || !n) return none(n);
+  // A partial window is the window over p − 1 missing values and the values so far: the engine leaves missing ones out.
+  // An infinite value is a missing one.
+  const pad = partial ? p - 1 : 0;
+  const at = (i: number) => { const x = values[i]; return x != null && Number.isFinite(x) ? x : Number.NaN; };
+  const v = f64(pad + n, (i) => (i < pad ? Number.NaN : at(i - pad)));
+  const line = run(`${fn}(length=${p})`, v);
+  return nullable(n, line && pad ? line.subarray(pad) : line);
+}
+
 /** A statistic of a plain series (a metric, a spread) through one of the door's bar functions: the values as the
  *  closes, its line back as an array aligned with them, null where it has none. */
 export function onSeries(values: readonly number[], f: (bars: OhlcBar[]) => DataPoint[]): (number | null)[] {
@@ -1285,17 +1306,24 @@ export function gradeTrendTemplate(bars: trend.TrendBar[], frame: trend.TrendFra
 
 // ── Pair Rank's kernel (step 4 part 3) ───────────────────────────────────────
 
-/** A reading Pair Rank's judges take from the engine, on a pair's log ratio: its RSI, its MACD histogram, or an SMA. */
+/** A reading Pair Rank's judges take from the engine, on a pair's log ratio: its RSI, its MACD histogram, an SMA, its
+ *  efficiency ratio, or its Aroon (how many bars since the window's high or low). */
 export type KernelRead =
   | { kind: "rsi"; len: number }
   | { kind: "macdHist"; fast: number; slow: number; signal: number }
-  | { kind: "sma"; len: number };
+  | { kind: "sma"; len: number }
+  | { kind: "er"; len: number }
+  | { kind: "aroonUp"; len: number }
+  | { kind: "aroonDown"; len: number };
 
 /** The engine's words for a kernel reading. */
 export function kernelExpr(r: KernelRead): string {
   switch (r.kind) {
     case "rsi": return `rsi(timeperiod=${int(r.len)})`;
     case "sma": return `sma(timeperiod=${int(r.len)})`;
+    case "er": return `efficiency_ratio(timeperiod=${int(r.len)})`;
+    case "aroonUp": return `aroon_up(timeperiod=${int(r.len)})`;
+    case "aroonDown": return `aroon_down(timeperiod=${int(r.len)})`;
     case "macdHist": return `macd_histogram(fast_period=${int(r.fast)}, slow_period=${int(r.slow)}, signal_period=${int(r.signal)})`;
   }
 }

@@ -15,7 +15,7 @@
 // data after them (or that filled inside h). Time-to-fill is a Kaplan–Meier
 // curve, so still-open gaps count as observed-without-fill up to their age.
 
-import { atrSeries, wilderRSI, smaSeries, trendTemplateHistory } from "@/lib/engine/charts";
+import { atrSeries, computeBollingerPctB, highestSeries, lowestSeries, onSeries, wilderRSI, smaSeries, trendTemplateHistory } from "@/lib/engine/charts";
 import { type TrendFrame } from "@/lib/trendTemplate";
 
 export type GapType = "open" | "full";
@@ -187,22 +187,20 @@ export function detectGaps(sym: string, b: GapBars, o: GapOpts): GapEvent[] {
   }
 
   const pct = (a: number | null | undefined, ref: number | null | undefined) => (fin(a) && fin(ref) && ref !== 0 ? (a / ref - 1) * 100 : null);
+  // The engine's: Charts' Bollinger %B (20, 2σ) on the closes, the 20-bar high and low, the volume's 20-bar average (a
+  // missing volume as 0), and the trailing year's high and low (the bars so far before a year).
+  const pctBs = onSeries(C, (bars) => computeBollingerPctB(bars, 20, 2));
+  const h20s = highestSeries(H, 20), l20s = lowestSeries(L, 20);
+  const vAvg = V ? smaSeries(V.map((v) => v || 0), 20) : null;
+  const yearHi = highestSeries(H, year, { partial: true }), yearLo = lowestSeries(L, year, { partial: true });
 
   const snapshot = (t: number, dir: GapDir, fillLevel: number, edge: number): GapSnapshot => {
     const p = t - 1;
     const c = C[p];
-    // Bollinger %B (20, 2σ) on closes.
-    let pctB: number | null = null;
-    if (p >= 19 && fin(s20[p])) {
-      let ss = 0;
-      for (let k = p - 19; k <= p; k++) ss += (C[k] - (s20[p] as number)) ** 2;
-      const sd = Math.sqrt(ss / 20);
-      if (sd > 0) pctB = (c - ((s20[p] as number) - 2 * sd)) / (4 * sd);
-    }
+    const pctB = pctBs[p] ?? null;
     // Trailing-year range and ATR% rank.
     const w0 = Math.max(0, p - year + 1);
-    let hi = -Infinity, lo = Infinity;
-    for (let k = w0; k <= p; k++) { if (H[k] > hi) hi = H[k]; if (L[k] < lo) lo = L[k]; }
+    const hi = yearHi[p] ?? -Infinity, lo = yearLo[p] ?? Infinity;
     const enough = p - w0 + 1 >= Math.min(year, 20);
     const atrPct = fin(atr[p]) && c > 0 ? ((atr[p] as number) / c) * 100 : null;
     let atrRank: number | null = null;
@@ -222,18 +220,10 @@ export function detectGaps(sym: string, b: GapBars, o: GapOpts): GapEvent[] {
       return dir === "up" ? fillLevel <= ma && edge > ma : fillLevel >= ma && edge < ma;
     };
     let breakout: boolean | null = null;
-    if (p >= 19) {
-      let h20 = -Infinity, l20 = Infinity;
-      for (let k = p - 19; k <= p; k++) { if (H[k] > h20) h20 = H[k]; if (L[k] < l20) l20 = L[k]; }
-      breakout = dir === "up" ? edge > h20 : edge < l20;
-    }
+    if (p >= 19) breakout = dir === "up" ? edge > (h20s[p] ?? -Infinity) : edge < (l20s[p] ?? Infinity);
     let relVol: number | null = null;
-    if (V && p >= 19) {
-      let sv = 0;
-      for (let k = p - 19; k <= p; k++) sv += V[k] || 0;
-      const avg = sv / 20;
-      if (avg > 0 && fin(V[t])) relVol = V[t] / avg;
-    }
+    const avg = vAvg?.[p];
+    if (V && avg != null && avg > 0 && fin(V[t])) relVol = V[t] / avg;
     const bs = o.bench ? o.bench[b.keys[t]] : undefined;
     let dow: number | null = null;
     if (b.freq === "daily") {

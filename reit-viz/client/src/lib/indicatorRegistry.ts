@@ -31,7 +31,7 @@ import { harsiCellSeries } from "./harsiDeciles";
 import { HARSI_ALERT_MA_TYPES } from "./harsiAlert";
 import { IchimokuCloudPrimitive, type CloudPoint } from "./ichimokuCloudPrimitive";
 import { MAJOR_DEFAULTS, majorWhy } from "./majorLevels";
-import { majorLevelsAt, majorSeries } from "./engine/charts";
+import { computeHeikinAshi, highestSeries, lowestSeries, majorLevelsAt, majorSeries } from "./engine/charts";
 import { BaseBoxPrimitive, type BaseBox } from "./baseBoxPrimitive";
 import { BASE_DEFAULTS, LONG_BASE_BARS, computeBasesMtf, mergeSameBase, type BaseTf } from "./bases";
 import { RESPONSE_SOURCES, responseSourceLabel } from "./responseAnalog";
@@ -2176,12 +2176,13 @@ const MACD_SR_OSC: IndicatorDef = {
     const first = sigPts[0].time as unknown as string, lastT = sigPts[sigPts.length - 1].time as unknown as string;
     ctx.refLine(0, ctx.colors.macdsrosc_zero, first, lastT);
     if (!hidden.has("envelope")) {
+      // The MACD's highest and lowest over the last `envelope` bars (the bars so far at the start): the engine's.
       const w = Math.max(2, Math.floor(p.envelope || 100));
+      const his = highestSeries(macd, w, { partial: true }), los = lowestSeries(macd, w, { partial: true });
       const hi: LinePoint[] = [], lo: LinePoint[] = [];
       for (let i = 0; i < bars.length; i++) {
-        if (!Number.isFinite(macd[i])) continue;
-        let h = -Infinity, l = Infinity;
-        for (let k = i; k > i - w && k >= 0; k--) { const v = macd[k]; if (!Number.isFinite(v)) continue; if (v > h) h = v; if (v < l) l = v; }
+        const h = his[i], l = los[i];
+        if (!Number.isFinite(macd[i]) || h == null || l == null) continue;
         hi.push({ time: bars[i].time as unknown as Time, value: h });
         lo.push({ time: bars[i].time as unknown as Time, value: l });
       }
@@ -2259,23 +2260,9 @@ const TREND_TEMPLATE: IndicatorDef = {
 // HARSI — Heikin-Ashi RSI (the engine's harsi_charts_rsi, _k and _d through
 // ./engine/charts harsiCompute; lib/harsi is the research pages' copy). Lines:
 // HARSI RSI (centred ±stochFit), %K, %D; candles = Heikin-Ashi candles of the
-// HARSI RSI line (TradingView HARSI look: open = prior RSI, close = RSI, HA-smoothed).
+// HARSI RSI line (TradingView HARSI look: open = prior RSI, close = RSI, HA-smoothed),
+// the door's computeHeikinAshi (the engine's ha_candles of the line).
 // ─────────────────────────────────────────────────────────────────────────
-
-/** Heikin-Ashi candles of a single line (o = prev value, c = value). */
-export function haCandlesOfLine(pts: { time: string; value: number }[]): { time: string; open: number; high: number; low: number; close: number }[] {
-  const out: { time: string; open: number; high: number; low: number; close: number }[] = [];
-  let pO = NaN, pC = NaN;
-  for (let i = 1; i < pts.length; i++) {
-    const o = pts[i - 1].value, c = pts[i].value;
-    const h = Math.max(o, c), l = Math.min(o, c);
-    const haC = (o + h + l + c) / 4;
-    const haO = Number.isFinite(pO) ? (pO + pC) / 2 : (o + c) / 2;
-    out.push({ time: pts[i].time, open: haO, high: Math.max(h, haO, haC), low: Math.min(l, haO, haC), close: haC });
-    pO = haO; pC = haC;
-  }
-  return out;
-}
 
 /** HARSI params → harsiCompute options (shared with the parity probe). */
 export function harsiOptsFromParams(p: Record<string, number>): Record<string, number | boolean> {
@@ -2323,7 +2310,7 @@ const HARSI: IndicatorDef = {
     if (!rsi.length) return;
     const hidden = ctx.hiddenParts ?? new Set<string>();
     if (!hidden.has("candles")) {
-      const ha = haCandlesOfLine(rsi);
+      const ha = computeHeikinAshi(rsi);
       const cs = ctx.chart.addSeries(CandlestickSeries, {
         upColor: ctx.colors.harsi_up, downColor: ctx.colors.harsi_dn, borderVisible: false,
         wickUpColor: ctx.colors.harsi_up, wickDownColor: ctx.colors.harsi_dn,

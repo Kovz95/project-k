@@ -17,6 +17,7 @@
  * once works for any uploaded workbook that maps the concept.
  */
 import { CONCEPT_BY_ID, conceptMetricName } from "@shared/fundamentalConcepts";
+import { highestSeries, lowestSeries } from "@/lib/engine/charts";
 import { transformName, SECOND_ORDER_OF, type Cadence } from "@shared/fundamentalTransforms";
 
 /** Suffix of the bundle key that carries a series' print ordinals. */
@@ -142,16 +143,14 @@ export function detectInflection(prints: Print[], n: number, dir: FundDirection)
   return out;
 }
 
-/** New n-print high (long) / low (short): the print beats every one of the previous n. */
+/** New n-print high (long) / low (short): the print beats every one of the previous n (the engine's highest or
+ *  lowest of them). */
 export function detectPrintExtreme(prints: Print[], n: number, dir: FundDirection): number[] {
   const need = Math.max(1, Math.round(n));
   const out: number[] = [];
+  const prior = (dir === "long" ? highestSeries : lowestSeries)(prints.map((p) => p.value), need);
   for (let i = need; i < prints.length; i++) {
-    let ext = dir === "long" ? -Infinity : Infinity;
-    for (let j = i - need; j < i; j++) {
-      const v = prints[j].value;
-      if (dir === "long" ? v > ext : v < ext) ext = v;
-    }
+    const ext = prior[i - 1] ?? (dir === "long" ? -Infinity : Infinity);
     if (dir === "long" ? prints[i].value > ext : prints[i].value < ext) out.push(prints[i].idx);
   }
   return out;

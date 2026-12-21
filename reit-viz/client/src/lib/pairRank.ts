@@ -656,15 +656,26 @@ const donchJudge: JudgeDef = {
   describe: "Fresh N-bar high (or low) of A/B, decayed by bars since — prefers the leg breaking out.",
   defaults: { win: 126, tau: 10 },
   lengths: ["win", "tau"],
-  score(x, p) {
+  // The engine's Aroon over the last `win` bars (Aroon(win − 1) reads win bars): how many bars since their high and their
+  // low, the most recent on a tie. A window that hasn't moved has none (E1); its high and low are then both the last bar.
+  reads: (p) => {
+    const L = p.win | 0;
+    return L >= 2 ? [{ read: { kind: "aroonUp", len: L - 1 }, tail: L }, { read: { kind: "aroonDown", len: L - 1 }, tail: L }] : [];
+  },
+  scoreWith(x, p, [up, down]) {
     const n = x.length; const L = p.win | 0;
     if (n < L + 5) return { s: 0, conf: 0, why: "short history" };
-    let hi = -Infinity, lo = Infinity, iHi = -1, iLo = -1;
-    for (let i = n - L; i < n; i++) { if (x[i] >= hi) { hi = x[i]; iHi = i; } if (x[i] <= lo) { lo = x[i]; iLo = i; } }
-    const sinceHi = n - 1 - iHi, sinceLo = n - 1 - iLo;
+    // A window of one bar is that bar; of none, no bar (n bars before the series).
+    const since = (line: Float64Array | undefined) => {
+      if (L < 2) return L === 1 ? 0 : n;
+      const a = line ? line[line.length - 1] : Number.NaN;
+      return Number.isFinite(a) ? Math.round(((100 - a) * (L - 1)) / 100) : 0;
+    };
+    const sinceHi = since(up), sinceLo = since(down);
     const s = Math.exp(-sinceHi / p.tau) - Math.exp(-sinceLo / p.tau);
     return { s, conf: 1, why: `${L}-bar high ${sinceHi}b ago · low ${sinceLo}b ago` };
   },
+  score(x, p) { return scoreFromLines(donchJudge, x, p); },
 };
 
 const rsiJudge: JudgeDef = {
@@ -764,16 +775,23 @@ const trendGate: JudgeDef = {
   describe: "Kaufman efficiency ratio of the pair series over `win` bars (net move ÷ path length): ≤ lo → ×0 (choppy), ≥ hi → ×1 (trending). `invert` 1 trusts CHOPPY regimes instead — point that at reversion judges.",
   defaults: { win: 126, lo: 0.1, hi: 0.4, invert: 0 },
   lengths: ["win"],
-  score(x, p) {
-    const n = x.length, w = Math.max(coarse(p) ? 4 : 10, p.win | 0);
+  // The engine's efficiency ratio over the last `win` bars (its path added up from the oldest change, as this did); a
+  // path that hasn't moved reads 0.
+  reads: (p) => [{ read: { kind: "er", len: trendGateWin(p) }, tail: trendGateWin(p) + 1 }],
+  scoreWith(x, p, [line]) {
+    const n = x.length, w = trendGateWin(p);
     if (n < w + 1) return { s: 0, conf: 0, why: "short history" };
-    let path = 0; for (let i = n - w; i < n; i++) path += Math.abs(x[i] - x[i - 1]);
-    const er = path > 0 ? Math.abs(x[n - 1] - x[n - 1 - w]) / path : 0;
+    const v = line[line.length - 1];
+    const er = Number.isFinite(v) ? v : 0;
     let g = clamp((er - p.lo) / Math.max(1e-9, p.hi - p.lo), 0, 1);
     if (p.invert) g = 1 - g;
     return { s: 0, conf: g, why: `ER ${r2(er)}${p.invert ? " (chop)" : ""}` };
   },
+  score(x, p) { return scoreFromLines(trendGate, x, p); },
 };
+function trendGateWin(p: Record<string, number>): number {
+  return Math.max(coarse(p) ? 4 : 10, p.win | 0);
+}
 const volGate: JudgeDef = {
   id: "gateVol", label: "Vol regime gate", family: "regime", kind: "gate", defaultGateTo: "all",
   describe: "Recent σ of Δx (`short` bars) ÷ long-run σ (`long` bars): ≤ 1 → ×1, fading to ×0 at 1 + k. Distrust every verdict when the pair's own volatility has blown out (the hedge is unstable).",
