@@ -211,9 +211,11 @@ test("each input choice the list names is one Charts offers, drawn from a `same`
 });
 
 test("a Charts indicator listed beside another draws that entry's numbers (step 8, batch 4)", async () => {
+  // Charts' indicators are the engine's (lib/engine/charts): it starts first, as in every thread that draws them.
+  await (await import("../server/engine")).engineOnNode();
   const { computeLines } = await import("@/lib/indicatorCompute");
-  const { macdCrosses, computeMacdSr, MACD_SR_DEFAULTS } = await import("@/lib/macdSrLevels");
-  const { computeRollingMeanBands, computeBollingerBands } = await import("@/lib/indicators");
+  const { MACD_SR_DEFAULTS } = await import("@/lib/macdSrLevels");
+  const { macdCrosses, computeMacdSr, computeRollingMeanBands, computeBollingerBands } = await import("@/lib/engine/charts");
   let px = 100;
   const bars = Array.from({ length: 500 }, (_, i) => {
     const o = px;

@@ -854,6 +854,60 @@ Also seen, not failures:
    - one-price-source step 8 and gaps step 7 (the `never` reasons);
    - `CLAUDE.md`, and this doc's "as built".
 
+   One-price-source step 8 and gaps step 7 were done in their own plans (2026-12-20 and 2026-12-21). The rest is in
+   three parts.
+   - **Part 1, the door is the engine alone** (built 2026-12-21, below).
+   - **Part 2, the Charts-only tools draw from the engine.** Kalman, CUSUM, Heikin-Ashi, HARSI MTF Deciles, Major
+     Levels, Bases, Fractal Trendlines, Trendlines v2 and Fibonacci are engine functions with parity cases since the
+     gaps plan, but Charts still draws them from their TypeScript. Each draws from its engine function, or a record
+     function where the drawing is more than a value a bar, and its TypeScript goes.
+   - **Part 3, the source test and the list test.** A source test fails on indicator maths anywhere outside the door
+     (allowed: HMM, S/R Levels and Chart Patterns, K1, and statistics with their own definitions). A list test fails on
+     a Charts indicator that is neither an engine call nor one of those three. Then `CLAUDE.md` and §8 here.
+
+   **Part 1 as built** (2026-12-21):
+   - `lib/engine/charts` has no TypeScript behind it. A thread without the engine draws no line (an empty one, or
+     null for a record), and Charts draws again when it comes on (`chartsRev`). Pair Rank's readings (`kernelLines`)
+     refuse, as Daily and Direction Ranks' workers already made no list without the engine.
+   - The switch stays as the thread's "the engine answered" flag (`engineOnInThread`); only tests turn it off.
+   - The modules it replaced keep only their types, settings and labels: `indicators` (also the whole-series
+     statistics and Heikin-Ashi, part 2's), `quantIndicators`, `candleIndicators` (which bars an indicator reads, and
+     the panel's note), `maEngine`, `harsi`, `harsiAlert`, `trendTemplate` (frames, relative strength), `tva`,
+     `similarSetupsAlgorithms` (the feature list and the matching), `maSlope`, `macdSrLevels` (the book's reading at a
+     bar). `lib/rsi` is deleted. About 5,000 lines of indicator maths went.
+   - `responseAnalog` keeps `responseAnalogDetailAt` for the legs panel, which shows the reversal, median and ratio the
+     engine's records don't carry. A test holds its legs on the engine's input to the engine's records
+     (`engine-charts`: "the legs panel's legs are the engine's").
+   - A page whose engine didn't start shows a red note with the reason and a Reload button (`EngineOffBanner`, kiosk
+     walls included). Before, it drew the TypeScript's lines.
+   - **The server's own thread.** It had no engine until a job started one, and two routes read indicators there, on the
+     TypeScript until now:
+     - Signal Performance's direction (Pair Rank's scoring) would have thrown;
+     - the pairs screen's MA state would have come back empty.
+
+     `server/index.ts` now starts the engine at boot, and both routes await it before computing. `engine-research`
+     lists every server module whose imports reach the door, with the thread it runs on and where that thread turns
+     the engine on (`SERVER_PATHS`): a new one fails until it is listed. The tests that computed without it (Major
+     Levels, Daily Ranks, Direction Ranks, signals) start it too.
+   - The first render waits until the engine has started or failed, at most 4 s (it was at most 0.5 s, when an early
+     render drew the TypeScript's lines and redrew). The engine starts in about 50 ms once downloaded, so a load is
+     slower only on a network slow enough to hit the cap. Then the charts redraw, and the page computes again as after a
+     price update (`recomputeOpenPage`): a research page that computed before the engine came had no indicators.
+   - **The tests.** `engine-charts` and `engine-research` compared each call with the TypeScript. They now hold it to
+     the numbers it gave in the commit before the TypeScript went (`scripts/door-golden.ts`;
+     `scripts/fixtures/engine-charts.golden.json` and `engine-research.golden.json`, 1,902 and 379 calls). A
+     number moved past 1e-9 of its line's scale fails. `GOLDEN_WRITE=1` rewrites them, for a change made on purpose.
+   - **The parity fixture** (`indicator_parity.json`) is written with the engine on, so it now proves the list's
+     `draw` mapping and the code around the engine (the hand-off, the registry, the tools still in TypeScript), not a
+     second set of maths. Rewriting it moved only warm-ups: KAMA, TEMA, DEMA, ADX and the DIs, which the engine seeds
+     as TA-Lib does (up to 4e-4 of the line's scale in KAMA(37)'s first 525 bars). Everything else moved by at most a
+     few parts in 10¹². `go test ./expr` passes on it.
+   - The bridge fixture (`viz_parity.json`) is computed with the engine on and came out unchanged.
+   - `what=indicators` (`scripts/indicators-check.ts`, the TypeScript against the engine on prod's bars) is retired:
+     there is no TypeScript to compare. `what=onesource` holds Charts' readings to the alerts'.
+   - The study scripts and the one-off checks of earlier plans (`study-*`, `test-metric-*` and their `-old`
+     snapshots) take the deleted functions from the door and start the engine first.
+
 **Rough size:**
 
 | Step | Size |
@@ -874,7 +928,7 @@ Also seen, not failures:
 - **After deploy:**
   - the checker (167/167);
   - the step's own probe;
-  - `what=indicators` from step 2 on.
+  - `what=indicators` from step 2 to step 8 part 1, which retired it; `what=onesource` since.
 - **Prod probes** block writes and print counts only.
 
 ## 7. Out of scope

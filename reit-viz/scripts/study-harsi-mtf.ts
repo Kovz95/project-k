@@ -24,9 +24,13 @@
 // blocks of two horizons (lib/harsiDeciles.blockOf convention). Cells with
 // fewer than 15 blocks are marked "~" (too few independent periods to trust t).
 import fs from "fs";
-import { harsiCompute } from "../client/src/lib/harsi";
+import { harsiCompute } from "../client/src/lib/engine/charts";
 import { isoWeekOf } from "../client/src/lib/completedWeeks";
 import { ownHistoryDeciles, blockOf } from "../client/src/lib/harsiDeciles";
+import { engineOnNode } from "../server/engine";
+
+// Indicators are the alert engine's (client/src/lib/engine/charts): they compute only where it is on.
+await engineOnNode();
 
 const [, , PRICES = "prices.json", MARKET = "market.json", OUT = "harsi-mtf.txt"] = process.argv;
 const RSI_LEN = Number(process.env.RSI ?? 14);

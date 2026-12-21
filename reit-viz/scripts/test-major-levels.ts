@@ -1,9 +1,15 @@
 // Major levels (client/src/lib/majorLevels.ts). Run from reit-viz/:
 //   npx tsx --tsconfig tsconfig.json --test scripts/test-major-levels.ts
-import { test } from "node:test";
+import { before, test } from "node:test";
 import assert from "node:assert/strict";
 import { majorLevelsAt, majorSeries, majorWhy, type MajorBars } from "@/lib/majorLevels";
 import { computeBasesMtf, baseTimeline, openBasesAt, mergeSameBase } from "@/lib/bases";
+import { engineOnNode } from "../server/engine";
+
+// Indicators are the alert engine's (lib/engine/charts, one-indicator-library step 8): they compute only where it is on.
+before(async () => {
+  await engineOnNode();
+});
 
 function rng(seed: number) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 const days = (n: number) => { const o: string[] = []; for (let t = Date.parse("2015-01-01T00:00:00Z"); o.length < n; t += 864e5) if (new Date(t).getUTCDay() % 6) o.push(new Date(t).toISOString().slice(0, 10)); return o; };

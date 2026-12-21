@@ -6,10 +6,15 @@
 //     two bands finds horizontal levels at those bands; MA levels run on it too
 //   • the density gate refuses a quarterly-stepped series (both pages skip such names)
 // Run: npx tsx scripts/test-metric-r5.ts
-import { gradeTrendTemplate, withRs, withoutRs, toFrameBars, TREND_TEMPLATE_DEFAULTS, type TrendBar } from "../client/src/lib/trendTemplate";
+import { withRs, withoutRs, toFrameBars, TREND_TEMPLATE_DEFAULTS, type TrendBar } from "../client/src/lib/trendTemplate";
+import { gradeTrendTemplate } from "../client/src/lib/engine/charts";
 import { gradeName, gradeMetricName } from "../client/src/lib/trendTemplateScan";
 import { d as detectSRLevels } from "../client/src/components/SupportResistance";
 import { densityGate } from "../shared/metricDensity";
+import { engineOnNode } from "../server/engine";
+
+// Indicators are the alert engine's (client/src/lib/engine/charts): they compute only where it is on.
+await engineOnNode();
 
 let fails = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "ok  " : "FAIL"} ${name}${extra ? " — " + extra : ""}`); if (!ok) fails++; };

@@ -1,11 +1,16 @@
 // Minervini Trend Template engine (docs/minervini-trend-template-plan.md P0).
 // Run from reit-viz/: npx tsx --tsconfig tsconfig.json scripts/test-trend-template.ts
 import {
-  gradeTrendTemplate, trendTemplateHistory, toFrameBars, rsScore, rsPercentiles,
+  toFrameBars, rsScore, rsPercentiles,
   TREND_TEMPLATE_DEFAULTS, frameOfDates, type TrendBar,
 } from "../client/src/lib/trendTemplate";
+import { gradeTrendTemplate, trendTemplateHistory } from "../client/src/lib/engine/charts";
 import { gradeName, rankScopeRs } from "../client/src/lib/trendTemplateScan";
 import { getCatalogSignal } from "../client/src/lib/universalSignalCatalog";
+import { engineOnNode } from "../server/engine";
+
+// Indicators are the alert engine's (client/src/lib/engine/charts): they compute only where it is on.
+await engineOnNode();
 
 let fails = 0;
 const check = (name: string, ok: boolean, detail: unknown = "") => { if (!ok) fails++; console.log(`${ok ? "ok  " : "FAIL"} ${name} ${detail}`); };

@@ -118,6 +118,10 @@ installPhoneAppRoutes(app);
   const { scheduleDataMigrations, markMigrationsNotApplicable } = await import("./dataMigrations");
   for (const m of layout.created) markMigrationsNotApplicable(modeDataDir(m), `${m} folder created empty`);
 
+  // Every indicator is the alert engine's (client/src/lib/engine/charts), with no TypeScript behind it since
+  // one-indicator-library step 8: the server's own thread starts it now, so a route that reads one (the pairs screen's
+  // MA state, Signal Performance's direction, Chart says on demand) finds it on. Each also awaits it.
+  void import("./engine").then(({ engineOnNode }) => engineOnNode());
   await registerRoutes(httpServer, app);
 
   app.use((err: any, _req: Request, res: Response, next: NextFunction) => {

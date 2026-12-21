@@ -2,8 +2,10 @@
 // Indicator Response — "is price responding to this indicator move the way it
 // did the last times this stock's indicator made a comparable move?"
 //
-// TypeScript port of Stock-market-alert-app/indicator/response_analog.go
-// (keep the two in sync; verify-response-analog-engine.mts cross-checks).
+// The legs at one bar, as the legs panel (components/ResponseLegsPanel) lists them: a TypeScript port of
+// stockalert/indicator/response_analog.go, kept for the reversal, median and ratio the engine's records don't carry.
+// The indicator's line itself is the engine's (lib/engine/charts responseAnalogLine, one-indicator-library step 8);
+// scripts/engine-charts.test.ts holds these legs to the engine's on the engine's input.
 //
 // No overbought/oversold levels and no fixed window. The input indicator's own
 // reversals define "legs":
@@ -25,10 +27,6 @@
 // scale, not a signal); pass an explicit `reversal` to remove even that.
 // ─────────────────────────────────────────────────────────────────────────
 
-import type { OhlcBar } from "./indicators";
-import { computeCCI, computeSlowStochastic, computeWilliamsR } from "./indicators";
-import { wilderRSI } from "./rsi";
-import { harsiCompute } from "./harsi";
 
 export type Series = (number | null)[];
 
@@ -247,11 +245,6 @@ function run(
   return { out, detail };
 }
 
-/** Full-length series outputs (the chart indicator / screener path). */
-export function computeResponseAnalog(input: Series, closes: number[], p: ResponseAnalogParams): ResponseAnalogOut {
-  return run(input, closes, p, -1).out;
-}
-
 /** The comparison behind bar `at` (negative = last bar): current leg + analogs. */
 export function responseAnalogDetailAt(input: Series, closes: number[], p: ResponseAnalogParams, at = -1): ResponseAnalogDetail | null {
   const n = closes.length;
@@ -277,45 +270,4 @@ export const RESPONSE_SOURCES: { value: number; label: string; short: string }[]
 export function responseSourceLabel(source: number, period: number): string {
   const s = RESPONSE_SOURCES.find((r) => r.value === source) ?? RESPONSE_SOURCES[0];
   return s.value === 6 ? s.short : `${s.short} ${period}`;
-}
-
-function alignByTime(bars: OhlcBar[], pts: { time: string; value: number }[]): Series {
-  const idx = new Map<string, number>();
-  bars.forEach((b, i) => idx.set(String(b.time), i));
-  const out: Series = new Array<number | null>(bars.length).fill(null);
-  for (const p of pts) {
-    const i = idx.get(String(p.time));
-    if (i !== undefined && Number.isFinite(p.value)) out[i] = p.value;
-  }
-  return out;
-}
-
-/** Resolve the input indicator series (aligned to `bars`) for a source id. */
-export function resolveResponseInput(bars: OhlcBar[], source: number, period: number): Series {
-  const closes = bars.map((b) => b.close);
-  const per = Math.max(2, Math.floor(period || 14));
-  switch (source) {
-    case 1:
-    case 2: {
-      const h = harsiCompute(closes, bars.map((b) => b.high), bars.map((b) => b.low), { rsiLength: per, stochLength: per });
-      const s = source === 1 ? h.rsi : h.stochK;
-      return closes.map((_, i) => (isNum(s[i]) ? (s[i] as number) : null));
-    }
-    case 3:
-      return alignByTime(bars, computeSlowStochastic(bars, per, 3, 3).k);
-    case 4:
-      return alignByTime(bars, computeWilliamsR(bars, per));
-    case 5:
-      return alignByTime(bars, computeCCI(bars, per));
-    case 6:
-      return closes.map((c) => (Number.isFinite(c) ? c : null));
-    case 0:
-    default:
-      return wilderRSI(closes, per).map((v) => (isNum(v) ? v - 50 : null));
-  }
-}
-
-/** One-call convenience: resolve the input and run the engine on `bars`. */
-export function computeResponseAnalogOnBars(bars: OhlcBar[], source: number, period: number, p: ResponseAnalogParams): ResponseAnalogOut {
-  return computeResponseAnalog(resolveResponseInput(bars, source, period), bars.map((b) => b.close), p);
 }

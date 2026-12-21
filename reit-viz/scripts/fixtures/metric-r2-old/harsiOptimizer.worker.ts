@@ -14,7 +14,7 @@
  *        { type: "result", result: HarsiTickerResult | null }
  *        { type: "error", error }
  */
-import { harsiCompute } from "@/lib/harsi";
+import { harsiCompute } from "@/lib/engine/charts";
 import {
   detectRsiThresholdSignals,
   detectStochKDCross,

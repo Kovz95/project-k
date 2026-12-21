@@ -20,7 +20,7 @@
 //   - empirical-Bayes shrinkage of each cell's excess toward the baseline.
 //   - train / test split by date (default 60% of the span): every grid is
 //     computed on all, train and test observations.
-import { harsiCompute } from "@/lib/harsi";
+import { harsiCompute } from "@/lib/engine/charts";
 import { weeklyBarsFromDaily, projectCompletedWeeks } from "@/lib/completedWeeks";
 
 export const HARSI_DECILE_DEFAULTS = {

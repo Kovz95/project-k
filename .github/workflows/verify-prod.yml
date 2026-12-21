@@ -36,11 +36,9 @@ name: Verify prod (signed in)
 #             "workbook-on" / "workbook-off" set the workbook switch and wait for the
 #             run it starts; "periods" runs the one period rule (step 7) on every
 #             ticker's daily bars against its stored weekly and monthly bars
-#   indicators — every engine expression of the indicator list's parity fixture on
-#             prod's bars, Charts' TypeScript against the alert engine built as
-#             WebAssembly: reit-viz/scripts/indicators-check.ts, counts only, never a
-#             name (docs/one-indicator-library-plan.md step 2); its own job, as it
-#             needs the whole client and Go
+#   (indicators — Charts' TypeScript against the engine on prod's bars — retired on
+#             2026-12-21: one-indicator-library step 8 deleted the TypeScript, so
+#             Charts' indicators are the engine's; onesource holds them to the alerts)
 #   onesource — one price source, one set of numbers (docs/one-price-source-plan.md
 #             §3.4): for a sample of names, Charts' bars on each timeframe against
 #             the alert price database's, and Charts' last value of every `same`
@@ -54,7 +52,7 @@ on:
   workflow_dispatch:
     inputs:
       what:
-        description: "checker | read | si | universe | valuation | prices | bars | clock | indicators | onesource | login"
+        description: "checker | read | si | universe | valuation | prices | bars | clock | onesource | login"
         required: true
         default: login
       action:
@@ -142,7 +140,7 @@ jobs:
         run: exit ${{ steps.check.outputs.code || 1 }}
 
   verify:
-    if: github.event_name == 'workflow_dispatch' && github.event.inputs.what != 'indicators'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -301,33 +299,6 @@ jobs:
           path: ${{ runner.temp }}/shots
           retention-days: 7
           if-no-files-found: ignore
-
-  indicators:
-    if: github.event_name == 'workflow_dispatch' && github.event.inputs.what == 'indicators'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      VIZ: https://45-63-20-126.sslip.io
-      VIZ_PASSWORD: ${{ secrets.VIZ_LOGIN_PASSWORD }}
-    defaults:
-      run:
-        working-directory: reit-viz
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: reit-viz/package-lock.json
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: stockalert/go.work
-          cache-dependency-path: "stockalert/**/go.sum"
-      - run: npm ci --no-audit --no-fund
-      - name: Build the engine
-        run: node scripts/build-engine.mjs
-      - name: Charts' TypeScript against the engine on prod's bars (counts only)
-        run: npx tsx --tsconfig tsconfig.json scripts/indicators-check.ts "$VIZ"
 
   onesource:
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.what == 'onesource'

@@ -3,7 +3,12 @@
 // period and option set — bit-for-bit. Run: npx tsx scripts/test-ma-engines.ts
 // Written 2026-10-30 before merging the two engines (plan §21); kept as the regression guard.
 import { computeMA, MA_TYPES as SWEEP_TYPES } from "../client/src/lib/maSweep";
-import { computeMaByType, MA_TYPES as ENGINE_TYPES, type MaType } from "../client/src/lib/maEngine";
+import { MA_TYPES as ENGINE_TYPES, type MaType } from "../client/src/lib/maEngine";
+import { computeMaByType } from "../client/src/lib/engine/charts";
+import { engineOnNode } from "../server/engine";
+
+// Indicators are the alert engine's (client/src/lib/engine/charts): they compute only where it is on.
+await engineOnNode();
 
 // Deterministic pseudo-random walk (LCG) so the fixture never changes.
 let seed = 20261030;

@@ -1,35 +1,35 @@
-// Charts' indicators on the alert engine (docs/one-indicator-library-plan.md §3.2, step 3).
+// Charts' indicators: the alert engine's (docs/one-indicator-library-plan.md §3.2, steps 3 and 8).
 //
 // The functions Charts draws with, under the names and shapes its TypeScript gave them, each computed by the alert
 // engine's own expression (./index). ChartPane and the indicator registry import them from here, so a pane, a wall,
-// the scan view and Pair Math draw the alerts' numbers.
+// the scan view and Pair Math draw the alerts' numbers. Since step 8 (2026-12-21) there is no TypeScript behind them:
+// the modules they replaced (lib/indicators, quantIndicators, maEngine, harsi, …) keep only types, settings and labels.
 //
 // The research pages compute through it too (step 4): the arrays at the end keep the names and shapes of the copies they
 // replaced (lib/rsi, maEngine's series, gap analysis' ATR), and the research-only indicators (part 2: TVA, HARSI's price
 // candles and live weekly RSI, the candle colours of a line, MA Slope's whole reading, the Trend Template's grade) come
 // from the engine's record functions (stockalert/indicator/research.go), several lines a call, each read when first used.
 //
-// Charts turns the engine on for its thread once it has started (chartsEngine(true), main.tsx); the research workers do
-// (./worker), and so do viz's server jobs (server/engine.ts engineOnNode). Until then, and in a thread that doesn't (Pair
-// Rank's, Daily Ranks' and Direction Ranks' until step 4 part 3 raises Pair Rank's recipe, R1), each function is the
-// TypeScript it replaces, unchanged. Step 8 deletes the TypeScript and this switch.
+// A thread turns the engine on once it has started and answered (./thread engineOnInThread): Charts' main thread at boot
+// (./chartsBoot), each research worker before its first job (./worker), viz's server jobs at their start
+// (server/engine.ts engineOnNode). Until then a function gives no line (an empty one, or null for a record): Charts
+// draws again when the engine comes on (./chartsRev), and Pair Rank's readings refuse (kernelLines), as Daily and
+// Direction Ranks' workers make no list without the engine.
 //
 // A bar the engine has no reading for (an indicator's warm-up, or a window whose price hasn't moved: E1) is left out of
 // the line, as the TypeScript left out its own warm-up. Settings the engine refuses give no line (logged once).
 import { engineBatchCloses, engineRecords, engineSeries, engineStarted, type EngineBars } from "./index";
-import * as ts from "../indicators";
-import * as quant from "../quantIndicators";
+import type * as ts from "../indicators";
+import type * as quant from "../quantIndicators";
 import * as candle from "../candleIndicators";
 import * as macdSr from "../macdSrLevels";
-import { computeMaSlopeSeries as tsMaSlopeSeries, defaultMaSlopeParams, type InflectionEvent, type MaSlopeParams, type MaSlopeSeries } from "../maSlope";
-import * as maTs from "../maEngine";
-import { computeMaByType as tsMaByType, type MaOptions, type MaType } from "../maEngine";
-import { wilderRSI as tsWilderRSI } from "../rsi";
-import * as harsiTs from "../harsi";
+import type { InflectionEvent, MaSlopeParams, MaSlopeSeries } from "../maSlope";
+import type { MaOptions, MaType } from "../maEngine";
+import type * as harsiTs from "../harsi";
 import * as harsiAlertTs from "../harsiAlert";
-import * as resp from "../responseAnalog";
+import type * as resp from "../responseAnalog";
 import * as trend from "../trendTemplate";
-import * as tvaTs from "../tva";
+import type * as tvaTs from "../tva";
 import * as setupsTs from "../similarSetupsAlgorithms";
 import type { AutocorrSource, DataPoint, OhlcBar } from "../indicators";
 
@@ -37,12 +37,12 @@ export type { DataPoint, OhlcBar };
 
 let on = false;
 
-/** Charts' thread computes with the engine from now on (main.tsx, once engineReady() resolves). */
+/** This thread's engine answered (./thread engineOnInThread), so the functions here compute; off again only in tests. */
 export function chartsEngine(v: boolean): void {
   on = v;
 }
 
-/** Whether this thread's Charts functions are the engine's. */
+/** Whether the functions here compute in this thread: the engine has started and answered. */
 export function chartsOnEngine(): boolean {
   return on && engineStarted();
 }
@@ -51,7 +51,7 @@ export function chartsOnEngine(): boolean {
 
 const refused = new Set<string>();
 function refuse(expr: string, e: unknown): null {
-  // A series too short for its period has no reading, as in Charts' TypeScript: nothing to say about it.
+  // A series too short for its period has no reading: nothing to say about it.
   if (!refused.has(expr) && !/data may be too short/.test((e as Error)?.message ?? "")) {
     refused.add(expr);
     console.warn(`Charts: the engine refused ${(e as Error).message}`);
@@ -59,6 +59,9 @@ function refuse(expr: string, e: unknown): null {
   return null;
 }
 function run(expr: string, input: EngineBars | Float64Array): Float64Array | null {
+  // Until the engine is on in this thread there is no line: Charts draws again when it starts (./chartsRev), and the
+  // research workers and server jobs start it before their first job.
+  if (!chartsOnEngine()) return null;
   try {
     return engineSeries(expr, input);
   } catch (e) {
@@ -67,6 +70,7 @@ function run(expr: string, input: EngineBars | Float64Array): Float64Array | nul
 }
 /** A record function's rows (engineRecords), or null when the engine refused it. */
 function records(expr: string, bars: EngineBars | Float64Array, extra?: ArrayLike<number>, perBar?: number): { width: number; rows: Float64Array } | null {
+  if (!chartsOnEngine()) return null;
   try {
     return engineRecords(expr, bars, extra, perBar);
   } catch (e) {
@@ -151,15 +155,15 @@ function linesOnCloses<K extends string>(data: readonly DataPoint[], exprs: Reco
 // ── Moving averages ──────────────────────────────────────────────────────────
 
 export function computeSMA(data: DataPoint[], period: number): DataPoint[] {
-  return chartsOnEngine() ? onCloses(data, `sma(${int(period)})`) : ts.computeSMA(data, period);
+  return onCloses(data, `sma(${int(period)})`);
 }
 
 export function computeEMA(data: DataPoint[], period: number): DataPoint[] {
-  return chartsOnEngine() ? onCloses(data, `ema(${int(period)})`) : ts.computeEMA(data, period);
+  return onCloses(data, `ema(${int(period)})`);
 }
 
 export function computeHMA(data: DataPoint[], period: number): DataPoint[] {
-  return chartsOnEngine() ? onCloses(data, `hma(${int(period)})`) : ts.computeHMA(data, period);
+  return onCloses(data, `hma(${int(period)})`);
 }
 
 /** The engine's call for one of Charts' 12 moving-average types. FRAMA reads the bars' highs and lows, and T3 runs on
@@ -198,7 +202,6 @@ export function computeMaByType(values: number[], period: number, type: MaType, 
     at.forEach((i, j) => (out[i] = line[j]));
     return out;
   }
-  if (!chartsOnEngine()) return tsMaByType(values, period, type, opts);
   if (!n) return [];
   const expr = maExpression(type, period, opts);
   // Fewer values than the period: no window is full, so no reading. The engine would refuse it, at four times the cost
@@ -237,93 +240,84 @@ const none = (n: number): (number | null)[] => new Array<number | null>(n).fill(
 // ── Oscillators ──────────────────────────────────────────────────────────────
 
 export function computeRSI(data: DataPoint[], period = 14): DataPoint[] {
-  return chartsOnEngine() ? onCloses(data, `rsi(${int(period)})`) : ts.computeRSI(data, period);
+  return onCloses(data, `rsi(${int(period)})`);
 }
 
 export function computeMACD(data: DataPoint[], fast = 12, slow = 26, signal = 9): { macdLine: DataPoint[]; signalLine: DataPoint[]; histogram: DataPoint[] } {
-  if (!chartsOnEngine()) return ts.computeMACD(data, fast, slow, signal);
   const a = `(${int(fast)}, ${int(slow)}, ${int(signal)})`;
   const r = linesOnCloses(data, { macdLine: `macd_line${a}`, signalLine: `macd_signal${a}`, histogram: `macd_histogram${a}` });
   return r;
 }
 
 export function computeROC(data: DataPoint[], period = 12): DataPoint[] {
-  return chartsOnEngine() ? onCloses(data, `roc(${int(period)})`) : ts.computeROC(data, period);
+  return onCloses(data, `roc(${int(period)})`);
 }
 
 /** The Stochastic of a line (its closes as the highs and lows), no slowing. */
 export function computeStochastic(data: DataPoint[], kPeriod = 14, dPeriod = 3): { k: DataPoint[]; d: DataPoint[] } {
-  if (!chartsOnEngine()) return ts.computeStochastic(data, kPeriod, dPeriod);
   const a = `(${int(kPeriod)}, 1, ${int(dPeriod)})`;
   return linesOnCloses(data, { k: `stoch_k${a}`, d: `stoch_d${a}` });
 }
 
 export function computeSlowStochastic(bars: OhlcBar[], kPeriod = 14, dPeriod = 3, slowing = 3): { k: DataPoint[]; d: DataPoint[] } {
-  if (!chartsOnEngine()) return ts.computeSlowStochastic(bars, kPeriod, dPeriod, slowing);
   const a = `(${int(kPeriod)}, ${int(slowing)}, ${int(dPeriod)})`;
   return linesOnBars(bars, { k: `stoch_k${a}`, d: `stoch_d${a}` });
 }
 
 export function computeADX(bars: OhlcBar[], period = 14): { adx: DataPoint[]; plusDI: DataPoint[]; minusDI: DataPoint[] } {
-  if (!chartsOnEngine()) return ts.computeADX(bars, period);
   const p = int(period);
   return linesOnBars(bars, { adx: `adx(${p})`, plusDI: `plus_di(${p})`, minusDI: `minus_di(${p})` });
 }
 
 export function computeCCI(bars: OhlcBar[], period = 20): DataPoint[] {
-  return chartsOnEngine() ? onBars(bars, `cci(${int(period)})`) : ts.computeCCI(bars, period);
+  return onBars(bars, `cci(${int(period)})`);
 }
 
 export function computeWilliamsR(bars: OhlcBar[], period = 14): DataPoint[] {
-  return chartsOnEngine() ? onBars(bars, `willr(${int(period)})`) : ts.computeWilliamsR(bars, period);
+  return onBars(bars, `willr(${int(period)})`);
 }
 
 /** % from a moving average of the chosen type; `absolute` drops the sign. */
 export function computeMADistance(bars: OhlcBar[], period = 200, maType: MaType = "SMA", absolute = 0): DataPoint[] {
-  if (!chartsOnEngine()) return ts.computeMADistance(bars, period, maType, absolute);
   return onBars(bars, `ma_distance_pct(timeperiod=${int(period)}, ma_type='${maType}', sign='${absolute ? "abs" : "signed"}')`);
 }
 
 const AUTOCORR_SOURCE: Record<AutocorrSource, string> = { returns: "returns", rsi: "rsi", rsiChange: "rsi_change" };
 
 export function computeRollingAutocorr(bars: OhlcBar[], source: AutocorrSource = "returns", lag = 1, window = 63, rsiPeriod = 14): DataPoint[] {
-  if (!chartsOnEngine()) return ts.computeRollingAutocorr(bars, source, lag, window, rsiPeriod);
   return onBars(bars, `autocorr(lag=${int(lag)}, timeperiod=${int(window)}, source='${AUTOCORR_SOURCE[source] ?? "returns"}', rsi_period=${int(rsiPeriod)})`);
 }
 
 export function computeDeMarker(bars: OhlcBar[], period = 13): DataPoint[] {
-  return chartsOnEngine() ? onBars(bars, `td_demarker(${int(period)})`) : quant.computeDeMarker(bars, period);
+  return onBars(bars, `td_demarker(${int(period)})`);
 }
 
 export function computeTDREI(bars: OhlcBar[], period = 5, filter = 0): DataPoint[] {
-  return chartsOnEngine() ? onBars(bars, `td_rei(${int(period)}, filter='${filter ? "demark" : "off"}')`) : quant.computeTDREI(bars, period, filter);
+  return onBars(bars, `td_rei(${int(period)}, filter='${filter ? "demark" : "off"}')`);
 }
 
 export function computeVortex(bars: OhlcBar[], window = 14): { plus: DataPoint[]; minus: DataPoint[] } {
-  if (!chartsOnEngine()) return quant.computeVortex(bars, window);
   const p = int(window);
   return linesOnBars(bars, { plus: `vortex_plus(${p})`, minus: `vortex_minus(${p})` });
 }
 
 export function computeChoppiness(bars: OhlcBar[], window = 14): DataPoint[] {
-  return chartsOnEngine() ? onBars(bars, `choppiness(${int(window)})`) : quant.computeChoppiness(bars, window);
+  return onBars(bars, `choppiness(${int(window)})`);
 }
 
 export function computeVHF(bars: OhlcBar[], window = 28): DataPoint[] {
-  return chartsOnEngine() ? onBars(bars, `vhf(${int(window)})`) : quant.computeVHF(bars, window);
+  return onBars(bars, `vhf(${int(window)})`);
 }
 
 // ── Bands and volatility ─────────────────────────────────────────────────────
 
 export function computeBollingerBands(data: DataPoint[], period = 20, mult = 2): { basis: DataPoint[]; upper: DataPoint[]; lower: DataPoint[] } {
-  if (!chartsOnEngine()) return ts.computeBollingerBands(data, period, mult);
   const a = `${int(period)}, ${num(mult)}`;
   return linesOnCloses(data, { basis: `bbands(${a}, type='middle')`, upper: `bbands(${a}, type='upper')`, lower: `bbands(${a}, type='lower')` });
 }
 
 /** Mean ± 1σ and ± 2σ (population σ, as Bollinger's) over `period`: the "Mean bands" Charts draws. */
 export function computeRollingMeanBands(data: DataPoint[], period: number): { mean: DataPoint[]; bands: { mult: number; data: DataPoint[] }[] } {
-  if (!chartsOnEngine()) return ts.computeRollingMeanBands(data, period);
   const p = int(period);
   const r = linesOnCloses(data, {
     mean: `bbands(${p}, 1, type='middle')`,
@@ -335,109 +329,106 @@ export function computeRollingMeanBands(data: DataPoint[], period: number): { me
 
 /** ATR of a line: its closes as the bars, so the true range is the change in close. */
 export function computeATR(data: DataPoint[], period = 14): DataPoint[] {
-  return chartsOnEngine() ? onCloses(data, `atr(${int(period)})`) : ts.computeATR(data, period);
+  return onCloses(data, `atr(${int(period)})`);
 }
 
 export function computeATRFromOHLC(bars: OhlcBar[], period = 14): DataPoint[] {
-  return chartsOnEngine() ? onBars(bars, `atr(${int(period)})`) : ts.computeATRFromOHLC(bars, period);
+  return onBars(bars, `atr(${int(period)})`);
 }
 
 export function computeKeltner(bars: OhlcBar[], period = 20, mult = 2, atrPeriod = 10): { basis: DataPoint[]; upper: DataPoint[]; lower: DataPoint[] } {
-  if (!chartsOnEngine()) return ts.computeKeltner(bars, period, mult, atrPeriod);
   const a = `(${int(period)}, ${num(mult)}, ${int(atrPeriod)})`;
   return linesOnBars(bars, { basis: `keltner_middle${a}`, upper: `keltner_upper${a}`, lower: `keltner_lower${a}` });
 }
 
 export function computeDonchian(bars: OhlcBar[], period = 20): { upper: DataPoint[]; lower: DataPoint[]; mid: DataPoint[] } {
-  if (!chartsOnEngine()) return ts.computeDonchian(bars, period);
   const p = int(period);
   return linesOnBars(bars, { upper: `donchian_upper(${p})`, lower: `donchian_lower(${p})`, mid: `donchian_basis(${p})` });
 }
 
 export function computeBollingerPctB(bars: OhlcBar[], period = 20, mult = 2): DataPoint[] {
-  return chartsOnEngine() ? onBars(bars, `bb_percent_b(${int(period)}, ${num(mult)})`) : quant.computeBollingerPctB(bars, period, mult);
+  return onBars(bars, `bb_percent_b(${int(period)}, ${num(mult)})`);
 }
 
 export function computeBollingerBandwidth(bars: OhlcBar[], period = 20, mult = 2): DataPoint[] {
-  return chartsOnEngine() ? onBars(bars, `bb_width(${int(period)}, ${num(mult)})`) : quant.computeBollingerBandwidth(bars, period, mult);
+  return onBars(bars, `bb_width(${int(period)}, ${num(mult)})`);
 }
 
 export function computeRealizedVol(bars: OhlcBar[], window = 21, periodsPerYear = 252): DataPoint[] {
-  return chartsOnEngine() ? onBars(bars, `hist_vol(timeperiod=${int(window)}, annual=${int(periodsPerYear)})`) : quant.computeRealizedVol(bars, window, periodsPerYear);
+  return onBars(bars, `hist_vol(timeperiod=${int(window)}, annual=${int(periodsPerYear)})`);
 }
 
 export function computeRollingDrawdown(bars: OhlcBar[], window = 252): DataPoint[] {
-  return chartsOnEngine() ? onBars(bars, `drawdown(${int(window)})`) : quant.computeRollingDrawdown(bars, window);
+  return onBars(bars, `drawdown(${int(window)})`);
 }
 
 // ── Statistics ───────────────────────────────────────────────────────────────
 
 export function computeRollingZScore(bars: OhlcBar[], window = 63): DataPoint[] {
-  return chartsOnEngine() ? onBars(bars, `zscore(Close, lookback=${int(window)})`) : quant.computeRollingZScore(bars, window);
+  return onBars(bars, `zscore(Close, lookback=${int(window)})`);
 }
 
 export function computeRollingPercentile(bars: OhlcBar[], window = 252): DataPoint[] {
-  return chartsOnEngine() ? onBars(bars, `percent_rank(timeperiod=${int(window)})`) : quant.computeRollingPercentile(bars, window);
+  return onBars(bars, `percent_rank(timeperiod=${int(window)})`);
 }
 
 /** The z-score of an indicator's line (an indicator drawn on another's pane). */
 export function rollingZScoreOfSeries(s: DataPoint[], window: number): DataPoint[] {
-  return chartsOnEngine() ? onCloses(s, `zscore(Close, lookback=${int(window)})`) : quant.rollingZScoreOfSeries(s, window);
+  return onCloses(s, `zscore(Close, lookback=${int(window)})`);
 }
 
 /** The percent rank of an indicator's line. */
 export function rollingPercentileOfSeries(s: DataPoint[], window: number): DataPoint[] {
-  return chartsOnEngine() ? onCloses(s, `percent_rank(timeperiod=${int(window)})`) : quant.rollingPercentileOfSeries(s, window);
+  return onCloses(s, `percent_rank(timeperiod=${int(window)})`);
 }
 
 export function computeRobustZScore(bars: OhlcBar[], window = 63): DataPoint[] {
-  return chartsOnEngine() ? onBars(bars, `robust_zscore(Close, lookback=${int(window)})`) : quant.computeRobustZScore(bars, window);
+  return onBars(bars, `robust_zscore(Close, lookback=${int(window)})`);
 }
 
 export function computeWinsorizedZScore(bars: OhlcBar[], window = 63, clipPct = 5): DataPoint[] {
-  return chartsOnEngine() ? onBars(bars, `winsor_zscore(Close, lookback=${int(window)}, limit=${num(clipPct / 100)})`) : quant.computeWinsorizedZScore(bars, window, clipPct);
+  return onBars(bars, `winsor_zscore(Close, lookback=${int(window)}, limit=${num(clipPct / 100)})`);
 }
 
 export function computeMinMaxNorm(bars: OhlcBar[], window = 63): DataPoint[] {
-  return chartsOnEngine() ? onBars(bars, `minmax_norm(${int(window)})`) : quant.computeMinMaxNorm(bars, window);
+  return onBars(bars, `minmax_norm(${int(window)})`);
 }
 
 export function computeIqrPosition(bars: OhlcBar[], window = 63): DataPoint[] {
-  return chartsOnEngine() ? onBars(bars, `iqr_position(${int(window)})`) : quant.computeIqrPosition(bars, window);
+  return onBars(bars, `iqr_position(${int(window)})`);
 }
 
 export function computeRegResidual(bars: OhlcBar[], window = 63): DataPoint[] {
-  return chartsOnEngine() ? onBars(bars, `reg_residual(${int(window)})`) : quant.computeRegResidual(bars, window);
+  return onBars(bars, `reg_residual(${int(window)})`);
 }
 
 export function computeFracDiff(bars: OhlcBar[], d = 0.4): DataPoint[] {
-  return chartsOnEngine() ? onBars(bars, `frac_diff(${num(d)})`) : quant.computeFracDiff(bars, d);
+  return onBars(bars, `frac_diff(${num(d)})`);
 }
 
 export function computeRollingSkew(bars: OhlcBar[], window = 63): DataPoint[] {
-  return chartsOnEngine() ? onBars(bars, `skew(timeperiod=${int(window)})`) : quant.computeRollingSkew(bars, window);
+  return onBars(bars, `skew(timeperiod=${int(window)})`);
 }
 
 export function computeRollingKurtosis(bars: OhlcBar[], window = 63): DataPoint[] {
-  return chartsOnEngine() ? onBars(bars, `kurtosis(timeperiod=${int(window)})`) : quant.computeRollingKurtosis(bars, window);
+  return onBars(bars, `kurtosis(timeperiod=${int(window)})`);
 }
 
 export function computeRollingEntropy(bars: OhlcBar[], window = 63, bins = 8): DataPoint[] {
-  return chartsOnEngine() ? onBars(bars, `entropy(timeperiod=${int(window)}, bins=${int(bins)})`) : quant.computeRollingEntropy(bars, window, bins);
+  return onBars(bars, `entropy(timeperiod=${int(window)}, bins=${int(bins)})`);
 }
 
 export function computePersistence(bars: OhlcBar[], window = 63, pct = 20): DataPoint[] {
-  return chartsOnEngine() ? onBars(bars, `band_persistence(${int(window)}, ${num(pct)})`) : quant.computePersistence(bars, window, pct);
+  return onBars(bars, `band_persistence(${int(window)}, ${num(pct)})`);
 }
 
 export function computePctileDispersion(bars: OhlcBar[], window = 63, hiPct = 90, loPct = 10): DataPoint[] {
-  return chartsOnEngine() ? onBars(bars, `pctl_dispersion(${int(window)}, ${num(hiPct)}, ${num(loPct)})`) : quant.computePctileDispersion(bars, window, hiPct, loPct);
+  return onBars(bars, `pctl_dispersion(${int(window)}, ${num(hiPct)}, ${num(loPct)})`);
 }
 
 /** Where the close sits between its window's `loPct` and `hiPct` percentiles, 0–100 (clamped; none where they meet):
  *  lib/quantIndicators computePctBandPosition, on the engine's `percentile` lines (linear). */
 export function computePctBandPosition(bars: OhlcBar[], window = 63, hiPct = 80, loPct = 20): DataPoint[] {
-  if (!chartsOnEngine()) return quant.computePctBandPosition(bars, window, hiPct, loPct);
   const c = closesOf(bars.map((b) => ({ time: b.time, value: b.close })));
   if (c.values.length < window || window < 5) return [];
   const pct = (p: number) => run(`percentile(timeperiod=${int(window)}, percentile=${num(p)}, method='linear')`, c.values);
@@ -451,23 +442,22 @@ export function computePctBandPosition(bars: OhlcBar[], window = 63, hiPct = 80,
 }
 
 export function computeRankRoc(bars: OhlcBar[], window = 63, lookback = 10): DataPoint[] {
-  return chartsOnEngine() ? onBars(bars, `rank_roc(${int(window)}, ${int(lookback)})`) : quant.computeRankRoc(bars, window, lookback);
+  return onBars(bars, `rank_roc(${int(window)}, ${int(lookback)})`);
 }
 
 export function computeHalfLife(bars: OhlcBar[], window = 126): DataPoint[] {
-  return chartsOnEngine() ? onBars(bars, `half_life(${int(window)})`) : quant.computeHalfLife(bars, window);
+  return onBars(bars, `half_life(${int(window)})`);
 }
 
 export function computeHurst(bars: OhlcBar[], window = 252): DataPoint[] {
-  return chartsOnEngine() ? onBars(bars, `hurst(${int(window)})`) : quant.computeHurst(bars, window);
+  return onBars(bars, `hurst(${int(window)})`);
 }
 
 export function computeEfficiencyRatio(bars: OhlcBar[], period = 20): DataPoint[] {
-  return chartsOnEngine() ? onBars(bars, `efficiency_ratio(${int(period)})`) : quant.computeEfficiencyRatio(bars, period);
+  return onBars(bars, `efficiency_ratio(${int(period)})`);
 }
 
 export function computeRegSlope(bars: OhlcBar[], window = 63): { slope: DataPoint[]; r2: DataPoint[] } {
-  if (!chartsOnEngine()) return quant.computeRegSlope(bars, window);
   const p = int(window);
   return linesOnBars(bars, { slope: `reg_slope(${p})`, r2: `reg_r2(${p})` });
 }
@@ -476,7 +466,6 @@ export function computeRegSlope(bars: OhlcBar[], window = 63): { slope: DataPoin
 
 /** TDST's levels; `trueHL` = 1 takes the setup bars' true highs and lows. */
 export function computeTDST(bars: OhlcBar[], trueHL = 1): { resistance: DataPoint[]; support: DataPoint[] } {
-  if (!chartsOnEngine()) return quant.computeTDST(bars, trueHL);
   const a = `(hl='${trueHL ? "true_range" : "bar"}')`;
   return linesOnBars(bars, { resistance: `tdst_resistance${a}`, support: `tdst_support${a}` });
 }
@@ -484,7 +473,6 @@ export function computeTDST(bars: OhlcBar[], trueHL = 1): { resistance: DataPoin
 // ── Trend overlays, Aroon, Ichimoku, TTM Squeeze (step 3 part 2) ─────────────
 
 export function computeAroon(bars: OhlcBar[], period = 14): { up: DataPoint[]; down: DataPoint[] } {
-  if (!chartsOnEngine()) return ts.computeAroon(bars, period);
   if (bars.length < period + 1) return { up: [], down: [] };
   const p = int(period);
   return linesOnBars(bars, { up: `aroon_up(${p})`, down: `aroon_down(${p})` });
@@ -505,21 +493,26 @@ function sidedLine(bars: readonly OhlcBar[], valueExpr: string, trendExpr: strin
 }
 
 export function computeSupertrend(bars: OhlcBar[], period = 10, mult = 3): ts.SupertrendPoint[] {
-  if (!chartsOnEngine()) return ts.computeSupertrend(bars, period, mult);
   const a = `(period=${int(period)}, multiplier=${num(mult)})`;
   return sidedLine(bars, `supertrend_line${a}`, `supertrend${a}`);
 }
 
 export function computePSAR(bars: OhlcBar[], step = 0.02, maxStep = 0.2): ts.PSARPoint[] {
-  if (!chartsOnEngine()) return ts.computePSAR(bars, step, maxStep);
   if (bars.length < 2) return [];
   const a = `(${num(step)}, ${num(maxStep)})`;
   return sidedLine(bars, `sar${a}`, `sar_trend${a}`);
 }
 
 /** Ichimoku's five lines on their own bars (no displacement: the render layer shifts the spans and the lagging line). */
-export function computeIchimoku(bars: OhlcBar[], conv = 9, base = 26, spanB = 52, displacement = 26): ReturnType<typeof ts.computeIchimoku> {
-  if (!chartsOnEngine()) return ts.computeIchimoku(bars, conv, base, spanB, displacement);
+export interface Ichimoku {
+  conversion: DataPoint[];
+  base: DataPoint[];
+  leadA: DataPoint[];
+  leadB: DataPoint[];
+  lagging: DataPoint[];
+  displacement: number;
+}
+export function computeIchimoku(bars: OhlcBar[], conv = 9, base = 26, spanB = 52, displacement = 26): Ichimoku {
   const [c, k, s] = [int(conv), int(base), int(spanB)];
   const r = linesOnBars(bars, {
     conversion: `ichimoku_conversion(periods=${c})`,
@@ -532,7 +525,6 @@ export function computeIchimoku(bars: OhlcBar[], conv = 9, base = 26, spanB = 52
 }
 
 export function computeTTMSqueeze(bars: OhlcBar[], length = 20, bbMult = 2, kcMult = 1.5): quant.TtmSqueeze {
-  if (!chartsOnEngine()) return quant.computeTTMSqueeze(bars, length, bbMult, kcMult);
   const out: quant.TtmSqueeze = { mom: [], sqzOn: [] };
   const b = barsOf(bars);
   if (b.times.length < 2 * length || length < 3) return out;
@@ -566,7 +558,6 @@ export function computePercentRankBands(
   bars: OhlcBar[], window: number, pHi: number, pMid: number, pLo: number, method: "linear" | "nearest",
   smooth?: { srcType?: quant.SmoothType; srcLen?: number; outType?: quant.SmoothType; outLen?: number },
 ): quant.PercentRankBands {
-  if (!chartsOnEngine()) return quant.computePercentRankBands(bars, window, pHi, pMid, pLo, method, smooth);
   const out: quant.PercentRankBands = { pr: [], srcN: [], hiN: [], midN: [], loN: [], hiRaw: [], midRaw: [], loRaw: [] };
   const src = smoothLine(closesOf(bars.map((b) => ({ time: b.time, value: b.close }))), smooth?.srcType, smooth?.srcLen ?? 5);
   if (src.values.length < window || window < 5) return out;
@@ -600,7 +591,6 @@ export function computePercentRankBands(
 
 /** The autocorrelation of a pane's own line with itself `lag` bars back, over `window` values. */
 export function rollingAutocorrOfSeries(series: DataPoint[], lag = 1, window = 63): DataPoint[] {
-  if (!chartsOnEngine()) return ts.rollingAutocorrOfSeries(series, lag, window);
   if (window - lag < 5 || series.length < window) return [];
   return onCloses(series, `autocorr(lag=${int(lag)}, timeperiod=${int(window)}, source='level')`);
 }
@@ -611,7 +601,6 @@ export function rollingAutocorrOfSeries(series: DataPoint[], lag = 1, window = 6
  *  td_setup counts, its 9 perfected where td_perfection says, and a countdown marker on each bar the countdown moved. A
  *  completed setup restarts the countdown (and ends the other side's), and a 13 ends it. */
 export function computeTDSequential(bars: OhlcBar[], signalsOnly = 0, aggressive = 0, combo = 0, deferral = 0): quant.TDMarker[] {
-  if (!chartsOnEngine()) return quant.computeTDSequential(bars, signalsOnly, aggressive, combo, deferral);
   const b = barsOf(bars);
   const n = b.times.length;
   if (n < 6) return [];
@@ -679,8 +668,7 @@ function macdSrLines(closes: readonly number[], c: macdSr.MacdSrConfig): { macd:
 }
 
 /** MACD S/R's oscillator: the MACD and signal lines and their crosses, as macdSrLevels' macdCrosses. */
-export function macdCrosses(closes: number[], cfg: macdSr.MacdSrConfig): ReturnType<typeof macdSr.macdCrosses> {
-  if (!chartsOnEngine()) return macdSr.macdCrosses(closes, cfg);
+export function macdCrosses(closes: number[], cfg: macdSr.MacdSrConfig): { macd: number[]; signal: number[]; crosses: macdSr.MacdSrCross[] } {
   return macdSrLines(closes, macdSr.normalizeMacdSrConfig(cfg));
 }
 
@@ -712,7 +700,6 @@ function macdSrBook(bars: macdSr.MacdSrBars, c: macdSr.MacdSrConfig, tf: macdSr.
 
 /** MACD S/R on the chart's own bars, as macdSrLevels' computeMacdSr. */
 export function computeMacdSr(bars: macdSr.MacdSrBars, cfg?: Partial<macdSr.MacdSrConfig> | null, tf: macdSr.MacdSrTf = "chart"): macdSr.MacdSrOut {
-  if (!chartsOnEngine()) return macdSr.computeMacdSr(bars, cfg, tf);
   const c = macdSr.normalizeMacdSrConfig(cfg);
   return { tf, ...macdSrLines(bars.closes, c), ...macdSrBook(bars, c, tf) };
 }
@@ -720,7 +707,6 @@ export function computeMacdSr(bars: macdSr.MacdSrBars, cfg?: Partial<macdSr.Macd
 /** A higher timeframe's MACD S/R set on the chart's bars, as macdSrLevels' computeMacdSrHtf: the MACD is the higher
  *  bars' (macdSrLevels' resampleToTf makes them), the levels the engine's book on the chart's bars. */
 export function computeMacdSrHtf(times: (string | number)[], bars: macdSr.MacdSrBars, tf: Exclude<macdSr.MacdSrTf, "chart">, cfg?: Partial<macdSr.MacdSrConfig> | null): macdSr.MacdSrOut {
-  if (!chartsOnEngine()) return macdSr.computeMacdSrHtf(times, bars, tf, cfg);
   const c = macdSr.normalizeMacdSrConfig(cfg);
   const h = macdSr.resampleToTf(times, bars, tf);
   const { macd, signal, crosses } = macdSrLines(h.closes, c);
@@ -743,7 +729,6 @@ export function computeMacdSrMtf(
   tfs: Exclude<macdSr.MacdSrTf, "chart">[],
   chartFreq: macdSr.BarFrequency = macdSr.inferBarFrequency(times),
 ): macdSr.MacdSrOut[] {
-  if (!chartsOnEngine()) return macdSr.computeMacdSrMtf(times, bars, cfg, tfs, chartFreq);
   const out: macdSr.MacdSrOut[] = [];
   const seen = new Set<string>();
   for (const tf of tfs) {
@@ -757,19 +742,8 @@ export function computeMacdSrMtf(
 /** Charts' MA Slope: the moving average's change over `lookback` bars, per bar, in basis points of the average
  *  (ma_slope_curve_slope). */
 export function computeMaSlope(bars: OhlcBar[], maType: MaType, period: number, lookback: number): DataPoint[] {
-  // Without curvature's events, as the TypeScript below: the slope doesn't read them.
-  if (chartsOnEngine()) return onBars(bars, `ma_slope_curve_slope(period=${int(period)}, ma_type='${maType}', slope_lookback=${int(lookback)}, detect_curvature=False)`);
-  const { slope } = tsMaSlopeSeries(bars.map((b) => b.close), {
-    ...defaultMaSlopeParams(maType, period),
-    slopeLookback: lookback,
-    detectCurvature: false,
-  }, { highs: bars.map((b) => b.high), lows: bars.map((b) => b.low) });
-  const out: DataPoint[] = [];
-  for (let i = 0; i < bars.length; i++) {
-    const v = slope[i];
-    if (v != null && Number.isFinite(v)) out.push({ time: String(bars[i].time), value: v });
-  }
-  return out;
+  // Without curvature's events: the slope doesn't read them.
+  return onBars(bars, `ma_slope_curve_slope(period=${int(period)}, ma_type='${maType}', slope_lookback=${int(lookback)}, detect_curvature=False)`);
 }
 
 // ── Both HARSIs, Indicator Response, the Trend Template (step 3 part 2, batch C) ──
@@ -803,7 +777,6 @@ const count = (x: number): string => String(Math.max(0, Math.round(Number.isFini
  *  made when the first is read: apart, the four calls built the candles four times and cost the HARSI optimizer three
  *  times the TypeScript's single pass. */
 export function harsiCompute(closes: number[], highs: number[], lows: number[], opts: Record<string, any> = {}): harsiTs.HarsiOutput {
-  if (!chartsOnEngine()) return harsiTs.harsiCompute(closes, highs, lows, opts);
   const { candleLength = 14, candleSmoothing = 1, rsiLength = 7, rsiSmoothed = true, stochLength = 14, smoothK = 3, smoothD = 3, stochFit = 80 } = opts;
   const n = closes.length;
   // As harsiCompute: nothing at all on fewer bars than its longest length and two.
@@ -834,7 +807,6 @@ export function harsiCompute(closes: number[], highs: number[], lows: number[], 
 /** "HARSI (alert version)" (lib/harsiAlert harsiAlert): the engine's own HARSI, harsi_open, _high, _low and _close
  *  for the candles, harsi_rsi, harsi_ma and harsi_flip, each drawn from the bar it is real on (harsiAlertStarts). */
 export function harsiAlert(bars: readonly { high: number; low: number; close: number }[], o: harsiAlertTs.HarsiAlertOptions): harsiAlertTs.HarsiAlert {
-  if (!chartsOnEngine()) return harsiAlertTs.harsiAlert(bars, o);
   const n = bars.length;
   const starts = harsiAlertTs.harsiAlertStarts(n, o);
   const none = () => new Array<number | null>(n).fill(null);
@@ -880,21 +852,18 @@ const responseBars = (bars: readonly OhlcBar[]): EngineBars => everyBar(bars.len
 /** Indicator Response's input (lib/responseAnalog resolveResponseInput): the indicator the legs are read on, as the
  *  engine computes it (no reading in its warm-up or where E1 leaves it none). */
 export function resolveResponseInput(bars: OhlcBar[], source: number, period: number): (number | null)[] {
-  if (!chartsOnEngine()) return resp.resolveResponseInput(bars, source, period);
   return nullable(bars.length, run(responseInput(source, period), responseBars(bars)));
 }
 
 /** One of Indicator Response's lines (lib/responseAnalog computeResponseAnalogOnBars(…)[key]): ind_response_pctile and
  *  its family, on the input the engine computes. */
 export function responseAnalogLine(bars: OhlcBar[], source: number, period: number, p: resp.ResponseAnalogParams, key: ResponseLine): (number | null)[] {
-  if (!chartsOnEngine()) return resp.computeResponseAnalogOnBars(bars, source, period, p)[key];
   return nullable(bars.length, run(`${RESPONSE_FN[key]}(${responseInput(source, period)}, ${responseArgs(p)})`, responseBars(bars)));
 }
 
 /** Indicator Response's lines (lib/responseAnalog computeResponseAnalogOnBars, without the reversal it used): each one
  *  the engine's own call, computed when it is first read, so a screen reading three pays for three. */
 export function computeResponseAnalogOnBars(bars: OhlcBar[], source: number, period: number, p: resp.ResponseAnalogParams): Omit<resp.ResponseAnalogOut, "reversal"> {
-  if (!chartsOnEngine()) return resp.computeResponseAnalogOnBars(bars, source, period, p);
   const memo = new Map<ResponseLine, (number | null)[]>();
   const get = (key: ResponseLine) => {
     let v = memo.get(key);
@@ -911,10 +880,6 @@ export function computeResponseAnalogOnBars(bars: OhlcBar[], source: number, per
 export function responseAnalogDetailOnBars(
   bars: OhlcBar[], source: number, period: number, p: resp.ResponseAnalogParams, at = -1,
 ): Pick<resp.ResponseAnalogDetail, "bar" | "dir" | "legStart" | "move" | "pricePct" | "pctile" | "analogs"> | null {
-  if (!chartsOnEngine()) {
-    const d = resp.responseAnalogDetailAt(resp.resolveResponseInput(bars, source, period), bars.map((b) => b.close), p, at);
-    return d && d.dir !== 0 && d.legStart >= 0 ? d : null;
-  }
   const got = records(`ind_response_legs(${responseInput(source, period)}, ${responseArgs(p)}, at=${Math.round(at)})`, responseBars(bars));
   if (!got || got.width < 6 || got.rows.length < got.width) return null;
   const { rows, width } = got;
@@ -929,7 +894,6 @@ export function responseAnalogDetailOnBars(
 /** The Trend Template's count of its 7 price criteria per bar (lib/trendTemplate trendTemplateHistory): trend_template,
  *  told its frame. */
 export function trendTemplateHistory(bars: trend.TrendBar[], frame: trend.TrendFrame, params: trend.TrendTemplateParams = trend.TREND_TEMPLATE_DEFAULTS): (number | null)[] {
-  if (!chartsOnEngine()) return trend.trendTemplateHistory(bars, frame, params);
   const n = bars.length;
   if (!n) return [];
   // Without a high and low on every bar it reads the closes, as Charts' does: the engine is sent the gaps.
@@ -953,7 +917,6 @@ function lineBars(data: readonly DataPoint[], volume?: readonly DataPoint[]): Ba
 /** OBV of a line: each bar's volume, or 1 a bar without volume, added on an up close and taken on a down one. It is
  *  Charts' OBV (obvLine), which starts at the first bar's volume as TA-Lib's does; the TypeScript here started at 0. */
 export function computeOBV(data: DataPoint[], volume?: DataPoint[]): DataPoint[] {
-  if (!chartsOnEngine()) return ts.computeOBV(data, volume);
   if (data.length < 2) return [];
   const b = lineBars(data, volume);
   return line(b.times, run("obv", b.bars));
@@ -961,7 +924,6 @@ export function computeOBV(data: DataPoint[], volume?: DataPoint[]): DataPoint[]
 
 /** The pairs MiniChart's VWAP: anchored at the first bar, so with no volume the line's running average. */
 export function computeVWAP(data: DataPoint[], volume?: DataPoint[]): DataPoint[] {
-  if (!chartsOnEngine()) return ts.computeVWAP(data, volume);
   const b = lineBars(data, volume);
   return b.times.length ? line(b.times, run("anchored_vwap", b.bars)) : [];
 }
@@ -977,13 +939,11 @@ export const stochLines = (bars: OhlcBar[], kPeriod: number, dPeriod: number): {
 const volumeOrOnes = (bars: readonly OhlcBar[]): number[] => candle.volumesOf(bars) ?? bars.map(() => 1);
 
 export function obvLine(bars: readonly OhlcBar[]): { line: DataPoint[]; volume: boolean } {
-  if (!chartsOnEngine()) return candle.obvLine(bars);
   const b = barsOf(bars, volumeOrOnes(bars));
   return { line: b.times.length ? line(b.times, run("obv", b.bars)) : [], volume: candle.hasVolume(bars) };
 }
 
 export function vwapLine(bars: readonly OhlcBar[], period = candle.VWAP_PERIOD): { line: DataPoint[]; volume: boolean } {
-  if (!chartsOnEngine()) return candle.vwapLine(bars, period);
   const b = barsOf(bars, volumeOrOnes(bars));
   return { line: b.times.length ? line(b.times, run(`vwap(${int(period)})`, b.bars)) : [], volume: candle.hasVolume(bars) };
 }
@@ -1007,7 +967,6 @@ export function wilderRSI(values: number[], period = 14): (number | null)[] {
   const n = values.length;
   const f = firstValue(values);
   if (f > 0) return f >= n ? none(n) : padded(f, wilderRSI(values.slice(f), period));
-  if (!chartsOnEngine()) return tsWilderRSI(values, period);
   if (!(period >= 1) || n < period + 1) return none(n);
   return nullable(n, run(`rsi(${int(period)})`, rsiChanges(values, period)));
 }
@@ -1038,44 +997,43 @@ function maOf(type: MaType, values: number[], period: number, opts?: MaOptions):
   return period >= 1 ? computeMaByType(values, period, type, opts) : none(values.length);
 }
 export function smaSeries(values: number[], period: number): (number | null)[] {
-  return chartsOnEngine() || gapped(values) ? maOf("SMA", values, period) : maTs.smaSeries(values, period);
+  return maOf("SMA", values, period);
 }
 export function emaSeries(values: number[], period: number): (number | null)[] {
-  return chartsOnEngine() || gapped(values) ? maOf("EMA", values, period) : maTs.emaSeries(values, period);
+  return maOf("EMA", values, period);
 }
 export function wmaSeries(values: number[], period: number): (number | null)[] {
-  return chartsOnEngine() || gapped(values) ? maOf("WMA", values, period) : maTs.wmaSeries(values, period);
+  return maOf("WMA", values, period);
 }
 export function hmaSeries(values: number[], period: number): (number | null)[] {
-  return chartsOnEngine() || gapped(values) ? maOf("HMA", values, period) : maTs.hmaSeries(values, period);
+  return maOf("HMA", values, period);
 }
 export function demaSeries(values: number[], period: number): (number | null)[] {
-  return chartsOnEngine() || gapped(values) ? maOf("DEMA", values, period) : maTs.demaSeries(values, period);
+  return maOf("DEMA", values, period);
 }
 export function temaSeries(values: number[], period: number): (number | null)[] {
-  return chartsOnEngine() || gapped(values) ? maOf("TEMA", values, period) : maTs.temaSeries(values, period);
+  return maOf("TEMA", values, period);
 }
 export function kamaSeries(values: number[], period: number): (number | null)[] {
-  return chartsOnEngine() || gapped(values) ? maOf("KAMA", values, period) : maTs.kamaSeries(values, period);
+  return maOf("KAMA", values, period);
 }
 /** FRAMA reads the highs and lows only (its price is their midpoint). */
 export function framaSeries(highs: number[], lows: number[], period: number, fc = 1, sc = 198): (number | null)[] {
   const mid = highs.map((h, i) => (h + lows[i]) / 2);
-  if (!chartsOnEngine() && !gapped(mid)) return maTs.framaSeries(highs, lows, period, fc, sc);
   return maOf("FRAMA", mid, period, { highs, lows, framaFC: fc, framaSC: sc });
 }
 /** T3 on `source` when given (the (H+L+2C)/4 blend), else on `values`. */
 export function t3Series(values: number[], period: number, volumeFactor = 0.7, source?: number[]): (number | null)[] {
-  return chartsOnEngine() || gapped(source ?? values) ? maOf("T3", source ?? values, period, { t3VolumeFactor: volumeFactor }) : maTs.t3Series(values, period, volumeFactor, source);
+  return maOf("T3", source ?? values, period, { t3VolumeFactor: volumeFactor });
 }
 export function almaSeries(values: number[], period: number, offset = 0.85, sigma = 6): (number | null)[] {
-  return chartsOnEngine() || gapped(values) ? maOf("ALMA", values, period, { almaOffset: offset, almaSigma: sigma }) : maTs.almaSeries(values, period, offset, sigma);
+  return maOf("ALMA", values, period, { almaOffset: offset, almaSigma: sigma });
 }
 export function lsmaSeries(values: number[], period: number, offset = 0): (number | null)[] {
-  return chartsOnEngine() || gapped(values) ? maOf("LSMA", values, period, { lsmaOffset: offset }) : maTs.lsmaSeries(values, period, offset);
+  return maOf("LSMA", values, period, { lsmaOffset: offset });
 }
 export function slsmaSeries(values: number[], period: number, offset = 0): (number | null)[] {
-  return chartsOnEngine() || gapped(values) ? maOf("SLSMA", values, period, { lsmaOffset: offset }) : maTs.slsmaSeries(values, period, offset);
+  return maOf("SLSMA", values, period, { lsmaOffset: offset });
 }
 
 /** Index-timed bars for Charts' TypeScript, which reads OHLC objects. */
@@ -1086,11 +1044,6 @@ export function ewoSeries(highs: number[], lows: number[], fast: number, slow: n
   const mid = f64(n, (i) => (highs[i] + lows[i]) / 2);
   const f = firstValue(mid);
   if (f > 0) return f >= n ? none(n) : padded(f, ewoSeries(highs.slice(f), lows.slice(f), fast, slow));
-  if (!chartsOnEngine()) {
-    const m = Array.from(mid);
-    const f = maTs.smaSeries(m, fast), sl = maTs.smaSeries(m, slow);
-    return m.map((_, i) => (f[i] != null && sl[i] != null ? (f[i] as number) - (sl[i] as number) : null));
-  }
   if (!(fast >= 1 && slow >= 1)) return none(n);
   // HL2 sent as the closes: the same two averages, a fifth of the copying.
   return nullable(n, run(`ewo(sma1_length=${int(fast)}, sma2_length=${int(slow)}, source='Close', use_percent=false)`, mid));
@@ -1122,7 +1075,6 @@ export function atrSeries(h: number[], l: number[], c: number[], period = 14): (
   const n = c.length;
   const f = firstValue(c);
   if (f > 0) return f >= n ? none(n) : padded(f, atrSeries(h.slice(f), l.slice(f), c.slice(f), period));
-  if (!chartsOnEngine()) return byIndex(n, ts.computeATRFromOHLC(indexBars(h, l, c), period));
   if (!(period >= 1) || n <= period) return none(n);
   return nullable(n, run(`atr(${int(period)})`, hlcBars(h, l, c)));
 }
@@ -1136,10 +1088,6 @@ export function stochSeries(h: number[], l: number[], c: number[], kPeriod = 14,
     if (f >= n) return { k: none(n), d: none(n) };
     const r = stochSeries(h.slice(f), l.slice(f), c.slice(f), kPeriod, dPeriod, slowing);
     return { k: padded(f, r.k), d: padded(f, r.d) };
-  }
-  if (!chartsOnEngine()) {
-    const s = ts.computeSlowStochastic(indexBars(h, l, c), kPeriod, dPeriod, slowing);
-    return { k: byIndex(n, s.k), d: byIndex(n, s.d) };
   }
   const a = `(${int(kPeriod)}, ${int(slowing)}, ${int(dPeriod)})`;
   const bars = hlcBars(h, l, c);
@@ -1170,7 +1118,6 @@ function barColumns(n: number, r: { width: number; rows: Float64Array } | null, 
 /** The colour of Heikin-Ashi candles drawn on a line itself (lib/harsi harsiCandleColors): 1 green, 0 red, null before
  *  the line has two values; a tie keeps the colour. line_ha_colors. */
 export function harsiCandleColors(line: (number | null)[]): (0 | 1 | null)[] {
-  if (!chartsOnEngine()) return harsiTs.harsiCandleColors(line);
   const n = line.length;
   if (!n) return [];
   const v = f64(n, (i) => {
@@ -1184,7 +1131,6 @@ export function harsiCandleColors(line: (number | null)[]): (0 | 1 | null)[] {
  *  HARSI deciles' live week): `periodOfBar` numbers each bar's period, as weeklyBarsFromDaily's weekOfBar.
  *  harsi_charts_rsi_live, with no reading where the price is frozen (E1), as harsi_charts_rsi on the periods' bars. */
 export function harsiLiveRsi(closes: number[], highs: number[], lows: number[], periodOfBar: ArrayLike<number>, period: number): (number | null)[] {
-  if (!chartsOnEngine()) return harsiTs.harsiLiveRsi(closes, highs, lows, periodOfBar, period);
   const n = closes.length;
   if (!n) return [];
   const bars: EngineBars = { open: f64(n, (i) => closes[i]), high: f64(n, (i) => highs[i]), low: f64(n, (i) => lows[i]), close: f64(n, (i) => closes[i]), volume: new Float64Array(n) };
@@ -1195,7 +1141,6 @@ export function harsiLiveRsi(closes: number[], highs: number[], lows: number[], 
 export function tvaCompute(input: tvaTs.TvaInput): tvaTs.TvaOutput;
 export function tvaCompute(closes: number[], volumes: number[], p1?: number, p2?: number, p3?: number): tvaTs.TvaOutput;
 export function tvaCompute(closesOrInput: number[] | tvaTs.TvaInput, volumes?: number[], p1?: number, p2?: number, p3?: number): tvaTs.TvaOutput {
-  if (!chartsOnEngine()) return Array.isArray(closesOrInput) ? tvaTs.tvaCompute(closesOrInput, volumes ?? [], p1, p2, p3) : tvaTs.tvaCompute(closesOrInput);
   const closes = Array.isArray(closesOrInput) ? closesOrInput : closesOrInput.closes;
   const vols: number[] = (Array.isArray(closesOrInput) ? volumes : closesOrInput.volumes) ?? [];
   const length: number = Array.isArray(closesOrInput) ? p1 ?? 15 : closesOrInput.period ?? 15;
@@ -1239,7 +1184,6 @@ function valuesOf(n: number, a: ArrayLike<number>): Float64Array {
  *  reads its closes for them, without volume zeros, and without opens its own (HARSI's (H+L+C)/3, the gap's close);
  *  the benchmark's closes are the record's extra. */
 export function computeFeatures(input: setupsTs.FeatureComputeInput | string[], featureIds?: any): Record<string, number[]> {
-  if (!chartsOnEngine()) return setupsTs.computeFeatures(input, featureIds);
   let ids: string[];
   let ctx: setupsTs.FeatureComputeInput;
   if (Array.isArray(input)) {
@@ -1289,7 +1233,6 @@ function rowColumn(n: number, r: { width: number; rows: Float64Array }, k: numbe
 /** The MA Slope engine's whole reading (lib/maSlope computeMaSlopeSeries, same arguments and shape): the average, its
  *  normalised slope, the slope's change, and its turns, in one call, ma_slope_series. */
 export function computeMaSlopeSeries(closes: number[], params: MaSlopeParams, opts?: { highs?: number[]; lows?: number[] }): MaSlopeSeries {
-  if (!chartsOnEngine()) return tsMaSlopeSeries(closes, params, opts);
   const n = closes.length;
   const bars = everyBar(n, (i) => closes[i], opts?.highs ? (i) => opts.highs![i] : undefined, opts?.lows ? (i) => opts.lows![i] : undefined);
   const expr = `ma_slope_series(period=${int(params.period)}, ma_type='${params.maType}', slope_lookback=${int(params.slopeLookback)}, ` +
@@ -1317,14 +1260,14 @@ export function computeMaSlopeSeries(closes: number[], params: MaSlopeParams, op
 /** Grade the last bar of `bars` against the Trend Template (lib/trendTemplate gradeTrendTemplate, same arguments): its
  *  averages and 52-week range are the engine's, trend_template_parts, the numbers trend_template counts. */
 export function gradeTrendTemplate(bars: trend.TrendBar[], frame: trend.TrendFrame, params: trend.TrendTemplateParams = trend.TREND_TEMPLATE_DEFAULTS, rs: number | null = null): trend.TrendGrade {
-  if (!chartsOnEngine() || !bars.length) return trend.gradeTrendTemplate(bars, frame, params, rs);
   const n = bars.length;
   const closes = bars.map((b) => b.close);
   const usesHighLow = bars.every((b) => Number.isFinite(b.high) && Number.isFinite(b.low));
   // Without a high and low on every bar it reads the closes, as Charts' does: the engine is sent the gaps.
   const c = f64(n, (i) => closes[i]);
   const b: EngineBars = { open: c, close: c, volume: new Float64Array(n), high: f64(n, (i) => bars[i].high ?? NaN), low: f64(n, (i) => bars[i].low ?? NaN) };
-  const [fast, mid, slow, low52, high52] = barColumns(n, records(`trend_template_parts(frame='${frame}')`, b), true);
+  // No bars: the grade says so without reading the lines.
+  const [fast, mid, slow, low52, high52] = barColumns(n, n ? records(`trend_template_parts(frame='${frame}')`, b) : null, true);
   return trend.gradeTrendTemplateOn({
     closes,
     highs: usesHighLow ? bars.map((x) => x.high as number) : closes,
@@ -1352,31 +1295,16 @@ export function kernelExpr(r: KernelRead): string {
 }
 
 /** A kernel reading's line on each of many series (Pair Rank's pairs), NaN where there is none: the engine's, in as few
- *  calls as fit (engineBatchCloses through its memory), when the engine is on in this thread, else Charts' TypeScript.
- *  A series the engine can't read (too short for the period) is all NaN, as the TypeScript leaves it empty. */
+ *  calls as fit (engineBatchCloses through its memory). A series the engine can't read (too short for the period) is all
+ *  NaN. A thread without the engine can't score: Pair Rank's workers and Daily and Direction Ranks' jobs start it first. */
 export function kernelLines(r: KernelRead, xs: Float64Array[]): Float64Array[] {
   if (!xs.length) return [];
-  if (chartsOnEngine()) {
-    const expr = kernelExpr(r);
-    try {
-      return engineBatchCloses(expr, xs, () => {});
-    } catch (e) {
-      refuse(expr, e);
-    }
+  if (!chartsOnEngine()) throw new Error("Pair Rank's readings need the indicator engine, which isn't on in this thread");
+  const expr = kernelExpr(r);
+  try {
+    return engineBatchCloses(expr, xs, () => {});
+  } catch (e) {
+    refuse(expr, e);
+    return xs.map((x) => new Float64Array(x.length).fill(Number.NaN));
   }
-  return xs.map((x) => kernelLineTs(r, x));
-}
-
-function kernelLineTs(r: KernelRead, x: Float64Array): Float64Array {
-  const n = x.length, out = new Float64Array(n).fill(Number.NaN);
-  const values = Array.from(x);
-  const put = (line: (number | null)[]) => line.forEach((v, i) => { if (v != null) out[i] = v; });
-  if (r.kind === "rsi") put(tsWilderRSI(values, r.len));
-  else if (r.kind === "sma") put(maTs.smaSeries(values, r.len));
-  else {
-    const at = new Map<string | number, number>();
-    const data = values.map((value, i) => { at.set(i, i); return { time: i as unknown as DataPoint["time"], value }; });
-    for (const p of ts.computeMACD(data, r.fast, r.slow, r.signal).histogram) out[at.get(p.time as unknown as number)!] = p.value;
-  }
-  return out;
 }

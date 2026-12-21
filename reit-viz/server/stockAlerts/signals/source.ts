@@ -9,6 +9,7 @@ import { isRead, SignalReadStore } from "./reads";
 import { trendReader, type DailyCloses, type TrendOf } from "./trend";
 import { readCachedPrices } from "../../yahooPrices";
 import { toChartSymbol } from "@shared/alertSymbols";
+import { engineOnNode } from "../../engine";
 
 const FRESH_MS = 60_000;
 
@@ -46,6 +47,8 @@ export async function trendAtFire(book: SignalBookData, id: string): Promise<Tre
   const at = book.signals.findIndex((s) => s.id === id);
   const names = new Set([...book.live, ...book.replay].flatMap((f) => (f.signal === at ? f.symbol.split("/") : [])));
   if (names.size > TREND_NAMES) return null;
+  // The direction is Pair Rank's scoring, on the indicator engine (lib/engine/charts): on in this thread first.
+  if (!(await engineOnNode())) return null;
   if (!trend || Date.now() - trend.at > TREND_MS) {
     const closes = new Map<string, DailyCloses | null>();
     trend = { at: Date.now(), closes, of: trendReader((t) => closes.get(t) ?? null) };

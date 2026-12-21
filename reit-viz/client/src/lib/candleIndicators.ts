@@ -11,9 +11,11 @@
 // close-only versions: the true range becomes |change in close|, the Stochastic reads the high and low of closes. OBV
 // and VWAP need volume through the last bar. The stored volume stops at the workbook's last day, and the days the daily
 // update adds after it have none; without it each bar counts as one share.
-// Pure, so scripts/indicator-parity-fixture.ts proves what ChartPane draws.
+// The lines are the engine's (lib/engine/charts atrLine, stochLines, obvLine, vwapLine, one-indicator-library step 8);
+// this module keeps what Charts decides around them: which bars an indicator reads, whether they carry volume, and the
+// panel's note.
 
-import { computeATRFromOHLC, computeSlowStochastic, type DataPoint, type OhlcBar } from "./indicators";
+import type { OhlcBar } from "./indicators";
 import { indicatorCandles, keepRatioTag, ratioTagOf } from "./ratioCandles";
 
 type Pt = { time: string | number; value: number };
@@ -62,44 +64,8 @@ export function volumesOf(bars: readonly OhlcBar[]): number[] | null {
   return bars.map((b) => (Number.isFinite(b.volume) ? (b.volume as number) : 0));
 }
 
-export const atrLine = (bars: OhlcBar[], period: number): DataPoint[] => computeATRFromOHLC(bars, period);
-
-export const stochLines = (bars: OhlcBar[], kPeriod: number, dPeriod: number): { k: DataPoint[]; d: DataPoint[] } =>
-  computeSlowStochastic(bars, kPeriod, dPeriod, 1);
-
-/** OBV: a running total, so its level depends on the first bar read; the engine starts at its own load window. */
-export function obvLine(bars: readonly OhlcBar[]): { line: DataPoint[]; volume: boolean } {
-  const vol = volumesOf(bars);
-  const v = vol ?? bars.map(() => 1);
-  const line: DataPoint[] = [];
-  let obv = v[0];
-  for (let i = 0; i < bars.length; i++) {
-    if (i > 0 && bars[i].close > bars[i - 1].close) obv += v[i];
-    else if (i > 0 && bars[i].close < bars[i - 1].close) obv -= v[i];
-    line.push({ time: bars[i].time, value: obv });
-  }
-  return { line, volume: hasVolume(bars) };
-}
-
 /** The default period of the engine's `vwap`. */
 export const VWAP_PERIOD = 20;
-
-/** Rolling VWAP of (H+L+C)/3; no reading where the window traded nothing (the engine's NaN). */
-export function vwapLine(bars: readonly OhlcBar[], period = VWAP_PERIOD): { line: DataPoint[]; volume: boolean } {
-  const vol = volumesOf(bars);
-  const line: DataPoint[] = [];
-  for (let i = period - 1; i < bars.length; i++) {
-    let pv = 0;
-    let vs = 0;
-    for (let j = i - period + 1; j <= i; j++) {
-      const w = vol ? vol[j] : 1;
-      pv += ((bars[j].high + bars[j].low + bars[j].close) / 3) * w;
-      vs += w;
-    }
-    if (vs !== 0) line.push({ time: bars[i].time, value: pv / vs });
-  }
-  return { line, volume: hasVolume(bars) };
-}
 
 /** The series title's note for a line read without what it needs. */
 export function sourceNote(candles: boolean, needsVolume: boolean, volume: boolean): string {

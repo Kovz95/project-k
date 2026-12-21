@@ -5,11 +5,15 @@
 //
 // Run: npx tsx scripts/study-ma-pairs.ts <prices.json> <out.json> [D|W]
 import fs from "fs";
-import { computeMaByType, type MaType } from "../client/src/lib/maEngine";
-import { harsiCompute } from "../client/src/lib/harsi";
-import { computeADX, type OhlcBar } from "../client/src/lib/indicators";
+import type { MaType } from "../client/src/lib/maEngine";
+import { computeADX, computeMaByType, harsiCompute } from "../client/src/lib/engine/charts";
+import type { OhlcBar } from "../client/src/lib/indicators";
 import { ownHistoryDeciles } from "../client/src/lib/harsiDeciles";
 import { isoWeekOf, weeklyBarsFromDaily, projectCompletedWeeks } from "../client/src/lib/completedWeeks";
+import { engineOnNode } from "../server/engine";
+
+// Indicators are the alert engine's (client/src/lib/engine/charts): they compute only where it is on.
+await engineOnNode();
 
 const [, , PRICES = "prices.json", OUT = "pairs-out.json", FREQ_ARG = "D"] = process.argv;
 // D = daily bars + daily MAs; W = weekly bars + weekly MAs; DW = daily bars vs the last

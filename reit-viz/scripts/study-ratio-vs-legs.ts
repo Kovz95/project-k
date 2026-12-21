@@ -4,8 +4,12 @@
 // 2) Forward spreads at month-ends (entry next close) for leg-based vs ratio-only rules, pre / post 2021.
 import fs from "fs";
 import { buildWeekAxis, prepareLeg, monthEnds, SETUPS_DEFAULTS, type LegBars } from "../client/src/lib/pairSetups";
-import { computeMaByType } from "../client/src/lib/maEngine";
+import { computeMaByType } from "../client/src/lib/engine/charts";
 import { weeklyBarsFromDaily, projectCompletedWeeks } from "../client/src/lib/completedWeeks";
+import { engineOnNode } from "../server/engine";
+
+// Indicators are the alert engine's (client/src/lib/engine/charts): they compute only where it is on.
+await engineOnNode();
 
 const cfg = SETUPS_DEFAULTS; // EMA 50 daily, EMA 20 weekly, 63-day return
 const raw: Record<string, any> = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));

@@ -1,3 +1,7 @@
+// Since one-indicator-library step 8 (2026-12-21) this module keeps the Trend Template's frames, settings, labels and
+// relative strength; the indicator itself is the alert engine's, through lib/engine/charts (gradeTrendTemplate,
+// trendTemplateHistory).
+//
 // Mark Minervini's Trend Template (docs/minervini-trend-template-plan.md).
 // ONE pure, React-free engine shared by the /trend-template page, the Charts
 // indicator, the Universal Screener signal and the nightly alert.
@@ -15,7 +19,6 @@
 //      the chart's pass count) covers the 7 price criteria C1–C7.
 // MAs are simple MAs. Bars scale with the frame (weekly = Minervini's own
 // 10 / 30 / 40-week form). Too little history → criterion `pass: null`, never a fail.
-import { smaSeries } from "@/lib/maEngine";
 import { downsampleOhlc } from "@/lib/chartFrequency";
 import { finishRuleForDates, splitForming, type FinishRule } from "@shared/formingPeriod";
 
@@ -197,20 +200,6 @@ export interface TrendSeries {
 }
 type Series = TrendSeries;
 
-function prepare(bars: TrendBar[], spec: TrendFrameSpec): Series {
-  const closes = bars.map((b) => b.close);
-  const usesHighLow = bars.length > 0 && bars.every((b) => Number.isFinite(b.high) && Number.isFinite(b.low));
-  return {
-    closes,
-    highs: usesHighLow ? bars.map((b) => b.high as number) : closes,
-    lows: usesHighLow ? bars.map((b) => b.low as number) : closes,
-    fast: smaSeries(closes, spec.fast),
-    mid: smaSeries(closes, spec.mid),
-    slow: smaSeries(closes, spec.slow),
-    usesHighLow,
-  };
-}
-
 const pct = (a: number, b: number) => (a / b - 1) * 100;
 const fmt = (v: number | null, dp = 1) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(dp)}%`);
 
@@ -236,28 +225,6 @@ function priceChecks(s: Series, i: number, spec: TrendFrameSpec, p: TrendTemplat
   const c6 = low52 != null && low52 > 0 ? c >= low52 * (1 + p.aboveLowPct / 100) : null;
   const c7 = high52 != null && high52 > 0 ? c >= high52 * (1 - p.withinHighPct / 100) : null;
   return { c1, c2, c3, c4, c5, c6, c7, low52, high52, slPrev };
-}
-
-/** Per-bar count of C1–C7 passing (null before every check can be graded). For the chart. */
-export function trendTemplateHistory(bars: TrendBar[], frame: TrendFrame, params: TrendTemplateParams = TREND_TEMPLATE_DEFAULTS): (number | null)[] {
-  const spec = TREND_FRAMES[frame];
-  const s = prepare(bars, spec);
-  return bars.map((_, i) => {
-    const r = priceChecks(s, i, spec, params);
-    const checks = [r.c1, r.c2, r.c3, r.c4, r.c5, r.c6, r.c7];
-    if (checks.some((x) => x === null)) return null;
-    return checks.filter(Boolean).length;
-  });
-}
-
-/** Grade the LAST bar of `bars` (already in the frame — see toFrameBars). */
-export function gradeTrendTemplate(
-  bars: TrendBar[],
-  frame: TrendFrame,
-  params: TrendTemplateParams = TREND_TEMPLATE_DEFAULTS,
-  rs: number | null = null,
-): TrendGrade {
-  return gradeTrendTemplateOn(prepare(bars, TREND_FRAMES[frame]), bars, frame, params, rs);
 }
 
 /** The grade on a series already computed (the door's, from the engine). */

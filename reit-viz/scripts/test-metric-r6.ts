@@ -23,6 +23,10 @@ import * as MTFE from "../client/src/lib/mtfEngine";
 import * as OLD_MTFC from "./fixtures/metric-r6-old/mtfConditions";
 import * as OLD_MTFE from "./fixtures/metric-r6-old/mtfEngine";
 import { UNIVERSAL_SIGNAL_CATALOG, defaultEnabledSignalIds, type SeriesBundle } from "../client/src/lib/universalSignalCatalog";
+import { engineOnNode } from "../server/engine";
+
+// Indicators are the alert engine's (client/src/lib/engine/charts): they compute only where it is on.
+await engineOnNode();
 
 let fails = 0;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
