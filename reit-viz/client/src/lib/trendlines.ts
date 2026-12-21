@@ -11,7 +11,8 @@
 // ChartPane, Pairs, bandIndicators, keyTechnicals, levelsScreenEngine, wallScan.
 // Pure code (no React) so the sweep workers can load it.
 
-import { computeTvTrendlines, tvLineValueAt, type TvLine, type TvTrendlineConfig } from "@/lib/tvTrendlines";
+import { tvLineValueAt, type TvLine, type TvTrendlineConfig } from "@/lib/tvTrendlines";
+import { computeTvTrendlines } from "@/lib/engine/charts";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 

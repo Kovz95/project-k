@@ -9,7 +9,12 @@
 //    between-anchor violation rejected, pivot confirmation lag, PPnum aging
 //    without a break, tolerance band, adapter + keyTechnicals wiring.
 
-import { computeTvTrendlines, tvLineValueAt, type TvTrendlineConfig } from "@/lib/tvTrendlines";
+import { tvLineValueAt, type TvTrendlineConfig } from "@/lib/tvTrendlines";
+import { computeTvTrendlines } from "@/lib/engine/charts";
+import { engineOnNode } from "./server/engine";
+
+// Charts' Trendlines v2 is the engine's (one-indicator-library step 8 part 2 batch C).
+if (!(await engineOnNode())) throw new Error("the engine didn't start");
 import { detectTrendlines, TrendlinesPanel } from "@/lib/trendlines";
 import { computeKeyTechnicals, walkForwardBreaks, selectKeyDiagonals, lineBreak } from "@/lib/keyTechnicals";
 

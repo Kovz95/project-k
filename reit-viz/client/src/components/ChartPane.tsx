@@ -79,7 +79,8 @@ import {
   chromeOverrides,
   seriesChromeOverride,
 } from "@/lib/indicatorInstances";
-import { computeFractalTrendlines, resampleWeekly, resampleMonthly } from "@/lib/fractalTrendlines";
+import { resampleWeekly, resampleMonthly } from "@/lib/fractalTrendlines";
+import { computeFractalTrendlines } from "@/lib/engine/charts";
 import {
   tagLine, instLinePrefix, collectLines, seriesPoints, pickSourceLine, publishedSig, lineLabel, legacyLineMismatch,
   isRegOverlayType, regOverlayDef, regOverlayTag, regOverlayParams, lineBars,

@@ -33,6 +33,8 @@ import type * as tvaTs from "../tva";
 import type * as adaptive from "../adaptiveModels";
 import type * as fibTs from "../fibAnalysis";
 import type * as basesTs from "../bases";
+import type * as fractalTs from "../fractalTrendlines";
+import { normalizeTvConfig, type TvBars, type TvLine, type TvTrendlineConfig, type TvTrendlines } from "../tvTrendlines";
 import { MAJOR_DEFAULTS, type MajorBars, type MajorCfg, type MajorLevel, type MajorRead, type MajorSide, type MajorSource } from "../majorLevels";
 import * as setupsTs from "../similarSetupsAlgorithms";
 import type { AutocorrSource, DataPoint, OhlcBar } from "../indicators";
@@ -1403,7 +1405,6 @@ export function ownHistoryDeciles(v: readonly (number | null)[], minHistory: num
 }
 // ── Fibonacci, Bases and Major Levels (step 8 part 2, batch B) ─────────────────────────────────────────────────────
 
-/** Values as the engine reads them: a missing one (null, undefined) is NaN, never 0. */
 /** Values as the engine reads them, a missing one NaN (a loop: Float64Array.from with a map function cost Fibonacci's
  *  draw most of a millisecond on 2,500 bars). */
 const f64n = (v: ArrayLike<number | null | undefined>): Float64Array => {
@@ -1575,4 +1576,138 @@ export function majorReadsAt(s: MajorSeries, ms: readonly number[]): (MajorRead 
 /** Levels and the nearest one each side, as known at bar `m` of `s.bars` (default: the last bar). */
 export function majorLevelsAt(s: MajorSeries, m = s.bars.closes.length - 1): MajorRead | null {
   return majorReadsAt(s, [m])[0];
+}
+
+// ── Fractal Trendlines and Trendlines v2 (step 8 part 2, batch C) ──────────────────────────────────────────────────────
+
+/** A number as the condition language writes it: it reads no exponent, so a tiny one is written out in full. */
+const decimal = (x: number): string => {
+  const v = Number.isFinite(x) ? Math.max(-1e20, Math.min(1e20, x)) : 0;
+  const s = String(v);
+  return s.includes("e") ? v.toFixed(40) : s;
+};
+
+interface FractalPivot { bar: number; known: number; price: number; high: boolean }
+const CROSS_KINDS: readonly fractalTs.FractalCrossKind[] = ["cross_above_upper", "cross_below_upper", "cross_above_lower", "cross_below_lower"];
+
+/** The engine's Auto Trendline walk (auto_trendline_events, the one auto_trendline_* read): every pivot with the bar it
+ *  is known at (a pivot at i is known at i + n), and every cross. null where the engine is off. */
+function fractalWalk(high: ArrayLike<number>, low: ArrayLike<number>, close: ArrayLike<number> | undefined, n: number): { pivots: FractalPivot[]; crosses: fractalTs.FractalCross[] } | null {
+  const len = high.length;
+  const c = close ? f64n(close) : new Float64Array(len).fill(NaN);
+  const r = records(`auto_trendline_events(length=${int(n)})`, { open: c, high: f64n(high), low: f64n(low), close: c, volume: new Float64Array(len) });
+  if (!r) return null;
+  const pivots: FractalPivot[] = [], crosses: fractalTs.FractalCross[] = [];
+  const x = r.rows;
+  for (let k = 0; k + r.width <= x.length; k += r.width) {
+    if (x[k] === 0) pivots.push({ bar: x[k + 1], known: x[k + 2], price: x[k + 3], high: x[k + 4] > 0 });
+    else crosses.push({ kind: CROSS_KINDS[x[k + 2]], barIdx: x[k + 1], price: x[k + 3], line: x[k + 2] < 2 ? "upper" : "lower" });
+  }
+  return { pivots, crosses };
+}
+
+/** The line through a side's last two pivots, at bar x: measured from the newer one, as the engine reads it. */
+function fractalLineAt(ps: readonly FractalPivot[], x: number): { slope: number; value: number } {
+  const a = ps[ps.length - 2], b = ps[ps.length - 1];
+  const slope = b.bar === a.bar ? 0 : (b.price - a.price) / (b.bar - a.bar);
+  return { slope, value: b.price + slope * (x - b.bar) };
+}
+
+const FRACTAL_EMPTY = { resistance: null, support: null, pivotHighs: [], pivotLows: [], asOfTime: null } as const;
+
+/** Charts' Fractal Trendlines, from the engine's Auto Trendline (auto_trendline_events): n-bar fractal pivots (a pivot
+ *  high above each of the n bars on either side, strictly; a missing value is no pivot), and the resistance and support
+ *  lines through the last two of each known at the as-of bar (the last bar whose date is on or before `asOfDate`, else
+ *  the last bar), drawn on to the chart's last bar. */
+export function computeFractalTrendlines(bars: fractalTs.FractalBar[], n: number, asOfDate?: string | null): fractalTs.FractalTrendlines {
+  if (!Array.isArray(bars) || bars.length === 0 || !Number.isFinite(n) || n < 1) {
+    return { ...FRACTAL_EMPTY, pivotHighs: [], pivotLows: [], n: Number.isFinite(n) ? n : 0 };
+  }
+  let cutoff = bars.length - 1;
+  if (asOfDate) {
+    let idx = -1;
+    for (let i = 0; i < bars.length; i++) {
+      if (bars[i].time <= asOfDate) idx = i;
+      else break;
+    }
+    if (idx < 0) return { ...FRACTAL_EMPTY, pivotHighs: [], pivotLows: [], n };
+    cutoff = idx;
+  }
+  const walk = fractalWalk(bars.map((b) => b.high), bars.map((b) => b.low), undefined, n);
+  if (!walk) return { ...FRACTAL_EMPTY, pivotHighs: [], pivotLows: [], n };
+  const highs: FractalPivot[] = [], lows: FractalPivot[] = [];
+  for (const p of walk.pivots) if (p.known <= cutoff) (p.high ? highs : lows).push(p);
+  const last = bars.length - 1;
+  const point = (p: FractalPivot) => ({ time: bars[p.bar].time, value: p.price });
+  const line = (ps: FractalPivot[], kind: "resistance" | "support"): fractalTs.FractalLine | null => {
+    if (ps.length < 2) return null;
+    const { slope, value } = fractalLineAt(ps, last);
+    const pivots = [point(ps[ps.length - 2]), point(ps[ps.length - 1])];
+    // The two pivots, then the line on to the chart's last bar (past the as-of bar: does later price respect it?).
+    return { kind, points: [...pivots, { time: bars[last].time, value }], pivots, slopePerBar: slope };
+  };
+  return {
+    resistance: line(highs, "resistance"),
+    support: line(lows, "support"),
+    pivotHighs: highs.map(point),
+    pivotLows: lows.map(point),
+    asOfTime: bars[cutoff].time,
+    n,
+  };
+}
+
+/** The line Fractal Trendlines draws on a chart ending at each bar, at that bar (null before two pivots are known):
+ *  computeFractalTrendlines(bars up to t, n)'s line at its last point, for every t at once. */
+export function fractalLineSeries(bars: fractalTs.FractalBar[], n: number, side: "resistance" | "support"): (number | null)[] {
+  const out: (number | null)[] = bars.map(() => null);
+  const walk = bars.length && Number.isFinite(n) && n >= 1 ? fractalWalk(bars.map((b) => b.high), bars.map((b) => b.low), undefined, n) : null;
+  if (!walk) return out;
+  const piv = walk.pivots.filter((p) => p.high === (side === "resistance"));
+  let k = 0; // pivots known by bar t
+  for (let t = 0; t < bars.length; t++) {
+    while (k < piv.length && piv[k].known <= t) k++;
+    if (k >= 2) out[t] = fractalLineAt(piv.slice(k - 2, k), t).value;
+  }
+  return out;
+}
+
+/** Fractal Trendlines replayed bar by bar (the Auto-Trendline backtest and its nightly alert): the engine's crosses of
+ *  the close over the line through the last two pivots known at each bar, oldest first (on a bar, the resistance line's
+ *  first). The engine's auto_trendline_break_up is cross_above_upper, its _break_down cross_below_lower. */
+export function computeFractalCrosses(bars: fractalTs.FractalCrossBar[], n: number): fractalTs.FractalCross[] {
+  const len = Array.isArray(bars) ? bars.length : 0;
+  const win = Math.max(1, Math.round(Number.isFinite(n) ? n : 10));
+  if (len < win * 2 + 2) return []; // two pivots and a bar after them need more
+  return fractalWalk(bars.map((b) => b.high), bars.map((b) => b.low), bars.map((b) => b.close), win)?.crosses ?? [];
+}
+
+/** Charts' Trendlines v2, from the engine's walk (trendlines_v2_lines, the one trendlines_v2_* read): its pivots, every
+ *  break (a close beyond a line drawn on the bar before), and the lines it draws on the last bar, oldest first. Without
+ *  highs and lows it reads the closes. */
+export function computeTvTrendlines(bars: TvBars, cfg?: Partial<TvTrendlineConfig> | null): TvTrendlines {
+  const config = normalizeTvConfig(cfg);
+  const out: TvTrendlines = { lines: [], breaks: [], pivotHighs: [], pivotLows: [], config };
+  const n = bars.closes.length;
+  if (n < 2 * config.pivotPeriod + 1) return out;
+  const close = f64n(bars.closes);
+  const high = bars.highs && bars.highs.length === n ? f64n(bars.highs) : close;
+  const low = bars.lows && bars.lows.length === n ? f64n(bars.lows) : close;
+  const r = records(
+    `trendlines_v2_lines(period=${config.pivotPeriod}, pivots=${config.pivotCount}, max_lines=${config.maxLines}, tol=${decimal(config.tolPct)})`,
+    { open: close, high, low, close, volume: new Float64Array(n) },
+  );
+  if (!r) return out;
+  const lineOf = (support: boolean, i1: number, i2: number, p1: number, p2: number, drawnAt: number): TvLine => ({
+    kind: support ? "support" : "resistance", i1, i2, price1: p1, price2: p2, slope: (p2 - p1) / (i2 - i1), drawnAt, brokenAt: null, breakDir: null,
+  });
+  const x = r.rows;
+  for (let k = 0; k + r.width <= x.length; k += r.width) {
+    if (x[k] === 2) (x[k + 2] > 0 ? out.pivotHighs : out.pivotLows).push(x[k + 1]);
+    else if (x[k] === 1) {
+      const support = x[k + 2] > 0, idx = x[k + 1], direction: "up" | "down" = support ? "down" : "up";
+      out.breaks.push({ idx, direction, line: { ...lineOf(support, x[k + 3], x[k + 4], x[k + 5], x[k + 6], x[k + 7]), brokenAt: idx, breakDir: direction } });
+    } else out.lines.push(lineOf(x[k + 1] > 0, x[k + 2], x[k + 3], x[k + 4], x[k + 5], x[k + 6]));
+  }
+  out.lines.sort((a, b) => a.i1 - b.i1);
+  return out;
 }

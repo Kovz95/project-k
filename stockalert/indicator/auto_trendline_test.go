@@ -143,7 +143,7 @@ func walkOHLCV(n int, seed uint32) *OHLCV {
 	return d
 }
 
-// referenceTrendlines is Charts' rule written out the long way (lib/fractalTrendlines.ts): at each bar, the line
+// referenceTrendlines is Charts' Fractal Trendlines rule written out the long way: at each bar, the line
 // through the last two pivots known by then, and a cross as the close changing side of that line between the bar
 // before and this one.
 func referenceTrendlines(d *OHLCV, n int) (up, upAbove, upBelow, dn, dnAbove, dnBelow []float64) {

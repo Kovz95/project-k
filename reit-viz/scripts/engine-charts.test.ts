@@ -105,8 +105,9 @@ test("a thread without the engine draws no line; with it, the engine's (a price 
 // keep only types, settings and labels, so a function of the same name from there would be something else.
 test("Charts' drawing code imports the engine's functions from the door", () => {
   const offered = new Set(Object.keys(C).filter((k) => typeof (C as Record<string, unknown>)[k] === "function" && !/^charts|^maExpression$/.test(k)));
-  const files = ["client/src/components/ChartPane.tsx", "client/src/lib/indicatorRegistry.ts", "client/src/components/pairs/MiniChart.tsx", "client/src/lib/bandIndicators.ts"];
-  const tsModules = /^(?:\.\/|@\/lib\/)(?:indicators|quantIndicators|candleIndicators|maEngine|macdSrLevels|maSlope|harsi|harsiAlert|responseAnalog|trendTemplate|adaptiveModels|harsiDeciles|fibAnalysis|bases|majorLevels)$/;
+  const files = ["client/src/components/ChartPane.tsx", "client/src/lib/indicatorRegistry.ts", "client/src/components/pairs/MiniChart.tsx", "client/src/lib/bandIndicators.ts",
+    "client/src/components/SeededOverlaysManager.tsx", "client/src/lib/trendlines.ts"];
+  const tsModules = /^(?:\.\/|@\/lib\/)(?:indicators|quantIndicators|candleIndicators|maEngine|macdSrLevels|maSlope|harsi|harsiAlert|responseAnalog|trendTemplate|adaptiveModels|harsiDeciles|fibAnalysis|bases|majorLevels|fractalTrendlines|tvTrendlines)$/;
   const bad: string[] = [];
   for (const f of files) {
     const src = fs.readFileSync(path.resolve(import.meta.dirname, "..", f), "utf8");

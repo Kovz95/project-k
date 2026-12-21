@@ -17,7 +17,8 @@ import { getInstances, effGroup, subChartKeyFor, type IndicatorInstance } from "
 import { INDICATOR_COLORS } from "@/lib/chartColors";
 import { IchimokuCloudPrimitive, type CloudPoint } from "@/lib/ichimokuCloudPrimitive";
 import type { OhlcBar } from "@/lib/indicators";
-import { computeFractalTrendlines, resampleWeekly, resampleMonthly } from "@/lib/fractalTrendlines";
+import { resampleWeekly, resampleMonthly } from "@/lib/fractalTrendlines";
+import { computeFractalTrendlines } from "@/lib/engine/charts";
 import { detectTrendlines, detectTrendlinesAsOf, TrendlinesPanel as TRENDLINE_CFG } from "@/lib/trendlines";
 import { detectSRLevels, DEFAULT_SR_CONFIG } from "@/lib/srLevels";
 // The indicators are the alert engine's (lib/engine/charts, one-indicator-library-plan.md step 3).

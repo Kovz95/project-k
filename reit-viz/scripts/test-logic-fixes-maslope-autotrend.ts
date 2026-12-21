@@ -15,9 +15,13 @@ import { evalConfig, statsAt, tStatOf } from "../client/src/lib/maSlopeSweep";
 import { defaultMaSlopeParams } from "../client/src/lib/maSlope";
 import type { SlopeSeriesData } from "../client/src/lib/maSlopeData";
 import { atlRowsFromBars, normalizeAtlRow, signalsUsed, atlHeader, atlHelp, atlColumns, HORIZONS, ALL_CROSS_KINDS, type BacktestRow } from "../client/src/lib/autoTrendlineEngine";
-import { computeFractalCrosses } from "../client/src/lib/fractalTrendlines";
+import { computeFractalCrosses } from "../client/src/lib/engine/charts";
 import { weeklyDownsample } from "../client/src/lib/weeklyDownsample";
 import { msHelp } from "../client/src/lib/maSlopeColumns";
+import { engineOnNode } from "../server/engine";
+
+// The Auto-Trendline backtest's crosses are the engine's (one-indicator-library step 8 part 2 batch C).
+await engineOnNode();
 
 let fails = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "ok  " : "FAIL"} ${name}${extra ? " — " + extra : ""}`); if (!ok) fails++; };

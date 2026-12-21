@@ -19,7 +19,7 @@ import { runRsiRegimeSweep, computeRSI, type RsiSweepPayload } from "../client/s
 import { rangeSplitDataset, createIndicator, computeIndicatorSeries, makeCache, flattenFeatureMatrix } from "../client/src/lib/rangeEngine";
 import { runRangeSearch } from "../client/src/lib/rangeSearch";
 import { atlRowsFromBars, HORIZONS, ALL_CROSS_KINDS } from "../client/src/lib/autoTrendlineEngine";
-import { computeFractalCrosses } from "../client/src/lib/fractalTrendlines";
+import { computeFractalCrosses } from "../client/src/lib/engine/charts";
 import { weeklyDownsample } from "../client/src/lib/weeklyDownsample";
 import { splitOntoPrice } from "../client/src/lib/signalSeries";
 import { TRENDLINE_DIRECTION_MAP } from "../client/src/lib/trendlineDirectionMap";
