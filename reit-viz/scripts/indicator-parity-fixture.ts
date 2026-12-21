@@ -22,6 +22,8 @@ import { computeSMA, computeEMA, computeHMA, computePSAR, computeSupertrend, rol
 import { computeFibSwing, fibLevelPrices, nearestFibLevel } from "@/lib/fibAnalysis";
 import { computeCusumChangePoints } from "@/lib/adaptiveModels";
 import { baseReadings, type BaseReading } from "@/lib/bases";
+import { harsiCellSeries } from "@/lib/harsiDeciles";
+import { chartsEngine } from "@/lib/engine/charts";
 import { atrLine, obvLine, stochLines, vwapLine } from "@/lib/candleIndicators";
 import { candleMaOptions, computeMaByType, type MaType } from "@/lib/maEngine";
 import type { HandoffIndicator } from "@/lib/chartIndicatorHandoff";
@@ -272,7 +274,31 @@ const basesCase = (pick: (r: BaseReading) => number) => (bars: OhlcBar[], expr: 
   };
 };
 
+/** Charts' HARSI MTF Deciles, own history (harsiDeciles.harsiCellSeries, as its registry indicator calls it), drawn as
+ *  1 to 10. Charts draws it with its HARSI on the engine (the door), E1 included, so the door is on for this case only:
+ *  the ranking and the weeks are the TypeScript's. */
+const harsiDecileCase = (bars: OhlcBar[], expr: string): Custom => {
+  const k = kw(expr), a = Object.keys(k).length ? [] : args(expr);
+  const [rsiLength, minHistory] = [Number(k.timeperiod ?? a[0] ?? 7), Number(k.min_history ?? a[1] ?? 252)];
+  const weekly = expr.startsWith("harsi_week_decile(");
+  chartsEngine(true);
+  try {
+    const ser = harsiCellSeries(
+      { ticker: "", dates: bars.map((b) => String(b.time)), closes: bars.map((b) => b.close), highs: bars.map((b) => b.high), lows: bars.map((b) => b.low) },
+      { minHistory, weeklyMode: "completed", harsi: { rsiLength } },
+    );
+    return {
+      label: `harsiDeciles.harsiCellSeries(bars, { minHistory: ${minHistory}, harsi: { rsiLength: ${rsiLength} } }).own.${weekly ? "w" : "d"} + 1`,
+      values: (weekly ? ser.own.w : ser.own.d).map((v) => (v == null ? null : v + 1)),
+    };
+  } finally {
+    chartsEngine(false);
+  }
+};
+
 const CUSTOM: Record<string, (bars: OhlcBar[], expr: string) => Custom> = {
+  harsi_decile: harsiDecileCase,
+  harsi_week_decile: harsiDecileCase,
   base_open: basesCase((r) => (r.open ? 1 : 0)),
   base_bars: basesCase((r) => r.bars),
   base_top_pct: basesCase((r) => r.topPct),
@@ -502,6 +528,10 @@ export const CASES: { id: string; expression: string }[] = [
     "base_top_pct(30, 60, 30)", "base_bottom_pct(30, 60, 30)", "base_open(min_bars=20, tightness=80, max_height=15)",
     "base_break(min_bars=20, tightness=80, max_height=15)", "base_top_pct(min_bars=52, tightness=50, max_height=40)"]
     .map((expression) => ({ id: "bases", expression })),
+  // HARSI MTF's own-history deciles (indicator-gaps-plan.md step 5).
+  ...["harsi_decile()", "harsi_decile(7, 252)", "harsi_decile(14, 100)", "harsi_decile(timeperiod=5, min_history=40)",
+    "harsi_week_decile()", "harsi_week_decile(7, 100)", "harsi_week_decile(timeperiod=10, min_history=60)"]
+    .map((expression) => ({ id: "harsi_mtf", expression })),
   ...["percentile(252, 50)", "percentile(timeperiod=63, percentile=80)", "percentile(timeperiod=40, percentile=20, method='nearest')"].map((expression) => ({ id: "pctl_bands", expression })),
   ...["reg_residual(63)", "reg_residual(timeperiod=20)"].map((expression) => ({ id: "reg_resid", expression })),
   ...["hurst(252)", "hurst(timeperiod=60)"].map((expression) => ({ id: "hurst", expression })),

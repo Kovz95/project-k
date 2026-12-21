@@ -23,7 +23,7 @@ import type { OhlcBar } from "@/lib/indicators";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import catalog from "../shared/indicatorCatalog.json";
 import { engineReadyNode } from "../server/engine";
-import { engineSeries } from "@/lib/engine";
+import { engineDays, engineSeries } from "@/lib/engine";
 
 const day = (i: number) => new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10);
 function bars(n: number, seed = 1, volume = true): OhlcBar[] {
@@ -312,6 +312,45 @@ test("with the engine started, the Alert indicator is computed here, at once, an
     const bad = alertSeriesFor(b, "rsi(14) + 1", { candles: true, volume: true });
     assert.ok(bad.state === "error" && /arithmetic/.test(bad.message));
     assert.equal(alertSeriesStatus("rsi(14)")?.state, "ok");
+    await settle();
+    assert.equal(fake.calls.length, 0, "the server was asked");
+  } finally {
+    resetAlertSeriesForTests(fakeEngine().fetcher);
+  }
+});
+
+test("daily bars carry their days to the engine here, as the server's carry their dates (HARSI MTF's weekly decile)", async () => {
+  await engineReadyNode();
+  const fake = fakeEngine();
+  resetAlertSeriesForTests(fake.fetcher);
+  try {
+    const b = bars(400);
+    const e = "harsi_week_decile(5, 20)";
+    const r = alertSeriesFor(b, e, { candles: true, volume: true });
+    assert.equal(r.state, "ok", JSON.stringify(r));
+    if (r.state !== "ok") return;
+    const want = engineSeries(e, {
+      open: b.map((x) => x.open), high: b.map((x) => x.high), low: b.map((x) => x.low), close: b.map((x) => x.close),
+      volume: b.map((x) => x.volume ?? 0), day: engineDays(b.map((x) => x.time)),
+    });
+    assert.ok(r.data.length > 100, `${r.data.length} readings`);
+    const got = new Map(r.data.map((p) => [p.time, p.value]));
+    b.forEach((x, i) => assert.equal(got.get(x.time), Number.isFinite(want[i]) ? want[i] : undefined, `bar ${i}`));
+    // A line's closes carry them too: its line is the closes' as candles that are the close (what the engine makes of
+    // closes alone), unless made-up candles would change it; never refused for the dates.
+    const onCloses = alertSeriesFor(b, e, { candles: false, volume: false });
+    if (onCloses.state === "ok") {
+      const c = b.map((x) => x.close);
+      const flat = engineSeries(e, { open: c, high: c, low: c, close: c, volume: c.map(() => 0), day: engineDays(b.map((x) => x.time)) });
+      const line = new Map(onCloses.data.map((p) => [p.time, p.value]));
+      b.forEach((x, i) => assert.equal(line.get(x.time), Number.isFinite(flat[i]) ? flat[i] : undefined, `closes, bar ${i}`));
+    } else assert.ok(onCloses.state === "error" && /only closes/.test(onCloses.message) && !/dates/.test(onCloses.message), JSON.stringify(onCloses));
+    // Intraday bars have no day of their own here (their session day isn't their UTC date): refused, as the server
+    // refuses them.
+    const hourly = b.map((x, i) => ({ ...x, time: 1_700_000_000 + 3600 * i }) as unknown as OhlcBar);
+    const h = alertSeriesFor(hourly, e, { candles: true, volume: true });
+    assert.ok(h.state === "error" && /dates/.test(h.message), JSON.stringify(h));
+    assert.equal(alertSeriesFor(b, "harsi_decile(5, 20)", { candles: true, volume: true }).state, "ok");
     await settle();
     assert.equal(fake.calls.length, 0, "the server was asked");
   } finally {

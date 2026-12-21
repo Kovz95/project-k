@@ -3,6 +3,7 @@ package expr
 import (
 	"math"
 	"testing"
+	"time"
 
 	"stockalert/indicator"
 )
@@ -1860,6 +1861,15 @@ func TestEvalAllIndicators(t *testing.T) {
 	eval := NewEvaluator(reg)
 	// Use enough bars for long lookbacks (e.g. ma_slope_curve_ma default ma_len 200)
 	data := testOHLCV(260)
+	// Weekdays, for the functions that read the bars' dates (harsi_week_decile's weeks)
+	day := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	for range data.Close {
+		for day.Weekday() == time.Saturday || day.Weekday() == time.Sunday {
+			day = day.AddDate(0, 0, 1)
+		}
+		data.Dates = append(data.Dates, day.Format("2006-01-02"))
+		day = day.AddDate(0, 0, 1)
+	}
 
 	names := reg.Names()
 	if len(names) == 0 {

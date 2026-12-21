@@ -209,6 +209,8 @@ func TestEveryCodedIndicatorHasASideRule(t *testing.T) {
 		"trend_template":                    "a count of criteria: more is up (higherIsUp)",
 		"fib_nearest":                       "a level's ratio: which Fibonacci level is nearest, no direction",
 		"base_open":                         "in a base or not: sideways, no direction (base_break says which way it ended)",
+		"harsi_decile":                      "a rank of the HARSI RSI, 1 to 10: a level, as the RSI is (a condition on it says which end)",
+		"harsi_week_decile":                 "the last completed week's rank of the HARSI RSI, 1 to 10: a level, as harsi_decile",
 	}
 	data := walk(900)
 	reg := indicator.NewDefaultRegistry()

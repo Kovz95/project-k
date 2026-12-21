@@ -581,6 +581,12 @@ export function resolveParamsForAdd(
     if (p.haSmooth !== "none") p.haPeriod = p.haPeriod ?? 10;
     if (type === "ha_streak_green" || type === "ha_streak_red") p.haStreak = p.haStreak ?? 3;
   }
+  if (category === "harsi_mtf") {
+    p.harsiDecPeriod = p.harsiDecPeriod ?? 7;
+    p.harsiDecMinHistory = p.harsiDecMinHistory ?? 252;
+    p.harsiDecFrame = p.harsiDecFrame ?? "daily";
+    p.harsiDecLevel = p.harsiDecLevel ?? (type === "harsi_decile_low" ? 2 : 9);
+  }
   if (category === "bases") {
     p.baseMinBars = p.baseMinBars ?? 126;
     p.baseTightness = p.baseTightness ?? 50;

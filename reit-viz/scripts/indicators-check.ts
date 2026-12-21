@@ -22,7 +22,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { engineReadyNode } from "../server/engine";
-import { engineSeries, type EngineBars } from "@/lib/engine/index";
+import { engineDays, engineSeries, type EngineBars } from "@/lib/engine/index";
 import { CASES, KEEP, bridgeSeries, caseOf, ratioOf, tickSeries, weeklyOf } from "./indicator-parity-fixture";
 import type { FixtureSeries } from "./condition-bridge-fixture";
 import { CHARTS_CASES, diffCase, explain, runBothWays, type SeriesKind } from "./charts-engine-cases";
@@ -97,6 +97,7 @@ const barsOf = (s: FixtureSeries): EngineBars => ({
   low: s.bars.map((b) => b[2]),
   close: s.bars.map((b) => b[3]),
   volume: s.bars.map((b) => b[4]),
+  day: engineDays(s.dates), // the functions that read the bars' dates (harsi_week_decile)
 });
 
 /** unmoved[i]: bar i is the bar before it, open, high, low and close. */
