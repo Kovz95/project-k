@@ -74,6 +74,17 @@ jobs:
             echo "::endgroup::"
           done
 
+      - name: Each image's module builds outside go.work, as its Dockerfile builds it
+        # The images copy the modules and build without go.work, through each go.mod's replace lines (a dependency's
+        # aren't read). go.work hides a missing one: #136's deploy failed on it (2026-12-21).
+        run: |
+          set -euo pipefail
+          for dir in $(ls apps/*/Dockerfile apps/grpc/*/Dockerfile | xargs -n1 dirname) apps/engine_wasm; do
+            echo "::group::GOWORK=off go build $dir"
+            ( cd "$dir" && GOWORK=off go build ./... )
+            echo "::endgroup::"
+          done
+
   build-viz:
     name: viz type-check, tests, build
     runs-on: ubuntu-latest
