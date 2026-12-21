@@ -612,6 +612,11 @@ Similar Setups' features (below); part 3 puts Pair Rank and the ranks built on i
     `lib/dataRefresh.ts`). A page where it failed shows `EngineOffBanner` (the reason, and Reload).
   - `responseAnalog.ts` keeps `responseAnalogDetailAt` for the legs panel (the reversal, median and ratio the engine's
     records lack); `engine-charts` holds its legs to the engine's.
+  - **Charts' own tools** (step 8 part 2, in batches) draw from the engine through the door too. Batch A: Kalman
+    Trend and Change Points (`kalman_trend*`, `cusum_mean` / `cusum_vol`), Heikin-Ashi's candles (record function
+    `ha_candles`, which `ha_color` reads) and the own-history decile rank (`own_deciles`: HARSI MTF, the HARSI deciles
+    study, its nightly alert and the Universal Screener's signal; `harsiDeciles` re-exports the door's
+    `ownHistoryDeciles`). `adaptiveModels` keeps their types, the pairs backtest's Kalman hedge and the HMM.
   - **Research (step 4 part 1):** research code computes every indicator through the door too, never with a copy of
     its own or Charts' TypeScript.
     - A research worker wraps its handler in `onEngine(...)` (`lib/engine/worker.ts`): the engine starts there once,

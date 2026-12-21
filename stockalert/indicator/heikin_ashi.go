@@ -4,9 +4,9 @@ import (
 	"math"
 )
 
-// Heikin-Ashi readings: Charts' Heikin-Ashi (reit-viz client/src/lib/indicators.ts computeHeikinAshi, the candles it
-// draws in a pane below the price, and computeHASignals, the flip arrows), number for number
-// (indicator-gaps-plan.md step 4). Charts builds them from the close alone: each candle's own open is the close
+// Heikin-Ashi readings: Charts' Heikin-Ashi (the candles it draws in a pane below the price, and computeHASignals, the
+// flip arrows), number for number (indicator-gaps-plan.md step 4). Since one-indicator-library step 8 part 2 Charts
+// draws the candles from ha_candles (reit-viz lib/engine/charts.ts computeHeikinAshi), and its TypeScript is gone. Charts builds them from the close alone: each candle's own open is the close
 // before and its close the close, so its high and low are the larger and smaller of the two; then
 //   HA close = (open + high + low + close) / 4,
 //   HA open  = (the first candle's open + close) / 2, then (the HA open + HA close before) / 2.
@@ -75,7 +75,7 @@ func haColors(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	return out, nil
 }
 
-// HACandles: the Heikin-Ashi candles Charts draws (indicators.ts computeHeikinAshi), for the door
+// HACandles: the Heikin-Ashi candles Charts draws, for the door
 // (reit-viz lib/engine/charts.ts). A record function, one row a bar: open, high, low, close. Params: smooth, period.
 func HACandles(data *OHLCV, params map[string]interface{}, _ []float64) ([]float64, int, error) {
 	o, h, l, c, err := haCandles(data, params)
@@ -86,7 +86,7 @@ func HACandles(data *OHLCV, params map[string]interface{}, _ []float64) ([]float
 	return rows, width, nil
 }
 
-// chartsSmooth is Charts' HA smoothing of a line (indicators.ts applySmoothMA): computeSMA (each window summed newest
+// chartsSmooth is Charts' HA smoothing of a line, as its TypeScript had it: computeSMA (each window summed newest
 // first), computeEMA (seeded with the first window's mean, summed oldest first) or its WMA (newest first, weights
 // period down to 1). It returns the line, NaN before its first value, and that first value's bar.
 func chartsSmooth(v []float64, kind string, p int) ([]float64, int) {

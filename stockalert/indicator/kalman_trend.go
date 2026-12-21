@@ -2,8 +2,8 @@ package indicator
 
 import "math"
 
-// Charts' Kalman Trend (reit-viz client/src/lib/adaptiveModels.ts computeKalmanTrend), number for number
-// (indicator-gaps-plan.md step 6): a local linear trend [level, slope] on ln(close), whose process noise is tied to
+// Charts' Kalman Trend, written from its TypeScript number for number (indicator-gaps-plan.md step 6); Charts draws
+// these since one-indicator-library step 8 part 2 (reit-viz lib/engine/charts.ts computeKalmanTrend): a local linear trend [level, slope] on ln(close), whose process noise is tied to
 // the returns' variance R through an effective window W (q_level = R/W², q_slope = R/W⁴), so W acts like an adaptive
 // moving-average length.
 //

@@ -4,8 +4,9 @@ import (
 	"math"
 )
 
-// CUSUM change points: Charts' Change Points (CUSUM) (reit-viz client/src/lib/adaptiveModels.ts
-// computeCusumChangePoints, the markers it draws on the candles), number for number (indicator-gaps-plan.md step 5).
+// CUSUM change points: Charts' Change Points (CUSUM), the markers it draws on the candles. Written from Charts'
+// TypeScript, number for number (indicator-gaps-plan.md step 5); Charts draws these since one-indicator-library step 8
+// part 2 (reit-viz lib/engine/charts.ts computeCusumChangePoints), and the TypeScript is gone.
 // A two-sided Page CUSUM on each bar's log return, standardized against an EWMA baseline of the returns before it
 // (half-life `baseline` bars, 5 at the least): the mean's sums take z = (r − μ) ÷ σ, the volatility's (z² − 1) ÷ √2,
 // each less the drift k. A sum above h is an alarm: in the order mean up, mean down, volatility up, volatility down,

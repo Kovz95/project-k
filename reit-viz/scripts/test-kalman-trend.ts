@@ -1,8 +1,15 @@
-// Kalman Trend (client/src/lib/adaptiveModels.ts computeKalmanTrend). Run from reit-viz/:
+// Kalman Trend as Charts draws it (lib/engine/charts computeKalmanTrend, the engine's kalman_trend* since one-indicator-
+// library step 8 part 2). Run from reit-viz/:
 //   npx tsx --tsconfig tsconfig.json --test scripts/test-kalman-trend.ts
-import { test } from "node:test";
+import { before, test } from "node:test";
 import assert from "node:assert/strict";
-import { computeKalmanTrend, KALMAN_FIRST, type TimePoint } from "@/lib/adaptiveModels";
+import { KALMAN_FIRST, type TimePoint } from "@/lib/adaptiveModels";
+import { computeKalmanTrend } from "@/lib/engine/charts";
+import { engineOnNode } from "../server/engine";
+
+before(async () => {
+  assert.ok(await engineOnNode(), "the engine starts");
+});
 
 function rng(seed: number) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 function walk(seed: number, n: number): TimePoint[] {

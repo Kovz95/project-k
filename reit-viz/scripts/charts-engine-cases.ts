@@ -218,12 +218,12 @@ export const CHARTS_CASES: ChartsCase[] = [
     name: `trendTemplateHistory(${hl ? "bars" : "closes"}, ${frame}, ${JSON.stringify(p)})`, entry: "trend_template", ...(hl ? { candles: true as const } : {}),
     run: (b: OhlcBar[]) => ({ count: series(b, C.trendTemplateHistory(b.map((x) => ({ time: String(x.time), close: x.close, ...(hl ? { high: x.high, low: x.low } : {}) })), frame, p)) }),
   })))),
-  // Charts' own tools (step 8 part 2).
-  ...BATCH_A_CASES(C),
+  // Charts' own tools (step 8 part 2): stored while their TypeScript gave the same numbers.
+  ...toolCases(),
 ];
 
-/** Step 8 part 2 batch A's calls, on a door given as an argument so a test can run them on the TypeScript too. */
-export function BATCH_A_CASES(d: BatchADoor): ChartsCase[] {
+function toolCases(): ChartsCase[] {
+  const d = C;
   const tp = (b: OhlcBar[]) => b.map((x) => ({ time: String(x.time), value: x.close }));
   return [
     ...([[60, 2], [20, 1.5], [200, 3]] as const).map(([w, band]) => ({
@@ -256,12 +256,6 @@ export function BATCH_A_CASES(d: BatchADoor): ChartsCase[] {
       run: (b: OhlcBar[]) => ({ decile: series(b, d.ownHistoryDeciles(b.map((x, i) => (i % 41 === 7 ? null : x.close)), m)) }),
     })),
   ];
-}
-export interface BatchADoor {
-  computeKalmanTrend: typeof C.computeKalmanTrend;
-  computeCusumChangePoints: typeof C.computeCusumChangePoints;
-  computeHeikinAshi: typeof C.computeHeikinAshi;
-  ownHistoryDeciles: typeof C.ownHistoryDeciles;
 }
 
 /** Indicator Response's past legs as lines: the leg in progress (its direction at its pivot; its percentile, indicator
