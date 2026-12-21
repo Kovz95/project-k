@@ -26,7 +26,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { engineReadyNode } from "../server/engine";
-import { engineSeries, type EngineBars } from "@/lib/engine/index";
+import { engineDays, engineSeries, type EngineBars } from "@/lib/engine/index";
 import { CASES } from "./indicator-parity-fixture";
 import { periodBars, type PeriodFreq } from "@shared/periodBars";
 import { fromWire } from "@shared/stockAlertsWire";
@@ -107,12 +107,15 @@ interface Bars {
   volume: number[];
 }
 const empty = (): Bars => ({ keys: [], open: [], high: [], low: [], close: [], volume: [] });
+// Each bar's day goes with daily, weekly and monthly bars, as the Alert indicator store sends it (a function that reads
+// the dates, such as Major Levels' bar size, refuses bars without them); an hour's key isn't a day, so hours send none.
 const engineBars = (b: Bars, from = 0, to = b.keys.length): EngineBars => ({
   open: b.open.slice(from, to),
   high: b.high.slice(from, to),
   low: b.low.slice(from, to),
   close: b.close.slice(from, to),
   volume: b.volume.slice(from, to),
+  day: engineDays(b.keys.slice(from, to)),
 });
 
 function dailyOf(d: { dates: string[]; opens?: number[]; highs?: number[]; lows?: number[]; closes: number[]; volumes?: number[] }, factor = 1): Bars {
