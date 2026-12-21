@@ -6,6 +6,9 @@
 //
 // Everything comes from the result the page already computed (lib/bookCorr:
 // focusRho / focusN for the cells, focusReturns for the legs): no extra loading.
+//
+// The Charts view (docs/long-short-candidates-plan.md §3.1, components/book/BookRatioGrid)
+// puts each long ÷ short ratio chart in the cell instead, judged up or down.
 import { useMemo } from "react";
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Hinted } from "@/components/Hinted";
@@ -15,12 +18,15 @@ import { heatCellStyle } from "@/lib/corrHeat";
 import { navigateToPairs } from "@/lib/navigateToPairs";
 import { dayToIso, focusPairRho, legReturns, legStats, type BookCorrResult } from "@/lib/bookCorr";
 import type { BookFreq, BookPosition, BookSide } from "@/lib/bookStore";
+import { DEFAULT_PASS, DEFAULT_RATIO_JUDGE, type RatioLegInput } from "@/lib/bookRatios";
+import { BookRatioGrid, type RatioView } from "@/components/book/BookRatioGrid";
 
 type Shape = "ls" | "all";
 type Order = "book" | "hedged";
 type Weighting = "equal" | "size";
-interface MatrixView { shape: Shape; order: Order; weighting: Weighting }
-const VIEW_DEFAULT: MatrixView = { shape: "ls", order: "book", weighting: "size" };
+type Metric = "corr" | "charts";
+interface MatrixView extends RatioView { metric: Metric; shape: Shape; order: Order; weighting: Weighting }
+const VIEW_DEFAULT: MatrixView = { metric: "charts", shape: "ls", order: "book", weighting: "size", judge: DEFAULT_RATIO_JUDGE, tf: "daily", pass: DEFAULT_PASS, ratioOrder: "book" };
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const fmtRho = (r: number) => (Number.isFinite(r) ? r.toFixed(2).replace(/^(-?)0\./, "$1.") : "—");
@@ -77,13 +83,18 @@ function Seg<K extends string>({ value, options, onChange, testId, hint }: {
   );
 }
 
-export function BookMatrixPanel({ result, longs, shorts, nameOf, freq, hasResult }: {
+export function BookMatrixPanel({ result, longs, shorts, nameOf, freq, hasResult, ratioLegs, asOf, endDay }: {
   result: BookCorrResult | null;
   longs: BookPosition[];
   shorts: BookPosition[];
   nameOf: Map<string, string>;
   freq: BookFreq;
   hasResult: boolean;
+  /** Each book name's price closes, for the Charts view. */
+  ratioLegs: RatioLegInput[];
+  /** The as-of date on screen ("" = live), and its epoch day. */
+  asOf: string;
+  endDay?: number;
 }) {
   const [view, setView] = usePersistedState<MatrixView>("reit-viz:book:matrix-view", VIEW_DEFAULT);
   const v: MatrixView = { ...VIEW_DEFAULT, ...view };
@@ -201,20 +212,25 @@ export function BookMatrixPanel({ result, longs, shorts, nameOf, freq, hasResult
 
   const wLabel = bySize ? " (by size)" : "";
   const noSides = !longs.length || !shorts.length;
+  const charts = v.metric === "charts";
 
   return (
     <div data-testid="book-matrix-card">
       <div className="flex items-center gap-2 px-2 py-1.5 flex-wrap">
+        <Seg value={v.metric} onChange={(k) => set({ metric: k })} testId="book-matrix-metric" hint="book-matrix-metric"
+          options={[{ k: "charts", label: "Charts" }, { k: "corr", label: "Correlation" }]} />
         <span className="text-[11px] text-muted-foreground">
-          {v.shape === "ls"
+          {charts
+            ? "Is each long beating each short? Every cell is the long ÷ the short as a chart."
+            : v.shape === "ls"
             ? "How closely each long and each short move together. Higher = the short moves with the long = a better hedge."
             : "Every position against every other. Long × short blocks are hedges (higher = better cover); long × long and short × short blocks are the same bet held twice (higher = more concentrated)."}
         </span>
         <div className="flex items-center gap-1.5 ml-auto flex-wrap">
-          <Seg value={v.shape} onChange={(k) => set({ shape: k })} testId="book-matrix-shape" hint="book-matrix-shape"
-            options={[{ k: "ls", label: "Longs × shorts" }, { k: "all", label: "Whole book" }]} />
-          <Seg value={v.order} onChange={(k) => set({ order: k })} testId="book-matrix-order" hint="book-matrix-order"
-            options={[{ k: "book", label: "Book order" }, { k: "hedged", label: "Most hedged first" }]} />
+          {!charts && <Seg value={v.shape} onChange={(k) => set({ shape: k })} testId="book-matrix-shape" hint="book-matrix-shape"
+            options={[{ k: "ls", label: "Longs × shorts" }, { k: "all", label: "Whole book" }]} />}
+          {!charts && <Seg value={v.order} onChange={(k) => set({ order: k })} testId="book-matrix-order" hint="book-matrix-order"
+            options={[{ k: "book", label: "Book order" }, { k: "hedged", label: "Most hedged first" }]} />}
           <Seg value={bySize ? "size" : "equal"} onChange={(k) => set({ weighting: k })} testId="book-matrix-weights" hint="book-matrix-weights"
             options={[
               { k: "equal", label: "Equal" },
@@ -223,7 +239,14 @@ export function BookMatrixPanel({ result, longs, shorts, nameOf, freq, hasResult
         </div>
       </div>
 
-      {!hasResult || !result ? (
+      {charts ? (
+        !hasResult ? (
+          <div className="px-3 py-6 text-[11px] text-muted-foreground text-center">…</div>
+        ) : (
+          <BookRatioGrid legs={ratioLegs} longs={longs} shorts={shorts} weightOf={weightOf} wLabel={wLabel} endDay={endDay} asOf={asOf} nameOf={nameOf}
+            view={v} set={(patch) => set(patch)} />
+        )
+      ) : !hasResult || !result ? (
         <div className="px-3 py-6 text-[11px] text-muted-foreground text-center">…</div>
       ) : (
         <>
