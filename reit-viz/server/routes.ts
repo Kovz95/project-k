@@ -28,6 +28,7 @@ import { getAdvBatch } from "./adv";
 import { engleGranger } from "./cointegration";
 import { parseRelMultOpts, parseMaStateOpts } from "./pairsScreenExtras";
 import { screenPairMaps } from "./pairsScreen";
+import { engineOnNode } from "./engine";
 import { registerYieldCorrRoutes, yieldCorrStatus } from "./yieldCorr";
 import { earningsSymbolIndex, tagEarningsRows } from "./earningsSymbols";
 import { loadEarningsHistory } from "./earningsHistory";
@@ -1899,6 +1900,8 @@ export async function registerRoutes(server: Server, app: Express) {
       // ends, and only pairs across the two blocks are scored.
       const splitAt = Number.isInteger(req.body.splitAt) ? req.body.splitAt as number : 0;
       const blockA = splitAt > 0 ? new Set((tickers as string[]).slice(0, splitAt).map((t) => t.toUpperCase())) : null;
+      // MA state reads MA Slope on the indicator engine (lib/engine/charts): on in the server's thread first.
+      if (maState) await engineOnNode();
       const results = await screenPairMaps({
         validTickers, tickerDataA, tickerDataB, relData, nDates, blockA,
         zWindow, betaLookback, spreadZWindow, olsResidWindow, relMult, maState,

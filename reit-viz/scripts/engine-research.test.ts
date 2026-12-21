@@ -176,6 +176,43 @@ test("every server job that reaches the door turns the engine on", () => {
   assert.match(read("server/absDirection/index.ts"), /await engineOnNode\(\);[^\n]*\n\s*r = directionNow\(/);
 });
 
+// The server's own thread: with no TypeScript behind the door (step 8 part 1), a route that reads an indicator there
+// gets nothing until the engine is on. server/index.ts starts it at boot, and each server module whose imports reach the
+// door is listed here with the thread it runs on and where that thread turns the engine on: a new one fails until it is.
+const SERVER_PATHS: Record<string, string> = {
+  "server/engine.ts": "the switch itself",
+  "server/absDirection/index.ts": "Chart says on demand: awaits engineOnNode() before directionNow (asserted above)",
+  "server/absDirection/worker.ts": "a worker entry (checked above)",
+  "server/alerts/adapters.ts": "only server/alerts/worker.ts imports it: a worker entry",
+  "server/dailyRanks/index.ts": "the schedule and routes: setupHash and the list's shape; the lists are made in its worker",
+  "server/dailyRanks/worker.ts": "a worker entry",
+  "server/directionRanks/index.ts": "the schedule and routes: the specs and keys; the runs are made in its worker",
+  "server/directionRanks/worker.ts": "a worker entry",
+  "server/setupsLog/index.ts": "the schedule and routes; the log is made in its worker",
+  "server/setupsLog/worker.ts": "a worker entry",
+  "server/vsModels/worker.ts": "a worker entry",
+  "server/pairsScreenExtras.ts": "the pairs screen's MA state: server/routes.ts awaits engineOnNode() before screenPairMaps",
+  "server/stockAlerts/signals/trend.ts": "Signal Performance's direction: trendAtFire (signals/source.ts) awaits engineOnNode()",
+};
+
+test("the server's own thread turns the engine on, and each of its paths to the door is listed", () => {
+  assert.match(read("server/index.ts"), /engineOnNode\(\)/, "server/index.ts starts the engine at boot");
+  assert.match(read("server/routes.ts"), /await engineOnNode\(\);\s*\n\s*const results = await screenPairMaps\(/);
+  assert.match(read("server/stockAlerts/signals/source.ts"), /await engineOnNode\(\)/);
+  const server: string[] = [];
+  (function walkServer(d: string) {
+    for (const e of fs.readdirSync(path.resolve(ROOT, d), { withFileTypes: true })) {
+      const f = `${d}/${e.name}`;
+      if (e.isDirectory()) walkServer(f);
+      else if (/\.ts$/.test(e.name) && !/\.test\.ts$/.test(e.name)) server.push(f);
+    }
+  })("server");
+  const reaching = server.filter((f) => deps(f).some((d) => !d.startsWith("server/") && reachesDoor(d)));
+  assert.ok(reaching.length >= 8, `only ${reaching.length} server files reach the door: is the graph reading imports?`);
+  assert.deepEqual(reaching.filter((f) => !SERVER_PATHS[f]), [], "list it in SERVER_PATHS with where its thread turns the engine on");
+  assert.deepEqual(Object.keys(SERVER_PATHS).filter((f) => !reaching.includes(f)), [], "no longer reaches the door: take it off SERVER_PATHS");
+});
+
 // ── The door's research arrays ──────────────────────────────────────────────────────────────────────────────────────
 
 before(async () => {
