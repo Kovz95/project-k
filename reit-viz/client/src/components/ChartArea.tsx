@@ -1355,8 +1355,8 @@ export default function ChartArea({
         } else if (d.kind === "flag") {
           // A switch (VWAP 20, Fibonacci 252, Heikin-Ashi) draws on the pane's own bars: it has no weekly or monthly form.
           if (d.freq === "weekly" || d.freq === "monthly") continue;
-          const { value, label } = flagSetting(d.field, d.params);
-          ind = { ...ind, [d.field]: value };
+          const { value, label, also } = flagSetting(d.field, d.params);
+          ind = { ...ind, ...also, [d.field]: value };
           labels.push(label);
           applied++;
         } else {

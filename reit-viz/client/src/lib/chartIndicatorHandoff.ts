@@ -28,11 +28,19 @@ import type { RegimeBand } from "@/lib/regimeShading";
 
 export type HandoffFreq = "chart" | "weekly" | "monthly";
 /** The Charts switches the hand-off turns on (ActiveIndicators' fields). */
-export type HandoffFlag = "vwap" | "heikinAshi" | "fibLevels";
+export type HandoffFlag = "vwap" | "heikinAshi" | "fibLevels" | "autoTrendlines";
 /** Heikin-Ashi's smoothing by the hand-off's number (indicatorCatalog's heikin_ashi draw: the engine's `smooth`). */
 export const HA_SMOOTH_TYPES = ["none", "SMA", "EMA", "WMA"] as const;
 /** What turning a switch on sets on the pane, and its chip's label. */
-export function flagSetting(field: HandoffFlag, params?: Record<string, number>): { value: unknown; label: string } {
+/** `also`: the switch's settings, kept in fields of their own (Trendlines v2's `autoTrendlineCfg`: its pivot period and
+ *  pivots per side, at Charts' defaults left out). */
+export function flagSetting(field: HandoffFlag, params?: Record<string, number>): { value: unknown; label: string; also?: Record<string, unknown> } {
+  if (field === "autoTrendlines") {
+    const cfg: { pivotPeriod?: number; pivotCount?: number } = {};
+    if (params?.pivotPeriod && params.pivotPeriod !== 20) cfg.pivotPeriod = params.pivotPeriod;
+    if (params?.pivotCount && params.pivotCount !== 3) cfg.pivotCount = params.pivotCount;
+    return { value: true, label: "Trendlines v2", also: { autoTrendlineCfg: Object.keys(cfg).length ? cfg : undefined } };
+  }
   if (field === "heikinAshi") {
     const type = HA_SMOOTH_TYPES[params?.smooth ?? 0] ?? "none";
     const period = params?.period ?? 10;
@@ -47,8 +55,8 @@ export type HandoffIndicator =
   /** `text`: a registry def's text settings (the Alert indicator's `expr`, an alert-engine expression). */
   | { kind: "registry"; id: string; params: Record<string, number>; text?: Record<string, string>; freq?: HandoffFreq }
   /** A Charts switch, turned on for the pane: VWAP over 20 bars and Fibonacci Levels over 252 at their fixed settings,
-   *  Heikin-Ashi with its smoothing (`params.smooth`: 0 none, 1 SMA, 2 EMA, 3 WMA; `params.period`). It has no weekly
-   *  or monthly form: one with a `freq` isn't applied. */
+   *  Heikin-Ashi with its smoothing (`params.smooth`: 0 none, 1 SMA, 2 EMA, 3 WMA; `params.period`), Trendlines v2 with
+   *  its `pivotPeriod` and `pivotCount`. It has no weekly or monthly form: one with a `freq` isn't applied. */
   | { kind: "flag"; field: HandoffFlag; params?: Record<string, number>; freq?: HandoffFreq }
   /** Charts "Fractal Trendlines" overlay (period n, pivot timeframe, optional as-of anchor). */
   | { kind: "fractalLines"; n: number; timeframe?: "daily" | "weekly" | "monthly"; anchorDate?: string; freq?: HandoffFreq }

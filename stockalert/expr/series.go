@@ -177,6 +177,7 @@ var overlayIndicators = map[string]bool{
 	"macd_sr_support": true, "macd_sr_resistance": true,
 	"trend_magic": true,
 	"kalman_trend": true, "kalman_trend_upper": true, "kalman_trend_lower": true,
+	"trendlines_v2_support": true, "trendlines_v2_resistance": true,
 }
 
 // PaneFor classifies an indicator by where it should be drawn on a chart:

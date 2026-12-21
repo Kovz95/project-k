@@ -21,6 +21,7 @@ import { computeLines, type OhlcBar } from "@/lib/indicatorCompute";
 import { computeSMA, computeEMA, computeHMA, computePSAR, computeSupertrend, rollingAutocorrOfSeries, computeHeikinAshi, computeHASignals, type HASmoothType } from "@/lib/indicators";
 import { computeFibSwing, fibLevelPrices, nearestFibLevel } from "@/lib/fibAnalysis";
 import { computeCusumChangePoints, computeKalmanTrend } from "@/lib/adaptiveModels";
+import { tvTrendlineReadings, type TvReadings } from "@/lib/tvTrendlines";
 import { baseReadings, type BaseReading } from "@/lib/bases";
 import { harsiCellSeries } from "@/lib/harsiDeciles";
 import { majorLevelsAt, majorSeries } from "@/lib/majorLevels";
@@ -277,6 +278,18 @@ const kalmanCase = (line: "trend" | "upper" | "lower" | "slopePct") => (bars: Oh
   };
 };
 
+/** Charts' Trendlines v2 on each bar as it stands then (tvTrendlines.tvTrendlineReadings, one pass of its own walk). */
+const tl2Case = (pick: (r: TvReadings, i: number, close: number) => number) => (bars: OhlcBar[], expr: string): Custom => {
+  const k = kw(expr), a = args(expr);
+  const [period, pivots] = [Number(k.period ?? a[0] ?? 20), Number(k.pivots ?? a[1] ?? 3)];
+  const r = tvTrendlineReadings({ closes: bars.map((b) => b.close), highs: bars.map((b) => b.high), lows: bars.map((b) => b.low) }, { pivotPeriod: period, pivotCount: pivots });
+  return {
+    label: `tvTrendlines.tvTrendlineReadings(bars, { pivotPeriod: ${period}, pivotCount: ${pivots} })`,
+    values: bars.map((b, i) => { const v = pick(r, i, b.close); return Number.isFinite(v) ? v : null; }),
+  };
+};
+const pctOfClose = (d: number, c: number) => (Number.isFinite(c) && c > 0 ? (d / c) * 100 : NaN);
+
 /** Charts' Bases read on each bar as known then (bases.baseReadings: its walk's events up to the bar). */
 const basesCase = (pick: (r: BaseReading) => number) => (bars: OhlcBar[], expr: string): Custom => {
   const k = kw(expr), a = Object.keys(k).length ? [] : args(expr);
@@ -343,6 +356,12 @@ const CUSTOM: Record<string, (bars: OhlcBar[], expr: string) => Custom> = {
   base_top_pct: basesCase((r) => r.topPct),
   base_bottom_pct: basesCase((r) => r.bottomPct),
   base_break: basesCase((r) => r.brk),
+  trendlines_v2_break_up: tl2Case((r, i) => r.breakUp[i]),
+  trendlines_v2_break_down: tl2Case((r, i) => r.breakDown[i]),
+  trendlines_v2_support: tl2Case((r, i) => r.support[i]),
+  trendlines_v2_resistance: tl2Case((r, i) => r.resistance[i]),
+  trendlines_v2_support_pct: tl2Case((r, i, c) => pctOfClose(c - r.support[i], c)),
+  trendlines_v2_resistance_pct: tl2Case((r, i, c) => pctOfClose(r.resistance[i] - c, c)),
   kalman_trend: kalmanCase("trend"),
   kalman_trend_upper: kalmanCase("upper"),
   kalman_trend_lower: kalmanCase("lower"),
@@ -583,6 +602,11 @@ export const CASES: { id: string; expression: string }[] = [
   ...["kalman_trend()", "kalman_trend_upper()", "kalman_trend_lower()", "kalman_trend_slope()", "kalman_trend(20)",
     "kalman_trend_upper(120, 1.5)", "kalman_trend_lower(window=10, band=3)", "kalman_trend_slope(window=200)", "kalman_trend(5, 0.5)"]
     .map((expression) => ({ id: "kalman_charts", expression })),
+  // Charts' Trendlines v2 on each bar as it stands then (indicator-gaps-plan.md step 6).
+  ...["trendlines_v2_support()", "trendlines_v2_resistance()", "trendlines_v2_break_up()", "trendlines_v2_break_down()",
+    "trendlines_v2_support_pct()", "trendlines_v2_resistance_pct()", "trendlines_v2_support(10, 4)", "trendlines_v2_break_up(period=5, pivots=6)",
+    "trendlines_v2_resistance_pct(period=30, pivots=2)", "trendlines_v2_break_down(8, 5)", "trendlines_v2_resistance(3, 6)"]
+    .map((expression) => ({ id: "trendlines_v2", expression })),
   ...["percentile(252, 50)", "percentile(timeperiod=63, percentile=80)", "percentile(timeperiod=40, percentile=20, method='nearest')"].map((expression) => ({ id: "pctl_bands", expression })),
   ...["reg_residual(63)", "reg_residual(timeperiod=20)"].map((expression) => ({ id: "reg_resid", expression })),
   ...["hurst(252)", "hurst(timeperiod=60)"].map((expression) => ({ id: "hurst", expression })),
@@ -670,7 +694,7 @@ const tail = (v: (number | null)[], keep: number) =>
   v.slice(-keep).map((x) => (x === null || x === undefined || !Number.isFinite(x) ? null : Number(x.toPrecision(12))));
 
 export function caseOf(c: { id: string; expression: string }, series: FixtureSeries[], keeps: number[]): ParityCase {
-  const fn = /^([a-z_]+)/.exec(c.expression)![1];
+  const fn = /^([a-z_][a-z0-9_]*)/.exec(c.expression)![1];
   if (CUSTOM_EXPR[c.expression]) {
     const runs = series.map((s) => CUSTOM_EXPR[c.expression](barsOf(s)));
     return { id: c.id, expression: c.expression, charts: runs[0].label, values: runs.map((r, k) => tail(r.values, keeps[k])) };

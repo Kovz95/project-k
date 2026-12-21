@@ -470,6 +470,13 @@ var startRules = map[string]startRule{
 	"kalman_trend_upper": wholeRule("a recursive filter on the returns' variance since the first bar"),
 	"kalman_trend_lower": wholeRule("a recursive filter on the returns' variance since the first bar"),
 	"kalman_trend_slope": wholeRule("a recursive filter on the returns' variance since the first bar"),
+	// Charts' Trendlines v2 (trendlines_v2.go): a line stands from its older pivot until a close crosses it
+	"trendlines_v2_break_up":       wholeRule("a trendline holds from its pivots until price breaks it"),
+	"trendlines_v2_break_down":     wholeRule("a trendline holds from its pivots until price breaks it"),
+	"trendlines_v2_support":        wholeRule("a trendline holds from its pivots until price breaks it"),
+	"trendlines_v2_resistance":     wholeRule("a trendline holds from its pivots until price breaks it"),
+	"trendlines_v2_support_pct":    wholeRule("a trendline holds from its pivots until price breaks it"),
+	"trendlines_v2_resistance_pct": wholeRule("a trendline holds from its pivots until price breaks it"),
 
 	// Running totals, stops, counts, levels: the start never fades
 	"obv":                               wholeRule("a running total: every bar's volume since the start is in it"),

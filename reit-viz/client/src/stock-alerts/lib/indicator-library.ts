@@ -584,6 +584,16 @@ const CURATED_LIBRARY: { group: string; indicators: CuratedEntry[] }[] = [
         ],
       },
       {
+        key: "trendlines_v2",
+        description: "Charts' Trendlines v2 read on each bar as it stood then: pivot highs and lows confirmed a pivot period after they print, a rising support line through two pivot lows and a falling resistance line through two pivot highs, each standing until a close crosses it. A break is a close through a line drawn the bar before; near is the close within a % of the nearest line. All the lines it draws count, not only those Charts' Main lines shows. Reads the name's whole stored history. A line through past turns: it says where price turned, not that it will turn there.",
+        signals: [
+          { value: "tl2_break_up", label: "Breaks a Falling Resistance Line Up", example: "trendlines_v2_break_up(20, 3)[-1] > 0" },
+          { value: "tl2_break_down", label: "Breaks a Rising Support Line Down", example: "trendlines_v2_break_down(20, 3)[-1] > 0" },
+          { value: "tl2_near_support", label: "Close Near a Support Line", example: "trendlines_v2_support_pct(20, 3)[-1] <= 2" },
+          { value: "tl2_near_resistance", label: "Close Near a Resistance Line", example: "trendlines_v2_resistance_pct(20, 3)[-1] <= 2" },
+        ],
+      },
+      {
         key: "kalman_trend",
         description: "Charts' Kalman Trend: a trend line that adapts its own speed, from a Kalman filter on the log close whose noise is the variance of the returns up to each bar (the window W acts like a moving average's length), with bands at ± a σ multiple of its one-step error and a slope in % a bar. Reads the name's whole stored history, as Charts draws it. A filter of past prices: it says where the trend has been, not where it goes.",
         signals: [

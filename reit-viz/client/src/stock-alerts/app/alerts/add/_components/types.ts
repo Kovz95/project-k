@@ -98,6 +98,8 @@ export type ConditionCategory =
   | "major_levels"
   // Charts' Kalman Trend, its noise known at each bar (indicator-gaps-plan.md step 6)
   | "kalman_trend"
+  // Charts' Trendlines v2 on each bar (indicator-gaps-plan.md step 6)
+  | "trendlines_v2"
   | "squeeze"
   | "indicator_cross"
   | "converging"
@@ -1037,6 +1039,10 @@ export type ConditionParams = {
   ktWindow?: number;
   ktBand?: number;
   ktPct?: number;
+  // Charts' Trendlines v2: its pivot period, pivots per side, and how near the line (%)
+  tl2Period?: number;
+  tl2Pivots?: number;
+  tl2Pct?: number;
   // TTM Squeeze
   sqBbLength?: number;
   sqBbMult?: number;
@@ -3519,6 +3525,21 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
           return "";
       }
     }
+    case "trendlines_v2": {
+      const args = `${params.tl2Period ?? 20}, ${params.tl2Pivots ?? 3}`;
+      switch (type) {
+        case "tl2_break_up":
+          return `trendlines_v2_break_up(${args})[-1] > 0`;
+        case "tl2_break_down":
+          return `trendlines_v2_break_down(${args})[-1] > 0`;
+        case "tl2_near_support":
+          return `trendlines_v2_support_pct(${args})[-1] <= ${params.tl2Pct ?? 2}`;
+        case "tl2_near_resistance":
+          return `trendlines_v2_resistance_pct(${args})[-1] <= ${params.tl2Pct ?? 2}`;
+        default:
+          return "";
+      }
+    }
     case "harsi_mtf": {
       const fn = params.harsiDecFrame === "weekly" ? "harsi_week_decile" : "harsi_decile";
       const ind = `${fn}(${params.harsiDecPeriod ?? 7}, ${params.harsiDecMinHistory ?? 252})`;
@@ -3785,7 +3806,7 @@ export function conditionEntryLabel(entry: ConditionEntry): string {
     "coppock", "elder_ray", "klinger", "hist_vol", "squeeze",
     "bb_pctb", "bb_width", "drawdown", "eff_ratio", "vhf",
     "minmax", "iqr_pos", "rank_roc", "pctl_disp", "persistence",
-    "reg_slope", "reg_resid", "hurst", "half_life", "autocorr", "trend_template", "frac_diff", "heikin_ashi", "fibonacci", "cusum", "bases", "harsi_mtf", "major_levels", "kalman_trend",
+    "reg_slope", "reg_resid", "hurst", "half_life", "autocorr", "trend_template", "frac_diff", "heikin_ashi", "fibonacci", "cusum", "bases", "harsi_mtf", "major_levels", "kalman_trend", "trendlines_v2",
     "indicator_cross", "converging", "rolling_extreme", "indicator_trend", "arithmetic", "event_timing",
     "indicator_response",
     "td_demarker", "td_rei", "td_sequential", "td_tdst", "td_combo",

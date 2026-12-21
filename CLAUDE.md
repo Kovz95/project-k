@@ -227,7 +227,10 @@ first line still names the Next file they came from. How it fits together:
     `major_updown` (`indicator/major_levels.go`), whole-history, the bar size read from the dates; Charts' base edges
     and close-only ATR in them are read as of each bar (`openBasesAt`, `MajorSeries.early`). Step 6 part 1: Charts'
     Kalman Trend takes its noise from the returns up to each bar (it read every return in the series) and is
-    `kalman_trend`, `_upper`, `_lower` and `_slope` (`indicator/kalman_trend.go`), whole-history.
+    `kalman_trend`, `_upper`, `_lower` and `_slope` (`indicator/kalman_trend.go`), whole-history. Part 2: Charts'
+    Trendlines v2 read on each bar (`tvTrendlineReadings`, one pass of its own walk) are `trendlines_v2_break_up`,
+    `_break_down`, `_support`, `_resistance` and their `_pct` (`indicator/trendlines_v2.go`); Open in Charts turns on
+    Charts' Trendlines v2 as a hand-off switch (`flag: "autoTrendlines"`).
     **Price sources** (step 2): Data Management's "Price sources" panel compares Charts' daily bars with the alert price
     database's for every name both hold. It counts days over 0.1% and 1%, days one side lacks, and flags units (×100),
     scale, a level change (an unadjusted split) and one side stopping.

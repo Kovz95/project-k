@@ -101,6 +101,41 @@ export function normalizeTvConfig(cfg?: Partial<TvTrendlineConfig> | null): TvTr
 const keyOf = (kind: TvLine["kind"], i1: number, i2: number) => `${kind === "support" ? "s" : "r"}:${i1}:${i2}`;
 
 export function computeTvTrendlines(bars: TvBars, cfg?: Partial<TvTrendlineConfig> | null): TvTrendlines {
+  return walkTv(bars, cfg);
+}
+
+/** What the indicator reads on each bar, as it stands on that bar (indicator-gaps-plan.md step 6): whether a close
+ *  broke a line drawn on the bar before (up through a resistance line, down through a support line: 1, else 0), and
+ *  the nearest line it draws on the bar, at that bar: the highest support line and the lowest resistance line (NaN:
+ *  none). All the lines it draws count, not only those Main lines shows. One pass; each bar reads what
+ *  computeTvTrendlines gives on the bars up to it. The alert engine's trendlines_v2_* give these numbers. */
+export interface TvReadings {
+  breakUp: number[];
+  breakDown: number[];
+  support: number[];
+  resistance: number[];
+}
+
+export function tvTrendlineReadings(bars: TvBars, cfg?: Partial<TvTrendlineConfig> | null): TvReadings {
+  const n = bars.closes.length;
+  const r: TvReadings = { breakUp: new Array(n).fill(0), breakDown: new Array(n).fill(0), support: new Array(n).fill(NaN), resistance: new Array(n).fill(NaN) };
+  walkTv(bars, cfg, (t, drawn, brokeUp, brokeDown) => {
+    r.breakUp[t] = brokeUp ? 1 : 0;
+    r.breakDown[t] = brokeDown ? 1 : 0;
+    for (const l of drawn) {
+      const v = tvLineValueAt(l, t);
+      if (l.kind === "support") { if (!(v <= r.support[t])) r.support[t] = v; }
+      else if (!(v >= r.resistance[t])) r.resistance[t] = v;
+    }
+  });
+  return r;
+}
+
+function walkTv(
+  bars: TvBars,
+  cfg: Partial<TvTrendlineConfig> | null | undefined,
+  onBar?: (t: number, drawn: Iterable<TvLine>, brokeUp: boolean, brokeDown: boolean) => void,
+): TvTrendlines {
   const config = normalizeTvConfig(cfg);
   const { pivotPeriod: prd, pivotCount: PP, maxLines, tolPct: tol } = config;
   const closes = bars.closes;
@@ -178,7 +213,7 @@ export function computeTvTrendlines(bars: TvBars, cfg?: Partial<TvTrendlineConfi
 
   for (let t = 0; t < n; t++) {
     // 1. Lines drawn on the previous bar vs this bar's close → break events.
-    let changed = false;
+    let changed = false, brokeUp = false, brokeDown = false;
     if (drawn.size) {
       for (const line of drawn.values()) {
         if (!crossed(line.kind, closes[t], tvLineValueAt(line, t))) continue;
@@ -186,6 +221,7 @@ export function computeTvTrendlines(bars: TvBars, cfg?: Partial<TvTrendlineConfi
         out.breaks.push({ idx: t, direction: broken.breakDir!, line: broken });
         validThrough.set(keyOf(line.kind, line.i1, line.i2), -1);
         changed = true;
+        if (line.kind === "support") brokeDown = true; else brokeUp = true;
       }
     }
     // 2. The pivot at t − prd is confirmed on this bar.
@@ -196,6 +232,7 @@ export function computeTvTrendlines(bars: TvBars, cfg?: Partial<TvTrendlineConfi
     }
     // 3. Recompute the drawn set exactly as the script does (only when it can change).
     if (changed) rebuild(t);
+    onBar?.(t, drawn.values(), brokeUp, brokeDown);
   }
 
   out.lines = [...drawn.values()].sort((a, b) => a.i1 - b.i1);

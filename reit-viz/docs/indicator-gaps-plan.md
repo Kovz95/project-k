@@ -2,8 +2,8 @@
 
 Status: 2026-12-20. Step 4 is live: part 1 (Fractal Trendlines, PR #132) and part 2 (Heikin-Ashi and Fibonacci,
 PR #133), §8. Step 5 is live: CUSUM (PR #134), Bases (PR #135), HARSI MTF's deciles with each bar's date in the
-browser's engine (PR #136) and Major Levels (PR #137). Step 6 part 1 (Kalman Trend) is in a PR; part 2
-(Trendlines v2) follows. Step 1 (gap 3) is live (PR #55, §8); step 2 (gap 5, measure) is live (PR #58, §8), with Australia's dates, Anzac Day, Chile's stand-ins and the alert database's split histories fixed, and Mexico's and Argentina's closes left as they are. Step 3 is replaced by `one-price-source-plan.md` (2026-12-17: FMP for every bar, full history, the same start everywhere); steps 4–7 follow it, on the one store. It follows `indicator-set-parity-plan.md`, whose nine steps are live.
+browser's engine (PR #136) and Major Levels (PR #137). Step 6 part 1 (Kalman Trend, PR #140) is live; part 2
+(Trendlines v2) is in a PR. Step 7 (the list's leftovers) follows. Step 1 (gap 3) is live (PR #55, §8); step 2 (gap 5, measure) is live (PR #58, §8), with Australia's dates, Anzac Day, Chile's stand-ins and the alert database's split histories fixed, and Mexico's and Argentina's closes left as they are. Step 3 is replaced by `one-price-source-plan.md` (2026-12-17: FMP for every bar, full history, the same start everywhere); steps 4–7 follow it, on the one store. It follows `indicator-set-parity-plan.md`, whose nine steps are live.
 That plan's list (`shared/indicatorCatalog.json`) still has three kinds of gap:
 - 5 `differs` entries (gap 3);
 - 12 `never` entries (gap 4);
@@ -779,7 +779,7 @@ list's `major_levels` entry goes from `never` to `same`, and step 5 is done.
   worktree and the deploy's own tests did check the branch. The gate now runs where it is started and names the
   commit.
 
-### Step 6 part 1 (gap 4, batch 3: Kalman Trend), 2026-12-21: built
+### Step 6 part 1 (gap 4, batch 3: Kalman Trend), 2026-12-21: live (PR #140)
 
 - **The look-ahead, removed on Charts' side** (`client/src/lib/adaptiveModels.ts` `computeKalmanTrend`): the noise R
   was the sample variance of every log return in the series, and it sets both process noises (R/W², R/W⁴) and the
@@ -802,3 +802,28 @@ list's `major_levels` entry goes from `never` to `same`, and step 5 is done.
 - **Tests:** Go `TestKalmanTrendReadsEachBarOnTheBarsUpToIt` (with closes at 0 and NaN, which both sides skip),
   `…StartsOnTheTenthClose`, `…BandsAndSlope`; TS `test-kalman-trend` (in CI). Both as-of tests fail when R is the
   whole series' again (82 readings in Go, one test in TS).
+- **On prod** (deploy 01:56 UTC): `what=indicators` ran the 9 cases on 1,342,710 bars, 0 differ, before the merge and
+  after it; `what=onesource` agrees on every bar and all 115 `same` entries; the checker passed 167/167 with no writes.
+
+### Step 6 part 2 (gap 4, batch 3: Trendlines v2), 2026-12-21: built
+
+- **Nothing looked ahead.** Charts' Trendlines v2 (`client/src/lib/tvTrendlines.ts`) confirms a pivot `period` bars
+  after it prints and keeps a line until a close crosses it, reading only bars up to the one it is on. What it lacked
+  was a reading on each bar: it draws the lines as of the chart's last bar and lists the breaks.
+- **Charts' readings:** `tvTrendlineReadings` records, in one pass of the same walk (`computeTvTrendlines` is
+  unchanged), each bar's break up (a close through a resistance line drawn the bar before), break down (through a
+  support line), and the nearest lines on the bar at that bar: the highest support line and the lowest resistance
+  line. All the lines it draws count, not only those Main lines shows.
+- **The engine:** `trendlines_v2_break_up`, `_break_down`, `_support`, `_resistance`, `_support_pct` and
+  `_resistance_pct` (the close's distance in % of the close), settings `period` (20) and `pivots` (3), Charts' Pivot
+  period and Pivots per side (`stockalert/indicator/trendlines_v2.go`). Start rule "whole". The two lines are price
+  lines; a long frozen price (E1) has none (every line breaks and no pivot forms), which is a real reading.
+- **The list:** `trendlines_v2` goes from `never` to `same`, 11 parity cases at five settings. Charts draws lines, not
+  these numbers, so each is drawn as the engine's line; Open in Charts also turns on Charts' Trendlines v2 at the
+  alert's settings (a hand-off switch, `flag: "autoTrendlines"`, whose settings go into `autoTrendlineCfg`).
+- **Add Alert:** a Trendlines v2 category: Breaks a Falling Resistance Line Up, Breaks a Rising Support Line Down,
+  Close Near a Support Line, Close Near a Resistance Line.
+- **Tests:** Go `TestTrendlinesV2ReadsEachBarOnTheBarsUpToIt` (with missing closes and highs),
+  `…BreaksAFallingLine`; TS `test-trendlines-v2` (in CI) holds each bar's reading to `computeTvTrendlines` on the bars
+  up to it. Both fail when a pivot is confirmed one bar early (52 readings in Go, one test in TS).
+- The parity fixture reads a function's name with its digits (`trendlines_v2_…`); it stopped at the first one.
