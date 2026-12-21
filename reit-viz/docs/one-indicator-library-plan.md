@@ -1030,6 +1030,45 @@ Also seen, not failures:
      - the Fractal walk calls no closures, works out each line's slope once, and makes no series when asked for its
        events.
 
+   **Part 3, as built** (2026-12-21):
+   - **What was left.** A sweep of the client, the server and shared code found 17 places that still did an
+     indicator's arithmetic themselves: moving averages, a window's high or low, Bollinger %B, Heikin-Ashi candles of a
+     line, an efficiency ratio. Each now asks the door:
+     - Pair Rank's breakout judge reads the engine's Aroon (bars since the window's high and low, the newest on a tie),
+       and its trend gate the engine's efficiency ratio (its path added up in the same order). Both are the scans they
+       replaced to the bit, on 45,424 readings, frozen windows included (E1: no Aroon there; its high and low are the
+       last bar, as the scan found). So Daily and Direction Ranks keep their recipes and their histories.
+       `engine-research` holds them to the scans.
+     - A window's high or low of any series is the door's `highestSeries` / `lowestSeries` (the engine's `highest` /
+       `lowest`, missing values left out; `partial` reads the bars so far before a full window). They read the signal
+       catalog's new 52-week high and drawdown, the event study's 52-week highs and lows, a new n-print high of a
+       fundamental, the MTF conditions' 252-bar range, Level Rank's and Gap Analysis' trailing year, the Trend
+       Template's detail chart, MACD S/R's envelope and the levels screen's squeeze lookback. The two give a scan's
+       values to the bit (144 lines on the fixture: full and partial windows, with holes), and each caller reads them
+       where its scan read; the signal catalog's and the event study's events, compared whole, are the same.
+     - Moving averages are `smaSeries`: Chart says' 200-day and 30-week averages (the week in progress at today's
+       close is arithmetic on the engine's 29-week average), Similar Setups' distance from its averages, Direction Ranks'
+       chart lines and Gap Analysis' volume average. Their values are a running sum's to 3e-15. Chart says' parts on the
+       fixture: 2 of 19,500 differ, both on the cent-priced series, where a tie between two averages now rounds the
+       other way.
+     - HARSI's candles are the door's `computeHeikinAshi` of the RSI line, the registry's old candles to the bit.
+     - Gap Analysis' %B is Charts' (`bb_percent_b`, the sample σ), not its own population σ: a little nearer 0.5, by
+       0.023 at most on the fixture.
+     - The Trend Template's grade lost a 52-week scan no caller reached (the door always gives the engine's).
+   - **The source test** (`scripts/one-library.test.ts`) fails on a file of the client, the server or shared code that
+     does an indicator's arithmetic itself: RSI's averages or formula, an EMA's factor, a true range, Heikin-Ashi's
+     close, a path of bar-to-bar moves, or a running or trailing window's sum, high or low. Run on the code before
+     these moves, it lists all 17. Statistics with their own definitions are listed with what they compute (18 files:
+     z-scores, rolling regressions, correlations, sums of returns, the EWO optimizer's threshold scale, OHLC/4 as a
+     price, help text). It replaces `engine-research`'s three-pattern check of the research files.
+   - **The list test** (the same file) fails on a Charts indicator in the list that is neither an engine call (`same`,
+     with its functions, or `bridge`) nor one of HMM Regimes, S/R Levels and Chart Patterns, which stay `never` and
+     TypeScript (gaps plan K1).
+   - What stays the pages' own, and isn't caught: arithmetic on a reading, and the pairs sweep's Hurst (R/S, not the
+     engine's variance scaling) and half-life, the regression channels of the pattern screen and the signal catalog
+     (σ units of a fit's residuals), the levels and key-technicals screens' relative volume (the bar against the 20
+     sessions before that traded), and Pair Rank's higher-highs judge (its own block rule).
+
 **Rough size:**
 
 | Step | Size |
@@ -1059,3 +1098,18 @@ Also seen, not failures:
 - **Moving research logic into Go:** signals, sweeps, scoring and statistics stay TypeScript; only the indicators
   they read move.
 - **HMM, S/R Levels and Chart Patterns as alerts:** gaps plan K1. They stay TypeScript drawings, the only copy.
+
+## 8. Where it ends (2026-12-21)
+
+- **One library.** Every indicator the app draws, ranks, screens or alerts on is computed by the alert engine
+  (`stockalert/indicator`, `stockalert/expr`): in Go for the alerts, as WebAssembly in viz's browser, workers and server
+  jobs. viz reaches it through one door (`client/src/lib/engine`), and has no indicator maths of its own.
+- **Held there by tests:**
+  - `one-library`: no indicator arithmetic outside the door, and every Charts indicator an engine call but the three;
+  - `engine-research`: no research file imports Charts' old modules, and every worker and job that reaches the door
+    starts the engine;
+  - `engine-charts` and `engine-research`'s stored calls: the door's numbers don't move unseen;
+  - the parity fixtures and the catalog: Charts' and the alerts' numbers are the same.
+- **Left as they are, on purpose:**
+  - HMM Regimes, S/R Levels and Chart Patterns (K1): TypeScript drawings that look ahead, never alerts;
+  - statistics with their own definitions, each listed in `one-library` with what it computes.
