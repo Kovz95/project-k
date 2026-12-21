@@ -575,6 +575,15 @@ const CURATED_LIBRARY: { group: string; indicators: CuratedEntry[] }[] = [
         ],
       },
       {
+        key: "major_levels",
+        description: "Charts' Major Levels read on each bar as known then: a level is a price the stock turned at least N times within a band of about one ATR over the last few years, a record or 1-year high or low the close has come 2 ATRs away from, or the edge of a base it is in (on its days, weeks and months). Support is the nearest level at or below the close, resistance the nearest above. They say where price turned before, not that it will turn there: in the level study none held better than a random line. Reads daily, weekly or monthly bars and the name's whole stored history.",
+        signals: [
+          { value: "major_near_support", label: "Close Near Support", example: "major_support_pct(2, 5, 0)[-1] <= 2" },
+          { value: "major_near_resistance", label: "Close Near Resistance", example: "major_resistance_pct(2, 5, 0)[-1] <= 2" },
+          { value: "major_room_up", label: "More Room Up Than Down", example: "major_updown(2, 5, 0)[-1] >= 2" },
+        ],
+      },
+      {
         key: "harsi_mtf",
         description: "Charts' HARSI MTF Deciles in its Own history mode: each day's HARSI RSI ranked against every value the stock's RSI has had since its first bar, ties counted half, as a decile from 1 (its lowest tenth) to 10 (its highest). Or the last completed week's RSI, each day reading the week before its own. The rank needs Min history values first, and reads the name's whole stored history, as Charts draws it. Its Fixed RSI bands mode is the HARSI RSI's level (HARSI).",
         signals: [

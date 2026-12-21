@@ -461,6 +461,10 @@ var startRules = map[string]startRule{
 	// HARSI MTF's deciles (harsi_decile.go): each bar ranked against every value since the first
 	"harsi_decile":      wholeRule("the rank reads every value since the first bar"),
 	"harsi_week_decile": wholeRule("the rank reads every week since the first bar"),
+	// Charts' Major Levels (major_levels.go): turns, record extremes and bases since the first bar
+	"major_support_pct":    wholeRule("every turn, record and base since the first bar counts"),
+	"major_resistance_pct": wholeRule("every turn, record and base since the first bar counts"),
+	"major_updown":         wholeRule("every turn, record and base since the first bar counts"),
 
 	// Running totals, stops, counts, levels: the start never fades
 	"obv":                               wholeRule("a running total: every bar's volume since the start is in it"),

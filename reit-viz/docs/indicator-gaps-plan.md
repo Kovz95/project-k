@@ -730,3 +730,42 @@ went with the one-price-source plan, which gave every alert every stored bar.
 - **On prod after the deploy (00:36 UTC, with #139):** `what=indicators` ran the 7 cases on 1,044,330 bars, 0 differ
   (113 `same` entries, the known differences unchanged); `what=onesource` agrees; the checker passed 167/167 with no
   writes.
+
+### Step 5 part 4 (gap 4, batch 2: Major Levels), 2026-12-21: built
+
+Charts' Major Levels is read on each bar as known then, as the alert engine's `major_support_pct`,
+`major_resistance_pct` and `major_updown` (`stockalert/indicator/major_levels.go`), Charts' numbers to the bit. The
+list's `major_levels` entry goes from `never` to `same`, and step 5 is done.
+- **The readings:** Charts draws the levels as of the chart's last bar (`majorLevelsAt`); these are that reading on each
+  bar: the % from the close down to the nearest level at or below it, up to the nearest above it, and the second ÷ the
+  first. None where a side has no level (price at its lowest or highest on record), or without a close above 0 or an
+  ATR. `min_turns`, `years` and `swing_atr` are Charts' three settings; its Levels each side is display only.
+- **What a level is** (ported as it stands): a band of at least `min_turns` turns, one typical ATR wide, over the last
+  `years` (a turn is a swing followed by a move of 5 ATRs the other way on daily bars, 3 weekly, 2 monthly, or
+  `swing_atr`), densest first; or a named price that falls on no band: the record high and low and the year's, once a
+  close has come 2 ATRs away, and the top and bottom of an open base on the chart's bars, weeks and months (Charts'
+  Bases at its long-base lengths, the same stretch on two of them counted once).
+- **The bar size** is read from the dates as Charts reads it (the first 60 bars' median spacing), so the engine reads
+  the bars' dates (the browser's engine has them since part 3). Charts reads an hourly chart's levels on its days; an
+  hourly alert is refused rather than read on hours.
+- **Two fixes on Charts' side**, both of the kind part 2 fixed, and neither changes a drawing (each reads as before at
+  the last bar):
+  - the open bases a reading takes apply Bases' rule for a series around zero (more than 2% of the closes not above 0:
+    none) as of the bar, on each time frame's closes known then (`baseTimeline` keeps each close's known-from bar and
+    a running count; `openBasesAt` finds it by halving). It read the whole series.
+  - a series of closes alone reads an ATR 1.95 times wider. That rule read the whole series too, so on a name whose
+    early bars are closes alone and later ones full candles, the early bars read the candles' ATR. Bars before the
+    first full candle now read the close-only ATR and its turns (`MajorSeries.early`). Level Proximity Rank's month-end
+    readings go through `majorLevelsAt`, so they are as-of too.
+- **A frozen price (E1):** the readings are real there: a level is a price the stock turned at before, or a record, and
+  a frozen close is really that far from it.
+- **The whole history:** every turn, record and base since the first bar counts, so the start rule is "whole".
+- **Add Alert:** Major Levels, Close Near Support / Near Resistance (within x% of the close) and More Room Up Than Down
+  (up ÷ down at least x). The library says what the level study found: none held price better than a random line.
+  Signals read none of them as a direction: they are distances.
+- **Proof:** 7 parity cases from `majorLevelsAt(majorSeries(…), m)` on every bar at five settings, with both sides on
+  every set. Go: each bar read on the bars up to it (cuts around a run of zeros and the first full candle, on candles,
+  closes alone, and both), the open bases as of each bar against a fresh run, the sides and their ratio, and the bar
+  size (days and dates alike; no dates or intraday bars refused). Each as-of test fails on its mutation (either rule
+  read on the whole series). `test-major-levels` (now in CI with `test-bases`) holds Charts' side to the bars up to
+  each bar through both. A reading of every bar takes about 140 ms on 6,000 bars on Charts' side, 125 ms in the engine.

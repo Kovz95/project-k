@@ -223,7 +223,9 @@ first line still names the Next file they came from. How it fits together:
     the browser's engine takes each bar's day as a sixth column (`EngineBars.day` from `engineDays`, Go
     `OHLCV.Days`; read through `OHLCV.DateStrings`), which the Alert indicator store sends for daily, weekly and monthly
     bars. The period rule is `calendar/periods` (calendar keeps its names), which the engine imports without calendar's
-    time zone database.
+    time zone database. Part 4: Charts' Major Levels on each bar are `major_support_pct`, `major_resistance_pct` and
+    `major_updown` (`indicator/major_levels.go`), whole-history, the bar size read from the dates; Charts' base edges
+    and close-only ATR in them are read as of each bar (`openBasesAt`, `MajorSeries.early`).
     **Price sources** (step 2): Data Management's "Price sources" panel compares Charts' daily bars with the alert price
     database's for every name both hold. It counts days over 0.1% and 1%, days one side lacks, and flags units (×100),
     scale, a level change (an unadjusted split) and one side stopping.

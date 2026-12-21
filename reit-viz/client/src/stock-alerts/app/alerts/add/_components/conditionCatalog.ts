@@ -502,6 +502,10 @@ const CONDITION_ROWS: Omit<SearchableEntry, "categoryLabel">[] = [
   // Charts' HARSI MTF Deciles, own history (indicator-gaps-plan.md step 5)
   { category: "harsi_mtf", type: "harsi_decile_high", label: "Decile at Least" },
   { category: "harsi_mtf", type: "harsi_decile_low",  label: "Decile at Most" },
+  // Charts' Major Levels on each bar (indicator-gaps-plan.md step 5)
+  { category: "major_levels", type: "major_near_support",    label: "Close Near Support" },
+  { category: "major_levels", type: "major_near_resistance", label: "Close Near Resistance" },
+  { category: "major_levels", type: "major_room_up",         label: "More Room Up Than Down" },
   // TTM Squeeze
   { category: "squeeze", type: "squeeze_on",         label: "Squeeze On (compressed)" },
   { category: "squeeze", type: "squeeze_off",        label: "Squeeze Off (expanded)" },

@@ -304,6 +304,10 @@ func newBaseRegistry() *Registry {
 	// HARSI MTF's own-history deciles (harsi_decile.go)
 	r.Register("harsi_decile", HARSIDecile)
 	r.Register("harsi_week_decile", HARSIWeekDecile)
+	// Charts' Major Levels on each bar (major_levels.go)
+	r.Register("major_support_pct", MajorSupportPct)
+	r.Register("major_resistance_pct", MajorResistancePct)
+	r.Register("major_updown", MajorUpDown)
 
 	// Generic transforms (transforms.go) — operate on any nested indicator/column
 	r.Register("crossover", Crossover)
