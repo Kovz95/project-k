@@ -619,7 +619,18 @@ Similar Setups' features (below); part 3 puts Pair Rank and the ranks built on i
     - the own-history decile rank: `own_deciles`, for HARSI MTF, the HARSI deciles study, its nightly alert and the
       Universal Screener's signal (`harsiDeciles` re-exports the door's `ownHistoryDeciles`).
 
-    `adaptiveModels` keeps their types, the pairs backtest's Kalman hedge and the HMM.
+    `adaptiveModels` keeps their types, the pairs backtest's Kalman hedge and the HMM. Batch B:
+    - Fibonacci: `fib_levels`, each marked bar's swing, ten levels and the nearest (`fibLevels` / `fibLevelsAt`), which
+      Charts, MiniChart, the band indicators, the Fib screener and Level Proximity Rank read;
+    - Bases: `bases`, the bases and the walk's events (`computeBases`; `computeBasesMtf` in `lib/bases` walks with it);
+    - Major Levels: `major_levels`, each marked bar's levels with their turns and sources (`majorSeries`,
+      `majorLevelsAt` / `majorReadsAt`, one call for many bars). It reads the bars' days, the sixth column the engine's
+      memory takes.
+
+    A record function read at chosen bars takes them as its `extra` column of marks (`recordAt`: not 0, or the last bar
+    without marks). The base walk jumps past windows too short to be tight enough, held bit for bit to the first walk
+    (`walkBasesRef`). `fibAnalysis`, `bases` and `majorLevels` keep their types, settings, labels, the touches and the
+    reading on several bar sizes.
   - **Research (step 4 part 1):** research code computes every indicator through the door too, never with a copy of
     its own or Charts' TypeScript.
     - A research worker wraps its handler in `onEngine(...)` (`lib/engine/worker.ts`): the engine starts there once,

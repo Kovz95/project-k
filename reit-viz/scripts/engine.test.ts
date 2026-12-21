@@ -13,6 +13,7 @@ import {
   engineLine,
   engineMemoryBytes,
   engineDays,
+  engineRecords,
   engineSeries,
   type EngineBars,
 } from "@/lib/engine/index";
@@ -135,6 +136,30 @@ test("a series through the engine's memory is what vizEngineSeries gives", () =>
     assert.equal(why(() => engineSeries(e, tiny)), why(() => viaOld(e, tiny)), e);
   }
   assert.deepEqual(Array.from(engineSeries("sma(2)", [])), []);
+});
+
+// A record function that reads the bars' days (Major Levels: the bar size, the weeks and months of its bases) gets them
+// through the engine's memory as a sixth column, as vizEngineRecords does.
+test("records that read the bars' days are the same through the engine's memory", () => {
+  const old = (globalThis as any).vizEngineRecords as (e: string, b: Uint8Array, n: number, x: Uint8Array | null) => string | [number, Uint8Array];
+  let rows = 0;
+  for (const s of bridge) {
+    const bars = barsOf(s);
+    const n = bars.close.length;
+    const marks = new Float64Array(n);
+    marks[n - 1] = marks[Math.floor(n / 2)] = marks[300] = 1;
+    const f = new Float64Array(6 * n);
+    [bars.open, bars.high, bars.low, bars.close, bars.volume, bars.day!].forEach((c, k) => f.set(c as ArrayLike<number>, k * n));
+    for (const e of ["major_levels()", "major_levels(min_turns=1, years=2)"]) {
+      const want = old(e, new Uint8Array(f.buffer), n, new Uint8Array(marks.buffer));
+      if (typeof want === "string") throw new Error(`${e}: ${want}`);
+      const have = engineRecords(e, bars, marks);
+      assert.equal(have.width, want[0], e);
+      assert.deepEqual(Array.from(have.rows), Array.from(new Float64Array(want[1].buffer, want[1].byteOffset, want[1].byteLength / 8)), `${e} on ${s.name ?? n}`);
+      rows += have.rows.length / have.width;
+    }
+  }
+  assert.ok(rows > 50, `${rows} rows`);
 });
 
 test("a line is the engine's series, null where it has no reading", () => {

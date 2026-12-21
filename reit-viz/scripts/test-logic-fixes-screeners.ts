@@ -11,6 +11,10 @@ import { evaluateTouches, detectSRLevels, DEFAULT_SR_CONFIG } from "../client/sr
 import { computeFibAnalysis } from "../client/src/lib/fibAnalysis";
 import { detectPatterns, detectChannels } from "../client/src/lib/computeAutoTrendlines";
 import { MODE_LABELS } from "../client/src/lib/findBestMA";
+import { engineOnNode } from "../server/engine";
+
+// Fibonacci's swing and levels are the engine's (one-indicator-library step 8 part 2).
+await engineOnNode();
 
 let fails = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "ok  " : "FAIL"} ${name}${extra ? " — " + extra : ""}`); if (!ok) fails++; };

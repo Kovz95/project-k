@@ -151,15 +151,16 @@ func vizBatchIO(textBytes, count, cols int32) int32 {
 	return 0
 }
 
-// vizRecordsIO is vizEngineRecords through the buffer: the expression's UTF-8, the bars (cols columns of n), then, when
+// vizRecordsIO is vizEngineRecords through the buffer: the expression's UTF-8, the bars (cols columns of n: Columns,
+// DatedColumns for a function that reads the bars' days, or the closes alone), then, when
 // extra is 1, the function's own column of n, then room+1 words: the rows' length, then the rows. It returns the rows'
 // width, or −(the length of the error) with the error written as text at the buffer's start. Rows that need more than
 // room words are an error ("rows: …"), and the page asks vizEngineRecords instead.
 //
 //go:wasmexport vizRecordsIO
 func vizRecordsIO(textBytes, n, cols, extra, room int32) int32 {
-	if cols != 1 && cols != Columns {
-		return -ioError(fmt.Sprintf("%d columns: send %d, or the closes alone", cols, Columns))
+	if cols != 1 && cols != Columns && cols != DatedColumns {
+		return -ioError(fmt.Sprintf("%d columns: send %d (%d with the days), or the closes alone", cols, Columns, DatedColumns))
 	}
 	tw, bn, xn := (int(textBytes)+7)/8, int(cols)*int(n), 0
 	if extra != 0 {

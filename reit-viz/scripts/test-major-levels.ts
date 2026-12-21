@@ -1,15 +1,18 @@
-// Major levels (client/src/lib/majorLevels.ts). Run from reit-viz/:
+// Major levels (the engine's major_levels through lib/engine/charts; settings and labels in client/src/lib/majorLevels.ts).
+// Run from reit-viz/:
 //   npx tsx --tsconfig tsconfig.json --test scripts/test-major-levels.ts
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
-import { majorLevelsAt, majorSeries, majorWhy, type MajorBars } from "@/lib/majorLevels";
-import { computeBasesMtf, baseTimeline, openBasesAt, mergeSameBase } from "@/lib/bases";
+import { majorWhy, type MajorBars } from "@/lib/majorLevels";
+import { atrSeries, chartsEngine, majorLevelsAt, majorSeries } from "@/lib/engine/charts";
 import { engineOnNode } from "../server/engine";
 
 // Indicators are the alert engine's (lib/engine/charts, one-indicator-library step 8): they compute only where it is on.
 before(async () => {
   await engineOnNode();
+  chartsEngine(true);
 });
+const cut = (b: MajorBars, m: number): MajorBars => ({ times: b.times.slice(0, m + 1), highs: b.highs.slice(0, m + 1), lows: b.lows.slice(0, m + 1), closes: b.closes.slice(0, m + 1) });
 
 function rng(seed: number) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 const days = (n: number) => { const o: string[] = []; for (let t = Date.parse("2015-01-01T00:00:00Z"); o.length < n; t += 864e5) if (new Date(t).getUTCDay() % 6) o.push(new Date(t).toISOString().slice(0, 10)); return o; };
@@ -65,40 +68,42 @@ test("nothing uses later bars: a past reading equals the reading on cut-off hist
   const full = walk(5, 1600), s = majorSeries(full);
   let seen = 0;
   for (let m = 320; m < 1600; m += 37) {
-    const cut = { times: full.times.slice(0, m + 1), highs: full.highs.slice(0, m + 1), lows: full.lows.slice(0, m + 1), closes: full.closes.slice(0, m + 1) };
-    assert.deepEqual(majorLevelsAt(s, m), majorLevelsAt(majorSeries(cut)), `bar ${m}`);
+    assert.deepEqual(majorLevelsAt(s, m), majorLevelsAt(majorSeries(cut(full, m))), `bar ${m}`);
     seen++;
   }
   assert.ok(seen > 30);
 });
 
+// The engine reads open bases bar by bar from one walk per bar size (stockalert/indicator/major_levels.go; Go's
+// TestMajorOpenBasesAsOfEachBar holds that to a fresh walk on cut-off history): here, through the door, with the base
+// edges a reading names.
+const edges = (q: ReturnType<typeof majorLevelsAt>) => (q?.levels ?? []).filter((l) => l.sources.some((x) => x === "baseTop" || x === "baseBottom")).length;
+
 test("open bases read from one pass match a fresh run on cut-off history", () => {
-  const b = walk(11, 1800), tfs = ["daily", "weekly", "monthly"] as const, line = baseTimeline(b.times, b.closes, [...tfs]);
-  let open = 0;
+  const b = walk(11, 1800), s = majorSeries(b);
+  let named = 0;
   for (let m = 300; m < 1800; m += 11) {
-    const a = openBasesAt(line, m).map((x) => [x.tf, x.startIdx, x.top, x.bottom]);
-    const f = mergeSameBase(computeBasesMtf(b.times.slice(0, m + 1), b.closes.slice(0, m + 1), [...tfs], {}, "daily").filter((x) => x.status === "open")).map((x) => [x.tf, x.startIdx, x.top, x.bottom]);
-    assert.deepEqual(a, f, `bar ${m}`);
-    open += a.length;
+    const q = majorLevelsAt(s, m);
+    assert.deepEqual(q, majorLevelsAt(majorSeries(cut(b, m))), `bar ${m}`);
+    named += edges(q);
   }
-  assert.ok(open > 5, `${open} open-base readings compared`);
+  assert.ok(named > 5, `${named} base edges compared`);
 });
 
 test("open bases read as of each bar through a run of bad closes: the rule for a series around zero is the bars up to it's", () => {
   // 30 zeros at bars 900–929: over 2% of the bars up to 1499, under 2% of all 1800. The rule read the whole series
   // until 2026-12-20, so those bars kept their bases although a run on the bars up to them had none.
-  const b = walk(11, 1800), tfs = ["daily", "weekly", "monthly"] as const;
+  const b = walk(11, 1800);
   for (let i = 900; i < 930; i++) b.closes[i] = 0;
-  const line = baseTimeline(b.times, b.closes, [...tfs]);
-  let open = 0, gated = 0;
+  const s = majorSeries(b);
+  let named = 0, read = 0;
   for (let m = 300; m < 1800; m += 7) {
-    const a = openBasesAt(line, m).map((x) => [x.tf, x.startIdx, x.top, x.bottom]);
-    const f = mergeSameBase(computeBasesMtf(b.times.slice(0, m + 1), b.closes.slice(0, m + 1), [...tfs], {}, "daily").filter((x) => x.status === "open")).map((x) => [x.tf, x.startIdx, x.top, x.bottom]);
-    assert.deepEqual(a, f, `bar ${m}`);
-    open += a.length;
-    if (m >= 930 && m < 1499 && !a.some((x) => x[0] === "daily")) gated++;
+    const q = majorLevelsAt(s, m);
+    assert.deepEqual(q, majorLevelsAt(majorSeries(cut(b, m))), `bar ${m}`);
+    named += edges(q);
+    if (q) read++;
   }
-  assert.ok(open > 5 && gated > 50, `${open} open-base readings, ${gated} bars without a daily base`);
+  assert.ok(named > 5 && read > 150, `${named} base edges, ${read} readings`);
 });
 
 test("bars that are closes alone so far read a close-only series' ATR, until the first full candle", () => {
@@ -107,14 +112,18 @@ test("bars that are closes alone so far read a close-only series' ATR, until the
   const full = walk(5, 1200);
   for (let i = 0; i < 500; i++) { full.highs[i] = full.closes[i]; full.lows[i] = full.closes[i]; }
   const s = majorSeries(full);
-  let differ = 0;
+  // Charts' ATR (a high or low missing is the close); a close-only series' is 1.95 times it.
+  const raw = atrSeries(full.highs, full.lows, full.closes, 14);
+  let wide = 0;
   for (const m of [120, 250, 380, 470, 499, 500, 501, 640, 900, 1199]) {
-    const cut = { times: full.times.slice(0, m + 1), highs: full.highs.slice(0, m + 1), lows: full.lows.slice(0, m + 1), closes: full.closes.slice(0, m + 1) };
     const q = majorLevelsAt(s, m);
-    assert.deepEqual(q, majorLevelsAt(majorSeries(cut)), `bar ${m}`);
-    if (m < 500 && q && q.atr !== majorLevelsAt({ ...s, early: undefined }, m)?.atr) differ++;
+    assert.deepEqual(q, majorLevelsAt(majorSeries(cut(full, m))), `bar ${m}`);
+    if (!q) continue;
+    const ratio = q.atr / raw[m]!;
+    assert.ok(Math.abs(ratio - (m < 500 ? 1.95 : 1)) < 1e-12, `bar ${m}: ATR ${ratio} times Charts'`);
+    if (m < 500) wide++;
   }
-  assert.ok(differ >= 4, `${differ} early bars read the wider ATR`);
+  assert.ok(wide >= 4, `${wide} early bars read the wider ATR`);
 });
 
 test("the edges of an open base count", () => {

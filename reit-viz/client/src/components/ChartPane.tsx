@@ -44,6 +44,7 @@ import {
   rollingPercentileOfSeries,
   rollingAutocorrOfSeries,
   computeHeikinAshi,
+  fibLevels,
 } from "@/lib/engine/charts";
 import { useChartsEngineRev } from "@/lib/engine/chartsRev";
 import { computeMeanAndStdBands, computeHASignals } from "@/lib/indicators";
@@ -106,7 +107,6 @@ import { IchimokuCloudPrimitive, type CloudPoint } from "@/lib/ichimokuCloudPrim
 import { LookbackWindowPrimitive, type LookbackEntry } from "@/lib/lookbackWindowPrimitive";
 import { detectTrendlines, detectTrendlinesAsOf, TrendlinesPanel as TRENDLINE_CFG, type TrendlineResult } from "@/lib/trendlines";
 import { d as detectSRLevels, D as DEFAULT_SR_CFG } from "@/components/SupportResistance";
-import { computeFibSwing, fibLevelPrices } from "@/lib/fibAnalysis";
 import { detectChartPatterns, rankRelevance } from "@/lib/detectChartPatterns";
 import { KEY_DEFAULTS, selectKeyDiagonals, selectKeyLevels, selectKeyPatterns, lastCross, lineBreak, trendlineValueAt } from "@/lib/keyTechnicals";
 import { getPatternSettings } from "@/lib/patternSettings";
@@ -3060,8 +3060,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   // ones), plus 1.272/1.618/2.618 extensions projected in the trend direction.
   const fibLevelResults = useMemo(() => {
     if (!activeIndicators.fibLevels || !detectorOhlc) return [];
-    const swing = computeFibSwing(detectorOhlc.highs, detectorOhlc.lows, detectorOhlc.dates, 252);
-    return swing ? fibLevelPrices(swing) : [];
+    return fibLevels(detectorOhlc, 252)?.levels ?? [];
   }, [activeIndicators.fibLevels, detectorOhlc]);
 
   // ── Pattern Recognition ──

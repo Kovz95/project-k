@@ -7,7 +7,12 @@
 // Re-run after any change to the rules: npx tsx --tsconfig tsconfig.json scripts/level-hold-study.ts
 // Reads data/yahoo-cache (today's names, so past failures are missing).
 import fs from "node:fs";
-import { MAJOR_DEFAULTS, majorLevelsAt, majorSeries, type MajorSeries, type MajorSide } from "@/lib/majorLevels";
+import { MAJOR_DEFAULTS, type MajorSide } from "@/lib/majorLevels";
+import { majorLevelsAt, majorReadsAt, majorSeries, type MajorSeries } from "@/lib/engine/charts";
+import { engineOnNode } from "../server/engine";
+
+// The levels are the engine's (one-indicator-library step 8 part 2).
+await engineOnNode();
 
 const DIR = "data/yahoo-cache/";
 let seed = 7;
@@ -47,7 +52,10 @@ for (const f of fs.readdirSync(DIR)) {
   const s = majorSeries({ times: pick<string>(d.dates), highs: pick<number>(d.highs), lows: pick<number>(d.lows), closes: pick<number>(d.closes) });
   const n = ok.length;
   names++;
-  for (let m = n - 110; m >= Math.max(1300, n - 2310); m -= 42) {
+  const ms: number[] = [];
+  for (let m = n - 110; m >= Math.max(1300, n - 2310); m -= 42) ms.push(m);
+  majorReadsAt(s, ms); // every bar read in one engine call
+  for (const m of ms) {
     const q = majorLevelsAt(s, m);
     if (!q) continue;
     decisions++;
@@ -68,7 +76,7 @@ for (const f of fs.readdirSync(DIR)) {
 const drawn = Array.from({ length: DRAWS }, () => {
   const random = GROUPS.map(() => [] as Obs[]);
   for (const x of todo) {
-    const same = pool.get(x.ym)!, { s, m } = same[Math.floor(rnd() * same.length)], c = s.bars.closes[m], a = s.atr[m];
+    const same = pool.get(x.ym)!, { s, m } = same[Math.floor(rnd() * same.length)], c = s.bars.closes[m], a = majorLevelsAt(s, m)!.atr; // read already
     const held = outcome(s, m, x.support ? c - x.atrs * a : c + x.atrs * a, a, x.support);
     for (const i of x.g) random[i].push({ ym: x.ym, held });
   }

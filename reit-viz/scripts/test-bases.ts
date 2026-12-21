@@ -1,8 +1,16 @@
 // Bases (lib/bases, docs/bases-indicator.md). Run from reit-viz/:
 //   npx tsx --tsconfig tsconfig.json --test scripts/test-bases.ts
-import { test } from "node:test";
+import { before, test } from "node:test";
 import assert from "node:assert/strict";
-import { computeBases, computeBasesMtf, mergeSameBase, type TfBase } from "../client/src/lib/bases";
+import { computeBasesMtf, mergeSameBase, type TfBase } from "../client/src/lib/bases";
+import { chartsEngine, computeBases } from "../client/src/lib/engine/charts";
+import { engineOnNode } from "../server/engine";
+
+// The walk is the engine's (bases, one-indicator-library step 8 part 2), which computes where it is on.
+before(async () => {
+  assert.ok(await engineOnNode(), "the engine started");
+  chartsEngine(true);
+});
 
 function rng(seed: number) {
   let s = seed >>> 0;

@@ -20,7 +20,6 @@ import type { OhlcBar } from "@/lib/indicators";
 import { computeFractalTrendlines, resampleWeekly, resampleMonthly } from "@/lib/fractalTrendlines";
 import { detectTrendlines, detectTrendlinesAsOf, TrendlinesPanel as TRENDLINE_CFG } from "@/lib/trendlines";
 import { detectSRLevels, DEFAULT_SR_CONFIG } from "@/lib/srLevels";
-import { FIB_RETRACEMENTS, FIB_EXTENSIONS, computeFibSwing } from "@/lib/fibAnalysis";
 // The indicators are the alert engine's (lib/engine/charts, one-indicator-library-plan.md step 3).
 import {
   computeMaByType,
@@ -38,6 +37,7 @@ import {
   rollingPercentileOfSeries,
   computeOBV,
   rollingAutocorrOfSeries,
+  fibLevels,
 } from "@/lib/engine/charts";
 import { computeMeanAndStdBands } from "@/lib/indicators";
 import {
@@ -881,14 +881,9 @@ export function renderBandIndicators(
           }
 
           if (activeIndicators.fibLevels && closes.length > 0) {
-            const swing = computeFibSwing(detOhlc.highs, detOhlc.lows, detOhlc.dates, 252);
-            if (swing) {
-              const range = swing.swingHigh - swing.swingLow;
-              const up = swing.direction === "up";
-              const fibs = [
-                ...FIB_RETRACEMENTS.map((r) => ({ ratio: r, price: up ? swing.swingHigh - range * r : swing.swingLow + range * r })),
-                ...FIB_EXTENSIONS.map((r) => ({ ratio: r, price: up ? swing.swingLow + range * r : swing.swingHigh - range * r })),
-              ].filter((l) => Number.isFinite(l.price));
+            // The engine's levels (fib_levels), those above 0.
+            const fibs = fibLevels(detOhlc, 252)?.levels ?? [];
+            if (fibs.length) {
               const FIB_COLORS: Record<string, string> = {
                 "0": "#94a3b8", "0.236": "#22c55e", "0.382": "#84cc16",
                 "0.5": "#eab308", "0.618": "#f59e0b", "0.786": "#f97316", "1": "#94a3b8",

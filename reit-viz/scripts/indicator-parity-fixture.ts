@@ -23,15 +23,12 @@ import path from "node:path";
 import { conditionCalls, operandDrawing } from "@/stock-alerts/viz/condition-indicators";
 import { computeLines, type OhlcBar } from "@/lib/indicatorCompute";
 import { computeHASignals, type HASmoothType } from "@/lib/indicators";
-import { computeFibSwing, fibLevelPrices, nearestFibLevel } from "@/lib/fibAnalysis";
 import { tvTrendlineReadings, type TvReadings } from "@/lib/tvTrendlines";
-import { baseReadings, type BaseReading } from "@/lib/bases";
 import { harsiCellSeries } from "@/lib/harsiDeciles";
-import { majorLevelsAt, majorSeries } from "@/lib/majorLevels";
 import {
-  atrLine, computeCusumChangePoints, computeEMA, computeHeikinAshi, computeHMA, computeKalmanTrend, computeMaByType, computeMacdSr,
-  computeMaSlopeSeries, computePSAR, computeSMA, computeSupertrend, computeTDSequential, harsiAlert, obvLine, rollingAutocorrOfSeries,
-  stochLines, vwapLine,
+  atrLine, computeBases, computeCusumChangePoints, computeEMA, computeHeikinAshi, computeHMA, computeKalmanTrend, computeMaByType,
+  computeMacdSr, computeMaSlopeSeries, computePSAR, computeSMA, computeSupertrend, computeTDSequential, fibLevelsAt, harsiAlert,
+  majorReadsAt, majorSeries, obvLine, rollingAutocorrOfSeries, stochLines, vwapLine,
 } from "@/lib/engine/charts";
 import { candleMaOptions, type MaType } from "@/lib/maEngine";
 import type { HandoffIndicator } from "@/lib/chartIndicatorHandoff";
@@ -229,29 +226,29 @@ const haCase = (out: "color" | "flip" | "streak") => (bars: OhlcBar[], expr: str
   let run = 0;
   return { label: `${label} colour, candles in a row`, values: color.map((c) => (c === null ? null : (run = Math.sign(run) === c ? run + c : c))) };
 };
-/** Charts' Fibonacci Levels' swing (fibAnalysis.computeFibSwing, which Charts draws over 252 bars) on the bars up to
- *  each one: its way (1 up), where the close sits in it (the retracement ratio × 100, from the later extreme), and the
- *  ratio of the level nearest the close (fibLevelPrices and nearestFibLevel, as the Fib screener's Nearest). */
+/** Charts' Fibonacci Levels (charts.fibLevelsAt, which Charts draws over 252 bars) at each bar: its swing's way (1 up),
+ *  where the close sits in it (the retracement ratio × 100, from the later extreme), and the ratio of the level nearest
+ *  the close (as the Fib screener's Nearest). */
 const fibCase = (out: "direction" | "depth" | "nearest") => (bars: OhlcBar[], expr: string): Custom => {
   const k = kw(expr);
   const lookback = Number(k.lookback ?? first(expr));
-  const highs = bars.map((b) => b.high), lows = bars.map((b) => b.low), dates = bars.map((b) => String(b.time));
+  const reads = fibLevelsAt(
+    { highs: bars.map((b) => b.high), lows: bars.map((b) => b.low), closes: bars.map((b) => b.close), dates: bars.map((b) => String(b.time)) },
+    lookback, bars.map((_, i) => i),
+  );
   const values = bars.map((b, t) => {
-    // The window alone: computeFibSwing on the bars to t searches the same last `lookback` of them.
-    const lo = Math.max(0, t + 1 - lookback);
-    const swing = computeFibSwing(highs.slice(lo, t + 1), lows.slice(lo, t + 1), dates.slice(lo, t + 1), lookback);
-    if (!swing) return null;
-    const c = b.close;
+    const r = reads.get(t);
+    if (!r) return null;
+    const { swing } = r, c = b.close;
     if (out === "direction") return swing.direction === "up" ? 1 : -1;
     const range = swing.swingHigh - swing.swingLow;
     if (out === "depth") {
       const d = swing.direction === "up" ? ((swing.swingHigh - c) / range) * 100 : ((c - swing.swingLow) / range) * 100;
       return Number.isFinite(d) ? d : null;
     }
-    if (!Number.isFinite(c) || c <= 0) return null;
-    return nearestFibLevel(fibLevelPrices(swing), c)?.ratio ?? null;
+    return r.levels[r.nearest]?.ratio ?? null;
   });
-  return { label: `fibAnalysis.computeFibSwing(highs, lows, dates, ${lookback}) ${out}`, values };
+  return { label: `charts.fibLevelsAt(bars, ${lookback}, each bar) ${out}`, values };
 };
 
 /** Charts' Change Points (CUSUM) (charts.computeCusumChangePoints, its markers): 1 on its up alarm of the pair,
@@ -295,28 +292,63 @@ const tl2Case = (pick: (r: TvReadings, i: number, close: number) => number) => (
 };
 const pctOfClose = (d: number, c: number) => (Number.isFinite(c) && c > 0 ? (d / c) * 100 : NaN);
 
-/** Charts' Bases read on each bar as known then (bases.baseReadings: its walk's events up to the bar). */
+/** What a bar knows about Charts' Bases, as of the bar. */
+interface BaseReading {
+  /** In a base: confirmed, or back inside after a break that failed. */
+  open: boolean;
+  /** Bars since the base's first bar, this one included (0 outside a base). */
+  bars: number;
+  /** From the close up to the top and down to the bottom, in % of the close (NaN outside a base or without a close). */
+  topPct: number;
+  bottomPct: number;
+  /** 1 on the bar of a break up, -1 down (a break that later fails included), else 0. */
+  brk: number;
+}
+/** Charts' Bases (charts.computeBases) read on each bar as known then: its walk's events up to the bar, none where more
+ *  than 2% of the closes up to it aren't above 0. The walk is causal, so its events on the bars up to the last bar that
+ *  rule lets through are the ones every earlier bar knew. */
 const basesCase = (pick: (r: BaseReading) => number) => (bars: OhlcBar[], expr: string): Custom => {
   const k = kw(expr), a = Object.keys(k).length ? [] : args(expr);
   const [minBars, tight, maxH] = [Number(k.min_bars ?? a[0] ?? 126), Number(k.tightness ?? a[1] ?? 50), Number(k.max_height ?? a[2] ?? 40)];
-  const reads = baseReadings(bars.map((b) => b.close), { minBars, maxTightness: tight / 100, maxHeightPct: maxH });
-  return {
-    label: `bases.baseReadings(closes, { minBars: ${minBars}, maxTightness: ${tight / 100}, maxHeightPct: ${maxH} })`,
-    values: reads.map((r) => { const v = r ? pick(r) : NaN; return Number.isFinite(v) ? v : null; }),
-  };
+  const closes = bars.map((b) => b.close);
+  const badSoFar: number[] = [];
+  closes.forEach((c, t) => badSoFar.push((t ? badSoFar[t - 1] : 0) + (c > 0 ? 0 : 1)));
+  const known = (t: number) => !(badSoFar[t] > (t + 1) * 0.02);
+  let upTo = closes.length - 1;
+  while (upTo >= 0 && !known(upTo)) upTo--;
+  const { events } = upTo < 0 ? { events: [] } : computeBases(closes.slice(0, upTo + 1), { minBars, maxTightness: tight / 100, maxHeightPct: maxH });
+  const values: (number | null)[] = [];
+  let e = 0, open = false, startIdx = 0, top = NaN, bottom = NaN;
+  closes.forEach((c, t) => {
+    let brk = 0;
+    for (; e < events.length && events[e].idx === t; e++) {
+      const ev = events[e];
+      open = ev.kind === "confirmed" || ev.kind === "failed";
+      if (ev.kind === "up") brk = 1;
+      else if (ev.kind === "down") brk = -1;
+      ({ startIdx, top, bottom } = ev);
+    }
+    const r: BaseReading = open
+      ? { open, bars: t - startIdx + 1, topPct: c > 0 ? ((top - c) / c) * 100 : NaN, bottomPct: c > 0 ? ((c - bottom) / c) * 100 : NaN, brk }
+      : { open, bars: 0, topPct: NaN, bottomPct: NaN, brk };
+    const v = known(t) ? pick(r) : NaN;
+    values.push(Number.isFinite(v) ? v : null);
+  });
+  return { label: `charts.computeBases(closes, { minBars: ${minBars}, maxTightness: ${tight / 100}, maxHeightPct: ${maxH} }), as of each bar`, values };
 };
 
-/** Charts' Major Levels read on each bar (majorLevelsAt on majorSeries, as its registry indicator reads the last bar),
- *  with its ATR on the engine (the door). */
+/** Charts' Major Levels read on each bar (charts.majorReadsAt on majorSeries, as its registry indicator reads the last
+ *  bar). */
 const majorCase = (bars: OhlcBar[], expr: string): Custom => {
   const k = kw(expr), a = Object.keys(k).length ? [] : args(expr);
   const cfg = { minTurns: Math.max(1, Math.round(Number(k.min_turns ?? a[0] ?? 2))), years: Number(k.years ?? a[1] ?? 5), swingAtr: Number(k.swing_atr ?? a[2] ?? 0) };
   const fn = expr.slice(0, expr.indexOf("("));
   const s = majorSeries({ times: bars.map((b) => String(b.time)), highs: bars.map((b) => b.high), lows: bars.map((b) => b.low), closes: bars.map((b) => b.close) }, cfg);
+  const reads = majorReadsAt(s, bars.map((_, m) => m));
   return {
-    label: `majorLevels.majorLevelsAt(majorSeries(bars, ${JSON.stringify(cfg)}), each bar).${fn === "major_support_pct" ? "support.distPct" : fn === "major_resistance_pct" ? "resistance.distPct" : "upDown"}`,
+    label: `charts.majorReadsAt(majorSeries(bars, ${JSON.stringify(cfg)}), each bar).${fn === "major_support_pct" ? "support.distPct" : fn === "major_resistance_pct" ? "resistance.distPct" : "upDown"}`,
     values: bars.map((_, m) => {
-      const q = majorLevelsAt(s, m);
+      const q = reads[m];
       const v = !q ? null : fn === "major_support_pct" ? q.support?.distPct : fn === "major_resistance_pct" ? q.resistance?.distPct : q.upDown;
       return v ?? null;
     }),

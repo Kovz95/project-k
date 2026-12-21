@@ -965,6 +965,41 @@ Also seen, not failures:
      Heikin-Ashi candles' four prices. A digest of each line's points was the same before (the TypeScript) and after
      (the engine). Change Points' markers aren't readable from the page; the stored numbers hold them.
 
+   **Part 2 batch B, as built** (2026-12-21):
+   - **Three record functions** give what Charts draws, from the walks the alerts already read:
+     - `fib_levels`: each marked bar's swing, its ten levels and the one nearest the close (fib_direction's and
+       fib_nearest's swing). The door's `fibLevels` / `fibLevelsAt`. Charts' Fibonacci Levels, MiniChart, the band
+       indicators, the Fib screener (its touches stay S/R Levels') and Level Proximity Rank read it.
+     - `bases`: the bases as the walk ended them, and its events (base_*'s walk). The door's `computeBases`;
+       `computeBasesMtf` walks with it on days, weeks and months.
+     - `major_levels`: each marked bar's levels, with their turns and sources, and the ATR (major_support_pct's walk; a
+       named price joins the nearest level it falls on). The door's `majorSeries` and `majorLevelsAt` / `majorReadsAt`,
+       which reads many bars in one call (Level Proximity Rank's month-ends). It reads the bars' days: the engine's memory
+       now takes them as a sixth column.
+
+     A record function read at chosen bars takes them as marks in its `extra` column (`recordAt`: a mark not 0, or the
+     last bar when there are none).
+   - **What stays TypeScript:** `fibAnalysis` keeps the Fib screener's touches and types (and re-exports the door's
+     `computeFibSwing` and ratios); `bases` keeps the settings, types, `mergeSameBase` and `computeBasesMtf`;
+     `majorLevels` keeps the settings, types and `majorWhy`. Major Levels' band width setting (`zoneAtr`, never set
+     anywhere but its default of 1) is gone: the engine's band is one typical ATR.
+   - **Checked before the TypeScript went.** At every bar of the parity fixture's six series, the door gave the
+     TypeScript's numbers: 29,922 Fibonacci swings with 298,874 levels (three lookbacks, with and without holes), 263
+     bases and 785 events (four settings, and a flat stretch spliced in), and 58,848 Major Levels readings with 326,558
+     levels and 613,897 turns (four settings, on candles, closes alone and both). Worst difference 2.2e-14 of the
+     value. The 78 new stored calls were written then; none of the 1,986 stored before changed.
+   - **The parity fixture**, rewritten from the door: its 486 cases have the same numbers; 24 labels changed.
+     `go test ./expr` passes. Go tests hold the three record functions to the alert functions' walks
+     (`charts_levels_records_test.go`).
+   - **G1** (Node, 2,500 bars, the median of 201 runs, engine against the deleted TypeScript): Fibonacci +0.06 ms, the
+     Fib screener −0.07 ms, Bases on days, weeks and months +0.16 ms, Major Levels at the last bar −2.8 ms. The first
+     build missed it (Bases +2.3 ms, Major Levels +2.4 ms, Fibonacci +0.7 ms). Three changes got there:
+     - the base walk's search jumps past windows too short to be tight enough, reading the box over the bars it passes
+       from tables of runs' lows and highs. It is the first walk bit for bit (`walkBasesRef`, kept as a test);
+     - dates are read and written without Go's `time` package (`dates.go`, held to it on every day from 1600 to 2400);
+     - the door turns arrays into `Float64Array`s with a loop: `Float64Array.from` with a map function cost Fibonacci's
+       draw most of a millisecond.
+
 **Rough size:**
 
 | Step | Size |

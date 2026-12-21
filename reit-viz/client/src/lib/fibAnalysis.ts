@@ -3,10 +3,14 @@
 // this computes the FULL ladder — retracements 0…1 plus extensions projected in
 // the trend direction — with per-level touch/bounce stats and NO touch-count
 // filtering, so a proximity screener can rank untouched levels too.
+//
+// The swing, its levels and the one nearest the close are the alert engine's (fib_levels,
+// stockalert/indicator/fib.go, through lib/engine/charts: one-indicator-library step 8 part 2), which Charts'
+// Fibonacci Levels draws and the engine's fib_* read. This module keeps the touches and the screener's types.
 import { evaluateTouches, DEFAULT_SR_CONFIG, type TouchResult, type TouchEvent } from "@/lib/srLevels";
+import { fibLevels } from "@/lib/engine/charts";
 
-export const FIB_RETRACEMENTS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1] as const;
-export const FIB_EXTENSIONS = [1.272, 1.618, 2.618] as const;
+export { computeFibSwing, FIB_EXTENSIONS, FIB_RETRACEMENTS } from "@/lib/engine/charts";
 
 export interface FibConfig {
   /** Swing search window, in bars of whatever frequency the input is. */
@@ -63,52 +67,6 @@ export interface FibAnalysis {
   currentPrice: number;
 }
 
-export function computeFibSwing(
-  highs: number[],
-  lows: number[],
-  dates: string[],
-  lookbackBars: number,
-): FibSwing | null {
-  const n = highs.length;
-  if (n === 0) return null;
-  const start = Math.max(0, n - lookbackBars);
-  // A missing high or low is skipped wherever it sits (on the window's first bar it once blanked the swing).
-  let highIdx = -1, lowIdx = -1;
-  for (let i = start; i < n; i++) {
-    if (Number.isFinite(highs[i]) && (highIdx < 0 || highs[i] > highs[highIdx])) highIdx = i;
-    if (Number.isFinite(lows[i]) && (lowIdx < 0 || lows[i] < lows[lowIdx])) lowIdx = i;
-  }
-  if (highIdx < 0 || lowIdx < 0) return null;
-  const swingHigh = highs[highIdx], swingLow = lows[lowIdx];
-  if (!(swingHigh - swingLow > 0)) return null;
-  return {
-    highIdx, lowIdx,
-    highDate: dates[highIdx] ?? "",
-    lowDate: dates[lowIdx] ?? "",
-    swingHigh, swingLow,
-    direction: highIdx >= lowIdx ? "up" : "down",
-  };
-}
-
-/** The swing's levels: retracements measured back from the later extreme, then extensions projected past it in the
- *  trend direction (up-swing: above the high; down: below the low). Levels at or below 0 are left out. Charts'
- *  Fibonacci Levels draws these; the engine's fib_* (stockalert/indicator/fib.go) read them. */
-export function fibLevelPrices(swing: FibSwing): { ratio: number; kind: "retracement" | "extension"; price: number }[] {
-  const range = swing.swingHigh - swing.swingLow;
-  const up = swing.direction === "up";
-  return [
-    ...FIB_RETRACEMENTS.map((ratio) => ({ ratio, kind: "retracement" as const, price: up ? swing.swingHigh - range * ratio : swing.swingLow + range * ratio })),
-    ...FIB_EXTENSIONS.map((ratio) => ({ ratio, kind: "extension" as const, price: up ? swing.swingLow + range * ratio : swing.swingHigh - range * ratio })),
-  ].filter((l) => Number.isFinite(l.price) && l.price > 0);
-}
-
-/** The level nearest the close by |(close − price) ÷ price|, the first in fibLevelPrices' order on a tie. */
-export function nearestFibLevel<T extends { price: number }>(levels: T[], close: number): T | null {
-  let nearest: T | null = null;
-  for (const l of levels) if (!nearest || Math.abs(((close - l.price) / l.price) * 100) < Math.abs(((close - nearest.price) / nearest.price) * 100)) nearest = l;
-  return nearest;
-}
-
 export function computeFibAnalysis(
   ohlc: { closes: number[]; highs: number[]; lows: number[]; dates: string[] },
   userCfg?: Partial<FibConfig>,
@@ -118,9 +76,10 @@ export function computeFibAnalysis(
   if (n === 0) return null;
   const currentPrice = ohlc.closes[n - 1];
   if (!Number.isFinite(currentPrice) || currentPrice <= 0) return null;
-  const swing = computeFibSwing(ohlc.highs, ohlc.lows, ohlc.dates, cfg.lookbackBars);
-  if (!swing) return null;
-  const range = swing.swingHigh - swing.swingLow;
+  // The swing, its levels and the one nearest the close are the engine's (fib_levels); the touches are S/R Levels'.
+  const fib = fibLevels(ohlc, cfg.lookbackBars);
+  if (!fib) return null;
+  const { swing } = fib;
   const touchCfg = {
     ...DEFAULT_SR_CONFIG,
     tolerancePct: cfg.tolerancePct,
@@ -136,7 +95,7 @@ export function computeFibAnalysis(
   const recentCutoff = n - cfg.recentBounceBars;
 
   const levels: FibLevelInfo[] = [];
-  for (const { ratio, kind, price } of fibLevelPrices(swing)) {
+  for (const { ratio, kind, price } of fib.levels) {
     const res = evaluateTouches(price, ohlc, touchCfg);
     let recentBounce: TouchEvent | null = null;
     for (let i = res.touches.length - 1; i >= 0; i--) {
@@ -145,7 +104,7 @@ export function computeFibAnalysis(
     }
     levels.push({ ...res, ratio, kind, price, distancePct: ((currentPrice - price) / price) * 100, recentBounce });
   }
-  const nearest = nearestFibLevel(levels, currentPrice);
+  const nearest = levels[fib.nearest];
   if (!nearest) return null;
   return { swing, levels, nearest, currentPrice };
 }
