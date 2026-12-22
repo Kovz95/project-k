@@ -20,7 +20,7 @@ import { BOOK_KEY_LABEL, isBookKey } from "@/lib/rankingsModel";
 import { getJudge, partitionLegs, type CombineCfg, type JudgeSpec } from "@/lib/pairRank";
 import { resolveDailyGroup, type GroupMember } from "@/lib/dailyGroup";
 import {
-  DAILY_METHODS, DEFAULT_METHOD, DEFAULT_SMOOTH, GROUP_LEVELS, GROUP_LEVEL_LABEL, MAX_NAMES, MIN_NAMES, judgingOf, setupHash,
+  DAILY_METHODS, DEFAULT_METHOD, DEFAULT_SMOOTH, GROUP_LEVELS, GROUP_LEVEL_LABEL, MAX_NAMES, MIN_NAMES, judgingOf, maxNamesOf, setupHash,
   type DailyGroup, type DailyJudging, type DailySetupSpec, type GroupLevel,
 } from "@/lib/dailyRank";
 import type { DailySetupInfo } from "@/lib/dailyRanksApi";
@@ -118,7 +118,8 @@ export function SetupEditor({ setup, onClose, onSaved }: { setup: DailySetupInfo
     return { groups: p.groups.length, names: p.groups.reduce((a, g) => a + g.idx.length, 0), pairs: p.groups.reduce((a, g) => a + pairCountOf(g.idx.length), 0) };
   }, [within, members, n]);
   const pairs = inGroups ? inGroups.pairs : pairCountOf(n);
-  const tooFew = preview.state === "ok" && (inGroups ? inGroups.names : n) < MIN_NAMES, tooMany = n > MAX_NAMES;
+  const limit = maxNamesOf(judging);
+  const tooFew = preview.state === "ok" && (inGroups ? inGroups.names : n) < MIN_NAMES, tooMany = n > limit;
   const canSave = !!spec && preview.state === "ok" && !tooFew && !tooMany && !saving;
 
   const addPasted = () => { for (const t of paste.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean)) scope.addManual(t); setPaste(""); };
@@ -169,7 +170,7 @@ export function SetupEditor({ setup, onClose, onSaved }: { setup: DailySetupInfo
                   <b className="text-foreground">{fmt(n)} names · {fmt(pairs)} pairs</b>
                   {inGroups && ` in ${inGroups.groups} ${GROUP_LEVEL_LABEL[within as GroupLevel]} groups${inGroups.names < n ? `; ${n - inGroups.names} names have no group of at least ${MIN_NAMES}` : ""}`}
                   {tooFew && <span className="text-red-600 dark:text-red-400"> · needs at least {MIN_NAMES}</span>}
-                  {tooMany && <span className="text-red-600 dark:text-red-400"> · the limit is {fmt(MAX_NAMES)}; narrow it or use Top N</span>}
+                  {tooMany && <span className="text-red-600 dark:text-red-400" data-testid="dr-too-many"> · the limit is {fmt(limit)}{limit < MAX_NAMES ? ` for ${judging.label}, which reads every pair's own chart` : ""}; narrow it or use Top N</span>}
                   {outside > 0 && readsWorkbook && <span className="text-amber-700 dark:text-amber-400"> · {outside} outside your workbook have no multiples or estimates, so this way of judging can't rank them</span>}
                 </>}
           </div>
@@ -179,7 +180,7 @@ export function SetupEditor({ setup, onClose, onSaved }: { setup: DailySetupInfo
           <span className={label}>Which of two stocks wins</span>
           <div className="grid gap-1 sm:grid-cols-2" role="radiogroup" aria-label="Which of two stocks wins">
             {DAILY_METHODS.map((m) => (
-              <Hinted key={m.id} id={`dr-method-${m.id}`} hint={{ does: m.wins, read: `Tested on 71 workbook REITs, month-ends from Dec 2016 to Oct 2026: t = ${m.tested.t21.toFixed(2)} against the next month and ${m.tested.t63.toFixed(2)} against the next three. 2 or more would mean something; none of the eight got there.`, note: m.needsWorkbook ? "Reads your workbook's multiples or estimates, so names outside it can't be ranked." : undefined }}>
+              <Hinted key={m.id} id={`dr-method-${m.id}`} hint={{ does: m.wins, read: `Tested on 71 workbook REITs, month-ends from ${m.tested.span ?? "Dec 2016 to Oct 2026"}: t = ${m.tested.t21.toFixed(2)} against the next month and ${m.tested.t63.toFixed(2)} against the next three. 2 or more would mean something; none of the ${DAILY_METHODS.length} got there.${m.testedText ? ` ${m.testedText}` : ""}`, note: m.needsWorkbook ? "Reads your workbook's multiples or estimates, so names outside it can't be ranked." : m.maxNames ? `Reads every pair's own candles, so it ranks at most ${fmt(m.maxNames)} names, and a new setup's first lists take a few minutes.` : undefined }}>
                 <button type="button" role="radio" aria-checked={method === m.id} onClick={() => setMethod(m.id)} data-testid={`dr-method-${m.id}`}
                   className={`rounded border px-2 py-1 text-left ${method === m.id ? "border-primary bg-primary/10" : "border-border hover:border-foreground/30"}`}>
                   <span className="flex items-baseline gap-1.5 text-xs"><b>{m.label}</b>{m.id === DEFAULT_METHOD.id && <span className="text-[10px] text-muted-foreground">default</span>}<span className="ml-auto text-[10px] tabular-nums text-muted-foreground">t {m.tested.t21.toFixed(2)}</span></span>
@@ -197,7 +198,7 @@ export function SetupEditor({ setup, onClose, onSaved }: { setup: DailySetupInfo
               </select></Hinted>
             </label>
           )}
-          <p className="text-[11px] text-muted-foreground">None of these has been shown to predict returns. Over ten years on your workbook the best scored t = 0.77, where 2 would start to mean something.</p>
+          <p className="text-[11px] text-muted-foreground">None of these has been shown to predict returns. Over ten years on your workbook the best scored t = 1.03 (your HARSI pullback; the best of the other eight 0.77), where 2 would start to mean something. Its own weekly test reached t = 1.95, but under 1.5 in each half of its history, so no record either way.</p>
         </section>
 
         <section className="flex items-center gap-x-4 gap-y-2 flex-wrap text-[11px] text-muted-foreground">

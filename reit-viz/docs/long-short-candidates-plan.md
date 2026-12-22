@@ -197,7 +197,7 @@ since added" to each position, so names found here can be judged by how they act
 | **F2** _(built 2026-12-21, §13)_ | Part B: the Find tab (both sides, threshold, chart strips, small-multiples view, Add to Book, practical columns, "vs other leg since added") | ~1.5 days |
 | **F3** _(run 2026-12-22, §10: no record either way)_ | The test (§4), its results in §10, and the line on the Find tab | ~1 day |
 | **F4** _(§14)_ | The cheap or rich for growth filter (§3.4), and your HARSI pullback as a judge (grid, whole book, Find) and as a Find column, with its own test (run 2026-12-22, §14.7: no record either way for the judge; names too rare to test) | ~2 days |
-| **F4b** _(§14.4)_ | Your HARSI pullback as a way of judging on Daily Ranks | ~1 day |
+| **F4b** _(§14.4)_ | Your HARSI pullback as a way of judging on Daily Ranks. Checked on prod's data: equals the Book's judge, 10-year test t 1.03 / 0.24 (§14.7) | ~1 day |
 | **F4c** _(§14.5)_ | Your HARSI pullback as a model on Weekly Ranks › Vs models and the Rank Matrix | ~1 day |
 
 F3 can run before F1 if you'd rather see the answer first; it changes nothing on the site.
@@ -606,14 +606,28 @@ years of them (the test holds the trim to the whole history's reading), cut at t
 ### 14.4 Daily Ranks (F4b, after F4 is live)
 
 You asked for the judge on Daily Ranks too (2026-12-22). It becomes a ninth way of judging the pairs, "Your HARSI
-pullback":
-- Each pair's verdict is the judge's score on its ratio chart (the lower ÷ the higher, turned over for the other
-  way), and each name's own reading against cash is its own chart's score. Every day of the history and of the
-  record is read on the bars up to it.
-- The nightly worker loads each name's candles (the same bars as the server route) and computes in its own thread.
-  At most 200 names (`LARGE_NAMES`): a pair's chart is far costlier than Pair Rank's closes.
-- Its setup hash carries the method, so it starts its own history; the other eight keep theirs.
-- The page keeps saying no way of judging has been shown to predict returns, with this one's test (§14.3) beside it.
+pullback" (`lib/dailyHarsi.ts`, as built):
+- Each pair's verdict on a day is the judge's score on its ratio chart. The chart is always the alphabetically
+  first name ÷ the other, and the verdict is turned over where the list has them the other way: the HARSI of B ÷ A
+  is near the mirror of A ÷ B's but not exactly, so this way the order a group's names come in changes nothing. Each
+  name's reading against cash is its own chart's score (× 100, in quarters).
+- Every day of the history and of the 10-year test is read as of that day: the candles up to it, its week counted
+  once the market's calendar has no session left in it. That is what the Book's judge says when asked about that day
+  (`scripts/harsi-setup.test.ts` holds the two equal).
+- A pair counts as won (Daily Ranks' "beats") when its chart leans that way, with more of one side's parts than the
+  other's (τ 0.1, as for the other eight). The list is ordered by the average score, so a full setup counts four times
+  a single part. The Book's judge calls a chart up or down only on the full setup.
+- The nightly worker loads each name's candles as Charts draws them, the bars the Book's judge reads
+  (`loadHarsiCandles`, the one reader of Charts' bars outside Charts), from 2,520 sessions before the first day it
+  needs, and computes in its own thread, about 7 to 11 ms a pair. At most 200 names (`maxNames`): 19,900 pairs take
+  2 to 4 minutes.
+- Its setup hash carries the rule (`harsiRecipeKey`), so it starts its own history. The other eight keep their hashes,
+  and a test pins them.
+- The method list shows this one's test (§14.3) where the others show their t. The editor's line under the methods
+  keeps saying none has been shown to predict returns, and the setup's own 10-year test runs on its first night, as
+  for any setup.
+- Checked on prod with `verify-prod.yml what=dailyharsi` (`scripts/daily-harsi-check.ts`): the nightly code on the
+  workbook's names, its newest list held to the Book's judge on the same day. Counts only; it saves nothing.
 
 ### 14.5 Weekly Ranks › Vs models and the Rank Matrix (F4c, after F4b)
 
@@ -667,3 +681,14 @@ on all 873 weeks: ranking names by how many parts hold has said nothing.
   the halves. It is one of the 16 rows, and the rule judged only the full setup, so this is not a result; it is a rule
   that could be fixed and tested on its own, forward, before anything leans on it.
 - What came before agrees: the November HARSI study found no edge in the weekly turn alone.
+
+**On Daily Ranks (F4b, `verify-prod.yml what=dailyharsi`, run 50948662403, 2026-12-22).** The nightly code ranked the
+71 workbook names with it in 35 s (61 lists, a new setup's first night; about 11 ms a pair, so 200 names in about
+4 minutes). Its newest list (2026-12-21) equals the Book's judge on that day: all 71 own readings, and all 71 margins
+(largest gap 0.00). The judge read all 2,485 pair charts; 2 were in a full setup. Read-only: 39 saved entries before
+and after.
+
+A setup's own 10-year test, the one the other eight took in daily-ranks-plan §3.1 (120 month-ends, Dec 2016 to Nov
+2026): the list against the next month t 1.03, the next three months t 0.24; top fifth − bottom fifth +0.26% a month
+(t 0.81); own chart up − down +0.27% a month (t 1.07); sized by rank, +0.15% a year after costs (t 0.10). None near 2,
+like the eight (best 0.77). The method list shows 1.03 beside the others' t.

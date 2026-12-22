@@ -43,7 +43,9 @@ function listOn(m: DailyMethod, list: string[], end: number, smooth: number, upt
   return rankGroup({ names: list, days: ends.map((_, k) => ({ s: val.s[k], conf: val.conf[k], parts: val.parts![k] })), specs: m.specs, confMin: m.confMin, tau: 0.1, alone, cashLine: true, vol: list.map(() => 0.2) });
 }
 
-for (const m of DAILY_METHODS) {
+// Your HARSI pullback has no Pair Rank judges (specs []): it reads each pair's own candles (lib/dailyHarsi.ts), and its
+// tests are in scripts/harsi-setup.test.ts.
+for (const m of DAILY_METHODS.filter((x) => x.specs.length)) {
   test(`${m.id}: one session's list is Pair Rank's own`, () => {
     const { panel, extra } = panelsFor(names);
     const r = scorePairChunk({ dates: panel.dates, series: panel.series, panels: extra, specs: m.specs, start: 0, end: pairCount(N), n: N, minBars: 252, freq: "daily", endIdx: T });

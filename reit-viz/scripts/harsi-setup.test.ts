@@ -1,6 +1,7 @@
 // Your HARSI pullback (docs/long-short-candidates-plan.md §14.2): the candles are your TradingView script's, the weeks
 // are finished ones, each part flips at its edge on both sides, nothing reads a later bar, the server's ten-year trim
-// reads what the whole history reads, and the judge's tiles line up with the Book's pairs. Also F4's value for growth.
+// reads what the whole history reads, and the judge's tiles line up with the Book's pairs. Also F4's value for growth,
+// and Daily Ranks' ninth way of judging (F4b): its reading on any day is the Book's judge asked about that day.
 // npx tsx --tsconfig tsconfig.json --test scripts/harsi-setup.test.ts
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
@@ -18,6 +19,8 @@ import { HARSI_JUDGE, RATIO_JUDGES, callOf, judgeTf, ratioJudge } from "@/lib/bo
 import { pairIndexOf } from "@/lib/pairRank";
 import { HARSI_KEEP_BARS, barsFromColumns, harsiReadings, workbookBars } from "../server/harsiSetup";
 import { VFG_THIRD, pctRanks, valueForGrowth, vfgPasses } from "@/lib/valueForGrowth";
+import { HARSI_MAX_NAMES, HARSI_METHOD_ID, harsiOwnScores, harsiPairScores, scoresOn } from "@/lib/dailyHarsi";
+import { DAILY_METHODS, MAX_NAMES, judgingOf, maxNamesOf, normalizeSetupSpec, setupHash, type DailySetupSpec } from "@/lib/dailyRank";
 
 before(async () => {
   await engineReadyNode();
@@ -359,4 +362,92 @@ test("the page's record follows the rule from its own numbers (run 50942763529)"
     const v = harsiVerdict({ dates: r.dates, t1: r.t3a, t2: r.t3b } as Parameters<typeof harsiVerdict>[0]);
     assert.equal(v, r.verdict, k);
   }
+});
+
+// ── Daily Ranks (F4b, plan §14.4) ────────────────────────────────────────────────────────────────────────────────────
+
+test("Daily Ranks reads each chart on each day as the Book's judge asked about that day reads it", async () => {
+  // Three names, one stopping early (a stale name), read on mid-week days, week ends, and days after its last bar.
+  const A = walk(900, 61), B = walk(900, 62), Cn = walk(760, 63);
+  const bars: Record<string, OhlcBar[]> = { A, B, C: Cn };
+  const barsOf = async (t: string) => bars[t];
+  const days = [300, 301, 302, 303, 304, 520, 640, 757, 758, 759, 780, 820, 899].map((i) => A[i].time as string);
+  const charts: string[][] = [["A"], ["B"], ["C"], ["A", "B"], ["A", "C"], ["B", "C"]];
+  const series = charts.map((c) => setupSeries(c.length === 1 ? singleInput(bars[c[0]]) : pairInput(bars[c[0]], bars[c[1]])));
+  let read = 0, setups = 0;
+  for (let k = 0; k < days.length; k++) {
+    const book = await harsiReadings(charts, days[k], barsOf, "2026-12-22");
+    charts.forEach((c, q) => {
+      const mine = scoresOn(series[q], days, c.join("/"))[k];
+      const theirs = setupScore(book[q].reading);
+      assert.ok(Object.is(mine, theirs) || mine === theirs, `${c.join("/")} on ${days[k]}: ${mine} vs ${theirs}`);
+      if (mine === mine) { read++; if (Math.abs(mine) === 1) setups++; }
+    });
+  }
+  assert.ok(read > 60, `read ${read}`);
+  // A day before a chart has a week of HARSI has no reading.
+  assert.ok(Number.isNaN(scoresOn(series[0], [A[20].time as string], "A")[0]));
+  void setups;
+});
+
+test("Daily Ranks' pair verdicts: Pair Rank's order, one chart a pair whatever the names' order, unread without candles", () => {
+  const names = ["A", "B", "C", "D"];
+  const bars = [walk(700, 71), walk(700, 72), null, walk(700, 74)];
+  const days = [400, 500, 699].map((i) => bars[0]![i].time as string);
+  const v = harsiPairScores(names, bars, days);
+  assert.equal(v.s.length, 3);
+  assert.equal(v.s[0].length, 6);
+  for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) {
+    const p = pairIndexOf(4, i, j);
+    if (!bars[i] || !bars[j]) { for (let k = 0; k < 3; k++) { assert.equal(v.conf[k][p], 0); assert.equal(v.s[k][p], 0); } continue; }
+    const want = scoresOn(setupSeries(pairInput(bars[i]!, bars[j]!)), days, `${names[i]}/${names[j]}`);
+    for (let k = 0; k < 3; k++) {
+      assert.equal(v.conf[k][p], want[k] === want[k] ? 1 : 0);
+      if (want[k] === want[k]) assert.equal(v.s[k][p], Math.fround(want[k]));
+    }
+  }
+  // The names the other way round: each pair is read on the same chart (A ÷ B, not B ÷ A) and turned over.
+  const back = harsiPairScores([...names].reverse(), [...bars].reverse(), days);
+  for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) {
+    const p = pairIndexOf(4, i, j), q = pairIndexOf(4, 3 - j, 3 - i);
+    for (let k = 0; k < 3; k++) {
+      assert.equal(back.conf[k][q], v.conf[k][p]);
+      if (v.conf[k][p]) assert.equal(back.s[k][q], -v.s[k][p]);
+    }
+  }
+  const own = harsiOwnScores(names, bars, days);
+  assert.equal(own.length, 3);
+  for (let k = 0; k < 3; k++) {
+    assert.equal(own[k][2], null);
+    const want = scoresOn(setupSeries(singleInput(bars[0]!)), days, "A")[k];
+    assert.equal(own[k][0], want === want ? 100 * want : null);
+    for (const x of own[k]) if (x !== null) assert.ok([-100, -75, -50, -25, 0, 25, 50, 75, 100].includes(x));
+  }
+});
+
+test("Daily Ranks lists your HARSI pullback as a ninth way: its own history, at most 200 names, its own test said", () => {
+  const spec = (id: string): DailySetupSpec => ({ group: { kind: "workbook" }, groupLabel: "x", judging: judgingOf(DAILY_METHODS.find((m) => m.id === id)!), within: null, smooth: 5 });
+  // The eight earlier ways keep their stretches of history: their hashes are as they were before the ninth.
+  const before: Record<string, string> = {
+    trend: "bec27a3e", breakout: "716832f9", reversion: "145dcc01", valhist: "7c53152c",
+    cheap: "e029d0ce", revisions: "be38b536", strengthrev: "2e03e823", balanced: "606f95ed",
+  };
+  for (const [id, h] of Object.entries(before)) assert.equal(setupHash(spec(id)), h, id);
+  const h = setupHash(spec(HARSI_METHOD_ID));
+  assert.ok(!Object.values(before).includes(h));
+  assert.equal(DAILY_METHODS.length, 9);
+  const m = DAILY_METHODS.find((x) => x.id === HARSI_METHOD_ID)!;
+  assert.equal(m.label, HARSI_JUDGE.label);
+  assert.deepEqual(m.specs, []);
+  // Daily Ranks' own test, as the eight took it (run 50948662403): under 2 both ways.
+  assert.deepEqual(m.tested, { t21: 1.03, t63: 0.24, span: "Dec 2016 to Nov 2026" });
+  assert.ok(DAILY_METHODS.every((x) => x.tested.t21 < 2 && x.tested.t63 < 2));
+  assert.match(m.testedText ?? "", /no record either way/);
+  assert.equal(maxNamesOf({ id: HARSI_METHOD_ID }), HARSI_MAX_NAMES);
+  assert.equal(maxNamesOf({ id: "trend" }), MAX_NAMES);
+  // Saved and read back, it is still the method (no judges of its own is not an error), and the same stretch.
+  const back = normalizeSetupSpec(JSON.parse(JSON.stringify(spec(HARSI_METHOD_ID))));
+  assert.ok("spec" in back);
+  assert.equal(back.spec.judging.id, HARSI_METHOD_ID);
+  assert.equal(setupHash(back.spec), h);
 });

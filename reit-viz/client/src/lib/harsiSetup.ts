@@ -143,10 +143,16 @@ export interface SetupReading {
  *  a HARSI candle, or without a daily one. */
 export function readingAt(s: SetupSeries, i: number, lastWeekDone: boolean): SetupReading | null {
   if (i < 0 || i >= s.days.length) return null;
+  return readingWith(s, i, i < s.days.length - 1 ? weekNumber(s.days[i + 1]) !== weekNumber(s.days[i]) : lastWeekDone);
+}
+
+/** The reading at daily bar i with the week holding it counted when `weekDone`, whatever bars follow: the reading as
+ *  of a day, when the calendar says whether its week is over (lib/dailyHarsi's `scoresOn`). */
+export function readingWith(s: SetupSeries, i: number, weekDone: boolean): SetupReading | null {
+  if (i < 0 || i >= s.days.length) return null;
   let k = s.weekOf[i];
   if (k < 0) return null;
-  const done = i < s.days.length - 1 ? weekNumber(s.days[i + 1]) !== weekNumber(s.days[i]) : lastWeekDone;
-  if (!done) k--;
+  if (!weekDone) k--;
   if (k < 0) return null;
   const wC = s.wClose[k], wO = s.wOpen[k], dC = s.dClose[i];
   if (!Number.isFinite(wC) || !Number.isFinite(wO) || !Number.isFinite(dC)) return null;

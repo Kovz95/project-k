@@ -11,6 +11,7 @@ import {
 } from "./pairRank";
 
 import { normalizeSizes, type SizeSettings } from "./dailySizing";
+import { HARSI_MAX_NAMES, HARSI_METHOD_ID, harsiRecipeKey } from "./dailyHarsi";
 
 /** Judges that mean nothing without a second name: a multiple's level or a volatility is never
  *  "above zero" in a useful sense, so against cash they would always say the same thing. */
@@ -80,11 +81,19 @@ export interface DailyMethod {
   confMin: number;
   /** Reads the workbook's multiples or estimates, so names without them can't be ranked. */
   needsWorkbook: boolean;
-  /** t of the pair list vs the next 21 / 63 sessions on 71 workbook REITs (docs/daily-ranks-plan.md §3.1). */
-  tested: { t21: number; t63: number };
+  /** t of the pair list vs the next 21 / 63 sessions on 71 workbook REITs (docs/daily-ranks-plan.md §3.1), over the
+   *  month-ends `span` (default Dec 2016 to Oct 2026). */
+  tested: { t21: number; t63: number; span?: string };
+  /** A test of its own as well, in words. */
+  testedText?: string;
+  /** Names it ranks at most, when fewer than MAX_NAMES. */
+  maxNames?: number;
 }
 
-/** The eight ways tested on prod's data on 2026-12-09. None reached t = 2; the first is the default. */
+/** The first eight were tested on prod's data on 2026-12-09; none reached t = 2. The ninth, your HARSI pullback
+ *  (lib/dailyHarsi.ts, added 2026-12-22), reads each pair's own candles, not Pair Rank's judges. It took the same test
+ *  on 2026-12-22 (a setup's own 10-year test, verify-prod what=dailyharsi, run 50948662403), and its own test
+ *  (docs/long-short-candidates-plan.md §14.3) found no record either way. The first is the default. */
 export const DAILY_METHODS: DailyMethod[] = [
   { id: "trend", label: "Ride relative strength", wins: "The one outperforming the other: 3 / 6 / 12-month momentum, moving averages, highs.", specs: presetOf("trend").specs, confMin: 0.5, needsWorkbook: false, tested: { t21: 0.77, t63: 0.9 } },
   { id: "breakout", label: "Catch the break", wins: "The one that just broke out against the other.", specs: presetOf("breakout").specs, confMin: 0.5, needsWorkbook: false, tested: { t21: 0.28, t63: 0.91 } },
@@ -94,6 +103,13 @@ export const DAILY_METHODS: DailyMethod[] = [
   { id: "revisions", label: "Estimates rising", wins: "The one whose FFO estimate is being raised faster.", specs: [{ id: "revDiff", weight: 1, sign: 1, series: FFO }], confMin: 0.5, needsWorkbook: true, tested: { t21: 0.66, t63: 0.13 } },
   { id: "strengthrev", label: "Strength + estimates", wins: "Relative strength and rising estimates, half each.", specs: [{ id: "mom", weight: 1, sign: 1 }, { id: "maTrend", weight: 1, sign: 1 }, { id: "revDiff", weight: 2, sign: 1, series: FFO }], confMin: 0.5, needsWorkbook: true, tested: { t21: 0.72, t63: 0.53 } },
   { id: "balanced", label: "Strength + value + estimates", wins: "Relative strength, a cheaper P/FFO and rising estimates, a third each.", specs: [{ id: "mom", weight: 1, sign: 1 }, { id: "maTrend", weight: 1, sign: 1 }, cheaper(1), { id: "relZ", weight: 1, sign: 1, series: PFFO }, { id: "revDiff", weight: 2, sign: 1, series: FFO }], confMin: 0.5, needsWorkbook: true, tested: { t21: 0.76, t63: 0.65 } },
+  {
+    id: HARSI_METHOD_ID, label: "Your HARSI pullback",
+    wins: "The one whose chart against the other is in your HARSI pullback: the weekly HARSI back near 0 after a high and turning green, the trend holding, the daily HARSI at or below 0. A quarter for each part.",
+    specs: [], confMin: 0.5, needsWorkbook: false, maxNames: HARSI_MAX_NAMES,
+    tested: { t21: 1.03, t63: 0.24, span: "Dec 2016 to Nov 2026" },
+    testedText: "Its own test, every week since 2010: pair charts in the full long setup rose 1.06% over the next three months (t 1.95, under 1.5 in each half), so no record either way; a name's own chart was in the full setup too rarely to test.",
+  },
 ];
 export const DEFAULT_METHOD = DAILY_METHODS[0];
 
@@ -144,6 +160,8 @@ export const DEFAULT_SMOOTH = 5;
 export const FILL_DAYS = 60;
 
 export const judgingOf = (m: DailyMethod): DailyJudging => ({ id: m.id, label: m.label, specs: m.specs, confMin: m.confMin, tau: 0.1 });
+/** The most names a judging ranks: MAX_NAMES, or fewer for your HARSI pullback (every pair a chart of its own). */
+export const maxNamesOf = (j: Pick<DailyJudging, "id">): number => DAILY_METHODS.find((m) => m.id === j.id)?.maxNames ?? MAX_NAMES;
 
 const str = (v: unknown, max = 200): string => (typeof v === "string" ? v.trim().slice(0, max) : "");
 const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && !!x.trim()).map((x) => x.trim()) : []);
@@ -188,8 +206,10 @@ export function setupHash(s: DailySetupSpec): string {
   const g = s.group.kind === "filter"
     ? { ...s.group, filters: Object.entries(s.group.filters).map(([k, v]) => [k, [...v].sort()] as const).sort((a, b) => a[0].localeCompare(b[0])) }
     : s.group;
-  // Recipe 1's hashes had no recipe in them (its lists are kept under those).
-  const text = JSON.stringify([judgeHash(s.judging.specs, "daily", "close", MIN_BARS, s.judging.combine), s.judging.confMin, s.judging.tau, s.within, s.smooth, g, DAILY_RECIPE]);
+  // Recipe 1's hashes had no recipe in them (its lists are kept under those). Your HARSI pullback has no Pair Rank
+  // judges: its rule and recipe go in instead (the other ways' hashes are as they were).
+  const text = JSON.stringify([judgeHash(s.judging.specs, "daily", "close", MIN_BARS, s.judging.combine), s.judging.confMin, s.judging.tau, s.within, s.smooth, g, DAILY_RECIPE,
+    ...(s.judging.id === HARSI_METHOD_ID ? [harsiRecipeKey()] : [])]);
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193); }
   return (h >>> 0).toString(16).padStart(8, "0");

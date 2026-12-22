@@ -4,18 +4,24 @@
 // Rank's own (scorePairsAtDates = scorePairChunk per date), so with one session and no averaging the
 // order equals Pair Rank's for the same names (scripts/daily-ranks.test.ts).
 //
+// Your HARSI pullback (lib/dailyHarsi.ts) judges each pair on its own candles instead: every pair's chart and every
+// name's own are read once, on every day a list or the test needs, before the lists are made.
+//
 // Runs in the nightly worker (server/dailyRanks/worker.ts) against the site's own API. Reads only.
 import { extraJudgesFor, loadJudgeSeries } from "@/lib/pairRankAlert";
 import { resolvePipeSpecs } from "@/lib/pairRankPipe";
 import { loadBars } from "@/lib/yahooBars";
 import { resolveDailyGroup, type GroupMember } from "@/lib/dailyGroup";
-import { getMetricSeries, type TimeValue } from "@/lib/dataService";
+import { getMetricSeries, getOhlcData, type TimeValue } from "@/lib/dataService";
+import { fetchChartBars } from "@/lib/chartBars";
+import type { OhlcBar } from "@/lib/indicators";
+import { HARSI_LEAD_BARS, HARSI_METHOD_ID, harsiOwnScores, harsiPairScores } from "@/lib/dailyHarsi";
 import {
   WITHIN_CONF_MIN, alignPanelTo, buildPanel, extraPanelsFor, judgeSeriesKey, pairCount, partitionLegs, scorePairsAtDates,
   type JudgeSpec,
 } from "@/lib/pairRank";
 import {
-  FILL_DAYS, GROUP_LEVELS, GROUP_LEVEL_LABEL, LARGE_NAMES, MAX_NAMES, MIN_BARS, MIN_NAMES, cashReading, cashSpecs, poolGroups, rankGroup,
+  FILL_DAYS, GROUP_LEVELS, GROUP_LEVEL_LABEL, LARGE_NAMES, MIN_BARS, MIN_NAMES, cashReading, cashSpecs, maxNamesOf, poolGroups, rankGroup,
   type DailyDetail, type DailyRow, type DailyRun, type DailySetupSpec, type DayVerdicts, type Dropped,
 } from "@/lib/dailyRank";
 import { RECORD_HORIZONS, aloneRecord, expectedModel, nextReturn, pairRecord, sizingRecord, type DailyRecord, type DailyTest, type ScoredDay } from "@/lib/dailyRankRecord";
@@ -75,14 +81,39 @@ export function groupSessions(dates: string[], series: Float64Array[]): number[]
 
 const closedLive = (date: string, now: DailyJob["now"], next: DailyJob["nextSession"]): boolean => { const n = next(date); return now.date < n || (now.date === n && now.mins < 16 * 60); };
 
+/** Each name's daily candles as Charts draws them, the bars the Book's HARSI judge reads (POST /api/harsi-setup): the
+ *  store's whole history (× the factor for a workbook name rebuilt on it), else, for a workbook name held on its own
+ *  prices, the workbook's. From `from` on. A name without them gets the reason instead. */
+export async function loadHarsiCandles(members: ReadonlyArray<{ t: string; inWorkbook: boolean }>, from: string): Promise<Map<string, OhlcBar[] | string>> {
+  const out = new Map<string, OhlcBar[] | string>();
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(6, members.length) }, async () => {
+    while (next < members.length) {
+      const m = members[next++];
+      try {
+        let pts: Array<{ time: string; open: number; high: number; low: number; close: number }> | null = await fetchChartBars(m.t);
+        if (!pts?.length && m.inWorkbook) pts = await getOhlcData(m.t, { slim: true });
+        const bars = (pts ?? []).filter((p) => typeof p.time === "string" && p.time.slice(0, 10) >= from && p.close > 0)
+          .map((p) => ({ time: p.time.slice(0, 10), open: p.open, high: p.high, low: p.low, close: p.close }));
+        out.set(m.t, bars.length ? bars : "no daily candles for your HARSI pullback");
+      } catch (e: any) {
+        out.set(m.t, `no daily candles for your HARSI pullback: ${e?.message ?? String(e)}`);
+      }
+    }
+  }));
+  return out;
+}
+
 export async function runDailySetup(job: DailyJob): Promise<DailyJobOutput> {
   const t0 = Date.now();
   const { spec } = job;
+  const harsi = spec.judging.id === HARSI_METHOD_ID;
   const specs: JudgeSpec[] = resolvePipeSpecs(spec.judging.specs, "close", "ratio");
   const K = specs.length;
   const members = await resolveDailyGroup(spec.group, true);
+  const limit = maxNamesOf(spec.judging);
   if (members.length < MIN_NAMES) throw new Error(`the group has ${members.length} name${members.length === 1 ? "" : "s"}; ranking needs at least ${MIN_NAMES}`);
-  if (members.length > MAX_NAMES) throw new Error(`the group has ${members.length.toLocaleString()} names; the limit is ${MAX_NAMES.toLocaleString()}`);
+  if (members.length > limit) throw new Error(`the group has ${members.length.toLocaleString()} names; the limit is ${limit.toLocaleString()}${harsi ? " for your HARSI pullback, which reads every pair's own chart" : ""}`);
   const dropped: Dropped[] = [];
 
   // ── Load ──
@@ -146,15 +177,19 @@ export async function runDailySetup(job: DailyJob): Promise<DailyJobOutput> {
   // ── Scoring ──
   const confMin = spec.within ? Math.max(spec.judging.confMin, WITHIN_CONF_MIN) : spec.judging.confMin;
   const P = groups.reduce((a, g) => a + pairCount(g.idx.length), 0);
+  /** Your HARSI pullback's readings, made below once the days are known: each group's pair verdicts and each name's
+   *  own reading (× 100) by list end. */
+  let harsiAt: { pairs: Map<{ idx: number[] }, Map<number, DayVerdicts>>; own: Map<number, Array<number | null>> } | null = null;
   const scoreGroup = (g: { idx: number[] }, ends: number[], keepParts: boolean): Map<number, DayVerdicts> => {
+    if (harsiAt) { const m = harsiAt.pairs.get(g)!; return new Map(ends.map((e) => [e, m.get(e)!])); }
     const val = scorePairsAtDates({
       dates: panel.dates, series: g.idx.map((i) => panel.series[i]), panels: Object.fromEntries(Object.entries(panels).map(([k, v]) => [k, g.idx.map((i) => v[i])])),
       specs, n: g.idx.length, minBars: MIN_BARS, freq: "daily", endIdxs: ends, keepParts, combine: spec.judging.combine,
     }, extra);
     return new Map(ends.map((e, k) => [e, { s: val.s[k], conf: val.conf[k], ...(val.parts ? { parts: val.parts[k] } : {}) }]));
   };
-  const canAlone = cashSpecs(specs, extra).length > 0;
-  const readAlone = (i: number, end: number): number | null =>
+  const canAlone = harsi || cashSpecs(specs, extra).length > 0;
+  const readAlone = (i: number, end: number): number | null => harsiAt ? (harsiAt.own.get(end)?.[i] ?? null) :
     cashReading(panel.series[i], specs, end, MIN_BARS, spec.judging.confMin, Object.fromEntries(Object.entries(panels).map(([k, v]) => [k, v[i]])), spec.judging.combine, extra)?.score ?? null;
   const volAt = (i: number, end: number): number | null => {
     const x: number[] = []; let prev = NaN;
@@ -183,6 +218,31 @@ export async function runDailySetup(job: DailyJob): Promise<DailyJobOutput> {
     if (!stored.has(d)) past.push(p);
   }
   const wanted = [...past.reverse(), lastPos];
+
+  // The 10-year test's month-ends (each session's own verdicts, no averaging), and those its pair list can afford.
+  const testPlan = (() => {
+    if (!job.test) return null;
+    const since = `${+runDate.slice(0, 4) - 10}${runDate.slice(4)}`;
+    const monthEnds: number[] = [];
+    for (let p = MIN_BARS; p < sessions.length - 1; p++) { const a = panel.dates[sessions[p]], b = panel.dates[sessions[p + 1]]; if (a >= since && a.slice(0, 7) !== b.slice(0, 7)) monthEnds.push(sessions[p] + 1); }
+    const months = Math.min(TEST_MONTHS, monthEnds.length), afford = Math.floor(TEST_BUDGET / Math.max(1, P));
+    return { monthEnds, months, pairEnds: afford >= MIN_TEST_MONTHS ? monthEnds.slice(-Math.min(months, afford)) : [] };
+  })();
+
+  if (harsi) {
+    const ends = [...new Set([...wanted.flatMap(endsOf), ...(testPlan ? testPlan.monthEnds.slice(-testPlan.months) : [])])].sort((x, y) => x - y);
+    const days = ends.map((e) => panel.dates[e - 1]);
+    const candles = await loadHarsiCandles(used, panel.dates[Math.max(0, ends[0] - 1 - HARSI_LEAD_BARS)]);
+    const bars = legs.map((t) => { const c = candles.get(t); if (typeof c === "string") shortOf.set(t, c); return Array.isArray(c) ? c : null; });
+    const own = harsiOwnScores(legs, bars, days);
+    harsiAt = {
+      pairs: new Map(groups.map((g) => {
+        const v = harsiPairScores(g.idx.map((i) => legs[i]), g.idx.map((i) => bars[i]), days);
+        return [g, new Map(ends.map((e, k) => [e, { s: v.s[k], conf: v.conf[k] }]))] as const;
+      })),
+      own: new Map(ends.map((e, k) => [e, own[k]])),
+    };
+  }
 
   const runs: DailyRun[] = [];
   let detail: DailyDetail = { judges: [], names: {} };
@@ -228,12 +288,8 @@ export async function runDailySetup(job: DailyJob): Promise<DailyJobOutput> {
 
   // ── The 10-year test: month-ends, each session's own verdicts (no averaging). ──
   let test: DailyTest | null = null;
-  if (job.test) {
-    const since = `${+runDate.slice(0, 4) - 10}${runDate.slice(4)}`;
-    const monthEnds: number[] = [];
-    for (let p = MIN_BARS; p < sessions.length - 1; p++) { const a = panel.dates[sessions[p]], b = panel.dates[sessions[p + 1]]; if (a >= since && a.slice(0, 7) !== b.slice(0, 7)) monthEnds.push(sessions[p] + 1); }
-    const months = Math.min(TEST_MONTHS, monthEnds.length), afford = Math.floor(TEST_BUDGET / Math.max(1, P));
-    const pairEnds = afford >= MIN_TEST_MONTHS ? monthEnds.slice(-Math.min(months, afford)) : [];
+  if (testPlan) {
+    const { monthEnds, months, pairEnds } = testPlan;
     const pairAt = new Map<number, Array<number | null>>();
     if (pairEnds.length) {
       const size = Math.max(1, Math.floor(MEM_BUDGET / Math.max(1, P * 8)));
