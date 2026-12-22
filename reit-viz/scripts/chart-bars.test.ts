@@ -85,7 +85,12 @@ test("Charts loads its candles through the name's own bars; research keeps the d
     }
   };
   walk(lib);
-  assert.deepEqual(users.sort(), ["lib/dailyView.ts", "pages/Dashboard.tsx"]);
+  // One exception: Daily Ranks' run reads Charts' candles for your HARSI pullback only (loadHarsiCandles), the bars the
+  // Book's HARSI judge reads on the server (POST /api/harsi-setup), so the two agree (docs/long-short-candidates-plan.md
+  // §14.4). Its Pair Rank closes stay research's.
+  assert.deepEqual(users.sort(), ["lib/dailyRankRun.ts", "lib/dailyView.ts", "pages/Dashboard.tsx"]);
+  assert.match(read("client/src/lib/dailyRankRun.ts").replace(/\r\n/g, "\n"), /export async function loadHarsiCandles[\s\S]*?await fetchChartBars\(m\.t\)/);
+  assert.equal((read("client/src/lib/dailyRankRun.ts").match(/fetchChartBars\(/g) ?? []).length, 1, "only loadHarsiCandles reads Charts' bars");
   // The hub's other readers keep research's span; only Charts' route reads the whole history.
   const routes = read("server/routes.ts");
   assert.equal((routes.match(/fetchWholeHistory/g) ?? []).length, 2, "imported once, used once: /api/chart-bars");
