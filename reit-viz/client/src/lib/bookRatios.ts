@@ -94,12 +94,35 @@ export interface RatioJudge {
   /** Pair Rank's neutral band and confidence floor for a decided call. */
   tau: number;
   confMin: number;
+  /** "harsi": your HARSI pullback (lib/harsiSetup), read on each chart's candles by the server, weekly and daily
+   *  together; none: a Pair Rank judge on the closes. */
+  kind?: "harsi";
 }
 
-/** Pair Rank's presets that read the price ratio itself (Relative value reads valuation multiples). */
-export const RATIO_JUDGES: RatioJudge[] = JUDGE_PRESETS
-  .filter((p) => p.basis === "close" && p.specs.every((s) => !s.series))
-  .map((p) => ({ id: p.id, label: p.label, question: p.question, specs: p.specs, tau: p.tau, confMin: p.confMin }));
+/** Your HARSI pullback as a judge (plan §14.2): a chart is up when the long setup holds on it in full, down when the
+ *  short one does; its score is the side with more of its four parts, in quarters (+1 = the whole long setup). */
+export const HARSI_JUDGE: RatioJudge = {
+  id: "harsi",
+  label: "Your HARSI pullback",
+  question: "Is the chart in your HARSI pullback: weekly back to 0 in a trend that holds, turning, with the daily stretched the other way?",
+  specs: [],
+  tau: 1,
+  confMin: 0.5,
+  kind: "harsi",
+};
+
+/** Pair Rank's presets that read the price ratio itself (Relative value reads valuation multiples), then yours. */
+export const RATIO_JUDGES: RatioJudge[] = [
+  ...JUDGE_PRESETS
+    .filter((p) => p.basis === "close" && p.specs.every((s) => !s.series))
+    .map((p) => ({ id: p.id, label: p.label, question: p.question, specs: p.specs, tau: p.tau, confMin: p.confMin })),
+  HARSI_JUDGE,
+];
+
+/** The HARSI judge reads weekly and daily together: it has no timeframe setting, and runs as "daily". */
+export function judgeTf(judge: RatioJudge, tf: RatioTf): RatioTf {
+  return judge.kind === "harsi" ? "daily" : tf;
+}
 export const DEFAULT_RATIO_JUDGE = "trend";
 
 export function ratioJudge(id: string | undefined): RatioJudge {

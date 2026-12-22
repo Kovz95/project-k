@@ -5,12 +5,11 @@
 // lib/bookRatiosRun's runWholeBook.
 import { useMemo } from "react";
 import { Hinted } from "@/components/Hinted";
-import { openRatioInChartsWindow } from "@/lib/chartIndicatorHandoff";
 import { SPARK_BARS, outOfLine, type WholeCell, type WholeRank } from "@/lib/bookRatios";
 import type { WholeResult } from "@/lib/bookRatiosRun";
 import { sidesWith, type PlaceList } from "@/lib/dailyPlaces";
 import { DEFAULT_SIZES, type SizeLine } from "@/lib/dailySizing";
-import { CALL_CELL, CALL_MARK, CALL_WORD, SideTag, Spark, shapeText } from "./ratioParts";
+import { CALL_CELL, CALL_MARK, CALL_WORD, SideTag, Spark, openBookRatio, shapeText } from "./ratioParts";
 
 export type WholeOrder = "rank" | "sides";
 export type WholeRows = "all" | "long" | "short" | "off";
@@ -121,7 +120,9 @@ export function WholeTable({ whole, info, order, rowFilter, nameOf, dailyList }:
       c.daily && c.weekly ? `Daily ${CALL_WORD[c.daily].toLowerCase()}, weekly ${CALL_WORD[c.weekly].toLowerCase()}.` : "",
       shapeText(sh, `Last ${sparkMonths}`),
       c.kind === "sl" ? `This is ${c.b} ÷ ${c.a} upside down.` : "",
-      `${whole.judge.label} (Pair Rank's judge, score ${c.s >= 0 ? "+" : ""}${c.s.toFixed(2)} for ${c.a}, confidence ${Math.round(c.conf * 100)}%)${c.read !== c.a ? `, which read it as ${c.b} ÷ ${c.a}` : ""}:`,
+      whole.judge.kind === "harsi"
+        ? (c.read !== c.a ? `Read as ${c.b} ÷ ${c.a} and turned over:` : "")
+        : `${whole.judge.label} (Pair Rank's judge, score ${c.s >= 0 ? "+" : ""}${c.s.toFixed(2)} for ${c.a}, confidence ${Math.round(c.conf * 100)}%)${c.read !== c.a ? `, which read it as ${c.b} ÷ ${c.a}` : ""}:`,
       c.why,
       "Click to open the ratio in Charts (a new window).",
     ].filter(Boolean).join("\n");
@@ -167,7 +168,7 @@ export function WholeTable({ whole, info, order, rowFilter, nameOf, dailyList }:
                       key={c}
                       className={`relative px-0.5 py-0.5 border border-border/30 cursor-pointer hover:outline hover:outline-1 hover:outline-primary/70 ${CALL_CELL[cell.call]} ${cell.kind === "sl" ? "opacity-45" : ""} ${split(j)}`}
                       title={cellTitle(cell)}
-                      onClick={() => openRatioInChartsWindow(r, c, "close", "Long/Short Book")}
+                      onClick={() => openBookRatio(r, c, whole.judge)}
                       data-testid={`book-whole-cell-${r}-${c}`}
                       data-call={cell.call}
                       data-kind={cell.kind}

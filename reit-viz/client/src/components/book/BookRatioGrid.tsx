@@ -9,12 +9,11 @@ import { useEffect, useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Hinted } from "@/components/Hinted";
 import { useChartsEngineRev } from "@/lib/engine/chartsRev";
-import { openRatioInChartsWindow } from "@/lib/chartIndicatorHandoff";
 import { RATIO_JUDGES, SPARK_BARS, passes, ratioJudge, tallies, type RatioCell, type RatioLegInput, type RatioTf, type ShapeRead, type Tally, type WholeMember } from "@/lib/bookRatios";
 import { runRatioGrid, runWholeBook, type RatioGridResult, type WholeResult } from "@/lib/bookRatiosRun";
 import type { PlaceList } from "@/lib/dailyPlaces";
 import type { BookPosition, BookSide } from "@/lib/bookStore";
-import { CALL_CELL, CALL_MARK, CALL_WORD, LegCard, Seg, SideTag, Spark, shapeText } from "./ratioParts";
+import { CALL_CELL, CALL_MARK, CALL_WORD, LegCard, Seg, SideTag, Spark, openBookRatio, shapeText } from "./ratioParts";
 import { WholeTable, WholeTiles, wholeRowInfo, type WholeOrder, type WholeRows } from "./BookWholeGrid";
 
 export type RatioOrder = "book" | "wins";
@@ -133,7 +132,8 @@ export function BookRatioGrid({ shape, legs, longs, shorts, weightOf, wLabel, en
 
   const judge = (shape === "all" ? whole?.judge : res?.judge) ?? ratioJudge(view.judge);
   const threshold = view.pass;
-  const tfText = TF_LABEL[view.tf];
+  const harsi = judge.kind === "harsi";
+  const tfText = harsi ? "weekly and daily HARSI" : TF_LABEL[view.tf];
   const sparkMonths = `${Math.round(SPARK_BARS / 21)} months`;
   const passWord = `at least ${Math.round(threshold * 100)}%`;
 
@@ -145,7 +145,7 @@ export function BookRatioGrid({ shape, legs, longs, shorts, weightOf, wLabel, en
     `Long ${c.long} ÷ short ${c.short}: ${callWords(c)}.`,
     c.daily && c.weekly ? `Daily ${CALL_WORD[c.daily].toLowerCase()}, weekly ${CALL_WORD[c.weekly].toLowerCase()}.` : "",
     shapeText(sh, `Last ${sparkMonths}`),
-    `${judge.label} (Pair Rank's judge, ${tfText}, score ${c.s >= 0 ? "+" : ""}${c.s.toFixed(2)}, confidence ${Math.round(c.conf * 100)}%):`,
+    harsi ? "" : `${judge.label} (Pair Rank's judge, ${tfText}, score ${c.s >= 0 ? "+" : ""}${c.s.toFixed(2)}, confidence ${Math.round(c.conf * 100)}%):`,
     c.why,
     "Click to open the ratio in Charts (a new window).",
   ].filter(Boolean).join("\n");
@@ -164,8 +164,12 @@ export function BookRatioGrid({ shape, legs, longs, shorts, weightOf, wLabel, en
             {RATIO_JUDGES.map((j) => <option key={j.id} value={j.id}>{j.label}</option>)}
           </select>
         </Hinted>
-        <Seg value={view.tf} onChange={(k) => set({ tf: k })} testId="book-ratio-tf" hint="book-ratio-tf"
-          options={[{ k: "daily", label: "Daily" }, { k: "weekly", label: "Weekly" }, { k: "both", label: "Daily + weekly", title: "Up only when the daily and the weekly chart both go up" }]} />
+        {harsi ? (
+          <Hinted id="book-harsi-judge"><span className="text-[10px] text-muted-foreground" data-testid="book-ratio-harsi-tf">Weekly + daily HARSI</span></Hinted>
+        ) : (
+          <Seg value={view.tf} onChange={(k) => set({ tf: k })} testId="book-ratio-tf" hint="book-ratio-tf"
+            options={[{ k: "daily", label: "Daily" }, { k: "weekly", label: "Weekly" }, { k: "both", label: "Daily + weekly", title: "Up only when the daily and the weekly chart both go up" }]} />
+        )}
         {shape === "ls" ? (
           <>
             <span className="text-[10px] text-muted-foreground ml-1">Pass at</span>
@@ -297,7 +301,7 @@ export function BookRatioGrid({ shape, legs, longs, shorts, weightOf, wLabel, en
                             key={s}
                             className={`relative px-0.5 py-0.5 border border-border/30 cursor-pointer hover:outline hover:outline-1 hover:outline-primary/70 ${CALL_CELL[x.c.call]}`}
                             title={cellTitle(x.c, x.shape)}
-                            onClick={() => openRatioInChartsWindow(l, s, "close", "Long/Short Book")}
+                            onClick={() => openBookRatio(l, s, judge)}
                             data-testid={`book-ratio-cell-${l}-${s}`}
                             data-call={x.c.call}
                             data-s={x.c.s}
