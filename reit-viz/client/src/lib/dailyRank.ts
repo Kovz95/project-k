@@ -81,17 +81,18 @@ export interface DailyMethod {
   confMin: number;
   /** Reads the workbook's multiples or estimates, so names without them can't be ranked. */
   needsWorkbook: boolean;
-  /** t of the pair list vs the next 21 / 63 sessions on 71 workbook REITs (docs/daily-ranks-plan.md §3.1). Absent for
-   *  a way tested on its own terms (`testedText`). */
-  tested?: { t21: number; t63: number };
-  /** Its own test, in words, where `tested` is absent. */
+  /** t of the pair list vs the next 21 / 63 sessions on 71 workbook REITs (docs/daily-ranks-plan.md §3.1), over the
+   *  month-ends `span` (default Dec 2016 to Oct 2026). */
+  tested: { t21: number; t63: number; span?: string };
+  /** A test of its own as well, in words. */
   testedText?: string;
   /** Names it ranks at most, when fewer than MAX_NAMES. */
   maxNames?: number;
 }
 
 /** The first eight were tested on prod's data on 2026-12-09; none reached t = 2. The ninth, your HARSI pullback
- *  (lib/dailyHarsi.ts, added 2026-12-22), reads each pair's own candles, not Pair Rank's judges; its own test
+ *  (lib/dailyHarsi.ts, added 2026-12-22), reads each pair's own candles, not Pair Rank's judges. It took the same test
+ *  on 2026-12-22 (a setup's own 10-year test, verify-prod what=dailyharsi, run 50948662403), and its own test
  *  (docs/long-short-candidates-plan.md §14.3) found no record either way. The first is the default. */
 export const DAILY_METHODS: DailyMethod[] = [
   { id: "trend", label: "Ride relative strength", wins: "The one outperforming the other: 3 / 6 / 12-month momentum, moving averages, highs.", specs: presetOf("trend").specs, confMin: 0.5, needsWorkbook: false, tested: { t21: 0.77, t63: 0.9 } },
@@ -106,7 +107,8 @@ export const DAILY_METHODS: DailyMethod[] = [
     id: HARSI_METHOD_ID, label: "Your HARSI pullback",
     wins: "The one whose chart against the other is in your HARSI pullback: the weekly HARSI back near 0 after a high and turning green, the trend holding, the daily HARSI at or below 0. A quarter for each part.",
     specs: [], confMin: 0.5, needsWorkbook: false, maxNames: HARSI_MAX_NAMES,
-    testedText: "Tested on its own terms on 71 workbook REITs, every week since 2010: pair charts in the full long setup rose 1.06% over the next three months (t 1.95, under 1.5 in each half), so no record either way; a name's own chart was in the full setup too rarely to test.",
+    tested: { t21: 1.03, t63: 0.24, span: "Dec 2016 to Nov 2026" },
+    testedText: "Its own test, every week since 2010: pair charts in the full long setup rose 1.06% over the next three months (t 1.95, under 1.5 in each half), so no record either way; a name's own chart was in the full setup too rarely to test.",
   },
 ];
 export const DEFAULT_METHOD = DAILY_METHODS[0];

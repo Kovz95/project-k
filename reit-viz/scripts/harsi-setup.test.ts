@@ -439,7 +439,9 @@ test("Daily Ranks lists your HARSI pullback as a ninth way: its own history, at 
   const m = DAILY_METHODS.find((x) => x.id === HARSI_METHOD_ID)!;
   assert.equal(m.label, HARSI_JUDGE.label);
   assert.deepEqual(m.specs, []);
-  assert.equal(m.tested, undefined);
+  // Daily Ranks' own test, as the eight took it (run 50948662403): under 2 both ways.
+  assert.deepEqual(m.tested, { t21: 1.03, t63: 0.24, span: "Dec 2016 to Nov 2026" });
+  assert.ok(DAILY_METHODS.every((x) => x.tested.t21 < 2 && x.tested.t63 < 2));
   assert.match(m.testedText ?? "", /no record either way/);
   assert.equal(maxNamesOf({ id: HARSI_METHOD_ID }), HARSI_MAX_NAMES);
   assert.equal(maxNamesOf({ id: "trend" }), MAX_NAMES);
@@ -448,5 +450,4 @@ test("Daily Ranks lists your HARSI pullback as a ninth way: its own history, at 
   assert.ok("spec" in back);
   assert.equal(back.spec.judging.id, HARSI_METHOD_ID);
   assert.equal(setupHash(back.spec), h);
-  for (const x of DAILY_METHODS) if (x.id !== HARSI_METHOD_ID) assert.ok(x.tested, x.id);
 });

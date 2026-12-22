@@ -180,10 +180,10 @@ export function SetupEditor({ setup, onClose, onSaved }: { setup: DailySetupInfo
           <span className={label}>Which of two stocks wins</span>
           <div className="grid gap-1 sm:grid-cols-2" role="radiogroup" aria-label="Which of two stocks wins">
             {DAILY_METHODS.map((m) => (
-              <Hinted key={m.id} id={`dr-method-${m.id}`} hint={{ does: m.wins, read: m.tested ? `Tested on 71 workbook REITs, month-ends from Dec 2016 to Oct 2026: t = ${m.tested.t21.toFixed(2)} against the next month and ${m.tested.t63.toFixed(2)} against the next three. 2 or more would mean something; none of the eight got there.` : m.testedText, note: m.needsWorkbook ? "Reads your workbook's multiples or estimates, so names outside it can't be ranked." : m.maxNames ? `Reads every pair's own candles, so it ranks at most ${fmt(m.maxNames)} names, and a new setup's first lists take a few minutes.` : undefined }}>
+              <Hinted key={m.id} id={`dr-method-${m.id}`} hint={{ does: m.wins, read: `Tested on 71 workbook REITs, month-ends from ${m.tested.span ?? "Dec 2016 to Oct 2026"}: t = ${m.tested.t21.toFixed(2)} against the next month and ${m.tested.t63.toFixed(2)} against the next three. 2 or more would mean something; none of the ${DAILY_METHODS.length} got there.${m.testedText ? ` ${m.testedText}` : ""}`, note: m.needsWorkbook ? "Reads your workbook's multiples or estimates, so names outside it can't be ranked." : m.maxNames ? `Reads every pair's own candles, so it ranks at most ${fmt(m.maxNames)} names, and a new setup's first lists take a few minutes.` : undefined }}>
                 <button type="button" role="radio" aria-checked={method === m.id} onClick={() => setMethod(m.id)} data-testid={`dr-method-${m.id}`}
                   className={`rounded border px-2 py-1 text-left ${method === m.id ? "border-primary bg-primary/10" : "border-border hover:border-foreground/30"}`}>
-                  <span className="flex items-baseline gap-1.5 text-xs"><b>{m.label}</b>{m.id === DEFAULT_METHOD.id && <span className="text-[10px] text-muted-foreground">default</span>}<span className="ml-auto text-[10px] tabular-nums text-muted-foreground">{m.tested ? `t ${m.tested.t21.toFixed(2)}` : "own test"}</span></span>
+                  <span className="flex items-baseline gap-1.5 text-xs"><b>{m.label}</b>{m.id === DEFAULT_METHOD.id && <span className="text-[10px] text-muted-foreground">default</span>}<span className="ml-auto text-[10px] tabular-nums text-muted-foreground">t {m.tested.t21.toFixed(2)}</span></span>
                   <span className="block text-[11px] text-muted-foreground leading-snug">{m.wins}</span>
                 </button>
               </Hinted>
@@ -198,7 +198,7 @@ export function SetupEditor({ setup, onClose, onSaved }: { setup: DailySetupInfo
               </select></Hinted>
             </label>
           )}
-          <p className="text-[11px] text-muted-foreground">None of these has been shown to predict returns. Over ten years on your workbook the best of the first eight scored t = 0.77, where 2 would start to mean something; your HARSI pullback's own test reached t = 1.95, but under 1.5 in each half of its history, so no record either way.</p>
+          <p className="text-[11px] text-muted-foreground">None of these has been shown to predict returns. Over ten years on your workbook the best scored t = 1.03 (your HARSI pullback; the best of the other eight 0.77), where 2 would start to mean something. Its own weekly test reached t = 1.95, but under 1.5 in each half of its history, so no record either way.</p>
         </section>
 
         <section className="flex items-center gap-x-4 gap-y-2 flex-wrap text-[11px] text-muted-foreground">

@@ -197,7 +197,7 @@ since added" to each position, so names found here can be judged by how they act
 | **F2** _(built 2026-12-21, §13)_ | Part B: the Find tab (both sides, threshold, chart strips, small-multiples view, Add to Book, practical columns, "vs other leg since added") | ~1.5 days |
 | **F3** _(run 2026-12-22, §10: no record either way)_ | The test (§4), its results in §10, and the line on the Find tab | ~1 day |
 | **F4** _(§14)_ | The cheap or rich for growth filter (§3.4), and your HARSI pullback as a judge (grid, whole book, Find) and as a Find column, with its own test (run 2026-12-22, §14.7: no record either way for the judge; names too rare to test) | ~2 days |
-| **F4b** _(§14.4)_ | Your HARSI pullback as a way of judging on Daily Ranks | ~1 day |
+| **F4b** _(§14.4)_ | Your HARSI pullback as a way of judging on Daily Ranks. Checked on prod's data: equals the Book's judge, 10-year test t 1.03 / 0.24 (§14.7) | ~1 day |
 | **F4c** _(§14.5)_ | Your HARSI pullback as a model on Weekly Ranks › Vs models and the Rank Matrix | ~1 day |
 
 F3 can run before F1 if you'd rather see the answer first; it changes nothing on the site.
@@ -681,3 +681,14 @@ on all 873 weeks: ranking names by how many parts hold has said nothing.
   the halves. It is one of the 16 rows, and the rule judged only the full setup, so this is not a result; it is a rule
   that could be fixed and tested on its own, forward, before anything leans on it.
 - What came before agrees: the November HARSI study found no edge in the weekly turn alone.
+
+**On Daily Ranks (F4b, `verify-prod.yml what=dailyharsi`, run 50948662403, 2026-12-22).** The nightly code ranked the
+71 workbook names with it in 35 s (61 lists, a new setup's first night; about 11 ms a pair, so 200 names in about
+4 minutes). Its newest list (2026-12-21) equals the Book's judge on that day: all 71 own readings, and all 71 margins
+(largest gap 0.00). The judge read all 2,485 pair charts; 2 were in a full setup. Read-only: 39 saved entries before
+and after.
+
+A setup's own 10-year test, the one the other eight took in daily-ranks-plan §3.1 (120 month-ends, Dec 2016 to Nov
+2026): the list against the next month t 1.03, the next three months t 0.24; top fifth − bottom fifth +0.26% a month
+(t 0.81); own chart up − down +0.27% a month (t 1.07); sized by rank, +0.15% a year after costs (t 0.10). None near 2,
+like the eight (best 0.77). The method list shows 1.03 beside the others' t.
