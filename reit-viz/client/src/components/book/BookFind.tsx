@@ -23,6 +23,7 @@ import { candidateLegRho, type BookCorrResult } from "@/lib/bookCorr";
 import { DEFAULT_PASS, DEFAULT_RATIO_JUDGE, RATIO_JUDGES, SPARK_BARS, cellsUpFirst, findRatio, ratioJudge, type FindRow, type FindSide, type RatioLegInput, type RatioTf } from "@/lib/bookRatios";
 import { findSparks, runFind, type FindResult } from "@/lib/bookRatiosRun";
 import type { BookPosition } from "@/lib/bookStore";
+import { FINDER_RECORD, finderRecord } from "@/lib/bookFinderRecord";
 import { CALL_CELL, CALL_MARK, CALL_WORD, Seg, Spark, pct, shapeText } from "./ratioParts";
 
 interface FindView { side: FindSide; judge: string; tf: RatioTf; pass: number; hideBook: boolean; sameSub: boolean }
@@ -223,10 +224,9 @@ export function BookFind({ pool, longs, shorts, legsOf, corr, ready, waiting, as
           {" "}Unclear counts as not beaten. Judge: {judge.label}, {TF_LABEL[v.tf]}. Searching {scopeLabel}: change it under Compare against above.
         </div>
         <div data-testid="book-find-caveat">
-          A pass says the name has been on the right side of your {otherWord}, not that it will stay there. Whether names that pass go on to
-          beat the other leg is still to be tested (plan step F3); on the workbook REITs, Pair Rank's Validate found no judge that predicted
-          the next month's ratio move.
+          A pass says the name has been on the right side of your {otherWord}, not that it will stay there.
         </div>
+        <RecordLine judgeId={judge.id} judgeLabel={judge.label} side={side} pass={v.pass} tf={v.tf} />
       </div>
 
       {err ? (
@@ -416,5 +416,31 @@ function FindDetail({ res, row, side, wallOk, onWall, cellWords }: {
         <span className="text-[10px] text-muted-foreground">Click a chart to open it in Charts.</span>
       </div>
     </div>
+  );
+}
+
+/** What the finder's own test found for this judge and side (lib/bookFinderRecord, plan §10). */
+function RecordLine({ judgeId, judgeLabel, side, pass, tf }: { judgeId: string; judgeLabel: string; side: FindSide; pass: number; tf: RatioTf }) {
+  const rec = finderRecord(judgeId, side);
+  const R = FINDER_RECORD;
+  if (!rec) {
+    return <div data-testid="book-find-record" data-verdict="untested">{judgeLabel} wasn't part of the finder's test, so there is no record for it.</div>;
+  }
+  const size = (x: number) => `${Math.abs(100 * x).toFixed(1)}%`;
+  const moreLess = (x: number) => `${size(x)} ${x >= 0 ? "more" : "less"}`;
+  const tt = (x: number) => x.toFixed(2);
+  const did = side === "short" ? "fell behind your longs" : "beat your shorts";
+  const tone = rec.verdict === "has worked" ? "text-emerald-700 dark:text-emerald-300" : rec.verdict === "worked backwards" ? "text-rose-700 dark:text-rose-300" : "";
+  const differs = pass !== R.pass || tf !== R.tf;
+  return (
+    <Hinted id="book-find-record">
+      <div data-testid="book-find-record" data-verdict={rec.verdict} data-t={rec.t3}>
+        <span className="font-semibold">The finder's test</span> ({judgeLabel}, at each month-end from {R.from.slice(0, 4)} to {R.to.slice(0, 4)}, 200 random
+        books of {R.longs} long{R.longs === 1 ? "" : "s"} and {R.shorts} short{R.shorts === 1 ? "" : "s"} from the {R.names} workbook REITs): names it passed as a new {side} {did} by {moreLess(rec.gap3)} than
+        names it failed over the next 3 months (t {tt(rec.t3)}; {tt(rec.t3a)} and {tt(rec.t3b)} in each half), and by {moreLess(rec.gap1)} over 1 month
+        (t {tt(rec.t1)}). <span className={`font-semibold ${tone}`}>{rec.verdict === "no record either way" ? "No record either way" : rec.verdict === "has worked" ? "It has worked" : "It has worked backwards: names it passed did worse"}.</span>
+        {differs && <> The test used an {Math.round(R.pass * 100)}% pass on daily charts.</>}
+      </div>
+    </Hinted>
   );
 }

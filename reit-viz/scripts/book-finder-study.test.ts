@@ -178,3 +178,15 @@ test("the run: every judge, side, horizon and set, the verdict only on the rando
   assert.ok(rows.every((r) => r.summary.nPass > 0 && r.summary.nFail > 0));
   assert.ok(rows.filter((r) => r.who === "random").every((r) => r.summary.dates > 30), "the random books give a spread most months");
 });
+
+test("the page's record: every judge and side, each verdict the rule's own on its halves", async () => {
+  const { FINDER_RECORD, finderRecord } = await import("../client/src/lib/bookFinderRecord");
+  for (const id of RULE.judges) for (const side of ["short", "long"] as const) {
+    const r = finderRecord(id, side);
+    assert.ok(r, `${id} ${side}`);
+    assert.equal(r!.verdict, verdictOf({ t1: r!.t3a, t2: r!.t3b }), `${id} ${side}`);
+    assert.ok(Math.abs(r!.gap3) < 0.5 && r!.passHit3 >= 0 && r!.passHit3 <= 1);
+  }
+  assert.equal(FINDER_RECORD.pass, RULE.pass);
+  assert.equal(finderRecord("nope", "short"), null);
+});
