@@ -196,7 +196,7 @@ since added" to each position, so names found here can be judged by how they act
 | **F1b** _(built 2026-12-21, §12)_ | The whole book against itself in the Charts view, in rank order, with what is out of line with your sides and sizes | ~0.5 day |
 | **F2** _(built 2026-12-21, §13)_ | Part B: the Find tab (both sides, threshold, chart strips, small-multiples view, Add to Book, practical columns, "vs other leg since added") | ~1.5 days |
 | **F3** _(run 2026-12-22, §10: no record either way)_ | The test (§4), its results in §10, and the line on the Find tab | ~1 day |
-| **F4** _(optional)_ | The cheap or rich for growth filter (§3.4) | ~0.5 day |
+| **F4** _(§14)_ | The cheap or rich for growth filter (§3.4), and your HARSI pullback setup on the Find tab with its own test | ~1.5 days |
 
 F3 can run before F1 if you'd rather see the answer first; it changes nothing on the site.
 
@@ -499,3 +499,81 @@ The Book's fifth tab, **Find a long or short** (`book-tab-find`, `components/boo
   synthetic prices, ADV and earnings): 39 of 39. It checked both sides, the tallies, ranking, strips, thin history, ρ,
   ADV, earnings, the short interest columns, the detail charts' order and direction, sorting, 60%, Add, showing book
   names, same sub-industry empty, daily + weekly, the vs-leg column against a hand calculation, and no console errors.
+
+## 14. F4: value for growth, and your HARSI pullback (planned 2026-12-22)
+
+You asked for F4 with the defaults, and added your own way of picking a name (2026-12-22):
+
+> "looking at the weekly HARSI … when it dips down to zero … goes from high to low and pulls back to zero but it still
+> holds above a moving average or the moving average lines are up … corresponding that with a daily … the daily
+> Heikin-Ashi is oversold, so maybe −20 or −40 or somewhere between 0 and −20. That weekly Heikin-Ashi maybe is
+> starting to turn from red to green and it's kind of holding around 0."
+
+Both go on the Find tab as a column and a filter each. Both are off as filters by default, and both columns show.
+
+### 14.1 Value for growth (§3.4)
+
+- **The reading:** "FFO yield + growth (NTM)" (higher is cheaper) and "PEG (P/FFO, NTM)" (lower is cheaper), each
+  name's value on the day (the as-of day in a past view), from `POST /api/batch-metrics` in one request.
+- **The column, "Value for growth":** the mean of the two percentile ranks across the workbook names in the pool and
+  the Book (100 = cheapest for its growth), or the one that exists. "—" for a name outside the workbook.
+- **The filter:** "Cheap for growth only" for a new long keeps the cheapest third; "Rich for growth only" for a new
+  short keeps the richest third. `<ValuationAsOfChip>` shows the metrics' dates when the column has values.
+- **Its record** is the growth-adjusted study's (`docs/growth-adjusted-study-results.md`): rank IC +0.072 (t 4.4) at
+  3 months for yield + growth, +0.067 (t 3.2) for PEG, in both halves. The page says so, and says it is a record on
+  the workbook REITs, not a promise.
+
+### 14.2 Your HARSI pullback
+
+**The setup, for a new long.** Each name on its own bars as Charts draws them (the store's whole history, else the
+workbook's), with Charts' HARSI at its defaults: RSI 14 (Wilder) of the Heikin-Ashi close, on Charts' ±80 scale,
+the overbought and oversold lines at ±20. "Weekly" is the finished weeks by the one period rule (the week still
+forming is left out, as on Charts).
+
+1. **Pulled back to 0:** the last finished week's HARSI is between −10 and +10, and at least one of the 13 weeks
+   before it was at or above +20.
+2. **Turning green:** that week's HARSI candle is green, and at least one of the 2 weeks before it was red.
+3. **The trend holds:** that week's close is above its 20-week EMA, or the 10-week and 20-week EMAs are both higher
+   than 4 weeks earlier.
+4. **The daily is oversold:** the last daily bar's HARSI is at or below 0 (−20 is Charts' oversold line).
+
+**For a new short, the mirror:** weekly HARSI between −10 and +10 after a week at or below −20 in the 13 before; the
+candle red after a green one in the 2 before; the close below its 20-week EMA, or both EMAs lower than 4 weeks
+earlier; the daily HARSI at or above 0.
+
+**On the page:**
+- A "HARSI" column for the side picked: "Setup" when all four hold, else how many of the four, with each part's
+  numbers on hover ("weekly HARSI +4, +31 at its high 9 weeks ago; candle green, red last week; close 3% above the
+  20-week EMA; daily HARSI −18").
+- A filter, "HARSI setup only".
+- A row's detail opens the name on Charts with daily HARSI, weekly HARSI and the 10- and 20-week EMAs, the view to
+  check it by eye.
+- The server computes it (`POST /api/harsi-setup`), from the same bars as `/api/chart-bars` or the workbook's, so a
+  Global pool of a thousand names costs one request. The rule is `client/src/lib/harsiSetup.ts` (pure, through the
+  engine's `harsi_charts_rsi`, `harsi_charts_color` and `ema`), which the server, the test and the study share.
+
+**Its test (fixed 2026-12-22, before the first run; `scripts/study-harsi-setup.ts`, `verify-prod.yml what=harsisetup`):**
+- **Universe:** prod's workbook names less the hidden ones, each on its own daily bars as Charts draws them.
+- **Dates:** the last session of every week on the workbook's date axis, from the first with 10 names having a
+  reading, to the last with 63 sessions after it. On that day the name's bars up to it count, and its week is finished.
+- **In the setup:** all four parts, for each side.
+- **Outcome**, over 21 and 63 sessions from the next session's close (each name's last close within 5 sessions):
+  for the long setup, the name's return minus the equal-weight mean of every name with a return; for the short
+  setup, that mean minus the name's.
+- **Statistic:** on each date with a name in the setup, their mean outcome. The mean of those, and its Newey-West t
+  (lag 4 at 21 sessions, 13 at 63, the weeks a horizon overlaps), on all dates and on each half of the calendar.
+  Also the count of setups, the share that beat the mean, and the same for the weekly parts alone (1 to 3), shown
+  but not judged.
+- **Verdict** (63 sessions, each side): "has worked" if t ≥ 2 in both halves, "worked backwards" if t ≤ −2 in both,
+  else "no record either way". The Find tab shows it beside the filter.
+- **What came before:** the November HARSI study (`docs/harsi-mtf-study-results.md`) found the weekly green flip
+  alone had no edge, and a weekly red flip while the weekly was in its top fifth (a dip in a hot name) +42 to +73 bp
+  a month. Your setup is a different rule; this test answers for it alone.
+
+### 14.3 Checks
+
+`scripts/harsi-setup.test.ts`: the weekly bars and the finished week against the one period rule; the HARSI and
+candle colours equal to Charts' own on the same bars; each part at its edges on made-up series, both sides; no
+look-ahead in the series the study reads; the server's choice of bars (store, store × factor, workbook); the value
+percentile and its thirds. Then tsc, the deploy's tests on an LF checkout, the local check, a prod probe, and the
+study on prod.
