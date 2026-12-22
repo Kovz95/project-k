@@ -5610,6 +5610,17 @@ export async function registerRoutes(server: Server, app: Express) {
     }
   });
 
+  /** A name's daily bars as Charts draws them (the only reader of a name's whole history: research keeps 2010): the
+   *  store's, × the factor for a workbook name rebuilt on it, or `held` for a workbook name held on the workbook's
+   *  prices (Charts draws the workbook's own). Used by /api/chart-bars and /api/harsi-setup. */
+  const chartBarsOf = (ticker: string) => {
+    const workbook = fs.existsSync(path.join(modeDataDir(), "tickers", `${ticker}.json`));
+    const state = workbook
+      ? (readExtensionStateSync() as { workbook?: { names?: Record<string, WorkbookNameState> } }).workbook?.names?.[ticker]
+      : undefined;
+    return chartBarsFor(ticker, workbook, state, fetchWholeHistory);
+  };
+
   // GET /api/chart-bars/:ticker — a name's daily bars as Charts draws them, from its first stored bar, on its own
   // trading days, as an alert reads them (server/bars/chartBars.ts, docs/one-price-source-plan.md step 8 part 4). A
   // workbook name held on the workbook's prices answers 404, and Charts draws the workbook's.
@@ -5617,11 +5628,7 @@ export async function registerRoutes(server: Server, app: Express) {
     const ticker = req.params.ticker.toUpperCase();
     if (!ticker || ticker.length > 40 || /[\\/]|\.\./.test(ticker)) return res.status(400).json({ error: "a ticker is required" });
     try {
-      const workbook = fs.existsSync(path.join(modeDataDir(), "tickers", `${ticker}.json`));
-      const state = workbook
-        ? (readExtensionStateSync() as { workbook?: { names?: Record<string, WorkbookNameState> } }).workbook?.names?.[ticker]
-        : undefined;
-      const a = await chartBarsFor(ticker, workbook, state, fetchWholeHistory);
+      const a = await chartBarsOf(ticker);
       if ("held" in a) return res.status(404).json({ error: a.held, detail: "workbook" });
       res.set("Cache-Control", "public, max-age=300");
       res.json(a.data);
@@ -5649,13 +5656,8 @@ export async function registerRoutes(server: Server, app: Express) {
     if (asOf !== undefined && !(typeof asOf === "string" && /^\d{4}-\d{2}-\d{2}$/.test(asOf))) return res.status(400).json({ error: "asOf: YYYY-MM-DD" });
     const barsOf = async (t: string) => {
       const ticker = t.toUpperCase();
-      const file = path.join(modeDataDir(), "tickers", `${ticker}.json`);
-      const workbook = fs.existsSync(file);
-      const state = workbook
-        ? (readExtensionStateSync() as { workbook?: { names?: Record<string, WorkbookNameState> } }).workbook?.names?.[ticker]
-        : undefined;
-      const a = await chartBarsFor(ticker, workbook, state, fetchWholeHistory);
-      return "held" in a ? workbookBars(readJSON(file), getDates()) : barsFromColumns(a.data);
+      const a = await chartBarsOf(ticker);
+      return "held" in a ? workbookBars(readJSON(path.join(modeDataDir(), "tickers", `${ticker}.json`)), getDates()) : barsFromColumns(a.data);
     };
     try {
       const answers = await harsiReadings((charts as string[][]).map((c) => c.map((t) => t.toUpperCase())), asOf as string | undefined, barsOf);
