@@ -21,6 +21,7 @@ import { computeSeriesAudit } from "./seriesAudit";
 import { computeValuationAsOf } from "./valuationAsOf";
 import { fetchWholeHistory, fetchYahooPrices, fetchYahooPricesPaced, resolvePriceSymbol, yahooSymbolCandidates, type YahooPriceData } from "./yahooPrices";
 import { chartBarsFor, chartBarsStatus, type WorkbookNameState } from "./bars/chartBars";
+import { harsiReadings, barsFromColumns, workbookBars, HARSI_MAX_CHARTS } from "./harsiSetup";
 import { weekendGuardStats } from "./weekendGuard";
 import { sourceStamp } from "./bars/switch";
 import { fetchYahooIntraday } from "./intradayPrices";
@@ -5609,6 +5610,17 @@ export async function registerRoutes(server: Server, app: Express) {
     }
   });
 
+  /** A name's daily bars as Charts draws them (the only reader of a name's whole history: research keeps 2010): the
+   *  store's, × the factor for a workbook name rebuilt on it, or `held` for a workbook name held on the workbook's
+   *  prices (Charts draws the workbook's own). Used by /api/chart-bars and /api/harsi-setup. */
+  const chartBarsOf = (ticker: string) => {
+    const workbook = fs.existsSync(path.join(modeDataDir(), "tickers", `${ticker}.json`));
+    const state = workbook
+      ? (readExtensionStateSync() as { workbook?: { names?: Record<string, WorkbookNameState> } }).workbook?.names?.[ticker]
+      : undefined;
+    return chartBarsFor(ticker, workbook, state, fetchWholeHistory);
+  };
+
   // GET /api/chart-bars/:ticker — a name's daily bars as Charts draws them, from its first stored bar, on its own
   // trading days, as an alert reads them (server/bars/chartBars.ts, docs/one-price-source-plan.md step 8 part 4). A
   // workbook name held on the workbook's prices answers 404, and Charts draws the workbook's.
@@ -5616,11 +5628,7 @@ export async function registerRoutes(server: Server, app: Express) {
     const ticker = req.params.ticker.toUpperCase();
     if (!ticker || ticker.length > 40 || /[\\/]|\.\./.test(ticker)) return res.status(400).json({ error: "a ticker is required" });
     try {
-      const workbook = fs.existsSync(path.join(modeDataDir(), "tickers", `${ticker}.json`));
-      const state = workbook
-        ? (readExtensionStateSync() as { workbook?: { names?: Record<string, WorkbookNameState> } }).workbook?.names?.[ticker]
-        : undefined;
-      const a = await chartBarsFor(ticker, workbook, state, fetchWholeHistory);
+      const a = await chartBarsOf(ticker);
       if ("held" in a) return res.status(404).json({ error: a.held, detail: "workbook" });
       res.set("Cache-Control", "public, max-age=300");
       res.json(a.data);
@@ -5632,6 +5640,30 @@ export async function registerRoutes(server: Server, app: Express) {
         error: status === 502 ? `Could not load price history for ${ticker}` : `${ticker}: ${detail}`,
         detail,
       });
+    }
+  });
+
+  // POST /api/harsi-setup  Body: { charts: string[][], asOf?: "YYYY-MM-DD" }: your HARSI pullback (server/harsiSetup.ts,
+  // docs/long-short-candidates-plan.md §14.2) on each chart, ["A"] a name's own, ["A", "B"] the pair A ÷ B, on the bars
+  // /api/chart-bars answers with (the workbook's own for a name held on its prices). Answers in the order asked.
+  app.post("/api/harsi-setup", async (req, res) => {
+    const { charts, asOf } = (req.body ?? {}) as { charts?: unknown; asOf?: unknown };
+    const okName = (t: unknown) => typeof t === "string" && t.length > 0 && t.length <= 40 && !/[\\/]|\.\./.test(t);
+    if (!Array.isArray(charts) || !charts.length || charts.length > HARSI_MAX_CHARTS
+      || !charts.every((c) => Array.isArray(c) && (c.length === 1 || c.length === 2) && c.every(okName))) {
+      return res.status(400).json({ error: `charts: 1 to ${HARSI_MAX_CHARTS} lists of one or two tickers` });
+    }
+    if (asOf !== undefined && !(typeof asOf === "string" && /^\d{4}-\d{2}-\d{2}$/.test(asOf))) return res.status(400).json({ error: "asOf: YYYY-MM-DD" });
+    const barsOf = async (t: string) => {
+      const ticker = t.toUpperCase();
+      const a = await chartBarsOf(ticker);
+      return "held" in a ? workbookBars(readJSON(path.join(modeDataDir(), "tickers", `${ticker}.json`)), getDates()) : barsFromColumns(a.data);
+    };
+    try {
+      const answers = await harsiReadings((charts as string[][]).map((c) => c.map((t) => t.toUpperCase())), asOf as string | undefined, barsOf);
+      res.json({ answers });
+    } catch (e: any) {
+      res.status(503).json({ error: e?.message ?? String(e) });
     }
   });
 

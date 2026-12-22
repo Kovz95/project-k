@@ -1230,10 +1230,13 @@ export async function getMetricForAllTickers(
  *  server scan of the ticker files, where a call per metric costs a scan each):
  *  { metric: { ticker: value } }, display units, finite values only. Falls back
  *  to getMetricForAllTickers per metric when the batch endpoint fails. */
-export async function getLatestMetricsForAllTickers(metrics: readonly string[]): Promise<Record<string, Record<string, number>>> {
+export async function getLatestMetricsForAllTickers(metrics: readonly string[], opts?: { at?: string }): Promise<Record<string, Record<string, number>>> {
   const out: Record<string, Record<string, number>> = Object.fromEntries(metrics.map((m) => [m, {}]));
   const dates = await getDates();
-  const batch = await batchGetMetricValues([...metrics], dates.length - 1);
+  // `at`: the last date on or before that day (an as-of view), else the latest.
+  let idx = dates.length - 1;
+  if (opts?.at) while (idx > 0 && dates[idx] > opts.at) idx--;
+  const batch = await batchGetMetricValues([...metrics], idx);
   if (batch) {
     const mult = Object.fromEntries(metrics.map((m) => [m, metricMultiplier(m)]));
     for (const [ticker, vals] of Object.entries(batch)) {
@@ -1245,7 +1248,7 @@ export async function getLatestMetricsForAllTickers(metrics: readonly string[]):
     return out;
   }
   for (const m of metrics) {
-    for (const r of await getMetricForAllTickers(m)) if (r.value != null && Number.isFinite(r.value)) out[m][r.ticker] = r.value;
+    for (const r of await getMetricForAllTickers(m, opts?.at)) if (r.value != null && Number.isFinite(r.value)) out[m][r.ticker] = r.value;
   }
   return out;
 }

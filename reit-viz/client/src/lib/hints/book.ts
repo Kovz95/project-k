@@ -82,7 +82,12 @@ export const BOOK_HINTS: HintCatalog = {
   },
   "book-ratio-judge": {
     does: "What counts as a chart going up: one of Pair Rank's judges, read on the long ÷ short price ratio, so a pair gets the call Pair Rank gives it.",
-    note: "Ride relative strength (the default) reads the ratio's 3, 6 and 12-month moves, its 50- and 200-day averages and their slope, higher highs and lows, and fresh 6-month highs. Fade the extreme prefers the leg that is stretched low; Catch the break, a fresh breakout.",
+    note: "Ride relative strength (the default) reads the ratio's 3, 6 and 12-month moves, its 50- and 200-day averages and their slope, higher highs and lows, and fresh 6-month highs. Fade the extreme prefers the leg that is stretched low; Catch the break, a fresh breakout. Your HARSI pullback reads the chart's weekly and daily HARSI candles (the alert version, as your TradingView script draws them).",
+  },
+  "book-harsi-judge": {
+    does: "Your HARSI pullback reads each chart's own candles, weekly and daily together, so it has no timeframe setting. A chart is up when all four parts of the long setup hold, down when all four of the short one do, else unclear.",
+    read: "Long: the weekly HARSI candle has come back to within 10 of 0 after closing at 20 or more in the last 13 weeks; it closed green after a red one in the 2 before; price is above its 20-week EMA, or the 10- and 20-week EMAs are both up on 4 weeks ago; the daily HARSI candle closes at 0 or below. Short is the mirror.",
+    note: "HARSI = Heikin-Ashi candles of the 14-bar RSI of the close, high and low, less 50 (the alert version, the same as your TradingView script). A ratio's candles are high ÷ high and low ÷ low. Only finished weeks count. The setup is rare: most charts are unclear, and the cell's hover says how many parts hold.",
   },
   "book-ratio-tf": { does: "Judge the daily charts, the weekly charts, or require both to go up (a pair is up only when its daily and its weekly chart agree)." },
   "book-ratio-pass": {
@@ -134,6 +139,22 @@ export const BOOK_HINTS: HintCatalog = {
     read: "For a short, high ρ with your longs means it also hedges them; for a long, a high ρ with your shorts means they hedge it.",
   },
   "book-find-col-adv": { does: "Average daily traded value in dollars over the last 90 sessions: how much you could trade." },
+  "book-find-col-vfg": {
+    does: "How cheap the name is for its growth, 0 to 100, among the workbook names in the pool and your book: the average of its FFO yield + growth (NTM) rank and its PEG (P/FFO, NTM) rank, ranked again. 100 = the cheapest for its growth.",
+    read: "Green = the cheapest third, red = the richest third. Workbook names only: others have no estimates.",
+    note: "On the workbook REITs both readings ranked the next 3 months (growth-adjusted study: rank IC +0.07, t 4.4 and 3.2). A record, not a promise.",
+  },
+  "book-find-col-harsi": {
+    does: "Your HARSI pullback on the name's own chart, for the side you are looking for: Setup when all four parts hold, else how many do.",
+    read: "Hover for each part with its numbers; click to open the name on Charts with the HARSI (daily and weekly) and the 10- and 20-week EMAs.",
+  },
+  "book-harsi-record": {
+    does: "What your HARSI pullback's own test found: every ordered pair of the workbook REITs, each week since 2010, read on the bars up to that week. Did charts in the long setup go on up over the next 3 months, and charts in the short setup down?",
+    read: "t is Newey-West's over the weeks; \"has worked\" needs t ≥ 2 in both halves of them. The rule was fixed before the test ran (plan §14.3).",
+    note: "Price ratios of today's workbook names (survivors). Names on their own were in the setup too rarely to judge.",
+  },
+  "book-find-vfg-only": { does: "Show only the cheapest third for its growth (looking for a long) or the richest third (looking for a short). The ranks stay the finder's." },
+  "book-find-harsi-only": { does: "Show only names whose own chart is in your HARSI pullback setup for the side you are looking for. The ranks stay the finder's." },
   "book-find-col-si": { does: "Short interest as % of float: the workbook's, else FINRA's (marked ᶠ). A crowded short squeezes." },
   "book-find-col-dtc": { does: "Days to cover (FINRA): shares short ÷ average daily volume." },
   "book-find-col-earn": { does: "The next earnings date on FMP's calendar, and the days to it. Amber = within a week." },

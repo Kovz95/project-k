@@ -2,9 +2,10 @@
 // in Pair Rank's worker, which starts the indicator engine there. If that worker can't start, the page scores them
 // itself. The shape readings use this thread's engine (on in the browser's main thread).
 import { createSweepPool, type SweepPool } from "./sweepPool";
-import type { ChunkPayload, ChunkResult } from "./pairRank";
+import { pairIndexOf, type ChunkPayload, type ChunkResult } from "./pairRank";
+import { fetchHarsi, gridCharts, harsiTile } from "./harsiSetupClient";
 import {
-  LEG_BARS, SPARK_BARS, callOf, bothCall, cellsOf, legLogIndex, legPayload, minBarsOk, ratioJudge, ratioPanel, scoreTile, shapeReads, sparkOf, tilePayload,
+  LEG_BARS, SPARK_BARS, callOf, bothCall, cellsOf, judgeTf, legLogIndex, legPayload, minBarsOk, ratioJudge, ratioPanel, scoreTile, shapeReads, sparkOf, tilePayload,
   wholeCells, wholePayload, wholeRank, wholeSizes, findPayload, findRows, rankFind,
   type FindRow, type FindSide, type LegMember, type RatioCall, type RatioCell, type RatioJudge, type RatioLegInput, type RatioPanel, type RatioTf, type ShapeRead,
   type WholeCell, type WholeMember, type WholeRank, type WholeSizes,
@@ -65,8 +66,16 @@ export interface RatioGridResult {
   lastDate: string;
 }
 
+/** Your HARSI pullback's tile for these charts (numerator, denominator), from the server, cut at the as-of day. */
+async function harsiFor(charts: [string, string][], endDay: number | undefined, today: string, opts?: Parameters<typeof fetchHarsi>[2]): Promise<ChunkResult | null> {
+  if (!charts.length) return null;
+  const answers = await fetchHarsi(charts, endDay !== undefined ? today : undefined, opts);
+  return answers ? harsiTile(charts, answers) : null;
+}
+
 export async function runRatioGrid(input: RatioGridInput): Promise<RatioGridResult> {
   const judge = ratioJudge(input.judgeId);
+  input = { ...input, tf: judgeTf(judge, input.tf) };
   const panel = ratioPanel(input.legs, input.endDay);
   const priced = new Set(panel.labels.filter((_, i) => panel.series[i].some((v) => v === v)));
   const longs = input.longs.filter((m) => priced.has(m.label));
@@ -75,10 +84,12 @@ export async function runRatioGrid(input: RatioGridInput): Promise<RatioGridResu
   const L = longs.map((m) => m.label), S = shorts.map((m) => m.label);
   const freqs: ("daily" | "weekly")[] = input.tf === "both" ? ["daily", "weekly"] : [input.tf];
 
-  const tiles = await Promise.all(freqs.map(async (f) => {
-    const p = tilePayload(panel, L, S, judge, f, input.today);
-    return p ? score(p) : null;
-  }));
+  const tiles = judge.kind === "harsi"
+    ? [await harsiFor(gridCharts(L, S), input.endDay, input.today)]
+    : await Promise.all(freqs.map(async (f) => {
+      const p = tilePayload(panel, L, S, judge, f, input.today);
+      return p ? score(p) : null;
+    }));
   const byFreq = (f: "daily" | "weekly") => (freqs.indexOf(f) >= 0 ? tiles[freqs.indexOf(f)] : null);
   const cells = L.length && S.length ? cellsOf(L, S, judge, input.tf, byFreq("daily"), byFreq("weekly")) : [];
 
@@ -95,6 +106,15 @@ export async function runRatioGrid(input: RatioGridInput): Promise<RatioGridResu
 async function legRatio(panel: RatioPanel, longs: LegMember[], shorts: LegMember[], judge: RatioJudge, tf: RatioTf, today: string): Promise<LegRatio> {
   const freqs: ("daily" | "weekly")[] = tf === "both" ? ["daily", "weekly"] : [tf];
   const ll = legLogIndex(panel, longs), sl = legLogIndex(panel, shorts);
+  if (judge.kind === "harsi") {
+    // The legs together are an index of closes: no candles for a HARSI, so the leg chart is drawn but not judged.
+    const chart = sparkOf(ll, sl, panel.dates, LEG_BARS);
+    return {
+      call: "unclear", s: 0, conf: 0,
+      why: "Your HARSI pullback is read on each pair's own candles. The legs together are an index of closes with no highs or lows, so this chart isn't judged by it.",
+      dates: chart.dates, values: chart.values, shape: shapeReads([chart.values], LEG_BARS)[0],
+    };
+  }
   const legTiles = await Promise.all(freqs.map((f) => score(legPayload(panel.dates, ll, sl, judge, f, today))));
   const reads = legTiles.map((r, k) => ({
     call: minBarsOk(r.bars[0], freqs[k]) ? callOf(r.s[0], r.conf[0], judge.tau, judge.confMin) : ("unclear" as RatioCall),
@@ -152,6 +172,7 @@ export interface WholeResult {
 
 export async function runWholeBook(input: WholeInput): Promise<WholeResult> {
   const judge = ratioJudge(input.judgeId);
+  input = { ...input, tf: judgeTf(judge, input.tf) };
   const panel = ratioPanel(input.legs, input.endDay);
   const priced = new Set(panel.labels.filter((_, i) => panel.series[i].some((v) => v === v)));
   const members = input.members.filter((m) => priced.has(m.label));
@@ -159,10 +180,12 @@ export async function runWholeBook(input: WholeInput): Promise<WholeResult> {
   const names = members.map((m) => m.label);
   const n = names.length;
   const freqs: ("daily" | "weekly")[] = input.tf === "both" ? ["daily", "weekly"] : [input.tf];
-  const tiles = await Promise.all(freqs.map(async (f) => {
-    const p = wholePayload(panel, names, judge, f, input.today);
-    return p ? score(p) : null;
-  }));
+  const tiles = judge.kind === "harsi"
+    ? [n >= 2 ? await harsiFor(wholeCharts(names), input.endDay, input.today) : null]
+    : await Promise.all(freqs.map(async (f) => {
+      const p = wholePayload(panel, names, judge, f, input.today);
+      return p ? score(p) : null;
+    }));
   const byFreq = (f: "daily" | "weekly") => (freqs.indexOf(f) >= 0 ? tiles[freqs.indexOf(f)] : null);
   const cells = n >= 2 ? wholeCells(members, judge, input.tf, byFreq("daily"), byFreq("weekly")) : [];
 
@@ -183,6 +206,14 @@ export async function runWholeBook(input: WholeInput): Promise<WholeResult> {
   const leg = longs.length && shorts.length ? await legRatio(panel, longs, shorts, judge, input.tf, input.today) : null;
 
   return { members, missing, cells, sparks, shapes, rank: ranked.rows, rankTf, unranked: ranked.unranked, sizes, leg, judge, tf: input.tf, lastDate: panel.dates[panel.dates.length - 1] ?? "" };
+}
+
+/** Every pair of `names` once, in Pair Rank's canonical order (pairIndexOf: the lower index over the higher). */
+export function wholeCharts(names: readonly string[]): [string, string][] {
+  const n = names.length;
+  const out: [string, string][] = new Array((n * (n - 1)) / 2);
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) out[pairIndexOf(n, i, j)] = [names[i], names[j]];
+  return out;
 }
 
 // ── The finder (plan §3.2, F2) ───────────────────────────────────────────────────────────────────────────────────
@@ -236,6 +267,7 @@ export interface FindResult {
 /** Null when cancelled. */
 export async function runFind(input: FindInput): Promise<FindResult | null> {
   const judge = ratioJudge(input.judgeId);
+  input = { ...input, tf: judgeTf(judge, input.tf) };
   const panel = ratioPanel(input.legs, input.endDay);
   const priced = new Set(panel.labels.filter((_, i) => panel.series[i].some((v) => v === v)));
   const others = input.others.filter((t) => priced.has(t));
@@ -247,6 +279,20 @@ export async function runFind(input: FindInput): Promise<FindResult | null> {
   const blocks: string[][] = [];
   const size = Math.max(1, input.block ?? FIND_BLOCK);
   for (let i = 0; i < cands.length; i += size) blocks.push(cands.slice(i, i + size));
+  if (judge.kind === "harsi") {
+    // One ask of the server for every chart: each name's bars are read once.
+    const longs = input.side === "short" ? others : cands, shorts = input.side === "short" ? cands : others;
+    input.onProgress?.(0, cands.length);
+    const tile = others.length && cands.length
+      ? await harsiFor(gridCharts(longs, shorts), input.endDay, input.today, {
+        isCancelled: input.isCancelled,
+        onProgress: (done, total) => input.onProgress?.(Math.round((done / Math.max(1, total)) * cands.length), cands.length),
+      })
+      : null;
+    if (input.isCancelled?.() || (others.length && cands.length && !tile)) return null;
+    const rows = others.length ? rankFind(findRows(input.side, others, cands, judge, "daily", tile, null, input.pass)) : [];
+    return { side: input.side, others, othersMissing, rows, missing, panel, judge, tf: input.tf, pass: input.pass, lastDate: panel.dates[panel.dates.length - 1] ?? "" };
+  }
   const out: FindRow[][] = new Array(blocks.length);
   const pool = finders();
   let next = 0, done = 0;

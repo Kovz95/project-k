@@ -166,12 +166,14 @@ const SERVER_PATHS: Record<string, string> = {
   "server/vsModels/worker.ts": "a worker entry",
   "server/pairsScreenExtras.ts": "the pairs screen's MA state: server/routes.ts awaits engineOnNode() before screenPairMaps",
   "server/stockAlerts/signals/trend.ts": "Signal Performance's direction: trendAtFire (signals/source.ts) awaits engineOnNode()",
+  "server/harsiSetup.ts": "POST /api/harsi-setup on the server's own thread: harsiReadings awaits engineOnNode() first (asserted above)",
 };
 
 test("the server's own thread turns the engine on, and each of its paths to the door is listed", () => {
   assert.match(read("server/index.ts"), /engineOnNode\(\)/, "server/index.ts starts the engine at boot");
   assert.match(read("server/routes.ts"), /await engineOnNode\(\);\s*\n\s*const results = await screenPairMaps\(/);
   assert.match(read("server/stockAlerts/signals/source.ts"), /await engineOnNode\(\)/);
+  assert.match(read("server/harsiSetup.ts"), /await engineOnNode\(\)/);
   const server: string[] = [];
   (function walkServer(d: string) {
     for (const e of fs.readdirSync(path.resolve(ROOT, d), { withFileTypes: true })) {

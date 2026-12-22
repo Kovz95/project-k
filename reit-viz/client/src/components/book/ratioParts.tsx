@@ -7,6 +7,8 @@ import { useChartTheme } from "@/lib/chartTheme";
 import type { RatioCall, ShapeRead } from "@/lib/bookRatios";
 import type { LegRatio } from "@/lib/bookRatiosRun";
 import type { BookSide } from "@/lib/bookStore";
+import { openRatioInChartsWindow } from "@/lib/chartIndicatorHandoff";
+import { openHarsiOnCharts } from "@/lib/harsiSetupClient";
 
 export const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -129,4 +131,10 @@ export function LegCard({ leg, wLabel }: { leg: LegRatio; wLabel: string }) {
       </div>
     </Hinted>
   );
+}
+
+/** Opens a ratio on Charts (a new window): with your HARSI pullback's indicators when that is the judge. */
+export function openBookRatio(a: string, b: string, judge: { kind?: "harsi" }): void {
+  if (judge.kind === "harsi") openHarsiOnCharts([a, b]);
+  else openRatioInChartsWindow(a, b, "close", "Long/Short Book");
 }
