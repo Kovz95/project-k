@@ -156,6 +156,32 @@ yet told us it **will**. The test below answers the exact question this feature 
   - "worked backwards" if t ≤ −2 in both;
   - otherwise "no record either way".
 
+**The rule in detail** (fixed 2026-12-21, before the first run; `scripts/study-book-finder.ts`):
+
+- **Universe:** prod's workbook names less the hidden ones (the Find tab's default pool), on their daily closes as
+  the Book draws them. Price returns: the page judges the price ratio, so dividends are left out.
+- **Dates:** every month-end (the last session of each calendar month on the workbook's axis) where at least 10 names
+  have 126 bars, up to the last one with the horizon's sessions after it.
+- **Calls:** every pair's call on the price ratio from bars up to the month-end only, scored by Pair Rank's
+  walk-forward (`scorePairsAtDates`) with the page's judge, neutral band and confidence floor. Fewer than 126 shared
+  bars is unclear. Daily only. All three of the page's judges are run (Ride relative strength, Fade the extreme,
+  Catch the break), so the page can speak for whichever is picked; a test holds these calls to the page's own.
+- **Sets:** your current book (its names in the universe), and 200 random books of the same sizes, drawn from the
+  universe once (seed 20261221) and held fixed. At a date a set's leg is its names with 126 bars; a set whose leg is
+  empty skips the date.
+- **Candidates:** every universe name outside the set with 126 bars at the date and closes at entry and exit.
+- **Pass:** the page's: at least ⌈80% × the leg⌉ charts up (each long ÷ the name for a new short, the name ÷ each
+  short for a new long). Unclear counts against.
+- **Outcome** over 21 and 63 sessions, from the close of the session after the month-end (each name's last close
+  within 5 sessions at or before entry and exit): for a new short, the longs' equal-weight price return minus the
+  name's; for a new long, the name's minus the shorts'. A leg name with no return is left out of its leg's average.
+- **Spread:** at each date, each set's mean outcome of passing names minus failing names (when it has both), averaged
+  over the 200 random books. Your book's own spread is reported beside it.
+- **Statistic:** the spread's mean over dates and its Newey-West t (lag 1 at 21 sessions, 3 at 63), on all dates
+  and on each half. Hit rates: the share of passing and of failing outcomes above 0.
+- **Verdict** (random books, 63 sessions, for each judge and side): "has worked" if t ≥ 2 in both halves, "worked
+  backwards" if t ≤ −2 in both, otherwise "no record either way".
+
 The results go into §10 of this doc. The Find tab shows them as one line beside the threshold, e.g. "In the test,
 names that passed beat the other leg by X% over 3 months (t …)". The page never calls a pass a prediction.
 
@@ -169,7 +195,7 @@ since added" to each position, so names found here can be judged by how they act
 | **F1** | Part A: the Charts switch on the matrix tab (cells, margins, corner leg chart, hover, click, sort) and the judge settings | ~1 day |
 | **F1b** _(built 2026-12-21, §12)_ | The whole book against itself in the Charts view, in rank order, with what is out of line with your sides and sizes | ~0.5 day |
 | **F2** _(built 2026-12-21, §13)_ | Part B: the Find tab (both sides, threshold, chart strips, small-multiples view, Add to Book, practical columns, "vs other leg since added") | ~1.5 days |
-| **F3** | The test (§4), its results in §10, and the line on the Find tab | ~1 day |
+| **F3** _(run 2026-12-22, §10: no record either way)_ | The test (§4), its results in §10, and the line on the Find tab | ~1 day |
 | **F4** _(optional)_ | The cheap or rich for growth filter (§3.4) | ~0.5 day |
 
 F3 can run before F1 if you'd rather see the answer first; it changes nothing on the site.
@@ -232,7 +258,67 @@ settings; each name on the other leg counted once; the workbook as the default s
 
 ## 10. F3 results
 
-_Not run yet._
+**Run 2026-12-22** (`verify-prod.yml what=finder`, `scripts/study-book-finder.ts`; the rule as §4 fixed it before the
+first run). Prod's FactSet workbook: 71 names with closes (5 hidden ones left out), 2009-12-31 to 2026-12-21. 197
+month-ends from 2010-07-30 to 2026-11-30. Your book of 3 longs and 1 short (all four in the workbook), and 200 random
+books of the same size. Read-only: saved data was the same before and after.
+
+**All six verdicts: no record either way.** For every judge and side, names the Find tab would have passed went on
+to do no better against the other leg than names it failed. No t reaches 1.5 on any half, and passing and failing
+names beat the leg about as often (48–53%).
+
+The 200 random books, over the next 3 months (the verdict's horizon):
+
+| Judge | Side | Horizon | Pass − fail | t | 1st half (t) | 2nd half (t) | Passing: mean, beat the leg | Failing: mean, beat the leg | Passing a date | Verdict |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Ride relative strength | new short | 3 months | +0.21% | 0.28 | +0.34% (0.41) | +0.09% (0.07) | +0.31%, 53% | -0.10%, 50% | 12.7 | no record either way |
+| Ride relative strength | new long | 3 months | +0.40% | 0.81 | +0.54% (0.87) | +0.26% (0.34) | +0.02%, 51% | -0.39%, 48% | 25.1 | no record either way |
+| Fade the extreme | new short | 3 months | -0.31% | -0.84 | -0.42% (-0.90) | -0.21% (-0.35) | -0.34%, 48% | +0.02%, 51% | 5.4 | no record either way |
+| Fade the extreme | new long | 3 months | -0.28% | -1.03 | -0.45% (-1.46) | -0.11% (-0.24) | -0.42%, 48% | -0.13%, 50% | 18.2 | no record either way |
+| Catch the break | new short | 3 months | -0.21% | -0.49 | +0.09% (0.19) | -0.51% (-0.74) | +0.16%, 51% | -0.04%, 50% | 9.0 | no record either way |
+| Catch the break | new long | 3 months | +0.24% | 0.83 | +0.11% (0.32) | +0.37% (0.80) | -0.00%, 50% | -0.33%, 49% | 20.5 | no record either way |
+
+Over the next month:
+
+| Judge | Side | Horizon | Pass − fail | t | 1st half (t) | 2nd half (t) | Passing: mean, beat the leg | Failing: mean, beat the leg | Passing a date |
+|---|---|---|---|---|---|---|---|---|---|
+| Ride relative strength | new short | 1 month | +0.06% | 0.20 | +0.08% (0.26) | +0.04% (0.08) | +0.08%, 51% | -0.02%, 50% | 12.7 |
+| Ride relative strength | new long | 1 month | +0.08% | 0.36 | +0.14% (0.54) | +0.03% (0.08) | +0.00%, 50% | -0.12%, 49% | 25.1 |
+| Fade the extreme | new short | 1 month | +0.02% | 0.14 | +0.03% (0.17) | +0.01% (0.04) | -0.07%, 49% | +0.01%, 50% | 5.4 |
+| Fade the extreme | new long | 1 month | -0.05% | -0.43 | -0.12% (-0.91) | +0.02% (0.11) | -0.10%, 49% | -0.05%, 50% | 18.2 |
+| Catch the break | new short | 1 month | -0.20% | -0.84 | -0.31% (-1.33) | -0.09% (-0.22) | -0.01%, 49% | +0.00%, 50% | 9.0 |
+| Catch the break | new long | 1 month | +0.01% | 0.04 | -0.25% (-1.36) | +0.26% (0.83) | -0.03%, 49% | -0.09%, 50% | 20.5 |
+
+Your own book over 3 months (one book, so noisy, and not the verdict):
+
+| Judge | Side | Horizon | Pass − fail | t | 1st half (t) | 2nd half (t) | Passing: mean, beat the leg | Failing: mean, beat the leg | Passing a date |
+|---|---|---|---|---|---|---|---|---|---|
+| Ride relative strength | new short | 3 months | +0.61% | 0.93 | +1.32% (1.50) | -0.10% (-0.11) | +0.69%, 54% | -0.17%, 50% | 17.0 |
+| Ride relative strength | new long | 3 months | +0.08% | 0.14 | +0.43% (0.63) | -0.26% (-0.30) | +0.58%, 51% | -0.11%, 49% | 25.8 |
+| Fade the extreme | new short | 3 months | +0.20% | 0.37 | +0.28% (0.36) | +0.13% (0.17) | -0.96%, 44% | +0.22%, 52% | 7.0 |
+| Fade the extreme | new long | 3 months | -0.45% | -1.03 | -0.89% (-1.63) | -0.01% (-0.02) | -0.40%, 49% | +0.46%, 51% | 18.6 |
+| Catch the break | new short | 3 months | -0.19% | -0.48 | -0.05% (-0.10) | -0.33% (-0.56) | +0.58%, 52% | -0.02%, 50% | 10.2 |
+| Catch the break | new long | 3 months | +0.47% | 1.26 | +0.47% (1.00) | +0.47% (0.82) | +0.17%, 49% | +0.20%, 51% | 19.8 |
+
+- **What the test could have caught.** Each half's t needed about twice the standard errors these show. That would
+  take a gap of roughly 1% (Fade the extreme, new long) to 2% (Ride relative strength, new short) over 3 months,
+  sustained in both halves of the 16 years. A smaller edge could be there unseen.
+- **The method works.** On made-up data with no persistence, all six verdicts were "no record either way". With
+  trends that persist (each name's drift keeps 97% of itself month to month), Ride relative strength and Catch the
+  break read "has worked" (t 11 to 19) and Fade the extreme "worked backwards" (t −7.6 and −12.8).
+- **The calls are the page's.** The Book loads a workbook name's whole close history, so the Find tab judges two
+  workbook names on every bar up to the day. `scripts/book-finder-study.test.ts` holds every call of the study's
+  walk-forward to the page's own tile, for all three judges at three month-ends. It also holds them to no
+  look-ahead, and the counts to a hand count. Names from outside the workbook (a Global pool) load 780 sessions;
+  there Fade the extreme can read differently, and the record doesn't cover them.
+- **Limits:** today's workbook names only (survivors); price returns (dividends left out, as the page judges the
+  price ratio); REITs; an 80% pass on daily charts only.
+- **It agrees with the record so far:** Pair Rank's Validate found no judge that predicted the next month's ratio
+  move, and Daily Ranks' P0 found no way of judging that ranked the workbook.
+
+**On the page:** the Find tab shows the line for the judge and side picked (`lib/bookFinderRecord.ts`, written from
+this run; a test holds each verdict to its halves' t), and says when the settings differ from the test's.
+`verify-prod.yml what=finder` runs the test again on the book saved then.
 
 ## 11. As built
 

@@ -146,6 +146,11 @@ export const BOOK_HINTS: HintCatalog = {
     note: "Walls read workbook names only: the button is off when a name isn't in the workbook.",
   },
   "book-find-more": { does: "Show the next 40 names." },
+  "book-find-record": {
+    does: "What the finder's own test found for this judge and side: at every month-end since 2010, on 200 random books shaped like yours from the workbook REITs, did names that passed go on to beat the other leg by more than names that failed?",
+    read: "t is Newey-West's over the month-ends; \"has worked\" needs t ≥ 2 in both halves of the dates, and \"worked backwards\" t ≤ −2. The rule was fixed before the test ran (plan §4).",
+    note: "Price returns, today's workbook names (survivors), an 80% pass on daily charts.",
+  },
   "book-whole-order": {
     does: "Rank order: every name by its place in the order Daily Ranks gives a “My Book” list (each name's average margin over its pairs), longs and shorts mixed. Longs, then shorts: the same order within each side, the longs first, so the long ÷ long, long ÷ short, short ÷ long and short ÷ short blocks sit apart.",
   },
