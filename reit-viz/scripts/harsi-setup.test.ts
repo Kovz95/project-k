@@ -350,3 +350,13 @@ test("the test's rule: week-ends with room after, rank correlation with ties, th
   assert.equal(res.ic.length, 2);
   for (const r of res.rows) assert.equal(r.verdict !== null, r.which === "setup" && r.h === 63);
 });
+
+test("the page's record follows the rule from its own numbers (run 50942763529)", async () => {
+  const { HARSI_RECORD } = await import("@/lib/harsiSetupRecord");
+  const { harsiVerdict } = await import("./harsiSetupStudy");
+  for (const k of ["pairsLong", "pairsShort", "namesLong", "namesShort"] as const) {
+    const r = HARSI_RECORD[k];
+    const v = harsiVerdict({ dates: r.dates, t1: r.t3a, t2: r.t3b } as Parameters<typeof harsiVerdict>[0]);
+    assert.equal(v, r.verdict, k);
+  }
+});

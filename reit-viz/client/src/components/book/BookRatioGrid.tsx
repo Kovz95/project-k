@@ -15,6 +15,7 @@ import type { PlaceList } from "@/lib/dailyPlaces";
 import type { BookPosition, BookSide } from "@/lib/bookStore";
 import { CALL_CELL, CALL_MARK, CALL_WORD, LegCard, Seg, SideTag, Spark, openBookRatio, shapeText } from "./ratioParts";
 import { WholeTable, WholeTiles, wholeRowInfo, type WholeOrder, type WholeRows } from "./BookWholeGrid";
+import { harsiJudgeRecordText } from "@/lib/harsiSetupRecord";
 
 export type RatioOrder = "book" | "wins";
 export interface RatioView { judge: string; tf: RatioTf; pass: number; ratioOrder: RatioOrder; wholeOrder: WholeOrder; wholeRows: WholeRows }
@@ -195,15 +196,17 @@ export function BookRatioGrid({ shape, legs, longs, shorts, weightOf, wLabel, en
             Each cell is the long ÷ the short over the last {sparkMonths}: a line going up means the long is beating the short.
             ▲ up · ▼ down · – unclear (counts as not up). A long passes when {passWord} of its charts go up; a short passes when {passWord} of
             the longs beat it. Judge: {judge.label}, {tfText}. {judge.question}
+            {harsi && <div data-testid="book-ratio-harsi-record">{harsiJudgeRecordText()}</div>}
           </div>
         ) : (
           <div>
             Every name in your book against every other: each cell is the row ÷ the column over the last {sparkMonths}, ▲ when the row is
             winning. Rows and columns are in the order Daily Ranks gives a “My Book” list (each name's average margin over its pairs), from
-            the latest close{view.tf === "both" ? ", on the daily charts" : view.tf === "weekly" ? ", on the weekly charts" : ""}. Short ÷ long cells
+            the latest close{harsi ? "" : view.tf === "both" ? ", on the daily charts" : view.tf === "weekly" ? ", on the weekly charts" : ""}. Short ÷ long cells
             are the long ÷ short charts upside down, drawn lighter. Highlighted rows are out of line: the order is against the side you hold
             (a long that loses to the rest of the book on balance, a short that beats it), the nightly list is, or the size Daily Ranks' rule
             gives its place differs from yours. Judge: {judge.label}, {tfText}.
+            {harsi && <div data-testid="book-ratio-harsi-record">{harsiJudgeRecordText()}</div>}
           </div>
         )}
         <div data-testid="book-ratio-caveat">

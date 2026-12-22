@@ -196,7 +196,7 @@ since added" to each position, so names found here can be judged by how they act
 | **F1b** _(built 2026-12-21, §12)_ | The whole book against itself in the Charts view, in rank order, with what is out of line with your sides and sizes | ~0.5 day |
 | **F2** _(built 2026-12-21, §13)_ | Part B: the Find tab (both sides, threshold, chart strips, small-multiples view, Add to Book, practical columns, "vs other leg since added") | ~1.5 days |
 | **F3** _(run 2026-12-22, §10: no record either way)_ | The test (§4), its results in §10, and the line on the Find tab | ~1 day |
-| **F4** _(§14)_ | The cheap or rich for growth filter (§3.4), and your HARSI pullback as a judge (grid, whole book, Find) and as a Find column, with its own test | ~2 days |
+| **F4** _(§14)_ | The cheap or rich for growth filter (§3.4), and your HARSI pullback as a judge (grid, whole book, Find) and as a Find column, with its own test (run 2026-12-22, §14.7: no record either way for the judge; names too rare to test) | ~2 days |
 | **F4b** _(§14.4)_ | Your HARSI pullback as a way of judging on Daily Ranks | ~1 day |
 | **F4c** _(§14.5)_ | Your HARSI pullback as a model on Weekly Ranks › Vs models and the Rank Matrix | ~1 day |
 
@@ -628,3 +628,42 @@ each part at its edges on hand-made series, both sides; no look-ahead, for names
 server's bars (a price answer's columns, the workbook's run-length series), its cut and its errors; the judge's tiles
 in the Book's pair orders; the value percentile and its thirds. Then tsc, the deploy's tests on an LF checkout, the
 local check, a prod probe, and the study on prod.
+
+
+### 14.7 The HARSI test's results (run 50942763529, 2026-12-22)
+
+On prod's data, read-only (39 saved entries before and after, none changed): 71 workbook names (60 on the store's
+bars, 11 on the workbook's), 4,970 ordered pairs, 873 week-ends from 2009-12-31 to 2026-09-18; 49 s.
+
+| Charts | Side | Parts | Horizon | Mean outcome | t | 1st half (t) | 2nd half (t) | Weeks in setup | Setups | Beat 0 | Verdict |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| names (vs the mean) | long | all four | 1 month | +0.20% | 0.27 | +0.41% (0.74) | +0.00% (0.00) | 37 | 51 | 47% | |
+| names (vs the mean) | long | all four | 3 months | −0.74% | −1.13 | −1.51% (−2.00) | −0.01% (−0.02) | 37 | 51 | 39% | too rare to test |
+| names (vs the mean) | long | weekly three | 1 month | −0.13% | −0.46 | −0.62% (−1.53) | +0.36% (0.94) | 228 | 509 | 48% | |
+| names (vs the mean) | long | weekly three | 3 months | −0.37% | −0.52 | −1.27% (−1.73) | +0.54% (0.48) | 228 | 509 | 44% | |
+| names (vs the mean) | short | all four | 1 month | +1.64% | 1.68 | −0.37% (−0.29) | +3.48% (5.52) | 21 | 30 | 67% | |
+| names (vs the mean) | short | all four | 3 months | +3.89% | 2.81 | +1.24% (1.55) | +6.31% (6.74) | 21 | 30 | 63% | too rare to test |
+| names (vs the mean) | short | weekly three | 1 month | +1.19% | 2.25 | +1.75% (2.23) | +0.63% (0.91) | 115 | 275 | 59% | |
+| names (vs the mean) | short | weekly three | 3 months | +2.71% | 3.13 | +3.44% (2.55) | +2.00% (2.04) | 115 | 275 | 58% | |
+| pairs (ratio) | long | all four | 1 month | +0.63% | 2.19 | +0.84% (2.28) | +0.41% (0.95) | 659 | 2,781 | 52% | |
+| pairs (ratio) | long | all four | 3 months | +1.06% | 1.95 | +0.90% (1.38) | +1.23% (1.40) | 659 | 2,781 | 52% | no record either way |
+| pairs (ratio) | long | weekly three | 1 month | +0.01% | 0.04 | +0.08% (0.26) | −0.06% (−0.16) | 861 | 26,262 | 52% | |
+| pairs (ratio) | long | weekly three | 3 months | +0.59% | 1.06 | +0.15% (0.24) | +1.03% (1.13) | 861 | 26,262 | 52% | |
+| pairs (ratio) | short | all four | 1 month | +0.30% | 0.93 | +0.65% (1.72) | −0.05% (−0.11) | 555 | 1,976 | 52% | |
+| pairs (ratio) | short | all four | 3 months | +0.65% | 1.18 | +0.87% (1.27) | +0.42% (0.50) | 555 | 1,976 | 53% | no record either way |
+| pairs (ratio) | short | weekly three | 1 month | +0.09% | 0.40 | +0.23% (0.76) | −0.04% (−0.11) | 840 | 18,322 | 52% | |
+| pairs (ratio) | short | weekly three | 3 months | +0.85% | 1.48 | +0.46% (0.72) | +1.25% (1.31) | 840 | 18,322 | 53% | |
+
+The score's rank correlation with the names' outcomes: −0.003 at 1 month (t −0.34) and −0.002 at 3 months (t −0.21),
+on all 873 weeks: ranking names by how many parts hold has said nothing.
+
+**Read:**
+- **The judge (pairs): no record either way, on both sides.** Charts in the long setup went on up 1.06% over 3
+  months on average (t 1.95), and the halves agree in sign (t 1.38, 1.40), but neither reaches 2. The page says so.
+- **The Own HARSI column (names): too rare to test.** In 17 years the 71 names were in the long setup in 37 weeks and
+  the short in 21. The short's +3.89% (t 2.81) rests on 30 setups, with one half at 1.55.
+- **Shown, not judged:** on single names, the short side's three weekly parts alone (back to 0 from below −20, turning
+  red, under a falling trend) were followed by the name trailing the mean by 2.71% over 3 months, t 2.55 and 2.04 in
+  the halves. It is one of the 16 rows, and the rule judged only the full setup, so this is not a result; it is a rule
+  that could be fixed and tested on its own, forward, before anything leans on it.
+- What came before agrees: the November HARSI study found no edge in the weekly turn alone.

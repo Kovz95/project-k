@@ -27,6 +27,7 @@ import { getLatestMetricsForAllTickers } from "@/lib/dataService";
 import { VFG_METRICS, VFG_PEG, VFG_THIRD, VFG_YIELD, valueForGrowth, vfgPasses, type ValueForGrowth } from "@/lib/valueForGrowth";
 import { fetchHarsi, openHarsiOnCharts, type HarsiAnswer } from "@/lib/harsiSetupClient";
 import { setupWords } from "@/lib/harsiSetup";
+import { HARSI_RECORD, harsiJudgeRecordText, harsiOwnRecordText } from "@/lib/harsiSetupRecord";
 import { ValuationAsOfChip } from "@/components/ValuationAsOf";
 import { CALL_CELL, CALL_MARK, CALL_WORD, Seg, Spark, openBookRatio, pct, shapeText } from "./ratioParts";
 
@@ -285,6 +286,7 @@ export function BookFind({ pool, longs, shorts, legsOf, corr, ready, waiting, as
           A pass says the name has been on the right side of your {otherWord}, not that it will stay there.
         </div>
         <RecordLine judgeId={judge.id} judgeLabel={judge.label} side={side} pass={v.pass} tf={v.tf} />
+        {v.harsiOnly && <div data-testid="book-find-harsi-record" data-verdict={side === "long" ? HARSI_RECORD.namesLong.verdict : HARSI_RECORD.namesShort.verdict}>Own HARSI: {harsiOwnRecordText()}</div>}
       </div>
 
       {err ? (
@@ -493,6 +495,13 @@ function FindDetail({ res, row, side, wallOk, onWall, cellWords }: {
 function RecordLine({ judgeId, judgeLabel, side, pass, tf }: { judgeId: string; judgeLabel: string; side: FindSide; pass: number; tf: RatioTf }) {
   const rec = finderRecord(judgeId, side);
   const R = FINDER_RECORD;
+  if (judgeId === "harsi") {
+    return (
+      <Hinted id="book-harsi-record">
+        <div data-testid="book-find-record" data-verdict={HARSI_RECORD.pairsLong.verdict} data-t={HARSI_RECORD.pairsLong.t3}>{harsiJudgeRecordText()}</div>
+      </Hinted>
+    );
+  }
   if (!rec) {
     return <div data-testid="book-find-record" data-verdict="untested">{judgeLabel} wasn't part of the finder's test, so there is no record for it.</div>;
   }

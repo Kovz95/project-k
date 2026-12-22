@@ -148,6 +148,11 @@ export const BOOK_HINTS: HintCatalog = {
     does: "Your HARSI pullback on the name's own chart, for the side you are looking for: Setup when all four parts hold, else how many do.",
     read: "Hover for each part with its numbers; click to open the name on Charts with the HARSI (daily and weekly) and the 10- and 20-week EMAs.",
   },
+  "book-harsi-record": {
+    does: "What your HARSI pullback's own test found: every ordered pair of the workbook REITs, each week since 2010, read on the bars up to that week. Did charts in the long setup go on up over the next 3 months, and charts in the short setup down?",
+    read: "t is Newey-West's over the weeks; \"has worked\" needs t ≥ 2 in both halves of them. The rule was fixed before the test ran (plan §14.3).",
+    note: "Price ratios of today's workbook names (survivors). Names on their own were in the setup too rarely to judge.",
+  },
   "book-find-vfg-only": { does: "Show only the cheapest third for its growth (looking for a long) or the richest third (looking for a short). The ranks stay the finder's." },
   "book-find-harsi-only": { does: "Show only names whose own chart is in your HARSI pullback setup for the side you are looking for. The ranks stay the finder's." },
   "book-find-col-si": { does: "Short interest as % of float: the workbook's, else FINRA's (marked ᶠ). A crowded short squeezes." },
