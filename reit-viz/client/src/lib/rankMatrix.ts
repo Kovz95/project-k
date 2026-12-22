@@ -3,7 +3,7 @@
 // more bullish; Agreement = mean of the percentiles a name has (equal weight);
 // Split = its best minus its worst column.
 
-export type RMColKey = "strength" | "earnings" | "pca" | "seasonal" | "analogs" | "signal" | "level" | "regime";
+export type RMColKey = "strength" | "earnings" | "pca" | "seasonal" | "analogs" | "signal" | "level" | "regime" | "harsi";
 /** `head` = plain-English column header (display only, docs/plain-english-headers-plan.md §A3).
  *  ⚠ `short` is written as CELL VALUES in the CSV (split_best / split_worst): never rename it. */
 export interface RMColDef { k: RMColKey; label: string; short: string; head: string; orient: string; directional: boolean; page: string }
@@ -16,7 +16,12 @@ export const RM_COLUMNS: RMColDef[] = [
   { k: "signal", label: "Live signal", short: "Signal", head: "Live signal", orient: "a live LONG signal with a strong walk-forward record (short signals rank low)", directional: true, page: "/universal-screener" },
   { k: "regime", label: "Macro regime", short: "Regime", head: "Macro regime", orient: "did better (vs subindustry) in today's macro regime before — Regimes › Rank for today", directional: true, page: "/performance" },
   { k: "level", label: "Level proximity", short: "Level", head: "Near support", orient: "closer to nearest support (in ATR) — not a bullish/bearish call", directional: false, page: "/levels" },
+  { k: "harsi", label: "Your HARSI pullback", short: "HARSI", head: "HARSI pullback", orient: "more of your HARSI long setup on its own chart (weekly HARSI back near 0 after a high and turning green, the trend holding, the daily at or below 0); the short setup's parts rank low", directional: true, page: "/book" },
 ];
+
+/** Shown beside the others, never counted in Agreement or the models' consensus: your HARSI pullback, added
+ *  2026-12-22 (docs/long-short-candidates-plan.md §14.5), kept out so their numbers and their history don't move. */
+export const NOT_COUNTED: ReadonlySet<RMColKey> = new Set<RMColKey>(["harsi"]);
 
 /** A column's raw reading for one name: the oriented value (higher = bullish) and a short text. */
 export interface RMCell { v: number; text: string }
@@ -55,7 +60,7 @@ export function percentiles(vals: Array<{ name: string; v: number }>): Map<strin
 }
 
 /** Build the matrix rows. `include` = columns that count toward Agreement / Split. */
-export function buildMatrix(names: string[], cols: RMColumn[], include: RMColKey[] = RM_COLUMNS.map((c) => c.k), minHave = 2): RMRow[] {
+export function buildMatrix(names: string[], cols: RMColumn[], include: RMColKey[] = RM_COLUMNS.map((c) => c.k).filter((k) => !NOT_COUNTED.has(k)), minHave = 2): RMRow[] {
   const per = new Map<RMColKey, Map<string, { rank: number; pct: number }>>();
   for (const c of cols) per.set(c.k, percentiles([...c.cells].map(([name, x]) => ({ name, v: x.v }))));
   const inc = new Set(include);

@@ -2,12 +2,13 @@
 // Matrix models). Pure. A "model run" is the models' percentiles for the ranking's names
 // at one date: either run that day ("live") or rebuilt at a past month-end from each
 // model's point-in-time history ("rebuilt", data up to that month-end only).
-import { buildMatrix, type RMColKey, type RMColumn, type RMRow } from "./rankMatrix";
+import { NOT_COUNTED, buildMatrix, type RMColKey, type RMColumn, type RMRow } from "./rankMatrix";
 import { scoreRanking, type Bucket, type Horizon, type PriceBook, type RankingScore } from "./rankScorecard";
 import { pointOnOrBefore, weekKey, type RankPoint } from "./rankTrends";
 
 /** The models' consensus: equal-weight average percentile of the directional models
- *  (Level proximity says where support is, not a view, so it's shown but not counted). */
+ *  (Level proximity says where support is, not a view, so it's shown but not counted; your HARSI pullback is shown but
+ *  not counted either, rankMatrix NOT_COUNTED). */
 export const CONSENSUS = "consensus" as const;
 /** A saved Daily Ranks list (docs/daily-ranks-plan.md): its own nightly job makes it, so it isn't one
  *  of the models, isn't stored with their readings, and isn't in the consensus. */
@@ -95,8 +96,8 @@ export function addRuns(list: ModelRun[], add: ModelRun[]): ModelRun[] {
   return out.sort((a, b) => a.date.localeCompare(b.date) || a.mode.localeCompare(b.mode)).slice(-RUNS_KEEP);
 }
 
-/** Directional columns count toward the consensus. */
-export const consensusCols = (cols: RMColKey[]): RMColKey[] => cols.filter((k) => k !== "level");
+/** Directional columns count toward the consensus, but those shown and never counted (your HARSI pullback). */
+export const consensusCols = (cols: RMColKey[]): RMColKey[] => cols.filter((k) => k !== "level" && !NOT_COUNTED.has(k));
 
 /** Matrix rows → a compact run. */
 export function runFromRows(rows: RMRow[], cols: RMColKey[], date: string, mode: string, kind: ModelRun["kind"], at: string, by: ModelRun["by"] = "you"): ModelRun {

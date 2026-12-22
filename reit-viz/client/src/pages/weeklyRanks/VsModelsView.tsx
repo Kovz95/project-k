@@ -52,7 +52,13 @@ const MISSING_WHY: Partial<Record<RMColKey, string>> = {
   seasonal: "it ranks a name against 3+ peers in the same subindustry",
   regime: "it needs the server's macro regimes data",
   earnings: "workbook names with reported prints only",
+  harsi: "it reads each name's own candles on the server",
 };
+/** The day your HARSI pullback joined the models: a run from before it has no reading of it for that reason. */
+const HARSI_ADDED = "2026-12-22";
+const whyMissing = (k: RMColKey, run: ModelRun) => (k === "harsi" && run.at.slice(0, 10) < HARSI_ADDED ? "added after this run; the next run reads it" : MISSING_WHY[k]);
+/** Shown beside the models, not in the consensus: Level proximity (not a view), your HARSI pullback (no record). */
+const asideOf = (k: ModelKey) => (k === "level" ? " (not a view)" : k === "harsi" ? " (not counted)" : "");
 const th = "sticky top-0 z-20 bg-card [&_th]:bg-card text-[10px] text-muted-foreground";
 
 export interface VsModelsViewProps {
@@ -199,8 +205,8 @@ function TodaySection(p: VsModelsViewProps & { run: ModelRun; list: PlaceList | 
       <div className="flex gap-2 flex-wrap" data-testid="wr-vm-agree">
         {agree.map((a) => (
           <div key={a.k} className={`rounded border px-2 py-1 min-w-[118px] ${a.k === CONSENSUS ? "border-primary/60 bg-primary/[0.05]" : "border-border bg-card/40"}`} data-testid={`wr-vm-agree-${a.k}`}
-            title={`${labelOf(a.k)}: rank correlation with your order over the ${a.n} names it scores (+1 = same order, 0 = unrelated, −1 = reversed).${a.k === "level" ? " Level proximity says how close a name is to support — not a bullish or bearish view." : ""}${a.k === CONSENSUS ? " Consensus = the average percentile of the directional models (Level proximity isn't counted)." : ""}${a.k === DAILY && list ? ` From your “${list.name}” list, closes of ${fmtDate(list.date)}. It isn't one of the models and isn't in the consensus.` : ""}`}>
-            <div className="text-[10px] text-muted-foreground truncate">{headOf(a.k)}{a.k === "level" ? " (not a view)" : ""}</div>
+            title={`${labelOf(a.k)}: rank correlation with your order over the ${a.n} names it scores (+1 = same order, 0 = unrelated, −1 = reversed).${a.k === "level" ? " Level proximity says how close a name is to support — not a bullish or bearish view." : ""}${a.k === "harsi" ? " Your HARSI pullback is shown, not in the consensus: its own test found no record." : ""}${a.k === CONSENSUS ? " Consensus = the average percentile of the directional models (Level proximity and your HARSI pullback aren't counted)." : ""}${a.k === DAILY && list ? ` From your “${list.name}” list, closes of ${fmtDate(list.date)}. It isn't one of the models and isn't in the consensus.` : ""}`}>
+            <div className="text-[10px] text-muted-foreground truncate">{headOf(a.k)}{asideOf(a.k)}</div>
             <div className="flex items-baseline gap-1.5">
               <span className={`font-mono text-sm font-semibold ${rhoCls(a.rho)}`} data-testid={`wr-vm-rho-${a.k}`}>{rhoTxt(a.rho)}</span>
               <span className="text-[10px] text-muted-foreground">{rhoWord(a.rho)} · {a.n}</span>
@@ -224,7 +230,7 @@ function TodaySection(p: VsModelsViewProps & { run: ModelRun; list: PlaceList | 
 
       {missing.length > 0 && (
         <div className={`text-[10.5px] ${MUTED}`} data-testid="wr-vm-missing">
-          No reading for these names from: {missing.map((k) => `${def(k).label}${MISSING_WHY[k] ? ` (${MISSING_WHY[k]})` : ""}`).join(", ")}.
+          No reading for these names from: {missing.map((k) => `${def(k).label}${whyMissing(k, run) ? ` (${whyMissing(k, run)})` : ""}`).join(", ")}.
         </div>
       )}
 
@@ -439,7 +445,7 @@ function ScoreRows({ s, open, onToggle }: { s: VsSummary; open: boolean; onToggl
     <>
       <tr className={`border-t border-border/40 ${s.dates ? "cursor-pointer hover:bg-card/60" : ""} ${open ? "bg-primary/[0.06]" : ""}`} onClick={s.dates ? onToggle : undefined} data-testid="wr-vm-score-row" data-key={s.k}>
         <td className="p-1.5 whitespace-nowrap">
-          <span className="inline-block w-2 h-2 rounded-full mr-1.5 align-middle" style={{ background: colorOf(s.k) }} />{labelOf(s.k)}{s.k === "level" ? <span className={MUTED}> (not a view)</span> : null}
+          <span className="inline-block w-2 h-2 rounded-full mr-1.5 align-middle" style={{ background: colorOf(s.k) }} />{labelOf(s.k)}{asideOf(s.k) ? <span className={MUTED}>{asideOf(s.k)}</span> : null}
         </td>
         <td className="p-1.5 text-right font-mono">{s.dates}</td>
         <td className={`p-1.5 text-right font-mono ${signCls(s.youSpread)}`} data-testid={`wr-vm-sc-you-${s.k}`}>{pct(s.youSpread)}</td>
