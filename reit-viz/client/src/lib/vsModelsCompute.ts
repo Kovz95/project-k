@@ -7,8 +7,8 @@
 // first point, then rebuilds past month-ends from the histories those runs return for free
 // (+ Seasonal, cheap). Analogs and Macro regime have no point-in-time history here, so
 // rebuilt month-ends leave them out.
-import { RM_COLUMNS, type RMCell, type RMColKey, type RMColumn } from "@/lib/rankMatrix";
-import { loadOhlc, colStrength, colLevel, colPca, colSeasonal, colAnalogs, colEarnings, colSignal, colRegime, histSeasonal, type RMName, type RMOhlc, type RMSettings } from "@/lib/rankMatrixRun";
+import { NOT_COUNTED, RM_COLUMNS, type RMCell, type RMColKey, type RMColumn } from "@/lib/rankMatrix";
+import { loadOhlc, colStrength, colLevel, colPca, colSeasonal, colAnalogs, colEarnings, colSignal, colRegime, colHarsi, histSeasonal, type RMName, type RMOhlc, type RMSettings } from "@/lib/rankMatrixRun";
 import { buildRun, monthEndsSince, yourOrderOn, type ModelRun } from "@/lib/vsModels";
 import type { RankPoint } from "@/lib/rankTrends";
 
@@ -88,6 +88,7 @@ export async function computeModelRuns(
     settle("pca", colPca(px, prog, cancelled, S)),
     settle("seasonal", colSeasonal(px, groupOf, prog, cancelled, S)),
     settle("analogs", colAnalogs(px, prog, cancelled, S)),
+    settle("harsi", colHarsi(names, px, prog, cancelled, { hist: true })),
   ]);
   if (cancelled()) return null;
   const at = new Date().toISOString();
@@ -119,7 +120,8 @@ export async function computeModelRuns(
         const h = hists[c.k]?.get(d.slice(0, 7));
         if (h && h.size) cs.push(fromHist(c.k, h, inScope));
       }
-      if (cs.filter((c) => c.cells.size >= 3).length < 2) continue;
+      // Only counted models make a month-end worth rebuilding: your HARSI pullback's history alone adds none.
+      if (cs.filter((c) => c.cells.size >= 3 && !NOT_COUNTED.has(c.k)).length < 2) continue;
       rebuilt.push(buildRun(ord, cs.filter((c) => c.cells.size > 0), d, a.mode, "rebuilt", at, 3, a.by));
     }
     step("history", { status: "done", done: rebuilt.length, total: ends.length });

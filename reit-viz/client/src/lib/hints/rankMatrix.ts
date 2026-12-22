@@ -10,11 +10,11 @@ export const HINT_PAGE: HintPageSpec = {
 };
 
 export const RMX_HINTS: HintCatalog = {
-  "rmx-tab-stocks": { does: "The seven single-stock rankings side by side: one row per name, one column per ranking." },
+  "rmx-tab-stocks": { does: "The single-stock rankings side by side: one row per name, one column per ranking. Your HARSI pullback is shown beside them, never counted in Agreement." },
   "rmx-tab-pairs": { does: "The four pair rankings side by side: one row per pair, each column's call on which leg to own." },
   "rmx-run": {
-    does: "Loads each name's prices once, then runs all seven rankings at their defaults in parallel (each in its own worker). Columns fill in as they finish.",
-    note: "Earnings momentum needs workbook prints, so names outside the workbook have no Earnings cell. Live signal is the slowest column.",
+    does: "Loads each name's prices once, then runs every ranking shown at their defaults in parallel (each in its own worker). Columns fill in as they finish.",
+    note: "Earnings momentum needs workbook prints, so names outside the workbook have no Earnings cell. Live signal is the slowest column. HARSI pullback reads each name's own candles on the server, as the Book's Find does.",
   },
   "rmx-cancel": { does: "Stops every ranking still running." },
   "rmx-min-have": { does: "How many rankings a name needs before it gets an Agreement score.", read: "Fewer = more names scored, but on thinner evidence." },
@@ -25,8 +25,8 @@ export const RMX_HINTS: HintCatalog = {
   "rmx-only-splits": { does: "Only names in the top 20% on one ranking and the bottom 20% on another — where the rankings disagree most." },
   "rmx-corr-toggle": { does: "Shows how much each pair of rankings agrees today (Spearman ρ).", read: "Near 0 = independent views (worth combining); high = they say the same thing." },
   "rmx-val-run": {
-    does: "Walk-forward test of Agreement and Split: every month-end over 5 years, all seven rankings rebuilt from data up to that date, scored against the next 21 days.",
-    note: "Builds the Seasonal and Analogs histories first (Analogs is the slow one: every name at every month-end). Results stay until you rank again.",
+    does: "Walk-forward test of Agreement and Split: every month-end over 5 years, the counted rankings rebuilt from data up to that date, scored against the next 21 days. Each ranking's own line includes HARSI pullback, which Agreement leaves out.",
+    note: "Builds the Seasonal, Analogs and HARSI histories first (Analogs is the slow one: every name at every month-end). HARSI's month-ends read these research bars, its cells today the Book's. Results stay until you rank again.",
   },
   "rmx-settings-mode": {
     does: "Run each ranking with the settings its own page last used, or with every ranking's defaults.",

@@ -1,5 +1,5 @@
 // Rank Matrix (docs/rank-matrix-plan.md): every ranking side by side. Stocks tab = the
-// seven single-stock rankings as oriented percentiles + Agreement (equal-weight mean)
+// the single-stock rankings as oriented percentiles + Agreement (equal-weight mean; your HARSI pullback shown, not counted)
 // + Split (best − worst); Pairs tab = the pair rankings. Kernels: lib/rankMatrix (pure),
 // lib/rankMatrixRun (load once → each ranking's own worker).
 import { useExpandedSync } from "@/lib/usePersistedExpanded";
@@ -23,9 +23,10 @@ import { useBasketScope, BasketScopeSelect, BasketPriceOnlyNote } from "@/compon
 import { useBasketOutsiders } from "@/lib/basketMembers";
 import { scopeTargets, scopeSymbol } from "@/lib/boundedRun";
 import { usePersistedState } from "@/lib/persistedState";
-import { RM_COLUMNS, buildMatrix, columnCorr, isSplit, scopeHash, snapshotOf, diffVsSnap, addSnap, type RMColKey, type RMColDef, type RMColumn, type RMRow, type RMSnap, type RMDelta } from "@/lib/rankMatrix";
+import { NOT_COUNTED, RM_COLUMNS, buildMatrix, columnCorr, isSplit, scopeHash, snapshotOf, diffVsSnap, addSnap, type RMColKey, type RMColDef, type RMColumn, type RMRow, type RMSnap, type RMDelta } from "@/lib/rankMatrix";
 import { loadServerPref, saveServerPref } from "@/lib/serverPrefs";
-import { loadOhlc, colStrength, colLevel, colPca, colSeasonal, colAnalogs, colEarnings, colSignal, colRegime, histSeasonal, histAnalogs, monthEndDates, resolveSettings, type RMName, type RMOhlc, type RMSettings } from "@/lib/rankMatrixRun";
+import { loadOhlc, colStrength, colLevel, colPca, colSeasonal, colAnalogs, colEarnings, colSignal, colRegime, colHarsi, histSeasonal, histAnalogs, monthEndDates, resolveSettings, type RMName, type RMOhlc, type RMSettings } from "@/lib/rankMatrixRun";
+import { histHarsi } from "@/lib/harsiColumn";
 import { validateMatrix, forwardByMonth, type RMHist, type RMValidate } from "@/lib/rankMatrixValidate";
 import { PairMatrixTab } from "@/components/rankMatrix/PairMatrixTab";
 import { ValidateTable, type ValTestRow } from "@/components/ValidateTable";
@@ -150,6 +151,7 @@ function StockMatrix({ names }: { names: RMName[] }) {
       want.has("pca") ? settle("pca", colPca(px, prog, isCancelled, S)) : null,
       want.has("seasonal") ? settle("seasonal", colSeasonal(px, groupOf, prog, isCancelled, S)) : null,
       want.has("analogs") ? settle("analogs", colAnalogs(px, prog, isCancelled, S)) : null,
+      want.has("harsi") ? settle("harsi", colHarsi(names, px, prog, isCancelled)) : null,
     ]);
     setRunning(false);
   };
@@ -169,13 +171,15 @@ function StockMatrix({ names }: { names: RMName[] }) {
         setValBusy("analog history");
         next.analogs = await histAnalogs(px, VAL_YEARS, (_k, d, t) => setValBusy(`analog history ${d}/${t} month-ends`), () => cancel.current, S);
       }
+      if (vis.has("harsi") && cols.harsi && !next.harsi && !cancel.current) { setValBusy("HARSI history"); next.harsi = await histHarsi(px, VAL_YEARS, () => cancel.current); }
       if (!cancel.current) setExtraHist(next);
     } catch (e: any) { if (!cancel.current) setValErr(e?.message ?? "Validate failed"); }
     finally { setValBusy(""); }
   };
 
   const colList = useMemo(() => visible.map((c) => cols[c.k]).filter((c): c is RMColumn => !!c), [cols, visible]);
-  const include = useMemo(() => visible.filter((c) => c.k !== "level" || levelCounts).map((c) => c.k), [levelCounts, visible]);
+  // Your HARSI pullback is shown, never counted (NOT_COUNTED): Agreement and its history stay what they were.
+  const include = useMemo(() => visible.filter((c) => (c.k !== "level" || levelCounts) && !NOT_COUNTED.has(c.k)).map((c) => c.k), [levelCounts, visible]);
   const rows = useMemo(() => (colList.length ? buildMatrix(names.map((n) => n.ticker), colList, include, minHave) : []), [colList, names, include, minHave]);
   // Snapshot: saved once per finished run (one per day per scope and settings mode).
   const scope = useMemo(() => scopeHash(names.map((n) => n.ticker)), [names]);
@@ -237,7 +241,7 @@ function StockMatrix({ names }: { names: RMName[] }) {
         {running ? (
           <Hinted id="rmx-cancel"><Button size="sm" variant="outline" className="h-7 text-[11px] gap-1" onClick={stop} data-testid="rmx-cancel"><Square className="w-3 h-3" /> Cancel</Button></Hinted>
         ) : (
-          <Hinted id="rmx-run"><Button size="sm" className="h-7 text-[11px] gap-1" disabled={names.length < 8} onClick={() => void run()} data-testid="rmx-run"><Play className="w-3 h-3" /> Rank {names.length.toLocaleString()} names on {visible.length === RM_COLUMNS.length ? "all 7" : `${visible.length} rankings`}</Button></Hinted>
+          <Hinted id="rmx-run"><Button size="sm" className="h-7 text-[11px] gap-1" disabled={names.length < 8} onClick={() => void run()} data-testid="rmx-run"><Play className="w-3 h-3" /> Rank {names.length.toLocaleString()} names on {visible.length === RM_COLUMNS.length ? `all ${RM_COLUMNS.length}` : `${visible.length} rankings`}</Button></Hinted>
         )}
         <Hinted id="rmx-settings-mode"><label className="flex items-center gap-1">settings
           <select value={mode} onChange={(e) => setMode(e.target.value as "page" | "defaults")} className="h-6 bg-background border border-border rounded text-[11px]" data-testid="rmx-settings-mode">
@@ -302,7 +306,7 @@ function StockMatrix({ names }: { names: RMName[] }) {
       )}
       {stale && <div className="text-[11px] text-muted-foreground">Scope changed — rank again.</div>}
       <div className="text-[10px] text-muted-foreground leading-snug">
-        Each column is that ranking at {mode === "page" ? "the settings its page last used (defaults where the page was never opened — the header tooltip says which)" : "its defaults"}, as a <b>percentile within the scope, higher = more bullish</b> (green top, red bottom). <b>Agreement</b> = the average percentile across the rankings a name has (equal weight). <b>Disagreement</b> = its best minus its worst ranking. Each ranking header shows that ranking's own walk-forward <b>Backtest t</b> — greyed when |t| &lt; 2: <b>none of these is a proven edge on its own</b>, and averaging rankings without an edge doesn't create one.
+        Each column is that ranking at {mode === "page" ? "the settings its page last used (defaults where the page was never opened — the header tooltip says which)" : "its defaults"}, as a <b>percentile within the scope, higher = more bullish</b> (green top, red bottom). <b>Agreement</b> = the average percentile across the rankings a name has (equal weight; <b>HARSI pullback†</b> is shown, never counted). <b>Disagreement</b> = its best minus its worst ranking. Each ranking header shows that ranking's own walk-forward <b>Backtest t</b> — greyed when |t| &lt; 2: <b>none of these is a proven edge on its own</b>, and averaging rankings without an edge doesn't create one.
       </div>
       {showCorr && colList.length >= 2 && <CorrStrip cols={colList} />}
       {visible.length >= 2 && colList.length === visible.length && !running && (
@@ -339,8 +343,8 @@ function StockMatrix({ names }: { names: RMName[] }) {
               </th>
               {visible.map((c) => {
                 const col = cols[c.k]; const t = col?.t;
-                return th(c.k, `${c.head}${!c.directional ? "*" : ""}`, {
-                  does: `${c.label}: percentile within the scope; higher = ${c.orient}.`,
+                return th(c.k, `${c.head}${!c.directional ? "*" : ""}${NOT_COUNTED.has(c.k) ? "†" : ""}`, {
+                  does: `${c.label}: percentile within the scope; higher = ${c.orient}.${NOT_COUNTED.has(c.k) ? " † Shown, not counted in Agreement or Split: it has no walk-forward record, and its own test found none (long/short plan §14.3)." : ""}`,
                   read: `Backtest t (small line below): ${t == null ? col?.tNote ?? "—" : `t ${t.toFixed(2)} (${col?.tNote})`} — that ranking's own walk-forward Validate t; greyed when |t| < 2.`,
                   note: `Settings: ${ranS?.source[c.k] ?? "—"}.`,
                 }, <div className={`text-[9px] font-normal ${t != null && Math.abs(t) >= 2 ? "text-foreground font-semibold" : "opacity-60"}`} data-testid={`rmx-t-${c.k}`}>{t == null ? (col ? "Backtest t —" : "") : `Backtest t ${t.toFixed(2)}`}</div>);
