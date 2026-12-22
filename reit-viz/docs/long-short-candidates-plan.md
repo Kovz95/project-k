@@ -198,7 +198,7 @@ since added" to each position, so names found here can be judged by how they act
 | **F3** _(run 2026-12-22, §10: no record either way)_ | The test (§4), its results in §10, and the line on the Find tab | ~1 day |
 | **F4** _(§14)_ | The cheap or rich for growth filter (§3.4), and your HARSI pullback as a judge (grid, whole book, Find) and as a Find column, with its own test (run 2026-12-22, §14.7: no record either way for the judge; names too rare to test) | ~2 days |
 | **F4b** _(§14.4)_ | Your HARSI pullback as a way of judging on Daily Ranks. Checked on prod's data: equals the Book's judge, 10-year test t 1.03 / 0.24 (§14.7) | ~1 day |
-| **F4c** _(§14.5)_ | Your HARSI pullback as a model on Weekly Ranks › Vs models and the Rank Matrix | ~1 day |
+| **F4c** _(§14.5)_ | Your HARSI pullback as a model on Weekly Ranks › Vs models and a Rank Matrix column, shown and never counted in the consensus or Agreement | ~1 day |
 
 F3 can run before F1 if you'd rather see the answer first; it changes nothing on the site.
 
@@ -629,19 +629,34 @@ pullback" (`lib/dailyHarsi.ts`, as built):
 - Checked on prod with `verify-prod.yml what=dailyharsi` (`scripts/daily-harsi-check.ts`): the nightly code on the
   workbook's names, its newest list held to the Book's judge on the same day. Counts only; it saves nothing.
 
-### 14.5 Weekly Ranks › Vs models and the Rank Matrix (F4c, after F4b)
+### 14.5 Weekly Ranks › Vs models and the Rank Matrix (F4c, as built)
 
 Weekly Ranks is your own order; a judge can't rank it, but its Vs models view sets the app's rankings beside yours.
-"HARSI pullback" joins them as a model (and as a Rank Matrix column): names ordered by their own chart's score, the
-long setup's parts first. It stays out of the models' consensus, so the consensus and its history don't move.
+"Your HARSI pullback" joins them as a model, and as a Rank Matrix column (`RM_COLUMNS` key `harsi`, header "HARSI
+pullback†"): names ordered by their own chart's score, + a quarter for each part of the long setup, − a quarter for each
+of the short's.
+
+- **Shown, never counted** (`NOT_COUNTED` in `lib/rankMatrix.ts`): Agreement and Split, the models' consensus
+  (`consensusCols`) and Vs models' disagreements leave it out, so none of them, and none of their saved history, moves.
+  The pages say "(not counted)" beside it, and why.
+- **Today's cells are the Book's judge's** (`colHarsi` in `lib/rankMatrixRun.ts` asks `POST /api/harsi-setup` for each
+  name's own chart, the candles Charts draws), so a cell is Find's Own HARSI.
+- **Its month-end history** (`lib/harsiColumn.ts`'s `histHarsi`) reads each name on the last day of each finished month,
+  on the research bars every other model reads, as Daily Ranks reads a day (`scoresOn`). Ten years of it go into Vs
+  models' runs (button and nightly), so its line, its agreement with your order and its scorecard row are there from
+  the first run. The Rank Matrix builds five years of it when you Validate, as for Seasonal and Analogs, and Validate's
+  line for each ranking alone includes it.
+- **No backtest t**: the column has no walk-forward record of its own; its header names its own test's verdict on names
+  (§14.7: too rarely in a setup to test).
 
 ### 14.6 Checks
 
 `scripts/harsi-setup.test.ts`: the candles against the script's `calc_harsi`; the weekly bars and the finished week;
 each part at its edges on hand-made series, both sides; no look-ahead, for names and pairs; the server's trim; the
 server's bars (a price answer's columns, the workbook's run-length series), its cut and its errors; the judge's tiles
-in the Book's pair orders; the value percentile and its thirds. Then tsc, the deploy's tests on an LF checkout, the
-local check, a prod probe, and the study on prod.
+in the Book's pair orders; the value percentile and its thirds; Daily Ranks' readings, pair order and ninth method
+(F4b); the column shown and never counted, its cells and its month-end history (F4c). Then tsc, the deploy's tests on
+an LF checkout, the local check, a prod probe, and the study on prod (`what=harsisetup`, `dailyharsi`, `rankharsi`).
 
 
 ### 14.7 The HARSI test's results (run 50942763529, 2026-12-22)

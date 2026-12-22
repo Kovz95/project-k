@@ -32,6 +32,9 @@ import type { LRCfg } from "@/lib/levelRank";
 import type { SRCfg, SRRankBy } from "@/lib/signalRank";
 import type { RankBy } from "@/lib/analogRank";
 import type { OhlcBar } from "@/lib/indicators";
+import { fetchHarsi } from "@/lib/harsiSetupClient";
+import { HARSI_HIST_YEARS, harsiCells, histHarsi } from "@/lib/harsiColumn";
+import { HARSI_RECORD } from "@/lib/harsiSetupRecord";
 
 export interface RMName { ticker: string; inWorkbook: boolean; group: string; /** Classification by level (subindustry, industry, …) for the seasonal peer level. */ levels?: Record<string, string> }
 
@@ -58,7 +61,7 @@ export function resolveSettings(usePage: boolean): RMSettings {
     seasonal: { horizonDays: 30, horizonKey: "1M", peers: true, peerLevel: "subindustry", calendarOnly: true, lookback: 0, minYears: SEASONAL_DEFAULTS.minYears, shrinkK: SEASONAL_DEFAULTS.shrinkK },
     analogs: { conditions: defaultAnalogConditions(), h: H, by: "vsNormal", minN: THIN_N },
     regime: { spec: DEFAULT_REGIME_SPEC, spec2: null, basis: "rel" },
-    source: { strength: "defaults", earnings: "defaults", pca: "defaults", level: "defaults", signal: "defaults", seasonal: "defaults", analogs: "defaults", regime: "defaults" },
+    source: { strength: "defaults", earnings: "defaults", pca: "defaults", level: "defaults", signal: "defaults", seasonal: "defaults", analogs: "defaults", regime: "defaults", harsi: "fixed: the Book's HARSI pullback judge" },
   };
   if (!usePage) return S;
   const src = (k: RMColKey, p: { at: string; from: string } | null) => { if (p) S.source[k] = `${p.from}, ${p.at}`; };
@@ -313,6 +316,26 @@ export async function colSignal(names: RMName[], onProgress: RMProgress, cancell
     for (const r of rows) for (const mo of r.months) { if (!mo.pick) continue; const v = srScore(mo.rec, mo.pick, BY, MR); if (v != null) (hist.get(mo.ym) ?? hist.set(mo.ym, new Map()).get(mo.ym)!).set(r.ticker, mo.pick.dir * v); }
     return { k: "signal", cells, t, hist, tNote: `record IC @${SRC.h}d, ${YEARS}y`, missing: names.length - cells.size };
   } finally { pool.terminate(); }
+}
+
+// ── Your HARSI pullback (docs/long-short-candidates-plan.md §14.5, F4c) ──────
+
+/** Your HARSI pullback on each name's own chart: + the long setup's parts in quarters, − the short's (lib/harsiSetup's
+ *  score). Today's is the Book's judge's (POST /api/harsi-setup, the candles Charts draws), so it equals Find's Own
+ *  HARSI. With `hist` it carries its month-end history too (lib/harsiColumn; Vs models' rebuilt month-ends read it);
+ *  the Rank Matrix asks for that only when you Validate, as for Seasonal and Analogs. Shown beside the other rankings,
+ *  never counted in Agreement or the consensus (rankMatrix NOT_COUNTED): it has no walk-forward t, and its own test
+ *  found no record (plan §14.3). */
+export async function colHarsi(names: RMName[], px: Map<string, RMOhlc>, onProgress: RMProgress, cancelled: () => boolean, opts: { hist?: boolean } = {}): Promise<RMColumn> {
+  const tickers = names.map((n) => n.ticker);
+  onProgress("harsi", 0, tickers.length);
+  const answers = await fetchHarsi(tickers.map((t) => [t]), undefined, { isCancelled: cancelled, onProgress: (d, t) => onProgress("harsi", d, t) });
+  const cells = harsiCells(tickers, answers);
+  return {
+    k: "harsi", cells, t: null, tNote: `no walk-forward t; its own test on names: ${HARSI_RECORD.namesLong.verdict} (shown, not counted in Agreement)`,
+    missing: tickers.length - cells.size,
+    ...(opts.hist ? { hist: await histHarsi(px, HARSI_HIST_YEARS, cancelled) } : {}),
+  };
 }
 
 // ── Validate-only histories (the expensive two) ────────────────────────────

@@ -57,6 +57,12 @@ name: Verify prod (signed in)
 #             newest list held to the Book's HARSI judge on the same day, and
 #             the setup's 10-year test. reit-viz/scripts/daily-harsi-check.ts,
 #             counts and statistics only, saves nothing; its own job (Go)
+#   rankharsi — your HARSI pullback beside the Rank Matrix's rankings and Vs
+#             models' models (§14.5, F4c): the column's own code on the
+#             workbook's names, today's cells held to the Book's judge, its
+#             newest month-ends to the judge asked about those days, and what
+#             Validate shows for it alone. reit-viz/scripts/ranks-harsi-check.ts,
+#             counts and statistics only, saves nothing; its own job (Go)
 #   login   — the login itself: wrong password refused, right one signs in,
 #             pages and API locked without it, the bridge works with it,
 #             /healthz open, plain-HTTP :8090 closed
@@ -65,7 +71,7 @@ on:
   workflow_dispatch:
     inputs:
       what:
-        description: "checker | read | si | universe | valuation | prices | bars | clock | onesource | finder | harsisetup | dailyharsi | login"
+        description: "checker | read | si | universe | valuation | prices | bars | clock | onesource | finder | harsisetup | dailyharsi | rankharsi | login"
         required: true
         default: login
       action:
@@ -426,3 +432,30 @@ jobs:
         run: node scripts/build-engine.mjs
       - name: Daily Ranks with your HARSI pullback on prod's workbook names (counts only, saves nothing)
         run: npx tsx --tsconfig tsconfig.json scripts/daily-harsi-check.ts "$VIZ"
+
+  rankharsi:
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.what == 'rankharsi'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      VIZ: https://45-63-20-126.sslip.io
+      VIZ_PASSWORD: ${{ secrets.VIZ_LOGIN_PASSWORD }}
+    defaults:
+      run:
+        working-directory: reit-viz
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: reit-viz/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: stockalert/go.work
+          cache-dependency-path: "stockalert/**/go.sum"
+      - run: npm ci --no-audit --no-fund
+      - name: Build the engine
+        run: node scripts/build-engine.mjs
+      - name: Your HARSI pullback as a Rank Matrix and Vs models column on prod's workbook names (counts only, saves nothing)
+        run: npx tsx --tsconfig tsconfig.json scripts/ranks-harsi-check.ts "$VIZ"

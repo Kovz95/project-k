@@ -1,7 +1,8 @@
 // Your HARSI pullback (docs/long-short-candidates-plan.md §14.2): the candles are your TradingView script's, the weeks
 // are finished ones, each part flips at its edge on both sides, nothing reads a later bar, the server's ten-year trim
 // reads what the whole history reads, and the judge's tiles line up with the Book's pairs. Also F4's value for growth,
-// and Daily Ranks' ninth way of judging (F4b): its reading on any day is the Book's judge asked about that day.
+// Daily Ranks' ninth way of judging (F4b): its reading on any day is the Book's judge asked about that day, and the
+// column beside the Rank Matrix's rankings and Vs models' models (F4c), shown and never counted.
 // npx tsx --tsconfig tsconfig.json --test scripts/harsi-setup.test.ts
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
@@ -21,6 +22,10 @@ import { HARSI_KEEP_BARS, barsFromColumns, harsiReadings, workbookBars } from ".
 import { VFG_THIRD, pctRanks, valueForGrowth, vfgPasses } from "@/lib/valueForGrowth";
 import { HARSI_MAX_NAMES, HARSI_METHOD_ID, harsiOwnScores, harsiPairScores, scoresOn } from "@/lib/dailyHarsi";
 import { DAILY_METHODS, MAX_NAMES, judgingOf, maxNamesOf, normalizeSetupSpec, setupHash, type DailySetupSpec } from "@/lib/dailyRank";
+import { NOT_COUNTED, RM_COLUMNS, buildMatrix, type RMColKey, type RMColumn } from "@/lib/rankMatrix";
+import { CONSENSUS, buildRun, consensusCols, pctOf, ranksByModel } from "@/lib/vsModels";
+import { HARSI_HIST_YEARS, harsiCellText, harsiCells, histHarsi } from "@/lib/harsiColumn";
+import type { RMOhlc } from "@/lib/rankMatrixRun";
 
 before(async () => {
   await engineReadyNode();
@@ -450,4 +455,78 @@ test("Daily Ranks lists your HARSI pullback as a ninth way: its own history, at 
   assert.ok("spec" in back);
   assert.equal(back.spec.judging.id, HARSI_METHOD_ID);
   assert.equal(setupHash(back.spec), h);
+});
+
+test("Weekly Ranks and the Rank Matrix show your HARSI pullback beside the models, and never count it", () => {
+  const c = RM_COLUMNS.find((x) => x.k === "harsi")!;
+  assert.ok(c && c.directional);
+  assert.equal(c.label, HARSI_JUDGE.label);
+  assert.deepEqual([...NOT_COUNTED], ["harsi"]);
+  assert.deepEqual(consensusCols(RM_COLUMNS.map((x) => x.k)), RM_COLUMNS.map((x) => x.k).filter((k) => k !== "level" && k !== "harsi"));
+  const col = (k: RMColKey, vals: Record<string, number>): RMColumn => ({ k, cells: new Map(Object.entries(vals).map(([t, v]) => [t, { v, text: "" }])), t: null, tNote: "", missing: 0 });
+  const names = ["A", "B", "C", "D", "E", "F"];
+  const models = [
+    col("strength", { A: 6, B: 5, C: 4, D: 3, E: 2, F: 1 }),
+    col("pca", { A: 1, B: 2, C: 3, D: 4, E: 5, F: 6 }),
+    col("signal", { A: 6, B: 5, C: 4, D: 3, E: 2 }),
+  ];
+  // A HARSI column that reverses every model: were it counted, every consensus and Agreement would move.
+  const harsi = col("harsi", { A: -1, B: -0.5, C: 0, D: 0.25, E: 0.5, F: 1 });
+  const without = buildRun(names, models, "2026-12-21", "bloomberg", "live", "t");
+  const withIt = buildRun(names, [...models, harsi], "2026-12-21", "bloomberg", "live", "t");
+  assert.deepEqual(withIt.cols, ["strength", "pca", "signal", "harsi"]);
+  for (const t of names) assert.equal(pctOf(withIt, t, CONSENSUS), pctOf(without, t, CONSENSUS), t);
+  assert.equal(pctOf(withIt, "F", "harsi"), 100);
+  assert.equal(ranksByModel(names, withIt).get("harsi")!.get("F"), 1);
+  const m0 = buildMatrix(names, models), m1 = buildMatrix(names, [...models, harsi]);
+  for (let i = 0; i < names.length; i++) {
+    assert.equal(m1[i].agreement, m0[i].agreement);
+    assert.deepEqual(m1[i].split, m0[i].split);
+    assert.equal(m1[i].have, m0[i].have);
+    assert.ok(m1[i].cells.harsi);
+  }
+});
+
+test("the column's cells are the Book's route's readings; its history is each finished month's last day, read as Daily Ranks reads it", async () => {
+  const r = (long: number, short: number, ls = false, ss = false) => ({ long: { met: long, setup: ls }, short: { met: short, setup: ss } }) as any;
+  assert.equal(harsiCellText(r(4, 0, true)), "your long setup");
+  assert.equal(harsiCellText(r(0, 4, false, true)), "your short setup");
+  assert.equal(harsiCellText(r(0, 0)), "no part of either side");
+  assert.equal(harsiCellText(r(2, 1)), "2 of 4 long parts");
+  assert.equal(harsiCellText(r(1, 3)), "3 of 4 short parts");
+  const bars = walk(900, 81);
+  const s = setupSeries(singleInput(bars));
+  const days = bars.map((b) => b.time as string);
+  const reading = readingAt(s, days.length - 1, true)!;
+  const answers: HarsiAnswer[] = [{ reading, bars: 900 }, { reading: null, bars: 0, error: "no bars" }];
+  const cells = harsiCells(["A", "B"], answers);
+  assert.deepEqual([...cells.keys()], ["A"]);
+  assert.equal(cells.get("A")!.v, setupScore(reading));
+  assert.equal(cells.get("A")!.text, harsiCellText(reading));
+  assert.equal(harsiCells(["A"], null).size, 0);
+  // The history on research bars: one value per finished month, its last day's reading, the newest month left out.
+  const ohlc = (b: OhlcBar[]): RMOhlc => ({ dates: b.map((x) => x.time as string), opens: b.map((x) => x.open), highs: b.map((x) => x.high), lows: b.map((x) => x.low), closes: b.map((x) => x.close), adj: b.map((x) => x.close) });
+  const short = walk(120, 82);
+  const px = new Map<string, RMOhlc>([["A", ohlc(bars)], ["S", ohlc(short)]]);
+  const h = await histHarsi(px, HARSI_HIST_YEARS);
+  const lastYm = days[days.length - 1].slice(0, 7);
+  const ends = days.filter((d, i) => (i === days.length - 1 || days[i + 1].slice(0, 7) !== d.slice(0, 7)) && d.slice(0, 7) < lastYm);
+  const want = scoresOn(s, ends, "A");
+  let read = 0;
+  ends.forEach((d, j) => {
+    const v = h.get(d.slice(0, 7))?.get("A");
+    if (want[j] === want[j]) { assert.equal(v, want[j], d); read++; } else assert.equal(v, undefined, d);
+  });
+  assert.ok(read > 20, `${read} month-ends read`);
+  assert.ok(![...h.keys()].some((ym) => ym >= lastYm));
+  // A short name is read wherever its own reading is (each name on its own month-ends).
+  const sd = short.map((b) => b.time as string), sLast = sd[sd.length - 1].slice(0, 7);
+  const sEnds = sd.filter((d, i) => (i === sd.length - 1 || sd[i + 1].slice(0, 7) !== d.slice(0, 7)) && d.slice(0, 7) < sLast);
+  const sWant = scoresOn(setupSeries(singleInput(short)), sEnds, "S");
+  sEnds.forEach((d, j) => assert.equal(h.get(d.slice(0, 7))?.get("S"), sWant[j] === sWant[j] ? sWant[j] : undefined, d));
+  const two = await histHarsi(px, 2);
+  // Two years: A's newest 24 finished months, the same values.
+  const aTwo = [...two].filter(([, m]) => m.has("A")).map(([ym]) => ym).sort();
+  assert.deepEqual(aTwo, [...h].filter(([, m]) => m.has("A")).map(([ym]) => ym).sort().slice(-24));
+  assert.equal((await histHarsi(px, HARSI_HIST_YEARS, () => true)).size, 0);
 });
