@@ -64,6 +64,7 @@ import {
   scannerLookbackDaysAtom,
   scannerLookbackInputAtom,
   scannerResultsAtom,
+  scannerUncheckedAtom,
   scannerScanningAtom,
   scannerScanErrorAtom,
   scannerScanProgressAtom,
@@ -94,7 +95,8 @@ import {
 } from "@/stock-alerts/lib/hooks/useScannerTemplates";
 import type { SavedTemplate } from "@/stock-alerts/lib/scanner-template-types";
 import { BUILT_IN_PREFIX, BUILT_IN_SCANNER_TEMPLATES, freshGroups, templateAlertHref } from "@/stock-alerts/viz/scanner-templates";
-import type { ScanUniverse } from "@/stock-alerts/viz/scan-alerts";
+import { scanReadsValuation, withoutUnchecked, type ScanUniverse } from "@/stock-alerts/viz/scan-alerts";
+import { ScanUncheckedNote } from "@/stock-alerts/viz/scan-unchecked";
 import { ScanAlertReopen } from "@/stock-alerts/viz/scan-alert-reopen";
 import { navigateToSection } from "@/stock-alerts/lib/nav";
 import { useQueryClient } from "@tanstack/react-query";
@@ -399,6 +401,7 @@ function RunScanSection({
   const setScanning = useSetAtom(scannerScanningAtom);
   const setScanError = useSetAtom(scannerScanErrorAtom);
   const setResults = useSetAtom(scannerResultsAtom);
+  const setUnchecked = useSetAtom(scannerUncheckedAtom);
   const setScanProgress = useSetAtom(scannerScanProgressAtom);
   const setLastScan = useSetAtom(scannerLastScanAtom);
   const loadedName = useAtomValue(scannerLoadedNameAtom);
@@ -489,6 +492,7 @@ function RunScanSection({
     setScanning(true);
     setScanError(null);
     setResults([]);
+    setUnchecked({ asked: pairMode ? pairsForScan.length : filteredSymbolsForScan.length, names: [] });
     // Snapshot what this scan used, so a clicked result charts exactly these
     // indicators/timeframe (mixed-timeframe scans chart candles only).
     // Who is scanned, for "Create alerts…" (viz/scan-alerts.ts): the names with what the page knows of them,
@@ -558,6 +562,11 @@ function RunScanSection({
     const batchCount = pairMode ? pairBatches.length : symbolBatches.length;
     setScanProgress({ batch: 0, totalBatches: batchCount });
     const allMatches: ScanMatch[] = [];
+    const allUnchecked: { ticker: string; reason: string }[] = [];
+    // A valuation scan's names it couldn't check (not workbook names) are left out of "Create alerts…": an alert on
+    // them would read no data (valuation-alerts-and-lists-plan.md V3).
+    const settleUnchecked = () =>
+      setLastScan((s) => (s && allUnchecked.length ? { ...s, universe: withoutUnchecked(s, s.universe, allUnchecked) } : s));
     for (let i = 0; i < batchCount; i++) {
       if (cancelledRef.current) break;
       setScanProgress({ batch: i + 1, totalBatches: batchCount });
@@ -573,6 +582,7 @@ function RunScanSection({
       });
       if ("error" in res) {
         setScanError(res.error);
+        settleUnchecked();
         setLastScan((s) => (s ? { ...s, stoppedEarly: true } : s));
         setResults(allMatches.length > 0 ? allMatches : null);
         setScanning(false);
@@ -581,7 +591,12 @@ function RunScanSection({
       }
       allMatches.push(...(res.data ?? []));
       setResults([...allMatches]);
+      if (res.unchecked?.length) {
+        allUnchecked.push(...res.unchecked.map((u) => ({ ticker: u.ticker, reason: u.reason })));
+        setUnchecked((u) => ({ ...u, names: [...allUnchecked] }));
+      }
     }
+    settleUnchecked();
     if (cancelledRef.current) setLastScan((s) => (s ? { ...s, stoppedEarly: true } : s));
     setScanning(false);
     setScanProgress(null);
@@ -600,6 +615,7 @@ function RunScanSection({
     setScanning,
     setScanError,
     setResults,
+    setUnchecked,
     setScanProgress,
     setLastScan,
     metaBySymbol,
@@ -664,6 +680,7 @@ function ScannerResultsSection() {
   const scanning = useAtomValue(scannerScanningAtom);
   const scanProgress = useAtomValue(scannerScanProgressAtom);
   const lastScan = useAtomValue(scannerLastScanAtom);
+  const unchecked = useAtomValue(scannerUncheckedAtom);
   const [selected, setSelected] = React.useState<ScanMatch | null>(null);
   const [createOpen, setCreateOpen] = React.useState(false);
 
@@ -688,6 +705,7 @@ function ScannerResultsSection() {
 
   return (
     <>
+      <ScanUncheckedNote unchecked={unchecked.names} scanned={unchecked.asked} leftOut={!!lastScan && scanReadsValuation(lastScan)} />
       <ScannerResults
         matches={results}
         onDownloadCsv={handleDownloadCsv}

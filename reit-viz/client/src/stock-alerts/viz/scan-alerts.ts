@@ -121,6 +121,19 @@ export function scanNeedsHourly(q: Pick<ScanQuestion, "groups">): boolean {
   return q.groups.some((g) => normTf(g.timeframe) === "1h" || g.conditions.some((c) => HOURLY_OPERAND.test(c)));
 }
 
+/** Whether a scan reads a workbook valuation (valuation(key='…'), docs/valuation-alerts-and-lists-plan.md V3). */
+export function scanReadsValuation(q: Pick<ScanQuestion, "groups">): boolean {
+  return q.groups.some((g) => g.conditions.some((c) => /\bvaluation\s*\(/i.test(c)));
+}
+
+/** A valuation scan's names without the ones it couldn't check (a name that isn't a workbook name, or lacks the series):
+ *  an alert or a nightly scan on them would read no data. Any other scan's are left as they are. */
+export function withoutUnchecked(q: Pick<ScanQuestion, "groups">, universe: ScanUniverse, unchecked: readonly { ticker: string }[]): ScanUniverse {
+  if (universe.pairMode || !unchecked.length || !scanReadsValuation(q)) return universe;
+  const out = new Set(unchecked.map((u) => u.ticker.toUpperCase()));
+  return { ...universe, names: universe.names.filter((n) => !out.has(n.ticker.toUpperCase())) };
+}
+
 /** The alert's own timeframe: a flat scan's, else the quickest group's, so the alert is checked as soon as any
  *  of its bars closes (the scheduler picks an alert's job by this field). */
 export function alertTimeframe(q: Pick<ScanQuestion, "timeframe" | "mixed" | "groups">): ScanTf {

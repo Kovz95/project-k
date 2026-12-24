@@ -69,7 +69,7 @@ func loadVizParity(t *testing.T) (vizParity, []*indicator.OHLCV) {
 	return f, data
 }
 
-// window is bars [from, to) of a series, as a loader would hand it over.
+// window is bars [from, to) of a series, as a loader would hand it over (with the valuation inputs aligned to them).
 func window(d *indicator.OHLCV, from, to int) *indicator.OHLCV {
 	if from < 0 {
 		from = 0
@@ -77,6 +77,7 @@ func window(d *indicator.OHLCV, from, to int) *indicator.OHLCV {
 	return &indicator.OHLCV{
 		Dates: d.Dates[from:to], Open: d.Open[from:to], High: d.High[from:to],
 		Low: d.Low[from:to], Close: d.Close[from:to], Volume: d.Volume[from:to],
+		Valuations: d.Valuations.Between(from, to),
 	}
 }
 

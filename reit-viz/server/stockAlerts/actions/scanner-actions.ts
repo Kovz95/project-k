@@ -6,13 +6,16 @@ import type {
   RunScanRequest,
   RunScanResponse,
   ScanMatch,
+  ScanUnchecked,
   SymbolFilter,
   Timeframe,
 } from "../gen/price/v1/price";
 
 
 export type RunScanResult =
-  | { data: ScanMatch[] }
+  // checked / unchecked: the names the scan answered for, and the ones it couldn't, with why (single names only). A
+  // name it couldn't check (a workbook valuation on a name that has none) is neither a match nor a "no".
+  | { data: ScanMatch[]; checked?: number; unchecked?: ScanUnchecked[] }
   | { error: string };
 
 export type ChartBar = {
@@ -226,7 +229,7 @@ export async function runScan(request: {
     if (res.errorMessage) {
       return { error: res.errorMessage };
     }
-    return { data: res.matches ?? [] };
+    return { data: res.matches ?? [], checked: res.checked ?? 0, unchecked: res.unchecked ?? [] };
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     return { error: message };

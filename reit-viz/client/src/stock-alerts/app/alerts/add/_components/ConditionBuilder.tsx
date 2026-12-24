@@ -38,6 +38,8 @@ import {
 import { resolveParamsForAdd } from "@/stock-alerts/app/alerts/add/_components/addDefaults";
 import { IndicatorTypePicker } from "@/stock-alerts/app/alerts/add/_components/IndicatorTypePicker";
 import { ALL_CONDITIONS, type SearchableEntry } from "@/stock-alerts/app/alerts/add/_components/conditionCatalog";
+import { ValuationFields, useValuationOffer } from "@/stock-alerts/viz/valuation/valuation-offer";
+import { valuationAddParams } from "@/stock-alerts/viz/valuation/valuation-forms";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -415,8 +417,15 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
     setSelectedEntry(entry);
   }
 
+  // A valuation condition (valuation-alerts-and-lists-plan.md V3) takes its series from the page's offer: none, none yet,
+  // or no value typed, and nothing is added.
+  const valuationOffer = useValuationOffer();
+  const valuationAdd = category === "valuation" ? valuationAddParams(type, params, valuationOffer) : null;
+  const addBlocked = valuationAdd && "why" in valuationAdd ? valuationAdd.why : null;
+
   const handleAdd = () => {
-    const resolved = resolveParamsForAdd(category, type, params);
+    if (addBlocked) return;
+    const resolved = resolveParamsForAdd(category, type, valuationAdd && "params" in valuationAdd ? valuationAdd.params : params);
     const entry: ConditionEntry = {
       id: generateId(),
       category,
@@ -460,6 +469,9 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
             </Select>
           </FieldContent>
         </Field>
+
+        {/* A workbook name's valuation series: its settings, or why there are none here. */}
+        {category === "valuation" && <ValuationFields type={selectedEntry?.type ?? ""} params={params} setParams={setParams} />}
 
         {/* ── Parameter fields (unchanged logic, gated on selectedEntry) ── */}
         {selectedEntry && (
@@ -5608,6 +5620,7 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
 
             {/* Z-Score transformation toggle */}
             {category !== "price" &&
+              category !== "valuation" &&
               category !== "zscore" &&
               category !== "robust_zscore" &&
               category !== "winsor_zscore" && (
@@ -5667,9 +5680,12 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
       </FieldGroup>
 
       {selectedEntry && (
-        <Button type="button" onClick={handleAdd} size="sm">
-          Add condition
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" onClick={handleAdd} size="sm" disabled={!!addBlocked} title={addBlocked ?? undefined}>
+            Add condition
+          </Button>
+          {addBlocked && category === "valuation" && <span className="text-xs text-muted-foreground">{addBlocked}</span>}
+        </div>
       )}
     </div>
   );

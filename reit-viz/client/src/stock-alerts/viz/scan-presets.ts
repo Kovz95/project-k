@@ -60,6 +60,8 @@ function notSameWhy(name: string): string {
   if (e?.status === "differs") return `Charts' ${e.label} differs. ${e.note ?? ""}`.trim();
   if (e?.status === "unchecked") return `Charts' ${e.label} isn't checked against the engine yet`;
   if (e?.status === "same") return `Charts' ${e.label} gives the same numbers, but can't be opened from a condition yet`;
+  // A workbook valuation (valuation-alerts-and-lists-plan.md V3): the line is the engine's reading on the scan's bars.
+  if (e?.status === "data") return `drawn as the metric on Charts (the workbook's own ${e.label.toLowerCase()} series); here, the engine's reading of it`;
   return "Charts has no indicator that gives the same numbers";
 }
 

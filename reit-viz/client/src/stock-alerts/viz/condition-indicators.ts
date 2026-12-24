@@ -8,6 +8,9 @@
 // is in price units (the list's priceUnits). What even that can't draw is named in `omitted`, so the hand-off says what
 // it left out. The alert app's own HARSI (harsi_*) is drawn as Charts' "HARSI (alert
 // version)", a copy of the engine's; Charts' own HARSI is computed differently, and is what harsi_charts_* reads.
+// A workbook valuation (valuation(key='…'), docs/valuation-alerts-and-lists-plan.md V3) is never an engine line: a
+// chart's bars carry no valuation inputs. Its keys are in `valuations`, and Open in Charts opens each as the
+// workbook's own metric; a statistic over one (its z-score, its average) is named in `omitted`.
 
 import catalog from "@shared/indicatorCatalog.json";
 import type { HandoffFlag, HandoffFreq, HandoffIndicator } from "@/lib/chartIndicatorHandoff";
@@ -22,6 +25,22 @@ export interface ConditionIndicators {
   omitted: string[];
   /** The expressions drawn as Alert indicators (the engine's numbers), e.g. ["mfi(14)"]. */
   engine: string[];
+  /** The valuation keys the conditions read (["p_ffo_fy1"]): Charts draws each as the workbook's metric. Only when
+   *  there are any. */
+  valuations?: string[];
+}
+
+/** The engine's valuation function: a workbook series, which a chart's bars don't carry. */
+export const VALUATION_FUNCTION = "valuation";
+const READS_VALUATION = /\bvaluation\s*\(/i;
+
+/** The valuation keys conditions read (`valuation(key='p_ffo_fy1')`, `valuation('p_ffo_fy1')`), sorted. */
+export function valuationKeysIn(conditions: readonly string[]): string[] {
+  const keys = new Set<string>();
+  for (const c of conditions) {
+    for (const m of c.matchAll(/\bvaluation\s*\(\s*(?:key\s*=\s*)?['"]?([a-z0-9_]+)['"]?\s*[,)]/gi)) keys.add(m[1].toLowerCase());
+  }
+  return [...keys].sort();
 }
 
 const MA_SET = new Set<string>(MA_KEYS);
@@ -377,6 +396,8 @@ export interface ConditionCall {
   /** The engine expression for it, when the engine can draw it alone: Open in Charts draws it as the Alert indicator
    *  where Charts can't draw it as its own (`drawn` a name) or doesn't plot the number it reads (`line` "!…"). */
   engine?: string;
+  /** It reads a workbook valuation (valuation() itself, or a statistic over one): never an engine line on a chart. */
+  valuation?: true;
 }
 
 /** A `!` line about where the total starts, not a number Charts leaves out: on all of Charts' bars the engine's OBV
@@ -396,13 +417,15 @@ function engineExpr(c: Call): string | undefined {
 
 const callDrawing = (c: Call, anyStatus = false): ConditionCall => {
   const line = lineOf(c.name, c);
-  const engine = engineExpr(c);
+  const valuation = c.name === VALUATION_FUNCTION || READS_VALUATION.test(c.text ?? "");
+  const engine = valuation ? undefined : engineExpr(c);
   return {
     name: c.name,
     ...(c.timeframe ? { timeframe: c.timeframe } : {}),
     drawn: drawn(c, anyStatus),
     ...(line !== undefined ? { line } : {}),
     ...(engine ? { engine } : {}),
+    ...(valuation ? { valuation: true as const } : {}),
   };
 };
 
@@ -468,6 +491,11 @@ export function conditionIndicators(conditions: string[], timeframe?: string): C
   };
   for (const raw of conditions) {
     for (const c of conditionCalls(raw)) {
+      if (c.valuation) {
+        // The workbook's metric (`valuations`), never an engine line: what a statistic over it reads isn't drawn.
+        if (c.name !== VALUATION_FUNCTION) omitted.add(`${catalogEntryOf(c.name)?.label ?? c.name.toUpperCase()} of the valuation`);
+        continue;
+      }
       const freq = timeframeFreq(c.timeframe ?? timeframe);
       // Charts' own, or why not. A switch (VWAP) draws on the chart's own bars: it has no weekly or monthly form.
       const notOwn = typeof c.drawn === "string" ? c.drawn
@@ -483,5 +511,6 @@ export function conditionIndicators(conditions: string[], timeframe?: string): C
       }
     }
   }
-  return { indicators: out, omitted: [...omitted], engine: [...engine] };
+  const valuations = valuationKeysIn(conditions);
+  return { indicators: out, omitted: [...omitted], engine: [...engine], ...(valuations.length ? { valuations } : {}) };
 }
