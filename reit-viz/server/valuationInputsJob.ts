@@ -7,7 +7,7 @@ import type { Express } from "express";
 import { getActiveMode, modeDataDir } from "./dataMode";
 import { priceExtensionSettled, readExtensionState } from "./priceExtension";
 import { workbookStoreBars } from "./bars";
-import { createValuationSender, readValuationState } from "./valuationInputs";
+import { compareSeries, createValuationSender, newCounts, readNames, readValuationState, type NameRead } from "./valuationInputs";
 
 const CHECK_MS = 5 * 60_000;
 
@@ -38,7 +38,7 @@ export function registerValuationInputs(app: Express, schedule: boolean): void {
         { names, removeTickers },
         { signal: AbortSignal.timeout(120_000) },
       );
-      return { names: r.names, removed: r.removed };
+      return { names: r.namesWritten, removed: r.namesRemoved, refused: r.refused.map((x) => ({ ticker: x.ticker, reason: x.reason })) };
     },
   });
 
@@ -47,6 +47,48 @@ export function registerValuationInputs(app: Express, schedule: boolean): void {
     const mode = getActiveMode();
     const s = readValuationState(modeDataDir(mode));
     res.json({ mode, scheduled: schedule, running: sender.running(), sentNames: Object.keys(s.sent).length, noStore: s.noStore ?? null, lastRun: s.lastRun ?? null });
+  });
+  // The check (verify-prod what=valuation action=alerts): for every name and series sent, the engine's daily reading
+  // (PriceService.GetValuationSeries, the store's bars, the stored figures) against viz's own series on every day, and
+  // the bars after viz's last day against the held figure. Counts only; reads, writes nothing.
+  app.get("/api/valuation-inputs/check", async (_req, res) => {
+    const t0 = Date.now();
+    try {
+      await priceExtensionSettled();
+      const { priceClient } = await import("./stockAlerts/channel");
+      const { Timeframe } = await import("./stockAlerts/gen/price/v1/price");
+      const dir = modeDataDir(getActiveMode());
+      const closes = new Map<string, Map<string, number>>();
+      const deps = {
+        storeBars: (tickers: string[]) => {
+          const r = workbookStoreBars(tickers);
+          const bars = new Map<string, { symbol: string; dates: string[]; closes: number[] } | null>();
+          for (const [t, b] of r.bars) {
+            bars.set(t, b ? { symbol: b.symbol, dates: b.dates, closes: b.closes } : null);
+            if (b) closes.set(b.symbol, new Map(b.dates.map((d, i) => [d, b.closes[i]])));
+          }
+          return { synced: r.synced, bars };
+        },
+        workbookLastDate: (d: string) => { const st = readExtensionState(d); return st.state === "extended" ? st.workbookLastDate : undefined; },
+      };
+      const c = newCounts();
+      const r = await readNames(dir, deps, async ({ name, viz }: NameRead) => {
+        c.names++;
+        // A name's series side by side (each call reads the name's bars).
+        const answers = await Promise.all(name.series.map((s) => priceClient.getValuationSeries(
+          { ticker: name.ticker, key: s.key, timeframe: Timeframe.TIMEFRAME_DAILY },
+          { signal: AbortSignal.timeout(60_000) },
+        )));
+        name.series.forEach((s, i) => {
+          const a = answers[i];
+          compareSeries(c, name, s.key, viz.get(s.key) ?? [], { dates: a.dates, values: a.values, error: a.errorMessage || undefined },
+            (d) => closes.get(name.ticker)?.get(d));
+        });
+      }, true);
+      res.json({ synced: r.synced, noStore: r.noStore, ...c, tookMs: Date.now() - t0 });
+    } catch (e: any) {
+      res.status(502).json({ error: String(e?.message ?? e).replace(/\b[A-Z][A-Z0-9]{0,5}([.-][A-Z0-9]{1,4})?\b/g, "…") });
+    }
   });
   // Send now (what changed only). Answers when the run is done.
   app.post("/api/valuation-inputs/run", async (_req, res) => {

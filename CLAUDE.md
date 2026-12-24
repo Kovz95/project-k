@@ -548,6 +548,22 @@ code that divides FY2 by FY1 must ask `sameYearFrom` (`shared/fyRoll.ts`) first.
 Check all of it on prod with `verify-prod.yml what=valuation`
 (`reit-viz/scripts/valuation-freshness-check.mjs`; action `server` skips the browser).
 
+**Valuation alerts** (`reit-viz/docs/valuation-alerts-and-lists-plan.md`, part V). The alert engine reads a workbook
+name's valuation on its own bars: `valuation(key='p_ffo_fy1')` (`stockalert/indicator/valuation.go`) is close ÷ k
+(a yield: k ÷ close), where viz sends k per name, series and day.
+- viz's side (V2): `server/valuationInputs.ts` works out k = store close ÷ multiple (yield × close) on every day it has
+  both, from the ticker files and the copy's raw closes. `server/valuationInputsJob.ts` sends what changed through
+  `PriceService.PutValuationInputs` after each price update, and tries a failed send again every 10 minutes
+  (production, or `VALUATION_INPUTS=1`). Status: `GET /api/valuation-inputs`.
+- Keys: `shared/valuationKeys.ts`. Every stored series that moves with the close gets one (52); EV and the
+  growth-adjusted series get none.
+- The engine holds the last k 7 days past the last day sent, then refuses. Hourly and ratio alerts are refused.
+  An alert it can't read is no data, never false.
+- The figures are in the alert database's `valuation_days` / `valuation_inputs` (migration 032).
+- Check: `verify-prod.yml what=valuation action=alerts` (the engine's reading against viz's series on every day,
+  counts only; `alerts-send` sends first). Tests: `valuation-inputs`, `go test ./indicator ./expr ./alert`,
+  `./apps/grpc/price_service`.
+
 ## Daily Ranks
 
 `reit-viz/docs/daily-ranks-plan.md` (§14 = as built). `#/daily-ranks`: saved groups ranked 1…N every

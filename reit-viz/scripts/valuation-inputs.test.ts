@@ -113,3 +113,79 @@ test("days since 1970", () => {
   assert.equal(epochDay("1970-01-02"), 1);
   assert.equal(isoOfDay(epochDay("2026-12-24")), "2026-12-24");
 });
+
+test("the check counts the engine's reading against viz's on every day, holes and held bars", async () => {
+  const { compareSeries, newCounts } = await import("../server/valuationInputs");
+  const axis = ["2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18"];
+  const n = inputsForName({
+    symbol: "ABC", axis, series: { "P/FFO (FY1)": [14, null, 16, 17] },
+    storeDates: axis, storeCloses: [21, 22, 23, 24], estimatesAsOf: "2026-12-11",
+  })!;
+  const viz = [14, NaN, 16, 17];
+  const k = n.series[0].k;
+  // The engine as it should be: viz's numbers, a hole kept, then the 21st held on its own close.
+  const good = { dates: [...axis, "2026-12-21"], values: [21 / k[0], NaN, 23 / k[2], 24 / k[3], 25 / k[3]] };
+  const closeOn = (d: string) => ({ "2026-12-21": 25 } as Record<string, number>)[d];
+  const c = newCounts();
+  compareSeries(c, n, "p_ffo_fy1", viz, good, closeOn);
+  assert.deepEqual([c.days, c.equal, c.differ, c.engineMissing, c.engineFilled, c.heldBars, c.heldEqual], [3, 3, 0, 0, 0, 1, 1]);
+  // One that fills the hole, misses a day and is off on another.
+  const bad = { dates: axis, values: [21 / k[0], 15, NaN, 24 / k[3] * 1.001] };
+  const d = newCounts();
+  compareSeries(d, n, "p_ffo_fy1", viz, bad, closeOn);
+  assert.deepEqual([d.equal, d.differ, d.engineMissing, d.engineFilled], [1, 1, 1, 1]);
+  // A refusal is counted by its reason, its date masked.
+  const e = newCounts();
+  compareSeries(e, n, "p_ffo_fy1", viz, { dates: [], values: [], error: "valuations not sent since 2026-12-01" }, closeOn);
+  compareSeries(e, n, "p_ffo_fy1", viz, { dates: [], values: [], error: "no daily price data for ABC" }, closeOn);
+  assert.deepEqual(e.errors, { "valuations not sent since D": 1, "no daily price data for …": 1 });
+});
+
+test("the sender: only what changed, refused names sent again, a failed send tried again", async () => {
+  const fs = await import("fs");
+  const os = await import("os");
+  const path = await import("path");
+  const { createValuationSender, readValuationState } = await import("../server/valuationInputs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "valin-"));
+  const axis = ["2026-12-15", "2026-12-16"];
+  fs.writeFileSync(path.join(dir, "dates.json"), JSON.stringify(axis));
+  fs.mkdirSync(path.join(dir, "tickers"));
+  const write = (t: string, v: number) => fs.writeFileSync(path.join(dir, "tickers", `${t}.json`), JSON.stringify({ close: [1, 1], "P/FFO (FY1)": [v, v] }));
+  write("AAA", 10); write("BBB", 20); write("CCC", 30);
+  const calls: { names: string[]; remove: string[] }[] = [];
+  let fail = false, refuse = new Set<string>();
+  const sender = createValuationSender({
+    dataDir: () => dir,
+    storeBars: (ts) => ({ synced: true, bars: new Map(ts.map((t) => [t, { symbol: `${t}.X`, dates: axis, closes: [5, 6] }])) }),
+    workbookLastDate: () => "2026-12-12",
+    settled: async () => undefined,
+    put: async (names, remove) => {
+      if (fail) throw new Error("unavailable");
+      calls.push({ names: names.map((x) => x.ticker), remove });
+      const refused = names.filter((x) => refuse.has(x.ticker)).map((x) => ({ ticker: x.ticker, reason: "bad key" }));
+      return { names: names.length - refused.length, removed: remove.length, refused };
+    },
+    log: () => undefined,
+  });
+  refuse = new Set(["BBB.X"]);
+  await sender.run();
+  assert.deepEqual(calls.at(-1)!.names, ["AAA.X", "BBB.X", "CCC.X"]);
+  assert.equal(readValuationState(dir).lastRun!.refused, 1);
+  assert.deepEqual(Object.keys(readValuationState(dir).sent).sort(), ["AAA.X", "CCC.X"]);
+  // Nothing changed but the refused one, which goes again.
+  refuse = new Set();
+  await sender.run();
+  assert.deepEqual(calls.at(-1)!.names, ["BBB.X"]);
+  // A changed name and a removed one; the send fails, and nothing is marked sent.
+  write("AAA", 11); fs.unlinkSync(path.join(dir, "tickers", "CCC.json"));
+  fail = true;
+  await sender.run();
+  assert.equal(readValuationState(dir).lastRun!.ok, false);
+  assert.equal(calls.length, 2);
+  fail = false;
+  await sender.run();
+  assert.deepEqual(calls.at(-1), { names: ["AAA.X"], remove: ["CCC.X"] });
+  assert.deepEqual(Object.keys(readValuationState(dir).sent).sort(), ["AAA.X", "BBB.X"]);
+  sender.stop();
+  fs.rmSync(dir, { recursive: true, force: true });
+});

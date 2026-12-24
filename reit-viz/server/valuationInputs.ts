@@ -123,7 +123,9 @@ export function batches(names: ValuationNameOut[], maxBytes = 8 * 1024 * 1024): 
 
 // ── The job ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export interface SendResult { names: number; removed: number }
+/** What the alert app wrote: names, names removed, and the names it refused with why (each is sent again on the next
+ *  change, never marked as sent). */
+export interface SendResult { names: number; removed: number; refused: { ticker: string; reason: string }[] }
 export interface ValuationInputsDeps {
   /** The data folder production runs (the active mode's). */
   dataDir: () => string;
@@ -141,7 +143,7 @@ export interface ValuationInputsDeps {
 export interface ValuationInputsState {
   /** symbol → digest the alert app has. */
   sent: Record<string, string>;
-  lastRun?: { at: string; ok: boolean; message: string; names: number; keys: number; sent: number; removed: number; tookMs: number };
+  lastRun?: { at: string; ok: boolean; message: string; names: number; keys: number; sent: number; removed: number; refused: number; tookMs: number };
   /** Names with figures and the ones the store doesn't hold, at the last run. */
   noStore?: number;
 }
@@ -157,17 +159,27 @@ function writeState(dir: string, s: ValuationInputsState): void {
 }
 
 /** Every workbook name's figures, read from the ticker files as they stand. */
-export function computeAll(dir: string, deps: Pick<ValuationInputsDeps, "storeBars" | "workbookLastDate">): { names: ValuationNameOut[]; noStore: number; synced: boolean } {
+/** One name as read for the check: what is sent, and viz's own value of each series on each of its days. */
+export interface NameRead { name: ValuationNameOut; viz: Map<string, number[]> }
+
+/** Every workbook name's figures, read from the ticker files as they stand, one name at a time (`each`); with
+ *  `withViz`, each series' own values on the name's days too. */
+export async function readNames(
+  dir: string,
+  deps: Pick<ValuationInputsDeps, "storeBars" | "workbookLastDate">,
+  each: (r: NameRead) => void | Promise<void>,
+  withViz = false,
+): Promise<{ noStore: number; synced: boolean }> {
   let axis: string[] = [];
-  try { axis = JSON.parse(fs.readFileSync(path.join(dir, "dates.json"), "utf8")); } catch { return { names: [], noStore: 0, synced: false }; }
+  try { axis = JSON.parse(fs.readFileSync(path.join(dir, "dates.json"), "utf8")); } catch { return { noStore: 0, synced: false }; }
   const tdir = path.join(dir, "tickers");
   let tickers: string[] = [];
   try { tickers = fs.readdirSync(tdir).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)); } catch { /* none */ }
   const store = deps.storeBars(tickers);
-  if (!store.synced) return { names: [], noStore: 0, synced: false };
+  if (!store.synced) return { noStore: 0, synced: false };
   const asOf = deps.workbookLastDate(dir) ?? axis[axis.length - 1] ?? "";
-  const names: ValuationNameOut[] = [];
   const bySymbol = new Set<string>();
+  const axisAt = new Map(axis.map((d, i) => [d, i]));
   let noStore = 0;
   for (const t of tickers.sort()) {
     let raw: Record<string, RleArray>;
@@ -179,9 +191,93 @@ export function computeAll(dir: string, deps: Pick<ValuationInputsDeps, "storeBa
     if (!b) { noStore++; continue; }
     if (bySymbol.has(b.symbol)) continue; // two viz names on one listing: the first (sorted) is sent
     const n = inputsForName({ symbol: b.symbol, axis, series, storeDates: b.dates, storeCloses: b.closes, estimatesAsOf: asOf });
-    if (n) { names.push(n); bySymbol.add(b.symbol); }
+    if (!n) continue;
+    bySymbol.add(b.symbol);
+    const viz = new Map<string, number[]>();
+    if (withViz) {
+      const idx = n.days.map((d) => axisAt.get(isoOfDay(d)) ?? -1);
+      for (const [m, vals] of Object.entries(series)) {
+        const key = valuationKey(m)!;
+        if (!viz.has(key)) viz.set(key, idx.map((i) => (i >= 0 && vals[i] != null ? (vals[i] as number) : NaN)));
+      }
+    }
+    await each({ name: n, viz });
   }
-  return { names, noStore, synced: true };
+  return { noStore, synced: true };
+}
+
+export async function computeAll(dir: string, deps: Pick<ValuationInputsDeps, "storeBars" | "workbookLastDate">): Promise<{ names: ValuationNameOut[]; noStore: number; synced: boolean }> {
+  const names: ValuationNameOut[] = [];
+  const r = await readNames(dir, deps, ({ name }) => { names.push(name); });
+  return { names, ...r };
+}
+
+// ── The check (verify-prod what=valuation action=alerts) ─────────────────────────────────────────────────────────
+
+/** Counts of the engine's daily reading against viz's series, over every name and key. Counts only. */
+export interface CheckCounts {
+  names: number; series: number;
+  /** Days viz has a value on: equal (relative 1e-9), differing, and missing in the engine's answer. */
+  days: number; equal: number; differ: number; engineMissing: number;
+  /** Days inside the sent range viz has no value on that the engine gave one for (it must not fill a hole). */
+  engineFilled: number;
+  /** Bars after viz's last day inside the hold: the engine's value is the last k held on the bar's close. */
+  heldBars: number; heldEqual: number;
+  worstRel: number;
+  /** The engine's refusals, by reason (e.g. "valuations not sent since …"). */
+  errors: Record<string, number>;
+}
+export const newCounts = (): CheckCounts => ({ names: 0, series: 0, days: 0, equal: 0, differ: 0, engineMissing: 0, engineFilled: 0, heldBars: 0, heldEqual: 0, worstRel: 0, errors: {} });
+
+export const REL_TOL = 1e-9;
+const relDiff = (a: number, b: number) => Math.abs(a - b) / Math.max(Math.abs(a), Math.abs(b), 1e-300);
+
+/** Adds one series' comparison to the counts. `engine` is GetValuationSeries' daily answer; `closeOn` the store's close
+ *  on a day (for the held bars). */
+export function compareSeries(
+  c: CheckCounts,
+  name: ValuationNameOut,
+  key: string,
+  viz: number[],
+  engine: { dates: string[]; values: number[]; error?: string },
+  closeOn: (iso: string) => number | undefined,
+): void {
+  c.series++;
+  if (engine.error) {
+    // A reason, never a name: the name and anything shaped like a ticker become "…", a date "D".
+    const why = engine.error.split(name.ticker).join("…").replace(/\b[A-Z][A-Z0-9]{0,5}([.-][A-Z0-9]{1,4})?\b/g, "…").replace(/\d{4}-\d{2}-\d{2}/g, "D");
+    c.errors[why] = (c.errors[why] ?? 0) + 1;
+    return;
+  }
+  const at = new Map(engine.dates.map((d, i) => [d.slice(0, 10), engine.values[i]]));
+  const s = name.series.find((x) => x.key === key);
+  const first = name.days.length ? isoOfDay(name.days[0]) : "";
+  for (let j = 0; j < name.days.length; j++) {
+    const day = isoOfDay(name.days[j]);
+    const e = at.get(day);
+    const v = viz[j];
+    if (!Number.isFinite(v)) {
+      if (e != null && Number.isFinite(e)) c.engineFilled++;
+      continue;
+    }
+    c.days++;
+    if (e == null || !Number.isFinite(e)) { c.engineMissing++; continue; }
+    const r = relDiff(e, v);
+    c.worstRel = Math.max(c.worstRel, r);
+    if (r <= REL_TOL) c.equal++; else c.differ++;
+  }
+  // The engine's bars after viz's last day: the last k held on that bar's own close.
+  const lastK = s?.k[s.k.length - 1];
+  if (s && lastK != null && Number.isFinite(lastK)) {
+    for (const [d, e] of at) {
+      if (d <= name.sentThrough || d < first) continue;
+      const c0 = closeOn(d);
+      if (c0 == null) continue;
+      c.heldBars++;
+      const want = valueOf(s.kind, lastK, c0);
+      if (Number.isFinite(e) && Number.isFinite(want) && relDiff(e, want) <= REL_TOL) c.heldEqual++;
+    }
+  }
 }
 
 export const RETRY_MS = 10 * 60_000;
@@ -197,10 +293,11 @@ export function createValuationSender(deps: ValuationInputsDeps) {
     await deps.settled();
     const dir = deps.dataDir();
     const state = readValuationState(dir);
-    const { names, noStore, synced } = computeAll(dir, deps);
+    const { names, noStore, synced } = await computeAll(dir, deps);
     const keys = names.reduce((a, n) => a + n.series.length, 0);
+    let refused = 0;
     const record = (ok: boolean, message: string, sent: number, removed: number) => {
-      state.lastRun = { at: new Date().toISOString(), ok, message, names: names.length, keys, sent, removed, tookMs: Date.now() - t0 };
+      state.lastRun = { at: new Date().toISOString(), ok, message, names: names.length, keys, sent, removed, refused, tookMs: Date.now() - t0 };
       state.noStore = noStore;
       writeState(dir, state);
       return message;
@@ -209,12 +306,19 @@ export function createValuationSender(deps: ValuationInputsDeps) {
     const { send, remove } = toSend(state.sent, names);
     if (!send.length && !remove.length) return record(true, `${names.length} names, ${keys} series: nothing changed`, 0, 0);
     let sent = 0, removed = 0;
+    const reasons = new Map<string, number>();
     try {
       const parts = batches(send);
       if (!parts.length) parts.push([]);
       for (let i = 0; i < parts.length; i++) {
         const r = await deps.put(parts[i], i === 0 ? remove : []);
-        for (const n of parts[i]) state.sent[n.ticker] = n.digest;
+        const no = new Set(r.refused.map((x) => x.ticker));
+        for (const x of r.refused) reasons.set(x.reason, (reasons.get(x.reason) ?? 0) + 1);
+        refused += no.size;
+        for (const n of parts[i]) {
+          if (no.has(n.ticker)) delete state.sent[n.ticker];
+          else state.sent[n.ticker] = n.digest;
+        }
         if (i === 0) for (const t of remove) delete state.sent[t];
         sent += r.names; removed += r.removed;
         writeState(dir, state);
@@ -225,9 +329,11 @@ export function createValuationSender(deps: ValuationInputsDeps) {
       schedule(RETRY_MS);
       return record(false, msg, sent, removed);
     }
-    const msg = `${names.length} names, ${keys} series: sent ${sent}, removed ${removed}`;
+    // Counts and reasons only: the log's tail is printed in the public deploy log.
+    const why = [...reasons].map(([r, c]) => `${c}× ${r}`).join("; ");
+    const msg = `${names.length} names, ${keys} series: sent ${sent}, removed ${removed}${refused ? `, refused ${refused} (${why})` : ""}`;
     log(msg);
-    return record(true, msg, sent, removed);
+    return record(refused === 0, msg, sent, removed);
   }
 
   function schedule(ms: number) {
