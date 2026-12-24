@@ -264,6 +264,31 @@ shared list for portfolios and baskets". This is the plan only: nothing in it is
 
 ### L2. The copy in the alert database
 
+**As built (2026-12-24).**
+- Migration 033: `portfolios.source` (`alert` / `viz`), `kind`, `digest`; `list_webhooks_kept`; the switch is
+  `app_documents` `portfolio_writes` = `{"refused": false}`.
+- `AlertService` (`apps/grpc/alert_service/lists_handler.go`):
+  - `ReplaceLists(lists, complete, keep_ids)`: one transaction under an advisory lock. Symbols are trimmed and
+    upper-cased, repeats dropped, pairs kept leg for leg.
+  - A list is refused with its reason for an empty or over-64-character id, an empty name, an empty symbol, a pair
+    without two different legs, an id sent twice, or an alert portfolio's id. The rest are written.
+  - With `complete`, viz rows named neither in `lists` (refused ones count as named) nor in `keep_ids` are deleted.
+- `GetListDigests` gives every row's digest, source, counts and `webhook_set`, plus the switch and the kept-webhook count.
+- `SetListWebhook` checks viz's Discord rule and never echoes the URL.
+- The eight old writes refuse a viz row whatever the switch says: an edit there would never be undone, since the stored
+  digest is viz's.
+- A ticker deletion leaves viz rows alone (`ticker_deletion_queries.sql`).
+- viz: `server/lists/copy.ts` sends only differing lists, with the unchanged ones as `keepIds`. A lists file or Book pref
+  that is there but can't be read writes nothing; it is not taken for "no lists". It logs counts and reasons only; an
+  outage is logged once. `GET /api/lists/copy`, `POST /api/lists/:id/webhook`.
+- The Book's lists are sent with Discord off: they have no switch until L4.
+- Readers, checked against a viz row (UUID or `book:` id, many holdings, pairs in either order, off):
+  - read as a portfolio: the fan-out (off and webhook-less rows are skipped, as now), Inbox rules (they route a list with
+    its Discord off, as they do a disabled portfolio now), Breadth, the Scanner, Add Alert, and the Alerts list, Delete and Audit;
+  - Direction Ranks refuses a group over 200 names, so a big `book:all` can't run there;
+  - Breadth groups portfolios by name, so a list named like a portfolio merges with it;
+  - the Scanner's nightly scan alert needs the list's id to stay the same.
+
 - **Writing it.** `AlertService.ReplaceLists`: viz sends whole lists (id, name, enabled, alert symbols, pairs), one
   transaction per call.
   - Lists viz no longer has are deleted. Their webhook stays with the id for 30 days, as an undo.

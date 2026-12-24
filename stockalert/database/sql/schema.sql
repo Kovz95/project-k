@@ -351,7 +351,21 @@ CREATE TABLE IF NOT EXISTS portfolios (
     enabled          BOOLEAN DEFAULT TRUE,
     created_date     TIMESTAMPTZ,
     last_updated     TIMESTAMPTZ,
-    raw_payload      JSONB
+    raw_payload      JSONB,
+    -- Migration 033 (one list, reit-viz/docs/valuation-alerts-and-lists-plan.md L2):
+    -- 'alert' = the alert app's own portfolio, 'viz' = viz's copy of one of its
+    -- lists (AlertService.ReplaceLists writes only those); kind 'list' or 'book';
+    -- digest = viz's digest of what it last sent.
+    source           TEXT NOT NULL DEFAULT 'alert',
+    kind             TEXT NOT NULL DEFAULT 'list',
+    digest           TEXT NOT NULL DEFAULT ''
+);
+
+-- A deleted copied list's webhook, kept under its id for 30 days (migration 033).
+CREATE TABLE IF NOT EXISTS list_webhooks_kept (
+    id              TEXT PRIMARY KEY,
+    discord_webhook TEXT        NOT NULL,
+    removed_at      TIMESTAMPTZ NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS portfolio_stocks (

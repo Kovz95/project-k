@@ -2,7 +2,8 @@
 // backup covers. Two doors onto the one file:
 //   /api/baskets  as it always answered, for the basket readers; a basket saved here keeps the list's own fields;
 //   /api/lists    the lists with their own fields (pairs, Discord on/off, kind) and each member's alert symbol.
-// The alert app's copy of the lists (L2) and the webhook (kept there, never here) come later.
+// The alert app's copy of the lists and the webhook (kept there, never here) are ./copy.ts (L2): each write here
+// calls `onChange`, which writes the copy a few seconds later.
 import fs from "fs";
 import path from "path";
 import type { Express } from "express";
@@ -102,6 +103,8 @@ export interface ListRouteDeps {
   /** The alert app's listings (`alertSymbols()`, 30-minute cache), and the one rule. Rejects when it doesn't answer. */
   knownSymbols: () => Promise<Set<string>>;
   symbolFor: (ticker: string, known: Set<string>) => { symbol: string | null; tried: string };
+  /** A list was saved or deleted (through either door): the alert app's copy is written soon after (./copy.ts). */
+  onChange?: () => void;
 }
 
 export function registerListRoutes(app: Express, deps: ListRouteDeps): void {
@@ -116,10 +119,12 @@ export function registerListRoutes(app: Express, deps: ListRouteDeps): void {
       return res.status(400).json({ error: "invalid basket" });
     }
     res.json({ basket: saveBasket(deps.file(), b, deps.activeMode(), deps.isMode) });
+    deps.onChange?.();
   });
   app.post("/api/baskets/:id/delete", (req, res) => {
     deleteList(deps.file(), String(req.params.id));
     res.json({});
+    deps.onChange?.();
   });
 
   // ── Lists: every saved list with its own fields, and (unless ?symbols=0) each member's alert symbol.
@@ -140,8 +145,11 @@ export function registerListRoutes(app: Express, deps: ListRouteDeps): void {
     }
     if ("pairs" in b && !Array.isArray(b.pairs)) return res.status(400).json({ error: "pairs must be a list of { a, b }" });
     res.json({ list: saveList(deps.file(), b, deps.activeMode(), deps.isMode) });
+    deps.onChange?.();
   });
   app.post("/api/lists/:id/delete", (req, res) => {
-    res.json({ deleted: deleteList(deps.file(), String(req.params.id)) });
+    const deleted = deleteList(deps.file(), String(req.params.id));
+    res.json({ deleted });
+    if (deleted) deps.onChange?.();
   });
 }

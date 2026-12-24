@@ -667,6 +667,90 @@ export interface RemovePairFromPortfolioResponse {
   portfolio?: Portfolio | undefined;
 }
 
+export interface ListCopyPair {
+  a: string;
+  b: string;
+}
+
+export interface ListCopy {
+  /** viz's id: a UUID, or book:all / book:long / book:short */
+  id: string;
+  name: string;
+  /** Discord delivery on; the webhook is set apart (SetListWebhook) */
+  enabled: boolean;
+  /** "list" or "book" */
+  kind: string;
+  /** viz's digest of the list, given back by GetListDigests */
+  digest: string;
+  /** the members' alert symbols */
+  tickers: string[];
+  /** stored leg for leg, in the order given */
+  pairs: ListCopyPair[];
+}
+
+export interface ReplaceListsRequest {
+  /**
+   * Each list is written whole (holdings, pairs, name, enabled, kind, digest),
+   * all in one transaction. The webhook is never touched here.
+   */
+  lists: ListCopy[];
+  /**
+   * complete: every viz row whose id is in neither lists nor keep_ids is
+   * deleted; its webhook is kept under the id for 30 days, and a list created
+   * again with that id within them gets it back.
+   */
+  complete: boolean;
+  /** Ids viz still has but didn't send (unchanged): complete leaves them. */
+  keepIds: string[];
+}
+
+export interface RefusedList {
+  id: string;
+  reason: string;
+}
+
+export interface ReplaceListsResponse {
+  written: number;
+  deleted: number;
+  /** of the deleted, how many had a webhook */
+  webhooksKept: number;
+  /** lists created again within 30 days that got theirs back */
+  webhooksRestored: number;
+  refused: RefusedList[];
+}
+
+export interface GetListDigestsRequest {
+}
+
+/** Counts and whether a webhook is set, never the webhook. */
+export interface ListDigest {
+  id: string;
+  digest: string;
+  /** "viz" or "alert" */
+  source: string;
+  members: number;
+  pairs: number;
+  webhookSet: boolean;
+}
+
+export interface GetListDigestsResponse {
+  /** every row of portfolios */
+  lists: ListDigest[];
+  portfolioWritesRefused: boolean;
+  /** deleted lists' webhooks still kept for their undo */
+  webhooksKept: number;
+}
+
+export interface SetListWebhookRequest {
+  id: string;
+  /** a Discord webhook URL; "" clears it */
+  url: string;
+}
+
+export interface SetListWebhookResponse {
+  webhookSet: boolean;
+}
+
 export interface EvaluateExchangeRequest {
   /** Exchange symbol, e.g. "NASDAQ", "NYSE", "LSE" */
   exchange: string;
@@ -9528,6 +9612,969 @@ export const RemovePairFromPortfolioResponse: MessageFns<RemovePairFromPortfolio
   },
 };
 
+function createBaseListCopyPair(): ListCopyPair {
+  return { a: "", b: "" };
+}
+
+export const ListCopyPair: MessageFns<ListCopyPair> = {
+  encode(message: ListCopyPair, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.a !== "") {
+      writer.uint32(10).string(message.a);
+    }
+    if (message.b !== "") {
+      writer.uint32(18).string(message.b);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListCopyPair {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseListCopyPair();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.a = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.b = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ListCopyPair {
+    return {
+      a: isSet(object.a) ? globalThis.String(object.a) : "",
+      b: isSet(object.b) ? globalThis.String(object.b) : "",
+    };
+  },
+
+  toJSON(message: ListCopyPair): unknown {
+    const obj: any = {};
+    if (message.a !== "") {
+      obj.a = message.a;
+    }
+    if (message.b !== "") {
+      obj.b = message.b;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ListCopyPair>, I>>(base?: I): ListCopyPair {
+    return ListCopyPair.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListCopyPair>, I>>(object: I): ListCopyPair {
+    const message = createBaseListCopyPair();
+    message.a = object.a ?? "";
+    message.b = object.b ?? "";
+    return message;
+  },
+};
+
+function createBaseListCopy(): ListCopy {
+  return { id: "", name: "", enabled: false, kind: "", digest: "", tickers: [], pairs: [] };
+}
+
+export const ListCopy: MessageFns<ListCopy> = {
+  encode(message: ListCopy, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== "") {
+      writer.uint32(10).string(message.id);
+    }
+    if (message.name !== "") {
+      writer.uint32(18).string(message.name);
+    }
+    if (message.enabled !== false) {
+      writer.uint32(24).bool(message.enabled);
+    }
+    if (message.kind !== "") {
+      writer.uint32(34).string(message.kind);
+    }
+    if (message.digest !== "") {
+      writer.uint32(42).string(message.digest);
+    }
+    for (const v of message.tickers) {
+      writer.uint32(50).string(v!);
+    }
+    for (const v of message.pairs) {
+      ListCopyPair.encode(v!, writer.uint32(58).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListCopy {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseListCopy();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.id = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.name = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.enabled = reader.bool();
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.kind = reader.string();
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.digest = reader.string();
+          continue;
+        }
+        case 6: {
+          if (tag !== 50) {
+            break;
+          }
+
+          message.tickers.push(reader.string());
+          continue;
+        }
+        case 7: {
+          if (tag !== 58) {
+            break;
+          }
+
+          message.pairs.push(ListCopyPair.decode(reader, reader.uint32()));
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ListCopy {
+    return {
+      id: isSet(object.id) ? globalThis.String(object.id) : "",
+      name: isSet(object.name) ? globalThis.String(object.name) : "",
+      enabled: isSet(object.enabled) ? globalThis.Boolean(object.enabled) : false,
+      kind: isSet(object.kind) ? globalThis.String(object.kind) : "",
+      digest: isSet(object.digest) ? globalThis.String(object.digest) : "",
+      tickers: globalThis.Array.isArray(object?.tickers) ? object.tickers.map((e: any) => globalThis.String(e)) : [],
+      pairs: globalThis.Array.isArray(object?.pairs) ? object.pairs.map((e: any) => ListCopyPair.fromJSON(e)) : [],
+    };
+  },
+
+  toJSON(message: ListCopy): unknown {
+    const obj: any = {};
+    if (message.id !== "") {
+      obj.id = message.id;
+    }
+    if (message.name !== "") {
+      obj.name = message.name;
+    }
+    if (message.enabled !== false) {
+      obj.enabled = message.enabled;
+    }
+    if (message.kind !== "") {
+      obj.kind = message.kind;
+    }
+    if (message.digest !== "") {
+      obj.digest = message.digest;
+    }
+    if (message.tickers?.length) {
+      obj.tickers = message.tickers;
+    }
+    if (message.pairs?.length) {
+      obj.pairs = message.pairs.map((e) => ListCopyPair.toJSON(e));
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ListCopy>, I>>(base?: I): ListCopy {
+    return ListCopy.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListCopy>, I>>(object: I): ListCopy {
+    const message = createBaseListCopy();
+    message.id = object.id ?? "";
+    message.name = object.name ?? "";
+    message.enabled = object.enabled ?? false;
+    message.kind = object.kind ?? "";
+    message.digest = object.digest ?? "";
+    message.tickers = object.tickers?.map((e) => e) || [];
+    message.pairs = object.pairs?.map((e) => ListCopyPair.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseReplaceListsRequest(): ReplaceListsRequest {
+  return { lists: [], complete: false, keepIds: [] };
+}
+
+export const ReplaceListsRequest: MessageFns<ReplaceListsRequest> = {
+  encode(message: ReplaceListsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.lists) {
+      ListCopy.encode(v!, writer.uint32(10).fork()).join();
+    }
+    if (message.complete !== false) {
+      writer.uint32(16).bool(message.complete);
+    }
+    for (const v of message.keepIds) {
+      writer.uint32(26).string(v!);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ReplaceListsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseReplaceListsRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.lists.push(ListCopy.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.complete = reader.bool();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.keepIds.push(reader.string());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ReplaceListsRequest {
+    return {
+      lists: globalThis.Array.isArray(object?.lists) ? object.lists.map((e: any) => ListCopy.fromJSON(e)) : [],
+      complete: isSet(object.complete) ? globalThis.Boolean(object.complete) : false,
+      keepIds: globalThis.Array.isArray(object?.keepIds)
+        ? object.keepIds.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.keep_ids)
+        ? object.keep_ids.map((e: any) => globalThis.String(e))
+        : [],
+    };
+  },
+
+  toJSON(message: ReplaceListsRequest): unknown {
+    const obj: any = {};
+    if (message.lists?.length) {
+      obj.lists = message.lists.map((e) => ListCopy.toJSON(e));
+    }
+    if (message.complete !== false) {
+      obj.complete = message.complete;
+    }
+    if (message.keepIds?.length) {
+      obj.keepIds = message.keepIds;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ReplaceListsRequest>, I>>(base?: I): ReplaceListsRequest {
+    return ReplaceListsRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ReplaceListsRequest>, I>>(object: I): ReplaceListsRequest {
+    const message = createBaseReplaceListsRequest();
+    message.lists = object.lists?.map((e) => ListCopy.fromPartial(e)) || [];
+    message.complete = object.complete ?? false;
+    message.keepIds = object.keepIds?.map((e) => e) || [];
+    return message;
+  },
+};
+
+function createBaseRefusedList(): RefusedList {
+  return { id: "", reason: "" };
+}
+
+export const RefusedList: MessageFns<RefusedList> = {
+  encode(message: RefusedList, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== "") {
+      writer.uint32(10).string(message.id);
+    }
+    if (message.reason !== "") {
+      writer.uint32(18).string(message.reason);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): RefusedList {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseRefusedList();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.id = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.reason = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): RefusedList {
+    return {
+      id: isSet(object.id) ? globalThis.String(object.id) : "",
+      reason: isSet(object.reason) ? globalThis.String(object.reason) : "",
+    };
+  },
+
+  toJSON(message: RefusedList): unknown {
+    const obj: any = {};
+    if (message.id !== "") {
+      obj.id = message.id;
+    }
+    if (message.reason !== "") {
+      obj.reason = message.reason;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<RefusedList>, I>>(base?: I): RefusedList {
+    return RefusedList.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<RefusedList>, I>>(object: I): RefusedList {
+    const message = createBaseRefusedList();
+    message.id = object.id ?? "";
+    message.reason = object.reason ?? "";
+    return message;
+  },
+};
+
+function createBaseReplaceListsResponse(): ReplaceListsResponse {
+  return { written: 0, deleted: 0, webhooksKept: 0, webhooksRestored: 0, refused: [] };
+}
+
+export const ReplaceListsResponse: MessageFns<ReplaceListsResponse> = {
+  encode(message: ReplaceListsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.written !== 0) {
+      writer.uint32(8).int32(message.written);
+    }
+    if (message.deleted !== 0) {
+      writer.uint32(16).int32(message.deleted);
+    }
+    if (message.webhooksKept !== 0) {
+      writer.uint32(24).int32(message.webhooksKept);
+    }
+    if (message.webhooksRestored !== 0) {
+      writer.uint32(32).int32(message.webhooksRestored);
+    }
+    for (const v of message.refused) {
+      RefusedList.encode(v!, writer.uint32(42).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ReplaceListsResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseReplaceListsResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.written = reader.int32();
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.deleted = reader.int32();
+          continue;
+        }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.webhooksKept = reader.int32();
+          continue;
+        }
+        case 4: {
+          if (tag !== 32) {
+            break;
+          }
+
+          message.webhooksRestored = reader.int32();
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.refused.push(RefusedList.decode(reader, reader.uint32()));
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ReplaceListsResponse {
+    return {
+      written: isSet(object.written) ? globalThis.Number(object.written) : 0,
+      deleted: isSet(object.deleted) ? globalThis.Number(object.deleted) : 0,
+      webhooksKept: isSet(object.webhooksKept)
+        ? globalThis.Number(object.webhooksKept)
+        : isSet(object.webhooks_kept)
+        ? globalThis.Number(object.webhooks_kept)
+        : 0,
+      webhooksRestored: isSet(object.webhooksRestored)
+        ? globalThis.Number(object.webhooksRestored)
+        : isSet(object.webhooks_restored)
+        ? globalThis.Number(object.webhooks_restored)
+        : 0,
+      refused: globalThis.Array.isArray(object?.refused) ? object.refused.map((e: any) => RefusedList.fromJSON(e)) : [],
+    };
+  },
+
+  toJSON(message: ReplaceListsResponse): unknown {
+    const obj: any = {};
+    if (message.written !== 0) {
+      obj.written = Math.round(message.written);
+    }
+    if (message.deleted !== 0) {
+      obj.deleted = Math.round(message.deleted);
+    }
+    if (message.webhooksKept !== 0) {
+      obj.webhooksKept = Math.round(message.webhooksKept);
+    }
+    if (message.webhooksRestored !== 0) {
+      obj.webhooksRestored = Math.round(message.webhooksRestored);
+    }
+    if (message.refused?.length) {
+      obj.refused = message.refused.map((e) => RefusedList.toJSON(e));
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ReplaceListsResponse>, I>>(base?: I): ReplaceListsResponse {
+    return ReplaceListsResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ReplaceListsResponse>, I>>(object: I): ReplaceListsResponse {
+    const message = createBaseReplaceListsResponse();
+    message.written = object.written ?? 0;
+    message.deleted = object.deleted ?? 0;
+    message.webhooksKept = object.webhooksKept ?? 0;
+    message.webhooksRestored = object.webhooksRestored ?? 0;
+    message.refused = object.refused?.map((e) => RefusedList.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseGetListDigestsRequest(): GetListDigestsRequest {
+  return {};
+}
+
+export const GetListDigestsRequest: MessageFns<GetListDigestsRequest> = {
+  encode(_: GetListDigestsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetListDigestsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseGetListDigestsRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): GetListDigestsRequest {
+    return {};
+  },
+
+  toJSON(_: GetListDigestsRequest): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<GetListDigestsRequest>, I>>(base?: I): GetListDigestsRequest {
+    return GetListDigestsRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetListDigestsRequest>, I>>(_: I): GetListDigestsRequest {
+    const message = createBaseGetListDigestsRequest();
+    return message;
+  },
+};
+
+function createBaseListDigest(): ListDigest {
+  return { id: "", digest: "", source: "", members: 0, pairs: 0, webhookSet: false };
+}
+
+export const ListDigest: MessageFns<ListDigest> = {
+  encode(message: ListDigest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== "") {
+      writer.uint32(10).string(message.id);
+    }
+    if (message.digest !== "") {
+      writer.uint32(18).string(message.digest);
+    }
+    if (message.source !== "") {
+      writer.uint32(26).string(message.source);
+    }
+    if (message.members !== 0) {
+      writer.uint32(32).int32(message.members);
+    }
+    if (message.pairs !== 0) {
+      writer.uint32(40).int32(message.pairs);
+    }
+    if (message.webhookSet !== false) {
+      writer.uint32(48).bool(message.webhookSet);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ListDigest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseListDigest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.id = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.digest = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.source = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 32) {
+            break;
+          }
+
+          message.members = reader.int32();
+          continue;
+        }
+        case 5: {
+          if (tag !== 40) {
+            break;
+          }
+
+          message.pairs = reader.int32();
+          continue;
+        }
+        case 6: {
+          if (tag !== 48) {
+            break;
+          }
+
+          message.webhookSet = reader.bool();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ListDigest {
+    return {
+      id: isSet(object.id) ? globalThis.String(object.id) : "",
+      digest: isSet(object.digest) ? globalThis.String(object.digest) : "",
+      source: isSet(object.source) ? globalThis.String(object.source) : "",
+      members: isSet(object.members) ? globalThis.Number(object.members) : 0,
+      pairs: isSet(object.pairs) ? globalThis.Number(object.pairs) : 0,
+      webhookSet: isSet(object.webhookSet)
+        ? globalThis.Boolean(object.webhookSet)
+        : isSet(object.webhook_set)
+        ? globalThis.Boolean(object.webhook_set)
+        : false,
+    };
+  },
+
+  toJSON(message: ListDigest): unknown {
+    const obj: any = {};
+    if (message.id !== "") {
+      obj.id = message.id;
+    }
+    if (message.digest !== "") {
+      obj.digest = message.digest;
+    }
+    if (message.source !== "") {
+      obj.source = message.source;
+    }
+    if (message.members !== 0) {
+      obj.members = Math.round(message.members);
+    }
+    if (message.pairs !== 0) {
+      obj.pairs = Math.round(message.pairs);
+    }
+    if (message.webhookSet !== false) {
+      obj.webhookSet = message.webhookSet;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ListDigest>, I>>(base?: I): ListDigest {
+    return ListDigest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ListDigest>, I>>(object: I): ListDigest {
+    const message = createBaseListDigest();
+    message.id = object.id ?? "";
+    message.digest = object.digest ?? "";
+    message.source = object.source ?? "";
+    message.members = object.members ?? 0;
+    message.pairs = object.pairs ?? 0;
+    message.webhookSet = object.webhookSet ?? false;
+    return message;
+  },
+};
+
+function createBaseGetListDigestsResponse(): GetListDigestsResponse {
+  return { lists: [], portfolioWritesRefused: false, webhooksKept: 0 };
+}
+
+export const GetListDigestsResponse: MessageFns<GetListDigestsResponse> = {
+  encode(message: GetListDigestsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.lists) {
+      ListDigest.encode(v!, writer.uint32(10).fork()).join();
+    }
+    if (message.portfolioWritesRefused !== false) {
+      writer.uint32(16).bool(message.portfolioWritesRefused);
+    }
+    if (message.webhooksKept !== 0) {
+      writer.uint32(24).int32(message.webhooksKept);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetListDigestsResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseGetListDigestsResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.lists.push(ListDigest.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.portfolioWritesRefused = reader.bool();
+          continue;
+        }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.webhooksKept = reader.int32();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): GetListDigestsResponse {
+    return {
+      lists: globalThis.Array.isArray(object?.lists) ? object.lists.map((e: any) => ListDigest.fromJSON(e)) : [],
+      portfolioWritesRefused: isSet(object.portfolioWritesRefused)
+        ? globalThis.Boolean(object.portfolioWritesRefused)
+        : isSet(object.portfolio_writes_refused)
+        ? globalThis.Boolean(object.portfolio_writes_refused)
+        : false,
+      webhooksKept: isSet(object.webhooksKept)
+        ? globalThis.Number(object.webhooksKept)
+        : isSet(object.webhooks_kept)
+        ? globalThis.Number(object.webhooks_kept)
+        : 0,
+    };
+  },
+
+  toJSON(message: GetListDigestsResponse): unknown {
+    const obj: any = {};
+    if (message.lists?.length) {
+      obj.lists = message.lists.map((e) => ListDigest.toJSON(e));
+    }
+    if (message.portfolioWritesRefused !== false) {
+      obj.portfolioWritesRefused = message.portfolioWritesRefused;
+    }
+    if (message.webhooksKept !== 0) {
+      obj.webhooksKept = Math.round(message.webhooksKept);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<GetListDigestsResponse>, I>>(base?: I): GetListDigestsResponse {
+    return GetListDigestsResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetListDigestsResponse>, I>>(object: I): GetListDigestsResponse {
+    const message = createBaseGetListDigestsResponse();
+    message.lists = object.lists?.map((e) => ListDigest.fromPartial(e)) || [];
+    message.portfolioWritesRefused = object.portfolioWritesRefused ?? false;
+    message.webhooksKept = object.webhooksKept ?? 0;
+    return message;
+  },
+};
+
+function createBaseSetListWebhookRequest(): SetListWebhookRequest {
+  return { id: "", url: "" };
+}
+
+export const SetListWebhookRequest: MessageFns<SetListWebhookRequest> = {
+  encode(message: SetListWebhookRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== "") {
+      writer.uint32(10).string(message.id);
+    }
+    if (message.url !== "") {
+      writer.uint32(18).string(message.url);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SetListWebhookRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSetListWebhookRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.id = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.url = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): SetListWebhookRequest {
+    return {
+      id: isSet(object.id) ? globalThis.String(object.id) : "",
+      url: isSet(object.url) ? globalThis.String(object.url) : "",
+    };
+  },
+
+  toJSON(message: SetListWebhookRequest): unknown {
+    const obj: any = {};
+    if (message.id !== "") {
+      obj.id = message.id;
+    }
+    if (message.url !== "") {
+      obj.url = message.url;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<SetListWebhookRequest>, I>>(base?: I): SetListWebhookRequest {
+    return SetListWebhookRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SetListWebhookRequest>, I>>(object: I): SetListWebhookRequest {
+    const message = createBaseSetListWebhookRequest();
+    message.id = object.id ?? "";
+    message.url = object.url ?? "";
+    return message;
+  },
+};
+
+function createBaseSetListWebhookResponse(): SetListWebhookResponse {
+  return { webhookSet: false };
+}
+
+export const SetListWebhookResponse: MessageFns<SetListWebhookResponse> = {
+  encode(message: SetListWebhookResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.webhookSet !== false) {
+      writer.uint32(8).bool(message.webhookSet);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SetListWebhookResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSetListWebhookResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.webhookSet = reader.bool();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): SetListWebhookResponse {
+    return {
+      webhookSet: isSet(object.webhookSet)
+        ? globalThis.Boolean(object.webhookSet)
+        : isSet(object.webhook_set)
+        ? globalThis.Boolean(object.webhook_set)
+        : false,
+    };
+  },
+
+  toJSON(message: SetListWebhookResponse): unknown {
+    const obj: any = {};
+    if (message.webhookSet !== false) {
+      obj.webhookSet = message.webhookSet;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<SetListWebhookResponse>, I>>(base?: I): SetListWebhookResponse {
+    return SetListWebhookResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SetListWebhookResponse>, I>>(object: I): SetListWebhookResponse {
+    const message = createBaseSetListWebhookResponse();
+    message.webhookSet = object.webhookSet ?? false;
+    return message;
+  },
+};
+
 function createBaseEvaluateExchangeRequest(): EvaluateExchangeRequest {
   return { exchange: "", timeframe: "" };
 }
@@ -10474,6 +11521,35 @@ export const AlertServiceDefinition = {
       responseStream: false,
       options: {},
     },
+    /**
+     * Lists: viz's copy in the portfolio tables (plan L2). Once the switch is on
+     * (app_documents portfolio_writes), the eight portfolio writes above are
+     * refused; a viz row refuses them always.
+     */
+    replaceLists: {
+      name: "ReplaceLists",
+      requestType: ReplaceListsRequest,
+      requestStream: false,
+      responseType: ReplaceListsResponse,
+      responseStream: false,
+      options: {},
+    },
+    getListDigests: {
+      name: "GetListDigests",
+      requestType: GetListDigestsRequest,
+      requestStream: false,
+      responseType: GetListDigestsResponse,
+      responseStream: false,
+      options: {},
+    },
+    setListWebhook: {
+      name: "SetListWebhook",
+      requestType: SetListWebhookRequest,
+      requestStream: false,
+      responseType: SetListWebhookResponse,
+      responseStream: false,
+      options: {},
+    },
     /** Synchronous evaluation: update prices, evaluate alerts, send Discord notifications */
     evaluateExchange: {
       name: "EvaluateExchange",
@@ -10612,6 +11688,23 @@ export interface AlertServiceImplementation<CallContextExt = {}> {
     request: RemovePairFromPortfolioRequest,
     context: CallContext & CallContextExt,
   ): Promise<DeepPartial<RemovePairFromPortfolioResponse>>;
+  /**
+   * Lists: viz's copy in the portfolio tables (plan L2). Once the switch is on
+   * (app_documents portfolio_writes), the eight portfolio writes above are
+   * refused; a viz row refuses them always.
+   */
+  replaceLists(
+    request: ReplaceListsRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<ReplaceListsResponse>>;
+  getListDigests(
+    request: GetListDigestsRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<GetListDigestsResponse>>;
+  setListWebhook(
+    request: SetListWebhookRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<SetListWebhookResponse>>;
   /** Synchronous evaluation: update prices, evaluate alerts, send Discord notifications */
   evaluateExchange(
     request: EvaluateExchangeRequest,
@@ -10741,6 +11834,23 @@ export interface AlertServiceClient<CallOptionsExt = {}> {
     request: DeepPartial<RemovePairFromPortfolioRequest>,
     options?: CallOptions & CallOptionsExt,
   ): Promise<RemovePairFromPortfolioResponse>;
+  /**
+   * Lists: viz's copy in the portfolio tables (plan L2). Once the switch is on
+   * (app_documents portfolio_writes), the eight portfolio writes above are
+   * refused; a viz row refuses them always.
+   */
+  replaceLists(
+    request: DeepPartial<ReplaceListsRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<ReplaceListsResponse>;
+  getListDigests(
+    request: DeepPartial<GetListDigestsRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<GetListDigestsResponse>;
+  setListWebhook(
+    request: DeepPartial<SetListWebhookRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<SetListWebhookResponse>;
   /** Synchronous evaluation: update prices, evaluate alerts, send Discord notifications */
   evaluateExchange(
     request: DeepPartial<EvaluateExchangeRequest>,

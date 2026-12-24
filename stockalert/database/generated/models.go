@@ -194,6 +194,12 @@ type InboxRoute struct {
 	ChannelID pgtype.UUID
 }
 
+type ListWebhooksKept struct {
+	ID             string
+	DiscordWebhook string
+	RemovedAt      pgtype.Timestamptz
+}
+
 type MonthlyPrice struct {
 	Ticker      string
 	MonthEnding pgtype.Date
@@ -213,6 +219,9 @@ type Portfolio struct {
 	CreatedDate    pgtype.Timestamptz
 	LastUpdated    pgtype.Timestamptz
 	RawPayload     []byte
+	Source         string
+	Kind           string
+	Digest         string
 }
 
 type PortfolioPair struct {
