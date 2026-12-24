@@ -42,7 +42,9 @@ func TestRevisedPeriods(t *testing.T) {
 				rows = append(rows, r)
 			}
 		}
-		sort.Slice(rows, func(i, j int) bool { return rows[i].Date < rows[j].Date })
+		// Newest first, as FMP's historical-price-full sends them (and refreshDaily keeps them): the tail's first
+		// period is found from its earliest day, not from rows[0].
+		sort.Slice(rows, func(i, j int) bool { return rows[i].Date > rows[j].Date })
 		return dailyFetch{ticker: tk, rows: rows}
 	}
 
@@ -52,7 +54,8 @@ func TestRevisedPeriods(t *testing.T) {
 	staleOld := store.weeklyRest["A"]["2026-10-30"]
 	staleOld.Volume = 1
 	store.weeklyRest["A"]["2026-10-30"] = staleOld
-	// B: the last day of November revised: its week and November again.
+	// B: the last day of November revised: its week (Monday 2026-11-30 to Friday 2026-12-04, begun in the month
+	// before the tail's newest day) and November again.
 	revise("B", "2026-11-30", func(r *DailyRow) { r.Volume = 7777 })
 	// C: its whole history was downloaded (rewriteHistory rebuilt it): left, though its week is stale.
 	revise("C", "2026-12-18", func(r *DailyRow) { r.Volume = 1 })
