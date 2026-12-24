@@ -783,8 +783,10 @@ Each step follows the usual pattern:
        - PR #158 let a step move, its valuations kept at the workbook's level on each side (`level`, above). Deployed
          20:32 UTC; the next update rebuilt all 72, 0 held, 275,148 workbook days on the store's bars, 6 kept.
        - The 5 steps' levels:
-         - 4 before 2021-03: 1.42, 1.36, 1.37 (the workbook's close above FMP's: a spin-off FMP adjusted) and 0.395
-           (FMP's 2010 bars unadjusted for a split);
+         - 4 before 2021-03: 1.42, 1.36, 1.37 and 0.395.
+           - In the first three the workbook's close drops at the step and FMP's doesn't: an event FMP's history
+             adjusted for and the workbook's didn't, a spin-off perhaps.
+           - In the last, FMP's close drops 62% in 2010 and the workbook's doesn't: FMP's bars unadjusted for a split.
          - one after: 0.929;
          - all 1.00 after their step.
        - (P/x × estimate) ÷ close equals the level on each side for every one of them. So the multiples didn't move
