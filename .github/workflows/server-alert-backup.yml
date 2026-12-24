@@ -1,0 +1,121 @@
+name: Server alert database backup
+
+# The alert database's nightly backup (reit-viz/docs/valuation-alerts-and-lists-plan.md, L0).
+# stockalert/deploy/backup-alert-db.sh dumps every table but the price tables (their schema is kept, their rows
+# are what FMP can give again) to /opt/backups/stockalert/nightly, keeping the newest 14. The deploy installs its
+# cron entry (/etc/cron.d/stockalert-db-backup, 02:30 UTC). Actions:
+#   status         the cron entry, the dumps (count, newest, sizes), disk, and every table's size (read-only)
+#   run            take a dump now (the script's own run)
+#   restore-check  restore the newest dump into a throwaway database on the same Postgres, compare its row counts
+#                  with the live tables', drop it
+# The dumps hold Discord webhooks and the alerts themselves: they never leave the box, and this prints table
+# names, counts and sizes only (the repo is public).
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: status, run or restore-check
+        type: choice
+        options: [status, run, restore-check]
+        default: status
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Over SSH
+        env:
+          SSHPASS: ${{ secrets.VULTR_SSH_PASSWORD }}
+          VHOST: ${{ vars.VULTR_HOST || '45.63.20.126' }}
+          VUSER: ${{ vars.VULTR_USER || 'root' }}
+          ACTION: ${{ inputs.action }}
+        run: |
+          if [ -z "$SSHPASS" ]; then echo "::error::VULTR_SSH_PASSWORD not set"; exit 1; fi
+          timeout 300 sudo apt-get update -qq && timeout 300 sudo apt-get install -y -qq sshpass
+          SSHOPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=30 -o ServerAliveInterval=30"
+          timeout 3300 sshpass -e ssh $SSHOPTS "$VUSER@$VHOST" "ACTION=$ACTION bash -s" <<'REMOTE'
+            set -euo pipefail
+            h() { echo; echo "════ $* ════"; }
+            ENVF=/opt/stockalert/.env
+            NB=/opt/backups/stockalert/nightly
+            SCRIPT=/opt/stockalert/deploy/backup-alert-db.sh
+            val() { grep -E "^$1=" "$ENVF" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d "\"' \r" || true; }
+            PGU=$(val POSTGRES_USER); PGU=${PGU:-stockalertapp}
+            PGD=$(val POSTGRES_DB); PGD=${PGD:-stockalertapp}
+            q() { docker exec -e PGOPTIONS="-c statement_timeout=300000" stockalert-postgres \
+                    psql -X -At -F ' | ' -U "$PGU" -d "${2:-$PGD}" -c "$1"; }
+            # The tables whose rows the dump leaves out (the script's list; FMP can give them again).
+            PRICE_TABLES=" daily_prices weekly_prices monthly_prices hourly_prices dividends "
+            # Every other table's exact row count, as "table | rows", for the restore check.
+            counts() {
+              for t in $(q "select tablename from pg_tables where schemaname = 'public' order by 1" "$1"); do
+                case "$PRICE_TABLES" in *" $t "*) echo "$t | (rows not dumped)"; continue ;; esac
+                echo "$t | $(q "select count(*) from public.\"$t\"" "$1")"
+              done
+            }
+            dumps() {
+              h "nightly dumps in $NB"
+              if [ -d "$NB" ]; then
+                n=$(ls -1 "$NB"/alert-db-*.dump 2>/dev/null | wc -l)
+                echo "dumps: $n, total $(du -sh "$NB" | cut -f1)"
+                newest=$(ls -1t "$NB"/alert-db-*.dump 2>/dev/null | head -1 || true)
+                [ -n "$newest" ] && echo "newest: $(basename "$newest"), $(du -h "$newest" | cut -f1)"
+              else
+                echo "none yet ($NB doesn't exist)"
+              fi
+              [ -f /var/log/stockalert-db-backup.log ] && { echo "log, last 5 lines:"; tail -5 /var/log/stockalert-db-backup.log; } || true
+            }
+            echo "action: $ACTION"
+            case "$ACTION" in
+              status)
+                h "cron"
+                echo "cron service: $(systemctl is-active cron 2>/dev/null || systemctl is-active crond 2>/dev/null || echo unknown)"
+                echo "entry: $( [ -f /etc/cron.d/stockalert-db-backup ] && sed -n '/^[0-9*]/p' /etc/cron.d/stockalert-db-backup || echo 'not installed')"
+                echo "other cron files that mention pg_dump: $(grep -l pg_dump /etc/cron.d/* /etc/cron.daily/* /var/spool/cron/crontabs/* 2>/dev/null | grep -v stockalert-db-backup | wc -l)"
+                echo "/etc/cron.d holds: $(ls /etc/cron.d 2>/dev/null | tr '\n' ' ')"
+                echo "script on the box: $( [ -f "$SCRIPT" ] && echo yes || echo 'not yet (comes with the deploy)')"
+                h "other backups under /opt/backups"
+                for d in /opt/backups/*/ /opt/backups/*/*/; do [ -d "$d" ] && echo "$d: $(ls -1 "$d" | wc -l) files, $(du -sh "$d" | cut -f1)"; done 2>/dev/null || true
+                dumps
+                h "tables (rows estimated, total size with indexes), largest first"
+                q "select c.relname, c.reltuples::bigint, pg_size_pretty(pg_total_relation_size(c.oid))
+                   from pg_class c join pg_namespace n on n.oid = c.relnamespace
+                   where n.nspname = 'public' and c.relkind = 'r' order by pg_total_relation_size(c.oid) desc"
+                q "select 'database', pg_size_pretty(pg_database_size(current_database()))"
+                df -h / | tail -1 | awk '{print "disk: size " $2 ", used " $3 ", free " $4 " (" $5 " used)"}'
+                ;;
+              run)
+                [ -f "$SCRIPT" ] || { echo "::error::$SCRIPT isn't on the box yet"; exit 1; }
+                start=$(date +%s)
+                sh "$SCRIPT"
+                echo "took $(( $(date +%s) - start )) s"
+                dumps
+                ;;
+              restore-check)
+                newest=$(ls -1t "$NB"/alert-db-*.dump 2>/dev/null | head -1 || true)
+                [ -n "$newest" ] || { echo "::error::no dump in $NB"; exit 1; }
+                h "restoring $(basename "$newest") into a throwaway database"
+                R=restore_check_$(date +%s)
+                docker exec stockalert-postgres createdb -U "$PGU" "$R"
+                trap 'docker exec stockalert-postgres dropdb -U "$PGU" --if-exists "$R" || true' EXIT
+                start=$(date +%s)
+                docker exec -i stockalert-postgres pg_restore -U "$PGU" -d "$R" --no-owner --no-privileges --exit-on-error < "$newest"
+                echo "restored in $(( $(date +%s) - start )) s"
+                counts "$R" > /tmp/restore-counts.txt
+                counts "$PGD" > /tmp/live-counts.txt
+                h "rows: restored vs live (live may have moved on since the dump)"
+                join -t '|' -a 1 -a 2 -e 'missing' -o 0,1.2,2.2 <(sort /tmp/restore-counts.txt) <(sort /tmp/live-counts.txt) \
+                  | awk -F'|' '{ printf "%-34s restored %12s   live %12s\n", $1, $2, $3 }'
+                missing=$(awk -F' [|] ' 'NR==FNR { r[$1]=1; next } !($1 in r)' /tmp/restore-counts.txt /tmp/live-counts.txt | wc -l)
+                echo "tables live but not restored: $missing"
+                rm -f /tmp/restore-counts.txt /tmp/live-counts.txt
+                [ "$missing" -eq 0 ] || { echo "::error::the dump lacks tables"; exit 1; }
+                ;;
+              *) echo "unknown action"; exit 1 ;;
+            esac
+          REMOTE
