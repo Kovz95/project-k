@@ -23,6 +23,10 @@ jobs:
           SSHOPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
           sshpass -e ssh $SSHOPTS "$VUSER@$VHOST" 'bash -s' <<'REMOTE'
             set -uo pipefail
+            # viz's log goes into this (public) workflow log through scrub: a name in an /api/ path, a quoted string
+            # or a ticker-shaped word (capitals, optional market suffix) becomes "…", since any of them can name a
+            # ticker, an alert or a portfolio.
+            scrub() { sed -E 's#(/api/[a-z0-9/_-]*/)[^ /?"]+#\1…#g; s/"[^"]{1,200}"/"…"/g; s/\b[A-Z][A-Z0-9]{0,5}([.-][A-Z0-9]{1,4})?\b/…/g'; }
             echo "════ uptime / load ════"; uptime
             echo; echo "════ memory ════"; free -m
             echo; echo "════ disk ════"; df -h / | tail -1
@@ -31,9 +35,9 @@ jobs:
             docker inspect -f 'started {{.State.StartedAt}}  restarts {{.RestartCount}}  health {{.State.Health.Status}}  oom-killed {{.State.OOMKilled}}' stockalert-viz 2>/dev/null || echo "(no stockalert-viz container)"
             docker stats --no-stream --format '{{.Name}}  cpu {{.CPUPerc}}  mem {{.MemUsage}}' stockalert-viz 2>/dev/null || true
             echo; echo "════ viz errors since the last deploy (last 60) ════"
-            docker logs stockalert-viz 2>&1 | grep -v "\] GET /\|\] POST /" | grep -iE "error|failed|exception|unhandled" | tail -60 || true
+            docker logs stockalert-viz 2>&1 | grep -v "\] GET /\|\] POST /" | grep -iE "error|failed|exception|unhandled" | tail -60 | scrub || true
             echo; echo "════ viz log, request lines left out (last 30) ════"
-            docker logs --tail 400 stockalert-viz 2>&1 | grep -v "\] GET /\|\] POST /" | tail -30 || true
+            docker logs --tail 400 stockalert-viz 2>&1 | grep -v "\] GET /\|\] POST /" | tail -30 | scrub || true
             echo; echo "════ pm2 list (other apps; viz left pm2 in P8) ════"; pm2 list
             echo; echo "════ kernel OOM / kills (last 12h) ════"
             journalctl -k --since "12 hours ago" 2>/dev/null | grep -iE "oom|out of memory|killed process" | tail -20 || echo "(none)"
@@ -48,14 +52,14 @@ jobs:
             echo; echo "════ yield-corr (integrated in reit-viz: /api/yc/*, data/modes/<mode>/yield-corr/data.json) ════"
             cat /opt/reit-viz/data/active-mode.json 2>/dev/null; ls -la /opt/reit-viz/data/modes/*/yield-corr/ 2>/dev/null || echo "(no yield-corr data dir)"
             curl -s --max-time 8 http://127.0.0.1:3000/api/yc/health || echo "(health endpoint unreachable)"; echo
-            docker logs stockalert-viz 2>&1 | grep -i "\[yc\]" | tail -8 || true
+            docker logs stockalert-viz 2>&1 | grep -i "\[yc\]" | tail -8 | scrub || true
 
             echo; echo "════ scan prewarm (last 25) ════"
-            docker logs stockalert-viz 2>&1 | grep "\[prewarm\]" | tail -25 || true
+            docker logs stockalert-viz 2>&1 | grep "\[prewarm\]" | tail -25 | scrub || true
             echo; echo "════ data writes (last 15) ════"
-            docker logs stockalert-viz 2>&1 | grep -i "data written\|\[data-write\]\|\[price-extension\]\|\[upload\]" | tail -15 || true
+            docker logs stockalert-viz 2>&1 | grep -i "data written\|\[data-write\]\|\[price-extension\]\|\[upload\]" | tail -15 | scrub || true
             echo; echo "════ screen alerts (last 40) ════"
-            docker logs stockalert-viz 2>&1 | grep "\[alerts\]" | tail -40 || true
+            docker logs stockalert-viz 2>&1 | grep "\[alerts\]" | tail -40 | scrub || true
 
             echo; echo "════ FMP key fingerprint (sha256[0:10], never the key) ════"
             KEY=$(grep -E '^FMP_API_KEY=' /opt/reit-viz/.env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"'"'"' \r')
