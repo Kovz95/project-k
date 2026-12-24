@@ -446,6 +446,12 @@ first line still names the Next file they came from. How it fits together:
   `.github/workflows/verify-prod.yml` does it with the `VIZ_LOGIN_PASSWORD`
   secret: `login`, `read` (get/list/search only) or `checker`. Tests:
   `npx tsx reit-viz/scripts/auth.test.ts`.
+  The repository is public, so every workflow log is: a check `verify-prod.yml` runs prints counts, kinds and the
+  symbols the script names itself, never a ticker, company, portfolio, alert or basket name, condition or saved key
+  from the data. It does that through `reit-viz/scripts/ci-redact.ts` (`names`, `hidden`, `scrub` for error texts,
+  `route` for URLs, `numbersOf`, `safeJson`); `SHOW_NAMES=1`, never set in CI, prints them on your own machine
+  (2026-12-24, PR #159: the checker, the universe, short-interest and valuation checks had printed them). `what=read`
+  prints an action's whole answer, so it is for actions whose answer holds no names.
 - **Global Universe ↔ the alert price database** (`reit-viz/docs/universe-sync-plan.md`):
   the alert DB's `stock_metadata` decides which companies the Global Universe
   lists. `server/universeSync.ts` joins the mode's static file with the listings

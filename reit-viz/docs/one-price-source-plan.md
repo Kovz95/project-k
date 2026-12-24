@@ -776,6 +776,23 @@ Each step follows the usual pattern:
        - the checker 167/167, the research probe 18/18.
      - Every check had 0 artifacts.
      - Left: the 12 held names, decided in Data Management. To undo the switch: `what=bars action=workbook-off`.
+     - **Every name on FMP's prices (2026-12-24, asked: "switch to FMP for all of them").** That morning 61 passed and
+       11 were held (5 with a step), none decided.
+       - "Use FMP's prices" was recorded for all 11: one from the panel, ten through CI.
+       - The 6 without a step moved on the next price update: 67 pass.
+       - PR #158 let a step move, its valuations kept at the workbook's level on each side (`level`, above). Deployed
+         20:32 UTC; the next update rebuilt all 72, 0 held, 275,148 workbook days on the store's bars, 6 kept.
+       - The 5 steps' levels:
+         - 4 before 2021-03: 1.42, 1.36, 1.37 (the workbook's close above FMP's: a spin-off FMP adjusted) and 0.395
+           (FMP's 2010 bars unadjusted for a split);
+         - one after: 0.929;
+         - all 1.00 after their step.
+       - (P/x × estimate) ÷ close equals the level on each side for every one of them. So the multiples didn't move
+         at the step, and since it they are FMP's close ÷ the workbook's estimate like any other name.
+       - Charts draws FMP's bars for them, the 2010 split's gap included, as the alerts read them.
+       - After: `what=valuation` 8/8, `onesource` agrees, the checker 167/167.
+       - A decision a run reads late waits for the next run: a run started by one POST reads the decision file once,
+         after loading the alert bars (the first run read 3 of 10).
    - **Part 2, measured (2026-12-19): nothing to move.** The axis is already FMP's days for the workbook names.
      - It has 4,268 days, 2009-12-31 to 2026-12-18; FMP has 4,267 in that span. The one extra is 2009-12-31, the
        axis's first day, before the hub's 2010 start.
