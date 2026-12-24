@@ -111,6 +111,27 @@ jobs:
             docker logs stockalert-worker 2>&1 | grep '"msg":"daily FMP fetch"' | \
               sed -E 's/.*"tail":([0-9]+).*"whole_history":([0-9]+).*"failed":([0-9]+).*/\1 \2 \3 &/' | \
               awk '{n++; a+=$1; c+=$2; d+=$3; if (match($0, /"stopped":[0-9]+/)) s+=substr($0, RSTART+10, RLENGTH-10)} END {print n+0, "lines,", a+0, "tail,", c+0, "whole,", d+0, "failed,", s+0, "stopped"}'
+            # revised_periods.go (#148): after each daily job, the finished weeks and months whose days FMP revised.
+            # Time and exchange only: a failure's error text can name a ticker.
+            h "worker log: weeks and months rewritten after revised days (time UTC | exchange | weeks | months), last 4 days"
+            docker logs --since 96h stockalert-worker 2>&1 | grep '"msg":"rebuilt weeks and months whose days were revised"' | \
+              awk '{t=e=w=m=""; if (match($0, /"time":"[^"]+"/)) t=substr($0, RSTART+8, 16); if (match($0, /"exchange":"[^"]+"/)) e=substr($0, RSTART+12, RLENGTH-13);
+                    if (match($0, /"weeks":[0-9]+/)) w=substr($0, RSTART+8, RLENGTH-8); if (match($0, /"months":[0-9]+/)) m=substr($0, RSTART+9, RLENGTH-9); print t " | " e " | " w " | " m}' | tail -120
+            echo "failed (time UTC | exchange):"
+            docker logs --since 96h stockalert-worker 2>&1 | grep '"msg":"rebuilding weeks and months after revised days failed"' | \
+              awk '{t=e=""; if (match($0, /"time":"[^"]+"/)) t=substr($0, RSTART+8, 16); if (match($0, /"exchange":"[^"]+"/)) e=substr($0, RSTART+12, RLENGTH-13); print t " | " e}' | tail -40
+            # A stored week whose volume isn't the sum of its days' (the one period rule sums them, Monday to Sunday,
+            # stamped Friday), in the last 45 days, by week and listing exchange, with when its days last changed and when
+            # the week was last written (updated_at moves only when a bar's values change). Counts and times only.
+            h "stored weeks whose volume isn't their days' sum, last 45 days (week | exchange | weeks | a day changed after the week | week written, oldest..newest | days changed, oldest..newest)"
+            q "with w as (select wp.ticker, wp.week_ending, coalesce(wp.volume, 0) wvol, wp.updated_at wat, coalesce(s.exchange, '(no listing)') ex
+                 from weekly_prices wp left join stock_metadata s on s.symbol = wp.ticker where wp.week_ending >= current_date - 45),
+               d as (select w.ticker, w.week_ending, sum(coalesce(dp.volume, 0)) dvol, max(dp.updated_at) dat
+                 from w join daily_prices dp on dp.ticker = w.ticker and dp.date between w.week_ending - 4 and w.week_ending + 2 group by 1, 2)
+               select w.week_ending, w.ex, count(*), count(*) filter (where d.dat > w.wat),
+                      to_char(min(w.wat) at time zone 'UTC', 'MM-DD HH24:MI') || '..' || to_char(max(w.wat) at time zone 'UTC', 'MM-DD HH24:MI'),
+                      to_char(min(d.dat) at time zone 'UTC', 'MM-DD HH24:MI') || '..' || to_char(max(d.dat) at time zone 'UTC', 'MM-DD HH24:MI')
+               from w join d using (ticker, week_ending) where w.wvol <> d.dvol group by 1, 2 order by 1, 2"
             h "worker log: warnings and errors by message (count)"
             docker logs stockalert-worker 2>&1 | grep -E '"level":"(WARN|ERROR)"' | grep -o '"msg":"[^"]*"' | sort | uniq -c | sort -rn | head -15 || true
           REMOTE
