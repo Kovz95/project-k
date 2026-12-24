@@ -124,14 +124,14 @@ jobs:
             # stamped Friday), in the last 45 days, by week and listing exchange, with when its days last changed and when
             # the week was last written (updated_at moves only when a bar's values change). Counts and times only.
             h "stored weeks whose volume isn't their days' sum, last 45 days (week | exchange | weeks | a day changed after the week | week written, oldest..newest | days changed, oldest..newest)"
-            q "with w as (select wp.ticker, wp.week_ending, coalesce(wp.volume, 0) wvol, wp.updated_at wat, coalesce(s.exchange, '(no listing)') ex
-                 from weekly_prices wp left join stock_metadata s on s.symbol = wp.ticker where wp.week_ending >= current_date - 45),
-               d as (select w.ticker, w.week_ending, sum(coalesce(dp.volume, 0)) dvol, max(dp.updated_at) dat
-                 from w join daily_prices dp on dp.ticker = w.ticker and dp.date between w.week_ending - 4 and w.week_ending + 2 group by 1, 2)
-               select w.week_ending, w.ex, count(*), count(*) filter (where d.dat > w.wat),
+            q "with d as (select ticker, date_trunc('week', date)::date + 4 we, sum(coalesce(volume, 0)) dvol, max(updated_at) dat
+                 from daily_prices where date >= current_date - 52 group by 1, 2),
+               w as (select ticker, week_ending we, coalesce(volume, 0) wvol, updated_at wat from weekly_prices where week_ending >= current_date - 45)
+               select w.we, coalesce(s.exchange, '(no listing)'), count(*), count(*) filter (where d.dat > w.wat),
                       to_char(min(w.wat) at time zone 'UTC', 'MM-DD HH24:MI') || '..' || to_char(max(w.wat) at time zone 'UTC', 'MM-DD HH24:MI'),
                       to_char(min(d.dat) at time zone 'UTC', 'MM-DD HH24:MI') || '..' || to_char(max(d.dat) at time zone 'UTC', 'MM-DD HH24:MI')
-               from w join d using (ticker, week_ending) where w.wvol <> d.dvol group by 1, 2 order by 1, 2"
+               from w join d using (ticker, we) left join stock_metadata s on s.symbol = w.ticker
+               where w.wvol <> d.dvol group by 1, 2 order by 1, 2"
             h "worker log: warnings and errors by message (count)"
             docker logs stockalert-worker 2>&1 | grep -E '"level":"(WARN|ERROR)"' | grep -o '"msg":"[^"]*"' | sort | uniq -c | sort -rn | head -15 || true
           REMOTE
