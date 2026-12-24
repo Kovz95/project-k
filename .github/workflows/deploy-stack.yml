@@ -308,6 +308,10 @@ jobs:
             docker-compose build
 
             step "5. start"
+            # viz's log in this (public) workflow log: no request lines, and no name in an /api/ path, since both
+            # can carry a ticker.
+            viz_log() { docker logs --tail "$1" stockalert-viz 2>&1 | grep -v -E '\] (GET|POST|PUT|PATCH|DELETE) /' \
+              | sed -E 's#(/api/[a-z0-9/_-]*/)[^ /?"]+#\1…#g' || true; }
             viz_up() { # /healthz on the published port, up to 3 minutes
               for i in $(seq 1 60); do
                 [ "$(curl -s -o /dev/null -m 5 -w '%{http_code}' http://127.0.0.1:3000/healthz || true)" = 200 ] && return 0
@@ -332,13 +336,13 @@ jobs:
             if ! docker-compose up -d --remove-orphans; then
               echo "::error::docker-compose up failed"
               docker-compose ps
-              docker logs --tail 40 stockalert-viz 2>&1 || true
+              viz_log 40
               back_to_prev
               exit 1
             fi
             if ! viz_up; then
               echo "::error::viz didn't answer /healthz within 3 minutes"
-              docker logs --tail 60 stockalert-viz 2>&1 || true
+              viz_log 60
               back_to_prev
               exit 1
             fi
@@ -351,7 +355,7 @@ jobs:
             docker exec stockalert-viz node -e "require('net').connect(8081,'envoy').on('connect',()=>{console.log('viz -> envoy:8081 reachable');process.exit(0)}).on('error',e=>{console.log('viz -> envoy:8081 FAILED: '+e.message);process.exit(1)})"
             docker exec stockalert-viz python3 -c "import sys; sys.path.insert(0, '/app/scripts'); import numpy, pyxlsb, openpyxl, python_calamine, fast_xlsb, fast_xlsb_c; print('workbook parsers load (numpy', numpy.__version__ + ', biff12 .so files)')"
             echo "pm2: $(pm2 jlist 2>/dev/null | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{console.log(JSON.parse(s.slice(s.indexOf('['))).map(p=>p.name+'='+p.pm2_env.status).join(' ')||'(none)')}catch{console.log('?')}})")"
-            echo "── viz log (last 25 lines)"; docker logs --tail 25 stockalert-viz 2>&1
+            echo "── viz log (last 25 lines, request lines left out)"; viz_log 25
           REMOTE
           echo "Deploy complete."
 
