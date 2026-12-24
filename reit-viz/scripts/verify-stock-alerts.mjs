@@ -25,6 +25,7 @@ import { createRequire } from "module";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { hidden, names, route, safeJson, scrub, SHOW_NAMES } from "./ci-redact.ts";
 const require = createRequire(process.env.PUPPETEER_DIR || "C:/Users/NickK/AppData/Roaming/npm/node_modules/");
 const puppeteer = require("puppeteer-core");
 
@@ -1022,7 +1023,8 @@ try {
   await page.goto(vizUrl("/alerts"), { waitUntil: "domcontentloaded" });
   await waitFor(page, async () => !!(await page.$('tbody [data-testid="sa-open-in-charts"]')), 60000, "alert row chart link");
   const fromRow = await openFrom('tbody [data-testid="sa-open-in-charts"]', "Alerts");
-  check(`Alerts row "Open in Charts" opens ${fromRow.ticker || "its ticker"} on Charts`, fromRow.ok, fromRow.banner);
+  // The row's ticker and the banner are yours: named only with SHOW_NAMES (ci-redact.ts; the log is public).
+  check(`Alerts row "Open in Charts" opens ${SHOW_NAMES && fromRow.ticker ? fromRow.ticker : "its ticker"} on Charts`, fromRow.ok, hidden(fromRow.banner));
 
   // "Create alert" on Charts: Add Alert opens with that symbol, and the pre-fill clears the URL.
   const createBtn = await page.$('[data-testid="charts-create-alert"]');
@@ -1031,7 +1033,7 @@ try {
     !!createBtn &&
     (await waitFor(page, () => page.evaluate(() => location.hash === "#/stock-alerts/alerts/add" && location.search === "" && /Selected: \S+ - /.test(document.body.innerText)), 60000, "add alert pre-filled"));
   const selected = await page.evaluate(() => /Selected: ([^\n]+)/.exec(document.body.innerText)?.[1] ?? "");
-  check(`Charts "Create alert" opens Add Alert with ${fromRow.ticker || "the symbol"}`, prefilled && selected.toUpperCase().startsWith(`${fromRow.ticker.split("/")[0]} - `), selected || "nothing selected");
+  check(`Charts "Create alert" opens Add Alert with ${SHOW_NAMES && fromRow.ticker ? fromRow.ticker : "the symbol"}`, prefilled && selected.toUpperCase().startsWith(`${fromRow.ticker.split("/")[0]} - `), selected ? hidden(selected) : "nothing selected");
 
   // "Open in Charts" on an inbox card, when the Starred view has one (no other view is opened: it would mark alerts read).
   await page.goto(vizUrl("/inbox?view=starred"), { waitUntil: "domcontentloaded" });
@@ -1039,7 +1041,7 @@ try {
   await sleep(2000);
   if (await page.$('[data-inbox-card] [data-testid="sa-open-in-charts"]')) {
     const fromCard = await openFrom('[data-inbox-card] [data-testid="sa-open-in-charts"]', "Inbox");
-    check(`Inbox card "Open in Charts" opens ${fromCard.ticker} on Charts`, fromCard.ok, fromCard.banner);
+    check(`Inbox card "Open in Charts" opens ${SHOW_NAMES ? fromCard.ticker : "its ticker"} on Charts`, fromCard.ok, hidden(fromCard.banner));
   } else console.log("  (no starred alert: the inbox card's chart link isn't checked)");
 
   // ── Inbox timeframe colours (docs/inbox-timeframe-colors-plan.md) ──
@@ -1307,7 +1309,7 @@ try {
     note: document.querySelector('[data-testid="breadth-unmatched"]')?.textContent ?? "",
     query: location.search,
   }));
-  check("Breadth: ?universe=book opens the book and drops the query", bookReady && bookView.picker === "book:all" && bookView.query === "", JSON.stringify(bookView));
+  check("Breadth: ?universe=book opens the book and drops the query", bookReady && bookView.picker === "book:all" && bookView.query === "", safeJson(bookView));
   await page.evaluate(() => localStorage.removeItem("stock-alerts:breadth:v1"));
 
   {
@@ -1321,8 +1323,15 @@ try {
     check("Signal Performance: the signals add up to the total", !table.error && table.rows.length > 0 && addUp === table.total.fired, table.error ?? `${table.rows.length} signals, ${addUp} fires, total ${table.total.fired}`);
     check("Signal Performance: every return and t value is a number or blank", !table.error && table.rows.every((r) => r.stats.every((h) => [h.ret, h.edge, h.t, h.beat].every((v) => v === null || Number.isFinite(v)))), table.error ?? "");
     const verdictOf = (rows) => (rows ?? []).filter((r) => !r.retired).map((r) => `${r.id}: ${r.verdict}`).sort().join("; ");
-    check("Dashboard and Signal Performance give each signal the same verdict", !dashSignals.error && verdictOf(dashSignals.rows) === verdictOf(table.rows), dashSignals.error ?? `${verdictOf(dashSignals.rows)} / ${verdictOf(table.rows)}`);
-    console.log(`  (record: ${JSON.stringify(table.firstDay)}, prices to ${table.pricesTo}, replay ${table.replayReady ? "ready" : "still running"}; ${table.headline?.text})`);
+    // A signal's id is its timeframe and condition: in the log, the number of signals and of each verdict only.
+    const verdictCounts = (rows) => {
+      const n = {};
+      for (const r of (rows ?? []).filter((x) => !x.retired)) n[r.verdict] = (n[r.verdict] ?? 0) + 1;
+      return `${Object.values(n).reduce((a, b) => a + b, 0)} signals (${Object.entries(n).map(([v, c]) => `${v} ${c}`).join(", ")})`;
+    };
+    const same = verdictOf(dashSignals.rows) === verdictOf(table.rows);
+    check("Dashboard and Signal Performance give each signal the same verdict", !dashSignals.error && same, dashSignals.error ? scrub(dashSignals.error) : SHOW_NAMES ? `${verdictOf(dashSignals.rows)} / ${verdictOf(table.rows)}` : `${verdictCounts(dashSignals.rows)} / ${verdictCounts(table.rows)}${same ? "" : ", not the same"}`);
+    console.log(`  (record: ${JSON.stringify(table.firstDay)}, prices to ${table.pricesTo}, replay ${table.replayReady ? "ready" : "still running"}; headline ${table.headline?.text ? hidden(table.headline.text) : "none"})`);
     const one = (table.rows ?? []).find((r) => r.fired > 0);
     if (one) {
       const d = await callRead("signal-actions", "getSignalDetail", [one.id, q, one.judged.days]).catch((e) => ({ error: e.message }));
@@ -1330,18 +1339,18 @@ try {
       check("Signal Performance: most fires have a direction", !d.error && d.byTrend.every((t) => t.unknown <= d.totalTriggers / 2), d.error ?? "");
       await page.goto(vizUrl(`/alerts/performance?signal=${encodeURIComponent(one.id)}`), { waitUntil: "domcontentloaded" });
       const opened = await waitFor(page, () => page.evaluate(() => !!document.querySelector('[data-testid="signal-detail"] [data-testid="signal-trends"]')), 120000, "signal detail");
-      check(`Signal Performance: ?signal= opens ${one.label}`, opened && (await textOf(page, '[data-testid="signal-detail"]')).includes(one.label));
+      check(`Signal Performance: ?signal= opens ${SHOW_NAMES ? one.label : "its signal"}`, opened && (await textOf(page, '[data-testid="signal-detail"]')).includes(one.label));
     }
 
     // ── Direction Ranks: the page shows the hourly job's lists ──
     // Opening a group asks the server to keep it up to date; that is a write, refused here.
     const dir = await callRead("direction-actions", "getDirectionRanks", ["alerts"]).catch((e) => ({ error: e.message }));
     const lists = dir.data?.lists;
-    check("Direction Ranks: the names with alerts have lists", !dir.error && !!lists && lists.names.length > 1, dir.error ?? JSON.stringify(dir.last));
+    check("Direction Ranks: the names with alerts have lists", !dir.error && !!lists && lists.names.length > 1, dir.error ? scrub(dir.error) : safeJson(dir.last));
     if (lists) {
       const n = lists.names.length;
       check("Direction Ranks: every pair is there, every score is within ±100", lists.p.every((c) => c.length === (n * (n - 1)) / 2) && [...lists.s, ...lists.p].every((c) => c.every((v) => v === null || Math.abs(v) <= 100)), `${n} names, ${lists.p[0]?.length} pairs`);
-      console.log(`  (bars: ${JSON.stringify(lists.bars)}, made ${dir.data.madeAt}, dropped ${dir.data.dropped.map((d) => `${d.t}: ${d.why}`).join("; ") || "none"}, next ${dir.nextAt})`);
+      console.log(`  (bars: ${JSON.stringify(lists.bars)}, made ${dir.data.madeAt}, dropped ${SHOW_NAMES ? dir.data.dropped.map((d) => `${d.t}: ${d.why}`).join("; ") || "none" : names(dir.data.dropped)}, next ${dir.nextAt})`);
       const age = Date.now() - Date.parse(dir.data.madeAt);
       check("Direction Ranks: no older than a long weekend", age < 4.5 * 86_400_000, `${(age / 3_600_000).toFixed(1)} h`);
       await page.goto(vizUrl("/direction"), { waitUntil: "domcontentloaded" });
@@ -1640,15 +1649,15 @@ try {
 
   // "Failed to load resource" lines are reported through badResponses instead.
   const relevant = consoleErrors.filter((e) => !/favicon|ERR_BLOCKED_BY_CLIENT|net::ERR_FAILED|Failed to load resource/.test(e));
-  check("no console errors", relevant.length === 0, relevant.slice(0, 5).join(" | "));
+  check("no console errors", relevant.length === 0, relevant.slice(0, 5).map((e) => scrub(e)).join(" | "));
   const ours = badResponses.filter((r) => /\/api\/sa\/|stock-alerts/.test(r));
-  check("no failed requests from the section", ours.length === 0, ours.slice(0, 5).join(" | "));
-  if (badResponses.length) console.log(`  other failed requests (viz's own): ${[...new Set(badResponses)].slice(0, 8).join(", ")}`);
+  check("no failed requests from the section", ours.length === 0, ours.slice(0, 5).map(route).join(" | "));
+  if (badResponses.length) console.log(`  other failed requests (viz's own): ${[...new Set(badResponses.map(route))].slice(0, 8).join(", ")}`);
   check("no failed /api/sa calls", saFailures.length === 0, saFailures.slice(0, 5).join(" | "));
   // Opening Direction Ranks asks the server to bring a late list up to date: expected just after a candle ends.
   const saRefused = refused.filter((r) => r.includes("/api/sa/") && !r.includes("followDirectionRanks"));
-  check("no unexpected /api/sa calls", saRefused.length === 0, saRefused.join(" | "));
-  if (refused.length) console.log(`  refused (viz's own non-GET calls, expected in a guarded run): ${[...new Set(refused)].slice(0, 8).join(", ")}`);
+  check("no unexpected /api/sa calls", saRefused.length === 0, saRefused.map(route).join(" | "));
+  if (refused.length) console.log(`  refused (viz's own non-GET calls, expected in a guarded run): ${[...new Set(refused.map(route))].slice(0, 8).join(", ")}`);
 
   const alertsAfter = (await callRead("alert-actions", "listAlertsPaginated", [1, 1])).totalCount;
   check("no alerts created or deleted", alertsBefore === alertsAfter, `${alertsBefore} before, ${alertsAfter} after`);

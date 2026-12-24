@@ -8,6 +8,7 @@
 //
 //   VIZ_PASSWORD=… npx tsx --tsconfig tsconfig.json scripts/ranks-harsi-check.ts <vizBase>
 import { engineOnNode } from "../server/engine";
+import { route } from "./ci-redact.ts";
 
 const READ_POSTS = new Set(["/api/harsi-setup"]);
 
@@ -138,7 +139,7 @@ async function main() {
 
   const after = await stores();
   const changed = [...new Set([...before.keys(), ...after.keys()])].filter((k) => before.get(k) !== after.get(k));
-  say(`read POSTs: ${[...posts].map(([p, c]) => `${p} ×${c}`).join(", ") || "none"}; refused: ${refused.length} (${[...new Set(refused)].join(", ")})`);
+  say(`read POSTs: ${[...posts].map(([p, c]) => `${p} ×${c}`).join(", ") || "none"}; refused: ${refused.length} (${[...new Set(refused.map(route))].join(", ")})`);
   check("saved state unchanged (kv and workspaces)", changed.length === 0 && refused.length === 0, `${before.size} → ${after.size}, ${changed.length} changed`);
   say(fails ? `${fails} FAILED` : "all passed");
   process.exit(fails ? 1 : 0);

@@ -21,6 +21,7 @@ import { createRequire } from "module";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { names, numbersOf, safeJson, SHOW_NAMES } from "./ci-redact.ts";
 
 const BASE = (process.argv[2] || "https://45-63-20-126.sslip.io").replace(/\/$/, "");
 const OUT = process.env.VERIFY_OUT || path.join(os.tmpdir(), "verify-finra-si");
@@ -67,8 +68,9 @@ const check = (name, ok, detail = "") => {
   results.push({ name, ok, detail });
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `  — ${detail}` : ""}`);
 };
-const info = (label, v) => console.log(`      ${label}: ${typeof v === "string" ? v : JSON.stringify(v)}`);
-const short = (xs, n = 12) => (xs.length > n ? `${xs.slice(0, n).join(", ")} … (+${xs.length - n})` : xs.join(", "));
+const info = (label, v) => console.log(`      ${label}: ${typeof v === "string" ? v : safeJson(v)}`);
+// Counts only in CI (ci-redact.ts): the log is public.
+const short = names;
 
 // SI_ONLY=page: the page alone (its scans stay cold, as after a restart); SI_ONLY=server: no browser.
 const ONLY = process.env.SI_ONLY || (process.env.SERVER_ONLY === "1" ? "server" : "");
@@ -142,7 +144,7 @@ if (ONLY !== "page") {
     }).then(async (r) => (r.status === 204 ? [] : r.ok ? r.json() : Promise.reject(new Error(`FINRA ${r.status}`)))).catch((e) => ({ error: e.message }));
     if (rows.error) check("spot check: FINRA's API answers", false, rows.error);
     else {
-      for (const t of picks) {
+      for (const [k, t] of picks.entries()) {
         const reps = rows.filter((r) => r.symbolCode === sym(t)).sort((a, b) => String(b.settlementDate).localeCompare(String(a.settlementDate)));
         const shares = latest[t]?.["Shares Short (FINRA)"];
         const dtc = latest[t]?.["Days to Cover (FINRA)"];
@@ -150,9 +152,10 @@ if (ONLY !== "page") {
         // The table shows the latest report published by the axis end: one of FINRA's last two.
         const hit = reps.slice(0, 2).find((r) => r.currentShortPositionQuantity === shares);
         check(
-          `spot ${t}: shares short and days to cover match a recent FINRA report`,
+          `spot ${SHOW_NAMES ? t : k + 1}: shares short and days to cover match a recent FINRA report`,
           !!hit && (hit.daysToCoverQuantity == null || dtc == null || Math.abs(hit.daysToCoverQuantity - dtc) < 0.011),
-          `viz ${shares} / ${dtc} d · FINRA ${reps.slice(0, 2).map((r) => `${String(r.settlementDate).slice(0, 10)} ${r.currentShortPositionQuantity} / ${r.daysToCoverQuantity} d`).join(" · ") || "none"} · % ${pct ?? "—"}`,
+          SHOW_NAMES ? `viz ${shares} / ${dtc} d · FINRA ${reps.slice(0, 2).map((r) => `${String(r.settlementDate).slice(0, 10)} ${r.currentShortPositionQuantity} / ${r.daysToCoverQuantity} d`).join(" · ") || "none"} · % ${pct ?? "—"}`
+            : `${reps.length ? `in FINRA's report of ${String(reps[0].settlementDate).slice(0, 10)}` : "in none of FINRA's last reports"}; % ${pct == null ? "missing" : "set"}`,
         );
       }
     }
@@ -253,7 +256,7 @@ if (ONLY !== "server") {
     check("L5 FINRA source fills every column", fi.f.rows > 0 && blank.length === 0, `${fi.f.rows} rows after ${fi.secs}s · ${fi.f.cols.map((c) => `${c.h} ${c.n}`).join(" · ")}${blank.length ? ` · blank: ${blank.join(", ")}` : ""}`);
     await page.screenshot({ path: path.join(OUT, "si-finra.png") });
     if (fi.f.note) info("empty note", fi.f.note);
-    if (fi.f.coverage) info("coverage line", fi.f.coverage);
+    if (fi.f.coverage) info("coverage line (its numbers)", numbersOf(fi.f.coverage));
 
     // Back to Workbook and to FINRA again: both answers should now come from the cache.
     await page.click('[data-testid="si-source-workbook"]');

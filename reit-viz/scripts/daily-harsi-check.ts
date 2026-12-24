@@ -7,6 +7,7 @@
 //
 //   VIZ_PASSWORD=… npx tsx --tsconfig tsconfig.json scripts/daily-harsi-check.ts <vizBase>
 import { engineOnNode } from "../server/engine";
+import { route, scrub } from "./ci-redact.ts";
 
 const READ_POSTS = new Set(["/api/yahoo-prices/bars", "/api/harsi-setup"]);
 
@@ -80,7 +81,7 @@ async function main() {
   say(`mode ${mode}; ${n} names asked, ${rows.length} ranked on ${last.date} (${last.kind}), ${out.dropped.length} left out`);
   const why = new Map<string, number>();
   for (const d of out.dropped) { const w = d.why.replace(/\d{4}-\d{2}-\d{2}/g, "<date>").replace(/\d+ days/g, "<n> days"); why.set(w, (why.get(w) ?? 0) + 1); }
-  for (const [w, c] of why) say(`  left out: ${c} × ${w}`);
+  for (const [w, c] of why) say(`  left out: ${c} × ${scrub(w, 120)}`);
   say(`lists: ${out.runs.length} (${out.runs[0].date} … ${last.date}); pairs on the newest ${last.pairs.toLocaleString()}`);
   say(`time: ${secs.toFixed(0)} s (load ${(out.ms.load / 1000).toFixed(0)} s, score incl. candles ${(out.ms.score / 1000).toFixed(0)} s, record and test ${(out.ms.test / 1000).toFixed(0)} s)`);
   const perPair = out.ms.score / Math.max(1, last.pairs);
@@ -158,7 +159,7 @@ async function main() {
 
   const after = await stores();
   const changed = [...new Set([...before.keys(), ...after.keys()])].filter((k) => before.get(k) !== after.get(k));
-  say(`read POSTs: ${[...posts].map(([p, c]) => `${p} ×${c}`).join(", ") || "none"}; refused: ${refused.length} (${[...new Set(refused)].join(", ")})`);
+  say(`read POSTs: ${[...posts].map(([p, c]) => `${p} ×${c}`).join(", ") || "none"}; refused: ${refused.length} (${[...new Set(refused.map(route))].join(", ")})`);
   check("saved state unchanged (kv and workspaces)", changed.length === 0 && refused.length === 0, `${before.size} → ${after.size}, ${changed.length} changed`);
   say(fails ? `${fails} FAILED` : "all passed");
   process.exit(fails ? 1 : 0);

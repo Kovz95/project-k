@@ -47,7 +47,9 @@ const check = (name, ok, detail = "") => {
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${d ? `  — ${d}` : ""}`);
 };
 const info = (label, v) => console.log(`      ${label}: ${typeof v === "string" ? v : JSON.stringify(v)}`);
-const few = (a, n = 12) => `${a.length}${a.length ? `: ${a.slice(0, n).join("; ")}${a.length > n ? " …" : ""}` : ""}`;
+// Counts only, unless SHOW_NAMES=1 (never in CI): the repository is public, and a list of tickers or series names
+// says which names the workbook holds. Until 2026-12-24 every run printed the multiples stopped inside the workbook.
+const few = (a, n = 12) => (process.env.SHOW_NAMES === "1" ? `${a.length}${a.length ? `: ${a.slice(0, n).join("; ")}${a.length > n ? " …" : ""}` : ""}` : `${a.length}`);
 const snapshot = async () => JSON.stringify([await get("/api/kv"), (await get("/api/workspaces")).map((w) => [w.id, w.updatedAt]), await get("/api/ticker-labels").catch(() => null)]);
 const before = await snapshot();
 

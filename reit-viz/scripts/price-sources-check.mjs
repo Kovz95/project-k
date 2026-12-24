@@ -8,6 +8,7 @@
 // Data Management's "Price sources" panel. Read-only in the browser: every non-GET under /api is refused.
 // /api/kv, /api/workspaces and the alert count are compared before and after.
 import { createRequire } from "module";
+import { route, scrub } from "./ci-redact.ts";
 
 const BASE = (process.argv[2] || "https://45-63-20-126.sslip.io").replace(/\/$/, "");
 const ACTION = process.env.PRICES_ACTION || "";
@@ -70,7 +71,7 @@ check("there is a report", !!rep, rep ? "" : "none yet");
 if (!rep) await finish();
 const age = (Date.now() - Date.parse(rep.ranAt)) / 3_600_000;
 check("the report is from the last 30 hours", age < 30, `${age.toFixed(1)} h old, took ${Math.round(rep.tookMs / 1000)} s`);
-check("its last run didn't fail", !rep.lastError || Date.parse(rep.lastError.at) < Date.parse(rep.ranAt), rep.lastError ? rep.lastError.message.slice(0, 160) : "");
+check("its last run didn't fail", !rep.lastError || Date.parse(rep.lastError.at) < Date.parse(rep.ranAt), rep.lastError ? scrub(rep.lastError.message, 160) : "");
 const c = rep.counts;
 // Charts' other source is the copy of the store since one price source step 8 part 3b (`yahoo` in a report from before).
 const other = c.store ?? c.yahoo ?? 0;
@@ -141,7 +142,7 @@ for (const [k, g] of rows.filter(([k, g]) => k.startsWith("exchange") && g.share
 const first = all.find(issue) ?? all[0];
 if (first) {
   const d = await get(`/api/price-sources/name/${encodeURIComponent(first.ticker)}`);
-  check("one name's days come back", d.status === 200 && d.body?.row && (Array.isArray(d.body?.days?.list) || d.body?.error), `HTTP ${d.status}${d.body?.days ? `, ${d.body.days.list.length} days over 0.1%` : d.body?.error ? `, ${d.body.error}` : ""}`);
+  check("one name's days come back", d.status === 200 && d.body?.row && (Array.isArray(d.body?.days?.list) || d.body?.error), `HTTP ${d.status}${d.body?.days ? `, ${d.body.days.list.length} days over 0.1%` : d.body?.error ? `, ${scrub(d.body.error)}` : ""}`);
 }
 
 if (ACTION !== "server") {
@@ -214,7 +215,7 @@ if (ACTION !== "server") {
     await browser.close();
   }
   check("no page errors", errors.length === 0, errors.slice(0, 2).join(" | "));
-  if (refused.length) console.log(`  refused (blocked, never sent): ${[...new Set(refused)].join(", ")}`);
+  if (refused.length) console.log(`  refused (blocked, never sent): ${[...new Set(refused.map(route))].join(", ")}`);
 }
 await finish();
 
