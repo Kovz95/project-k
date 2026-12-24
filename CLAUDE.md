@@ -452,6 +452,12 @@ first line still names the Next file they came from. How it fits together:
   `route` for URLs, `numbersOf`, `safeJson`); `SHOW_NAMES=1`, never set in CI, prints them on your own machine
   (2026-12-24, PR #159: the checker, the universe, short-interest and valuation checks had printed them). `what=read`
   prints an action's whole answer, so it is for actions whose answer holds no names.
+- **One list** (`reit-viz/docs/valuation-alerts-and-lists-plan.md`, part L). A saved list is a basket plus `pairs`
+  (legs in order), `alerts: { enabled }` (Discord on/off; the webhook stays in the alert app) and `kind` (`shared/lists.ts`).
+  - All in `baskets.json` through `server/lists/`. `/api/baskets` answers as before, for the basket readers. A basket
+    saved there keeps the stored list fields (`keepListFields`).
+  - `/api/lists` adds the list fields and each member's alert symbol (`alertSymbolFor` on `alertSymbols()`).
+  - Tests: `lists`.
 - **Global Universe ↔ the alert price database** (`reit-viz/docs/universe-sync-plan.md`):
   the alert DB's `stock_metadata` decides which companies the Global Universe
   lists. `server/universeSync.ts` joins the mode's static file with the listings
