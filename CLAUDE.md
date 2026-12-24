@@ -508,7 +508,10 @@ over its whole history.
   passes is rebuilt on the store's bars: OHLC, P/x multiples and yields moved with the close (FMP's close ÷ the
   workbook's own estimate), price statistics computed again, EV, estimates and fundamentals the workbook's.
 - A name that disagrees is held on the workbook's prices until it is decided in Data Management › "Workbook names'
-  prices" (`workbook-prices.json`). A lasting disagreement (scale, step) can only be kept.
+  prices" (`workbook-prices.json`). Another scale with no step, or the store's bars ending, can only be kept. A step
+  (a split or spin-off one side never adjusted) can move since 2026-12-24: its bars become the store's, step and all,
+  and its multiples and yields move with the store's close at the workbook's level on each side of the step (the
+  check's `level`), so they don't jump at it.
 - What the rebuild changed is saved per name (`price-rebuild/<T>.json`), and the strip puts it back before any data
   write, so an upload still sees the workbook as uploaded.
 - Check: `verify-prod.yml what=bars action=workbook` (`workbook-on` / `workbook-off`). Tests: `workbook-prices`. Which series is which:
