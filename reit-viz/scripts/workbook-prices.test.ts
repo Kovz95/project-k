@@ -31,7 +31,7 @@ test("the check: a name whose closes agree with the store's moves to it, at a fi
   assert.equal(pence.over1, 0);
 });
 
-test("the check: a disagreement holds the name until you decide; a lasting one can only be kept", () => {
+test("the check: a disagreement holds the name until you decide; another scale can only be kept", () => {
   const d = days(60), p = d.map((_, i) => 50 + Math.sin(i / 5));
   const off = p.map((c, i) => (i === 30 ? c * 1.03 : c));
   const one = checkWorkbookName({ ticker: "B", symbol: "B", dates: d, close: p, store: bars(d, off) });
@@ -47,12 +47,22 @@ test("the check: a disagreement holds the name until you decide; a lasting one c
   assert.deepEqual(listed.why, ["the Price sources report lists it"]);
   assert.equal(checkWorkbookName({ ticker: "B", symbol: "B", dates: d, close: p, store: bars(d, p), listed: true, decision: "store" }).use, "store");
   assert.equal(checkWorkbookName({ ticker: "B", symbol: "B", dates: d, close: p, store: bars(d, p), decision: "workbook" }).use, "workbook");
-  // A 2:1 split the workbook never adjusted: a step, which "use the store" can't fix.
+  // A 2:1 split the workbook never adjusted: a step, held until you decide, and yours to move (since 2026-12-24),
+  // with the workbook's level on each side of it. Half its days are at ×2, so it has another scale too, which the
+  // step explains.
   const split = p.map((c, i) => (i < 30 ? c * 2 : c));
+  const held = checkWorkbookName({ ticker: "C", symbol: "C", dates: d, close: split, store: bars(d, p) });
+  assert.equal(held.use, "workbook");
+  assert.ok(held.flags.some((f) => f.kind === "step"), JSON.stringify(held.flags));
+  assert.match(held.why!.join(), /2:1 split/);
   const step = checkWorkbookName({ ticker: "C", symbol: "C", dates: d, close: split, store: bars(d, p), decision: "store" });
-  assert.equal(step.use, "workbook");
-  assert.ok(step.flags.some((f) => f.kind === "step"), JSON.stringify(step.flags));
-  assert.match(step.why!.join(), /2:1 split/);
+  assert.equal(step.use, "store");
+  assert.ok(step.level && step.level.date === d[30] && near(step.level.before, 2) && near(step.level.after, 1), JSON.stringify(step.level));
+  // Another scale with no step (another listing or currency): kept, whatever you decide.
+  const scale = checkWorkbookName({ ticker: "E", symbol: "E", dates: d, close: p.map((c) => c * 1.5), store: bars(d, p), decision: "store" });
+  assert.ok(scale.flags.some((f) => f.kind === "scale") && !scale.flags.some((f) => f.kind === "step"), JSON.stringify(scale.flags));
+  assert.equal(scale.use, "workbook");
+  assert.equal(scale.level, undefined);
   // The copy doesn't hold it.
   const none = checkWorkbookName({ ticker: "D", symbol: null, dates: d, close: p, store: null, decision: "store" });
   assert.equal(none.use, "workbook");
@@ -80,6 +90,33 @@ test("the rebuild: the store's bars on the workbook's days, the price-based valu
   assert.deepEqual(metrics["EV/EBITDA FY1"], [12, 12, null, 12, 12]);
   assert.deepEqual(metrics["Enterprise Value"], [500, 500, null, 500, 500]);
   assert.deepEqual([...r.changed].sort(), ["Dividend Yield", "P/FFO FY2", "close", "high", "low", "open"]);
+});
+
+test("a step you moved: the store's prices, and its valuations at the workbook's level on each side of the step", () => {
+  const d = days(60), p = d.map((_, i) => 50 + Math.sin(i / 5));
+  // The workbook never adjusted a 2:1 split on day 30: its closes and its per-share FFO are both ×2 before it, so its
+  // P/FFO (close ÷ FFO) is right on both sides. The store's closes are adjusted, and 0.5% off the workbook's on day 45.
+  const wb = p.map((c, i) => (i < 30 ? c * 2 : c));
+  const st = p.map((c, i) => (i === 45 ? c * 1.005 : c));
+  const ffo = d.map((_, i) => (i < 30 ? 8 : 4));
+  const c = checkWorkbookName({ ticker: "C", symbol: "C", dates: d, close: wb, store: bars(d, st), decision: "store" });
+  assert.equal(c.use, "store");
+  const metrics: Record<string, (number | null)[]> = {
+    close: wb.slice(), "P/FFO FY2": wb.map((x, i) => x / ffo[i]), "Dividend Yield": d.map(() => 4), "FFO FY2": ffo.slice(),
+  };
+  const r = rebuildOnStore(metrics, d, bars(d, st), c.factor, rescaleWithClose, c.level);
+  assert.equal(r.days, 60);
+  // The prices are the store's, the split's step and all (what Charts and the alerts read).
+  assert.deepEqual(metrics.close, st.map((x) => Math.round(x * 1e6) / 1e6));
+  // The multiples didn't halve before the split: they moved only where the store's close is off the workbook's level.
+  for (const i of [0, 29, 30, 59]) assert.ok(near(metrics["P/FFO FY2"][i], wb[i] / ffo[i], 1e-5), `day ${i}: ${metrics["P/FFO FY2"][i]} vs ${wb[i] / ffo[i]}`);
+  assert.ok(near(metrics["P/FFO FY2"][45], (wb[45] / ffo[45]) * 1.005, 1e-5));
+  assert.ok(near(metrics["Dividend Yield"][10], 4, 1e-5) && near(metrics["Dividend Yield"][45], 4 / 1.005, 1e-5));
+  assert.deepEqual(metrics["FFO FY2"], ffo);
+  // Without the levels the multiples before the split would have halved: the reason the levels are there.
+  const plain: Record<string, (number | null)[]> = { close: wb.slice(), "P/FFO FY2": wb.map((x, i) => x / ffo[i]) };
+  rebuildOnStore(plain, d, bars(d, st), 1, rescaleWithClose);
+  assert.ok(near(plain["P/FFO FY2"][10], wb[10] / ffo[10] / 2, 1e-5));
 });
 
 test("a rebuilt name's daily volume is the store's, unscaled; the series built from it stay the workbook's", () => {
@@ -224,13 +261,21 @@ test("the daily price update rebuilds the names that pass, holds the rest, and t
     assert.deepEqual(wp.rebuiltTickers(dir).sort(), ["WBOK", "WBPENCE"]);
     assert.match(await pe.runPriceExtension(), /no new bars/);
 
-    // Your decisions: the name a day apart moves; the split can't.
+    // Your decisions: the name a day apart moves; so does the split (since 2026-12-24), on the store's adjusted bars,
+    // its multiples at the workbook's level on each side of the split (the workbook's P/FFO there is its unadjusted
+    // close ÷ its estimate).
     wp.setDecision(dir, "WBBAD", "store");
     wp.setDecision(dir, "WBSPLIT", "store");
     await pe.runPriceExtension();
     const st2 = pe.readExtensionState(dir).workbook!;
-    assert.ok(st2.names.WBBAD.rebuilt && !st2.names.WBSPLIT.rebuilt && st2.names.WBSPLIT.decision === "store");
+    assert.ok(st2.names.WBBAD.rebuilt && st2.names.WBSPLIT.rebuilt && st2.names.WBSPLIT.decision === "store");
     assert.ok(near(val("WBBAD", "close")[50], px(3)[50] * 1.03) && near(val("WBBAD", "P/FFO FY2")[50], px(3)[50] * 1.03 / EST));
+    const sp = px(4), lv = st2.names.WBSPLIT.level!;
+    assert.ok(near(lv.before, 2) && near(lv.after, 1), JSON.stringify(lv));
+    for (const i of [50, 150]) {
+      assert.ok(near(val("WBSPLIT", "close")[i], sp[i]), `split close ${i}`);
+      assert.ok(near(val("WBSPLIT", "P/FFO FY2")[i], (i < 100 ? 2 : 1) * sp[i] / EST, 1e-5), `split P/FFO ${i}: ${val("WBSPLIT", "P/FFO FY2")[i]}`);
+    }
 
     // The strip puts every workbook series back exactly, and keeps no record.
     await pe.stripPriceExtension();

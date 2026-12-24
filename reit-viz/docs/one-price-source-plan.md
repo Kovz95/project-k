@@ -727,7 +727,11 @@ Each step follows the usual pattern:
        - "Use FMP's prices" moves a held name;
        - "Keep the workbook's" keeps it;
        - "Undo" forgets the decision.
-       - A lasting disagreement (scale, step, the store's bars ending) can only be kept: FMP's prices can't be the
+       - Since 2026-12-24 a step (a split or spin-off one side never adjusted) can move too: its bars become the
+         store's, step and all, and its multiples and yields move with the store's close brought to the workbook's
+         level on its side of the step (`level`: each side's median ratio over its shared days), so the workbook's
+         per-share figures, adjusted as its own closes were, still divide a close on their basis (`step-v1`).
+       - Another scale with no step, or the store's bars ending, can only be kept: FMP's prices can't be the
          same name's.
        - A decision starts a price update.
      - **The rebuild** (switch on, for a name that passes): on every workbook day the store has:
