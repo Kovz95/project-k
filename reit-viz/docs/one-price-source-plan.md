@@ -1473,6 +1473,10 @@ Each step follows the usual pattern:
        off the event loop (a synchronous curl blocked the server for up to 90 s), gives each name 120 s and the build
        30 minutes (`server/limit.ts`), and fails rather than waits. Tests: `yc-build`. Live 2026-12-21 01:15 UTC
        (#138); the next build is 23:30 UTC that day.
+     - **Checked 2026-12-24** (the nightly probe, day 2026-12-23): the 23:30 build finished, ok, 72 names, all 72 from
+       the store, none without prices; its data runs through 2026-12-23. The same night's price update reached
+       2026-12-23 (none of the 11 held names took a day from Yahoo), Daily Ranks made both setups' lists with every name
+       answered by the store, and Direction Ranks' 69 names were all the store's. `what=valuation action=server` 8 of 8.
      - **#130 live 2026-12-20 19:41 UTC.** `what=onesource` from main: every bar and every `same` entry agree (the same
        counts as above). The checker 167 of 167.
      - **#131 live 2026-12-20 19:59 UTC:** the client's help text no longer says prices come from Yahoo (136 strings
