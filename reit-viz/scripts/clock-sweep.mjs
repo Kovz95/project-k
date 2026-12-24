@@ -14,6 +14,7 @@ import { createRequire } from "module";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { names, route } from "./ci-redact.ts";
 const require = createRequire(process.env.PUPPETEER_DIR || "C:/Users/NickK/AppData/Roaming/npm/node_modules/");
 const puppeteer = require("puppeteer-core");
 
@@ -129,6 +130,6 @@ const after = await stores();
 const changed = [...after.filter((x) => !before.includes(x)), ...before.filter((x) => !after.includes(x))];
 const bad = results.filter((r) => r.wrong.length || r.topBar !== r.clock || r.errors.length);
 console.log(`\n${results.length} page loads (${ROUTES.length} pages × 2 clocks, zone ${ZONE}): ${bad.length} failed`);
-console.log(`refused writes: ${refused.length ? [...new Set(refused)].join(" | ") : "none"}`);
-console.log(`saved settings changed: ${changed.length ? changed.join(" | ") : "none"}`);
+console.log(`refused writes: ${refused.length ? [...new Set(refused.map(route))].join(" | ") : "none"}`);
+console.log(`saved settings changed: ${changed.length ? names(changed) : "none"}`);
 process.exit(bad.length || changed.length ? 1 : 0);

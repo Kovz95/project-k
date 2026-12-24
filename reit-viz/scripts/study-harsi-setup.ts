@@ -11,6 +11,7 @@
 import fs from "fs";
 import type { OhlcBar } from "../client/src/lib/indicators";
 import { engineOnNode } from "../server/engine";
+import { route } from "./ci-redact.ts";
 import { HARSI_RULE, runHarsiStudy, type StudyResultH } from "./harsiSetupStudy";
 
 interface DataFile {
@@ -88,7 +89,7 @@ async function load(base: string, file: string) {
   const after = await stores();
   const changed = [...new Set([...before.keys(), ...after.keys()])].filter((k) => before.get(k) !== after.get(k));
   console.log(`saved data: ${before.size} entries before, ${after.size} after, ${changed.length} changed`);
-  if (refused.length) console.log(`refused ${refused.length} requests: ${[...new Set(refused)].slice(0, 5).join(" | ")}`);
+  if (refused.length) console.log(`refused ${refused.length} requests: ${[...new Set(refused.map(route))].slice(0, 5).join(" | ")}`);
   fs.writeFileSync(file, JSON.stringify({ source: base, mode: status.mode, dates, names, bars: names.map((t) => got.get(t)!) } satisfies DataFile));
 }
 

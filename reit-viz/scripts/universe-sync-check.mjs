@@ -20,6 +20,7 @@ import { createRequire } from "module";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { names, numbersOf, scrub, SHOW_NAMES } from "./ci-redact.ts";
 
 const BASE = (process.argv[2] || "https://45-63-20-126.sslip.io").replace(/\/$/, "");
 const OUT = process.env.VERIFY_OUT || path.join(os.tmpdir(), "universe-sync-check");
@@ -46,7 +47,7 @@ const auth = () => (SESSION ? { cookie: `viz_session=${SESSION}` } : {});
 const get = async (p) => {
   const t0 = Date.now();
   const r = await fetch(BASE + p, { headers: auth() });
-  if (!r.ok) throw new Error(`GET ${p}: HTTP ${r.status} ${(await r.text()).slice(0, 200)}`);
+  if (!r.ok) throw new Error(`GET ${p}: HTTP ${r.status} ${scrub(await r.text(), 200)}`);
   const j = await r.json();
   console.log(`      (GET ${p} ${((Date.now() - t0) / 1000).toFixed(1)}s)`);
   return j;
@@ -58,7 +59,8 @@ const check = (name, ok, detail = "") => {
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `  — ${detail}` : ""}`);
 };
 const info = (label, v) => console.log(`      ${label}: ${typeof v === "string" ? v : JSON.stringify(v)}`);
-const short = (xs, n = 12) => (xs.length > n ? `${xs.slice(0, n).join(", ")} … (+${xs.length - n})` : xs.join(", "));
+// Counts only in CI (ci-redact.ts): the log is public.
+const short = names;
 const top = (o, n = 12) => Object.entries(o ?? {}).sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, v]) => `${k} ${v}`).join(", ");
 
 // ── U1: the join ──
@@ -75,7 +77,7 @@ if (s) {
   // The alert database spells it SOUTH KOREA.
   const korea = Object.entries(s.addedByCountry ?? {}).filter(([c]) => /KOREA/i.test(c)).reduce((n, [, k]) => n + k, 0);
   check(`U1 Korea added from the alert database (≥ ${EXPECT.koreaMin})`, korea >= EXPECT.koreaMin, `${s.added} added: ${top(s.addedByCountry)}`);
-  info("name drift (file vs alert database)", `${s.drift.name} names, ${s.drift.nation} nations; e.g. ${short(s.drift.samples.slice(0, 8).map((d) => `${d.alertSymbol}: "${d.file}" → "${d.alert}"`), 8)}`);
+  info("name drift (file vs alert database)", `${s.drift.name} names, ${s.drift.nation} nations${SHOW_NAMES ? `; e.g. ${short(s.drift.samples.slice(0, 8).map((d) => `${d.alertSymbol}: "${d.file}" → "${d.alert}"`), 8)}` : ""}`);
 }
 
 // ── U2: both modes ──
@@ -108,7 +110,7 @@ if (rep.neverPriced) {
   const respelledNew = new Set((await import("../shared/alertSymbolRespellings.json", { with: { type: "json" } })).default.respell.map((e) => e[1]));
   const waiting = rep.neverPriced.symbols.filter((x) => respelledNew.has(x.symbol));
   info("never priced", `${rep.neverPriced.count}: ${top(rep.neverPriced.byExchange, 15)}`);
-  info("of them respelled by 021 (their first daily run downloads the history)", `${waiting.length}${waiting.length ? `: ${short(waiting.map((x) => x.symbol), 10)}` : ""}`);
+  info("of them respelled by 021 (their first daily run downloads the history)", `${waiting.length}${waiting.length && SHOW_NAMES ? `: ${short(waiting.map((x) => x.symbol), 10)}` : ""}`);
   info("stale (> 7 days behind)", `${rep.stale.count}: ${top(rep.stale.byExchange, 10)}`);
   // 752 before the migration; ~480 FMP doesn't carry stay (Korea, Istanbul, …).
   check("U3 never-priced listings reported (FMP doesn't carry them)", rep.neverPriced.count < 800, `${rep.neverPriced.count}`);
@@ -171,7 +173,7 @@ if (process.env.UNIVERSE_ONLY !== "server") {
       const header = [...document.querySelectorAll("span")].map((x) => x.textContent ?? "").find((t) => / visible/.test(t)) ?? "";
       return { basis: line?.getAttribute("data-basis") ?? "", text: (line?.textContent ?? "").replace(/\s+/g, " ").trim(), header: header.replace(/\s+/g, " ").trim() };
     });
-    info("coverage line", seen.text);
+    info("coverage line (its numbers)", numbersOf(seen.text));
     info("header", seen.header);
     const visible = Number((/of ([\d,]+) visible/.exec(seen.header)?.[1] ?? "0").replace(/,/g, ""));
     const listedN = fa.size;

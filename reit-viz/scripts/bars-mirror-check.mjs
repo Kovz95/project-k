@@ -28,6 +28,8 @@
 // Counts only: the repository is public, so no listing's ticker is printed; the series that aren't listings are
 // fixed public symbols (indices, FX rates, crypto) and are named. /api/kv and /api/workspaces are
 // compared before and after.
+import { scrub } from "./ci-redact.ts";
+
 const BASE = (process.argv[2] || "https://45-63-20-126.sslip.io").replace(/\/$/, "");
 const ACTION = process.env.BARS_ACTION || "";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -184,7 +186,7 @@ if (ACTION === "periods") {
     if (Date.now() - t0 > 20 * 60_000) { check("the period check finishes within 20 minutes", false); await finish(); }
     await sleep(10_000);
   }
-  check("the period check answers", r.status === 200 && r.body?.weekly, `HTTP ${r.status}${r.body?.error ? `: ${String(r.body.error).slice(0, 160)}` : ""}`);
+  check("the period check answers", r.status === 200 && r.body?.weekly, `HTTP ${r.status}${r.body?.error ? `: ${scrub(r.body.error, 160)}` : ""}`);
   if (r.status === 200) {
     const a = r.body;
     const pct = (x, n) => (n ? `${((100 * x) / n).toFixed(2)}%` : "-");
@@ -443,7 +445,7 @@ const ls = b.lastSync;
 if (ls) console.log(`  last sync (${ls.kind}): ${ls.listed} listed, ${ls.whole} read whole, ${ls.changed} changed, ${ls.rowsRead} rows, ${ls.removed} removed, ${(ls.tookMs / 1000).toFixed(1)} s, ${age(ls.startedAt)} min ago`);
 const err = b.lastError;
 const newest = Math.max(Date.parse(ls?.startedAt ?? 0) || 0, Date.parse(b.lastCheck?.startedAt ?? 0) || 0);
-check("no failure since the last sync or check", !err || Date.parse(err.at) < newest, err ? `${err.what}: ${err.message.slice(0, 160)}` : "");
+check("no failure since the last sync or check", !err || Date.parse(err.at) < newest, err ? `${err.what}: ${scrub(err.message, 160)}` : "");
 const c = b.lastCheck;
 check("there has been a check against the store", !!c);
 if (c) {
