@@ -46,7 +46,16 @@ func revisedPeriods(ctx context.Context, store priceStore, exchange string, fetc
 		if f.full || f.whole || len(f.rows) == 0 {
 			continue
 		}
-		d0, perr := time.Parse("2006-01-02", f.rows[0].Date)
+		// The tail's first day: its earliest, whatever the order (FMP sends the newest first; until 2026-12-24 this
+		// read rows[0], the newest, so a finished week begun in the month before, and that month, were never built
+		// again: three weeks ending 2026-12-04 kept a revised day's old volume).
+		first := f.rows[0].Date
+		for _, r := range f.rows {
+			if r.Date < first {
+				first = r.Date
+			}
+		}
+		d0, perr := time.Parse("2006-01-02", first)
 		if perr != nil {
 			continue
 		}
