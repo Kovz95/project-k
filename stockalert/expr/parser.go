@@ -492,8 +492,8 @@ func remapPositionalParams(op *Operand) {
 			op.Params["length"] = period
 			delete(op.Params, "period")
 		}
-		// Ported from Charts: frac_diff(d), trend_template('weekly').
-		if first, ok := map[string]string{"frac_diff": "d", "trend_template": "frame"}[ind]; ok {
+		// Ported from Charts: frac_diff(d), trend_template('weekly'); valuation('p_ffo_fy1') names its series.
+		if first, ok := map[string]string{"frac_diff": "d", "trend_template": "frame", "valuation": "key"}[ind]; ok {
 			op.Params[first] = period
 			delete(op.Params, "period")
 		}

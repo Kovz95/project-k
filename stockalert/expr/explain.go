@@ -14,6 +14,9 @@ type ComparisonValues struct {
 	Op                        string
 	Left, Right               float64
 	LeftLiteral, RightLiteral bool
+	// Note is said beside the values: "estimates as of 2026-09-30" when a side reads a workbook valuation
+	// (valuation.go). "" for anything else.
+	Note string
 }
 
 // ExplainCondition evaluates condition the way EvalCondition does and also
@@ -64,6 +67,7 @@ func (e *Evaluator) ExplainCondition(data *indicator.OHLCV, condition string, ct
 		Right:        r,
 		LeftLiteral:  comp.Left.IsNum,
 		RightLiteral: comp.Right.IsNum,
+		Note:         valuationNote(data, comp, ctx),
 	}}
 	if math.IsNaN(l) || math.IsNaN(r) {
 		return false, vals, nil

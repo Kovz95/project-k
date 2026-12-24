@@ -1363,6 +1363,98 @@ export interface GetBarDigestsResponse {
   digests: BarDigest[];
 }
 
+/**
+ * Valuation inputs (reit-viz/docs/valuation-alerts-and-lists-plan.md step V1):
+ * what viz sends for each workbook name, so the engine's valuation(key='…')
+ * reads its valuations on the alert's own bars (stockalert/indicator/valuation.go,
+ * apps/grpc/price_service/valuation_inputs.go). For a multiple k = close ÷ the
+ * multiple (kind per_close), for a yield k = yield × close (kind over_close), on
+ * each of the name's days; the engine's value on a bar is close ÷ k (k ÷ close).
+ */
+export interface ValuationSeries {
+  /** ^[a-z0-9_]+$, e.g. p_ffo_fy1 */
+  key: string;
+  /** per_close or over_close */
+  kind: string;
+  /** aligned to the name's days; NaN where the series has none */
+  k: number[];
+}
+
+export interface ValuationName {
+  /** the alert symbol */
+  ticker: string;
+  /** days since 1970-01-01, ascending */
+  days: number[];
+  /** YYYY-MM-DD: the workbook's day ("" when unknown) */
+  estimatesAsOf: string;
+  /** YYYY-MM-DD: the last day viz had ("" = the last of days) */
+  sentThrough: string;
+  /** viz's digest of what it sent */
+  digest: string;
+  series: ValuationSeries[];
+}
+
+/**
+ * Each name is written whole, in one transaction: its series not sent are
+ * deleted. A name that fails validation is refused (reason) and the others are
+ * still written.
+ */
+export interface PutValuationInputsRequest {
+  names: ValuationName[];
+  /** names viz no longer sends: deleted */
+  removeTickers: string[];
+}
+
+export interface ValuationRefusal {
+  ticker: string;
+  reason: string;
+}
+
+export interface PutValuationInputsResponse {
+  namesWritten: number;
+  seriesWritten: number;
+  /** series a written name no longer has */
+  seriesRemoved: number;
+  /** remove_tickers that were stored */
+  namesRemoved: number;
+  refused: ValuationRefusal[];
+}
+
+export interface GetValuationInputsRequest {
+  ticker: string;
+}
+
+export interface GetValuationInputsResponse {
+  /** false: viz never sent this name */
+  found: boolean;
+  /** as stored, every series */
+  name?: ValuationName | undefined;
+  updatedAt?: Date | undefined;
+}
+
+/**
+ * The engine's valuation(key=…) on the store's own bars of the name, loaded as
+ * the alert checker loads them, every bar the store holds.
+ */
+export interface GetValuationSeriesRequest {
+  ticker: string;
+  key: string;
+  /** daily, weekly or monthly (hourly is refused) */
+  timeframe: Timeframe;
+}
+
+export interface GetValuationSeriesResponse {
+  /** YYYY-MM-DD, one per bar */
+  dates: string[];
+  /** aligned to dates; NaN where there is no reading */
+  values: number[];
+  estimatesAsOf: string;
+  sentThrough: string;
+  kind: string;
+  /** why there are no values ("no p_ffo_fy1 for this name", …) */
+  errorMessage: string;
+}
+
 function createBaseStockMetadata(): StockMetadata {
   return { symbol: "", name: "", exchange: "", isin: "" };
 }
@@ -14680,6 +14772,982 @@ export const GetBarDigestsResponse: MessageFns<GetBarDigestsResponse> = {
   },
 };
 
+function createBaseValuationSeries(): ValuationSeries {
+  return { key: "", kind: "", k: [] };
+}
+
+export const ValuationSeries: MessageFns<ValuationSeries> = {
+  encode(message: ValuationSeries, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.key !== "") {
+      writer.uint32(10).string(message.key);
+    }
+    if (message.kind !== "") {
+      writer.uint32(18).string(message.kind);
+    }
+    writer.uint32(26).fork();
+    for (const v of message.k) {
+      writer.double(v);
+    }
+    writer.join();
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ValuationSeries {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseValuationSeries();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.key = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.kind = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag === 25) {
+            message.k.push(reader.double());
+
+            continue;
+          }
+
+          if (tag === 26) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.k.push(reader.double());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ValuationSeries {
+    return {
+      key: isSet(object.key) ? globalThis.String(object.key) : "",
+      kind: isSet(object.kind) ? globalThis.String(object.kind) : "",
+      k: globalThis.Array.isArray(object?.k) ? object.k.map((e: any) => globalThis.Number(e)) : [],
+    };
+  },
+
+  toJSON(message: ValuationSeries): unknown {
+    const obj: any = {};
+    if (message.key !== "") {
+      obj.key = message.key;
+    }
+    if (message.kind !== "") {
+      obj.kind = message.kind;
+    }
+    if (message.k?.length) {
+      obj.k = message.k;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ValuationSeries>, I>>(base?: I): ValuationSeries {
+    return ValuationSeries.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ValuationSeries>, I>>(object: I): ValuationSeries {
+    const message = createBaseValuationSeries();
+    message.key = object.key ?? "";
+    message.kind = object.kind ?? "";
+    message.k = object.k?.map((e) => e) || [];
+    return message;
+  },
+};
+
+function createBaseValuationName(): ValuationName {
+  return { ticker: "", days: [], estimatesAsOf: "", sentThrough: "", digest: "", series: [] };
+}
+
+export const ValuationName: MessageFns<ValuationName> = {
+  encode(message: ValuationName, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.ticker !== "") {
+      writer.uint32(10).string(message.ticker);
+    }
+    writer.uint32(18).fork();
+    for (const v of message.days) {
+      writer.int32(v);
+    }
+    writer.join();
+    if (message.estimatesAsOf !== "") {
+      writer.uint32(26).string(message.estimatesAsOf);
+    }
+    if (message.sentThrough !== "") {
+      writer.uint32(34).string(message.sentThrough);
+    }
+    if (message.digest !== "") {
+      writer.uint32(42).string(message.digest);
+    }
+    for (const v of message.series) {
+      ValuationSeries.encode(v!, writer.uint32(50).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ValuationName {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseValuationName();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.ticker = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag === 16) {
+            message.days.push(reader.int32());
+
+            continue;
+          }
+
+          if (tag === 18) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.days.push(reader.int32());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.estimatesAsOf = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.sentThrough = reader.string();
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.digest = reader.string();
+          continue;
+        }
+        case 6: {
+          if (tag !== 50) {
+            break;
+          }
+
+          message.series.push(ValuationSeries.decode(reader, reader.uint32()));
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ValuationName {
+    return {
+      ticker: isSet(object.ticker) ? globalThis.String(object.ticker) : "",
+      days: globalThis.Array.isArray(object?.days) ? object.days.map((e: any) => globalThis.Number(e)) : [],
+      estimatesAsOf: isSet(object.estimatesAsOf)
+        ? globalThis.String(object.estimatesAsOf)
+        : isSet(object.estimates_as_of)
+        ? globalThis.String(object.estimates_as_of)
+        : "",
+      sentThrough: isSet(object.sentThrough)
+        ? globalThis.String(object.sentThrough)
+        : isSet(object.sent_through)
+        ? globalThis.String(object.sent_through)
+        : "",
+      digest: isSet(object.digest) ? globalThis.String(object.digest) : "",
+      series: globalThis.Array.isArray(object?.series)
+        ? object.series.map((e: any) => ValuationSeries.fromJSON(e))
+        : [],
+    };
+  },
+
+  toJSON(message: ValuationName): unknown {
+    const obj: any = {};
+    if (message.ticker !== "") {
+      obj.ticker = message.ticker;
+    }
+    if (message.days?.length) {
+      obj.days = message.days.map((e) => Math.round(e));
+    }
+    if (message.estimatesAsOf !== "") {
+      obj.estimatesAsOf = message.estimatesAsOf;
+    }
+    if (message.sentThrough !== "") {
+      obj.sentThrough = message.sentThrough;
+    }
+    if (message.digest !== "") {
+      obj.digest = message.digest;
+    }
+    if (message.series?.length) {
+      obj.series = message.series.map((e) => ValuationSeries.toJSON(e));
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ValuationName>, I>>(base?: I): ValuationName {
+    return ValuationName.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ValuationName>, I>>(object: I): ValuationName {
+    const message = createBaseValuationName();
+    message.ticker = object.ticker ?? "";
+    message.days = object.days?.map((e) => e) || [];
+    message.estimatesAsOf = object.estimatesAsOf ?? "";
+    message.sentThrough = object.sentThrough ?? "";
+    message.digest = object.digest ?? "";
+    message.series = object.series?.map((e) => ValuationSeries.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBasePutValuationInputsRequest(): PutValuationInputsRequest {
+  return { names: [], removeTickers: [] };
+}
+
+export const PutValuationInputsRequest: MessageFns<PutValuationInputsRequest> = {
+  encode(message: PutValuationInputsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.names) {
+      ValuationName.encode(v!, writer.uint32(10).fork()).join();
+    }
+    for (const v of message.removeTickers) {
+      writer.uint32(18).string(v!);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PutValuationInputsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBasePutValuationInputsRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.names.push(ValuationName.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.removeTickers.push(reader.string());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): PutValuationInputsRequest {
+    return {
+      names: globalThis.Array.isArray(object?.names) ? object.names.map((e: any) => ValuationName.fromJSON(e)) : [],
+      removeTickers: globalThis.Array.isArray(object?.removeTickers)
+        ? object.removeTickers.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.remove_tickers)
+        ? object.remove_tickers.map((e: any) => globalThis.String(e))
+        : [],
+    };
+  },
+
+  toJSON(message: PutValuationInputsRequest): unknown {
+    const obj: any = {};
+    if (message.names?.length) {
+      obj.names = message.names.map((e) => ValuationName.toJSON(e));
+    }
+    if (message.removeTickers?.length) {
+      obj.removeTickers = message.removeTickers;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<PutValuationInputsRequest>, I>>(base?: I): PutValuationInputsRequest {
+    return PutValuationInputsRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PutValuationInputsRequest>, I>>(object: I): PutValuationInputsRequest {
+    const message = createBasePutValuationInputsRequest();
+    message.names = object.names?.map((e) => ValuationName.fromPartial(e)) || [];
+    message.removeTickers = object.removeTickers?.map((e) => e) || [];
+    return message;
+  },
+};
+
+function createBaseValuationRefusal(): ValuationRefusal {
+  return { ticker: "", reason: "" };
+}
+
+export const ValuationRefusal: MessageFns<ValuationRefusal> = {
+  encode(message: ValuationRefusal, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.ticker !== "") {
+      writer.uint32(10).string(message.ticker);
+    }
+    if (message.reason !== "") {
+      writer.uint32(18).string(message.reason);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ValuationRefusal {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseValuationRefusal();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.ticker = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.reason = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ValuationRefusal {
+    return {
+      ticker: isSet(object.ticker) ? globalThis.String(object.ticker) : "",
+      reason: isSet(object.reason) ? globalThis.String(object.reason) : "",
+    };
+  },
+
+  toJSON(message: ValuationRefusal): unknown {
+    const obj: any = {};
+    if (message.ticker !== "") {
+      obj.ticker = message.ticker;
+    }
+    if (message.reason !== "") {
+      obj.reason = message.reason;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ValuationRefusal>, I>>(base?: I): ValuationRefusal {
+    return ValuationRefusal.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ValuationRefusal>, I>>(object: I): ValuationRefusal {
+    const message = createBaseValuationRefusal();
+    message.ticker = object.ticker ?? "";
+    message.reason = object.reason ?? "";
+    return message;
+  },
+};
+
+function createBasePutValuationInputsResponse(): PutValuationInputsResponse {
+  return { namesWritten: 0, seriesWritten: 0, seriesRemoved: 0, namesRemoved: 0, refused: [] };
+}
+
+export const PutValuationInputsResponse: MessageFns<PutValuationInputsResponse> = {
+  encode(message: PutValuationInputsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.namesWritten !== 0) {
+      writer.uint32(8).int32(message.namesWritten);
+    }
+    if (message.seriesWritten !== 0) {
+      writer.uint32(16).int32(message.seriesWritten);
+    }
+    if (message.seriesRemoved !== 0) {
+      writer.uint32(24).int32(message.seriesRemoved);
+    }
+    if (message.namesRemoved !== 0) {
+      writer.uint32(32).int32(message.namesRemoved);
+    }
+    for (const v of message.refused) {
+      ValuationRefusal.encode(v!, writer.uint32(42).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PutValuationInputsResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBasePutValuationInputsResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.namesWritten = reader.int32();
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.seriesWritten = reader.int32();
+          continue;
+        }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.seriesRemoved = reader.int32();
+          continue;
+        }
+        case 4: {
+          if (tag !== 32) {
+            break;
+          }
+
+          message.namesRemoved = reader.int32();
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.refused.push(ValuationRefusal.decode(reader, reader.uint32()));
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): PutValuationInputsResponse {
+    return {
+      namesWritten: isSet(object.namesWritten)
+        ? globalThis.Number(object.namesWritten)
+        : isSet(object.names_written)
+        ? globalThis.Number(object.names_written)
+        : 0,
+      seriesWritten: isSet(object.seriesWritten)
+        ? globalThis.Number(object.seriesWritten)
+        : isSet(object.series_written)
+        ? globalThis.Number(object.series_written)
+        : 0,
+      seriesRemoved: isSet(object.seriesRemoved)
+        ? globalThis.Number(object.seriesRemoved)
+        : isSet(object.series_removed)
+        ? globalThis.Number(object.series_removed)
+        : 0,
+      namesRemoved: isSet(object.namesRemoved)
+        ? globalThis.Number(object.namesRemoved)
+        : isSet(object.names_removed)
+        ? globalThis.Number(object.names_removed)
+        : 0,
+      refused: globalThis.Array.isArray(object?.refused)
+        ? object.refused.map((e: any) => ValuationRefusal.fromJSON(e))
+        : [],
+    };
+  },
+
+  toJSON(message: PutValuationInputsResponse): unknown {
+    const obj: any = {};
+    if (message.namesWritten !== 0) {
+      obj.namesWritten = Math.round(message.namesWritten);
+    }
+    if (message.seriesWritten !== 0) {
+      obj.seriesWritten = Math.round(message.seriesWritten);
+    }
+    if (message.seriesRemoved !== 0) {
+      obj.seriesRemoved = Math.round(message.seriesRemoved);
+    }
+    if (message.namesRemoved !== 0) {
+      obj.namesRemoved = Math.round(message.namesRemoved);
+    }
+    if (message.refused?.length) {
+      obj.refused = message.refused.map((e) => ValuationRefusal.toJSON(e));
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<PutValuationInputsResponse>, I>>(base?: I): PutValuationInputsResponse {
+    return PutValuationInputsResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PutValuationInputsResponse>, I>>(object: I): PutValuationInputsResponse {
+    const message = createBasePutValuationInputsResponse();
+    message.namesWritten = object.namesWritten ?? 0;
+    message.seriesWritten = object.seriesWritten ?? 0;
+    message.seriesRemoved = object.seriesRemoved ?? 0;
+    message.namesRemoved = object.namesRemoved ?? 0;
+    message.refused = object.refused?.map((e) => ValuationRefusal.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseGetValuationInputsRequest(): GetValuationInputsRequest {
+  return { ticker: "" };
+}
+
+export const GetValuationInputsRequest: MessageFns<GetValuationInputsRequest> = {
+  encode(message: GetValuationInputsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.ticker !== "") {
+      writer.uint32(10).string(message.ticker);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetValuationInputsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseGetValuationInputsRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.ticker = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): GetValuationInputsRequest {
+    return { ticker: isSet(object.ticker) ? globalThis.String(object.ticker) : "" };
+  },
+
+  toJSON(message: GetValuationInputsRequest): unknown {
+    const obj: any = {};
+    if (message.ticker !== "") {
+      obj.ticker = message.ticker;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<GetValuationInputsRequest>, I>>(base?: I): GetValuationInputsRequest {
+    return GetValuationInputsRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetValuationInputsRequest>, I>>(object: I): GetValuationInputsRequest {
+    const message = createBaseGetValuationInputsRequest();
+    message.ticker = object.ticker ?? "";
+    return message;
+  },
+};
+
+function createBaseGetValuationInputsResponse(): GetValuationInputsResponse {
+  return { found: false, name: undefined, updatedAt: undefined };
+}
+
+export const GetValuationInputsResponse: MessageFns<GetValuationInputsResponse> = {
+  encode(message: GetValuationInputsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.found !== false) {
+      writer.uint32(8).bool(message.found);
+    }
+    if (message.name !== undefined) {
+      ValuationName.encode(message.name, writer.uint32(18).fork()).join();
+    }
+    if (message.updatedAt !== undefined) {
+      Timestamp.encode(toTimestamp(message.updatedAt), writer.uint32(26).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetValuationInputsResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseGetValuationInputsResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.found = reader.bool();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.name = ValuationName.decode(reader, reader.uint32());
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.updatedAt = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): GetValuationInputsResponse {
+    return {
+      found: isSet(object.found) ? globalThis.Boolean(object.found) : false,
+      name: isSet(object.name) ? ValuationName.fromJSON(object.name) : undefined,
+      updatedAt: isSet(object.updatedAt)
+        ? fromJsonTimestamp(object.updatedAt)
+        : isSet(object.updated_at)
+        ? fromJsonTimestamp(object.updated_at)
+        : undefined,
+    };
+  },
+
+  toJSON(message: GetValuationInputsResponse): unknown {
+    const obj: any = {};
+    if (message.found !== false) {
+      obj.found = message.found;
+    }
+    if (message.name !== undefined) {
+      obj.name = ValuationName.toJSON(message.name);
+    }
+    if (message.updatedAt !== undefined) {
+      obj.updatedAt = message.updatedAt.toISOString();
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<GetValuationInputsResponse>, I>>(base?: I): GetValuationInputsResponse {
+    return GetValuationInputsResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetValuationInputsResponse>, I>>(object: I): GetValuationInputsResponse {
+    const message = createBaseGetValuationInputsResponse();
+    message.found = object.found ?? false;
+    message.name = (object.name !== undefined && object.name !== null)
+      ? ValuationName.fromPartial(object.name)
+      : undefined;
+    message.updatedAt = object.updatedAt ?? undefined;
+    return message;
+  },
+};
+
+function createBaseGetValuationSeriesRequest(): GetValuationSeriesRequest {
+  return { ticker: "", key: "", timeframe: 0 };
+}
+
+export const GetValuationSeriesRequest: MessageFns<GetValuationSeriesRequest> = {
+  encode(message: GetValuationSeriesRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.ticker !== "") {
+      writer.uint32(10).string(message.ticker);
+    }
+    if (message.key !== "") {
+      writer.uint32(18).string(message.key);
+    }
+    if (message.timeframe !== 0) {
+      writer.uint32(24).int32(message.timeframe);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetValuationSeriesRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseGetValuationSeriesRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.ticker = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.key = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.timeframe = reader.int32() as any;
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): GetValuationSeriesRequest {
+    return {
+      ticker: isSet(object.ticker) ? globalThis.String(object.ticker) : "",
+      key: isSet(object.key) ? globalThis.String(object.key) : "",
+      timeframe: isSet(object.timeframe) ? timeframeFromJSON(object.timeframe) : 0,
+    };
+  },
+
+  toJSON(message: GetValuationSeriesRequest): unknown {
+    const obj: any = {};
+    if (message.ticker !== "") {
+      obj.ticker = message.ticker;
+    }
+    if (message.key !== "") {
+      obj.key = message.key;
+    }
+    if (message.timeframe !== 0) {
+      obj.timeframe = timeframeToJSON(message.timeframe);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<GetValuationSeriesRequest>, I>>(base?: I): GetValuationSeriesRequest {
+    return GetValuationSeriesRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetValuationSeriesRequest>, I>>(object: I): GetValuationSeriesRequest {
+    const message = createBaseGetValuationSeriesRequest();
+    message.ticker = object.ticker ?? "";
+    message.key = object.key ?? "";
+    message.timeframe = object.timeframe ?? 0;
+    return message;
+  },
+};
+
+function createBaseGetValuationSeriesResponse(): GetValuationSeriesResponse {
+  return { dates: [], values: [], estimatesAsOf: "", sentThrough: "", kind: "", errorMessage: "" };
+}
+
+export const GetValuationSeriesResponse: MessageFns<GetValuationSeriesResponse> = {
+  encode(message: GetValuationSeriesResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.dates) {
+      writer.uint32(10).string(v!);
+    }
+    writer.uint32(18).fork();
+    for (const v of message.values) {
+      writer.double(v);
+    }
+    writer.join();
+    if (message.estimatesAsOf !== "") {
+      writer.uint32(26).string(message.estimatesAsOf);
+    }
+    if (message.sentThrough !== "") {
+      writer.uint32(34).string(message.sentThrough);
+    }
+    if (message.kind !== "") {
+      writer.uint32(42).string(message.kind);
+    }
+    if (message.errorMessage !== "") {
+      writer.uint32(50).string(message.errorMessage);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetValuationSeriesResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseGetValuationSeriesResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.dates.push(reader.string());
+          continue;
+        }
+        case 2: {
+          if (tag === 17) {
+            message.values.push(reader.double());
+
+            continue;
+          }
+
+          if (tag === 18) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.values.push(reader.double());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.estimatesAsOf = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.sentThrough = reader.string();
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.kind = reader.string();
+          continue;
+        }
+        case 6: {
+          if (tag !== 50) {
+            break;
+          }
+
+          message.errorMessage = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): GetValuationSeriesResponse {
+    return {
+      dates: globalThis.Array.isArray(object?.dates) ? object.dates.map((e: any) => globalThis.String(e)) : [],
+      values: globalThis.Array.isArray(object?.values) ? object.values.map((e: any) => globalThis.Number(e)) : [],
+      estimatesAsOf: isSet(object.estimatesAsOf)
+        ? globalThis.String(object.estimatesAsOf)
+        : isSet(object.estimates_as_of)
+        ? globalThis.String(object.estimates_as_of)
+        : "",
+      sentThrough: isSet(object.sentThrough)
+        ? globalThis.String(object.sentThrough)
+        : isSet(object.sent_through)
+        ? globalThis.String(object.sent_through)
+        : "",
+      kind: isSet(object.kind) ? globalThis.String(object.kind) : "",
+      errorMessage: isSet(object.errorMessage)
+        ? globalThis.String(object.errorMessage)
+        : isSet(object.error_message)
+        ? globalThis.String(object.error_message)
+        : "",
+    };
+  },
+
+  toJSON(message: GetValuationSeriesResponse): unknown {
+    const obj: any = {};
+    if (message.dates?.length) {
+      obj.dates = message.dates;
+    }
+    if (message.values?.length) {
+      obj.values = message.values;
+    }
+    if (message.estimatesAsOf !== "") {
+      obj.estimatesAsOf = message.estimatesAsOf;
+    }
+    if (message.sentThrough !== "") {
+      obj.sentThrough = message.sentThrough;
+    }
+    if (message.kind !== "") {
+      obj.kind = message.kind;
+    }
+    if (message.errorMessage !== "") {
+      obj.errorMessage = message.errorMessage;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<GetValuationSeriesResponse>, I>>(base?: I): GetValuationSeriesResponse {
+    return GetValuationSeriesResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetValuationSeriesResponse>, I>>(object: I): GetValuationSeriesResponse {
+    const message = createBaseGetValuationSeriesResponse();
+    message.dates = object.dates?.map((e) => e) || [];
+    message.values = object.values?.map((e) => e) || [];
+    message.estimatesAsOf = object.estimatesAsOf ?? "";
+    message.sentThrough = object.sentThrough ?? "";
+    message.kind = object.kind ?? "";
+    message.errorMessage = object.errorMessage ?? "";
+    return message;
+  },
+};
+
 /** PriceService provides read-only access to the price database and on-demand updates. */
 export type PriceServiceDefinition = typeof PriceServiceDefinition;
 export const PriceServiceDefinition = {
@@ -14902,6 +15970,30 @@ export const PriceServiceDefinition = {
       responseStream: false,
       options: {},
     },
+    putValuationInputs: {
+      name: "PutValuationInputs",
+      requestType: PutValuationInputsRequest,
+      requestStream: false,
+      responseType: PutValuationInputsResponse,
+      responseStream: false,
+      options: {},
+    },
+    getValuationInputs: {
+      name: "GetValuationInputs",
+      requestType: GetValuationInputsRequest,
+      requestStream: false,
+      responseType: GetValuationInputsResponse,
+      responseStream: false,
+      options: {},
+    },
+    getValuationSeries: {
+      name: "GetValuationSeries",
+      requestType: GetValuationSeriesRequest,
+      requestStream: false,
+      responseType: GetValuationSeriesResponse,
+      responseStream: false,
+      options: {},
+    },
   },
 } as const;
 
@@ -15011,6 +16103,18 @@ export interface PriceServiceImplementation<CallContextExt = {}> {
     request: KeepDailyBarsRequest,
     context: CallContext & CallContextExt,
   ): Promise<DeepPartial<KeepDailyBarsResponse>>;
+  putValuationInputs(
+    request: PutValuationInputsRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<PutValuationInputsResponse>>;
+  getValuationInputs(
+    request: GetValuationInputsRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<GetValuationInputsResponse>>;
+  getValuationSeries(
+    request: GetValuationSeriesRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<GetValuationSeriesResponse>>;
 }
 
 export interface PriceServiceClient<CallOptionsExt = {}> {
@@ -15119,6 +16223,18 @@ export interface PriceServiceClient<CallOptionsExt = {}> {
     request: DeepPartial<KeepDailyBarsRequest>,
     options?: CallOptions & CallOptionsExt,
   ): Promise<KeepDailyBarsResponse>;
+  putValuationInputs(
+    request: DeepPartial<PutValuationInputsRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<PutValuationInputsResponse>;
+  getValuationInputs(
+    request: DeepPartial<GetValuationInputsRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<GetValuationInputsResponse>;
+  getValuationSeries(
+    request: DeepPartial<GetValuationSeriesRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<GetValuationSeriesResponse>;
 }
 
 type Builtin = Date | Function | Uint8Array | string | number | boolean | undefined;

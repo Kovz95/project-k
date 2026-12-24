@@ -80,6 +80,12 @@ func TestIndicatorCatalogListsEveryEngineFunction(t *testing.T) {
 			if hasEngine || !hasCharts || e.Note == "" {
 				t.Errorf("%s is %q: a Charts key with no engine names, and a note saying how", e.ID, e.Status)
 			}
+		case "data":
+			// A workbook series viz sends, which the engine computes on its own bars (valuation, indicator/valuation.go):
+			// Charts draws the metric itself, so no Charts key.
+			if !hasEngine || hasCharts || e.Note == "" {
+				t.Errorf("%s is %q: engine names only, and a note saying where its numbers come from", e.ID, e.Status)
+			}
 		default:
 			t.Errorf("%s: unknown status %q", e.ID, e.Status)
 		}

@@ -17,6 +17,9 @@ type Reading struct {
 	Op                        string
 	Left, Right               float64
 	LeftLiteral, RightLiteral bool
+	// Note is said after the values: "estimates as of 2026-09-30" for a workbook valuation
+	// (expr.ComparisonValues.Note). "" for anything else.
+	Note string
 }
 
 // ConditionValues is what one condition evaluated to: whether it held, and a
@@ -39,6 +42,9 @@ func (v ConditionValues) text() string {
 	var parts []string
 	for _, r := range v.Readings {
 		if s := r.text(); s != "" {
+			if r.Note != "" {
+				s += " (" + r.Note + ")"
+			}
 			parts = append(parts, s)
 		}
 	}

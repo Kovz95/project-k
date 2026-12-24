@@ -302,6 +302,22 @@ type TickerMetadatum struct {
 	AssetType    pgtype.Text
 }
 
+type ValuationDay struct {
+	Ticker        string
+	Days          []int32
+	EstimatesAsOf pgtype.Date
+	SentThrough   pgtype.Date
+	Digest        string
+	UpdatedAt     pgtype.Timestamptz
+}
+
+type ValuationInput struct {
+	Ticker string
+	Key    string
+	Kind   string
+	K      []float64
+}
+
 type WeeklyPrice struct {
 	Ticker     string
 	WeekEnding pgtype.Date

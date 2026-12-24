@@ -79,8 +79,12 @@ test("entries have unique ids and the fields their status needs", () => {
     assert.ok(!ids.has(e.id), `duplicate id ${e.id}`);
     ids.add(e.id);
     assert.ok(e.label && e.group, `${e.id} needs a label and a group`);
-    if (e.status === "differs" || e.status === "never" || e.status === "bridge") assert.ok(e.note, `${e.id} is ${e.status}: say how or why in its note`);
+    if (e.status === "differs" || e.status === "never" || e.status === "bridge" || e.status === "data") assert.ok(e.note, `${e.id} is ${e.status}: say how or why in its note`);
     if (e.status === "bridge") assert.ok(!e.engine?.length && e.charts?.length, `${e.id} is a bridge: Charts keys only (it draws any engine expression)`);
+    // A workbook series viz sends the alert database (valuation, valuation-alerts-and-lists-plan.md step V1): the
+    // engine computes it on its own bars, and Charts draws the metric itself, so it has no Charts key.
+    if (e.status === "data") assert.ok(e.engine?.length && !e.charts?.length, `${e.id} is data: engine names only (Charts draws the metric itself)`);
+    assert.ok(["same", "differs", "unchecked", "engine-only", "charts-only", "never", "building-block", "bridge", "data"].includes(e.status), `${e.id}: unknown status ${e.status}`);
   }
 });
 
