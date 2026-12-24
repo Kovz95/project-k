@@ -1,0 +1,115 @@
+// The valuations viz sends the alert engine (docs/valuation-alerts-and-lists-plan.md, V2): one key per series an
+// alert can read, k from the store's own closes so the engine's reading is viz's number, and only what changed sent.
+// Run: npx tsx --tsconfig tsconfig.json --test scripts/valuation-inputs.test.ts
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fixture from "./fixtures/valuation-metric-names.json";
+import { VALUATION_KEY_RE, valuationKey, valuationKind } from "../shared/valuationKeys";
+import { GROWTH_ADJ_NAMES } from "../shared/growthAdjusted";
+import { classifyPriceSeries } from "../shared/valuationRules";
+import { batches, epochDay, inputsForName, isoOfDay, kOf, toSend, valueOf, type ValuationNameOut } from "../server/valuationInputs";
+
+const NAMES = Object.keys((fixture as { kinds: Record<string, string> }).kinds);
+
+test("every series that moves with the close has one key of its own; EV, growth-adjusted and carried ones have none", () => {
+  const byKey = new Map<string, string>();
+  let sent = 0;
+  for (const name of NAMES) {
+    const kind = classifyPriceSeries(name);
+    const key = valuationKey(name);
+    const moves = (kind === "price-earnings" || kind === "price-other" || kind === "yield") && !GROWTH_ADJ_NAMES.includes(name);
+    if (!moves) { assert.equal(key, null, `${name} (${kind}) must not be sent`); continue; }
+    assert.ok(key, `${name} has no key`);
+    assert.match(key, VALUATION_KEY_RE);
+    assert.ok(!byKey.has(key), `${name} and ${byKey.get(key)} share the key ${key}`);
+    byKey.set(key, name);
+    assert.equal(valuationKind(name), kind === "yield" ? "over_close" : "per_close", name);
+    sent++;
+  }
+  assert.equal(sent, 52, "the 52 series of the plan (C1)");
+  // Both modes' spellings of one series are one key.
+  assert.equal(valuationKey("P/FFO (FY1)"), valuationKey("P/FFO FY1"));
+  assert.equal(valuationKey("P/FFO FY2"), "p_ffo_fy2");
+  assert.equal(valuationKey("EV/EBITDA FY2"), null);
+  assert.equal(valuationKey("FFO FY1"), null);
+});
+
+test("the engine's value from k is viz's number, for multiples and yields, losses and non-payers", () => {
+  const closes = [0.0731, 1, 12.34, 98.765, 4321.5];
+  const values = [-37.2, -0.8, 0.0042, 0.051, 3.7, 14.25, 1234.5];
+  for (const c of closes) for (const v of values) {
+    for (const kind of ["per_close", "over_close"] as const) {
+      const back = valueOf(kind, kOf(kind, v, c), c);
+      assert.ok(Math.abs(back - v) <= 1e-12 * Math.abs(v), `${kind} ${v} at ${c} came back ${back}`);
+    }
+  }
+  // A yield of 0 is a reading; a multiple of 0 isn't; no close, no reading.
+  assert.equal(valueOf("over_close", kOf("over_close", 0, 25), 25), 0);
+  assert.ok(Number.isNaN(kOf("per_close", 0, 25)));
+  assert.ok(Number.isNaN(kOf("per_close", 12, null)));
+  assert.ok(Number.isNaN(kOf("per_close", 12, 0)));
+  assert.ok(Number.isNaN(kOf("over_close", null, 25)));
+  // After viz's last day the engine holds k: a multiple moves with the close, as viz's price update moves it.
+  const k = kOf("per_close", 15, 30);
+  assert.ok(Math.abs(valueOf("per_close", k, 33) - 15 * 33 / 30) < 1e-12);
+  const ky = kOf("over_close", 0.05, 30);
+  assert.ok(Math.abs(valueOf("over_close", ky, 33) - 0.05 * 30 / 33) < 1e-15);
+});
+
+test("a name's figures: store-close days only, from its first figure to its last, empty series left out", () => {
+  const axis = ["2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18", "2026-12-21"];
+  const n = inputsForName({
+    symbol: "ABC",
+    axis,
+    series: {
+      "P/FFO (FY1)": [null, 14, 15, 16, 17, null],
+      "Dividend Yield": [null, 0.05, null, 0.04, 0.045, null],
+      "EV/EBITDA FY2": [9, 9, 9, 9, 9, 9],
+      "P/B (FY1)": [null, null, null, null, null, null],
+      close: [10, 11, 12, 13, 14, 15],
+    },
+    // The store lacks the 17th (a holiday there) and has a day the axis lacks.
+    storeDates: ["2026-12-14", "2026-12-15", "2026-12-16", "2026-12-18", "2026-12-19", "2026-12-21"],
+    storeCloses: [20, 21, 22, 24, 25, 26],
+    estimatesAsOf: "2026-12-11",
+  });
+  assert.ok(n);
+  assert.equal(n.ticker, "ABC");
+  assert.deepEqual(n.days.map(isoOfDay), ["2026-12-15", "2026-12-16", "2026-12-18"]);
+  assert.equal(n.sentThrough, "2026-12-18");
+  assert.equal(n.estimatesAsOf, "2026-12-11");
+  assert.deepEqual(n.series.map((s) => s.key).sort(), ["dividend_yield", "p_ffo_fy1"]);
+  const pffo = n.series.find((s) => s.key === "p_ffo_fy1")!;
+  assert.equal(pffo.kind, "per_close");
+  // k from the STORE's close: the engine's close ÷ k is viz's 14, 15, 17.
+  pffo.k.forEach((k, i) => assert.ok(Math.abs(valueOf("per_close", k, [21, 22, 24][i]) - [14, 15, 17][i]) < 1e-12, `day ${i}`));
+  const dy = n.series.find((s) => s.key === "dividend_yield")!;
+  assert.ok(Number.isNaN(dy.k[1]), "a hole stays a hole");
+  assert.ok(Math.abs(valueOf("over_close", dy.k[0], 21) - 0.05) < 1e-15);
+  // The digest follows the figures.
+  const again = inputsForName({ symbol: "ABC", axis, series: { "P/FFO (FY1)": [null, 14, 15, 16, 17, null] }, storeDates: ["2026-12-15"], storeCloses: [21], estimatesAsOf: "2026-12-11" });
+  const moved = inputsForName({ symbol: "ABC", axis, series: { "P/FFO (FY1)": [null, 14.5, 15, 16, 17, null] }, storeDates: ["2026-12-15"], storeCloses: [21], estimatesAsOf: "2026-12-11" });
+  assert.notEqual(again!.digest, moved!.digest);
+  assert.equal(again!.digest, inputsForName({ symbol: "ABC", axis, series: { "P/FFO (FY1)": [null, 14, 15, 16, 17, null] }, storeDates: ["2026-12-15"], storeCloses: [21], estimatesAsOf: "2026-12-11" })!.digest);
+  // Nothing an alert can read: no name.
+  assert.equal(inputsForName({ symbol: "X", axis, series: { "EV/EBITDA FY2": [1, 1, 1, 1, 1, 1] }, storeDates: axis, storeCloses: [1, 1, 1, 1, 1, 1], estimatesAsOf: "" }), null);
+});
+
+test("only what changed is sent, and names viz no longer has are removed", () => {
+  const n = (t: string, d: string) => ({ ticker: t, digest: d, days: [1], series: [], estimatesAsOf: "", sentThrough: "" }) as ValuationNameOut;
+  const { send, remove } = toSend({ A: "1", B: "2", GONE: "9" }, [n("A", "1"), n("B", "3"), n("C", "4")]);
+  assert.deepEqual(send.map((x) => x.ticker), ["B", "C"]);
+  assert.deepEqual(remove, ["GONE"]);
+});
+
+test("calls stay under the size, one name a call at least", () => {
+  const big = (t: string) => ({ ticker: t, digest: "", days: new Array(5000).fill(0), series: new Array(40).fill(0).map((_, i) => ({ key: `k${i}`, kind: "per_close" as const, k: new Array(5000).fill(1) })), estimatesAsOf: "", sentThrough: "" });
+  const parts = batches([big("A"), big("B"), big("C")], 3 * 1024 * 1024);
+  assert.deepEqual(parts.map((p) => p.map((x) => x.ticker)), [["A"], ["B"], ["C"]]);
+  assert.equal(batches([big("A"), big("B")], 64 * 1024 * 1024).length, 1);
+});
+
+test("days since 1970", () => {
+  assert.equal(epochDay("1970-01-02"), 1);
+  assert.equal(isoOfDay(epochDay("2026-12-24")), "2026-12-24");
+});
