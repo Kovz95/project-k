@@ -1,0 +1,323 @@
+# Valuation alerts, and one list for portfolios and baskets
+
+Asked 2026-12-24: "build a plan to implement both of those changes - the alerts on valuation conditions and also one
+shared list for portfolios and baskets". This is the plan only: nothing in it is built yet.
+
+## 0. In short
+
+- **Part V, valuation conditions.** An alert, a scan or Add Alert can read a workbook name's valuations, for example
+  "P/FFO FY1 below 12", or "its dividend yield is 2 standard deviations above its own 3-year average".
+  - For each workbook name, viz sends the alert database the per-share figure each multiple divides the price by.
+  - The engine divides its own close by it. So the alert's number is the one Charts shows, on every day.
+  - Today's value moves with today's close even before viz's evening run.
+- **Part L, one list.** viz's saved lists (today's baskets) become the only list of names. Each also holds what a
+  portfolio holds: pairs, a Discord webhook, and on/off.
+  - The alert database keeps a copy, written by viz. The worker, the Inbox, Breadth and Direction Ranks read that copy
+    as they read portfolios now.
+  - Today's portfolios are imported once, keeping their ids. Lists that look the same are shown side by side for you to
+    merge or keep.
+- **First, before either part:**
+  - a nightly backup of the alert database: no file or workflow in the repo backs it up today;
+  - the Portfolios page stops receiving every portfolio's Discord webhook in the browser.
+
+## 1. What there is today (read from the code, 2026-12-24)
+
+### Valuations
+
+- **Where they live.** viz keeps every series in each name's ticker file, on the mode's date axis.
+  - `scripts/fixtures/valuation-metric-names.json` lists them with their kinds:
+    - 24 price ÷ earnings: P/FFO, P/AFFO and P/E in FY0, FY1, FY2 and LTM; P / EPRA; P / Reported; PEG.
+    - 19 price ÷ other: P / NAV, P/B, P/S, P/FCF, P/TBV.
+    - 17 yields: dividend yield variants, FFO and AFFO yield, FCF/P.
+    - 16 EV series.
+    - The rest are carried fundamentals.
+  - The two data modes spell some differently: "P/FFO (FY1)" beside "P/FFO FY2".
+- **Which move with the close.** `shared/valuationRules.ts` (`classifyPriceSeries`) says.
+  - On a new day a multiple is `v0 × c / c0` and a yield `v0 × c0 / c` (`server/priceTail.ts`). That is close ÷ the
+    held estimate, because the vendor's multiples are close ÷ estimate.
+  - The rebuild on FMP's bars (`rebuildOnStore`) multiplies by the close's change, and by the level for the five names
+    with a step.
+  - EV series are empty after the workbook's day. You decided this on 2026-12-08: there is no share count.
+- **Q4 reports.** From a name's Q4 report day, FY1 takes FY2's series until the next upload (`server/fyRollDay.ts`,
+  `tailAcrossRoll`).
+- **When the price update runs:** 3 minutes after start, at 22:15 and 06:30 UTC, 45 s after any data write, and on
+  demand. The US daily alert run is at 21:40 UTC, before it.
+- **Which names.** Only the 72 workbook names have valuation histories.
+  - The Global Universe files have one snapshot column (P/E FY2) and no history.
+  - Neither app reads FMP's ratios.
+- **The engine reads prices only.** A function gets the bars (`indicator.OHLCV`) and its settings. No function in the
+  alert path reads any other per-name series.
+  - The statistics that take any series through `input=` are `zscore`, `robust_zscore`, `percent_rank`, `percentile`,
+    `highest`, `lowest`, `change`, `roc`, `sma` and `minmax_norm`.
+- **Readings.** A triggered alert's readings (`expr.ExplainCondition`) carry values, but no date.
+- **viz → alert database.** viz writes there twice today, both server to server: `PostScreenResult` (nightly screens)
+  and `KeepDailyBars`. Migrations run to 031.
+
+### Lists
+
+- **Portfolios** are in the alert database:
+  - `portfolios`: an id of 8 hex characters, name, webhook, enabled;
+  - `portfolio_stocks`: holdings, any string, checked against nothing;
+  - `portfolio_pairs`: two holdings, stored sorted, so the leg order is lost.
+
+  No migration creates the first two; they are only in `schema.sql`. An alert doesn't belong to a portfolio: the only
+  link is the alert's first ticker being a holding.
+- **What reads portfolios:**
+  - **Discord fan-out:** enabled portfolios with a webhook, holdings only, cached 5 minutes.
+  - **Inbox `portfolio` rules:** holdings only.
+  - **Breadth:** its portfolio groups.
+  - **Direction Ranks:** `portfolio:<id>` groups, holdings and both legs of each pair.
+  - **The Scanner:** a portfolio filter and a "Portfolio pairs" source. A nightly scan alert reads its portfolio again
+    each night.
+  - **Add Alert:** a portfolio filter, and "create for every holding".
+  - **The Alerts list, Delete and Audit:** a ticker filter.
+
+  Deleting a ticker removes it from holdings, but not from pairs.
+- **Webhooks reach the browser.** `listPortfolios` sends every portfolio's webhook there.
+- **Baskets** are viz's, in `/state/data/baskets.json` (`GET` and `POST /api/baskets`).
+  - Each is `{id (a UUID), name, tickers (viz's spellings), weighting, rebalance, customWeights, volLookback,
+    dataMode}`.
+  - 98 client files read them.
+  - Auto baskets (classification, country, exchange, tag values) are built in the browser and never saved.
+- **The Long/Short Book** is the pref `reit-viz:book`: longs and shorts, each with a size, a note and the day added.
+  The Book page, Daily Ranks, Weekly Ranks, Breadth, Direction Ranks and the Scanner's universe read it.
+- **The Universe picker** offers the Book, baskets and auto baskets, never portfolios. Direction Ranks adds those itself.
+- **Spellings.**
+  - viz → alert symbol is one rule: `alertSymbolFor` (`vizActions/breadth-symbols.ts`). A name with no listing is left
+    out, and the count is shown.
+  - Alert → viz is `toChartSymbol`, which gives Charts' spelling, not a workbook ticker.
+- **Backups.**
+  - Every deploy backs up viz's `data.db` and `data/`: baskets, tags and the Book are in it.
+  - Nothing in the repo backs up the alert database, apart from a hand-run dump of its price tables. Alerts,
+    portfolios, Inbox channels and rules, Discord settings and the signal record have no copy.
+
+## 2. Decisions (the recommended one first; yours to change)
+
+- **V-A. What viz sends.**
+  - **A1:** for each name and series, the figure the close is divided by on each day: `k = close ÷ multiple`, or
+    `k = yield × close` for a yield. It comes from viz's own series and the store's closes. The engine computes close ÷ k
+    (k ÷ close for a yield) on its own bars.
+  - **A2:** the multiples themselves, with the engine scaling the last one by the close.
+  - **Recommended: A1.** The value then moves with the alert's own close on every bar, weekly and hourly too, and equals
+    viz's on every day viz has sent, by construction.
+- **V-B. Names.**
+  - **B1:** the 72 workbook names.
+  - **B2:** also the Global Universe's P/E FY2 snapshot. That gives a level only: no history, so no z-scores.
+  - **Recommended: B1.** It follows your 2026-12-08 decision that the Global Universe keeps the export's values.
+- **V-C. Series.**
+  - **C1:** every series `classifyPriceSeries` says moves with the close: price ÷ earnings, price ÷ other, yields and
+    PEG. Each gets one key that covers both modes' spellings.
+  - EV series stay out: by your 2026-12-08 decision they don't move between uploads.
+- **L-A. Which side owns the list.**
+  - **A1:** viz owns it, and the alert database keeps a copy written by viz.
+  - **A2:** the alert database owns it, and viz reads it.
+  - **Recommended: A1.**
+    - viz is the only place either list is edited.
+    - viz's state is backed up on every deploy.
+    - 98 files already read the basket store.
+    - What portfolios lack (weights, sides, sizes, notes) is viz's.
+    - The worker still never asks viz: it reads the copy.
+- **L-B. What reaches the alert side.**
+  - **B1:** every saved list, and the Book as three lists (all, longs, shorts).
+  - **B2:** only lists you mark "use in alerts".
+  - **Recommended: B1.** A list without a webhook routes nowhere, so the copy changes no delivery by itself.
+- **L-C. A nightly scan alert on a list.**
+  - **C1:** it scans the list as it is that night, as one on a portfolio does now.
+  - **C2:** it scans the list as it was when saved, as one on a basket does now.
+- **L-D. Lists that look the same.** After the import they are shown side by side for you to merge or keep. They are
+  never merged automatically.
+
+## 3. Part V: valuation conditions
+
+### V1. The engine reads a valuation (Go; nothing in viz uses it yet)
+
+- **Storage.** Table `valuation_inputs` (migration 032, and `schema.sql`), with primary key (ticker, key).
+  - Columns: `ticker` (the alert symbol), `key`, `kind` (`per_close` or `over_close`), `days date[]`, `k float8[]`,
+    `estimates_as_of`, `sent_through`, `digest`, `updated_at`.
+- **RPCs.**
+  - `PriceService.PutValuationInputs` replaces a name's rows in one transaction, and drops keys no longer sent.
+  - `GetValuationInputs` serves checks.
+  - `GetValuationSeries` gives the engine's values on the store's bars, for V2's check.
+- **Inputs on the bars.** `indicator.OHLCV` gets named inputs aligned to its bars. A bar takes the k of:
+  - its own day, on daily bars;
+  - its period's last day, on weekly and monthly bars, by the period rule;
+  - its session day, on hourly bars.
+
+  A day after `sent_through` keeps the last k for at most 5 sessions, which covers viz's 22:15 and 06:30 runs across a
+  weekend or holiday. After that it has no reading.
+- **The function.** `valuation(key='p_ffo_fy1')` (`indicator/valuation.go`) gives close ÷ k, or k ÷ close for a yield.
+  - Where k is missing there is no reading.
+  - An alert that can't be read is refused with the reason: "no valuations: not a workbook name", "no P/FFO FY1 for this
+    name", or "valuations not sent since DATE". It is recorded as no data, never as false.
+  - A frozen price has no reading (E1), as for every function.
+- **Loading.** `expr` says which keys a condition reads. The checker's `PreWarmCache`, the Scanner's loader and condition
+  history load those inputs once per run, beside the bars.
+- **Ratio alerts** are refused for now ("a ratio has no valuation"; see V4).
+- **Readings.** `expr.Reading` gets an optional note, "estimates as of DATE". Discord, the Inbox card and the trigger log
+  show it.
+- **Lists the engine keeps.**
+  - The indicator list gets an entry, `valuation`, with a new status `data`: a workbook series that the engine computes
+    from what viz sends, its numbers held to viz's by V2's check.
+  - Its start is its own bar, plus whatever a statistic over it needs.
+  - Its side rule in `signals.go`: a higher multiple is dearer, a higher yield is cheaper.
+  - The `ui_conditions.json` fixture names carry inputs, so `TestUIConditionsEvaluateAndFire` fires valuation conditions.
+  - It must pass every test a new function meets: the catalog, start, warm-up, frozen-price and side-rule tests.
+- **Tests:**
+  - `indicator/valuation_test.go`: alignment on days, weeks, months and hours; the 5-session hold; a missing key; both
+    kinds.
+  - `TestValuationIsVizsSeries`: k worked out from a fixture multiple series gives it back to 1e-12.
+  - The PR check replays the migration on a throwaway Postgres.
+
+### V2. viz sends them
+
+- **When and what.** `server/valuationInputs.ts` runs after each price update (22:15, 06:30, after an upload or a
+  decision) and at start. For each workbook name with an alert symbol (`price-extension.json`'s `symbol`), for each
+  series C1 lists, it works out k on every day there is both a value and a store close.
+- **Keys.** `shared/valuationKeys.ts` gives one key per series, covering both modes' spellings. A test fails on a C1
+  series without a key.
+- **Sending.**
+  - Only names whose digest changed are sent.
+  - A failed send is retried until the alert app has it, as nightly screens are.
+  - It sends the data mode production runs.
+- **Status.** `GET /api/valuation-inputs` gives counts and the last send.
+- **Check.** `verify-prod what=valuation action=alerts` (`scripts/valuation-alerts-check.mjs`), counts only:
+  - for every name and key, the engine's value equals viz's series on every day viz has (relative 1e-9);
+  - after the US close and before 22:15, today's value equals what viz shows once its run is done.
+
+### V3. Add Alert, the Scanner and the pages
+
+- **Add Alert** gets a "Valuation" category, offered for a workbook name. For any other name it shows a note: "valuations
+  are the workbook's 72 names".
+  - The metric picker lists the keys the name has.
+  - Each form is a comparison, never a bare value:
+    - the value against a number, or crossing it;
+    - the value against its own average over N days;
+    - its z-score in its own history (1, 3 or 5 years);
+    - its percentile in its own history;
+    - its % change over N days.
+  - Defaults go in `addDefaults.ts`, and the fixture is written again.
+- **The Scanner** gets the same category.
+  - A name without valuations is listed with the reason, and never counts as a pass or a fail.
+  - Scan → alerts sends the scan's exact strings, as it does now.
+- **Messages** show the value and "estimates as of D", the workbook's day (from `valuationAsOf`).
+- **Open in Charts** opens Charts' own metric for the workbook ticker (`HandoffSeries` kind `metric`). The ticker is
+  mapped back from the alert symbol through `price-extension.json`.
+  - The Alert indicator and the scan view draw `valuation` as that metric, not as an engine line: Charts has the series.
+- **Signal Performance** reads a valuation signal like any other: its fires are in `signal_fires`.
+- **The checker:**
+  - Add Alert's valuation row saves (the save is blocked) with the expected string;
+  - the Scanner runs on the workbook with one valuation condition.
+- **Tests:** `indicator-catalog`, `ui-conditions`, the Scanner's adapters, `stock-alerts-crosslinks`.
+
+### V4. Pairs (after V3, optional)
+
+- On a ratio alert, `valuation()` is leg A's value ÷ leg B's, each on its own closes.
+- The Scanner's pairs mode gets it too.
+- Pairs Compare's P/FFO ratio is the check.
+
+### Not planned
+
+- **Valuation against a group** (the premium to peers): each run would need every member's series.
+- **Names beyond the workbook:** neither app has their estimate history.
+
+## 4. Part L: one list
+
+### L0. Backups and the webhook (first, and small)
+
+- **A nightly backup of the alert database.**
+  - A `pg_dump` of every table but the price tables (`daily_prices`, `weekly_prices`, `monthly_prices`,
+    `hourly_prices`, `dividends`, which FMP can give again), to `/opt/backups/stockalert`, keeping 14.
+  - It runs from a cron entry on the box, which the deploy installs, so it outlives the containers. Check the box for an
+    existing one first.
+  - Measure `alert_audits` first, and leave it out if it is most of the dump.
+  - The dump holds webhooks, so it never leaves the box. `server-alert-backup.yml` shows the newest dump and its size,
+    restores it into a throwaway database on the same Postgres, counts rows, and drops it. It prints counts only.
+- **No webhooks in the browser.** `listPortfolios` returns `webhookSet` in place of the webhook. The edit dialog sets a new
+  one or keeps the old. The test send stays server-side, as it is.
+
+### L1. One list in viz
+
+- **Its shape.** `shared/lists.ts`: a saved list is today's basket, plus:
+  - `pairs: {a, b}[]`, keeping the leg order;
+  - `alerts: { enabled }`;
+  - `kind`: `"list"` or `"book"`.
+- **Storage.** Lists stay where baskets are (`baskets.json`, now behind `server/lists/`), so the deploy backup covers
+  them.
+  - `/api/baskets` answers as it does now, for its 98 readers.
+  - `/api/lists` adds the new fields.
+- **The webhook is never in viz.** It is set through `AlertService.SetListWebhook(id, url)` and kept in the copy. The page
+  only sees whether one is set.
+- **Alert symbols.** Each member's alert symbol comes from the one rule (`alertSymbolFor`), worked out on the server and
+  refreshed when the listings change (the universe's 30-minute join). The list page says, for example, "12 of 14 in the
+  alert app", and why the rest aren't.
+- **Tests:** `lists`: the shape, the unchanged basket API, symbol resolution, a name without a listing.
+
+### L2. The copy in the alert database
+
+- **Writing it.** `AlertService.ReplaceLists`: viz sends whole lists (id, name, enabled, alert symbols, pairs), one
+  transaction per call.
+  - Lists viz no longer has are deleted. Their webhook stays with the id for 30 days, as an undo.
+  - Migration 033 adds `portfolios.source`, `digest` and `kind`, and a `CREATE TABLE IF NOT EXISTS` for the two tables no
+    migration makes.
+- **Keeping it in step.** viz writes the copy on every save and at start. Every 15 minutes it compares digests and writes
+  again what differs, so a missed write heals.
+  - The Book goes as three lists: `book:all`, `book:long`, `book:short`.
+- **Readers don't change.** Discord fan-out, Inbox rules, Breadth, Direction Ranks, the Alerts filter and the Scanner's
+  pairs read the copy as they read portfolios now.
+- **The old writes stop.** Once the import has run, the alert service refuses its own portfolio writes (Create, Update,
+  Delete, AddStocks, RemoveStocks, AddPair, RemovePair, ImportPortfolioCsv), with `FAILED_PRECONDITION`.
+  - Deleting a ticker leaves lists alone; viz shows the name as not listed.
+- **Check.** `verify-prod what=lists`: lists, members and pairs on each side, how many differ, and how many webhooks are
+  set. Counts only: never a name, never a webhook.
+
+### L3. Importing the portfolios
+
+- **The import.** It runs once, server-side (`POST /api/lists/import-portfolios`), with a dry run through CI first
+  (counts only). Each portfolio becomes a list with:
+  - its id, name and enabled;
+  - its webhook, which stays in the alert database;
+  - its holdings in viz's spellings: the Global Universe's `alertSymbol` join read backwards, else Charts' spelling, else
+    as stored, marked "no listing";
+  - its pairs.
+- **"Lists that look the same"** (on the Lists page) puts each imported list beside the saved list sharing most of its
+  names (over 80%).
+  - **Merge:** you pick the name, and the members of either list or both. The portfolio's id is kept, so Inbox rules and
+    Direction groups still point at it.
+  - **Keep both.**
+- **Nothing that names a portfolio breaks.** Inbox `portfolio` rules, Direction Ranks groups and nightly scan alerts name
+  portfolio ids, and the import keeps them.
+
+### L4. One picker
+
+- **Pickers.** Add Alert, the Scanner, the Alerts list, Delete, Audit and Direction Ranks take the Universe picker's lists
+  in place of their portfolio filters.
+  - "Create for every holding" becomes "for every name in the list".
+  - "Portfolio pairs" becomes "Pairs in a list".
+- **Pages.** The Portfolios page becomes Lists, and `#/stock-alerts/portfolios` opens it. It shows members, pairs,
+  Discord on/off and the webhook, and the alert symbols. The Baskets tab edits the same lists.
+- **Nightly scan alerts** follow L-C.
+- **The checker's** portfolio steps become list steps.
+
+### L5. Clean-up
+
+- The portfolio-only code paths go, and the docs are updated.
+
+## 5. Order
+
+1. **L0.** It protects what L2 and L3 rewrite.
+2. **V1 → V2 → V3**, one PR each. Each is deployed and checked before the next. Nothing is migrated, and no decision but
+   V-A to V-C is needed.
+3. **L1 → L2 → L3 → L4 → L5.** L3 waits for your merges (L-D).
+4. **V4.**
+
+## 6. What can go wrong
+
+- **A roll or upload day.** The alert run before viz's next send reads the old estimate: the US run at 21:40 comes before
+  22:15. V2's check measures how often. If it matters, viz sends the roll day ahead of time.
+- **The five names with a step.** k carries the level, and the check covers every day.
+- **Webhooks are secrets.** No workflow prints one, and the import leaves them in the alert database.
+- **A save while the alert stack is down.** The list is marked "not yet in the alert app" until the next write gets
+  through. Routing uses the copy as it was.
+- **Data modes.** A list keeps the data mode it was made in, as a basket does. Alert symbols don't depend on the mode.
+- **Auto baskets and tag values** aren't saved lists, so they don't reach the alert side. A later step could send them,
+  computed on the server, without any one browser's local overrides.
