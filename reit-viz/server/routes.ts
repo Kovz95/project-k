@@ -2875,6 +2875,8 @@ export async function registerRoutes(server: Server, app: Express) {
       const key = String(req.params.key);
       storage.setPref(key, JSON.stringify(req.body.value));
       res.json({ ok: true, key });
+      // The Book is three lists in the alert app (server/lists/copy.ts): written again soon after.
+      if (key === "reit-viz:book") void import("./lists/copy").then((m) => m.listsChanged());
     } catch (e: any) {
       res.status(500).json({ error: e.message });
     }
@@ -2883,6 +2885,7 @@ export async function registerRoutes(server: Server, app: Express) {
   app.post(["/api/prefs/:key/delete", "/api/kv/:key/delete"], (req, res) => {
     try {
       res.json({ ok: storage.deletePref(String(req.params.key)) });
+      if (String(req.params.key) === "reit-viz:book") void import("./lists/copy").then((m) => m.listsChanged());
     } catch (e: any) {
       res.status(500).json({ error: e.message });
     }
@@ -6111,17 +6114,33 @@ export async function registerRoutes(server: Server, app: Express) {
   // ── Baskets and lists (server/lists, docs/valuation-alerts-and-lists-plan.md L1): one id-keyed array in
   // sharedDataDir()/baskets.json (the mounted volume: survives recreate; in the deploy's backup). /api/baskets answers
   // as it always did; /api/lists adds each list's pairs, Discord on/off and kind, and its members' alert symbols.
+  // L2 (server/lists/copy.ts): the alert app's copy of every list and the Book's three, written a few seconds after a
+  // save, a minute after start and every 15 minutes (production only, unless LISTS_COPY=1); GET /api/lists/copy
+  // (counts) and POST /api/lists/:id/webhook (kept in the alert app, answers only whether one is set).
   {
     const { registerListRoutes, listsFile } = await import("./lists");
+    const { ListsCopy, registerListCopyRoutes, setActiveCopy } = await import("./lists/copy");
     const { alertSymbols } = await import("./stockAlerts/vizActions/alert-symbols");
     const { alertSymbolFor } = await import("./stockAlerts/vizActions/breadth-symbols");
+    const { alertClient } = await import("./stockAlerts/channel");
+    const copyOn = process.env.NODE_ENV === "production" || process.env.LISTS_COPY === "1";
+    const copy = new ListsCopy({
+      file: () => listsFile(sharedDataDir()),
+      readPref: (key) => storage.getPref(key),
+      knownSymbols: () => alertSymbols(),
+      symbolFor: (ticker, known) => alertSymbolFor(ticker, known),
+      client: alertClient,
+    });
+    if (copyOn) { setActiveCopy(copy); copy.start(); }
     registerListRoutes(app, {
       file: () => listsFile(sharedDataDir()),
       activeMode: () => getActiveMode(),
       isMode: (m) => isDataMode(m),
       knownSymbols: () => alertSymbols(),
       symbolFor: (ticker, known) => alertSymbolFor(ticker, known),
+      onChange: () => { if (copyOn) copy.soon(); },
     });
+    registerListCopyRoutes(app, copy, copyOn);
   }
 
   // ════════════════════════════════════════════════════════════════════════

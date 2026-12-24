@@ -465,7 +465,20 @@ first line still names the Next file they came from. How it fits together:
   - All in `baskets.json` through `server/lists/`. `/api/baskets` answers as before, for the basket readers. A basket
     saved there keeps the stored list fields (`keepListFields`).
   - `/api/lists` adds the list fields and each member's alert symbol (`alertSymbolFor` on `alertSymbols()`).
-  - Tests: `lists`.
+  - **The copy in the alert database** (L2, `server/lists/copy.ts`): every saved list and the Book as `book:all`,
+    `book:long`, `book:short` go to the portfolio tables as `source = 'viz'` rows (migration 033), which the fan-out,
+    Inbox rules, Breadth, Direction Ranks, the Scanner and Add Alert read as portfolios. Members are alert symbols; one
+    without a listing is left out and counted. Each list carries viz's digest; `AlertService.GetListDigests` against
+    ours says what differs, and `ReplaceLists` (`complete`, unchanged ids as `keepIds`) writes only that, 5 s after a
+    save (lists, baskets, the Book's pref), a minute after start and every 15 min. Production only, unless `LISTS_COPY=1`.
+    - A list viz deleted is deleted there; its webhook waits 30 days under the id (`list_webhooks_kept`) and comes back
+      if the id does. `ReplaceLists` never touches a webhook or a `source = 'alert'` row (an id clash is refused).
+    - The webhook: `POST /api/lists/:id/webhook {url}` → `SetListWebhook`, answers only `{ webhookSet }`.
+    - The old portfolio writes refuse a viz row always, and every row once `app_documents` `portfolio_writes` is
+      `{"refused": true}` (off; L3's import turns it on). Deleting a ticker leaves viz rows alone.
+    - `GET /api/lists/copy`: counts only (`verify-prod what=lists`).
+  - Tests: `lists`, `lists-copy`, and `go test ./apps/grpc/alert_service` (`lists_handler_test.go`; the database half,
+    `TestListsCopyIntegration`, runs in `stockalert-ci.yml` with `LISTS_TEST_DATABASE_URL`).
 - **Global Universe ↔ the alert price database** (`reit-viz/docs/universe-sync-plan.md`):
   the alert DB's `stock_metadata` decides which companies the Global Universe
   lists. `server/universeSync.ts` joins the mode's static file with the listings

@@ -392,7 +392,8 @@ Routes (under `#/stock-alerts`) include: the dashboard, `/alerts` (+ `/add`,
   Postgres start.
 - Notable tables: `alerts`, `alert_audits`, `daily_prices`, `weekly_prices`,
   `hourly_prices`, `continuous_prices`, `stock_metadata`, `futures_metadata`,
-  `portfolios`, `portfolio_stocks`, `portfolio_pairs`, `app_documents`
+  `portfolios` (since migration 033 also viz's copied lists, `source = 'viz'`:
+  `apps/grpc/alert_service/lists_handler.go`), `portfolio_stocks`, `portfolio_pairs`, `app_documents`
   (JSON blobs for Discord routing config + scheduler status), and the
   `inbox_*` tables for in-app alert channels (see below).
 - `signal_fires` (migration 023): which one-sided signal fired, one row per trigger and

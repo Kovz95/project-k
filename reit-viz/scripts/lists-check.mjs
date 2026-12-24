@@ -1,6 +1,7 @@
 // Saved lists on prod (docs/valuation-alerts-and-lists-plan.md, L1). Counts only, never a name (the workflow log is
 // public): what /api/baskets answers (a hash of it, to compare before and after a deploy: it must not change) and
-// what /api/lists adds (pairs, Discord on/off, kinds, members with an alert symbol). Reads only.
+// what /api/lists adds (pairs, Discord on/off, kinds, members with an alert symbol), and (L2) the alert app's copy from
+// /api/lists/copy: lists, members and pairs on each side, how many differ, webhooks set. Reads only.
 // Run: VIZ_PASSWORD=… node reit-viz/scripts/lists-check.mjs [base]
 import crypto from "crypto";
 
@@ -48,6 +49,31 @@ else {
   const have = lists.reduce((a, x) => a + (x.symbols?.inAlertApp ?? 0), 0);
   const of = lists.reduce((a, x) => a + (x.symbols?.of ?? 0), 0);
   ok("members' alert symbols", `${have} of ${of} names in the alert app`);
+}
+
+// The alert app's copy (L2): lists, members and pairs on each side, how many differ, webhooks set. Counts only.
+const c = await fetch(`${BASE}/api/lists/copy`, { headers });
+if (c.status === 404) console.log("  /api/lists/copy: not deployed yet");
+else {
+  let s = null;
+  try { s = await c.json(); } catch { /* not JSON */ }
+  if (!c.ok || !s) bad("/api/lists/copy answers", `HTTP ${c.status}`);
+  else {
+    const n = (x) => (typeof x === "number" ? x : "?");
+    console.log(`  copy job ${s.on ? "on" : "off"}`);
+    if (s.viz) console.log(`  viz:   ${n(s.viz.lists)} lists, ${n(s.viz.members)} members, ${n(s.viz.pairs)} pairs (left out, no listing: ${n(s.viz.leftOut?.members)} members, ${n(s.viz.leftOut?.pairs)} pairs)`);
+    if (s.alert) {
+      console.log(`  alert: ${n(s.alert.lists)} lists, ${n(s.alert.members)} members, ${n(s.alert.pairs)} pairs, webhooks set ${n(s.alert.webhooksSet)}, kept for undo ${n(s.alert.webhooksKept)}`);
+      console.log(`  alert app's own portfolios: ${n(s.alert.portfolios)} (webhooks set ${n(s.alert.portfolioWebhooksSet)}), old writes ${s.alert.portfolioWritesRefused ? "refused" : "allowed"}`);
+    }
+    const w = s.lastWrite;
+    if (w) console.log(`  last write ${w.at}: ${w.ok ? `ok, sent ${n(w.sent)}, written ${n(w.written)}, deleted ${n(w.deleted)}, refused ${n(w.refused)}` : "failed"}`);
+    if (s.error || !s.viz || !s.alert) bad("the copy reads on both sides", "the alert app or the lists didn't answer");
+    else if (!s.on) ok("the copy reads on both sides", "the copy job is off here");
+    else if (s.differing === 0 && s.viz.lists === s.alert.lists && s.viz.members === s.alert.members && s.viz.pairs === s.alert.pairs) ok("the copy is in step", `${s.viz.lists} lists`);
+    else bad("the copy is in step", `${n(s.differing)} lists differ`);
+    if (s.clashes) bad("no list shares an id with an alert-app portfolio", `${s.clashes}`);
+  }
 }
 console.log(fail ? `FAILED (${fail})` : "all passed");
 process.exitCode = fail ? 1 : 0;

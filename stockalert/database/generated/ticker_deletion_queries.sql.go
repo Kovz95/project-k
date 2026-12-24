@@ -25,7 +25,10 @@ SELECT
     (SELECT COUNT(*) FROM alerts ad            WHERE ad.ticker  = $1)::bigint AS alerts_direct,
     (SELECT COUNT(*) FROM alerts ar            WHERE ar.ticker1 = $1 OR ar.ticker2 = $1)::bigint AS alerts_ratio,
     (SELECT COUNT(*) FROM alert_audits aa      WHERE aa.ticker  = $1)::bigint AS alert_audits,
-    (SELECT COUNT(*) FROM portfolio_stocks ps  WHERE ps.ticker  = $1)::bigint AS portfolio_stocks
+    -- A list viz copied here (portfolios.source 'viz') is viz's: deleting a ticker leaves it alone
+    -- (reit-viz/docs/valuation-alerts-and-lists-plan.md L2; viz shows the name as not listed).
+    (SELECT COUNT(*) FROM portfolio_stocks ps  WHERE ps.ticker  = $1
+        AND ps.portfolio_id NOT IN (SELECT p.id FROM portfolios p WHERE p.source = 'viz'))::bigint AS portfolio_stocks
 `
 
 type CountTickerReferencesRow struct {
@@ -174,9 +177,12 @@ func (q *Queries) DeleteTickerFromMonthlyPrices(ctx context.Context, ticker stri
 }
 
 const deleteTickerFromPortfolioStocks = `-- name: DeleteTickerFromPortfolioStocks :execrows
-DELETE FROM portfolio_stocks WHERE ticker = $1
+DELETE FROM portfolio_stocks
+WHERE ticker = $1
+  AND portfolio_id NOT IN (SELECT p.id FROM portfolios p WHERE p.source = 'viz')
 `
 
+// Not from viz's copied lists (source 'viz'): they are viz's to change.
 func (q *Queries) DeleteTickerFromPortfolioStocks(ctx context.Context, ticker string) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteTickerFromPortfolioStocks, ticker)
 	if err != nil {
