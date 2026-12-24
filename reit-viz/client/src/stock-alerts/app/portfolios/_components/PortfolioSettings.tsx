@@ -1,6 +1,6 @@
 // Ported from stockalert/apps/ui/web/app/portfolios/_components/PortfolioSettings.tsx (the Next UI, deleted in P8 Step 5).
 import * as React from "react";
-import type { Portfolio } from "../../../../../../server/stockAlerts/gen/alert/v1/alert";
+import type { PortfolioView as Portfolio } from "@/stock-alerts/actions/portfolio-actions";
 import { Button } from "@/stock-alerts/components/ui/button";
 import { Input } from "@/stock-alerts/components/ui/input";
 import { Label } from "@/stock-alerts/components/ui/label";
@@ -38,7 +38,10 @@ type PortfolioSettingsProps = {
 
 export function PortfolioSettings({ portfolio, onDeleted }: PortfolioSettingsProps) {
   const [name, setName] = React.useState(portfolio.name);
-  const [webhook, setWebhook] = React.useState(portfolio.discordWebhook);
+  // The stored webhook never reaches the browser (portfolioView): `webhook` is a new one typed here, empty keeps the
+  // stored one, and `clearWebhook` removes it.
+  const [webhook, setWebhook] = React.useState("");
+  const [clearWebhook, setClearWebhook] = React.useState(false);
   const [enabled, setEnabled] = React.useState(portfolio.enabled);
 
   const updateMutation = useUpdatePortfolio();
@@ -46,9 +49,13 @@ export function PortfolioSettings({ portfolio, onDeleted }: PortfolioSettingsPro
   const testMutation = useSendPortfolioWebhookTest();
 
   const webhookValid = isLikelyDiscordWebhook(webhook);
+  const typedWebhook = webhook.trim();
+  const willHaveWebhook = typedWebhook !== "" || (portfolio.webhookSet && !clearWebhook);
 
   const handleTestWebhook = async () => {
-    const res = await testMutation.mutateAsync(webhook.trim());
+    const res = await testMutation.mutateAsync(
+      typedWebhook ? { webhookUrl: typedWebhook } : { portfolioId: portfolio.portfolioId },
+    );
     if (res.ok) toast.success("Test message sent — check the Discord channel.");
     else toast.error(res.error ?? "Failed to send test message.");
   };
@@ -56,13 +63,15 @@ export function PortfolioSettings({ portfolio, onDeleted }: PortfolioSettingsPro
   // Sync local state when portfolio prop changes
   React.useEffect(() => {
     setName(portfolio.name);
-    setWebhook(portfolio.discordWebhook);
+    setWebhook("");
+    setClearWebhook(false);
     setEnabled(portfolio.enabled);
-  }, [portfolio.portfolioId, portfolio.name, portfolio.discordWebhook, portfolio.enabled]);
+  }, [portfolio.portfolioId, portfolio.name, portfolio.webhookSet, portfolio.enabled]);
 
   const isDirty =
     name !== portfolio.name ||
-    webhook !== portfolio.discordWebhook ||
+    typedWebhook !== "" ||
+    clearWebhook ||
     enabled !== portfolio.enabled;
 
   const handleSave = async () => {
@@ -70,7 +79,8 @@ export function PortfolioSettings({ portfolio, onDeleted }: PortfolioSettingsPro
       await updateMutation.mutateAsync({
         portfolioId: portfolio.portfolioId,
         name: name.trim(),
-        discordWebhook: webhook.trim(),
+        ...(typedWebhook ? { discordWebhook: typedWebhook } : {}),
+        ...(clearWebhook && !typedWebhook ? { clearWebhook: true } : {}),
         enabled,
       });
       toast.success("Portfolio settings saved");
@@ -111,7 +121,7 @@ export function PortfolioSettings({ portfolio, onDeleted }: PortfolioSettingsPro
               Webhook
             </p>
             <p className="mt-2 font-semibold">
-              {webhook.trim() ? "Configured" : "Missing"}
+              {willHaveWebhook ? "Configured" : "Missing"}
             </p>
           </div>
           <div className="rounded-xl border bg-muted/20 p-3">
@@ -140,9 +150,25 @@ export function PortfolioSettings({ portfolio, onDeleted }: PortfolioSettingsPro
               type="url"
               value={webhook}
               onChange={(e) => setWebhook(e.target.value)}
-              placeholder="https://discord.com/api/webhooks/..."
+              placeholder={
+                portfolio.webhookSet
+                  ? "A webhook is set (hidden). Paste a new one to replace it."
+                  : "https://discord.com/api/webhooks/..."
+              }
               aria-invalid={!webhookValid}
             />
+            {portfolio.webhookSet && !typedWebhook ? (
+              <div className="flex items-center gap-2 pt-1">
+                <Checkbox
+                  id="edit-clear-webhook"
+                  checked={clearWebhook}
+                  onCheckedChange={(checked) => setClearWebhook(checked === true)}
+                />
+                <Label htmlFor="edit-clear-webhook" className="text-xs">
+                  Remove the webhook
+                </Label>
+              </div>
+            ) : null}
             {webhookValid ? (
               <p className="text-muted-foreground">
                 Portfolio alerts route here. Leave blank only if this workspace
@@ -161,7 +187,7 @@ export function PortfolioSettings({ portfolio, onDeleted }: PortfolioSettingsPro
                 variant="outline"
                 onClick={handleTestWebhook}
                 disabled={
-                  !webhook.trim() || !webhookValid || testMutation.isPending
+                  !willHaveWebhook || !webhookValid || testMutation.isPending
                 }
               >
                 {testMutation.isPending ? "Sending…" : "Send test message"}

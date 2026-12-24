@@ -1,6 +1,6 @@
 // Ported from stockalert/apps/ui/web/app/portfolios/_components/AddStocksSection.tsx (the Next UI, deleted in P8 Step 5).
 import * as React from "react";
-import type { Portfolio } from "../../../../../../server/stockAlerts/gen/alert/v1/alert";
+import type { PortfolioView as Portfolio } from "@/stock-alerts/actions/portfolio-actions";
 import { Button } from "@/stock-alerts/components/ui/button";
 import { Input } from "@/stock-alerts/components/ui/input";
 import { Label } from "@/stock-alerts/components/ui/label";

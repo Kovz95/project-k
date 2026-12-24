@@ -1,5 +1,5 @@
 // Ported from stockalert/apps/ui/web/app/portfolios/_components/PortfolioSummaryTable.tsx (the Next UI, deleted in P8 Step 5).
-import type { Portfolio } from "../../../../../../server/stockAlerts/gen/alert/v1/alert";
+import type { PortfolioView as Portfolio } from "@/stock-alerts/actions/portfolio-actions";
 import {
   Table,
   TableBody,
@@ -48,7 +48,7 @@ export function PortfolioSummaryTable({
                 <TableCell className="text-right">{p.tickers.length}</TableCell>
                 <TableCell className="text-right">{p.pairs.length}</TableCell>
                 <TableCell>
-                  {p.discordWebhook ? (
+                  {p.webhookSet ? (
                     <Badge variant="default" className="text-xs">Set</Badge>
                   ) : (
                     <Badge variant="secondary" className="text-xs">None</Badge>

@@ -128,6 +128,7 @@ jobs:
           npx tsx --test scripts/universe-sync.test.ts
           npx tsx --test scripts/short-interest-sources.test.ts
           npx tsx --test scripts/push.test.ts
+          npx tsx --test scripts/portfolio-webhooks.test.ts
           npx tsx --test scripts/inbox-timeframe-colors.test.ts
           npx tsx --test scripts/scanner-templates.test.ts
           npx tsx --test scripts/scan-alerts.test.ts
@@ -348,6 +349,17 @@ jobs:
             fi
             echo "viz answers on 127.0.0.1:3000 from the container"
 
+            step "5b. the alert database's nightly backup (cron)"
+            # stockalert/deploy/backup-alert-db.sh, 02:30 UTC: every table but the price tables' rows, newest 14 kept
+            # in /opt/backups/stockalert/nightly. Written on every deploy, so a rebuilt box gets it too.
+            # server-alert-backup.yml shows the dumps and test-restores one.
+            printf '%s\n' \
+              '# The alert database nightly backup: stockalert/deploy/backup-alert-db.sh (installed by deploy-stack.yml).' \
+              'SHELL=/bin/sh' \
+              "30 2 * * * root sh $STACK_DIR/deploy/backup-alert-db.sh >> /var/log/stockalert-db-backup.log 2>&1" \
+              > /etc/cron.d/stockalert-db-backup
+            chmod 644 /etc/cron.d/stockalert-db-backup
+            echo "cron: $(sed -n '/^[0-9]/p' /etc/cron.d/stockalert-db-backup)"
             step "6. checks"
             docker-compose ps
             echo "viz health: $(docker inspect -f '{{.State.Health.Status}}' stockalert-viz 2>/dev/null || echo n/a)"

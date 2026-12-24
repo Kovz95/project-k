@@ -1,6 +1,6 @@
 // Ported from stockalert/apps/ui/web/app/portfolios/_components/PortfolioHoldings.tsx (the Next UI, deleted in P8 Step 5).
 import * as React from "react";
-import type { Portfolio } from "../../../../../../server/stockAlerts/gen/alert/v1/alert";
+import type { PortfolioView as Portfolio } from "@/stock-alerts/actions/portfolio-actions";
 import {
   Table,
   TableBody,

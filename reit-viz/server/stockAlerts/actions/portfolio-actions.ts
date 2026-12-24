@@ -3,9 +3,11 @@ import { alertClient } from "../channel";
 import {
   PortfolioImportMode,
   type ImportPortfolioCsvResponse,
-  type Portfolio,
   type PortfolioImportRow,
 } from "../gen/alert/v1/alert";
+import { isDiscordWebhookUrl, portfolioView, portfolioViewOf, webhookToWrite, type PortfolioView } from "../portfolioView";
+
+export type { PortfolioView } from "../portfolioView";
 
 const MAX_PORTFOLIO_IMPORT_ROWS = 1000;
 
@@ -29,7 +31,7 @@ export type ImportPortfolioCsvRowErrorResult = {
 };
 
 export type ImportPortfolioCsvResult = {
-  portfolio?: Portfolio;
+  portfolio?: PortfolioView;
   summary: ImportPortfolioCsvSummaryResult;
   errors: ImportPortfolioCsvRowErrorResult[];
 };
@@ -202,7 +204,7 @@ function parsePortfolioCsvRows(params: {
 
 function mapImportResponse(response: ImportPortfolioCsvResponse): ImportPortfolioCsvResult {
   return {
-    portfolio: response.portfolio,
+    portfolio: portfolioViewOf(response.portfolio),
     summary: {
       rowsReceived: response.summary?.rowsReceived ?? 0,
       holdingsAdded: response.summary?.holdingsAdded ?? 0,
@@ -221,21 +223,27 @@ function mapImportResponse(response: ImportPortfolioCsvResponse): ImportPortfoli
   };
 }
 
-export async function listPortfolios(): Promise<Portfolio[]> {
+/** Every portfolio, without its webhook (`webhookSet` says whether one is stored). */
+export async function listPortfolios(): Promise<PortfolioView[]> {
   const response = await alertClient.listPortfolios({});
-  return response.portfolios ?? [];
+  return (response.portfolios ?? []).map(portfolioView);
 }
 
 /**
- * POST a test message to a portfolio's Discord webhook so the user can confirm
- * it's valid before relying on it. Runs server-side (the webhook URL never
- * touches the browser network tab). Discord returns 204 on success.
+ * POST a test message to a portfolio's Discord webhook so the user can confirm it works before relying on it. Runs
+ * server-side: with `portfolioId` it reads the stored webhook here (the browser never sees it), with `webhookUrl` it
+ * tests one just typed. It posts to a Discord webhook URL only, never to any other address. Discord returns 204.
  */
 export async function sendPortfolioWebhookTest(
-  webhookUrl: string
+  target: { portfolioId?: string; webhookUrl?: string }
 ): Promise<{ ok: boolean; error?: string }> {
-  const url = webhookUrl.trim();
+  let url = (target.webhookUrl ?? "").trim();
+  if (!url && target.portfolioId) {
+    const stored = await alertClient.getPortfolio({ portfolioId: target.portfolioId });
+    url = (stored.portfolio?.discordWebhook ?? "").trim();
+  }
   if (!url) return { ok: false, error: "No webhook URL set." };
+  if (!isDiscordWebhookUrl(url)) return { ok: false, error: "That isn't a Discord webhook URL." };
   try {
     const res = await fetch(url, {
       method: "POST",
@@ -259,27 +267,35 @@ export async function sendPortfolioWebhookTest(
 export async function createPortfolio(
   name: string,
   discordWebhook: string = ""
-): Promise<Portfolio | undefined> {
+): Promise<PortfolioView | undefined> {
+  const webhook = webhookToWrite("", { discordWebhook });
   const response = await alertClient.createPortfolio({
     name: name.trim(),
-    discordWebhook: discordWebhook.trim(),
+    discordWebhook: webhook,
   });
-  return response.portfolio ?? undefined;
+  return portfolioViewOf(response.portfolio);
 }
 
+/**
+ * `discordWebhook` is a new webhook, or left out to keep the stored one (the browser doesn't hold it);
+ * `clearWebhook` removes it.
+ */
 export async function updatePortfolio(params: {
   portfolioId: string;
   name: string;
-  discordWebhook: string;
+  discordWebhook?: string;
+  clearWebhook?: boolean;
   enabled: boolean;
-}): Promise<Portfolio | undefined> {
+}): Promise<PortfolioView | undefined> {
+  const stored = await alertClient.getPortfolio({ portfolioId: params.portfolioId });
+  if (!stored.portfolio) throw new Error("Portfolio not found.");
   const response = await alertClient.updatePortfolio({
     portfolioId: params.portfolioId,
     name: params.name.trim(),
-    discordWebhook: params.discordWebhook.trim(),
+    discordWebhook: webhookToWrite(stored.portfolio.discordWebhook ?? "", params),
     enabled: params.enabled,
   });
-  return response.portfolio ?? undefined;
+  return portfolioViewOf(response.portfolio);
 }
 
 export async function deletePortfolio(portfolioId: string): Promise<void> {
@@ -289,49 +305,49 @@ export async function deletePortfolio(portfolioId: string): Promise<void> {
 export async function addStocksToPortfolio(
   portfolioId: string,
   tickers: string[]
-): Promise<Portfolio | undefined> {
+): Promise<PortfolioView | undefined> {
   const response = await alertClient.addStocksToPortfolio({
     portfolioId,
     tickers,
   });
-  return response.portfolio ?? undefined;
+  return portfolioViewOf(response.portfolio);
 }
 
 export async function removeStocksFromPortfolio(
   portfolioId: string,
   tickers: string[]
-): Promise<Portfolio | undefined> {
+): Promise<PortfolioView | undefined> {
   const response = await alertClient.removeStocksFromPortfolio({
     portfolioId,
     tickers,
   });
-  return response.portfolio ?? undefined;
+  return portfolioViewOf(response.portfolio);
 }
 
 export async function addPairToPortfolio(params: {
   portfolioId: string;
   ticker1: string;
   ticker2: string;
-}): Promise<Portfolio | undefined> {
+}): Promise<PortfolioView | undefined> {
   const response = await alertClient.addPairToPortfolio({
     portfolioId: params.portfolioId,
     ticker1: params.ticker1,
     ticker2: params.ticker2,
   });
-  return response.portfolio ?? undefined;
+  return portfolioViewOf(response.portfolio);
 }
 
 export async function removePairFromPortfolio(params: {
   portfolioId: string;
   ticker1: string;
   ticker2: string;
-}): Promise<Portfolio | undefined> {
+}): Promise<PortfolioView | undefined> {
   const response = await alertClient.removePairFromPortfolio({
     portfolioId: params.portfolioId,
     ticker1: params.ticker1,
     ticker2: params.ticker2,
   });
-  return response.portfolio ?? undefined;
+  return portfolioViewOf(response.portfolio);
 }
 
 export async function importPortfolioCsv(
