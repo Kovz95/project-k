@@ -2,8 +2,7 @@ name: Verify prod (signed in)
 
 # Checks prod with the site login on (reit-viz/server/auth.ts,
 # reit-viz/docs/p8-one-stack-plan.md Step 2). The password stays in the
-# VIZ_LOGIN_PASSWORD secret. Read-only; manual dispatch only (apart from the
-# one-off universe-recheck job, scheduled for 2026-12-07).
+# VIZ_LOGIN_PASSWORD secret. Read-only; manual dispatch only.
 #   checker — reit-viz/scripts/verify-stock-alerts.mjs against prod viz and the
 #             old site (headless Chrome); screenshots uploaded as an artifact
 #             only while the repo is private (it's public since 2026-12-15)
@@ -82,82 +81,11 @@ on:
         description: "read: JSON array of arguments"
         required: false
         default: "[]"
-  # One-off, 2026-12-07 (the job below checks the date): the listings migration
-  # 021 respelled, after Monday's daily runs. Remove after that date.
-  schedule:
-    - cron: "40 23 7 12 *"
 
 permissions:
   contents: read
 
 jobs:
-  # Monday 2026-12-07 23:40 UTC, after every market's daily run (close + 40 min):
-  # the universe check (server part), plus how many of 021's respelled listings
-  # still have no bars (228 on 2026-12-05). Its log goes to the branch
-  # checks/universe-2026-12-07, which a cloud scheduled task reads to report.
-  universe-recheck:
-    if: github.event_name == 'schedule'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: write
-    env:
-      VIZ: https://45-63-20-126.sslip.io
-      VIZ_PASSWORD: ${{ secrets.VIZ_LOGIN_PASSWORD }}
-      UNIVERSE_ONLY: server
-      DAY: "2026-12-07"
-      WAITING_MAX: "25"
-    steps:
-      - name: Date guard
-        id: day
-        run: |
-          if [ "$(date -u +%F)" = "$DAY" ] || [ "$(date -u -d '-3 hours' +%F)" = "$DAY" ]; then echo "run=1" >> "$GITHUB_OUTPUT"; else echo "not $DAY: nothing to do"; fi
-      - uses: actions/checkout@v4
-        if: steps.day.outputs.run == '1'
-        with:
-          sparse-checkout: |
-            reit-viz/scripts
-            reit-viz/shared
-      - uses: actions/setup-node@v4
-        if: steps.day.outputs.run == '1'
-        with:
-          node-version: 24
-      - name: Universe check after the daily runs
-        if: steps.day.outputs.run == '1'
-        id: check
-        run: |
-          set +e
-          log="$RUNNER_TEMP/universe-recheck.txt"
-          echo "run at $(date -u +%FT%TZ), main @ $GITHUB_SHA" > "$log"
-          (cd reit-viz && node scripts/universe-sync-check.mjs "$VIZ") >> "$log" 2>&1
-          code=$?
-          waiting="$(grep -o 'of them respelled by 021[^:]*: [0-9]*' "$log" | grep -o '[0-9]*$' | head -1)"
-          if [ -z "$waiting" ]; then
-            echo "FAIL  respelled listings: count not found in the check's output" >> "$log"; code=1
-          elif [ "$waiting" -le "$WAITING_MAX" ]; then
-            echo "PASS  respelled listings priced: $waiting of 021's respelled listings still have no bars (228 on 2026-12-05; allowed ≤ $WAITING_MAX)" >> "$log"
-          else
-            echo "FAIL  respelled listings priced: $waiting of 021's respelled listings still have no bars (228 on 2026-12-05; allowed ≤ $WAITING_MAX)" >> "$log"; code=1
-          fi
-          echo "exit $code" >> "$log"
-          cat "$log"
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-      - name: Write the log to checks/universe-2026-12-07
-        if: steps.day.outputs.run == '1' && always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/out" && cd "$RUNNER_TEMP/out"
-          cp "$RUNNER_TEMP/universe-recheck.txt" . 2>/dev/null || echo "the check wrote no log" > universe-recheck.txt
-          echo "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" > run-url.txt
-          git init -q -b checks/universe-2026-12-07
-          git add -A
-          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "universe recheck $(date -u +%FT%TZ)"
-          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" HEAD:refs/heads/checks/universe-2026-12-07
-      - name: Result
-        if: steps.day.outputs.run == '1'
-        run: exit ${{ steps.check.outputs.code || 1 }}
-
   verify:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
