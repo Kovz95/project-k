@@ -28,6 +28,8 @@ interface Check {
   use: Use;
   why?: string[];
   rebuilt?: boolean;
+  /** A step's two levels (server/workbookPrices.ts): its valuations stay at the workbook's level on each side. */
+  level?: { date: string; before: number; after: number };
 }
 
 interface Answer {
@@ -39,7 +41,10 @@ interface Answer {
 }
 
 /** A disagreement FMP's prices can't be used through: keep the workbook's, or fix the workbook. */
-const lasting = (c: Check) => !c.symbol || !c.shared || c.flags.some((f) => f.kind === "scale" || f.kind === "step" || (f.kind === "stops" && f.side === "alert"));
+// server/workbookPrices.ts lastingFlags: another scale (unless a step explains it) or the store's bars ending.
+const lasting = (c: Check) =>
+  !c.symbol || !c.shared || c.flags.some((f) => f.kind === "stops" && f.side === "alert")
+  || (c.flags.some((f) => f.kind === "scale") && !c.flags.some((f) => f.kind === "step"));
 const n = (x: number) => x.toLocaleString("en-US");
 
 export default function WorkbookPricesPanel() {
@@ -149,7 +154,7 @@ export default function WorkbookPricesPanel() {
               {held.length > 0 && (
                 <div className="space-y-1" data-testid="workbook-prices-held">
                   <div className="text-muted-foreground">
-                    Held names disagree with the price database. Compare them in Price sources below, then decide: FMP's prices (their valuations are rebuilt on them) or the workbook's (as today). A lasting disagreement (another scale, a split one side didn't adjust) can only be kept until the workbook is fixed.
+                    Held names disagree with the price database. Compare them in Price sources below, then decide: FMP's prices (their valuations are rebuilt on them) or the workbook's (as today). Another scale, or FMP's bars ending, can only be kept until the workbook is fixed. A step (a split or spin-off one side didn't adjust) can move: Charts then draws FMP's bars, step and all, and the name's valuations stay at the workbook's level on each side of it.
                   </div>
                   <table className="w-full text-[11px]">
                     <thead className="text-muted-foreground">
@@ -199,7 +204,7 @@ export default function WorkbookPricesPanel() {
                         <td className="py-1 pr-2 font-mono">{c.symbol}</td>
                         <td className="py-1 pr-2 text-right tabular-nums">{n(c.shared)}</td>
                         <td className="py-1 pr-2 text-right tabular-nums">{c.worst ? `${c.worst.pct > 0 ? "+" : ""}${c.worst.pct.toFixed(2)}% (${formatCalendarDay(c.worst.date)})` : "—"}</td>
-                        <td className="py-1 pr-2">{c.factor === 1 ? "same" : c.factor === 100 ? "×100 (pence)" : "÷100"}</td>
+                        <td className="py-1 pr-2">{c.factor === 1 ? "same" : c.factor === 100 ? "×100 (pence)" : "÷100"}{c.level && <span className="text-muted-foreground"> · a step on {formatCalendarDay(c.level.date)}: valuations at the workbook's level ({c.level.before.toPrecision(3)} before, {c.level.after.toPrecision(3)} after)</span>}</td>
                         <td className="py-1">{c.rebuilt ? "FMP's prices" : answer!.on ? "the workbook's (not rebuilt this run)" : "the workbook's (switch off)"}</td>
                       </tr>
                     ))}

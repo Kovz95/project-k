@@ -240,8 +240,9 @@ async function stripInPlace(dir: string): Promise<boolean> {
  *  sources-v1: the alert price database, the drift anchor, stopped names filled.
  *  lag-v1: multiples stopped before their closes filled as close ÷ estimate.
  *  fyroll-v1: FY1 takes the workbook's FY2 estimate from a name's Q4 report.
- *  one-source-v1: one source a name, no Yahoo (one price source step 8 part 3b). */
-const RULES = "anchor-v2+overlay-v1+valuation-v1+sources-v1+lag-v1+fyroll-v1+store-v1+one-source-v1+volume-v1";
+ *  one-source-v1: one source a name, no Yahoo (one price source step 8 part 3b).
+ *  step-v1: a workbook name with a step you moved is rebuilt, its valuations at the workbook's level on each side. */
+const RULES = "anchor-v2+overlay-v1+valuation-v1+sources-v1+lag-v1+fyroll-v1+store-v1+one-source-v1+volume-v1+step-v1";
 /** Fingerprint of the bars an extension is built from: every alert-database bar read, up to the last closed session
  *  `upTo`; every earnings report since `wbLast` (it can move a name's fiscal year on); and the workbook switch's
  *  digest (the store's bars of the names rebuilt on them). */
@@ -422,7 +423,7 @@ async function runOnce(_force: boolean, mode?: DataMode): Promise<string> {
       // too: anchored on the rebuilt closes, their k is the fixed factor.
       if (rebuild) {
         const d = decoded();
-        const r = rebuildOnStore(d, wbDates, storeBars!, check!.factor, rescaleWithClose);
+        const r = rebuildOnStore(d, wbDates, storeBars!, check!.factor, rescaleWithClose, check!.level);
         for (const m of r.changed) raw[m] = rleEncode(d[m]);
         rebuiltOrig.set(t, { orig: pristine, changed: r.changed });
         wbStats.days += r.days; wbStats.kept += r.kept;
