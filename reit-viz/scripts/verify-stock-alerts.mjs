@@ -1543,6 +1543,68 @@ try {
     }
   }
 
+  // ── Valuation conditions on pairs (docs/valuation-alerts-and-lists-plan.md V4: viz-only, read-only) ──
+  // A ratio's valuation is leg A's ÷ leg B's. The engine through the bridge: a pairs scan with one valuation condition
+  // on two pairs of workbook names and one whose second leg is outside the workbook, which is listed as not checked,
+  // naming the leg. Add Alert on a ratio of two workbook names: the Valuation row is written and the blocked save
+  // carries it with both legs. No names are printed (the log is public).
+  {
+    const wv = await callRead("valuation-actions", "getWorkbookValuations", []).catch((e) => ({ error: e.message }));
+    const syms = wv.symbols?.slice(0, 4) ?? [];
+    const outsider = ["AAPL", "MSFT", "NVDA"].find((t) => !wv.symbols?.includes(t));
+    const keySets = await Promise.all(syms.map((s) => callRead("valuation-actions", "getValuationKeys", [s]).then((k) => new Set((k.keys ?? []).map((x) => x.key)), () => new Set())));
+    const shared = [...(keySets[0] ?? [])].find((k) => keySets.every((ks) => ks.has(k)));
+    check("Pairs: four workbook names share a valuation series", !wv.error && syms.length === 4 && !!outsider && !!shared, wv.error ?? `${syms.length} names, ${shared ? "a series in common" : "none in common"}`);
+    if (!wv.error && syms.length === 4 && outsider && shared) {
+      const cond = `valuation(key='${shared}')[-1] > sma(period=200, input=valuation(key='${shared}'))[-1]`;
+      const pairs = [{ ticker1: syms[0], ticker2: syms[1] }, { ticker1: syms[2], ticker2: syms[3] }, { ticker1: syms[0], ticker2: outsider }];
+      const r = await callRead("scanner-actions", "runScan", [{ timeframe: TIMEFRAME_DAILY, conditions: [cond], combinationLogic: "AND", tickers: [], pairs, lookbackDays: 0 }]).catch((e) => ({ error: e.message }));
+      const un = r.unchecked ?? [];
+      const outsiderPair = un.find((u) => u.ticker === syms[0] && u.ticker2 === outsider);
+      const workbookUnchecked = un.filter((u) => u.ticker2 !== outsider).length;
+      check(
+        "Pairs: the scan answers for every pair, and the one with a leg outside the workbook is not checked, naming the leg",
+        !r.error && r.checked + un.length === pairs.length && !!outsiderPair && /^second leg: no valuations: not a workbook name/.test(outsiderPair.reason ?? "") && workbookUnchecked === 0,
+        r.error ? "the scan failed" : `${r.checked} checked, ${un.length} not (${workbookUnchecked} of the workbook pairs); the outsider's pair ${outsiderPair ? (/^second leg: /.test(outsiderPair.reason ?? "") ? "names the second leg" : "has another reason") : "not listed"}`,
+      );
+      const matched = new Set((r.data ?? []).map((m) => `${m.ticker}/${m.ticker2 ?? ""}`));
+      check("Pairs: the pair with a leg outside the workbook is no match", !r.error && ![...matched].some((m) => m.endsWith(`/${outsider}`)), `${matched.size} matches`);
+
+      // Add Alert: ?ticker=A&ticker2=B makes a ratio alert (AddAlertPrefill).
+      const AVG = new RegExp(`valuation\\(key='${shared}'\\)\\[-1\\] > sma\\(period=200, input=valuation\\(key='${shared}'\\)\\)\\[-1\\]`);
+      const addRoot = { h1: "Add Alert", up: 1 };
+      await page.goto(vizUrl(`/alerts/add?ticker=${encodeURIComponent(syms[0])}&ticker2=${encodeURIComponent(syms[1])}`), { waitUntil: "domcontentloaded" });
+      const picked = await waitFor(page, async () => { const t = await textOf(page, addRoot); return t.includes(`Selected: ${syms[0]} - `) && t.includes(`Selected: ${syms[1]} - `) && /Select a signal/.test(t); }, 90000, "add alert on a ratio");
+      let row = false;
+      let rowErr = "";
+      if (picked) {
+        try {
+          await seq(
+            clickText('button[role="combobox"]', "Price", { prefix: true }),
+            typeInto('input[placeholder="Click a group below, or type to search all"]', "Valuation"),
+            clickSel('[data-radix-popper-content-wrapper] button[data-value="valuation"]'),
+          )(page);
+          // The series both legs hold: pick the shared one if another is shown first.
+          await seq(clickText('button[role="combobox"]', "Select a signal", { prefix: true }), clickText('[role="option"]', "Above Its Own Average"))(page);
+          await clickText("button", "Add condition")(page);
+          row = await waitFor(page, async () => /valuation\(key='[a-z0-9_]+'\)\[-1\] > sma\(period=200, input=valuation\(key='[a-z0-9_]+'\)\)\[-1\]/.test(await textOf(page, addRoot)), 30000, "ratio valuation row");
+        } catch (e) {
+          rowErr = e.message;
+        }
+      }
+      check("Add Alert: a ratio of two workbook names offers Valuation and writes its row", picked && row, rowErr ? "a step failed" : picked ? (row ? "" : "no row") : "the pair wasn't picked");
+      if (row) {
+        const before = vizSaves.length;
+        await clickText("button", "Add alert")(page).catch(() => {});
+        await waitFor(page, async () => vizSaves.length > before, 20000, "ratio valuation save");
+        const b = vizSaves.length > before ? saveArg(vizSaves.at(-1), true) : null;
+        const sent = JSON.stringify(b?.conditions ?? {});
+        const ok = !!b && b.ratio === "Yes" && b.ticker1 === syms[0] && b.ticker2 === syms[1] && /valuation\(key='[a-z0-9_]+'\)\[-1\] > sma/.test(sent);
+        check("Add Alert: the ratio's save sends both legs and the valuation condition (blocked)", ok, b ? `ratio ${b.ratio}, legs ${b.ticker1 === syms[0] && b.ticker2 === syms[1] ? "as picked" : "not as picked"}, ${/valuation\(/.test(sent) ? "a valuation condition" : "no valuation condition"}${AVG.test(sent) ? " on the shared series" : ""}` : "no save");
+      }
+    }
+  }
+
   // ── Discord on/off (viz-only; read here, never pressed) ──
   // The two switches sit above each Discord page and show GetDiscordDelivery,
   // the sidebar's "alerts off" note follows them, and other pages have neither switch.
