@@ -7,6 +7,22 @@
 // `change` (metric runs): level → (later − earlier) × scale in the metric's unit, values
 // ≤ 0 allowed. Omitted / pct = the old % arithmetic exactly.
 
+// The event kinds and their windows (moved from lib/dataService, which re-exports them).
+export type EventType = "earnings" | "ex_div" | "CPI" | "NFP" | "FOMC" | "GDP";
+export const MACRO_EVENT_TYPES: EventType[] = ["CPI", "NFP", "FOMC", "GDP"];
+export function isMacroEvent(et: EventType): boolean { return MACRO_EVENT_TYPES.includes(et); }
+export const EVENT_WINDOWS_POST = [1, 5, 10, 21, 63] as const; // post-event: 1D, 1W, 2W, 1M, 3M
+export const EVENT_WINDOWS_PRE = [-21, -10, -5, -1] as const; // pre-event: -1M, -2W, -1W, -1D
+export const EVENT_WINDOWS = [...EVENT_WINDOWS_PRE, ...EVENT_WINDOWS_POST] as const;
+export const EVENT_WINDOW_LABELS: Record<number, string> = {
+  "-21": "-1M", "-10": "-2W", "-5": "-1W", "-1": "-1D",
+  1: "+1D", 5: "+1W", 10: "+2W", 21: "+1M", 63: "+3M",
+} as any;
+/** Whether the event type supports pre-event windows */
+export function eventHasPreWindows(et: EventType): boolean {
+  return et === "earnings";
+}
+
 export interface EventStatsRow {
   eventCount: number;
   avg: Record<number, number | null>;

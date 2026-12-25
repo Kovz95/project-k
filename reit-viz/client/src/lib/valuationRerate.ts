@@ -10,6 +10,7 @@
 import { detectSRLevels } from "@/lib/srLevels";
 import { quantile, distStats, percentileRank, zScore, type DistStats, ownHistorySample } from "@/lib/valuationContext";
 import { canonicalMetric } from "@/lib/dataService";
+import { isInverseValuation } from "@shared/rvVerdict";
 import type { SRLevel } from "@/lib/srLevels";
 
 export type MultipleDir = "direct" | "inverse";
@@ -69,11 +70,7 @@ export function inferRerateMetric(key: string, label?: string): RerateMetric {
   const curated = CURATED_BY_KEY.get(key);
   if (curated) return curated;
   const k = key.toLowerCase();
-  const inverse =
-    /yield/.test(k) ||
-    /cap\s*rate/.test(k) ||
-    /^\s*fcf\s*\//.test(k) || // FCF/P, FCF/EV → FCF yield
-    /\/\s*ev\b/.test(k);      // …/EV yield (e.g. FCF/EV)
+  const inverse = isInverseValuation(key); // a yield, a cap rate, FCF/P, …/EV (shared/rvVerdict.ts: the server's rule too)
   const approx = /\bev\b/.test(k); // any EV-based multiple ignores leverage
   return {
     key,

@@ -566,8 +566,10 @@ first line still names the Next file they came from. How it fits together:
 against history and peers, price bars, "Chart says", any engine expression's readings, pairs (read in depth, or a whole
 group screened), screens, what a set of tests did before, estimate revisions, the alert inbox, Daily and Direction Ranks,
 Signal Performance, Breadth, earnings, dividends, fundamentals, short interest, the Book and the saved lists, a pair or a
-formula on any stored series, a name against its peers, metrics across names, a group's forward returns, seasonality,
-macro series, rate sensitivity, RS ratings, liquidity, and any page's GET data. What is still to add, page by page: `reit-viz/docs/mcp-tools-sweep-plan.md`.
+formula on any stored series, a name against its peers, metrics across names, a group's forward returns, a sort on a metric backtested, seasonality,
+returns around events, macro series, rate sensitivity, RS ratings, liquidity, a saved list as an index, what the Nightly
+Screens found, which alerts fired and whether the checker ran, the Setups log, Weekly Ranks against the models, the HARSI
+setup, tags, the alert database's listings, the data's health, and any page's GET data. What is still to add, page by page: `reit-viz/docs/mcp-tools-sweep-plan.md`.
 - On only with the site login. Its sign-in is a small OAuth server (`oauth.ts`): Claude registers itself, a signed-in
   person presses Allow on `/mcp/authorize` (behind the login), and the tokens are signed notes keyed like the session
   cookie, so a new password ends every connection. `data/mcp-grants.json` lists the connections
@@ -579,12 +581,23 @@ macro series, rate sensitivity, RS ratings, liquidity, and any page's GET data. 
   actions through `/api/sa`, `sa()`): a new tool wraps a route or an action, it doesn't read the data files or compute
   an indicator.
 - Most read. The ones that change something (`create_alerts`, `edit_alert`, `delete_alerts`, `save_nightly_scan`,
-  `set_nightly_scan`, `delete_nightly_scan`, `edit_list`, `run_now`) are registered with `writes`: a connection has them only
+  `set_nightly_scan`, `delete_nightly_scan`, `edit_list`, `save_list`, `delete_list`, `save_daily_ranks_list`,
+  `mark_inbox`, `set_signal_read`, `run_now`) are registered with `writes`: a connection has them only
   when the box on the consent page was ticked (`viz:write`), and none runs as a job. Another one goes behind that
   scope too, and the consent page's box (`consentPage`) has to name what it does.
 - A tool that writes sends what the site's own page would (the alert update whole, the Scanner's nightly scan
   alert, the Book's blob with its change log): `mcp.test.ts` holds each to its source. There is no pause for one
   alert: the alert engine has none.
+- A workbook percentage (yield, growth, payout) is stored as a decimal. A tool on a route that answers stored values
+  scales by the site's own rule (`POST /api/metric-units` = `metricDisplayMult`), as `/api/batch-trailing` already does.
+- The relative-value verdict is `shared/rvVerdict.ts` for the pages (`client/src/lib/rvVerdict.ts` fetches and calls it)
+  and the server (`POST /api/rv-verdict-batch`, which reads the two series with `peerRelativeSeries`): change the
+  maths there only. `relative_value` asks the route when given a growth metric.
+- The workbook's names are classified through `workbook()` (`tools.ts`): `/api/tickers` is raw, so it applies the saved
+  overrides (`/api/classification-overrides` answers `{ overrides }`) by the pages' rule, `lib/classOverrideApply`.
+  A tool that groups or labels names reads them there or from a route that applies them (`readTickersMeta`).
+- A read of the alert engine uses an action that throws (`audit-actions`, `alert-actions`), never a dashboard wrapper
+  that answers zeros when the engine is down; an action that answers `{ error }` is an error.
 - A read tool shapes its route's answer (the names asked for, rounded) and adds at most where the newest value stands
   in its own history (`ownHistory`) and one value a period (`lastOfEach`). A definition a page owns is imported from
   the page's own pure module (`computePeerDelta`), never written again.
