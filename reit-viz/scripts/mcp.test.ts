@@ -10,6 +10,7 @@ import { REGIME_PRESETS, normalizeSpec } from "../shared/macroRegimes";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { MA_CROSS_DEFAULTS, MA_TYPES } from "../client/src/lib/maCrossDefaults";
+import { RSI_REGIME_DEFAULTS } from "../client/src/lib/rsiRegimeDefaults";
 import { FORWARD_HORIZONS } from "../client/src/lib/forwardReturns";
 import http from "node:http";
 import os from "node:os";
@@ -1082,7 +1083,7 @@ test("an MCP client lists the tools, every one read-only", async () => {
     "daily_ranks", "data_health", "direction_ranks", "dividends", "earnings_calendar", "earnings_history", "estimate_revisions", "event_returns", "formula_series",
     "fundamentals", "harsi_setup", "indicator_readings", "job_result", "job_status", "liquidity", "list_alerts", "list_indicators", "list_metrics", "list_names",
     "list_nightly_scans", "listings", "ma_cross", "macro_regimes", "macro_series", "metric_cross_section", "metric_history", "metric_pair", "nightly_hits", "pair_readings", "pairs_screen",
-    "performance", "price_bars", "quintile_backtest", "relative_value", "rs_ratings", "run_screen", "saved_lists", "screen", "search_symbols", "seasonality", "setups_log",
+    "performance", "price_bars", "quintile_backtest", "relative_value", "rs_ratings", "rsi_regime", "run_screen", "saved_lists", "screen", "search_symbols", "seasonality", "setups_log",
     "short_interest", "signal_performance", "start_job", "tags", "valuation_snapshot", "vs_models", "yield_sensitivity",
   ], "none of the tools that change something: this connection reads only");
   for (const t of tools) {
@@ -2766,6 +2767,73 @@ test("ma_cross: the MA Crossover optimizer run on names, the page's own settings
   site.lookHold = null;
   const [one, two] = await Promise.all([first, second]);
   assert.deepEqual([one.error, two.error, one.data.running ?? false, two.data.running ?? false, site.tryJobs.length], [null, null, false, false, 2], "both answered, one after the other");
+  site.tryOutcome = { ok: true, ms: 1, hits: [] };
+  await c.close();
+});
+
+test("rsi_regime: the RSI Regime optimizer run on names, the page's own settings, its zones in percent", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "rsi_regime", arguments: args }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  const H = FORWARD_HORIZONS.map((h) => h.label);
+  const each = (v: number[]) => Object.fromEntries(H.map((h, i) => [h, v[i]]));
+  // A side as server/alerts/research.ts answers it: fractions, one a horizon, and the way the page reads it.
+  const side = (cat: string, label: string, direction: string, signals: number, score: number, best: string | null) => ({
+    side: cat, label, direction, signals, score, bestHorizon: best,
+    summary: { count: signals, hitRate: each([0.1, 0.2, 0.4, 0.55, 0.625, 0.75]), avgReturn: each([0.01, 0.02, 0.03, 0.04, 0.05, 0.06]), medianReturn: each([0.004, 0.008, 0.012, 0.016, 0.02, 0.024]),
+      winRate: each([0.5, 0.52, 0.6, 0.61, 0.7, 0.72]), avgPeak: each([0.02, 0.03, 0.05, 0.07, 0.09, 0.14]), avgTrough: each([-0.01, -0.02, -0.03, -0.04, -0.05, -0.06]) },
+  });
+  const data = { asked: 2, rows: [
+    { ticker: "AAA", swept: 48, bestCategory: "Oversold Zone", bestScore: 66.44, bars: 2513, from: "2016-12-27", to: "2026-12-24", now: { config: "RSI(14) 30/70", signal: "Neutral High", rsi: 61.23456 }, configs: [
+      { label: "RSI(14) 30/70", config: { rsiPeriod: 14, oversoldLevel: 30, overboughtLevel: 70 }, best: "oversold", score: 66.44, sides: [
+        side("oversold", "Oversold Zone", "buy", 9, 66.44, "3M"), side("neutral", "Neutral", "buy", 0, 0, null), side("overbought", "Overbought Zone", "sell", 11, 41.2, "1M"),
+      ] },
+    ] },
+    { ticker: "GLOB", none: true },
+  ] };
+  assert.match((await call({})).error!, /give tickers or a saved list, one of the two/);
+  assert.match((await call({ tickers: ["AAA"], signals: "cross" })).error!, /signals/i);
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 1900, data };
+  const got = (await call({ tickers: ["aaa", "GLOB"] })).data;
+  // What the site was asked: the page's run settings (pages/RSIRegimeOptimizer.tsx handleRunOptimizer), each one the page's default.
+  const D = RSI_REGIME_DEFAULTS;
+  const post = site.tryPosts[0] as { screenId: string; fresh: boolean; spec: { list: Record<string, any>[]; settings: Record<string, unknown>; datePreset: string; top: number } };
+  assert.deepEqual([post.screenId, post.fresh, post.spec.datePreset, post.spec.top, post.spec.list.map((m) => [m.ticker, m.name])], ["research-rsi-regime", false, D.datePreset, 3, [["AAA", "Alpha Realty"], ["GLOB", "GLOB"]]]);
+  assert.deepEqual(post.spec.settings, {
+    runMode: "basket", pairTickerA: "", pairTickerB: "", frequency: D.frequency, resampleMode: "daily",
+    returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: D.targetReturn, runSignalMode: D.signalMode,
+  });
+  // Every setting the run reads is sent: lib/rsiRegimeEngine RsiRunSettings, less the two the worker completes.
+  const runSettings = /export interface RsiRunSettings \{([^}]+)\}/.exec(fs.readFileSync("client/src/lib/rsiRegimeEngine.ts", "utf8"))![1];
+  assert.deepEqual(Object.keys(post.spec.settings).sort(), [...runSettings.matchAll(/(\w+):/g)].map((m) => m[1]).filter((k) => k !== "dateRange" && k !== "inputSelection").sort());
+  assert.deepEqual(got, {
+    asked: { names: 2, signals: "zone", frequency: "daily", period: "10y", target_return_pct: 5 },
+    data_to: "2026-12-24", seconds: 2,
+    rows: [{
+      ticker: "AAA", bars: 2513, from: "2016-12-27", to: "2026-12-24", configurations_swept: 48,
+      now: { configuration: "RSI(14) 30/70", rsi: 61.23, reading: "Neutral High" },
+      best: [{ configuration: "RSI(14) 30/70", score: 66.4, sides: [
+        { side: "Oversold Zone", reads: "buy", signals: 9, score: 66.4, best_horizon: "3M", reached_target_pct: 62.5, average_return_pct: 5, median_return_pct: 2, went_its_way_pct: 70 },
+        { side: "Overbought Zone", reads: "sell", signals: 11, score: 41.2, best_horizon: "1M", reached_target_pct: 40, average_return_pct: 3, median_return_pct: 1.2, went_its_way_pct: 60 },
+      ] }],
+    }],
+    too_little_history: ["GLOB"],
+    caution: "the best of many configurations on one name's own past: a score on few signals is an anecdote",
+  }, "a zone with no signal in the window is left out");
+  // What was asked reaches the run.
+  const wide = (await call({ list: "My Office", signals: "transition", frequency: "monthly", period: "all", target_return_pct: 10, top: 1, horizons: true })).data;
+  const p2 = site.tryPosts[1] as typeof post;
+  assert.deepEqual([p2.spec.list.map((m) => m.ticker), p2.spec.datePreset, p2.spec.top, p2.spec.settings.runSignalMode, p2.spec.settings.frequency, p2.spec.settings.resampleMode, p2.spec.settings.targetReturn],
+    [site.baskets[0].tickers, "all", 1, "transition", "monthly", "monthly", 0.1]);
+  assert.deepEqual(Object.keys(wide.rows[0].best[0].sides[0].horizons), H);
+  site.tryOutcome = { ok: false, ms: 600_000, error: "timed out after 10 min" };
+  assert.match((await call({ tickers: ["AAA"], fresh: true })).error!, /the run failed after 600 s: timed out after 10 min/);
   site.tryOutcome = { ok: true, ms: 1, hits: [] };
   await c.close();
 });

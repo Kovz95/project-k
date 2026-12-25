@@ -116,6 +116,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `macro_regimes` | `/api/performance/regimes` | names' returns in each state of a macro regime (a page preset, or a driver read by direction, level or percentile), today's state, luck, what followed a state's start |
 | `run_screen` | `/api/alerts`, `POST /api/alerts/:id/try`, `POST /api/alerts/try`, `GET /api/alerts/try/:key` | one screen run now by its page's code, everything that passes; saves and posts nothing |
 | `ma_cross` | `POST /api/alerts/try` (`research-ma-cross`), `GET /api/alerts/try/:key` | the MA Crossover optimizer run on names: each name's best configurations and what followed their signals |
+| `rsi_regime` | `POST /api/alerts/try` (`research-rsi-regime`), `GET /api/alerts/try/:key` | the RSI Regime optimizer run on names: each name's best RSI configurations, what followed each zone or crossing, and where the RSI stands today |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
 | `alert_history` | `audit-actions.getDashboardStatsFromServer`, `getTriggerCountByDayFromServer`, `getAlertHistory`, `alert-actions.getTopTriggeredAlerts`, `alert-history-actions.getTriggerHistoryByTicker` | the dashboard's counts and fires a day, a stock's fires, an alert's checks |
 | `alert_monitoring` | `scheduler-actions.getSchedulerStatus`, `getExchangeSchedule`, `audit-actions.getPerformanceMetrics`, `getFailedPriceData`, `getAuditLog` | whether the checker ran: the scheduler's state, the checks and their errors, the alerts whose prices failed, each exchange's last run |
@@ -283,6 +284,15 @@ With `viz:write`:
   - The worker runs one try at a time. A tool that starts one while another holds it (a second `ma_cross` or
     `run_screen` call, or the nightly run) waits its turn within the same looks, and gives the site's refusal
     only if they run out.
+- **`rsi_regime`** (2026-12-25) is the second Research page: `research-rsi-regime` runs `runRsiRegimeItem` and
+  `runRsiRegimeSweep`, the page's own, on `client/src/lib/rsiRegimeDefaults.ts`, which the page's state reads too.
+  - `signals`: `zone` (a signal is the RSI entering one of five zones) or `transition` (its crossing of the
+    oversold or overbought level, in or out). Each side says which way the page reads it (`reads`); a side with no
+    signal in the window is left out of the answer.
+  - `now` is the page's: the RSI and its reading on the name's best configuration, once a name.
+  - Not in it: pairs, a metric as the input series, the hourly frequencies, Evaluate and Screen.
+  - The page opened with 10Y lit and a range from 2000 to today, so a first run read every bar there was until a
+    preset was pressed. It opens on the lit preset's range now.
 - **`run_screen`** (2026-12-25) is a read: a try (`server/alerts/tryRun.ts`) runs one adapter in the Nightly
   Screens' own worker and stores nothing: no run row, no hit, no "seen" key, no Inbox card, so a nightly run's
   "new since last time" is what it would have been.

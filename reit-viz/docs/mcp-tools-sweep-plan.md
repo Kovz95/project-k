@@ -79,7 +79,11 @@ These pages compute in the browser or its workers, so there is no route to wrap:
     signals (slope, combo, triple, indicator), pairs, a metric as the input series, its Evaluate and Screen modes.
   - **A page joins by** moving its settings' defaults into a pure module its component reads, adding its run to
     `RESEARCH` (rows slimmed in the worker), and a tool that builds the spec from those defaults.
-  - Next in the Research hub's order: the Oscillator and RSI Regime optimizers, which share MA Cross's shape.
+  - **RSI Regime, Optimize: done (2026-12-25), `rsi_regime`** (`client/src/lib/rsiRegimeDefaults.ts`,
+    `runRsiRegimeItem`). Zone and transition signals, on names. Not yet: pairs, a metric as the input, the hourly
+    frequencies, Evaluate and Screen.
+  - Next: the Oscillators optimizer (Stochastic and EWO). Unlike the two above, its Stochastic sweep is written
+    inside the page's component, so it has to move to a module the page calls before a tool can run it.
   - **Found in the page while building it, fixed 2026-12-25** (each changed the optimizer pages' own results):
     - *Date presets.* `createDateRangeFromPreset` (`lib/forwardReturns`, ten optimizer pages and their nightly
       screens) stepped a preset's trading-day count back in calendar days: 10Y read 2,520 days, about 6.9 years; 1Y
