@@ -184,6 +184,14 @@ test("an entry the list calls the same is Charts' own indicator; one it doesn't 
   assert.deepEqual(sameInCharts("zscore", { kind: "registry", id: "zscore", params: { window: 63 } }), { same: true });
 });
 
+test("a valuation stays the engine's line on the scan's bars, and says Charts draws it as the metric (valuation-alerts-and-lists-plan.md V3)", () => {
+  const v = "valuation(key=p_ffo_fy1)";
+  const p = scanPresets({ series: [line(v, "valuation")], conditions: [trace("valuation(key='p_ffo_fy1')[-1] > 15", [v])] }, "1d", ["2026-12-10", "2026-12-11", "2026-12-14"]);
+  assert.deepEqual(p.presets, []);
+  assert.deepEqual(p.engineLines.map((l) => l.line.label), [v]);
+  assert.match(p.engineLines[0].why, /^drawn as the metric on Charts/);
+});
+
 test("every condition Add Alert offers: an indicator is carried exactly when the list says Charts draws it the same", () => {
   const carried = new Set<string>();
   for (const c of uiConditions()) {

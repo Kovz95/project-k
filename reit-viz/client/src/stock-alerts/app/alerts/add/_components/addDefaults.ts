@@ -586,6 +586,25 @@ export function resolveParamsForAdd(
     p.tl2Pivots = p.tl2Pivots ?? 3;
     if (type === "tl2_near_support" || type === "tl2_near_resistance") p.tl2Pct = p.tl2Pct ?? 2;
   }
+  if (category === "valuation") {
+    // The key comes from the name's own list (ValuationFields); P/FFO (FY1) is the REIT workbook's usual one. The
+    // value compared with is typed (none: nothing is written). Own history: 3 years of daily bars unless the builder
+    // set it for its timeframe (valuationBarsPerYear).
+    p.valKey = p.valKey ?? "p_ffo_fy1";
+    if (type === "val_above_avg" || type === "val_below_avg") p.valAvgBars = p.valAvgBars ?? 200;
+    if (type.startsWith("val_z_") || type.startsWith("val_pctile_")) {
+      p.valYears = p.valYears ?? 3;
+      p.valLookback = p.valLookback ?? p.valYears * 252;
+    }
+    if (type === "val_z_above") p.valZ = p.valZ ?? 2;
+    if (type === "val_z_below") p.valZ = p.valZ ?? -2;
+    if (type === "val_pctile_above") p.valPctile = p.valPctile ?? 80;
+    if (type === "val_pctile_below") p.valPctile = p.valPctile ?? 20;
+    if (type === "val_change_above" || type === "val_change_below") {
+      p.valChangeBars = p.valChangeBars ?? 20;
+      p.valChangePct = p.valChangePct ?? (type === "val_change_above" ? 10 : -10);
+    }
+  }
   if (category === "kalman_trend") {
     p.ktWindow = p.ktWindow ?? 60;
     if (type === "kt_above_upper" || type === "kt_below_lower") p.ktBand = p.ktBand ?? 2;

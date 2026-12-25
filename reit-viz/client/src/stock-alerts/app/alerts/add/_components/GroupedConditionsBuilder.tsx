@@ -17,6 +17,7 @@ import { ConditionRow } from "@/stock-alerts/app/alerts/add/_components/Conditio
 import { CrossTimeframeBuilder } from "@/stock-alerts/app/alerts/add/_components/CrossTimeframeBuilder";
 import { TIMEFRAMES } from "@/stock-alerts/app/alerts/add/_components/constants";
 import type { ConditionEntry, TimeframeGroup } from "@/stock-alerts/app/alerts/add/_components/types";
+import { ValuationTimeframe } from "@/stock-alerts/viz/valuation/valuation-offer";
 
 /**
  * Shared grouped-conditions builder used by both the Scanner and the Add Alert
@@ -155,7 +156,7 @@ export function GroupedConditionsBuilder({
               </div>
             )}
 
-            <GroupConditionAdder onAdd={(entry) => addCondition(group.id, entry)} />
+            <GroupConditionAdder timeframe={group.timeframe} onAdd={(entry) => addCondition(group.id, entry)} />
 
             {group.conditions.length === 0 && (
               <p className="text-xs text-destructive">Add at least one condition to this group.</p>
@@ -180,7 +181,7 @@ export function GroupedConditionsBuilder({
 
 /** Per-group condition adder: defaults to a standard condition, with a toggle to
  * a cross-timeframe comparison. Both write a ConditionEntry into the group. */
-function GroupConditionAdder({ onAdd }: { onAdd: (entry: ConditionEntry) => void }) {
+function GroupConditionAdder({ timeframe, onAdd }: { timeframe: string; onAdd: (entry: ConditionEntry) => void }) {
   const [mode, setMode] = React.useState<"standard" | "crossTimeframe">("standard");
 
   return (
@@ -205,7 +206,10 @@ function GroupConditionAdder({ onAdd }: { onAdd: (entry: ConditionEntry) => void
         </Button>
       </div>
       {mode === "standard" ? (
-        <ConditionBuilder onAdd={onAdd} />
+        // A valuation reads the group's own timeframe (none hourly; its own history in the group's bars).
+        <ValuationTimeframe timeframe={timeframe}>
+          <ConditionBuilder onAdd={onAdd} />
+        </ValuationTimeframe>
       ) : (
         <CrossTimeframeBuilder onAdd={onAdd} />
       )}

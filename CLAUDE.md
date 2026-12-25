@@ -588,6 +588,12 @@ name's valuation on its own bars: `valuation(key='p_ffo_fy1')` (`stockalert/indi
 - Check: `verify-prod.yml what=valuation action=alerts` (the engine's reading against viz's series on every day,
   counts only; `alerts-send` sends first). Tests: `valuation-inputs`, `go test ./indicator ./expr ./alert`,
   `./apps/grpc/price_service`.
+- Add Alert and the Scanner (V3): a "Valuation" category for a workbook name only (`viz/valuation/`, keys from
+  `vizActions/valuation-actions.ts`, pure part `valuation-keys.ts`). Each form is a comparison on `valuation(key=…)`
+  (`valuationExpression` in `types.ts`); own history is years × the alert's bars a year. The Scanner lists names it
+  couldn't check with the engine's reason (`viz/scan-unchecked.tsx`), and a valuation scan's alerts leave them out.
+  Open in Charts opens the workbook ticker with the series as metric panes; the Alert indicator refuses `valuation(`.
+  Tests: `valuation-conditions`.
 
 ## Daily Ranks
 

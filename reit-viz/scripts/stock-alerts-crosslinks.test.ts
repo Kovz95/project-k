@@ -6,7 +6,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { toChartSymbol, toAlertTicker } from "@/stock-alerts/viz/symbols";
-import { conditionCalls, conditionIndicators } from "@/stock-alerts/viz/condition-indicators";
+import { conditionCalls, conditionIndicators, valuationKeysIn } from "@/stock-alerts/viz/condition-indicators";
 import { universalSetupCondition, universalSetupPrefill } from "@/stock-alerts/viz/universal-prefill";
 import { addAlertHref } from "@/stock-alerts/viz/create-alert";
 import { conditionEntryToExpression } from "@/stock-alerts/app/alerts/add/_components/types";
@@ -377,4 +377,18 @@ test("the hand-off draws the rest as the Alert indicator (step 6, part 2)", () =
   // Longer than the engine computes: named.
   const long = `zscore(Close, lookback=${"1".padStart(400, "0")})`;
   assert.deepEqual(ind(`${long}[-1] > 2`).engine, []);
+});
+
+test("a valuation opens as the workbook's own metric, never as an engine line (valuation-alerts-and-lists-plan.md V3)", () => {
+  const V = "valuation(key='p_ffo_fy1')";
+  const conds = [`${V}[-1] > 15`, `zscore(input=${V}, lookback=756)[-1] > 2`, "rsi(14)[-1] < 30", `roc(input=valuation(key='dividend_yield_fy1'), timeperiod=20)[-1] > 10`];
+  assert.deepEqual(valuationKeysIn(conds), ["dividend_yield_fy1", "p_ffo_fy1"]);
+  const r = conditionIndicators(conds);
+  assert.deepEqual(r.valuations, ["dividend_yield_fy1", "p_ffo_fy1"]);
+  assert.deepEqual(r.indicators, [{ kind: "builtin", key: "rsi", params: { period: 14 } }]);
+  assert.deepEqual(r.engine, [], "the Alert indicator would refuse it: a chart's bars carry no valuation inputs");
+  assert.equal(r.omitted.length, 2, "the statistics over it are named as not drawn");
+  assert.ok(r.omitted.every((o) => /of the valuation$/.test(o)), r.omitted.join(", "));
+  assert.ok(conditionCalls(`${V}[-1] > 15`).every((c) => c.valuation && !c.engine));
+  assert.equal(conditionIndicators(["rsi(14)[-1] < 30"]).valuations, undefined);
 });
