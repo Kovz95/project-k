@@ -2,13 +2,8 @@
 import * as React from "react";
 import { useAtomValue, useSetAtom } from "jotai";
 import { Label } from "@/stock-alerts/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/stock-alerts/components/ui/select";
+import { ListPicker, ListPickedNote } from "@/stock-alerts/viz/lists/ListPicker";
+import type { PickedList } from "@/stock-alerts/viz/lists/lists-model";
 import { StockDatabaseFilters } from "@/stock-alerts/app/database/stock/_components";
 import type { FullStockMetadataRow } from "@/stock-alerts/actions/stock-database-actions";
 import {
@@ -19,10 +14,8 @@ import {
 
 export type PortfolioPairOption = { ticker1: string; ticker2: string };
 
-export type PortfolioOption = {
-  portfolioId: string;
-  name: string;
-  tickers: string[];
+/** A list (plan L4: viz's lists and the Book, in place of the portfolios), its members and pairs as alert symbols. */
+export type PortfolioOption = PickedList & {
   pairs: PortfolioPairOption[];
   pairCount: number;
 };
@@ -55,30 +48,25 @@ function ScannerFiltersComponent({
   return (
     <div className="space-y-4">
       <div className="space-y-2">
-        <Label className="text-xs">Portfolio</Label>
-        <Select value={portfolioId} onValueChange={setPortfolioId}>
-          <SelectTrigger className="h-8 text-xs">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="All">All</SelectItem>
-            {portfolioOptions.map((p) => (
-              <SelectItem key={p.portfolioId} value={p.portfolioId}>
-                {p.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <Label className="text-xs">List</Label>
+        <ListPicker
+          value={portfolioId === "All" ? "" : portfolioId}
+          onPick={(id) => setPortfolioId(id || "All")}
+          lists={portfolioOptions}
+          allLabel="All"
+          testId="scanner-list"
+        />
+        <ListPickedNote list={selectedPortfolio} />
       </div>
       <p className="text-xs text-muted-foreground">
         Symbols matching filters: {filteredCount.toLocaleString()}
       </p>
       {ignoredPairCount > 0 && (
         <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-[11px] text-amber-600 dark:text-amber-400">
-          This portfolio has {ignoredPairCount} ratio{" "}
+          This list has {ignoredPairCount} ratio{" "}
           {ignoredPairCount === 1 ? "pair" : "pairs"} that the scanner does not
-          evaluate — it scans single symbols only, so only the portfolio&apos;s
-          individual holdings are included.
+          evaluate here — it scans single symbols only, so only the list&apos;s
+          names are included (pick &quot;Pairs in a list&quot; to scan its pairs).
         </p>
       )}
       <StockDatabaseFilters

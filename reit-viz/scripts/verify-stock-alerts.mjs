@@ -386,13 +386,35 @@ const PAGES = [
     steps: [{ name: "ticker search", run: typeInto('input[placeholder="e.g. AAPL or Apple"]', "A"), ready: (t) => /[\d,]+ alerts? found/.test(t) && !/Loading/.test(t) }],
   },
   {
-    // Tabs only: their buttons (save, import, webhook test) aren't pressed.
-    path: "/portfolios",
-    name: "Portfolios",
-    root: '[class*="xl:grid-cols-[320px_minmax(0,1fr)]"]',
-    ready: (t) => /Portfolios/.test(t) && /Holdings/.test(t) && !/Loading/.test(t),
+    // Lists (docs/valuation-alerts-and-lists-plan.md L4), the page that was Portfolios: viz's own, so there is no
+    // old-site page to compare with. Read only: nothing is saved, switched, set, merged or imported. "Count first" is
+    // the import's dry run, a GET that counts.
+    path: "/lists",
+    name: "Lists",
+    vizOnly: true,
+    root: '[data-testid="lists-page"]',
+    ready: (t) => /Long\/Short Book/.test(t) && /in the alert app|alert symbols unknown/.test(t) && /Lists that look the same/.test(t) && /The alert app's portfolios/.test(t),
     settle: 2000,
-    steps: ["Pairs", "Import", "Routing & settings", "Overview"].map((t) => ({ name: `${t} tab`, run: tab(t) })),
+    steps: [
+      {
+        name: "a saved list",
+        run: async (pg) => {
+          const ok = await pg.evaluate(() => {
+            const rows = [...document.querySelectorAll('[data-testid="lists-row"]')];
+            const row = rows.find((r) => !r.dataset.id.startsWith("book:")) ?? rows[0];
+            row?.click();
+            return !!row;
+          });
+          if (!ok) throw new Error("no list rows");
+        },
+        ready: (t) => /Members/.test(t) && /Pairs/.test(t) && /Discord/.test(t) && /(A webhook is set|No webhook|Not in the alert app yet|Webhook unknown)/.test(t),
+      },
+      {
+        name: "the import's counts",
+        run: clickText("button", "Count first"),
+        ready: (t) => /of the alert app's own portfolios: \d+ holdings/.test(t),
+      },
+    ],
   },
   {
     // Builds one alert in both tabs (a ticker, two conditions from the builder,
@@ -473,7 +495,7 @@ const PAGES = [
       {
         name: "specific symbols",
         run: seq(
-          clickText('button[role="combobox"]', "Filters & portfolio"),
+          clickText('button[role="combobox"]', "Filters & list"),
           clickText('[role="option"]', "Specific symbols"),
           typeInto('textarea[placeholder^="…or paste symbols"]', "AAPL, MSFT, NVDA, AMZN, META, GOOGL, TSLA, JPM"),
         ),
@@ -853,6 +875,7 @@ try {
   const only = process.env.VERIFY_PAGES?.split(",");
   for (const p of PAGES.filter((x) => !only || only.includes(x.name))) {
     const at = typeof p.path === "function" ? await p.path() : p.path;
+    if (!NO_OLD && p.vizOnly) continue; // no old-site page (the Lists page)
     if (NO_OLD) {
       // viz alone: the page and each of its steps render their data.
       await page.goto(vizUrl(at), { waitUntil: "domcontentloaded" });
@@ -1149,6 +1172,28 @@ try {
   const screensReady = await waitFor(page, async () => /Your screens \(\d+\)/i.test(await textOf(page, '[data-testid="alerts-list"]')), 60000, "nightly screens");
   check("the old Screen Alerts address opens Nightly Screens", screensReady && /#\/stock-alerts\/alerts\/screens$/.test(page.url()), page.url());
   check("Nightly Screens: every result has reached the Inbox", !(await page.$('[data-testid="alerts-inbox-waiting"]')), await textOf(page, '[data-testid="alerts-inbox-waiting"]').catch(() => ""));
+
+  {
+    // ── Lists (docs/valuation-alerts-and-lists-plan.md L4) ──
+    // The old Portfolios address opens Lists, and a page's list picker offers every saved list and the Book's three.
+    // Counts only; the picker is opened and closed, nothing picked.
+    const r = await fetch(`${BASE}/api/lists?book=1&symbols=0`, { headers: authHeaders() }).then((x) => x.json()).catch((e) => ({ error: e.message }));
+    const want = r.error || !Array.isArray(r.lists) ? null : 1 + (r.book?.length ?? 0) + r.lists.length;
+    await page.goto(vizUrl("/portfolios"), { waitUntil: "domcontentloaded" });
+    const listsOpen = await waitFor(page, async () => !!(await page.$('[data-testid="lists-page"]')), 60000, "lists page");
+    check("the old Portfolios address opens Lists", listsOpen && /#\/stock-alerts\/lists$/.test(page.url()), page.url().replace(BASE, ""));
+    await page.goto(vizUrl("/alerts/delete"), { waitUntil: "domcontentloaded" });
+    let rows = 0;
+    try {
+      await clickSel('[data-testid="alert-filter-list"]')(page);
+      await waitFor(page, () => page.evaluate(() => document.querySelectorAll('[data-testid="alert-filter-list-opt"]').length > 0), 30000, "list picker rows");
+      rows = await page.evaluate(() => document.querySelectorAll('[data-testid="alert-filter-list-opt"]').length);
+      await page.keyboard.press("Escape");
+    } catch (e) {
+      check("Delete Alerts' list picker opens", false, e.message);
+    }
+    check("Delete Alerts' list picker offers All, the Book's three and every saved list", want !== null && rows === want, `${rows} rows, ${want ?? scrub(String(r.error ?? "no lists"))} wanted`);
+  }
 
   {
     // ── The alert engine asked from outside the Scanner (alerts-research-setups-overlap-plan.md §8) ──

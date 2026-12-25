@@ -41,6 +41,7 @@ export function UniversePicker({
   hintPrefix,
   searchPlaceholder = "Search baskets…",
   triggerClassName = "h-7 text-xs max-w-[320px]",
+  savedHeading = "My baskets",
 }: {
   activeKey: string;
   activeLabel: string;
@@ -64,6 +65,8 @@ export function UniversePicker({
   hintPrefix?: string;
   searchPlaceholder?: string;
   triggerClassName?: string;
+  /** The saved baskets' heading (the Stock Alerts list pickers: "My lists"). */
+  savedHeading?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -150,7 +153,7 @@ export function UniversePicker({
           {topRows.map(row)}
           {bookRows.length > 0 && heading("Long/Short Book")}
           {bookRows.map(row)}
-          {savedRows.length > 0 && heading("My baskets")}
+          {savedRows.length > 0 && heading(savedHeading)}
           {savedRows.map(row)}
           {afterRows.length > 0 && heading(afterSaved!.heading)}
           {afterRows.map(row)}

@@ -33,12 +33,12 @@ export function PortfoliosTab() {
         <CardTitle className="text-base">Portfolio channels</CardTitle>
         <CardDescription>
           Alerts on a portfolio&apos;s tickers are copied to the channels chosen here, on top of their economy
-          route. Holdings are edited on the Portfolios page.
+          route. A portfolio here is one of your lists (or the Book&apos;s): its names are edited on the Lists page.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         {portfolios.length === 0 ? (
-          <EmptyState>No portfolios yet. Create one on the Portfolios page.</EmptyState>
+          <EmptyState>No lists yet. Make one on the Lists page.</EmptyState>
         ) : (
           <div className="overflow-x-auto rounded-lg border border-border">
             <Table>

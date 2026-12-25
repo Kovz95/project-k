@@ -17,6 +17,8 @@ import { ClientError, Status } from "nice-grpc-common";
 import { asList, type ListKind, type ListPair, type SavedList } from "@shared/lists";
 
 export const BOOK_PREF_KEY = "reit-viz:book";
+/** The Book's lists' Discord switches (L4, the Lists page): { "book:all": true, … }; off unless set. */
+export const BOOK_SWITCH_KEY = "reit-viz:book-lists";
 /** The Book's lists in the alert app: ids and names fixed, members from the pref. */
 export const BOOK_LISTS = [
   { id: "book:all", name: "Book", side: "all" },
@@ -70,20 +72,35 @@ export function listDigest(l: Pick<CopiedList, "id" | "name" | "enabled" | "kind
 
 const cleanTicker = (t: unknown): string => (typeof t === "string" ? t.trim().toUpperCase() : "");
 
-/** The Book's three lists from the pref's value ({ longs, shorts: [{ t }] }); a missing Book is three empty lists. */
-export function bookLists(book: unknown): SavedList[] {
+/** The Book's three lists from the pref's value ({ longs, shorts: [{ t }] }); a missing Book is three empty lists.
+ *  Each list's Discord switch from `switches` (the Lists page's; off unless set). */
+export function bookLists(book: unknown, switches: Record<string, boolean> = {}): SavedList[] {
   const b = (book ?? {}) as { longs?: unknown; shorts?: unknown };
   const side = (v: unknown) => [...new Set((Array.isArray(v) ? v : []).map((p) => cleanTicker((p as { t?: unknown })?.t)).filter(Boolean))];
   const longs = side(b.longs), shorts = side(b.shorts);
   const members = { all: [...new Set([...longs, ...shorts])], long: longs, short: shorts };
-  return BOOK_LISTS.map((x) => ({ id: x.id, name: x.name, tickers: members[x.side], pairs: [], alerts: { enabled: false }, kind: "book" as const }));
+  return BOOK_LISTS.map((x) => ({ id: x.id, name: x.name, tickers: members[x.side], pairs: [], alerts: { enabled: switches[x.id] === true }, kind: "book" as const }));
+}
+
+export const isBookListId = (id: string): boolean => BOOK_LISTS.some((x) => x.id === id);
+
+/** The switches' pref: anything unreadable is every switch off (no Discord), never an error. */
+export function readBookSwitches(raw: string | undefined): Record<string, boolean> {
+  try {
+    const j = raw === undefined ? {} : JSON.parse(raw);
+    const out: Record<string, boolean> = {};
+    for (const x of BOOK_LISTS) if (j && typeof j === "object" && (j as Record<string, unknown>)[x.id] === true) out[x.id] = true;
+    return out;
+  } catch {
+    return {};
+  }
 }
 
 /** Every list as the alert app gets it: members and pair legs as alert symbols (`symbolFor`, null = no listing). */
-export function buildCopy(saved: SavedList[], book: unknown, symbolFor: (ticker: string) => string | null): CopyBuild {
+export function buildCopy(saved: SavedList[], book: unknown, symbolFor: (ticker: string) => string | null, bookSwitches: Record<string, boolean> = {}): CopyBuild {
   const out: CopyBuild = { lists: [], members: 0, pairs: 0, leftOut: { members: 0, pairs: 0 } };
   const seenIds = new Set<string>();
-  for (const l of [...saved, ...bookLists(book)]) {
+  for (const l of [...saved, ...bookLists(book, bookSwitches)]) {
     if (seenIds.has(l.id)) continue; // a saved list can't take a Book list's id
     seenIds.add(l.id);
     const tickers: string[] = [];
@@ -204,8 +221,9 @@ export class ListsCopy {
   async build(): Promise<CopyBuild> {
     const saved = readListsStrict(this.deps.file());
     const book = readBookStrict(this.deps.readPref(BOOK_PREF_KEY));
+    const switches = readBookSwitches(this.deps.readPref(BOOK_SWITCH_KEY));
     const known = await this.deps.knownSymbols();
-    return buildCopy(saved, book, (t) => this.deps.symbolFor(t, known).symbol);
+    return buildCopy(saved, book, (t) => this.deps.symbolFor(t, known).symbol, switches);
   }
 
   /** Compare with the alert app's digests and write what differs. One at a time: a call while one runs runs after. */
@@ -356,10 +374,23 @@ const HTTP_FOR: Partial<Record<Status, number>> = {
   [Status.FAILED_PRECONDITION]: 409,
 };
 
-export function registerListCopyRoutes(app: Express, copy: ListsCopy, on: boolean): void {
+export function registerListCopyRoutes(app: Express, copy: ListsCopy, on: boolean, client?: Pick<ListsClient, "getListDigests">): void {
   // Counts only (verify-prod what=lists): lists, members and pairs on each side, how many differ, webhooks set.
   app.get("/api/lists/copy", async (_req, res) => {
     res.json(await copy.status(on));
+  });
+  // For the Lists page (L4): each copied list's row in the alert app (by viz's own id) and whether a webhook is set,
+  // never the webhook; and how many of the alert app's own portfolios are left to import.
+  app.get("/api/lists/alert-status", async (_req, res) => {
+    if (!client) return res.json({ on, lists: {}, alertOwn: null, portfolioWritesRefused: null, error: "not wired" });
+    try {
+      const d = await client.getListDigests({});
+      const lists: Record<string, { webhookSet: boolean; members: number; pairs: number }> = {};
+      for (const r of d.lists) if (r.source === "viz") lists[r.id] = { webhookSet: r.webhookSet, members: r.members, pairs: r.pairs };
+      res.json({ on, lists, alertOwn: d.lists.filter((r) => r.source !== "viz").length, portfolioWritesRefused: d.portfolioWritesRefused, error: null });
+    } catch (e) {
+      res.json({ on, lists: null, alertOwn: null, portfolioWritesRefused: null, error: `the alert app didn't answer: ${reasonOf(e)}` });
+    }
   });
   // The webhook from the Lists page: kept in the alert app, never here. Answers only whether one is set.
   app.post("/api/lists/:id/webhook", async (req, res) => {

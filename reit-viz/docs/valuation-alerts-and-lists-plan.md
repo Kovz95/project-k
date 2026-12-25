@@ -383,6 +383,49 @@ shared list for portfolios and baskets". This is the plan only: nothing in it is
 
 ### L4. One picker
 
+**As built (2026-12-24).**
+- **The Lists page** (`client/src/stock-alerts/viz/lists/ListsPage.tsx`, `#/stock-alerts/lists`; `/portfolios`
+  redirects there, `shell/redirects.tsx`).
+  - It shows every saved list and the Book's three (`GET /api/lists?book=1`). The Book's members are read-only: the
+    Book page edits them.
+  - For each list: members with their alert symbols, "N of M in the alert app", and why each of the rest isn't there
+    ("no listing (looked for X)", or "kept as the portfolio stored it").
+  - Pairs are added and removed with their legs in order. A name another list has is refused, since the Baskets page
+    finds a basket by its name.
+  - Discord on/off is `POST /api/lists/:id/alerts { enabled }`. The Book's lists' switches are the pref
+    `reit-viz:book-lists`, which the copy sends; before L4 they went off.
+  - The webhook is a password field. It is pasted to set and cleared through `POST /api/lists/:id/webhook`. The page
+    only reads `GET /api/lists/alert-status`: each viz row's `webhookSet`, and how many of the alert app's own
+    portfolios are left. It never reads a URL.
+  - "Lists that look the same" offers Merge (name, and members from either or both) and Keep both.
+  - The import's "Count first" runs the dry run (a GET). Import is pressed twice.
+  - Saves go through `/api/lists` and then reload the Baskets page's store (`reloadSavedBaskets`), so the Baskets tab
+    edits the same lists. Its own saves keep the list fields on the server (`keepListFields`).
+- **The pickers** (`viz/lists/ListPicker.tsx`, the Universe picker with "My lists" and the Book):
+  - Add Alert's ticker filter: "Create one alert for every name in the list".
+  - The Scanner's sidebar list ("Filters & list"; "Pairs in a list").
+  - The Alerts list's and Delete's filter sidebar (`AlertFilterSidebar`), and Audit's Browse tab.
+  - Each gets the list as alert symbols (`useListPortfolios`, `PickedList` in `viz/lists/lists-model.ts`). A pair
+    counts only when both legs have a listing.
+  - The value is the list's id, which is its portfolio id in the alert app's copy. So a nightly scan alert or a
+    Scanner preset saved with a portfolio's id names the same list once the import has kept that id. The nightly run
+    still reads the copy by id each night (L-C as C1, as before).
+  - A picked list that isn't there (still loading, deleted, or a portfolio not imported yet) matches no names. Before,
+    the Scanner and Add Alert matched every name.
+- **Direction Ranks** keeps the Universe picker. It offers `portfolio:<id>` only for the alert app's portfolios viz has
+  no list for (not imported yet). Its "in my lists" pair marks come from the lists' pairs. A group saved as
+  `portfolio:<id>` still runs: the server reads the copy, where the imported list kept the id.
+- **Not converted:**
+  - In-App Channels' portfolio rules (`PortfoliosTab`, not one of the pickers above). It reads the copy, where every
+    list is a portfolio, and only its wording now points at Lists.
+  - Breadth's "by portfolio" grouping, which reads the copy too.
+  - The old Portfolios page's files (`app/portfolios/`) are unrouted and left for L5. Nothing in viz writes portfolios
+    the old way now.
+- **The checker:** the Portfolios step is a Lists page step (`vizOnly`, read only: one list opened, then "Count
+  first"). Two more checks: the old address opens Lists, and Delete's list picker offers "All", the Book's three and
+  every saved list. The Scanner step picks "Filters & list".
+- Tests: `lists-pickers` (the pure parts, the Book's switches and the page's routes).
+
 - **Pickers.** Add Alert, the Scanner, the Alerts list, Delete, Audit and Direction Ranks take the Universe picker's lists
   in place of their portfolio filters.
   - "Create for every holding" becomes "for every name in the list".

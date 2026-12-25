@@ -1,7 +1,8 @@
 // The alert app's redirect-only routes (server components in its Next UI,
 // deleted in P8 Step 5), with the same targets:
 // - /alerts/history and /alerts/health, merged into Alert Monitoring;
-// - /discord/{hourly,daily,weekly,monthly}, now tabs of Discord Channels.
+// - /discord/{hourly,daily,weekly,monthly}, now tabs of Discord Channels;
+// and viz's own: /portfolios, the Portfolios page, which became Lists (plan L4).
 import { useEffect } from "react";
 import { useRouter, useSearchParams } from "@/stock-alerts/lib/nav";
 
@@ -23,6 +24,11 @@ export function AlertHistoryRedirect() {
 /** /alerts/health → the Errors tab. */
 export function AlertHealthRedirect() {
   return <Redirect to="/alerts/audit?tab=errors" />;
+}
+
+/** /portfolios → Lists (docs/valuation-alerts-and-lists-plan.md, L4). */
+export function PortfoliosRedirect() {
+  return <Redirect to="/lists" />;
 }
 
 /** /discord/<tf> → Discord Channels on that timeframe's tab. */

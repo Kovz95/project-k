@@ -184,6 +184,13 @@ export function loadSavedBaskets(): Promise<Basket[]> {
   return refresh();
 }
 
+/** Non-hook: read the saved baskets from the server again now (the Stock Alerts Lists page edits the same lists
+ *  through /api/lists); open Baskets pages and pickers hear the change event when something changed. */
+export function reloadSavedBaskets(): Promise<Basket[]> {
+  inflight = null;
+  return refresh();
+}
+
 /** True once the saved baskets have been read from the server at least once. */
 export const savedBasketsLoaded = (): boolean => everLoaded;
 

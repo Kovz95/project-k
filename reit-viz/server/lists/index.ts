@@ -66,6 +66,17 @@ export function saveList(file: string, body: Record<string, unknown>, activeMode
   return asList(stored)!;
 }
 
+/** A saved list's Discord switch alone (the Lists page, L4): the rest of the list is left as stored. False when there
+ *  is no such list. */
+export function setListAlerts(file: string, id: string, enabled: boolean): boolean {
+  const list = readStored(file);
+  const idx = list.findIndex((x) => x.id === id);
+  if (idx < 0) return false;
+  list[idx] = { ...list[idx], alerts: { enabled }, updatedAt: Date.now() };
+  writeStored(file, list);
+  return true;
+}
+
 export function deleteList(file: string, id: string): boolean {
   const list = readStored(file);
   const next = list.filter((x) => x.id !== id);
@@ -115,6 +126,12 @@ export interface ListRouteDeps {
   symbolFor: (ticker: string, known: Set<string>) => { symbol: string | null; tried: string };
   /** A list was saved or deleted (through either door): the alert app's copy is written soon after (./copy.ts). */
   onChange?: () => void;
+  /** The Book's three lists (L4): read-only here (members from the Book page), but each has a Discord switch. */
+  book?: {
+    lists: () => SavedList[];
+    isBookId: (id: string) => boolean;
+    setEnabled: (id: string, enabled: boolean) => void;
+  };
 }
 
 export function registerListRoutes(app: Express, deps: ListRouteDeps): void {
@@ -137,16 +154,30 @@ export function registerListRoutes(app: Express, deps: ListRouteDeps): void {
     deps.onChange?.();
   });
 
-  // ── Lists: every saved list with its own fields, and (unless ?symbols=0) each member's alert symbol.
+  // ── Lists: every saved list with its own fields, and (unless ?symbols=0) each member's alert symbol. With ?book=1,
+  // also the Book's three (`book`, kind "book"), read-only.
   app.get("/api/lists", async (req, res) => {
     const lists = readStored(deps.file()).map(asList).filter((l): l is SavedList => !!l);
-    if (req.query.symbols === "0") return res.json({ lists });
+    const book = req.query.book === "1" && deps.book ? deps.book.lists() : undefined;
+    if (req.query.symbols === "0") return res.json({ lists, ...(book ? { book } : {}) });
     let known: Set<string> | null = null, symbolsError: string | null = null;
     try { known = await deps.knownSymbols(); } catch (e: any) { symbolsError = `the alert app didn't answer: ${e?.message ?? e}`; }
+    const withSymbols = (l: SavedList) => ({ ...l, symbols: known ? symbolsOf(l, (t) => deps.symbolFor(t, known!)) : null });
     res.json({
-      lists: lists.map((l) => ({ ...l, symbols: known ? symbolsOf(l, (t) => deps.symbolFor(t, known!)) : null })),
+      lists: lists.map(withSymbols),
+      ...(book ? { book: book.map(withSymbols) } : {}),
       symbolsError,
     });
+  });
+  // One list's Discord switch (a saved list's, or one of the Book's three).
+  app.post("/api/lists/:id/alerts", (req, res) => {
+    const id = String(req.params.id ?? "");
+    const enabled = req.body?.enabled;
+    if (typeof enabled !== "boolean") return res.status(400).json({ error: "send { enabled: true | false }" });
+    if (deps.book?.isBookId(id)) deps.book.setEnabled(id, enabled);
+    else if (!setListAlerts(deps.file(), id, enabled)) return res.status(404).json({ error: "no such list" });
+    res.json({ enabled });
+    deps.onChange?.();
   });
   app.post("/api/lists", (req, res) => {
     const b = (req.body ?? {}) as Record<string, unknown>;

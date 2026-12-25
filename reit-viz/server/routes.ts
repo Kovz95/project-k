@@ -6119,7 +6119,7 @@ export async function registerRoutes(server: Server, app: Express) {
   // (counts) and POST /api/lists/:id/webhook (kept in the alert app, answers only whether one is set).
   {
     const { registerListRoutes, listsFile } = await import("./lists");
-    const { ListsCopy, registerListCopyRoutes, setActiveCopy } = await import("./lists/copy");
+    const { ListsCopy, registerListCopyRoutes, setActiveCopy, bookLists, readBookSwitches, isBookListId, BOOK_PREF_KEY, BOOK_SWITCH_KEY } = await import("./lists/copy");
     const { alertSymbols } = await import("./stockAlerts/vizActions/alert-symbols");
     const { alertSymbolFor } = await import("./stockAlerts/vizActions/breadth-symbols");
     const { alertClient } = await import("./stockAlerts/channel");
@@ -6139,8 +6139,21 @@ export async function registerRoutes(server: Server, app: Express) {
       knownSymbols: () => alertSymbols(),
       symbolFor: (ticker, known) => alertSymbolFor(ticker, known),
       onChange: () => { if (copyOn) copy.soon(); },
+      // L4: the Book's three on the Lists page, with their Discord switches (the pref BOOK_SWITCH_KEY).
+      book: {
+        lists: () => {
+          let book: unknown = undefined;
+          try { const raw = storage.getPref(BOOK_PREF_KEY); book = raw === undefined ? undefined : JSON.parse(raw); } catch { book = undefined; }
+          return bookLists(book, readBookSwitches(storage.getPref(BOOK_SWITCH_KEY)));
+        },
+        isBookId: (id) => isBookListId(id),
+        setEnabled: (id, enabled) => {
+          const next = { ...readBookSwitches(storage.getPref(BOOK_SWITCH_KEY)), [id]: enabled };
+          storage.setPref(BOOK_SWITCH_KEY, JSON.stringify(next));
+        },
+      },
     });
-    registerListCopyRoutes(app, copy, copyOn);
+    registerListCopyRoutes(app, copy, copyOn, alertClient);
     // L3: the import of the alert app's portfolios (POST /api/lists/import-portfolios { dryRun }; GET = the dry run)
     // and "Lists that look the same" (GET /api/lists/similar, POST /api/lists/merge, /api/lists/keep-both).
     const { registerListImportRoutes, alertPortfoliosFrom, spellingRule } = await import("./lists/import");

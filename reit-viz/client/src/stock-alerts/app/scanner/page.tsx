@@ -2,7 +2,8 @@
 import * as React from "react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { useFullStockMetadata } from "@/stock-alerts/lib/hooks/useStockDatabase";
-import { usePortfolios } from "@/stock-alerts/lib/hooks/useAlertHistory";
+// viz's lists and the Book in place of the portfolios (plan L4), as alert symbols.
+import { useListPortfolios } from "@/stock-alerts/viz/lists/lists-api";
 import { runScan } from "@/stock-alerts/actions/scanner-actions";
 import { conditionEntryToExpression } from "@/stock-alerts/app/alerts/add/_components/types";
 import { parseGroupTickers, unorderedPairs } from "@/stock-alerts/app/alerts/add/_components/AlertTickerSection";
@@ -140,11 +141,10 @@ const ScannerSidebar = React.memo(function ScannerSidebar({
   const filteredCount = React.useMemo(() => {
     let rows = applyStockDatabaseFilters(metadata, deferredFilters);
     if (deferredPortfolioId !== "All") {
+      // A list that isn't there (loading, deleted) is nobody, never everybody.
       const p = portfolioOptions.find((o) => o.portfolioId === deferredPortfolioId);
-      if (p) {
-        const set = new Set(p.tickers);
-        rows = rows.filter((r) => set.has(r.symbol));
-      }
+      const set = new Set(p?.tickers ?? []);
+      rows = rows.filter((r) => set.has(r.symbol));
     }
     return Math.min(rows.length, MAX_TICKERS);
   }, [metadata, deferredFilters, deferredPortfolioId, portfolioOptions]);
@@ -196,8 +196,8 @@ function ScannerScanSetup({
 
   const filteredSymbols = React.useMemo(() => {
     let rows = applyStockDatabaseFilters(metadata, filters);
-    if (portfolioId !== "All" && selectedPortfolio) {
-      const set = new Set(selectedPortfolio.tickers);
+    if (portfolioId !== "All") {
+      const set = new Set(selectedPortfolio?.tickers ?? []);
       rows = rows.filter((r) => set.has(r.symbol));
     }
     return rows.map((r) => r.symbol);
@@ -239,7 +239,7 @@ function ScannerScanSetup({
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="group">Ticker group</SelectItem>
-                <SelectItem value="portfolio">Portfolio pairs</SelectItem>
+                <SelectItem value="portfolio">Pairs in a list</SelectItem>
               </SelectContent>
             </Select>
           ) : (
@@ -248,7 +248,7 @@ function ScannerScanSetup({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="filters">Filters &amp; portfolio</SelectItem>
+                <SelectItem value="filters">Filters &amp; list</SelectItem>
                 <SelectItem value="universe">Book, basket or tag</SelectItem>
                 <SelectItem value="symbols">Specific symbols</SelectItem>
               </SelectContent>
@@ -362,8 +362,8 @@ function ScannerScanSetup({
           {selectedPortfolio
             ? portfolioPairCount > 0
               ? `Scanning ${portfolioPairCount} ratio pair${portfolioPairCount === 1 ? "" : "s"} (ticker1 ÷ ticker2) from "${selectedPortfolio.name}".`
-              : `"${selectedPortfolio.name}" has no saved pairs. Add pairs on the Portfolios page, or switch the source to Ticker group.`
-            : "Select a portfolio (in the sidebar) that has saved pairs, or switch the source to Ticker group."}
+              : `"${selectedPortfolio.name}" has no pairs the alert app lists. Add pairs on the Lists page, or switch the source to Ticker group.`
+            : "Pick a list (in the sidebar) that has pairs, or switch the source to Ticker group."}
         </p>
       )}
     </div>
@@ -418,10 +418,8 @@ function RunScanSection({
     let rows = applyStockDatabaseFilters(metadata, filters);
     if (portfolioId !== "All") {
       const p = portfolioOptions.find((o) => o.portfolioId === portfolioId);
-      if (p) {
-        const set = new Set(p.tickers);
-        rows = rows.filter((r) => set.has(r.symbol));
-      }
+      const set = new Set(p?.tickers ?? []);
+      rows = rows.filter((r) => set.has(r.symbol));
     }
     if (universeSource === "universe") {
       // No answer yet, or a deleted basket: nobody, never everybody.
@@ -467,7 +465,7 @@ function RunScanSection({
 
     if (pairMode && pairsForScan.length === 0) {
       setScanError(
-        "Add tickers for a ratio group (2+), or select a portfolio with saved pairs, to run a pair scan."
+        "Add tickers for a ratio group (2+), or pick a list with pairs, to run a pair scan."
       );
       return;
     }
@@ -1217,24 +1215,12 @@ function ScannerMain({
 
 export default function ScannerPage() {
   const { data: metadata, isLoading: metaLoading, error: metaError } = useFullStockMetadata();
-  const { data: portfolios } = usePortfolios();
+  const { data: portfolios } = useListPortfolios();
 
-  const portfolioOptions = React.useMemo(() => {
-    if (!portfolios) return [];
-    return portfolios.map((p) => {
-      const pairs = (p.pairs ?? []).map((pair) => ({
-        ticker1: pair.ticker1,
-        ticker2: pair.ticker2,
-      }));
-      return {
-        portfolioId: p.portfolioId,
-        name: p.name ?? p.portfolioId,
-        tickers: p.tickers ?? [],
-        pairs,
-        pairCount: pairs.length,
-      };
-    });
-  }, [portfolios]);
+  const portfolioOptions = React.useMemo(
+    () => portfolios.map((p) => ({ ...p, pairCount: p.pairs.length })),
+    [portfolios]
+  );
 
   if (metaError) {
     return (

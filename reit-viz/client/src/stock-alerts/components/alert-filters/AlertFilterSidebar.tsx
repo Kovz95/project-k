@@ -21,10 +21,10 @@ import {
 } from "@/stock-alerts/lib/alert-filters";
 import { MarketDataFilters } from "@/stock-alerts/components/market-data-filters";
 import { useFullStockMetadata } from "@/stock-alerts/lib/hooks/useStockDatabase";
-import { usePortfoliosList } from "@/stock-alerts/lib/hooks/usePortfolios";
+// viz's lists and the Book in place of the portfolios (plan L4), as alert symbols.
+import { useListPortfolios } from "@/stock-alerts/viz/lists/lists-api";
+import { ListPicker, ListPickedNote } from "@/stock-alerts/viz/lists/ListPicker";
 import { ConditionFilter } from "@/stock-alerts/components/alert-filters/ConditionFilter";
-
-const PORTFOLIO_ALL = "__all__";
 
 export function AlertFilterSidebar({
   filters,
@@ -34,8 +34,7 @@ export function AlertFilterSidebar({
   onChange: (next: AlertFiltersState) => void;
 }) {
   const { data: stockData = [] } = useFullStockMetadata();
-  const { data: portfolios = [], isLoading: portfoliosLoading } =
-    usePortfoliosList();
+  const { data: portfolios, isLoading: portfoliosLoading } = useListPortfolios();
 
   const update = (patch: Partial<AlertFiltersState>) =>
     onChange({ ...filters, ...patch });
@@ -67,37 +66,18 @@ export function AlertFilterSidebar({
         </Button>
       </div>
 
-      {/* Portfolio */}
+      {/* List */}
       <div className="space-y-1">
-        <Label className="text-xs">Portfolio</Label>
-        <Select
-          value={filters.portfolioId || PORTFOLIO_ALL}
-          onValueChange={(v) =>
-            update({ portfolioId: v === PORTFOLIO_ALL ? "" : v })
-          }
-        >
-          <SelectTrigger className="h-8 w-full text-xs">
-            <SelectValue
-              placeholder={
-                portfoliosLoading ? "Loading..." : "All portfolios"
-              }
-            />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={PORTFOLIO_ALL}>All portfolios</SelectItem>
-            {portfolios.map((p) => (
-              <SelectItem key={p.portfolioId} value={p.portfolioId}>
-                {p.name} ({p.tickers.length})
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {selectedPortfolio && (
-          <p className="text-xs text-muted-foreground">
-            Limiting to {selectedPortfolio.tickers.length} holding(s) in{" "}
-            {selectedPortfolio.name}.
-          </p>
-        )}
+        <Label className="text-xs">List</Label>
+        <ListPicker
+          value={filters.portfolioId}
+          onPick={(id) => update({ portfolioId: id })}
+          lists={portfolios}
+          loading={portfoliosLoading}
+          allLabel="All lists"
+          testId="alert-filter-list"
+        />
+        <ListPickedNote list={selectedPortfolio} />
       </div>
 
       {/* Text search */}

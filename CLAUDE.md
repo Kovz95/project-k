@@ -488,7 +488,18 @@ first line still names the Next file they came from. How it fits together:
       copy runs. A re-run skips and re-adopts.
     - "Lists that look the same" (`server/lists/similar.ts`): `GET /api/lists/similar`, `POST /api/lists/merge`
       (the portfolio's id kept, the other list deleted) and `/api/lists/keep-both` (remembered in `imported.keepApart`).
-  - Tests: `lists`, `lists-copy`, `lists-import`, and `go test ./apps/grpc/alert_service` (`lists_handler_test.go`;
+  - **The Lists page and the pickers** (L4, `client/src/stock-alerts/viz/lists/`): `#/stock-alerts/lists` (the old
+    `/portfolios` redirects there) shows every saved list and the Book's three (`GET /api/lists?book=1`, the Book's
+    members read-only).
+    - It edits members, pairs (legs in order) and Discord on/off (`POST /api/lists/:id/alerts`; the Book's switches
+      are the pref `reit-viz:book-lists`). The webhook is pasted and cleared there, and the page only reads
+      `GET /api/lists/alert-status`: `webhookSet` per list, never a URL.
+    - It also has the alert symbols, "Lists that look the same" and the import (dry run first).
+    - Add Alert, the Scanner, the Alerts list, Delete and Audit pick a list with `ListPicker` (the Universe picker).
+      They get its alert symbols (`useListPortfolios`), and the value is the list's id, the portfolio id in the copy.
+      A missing list matches no names.
+    - Direction Ranks offers `portfolio:<id>` only for portfolios not imported yet.
+  - Tests: `lists`, `lists-copy`, `lists-import`, `lists-pickers`, and `go test ./apps/grpc/alert_service` (`lists_handler_test.go`;
     the database half, `TestListsCopyIntegration` and `TestAdoptPortfoliosIntegration`, runs in `stockalert-ci.yml`
     with `LISTS_TEST_DATABASE_URL`).
 - **Global Universe ↔ the alert price database** (`reit-viz/docs/universe-sync-plan.md`):

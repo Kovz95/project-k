@@ -6,7 +6,6 @@ import {
   Activity,
   BookOpen,
   ChartNoAxesColumnIncreasing,
-  Briefcase,
   CirclePlus,
   Clock,
   Compass,
@@ -17,6 +16,7 @@ import {
   Inbox,
   LayoutDashboard,
   List,
+  ListChecks,
   MessageSquare,
   MoonStar,
   ScanSearch,
@@ -51,7 +51,8 @@ export const SECTION_GROUPS: { label: string; pages: SectionPage[] }[] = [
       { path: "/alerts/audit", label: "Alert Monitoring", icon: Activity, ported: true },
       { path: "/alerts/performance", label: "Signal Performance", icon: TrendingUp, ported: true },
       { path: "/alerts/delete", label: "Delete Alerts", icon: Trash2, ported: true },
-      { path: "/portfolios", label: "Portfolios", icon: Briefcase, ported: true },
+      // viz-owned (viz/lists): the Portfolios page became Lists (plan L4); /portfolios redirects here.
+      { path: "/lists", label: "Lists", icon: ListChecks, ported: true },
     ],
   },
   {

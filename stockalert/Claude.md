@@ -353,7 +353,7 @@ viz page (client)
   plain `*Data` objects. Keep proto types out of client components.
 
 Routes (under `#/stock-alerts`) include: the dashboard, `/alerts` (+ `/add`,
-`/audit`, `/delete`), `/portfolios`, `/discord` (+ `/custom`, `/tickers`),
+`/audit`, `/delete`), `/lists` (viz's lists; `/portfolios` redirects there), `/discord` (+ `/custom`, `/tickers`),
 `/inbox`, `/inbox/channels`, `/scanner`, `/price-database`, `/database/stock`,
 `/scheduler`, `/breadth`.
 

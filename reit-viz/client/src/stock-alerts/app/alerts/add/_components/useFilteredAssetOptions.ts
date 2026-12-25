@@ -12,7 +12,7 @@ import {
   addAlertIndustryFiltersAtom,
   addAlertPortfolioFilterIdAtom,
 } from "@/stock-alerts/lib/store/add-alert";
-import { usePortfoliosList } from "@/stock-alerts/lib/hooks/usePortfolios";
+import { useListPortfolios } from "@/stock-alerts/viz/lists/lists-api";
 
 export type AssetOption = {
   symbol: string;
@@ -147,15 +147,16 @@ export function useFilteredAssetOptions(searchTerm: string) {
   const etfFilters = useAtomValue(addAlertEtfFiltersAtom);
   const portfolioFilterId = useAtomValue(addAlertPortfolioFilterIdAtom);
   const metadataQuery = useFullStockMetadata();
-  const portfoliosQuery = usePortfoliosList();
+  const portfoliosQuery = useListPortfolios(); // viz's lists, as alert symbols (plan L4)
 
   const options = useMemo(() => {
     const allItems = metadataQuery.data ?? [];
     const selectedPortfolio = (portfoliosQuery.data ?? []).find(
       (portfolio) => portfolio.portfolioId === portfolioFilterId
     );
-    const portfolioMatches = selectedPortfolio
-      ? makePortfolioMatcher(selectedPortfolio.tickers)
+    // A picked list that isn't there (loading, deleted) matches nobody, never everybody.
+    const portfolioMatches = portfolioFilterId
+      ? makePortfolioMatcher(selectedPortfolio?.tickers ?? [])
       : null;
     const filteredUniverse = applyAssetUniverseFilters(allItems, {
       exchanges,
