@@ -232,6 +232,19 @@ const site = {
   priceReport: { ranAt: "2026-12-25T09:40:00.000Z", counts: { names: 9573, workbook: 72, store: 9501, agree: 9572, over1: 1, flagged: 1, alertOnly: 0, noOverlap: 0, flags: { units: 0, scale: 0, step: 1, stops: 0 } }, rows: [{ ticker: "BBB", symbol: "BBB", charts: "store", shared: 4000, over01: 9, over1: 3, worst: { date: "2026-03-02", charts: 10, alert: 20, pct: 100 } }], listed: "issues" } as Record<string, any> | null,
   /** metric_cross_section's asks for each value's own day (POST /api/batch-trailing, one day back). */
   dated: [] as { metric: string; end?: string }[],
+  /** The Universe page's tags (server/routes.ts TagStore): a column's values under its id, values[column id][key];
+   *  a key is a workbook ticker or a Global row id. One column here was deleted (its values linger). */
+  tags: {
+    columns: [{ id: "c_qrt", name: "QRT", createdAt: 1 }, { id: "c_gone", name: "Notes", createdAt: 2 }],
+    values: { c_qrt: { AAA: "core", BBB: "core", "054052": "tail", CCC: "" }, c_gone: { AAA: "watch" }, c_deleted: { AAA: "x" } },
+  } as { columns: { id: string; name: string; createdAt: number }[]; values: Record<string, Record<string, string>> },
+  /** Chart notes, ranking templates, hidden names and Scanner templates, as their stores keep them. */
+  notes: [{ id: 1, ticker: "AAA", date: "2026-12-01", text: "guide cut", color: "#f59e0b" }] as Record<string, any>[],
+  templates: [{ id: 1, label: "Cheap and growing" }] as { id: number; label: string }[],
+  excluded: { workbook: ["CCC"], global: [] } as Record<string, string[]>,
+  scanTemplates: [{ kind: "template", name: "Washout", conditions: ["rsi(14) < 30"], savedAt: "2026-12-01T00:00:00.000Z" }] as Record<string, any>[],
+  /** Rows the Global Universe lists beside its fixed four. */
+  universeExtra: [] as Record<string, any>[],
   /** The alert engine not answering its dashboard counts. */
   engineDown: false,
   alerts: new Map<string, Record<string, any>>([
@@ -504,11 +517,48 @@ function mountSite(app: express.Express) {
     res.json({ answers: (req.body.charts as string[][]).map((c) => (c[0] === "HELD" ? { reading: null, bars: 30 } : c[0] === "NOPE" ? { reading: null, bars: 0, error: "NOPE: no prices: FMP has none" } : { reading: c.length === 2 ? reading(0, 3) : reading(4, 0), bars: 2520 })) });
   });
   // The Universe page's tags (server/routes.ts /api/ticker-labels): a key is a workbook ticker or a Global row id.
-  app.get("/api/ticker-labels", (_req, res) => void res.json({
-    columns: [{ id: "c_qrt", name: "QRT", createdAt: 1 }, { id: "c_gone", name: "Notes", createdAt: 2 }],
-    // A column's values under its id (the route's TagStore): values[column id][key]. One column here was deleted.
-    values: { c_qrt: { AAA: "core", BBB: "core", "054052": "tail", CCC: "" }, c_gone: { AAA: "watch" }, c_deleted: { AAA: "x" } },
-  }));
+  app.get("/api/ticker-labels", (_req, res) => void res.json(site.tags));
+  // Batch 5's writes, each kept as the route keeps it; what was posted goes to site.runs.
+  const kept = (req: express.Request) => site.runs.push({ path: req.path, body: req.body });
+  app.post("/api/ticker-labels/columns", (req, res) => { kept(req); site.tags.columns.push({ id: req.body.id, name: req.body.name, createdAt: 3 }); res.json(site.tags); });
+  app.post("/api/ticker-labels/values/_bulk", (req, res) => {
+    kept(req);
+    const col = (site.tags.values[req.body.column] ??= {});
+    for (const k of req.body.keys as string[]) { if (req.body.value) col[k] = req.body.value; else delete col[k]; }
+    res.json({ ok: true, count: req.body.keys.length });
+  });
+  app.post("/api/ticker-labels/values", (req, res) => {
+    kept(req);
+    if (!site.tags.columns.some((c) => c.id === req.body.column)) return void res.status(404).json({ error: "No such tag column" });
+    const col = (site.tags.values[req.body.column] ??= {});
+    if (req.body.value) col[req.body.key] = req.body.value; else delete col[req.body.key];
+    res.json({ ok: true });
+  });
+  app.post("/api/classification-overrides/:ticker/delete", (req, res) => { kept(req); delete site.overrides!.overrides[req.params.ticker.toUpperCase()]; res.json({}); });
+  app.post("/api/classification-overrides/:ticker", (req, res) => { kept(req); site.overrides!.overrides[req.params.ticker.toUpperCase()] = req.body.overrides; res.json({}); });
+  app.get("/api/annotations", (req, res) => void res.json(site.notes.filter((n) => !req.query.ticker || n.ticker === req.query.ticker)));
+  app.post("/api/annotations", (req, res) => {
+    kept(req);
+    if (!req.body.ticker || !req.body.date || !req.body.text) return void res.status(400).json({ error: "ticker, date, and text are required" });
+    const note = { id: site.notes.length + 1, ...req.body, createdAt: "t", updatedAt: "t" };
+    site.notes.push(note);
+    res.json(note);
+  });
+  app.get("/api/ranking-templates", (_req, res) => void res.json(site.templates));
+  app.post("/api/ranking-templates", (req, res) => { kept(req); const t = { id: site.templates.length + 1, label: req.body.label }; site.templates.push(t); res.json(t); });
+  // server/setupsLog: the spec normalised (legs sorted, the default settings), a running twin answered and not started.
+  app.post("/api/setups-log", (req, res) => {
+    kept(req);
+    const legs = [...new Set(req.body?.spec?.legs as string[] ?? [])].sort();
+    if (legs.length < 3) return void res.status(400).json({ error: "spec needs 3–300 legs" });
+    const twin = legs.join() === setupsLog.spec.legs.join();
+    res.json({ log: twin ? setupsLog : { id: 4, name: req.body.name ?? `Setups log · ${legs.length} names`, spec: { legs, settings: setupsLog.spec.settings }, startFrom: "2026-12-24", active: true, entries: [] }, existing: twin, state: { nextMonthEnd: "2026-12-31" } });
+  });
+  app.get("/api/excluded-tickers/:ns", (req, res) => void res.json({ tickers: site.excluded[req.params.ns] ?? [] }));
+  app.post("/api/excluded-tickers/:ns/_bulk", (req, res) => { kept(req); site.excluded[req.params.ns] = [...new Set([...(site.excluded[req.params.ns] ?? []), ...req.body.tickers])]; res.json({ tickers: site.excluded[req.params.ns] }); });
+  app.post("/api/excluded-tickers/:ns/_clear", (_req, res) => void res.status(500).json({ error: "a tool cleared every hidden name" }));
+  app.post("/api/excluded-tickers/:ns/:ticker/delete", (req, res) => { kept(req); site.excluded[req.params.ns] = (site.excluded[req.params.ns] ?? []).filter((t) => t !== req.params.ticker); res.json({}); });
+  app.post("/api/excluded-tickers/:ns/:ticker", (req, res) => { kept(req); site.excluded[req.params.ns] = [...new Set([...(site.excluded[req.params.ns] ?? []), req.params.ticker])]; res.json({}); });
   app.get("/api/data/status", (_req, res) => void res.json({ tickers: 4, dates: 4272, lastDate: "2026-12-24", workbookLastDate: "2026-12-11", pricesExtendedThrough: "2026-12-24", pricesExtendedNames: 3, pricesSkippedNames: 1, lastUpdated: "2026-12-25T07:16:45.224Z", mode: "factset", dataStamp: "x" }));
   app.get("/api/source-health", (_req, res) => void res.json({
     checkedAt: "2026-12-25T07:17:58.565Z", dataMode: "factset", fred: { series: 123, ok: 122, overdue: ["DGS10"] }, yieldCorr: { endDate: "2026-12-24", tickers: 4, building: false },
@@ -577,6 +627,7 @@ function mountSite(app: express.Express) {
   app.get("/api/global-universe/live", (_req, res) => void res.json({ count: 4, records: [
     { ticker: "AAA", name: "Alpha Realty", sector: "Real Estate", nation: "United States" }, { ticker: "GLOB", name: "Global Mining", sector: "Materials", nation: "Australia" },
     { ticker: "GONE", name: "Delisted Real Estate", sector: "Real Estate", listed: false }, { ticker: "REIT2", name: "Second Trust", sector: "Real Estate", nation: "United States" },
+    ...site.universeExtra,
   ] }));
   app.post("/api/batch-revision-momentum", (req, res) => void res.json({ data: { AAA: { currentEstimate: 5.5, asOfDate: "2026-12-11", rev30d: 1.23456, rev60d: -2, rev90d: null, trailValues: [1], trailDates: ["x"], rollsRemoved: ["2026-11-02"] } }, metric: req.body.metric }));
   app.post("/api/batch-performance", (req, res) => void res.json({ data: [
@@ -647,6 +698,8 @@ function mountSite(app: express.Express) {
       "stock-database-actions.countSymbolsByFilters": () => (a.country === "ZZ" ? { count: 0, error: "14 UNAVAILABLE" } : { count: 321 }),
       "stock-database-actions.getSymbolsByFilters": () => ({ symbols: [{ symbol: "AAA.X", name: "Alpha Realty Inc", exchange: "NYSE", country: "US" }, { symbol: "BBB", name: "Beta Office", exchange: "NYSE", country: "US" }, { symbol: "CCC", name: "Gamma", exchange: "NYSE", country: "US" }] }),
       "stock-database-actions.getIndustryFilterOptions": () => ({ economies: ["Finance"], sectors: ["Real Estate"], subsectors: [], industryGroups: [], industries: ["Equity REITs"], subindustries: ["Office REITs", "Retail REITs"] }),
+      "scanner-template-actions.listScannerTemplates": () => site.scanTemplates,
+      "scanner-template-actions.saveScannerTemplate": () => { site.scanTemplates = [...site.scanTemplates.filter((t) => t.name !== a.name), a]; },
       "scan-alert-actions.createScanAlerts": () => ({ created: (a as unknown[]).length - 1, skippedDuplicates: 1, failed: 0, errors: [] }),
       "direction-actions.getDirectionPortfolios": () => [{ id: "p1", name: "Core", count: 2, pairs: ["AAA.X/BBB"] }],
       "direction-actions.getDirectionRanks": () => (a !== "basket:b1" ? { key: a, label: a, data: null, record: null, last: null, running: false, queued: false, behind: true, nextAt: null } : {
@@ -1751,10 +1804,10 @@ test("the tools that change something: only with the box ticked, each as the sit
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
     return c;
   };
-  const WRITES = ["create_alerts", "delete_alerts", "delete_list", "delete_nightly_scan", "edit_alert", "edit_list", "mark_inbox", "run_now", "save_daily_ranks_list", "save_list", "save_nightly_scan", "set_nightly_scan", "set_signal_read"];
+  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_list", "delete_nightly_scan", "edit_alert", "edit_list", "exclude_names", "log_setup", "mark_inbox", "run_now", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_ranking_template", "save_scan_setup", "set_classification", "set_nightly_scan", "set_signal_read", "set_tag"];
   // The consent page says what the box covers; without it none of these tools is there to call.
   const asked = await connect(cookie, "asked");
-  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename or delete a list; save or change a Daily Ranks list; mark the Inbox read or star an alert; set which way a signal is read; and start the site's own scheduled runs now \(ranks, nightly screens, Chart says\)\./);
+  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename or delete a list; save or change a Daily Ranks list; mark the Inbox read or star an alert; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name, a note on a chart, names hidden from the lists, a snapshot of the Book, a Scanner or ranking template, a new Setups log\./);
   assert.match((await connect(cookie)).html, /It can't change or delete what you've saved, send messages, or create alerts\./);
   const reader = await open(asked.tokens);
   assert.ok(!(await reader.listTools()).tools.some((t) => WRITES.includes(t.name)));
@@ -1984,6 +2037,147 @@ test("the tools that change something: only with the box ticked, each as the sit
   assert.deepEqual((await run("set_signal_read", { signal: sig, read: "default" })).data.note, "back to the site's own reading");
   assert.deepEqual([sent("signal-actions.setSignalRead").length, sent("signal-actions.setSignalRead")[1].args], [2, [sig, null]]);
   assert.match((await run("set_signal_read", { signal: "nope", read: "up" })).error!, /no signal with the id "nope"/);
+  // ── Batch 5: the pages' own saves, each sending what its page sends ──
+  const posted = (path: string) => site.runs.filter((r) => r.path === path).map((r) => r.body);
+  const fresh = () => { site.runs.length = 0; saCalls.length = 0; };
+
+  // set_tag: the column by name, the company's own key (a Global row id before its ticker), other spellings cleared.
+  fresh();
+  const tagsBefore = structuredClone(site.tags);
+  site.universeExtra = [{ ticker: "054052", fdsTicker: "DDD", name: "Delta Trust" }];
+  assert.match((await run("set_tag", { column: "Themes", value: "ai", tickers: ["AAA"] })).error!, /no tag column "Themes" \(there are: QRT, Notes\): pass create_column: true/);
+  assert.equal(site.runs.length, 0, "nothing was written");
+  site.tags.values.c_qrt.DDD = "old spelling";
+  const tagged = (await run("set_tag", { column: "qrt", value: "  core \n book ", tickers: ["aaa", "ccc", "DDD", "bad key!"] })).data;
+  assert.deepEqual(tagged, { column: "QRT", value: "core book", tagged: ["AAA", "CCC", "054052"], cleared_other_spellings: ["DDD"], not_a_key_the_site_takes: ["BAD KEY!"], names_with_this_tag_now: 4 });
+  assert.deepEqual(site.runs.map((r) => [r.path, r.body]), [
+    ["/api/ticker-labels/values", { column: "c_qrt", key: "DDD", value: "" }],
+    ["/api/ticker-labels/values/_bulk", { column: "c_qrt", keys: ["AAA", "CCC", "054052"], value: "core book" }],
+  ], "the clear first, then the page's bulk upsert under each company's key");
+  assert.deepEqual(site.tags.values.c_qrt, { AAA: "core book", BBB: "core", "054052": "core book", CCC: "core book" });
+  fresh();
+  assert.deepEqual((await run("set_tag", { column: "QRT", value: "core book", tickers: ["AAA"] })).data, { column: "QRT", value: "core book", tagged: [], unchanged: ["AAA"], names_with_this_tag_now: 4 });
+  assert.equal(site.runs.length, 0, "already tagged so: nothing sent");
+  assert.deepEqual((await run("set_tag", { column: "QRT", value: "", tickers: ["BBB", "HELD"] })).data, { column: "QRT", cleared: ["BBB"], unchanged: ["HELD"], names_with_this_tag_now: 3 });
+  assert.deepEqual(posted("/api/ticker-labels/values"), [{ column: "c_qrt", key: "BBB", value: "" }], "one key is the page's single upsert");
+  fresh();
+  const themed = (await run("set_tag", { column: "Themes", value: "ai", tickers: ["AAA"], create_column: true })).data;
+  const madeCol = posted("/api/ticker-labels/columns")[0] as { id: string; name: string };
+  assert.match(madeCol.id, /^c_[a-z0-9]{3,24}$/, "an id the route takes, made as the page makes it");
+  assert.deepEqual([madeCol.name, themed], ["Themes", { column: "Themes", column_made: true, value: "ai", tagged: ["AAA"], names_with_this_tag_now: 1 }]);
+  assert.match((await run("set_tag", { column: "Nope", value: "", tickers: ["AAA"], create_column: true })).error!, /nothing to clear/);
+  assert.match((await run("set_tag", { column: "book", value: "long", tickers: ["AAA"], create_column: true })).error!, /the Book column is built from the Book itself/);
+  site.tags = tagsBefore;
+  site.universeExtra = [];
+
+  // set_classification: the name's whole record, measured against the workbook as uploaded.
+  fresh();
+  assert.match((await run("set_classification", { ticker: "GLOB", sector: "Energy" })).error!, /GLOB isn't a workbook name/);
+  assert.match((await run("set_classification", { ticker: "AAA" })).error!, /give the fields to change, or reset: true/);
+  assert.match((await run("set_classification", { ticker: "AAA", sector: "x", reset: true })).error!, /one of the two/);
+  const moved = (await run("set_classification", { ticker: "held", industry_group: "Diversified" })).data;
+  assert.deepEqual(posted("/api/classification-overrides/HELD"), [{ overrides: { subindustry: "Office REITs", industryGroup: "Diversified" } }], "the change already there is sent back with the new one");
+  assert.deepEqual([moved.changed, moved.was.subindustry, moved.was.industryGroup, moved.now.industryGroup, moved.your_changes], [true, "Office REITs", null, "Diversified", { subindustry: "Office REITs", industryGroup: "Diversified" }]);
+  fresh();
+  const back = (await run("set_classification", { ticker: "HELD", subindustry: "Retail REITs" })).data;
+  assert.deepEqual(posted("/api/classification-overrides/HELD"), [{ overrides: { industryGroup: "Diversified" } }], "the workbook's own value is no longer a change");
+  assert.equal(back.now.subindustry, "Retail REITs");
+  fresh();
+  assert.deepEqual((await run("set_classification", { ticker: "HELD", industry_group: "Diversified" })).data.changed, false);
+  assert.equal(site.runs.length, 0, "the same again: nothing sent");
+  assert.equal((await run("set_classification", { ticker: "HELD", reset: true })).data.note, "back to the workbook's own classification");
+  assert.deepEqual(site.runs.map((r) => r.path), ["/api/classification-overrides/HELD/delete"]);
+  site.overrides = { overrides: { HELD: { subindustry: "Office REITs" } } };
+
+  // add_chart_note: Charts' own body; the same note on the same day isn't added twice.
+  fresh();
+  const noted = (await run("add_chart_note", { ticker: "aaa", date: "2026-12-18", text: " raised guide " })).data;
+  assert.deepEqual(posted("/api/annotations"), [{ ticker: "AAA", date: "2026-12-18", text: "raised guide", color: "#f59e0b" }]);
+  assert.deepEqual([noted.saved, noted.id, noted.notes_on_this_chart], [true, 2, 2]);
+  assert.match(noted.chart, /\?ticker=AAA#/, "with the chart to look at");
+  fresh();
+  assert.deepEqual((await run("add_chart_note", { ticker: "AAA", date: "2026-12-01", text: "guide cut" })).data, { saved: false, already_there: { id: 1, ticker: "AAA", date: "2026-12-01" }, notes_on_this_chart: 2 });
+  assert.equal(site.runs.length, 0);
+  assert.match((await run("add_chart_note", { ticker: "ZZZQ", date: "2026-12-01", text: "x" })).error!, /the site doesn't know ZZZQ/);
+  assert.equal((await run("add_chart_note", { ticker: "AAA", date: "2026-12-02", text: "x", color: "#22C55E" })).error, null);
+  assert.equal((posted("/api/annotations")[0] as { color: string }).color, "#22C55E");
+
+  // exclude_names: the page's routes, only for what changes; never the clear-everything route.
+  fresh();
+  assert.match((await run("exclude_names", { hide: ["GLOB"] })).error!, /not a workbook name: GLOB/);
+  assert.match((await run("exclude_names", { hide: ["AAA"], restore: ["aaa"] })).error!, /asked to hide and to restore AAA/);
+  assert.match((await run("exclude_names", {})).error!, /give names to hide, to restore, or both/);
+  assert.deepEqual((await run("exclude_names", { hide: ["aaa", "CCC"], restore: ["BBB"] })).data, { universe: "workbook", hidden: ["AAA"], restored: [], unchanged: ["CCC: already hidden", "BBB: wasn't hidden"], hidden_now: 2 });
+  assert.deepEqual(site.runs.map((r) => r.path), ["/api/excluded-tickers/workbook/AAA"], "one name is its own route");
+  fresh();
+  assert.deepEqual((await run("exclude_names", { hide: ["BBB", "HELD"], restore: ["CCC"] })).data, { universe: "workbook", hidden: ["BBB", "HELD"], restored: ["CCC"], hidden_now: 3 });
+  assert.deepEqual(site.runs.map((r) => [r.path, r.body]), [["/api/excluded-tickers/workbook/_bulk", { tickers: ["BBB", "HELD"] }], ["/api/excluded-tickers/workbook/CCC/delete", {}]]);
+  assert.deepEqual((await run("exclude_names", { universe: "global", hide: ["054052", "GLOB"] })).data.hidden, ["054052", "GLOB"], "a Global name is its row id");
+  site.excluded = { workbook: ["CCC"], global: [] };
+
+  // book_snapshot: the Book page's own snapshot, into the snapshots' own store.
+  fresh();
+  const SNAPS = "reit-viz:book:snapshots";
+  const theBook = site.prefs.get("reit-viz:book") as Record<string, any>;
+  assert.match((await run("book_snapshot", { date: "2026-12-25" })).error!, /2026-12-25 is after today \(2026-12-24\)/);
+  const snapped = (await run("book_snapshot", { note: " pre-earnings " })).data;
+  const snaps = site.prefs.get(SNAPS) as Record<string, any>[];
+  assert.match(snaps[0].id, /^s_[a-z0-9]+$/);
+  assert.deepEqual({ ...snaps[0], id: 0, savedAt: 0 }, { id: 0, date: "2026-12-24", savedAt: 0, note: "pre-earnings", longs: theBook.longs, shorts: theBook.shorts, window: theBook.window, freq: theBook.freq, topK: theBook.topK }, "what lib/bookStore saveBookSnapshot builds");
+  assert.deepEqual(snapped, { saved: true, id: snaps[0].id, date: "2026-12-24", longs: theBook.longs.length, shorts: theBook.shorts.length, note: "pre-earnings", snapshots_now: 1 });
+  const beside = (await run("book_snapshot", {})).data;
+  assert.deepEqual([beside.kept_beside.id, beside.snapshots_now], [snaps[0].id, 2], "the page's Keep both");
+  const first = (site.prefs.get(SNAPS) as Record<string, any>[])[0];
+  const swapped = (await run("book_snapshot", { replace: true, date: "2026-12-24" })).data;
+  const after = site.prefs.get(SNAPS) as Record<string, any>[];
+  assert.deepEqual([swapped.replaced.id, after.length, after.some((s) => s.id === first.id), after.some((s) => s.id === snaps[0].id)], [first.id, 2, false, true], "the page's Replace: the one snapshot it names, not the day's others");
+  assert.equal(JSON.stringify(site.prefs.get("reit-viz:book")), JSON.stringify(theBook), "the Book itself is untouched");
+  const stash = site.prefs.get("reit-viz:book");
+  site.prefs.set("reit-viz:book", { v: 1, longs: [], shorts: [] });
+  assert.match((await run("book_snapshot", {})).error!, /the Book is empty/);
+  site.prefs.set("reit-viz:book", stash);
+  site.prefs.delete(SNAPS);
+
+  // save_scan_setup: the Scanner page's own template, its tests read by the engine first.
+  fresh();
+  assert.match((await run("save_scan_setup", { name: "Broken", conditions: ["boom(1) > 0"] })).error!, /unknown indicator boom/);
+  assert.equal(sent("scanner-template-actions.saveScannerTemplate").length, 0, "a test the engine can't read saves nothing");
+  assert.deepEqual((await run("save_scan_setup", { name: "washout", conditions: ["rsi(14) < 25"] })).data.already_there, { name: "Washout", saved_at: "2026-12-01T00:00:00.000Z" });
+  assert.equal(sent("scanner-template-actions.saveScannerTemplate").length, 0);
+  const tmpl = (await run("save_scan_setup", { name: " Oversold in an uptrend ", conditions: [" rsi(14) < 30", "close > sma(200)"], timeframe: "weekly", lookback_bars: 3 })).data;
+  const tSent = sent("scanner-template-actions.saveScannerTemplate")[0].arg as Record<string, any>;
+  assert.match(tSent.savedAt, /^\d{4}-\d\d-\d\dT/);
+  assert.deepEqual({ ...tSent, savedAt: "" }, { kind: "template", name: "Oversold in an uptrend", conditions: ["rsi(14) < 30", "close > sma(200)"], combinationLogic: "AND", enableMixedTimeframe: false, timeframeGroups: [], interGroupLogic: "AND", timeframe: "1wk", lookbackDays: 3, savedAt: "" }, "app/scanner/page.tsx handleSaveTemplate");
+  assert.deepEqual(sent("alert-scan-actions.scanTickers").at(-1)!.arg.timeframe, "1wk", "read on the template's own bars");
+  assert.deepEqual(tmpl, { saved: true, name: "Oversold in an uptrend", tests: 2, logic: "AND", timeframe: "weekly", templates_now: 2 });
+  assert.deepEqual((await run("save_scan_setup", { name: "WASHOUT", conditions: ["rsi(14) < 25"], logic: "OR", replace: true })).data, { saved: true, name: "Washout", replaced: true, tests: 1, logic: "OR", timeframe: "daily", templates_now: 2 });
+  assert.deepEqual(site.scanTemplates.map((t) => [t.name, t.conditions.length]), [["Oversold in an uptrend", 2], ["Washout", 1]]);
+
+  // save_ranking_template: the Ranking page's own body.
+  fresh();
+  assert.match((await run("save_ranking_template", { label: "X", metrics: ["P/FFO FY2", "Made Up"] })).error!, /not a metric the workbook stores: Made Up/);
+  assert.match((await run("save_ranking_template", { label: "X", metrics: ["P/FFO FY2"], lower_is_better: ["Dividend Yield"] })).error!, /a metric the template doesn't rank on: Dividend Yield/);
+  assert.deepEqual((await run("save_ranking_template", { label: "cheap and growing", metrics: ["P/FFO FY2"] })).data.already_there, { id: 1, label: "Cheap and growing" });
+  assert.equal(site.runs.length, 0);
+  const ranked = (await run("save_ranking_template", { label: "Cheap yield", metrics: ["P/FFO FY2", "Dividend Yield"], lower_is_better: ["P/FFO FY2"], weights: { "Dividend Yield": 2 }, revisions_metric: "P/FFO FY2" })).data;
+  assert.deepEqual(posted("/api/ranking-templates"), [{ label: "Cheap yield", metrics: ["P/FFO FY2", "Dividend Yield"], showRevisions: true, revMetric: "P/FFO FY2", metricWeights: { "Dividend Yield": 2 }, metricDirections: { "P/FFO FY2": -1 } }], "pages/Ranking.tsx handleSaveTemplate: only the −1s and the weights that aren't 1");
+  assert.deepEqual(ranked, { saved: true, id: 2, label: "Cheap yield", metrics: ["P/FFO FY2", "Dividend Yield"], lower_is_better: ["P/FFO FY2"], weights: { "Dividend Yield": 2 }, revisions_metric: "P/FFO FY2", templates_now: 2 });
+  fresh();
+  await run("save_ranking_template", { label: "Plain", metrics: ["P/FFO FY2"], weights: { "P/FFO FY2": 1 } });
+  assert.deepEqual(posted("/api/ranking-templates"), [{ label: "Plain", metrics: ["P/FFO FY2"], showRevisions: false }], "all defaults: neither map is sent");
+
+  // log_setup: the group to the Setups log's own route, which answers a running twin.
+  fresh();
+  assert.match((await run("log_setup", {})).error!, /give tickers or a saved list, one of the two/);
+  assert.match((await run("log_setup", { tickers: ["AAA", "ZZZQ", "BBB"] })).error!, /the site doesn't know ZZZQ/);
+  assert.match((await run("log_setup", { tickers: ["AAA", "BBB"] })).error!, /spec needs 3–300 legs/);
+  fresh();
+  assert.deepEqual((await run("log_setup", { tickers: ["ccc", "AAA", "bbb"] })).data, { started: false, already_running: true, id: 3, name: "Office setups", names: 3, settings: { maDType: "EMA", maDLen: 50, maWType: "EMA", maWLen: 20, zMin: 1, aggregation: "mean", market: true }, since: "2026-10-19", next_month_end: "2026-12-31" });
+  assert.deepEqual(posted("/api/setups-log"), [{ spec: { legs: ["CCC", "AAA", "BBB"] } }], "no settings sent: the route's defaults are the page's");
+  fresh();
+  const logged = (await run("log_setup", { name: " Wider ", tickers: ["AAA", "BBB", "CCC", "HELD"] })).data;
+  assert.deepEqual(posted("/api/setups-log"), [{ name: "Wider", spec: { legs: ["AAA", "BBB", "CCC", "HELD"] } }]);
+  assert.deepEqual([logged.started, logged.id, logged.name, logged.names, logged.since], [true, 4, "Wider", 4, "2026-12-24"]);
   await writer.close();
 });
 
