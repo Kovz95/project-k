@@ -741,15 +741,18 @@ export function siteReadTools(k: Kit): void {
     description: [
       "A workbook name's metric against its peer group's through time, as the site's peer-relative charts read it: its value, the group's median (the name itself left out), its premium to the group in percent, and where that premium stands in its own history.",
       "The group is the names sharing its `dimension`, the sub-industry unless said. valuation_snapshot ranks a name within its group today; this says whether today's premium is unusual for the name. Up to 10 names a call.",
+      "With `growth_metric` (a growth series from list_metrics) it adds the site's verdict: Attractive, Neutral or Expensive, from whether the premium is low for the growth gap the name has over its peers, and the growth high for the premium it carries, each against the name's own history at a similar gap. A verdict needs 60 days of both series; it describes the past relation, not a forecast.",
     ].join(" "),
     inputSchema: {
       tickers: z.array(z.string()).min(1).max(100), metric: z.string().min(1).max(80),
       dimension: z.enum(["subindustry", "industry", "industryGroup", "sector", "subsector", "economy"]).default("subindustry"),
       peers: z.enum(["median", "mean"]).default("median"), lookback_years: YEARS,
+      growth_metric: z.string().max(80).optional(),
+      band: z.number().min(0.1).max(2).default(0.5).describe("How near in growth gap (or premium) a past day must be to count as similar, in standard deviations."),
     },
     annotations: { ...READ_ONLY, title: "Against its peers" },
-  }, (async (a: { tickers: string[]; metric: string; dimension: string; peers: "median" | "mean"; lookback_years: number }, ctx: Ctx) => {
-    const names: Record<string, unknown> = {};
+  }, (async (a: { tickers: string[]; metric: string; dimension: string; peers: "median" | "mean"; lookback_years: number; growth_metric?: string; band: number }, ctx: Ctx) => {
+    const names: Record<string, Record<string, unknown>> = {};
     const u = (await unitsOf([a.metric]))(a.metric);
     for (const t of tickersOf(a.tickers, 10, ctx)) {
       const r = await api.get(`/api/peer-relative?${query({ ticker: t, dimension: a.dimension, metric: a.metric, aggregation: a.peers })}`);
@@ -770,8 +773,24 @@ export function siteReadTools(k: Kit): void {
       };
     }
     const way = cheaperWhen(a.metric);
+    const growth = a.growth_metric?.trim();
+    if (growth) {
+      // The site's verdict (POST /api/rv-verdict-batch: shared/rvVerdict.ts, the maths its screeners run), always
+      // against the group's median.
+      type V = { ticker: string; label: string; premPctile: number | null; growthPctile: number | null; premGap: number | null; impliedPrem: number | null; lastP: number | null; lastG: number | null; rationale: string; n: number };
+      const rows: V[] = need(await api.post("/api/rv-verdict-batch", { tickers: Object.keys(names), dimension: a.dimension, valMetric: a.metric, growthMetric: growth, band: a.band }, ctx.big ? JOB_CALL_MS : undefined), "the verdict")?.data ?? [];
+      for (const v of rows) {
+        if (!names[v.ticker]) continue;
+        names[v.ticker].verdict = v.label === "—" ? { verdict: null, why: v.rationale } : {
+          verdict: v.label, why: v.rationale, premium_pct: round(v.lastP, 4), growth_gap_pts: round(v.lastG, 4),
+          premium_usual_for_this_growth_pct: round(v.impliedPrem, 4), premium_gap_pts: round(v.premGap, 4),
+          premium_pctile_at_this_growth: round(v.premPctile, 3), growth_pctile_at_this_premium: round(v.growthPctile, 3), similar_days: v.n,
+        };
+      }
+    }
     return {
-      metric: a.metric, dimension: a.dimension, peers: `the group's ${a.peers}, the name left out`, ...(way ? { cheaper_when: way } : {}), names,
+      metric: a.metric, dimension: a.dimension, peers: `the group's ${a.peers}, the name left out`, ...(way ? { cheaper_when: way } : {}),
+      ...(growth ? { growth_metric: growth, band: a.band, verdict_reading: "premium and growth gap against the group's median; `premium_usual_for_this_growth_pct` is the median premium on past days with a similar growth gap" } : {}), names,
       reading: "premium above 0: the name's value is above its peers'. `pct` is the share of its own past premiums at or below today's",
     };
   }));

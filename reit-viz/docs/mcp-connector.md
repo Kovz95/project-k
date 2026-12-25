@@ -99,7 +99,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `condition_history` | `condition-history-actions.getConditionHistory` | every past bar a set of tests turned true on for a name or a ratio, and the returns after it beside any day's |
 | `pairs_screen` | `/api/pairs-screen` | every pair of a group: how stretched its ratio is, correlation, beta, cointegration and half-life |
 | `metric_pair` | `/api/pairs` | one pair of workbook names on any series: the ratio, its z, the legs' correlation, the ratio against its own history |
-| `relative_value` | `/api/peer-relative` | a name's metric against its peer group's, its premium, and where that premium stands for the name |
+| `relative_value` | `/api/peer-relative`, `/api/rv-verdict-batch` | a name's metric against its peer group's, its premium, where that premium stands for the name, and with a growth metric the Attractive / Neutral / Expensive verdict |
 | `metric_cross_section` | `/api/metric/:metric/latest`, `/api/scatter` | up to three metrics for every workbook name on a day |
 | `cohort_backtest` | `/api/cohort-backtest` | a group's forward returns from a start day beside the whole workbook's |
 | `formula_series` | `/api/formula` | one series + − × ÷ another or a number, the newest value against its own history |
@@ -213,9 +213,13 @@ With `viz:write`:
     the first version of these four answered the decimal). A ratio of two series carries both units; z-scores,
     correlations and premiums don't change. `formula_series` sends a constant of a sum in the stored unit and
     refuses a sum of a percentage and a plain number.
-  - `relative_value`'s premium is the page's own (`client/src/lib/computePeerDelta`, imported, not copied): (value −
-    peers) ÷ |peers| on the days both have one. The Attractive / Neutral / Expensive verdict isn't answered: the route
-    for it (`/api/rv-verdict-batch`) is a stub that answers nothing, and the page computes it in the browser.
+  - `relative_value`'s premium is the site's own (`shared/rvVerdict.ts` `computePeerDelta`): (value − peers) ÷ |peers|
+    on the days both have one. With `growth_metric` it adds the verdict from `POST /api/rv-verdict-batch`, which since
+    2026-12-25 runs the maths the screeners run in the browser (`rvVerdictRow`, moved to shared code unchanged; the
+    client module keeps only the fetching). The route reads the two peer-relative series itself
+    (`peerRelativeSeries`, which `/api/peer-relative` answers from too), puts the growth series in percent by
+    `metricDisplayMult` and takes the cheap side from the metric's name (`isInverseValuation`, held to the pages'
+    curated list). Always against the group's median, as the pages do.
   - `cohort_backtest` returns the route's log returns as percent and leaves its histograms out.
   - `seasonality` runs the window scan only when windows are asked for; a new set of window lengths is a new scan of
     the workbook, cached by the route.

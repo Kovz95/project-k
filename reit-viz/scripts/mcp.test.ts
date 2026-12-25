@@ -23,6 +23,7 @@ import { DIR_TFS } from "../client/src/lib/directionRank";
 import { defaultStockDatabaseFilters } from "../client/src/stock-alerts/app/database/stock/_components/types";
 import { TIME_ZONE_KEY } from "../shared/timeZonePref";
 import { computePeerDelta } from "../client/src/lib/computePeerDelta";
+import { isInverseValuation, nullRvRow, rvVerdictRow } from "../shared/rvVerdict";
 import { alertTimeframe, runSavedScan, scanAlertConditions, scanReadsValuation, withoutUnchecked } from "../client/src/stock-alerts/viz/scan-alerts";
 import { addPair, newList } from "../client/src/stock-alerts/viz/lists/lists-model";
 import { engineFile } from "../server/engine";
@@ -326,6 +327,13 @@ function mountSite(app: express.Express) {
   const line = (n: number, f: (i: number) => number) => days(n).map((time, i) => ({ time, value: f(i) }));
   // The site's display-unit rule (server/routes.ts metricDisplayMult): a yield or a growth rate is stored as a decimal.
   app.post("/api/metric-units", (req, res) => void res.json({ units: Object.fromEntries((req.body.metrics as string[]).map((m) => [m, /yield|growth/i.test(m) ? 100 : 1])) }));
+  // The verdict route (server/routes.ts → shared/rvVerdict.ts): a row a name, "—" where it has none.
+  app.post("/api/rv-verdict-batch", (req, res) => {
+    note(req);
+    res.json({ data: (req.body.tickers as string[]).map((ticker) => (ticker === "AAA"
+      ? { ticker, label: "Attractive", premPctile: 12.3456, growthPctile: 80, premGap: -6.54321, impliedPrem: 9.87654, lastP: 3.33333, lastG: 1.5, rationale: "premium below what history pays for this growth", n: 240 }
+      : { ticker, label: "—", premPctile: null, growthPctile: null, premGap: null, impliedPrem: null, lastP: null, lastG: null, rationale: "insufficient history", n: 0 })) });
+  });
   app.get("/api/pairs", (req, res) => {
     note(req);
     if (req.query.b === "NOPE") return void res.status(404).json({ error: "NOPE not found" });
@@ -1237,6 +1245,57 @@ test("relative_value: a name against its peer group, by the page's own premium, 
   assert.deepEqual([site.asked.at(-1)!.q.dimension, site.asked.at(-1)!.q.aggregation, mean.cheaper_when], ["sector", "mean", "higher"]);
   assert.deepEqual([mean.names.AAA.value, mean.names.AAA.peers, mean.names.AAA.premium_pct], [5200, 1000, 420], "a yield in percent, as valuation_snapshot gives it; the premium is the same either way");
   assert.match((await call("relative_value", { tickers: Array.from({ length: 11 }, (_, i) => `T${i}`), metric: "x" })).error!, /at most 10 tickers a call/);
+  // With a growth metric: the site's verdict beside each name's premium, from the route the screeners' maths now runs behind.
+  assert.ok(!("verdict" in r.names.AAA) && !("growth_metric" in r), "no verdict unless a growth metric is given");
+  site.asked.length = 0;
+  const v = (await call("relative_value", { tickers: ["AAA", "CCC"], metric: "P/FFO FY2", growth_metric: "FY2 FFO Growth", band: 0.3 })).data;
+  assert.deepEqual(site.asked.at(-1), { path: "/api/rv-verdict-batch", q: { tickers: ["AAA", "CCC"], dimension: "subindustry", valMetric: "P/FFO FY2", growthMetric: "FY2 FFO Growth", band: 0.3 } });
+  assert.deepEqual([v.growth_metric, v.band], ["FY2 FFO Growth", 0.3]);
+  assert.deepEqual(v.names.AAA.verdict, {
+    verdict: "Attractive", why: "premium below what history pays for this growth", premium_pct: 3.333, growth_gap_pts: 1.5,
+    premium_usual_for_this_growth_pct: 9.877, premium_gap_pts: -6.543, premium_pctile_at_this_growth: 12.3, growth_pctile_at_this_premium: 80, similar_days: 240,
+  });
+  assert.deepEqual(v.names.CCC.verdict, { verdict: null, why: "insufficient history" });
+});
+
+test("the relative-value verdict: one implementation for the pages and the server, judged as the pages judged it", () => {
+  const src = (f: string) => fs.readFileSync(path.join(import.meta.dirname, "..", f), "utf8");
+  // The pages' module keeps only the fetching; the route reads the same two series itself.
+  const page = src("client/src/lib/rvVerdict.ts");
+  assert.match(page, /return rvVerdictRow\(ticker, valData, growthData, \{[\s\S]{0,200}growthMult: metricMultiplier\(growthMetric\), highIsCheap: valuationHighIsCheap\(valuationMetric\), asOf,/);
+  assert.ok(!/function computePairDelta|function pdVerdict/.test(page), "no second copy of the maths in the client");
+  const routes = src("server/routes.ts");
+  assert.match(routes, /rvVerdictRow\(ticker, peerRelativeSeries\(ticker, dimension, peerClass, valMetric, "median"\), peerRelativeSeries\(ticker, dimension, peerClass, growthMetric, "median"\), \{[\s\S]{0,200}growthMult: metricDisplayMult\(growthMetric\), highIsCheap: isInverseValuation\(valMetric\)/);
+  assert.match(routes, /res\.json\(peerRelativeSeries\(ticker, dimension, peerClass, metric, aggregation\)\);/, "/api/peer-relative answers from the same function");
+  // The cheap side by name agrees with the pages' curated list, entry by entry.
+  const curated = [...src("client/src/lib/valuationRerate.ts").matchAll(/\{ key: "([^"]+)",[^}]*lowIsCheap: (true|false)/g)];
+  assert.ok(curated.length >= 15);
+  for (const [, key, low] of curated) assert.equal(isInverseValuation(key), low === "false", key);
+  assert.deepEqual(["FCF/P LTM", "FCF/EV", "Implied Cap Rate", "P/FCF LTM", "EV/EBITDA FY2", "PEG"].map(isInverseValuation), [true, true, true, false, false, false]);
+
+  // 300 days in two habits: a 10% premium when its growth runs 5 points over its peers', a 2% premium when it runs
+  // 1 point over. Today: a 2% premium on a 5-point gap. Cheap for that growth, and the growth is high for that premium.
+  const dates = Array.from({ length: 300 }, (_, i) => new Date(Date.UTC(2025, 0, 1) + i * 86_400_000).toISOString().slice(0, 10));
+  const today = dates.length - 1;
+  const prem = (i: number) => (i === today ? 2 : i % 2 === 0 ? 10 + ((i % 7) - 3) * 0.2 : 2 + ((i % 7) - 3) * 0.1);
+  const gap = (i: number) => (i === today ? 5 : i % 2 === 0 ? 5 + ((i % 5) - 2) * 0.1 : 1 + ((i % 5) - 2) * 0.1);
+  const val = { dates, targetSeries: dates.map((_, i) => 10 * (1 + prem(i) / 100)) as (number | null)[], groupSeries: dates.map(() => 10) };
+  const growth = { dates, targetSeries: dates.map((_, i) => 0.03 + gap(i) / 100), groupSeries: dates.map(() => 0.03) };
+  const o = { valuationMetric: "P/FFO FY2", growthMetric: "FY2 FFO Growth", sigmaFactor: 0.5, growthMult: 100, highIsCheap: false };
+  const row = rvVerdictRow("AAA", val, growth, o);
+  assert.deepEqual([row.label, row.rationale, row.n > 0], ["Attractive", "premium below fair-for-growth & growth above fair-for-premium", true]);
+  assert.ok(Math.abs(row.lastP! - 2) < 1e-9 && Math.abs(row.lastG! - 5) < 1e-9, "a 2% premium and a 5-point growth gap: the growth series in percent");
+  // The same numbers as a yield read the other way: more yield than peers is the cheap side.
+  assert.equal(rvVerdictRow("AAA", val, growth, { ...o, valuationMetric: "Dividend Yield", highIsCheap: true }).label, "Neutral", "the same low premium on a yield is the rich side");
+  assert.equal(rvVerdictRow("AAA", { ...val, targetSeries: val.targetSeries.map((x, i) => (i === today ? 11.8 : x)) }, growth, { ...o, valuationMetric: "Dividend Yield", highIsCheap: true }).label, "Attractive");
+  // Too little history, a series that stopped, and a growth series left as a decimal (the gap 100 times too small) all show.
+  assert.deepEqual(rvVerdictRow("AAA", { ...val, targetSeries: val.targetSeries.map((x, i) => (i < 250 ? null : x)) }, growth, o).rationale, "insufficient history");
+  const stopped = rvVerdictRow("AAA", { ...val, targetSeries: val.targetSeries.map((x, i) => (i > 150 ? null : x)) }, growth, o);
+  assert.deepEqual([stopped.label, stopped.rationale], ["—", "no current print (stale series)"]);
+  assert.ok(Math.abs(rvVerdictRow("AAA", val, growth, { ...o, growthMult: 1 }).lastG! - 0.05) < 1e-9);
+  assert.equal(rvVerdictRow("AAA", val, growth, { ...o, asOf: dates[200] }).lastP! > 9, true, "as of an earlier day, that day's premium");
+  assert.deepEqual(nullRvRow("X", "no subindustry classification").label, "—");
+  assert.deepEqual(computePeerDelta([11, null as unknown as number, 9], [10, 10, 0], "pct"), [0.1, 0, 0]);
 });
 
 test("metric_cross_section and cohort_backtest: metrics across the workbook on a day, and a group's returns after a day", async () => {
