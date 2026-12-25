@@ -1,0 +1,177 @@
+// Page runs (server/alerts/pageRuns.ts, docs/mcp-full-app-plan.md B6): a page outside Research run in the screens'
+// worker on the page's own code. Here the runs themselves, on the real engine, against a small fake site, and the
+// settings each page moved into a module so that the connector reads its rule.
+// Run from reit-viz/: npx tsx --tsconfig tsconfig.json --test scripts/page-runs.test.ts
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { before, test } from "node:test";
+import { engineOnNode } from "../server/engine";
+import { JUDGE_PRESETS } from "@/lib/pairRankPresets";
+import {
+  PAIR_RANK_DEFAULTS, PRESET_MULTIPLE, addedJudge, basisModeOf, canRunOf, confMinOf, ladderOf, pairingOf, presetPatch, presetSpecs, priceGateOf, runCfgOf, scopeOf, skippedOf,
+} from "@/lib/pairRankSettings";
+import { getJudge, WITHIN_CONF_MIN } from "@/lib/pairRank";
+import { computeClassTaxonomy } from "@/lib/classTaxonomy";
+
+// ── Browser stand-ins (the worker's) and a fake site ──
+const BASE = "http://pages.test";
+const g = globalThis as any;
+const mem = new Map<string, string>();
+g.localStorage = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v), removeItem: (k: string) => void mem.delete(k) };
+g.sessionStorage = g.localStorage;
+g.window = { location: { pathname: "/", origin: BASE, href: `${BASE}/`, search: "", hash: "", host: "pages.test" }, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => true, setTimeout, clearTimeout };
+g.self = g.window;
+
+// Four years of weekdays up to today.
+const axis: string[] = [];
+for (const d = new Date(Date.now() - 4 * 365.25 * 86_400_000); d.getTime() <= Date.now(); d.setUTCDate(d.getUTCDate() + 1)) if (d.getUTCDay() % 6) axis.push(d.toISOString().slice(0, 10));
+let seed = 11;
+const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+/** A walk with its own drift: the names trend apart, so the trend judges decide most pairs. */
+const walk = (drift: number, n = axis.length) => { let p = 100; return Array.from({ length: n }, () => (p *= 1 + drift + (rnd() - 0.5) * 0.02)); };
+const series: Record<string, number[]> = {
+  UP1: walk(0.0012), UP2: walk(0.0009), MID: walk(0.0002), DN1: walk(-0.0006), DN2: walk(-0.001), FLAT: walk(0), SHORT: walk(0.001, 60),
+};
+const SUBSECTOR: Record<string, string> = { UP1: "Office", DN1: "Office", MID: "Office", UP2: "Retail", DN2: "Retail", FLAT: "Alone", SHORT: "Office" };
+const pfo: Record<string, number[]> = Object.fromEntries(Object.entries(series).map(([t, c]) => [t, c.map((v, i) => 10 + v / 50 + Math.sin(i / 40))]));
+const asked: string[] = [];
+const writes: string[] = [];
+const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json" } });
+g.fetch = async (u: any, init?: RequestInit) => {
+  const url = new URL(String(u), `${BASE}/`);
+  const p = url.pathname;
+  asked.push(p);
+  if (init?.method && init.method !== "GET") writes.push(`${init.method} ${p}`);
+  if (p === "/api/classification-overrides") return json({ overrides: {} });
+  if (p === "/api/dates") return json(axis);
+  if (p === "/api/data/status") return json({ lastDate: axis.at(-1) });
+  if (p === "/api/tickers") return json(Object.keys(series).map((ticker) => ({ ticker, name: ticker, sector: "REIT", subsector: SUBSECTOR[ticker] })));
+  if (p.startsWith("/api/prefs") || p.startsWith("/api/kv")) return json({ value: null });
+  const t = /^\/api\/ticker\/([A-Z0-9]+)$/.exec(p)?.[1];
+  if (t && series[t]) {
+    const c = series[t];
+    return json({ dates: axis.slice(-c.length), metrics: { close: c, Close: c, Open: c, High: c.map((v) => v * 1.01), Low: c.map((v) => v * 0.99), Volume: c.map(() => 1e6), "P/FFO (FY1)": pfo[t].slice(-c.length) } });
+  }
+  return json({ error: "not stubbed" }, 404);
+};
+
+let run: (spec: any) => Promise<any>;
+let order: typeof import("@/lib/pairRankAlert").runPairRankOrder;
+before(async () => {
+  await engineOnNode();
+  run = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-pair-rank"] as typeof run;
+  order = (await import("@/lib/pairRankAlert")).runPairRankOrder;
+});
+
+// ── Pair Rank's settings: one module, the page's and the connector's ──
+
+test("Pair Rank's settings are the page's: defaults, presets, the run's settings", () => {
+  const page = fs.readFileSync("client/src/pages/PairRank.tsx", "utf8");
+  assert.match(page, /from "@\/lib\/pairRankSettings"/);
+  assert.match(page, /const DEFAULT_CFG: PairRankConfig = PAIR_RANK_DEFAULTS;/, "the page's defaults are the module's");
+  assert.match(page, /const runCfg = runCfgOf\(cfg, within\);/, "Alert me hands the nightly run the module's settings");
+  for (const gone of [/isPercentMetric\(cfg\.basis\) \? "spread"/, /Math\.max\(cfg\.confMin, WITHIN_CONF_MIN\)/, /const NON_PRICE_FAMILIES/, /interface PairRankConfig/]) assert.doesNotMatch(page, gone, `the page no longer writes ${gone} itself`);
+
+  assert.equal(PAIR_RANK_DEFAULTS.presetId, JUDGE_PRESETS[0].id);
+  assert.deepEqual(presetSpecs(PAIR_RANK_DEFAULTS), { rawSpecs: JUDGE_PRESETS[0].specs, presetLabel: JUDGE_PRESETS[0].label });
+  assert.equal(presetSpecs({ presetId: "custom", customSpecs: [] }).presetLabel, "Custom composite");
+  const relval = JUDGE_PRESETS.find((p) => p.basis === "multiple")!;
+  assert.deepEqual(presetPatch({ basis: "close" }, relval.id), { presetId: relval.id, tau: relval.tau, confMin: relval.confMin, basis: PRESET_MULTIPLE }, "a valuation preset moves a price run onto the multiple");
+  assert.equal(presetPatch({ basis: "EV/EBITDA (FY1)" }, relval.id)!.basis, "EV/EBITDA (FY1)", "and keeps a multiple already picked");
+  assert.equal(presetPatch({ basis: "P/FFO (FY1)" }, "trend")!.basis, "close", "a price preset goes back to price");
+  assert.equal(presetPatch({ basis: "close" }, "nope"), null);
+
+  assert.equal(confMinOf({ confMin: 0 }, true), WITHIN_CONF_MIN, "within, a no-pair cell never counts as decided");
+  assert.equal(confMinOf({ confMin: 0 }, false), 0);
+  assert.equal(basisModeOf({ basisMode: "auto", basis: "close" }), "ratio");
+  assert.equal(basisModeOf({ basisMode: "spread", basis: "close" }), "spread");
+  assert.equal(ladderOf({ mode: "single", ladder: PAIR_RANK_DEFAULTS.ladder }), null);
+  assert.deepEqual(ladderOf({ mode: "ladder", ladder: { rungs: ["daily", "weekly"], rule: "stack" } }), { rungs: ["weekly", "daily"], rule: "stack" }, "top rung first");
+  assert.equal(ladderOf({ mode: "ladder", ladder: { rungs: ["daily"], rule: "ladder" } }), null, "one rung is no ladder");
+
+  // What the page built inline before the move, for a ladder within groups.
+  const cfg = { ...PAIR_RANK_DEFAULTS, mode: "ladder" as const, ladder: { rungs: ["daily" as const, "weekly" as const], rule: "ladder" as const }, partial: true, confMin: 0 };
+  assert.deepEqual(runCfgOf(cfg, true), {
+    aggregation: "mean", tau: 0.1, confMin: WITHIN_CONF_MIN, freq: "weekly", basis: "close", basisMode: "ratio", minBars: 126,
+    combine: PAIR_RANK_DEFAULTS.combine, ladder: { rungs: ["weekly", "daily"], rule: "ladder" }, partial: true,
+  });
+  assert.equal("ladder" in runCfgOf(PAIR_RANK_DEFAULTS, false), false);
+
+  const tax = computeClassTaxonomy(Object.keys(series).map((ticker) => ({ ticker, sector: "REIT", subsector: SUBSECTOR[ticker] } as any)));
+  const within = pairingOf({ pairing: { mode: "within", level: "subsector", minGroup: 0 } }, tax);
+  assert.deepEqual(within, { mode: "within", level: "subsector", minGroup: 2 }, "at least two a group");
+  const scope = scopeOf(["UP1", "FLAT", "DN1", "UP2", "DN2", "NOPE"], within, (t) => SUBSECTOR[t] ?? "");
+  assert.deepEqual(scope.legs, ["DN1", "DN2", "UP1", "UP2"], "a group of one and a name without a value are left out");
+  assert.deepEqual(skippedOf(["UP1", "FLAT", "DN1", "UP2", "DN2", "NOPE"], scope.legs, (t) => SUBSECTOR[t] ?? "", true), { small: ["FLAT"], unclassified: ["NOPE"] });
+  assert.equal(canRunOf(PAIR_RANK_DEFAULTS, { legs: ["A", "B"], partition: null }, false), false, "all pairs needs three names");
+
+  assert.match(priceGateOf(relval.specs, "P/FFO (FY1)")!, /Price-only names have no "P\/FFO \(FY1\)"/);
+  assert.equal(priceGateOf(JUDGE_PRESETS[0].specs, "close"), null, "a price preset judges price-only names");
+  const valueJudge = ["relZ", "relPct", "levelDiff"].map((id) => getJudge(id)).find((j) => j?.defaultSeries);
+  if (valueJudge) assert.deepEqual(addedJudge(valueJudge.id, valueJudge).series, valueJudge.defaultSeries, "a value judge comes with the series it was made for");
+  assert.deepEqual(addedJudge("mom", getJudge("mom")), { id: "mom", weight: 1, sign: 1 });
+});
+
+// ── research-pair-rank: the page's run with its derived numbers ──
+
+test("research-pair-rank ranks every pair on the page's own run, with each name's record", async () => {
+  const names = ["UP1", "UP2", "MID", "DN1", "DN2", "FLAT", "SHORT"];
+  writes.length = 0;
+  const out = await run({ legs: names, cfg: {}, calls: 5 });
+  assert.equal(out.presetLabel, JUDGE_PRESETS[0].label, "the page's default preset");
+  assert.deepEqual(out.judges.map((j: any) => j.id), JUDGE_PRESETS[0].specs.map((s) => s.id));
+  assert.ok(out.judges.every((j: any) => typeof j.label === "string" && j.label !== j.id), "each judge by its page label");
+  assert.deepEqual(out.dropped, ["SHORT"], "under the page's 126 bars, said, not ranked");
+  assert.equal(out.asked, 7);
+  assert.equal(out.ranked, 6);
+  assert.deepEqual(out.rows.map((r: any) => r.place), [1, 2, 3, 4, 5, 6]);
+  for (const r of out.rows) assert.equal(r.wins + r.losses + r.neutral, 5, `${r.t}: every other name once`);
+  // The order is the nightly's own (the same function without the page's derived numbers).
+  const plain = await order(names, runCfgOf(PAIR_RANK_DEFAULTS, false), JUDGE_PRESETS[0].specs);
+  assert.deepEqual(out.rows.map((r: any) => r.t), plain.order);
+  assert.deepEqual(out.rows.map((r: any) => r.score), plain.scores.map((v) => +v.toPrecision(6)));
+  assert.equal(out.rows[0].t, "UP1", "the strongest trend leads");
+  assert.equal(out.rows.at(-1).t, "DN2");
+  assert.ok(out.calls.length > 0 && out.calls.length <= 5);
+  for (let i = 1; i < out.calls.length; i++) assert.ok(out.calls[i - 1].s >= out.calls[i].s, "strongest call first");
+  assert.ok(out.calls.every((c: any) => names.includes(c.a) && names.includes(c.b) && c.s > 0), "a over b, by a positive margin");
+  assert.ok(out.consistency > 0 && out.consistency <= 1);
+  assert.equal(out.decidedPairs + out.neutralPairs, 15);
+  assert.equal(out.lastDate, axis.at(-1));
+  assert.deepEqual(writes, [], "a run writes nothing");
+});
+
+test("research-pair-rank within groups: the page's groups, places inside each, what was left out", async () => {
+  const out = await run({ legs: ["UP1", "MID", "DN1", "UP2", "DN2", "FLAT"], cfg: { within: { level: "subsector" } } });
+  assert.deepEqual(out.settings.within, { level: "subsector", minGroup: 2 });
+  assert.deepEqual(out.leftOut, { small: ["FLAT"], unclassified: [] });
+  assert.deepEqual(out.groups.map((x: any) => [x.label, x.size]), [["Office", 3], ["Retail", 2]]);
+  assert.deepEqual(out.rows.map((r: any) => [r.group, r.place, r.t]), [["Office", 1, "UP1"], ["Office", 2, "MID"], ["Office", 3, "DN1"], ["Retail", 1, "UP2"], ["Retail", 2, "DN2"]]);
+  for (const r of out.rows) assert.equal(r.wins + r.losses + r.neutral, r.groupSize - 1, `${r.t}: its group-mates only`);
+  assert.ok(out.rows.every((r: any) => typeof r.pooled === "number" && r.pooled > 0), "the pooled place across groups");
+  assert.equal(out.settings.confMin >= WITHIN_CONF_MIN, true);
+});
+
+test("research-pair-rank: presets, judges and ladders as the page takes them, and its refusals", async () => {
+  const rev = await run({ legs: ["UP1", "UP2", "MID", "DN1"], cfg: { presetId: "reversion" } });
+  assert.equal(rev.presetLabel, JUDGE_PRESETS.find((p) => p.id === "reversion")!.label);
+  assert.equal(rev.settings.confMin, JUDGE_PRESETS.find((p) => p.id === "reversion")!.confMin, "the preset's own confidence floor");
+  const val = await run({ legs: ["UP1", "UP2", "MID", "DN1"], cfg: { presetId: "relval" } });
+  assert.equal(val.settings.basis, PRESET_MULTIPLE, "a valuation preset reads the multiple");
+  assert.equal(val.ranked, 4);
+  const custom = await run({ legs: ["UP1", "UP2", "MID", "DN1"], cfg: { judges: [{ id: "mom", params: { l1: 21 } }, { id: "rsi", sign: -1, weight: 0.5 }] } });
+  assert.equal(custom.presetLabel, "Custom composite");
+  assert.deepEqual(custom.judges.map((j: any) => [j.id, j.weight, j.sign, j.params ?? null]), [["mom", 1, 1, { l1: 21 }], ["rsi", 0.5, -1, null]]);
+  const lad = await run({ legs: ["UP1", "UP2", "MID", "DN1"], cfg: { ladder: { rungs: ["daily", "weekly"] } } });
+  assert.equal(lad.rungCount, 2);
+  assert.deepEqual(lad.settings.ladder.rungs, ["weekly", "daily"]);
+  assert.ok(lad.rows.some((r: any) => typeof r.aligned === "number"), "how many rungs agree with the top one");
+
+  await assert.rejects(run({ legs: ["UP1", "UP2"], cfg: {} }), /at least 3 names/);
+  await assert.rejects(run({ legs: ["UP1", "UP2", "MID"], cfg: { presetId: "nope" } }), /no preset "nope": the page's presets are trend, reversion, breakout, relval/);
+  await assert.rejects(run({ legs: ["UP1", "UP2", "MID"], cfg: { judges: [{ id: "nope" }] } }), /no judge "nope": the page's judges are mom \(Ratio momentum\)/);
+  await assert.rejects(run({ legs: ["UP1", "UP2", "MID"], cfg: { judges: [{ id: "mom", params: { zz: 1 } }] } }), /judge mom has no setting zz: its settings are l1 \(63\)/);
+  await assert.rejects(run({ legs: ["UP1", "UP2", "MID", "OFFBOOK"], cfg: { presetId: "relval" } }), /Price-only names have no "P\/FFO \(FY1\)".*\(1 of the names aren't workbook names\)/, "the page's price-only gate");
+  await assert.rejects(run({ legs: ["UP1", "FLAT", "UP2"], cfg: { within: { level: "subsector" } } }), /no subsector group has 2 or more of these names/);
+  await assert.rejects(run({ legs: ["UP1", "UP2", "MID"], cfg: { ladder: { rungs: ["daily"] } } }), /a ladder needs two bar sizes or more/);
+});

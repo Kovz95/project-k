@@ -118,6 +118,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `ma_cross` | `POST /api/alerts/try` (`research-ma-cross`), `GET /api/alerts/try/:key` | the MA Crossover optimizer run on names: each name's best configurations and what followed their signals |
 | `rsi_regime` | `POST /api/alerts/try` (`research-rsi-regime`), `GET /api/alerts/try/:key` | the RSI Regime optimizer run on names: each name's best RSI configurations, what followed each zone or crossing, and where the RSI stands today |
 | `oscillators` | `POST /api/alerts/try` (`research-oscillators`), `GET /api/alerts/try/:key` | the Oscillators optimizer run on names, Stochastic or EWO: each name's best configurations, what followed their buy and sell signals, and the oscillator today |
+| `pair_rank` | `POST /api/alerts/try` (`research-pair-rank`), `GET /api/alerts/try/:key` | Pair Rank run on names: every pair judged by a preset or the page's judges, a ranking 1…N with each name's pairs won and lost, the strongest calls, within groups or across bar sizes |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
 | `alert_history` | `audit-actions.getDashboardStatsFromServer`, `getTriggerCountByDayFromServer`, `getAlertHistory`, `alert-actions.getTopTriggeredAlerts`, `alert-history-actions.getTriggerHistoryByTicker` | the dashboard's counts and fires a day, a stock's fires, an alert's checks |
 | `alert_monitoring` | `scheduler-actions.getSchedulerStatus`, `getExchangeSchedule`, `audit-actions.getPerformanceMetrics`, `getFailedPriceData`, `getAuditLog` | whether the checker ran: the scheduler's state, the checks and their errors, the alerts whose prices failed, each exchange's last run |
@@ -311,6 +312,20 @@ With `viz:write`:
     and Screen.
   - The page opened with 10Y lit and a range from 2000 to today, as RSI Regime did. It opens on the lit preset's
     range now.
+- **`pair_rank`** (2026-12-25) is the first page outside Research (the full-app plan's B6). Pair Rank's nightly run
+  was already one function, `runPairRankOrder` (`client/src/lib/pairRankAlert.ts`): closes, panel, every pair's
+  verdict, the person's saved overrides, the order. `research-pair-rank` (`server/alerts/pageRuns.ts`, `PAGE_RUNS`,
+  beside `RESEARCH` in the worker) calls it with `detail`, which adds what the page's Rank and Calls tabs show: its
+  `deriveResult` per name (won, lost, too close, margin, agreement, best and worst pair, group and pooled place) and
+  the strongest decided pairs.
+  - The settings are the page's: its defaults, a preset's neutral band, floor and basis, the effective ratio or
+    spread, the ladder, the within-group scope and what it leaves out, the price-only gate. They were inline in the
+    page's component; they are `client/src/lib/pairRankSettings.ts` now, which the page calls (its "Alert me" spec
+    too). The presets are `lib/pairRankPresets.ts`, which the tool reads for its list without loading the kernel.
+  - A workbook name carries its classification (with the reclassifications); another name has prices only, so a
+    valuation preset refuses it as the page does, and it is in no group.
+  - Not in it: the walk-forward validation, Ratios, the Setups tab, the Global universe's classification.
+  - Tests: `page-runs` (the real engine: the order and scores are the nightly's to the digit) and `mcp.test.ts`.
 - **`run_screen`** (2026-12-25) is a read: a try (`server/alerts/tryRun.ts`) runs one adapter in the Nightly
   Screens' own worker and stores nothing: no run row, no hit, no "seen" key, no Inbox card, so a nightly run's
   "new since last time" is what it would have been.

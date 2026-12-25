@@ -74,7 +74,7 @@
     {"what": "Delete a Daily Ranks list", "is": "todo", "step": "A4"}
   ] },
   { "group": "Ranks", "page": "Pair Rank", "at": ["/pair-rank", "/pair-ratios"], "does": [
-    {"what": "Rank a group by comparing every pair, with any judges", "is": "todo", "step": "B6"},
+    {"what": "Rank a group by comparing every pair, with any judges", "is": "tool", "tools": ["pair_rank"]},
     {"what": "Validate the judges (walk-forward)", "is": "todo", "step": "B6"},
     {"what": "Save judges, composites and a snapshot of a ranking", "is": "todo", "step": "A4"},
     {"what": "Ratios: every pair of a group on a metric", "is": "part", "tools": ["pairs_screen", "metric_pair"], "step": "B6"},

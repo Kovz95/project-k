@@ -13,6 +13,7 @@ import catalog from "@shared/indicatorCatalog.json";
 import { JOB_PAGE_CHARS, type JobStore } from "./jobs";
 import { WRITE_SCOPE } from "./oauth";
 import { pairScan, readsValuation, siteReadTools, siteWriteTools, uncheckedNames, type Kit } from "./siteTools";
+import { pageReadTools } from "./pageTools";
 
 // ─── What the tools are given ────────────────────────────────────────────────
 
@@ -287,7 +288,7 @@ export const INSTRUCTIONS = [
   "Metric names differ by data source: take them from list_metrics, never from memory. Yields and growth rates come in percent.",
   "For a book: pair_readings reads every long against every short, and pairs_screen ranks every pair of a group by how stretched it is and whether it has held together; screen asks the alert engine a condition over a list, a basket or a whole universe; condition_history says what a set of tests did before on one name or ratio.",
   "A list too long for one call, or a run over a few minutes, goes through start_job, then job_status and job_result.",
-  "Ranks and signals: daily_ranks, direction_ranks, signal_performance and breadth. Events and fundamentals: earnings_calendar, earnings_history, fundamentals, dividends, short_interest. Context for a position: liquidity (dollar volume, for sizing), yield_sensitivity (how it moves with rates), seasonality, event_returns (how it has moved around its earnings, ex-dividend dates or macro prints), macro_regimes (how it has done while rates, the curve, inflation or credit were in each state), rs_ratings and macro_series; metric_pair and formula_series read a ratio or a spread of stored series; cohort_backtest says how a group did after a day, and quintile_backtest what sorting names on a metric would have earned, and ma_cross, rsi_regime and oscillators what followed each name's moving-average crosses, RSI readings and Stochastic or EWO signals (the Research pages' own backtests). The person's own lists: book (the long/short Book) and saved_lists (the saved lists, each a basket on the research pages and a portfolio in the alert app).",
+  "Ranks and signals: daily_ranks, direction_ranks, signal_performance and breadth; pair_rank ranks any names now by comparing every pair, as the Pair Rank page does. Events and fundamentals: earnings_calendar, earnings_history, fundamentals, dividends, short_interest. Context for a position: liquidity (dollar volume, for sizing), yield_sensitivity (how it moves with rates), seasonality, event_returns (how it has moved around its earnings, ex-dividend dates or macro prints), macro_regimes (how it has done while rates, the curve, inflation or credit were in each state), rs_ratings and macro_series; metric_pair and formula_series read a ratio or a spread of stored series; cohort_backtest says how a group did after a day, and quintile_backtest what sorting names on a metric would have earned, and ma_cross, rsi_regime and oscillators what followed each name's moving-average crosses, RSI readings and Stochastic or EWO signals (the Research pages' own backtests). The person's own lists: book (the long/short Book) and saved_lists (the saved lists, each a basket on the research pages and a portfolio in the alert app).",
   "What the site has kept: alert_history (which alerts fired), nightly_hits (what the Nightly Screens found on a night; run_screen runs one now and reads everything that passes, saving nothing), setups_log (the month-end setups as logged), vs_models (your rankings against the models), harsi_setup (your HARSI pullback read on a stock or a pair), basket_index (a saved list as one index) and tags (your own tags and classification changes). Before trusting a number that looks stale: data_health (how fresh and whole the data is) and alert_monitoring (whether the alert checker ran); listings says what the alert database lists.",
   "Tickers are the site's own spellings: search_symbols finds them. Most tools only read. The ones that change something (create_alerts, edit_alert, delete_alerts, save_nightly_scan, set_nightly_scan, delete_nightly_scan, edit_list, save_list, delete_list, save_daily_ranks_list, pause_alerts, mark_inbox, set_signal_read, run_now, and the pages' own saves: set_tag, set_classification, add_chart_note, exclude_names, book_snapshot, save_scan_setup, save_ranking_template, log_setup) are there only when the connection was allowed to make changes: say what will change before calling one, and never delete without the person asking for it.",
 ].join(" ");
@@ -806,7 +807,8 @@ export function buildTools(d: ToolDeps): ToolDef[] {
   // ── Ranks and signals, fundamentals and events, the Book and the saved lists (siteTools.ts) ──
 
   const kit: Kit = { tool, d, api, sa, need, round, upper, okTicker, seg, tickersOf, alertSymbols, workbook, basket, trailing, ownHistory, cheaperWhen, seriesNote, chartUrl, READ_ONLY, JOB_CALL_MS, TF, SCAN_TF };
-  siteReadTools(kit);
+  // The pages outside Research that compute in the browser, run on their own code in the screens' worker (pageTools.ts).
+  pageReadTools(kit, siteReadTools(kit));
 
   // ── Long runs ──
 

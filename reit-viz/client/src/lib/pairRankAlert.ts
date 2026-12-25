@@ -12,7 +12,7 @@ import { loadLegPipeCloses } from "@/lib/pairRankPipeLoad";
 import {
   buildPanel, pairCount, scorePairChunk, applyOverrides, aggregate, aggregateGrouped, orderByScore, judgeHash, scopeHash,
   partitionLegs, stitchGroupChunks, pairingKey, WITHIN_CONF_MIN, basisKey, distinctJudgeSeries, judgeSeriesKey, extraPanelsFor,
-  rankMeanFromParts, setMatrixFromPairs, sortRungs, rungSpecs, combineRungs,
+  rankMeanFromParts, setMatrixFromPairs, sortRungs, rungSpecs, combineRungs, deriveResult, triangleCensus,
   type JudgeSpec, type Frequency, type Aggregation, type Override, type Pairing, type PairGroup, type BasisMode, type JudgeSeries, type CombineCfg, type LadderCfg,
 } from "@/lib/pairRank";
 
@@ -40,6 +40,25 @@ export interface PairRankOrderResult {
   aligned?: Record<string, number>; rungCount?: number;
   /** Within-group run: one ranking per group (label order). */
   groups?: Array<{ label: string; order: string[]; scores: number[] }>;
+  /** With `detail` (the connector's pair_rank): the page's derived numbers (lib/pairRankStats deriveResult). */
+  detail?: PairRankDetail;
+}
+
+/** What the page's Rank and Calls tabs show for a run, by name (pages/PairRank.tsx, its rows from `derived`). */
+export interface PairRankDetail {
+  /** In the run's order (groups in label order in within mode). `neutral` counts group-mates not decided. */
+  rows: Array<{
+    t: string; place: number; score: number; wins: number; losses: number; neutral: number; margin: number; agree: number | null;
+    best: string | null; worst: string | null; group: string; groupSize: number; pooled: number | null;
+  }>;
+  /** The strongest decided pairs, `a` over `b` by `s` (the Calls tab, strongest first). */
+  calls: Array<{ a: string; b: string; s: number }>;
+  /** Within mode: each group's size, pairs and how consistent its verdicts are (1 = no cycle). */
+  groups: Array<{ label: string; size: number; pairs: number; consistency: number; cyclic: number; decided: number }> | null;
+  /** All pairs: how consistent the verdicts are (1 − cyclic triangles ÷ decided ones). */
+  consistency: number | null;
+  decidedPairs: number;
+  neutralPairs: number;
 }
 
 /** The series of every judge that reads its own (a multiple, an estimate, a built indicator): one
@@ -70,7 +89,7 @@ export function extraJudgesFor(specs: JudgeSpec[]) {
   return specs.some((s) => s.id.startsWith(CATALOG_JUDGE_PREFIX) || s.id.startsWith(PIPE_JUDGE_PREFIX)) ? { ...catalogJudges(), ...pipeJudgesFor(specs) } : undefined;
 }
 
-export async function runPairRankOrder(legs: string[], cfg: PairRankRunCfg, savedSpecs: JudgeSpec[], pairing?: Pairing, alertGroups?: PairRankAlertGroup[]): Promise<PairRankOrderResult> {
+export async function runPairRankOrder(legs: string[], cfg: PairRankRunCfg, savedSpecs: JudgeSpec[], pairing?: Pairing, alertGroups?: PairRankAlertGroup[], opts: { detail?: boolean; calls?: number } = {}): Promise<PairRankOrderResult> {
   const spread = cfg.basisMode === "spread";
   // Builder judges re-derive their series for this run, exactly as the page does.
   const specs = resolvePipeSpecs(savedSpecs, cfg.basis, spread ? "spread" : "ratio");
@@ -148,7 +167,7 @@ export async function runPairRankOrder(legs: string[], cfg: PairRankRunCfg, save
   const overrides = all[`${scopeHash(legs, pairingKey(within ? pairing : undefined))}:${judgeHash(specs, rungs[0], basisKey(cfg.basis, spread ? "spread" : "ratio"), cfg.minBars, cfg.combine, lad, cfg.partial)}`] ?? [];
   const matrix = applyOverrides(m, usable, overrides);
   const lastDate = [...(panelsD ?? []), ...(panelsH ?? [])].reduce((d, p) => { const x = p.dates[p.dates.length - 1] ?? ""; return x > d ? x : d; }, "");
-  const meta = { dropped, lastDate, ...(ladRes ? { aligned, rungCount: rungs.length } : {}) };
+  const meta = { dropped, lastDate, ...(ladRes ? { aligned, rungCount: rungs.length } : {}), ...(opts.detail ? { detail: detailOf(matrix, within ? groups : undefined, usable, cfg, effConfMin, opts.calls ?? 50) } : {}) };
   if (within) {
     const ga = aggregateGrouped(matrix, groups, usable, cfg.aggregation, cfg.tau, effConfMin);
     return {
@@ -159,4 +178,29 @@ export async function runPairRankOrder(legs: string[], cfg: PairRankRunCfg, save
   const scores = aggregate(matrix, cfg.aggregation, cfg.tau, cfg.confMin);
   const orderIdx = orderByScore(scores, usable);
   return { order: orderIdx.map((i) => usable[i]), scores: orderIdx.map((i) => scores[i]), ...meta };
+}
+
+/** The page's derived numbers for a run's matrix, as pages/PairRank.tsx computes them (`deriveResult` with the run's
+ *  aggregation, neutral band and confidence floor, its rows' wins, losses and neutral pairs). */
+function detailOf(matrix: Parameters<typeof deriveResult>[0], groups: PairGroup[] | undefined, legs: string[], cfg: PairRankRunCfg, confMin: number, callCap: number): PairRankDetail {
+  const census = (m: Parameters<typeof deriveResult>[0]) => triangleCensus(m, cfg.tau, confMin, 1);
+  const d = deriveResult(matrix, groups, legs, cfg.aggregation, cfg.tau, confMin, census);
+  const sizeOf = new Map((d.groupInfo ?? []).map((g) => [g.label, g.size]));
+  const rows = d.order.map((idx, r) => {
+    const st = d.stats[idx];
+    const group = groups ? d.groupOfIdx[idx] : "";
+    const groupSize = groups ? (sizeOf.get(group) ?? 0) : legs.length;
+    return {
+      t: legs[idx], place: groups ? d.groupRank[idx] : r + 1, score: st.score, wins: st.wins, losses: st.losses,
+      // Within mode: cross-group cells are "no pair", so neutral = group-mates not decided.
+      neutral: groups ? Math.max(0, groupSize - 1 - st.wins - st.losses) : st.neutral,
+      margin: st.avgMargin, agree: st.decided ? st.agreement : null,
+      best: st.bestPair === null ? null : legs[st.bestPair], worst: st.worstPair === null ? null : legs[st.worstPair],
+      group, groupSize, pooled: groups ? d.pooledRank[idx] : null,
+    };
+  });
+  return {
+    rows, calls: d.calls.slice(0, callCap).map((c) => ({ a: legs[c.i], b: legs[c.j], s: c.s })),
+    groups: d.groupInfo, consistency: groups ? null : census(matrix).consistency, decidedPairs: d.decidedPairs, neutralPairs: d.neutralPairs,
+  };
 }

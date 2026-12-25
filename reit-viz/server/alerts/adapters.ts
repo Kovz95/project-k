@@ -19,7 +19,7 @@ function classOverrides(): Promise<Record<string, Record<string, string>>> {
 }
 /** Workbook metas with reclassifications applied — explicitly, from this run's server copy
  *  (getTickers() applies the worker's hydrated localStorage copy too; same map, same result). */
-async function classifiedMetas(): Promise<any[]> {
+export async function classifiedMetas(): Promise<any[]> {
   const [ds, { applyClassOverrides }] = await Promise.all([import("@/lib/dataService"), import("@/lib/classOverrideApply")]);
   return applyClassOverrides((await ds.getTickersRaw()) as any[], await classOverrides());
 }

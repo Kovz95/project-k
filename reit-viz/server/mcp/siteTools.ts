@@ -22,6 +22,7 @@ import { FORWARD_HORIZONS } from "@/lib/forwardReturns";
 import { AFTER_H, AFTER_LABEL, DRIVERS, REGIME_PRESETS, driverOf, normalizeSpec as normalizeRegimeSpec, specLabel, stateNames, type DriverId } from "@shared/macroRegimes";
 import { Timeframe } from "../stockAlerts/gen/price/v1/price";
 import type { Api, ApiAnswer, Ctx, OwnHistory, ToolDef, ToolDeps } from "./tools";
+import type { PageRunKit } from "./pageTools";
 
 /** What tools.ts lends: its `tool` (which registers one) and the helpers its own tools use. */
 export interface Kit {
@@ -212,7 +213,7 @@ export function changeBook(stored: unknown, c: BookChange, today: string, now: n
 
 // ─── The tools that read ─────────────────────────────────────────────────────────────────────────────────────────
 
-export function siteReadTools(k: Kit): void {
+export function siteReadTools(k: Kit): PageRunKit {
   const { tool, d, api, sa, need, round, upper, okTicker, seg, tickersOf, alertSymbols, workbook, basket, trailing, ownHistory, cheaperWhen, seriesNote, chartUrl, READ_ONLY, JOB_CALL_MS, TF, SCAN_TF } = k;
   const today = () => d.today?.() ?? marketDay();
 
@@ -1990,6 +1991,9 @@ export function siteReadTools(k: Kit): void {
       } : { note: "no price check has run yet" },
     };
   }));
+
+  // The try helper, for the page runs' tools (pageTools.ts).
+  return { tryRun };
 }
 
 // ─── The tools that change something: only for a connection that was allowed to (WRITE_SCOPE) ────────────────────
