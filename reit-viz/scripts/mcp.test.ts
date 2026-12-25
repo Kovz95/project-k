@@ -634,7 +634,7 @@ function mountSite(app: express.Express) {
       "audit-actions.getPerformanceMetrics": () => ({ totalChecks: 400, successfulPricePulls: 390, successRate: 97.512345, cacheHitRate: 12.5, avgExecutionTimeMs: 41.23456, totalErrors: 10, errorRate: 2.5, analysisPeriodDays: a }),
       "audit-actions.getFailedPriceData": () => toWire({ rows: [{ alertId: "a9", ticker: "ZZZ.L", stockName: "Zed", exchange: "LSE", timeframe: "daily", assetType: "Stock", failureCount: 7, lastFailure: new Date("2026-12-24T21:05:00.000Z"), avgExecutionTime: 3 }], totalFailedAlerts: 1, totalFailures: 7, failureRate: 1.75, assetTypeBreakdown: [{ assetType: "Stock", failedAlerts: 1, failureCount: 7 }], exchangeBreakdown: [{ exchange: "LSE", failedAlerts: 1, failureCount: 7 }] }),
       "scheduler-actions.getExchangeSchedule": () => ({ unscheduledAlerts: 1, rows: [
-        { exchange: "NYSE", alertsTied: 9, lastRunDate: "2026-12-24", lastRunEnd: "2026-12-24T21:20:00Z", stocksExpected: 3000, stocksPriced: 2990, nextRunUnix: 1798200000, isOpen: false },
+        { exchange: "New York Stock Exchange", symbol: "NYSE", alertsTied: 9, lastRunDate: "2026-12-24", lastRunEnd: "2026-12-24T21:20:00Z", stocksExpected: 3000, stocksPriced: 2990, nextRunUnix: 1798200000, isOpen: false },
         { exchange: "LSE", alertsTied: 1, lastRunDate: "", lastRunEnd: "", stocksExpected: 900, stocksPriced: -1, nextRunUnix: 0, isOpen: true },
         { exchange: "TSE", alertsTied: 0, lastRunDate: "2026-12-24", lastRunEnd: "", stocksExpected: 800, stocksPriced: 800, nextRunUnix: 0, isOpen: false },
       ] }),
@@ -2087,7 +2087,7 @@ test("alert_monitoring: whether the checker ran, and what it couldn't read", asy
   assert.deepEqual([m.prices_failed.alerts, m.prices_failed.failures_pct, m.prices_failed.by_exchange], [1, 1.75, [{ exchange: "LSE", alerts: 1, failures: 7 }]]);
   // Only the exchanges an alert is tied to; one never run has no names priced, not minus one.
   assert.deepEqual([m.schedule.timeframe, m.schedule.alerts_no_job_checks, m.schedule.exchanges_with_alerts], ["daily", 1, 2]);
-  assert.deepEqual(m.schedule.rows[0], { exchange: "NYSE", alerts: 9, last_run: "2026-12-24", last_run_end: "2026-12-24T21:20:00Z", names_expected: 3000, names_priced: 2990, next_run: "2026-12-25T12:00:00.000Z", open_now: false });
+  assert.deepEqual(m.schedule.rows[0], { exchange: "New York Stock Exchange", code: "NYSE", alerts: 9, last_run: "2026-12-24", last_run_end: "2026-12-24T21:20:00Z", names_expected: 3000, names_priced: 2990, next_run: "2026-12-25T12:00:00.000Z", open_now: false });
   assert.deepEqual(m.schedule.rows[1], { exchange: "LSE", alerts: 1, last_run: null, last_run_end: null, names_expected: 900, names_priced: null, next_run: null, open_now: true });
   assert.deepEqual([m.failed_checks.total, m.failed_checks.rows[0].error, m.failed_checks.rows[0].at], [10, "No data available", "2026-12-24T21:05:00.000Z"]);
   saCalls.length = 0;
@@ -2110,13 +2110,14 @@ test("setups_log: the logs, and one month-end's ranking and calls as the model w
 });
 
 test("vs_models: the nightly job, and a ranking's newest reading from the job's own store", async () => {
-  // Nothing saved in this data mode: the job's state, and why there is nothing to read.
+  // Nothing saved yet: the job's state, and why there is nothing to read.
   const none = (await call("vs_models", {})).data;
   assert.deepEqual([none.rankings, none.data_mode, none.next_run], [[], "factset", "2026-12-25T23:15:00.000Z"]);
-  assert.match(none.note, /no ranking saved in this data mode/);
-  // The stores carry the mode in their keys (server/vsModels modeKey): FactSet's has the suffix, Bloomberg's none.
+  assert.match(none.note, /no ranking saved yet/);
+  // The job's own keys (server/vsModels): your rankings are one store for both data modes; its nightly readings are a
+  // store a mode, FactSet's with the suffix and Bloomberg's without.
   const run = (date: string, rows: Record<string, number[]>) => ({ date, mode: "factset", kind: "live", at: `${date}T23:16:00.000Z`, cols: ["momentum", "value"], rows, by: "nightly" });
-  site.prefs.set("reit-viz:weekly-ranks:rankings@factset", { v: 2, activeKey: "basket:b1", rankings: { "basket:b1": { label: "My Office", order: ["BBB", "AAA", "CCC"] } } });
+  site.prefs.set("reit-viz:weekly-ranks:rankings", { v: 2, activeKey: "basket:b1", rankings: { "basket:b1": { label: "My Office", order: ["BBB", "AAA", "CCC"] } } });
   site.prefs.set("reit-viz:weekly-ranks:model-runs-nightly@factset", {
     v: 1, runs: { "basket:b1": [run("2026-12-22", { AAA: [80, 90, 70] }), run("2026-12-23", { AAA: [75, 88, 62], BBB: [25, -1, 40], CCC: [-1, -1, -1] })] },
     status: { at: "2026-12-23T23:16:00.000Z", date: "2026-12-23", summary: "1 ranking run", rankings: { "basket:b1": "ok · 3 names · 2 models · 4s" } },
@@ -2130,7 +2131,8 @@ test("vs_models: the nightly job, and a ranking's newest reading from the job's 
   assert.deepEqual(r.rows, [{ ticker: "AAA", consensus: 75, momentum: 88, value: 62, your_place: 2 }, { ticker: "BBB", consensus: 25, momentum: null, value: 40, your_place: 1 }, { ticker: "CCC", consensus: null, momentum: null, value: null, your_place: 3 }]);
   assert.equal((await call("vs_models", { ranking: "basket:b1", as_of: "2026-12-22" })).data.as_of, "2026-12-22");
   site.vsMode = "bloomberg";
-  assert.deepEqual((await call("vs_models", {})).data.rankings, [], "another data mode has its own stores");
+  assert.deepEqual((await call("vs_models", {})).data.rankings, [{ key: "basket:b1", name: "My Office", names: 3, nights: 0, newest: null, last_night: null }], "the same rankings in another data mode, which has its own nights");
+  assert.match((await call("vs_models", { ranking: "My Office" })).data.note, /the nightly job has no reading of it yet/);
   site.vsMode = "factset";
   assert.match((await call("vs_models", { ranking: "nope" })).error!, /no ranking "nope" \(there are: My Office\)/);
 });

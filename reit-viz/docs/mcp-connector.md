@@ -152,8 +152,13 @@ With `viz:write`:
   action that answers `{ error }` beside an empty result (`countSymbolsByFilters`) is an error too.
 - `alert_monitoring` and `listings` call only read actions: starting, stopping and running the scheduler, and deleting
   a ticker, stay off (§6). `nightly_hits` reads `/api/alerts/hits` and never the route that marks hits read.
-- `vs_models` reads the job's own stores by its key rule (`server/vsModels` `modeKey`: one a data mode, Bloomberg's
-  without a suffix) and normalises them with the page's modules (`lib/vsModels`, `lib/rankingsModel`).
+- `vs_models` reads the job's own stores by its key rule (`server/vsModels`): your rankings are one store for both
+  data modes (`reit-viz:weekly-ranks:rankings`, `lib/rankingsStore`), the nightly readings one a mode (`modeKey`:
+  Bloomberg's without a suffix). It normalises them with the page's modules (`lib/vsModels`, `lib/rankingsModel`).
+  As first built it read the rankings under the mode's key too, so on production every ranking had its key for a
+  name and no place of yours.
+- `basket_index` with a `metric` is a plain average: `/api/basket/series` weights a metric only by a fixed `weights`
+  array, which a saved list doesn't carry.
 - `setups_log` answers an entry as logged. The forward record (how the calls did) is scored on the page from prices
   (`lib/setupsLog` `setupsLogRecord`): not in the tool yet.
 - `basket_index` posts a saved list's own scheme (weighting, custom weights, vol look-back, rebalance) to both routes,
