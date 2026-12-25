@@ -569,7 +569,7 @@ against history and peers, price bars, "Chart says", any engine expression's rea
 group screened), screens, what a set of tests did before, estimate revisions, the alert inbox, Daily and Direction Ranks,
 Signal Performance, Breadth, earnings, dividends, fundamentals, short interest, the Book and the saved lists, a pair or a
 formula on any stored series, a name against its peers, metrics across names, a group's forward returns, a sort on a metric backtested, seasonality,
-returns around events, macro series, rate sensitivity, RS ratings, liquidity, a saved list as an index, what the Nightly
+returns around events, macro series, returns by macro regime, rate sensitivity, RS ratings, liquidity, a saved list as an index, what the Nightly
 Screens found, which alerts fired and whether the checker ran, the Setups log, Weekly Ranks against the models, the HARSI
 setup, tags, the alert database's listings, the data's health, and any page's GET data. What is still to add, page by page: `reit-viz/docs/mcp-tools-sweep-plan.md`.
 - On only with the site login. Its sign-in is a small OAuth server (`oauth.ts`): Claude registers itself, a signed-in

@@ -15,6 +15,7 @@ import { planeBacktest, PLANE_BT_Q, type PlaneBacktestData } from "@/lib/planeBa
 import { appendLog, diffBook, normalizeLog, normalizeSnapshots, seedLog, sortSnapshots, type BookLogEntry, type HistBook, type HistPosition } from "@/lib/bookHistory";
 import { TAG_KEY_RE, tagKeyIndex, tagKeysBy } from "@/lib/tickerTagsCore";
 import { TREND_TEMPLATE_DEFAULTS, type TrendFrame, type TrendTemplateParams } from "@/lib/trendTemplate";
+import { AFTER_H, AFTER_LABEL, DRIVERS, REGIME_PRESETS, driverOf, normalizeSpec as normalizeRegimeSpec, specLabel, stateNames, type DriverId } from "@shared/macroRegimes";
 import type { Api, ApiAnswer, Ctx, OwnHistory, ToolDef, ToolDeps } from "./tools";
 
 /** What tools.ts lends: its `tool` (which registers one) and the helpers its own tools use. */
@@ -1072,6 +1073,78 @@ export function siteReadTools(k: Kit): void {
       };
     }
     return { series, ...(unknown.length ? { unknown_ids: unknown, hint: "call without ids for the catalog" } : {}) };
+  }));
+
+  const REGIME_KEYS = REGIME_PRESETS.map((p) => p.key) as [string, ...string[]];
+  const REGIME_DRIVERS = Object.keys(DRIVERS) as [string, ...string[]];
+  tool("macro_regimes", {
+    title: "Returns by macro regime",
+    description: [
+      "How workbook names have done in each state of a macro regime, as the site's Performance › Regimes shows it. A regime is a driver (the 10-year or 2-year yield, the curve, the real yield, Fed funds, mortgage rates, CPI, breakevens, credit spreads, unemployment) read one way: its `direction` over a look-back, its `level` against two lines, or its `percentile` in its own history.",
+      "`preset` is one of the page's ready-made regimes; or give `driver` and `mode`. Any setting not given is the page's default for that driver. Without names it answers the regimes on offer.",
+      "For `tickers` or a saved `list` it answers the states, which one holds today and since when, the share of history in each, and per name: its annualised return in each state, the gap between the first two, `luck` (the share of time-shifted regimes with a gap as wide: near 0 is unusual, near 1 is chance), and its average month in today's state. `basis: rel` reads each name against its sub-industry. `after` adds what followed each start of that state. Values are known-when (a CPI print counts from its release). Few spells is an anecdote: `spells` says how many.",
+    ].join(" "),
+    inputSchema: {
+      preset: z.enum(REGIME_KEYS).optional(), driver: z.enum(REGIME_DRIVERS).optional(), mode: z.enum(["direction", "level", "percentile"]).optional(),
+      transform: z.enum(["yoy", "ann3m", "ann6m"]).optional(), lookback_days: z.number().int().min(5).max(730).optional(), band: z.number().min(0).optional(),
+      hi: z.number().optional(), lo: z.number().optional(), pct_years: z.number().int().min(0).max(30).optional(), pct_hi: z.number().min(1).max(99).optional(), pct_lo: z.number().min(1).max(99).optional(),
+      confirm_days: z.number().int().min(0).max(120).optional(),
+      tickers: z.array(z.string()).max(1000).optional(), list: z.string().max(120).optional(), basis: z.enum(["abs", "rel"]).default("abs"),
+      after: z.string().max(60).optional(), top: z.number().int().min(1).max(500).default(60),
+    },
+    annotations: { ...READ_ONLY, title: "Returns by macro regime" },
+  }, (async (a: {
+    preset?: string; driver?: string; mode?: "direction" | "level" | "percentile"; transform?: "yoy" | "ann3m" | "ann6m"; lookback_days?: number; band?: number; hi?: number; lo?: number;
+    pct_years?: number; pct_hi?: number; pct_lo?: number; confirm_days?: number; tickers?: string[]; list?: string; basis: "abs" | "rel"; after?: string; top: number;
+  }, ctx: Ctx) => {
+    if (a.preset && a.driver) throw new Error("give a preset or a driver, one of the two");
+    if (a.list && a.tickers?.length) throw new Error("give tickers or a saved list, one of the two");
+    const offered = {
+      presets: REGIME_PRESETS.map((p) => ({ preset: p.key, label: p.label, reads: specLabel(p.spec), states: stateNames(p.spec).names.slice(0, stateNames(p.spec).nStates) })),
+      drivers: Object.values(DRIVERS).map((d) => ({ driver: d.id, label: d.label, unit: d.unit, band_in: d.changeUnit })),
+      modes: ["direction", "level", "percentile"],
+    };
+    if (!a.preset && !a.driver) return { ...offered, note: "give a preset or a driver, with tickers or a list, to read names in it" };
+    // The page's own spec: a preset's, or the driver's defaults (shared/macroRegimes normalizeSpec), with what was given on top.
+    const from = a.preset ? REGIME_PRESETS.find((p) => p.key === a.preset)!.spec : normalizeRegimeSpec({ driver: a.driver as DriverId, mode: a.mode });
+    const given = Object.fromEntries(Object.entries({
+      mode: a.mode, transform: a.transform, lookbackDays: a.lookback_days, band: a.band, hi: a.hi, lo: a.lo, pctYears: a.pct_years, pctHi: a.pct_hi, pctLo: a.pct_lo, confirmDays: a.confirm_days,
+    }).filter(([, v]) => v !== undefined));
+    const spec = normalizeRegimeSpec({ ...from, ...given });
+    const names = a.list ? (await k.basket(api, a.list)).tickers.map(upper) : (a.tickers ?? []).map(upper).filter(okTicker);
+    if (!names.length) throw new Error("give tickers or a saved list to read in this regime (without a preset or a driver this lists the regimes)");
+    const r = need(await api.get(`/api/performance/regimes?spec=${encodeURIComponent(JSON.stringify(spec))}`, ctx.big ? JOB_CALL_MS : undefined), "the regimes") as {
+      names: string[]; nStates: number; valid: number[]; asOf: string | null; rows: Record<string, any>[];
+      summary: { today: number; since: string | null; daysIn: number; value: number | null; metric: number | null; share: number[]; episodes: number[] };
+    };
+    const states = r.valid.map((s) => ({ s, name: r.names[s] }));
+    const rel = a.basis === "rel" ? "Rel" : "";
+    const want = new Set(names);
+    const rows = r.rows.filter((x) => want.has(upper(String(x.ticker))));
+    const found = new Set(rows.map((x) => upper(String(x.ticker))));
+    const afterState = a.after === undefined ? null : states.find((x) => same(x.name, a.after!)) ?? (same("today", a.after) ? states.find((x) => x.s === r.summary.today) : undefined);
+    if (a.after !== undefined && !afterState) throw new Error(`no state "${a.after}" (there are: ${states.map((x) => x.name).join(", ")}, or today)`);
+    const by = (x: Record<string, any>) => (typeof x[`spread${rel}`] === "number" ? x[`spread${rel}`] : -Infinity);
+    const out = rows.sort((x, y) => by(y) - by(x)).slice(0, a.top).map((x) => ({
+      ticker: x.ticker, subindustry: x.subindustry || null,
+      annualised_pct: Object.fromEntries(states.map(({ s, name }) => [name, round(x[`s${s}Ann${rel}`], 4)])),
+      days: Object.fromEntries(states.map(({ s, name }) => [name, x[`s${s}Days`] ?? 0])),
+      spells: Object.fromEntries(states.map(({ s, name }) => [name, x[`s${s}Ep`] ?? 0])),
+      gap_first_minus_second: round(x[`spread${rel}`], 4), luck: round(x[`luck${rel}`], 3),
+      ...(r.summary.today >= 0 ? { in_todays_state: { average_month_pct: round(x[`rankAvg${rel}`], 4), months: x[`rankBlocks${rel}`] ?? 0, score: round(x[`rankScore${rel}`], 3) } } : {}),
+      ...(afterState ? { after_a_start: { starts: x[`a${afterState.s}Starts`] ?? 0, ...Object.fromEntries(AFTER_H.map((h) => [AFTER_LABEL[h], { average_pct: round(x[`a${afterState.s}h${h}Avg${rel}`], 4), rose_pct: round(x[`a${afterState.s}h${h}Win${rel}`], 3), finished: x[`a${afterState.s}h${h}N`] ?? 0, edge_pct: round(x[`a${afterState.s}h${h}Edge${rel}`], 4) }])) } } : {}),
+    }));
+    const drv = driverOf(spec);
+    return {
+      regime: specLabel(spec), spec, states: states.map((x) => x.name),
+      today: r.summary.today >= 0 ? { state: r.names[r.summary.today], since: r.summary.since, days: r.summary.daysIn, driver: round(r.summary.value, 5), unit: drv.unit || null, judged_on: round(r.summary.metric, 5) } : { state: null, note: "the driver has no current reading" },
+      history_share_pct: Object.fromEntries(states.map(({ s, name }) => [name, round(r.summary.share[s] * 100, 3)])),
+      spells: Object.fromEntries(states.map(({ s, name }) => [name, r.summary.episodes[s]])),
+      prices_to: r.asOf, basis: a.basis === "rel" ? "each name minus its sub-industry" : "each name's own return",
+      ...(afterState ? { after: afterState.name } : {}),
+      names: rows.length, shown: out.length, rows: out,
+      ...(names.some((t) => !found.has(t)) ? { not_workbook_names: names.filter((t) => !found.has(t)) } : {}),
+    };
   }));
 
   tool("yield_sensitivity", {
