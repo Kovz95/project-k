@@ -81,7 +81,9 @@ These pages compute in the browser or its workers, so there is no route to wrap:
     (`fillEventStats`, windows in trading days) on the page's checked dates (`shared/reportedPrints`,
     `shared/reportedExDates`), and `event_returns` wraps it. It had read `events.json` as a list of dates per name,
     found none in the file's `{ earnings, ex_dividend }` shape, and answered zero events for every name.
-  - *Sorting on a metric* (quintiles, IC). `/api/scatter-backtest` only samples; the page computes the statistics.
+  - *Sorting on a metric* (quintiles, IC). **Done (2026-12-25):** the Scatter page's backtest moved, unchanged, to
+    the pure `client/src/lib/planeBacktest.ts`; the page calls it, and `quintile_backtest` runs it on the same
+    samples (`/api/scatter-backtest`). No new route.
 - **Pausing one alert**: the alert engine has no pause (a column, the checker skipping it, a control on the Alerts
   page), then a tool.
 
