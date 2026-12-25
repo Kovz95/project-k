@@ -80,6 +80,13 @@ These pages compute in the browser or its workers, so there is no route to wrap:
   - **A page joins by** moving its settings' defaults into a pure module its component reads, adding its run to
     `RESEARCH` (rows slimmed in the worker), and a tool that builds the spec from those defaults.
   - Next in the Research hub's order: the Oscillator and RSI Regime optimizers, which share MA Cross's shape.
+  - **Found in the page while building it, not fixed** (each changes the optimizer pages' own results, so each is
+    its own decision):
+    - *Date presets.* `createDateRangeFromPreset` steps a preset's trading-day count back in calendar days: 10Y is
+      2,520 days, about 6.9 years; 1Y about 8 months. Ten pages share it.
+    - *Relative to peers, in Optimize.* `computeForwardProfile` takes the peers' benchmark and never reads it, so
+      MA Cross's and ROC's Optimize answer the name's own returns on either basis. `ma_cross` doesn't offer the
+      basis for that reason (`docs/mcp-connector.md`).
 - **`run_screen`**: any of the Nightly Screens' roughly 40 adapters run once on demand. **Done (2026-12-25) for a
   saved screen and for the Trend Template on names given:** `POST /api/alerts/:id/try` and `POST /api/alerts/try`
   run an adapter in the screens' worker and store nothing (`server/alerts/tryRun.ts`). The other kinds run once
