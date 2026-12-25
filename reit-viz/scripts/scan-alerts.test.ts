@@ -109,9 +109,19 @@ test("a valuation scan: its exact strings, and the names it couldn't check left 
     ["MSFT", { condition_1: { conditions: [val], combination_logic: "AND" } }],
     ["SHEL.L", { condition_1: { conditions: [val], combination_logic: "AND" } }],
   ]);
-  // Any other scan keeps every name (a name with too few bars may have them tomorrow), and so do pairs (V4).
+  // Any other scan keeps every name (a name with too few bars may have them tomorrow).
   assert.equal(withoutUnchecked(flat, names, unchecked), names);
+  // Pairs (V4): a pair the scan couldn't check is named by both legs and left out; an unchecked single name leaves
+  // every pair, and a pair named the other way round is another pair.
   assert.equal(withoutUnchecked(q, pairs, unchecked), pairs);
+  const pairUnchecked = [{ ticker: "o", ticker2: "nnn", reason: "condition 1: second leg: no valuations: not a workbook name" }, { ticker: "ADC", ticker2: "NNN", reason: "x" }];
+  const keptPairs = withoutUnchecked(q, pairs, pairUnchecked);
+  assert.deepEqual(keptPairs.pairs.map((p) => `${p.ticker1}/${p.ticker2}`), ["O/ADC", "NNN/ADC"]);
+  assert.deepEqual(scanAlertRequests(q, keptPairs, "all", [], { prefix: "P", triggerOnChange: false }).map((a) => [a.ticker1, a.ticker2, a.isRatio]), [
+    ["O", "ADC", true],
+    ["NNN", "ADC", true],
+  ]);
+  assert.equal(withoutUnchecked(flat, pairs, pairUnchecked), pairs, "a scan reading no valuation keeps every pair");
 });
 
 test("pairs with timeframe groups: ratio alerts carrying the groups as the scan sent them", () => {

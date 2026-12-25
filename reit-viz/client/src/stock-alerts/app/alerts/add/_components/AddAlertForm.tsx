@@ -698,14 +698,18 @@ function TestThisSetup() {
 }
 
 /** The Valuation category's series (valuation-alerts-and-lists-plan.md V3): the one ticker's workbook name's, on the
- *  alert's timeframe (a timeframe group sets its own). A ratio, a list of tickers or the filtered symbols get none. */
+ *  alert's timeframe (a timeframe group sets its own); a ratio's, the series both legs hold (V4). A list of tickers,
+ *  the filtered symbols or a ratio group get none. */
 function AddAlertValuationOffer({ children }: { children: React.ReactNode }) {
   const ticker = useAtomValue(addAlertTickerAtom);
+  const ticker1 = useAtomValue(addAlertTicker1Atom);
+  const ticker2 = useAtomValue(addAlertTicker2Atom);
   const isRatio = useAtomValue(addAlertIsRatioAtom);
+  const ratioGroup = useAtomValue(addAlertRatioGroupModeAtom);
   const bulk = useAtomValue(addAlertBulkModeAtom);
   const filtered = useAtomValue(addAlertApplyToFilteredAtom);
   const timeframe = useAtomValue(addAlertTimeframeAtom);
-  const offer = useNameValuationOffer(ticker, { ratio: isRatio, many: bulk || filtered, timeframe });
+  const offer = useNameValuationOffer(isRatio ? ticker1 : ticker, { ratio: isRatio, ticker2, ratioGroup, many: !isRatio && (bulk || filtered), timeframe });
   return <ValuationOfferProvider offer={offer}>{children}</ValuationOfferProvider>;
 }
 

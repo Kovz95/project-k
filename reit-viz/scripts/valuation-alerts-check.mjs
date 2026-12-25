@@ -5,7 +5,10 @@
 //      valuation tables, nothing else);
 //   3. the check (GET /api/valuation-inputs/check): for every name and series, the engine's daily reading on the
 //      store's bars against viz's own series on every day viz has (relative 1e-9), holes kept, and the bars after
-//      viz's last day against the held figure.
+//      viz's last day against the held figure;
+//   4. the check on pairs (GET /api/valuation-inputs/check-pairs, V4): for a fixed sample of 40 workbook pairs and
+//      every series both legs send, the engine's ratio (leg A's ÷ leg B's) against viz's pair ratio of the two series
+//      on every day both legs have, and the bars after a leg's last day against the held figures.
 // Run: VIZ_PASSWORD=… [VALUATION_ACTION=send] node reit-viz/scripts/valuation-alerts-check.mjs [base]
 import { numbersOf, safeJson } from "./ci-redact.ts";
 
@@ -66,5 +69,28 @@ if (c.engineFilled === 0) ok("no hole in viz's series has a reading in the engin
 else bad("no hole in viz's series has a reading in the engine", `${c.engineFilled}`);
 if (c.heldEqual === c.heldBars) ok("bars after viz's last day read the held figure on their own close", `${c.heldEqual} of ${c.heldBars}`);
 else bad("bars after viz's last day read the held figure on their own close", `${c.heldEqual} of ${c.heldBars}`);
+
+// Pairs (V4). Counts only: which pairs are sampled is the server's (pairSample), and neither leg is named here.
+const t1 = Date.now();
+const pc = await get("/api/valuation-inputs/check-pairs");
+if (pc.status !== 200 || !pc.body) bad("the pairs check answers", `HTTP ${pc.status} ${pc.body ? safeJson(pc.body) : ""}`);
+else {
+  const p = pc.body;
+  console.log(`  pairs: sampled ${p.sampled}, read ${p.names}, not started in time ${p.outOfTime}, ${p.series} series, ${p.days} days with a ratio in viz, in ${Math.round((Date.now() - t1) / 1000)} s`);
+  const perrs = Object.entries(p.errors ?? {});
+  for (const [why, n] of perrs) console.log(`  engine refused ${n} pair series: ${why}`);
+  if (p.names > 0 && p.outOfTime === 0) ok("every sampled pair was read", `${p.names} of ${p.sampled}`);
+  else bad("every sampled pair was read", `${p.names} of ${p.sampled}, ${p.outOfTime} not started in time`);
+  if (p.series > 0 && perrs.length === 0) ok("the engine reads every pair's shared series", `${p.series}`);
+  else bad("the engine reads every pair's shared series", `${perrs.reduce((a, [, n]) => a + n, 0)} of ${p.series} refused`);
+  if (p.days > 0 && p.equal === p.days - p.noBar) ok("the engine's ratio is viz's pair ratio on every day", `${p.equal} of ${p.days - p.noBar}, worst relative ${Number(p.worstRel).toExponential(1)}`);
+  else bad("the engine's ratio is viz's pair ratio on every day", `equal ${p.equal}, differ ${p.differ}, missing in the engine ${p.engineMissing} of ${p.days - p.noBar}; worst relative ${Number(p.worstRel).toExponential(1)}`);
+  // A day the ratio has no bar on (a leg's store price of 0 or less): no alert reads it, and the count says how often.
+  console.log(`  days with no ratio bar (a leg's price 0 or less): ${p.noBar}`);
+  if (p.engineFilled === 0) ok("no day without viz's ratio has a reading in the engine");
+  else bad("no day without viz's ratio has a reading in the engine", `${p.engineFilled}`);
+  if (p.heldEqual === p.heldBars) ok("pair bars after a leg's last day read the held figures", `${p.heldEqual} of ${p.heldBars}`);
+  else bad("pair bars after a leg's last day read the held figures", `${p.heldEqual} of ${p.heldBars}`);
+}
 console.log(fail ? `FAILED (${fail})` : "all passed");
 process.exitCode = fail ? 1 : 0;

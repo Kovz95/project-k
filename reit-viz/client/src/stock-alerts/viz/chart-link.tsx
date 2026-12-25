@@ -9,7 +9,9 @@
 // the research view's label. A workbook valuation (valuation(key='…'),
 // docs/valuation-alerts-and-lists-plan.md V3) opens as the workbook's own
 // metric, a pane of its own under the price, on the workbook ticker the alert
-// symbol is (valuation-actions.getValuationKeys).
+// symbol is (valuation-actions.getValuationKeys). A ratio's (V4: leg A's ÷ leg
+// B's) opens the pair as its other conditions do and is named as not drawn:
+// Charts' pair view draws the price ratio alone, with no metric panes.
 
 import * as React from "react";
 import { LineChart } from "lucide-react";
@@ -20,6 +22,7 @@ import { useChartSymbol } from "./chart-symbol";
 import { conditionIndicators } from "./condition-indicators";
 import { sendToMainWindow } from "./main-window";
 import { getValuationKeys } from "./valuation/valuation-actions";
+import { ratioValuationNotDrawn } from "./valuation/valuation-forms";
 import { isInboxPopout } from "@/lib/popout";
 import { isPhoneApp } from "@/lib/phoneApp";
 
@@ -61,6 +64,7 @@ export function ChartLink({ ticker, ticker2, exchange, isin, timeframe, conditio
       const b = second ? (second as { symbol: string }).symbol : null;
       const { indicators, omitted, valuations } = conditionIndicators(conditions ?? [], timeframe);
       const notDrawn = [...omitted];
+      if (b && valuations?.length) notDrawn.push(ratioValuationNotDrawn(valuations));
       const { anchor, extraSeries } = b || !valuations?.length ? { anchor: a, extraSeries: [] } : await valuationPanes(ticker, a, valuations, notDrawn);
       const day = triggeredAt ? triggeredAt.slice(0, 10) : "";
       const signals: ChartSignal[] = day ? [{ date: day, label: "Alert triggered", type: "stock-alert" }] : [];

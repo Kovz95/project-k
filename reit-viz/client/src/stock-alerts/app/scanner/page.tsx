@@ -490,7 +490,7 @@ function RunScanSection({
     setScanning(true);
     setScanError(null);
     setResults([]);
-    setUnchecked({ asked: pairMode ? pairsForScan.length : filteredSymbolsForScan.length, names: [] });
+    setUnchecked({ asked: pairMode ? pairsForScan.length : filteredSymbolsForScan.length, pairs: pairMode, names: [] });
     // Snapshot what this scan used, so a clicked result charts exactly these
     // indicators/timeframe (mixed-timeframe scans chart candles only).
     // Who is scanned, for "Create alerts…" (viz/scan-alerts.ts): the names with what the page knows of them,
@@ -560,9 +560,9 @@ function RunScanSection({
     const batchCount = pairMode ? pairBatches.length : symbolBatches.length;
     setScanProgress({ batch: 0, totalBatches: batchCount });
     const allMatches: ScanMatch[] = [];
-    const allUnchecked: { ticker: string; reason: string }[] = [];
-    // A valuation scan's names it couldn't check (not workbook names) are left out of "Create alerts…": an alert on
-    // them would read no data (valuation-alerts-and-lists-plan.md V3).
+    const allUnchecked: { ticker: string; ticker2?: string; reason: string }[] = [];
+    // A valuation scan's names (or pairs) it couldn't check (not workbook names, a series a leg lacks) are left out of
+    // "Create alerts…": an alert on them would read no data (valuation-alerts-and-lists-plan.md V3, V4).
     const settleUnchecked = () =>
       setLastScan((s) => (s && allUnchecked.length ? { ...s, universe: withoutUnchecked(s, s.universe, allUnchecked) } : s));
     for (let i = 0; i < batchCount; i++) {
@@ -590,7 +590,7 @@ function RunScanSection({
       allMatches.push(...(res.data ?? []));
       setResults([...allMatches]);
       if (res.unchecked?.length) {
-        allUnchecked.push(...res.unchecked.map((u) => ({ ticker: u.ticker, reason: u.reason })));
+        allUnchecked.push(...res.unchecked.map((u) => ({ ticker: u.ticker, ...(u.ticker2 ? { ticker2: u.ticker2 } : {}), reason: u.reason })));
         setUnchecked((u) => ({ ...u, names: [...allUnchecked] }));
       }
     }
@@ -703,7 +703,7 @@ function ScannerResultsSection() {
 
   return (
     <>
-      <ScanUncheckedNote unchecked={unchecked.names} scanned={unchecked.asked} leftOut={!!lastScan && scanReadsValuation(lastScan)} />
+      <ScanUncheckedNote unchecked={unchecked.names} scanned={unchecked.asked} pairs={!!unchecked.pairs} leftOut={!!lastScan && scanReadsValuation(lastScan)} />
       <ScannerResults
         matches={results}
         onDownloadCsv={handleDownloadCsv}

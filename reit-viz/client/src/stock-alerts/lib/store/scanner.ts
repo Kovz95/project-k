@@ -121,9 +121,9 @@ export const scannerLookbackInputAtom = atom<string>("0");
 
 // ─── Scan results (ephemeral) ─────────────────────────────────────────────────
 export const scannerResultsAtom = atom<ScanMatch[] | null>(null);
-/** The names the last scan couldn't check, with why (a workbook valuation on a name that has none): neither a match
- *  nor a "no". */
-export const scannerUncheckedAtom = atom<{ asked: number; names: { ticker: string; reason: string }[] }>({ asked: 0, names: [] });
+/** The names (or pairs: ticker2 their second leg) the last scan couldn't check, with why (a workbook valuation on a
+ *  name, or a pair's leg, that has none): neither a match nor a "no". */
+export const scannerUncheckedAtom = atom<{ asked: number; pairs?: boolean; names: { ticker: string; ticker2?: string; reason: string }[] }>({ asked: 0, names: [] });
 /**
  * Snapshot of the conditions + timeframe that produced the current results,
  * captured when a scan starts. Used to (a) chart a clicked result against exactly

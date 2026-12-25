@@ -1,5 +1,6 @@
 // Add Alert's and the Scanner's Valuation category (docs/valuation-alerts-and-lists-plan.md, V3): which series a symbol
 // offers (the server action's pure part: alert symbol → workbook ticker → keys), and the expression each form writes.
+// V4: a ratio's offer (the series both legs hold), and what Open in Charts says of a ratio's valuation.
 // The engine runs every form on bars with valuation inputs in stockalert/expr/ui_conditions_test.go.
 // Run: npx tsx --tsconfig tsconfig.json --test scripts/valuation-conditions.test.ts
 import { test } from "node:test";
@@ -22,8 +23,11 @@ import {
   DEFAULT_VALUATION_KEY,
   VALUATION_HOURLY,
   VALUATION_NOWHERE,
+  VALUATION_RATIO,
   offerOnTimeframe,
+  pairValuationOffer,
   pickValuationKey,
+  ratioValuationNotDrawn,
   valuationAddParams,
   valuationLookback,
   type ValuationOffer,
@@ -151,4 +155,44 @@ test("nothing is added without a series, a value to compare with, or on hourly b
   assert.deepEqual(hourly.keys, []);
   assert.deepEqual(valuationAddParams("val_above_avg", {}, hourly), { why: VALUATION_HOURLY });
   assert.equal(offerOnTimeframe(offer(["p_ffo_fy1"], "1h"), "1d").keys.length, 1, "a daily group of an hourly alert has them");
+});
+
+// ── V4: ratios ──────────────────────────────────────────────────────────────────────────────────────────────────
+const legKeys = (ticker: string | null, keys: string[], reason?: string) => ({ ticker, keys: keys.map((k) => ({ key: k, label: k.toUpperCase(), kind: "per_close" })), ...(reason ? { reason } : {}) });
+
+test("a ratio offers the series both legs' workbook names hold, in the first leg's order, and says what a ratio reads", () => {
+  const o = pairValuationOffer(legKeys("O", ["p_ffo_fy1", "p_nav", "div_yield"]), legKeys("NNN", ["div_yield", "p_ffo_fy1"]), "1d");
+  assert.deepEqual(o.keys.map((k) => k.key), ["p_ffo_fy1", "div_yield"]);
+  assert.equal(o.note, VALUATION_RATIO);
+  assert.match(VALUATION_RATIO, /first leg's ÷ the second's/);
+  // A leg's own note (its figures not at the alert app yet) is passed on, naming the leg.
+  const n = pairValuationOffer(legKeys("O", ["p_ffo_fy1"]), legKeys("NNN", ["p_ffo_fy1"], "not sent yet"), "1d");
+  assert.equal(n.keys.length, 1);
+  assert.equal(n.note, `${VALUATION_RATIO}; second leg: not sent yet`);
+  // The builder saves from it as from a name's offer.
+  assert.ok("params" in valuationAddParams("val_above", { valValue: 1.2 }, o));
+});
+
+test("a ratio whose leg isn't a workbook name, or whose legs share no series, offers none and says which leg", () => {
+  const out = pairValuationOffer(legKeys("O", ["p_ffo_fy1"]), legKeys(null, [], "valuations are the workbook's 72 names"), "1d");
+  assert.deepEqual(out.keys, []);
+  assert.equal(out.note, `${VALUATION_RATIO}; the second leg isn't a workbook name (valuations are the workbook's 72 names)`);
+  const both = pairValuationOffer(legKeys(null, []), legKeys(null, []), "1d");
+  assert.match(both.note ?? "", /the first leg isn't a workbook name.*; the second leg isn't a workbook name/);
+  const none = pairValuationOffer(legKeys("O", ["p_nav"]), legKeys("NNN", ["p_ffo_fy1"]), "1d");
+  assert.deepEqual(none.keys, []);
+  assert.match(none.note ?? "", /no series in common/);
+  assert.deepEqual(valuationAddParams("val_above", { valValue: 1 }, none), { why: none.note });
+  // Hourly stays refused on a ratio too.
+  const hourly = pairValuationOffer(legKeys("O", ["p_ffo_fy1"]), legKeys("NNN", ["p_ffo_fy1"]), "1h");
+  assert.deepEqual(hourly.keys, []);
+  assert.deepEqual(valuationAddParams("val_above", { valValue: 1 }, hourly), { why: VALUATION_HOURLY });
+});
+
+test("Open in Charts names a ratio's valuation as not drawn (Charts' pair view draws the price ratio only)", () => {
+  const s = ratioValuationNotDrawn(["p_ffo_fy1", "p_nav"]);
+  assert.match(s, /p_ffo_fy1, p_nav/);
+  assert.match(s, /first leg's ÷ the second's/);
+  const src = fs.readFileSync(path.join(process.cwd(), "client/src/stock-alerts/viz/chart-link.tsx"), "utf8");
+  assert.match(src, /if \(b && valuations\?\.length\) notDrawn\.push\(ratioValuationNotDrawn\(valuations\)\)/);
 });

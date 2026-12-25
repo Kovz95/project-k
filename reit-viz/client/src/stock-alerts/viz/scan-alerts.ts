@@ -126,10 +126,16 @@ export function scanReadsValuation(q: Pick<ScanQuestion, "groups">): boolean {
   return q.groups.some((g) => g.conditions.some((c) => /\bvaluation\s*\(/i.test(c)));
 }
 
-/** A valuation scan's names without the ones it couldn't check (a name that isn't a workbook name, or lacks the series):
- *  an alert or a nightly scan on them would read no data. Any other scan's are left as they are. */
-export function withoutUnchecked(q: Pick<ScanQuestion, "groups">, universe: ScanUniverse, unchecked: readonly { ticker: string }[]): ScanUniverse {
-  if (universe.pairMode || !unchecked.length || !scanReadsValuation(q)) return universe;
+/** A valuation scan's names without the ones it couldn't check (a name that isn't a workbook name, or lacks the series;
+ *  in pairs mode a pair a leg can't be read on, named by both legs: `ticker2`): an alert or a nightly scan on them
+ *  would read no data. Any other scan's are left as they are. */
+export function withoutUnchecked(q: Pick<ScanQuestion, "groups">, universe: ScanUniverse, unchecked: readonly { ticker: string; ticker2?: string }[]): ScanUniverse {
+  if (!unchecked.length || !scanReadsValuation(q)) return universe;
+  if (universe.pairMode) {
+    const pairKey = (a: string, b: string) => `${a.toUpperCase()}/${b.toUpperCase()}`;
+    const out = new Set(unchecked.filter((u) => u.ticker2).map((u) => pairKey(u.ticker, u.ticker2!)));
+    return out.size ? { ...universe, pairs: universe.pairs.filter((p) => !out.has(pairKey(p.ticker1, p.ticker2))) } : universe;
+  }
   const out = new Set(unchecked.map((u) => u.ticker.toUpperCase()));
   return { ...universe, names: universe.names.filter((n) => !out.has(n.ticker.toUpperCase())) };
 }
