@@ -253,9 +253,11 @@ func pgDateText(d pgtype.Date) string {
 }
 
 // GetValuationSeries is the engine's valuation(key=…) on every bar the store holds of the name, as the alert checker
-// reads it. Past the 7-day hold the values are those up to it, with the reason.
+// reads it. Past the 7-day hold the values are those up to it, with the reason. With ticker2 it is the ratio's
+// (ticker ÷ ticker2) on the ratio's bars, as a ratio alert reads it (plan step V4).
 func (s *Server) GetValuationSeries(ctx context.Context, req *pricev1.GetValuationSeriesRequest) (*pricev1.GetValuationSeriesResponse, error) {
 	ticker, key := strings.TrimSpace(req.GetTicker()), strings.ToLower(strings.TrimSpace(req.GetKey()))
+	ticker2 := strings.TrimSpace(req.GetTicker2())
 	fail := func(msg string) (*pricev1.GetValuationSeriesResponse, error) {
 		return &pricev1.GetValuationSeriesResponse{ErrorMessage: msg}, nil
 	}
@@ -275,10 +277,22 @@ func (s *Server) GetValuationSeries(ctx context.Context, req *pricev1.GetValuati
 	}
 	defer conn.Release()
 	q := db.New(conn)
-	loadCtx := withScanValuations(context.WithValue(ctx, scanSinceKey{}, allHistorySince), q, []string{ticker}, []string{key})
-	data := s.loadOHLCVForKey(loadCtx, q, ticker, tf)
+	tickers, name := []string{ticker}, ticker
+	if ticker2 != "" {
+		if ticker2 == ticker {
+			return fail("a ratio needs two different tickers")
+		}
+		tickers, name = []string{ticker, ticker2}, ticker+"/"+ticker2
+	}
+	loadCtx := withScanValuations(context.WithValue(ctx, scanSinceKey{}, allHistorySince), q, tickers, []string{key})
+	var data *indicator.OHLCV
+	if ticker2 != "" {
+		data = s.loadRatioOHLCVForKey(loadCtx, q, ticker, ticker2, tf)
+	} else {
+		data = s.loadOHLCVForKey(loadCtx, q, ticker, tf)
+	}
 	if data == nil || data.Len() == 0 {
-		return fail("no " + tf + " price data for " + ticker)
+		return fail("no " + tf + " price data for " + name)
 	}
 	return valuationSeriesOn(data, ticker, key), nil
 }
@@ -287,10 +301,7 @@ func (s *Server) GetValuationSeries(ctx context.Context, req *pricev1.GetValuati
 func valuationSeriesOn(data *indicator.OHLCV, ticker, key string) *pricev1.GetValuationSeriesResponse {
 	resp := &pricev1.GetValuationSeriesResponse{}
 	if v := data.Valuations; v != nil {
-		resp.EstimatesAsOf, resp.SentThrough = v.EstimatesAsOf, v.SentThrough
-		if in, ok := v.Inputs[key]; ok {
-			resp.Kind = in.Kind
-		}
+		resp.EstimatesAsOf, resp.SentThrough, resp.Kind = v.EstimatesAsOf, v.SentThrough, v.ValuationKind(key)
 	}
 	op, err := expr.ParseOperand(fmt.Sprintf("valuation(key='%s')", key))
 	if err != nil {
@@ -344,6 +355,14 @@ func withScanValuations(ctx context.Context, q *db.Queries, tickers, keys []stri
 	}
 	sent, err := alertpkg.LoadValuations(ctx, q, tickers, keys)
 	return context.WithValue(ctx, scanValuationsKey{}, &scanValuations{keys: keys, sent: sent, err: err})
+}
+
+// readTickers is the tickers a call on a name reads: the name, or a ratio's two legs (t2 set).
+func readTickers(t1, t2 string) []string {
+	if t2 == "" || t2 == t1 {
+		return []string{t1}
+	}
+	return []string{t1, t2}
 }
 
 // withLoadedValuations attaches the call's inputs to a name's bars, when the call loaded some.

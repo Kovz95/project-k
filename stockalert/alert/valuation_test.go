@@ -43,8 +43,8 @@ func TestAlertValuationKeys(t *testing.T) {
 	}
 	ratio := plain
 	ratio.IsRatio = pgtype.Bool{Bool: true, Valid: true}
-	if got := AlertValuationKeys(ratio); got != nil {
-		t.Errorf("ratio: %v (a ratio has no valuation: nothing to load)", got)
+	if got := AlertValuationKeys(ratio); !reflect.DeepEqual(got, []string{"p_ffo_fy1"}) {
+		t.Errorf("ratio: %v (each leg's is read: plan step V4)", got)
 	}
 	if got := AlertValuationKeys(singleAlert("1d", `["rsi(14)[-1] < 30"]`, false)); got != nil {
 		t.Errorf("none: %v", got)
@@ -84,6 +84,14 @@ func TestValuationNoData(t *testing.T) {
 	}
 	if got := ValuationNoData([]string{`condition 1 ("valuation()[-1] < 3"): valuation needs a series key: valuation(key='p_ffo_fy1')`}); got != "" {
 		t.Errorf("a valuation without a key is a broken condition, not no data: %q", got)
+	}
+	// A ratio's leg names itself.
+	legs := []string{
+		`condition 1 ("valuation(key='p_ffo_fy1')[-1] < 1"): second leg: no valuations: not a workbook name`,
+		`condition 2 ("valuation(key='p_nav')[-1] < 1"): first leg: valuations not sent since 2026-12-01`,
+	}
+	if got := ValuationNoData(legs); got != "first leg: valuations not sent since 2026-12-01; second leg: no valuations: not a workbook name" {
+		t.Errorf("legs: %q", got)
 	}
 }
 
@@ -130,7 +138,7 @@ func TestCheckerValuationAlert(t *testing.T) {
 		{"never loaded", singleAlert("1d", `["valuation(key='p_ffo_fy1')[-1] < 13"]`, false), bars, false, "not a workbook name"},
 		{"the inputs couldn't be read", singleAlert("1d", `["valuation(key='p_ffo_fy1')[-1] < 13"]`, false), WithValuations(bars, sent, "daily", nil, errors.New("timeout")), false, "valuations couldn't be read: timeout"},
 		{"under AND", singleAlert("1d", `["Close[-1] > 1", "valuation(key='p_affo_fy1')[-1] < 13"]`, false), WithValuations(bars, sent, "daily", nil, nil), false, "no p_affo_fy1 for this name"},
-		{"a ratio", singleAlert("1d", `["valuation(key='p_ffo_fy1')[-1] < 13"]`, false), WithValuations(bars, sent, "daily", nil, nil), true, "a ratio has no valuation"},
+		{"a ratio whose second leg isn't a workbook name", singleAlert("1d", `["valuation(key='p_ffo_fy1')[-1] < 13"]`, false), WithValuations(bars, sent, "daily", nil, nil), true, "for TST/OTHER: second leg: no valuations: not a workbook name"},
 	} {
 		al := c.al
 		if c.ratio {
@@ -142,6 +150,33 @@ func TestCheckerValuationAlert(t *testing.T) {
 		if res.Triggered || !errors.Is(res.Error, ErrNoValuationData) || !strings.Contains(res.Error.Error(), c.want) || stats.NoData != 1 {
 			t.Errorf("%s: triggered=%v err=%v stats=%+v, want no data saying %q", c.name, res.Triggered, res.Error, stats, c.want)
 		}
+	}
+
+	// A ratio alert reads leg A's valuation ÷ leg B's (plan step V4): P/FFO 12 ÷ 8 = 1.5 on every day.
+	ratioCheck := func(t *testing.T, cond string, b *indicator.OHLCV) CheckResult {
+		t.Helper()
+		ch := NewChecker(nil, indicator.NewDefaultRegistry())
+		ch.cache.Set("TST", "daily", WithValuations(bars, sent, "daily", nil, nil))
+		ch.cache.Set("OTHER", "daily", b)
+		al := singleAlert("1d", cond, false)
+		al.IsRatio = pgtype.Bool{Bool: true, Valid: true}
+		al.Ticker1 = pgtype.Text{String: "TST", Valid: true}
+		al.Ticker2 = pgtype.Text{String: "OTHER", Valid: true}
+		return ch.checkSingleAlert(context.Background(), &al, "daily")
+	}
+	otherSent := sentFor(t, dates, []float64{40, 40, 40}, "p_ffo_fy1", 8)
+	otherBars := WithValuations(ohlcvWithDates(dates, []float64{40, 40, 40}), otherSent, "daily", nil, nil)
+	if res := ratioCheck(t, `["valuation(key='p_ffo_fy1')[-1] < 1.6"]`, otherBars); !res.Triggered || res.Error != nil {
+		t.Fatalf("ratio 1.5 < 1.6: triggered=%v err=%v", res.Triggered, res.Error)
+	} else if len(res.Readings) != 1 || len(res.Readings[0].Values) != 1 || res.Readings[0].Values[0].Note != "estimates as of 2023-12-31" ||
+		res.Readings[0].Values[0].Left < 1.4999 || res.Readings[0].Values[0].Left > 1.5001 {
+		t.Errorf("ratio readings: %+v", res.Readings)
+	}
+	if res := ratioCheck(t, `["valuation(key='p_ffo_fy1')[-1] < 1.4"]`, otherBars); res.Triggered || res.Error != nil {
+		t.Errorf("ratio 1.5 < 1.4: triggered=%v err=%v", res.Triggered, res.Error)
+	}
+	if res := ratioCheck(t, `["valuation(key='p_affo_fy1')[-1] < 1.6"]`, otherBars); res.Triggered || !errors.Is(res.Error, ErrNoValuationData) || !strings.Contains(res.Error.Error(), "first leg: no p_affo_fy1 for this name") {
+		t.Errorf("a key neither leg has: triggered=%v err=%v", res.Triggered, res.Error)
 	}
 
 	// Under OR another condition that held fires the alert; the valuation's reason is in the audit.
@@ -181,5 +216,20 @@ func TestAttachValuations(t *testing.T) {
 	}
 	if d, _ := ch.cache.Get("RSI", "daily"); d != plain || d.Valuations != nil {
 		t.Error("a name whose alerts read no valuation was touched")
+	}
+
+	// A ratio alert loads both legs (plan step V4).
+	ch = NewChecker(nil, indicator.NewDefaultRegistry())
+	ch.cache.Set("A", "daily", bars)
+	ch.cache.Set("B", "daily", plain)
+	ratio := singleAlert("1d", `["valuation(key='p_ffo_fy1')[-1] < 1"]`, false)
+	ratio.IsRatio = pgtype.Bool{Bool: true, Valid: true}
+	ratio.Ticker1 = pgtype.Text{String: "A", Valid: true}
+	ratio.Ticker2 = pgtype.Text{String: "B", Valid: true}
+	ch.attachValuations(context.Background(), []db.Alert{ratio}, "daily", nil)
+	for _, leg := range []string{"A", "B"} {
+		if d, _ := ch.cache.Get(leg, "daily"); d.Valuations == nil || !strings.Contains(d.Valuations.Refused, "valuations couldn't be read") {
+			t.Errorf("leg %s: %+v", leg, d.Valuations)
+		}
 	}
 }

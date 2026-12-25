@@ -11,6 +11,7 @@ import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import { valuationKey, valuationKind, type ValuationKind } from "@shared/valuationKeys";
+import { ratioSeries } from "../client/src/lib/pairValuation";
 import { rleDecode, type RleArray } from "./realign";
 
 export type Dense = (number | null)[];
@@ -277,6 +278,98 @@ export function compareSeries(
       const want = valueOf(s.kind, lastK, c0);
       if (Number.isFinite(e) && Number.isFinite(want) && relDiff(e, want) <= REL_TOL) c.heldEqual++;
     }
+  }
+}
+
+// ── The check on pairs (V4: a ratio alert's valuation is leg A's ÷ leg B's) ───────────────────────────────────────
+
+/** A fixed sample of `want` pairs: the fewest names spread evenly through the sorted list that make that many pairs
+ *  (10 for 40), each against each in list order. The same pairs every run while the names stay the same, never a name
+ *  with itself, and few names, so the check holds few in memory. */
+export function pairSample<T>(names: readonly T[], want = 40): [T, T][] {
+  const n = names.length;
+  if (n < 2 || want < 1) return [];
+  let m = 2;
+  while (m < n && (m * (m - 1)) / 2 < want) m++;
+  const picked = Array.from({ length: m }, (_, i) => names[Math.floor((i * n) / m)]);
+  const out: [T, T][] = [];
+  for (let i = 0; i < m && out.length < want; i++) for (let j = i + 1; j < m && out.length < want; j++) out.push([picked[i], picked[j]]);
+  return out;
+}
+
+/** The keys both legs send, in the first leg's order. */
+export function sharedKeys(a: ValuationNameOut, b: ValuationNameOut): string[] {
+  const inB = new Set(b.series.map((s) => s.key));
+  return a.series.map((s) => s.key).filter((k) => inB.has(k));
+}
+
+/** The pairs check's counts: CheckCounts over pairs (`names` = pairs read), and the days viz's ratio has a value on
+ *  that the engine has no ratio bar for (a leg's store bar with a price of 0 or less: RatioOHLCV leaves the bar out),
+ *  apart from engineMissing (a bar without a reading). */
+export interface PairCheckCounts extends CheckCounts { sampled: number; noBar: number; outOfTime: number }
+export const newPairCounts = (): PairCheckCounts => ({ ...newCounts(), sampled: 0, noBar: 0, outOfTime: 0 });
+
+/** One leg as the pairs check reads it: what was sent, and viz's own series on its days. */
+export interface PairLeg { name: ValuationNameOut; viz: number[] }
+
+/** Adds one pair's series to the counts: the engine's ratio (GetValuationSeries with ticker2) against viz's
+ *  ratioSeries (client/src/lib/pairValuation.ts) of the two legs' own series, on every day both legs have; and the
+ *  bars after either leg's last day against the legs' values with the held figure on its own close. */
+export function comparePairSeries(
+  c: PairCheckCounts,
+  a: PairLeg,
+  b: PairLeg,
+  key: string,
+  engine: { dates: string[]; values: number[]; error?: string },
+  closeOn: (ticker: string, iso: string) => number | undefined,
+): void {
+  c.series++;
+  if (engine.error) {
+    let why = engine.error;
+    for (const t of [a.name.ticker, b.name.ticker]) why = why.split(t).join("…");
+    why = why.replace(/\b[A-Z][A-Z0-9]{0,5}([.-][A-Z0-9]{1,4})?\b/g, "…").replace(/\d{4}-\d{2}-\d{2}/g, "D");
+    c.errors[why] = (c.errors[why] ?? 0) + 1;
+    return;
+  }
+  const at = new Map(engine.dates.map((d, i) => [d.slice(0, 10), engine.values[i]]));
+  const tv = (l: PairLeg) => l.name.days.map((d, j) => ({ time: isoOfDay(d), value: l.viz[j] ?? NaN }));
+  const want = new Map(ratioSeries(tv(a), tv(b)).map((p) => [p.time, p.value]));
+  const bDays = new Set(b.name.days.map(isoOfDay));
+  for (const d of a.name.days.map(isoOfDay)) {
+    if (!bDays.has(d)) continue;
+    const e = at.get(d);
+    const w = want.get(d);
+    if (w === undefined) {
+      if (e != null && Number.isFinite(e)) c.engineFilled++;
+      continue;
+    }
+    c.days++;
+    if (!at.has(d)) { c.noBar++; continue; }
+    if (e == null || !Number.isFinite(e)) { c.engineMissing++; continue; }
+    const r = relDiff(e, w);
+    c.worstRel = Math.max(c.worstRel, r);
+    if (r <= REL_TOL) c.equal++; else c.differ++;
+  }
+  // After a leg's last day the engine holds that leg's last k on its own close (each leg its own hold).
+  const legAt = (l: PairLeg) => {
+    const s = l.name.series.find((x) => x.key === key);
+    const own = new Map(l.name.days.map((d, j) => [isoOfDay(d), l.viz[j]]));
+    const lastK = s?.k[s.k.length - 1];
+    return (d: string): number => {
+      if (d <= l.name.sentThrough) return own.get(d) ?? NaN;
+      const c0 = closeOn(l.name.ticker, d);
+      return s && lastK != null && Number.isFinite(lastK) && c0 != null ? valueOf(s.kind, lastK, c0) : NaN;
+    };
+  };
+  const va = legAt(a), vb = legAt(b);
+  const first = [a, b].map((l) => (l.name.days.length ? isoOfDay(l.name.days[0]) : "")).sort()[1];
+  const since = [a.name.sentThrough, b.name.sentThrough].sort()[0];
+  for (const [d, e] of at) {
+    if (d <= since || d < first) continue;
+    const x = va(d), y = vb(d);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || y === 0) continue;
+    c.heldBars++;
+    if (Number.isFinite(e) && relDiff(e, x / y) <= REL_TOL) c.heldEqual++;
   }
 }
 

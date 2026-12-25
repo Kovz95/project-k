@@ -2326,7 +2326,8 @@ func (x *ScanMatch) GetLastBar() string {
 type ScanUnchecked struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Ticker        string                 `protobuf:"bytes,1,opt,name=ticker,proto3" json:"ticker,omitempty"`
-	Reason        string                 `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"` // "no price data", "only 12 bars", "condition 1 (…): unknown indicator"
+	Reason        string                 `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`   // "no price data", "only 12 bars", "condition 1 (…): unknown indicator"
+	Ticker2       string                 `protobuf:"bytes,3,opt,name=ticker2,proto3" json:"ticker2,omitempty"` // a pair scan's denominator (ticker holds ticker1); "" for a single name
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2375,12 +2376,19 @@ func (x *ScanUnchecked) GetReason() string {
 	return ""
 }
 
+func (x *ScanUnchecked) GetTicker2() string {
+	if x != nil {
+		return x.Ticker2
+	}
+	return ""
+}
+
 type RunScanResponse struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	Matches      []*ScanMatch           `protobuf:"bytes,1,rep,name=matches,proto3" json:"matches,omitempty"`
 	ErrorMessage string                 `protobuf:"bytes,2,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"` // set if scan failed
-	// Single-symbol scans only (a pair scan leaves these empty).
-	Checked       int32            `protobuf:"varint,3,opt,name=checked,proto3" json:"checked,omitempty"` // names evaluated, matched or not
+	// A pair scan counts pairs, and names each pair it couldn't answer for by both legs.
+	Checked       int32            `protobuf:"varint,3,opt,name=checked,proto3" json:"checked,omitempty"` // names (or pairs) evaluated, matched or not
 	Unchecked     []*ScanUnchecked `protobuf:"bytes,4,rep,name=unchecked,proto3" json:"unchecked,omitempty"`
 	LatestBar     string           `protobuf:"bytes,5,opt,name=latest_bar,json=latestBar,proto3" json:"latest_bar,omitempty"` // the newest bar among the names evaluated
 	unknownFields protoimpl.UnknownFields
@@ -7989,10 +7997,13 @@ func (x *GetValuationInputsResponse) GetUpdatedAt() *timestamppb.Timestamp {
 // The engine's valuation(key=…) on the store's own bars of the name, loaded as
 // the alert checker loads them, every bar the store holds.
 type GetValuationSeriesRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Ticker        string                 `protobuf:"bytes,1,opt,name=ticker,proto3" json:"ticker,omitempty"`
-	Key           string                 `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
-	Timeframe     Timeframe              `protobuf:"varint,3,opt,name=timeframe,proto3,enum=stockalert.price.v1.Timeframe" json:"timeframe,omitempty"` // daily, weekly or monthly (hourly is refused)
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Ticker    string                 `protobuf:"bytes,1,opt,name=ticker,proto3" json:"ticker,omitempty"`
+	Key       string                 `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
+	Timeframe Timeframe              `protobuf:"varint,3,opt,name=timeframe,proto3,enum=stockalert.price.v1.Timeframe" json:"timeframe,omitempty"` // daily, weekly or monthly (hourly is refused)
+	// Set for a ratio: ticker / ticker2 on the ratio's bars (the days both legs have), each leg's valuation on its own
+	// close and k, A's ÷ B's (valuation-alerts-and-lists-plan.md V4).
+	Ticker2       string `protobuf:"bytes,4,opt,name=ticker2,proto3" json:"ticker2,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -8048,12 +8059,19 @@ func (x *GetValuationSeriesRequest) GetTimeframe() Timeframe {
 	return Timeframe_TIMEFRAME_UNSPECIFIED
 }
 
+func (x *GetValuationSeriesRequest) GetTicker2() string {
+	if x != nil {
+		return x.Ticker2
+	}
+	return ""
+}
+
 type GetValuationSeriesResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Dates         []string               `protobuf:"bytes,1,rep,name=dates,proto3" json:"dates,omitempty"`            // YYYY-MM-DD, one per bar
-	Values        []float64              `protobuf:"fixed64,2,rep,packed,name=values,proto3" json:"values,omitempty"` // aligned to dates; NaN where there is no reading
-	EstimatesAsOf string                 `protobuf:"bytes,3,opt,name=estimates_as_of,json=estimatesAsOf,proto3" json:"estimates_as_of,omitempty"`
-	SentThrough   string                 `protobuf:"bytes,4,opt,name=sent_through,json=sentThrough,proto3" json:"sent_through,omitempty"`
+	Dates         []string               `protobuf:"bytes,1,rep,name=dates,proto3" json:"dates,omitempty"`                                        // YYYY-MM-DD, one per bar
+	Values        []float64              `protobuf:"fixed64,2,rep,packed,name=values,proto3" json:"values,omitempty"`                             // aligned to dates; NaN where there is no reading
+	EstimatesAsOf string                 `protobuf:"bytes,3,opt,name=estimates_as_of,json=estimatesAsOf,proto3" json:"estimates_as_of,omitempty"` // a ratio's: both legs' days when they differ ("D1 (first leg), D2 (second leg)")
+	SentThrough   string                 `protobuf:"bytes,4,opt,name=sent_through,json=sentThrough,proto3" json:"sent_through,omitempty"`         // a ratio's: the earlier leg's
 	Kind          string                 `protobuf:"bytes,5,opt,name=kind,proto3" json:"kind,omitempty"`
 	ErrorMessage  string                 `protobuf:"bytes,6,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"` // why there are no values ("no p_ffo_fy1 for this name", …)
 	unknownFields protoimpl.UnknownFields
@@ -8327,10 +8345,11 @@ const file_price_v1_price_proto_rawDesc = "" +
 	"match_date\x18\x0e \x01(\tR\tmatchDate\x12\x18\n" +
 	"\aticker2\x18\x0f \x01(\tR\aticker2\x12\x19\n" +
 	"\bis_ratio\x18\x10 \x01(\bR\aisRatio\x12\x19\n" +
-	"\blast_bar\x18\x11 \x01(\tR\alastBar\"?\n" +
+	"\blast_bar\x18\x11 \x01(\tR\alastBar\"Y\n" +
 	"\rScanUnchecked\x12\x16\n" +
 	"\x06ticker\x18\x01 \x01(\tR\x06ticker\x12\x16\n" +
-	"\x06reason\x18\x02 \x01(\tR\x06reason\"\xeb\x01\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\x12\x18\n" +
+	"\aticker2\x18\x03 \x01(\tR\aticker2\"\xeb\x01\n" +
 	"\x0fRunScanResponse\x128\n" +
 	"\amatches\x18\x01 \x03(\v2\x1e.stockalert.price.v1.ScanMatchR\amatches\x12#\n" +
 	"\rerror_message\x18\x02 \x01(\tR\ferrorMessage\x12\x18\n" +
@@ -8817,11 +8836,12 @@ const file_price_v1_price_proto_rawDesc = "" +
 	"\x05found\x18\x01 \x01(\bR\x05found\x126\n" +
 	"\x04name\x18\x02 \x01(\v2\".stockalert.price.v1.ValuationNameR\x04name\x129\n" +
 	"\n" +
-	"updated_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\x83\x01\n" +
+	"updated_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\x9d\x01\n" +
 	"\x19GetValuationSeriesRequest\x12\x16\n" +
 	"\x06ticker\x18\x01 \x01(\tR\x06ticker\x12\x10\n" +
 	"\x03key\x18\x02 \x01(\tR\x03key\x12<\n" +
-	"\ttimeframe\x18\x03 \x01(\x0e2\x1e.stockalert.price.v1.TimeframeR\ttimeframe\"\xce\x01\n" +
+	"\ttimeframe\x18\x03 \x01(\x0e2\x1e.stockalert.price.v1.TimeframeR\ttimeframe\x12\x18\n" +
+	"\aticker2\x18\x04 \x01(\tR\aticker2\"\xce\x01\n" +
 	"\x1aGetValuationSeriesResponse\x12\x14\n" +
 	"\x05dates\x18\x01 \x03(\tR\x05dates\x12\x16\n" +
 	"\x06values\x18\x02 \x03(\x01R\x06values\x12&\n" +

@@ -141,6 +141,56 @@ test("the check counts the engine's reading against viz's on every day, holes an
   assert.deepEqual(e.errors, { "valuations not sent since D": 1, "no daily price data for …": 1 });
 });
 
+test("the pairs check (V4): a fixed spread sample, the keys both legs send, and the engine's ratio against viz's pair ratio", async () => {
+  const { comparePairSeries, newPairCounts, pairSample, sharedKeys } = await import("../server/valuationInputs");
+  // 72 names: 10 spread through the list, each against each, the first 40 pairs; never a name with itself.
+  const names = Array.from({ length: 72 }, (_, i) => `N${String(i).padStart(2, "0")}`);
+  const s = pairSample(names);
+  assert.equal(s.length, 40);
+  assert.equal(new Set(s.flat()).size, 10);
+  assert.ok(s.every(([a, b]) => a !== b));
+  assert.deepEqual(s[0], ["N00", "N07"]);
+  assert.deepEqual(pairSample(names), s, "the same every run");
+  assert.deepEqual(pairSample(["A", "B"]), [["A", "B"]]);
+  assert.deepEqual(pairSample(["A"]), []);
+
+  const axis = ["2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18"];
+  // A lacks the 15th in the store; B's P/FFO is 0 on the 16th (no reading), A's negative on the 17th (a reading).
+  const a = inputsForName({
+    symbol: "AAA", axis, series: { "P/FFO (FY1)": [10, 11, 12, -4, 13], "P/NAV": [1, 1, 1, 1, 1] },
+    storeDates: ["2026-12-14", "2026-12-16", "2026-12-17", "2026-12-18"], storeCloses: [20, 22, 24, 26], estimatesAsOf: "2026-12-11",
+  })!;
+  const b = inputsForName({
+    symbol: "BBB", axis: axis.slice(0, 4), series: { "P/FFO (FY1)": [5, 5, 0, 2] },
+    storeDates: axis.slice(0, 4), storeCloses: [30, 30, 30, 30], estimatesAsOf: "2026-12-11",
+  })!;
+  assert.deepEqual(sharedKeys(a, b), ["p_ffo_fy1"]);
+  const legOf = (n: typeof a, vals: Record<string, number>) => ({ name: n, viz: n.days.map((d) => vals[isoOfDay(d)] ?? NaN) });
+  const A = legOf(a, { "2026-12-14": 10, "2026-12-16": 12, "2026-12-17": -4, "2026-12-18": 13 });
+  const B = legOf(b, { "2026-12-14": 5, "2026-12-15": 5, "2026-12-16": 0, "2026-12-17": 2 });
+  // viz's ratio: 2 on the 14th, none on the 16th (B 0), -2 on the 17th. The 18th is after B's last day: A's own 13 ÷
+  // B's value from its last k (30 ÷ 2, the 17th's) on B's own close that day.
+  const bK = b.series[0].k[b.series[0].k.length - 1];
+  assert.equal(bK, 15);
+  const closes: Record<string, Record<string, number>> = { BBB: { "2026-12-18": 33 } };
+  const closeOn = (t: string, d: string) => closes[t]?.[d];
+  const held = 13 / (33 / bK);
+  const good = { dates: ["2026-12-14", "2026-12-16", "2026-12-17", "2026-12-18"], values: [2, NaN, -2, held] };
+  const c = newPairCounts();
+  comparePairSeries(c, A, B, "p_ffo_fy1", good, closeOn);
+  assert.deepEqual([c.series, c.days, c.equal, c.differ, c.engineMissing, c.engineFilled, c.noBar, c.heldBars, c.heldEqual], [1, 2, 2, 0, 0, 0, 0, 1, 1]);
+  // One that is off on a day, reads where B is 0, and has no bar on a day both legs have.
+  const bad = { dates: ["2026-12-14", "2026-12-16"], values: [2.1, 5] };
+  const d = newPairCounts();
+  comparePairSeries(d, A, B, "p_ffo_fy1", bad, closeOn);
+  assert.deepEqual([d.days, d.equal, d.differ, d.noBar, d.engineFilled], [2, 0, 1, 1, 1]);
+  // A refusal by its reason, neither leg named, the date masked.
+  const e = newPairCounts();
+  comparePairSeries(e, A, B, "p_ffo_fy1", { dates: [], values: [], error: "no daily price data for AAA/BBB" }, closeOn);
+  comparePairSeries(e, A, B, "p_ffo_fy1", { dates: [], values: [], error: "second leg: valuations not sent since 2026-12-01" }, closeOn);
+  assert.deepEqual(e.errors, { "no daily price data for …/…": 1, "second leg: valuations not sent since D": 1 });
+});
+
 test("the sender: only what changed, refused names sent again, a failed send tried again", async () => {
   const fs = await import("fs");
   const os = await import("os");

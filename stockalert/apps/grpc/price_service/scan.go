@@ -138,7 +138,7 @@ func (s *Server) RunScan(ctx context.Context, req *pricev1.RunScanRequest) (resp
 
 	// Pair mode: scan ratio (ticker1/ticker2) series instead of single symbols.
 	if len(req.GetPairs()) > 0 {
-		return s.runPairScan(ctx, req, metaBySymbol, legacyEval, mixedEval, combinationLogic, lookbackDays, mixedParams), nil
+		return s.runPairScan(ctx, req, metaBySymbol, legacyEval, mixedEval, combinationLogic, lookbackDays, mixedParams)
 	}
 
 	// Conditions that read a workbook valuation: every name's inputs in one query (valuation_inputs.go).
@@ -270,8 +270,13 @@ type scanTally struct {
 }
 
 func (t *scanTally) add(ticker string, st scanStatus, matched bool) {
+	t.addPair(ticker, "", st, matched)
+}
+
+// addPair is add for a pair (ticker2 its denominator; "" for a single name).
+func (t *scanTally) addPair(ticker, ticker2 string, st scanStatus, matched bool) {
 	if st.problem != "" && !matched {
-		t.unchecked = append(t.unchecked, &pricev1.ScanUnchecked{Ticker: ticker, Reason: st.problem})
+		t.unchecked = append(t.unchecked, &pricev1.ScanUnchecked{Ticker: ticker, Ticker2: ticker2, Reason: st.problem})
 		return
 	}
 	t.checked++
@@ -297,6 +302,8 @@ func seriesStatus(data *indicator.OHLCV) scanStatus {
 
 // runPairScan scans ratio (ticker1/ticker2) series for the request's pairs,
 // mirroring RunScan's single-symbol concurrency but over synthesized ratio OHLCV.
+// It counts the pairs it answered for and names, by both legs, each it couldn't
+// (a ratio valuation a leg can't read, plan step V4; no price data; too few bars).
 func (s *Server) runPairScan(
 	ctx context.Context,
 	req *pricev1.RunScanRequest,
@@ -306,7 +313,7 @@ func (s *Server) runPairScan(
 	combinationLogic string,
 	lookbackDays int,
 	mixedParams *alertpkg.MixedTimeframeParams,
-) *pricev1.RunScanResponse {
+) (*pricev1.RunScanResponse, error) {
 	pairs := req.GetPairs()
 	maxPairs := int(req.GetMaxTickers())
 	if maxPairs <= 0 {
@@ -316,8 +323,29 @@ func (s *Server) runPairScan(
 		pairs = pairs[:maxPairs]
 	}
 
+	// Conditions that read a workbook valuation: every leg's inputs in one query (valuation_inputs.go).
+	if keys := alertpkg.ConditionsValuationKeys(req.GetConditions(), mixedParams); len(keys) > 0 {
+		var legs []string
+		seen := map[string]bool{}
+		for _, p := range pairs {
+			for _, t := range []string{strings.TrimSpace(p.GetTicker1()), strings.TrimSpace(p.GetTicker2())} {
+				if t != "" && !seen[t] {
+					seen[t] = true
+					legs = append(legs, t)
+				}
+			}
+		}
+		vconn, err := s.pool.Acquire(ctx)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "failed to acquire connection: %v", err)
+		}
+		ctx = withScanValuations(ctx, db.New(vconn), legs, keys)
+		vconn.Release()
+	}
+
 	var mu sync.Mutex
 	var matches []*pricev1.ScanMatch
+	var tally scanTally
 	truncated := false
 	sem := make(chan struct{}, scanMaxConcurrency)
 	var wg sync.WaitGroup
@@ -352,23 +380,24 @@ func (s *Server) runPairScan(
 
 			workerConn, err := s.pool.Acquire(ctx)
 			if err != nil {
+				mu.Lock()
+				tally.addPair(t1, t2, scanStatus{problem: "the price database didn't answer"}, false)
+				mu.Unlock()
 				return
 			}
 			defer workerConn.Release()
 			q := db.New(workerConn)
 
 			var pairMatches []*pricev1.ScanMatch
+			var st scanStatus
 			if mixedParams != nil && len(mixedParams.TimeframeGroups) > 0 {
-				pairMatches = s.scanOnePairMixed(ctx, q, mixedEval, t1, t2, metaBySymbol[t1], req.GetTimeframe(), mixedParams, lookbackDays)
+				pairMatches, st = s.scanOnePairMixed(ctx, q, mixedEval, t1, t2, metaBySymbol[t1], req.GetTimeframe(), mixedParams, lookbackDays)
 			} else {
-				pairMatches = s.scanOnePair(ctx, q, legacyEval, t1, t2, metaBySymbol[t1], req.GetTimeframe(), req.GetConditions(), combinationLogic, lookbackDays)
-			}
-
-			if len(pairMatches) == 0 {
-				return
+				pairMatches, st = s.scanOnePair(ctx, q, legacyEval, t1, t2, metaBySymbol[t1], req.GetTimeframe(), req.GetConditions(), combinationLogic, lookbackDays)
 			}
 
 			mu.Lock()
+			tally.addPair(t1, t2, st, len(pairMatches) > 0)
 			matches = append(matches, pairMatches...)
 			if len(matches) >= scanMaxTotalMatches {
 				truncated = true
@@ -378,12 +407,16 @@ func (s *Server) runPairScan(
 	}
 
 	wg.Wait()
+	// A scan cut short has pairs nobody looked at: an error, not an answer.
+	if ctx.Err() != nil {
+		return nil, status.FromContextError(ctx.Err()).Err()
+	}
 
-	resp := &pricev1.RunScanResponse{Matches: matches}
+	resp := &pricev1.RunScanResponse{Matches: matches, Checked: int32(tally.checked), Unchecked: tally.unchecked, LatestBar: tally.latestBar}
 	if truncated {
 		resp.ErrorMessage = "Results truncated: exceeded 50,000 match limit."
 	}
-	return resp
+	return resp, nil
 }
 
 // loadRatioOHLCVForKey loads both legs and synthesizes the ratio OHLCV for a timeframe.
@@ -420,11 +453,12 @@ func (s *Server) scanOnePair(
 	conditions []string,
 	combinationLogic string,
 	lookbackDays int,
-) []*pricev1.ScanMatch {
+) ([]*pricev1.ScanMatch, scanStatus) {
 	primaryKey := timeframeEnumToKey(timeframe)
 	ohlcv := s.loadRatioOHLCVForKey(ctx, q, t1, t2, primaryKey)
-	if ohlcv == nil || ohlcv.Len() < scanMinBars {
-		return nil
+	st := seriesStatus(ohlcv)
+	if st.problem != "" {
+		return nil, st
 	}
 
 	totalBars := ohlcv.Len()
@@ -445,6 +479,8 @@ func (s *Server) scanOnePair(
 		for _, tf := range refTFs {
 			if d := s.loadRatioOHLCVForKey(ctx, q, t1, t2, tf); d != nil && d.Len() > 0 {
 				tfData[tf] = d
+			} else {
+				st.problem = "no " + tf + " price data"
 			}
 		}
 		ctxMap[expr.CrossTimeframeDataKey] = tfData
@@ -456,7 +492,15 @@ func (s *Server) scanOnePair(
 			evalOHLCV = ohlcv.Slice(barIdx + 1)
 		}
 
-		ok, err := eval.EvalConditionList(evalOHLCV, conditions, combinationLogic, ctxMap)
+		ok, diags, err := eval.EvalConditionListDiag(evalOHLCV, conditions, combinationLogic, ctxMap)
+		if barIdx == totalBars-1 && st.problem == "" {
+			// What the newest bar couldn't read (a leg's valuation, a broken condition): the pair isn't answered for.
+			if err != nil {
+				st.problem = err.Error()
+			} else if len(diags) > 0 {
+				st.problem = diags[0]
+			}
+		}
 		if err != nil || !ok {
 			continue
 		}
@@ -466,7 +510,7 @@ func (s *Server) scanOnePair(
 		matches = append(matches, match)
 	}
 
-	return matches
+	return matches, st
 }
 
 // scanOnePairMixed evaluates mixed-timeframe groups over a pair's ratio series.
@@ -481,15 +525,19 @@ func (s *Server) scanOnePairMixed(
 	anchorTimeframe pricev1.Timeframe,
 	params *alertpkg.MixedTimeframeParams,
 	lookbackDays int,
-) []*pricev1.ScanMatch {
+) ([]*pricev1.ScanMatch, scanStatus) {
 	if params == nil || len(params.TimeframeGroups) == 0 {
-		return nil
+		return nil, scanStatus{problem: "no conditions"}
 	}
 
 	anchorKey := timeframeEnumToKey(anchorTimeframe)
 	anchorSeries := s.loadRatioSeriesForKey(ctx, q, t1, t2, anchorKey)
-	if anchorSeries == nil || anchorSeries.data == nil || anchorSeries.data.Len() < scanMinBars {
-		return nil
+	if anchorSeries == nil || anchorSeries.data == nil {
+		return nil, seriesStatus(nil)
+	}
+	st := seriesStatus(anchorSeries.data)
+	if st.problem != "" {
+		return nil, st
 	}
 
 	seriesByTF := map[string]*scanSeries{anchorKey: anchorSeries}
@@ -498,7 +546,8 @@ func (s *Server) scanOnePairMixed(
 		if _, exists := seriesByTF[tfKey]; !exists {
 			series := s.loadRatioSeriesForKey(ctx, q, t1, t2, tfKey)
 			if series == nil || series.data == nil || series.data.Len() == 0 {
-				return nil
+				st.problem = "no " + tfKey + " price data"
+				return nil, st
 			}
 			seriesByTF[tfKey] = series
 		}
@@ -514,50 +563,13 @@ func (s *Server) scanOnePairMixed(
 		}
 	}
 
-	totalBars := anchorSeries.data.Len()
-	startBar := totalBars - 1
-	if lookbackDays > 0 {
-		startBar = totalBars - lookbackDays
-		if startBar < scanMinBars {
-			startBar = scanMinBars
-		}
+	matches, problem := scanMixedBars(eval, t1, anchorKey, anchorSeries, seriesByTF, params, lookbackDays, func(anchorSlice *indicator.OHLCV, barIdx int) *pricev1.ScanMatch {
+		return buildPairScanMatch(t1, t2, meta, anchorSlice, anchorSeries.data.Dates, barIdx)
+	})
+	if st.problem == "" {
+		st.problem = problem
 	}
-
-	visible := secondaryVisibleCounts(anchorKey, anchorSeries, seriesByTF)
-	var matches []*pricev1.ScanMatch
-	for barIdx := startBar; barIdx < totalBars; barIdx++ {
-		anchorSlice := anchorSeries.data
-		if barIdx != totalBars-1 {
-			anchorSlice = anchorSeries.data.Slice(barIdx + 1)
-		}
-
-		dataMap := map[string]*indicator.OHLCV{anchorKey: anchorSlice}
-
-		skipBar := false
-		for tfKey, series := range seriesByTF {
-			if tfKey == anchorKey {
-				continue
-			}
-			secondarySlice, ok := sliceVisible(series, visible[tfKey], barIdx)
-			if !ok {
-				skipBar = true
-				break
-			}
-			dataMap[tfKey] = secondarySlice
-		}
-		if skipBar {
-			continue
-		}
-
-		ok, err := eval.EvaluateAlertMixed(dataMap, params, t1)
-		if err != nil || !ok {
-			continue
-		}
-
-		matches = append(matches, buildPairScanMatch(t1, t2, meta, anchorSlice, anchorSeries.data.Dates, barIdx))
-	}
-
-	return matches
+	return matches, st
 }
 
 // buildPairScanMatch builds a ScanMatch for a ratio result: ticker holds the
@@ -849,9 +861,15 @@ func (s *Server) scanOneTickerMixed(
 		}
 	}
 
-	return scanOneTickerMixedSeries(eval, ticker, meta, anchorKey, anchorSeries, seriesByTF, params, lookbackDays), st
+	matches, problem := scanOneTickerMixedSeries(eval, ticker, meta, anchorKey, anchorSeries, seriesByTF, params, lookbackDays)
+	if st.problem == "" {
+		st.problem = problem
+	}
+	return matches, st
 }
 
+// scanOneTickerMixedSeries is a name's mixed-timeframe matches, and what its newest bar couldn't read ("" when it read
+// everything).
 func scanOneTickerMixedSeries(
 	eval *alertpkg.Evaluator,
 	ticker string,
@@ -861,7 +879,25 @@ func scanOneTickerMixedSeries(
 	seriesByTF map[string]*scanSeries,
 	params *alertpkg.MixedTimeframeParams,
 	lookbackDays int,
-) []*pricev1.ScanMatch {
+) ([]*pricev1.ScanMatch, string) {
+	return scanMixedBars(eval, ticker, anchorKey, anchorSeries, seriesByTF, params, lookbackDays, func(anchorSlice *indicator.OHLCV, barIdx int) *pricev1.ScanMatch {
+		return buildScanMatch(ticker, meta, anchorSlice, anchorSeries.data.Dates, barIdx)
+	})
+}
+
+// scanMixedBars steps through the anchor's scanned bars, judging the groups on each (the other timeframes as of it),
+// and builds a match for each bar they hold on. It also says what the newest bar couldn't read (a valuation a name or
+// a leg lacks, a broken condition): the first diagnostic, "" when none.
+func scanMixedBars(
+	eval *alertpkg.Evaluator,
+	ticker string,
+	anchorKey string,
+	anchorSeries *scanSeries,
+	seriesByTF map[string]*scanSeries,
+	params *alertpkg.MixedTimeframeParams,
+	lookbackDays int,
+	match func(anchorSlice *indicator.OHLCV, barIdx int) *pricev1.ScanMatch,
+) ([]*pricev1.ScanMatch, string) {
 	totalBars := anchorSeries.data.Len()
 	startBar := totalBars - 1
 	if lookbackDays > 0 {
@@ -873,6 +909,7 @@ func scanOneTickerMixedSeries(
 
 	visible := secondaryVisibleCounts(anchorKey, anchorSeries, seriesByTF)
 	var matches []*pricev1.ScanMatch
+	problem := ""
 	for barIdx := startBar; barIdx < totalBars; barIdx++ {
 		anchorSlice := anchorSeries.data
 		if barIdx != totalBars-1 {
@@ -899,15 +936,22 @@ func scanOneTickerMixedSeries(
 			continue
 		}
 
-		ok, err := eval.EvaluateAlertMixed(dataMap, params, ticker)
+		ok, diags, err := eval.EvaluateAlertMixedDiag(dataMap, params, ticker)
+		if barIdx == totalBars-1 {
+			if err != nil {
+				problem = err.Error()
+			} else if len(diags) > 0 {
+				problem = diags[0]
+			}
+		}
 		if err != nil || !ok {
 			continue
 		}
 
-		matches = append(matches, buildScanMatch(ticker, meta, anchorSlice, anchorSeries.data.Dates, barIdx))
+		matches = append(matches, match(anchorSlice, barIdx))
 	}
 
-	return matches
+	return matches, problem
 }
 
 func buildScanMatch(
@@ -1274,9 +1318,8 @@ func (s *Server) GetIndicatorSeries(ctx context.Context, req *pricev1.GetIndicat
 	if req.GetFullHistory() {
 		loadCtx = context.WithValue(ctx, scanSinceKey{}, allHistorySince)
 	}
-	if ticker2 == "" {
-		loadCtx = withScanValuations(loadCtx, q, []string{ticker}, alertpkg.ConditionsValuationKeys(req.GetConditions(), nil))
-	}
+	// A valuation the conditions read: the name's inputs, or both legs' for a ratio (plan step V4).
+	loadCtx = withScanValuations(loadCtx, q, readTickers(ticker, ticker2), alertpkg.ConditionsValuationKeys(req.GetConditions(), nil))
 	var data *indicator.OHLCV
 	if ticker2 != "" {
 		data = s.loadRatioOHLCVForKey(loadCtx, q, ticker, ticker2, key)

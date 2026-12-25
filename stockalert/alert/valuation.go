@@ -33,12 +33,9 @@ func ConditionsValuationKeys(conditions []string, mixed *MixedTimeframeParams) [
 	return expr.ValuationKeys(all)
 }
 
-// AlertValuationKeys is the valuation keys an alert reads; nil for a ratio alert (a ratio has no valuation: the
-// function says so) and for one that reads none.
+// AlertValuationKeys is the valuation keys an alert reads (a ratio alert's are read on both legs: plan step V4); nil
+// for one that reads none.
 func AlertValuationKeys(a db.Alert) []string {
-	if a.IsRatio.Bool && a.IsRatio.Valid {
-		return nil
-	}
 	raw := string(a.Conditions) + string(a.MixedTimeframeParams)
 	if !strings.Contains(strings.ToLower(raw), expr.ValuationFunction) {
 		return nil
@@ -117,16 +114,23 @@ func WithValuations(data *indicator.OHLCV, sent *indicator.ValuationSent, timefr
 }
 
 // valuationReasons are what valuation() says when it can't read a name's valuation on these bars
-// (indicator/valuation.go): no data, never a broken condition.
-var valuationReasons = []*regexp.Regexp{
-	regexp.MustCompile(regexp.QuoteMeta(indicator.ErrNotWorkbookName.Error())),
-	regexp.MustCompile(regexp.QuoteMeta(indicator.ErrValuationRatio.Error())),
-	regexp.MustCompile(regexp.QuoteMeta(indicator.ErrValuationHourly.Error())),
-	regexp.MustCompile(`no [a-z0-9_]+ for this name`),
-	regexp.MustCompile(`valuations not sent since [0-9-]+`),
-	regexp.MustCompile(`[a-z0-9_]+ isn't aligned to these bars`),
-	regexp.MustCompile(`valuations couldn't be read: [^;]*`),
-}
+// (indicator/valuation.go): no data, never a broken condition. A ratio's leg names itself first ("second leg: …").
+var valuationReasons = func() []*regexp.Regexp {
+	const leg = `(?:(?:first|second) leg: )?`
+	var out []*regexp.Regexp
+	for _, re := range []string{
+		regexp.QuoteMeta(indicator.ErrNotWorkbookName.Error()),
+		regexp.QuoteMeta(indicator.ErrValuationRatio.Error()),
+		regexp.QuoteMeta(indicator.ErrValuationHourly.Error()),
+		`no [a-z0-9_]+ for this name`,
+		`valuations not sent since [0-9-]+`,
+		`[a-z0-9_]+ isn't aligned to these bars`,
+		`valuations couldn't be read: [^;]*`,
+	} {
+		out = append(out, regexp.MustCompile(leg+re))
+	}
+	return out
+}()
 
 // ValuationNoData is why a condition couldn't read a valuation, from an evaluation's diagnostics; "" when none says.
 func ValuationNoData(diags []string) string {

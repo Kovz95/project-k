@@ -20,7 +20,8 @@ name: Verify prod (signed in)
 #             and EV, the fiscal-year roll, the pages' as-of chips); action
 #             "server" skips the browser. Action "alerts": valuation alerts
 #             (valuation-alerts-and-lists-plan.md V2), the engine's reading against
-#             viz's series on every day, reit-viz/scripts/valuation-alerts-check.mjs,
+#             viz's series on every day, and a sample of 40 pairs' ratio against
+#             viz's pair ratio (V4), reit-viz/scripts/valuation-alerts-check.mjs,
 #             counts only; "alerts-send" sends what changed first
 #   prices  — the Price sources report (Charts' daily bars against the alert price
 #             database's): reit-viz/scripts/price-sources-check.mjs, counts only;

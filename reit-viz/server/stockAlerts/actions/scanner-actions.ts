@@ -13,8 +13,9 @@ import type {
 
 
 export type RunScanResult =
-  // checked / unchecked: the names the scan answered for, and the ones it couldn't, with why (single names only). A
-  // name it couldn't check (a workbook valuation on a name that has none) is neither a match nor a "no".
+  // checked / unchecked: the names (or pairs, each named by both legs: ticker2) the scan answered for, and the ones it
+  // couldn't, with why. One it couldn't check (a workbook valuation on a name, or a pair's leg, that has none) is
+  // neither a match nor a "no".
   | { data: ScanMatch[]; checked?: number; unchecked?: ScanUnchecked[] }
   | { error: string };
 

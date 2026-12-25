@@ -270,13 +270,14 @@ message ScanMatch {
 message ScanUnchecked {
   string ticker = 1;
   string reason = 2;                // "no price data", "only 12 bars", "condition 1 (…): unknown indicator"
+  string ticker2 = 3;               // a pair scan's denominator (ticker holds ticker1); "" for a single name
 }
 
 message RunScanResponse {
   repeated ScanMatch matches = 1;
   string error_message = 2;        // set if scan failed
-  // Single-symbol scans only (a pair scan leaves these empty).
-  int32 checked = 3;               // names evaluated, matched or not
+  // A pair scan counts pairs, and names each pair it couldn't answer for by both legs.
+  int32 checked = 3;               // names (or pairs) evaluated, matched or not
   repeated ScanUnchecked unchecked = 4;
   string latest_bar = 5;           // the newest bar among the names evaluated
 }
@@ -1061,13 +1062,16 @@ message GetValuationSeriesRequest {
   string ticker = 1;
   string key = 2;
   Timeframe timeframe = 3;  // daily, weekly or monthly (hourly is refused)
+  // Set for a ratio: ticker / ticker2 on the ratio's bars (the days both legs have), each leg's valuation on its own
+  // close and k, A's ÷ B's (valuation-alerts-and-lists-plan.md V4).
+  string ticker2 = 4;
 }
 
 message GetValuationSeriesResponse {
   repeated string dates = 1;    // YYYY-MM-DD, one per bar
   repeated double values = 2;   // aligned to dates; NaN where there is no reading
-  string estimates_as_of = 3;
-  string sent_through = 4;
+  string estimates_as_of = 3;   // a ratio's: both legs' days when they differ ("D1 (first leg), D2 (second leg)")
+  string sent_through = 4;      // a ratio's: the earlier leg's
   string kind = 5;
   string error_message = 6;     // why there are no values ("no p_ffo_fy1 for this name", …)
 }

@@ -254,13 +254,202 @@ func TestValuationSaysWhyItCantRead(t *testing.T) {
 	if _, err := readValuation(t, data, "p_ffo_fy1"); err != nil {
 		t.Errorf("sent: %v", err)
 	}
-	// A ratio: refused, whatever its legs carry.
-	ratio := RatioOHLCV(data, data)
+	// A ratio whose legs carry no valuations (nothing loaded them): refused, sliced or not.
+	plain := vbars([]string{"2026-12-10", "2026-12-11"}, []float64{20, 40})
+	ratio := RatioOHLCV(plain, plain)
 	if _, err := readValuation(t, ratio, "p_ffo_fy1"); err == nil || err.Error() != ErrValuationRatio.Error() {
 		t.Errorf("ratio: %v", err)
 	}
 	if _, err := readValuation(t, ratio.Slice(1), "p_ffo_fy1"); err == nil || err.Error() != ErrValuationRatio.Error() {
 		t.Errorf("ratio, sliced: %v", err)
+	}
+}
+
+// legBars are a leg's bars with what viz sent for it aligned to them (sent nil: not a workbook name).
+func legBars(t *testing.T, dates []string, closes []float64, tf string, sent *ValuationSent) *OHLCV {
+	t.Helper()
+	d := vbars(dates, closes)
+	d.Valuations = AlignValuations(sent, d, tf, nil)
+	return d
+}
+
+// A ratio's valuation (plan step V4) is leg A's ÷ leg B's, each on its own close and its own k, on the days both legs
+// have: viz's pair ratio. No reading where A's is missing, or B's is missing or 0; a negative is a reading.
+func TestValuationOnARatio(t *testing.T) {
+	// A: P/FFO 10, 12, -8 (a loss), NaN (a hole), 15 on its days; 12-03 is A's only.
+	aDays := []string{"2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-07", "2026-12-08"}
+	aCloses := []float64{20, 24, 30, 32, 36, 30}
+	aMult := []float64{10, 12, 99, -8, nan, 15}
+	// B: P/FFO 5, 4, 0 (no k: no reading), 6, 3 on its days; 12-09 is B's only.
+	bDays := []string{"2026-12-01", "2026-12-02", "2026-12-04", "2026-12-07", "2026-12-08", "2026-12-09"}
+	bCloses := []float64{50, 40, 30, 60, 30, 33}
+	bMult := []float64{5, 4, 0, 6, 3, 3}
+	kOf := func(closes, mult []float64) []float64 {
+		k := make([]float64, len(closes))
+		for i := range k {
+			k[i] = closes[i] / mult[i]
+			if mult[i] == 0 || math.IsNaN(mult[i]) {
+				k[i] = nan
+			}
+		}
+		return k
+	}
+	sentA := vsent(t, "2026-12-08", aDays, map[string]ValuationSeries{"p_ffo_fy1": {Kind: ValuationPerClose, K: kOf(aCloses, aMult)}})
+	sentA.EstimatesAsOf = "2026-09-30"
+	sentB := vsent(t, "2026-12-09", bDays, map[string]ValuationSeries{"p_ffo_fy1": {Kind: ValuationPerClose, K: kOf(bCloses, bMult)}})
+	sentB.EstimatesAsOf = "2026-06-30"
+	a := legBars(t, aDays, aCloses, "daily", sentA)
+	b := legBars(t, bDays, bCloses, "daily", sentB)
+	ratio := RatioOHLCV(a, b)
+	if got := strings.Join(ratio.Dates, ","); got != "2026-12-01,2026-12-02,2026-12-04,2026-12-07,2026-12-08" {
+		t.Fatalf("the ratio's days: %s", got)
+	}
+	got, err := readValuation(t, ratio, "p_ffo_fy1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 10/5, 12/4, -8 ÷ (B 0: none), NaN ÷ 6, 15/3.
+	if want := []float64{2, 3, nan, nan, 5}; !sameFloats(got, want) {
+		t.Errorf("ratio: %v, want %v", got, want)
+	}
+	// A negative ÷ a positive is a reading.
+	sentB.Series["p_ffo_fy1"].K[2] = 30 / 2.0 // B's P/FFO 2 on 12-04
+	b = legBars(t, bDays, bCloses, "daily", sentB)
+	if got, _ := readValuation(t, RatioOHLCV(a, b), "p_ffo_fy1"); !sameFloats(got, []float64{2, 3, -4, nan, 5}) {
+		t.Errorf("a negative A: %v", got)
+	}
+	// Both legs' estimates days, which differ, and the earlier leg's last day sent.
+	if v := RatioOHLCV(a, b).Valuations; v.EstimatesAsOf != "2026-09-30 (first leg), 2026-06-30 (second leg)" || v.SentThrough != "2026-12-08" {
+		t.Errorf("estimates %q, sent through %q", v.EstimatesAsOf, v.SentThrough)
+	}
+	sentB.EstimatesAsOf = "2026-09-30"
+	if v := RatioOHLCV(a, legBars(t, bDays, bCloses, "daily", sentB)).Valuations; v.EstimatesAsOf != "2026-09-30" {
+		t.Errorf("the same day: %q", v.EstimatesAsOf)
+	}
+	// Turned round: B ÷ A.
+	if got, _ := readValuation(t, RatioOHLCV(b, a), "p_ffo_fy1"); !sameFloats(got, []float64{0.5, 1.0 / 3, -0.25, nan, 0.2}) {
+		t.Errorf("B ÷ A: %v", got)
+	}
+	// A yield on each leg: each leg's yield on its own close, A's ÷ B's (and a yield of 0 on B has no reading).
+	ya := vsent(t, "2026-12-02", aDays[:2], map[string]ValuationSeries{"div_yield": {Kind: ValuationOverClose, K: []float64{4 * 20, 5 * 24}}})
+	yb := vsent(t, "2026-12-02", bDays[:2], map[string]ValuationSeries{"div_yield": {Kind: ValuationOverClose, K: []float64{2 * 50, 0}}})
+	yr := RatioOHLCV(legBars(t, aDays[:2], aCloses[:2], "daily", ya), legBars(t, bDays[:2], bCloses[:2], "daily", yb))
+	if got, err := readValuation(t, yr, "div_yield"); err != nil || !sameFloats(got, []float64{2, nan}) {
+		t.Errorf("yields: %v %v", got, err)
+	}
+}
+
+// Weekly and monthly: each leg's k is aligned on its own bars first (the period rule), then the bars are joined.
+func TestValuationOnARatioWeeklyAndMonthly(t *testing.T) {
+	// A sends every weekday, B only Mondays and Wednesdays: each week takes each leg's latest day in it.
+	var aDays, bDays []string
+	var aK, bK []float64
+	for d := int64(vday(t, "2026-11-02")); d <= int64(vday(t, "2026-11-27")); d++ {
+		s, _ := dayString(d)
+		wd := (d + 3) % 7 // 0 = Monday (1970-01-01 was a Thursday)
+		if wd >= 5 {
+			continue
+		}
+		aDays, aK = append(aDays, s), append(aK, float64(1+len(aDays)))
+		if wd == 0 || wd == 2 {
+			bDays, bK = append(bDays, s), append(bK, float64(10+len(bDays)))
+		}
+	}
+	sentA := vsent(t, "2026-11-27", aDays, map[string]ValuationSeries{"p_b": {Kind: ValuationPerClose, K: aK}})
+	sentB := vsent(t, "2026-11-25", bDays, map[string]ValuationSeries{"p_b": {Kind: ValuationPerClose, K: bK}})
+	weeks := []string{"2026-11-06", "2026-11-13", "2026-11-20", "2026-11-27"}
+	a := legBars(t, weeks, []float64{100, 100, 100, 100}, "weekly", sentA)
+	b := legBars(t, weeks, []float64{60, 60, 60, 60}, "weekly", sentB)
+	got, err := readValuation(t, RatioOHLCV(a, b), "p_b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Week i: A's k is its Friday's (5, 10, 15, 20), B's its Wednesday's (11, 13, 15, 17).
+	var want []float64
+	for i := range weeks {
+		want = append(want, (100/float64(5*(i+1)))/(60/float64(11+2*i)))
+	}
+	if !sameFloats(got, want) {
+		t.Errorf("weekly: %v, want %v", got, want)
+	}
+	// Monthly: November's last day sent on each leg.
+	ma := legBars(t, []string{"2026-11-27"}, []float64{100}, "monthly", sentA)
+	mb := legBars(t, []string{"2026-11-27"}, []float64{60}, "monthly", sentB)
+	if got, err := readValuation(t, RatioOHLCV(ma, mb), "p_b"); err != nil || !sameFloats(got, []float64{(100 / 20.0) / (60 / 17.0)}) {
+		t.Errorf("monthly: %v %v", got, err)
+	}
+}
+
+// Each leg keeps its own hold, and a leg that can't be read refuses the ratio with its reason, naming the leg.
+func TestValuationOnARatioSaysWhichLeg(t *testing.T) {
+	days := []string{"2026-12-01", "2026-12-02", "2026-12-14", "2026-12-15"}
+	closes := []float64{20, 20, 20, 20}
+	ks := map[string]ValuationSeries{"p_ffo_fy1": {Kind: ValuationPerClose, K: []float64{2, 2, 2, 2}}}
+	fresh := vsent(t, "2026-12-15", days, ks)
+	stale := vsent(t, "2026-12-02", days[:2], map[string]ValuationSeries{"p_ffo_fy1": {Kind: ValuationPerClose, K: []float64{4, 4}}})
+	a := legBars(t, days, closes, "daily", fresh)
+	for _, c := range []struct {
+		name string
+		r    *OHLCV
+		key  string
+		want string
+	}{
+		{"second leg not a workbook name", RatioOHLCV(a, legBars(t, days, closes, "daily", nil)), "p_ffo_fy1", "second leg: no valuations: not a workbook name"},
+		{"second leg never loaded", RatioOHLCV(a, vbars(days, closes)), "p_ffo_fy1", "second leg: no valuations: not a workbook name"},
+		{"first leg not a workbook name", RatioOHLCV(legBars(t, days, closes, "daily", nil), a), "p_ffo_fy1", "first leg: no valuations: not a workbook name"},
+		{"a key one leg lacks", RatioOHLCV(a, legBars(t, days, closes, "daily", vsent(t, "2026-12-15", days, map[string]ValuationSeries{"p_nav": {Kind: ValuationPerClose, K: []float64{1, 1, 1, 1}}}))), "p_ffo_fy1", "second leg: no p_ffo_fy1 for this name"},
+		{"second leg past its hold", RatioOHLCV(a, legBars(t, days, closes, "daily", stale)), "p_ffo_fy1", "second leg: valuations not sent since 2026-12-02"},
+		{"hourly legs", RatioOHLCV(legBars(t, days, closes, "hourly", fresh), legBars(t, days, closes, "hourly", fresh)), "p_ffo_fy1", ErrValuationHourly.Error()},
+	} {
+		_, err := readValuation(t, c.r, c.key)
+		if err == nil || err.Error() != c.want {
+			t.Errorf("%s: %v, want %q", c.name, err, c.want)
+		}
+	}
+	// Up to the stale leg's hold the ratio reads: 20/2 ÷ 20/4 = 2 on the first two days.
+	r := RatioOHLCV(a, legBars(t, days, closes, "daily", stale))
+	if r.Valuations.StaleFrom != 2 {
+		t.Fatalf("StaleFrom %d, want 2 (12-14 is 12 days after the second leg's last day)", r.Valuations.StaleFrom)
+	}
+	if got, err := readValuation(t, r.Slice(2), "p_ffo_fy1"); err != nil || !sameFloats(got, []float64{2, 2}) {
+		t.Errorf("before the hold: %v %v", got, err)
+	}
+}
+
+// Slice, From and Between cut a ratio's legs with its bars.
+func TestValuationOnARatioCutWithTheBars(t *testing.T) {
+	var dates []string
+	var ca, cb, ka, kb []float64
+	for i, d := 0, int64(vday(t, "2026-01-01")); i < 40; i, d = i+1, d+1 {
+		s, _ := dayString(d)
+		dates = append(dates, s)
+		ca, cb = append(ca, 10+float64(i)), append(cb, 50-float64(i)/2)
+		ka, kb = append(ka, 1+float64(i%7)/10), append(kb, 2+float64(i%5)/10)
+	}
+	a := legBars(t, dates, ca, "daily", vsent(t, dates[39], dates, map[string]ValuationSeries{"p_b": {Kind: ValuationPerClose, K: ka}}))
+	b := legBars(t, dates, cb, "daily", vsent(t, dates[39], dates, map[string]ValuationSeries{"p_b": {Kind: ValuationPerClose, K: kb}}))
+	r := RatioOHLCV(a, b)
+	whole, err := readValuation(t, r, "p_b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range whole {
+		if want := (ca[i] / ka[i]) / (cb[i] / kb[i]); math.Abs(whole[i]-want) > 1e-12 {
+			t.Fatalf("bar %d: %v, want %v", i, whole[i], want)
+		}
+	}
+	if got, err := readValuation(t, r.Slice(25), "p_b"); err != nil || !sameFloats(got, whole[:25]) {
+		t.Errorf("Slice: %v", err)
+	}
+	if got, err := readValuation(t, r.From(10), "p_b"); err != nil || !sameFloats(got, whole[10:]) {
+		t.Errorf("From: %v", err)
+	}
+	if got, err := readValuation(t, r.From(10).Slice(5), "p_b"); err != nil || !sameFloats(got, whole[10:15]) {
+		t.Errorf("From then Slice: %v", err)
+	}
+	w := &OHLCV{Close: r.Close[5:9], Valuations: r.Valuations.Between(5, 9)}
+	if got, err := readValuation(t, w, "p_b"); err != nil || !sameFloats(got, whole[5:9]) {
+		t.Errorf("Between: %v", err)
 	}
 }
 

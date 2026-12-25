@@ -370,7 +370,8 @@ var higherIsUp = map[string]bool{
 	"base_break":         true,
 	"kalman_trend_slope": true, // the Kalman trend's slope, as slope
 	// A workbook valuation (indicator/valuation.go), read by the value's own direction: a higher multiple or yield
-	// is up. Which way that is for the stock (a dearer multiple, a cheaper yield) is the user's read to pick.
+	// is up. Which way that is for the stock (a dearer multiple, a cheaper yield) is the user's read to pick. On a
+	// ratio it is A's ÷ B's: a higher ratio of multiples is up (A dearer against B).
 	"valuation": true,
 }
 

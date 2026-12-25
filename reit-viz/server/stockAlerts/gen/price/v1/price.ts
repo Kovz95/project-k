@@ -451,13 +451,15 @@ export interface ScanUnchecked {
   ticker: string;
   /** "no price data", "only 12 bars", "condition 1 (…): unknown indicator" */
   reason: string;
+  /** a pair scan's denominator (ticker holds ticker1); "" for a single name */
+  ticker2: string;
 }
 
 export interface RunScanResponse {
   matches: ScanMatch[];
   /** set if scan failed */
   errorMessage: string;
-  /** Single-symbol scans only (a pair scan leaves these empty). */
+  /** A pair scan counts pairs, and names each pair it couldn't answer for by both legs. */
   checked: number;
   unchecked: ScanUnchecked[];
   /** the newest bar among the names evaluated */
@@ -1441,6 +1443,11 @@ export interface GetValuationSeriesRequest {
   key: string;
   /** daily, weekly or monthly (hourly is refused) */
   timeframe: Timeframe;
+  /**
+   * Set for a ratio: ticker / ticker2 on the ratio's bars (the days both legs have), each leg's valuation on its own
+   * close and k, A's ÷ B's (valuation-alerts-and-lists-plan.md V4).
+   */
+  ticker2: string;
 }
 
 export interface GetValuationSeriesResponse {
@@ -1448,7 +1455,9 @@ export interface GetValuationSeriesResponse {
   dates: string[];
   /** aligned to dates; NaN where there is no reading */
   values: number[];
+  /** a ratio's: both legs' days when they differ ("D1 (first leg), D2 (second leg)") */
   estimatesAsOf: string;
+  /** a ratio's: the earlier leg's */
   sentThrough: string;
   kind: string;
   /** why there are no values ("no p_ffo_fy1 for this name", …) */
@@ -5236,7 +5245,7 @@ export const ScanMatch: MessageFns<ScanMatch> = {
 };
 
 function createBaseScanUnchecked(): ScanUnchecked {
-  return { ticker: "", reason: "" };
+  return { ticker: "", reason: "", ticker2: "" };
 }
 
 export const ScanUnchecked: MessageFns<ScanUnchecked> = {
@@ -5246,6 +5255,9 @@ export const ScanUnchecked: MessageFns<ScanUnchecked> = {
     }
     if (message.reason !== "") {
       writer.uint32(18).string(message.reason);
+    }
+    if (message.ticker2 !== "") {
+      writer.uint32(26).string(message.ticker2);
     }
     return writer;
   },
@@ -5273,6 +5285,14 @@ export const ScanUnchecked: MessageFns<ScanUnchecked> = {
           message.reason = reader.string();
           continue;
         }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.ticker2 = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -5286,6 +5306,7 @@ export const ScanUnchecked: MessageFns<ScanUnchecked> = {
     return {
       ticker: isSet(object.ticker) ? globalThis.String(object.ticker) : "",
       reason: isSet(object.reason) ? globalThis.String(object.reason) : "",
+      ticker2: isSet(object.ticker2) ? globalThis.String(object.ticker2) : "",
     };
   },
 
@@ -5297,6 +5318,9 @@ export const ScanUnchecked: MessageFns<ScanUnchecked> = {
     if (message.reason !== "") {
       obj.reason = message.reason;
     }
+    if (message.ticker2 !== "") {
+      obj.ticker2 = message.ticker2;
+    }
     return obj;
   },
 
@@ -5307,6 +5331,7 @@ export const ScanUnchecked: MessageFns<ScanUnchecked> = {
     const message = createBaseScanUnchecked();
     message.ticker = object.ticker ?? "";
     message.reason = object.reason ?? "";
+    message.ticker2 = object.ticker2 ?? "";
     return message;
   },
 };
@@ -15493,7 +15518,7 @@ export const GetValuationInputsResponse: MessageFns<GetValuationInputsResponse> 
 };
 
 function createBaseGetValuationSeriesRequest(): GetValuationSeriesRequest {
-  return { ticker: "", key: "", timeframe: 0 };
+  return { ticker: "", key: "", timeframe: 0, ticker2: "" };
 }
 
 export const GetValuationSeriesRequest: MessageFns<GetValuationSeriesRequest> = {
@@ -15506,6 +15531,9 @@ export const GetValuationSeriesRequest: MessageFns<GetValuationSeriesRequest> = 
     }
     if (message.timeframe !== 0) {
       writer.uint32(24).int32(message.timeframe);
+    }
+    if (message.ticker2 !== "") {
+      writer.uint32(34).string(message.ticker2);
     }
     return writer;
   },
@@ -15541,6 +15569,14 @@ export const GetValuationSeriesRequest: MessageFns<GetValuationSeriesRequest> = 
           message.timeframe = reader.int32() as any;
           continue;
         }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.ticker2 = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -15555,6 +15591,7 @@ export const GetValuationSeriesRequest: MessageFns<GetValuationSeriesRequest> = 
       ticker: isSet(object.ticker) ? globalThis.String(object.ticker) : "",
       key: isSet(object.key) ? globalThis.String(object.key) : "",
       timeframe: isSet(object.timeframe) ? timeframeFromJSON(object.timeframe) : 0,
+      ticker2: isSet(object.ticker2) ? globalThis.String(object.ticker2) : "",
     };
   },
 
@@ -15569,6 +15606,9 @@ export const GetValuationSeriesRequest: MessageFns<GetValuationSeriesRequest> = 
     if (message.timeframe !== 0) {
       obj.timeframe = timeframeToJSON(message.timeframe);
     }
+    if (message.ticker2 !== "") {
+      obj.ticker2 = message.ticker2;
+    }
     return obj;
   },
 
@@ -15580,6 +15620,7 @@ export const GetValuationSeriesRequest: MessageFns<GetValuationSeriesRequest> = 
     message.ticker = object.ticker ?? "";
     message.key = object.key ?? "";
     message.timeframe = object.timeframe ?? 0;
+    message.ticker2 = object.ticker2 ?? "";
     return message;
   },
 };
