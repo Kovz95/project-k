@@ -143,6 +143,40 @@ const oscillators: ResearchRun = async (spec) => {
   return { rows, asked: (spec.list as any[]).length };
 };
 
+// ── ROC optimizer (/roc-optimizer), Optimize: lib/rocEngine runRocItem + lib/rocSweep runRocSweep, the page's own
+// per-name run and sweep (one signal type a run: periods 5 to 200, with thresholds, fast/slow pairs or slope
+// look-backs; a configuration with under three signals is left out). spec: { list: metas, settings: RocOptimizeSettings without dateRange / inputSelection, datePreset,
+// top }. The page reads "now" on the name's best configuration: its reading, and the ROC of that period.
+const roc: ResearchRun = async (spec) => {
+  const [eng, sw, meta, ds, fr, input] = await Promise.all([
+    import("@/lib/rocEngine"), import("@/lib/rocSweep"), import("@/lib/rocSignalDetect"), import("@/lib/dataService"), import("@/lib/forwardReturns"), import("@/lib/optimizerInputSeries"),
+  ]);
+  const dates = await ds.getDates();
+  const settings = { ...spec.settings, dateRange: fr.createDateRangeFromPreset(spec.datePreset), inputSelection: input.defaultInputSelection };
+  const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
+  const directionOf = (cat: string) => (meta.SIGNAL_META as Record<string, { direction?: string }>)[cat]?.direction ?? null;
+  const rows = await boundedMap(spec.list as any[], async (m) => {
+    const slot = await eng.runRocItem(m, settings, { dates, combinedBasket: null, sweep: async (p) => sw.runRocSweep(p) });
+    if (!slot) return { ticker: m.ticker, none: true };
+    const configs = ranked(slot.configs as any[]);
+    const best = configs[0]?.config ?? {};
+    return {
+      ticker: slot.ticker, swept: configs.length, bestCategory: slot.bestCategory, bestScore: slot.bestScore,
+      bars: slot.priceContext?.prices?.length ?? null, from: slot.priceContext?.dates?.[0] ?? null, to: slot.priceContext?.dates?.at?.(-1) ?? null,
+      ...(settings.returnBasis === "relative" ? { peers: ((slot.priceContext?.benchmarkPrices ?? []) as number[]).some((v) => Number.isFinite(v)) } : {}),
+      now: {
+        config: configs[0]?.configLabel ?? null, signal: slot.currentSignal ?? null, roc: six(slot.currentROCByPeriod?.[best.period]),
+        ...(best.slowPeriod ? { slowRoc: six(slot.currentSlowROCByPeriod?.[best.slowPeriod]) } : {}),
+      },
+      configs: configs.slice(0, top).map((c) => ({
+        label: c.configLabel, config: c.config, best: c.bestCategory, score: c.bestScore,
+        sides: (c.categories as any[]).map((k) => ({ ...sideOf(k), direction: directionOf(k.category) })),
+      })),
+    };
+  }, { concurrency: SWEEP_LANES });
+  return { rows, asked: (spec.list as any[]).length };
+};
+
 // ── A saved chart's state (Charts › My Charts): lib/savedChart buildSavedChart, which lays out the panes as a view
 // does, reads each indicator by Open in Charts' rule and puts it on the price pane by the hand-off's apply. Not a
 // backtest: it is here because those are the page's own modules, and this is the thread that runs them. Nothing is
@@ -154,5 +188,6 @@ export const RESEARCH: Record<string, ResearchRun> = {
   "research-ma-cross": maCross,
   "research-rsi-regime": rsiRegime,
   "research-oscillators": oscillators,
+  "research-roc": roc,
   "research-chart-state": chartState,
 };

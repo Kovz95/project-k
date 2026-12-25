@@ -49,7 +49,7 @@ g.fetch = async (u: any) => {
   return json({ error: "not stubbed" }, 404);
 };
 
-/** The settings the connector's ma_cross sends (server/mcp/siteTools.ts): the page's defaults with what was asked. */
+/** The settings the connector's research_optimize sends for MA Cross (server/mcp/researchTools.ts): the page's defaults with what was asked. */
 const settingsFor = (over: Record<string, unknown> = {}) => ({
   mode: "basket", pairTickerA: "", pairTickerB: "", timeframeMode: maCrossTimeframe(D.frequency), frequency: D.frequency,
   returnBasis: D.returnBasis, peerLevel: D.peerLevel, scopeTypes: ["SMA"], signalType: "crossover", signalFamily: D.signalFamily,
@@ -188,7 +188,7 @@ import fs from "node:fs";
 import { RSI_REGIME_DEFAULTS as R, RSI_SIGNAL_MODES, rsiRegimeResample } from "@/lib/rsiRegimeDefaults";
 import { RSI_PERIODS, OS_LEVELS, OB_LEVELS, RSI_CATEGORIES } from "@/lib/rsiRegimeSweep";
 
-/** The settings the connector's rsi_regime sends: the page's defaults with what was asked. */
+/** The settings research_optimize sends for RSI Regime: the page's defaults with what was asked. */
 const rsiSettings = (over: Record<string, unknown> = {}) => ({
   runMode: "basket", pairTickerA: "", pairTickerB: "", frequency: R.frequency, resampleMode: rsiRegimeResample(R.frequency),
   returnMode: R.returnMode, bandMin: R.bandMin, bandMax: R.bandMax, targetReturn: R.targetReturn, runSignalMode: R.signalMode, ...over,
@@ -245,7 +245,7 @@ test("research-rsi-regime: transitions, weekly bars and a harder target each cha
 // ── Oscillators (server/alerts/research.ts "research-oscillators"; lib/oscillatorsRun, moved out of the page) ──
 import { OSCILLATORS_DEFAULTS as O, OSC_FAMILIES, STOCH_SIGNAL_MODES, STOCH_GRID, EWO_GRID, STOCH_PERIODS, SMOOTH_K_OPTIONS, SMOOTH_D_OPTIONS, OS_OPTIONS, OB_OPTIONS } from "@/lib/oscillatorsDefaults";
 
-/** The settings the connector's `oscillators` sends (the page's `runSettings`): its defaults with what was asked. */
+/** The settings research_optimize sends for Oscillators (the page's `runSettings`): its defaults with what was asked. */
 const oscSettings = (over: Record<string, unknown> = {}) => ({
   frequency: O.frequency as string, stochSignalMode: O.stochSignalMode, closeOnly: false,
   returnMode: O.returnMode, bandMin: O.bandMin, bandMax: O.bandMax, targetReturn: O.targetReturn, minHold: O.minHold, hourly: false, ...over,
@@ -341,4 +341,96 @@ test("research-oscillators, EWO: the kernels the page's worker runs, handed the 
   const wk = (await runO({ family: "ewo", list: [{ ticker: "AAA", name: "Alpha" }], settings: oscSettings({ frequency: "weekly" }), datePreset: "10y", top: 1 })).rows[0];
   assert.ok(wk.bars > 500 && wk.bars < 530, `weekly: the kernel's own weekly bars (${wk.bars})`);
   assert.ok(JSON.stringify(out).length < 12_000);
+});
+
+// ── ROC (server/alerts/research.ts "research-roc"; lib/rocEngine runRocItem, moved out of the page) ──
+import { ROC_DEFAULTS as RD, ROC_PRESETS, ROC_SIGNAL_TYPES, rocTimeframe } from "@/lib/rocDefaults";
+import { ZERO_CROSS_PERIODS, FAST_SLOW_PAIRS, THRESHOLD_VALUES, SLOPE_LOOKBACKS } from "@/lib/rocSweep";
+import { ROC_SIGNAL_HANDLERS, SIGNAL_META } from "@/lib/rocSignalDetect";
+
+/** The settings research_optimize sends for ROC (the page's `runSettings`): its defaults with what was asked. */
+const rocSettings = (over: Record<string, unknown> = {}) => ({
+  mode: "basket", pairTickerA: "", pairTickerB: "", hourlyRun: false, timeframeMode: rocTimeframe(RD.frequency), frequency: RD.frequency as string,
+  returnBasis: RD.returnBasis as string, peerLevel: RD.peerLevel, signalType: RD.signalType, returnMode: RD.returnMode, bandMin: RD.bandMin, bandMax: RD.bandMax, targetReturn: RD.targetReturn, minHold: RD.minHold, ...over,
+});
+
+test("the ROC page reads its settings and its per-name run from the modules a run elsewhere reads", () => {
+  const page = fs.readFileSync("client/src/pages/ROCOptimizer.tsx", "utf8");
+  assert.match(page, /const row = await runRocItem\(tickersToRun\[i\], runSettings, \{/, "the page's Optimize run is the module's");
+  assert.match(page, /sweep: \(payload\) => sweepPool\.run<RocSweepResult>\(\{ type: "run", payload \}, \(\) => runRocSweep\(payload\)\)/, "on the page's own worker pool");
+  // Nothing of the run is left behind to drift: the page builds no sweep payload and loads no prices for Optimize.
+  const optimize = page.slice(page.indexOf("const runOptimize = useCallback"), page.indexOf("const runEvaluate = useCallback"));
+  for (const gone of ["const payload: RocSweepPayload", "downsampleWeekly(", "benchmarkOnBars(", "getGroupMedianByIndex(", "loadHourlyOhlc(", "fetchTickerPriceData("]) assert.ok(!optimize.includes(gone), gone);
+  for (const from of ["useState(ROC_DEFAULTS.minHold)", "useState(ROC_DEFAULTS.signalType)", "useState(ROC_DEFAULTS.targetReturn)", "useState(ROC_DEFAULTS.bandMin)", "useState(ROC_DEFAULTS.datePreset)", "createDateRangeFromPreset(ROC_DEFAULTS.datePreset)", 'useFrequency("roc", ROC_DEFAULTS.frequency', "rocTimeframe(frequency)"]) assert.ok(page.includes(from), from);
+  // The signal types are the sweep's own words, and the presets ones the date range knows.
+  assert.deepEqual([...ROC_SIGNAL_TYPES].sort(), Object.keys(ROC_SIGNAL_HANDLERS).sort());
+  for (const p of ROC_PRESETS) assert.equal(typeof createDateRangeFromPreset(p).start, p === "all" ? "object" : "string");
+  assert.deepEqual([RD.signalType, RD.minHold, RD.datePreset, RD.bandMin, RD.bandMax], ["zero_cross", 1, "10y", 0.03, 0.07]);
+});
+
+test("research-roc: the optimizer's own run for each name, its best configurations, both sides and the ROC today", async () => {
+  const runR = (await import("../server/alerts/research")).RESEARCH["research-roc"] as (spec: any) => Promise<any>;
+  const out = await runR({ list: [{ ticker: "AAA", name: "Alpha" }, { ticker: "NEW", name: "Newly listed" }, { ticker: "GONE", name: "No prices" }, { ticker: "BBB", name: "Beta" }], settings: rocSettings(), datePreset: "10y", top: 2 });
+  assert.deepEqual([out.asked, out.rows.map((r: any) => [r.ticker, !!r.none])], [4, [["AAA", false], ["NEW", true], ["GONE", true], ["BBB", false]]], "in the order asked; too little history or no prices is said, not dropped");
+  const a = out.rows[0];
+  assert.equal(a.swept, ZERO_CROSS_PERIODS.length, "a zero cross for every period");
+  assert.ok(a.bars > 2590 && a.bars < 2625 && a.to === axis.at(-1), `ten years of daily bars (${a.bars})`);
+  assert.ok(a.configs.length === 2 && a.configs[0].score >= a.configs[1].score && a.configs[0].score === a.bestScore, "best first, and the first is the name's best");
+  // Now: read on the best configuration, the rate of change over its period on the bars the run read.
+  const p = a.configs[0].config.period as number;
+  assert.equal(a.now.config, a.configs[0].label);
+  const tail = series.AAA;
+  assert.ok(Math.abs(a.now.roc - (tail.at(-1)! / tail.at(-1 - p)! - 1)) < 1e-6, `ROC(${p}) today is the last close against the close ${p} bars before`);
+  assert.equal(a.now.signal, a.now.roc > 0 ? "ROC Above 0 (Bull)" : "ROC Below 0 (Bear)");
+  assert.equal(a.now.slowRoc, undefined, "no slow period on a zero cross");
+  for (const c of a.configs) {
+    assert.match(c.label, /^ROC\(\d+\) cross 0$/);
+    assert.deepEqual(c.sides.map((s: any) => [s.side, s.direction, s.label]), ["roc_zero_up", "roc_zero_down"].map((k) => [k, SIGNAL_META[k].direction, SIGNAL_META[k].label]));
+    for (const s of c.sides) {
+      assert.ok(s.signals > 0 && s.summary.count === s.signals && s.profiles === undefined && s.signalDates === undefined, "counts, no per-signal profiles or dates");
+      for (const h of FORWARD_HORIZONS) assert.ok(s.summary.hitRate[h.label] >= 0 && s.summary.hitRate[h.label] <= 1);
+    }
+  }
+  assert.equal(a.priceContext, undefined, "no price arrays");
+  assert.ok(JSON.stringify(out).length < 12_000, "small enough to read");
+});
+
+test("research-roc: each signal type sweeps its own grid, and what was asked changes the run", async () => {
+  const runR = (await import("../server/alerts/research")).RESEARCH["research-roc"] as (spec: any) => Promise<any>;
+  const one = async (over: Record<string, unknown>, preset = "10y") => (await runR({ list: [{ ticker: "AAA", name: "Alpha", subsector: "Office" }], settings: rocSettings(over), datePreset: preset, top: 50 })).rows[0];
+  const count = (r: any) => r.configs.reduce((n: number, c: any) => n + c.sides.reduce((m: number, s: any) => m + s.signals, 0), 0);
+  const base = await one({});
+  const grid: Record<string, number> = {
+    zero_cross: ZERO_CROSS_PERIODS.length, threshold_cross: ZERO_CROSS_PERIODS.length * THRESHOLD_VALUES.length, threshold_reversion: ZERO_CROSS_PERIODS.length * THRESHOLD_VALUES.length,
+    fast_slow_cross: FAST_SLOW_PAIRS.length, slope_curvature: ZERO_CROSS_PERIODS.length * SLOPE_LOOKBACKS.length,
+  };
+  for (const signalType of ROC_SIGNAL_TYPES) {
+    const r = await one({ signalType });
+    // The sweep leaves out a configuration with under three signals (a ±10% level on a short period is rarely crossed).
+    assert.ok(r.swept <= grid[signalType] && r.swept >= grid[signalType] - 3, `${signalType}: its grid on ten years of bars, less the configurations that hardly signalled (${r.swept} of ${grid[signalType]})`);
+    assert.ok(r.configs.every((c: any) => c.sides.reduce((n: number, x: any) => n + x.signals, 0) >= 3));
+    assert.deepEqual(r.configs[0].sides.map((s: any) => s.side), [...ROC_SIGNAL_HANDLERS[signalType]], `${signalType}: its own sides, in the page's order`);
+    assert.ok(r.configs.every((c: any) => c.config.signalType === signalType));
+    assert.equal(typeof r.now.signal, "string");
+    assert.equal(r.now.slowRoc !== undefined, signalType === "fast_slow_cross", `${signalType}: the slow rate of change only where there is a slow period`);
+  }
+  const wk = await one({ frequency: "weekly", timeframeMode: rocTimeframe("weekly") });
+  assert.ok(wk.bars > 500 && wk.bars < 530 && count(wk) < count(base), `weekly bars (${wk.bars}), fewer signals`);
+  assert.ok(count(await one({ minHold: 40 })) < count(base), "a minimum hold skips signals inside it");
+  const reached = (r: any) => r.configs.reduce((n: number, c: any) => n + c.sides.reduce((m: number, s: any) => m + (s.summary.hitRate["6M"] ?? 0), 0), 0);
+  assert.ok(reached(await one({ targetReturn: 0.5 })) < reached(base), "fewer signals reach 50% than 5%");
+  assert.ok((await one({}, "all")).bars > base.bars, "all = the whole history");
+  // The relative basis: said whether the name had peers; a twin read against its own prices has no relative return.
+  const rel = await runR({ list: [{ ticker: "AAA", name: "Alpha", subsector: "Office" }, { ticker: "SOLO", name: "Solo", subsector: "Alone" }, { ticker: "T1", name: "Twin", subsector: "Twins" }], settings: rocSettings({ returnBasis: "relative" }), datePreset: "all", top: 8 });
+  assert.deepEqual([rel.rows.map((r: any) => [r.ticker, r.peers]), base.peers], [[["AAA", true], ["SOLO", false], ["T1", true]], undefined]);
+  for (const s of sidesOf(rel.rows[2])) for (const h of FORWARD_HORIZONS) assert.ok(Math.abs(s.summary.avgReturn[h.label] ?? 0) < 1e-9, `T1 ${s.side} ${h.label}`);
+  assert.ok(sidesOf(rel.rows[0]).some((s: any) => Math.abs(s.summary.avgReturn["3M"]) > 1e-4), "a name with a real peer has a relative return");
+  // On weekly and monthly bars too: the peers are found, and read on the daily bars the returns are read on.
+  for (const frequency of ["weekly", "monthly"]) {
+    const row = (await runR({ list: [{ ticker: "T1", name: "Twin", subsector: "Twins" }], settings: rocSettings({ returnBasis: "relative", frequency, timeframeMode: rocTimeframe(frequency) }), datePreset: "all", top: 8 })).rows[0];
+    assert.equal(row.peers, true, `${frequency}: the name's peers are found`);
+    const sides = sidesOf(row);
+    assert.ok(sides.length > 0, `${frequency}: signals to read`);
+    for (const s of sides) for (const h of FORWARD_HORIZONS) assert.ok(Math.abs(s.summary.avgReturn[h.label] ?? 0) < 1e-9, `${frequency} ${s.side} ${h.label}`);
+  }
 });

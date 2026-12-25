@@ -210,7 +210,7 @@
     {"nightly": "short-interest"}
   ] },
   { "group": "Research", "page": "Research hub", "at": ["/research", "/research/:family", "/research/:family/:verb", "/screeners", "/optimizers"], "does": [
-    {"what": "The list of Research pages, their verbs and settings", "is": "todo", "step": "B2"}
+    {"what": "The list of Research pages, their verbs and settings", "is": "tool", "tools": ["research_pages"]}
   ] },
   { "group": "Research", "page": "MA Cross", "at": ["/ma-crossover"], "does": [
     {"research": "macross"},
@@ -442,16 +442,16 @@
   ] }
  ],
  "research": {
-  "macross": {"label": "MA Cross", "optimize": {"is": "tool", "tools": ["ma_cross"]}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
+  "macross": {"label": "MA Cross", "optimize": {"is": "tool", "tools": ["research_optimize"]}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
   "dualma": {"label": "DualMA Opt", "optimize": {"is": "todo", "step": "B1"}, "evaluate": {"is": "todo", "step": "B3"}},
   "maslope": {"label": "MA Slope", "optimize": {"is": "todo", "step": "B1"}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
   "trendtemplate": {"label": "Trend Template", "screen": {"is": "tool", "tools": ["run_screen"]}},
-  "rsi": {"label": "RSI Regime", "optimize": {"is": "tool", "tools": ["rsi_regime"]}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
-  "oscillators": {"label": "Oscillators", "optimize": {"is": "tool", "tools": ["oscillators"]}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
+  "rsi": {"label": "RSI Regime", "optimize": {"is": "tool", "tools": ["research_optimize"]}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
+  "oscillators": {"label": "Oscillators", "optimize": {"is": "tool", "tools": ["research_optimize"]}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
   "slowstoch": {"label": "SlowStoch Opt", "optimize": {"is": "todo", "step": "B1"}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
   "harsi": {"label": "HARSI Opt", "optimize": {"is": "todo", "step": "B1"}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
   "tva": {"label": "TVA Opt", "optimize": {"is": "todo", "step": "B1"}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
-  "roc": {"label": "ROC Opt", "optimize": {"is": "todo", "step": "B1"}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
+  "roc": {"label": "ROC Opt", "optimize": {"is": "tool", "tools": ["research_optimize"]}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
   "scanner": {"label": "Reversion Scanner", "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
   "z": {"label": "Z Optimizer", "optimize": {"is": "todo", "step": "B1"}, "evaluate": {"is": "todo", "step": "B3"}},
   "momentum": {"label": "Momentum", "optimize": {"is": "todo", "step": "B1"}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
@@ -531,8 +531,8 @@
   "POST /api/alerts/hits/read": {"is": "todo", "step": "A4"},
   "POST /api/alerts/run": {"is": "tool", "tools": ["run_now"]},
   "GET /api/alerts/runs/:id": {"is": "raw"},
-  "POST /api/alerts/try": {"is": "tool", "tools": ["run_screen", "ma_cross", "rsi_regime", "oscillators", "save_chart"]},
-  "GET /api/alerts/try/:key": {"is": "tool", "tools": ["run_screen", "ma_cross", "rsi_regime", "oscillators", "save_chart"]},
+  "POST /api/alerts/try": {"is": "tool", "tools": ["run_screen", "research_optimize", "save_chart"]},
+  "GET /api/alerts/try/:key": {"is": "tool", "tools": ["run_screen", "research_optimize", "save_chart"]},
   "GET /api/annotations": {"is": "tool", "tools": ["add_chart_note"]},
   "POST /api/annotations": {"is": "tool", "tools": ["add_chart_note"]},
   "DELETE /api/annotations/:id": {"is": "todo", "step": "A4"},
