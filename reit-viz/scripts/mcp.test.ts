@@ -713,6 +713,15 @@ function mountSite(app: express.Express) {
         const short = t.length > 1 ? [t[t.length - 1]] : [];
         return { matches: t.filter((x) => x.startsWith("A") || x.startsWith("T1")).slice(0, 3).map((x) => ({ ticker: x, date: "2026-12-24", values: "RSI(14)=28.4" })), checked: t.length - short.length, unchecked: short.map((ticker) => ({ ticker, reason: "only 12 bars" })), unreadable: short.length, latestBar: "2026-12-24" };
       },
+      // The Scanner's pairs mode: a workbook valuation on a pair is the first leg's ÷ the second's, read only where both
+      // legs carry the series (here AAA.X and DDD), and a pair it can't check is named by both legs, as the engine does.
+      "scanner-actions.runScan": () => {
+        const pairs = (a.pairs ?? []) as { ticker1: string; ticker2: string }[], c = a.conditions as string[], held = new Set(["AAA.X", "DDD"]);
+        const why = (p: { ticker1: string; ticker2: string }) => c.some((x) => x.includes("unreadable(")) ? "condition 1: unknown indicator unreadable"
+          : c.some((x) => x.includes("valuation(")) && !(held.has(p.ticker1) && held.has(p.ticker2)) ? `condition 1 (${c[0]}): ${held.has(p.ticker1) ? "second" : "first"} leg: no valuations: not a workbook name` : "";
+        const no = pairs.filter(why);
+        return { data: [], checked: pairs.length - no.length, unchecked: no.map((p) => ({ ticker: p.ticker1, ticker2: p.ticker2, reason: why(p) })) };
+      },
       "inbox-actions.listInboxNotifications": () => ({ notifications: [
         { id: 9, createdAt: "2026-12-24T21:00:00Z", source: "scheduler", alertId: "a1", alertName: "RSI low · AAA", ticker: "AAA", pair: "", stockName: "Alpha Realty", timeframe: "1d", conditions: [{ text: "rsi(14) < 30", timeframe: "", met: true, valuesText: "**28.4** vs **30**", readings: [] }], channelIds: [], starred: false, system: null, screen: null },
         { id: 7, createdAt: "2026-12-23T21:00:00Z", source: "scheduler", alertId: "a2", alertName: "Ratio", ticker: "AAA", pair: "AAA/BBB", stockName: "AAA/BBB", timeframe: "1wk", conditions: [], channelIds: [], starred: true, system: null, screen: null },
@@ -1835,16 +1844,28 @@ test("creating alerts needs the box ticked at sign-in, and makes what the Scanne
     { ...common, name: "RSI low · AAA.X", stockName: "Alpha Realty Inc", ticker: "AAA.X", ticker1: "", ticker2: "", exchange: "NYSE", country: "US", ratio: "No", isRatio: false },
     { ...common, name: "RSI low · AAA.X/BBB", stockName: "AAA.X/BBB", ticker: "AAA.X", ticker1: "AAA.X", ticker2: "BBB", exchange: "", country: "", ratio: "Yes", isRatio: true },
   ]);
-  // A test on a workbook valuation: an alert only where the engine could check it (the Scanner's dialog leaves the rest out too), and never on a pair.
+  // A test on a workbook valuation: an alert only where the engine could check it (the Scanner's dialog leaves the rest out too).
   saCalls.length = 0;
   const cheap = ["valuation(key='p_ffo_fy1') < 12"];
   const val = await writer.callTool({ name: "create_alerts", arguments: { tickers: ["AAA", "BBB", "OFF"], conditions: cheap, name_prefix: "Cheap" } }) as { content: { text: string }[] };
   assert.deepEqual(saCalls.find((c) => c.key === "alert-scan-actions.scanTickers")!.arg, { tickers: ["AAA", "BBB"], timeframe: "1d", conditions: cheap, logic: "AND", lookbackBars: 0 }, "asked of the names the alert database holds");
   assert.deepEqual(saCalls.find((c) => c.key === "scan-alert-actions.createScanAlerts")!.arg.map((x: { ticker: string }) => x.ticker), ["AAA.X"]);
   assert.deepEqual(JSON.parse(val.content[0].text).not_created, ["BBB: no valuation inputs for p_ffo_fy1", "OFF: not in the alert price database"]);
-  const valPair = await writer.callTool({ name: "create_alerts", arguments: { pairs: [["AAA", "BBB"]], conditions: cheap, name_prefix: "Cheap" } }) as { content: { text: string }[]; isError?: boolean };
-  assert.match(valPair.content[0].text, /can't be read on a pair/);
-  assert.equal(saCalls.filter((c) => c.key === "scan-alert-actions.createScanAlerts").length, 1, "nothing made for the pair");
+  // On a pair it is the first leg's valuation ÷ the second's: an alert only for a pair whose legs both carry the series.
+  saCalls.length = 0;
+  const relCheap = ["valuation(key='p_ffo_fy1') < 0.9"];
+  const valPair = await writer.callTool({ name: "create_alerts", arguments: { pairs: [["AAA", "BBB"], ["AAA", "DDD"], ["OFF", "BBB"]], conditions: relCheap, name_prefix: "Cheap vs" } }) as { content: { text: string }[]; isError?: boolean };
+  assert.ok(!valPair.isError, valPair.content[0].text);
+  assert.deepEqual(saCalls.find((c) => c.key === "scanner-actions.runScan")!.arg, { timeframe: 2, conditions: relCheap, combinationLogic: "AND", tickers: [], pairs: [{ ticker1: "AAA.X", ticker2: "BBB" }, { ticker1: "AAA.X", ticker2: "DDD" }], lookbackDays: 0 }, "the pairs the alert database holds, as the Scanner's pairs mode reads them");
+  assert.equal(saCalls.filter((c) => c.key === "alert-scan-actions.scanTickers").length, 0, "no leg is read alone");
+  assert.deepEqual(saCalls.find((c) => c.key === "scan-alert-actions.createScanAlerts")!.arg.map((x: { ticker1: string; ticker2: string; isRatio: boolean }) => [x.ticker1, x.ticker2, x.isRatio]), [["AAA.X", "DDD", true]]);
+  assert.deepEqual(JSON.parse(valPair.content[0].text).not_created, [`AAA/BBB: condition 1 (${relCheap[0]}): second leg: no valuations: not a workbook name`, "OFF/BBB: not in the alert price database"]);
+  // Groups: the valuation group is asked on its own bars; a pair it can't be read on gets no alert.
+  saCalls.length = 0;
+  const valGroups = await writer.callTool({ name: "create_alerts", arguments: { pairs: [["AAA", "BBB"]], groups: [{ timeframe: "weekly", conditions: relCheap }, { timeframe: "daily", conditions: ["rsi(14) < 40"] }], name_prefix: "Cheap vs" } }) as { content: { text: string }[] };
+  assert.deepEqual(saCalls.filter((c) => c.key === "scanner-actions.runScan").map((c) => [c.arg.timeframe, c.arg.conditions]), [[3, relCheap]]);
+  assert.deepEqual(JSON.parse(valGroups.content[0].text), { created: 0, not_created: [`AAA/BBB: condition 1 (${relCheap[0]}): second leg: no valuations: not a workbook name`] });
+  assert.equal(saCalls.filter((c) => c.key === "scan-alert-actions.createScanAlerts").length, 0, "nothing made for the pair");
   // Tests on several timeframes: the groups as the Scanner's dialog writes them, the alert on its quickest group's bars.
   saCalls.length = 0;
   await writer.callTool({ name: "create_alerts", arguments: { tickers: ["AAA"], groups: [{ timeframe: "weekly", conditions: ["rsi(14) < 40"] }, { timeframe: "daily", conditions: [" close > sma(50)"], logic: "OR" }], group_logic: "OR", name_prefix: "Two charts" } });
@@ -1910,6 +1931,17 @@ test("the tools that change something: only with the box ticked, each as the sit
   const renamed = (await run("edit_alert", { alert_id: "g1", name: "Renamed" })).data;
   assert.deepEqual([renamed.changed, renamed.alert.on, renamed.alert.only_when_it_changes], [["name"], "AAA.X/BBB", true]);
   assert.ok(!("triggerOnChange" in sent("alert-actions.updateAlert")[1].arg) && sent("alert-actions.updateAlert")[1].arg.mixedTimeframeParams.timeframe_groups.length === 1);
+  // A ratio alert's new tests are read on the pair itself, as its checks read them: a valuation needs both legs.
+  const ratio = { ...site.alerts.get("a1")!, alertId: "r1", name: "Ratio · AAA/BBB", stockName: "AAA.X/BBB", ticker1: "AAA.X", ticker2: "BBB", exchange: "", country: "", ratio: "Yes", isRatio: true };
+  site.alerts.set("r1", ratio);
+  saCalls.length = 0;
+  assert.match((await run("edit_alert", { alert_id: "r1", conditions: ["valuation(key='p_ffo_fy1') < 0.9"] })).error!, /couldn't read these tests on AAA\.X\/BBB: .*second leg: no valuations/);
+  assert.deepEqual(sent("scanner-actions.runScan").map((c) => [c.arg.timeframe, c.arg.pairs]), [[3, [{ ticker1: "AAA.X", ticker2: "BBB" }]]], "on the pair (not its first leg) and the alert's own weekly bars");
+  assert.equal(sent("alert-scan-actions.scanTickers").length + sent("alert-actions.updateAlert").length, 0, "nothing read alone, nothing saved");
+  site.alerts.set("r1", { ...ratio, ticker2: "DDD", stockName: "AAA.X/DDD" });
+  const relEdit = (await run("edit_alert", { alert_id: "r1", conditions: ["valuation(key='p_ffo_fy1') < 0.9"] })).data;
+  assert.deepEqual([relEdit.changed, sent("alert-actions.updateAlert")[0].arg.ticker2], [["conditions"], "DDD"]);
+  site.alerts.delete("r1");
   assert.match((await run("edit_alert", { alert_id: "zz", name: "x" })).error!, /no alert zz/);
 
   // ── pause_alerts: the Alerts page's own call, only for the alerts whose state changes ──
@@ -1967,14 +1999,21 @@ test("the tools that change something: only with the box ticked, each as the sit
   assert.match((await run("save_nightly_scan", { name: "None", conditions: ["close > 0"] })).error!, /give one of tickers, basket or pairs/);
   assert.match((await run("save_nightly_scan", { name: "Gone", conditions: ["close > 0"], tickers: ["OFF"] })).error!, /none of these is in the alert price database: OFF/);
   assert.equal(site.screens.length, 3, "a refused scan saves nothing");
-  // A scan on a workbook valuation keeps the names the engine could check it on, and says which it left out; never pairs.
+  // A scan on a workbook valuation keeps the names the engine could check it on, and says which it left out.
   saCalls.length = 0;
   const valScan = (await run("save_nightly_scan", { name: "Cheap office", conditions: ["valuation(key='p_ffo_fy1') < 12"], tickers: ["AAA", "BBB", "CCC"] })).data;
   assert.deepEqual([valScan.saved, valScan.scans, valScan.left_out_unchecked], [true, { names: 1 }, ["BBB: no valuation inputs for p_ffo_fy1", "CCC: no valuation inputs for p_ffo_fy1"]]);
   assert.deepEqual(site.screens.at(-1)!.spec.universe, { kind: "symbols", tickers: ["AAA.X"] });
   assert.deepEqual(site.screens.at(-1)!.config.editor.symbolList, "AAA.X");
   assert.deepEqual(sent("alert-scan-actions.scanTickers").map((c) => c.arg.tickers), [["AAA", "BBB", "CCC"], ["AAA", "BBB", "CCC"]], "read first, then every name asked");
-  assert.match((await run("save_nightly_scan", { name: "Cheap pairs", conditions: ["valuation(key='p_ffo_fy1') < 12"], pairs: [["AAA", "BBB"]] })).error!, /can't be read on a pair/);
+  // On pairs: the pairs whose legs both carry the series, read on the pairs themselves, the rest named as given.
+  saCalls.length = 0;
+  const valPairs = (await run("save_nightly_scan", { name: "Cheap pairs", conditions: ["valuation(key='p_ffo_fy1') < 0.9"], pairs: [["AAA", "BBB"], ["AAA", "DDD"]] })).data;
+  assert.deepEqual([valPairs.saved, valPairs.scans, valPairs.left_out_unchecked], [true, { pairs: 1 }, ["AAA/BBB: condition 1 (valuation(key='p_ffo_fy1') < 0.9): second leg: no valuations: not a workbook name"]]);
+  assert.deepEqual([site.screens.at(-1)!.spec.universe, site.screens.at(-1)!.config.editor.ratioGroupTickers], [{ kind: "pairs", pairs: [{ ticker1: "AAA.X", ticker2: "DDD" }] }, "AAA.X, DDD"]);
+  assert.deepEqual([sent("scanner-actions.runScan").map((c) => c.arg.pairs.length), sent("alert-scan-actions.scanTickers").length], [[2], 0], "read on the pairs, never a leg alone");
+  assert.match((await run("save_nightly_scan", { name: "Cheap pairs nowhere", conditions: ["valuation(key='p_ffo_fy1') < 0.9"], pairs: [["AAA", "BBB"], ["CCC", "DDD"]] })).error!, /couldn't check this valuation on any of the pairs: .*(second|first) leg/);
+  assert.equal((await run("delete_nightly_scan", { id: valPairs.id })).data.deleted.name, "Cheap pairs");
   assert.match((await run("save_nightly_scan", { name: "Cheap nowhere", conditions: ["valuation(key='p_ffo_fy1') < 12"], tickers: ["BBB", "CCC"] })).error!, /couldn't read these tests|couldn't check this valuation on any of the names/);
   assert.deepEqual((await run("delete_nightly_scan", { id: valScan.id })).data.deleted.name, "Cheap office");
   assert.equal(site.screens.length, 3);

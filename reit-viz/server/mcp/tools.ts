@@ -12,7 +12,7 @@ import { fromWire, toWire } from "@shared/stockAlertsWire";
 import catalog from "@shared/indicatorCatalog.json";
 import { JOB_PAGE_CHARS, type JobStore } from "./jobs";
 import { WRITE_SCOPE } from "./oauth";
-import { readsValuation, siteReadTools, siteWriteTools, uncheckedNames, type Kit } from "./siteTools";
+import { pairScan, readsValuation, siteReadTools, siteWriteTools, uncheckedNames, type Kit } from "./siteTools";
 
 // ─── What the tools are given ────────────────────────────────────────────────
 
@@ -858,7 +858,7 @@ export function buildTools(d: ToolDeps): ToolDef[] {
       description: [
         "Create one alert per stock, or per long/short pair, on the site: each is checked at every close of its exchange and, when its tests pass, posts to the Inbox and to Discord as the site's own alerts do.",
         "Tests are engine comparisons, the strings a screen takes: `conditions` on one `timeframe`, or `groups` (one list of tests per timeframe, joined by `group_logic`) for an alert that reads several charts, checked at the quickest one's close. An alert the site already has (same name or pair, timeframe and tests) is skipped. Up to 50 a call, 20 when hourly.",
-        "A test on a workbook valuation (`valuation(key='…')`) makes alerts only for the names the engine could check it on, as the Scanner's own dialog does, and names the rest with why; none on a pair.",
+        "A test on a workbook valuation (`valuation(key='…')`) makes alerts only for the names and pairs the engine could check it on, as the Scanner's own dialog does, and names the rest with why. On a pair it is the first leg's valuation ÷ the second's (a relative multiple, so 0.9 is 10% cheaper), read only where both legs carry the series.",
         "Screen the same tests first to see what would fire now, and tell the person what will be created before calling this.",
       ].join(" "),
       inputSchema: {
@@ -900,14 +900,17 @@ export function buildTools(d: ToolDeps): ToolDef[] {
       const prefix = a.name_prefix.trim();
       const skipped: string[] = [];
       const inputs: Record<string, unknown>[] = [];
-      // A valuation the engine can't read on a name is no data on every check: those names get no alert
-      // (viz/scan-alerts.ts withoutUnchecked), and a pair never reads one.
+      // A valuation the engine can't read on a name or pair is no data on every check: those get no alert
+      // (viz/scan-alerts.ts withoutUnchecked). On a pair it reads only where both legs carry the series.
       const valuation = readsValuation(tests);
-      if (valuation && pairs.length) throw new Error("a test on a workbook valuation can't be read on a pair: the alert engine reads valuation(…) on a single workbook name only");
-      const why = new Map<string, string>();
+      const why = new Map<string, string>(), pairWhy = new Map<string, string>();
+      const heldPairs = pairs.filter(([x, y]) => symbol.has(x) && symbol.has(y)).map(([x, y]) => ({ ticker1: symbol.get(x)!, ticker2: symbol.get(y)! }));
       // Asked group by group: each list of tests on its own bars.
       const asks = groups.length ? groups.filter((g) => readsValuation(g.conditions)).map((g) => ({ tests: g.conditions, logic: g.logic, tf: SCAN_TF[g.timeframe] })) : [{ tests: flat, logic: a.logic, tf: SCAN_TF[a.timeframe] }];
-      if (valuation) for (const q of asks) for (const u of await uncheckedNames(sa, api, singles.filter((t) => symbol.has(t)), q.tests, q.logic, q.tf)) why.set(upper(u.ticker), u.reason);
+      if (valuation) for (const q of asks) {
+        for (const u of await uncheckedNames(sa, api, singles.filter((t) => symbol.has(t)), q.tests, q.logic, q.tf)) why.set(upper(u.ticker), u.reason);
+        if (heldPairs.length) for (const u of (await pairScan(sa, api, heldPairs, q.tests, q.logic, q.tf)).unchecked) pairWhy.set(`${u.ticker}/${u.ticker2}`, u.reason);
+      }
       for (const t of singles) {
         const s = symbol.get(t), row = s ? info.get(s) : undefined;
         if (!s || !row) { skipped.push(`${t}: not in the alert price database`); continue; }
@@ -917,6 +920,7 @@ export function buildTools(d: ToolDeps): ToolDef[] {
       for (const [x, y] of pairs) {
         const s1 = symbol.get(x), s2 = symbol.get(y);
         if (!s1 || !s2) { skipped.push(`${x}/${y}: not in the alert price database`); continue; }
+        if (pairWhy.has(`${s1}/${s2}`)) { skipped.push(`${x}/${y}: ${pairWhy.get(`${s1}/${s2}`)}`); continue; }
         inputs.push({ ...base, name: `${prefix} · ${s1}/${s2}`.slice(0, 200), stockName: `${s1}/${s2}`, ticker: s1, ticker1: s1, ticker2: s2, exchange: "", country: "", ratio: "Yes", isRatio: true });
       }
       if (!inputs.length) return { created: 0, not_created: skipped };

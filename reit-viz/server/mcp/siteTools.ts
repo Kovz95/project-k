@@ -18,6 +18,7 @@ import { TREND_TEMPLATE_DEFAULTS, type TrendFrame, type TrendTemplateParams } fr
 import { MA_CROSS_DEFAULTS, MA_CROSS_PRESETS, MA_TYPES, maCrossTimeframe } from "@/lib/maCrossDefaults";
 import { FORWARD_HORIZONS } from "@/lib/forwardReturns";
 import { AFTER_H, AFTER_LABEL, DRIVERS, REGIME_PRESETS, driverOf, normalizeSpec as normalizeRegimeSpec, specLabel, stateNames, type DriverId } from "@shared/macroRegimes";
+import { Timeframe } from "../stockAlerts/gen/price/v1/price";
 import type { Api, ApiAnswer, Ctx, OwnHistory, ToolDef, ToolDeps } from "./tools";
 
 /** What tools.ts lends: its `tool` (which registers one) and the helpers its own tools use. */
@@ -95,7 +96,8 @@ export const newListBody = (id: string, name: string, tickers: string[], now: nu
 });
 
 /** A scan or alert that reads a workbook valuation (viz/scan-alerts.ts scanReadsValuation): only a workbook name that
- *  carries the series can be checked, the engine refuses it on a pair, and a name it can't check reads no data. */
+ *  carries the series can be checked (on a pair, both legs: it is the first leg's valuation ÷ the second's), and a
+ *  name or pair it can't check reads no data. */
 export const readsValuation = (conditions: string[]): boolean => conditions.some((c) => /\bvaluation\s*\(/i.test(c));
 /** The names the engine couldn't check these tests on, with why, asked of the site's scan 1,000 names a call. The
  *  Scanner's dialog leaves them out of a valuation scan's alerts and nightly scan (`withoutUnchecked`): so do the tools. */
@@ -106,6 +108,27 @@ export async function uncheckedNames(sa: Kit["sa"], api: Api, names: string[], c
     out.push(...r.unchecked);
   }
   return out;
+}
+/** The engine's timeframe for the site's scan spelling: the Scanner's own action (scanner-actions.runScan) takes it. */
+const ENGINE_TF: Record<string, Timeframe> = { "1h": Timeframe.TIMEFRAME_HOURLY, "1d": Timeframe.TIMEFRAME_DAILY, "1wk": Timeframe.TIMEFRAME_WEEKLY, "1mo": Timeframe.TIMEFRAME_MONTHLY };
+/** These tests on pairs (each leg's alert symbol), as the Scanner's pairs mode reads them, 1,000 pairs a call: how many
+ *  pairs the engine checked them on, and the ones it couldn't, by both legs, with why. A valuation reads on a pair only
+ *  where both legs carry the series; the Scanner's dialog leaves the rest out of a valuation scan's alerts and nightly
+ *  scan (`withoutUnchecked`, by `ticker2`), and so do the tools. */
+export async function pairScan(sa: Kit["sa"], api: Api, pairs: { ticker1: string; ticker2: string }[], conditions: string[], logic: string, timeframe: string): Promise<{ checked: number; unchecked: { ticker: string; ticker2: string; reason: string }[] }> {
+  const tf = ENGINE_TF[timeframe];
+  if (tf === undefined) throw new Error(`no such timeframe: ${timeframe}`);
+  let checked = 0;
+  const unchecked: { ticker: string; ticker2: string; reason: string }[] = [];
+  for (let i = 0; i < pairs.length; i += 1000) {
+    const r = await sa<{ data?: unknown[]; checked?: number; unchecked?: { ticker: string; ticker2?: string; reason: string }[]; error?: string }>(
+      api, "scanner-actions", "runScan", [{ timeframe: tf, conditions, combinationLogic: logic, tickers: [], pairs: pairs.slice(i, i + 1000), lookbackDays: 0 }]);
+    // The action answers a failed scan as { error }: an error here too, never "every pair checked".
+    if (typeof r?.error === "string" || !Array.isArray(r?.data)) throw new Error(`the alert engine's pair scan: ${r?.error ?? "no answer"}`);
+    checked += r.checked ?? 0;
+    for (const u of r.unchecked ?? []) unchecked.push({ ticker: u.ticker, ticker2: u.ticker2 ?? "", reason: u.reason });
+  }
+  return { checked, unchecked };
 }
 /** A portfolio row that is viz's copy of one of its own lists (server/lists/copy.ts): it carries the list's id, or
  *  one of the Book's three. The rest are the alert app's own, not imported yet. */
@@ -1865,6 +1888,12 @@ export function siteWriteTools(k: Kit): void {
     const r = await sa<{ checked: number; unchecked: { ticker: string; reason: string }[] }>(api, "alert-scan-actions", "scanTickers", [{ tickers: names.slice(0, 5), timeframe, conditions, logic, lookbackBars: 0 }]);
     if (!r.checked) throw new Error(`the alert engine couldn't read these tests (tried on ${names.slice(0, 5).join(", ")}): ${r.unchecked[0]?.reason ?? "no answer"}`);
   };
+  /** The same for a ratio alert, on the pair itself: what a leg alone reads isn't what the pair reads (a valuation on a
+   *  pair needs both legs to carry the series). */
+  const readableOnPair = async (pair: { ticker1: string; ticker2: string }, conditions: string[], logic: string, timeframe: string): Promise<void> => {
+    const r = await pairScan(sa, api, [pair], conditions, logic, timeframe);
+    if (!r.checked) throw new Error(`the alert engine couldn't read these tests on ${pair.ticker1}/${pair.ticker2}: ${r.unchecked[0]?.reason ?? "no answer"}`);
+  };
 
   tool("edit_alert", {
     title: "Edit an alert",
@@ -1911,8 +1940,11 @@ export function siteWriteTools(k: Kit): void {
       if (logicChange) changed.push("logic");
     }
     if (!changed.length) throw new Error("nothing to change: what was given is what the alert already holds");
-    // New tests, or the same ones on other bars: the engine reads them on the alert's own stock (a pair's first leg) first.
-    if ((testsChange || changed.includes("timeframe")) && (newTests ?? tests)) await readable([old.isRatio ? old.ticker1 : old.ticker], newTests ?? tests!, logic, timeframe);
+    // New tests, or the same ones on other bars: the engine reads them on the alert's own stock, or its pair, first.
+    if ((testsChange || changed.includes("timeframe")) && (newTests ?? tests)) {
+      if (old.isRatio) await readableOnPair({ ticker1: old.ticker1, ticker2: old.ticker2 }, newTests ?? tests!, logic, timeframe);
+      else await readable([old.ticker], newTests ?? tests!, logic, timeframe);
+    }
     const saved = await sa<Alert | null>(api, "alert-actions", "updateAlert", [next]);
     if (!saved) throw new Error("the alert service didn't answer with the saved alert");
     return { changed, alert: { id: saved.alertId, name: saved.name, on: on(saved), timeframe: saved.timeframe, logic: saved.combinationLogic || undefined, conditions: flat(saved) ?? saved.conditions, only_when_it_changes: !!saved.triggerOnChange } };
@@ -1971,7 +2003,7 @@ export function siteWriteTools(k: Kit): void {
     description: [
       "Save a scan that the site runs every night after the close, as the Scanner's own \"Create alerts…\" does: one saved scan over a list, which posts the names (or pairs) that newly pass to the Inbox, never to Discord. Use it for a list too long for one alert each.",
       "Tests are engine comparisons, as screen takes them, and are read by the engine first. The list is `tickers`, a saved `basket` (as its names are today) or `pairs`; names the alert price database doesn't hold are left out and named.",
-      "A scan that reads a workbook valuation (`valuation(key='…')`) keeps only the names the engine could check it on, as the Scanner's own dialog does, and names the rest with why; it can't be saved on pairs.",
+      "A scan that reads a workbook valuation (`valuation(key='…')`) keeps only the names or pairs the engine could check it on, as the Scanner's own dialog does, and names the rest with why. On a pair it is the first leg's valuation ÷ the second's (a relative multiple, so 0.9 is 10% cheaper), read only where both legs carry the series.",
       "Its first run only notes who passes already. It shows on Nightly Screens, where it can be switched off (set_nightly_scan) or deleted.",
     ].join(" "),
     inputSchema: {
@@ -2002,10 +2034,10 @@ export function siteWriteTools(k: Kit): void {
     const pairs = legs.filter(([x, y]) => symbol.has(x) && symbol.has(y)).map(([x, y]) => ({ ticker1: symbol.get(x)!, ticker2: symbol.get(y)! })).filter((p) => !seen.has(`${p.ticker1}/${p.ticker2}`) && !!seen.add(`${p.ticker1}/${p.ticker2}`));
     if (!tickers.length && !pairs.length) throw new Error(`none of these is in the alert price database: ${missing.slice(0, 20).join(", ")}`);
     const valuation = readsValuation(conditions);
-    if (valuation && pairs.length) throw new Error("a test on a workbook valuation can't be read on a pair: the alert engine reads valuation(…) on a single workbook name only");
-    // Asked by the site's own tickers, which the scan turns into alert symbols itself.
+    // Asked by the site's own tickers, which the scan turns into alert symbols itself. A valuation on pairs is read
+    // on the pairs themselves below: a first leg alone would say nothing of the second.
     const held = singles.filter((t) => symbol.has(t));
-    await readable(legs.length ? [...new Set(legs.filter(([x, y]) => symbol.has(x) && symbol.has(y)).map(([x]) => x))] : held, conditions, a.logic, timeframe);
+    if (!(valuation && pairs.length)) await readable(legs.length ? [...new Set(legs.filter(([x, y]) => symbol.has(x) && symbol.has(y)).map(([x]) => x))] : held, conditions, a.logic, timeframe);
     // A valuation scan: the names it couldn't be checked on would read no data every night, so they are left out
     // (viz/scan-alerts.ts withoutUnchecked, which the Scanner's dialog applies before it saves).
     const unchecked = valuation ? await uncheckedNames(sa, api, held, conditions, a.logic, timeframe) : [];
@@ -2014,6 +2046,18 @@ export function siteWriteTools(k: Kit): void {
       for (let i = tickers.length - 1; i >= 0; i--) if (out.has(tickers[i])) tickers.splice(i, 1);
       if (!tickers.length) throw new Error(`the alert engine couldn't check this valuation on any of the names: ${unchecked[0].reason}`);
     }
+    // The same for pairs (the Scanner's pairs mode), named back in the site's tickers.
+    const pairsOut = valuation && pairs.length ? await pairScan(sa, api, pairs, conditions, a.logic, timeframe) : null;
+    const asGiven = new Map(legs.map(([x, y]) => [`${symbol.get(x)}/${symbol.get(y)}`, `${x}/${y}`]));
+    if (pairsOut) {
+      const out = new Set(pairsOut.unchecked.map((u) => `${u.ticker}/${u.ticker2}`));
+      for (let i = pairs.length - 1; i >= 0; i--) if (out.has(`${pairs[i].ticker1}/${pairs[i].ticker2}`)) pairs.splice(i, 1);
+      if (!pairs.length || !pairsOut.checked) throw new Error(`the alert engine couldn't check this valuation on any of the pairs: ${pairsOut.unchecked[0]?.reason ?? "no answer"}`);
+    }
+    const leftOut = [
+      ...unchecked.map((u) => `${u.ticker}: ${u.reason}`),
+      ...(pairsOut?.unchecked ?? []).map((u) => `${asGiven.get(`${u.ticker}/${u.ticker2}`) ?? `${u.ticker}/${u.ticker2}`}: ${u.reason}`),
+    ];
     // What the Scanner's dialog saves (viz/scan-alerts.ts scanAlertSpec, scan-alert-reopen.tsx ScanAlertConfig): the
     // scan the nightly run repeats, and the Scanner's settings so the Inbox card reopens it there.
     const question = { timeframe, mixed: false, conditions, combinationLogic: a.logic, groups: [{ timeframe, conditions, logic: a.logic }], groupLogic: "AND", lookbackDays: a.lookback_bars };
@@ -2030,7 +2074,7 @@ export function siteWriteTools(k: Kit): void {
     return {
       saved: true, id: made.id, name: made.name, scans: pairs.length ? { pairs: pairs.length } : { names: tickers.length },
       ...(missing.length ? { not_in_alert_database: missing } : {}),
-      ...(unchecked.length ? { left_out_unchecked: unchecked.map((u) => `${u.ticker}: ${u.reason}`) } : {}),
+      ...(leftOut.length ? { left_out_unchecked: leftOut } : {}),
       runs: "every night after the close; the first run only notes who passes already",
       ...(pairs.length ? { on_the_scanner: "its card reopens the Scanner with these legs as one ratio group (every pair among them); the nightly run keeps to the pairs given" } : {}),
     };

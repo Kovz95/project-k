@@ -608,7 +608,8 @@ setup, tags, the alert database's listings, the data's health, and any page's GE
   the page's own pure module (`computePeerDelta`), never written again.
 - A saved list is edited in viz (`/api/baskets`, which keeps the list's own fields), never through its copy in the
   alert app (`isListCopy`): `edit_list` and `saved_lists` tell the two apart. A valuation scan's alerts and nightly
-  scan leave out the names the engine couldn't check, as the Scanner's dialog does (`uncheckedNames`).
+  scan leave out the names and pairs the engine couldn't check, as the Scanner's dialog does (`uncheckedNames`,
+  `pairScan`: on a pair it is leg A's valuation ÷ leg B's), and `edit_alert` reads a ratio alert's tests on the pair.
 - `run_now` presses a page's own "Run now" (Daily Ranks, Nightly Screens, Direction Ranks, Chart says, the Setups
   log, Vs models): a write, because a Nightly Screens run posts to the Inbox. `run_screen` is a read: it tries one
   screen (a saved one, or the Trend Template on names given) and nothing is stored or posted. A spec it builds is

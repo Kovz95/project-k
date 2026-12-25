@@ -232,8 +232,10 @@ With `viz:write`:
   keeps members and pairs apart too.
 - **A valuation scan** (`valuation(key='…')` in a test): `save_nightly_scan` and `create_alerts` ask the engine about
   every name and leave out the ones it couldn't check, naming each with the reason, as the Scanner's dialog does
-  (`withoutUnchecked`); a name the engine can't read a valuation on is no data on every check. Neither takes one on
-  pairs: the engine refuses a valuation on a ratio.
+  (`withoutUnchecked`); a name the engine can't read a valuation on is no data on every check. On pairs (since
+  2026-12-25) it is the first leg's valuation ÷ the second's, read only where both legs carry the series: the tools
+  ask the Scanner's pairs mode (`pairScan`, `scanner-actions.runScan` with `pairs`) and leave out each pair it
+  couldn't check, named as given. `edit_alert` reads a ratio alert's new tests on the pair itself, not its first leg.
 - **`save_list`** makes a list as the Lists page does (`newListBody`, held to `lists-model.newList`; a new id, market-cap
   weights, no pairs, Discord off), with first members the site can chart. A rename or a change of pairs sends the
   stored list whole with that one field changed. Pairs keep their leg order and a pair is there once (`normalizePair`).

@@ -300,7 +300,9 @@ shared list for portfolios and baskets". This is the plan only: nothing in it is
   engine's ratio against a copy of `ratioSeries` on legs with their own days, holes, losses and B at 0), `./alert`,
   `./apps/grpc/price_service` (`TestValuationSeriesOnARatio`, `TestRatioValuationInTheScanAndHistory`); viz's
   `valuation-conditions`, `valuation-inputs` and `scan-alerts`.
-- **Not done:** the MCP connector's pair tools still refuse a workbook valuation on a pair.
+- **The MCP connector** (2026-12-25, after V4): `create_alerts` and `save_nightly_scan` take a valuation on pairs,
+  leaving out each pair the engine couldn't check (the Scanner's pairs mode, `pairScan`), and `edit_alert` reads a
+  ratio alert's tests on the pair.
 - **Live (PR #179, 2026-12-25 08:55 UTC).** `what=valuation action=alerts` passes 14 of 14:
   - the single names as before (4,311,512 of 4,311,512 days);
   - 40 sampled pairs, 702 series, the engine's ratio equal to viz's on 2,126,432 of 2,126,432 days (worst relative
