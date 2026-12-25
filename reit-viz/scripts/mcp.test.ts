@@ -17,7 +17,7 @@ import { hashPassword, installAuth, SESSION_COOKIE } from "../server/auth";
 import { engineLine, installMcp, MCP_OPEN_PATHS, publicOrigin } from "../server/mcp";
 import { ACCESS_S, CLAUDE_REDIRECTS, GrantStore, ROTATION_GRACE_S, redirectAllowed, sign, unsign } from "../server/mcp/oauth";
 import { apiGetRefusal, CHART_SAYS_PARTS, cheaperWhen, defaultMetrics, MAX_CHARS, operandReadings, ownHistory, toPeriod, type Bars } from "../server/mcp/tools";
-import { BOOK_PREF, BREADTH_MAS, changeBook, DIRECTION_CHARTS, NIGHTLY_SCAN, NO_SCAN_FILTERS } from "../server/mcp/siteTools";
+import { BOOK_PREF, BREADTH_MAS, changeBook, DIRECTION_CHARTS, marketDay, NIGHTLY_SCAN, NO_SCAN_FILTERS } from "../server/mcp/siteTools";
 import { DIR_PARTS } from "../client/src/lib/absDirection";
 import { DIR_TFS } from "../client/src/lib/directionRank";
 import { defaultStockDatabaseFilters } from "../client/src/stock-alerts/app/database/stock/_components/types";
@@ -141,6 +141,12 @@ test("the Book after an edit: one side a name, sizes and notes kept, and the cha
   assert.deepEqual(stored.longs, [{ t: "AAA", w: 5, note: "core", at: "2026-11-02" }], "what was read isn't changed in place");
   const empty = changeBook(null, { side: "short", add: ["AAA"], remove: [], note: "hedge" }, "2026-12-24", 1);
   assert.deepEqual(empty.book.shorts, [{ t: "AAA", w: null, note: "hedge", at: "2026-12-24" }]);
+});
+
+test("the earnings calendar's today is New York's day, not UTC's", () => {
+  assert.equal(marketDay(new Date("2026-12-25T04:05:00Z")), "2026-12-24", "11:05 PM in New York is still the 24th");
+  assert.equal(marketDay(new Date("2026-12-25T05:30:00Z")), "2026-12-25");
+  assert.equal(marketDay(new Date("2026-07-02T03:30:00Z")), "2026-07-01", "summer time too");
 });
 
 test("the address in the metadata is the request's own, or MCP_PUBLIC_URL's", () => {
@@ -273,6 +279,8 @@ function mountSite(app: express.Express) {
     res.json({ symbol: req.params.symbol, fmpSymbol: req.params.symbol, timingPending: false, fetchedAt: 1, rows: req.params.symbol !== "AAA" ? [] : [
       { date: "2026-02-10", time: "amc", epsActual: 1, epsEstimated: 0.9, revenueActual: 100e6, revenueEstimated: 99e6 }, { date: "2026-05-05", time: "amc", epsActual: 1.1, epsEstimated: 1.15, revenueActual: 110e6, revenueEstimated: 112e6 },
       { date: "2026-08-04", time: null, epsActual: 1.23456789, epsEstimated: null, revenueActual: 123456789.123, revenueEstimated: null },
+      // As the site's history holds them: the reports still to come, with estimates only.
+      { date: "2027-05-04", time: null, epsActual: null, epsEstimated: 1.4, revenueActual: null, revenueEstimated: 130e6 }, { date: "2027-02-09", time: "amc", epsActual: null, epsEstimated: 1.3, revenueActual: null, revenueEstimated: 125e6 },
     ] });
   });
   app.get("/api/dividend-history/:symbol", (req, res) => void res.json({ symbol: req.params.symbol, fmpSymbol: req.params.symbol, fetchedAt: 1, ...(req.params.symbol === "NOKEY" ? { noKey: true } : {}), rows: req.params.symbol !== "AAA" ? [] : [
@@ -911,7 +919,7 @@ test("earnings_calendar, earnings_history and dividends", async () => {
   assert.deepEqual(h.AAA, { prints: 3, rows: [
     { date: "2026-05-05", time: "amc", eps: 1.1, eps_estimate: 1.15, revenue: 110000000, revenue_estimate: 112000000 },
     { date: "2026-08-04", time: null, eps: 1.23457, eps_estimate: null, revenue: 123456789, revenue_estimate: null },
-  ] });
+  ], next: { date: "2027-02-09", time: "amc", eps_estimate: 1.3, revenue_estimate: 125000000 } }, "a report still to come isn't a past print: the nearest one is `next`");
   assert.deepEqual(h.NOPE, { prints: 0, note: "no prints on file for this name" });
   assert.deepEqual(h.ERR, { error: "earnings-history failed" });
   assert.match((await call("earnings_history", { tickers: Array.from({ length: 11 }, (_, i) => `T${i}`) })).error!, /at most 10 tickers a call .* use start_job for up to 100/);
