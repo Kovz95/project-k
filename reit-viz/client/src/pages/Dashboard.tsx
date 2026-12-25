@@ -33,6 +33,7 @@ import { isBasketTicker, extractBasketId } from "@/lib/basketUtils";
 import { fetchBasketOhlcFor, basketOhlcField, basketWeightedMetricSeries, BASKET_PRICE_METRICS } from "@/lib/basketMetricSeries";
 import type { BasketOhlcResult } from "@/lib/basketOhlc";
 import { getRerateMetric, LOOKBACKS } from "@/lib/valuationRerate";
+import { CHART_CONFIG_DEFAULTS, LAYOUT_DEFAULT, viewPaneLabel, viewSeriesId, viewSeriesLabel } from "@/lib/chartViewLayout";
 import { buildRerateSeries } from "@/lib/valuationRerateSeries";
 
 export interface CustomChartView {
@@ -520,11 +521,7 @@ export default function Dashboard() {
   const extraMetricsRef = useRef<string[]>([]);
   const [panes, setPanes] = useState<PaneInfo[]>([]);
   const [activeTicker, setActiveTicker] = useState<string | null>(null);
-  const [chartConfig, setChartConfig] = useState<ChartConfig>({
-    chartType: "candlestick",
-    showVolume: false,
-    gridProminence: "normal",
-  });
+  const [chartConfig, setChartConfig] = useState<ChartConfig>({ ...CHART_CONFIG_DEFAULTS });
   const [crosshairTime, setCrosshairTime] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<string>(DEFAULT_VIEW);
   const [isLoadingView, setIsLoadingView] = useState(false);
@@ -587,7 +584,7 @@ export default function Dashboard() {
   );
 
   // Workspace tracking (manual save/load only — autosave handled by AutoSaveManager)
-  const [layoutMode, setLayoutMode] = useState<GridLayout>("1x1");
+  const [layoutMode, setLayoutMode] = useState<GridLayout>(LAYOUT_DEFAULT);
   // Per-pane indicator state (lifted here for workspace persistence)
   const [indicatorsMap, setIndicatorsMap] = useState<Record<number, any>>({});
   // Per-pane color-by-metric state (lifted here for workspace persistence)
@@ -1415,10 +1412,10 @@ export default function Dashboard() {
           const paneId = nextPaneId++;
           newPanes.push({
             id: paneId,
-            label: `${tName} \u2014 ${r.metric === "close" ? "Price" : r.metric}`,
+            label: viewPaneLabel(tName, r.metric),
             ticker,
           });
-          const seriesId = `${ticker}:${r.metric}:${nextSeriesSeq++}`;
+          const seriesId = viewSeriesId(ticker, r.metric, nextSeriesSeq++);
           // Look up previous styling by ticker:metric (ignoring sequence suffix)
           const baseKey = `${ticker}:${r.metric}`;
           const existing = prevSeriesMap.get(baseKey) || Array.from(prevSeriesMap.values()).find(s => s.ticker === ticker && s.metric === r.metric);
@@ -1439,7 +1436,7 @@ export default function Dashboard() {
             paneIndex: paneId,
             data: r.data,
             visible: true,
-            label: `${tName} - ${r.metric}`,
+            label: viewSeriesLabel(tName, r.metric),
           });
         }
 

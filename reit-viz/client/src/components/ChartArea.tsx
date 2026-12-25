@@ -39,7 +39,7 @@ import { listedBaskets, isAutoBasketId } from "@/lib/autoBaskets";
 import { resolveRatioLeg, matchBasketsByName } from "@/lib/ratioLegSearch";
 import type { TickerMeta } from "@shared/schema";
 import type { ActiveIndicators, ChartPaneHandle, DrawingSpec } from "./ChartPane";
-import { parseSubChartKey, getInstances, setInstances, effGroup, textOf } from "@/lib/indicatorInstances";
+import { parseSubChartKey, getInstances, setInstances, effGroup } from "@/lib/indicatorInstances";
 import type { IChartApi } from "lightweight-charts";
 import ChartPane, { gridColorFor, withSubTransform, type SubTransformSetting } from "./ChartPane";
 import { useResolvedTheme } from "@/lib/theme";
@@ -103,10 +103,9 @@ import {
 import { Button } from "@/components/ui/button";
 import { DrawToolControls, RangeButtons } from "@/components/DrawToolbar";
 import { consumeResearchOrigin, goBackToResearch } from "@/lib/researchReturn";
-import { consumeIndicatorHandoff, writeIndicatorHandoff, handoffSeriesLabel, flagSetting } from "@/lib/chartIndicatorHandoff";
-import { getMaLines, setMaLines, MA_KEYS, type MaKey } from "./ChartPane";
+import { consumeIndicatorHandoff, writeIndicatorHandoff, handoffSeriesLabel } from "@/lib/chartIndicatorHandoff";
+import { applyHandoffIndicators } from "@/lib/handoffApply";
 import { nextIid } from "@/lib/indicatorInstances";
-import { ALERT_EXPR_ID, ALERT_EXPR_PRICE_ID } from "@/lib/indicatorRegistry";
 import { closeRatioPair } from "@/lib/ratioCandles";
 import { requestOverlaySource, withoutOverlay } from "@/lib/indicatorLines";
 import { Input } from "@/components/ui/input";
@@ -1323,63 +1322,9 @@ export default function ChartArea({
       else console.warn(`[ChartArea] research indicator hand-off for ${upper} dropped: no close pane after ${retries} renders`);
       return;
     }
-    let ind: ActiveIndicators = { ...(indicatorsMapRef.current[target.id] ?? {}) };
-    let applied = 0;
-    const labels: string[] = [];
-    for (const d of handoff.indicators) {
-      try {
-        if (d.kind === "ma") {
-          if (!(MA_KEYS as readonly string[]).includes(d.maType) || !(d.period > 0)) continue;
-          const key = d.maType as MaKey;
-          const f = d.freq === "weekly" || d.freq === "monthly" ? d.freq : "chart";
-          const lines = getMaLines(ind, key);
-          if (!lines.some((l) => l.p === d.period && (l.f ?? "chart") === f)) lines.push({ p: d.period, f });
-          ind = setMaLines(ind, key, lines);
-          labels.push(`${key.toUpperCase()} ${d.period}${f === "chart" ? "" : f === "weekly" ? "W" : "M"}`);
-          applied++;
-        } else if (d.kind === "fractalLines") {
-          // Fractal Trendline Backtest row → the pane's Fractal Trendlines, optionally as of the row's cross date.
-          const n = Number.isFinite(d.n) && d.n >= 2 && d.n <= 100 ? Math.round(d.n) : 10;
-          const timeframe = d.timeframe === "weekly" || d.timeframe === "monthly" ? d.timeframe : "daily";
-          ind = { ...ind, fractalLines: { n, timeframe, ...(d.anchorDate ? { anchorDate: d.anchorDate } : {}) } };
-          labels.push(`Fractal TL n${n}${timeframe === "daily" ? "" : timeframe === "weekly" ? " W" : " M"}${d.anchorDate ? ` @ ${d.anchorDate}` : ""}`);
-          applied++;
-        } else if (d.kind === "autoTrendlines") {
-          const cfg = { ...(ind.autoTrendlineCfg ?? {}) };
-          if (d.pivotPeriod && d.pivotPeriod !== 20) cfg.pivotPeriod = d.pivotPeriod;
-          if (d.pivotCount && d.pivotCount !== 3) cfg.pivotCount = d.pivotCount;
-          if (d.anchorDate) cfg.anchorDate = d.anchorDate; else delete cfg.anchorDate;
-          ind = { ...ind, autoTrendlines: true, autoTrendlineCfg: Object.keys(cfg).length ? cfg : undefined };
-          labels.push(`Trendlines v2${d.anchorDate ? ` @ ${d.anchorDate}` : ""}`);
-          applied++;
-        } else if (d.kind === "flag") {
-          // A switch (VWAP 20, Fibonacci 252, Heikin-Ashi) draws on the pane's own bars: it has no weekly or monthly form.
-          if (d.freq === "weekly" || d.freq === "monthly") continue;
-          const { value, label, also } = flagSetting(d.field, d.params);
-          ind = { ...ind, ...also, [d.field]: value };
-          labels.push(label);
-          applied++;
-        } else {
-          const key = d.kind === "builtin" ? d.key : d.id;
-          const params: Record<string, number> = {};
-          for (const [k, v] of Object.entries(d.params ?? {})) if (typeof v === "number" && Number.isFinite(v)) params[k] = v;
-          const freq = d.freq === "weekly" || d.freq === "monthly" ? d.freq : undefined;
-          // A registry def's text settings (the Alert indicator's expression) come as they are, like its numbers.
-          const text = d.kind === "registry" ? textOf(d.text) : undefined;
-          const list = getInstances(ind, key);
-          const same = (i: { params: Record<string, number | number[]>; text?: Record<string, string>; freq?: string }) =>
-            (i.freq ?? undefined) === freq && Object.entries(params).every(([k, v]) => { const pv = i.params[k]; return (Array.isArray(pv) ? pv[0] : pv) === v; })
-            && Object.entries(text ?? {}).every(([k, v]) => i.text?.[k]?.trim() === v.trim());
-          if (!list.some(same)) list.push({ iid: nextIid(list), params, ...(text ? { text } : {}), ...(freq ? { freq } : {}) });
-          ind = setInstances(ind, key, list);
-          const named = key === ALERT_EXPR_ID || key === ALERT_EXPR_PRICE_ID ? "Alert" : key;
-          labels.push(`${named} ${[...Object.values(text ?? {}), ...Object.values(params)].join("/")}${freq ? ` ${freq[0].toUpperCase()}` : ""}`);
-          applied++;
-        }
-      } catch (e) {
-        console.warn("[ChartArea] research indicator hand-off skipped", d, e);
-      }
-    }
+    // The apply itself is lib/handoffApply (a saved chart built for the connector runs the same code).
+    const { ind, applied, labels } = applyHandoffIndicators(indicatorsMapRef.current[target.id] ?? {}, handoff.indicators,
+      (d, e) => console.warn("[ChartArea] research indicator hand-off skipped", d, e));
     if (!applied) return;
     setIndicatorsMap((prev) => ({ ...prev, [target.id]: ind }));
     console.log(`[ChartArea] Applied ${applied} research indicator(s) for ${upper} from ${handoff.source}: ${labels.join(", ")}`);
