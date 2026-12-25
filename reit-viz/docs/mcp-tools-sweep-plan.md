@@ -23,7 +23,7 @@ site's own page would, and is named on the consent page.
 | `condition_history` ✅ | `condition-history-actions.getConditionHistory` | what a set of tests did before on a name or a ratio |
 | `pairs_screen` ✅ | `POST /api/pairs-screen` | every pair of a group: stretch, correlation, cointegration, half-life |
 | `metric_pair` ✅ | `GET /api/pairs` | one pair on any metric: the ratio's history and statistics |
-| `relative_value` ✅ | `GET /api/peer-relative` | a name against its peers on a metric (the verdict: §4) |
+| `relative_value` ✅ | `GET /api/peer-relative`, `POST /api/rv-verdict-batch` | a name against its peers on a metric, with the verdict |
 | `metric_cross_section` ✅ | `GET /api/scatter`, `/api/metric/:metric/latest` | up to three metrics across the workbook on a day |
 | `cohort_backtest` ✅ | `POST /api/cohort-backtest` | how a group did after a start day (sorting on a metric: §4) |
 | `formula_series` ✅ | `POST /api/formula` | a formula of stored series, as the formula builder computes it |
@@ -75,8 +75,8 @@ These pages compute in the browser or its workers, so there is no route to wrap:
 - Weekly Ranks, Pair Rank, Rank Matrix, Correlation, PCA, Similar Setups, Analogs, Sigma Snapshot, Price Action and
   the walls.
 - **Found while building batch 2** (the route is there, but doesn't answer what its page shows):
-  - *The relative-value verdict* (Attractive / Neutral / Expensive). `/api/rv-verdict-batch` is a stub that answers an
-    empty list; the page computes it in the browser (`client/src/lib/rvVerdict.ts`, pure). The route needs that maths.
+  - *The relative-value verdict* (Attractive / Neutral / Expensive). **Done (2026-12-25):** the maths moved to
+    `shared/rvVerdict.ts`, `/api/rv-verdict-batch` runs it, and `relative_value` takes `growth_metric`.
   - *Returns around events.* `/api/performance/event-returns` reads `events.json` as a list of dates per name, but the
     file holds `{ earnings: [...], ex_dividend: [...] }` per name, so every name answers zero events; the page reads
     the events itself. The route needs to read the file's shape before a tool wraps it.

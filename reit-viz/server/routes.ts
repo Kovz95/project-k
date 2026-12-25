@@ -16,7 +16,7 @@ import { registerChatRoute } from "./chatRoute";
 import macroEventsJson from "./macro-events.json";
 import { toRatioSource, compareRatiosWithLive, type RatioSource, type RatioReport } from "./ratioCompare";
 import { realignTickerData, realignTickerFiles, realignTickerFilesAsync, mergeTickerDataByDate, dropStrayDuplicates, rleDecode, rleEncode, sameAxis, type RleArray } from "./realign";
-import { computeRvVerdictBatch } from "./rvVerdict";
+import { isInverseValuation, nullRvRow, rvVerdictRow, type RvVerdictRow } from "@shared/rvVerdict";
 import { computeSeriesAudit } from "./seriesAudit";
 import { computeValuationAsOf } from "./valuationAsOf";
 import { fetchWholeHistory, fetchYahooPrices, fetchYahooPricesPaced, resolvePriceSymbol, yahooSymbolCandidates, type YahooPriceData } from "./yahooPrices";
@@ -888,37 +888,52 @@ export async function registerRoutes(server: Server, app: Express) {
   //      of premiums seen historically at similar growth differentials)
   //   2. Growth-given-premium percentile (vice versa)
   // The two are combined into Attractive / Neutral / Expensive label.
-  // POST body: { tickers, dimension, valMetric, growthMetric, band }
-  // Returns: { data: RvVerdictResult[] }
-  app.post("/api/rv-verdict-batch", (req, res) => {
+  // POST body: { tickers (≤ 100), dimension, valMetric, growthMetric, band, asOf? }
+  // Returns: { data: RvVerdictRow[] } (shared/rvVerdict.ts: the maths the pages run in the browser)
+  app.post("/api/rv-verdict-batch", async (req, res) => {
     try {
       const {
         tickers,
-        dimension = "subsector",
+        dimension = "subindustry",
         valMetric = "P/FFO FY2",
         growthMetric = "FY2 FFO Growth",
         band = 0.5,
+        asOf,
       } = req.body as {
         tickers: string[];
         dimension?: string;
         valMetric?: string;
         growthMetric?: string;
         band?: number;
+        asOf?: string;
       };
       if (!Array.isArray(tickers) || tickers.length === 0) {
         return res.status(400).json({ error: "tickers array required" });
       }
+      if (tickers.length > 100) return res.status(400).json({ error: "at most 100 tickers a call" });
       if (typeof band !== "number" || band < 0.1 || band > 2.0) {
         return res.status(400).json({ error: "band must be number in [0.1, 2.0]" });
       }
-      const data = computeRvVerdictBatch(
-        tickers.map((t) => String(t).toUpperCase()),
-        dimension,
-        valMetric,
-        growthMetric,
-        band,
-      );
-      res.json({ data });
+      const day = typeof asOf === "string" && /^\d{4}-\d{2}-\d{2}$/.test(asOf) ? asOf : undefined;
+      const meta = new Map(readTickersMeta().map((t: any) => [String(t.ticker).toUpperCase(), t]));
+      // What the pages' computeRvVerdict does (client/src/lib/rvVerdict.ts) with the two series read here, not
+      // fetched: the name's class on `dimension`, its valuation and growth against that group's median, then
+      // shared/rvVerdict.ts. The growth series is put in percent by the display rule, the cheap side by the name's.
+      const data: RvVerdictRow[] = [];
+      for (const raw of tickers) {
+        await yieldToLoop();
+        const ticker = String(raw).toUpperCase();
+        const peerClass = String(meta.get(ticker)?.[dimension] ?? "");
+        if (!peerClass) { data.push(nullRvRow(ticker, `no ${dimension} classification`)); continue; }
+        try {
+          data.push(rvVerdictRow(ticker, peerRelativeSeries(ticker, dimension, peerClass, valMetric, "median"), peerRelativeSeries(ticker, dimension, peerClass, growthMetric, "median"), {
+            valuationMetric: valMetric, growthMetric, sigmaFactor: band, growthMult: metricDisplayMult(growthMetric), highIsCheap: isInverseValuation(valMetric), asOf: day,
+          }));
+        } catch (e: any) {
+          data.push(nullRvRow(ticker, e?.message ? `error: ${e.message}` : "computation failed"));
+        }
+      }
+      res.json({ data, dimension, valMetric, growthMetric, band, asOf: day ?? null });
     } catch (e: any) {
       res.status(500).json({ error: e?.message ?? "rv-verdict-batch failed" });
     }
@@ -6411,6 +6426,61 @@ export async function registerRoutes(server: Server, app: Express) {
   // Query: ticker, dimension, peerClass, metric, aggregation? (median|mean)
   // Returns { targetSeries: (number|null)[], groupSeries: (number|null)[], dates }.
   // Both series are full-length parallel arrays indexed by the dates array.
+  /** A name's metric and its peer group's, day by day on the global date axis: the peers are the names sharing its
+   *  `dimension` value (`peerClass`, else its own), the name itself left out. /api/peer-relative answers this, and
+   *  the relative-value verdict reads it twice (valuation, growth). */
+  function peerRelativeSeries(ticker: string, dimension: string, peerClass: string, metric: string, aggregation: string) {
+    const dates = getDates();
+    const n = dates.length;
+
+    const tickersMeta: any[] = (() => {
+      try { return readTickersMeta(); } catch { return []; }
+    })();
+    const metaByTicker = new Map(tickersMeta.map((t: any) => [t.ticker, t]));
+
+    // Resolve the peer group: all tickers sharing the same classification value.
+    const selfMeta = metaByTicker.get(ticker);
+    const classValue = peerClass || (selfMeta ? selfMeta[dimension] : "");
+    const peers = tickersMeta
+      .filter((t: any) => classValue && t[dimension] === classValue)
+      .map((t: any) => t.ticker);
+
+    // Target ticker series (full-length).
+    const targetRaw = readTickerRaw(ticker);
+    // encodedMetric: stored series OR a computed-on-read one (Sales LTM YoY%,
+    // HV nD… — shared/derivedMetrics), so derived growth/valuation picks load.
+    const targetEnc = targetRaw ? encodedMetric(targetRaw, metric, ticker) : undefined;
+    const targetSeries: (number | null)[] = targetEnc
+      ? metricToFullArray(targetEnc, n)
+      : new Array(n).fill(null);
+
+    // Peer aggregate per date index.
+    const perIdx: number[][] = [];
+    for (const peer of peers) {
+      if (peer === ticker) continue;
+      const raw = readTickerRaw(peer);
+      const enc = raw ? encodedMetric(raw, metric, peer) : undefined;
+      if (!enc) continue;
+      const map = decodeMetricToMap(enc);
+      for (const [idx, val] of map.entries()) {
+        if (idx < 0 || idx >= n) continue;
+        (perIdx[idx] ||= []).push(val);
+      }
+    }
+    const groupSeries: (number | null)[] = new Array(n).fill(null);
+    for (let i = 0; i < n; i++) {
+      const vals = perIdx[i];
+      if (!vals || !vals.length) continue;
+      if (aggregation === "mean") {
+        groupSeries[i] = vals.reduce((s, v) => s + v, 0) / vals.length;
+      } else {
+        const sorted = [...vals].sort((a, b) => a - b);
+        const m = sorted.length;
+        groupSeries[i] = m % 2 ? sorted[(m - 1) / 2] : (sorted[m / 2 - 1] + sorted[m / 2]) / 2;
+      }
+    }
+    return { targetSeries, groupSeries, dates, peerClass: classValue as string, n: peers.length };
+  }
   app.get("/api/peer-relative", (req, res) => {
     try {
       const ticker = String(req.query.ticker || "").toUpperCase();
@@ -6421,57 +6491,7 @@ export async function registerRoutes(server: Server, app: Express) {
       if (!ticker || !metric) {
         return res.status(400).json({ error: "ticker and metric required" });
       }
-      const dates = getDates();
-      const n = dates.length;
-
-      const tickersMeta: any[] = (() => {
-        try { return readTickersMeta(); } catch { return []; }
-      })();
-      const metaByTicker = new Map(tickersMeta.map((t: any) => [t.ticker, t]));
-
-      // Resolve the peer group: all tickers sharing the same classification value.
-      const selfMeta = metaByTicker.get(ticker);
-      const classValue = peerClass || (selfMeta ? selfMeta[dimension] : "");
-      const peers = tickersMeta
-        .filter((t: any) => classValue && t[dimension] === classValue)
-        .map((t: any) => t.ticker);
-
-      // Target ticker series (full-length).
-      const targetRaw = readTickerRaw(ticker);
-      // encodedMetric: stored series OR a computed-on-read one (Sales LTM YoY%,
-      // HV nD… — shared/derivedMetrics), so derived growth/valuation picks load.
-      const targetEnc = targetRaw ? encodedMetric(targetRaw, metric, ticker) : undefined;
-      const targetSeries: (number | null)[] = targetEnc
-        ? metricToFullArray(targetEnc, n)
-        : new Array(n).fill(null);
-
-      // Peer aggregate per date index.
-      const perIdx: number[][] = [];
-      for (const peer of peers) {
-        if (peer === ticker) continue;
-        const raw = readTickerRaw(peer);
-        const enc = raw ? encodedMetric(raw, metric, peer) : undefined;
-        if (!enc) continue;
-        const map = decodeMetricToMap(enc);
-        for (const [idx, val] of map.entries()) {
-          if (idx < 0 || idx >= n) continue;
-          (perIdx[idx] ||= []).push(val);
-        }
-      }
-      const groupSeries: (number | null)[] = new Array(n).fill(null);
-      for (let i = 0; i < n; i++) {
-        const vals = perIdx[i];
-        if (!vals || !vals.length) continue;
-        if (aggregation === "mean") {
-          groupSeries[i] = vals.reduce((s, v) => s + v, 0) / vals.length;
-        } else {
-          const sorted = [...vals].sort((a, b) => a - b);
-          const m = sorted.length;
-          groupSeries[i] = m % 2 ? sorted[(m - 1) / 2] : (sorted[m / 2 - 1] + sorted[m / 2]) / 2;
-        }
-      }
-
-      res.json({ targetSeries, groupSeries, dates, peerClass: classValue, n: peers.length });
+      res.json(peerRelativeSeries(ticker, dimension, peerClass, metric, aggregation));
     } catch (e: any) {
       res.status(500).json({ error: e?.message || "peer-relative failed" });
     }
