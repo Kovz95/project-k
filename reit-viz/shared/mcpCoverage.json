@@ -325,7 +325,7 @@
     {"what": "Save an MTF setup; bookmark a name", "is": "todo", "step": "A2"}
   ] },
   { "group": "Setups", "page": "Analogs", "at": ["/analogs"], "does": [
-    {"what": "Past stretches most like a name's now, ranked, and what followed", "is": "todo", "step": "B6"},
+    {"what": "Past stretches most like a name's now, ranked, and what followed", "is": "tool", "tools": ["analogs"]},
     {"nightly": "analogs"}
   ] },
   { "group": "Walls", "page": "Walls", "at": ["/walls", "/wall/:wallId/overview", "/wall/:wallId/:page"], "does": [

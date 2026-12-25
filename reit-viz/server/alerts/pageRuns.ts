@@ -341,10 +341,91 @@ const correlationDislocation: ResearchRun = async (spec) => {
   };
 };
 
+// ── Analogs (/analogs) ──────────────────────────────────────────────────────
+// The page's run on its own code (lib/analogsRun: the bars cut at the as-of date, a pair's ratio, finished weeks or
+// months, the macro and metric readings, the outcome, the benchmark, the regime split; lib/analogEngine runAnalogs).
+// spec: { ticker, pairB, freq, asOf, bench, conditions: [{ measure, params, mode, width, lo, hi, direction }],
+// regime: { series, mode, months, level } | null (null = off; absent = the page's), outcome, outcomeChange }.
+const ANALOG_MODES = ["near", "nearPct", "percentile", "decile", "range", "exact"];
+const analogs: ResearchRun = async (spec) => {
+  const [C, M, { runAnalogs }] = await Promise.all([import("@/lib/analogsRun"), import("@/lib/analogMeasures"), import("@/lib/analogEngine")]);
+  const freq: "daily" | "weekly" | "monthly" = spec.freq ?? "daily";
+  if (!["daily", "weekly", "monthly"].includes(freq)) throw new Error(`no bar size "${freq}": daily, weekly or monthly`);
+  const D = C.defaultAnalogConfig();
+  const ticker = String(spec.ticker ?? "").trim().toUpperCase();
+  if (!ticker) throw new Error("give a ticker");
+  const pairB = String(spec.pairB ?? "").trim().toUpperCase();
+  const measureList = () => M.MEASURES.filter((m) => !m.external || m.id === "macro" || m.id === "metric")
+    .map((m) => `${m.id}(${m.params.map((p) => `${p.key}=${p.def}`).join(", ")})`).join(", ");
+  const conditions: import("@/lib/analogEngine").AnalogCondition[] = Array.isArray(spec.conditions) && spec.conditions.length
+    ? spec.conditions.map((c: any) => {
+      const m = M.MEASURE_BY_ID.get(String(c.measure));
+      if (!m) throw new Error(`no measure "${c.measure}": the page's are ${measureList()}`);
+      const mode = c.mode ?? m.mode;
+      if (m.kind === "state" ? mode !== "state" : !ANALOG_MODES.includes(mode)) {
+        throw new Error(m.kind === "state" ? `${m.id} is a state: it matches days in the same state as today (mode "state")` : `no mode "${mode}" for ${m.id}: ${ANALOG_MODES.join(", ")}`);
+      }
+      if (mode === "range" && !(Number.isFinite(c.lo) || Number.isFinite(c.hi))) throw new Error(`${m.id}: a range needs lo or hi`);
+      const known = new Set([...m.params.map((p) => p.key), "tf", "tfAt"]);
+      const bad = Object.keys(c.params ?? {}).filter((k) => !known.has(k));
+      if (bad.length) throw new Error(`${m.id} has no setting ${bad.join(", ")}: it takes ${m.params.map((p) => p.key).join(", ") || "none"}${m.external ? "" : ", tf (W or M)"}`);
+      const base = C.newCondition(m);
+      return C.fitTf({ ...base, params: { ...base.params, ...(c.params ?? {}) }, mode, width: Number.isFinite(c.width) ? c.width : m.width, lo: c.lo ?? null, hi: c.hi ?? null, direction: c.direction ?? "any" }, freq);
+    })
+    : D.conditions.map((c) => C.fitTf(c, freq));
+  const cfg = { ticker, pairB, freq, asOf: String(spec.asOf ?? ""), bench: String(spec.bench ?? "").trim().toUpperCase(), conditions, outcome: spec.outcome, outcomeChange: spec.outcomeChange };
+  const regime = spec.regime === null ? { ...C.DEFAULT_REGIME, series: "" } : { ...C.DEFAULT_REGIME, ...(spec.regime ?? {}) };
+  const series = await C.loadAnalogBars(cfg);
+  if (series.error) throw new Error(series.error);
+  if (!series.bars.length) throw new Error(`no ${freq} bars for ${pairB ? `${ticker}/${pairB}` : ticker}${cfg.asOf ? ` by ${cfg.asOf}` : ""}`);
+  const barTimes = series.bars.map((b) => String(b.time));
+  const extra = await C.loadAnalogExtra(conditions, ticker, barTimes);
+  const { outcome } = C.analogOutcomeOf(cfg);
+  const horizons = C.ANALOG_HORIZONS[freq];
+  const { payload, regimeMissing } = await C.analogRequest({ series, cfg, outcome, outcomePts: null, outcomeGate: null, regime, barTimes, horizons, extra });
+  const out = runAnalogs(payload);
+  const H = horizons.map((h) => h.label);
+  const byH = <T,>(xs: T[]) => Object.fromEntries(xs.map((x, i) => [H[i], x]));
+  const row = (r: any) => ({
+    n: r.n, open: r.open, mean: six(r.mean), median: six(r.median), p25: six(r.p25), p75: six(r.p75), hit: six(r.hit), worst: six(r.worst), best: six(r.best),
+    maxDrop: six(r.maxDrop), maxRise: six(r.maxRise), vsNormal: six(r.vsNormal), t: six(r.t), luck: six(r.luck), q: six(r.q),
+    firstHalf: six(r.firstHalf), secondHalf: six(r.secondHalf), walkTested: r.walkTested, walkRight: r.walkRight,
+  });
+  const names = out.regime ? (await import("@/lib/analogRegime")).regimeNames(out.regime.spec) : null;
+  return {
+    subject: pairB ? `${ticker}/${pairB}` : ticker, freq, asOf: out.asOf, from: out.from, bars: out.bars, horizons: H, tests: out.tests,
+    unit: outcome ? outcome.unit : "%", outcome: outcome ? outcome.label : cfg.bench ? `return less ${cfg.bench}'s` : "return",
+    conditions: conditions.map((c, i) => {
+      const m = M.MEASURE_BY_ID.get(c.measure)!;
+      return { measure: c.measure, name: M.measureName(m, c.params), params: c.params, mode: c.mode, width: c.width, ...(c.mode === "range" ? { lo: c.lo, hi: c.hi } : {}), direction: c.direction, reading: out.readings[i] ? {
+        today: six(out.readings[i].today), percentile: six(out.readings[i].todayPct), rising: out.readings[i].rising, band: [six(out.readings[i].lo), six(out.readings[i].hi)],
+        bandIsPercentile: out.readings[i].inPercentile, matchedDays: out.readings[i].matchedDays, ...(out.readings[i].error ? { error: out.readings[i].error } : {}),
+      } : null };
+    }),
+    sets: out.sets.map((x) => ({
+      label: x.label, kind: x.kind, matchedDays: x.matchedDays, episodes: x.episodes, byHorizon: byH(x.rows.map(row)), byYear: x.byYear,
+      // The page's one-line reading at each horizon, against an ordinary day (lib/analogsRun plainRead).
+      ...(x.kind !== "normal" ? { reads: byH(x.rows.map((r, i) => C.plainRead(r, H[i], out.sets.find((n) => n.kind === "normal")?.rows[i], outcome?.unit))) } : {}),
+    })),
+    funnel: out.funnel,
+    episodes: { count: out.episodes.length, latest: out.episodes.slice(-15).map((e) => ({ date: e.date, days: e.days, readings: e.readings.map(six), forward: byH(e.fwd.map(six)) })) },
+    nearMisses: out.nearMisses.slice(0, 10).map((x) => ({ date: x.date, missed: x.missed, forward: byH(x.fwd.map(six)) })),
+    ...(out.regime && names ? { regime: {
+      series: regime.series, mode: regime.mode, months: regime.months, ...(regime.mode === "level" ? { level: regime.level } : {}),
+      names, today: out.regime.today === 1 ? names[0] : out.regime.today === -1 ? names[1] : "neither", todayValue: six(out.regime.todayValue),
+      bars: { [names[0]]: out.regime.daysA, [names[1]]: out.regime.daysB, neither: out.regime.daysNone },
+      normal: { [names[0]]: byH(out.regime.normalA.map(six)), [names[1]]: byH(out.regime.normalB.map(six)) },
+      rows: out.regime.rows.map((r) => ({ label: r.label, byHorizon: byH(r.horizons.map((h) => ({ [names[0]]: { ...h.a, median: six(h.a.median), mean: six(h.a.mean), hit: six(h.a.hit), vsNormal: six(h.a.vsNormal) }, [names[1]]: { ...h.b, median: six(h.b.median), mean: six(h.b.mean), hit: six(h.b.hit), vsNormal: six(h.b.vsNormal) }, gap: six(h.gap), luck: six(h.luck), q: six(h.q) }))) })),
+    } } : {}),
+    ...(regimeMissing ? { regimeMissing: `no ${regimeMissing} readings on these bars: the results aren't split` } : {}),
+  };
+};
+
 export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-pair-rank": pairRank,
   "research-pair-rank-validate": pairRankValidate,
   "research-correlation-pair": correlationPair,
   "research-correlation-matrix": correlationMatrix,
   "research-correlation-dislocation": correlationDislocation,
+  "research-analogs": analogs,
 };

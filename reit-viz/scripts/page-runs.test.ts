@@ -47,6 +47,9 @@ g.fetch = async (u: any, init?: RequestInit) => {
   if (p === "/api/data/status") return json({ lastDate: axis.at(-1) });
   if (p === "/api/tickers") return json(Object.keys(series).map((ticker) => ({ ticker, name: ticker, sector: "REIT", subsector: SUBSECTOR[ticker] })));
   if (p.startsWith("/api/prefs") || p.startsWith("/api/kv")) return json({ value: null });
+  // One macro series, for Analogs' regime split and its macro conditions.
+  if (p === "/data/macro/catalog.json") return json([{ id: "DGS10", label: "10-Year Treasury", category: "Rates", unit: "%", freq: "daily" }]);
+  if (p === "/data/macro/DGS10.json") return json(axis.map((time, i) => ({ time, value: 3 + Math.sin(i / 90) })));
   const t = /^\/api\/ticker\/([A-Z0-9]+)$/.exec(p)?.[1];
   if (t && series[t]) {
     const c = series[t];
@@ -289,4 +292,53 @@ test("research-correlation-dislocation: the tab's scan on its settings", async (
   assert.equal(crossTf.settings.baseTf, undefined, "a weekly base is for the single-timeframe modes only");
   await assert.rejects(pageRun("research-correlation-dislocation", { names: names.slice(0, 1) }), /Need at least 2 tickers/);
   await assert.rejects(pageRun("research-correlation-dislocation", { names, mode: "nope" }), /no mode "nope"/);
+});
+
+// ── Analogs: the page's run on lib/analogsRun and lib/analogEngine ──
+test("research-analogs: the page's run, its defaults, a regime split, and the page reads the same module", async () => {
+  const page = fs.readFileSync("client/src/pages/Analogs.tsx", "utf8");
+  assert.match(page, /from "@\/lib\/analogsRun"/);
+  for (const call of [/await loadAnalogBars\(/, /await loadAnalogExtra\(/, /await analogRequest\(/, /defaultAnalogConfig\(\)/]) assert.match(page, call, `the page calls ${call}`);
+  for (const gone of [/function pricesFor/, /function benchOn/, /ratioOhlcv\(o, b\)/, /const HORIZONS: Record/]) assert.doesNotMatch(page, gone, "moved out of the page");
+  writes.length = 0;
+  const run = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-analogs"];
+  const out = await run({ ticker: "up1" });
+  assert.equal(out.subject, "UP1");
+  assert.deepEqual(out.conditions.map((c: any) => [c.measure, c.mode, c.width]), [["rsi", "near", 3], ["madist", "near", out.conditions[1].width]], "the page's two conditions");
+  assert.deepEqual(out.horizons, ["1W", "2W", "1M", "3M", "6M", "1Y"]);
+  assert.equal(out.asOf, axis.at(-1));
+  assert.deepEqual(out.regime.names, ["Rising", "Falling"], "the page's regime (the 10-year's direction over 3 months) is on by default");
+  // The run is runAnalogs on the module's request: the same numbers.
+  const C = await import("@/lib/analogsRun");
+  const { runAnalogs } = await import("@/lib/analogEngine");
+  const cfg = { ...C.defaultAnalogConfig(), ticker: "UP1", conditions: out.conditions.map((c: any, i: number) => ({ id: `c${i}`, measure: c.measure, params: c.params, mode: c.mode, width: c.width, lo: null, hi: null, direction: c.direction })) };
+  const series = await C.loadAnalogBars(cfg);
+  const times = series.bars.map((b) => String(b.time));
+  const extra = await C.loadAnalogExtra(cfg.conditions, "UP1", times);
+  const { payload } = await C.analogRequest({ series, cfg, outcome: null, outcomePts: null, outcomeGate: null, regime: C.DEFAULT_REGIME, barTimes: times, horizons: C.ANALOG_HORIZONS.daily, extra });
+  const ref = runAnalogs(payload);
+  assert.equal(out.sets[0].episodes, ref.sets[0].episodes);
+  assert.deepEqual(out.sets.map((x: any) => x.byHorizon["1M"].n), ref.sets.map((x) => x.rows[2].n));
+  assert.deepEqual(out.sets.map((x: any) => x.byHorizon["1M"].median), ref.sets.map((x) => (x.rows[2].median == null ? null : +x.rows[2].median.toPrecision(6))));
+  assert.equal(out.episodes.count, ref.episodes.length);
+  assert.deepEqual(writes, []);
+});
+
+test("research-analogs: bar sizes, pairs, a benchmark, the regime off, and the page's refusals", async () => {
+  const run = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-analogs"];
+  const weekly = await run({ ticker: "UP1", freq: "weekly", bench: "MID", regime: null, conditions: [{ measure: "rsi", params: { period: 10 }, mode: "percentile", width: 15 }] });
+  assert.deepEqual([weekly.freq, weekly.horizons[0], weekly.outcome, "regime" in weekly], ["weekly", "1W", "return less MID's", false]);
+  assert.deepEqual(weekly.conditions[0].params, { period: 10 });
+  assert.ok(weekly.asOf <= axis.at(-1)!, "finished weeks only");
+  const pair = await run({ ticker: "UP1", pairB: "DN1", regime: null });
+  assert.equal(pair.subject, "UP1/DN1");
+  const macro = await run({ ticker: "UP1", regime: null, conditions: [{ measure: "macro", params: { series: "DGS10", change: 0 }, mode: "near", width: 0.5 }] });
+  assert.equal(macro.conditions[0].name, "DGS10");
+  assert.ok(Number.isFinite(macro.conditions[0].reading.today), "a macro reading on the bars");
+  await assert.rejects(run({ ticker: "UP1", conditions: [{ measure: "nope" }] }), /no measure "nope": the page's are rsi\(period=14\), /);
+  await assert.rejects(run({ ticker: "UP1", conditions: [{ measure: "rsi", mode: "wide" }] }), /no mode "wide" for rsi/);
+  await assert.rejects(run({ ticker: "UP1", conditions: [{ measure: "rsi", mode: "range" }] }), /a range needs lo or hi/);
+  await assert.rejects(run({ ticker: "UP1", conditions: [{ measure: "rsi", params: { length: 9 } }] }), /rsi has no setting length: it takes period/);
+  await assert.rejects(run({ ticker: "NOPE" }), /No prices for NOPE\./);
+  await assert.rejects(run({ ticker: "UP1", freq: "hourly" }), /no bar size "hourly"/);
 });

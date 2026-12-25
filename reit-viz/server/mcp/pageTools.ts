@@ -246,4 +246,42 @@ export function pageReadTools(k: Kit, runs: PageRunKit): void {
     if (t.status === "running") return running("dislocation_scan", t);
     return { ...(t.data as Record<string, unknown>), data_to: t.dataDate };
   }));
+
+  // ── Analogs (/analogs): past stretches most like a name's now, and what followed (server/alerts/pageRuns.ts) ──
+  const CONDITION = z.object({
+    measure: z.string().min(1).max(40).describe("the page's measure id: rsi, madist, macro, metric…; an unknown one is refused with the list and each one's settings"),
+    params: z.record(z.union([z.number(), z.string()])).optional().describe("its settings, e.g. { period: 14 }; tf 'W' or 'M' reads it on weekly or monthly bars"),
+    mode: z.enum(["near", "nearPct", "percentile", "decile", "range", "exact", "state"]).optional().describe("how a past bar matches today's reading (default: the measure's)"),
+    width: z.number().min(0).max(1000).optional().describe("± for near, ±% for nearPct, ± percentile points for percentile"),
+    lo: z.number().optional(), hi: z.number().optional(), direction: z.enum(["any", "rising", "falling"]).optional(),
+  }).strict();
+  tool("analogs", {
+    title: "Analogs: past moments like now",
+    description: [
+      "The Analogs page on a name (or a pair's ratio), by the page's own code: every past bar whose readings matched today's on each condition, grouped into episodes,",
+      "and what followed at each horizon (median, mean, quartiles, share up, worst drop and best rise inside the window, against an ordinary day, t),",
+      "with the page's luck test (random dates that did at least as well, then adjusted for everything tested) and its one-line reading.",
+      "Default conditions: RSI(14) and the % distance from the 200-bar moving average, each near today's. Default split: the 10-year yield rising or falling over 3 months (regime: false turns it off).",
+      "`as_of` pretends it is that day (nothing later is read). `outcome` measures what followed on a metric's change instead of price; `benchmark` makes returns relative.",
+      `Fewer than 10 episodes is too few to lean on. Hourly isn't on the page.`,
+    ].join(" "),
+    inputSchema: {
+      ticker: z.string().min(1).max(40), pair_with: z.string().max(40).optional(), frequency: z.enum(["daily", "weekly", "monthly"]).default("daily"),
+      as_of: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), benchmark: z.string().max(40).optional(), conditions: z.array(CONDITION).min(1).max(8).optional(),
+      regime: z.union([z.literal(false), z.object({ series: z.string().min(1).max(40), mode: z.enum(["direction", "history", "level"]).default("direction"), months: z.number().int().min(1).max(24).default(3), level: z.number().default(0) }).strict()]).optional(),
+      outcome: z.string().max(80).optional(), outcome_change: z.enum(["pct", "level"]).optional(), fresh: z.boolean().default(false),
+    },
+    annotations: { ...READ_ONLY, title: "Analogs: past moments like now" },
+  }, (async (a: { ticker: string; pair_with?: string; frequency: string; as_of?: string; benchmark?: string; conditions?: unknown[]; regime?: false | Record<string, unknown>; outcome?: string; outcome_change?: string; fresh: boolean }, ctx: Ctx) => {
+    for (const t of [a.ticker, a.pair_with, a.benchmark]) if (t && !k.okTicker(t)) throw new Error(`not a ticker: ${t}`);
+    if (a.pair_with && (a.benchmark || a.outcome)) throw new Error("a pair is read on its own ratio: leave benchmark and outcome out");
+    if (a.benchmark && a.outcome) throw new Error("benchmark is for price returns: leave it out with an outcome metric");
+    const spec = {
+      ticker: k.upper(a.ticker), pairB: a.pair_with ? k.upper(a.pair_with) : undefined, freq: a.frequency, asOf: a.as_of, bench: a.benchmark ? k.upper(a.benchmark) : undefined,
+      conditions: a.conditions, regime: a.regime === false ? null : a.regime, outcome: a.outcome, outcomeChange: a.outcome_change,
+    };
+    const t = await tryRun("research-analogs", spec, a.fresh, ctx);
+    if (t.status === "running") return running("analogs", t);
+    return { ...(t.data as Record<string, unknown>), data_to: t.dataDate };
+  }));
 }

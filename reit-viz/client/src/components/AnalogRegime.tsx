@@ -8,30 +8,13 @@ import { HintTh } from "@/components/ValidateTable";
 import { G, GH } from "@/lib/columns/glossary";
 import type { Hint } from "@/lib/hints/types";
 import type { MacroSeriesMeta } from "@/lib/macroStatic";
-import { loadExternal } from "@/lib/analogExternal";
-import { regimeNames, type PoolRegimeCell, type PoolRegimeResult, type RegimeHorizon, type RegimeMode, type RegimeResult, type RegimeSpec } from "@/lib/analogRegime";
+import { regimeNames, type PoolRegimeCell, type PoolRegimeResult, type RegimeHorizon, type RegimeMode, type RegimeResult } from "@/lib/analogRegime";
+import type { RegimeConfig } from "@/lib/analogsRun";
+// The regime's settings and loader are the run's (lib/analogsRun), which the connector's run reads too.
+export { DEFAULT_REGIME, loadRegime, type RegimeConfig } from "@/lib/analogsRun";
 
-export interface RegimeConfig {
-  /** Macro series id; empty is off. */
-  series: string;
-  mode: RegimeMode;
-  /** Change window for rising and falling. */
-  months: number;
-  level: number;
-}
-
-export const DEFAULT_REGIME: RegimeConfig = { series: "DGS10", mode: "direction", months: 3, level: 0 };
 const WINDOWS = [1, 3, 6, 12];
 const THIN = 10;
-const BARS_PER_MONTH: Record<string, number> = { daily: 21, weekly: 13 / 3, monthly: 1 };
-
-/** The regime series on these bars, for the page's run and the peer run alike. */
-export async function loadRegime(r: RegimeConfig, ticker: string, times: string[], freq: string): Promise<{ points: { time: string; value: number }[]; spec: RegimeSpec } | null> {
-  if (!r.series) return null;
-  const points = await loadExternal("macro", { series: r.series, change: 0 }, ticker, times).catch(() => undefined);
-  if (!points?.length) return null;
-  return { points, spec: { mode: r.mode, bars: Math.max(1, Math.round(r.months * BARS_PER_MONTH[freq])), level: r.level } };
-}
 
 const pct = (v: number | null | undefined, d = 1) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
 const tone = (v: number | null | undefined) => (v == null ? "" : v > 0 ? "text-emerald-400" : v < 0 ? "text-rose-400" : "");

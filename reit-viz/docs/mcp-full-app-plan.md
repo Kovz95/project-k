@@ -170,7 +170,10 @@ a try), the tools `server/mcp/pageTools.ts`. One PR a page, in this order:
    `research-correlation-pair`, `-matrix` and `-dislocation`, on the page's own calls. Its tabs' defaults and run
    rules moved out of the page into `client/src/lib/correlationRuns.ts` as they stood, and the page reads them. Not
    in it: the regression on drivers, and a basket leg (the page builds its close in the browser).
-4. Similar Setups and Analogs: past moments most like now.
+4. **Analogs** (`analogs`, built 2026-12-26). `research-analogs` is the page's run; what it read and sent, spread
+   across the page's effects, moved into `client/src/lib/analogsRun.ts` as it stood (run against the old code on
+   528 inputs: the same answer each time), and the page calls it. Not in it: Across peers, Rank the group.
+   Next in this step: Similar Setups and the Setups Screener, past moments most like now.
 5. Sigma move and Price Action: today's move in sigmas, what followed a move.
 6. Weekly Ranks' models and Rank Matrix.
 7. PCA.
@@ -229,7 +232,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 232: 62 covered, 70 partly, 86 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 232: 63 covered, 70 partly, 85 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
 | Server routes | 272: 167 covered, 0 partly, 44 to build, 41 off, 20 need none |
 | Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
@@ -514,7 +517,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **MTF Setups** `/mtf-setups` | Names meeting a set of tests on several timeframes | ☐ B4 |
 |  | Its nightly screen (`mtf-setups`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 |  | Save an MTF setup; bookmark a name | ☐ A2 |
-| **Analogs** `/analogs` | Past stretches most like a name's now, ranked, and what followed | ☐ B6 |
+| **Analogs** `/analogs` | Past stretches most like a name's now, ranked, and what followed | ✅ `analogs` |
 |  | Its nightly screen (`analogs`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 
 ### Walls

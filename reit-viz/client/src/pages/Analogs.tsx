@@ -18,21 +18,18 @@ import type { Hint } from "@/lib/hints/types";
 import { TableWindow, SpacerRow } from "@/components/TableWindow";
 import { AnalogPeers } from "@/components/AnalogPeers";
 import { AnalogRank } from "@/components/AnalogRank";
-import { AnalogRegimeControls, AnalogRegimeTable, DEFAULT_REGIME, loadRegime, type RegimeConfig } from "@/components/AnalogRegime";
+import { AnalogRegimeControls, AnalogRegimeTable, DEFAULT_REGIME } from "@/components/AnalogRegime";
 import { fetchWorkbookTickers, type TickerMeta } from "@/lib/fetchWorkbookTickers";
-import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { fetchMacroCatalog, type MacroSeriesMeta } from "@/lib/macroStatic";
-import { loadExternal } from "@/lib/analogExternal";
 import { bandsFrom } from "@/lib/analogPool";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { getMetricSeries } from "@/lib/dataService";
 import MetricPicker from "@/components/MetricPicker";
 import MetricChangeControl from "@/components/MetricChangeControl";
 import { metricView } from "@/lib/metricView";
-import { normalizeMetricParam, carryForwardOntoDates, type ChangeMode, type ChangeUnitLabel } from "@shared/metricChange";
+import { normalizeMetricParam, type ChangeUnitLabel } from "@shared/metricChange";
 import { densityGate } from "@shared/metricDensity";
 import { fmtOutcome, outUnit, diffUnit, type AnalogOutcome } from "@/lib/analogOutcome";
-import { downsampleOhlc, downsampleSeries, finishedPeriods } from "@/lib/chartFrequency";
 import { createSweepPool, untilAborted } from "@/lib/sweepPool";
 import { usePersistedState } from "@/lib/persistedState";
 import { useAlertApply } from "@/lib/alerts";
@@ -43,23 +40,21 @@ import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { buildHistogram } from "@/lib/eventStudy";
 import type { OhlcBar } from "@/lib/indicators";
 import {
-  MEASURES, MEASURE_BY_ID, MEASURE_GROUPS, TF_LABEL, defaultParams, formatReading, tfAtClose, tfChoices, tfCloseTag, tfOf, type MatchMode, type MeasureDef, type MeasureTf,
+  MEASURES, MEASURE_BY_ID, MEASURE_GROUPS, TF_LABEL, defaultParams, formatReading, tfAtClose, tfChoices, tfCloseTag, tfOf, type MatchMode, type MeasureTf,
 } from "@/lib/analogMeasures";
 import {
-  THIN_N, decileOf, readToday, runAnalogs, type AnalogCondition, type AnalogRequest, type AnalogResult, type AnalogSet, type HorizonRow, type Reading,
+  THIN_N, decileOf, readToday, runAnalogs, type AnalogCondition, type AnalogResult, type AnalogSet, type Reading,
 } from "@/lib/analogEngine";
-import { ratioOhlcv } from "@/lib/analogPair";
 import type { PairSetMode } from "@/lib/analogPairSet";
 import { ValuationAsOfChip } from "@/components/ValuationAsOf";
-import { maxStaleBars } from "@shared/derivedMetrics";
 import "@/lib/hints/analogs";
+import {
+  ANALOG_HORIZONS, ANALOG_HORIZON_PICK, analogOutcomeOf, analogRequest, defaultAnalogConfig, fitTf, loadAnalogBars, loadAnalogExtra, newCondition,
+  plainRead, type AnalogFreq, type AnalogRunConfig,
+} from "@/lib/analogsRun";
 
-type Freq = "daily" | "weekly" | "monthly";
-const HORIZONS: Record<Freq, { bars: number; label: string }[]> = {
-  daily: [{ bars: 5, label: "1W" }, { bars: 10, label: "2W" }, { bars: 21, label: "1M" }, { bars: 63, label: "3M" }, { bars: 126, label: "6M" }, { bars: 252, label: "1Y" }],
-  weekly: [{ bars: 1, label: "1W" }, { bars: 4, label: "1M" }, { bars: 13, label: "3M" }, { bars: 26, label: "6M" }, { bars: 52, label: "1Y" }],
-  monthly: [{ bars: 1, label: "1M" }, { bars: 3, label: "3M" }, { bars: 6, label: "6M" }, { bars: 12, label: "1Y" }, { bars: 24, label: "2Y" }],
-};
+type Freq = AnalogFreq;
+const HORIZONS = ANALOG_HORIZONS;
 const MODES: { id: MatchMode; label: string }[] = [
   { id: "near", label: "Near today ±" },
   { id: "nearPct", label: "Near today ±%" },
@@ -69,30 +64,15 @@ const MODES: { id: MatchMode; label: string }[] = [
   { id: "exact", label: "Exact" },
 ];
 
-interface Config {
-  ticker: string;
-  freq: Freq;
-  asOf: string;
-  bench: string;
-  /** Second leg: the run is on the ticker ÷ this ratio. */
-  pairB?: string;
-  conditions: AnalogCondition[];
+interface Config extends AnalogRunConfig {
   peerScope?: unknown;
   /** Analogs › Rank the group scope. */
   rankScope?: unknown;
   /** On a pair: which pairs Across peers and Rank the group run on (lib/analogPairSet). */
   peerPairs?: PairSetMode;
   rankPairs?: PairSetMode;
-  regime?: RegimeConfig;
-  /** Forward stats measured on this metric's change (P10). Absent / "close" = price. */
-  outcome?: string;
-  outcomeChange?: ChangeMode;
 }
 
-let nextId = 1;
-const newCondition = (m: MeasureDef): AnalogCondition => ({
-  id: `${m.id}-${Date.now().toString(36)}-${nextId++}`, measure: m.id, params: defaultParams(m), mode: m.mode, width: m.width, lo: null, hi: null, direction: "any",
-});
 /** Weekly RSI and daily RSI, each matched on the tenth of its own history it sits in today. */
 const rsiDeciles = (): AnalogCondition[] => {
   const m = MEASURE_BY_ID.get("rsi")!;
@@ -101,17 +81,7 @@ const rsiDeciles = (): AnalogCondition[] => {
     { ...newCondition(m), mode: "decile", width: 10 },
   ];
 };
-/** Drop a timeframe the bars can't take (not coarser than them). */
-const fitTf = (c: AnalogCondition, freq: string): AnalogCondition => {
-  const tf = tfOf(c.params);
-  if (!tf || tfChoices(freq).includes(tf)) return c;
-  const { tf: _drop, tfAt: _at, ...params } = c.params;
-  return { ...c, params };
-};
-const DEFAULT_CONFIG = (): Config => ({
-  ticker: "ADC", freq: "daily", asOf: "", bench: "",
-  conditions: [newCondition(MEASURE_BY_ID.get("rsi")!), newCondition(MEASURE_BY_ID.get("madist")!)],
-});
+const DEFAULT_CONFIG = (): Config => defaultAnalogConfig();
 
 const pct = (v: number | null | undefined, d = 1) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
 const tone = (v: number | null | undefined) => (v == null ? "" : v > 0 ? "text-emerald-400" : v < 0 ? "text-rose-400" : "");
@@ -120,36 +90,9 @@ const hth = (col: string, label: string, hint: Hint | string, align: "left" | "r
 /** What one bar is, for "Matching days" style headers. */
 const barWordOf = (freq: string) => (freq === "weekly" ? "weeks" : freq === "monthly" ? "months" : "days");
 
-/** Prices for a bar series: adjusted closes, on the same period ends. */
-function pricesFor(bars: OhlcBar[], dates: string[], adj: number[], freq: Freq): number[] {
-  const pts = dates.map((time, i) => ({ time, value: adj[i] }));
-  const on = freq === "daily" ? pts : downsampleSeries(pts, freq);
-  return bars.map((_, i) => on[i]?.value ?? bars[i].close);
-}
-
-/** Last benchmark price on or before each bar. */
-function benchOn(bars: OhlcBar[], dates: string[], adj: number[]): (number | null)[] {
-  let k = -1;
-  return bars.map((b) => {
-    while (k + 1 < dates.length && dates[k + 1] <= b.time) k++;
-    return k >= 0 ? adj[k] : null;
-  });
-}
-
 function withWorker<T>(task: object, inline: () => T, signal?: AbortSignal): Promise<T> {
   const pool = createSweepPool(() => new Worker(new URL("../workers/analogs.worker.ts", import.meta.url), { type: "module" }), 1);
   return untilAborted(pool.run<T>(task, async () => inline()) as Promise<T>, signal).finally(() => pool.terminate());
-}
-
-/** The one-line reading of a result. */
-function plainRead(row: HorizonRow, label: string, normal: HorizonRow | undefined, u: ChangeUnitLabel = "%"): string {
-  if (!row.n) return `No finished episodes at ${label} yet.`;
-  const start = `${row.n} episode${row.n === 1 ? "" : "s"}: median ${fmtOutcome(row.median, u)} over ${label}, against ${fmtOutcome(normal?.median, u)} on an ordinary day.`;
-  if (row.n < THIN_N) return `${start} That's too few to lean on.`;
-  if (row.q != null && row.q < 0.1) return `${start} Unlikely to be luck, even after allowing for everything tested here.`;
-  if (row.luck == null) return `${start} The luck test couldn't run on this one.`;
-  if (row.luck < 0.05) return `${start} Looks better than chance alone, but not once you allow for everything tested here.`;
-  return `${start} Random dates did about as well, so this isn't evidence of an edge.`;
 }
 
 function LineChart({ sets, unit, u = "%" }: { sets: AnalogSet[]; unit: string; u?: ChangeUnitLabel }) {
@@ -334,7 +277,7 @@ export default function Analogs() {
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
   const [regimeMissing, setRegimeMissing] = useState("");
-  const [hIdx, setHIdx] = useState(3);
+  const [hIdx, setHIdx] = useState(ANALOG_HORIZON_PICK);
   const abortRef = useRef<AbortController | null>(null);
 
   const horizons = HORIZONS[cfg.freq];
@@ -348,12 +291,12 @@ export default function Analogs() {
   const runKey = JSON.stringify([dataKey, cfg.bench, cfg.conditions, regime, ...outcomeTag]);
   const barTimes = useMemo(() => (series?.bars ?? []).map((b) => String(b.time)), [series]);
   const regimeName = macro.find((s) => s.id === regime.series)?.label ?? regime.series;
-  // Outcome on a metric (P10): a ratio run stays on its own ratio, so pairs are price-only.
-  const outcomeMetric = pairB ? "close" : normalizeMetricParam(cfg.outcome);
+  // Outcome on a metric (P10): a ratio run stays on its own ratio, so pairs are price-only (lib/analogsRun).
+  const outcomeMetric = analogOutcomeOf(cfg).metric;
   const ov = metricView(outcomeMetric, cfg.outcomeChange);
   const outcome: AnalogOutcome | null = useMemo(
-    () => (ov.isPrice ? null : { metric: ov.metric, label: ov.label, unit: ov.unit, change: { mode: ov.spec.mode, scale: ov.spec.scale } }),
-    [ov.isPrice, ov.metric, ov.label, ov.unit, ov.spec.mode, ov.spec.scale],
+    () => analogOutcomeOf({ pairB, outcome: cfg.outcome, outcomeChange: cfg.outcomeChange }).outcome,
+    [ov.isPrice, ov.metric, ov.label, ov.unit, ov.spec.mode, ov.spec.scale], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const [outcomeSeries, setOutcomeSeries] = useState<{ key: string; pts: { time: string; value: number }[] } | null>(null);
   const outcomeKey = `${cfg.ticker}|${outcomeMetric}`;
@@ -372,23 +315,7 @@ export default function Analogs() {
     let live = true;
     if (!cfg.ticker) return;
     setSeries(null);
-    const load = async () => {
-      const o = await fetchTickerOHLCV(cfg.ticker);
-      if (!o.dates.length) return { key: dataKey, bars: [], prices: [], error: `No prices for ${cfg.ticker}.` };
-      let dates = o.dates, opens = o.opens, highs = o.highs, lows = o.lows, closes = o.closes, adj = o.adjCloses;
-      if (pairB) {
-        const b = await fetchTickerOHLCV(pairB);
-        if (!b.dates.length) return { key: dataKey, bars: [], prices: [], error: `No prices for ${pairB}.` };
-        // A ratio has one value per day, so high and low are that value (lib/analogPair, shared with alerts).
-        const r = ratioOhlcv(o, b);
-        dates = r.dates; opens = r.opens; highs = r.highs; lows = r.lows; closes = r.closes; adj = r.adjCloses;
-      }
-      const keep = dates.filter((d) => !cfg.asOf || d <= cfg.asOf).length;
-      const daily: OhlcBar[] = dates.slice(0, keep).map((time, i) => ({ time, open: opens[i], high: highs[i], low: lows[i], close: closes[i] }));
-      // Finished weeks or months only, as of the reading's day (F1): today's reading is the last finished period's.
-      const bars = cfg.freq === "daily" ? daily : finishedPeriods(downsampleOhlc(daily, cfg.freq), cfg.freq, dates.slice(0, keep), cfg.asOf);
-      return { key: dataKey, bars, prices: pricesFor(bars, dates.slice(0, keep), adj.slice(0, keep), cfg.freq) };
-    };
+    const load = async () => ({ key: dataKey, ...(await loadAnalogBars({ ticker: cfg.ticker, pairB, freq: cfg.freq, asOf: cfg.asOf })) });
     load().then((s) => { if (live) setSeries(s); }).catch((e) => { if (live) setSeries({ key: dataKey, bars: [], prices: [], error: e?.message ?? "Couldn't load prices." }); });
     return () => { live = false; };
   }, [dataKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -401,14 +328,7 @@ export default function Analogs() {
     if (!series?.bars.length) return;
     const times = series.bars.map((b) => String(b.time));
     (async () => {
-      const next: Record<string, { time: string; value: number }[]> = {};
-      for (const c of cfg.conditions) {
-        if (!MEASURE_BY_ID.get(c.measure)?.external) continue;
-        try {
-          const points = await loadExternal(c.measure, c.params, cfg.ticker, times);
-          if (points) next[c.id] = points;
-        } catch { /* the row shows no reading */ }
-      }
+      const next = await loadAnalogExtra(cfg.conditions, cfg.ticker, times);
       if (live) setExtra(next);
     })();
     return () => { live = false; };
@@ -432,25 +352,8 @@ export default function Analogs() {
     setRunning(true);
     setError("");
     try {
-      let bench: (number | null)[] | null = null;
-      let outcomePrices: number[] | null = null;
-      if (outcome) {
-        // Run pressed before the background load finished: wait for the series here.
-        const pts = outcomePts ?? (await getMetricSeries(cfg.ticker, outcome.metric).catch(() => [] as { time: string; value: number }[]));
-        if (!pts.length) throw new Error(`No ${outcome.metric} history for ${cfg.ticker}.`);
-        const gate = outcomeGate ?? densityGate("seasonal", pts);
-        if (gate.verdict === "block") throw new Error(`${outcome.metric}: ${gate.reason}`);
-        outcomePrices = carryForwardOntoDates(pts, barTimes, maxStaleBars(outcome.metric, cfg.freq)).map((v) => (v == null ? NaN : v));
-      } else if (cfg.bench) {
-        const b = await fetchTickerOHLCV(cfg.bench);
-        if (!b.dates.length) throw new Error(`No prices for benchmark ${cfg.bench}.`);
-        bench = benchOn(series.bars, b.dates, b.adjCloses);
-      }
-      const split = await loadRegime(regime, cfg.ticker, barTimes, cfg.freq);
-      setRegimeMissing(regime.series && !split ? regime.series : "");
-      const payload: AnalogRequest = outcomePrices && outcome
-        ? { bars: series.bars, prices: outcomePrices, bench: null, change: outcome.change, conditions: cfg.conditions, extra, regime: split, horizons: horizons.map((h) => h.bars), trials: 1000 }
-        : { bars: series.bars, prices: series.prices, bench, conditions: cfg.conditions, extra, regime: split, horizons: horizons.map((h) => h.bars), trials: 1000 };
+      const { payload, regimeMissing: missing } = await analogRequest({ series, cfg, outcome, outcomePts, outcomeGate, regime, barTimes, horizons, extra });
+      setRegimeMissing(missing);
       const out = await withWorker<AnalogResult>({ type: "run", payload }, () => runAnalogs(payload), ctl.signal);
       setResult(out);
       setRanKey(runKey);

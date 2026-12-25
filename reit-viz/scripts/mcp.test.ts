@@ -1081,7 +1081,7 @@ test("an MCP client lists the tools, every one read-only", async () => {
   assert.match(mcp.getInstructions() ?? "", /valuation_snapshot/);
   const { tools } = await mcp.listTools();
   assert.deepEqual(tools.map((t) => t.name).sort(), [
-    "alert_history", "alert_inbox", "alert_monitoring", "api_get", "basket_index", "book", "breadth", "chart_says", "cohort_backtest", "condition_history",
+    "alert_history", "alert_inbox", "alert_monitoring", "analogs", "api_get", "basket_index", "book", "breadth", "chart_says", "cohort_backtest", "condition_history",
     "correlation_matrix", "daily_ranks", "data_health", "direction_ranks", "dislocation_scan", "dividends", "earnings_calendar", "earnings_history", "estimate_revisions", "event_returns", "formula_series",
     "fundamentals", "harsi_setup", "indicator_readings", "job_result", "job_status", "liquidity", "list_alerts", "list_indicators", "list_metrics", "list_names",
     "list_nightly_scans", "listings", "ma_cross", "macro_regimes", "macro_series", "metric_cross_section", "metric_history", "metric_pair", "nightly_hits", "oscillators", "pair_correlation", "pair_rank", "pair_rank_validate", "pair_readings", "pairs_screen",
@@ -2812,6 +2812,30 @@ test("pair_correlation, correlation_matrix, dislocation_scan: Correlation's tabs
   await tryRuns.busy();
   site.tryOutcome = { ok: false, ms: 1000, error: "Need at least 2 tickers in scope." };
   assert.match((await call("pair_correlation", { a: "AAA", b: "CCC", fresh: true })).error!, /Need at least 2 tickers in scope/, "a failed run says why");
+  await c.close();
+});
+
+test("analogs: the Analogs page through a try, the page's settings, its refusals", async () => {
+  const { tokens } = await connect(await login());
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "analogs", arguments: args }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 600, data: { subject: "AAA", horizons: ["1W"], sets: [] } };
+  const out = (await call({ ticker: "aaa" })).data;
+  assert.deepEqual(site.tryPosts[0], { screenId: "research-analogs", fresh: false, spec: { ticker: "AAA", freq: "daily" } }, "the page's defaults are the run's");
+  assert.equal(out.subject, "AAA");
+  await call({ ticker: "AAA", frequency: "weekly", as_of: "2024-06-28", benchmark: "bbb", regime: false, conditions: [{ measure: "rsi", params: { period: 10, tf: "M" }, mode: "decile" }] });
+  assert.deepEqual((site.tryPosts[1] as { spec: unknown }).spec, { ticker: "AAA", freq: "weekly", asOf: "2024-06-28", bench: "BBB", regime: null, conditions: [{ measure: "rsi", params: { period: 10, tf: "M" }, mode: "decile" }] });
+  await call({ ticker: "AAA", pair_with: "ccc", regime: { series: "DGS10", mode: "level", level: 4 } });
+  assert.deepEqual((site.tryPosts[2] as { spec: unknown }).spec, { ticker: "AAA", pairB: "CCC", freq: "daily", regime: { series: "DGS10", mode: "level", months: 3, level: 4 } });
+  assert.match((await call({ ticker: "AAA", pair_with: "CCC", benchmark: "BBB" })).error!, /a pair is read on its own ratio/);
+  assert.match((await call({ ticker: "AAA", benchmark: "BBB", outcome: "P/FFO FY2" })).error!, /benchmark is for price returns/);
+  assert.match((await call({ ticker: "AAA", conditions: [{ measure: "rsi", size: 3 }] })).error!, /size|unrecognized/i, "a condition's unknown field is refused, not dropped");
+  assert.match((await call({ ticker: "x/../y" })).error!, /not a ticker/);
   await c.close();
 });
 

@@ -123,6 +123,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `pair_correlation` | `POST /api/alerts/try` (`research-correlation-pair`), `GET /api/alerts/try/:key` | Correlation's Pairwise tab on two series: correlation (Pearson, Spearman, R², beta, alpha, adjusted for autocorrelation), the rolling correlation and beta, the strongest leads and lags, stationarity and cointegration, and the four timeframes at one window |
 | `correlation_matrix` | `POST /api/alerts/try` (`research-correlation-matrix`), `GET /api/alerts/try/:key` | Correlation's Matrix tab on a group: every pair's correlation, the most and least correlated pairs, each name's average, and the page's clusters with HRP weights |
 | `dislocation_scan` | `POST /api/alerts/try` (`research-correlation-dislocation`), `GET /api/alerts/try/:key` | Correlation's Dislocations tab on a group: pairs whose correlation has come apart from their normal (or names from their peers), ranked, with each timeframe's reading and the page's suggestion |
+| `analogs` | `POST /api/alerts/try` (`research-analogs`), `GET /api/alerts/try/:key` | the Analogs page on a name or a pair's ratio: past bars whose readings matched today's on each condition, as episodes, and what followed at each horizon against an ordinary day, the luck test, the page's one-line reading, split by a macro regime |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
 | `alert_history` | `audit-actions.getDashboardStatsFromServer`, `getTriggerCountByDayFromServer`, `getAlertHistory`, `alert-actions.getTopTriggeredAlerts`, `alert-history-actions.getTriggerHistoryByTicker` | the dashboard's counts and fires a day, a stock's fires, an alert's checks |
 | `alert_monitoring` | `scheduler-actions.getSchedulerStatus`, `getExchangeSchedule`, `audit-actions.getPerformanceMetrics`, `getFailedPriceData`, `getAuditLog` | whether the checker ran: the scheduler's state, the checks and their errors, the alerts whose prices failed, each exchange's last run |
@@ -352,6 +353,17 @@ With `viz:write`:
   - A name off the workbook has no subindustry here, so the idio mode leaves it out, as the nightly screen does.
   - Not in it: the regression on drivers, the saved lists and presets (A2).
   - Tests: `page-runs` (the real engine, against the page's own calls) and `mcp.test.ts`.
+- **`analogs`** (2026-12-26) is the Analogs page's run. What it read and sent was spread across the page's effects
+  and its Run button; it is `client/src/lib/analogsRun.ts` now, which the page calls: the bars cut at the as-of date
+  (a pair's ratio, finished weeks or months), the macro and metric readings carried onto them, the outcome on a
+  metric or the benchmark, the regime split (its loader moved there from `components/AnalogRegime.tsx`, which
+  re-exports it), the request `runAnalogs` takes, and the page's one-line reading (`plainRead`). Before the move the
+  page's code and the module were run against each other on 528 inputs (three bar sizes, pairs, as-of dates,
+  benchmarks, a metric outcome, macro and metric conditions, every regime mode and a missing series): the same
+  answer each time, `runAnalogs`' whole result included.
+  - The run is seeded, so a repeat gives the same luck test.
+  - Not in it: Across peers and Rank the group (the page's other panels), Similar Setups.
+  - Tests: `page-runs` and `mcp.test.ts`.
 - **`run_screen`** (2026-12-25) is a read: a try (`server/alerts/tryRun.ts`) runs one adapter in the Nightly
   Screens' own worker and stores nothing: no run row, no hit, no "seen" key, no Inbox card, so a nightly run's
   "new since last time" is what it would have been.

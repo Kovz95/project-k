@@ -645,7 +645,7 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   component into `client/src/lib/pairRankSettings.ts` (presets: `pairRankPresets.ts`); `pair_rank_validate`, its
   Validate tab on one bar size (`lib/pairRankValidate.ts`, which the page calls); `pair_correlation`,
   `correlation_matrix` and `dislocation_scan`, Correlation's tabs on the page's own calls, its defaults and run rules
-  in `lib/correlationRuns.ts`. Tests: `page-runs`.
+  in `lib/correlationRuns.ts`; `analogs`, the Analogs page's run (`lib/analogsRun.ts`). Tests: `page-runs`.
 - **An optimizer's forward returns** (`client/src/lib/forwardReturns.ts`, `computeForwardProfile`) are read on the
   name's daily bars, also for weekly and monthly signals. On "Relative to peers" the return to a horizon's end is
   less the peers' return over the same bars (Evaluate's rule, `lib/signalUtils`); the path inside it stays the
