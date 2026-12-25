@@ -6,15 +6,18 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { classifyPriceSeries } from "@shared/valuationRules";
 import { monthNumber, periodBars, weekNumber, type PeriodFreq } from "@shared/periodBars";
 import { finishRuleFor, formingCount } from "@shared/formingPeriod";
+import { fromWire, toWire } from "@shared/stockAlertsWire";
 import catalog from "@shared/indicatorCatalog.json";
+import { JOB_PAGE_CHARS, type JobStore } from "./jobs";
+import { WRITE_SCOPE } from "./oauth";
 
 // ─── What the tools are given ────────────────────────────────────────────────
 
 export interface ApiAnswer { status: number; ok: boolean; body: any }
 /** This server's own API, called as the signed-in site would call it. */
 export interface Api {
-  get(path: string): Promise<ApiAnswer>;
-  post(path: string, body: unknown): Promise<ApiAnswer>;
+  get(path: string, timeoutMs?: number): Promise<ApiAnswer>;
+  post(path: string, body: unknown, timeoutMs?: number): Promise<ApiAnswer>;
 }
 export interface Bars {
   dates: string[];
@@ -30,7 +33,26 @@ export interface ToolDeps {
   /** One alert-engine expression on bars: a value a bar, NaN where it has no reading. Absent = the engine is off. */
   series?: (expression: string, bars: Bars) => Promise<ArrayLike<number>>;
   today?: () => string;
+  /** The site's address as this request reached it, for links that open a chart. */
+  origin?: string;
+  /** What the connection was allowed (oauth.ts): the tools that change something need WRITE_SCOPE. */
+  scopes?: readonly string[];
+  /** Long runs started with start_job. Absent = no job tools. */
+  jobs?: JobStore;
 }
+
+/** How a tool is run: `big` for a job (start_job), which takes ten times the names and has no 240-second limit. */
+export interface Ctx { big: boolean }
+export interface ToolDef {
+  name: string;
+  config: { title: string; description: string; inputSchema: z.ZodRawShape; annotations: Record<string, unknown> };
+  fn: (args: any, ctx: Ctx) => Promise<unknown>;
+  /** Changes something on the site: never run as a job, and registered only with WRITE_SCOPE. */
+  writes?: boolean;
+}
+export { WRITE_SCOPE };
+/** A job's calls to the site may take this long (a scan of a whole universe takes minutes). */
+const JOB_CALL_MS = 15 * 60_000;
 
 /** The most text one answer carries (Claude takes about 150,000 characters; this leaves room). */
 export const MAX_CHARS = 100_000;
@@ -48,12 +70,32 @@ const upper = (t: string) => t.trim().toUpperCase();
 const okTicker = (t: string) => t.length > 0 && t.length <= 40 && !/[\\/?#%]|\.\./.test(t);
 const seg = (t: string) => encodeURIComponent(t);
 
-function tickersOf(list: string[], max: number): string[] {
+/** The list's usable tickers, at most `max` a call: ten times that in a job. */
+function tickersOf(list: string[], max: number, ctx?: Ctx): string[] {
   const out = [...new Set(list.map(upper).filter(okTicker))];
   if (!out.length) throw new Error("no usable ticker in the list");
-  if (out.length > max) throw new Error(`at most ${max} tickers a call (got ${out.length}): split the list`);
+  const cap = ctx?.big ? max * 10 : max;
+  if (out.length > cap) throw new Error(ctx?.big ? `at most ${cap} tickers a job (got ${out.length})` : `at most ${max} tickers a call (got ${out.length}): use start_job for up to ${max * 10}`);
   return out;
 }
+
+/** One of the alert section's server actions (POST /api/sa/:module/:fn), as its pages call it. */
+export async function sa<T>(api: Api, module: string, fn: string, args: unknown[], ctx?: Ctx): Promise<T> {
+  const a = await api.post(`/api/sa/${module}/${fn}`, { args: toWire(args) }, ctx?.big ? JOB_CALL_MS : undefined);
+  // A long action answers 200 before it knows how it ends, so a failure can come as { error } too.
+  if (!a.ok || (a.body && typeof a.body === "object" && typeof a.body.error === "string" && !("result" in a.body))) {
+    throw new Error(`the alert engine: ${a.body?.error ?? `the site answered ${a.status}`}`);
+  }
+  return fromWire(a.body?.result) as T;
+}
+
+/** The site's tickers as the alert database spells them (universe-actions.matchUniverse). */
+async function alertSymbols(api: Api, tickers: string[], ctx?: Ctx): Promise<{ symbol: Map<string, string>; unmatched: string[] }> {
+  const r = await sa<{ matched: { ticker: string; symbol: string }[]; unmatched: { ticker: string }[] }>(api, "universe-actions", "matchUniverse", [tickers], ctx);
+  return { symbol: new Map(r.matched.map((m) => [upper(m.ticker), m.symbol])), unmatched: r.unmatched.map((u) => upper(u.ticker)) };
+}
+
+const chartUrl = (d: ToolDeps, ticker: string) => (d.origin ? { chart: `${d.origin}/?ticker=${encodeURIComponent(ticker)}#/` } : {});
 
 function need(a: ApiAnswer, what: string): any {
   if (a.ok) return a.body;
@@ -99,16 +141,51 @@ const median = (xs: number[]): number | null => {
 };
 
 interface TickerMeta { ticker: string; name?: string; sector?: string; subsector?: string; industry?: string; subindustry?: string; metrics?: string[] }
+/** The workbook's names, classified as the site classifies them: the file's rows under the saved overrides. */
 const workbook = async (api: Api): Promise<TickerMeta[]> => {
-  const body = need(await api.get("/api/tickers"), "the workbook's names");
-  return Array.isArray(body) ? body : [];
+  const [names, over] = await Promise.all([api.get("/api/tickers"), api.get("/api/classification-overrides")]);
+  const body = need(names, "the workbook's names");
+  const overrides: Record<string, Partial<TickerMeta>> = over.ok && over.body && typeof over.body === "object" ? over.body : {};
+  return (Array.isArray(body) ? body : []).map((n: TickerMeta) => ({ ...n, ...(overrides[n.ticker] ?? overrides[upper(n.ticker)] ?? {}), ticker: n.ticker }));
 };
+
+/** A saved basket's tickers, by its name. */
+async function basket(api: Api, name: string): Promise<{ name: string; tickers: string[] }> {
+  const list: { name: string; tickers: string[] }[] = need(await api.get("/api/baskets"), "the baskets")?.baskets ?? [];
+  const b = list.find((x) => x.name.trim().toLowerCase() === name.trim().toLowerCase());
+  if (!b) throw new Error(`no basket named "${name}" (there are: ${list.map((x) => x.name).slice(0, 30).join(", ") || "none"})`);
+  return { name: b.name, tickers: b.tickers.map(upper) };
+}
+const basketTickers = async (api: Api, name: string): Promise<string[]> => (await basket(api, name)).tickers;
 
 type Trailing = Record<string, { current: number | null; values: number[]; dates: string[] }>;
 /** A metric's last `days` values for every workbook name, in the units the site shows (yields and growth in %),
  *  names whose series stopped left out: the site's own valuation-overview read. */
 const trailing = async (api: Api, metric: string, days: number): Promise<Trailing> =>
   (need(await api.post("/api/batch-trailing", { metric, trailingDays: days }), `"${metric}"`)?.data ?? {}) as Trailing;
+
+/** A name's stored hourly candles (GET /api/bars/hourly), each at its open time; the hour still forming isn't among them. */
+export async function hourlyBars(api: Api, ticker: string): Promise<Bars & { source: string }> {
+  const a = need(await api.get(`/api/bars/hourly/${seg(ticker)}`), ticker);
+  const rows: { t: number; o: number; h: number; l: number; c: number; v: number | null }[] = a.bars ?? [];
+  if (!rows.length) throw new Error(`${ticker}: ${a.noHistory ? "no hourly prices: FMP has none" : a.fetchError || "no hourly prices yet"}`);
+  return {
+    dates: rows.map((r) => new Date(r.t).toISOString().slice(0, 16) + "Z"), open: rows.map((r) => r.o), high: rows.map((r) => r.h),
+    low: rows.map((r) => r.l), close: rows.map((r) => r.c), volume: rows.map((r) => r.v ?? NaN), source: "price store (hourly)",
+  };
+}
+
+/** A name's finished bars on a timeframe, and whether a newer one is still forming. */
+async function barsOn(d: ToolDeps, ticker: string, timeframe: Tf): Promise<{ bars: Bars; forming: boolean; source: string; currency?: string }> {
+  if (timeframe === "hourly") {
+    const h = await hourlyBars(d.api, ticker);
+    return { bars: h, forming: false, source: h.source };
+  }
+  const daily = await dailyBars(d.api, ticker);
+  if (timeframe === "daily") return { bars: daily, forming: false, source: daily.source, currency: daily.currency };
+  const p = toPeriod(daily, timeframe, ticker, d.today?.());
+  return { bars: p.forming ? sliceBars(p.bars, 0, p.bars.dates.length - 1) : p.bars, forming: p.forming, source: daily.source, currency: daily.currency };
+}
 
 /** A name's daily bars as Charts draws them; a workbook name held on the workbook's prices answers with those. */
 export async function dailyBars(api: Api, ticker: string): Promise<Bars & { source: string; currency?: string }> {
@@ -151,36 +228,55 @@ export function defaultMetrics(metas: TickerMeta[]): string[] {
   return wants.flatMap((re) => have.filter((m) => re.test(m)).sort((a, b) => forward(a) - forward(b)).slice(0, 1));
 }
 
-const TF = z.enum(["daily", "weekly", "monthly"]);
+const TF = z.enum(["hourly", "daily", "weekly", "monthly"]);
+type Tf = z.infer<typeof TF>;
+/** The alert engine's names for the timeframes: a scan's, and the price service's enum. */
+const SCAN_TF: Record<Tf, string> = { hourly: "1h", daily: "1d", weekly: "1wk", monthly: "1mo" };
+const TF_ENUM: Record<Tf, number> = { hourly: 1, daily: 2, weekly: 3, monthly: 4 };
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const;
+const lastOf = <T,>(xs: ArrayLike<T> | undefined): T | undefined => (xs && xs.length ? xs[xs.length - 1] : undefined);
+const lastFinite = (xs: ArrayLike<number | null> | undefined): number | null => {
+  for (let i = (xs?.length ?? 0) - 1; i >= 0; i--) if (typeof xs![i] === "number" && Number.isFinite(xs![i])) return xs![i] as number;
+  return null;
+};
 
 export const INSTRUCTIONS = [
   "Project K: an equity research site. Its workbook names carry valuation metrics (multiples, yields, estimates) with daily history; any listed stock has prices and indicators.",
   "To judge whether names are cheap: valuation_snapshot (each name against its own history and its sub-industry), then chart_says and indicator_readings for what the charts say.",
   "Metric names differ by data source: take them from list_metrics, never from memory. Yields and growth rates come in percent.",
-  "Tickers are the site's own spellings: search_symbols finds them. Every tool only reads.",
+  "For a book: pair_readings reads every long against every short; screen asks the alert engine a condition over a list, a basket or a whole universe.",
+  "A list too long for one call, or a run over a few minutes, goes through start_job, then job_status and job_result.",
+  "Tickers are the site's own spellings: search_symbols finds them. Every tool only reads, but create_alerts, which is there only when the connection was allowed to create alerts.",
 ].join(" ");
 
 // ─── The tools ───────────────────────────────────────────────────────────────
 
 export function registerTools(server: McpServer, d: ToolDeps): void {
-  const { api } = d;
-  const run = <A>(fn: (a: A) => Promise<unknown>) => async (a: A) => {
+  const run = (def: ToolDef) => async (a: unknown) => {
     try {
-      const out = await fn(a);
-      const s = JSON.stringify(out) ?? "null";
-      return s.length > MAX_CHARS ? fail(`the answer is ${s.length} characters, over the ${MAX_CHARS} one call carries: ask for fewer names, metrics or bars`) : text(s);
+      const s = JSON.stringify(await def.fn(a, { big: false })) ?? "null";
+      return s.length > MAX_CHARS
+        ? fail(`the answer is ${s.length} characters, over the ${MAX_CHARS} one call carries: ask for fewer names, metrics or bars${d.jobs && !def.writes ? ", or run it with start_job and read it in pages" : ""}`)
+        : text(s);
     } catch (e) {
       return fail((e as Error)?.message ?? String(e));
     }
   };
+  for (const def of buildTools(d)) server.registerTool(def.name, def.config, run(def));
+}
 
-  server.registerTool("search_symbols", {
+/** Every tool this connection may call, as definitions: registerTools gives them to a server, a job runs one. */
+export function buildTools(d: ToolDeps): ToolDef[] {
+  const { api } = d;
+  const defs: ToolDef[] = [];
+  const tool = (name: string, config: ToolDef["config"], fn: ToolDef["fn"], writes = false) => void defs.push({ name, config, fn, writes });
+
+  tool("search_symbols", {
     title: "Find a ticker",
     description: "Find the site's spelling of a stock, index, rate or crypto series by symbol, ISIN or company name. `valuation: true` marks a workbook name (it has valuation metrics); the rest have prices only.",
     inputSchema: { query: z.string().min(1).max(80), limit: z.number().int().min(1).max(30).default(10) },
     annotations: { ...READ_ONLY, title: "Find a ticker" },
-  }, run(async ({ query, limit }: { query: string; limit: number }) => {
+  }, (async ({ query, limit }: { query: string; limit: number }) => {
     const [hits, names] = await Promise.all([api.get(`/api/yahoo-search?q=${encodeURIComponent(query)}`), workbook(api)]);
     const has = new Set(names.map((n) => upper(n.ticker)));
     const q = query.trim().toLowerCase();
@@ -190,16 +286,16 @@ export function registerTools(server: McpServer, d: ToolDeps): void {
     const all = [...mine, ...((need(hits, "the search").results ?? []) as { symbol: string; name: string; exchange: string; source: string }[])];
     const seen = new Set<string>();
     const results = all.filter((h) => !seen.has(upper(h.symbol)) && !!seen.add(upper(h.symbol))).slice(0, limit)
-      .map((h) => ({ symbol: h.symbol, name: h.name, exchange: h.exchange || undefined, valuation: has.has(upper(h.symbol)) }));
+      .map((h) => ({ symbol: h.symbol, name: h.name, exchange: h.exchange || undefined, valuation: has.has(upper(h.symbol)), ...chartUrl(d, h.symbol) }));
     return { query, results };
   }));
 
-  server.registerTool("list_names", {
+  tool("list_names", {
     title: "Workbook names",
     description: "The workbook's names (the ones with valuation metrics) and their classification. `filter` matches any of ticker, company, sector, industry or sub-industry.",
     inputSchema: { filter: z.string().max(80).optional(), limit: z.number().int().min(1).max(500).default(200) },
     annotations: { ...READ_ONLY, title: "Workbook names" },
-  }, run(async ({ filter, limit }: { filter?: string; limit: number }) => {
+  }, (async ({ filter, limit }: { filter?: string; limit: number }) => {
     const q = (filter ?? "").trim().toLowerCase();
     const rows = (await workbook(api))
       .filter((n) => !q || [n.ticker, n.name, n.sector, n.subsector, n.industry, n.subindustry].some((f) => (f ?? "").toLowerCase().includes(q)))
@@ -207,12 +303,12 @@ export function registerTools(server: McpServer, d: ToolDeps): void {
     return { count: rows.length, shown: Math.min(rows.length, limit), names: rows.slice(0, limit) };
   }));
 
-  server.registerTool("list_metrics", {
+  tool("list_metrics", {
     title: "Metric names",
     description: "The exact metric names the workbook stores, for one ticker or across all names (with how many names carry each). `cheaper_when` says which way is cheap for a valuation metric: lower (a multiple) or higher (a yield).",
     inputSchema: { ticker: z.string().max(40).optional(), filter: z.string().max(60).optional() },
     annotations: { ...READ_ONLY, title: "Metric names" },
-  }, run(async ({ ticker, filter }: { ticker?: string; filter?: string }) => {
+  }, (async ({ ticker, filter }: { ticker?: string; filter?: string }) => {
     const names = await workbook(api);
     const of = ticker ? names.filter((n) => upper(n.ticker) === upper(ticker)) : names;
     if (ticker && !of.length) throw new Error(`${upper(ticker)} isn't a workbook name: it has prices only (see search_symbols)`);
@@ -224,22 +320,29 @@ export function registerTools(server: McpServer, d: ToolDeps): void {
     return { ...(ticker ? { ticker: upper(ticker) } : { of_names: of.length }), metrics };
   }));
 
-  server.registerTool("valuation_snapshot", {
+  tool("valuation_snapshot", {
     title: "Valuation now against history and peers",
     description: [
       "Where each name's valuation stands today: the metric's value, the date it is from, its place in the name's own history over the look-back (`own_pct`: the share of days at or below today's), `cheap_pct` (100 = the cheapest it has been in the look-back, 0 = the dearest; turned round for yields), and its rank among the workbook names of its sub-industry (1 = cheapest).",
       "Leave `metrics` out for a forward P/FFO, P/AFFO, P/E, EV/EBITDA and dividend yield where the names carry them; otherwise give exact names from list_metrics (at most 6).",
+      "To rank against your own group and not the sub-industry, give `peers` (a list of tickers) or `basket` (a saved basket's name): every name is then ranked within that one group.",
       "Values are in the site's units (yields in %). A multiple at or below zero has no cheap_pct. EV multiples stay at the workbook's last upload, so check `as_of`.",
     ].join(" "),
     inputSchema: {
-      tickers: z.array(z.string()).min(1).max(100),
+      tickers: z.array(z.string()).min(1).max(1000),
       metrics: z.array(z.string().min(1).max(80)).max(6).optional(),
       lookback_years: z.number().min(1).max(15).default(5),
+      peers: z.array(z.string()).max(500).optional(),
+      basket: z.string().max(120).optional(),
     },
     annotations: { ...READ_ONLY, title: "Valuation now against history and peers" },
-  }, run(async ({ tickers, metrics, lookback_years }: { tickers: string[]; metrics?: string[]; lookback_years: number }) => {
-    const asked = tickersOf(tickers, 100);
+  }, (async ({ tickers, metrics, lookback_years, peers: peerList, basket: basketName }: { tickers: string[]; metrics?: string[]; lookback_years: number; peers?: string[]; basket?: string }, ctx: Ctx) => {
+    const asked = tickersOf(tickers, 100, ctx);
     const names = await workbook(api);
+    // One group for every name asked about: the list given, or a saved basket's, with the names themselves.
+    const saved = basketName ? await basket(api, basketName) : null;
+    const own = peerList?.length || saved ? new Set([...(peerList ?? []).map(upper), ...(saved?.tickers ?? []), ...asked]) : null;
+    const ownLabel = saved && !peerList?.length ? saved.name : "the names given";
     const meta = new Map(names.map((n) => [upper(n.ticker), n]));
     const known = asked.filter((t) => meta.has(t));
     const use = metrics?.length ? metrics : defaultMetrics(known.map((t) => meta.get(t)!));
@@ -255,8 +358,8 @@ export function registerTools(server: McpServer, d: ToolDeps): void {
         const s = data[t];
         if (!s || s.current === null || !s.values.length) { rows[t][metric] = null; continue; }
         const h = ownHistory(s.values, s.current);
-        const group = meta.get(t)!.subindustry || meta.get(t)!.industry || "";
-        const peers = names.filter((n) => (n.subindustry || n.industry || "") === group).map((n) => data[upper(n.ticker)]?.current).filter(usable);
+        const group = own ? ownLabel : meta.get(t)!.subindustry || meta.get(t)!.industry || "";
+        const peers = names.filter((n) => (own ? own.has(upper(n.ticker)) : (n.subindustry || n.industry || "") === group)).map((n) => data[upper(n.ticker)]?.current).filter(usable);
         const cheaper = usable(s.current) && way ? peers.filter((v) => (way === "lower" ? v < s.current! : v > s.current!)).length : null;
         rows[t][metric] = {
           value: round(s.current),
@@ -275,12 +378,12 @@ export function registerTools(server: McpServer, d: ToolDeps): void {
     return {
       lookback_years,
       metrics: use.map((metric) => ({ metric, cheaper_when: cheaperWhen(metric) })),
-      names: Object.fromEntries(known.map((t) => [t, { name: meta.get(t)!.name, subindustry: meta.get(t)!.subindustry, ...rows[t] }])),
+      names: Object.fromEntries(known.map((t) => [t, { name: meta.get(t)!.name, subindustry: meta.get(t)!.subindustry, ...chartUrl(d, t), ...rows[t] }])),
       ...(known.length < asked.length ? { not_in_workbook: asked.filter((t) => !meta.has(t)) } : {}),
     };
   }));
 
-  server.registerTool("metric_history", {
+  tool("metric_history", {
     title: "A metric's history",
     description: "A workbook metric's history for up to 10 names, in the site's units, one value a month (or week, or day): the last one of each period. For charting a valuation or estimate through time.",
     inputSchema: {
@@ -290,7 +393,7 @@ export function registerTools(server: McpServer, d: ToolDeps): void {
       every: z.enum(["day", "week", "month"]).default("month"),
     },
     annotations: { ...READ_ONLY, title: "A metric's history" },
-  }, run(async ({ tickers, metric, lookback_years, every }: { tickers: string[]; metric: string; lookback_years: number; every: "day" | "week" | "month" }) => {
+  }, (async ({ tickers, metric, lookback_years, every }: { tickers: string[]; metric: string; lookback_years: number; every: "day" | "week" | "month" }) => {
     const asked = tickersOf(tickers, 10);
     const data = await trailing(api, metric, Math.round(lookback_years * TRADING_DAYS));
     const key = every === "month" ? monthNumber : every === "week" ? weekNumber : null;
@@ -310,53 +413,56 @@ export function registerTools(server: McpServer, d: ToolDeps): void {
     return { metric, cheaper_when: cheaperWhen(metric), every, series: out, ...(missing.length ? { no_current_series: missing } : {}) };
   }));
 
-  server.registerTool("price_bars", {
+  tool("price_bars", {
     title: "Price bars",
-    description: "A name's newest daily, weekly or monthly bars as the site's Charts draw them: rows of [date, open, high, low, close, volume]. Weekly and monthly bars follow the site's period rule; `last_bar_forming` says the newest one isn't finished.",
+    description: "A name's newest hourly, daily, weekly or monthly bars as the site's Charts draw them: rows of [date, open, high, low, close, volume]. Weekly and monthly bars follow the site's period rule; `last_bar_forming` says the newest one isn't finished. Hourly bars are finished candles at their open time (UTC).",
     inputSchema: { ticker: z.string().min(1).max(40), timeframe: TF.default("daily"), bars: z.number().int().min(1).max(1500).default(250) },
     annotations: { ...READ_ONLY, title: "Price bars" },
-  }, run(async ({ ticker, timeframe, bars }: { ticker: string; timeframe: z.infer<typeof TF>; bars: number }) => {
+  }, (async ({ ticker, timeframe, bars }: { ticker: string; timeframe: Tf; bars: number }) => {
     const t = tickersOf([ticker], 1)[0];
-    const daily = await dailyBars(api, t);
-    const p = timeframe === "daily" ? { bars: daily as Bars, forming: false } : toPeriod(daily, timeframe, t, d.today?.());
+    const daily = timeframe === "hourly" ? await hourlyBars(api, t) : await dailyBars(api, t);
+    const p = timeframe === "daily" || timeframe === "hourly" ? { bars: daily as Bars, forming: false } : toPeriod(daily, timeframe, t, d.today?.());
     const n = p.bars.dates.length, from = Math.max(0, n - bars);
     const b = sliceBars(p.bars, from, n);
     return {
-      ticker: t, timeframe, source: daily.source, currency: daily.currency, bars_held: n,
-      ...(timeframe === "daily" ? {} : { last_bar_forming: p.forming }),
+      ticker: t, timeframe, source: daily.source, currency: (daily as { currency?: string }).currency, bars_held: n, ...chartUrl(d, t),
+      ...(timeframe === "weekly" || timeframe === "monthly" ? { last_bar_forming: p.forming } : {}),
       columns: ["date", "open", "high", "low", "close", "volume"],
       rows: b.dates.map((day, i) => [day, round(b.open[i]), round(b.high[i]), round(b.low[i]), round(b.close[i]), round(b.volume?.[i], 9)]),
     };
   }));
 
-  server.registerTool("chart_says", {
+  tool("chart_says", {
     title: "Chart says",
     description: `The site's own up/down reading of each name's chart ("Chart says"): a score from -5 to +5, the five parts behind it (${CHART_SAYS_PARTS.join(", ")}: each up, flat or down), how many bars the reading has held, and the day read. Up to 40 names. The site says no direction has been shown to predict returns: treat it as a description of the chart.`,
-    inputSchema: { tickers: z.array(z.string()).min(1).max(40) },
+    inputSchema: { tickers: z.array(z.string()).min(1).max(400) },
     annotations: { ...READ_ONLY, title: "Chart says" },
-  }, run(async ({ tickers }: { tickers: string[] }) => {
-    const asked = tickersOf(tickers, 40);
+  }, (async ({ tickers }: { tickers: string[] }, ctx: Ctx) => {
+    const asked = tickersOf(tickers, 40, ctx);
     const file = need(await api.get("/api/abs-direction"), "Chart says");
     const rows: Record<string, [number, string, number, string, number]> = { ...(file.rows ?? {}) };
     const off = asked.filter((t) => !rows[t]);
-    if (off.length) Object.assign(rows, need(await api.get(`/api/abs-direction/symbols?s=${off.map(seg).join(",")}`), "Chart says").rows ?? {});
+    // The route reads 40 names a call.
+    for (let i = 0; i < off.length; i += 40) {
+      Object.assign(rows, need(await api.get(`/api/abs-direction/symbols?s=${off.slice(i, i + 40).map(seg).join(",")}`), "Chart says").rows ?? {});
+    }
     const word = (c: string) => (c === "+" ? "up" : c === "-" ? "down" : "flat");
     return {
       computed_at: file.computedAt ?? null,
       readings: Object.fromEntries(asked.filter((t) => rows[t]).map((t) => {
         const [score, parts, held, day] = rows[t];
-        return [t, { score, parts: Object.fromEntries(CHART_SAYS_PARTS.map((p, i) => [p, word(parts[i] ?? "0")])), bars_held: held, as_of: day }];
+        return [t, { score, parts: Object.fromEntries(CHART_SAYS_PARTS.map((p, i) => [p, word(parts[i] ?? "0")])), bars_held: held, as_of: day, ...chartUrl(d, t) }];
       })),
       ...(asked.some((t) => !rows[t]) ? { no_reading: asked.filter((t) => !rows[t]) } : {}),
     };
   }));
 
-  server.registerTool("list_indicators", {
+  tool("list_indicators", {
     title: "Indicator functions",
     description: "The alert engine's indicator functions, for indicator_readings: each entry's name, group and the function names to call. `filter` matches a name, group or function.",
     inputSchema: { filter: z.string().max(60).optional() },
     annotations: { ...READ_ONLY, title: "Indicator functions" },
-  }, run(async ({ filter }: { filter?: string }) => {
+  }, (async ({ filter }: { filter?: string }) => {
     const q = (filter ?? "").trim().toLowerCase();
     const entries = (catalog.entries as unknown as { id: string; label?: string; group?: string; engine?: string[]; draw?: { params?: Record<string, unknown[]> } }[])
       .filter((e) => e.engine?.length)
@@ -368,33 +474,28 @@ export function registerTools(server: McpServer, d: ToolDeps): void {
     return { count: entries.length, note: "an expression is a call such as rsi(14), sma(50), bbands(20, 2, type='upper') or zscore(rsi(14), lookback=20)", indicators: entries };
   }));
 
-  server.registerTool("indicator_readings", {
+  tool("indicator_readings", {
     title: "Indicator readings",
     description: [
       "Alert-engine indicators on each name's own bars: the newest `last` readings of each expression, with their days. The numbers are the ones the site's charts and alerts show.",
       "Expressions are engine calls: rsi(14), sma(200), bbands(20, 2, type='upper'), zscore(rsi(14), lookback=20). list_indicators has the functions.",
-      "Weekly and monthly readings are on finished periods only, as an alert reads them. Up to 40 names and 8 expressions a call.",
+      "Weekly and monthly readings are on finished periods only, as an alert reads them; hourly ones on finished candles. Up to 40 names and 8 expressions a call.",
     ].join(" "),
     inputSchema: {
-      tickers: z.array(z.string()).min(1).max(40),
+      tickers: z.array(z.string()).min(1).max(400),
       expressions: z.array(z.string().min(1).max(200)).min(1).max(8),
       timeframe: TF.default("daily"),
       last: z.number().int().min(1).max(60).default(1),
     },
     annotations: { ...READ_ONLY, title: "Indicator readings" },
-  }, run(async ({ tickers, expressions, timeframe, last }: { tickers: string[]; expressions: string[]; timeframe: z.infer<typeof TF>; last: number }) => {
+  }, (async ({ tickers, expressions, timeframe, last }: { tickers: string[]; expressions: string[]; timeframe: Tf; last: number }, ctx: Ctx) => {
     if (!d.series) throw new Error("the indicator engine isn't running on the server");
-    const asked = tickersOf(tickers, 40);
+    const asked = tickersOf(tickers, 40, ctx);
     const out: Record<string, unknown> = {};
     for (const t of asked) {
       let bars: Bars;
       try {
-        const daily = await dailyBars(api, t);
-        if (timeframe === "daily") bars = daily;
-        else {
-          const p = toPeriod(daily, timeframe, t, d.today?.());
-          bars = p.forming ? sliceBars(p.bars, 0, p.bars.dates.length - 1) : p.bars;
-        }
+        bars = (await barsOn(d, t, timeframe)).bars;
       } catch (e) {
         out[t] = { error: (e as Error).message };
         continue;
@@ -414,7 +515,7 @@ export function registerTools(server: McpServer, d: ToolDeps): void {
     return { timeframe, names: out };
   }));
 
-  server.registerTool("api_get", {
+  tool("api_get", {
     title: "Read any page's data",
     description: [
       "Read one of the site's own GET endpoints under /api/ (what its pages load), for anything the other tools don't cover: /api/daily-ranks, /api/earnings-calendar, /api/events/<TICKER>, /api/fundamentals/<TICKER>, /api/performance, /api/data/status, /api/valuation-asof …",
@@ -426,7 +527,7 @@ export function registerTools(server: McpServer, d: ToolDeps): void {
       keys: z.boolean().default(false),
     },
     annotations: { ...READ_ONLY, title: "Read any page's data" },
-  }, run(async ({ path, select, keys }: { path: string; select?: string; keys: boolean }) => {
+  }, (async ({ path, select, keys }: { path: string; select?: string; keys: boolean }) => {
     const refused = apiGetRefusal(path);
     if (refused) throw new Error(refused);
     const u = apiGetUrl(path)!;
@@ -441,6 +542,318 @@ export function registerTools(server: McpServer, d: ToolDeps): void {
     }
     return body;
   }));
+
+  // ── Pairs, screens, revisions, performance, the alert section ──
+
+  tool("pair_readings", {
+    title: "Long against short",
+    description: [
+      "Each long ÷ short ratio as the alert engine builds it: the ratio's newest close and day, its move over about a month, a quarter and a year of bars, the newest reading of each engine expression on the ratio (rsi(14), zscore(close, lookback=60), close > sma(50) …), and the pair's relative valuation: one metric's value for the long ÷ the short's, and where that stands in its own history.",
+      "Give `longs` and `shorts` (every long is read against every short) or `pairs`. Up to 60 pairs a call; start_job takes 600. An expression that is a comparison also answers `passes`.",
+    ].join(" "),
+    inputSchema: {
+      longs: z.array(z.string()).max(100).optional(),
+      shorts: z.array(z.string()).max(100).optional(),
+      pairs: z.array(z.tuple([z.string(), z.string()])).max(600).optional(),
+      expressions: z.array(z.string().min(1).max(200)).max(6).default(["rsi(14)"]),
+      timeframe: TF.default("daily"),
+      valuation_metric: z.string().max(80).optional().describe("An exact name from list_metrics. Left out: the first usual valuation metric both names carry."),
+      lookback_years: z.number().min(1).max(15).default(5),
+    },
+    annotations: { ...READ_ONLY, title: "Long against short" },
+  }, (async (a: { longs?: string[]; shorts?: string[]; pairs?: [string, string][]; expressions: string[]; timeframe: Tf; valuation_metric?: string; lookback_years: number }, ctx: Ctx) => {
+    const all: [string, string][] = [
+      ...(a.pairs ?? []).map(([x, y]) => [upper(x), upper(y)] as [string, string]),
+      ...(a.longs ?? []).flatMap((l) => (a.shorts ?? []).map((s) => [upper(l), upper(s)] as [string, string])),
+    ].filter(([x, y]) => okTicker(x) && okTicker(y) && x !== y);
+    const seen = new Set<string>();
+    const pairs = all.filter(([x, y]) => !seen.has(`${x}/${y}`) && !!seen.add(`${x}/${y}`));
+    const cap = ctx.big ? 600 : 60;
+    if (!pairs.length) throw new Error("no pair: give longs and shorts, or pairs");
+    if (pairs.length > cap) throw new Error(`${pairs.length} pairs: at most ${cap} a ${ctx.big ? "job" : "call (start_job takes 600)"}`);
+    const { symbol } = await alertSymbols(api, [...new Set(pairs.flat())], ctx);
+    // A bare expression is asked as a comparison, which is what the engine's scan reads; its reading is the left side's.
+    const isTest = (e: string) => /[<>]|==|!=/.test(e);
+    const conditions = a.expressions.map((e) => (isTest(e) ? e : `${e} > 0`));
+    const names = await workbook(api);
+    const meta = new Map(names.map((n) => [upper(n.ticker), n]));
+    const days = Math.round(a.lookback_years * TRADING_DAYS);
+    const series = new Map<string, Trailing>();
+    const out: Record<string, unknown> = {};
+    for (const [l, s] of pairs) {
+      const key = `${l}/${s}`;
+      const row: Record<string, unknown> = {};
+      if (!symbol.has(l) || !symbol.has(s)) row.error = `not in the alert price database: ${[l, s].filter((t) => !symbol.has(t)).join(", ")}`;
+      else {
+        try {
+          const r = await sa<{ error?: string; bars?: { time: string | null; close: number }[]; conditions?: { passes: boolean[]; readings: { values: (number | null)[] }[] }[] }>(
+            api, "scanner-actions", "getIndicatorSeries",
+            [{ ticker: symbol.get(l), ticker2: symbol.get(s), timeframe: TF_ENUM[a.timeframe], conditions, maxBars: 300 }], ctx);
+          if (r.error || !r.bars?.length) row.error = r.error ?? "no bars";
+          else {
+            const bars = r.bars, n = bars.length, close = bars[n - 1].close;
+            const move = (back: number) => (n > back && bars[n - 1 - back].close > 0 ? round((close / bars[n - 1 - back].close - 1) * 100, 4) : null);
+            Object.assign(row, {
+              ratio: round(close), as_of: bars[n - 1].time?.slice(0, a.timeframe === "hourly" ? 16 : 10) ?? null,
+              move_pct: a.timeframe === "daily" ? { "21_bars": move(21), "63_bars": move(63), "252_bars": move(252) } : { "4_bars": move(4), "13_bars": move(13), "52_bars": move(52) },
+              readings: Object.fromEntries(a.expressions.map((e, i) => {
+                const c = r.conditions?.[i];
+                const value = round(lastFinite(c?.readings?.[0]?.values));
+                return [e, isTest(e) ? { value, passes: lastOf(c?.passes) ?? null } : value];
+              })),
+            });
+          }
+        } catch (e) {
+          row.error = (e as Error).message;
+        }
+      }
+      // The same metric for both names, day by day: its ratio today among its own history.
+      const metric = a.valuation_metric ?? (meta.has(l) && meta.has(s) ? defaultMetrics([meta.get(l)!]).find((m) => meta.get(s)!.metrics?.includes(m)) : undefined);
+      if (metric) {
+        if (!series.has(metric)) series.set(metric, await trailing(api, metric, days));
+        const dl = series.get(metric)![l], ds = series.get(metric)![s];
+        if (dl?.current && ds?.current && dl.current > 0 && ds.current > 0) {
+          const short = new Map(ds.dates.map((day, i) => [day, ds.values[i]]));
+          const hist = dl.dates.flatMap((day, i) => (dl.values[i] > 0 && (short.get(day) ?? 0) > 0 ? [dl.values[i] / short.get(day)!] : []));
+          const h = ownHistory(hist, dl.current / ds.current);
+          row.valuation = { metric, long: round(dl.current), short: round(ds.current), ratio: round(dl.current / ds.current), own_pct: h ? round(h.pct, 3) : null, own_median: h ? round(h.median) : null, days: h?.n ?? 0 };
+        } else row.valuation = { metric, note: "one side has no current value above zero" };
+      }
+      out[key] = row;
+    }
+    return { timeframe: a.timeframe, pairs: out };
+  }));
+
+  tool("screen", {
+    title: "Screen a list or a universe",
+    description: [
+      "Ask the alert engine which names pass a set of tests on their newest bar (or any of the last `lookback_bars`): rsi(14) < 30, close < sma(200), volume > 2 * volume_sma(20). Tests are engine comparisons (list_indicators has the functions); `logic` joins them with AND or OR.",
+      "The names: `tickers`, a saved `basket`, or a `universe` (workbook = the names with valuation metrics, global = every listed name the site lists) narrowed by `filter` (matches company, sector, industry, sub-industry, country or exchange).",
+      "Up to 1,000 names a call; a bigger universe goes through start_job. A name the engine couldn't read is counted in `unchecked`, never as a pass.",
+    ].join(" "),
+    inputSchema: {
+      conditions: z.array(z.string().min(1).max(300)).min(1).max(30),
+      logic: z.enum(["AND", "OR"]).default("AND"),
+      timeframe: TF.default("daily"),
+      lookback_bars: z.number().int().min(0).max(250).default(0),
+      tickers: z.array(z.string()).max(20000).optional(),
+      basket: z.string().max(120).optional(),
+      universe: z.enum(["workbook", "global"]).optional(),
+      filter: z.string().max(80).optional(),
+    },
+    annotations: { ...READ_ONLY, title: "Screen a list or a universe" },
+  }, (async (a: { conditions: string[]; logic: "AND" | "OR"; timeframe: Tf; lookback_bars: number; tickers?: string[]; basket?: string; universe?: "workbook" | "global"; filter?: string }, ctx: Ctx) => {
+    const q = (a.filter ?? "").trim().toLowerCase();
+    const hit = (fields: (string | undefined)[]) => !q || fields.some((f) => (f ?? "").toLowerCase().includes(q));
+    let list: string[];
+    if (a.tickers?.length) list = a.tickers.map(upper).filter(okTicker);
+    else if (a.basket) list = await basketTickers(api, a.basket);
+    else if (a.universe === "global") {
+      const body = need(await api.get("/api/global-universe/live", ctx.big ? JOB_CALL_MS : undefined), "the global universe");
+      const rows: Record<string, string | boolean | undefined>[] = body.records ?? body.rows ?? [];
+      list = rows.filter((r) => r.listed !== false && hit(["name", "sector", "subsector", "industryGroup", "industry", "subindustry", "nation", "exchange"].map((k) => r[k] as string | undefined)))
+        .map((r) => upper(String(r.ticker ?? ""))).filter(okTicker);
+    } else list = (await workbook(api)).filter((n) => hit([n.name, n.sector, n.subsector, n.industry, n.subindustry])).map((n) => upper(n.ticker));
+    list = [...new Set(list)];
+    const cap = ctx.big ? 20000 : 1000;
+    if (!list.length) throw new Error("no names to screen: the list, basket or filter matched nothing");
+    if (list.length > cap) throw new Error(`${list.length} names: at most ${cap} a ${ctx.big ? "job" : "call (narrow the filter, or use start_job)"}`);
+    type Answer = { matches: { ticker: string; date: string; values: string }[]; checked: number; unchecked: { ticker: string; reason: string }[]; latestBar: string };
+    const matches: Answer["matches"] = [], unchecked: Answer["unchecked"] = [];
+    let checked = 0, latest = "";
+    // The engine's scan takes 1,000 names a call.
+    for (let i = 0; i < list.length; i += 1000) {
+      const r = await sa<Answer>(api, "alert-scan-actions", "scanTickers",
+        [{ tickers: list.slice(i, i + 1000), timeframe: SCAN_TF[a.timeframe], conditions: a.conditions, logic: a.logic, lookbackBars: a.lookback_bars }], ctx);
+      matches.push(...r.matches); unchecked.push(...r.unchecked); checked += r.checked;
+      if (r.latestBar > latest) latest = r.latestBar;
+    }
+    return {
+      timeframe: a.timeframe, names: list.length, checked, passed: matches.length, latest_bar: latest || null,
+      matches: matches.map((m) => ({ ticker: m.ticker, on: m.date, read: m.values, ...chartUrl(d, m.ticker) })),
+      unchecked: { count: unchecked.length, first: unchecked.slice(0, ctx.big ? 500 : 25) },
+    };
+  }));
+
+  tool("estimate_revisions", {
+    title: "Estimate revisions",
+    description: "How a consensus estimate has moved for each workbook name: the estimate now, the day it is from, and its change over 30, 60 and 90 days in percent, with the fiscal-year roll taken out as the site's revision pages do. `metric` is an estimate series from list_metrics (FFO FY2, EPS FY1 …).",
+    inputSchema: { tickers: z.array(z.string()).min(1).max(1000), metric: z.string().min(1).max(80) },
+    annotations: { ...READ_ONLY, title: "Estimate revisions" },
+  }, (async ({ tickers, metric }: { tickers: string[]; metric: string }, ctx: Ctx) => {
+    const asked = tickersOf(tickers, 100, ctx);
+    const data: Record<string, { currentEstimate: number | null; asOfDate: string | null; rev30d: number | null; rev60d: number | null; rev90d: number | null; rollsRemoved?: string[] }> =
+      need(await api.post("/api/batch-revision-momentum", { metric }), `"${metric}"`)?.data ?? {};
+    return {
+      metric,
+      names: Object.fromEntries(asked.filter((t) => data[t]).map((t) => [t, {
+        estimate: round(data[t].currentEstimate), as_of: data[t].asOfDate,
+        rev_30d_pct: round(data[t].rev30d, 4), rev_60d_pct: round(data[t].rev60d, 4), rev_90d_pct: round(data[t].rev90d, 4),
+        ...(data[t].rollsRemoved?.length ? { fiscal_year_rolls_removed: data[t].rollsRemoved } : {}),
+      }])),
+      ...(asked.some((t) => !data[t]) ? { no_estimate: asked.filter((t) => !data[t]) } : {}),
+    };
+  }));
+
+  tool("performance", {
+    title: "Price performance",
+    description: "Each workbook name's price return over the site's standard periods, as its Performance page shows them, and over a custom range when `start` and `end` (YYYY-MM-DD) are given. Returns are in the page's own units.",
+    inputSchema: {
+      tickers: z.array(z.string()).min(1).max(2000),
+      start: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      end: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    },
+    annotations: { ...READ_ONLY, title: "Price performance" },
+  }, (async ({ tickers, start, end }: { tickers: string[]; start?: string; end?: string }, ctx: Ctx) => {
+    const asked = new Set(tickersOf(tickers, 200, ctx));
+    const rows: Record<string, unknown>[] = need(await api.post("/api/batch-performance", { customStart: start, customEnd: end }), "performance")?.data ?? [];
+    const mine = rows.filter((r) => asked.has(upper(String(r.ticker ?? ""))));
+    const found = new Set(mine.map((r) => upper(String(r.ticker))));
+    return {
+      names: Object.fromEntries(mine.map((r) => [upper(String(r.ticker)), Object.fromEntries(Object.entries(r).flatMap(([k, v]) =>
+        (typeof v === "number" ? [[k, round(v)]] : v === null ? [[k, null]] : [])))])),
+      ...(found.size < asked.size ? { not_in_workbook: [...asked].filter((t) => !found.has(t)) } : {}),
+    };
+  }));
+
+  tool("alert_inbox", {
+    title: "Alert inbox",
+    description: "The newest alerts that fired, as the site's Inbox lists them: the alert, the stock or pair, the timeframe, each condition with what it read, and when. Filter by `ticker` or `timeframes`; `before_id` pages back. Reading here doesn't mark anything read.",
+    inputSchema: {
+      ticker: z.string().max(40).optional(),
+      timeframes: z.array(z.string().max(10)).max(6).optional(),
+      starred: z.boolean().default(false),
+      limit: z.number().int().min(1).max(100).default(30),
+      before_id: z.number().int().min(0).default(0),
+    },
+    annotations: { ...READ_ONLY, title: "Alert inbox" },
+  }, (async (a: { ticker?: string; timeframes?: string[]; starred: boolean; limit: number; before_id: number }, ctx: Ctx) => {
+    const page = await sa<{ notifications: Record<string, any>[]; nextBeforeId: number; lastReadId: number }>(api, "inbox-actions", "listInboxNotifications",
+      [{ channelId: "", beforeId: a.before_id, limit: a.limit, timeframes: a.timeframes ?? [], ticker: a.ticker ? upper(a.ticker) : "", starred: a.starred }], ctx);
+    return {
+      alerts: page.notifications.map((n) => ({
+        id: n.id, at: n.createdAt, kind: n.source, alert: n.alertName || undefined, name: n.pair || n.ticker || undefined, company: n.stockName || undefined,
+        timeframe: n.timeframe || undefined, unread: n.id > page.lastReadId,
+        conditions: (n.conditions ?? []).map((c: { text: string; met: boolean; valuesText: string }) => ({ test: c.text, met: c.met, read: c.valuesText })),
+        ...(n.screen ? { screen: n.screen } : {}), ...(n.system ? { system: n.system } : {}),
+      })),
+      ...(page.nextBeforeId ? { older: { before_id: page.nextBeforeId } } : {}),
+    };
+  }));
+
+  tool("list_alerts", {
+    title: "Saved alerts",
+    description: "The alerts saved on the site, 50 a page: name, stock or pair, timeframe, conditions and when each last fired. `search` matches an alert's name or ticker.",
+    inputSchema: { search: z.string().max(80).optional(), timeframes: z.array(z.string().max(10)).max(6).optional(), page: z.number().int().min(1).max(1000).default(1) },
+    annotations: { ...READ_ONLY, title: "Saved alerts" },
+  }, (async (a: { search?: string; timeframes?: string[]; page: number }, ctx: Ctx) => {
+    const r = await sa<{ alerts: Record<string, any>[]; totalCount: number; hasNextPage: boolean }>(api, "alert-actions", "searchAlerts",
+      [{ ...(a.search ? { search: a.search } : {}), ...(a.timeframes?.length ? { timeframes: a.timeframes } : {}) }, a.page, 50], ctx);
+    return {
+      total: r.totalCount, page: a.page, more: r.hasNextPage,
+      alerts: r.alerts.map((x) => ({
+        id: x.alertId, name: x.name, on: x.isRatio ? `${x.ticker1}/${x.ticker2}` : x.ticker, timeframe: x.timeframe, exchange: x.exchange || undefined,
+        logic: x.combinationLogic || undefined, conditions: x.conditions ?? undefined, last_fired: x.lastTriggered,
+      })),
+    };
+  }));
+
+  // ── Long runs ──
+
+  if (d.jobs) {
+    const jobs = d.jobs;
+    const runnable = () => defs.filter((t) => !t.writes && !/^(start_job|job_status|job_result)$/.test(t.name));
+    tool("start_job", {
+      title: "Start a long run",
+      description: "Run one of the read tools in the background, for a list too long for one call (ten times the usual number of names; screen takes a whole universe) or a run over a few minutes. Answers a job_id at once: ask job_status until it is done, then read job_result page by page. Two jobs run at a time, a finished one is kept two hours, and a restart of the site forgets them.",
+      inputSchema: { tool: z.string().min(1).max(60), arguments: z.record(z.unknown()).default({}) },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, title: "Start a long run" },
+    }, (async ({ tool: name, arguments: args }: { tool: string; arguments: Record<string, unknown> }) => {
+      const def = runnable().find((t) => t.name === name);
+      if (!def) throw new Error(`no such tool to run as a job: ${name} (there are: ${runnable().map((t) => t.name).join(", ")})`);
+      const parsed = z.object(def.config.inputSchema).safeParse(args);
+      if (!parsed.success) throw new Error(`${name}'s arguments: ${parsed.error.issues.map((i) => `${i.path.join(".") || "(arguments)"}: ${i.message}`).join("; ")}`);
+      return jobs.describe(jobs.start(name, async () => JSON.stringify(await def.fn(parsed.data, { big: true })) ?? "null"));
+    }));
+    const found = (id: string) => {
+      const j = jobs.get(id);
+      if (!j) throw new Error(`no job ${id}: it finished over two hours ago, or the site restarted since`);
+      return j;
+    };
+    tool("job_status", {
+      title: "A job's status",
+      description: "Whether a job started with start_job is running, done or failed, how long it has taken, and how many pages its answer has.",
+      inputSchema: { job_id: z.string().min(1).max(40) },
+      annotations: { ...READ_ONLY, title: "A job's status" },
+    }, (async ({ job_id }: { job_id: string }) => jobs.describe(found(job_id))));
+    tool("job_result", {
+      title: "A job's answer",
+      description: "One page of a finished job's answer. The answer is one JSON text cut into pages of about 90,000 characters: `text` holds this page's piece, so join the pages in order before reading it as JSON.",
+      inputSchema: { job_id: z.string().min(1).max(40), page: z.number().int().min(1).max(10000).default(1) },
+      annotations: { ...READ_ONLY, title: "A job's answer" },
+    }, (async ({ job_id, page }: { job_id: string; page: number }) => {
+      const j = found(job_id);
+      if (j.status !== "done") throw new Error(j.status === "failed" ? `the job failed: ${j.error}` : "the job is still running: ask job_status");
+      const pages = Math.max(1, Math.ceil(j.text!.length / JOB_PAGE_CHARS));
+      if (page > pages) throw new Error(`the answer has ${pages} page${pages === 1 ? "" : "s"}`);
+      return { job_id, page, pages, text: j.text!.slice((page - 1) * JOB_PAGE_CHARS, page * JOB_PAGE_CHARS) };
+    }));
+  }
+
+  // ── What changes something: only for a connection that was allowed to (WRITE_SCOPE) ──
+
+  if (d.scopes?.includes(WRITE_SCOPE)) {
+    tool("create_alerts", {
+      title: "Create alerts",
+      description: [
+        "Create one alert per stock, or per long/short pair, on the site: each is checked at every close of its exchange and, when its tests pass, posts to the Inbox and to Discord as the site's own alerts do.",
+        "Tests are engine comparisons, the strings a screen takes. An alert the site already has (same name or pair, timeframe and tests) is skipped. Up to 50 a call, 20 when hourly.",
+        "Screen the same tests first to see what would fire now, and tell the person what will be created before calling this.",
+      ].join(" "),
+      inputSchema: {
+        tickers: z.array(z.string()).max(50).optional(),
+        pairs: z.array(z.tuple([z.string(), z.string()])).max(50).optional(),
+        conditions: z.array(z.string().min(1).max(300)).min(1).max(30),
+        logic: z.enum(["AND", "OR"]).default("AND"),
+        timeframe: TF.default("daily"),
+        name_prefix: z.string().min(1).max(80),
+        only_when_it_changes: z.boolean().default(false).describe("Fire when the tests start passing, not on every bar they pass."),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true, title: "Create alerts" },
+    }, (async (a: { tickers?: string[]; pairs?: [string, string][]; conditions: string[]; logic: "AND" | "OR"; timeframe: Tf; name_prefix: string; only_when_it_changes: boolean }) => {
+      const singles = [...new Set((a.tickers ?? []).map(upper).filter(okTicker))];
+      const pairs = (a.pairs ?? []).map(([x, y]) => [upper(x), upper(y)] as [string, string]).filter(([x, y]) => okTicker(x) && okTicker(y) && x !== y);
+      const cap = a.timeframe === "hourly" ? 20 : 50;
+      if (!singles.length && !pairs.length) throw new Error("nothing to create: give tickers or pairs");
+      if (singles.length + pairs.length > cap) throw new Error(`at most ${cap} ${a.timeframe} alerts a call (asked for ${singles.length + pairs.length})`);
+      const { symbol } = await alertSymbols(api, [...new Set([...singles, ...pairs.flat()])]);
+      const listed = await sa<{ data?: { symbol: string; name: string; exchange: string; country: string }[]; error?: string }>(api, "stock-database-actions", "getFullStockMetadata", []);
+      if (!listed.data) throw new Error(`the alert database's listings: ${listed.error ?? "no answer"}`);
+      const info = new Map(listed.data.map((r) => [r.symbol, r]));
+      const base = {
+        action: "", timeframe: SCAN_TF[a.timeframe], triggerOnChange: a.only_when_it_changes, combinationLogic: a.logic,
+        conditions: { condition_1: { conditions: a.conditions, combination_logic: a.logic } },
+      };
+      const prefix = a.name_prefix.trim();
+      const skipped: string[] = [];
+      const inputs: Record<string, unknown>[] = [];
+      for (const t of singles) {
+        const s = symbol.get(t), row = s ? info.get(s) : undefined;
+        if (!s || !row) { skipped.push(`${t}: not in the alert price database`); continue; }
+        inputs.push({ ...base, name: `${prefix} · ${s}`.slice(0, 200), stockName: row.name || s, ticker: s, ticker1: "", ticker2: "", exchange: row.exchange, country: row.country, ratio: "No", isRatio: false });
+      }
+      for (const [x, y] of pairs) {
+        const s1 = symbol.get(x), s2 = symbol.get(y);
+        if (!s1 || !s2) { skipped.push(`${x}/${y}: not in the alert price database`); continue; }
+        inputs.push({ ...base, name: `${prefix} · ${s1}/${s2}`.slice(0, 200), stockName: `${s1}/${s2}`, ticker: s1, ticker1: s1, ticker2: s2, exchange: "", country: "", ratio: "Yes", isRatio: true });
+      }
+      if (!inputs.length) return { created: 0, not_created: skipped };
+      const r = await sa<{ created: number; skippedDuplicates: number; failed: number; errors: string[] }>(api, "scan-alert-actions", "createScanAlerts", [inputs]);
+      return { created: r.created, already_there: r.skippedDuplicates, failed: r.failed, ...(r.errors.length || skipped.length ? { not_created: [...skipped, ...r.errors] } : {}) };
+    }), true);
+  }
+
+  return defs;
 }
 
 /** The path as the site will read it (dot segments resolved), or null when it isn't one of its own under /api/. */
