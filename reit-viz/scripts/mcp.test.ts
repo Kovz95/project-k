@@ -16,8 +16,13 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { hashPassword, installAuth, SESSION_COOKIE } from "../server/auth";
 import { engineLine, installMcp, MCP_OPEN_PATHS, publicOrigin } from "../server/mcp";
 import { ACCESS_S, CLAUDE_REDIRECTS, GrantStore, ROTATION_GRACE_S, redirectAllowed, sign, unsign } from "../server/mcp/oauth";
-import { apiGetRefusal, CHART_SAYS_PARTS, cheaperWhen, defaultMetrics, MAX_CHARS, ownHistory, toPeriod, type Bars } from "../server/mcp/tools";
+import { apiGetRefusal, CHART_SAYS_PARTS, cheaperWhen, defaultMetrics, MAX_CHARS, operandReadings, ownHistory, toPeriod, type Bars } from "../server/mcp/tools";
+import { BOOK_PREF, BREADTH_MAS, changeBook, DIRECTION_CHARTS, marketDay, NIGHTLY_SCAN, NO_SCAN_FILTERS } from "../server/mcp/siteTools";
 import { DIR_PARTS } from "../client/src/lib/absDirection";
+import { DIR_TFS } from "../client/src/lib/directionRank";
+import { defaultStockDatabaseFilters } from "../client/src/stock-alerts/app/database/stock/_components/types";
+import { TIME_ZONE_KEY } from "../shared/timeZonePref";
+import { runSavedScan } from "../client/src/stock-alerts/viz/scan-alerts";
 import { engineFile } from "../server/engine";
 
 // ─── Pure parts ──────────────────────────────────────────────────────────────
@@ -93,6 +98,57 @@ test("weekly bars follow the period rule, and the week still forming comes apart
   assert.equal(toPeriod(b, "weekly", "AAPL", "2026-12-28").forming, false, "the next Monday: it is");
 });
 
+test("a test's operands are read by name: the engine's for an indicator, the bar's for a price column", () => {
+  const trace = { readings: [{ operand: "sma(50)", values: [null, 3.5123456789, null] }] };
+  const bar = { open: 3.9, high: 4.1, low: 3.8, close: 3.99, volume: 0 };
+  assert.deepEqual(operandReadings("close > sma(50)", trace, bar), { close: 3.99, "sma(50)": 3.51235 }, "close is the bar's, not the average's");
+  assert.deepEqual(operandReadings("sma(50) < Close[-1]", trace, bar), { "Close[-1]": 3.99, "sma(50)": 3.51235 });
+  assert.deepEqual(operandReadings("rsi(14) < 30", { readings: [{ operand: "rsi(14)", values: [28.4] }] }, bar), { "rsi(14)": 28.4 }, "a number has no entry");
+  assert.deepEqual(operandReadings("zscore(close, lookback=60) > 2 and volume > volume_sma(20)", { readings: [{ operand: "zscore(close, lookback=60)", values: [2.5] }, { operand: "volume_sma(20)", values: [null] }] }, bar),
+    { volume: 0, "zscore(close, lookback=60)": 2.5, "volume_sma(20)": null }, "a column inside a call isn't a side of the test");
+  assert.deepEqual(operandReadings("close > sma(50)", undefined, undefined), {});
+});
+
+test("what the new tools call things is what the site calls them", () => {
+  const src = (f: string) => fs.readFileSync(path.join(import.meta.dirname, "..", f), "utf8");
+  assert.match(src("client/src/lib/bookStore.ts"), new RegExp(`export const BOOK_KEY = "${BOOK_PREF}";`));
+  assert.equal(TIME_ZONE_KEY, "stock-alerts:time-zone:v1", "the saved zone the Book's dates are read in (siteTools ZONE_PREF)");
+  assert.match(src("server/mcp/siteTools.ts"), new RegExp(`const ZONE_PREF = "${TIME_ZONE_KEY}";`));
+  const dialog = src("client/src/stock-alerts/app/scanner/_components/ScanToAlertDialog.tsx");
+  assert.match(dialog, new RegExp(`screenId: "${NIGHTLY_SCAN.screenId}"`));
+  assert.match(dialog, new RegExp(`route: "${NIGHTLY_SCAN.route}"`));
+  assert.match(src("client/src/stock-alerts/viz/scan-alert-reopen.tsx"), new RegExp(`export const SCANNER_PRESET_KEY = "${NIGHTLY_SCAN.presetKey}";`));
+  assert.deepEqual(NO_SCAN_FILTERS, defaultStockDatabaseFilters);
+  assert.deepEqual([...DIRECTION_CHARTS], [...DIR_TFS]);
+  const mas = /export const BREADTH_MA_TYPES = \[([^\]]+)\]/.exec(src("server/stockAlerts/vizActions/breadth-actions.ts"))![1];
+  assert.deepEqual([...BREADTH_MAS], [...mas.matchAll(/"([a-z0-9]+)"/g)].map((m) => m[1]));
+});
+
+test("the Book after an edit: one side a name, sizes and notes kept, and the change log the page's own would write", () => {
+  const stored = { v: 1, longs: [{ t: "AAA", w: 5, note: "core", at: "2026-11-02" }], shorts: [{ t: "BBB", w: null, note: "", at: "2026-12-01" }], window: 120, topK: 3 };
+  const c = changeBook(stored, { side: "long", add: ["CCC", "AAA", "BBB"], remove: ["ZZZ"], size: 2.5 }, "2026-12-24", 1_000);
+  assert.deepEqual([c.added, c.updated, c.removed], [["CCC"], ["AAA"], []]);
+  assert.deepEqual(c.not_changed, ["ZZZ: not in the Book", "BBB: on the short side (remove it first to move it)"]);
+  assert.deepEqual(c.book.longs, [{ t: "AAA", w: 2.5, note: "core", at: "2026-11-02" }, { t: "CCC", w: 2.5, note: "", at: "2026-12-24" }], "a size given updates a name already there; its note stays");
+  assert.deepEqual([c.book.window, c.book.topK], [120, 3], "the page's own settings are kept");
+  // A book with no log yet is first recorded as it stood, then the edit.
+  assert.deepEqual(c.book.log!.map((e) => [e.d, e.op, e.t, e.side ?? null, e.w ?? null]), [
+    ["2026-11-02", "set", "AAA", "long", 5], ["2026-12-01", "set", "BBB", "short", null], ["2026-12-24", "set", "AAA", "long", 2.5], ["2026-12-24", "set", "CCC", "long", 2.5],
+  ]);
+  const again = changeBook(c.book, { side: "short", add: ["BBB"], remove: ["CCC"] }, "2026-12-24", 2_000);
+  assert.deepEqual([again.added, again.removed, again.not_changed], [[], ["CCC"], ["BBB: already short"]]);
+  assert.deepEqual(again.book.log!.filter((e) => e.t === "CCC").map((e) => e.op), ["remove"], "the same day's entry for a name is replaced");
+  assert.deepEqual(stored.longs, [{ t: "AAA", w: 5, note: "core", at: "2026-11-02" }], "what was read isn't changed in place");
+  const empty = changeBook(null, { side: "short", add: ["AAA"], remove: [], note: "hedge" }, "2026-12-24", 1);
+  assert.deepEqual(empty.book.shorts, [{ t: "AAA", w: null, note: "hedge", at: "2026-12-24" }]);
+});
+
+test("the earnings calendar's today is New York's day, not UTC's", () => {
+  assert.equal(marketDay(new Date("2026-12-25T04:05:00Z")), "2026-12-24", "11:05 PM in New York is still the 24th");
+  assert.equal(marketDay(new Date("2026-12-25T05:30:00Z")), "2026-12-25");
+  assert.equal(marketDay(new Date("2026-07-02T03:30:00Z")), "2026-07-01", "summer time too");
+});
+
 test("the address in the metadata is the request's own, or MCP_PUBLIC_URL's", () => {
   const req = (headers: Record<string, string>) => ({ headers }) as unknown as express.Request;
   assert.equal(publicOrigin(req({ host: "Example.com", "x-forwarded-proto": "https" }), {}), "https://example.com");
@@ -114,20 +170,42 @@ let server: http.Server;
 let dataDir = "";
 let clock = 1_800_000_000;
 const seriesCalls: { expression: string; n: number; last: string }[] = [];
-const saCalls: { key: string; arg: any }[] = [];
+const saCalls: { key: string; arg: any; args: any[] }[] = [];
+/** What the stand-in site holds and the tools that change something write to. */
+const site = {
+  baskets: [
+    { id: "b1", name: "My Office", tickers: ["AAA", "BBB"] },
+    { id: "b2", name: "Scratch", tickers: ["AAA", "CCC"], weighting: "custom", customWeights: { AAA: 0.6, CCC: 0.4 }, pairs: [{ a: "AAA", b: "CCC" }], alerts: { enabled: true } },
+  ] as Record<string, any>[],
+  prefs: new Map<string, unknown>([
+    ["reit-viz:book", { v: 1, longs: [{ t: "AAA", w: 5, note: "core", at: "2026-11-02" }], shorts: [{ t: "BBB", w: null, note: "", at: "2026-12-01" }], window: 120, freq: "daily", topK: 3, hideBook: false, scope: null }],
+    ["stock-alerts:time-zone:v1", "Europe/London"],
+  ]),
+  screens: [
+    { id: 3, name: "Slope turns", screenId: "ma-slope", route: "/ma-slope", presetKey: null, config: {}, spec: {}, enabled: true, mode: "new", dataMode: "bloomberg", cooldownDays: 5, createdAt: "2026-12-01T00:00:00Z", lastRunAt: "2026-12-23T22:50:00Z", lastStatus: "ok", lastHitCount: 4 },
+  ] as Record<string, any>[],
+  portfolio: { portfolioId: "p1", name: "Core", tickers: ["AAA.X", "BBB"], pairs: [{ ticker1: "AAA.X", ticker2: "BBB", createdDate: "" }], enabled: true, createdDate: "", lastUpdated: "", webhookSet: true },
+  alerts: new Map<string, Record<string, any>>([
+    ["a1", { alertId: "a1", name: "RSI low · AAA", stockName: "Alpha Realty", ticker: "AAA.X", ticker1: "", ticker2: "", combinationLogic: "AND", action: "", timeframe: "daily", exchange: "NYSE", country: "US", ratio: "No", isRatio: false, lastTriggered: null, createdAt: null, updatedAt: null, conditions: { condition_1: { conditions: ["rsi(14) < 30"], combination_logic: "AND" } }, multiTimeframeParams: null, mixedTimeframeParams: null, rawPayload: { keep: "me" }, triggerOnChange: false }],
+    ["g1", { alertId: "g1", name: "Groups · AAA/BBB", stockName: "AAA.X/BBB", ticker: "", ticker1: "AAA.X", ticker2: "BBB", combinationLogic: "AND", action: "", timeframe: "1d", exchange: "", country: "", ratio: "Yes", isRatio: true, lastTriggered: null, createdAt: null, updatedAt: null, conditions: {}, multiTimeframeParams: null, mixedTimeframeParams: { timeframe_groups: [{ timeframe: "1wk", combination_logic: "AND", conditions: ["rsi(14) < 40"] }], inter_group_logic: "AND" }, rawPayload: null, triggerOnChange: true }],
+  ]),
+};
 
 /** A stand-in for the routes the tools read, with small fixed data. */
 function mountSite(app: express.Express) {
   const names = [
     { ticker: "AAA", name: "Alpha Realty", sector: "Real Estate", industry: "Equity REITs", subindustry: "Office REITs", metrics: ["close", "P/FFO FY2", "Dividend Yield", "EV/EBITDA FY2"] },
-    { ticker: "BBB", name: "Beta Office Trust", sector: "Real Estate", industry: "Equity REITs", subindustry: "Office REITs", metrics: ["close", "P/FFO FY2", "Dividend Yield"] },
+    { ticker: "BBB", name: "Beta Office Trust", sector: "Real Estate", industry: "Equity REITs", subindustry: "Office REITs", metrics: ["close", "P/FFO FY2", "Dividend Yield", "Short Interest% (FINRA)"] },
     { ticker: "CCC", name: "Gamma Towers", sector: "Real Estate", industry: "Equity REITs", subindustry: "Office REITs", metrics: ["close", "P/FFO FY2"] },
     { ticker: "HELD", name: "Held On Workbook", sector: "Real Estate", industry: "Equity REITs", subindustry: "Retail REITs", metrics: ["close", "P/FFO FY2"] },
   ];
   const days = (n: number) => Array.from({ length: n }, (_, i) => new Date(Date.UTC(2024, 0, 1) + i * 86_400_000).toISOString().slice(0, 10))
     .filter((d) => ![0, 6].includes(new Date(`${d}T00:00:00Z`).getUTCDay()));
   app.get("/api/tickers", (_req, res) => void res.json(names));
-  app.get("/api/yahoo-search", (req, res) => void res.json({ results: [{ symbol: "AAA", name: "Alpha Realty", exchange: "NYSE", source: "store" }, { symbol: `${String(req.query.q).toUpperCase()}X`, name: "Off-workbook Inc", exchange: "NASDAQ", source: "fmp" }] }));
+  app.get("/api/yahoo-search", (req, res) => void res.json({ results: [
+    { symbol: "AAA", name: "Alpha Realty", exchange: "NYSE", source: "store" }, { symbol: `${String(req.query.q).toUpperCase()}X`, name: "Off-workbook Inc", exchange: "NASDAQ", source: "fmp" },
+    ...(String(req.query.q).toUpperCase() === "GLOB" ? [{ symbol: "GLOB", name: "Global Mining", exchange: "ASX", source: "store" }] : []),
+  ] }));
   app.post("/api/batch-trailing", (req, res) => {
     const { metric, trailingDays } = req.body as { metric: string; trailingDays: number };
     if (metric === "Nope") return void res.status(400).json({ error: "metric required" });
@@ -150,10 +228,76 @@ function mountSite(app: express.Express) {
   app.get("/api/ticker/:symbol/ohlc", (_req, res) => void res.json(days(30).map((time, i) => ({ time, open: 50 + i, high: 52 + i, low: 49 + i, close: 51 + i }))));
   app.get("/api/abs-direction", (_req, res) => void res.json({ computedAt: "2026-12-23T22:40:00Z", rows: { AAA: [3, "++0+-", 12, "2026-12-23", 1] } }));
   app.get("/api/abs-direction/symbols", (req, res) => void res.json({ rows: String(req.query.s).includes("OFF") ? { OFF: [-5, "-----", 1, "2026-12-23", 0] } : {} }));
-  app.get("/api/daily-ranks", (_req, res) => void res.json({ setups: [{ id: 1, name: "Office", list: ["AAA", "BBB"] }], big: "x".repeat(10) }));
+  app.get("/api/daily-ranks", (_req, res) => void res.json({ setups: [{
+    id: 1, name: "Office", list: ["AAA", "BBB"], spec: { groupLabel: "Office REITs", judging: { label: "Trend" }, within: null }, enabled: true,
+    date: "2026-12-23", lists: 40, live: 12, last: { at: "2026-12-23T23:06:00Z", ok: true, status: "ranked 3", ms: 900 },
+  }], big: "x".repeat(10) }));
+  app.get("/api/daily-ranks/setups/:id/latest", (req, res) => (req.params.id !== "1" ? void res.status(404).json({ error: "unknown setup" }) : void res.json({
+    run: { date: "2026-12-23", kind: "live", hash: "h", computedAt: "2026-12-23T23:06:10Z", cash: 2, pairs: 3, names: [
+      { t: "BBB", r: 2, s: -10.5, lo: 2, hi: 3, w: 1, l: 1, c: 0, a: -20, v: 0.31234567 }, { t: "AAA", r: 1, s: 40, lo: 1, hi: 1, w: 2, l: 0, c: 0, a: 55, v: 0.2 },
+      { t: "CCC", r: 3, s: -29.5, lo: 2, hi: 3, w: 0, l: 2, c: 0, a: null, v: null },
+    ] },
+    prev: { date: "2026-12-22", places: { AAA: 2, BBB: 1, CCC: 3 } }, week: null, detail: null, dropped: [{ t: "HELD", why: "no prices" }], labels: { AAA: "Alpha Realty" }, kinds: {}, test: null, record: null,
+  })));
   app.get("/api/huge", (_req, res) => void res.json({ rows: Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`K${i}`, "y".repeat(5000)])) }));
   app.get("/api/classification-overrides", (_req, res) => void res.json({ HELD: { subindustry: "Office REITs" } }));
-  app.get("/api/baskets", (_req, res) => void res.json({ baskets: [{ id: "b1", name: "My Office", tickers: ["AAA", "BBB"] }] }));
+  app.get("/api/baskets", (_req, res) => void res.json({ baskets: site.baskets }));
+  app.post("/api/baskets", (req, res) => {
+    const i = site.baskets.findIndex((b) => b.id === req.body?.id);
+    if (i < 0 || !Array.isArray(req.body.tickers)) return void res.status(400).json({ error: "invalid basket" });
+    site.baskets[i] = req.body;
+    res.json({ basket: req.body });
+  });
+  app.get("/api/lists", (req, res) => void res.json({ lists: site.baskets.map((b) => ({ pairs: [], alerts: { enabled: false }, kind: "list", ...b })), symbolsError: req.query.symbols === "0" ? undefined : null }));
+  app.get("/api/prefs/:key", (req, res) => void res.json({ key: req.params.key, value: site.prefs.get(req.params.key) ?? null }));
+  app.post("/api/prefs/:key", (req, res) => { site.prefs.set(req.params.key, req.body.value); res.json({ ok: true, key: req.params.key }); });
+  // Nightly Screens (server/alerts/index.ts).
+  app.get("/api/alerts", (_req, res) => void res.json({ alerts: site.screens.map((a) => ({ ...a, unread: a.id === 3 ? 2 : 0 })), run: { running: false, nextScheduledAt: "2026-12-24T22:45:00.000Z" }, inboxWaiting: 0 }));
+  app.post("/api/alerts", (req, res) => {
+    const b = req.body;
+    if (typeof b.name !== "string" || typeof b.screenId !== "string" || typeof b.route !== "string" || b.spec == null) return void res.status(400).json({ error: "name, screenId, route and spec are required" });
+    const alert = { id: 4 + site.screens.length, name: b.name, screenId: b.screenId, route: b.route, presetKey: b.presetKey ?? null, config: b.config ?? null, spec: b.spec, enabled: true, mode: b.mode === "every" ? "every" : "new", dataMode: "bloomberg", cooldownDays: 5, createdAt: "2026-12-24T00:00:00Z", lastRunAt: null, lastStatus: null, lastHitCount: null };
+    site.screens.push(alert);
+    res.json({ alert });
+  });
+  app.post("/api/alerts/:id/update", (req, res) => {
+    const a = site.screens.find((x) => x.id === Number(req.params.id));
+    if (!a) return void res.status(404).json({ error: "unknown alert" });
+    if (typeof req.body.enabled === "boolean") a.enabled = req.body.enabled;
+    if (typeof req.body.name === "string") a.name = req.body.name;
+    res.json({ alert: a });
+  });
+  app.post("/api/alerts/:id/delete", (req, res) => { site.screens = site.screens.filter((x) => x.id !== Number(req.params.id)); res.json({ ok: true }); });
+  // Events and fundamentals.
+  app.get("/api/earnings-calendar", (_req, res) => void res.json([
+    { symbol: "BBB.L", date: "2027-01-15", time: "", epsEstimated: null, confirmed: false, tickers: ["BBB"] },
+    { symbol: "AAA", date: "2026-12-28", time: "amc", epsEstimated: 1.2345678, confirmed: true, tickers: ["AAA"] },
+    { symbol: "CCC", date: "2027-03-30", time: "bmo", epsEstimated: 2, confirmed: null, tickers: ["CCC"] }, { symbol: "OLD", date: "2026-12-01", time: "bmo", epsEstimated: 1, confirmed: true, tickers: ["AAA"] },
+  ]));
+  app.get("/api/earnings-history/:symbol", (req, res) => {
+    if (req.params.symbol === "ERR") return void res.status(500).json({ error: "earnings-history failed" });
+    res.json({ symbol: req.params.symbol, fmpSymbol: req.params.symbol, timingPending: false, fetchedAt: 1, rows: req.params.symbol !== "AAA" ? [] : [
+      { date: "2026-02-10", time: "amc", epsActual: 1, epsEstimated: 0.9, revenueActual: 100e6, revenueEstimated: 99e6 }, { date: "2026-05-05", time: "amc", epsActual: 1.1, epsEstimated: 1.15, revenueActual: 110e6, revenueEstimated: 112e6 },
+      { date: "2026-08-04", time: null, epsActual: 1.23456789, epsEstimated: null, revenueActual: 123456789.123, revenueEstimated: null },
+      // As the site's history holds them: the reports still to come, with estimates only.
+      { date: "2027-05-04", time: null, epsActual: null, epsEstimated: 1.4, revenueActual: null, revenueEstimated: 130e6 }, { date: "2027-02-09", time: "amc", epsActual: null, epsEstimated: 1.3, revenueActual: null, revenueEstimated: 125e6 },
+    ] });
+  });
+  app.get("/api/dividend-history/:symbol", (req, res) => void res.json({ symbol: req.params.symbol, fmpSymbol: req.params.symbol, fetchedAt: 1, ...(req.params.symbol === "NOKEY" ? { noKey: true } : {}), rows: req.params.symbol !== "AAA" ? [] : [
+    { date: "2026-09-12", dividend: 0.55, frequency: "Quarterly" }, { date: "2026-06-12", dividend: 0.5, frequency: "Quarterly" }, { date: "2026-12-12", dividend: 1.2345678, frequency: "Special" },
+  ] }));
+  app.get("/api/fundamentals/:ticker", (req, res) => {
+    if (req.params.ticker !== "AAA") return void res.status(404).json({ error: `No fundamentals for ${req.params.ticker}` });
+    const q = Array.from({ length: 10 }, (_, i) => ({ label: `Q${(i % 4) + 1} ${2024 + Math.floor(i / 4)}`, fiscalYear: 2024 + Math.floor(i / 4), fiscalQuarter: (i % 4) + 1, end: `${2024 + Math.floor(i / 4)}-${String(3 * ((i % 4) + 1)).padStart(2, "0")}-30`, reported: i === 9 ? null : "2026-01-01", stamp: null }));
+    const rows = ["Revenue", "Same-store NOI growth", ...Array.from({ length: 25 }, (_, i) => `Row ${i}`)];
+    res.json({
+      shared: true, ticker: "AAA", sheet: "AAA", fiscalYearEndMonth: 12, fyeSource: "sheet", order: rows,
+      periods: { Q: q, FY: [{ label: "FY2024", fiscalYear: 2024, fiscalQuarter: null, end: "2024-12-31", reported: "2025-02-10", stamp: null }, { label: "FY2025", fiscalYear: 2025, fiscalQuarter: null, end: "2025-12-31", reported: "2026-02-10", stamp: null }] },
+      values: Object.fromEntries(rows.map((r, k) => [r, { Q: q.map((_, i) => (r === "Same-store NOI growth" && i === 9 ? null : 100 * (k + 1) + i + 0.123456789012)), FY: [k, k + 1] }])),
+      metricMeta: Object.fromEntries(rows.map((r, k) => [r, { unit: k === 1 ? "pct" : "usd_m", unitLabel: k === 1 ? "%" : "$M", source: "10-Q", category: k < 2 ? "Income statement" : "Other rows", subcategory: k === 1 ? "Same-store" : "" }])),
+    });
+  });
+  app.get("/api/finra-si", (_req, res) => void res.json({ fetchedAt: "2026-12-23T10:00:00Z", latestSettlement: "2026-12-15", names: 72 }));
   app.get("/api/bars/hourly/:ticker", (req, res) => {
     if (req.params.ticker === "NOPE") return void res.json({ ticker: "NOPE", noHistory: true, bars: [], forming: null, fetchError: "" });
     const t0 = Date.UTC(2026, 11, 23, 14, 30);
@@ -169,20 +313,30 @@ function mountSite(app: express.Express) {
   ] }));
   // The alert section's bridge (POST /api/sa/:module/:fn), with what each action the tools call would answer.
   app.post("/api/sa/:module/:fn", (req, res) => {
-    const [a] = req.body.args as any[];
+    const args = req.body.args as any[], [a] = args;
     const key = `${req.params.module}.${req.params.fn}`;
-    saCalls.push({ key, arg: a });
+    saCalls.push({ key, arg: a, args });
+    const stat = (days: number) => ({ days, n: 40, ret: 0.012345678, nEdge: 38, excess: 0.004, usual: 0.001, edge: 0.0031234567, median: 0.002, beat: 0.5512345, t: 1.2345678, weeks: 30, halves: [0.001, 0.005] });
+    const signal = { id: "daily|rsi(14)[-1] < 30", timeframe: "daily", condition: "rsi(14)[-1] < 30", label: "1D RSI(14) under 30", family: "rsi", read: "up", defaultRead: "up", retired: false, alerts: 3, names: 3, sampleAlertId: "a1", replayProblem: "" };
+    const breadthRow = (group: string) => ({ group, names: 3, withData: 3, above: 2, below: 1, aboveEach: [2], pctAbove: 66.666666, pctBelow: 33.333333, pctAboveEach: [66.666666], change1w: -5, change1m: 10, percentile: 40.123456, percentile1y: 55, sparkline: [1, 2, 3] });
     const answer: Record<string, () => unknown> = {
       "universe-actions.matchUniverse": () => ({ matched: (a as string[]).filter((t) => t !== "OFF").map((t) => ({ ticker: t, symbol: t === "AAA" ? "AAA.X" : t })), unmatched: (a as string[]).filter((t) => t === "OFF").map((t) => ({ ticker: t, tried: t })) }),
       "scanner-actions.getIndicatorSeries": () => (a.ticker2 === "BAD" ? { error: "no price data for BAD" } : {
         bars: Array.from({ length: 300 }, (_, i) => ({ time: new Date(Date.UTC(2025, 0, 1) + i * 86_400_000).toISOString(), open: 1, high: 1, low: 1, close: 1 + i / 100, volume: 0 })),
         series: [], scanStart: 0,
-        conditions: (a.conditions as string[]).map((c) => ({ condition: c, operands: [], passes: [false, c.includes("<")], readings: [{ operand: "l", values: [null, 41.23456789, null] }] })),
+        // As the engine's trace: a reading for each indicator a test names, none for a price column or a number.
+        conditions: (a.conditions as string[]).map((c) => {
+          const calls = c.match(/[a-z_]+\([^()]*\)/g) ?? [];
+          return { condition: c, operands: calls, passes: [false, c.includes("<")], readings: calls.map((operand, k) => ({ operand, values: [null, 41.23456789 + k, null] })) };
+        }),
       }),
       "alert-scan-actions.scanTickers": () => {
         if ((a.conditions as string[]).includes("boom(1) > 0")) throw new Error("condition 1: unknown indicator boom");
         const t = a.tickers as string[];
-        return { matches: t.filter((x) => x.startsWith("A") || x.startsWith("T1")).slice(0, 3).map((x) => ({ ticker: x, date: "2026-12-24", values: "RSI(14)=28.4" })), checked: t.length - 1, unchecked: [{ ticker: t[t.length - 1], reason: "only 12 bars" }], unreadable: 1, latestBar: "2026-12-24" };
+        // A test the engine can't read on a name leaves that name unchecked, with why.
+        if ((a.conditions as string[]).some((c) => c.includes("unreadable("))) return { matches: [], checked: 0, unchecked: t.map((ticker) => ({ ticker, reason: "condition 1: unknown indicator unreadable" })), unreadable: t.length, latestBar: "" };
+        const short = t.length > 1 ? [t[t.length - 1]] : [];
+        return { matches: t.filter((x) => x.startsWith("A") || x.startsWith("T1")).slice(0, 3).map((x) => ({ ticker: x, date: "2026-12-24", values: "RSI(14)=28.4" })), checked: t.length - short.length, unchecked: short.map((ticker) => ({ ticker, reason: "only 12 bars" })), unreadable: short.length, latestBar: "2026-12-24" };
       },
       "inbox-actions.listInboxNotifications": () => ({ notifications: [
         { id: 9, createdAt: "2026-12-24T21:00:00Z", source: "scheduler", alertId: "a1", alertName: "RSI low · AAA", ticker: "AAA", pair: "", stockName: "Alpha Realty", timeframe: "1d", conditions: [{ text: "rsi(14) < 30", timeframe: "", met: true, valuesText: "**28.4** vs **30**", readings: [] }], channelIds: [], starred: false, system: null, screen: null },
@@ -191,6 +345,44 @@ function mountSite(app: express.Express) {
       "alert-actions.searchAlerts": () => ({ alerts: [{ alertId: "a1", name: "RSI low · AAA", ticker: "AAA", ticker1: "", ticker2: "", isRatio: false, timeframe: "1d", exchange: "NYSE", combinationLogic: "AND", conditions: { condition_1: { conditions: ["rsi(14) < 30"] } }, lastTriggered: null }], totalCount: 1, hasNextPage: false }),
       "stock-database-actions.getFullStockMetadata": () => ({ data: [{ symbol: "AAA.X", name: "Alpha Realty Inc", exchange: "NYSE", country: "US" }, { symbol: "BBB", name: "Beta Office", exchange: "NASDAQ", country: "US" }] }),
       "scan-alert-actions.createScanAlerts": () => ({ created: (a as unknown[]).length - 1, skippedDuplicates: 1, failed: 0, errors: [] }),
+      "direction-actions.getDirectionPortfolios": () => [{ id: "p1", name: "Core", count: 2, pairs: ["AAA.X/BBB"] }],
+      "direction-actions.getDirectionRanks": () => (a !== "basket:b1" ? { key: a, label: a, data: null, record: null, last: null, running: false, queued: false, behind: true, nextAt: null } : {
+        key: a, label: "My Office", record: null, last: { at: "2026-12-24T20:40:00Z", ok: true, status: "3 names", ms: 5 }, running: false, queued: false, behind: false, nextAt: null,
+        data: { madeAt: "2026-12-24T20:40:00Z", labels: { AAA: "Alpha Realty" }, kinds: {}, dropped: [], lists: {
+          names: ["AAA", "BBB", "CCC"], s: [[50, -20, null], [60, -30, 10], [70, -40, 20]], w: [[100, 0, null], [100, 0, 50], [100, 0, 50]],
+          // Pairs i < j: AAA/BBB, AAA/CCC, BBB/CCC.
+          p: [[30, null, -5], [40, 10, -15], [50, 20, -25]], prev: { s: [], w: [], p: [] }, prevDay: "2026-12-23", bars: { hourly: "2026-12-24T19:30Z", daily: "2026-12-23", weekly: "2026-12-18" },
+        } },
+      }),
+      "signal-actions.getSignalTable": () => ({
+        rows: [{ ...signal, verdict: "early", from: "replay", judged: stat(10), fired: 12, repeats: 3, firedNames: 3, lastDay: "2026-12-22", lastMs: 1, stats: [stat(1), stat(5)] }],
+        total: { fired: 12, repeats: 3, firedNames: 3, lastDay: "2026-12-22", lastMs: 1, stats: [stat(1)] }, horizons: [1, 5, 10, 20, 60], headline: { text: "1 signal", detail: "too early to judge" },
+        nameFilters: [], firstDay: { live: "2026-12-05", replay: "2021-01-04" }, pricesTo: "2026-12-23", computedAtMs: 1, replayReady: true,
+      }),
+      "signal-actions.getSignalDetail": () => ({
+        signal: { ...signal, verdict: "early", from: "replay", judged: stat(10) }, horizon: args[2], path: [], spread: [], live: [stat(10)], replay: [stat(10), stat(20)], byTrend: [],
+        byYear: [{ label: "2026", n: 12, edge: 0.003 }], byType: [], byStock: [], totalTriggers: 12,
+        triggers: [{ signal: signal.id, signalLabel: signal.label, symbol: "AAA.X", name: "Alpha Realty", day: "2026-12-22", firedAtMs: 1, reading: "RSI(14)=28.4", alertId: "a1", read: "up", ret5: 0.0123456789, ret20: null, since: 0.02 }],
+      }),
+      "breadth-actions.getBreadth": () => ({
+        asOf: "2026-12-23", historyFrom: "2010-01-04", dataLoadedAt: "2026-12-24T01:00:00Z", rows: [breadthRow("Real Estate")], total: breadthRow("All"),
+        detail: a.detailGroup ? { group: a.detailGroup, history: [], percentile: 40.123456, percentile1y: 55, study: null, memberStudy: null, members: [
+          { symbol: "AAA.X", vizTicker: "AAA", name: "Alpha Realty", country: "US", exchange: "NYSE", lastDate: "2026-12-23", close: 219, ma: [200], distancePct: [9.5], state: "above", note: "", distancePctile: null, decile: null, band: null, past: [] },
+        ] } : null,
+        unmatched: a.universe ? [{ ticker: "OFF", tried: "OFF" }] : [], requested: a.universe?.length ?? 0,
+      }),
+      "portfolio-actions.listPortfolios": () => [site.portfolio],
+      "portfolio-actions.addStocksToPortfolio": () => { site.portfolio.tickers.push(...(args[1] as string[])); return site.portfolio; },
+      "portfolio-actions.removeStocksFromPortfolio": () => { site.portfolio.tickers = site.portfolio.tickers.filter((t) => !(args[1] as string[]).includes(t)); return site.portfolio; },
+      "alert-actions.getAlert": () => site.alerts.get(a) ?? null,
+      // UpdateAlert replaces the alert whole; only "alert once" keeps the stored value when it isn't sent.
+      "alert-actions.updateAlert": () => {
+        const old = site.alerts.get(a.alertId)!;
+        const next = { ...a, action: "", lastTriggered: old.lastTriggered, createdAt: old.createdAt, updatedAt: null, triggerOnChange: a.triggerOnChange ?? old.triggerOnChange };
+        site.alerts.set(a.alertId, next);
+        return next;
+      },
+      "alert-actions.bulkDeleteAlerts": () => (a as string[]).filter((id) => site.alerts.delete(id)).length,
     };
     if (!answer[key]) return void res.status(404).json({ error: `Unknown stock alerts action ${key}` });
     // As the real bridge does once an action runs long: 200 first, then the answer or { error }.
@@ -442,9 +634,10 @@ test("an MCP client lists the tools, every one read-only", async () => {
   assert.match(mcp.getInstructions() ?? "", /valuation_snapshot/);
   const { tools } = await mcp.listTools();
   assert.deepEqual(tools.map((t) => t.name).sort(), [
-    "alert_inbox", "api_get", "chart_says", "estimate_revisions", "indicator_readings", "job_result", "job_status", "list_alerts", "list_indicators", "list_metrics",
-    "list_names", "metric_history", "pair_readings", "performance", "price_bars", "screen", "search_symbols", "start_job", "valuation_snapshot",
-  ], "no create_alerts: this connection reads only");
+    "alert_inbox", "api_get", "book", "breadth", "chart_says", "daily_ranks", "direction_ranks", "dividends", "earnings_calendar", "earnings_history", "estimate_revisions",
+    "fundamentals", "indicator_readings", "job_result", "job_status", "list_alerts", "list_indicators", "list_metrics", "list_names", "list_nightly_scans", "metric_history",
+    "pair_readings", "performance", "price_bars", "saved_lists", "screen", "search_symbols", "short_interest", "signal_performance", "start_job", "valuation_snapshot",
+  ], "none of the tools that change something: this connection reads only");
   for (const t of tools) {
     assert.equal(t.annotations?.readOnlyHint, true, t.name);
     assert.ok((t.description ?? "").length > 40 && (t.description ?? "").length < 1200, t.name);
@@ -563,7 +756,7 @@ test("valuation_snapshot ranks within your own group: a list or a saved basket, 
   assert.deepEqual(own, { group: "the names given", n: 2, median: 17.5, cheap_rank: 2 });
   const basket = (await call("valuation_snapshot", { tickers: ["CCC"], metrics: ["P/FFO FY2"], basket: "my office" })).data.names.CCC["P/FFO FY2"].peers;
   assert.deepEqual(basket, { group: "My Office", n: 3, median: 15, cheap_rank: 2 });
-  assert.match((await call("valuation_snapshot", { tickers: ["CCC"], basket: "nope" })).error!, /no basket named "nope" \(there are: My Office\)/);
+  assert.match((await call("valuation_snapshot", { tickers: ["CCC"], basket: "nope" })).error!, /no basket named "nope" \(there are: My Office, Scratch\)/);
   assert.match((await call("valuation_snapshot", { tickers: Array.from({ length: 101 }, (_, i) => `T${i}`) })).error!, /at most 100 tickers a call .* use start_job for up to 1000/);
 });
 
@@ -586,7 +779,10 @@ test("pair_readings: every long against every short, as the alert engine's ratio
   const ab = p.pairs["AAA/BBB"];
   assert.equal(ab.ratio, 3.99);
   assert.equal(ab.as_of, "2025-10-27");
-  assert.deepEqual(ab.readings, { "rsi(14)": 41.2346, "close < sma(50)": { value: 41.2346, passes: true } });
+  assert.deepEqual(ab.readings, { "rsi(14)": 41.2346, "close < sma(50)": { passes: true, operands: { close: 3.99, "sma(50)": 41.2346 } } }, "each side of a test by its own name: close is the ratio's close, not the average");
+  const bare = (await call("pair_readings", { pairs: [["AAA", "BBB"]], expressions: ["close", "rsi(14) < sma(rsi(14), 5)"] })).data.pairs["AAA/BBB"].readings;
+  assert.equal(bare.close, 3.99, "a bare price column is the ratio's own bar");
+  assert.deepEqual(Object.keys(bare["rsi(14) < sma(rsi(14), 5)"]), ["passes", "operands"], "no `value` that could be either side's");
   assert.equal(ab.move_pct["21_bars"], Number(((3.99 / 3.78 - 1) * 100).toPrecision(4)));
   assert.deepEqual([ab.valuation.metric, ab.valuation.long, ab.valuation.short, ab.valuation.ratio], ["P/FFO FY2", 10, 20, 0.5]);
   assert.ok(ab.valuation.own_pct < 2, "the long has never been this cheap against the short");
@@ -633,6 +829,149 @@ test("estimate_revisions, performance, alert_inbox and list_alerts", async () =>
   assert.deepEqual([l.total, l.more, l.alerts[0].id, l.alerts[0].on, l.alerts[0].timeframe], [1, false, "a1", "AAA", "1d"]);
 });
 
+test("daily_ranks: the saved lists, and one list's newest ranking by place", async () => {
+  const all = (await call("daily_ranks")).data;
+  assert.deepEqual(all, { lists: [{ id: 1, name: "Office", group: "Office REITs", judging: "Trend", on: true, newest: "2026-12-23", days_held: 40, days_live: 12, last_run: { at: "2026-12-23T23:06:00Z", ok: true, status: "ranked 3" } }], running: null, next_run: null });
+  const one = (await call("daily_ranks", { list: "office", top: 2 })).data;
+  assert.deepEqual([one.as_of, one.made, one.names, one.shown, one.cash_place], ["2026-12-23", "live", 3, 2, 2]);
+  assert.deepEqual(one.rows[0], { ticker: "AAA", name: "Alpha Realty", place: 1, margin: 40, own: 55, won: 2, lost: 0, close_calls: 0, best_place: 1, worst_place: 1, vol: 0.2, place_session_before: 2, place_week_ago: null, chart: `${base}/?ticker=AAA#/` });
+  assert.deepEqual([one.rows[1].ticker, one.rows[1].place, one.rows[1].vol], ["BBB", 2, 0.3123], "by place, whatever order the list stores");
+  assert.deepEqual(one.dropped, [{ t: "HELD", why: "no prices" }]);
+  assert.match(one.note, /predict returns/);
+  assert.equal((await call("daily_ranks", { list: "1" })).data.rows[2].own, null, "found by its id too; a name no judge reads alone has no own reading");
+  assert.match((await call("daily_ranks", { list: "nope" })).error!, /no Daily Ranks list "nope" \(there are: Office\)/);
+});
+
+test("direction_ranks: a group by its name, each chart's score, the page's average, and the strongest pairs", async () => {
+  saCalls.length = 0;
+  const d = (await call("direction_ranks", { group: "basket:my office" })).data;
+  assert.equal(saCalls.at(-1)!.arg, "basket:b1", "a basket's name becomes the site's key");
+  assert.ok(!saCalls.some((c) => c.key.endsWith("followDirectionRanks")), "reading a group doesn't start a run of it");
+  assert.deepEqual([d.label, d.made_at, d.behind, d.names, d.of, d.found], ["My Office", "2026-12-24T20:40:00Z", false, 3, "stocks", 3]);
+  assert.deepEqual(d.newest_bars, { hourly: "2026-12-24T19:30Z", daily: "2026-12-23", weekly: "2026-12-18" });
+  assert.deepEqual(d.rows[0], { ticker: "AAA", name: "Alpha Realty", hourly: 50, daily: 60, weekly: 70, average: 60, beats_pct: { hourly: 100, daily: 100, weekly: 100 }, chart: `${base}/?ticker=AAA#/` });
+  assert.deepEqual(d.rows.map((r: { ticker: string; average: number | null }) => [r.ticker, r.average]), [["AAA", 60], ["BBB", -30], ["CCC", null]], "no average unless all three charts could be read");
+  const p = (await call("direction_ranks", { group: "basket:b1", pairs: true })).data;
+  assert.deepEqual(p.rows, [
+    { pair: "AAA/BBB", rising: "AAA", falling: "BBB", hourly: 30, daily: 40, weekly: 50, average: 40 },
+    { pair: "CCC/BBB", rising: "CCC", falling: "BBB", hourly: 5, daily: 15, weekly: 25, average: 15 },
+  ], "the falling side goes second; a pair one chart couldn't read is left out");
+  const none = (await call("direction_ranks")).data;
+  assert.equal(saCalls.at(-1)!.arg, "alerts");
+  assert.match(none.note, /no lists for this group yet/);
+  await call("direction_ranks", { group: "portfolio:core" });
+  assert.equal(saCalls.at(-1)!.arg, "portfolio:p1");
+  await call("direction_ranks", { group: "daily:Office" });
+  assert.equal(saCalls.at(-1)!.arg, "daily:1");
+  assert.match((await call("direction_ranks", { group: "everything" })).error!, /group is one of: alerts, workbook/);
+  assert.match((await call("direction_ranks", { group: "portfolio:nope" })).error!, /no portfolio named "nope" \(there are: Core\)/);
+});
+
+test("signal_performance: the page's table and one signal's record, verdicts as the site judged them", async () => {
+  saCalls.length = 0;
+  const t = (await call("signal_performance")).data;
+  assert.deepEqual(saCalls[0].arg, { source: "live", windowDays: null, names: "all", timeframe: "all" });
+  assert.deepEqual([t.signals, t.prices_to, t.replay_ready, t.headline.text], [1, "2026-12-23", true, "1 signal"]);
+  const judged = { days: 10, fires: 38, edge: 0.003123, ret: 0.01235, beat: 0.551, t: 1.23, weeks: 30 };
+  assert.deepEqual(t.rows[0], {
+    id: "daily|rsi(14)[-1] < 30", label: "1D RSI(14) under 30", timeframe: "daily", read: "up", verdict: "early", verdict_from: "replay", judged,
+    fired: 12, on_names: 3, last_fired: "2026-12-22", by_horizon: [{ ...judged, days: 1 }, { ...judged, days: 5 }],
+  });
+  const one = (await call("signal_performance", { signal: "1d rsi(14) under 30", record: "replay", window_days: 365, timeframe: "daily" })).data;
+  const sent = saCalls.find((c) => c.key === "signal-actions.getSignalDetail")!.args;
+  assert.deepEqual(sent, ["daily|rsi(14)[-1] < 30", { source: "replay", windowDays: 365, names: "all", timeframe: "daily" }, 10], "a daily signal's breakdowns at the horizon it is judged on");
+  assert.deepEqual([one.signal.verdict, one.horizon_days, one.fires, one.replay.length], ["early", 10, 12, 2]);
+  assert.deepEqual(one.newest_fires, [{ name: "AAA.X", on: "2026-12-22", read: "RSI(14)=28.4", ret_5d: 0.01235, ret_20d: null }]);
+  assert.match((await call("signal_performance", { signal: "nope" })).error!, /no signal "nope" in this view/);
+  assert.ok(!saCalls.some((c) => c.key.endsWith("setSignalRead")), "nothing here changes how a signal is read");
+});
+
+test("breadth: the share above an average by group, within a list, with a group's members", async () => {
+  saCalls.length = 0;
+  const b = (await call("breadth", { basket: "My Office", detail_group: "__all__" })).data;
+  assert.deepEqual(saCalls.at(-1)!.arg, { groupBy: "rbics_sector", maType: "sma", periods: [200], combine: "all", filter: {}, universe: ["AAA", "BBB"], detailGroup: "__all__" });
+  assert.deepEqual([b.as_of, b.history_from, b.above, b.asked], ["2026-12-23", "2010-01-04", "sma(200)", 2]);
+  assert.deepEqual(b.rows, [{ group: "Real Estate", names: 3, with_data: 3, pct_above: 66.67, change_1w: -5, change_1m: 10, percentile: 40.12, percentile_1y: 55 }]);
+  assert.equal(b.total.group, "All");
+  assert.deepEqual(b.detail.rows, [{ ticker: "AAA", name: "Alpha Realty", close: 219, state: "above", distance_pct: [9.5], as_of: "2026-12-23" }]);
+  assert.deepEqual(b.not_in_alert_database, { count: 1, first: ["OFF"] });
+  const two = (await call("breadth", { group_by: "country", ma_type: "ema", periods: [50, 200], combine: "any", countries: ["United States"] })).data;
+  assert.deepEqual(saCalls.at(-1)!.arg, { groupBy: "country", maType: "ema", periods: [50, 200], combine: "any", filter: { countries: ["United States"] } }, "no list given: every listed stock the filter leaves");
+  assert.equal(two.above, "ema(50) or ema(200)");
+  assert.deepEqual(two.rows[0].pct_above_each, [66.67]);
+  assert.equal(two.detail, undefined);
+  assert.match((await call("breadth", { ma_type: "nope" })).text, /ma_type|invalid/i);
+});
+
+test("earnings_calendar, earnings_history and dividends", async () => {
+  const c = (await call("earnings_calendar")).data;
+  assert.deepEqual([c.from, c.to, c.reports], ["2026-12-24", "2027-01-23", 2], "from today: a print already past is earnings_history's");
+  assert.deepEqual(c.rows, [
+    { ticker: "AAA", symbol: "AAA", date: "2026-12-28", time: "amc", eps_estimate: 1.23457, confirmed: true },
+    { ticker: "BBB", symbol: "BBB.L", date: "2027-01-15", time: null, eps_estimate: null, confirmed: false },
+  ]);
+  const mine = (await call("earnings_calendar", { tickers: ["ccc", "AAA"], days: 10 })).data;
+  assert.deepEqual([mine.rows.map((r: { ticker: string }) => r.ticker), mine.no_date_in_window], [["AAA"], ["CCC"]]);
+  assert.equal((await call("earnings_calendar", { tickers: ["CCC"], from: "2027-03-01", to: "2027-04-01" })).data.rows[0].date, "2027-03-30");
+  assert.match((await call("earnings_calendar", { from: "2027-03-01", to: "2027-02-01" })).error!, /`to` is before `from`/);
+
+  const h = (await call("earnings_history", { tickers: ["aaa", "NOPE", "ERR"], last: 2 })).data.names;
+  assert.deepEqual(h.AAA, { prints: 3, rows: [
+    { date: "2026-05-05", time: "amc", eps: 1.1, eps_estimate: 1.15, revenue: 110000000, revenue_estimate: 112000000 },
+    { date: "2026-08-04", time: null, eps: 1.23457, eps_estimate: null, revenue: 123456789, revenue_estimate: null },
+  ], next: { date: "2027-02-09", time: "amc", eps_estimate: 1.3, revenue_estimate: 125000000 } }, "a report still to come isn't a past print: the nearest one is `next`");
+  assert.deepEqual(h.NOPE, { prints: 0, note: "no prints on file for this name" });
+  assert.deepEqual(h.ERR, { error: "earnings-history failed" });
+  assert.match((await call("earnings_history", { tickers: Array.from({ length: 11 }, (_, i) => `T${i}`) })).error!, /at most 10 tickers a call .* use start_job for up to 100/);
+
+  const v = (await call("dividends", { tickers: ["AAA", "NOKEY"], last: 2 })).data.names;
+  assert.deepEqual(v.AAA, { dividends: 3, rows: [{ ex_date: "2026-09-12", dividend: 0.55, frequency: "Quarterly" }, { ex_date: "2026-12-12", dividend: 1.23457, frequency: "Special" }] }, "oldest first, whatever order they are stored in");
+  assert.deepEqual(v.NOKEY, { dividends: 0, note: "the site has no data-vendor key here" });
+});
+
+test("fundamentals: a name's own rows to pick from, then their values by fiscal period", async () => {
+  const names = (await call("fundamentals", { ticker: "aaa" })).data;
+  assert.deepEqual([names.ticker, names.rows, names.fiscal_year_ends_month, Object.keys(names.by_category)], ["AAA", 27, 12, ["Income statement", "Other rows"]]);
+  assert.deepEqual(names.by_category["Income statement"], [{ row: "Revenue", unit: "$M" }, { row: "Same-store NOI growth", unit: "%" }]);
+  const f = (await call("fundamentals", { ticker: "AAA", filter: "same-store", periods: 2 })).data;
+  assert.deepEqual(f.periods, [{ label: "Q1 2026", end: "2026-03-30", reported: "2026-01-01" }, { label: "Q2 2026", end: "2026-06-30", reported: null }]);
+  assert.deepEqual(f.rows, { "Same-store NOI growth": { unit: "%", category: "Income statement", values: [208.123457, null] } }, "a period with no value stays empty");
+  const y = (await call("fundamentals", { ticker: "AAA", rows: ["revenue", "Nope"], cadence: "FY" })).data;
+  assert.deepEqual([y.periods.map((p: { label: string }) => p.label), y.rows.Revenue.values, y.not_found], [["FY2024", "FY2025"], [0, 1], ["Nope"]]);
+  assert.match((await call("fundamentals", { ticker: "ZZZ" })).error!, /No fundamentals for ZZZ/);
+  assert.match((await call("fundamentals", { ticker: "AAA", filter: "zzz" })).error!, /no fundamentals row matching "zzz"/);
+});
+
+test("short_interest: the workbook's own series, now, a month earlier and against its history", async () => {
+  const s = (await call("short_interest", { tickers: ["BBB", "aaa", "OFF"] })).data;
+  assert.deepEqual([s.series, s.finra, s.not_in_workbook], [["Short Interest% (FINRA)"], { latest_settlement: "2026-12-15", fetched_at: "2026-12-23T10:00:00Z" }, ["OFF"]]);
+  const b = s.names.BBB["Short Interest% (FINRA)"];
+  assert.deepEqual([b.value, b.month_earlier, b.own_pct, b.days], [20, 14.6154, 98.8, 40]);
+  assert.match(b.as_of, /^2024-/);
+  assert.equal(s.names.AAA["Short Interest% (FINRA)"].own_pct, 1.25);
+  assert.match(JSON.stringify((await call("short_interest", { tickers: ["OFF"] })).data), /none of these is a workbook name/);
+  assert.match((await call("short_interest", { tickers: ["CCC"] })).error!, /carry no short-interest series/);
+});
+
+test("book, saved_lists and list_nightly_scans read what the person saved", async () => {
+  assert.deepEqual((await call("book")).data, {
+    longs: 1, shorts: 1, long: [{ ticker: "AAA", size_pct: 5, note: "core", added: "2026-11-02", chart: `${base}/?ticker=AAA#/` }],
+    short: [{ ticker: "BBB", size_pct: null, added: "2026-12-01", chart: `${base}/?ticker=BBB#/` }],
+  });
+  const l = (await call("saved_lists")).data;
+  assert.deepEqual(l.baskets, [
+    { id: "b1", name: "My Office", names: 2, tickers: ["AAA", "BBB"], discord: false },
+    { id: "b2", name: "Scratch", names: 2, tickers: ["AAA", "CCC"], pairs: ["AAA/CCC"], discord: true },
+  ]);
+  assert.deepEqual(l.portfolios, [{ id: "p1", name: "Core", names: 2, tickers: ["AAA.X", "BBB"], pairs: ["AAA.X/BBB"], alerts_on: true, discord_webhook_set: true }], "whether a webhook is set, never the webhook");
+  assert.deepEqual(Object.keys((await call("saved_lists", { kind: "baskets", name: "scratch" })).data), ["baskets"]);
+  assert.equal((await call("saved_lists", { kind: "baskets", name: "scratch" })).data.baskets.length, 1);
+  assert.deepEqual((await call("list_nightly_scans")).data, {
+    screens: [{ id: 3, name: "Slope turns", screen: "ma-slope", on: true, posts: "newly passing names", cooldown_days: 5, last_run: "2026-12-23T22:50:00Z", last_status: "ok", last_hits: 4, unread_hits: 2, data_mode: "bloomberg" }],
+    running: false, next_run: "2026-12-24T22:45:00.000Z",
+  });
+});
+
 test("a long run: started, asked after, and read in pages", async () => {
   const many = Array.from({ length: 1500 }, (_, k) => `T${k}`);
   const started = (await call("start_job", { tool: "screen", arguments: { conditions: ["close > 0"], tickers: many } })).data;
@@ -658,6 +997,7 @@ test("a long run: started, asked after, and read in pages", async () => {
   assert.equal(Object.keys(JSON.parse(text).rows).length, 30);
 
   assert.match((await call("start_job", { tool: "create_alerts", arguments: {} })).error!, /no such tool to run as a job/);
+  for (const t of ["edit_alert", "delete_alerts", "save_nightly_scan", "set_nightly_scan", "delete_nightly_scan", "edit_list"]) assert.match((await call("start_job", { tool: t, arguments: {} })).error!, /no such tool to run as a job/, t);
   assert.match((await call("start_job", { tool: "start_job", arguments: {} })).error!, /no such tool to run as a job/);
   assert.match((await call("start_job", { tool: "screen", arguments: { conditions: [] } })).error!, /screen's arguments: conditions/);
   assert.match((await call("job_status", { job_id: "job_nope" })).error!, /no job job_nope/);
@@ -704,6 +1044,142 @@ test("creating alerts needs the box ticked at sign-in, and makes what the Scanne
   ]);
   const over = await writer.callTool({ name: "create_alerts", arguments: { tickers: Array.from({ length: 21 }, (_, k) => `T${k}`), conditions: ["close > 0"], timeframe: "hourly", name_prefix: "x" } }) as { content: { text: string }[]; isError?: boolean };
   assert.match(over.content[0].text, /at most 20 hourly alerts a call/);
+  await writer.close();
+});
+
+test("the tools that change something: only with the box ticked, each as the site's own page would do it", async () => {
+  const cookie = await login();
+  const open = async (tokens: { access_token: string }) => {
+    const c = new Client({ name: "test", version: "1" });
+    await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+    return c;
+  };
+  const WRITES = ["create_alerts", "delete_alerts", "delete_nightly_scan", "edit_alert", "edit_list", "save_nightly_scan", "set_nightly_scan"];
+  // The consent page says what the box covers; without it none of these tools is there to call.
+  const asked = await connect(cookie, "asked");
+  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit and delete alerts; save, switch off and delete nightly screens; and add or remove names in your Book, baskets and portfolios\./);
+  assert.match((await connect(cookie)).html, /It can't change or delete what you've saved, send messages, or create alerts\./);
+  const reader = await open(asked.tokens);
+  assert.ok(!(await reader.listTools()).tools.some((t) => WRITES.includes(t.name)));
+  for (const name of WRITES) assert.equal(((await reader.callTool({ name, arguments: {} })) as { isError?: boolean }).isError, true, `${name} isn't there to call`);
+  await reader.close();
+
+  const writer = await open((await connect(cookie, "ticked")).tokens);
+  const tools = (await writer.listTools()).tools;
+  assert.deepEqual(tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name).sort(), WRITES);
+  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_nightly_scan"]);
+  for (const t of tools) assert.ok((t.description ?? "").length > 40 && (t.description ?? "").length < 1200, t.name);
+  const run = async (name: string, args: Record<string, unknown>) => {
+    const r = await writer.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  const sent = (key: string) => saCalls.filter((c) => c.key === key);
+
+  // ── edit_alert: what isn't given goes back as loaded; new tests are read by the engine first ──
+  saCalls.length = 0;
+  assert.match((await run("edit_alert", { alert_id: "a1", name: "RSI low · AAA", only_when_it_changes: false })).error!, /nothing to change/);
+  const tests = ["rsi(14) < 25", "close > sma(200)"];
+  const edited = (await run("edit_alert", { alert_id: "a1", name: "RSI washout", conditions: tests, logic: "OR", timeframe: "weekly", only_when_it_changes: true })).data;
+  assert.deepEqual(sent("alert-scan-actions.scanTickers")[0].arg, { tickers: ["AAA.X"], timeframe: "1wk", conditions: tests, logic: "OR", lookbackBars: 0 }, "the new tests on the alert's own stock and bars");
+  assert.deepEqual(sent("alert-actions.updateAlert")[0].arg, {
+    alertId: "a1", name: "RSI washout", stockName: "Alpha Realty", ticker: "AAA.X", ticker1: "", ticker2: "", combinationLogic: "OR", timeframe: "1wk", exchange: "NYSE", country: "US", ratio: "No", isRatio: false,
+    conditions: { condition_1: { conditions: tests, combination_logic: "OR" } }, multiTimeframeParams: null, mixedTimeframeParams: null, rawPayload: { keep: "me" }, triggerOnChange: true,
+  });
+  assert.deepEqual(edited, { changed: ["name", "only_when_it_changes", "timeframe", "conditions", "logic"], alert: { id: "a1", name: "RSI washout", on: "AAA.X", timeframe: "1wk", logic: "OR", conditions: tests, only_when_it_changes: true } });
+  assert.match((await run("edit_alert", { alert_id: "a1", conditions: ["unreadable(3) > 1"] })).error!, /couldn't read these tests \(tried on AAA\.X\): condition 1: unknown indicator unreadable/);
+  assert.match((await run("edit_alert", { alert_id: "a1", conditions: ["boom(1) > 0"] })).error!, /unknown indicator boom/);
+  assert.equal(sent("alert-actions.updateAlert").length, 1, "a test the engine can't read saves nothing");
+  // An alert built from timeframe groups keeps its tests; its name can change, and "alert once" isn't sent, so it stays.
+  assert.match((await run("edit_alert", { alert_id: "g1", conditions: ["rsi(14) < 30"] })).error!, /aren't one flat list/);
+  assert.match((await run("edit_alert", { alert_id: "g1", timeframe: "weekly" })).error!, /built from timeframe groups/);
+  const renamed = (await run("edit_alert", { alert_id: "g1", name: "Renamed" })).data;
+  assert.deepEqual([renamed.changed, renamed.alert.on, renamed.alert.only_when_it_changes], [["name"], "AAA.X/BBB", true]);
+  assert.ok(!("triggerOnChange" in sent("alert-actions.updateAlert")[1].arg) && sent("alert-actions.updateAlert")[1].arg.mixedTimeframeParams.timeframe_groups.length === 1);
+  assert.match((await run("edit_alert", { alert_id: "zz", name: "x" })).error!, /no alert zz/);
+
+  // ── delete_alerts: by id, and it says what went ──
+  assert.deepEqual((await run("delete_alerts", { alert_ids: ["g1", "nope", "g1"] })).data, { deleted: 1, alerts: [{ id: "g1", name: "Renamed", on: "AAA.X/BBB", timeframe: "1d" }], not_found: ["nope"] });
+  assert.deepEqual(sent("alert-actions.bulkDeleteAlerts")[0].arg, ["g1"]);
+  assert.match((await run("delete_alerts", { alert_ids: ["g1"] })).error!, /none of these is an alert's id: g1/);
+  assert.equal(sent("alert-actions.bulkDeleteAlerts").length, 1);
+  assert.ok(site.alerts.has("a1"));
+
+  // ── save_nightly_scan: what the Scanner's own dialog saves, so the nightly run and the Scanner both read it ──
+  saCalls.length = 0;
+  const saved = (await run("save_nightly_scan", { name: "Washouts", conditions: ["rsi(14) < 30"], tickers: ["aaa", "BBB", "OFF"], lookback_bars: 2 })).data;
+  assert.deepEqual([saved.saved, saved.id, saved.scans, saved.not_in_alert_database], [true, 5, { names: 2 }, ["OFF"]]);
+  assert.deepEqual(sent("alert-scan-actions.scanTickers")[0].arg.tickers, ["AAA", "BBB"], "the tests are read on the list's own names first");
+  const screen = site.screens.find((x) => x.id === 5)!;
+  const question = { timeframe: "1d", mixed: false, conditions: ["rsi(14) < 30"], combinationLogic: "AND", groups: [{ timeframe: "1d", conditions: ["rsi(14) < 30"], logic: "AND" }], groupLogic: "AND", lookbackDays: 2 };
+  assert.deepEqual([screen.screenId, screen.route, screen.presetKey, screen.mode], ["alert-scanner", "/stock-alerts/scanner", "stock-alerts-scanner", "new"]);
+  assert.deepEqual(screen.spec, { v: 1, label: "Washouts", question, universe: { kind: "symbols", tickers: ["AAA.X", "BBB"] } });
+  assert.deepEqual(screen.config, { label: "Washouts", editor: {
+    conditions: ["rsi(14) < 30"], combinationLogic: "AND", timeframe: "1d", enableMixedTimeframe: false, timeframeGroups: [], interGroupLogic: "AND", filters: defaultStockDatabaseFilters, portfolioId: "All",
+    lookbackDays: 2, pairMode: false, pairSource: "group", ratioGroupTickers: "", universeSource: "symbols", symbolList: "AAA.X, BBB",
+  } });
+  // The nightly run's own reader (viz/scan-alerts runSavedScan) takes the saved scan as it is.
+  const asked2: Record<string, any>[] = [];
+  const ran = await runSavedScan(screen.spec, { runScan: async (req) => { asked2.push(req); return { data: [{ ticker: "AAA.X" }] }; }, filteredSymbols: async () => [], portfolioPairs: async () => [] });
+  assert.deepEqual([ran.scanned, ran.hits.length, asked2[0].tickers, asked2[0].conditions, asked2[0].timeframe, asked2[0].lookbackDays], [2, 1, ["AAA.X", "BBB"], ["rsi(14) < 30"], 2, 2]);
+  assert.deepEqual((await run("save_nightly_scan", { name: "washouts", conditions: ["close > 0"], tickers: ["AAA"] })).data.already_there, { id: 5, name: "Washouts", on: true });
+  const pairsScan = (await run("save_nightly_scan", { name: "Pairs", conditions: ["rsi(14) < 30"], pairs: [["AAA", "BBB"], ["CCC", "BBB"], ["OFF", "BBB"]], timeframe: "weekly", every_run: true })).data;
+  assert.deepEqual([pairsScan.id, pairsScan.scans, pairsScan.not_in_alert_database], [6, { pairs: 2 }, ["OFF"]]);
+  assert.match(pairsScan.on_the_scanner, /one ratio group/);
+  const pairScreen = site.screens.find((x) => x.id === 6)!;
+  assert.deepEqual([pairScreen.mode, pairScreen.spec.universe, pairScreen.config.editor.pairMode, pairScreen.config.editor.ratioGroupTickers, pairScreen.config.editor.symbolList],
+    ["every", { kind: "pairs", pairs: [{ ticker1: "AAA.X", ticker2: "BBB" }, { ticker1: "CCC", ticker2: "BBB" }] }, true, "AAA.X, BBB, CCC", ""]);
+  assert.match((await run("save_nightly_scan", { name: "Bad", conditions: ["unreadable(3) > 1"], tickers: ["AAA", "BBB"] })).error!, /couldn't read these tests/);
+  assert.match((await run("save_nightly_scan", { name: "None", conditions: ["close > 0"] })).error!, /give one of tickers, basket or pairs/);
+  assert.match((await run("save_nightly_scan", { name: "Gone", conditions: ["close > 0"], tickers: ["OFF"] })).error!, /none of these is in the alert price database: OFF/);
+  assert.equal(site.screens.length, 3, "a refused scan saves nothing");
+
+  // ── set_nightly_scan (the site's pause) and delete_nightly_scan ──
+  assert.deepEqual((await run("set_nightly_scan", { id: 5, on: false })).data, { id: 5, name: "Washouts", screen: "alert-scanner", on: false });
+  assert.deepEqual((await run("set_nightly_scan", { id: 3, name: "Slope turns (weekly)", on: true })).data, { id: 3, name: "Slope turns (weekly)", screen: "ma-slope", on: true });
+  assert.match((await run("set_nightly_scan", { id: 99, on: true })).error!, /no nightly screen 99/);
+  assert.match((await run("set_nightly_scan", { id: 5 })).error!, /give `on`/);
+  assert.deepEqual((await run("delete_nightly_scan", { id: 6 })).data, { deleted: { id: 6, name: "Pairs", screen: "alert-scanner" } });
+  assert.match((await run("delete_nightly_scan", { id: 6 })).error!, /no nightly screen 6/);
+  assert.deepEqual(site.screens.map((x) => [x.id, x.enabled]), [[3, true], [5, false]]);
+
+  // ── edit_list: the Book ──
+  const book = (await run("edit_list", { where: "book", add: ["ccc", "GLOB", "NEWT", "BBB"], remove: ["ZZZ"], side: "long", size_pct: 2 })).data;
+  assert.deepEqual(book, {
+    where: "book", side: "long", added: ["CCC", "GLOB"], updated: [], removed: [],
+    not_changed: ["ZZZ: not in the Book", "BBB: on the short side (remove it first to move it)", "NEWT: the site doesn't know this ticker (search_symbols finds its spelling)"],
+    now: { longs: 3, shorts: 1 },
+  });
+  const stored = site.prefs.get("reit-viz:book") as Record<string, any>;
+  assert.deepEqual(stored.longs.slice(1), [{ t: "CCC", w: 2, note: "", at: "2026-12-24" }, { t: "GLOB", w: 2, note: "", at: "2026-12-24" }]);
+  assert.deepEqual([stored.window, stored.topK, stored.log.length, stored.log.at(-1).t], [120, 3, 4, "GLOB"], "the page's settings stay, and the change log has the edit");
+  assert.match((await run("edit_list", { where: "book", add: ["AAA"] })).error!, /which `side`/);
+  assert.deepEqual((await run("edit_list", { where: "book", remove: ["bbb"] })).data, { where: "book", added: [], updated: [], removed: ["BBB"], now: { longs: 3, shorts: 0 } });
+  assert.deepEqual((await call("book")).data.shorts, 0, "the read tool sees it");
+  const untouched = JSON.stringify(site.prefs.get("reit-viz:book"));
+  assert.deepEqual((await run("edit_list", { where: "book", remove: ["ZZZ"] })).data.not_changed, ["ZZZ: not in the Book"]);
+  assert.equal(JSON.stringify(site.prefs.get("reit-viz:book")), untouched, "nothing changed, nothing written");
+  assert.match((await run("edit_list", { where: "book", add: ["AAA"], remove: ["AAA"], side: "long" })).error!, /both added and removed/);
+
+  // ── edit_list: a basket goes back whole, with what the list and the Baskets page keep in it ──
+  assert.deepEqual((await run("edit_list", { where: "basket", name: "scratch", add: ["BBB", "AAA", "NEWT"], remove: ["CCC", "ZZZ"] })).data, {
+    where: "basket", name: "Scratch", added: ["BBB"], removed: ["CCC"],
+    not_changed: ["AAA: already in it", "ZZZ: not in it", "NEWT: the site doesn't know this ticker (search_symbols finds its spelling)"], now: { names: 2 },
+  });
+  const b2 = site.baskets.find((b) => b.id === "b2")!;
+  assert.deepEqual([b2.tickers, b2.customWeights, b2.weighting, b2.pairs, b2.alerts], [["AAA", "BBB"], { AAA: 0.6 }, "custom", [{ a: "AAA", b: "CCC" }], { enabled: true }]);
+  assert.deepEqual(site.baskets.find((b) => b.id === "b1")!.tickers, ["AAA", "BBB"], "the other basket isn't touched");
+  assert.match((await run("edit_list", { where: "basket", name: "nope", add: ["AAA"] })).error!, /no basket named "nope" \(there are: My Office, Scratch\)/);
+  assert.match((await run("edit_list", { where: "basket", add: ["AAA"] })).error!, /which basket\?/);
+  assert.match((await run("edit_list", { where: "basket", name: "Scratch" })).error!, /nothing to do/);
+
+  // ── edit_list: an alert portfolio, in the alert database's spellings ──
+  saCalls.length = 0;
+  assert.deepEqual((await run("edit_list", { where: "portfolio", name: "core", add: ["AAA", "CCC", "OFF"], remove: ["BBB"] })).data, {
+    where: "portfolio", name: "Core", added: ["CCC"], removed: ["BBB"], not_changed: ["OFF: not in the alert price database", "AAA: already in it"], now: { names: 2 },
+  });
+  assert.deepEqual([sent("portfolio-actions.addStocksToPortfolio")[0].args, sent("portfolio-actions.removeStocksFromPortfolio")[0].args], [["p1", ["CCC"]], ["p1", ["BBB"]]]);
+  assert.deepEqual(site.portfolio.tickers, ["AAA.X", "CCC"]);
+  assert.match((await run("edit_list", { where: "portfolio", name: "nope", add: ["AAA"] })).error!, /no portfolio named "nope" \(there are: Core\)/);
   await writer.close();
 });
 

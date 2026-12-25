@@ -39,9 +39,14 @@ OAuth 2.1 as Claude's connectors ask for it (claude.com/docs/connectors/building
   the refresh token. A replaced one used again ends the connection, except within two minutes of the replacement,
   when it gets the current one (Claude can refresh twice at once).
 - The client may ask for `viz:write` beside `viz:read`. The consent page then shows a box, unticked, "Also let it
-  create alerts". Only a connection made with it ticked has the `create_alerts` tool; the grant keeps what was
-  allowed (`scopes`), and a refresh keeps it. A connection made before this has to be removed in Claude and made
-  again to be offered the box.
+  make changes", which lists what that covers: creating, editing and deleting alerts; saving, switching off and
+  deleting nightly screens; adding and removing names in the Book, baskets and portfolios. Only a connection made
+  with it ticked has the tools that change something (§4); the grant keeps what was allowed (`scopes`), and a
+  refresh keeps it. A connection made before the box existed has to be removed in Claude and made again to be
+  offered it.
+- **One permission, widened on 2026-12-24.** Until then the box said "create alerts" and covered `create_alerts`
+  alone. A connection ticked under that wording has the newer tools too, without being asked again: its owner
+  asked for them behind the same permission. To take them away, remove the connection and make it again unticked.
 - Tokens are signed with a key derived from the password hash and the session secret, like the session cookie.
   A token is for the address it was issued at.
 - `data/mcp-grants.json` (gitignored; `/state/data` in the container) holds one entry per connection: the client's
@@ -52,9 +57,13 @@ and the two `/.well-known/` documents (`MCP_OPEN_PATHS`, given to `installAuth`)
 
 ## 4. The tools (`server/mcp/tools.ts`)
 
-Every tool but `create_alerts` only reads. Each asks this server's own API over loopback with the internal token, as
-the worker threads do, so a tool's numbers are a page's numbers. The alert section's actions are asked through its
-bridge, `POST /api/sa/:module/:fn` (`sa()`), as its pages ask them.
+Most tools only read. Each asks this server's own API over loopback with the internal token, as the worker threads
+do, so a tool's numbers are a page's numbers. The alert section's actions are asked through its bridge,
+`POST /api/sa/:module/:fn` (`sa()`), as its pages ask them. The tools that change something are in the second
+table: a connection has them only with `viz:write`, and none can be run as a job.
+
+The first batches are in `tools.ts`; ranks and signals, fundamentals and events, the Book and the lists, and the
+tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its helpers (`Kit`).
 
 | Tool | Reads | Answers |
 |---|---|---|
@@ -74,8 +83,31 @@ bridge, `POST /api/sa/:module/:fn` (`sa()`), as its pages ask them.
 | `performance` | `/api/batch-performance` | price returns over the Performance page's periods |
 | `alert_inbox` | `inbox-actions.listInboxNotifications` | the alerts that fired (marks nothing read) |
 | `list_alerts` | `alert-actions.searchAlerts` | the saved alerts |
+| `daily_ranks` | `/api/daily-ranks`, `/api/daily-ranks/setups/:id/latest` | the saved lists; one list's newest ranking by place, with each name's margin, own reading and place a session and a week before |
+| `direction_ranks` | `direction-actions.getDirectionRanks` | each name's hourly, daily and weekly score, the page's average, and the strongest pairs |
+| `signal_performance` | `signal-actions.getSignalTable`, `getSignalDetail` | every signal's fires and verdict; one signal's record by horizon and year |
+| `breadth` | `breadth-actions.getBreadth` | the share of each group above one or two averages, its change and percentile, a group's members |
+| `earnings_calendar` | `/api/earnings-calendar` | upcoming report dates, bmo or amc, the EPS estimate, confirmed or projected |
+| `earnings_history` | `/api/earnings-history/:symbol` | past prints: EPS and revenue, reported and estimated; the next scheduled report |
+| `dividends` | `/api/dividend-history/:symbol` | ex-dividend dates, amounts and how often |
+| `fundamentals` | `/api/fundamentals/:ticker` | a name's own fundamentals rows, then their values by fiscal quarter or year |
+| `short_interest` | `/api/batch-trailing`, `/api/finra-si` | the workbook's short-interest series now, a month earlier and against their history |
+| `book` | `/api/prefs/reit-viz:book` | the Long/Short Book: each side's names, sizes, notes and dates added |
+| `saved_lists` | `/api/lists?symbols=0`, `portfolio-actions.listPortfolios` | baskets and alert portfolios with their names and pairs (never a webhook) |
+| `list_nightly_scans` | `/api/alerts` | the Nightly Screens: on or off, last run, hits |
 | `start_job`, `job_status`, `job_result` | `server/mcp/jobs.ts` | a read tool run in the background, its state, and its answer in pages |
-| `create_alerts` (with `viz:write`) | `stock-database-actions.getFullStockMetadata`, `scan-alert-actions.createScanAlerts` | one alert per stock or pair, duplicates skipped |
+
+With `viz:write`:
+
+| Tool | Calls | Does |
+|---|---|---|
+| `create_alerts` | `stock-database-actions.getFullStockMetadata`, `scan-alert-actions.createScanAlerts` | one alert per stock or pair, duplicates skipped |
+| `edit_alert` | `alert-actions.getAlert`, `alert-scan-actions.scanTickers`, `alert-actions.updateAlert` | an alert's name, timeframe, "only when it changes", and a flat alert's tests and AND/OR |
+| `delete_alerts` | `alert-actions.getAlert`, `bulkDeleteAlerts` | deletes alerts by id (50 a call) and names what it deleted |
+| `save_nightly_scan` | `/api/alerts` (POST), `alert-scan-actions.scanTickers` | the Scanner's nightly scan alert over a list of names or pairs |
+| `set_nightly_scan` | `/api/alerts/:id/update` | a Nightly Screen off or on (the site's pause), or renamed |
+| `delete_nightly_scan` | `/api/alerts/:id/delete` | deletes a Nightly Screen with its history |
+| `edit_list` | `/api/prefs/reit-viz:book`, `/api/baskets`, `portfolio-actions.addStocksToPortfolio` / `removeStocksFromPortfolio` | adds or removes names in the Book, a basket or a portfolio |
 
 - `valuation_snapshot` ranks within `peers` or a saved `basket` when given, else the sub-industry, which is the
   workbook's under the saved classification overrides (`/api/classification-overrides`).
@@ -84,13 +116,43 @@ bridge, `POST /api/sa/:module/:fn` (`sa()`), as its pages ask them.
 - Answers that name a stock carry `chart`, an address that opens it on Charts (`/?ticker=T#/`).
 - A pair's ratio and a screen are the alert engine's own, on the alert database's bars, so they need the alert
   stack; the site's tickers go through `universe-actions.matchUniverse` first.
-- `pair_readings` asks a bare expression as `expr > 0` (the scan reads comparisons) and answers its left side.
+- `pair_readings` asks a bare expression as `expr > 0` (the scan reads comparisons) and answers its reading. A test
+  answers `passes` and `operands`: each side's reading by the name it is written with (`operandReadings`). The
+  engine's trace names a test's indicators only, so a price column (`close`) is read from the ratio's newest bar
+  and a number has no entry. Until 2026-12-24 a test answered the first indicator's reading as its `value`:
+  `close > sma(50)` gave the average where a reader took it for the close.
 - **Jobs.** `start_job` runs any read tool with ten times its usual names (`screen`: 20,000, in engine calls of
   1,000; `pair_readings`: 600), no 100,000-character limit and 15 minutes a call to the site. Two run at a time, a
   finished one is kept two hours, all in this process's memory: a deploy forgets them.
 - **`create_alerts`** builds the request the Scanner's "Create alerts…" dialog sends (`ScanAlertInput`), with each
   name's exchange and country from the alert database's listings, at most 50 a call (20 hourly). It can't be run
-  as a job. Saving a nightly scan alert isn't offered: that needs the Scanner page's own editor state.
+  as a job.
+- **`edit_alert`** sends the whole alert back as loaded with what was asked changed, as the site's edit page does
+  (`UpdateAlert` replaces an alert whole). The alert service doesn't parse a test, so new tests, or old ones on
+  another timeframe, are first read by the engine on the alert's own stock (a pair's first leg): a test it can't
+  read is refused and nothing is saved. An alert built from timeframe groups keeps its tests and timeframe.
+  **There is no pause for one alert**: the alert database has no such field and the checker no such skip.
+- **`delete_alerts`** takes ids only, never a search. The alert service has no trash: its description tells the
+  model to name the alerts to the person first and to delete only when asked.
+- **`save_nightly_scan`** saves what the Scanner's dialog saves: `spec` (`ScanAlertSpec`, which the nightly run's
+  `runSavedScan` reads) and `config.editor` (the Scanner's settings, so the Inbox card reopens the scan). It takes
+  one flat list of tests over `tickers`, a `basket` (its names as they are that day) or `pairs`, in the alert
+  database's spellings, at most 2,000. Explicit pairs reopen on the Scanner as one ratio group of their legs (the
+  Scanner's own pair lists are a group or a portfolio); the nightly run keeps to the pairs given. A scan over
+  filters or a portfolio, or with timeframe groups, is saved on the Scanner page.
+- **`edit_list`** writes each list the way its page does. The Book is one saved blob: it is read, changed and
+  written back with its change log extended by `lib/bookHistory`, as `bookStore.setBook` does (`changeBook`), and
+  a new position is dated in the saved time zone (New York without one). A basket goes back whole through
+  `POST /api/baskets`. A portfolio changes through the alert service, in alert symbols. A name added to the Book or
+  a basket has to be one the site can chart (a workbook name, or an exact hit of its symbol search). A browser tab
+  that was open before the change and saves its own copy without reading again writes over it, as two tabs do.
+- `direction_ranks` reads a group's lists and never follows it: a group nobody opened on the site has none.
+  `daily_ranks`, `direction_ranks` and `signal_performance` carry the site's own caution that none of it has been
+  shown to predict returns, and give verdicts as the site judged them.
+- `earnings_calendar` starts today, New York's day as the route's own (`marketDay`: a UTC day left out an
+  evening's after-the-close reports). It doesn't pass `?from=`, which would make the route fetch the vendor again.
+- `earnings_history` answers past prints; the reports still to come that the site's history also holds (a date and
+  estimates) aren't among them, and the nearest is `next`.
 
 - Which way is cheap comes from `shared/valuationRules.ts` (`cheaperWhen`): a price or EV multiple lower, a yield
   higher. A multiple at or below zero has no `cheap_pct`.
@@ -104,17 +166,26 @@ bridge, `POST /api/sa/:module/:fn` (`sa()`), as its pages ask them.
 - An answer over 100,000 characters is refused with a note to ask for less (Claude takes about 150,000).
 - A tool call has 240 seconds on Claude's side; the loopback call gives up at 200.
 
-A new tool that changes something (creating alerts, running a screen) needs a scope of its own beside `viz:read`,
-and the consent page (`consentPage`) has to say so.
+A new tool that changes something goes behind `viz:write` (registered with `writes`, so it is left out without the
+scope and can't be a job), and the consent page (`consentPage`) has to name what it does: the box is the person's
+whole say in it.
 
 ## 5. Tests
 
 `npx tsx --tsconfig tsconfig.json --test scripts/mcp.test.ts`: the signed notes, the redirect list, the whole
 sign-in over HTTP (register, the consent page behind the login, code, tokens, rotation, revoking), and every tool
-through a real MCP client against a stand-in for the site's API mounted behind the same login. Where `engine.wasm`
-is built (CI), one test computes an expression with the real engine through the tool's own function.
+through a real MCP client against a stand-in for the site's API mounted behind the same login. The tools that
+change something are held to what the site's own pages send (the alert update, the Scanner's nightly scan alert,
+which `runSavedScan` then reads, the basket, the Book's log), and the names `siteTools.ts` copies from the client
+(the Book's key, the Scanner's preset key, Breadth's averages) to their sources. Where `engine.wasm` is built (CI),
+one test computes an expression with the real engine through the tool's own function.
 
 ## 6. Not there yet
 
-- Saving a nightly scan alert, editing or deleting alerts, starting a Daily Ranks run.
+- Pausing one alert: it needs the alert engine first (a `paused` column on `alerts`, the checker skipping it, a
+  control on the Alerts page), then a tool.
+- Changing an alert's stock or pair, or the tests of an alert built from timeframe groups; a nightly scan over
+  filters or a portfolio.
+- Creating or deleting a basket or a portfolio, a portfolio's pairs, starting a Daily Ranks run, reading a signal
+  another way (`setSignalRead`).
 - A page in the site that lists connections (the two `/api/mcp/connections` routes are there for it).

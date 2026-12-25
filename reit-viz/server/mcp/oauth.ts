@@ -26,7 +26,8 @@ import {
 } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 
 export const SCOPE = "viz:read";
-/** Creating alerts: asked for by the client, and given only when the person ticks it on the consent page. */
+/** Every tool that changes something (alerts, nightly screens, the Book and the saved lists: the `writes` tools):
+ *  asked for by the client, and given only when the person ticks it on the consent page, which says what it covers. */
 export const WRITE_SCOPE = "viz:write";
 export const SCOPES = [SCOPE, WRITE_SCOPE];
 export const ACCESS_S = 60 * 60;
@@ -190,8 +191,8 @@ button.go{border:0;background:var(--accent);color:#fff}
 <h1>Let ${escapeHtml(o.clientName)} use this site?</h1>
 <p>It will be able to read what you can see here:</p>
 <ul><li>prices, charts and indicator readings</li><li>valuation metrics and their history</li><li>the lists, ranks and screens the site has saved</li></ul>
-<p class="muted">It can't change or delete what you've saved, or send messages${o.asksWrite ? "" : ", or create alerts"}. Asking for a stock the site has no prices for yet makes the site start keeping them, as opening its chart does.</p>
-${o.asksWrite ? `<label class="opt"><input type="checkbox" name="write" value="1"><span>Also let it <b>create alerts</b>. They are checked like your own and post to your Inbox and Discord when they fire. It still can't change or delete anything else.</span></label>` : ""}
+<p class="muted">${o.asksWrite ? "Unless you tick the box below, it" : "It"} can't change or delete what you've saved, send messages, or create alerts. Asking for a stock the site has no prices for yet makes the site start keeping them, as opening its chart does.</p>
+${o.asksWrite ? `<label class="opt"><input type="checkbox" name="write" value="1"><span>Also let it <b>make changes</b>: create, edit and delete alerts; save, switch off and delete nightly screens; and add or remove names in your Book, baskets and portfolios. Alerts it creates are checked like your own and post to your Inbox and Discord when they fire. It can't change anything else.</span></label>` : ""}
 <p class="muted">After you allow it, you go back to <code>${escapeHtml(o.redirectHost)}</code>.</p>
 ${o.loopback ? `<p class="warn">That address is on this computer. Allow it only if you started this from a program you run here.</p>` : ""}
 <input type="hidden" name="request" value="${escapeHtml(o.request)}">
@@ -318,7 +319,7 @@ export class VizOAuth implements OAuthServerProvider {
       id: grantId, clientId: client.client_id, clientName: client.client_name ?? "An MCP client", resource: c.o,
       createdAt: at, lastUsedAt: at, rt: "", rtExp: 0, scopes: c.w === 1 ? [...SCOPES] : [SCOPE],
     };
-    this.log(`connected: ${grant.clientName} (grant ${grant.id}${c.w === 1 ? ", may create alerts" : ""})`);
+    this.log(`connected: ${grant.clientName} (grant ${grant.id}${c.w === 1 ? ", may make changes" : ""})`);
     return this.issue(grant, true);
   }
 

@@ -551,17 +551,25 @@ first line still names the Next file they came from. How it fits together:
 
 `reit-viz/docs/mcp-connector.md`. Claude reads the site as a custom connector at `POST /mcp` (`server/mcp/`): valuations
 against history and peers, price bars, "Chart says", any engine expression's readings, pairs, screens, estimate
-revisions, the alert inbox, and any page's GET data.
+revisions, the alert inbox, Daily and Direction Ranks, Signal Performance, Breadth, earnings, dividends, fundamentals,
+short interest, the Book and the saved lists, and any page's GET data.
 - On only with the site login. Its sign-in is a small OAuth server (`oauth.ts`): Claude registers itself, a signed-in
   person presses Allow on `/mcp/authorize` (behind the login), and the tokens are signed notes keyed like the session
   cookie, so a new password ends every connection. `data/mcp-grants.json` lists the connections
   (`GET /api/mcp/connections`, `POST /api/mcp/connections/:id/revoke`).
 - Its open paths (`MCP_OPEN_PATHS`: `/mcp`, `/mcp/register`, `/mcp/token`, `/mcp/revoke`, two `/.well-known/` documents)
   pass the gate through `installAuth`'s `openPaths` and check their own callers.
-- Every tool (`tools.ts`) asks this server's own API over loopback with `internalHeaders()` (the alert section's
+- Every tool (`tools.ts`, and `siteTools.ts` for ranks and signals, fundamentals and events, the Book and the lists,
+  and managing alerts) asks this server's own API over loopback with `internalHeaders()` (the alert section's
   actions through `/api/sa`, `sa()`): a new tool wraps a route or an action, it doesn't read the data files or compute
-  an indicator. All read but `create_alerts`, which a connection has only when the box on the consent page was ticked
-  (`viz:write`); another tool that changes something goes behind that scope, or one of its own, with a line on the page.
+  an indicator.
+- Most read. The ones that change something (`create_alerts`, `edit_alert`, `delete_alerts`, `save_nightly_scan`,
+  `set_nightly_scan`, `delete_nightly_scan`, `edit_list`) are registered with `writes`: a connection has them only
+  when the box on the consent page was ticked (`viz:write`), and none runs as a job. Another one goes behind that
+  scope too, and the consent page's box (`consentPage`) has to name what it does.
+- A tool that writes sends what the site's own page would (the alert update whole, the Scanner's nightly scan
+  alert, the Book's blob with its change log): `mcp.test.ts` holds each to its source. There is no pause for one
+  alert: the alert engine has none.
 - Pairs (`pair_readings`) and screens (`screen`) are the alert engine's, so they need the alert stack. A long run goes
   through `start_job` / `job_status` / `job_result` (`jobs.ts`, in memory: a deploy forgets them).
 - Tests: `npx tsx --tsconfig tsconfig.json --test scripts/mcp.test.ts`.
