@@ -2702,7 +2702,7 @@ test("ma_cross: the MA Crossover optimizer run on names, the page's own settings
   // The names as the page's run list has them: a workbook name whole (the relative basis reads its classification), any other by its symbol.
   assert.deepEqual(post.spec.list.map((m) => [m.ticker, m.name, m.subindustry ?? null]), [["AAA", "Alpha Realty", "Office REITs"], ["GLOB", "GLOB", null], ["BBB", "Beta Office Trust", "Office REITs"]]);
   assert.deepEqual(got, {
-    asked: { names: 3, signal: "crossover", ma_types: "all", frequency: "daily", period: "10y", target_return_pct: 5, min_hold_bars: 0 },
+    asked: { names: 3, signal: "crossover", ma_types: "all", frequency: "daily", period: "10y", target_return_pct: 5, min_hold_bars: 0, basis: "absolute" },
     data_to: "2026-12-24", seconds: 3,
     rows: [
       { ticker: "AAA", bars: 1801, from: "2020-01-31", to: "2026-12-24", configurations_swept: 8, best: [{ configuration: "SMA 50/200", score: 71.2, now: "Golden Cross (active)", sides: [
@@ -2722,11 +2722,13 @@ test("ma_cross: the MA Crossover optimizer run on names, the page's own settings
   assert.deepEqual(
     [p2.spec.settings.signalType, p2.spec.settings.scopeTypes, p2.spec.settings.frequency, p2.spec.settings.timeframeMode, p2.spec.settings.targetReturn, p2.spec.settings.minHold, p2.spec.settings.returnBasis, p2.spec.settings.peerLevel],
     ["price_cross", ["EMA"], "weekly", "weekly", 0.125, 10, "absolute", D.peerLevel]);
-  // The page's relative basis changes nothing in Optimize (the benchmark is taken and never read), so the tool doesn't offer it.
-  assert.equal(wide.asked.basis, undefined);
-  assert.equal(fs.readFileSync("client/src/lib/forwardReturns.ts", "utf8").split("benchmarkSeries").length - 1, 1,
-    "computeForwardProfile names its benchmark once, as a parameter it never reads: once it reads it, offer `basis` on ma_cross again");
+  // The relative basis: sent as asked, and a name without a peer group is named (its returns are its own).
+  site.tryOutcome = { ok: true, ms: 2600, data: { asked: 2, rows: [{ ...data.rows[0], peers: true }, { ...data.rows[2], peers: false }] } };
+  const rel = (await call({ tickers: ["AAA", "BBB"], basis: "relative" })).data;
+  assert.deepEqual([(site.tryPosts.at(-1) as typeof post).spec.settings.returnBasis, rel.asked.basis, rel.no_peer_group, rel.rows.map((r: { ticker: string }) => r.ticker)], ["relative", "relative", ["BBB"], ["AAA", "BBB"]]);
+  site.tryOutcome = { ok: true, ms: 2600, data };
   assert.equal(D.maScope, "all", "the page sweeps every type unless told one");
+  assert.equal(wide.no_peer_group, undefined, "said only on the relative basis");
   assert.deepEqual(wide.rows[0].best[0].sides[0].horizons["6M"], { reached_target_pct: 75, average_return_pct: 7.407, median_return_pct: 2.4, went_its_way_pct: 72, average_high_pct: 14, average_low_pct: -6 });
   assert.deepEqual(Object.keys(wide.rows[0].best[0].sides[0].horizons), H);
   assert.equal(wide.rows[0].best[0].sides[1].horizons, undefined, "a side with no signals has no statistics");

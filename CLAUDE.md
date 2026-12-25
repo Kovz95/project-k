@@ -619,6 +619,12 @@ setup, tags, the alert database's listings, the data's health, and any page's GE
   (`POST /api/alerts/try`), which answers its rows as `data`. The spec is built from the page's defaults, a pure
   module the page's own state reads too (`client/src/lib/maCrossDefaults.ts` for `ma_cross`, the first). Tests:
   `research-run` (the real engine) and `mcp.test.ts`.
+- **An optimizer's forward returns** (`client/src/lib/forwardReturns.ts`, `computeForwardProfile`) are read on the
+  name's daily bars, also for weekly and monthly signals. On "Relative to peers" the return to a horizon's end is
+  less the peers' return over the same bars (Evaluate's rule, `lib/signalUtils`); the path inside it stays the
+  name's own. The benchmark handed in must be on those daily bars: `benchmarkOnBars` (`lib/peerBenchmark.ts`). A
+  date preset (`createDateRangeFromPreset`) is calendar time: 10Y is ten years to the day. Tests:
+  `forward-returns`, and `research-run` for MA Cross and ROC on daily, weekly and monthly bars.
 - Pairs (`pair_readings`) and screens (`screen`) are the alert engine's, so they need the alert stack. A long run goes
   through `start_job` / `job_status` / `job_result` (`jobs.ts`, in memory: a deploy forgets them).
 - Tests: `npx tsx --tsconfig tsconfig.json --test scripts/mcp.test.ts`.

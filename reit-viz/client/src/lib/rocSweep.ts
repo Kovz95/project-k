@@ -109,6 +109,9 @@ export interface RocSweepPayload {
   downsampled: any;
   weeklyData: { prices: number[]; weekIndex: number[] } | null;
   benchmarkSeries: number[] | null;
+  /** Relative basis: the peers' series on rawCloses' daily bars (lib/peerBenchmark), which forward returns are
+   *  read on in every frequency. Absent = benchmarkSeries on daily bars, none on weekly or monthly (before 2026-12-25). */
+  benchmarkBase?: number[] | null;
   effectiveFreq: string;
   frequency: string;
   barMultiplier: number;
@@ -247,7 +250,7 @@ export async function runRocSweep(pl: RocSweepPayload): Promise<RocSweepResult |
             direction,
             bandOpts,
             minHold,
-            (effectiveFreq === "weekly" || effectiveFreq === "monthly") ? null : benchmarkSeries,
+            pl.benchmarkBase !== undefined ? pl.benchmarkBase : (effectiveFreq === "weekly" || effectiveFreq === "monthly") ? null : benchmarkSeries,
             (pl as any).barsPerDay ?? 1
           );
           profiles.push(profile);
@@ -442,6 +445,9 @@ export interface RocGridSweepPayload {
   downsampled: any;
   weeklyData: { prices: number[]; weekIndex: number[] } | null;
   benchmarkSeries: number[] | null;
+  /** Relative basis: the peers' series on rawCloses' daily bars (lib/peerBenchmark), which forward returns are
+   *  read on in every frequency. Absent = benchmarkSeries on daily bars, none on weekly or monthly (before 2026-12-25). */
+  benchmarkBase?: number[] | null;
   effectiveFreq: string;
   frequency: string;
   gridConfigs: RocConfig[];
@@ -523,7 +529,7 @@ export async function runRocGridSweep(
           "buy",
           bandOpts,
           minHold,
-          (effectiveFreq === "weekly" || effectiveFreq === "monthly") ? null : benchmarkSeries,
+          pl.benchmarkBase !== undefined ? pl.benchmarkBase : (effectiveFreq === "weekly" || effectiveFreq === "monthly") ? null : benchmarkSeries,
             (pl as any).barsPerDay ?? 1
         );
         bullProfiles.push(profile);
@@ -549,7 +555,7 @@ export async function runRocGridSweep(
           "sell",
           bandOpts,
           minHold,
-          (effectiveFreq === "weekly" || effectiveFreq === "monthly") ? null : benchmarkSeries,
+          pl.benchmarkBase !== undefined ? pl.benchmarkBase : (effectiveFreq === "weekly" || effectiveFreq === "monthly") ? null : benchmarkSeries,
             (pl as any).barsPerDay ?? 1
         );
         bearProfiles.push(profile);

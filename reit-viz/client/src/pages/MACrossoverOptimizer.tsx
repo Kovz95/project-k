@@ -94,6 +94,7 @@ import {
 import { weeklyDownsample, mapWeeklyIndexToDaily } from "@/lib/weeklyDownsample";
 import { sliceDateRange } from "@/lib/datePresets";
 import { MA_CROSS_DEFAULTS, maCrossTimeframe } from "@/lib/maCrossDefaults";
+import { benchmarkOnBars } from "@/lib/peerBenchmark";
 
 import { useUniverse } from "@/lib/universeContext";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -1168,6 +1169,8 @@ export default function MACrossoverOptimizer() {
           globalIndices = data.priceDates.map((d) => idxMap.get(d) ?? -1);
         }
         const dailyCloses = closes.slice();
+        // The daily bars' places on the date axis: forward returns are read on them, whatever the signal's bars.
+        const baseGlobal = globalIndices;
         let weekly: any = null;
         // Weekly AND monthly (Find Best Combo used to honour W only). W/D and M/D search on
         // weekly / monthly bars too: every hit is scored at its period-end daily close (mapHit),
@@ -1193,15 +1196,8 @@ export default function MACrossoverOptimizer() {
           if (peerVal && peerVal.trim() !== "")
             try {
               const peerSeries = await getGroupMedianByIndex(peerLevel, peerVal, meta.ticker, "median");
-              const aligned = globalIndices.map((z) => {
-                if (z < 0) return NaN;
-                const v = peerSeries[z];
-                return Number.isFinite(v) ? v : NaN;
-              });
-              let carry = NaN;
-              for (let z = 0; z < aligned.length; z++) if (Number.isFinite(aligned[z])) carry = aligned[z];
-                else aligned[z] = carry;
-              benchmark = aligned;
+              // On baseSeries' daily bars (on weekly bars it was on the weekly ones, which the sweep doesn't read).
+              benchmark = benchmarkOnBars(peerSeries, baseGlobal);
             } catch {
               benchmark = null;
             }

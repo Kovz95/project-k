@@ -104,6 +104,9 @@ export function computeForwardProfile(
   barsPerDay = 1
 ): ForwardReturnProfile {
   const entry = prices[i];
+  // Relative basis: the benchmark on the same bars as `prices` (lib/peerBenchmark). Absent, or without a value
+  // at the signal, the returns are the name's own.
+  const benchEntry = benchmarkSeries ? benchmarkSeries[i] : NaN;
   const returns: Record<string, number | null> = {};
   const peakReturn: Record<string, number | null> = {};
   const troughReturn: Record<string, number | null> = {};
@@ -121,8 +124,15 @@ export function computeForwardProfile(
       continue;
     }
 
-    // Point-to-point return
-    returns[label] = (prices[i + days] - entry) / entry;
+    // Point-to-point return; on the relative basis, less the benchmark's return over the same bars. This is
+    // Evaluate's rule (lib/signalUtils buildSignalProfile): the return to the horizon's end is relative, and the
+    // path inside it (high, low, target, band) stays the name's own.
+    let ret = (prices[i + days] - entry) / entry;
+    if (benchEntry > 0) {
+      const benchExit = benchmarkSeries![i + days];
+      if (benchExit > 0) ret -= benchExit / benchEntry - 1;
+    }
+    returns[label] = ret;
 
     // Track peak and trough within the window
     let peak = 0;
@@ -509,26 +519,35 @@ const PRESET_DAYS: Record<string, number> = {
   "1y": 252, "3y": 756, "5y": 1260, "10y": 2520, "20y": 5040, "all": 0, "ytd": -1,
 };
 
+/** Trading days in a year, the unit a preset's `days` is counted in. */
+const PRESET_DAYS_A_YEAR = 252;
+const isoDay = (d: Date) => d.toISOString().slice(0, 10);
+
+/** A preset's date range, ending today. A preset's `days` are trading days (252 a year), so the range steps back
+ *  in calendar time: "10y" is ten years to the day, and a count that isn't whole years the same share of a
+ *  calendar year. (Until 2026-12-25 the count was stepped back in calendar days, so "10y" read 2,520 days, about
+ *  6.9 years, and "1y" about 8 months.) Days are UTC's, as every stored bar's date is. */
 export function createDateRangeFromPreset(
-  preset?: { days: number } | string | null
+  preset?: { days: number } | string | null,
+  now: Date = new Date(),
 ): { start: string | null; end: string | null } {
   // Accept either a preset value string ("10y", "ytd", …) or a { days } object.
   let days: number | undefined;
   if (typeof preset === "string") days = PRESET_DAYS[preset];
   else if (preset && typeof preset === "object") days = preset.days;
   if (days === undefined || days === 0) return { start: null, end: null };
-  const end = new Date();
-  let start = new Date();
+  const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  let start: Date;
   if (days === -1) {
     // YTD — Jan 1 of the current year.
-    start = new Date(end.getFullYear(), 0, 1);
+    start = new Date(Date.UTC(end.getUTCFullYear(), 0, 1));
+  } else if (days % PRESET_DAYS_A_YEAR === 0) {
+    start = new Date(end);
+    start.setUTCFullYear(end.getUTCFullYear() - days / PRESET_DAYS_A_YEAR);
   } else {
-    start.setDate(end.getDate() - days);
+    start = new Date(end.getTime() - Math.round((days * 365.25) / PRESET_DAYS_A_YEAR) * 86_400_000);
   }
-  return {
-    start: start.toISOString().slice(0, 10),
-    end: end.toISOString().slice(0, 10),
-  };
+  return { start: isoDay(start), end: isoDay(end) };
 }
 
 export function defaultInputSelection(): string {

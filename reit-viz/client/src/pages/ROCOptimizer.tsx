@@ -69,6 +69,7 @@ import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import { defaultInputSelection } from "@/lib/optimizerInputSeries";
 import { DATE_PRESETS, createDateRangeFromPreset } from "@/lib/forwardReturns";
+import { benchmarkOnBars } from "@/lib/peerBenchmark";
 import { downsampleWeekly, mapWeeklyIndexToDaily } from "@/lib/weeklyDownsample";
 import { computeForwardProfile, summarizeSignals, computeCompositeScore } from "@/lib/forwardReturns";
 import { TARGET_RETURN_OPTIONS, RETURN_BAND_PRESETS } from "@/lib/optimizerConstants";
@@ -794,11 +795,15 @@ export default function ROCOptimizer() {
 
         const barMultiplier = effectiveFreq === "monthly" ? 21 : effectiveFreq === "weekly" || frequency === "weekly" ? 5 : 1;
 
+        // Two axes: `benchmarkSeries` on the working bars (the price context), `benchmarkBase` on rawCloses' daily
+        // bars, which the sweep reads forward returns on in every frequency (lib/peerBenchmark).
         let benchmarkSeries: number[] | null = null;
+        let benchmarkBase: number[] | null = null;
         // The peer median is daily — hourly runs stay absolute.
         if (returnBasis === "relative" && ticker[peerLevel] && !hourlyRun) {
           try {
             const peerMedian = await getGroupMedianByIndex(peerLevel, ticker[peerLevel], ticker.ticker, "median");
+            benchmarkBase = benchmarkOnBars(peerMedian, globalIndexMap);
             const peerMapped = globalIndexMap.map((gi) => {
               if (gi < 0) return NaN;
               const v = peerMedian[gi];
@@ -840,11 +845,12 @@ export default function ROCOptimizer() {
             }
           } catch {
             benchmarkSeries = null;
+            benchmarkBase = null;
           }
         }
 
         const payload: RocSweepPayload = {
-          workingCloses, workingDates, rawCloses, downsampled, weeklyData, benchmarkSeries,
+          workingCloses, workingDates, rawCloses, downsampled, weeklyData, benchmarkSeries, benchmarkBase,
           effectiveFreq, frequency: frequency as string, barMultiplier, signalType,
           returnMode, bandMin, bandMax, targetReturn, minHold,
           ...(px ? { priceCloses: px } : {}), // outcomes on price (M5), rawCloses' daily axis
@@ -1251,10 +1257,10 @@ export default function ROCOptimizer() {
           mode, pairTickerA, pairTickerB, dateRange, inputSelection, timeframeMode, frequency: frequency as string, returnBasis, peerLevel,
         }, { dates, combinedBasket });
         if (!w) return;
-        const { workingCloses, workingDates, rawCloses, downsampled, weeklyData, benchmarkSeries, effectiveFreq } = w;
+        const { workingCloses, workingDates, rawCloses, downsampled, weeklyData, benchmarkSeries, benchmarkBase, effectiveFreq } = w;
 
         const payload: RocGridSweepPayload = {
-          workingCloses, workingDates, rawCloses, downsampled, weeklyData, benchmarkSeries,
+          workingCloses, workingDates, rawCloses, downsampled, weeklyData, benchmarkSeries, benchmarkBase,
           effectiveFreq, frequency: frequency as string, gridConfigs,
           returnMode, bandMin, bandMax, targetReturn, minHold,
           ...(w.priceCloses ? { priceCloses: w.priceCloses } : {}), // outcomes on price (M5)

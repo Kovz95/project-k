@@ -17,8 +17,7 @@ g.sessionStorage = g.localStorage;
 g.window = { location: { pathname: "/", origin: BASE, href: `${BASE}/`, search: "", hash: "", host: "research.test" }, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => true, setTimeout, clearTimeout };
 g.self = g.window;
 
-// Thirteen years of weekdays up to today. The page's "10y" is 2,520 days back on the calendar (its presets count
-// trading days and step calendar days), so it reads about 1,800 bars: the run reads what the page reads.
+// Thirteen years of weekdays up to today: the page's "10y" is ten years to the day, about 2,609 of them.
 const axis: string[] = [];
 for (const d = new Date(Date.now() - 13 * 365.25 * 86_400_000); d.getTime() <= Date.now(); d.setUTCDate(d.getUTCDate() + 1)) if (d.getUTCDay() % 6) axis.push(d.toISOString().slice(0, 10));
 let seed = 7;
@@ -26,6 +25,12 @@ const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff
 /** A walk with long swings, so averages cross both ways many times. */
 const walk = (n = axis.length) => { let p = 100; return Array.from({ length: n }, (_, i) => (p *= 1 + Math.sin(i / 90) * 0.004 + (rnd() - 0.5) * 0.03)); };
 const series: Record<string, number[]> = { AAA: walk(), BBB: walk(), NEW: walk(120) };
+// Peer groups (the workbook's sub-sector): AAA and BBB are each other's; T1's only peer T2 has T1's own prices, so
+// read against it T1 has no relative return; SOLO has no peer.
+series.T1 = walk();
+series.T2 = series.T1.slice();
+series.SOLO = walk();
+const SUBSECTOR: Record<string, string> = { AAA: "Office", BBB: "Office", T1: "Twins", T2: "Twins", SOLO: "Alone", NEW: "New" };
 const asked: string[] = [];
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json" } });
 g.fetch = async (u: any) => {
@@ -35,11 +40,11 @@ g.fetch = async (u: any) => {
   if (p === "/api/classification-overrides") return json({ overrides: {} });
   if (p === "/api/dates") return json(axis);
   if (p === "/api/data/status") return json({ lastDate: axis.at(-1) });
-  if (p === "/api/tickers") return json(Object.keys(series).map((ticker) => ({ ticker, name: ticker, subsector: "Office" })));
-  const t = /^\/api\/ticker\/([A-Z]+)$/.exec(p)?.[1];
+  if (p === "/api/tickers") return json(Object.keys(series).map((ticker) => ({ ticker, name: ticker, subsector: SUBSECTOR[ticker] })));
+  const t = /^\/api\/ticker\/([A-Z0-9]+)$/.exec(p)?.[1];
   if (t && series[t]) {
     const c = series[t];
-    return json({ dates: axis.slice(-c.length), metrics: { Close: c, Open: c, High: c.map((v) => v * 1.01), Low: c.map((v) => v * 0.99), Volume: c.map(() => 1e6) } });
+    return json({ dates: axis.slice(-c.length), metrics: { close: c, Close: c, Open: c, High: c.map((v) => v * 1.01), Low: c.map((v) => v * 0.99), Volume: c.map(() => 1e6) } });
   }
   return json({ error: "not stubbed" }, 404);
 };
@@ -73,7 +78,8 @@ test("research-ma-cross: the optimizer's own run for each name, its best configu
   const a = out.rows[0];
   // Fast 10, 20, 50 against slow 50, 100, 200, less 50 against 50.
   assert.equal(a.swept, FAST_PERIODS.length * SLOW_PERIODS.length - 1);
-  assert.ok(a.bars > 1750 && a.bars < 1850, `the page's "10y" (${a.bars} bars)`);
+  assert.ok(a.bars > 2590 && a.bars < 2625, `ten years of weekdays (${a.bars} bars)`);
+  assert.equal(a.from.slice(0, 4), String(Number(a.to.slice(0, 4)) - 10), "ten years back, not 2,520 days");
   assert.deepEqual([a.to, a.from >= createDateRangeFromPreset("10y").start!], [axis.at(-1), true]);
   assert.equal(a.configs.length, 2, "the top asked for");
   assert.ok(a.configs[0].score >= a.configs[1].score && a.configs[0].score === a.bestScore, "best first, and the first is the name's best");
@@ -102,11 +108,77 @@ test("research-ma-cross: what was asked changes the run (price cross, weekly bar
   assert.match(px.configs[0].label, /^Price × SMA \d+$/);
   assert.ok(px.swept > base.swept, "a price cross sweeps every period from 2 to 200");
   const wk = (await run({ list: [{ ticker: "AAA", name: "Alpha" }], settings: settingsFor({ frequency: "weekly", timeframeMode: maCrossTimeframe("weekly") }), datePreset: "10y", top: 1 })).rows[0];
-  assert.ok(wk.bars > 330 && wk.bars < 400, `weekly bars (${wk.bars})`);
+  assert.ok(wk.bars > 500 && wk.bars < 530, `weekly bars (${wk.bars})`);
   const hard = (await run({ list: [{ ticker: "AAA", name: "Alpha" }], settings: settingsFor({ targetReturn: 0.5 }), datePreset: "10y", top: 9 })).rows[0];
   const easy = (await run({ list: [{ ticker: "AAA", name: "Alpha" }], settings: settingsFor(), datePreset: "10y", top: 9 })).rows[0];
   const reached = (r: any) => r.configs.reduce((n: number, c: any) => n + c.sides.reduce((m: number, s: any) => m + (s.summary.hitRate["6M"] ?? 0), 0), 0);
   assert.ok(reached(hard) < reached(easy), "fewer signals reach 50% than 5%");
   const all = (await run({ list: [{ ticker: "AAA", name: "Alpha" }], settings: settingsFor(), datePreset: "all", top: 1 })).rows[0];
   assert.ok(all.bars > base.bars, "all = the whole history");
+});
+
+// ── Relative to peers (fixed 2026-12-25: Optimize took the peers' median and never read it) ──
+const sidesOf = (row: any) => row.configs.flatMap((c: any) => c.sides.filter((s: any) => s.signals > 0));
+
+test("research-ma-cross, relative basis: returns are read against the peers' median; the target rate stays the name's own", async () => {
+  const list = [{ ticker: "AAA", name: "Alpha", subsector: "Office" }, { ticker: "SOLO", name: "Solo", subsector: "Alone" }];
+  const abs = await run({ list, settings: settingsFor(), datePreset: "10y", top: 9 });
+  const rel = await run({ list, settings: settingsFor({ returnBasis: "relative" }), datePreset: "10y", top: 9 });
+  assert.deepEqual([abs.rows.map((r: any) => r.peers), rel.rows.map((r: any) => [r.ticker, r.peers])], [[undefined, undefined], [["AAA", true], ["SOLO", false]]], "said only when asked: whether the name had peers");
+  // AAA has a peer (BBB): its averages move, by label, and its target rates don't.
+  const byKey = (row: any) => new Map(row.configs.flatMap((c: any) => c.sides.map((s: any) => [`${c.label}|${s.side}`, s])));
+  const [a0, a1] = [byKey(abs.rows[0]), byKey(rel.rows[0])];
+  let moved = 0;
+  for (const [k, s] of a0) {
+    const r = a1.get(k) as any;
+    if (!r || !(s as any).signals) continue;
+    assert.deepEqual(r.summary.hitRate, (s as any).summary.hitRate, `${k}: the target is the name's own path`);
+    assert.deepEqual([r.summary.avgPeak, r.summary.avgTrough], [(s as any).summary.avgPeak, (s as any).summary.avgTrough]);
+    if (Math.abs(r.summary.avgReturn["3M"] - (s as any).summary.avgReturn["3M"]) > 1e-6) moved++;
+  }
+  assert.ok(moved > 0, "the relative basis changes the average returns");
+  // SOLO has no peer: its numbers are its own on either basis.
+  assert.deepEqual(rel.rows[1].configs, abs.rows[1].configs);
+});
+
+test("research-ma-cross, relative basis: a name read against a peer with its own prices has no relative return, on daily, weekly and monthly bars", async () => {
+  for (const frequency of ["daily", "weekly", "monthly"]) {
+    const over = { returnBasis: "relative", frequency, timeframeMode: maCrossTimeframe(frequency) };
+    const row = (await run({ list: [{ ticker: "T1", name: "Twin", subsector: "Twins" }], settings: settingsFor(over), datePreset: "all", top: 9 })).rows[0];
+    assert.equal(row.peers, true);
+    const sides = sidesOf(row);
+    assert.ok(sides.length > 0, `${frequency}: signals to read`);
+    for (const s of sides) {
+      for (const h of FORWARD_HORIZONS) {
+        // The benchmark sits on the daily bars the returns are read on: on weekly bars it used to sit on the weekly ones.
+        assert.ok(Math.abs(s.summary.avgReturn[h.label] ?? 0) < 1e-9 && Math.abs(s.summary.medianReturn[h.label] ?? 0) < 1e-9, `${frequency} ${s.side} ${h.label}: ${s.summary.avgReturn[h.label]}`);
+      }
+    }
+    // The same run on the absolute basis does move: the zeros above are the benchmark's doing.
+    const own = (await run({ list: [{ ticker: "T1", name: "Twin", subsector: "Twins" }], settings: settingsFor({ frequency, timeframeMode: maCrossTimeframe(frequency) }), datePreset: "all", top: 9 })).rows[0];
+    assert.ok(sidesOf(own).some((s: any) => Math.abs(s.summary.avgReturn["3M"]) > 1e-3), `${frequency}: its own returns aren't zero`);
+  }
+});
+
+// ── The ROC optimizer's relative basis reads the same function, on the same daily bars ──
+test("ROC, relative basis: the benchmark is on the daily bars in every frequency (weekly and monthly had none)", async () => {
+  const [{ loadRocWork }, { runRocSweep }, ds, { defaultInputSelection }] = await Promise.all([
+    import("@/lib/rocEngine"), import("@/lib/rocSweep"), import("@/lib/dataService"), import("@/lib/optimizerInputSeries"),
+  ]);
+  const dates = await ds.getDates();
+  for (const frequency of ["daily", "weekly", "monthly"]) {
+    const base = { mode: "basket", pairTickerA: "", pairTickerB: "", dateRange: { start: null, end: null }, inputSelection: defaultInputSelection, timeframeMode: maCrossTimeframe(frequency), frequency, peerLevel: "subsector" };
+    const sweepOf = async (returnBasis: string) => {
+      const w = await loadRocWork({ ticker: "T1", name: "Twin", subsector: "Twins" }, { ...base, returnBasis }, { dates, combinedBasket: null });
+      assert.ok(w, `${frequency}: the name loads`);
+      if (returnBasis === "relative") assert.equal(w.benchmarkBase?.length, w.rawCloses.length, `${frequency}: one benchmark value a daily bar`);
+      else assert.equal(w.benchmarkBase, null);
+      const out = await runRocSweep({ ...w, frequency, barMultiplier: frequency === "monthly" ? 21 : frequency === "weekly" ? 5 : 1, signalType: "zero_cross", returnMode: "threshold", bandMin: 0.05, bandMax: 0.1, targetReturn: 0.05, minHold: 0 });
+      return (out?.configs ?? []).flatMap((c) => c.categories.filter((k) => k.summary.count > 0));
+    };
+    const rel = await sweepOf("relative");
+    assert.ok(rel.length > 0, `${frequency}: signals to read`);
+    for (const k of rel) for (const h of FORWARD_HORIZONS) assert.ok(Math.abs(k.summary.avgReturn[h.label]) < 1e-9, `${frequency} ${k.category} ${h.label}: ${k.summary.avgReturn[h.label]}`);
+    assert.ok((await sweepOf("absolute")).some((k) => Math.abs(k.summary.avgReturn["3M"]) > 1e-3), `${frequency}: its own returns aren't zero`);
+  }
 });
