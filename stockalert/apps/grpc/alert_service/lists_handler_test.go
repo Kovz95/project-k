@@ -167,3 +167,20 @@ func TestPortfolioWritesSwitch(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanAdopt(t *testing.T) {
+	existing := map[string]string{
+		"a1b2c3d4": listSourceAlert, // to adopt
+		"e5f6a7b8": listSourceAlert, // to adopt, sent twice and with spaces
+		"c0ffee00": listSourceViz,   // adopted by an earlier run
+	}
+	got := planAdopt([]string{"e5f6a7b8", " a1b2c3d4 ", "c0ffee00", "gone0000", "", " e5f6a7b8"}, existing)
+	want := adoptPlan{Adopt: []string{"a1b2c3d4", "e5f6a7b8"}, Already: 1, Missing: 1}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v\nwant %+v", got, want)
+	}
+	// Nothing sent: nothing to do (the call still reports the switch and what's left).
+	if got := planAdopt(nil, existing); len(got.Adopt) != 0 || got.Already != 0 || got.Missing != 0 {
+		t.Fatalf("an empty call: %+v", got)
+	}
+}

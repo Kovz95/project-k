@@ -3,11 +3,23 @@
 //   pairs  two names, in the order given (the alert app's portfolio pairs lost the leg order);
 //   alerts whether the list's Discord delivery is on (its webhook is never in viz: the alert app keeps it);
 //   kind   "list", or "book" for the Long/Short Book's lists (sent to the alert app as book:all, book:long, book:short).
+//   imported  set on a list the import (L3) made from one of the alert app's portfolios: when, the members kept as the
+//          portfolio stored them, and the lists "Lists that look the same" was told to keep apart from it.
 // A basket saved from the Baskets page doesn't carry these: the server keeps the stored ones (keepListFields).
 
 export interface ListPair { a: string; b: string }
 export interface ListAlerts { enabled: boolean }
 export type ListKind = "list" | "book";
+export interface ListImported {
+  from: "portfolio";
+  at: string;
+  /** Members and pair legs kept as the portfolio stored them: no spelling of viz's reads back to a listing. */
+  asStored: string[];
+  /** Saved lists the review was told to keep apart from this one ("Keep both"). */
+  keepApart: string[];
+  /** Saved lists merged into this one. */
+  merged?: string[];
+}
 
 /** A saved list as stored: a basket's fields (kept as they are) and the list's own. */
 export interface SavedList {
@@ -17,11 +29,15 @@ export interface SavedList {
   pairs: ListPair[];
   alerts: ListAlerts;
   kind: ListKind;
+  imported?: ListImported;
   [basketField: string]: unknown;
 }
 
 /** The fields a list has and a basket didn't. */
-export const LIST_FIELDS = ["pairs", "alerts", "kind"] as const;
+export const LIST_FIELDS = ["pairs", "alerts", "kind", "imported"] as const;
+
+/** A list the import made from an alert-app portfolio (L3). */
+export const isImported = (l: { imported?: unknown }): boolean => (l.imported as ListImported | undefined)?.from === "portfolio";
 
 const clean = (t: unknown): string => (typeof t === "string" ? t.trim().toUpperCase() : "");
 

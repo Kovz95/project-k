@@ -350,3 +350,154 @@ func TestListsCopyIntegration(t *testing.T) {
 		t.Fatalf("ReplaceLists with the switch on: %+v", r)
 	}
 }
+
+// TestAdoptPortfoliosIntegration drives the import's alert side (plan L3)
+// through a real Postgres: AdoptPortfolios makes the alert app's own
+// portfolios viz's rows with their holdings, pairs and webhook as they were,
+// skips the ones already adopted and counts missing ids, turns the switch on
+// only once no source 'alert' row is left, and after it ReplaceLists writes
+// the adopted ids (no longer refused) keeping their webhook while the old
+// writes refuse them. Same database rule as TestListsCopyIntegration.
+func TestAdoptPortfoliosIntegration(t *testing.T) {
+	dsn := os.Getenv("LISTS_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("LISTS_TEST_DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if _, err := database.RunMigrations(ctx, pool); err != nil {
+		t.Fatalf("migrations: %v", err)
+	}
+	var vizRows int
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM portfolios WHERE source = 'viz'`).Scan(&vizRows); err != nil {
+		t.Fatal(err)
+	}
+	if vizRows > 0 {
+		t.Fatalf("this database holds %d copied lists: run this test on a throwaway database only", vizRows)
+	}
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	suffix := fmt.Sprintf("%012d", time.Now().UnixNano()%1e12)
+	idA, idB := "za"+suffix[len(suffix)-6:], "zb"+suffix[len(suffix)-6:]
+	tick := func(s string) string { return "ZZ" + s + suffix }
+	hookA := "https://discord.com/api/webhooks/3/zz-adopt-test-" + suffix
+
+	q := db.New(pool)
+	before, err := q.GetAppDocument(ctx, portfolioWritesDocument)
+	had := err == nil
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		c := context.Background()
+		ids := []string{idA, idB}
+		for _, sql := range []string{
+			`DELETE FROM portfolio_pairs WHERE portfolio_id = ANY($1)`,
+			`DELETE FROM portfolio_stocks WHERE portfolio_id = ANY($1)`,
+			`DELETE FROM portfolios WHERE id = ANY($1)`,
+			`DELETE FROM list_webhooks_kept WHERE id = ANY($1)`,
+		} {
+			_, _ = pool.Exec(c, sql, ids)
+		}
+		if had {
+			_ = q.UpsertAppDocument(c, db.UpsertAppDocumentParams{DocumentKey: before.DocumentKey, Payload: before.Payload, SourcePath: before.SourcePath})
+		} else {
+			_, _ = pool.Exec(c, `DELETE FROM app_documents WHERE document_key = $1`, portfolioWritesDocument)
+		}
+	})
+	if err := q.UpsertAppDocument(ctx, db.UpsertAppDocumentParams{DocumentKey: portfolioWritesDocument, Payload: []byte(`{"refused": false}`)}); err != nil {
+		t.Fatal(err)
+	}
+
+	exec(`INSERT INTO portfolios (id, name, discord_webhook, enabled, created_date, last_updated) VALUES ($1, 'Portfolio A', $2, false, NOW(), NOW()), ($3, 'Portfolio B', NULL, true, NOW(), NOW())`, idA, hookA, idB)
+	exec(`INSERT INTO portfolio_stocks (portfolio_id, ticker) VALUES ($1, $2), ($1, $3), ($4, $5)`, idA, tick("A"), tick("B"), idB, tick("C"))
+	exec(`INSERT INTO portfolio_pairs (portfolio_id, ticker1, ticker2) VALUES ($1, $2, $3)`, idA, tick("A"), tick("B"))
+
+	s := &Server{pool: pool}
+	type got struct {
+		source, webhook string
+		enabled         bool
+		stocks, pairs   int
+	}
+	read := func(id string) got {
+		t.Helper()
+		var g got
+		if err := pool.QueryRow(ctx, `
+			SELECT source, COALESCE(discord_webhook, ''), COALESCE(enabled, true),
+			       (SELECT COUNT(*) FROM portfolio_stocks WHERE portfolio_id = $1)::int,
+			       (SELECT COUNT(*) FROM portfolio_pairs WHERE portfolio_id = $1)::int
+			FROM portfolios WHERE id = $1`, id).Scan(&g.source, &g.webhook, &g.enabled, &g.stocks, &g.pairs); err != nil {
+			t.Fatalf("read %s: %v", id, err)
+		}
+		return g
+	}
+	alertLeft := func() int32 {
+		t.Helper()
+		var n int32
+		if err := pool.QueryRow(ctx, `SELECT COUNT(*)::int FROM portfolios WHERE source <> 'viz'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	// ── A first, with a missing id: A is viz's with everything it had; B is still the alert app's, so the switch stays off.
+	r, err := s.AdoptPortfolios(ctx, &alertv1.AdoptPortfoliosRequest{Ids: []string{idA, " " + idA, "zz-missing-" + suffix}})
+	if err != nil {
+		t.Fatalf("AdoptPortfolios: %v", err)
+	}
+	if r.Adopted != 1 || r.Already != 0 || r.Missing != 1 || r.PortfolioWritesRefused || r.AlertLeft < 1 {
+		t.Fatalf("first adopt: %+v", r)
+	}
+	if g := read(idA); g != (got{source: "viz", webhook: hookA, enabled: false, stocks: 2, pairs: 1}) {
+		t.Fatalf("A after the adopt: source %v, webhook kept %v, enabled %v, %d stocks, %d pairs", g.source, g.webhook == hookA, g.enabled, g.stocks, g.pairs)
+	}
+	if g := read(idB); g.source != "alert" {
+		t.Fatalf("B was adopted: %v", g.source)
+	}
+	// A viz row now: the old writes refuse it, B still takes them.
+	if _, err := s.AddStocksToPortfolio(ctx, &alertv1.AddStocksToPortfolioRequest{PortfolioId: idA, Tickers: []string{tick("Z")}}); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("an old write on an adopted portfolio: %v", err)
+	}
+	if _, err := s.AddStocksToPortfolio(ctx, &alertv1.AddStocksToPortfolioRequest{PortfolioId: idB, Tickers: []string{tick("D")}}); err != nil {
+		t.Fatalf("an old write on a portfolio not adopted yet: %v", err)
+	}
+
+	// ── A re-run with both: A counted as already, B adopted; the switch goes on only if nothing of the alert app's is left.
+	r, err = s.AdoptPortfolios(ctx, &alertv1.AdoptPortfoliosRequest{Ids: []string{idA, idB}})
+	if err != nil {
+		t.Fatalf("AdoptPortfolios again: %v", err)
+	}
+	left := alertLeft()
+	if r.Adopted != 1 || r.Already != 1 || r.Missing != 0 || r.AlertLeft != left || r.PortfolioWritesRefused != (left == 0) {
+		t.Fatalf("second adopt: %+v (alert rows left %d)", r, left)
+	}
+	if on, err := s.portfolioWritesRefused(ctx); err != nil || on != (left == 0) {
+		t.Fatalf("the switch after the adopt: %v %v (alert rows left %d)", on, err, left)
+	}
+	if g := read(idB); g.source != "viz" || g.stocks != 2 {
+		t.Fatalf("B after the adopt: %+v", g)
+	}
+
+	// ── viz's copy writes the adopted ids now (no longer refused), and A keeps its webhook.
+	resp, err := s.ReplaceLists(ctx, &alertv1.ReplaceListsRequest{Lists: []*alertv1.ListCopy{
+		{Id: idA, Name: "Portfolio A", Digest: "dA", Tickers: []string{tick("A"), tick("B")}, Pairs: []*alertv1.ListCopyPair{{A: tick("A"), B: tick("B")}}},
+	}})
+	if err != nil {
+		t.Fatalf("ReplaceLists: %v", err)
+	}
+	if resp.Written != 1 || len(resp.Refused) != 0 {
+		t.Fatalf("the copy of an adopted portfolio: %+v", resp)
+	}
+	if g := read(idA); g.webhook != hookA || g.stocks != 2 || g.pairs != 1 {
+		t.Fatalf("A after the copy: webhook kept %v, %d stocks, %d pairs", g.webhook == hookA, g.stocks, g.pairs)
+	}
+}

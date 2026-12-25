@@ -327,6 +327,45 @@ shared list for portfolios and baskets". This is the plan only: nothing in it is
 
 ### L3. Importing the portfolios
 
+**As built (2026-12-24).**
+- `server/lists/import.ts`: `POST /api/lists/import-portfolios { dryRun }` (GET answers the dry run), behind the login.
+  - It reads the alert app's own portfolios: `ListPortfolios` joined with `GetListDigests`' sources. The webhook is read
+    only as "set or not".
+  - Each becomes a list with the portfolio's id, name, Discord switch, holdings and pairs (legs as stored), marked
+    `imported: { from: "portfolio", at, asStored, keepApart }`.
+  - A name a saved list already has gets " (portfolio)" after it: names stay unique, since the Baskets page upserts by
+    name.
+- **Spellings** (`spellingRule`): first the Global Universe's row whose `alertSymbol` is the holding (the active mode's
+  live join), else Charts' spelling (`toChartSymbol`).
+  - A spelling counts only if `alertSymbolFor` reads it back to the stored symbol, so the copy writes the holdings as
+    they were.
+  - Otherwise the symbol is kept as stored: "no listing" when the alert app has none (the copy leaves it out), or a
+    listing no viz spelling reads back to.
+  - The import refuses while the universe isn't joined live.
+- **Order.** With the copy held off (`ListsCopy.exclusive`), viz's lists are written first, then
+  `AlertService.AdoptPortfolios(ids)` makes the rows `source = 'viz'`, in one transaction under the lists' lock. The
+  webhook, holdings and pairs stay as they are.
+  - When no `source = 'alert'` row is left, `AdoptPortfolios` turns the switch on. Then the copy runs.
+  - If the adopt fails, the lists are written and the answer says so. A re-run skips ids viz has (counted) and adopts
+    them again.
+  - An id viz has that it didn't import is never adopted.
+- **The dry run** answers counts only:
+  - portfolios, holdings and pairs;
+  - each holding's and pair leg's spelling (viz, Charts', a listing kept as stored, no listing);
+  - what the copy will send for them (the stored symbol, another listing, nothing);
+  - ids viz has already, names changed, and webhooks set.
+- **Check.** `verify-prod what=lists action=import-dry` prints the dry run's counts. `action=import` runs the import, and
+  prints counts only.
+- **Lists that look the same** (`server/lists/similar.ts`): `GET /api/lists/similar` gives, for each imported list, the
+  saved list (not imported, not the Book's, not an auto basket) sharing the most names, when that is over 80% of the
+  smaller list's names.
+  - `POST /api/lists/merge { imported, other, name, members: imported | other | both }`: the portfolio's id is kept,
+    with the name picked. The list gets the other list's basket settings (the import gave it the defaults) and both
+    lists' pairs. The other list is deleted, in one write.
+  - `POST /api/lists/keep-both` adds the other id to `imported.keepApart`. That pair isn't offered again, but the next
+    closest list may be.
+- Tests: `lists-import`; Go `TestPlanAdopt` and `TestAdoptPortfoliosIntegration` (stockalert-ci.yml's database job).
+
 - **The import.** It runs once, server-side (`POST /api/lists/import-portfolios`), with a dry run through CI first
   (counts only). Each portfolio becomes a list with:
   - its id, name and enabled;

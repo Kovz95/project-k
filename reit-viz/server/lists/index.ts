@@ -24,6 +24,15 @@ export function readStored(file: string): Record<string, unknown>[] {
   }
 }
 
+/** What is stored, as stored; unlike `readStored`, a file that is there but can't be read throws. For the writes that
+ *  read the whole file first (the import and the merge, L3): they must not take a broken file for no lists. */
+export function readStoredStrict(file: string): Record<string, unknown>[] {
+  if (!fs.existsSync(file)) return [];
+  const j = JSON.parse(fs.readFileSync(file, "utf8"));
+  if (!Array.isArray(j)) throw new Error("the lists file isn't a list");
+  return j.filter((x) => x && typeof x === "object");
+}
+
 /** Written whole, through a file beside it: a reader never sees half a file. */
 export function writeStored(file: string, list: unknown[]): void {
   const tmp = `${file}.tmp`;
@@ -49,6 +58,7 @@ export function saveBasket(file: string, body: Record<string, unknown>, activeMo
 export function saveList(file: string, body: Record<string, unknown>, activeMode: string, isMode: (m: unknown) => boolean): SavedList {
   const own = listFieldsOf(body);
   const next: Record<string, unknown> = { ...body };
+  delete next.symbols; // GET /api/lists' answer, never stored
   if ("pairs" in body) next.pairs = own.pairs;
   if ("alerts" in body) next.alerts = own.alerts;
   if ("kind" in body) next.kind = own.kind;

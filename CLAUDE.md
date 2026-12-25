@@ -477,8 +477,20 @@ first line still names the Next file they came from. How it fits together:
     - The old portfolio writes refuse a viz row always, and every row once `app_documents` `portfolio_writes` is
       `{"refused": true}` (off; L3's import turns it on). Deleting a ticker leaves viz rows alone.
     - `GET /api/lists/copy`: counts only (`verify-prod what=lists`).
-  - Tests: `lists`, `lists-copy`, and `go test ./apps/grpc/alert_service` (`lists_handler_test.go`; the database half,
-    `TestListsCopyIntegration`, runs in `stockalert-ci.yml` with `LISTS_TEST_DATABASE_URL`).
+  - **The import** (L3, `server/lists/import.ts`): `POST /api/lists/import-portfolios { dryRun }` (GET = the dry run,
+    counts only; `verify-prod what=lists action=import-dry`). Each `source = 'alert'` portfolio becomes a list with its
+    id (Inbox rules, Direction groups and nightly scan alerts name it), name, Discord switch, holdings and pairs in viz's
+    spellings, marked `imported`.
+    - Spellings: the Global Universe's `alertSymbol` join read backwards, else `toChartSymbol`, else as stored. A
+      spelling counts only if `alertSymbolFor` reads it back to the stored symbol.
+    - Order: viz's lists are written (copy held off, `ListsCopy.exclusive`), then `AlertService.AdoptPortfolios`
+      flips the rows to `source = 'viz'` (webhook kept) and turns the switch on when no alert row is left, then the
+      copy runs. A re-run skips and re-adopts.
+    - "Lists that look the same" (`server/lists/similar.ts`): `GET /api/lists/similar`, `POST /api/lists/merge`
+      (the portfolio's id kept, the other list deleted) and `/api/lists/keep-both` (remembered in `imported.keepApart`).
+  - Tests: `lists`, `lists-copy`, `lists-import`, and `go test ./apps/grpc/alert_service` (`lists_handler_test.go`;
+    the database half, `TestListsCopyIntegration` and `TestAdoptPortfoliosIntegration`, runs in `stockalert-ci.yml`
+    with `LISTS_TEST_DATABASE_URL`).
 - **Global Universe ↔ the alert price database** (`reit-viz/docs/universe-sync-plan.md`):
   the alert DB's `stock_metadata` decides which companies the Global Universe
   lists. `server/universeSync.ts` joins the mode's static file with the listings

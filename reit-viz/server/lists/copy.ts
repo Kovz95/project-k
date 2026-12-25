@@ -219,6 +219,21 @@ export class ListsCopy {
     return this.running;
   }
 
+  /** Runs `fn` with no write of the copy under way, nor starting until it ends (the import, L3: a write planned before
+   *  it adopted a portfolio would delete that portfolio, now viz's, as a list viz doesn't have). A sync asked for
+   *  meanwhile runs after. */
+  async exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    while (this.running) await this.running;
+    const work = fn();
+    this.running = work.then(() => undefined, () => undefined);
+    try {
+      return await work;
+    } finally {
+      this.running = null;
+      if (this.again) { this.again = false; void this.sync(); }
+    }
+  }
+
   private async syncOnce(): Promise<void> {
     const at = this.stamp();
     let lists = 0;

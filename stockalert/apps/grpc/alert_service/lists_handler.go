@@ -17,7 +17,10 @@ package main
 //   - SetListWebhook sets or clears one row's webhook and never echoes it.
 //   - The old portfolio writes are refused on a viz row (its next copy would
 //     not undo them: the digest is viz's), and on every row once the switch
-//     (app_documents portfolio_writes {"refused": true}) is on. L3 turns it on.
+//     (app_documents portfolio_writes {"refused": true}) is on.
+//   - AdoptPortfolios (L3, the import) makes the portfolios viz imported as
+//     its lists viz's rows, webhook kept, and turns the switch on when none of
+//     the alert app's own is left.
 
 import (
 	"context"
@@ -377,6 +380,127 @@ func (s *Server) SetListWebhook(ctx context.Context, req *alertv1.SetListWebhook
 		return nil, status.Error(codes.NotFound, "no list with this id in the alert app yet")
 	}
 	return &alertv1.SetListWebhookResponse{WebhookSet: hook != ""}, nil
+}
+
+// ── The import (plan L3) ─────────────────────────────────────────────────────
+
+// adoptPlan is what one AdoptPortfolios call does with the ids it is sent.
+type adoptPlan struct {
+	Adopt   []string // source 'alert' rows, made viz's
+	Already int      // viz's already: a re-run
+	Missing int      // no row
+}
+
+// planAdopt sorts the sent ids (trimmed, each once, empty ones dropped)
+// against the rows there are (id → source).
+func planAdopt(ids []string, existing map[string]string) adoptPlan {
+	var plan adoptPlan
+	seen := map[string]bool{}
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		switch existing[id] {
+		case "":
+			plan.Missing++
+		case listSourceViz:
+			plan.Already++
+		default:
+			plan.Adopt = append(plan.Adopt, id)
+		}
+	}
+	sort.Strings(plan.Adopt)
+	return plan
+}
+
+// AdoptPortfolios makes the portfolios viz imported as its lists viz's rows,
+// in one transaction under the lists' lock (a ReplaceLists can't run halfway
+// through it). Holdings, pairs, name, enabled and the webhook stay as they
+// are: viz's next copy writes the holdings and pairs again, and the webhook is
+// never touched. When no source 'alert' row is left, the switch goes on, so
+// the old portfolio writes are refused from then on. viz writes its lists
+// before it calls this, so a failure here loses nothing: a re-run skips the
+// ids it already has and adopts them again.
+func (s *Server) AdoptPortfolios(ctx context.Context, req *alertv1.AdoptPortfoliosRequest) (*alertv1.AdoptPortfoliosResponse, error) {
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "failed to acquire connection: %v", err)
+	}
+	defer conn.Release()
+	tx, err := conn.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "begin adopt transaction: %v", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, listsLockID); err != nil {
+		return nil, status.Errorf(codes.Internal, "lists lock: %v", err)
+	}
+	ids := make([]string, 0, len(req.GetIds()))
+	for _, id := range req.GetIds() {
+		ids = append(ids, strings.TrimSpace(id))
+	}
+	existing := map[string]string{}
+	rows, err := tx.Query(ctx, `SELECT id, source FROM portfolios WHERE id = ANY($1)`, ids)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "read portfolios: %v", err)
+	}
+	for rows.Next() {
+		var id, source string
+		if err := rows.Scan(&id, &source); err != nil {
+			rows.Close()
+			return nil, status.Errorf(codes.Internal, "scan portfolio: %v", err)
+		}
+		existing[id] = source
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, status.Errorf(codes.Internal, "read portfolios: %v", err)
+	}
+
+	plan := planAdopt(ids, existing)
+	resp := &alertv1.AdoptPortfoliosResponse{Already: int32(plan.Already), Missing: int32(plan.Missing)}
+	if len(plan.Adopt) > 0 {
+		tag, err := tx.Exec(ctx, `
+			UPDATE portfolios SET source = $2, last_updated = NOW()
+			WHERE id = ANY($1) AND source = $3
+		`, plan.Adopt, listSourceViz, listSourceAlert)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "adopt portfolios: %v", err)
+		}
+		resp.Adopted = int32(tag.RowsAffected())
+	}
+	var left int32
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*)::int FROM portfolios WHERE source <> $1`, listSourceViz).Scan(&left); err != nil {
+		return nil, status.Errorf(codes.Internal, "count the alert app's portfolios: %v", err)
+	}
+	resp.AlertLeft = left
+	if left == 0 {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO app_documents (document_key, payload, updated_at) VALUES ($1, '{"refused": true}'::jsonb, NOW())
+			ON CONFLICT (document_key) DO UPDATE SET payload = EXCLUDED.payload, updated_at = EXCLUDED.updated_at
+		`, portfolioWritesDocument); err != nil {
+			return nil, status.Errorf(codes.Internal, "turn the portfolio writes switch on: %v", err)
+		}
+		resp.PortfolioWritesRefused = true
+	} else {
+		var payload []byte
+		err := tx.QueryRow(ctx, `SELECT payload FROM app_documents WHERE document_key = $1`, portfolioWritesDocument).Scan(&payload)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, status.Errorf(codes.Internal, "read the portfolio writes switch: %v", err)
+		}
+		on, err := parsePortfolioWrites(payload)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "read the portfolio writes switch: %v", err)
+		}
+		resp.PortfolioWritesRefused = on
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, status.Errorf(codes.Internal, "commit adopt: %v", err)
+	}
+	return resp, nil
 }
 
 // ── The old portfolio writes ─────────────────────────────────────────────────

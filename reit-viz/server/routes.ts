@@ -6141,6 +6141,32 @@ export async function registerRoutes(server: Server, app: Express) {
       onChange: () => { if (copyOn) copy.soon(); },
     });
     registerListCopyRoutes(app, copy, copyOn);
+    // L3: the import of the alert app's portfolios (POST /api/lists/import-portfolios { dryRun }; GET = the dry run)
+    // and "Lists that look the same" (GET /api/lists/similar, POST /api/lists/merge, /api/lists/keep-both).
+    const { registerListImportRoutes, alertPortfoliosFrom, spellingRule } = await import("./lists/import");
+    const { registerListReviewRoutes } = await import("./lists/similar");
+    const { liveGlobalUniverse, currentListings } = await import("./universeSync");
+    registerListImportRoutes(app, {
+      file: () => listsFile(sharedDataDir()),
+      activeMode: () => getActiveMode(),
+      portfolios: async () => {
+        const [rows, digests] = await Promise.all([alertClient.listPortfolios({}), alertClient.getListDigests({})]);
+        return alertPortfoliosFrom(rows.portfolios ?? [], digests.lists ?? []);
+      },
+      spelling: async () => {
+        const mode = getActiveMode();
+        const [known, listings, gu] = await Promise.all([alertSymbols(), currentListings(), liveGlobalUniverse(isDataMode(mode) ? mode : "bloomberg")]);
+        if (gu.basis !== "live") throw new Error(`the Global Universe isn't joined with the alert app's listings now (${gu.error ?? "file only"})`);
+        return spellingRule({ listings, universe: gu.records, symbolFor: (t) => alertSymbolFor(t, known).symbol });
+      },
+      adopt: (ids) => alertClient.adoptPortfolios({ ids }),
+      exclusive: (fn) => copy.exclusive(fn),
+      afterImport: copyOn ? async () => {
+        await copy.sync();
+        if (copy.lastWrite && !copy.lastWrite.ok) throw new Error(copy.lastWrite.error ?? "the write failed");
+      } : undefined,
+    });
+    registerListReviewRoutes(app, { file: () => listsFile(sharedDataDir()), onChange: () => { if (copyOn) copy.soon(); } });
   }
 
   // ════════════════════════════════════════════════════════════════════════

@@ -751,6 +751,31 @@ export interface SetListWebhookResponse {
   webhookSet: boolean;
 }
 
+/**
+ * AdoptPortfolios (plan L3): the alert app's own portfolios viz has imported
+ * as its lists become viz's rows, in one transaction. Their holdings, pairs and
+ * webhook stay as they are (viz's next copy writes the holdings and pairs
+ * again); when no source 'alert' row is left, the old portfolio writes are
+ * refused from then on (app_documents portfolio_writes {"refused": true}).
+ */
+export interface AdoptPortfoliosRequest {
+  /** the portfolios' ids, as viz's lists keep them */
+  ids: string[];
+}
+
+export interface AdoptPortfoliosResponse {
+  /** source 'alert' rows made viz's now */
+  adopted: number;
+  /** already viz's (a re-run) */
+  already: number;
+  /** no row with the id */
+  missing: number;
+  /** source 'alert' rows still there after the call */
+  alertLeft: number;
+  /** the switch after the call */
+  portfolioWritesRefused: boolean;
+}
+
 export interface EvaluateExchangeRequest {
   /** Exchange symbol, e.g. "NASDAQ", "NYSE", "LSE" */
   exchange: string;
@@ -10575,6 +10600,196 @@ export const SetListWebhookResponse: MessageFns<SetListWebhookResponse> = {
   },
 };
 
+function createBaseAdoptPortfoliosRequest(): AdoptPortfoliosRequest {
+  return { ids: [] };
+}
+
+export const AdoptPortfoliosRequest: MessageFns<AdoptPortfoliosRequest> = {
+  encode(message: AdoptPortfoliosRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.ids) {
+      writer.uint32(10).string(v!);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AdoptPortfoliosRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseAdoptPortfoliosRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.ids.push(reader.string());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): AdoptPortfoliosRequest {
+    return { ids: globalThis.Array.isArray(object?.ids) ? object.ids.map((e: any) => globalThis.String(e)) : [] };
+  },
+
+  toJSON(message: AdoptPortfoliosRequest): unknown {
+    const obj: any = {};
+    if (message.ids?.length) {
+      obj.ids = message.ids;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<AdoptPortfoliosRequest>, I>>(base?: I): AdoptPortfoliosRequest {
+    return AdoptPortfoliosRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AdoptPortfoliosRequest>, I>>(object: I): AdoptPortfoliosRequest {
+    const message = createBaseAdoptPortfoliosRequest();
+    message.ids = object.ids?.map((e) => e) || [];
+    return message;
+  },
+};
+
+function createBaseAdoptPortfoliosResponse(): AdoptPortfoliosResponse {
+  return { adopted: 0, already: 0, missing: 0, alertLeft: 0, portfolioWritesRefused: false };
+}
+
+export const AdoptPortfoliosResponse: MessageFns<AdoptPortfoliosResponse> = {
+  encode(message: AdoptPortfoliosResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.adopted !== 0) {
+      writer.uint32(8).int32(message.adopted);
+    }
+    if (message.already !== 0) {
+      writer.uint32(16).int32(message.already);
+    }
+    if (message.missing !== 0) {
+      writer.uint32(24).int32(message.missing);
+    }
+    if (message.alertLeft !== 0) {
+      writer.uint32(32).int32(message.alertLeft);
+    }
+    if (message.portfolioWritesRefused !== false) {
+      writer.uint32(40).bool(message.portfolioWritesRefused);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AdoptPortfoliosResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseAdoptPortfoliosResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.adopted = reader.int32();
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.already = reader.int32();
+          continue;
+        }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.missing = reader.int32();
+          continue;
+        }
+        case 4: {
+          if (tag !== 32) {
+            break;
+          }
+
+          message.alertLeft = reader.int32();
+          continue;
+        }
+        case 5: {
+          if (tag !== 40) {
+            break;
+          }
+
+          message.portfolioWritesRefused = reader.bool();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): AdoptPortfoliosResponse {
+    return {
+      adopted: isSet(object.adopted) ? globalThis.Number(object.adopted) : 0,
+      already: isSet(object.already) ? globalThis.Number(object.already) : 0,
+      missing: isSet(object.missing) ? globalThis.Number(object.missing) : 0,
+      alertLeft: isSet(object.alertLeft)
+        ? globalThis.Number(object.alertLeft)
+        : isSet(object.alert_left)
+        ? globalThis.Number(object.alert_left)
+        : 0,
+      portfolioWritesRefused: isSet(object.portfolioWritesRefused)
+        ? globalThis.Boolean(object.portfolioWritesRefused)
+        : isSet(object.portfolio_writes_refused)
+        ? globalThis.Boolean(object.portfolio_writes_refused)
+        : false,
+    };
+  },
+
+  toJSON(message: AdoptPortfoliosResponse): unknown {
+    const obj: any = {};
+    if (message.adopted !== 0) {
+      obj.adopted = Math.round(message.adopted);
+    }
+    if (message.already !== 0) {
+      obj.already = Math.round(message.already);
+    }
+    if (message.missing !== 0) {
+      obj.missing = Math.round(message.missing);
+    }
+    if (message.alertLeft !== 0) {
+      obj.alertLeft = Math.round(message.alertLeft);
+    }
+    if (message.portfolioWritesRefused !== false) {
+      obj.portfolioWritesRefused = message.portfolioWritesRefused;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<AdoptPortfoliosResponse>, I>>(base?: I): AdoptPortfoliosResponse {
+    return AdoptPortfoliosResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AdoptPortfoliosResponse>, I>>(object: I): AdoptPortfoliosResponse {
+    const message = createBaseAdoptPortfoliosResponse();
+    message.adopted = object.adopted ?? 0;
+    message.already = object.already ?? 0;
+    message.missing = object.missing ?? 0;
+    message.alertLeft = object.alertLeft ?? 0;
+    message.portfolioWritesRefused = object.portfolioWritesRefused ?? false;
+    return message;
+  },
+};
+
 function createBaseEvaluateExchangeRequest(): EvaluateExchangeRequest {
   return { exchange: "", timeframe: "" };
 }
@@ -11550,6 +11765,18 @@ export const AlertServiceDefinition = {
       responseStream: false,
       options: {},
     },
+    /**
+     * The import (plan L3): imported portfolios become viz's rows; the switch
+     * goes on when none of the alert app's own is left.
+     */
+    adoptPortfolios: {
+      name: "AdoptPortfolios",
+      requestType: AdoptPortfoliosRequest,
+      requestStream: false,
+      responseType: AdoptPortfoliosResponse,
+      responseStream: false,
+      options: {},
+    },
     /** Synchronous evaluation: update prices, evaluate alerts, send Discord notifications */
     evaluateExchange: {
       name: "EvaluateExchange",
@@ -11705,6 +11932,14 @@ export interface AlertServiceImplementation<CallContextExt = {}> {
     request: SetListWebhookRequest,
     context: CallContext & CallContextExt,
   ): Promise<DeepPartial<SetListWebhookResponse>>;
+  /**
+   * The import (plan L3): imported portfolios become viz's rows; the switch
+   * goes on when none of the alert app's own is left.
+   */
+  adoptPortfolios(
+    request: AdoptPortfoliosRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<AdoptPortfoliosResponse>>;
   /** Synchronous evaluation: update prices, evaluate alerts, send Discord notifications */
   evaluateExchange(
     request: EvaluateExchangeRequest,
@@ -11851,6 +12086,14 @@ export interface AlertServiceClient<CallOptionsExt = {}> {
     request: DeepPartial<SetListWebhookRequest>,
     options?: CallOptions & CallOptionsExt,
   ): Promise<SetListWebhookResponse>;
+  /**
+   * The import (plan L3): imported portfolios become viz's rows; the switch
+   * goes on when none of the alert app's own is left.
+   */
+  adoptPortfolios(
+    request: DeepPartial<AdoptPortfoliosRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<AdoptPortfoliosResponse>;
   /** Synchronous evaluation: update prices, evaluate alerts, send Discord notifications */
   evaluateExchange(
     request: DeepPartial<EvaluateExchangeRequest>,

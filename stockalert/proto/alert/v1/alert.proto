@@ -657,6 +657,23 @@ message SetListWebhookResponse {
   bool webhook_set = 1;
 }
 
+// AdoptPortfolios (plan L3): the alert app's own portfolios viz has imported
+// as its lists become viz's rows, in one transaction. Their holdings, pairs and
+// webhook stay as they are (viz's next copy writes the holdings and pairs
+// again); when no source 'alert' row is left, the old portfolio writes are
+// refused from then on (app_documents portfolio_writes {"refused": true}).
+message AdoptPortfoliosRequest {
+  repeated string ids = 1;  // the portfolios' ids, as viz's lists keep them
+}
+
+message AdoptPortfoliosResponse {
+  int32 adopted = 1;                  // source 'alert' rows made viz's now
+  int32 already = 2;                  // already viz's (a re-run)
+  int32 missing = 3;                  // no row with the id
+  int32 alert_left = 4;               // source 'alert' rows still there after the call
+  bool portfolio_writes_refused = 5;  // the switch after the call
+}
+
 // ---------------------------------------------------------------------------
 // EvaluateExchange — synchronous alert evaluation with price update + Discord
 // ---------------------------------------------------------------------------
@@ -748,6 +765,9 @@ service AlertService {
   rpc ReplaceLists(ReplaceListsRequest) returns (ReplaceListsResponse);
   rpc GetListDigests(GetListDigestsRequest) returns (GetListDigestsResponse);
   rpc SetListWebhook(SetListWebhookRequest) returns (SetListWebhookResponse);
+  // The import (plan L3): imported portfolios become viz's rows; the switch
+  // goes on when none of the alert app's own is left.
+  rpc AdoptPortfolios(AdoptPortfoliosRequest) returns (AdoptPortfoliosResponse);
 
   // Synchronous evaluation: update prices, evaluate alerts, send Discord notifications
   rpc EvaluateExchange(EvaluateExchangeRequest) returns (EvaluateExchangeResponse);
