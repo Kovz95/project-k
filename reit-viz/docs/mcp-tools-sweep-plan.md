@@ -71,7 +71,7 @@ site's own page would, and is named on the consent page.
 
 These pages compute in the browser or its workers, so there is no route to wrap:
 
-- **Research's optimizers and Evaluate modes** (27 registry entries: 16 with Optimize, 20 with Evaluate, 22 with
+- **Research's optimizers and Evaluate modes** (26 registry entries: 16 with Optimize, 19 with Evaluate, 21 with
   Screen). A server-side runner, as Daily Ranks, Direction Ranks and the Nightly Screens workers run client code,
   then a tool per mode. Page by page, most used first.
   - **The runner is there (2026-12-25):** `server/alerts/research.ts` holds a run per page (`RESEARCH`), run in the

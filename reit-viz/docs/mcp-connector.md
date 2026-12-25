@@ -430,6 +430,7 @@ one test computes an expression with the real engine through the tool's own func
   filters or a portfolio.
 - A list's Discord switch and webhook; deleting a Daily Ranks list; tags, classification changes, chart notes,
   Scanner and Screener presets, the Setups log, excluded names, a Book snapshot.
-- The rest of the page-by-page sweep: `mcp-tools-sweep-plan.md` lists every read and write tool still to add, what
-  needs server work first, and what stays off.
+- Everything else: `mcp-full-app-plan.md` (every button and feature of the app through the connector). Its §8 is
+  the table of what is covered, written from `shared/mcpCoverage.json`, which `mcp-coverage` holds to the code: a
+  new page, route or action needs a line there. `mcp-tools-sweep-plan.md` is the first pass.
 - A page in the site that lists connections (the two `/api/mcp/connections` routes are there for it).
