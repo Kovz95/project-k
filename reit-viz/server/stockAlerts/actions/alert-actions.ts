@@ -37,6 +37,8 @@ export type AlertData = {
   rawPayload?: unknown;
   /** Alert-once mode: fires only on the bar the conditions become true. */
   triggerOnChange: boolean;
+  /** Paused: kept, and not checked until it is resumed (setAlertsPaused). */
+  paused: boolean;
 };
 
 function toAlertData(alert: AlertProto): AlertData {
@@ -62,6 +64,7 @@ function toAlertData(alert: AlertProto): AlertData {
     mixedTimeframeParams: alert.mixedTimeframeParams,
     rawPayload: alert.rawPayload,
     triggerOnChange: alert.triggerOnChange,
+    paused: alert.paused,
   };
 }
 
@@ -158,6 +161,8 @@ export type SearchAlertsFilters = {
   etfNiches?: string[];
   /** Restrict to alerts whose ticker is in this set (portfolio membership). */
   tickers?: string[];
+  /** "paused" or "running"; anything else = both. */
+  pausedFilter?: string;
 };
 
 const TRIGGERED_FILTER_MAP: Record<string, string> = {
@@ -191,6 +196,7 @@ function toFilterRequest(filters: SearchAlertsFilters) {
     etfFocuses: filters.etfFocuses || [],
     etfNiches: filters.etfNiches || [],
     tickers: filters.tickers || [],
+    pausedFilter: filters.pausedFilter === "paused" || filters.pausedFilter === "running" ? filters.pausedFilter : "",
   };
 }
 
@@ -432,4 +438,17 @@ export async function deleteAlert(alertId: string): Promise<void> {
 export async function bulkDeleteAlerts(alertIds: string[]): Promise<number> {
   const response = await alertClient.bulkDeleteAlerts({ alertIds });
   return response.deletedCount;
+}
+
+export type SetAlertsPausedResult = { changed: number; notFound: string[] };
+
+/**
+ * Pause (true) or resume (false) alerts. A paused alert is kept and not checked: no evaluation, no Discord
+ * message, no Inbox card. `changed` leaves out the ones already in that state; `notFound` are ids that name no alert.
+ */
+export async function setAlertsPaused(alertIds: string[], paused: boolean): Promise<SetAlertsPausedResult> {
+  if (!Array.isArray(alertIds) || typeof paused !== "boolean") throw new Error("setAlertsPaused takes the alert ids and true or false");
+  if (!alertIds.length) return { changed: 0, notFound: [] };
+  const response = await alertClient.setAlertsPaused({ alertIds, paused });
+  return { changed: response.changedCount, notFound: response.notFound };
 }

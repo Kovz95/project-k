@@ -13,7 +13,9 @@ export type DashboardTimeframeBreakdown = {
 };
 
 export type DashboardStats = {
+  /** Alerts that aren't paused. */
   activeAlerts: number;
+  pausedAlerts: number;
   triggeredToday: number;
   watchedSymbols: number;
   triggersLast7d: number;
@@ -31,6 +33,7 @@ export type DashboardStats = {
 export async function getDashboardStats(timeZone?: string): Promise<DashboardStats> {
   const fallback: DashboardStats = {
     activeAlerts: 0,
+    pausedAlerts: 0,
     triggeredToday: 0,
     watchedSymbols: 0,
     triggersLast7d: 0,
@@ -39,6 +42,7 @@ export async function getDashboardStats(timeZone?: string): Promise<DashboardSta
     const data = await getDashboardStatsFromServer(timeZone);
     return {
       activeAlerts: data.activeAlerts,
+      pausedAlerts: data.pausedAlerts,
       triggeredToday: data.triggeredToday,
       watchedSymbols: data.watchedSymbols,
       triggersLast7d: data.triggersLast7d,

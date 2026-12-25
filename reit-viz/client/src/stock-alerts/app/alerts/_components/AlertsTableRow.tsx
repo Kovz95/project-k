@@ -1,13 +1,18 @@
 // Ported from stockalert/apps/ui/web/app/alerts/_components/AlertsTableRow.tsx (the Next UI, deleted in P8 Step 5).
 import { useState } from "react";
 import Link from "@/stock-alerts/lib/nav";
-import { ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, PauseIcon, PlayIcon } from "lucide-react";
+import { toast } from "sonner";
 import type { AlertData } from "@/stock-alerts/actions/alert-actions";
 import { getConditionStrings } from "@/stock-alerts/lib/alert-filters";
 import { alertTickerLabel } from "@/stock-alerts/lib/alert-sort";
 import { ChartLink } from "@/stock-alerts/viz/chart-link";
 import { formatDateTime } from "@/lib/timeFormat";
 import { useTimeView } from "@/lib/timeZone";
+import { useSetAlertsPaused } from "@/stock-alerts/lib/hooks/useAlerts";
+
+/** What a paused alert is, for the tag's tip and the button's. */
+export const PAUSED_TIP = "Paused: kept, but not checked. Nothing is sent until it is resumed.";
 
 function formatConditions(conditions: unknown): string {
   const parts = getConditionStrings(conditions);
@@ -33,6 +38,18 @@ export function AlertsTableRow({
   const tv = useTimeView();
   const conditionStrings = getConditionStrings(alert.conditions);
   const hasConditions = conditionStrings.length > 0;
+  const setPaused = useSetAlertsPaused();
+  const togglePaused = () =>
+    setPaused.mutate(
+      { alertIds: [alert.alertId], paused: !alert.paused },
+      {
+        onSuccess: (r) => {
+          if (r.notFound.length) toast.error("This alert no longer exists.");
+          else toast.success(alert.paused ? `Resumed "${alert.name}": it is checked again from its next run.` : `Paused "${alert.name}": it won't be checked until you resume it.`);
+        },
+        onError: (e) => toast.error(`Couldn't ${alert.paused ? "resume" : "pause"} the alert: ${e instanceof Error ? e.message : String(e)}`),
+      },
+    );
 
   return (
     <>
@@ -55,7 +72,19 @@ export function AlertsTableRow({
             aria-hidden
           />
         </td>
-        <td className="p-3 font-medium">{alert.name}</td>
+        <td className="p-3 font-medium">
+          <span className={alert.paused ? "text-muted-foreground" : undefined}>{alert.name}</span>
+          {alert.paused && (
+            <span
+              className="ml-2 inline-flex items-center gap-1 rounded px-1.5 py-0.5 align-middle text-[11px] font-medium bg-amber-500/15 text-amber-800 dark:text-amber-300"
+              title={PAUSED_TIP}
+              data-testid="alert-paused-tag"
+              data-viz-only
+            >
+              <PauseIcon className="size-3" aria-hidden /> Paused
+            </span>
+          )}
+        </td>
         <td className="p-3 font-mono text-xs">
           <span className="inline-flex items-center gap-1">
             {alertTickerLabel(alert)}
@@ -111,7 +140,19 @@ export function AlertsTableRow({
                   <p className="text-muted-foreground text-xs">No conditions</p>
                 )}
               </div>
-              <div className="mt-2 flex justify-end">
+              <div className="mt-2 flex items-center justify-end gap-4">
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground disabled:opacity-50"
+                  onClick={togglePaused}
+                  disabled={setPaused.isPending}
+                  title={alert.paused ? "Check this alert again from its next run." : PAUSED_TIP}
+                  data-testid="alert-pause-toggle"
+                  data-viz-only
+                >
+                  {alert.paused ? <PlayIcon className="size-3.5" aria-hidden /> : <PauseIcon className="size-3.5" aria-hidden />}
+                  {setPaused.isPending ? "Saving…" : alert.paused ? "Resume alert" : "Pause alert"}
+                </button>
                 <Link
                   href={`/alerts/${alert.alertId}/edit`}
                   className="text-primary text-xs font-medium hover:underline"

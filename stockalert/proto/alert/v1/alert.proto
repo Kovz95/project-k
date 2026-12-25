@@ -34,6 +34,10 @@ message Alert {
   // were false as of the previous bar of the run timeframe), not on every run
   // they hold. Default false = level-triggered (the original behaviour).
   bool trigger_on_change = 23;
+  // Paused: the checker doesn't load it, so it is never evaluated and nothing
+  // is sent, until it is resumed. Set by SetAlertsPaused only: CreateAlert
+  // makes a running alert and UpdateAlert leaves it as it is.
+  bool paused = 24;
 }
 
 // ListAlerts (paginated)
@@ -76,6 +80,8 @@ message ListAlertsRequest {
   // Zone whose calendar days triggered_filter counts in ("Europe/London").
   // Empty or unknown = UTC.
   string time_zone = 23;
+  // "paused" or "running"; empty or unknown = both.
+  string paused_filter = 24;
 }
 
 message ListAlertsResponse {
@@ -109,6 +115,8 @@ message SearchAlertsStreamRequest {
   repeated string tickers = 18;
   // Zone whose calendar days triggered_filter counts in. Empty or unknown = UTC.
   string time_zone = 19;
+  // "paused" or "running"; empty or unknown = both.
+  string paused_filter = 20;
 }
 
 message SearchAlertsStreamChunk {
@@ -213,6 +221,19 @@ message BulkDeleteAlertsResponse {
   int32 deleted_count = 1;
 }
 
+// SetAlertsPaused: pause (true) or resume (false) the alerts named.
+message SetAlertsPausedRequest {
+  repeated string alert_ids = 1;
+  bool paused = 2;
+}
+
+message SetAlertsPausedResponse {
+  // Alerts whose state changed (one already in that state isn't counted).
+  int32 changed_count = 1;
+  // Ids that name no alert.
+  repeated string not_found = 2;
+}
+
 // BulkUpdateLastTriggered
 message BulkUpdateLastTriggeredRequest {
   message AlertTrigger {
@@ -245,13 +266,14 @@ message DashboardTimeframeBreakdown {
 }
 
 message GetDashboardStatsResponse {
-  int32 active_alerts = 1;      // COUNT(*) FROM alerts
+  int32 active_alerts = 1;      // COUNT(*) FROM alerts WHERE NOT paused
   int32 triggered_today = 2;     // COUNT(*) FROM alert_audits WHERE alert_triggered AND timestamp today (in the request's time_zone)
   int32 watched_symbols = 3;     // COUNT(DISTINCT ticker/ratio) FROM alerts
   int32 triggers_last_7d = 4;    // COUNT(*) FROM alert_audits WHERE alert_triggered AND timestamp last 7d
   DashboardTimeframeBreakdown active_alerts_by_timeframe = 5;
   DashboardTimeframeBreakdown triggered_today_by_timeframe = 6;
   DashboardTimeframeBreakdown triggers_last_7d_by_timeframe = 7;
+  int32 paused_alerts = 8;      // COUNT(*) FROM alerts WHERE paused
 }
 
 // GetTriggerCountByDay: trigger counts per day from alert_audits (same source as dashboard stats).
@@ -731,6 +753,8 @@ service AlertService {
   rpc UpdateAlert(UpdateAlertRequest) returns (UpdateAlertResponse);
   rpc DeleteAlert(DeleteAlertRequest) returns (DeleteAlertResponse);
   rpc BulkDeleteAlerts(BulkDeleteAlertsRequest) returns (BulkDeleteAlertsResponse);
+  // Pause or resume alerts: a paused alert is kept and not checked.
+  rpc SetAlertsPaused(SetAlertsPausedRequest) returns (SetAlertsPausedResponse);
   rpc BulkUpdateLastTriggered(BulkUpdateLastTriggeredRequest) returns (BulkUpdateLastTriggeredResponse);
 
   // Audit logs

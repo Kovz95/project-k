@@ -19,4 +19,5 @@ export const {
   updateAlert,
   deleteAlert,
   bulkDeleteAlerts,
+  setAlertsPaused,
 } = remote<typeof M>("alert-actions");

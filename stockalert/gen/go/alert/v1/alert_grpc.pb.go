@@ -27,6 +27,7 @@ const (
 	AlertService_UpdateAlert_FullMethodName               = "/stockalert.alert.v1.AlertService/UpdateAlert"
 	AlertService_DeleteAlert_FullMethodName               = "/stockalert.alert.v1.AlertService/DeleteAlert"
 	AlertService_BulkDeleteAlerts_FullMethodName          = "/stockalert.alert.v1.AlertService/BulkDeleteAlerts"
+	AlertService_SetAlertsPaused_FullMethodName           = "/stockalert.alert.v1.AlertService/SetAlertsPaused"
 	AlertService_BulkUpdateLastTriggered_FullMethodName   = "/stockalert.alert.v1.AlertService/BulkUpdateLastTriggered"
 	AlertService_GetDashboardStats_FullMethodName         = "/stockalert.alert.v1.AlertService/GetDashboardStats"
 	AlertService_GetTriggerCountByDay_FullMethodName      = "/stockalert.alert.v1.AlertService/GetTriggerCountByDay"
@@ -70,6 +71,8 @@ type AlertServiceClient interface {
 	UpdateAlert(ctx context.Context, in *UpdateAlertRequest, opts ...grpc.CallOption) (*UpdateAlertResponse, error)
 	DeleteAlert(ctx context.Context, in *DeleteAlertRequest, opts ...grpc.CallOption) (*DeleteAlertResponse, error)
 	BulkDeleteAlerts(ctx context.Context, in *BulkDeleteAlertsRequest, opts ...grpc.CallOption) (*BulkDeleteAlertsResponse, error)
+	// Pause or resume alerts: a paused alert is kept and not checked.
+	SetAlertsPaused(ctx context.Context, in *SetAlertsPausedRequest, opts ...grpc.CallOption) (*SetAlertsPausedResponse, error)
 	BulkUpdateLastTriggered(ctx context.Context, in *BulkUpdateLastTriggeredRequest, opts ...grpc.CallOption) (*BulkUpdateLastTriggeredResponse, error)
 	// Audit logs
 	GetDashboardStats(ctx context.Context, in *GetDashboardStatsRequest, opts ...grpc.CallOption) (*GetDashboardStatsResponse, error)
@@ -200,6 +203,16 @@ func (c *alertServiceClient) BulkDeleteAlerts(ctx context.Context, in *BulkDelet
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(BulkDeleteAlertsResponse)
 	err := c.cc.Invoke(ctx, AlertService_BulkDeleteAlerts_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *alertServiceClient) SetAlertsPaused(ctx context.Context, in *SetAlertsPausedRequest, opts ...grpc.CallOption) (*SetAlertsPausedResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetAlertsPausedResponse)
+	err := c.cc.Invoke(ctx, AlertService_SetAlertsPaused_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -490,6 +503,8 @@ type AlertServiceServer interface {
 	UpdateAlert(context.Context, *UpdateAlertRequest) (*UpdateAlertResponse, error)
 	DeleteAlert(context.Context, *DeleteAlertRequest) (*DeleteAlertResponse, error)
 	BulkDeleteAlerts(context.Context, *BulkDeleteAlertsRequest) (*BulkDeleteAlertsResponse, error)
+	// Pause or resume alerts: a paused alert is kept and not checked.
+	SetAlertsPaused(context.Context, *SetAlertsPausedRequest) (*SetAlertsPausedResponse, error)
 	BulkUpdateLastTriggered(context.Context, *BulkUpdateLastTriggeredRequest) (*BulkUpdateLastTriggeredResponse, error)
 	// Audit logs
 	GetDashboardStats(context.Context, *GetDashboardStatsRequest) (*GetDashboardStatsResponse, error)
@@ -560,6 +575,9 @@ func (UnimplementedAlertServiceServer) DeleteAlert(context.Context, *DeleteAlert
 }
 func (UnimplementedAlertServiceServer) BulkDeleteAlerts(context.Context, *BulkDeleteAlertsRequest) (*BulkDeleteAlertsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method BulkDeleteAlerts not implemented")
+}
+func (UnimplementedAlertServiceServer) SetAlertsPaused(context.Context, *SetAlertsPausedRequest) (*SetAlertsPausedResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetAlertsPaused not implemented")
 }
 func (UnimplementedAlertServiceServer) BulkUpdateLastTriggered(context.Context, *BulkUpdateLastTriggeredRequest) (*BulkUpdateLastTriggeredResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method BulkUpdateLastTriggered not implemented")
@@ -796,6 +814,24 @@ func _AlertService_BulkDeleteAlerts_Handler(srv interface{}, ctx context.Context
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(AlertServiceServer).BulkDeleteAlerts(ctx, req.(*BulkDeleteAlertsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AlertService_SetAlertsPaused_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetAlertsPausedRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AlertServiceServer).SetAlertsPaused(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AlertService_SetAlertsPaused_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AlertServiceServer).SetAlertsPaused(ctx, req.(*SetAlertsPausedRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1320,6 +1356,10 @@ var AlertService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "BulkDeleteAlerts",
 			Handler:    _AlertService_BulkDeleteAlerts_Handler,
+		},
+		{
+			MethodName: "SetAlertsPaused",
+			Handler:    _AlertService_SetAlertsPaused_Handler,
 		},
 		{
 			MethodName: "BulkUpdateLastTriggered",

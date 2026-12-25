@@ -99,8 +99,12 @@ type Alert struct {
 	// were false as of the previous bar of the run timeframe), not on every run
 	// they hold. Default false = level-triggered (the original behaviour).
 	TriggerOnChange bool `protobuf:"varint,23,opt,name=trigger_on_change,json=triggerOnChange,proto3" json:"trigger_on_change,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Paused: the checker doesn't load it, so it is never evaluated and nothing
+	// is sent, until it is resumed. Set by SetAlertsPaused only: CreateAlert
+	// makes a running alert and UpdateAlert leaves it as it is.
+	Paused        bool `protobuf:"varint,24,opt,name=paused,proto3" json:"paused,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Alert) Reset() {
@@ -280,6 +284,13 @@ func (x *Alert) GetTriggerOnChange() bool {
 	return false
 }
 
+func (x *Alert) GetPaused() bool {
+	if x != nil {
+		return x.Paused
+	}
+	return false
+}
+
 // ListAlerts (paginated)
 type ListAlertsRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
@@ -320,7 +331,9 @@ type ListAlertsRequest struct {
 	SortDesc bool `protobuf:"varint,22,opt,name=sort_desc,json=sortDesc,proto3" json:"sort_desc,omitempty"`
 	// Zone whose calendar days triggered_filter counts in ("Europe/London").
 	// Empty or unknown = UTC.
-	TimeZone      string `protobuf:"bytes,23,opt,name=time_zone,json=timeZone,proto3" json:"time_zone,omitempty"`
+	TimeZone string `protobuf:"bytes,23,opt,name=time_zone,json=timeZone,proto3" json:"time_zone,omitempty"`
+	// "paused" or "running"; empty or unknown = both.
+	PausedFilter  string `protobuf:"bytes,24,opt,name=paused_filter,json=pausedFilter,proto3" json:"paused_filter,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -516,6 +529,13 @@ func (x *ListAlertsRequest) GetTimeZone() string {
 	return ""
 }
 
+func (x *ListAlertsRequest) GetPausedFilter() string {
+	if x != nil {
+		return x.PausedFilter
+	}
+	return ""
+}
+
 type ListAlertsResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Alerts        []*Alert               `protobuf:"bytes,1,rep,name=alerts,proto3" json:"alerts,omitempty"`
@@ -601,7 +621,9 @@ type SearchAlertsStreamRequest struct {
 	// filter by portfolio membership. Empty = no filter.
 	Tickers []string `protobuf:"bytes,18,rep,name=tickers,proto3" json:"tickers,omitempty"`
 	// Zone whose calendar days triggered_filter counts in. Empty or unknown = UTC.
-	TimeZone      string `protobuf:"bytes,19,opt,name=time_zone,json=timeZone,proto3" json:"time_zone,omitempty"`
+	TimeZone string `protobuf:"bytes,19,opt,name=time_zone,json=timeZone,proto3" json:"time_zone,omitempty"`
+	// "paused" or "running"; empty or unknown = both.
+	PausedFilter  string `protobuf:"bytes,20,opt,name=paused_filter,json=pausedFilter,proto3" json:"paused_filter,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -765,6 +787,13 @@ func (x *SearchAlertsStreamRequest) GetTickers() []string {
 func (x *SearchAlertsStreamRequest) GetTimeZone() string {
 	if x != nil {
 		return x.TimeZone
+	}
+	return ""
+}
+
+func (x *SearchAlertsStreamRequest) GetPausedFilter() string {
+	if x != nil {
+		return x.PausedFilter
 	}
 	return ""
 }
@@ -1682,6 +1711,113 @@ func (x *BulkDeleteAlertsResponse) GetDeletedCount() int32 {
 	return 0
 }
 
+// SetAlertsPaused: pause (true) or resume (false) the alerts named.
+type SetAlertsPausedRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AlertIds      []string               `protobuf:"bytes,1,rep,name=alert_ids,json=alertIds,proto3" json:"alert_ids,omitempty"`
+	Paused        bool                   `protobuf:"varint,2,opt,name=paused,proto3" json:"paused,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetAlertsPausedRequest) Reset() {
+	*x = SetAlertsPausedRequest{}
+	mi := &file_alert_v1_alert_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetAlertsPausedRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetAlertsPausedRequest) ProtoMessage() {}
+
+func (x *SetAlertsPausedRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_alert_v1_alert_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetAlertsPausedRequest.ProtoReflect.Descriptor instead.
+func (*SetAlertsPausedRequest) Descriptor() ([]byte, []int) {
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *SetAlertsPausedRequest) GetAlertIds() []string {
+	if x != nil {
+		return x.AlertIds
+	}
+	return nil
+}
+
+func (x *SetAlertsPausedRequest) GetPaused() bool {
+	if x != nil {
+		return x.Paused
+	}
+	return false
+}
+
+type SetAlertsPausedResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Alerts whose state changed (one already in that state isn't counted).
+	ChangedCount int32 `protobuf:"varint,1,opt,name=changed_count,json=changedCount,proto3" json:"changed_count,omitempty"`
+	// Ids that name no alert.
+	NotFound      []string `protobuf:"bytes,2,rep,name=not_found,json=notFound,proto3" json:"not_found,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetAlertsPausedResponse) Reset() {
+	*x = SetAlertsPausedResponse{}
+	mi := &file_alert_v1_alert_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetAlertsPausedResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetAlertsPausedResponse) ProtoMessage() {}
+
+func (x *SetAlertsPausedResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_alert_v1_alert_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetAlertsPausedResponse.ProtoReflect.Descriptor instead.
+func (*SetAlertsPausedResponse) Descriptor() ([]byte, []int) {
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *SetAlertsPausedResponse) GetChangedCount() int32 {
+	if x != nil {
+		return x.ChangedCount
+	}
+	return 0
+}
+
+func (x *SetAlertsPausedResponse) GetNotFound() []string {
+	if x != nil {
+		return x.NotFound
+	}
+	return nil
+}
+
 // BulkUpdateLastTriggered
 type BulkUpdateLastTriggeredRequest struct {
 	state         protoimpl.MessageState                         `protogen:"open.v1"`
@@ -1692,7 +1828,7 @@ type BulkUpdateLastTriggeredRequest struct {
 
 func (x *BulkUpdateLastTriggeredRequest) Reset() {
 	*x = BulkUpdateLastTriggeredRequest{}
-	mi := &file_alert_v1_alert_proto_msgTypes[18]
+	mi := &file_alert_v1_alert_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1704,7 +1840,7 @@ func (x *BulkUpdateLastTriggeredRequest) String() string {
 func (*BulkUpdateLastTriggeredRequest) ProtoMessage() {}
 
 func (x *BulkUpdateLastTriggeredRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[18]
+	mi := &file_alert_v1_alert_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1717,7 +1853,7 @@ func (x *BulkUpdateLastTriggeredRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BulkUpdateLastTriggeredRequest.ProtoReflect.Descriptor instead.
 func (*BulkUpdateLastTriggeredRequest) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{18}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *BulkUpdateLastTriggeredRequest) GetTriggers() []*BulkUpdateLastTriggeredRequest_AlertTrigger {
@@ -1736,7 +1872,7 @@ type BulkUpdateLastTriggeredResponse struct {
 
 func (x *BulkUpdateLastTriggeredResponse) Reset() {
 	*x = BulkUpdateLastTriggeredResponse{}
-	mi := &file_alert_v1_alert_proto_msgTypes[19]
+	mi := &file_alert_v1_alert_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1748,7 +1884,7 @@ func (x *BulkUpdateLastTriggeredResponse) String() string {
 func (*BulkUpdateLastTriggeredResponse) ProtoMessage() {}
 
 func (x *BulkUpdateLastTriggeredResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[19]
+	mi := &file_alert_v1_alert_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1761,7 +1897,7 @@ func (x *BulkUpdateLastTriggeredResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BulkUpdateLastTriggeredResponse.ProtoReflect.Descriptor instead.
 func (*BulkUpdateLastTriggeredResponse) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{19}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *BulkUpdateLastTriggeredResponse) GetUpdatedCount() int32 {
@@ -1782,7 +1918,7 @@ type GetDashboardStatsRequest struct {
 
 func (x *GetDashboardStatsRequest) Reset() {
 	*x = GetDashboardStatsRequest{}
-	mi := &file_alert_v1_alert_proto_msgTypes[20]
+	mi := &file_alert_v1_alert_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1794,7 +1930,7 @@ func (x *GetDashboardStatsRequest) String() string {
 func (*GetDashboardStatsRequest) ProtoMessage() {}
 
 func (x *GetDashboardStatsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[20]
+	mi := &file_alert_v1_alert_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1807,7 +1943,7 @@ func (x *GetDashboardStatsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetDashboardStatsRequest.ProtoReflect.Descriptor instead.
 func (*GetDashboardStatsRequest) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{20}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *GetDashboardStatsRequest) GetTimeZone() string {
@@ -1830,7 +1966,7 @@ type DashboardTimeframeBreakdown struct {
 
 func (x *DashboardTimeframeBreakdown) Reset() {
 	*x = DashboardTimeframeBreakdown{}
-	mi := &file_alert_v1_alert_proto_msgTypes[21]
+	mi := &file_alert_v1_alert_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1842,7 +1978,7 @@ func (x *DashboardTimeframeBreakdown) String() string {
 func (*DashboardTimeframeBreakdown) ProtoMessage() {}
 
 func (x *DashboardTimeframeBreakdown) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[21]
+	mi := &file_alert_v1_alert_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1855,7 +1991,7 @@ func (x *DashboardTimeframeBreakdown) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DashboardTimeframeBreakdown.ProtoReflect.Descriptor instead.
 func (*DashboardTimeframeBreakdown) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{21}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *DashboardTimeframeBreakdown) GetHourly() int32 {
@@ -1888,20 +2024,21 @@ func (x *DashboardTimeframeBreakdown) GetMonthly() int32 {
 
 type GetDashboardStatsResponse struct {
 	state                      protoimpl.MessageState       `protogen:"open.v1"`
-	ActiveAlerts               int32                        `protobuf:"varint,1,opt,name=active_alerts,json=activeAlerts,proto3" json:"active_alerts,omitempty"`         // COUNT(*) FROM alerts
+	ActiveAlerts               int32                        `protobuf:"varint,1,opt,name=active_alerts,json=activeAlerts,proto3" json:"active_alerts,omitempty"`         // COUNT(*) FROM alerts WHERE NOT paused
 	TriggeredToday             int32                        `protobuf:"varint,2,opt,name=triggered_today,json=triggeredToday,proto3" json:"triggered_today,omitempty"`   // COUNT(*) FROM alert_audits WHERE alert_triggered AND timestamp today (in the request's time_zone)
 	WatchedSymbols             int32                        `protobuf:"varint,3,opt,name=watched_symbols,json=watchedSymbols,proto3" json:"watched_symbols,omitempty"`   // COUNT(DISTINCT ticker/ratio) FROM alerts
 	TriggersLast_7D            int32                        `protobuf:"varint,4,opt,name=triggers_last_7d,json=triggersLast7d,proto3" json:"triggers_last_7d,omitempty"` // COUNT(*) FROM alert_audits WHERE alert_triggered AND timestamp last 7d
 	ActiveAlertsByTimeframe    *DashboardTimeframeBreakdown `protobuf:"bytes,5,opt,name=active_alerts_by_timeframe,json=activeAlertsByTimeframe,proto3" json:"active_alerts_by_timeframe,omitempty"`
 	TriggeredTodayByTimeframe  *DashboardTimeframeBreakdown `protobuf:"bytes,6,opt,name=triggered_today_by_timeframe,json=triggeredTodayByTimeframe,proto3" json:"triggered_today_by_timeframe,omitempty"`
 	TriggersLast_7DByTimeframe *DashboardTimeframeBreakdown `protobuf:"bytes,7,opt,name=triggers_last_7d_by_timeframe,json=triggersLast7dByTimeframe,proto3" json:"triggers_last_7d_by_timeframe,omitempty"`
+	PausedAlerts               int32                        `protobuf:"varint,8,opt,name=paused_alerts,json=pausedAlerts,proto3" json:"paused_alerts,omitempty"` // COUNT(*) FROM alerts WHERE paused
 	unknownFields              protoimpl.UnknownFields
 	sizeCache                  protoimpl.SizeCache
 }
 
 func (x *GetDashboardStatsResponse) Reset() {
 	*x = GetDashboardStatsResponse{}
-	mi := &file_alert_v1_alert_proto_msgTypes[22]
+	mi := &file_alert_v1_alert_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1913,7 +2050,7 @@ func (x *GetDashboardStatsResponse) String() string {
 func (*GetDashboardStatsResponse) ProtoMessage() {}
 
 func (x *GetDashboardStatsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[22]
+	mi := &file_alert_v1_alert_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1926,7 +2063,7 @@ func (x *GetDashboardStatsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetDashboardStatsResponse.ProtoReflect.Descriptor instead.
 func (*GetDashboardStatsResponse) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{22}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *GetDashboardStatsResponse) GetActiveAlerts() int32 {
@@ -1978,6 +2115,13 @@ func (x *GetDashboardStatsResponse) GetTriggersLast_7DByTimeframe() *DashboardTi
 	return nil
 }
 
+func (x *GetDashboardStatsResponse) GetPausedAlerts() int32 {
+	if x != nil {
+		return x.PausedAlerts
+	}
+	return 0
+}
+
 // GetTriggerCountByDay: trigger counts per day from alert_audits (same source as dashboard stats).
 type GetTriggerCountByDayRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1990,7 +2134,7 @@ type GetTriggerCountByDayRequest struct {
 
 func (x *GetTriggerCountByDayRequest) Reset() {
 	*x = GetTriggerCountByDayRequest{}
-	mi := &file_alert_v1_alert_proto_msgTypes[23]
+	mi := &file_alert_v1_alert_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2002,7 +2146,7 @@ func (x *GetTriggerCountByDayRequest) String() string {
 func (*GetTriggerCountByDayRequest) ProtoMessage() {}
 
 func (x *GetTriggerCountByDayRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[23]
+	mi := &file_alert_v1_alert_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2015,7 +2159,7 @@ func (x *GetTriggerCountByDayRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTriggerCountByDayRequest.ProtoReflect.Descriptor instead.
 func (*GetTriggerCountByDayRequest) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{23}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *GetTriggerCountByDayRequest) GetDays() int32 {
@@ -2042,7 +2186,7 @@ type TriggerCountRow struct {
 
 func (x *TriggerCountRow) Reset() {
 	*x = TriggerCountRow{}
-	mi := &file_alert_v1_alert_proto_msgTypes[24]
+	mi := &file_alert_v1_alert_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2054,7 +2198,7 @@ func (x *TriggerCountRow) String() string {
 func (*TriggerCountRow) ProtoMessage() {}
 
 func (x *TriggerCountRow) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[24]
+	mi := &file_alert_v1_alert_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2067,7 +2211,7 @@ func (x *TriggerCountRow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TriggerCountRow.ProtoReflect.Descriptor instead.
 func (*TriggerCountRow) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{24}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *TriggerCountRow) GetDate() string {
@@ -2093,7 +2237,7 @@ type GetTriggerCountByDayResponse struct {
 
 func (x *GetTriggerCountByDayResponse) Reset() {
 	*x = GetTriggerCountByDayResponse{}
-	mi := &file_alert_v1_alert_proto_msgTypes[25]
+	mi := &file_alert_v1_alert_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2105,7 +2249,7 @@ func (x *GetTriggerCountByDayResponse) String() string {
 func (*GetTriggerCountByDayResponse) ProtoMessage() {}
 
 func (x *GetTriggerCountByDayResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[25]
+	mi := &file_alert_v1_alert_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2118,7 +2262,7 @@ func (x *GetTriggerCountByDayResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTriggerCountByDayResponse.ProtoReflect.Descriptor instead.
 func (*GetTriggerCountByDayResponse) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{25}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *GetTriggerCountByDayResponse) GetRows() []*TriggerCountRow {
@@ -2138,7 +2282,7 @@ type GetAuditSummaryRequest struct {
 
 func (x *GetAuditSummaryRequest) Reset() {
 	*x = GetAuditSummaryRequest{}
-	mi := &file_alert_v1_alert_proto_msgTypes[26]
+	mi := &file_alert_v1_alert_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2150,7 +2294,7 @@ func (x *GetAuditSummaryRequest) String() string {
 func (*GetAuditSummaryRequest) ProtoMessage() {}
 
 func (x *GetAuditSummaryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[26]
+	mi := &file_alert_v1_alert_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2163,7 +2307,7 @@ func (x *GetAuditSummaryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAuditSummaryRequest.ProtoReflect.Descriptor instead.
 func (*GetAuditSummaryRequest) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{26}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *GetAuditSummaryRequest) GetDays() int32 {
@@ -2202,7 +2346,7 @@ type AuditSummaryRow struct {
 
 func (x *AuditSummaryRow) Reset() {
 	*x = AuditSummaryRow{}
-	mi := &file_alert_v1_alert_proto_msgTypes[27]
+	mi := &file_alert_v1_alert_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2214,7 +2358,7 @@ func (x *AuditSummaryRow) String() string {
 func (*AuditSummaryRow) ProtoMessage() {}
 
 func (x *AuditSummaryRow) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[27]
+	mi := &file_alert_v1_alert_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2227,7 +2371,7 @@ func (x *AuditSummaryRow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuditSummaryRow.ProtoReflect.Descriptor instead.
 func (*AuditSummaryRow) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{27}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *AuditSummaryRow) GetAlertId() string {
@@ -2337,7 +2481,7 @@ type GetAuditSummaryResponse struct {
 
 func (x *GetAuditSummaryResponse) Reset() {
 	*x = GetAuditSummaryResponse{}
-	mi := &file_alert_v1_alert_proto_msgTypes[28]
+	mi := &file_alert_v1_alert_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2349,7 +2493,7 @@ func (x *GetAuditSummaryResponse) String() string {
 func (*GetAuditSummaryResponse) ProtoMessage() {}
 
 func (x *GetAuditSummaryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[28]
+	mi := &file_alert_v1_alert_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2362,7 +2506,7 @@ func (x *GetAuditSummaryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAuditSummaryResponse.ProtoReflect.Descriptor instead.
 func (*GetAuditSummaryResponse) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{28}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *GetAuditSummaryResponse) GetRows() []*AuditSummaryRow {
@@ -2381,7 +2525,7 @@ type GetPerformanceMetricsRequest struct {
 
 func (x *GetPerformanceMetricsRequest) Reset() {
 	*x = GetPerformanceMetricsRequest{}
-	mi := &file_alert_v1_alert_proto_msgTypes[29]
+	mi := &file_alert_v1_alert_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2393,7 +2537,7 @@ func (x *GetPerformanceMetricsRequest) String() string {
 func (*GetPerformanceMetricsRequest) ProtoMessage() {}
 
 func (x *GetPerformanceMetricsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[29]
+	mi := &file_alert_v1_alert_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2406,7 +2550,7 @@ func (x *GetPerformanceMetricsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPerformanceMetricsRequest.ProtoReflect.Descriptor instead.
 func (*GetPerformanceMetricsRequest) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{29}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *GetPerformanceMetricsRequest) GetDays() int32 {
@@ -2432,7 +2576,7 @@ type GetPerformanceMetricsResponse struct {
 
 func (x *GetPerformanceMetricsResponse) Reset() {
 	*x = GetPerformanceMetricsResponse{}
-	mi := &file_alert_v1_alert_proto_msgTypes[30]
+	mi := &file_alert_v1_alert_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2444,7 +2588,7 @@ func (x *GetPerformanceMetricsResponse) String() string {
 func (*GetPerformanceMetricsResponse) ProtoMessage() {}
 
 func (x *GetPerformanceMetricsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[30]
+	mi := &file_alert_v1_alert_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2457,7 +2601,7 @@ func (x *GetPerformanceMetricsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPerformanceMetricsResponse.ProtoReflect.Descriptor instead.
 func (*GetPerformanceMetricsResponse) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{30}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *GetPerformanceMetricsResponse) GetTotalChecks() int64 {
@@ -2526,7 +2670,7 @@ type GetAlertHistoryRequest struct {
 
 func (x *GetAlertHistoryRequest) Reset() {
 	*x = GetAlertHistoryRequest{}
-	mi := &file_alert_v1_alert_proto_msgTypes[31]
+	mi := &file_alert_v1_alert_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2538,7 +2682,7 @@ func (x *GetAlertHistoryRequest) String() string {
 func (*GetAlertHistoryRequest) ProtoMessage() {}
 
 func (x *GetAlertHistoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[31]
+	mi := &file_alert_v1_alert_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2551,7 +2695,7 @@ func (x *GetAlertHistoryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAlertHistoryRequest.ProtoReflect.Descriptor instead.
 func (*GetAlertHistoryRequest) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{31}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *GetAlertHistoryRequest) GetAlertId() string {
@@ -2594,7 +2738,7 @@ type AuditHistoryRow struct {
 
 func (x *AuditHistoryRow) Reset() {
 	*x = AuditHistoryRow{}
-	mi := &file_alert_v1_alert_proto_msgTypes[32]
+	mi := &file_alert_v1_alert_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2606,7 +2750,7 @@ func (x *AuditHistoryRow) String() string {
 func (*AuditHistoryRow) ProtoMessage() {}
 
 func (x *AuditHistoryRow) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[32]
+	mi := &file_alert_v1_alert_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2619,7 +2763,7 @@ func (x *AuditHistoryRow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuditHistoryRow.ProtoReflect.Descriptor instead.
 func (*AuditHistoryRow) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{32}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *AuditHistoryRow) GetId() int64 {
@@ -2757,7 +2901,7 @@ type GetAlertHistoryResponse struct {
 
 func (x *GetAlertHistoryResponse) Reset() {
 	*x = GetAlertHistoryResponse{}
-	mi := &file_alert_v1_alert_proto_msgTypes[33]
+	mi := &file_alert_v1_alert_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2769,7 +2913,7 @@ func (x *GetAlertHistoryResponse) String() string {
 func (*GetAlertHistoryResponse) ProtoMessage() {}
 
 func (x *GetAlertHistoryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[33]
+	mi := &file_alert_v1_alert_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2782,7 +2926,7 @@ func (x *GetAlertHistoryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAlertHistoryResponse.ProtoReflect.Descriptor instead.
 func (*GetAlertHistoryResponse) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{33}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *GetAlertHistoryResponse) GetRows() []*AuditHistoryRow {
@@ -2801,7 +2945,7 @@ type GetFailedPriceDataRequest struct {
 
 func (x *GetFailedPriceDataRequest) Reset() {
 	*x = GetFailedPriceDataRequest{}
-	mi := &file_alert_v1_alert_proto_msgTypes[34]
+	mi := &file_alert_v1_alert_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2813,7 +2957,7 @@ func (x *GetFailedPriceDataRequest) String() string {
 func (*GetFailedPriceDataRequest) ProtoMessage() {}
 
 func (x *GetFailedPriceDataRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[34]
+	mi := &file_alert_v1_alert_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2826,7 +2970,7 @@ func (x *GetFailedPriceDataRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetFailedPriceDataRequest.ProtoReflect.Descriptor instead.
 func (*GetFailedPriceDataRequest) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{34}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *GetFailedPriceDataRequest) GetDays() int32 {
@@ -2854,7 +2998,7 @@ type FailedAlertRow struct {
 
 func (x *FailedAlertRow) Reset() {
 	*x = FailedAlertRow{}
-	mi := &file_alert_v1_alert_proto_msgTypes[35]
+	mi := &file_alert_v1_alert_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2866,7 +3010,7 @@ func (x *FailedAlertRow) String() string {
 func (*FailedAlertRow) ProtoMessage() {}
 
 func (x *FailedAlertRow) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[35]
+	mi := &file_alert_v1_alert_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2879,7 +3023,7 @@ func (x *FailedAlertRow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FailedAlertRow.ProtoReflect.Descriptor instead.
 func (*FailedAlertRow) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{35}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *FailedAlertRow) GetAlertId() string {
@@ -2963,7 +3107,7 @@ type AssetTypeBreakdownRow struct {
 
 func (x *AssetTypeBreakdownRow) Reset() {
 	*x = AssetTypeBreakdownRow{}
-	mi := &file_alert_v1_alert_proto_msgTypes[36]
+	mi := &file_alert_v1_alert_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2975,7 +3119,7 @@ func (x *AssetTypeBreakdownRow) String() string {
 func (*AssetTypeBreakdownRow) ProtoMessage() {}
 
 func (x *AssetTypeBreakdownRow) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[36]
+	mi := &file_alert_v1_alert_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2988,7 +3132,7 @@ func (x *AssetTypeBreakdownRow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AssetTypeBreakdownRow.ProtoReflect.Descriptor instead.
 func (*AssetTypeBreakdownRow) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{36}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *AssetTypeBreakdownRow) GetAssetType() string {
@@ -3023,7 +3167,7 @@ type ExchangeBreakdownRow struct {
 
 func (x *ExchangeBreakdownRow) Reset() {
 	*x = ExchangeBreakdownRow{}
-	mi := &file_alert_v1_alert_proto_msgTypes[37]
+	mi := &file_alert_v1_alert_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3035,7 +3179,7 @@ func (x *ExchangeBreakdownRow) String() string {
 func (*ExchangeBreakdownRow) ProtoMessage() {}
 
 func (x *ExchangeBreakdownRow) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[37]
+	mi := &file_alert_v1_alert_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3048,7 +3192,7 @@ func (x *ExchangeBreakdownRow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExchangeBreakdownRow.ProtoReflect.Descriptor instead.
 func (*ExchangeBreakdownRow) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{37}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *ExchangeBreakdownRow) GetExchange() string {
@@ -3086,7 +3230,7 @@ type GetFailedPriceDataResponse struct {
 
 func (x *GetFailedPriceDataResponse) Reset() {
 	*x = GetFailedPriceDataResponse{}
-	mi := &file_alert_v1_alert_proto_msgTypes[38]
+	mi := &file_alert_v1_alert_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3098,7 +3242,7 @@ func (x *GetFailedPriceDataResponse) String() string {
 func (*GetFailedPriceDataResponse) ProtoMessage() {}
 
 func (x *GetFailedPriceDataResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[38]
+	mi := &file_alert_v1_alert_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3111,7 +3255,7 @@ func (x *GetFailedPriceDataResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetFailedPriceDataResponse.ProtoReflect.Descriptor instead.
 func (*GetFailedPriceDataResponse) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{38}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *GetFailedPriceDataResponse) GetRows() []*FailedAlertRow {
@@ -3174,7 +3318,7 @@ type GetAuditLogRequest struct {
 
 func (x *GetAuditLogRequest) Reset() {
 	*x = GetAuditLogRequest{}
-	mi := &file_alert_v1_alert_proto_msgTypes[39]
+	mi := &file_alert_v1_alert_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3186,7 +3330,7 @@ func (x *GetAuditLogRequest) String() string {
 func (*GetAuditLogRequest) ProtoMessage() {}
 
 func (x *GetAuditLogRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[39]
+	mi := &file_alert_v1_alert_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3199,7 +3343,7 @@ func (x *GetAuditLogRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAuditLogRequest.ProtoReflect.Descriptor instead.
 func (*GetAuditLogRequest) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{39}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *GetAuditLogRequest) GetDays() int32 {
@@ -3277,7 +3421,7 @@ type GetAuditLogResponse struct {
 
 func (x *GetAuditLogResponse) Reset() {
 	*x = GetAuditLogResponse{}
-	mi := &file_alert_v1_alert_proto_msgTypes[40]
+	mi := &file_alert_v1_alert_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3289,7 +3433,7 @@ func (x *GetAuditLogResponse) String() string {
 func (*GetAuditLogResponse) ProtoMessage() {}
 
 func (x *GetAuditLogResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[40]
+	mi := &file_alert_v1_alert_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3302,7 +3446,7 @@ func (x *GetAuditLogResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAuditLogResponse.ProtoReflect.Descriptor instead.
 func (*GetAuditLogResponse) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{40}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *GetAuditLogResponse) GetRows() []*AuditHistoryRow {
@@ -3341,7 +3485,7 @@ type ClearAuditDataRequest struct {
 
 func (x *ClearAuditDataRequest) Reset() {
 	*x = ClearAuditDataRequest{}
-	mi := &file_alert_v1_alert_proto_msgTypes[41]
+	mi := &file_alert_v1_alert_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3353,7 +3497,7 @@ func (x *ClearAuditDataRequest) String() string {
 func (*ClearAuditDataRequest) ProtoMessage() {}
 
 func (x *ClearAuditDataRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[41]
+	mi := &file_alert_v1_alert_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3366,7 +3510,7 @@ func (x *ClearAuditDataRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClearAuditDataRequest.ProtoReflect.Descriptor instead.
 func (*ClearAuditDataRequest) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{41}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{43}
 }
 
 type ClearAuditDataResponse struct {
@@ -3378,7 +3522,7 @@ type ClearAuditDataResponse struct {
 
 func (x *ClearAuditDataResponse) Reset() {
 	*x = ClearAuditDataResponse{}
-	mi := &file_alert_v1_alert_proto_msgTypes[42]
+	mi := &file_alert_v1_alert_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3390,7 +3534,7 @@ func (x *ClearAuditDataResponse) String() string {
 func (*ClearAuditDataResponse) ProtoMessage() {}
 
 func (x *ClearAuditDataResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[42]
+	mi := &file_alert_v1_alert_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3403,7 +3547,7 @@ func (x *ClearAuditDataResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClearAuditDataResponse.ProtoReflect.Descriptor instead.
 func (*ClearAuditDataResponse) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{42}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *ClearAuditDataResponse) GetDeletedCount() int64 {
@@ -3425,7 +3569,7 @@ type GetTriggerHistoryByTickerRequest struct {
 
 func (x *GetTriggerHistoryByTickerRequest) Reset() {
 	*x = GetTriggerHistoryByTickerRequest{}
-	mi := &file_alert_v1_alert_proto_msgTypes[43]
+	mi := &file_alert_v1_alert_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3437,7 +3581,7 @@ func (x *GetTriggerHistoryByTickerRequest) String() string {
 func (*GetTriggerHistoryByTickerRequest) ProtoMessage() {}
 
 func (x *GetTriggerHistoryByTickerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[43]
+	mi := &file_alert_v1_alert_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3450,7 +3594,7 @@ func (x *GetTriggerHistoryByTickerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTriggerHistoryByTickerRequest.ProtoReflect.Descriptor instead.
 func (*GetTriggerHistoryByTickerRequest) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{43}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *GetTriggerHistoryByTickerRequest) GetTicker() string {
@@ -3490,7 +3634,7 @@ type GetTriggerHistoryByTickerResponse struct {
 
 func (x *GetTriggerHistoryByTickerResponse) Reset() {
 	*x = GetTriggerHistoryByTickerResponse{}
-	mi := &file_alert_v1_alert_proto_msgTypes[44]
+	mi := &file_alert_v1_alert_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3502,7 +3646,7 @@ func (x *GetTriggerHistoryByTickerResponse) String() string {
 func (*GetTriggerHistoryByTickerResponse) ProtoMessage() {}
 
 func (x *GetTriggerHistoryByTickerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[44]
+	mi := &file_alert_v1_alert_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3515,7 +3659,7 @@ func (x *GetTriggerHistoryByTickerResponse) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use GetTriggerHistoryByTickerResponse.ProtoReflect.Descriptor instead.
 func (*GetTriggerHistoryByTickerResponse) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{44}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *GetTriggerHistoryByTickerResponse) GetRows() []*AuditHistoryRow {
@@ -3535,7 +3679,7 @@ type SearchStocksRequest struct {
 
 func (x *SearchStocksRequest) Reset() {
 	*x = SearchStocksRequest{}
-	mi := &file_alert_v1_alert_proto_msgTypes[45]
+	mi := &file_alert_v1_alert_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3547,7 +3691,7 @@ func (x *SearchStocksRequest) String() string {
 func (*SearchStocksRequest) ProtoMessage() {}
 
 func (x *SearchStocksRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[45]
+	mi := &file_alert_v1_alert_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3560,7 +3704,7 @@ func (x *SearchStocksRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchStocksRequest.ProtoReflect.Descriptor instead.
 func (*SearchStocksRequest) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{45}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *SearchStocksRequest) GetQuery() string {
@@ -3590,7 +3734,7 @@ type StockSearchResult struct {
 
 func (x *StockSearchResult) Reset() {
 	*x = StockSearchResult{}
-	mi := &file_alert_v1_alert_proto_msgTypes[46]
+	mi := &file_alert_v1_alert_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3602,7 +3746,7 @@ func (x *StockSearchResult) String() string {
 func (*StockSearchResult) ProtoMessage() {}
 
 func (x *StockSearchResult) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[46]
+	mi := &file_alert_v1_alert_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3615,7 +3759,7 @@ func (x *StockSearchResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StockSearchResult.ProtoReflect.Descriptor instead.
 func (*StockSearchResult) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{46}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *StockSearchResult) GetTicker() string {
@@ -3662,7 +3806,7 @@ type SearchStocksResponse struct {
 
 func (x *SearchStocksResponse) Reset() {
 	*x = SearchStocksResponse{}
-	mi := &file_alert_v1_alert_proto_msgTypes[47]
+	mi := &file_alert_v1_alert_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3674,7 +3818,7 @@ func (x *SearchStocksResponse) String() string {
 func (*SearchStocksResponse) ProtoMessage() {}
 
 func (x *SearchStocksResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[47]
+	mi := &file_alert_v1_alert_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3687,7 +3831,7 @@ func (x *SearchStocksResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SearchStocksResponse.ProtoReflect.Descriptor instead.
 func (*SearchStocksResponse) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{47}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *SearchStocksResponse) GetResults() []*StockSearchResult {
@@ -3705,7 +3849,7 @@ type ListPortfoliosRequest struct {
 
 func (x *ListPortfoliosRequest) Reset() {
 	*x = ListPortfoliosRequest{}
-	mi := &file_alert_v1_alert_proto_msgTypes[48]
+	mi := &file_alert_v1_alert_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3717,7 +3861,7 @@ func (x *ListPortfoliosRequest) String() string {
 func (*ListPortfoliosRequest) ProtoMessage() {}
 
 func (x *ListPortfoliosRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[48]
+	mi := &file_alert_v1_alert_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3730,7 +3874,7 @@ func (x *ListPortfoliosRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPortfoliosRequest.ProtoReflect.Descriptor instead.
 func (*ListPortfoliosRequest) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{48}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{50}
 }
 
 type PortfolioPair struct {
@@ -3744,7 +3888,7 @@ type PortfolioPair struct {
 
 func (x *PortfolioPair) Reset() {
 	*x = PortfolioPair{}
-	mi := &file_alert_v1_alert_proto_msgTypes[49]
+	mi := &file_alert_v1_alert_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3756,7 +3900,7 @@ func (x *PortfolioPair) String() string {
 func (*PortfolioPair) ProtoMessage() {}
 
 func (x *PortfolioPair) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[49]
+	mi := &file_alert_v1_alert_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3769,7 +3913,7 @@ func (x *PortfolioPair) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PortfolioPair.ProtoReflect.Descriptor instead.
 func (*PortfolioPair) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{49}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *PortfolioPair) GetTicker1() string {
@@ -3809,7 +3953,7 @@ type Portfolio struct {
 
 func (x *Portfolio) Reset() {
 	*x = Portfolio{}
-	mi := &file_alert_v1_alert_proto_msgTypes[50]
+	mi := &file_alert_v1_alert_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3821,7 +3965,7 @@ func (x *Portfolio) String() string {
 func (*Portfolio) ProtoMessage() {}
 
 func (x *Portfolio) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[50]
+	mi := &file_alert_v1_alert_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3834,7 +3978,7 @@ func (x *Portfolio) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Portfolio.ProtoReflect.Descriptor instead.
 func (*Portfolio) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{50}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *Portfolio) GetPortfolioId() string {
@@ -3902,7 +4046,7 @@ type ListPortfoliosResponse struct {
 
 func (x *ListPortfoliosResponse) Reset() {
 	*x = ListPortfoliosResponse{}
-	mi := &file_alert_v1_alert_proto_msgTypes[51]
+	mi := &file_alert_v1_alert_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3914,7 +4058,7 @@ func (x *ListPortfoliosResponse) String() string {
 func (*ListPortfoliosResponse) ProtoMessage() {}
 
 func (x *ListPortfoliosResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[51]
+	mi := &file_alert_v1_alert_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3927,7 +4071,7 @@ func (x *ListPortfoliosResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPortfoliosResponse.ProtoReflect.Descriptor instead.
 func (*ListPortfoliosResponse) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{51}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *ListPortfoliosResponse) GetPortfolios() []*Portfolio {
@@ -3947,7 +4091,7 @@ type GetPortfolioRequest struct {
 
 func (x *GetPortfolioRequest) Reset() {
 	*x = GetPortfolioRequest{}
-	mi := &file_alert_v1_alert_proto_msgTypes[52]
+	mi := &file_alert_v1_alert_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3959,7 +4103,7 @@ func (x *GetPortfolioRequest) String() string {
 func (*GetPortfolioRequest) ProtoMessage() {}
 
 func (x *GetPortfolioRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[52]
+	mi := &file_alert_v1_alert_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3972,7 +4116,7 @@ func (x *GetPortfolioRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPortfolioRequest.ProtoReflect.Descriptor instead.
 func (*GetPortfolioRequest) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{52}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *GetPortfolioRequest) GetPortfolioId() string {
@@ -3991,7 +4135,7 @@ type GetPortfolioResponse struct {
 
 func (x *GetPortfolioResponse) Reset() {
 	*x = GetPortfolioResponse{}
-	mi := &file_alert_v1_alert_proto_msgTypes[53]
+	mi := &file_alert_v1_alert_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4003,7 +4147,7 @@ func (x *GetPortfolioResponse) String() string {
 func (*GetPortfolioResponse) ProtoMessage() {}
 
 func (x *GetPortfolioResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[53]
+	mi := &file_alert_v1_alert_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4016,7 +4160,7 @@ func (x *GetPortfolioResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPortfolioResponse.ProtoReflect.Descriptor instead.
 func (*GetPortfolioResponse) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{53}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *GetPortfolioResponse) GetPortfolio() *Portfolio {
@@ -4037,7 +4181,7 @@ type CreatePortfolioRequest struct {
 
 func (x *CreatePortfolioRequest) Reset() {
 	*x = CreatePortfolioRequest{}
-	mi := &file_alert_v1_alert_proto_msgTypes[54]
+	mi := &file_alert_v1_alert_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4049,7 +4193,7 @@ func (x *CreatePortfolioRequest) String() string {
 func (*CreatePortfolioRequest) ProtoMessage() {}
 
 func (x *CreatePortfolioRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[54]
+	mi := &file_alert_v1_alert_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4062,7 +4206,7 @@ func (x *CreatePortfolioRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreatePortfolioRequest.ProtoReflect.Descriptor instead.
 func (*CreatePortfolioRequest) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{54}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *CreatePortfolioRequest) GetName() string {
@@ -4088,7 +4232,7 @@ type CreatePortfolioResponse struct {
 
 func (x *CreatePortfolioResponse) Reset() {
 	*x = CreatePortfolioResponse{}
-	mi := &file_alert_v1_alert_proto_msgTypes[55]
+	mi := &file_alert_v1_alert_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4100,7 +4244,7 @@ func (x *CreatePortfolioResponse) String() string {
 func (*CreatePortfolioResponse) ProtoMessage() {}
 
 func (x *CreatePortfolioResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[55]
+	mi := &file_alert_v1_alert_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4113,7 +4257,7 @@ func (x *CreatePortfolioResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreatePortfolioResponse.ProtoReflect.Descriptor instead.
 func (*CreatePortfolioResponse) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{55}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *CreatePortfolioResponse) GetPortfolio() *Portfolio {
@@ -4136,7 +4280,7 @@ type UpdatePortfolioRequest struct {
 
 func (x *UpdatePortfolioRequest) Reset() {
 	*x = UpdatePortfolioRequest{}
-	mi := &file_alert_v1_alert_proto_msgTypes[56]
+	mi := &file_alert_v1_alert_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4148,7 +4292,7 @@ func (x *UpdatePortfolioRequest) String() string {
 func (*UpdatePortfolioRequest) ProtoMessage() {}
 
 func (x *UpdatePortfolioRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[56]
+	mi := &file_alert_v1_alert_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4161,7 +4305,7 @@ func (x *UpdatePortfolioRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdatePortfolioRequest.ProtoReflect.Descriptor instead.
 func (*UpdatePortfolioRequest) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{56}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *UpdatePortfolioRequest) GetPortfolioId() string {
@@ -4201,7 +4345,7 @@ type UpdatePortfolioResponse struct {
 
 func (x *UpdatePortfolioResponse) Reset() {
 	*x = UpdatePortfolioResponse{}
-	mi := &file_alert_v1_alert_proto_msgTypes[57]
+	mi := &file_alert_v1_alert_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4213,7 +4357,7 @@ func (x *UpdatePortfolioResponse) String() string {
 func (*UpdatePortfolioResponse) ProtoMessage() {}
 
 func (x *UpdatePortfolioResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[57]
+	mi := &file_alert_v1_alert_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4226,7 +4370,7 @@ func (x *UpdatePortfolioResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdatePortfolioResponse.ProtoReflect.Descriptor instead.
 func (*UpdatePortfolioResponse) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{57}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *UpdatePortfolioResponse) GetPortfolio() *Portfolio {
@@ -4246,7 +4390,7 @@ type DeletePortfolioRequest struct {
 
 func (x *DeletePortfolioRequest) Reset() {
 	*x = DeletePortfolioRequest{}
-	mi := &file_alert_v1_alert_proto_msgTypes[58]
+	mi := &file_alert_v1_alert_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4258,7 +4402,7 @@ func (x *DeletePortfolioRequest) String() string {
 func (*DeletePortfolioRequest) ProtoMessage() {}
 
 func (x *DeletePortfolioRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[58]
+	mi := &file_alert_v1_alert_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4271,7 +4415,7 @@ func (x *DeletePortfolioRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeletePortfolioRequest.ProtoReflect.Descriptor instead.
 func (*DeletePortfolioRequest) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{58}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *DeletePortfolioRequest) GetPortfolioId() string {
@@ -4289,7 +4433,7 @@ type DeletePortfolioResponse struct {
 
 func (x *DeletePortfolioResponse) Reset() {
 	*x = DeletePortfolioResponse{}
-	mi := &file_alert_v1_alert_proto_msgTypes[59]
+	mi := &file_alert_v1_alert_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4301,7 +4445,7 @@ func (x *DeletePortfolioResponse) String() string {
 func (*DeletePortfolioResponse) ProtoMessage() {}
 
 func (x *DeletePortfolioResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[59]
+	mi := &file_alert_v1_alert_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4314,7 +4458,7 @@ func (x *DeletePortfolioResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeletePortfolioResponse.ProtoReflect.Descriptor instead.
 func (*DeletePortfolioResponse) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{59}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{61}
 }
 
 // AddStocksToPortfolio
@@ -4328,7 +4472,7 @@ type AddStocksToPortfolioRequest struct {
 
 func (x *AddStocksToPortfolioRequest) Reset() {
 	*x = AddStocksToPortfolioRequest{}
-	mi := &file_alert_v1_alert_proto_msgTypes[60]
+	mi := &file_alert_v1_alert_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4340,7 +4484,7 @@ func (x *AddStocksToPortfolioRequest) String() string {
 func (*AddStocksToPortfolioRequest) ProtoMessage() {}
 
 func (x *AddStocksToPortfolioRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[60]
+	mi := &file_alert_v1_alert_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4353,7 +4497,7 @@ func (x *AddStocksToPortfolioRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddStocksToPortfolioRequest.ProtoReflect.Descriptor instead.
 func (*AddStocksToPortfolioRequest) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{60}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *AddStocksToPortfolioRequest) GetPortfolioId() string {
@@ -4379,7 +4523,7 @@ type AddStocksToPortfolioResponse struct {
 
 func (x *AddStocksToPortfolioResponse) Reset() {
 	*x = AddStocksToPortfolioResponse{}
-	mi := &file_alert_v1_alert_proto_msgTypes[61]
+	mi := &file_alert_v1_alert_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4391,7 +4535,7 @@ func (x *AddStocksToPortfolioResponse) String() string {
 func (*AddStocksToPortfolioResponse) ProtoMessage() {}
 
 func (x *AddStocksToPortfolioResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[61]
+	mi := &file_alert_v1_alert_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4404,7 +4548,7 @@ func (x *AddStocksToPortfolioResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddStocksToPortfolioResponse.ProtoReflect.Descriptor instead.
 func (*AddStocksToPortfolioResponse) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{61}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *AddStocksToPortfolioResponse) GetPortfolio() *Portfolio {
@@ -4425,7 +4569,7 @@ type RemoveStocksFromPortfolioRequest struct {
 
 func (x *RemoveStocksFromPortfolioRequest) Reset() {
 	*x = RemoveStocksFromPortfolioRequest{}
-	mi := &file_alert_v1_alert_proto_msgTypes[62]
+	mi := &file_alert_v1_alert_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4437,7 +4581,7 @@ func (x *RemoveStocksFromPortfolioRequest) String() string {
 func (*RemoveStocksFromPortfolioRequest) ProtoMessage() {}
 
 func (x *RemoveStocksFromPortfolioRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[62]
+	mi := &file_alert_v1_alert_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4450,7 +4594,7 @@ func (x *RemoveStocksFromPortfolioRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveStocksFromPortfolioRequest.ProtoReflect.Descriptor instead.
 func (*RemoveStocksFromPortfolioRequest) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{62}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *RemoveStocksFromPortfolioRequest) GetPortfolioId() string {
@@ -4476,7 +4620,7 @@ type RemoveStocksFromPortfolioResponse struct {
 
 func (x *RemoveStocksFromPortfolioResponse) Reset() {
 	*x = RemoveStocksFromPortfolioResponse{}
-	mi := &file_alert_v1_alert_proto_msgTypes[63]
+	mi := &file_alert_v1_alert_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4488,7 +4632,7 @@ func (x *RemoveStocksFromPortfolioResponse) String() string {
 func (*RemoveStocksFromPortfolioResponse) ProtoMessage() {}
 
 func (x *RemoveStocksFromPortfolioResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[63]
+	mi := &file_alert_v1_alert_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4501,7 +4645,7 @@ func (x *RemoveStocksFromPortfolioResponse) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use RemoveStocksFromPortfolioResponse.ProtoReflect.Descriptor instead.
 func (*RemoveStocksFromPortfolioResponse) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{63}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *RemoveStocksFromPortfolioResponse) GetPortfolio() *Portfolio {
@@ -4523,7 +4667,7 @@ type AddPairToPortfolioRequest struct {
 
 func (x *AddPairToPortfolioRequest) Reset() {
 	*x = AddPairToPortfolioRequest{}
-	mi := &file_alert_v1_alert_proto_msgTypes[64]
+	mi := &file_alert_v1_alert_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4535,7 +4679,7 @@ func (x *AddPairToPortfolioRequest) String() string {
 func (*AddPairToPortfolioRequest) ProtoMessage() {}
 
 func (x *AddPairToPortfolioRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[64]
+	mi := &file_alert_v1_alert_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4548,7 +4692,7 @@ func (x *AddPairToPortfolioRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddPairToPortfolioRequest.ProtoReflect.Descriptor instead.
 func (*AddPairToPortfolioRequest) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{64}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *AddPairToPortfolioRequest) GetPortfolioId() string {
@@ -4581,7 +4725,7 @@ type AddPairToPortfolioResponse struct {
 
 func (x *AddPairToPortfolioResponse) Reset() {
 	*x = AddPairToPortfolioResponse{}
-	mi := &file_alert_v1_alert_proto_msgTypes[65]
+	mi := &file_alert_v1_alert_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4593,7 +4737,7 @@ func (x *AddPairToPortfolioResponse) String() string {
 func (*AddPairToPortfolioResponse) ProtoMessage() {}
 
 func (x *AddPairToPortfolioResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[65]
+	mi := &file_alert_v1_alert_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4606,7 +4750,7 @@ func (x *AddPairToPortfolioResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddPairToPortfolioResponse.ProtoReflect.Descriptor instead.
 func (*AddPairToPortfolioResponse) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{65}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *AddPairToPortfolioResponse) GetPortfolio() *Portfolio {
@@ -4628,7 +4772,7 @@ type PortfolioImportRow struct {
 
 func (x *PortfolioImportRow) Reset() {
 	*x = PortfolioImportRow{}
-	mi := &file_alert_v1_alert_proto_msgTypes[66]
+	mi := &file_alert_v1_alert_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4640,7 +4784,7 @@ func (x *PortfolioImportRow) String() string {
 func (*PortfolioImportRow) ProtoMessage() {}
 
 func (x *PortfolioImportRow) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[66]
+	mi := &file_alert_v1_alert_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4653,7 +4797,7 @@ func (x *PortfolioImportRow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PortfolioImportRow.ProtoReflect.Descriptor instead.
 func (*PortfolioImportRow) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{66}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *PortfolioImportRow) GetRowNumber() int32 {
@@ -4696,7 +4840,7 @@ type PortfolioImportRowError struct {
 
 func (x *PortfolioImportRowError) Reset() {
 	*x = PortfolioImportRowError{}
-	mi := &file_alert_v1_alert_proto_msgTypes[67]
+	mi := &file_alert_v1_alert_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4708,7 +4852,7 @@ func (x *PortfolioImportRowError) String() string {
 func (*PortfolioImportRowError) ProtoMessage() {}
 
 func (x *PortfolioImportRowError) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[67]
+	mi := &file_alert_v1_alert_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4721,7 +4865,7 @@ func (x *PortfolioImportRowError) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PortfolioImportRowError.ProtoReflect.Descriptor instead.
 func (*PortfolioImportRowError) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{67}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *PortfolioImportRowError) GetRowNumber() int32 {
@@ -4763,7 +4907,7 @@ type ImportPortfolioCsvRequest struct {
 
 func (x *ImportPortfolioCsvRequest) Reset() {
 	*x = ImportPortfolioCsvRequest{}
-	mi := &file_alert_v1_alert_proto_msgTypes[68]
+	mi := &file_alert_v1_alert_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4775,7 +4919,7 @@ func (x *ImportPortfolioCsvRequest) String() string {
 func (*ImportPortfolioCsvRequest) ProtoMessage() {}
 
 func (x *ImportPortfolioCsvRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[68]
+	mi := &file_alert_v1_alert_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4788,7 +4932,7 @@ func (x *ImportPortfolioCsvRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportPortfolioCsvRequest.ProtoReflect.Descriptor instead.
 func (*ImportPortfolioCsvRequest) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{68}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *ImportPortfolioCsvRequest) GetPortfolioId() string {
@@ -4827,7 +4971,7 @@ type ImportPortfolioCsvSummary struct {
 
 func (x *ImportPortfolioCsvSummary) Reset() {
 	*x = ImportPortfolioCsvSummary{}
-	mi := &file_alert_v1_alert_proto_msgTypes[69]
+	mi := &file_alert_v1_alert_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4839,7 +4983,7 @@ func (x *ImportPortfolioCsvSummary) String() string {
 func (*ImportPortfolioCsvSummary) ProtoMessage() {}
 
 func (x *ImportPortfolioCsvSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[69]
+	mi := &file_alert_v1_alert_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4852,7 +4996,7 @@ func (x *ImportPortfolioCsvSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportPortfolioCsvSummary.ProtoReflect.Descriptor instead.
 func (*ImportPortfolioCsvSummary) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{69}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *ImportPortfolioCsvSummary) GetRowsReceived() int32 {
@@ -4915,7 +5059,7 @@ type ImportPortfolioCsvResponse struct {
 
 func (x *ImportPortfolioCsvResponse) Reset() {
 	*x = ImportPortfolioCsvResponse{}
-	mi := &file_alert_v1_alert_proto_msgTypes[70]
+	mi := &file_alert_v1_alert_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4927,7 +5071,7 @@ func (x *ImportPortfolioCsvResponse) String() string {
 func (*ImportPortfolioCsvResponse) ProtoMessage() {}
 
 func (x *ImportPortfolioCsvResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[70]
+	mi := &file_alert_v1_alert_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4940,7 +5084,7 @@ func (x *ImportPortfolioCsvResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportPortfolioCsvResponse.ProtoReflect.Descriptor instead.
 func (*ImportPortfolioCsvResponse) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{70}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *ImportPortfolioCsvResponse) GetPortfolio() *Portfolio {
@@ -4976,7 +5120,7 @@ type RemovePairFromPortfolioRequest struct {
 
 func (x *RemovePairFromPortfolioRequest) Reset() {
 	*x = RemovePairFromPortfolioRequest{}
-	mi := &file_alert_v1_alert_proto_msgTypes[71]
+	mi := &file_alert_v1_alert_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4988,7 +5132,7 @@ func (x *RemovePairFromPortfolioRequest) String() string {
 func (*RemovePairFromPortfolioRequest) ProtoMessage() {}
 
 func (x *RemovePairFromPortfolioRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[71]
+	mi := &file_alert_v1_alert_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5001,7 +5145,7 @@ func (x *RemovePairFromPortfolioRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemovePairFromPortfolioRequest.ProtoReflect.Descriptor instead.
 func (*RemovePairFromPortfolioRequest) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{71}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *RemovePairFromPortfolioRequest) GetPortfolioId() string {
@@ -5034,7 +5178,7 @@ type RemovePairFromPortfolioResponse struct {
 
 func (x *RemovePairFromPortfolioResponse) Reset() {
 	*x = RemovePairFromPortfolioResponse{}
-	mi := &file_alert_v1_alert_proto_msgTypes[72]
+	mi := &file_alert_v1_alert_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5046,7 +5190,7 @@ func (x *RemovePairFromPortfolioResponse) String() string {
 func (*RemovePairFromPortfolioResponse) ProtoMessage() {}
 
 func (x *RemovePairFromPortfolioResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[72]
+	mi := &file_alert_v1_alert_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5059,7 +5203,7 @@ func (x *RemovePairFromPortfolioResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemovePairFromPortfolioResponse.ProtoReflect.Descriptor instead.
 func (*RemovePairFromPortfolioResponse) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{72}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *RemovePairFromPortfolioResponse) GetPortfolio() *Portfolio {
@@ -5079,7 +5223,7 @@ type ListCopyPair struct {
 
 func (x *ListCopyPair) Reset() {
 	*x = ListCopyPair{}
-	mi := &file_alert_v1_alert_proto_msgTypes[73]
+	mi := &file_alert_v1_alert_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5091,7 +5235,7 @@ func (x *ListCopyPair) String() string {
 func (*ListCopyPair) ProtoMessage() {}
 
 func (x *ListCopyPair) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[73]
+	mi := &file_alert_v1_alert_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5104,7 +5248,7 @@ func (x *ListCopyPair) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCopyPair.ProtoReflect.Descriptor instead.
 func (*ListCopyPair) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{73}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *ListCopyPair) GetA() string {
@@ -5136,7 +5280,7 @@ type ListCopy struct {
 
 func (x *ListCopy) Reset() {
 	*x = ListCopy{}
-	mi := &file_alert_v1_alert_proto_msgTypes[74]
+	mi := &file_alert_v1_alert_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5148,7 +5292,7 @@ func (x *ListCopy) String() string {
 func (*ListCopy) ProtoMessage() {}
 
 func (x *ListCopy) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[74]
+	mi := &file_alert_v1_alert_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5161,7 +5305,7 @@ func (x *ListCopy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCopy.ProtoReflect.Descriptor instead.
 func (*ListCopy) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{74}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *ListCopy) GetId() string {
@@ -5230,7 +5374,7 @@ type ReplaceListsRequest struct {
 
 func (x *ReplaceListsRequest) Reset() {
 	*x = ReplaceListsRequest{}
-	mi := &file_alert_v1_alert_proto_msgTypes[75]
+	mi := &file_alert_v1_alert_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5242,7 +5386,7 @@ func (x *ReplaceListsRequest) String() string {
 func (*ReplaceListsRequest) ProtoMessage() {}
 
 func (x *ReplaceListsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[75]
+	mi := &file_alert_v1_alert_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5255,7 +5399,7 @@ func (x *ReplaceListsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReplaceListsRequest.ProtoReflect.Descriptor instead.
 func (*ReplaceListsRequest) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{75}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *ReplaceListsRequest) GetLists() []*ListCopy {
@@ -5289,7 +5433,7 @@ type RefusedList struct {
 
 func (x *RefusedList) Reset() {
 	*x = RefusedList{}
-	mi := &file_alert_v1_alert_proto_msgTypes[76]
+	mi := &file_alert_v1_alert_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5301,7 +5445,7 @@ func (x *RefusedList) String() string {
 func (*RefusedList) ProtoMessage() {}
 
 func (x *RefusedList) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[76]
+	mi := &file_alert_v1_alert_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5314,7 +5458,7 @@ func (x *RefusedList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RefusedList.ProtoReflect.Descriptor instead.
 func (*RefusedList) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{76}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *RefusedList) GetId() string {
@@ -5344,7 +5488,7 @@ type ReplaceListsResponse struct {
 
 func (x *ReplaceListsResponse) Reset() {
 	*x = ReplaceListsResponse{}
-	mi := &file_alert_v1_alert_proto_msgTypes[77]
+	mi := &file_alert_v1_alert_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5356,7 +5500,7 @@ func (x *ReplaceListsResponse) String() string {
 func (*ReplaceListsResponse) ProtoMessage() {}
 
 func (x *ReplaceListsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[77]
+	mi := &file_alert_v1_alert_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5369,7 +5513,7 @@ func (x *ReplaceListsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReplaceListsResponse.ProtoReflect.Descriptor instead.
 func (*ReplaceListsResponse) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{77}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *ReplaceListsResponse) GetWritten() int32 {
@@ -5415,7 +5559,7 @@ type GetListDigestsRequest struct {
 
 func (x *GetListDigestsRequest) Reset() {
 	*x = GetListDigestsRequest{}
-	mi := &file_alert_v1_alert_proto_msgTypes[78]
+	mi := &file_alert_v1_alert_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5427,7 +5571,7 @@ func (x *GetListDigestsRequest) String() string {
 func (*GetListDigestsRequest) ProtoMessage() {}
 
 func (x *GetListDigestsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[78]
+	mi := &file_alert_v1_alert_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5440,7 +5584,7 @@ func (x *GetListDigestsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetListDigestsRequest.ProtoReflect.Descriptor instead.
 func (*GetListDigestsRequest) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{78}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{80}
 }
 
 // Counts and whether a webhook is set, never the webhook.
@@ -5458,7 +5602,7 @@ type ListDigest struct {
 
 func (x *ListDigest) Reset() {
 	*x = ListDigest{}
-	mi := &file_alert_v1_alert_proto_msgTypes[79]
+	mi := &file_alert_v1_alert_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5470,7 +5614,7 @@ func (x *ListDigest) String() string {
 func (*ListDigest) ProtoMessage() {}
 
 func (x *ListDigest) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[79]
+	mi := &file_alert_v1_alert_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5483,7 +5627,7 @@ func (x *ListDigest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDigest.ProtoReflect.Descriptor instead.
 func (*ListDigest) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{79}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *ListDigest) GetId() string {
@@ -5539,7 +5683,7 @@ type GetListDigestsResponse struct {
 
 func (x *GetListDigestsResponse) Reset() {
 	*x = GetListDigestsResponse{}
-	mi := &file_alert_v1_alert_proto_msgTypes[80]
+	mi := &file_alert_v1_alert_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5551,7 +5695,7 @@ func (x *GetListDigestsResponse) String() string {
 func (*GetListDigestsResponse) ProtoMessage() {}
 
 func (x *GetListDigestsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[80]
+	mi := &file_alert_v1_alert_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5564,7 +5708,7 @@ func (x *GetListDigestsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetListDigestsResponse.ProtoReflect.Descriptor instead.
 func (*GetListDigestsResponse) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{80}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *GetListDigestsResponse) GetLists() []*ListDigest {
@@ -5598,7 +5742,7 @@ type SetListWebhookRequest struct {
 
 func (x *SetListWebhookRequest) Reset() {
 	*x = SetListWebhookRequest{}
-	mi := &file_alert_v1_alert_proto_msgTypes[81]
+	mi := &file_alert_v1_alert_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5610,7 +5754,7 @@ func (x *SetListWebhookRequest) String() string {
 func (*SetListWebhookRequest) ProtoMessage() {}
 
 func (x *SetListWebhookRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[81]
+	mi := &file_alert_v1_alert_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5623,7 +5767,7 @@ func (x *SetListWebhookRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetListWebhookRequest.ProtoReflect.Descriptor instead.
 func (*SetListWebhookRequest) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{81}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *SetListWebhookRequest) GetId() string {
@@ -5649,7 +5793,7 @@ type SetListWebhookResponse struct {
 
 func (x *SetListWebhookResponse) Reset() {
 	*x = SetListWebhookResponse{}
-	mi := &file_alert_v1_alert_proto_msgTypes[82]
+	mi := &file_alert_v1_alert_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5661,7 +5805,7 @@ func (x *SetListWebhookResponse) String() string {
 func (*SetListWebhookResponse) ProtoMessage() {}
 
 func (x *SetListWebhookResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[82]
+	mi := &file_alert_v1_alert_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5674,7 +5818,7 @@ func (x *SetListWebhookResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetListWebhookResponse.ProtoReflect.Descriptor instead.
 func (*SetListWebhookResponse) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{82}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *SetListWebhookResponse) GetWebhookSet() bool {
@@ -5698,7 +5842,7 @@ type AdoptPortfoliosRequest struct {
 
 func (x *AdoptPortfoliosRequest) Reset() {
 	*x = AdoptPortfoliosRequest{}
-	mi := &file_alert_v1_alert_proto_msgTypes[83]
+	mi := &file_alert_v1_alert_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5710,7 +5854,7 @@ func (x *AdoptPortfoliosRequest) String() string {
 func (*AdoptPortfoliosRequest) ProtoMessage() {}
 
 func (x *AdoptPortfoliosRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[83]
+	mi := &file_alert_v1_alert_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5723,7 +5867,7 @@ func (x *AdoptPortfoliosRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdoptPortfoliosRequest.ProtoReflect.Descriptor instead.
 func (*AdoptPortfoliosRequest) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{83}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *AdoptPortfoliosRequest) GetIds() []string {
@@ -5746,7 +5890,7 @@ type AdoptPortfoliosResponse struct {
 
 func (x *AdoptPortfoliosResponse) Reset() {
 	*x = AdoptPortfoliosResponse{}
-	mi := &file_alert_v1_alert_proto_msgTypes[84]
+	mi := &file_alert_v1_alert_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5758,7 +5902,7 @@ func (x *AdoptPortfoliosResponse) String() string {
 func (*AdoptPortfoliosResponse) ProtoMessage() {}
 
 func (x *AdoptPortfoliosResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[84]
+	mi := &file_alert_v1_alert_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5771,7 +5915,7 @@ func (x *AdoptPortfoliosResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdoptPortfoliosResponse.ProtoReflect.Descriptor instead.
 func (*AdoptPortfoliosResponse) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{84}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *AdoptPortfoliosResponse) GetAdopted() int32 {
@@ -5821,7 +5965,7 @@ type EvaluateExchangeRequest struct {
 
 func (x *EvaluateExchangeRequest) Reset() {
 	*x = EvaluateExchangeRequest{}
-	mi := &file_alert_v1_alert_proto_msgTypes[85]
+	mi := &file_alert_v1_alert_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5833,7 +5977,7 @@ func (x *EvaluateExchangeRequest) String() string {
 func (*EvaluateExchangeRequest) ProtoMessage() {}
 
 func (x *EvaluateExchangeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[85]
+	mi := &file_alert_v1_alert_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5846,7 +5990,7 @@ func (x *EvaluateExchangeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvaluateExchangeRequest.ProtoReflect.Descriptor instead.
 func (*EvaluateExchangeRequest) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{85}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *EvaluateExchangeRequest) GetExchange() string {
@@ -5877,7 +6021,7 @@ type EvaluateExchangeResponse struct {
 
 func (x *EvaluateExchangeResponse) Reset() {
 	*x = EvaluateExchangeResponse{}
-	mi := &file_alert_v1_alert_proto_msgTypes[86]
+	mi := &file_alert_v1_alert_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5889,7 +6033,7 @@ func (x *EvaluateExchangeResponse) String() string {
 func (*EvaluateExchangeResponse) ProtoMessage() {}
 
 func (x *EvaluateExchangeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[86]
+	mi := &file_alert_v1_alert_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5902,7 +6046,7 @@ func (x *EvaluateExchangeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvaluateExchangeResponse.ProtoReflect.Descriptor instead.
 func (*EvaluateExchangeResponse) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{86}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *EvaluateExchangeResponse) GetSuccess() bool {
@@ -5959,7 +6103,7 @@ type GetSignalPerformanceRequest struct {
 
 func (x *GetSignalPerformanceRequest) Reset() {
 	*x = GetSignalPerformanceRequest{}
-	mi := &file_alert_v1_alert_proto_msgTypes[87]
+	mi := &file_alert_v1_alert_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5971,7 +6115,7 @@ func (x *GetSignalPerformanceRequest) String() string {
 func (*GetSignalPerformanceRequest) ProtoMessage() {}
 
 func (x *GetSignalPerformanceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[87]
+	mi := &file_alert_v1_alert_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5984,7 +6128,7 @@ func (x *GetSignalPerformanceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSignalPerformanceRequest.ProtoReflect.Descriptor instead.
 func (*GetSignalPerformanceRequest) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{87}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *GetSignalPerformanceRequest) GetHorizonDays() int32 {
@@ -6022,7 +6166,7 @@ type SignalPerformanceAlert struct {
 
 func (x *SignalPerformanceAlert) Reset() {
 	*x = SignalPerformanceAlert{}
-	mi := &file_alert_v1_alert_proto_msgTypes[88]
+	mi := &file_alert_v1_alert_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6034,7 +6178,7 @@ func (x *SignalPerformanceAlert) String() string {
 func (*SignalPerformanceAlert) ProtoMessage() {}
 
 func (x *SignalPerformanceAlert) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[88]
+	mi := &file_alert_v1_alert_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6047,7 +6191,7 @@ func (x *SignalPerformanceAlert) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignalPerformanceAlert.ProtoReflect.Descriptor instead.
 func (*SignalPerformanceAlert) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{88}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{90}
 }
 
 func (x *SignalPerformanceAlert) GetAlertId() string {
@@ -6108,7 +6252,7 @@ type GetSignalPerformanceResponse struct {
 
 func (x *GetSignalPerformanceResponse) Reset() {
 	*x = GetSignalPerformanceResponse{}
-	mi := &file_alert_v1_alert_proto_msgTypes[89]
+	mi := &file_alert_v1_alert_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6120,7 +6264,7 @@ func (x *GetSignalPerformanceResponse) String() string {
 func (*GetSignalPerformanceResponse) ProtoMessage() {}
 
 func (x *GetSignalPerformanceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[89]
+	mi := &file_alert_v1_alert_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6133,7 +6277,7 @@ func (x *GetSignalPerformanceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSignalPerformanceResponse.ProtoReflect.Descriptor instead.
 func (*GetSignalPerformanceResponse) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{89}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *GetSignalPerformanceResponse) GetHorizonDays() int32 {
@@ -6202,7 +6346,7 @@ type BulkUpdateLastTriggeredRequest_AlertTrigger struct {
 
 func (x *BulkUpdateLastTriggeredRequest_AlertTrigger) Reset() {
 	*x = BulkUpdateLastTriggeredRequest_AlertTrigger{}
-	mi := &file_alert_v1_alert_proto_msgTypes[90]
+	mi := &file_alert_v1_alert_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6214,7 +6358,7 @@ func (x *BulkUpdateLastTriggeredRequest_AlertTrigger) String() string {
 func (*BulkUpdateLastTriggeredRequest_AlertTrigger) ProtoMessage() {}
 
 func (x *BulkUpdateLastTriggeredRequest_AlertTrigger) ProtoReflect() protoreflect.Message {
-	mi := &file_alert_v1_alert_proto_msgTypes[90]
+	mi := &file_alert_v1_alert_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6227,7 +6371,7 @@ func (x *BulkUpdateLastTriggeredRequest_AlertTrigger) ProtoReflect() protoreflec
 
 // Deprecated: Use BulkUpdateLastTriggeredRequest_AlertTrigger.ProtoReflect.Descriptor instead.
 func (*BulkUpdateLastTriggeredRequest_AlertTrigger) Descriptor() ([]byte, []int) {
-	return file_alert_v1_alert_proto_rawDescGZIP(), []int{18, 0}
+	return file_alert_v1_alert_proto_rawDescGZIP(), []int{20, 0}
 }
 
 func (x *BulkUpdateLastTriggeredRequest_AlertTrigger) GetAlertId() string {
@@ -6248,7 +6392,7 @@ var File_alert_v1_alert_proto protoreflect.FileDescriptor
 
 const file_alert_v1_alert_proto_rawDesc = "" +
 	"\n" +
-	"\x14alert/v1/alert.proto\x12\x13stockalert.alert.v1\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xed\x06\n" +
+	"\x14alert/v1/alert.proto\x12\x13stockalert.alert.v1\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x85\a\n" +
 	"\x05Alert\x12\x19\n" +
 	"\balert_id\x18\x01 \x01(\tR\aalertId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1d\n" +
@@ -6277,7 +6421,8 @@ const file_alert_v1_alert_proto_rawDesc = "" +
 	"created_at\x18\x15 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
 	"updated_at\x18\x16 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12*\n" +
-	"\x11trigger_on_change\x18\x17 \x01(\bR\x0ftriggerOnChangeJ\x04\b\x10\x10\x11J\x04\b\x11\x10\x12\"\xe9\x05\n" +
+	"\x11trigger_on_change\x18\x17 \x01(\bR\x0ftriggerOnChange\x12\x16\n" +
+	"\x06paused\x18\x18 \x01(\bR\x06pausedJ\x04\b\x10\x10\x11J\x04\b\x11\x10\x12\"\x8e\x06\n" +
 	"\x11ListAlertsRequest\x12\x1b\n" +
 	"\tpage_size\x18\x01 \x01(\x05R\bpageSize\x12\x12\n" +
 	"\x04page\x18\x02 \x01(\x05R\x04page\x12\x16\n" +
@@ -6312,12 +6457,13 @@ const file_alert_v1_alert_proto_rawDesc = "" +
 	"\atickers\x18\x14 \x03(\tR\atickers\x12\x17\n" +
 	"\asort_by\x18\x15 \x01(\tR\x06sortBy\x12\x1b\n" +
 	"\tsort_desc\x18\x16 \x01(\bR\bsortDesc\x12\x1b\n" +
-	"\ttime_zone\x18\x17 \x01(\tR\btimeZone\"\x8d\x01\n" +
+	"\ttime_zone\x18\x17 \x01(\tR\btimeZone\x12#\n" +
+	"\rpaused_filter\x18\x18 \x01(\tR\fpausedFilter\"\x8d\x01\n" +
 	"\x12ListAlertsResponse\x122\n" +
 	"\x06alerts\x18\x01 \x03(\v2\x1a.stockalert.alert.v1.AlertR\x06alerts\x12\"\n" +
 	"\rhas_next_page\x18\x02 \x01(\bR\vhasNextPage\x12\x1f\n" +
 	"\vtotal_count\x18\x03 \x01(\x05R\n" +
-	"totalCount\"\x8a\x05\n" +
+	"totalCount\"\xaf\x05\n" +
 	"\x19SearchAlertsStreamRequest\x12\x16\n" +
 	"\x06search\x18\x01 \x01(\tR\x06search\x12\x1c\n" +
 	"\texchanges\x18\x02 \x03(\tR\texchanges\x12\x1e\n" +
@@ -6348,7 +6494,8 @@ const file_alert_v1_alert_proto_rawDesc = "" +
 	"\n" +
 	"etf_niches\x18\x11 \x03(\tR\tetfNiches\x12\x18\n" +
 	"\atickers\x18\x12 \x03(\tR\atickers\x12\x1b\n" +
-	"\ttime_zone\x18\x13 \x01(\tR\btimeZone\"a\n" +
+	"\ttime_zone\x18\x13 \x01(\tR\btimeZone\x12#\n" +
+	"\rpaused_filter\x18\x14 \x01(\tR\fpausedFilter\"a\n" +
 	"\x17SearchAlertsStreamChunk\x122\n" +
 	"\x06alerts\x18\x01 \x03(\v2\x1a.stockalert.alert.v1.AlertR\x06alerts\x12\x12\n" +
 	"\x04done\x18\x02 \x01(\bR\x04done\",\n" +
@@ -6424,7 +6571,13 @@ const file_alert_v1_alert_proto_rawDesc = "" +
 	"\x17BulkDeleteAlertsRequest\x12\x1b\n" +
 	"\talert_ids\x18\x01 \x03(\tR\balertIds\"?\n" +
 	"\x18BulkDeleteAlertsResponse\x12#\n" +
-	"\rdeleted_count\x18\x01 \x01(\x05R\fdeletedCount\"\xec\x01\n" +
+	"\rdeleted_count\x18\x01 \x01(\x05R\fdeletedCount\"M\n" +
+	"\x16SetAlertsPausedRequest\x12\x1b\n" +
+	"\talert_ids\x18\x01 \x03(\tR\balertIds\x12\x16\n" +
+	"\x06paused\x18\x02 \x01(\bR\x06paused\"[\n" +
+	"\x17SetAlertsPausedResponse\x12#\n" +
+	"\rchanged_count\x18\x01 \x01(\x05R\fchangedCount\x12\x1b\n" +
+	"\tnot_found\x18\x02 \x03(\tR\bnotFound\"\xec\x01\n" +
 	"\x1eBulkUpdateLastTriggeredRequest\x12\\\n" +
 	"\btriggers\x18\x01 \x03(\v2@.stockalert.alert.v1.BulkUpdateLastTriggeredRequest.AlertTriggerR\btriggers\x1al\n" +
 	"\fAlertTrigger\x12\x19\n" +
@@ -6438,7 +6591,7 @@ const file_alert_v1_alert_proto_rawDesc = "" +
 	"\x06hourly\x18\x01 \x01(\x05R\x06hourly\x12\x14\n" +
 	"\x05daily\x18\x02 \x01(\x05R\x05daily\x12\x16\n" +
 	"\x06weekly\x18\x03 \x01(\x05R\x06weekly\x12\x18\n" +
-	"\amonthly\x18\x04 \x01(\x05R\amonthly\"\x92\x04\n" +
+	"\amonthly\x18\x04 \x01(\x05R\amonthly\"\xb7\x04\n" +
 	"\x19GetDashboardStatsResponse\x12#\n" +
 	"\ractive_alerts\x18\x01 \x01(\x05R\factiveAlerts\x12'\n" +
 	"\x0ftriggered_today\x18\x02 \x01(\x05R\x0etriggeredToday\x12'\n" +
@@ -6446,7 +6599,8 @@ const file_alert_v1_alert_proto_rawDesc = "" +
 	"\x10triggers_last_7d\x18\x04 \x01(\x05R\x0etriggersLast7d\x12m\n" +
 	"\x1aactive_alerts_by_timeframe\x18\x05 \x01(\v20.stockalert.alert.v1.DashboardTimeframeBreakdownR\x17activeAlertsByTimeframe\x12q\n" +
 	"\x1ctriggered_today_by_timeframe\x18\x06 \x01(\v20.stockalert.alert.v1.DashboardTimeframeBreakdownR\x19triggeredTodayByTimeframe\x12r\n" +
-	"\x1dtriggers_last_7d_by_timeframe\x18\a \x01(\v20.stockalert.alert.v1.DashboardTimeframeBreakdownR\x19triggersLast7dByTimeframe\"N\n" +
+	"\x1dtriggers_last_7d_by_timeframe\x18\a \x01(\v20.stockalert.alert.v1.DashboardTimeframeBreakdownR\x19triggersLast7dByTimeframe\x12#\n" +
+	"\rpaused_alerts\x18\b \x01(\x05R\fpausedAlerts\"N\n" +
 	"\x1bGetTriggerCountByDayRequest\x12\x12\n" +
 	"\x04days\x18\x01 \x01(\x05R\x04days\x12\x1b\n" +
 	"\ttime_zone\x18\x02 \x01(\tR\btimeZone\";\n" +
@@ -6766,7 +6920,7 @@ const file_alert_v1_alert_proto_rawDesc = "" +
 	"\x13PortfolioImportMode\x12%\n" +
 	"!PORTFOLIO_IMPORT_MODE_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1ePORTFOLIO_IMPORT_MODE_HOLDINGS\x10\x01\x12\x1f\n" +
-	"\x1bPORTFOLIO_IMPORT_MODE_PAIRS\x10\x022\x8d\x1f\n" +
+	"\x1bPORTFOLIO_IMPORT_MODE_PAIRS\x10\x022\xfb\x1f\n" +
 	"\fAlertService\x12]\n" +
 	"\n" +
 	"ListAlerts\x12&.stockalert.alert.v1.ListAlertsRequest\x1a'.stockalert.alert.v1.ListAlertsResponse\x12t\n" +
@@ -6776,7 +6930,8 @@ const file_alert_v1_alert_proto_rawDesc = "" +
 	"\vCreateAlert\x12'.stockalert.alert.v1.CreateAlertRequest\x1a(.stockalert.alert.v1.CreateAlertResponse\x12`\n" +
 	"\vUpdateAlert\x12'.stockalert.alert.v1.UpdateAlertRequest\x1a(.stockalert.alert.v1.UpdateAlertResponse\x12`\n" +
 	"\vDeleteAlert\x12'.stockalert.alert.v1.DeleteAlertRequest\x1a(.stockalert.alert.v1.DeleteAlertResponse\x12o\n" +
-	"\x10BulkDeleteAlerts\x12,.stockalert.alert.v1.BulkDeleteAlertsRequest\x1a-.stockalert.alert.v1.BulkDeleteAlertsResponse\x12\x84\x01\n" +
+	"\x10BulkDeleteAlerts\x12,.stockalert.alert.v1.BulkDeleteAlertsRequest\x1a-.stockalert.alert.v1.BulkDeleteAlertsResponse\x12l\n" +
+	"\x0fSetAlertsPaused\x12+.stockalert.alert.v1.SetAlertsPausedRequest\x1a,.stockalert.alert.v1.SetAlertsPausedResponse\x12\x84\x01\n" +
 	"\x17BulkUpdateLastTriggered\x123.stockalert.alert.v1.BulkUpdateLastTriggeredRequest\x1a4.stockalert.alert.v1.BulkUpdateLastTriggeredResponse\x12r\n" +
 	"\x11GetDashboardStats\x12-.stockalert.alert.v1.GetDashboardStatsRequest\x1a..stockalert.alert.v1.GetDashboardStatsResponse\x12{\n" +
 	"\x14GetTriggerCountByDay\x120.stockalert.alert.v1.GetTriggerCountByDayRequest\x1a1.stockalert.alert.v1.GetTriggerCountByDayResponse\x12l\n" +
@@ -6820,7 +6975,7 @@ func file_alert_v1_alert_proto_rawDescGZIP() []byte {
 }
 
 var file_alert_v1_alert_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_alert_v1_alert_proto_msgTypes = make([]protoimpl.MessageInfo, 91)
+var file_alert_v1_alert_proto_msgTypes = make([]protoimpl.MessageInfo, 93)
 var file_alert_v1_alert_proto_goTypes = []any{
 	(PortfolioImportMode)(0),                            // 0: stockalert.alert.v1.PortfolioImportMode
 	(*Alert)(nil),                                       // 1: stockalert.alert.v1.Alert
@@ -6841,143 +6996,145 @@ var file_alert_v1_alert_proto_goTypes = []any{
 	(*DeleteAlertResponse)(nil),                         // 16: stockalert.alert.v1.DeleteAlertResponse
 	(*BulkDeleteAlertsRequest)(nil),                     // 17: stockalert.alert.v1.BulkDeleteAlertsRequest
 	(*BulkDeleteAlertsResponse)(nil),                    // 18: stockalert.alert.v1.BulkDeleteAlertsResponse
-	(*BulkUpdateLastTriggeredRequest)(nil),              // 19: stockalert.alert.v1.BulkUpdateLastTriggeredRequest
-	(*BulkUpdateLastTriggeredResponse)(nil),             // 20: stockalert.alert.v1.BulkUpdateLastTriggeredResponse
-	(*GetDashboardStatsRequest)(nil),                    // 21: stockalert.alert.v1.GetDashboardStatsRequest
-	(*DashboardTimeframeBreakdown)(nil),                 // 22: stockalert.alert.v1.DashboardTimeframeBreakdown
-	(*GetDashboardStatsResponse)(nil),                   // 23: stockalert.alert.v1.GetDashboardStatsResponse
-	(*GetTriggerCountByDayRequest)(nil),                 // 24: stockalert.alert.v1.GetTriggerCountByDayRequest
-	(*TriggerCountRow)(nil),                             // 25: stockalert.alert.v1.TriggerCountRow
-	(*GetTriggerCountByDayResponse)(nil),                // 26: stockalert.alert.v1.GetTriggerCountByDayResponse
-	(*GetAuditSummaryRequest)(nil),                      // 27: stockalert.alert.v1.GetAuditSummaryRequest
-	(*AuditSummaryRow)(nil),                             // 28: stockalert.alert.v1.AuditSummaryRow
-	(*GetAuditSummaryResponse)(nil),                     // 29: stockalert.alert.v1.GetAuditSummaryResponse
-	(*GetPerformanceMetricsRequest)(nil),                // 30: stockalert.alert.v1.GetPerformanceMetricsRequest
-	(*GetPerformanceMetricsResponse)(nil),               // 31: stockalert.alert.v1.GetPerformanceMetricsResponse
-	(*GetAlertHistoryRequest)(nil),                      // 32: stockalert.alert.v1.GetAlertHistoryRequest
-	(*AuditHistoryRow)(nil),                             // 33: stockalert.alert.v1.AuditHistoryRow
-	(*GetAlertHistoryResponse)(nil),                     // 34: stockalert.alert.v1.GetAlertHistoryResponse
-	(*GetFailedPriceDataRequest)(nil),                   // 35: stockalert.alert.v1.GetFailedPriceDataRequest
-	(*FailedAlertRow)(nil),                              // 36: stockalert.alert.v1.FailedAlertRow
-	(*AssetTypeBreakdownRow)(nil),                       // 37: stockalert.alert.v1.AssetTypeBreakdownRow
-	(*ExchangeBreakdownRow)(nil),                        // 38: stockalert.alert.v1.ExchangeBreakdownRow
-	(*GetFailedPriceDataResponse)(nil),                  // 39: stockalert.alert.v1.GetFailedPriceDataResponse
-	(*GetAuditLogRequest)(nil),                          // 40: stockalert.alert.v1.GetAuditLogRequest
-	(*GetAuditLogResponse)(nil),                         // 41: stockalert.alert.v1.GetAuditLogResponse
-	(*ClearAuditDataRequest)(nil),                       // 42: stockalert.alert.v1.ClearAuditDataRequest
-	(*ClearAuditDataResponse)(nil),                      // 43: stockalert.alert.v1.ClearAuditDataResponse
-	(*GetTriggerHistoryByTickerRequest)(nil),            // 44: stockalert.alert.v1.GetTriggerHistoryByTickerRequest
-	(*GetTriggerHistoryByTickerResponse)(nil),           // 45: stockalert.alert.v1.GetTriggerHistoryByTickerResponse
-	(*SearchStocksRequest)(nil),                         // 46: stockalert.alert.v1.SearchStocksRequest
-	(*StockSearchResult)(nil),                           // 47: stockalert.alert.v1.StockSearchResult
-	(*SearchStocksResponse)(nil),                        // 48: stockalert.alert.v1.SearchStocksResponse
-	(*ListPortfoliosRequest)(nil),                       // 49: stockalert.alert.v1.ListPortfoliosRequest
-	(*PortfolioPair)(nil),                               // 50: stockalert.alert.v1.PortfolioPair
-	(*Portfolio)(nil),                                   // 51: stockalert.alert.v1.Portfolio
-	(*ListPortfoliosResponse)(nil),                      // 52: stockalert.alert.v1.ListPortfoliosResponse
-	(*GetPortfolioRequest)(nil),                         // 53: stockalert.alert.v1.GetPortfolioRequest
-	(*GetPortfolioResponse)(nil),                        // 54: stockalert.alert.v1.GetPortfolioResponse
-	(*CreatePortfolioRequest)(nil),                      // 55: stockalert.alert.v1.CreatePortfolioRequest
-	(*CreatePortfolioResponse)(nil),                     // 56: stockalert.alert.v1.CreatePortfolioResponse
-	(*UpdatePortfolioRequest)(nil),                      // 57: stockalert.alert.v1.UpdatePortfolioRequest
-	(*UpdatePortfolioResponse)(nil),                     // 58: stockalert.alert.v1.UpdatePortfolioResponse
-	(*DeletePortfolioRequest)(nil),                      // 59: stockalert.alert.v1.DeletePortfolioRequest
-	(*DeletePortfolioResponse)(nil),                     // 60: stockalert.alert.v1.DeletePortfolioResponse
-	(*AddStocksToPortfolioRequest)(nil),                 // 61: stockalert.alert.v1.AddStocksToPortfolioRequest
-	(*AddStocksToPortfolioResponse)(nil),                // 62: stockalert.alert.v1.AddStocksToPortfolioResponse
-	(*RemoveStocksFromPortfolioRequest)(nil),            // 63: stockalert.alert.v1.RemoveStocksFromPortfolioRequest
-	(*RemoveStocksFromPortfolioResponse)(nil),           // 64: stockalert.alert.v1.RemoveStocksFromPortfolioResponse
-	(*AddPairToPortfolioRequest)(nil),                   // 65: stockalert.alert.v1.AddPairToPortfolioRequest
-	(*AddPairToPortfolioResponse)(nil),                  // 66: stockalert.alert.v1.AddPairToPortfolioResponse
-	(*PortfolioImportRow)(nil),                          // 67: stockalert.alert.v1.PortfolioImportRow
-	(*PortfolioImportRowError)(nil),                     // 68: stockalert.alert.v1.PortfolioImportRowError
-	(*ImportPortfolioCsvRequest)(nil),                   // 69: stockalert.alert.v1.ImportPortfolioCsvRequest
-	(*ImportPortfolioCsvSummary)(nil),                   // 70: stockalert.alert.v1.ImportPortfolioCsvSummary
-	(*ImportPortfolioCsvResponse)(nil),                  // 71: stockalert.alert.v1.ImportPortfolioCsvResponse
-	(*RemovePairFromPortfolioRequest)(nil),              // 72: stockalert.alert.v1.RemovePairFromPortfolioRequest
-	(*RemovePairFromPortfolioResponse)(nil),             // 73: stockalert.alert.v1.RemovePairFromPortfolioResponse
-	(*ListCopyPair)(nil),                                // 74: stockalert.alert.v1.ListCopyPair
-	(*ListCopy)(nil),                                    // 75: stockalert.alert.v1.ListCopy
-	(*ReplaceListsRequest)(nil),                         // 76: stockalert.alert.v1.ReplaceListsRequest
-	(*RefusedList)(nil),                                 // 77: stockalert.alert.v1.RefusedList
-	(*ReplaceListsResponse)(nil),                        // 78: stockalert.alert.v1.ReplaceListsResponse
-	(*GetListDigestsRequest)(nil),                       // 79: stockalert.alert.v1.GetListDigestsRequest
-	(*ListDigest)(nil),                                  // 80: stockalert.alert.v1.ListDigest
-	(*GetListDigestsResponse)(nil),                      // 81: stockalert.alert.v1.GetListDigestsResponse
-	(*SetListWebhookRequest)(nil),                       // 82: stockalert.alert.v1.SetListWebhookRequest
-	(*SetListWebhookResponse)(nil),                      // 83: stockalert.alert.v1.SetListWebhookResponse
-	(*AdoptPortfoliosRequest)(nil),                      // 84: stockalert.alert.v1.AdoptPortfoliosRequest
-	(*AdoptPortfoliosResponse)(nil),                     // 85: stockalert.alert.v1.AdoptPortfoliosResponse
-	(*EvaluateExchangeRequest)(nil),                     // 86: stockalert.alert.v1.EvaluateExchangeRequest
-	(*EvaluateExchangeResponse)(nil),                    // 87: stockalert.alert.v1.EvaluateExchangeResponse
-	(*GetSignalPerformanceRequest)(nil),                 // 88: stockalert.alert.v1.GetSignalPerformanceRequest
-	(*SignalPerformanceAlert)(nil),                      // 89: stockalert.alert.v1.SignalPerformanceAlert
-	(*GetSignalPerformanceResponse)(nil),                // 90: stockalert.alert.v1.GetSignalPerformanceResponse
-	(*BulkUpdateLastTriggeredRequest_AlertTrigger)(nil), // 91: stockalert.alert.v1.BulkUpdateLastTriggeredRequest.AlertTrigger
-	(*structpb.Struct)(nil),                             // 92: google.protobuf.Struct
-	(*timestamppb.Timestamp)(nil),                       // 93: google.protobuf.Timestamp
+	(*SetAlertsPausedRequest)(nil),                      // 19: stockalert.alert.v1.SetAlertsPausedRequest
+	(*SetAlertsPausedResponse)(nil),                     // 20: stockalert.alert.v1.SetAlertsPausedResponse
+	(*BulkUpdateLastTriggeredRequest)(nil),              // 21: stockalert.alert.v1.BulkUpdateLastTriggeredRequest
+	(*BulkUpdateLastTriggeredResponse)(nil),             // 22: stockalert.alert.v1.BulkUpdateLastTriggeredResponse
+	(*GetDashboardStatsRequest)(nil),                    // 23: stockalert.alert.v1.GetDashboardStatsRequest
+	(*DashboardTimeframeBreakdown)(nil),                 // 24: stockalert.alert.v1.DashboardTimeframeBreakdown
+	(*GetDashboardStatsResponse)(nil),                   // 25: stockalert.alert.v1.GetDashboardStatsResponse
+	(*GetTriggerCountByDayRequest)(nil),                 // 26: stockalert.alert.v1.GetTriggerCountByDayRequest
+	(*TriggerCountRow)(nil),                             // 27: stockalert.alert.v1.TriggerCountRow
+	(*GetTriggerCountByDayResponse)(nil),                // 28: stockalert.alert.v1.GetTriggerCountByDayResponse
+	(*GetAuditSummaryRequest)(nil),                      // 29: stockalert.alert.v1.GetAuditSummaryRequest
+	(*AuditSummaryRow)(nil),                             // 30: stockalert.alert.v1.AuditSummaryRow
+	(*GetAuditSummaryResponse)(nil),                     // 31: stockalert.alert.v1.GetAuditSummaryResponse
+	(*GetPerformanceMetricsRequest)(nil),                // 32: stockalert.alert.v1.GetPerformanceMetricsRequest
+	(*GetPerformanceMetricsResponse)(nil),               // 33: stockalert.alert.v1.GetPerformanceMetricsResponse
+	(*GetAlertHistoryRequest)(nil),                      // 34: stockalert.alert.v1.GetAlertHistoryRequest
+	(*AuditHistoryRow)(nil),                             // 35: stockalert.alert.v1.AuditHistoryRow
+	(*GetAlertHistoryResponse)(nil),                     // 36: stockalert.alert.v1.GetAlertHistoryResponse
+	(*GetFailedPriceDataRequest)(nil),                   // 37: stockalert.alert.v1.GetFailedPriceDataRequest
+	(*FailedAlertRow)(nil),                              // 38: stockalert.alert.v1.FailedAlertRow
+	(*AssetTypeBreakdownRow)(nil),                       // 39: stockalert.alert.v1.AssetTypeBreakdownRow
+	(*ExchangeBreakdownRow)(nil),                        // 40: stockalert.alert.v1.ExchangeBreakdownRow
+	(*GetFailedPriceDataResponse)(nil),                  // 41: stockalert.alert.v1.GetFailedPriceDataResponse
+	(*GetAuditLogRequest)(nil),                          // 42: stockalert.alert.v1.GetAuditLogRequest
+	(*GetAuditLogResponse)(nil),                         // 43: stockalert.alert.v1.GetAuditLogResponse
+	(*ClearAuditDataRequest)(nil),                       // 44: stockalert.alert.v1.ClearAuditDataRequest
+	(*ClearAuditDataResponse)(nil),                      // 45: stockalert.alert.v1.ClearAuditDataResponse
+	(*GetTriggerHistoryByTickerRequest)(nil),            // 46: stockalert.alert.v1.GetTriggerHistoryByTickerRequest
+	(*GetTriggerHistoryByTickerResponse)(nil),           // 47: stockalert.alert.v1.GetTriggerHistoryByTickerResponse
+	(*SearchStocksRequest)(nil),                         // 48: stockalert.alert.v1.SearchStocksRequest
+	(*StockSearchResult)(nil),                           // 49: stockalert.alert.v1.StockSearchResult
+	(*SearchStocksResponse)(nil),                        // 50: stockalert.alert.v1.SearchStocksResponse
+	(*ListPortfoliosRequest)(nil),                       // 51: stockalert.alert.v1.ListPortfoliosRequest
+	(*PortfolioPair)(nil),                               // 52: stockalert.alert.v1.PortfolioPair
+	(*Portfolio)(nil),                                   // 53: stockalert.alert.v1.Portfolio
+	(*ListPortfoliosResponse)(nil),                      // 54: stockalert.alert.v1.ListPortfoliosResponse
+	(*GetPortfolioRequest)(nil),                         // 55: stockalert.alert.v1.GetPortfolioRequest
+	(*GetPortfolioResponse)(nil),                        // 56: stockalert.alert.v1.GetPortfolioResponse
+	(*CreatePortfolioRequest)(nil),                      // 57: stockalert.alert.v1.CreatePortfolioRequest
+	(*CreatePortfolioResponse)(nil),                     // 58: stockalert.alert.v1.CreatePortfolioResponse
+	(*UpdatePortfolioRequest)(nil),                      // 59: stockalert.alert.v1.UpdatePortfolioRequest
+	(*UpdatePortfolioResponse)(nil),                     // 60: stockalert.alert.v1.UpdatePortfolioResponse
+	(*DeletePortfolioRequest)(nil),                      // 61: stockalert.alert.v1.DeletePortfolioRequest
+	(*DeletePortfolioResponse)(nil),                     // 62: stockalert.alert.v1.DeletePortfolioResponse
+	(*AddStocksToPortfolioRequest)(nil),                 // 63: stockalert.alert.v1.AddStocksToPortfolioRequest
+	(*AddStocksToPortfolioResponse)(nil),                // 64: stockalert.alert.v1.AddStocksToPortfolioResponse
+	(*RemoveStocksFromPortfolioRequest)(nil),            // 65: stockalert.alert.v1.RemoveStocksFromPortfolioRequest
+	(*RemoveStocksFromPortfolioResponse)(nil),           // 66: stockalert.alert.v1.RemoveStocksFromPortfolioResponse
+	(*AddPairToPortfolioRequest)(nil),                   // 67: stockalert.alert.v1.AddPairToPortfolioRequest
+	(*AddPairToPortfolioResponse)(nil),                  // 68: stockalert.alert.v1.AddPairToPortfolioResponse
+	(*PortfolioImportRow)(nil),                          // 69: stockalert.alert.v1.PortfolioImportRow
+	(*PortfolioImportRowError)(nil),                     // 70: stockalert.alert.v1.PortfolioImportRowError
+	(*ImportPortfolioCsvRequest)(nil),                   // 71: stockalert.alert.v1.ImportPortfolioCsvRequest
+	(*ImportPortfolioCsvSummary)(nil),                   // 72: stockalert.alert.v1.ImportPortfolioCsvSummary
+	(*ImportPortfolioCsvResponse)(nil),                  // 73: stockalert.alert.v1.ImportPortfolioCsvResponse
+	(*RemovePairFromPortfolioRequest)(nil),              // 74: stockalert.alert.v1.RemovePairFromPortfolioRequest
+	(*RemovePairFromPortfolioResponse)(nil),             // 75: stockalert.alert.v1.RemovePairFromPortfolioResponse
+	(*ListCopyPair)(nil),                                // 76: stockalert.alert.v1.ListCopyPair
+	(*ListCopy)(nil),                                    // 77: stockalert.alert.v1.ListCopy
+	(*ReplaceListsRequest)(nil),                         // 78: stockalert.alert.v1.ReplaceListsRequest
+	(*RefusedList)(nil),                                 // 79: stockalert.alert.v1.RefusedList
+	(*ReplaceListsResponse)(nil),                        // 80: stockalert.alert.v1.ReplaceListsResponse
+	(*GetListDigestsRequest)(nil),                       // 81: stockalert.alert.v1.GetListDigestsRequest
+	(*ListDigest)(nil),                                  // 82: stockalert.alert.v1.ListDigest
+	(*GetListDigestsResponse)(nil),                      // 83: stockalert.alert.v1.GetListDigestsResponse
+	(*SetListWebhookRequest)(nil),                       // 84: stockalert.alert.v1.SetListWebhookRequest
+	(*SetListWebhookResponse)(nil),                      // 85: stockalert.alert.v1.SetListWebhookResponse
+	(*AdoptPortfoliosRequest)(nil),                      // 86: stockalert.alert.v1.AdoptPortfoliosRequest
+	(*AdoptPortfoliosResponse)(nil),                     // 87: stockalert.alert.v1.AdoptPortfoliosResponse
+	(*EvaluateExchangeRequest)(nil),                     // 88: stockalert.alert.v1.EvaluateExchangeRequest
+	(*EvaluateExchangeResponse)(nil),                    // 89: stockalert.alert.v1.EvaluateExchangeResponse
+	(*GetSignalPerformanceRequest)(nil),                 // 90: stockalert.alert.v1.GetSignalPerformanceRequest
+	(*SignalPerformanceAlert)(nil),                      // 91: stockalert.alert.v1.SignalPerformanceAlert
+	(*GetSignalPerformanceResponse)(nil),                // 92: stockalert.alert.v1.GetSignalPerformanceResponse
+	(*BulkUpdateLastTriggeredRequest_AlertTrigger)(nil), // 93: stockalert.alert.v1.BulkUpdateLastTriggeredRequest.AlertTrigger
+	(*structpb.Struct)(nil),                             // 94: google.protobuf.Struct
+	(*timestamppb.Timestamp)(nil),                       // 95: google.protobuf.Timestamp
 }
 var file_alert_v1_alert_proto_depIdxs = []int32{
-	92, // 0: stockalert.alert.v1.Alert.conditions:type_name -> google.protobuf.Struct
-	93, // 1: stockalert.alert.v1.Alert.last_triggered:type_name -> google.protobuf.Timestamp
-	92, // 2: stockalert.alert.v1.Alert.multi_timeframe_params:type_name -> google.protobuf.Struct
-	92, // 3: stockalert.alert.v1.Alert.mixed_timeframe_params:type_name -> google.protobuf.Struct
-	92, // 4: stockalert.alert.v1.Alert.raw_payload:type_name -> google.protobuf.Struct
-	93, // 5: stockalert.alert.v1.Alert.created_at:type_name -> google.protobuf.Timestamp
-	93, // 6: stockalert.alert.v1.Alert.updated_at:type_name -> google.protobuf.Timestamp
+	94, // 0: stockalert.alert.v1.Alert.conditions:type_name -> google.protobuf.Struct
+	95, // 1: stockalert.alert.v1.Alert.last_triggered:type_name -> google.protobuf.Timestamp
+	94, // 2: stockalert.alert.v1.Alert.multi_timeframe_params:type_name -> google.protobuf.Struct
+	94, // 3: stockalert.alert.v1.Alert.mixed_timeframe_params:type_name -> google.protobuf.Struct
+	94, // 4: stockalert.alert.v1.Alert.raw_payload:type_name -> google.protobuf.Struct
+	95, // 5: stockalert.alert.v1.Alert.created_at:type_name -> google.protobuf.Timestamp
+	95, // 6: stockalert.alert.v1.Alert.updated_at:type_name -> google.protobuf.Timestamp
 	1,  // 7: stockalert.alert.v1.ListAlertsResponse.alerts:type_name -> stockalert.alert.v1.Alert
 	1,  // 8: stockalert.alert.v1.SearchAlertsStreamChunk.alerts:type_name -> stockalert.alert.v1.Alert
 	1,  // 9: stockalert.alert.v1.GetAlertResponse.alert:type_name -> stockalert.alert.v1.Alert
 	1,  // 10: stockalert.alert.v1.TopTriggeredAlert.alert:type_name -> stockalert.alert.v1.Alert
 	9,  // 11: stockalert.alert.v1.GetTopTriggeredAlertsResponse.alerts:type_name -> stockalert.alert.v1.TopTriggeredAlert
-	92, // 12: stockalert.alert.v1.CreateAlertRequest.conditions:type_name -> google.protobuf.Struct
-	92, // 13: stockalert.alert.v1.CreateAlertRequest.multi_timeframe_params:type_name -> google.protobuf.Struct
-	92, // 14: stockalert.alert.v1.CreateAlertRequest.mixed_timeframe_params:type_name -> google.protobuf.Struct
-	92, // 15: stockalert.alert.v1.CreateAlertRequest.raw_payload:type_name -> google.protobuf.Struct
+	94, // 12: stockalert.alert.v1.CreateAlertRequest.conditions:type_name -> google.protobuf.Struct
+	94, // 13: stockalert.alert.v1.CreateAlertRequest.multi_timeframe_params:type_name -> google.protobuf.Struct
+	94, // 14: stockalert.alert.v1.CreateAlertRequest.mixed_timeframe_params:type_name -> google.protobuf.Struct
+	94, // 15: stockalert.alert.v1.CreateAlertRequest.raw_payload:type_name -> google.protobuf.Struct
 	1,  // 16: stockalert.alert.v1.CreateAlertResponse.alert:type_name -> stockalert.alert.v1.Alert
-	92, // 17: stockalert.alert.v1.UpdateAlertRequest.conditions:type_name -> google.protobuf.Struct
-	92, // 18: stockalert.alert.v1.UpdateAlertRequest.multi_timeframe_params:type_name -> google.protobuf.Struct
-	92, // 19: stockalert.alert.v1.UpdateAlertRequest.mixed_timeframe_params:type_name -> google.protobuf.Struct
-	92, // 20: stockalert.alert.v1.UpdateAlertRequest.raw_payload:type_name -> google.protobuf.Struct
+	94, // 17: stockalert.alert.v1.UpdateAlertRequest.conditions:type_name -> google.protobuf.Struct
+	94, // 18: stockalert.alert.v1.UpdateAlertRequest.multi_timeframe_params:type_name -> google.protobuf.Struct
+	94, // 19: stockalert.alert.v1.UpdateAlertRequest.mixed_timeframe_params:type_name -> google.protobuf.Struct
+	94, // 20: stockalert.alert.v1.UpdateAlertRequest.raw_payload:type_name -> google.protobuf.Struct
 	1,  // 21: stockalert.alert.v1.UpdateAlertResponse.alert:type_name -> stockalert.alert.v1.Alert
-	91, // 22: stockalert.alert.v1.BulkUpdateLastTriggeredRequest.triggers:type_name -> stockalert.alert.v1.BulkUpdateLastTriggeredRequest.AlertTrigger
-	22, // 23: stockalert.alert.v1.GetDashboardStatsResponse.active_alerts_by_timeframe:type_name -> stockalert.alert.v1.DashboardTimeframeBreakdown
-	22, // 24: stockalert.alert.v1.GetDashboardStatsResponse.triggered_today_by_timeframe:type_name -> stockalert.alert.v1.DashboardTimeframeBreakdown
-	22, // 25: stockalert.alert.v1.GetDashboardStatsResponse.triggers_last_7d_by_timeframe:type_name -> stockalert.alert.v1.DashboardTimeframeBreakdown
-	25, // 26: stockalert.alert.v1.GetTriggerCountByDayResponse.rows:type_name -> stockalert.alert.v1.TriggerCountRow
-	93, // 27: stockalert.alert.v1.AuditSummaryRow.last_check:type_name -> google.protobuf.Timestamp
-	93, // 28: stockalert.alert.v1.AuditSummaryRow.first_check:type_name -> google.protobuf.Timestamp
-	28, // 29: stockalert.alert.v1.GetAuditSummaryResponse.rows:type_name -> stockalert.alert.v1.AuditSummaryRow
-	93, // 30: stockalert.alert.v1.AuditHistoryRow.timestamp:type_name -> google.protobuf.Timestamp
-	33, // 31: stockalert.alert.v1.GetAlertHistoryResponse.rows:type_name -> stockalert.alert.v1.AuditHistoryRow
-	93, // 32: stockalert.alert.v1.FailedAlertRow.last_failure:type_name -> google.protobuf.Timestamp
-	93, // 33: stockalert.alert.v1.FailedAlertRow.first_failure:type_name -> google.protobuf.Timestamp
-	36, // 34: stockalert.alert.v1.GetFailedPriceDataResponse.rows:type_name -> stockalert.alert.v1.FailedAlertRow
-	37, // 35: stockalert.alert.v1.GetFailedPriceDataResponse.asset_type_breakdown:type_name -> stockalert.alert.v1.AssetTypeBreakdownRow
-	38, // 36: stockalert.alert.v1.GetFailedPriceDataResponse.exchange_breakdown:type_name -> stockalert.alert.v1.ExchangeBreakdownRow
-	33, // 37: stockalert.alert.v1.GetAuditLogResponse.rows:type_name -> stockalert.alert.v1.AuditHistoryRow
-	33, // 38: stockalert.alert.v1.GetTriggerHistoryByTickerResponse.rows:type_name -> stockalert.alert.v1.AuditHistoryRow
-	47, // 39: stockalert.alert.v1.SearchStocksResponse.results:type_name -> stockalert.alert.v1.StockSearchResult
-	50, // 40: stockalert.alert.v1.Portfolio.pairs:type_name -> stockalert.alert.v1.PortfolioPair
-	51, // 41: stockalert.alert.v1.ListPortfoliosResponse.portfolios:type_name -> stockalert.alert.v1.Portfolio
-	51, // 42: stockalert.alert.v1.GetPortfolioResponse.portfolio:type_name -> stockalert.alert.v1.Portfolio
-	51, // 43: stockalert.alert.v1.CreatePortfolioResponse.portfolio:type_name -> stockalert.alert.v1.Portfolio
-	51, // 44: stockalert.alert.v1.UpdatePortfolioResponse.portfolio:type_name -> stockalert.alert.v1.Portfolio
-	51, // 45: stockalert.alert.v1.AddStocksToPortfolioResponse.portfolio:type_name -> stockalert.alert.v1.Portfolio
-	51, // 46: stockalert.alert.v1.RemoveStocksFromPortfolioResponse.portfolio:type_name -> stockalert.alert.v1.Portfolio
-	51, // 47: stockalert.alert.v1.AddPairToPortfolioResponse.portfolio:type_name -> stockalert.alert.v1.Portfolio
+	93, // 22: stockalert.alert.v1.BulkUpdateLastTriggeredRequest.triggers:type_name -> stockalert.alert.v1.BulkUpdateLastTriggeredRequest.AlertTrigger
+	24, // 23: stockalert.alert.v1.GetDashboardStatsResponse.active_alerts_by_timeframe:type_name -> stockalert.alert.v1.DashboardTimeframeBreakdown
+	24, // 24: stockalert.alert.v1.GetDashboardStatsResponse.triggered_today_by_timeframe:type_name -> stockalert.alert.v1.DashboardTimeframeBreakdown
+	24, // 25: stockalert.alert.v1.GetDashboardStatsResponse.triggers_last_7d_by_timeframe:type_name -> stockalert.alert.v1.DashboardTimeframeBreakdown
+	27, // 26: stockalert.alert.v1.GetTriggerCountByDayResponse.rows:type_name -> stockalert.alert.v1.TriggerCountRow
+	95, // 27: stockalert.alert.v1.AuditSummaryRow.last_check:type_name -> google.protobuf.Timestamp
+	95, // 28: stockalert.alert.v1.AuditSummaryRow.first_check:type_name -> google.protobuf.Timestamp
+	30, // 29: stockalert.alert.v1.GetAuditSummaryResponse.rows:type_name -> stockalert.alert.v1.AuditSummaryRow
+	95, // 30: stockalert.alert.v1.AuditHistoryRow.timestamp:type_name -> google.protobuf.Timestamp
+	35, // 31: stockalert.alert.v1.GetAlertHistoryResponse.rows:type_name -> stockalert.alert.v1.AuditHistoryRow
+	95, // 32: stockalert.alert.v1.FailedAlertRow.last_failure:type_name -> google.protobuf.Timestamp
+	95, // 33: stockalert.alert.v1.FailedAlertRow.first_failure:type_name -> google.protobuf.Timestamp
+	38, // 34: stockalert.alert.v1.GetFailedPriceDataResponse.rows:type_name -> stockalert.alert.v1.FailedAlertRow
+	39, // 35: stockalert.alert.v1.GetFailedPriceDataResponse.asset_type_breakdown:type_name -> stockalert.alert.v1.AssetTypeBreakdownRow
+	40, // 36: stockalert.alert.v1.GetFailedPriceDataResponse.exchange_breakdown:type_name -> stockalert.alert.v1.ExchangeBreakdownRow
+	35, // 37: stockalert.alert.v1.GetAuditLogResponse.rows:type_name -> stockalert.alert.v1.AuditHistoryRow
+	35, // 38: stockalert.alert.v1.GetTriggerHistoryByTickerResponse.rows:type_name -> stockalert.alert.v1.AuditHistoryRow
+	49, // 39: stockalert.alert.v1.SearchStocksResponse.results:type_name -> stockalert.alert.v1.StockSearchResult
+	52, // 40: stockalert.alert.v1.Portfolio.pairs:type_name -> stockalert.alert.v1.PortfolioPair
+	53, // 41: stockalert.alert.v1.ListPortfoliosResponse.portfolios:type_name -> stockalert.alert.v1.Portfolio
+	53, // 42: stockalert.alert.v1.GetPortfolioResponse.portfolio:type_name -> stockalert.alert.v1.Portfolio
+	53, // 43: stockalert.alert.v1.CreatePortfolioResponse.portfolio:type_name -> stockalert.alert.v1.Portfolio
+	53, // 44: stockalert.alert.v1.UpdatePortfolioResponse.portfolio:type_name -> stockalert.alert.v1.Portfolio
+	53, // 45: stockalert.alert.v1.AddStocksToPortfolioResponse.portfolio:type_name -> stockalert.alert.v1.Portfolio
+	53, // 46: stockalert.alert.v1.RemoveStocksFromPortfolioResponse.portfolio:type_name -> stockalert.alert.v1.Portfolio
+	53, // 47: stockalert.alert.v1.AddPairToPortfolioResponse.portfolio:type_name -> stockalert.alert.v1.Portfolio
 	0,  // 48: stockalert.alert.v1.ImportPortfolioCsvRequest.mode:type_name -> stockalert.alert.v1.PortfolioImportMode
-	67, // 49: stockalert.alert.v1.ImportPortfolioCsvRequest.rows:type_name -> stockalert.alert.v1.PortfolioImportRow
-	51, // 50: stockalert.alert.v1.ImportPortfolioCsvResponse.portfolio:type_name -> stockalert.alert.v1.Portfolio
-	70, // 51: stockalert.alert.v1.ImportPortfolioCsvResponse.summary:type_name -> stockalert.alert.v1.ImportPortfolioCsvSummary
-	68, // 52: stockalert.alert.v1.ImportPortfolioCsvResponse.errors:type_name -> stockalert.alert.v1.PortfolioImportRowError
-	51, // 53: stockalert.alert.v1.RemovePairFromPortfolioResponse.portfolio:type_name -> stockalert.alert.v1.Portfolio
-	74, // 54: stockalert.alert.v1.ListCopy.pairs:type_name -> stockalert.alert.v1.ListCopyPair
-	75, // 55: stockalert.alert.v1.ReplaceListsRequest.lists:type_name -> stockalert.alert.v1.ListCopy
-	77, // 56: stockalert.alert.v1.ReplaceListsResponse.refused:type_name -> stockalert.alert.v1.RefusedList
-	80, // 57: stockalert.alert.v1.GetListDigestsResponse.lists:type_name -> stockalert.alert.v1.ListDigest
-	89, // 58: stockalert.alert.v1.GetSignalPerformanceResponse.per_alert:type_name -> stockalert.alert.v1.SignalPerformanceAlert
-	93, // 59: stockalert.alert.v1.BulkUpdateLastTriggeredRequest.AlertTrigger.last_triggered:type_name -> google.protobuf.Timestamp
+	69, // 49: stockalert.alert.v1.ImportPortfolioCsvRequest.rows:type_name -> stockalert.alert.v1.PortfolioImportRow
+	53, // 50: stockalert.alert.v1.ImportPortfolioCsvResponse.portfolio:type_name -> stockalert.alert.v1.Portfolio
+	72, // 51: stockalert.alert.v1.ImportPortfolioCsvResponse.summary:type_name -> stockalert.alert.v1.ImportPortfolioCsvSummary
+	70, // 52: stockalert.alert.v1.ImportPortfolioCsvResponse.errors:type_name -> stockalert.alert.v1.PortfolioImportRowError
+	53, // 53: stockalert.alert.v1.RemovePairFromPortfolioResponse.portfolio:type_name -> stockalert.alert.v1.Portfolio
+	76, // 54: stockalert.alert.v1.ListCopy.pairs:type_name -> stockalert.alert.v1.ListCopyPair
+	77, // 55: stockalert.alert.v1.ReplaceListsRequest.lists:type_name -> stockalert.alert.v1.ListCopy
+	79, // 56: stockalert.alert.v1.ReplaceListsResponse.refused:type_name -> stockalert.alert.v1.RefusedList
+	82, // 57: stockalert.alert.v1.GetListDigestsResponse.lists:type_name -> stockalert.alert.v1.ListDigest
+	91, // 58: stockalert.alert.v1.GetSignalPerformanceResponse.per_alert:type_name -> stockalert.alert.v1.SignalPerformanceAlert
+	95, // 59: stockalert.alert.v1.BulkUpdateLastTriggeredRequest.AlertTrigger.last_triggered:type_name -> google.protobuf.Timestamp
 	2,  // 60: stockalert.alert.v1.AlertService.ListAlerts:input_type -> stockalert.alert.v1.ListAlertsRequest
 	4,  // 61: stockalert.alert.v1.AlertService.SearchAlertsStream:input_type -> stockalert.alert.v1.SearchAlertsStreamRequest
 	6,  // 62: stockalert.alert.v1.AlertService.GetAlert:input_type -> stockalert.alert.v1.GetAlertRequest
@@ -6986,70 +7143,72 @@ var file_alert_v1_alert_proto_depIdxs = []int32{
 	13, // 65: stockalert.alert.v1.AlertService.UpdateAlert:input_type -> stockalert.alert.v1.UpdateAlertRequest
 	15, // 66: stockalert.alert.v1.AlertService.DeleteAlert:input_type -> stockalert.alert.v1.DeleteAlertRequest
 	17, // 67: stockalert.alert.v1.AlertService.BulkDeleteAlerts:input_type -> stockalert.alert.v1.BulkDeleteAlertsRequest
-	19, // 68: stockalert.alert.v1.AlertService.BulkUpdateLastTriggered:input_type -> stockalert.alert.v1.BulkUpdateLastTriggeredRequest
-	21, // 69: stockalert.alert.v1.AlertService.GetDashboardStats:input_type -> stockalert.alert.v1.GetDashboardStatsRequest
-	24, // 70: stockalert.alert.v1.AlertService.GetTriggerCountByDay:input_type -> stockalert.alert.v1.GetTriggerCountByDayRequest
-	27, // 71: stockalert.alert.v1.AlertService.GetAuditSummary:input_type -> stockalert.alert.v1.GetAuditSummaryRequest
-	30, // 72: stockalert.alert.v1.AlertService.GetPerformanceMetrics:input_type -> stockalert.alert.v1.GetPerformanceMetricsRequest
-	32, // 73: stockalert.alert.v1.AlertService.GetAlertHistory:input_type -> stockalert.alert.v1.GetAlertHistoryRequest
-	35, // 74: stockalert.alert.v1.AlertService.GetFailedPriceData:input_type -> stockalert.alert.v1.GetFailedPriceDataRequest
-	40, // 75: stockalert.alert.v1.AlertService.GetAuditLog:input_type -> stockalert.alert.v1.GetAuditLogRequest
-	42, // 76: stockalert.alert.v1.AlertService.ClearAuditData:input_type -> stockalert.alert.v1.ClearAuditDataRequest
-	44, // 77: stockalert.alert.v1.AlertService.GetTriggerHistoryByTicker:input_type -> stockalert.alert.v1.GetTriggerHistoryByTickerRequest
-	46, // 78: stockalert.alert.v1.AlertService.SearchStocks:input_type -> stockalert.alert.v1.SearchStocksRequest
-	49, // 79: stockalert.alert.v1.AlertService.ListPortfolios:input_type -> stockalert.alert.v1.ListPortfoliosRequest
-	53, // 80: stockalert.alert.v1.AlertService.GetPortfolio:input_type -> stockalert.alert.v1.GetPortfolioRequest
-	55, // 81: stockalert.alert.v1.AlertService.CreatePortfolio:input_type -> stockalert.alert.v1.CreatePortfolioRequest
-	57, // 82: stockalert.alert.v1.AlertService.UpdatePortfolio:input_type -> stockalert.alert.v1.UpdatePortfolioRequest
-	59, // 83: stockalert.alert.v1.AlertService.DeletePortfolio:input_type -> stockalert.alert.v1.DeletePortfolioRequest
-	61, // 84: stockalert.alert.v1.AlertService.AddStocksToPortfolio:input_type -> stockalert.alert.v1.AddStocksToPortfolioRequest
-	63, // 85: stockalert.alert.v1.AlertService.RemoveStocksFromPortfolio:input_type -> stockalert.alert.v1.RemoveStocksFromPortfolioRequest
-	65, // 86: stockalert.alert.v1.AlertService.AddPairToPortfolio:input_type -> stockalert.alert.v1.AddPairToPortfolioRequest
-	69, // 87: stockalert.alert.v1.AlertService.ImportPortfolioCsv:input_type -> stockalert.alert.v1.ImportPortfolioCsvRequest
-	72, // 88: stockalert.alert.v1.AlertService.RemovePairFromPortfolio:input_type -> stockalert.alert.v1.RemovePairFromPortfolioRequest
-	76, // 89: stockalert.alert.v1.AlertService.ReplaceLists:input_type -> stockalert.alert.v1.ReplaceListsRequest
-	79, // 90: stockalert.alert.v1.AlertService.GetListDigests:input_type -> stockalert.alert.v1.GetListDigestsRequest
-	82, // 91: stockalert.alert.v1.AlertService.SetListWebhook:input_type -> stockalert.alert.v1.SetListWebhookRequest
-	84, // 92: stockalert.alert.v1.AlertService.AdoptPortfolios:input_type -> stockalert.alert.v1.AdoptPortfoliosRequest
-	86, // 93: stockalert.alert.v1.AlertService.EvaluateExchange:input_type -> stockalert.alert.v1.EvaluateExchangeRequest
-	88, // 94: stockalert.alert.v1.AlertService.GetSignalPerformance:input_type -> stockalert.alert.v1.GetSignalPerformanceRequest
-	3,  // 95: stockalert.alert.v1.AlertService.ListAlerts:output_type -> stockalert.alert.v1.ListAlertsResponse
-	5,  // 96: stockalert.alert.v1.AlertService.SearchAlertsStream:output_type -> stockalert.alert.v1.SearchAlertsStreamChunk
-	7,  // 97: stockalert.alert.v1.AlertService.GetAlert:output_type -> stockalert.alert.v1.GetAlertResponse
-	10, // 98: stockalert.alert.v1.AlertService.GetTopTriggeredAlerts:output_type -> stockalert.alert.v1.GetTopTriggeredAlertsResponse
-	12, // 99: stockalert.alert.v1.AlertService.CreateAlert:output_type -> stockalert.alert.v1.CreateAlertResponse
-	14, // 100: stockalert.alert.v1.AlertService.UpdateAlert:output_type -> stockalert.alert.v1.UpdateAlertResponse
-	16, // 101: stockalert.alert.v1.AlertService.DeleteAlert:output_type -> stockalert.alert.v1.DeleteAlertResponse
-	18, // 102: stockalert.alert.v1.AlertService.BulkDeleteAlerts:output_type -> stockalert.alert.v1.BulkDeleteAlertsResponse
-	20, // 103: stockalert.alert.v1.AlertService.BulkUpdateLastTriggered:output_type -> stockalert.alert.v1.BulkUpdateLastTriggeredResponse
-	23, // 104: stockalert.alert.v1.AlertService.GetDashboardStats:output_type -> stockalert.alert.v1.GetDashboardStatsResponse
-	26, // 105: stockalert.alert.v1.AlertService.GetTriggerCountByDay:output_type -> stockalert.alert.v1.GetTriggerCountByDayResponse
-	29, // 106: stockalert.alert.v1.AlertService.GetAuditSummary:output_type -> stockalert.alert.v1.GetAuditSummaryResponse
-	31, // 107: stockalert.alert.v1.AlertService.GetPerformanceMetrics:output_type -> stockalert.alert.v1.GetPerformanceMetricsResponse
-	34, // 108: stockalert.alert.v1.AlertService.GetAlertHistory:output_type -> stockalert.alert.v1.GetAlertHistoryResponse
-	39, // 109: stockalert.alert.v1.AlertService.GetFailedPriceData:output_type -> stockalert.alert.v1.GetFailedPriceDataResponse
-	41, // 110: stockalert.alert.v1.AlertService.GetAuditLog:output_type -> stockalert.alert.v1.GetAuditLogResponse
-	43, // 111: stockalert.alert.v1.AlertService.ClearAuditData:output_type -> stockalert.alert.v1.ClearAuditDataResponse
-	45, // 112: stockalert.alert.v1.AlertService.GetTriggerHistoryByTicker:output_type -> stockalert.alert.v1.GetTriggerHistoryByTickerResponse
-	48, // 113: stockalert.alert.v1.AlertService.SearchStocks:output_type -> stockalert.alert.v1.SearchStocksResponse
-	52, // 114: stockalert.alert.v1.AlertService.ListPortfolios:output_type -> stockalert.alert.v1.ListPortfoliosResponse
-	54, // 115: stockalert.alert.v1.AlertService.GetPortfolio:output_type -> stockalert.alert.v1.GetPortfolioResponse
-	56, // 116: stockalert.alert.v1.AlertService.CreatePortfolio:output_type -> stockalert.alert.v1.CreatePortfolioResponse
-	58, // 117: stockalert.alert.v1.AlertService.UpdatePortfolio:output_type -> stockalert.alert.v1.UpdatePortfolioResponse
-	60, // 118: stockalert.alert.v1.AlertService.DeletePortfolio:output_type -> stockalert.alert.v1.DeletePortfolioResponse
-	62, // 119: stockalert.alert.v1.AlertService.AddStocksToPortfolio:output_type -> stockalert.alert.v1.AddStocksToPortfolioResponse
-	64, // 120: stockalert.alert.v1.AlertService.RemoveStocksFromPortfolio:output_type -> stockalert.alert.v1.RemoveStocksFromPortfolioResponse
-	66, // 121: stockalert.alert.v1.AlertService.AddPairToPortfolio:output_type -> stockalert.alert.v1.AddPairToPortfolioResponse
-	71, // 122: stockalert.alert.v1.AlertService.ImportPortfolioCsv:output_type -> stockalert.alert.v1.ImportPortfolioCsvResponse
-	73, // 123: stockalert.alert.v1.AlertService.RemovePairFromPortfolio:output_type -> stockalert.alert.v1.RemovePairFromPortfolioResponse
-	78, // 124: stockalert.alert.v1.AlertService.ReplaceLists:output_type -> stockalert.alert.v1.ReplaceListsResponse
-	81, // 125: stockalert.alert.v1.AlertService.GetListDigests:output_type -> stockalert.alert.v1.GetListDigestsResponse
-	83, // 126: stockalert.alert.v1.AlertService.SetListWebhook:output_type -> stockalert.alert.v1.SetListWebhookResponse
-	85, // 127: stockalert.alert.v1.AlertService.AdoptPortfolios:output_type -> stockalert.alert.v1.AdoptPortfoliosResponse
-	87, // 128: stockalert.alert.v1.AlertService.EvaluateExchange:output_type -> stockalert.alert.v1.EvaluateExchangeResponse
-	90, // 129: stockalert.alert.v1.AlertService.GetSignalPerformance:output_type -> stockalert.alert.v1.GetSignalPerformanceResponse
-	95, // [95:130] is the sub-list for method output_type
-	60, // [60:95] is the sub-list for method input_type
+	19, // 68: stockalert.alert.v1.AlertService.SetAlertsPaused:input_type -> stockalert.alert.v1.SetAlertsPausedRequest
+	21, // 69: stockalert.alert.v1.AlertService.BulkUpdateLastTriggered:input_type -> stockalert.alert.v1.BulkUpdateLastTriggeredRequest
+	23, // 70: stockalert.alert.v1.AlertService.GetDashboardStats:input_type -> stockalert.alert.v1.GetDashboardStatsRequest
+	26, // 71: stockalert.alert.v1.AlertService.GetTriggerCountByDay:input_type -> stockalert.alert.v1.GetTriggerCountByDayRequest
+	29, // 72: stockalert.alert.v1.AlertService.GetAuditSummary:input_type -> stockalert.alert.v1.GetAuditSummaryRequest
+	32, // 73: stockalert.alert.v1.AlertService.GetPerformanceMetrics:input_type -> stockalert.alert.v1.GetPerformanceMetricsRequest
+	34, // 74: stockalert.alert.v1.AlertService.GetAlertHistory:input_type -> stockalert.alert.v1.GetAlertHistoryRequest
+	37, // 75: stockalert.alert.v1.AlertService.GetFailedPriceData:input_type -> stockalert.alert.v1.GetFailedPriceDataRequest
+	42, // 76: stockalert.alert.v1.AlertService.GetAuditLog:input_type -> stockalert.alert.v1.GetAuditLogRequest
+	44, // 77: stockalert.alert.v1.AlertService.ClearAuditData:input_type -> stockalert.alert.v1.ClearAuditDataRequest
+	46, // 78: stockalert.alert.v1.AlertService.GetTriggerHistoryByTicker:input_type -> stockalert.alert.v1.GetTriggerHistoryByTickerRequest
+	48, // 79: stockalert.alert.v1.AlertService.SearchStocks:input_type -> stockalert.alert.v1.SearchStocksRequest
+	51, // 80: stockalert.alert.v1.AlertService.ListPortfolios:input_type -> stockalert.alert.v1.ListPortfoliosRequest
+	55, // 81: stockalert.alert.v1.AlertService.GetPortfolio:input_type -> stockalert.alert.v1.GetPortfolioRequest
+	57, // 82: stockalert.alert.v1.AlertService.CreatePortfolio:input_type -> stockalert.alert.v1.CreatePortfolioRequest
+	59, // 83: stockalert.alert.v1.AlertService.UpdatePortfolio:input_type -> stockalert.alert.v1.UpdatePortfolioRequest
+	61, // 84: stockalert.alert.v1.AlertService.DeletePortfolio:input_type -> stockalert.alert.v1.DeletePortfolioRequest
+	63, // 85: stockalert.alert.v1.AlertService.AddStocksToPortfolio:input_type -> stockalert.alert.v1.AddStocksToPortfolioRequest
+	65, // 86: stockalert.alert.v1.AlertService.RemoveStocksFromPortfolio:input_type -> stockalert.alert.v1.RemoveStocksFromPortfolioRequest
+	67, // 87: stockalert.alert.v1.AlertService.AddPairToPortfolio:input_type -> stockalert.alert.v1.AddPairToPortfolioRequest
+	71, // 88: stockalert.alert.v1.AlertService.ImportPortfolioCsv:input_type -> stockalert.alert.v1.ImportPortfolioCsvRequest
+	74, // 89: stockalert.alert.v1.AlertService.RemovePairFromPortfolio:input_type -> stockalert.alert.v1.RemovePairFromPortfolioRequest
+	78, // 90: stockalert.alert.v1.AlertService.ReplaceLists:input_type -> stockalert.alert.v1.ReplaceListsRequest
+	81, // 91: stockalert.alert.v1.AlertService.GetListDigests:input_type -> stockalert.alert.v1.GetListDigestsRequest
+	84, // 92: stockalert.alert.v1.AlertService.SetListWebhook:input_type -> stockalert.alert.v1.SetListWebhookRequest
+	86, // 93: stockalert.alert.v1.AlertService.AdoptPortfolios:input_type -> stockalert.alert.v1.AdoptPortfoliosRequest
+	88, // 94: stockalert.alert.v1.AlertService.EvaluateExchange:input_type -> stockalert.alert.v1.EvaluateExchangeRequest
+	90, // 95: stockalert.alert.v1.AlertService.GetSignalPerformance:input_type -> stockalert.alert.v1.GetSignalPerformanceRequest
+	3,  // 96: stockalert.alert.v1.AlertService.ListAlerts:output_type -> stockalert.alert.v1.ListAlertsResponse
+	5,  // 97: stockalert.alert.v1.AlertService.SearchAlertsStream:output_type -> stockalert.alert.v1.SearchAlertsStreamChunk
+	7,  // 98: stockalert.alert.v1.AlertService.GetAlert:output_type -> stockalert.alert.v1.GetAlertResponse
+	10, // 99: stockalert.alert.v1.AlertService.GetTopTriggeredAlerts:output_type -> stockalert.alert.v1.GetTopTriggeredAlertsResponse
+	12, // 100: stockalert.alert.v1.AlertService.CreateAlert:output_type -> stockalert.alert.v1.CreateAlertResponse
+	14, // 101: stockalert.alert.v1.AlertService.UpdateAlert:output_type -> stockalert.alert.v1.UpdateAlertResponse
+	16, // 102: stockalert.alert.v1.AlertService.DeleteAlert:output_type -> stockalert.alert.v1.DeleteAlertResponse
+	18, // 103: stockalert.alert.v1.AlertService.BulkDeleteAlerts:output_type -> stockalert.alert.v1.BulkDeleteAlertsResponse
+	20, // 104: stockalert.alert.v1.AlertService.SetAlertsPaused:output_type -> stockalert.alert.v1.SetAlertsPausedResponse
+	22, // 105: stockalert.alert.v1.AlertService.BulkUpdateLastTriggered:output_type -> stockalert.alert.v1.BulkUpdateLastTriggeredResponse
+	25, // 106: stockalert.alert.v1.AlertService.GetDashboardStats:output_type -> stockalert.alert.v1.GetDashboardStatsResponse
+	28, // 107: stockalert.alert.v1.AlertService.GetTriggerCountByDay:output_type -> stockalert.alert.v1.GetTriggerCountByDayResponse
+	31, // 108: stockalert.alert.v1.AlertService.GetAuditSummary:output_type -> stockalert.alert.v1.GetAuditSummaryResponse
+	33, // 109: stockalert.alert.v1.AlertService.GetPerformanceMetrics:output_type -> stockalert.alert.v1.GetPerformanceMetricsResponse
+	36, // 110: stockalert.alert.v1.AlertService.GetAlertHistory:output_type -> stockalert.alert.v1.GetAlertHistoryResponse
+	41, // 111: stockalert.alert.v1.AlertService.GetFailedPriceData:output_type -> stockalert.alert.v1.GetFailedPriceDataResponse
+	43, // 112: stockalert.alert.v1.AlertService.GetAuditLog:output_type -> stockalert.alert.v1.GetAuditLogResponse
+	45, // 113: stockalert.alert.v1.AlertService.ClearAuditData:output_type -> stockalert.alert.v1.ClearAuditDataResponse
+	47, // 114: stockalert.alert.v1.AlertService.GetTriggerHistoryByTicker:output_type -> stockalert.alert.v1.GetTriggerHistoryByTickerResponse
+	50, // 115: stockalert.alert.v1.AlertService.SearchStocks:output_type -> stockalert.alert.v1.SearchStocksResponse
+	54, // 116: stockalert.alert.v1.AlertService.ListPortfolios:output_type -> stockalert.alert.v1.ListPortfoliosResponse
+	56, // 117: stockalert.alert.v1.AlertService.GetPortfolio:output_type -> stockalert.alert.v1.GetPortfolioResponse
+	58, // 118: stockalert.alert.v1.AlertService.CreatePortfolio:output_type -> stockalert.alert.v1.CreatePortfolioResponse
+	60, // 119: stockalert.alert.v1.AlertService.UpdatePortfolio:output_type -> stockalert.alert.v1.UpdatePortfolioResponse
+	62, // 120: stockalert.alert.v1.AlertService.DeletePortfolio:output_type -> stockalert.alert.v1.DeletePortfolioResponse
+	64, // 121: stockalert.alert.v1.AlertService.AddStocksToPortfolio:output_type -> stockalert.alert.v1.AddStocksToPortfolioResponse
+	66, // 122: stockalert.alert.v1.AlertService.RemoveStocksFromPortfolio:output_type -> stockalert.alert.v1.RemoveStocksFromPortfolioResponse
+	68, // 123: stockalert.alert.v1.AlertService.AddPairToPortfolio:output_type -> stockalert.alert.v1.AddPairToPortfolioResponse
+	73, // 124: stockalert.alert.v1.AlertService.ImportPortfolioCsv:output_type -> stockalert.alert.v1.ImportPortfolioCsvResponse
+	75, // 125: stockalert.alert.v1.AlertService.RemovePairFromPortfolio:output_type -> stockalert.alert.v1.RemovePairFromPortfolioResponse
+	80, // 126: stockalert.alert.v1.AlertService.ReplaceLists:output_type -> stockalert.alert.v1.ReplaceListsResponse
+	83, // 127: stockalert.alert.v1.AlertService.GetListDigests:output_type -> stockalert.alert.v1.GetListDigestsResponse
+	85, // 128: stockalert.alert.v1.AlertService.SetListWebhook:output_type -> stockalert.alert.v1.SetListWebhookResponse
+	87, // 129: stockalert.alert.v1.AlertService.AdoptPortfolios:output_type -> stockalert.alert.v1.AdoptPortfoliosResponse
+	89, // 130: stockalert.alert.v1.AlertService.EvaluateExchange:output_type -> stockalert.alert.v1.EvaluateExchangeResponse
+	92, // 131: stockalert.alert.v1.AlertService.GetSignalPerformance:output_type -> stockalert.alert.v1.GetSignalPerformanceResponse
+	96, // [96:132] is the sub-list for method output_type
+	60, // [60:96] is the sub-list for method input_type
 	60, // [60:60] is the sub-list for extension type_name
 	60, // [60:60] is the sub-list for extension extendee
 	0,  // [0:60] is the sub-list for field type_name
@@ -7067,7 +7226,7 @@ func file_alert_v1_alert_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_alert_v1_alert_proto_rawDesc), len(file_alert_v1_alert_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   91,
+			NumMessages:   93,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

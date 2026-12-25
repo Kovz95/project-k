@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -53,10 +54,12 @@ type alertSearchFilters struct {
 	etfFocuses      []string
 	etfNiches       []string
 	tickers         []string
+	// "paused" or "running"; "" = both (pausedFilterOf).
+	pausedFilter string
 }
 
 func (f alertSearchFilters) any() bool {
-	if f.search != "" || f.triggeredFilter != "" || f.conditionSearch != "" {
+	if f.search != "" || f.triggeredFilter != "" || f.conditionSearch != "" || f.pausedFilter != "" {
 		return true
 	}
 	for _, s := range [][]string{
@@ -84,6 +87,7 @@ func (f alertSearchFilters) searchParams(lim, off int32, sort alertSort) db.Sear
 		TriggeredFilter:      f.triggeredFilter,
 		TriggeredSince:       f.triggeredSince,
 		ConditionSearch:      f.conditionSearch,
+		PausedFilter:         f.pausedFilter,
 		FilterAssetTypes:     f.assetTypes,
 		FilterEconomies:      f.economies,
 		FilterSectors:        f.sectors,
@@ -110,6 +114,7 @@ func (f alertSearchFilters) countParams() db.CountSearchAlertsParams {
 		TriggeredFilter:      f.triggeredFilter,
 		TriggeredSince:       f.triggeredSince,
 		ConditionSearch:      f.conditionSearch,
+		PausedFilter:         f.pausedFilter,
 		FilterAssetTypes:     f.assetTypes,
 		FilterEconomies:      f.economies,
 		FilterSectors:        f.sectors,
@@ -146,6 +151,7 @@ func filtersFromListRequest(req *alertv1.ListAlertsRequest) alertSearchFilters {
 		etfFocuses:      nonNilStrings(req.GetEtfFocuses()),
 		etfNiches:       nonNilStrings(req.GetEtfNiches()),
 		tickers:         nonNilStrings(req.GetTickers()),
+		pausedFilter:    pausedFilterOf(req.GetPausedFilter()),
 	}
 }
 
@@ -170,6 +176,7 @@ func filtersFromStreamRequest(req *alertv1.SearchAlertsStreamRequest) alertSearc
 		etfFocuses:      nonNilStrings(req.GetEtfFocuses()),
 		etfNiches:       nonNilStrings(req.GetEtfNiches()),
 		tickers:         nonNilStrings(req.GetTickers()),
+		pausedFilter:    pausedFilterOf(req.GetPausedFilter()),
 	}
 }
 
@@ -450,6 +457,96 @@ func (s *Server) DeleteAlert(ctx context.Context, req *alertv1.DeleteAlertReques
 	return &alertv1.DeleteAlertResponse{}, nil
 }
 
+// pausedFilterOf reads a request's paused_filter: "paused", "running", or ""
+// (both) for anything else, so an unknown word never hides alerts.
+func pausedFilterOf(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "paused":
+		return "paused"
+	case "running":
+		return "running"
+	}
+	return ""
+}
+
+// maxPauseIDs bounds one SetAlertsPaused call.
+const maxPauseIDs = 5000
+
+// SetAlertsPaused pauses or resumes the alerts named. A paused alert keeps its
+// definition and history; the checker doesn't load it (the scheduler's alert
+// query), so nothing is evaluated or sent until it is resumed. An id that
+// names no alert is answered in not_found, and changes nothing else.
+func (s *Server) SetAlertsPaused(ctx context.Context, req *alertv1.SetAlertsPausedRequest) (*alertv1.SetAlertsPausedResponse, error) {
+	ids := req.GetAlertIds()
+	if len(ids) == 0 {
+		return &alertv1.SetAlertsPausedResponse{}, nil
+	}
+	if len(ids) > maxPauseIDs {
+		return nil, status.Errorf(codes.InvalidArgument, "at most %d alerts in one call (got %d)", maxPauseIDs, len(ids))
+	}
+	uuids, asked, err := pauseIDs(ids)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "failed to acquire connection: %v", err)
+	}
+	defer conn.Release()
+
+	q := db.New(conn)
+	existing, err := q.ExistingAlertIDs(ctx, uuids)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "failed to read alerts: %v", err)
+	}
+	found := make([]string, 0, len(existing))
+	for _, u := range existing {
+		found = append(found, uuidToString(u))
+	}
+	changed, err := q.SetAlertsPaused(ctx, db.SetAlertsPausedParams{Paused: req.GetPaused(), AlertIds: uuids})
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "failed to set paused: %v", err)
+	}
+	return &alertv1.SetAlertsPausedResponse{ChangedCount: int32(changed), NotFound: missingIDs(asked, found)}, nil
+}
+
+// pauseIDs parses a request's ids, each once, in the order asked. One that
+// isn't a UUID refuses the whole call: nothing is half done.
+func pauseIDs(ids []string) (uuids []pgtype.UUID, asked []string, err error) {
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		u, perr := parseUUID(id)
+		if perr != nil {
+			return nil, nil, fmt.Errorf("invalid alert_id %q: %v", id, perr)
+		}
+		key := uuidToString(u)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		uuids = append(uuids, u)
+		asked = append(asked, key)
+	}
+	return uuids, asked, nil
+}
+
+// missingIDs returns the asked ids that aren't among the found ones, in the
+// order asked.
+func missingIDs(asked, found []string) []string {
+	have := make(map[string]bool, len(found))
+	for _, id := range found {
+		have[id] = true
+	}
+	var out []string
+	for _, id := range asked {
+		if !have[id] {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 func (s *Server) BulkDeleteAlerts(ctx context.Context, req *alertv1.BulkDeleteAlertsRequest) (*alertv1.BulkDeleteAlertsResponse, error) {
 	if len(req.GetAlertIds()) == 0 {
 		return &alertv1.BulkDeleteAlertsResponse{DeletedCount: 0}, nil
@@ -542,6 +639,7 @@ func dbAlertToProto(a db.Alert) *alertv1.Alert {
 		Ratio:            a.Ratio.String,
 		IsRatio:          a.IsRatio.Bool,
 		TriggerOnChange:  a.TriggerOnChange,
+		Paused:           a.Paused,
 	}
 
 	if a.LastTriggered.Valid {

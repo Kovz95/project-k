@@ -165,6 +165,19 @@ Envoy fronts all four on **:8081** and routes by proto path prefix.
 | **InboxService** | `stockalert.inbox.v1` | `/stockalert.inbox.v1.InboxService/` | In-app alert channels: channel CRUD/reorder, economy route matrix, additive rules, feed (keyset paging), unread counts + read state, starring (`StarNotification`, the Starred view), routing preview, test message, import from Discord, and the live `StreamNotifications` stream (Envoy routes it with no timeout). **Hosted by the discord_service binary** (no container of its own); it also runs the retention cleanup (`INBOX_RETENTION_DAYS`). See "In-app alert channels" below. |
 | **SchedulerService** | `stockalert.scheduler.v1` | `/stockalert.scheduler.v1.SchedulerService/` | `GetSchedulerStatus`, `GetExchangeSchedule`, `Start/StopScheduler`, `RunExchangeJob`, `ListQueueTasks`. Talks to Asynq (Redis) + Postgres. |
 
+**A paused alert** (migration 034, `alerts.paused`): kept with its definition and history, and never loaded for
+checking. The one query the worker and `EvaluateExchange` load alerts with (`ListAlertsByExchangeAndTimeframes`)
+leaves it out, so it has no evaluation, audit row, Discord message, Inbox card or signal fire.
+- `AlertService.SetAlertsPaused {alert_ids, paused}` is the only writer: `CreateAlert` makes a running alert and
+  `UpdateAlert` leaves the state alone. It doesn't move `updated_at` (the lists sort by it) and answers the ids that
+  name no alert in `not_found`.
+- `ListAlerts` / `SearchAlertsStream` take `paused_filter` (`paused`, `running`; anything else is both).
+- The dashboard's `active_alerts` (and its split by timeframe) and the schedule's per-exchange alert counts leave
+  paused alerts out; `paused_alerts` counts them.
+- Hourly prices are still kept for a paused alert's ticker (`ListAlertsByExchange`, the hourly need), so a resumed
+  alert reads whole bars at once. A new query that loads alerts to evaluate them needs `AND NOT paused`.
+- Tests: `TestAlertPauseIntegration` (`apps/grpc/alert_service/pause_integration_test.go`, in `stockalert-ci.yml`).
+
 **Verifying gRPC directly** (Envoy has no server reflection — pass the proto):
 ```bash
 grpcurl -import-path proto -proto scheduler/v1/scheduler.proto \

@@ -289,7 +289,7 @@ export const INSTRUCTIONS = [
   "A list too long for one call, or a run over a few minutes, goes through start_job, then job_status and job_result.",
   "Ranks and signals: daily_ranks, direction_ranks, signal_performance and breadth. Events and fundamentals: earnings_calendar, earnings_history, fundamentals, dividends, short_interest. Context for a position: liquidity (dollar volume, for sizing), yield_sensitivity (how it moves with rates), seasonality, event_returns (how it has moved around its earnings, ex-dividend dates or macro prints), macro_regimes (how it has done while rates, the curve, inflation or credit were in each state), rs_ratings and macro_series; metric_pair and formula_series read a ratio or a spread of stored series; cohort_backtest says how a group did after a day, and quintile_backtest what sorting names on a metric would have earned. The person's own lists: book (the long/short Book) and saved_lists (the saved lists, each a basket on the research pages and a portfolio in the alert app).",
   "What the site has kept: alert_history (which alerts fired), nightly_hits (what the Nightly Screens found on a night; run_screen runs one now and reads everything that passes, saving nothing), setups_log (the month-end setups as logged), vs_models (your rankings against the models), harsi_setup (your HARSI pullback read on a stock or a pair), basket_index (a saved list as one index) and tags (your own tags and classification changes). Before trusting a number that looks stale: data_health (how fresh and whole the data is) and alert_monitoring (whether the alert checker ran); listings says what the alert database lists.",
-  "Tickers are the site's own spellings: search_symbols finds them. Most tools only read. The ones that change something (create_alerts, edit_alert, delete_alerts, save_nightly_scan, set_nightly_scan, delete_nightly_scan, edit_list, save_list, delete_list, save_daily_ranks_list, mark_inbox, set_signal_read, run_now, and the pages' own saves: set_tag, set_classification, add_chart_note, exclude_names, book_snapshot, save_scan_setup, save_ranking_template, log_setup) are there only when the connection was allowed to make changes: say what will change before calling one, and never delete without the person asking for it.",
+  "Tickers are the site's own spellings: search_symbols finds them. Most tools only read. The ones that change something (create_alerts, edit_alert, delete_alerts, save_nightly_scan, set_nightly_scan, delete_nightly_scan, edit_list, save_list, delete_list, save_daily_ranks_list, pause_alerts, mark_inbox, set_signal_read, run_now, and the pages' own saves: set_tag, set_classification, add_chart_note, exclude_names, book_snapshot, save_scan_setup, save_ranking_template, log_setup) are there only when the connection was allowed to make changes: say what will change before calling one, and never delete without the person asking for it.",
 ].join(" ");
 
 // ─── The tools ───────────────────────────────────────────────────────────────
@@ -787,17 +787,18 @@ export function buildTools(d: ToolDeps): ToolDef[] {
 
   tool("list_alerts", {
     title: "Saved alerts",
-    description: "The alerts saved on the site, 50 a page: name, stock or pair, timeframe, conditions and when each last fired. `search` matches an alert's name or ticker.",
-    inputSchema: { search: z.string().max(80).optional(), timeframes: z.array(z.string().max(10)).max(6).optional(), page: z.number().int().min(1).max(1000).default(1) },
+    description: "The alerts saved on the site, 50 a page: name, stock or pair, timeframe, conditions, when each last fired, and `paused: true` on one that is kept but not checked. `search` matches an alert's name or ticker; `state` keeps the paused ones or the running ones.",
+    inputSchema: { search: z.string().max(80).optional(), timeframes: z.array(z.string().max(10)).max(6).optional(), state: z.enum(["paused", "running"]).optional(), page: z.number().int().min(1).max(1000).default(1) },
     annotations: { ...READ_ONLY, title: "Saved alerts" },
-  }, (async (a: { search?: string; timeframes?: string[]; page: number }, ctx: Ctx) => {
+  }, (async (a: { search?: string; timeframes?: string[]; state?: "paused" | "running"; page: number }, ctx: Ctx) => {
     const r = await sa<{ alerts: Record<string, any>[]; totalCount: number; hasNextPage: boolean }>(api, "alert-actions", "searchAlerts",
-      [{ ...(a.search ? { search: a.search } : {}), ...(a.timeframes?.length ? { timeframes: a.timeframes } : {}) }, a.page, 50], ctx);
+      [{ ...(a.search ? { search: a.search } : {}), ...(a.timeframes?.length ? { timeframes: a.timeframes } : {}), ...(a.state ? { pausedFilter: a.state } : {}) }, a.page, 50], ctx);
     return {
       total: r.totalCount, page: a.page, more: r.hasNextPage,
       alerts: r.alerts.map((x) => ({
         id: x.alertId, name: x.name, on: x.isRatio ? `${x.ticker1}/${x.ticker2}` : x.ticker, timeframe: x.timeframe, exchange: x.exchange || undefined,
         logic: x.combinationLogic || undefined, conditions: x.conditions ?? undefined, last_fired: x.lastTriggered,
+        ...(x.paused ? { paused: true } : {}),
       })),
     };
   }));

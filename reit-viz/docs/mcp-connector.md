@@ -132,6 +132,7 @@ With `viz:write`:
 |---|---|---|
 | `create_alerts` | `stock-database-actions.getFullStockMetadata`, `scan-alert-actions.createScanAlerts` | one alert per stock or pair, on one timeframe or on groups of tests per timeframe, duplicates skipped |
 | `edit_alert` | `alert-actions.getAlert`, `alert-scan-actions.scanTickers`, `alert-actions.updateAlert` | an alert's name, timeframe, "only when it changes", and a flat alert's tests and AND/OR |
+| `pause_alerts` | `alert-actions.getAlert`, `setAlertsPaused` | pauses or resumes alerts by id: kept, not checked |
 | `delete_alerts` | `alert-actions.getAlert`, `bulkDeleteAlerts` | deletes alerts by id (50 a call) and names what it deleted |
 | `save_nightly_scan` | `/api/alerts` (POST), `alert-scan-actions.scanTickers` | the Scanner's nightly scan alert over a list of names or pairs |
 | `set_nightly_scan` | `/api/alerts/:id/update` | a Nightly Screen off or on (the site's pause), or renamed |
@@ -201,7 +202,11 @@ With `viz:write`:
   (`UpdateAlert` replaces an alert whole). The alert service doesn't parse a test, so new tests, or old ones on
   another timeframe, are first read by the engine on the alert's own stock (a pair's first leg): a test it can't
   read is refused and nothing is saved. An alert built from timeframe groups keeps its tests and timeframe.
-  **There is no pause for one alert**: the alert database has no such field and the checker no such skip.
+  An edit leaves a paused alert paused: `UpdateAlert` doesn't touch the state.
+- **`pause_alerts`** (2026-12-25) pauses or resumes alerts by id, as the Alerts page's own button does
+  (`alert-actions.setAlertsPaused` → `AlertService.SetAlertsPaused`). A paused alert is kept and the checker never
+  loads it (`stockalert/Claude.md`, "A paused alert"). It sends only the alerts whose state changes, names the ones
+  already there, and takes ids only, never a search. `list_alerts` marks a paused alert and takes `state`.
 - **`delete_alerts`** takes ids only, never a search. The alert service has no trash: its description tells the
   model to name the alerts to the person first and to delete only when asked.
 - **`save_nightly_scan`** saves what the Scanner's dialog saves: `spec` (`ScanAlertSpec`, which the nightly run's
@@ -364,8 +369,6 @@ one test computes an expression with the real engine through the tool's own func
 
 ## 6. Not there yet
 
-- Pausing one alert: it needs the alert engine first (a `paused` column on `alerts`, the checker skipping it, a
-  control on the Alerts page), then a tool.
 - Changing an alert's stock or pair, or the tests of an alert built from timeframe groups; a nightly scan over
   filters or a portfolio.
 - A list's Discord switch and webhook; deleting a Daily Ranks list; tags, classification changes, chart notes,

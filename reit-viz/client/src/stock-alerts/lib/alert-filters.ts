@@ -27,6 +27,8 @@ export type AlertFiltersState = StockDatabaseFiltersState & {
   triggeredFilter: string;
   /** Portfolio id whose holdings the results are limited to. "" = all. */
   portfolioId: string;
+  /** "All" | "Running" | "Paused". A filter state saved before the pause has none: read as "All". */
+  pausedFilter?: string;
 };
 
 export const defaultAlertFilters: AlertFiltersState = {
@@ -50,7 +52,14 @@ export const defaultAlertFilters: AlertFiltersState = {
   timeframes: [],
   triggeredFilter: "All",
   portfolioId: "",
+  pausedFilter: "All",
 };
+
+/** The alert's state filter: every alert, the ones being checked, or the paused ones. */
+export const PAUSED_FILTER_OPTIONS = ["All", "Running", "Paused"] as const;
+/** The server's word for a state filter (alert-actions `pausedFilter`), undefined for every alert. */
+export const pausedFilterWord = (v: string | undefined): "paused" | "running" | undefined =>
+  v === "Paused" ? "paused" : v === "Running" ? "running" : undefined;
 
 export const TIMEFRAME_OPTIONS = [
   { value: "1h", label: "Hourly" },
@@ -309,6 +318,7 @@ export function toServerFilters(
     timeZone,
     conditionSearch,
     tickers,
+    pausedFilter: pausedFilterWord(filters.pausedFilter),
     // The sidebar labels are plural ("Stocks"/"ETFs") but stock_metadata.asset_type
     // stores the singular form ("Stock"/"ETF") and the server matches it literally
     // (m.asset_type = ANY(...)), so map to singular or the filter matches nothing.
@@ -394,6 +404,7 @@ export function countActiveFilters(filters: AlertFiltersState): number {
   if (filters.timeframes.length) n++;
   if (filters.triggeredFilter !== "All") n++;
   if (filters.portfolioId) n++;
+  if (pausedFilterWord(filters.pausedFilter)) n++;
   if (filters.countries.length) n++;
   if (filters.exchanges.length) n++;
   if (filters.assetType !== "All") n++;

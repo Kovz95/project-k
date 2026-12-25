@@ -91,14 +91,18 @@ WHERE
       OR last_triggered >= $6::timestamptz END)
   AND ($7::text = '' OR
     conditions::text ILIKE '%' || $7::text || '%')
+  -- 'paused' or 'running'; anything else = both.
+  AND (CASE $8::text
+    WHEN 'paused' THEN paused
+    WHEN 'running' THEN NOT paused
+    ELSE TRUE END)
   -- Ticker-set filter (portfolio membership). Must stay identical to
   -- SearchAlertsPaginated's clause or the count will disagree with the rows.
-  AND (cardinality(COALESCE($8::text[], '{}'::text[])) = 0
-    OR upper(ticker) = ANY(SELECT upper(t) FROM unnest(COALESCE($8::text[], '{}'::text[])) AS t))
+  AND (cardinality(COALESCE($9::text[], '{}'::text[])) = 0
+    OR upper(ticker) = ANY(SELECT upper(t) FROM unnest(COALESCE($9::text[], '{}'::text[])) AS t))
   -- Must stay identical to SearchAlertsPaginated's market-data clause, or the
   -- reported total will disagree with the rows actually returned.
   AND (cardinality(
-        COALESCE($9::text[], '{}'::text[]) ||
         COALESCE($10::text[], '{}'::text[]) ||
         COALESCE($11::text[], '{}'::text[]) ||
         COALESCE($12::text[], '{}'::text[]) ||
@@ -108,24 +112,25 @@ WHERE
         COALESCE($16::text[], '{}'::text[]) ||
         COALESCE($17::text[], '{}'::text[]) ||
         COALESCE($18::text[], '{}'::text[]) ||
-        COALESCE($19::text[], '{}'::text[])) = 0
+        COALESCE($19::text[], '{}'::text[]) ||
+        COALESCE($20::text[], '{}'::text[])) = 0
     OR EXISTS (
       SELECT 1 FROM stock_metadata m
       WHERE upper(m.symbol) IN (
               upper(alerts.ticker),
               upper(split_part(alerts.ticker, '-', 1)),
               upper(split_part(alerts.ticker, '-', 1)) || '-US')
-        AND (cardinality(COALESCE($9::text[], '{}'::text[])) = 0 OR m.asset_type = ANY(COALESCE($9::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($10::text[], '{}'::text[])) = 0 OR m.rbics_economy = ANY(COALESCE($10::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($11::text[], '{}'::text[])) = 0 OR m.rbics_sector = ANY(COALESCE($11::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($12::text[], '{}'::text[])) = 0 OR m.rbics_subsector = ANY(COALESCE($12::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($13::text[], '{}'::text[])) = 0 OR m.rbics_industry_group = ANY(COALESCE($13::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($14::text[], '{}'::text[])) = 0 OR m.rbics_industry = ANY(COALESCE($14::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($15::text[], '{}'::text[])) = 0 OR m.rbics_subindustry = ANY(COALESCE($15::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($16::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_issuer' = ANY(COALESCE($16::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($17::text[], '{}'::text[])) = 0 OR m.raw_payload->>'asset_class' = ANY(COALESCE($17::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($18::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_focus' = ANY(COALESCE($18::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($19::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_niche' = ANY(COALESCE($19::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($10::text[], '{}'::text[])) = 0 OR m.asset_type = ANY(COALESCE($10::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($11::text[], '{}'::text[])) = 0 OR m.rbics_economy = ANY(COALESCE($11::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($12::text[], '{}'::text[])) = 0 OR m.rbics_sector = ANY(COALESCE($12::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($13::text[], '{}'::text[])) = 0 OR m.rbics_subsector = ANY(COALESCE($13::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($14::text[], '{}'::text[])) = 0 OR m.rbics_industry_group = ANY(COALESCE($14::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($15::text[], '{}'::text[])) = 0 OR m.rbics_industry = ANY(COALESCE($15::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($16::text[], '{}'::text[])) = 0 OR m.rbics_subindustry = ANY(COALESCE($16::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($17::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_issuer' = ANY(COALESCE($17::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($18::text[], '{}'::text[])) = 0 OR m.raw_payload->>'asset_class' = ANY(COALESCE($18::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($19::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_focus' = ANY(COALESCE($19::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($20::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_niche' = ANY(COALESCE($20::text[], '{}'::text[])))
     ))
 `
 
@@ -137,6 +142,7 @@ type CountSearchAlertsParams struct {
 	TriggeredFilter      string
 	TriggeredSince       pgtype.Timestamptz
 	ConditionSearch      string
+	PausedFilter         string
 	FilterTickers        []string
 	FilterAssetTypes     []string
 	FilterEconomies      []string
@@ -160,6 +166,7 @@ func (q *Queries) CountSearchAlerts(ctx context.Context, arg CountSearchAlertsPa
 		arg.TriggeredFilter,
 		arg.TriggeredSince,
 		arg.ConditionSearch,
+		arg.PausedFilter,
 		arg.FilterTickers,
 		arg.FilterAssetTypes,
 		arg.FilterEconomies,
@@ -193,7 +200,7 @@ INSERT INTO alerts (
     $16, $17, $18, NOW(), NOW(),
     $19
 )
-RETURNING alert_id, name, stock_name, ticker, ticker1, ticker2, conditions, combination_logic, last_triggered, action, timeframe, exchange, country, ratio, is_ratio, multi_timeframe_params, mixed_timeframe_params, raw_payload, created_at, updated_at, trigger_on_change
+RETURNING alert_id, name, stock_name, ticker, ticker1, ticker2, conditions, combination_logic, last_triggered, action, timeframe, exchange, country, ratio, is_ratio, multi_timeframe_params, mixed_timeframe_params, raw_payload, created_at, updated_at, trigger_on_change, paused
 `
 
 type CreateAlertParams struct {
@@ -263,6 +270,7 @@ func (q *Queries) CreateAlert(ctx context.Context, arg CreateAlertParams) (Alert
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.TriggerOnChange,
+		&i.Paused,
 	)
 	return i, err
 }
@@ -276,6 +284,30 @@ func (q *Queries) DeleteAlert(ctx context.Context, alertID pgtype.UUID) error {
 	return err
 }
 
+const existingAlertIDs = `-- name: ExistingAlertIDs :many
+SELECT alert_id FROM alerts WHERE alert_id = ANY($1::uuid[])
+`
+
+func (q *Queries) ExistingAlertIDs(ctx context.Context, alertIds []pgtype.UUID) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, existingAlertIDs, alertIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var alert_id pgtype.UUID
+		if err := rows.Scan(&alert_id); err != nil {
+			return nil, err
+		}
+		items = append(items, alert_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getAlert = `-- name: GetAlert :one
 SELECT
     alert_id, name, stock_name, ticker, ticker1, ticker2,
@@ -283,7 +315,7 @@ SELECT
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at,
-    trigger_on_change
+    trigger_on_change, paused
 FROM alerts
 WHERE alert_id = $1
 `
@@ -313,6 +345,7 @@ func (q *Queries) GetAlert(ctx context.Context, alertID pgtype.UUID) (Alert, err
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.TriggerOnChange,
+		&i.Paused,
 	)
 	return i, err
 }
@@ -434,7 +467,7 @@ SELECT
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at,
-    trigger_on_change
+    trigger_on_change, paused
 FROM alerts
 ORDER BY updated_at DESC, name ASC, alert_id ASC
 `
@@ -470,6 +503,7 @@ func (q *Queries) ListAlerts(ctx context.Context) ([]Alert, error) {
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.TriggerOnChange,
+			&i.Paused,
 		); err != nil {
 			return nil, err
 		}
@@ -489,7 +523,7 @@ SELECT
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at,
-    trigger_on_change
+    trigger_on_change, paused
 FROM alerts
 WHERE exchange = ANY($1::text[])
 ORDER BY updated_at DESC, name ASC
@@ -527,6 +561,7 @@ func (q *Queries) ListAlertsByExchange(ctx context.Context, exchanges []string) 
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.TriggerOnChange,
+			&i.Paused,
 		); err != nil {
 			return nil, err
 		}
@@ -545,7 +580,7 @@ SELECT
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at,
-    trigger_on_change
+    trigger_on_change, paused
 FROM alerts
 WHERE exchange = ANY($1::text[])
   AND timeframe = $2
@@ -588,6 +623,7 @@ func (q *Queries) ListAlertsByExchangeAndTimeframe(ctx context.Context, arg List
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.TriggerOnChange,
+			&i.Paused,
 		); err != nil {
 			return nil, err
 		}
@@ -606,10 +642,12 @@ SELECT
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at,
-    trigger_on_change
+    trigger_on_change, paused
 FROM alerts
 WHERE exchange = ANY($1::text[])
   AND timeframe = ANY($2::text[])
+  -- What a run evaluates: a paused alert is never loaded (migration 034).
+  AND NOT paused
 ORDER BY updated_at DESC, name ASC
 `
 
@@ -649,6 +687,7 @@ func (q *Queries) ListAlertsByExchangeAndTimeframes(ctx context.Context, arg Lis
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.TriggerOnChange,
+			&i.Paused,
 		); err != nil {
 			return nil, err
 		}
@@ -667,7 +706,7 @@ SELECT
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at,
-    trigger_on_change
+    trigger_on_change, paused
 FROM alerts
 ORDER BY updated_at DESC, name ASC, alert_id ASC
 LIMIT $1 OFFSET $2
@@ -710,6 +749,7 @@ func (q *Queries) ListAlertsPaginated(ctx context.Context, arg ListAlertsPaginat
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.TriggerOnChange,
+			&i.Paused,
 		); err != nil {
 			return nil, err
 		}
@@ -820,7 +860,7 @@ SELECT
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at,
-    trigger_on_change
+    trigger_on_change, paused
 FROM alerts
 WHERE
   ($1::text = '' OR
@@ -839,17 +879,21 @@ WHERE
       OR last_triggered >= $6::timestamptz END)
   AND ($7::text = '' OR
     conditions::text ILIKE '%' || $7::text || '%')
+  -- 'paused' or 'running'; anything else = both.
+  AND (CASE $8::text
+    WHEN 'paused' THEN paused
+    WHEN 'running' THEN NOT paused
+    ELSE TRUE END)
   -- Ticker-set filter (portfolio membership). Case-insensitive exact match on
   -- the primary ticker. Empty array = no filter.
-  AND (cardinality(COALESCE($8::text[], '{}'::text[])) = 0
-    OR upper(ticker) = ANY(SELECT upper(t) FROM unnest(COALESCE($8::text[], '{}'::text[])) AS t))
+  AND (cardinality(COALESCE($9::text[], '{}'::text[])) = 0
+    OR upper(ticker) = ANY(SELECT upper(t) FROM unnest(COALESCE($9::text[], '{}'::text[])) AS t))
   -- Market-data filters (RBICS / asset type / ETF) live on stock_metadata, so
   -- they are applied as a semi-join. When no market-data filter is set the
   -- guard short-circuits, keeping alerts whose ticker has no metadata row.
   -- The symbol predicate mirrors the UI's matching: exact, base (suffix
   -- stripped), or base + '-US'. Served by idx_stock_metadata_symbol_upper.
   AND (cardinality(
-        COALESCE($9::text[], '{}'::text[]) ||
         COALESCE($10::text[], '{}'::text[]) ||
         COALESCE($11::text[], '{}'::text[]) ||
         COALESCE($12::text[], '{}'::text[]) ||
@@ -859,40 +903,41 @@ WHERE
         COALESCE($16::text[], '{}'::text[]) ||
         COALESCE($17::text[], '{}'::text[]) ||
         COALESCE($18::text[], '{}'::text[]) ||
-        COALESCE($19::text[], '{}'::text[])) = 0
+        COALESCE($19::text[], '{}'::text[]) ||
+        COALESCE($20::text[], '{}'::text[])) = 0
     OR EXISTS (
       SELECT 1 FROM stock_metadata m
       WHERE upper(m.symbol) IN (
               upper(alerts.ticker),
               upper(split_part(alerts.ticker, '-', 1)),
               upper(split_part(alerts.ticker, '-', 1)) || '-US')
-        AND (cardinality(COALESCE($9::text[], '{}'::text[])) = 0 OR m.asset_type = ANY(COALESCE($9::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($10::text[], '{}'::text[])) = 0 OR m.rbics_economy = ANY(COALESCE($10::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($11::text[], '{}'::text[])) = 0 OR m.rbics_sector = ANY(COALESCE($11::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($12::text[], '{}'::text[])) = 0 OR m.rbics_subsector = ANY(COALESCE($12::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($13::text[], '{}'::text[])) = 0 OR m.rbics_industry_group = ANY(COALESCE($13::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($14::text[], '{}'::text[])) = 0 OR m.rbics_industry = ANY(COALESCE($14::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($15::text[], '{}'::text[])) = 0 OR m.rbics_subindustry = ANY(COALESCE($15::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($16::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_issuer' = ANY(COALESCE($16::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($17::text[], '{}'::text[])) = 0 OR m.raw_payload->>'asset_class' = ANY(COALESCE($17::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($18::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_focus' = ANY(COALESCE($18::text[], '{}'::text[])))
-        AND (cardinality(COALESCE($19::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_niche' = ANY(COALESCE($19::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($10::text[], '{}'::text[])) = 0 OR m.asset_type = ANY(COALESCE($10::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($11::text[], '{}'::text[])) = 0 OR m.rbics_economy = ANY(COALESCE($11::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($12::text[], '{}'::text[])) = 0 OR m.rbics_sector = ANY(COALESCE($12::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($13::text[], '{}'::text[])) = 0 OR m.rbics_subsector = ANY(COALESCE($13::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($14::text[], '{}'::text[])) = 0 OR m.rbics_industry_group = ANY(COALESCE($14::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($15::text[], '{}'::text[])) = 0 OR m.rbics_industry = ANY(COALESCE($15::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($16::text[], '{}'::text[])) = 0 OR m.rbics_subindustry = ANY(COALESCE($16::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($17::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_issuer' = ANY(COALESCE($17::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($18::text[], '{}'::text[])) = 0 OR m.raw_payload->>'asset_class' = ANY(COALESCE($18::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($19::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_focus' = ANY(COALESCE($19::text[], '{}'::text[])))
+        AND (cardinality(COALESCE($20::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_niche' = ANY(COALESCE($20::text[], '{}'::text[])))
     ))
 ORDER BY
-  CASE WHEN $20::text = 'name'           AND NOT $21::bool THEN lower(NULLIF(name, '')) COLLATE "C" END ASC NULLS LAST,
-  CASE WHEN $20::text = 'name'           AND $21::bool     THEN lower(NULLIF(name, '')) COLLATE "C" END DESC NULLS LAST,
-  CASE WHEN $20::text = 'ticker'         AND NOT $21::bool THEN lower(NULLIF(CASE WHEN is_ratio THEN concat(ticker1, '/', ticker2) ELSE ticker END, '')) COLLATE "C" END ASC NULLS LAST,
-  CASE WHEN $20::text = 'ticker'         AND $21::bool     THEN lower(NULLIF(CASE WHEN is_ratio THEN concat(ticker1, '/', ticker2) ELSE ticker END, '')) COLLATE "C" END DESC NULLS LAST,
-  CASE WHEN $20::text = 'timeframe'      AND NOT $21::bool THEN lower(NULLIF(timeframe, '')) COLLATE "C" END ASC NULLS LAST,
-  CASE WHEN $20::text = 'timeframe'      AND $21::bool     THEN lower(NULLIF(timeframe, '')) COLLATE "C" END DESC NULLS LAST,
-  CASE WHEN $20::text = 'exchange'       AND NOT $21::bool THEN lower(NULLIF(exchange, '')) COLLATE "C" END ASC NULLS LAST,
-  CASE WHEN $20::text = 'exchange'       AND $21::bool     THEN lower(NULLIF(exchange, '')) COLLATE "C" END DESC NULLS LAST,
-  CASE WHEN $20::text = 'last_triggered' AND NOT $21::bool THEN last_triggered END ASC NULLS LAST,
-  CASE WHEN $20::text = 'last_triggered' AND $21::bool     THEN last_triggered END DESC NULLS LAST,
-  CASE WHEN $20::text = 'updated_at'     AND NOT $21::bool THEN updated_at END ASC NULLS LAST,
-  CASE WHEN $20::text = 'updated_at'     AND $21::bool     THEN updated_at END DESC NULLS LAST,
+  CASE WHEN $21::text = 'name'           AND NOT $22::bool THEN lower(NULLIF(name, '')) COLLATE "C" END ASC NULLS LAST,
+  CASE WHEN $21::text = 'name'           AND $22::bool     THEN lower(NULLIF(name, '')) COLLATE "C" END DESC NULLS LAST,
+  CASE WHEN $21::text = 'ticker'         AND NOT $22::bool THEN lower(NULLIF(CASE WHEN is_ratio THEN concat(ticker1, '/', ticker2) ELSE ticker END, '')) COLLATE "C" END ASC NULLS LAST,
+  CASE WHEN $21::text = 'ticker'         AND $22::bool     THEN lower(NULLIF(CASE WHEN is_ratio THEN concat(ticker1, '/', ticker2) ELSE ticker END, '')) COLLATE "C" END DESC NULLS LAST,
+  CASE WHEN $21::text = 'timeframe'      AND NOT $22::bool THEN lower(NULLIF(timeframe, '')) COLLATE "C" END ASC NULLS LAST,
+  CASE WHEN $21::text = 'timeframe'      AND $22::bool     THEN lower(NULLIF(timeframe, '')) COLLATE "C" END DESC NULLS LAST,
+  CASE WHEN $21::text = 'exchange'       AND NOT $22::bool THEN lower(NULLIF(exchange, '')) COLLATE "C" END ASC NULLS LAST,
+  CASE WHEN $21::text = 'exchange'       AND $22::bool     THEN lower(NULLIF(exchange, '')) COLLATE "C" END DESC NULLS LAST,
+  CASE WHEN $21::text = 'last_triggered' AND NOT $22::bool THEN last_triggered END ASC NULLS LAST,
+  CASE WHEN $21::text = 'last_triggered' AND $22::bool     THEN last_triggered END DESC NULLS LAST,
+  CASE WHEN $21::text = 'updated_at'     AND NOT $22::bool THEN updated_at END ASC NULLS LAST,
+  CASE WHEN $21::text = 'updated_at'     AND $22::bool     THEN updated_at END DESC NULLS LAST,
   updated_at DESC, name ASC, alert_id ASC
-LIMIT $23 OFFSET $22
+LIMIT $24 OFFSET $23
 `
 
 type SearchAlertsPaginatedParams struct {
@@ -903,6 +948,7 @@ type SearchAlertsPaginatedParams struct {
 	TriggeredFilter      string
 	TriggeredSince       pgtype.Timestamptz
 	ConditionSearch      string
+	PausedFilter         string
 	FilterTickers        []string
 	FilterAssetTypes     []string
 	FilterEconomies      []string
@@ -940,6 +986,7 @@ func (q *Queries) SearchAlertsPaginated(ctx context.Context, arg SearchAlertsPag
 		arg.TriggeredFilter,
 		arg.TriggeredSince,
 		arg.ConditionSearch,
+		arg.PausedFilter,
 		arg.FilterTickers,
 		arg.FilterAssetTypes,
 		arg.FilterEconomies,
@@ -986,6 +1033,7 @@ func (q *Queries) SearchAlertsPaginated(ctx context.Context, arg SearchAlertsPag
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.TriggerOnChange,
+			&i.Paused,
 		); err != nil {
 			return nil, err
 		}
@@ -995,6 +1043,28 @@ func (q *Queries) SearchAlertsPaginated(ctx context.Context, arg SearchAlertsPag
 		return nil, err
 	}
 	return items, nil
+}
+
+const setAlertsPaused = `-- name: SetAlertsPaused :execrows
+UPDATE alerts SET paused = $1::boolean
+WHERE alert_id = ANY($2::uuid[])
+  AND paused <> $1::boolean
+`
+
+type SetAlertsPausedParams struct {
+	Paused   bool
+	AlertIds []pgtype.UUID
+}
+
+// Pause or resume alerts. updated_at is left alone: the alert's definition
+// didn't change, and the lists sort by it. Rows already in that state aren't
+// counted.
+func (q *Queries) SetAlertsPaused(ctx context.Context, arg SetAlertsPausedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setAlertsPaused, arg.Paused, arg.AlertIds)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const updateAlert = `-- name: UpdateAlert :one
@@ -1018,7 +1088,7 @@ UPDATE alerts SET
     trigger_on_change = COALESCE($17, trigger_on_change),
     updated_at = NOW()
 WHERE alert_id = $18
-RETURNING alert_id, name, stock_name, ticker, ticker1, ticker2, conditions, combination_logic, last_triggered, action, timeframe, exchange, country, ratio, is_ratio, multi_timeframe_params, mixed_timeframe_params, raw_payload, created_at, updated_at, trigger_on_change
+RETURNING alert_id, name, stock_name, ticker, ticker1, ticker2, conditions, combination_logic, last_triggered, action, timeframe, exchange, country, ratio, is_ratio, multi_timeframe_params, mixed_timeframe_params, raw_payload, created_at, updated_at, trigger_on_change, paused
 `
 
 type UpdateAlertParams struct {
@@ -1089,6 +1159,7 @@ func (q *Queries) UpdateAlert(ctx context.Context, arg UpdateAlertParams) (Alert
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.TriggerOnChange,
+		&i.Paused,
 	)
 	return i, err
 }

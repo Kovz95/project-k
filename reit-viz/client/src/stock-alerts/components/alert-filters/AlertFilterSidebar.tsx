@@ -18,6 +18,8 @@ import {
   countActiveFilters,
   TIMEFRAME_OPTIONS,
   TRIGGERED_FILTER_OPTIONS,
+  PAUSED_FILTER_OPTIONS,
+  pausedFilterWord,
 } from "@/stock-alerts/lib/alert-filters";
 import { MarketDataFilters } from "@/stock-alerts/components/market-data-filters";
 import { useFullStockMetadata } from "@/stock-alerts/lib/hooks/useStockDatabase";
@@ -147,6 +149,25 @@ export function AlertFilterSidebar({
                   : o === "Never"
                     ? "Never triggered"
                     : `Triggered ${o.toLowerCase()}`}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+
+      <div className="space-y-1">
+        <Label className="text-xs">State</Label>
+        <Select
+          value={pausedFilterWord(filters.pausedFilter) ? filters.pausedFilter! : "All"}
+          onValueChange={(v) => update({ pausedFilter: v })}
+        >
+          <SelectTrigger className="h-8 w-full text-xs" data-testid="alert-state-filter">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {PAUSED_FILTER_OPTIONS.map((o) => (
+              <SelectItem key={o} value={o}>
+                {o === "All" ? "All" : o === "Running" ? "Running (checked)" : "Paused"}
               </SelectItem>
             ))}
           </SelectContent>

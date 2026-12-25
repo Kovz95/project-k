@@ -715,7 +715,8 @@ function mountSite(app: express.Express) {
         { id: 9, createdAt: "2026-12-24T21:00:00Z", source: "scheduler", alertId: "a1", alertName: "RSI low · AAA", ticker: "AAA", pair: "", stockName: "Alpha Realty", timeframe: "1d", conditions: [{ text: "rsi(14) < 30", timeframe: "", met: true, valuesText: "**28.4** vs **30**", readings: [] }], channelIds: [], starred: false, system: null, screen: null },
         { id: 7, createdAt: "2026-12-23T21:00:00Z", source: "scheduler", alertId: "a2", alertName: "Ratio", ticker: "AAA", pair: "AAA/BBB", stockName: "AAA/BBB", timeframe: "1wk", conditions: [], channelIds: [], starred: true, system: null, screen: null },
       ], nextBeforeId: 7, lastReadId: 8 }),
-      "alert-actions.searchAlerts": () => ({ alerts: [{ alertId: "a1", name: "RSI low · AAA", ticker: "AAA", ticker1: "", ticker2: "", isRatio: false, timeframe: "1d", exchange: "NYSE", combinationLogic: "AND", conditions: { condition_1: { conditions: ["rsi(14) < 30"] } }, lastTriggered: null }], totalCount: 1, hasNextPage: false }),
+      // The paused filter is the site's own word ("paused" / "running"); the one alert here is paused when asked for paused ones.
+      "alert-actions.searchAlerts": () => ({ alerts: [{ alertId: "a1", name: "RSI low · AAA", ticker: "AAA", ticker1: "", ticker2: "", isRatio: false, timeframe: "1d", exchange: "NYSE", combinationLogic: "AND", conditions: { condition_1: { conditions: ["rsi(14) < 30"] } }, lastTriggered: null, paused: (args[0] as { pausedFilter?: string })?.pausedFilter === "paused" }], totalCount: 1, hasNextPage: false }),
       "stock-database-actions.getFullStockMetadata": () => ({ data: [{ symbol: "AAA.X", name: "Alpha Realty Inc", exchange: "NYSE", country: "US" }, { symbol: "BBB", name: "Beta Office", exchange: "NASDAQ", country: "US" }] }),
       // Batch 4's reads of the alert engine. Moments cross the wire as the site sends them (toWire): Dates.
       "audit-actions.getAlertHistory": () => toWire([auditRow(1, "2026-12-23T21:00:00.000Z", true), auditRow(2, "2026-12-22T21:00:00.000Z", false)]),
@@ -794,11 +795,24 @@ function mountSite(app: express.Express) {
       // UpdateAlert replaces the alert whole; only "alert once" keeps the stored value when it isn't sent.
       "alert-actions.updateAlert": () => {
         const old = site.alerts.get(a.alertId)!;
-        const next = { ...a, action: "", lastTriggered: old.lastTriggered, createdAt: old.createdAt, updatedAt: null, triggerOnChange: a.triggerOnChange ?? old.triggerOnChange };
+        const next = { ...a, action: "", lastTriggered: old.lastTriggered, createdAt: old.createdAt, updatedAt: null, triggerOnChange: a.triggerOnChange ?? old.triggerOnChange, paused: !!old.paused };
         site.alerts.set(a.alertId, next);
         return next;
       },
       "alert-actions.bulkDeleteAlerts": () => (a as string[]).filter((id) => site.alerts.delete(id)).length,
+      // SetAlertsPaused: the state of the alerts named, counting only the ones it changed; an id that names none is answered.
+      "alert-actions.setAlertsPaused": () => {
+        const ids = args[0] as string[], to = args[1] as boolean;
+        if (typeof to !== "boolean") throw new Error("setAlertsPaused takes the alert ids and true or false");
+        let changed = 0;
+        const notFound: string[] = [];
+        for (const id of ids) {
+          const al = site.alerts.get(id);
+          if (!al) notFound.push(id);
+          else if (!!al.paused !== to) { al.paused = to; changed++; }
+        }
+        return { changed, notFound };
+      },
     };
     if (!answer[key]) return void res.status(404).json({ error: `Unknown stock alerts action ${key}` });
     // As the real bridge does once an action runs long: 200 first, then the answer or { error }.
@@ -1254,6 +1268,9 @@ test("estimate_revisions, performance, alert_inbox and list_alerts", async () =>
   assert.ok(!saCalls.some((c) => /markInboxRead|star/.test(c.key)), "reading the inbox marks nothing read");
   const l = (await call("list_alerts", { search: "rsi" })).data;
   assert.deepEqual([l.total, l.more, l.alerts[0].id, l.alerts[0].on, l.alerts[0].timeframe], [1, false, "a1", "AAA", "1d"]);
+  assert.ok(!("paused" in l.alerts[0]), "a running alert carries no paused mark");
+  const lp = (await call("list_alerts", { state: "paused" })).data;
+  assert.deepEqual([saCalls.filter((c) => c.key === "alert-actions.searchAlerts").at(-1)!.args[0], lp.alerts[0].paused], [{ pausedFilter: "paused" }, true], "the state filter is the site's own, and a paused alert says so");
 });
 
 test("daily_ranks: the saved lists, and one list's newest ranking by place", async () => {
@@ -1850,10 +1867,10 @@ test("the tools that change something: only with the box ticked, each as the sit
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
     return c;
   };
-  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_list", "delete_nightly_scan", "edit_alert", "edit_list", "exclude_names", "log_setup", "mark_inbox", "run_now", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_ranking_template", "save_scan_setup", "set_classification", "set_nightly_scan", "set_signal_read", "set_tag"];
+  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_list", "delete_nightly_scan", "edit_alert", "edit_list", "exclude_names", "log_setup", "mark_inbox", "pause_alerts", "run_now", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_ranking_template", "save_scan_setup", "set_classification", "set_nightly_scan", "set_signal_read", "set_tag"];
   // The consent page says what the box covers; without it none of these tools is there to call.
   const asked = await connect(cookie, "asked");
-  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename or delete a list; save or change a Daily Ranks list; mark the Inbox read or star an alert; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name, a note on a chart, names hidden from the lists, a snapshot of the Book, a Scanner or ranking template, a new Setups log\./);
+  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename or delete a list; save or change a Daily Ranks list; mark the Inbox read or star an alert; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name, a note on a chart, names hidden from the lists, a snapshot of the Book, a Scanner or ranking template, a new Setups log\./);
   assert.match((await connect(cookie)).html, /It can't change or delete what you've saved, send messages, or create alerts\./);
   const reader = await open(asked.tokens);
   assert.ok(!(await reader.listTools()).tools.some((t) => WRITES.includes(t.name)));
@@ -1892,6 +1909,26 @@ test("the tools that change something: only with the box ticked, each as the sit
   assert.deepEqual([renamed.changed, renamed.alert.on, renamed.alert.only_when_it_changes], [["name"], "AAA.X/BBB", true]);
   assert.ok(!("triggerOnChange" in sent("alert-actions.updateAlert")[1].arg) && sent("alert-actions.updateAlert")[1].arg.mixedTimeframeParams.timeframe_groups.length === 1);
   assert.match((await run("edit_alert", { alert_id: "zz", name: "x" })).error!, /no alert zz/);
+
+  // ── pause_alerts: the Alerts page's own call, only for the alerts whose state changes ──
+  const pausesBefore = sent("alert-actions.setAlertsPaused").length;
+  assert.match((await run("pause_alerts", { alert_ids: ["zz"] })).error!, /none of these is an alert's id: zz/);
+  assert.deepEqual((await run("pause_alerts", { alert_ids: ["a1", "g1", "nope", "a1"] })).data, {
+    paused: 2, alerts: [{ id: "a1", name: "RSI washout", on: "AAA.X", timeframe: "1wk" }, { id: "g1", name: "Renamed", on: "AAA.X/BBB", timeframe: "1d" }], not_found: ["nope"],
+  });
+  assert.deepEqual(saCalls.filter((c) => c.key === "alert-actions.setAlertsPaused").at(-1)!.args, [["a1", "g1"], true], "the ids and the state, nothing of the alert itself");
+  assert.deepEqual([site.alerts.get("a1")!.paused, site.alerts.get("g1")!.paused], [true, true]);
+  // An edit leaves the pause alone: the update never sends it.
+  await run("edit_alert", { alert_id: "a1", name: "RSI washout 2" });
+  assert.ok(!("paused" in sent("alert-actions.updateAlert").at(-1)!.arg) && site.alerts.get("a1")!.paused === true, "an edited alert stays paused");
+  await run("edit_alert", { alert_id: "a1", name: "RSI washout" });
+  assert.deepEqual((await run("pause_alerts", { alert_ids: ["a1"] })).data, { paused: 0, alerts: [], already_paused: [{ id: "a1", name: "RSI washout", on: "AAA.X", timeframe: "1wk" }] });
+  assert.equal(sent("alert-actions.setAlertsPaused").length, pausesBefore + 1, "already paused: the site isn't asked");
+  assert.deepEqual((await run("pause_alerts", { alert_ids: ["g1", "a1"], paused: false })).data, {
+    resumed: 2, alerts: [{ id: "g1", name: "Renamed", on: "AAA.X/BBB", timeframe: "1d" }, { id: "a1", name: "RSI washout", on: "AAA.X", timeframe: "1wk" }], note: "each is checked again from its timeframe's next run",
+  });
+  assert.deepEqual([site.alerts.get("a1")!.paused, site.alerts.get("g1")!.paused], [false, false]);
+  assert.deepEqual((await run("pause_alerts", { alert_ids: ["g1"], paused: false })).data.already_running, [{ id: "g1", name: "Renamed", on: "AAA.X/BBB", timeframe: "1d" }]);
 
   // ── delete_alerts: by id, and it says what went ──
   assert.deepEqual((await run("delete_alerts", { alert_ids: ["g1", "nope", "g1"] })).data, { deleted: 1, alerts: [{ id: "g1", name: "Renamed", on: "AAA.X/BBB", timeframe: "1d" }], not_found: ["nope"] });

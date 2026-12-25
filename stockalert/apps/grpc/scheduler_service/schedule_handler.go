@@ -227,7 +227,8 @@ func fetchAlertCounts(ctx context.Context, pool *pgxpool.Pool, timeframe string)
 	rows, err := pool.Query(ctx,
 		// Blank/NULL exchanges are kept (as '') so countUnscheduledAlerts can
 		// report them; no schedule row looks up the '' key.
-		`SELECT COALESCE(exchange, ''), COUNT(*) FROM alerts WHERE timeframe = ANY($1) GROUP BY 1`,
+		// Paused alerts aren't checked, so they aren't counted (migration 034).
+		`SELECT COALESCE(exchange, ''), COUNT(*) FROM alerts WHERE timeframe = ANY($1) AND NOT paused GROUP BY 1`,
 		timeframeQueryVariants(timeframe))
 	if err != nil {
 		slog.Default().Error("fetchAlertCounts: query failed", "timeframe", timeframe, "error", err)

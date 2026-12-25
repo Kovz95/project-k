@@ -87,8 +87,10 @@ These pages compute in the browser or its workers, so there is no route to wrap:
   - *Sorting on a metric* (quintiles, IC). **Done (2026-12-25):** the Scatter page's backtest moved, unchanged, to
     the pure `client/src/lib/planeBacktest.ts`; the page calls it, and `quintile_backtest` runs it on the same
     samples (`/api/scatter-backtest`). No new route.
-- **Pausing one alert**: the alert engine has no pause (a column, the checker skipping it, a control on the Alerts
-  page), then a tool.
+- **Pausing one alert**: **done (2026-12-25).** The alert engine has it (migration 034, `alerts.paused`; the
+  checker's alert query leaves a paused alert out; `AlertService.SetAlertsPaused`), the Alerts page has a
+  Pause / Resume button, a "Paused" tag and a State filter, and the tool is `pause_alerts`. Not built: pausing
+  every alert a filter matches in one press (the page pauses one at a time; the tool takes up to 50 ids).
 
 ## 5. Stays off
 
@@ -123,5 +125,5 @@ on their pages. A tool for one would first need the page's builder moved into a 
 7. **Done (2026-12-25):** `macro_regimes`. Its spec needed no new design: the page's presets and
    `normalizeSpec` are in `shared/macroRegimes.ts`. Nothing is left in §2. Two regimes crossed (`spec2`), the
    walk-forward check of the regime rank and the sensitivity grid aren't in the tool.
-8. Next: a pause for one alert, then the Research runner page by page, which also gives `run_screen` its other
-   kinds.
+8. **Done (2026-12-25):** the pause for one alert (§4), engine, page and tool.
+9. Next: the Research runner page by page, which also gives `run_screen` its other kinds.

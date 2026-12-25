@@ -7,6 +7,7 @@ import {
   updateAlert,
   deleteAlert,
   bulkDeleteAlerts,
+  setAlertsPaused,
   searchAlerts,
   searchAlertsStream,
   getDistinctAlertConditions,
@@ -117,6 +118,17 @@ export function useSearchAlertsStream(
     queryFn: () => searchAlertsStream(filters),
     placeholderData: (prev) => prev,
     enabled,
+  });
+}
+
+/** Pause or resume alerts (alert-actions setAlertsPaused); every alert list reloads after. */
+export function useSetAlertsPaused() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ alertIds, paused }: { alertIds: string[]; paused: boolean }) => setAlertsPaused(alertIds, paused),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ALERTS_KEY });
+    },
   });
 }
 
