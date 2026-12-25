@@ -505,12 +505,13 @@ first line still names the Next file they came from. How it fits together:
       A missing list matches no names.
     - Direction Ranks offers no portfolio rows. A group saved as `portfolio:<id>` still runs and is named by its list:
       the copy keeps the id.
-  - **Clean-up** (L5): the old Portfolios page (`app/portfolios/`) is gone, with its hooks, `lib/discord-webhook.ts`
-    and every portfolio write action (create, update, delete, add or remove stocks or pairs, the CSV import, the
-    webhook test send). The bridge offers only `portfolio-actions.listPortfolios`, through `portfolioView.ts` (no
-    webhook, only `webhookSet`): In-App Channels' portfolio rules, the nightly scan alert, the checker and the MCP tools
-    read it. The alert app keeps its eight old RPCs and refuses them (`stockalert/Claude.md`).
-  - Tests: `lists`, `lists-copy`, `lists-import`, `lists-pickers`, `portfolio-webhooks` (the actions are one read),
+  - **Clean-up** (L5): the old Portfolios page (`app/portfolios/`) is gone, with its hooks and every portfolio write
+    action the page used (create, update, delete, pairs, the CSV import, the webhook test send). The bridge offers
+    `portfolio-actions.listPortfolios`, through `portfolioView.ts` (no webhook, only `webhookSet`): In-App Channels'
+    portfolio rules, the nightly scan alert, the checker and the MCP tools read it. `addStocksToPortfolio` and
+    `removeStocksFromPortfolio` stay on the server for MCP's `edit_list` only (the client stub doesn't offer them);
+    they answer the alert app's refusal. The alert app keeps its eight old RPCs and refuses them (`stockalert/Claude.md`).
+  - Tests: `lists`, `lists-copy`, `lists-import`, `lists-pickers`, `portfolio-webhooks` (the actions are those three),
     and `go test ./apps/grpc/alert_service` (`lists_handler_test.go`;
     the database half, `TestListsCopyIntegration` and `TestAdoptPortfoliosIntegration`, runs in `stockalert-ci.yml`
     with `LISTS_TEST_DATABASE_URL`).

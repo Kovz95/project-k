@@ -423,10 +423,11 @@ Routes (under `#/stock-alerts`) include: the dashboard, `/alerts` (+ `/add`,
   - Restore with `pg_restore --no-owner --no-privileges` into a new database. The repo root's
     `server-alert-backup.yml` `restore-check` does that with the newest dump, compares row counts, and drops it.
   - The dumps hold Discord webhooks: they stay on the box.
-- **Portfolio webhooks stay on the server.** viz's one portfolio action, `listPortfolios`, returns `webhookSet` in
-  place of the webhook (`reit-viz/server/stockAlerts/portfolioView.ts`). A list's webhook is set from viz's Lists page
-  through `SetListWebhook`, which answers only whether one is set. The Discord pages' channel webhooks still reach the
-  browser.
+- **Webhooks stay on the server.** viz's portfolio read, `listPortfolios`, returns `webhookSet` in place of the
+  webhook (`reit-viz/server/stockAlerts/portfolioView.ts`). A list's webhook is set from viz's Lists page through
+  `SetListWebhook`, which answers only whether one is set. The Discord pages' channels say only whether one is set
+  too (`reit-viz/server/stockAlerts/discordView.ts`, 2026-12-25); an Update request without `webhook_url` keeps the
+  stored one.
 - **The eight old portfolio writes are refused** (`CreatePortfolio`, `UpdatePortfolio`, `DeletePortfolio`,
   `AddStocksToPortfolio`, `RemoveStocksFromPortfolio`, `AddPairToPortfolio`, `RemovePairFromPortfolio`,
   `ImportPortfolioCsv`; `apps/grpc/alert_service/portfolio_handler.go`, guarded by `guardPortfolioWrite` in
