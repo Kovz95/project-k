@@ -14,7 +14,8 @@ package indicator
 // Both inputs must have Dates populated (the scanner loaders always do). If
 // either lacks Dates or they share no common date, the result is an empty OHLCV.
 func RatioOHLCV(numerator, denominator *OHLCV) *OHLCV {
-	out := &OHLCV{}
+	// A ratio has no valuation (yet: valuation-alerts-and-lists-plan.md step V4): valuation() says so.
+	out := &OHLCV{Valuations: ratioValuations}
 	if numerator == nil || denominator == nil {
 		return out
 	}

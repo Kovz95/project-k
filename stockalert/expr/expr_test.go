@@ -1871,6 +1871,9 @@ func TestEvalAllIndicators(t *testing.T) {
 		day = day.AddDate(0, 0, 1)
 	}
 
+	// A workbook name's valuation input, which valuation() reads by its key (indicator/valuation.go).
+	data.Valuations = fixtureValuations(data, "p_ffo_fy1")
+
 	names := reg.Names()
 	if len(names) == 0 {
 		t.Fatal("registry has no indicators")
@@ -1881,6 +1884,9 @@ func TestEvalAllIndicators(t *testing.T) {
 			Indicator: name,
 			Params:    make(map[string]interface{}),
 			Specifier: -1,
+		}
+		if name == "valuation" {
+			op.Params["key"] = "p_ffo_fy1"
 		}
 		series, err := eval.computeSeries(data, op, nil)
 		if err != nil {

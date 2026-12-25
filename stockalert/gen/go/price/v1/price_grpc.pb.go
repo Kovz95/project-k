@@ -46,6 +46,9 @@ const (
 	PriceService_GetBarDigests_FullMethodName        = "/stockalert.price.v1.PriceService/GetBarDigests"
 	PriceService_GetHourlyBars_FullMethodName        = "/stockalert.price.v1.PriceService/GetHourlyBars"
 	PriceService_KeepDailyBars_FullMethodName        = "/stockalert.price.v1.PriceService/KeepDailyBars"
+	PriceService_PutValuationInputs_FullMethodName   = "/stockalert.price.v1.PriceService/PutValuationInputs"
+	PriceService_GetValuationInputs_FullMethodName   = "/stockalert.price.v1.PriceService/GetValuationInputs"
+	PriceService_GetValuationSeries_FullMethodName   = "/stockalert.price.v1.PriceService/GetValuationSeries"
 )
 
 // PriceServiceClient is the client API for PriceService service.
@@ -81,6 +84,9 @@ type PriceServiceClient interface {
 	GetBarDigests(ctx context.Context, in *GetBarDigestsRequest, opts ...grpc.CallOption) (*GetBarDigestsResponse, error)
 	GetHourlyBars(ctx context.Context, in *GetHourlyBarsRequest, opts ...grpc.CallOption) (*GetHourlyBarsResponse, error)
 	KeepDailyBars(ctx context.Context, in *KeepDailyBarsRequest, opts ...grpc.CallOption) (*KeepDailyBarsResponse, error)
+	PutValuationInputs(ctx context.Context, in *PutValuationInputsRequest, opts ...grpc.CallOption) (*PutValuationInputsResponse, error)
+	GetValuationInputs(ctx context.Context, in *GetValuationInputsRequest, opts ...grpc.CallOption) (*GetValuationInputsResponse, error)
+	GetValuationSeries(ctx context.Context, in *GetValuationSeriesRequest, opts ...grpc.CallOption) (*GetValuationSeriesResponse, error)
 }
 
 type priceServiceClient struct {
@@ -379,6 +385,36 @@ func (c *priceServiceClient) KeepDailyBars(ctx context.Context, in *KeepDailyBar
 	return out, nil
 }
 
+func (c *priceServiceClient) PutValuationInputs(ctx context.Context, in *PutValuationInputsRequest, opts ...grpc.CallOption) (*PutValuationInputsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PutValuationInputsResponse)
+	err := c.cc.Invoke(ctx, PriceService_PutValuationInputs_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *priceServiceClient) GetValuationInputs(ctx context.Context, in *GetValuationInputsRequest, opts ...grpc.CallOption) (*GetValuationInputsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetValuationInputsResponse)
+	err := c.cc.Invoke(ctx, PriceService_GetValuationInputs_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *priceServiceClient) GetValuationSeries(ctx context.Context, in *GetValuationSeriesRequest, opts ...grpc.CallOption) (*GetValuationSeriesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetValuationSeriesResponse)
+	err := c.cc.Invoke(ctx, PriceService_GetValuationSeries_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // PriceServiceServer is the server API for PriceService service.
 // All implementations must embed UnimplementedPriceServiceServer
 // for forward compatibility.
@@ -412,6 +448,9 @@ type PriceServiceServer interface {
 	GetBarDigests(context.Context, *GetBarDigestsRequest) (*GetBarDigestsResponse, error)
 	GetHourlyBars(context.Context, *GetHourlyBarsRequest) (*GetHourlyBarsResponse, error)
 	KeepDailyBars(context.Context, *KeepDailyBarsRequest) (*KeepDailyBarsResponse, error)
+	PutValuationInputs(context.Context, *PutValuationInputsRequest) (*PutValuationInputsResponse, error)
+	GetValuationInputs(context.Context, *GetValuationInputsRequest) (*GetValuationInputsResponse, error)
+	GetValuationSeries(context.Context, *GetValuationSeriesRequest) (*GetValuationSeriesResponse, error)
 	mustEmbedUnimplementedPriceServiceServer()
 }
 
@@ -502,6 +541,15 @@ func (UnimplementedPriceServiceServer) GetHourlyBars(context.Context, *GetHourly
 }
 func (UnimplementedPriceServiceServer) KeepDailyBars(context.Context, *KeepDailyBarsRequest) (*KeepDailyBarsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method KeepDailyBars not implemented")
+}
+func (UnimplementedPriceServiceServer) PutValuationInputs(context.Context, *PutValuationInputsRequest) (*PutValuationInputsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PutValuationInputs not implemented")
+}
+func (UnimplementedPriceServiceServer) GetValuationInputs(context.Context, *GetValuationInputsRequest) (*GetValuationInputsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetValuationInputs not implemented")
+}
+func (UnimplementedPriceServiceServer) GetValuationSeries(context.Context, *GetValuationSeriesRequest) (*GetValuationSeriesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetValuationSeries not implemented")
 }
 func (UnimplementedPriceServiceServer) mustEmbedUnimplementedPriceServiceServer() {}
 func (UnimplementedPriceServiceServer) testEmbeddedByValue()                      {}
@@ -996,6 +1044,60 @@ func _PriceService_KeepDailyBars_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PriceService_PutValuationInputs_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PutValuationInputsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PriceServiceServer).PutValuationInputs(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PriceService_PutValuationInputs_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PriceServiceServer).PutValuationInputs(ctx, req.(*PutValuationInputsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PriceService_GetValuationInputs_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetValuationInputsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PriceServiceServer).GetValuationInputs(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PriceService_GetValuationInputs_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PriceServiceServer).GetValuationInputs(ctx, req.(*GetValuationInputsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PriceService_GetValuationSeries_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetValuationSeriesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PriceServiceServer).GetValuationSeries(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PriceService_GetValuationSeries_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PriceServiceServer).GetValuationSeries(ctx, req.(*GetValuationSeriesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // PriceService_ServiceDesc is the grpc.ServiceDesc for PriceService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1102,6 +1204,18 @@ var PriceService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "KeepDailyBars",
 			Handler:    _PriceService_KeepDailyBars_Handler,
+		},
+		{
+			MethodName: "PutValuationInputs",
+			Handler:    _PriceService_PutValuationInputs_Handler,
+		},
+		{
+			MethodName: "GetValuationInputs",
+			Handler:    _PriceService_GetValuationInputs_Handler,
+		},
+		{
+			MethodName: "GetValuationSeries",
+			Handler:    _PriceService_GetValuationSeries_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

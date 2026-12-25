@@ -2,6 +2,7 @@ package alert
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"sort"
@@ -385,7 +386,61 @@ func (ch *Checker) PreWarmCache(ctx context.Context, alerts []db.Alert, timefram
 	if len(secondarySummary) > 0 {
 		log.Printf("alert/checker: secondary-TF prewarm complete: %s", strings.Join(secondarySummary, ", "))
 	}
+	ch.attachValuations(ctx, alerts, normalizedTF, secondaryByTF)
 	return nil
+}
+
+// attachValuations gives the bars this run loaded for each name whose alerts read a valuation the name's inputs
+// (valuation.go), from one query for all of them. Names whose alerts read none are left as they are.
+func (ch *Checker) attachValuations(ctx context.Context, alerts []db.Alert, primary string, secondaryByTF map[string]map[string]time.Time) {
+	keySet := map[string]bool{}
+	var tickers []string
+	seen := map[string]bool{}
+	for _, a := range alerts {
+		keys := AlertValuationKeys(a)
+		if len(keys) == 0 {
+			continue
+		}
+		for _, k := range keys {
+			keySet[k] = true
+		}
+		if t := alertPrimaryTicker(&a); t != "" && !seen[t] {
+			seen[t] = true
+			tickers = append(tickers, t)
+		}
+	}
+	if len(tickers) == 0 {
+		return
+	}
+	keys := make([]string, 0, len(keySet))
+	for k := range keySet {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var sent map[string]*indicator.ValuationSent
+	err := errors.New("no price database")
+	if ch.queries != nil {
+		sent, err = LoadValuations(ctx, ch.queries, tickers, keys)
+	}
+	if err != nil {
+		log.Printf("alert/checker: %v", err)
+	}
+	attached := 0
+	for _, t := range tickers {
+		tfs := []string{primary}
+		for tf, byTicker := range secondaryByTF {
+			if _, ok := byTicker[t]; ok && tf != primary {
+				tfs = append(tfs, tf)
+			}
+		}
+		for _, tf := range tfs {
+			if d, ok := ch.cache.Get(t, tf); ok && d != nil {
+				ch.cache.Set(t, tf, WithValuations(d, sent[t], tf, keys, err))
+				attached++
+			}
+		}
+	}
+	log.Printf("alert/checker: valuation inputs for %d of %d names (%d bar series)", len(sent), len(tickers), attached)
 }
 
 // sinceGroup is tickers loaded from one start date.
@@ -661,6 +716,16 @@ func (ch *Checker) checkSingleAlert(ctx context.Context, alert *db.Alert, normal
 		return result
 	}
 
+	// A valuation it can't read on the newest bar (not a workbook name, a key viz doesn't send, not sent lately):
+	// no data, not a false. One that fired anyway (another condition under OR) fires, the reason in its audit.
+	if !triggered {
+		if reason := ValuationNoData(diags); reason != "" {
+			audit.ErrorMessage = fmt.Sprintf("%v for %s: %s", ErrNoValuationData, ticker, reason)
+			result.Error = fmt.Errorf("%w for %s: %s", ErrNoValuationData, ticker, reason)
+			return result
+		}
+	}
+
 	// Record any per-condition evaluation problems (typo'd indicator, parse
 	// error, recovered panic) for diagnostics. These do NOT change whether the
 	// alert fired (a failed condition already evaluated to false and combined
@@ -712,7 +777,7 @@ func (ch *Checker) aggregateResult(stats *CheckStats, r CheckResult) {
 		return
 	}
 	if r.Error != nil {
-		if strings.Contains(r.Error.Error(), "no price data") {
+		if strings.Contains(r.Error.Error(), "no price data") || errors.Is(r.Error, ErrNoValuationData) {
 			stats.NoData++
 		} else {
 			stats.Errors++

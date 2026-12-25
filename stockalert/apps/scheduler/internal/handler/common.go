@@ -376,6 +376,7 @@ func embedConditions(readings []alert.ConditionReading) ([]string, []discord.Con
 			values[i].Readings = append(values[i].Readings, discord.Reading{
 				Op: v.Op, Left: v.Left, Right: v.Right,
 				LeftLiteral: v.LeftLiteral, RightLiteral: v.RightLiteral,
+				Note: v.Note,
 			})
 		}
 	}

@@ -68,6 +68,10 @@ func ComputeLine(eval *Evaluator, data *indicator.OHLCV, raw string, lack BarsLa
 	if op.Specifier != -1 {
 		return Line{Error: fmt.Sprintf("[%d] picks one bar; the line is every bar's reading, so leave the index out", op.Specifier)}
 	}
+	if operandReadsValuation(op) && data.Valuations == nil {
+		// PriceService.ComputeSeries and the browser's engine get bars without a name (valuation.go).
+		return Line{Error: "valuation() reads a workbook series viz sends the alert database, which these bars don't carry: Charts draws the metric itself"}
+	}
 	if tf := operandTimeframe(op); tf != "" {
 		return Line{Error: fmt.Sprintf("_%s reads the price database's own %s bars, which a chart doesn't send: set the indicator's timeframe instead", tf, tf)}
 	}

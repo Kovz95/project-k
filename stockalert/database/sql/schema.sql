@@ -59,6 +59,26 @@ CREATE TABLE IF NOT EXISTS kept_series (
 );
 
 
+-- What viz sends for each workbook name, which the engine's valuation() reads on
+-- its own bars (migration 032; price_service valuation_inputs.go, indicator/valuation.go).
+CREATE TABLE IF NOT EXISTS valuation_days (
+    ticker          TEXT PRIMARY KEY,
+    days            INTEGER[]   NOT NULL,
+    estimates_as_of DATE,
+    sent_through    DATE,
+    digest          TEXT        NOT NULL DEFAULT '',
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS valuation_inputs (
+    ticker TEXT             NOT NULL REFERENCES valuation_days (ticker) ON DELETE CASCADE,
+    key    TEXT             NOT NULL,
+    kind   TEXT             NOT NULL CHECK (kind IN ('per_close', 'over_close')),
+    k      DOUBLE PRECISION[] NOT NULL,
+    PRIMARY KEY (ticker, key)
+);
+
+
 CREATE TABLE IF NOT EXISTS weekly_prices (
     ticker          TEXT        NOT NULL,
     week_ending     DATE        NOT NULL,

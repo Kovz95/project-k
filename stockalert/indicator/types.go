@@ -19,6 +19,9 @@ type OHLCV struct {
 	// (apps/engine_wasm) takes them as a sixth column. A function that reads the bars' dates reads DateStrings, which
 	// gives either.
 	Days []float64
+	// Valuations are a workbook name's valuation inputs aligned to these bars (valuation.go), which valuation()
+	// reads; nil when none were loaded. Slice and From cut them with the bars.
+	Valuations *Valuations
 }
 
 // DateStrings is each bar's date (YYYY-MM-DD, or Dates as the caller wrote them), from Dates or else Days; nil when
@@ -64,6 +67,7 @@ func (o *OHLCV) Slice(end int) *OHLCV {
 	if len(o.Days) >= end {
 		s.Days = o.Days[:end]
 	}
+	s.Valuations = o.Valuations.between(0, end)
 	return s
 }
 
@@ -84,6 +88,7 @@ func (o *OHLCV) From(start int) *OHLCV {
 	if len(o.Days) == n {
 		s.Days = o.Days[start:]
 	}
+	s.Valuations = o.Valuations.between(start, n)
 	return s
 }
 
