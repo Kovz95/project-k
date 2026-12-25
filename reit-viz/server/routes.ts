@@ -6108,48 +6108,21 @@ export async function registerRoutes(server: Server, app: Express) {
     res.json({});
   });
 
-  // ── Baskets — persisted server-side so they're shared across devices/browsers
-  // (previously localStorage-only). Stored as an id-keyed array in
-  // modeDataDir()/baskets.json (the mounted volume → survives recreate). The client
-  // owns name-uniqueness + sort ordering; the server is a plain id-keyed store.
-  const basketsFile = path.join(sharedDataDir(), "baskets.json");
-  function loadBaskets(): any[] {
-    try {
-      if (!fs.existsSync(basketsFile)) return [];
-      const j = readJSON(basketsFile);
-      return Array.isArray(j) ? j : [];
-    } catch {
-      return [];
-    }
+  // ── Baskets and lists (server/lists, docs/valuation-alerts-and-lists-plan.md L1): one id-keyed array in
+  // sharedDataDir()/baskets.json (the mounted volume: survives recreate; in the deploy's backup). /api/baskets answers
+  // as it always did; /api/lists adds each list's pairs, Discord on/off and kind, and its members' alert symbols.
+  {
+    const { registerListRoutes, listsFile } = await import("./lists");
+    const { alertSymbols } = await import("./stockAlerts/vizActions/alert-symbols");
+    const { alertSymbolFor } = await import("./stockAlerts/vizActions/breadth-symbols");
+    registerListRoutes(app, {
+      file: () => listsFile(sharedDataDir()),
+      activeMode: () => getActiveMode(),
+      isMode: (m) => isDataMode(m),
+      knownSymbols: () => alertSymbols(),
+      symbolFor: (ticker, known) => alertSymbolFor(ticker, known),
+    });
   }
-  function saveBaskets(list: any[]): void {
-    fs.writeFileSync(basketsFile, JSON.stringify(list, null, 2));
-  }
-
-  app.get("/api/baskets", (_req, res) => {
-    res.json({ baskets: loadBaskets() });
-  });
-  // Upsert one basket by id (body = full Basket object). Returns the stored basket.
-  app.post("/api/baskets", (req, res) => {
-    const b = (req.body ?? {}) as any;
-    if (!b || typeof b.id !== "string" || typeof b.name !== "string" || !Array.isArray(b.tickers)) {
-      return res.status(400).json({ error: "invalid basket" });
-    }
-    const list = loadBaskets();
-    const idx = list.findIndex((x) => x && x.id === b.id);
-    // Data mode the basket was made in (docs/data-source-modes-plan.md): kept on
-    // edits; baskets from before data modes are Bloomberg; new ones the active mode.
-    if (!isDataMode(b.dataMode)) b.dataMode = idx >= 0 ? (isDataMode(list[idx]?.dataMode) ? list[idx].dataMode : "bloomberg") : getActiveMode();
-    if (idx >= 0) list[idx] = b;
-    else list.push(b);
-    saveBaskets(list);
-    res.json({ basket: b });
-  });
-  app.post("/api/baskets/:id/delete", (req, res) => {
-    const id = String(req.params.id);
-    saveBaskets(loadBaskets().filter((x) => x && x.id !== id));
-    res.json({});
-  });
 
   // ════════════════════════════════════════════════════════════════════════
   // Reconstructed endpoints used by the rebuilt client (optimizer / workbook /

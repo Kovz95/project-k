@@ -149,6 +149,7 @@ jobs:
           npx tsx --tsconfig tsconfig.json --test scripts/yc-build.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/workbook-prices.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/valuation-inputs.test.ts
+          npx tsx --tsconfig tsconfig.json --test scripts/lists.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/weekend-bars.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/period-bars.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/forming-bars.test.ts
