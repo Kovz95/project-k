@@ -139,8 +139,11 @@ shared list for portfolios and baskets". This is the plan only: nothing in it is
 - Weekly and monthly bars take the latest day sent up to their period's end, capped at `sent_through`.
 - Hourly alerts are refused: "valuations are daily: use a daily, weekly or monthly alert".
 - `GetValuationSeries` reads the whole history. Past the hold it answers with NaN and the reason.
-- Not yet: Signal Performance's replay and the signal backfill don't load valuations. The Inbox's structured reading
-  has no note; only its text carries "estimates as of".
+- Signal Performance's replay loads valuations since 2026-12-25 (after V4): it and condition history load through
+  one function (`historyContext`, `apps/grpc/price_service/condition_history.go`), so a valuation signal, on a name
+  or a ratio, is run back over past prices as "How did this do before?" runs it (`TestSignalFiresIntegration`). The
+  signal backfill needs nothing: it named triggers from before migration 023 once, and no valuation alert is that
+  old. Not yet: the Inbox's structured reading has no note; only its text carries "estimates as of".
 
 - **Storage.** Table `valuation_inputs` (migration 032, and `schema.sql`), with primary key (ticker, key).
   - Columns: `ticker` (the alert symbol), `key`, `kind` (`per_close` or `over_close`), `days date[]`, `k float8[]`,
@@ -277,7 +280,7 @@ shared list for portfolios and baskets". This is the plan only: nothing in it is
 - **Loading:** `AlertValuationKeys` answers for a ratio alert, and the checker loads both legs (`alertTickers`); the
   no-data message names the ratio `A/B`. The Scanner's pairs mode loads every leg's figures in one query when the
   conditions read one; condition history and the scan view (`GetIndicatorSeries` with `ticker2`) load both legs
-  (`readTickers`). Not loaded, as before: Signal Performance's replay and the signal backfill (V1's "not yet").
+  (`readTickers`). Signal Performance's replay too, since 2026-12-25 (V1's note).
 - **The Scanner's pairs mode** now answers `checked` / `unchecked` for every pair scan, a pair named by both legs
   (`ScanUnchecked.ticker2`), so a pair whose leg lacks the series is listed as not checked with the engine's reason
   and left out of "Create alerts…" and the nightly scan alert (`withoutUnchecked`). Two changes ride along: a scan

@@ -703,7 +703,8 @@ func (s *Server) replayOne(ctx context.Context, j replayJob, book *signalBook) (
 		}
 		test.mixed, test.conditions = params, nil
 	}
-	all := context.WithValue(ctx, scanSinceKey{}, allHistorySince)
+	// Every stored bar, and the valuations the signal reads (a workbook valuation, plan part V), as condition history.
+	all := historyContext(ctx, q, j.key.symbol.ticker, j.key.symbol.ticker2, test.conditions, test.mixed)
 	for _, tf := range test.timeframes() {
 		if test.series[tf] != nil {
 			continue
