@@ -108,7 +108,9 @@ first line still names the Next file they came from. How it fits together:
   - **Nightly Screens** (`/alerts/screens`, `viz/nightly-screens/`) is viz's old
     Screen Alerts page; `#/alerts` redirects there. `server/alerts/inboxPost.ts`
     posts each run's new names to the Inbox as one card (source `screen`), and
-    retries until the alert app has it. Never to Discord.
+    retries until the alert app has it. Never to Discord. A **try** (`server/alerts/tryRun.ts`,
+    `POST /api/alerts/:id/try`, or `/api/alerts/try` with a spec) runs one adapter in the same worker and stores
+    nothing; a try and a real run wait for each other. MCP's `run_screen` reads through it.
   - The Scanner and Add Alert take viz's Universe picker
     (`viz/universe/alert-universe.tsx`); viz tickers become alert symbols in
     `vizActions/alert-symbols.ts`, which Breadth uses too.
@@ -607,7 +609,9 @@ setup, tags, the alert database's listings, the data's health, and any page's GE
   alert app (`isListCopy`): `edit_list` and `saved_lists` tell the two apart. A valuation scan's alerts and nightly
   scan leave out the names the engine couldn't check, as the Scanner's dialog does (`uncheckedNames`).
 - `run_now` presses a page's own "Run now" (Daily Ranks, Nightly Screens, Direction Ranks, Chart says, the Setups
-  log, Vs models): a write, because a Nightly Screens run posts to the Inbox.
+  log, Vs models): a write, because a Nightly Screens run posts to the Inbox. `run_screen` is a read: it tries one
+  screen (a saved one, or the Trend Template on names given) and nothing is stored or posted. A spec it builds is
+  the page's own (`TREND_TEMPLATE_DEFAULTS`); another kind needs its page's spec builder as a pure module first.
 - Pairs (`pair_readings`) and screens (`screen`) are the alert engine's, so they need the alert stack. A long run goes
   through `start_job` / `job_status` / `job_result` (`jobs.ts`, in memory: a deploy forgets them).
 - Tests: `npx tsx --tsconfig tsconfig.json --test scripts/mcp.test.ts`.

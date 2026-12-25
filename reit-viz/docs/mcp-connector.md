@@ -113,6 +113,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `liquidity` | `/api/liquidity/adv` | trailing dollar volume (median, mean, a thin day) for sizing |
 | `list_nightly_scans` | `/api/alerts` | the Nightly Screens: on or off, last run, hits |
 | `nightly_hits` | `/api/alerts/hits`, `/api/alerts` | what the Nightly Screens found, run by run, with the Inbox's own filters; marks nothing read |
+| `run_screen` | `/api/alerts`, `POST /api/alerts/:id/try`, `POST /api/alerts/try`, `GET /api/alerts/try/:key` | one screen run now by its page's code, everything that passes; saves and posts nothing |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
 | `alert_history` | `audit-actions.getDashboardStatsFromServer`, `getTriggerCountByDayFromServer`, `getAlertHistory`, `alert-actions.getTopTriggeredAlerts`, `alert-history-actions.getTriggerHistoryByTicker` | the dashboard's counts and fires a day, a stock's fires, an alert's checks |
 | `alert_monitoring` | `scheduler-actions.getSchedulerStatus`, `getExchangeSchedule`, `audit-actions.getPerformanceMetrics`, `getFailedPriceData`, `getAuditLog` | whether the checker ran: the scheduler's state, the checks and their errors, the alerts whose prices failed, each exchange's last run |
@@ -242,6 +243,18 @@ With `viz:write`:
 - **`mark_inbox`** moves the "all" view's read position, which the site and the phone share and which never moves
   back; `alert_inbox` still marks nothing read. **`set_signal_read`** changes how a signal's record is judged, not the
   record; the one verdict rule (`shared/signalStats.ts`) is untouched.
+- **`run_screen`** (2026-12-25) is a read: a try (`server/alerts/tryRun.ts`) runs one adapter in the Nightly
+  Screens' own worker and stores nothing: no run row, no hit, no "seen" key, no Inbox card, so a nightly run's
+  "new since last time" is what it would have been.
+  - One try at a time, never beside a real run: each waits for the other (a screen's worker may hold 2 GB).
+  - The route answers at once with a key; a try that is running, or finished within 15 minutes on the same data
+    day, is answered again, not run again (`fresh` runs it again). The tool looks every two seconds, for three
+    minutes as a call and fourteen as a job, then answers `running`: the same call again reads the same run.
+  - A saved screen runs on its saved spec, from its beginning, not from where a budgeted nightly run stopped.
+  - A spec that isn't saved has to be what the screen's page would save. The tool builds one only for the Trend
+    Template (`TREND_TEMPLATE_DEFAULTS`, the page's `getSpec`): every other page builds its spec inside its
+    component, so those run here once saved on their page. Another kind joins by moving its page's spec builder
+    into a pure module the page and the tool both call.
 - **The pages' own saves** (2026-12-25) each send what the page sends, and none deletes: a note, a template, a
   snapshot or a log is removed on its page.
   - **`set_tag`** saves under the company's own key, the Global row id before the workbook ticker, and clears a

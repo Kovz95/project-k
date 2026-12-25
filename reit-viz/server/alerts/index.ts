@@ -11,7 +11,7 @@
 import path from "path";
 import fs from "fs";
 import { Worker } from "worker_threads";
-import type { Express } from "express";
+import type { Express, Response } from "express";
 import { sqlite } from "../storage";
 import { onDataWritten } from "../dataWriteLock";
 import { modeDataDir, getActiveMode } from "../dataMode";
@@ -20,6 +20,7 @@ import { ALERT_RETENTION_DAYS, DEFAULT_ALERT_COOLDOWN_DAYS, type AlertDefinition
 import type { JobResult } from "./worker";
 import { addPostedColumn, createInboxPoster } from "./inboxPost";
 import { inboxClient } from "../stockAlerts/channel";
+import { TryRuns, tryKey } from "./tryRun";
 
 // Tables are prefixed screen_ — prod already has an unrelated legacy
 // "alerts" table (103 rows from an earlier version), which must be left alone.
@@ -130,13 +131,15 @@ let current: Promise<string> | null = null;
 /** Run the alerts in worker threads, calling onResult as EACH finishes (so a
  *  crash or timeout later in the run loses nothing already done). A job that
  *  exceeds ALERT_TIMEOUT_MS, or whose worker dies (crash / heap cap), is
- *  failed with the reason and a fresh worker continues with the rest. */
-async function runJobs(alerts: AlertDefinition[], onResult: (r: JobResult) => void): Promise<void> {
+ *  failed with the reason and a fresh worker continues with the rest.
+ *  `quiet` is a try (./tryRun.ts): it starts from the screen's beginning, not where a
+ *  budgeted nightly run stopped, and leaves the run state the page shows alone. */
+async function runJobs(alerts: AlertDefinition[], onResult: (r: JobResult) => void, quiet = false): Promise<void> {
   const { file, execArgv } = workerSpec();
   const baseUrl = `http://127.0.0.1:${process.env.PORT || "5000"}`;
   const deadline = Date.now() + RUN_TIMEOUT_MS;
   const resumeOf = sqlite.prepare("SELECT resume_at FROM screen_alerts WHERE id = ?");
-  let queue = alerts.map((a) => ({ id: a.id, screenId: a.screenId, spec: a.spec, resumeFrom: (resumeOf.get(a.id) as { resume_at: number | null } | undefined)?.resume_at ?? null }));
+  let queue = alerts.map((a) => ({ id: a.id, screenId: a.screenId, spec: a.spec, resumeFrom: quiet ? null : (resumeOf.get(a.id) as { resume_at: number | null } | undefined)?.resume_at ?? null }));
   while (queue.length) {
     if (Date.now() > deadline) {
       for (const j of queue) onResult({ id: j.id, ok: false, error: "skipped: the run hit its 3-hour limit", ms: 0 });
@@ -151,19 +154,20 @@ async function runJobs(alerts: AlertDefinition[], onResult: (r: JobResult) => vo
         if (settled) return; settled = true;
         if (timer) clearTimeout(timer);
         if (running != null) failedMs = Date.now() - startedAt;
-        state.current = null;
+        if (!quiet) state.current = null;
         void w.terminate();
         resolve(v);
       };
       w.on("message", (m: any) => {
         if (m?.type === "start") {
-          running = m.id; startedAt = Date.now(); state.current = m.id;
+          running = m.id; startedAt = Date.now();
+          if (!quiet) state.current = m.id;
           if (timer) clearTimeout(timer);
           timer = setTimeout(() => settle({ id: running, error: `timed out after ${ALERT_TIMEOUT_MS >= 60_000 ? `${Math.round(ALERT_TIMEOUT_MS / 60_000)} min` : `${Math.round(ALERT_TIMEOUT_MS / 1000)} s`}` }), ALERT_TIMEOUT_MS);
         } else if (m?.type === "result") {
           if (timer) clearTimeout(timer);
           finished.add(m.result.id); running = null;
-          state.done++;
+          if (!quiet) state.done++;
           onResult(m.result);
         } else if (m?.type === "done") settle(null);
         else if (m?.type === "recycle") { recycled = true; settle(null); }
@@ -190,7 +194,7 @@ async function runJobs(alerts: AlertDefinition[], onResult: (r: JobResult) => vo
     }
     if (failure.id != null) {
       onResult({ id: failure.id, ok: false, error: failure.error, ms: failedMs });
-      state.done++;
+      if (!quiet) state.done++;
       queue = queue.filter((j) => j.id !== failure.id);
     } else {
       // Died before starting a job (e.g. failed to load): fail the lot.
@@ -253,6 +257,21 @@ function prune(): void {
   sqlite.prepare("DELETE FROM screen_alert_hits WHERE alert_id NOT IN (SELECT id FROM screen_alerts)").run();
 }
 
+/** A screen run once with nothing stored (./tryRun.ts): one job through the same workers. A saved screen is read
+ *  when the try starts running; a given spec runs under id 0, which no saved screen has. */
+type TryJob = { alertId: number } | { screenId: string; spec: unknown };
+const tries = new TryRuns<TryJob>(async (job) => {
+  const a = "alertId" in job ? listAlerts().find((x) => x.id === job.alertId) : ({ id: 0, screenId: job.screenId, spec: job.spec } as AlertDefinition);
+  if (!a) return { ok: false, error: "unknown alert", ms: 0 };
+  let out: JobResult | null = null;
+  await runJobs([a], (r) => { out = r; }, true);
+  const r = out as JobResult | null;
+  console.log(`[alerts] try ${a.id ? `#${a.id} ` : ""}${a.screenId} ${r?.ok ? `ok ${r.hits?.length ?? 0} hits` : `FAILED ${r?.error ?? "no result"}`} · ${((r?.ms ?? 0) / 1000).toFixed(1)}s (nothing stored)`);
+  return r ?? { ok: false, error: "the worker gave no result", ms: 0 };
+});
+/** A given spec may be this long as JSON: a few thousand names with their settings. */
+const TRY_SPEC_CHARS = 2_000_000;
+
 /** Run the given alerts (default: every enabled one). One run at a time. */
 export function runAlerts(ids?: number[]): Promise<string> {
   if (current) return current;
@@ -265,6 +284,8 @@ export function runAlerts(ids?: number[]): Promise<string> {
   }
   Object.assign(state, { running: true, startedAt: new Date().toISOString(), done: 0, total: alerts.length, current: null });
   current = (async () => {
+    // A try in progress finishes first: two screens' workers don't run side by side.
+    await tries.busy();
     const t0 = Date.now();
     const dd = dataDate();
     let fresh = 0, failed = 0;
@@ -397,6 +418,40 @@ export function registerAlertRoutes(app: Express, schedule: boolean): void {
     }
     void runAlerts(ids);
     res.json({ started: true, run: state });
+  });
+
+  // Try a screen: its adapter once, answering everything that passes now. Nothing is stored and nothing is posted
+  // (./tryRun.ts). A saved screen runs on its saved spec (POST /api/alerts/:id/try); POST /api/alerts/try
+  // { screenId, spec } runs a spec that isn't saved, which has to be what that screen's page would save. Either
+  // starts the try (or answers the one running, or one finished in the last quarter of an hour on the same data;
+  // { fresh: true } runs it again) and returns at once with its key; GET /api/alerts/try/:key reads it.
+  const startTry = (res: Response, job: TryJob, fresh: boolean) => {
+    const key = tryKey(job);
+    // While the screens run, a try already made is still readable, and none is started.
+    if (state.running) {
+      const have = tries.get(key);
+      return have ? res.json({ try: have }) : res.status(409).json({ error: "the screens are running now: try this one when the run has finished" });
+    }
+    try { res.json({ try: tries.start(key, job, { fresh, dataDate: dataDate() }) }); }
+    catch (e: any) { res.status(409).json({ error: e?.message ?? String(e) }); }
+  };
+  app.post("/api/alerts/try", (req, res) => {
+    const b = req.body ?? {};
+    if (typeof b.screenId !== "string" || !/^[a-z0-9-]{2,40}$/.test(b.screenId) || !b.spec || typeof b.spec !== "object") return res.status(400).json({ error: "screenId and spec are required" });
+    if (JSON.stringify(b.spec).length > TRY_SPEC_CHARS) return res.status(400).json({ error: "the spec is too large" });
+    startTry(res, { screenId: b.screenId, spec: b.spec }, b.fresh === true);
+  });
+  app.post("/api/alerts/:id/try", (req, res) => {
+    const a = listAlerts().find((x) => x.id === Number(req.params.id));
+    if (!a) return res.status(404).json({ error: "unknown alert" });
+    if (a.dataMode !== getActiveMode()) {
+      const label = a.dataMode === "factset" ? "FactSet" : "Bloomberg";
+      return res.status(409).json({ error: `this screen reads ${label} data: switch the app to ${label} mode to run it` });
+    }
+    startTry(res, { alertId: a.id }, req.body?.fresh === true);
+  });
+  app.get("/api/alerts/try/:key", (req, res) => {
+    res.json({ try: tries.get(String(req.params.key)) });
   });
 
   app.get("/api/alerts/runs/:id", (req, res) => {

@@ -14,6 +14,7 @@ import { normalizeRunsBlob } from "@/lib/vsModels";
 import { planeBacktest, PLANE_BT_Q, type PlaneBacktestData } from "@/lib/planeBacktest";
 import { appendLog, diffBook, normalizeLog, normalizeSnapshots, seedLog, sortSnapshots, type BookLogEntry, type HistBook, type HistPosition } from "@/lib/bookHistory";
 import { TAG_KEY_RE, tagKeyIndex, tagKeysBy } from "@/lib/tickerTagsCore";
+import { TREND_TEMPLATE_DEFAULTS, type TrendFrame, type TrendTemplateParams } from "@/lib/trendTemplate";
 import type { Api, ApiAnswer, Ctx, OwnHistory, ToolDef, ToolDeps } from "./tools";
 
 /** What tools.ts lends: its `tool` (which registers one) and the helpers its own tools use. */
@@ -1167,6 +1168,76 @@ export function siteReadTools(k: Kit): void {
         last_run: a.lastRunAt ?? null, last_status: a.lastStatus ?? null, last_hits: a.lastHitCount ?? null, unread_hits: a.unread ?? 0, data_mode: a.dataMode,
       })),
       running: !!r.run?.running, next_run: r.run?.nextScheduledAt ?? null,
+    };
+  }));
+
+  /** How long run_screen waits on a try in one call: under Claude's 240 s as a tool call, the whole run as a job. */
+  const TRY_WAIT_MS = 180_000, TRY_WAIT_JOB_MS = 14 * 60_000, TRY_LOOK_MS = 2000;
+  tool("run_screen", {
+    title: "Run a screen now",
+    description: [
+      "Run one of the site's screens now, by its own page code, and read everything that passes, without saving anything: no run is recorded, nothing is posted to the Inbox, and what a nightly run counts as new is unchanged.",
+      "Either `screen`, a saved Nightly Screen's id or name (list_nightly_scans), run on its saved settings; or `kind: trend_template` on `tickers` or a saved `list`: the eight Trend Template criteria on `frame` bars, passing all 8, or with `near: true` at least 7 (`params` changes its thresholds; RS is the site's nightly rating). The other screens' settings are made on their pages: save one there to run it here.",
+      "A screen can take minutes. If this answers `running`, call it again with the same arguments: the run carries on and a finished one is kept 15 minutes (`fresh: true` runs it again). For a long one, start_job waits. `side` keeps the long or the short hits; `find` the subjects containing a text.",
+    ].join(" "),
+    inputSchema: {
+      screen: z.union([z.number().int().positive(), z.string().min(1).max(120)]).optional(),
+      kind: z.enum(["trend_template"]).optional(), tickers: z.array(z.string()).max(3000).optional(), list: z.string().max(120).optional(),
+      frame: z.enum(["daily", "weekly", "monthly"]).default("daily"), near: z.boolean().default(false),
+      params: z.object({ above_low_pct: z.number().min(0).max(500).optional(), within_high_pct: z.number().min(0).max(100).optional(), rs_min: z.number().min(0).max(99).optional(), slope_months: z.number().int().min(1).max(12).optional() }).strict().optional(),
+      fresh: z.boolean().default(false), side: z.enum(["long", "short"]).optional(), find: z.string().max(40).optional(), limit: z.number().int().min(1).max(1000).default(200),
+    },
+    annotations: { ...READ_ONLY, title: "Run a screen now" },
+  }, (async (a: {
+    screen?: number | string; kind?: "trend_template"; tickers?: string[]; list?: string; frame: TrendFrame; near: boolean;
+    params?: { above_low_pct?: number; within_high_pct?: number; rs_min?: number; slope_months?: number }; fresh: boolean; side?: "long" | "short"; find?: string; limit: number;
+  }, ctx: Ctx) => {
+    if ((a.screen != null) === !!a.kind) throw new Error("give a saved `screen`, or a `kind` with its names, one of the two");
+    type Try = { key: string; status: "running" | "done" | "failed"; startedAt: string; finishedAt: string | null; dataDate: string | null; ms: number; hits?: Record<string, any>[]; partial?: boolean; note?: string | null; error?: string };
+    let what: Record<string, unknown>, started: { try?: Try };
+    if (a.screen != null) {
+      const screens = (need(await api.get("/api/alerts"), "the nightly screens").alerts ?? []) as Record<string, any>[];
+      const wanted = String(a.screen).trim().toLowerCase();
+      const hit = screens.filter((x) => String(x.id) === wanted || String(x.name ?? "").trim().toLowerCase() === wanted);
+      if (hit.length !== 1) throw new Error(hit.length ? `${hit.length} screens are named "${a.screen}": give the id (${hit.map((x) => x.id).join(", ")})` : `no nightly screen "${a.screen}" (list_nightly_scans has them${screens.length ? "" : ": none is saved"})`);
+      what = { id: hit[0].id, name: hit[0].name, kind: hit[0].screenId };
+      started = need(await api.post(`/api/alerts/${hit[0].id}/try`, { fresh: a.fresh }), "trying the screen");
+    } else {
+      if (!!a.list === !!a.tickers?.length) throw new Error("give tickers or a saved list, one of the two");
+      const book = await workbook(api);
+      const names = k.tickersOf(a.list ? (await k.basket(api, a.list)).tickers : a.tickers!, 300, ctx);
+      const nameOf = new Map(book.map((n) => [upper(n.ticker), n.name]));
+      const p = a.params ?? {};
+      // pages/TrendTemplate.tsx getSpec: the names in scope, the frame, the page's thresholds and "all 8" or "7+ of 8".
+      const params: TrendTemplateParams = {
+        aboveLowPct: p.above_low_pct ?? TREND_TEMPLATE_DEFAULTS.aboveLowPct, withinHighPct: p.within_high_pct ?? TREND_TEMPLATE_DEFAULTS.withinHighPct,
+        rsMin: p.rs_min ?? TREND_TEMPLATE_DEFAULTS.rsMin, slopeMonths: p.slope_months ?? TREND_TEMPLATE_DEFAULTS.slopeMonths,
+      };
+      const spec = { targets: names.map((t) => ({ ticker: t, name: nameOf.get(t) ?? t })), frame: a.frame, params, mode: a.near ? "near" : "all" };
+      what = { kind: "trend-template", names: names.length, frame: a.frame, passing: a.near ? "at least 7 of 8" : "all 8", params };
+      started = need(await api.post("/api/alerts/try", { screenId: "trend-template", spec, fresh: a.fresh }), "trying the screen");
+    }
+    let t = started.try;
+    const path = t ? `/api/alerts/try/${seg(t.key)}` : "";
+    // Looked at every two seconds, a fixed number of times: the wait is the looks, not a clock a test would have to turn.
+    for (let looks = (ctx.big ? TRY_WAIT_JOB_MS : TRY_WAIT_MS) / TRY_LOOK_MS; t?.status === "running" && looks > 0; looks--) {
+      await (d.pause ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(TRY_LOOK_MS);
+      t = need(await api.get(path), "the screen's run").try as Try | undefined;
+    }
+    if (!t) throw new Error("the site lost the run (a deploy restarts it): call run_screen again");
+    const head = { screen: what, started: t.startedAt, data_to: t.dataDate };
+    if (t.status === "running") return { ...head, running: true, seconds_so_far: Math.round(t.ms / 1000), note: "still running, and it carries on: call run_screen again with the same arguments to read it (or start_job, which waits)" };
+    if (t.status === "failed") throw new Error(`the screen failed after ${Math.round(t.ms / 1000)} s: ${t.error ?? "no reason given"}`);
+    const all = t.hits ?? [];
+    const q = a.find?.trim().toUpperCase();
+    const kept = all.filter((h) => (!a.side || h.direction === (a.side === "long" ? 1 : -1)) && (!q || String(h.subject ?? "").toUpperCase().includes(q)));
+    return {
+      ...head, finished: t.finishedAt, seconds: Math.round(t.ms / 1000),
+      hits: all.length, long: all.filter((h) => h.direction === 1).length, short: all.filter((h) => h.direction === -1).length,
+      ...(t.partial ? { partial: true } : {}), ...(t.note ? { note: t.note } : {}),
+      ...(kept.length !== all.length ? { matching: kept.length } : {}), shown: Math.min(kept.length, a.limit),
+      rows: kept.slice(0, a.limit).map((h) => ({ subject: h.subject, label: h.label, ...(h.direction === 1 ? { side: "long" } : h.direction === -1 ? { side: "short" } : {}), ...(h.date ? { date: h.date } : {}), ...(h.detail ? { detail: h.detail } : {}) })),
+      saved: "nothing: the nightly runs' record and the Inbox are as they were",
     };
   }));
 
