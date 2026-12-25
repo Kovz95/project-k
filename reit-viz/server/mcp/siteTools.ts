@@ -63,6 +63,9 @@ const dayIn = (zone: string, at = new Date()): string => {
   try { return new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at); }
   catch { return at.toISOString().slice(0, 10); }
 };
+/** The earnings calendar's day: New York's, as the site's own calendar route dates it. A UTC "today" is already
+ *  tomorrow from 7 or 8 PM New York, which left out that evening's after-the-close reports. */
+export const marketDay = (at = new Date()): string => dayIn("America/New_York", at);
 
 // ─── The Book, as the site's own store keeps it ──────────────────────────────────────────────────────────────────
 
@@ -105,7 +108,7 @@ export function changeBook(stored: unknown, c: BookChange, today: string, now: n
 
 export function siteReadTools(k: Kit): void {
   const { tool, d, api, sa, need, round, upper, seg, tickersOf, workbook, basket, trailing, ownHistory, chartUrl, READ_ONLY } = k;
-  const today = () => d.today?.() ?? new Date().toISOString().slice(0, 10);
+  const today = () => d.today?.() ?? marketDay();
 
   // ── Ranks and signals ──
 
@@ -333,19 +336,23 @@ export function siteReadTools(k: Kit): void {
 
   tool("earnings_history", {
     title: "Past earnings",
-    description: "Each name's past earnings prints, oldest first: the day, before the open (bmo) or after the close (amc), EPS and revenue as reported and as estimated before the print. The newest `last` prints of up to 10 names a call (start_job takes 100).",
+    description: "Each name's past earnings prints, oldest first: the day, before the open (bmo) or after the close (amc), EPS and revenue as reported and as estimated before the print. The newest `last` prints of up to 10 names a call (start_job takes 100). `next` is the next scheduled report, with its estimates, when the site has one.",
     inputSchema: { tickers: z.array(z.string()).min(1).max(100), last: z.number().int().min(1).max(60).default(8) },
     annotations: { ...READ_ONLY, title: "Past earnings" },
   }, (async ({ tickers, last }: { tickers: string[]; last: number }, ctx: Ctx) => {
     const out: Record<string, unknown> = {};
     for (const t of tickersOf(tickers, 10, ctx)) {
       const a = await api.get(`/api/earnings-history/${seg(t)}`);
-      const rows: Record<string, any>[] = a.ok && Array.isArray(a.body?.rows) ? a.body.rows : [];
+      const all: Record<string, any>[] = a.ok && Array.isArray(a.body?.rows) ? a.body.rows : [];
+      // The site's history carries the reports still to come (a date and estimates): those aren't past prints.
+      const day = today(), rows = all.filter((r) => String(r.date) <= day), next = all.filter((r) => String(r.date) > day).sort((x, y) => (x.date < y.date ? -1 : 1))[0];
+      const coming = next ? { next: { date: next.date, time: next.time || null, eps_estimate: round(next.epsEstimated), revenue_estimate: round(next.revenueEstimated, 9) } } : {};
       if (!a.ok) out[t] = { error: a.body?.error ?? `the site answered ${a.status}` };
-      else if (!rows.length) out[t] = { prints: 0, note: a.body?.noKey ? "the site has no data-vendor key here" : "no prints on file for this name" };
+      else if (!rows.length) out[t] = { prints: 0, note: a.body?.noKey ? "the site has no data-vendor key here" : "no prints on file for this name", ...coming };
       else out[t] = {
         prints: rows.length, ...(a.body.stale ? { stale: true } : {}),
         rows: rows.slice(-last).map((r) => ({ date: r.date, time: r.time || null, eps: round(r.epsActual), eps_estimate: round(r.epsEstimated), revenue: round(r.revenueActual, 9), revenue_estimate: round(r.revenueEstimated, 9) })),
+        ...coming,
       };
     }
     return { names: out };

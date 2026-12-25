@@ -88,7 +88,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `signal_performance` | `signal-actions.getSignalTable`, `getSignalDetail` | every signal's fires and verdict; one signal's record by horizon and year |
 | `breadth` | `breadth-actions.getBreadth` | the share of each group above one or two averages, its change and percentile, a group's members |
 | `earnings_calendar` | `/api/earnings-calendar` | upcoming report dates, bmo or amc, the EPS estimate, confirmed or projected |
-| `earnings_history` | `/api/earnings-history/:symbol` | past prints: EPS and revenue, reported and estimated |
+| `earnings_history` | `/api/earnings-history/:symbol` | past prints: EPS and revenue, reported and estimated; the next scheduled report |
 | `dividends` | `/api/dividend-history/:symbol` | ex-dividend dates, amounts and how often |
 | `fundamentals` | `/api/fundamentals/:ticker` | a name's own fundamentals rows, then their values by fiscal quarter or year |
 | `short_interest` | `/api/batch-trailing`, `/api/finra-si` | the workbook's short-interest series now, a month earlier and against their history |
@@ -149,7 +149,10 @@ With `viz:write`:
 - `direction_ranks` reads a group's lists and never follows it: a group nobody opened on the site has none.
   `daily_ranks`, `direction_ranks` and `signal_performance` carry the site's own caution that none of it has been
   shown to predict returns, and give verdicts as the site judged them.
-- `earnings_calendar` starts today: it doesn't pass `?from=`, which would make the route fetch the vendor again.
+- `earnings_calendar` starts today, New York's day as the route's own (`marketDay`: a UTC day left out an
+  evening's after-the-close reports). It doesn't pass `?from=`, which would make the route fetch the vendor again.
+- `earnings_history` answers past prints; the reports still to come that the site's history also holds (a date and
+  estimates) aren't among them, and the nearest is `next`.
 
 - Which way is cheap comes from `shared/valuationRules.ts` (`cheaperWhen`): a price or EV multiple lower, a yield
   higher. A multiple at or below zero has no `cheap_pct`.
