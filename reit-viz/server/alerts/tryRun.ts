@@ -10,7 +10,7 @@ import type { AlertHit } from "@shared/alerts";
 export const TRY_KEPT_MS = 15 * 60_000;
 
 /** What the worker answered for the one job (server/alerts/worker.ts JobResult, without its id). */
-export interface TryOutcome { ok: boolean; hits?: AlertHit[]; error?: string; ms: number; note?: string | null; resumeAt?: number | null }
+export interface TryOutcome { ok: boolean; hits?: AlertHit[]; data?: unknown; error?: string; ms: number; note?: string | null; resumeAt?: number | null }
 
 export interface TryView {
   /** `alert:<id>` for a saved screen, `adhoc:<hash>` for a spec given (tryKey). */
@@ -23,6 +23,8 @@ export interface TryView {
   ms: number;
   /** One per key, as a stored run keeps them (done only). */
   hits?: AlertHit[];
+  /** A research run's rows (./research.ts), in place of hits. */
+  data?: unknown;
   /** The screen stopped on its time budget: these are the hits it reached. */
   partial?: boolean;
   note?: string | null;
@@ -79,7 +81,7 @@ export class TryRuns<J> {
       const base = { ...entry.view, finishedAt: new Date(t1).toISOString(), ms: r.ms || t1 - t0 };
       entry.view = r.ok
         // One hit per key (an engine can emit duplicates), as storeResult keeps them.
-        ? { ...base, status: "done", hits: [...new Map((r.hits ?? []).map((h) => [h.key, h])).values()], partial: r.resumeAt != null, note: r.note ?? null }
+        ? { ...base, status: "done", ...(r.data !== undefined ? { data: r.data } : { hits: [...new Map((r.hits ?? []).map((h) => [h.key, h])).values()] }), partial: r.resumeAt != null, note: r.note ?? null }
         : { ...base, status: "failed", error: r.error ?? "failed" };
     };
     const done = (async () => { try { finish(await this.run(job)); } catch (e) { finish({ ok: false, error: (e as Error)?.message ?? String(e), ms: 0 }); } })()

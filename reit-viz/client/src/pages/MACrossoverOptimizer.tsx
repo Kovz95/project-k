@@ -93,6 +93,7 @@ import {
 } from "@/lib/forwardReturns";
 import { weeklyDownsample, mapWeeklyIndexToDaily } from "@/lib/weeklyDownsample";
 import { sliceDateRange } from "@/lib/datePresets";
+import { MA_CROSS_DEFAULTS, maCrossTimeframe } from "@/lib/maCrossDefaults";
 
 import { useUniverse } from "@/lib/universeContext";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -392,42 +393,30 @@ export default function MACrossoverOptimizer() {
   );
   const [refreshedAt, setRefreshedAt] = useState<number | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [returnMode, setReturnMode] = useState<"threshold" | "band">("threshold");
-  const [targetReturn, setTargetReturn] = useState(0.05);
-  const [bandMin, setBandMin] = useState(0.05);
-  const [bandMax, setBandMax] = useState(0.1);
-  const [minHold, setMinHold] = useState(0);
-  const [returnBasis, setReturnBasis] = useState<"absolute" | "relative">("absolute");
-  const [peerLevel, setPeerLevel] = useState("subsector");
-  const [signalType, setSignalType] = useState("crossover");
-  const [signalFamily, setSignalFamily] = useState("slope");
-  const [slopeLookback, setSlopeLookback] = useState(5);
-  const [indicatorSource, setIndicatorSource] = useState("roc");
-  const [indicatorSourcePeriod, setIndicatorSourcePeriod] = useState(12);
-  const [maType, setMaType] = useState("SMA");
-  const [framaFC, setFramaFC] = useState(1);
-  const [framaSC, setFramaSC] = useState(198);
-  const [t3Vf, setT3Vf] = useState(0.7);
-  const [almaOffset, setAlmaOffset] = useState(0.85);
-  const [almaSigma, setAlmaSigma] = useState(6);
-  const [optimizerMaScope, setOptimizerMaScope] = useState("all");
-  const [legA, setLegA] = useState<ComboLeg>({
-    kind: "price_cross",
-    maType: "SMA",
-    fastPeriod: 50,
-    slowPeriod: 200,
-    polarity: "above",
-  });
-  const [legB, setLegB] = useState<ComboLeg>({
-    kind: "ma_cross",
-    maType: "SMA",
-    fastPeriod: 50,
-    slowPeriod: 200,
-    polarity: "above",
-  });
+  const [returnMode, setReturnMode] = useState<"threshold" | "band">(MA_CROSS_DEFAULTS.returnMode);
+  const [targetReturn, setTargetReturn] = useState(MA_CROSS_DEFAULTS.targetReturn);
+  const [bandMin, setBandMin] = useState(MA_CROSS_DEFAULTS.bandMin);
+  const [bandMax, setBandMax] = useState(MA_CROSS_DEFAULTS.bandMax);
+  const [minHold, setMinHold] = useState(MA_CROSS_DEFAULTS.minHold);
+  const [returnBasis, setReturnBasis] = useState<"absolute" | "relative">(MA_CROSS_DEFAULTS.returnBasis);
+  const [peerLevel, setPeerLevel] = useState(MA_CROSS_DEFAULTS.peerLevel);
+  const [signalType, setSignalType] = useState(MA_CROSS_DEFAULTS.signalType);
+  const [signalFamily, setSignalFamily] = useState(MA_CROSS_DEFAULTS.signalFamily);
+  const [slopeLookback, setSlopeLookback] = useState(MA_CROSS_DEFAULTS.slopeLookback);
+  const [indicatorSource, setIndicatorSource] = useState(MA_CROSS_DEFAULTS.indicatorSource);
+  const [indicatorSourcePeriod, setIndicatorSourcePeriod] = useState(MA_CROSS_DEFAULTS.indicatorSourcePeriod);
+  const [maType, setMaType] = useState(MA_CROSS_DEFAULTS.maType);
+  const [framaFC, setFramaFC] = useState(MA_CROSS_DEFAULTS.framaFC);
+  const [framaSC, setFramaSC] = useState(MA_CROSS_DEFAULTS.framaSC);
+  const [t3Vf, setT3Vf] = useState(MA_CROSS_DEFAULTS.t3Vf);
+  const [almaOffset, setAlmaOffset] = useState(MA_CROSS_DEFAULTS.almaOffset);
+  const [almaSigma, setAlmaSigma] = useState(MA_CROSS_DEFAULTS.almaSigma);
+  const [optimizerMaScope, setOptimizerMaScope] = useState(MA_CROSS_DEFAULTS.maScope);
+  const [legA, setLegA] = useState<ComboLeg>({ ...MA_CROSS_DEFAULTS.legA });
+  const [legB, setLegB] = useState<ComboLeg>({ ...MA_CROSS_DEFAULTS.legB });
   const [mode, setMode] = useState("single");
-  const [datePreset, setDatePreset] = useState("10y");
-  const [dateRange, setDateRange] = useState<any>(() => createDateRangeFromPreset("10y"));
+  const [datePreset, setDatePreset] = useState(MA_CROSS_DEFAULTS.datePreset);
+  const [dateRange, setDateRange] = useState<any>(() => createDateRangeFromPreset(MA_CROSS_DEFAULTS.datePreset));
   const [pairTickerA, setPairTickerA] = useState("");
   const [pairTickerB, setPairTickerB] = useState("");
   const [basketTickers, setBasketTickers] = useState<string[]>([]);
@@ -437,9 +426,9 @@ export default function MACrossoverOptimizer() {
   const { baskets } = useBaskets();
   const [running, setRunning] = useState(false);
   // Pair modes run on daily bars; a hidden leftover W used to put weekly signals on a daily axis.
-  const { frequency, setFrequency, frequencyUI } = useFrequency("ma", "daily", running,
+  const { frequency, setFrequency, frequencyUI } = useFrequency("ma", MA_CROSS_DEFAULTS.frequency, running,
     mode === "pair" || mode === "pairCombo" ? ["daily"] : undefined);
-  const timeframeMode = frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
+  const timeframeMode = maCrossTimeframe(frequency);
   const [progress, setProgress] = useState({ current: 0, total: 0 });
   const { results, setResults, persistResults, persistedSnapshot } = useRunResultsState<any>("ma:results", (r) => slimOptimizerRows(r as any[], { maxConfigs: 24 }) as any[]);
   // Universe-wide ranking of every MA config (lib/maPairRanking). Computed

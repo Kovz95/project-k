@@ -13,6 +13,7 @@ import type { AlertHit } from "@shared/alerts";
 // Safe to load before the stand-ins: adapters import the client engines
 // lazily, inside each adapter (queryClient reads window.location at load).
 import { ADAPTERS } from "./adapters";
+import { RESEARCH } from "./research";
 import { beginAlertRun, endAlertRun, fairBudgetMs } from "./runBudget";
 import { engineOnNode } from "../engine";
 import { installBrowserStandIns } from "./browserStandIns";
@@ -21,6 +22,8 @@ interface Job { id: number; screenId: string; spec: unknown; resumeFrom?: number
 interface Input { baseUrl: string; jobs: Job[]; recycleMb?: number; budgetMs: number; runDeadline: number }
 export interface JobResult {
   id: number; ok: boolean; hits?: AlertHit[]; error?: string; ms: number; heapMb?: number;
+  /** A research run's rows (./research.ts): a try only, never stored. */
+  data?: unknown;
   /** Plain words on how far the run got. */
   note?: string | null;
   /** Set when the budget ran out: the next run starts here. */
@@ -39,14 +42,15 @@ async function main(): Promise<void> {
   for (const [i, job] of jobs.entries()) {
     parentPort?.postMessage({ type: "start", id: job.id });
     const t0 = Date.now();
-    const run = ADAPTERS[job.screenId];
+    const run = ADAPTERS[job.screenId], research = RESEARCH[job.screenId];
     let result: JobResult;
-    if (!run) result = { id: job.id, ok: false, error: `no adapter for "${job.screenId}"`, ms: 0 };
+    if (!run && !research) result = { id: job.id, ok: false, error: `no adapter for "${job.screenId}"`, ms: 0 };
     else {
       beginAlertRun({ budgetMs: fairBudgetMs(budgetMs, runDeadline - t0, jobs.length - i), resumeFrom: job.resumeFrom });
       try {
-        const hits = await run(job.spec as any);
-        result = { id: job.id, ok: true, hits, ms: Date.now() - t0, ...endAlertRun() };
+        // A research run answers its page's rows, a screen its hits.
+        const out = run ? { hits: await run(job.spec as any) } : { data: await research(job.spec as any) };
+        result = { id: job.id, ok: true, ...out, ms: Date.now() - t0, ...endAlertRun() };
       } catch (e: any) {
         endAlertRun();
         result = { id: job.id, ok: false, error: e?.message ?? String(e), ms: Date.now() - t0 };

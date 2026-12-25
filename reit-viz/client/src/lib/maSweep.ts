@@ -5,6 +5,7 @@ import { computeForwardProfile, summarizeSignals, computeCompositeScore } from "
 import type { ForwardReturnProfile, ReturnBand } from "@/lib/forwardReturns";
 import { mapWeeklyIndexToDaily } from "@/lib/weeklyDownsample";
 import { yieldMain } from "@/lib/yieldMain";
+import { MA_TYPES } from "@/lib/maCrossDefaults";
 import { type MaType, type MaOptions } from "@/lib/maEngine";
 import { smaSeries, emaSeries, hmaSeries, wmaSeries, kamaSeries, framaSeries, t3Series, almaSeries, lsmaSeries, slsmaSeries, computeMaByType, wilderRSI } from "@/lib/engine/charts";
 
@@ -247,7 +248,8 @@ export function indicatorBurn(spec: IndicatorSpec): number {
 
 // ── MA types & metadata ──
 
-export const MA_TYPES = ["SMA", "EMA", "HMA", "WMA", "DEMA", "TEMA", "KAMA", "FRAMA", "T3", "ALMA", "LSMA", "SLSMA"] as const;
+// The list itself is in lib/maCrossDefaults.ts, which loads no engine, so the server's connector can read it.
+export { MA_TYPES };
 
 export const FAMILY_LABELS: Record<string, string> = {
   price_cross: "Price Cross",

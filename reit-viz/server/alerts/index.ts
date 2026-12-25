@@ -266,7 +266,7 @@ const tries = new TryRuns<TryJob>(async (job) => {
   let out: JobResult | null = null;
   await runJobs([a], (r) => { out = r; }, true);
   const r = out as JobResult | null;
-  console.log(`[alerts] try ${a.id ? `#${a.id} ` : ""}${a.screenId} ${r?.ok ? `ok ${r.hits?.length ?? 0} hits` : `FAILED ${r?.error ?? "no result"}`} · ${((r?.ms ?? 0) / 1000).toFixed(1)}s (nothing stored)`);
+  console.log(`[alerts] try ${a.id ? `#${a.id} ` : ""}${a.screenId} ${r?.ok ? (r.data !== undefined ? "ok (research rows)" : `ok ${r.hits?.length ?? 0} hits`) : `FAILED ${r?.error ?? "no result"}`} · ${((r?.ms ?? 0) / 1000).toFixed(1)}s (nothing stored)`);
   return r ?? { ok: false, error: "the worker gave no result", ms: 0 };
 });
 /** A given spec may be this long as JSON: a few thousand names with their settings. */
@@ -377,6 +377,8 @@ export function registerAlertRoutes(app: Express, schedule: boolean): void {
     if (typeof b.name !== "string" || !b.name.trim() || typeof b.screenId !== "string" || typeof b.route !== "string" || b.spec == null) {
       return res.status(400).json({ error: "name, screenId, route and spec are required" });
     }
+    // A research run (./research.ts) answers rows, not hits: it is tried, never saved as a screen.
+    if (b.screenId.startsWith("research-")) return res.status(400).json({ error: "a research run isn't a screen: it can't be saved" });
     const info = sqlite.prepare(`INSERT INTO screen_alerts (name, screen_id, route, preset_key, config, spec, enabled, mode, cooldown_days, created_at, data_mode)
       VALUES (?,?,?,?,?,?,1,?,?,?,?)`).run(
       b.name.trim().slice(0, 120), b.screenId, b.route, typeof b.presetKey === "string" ? b.presetKey : null,
