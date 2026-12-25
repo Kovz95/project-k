@@ -184,6 +184,13 @@ With `viz:write`:
   asked for, rounded, with the route's own definitions said in the description. What they add to the route's numbers
   is the helper `valuation_snapshot` already had (`ownHistory`: where the newest value stands among its own past) and
   one value a week or month of a series (`lastOfEach`, as `metric_history` keeps them).
+  - **Units.** `/api/pairs`, `/api/peer-relative`, `/api/scatter`, `/api/metric/:metric/latest` and `/api/formula` answer
+    stored values, and the workbook stores a yield, a growth rate or a payout as a decimal (0.044 = 4.4%), while
+    `/api/batch-trailing` (valuation_snapshot, metric_history) answers display units. The tools ask the site's own
+    rule, `POST /api/metric-units` (`metricDisplayMult`), and scale by it, so every tool says 4.4 (fixed 2026-12-25:
+    the first version of these four answered the decimal). A ratio of two series carries both units; z-scores,
+    correlations and premiums don't change. `formula_series` sends a constant of a sum in the stored unit and
+    refuses a sum of a percentage and a plain number.
   - `relative_value`'s premium is the page's own (`client/src/lib/computePeerDelta`, imported, not copied): (value −
     peers) ÷ |peers| on the days both have one. The Attractive / Neutral / Expensive verdict isn't answered: the route
     for it (`/api/rv-verdict-batch`) is a stub that answers nothing, and the page computes it in the browser.
