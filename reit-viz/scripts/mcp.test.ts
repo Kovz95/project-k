@@ -114,6 +114,7 @@ let server: http.Server;
 let dataDir = "";
 let clock = 1_800_000_000;
 const seriesCalls: { expression: string; n: number; last: string }[] = [];
+const saCalls: { key: string; arg: any }[] = [];
 
 /** A stand-in for the routes the tools read, with small fixed data. */
 function mountSite(app: express.Express) {
@@ -151,6 +152,50 @@ function mountSite(app: express.Express) {
   app.get("/api/abs-direction/symbols", (req, res) => void res.json({ rows: String(req.query.s).includes("OFF") ? { OFF: [-5, "-----", 1, "2026-12-23", 0] } : {} }));
   app.get("/api/daily-ranks", (_req, res) => void res.json({ setups: [{ id: 1, name: "Office", list: ["AAA", "BBB"] }], big: "x".repeat(10) }));
   app.get("/api/huge", (_req, res) => void res.json({ rows: Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`K${i}`, "y".repeat(5000)])) }));
+  app.get("/api/classification-overrides", (_req, res) => void res.json({ HELD: { subindustry: "Office REITs" } }));
+  app.get("/api/baskets", (_req, res) => void res.json({ baskets: [{ id: "b1", name: "My Office", tickers: ["AAA", "BBB"] }] }));
+  app.get("/api/bars/hourly/:ticker", (req, res) => {
+    if (req.params.ticker === "NOPE") return void res.json({ ticker: "NOPE", noHistory: true, bars: [], forming: null, fetchError: "" });
+    const t0 = Date.UTC(2026, 11, 23, 14, 30);
+    res.json({ ticker: req.params.ticker, bars: Array.from({ length: 30 }, (_, i) => ({ t: t0 + i * 3_600_000, o: 10 + i, h: 11 + i, l: 9 + i, c: 10.5 + i, v: i === 29 ? null : 100, day: "2026-12-23" })), forming: null, noHistory: false, fetchError: "" });
+  });
+  app.get("/api/global-universe/live", (_req, res) => void res.json({ count: 4, records: [
+    { ticker: "AAA", name: "Alpha Realty", sector: "Real Estate", nation: "United States" }, { ticker: "GLOB", name: "Global Mining", sector: "Materials", nation: "Australia" },
+    { ticker: "GONE", name: "Delisted Real Estate", sector: "Real Estate", listed: false }, { ticker: "REIT2", name: "Second Trust", sector: "Real Estate", nation: "United States" },
+  ] }));
+  app.post("/api/batch-revision-momentum", (req, res) => void res.json({ data: { AAA: { currentEstimate: 5.5, asOfDate: "2026-12-11", rev30d: 1.23456, rev60d: -2, rev90d: null, trailValues: [1], trailDates: ["x"], rollsRemoved: ["2026-11-02"] } }, metric: req.body.metric }));
+  app.post("/api/batch-performance", (req, res) => void res.json({ data: [
+    { ticker: "AAA", name: "Alpha Realty", lastClose: 219, "1M": 0.05123456, YTD: -0.1, custom: req.body.customStart ? 0.2 : null, q: { 1: 0.1 } }, { ticker: "BBB", name: "Beta", lastClose: null },
+  ] }));
+  // The alert section's bridge (POST /api/sa/:module/:fn), with what each action the tools call would answer.
+  app.post("/api/sa/:module/:fn", (req, res) => {
+    const [a] = req.body.args as any[];
+    const key = `${req.params.module}.${req.params.fn}`;
+    saCalls.push({ key, arg: a });
+    const answer: Record<string, () => unknown> = {
+      "universe-actions.matchUniverse": () => ({ matched: (a as string[]).filter((t) => t !== "OFF").map((t) => ({ ticker: t, symbol: t === "AAA" ? "AAA.X" : t })), unmatched: (a as string[]).filter((t) => t === "OFF").map((t) => ({ ticker: t, tried: t })) }),
+      "scanner-actions.getIndicatorSeries": () => (a.ticker2 === "BAD" ? { error: "no price data for BAD" } : {
+        bars: Array.from({ length: 300 }, (_, i) => ({ time: new Date(Date.UTC(2025, 0, 1) + i * 86_400_000).toISOString(), open: 1, high: 1, low: 1, close: 1 + i / 100, volume: 0 })),
+        series: [], scanStart: 0,
+        conditions: (a.conditions as string[]).map((c) => ({ condition: c, operands: [], passes: [false, c.includes("<")], readings: [{ operand: "l", values: [null, 41.23456789, null] }] })),
+      }),
+      "alert-scan-actions.scanTickers": () => {
+        if ((a.conditions as string[]).includes("boom(1) > 0")) throw new Error("condition 1: unknown indicator boom");
+        const t = a.tickers as string[];
+        return { matches: t.filter((x) => x.startsWith("A") || x.startsWith("T1")).slice(0, 3).map((x) => ({ ticker: x, date: "2026-12-24", values: "RSI(14)=28.4" })), checked: t.length - 1, unchecked: [{ ticker: t[t.length - 1], reason: "only 12 bars" }], unreadable: 1, latestBar: "2026-12-24" };
+      },
+      "inbox-actions.listInboxNotifications": () => ({ notifications: [
+        { id: 9, createdAt: "2026-12-24T21:00:00Z", source: "scheduler", alertId: "a1", alertName: "RSI low · AAA", ticker: "AAA", pair: "", stockName: "Alpha Realty", timeframe: "1d", conditions: [{ text: "rsi(14) < 30", timeframe: "", met: true, valuesText: "**28.4** vs **30**", readings: [] }], channelIds: [], starred: false, system: null, screen: null },
+        { id: 7, createdAt: "2026-12-23T21:00:00Z", source: "scheduler", alertId: "a2", alertName: "Ratio", ticker: "AAA", pair: "AAA/BBB", stockName: "AAA/BBB", timeframe: "1wk", conditions: [], channelIds: [], starred: true, system: null, screen: null },
+      ], nextBeforeId: 7, lastReadId: 8 }),
+      "alert-actions.searchAlerts": () => ({ alerts: [{ alertId: "a1", name: "RSI low · AAA", ticker: "AAA", ticker1: "", ticker2: "", isRatio: false, timeframe: "1d", exchange: "NYSE", combinationLogic: "AND", conditions: { condition_1: { conditions: ["rsi(14) < 30"] } }, lastTriggered: null }], totalCount: 1, hasNextPage: false }),
+      "stock-database-actions.getFullStockMetadata": () => ({ data: [{ symbol: "AAA.X", name: "Alpha Realty Inc", exchange: "NYSE", country: "US" }, { symbol: "BBB", name: "Beta Office", exchange: "NASDAQ", country: "US" }] }),
+      "scan-alert-actions.createScanAlerts": () => ({ created: (a as unknown[]).length - 1, skippedDuplicates: 1, failed: 0, errors: [] }),
+    };
+    if (!answer[key]) return void res.status(404).json({ error: `Unknown stock alerts action ${key}` });
+    // As the real bridge does once an action runs long: 200 first, then the answer or { error }.
+    try { res.json({ result: answer[key]() }); } catch (e) { res.status(200).send(` ${JSON.stringify({ error: (e as Error).message })}`); }
+  });
   app.post("/api/data/wipe", (_req, res) => void res.status(500).json({ error: "a tool reached a route that changes data" }));
 }
 
@@ -203,16 +248,17 @@ async function register(redirect = CALLBACK) {
   return fetch(`${base}/mcp/register`, json({ client_name: "Claude", redirect_uris: [redirect], grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" }));
 }
 /** The whole sign-in as Claude and a signed-in browser do it; answers the tokens. */
-async function connect(cookie: string) {
+async function connect(cookie: string, write: "no" | "asked" | "ticked" = "no") {
   const client = await (await register()).json() as { client_id: string };
   const { verifier, challenge } = pkce();
-  const q = new URLSearchParams({ response_type: "code", client_id: client.client_id, redirect_uri: CALLBACK, code_challenge: challenge, code_challenge_method: "S256", state: "st-1", scope: "viz:read", resource: `${base}/mcp` });
+  const q = new URLSearchParams({ response_type: "code", client_id: client.client_id, redirect_uri: CALLBACK, code_challenge: challenge, code_challenge_method: "S256", state: "st-1", scope: write === "no" ? "viz:read" : "viz:read viz:write", resource: `${base}/mcp` });
   const page = await fetch(`${base}/mcp/authorize?${q}`, { headers: { cookie, accept: "text/html" }, redirect: "manual" });
   assert.equal(page.status, 200);
   const html = await page.text();
   const request = /name="request" value="([^"]+)"/.exec(html)?.[1];
   assert.ok(request, "the consent page carries the signed request");
-  const decided = await fetch(`${base}/mcp/authorize/decision`, { ...form({ request: request!, decision: "allow" }), headers: { "content-type": "application/x-www-form-urlencoded", cookie, origin: base } });
+  assert.equal(/name="write"/.test(html), write !== "no", "the box to create alerts shows only when the client asked");
+  const decided = await fetch(`${base}/mcp/authorize/decision`, { ...form({ request: request!, decision: "allow", ...(write === "ticked" ? { write: "1" } : {}) }), headers: { "content-type": "application/x-www-form-urlencoded", cookie, origin: base } });
   assert.equal(decided.status, 303);
   const back = new URL(decided.headers.get("location")!);
   assert.equal(back.origin + back.pathname, CALLBACK);
@@ -396,8 +442,9 @@ test("an MCP client lists the tools, every one read-only", async () => {
   assert.match(mcp.getInstructions() ?? "", /valuation_snapshot/);
   const { tools } = await mcp.listTools();
   assert.deepEqual(tools.map((t) => t.name).sort(), [
-    "api_get", "chart_says", "indicator_readings", "list_indicators", "list_metrics", "list_names", "metric_history", "price_bars", "search_symbols", "valuation_snapshot",
-  ]);
+    "alert_inbox", "api_get", "chart_says", "estimate_revisions", "indicator_readings", "job_result", "job_status", "list_alerts", "list_indicators", "list_metrics",
+    "list_names", "metric_history", "pair_readings", "performance", "price_bars", "screen", "search_symbols", "start_job", "valuation_snapshot",
+  ], "no create_alerts: this connection reads only");
   for (const t of tools) {
     assert.equal(t.annotations?.readOnlyHint, true, t.name);
     assert.ok((t.description ?? "").length > 40 && (t.description ?? "").length < 1200, t.name);
@@ -406,11 +453,11 @@ test("an MCP client lists the tools, every one read-only", async () => {
 
 test("search_symbols, list_names, list_metrics", async () => {
   const s = (await call("search_symbols", { query: "alpha" })).data;
-  assert.deepEqual(s.results[0], { symbol: "AAA", name: "Alpha Realty", valuation: true });
-  assert.deepEqual(s.results[1], { symbol: "ALPHAX", name: "Off-workbook Inc", exchange: "NASDAQ", valuation: false });
+  assert.deepEqual(s.results[0], { symbol: "AAA", name: "Alpha Realty", valuation: true, chart: `${base}/?ticker=AAA#/` });
+  assert.deepEqual(s.results[1], { symbol: "ALPHAX", name: "Off-workbook Inc", exchange: "NASDAQ", valuation: false, chart: `${base}/?ticker=ALPHAX#/` });
   const n = (await call("list_names", { filter: "office" })).data;
-  assert.equal(n.count, 3);
-  assert.deepEqual(n.names.map((x: { ticker: string }) => x.ticker), ["AAA", "BBB", "CCC"]);
+  assert.equal(n.count, 4, "HELD is an office name by the saved classification override");
+  assert.deepEqual(n.names.map((x: { ticker: string }) => x.ticker), ["AAA", "BBB", "CCC", "HELD"]);
   const m = (await call("list_metrics", { ticker: "aaa" })).data;
   assert.deepEqual(m.metrics, [{ metric: "close" }, { metric: "P/FFO FY2", cheaper_when: "lower" }, { metric: "Dividend Yield", cheaper_when: "higher" }, { metric: "EV/EBITDA FY2", cheaper_when: "lower" }]);
   assert.equal((await call("list_metrics", {})).data.metrics.find((x: { metric: string }) => x.metric === "P/FFO FY2").names, 4);
@@ -469,7 +516,7 @@ test("price_bars: Charts' bars, the workbook's for a held name, weekly by the pe
 
 test("chart_says reads the nightly file, and asks for names off it", async () => {
   const c = (await call("chart_says", { tickers: ["AAA", "off", "ZZZ"] })).data;
-  assert.deepEqual(c.readings.AAA, { score: 3, parts: { long: "up", medium: "up", weekly: "flat", momentum: "up", structure: "down" }, bars_held: 12, as_of: "2026-12-23" });
+  assert.deepEqual(c.readings.AAA, { score: 3, parts: { long: "up", medium: "up", weekly: "flat", momentum: "up", structure: "down" }, bars_held: 12, as_of: "2026-12-23", chart: `${base}/?ticker=AAA#/` });
   assert.equal(c.readings.OFF.score, -5);
   assert.deepEqual(c.no_reading, ["ZZZ"]);
 });
@@ -507,6 +554,157 @@ test("api_get reads a page's data in parts, refuses what isn't GET data, and nev
   const huge = await call("api_get", { path: "/api/huge" });
   assert.match(huge.error!, new RegExp(`over the ${MAX_CHARS}`));
   assert.equal((await call("api_get", { path: "/api/huge", select: "rows.K3" })).data.length, 5000);
+});
+
+test("valuation_snapshot ranks within your own group: a list or a saved basket, and the site's own classification", async () => {
+  // HELD is an office name by the saved override, so the sub-industry group is the four of them, three with a value.
+  assert.equal((await call("list_names", { filter: "office" })).data.count, 4);
+  const own = (await call("valuation_snapshot", { tickers: ["BBB"], metrics: ["P/FFO FY2"], peers: ["CCC"] })).data.names.BBB["P/FFO FY2"].peers;
+  assert.deepEqual(own, { group: "the names given", n: 2, median: 17.5, cheap_rank: 2 });
+  const basket = (await call("valuation_snapshot", { tickers: ["CCC"], metrics: ["P/FFO FY2"], basket: "my office" })).data.names.CCC["P/FFO FY2"].peers;
+  assert.deepEqual(basket, { group: "My Office", n: 3, median: 15, cheap_rank: 2 });
+  assert.match((await call("valuation_snapshot", { tickers: ["CCC"], basket: "nope" })).error!, /no basket named "nope" \(there are: My Office\)/);
+  assert.match((await call("valuation_snapshot", { tickers: Array.from({ length: 101 }, (_, i) => `T${i}`) })).error!, /at most 100 tickers a call .* use start_job for up to 1000/);
+});
+
+test("hourly bars and hourly indicators, on finished candles", async () => {
+  const h = (await call("price_bars", { ticker: "AAA", timeframe: "hourly", bars: 2 })).data;
+  assert.equal(h.source, "price store (hourly)");
+  assert.deepEqual(h.rows, [["2026-12-24T18:30Z", 38, 39, 37, 38.5, 100], ["2026-12-24T19:30Z", 39, 40, 38, 39.5, null]]);
+  assert.equal(h.last_bar_forming, undefined);
+  const r = (await call("indicator_readings", { tickers: ["AAA", "NOPE"], expressions: ["rsi(14)"], timeframe: "hourly" })).data;
+  assert.equal(r.names.AAA.as_of, "2026-12-24T19:30Z");
+  assert.equal(r.names.AAA.readings["rsi(14)"], 39.5 + 14);
+  assert.match(r.names.NOPE.error, /no hourly prices: FMP has none/);
+});
+
+test("pair_readings: every long against every short, as the alert engine's ratio, with the relative valuation", async () => {
+  saCalls.length = 0;
+  const p = (await call("pair_readings", { longs: ["aaa"], shorts: ["BBB", "BAD", "OFF"], expressions: ["rsi(14)", "close < sma(50)"] })).data;
+  const sent = saCalls.find((c) => c.key === "scanner-actions.getIndicatorSeries")!.arg;
+  assert.deepEqual([sent.ticker, sent.ticker2, sent.timeframe, sent.conditions], ["AAA.X", "BBB", 2, ["rsi(14) > 0", "close < sma(50)"]], "the alert database's spellings, a bare expression asked as a test");
+  const ab = p.pairs["AAA/BBB"];
+  assert.equal(ab.ratio, 3.99);
+  assert.equal(ab.as_of, "2025-10-27");
+  assert.deepEqual(ab.readings, { "rsi(14)": 41.2346, "close < sma(50)": { value: 41.2346, passes: true } });
+  assert.equal(ab.move_pct["21_bars"], Number(((3.99 / 3.78 - 1) * 100).toPrecision(4)));
+  assert.deepEqual([ab.valuation.metric, ab.valuation.long, ab.valuation.short, ab.valuation.ratio], ["P/FFO FY2", 10, 20, 0.5]);
+  assert.ok(ab.valuation.own_pct < 2, "the long has never been this cheap against the short");
+  assert.match(p.pairs["AAA/BAD"].error, /no price data for BAD/);
+  assert.match(p.pairs["AAA/OFF"].error, /not in the alert price database: OFF/);
+  assert.match((await call("pair_readings", { longs: ["A"], shorts: Array.from({ length: 61 }, (_, i) => `S${i}`) })).error!, /61 pairs: at most 60 a call \(start_job takes 600\)/);
+  assert.match((await call("pair_readings", {})).error!, /no pair/);
+});
+
+test("screen: a list, a basket, the workbook or the global universe; unread names are never passes", async () => {
+  saCalls.length = 0;
+  const w = (await call("screen", { conditions: ["rsi(14) < 30"], filter: "office" })).data;
+  const sent = saCalls.find((c) => c.key === "alert-scan-actions.scanTickers")!.arg;
+  assert.deepEqual(sent, { tickers: ["AAA", "BBB", "CCC", "HELD"], timeframe: "1d", conditions: ["rsi(14) < 30"], logic: "AND", lookbackBars: 0 });
+  assert.deepEqual([w.names, w.checked, w.passed, w.latest_bar], [4, 3, 1, "2026-12-24"]);
+  assert.deepEqual(w.matches, [{ ticker: "AAA", on: "2026-12-24", read: "RSI(14)=28.4", chart: `${base}/?ticker=AAA#/` }]);
+  assert.deepEqual(w.unchecked, { count: 1, first: [{ ticker: "HELD", reason: "only 12 bars" }] });
+  saCalls.length = 0;
+  assert.equal((await call("screen", { conditions: ["close > 0"], universe: "global", filter: "real estate", timeframe: "weekly", logic: "OR", lookback_bars: 5 })).data.names, 2);
+  assert.deepEqual(saCalls[0].arg, { tickers: ["AAA", "REIT2"], timeframe: "1wk", conditions: ["close > 0"], logic: "OR", lookbackBars: 5 }, "a name the site no longer lists isn't asked about");
+  assert.equal((await call("screen", { conditions: ["close > 0"], basket: "My Office" })).data.names, 2);
+  assert.match((await call("screen", { conditions: ["boom(1) > 0"], tickers: ["AAA"] })).error!, /the alert engine: condition 1: unknown indicator boom/);
+  assert.match((await call("screen", { conditions: ["close > 0"], filter: "zzz" })).error!, /matched nothing/);
+  assert.match((await call("screen", { conditions: ["close > 0"], tickers: Array.from({ length: 1001 }, (_, i) => `T${i}`) })).error!, /1001 names: at most 1000 a call/);
+});
+
+test("estimate_revisions, performance, alert_inbox and list_alerts", async () => {
+  const r = (await call("estimate_revisions", { tickers: ["AAA", "BBB"], metric: "FFO FY2" })).data;
+  assert.deepEqual(r.names.AAA, { estimate: 5.5, as_of: "2026-12-11", rev_30d_pct: 1.235, rev_60d_pct: -2, rev_90d_pct: null, fiscal_year_rolls_removed: ["2026-11-02"] });
+  assert.deepEqual(r.no_estimate, ["BBB"]);
+  const p = (await call("performance", { tickers: ["AAA", "BBB", "OFF"], start: "2026-01-02", end: "2026-12-24" })).data;
+  assert.deepEqual(p.names.AAA, { lastClose: 219, "1M": 0.0512346, YTD: -0.1, custom: 0.2 });
+  assert.deepEqual(p.names.BBB, { lastClose: null });
+  assert.deepEqual(p.not_in_workbook, ["OFF"]);
+  saCalls.length = 0;
+  const i = (await call("alert_inbox", { ticker: "aaa", limit: 5 })).data;
+  assert.deepEqual(saCalls[0].arg, { channelId: "", beforeId: 0, limit: 5, timeframes: [], ticker: "AAA", starred: false });
+  assert.deepEqual(i.alerts[0], { id: 9, at: "2026-12-24T21:00:00Z", kind: "scheduler", alert: "RSI low · AAA", name: "AAA", company: "Alpha Realty", timeframe: "1d", unread: true, conditions: [{ test: "rsi(14) < 30", met: true, read: "**28.4** vs **30**" }] });
+  assert.equal(i.alerts[1].name, "AAA/BBB");
+  assert.equal(i.alerts[1].unread, false);
+  assert.deepEqual(i.older, { before_id: 7 });
+  assert.ok(!saCalls.some((c) => /markInboxRead|star/.test(c.key)), "reading the inbox marks nothing read");
+  const l = (await call("list_alerts", { search: "rsi" })).data;
+  assert.deepEqual([l.total, l.more, l.alerts[0].id, l.alerts[0].on, l.alerts[0].timeframe], [1, false, "a1", "AAA", "1d"]);
+});
+
+test("a long run: started, asked after, and read in pages", async () => {
+  const many = Array.from({ length: 1500 }, (_, k) => `T${k}`);
+  const started = (await call("start_job", { tool: "screen", arguments: { conditions: ["close > 0"], tickers: many } })).data;
+  assert.match(started.job_id, /^job_/);
+  let status = started;
+  for (let k = 0; k < 100 && status.status === "running"; k++) {
+    await new Promise((r) => setTimeout(r, 20));
+    status = (await call("job_status", { job_id: started.job_id })).data;
+  }
+  assert.equal(status.status, "done");
+  assert.equal(status.pages, 1);
+  const page = (await call("job_result", { job_id: started.job_id })).data;
+  const answer = JSON.parse(page.text);
+  assert.deepEqual([answer.names, answer.passed, answer.unchecked.count], [1500, 6, 2], "two engine calls of at most 1,000 names, joined");
+  assert.match((await call("job_result", { job_id: started.job_id, page: 2 })).error!, /the answer has 1 page/);
+
+  // An answer too long for one call comes in pages that join into one JSON text.
+  const big = (await call("start_job", { tool: "api_get", arguments: { path: "/api/huge" } })).data;
+  let st = big;
+  for (let k = 0; k < 100 && st.status === "running"; k++) { await new Promise((r) => setTimeout(r, 20)); st = (await call("job_status", { job_id: big.job_id })).data; }
+  assert.equal(st.pages, 2);
+  const text = (await call("job_result", { job_id: big.job_id, page: 1 })).data.text + (await call("job_result", { job_id: big.job_id, page: 2 })).data.text;
+  assert.equal(Object.keys(JSON.parse(text).rows).length, 30);
+
+  assert.match((await call("start_job", { tool: "create_alerts", arguments: {} })).error!, /no such tool to run as a job/);
+  assert.match((await call("start_job", { tool: "start_job", arguments: {} })).error!, /no such tool to run as a job/);
+  assert.match((await call("start_job", { tool: "screen", arguments: { conditions: [] } })).error!, /screen's arguments: conditions/);
+  assert.match((await call("job_status", { job_id: "job_nope" })).error!, /no job job_nope/);
+  const failed = (await call("start_job", { tool: "screen", arguments: { conditions: ["boom(1) > 0"], tickers: ["AAA"] } })).data;
+  let f = failed;
+  for (let k = 0; k < 100 && f.status === "running"; k++) { await new Promise((r) => setTimeout(r, 20)); f = (await call("job_status", { job_id: failed.job_id })).data; }
+  assert.equal(f.status, "failed");
+  assert.match(f.error, /unknown indicator boom/);
+  assert.match((await call("job_result", { job_id: failed.job_id })).error!, /the job failed/);
+});
+
+test("creating alerts needs the box ticked at sign-in, and makes what the Scanner's own dialog would", async () => {
+  const cookie = await login();
+  const open = async (tokens: { access_token: string }) => {
+    const c = new Client({ name: "test", version: "1" });
+    await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+    return c;
+  };
+  const asked = await connect(cookie, "asked");
+  assert.equal(asked.tokens.scope, "viz:read", "asked for, not ticked");
+  const reader = await open(asked.tokens);
+  assert.ok(!(await reader.listTools()).tools.some((t) => t.name === "create_alerts"));
+  const refused = await reader.callTool({ name: "create_alerts", arguments: { tickers: ["AAA"], conditions: ["rsi(14) < 30"], name_prefix: "x" } }) as { isError?: boolean };
+  assert.equal(refused.isError, true, "the tool isn't there to call");
+  await reader.close();
+
+  const ticked = await connect(cookie, "ticked");
+  assert.equal(ticked.tokens.scope, "viz:read viz:write");
+  const list = await (await fetch(`${base}/api/mcp/connections`, { headers: { cookie } })).json() as { connections: { mayCreateAlerts: boolean; revokedAt: string | null }[] };
+  assert.deepEqual(list.connections.filter((c) => !c.revokedAt).map((c) => c.mayCreateAlerts).sort(), [false, false, true]);
+  const refreshed = await (await refresh(ticked.client.client_id, ticked.tokens.refresh_token)).json();
+  assert.equal(refreshed.scope, "viz:read viz:write", "a refresh keeps what was allowed");
+  const writer = await open(refreshed);
+  const tool = (await writer.listTools()).tools.find((t) => t.name === "create_alerts")!;
+  assert.equal(tool.annotations?.readOnlyHint, false);
+  saCalls.length = 0;
+  const made = await writer.callTool({ name: "create_alerts", arguments: { tickers: ["aaa", "OFF"], pairs: [["AAA", "BBB"]], conditions: ["rsi(14) < 30"], timeframe: "weekly", name_prefix: "RSI low", only_when_it_changes: true } }) as { content: { text: string }[] };
+  assert.deepEqual(JSON.parse(made.content[0].text), { created: 1, already_there: 1, failed: 0, not_created: ["OFF: not in the alert price database"] });
+  const inputs = saCalls.find((c) => c.key === "scan-alert-actions.createScanAlerts")!.arg;
+  const common = { action: "", timeframe: "1wk", triggerOnChange: true, combinationLogic: "AND", conditions: { condition_1: { conditions: ["rsi(14) < 30"], combination_logic: "AND" } } };
+  assert.deepEqual(inputs, [
+    { ...common, name: "RSI low · AAA.X", stockName: "Alpha Realty Inc", ticker: "AAA.X", ticker1: "", ticker2: "", exchange: "NYSE", country: "US", ratio: "No", isRatio: false },
+    { ...common, name: "RSI low · AAA.X/BBB", stockName: "AAA.X/BBB", ticker: "AAA.X", ticker1: "AAA.X", ticker2: "BBB", exchange: "", country: "", ratio: "Yes", isRatio: true },
+  ]);
+  const over = await writer.callTool({ name: "create_alerts", arguments: { tickers: Array.from({ length: 21 }, (_, k) => `T${k}`), conditions: ["close > 0"], timeframe: "hourly", name_prefix: "x" } }) as { content: { text: string }[]; isError?: boolean };
+  assert.match(over.content[0].text, /at most 20 hourly alerts a call/);
+  await writer.close();
 });
 
 test("the real engine, where it is built (CI): an expression's line on bars, as the tool computes it", async (t) => {

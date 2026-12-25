@@ -38,6 +38,10 @@ OAuth 2.1 as Claude's connectors ask for it (claude.com/docs/connectors/building
 - `/mcp/token` gives an access token (1 hour) and a refresh token (90 days from its last use). A refresh replaces
   the refresh token. A replaced one used again ends the connection, except within two minutes of the replacement,
   when it gets the current one (Claude can refresh twice at once).
+- The client may ask for `viz:write` beside `viz:read`. The consent page then shows a box, unticked, "Also let it
+  create alerts". Only a connection made with it ticked has the `create_alerts` tool; the grant keeps what was
+  allowed (`scopes`), and a refresh keeps it. A connection made before this has to be removed in Claude and made
+  again to be offered the box.
 - Tokens are signed with a key derived from the password hash and the session secret, like the session cookie.
   A token is for the address it was issued at.
 - `data/mcp-grants.json` (gitignored; `/state/data` in the container) holds one entry per connection: the client's
@@ -48,8 +52,9 @@ and the two `/.well-known/` documents (`MCP_OPEN_PATHS`, given to `installAuth`)
 
 ## 4. The tools (`server/mcp/tools.ts`)
 
-Every tool only reads. Each asks this server's own API over loopback with the internal token, as the worker
-threads do, so a tool's numbers are a page's numbers.
+Every tool but `create_alerts` only reads. Each asks this server's own API over loopback with the internal token, as
+the worker threads do, so a tool's numbers are a page's numbers. The alert section's actions are asked through its
+bridge, `POST /api/sa/:module/:fn` (`sa()`), as its pages ask them.
 
 | Tool | Reads | Answers |
 |---|---|---|
@@ -63,6 +68,29 @@ threads do, so a tool's numbers are a page's numbers.
 | `list_indicators` | `shared/indicatorCatalog.json` | the engine's functions |
 | `indicator_readings` | the bars above, then the engine | any engine expression's newest readings |
 | `api_get` | any `GET /api/…` | a page's data, whole or a part of it |
+| `pair_readings` | `scanner-actions.getIndicatorSeries` (ticker ÷ ticker2), `/api/batch-trailing` | each long ÷ short ratio: its moves, engine readings on it, and the pair's relative valuation |
+| `screen` | `alert-scan-actions.scanTickers` | which names of a list, basket or universe pass a set of engine tests |
+| `estimate_revisions` | `/api/batch-revision-momentum` | an estimate now and its 30, 60 and 90 day change |
+| `performance` | `/api/batch-performance` | price returns over the Performance page's periods |
+| `alert_inbox` | `inbox-actions.listInboxNotifications` | the alerts that fired (marks nothing read) |
+| `list_alerts` | `alert-actions.searchAlerts` | the saved alerts |
+| `start_job`, `job_status`, `job_result` | `server/mcp/jobs.ts` | a read tool run in the background, its state, and its answer in pages |
+| `create_alerts` (with `viz:write`) | `stock-database-actions.getFullStockMetadata`, `scan-alert-actions.createScanAlerts` | one alert per stock or pair, duplicates skipped |
+
+- `valuation_snapshot` ranks within `peers` or a saved `basket` when given, else the sub-industry, which is the
+  workbook's under the saved classification overrides (`/api/classification-overrides`).
+- `price_bars` and `indicator_readings` take `hourly` (`/api/bars/hourly/:ticker`: finished candles at their open
+  time, UTC).
+- Answers that name a stock carry `chart`, an address that opens it on Charts (`/?ticker=T#/`).
+- A pair's ratio and a screen are the alert engine's own, on the alert database's bars, so they need the alert
+  stack; the site's tickers go through `universe-actions.matchUniverse` first.
+- `pair_readings` asks a bare expression as `expr > 0` (the scan reads comparisons) and answers its left side.
+- **Jobs.** `start_job` runs any read tool with ten times its usual names (`screen`: 20,000, in engine calls of
+  1,000; `pair_readings`: 600), no 100,000-character limit and 15 minutes a call to the site. Two run at a time, a
+  finished one is kept two hours, all in this process's memory: a deploy forgets them.
+- **`create_alerts`** builds the request the Scanner's "Create alerts…" dialog sends (`ScanAlertInput`), with each
+  name's exchange and country from the alert database's listings, at most 50 a call (20 hourly). It can't be run
+  as a job. Saving a nightly scan alert isn't offered: that needs the Scanner page's own editor state.
 
 - Which way is cheap comes from `shared/valuationRules.ts` (`cheaperWhen`): a price or EV multiple lower, a yield
   higher. A multiple at or below zero has no `cheap_pct`.
@@ -88,6 +116,5 @@ is built (CI), one test computes an expression with the real engine through the 
 
 ## 6. Not there yet
 
-- Hourly bars and hourly indicators.
-- Tools that act: create an alert, run a scan, start a Daily Ranks run.
+- Saving a nightly scan alert, editing or deleting alerts, starting a Daily Ranks run.
 - A page in the site that lists connections (the two `/api/mcp/connections` routes are there for it).
