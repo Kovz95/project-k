@@ -1,6 +1,7 @@
 // The MCP connector's tools (docs/mcp-connector.md §4). Each one asks this server's own API (the routes the pages
-// use) and answers a small table: nothing here reads the data files or computes an indicator itself. Every tool only
-// reads. A new tool that changes something needs a scope of its own and a word on the consent page (oauth.ts).
+// use) and answers a small table: nothing here reads the data files or computes an indicator itself. The tools that
+// change something (`writes`) are registered only for a connection allowed to (WRITE_SCOPE), and the consent page
+// (oauth.ts) says what they are. The second batch (ranks, fundamentals, the Book, managing alerts) is siteTools.ts.
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { classifyPriceSeries } from "@shared/valuationRules";
@@ -10,6 +11,7 @@ import { fromWire, toWire } from "@shared/stockAlertsWire";
 import catalog from "@shared/indicatorCatalog.json";
 import { JOB_PAGE_CHARS, type JobStore } from "./jobs";
 import { WRITE_SCOPE } from "./oauth";
+import { siteReadTools, siteWriteTools, type Kit } from "./siteTools";
 
 // ─── What the tools are given ────────────────────────────────────────────────
 
@@ -240,13 +242,36 @@ const lastFinite = (xs: ArrayLike<number | null> | undefined): number | null => 
   return null;
 };
 
+/** A side of a test that is a bar's own column, newest bar: `close`, `volume[-1]`. */
+const PRICE_COLUMN = /^(open|high|low|close|volume)(\[-1\])?$/;
+/** An engine expression that is a test (a comparison), not a bare reading. */
+export const isTest = (expression: string): boolean => /[<>]|==|!=/.test(expression);
+/** Each operand of a test with its newest reading, by the name it is written with: the engine's own reading for an
+ *  indicator (its trace names only those), and the newest bar's for a price column. A number has no entry. Before
+ *  this the first indicator's reading was answered as the test's "value": `close > sma(50)` said sma(50) for close. */
+export function operandReadings(
+  test: string,
+  trace: { readings?: { operand: string; values: (number | null)[] }[] } | undefined,
+  bar: Partial<Record<"open" | "high" | "low" | "close" | "volume", number>> | undefined,
+): Record<string, number | null> {
+  const out: Record<string, number | null> = {};
+  for (const side of test.split(/\band\b|\bor\b|<=|>=|==|!=|<|>/i)) {
+    const w = side.trim().replace(/^\(+/, "").replace(/\)+$/, "").trim();
+    const col = PRICE_COLUMN.exec(w.toLowerCase());
+    if (col && bar) out[w] = round(bar[col[1] as "close"]);
+  }
+  for (const r of trace?.readings ?? []) out[r.operand] = round(lastFinite(r.values));
+  return out;
+}
+
 export const INSTRUCTIONS = [
   "Project K: an equity research site. Its workbook names carry valuation metrics (multiples, yields, estimates) with daily history; any listed stock has prices and indicators.",
   "To judge whether names are cheap: valuation_snapshot (each name against its own history and its sub-industry), then chart_says and indicator_readings for what the charts say.",
   "Metric names differ by data source: take them from list_metrics, never from memory. Yields and growth rates come in percent.",
   "For a book: pair_readings reads every long against every short; screen asks the alert engine a condition over a list, a basket or a whole universe.",
   "A list too long for one call, or a run over a few minutes, goes through start_job, then job_status and job_result.",
-  "Tickers are the site's own spellings: search_symbols finds them. Every tool only reads, but create_alerts, which is there only when the connection was allowed to create alerts.",
+  "Ranks and signals: daily_ranks, direction_ranks, signal_performance and breadth. Events and fundamentals: earnings_calendar, earnings_history, fundamentals, dividends, short_interest. The person's own lists: book (the long/short Book) and saved_lists (baskets and alert portfolios).",
+  "Tickers are the site's own spellings: search_symbols finds them. Most tools only read. The ones that change something (create_alerts, edit_alert, delete_alerts, save_nightly_scan, set_nightly_scan, delete_nightly_scan, edit_list) are there only when the connection was allowed to make changes: say what will change before calling one, and never delete without the person asking for it.",
 ].join(" ");
 
 // ─── The tools ───────────────────────────────────────────────────────────────
@@ -549,7 +574,7 @@ export function buildTools(d: ToolDeps): ToolDef[] {
     title: "Long against short",
     description: [
       "Each long ÷ short ratio as the alert engine builds it: the ratio's newest close and day, its move over about a month, a quarter and a year of bars, the newest reading of each engine expression on the ratio (rsi(14), zscore(close, lookback=60), close > sma(50) …), and the pair's relative valuation: one metric's value for the long ÷ the short's, and where that stands in its own history.",
-      "Give `longs` and `shorts` (every long is read against every short) or `pairs`. Up to 60 pairs a call; start_job takes 600. An expression that is a comparison also answers `passes`.",
+      "Give `longs` and `shorts` (every long is read against every short) or `pairs`. Up to 60 pairs a call; start_job takes 600. An expression that is a comparison answers `passes` and `operands`: each side's own reading by name (close and sma(50) for close > sma(50)).",
     ].join(" "),
     inputSchema: {
       longs: z.array(z.string()).max(100).optional(),
@@ -573,7 +598,6 @@ export function buildTools(d: ToolDeps): ToolDef[] {
     if (pairs.length > cap) throw new Error(`${pairs.length} pairs: at most ${cap} a ${ctx.big ? "job" : "call (start_job takes 600)"}`);
     const { symbol } = await alertSymbols(api, [...new Set(pairs.flat())], ctx);
     // A bare expression is asked as a comparison, which is what the engine's scan reads; its reading is the left side's.
-    const isTest = (e: string) => /[<>]|==|!=/.test(e);
     const conditions = a.expressions.map((e) => (isTest(e) ? e : `${e} > 0`));
     const names = await workbook(api);
     const meta = new Map(names.map((n) => [upper(n.ticker), n]));
@@ -586,7 +610,7 @@ export function buildTools(d: ToolDeps): ToolDef[] {
       if (!symbol.has(l) || !symbol.has(s)) row.error = `not in the alert price database: ${[l, s].filter((t) => !symbol.has(t)).join(", ")}`;
       else {
         try {
-          const r = await sa<{ error?: string; bars?: { time: string | null; close: number }[]; conditions?: { passes: boolean[]; readings: { values: (number | null)[] }[] }[] }>(
+          const r = await sa<{ error?: string; bars?: { time: string | null; open?: number; high?: number; low?: number; close: number; volume?: number }[]; conditions?: { passes: boolean[]; readings: { operand: string; values: (number | null)[] }[] }[] }>(
             api, "scanner-actions", "getIndicatorSeries",
             [{ ticker: symbol.get(l), ticker2: symbol.get(s), timeframe: TF_ENUM[a.timeframe], conditions, maxBars: 300 }], ctx);
           if (r.error || !r.bars?.length) row.error = r.error ?? "no bars";
@@ -598,8 +622,10 @@ export function buildTools(d: ToolDeps): ToolDef[] {
               move_pct: a.timeframe === "daily" ? { "21_bars": move(21), "63_bars": move(63), "252_bars": move(252) } : { "4_bars": move(4), "13_bars": move(13), "52_bars": move(52) },
               readings: Object.fromEntries(a.expressions.map((e, i) => {
                 const c = r.conditions?.[i];
-                const value = round(lastFinite(c?.readings?.[0]?.values));
-                return [e, isTest(e) ? { value, passes: lastOf(c?.passes) ?? null } : value];
+                if (isTest(e)) return [e, { passes: lastOf(c?.passes) ?? null, operands: operandReadings(e, c, bars[n - 1]) }];
+                // A bare price column has no indicator behind it: its reading is the ratio's own bar.
+                const col = PRICE_COLUMN.exec(e.trim().toLowerCase());
+                return [e, col ? round(bars[n - 1][col[1] as "close"]) : round(lastFinite(c?.readings?.[0]?.values))];
               })),
             });
           }
@@ -758,6 +784,11 @@ export function buildTools(d: ToolDeps): ToolDef[] {
     };
   }));
 
+  // ── Ranks and signals, fundamentals and events, the Book and the saved lists (siteTools.ts) ──
+
+  const kit: Kit = { tool, d, api, sa, need, round, upper, okTicker, seg, tickersOf, alertSymbols, workbook, basket, trailing, ownHistory, chartUrl, READ_ONLY, TF, SCAN_TF };
+  siteReadTools(kit);
+
   // ── Long runs ──
 
   if (d.jobs) {
@@ -851,6 +882,7 @@ export function buildTools(d: ToolDeps): ToolDef[] {
       const r = await sa<{ created: number; skippedDuplicates: number; failed: number; errors: string[] }>(api, "scan-alert-actions", "createScanAlerts", [inputs]);
       return { created: r.created, already_there: r.skippedDuplicates, failed: r.failed, ...(r.errors.length || skipped.length ? { not_created: [...skipped, ...r.errors] } : {}) };
     }), true);
+    siteWriteTools(kit);
   }
 
   return defs;
