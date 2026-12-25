@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -51,7 +52,8 @@ func TestSignalFiresIntegration(t *testing.T) {
 	t.Cleanup(func() {
 		c := context.Background()
 		for _, q := range []string{`DELETE FROM daily_prices WHERE ticker LIKE $1`, `DELETE FROM stock_metadata WHERE symbol LIKE $1`,
-			`DELETE FROM alert_audits WHERE ticker LIKE $1`, `DELETE FROM signal_fires WHERE ticker LIKE $1`, `DELETE FROM inbox_notifications WHERE ticker LIKE $1`, `DELETE FROM alerts WHERE ticker LIKE $1`} {
+			`DELETE FROM alert_audits WHERE ticker LIKE $1`, `DELETE FROM signal_fires WHERE ticker LIKE $1`, `DELETE FROM inbox_notifications WHERE ticker LIKE $1`, `DELETE FROM alerts WHERE ticker LIKE $1`,
+			`DELETE FROM valuation_days WHERE ticker LIKE $1`} {
 			_, _ = pool.Exec(c, q, "ZZ%\\_"+suffix)
 		}
 		_, _ = pool.Exec(c, `DELETE FROM app_documents WHERE document_key = $1`, signalBackfillDoc)
@@ -62,6 +64,7 @@ func TestSignalFiresIntegration(t *testing.T) {
 	// days, then recovers; the others stay put.
 	days := weekdays(time.Now().AddDate(0, 0, -200).Format("2006-01-02"), 130)
 	px := 100.0
+	var closes []float64
 	for i := range days {
 		switch {
 		case i >= 90 && i < 102:
@@ -71,6 +74,7 @@ func TestSignalFiresIntegration(t *testing.T) {
 		default:
 			px = 100 + float64(i%2)
 		}
+		closes = append(closes, px)
 		for k := 0; k < 8; k++ {
 			c := 50.0
 			if k == 0 {
@@ -83,6 +87,20 @@ func TestSignalFiresIntegration(t *testing.T) {
 		exec(`INSERT INTO stock_metadata (symbol, name, exchange, country, rbics_economy, rbics_sector) VALUES ($1, $1, 'NYSE', 'UNITED STATES', 'Finance', $2)`, name(k), "Sector "+suffix)
 	}
 	exec(`INSERT INTO alerts (alert_id, name, ticker, conditions, combination_logic, timeframe, exchange) VALUES ($1::uuid, 'test', $2, $3::jsonb, 'OR', '1d', 'NYSE')`, live, name(0), rsiEither)
+	// Two alerts on a workbook valuation (plan part V): the first stock's P/FFO (its close ÷ 5), and the ratio of it to
+	// the second's (50 ÷ 2.5 = 20). Both turn true the day the slide takes the close under 90, which the replay finds
+	// only when it loads the valuations viz sent, as condition history does.
+	valOne, valRatio := "valuation(key='p_ffo_fy1')[-1] < 18", "valuation(key='p_ffo_fy1')[-1] < 0.9"
+	exec(`INSERT INTO alerts (alert_id, name, ticker, conditions, combination_logic, timeframe, exchange) VALUES ($1::uuid, 'cheap', $2, $3::jsonb, 'AND', '1d', 'NYSE')`,
+		"33333333-3333-4333-8333-"+suffix, name(0), `["`+valOne+`"]`)
+	exec(`INSERT INTO alerts (alert_id, name, ticker, ticker1, ticker2, ratio, is_ratio, conditions, combination_logic, timeframe, exchange) VALUES ($1::uuid, 'cheap vs', $2, $2, $3, 'Yes', TRUE, $4::jsonb, 'AND', '1d', 'NYSE')`,
+		"44444444-4444-4444-8444-"+suffix, name(0), name(1), `["`+valRatio+`"]`)
+	turn := -1
+	for i := 1; i < len(closes) && turn < 0; i++ {
+		if closes[i] < 90 && closes[i-1] >= 90 {
+			turn = i
+		}
+	}
 
 	trigger := func(id, day string) time.Time {
 		at, _ := time.Parse("2006-01-02 15:04", day+" 21:40")
@@ -97,6 +115,23 @@ func TestSignalFiresIntegration(t *testing.T) {
 		fromInbox.Add(2*time.Minute), live, name(0), `[{"text":"rsi(14)[-1] < 30","met":true,"readings":[{"op":"<","left":12.5,"right":30,"right_literal":true}]},{"text":"rsi(14)[-1] > 70","met":false}]`)
 
 	s := NewServer(pool, nil, nil)
+	// viz's figures for the two names, every day, as viz sends them.
+	vdays := make([]int32, len(days))
+	for i, d := range days {
+		at, _ := time.Parse("2006-01-02", d)
+		vdays[i] = int32(at.Unix() / 86400)
+	}
+	sent := func(t string, k float64) *pricev1.ValuationName {
+		ks := make([]float64, len(days))
+		for i := range ks {
+			ks[i] = k
+		}
+		return &pricev1.ValuationName{Ticker: t, EstimatesAsOf: "2026-09-30", Digest: "d", SentThrough: days[len(days)-1], Days: vdays,
+			Series: []*pricev1.ValuationSeries{{Key: "p_ffo_fy1", Kind: "per_close", K: ks}}}
+	}
+	if put, err := s.PutValuationInputs(ctx, &pricev1.PutValuationInputsRequest{Names: []*pricev1.ValuationName{sent(name(0), 5), sent(name(1), 2.5)}}); err != nil || put.NamesWritten != 2 {
+		t.Fatalf("valuations: %+v %v", put, err)
+	}
 	if err := s.backfillSignals(ctx); err != nil {
 		t.Fatalf("backfill: %v", err)
 	}
@@ -163,11 +198,15 @@ func TestSignalFiresIntegration(t *testing.T) {
 		t.Errorf("prices to %s, want %s", rep.PricesTo, days[len(days)-1])
 	}
 	found := map[string]int{}
+	valuationDays := map[string][]string{}
 	for _, f := range rep.Fires {
 		if f.Ticker != name(0) {
 			continue
 		}
 		sig := rep.Signals[f.Signal]
+		if f.Replay && strings.HasPrefix(sig.Condition, "valuation(") {
+			valuationDays[f.Ticker2+" "+sig.Condition] = append(valuationDays[f.Ticker2+" "+sig.Condition], f.Day)
+		}
 		kind := "live"
 		if f.Replay {
 			kind = "replay"
@@ -198,6 +237,17 @@ func TestSignalFiresIntegration(t *testing.T) {
 	for _, want := range []string{"live rsi(14)[-1] < 30", "live rsi(14)[-1] > 70", "replay rsi(14)[-1] < 30", "retired " + alertpkg.SplitSides(archivedCross)[1]} {
 		if found[want] == 0 {
 			t.Errorf("no %q in %v", want, found)
+		}
+	}
+	// The valuation alerts' replay: one day each, the day the close went under 90, on the name and on the ratio.
+	for _, k := range []string{" " + valOne, name(1) + " " + valRatio} {
+		if got := valuationDays[k]; turn < 0 || len(got) != 1 || got[0] != days[turn] {
+			t.Errorf("replay of %q: %v, want [%s]", k, got, days[max(turn, 0)])
+		}
+	}
+	for _, sig := range rep.Signals {
+		if strings.HasPrefix(sig.Condition, "valuation(") && sig.ReplayProblem != "" {
+			t.Errorf("%q: %s", sig.Condition, sig.ReplayProblem)
 		}
 	}
 }
