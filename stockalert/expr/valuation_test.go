@@ -181,6 +181,7 @@ func TestValuationConditionSaysWhyItCantRead(t *testing.T) {
 		{fixtureValuations(data, "p_ffo_fy1"), "valuation(key='p_affo_fy1')[-1] < 12", "no p_affo_fy1 for this name"},
 		{fixtureValuations(data, "p_ffo_fy1"), "zscore(input=valuation(key='p_nav'), lookback=20)[-1] > 2", "no p_nav for this name"},
 		{indicator.RatioOHLCV(data, data).Valuations, "valuation(key='p_ffo_fy1')[-1] < 12", "a ratio has no valuation"},
+		{indicator.RatioOHLCV(withFixtureValuations(data, "p_ffo_fy1"), data).Valuations, "valuation(key='p_ffo_fy1')[-1] < 12", "second leg: no valuations: not a workbook name"},
 	} {
 		d := *data
 		d.Valuations = c.v
@@ -206,6 +207,136 @@ func TestExplainNotesTheEstimatesDay(t *testing.T) {
 	_, vals, _ = eval.ExplainCondition(data, "(rsi(14)[-1] < 100) and (zscore(input=valuation(key='p_ffo_fy1'), lookback=20)[-1] < 9)", nil)
 	if len(vals) != 2 || vals[0].Note != "" || vals[1].Note != "estimates as of 2026-09-30" {
 		t.Errorf("compound: %+v", vals)
+	}
+	// A ratio names both legs' days when they differ, one when they don't.
+	b := datedWavy(300)
+	b.Valuations = fixtureValuations(b, "p_ffo_fy1")
+	b.Valuations.EstimatesAsOf = "2026-06-30"
+	_, vals, err = eval.ExplainCondition(indicator.RatioOHLCV(data, b), "valuation(key='p_ffo_fy1')[-1] < 100", nil)
+	if err != nil || len(vals) != 1 || vals[0].Note != "estimates as of 2026-09-30 (first leg), 2026-06-30 (second leg)" || math.Abs(vals[0].Left-1) > 1e-9 {
+		t.Errorf("ratio reading: %+v %v", vals, err)
+	}
+	_, vals, _ = eval.ExplainCondition(indicator.RatioOHLCV(data, data), "valuation(key='p_ffo_fy1')[-1] < 100", nil)
+	if len(vals) != 1 || vals[0].Note != "estimates as of 2026-09-30" {
+		t.Errorf("ratio, one day: %+v", vals)
+	}
+}
+
+// withFixtureValuations is a copy of the bars carrying fixtureValuations.
+func withFixtureValuations(data *indicator.OHLCV, keys ...string) *indicator.OHLCV {
+	c := *data
+	c.Valuations = fixtureValuations(&c, keys...)
+	return &c
+}
+
+// tsRatioSeries is viz's ratioSeries (reit-viz/client/src/lib/pairValuation.ts), written again: A ÷ B on the days
+// both have; no reading where B's is missing, not finite or 0, or A's not finite; a negative is a reading.
+func tsRatioSeries(aDates []string, a []float64, bDates []string, b []float64) map[string]float64 {
+	bBy := map[string]float64{}
+	for i, d := range bDates {
+		if !math.IsNaN(b[i]) && !math.IsInf(b[i], 0) {
+			bBy[d] = b[i]
+		}
+	}
+	out := map[string]float64{}
+	for i, d := range aDates {
+		if math.IsNaN(a[i]) || math.IsInf(a[i], 0) {
+			continue
+		}
+		if bv, ok := bBy[d]; ok && bv != 0 {
+			out[d] = a[i] / bv
+		}
+	}
+	return out
+}
+
+// A ratio alert's valuation is viz's pair ratio of the two series (plan step V4): k worked out from each leg's own
+// series and closes, as viz sends it, gives ratioSeries of the two series back through valuation() on the ratio's
+// bars, to 1e-12, on every day both legs have; where ratioSeries has no value the engine has no reading.
+func TestRatioValuationIsVizsPairRatio(t *testing.T) {
+	all := datedWavy(1600).Dates
+	// The legs' own days: A lacks every 7th day, B every 11th, so the ratio is on the days both have.
+	var aDates, bDates []string
+	for i, d := range all {
+		if i%7 != 3 {
+			aDates = append(aDates, d)
+		}
+		if i%11 != 5 {
+			bDates = append(bDates, d)
+		}
+	}
+	// Each leg's series as viz holds it: holes, a loss-making stretch on A, B at 0 on some days and negative on others.
+	aVals, bVals := make([]float64, len(aDates)), make([]float64, len(bDates))
+	for i := range aVals {
+		switch {
+		case i%13 == 0:
+			aVals[i] = math.NaN()
+		case i >= 300 && i < 340:
+			aVals[i] = -5 - float64(i%4)
+		default:
+			aVals[i] = fixtureMultiple(i)
+		}
+	}
+	for i := range bVals {
+		switch {
+		case i%19 == 0:
+			bVals[i] = math.NaN()
+		case i%50 == 7:
+			bVals[i] = 0
+		case i >= 900 && i < 930:
+			bVals[i] = -3
+		default:
+			bVals[i] = 8 + 2*math.Cos(float64(i)/17)
+		}
+	}
+	leg := func(dates []string, vals []float64, base float64) *indicator.OHLCV {
+		d := &indicator.OHLCV{Dates: dates}
+		sent := &indicator.ValuationSent{EstimatesAsOf: "2026-09-30", Series: map[string]indicator.ValuationSeries{}}
+		k := make([]float64, len(dates))
+		for i, s := range dates {
+			c := base + 5*math.Sin(float64(i)/31) + 0.01*float64(i)
+			d.Open, d.High, d.Low, d.Close, d.Volume = append(d.Open, c), append(d.High, c), append(d.Low, c), append(d.Close, c), append(d.Volume, 0)
+			day, _ := time.Parse("2006-01-02", s)
+			sent.Days = append(sent.Days, int32(day.Unix()/86400))
+			// viz's kOf for a multiple: close ÷ value, none for a value of 0 or none.
+			k[i] = c / vals[i]
+			if vals[i] == 0 || math.IsNaN(vals[i]) {
+				k[i] = math.NaN()
+			}
+		}
+		sent.Series["p_ffo_fy1"] = indicator.ValuationSeries{Kind: indicator.ValuationPerClose, K: k}
+		d.Valuations = indicator.AlignValuations(sent, d, "daily", nil)
+		return d
+	}
+	ratio := indicator.RatioOHLCV(leg(aDates, aVals, 60), leg(bDates, bVals, 40))
+	op, err := ParseOperand("valuation(key='p_ffo_fy1')")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := NewEvaluator(indicator.NewDefaultRegistry()).computeSeries(ratio, op, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := tsRatioSeries(aDates, aVals, bDates, bVals)
+	compared, negative := 0, 0
+	for i, d := range ratio.Dates {
+		w, ok := want[d]
+		if !ok {
+			if !math.IsNaN(got[i]) {
+				t.Fatalf("%s: the engine reads %v where viz's ratio has none", d, got[i])
+			}
+			continue
+		}
+		if math.IsNaN(got[i]) || math.Abs(got[i]-w) > 1e-12*math.Max(1, math.Abs(w)) {
+			t.Fatalf("%s: the engine's %v, viz's ratio %v", d, got[i], w)
+		}
+		compared++
+		if w < 0 {
+			negative++
+		}
+	}
+	if compared != len(want) || compared < 1000 || negative < 30 {
+		t.Errorf("compared %d of viz's %d ratio days (%d negative)", compared, len(want), negative)
 	}
 }
 

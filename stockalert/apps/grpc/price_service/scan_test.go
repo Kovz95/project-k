@@ -139,7 +139,7 @@ func TestScanOneTickerMixedSeriesAlignsSecondaryTimeframes(t *testing.T) {
 		InterGroupLogic: "AND",
 	}
 
-	matches := scanOneTickerMixedSeries(
+	matches, problem := scanOneTickerMixedSeries(
 		eval,
 		"AAPL",
 		metaRow{name: "Apple"},
@@ -153,8 +153,8 @@ func TestScanOneTickerMixedSeriesAlignsSecondaryTimeframes(t *testing.T) {
 		2,
 	)
 
-	if len(matches) != 1 {
-		t.Fatalf("matches len=%d, want 1", len(matches))
+	if len(matches) != 1 || problem != "" {
+		t.Fatalf("matches len=%d, want 1; problem %q", len(matches), problem)
 	}
 	if got := matches[0].MatchDate; got != "2024-01-03" {
 		t.Fatalf("match date=%q, want 2024-01-03", got)

@@ -404,9 +404,12 @@ func (ch *Checker) attachValuations(ctx context.Context, alerts []db.Alert, prim
 		for _, k := range keys {
 			keySet[k] = true
 		}
-		if t := alertPrimaryTicker(&a); t != "" && !seen[t] {
-			seen[t] = true
-			tickers = append(tickers, t)
+		// A ratio alert reads each leg's (plan step V4).
+		for _, t := range alertTickers(a) {
+			if t != "" && !seen[t] {
+				seen[t] = true
+				tickers = append(tickers, t)
+			}
 		}
 	}
 	if len(tickers) == 0 {
@@ -720,8 +723,12 @@ func (ch *Checker) checkSingleAlert(ctx context.Context, alert *db.Alert, normal
 	// no data, not a false. One that fired anyway (another condition under OR) fires, the reason in its audit.
 	if !triggered {
 		if reason := ValuationNoData(diags); reason != "" {
-			audit.ErrorMessage = fmt.Sprintf("%v for %s: %s", ErrNoValuationData, ticker, reason)
-			result.Error = fmt.Errorf("%w for %s: %s", ErrNoValuationData, ticker, reason)
+			name := ticker
+			if alert.IsRatio.Bool && alert.IsRatio.Valid {
+				name = textStr(alert.Ticker1) + "/" + textStr(alert.Ticker2)
+			}
+			audit.ErrorMessage = fmt.Sprintf("%v for %s: %s", ErrNoValuationData, name, reason)
+			result.Error = fmt.Errorf("%w for %s: %s", ErrNoValuationData, name, reason)
 			return result
 		}
 	}

@@ -63,9 +63,8 @@ func (s *Server) GetConditionHistory(ctx context.Context, req *pricev1.GetCondit
 	q := db.New(conn)
 
 	all := context.WithValue(ctx, scanSinceKey{}, allHistorySince)
-	if t2 == "" {
-		all = withScanValuations(all, q, []string{t1}, alertpkg.ConditionsValuationKeys(test.conditions, test.mixed))
-	}
+	// A valuation it reads: the name's inputs, or both legs' for a ratio (plan step V4).
+	all = withScanValuations(all, q, readTickers(t1, t2), alertpkg.ConditionsValuationKeys(test.conditions, test.mixed))
 	load := func(tf string) *indicator.OHLCV {
 		if t2 != "" {
 			return s.loadRatioOHLCVForKey(all, q, t1, t2, tf)

@@ -31,6 +31,14 @@ import (
 // A frozen price (E1, frozen.go) leaves it alone: close ÷ the workbook's figure is a level, which a frozen close really
 // is at, and viz shows the same number. A statistic over it (zscore(input=valuation(…))) has no reading there, as on
 // any frozen input.
+//
+// A ratio (plan step V4): valuation() on a ratio's bars (RatioOHLCV) is leg A's valuation ÷ leg B's, each on its own
+// close and its own k, on the days both legs have: viz's pair ratio of the two series (reit-viz
+// client/src/lib/pairValuation.ts ratioSeries: no reading where B's is 0 or missing, or A's missing; a negative is a
+// reading). Each leg is aligned on its own bars first (weekly and monthly by the period rule), then joined, and keeps
+// its own hold: a leg that can't be read refuses the ratio with its reason, naming the leg ("second leg: no
+// valuations: not a workbook name"). A ratio whose legs carry no valuations (nothing loaded them) is refused as
+// ErrValuationRatio.
 
 const (
 	// ValuationPerClose is a multiple's kind: the value is close ÷ k.
@@ -46,7 +54,8 @@ const (
 var (
 	// ErrNotWorkbookName: the bars carry no valuations (viz sends the workbook's names only).
 	ErrNotWorkbookName = errors.New("no valuations: not a workbook name")
-	// ErrValuationRatio: a ratio of two names has no valuation (yet: plan step V4).
+	// ErrValuationRatio: a ratio whose legs carry no valuations (the caller loaded none: Signal Performance's replay,
+	// the signal backfill). A ratio whose legs carry them reads each leg's (plan step V4).
 	ErrValuationRatio = errors.New("a ratio has no valuation")
 	// ErrValuationHourly: valuations are a value a day.
 	ErrValuationHourly = errors.New("valuations are daily: use a daily, weekly or monthly alert")
@@ -83,26 +92,141 @@ type Valuations struct {
 	SentThrough string
 	// StaleFrom is the first bar past the hold (the bars' count when none is): those have no reading.
 	StaleFrom int
-	// Refused says why these bars can have no valuation at all (a ratio, hourly bars); "" when they can.
+	// Refused says why these bars can have no valuation at all (a ratio whose legs carry none, hourly bars); "" when
+	// they can.
 	Refused string
+	// Legs are set on a ratio's bars (RatioOHLCV): leg A's and leg B's valuations and closes on the ratio's bars, which
+	// valuation() reads as A's ÷ B's. Inputs is then empty, StaleFrom is the earlier leg's, SentThrough the earlier
+	// leg's and EstimatesAsOf both legs' days when they differ.
+	Legs []ValuationLeg
 }
 
-// ratioValuations is every ratio's (RatioOHLCV): refused.
+// ValuationLeg is one leg of a ratio: its valuations and its closes, aligned to the ratio's bars.
+type ValuationLeg struct {
+	Valuations *Valuations // nil: none were loaded for the leg
+	Close      []float64
+}
+
+// legNames name a ratio's legs in its reasons.
+var legNames = [2]string{"first leg", "second leg"}
+
+// ratioValuations is a ratio's whose legs carry no valuations (RatioOHLCV): refused.
 var ratioValuations = &Valuations{Refused: ErrValuationRatio.Error()}
+
+// ratioValuationsOn is a ratio's valuations: each leg's aligned to the ratio's bars, ia and ib being each ratio bar's
+// index in leg A's and leg B's bars. Legs that carry none (nil both) leave the ratio refused; hourly legs refuse it as
+// hourly bars do.
+func ratioValuationsOn(a, b *OHLCV, ia, ib []int) *Valuations {
+	va, vb := a.Valuations, b.Valuations
+	n := len(ia)
+	if va == nil && vb == nil {
+		return ratioValuations
+	}
+	for _, v := range []*Valuations{va, vb} {
+		if v != nil && v.Refused == ErrValuationHourly.Error() {
+			return &Valuations{Refused: v.Refused, StaleFrom: n}
+		}
+	}
+	legA, legB := legOnRatio(va, a.Close, ia), legOnRatio(vb, b.Close, ib)
+	out := &Valuations{Legs: []ValuationLeg{legA, legB}, StaleFrom: n}
+	var through []string
+	for _, l := range out.Legs {
+		if l.Valuations != nil {
+			out.StaleFrom = min(out.StaleFrom, l.Valuations.StaleFrom)
+			if l.Valuations.SentThrough != "" {
+				through = append(through, l.Valuations.SentThrough)
+			}
+		}
+	}
+	if len(through) > 0 {
+		sort.Strings(through)
+		out.SentThrough = through[0]
+	}
+	out.EstimatesAsOf = ratioEstimatesAsOf(legA.Valuations, legB.Valuations)
+	return out
+}
+
+// legOnRatio is one leg's valuations and closes on the ratio's bars (idx: each ratio bar's index in the leg's bars).
+func legOnRatio(v *Valuations, closes []float64, idx []int) ValuationLeg {
+	leg := ValuationLeg{Close: make([]float64, len(idx))}
+	for i, j := range idx {
+		leg.Close[i] = closes[j]
+	}
+	if v == nil {
+		return leg
+	}
+	c := *v
+	c.Legs = nil
+	c.StaleFrom = len(idx)
+	for i, j := range idx {
+		if j >= v.StaleFrom {
+			c.StaleFrom = i
+			break
+		}
+	}
+	if len(v.Inputs) > 0 {
+		c.Inputs = make(map[string]ValuationInput, len(v.Inputs))
+		for key, in := range v.Inputs {
+			k := []float64(nil) // not aligned to the leg's bars: Valuation says so
+			if len(in.K) == len(closes) {
+				k = make([]float64, len(idx))
+				for i, j := range idx {
+					k[i] = in.K[j]
+				}
+			}
+			c.Inputs[key] = ValuationInput{Kind: in.Kind, K: k}
+		}
+	}
+	leg.Valuations = &c
+	return leg
+}
+
+// ratioEstimatesAsOf is the day a ratio's reading names: both legs' when they differ ("2026-09-30 (first leg),
+// 2026-06-30 (second leg)").
+func ratioEstimatesAsOf(a, b *Valuations) string {
+	var days [2]string
+	for i, v := range []*Valuations{a, b} {
+		if v != nil {
+			days[i] = v.EstimatesAsOf
+		}
+	}
+	switch {
+	case days[0] == days[1]:
+		return days[0]
+	case days[1] == "":
+		return days[0] + " (" + legNames[0] + ")"
+	case days[0] == "":
+		return days[1] + " (" + legNames[1] + ")"
+	}
+	return days[0] + " (" + legNames[0] + "), " + days[1] + " (" + legNames[1] + ")"
+}
+
+// cutBars is c for the bars [from, to), or nil when c doesn't cover them.
+func cutBars(c []float64, from, to int) []float64 {
+	if len(c) >= to && from <= to {
+		return c[from:to]
+	}
+	return nil
+}
 
 // between is v for the bars [from, to) of the bars it was aligned to.
 func (v *Valuations) between(from, to int) *Valuations {
+	if v != nil && len(v.Legs) > 0 {
+		out := *v
+		out.Legs = make([]ValuationLeg, len(v.Legs))
+		for i, l := range v.Legs {
+			out.Legs[i] = ValuationLeg{Valuations: l.Valuations.between(from, to), Close: cutBars(l.Close, from, to)}
+		}
+		out.StaleFrom = min(max(v.StaleFrom-from, 0), max(to-from, 0))
+		return &out
+	}
 	if v == nil || len(v.Inputs) == 0 {
 		return v
 	}
 	out := *v
 	out.Inputs = make(map[string]ValuationInput, len(v.Inputs))
 	for key, in := range v.Inputs {
-		if len(in.K) >= to && from <= to {
-			in.K = in.K[from:to]
-		} else {
-			in.K = nil // not aligned to these bars: Valuation says so
-		}
+		in.K = cutBars(in.K, from, to) // nil: not aligned to these bars, which Valuation says
 		out.Inputs[key] = in
 	}
 	out.StaleFrom = min(max(v.StaleFrom-from, 0), max(to-from, 0))
@@ -139,19 +263,29 @@ func (v *Valuations) input(key string, n int) (ValuationInput, error) {
 // a negative yield), as viz shows it, and so is a yield's k of 0 (a name that pays nothing yields 0). No reading where
 // k is missing or not finite, a multiple's k is 0 (close ÷ 0), or the close isn't above 0. The bars carry
 // the inputs (OHLCV.Valuations, loaded by the alert checker, the Scanner and condition history); without them, or
-// without the key, or past the hold, it is an error saying which.
+// without the key, or past the hold, it is an error saying which. On a ratio's bars it is leg A's ÷ leg B's
+// (ratioValuation).
 func Valuation(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	key := strings.ToLower(strings.TrimSpace(paramString(params, "key", "")))
 	if key == "" {
 		return nil, errors.New("valuation needs a series key: valuation(key='p_ffo_fy1')")
 	}
 	n := data.Len()
+	if v := data.Valuations; v != nil && v.Refused == "" && len(v.Legs) == 2 {
+		return ratioValuation(v.Legs, key, n)
+	}
 	in, err := data.Valuations.input(key, n)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]float64, n)
-	for i, c := range data.Close {
+	return valuationOn(in, data.Close), nil
+}
+
+// valuationOn is the input's value on each close: close ÷ k (per_close) or k ÷ close (over_close), NaN where there is
+// none.
+func valuationOn(in ValuationInput, closes []float64) []float64 {
+	out := make([]float64, len(closes))
+	for i, c := range closes {
 		k := in.K[i]
 		if math.IsNaN(k) || math.IsInf(k, 0) || (k == 0 && in.Kind != ValuationOverClose) || !(c > 0) || math.IsInf(c, 0) {
 			out[i] = math.NaN()
@@ -163,7 +297,45 @@ func Valuation(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 			out[i] = c / k
 		}
 	}
+	return out
+}
+
+// ratioValuation is a ratio's valuation on its n bars: leg A's on its own closes ÷ leg B's on its own, as viz's
+// ratioSeries divides them: no reading where A's is missing, or B's is missing or 0; a negative is a reading. A leg
+// that can't be read refuses it, with the leg named.
+func ratioValuation(legs []ValuationLeg, key string, n int) ([]float64, error) {
+	var vals [2][]float64
+	for i, leg := range legs[:2] {
+		in, err := leg.Valuations.input(key, n)
+		if err == nil && len(leg.Close) != n {
+			err = fmt.Errorf("%s isn't aligned to these bars", key)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", legNames[i], err)
+		}
+		vals[i] = valuationOn(in, leg.Close)
+	}
+	out := make([]float64, n)
+	for i := range out {
+		a, b := vals[0][i], vals[1][i]
+		if math.IsNaN(a) || math.IsInf(a, 0) || math.IsNaN(b) || math.IsInf(b, 0) || b == 0 {
+			out[i] = math.NaN()
+			continue
+		}
+		out[i] = a / b
+	}
 	return out, nil
+}
+
+// ValuationKind is the kind of key's series on these bars (a ratio's: its first leg's), "" when they carry none.
+func (v *Valuations) ValuationKind(key string) string {
+	if v == nil {
+		return ""
+	}
+	if len(v.Legs) > 0 {
+		return v.Legs[0].Valuations.ValuationKind(key)
+	}
+	return v.Inputs[key].Kind
 }
 
 // isHourlyTimeframe: the timeframe names hourly bars ("hourly", "1h", "60m"…).

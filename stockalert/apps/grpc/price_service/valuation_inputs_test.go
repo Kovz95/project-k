@@ -142,3 +142,98 @@ func TestScanValuationsOnlyWhenRead(t *testing.T) {
 		t.Errorf("hourly: %+v", got.Valuations)
 	}
 }
+
+// ratioLegs are two legs' daily bars on the same weekdays, loaded as a ratio call loads them: the call's inputs for
+// both tickers (withScanValuations' result), attached to each leg (withLoadedValuations), then the ratio
+// (loadRatioOHLCVForKey's RatioOHLCV). A's P/FFO is 10 + i, B's 5 on every day; B is sent or not.
+func ratioLegs(t *testing.T, n int, bSent bool) (*indicator.OHLCV, context.Context) {
+	t.Helper()
+	dates := weekdays("2026-01-05", n)
+	ca, cb := make([]float64, n), make([]float64, n)
+	sentA := &indicator.ValuationSent{EstimatesAsOf: "2026-09-30", SentThrough: dates[n-1], Series: map[string]indicator.ValuationSeries{}}
+	sentB := &indicator.ValuationSent{EstimatesAsOf: "2026-09-30", SentThrough: dates[n-1], Series: map[string]indicator.ValuationSeries{}}
+	ka, kb := make([]float64, n), make([]float64, n)
+	for i, d := range dates {
+		ca[i], cb[i] = 20+float64(i), 30
+		sentA.Days, sentB.Days = append(sentA.Days, vday(d)), append(sentB.Days, vday(d))
+		ka[i], kb[i] = ca[i]/(10+float64(i)), cb[i]/5
+	}
+	sentA.Series["p_ffo_fy1"] = indicator.ValuationSeries{Kind: indicator.ValuationPerClose, K: ka}
+	sentB.Series["p_ffo_fy1"] = indicator.ValuationSeries{Kind: indicator.ValuationPerClose, K: kb}
+	sent := map[string]*indicator.ValuationSent{"A": sentA}
+	if bSent {
+		sent["B"] = sentB
+	}
+	ctx := context.WithValue(context.Background(), scanValuationsKey{}, &scanValuations{keys: []string{"p_ffo_fy1"}, sent: sent})
+	a := withLoadedValuations(ctx, "A", "daily", series(dates, ca))
+	b := withLoadedValuations(ctx, "B", "daily", series(dates, cb))
+	return indicator.RatioOHLCV(a, b), ctx
+}
+
+// GetValuationSeries with ticker2 (plan step V4): the ratio's valuation on the ratio's bars, A's ÷ B's.
+func TestValuationSeriesOnARatio(t *testing.T) {
+	if got := readTickers("A", "B"); len(got) != 2 || got[1] != "B" {
+		t.Errorf("readTickers: %v", got)
+	}
+	if got := readTickers("A", ""); len(got) != 1 {
+		t.Errorf("readTickers, one name: %v", got)
+	}
+	ratio, _ := ratioLegs(t, 10, true)
+	resp := valuationSeriesOn(ratio, "A", "p_ffo_fy1")
+	if resp.ErrorMessage != "" || len(resp.Values) != 10 || resp.Kind != "per_close" || resp.EstimatesAsOf != "2026-09-30" {
+		t.Fatalf("%+v", resp)
+	}
+	for i, v := range resp.Values {
+		if want := (10 + float64(i)) / 5; math.Abs(v-want) > 1e-12 {
+			t.Errorf("bar %d: %v, want %v", i, v, want)
+		}
+	}
+	ratio, _ = ratioLegs(t, 10, false)
+	if resp := valuationSeriesOn(ratio, "A", "p_ffo_fy1"); resp.ErrorMessage != "second leg: no valuations: not a workbook name" || resp.Values != nil {
+		t.Errorf("B not sent: %+v", resp)
+	}
+}
+
+// A pair scan names a pair it couldn't answer for by both legs; condition history and the mixed scan read a ratio's
+// valuation, and say what a leg lacks.
+func TestRatioValuationInTheScanAndHistory(t *testing.T) {
+	var tally scanTally
+	tally.addPair("A", "B", scanStatus{lastBar: "2026-12-10", problem: "condition 1: second leg: no valuations: not a workbook name"}, false)
+	tally.addPair("A", "C", scanStatus{lastBar: "2026-12-10"}, false)
+	if tally.checked != 1 || len(tally.unchecked) != 1 || tally.unchecked[0].Ticker != "A" || tally.unchecked[0].Ticker2 != "B" {
+		t.Fatalf("%+v", tally)
+	}
+
+	// History: A's P/FFO ÷ B's (10 + i) / 5 is above 30 from bar 141 on.
+	ratio, _ := ratioLegs(t, 300, true)
+	ct := &conditionTest{ticker: "A", anchor: "daily", logic: "AND", conditions: []string{"valuation(key='p_ffo_fy1')[-1] > 30"}, series: map[string]*indicator.OHLCV{"daily": ratio}}
+	h, problem := ct.run(context.Background())
+	if problem != "" || len(h.GetFires()) != 1 || h.Fires[0].Bar != ratio.Dates[141] {
+		t.Fatalf("history: %q %v, want one fire on %s", problem, h.GetFires(), ratio.Dates[141])
+	}
+	noB, _ := ratioLegs(t, 300, false)
+	ct.series = map[string]*indicator.OHLCV{"daily": noB}
+	if _, problem := ct.run(context.Background()); !strings.Contains(problem, "second leg: no valuations: not a workbook name") {
+		t.Errorf("history, B not sent: %q", problem)
+	}
+
+	// The mixed scan's newest bar says what it couldn't read.
+	eval := alertpkg.NewEvaluator(indicator.NewDefaultRegistry())
+	params := &alertpkg.MixedTimeframeParams{InterGroupLogic: "AND", TimeframeGroups: []alertpkg.TimeframeGroup{
+		{Timeframe: "1d", CombinationLogic: "AND", Conditions: []string{"valuation(key='p_ffo_fy1')[-1] > 30"}},
+	}}
+	anchor := &scanSeries{data: ratio}
+	matches, problem := scanMixedBars(eval, "A", "daily", anchor, map[string]*scanSeries{"daily": anchor}, params, 0, func(_ *indicator.OHLCV, i int) *pricev1.ScanMatch {
+		return &pricev1.ScanMatch{MatchDate: ratio.Dates[i]}
+	})
+	if len(matches) != 1 || problem != "" {
+		t.Errorf("mixed, both legs sent: %d matches, %q", len(matches), problem)
+	}
+	anchor = &scanSeries{data: noB}
+	matches, problem = scanMixedBars(eval, "A", "daily", anchor, map[string]*scanSeries{"daily": anchor}, params, 0, func(_ *indicator.OHLCV, i int) *pricev1.ScanMatch {
+		return &pricev1.ScanMatch{}
+	})
+	if len(matches) != 0 || !strings.Contains(problem, "second leg: no valuations: not a workbook name") {
+		t.Errorf("mixed, B not sent: %d matches, %q", len(matches), problem)
+	}
+}

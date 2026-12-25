@@ -112,7 +112,7 @@ func operandReadsValuation(op *Operand) bool {
 }
 
 // valuationNote is what a reading of the comparison says beside its values: "estimates as of D" when a side reads a
-// valuation, the workbook's day its estimates are from. "" otherwise.
+// valuation, the workbook's day its estimates are from (a ratio's: both legs' days when they differ). "" otherwise.
 func valuationNote(data *indicator.OHLCV, comp *Comparison, ctx map[string]interface{}) string {
 	for _, op := range []*Operand{comp.Left, comp.Right} {
 		if !operandReadsValuation(op) {
