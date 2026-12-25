@@ -182,3 +182,62 @@ test("ROC, relative basis: the benchmark is on the daily bars in every frequency
     assert.ok((await sweepOf("absolute")).some((k) => Math.abs(k.summary.avgReturn["3M"]) > 1e-3), `${frequency}: its own returns aren't zero`);
   }
 });
+
+// ── RSI Regime (server/alerts/research.ts "research-rsi-regime") ──
+import fs from "node:fs";
+import { RSI_REGIME_DEFAULTS as R, RSI_SIGNAL_MODES, rsiRegimeResample } from "@/lib/rsiRegimeDefaults";
+import { RSI_PERIODS, OS_LEVELS, OB_LEVELS, RSI_CATEGORIES } from "@/lib/rsiRegimeSweep";
+
+/** The settings the connector's rsi_regime sends: the page's defaults with what was asked. */
+const rsiSettings = (over: Record<string, unknown> = {}) => ({
+  runMode: "basket", pairTickerA: "", pairTickerB: "", frequency: R.frequency, resampleMode: rsiRegimeResample(R.frequency),
+  returnMode: R.returnMode, bandMin: R.bandMin, bandMax: R.bandMax, targetReturn: R.targetReturn, runSignalMode: R.signalMode, ...over,
+});
+
+test("the RSI Regime page opens on the range of the preset it shows as picked", () => {
+  const page = fs.readFileSync("client/src/pages/RSIRegimeOptimizer.tsx", "utf8");
+  assert.match(page, /useState<any>\(\(\) => createDateRangeFromPreset\(RSI_REGIME_DEFAULTS\.datePreset\)\)/, "10Y lit and ten years read (it opened on every bar since 2000)");
+  assert.doesNotMatch(page, /createDateRange as any\)\(\)/);
+  assert.deepEqual([...RSI_SIGNAL_MODES], ["zone", "transition"]);
+  assert.deepEqual([rsiRegimeResample("weekly"), rsiRegimeResample("monthly"), rsiRegimeResample("weekly_on_daily"), rsiRegimeResample("daily")], ["weekly", "monthly", "daily", "daily"]);
+});
+
+test("research-rsi-regime: the optimizer's own run for each name, its zones and where the RSI stands", async () => {
+  const run2 = (await import("../server/alerts/research")).RESEARCH["research-rsi-regime"] as (spec: any) => Promise<any>;
+  const out = await run2({ list: [{ ticker: "AAA", name: "Alpha" }, { ticker: "NEW", name: "Newly listed" }, { ticker: "BBB", name: "Beta" }], settings: rsiSettings(), datePreset: "10y", top: 2 });
+  assert.deepEqual([out.asked, out.rows.map((r: any) => [r.ticker, !!r.none])], [3, [["AAA", false], ["NEW", true], ["BBB", false]]]);
+  const a = out.rows[0];
+  assert.equal(a.swept, RSI_PERIODS.length * OS_LEVELS.length * OB_LEVELS.length, "every period against every oversold and overbought level");
+  assert.ok(a.bars > 2590 && a.bars < 2625, `ten years of daily bars (${a.bars})`);
+  assert.ok(a.now.rsi > 0 && a.now.rsi < 100 && typeof a.now.signal === "string", "the RSI today and its reading");
+  assert.equal(a.now.config, a.configs[0].label, "read on the name's best configuration, as the page reads it");
+  assert.equal(a.configs.length, 2);
+  assert.ok(a.configs[0].score >= a.configs[1].score && a.configs[0].score === a.bestScore);
+  for (const c of a.configs) {
+    assert.match(c.label, /^RSI\((7|14|21)\) (20|25|30|35)\/(65|70|75|80)$/);
+    // Zone mode: the five zones, each read the page's way.
+    assert.deepEqual(c.sides.map((s: any) => [s.side, s.direction]), ["oversold", "neutral_low", "neutral", "neutral_high", "overbought"].map((z) => [z, RSI_CATEGORIES[z as "oversold"].direction]));
+    assert.ok(c.sides.some((s: any) => s.signals > 0));
+    for (const s of c.sides) {
+      assert.equal(s.summary.count, s.signals);
+      assert.equal(s.profiles, undefined);
+      if (s.signals) for (const h of FORWARD_HORIZONS) assert.ok(s.summary.hitRate[h.label] >= 0 && s.summary.hitRate[h.label] <= 1);
+    }
+  }
+  assert.ok(JSON.stringify(out).length < 30_000, "small enough to read");
+});
+
+test("research-rsi-regime: transitions, weekly bars and a harder target each change the run", async () => {
+  const run2 = (await import("../server/alerts/research")).RESEARCH["research-rsi-regime"] as (spec: any) => Promise<any>;
+  const one = async (over: Record<string, unknown>, preset = "10y") => (await run2({ list: [{ ticker: "AAA", name: "Alpha" }], settings: rsiSettings(over), datePreset: preset, top: 48 })).rows[0];
+  const zone = await one({});
+  const tr = await one({ runSignalMode: "transition" });
+  assert.deepEqual(tr.configs[0].sides.map((s: any) => [s.side, s.direction]), ["enter_oversold", "exit_oversold", "enter_overbought", "exit_overbought"].map((z) => [z, RSI_CATEGORIES[z as "oversold"].direction]));
+  const wk = await one({ frequency: "weekly", resampleMode: rsiRegimeResample("weekly") });
+  // The row's bars are the daily prices the returns are read on, whatever the RSI's bars; a weekly RSI signals less.
+  const count = (r: any) => r.configs.reduce((n: number, c: any) => n + c.sides.reduce((m: number, s: any) => m + s.signals, 0), 0);
+  assert.ok(count(wk) > 0 && count(wk) < count(zone), "weekly bars: fewer signals than daily");
+  const reached = (r: any) => r.configs.reduce((n: number, c: any) => n + c.sides.reduce((m: number, s: any) => m + (s.summary.hitRate["6M"] ?? 0), 0), 0);
+  assert.ok(reached(await one({ targetReturn: 0.5 })) < reached(zone), "fewer signals reach 50% than 5%");
+  assert.ok((await one({}, "all")).bars > zone.bars, "all = the whole history");
+});

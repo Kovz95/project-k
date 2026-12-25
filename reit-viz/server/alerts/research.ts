@@ -54,6 +54,37 @@ const maCross: ResearchRun = async (spec) => {
   return { rows, asked: (spec.list as any[]).length };
 };
 
+// ── RSI Regime optimizer (/rsi-regime-optimizer), Optimize: lib/rsiRegimeEngine runRsiRegimeItem +
+// lib/rsiRegimeSweep runRsiRegimeSweep, the page's own per-name run and sweep (RSI 7, 14, 21 against oversold 20–35
+// and overbought 65–80). spec: { list: metas, settings: RsiRunSettings without dateRange / inputSelection,
+// datePreset, top }. The page reads "now" for the name's best configuration only, so the row carries it once.
+const rsiRegime: ResearchRun = async (spec) => {
+  const [eng, sw, ds, fr, input] = await Promise.all([
+    import("@/lib/rsiRegimeEngine"), import("@/lib/rsiRegimeSweep"), import("@/lib/dataService"), import("@/lib/forwardReturns"), import("@/lib/optimizerInputSeries"),
+  ]);
+  const dates = await ds.getDates();
+  const settings = { ...spec.settings, dateRange: fr.createDateRangeFromPreset(spec.datePreset), inputSelection: input.defaultInputSelection };
+  const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
+  const directionOf = (cat: string) => (sw.RSI_CATEGORIES as Record<string, { direction: string }>)[cat]?.direction ?? null;
+  const rows = await boundedMap(spec.list as any[], async (meta) => {
+    const r = await eng.runRsiRegimeItem(meta, settings, null, { dates, combinedBasket: null, sweep: async (p) => sw.runRsiRegimeSweep(p) });
+    const slot = r?.slot;
+    if (!slot) return { ticker: meta.ticker, none: true };
+    const configs = [...(slot.configs as any[])].sort((a, b) => (b?.bestScore ?? 0) - (a?.bestScore ?? 0));
+    return {
+      ticker: slot.ticker, swept: configs.length, bestCategory: slot.bestCategory, bestScore: slot.bestScore,
+      bars: slot.priceContext?.prices?.length ?? null, from: slot.priceContext?.dates?.[0] ?? null, to: slot.priceContext?.dates?.at?.(-1) ?? null,
+      now: { config: configs[0]?.configLabel ?? null, signal: slot.currentSignal ?? null, rsi: six(slot.currentRSI) },
+      configs: configs.slice(0, top).map((c) => ({
+        label: c.configLabel, config: c.config, best: c.bestCategory, score: c.bestScore,
+        sides: (c.categories as any[]).map((k) => ({ ...sideOf(k), direction: directionOf(k.category) })),
+      })),
+    };
+  }, { concurrency: SWEEP_LANES });
+  return { rows, asked: (spec.list as any[]).length };
+};
+
 export const RESEARCH: Record<string, ResearchRun> = {
   "research-ma-cross": maCross,
+  "research-rsi-regime": rsiRegime,
 };
