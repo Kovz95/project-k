@@ -393,6 +393,14 @@ export async function registerRoutes(server: Server, app: Express) {
   // Short Interest (both sources) is warm after every restart and data write (docs/finra-si-check-plan.md).
   pinScans(SI_PREWARM_SCANS);
   const lastDateIdx = () => { try { const n = getDates().length; return n ? n - 1 : null; } catch { return null; } };
+  // The alert app's copy of the auto baskets (server/lists/auto.ts) follows tag, reclassification and hidden-name
+  // edits: a write that went through pokes it (listsChanged writes a few seconds after the last poke).
+  app.use((req, res, next) => {
+    if (req.method === "POST" && /^\/api\/(ticker-labels|classification-overrides|excluded-tickers)(\/|$)/.test(req.path)) {
+      res.on("finish", () => { if (res.statusCode < 400) void import("./lists/copy").then((m) => m.listsChanged()); });
+    }
+    next();
+  });
   app.use(recordScanRequests([
     "/api/batch-metrics", "/api/batch-trailing", "/api/batch-trailing-multi", "/api/batch-series",
     "/api/batch-revision-momentum", "/api/batch-performance", "/api/performance",
@@ -6148,16 +6156,39 @@ export async function registerRoutes(server: Server, app: Express) {
   {
     const { registerListRoutes, listsFile } = await import("./lists");
     const { ListsCopy, registerListCopyRoutes, setActiveCopy, bookLists, readBookSwitches, isBookListId, BOOK_PREF_KEY, BOOK_SWITCH_KEY } = await import("./lists/copy");
+    const { autoBasketDefs, autoLists, readAutoSwitches, tagStoreOf, AUTO_SWITCH_KEY } = await import("./lists/auto");
     const { alertSymbols } = await import("./stockAlerts/vizActions/alert-symbols");
     const { alertSymbolFor } = await import("./stockAlerts/vizActions/breadth-symbols");
     const { alertClient } = await import("./stockAlerts/channel");
+    const { liveGlobalUniverse: liveUniverse } = await import("./universeSync");
     const copyOn = process.env.NODE_ENV === "production" || process.env.LISTS_COPY === "1";
+    // The auto baskets as lists (server/lists/auto.ts): the browser's rule on the server's own files, for the active
+    // data mode. A file that is there but can't be read throws, with a fixed reason (a JSON error quotes the file, and
+    // the reason reaches the copy's status): the copy then keeps the alert app's auto lists rather than delete them.
+    const readAutoFile = (what: string, file: string): unknown => {
+      if (!fs.existsSync(file)) return null;
+      try { return readJSON(file); } catch { throw new Error(`${what} can't be read`); }
+    };
+    const autoListsNow = async () => {
+      const mode = getActiveMode();
+      const defs = await autoBasketDefs({
+        workbook: () => { const j = readAutoFile("the workbook's tickers file", path.join(modeDataDir(), "tickers.json")); return Array.isArray(j) ? j : []; },
+        hidden: () => loadExcluded().workbook ?? [],
+        overrides: () => loadClassOverrides(),
+        globalRecords: async () => {
+          try { return (await liveUniverse(isDataMode(mode) ? mode : "bloomberg")).records; } catch { throw new Error("the Global Universe can't be read"); }
+        },
+        tags: () => tagStoreOf(readAutoFile("the tag file", tagsFile())),
+      });
+      return autoLists(defs, readAutoSwitches(storage.getPref(AUTO_SWITCH_KEY)));
+    };
     const copy = new ListsCopy({
       file: () => listsFile(sharedDataDir()),
       readPref: (key) => storage.getPref(key),
       knownSymbols: () => alertSymbols(),
       symbolFor: (ticker, known) => alertSymbolFor(ticker, known),
       client: alertClient,
+      auto: autoListsNow,
     });
     if (copyOn) { setActiveCopy(copy); copy.start(); }
     registerListRoutes(app, {
@@ -6178,6 +6209,17 @@ export async function registerRoutes(server: Server, app: Express) {
         setEnabled: (id, enabled) => {
           const next = { ...readBookSwitches(storage.getPref(BOOK_SWITCH_KEY)), [id]: enabled };
           storage.setPref(BOOK_SWITCH_KEY, JSON.stringify(next));
+        },
+      },
+      // The auto baskets, read-only, with their Discord switches (the pref AUTO_SWITCH_KEY; a switch turned off is
+      // dropped, so the pref holds only the ones on).
+      auto: {
+        lists: autoListsNow,
+        setEnabled: (id, enabled) => {
+          const next = readAutoSwitches(storage.getPref(AUTO_SWITCH_KEY));
+          if (enabled) next[id] = true;
+          else delete next[id];
+          storage.setPref(AUTO_SWITCH_KEY, JSON.stringify(next));
         },
       },
     });

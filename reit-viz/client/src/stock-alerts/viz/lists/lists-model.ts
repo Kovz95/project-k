@@ -1,9 +1,9 @@
 // The Lists page and the list pickers (docs/valuation-alerts-and-lists-plan.md, L4): the pure parts. A list is viz's
-// saved list (or one of the Book's three), as `GET /api/lists?book=1` answers it: the members in viz's spellings, and
+// saved list (or one of the Book's three, or an auto basket), as `GET /api/lists?book=1&auto=1` answers it: the members in viz's spellings, and
 // each member's alert symbol worked out on the server by the one rule. What the alert pages send the alert engine is
 // still alert symbols: a picker's list reaches them as `PickedList.tickers` / `.pairs`, shaped as the portfolio the
 // page read before (`portfolioId` is the list's id, which is also its id in the alert app's copy).
-import { normalizePair, type ListPair, type SavedList, type ListImported } from "@shared/lists";
+import { isAutoListId, normalizePair, type ListKind, type ListPair, type SavedList, type ListImported } from "@shared/lists";
 import { BOOK_KEYS, basketIdOfKey, basketKey, isBookKey } from "@/lib/rankingsModel";
 
 export interface MemberSymbol { ticker: string; symbol: string | null; tried?: string }
@@ -14,16 +14,16 @@ export interface ListSymbols {
   of: number;
 }
 export type ListView = SavedList & { symbols?: ListSymbols | null };
-export interface ListsAnswer { lists: ListView[]; book?: ListView[]; symbolsError?: string | null }
+export interface ListsAnswer { lists: ListView[]; book?: ListView[]; auto?: ListView[]; autoError?: string | null; symbolsError?: string | null }
 
 /** A list as an alert page's picker uses it: its alert symbols, as the old portfolio filters read a portfolio. */
 export interface PickedList {
-  /** The list's id: a saved list's, or `book:all` / `book:long` / `book:short`. */
+  /** The list's id: a saved list's, `book:all` / `book:long` / `book:short`, or an auto basket's (`auto:…`). */
   portfolioId: string;
-  /** Its Universe picker key: `basket:<id>`, or the Book's key. */
+  /** Its Universe picker key: `basket:<id>` (an auto basket's too), or the Book's key. */
   key: string;
   name: string;
-  kind: "list" | "book";
+  kind: ListKind;
   /** Members with an alert symbol, as alert symbols. */
   tickers: string[];
   /** Pairs whose two legs both have one, leg order kept. */
@@ -62,7 +62,7 @@ export function pickedList(l: ListView): PickedList {
     portfolioId: l.id,
     key: listKey(l.id),
     name: l.name,
-    kind: l.kind === "book" ? "book" : "list",
+    kind: l.kind === "book" ? "book" : l.kind === "auto" && isAutoListId(l.id) ? "auto" : "list",
     tickers,
     pairs,
     names: l.tickers,
@@ -72,12 +72,18 @@ export function pickedList(l: ListView): PickedList {
   };
 }
 
-/** Every list a picker offers: the Book's three first, then the saved lists by name. */
+/** Every list a picker offers: the Book's three first, then the saved lists by name, then the auto baskets. */
 export function pickedLists(a: ListsAnswer | undefined): PickedList[] {
   if (!a) return [];
   const saved = [...a.lists].sort((x, y) => x.name.localeCompare(y.name));
-  return [...(a.book ?? []), ...saved].map(pickedList);
+  return [...(a.book ?? []), ...saved, ...(a.auto ?? [])].map(pickedList);
 }
+
+/** An auto basket's group on the Lists page: the name's prefix ("Auto Sect: Office" → "Auto Sect"). */
+export const autoGroupOf = (name: string): string => name.split(":")[0].trim();
+
+/** The name an auto basket is listed by under its group's heading ("Auto Sect: Office" → "Office"). */
+export const autoShortName = (name: string): string => name.replace(/^Auto [^:]+:\s*/, "");
 
 /** "12 of 14 in the alert app" (members and pair legs), or why it isn't known. */
 export function inAlertAppText(s: ListSymbols | null | undefined): string {

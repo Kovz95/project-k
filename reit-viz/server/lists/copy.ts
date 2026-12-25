@@ -1,5 +1,6 @@
 // The alert app's copy of viz's lists (docs/valuation-alerts-and-lists-plan.md, L2). The alert database keeps every
-// saved list, and the Book as three lists (book:all, book:long, book:short), in its portfolio tables, which the worker's
+// saved list, the Book as three lists (book:all, book:long, book:short), and the auto baskets (kind "auto", built on
+// the server: ./auto.ts) in its portfolio tables, which the worker's
 // Discord fan-out, the Inbox's portfolio rules, Breadth and Direction Ranks read. viz owns the lists; this writes the copy:
 //   - each member as its alert symbol (`alertSymbolFor` on the listings); a member or pair leg without a listing is left
 //     out of the copy and counted, never invented;
@@ -14,7 +15,7 @@ import crypto from "crypto";
 import fs from "fs";
 import type { Express } from "express";
 import { ClientError, Status } from "nice-grpc-common";
-import { asList, type ListKind, type ListPair, type SavedList } from "@shared/lists";
+import { asList, isAutoListId, type ListKind, type ListPair, type SavedList } from "@shared/lists";
 
 export const BOOK_PREF_KEY = "reit-viz:book";
 /** The Book's lists' Discord switches (L4, the Lists page): { "book:all": true, … }; off unless set. */
@@ -48,6 +49,10 @@ export interface CopyBuild {
   pairs: number;
   /** Members and pairs (a leg) without a listing in the alert app, left out of the copy. */
   leftOut: { members: number; pairs: number };
+  /** How many of the lists are auto baskets; and why they couldn't be built, when they couldn't (the copy then keeps
+   *  the alert app's auto lists as they are). */
+  auto: number;
+  autoError?: string;
 }
 
 /** One row of GetListDigests. */
@@ -96,11 +101,13 @@ export function readBookSwitches(raw: string | undefined): Record<string, boolea
   }
 }
 
-/** Every list as the alert app gets it: members and pair legs as alert symbols (`symbolFor`, null = no listing). */
-export function buildCopy(saved: SavedList[], book: unknown, symbolFor: (ticker: string) => string | null, bookSwitches: Record<string, boolean> = {}): CopyBuild {
-  const out: CopyBuild = { lists: [], members: 0, pairs: 0, leftOut: { members: 0, pairs: 0 } };
+/** Every list as the alert app gets it: members and pair legs as alert symbols (`symbolFor`, null = no listing). The
+ *  auto baskets (`auto`, ./auto.ts) come last. */
+export function buildCopy(saved: SavedList[], book: unknown, symbolFor: (ticker: string) => string | null, bookSwitches: Record<string, boolean> = {}, auto: SavedList[] = []): CopyBuild {
+  const out: CopyBuild = { lists: [], members: 0, pairs: 0, leftOut: { members: 0, pairs: 0 }, auto: 0 };
   const seenIds = new Set<string>();
-  for (const l of [...saved, ...bookLists(book, bookSwitches)]) {
+  const mine = [...saved.filter((l) => !isAutoListId(l.id)), ...bookLists(book, bookSwitches), ...auto.filter((l) => l.kind === "auto" && isAutoListId(l.id))];
+  for (const l of mine) {
     if (seenIds.has(l.id)) continue; // a saved list can't take a Book list's id
     seenIds.add(l.id);
     const tickers: string[] = [];
@@ -122,6 +129,7 @@ export function buildCopy(saved: SavedList[], book: unknown, symbolFor: (ticker:
     out.lists.push({ ...c, digest: listDigest(c) });
     out.members += tickers.length;
     out.pairs += pairs.length;
+    if (l.kind === "auto") out.auto++;
   }
   return out;
 }
@@ -138,7 +146,9 @@ export interface CopyPlan {
   differing: number;
 }
 
-export function planCopy(mine: CopiedList[], theirs: DigestRow[]): CopyPlan {
+/** `keepAuto`: the auto baskets couldn't be built this time, so the alert app's auto lists are kept as they are, not
+ *  deleted as lists viz no longer has. */
+export function planCopy(mine: CopiedList[], theirs: DigestRow[], opts: { keepAuto?: boolean } = {}): CopyPlan {
   const there = new Map(theirs.map((r) => [r.id, r]));
   const ours = new Set(mine.map((l) => l.id));
   const plan: CopyPlan = { send: [], keepIds: [], deletes: 0, clashes: 0, differing: 0 };
@@ -148,7 +158,11 @@ export function planCopy(mine: CopiedList[], theirs: DigestRow[]): CopyPlan {
     else if (!r || r.digest !== l.digest) plan.send.push(l);
     else plan.keepIds.push(l.id);
   }
-  plan.deletes = theirs.filter((r) => r.source === "viz" && !ours.has(r.id)).length;
+  for (const r of theirs) {
+    if (r.source !== "viz" || ours.has(r.id)) continue;
+    if (opts.keepAuto && isAutoListId(r.id)) plan.keepIds.push(r.id);
+    else plan.deletes++;
+  }
   plan.differing = plan.send.length + plan.deletes;
   return plan;
 }
@@ -177,6 +191,8 @@ export interface CopyDeps {
   knownSymbols: () => Promise<Set<string>>;
   symbolFor: (ticker: string, known: Set<string>) => { symbol: string | null; tried: string };
   client: ListsClient;
+  /** The auto baskets as lists (./auto.ts, with their Discord switches). Rejects when they can't be built. */
+  auto?: () => Promise<SavedList[]>;
   log?: (line: string) => void;
   now?: () => number;
 }
@@ -207,6 +223,7 @@ export class ListsCopy {
   failing = false;
   private failures = 0;
   private clashes = 0;
+  private autoError: string | undefined;
   private running: Promise<void> | null = null;
   private again = false;
   private debounce: NodeJS.Timeout | null = null;
@@ -217,13 +234,18 @@ export class ListsCopy {
   private stamp(): string { return new Date(this.deps.now?.() ?? Date.now()).toISOString(); }
   private log(line: string): void { (this.deps.log ?? console.log)(`[lists-copy] ${line}`); }
 
-  /** What we'd send: every list, and the Book's three. */
+  /** What we'd send: every list, the Book's three and the auto baskets. */
   async build(): Promise<CopyBuild> {
     const saved = readListsStrict(this.deps.file());
     const book = readBookStrict(this.deps.readPref(BOOK_PREF_KEY));
     const switches = readBookSwitches(this.deps.readPref(BOOK_SWITCH_KEY));
     const known = await this.deps.knownSymbols();
-    return buildCopy(saved, book, (t) => this.deps.symbolFor(t, known).symbol, switches);
+    let auto: SavedList[] = [], autoError: string | undefined;
+    if (this.deps.auto) {
+      try { auto = await this.deps.auto(); } catch (e) { autoError = reasonOf(e); }
+    }
+    const built = buildCopy(saved, book, (t) => this.deps.symbolFor(t, known).symbol, switches, auto);
+    return autoError ? { ...built, autoError } : built;
   }
 
   /** Compare with the alert app's digests and write what differs. One at a time: a call while one runs runs after. */
@@ -259,7 +281,9 @@ export class ListsCopy {
       const built = await this.build();
       lists = built.lists.length;
       const theirs = await this.deps.client.getListDigests({});
-      const plan = planCopy(built.lists, theirs.lists);
+      const plan = planCopy(built.lists, theirs.lists, { keepAuto: !!built.autoError });
+      if (built.autoError !== this.autoError && built.autoError) this.log(`the auto baskets weren't built (${built.autoError}): the alert app's are kept as they are`);
+      this.autoError = built.autoError;
       this.lastCheck = { at, ok: true, differing: plan.differing };
       if (plan.differing > 0) {
         const r = await this.deps.client.replaceLists({ lists: plan.send, complete: true, keepIds: plan.keepIds });
@@ -319,16 +343,17 @@ export class ListsCopy {
     const out: Record<string, unknown> = { on, lastCheck: this.lastCheck, lastWrite: this.lastWrite };
     let built: CopyBuild;
     try { built = await this.build(); } catch (e) { return { ...out, viz: null, alert: null, differing: null, error: reasonOf(e) }; }
-    out.viz = { lists: built.lists.length, members: built.members, pairs: built.pairs, leftOut: built.leftOut };
+    out.viz = { lists: built.lists.length, members: built.members, pairs: built.pairs, leftOut: built.leftOut, auto: built.auto, autoError: built.autoError ?? null };
     try {
       const d = await this.deps.client.getListDigests({});
       const copied = d.lists.filter((r) => r.source === "viz");
       const own = d.lists.filter((r) => r.source !== "viz");
-      const plan = planCopy(built.lists, d.lists);
+      const plan = planCopy(built.lists, d.lists, { keepAuto: !!built.autoError });
       return {
         ...out,
         alert: {
           lists: copied.length,
+          auto: copied.filter((r) => isAutoListId(r.id)).length,
           members: copied.reduce((a, r) => a + r.members, 0),
           pairs: copied.reduce((a, r) => a + r.pairs, 0),
           webhooksSet: copied.filter((r) => r.webhookSet).length,

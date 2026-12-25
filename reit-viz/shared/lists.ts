@@ -2,14 +2,19 @@
 // (baskets.json, `/api/baskets` for its readers) plus what portfolios have and baskets didn't:
 //   pairs  two names, in the order given (the alert app's portfolio pairs lost the leg order);
 //   alerts whether the list's Discord delivery is on (its webhook is never in viz: the alert app keeps it);
-//   kind   "list", or "book" for the Long/Short Book's lists (sent to the alert app as book:all, book:long, book:short).
+//   kind   "list", or "book" for the Long/Short Book's lists (sent to the alert app as book:all, book:long, book:short),
+//          or "auto" for an auto basket the server builds for the alert app (server/lists/auto.ts; never stored).
 //   imported  set on a list the import (L3) made from one of the alert app's portfolios: when, the members kept as the
 //          portfolio stored them, and the lists "Lists that look the same" was told to keep apart from it.
 // A basket saved from the Baskets page doesn't carry these: the server keeps the stored ones (keepListFields).
 
 export interface ListPair { a: string; b: string }
 export interface ListAlerts { enabled: boolean }
-export type ListKind = "list" | "book";
+export type ListKind = "list" | "book" | "auto";
+
+/** An auto basket's id (`auto:sector:Office REITs`, lib/autoBasketsCore): never a saved list's. */
+export const AUTO_LIST_PREFIX = "auto:";
+export const isAutoListId = (id: string): boolean => typeof id === "string" && id.startsWith(AUTO_LIST_PREFIX);
 export interface ListImported {
   from: "portfolio";
   at: string;

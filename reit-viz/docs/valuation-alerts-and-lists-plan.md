@@ -581,6 +581,23 @@ are refused, so:
 
 With L5 and V4 live, every step of this plan is done.
 
+### Auto baskets as lists (2026-12-25, after L5)
+
+Asked for after the plan: the auto baskets and tag values as lists in the alert app, so alerts on their names can be
+routed (Discord, the Inbox's portfolio rules) and picked like a list's.
+- **One rule.** `client/src/lib/autoBasketsCore.ts` builds them; the browser (`lib/autoBaskets.ts`) and the server
+  (`server/lists/auto.ts`) call it, so the ids are the browser's (`auto:subindustry:Net Lease`,
+  `auto:tag:c_ab12:Income`). The server reads the active mode's `tickers.json` without the hidden names, the stored
+  reclassifications, the Global Universe and the tag file. The Book's tag column is the browser's own and isn't sent.
+- **The copy.** Kind `auto`, sent after the Book's three, Discord off unless switched on (pref `reit-viz:auto-lists`).
+  If they can't be built, the alert app's are kept, not deleted, and the status says why in fixed words.
+- **The alert app.** Kind `auto` only on an `auto:` id; ids up to 200 characters (a value names the id). Breadth's
+  portfolio grouping leaves them out: they repeat its other groupings.
+- **The pages.** The Lists page folds them by kind, read-only, with the Discord switch and the webhook. The alert pages'
+  list picker offers them folded. In-App Channels folds the ones without a rule.
+- **Check.** The checker: the server builds them, the Lists page and the picker fold them, and the server's kinds and
+  counts equal the browser's (Direction Ranks' picker), tags aside. `what=lists` prints the auto counts on both sides.
+
 - The portfolio-only code paths go, and the docs are updated.
 
 ## 5. Order
@@ -610,5 +627,5 @@ With L5 and V4 live, every step of this plan is done.
 - **A save while the alert stack is down.** The list is marked "not yet in the alert app" until the next write gets
   through. Routing uses the copy as it was.
 - **Data modes.** A list keeps the data mode it was made in, as a basket does. Alert symbols don't depend on the mode.
-- **Auto baskets and tag values** aren't saved lists, so they don't reach the alert side. A later step could send them,
-  computed on the server, without any one browser's local overrides.
+- **Auto baskets and tag values** reach the alert side since 2026-12-25 (below, "Auto baskets as lists"), built on the
+  server from the stored reclassifications, never one browser's.

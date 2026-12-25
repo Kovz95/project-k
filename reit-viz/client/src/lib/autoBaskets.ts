@@ -22,8 +22,8 @@ import {
   OVERRIDES_STORAGE_KEY,
 } from "@/lib/reclassificationOverrides";
 import type { Basket } from "@/lib/useBaskets";
-import { getTagStore, tagValueOf, TAGS_CHANGE_EVENT } from "@/lib/tickerTagsCore";
-import { priceSymbolOf } from "@shared/priceSymbol";
+import { getTagStore, tagKeysOf, TAGS_CHANGE_EVENT } from "@/lib/tickerTagsCore";
+import { buildAutoBasketDefs } from "@/lib/autoBasketsCore";
 
 export const AUTO_BASKETS_CHANGED = "reit-viz:auto-baskets:changed";
 const AUTO_ID_PREFIX = "auto:";
@@ -106,18 +106,6 @@ export function groupAutoBaskets(autos: Basket[]): [string, Basket[]][] {
   );
 }
 
-// Classification levels, in drill-down order, with the short label used in the
-// basket name ("Auto Sub: Apartment"). Short labels keep names usable in the
-// compact basket pickers while still disambiguating levels that share values.
-const LEVELS: [field: string, label: string][] = [
-  ["economy", "Econ"],
-  ["sector", "Sect"],
-  ["subsector", "Subsect"],
-  ["industryGroup", "IndGrp"],
-  ["industry", "Ind"],
-  ["subindustry", "Sub"],
-];
-
 let cache: Basket[] = [];
 let initDone = false;
 let inflight: Promise<void> | null = null;
@@ -142,12 +130,8 @@ function mkBasket(id: string, name: string, tickers: string[]): Basket {
   };
 }
 
-function push(groups: Map<string, string[]>, key: string, ticker: string): void {
-  const arr = groups.get(key);
-  if (arr) arr.push(ticker);
-  else groups.set(key, [ticker]);
-}
-
+/** The baskets from what this browser loaded; the rule itself is lib/autoBasketsCore (the server's copy of the lists
+ *  for the alert app builds them with it too, server/lists/auto.ts). */
 async function build(): Promise<Basket[]> {
   const metas = await fetchWorkbookTickers();
   const overrides = loadOverrides();
@@ -156,110 +140,14 @@ async function build(): Promise<Basket[]> {
     const o = overrides[t.ticker];
     return o ? { ...t, ...o } : t;
   });
-
-  // Geo lookup (nation + exchange) from the global-universe dataset — the
-  // workbook itself carries no geography. Missing geo just skips those splits.
-  const geo = new Map<string, { nation?: string | null; exchange?: string | null }>();
+  // Geo (nation + exchange) from the global-universe dataset. Missing geo just skips those splits.
   let globalRecords: Awaited<ReturnType<typeof loadGlobalRecords>> = [];
   try {
-    const records = await loadGlobalRecords();
-    globalRecords = records;
-    for (const r of records) {
-      const k = String(r.ticker).toUpperCase();
-      if (!geo.has(k)) geo.set(k, { nation: r.nation ?? null, exchange: r.exchange ?? null });
-    }
-    for (const r of records) {
-      if (!r.fdsTicker) continue;
-      const k = String(r.fdsTicker).toUpperCase();
-      if (!geo.has(k)) geo.set(k, { nation: r.nation ?? null, exchange: r.exchange ?? null });
-    }
+    globalRecords = await loadGlobalRecords();
   } catch {
     /* no geo data — classification baskets still build */
   }
-
-  const out: Basket[] = [];
-
-  // One basket per value on each classification level.
-  let subindustryGroups = new Map<string, string[]>();
-  for (const [field, label] of LEVELS) {
-    const groups = new Map<string, string[]>();
-    for (const t of merged) {
-      const v = String((t as Record<string, unknown>)[field] ?? "").trim();
-      if (!v) continue;
-      push(groups, v, String(t.ticker).toUpperCase());
-    }
-    for (const [v, tickers] of groups) {
-      out.push(mkBasket(`auto:${field}:${v}`, `Auto ${label}: ${v}`, tickers));
-    }
-    if (field === "subindustry") subindustryGroups = groups;
-  }
-
-  // Top-level Country / Exchange splits across the whole universe.
-  const byNation = new Map<string, string[]>();
-  const byExchange = new Map<string, string[]>();
-  for (const t of merged) {
-    const tk = String(t.ticker).toUpperCase();
-    const g = geo.get(tk);
-    if (g?.nation) push(byNation, g.nation, tk);
-    if (g?.exchange) push(byExchange, g.exchange, tk);
-  }
-  for (const [n, tickers] of byNation) {
-    out.push(mkBasket(`auto:country:${n}`, `Auto Ctry: ${n}`, tickers));
-  }
-  for (const [e, tickers] of byExchange) {
-    out.push(mkBasket(`auto:exchange:${e}`, `Auto Exch: ${e}`, tickers));
-  }
-
-  // Per-subindustry Country / Exchange drill-downs. Only when the subindustry
-  // actually spans more than one country/exchange — a single-value split would
-  // just duplicate the parent basket.
-  for (const [v, tickers] of subindustryGroups) {
-    const subNation = new Map<string, string[]>();
-    const subExchange = new Map<string, string[]>();
-    for (const tk of tickers) {
-      const g = geo.get(tk);
-      if (g?.nation) push(subNation, g.nation, tk);
-      if (g?.exchange) push(subExchange, g.exchange, tk);
-    }
-    if (subNation.size >= 2) {
-      for (const [n, tks] of subNation) {
-        out.push(mkBasket(`auto:subindustry:${v}:country:${n}`, `Auto Sub: ${v} (${n})`, tks));
-      }
-    }
-    if (subExchange.size >= 2) {
-      for (const [e, tks] of subExchange) {
-        out.push(mkBasket(`auto:subindustry:${v}:exchange:${e}`, `Auto Sub: ${v} (${e})`, tks));
-      }
-    }
-  }
-
-  // One basket per value of each custom tag column. Workbook names join by their
-  // workbook ticker; tagged Global-only names by their price symbol (priced from Yahoo).
-  const tags = getTagStore();
-  if (tags.columns.length) {
-    const up = (s: unknown) => String(s ?? "").trim().toUpperCase();
-    const wbSet = new Set(merged.map((t) => up(t.ticker)));
-    for (const col of tags.columns) {
-      if (!Object.keys(tags.values[col.id] ?? {}).length) continue;
-      const groups = new Map<string, string[]>();
-      for (const t of merged) {
-        const v = tagValueOf(t as any, col.id);
-        if (v) push(groups, v, up(t.ticker));
-      }
-      for (const r of globalRecords) {
-        if (wbSet.has(up(r.ticker)) || (r.fdsTicker && wbSet.has(up(r.fdsTicker)))) continue;
-        const v = tagValueOf(r, col.id);
-        if (!v) continue;
-        const sym = priceSymbolOf(r);
-        if (sym) push(groups, v, sym.toUpperCase());
-      }
-      for (const [v, tickers] of groups) {
-        out.push(mkBasket(`auto:tag:${col.id}:${v}`, `Auto Tag: ${col.name} › ${v}`, tickers));
-      }
-    }
-  }
-
-  return out.sort((a, b) => a.name.localeCompare(b.name));
+  return buildAutoBasketDefs({ workbook: merged, globalRecords, tags: getTagStore(), tagKeys: tagKeysOf }).map((d) => mkBasket(d.id, d.name, d.tickers));
 }
 
 let again = false;

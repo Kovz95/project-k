@@ -1,6 +1,6 @@
 // The list picker of the alert pages (docs/valuation-alerts-and-lists-plan.md, L4): the Universe picker with viz's
-// saved lists and the Book's three, in place of the old portfolio filters (Add Alert, the Scanner, the Alerts list,
-// Delete and Audit). Its value is a list's id ("" = no list), which is also the list's id in the alert app's copy, so
+// saved lists, the Book's three and the auto baskets (folded by kind, as the Universe picker shows them elsewhere), in
+// place of the old portfolio filters (Add Alert, the Scanner, the Alerts list, Delete and Audit). Its value is a list's id ("" = no list), which is also the list's id in the alert app's copy, so
 // what a page saved with a portfolio's id (a nightly scan alert) still names the same list once it is imported.
 import * as React from "react";
 import { UniversePicker } from "@/components/UniversePicker";
@@ -29,8 +29,9 @@ export function ListPicker({
   triggerClassName?: string;
 }) {
   const saved = React.useMemo(
-    // The Universe picker reads a basket's id, name and tickers (and its data mode, which lists keep as baskets do).
-    () => lists.filter((l) => l.kind === "list").map((l) => ({ id: l.portfolioId, name: l.name, tickers: l.names, dataMode: l.dataMode }) as unknown as Basket),
+    // The Universe picker reads a basket's id, name and tickers (and its data mode, which lists keep as baskets do). An
+    // auto basket's id (`auto:…`) puts it in the picker's folded "Auto baskets" groups.
+    () => lists.filter((l) => l.kind === "list" || l.kind === "auto").map((l) => ({ id: l.portfolioId, name: l.name, tickers: l.names, dataMode: l.dataMode }) as unknown as Basket),
     [lists]
   );
   const count = (id: string) => lists.find((l) => l.portfolioId === id)?.members ?? 0;
@@ -52,7 +53,7 @@ export function ListPicker({
       onPick={(k) => onPick(k === ALL_KEY ? "" : listIdOfKey(k) ?? "")}
       footer={(close) => (
         <p className="border-t border-border px-3 py-2 text-[11px] text-muted-foreground">
-          Lists are viz&apos;s saved lists and the Book.{" "}
+          Lists are viz&apos;s saved lists, the Book and the auto baskets.{" "}
           <Link href="/lists" className="underline" onClick={close}>Edit them on the Lists page</Link>.
         </p>
       )}
