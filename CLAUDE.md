@@ -587,7 +587,7 @@ Signal Performance, Breadth, earnings, dividends, fundamentals, short interest, 
 formula on any stored series, a name against its peers, metrics across names, a group's forward returns, a sort on a metric backtested, seasonality,
 returns around events, macro series, returns by macro regime, the MA Crossover, RSI Regime and Oscillators optimizers' backtests, rate sensitivity, RS ratings, liquidity, a saved list as an index, what the Nightly
 Screens found, which alerts fired and whether the checker ran, the Setups log, Weekly Ranks against the models, the HARSI
-setup, tags, the alert database's listings, the data's health, and any page's GET data. What is still to add: `reit-viz/docs/mcp-full-app-plan.md` (every button and feature of the app through the
+setup, tags, the alert database's listings, the data's health, Charts' saved charts, and any page's GET data. What is still to add: `reit-viz/docs/mcp-full-app-plan.md` (every button and feature of the app through the
 connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
 - On only with the site login. Its sign-in is a small OAuth server (`oauth.ts`): Claude registers itself, a signed-in
   person presses Allow on `/mcp/authorize` (behind the login), and the tokens are signed notes keyed like the session
@@ -602,8 +602,8 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
 - Most read. The ones that change something (`create_alerts`, `edit_alert`, `delete_alerts`, `save_nightly_scan`,
   `set_nightly_scan`, `delete_nightly_scan`, `edit_list`, `save_list`, `delete_list`, `save_daily_ranks_list`,
   `pause_alerts`, `mark_inbox`, `set_signal_read`, `run_now`, and the pages' own saves `set_tag`, `set_classification`,
-  `add_chart_note`, `exclude_names`, `book_snapshot`, `save_scan_setup`, `save_ranking_template`, `log_setup`) are
-  registered with `writes`: a connection has them only
+  `add_chart_note`, `save_chart`, `delete_chart`, `exclude_names`, `book_snapshot`, `save_scan_setup`,
+  `save_ranking_template`, `log_setup`) are registered with `writes`: a connection has them only
   when the box on the consent page was ticked (`viz:write`), and none runs as a job. Another one goes behind that
   scope too, and the consent page's box (`consentPage`) has to name what it does.
 - A tool that writes sends what the site's own page would (the alert update whole, the Scanner's nightly scan
@@ -644,6 +644,13 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   name's own. The benchmark handed in must be on those daily bars: `benchmarkOnBars` (`lib/peerBenchmark.ts`). A
   date preset (`createDateRangeFromPreset`) is calendar time: 10Y is ten years to the day. Tests:
   `forward-returns`, and `research-run` for MA Cross and ROC on daily, weekly and monthly bars.
+- **A chart saved to open** (`save_chart`): one of Charts' own saved charts (My Charts, `/api/custom-charts`), never a
+  workspace, which reloads the app with every page it doesn't carry at its defaults. Its state is built in the
+  screens' worker (`research-chart-state`, `client/src/lib/savedChart.ts`) from the page's own pieces: a view's
+  layout (`lib/chartViewLayout.ts`, which `Dashboard`'s loader reads too), Open in Charts' rule for each indicator
+  (`viz/condition-indicators.ts`), and the hand-off's apply (`lib/handoffApply.ts`, which `ChartArea` calls; the
+  moving-average helpers are `lib/maLines.ts`, re-exported by `ChartPane`). A change to how Charts keeps a pane's
+  indicators goes in those modules, not in a second place. Tests: `saved-chart`, and `mcp.test.ts`.
 - Pairs (`pair_readings`) and screens (`screen`) are the alert engine's, so they need the alert stack. A long run goes
   through `start_job` / `job_status` / `job_result` (`jobs.ts`, in memory: a deploy forgets them).
 - **What it covers** is one list, `reit-viz/shared/mcpCoverage.json` (the plan's §8 is its table): every page, Research
@@ -651,7 +658,8 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   why it stays off. A new page, route or action fails `mcp-coverage` until the list has a line for it; so does a new
   tool no line names. After changing the list, write the table again:
   `npx tsx --tsconfig tsconfig.json scripts/mcp-coverage.ts --write`.
-- Tests: `npx tsx --tsconfig tsconfig.json --test scripts/mcp.test.ts` and `scripts/mcp-coverage.test.ts`.
+- Tests: `npx tsx --tsconfig tsconfig.json --test scripts/mcp.test.ts`, `scripts/mcp-coverage.test.ts` and
+  `scripts/saved-chart.test.ts`.
 
 ## Valuations between workbook uploads
 

@@ -14,7 +14,7 @@
 
 import catalog from "@shared/indicatorCatalog.json";
 import type { HandoffFlag, HandoffFreq, HandoffIndicator } from "@/lib/chartIndicatorHandoff";
-import { MA_KEYS } from "@/components/ChartPane";
+import { MA_KEYS } from "@/lib/maLines";
 import { ALERT_EXPR_ID, ALERT_EXPR_PRICE_ID, getIndicatorDef } from "@/lib/indicatorRegistry";
 import { BUILTIN_INSTANCE_DEFS } from "@/lib/indicatorInstances";
 import { HARSI_ALERT_MA_TYPES } from "@/lib/harsiAlert";

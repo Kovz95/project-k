@@ -6,6 +6,8 @@
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { TryRuns, TRY_KEPT_MS, tryKey, type TryOutcome } from "../server/alerts/tryRun";
+import { RESEARCH } from "../server/alerts/research";
+import { SAVED_CHART_DEFAULTS } from "../client/src/lib/savedChartDefaults";
 import { REGIME_PRESETS, normalizeSpec } from "../shared/macroRegimes";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -249,6 +251,9 @@ const site = {
   templates: [{ id: 1, label: "Cheap and growing" }] as { id: number; label: string }[],
   excluded: { workbook: ["CCC"], global: [] } as Record<string, string[]>,
   scanTemplates: [{ kind: "template", name: "Washout", conditions: ["rsi(14) < 30"], savedAt: "2026-12-01T00:00:00.000Z" }] as Record<string, any>[],
+  /** Charts' saved charts, as the store answers them (the state a string, the columns in snake case). One the person
+   *  made by hand: a price with an RSI set the old way and a line drawn on it. */
+  charts: [{ id: 7, name: "Office watch", state: JSON.stringify({ plottedSeries: [{ id: "BBB:close:1", ticker: "BBB", metric: "close", paneIndex: 1 }], panes: [{ id: 1, label: "BBB — Price", ticker: "BBB" }], activeTicker: "BBB", chartConfig: { chartType: "line", showVolume: false, frequency: "weekly" }, layoutMode: "1x1", indicatorsMap: { 1: { rsi: 14, ema: 21, fibLevels: true } } }), created_at: "2026-12-01T00:00:00.000Z", updated_at: "2026-12-02T00:00:00.000Z", data_mode: "factset", dataMode: "factset" }] as Record<string, any>[],
   /** Trying a screen: what the stand-in worker answers, a gate that holds it, and what the tool posted. */
   tryOutcome: { ok: true, ms: 4200, hits: [] } as TryOutcome,
   tryGate: null as Promise<void> | null,
@@ -266,7 +271,14 @@ const site = {
     ["g1", { alertId: "g1", name: "Groups · AAA/BBB", stockName: "AAA.X/BBB", ticker: "", ticker1: "AAA.X", ticker2: "BBB", combinationLogic: "AND", action: "", timeframe: "1d", exchange: "", country: "", ratio: "Yes", isRatio: true, lastTriggered: null, createdAt: null, updatedAt: null, conditions: {}, multiTimeframeParams: null, mixedTimeframeParams: { timeframe_groups: [{ timeframe: "1wk", combination_logic: "AND", conditions: ["rsi(14) < 40"] }], inter_group_logic: "AND" }, rawPayload: null, triggerOnChange: true }],
   ]),
 };
-const tryRuns = new TryRuns<unknown>(async (job) => { site.tryJobs.push(job); if (site.tryGate) await site.tryGate; return site.tryOutcome; });
+const tryRuns = new TryRuns<unknown>(async (job) => {
+  site.tryJobs.push(job);
+  if (site.tryGate) await site.tryGate;
+  // A chart's state is built by the worker's own run (server/alerts/research.ts), as on the site.
+  const j = job as { screenId?: string; spec?: unknown };
+  if (j.screenId === "research-chart-state") return { ok: true, ms: 1, data: await RESEARCH[j.screenId](j.spec) };
+  return site.tryOutcome;
+});
 
 /** A stand-in for the routes the tools read, with small fixed data. */
 function mountSite(app: express.Express) {
@@ -559,6 +571,24 @@ function mountSite(app: express.Express) {
     site.notes.push(note);
     res.json(note);
   });
+  // Charts' saved charts: the routes' own shapes (server/routes.ts "Custom Charts").
+  app.get("/api/custom-charts", (_req, res) => void res.json(site.charts));
+  app.post("/api/custom-charts", (req, res) => {
+    kept(req);
+    if (!req.body.name || req.body.state === undefined) return void res.status(400).json({ error: "name and state are required" });
+    const chart = { id: Math.max(0, ...site.charts.map((c) => c.id)) + 1, name: req.body.name, state: JSON.stringify(req.body.state), created_at: "t", updated_at: "t", data_mode: "factset", dataMode: "factset" };
+    site.charts.unshift(chart);
+    res.json(chart);
+  });
+  app.post("/api/custom-charts/:id/update", (req, res) => {
+    kept(req);
+    const chart = site.charts.find((c) => c.id === Number(req.params.id));
+    if (!chart) return void res.status(404).json({ error: "Chart not found" });
+    if (req.body.name !== undefined) chart.name = req.body.name;
+    if (req.body.state !== undefined) chart.state = JSON.stringify(req.body.state);
+    res.json(chart);
+  });
+  app.post("/api/custom-charts/:id/delete", (req, res) => { kept(req); site.charts = site.charts.filter((c) => c.id !== Number(req.params.id)); res.json({ ok: true }); });
   app.get("/api/ranking-templates", (_req, res) => void res.json(site.templates));
   app.post("/api/ranking-templates", (req, res) => { kept(req); const t = { id: site.templates.length + 1, label: req.body.label }; site.templates.push(t); res.json(t); });
   // server/setupsLog: the spec normalised (legs sorted, the default settings), a running twin answered and not started.
@@ -1082,7 +1112,7 @@ test("an MCP client lists the tools, every one read-only", async () => {
   assert.deepEqual(tools.map((t) => t.name).sort(), [
     "alert_history", "alert_inbox", "alert_monitoring", "api_get", "basket_index", "book", "breadth", "chart_says", "cohort_backtest", "condition_history",
     "daily_ranks", "data_health", "direction_ranks", "dividends", "earnings_calendar", "earnings_history", "estimate_revisions", "event_returns", "formula_series",
-    "fundamentals", "harsi_setup", "indicator_readings", "job_result", "job_status", "liquidity", "list_alerts", "list_indicators", "list_metrics", "list_names",
+    "fundamentals", "harsi_setup", "indicator_readings", "job_result", "job_status", "liquidity", "list_alerts", "list_charts", "list_indicators", "list_metrics", "list_names",
     "list_nightly_scans", "listings", "ma_cross", "macro_regimes", "macro_series", "metric_cross_section", "metric_history", "metric_pair", "nightly_hits", "oscillators", "pair_readings", "pairs_screen",
     "performance", "price_bars", "quintile_backtest", "relative_value", "rs_ratings", "rsi_regime", "run_screen", "saved_lists", "screen", "search_symbols", "seasonality", "setups_log",
     "short_interest", "signal_performance", "start_job", "tags", "valuation_snapshot", "vs_models", "yield_sensitivity",
@@ -1894,10 +1924,10 @@ test("the tools that change something: only with the box ticked, each as the sit
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
     return c;
   };
-  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_list", "delete_nightly_scan", "edit_alert", "edit_list", "exclude_names", "log_setup", "mark_inbox", "pause_alerts", "run_now", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_ranking_template", "save_scan_setup", "set_classification", "set_nightly_scan", "set_signal_read", "set_tag"];
+  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "edit_alert", "edit_list", "exclude_names", "log_setup", "mark_inbox", "pause_alerts", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_ranking_template", "save_scan_setup", "set_classification", "set_nightly_scan", "set_signal_read", "set_tag"];
   // The consent page says what the box covers; without it none of these tools is there to call.
   const asked = await connect(cookie, "asked");
-  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename or delete a list; save or change a Daily Ranks list; mark the Inbox read or star an alert; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name, a note on a chart, names hidden from the lists, a snapshot of the Book, a Scanner or ranking template, a new Setups log\./);
+  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename or delete a list; save or change a Daily Ranks list; mark the Inbox read or star an alert; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name, a note on a chart, a chart saved to My Charts \(or one deleted\), names hidden from the lists, a snapshot of the Book, a Scanner or ranking template, a new Setups log\./);
   assert.match((await connect(cookie)).html, /It can't change or delete what you've saved, send messages, or create alerts\./);
   const reader = await open(asked.tokens);
   assert.ok(!(await reader.listTools()).tools.some((t) => WRITES.includes(t.name)));
@@ -1907,7 +1937,7 @@ test("the tools that change something: only with the box ticked, each as the sit
   const writer = await open((await connect(cookie, "ticked")).tokens);
   const tools = (await writer.listTools()).tools;
   assert.deepEqual(tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name).sort(), WRITES);
-  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_list", "delete_nightly_scan"]);
+  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan"]);
   for (const t of tools) assert.ok((t.description ?? "").length > 40 && (t.description ?? "").length < 1200, t.name);
   const run = async (name: string, args: Record<string, unknown>) => {
     const r = await writer.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
@@ -2229,6 +2259,84 @@ test("the tools that change something: only with the box ticked, each as the sit
   assert.match((await run("add_chart_note", { ticker: "ZZZQ", date: "2026-12-01", text: "x" })).error!, /the site doesn't know ZZZQ/);
   assert.equal((await run("add_chart_note", { ticker: "AAA", date: "2026-12-02", text: "x", color: "#22C55E" })).error, null);
   assert.equal((posted("/api/annotations")[0] as { color: string }).color, "#22C55E");
+
+  // save_chart: the name has prices, the engine computes each indicator on the bars it is drawn on, the state is
+  // built by the worker's own run from the page's defaults, and Charts' own save takes it.
+  fresh();
+  seriesCalls.length = 0;
+  site.tryPosts.length = 0;
+  const wanted = ["sma(200)", "sma(50)", "rsi(14)", "sma(40)_weekly", "stoch(14, 3)"];
+  const chart = (await run("save_chart", { name: " Trend ", ticker: "aaa", indicators: wanted, heikin_ashi: true })).data;
+  assert.deepEqual(seriesCalls.map((c) => c.expression), ["sma(200)", "sma(50)", "rsi(14)", "sma(40)", "stoch(14, 3)"], "each call, without its bars' suffix");
+  assert.ok(seriesCalls[3].n < seriesCalls[0].n, "the weekly one on weekly bars");
+  const chartPost = site.tryPosts.at(-1) as { screenId: string; spec: Record<string, any> };
+  assert.equal(chartPost.screenId, "research-chart-state");
+  assert.deepEqual(chartPost.spec, { ...SAVED_CHART_DEFAULTS, ticker: "AAA", expressions: wanted, switches: { heikinAshi: true } }, "the page's defaults with what was asked");
+  const [chartMade] = posted("/api/custom-charts") as { name: string; state: Record<string, any> }[];
+  assert.equal(chartMade.name, "Trend");
+  assert.deepEqual(Object.keys(chartMade.state).sort(), ["activeTicker", "chartConfig", "indicatorsMap", "layoutMode", "panes", "plottedSeries"], "the fields Charts saves for a chart");
+  assert.deepEqual([chartMade.state.activeTicker, chartMade.state.panes, chartMade.state.chartConfig], ["AAA", [{ id: 1, label: "AAA \u2014 Price", ticker: "AAA" }], { chartType: "candlestick", showVolume: false, gridProminence: "normal" }]);
+  assert.deepEqual(chartMade.state.plottedSeries.map((x: Record<string, any>) => [x.id, x.metric, x.paneIndex, x.data]), [["AAA:close:1", "close", 1, []]], "no data: Charts fetches it when the chart is opened");
+  assert.deepEqual(chartMade.state.indicatorsMap[1], {
+    heikinAshi: true, sma: [200, 50, 40], maLines: { sma: [{ p: 200 }, { p: 50 }, { p: 40, f: "weekly" }] },
+    instances: { rsi: [{ iid: "i1", params: { period: 14 } }], alertexpr: [{ iid: "i1", params: {}, text: { expr: "stoch(14, 3)" } }] },
+    rsi: 14, registry: { alertexpr: { enabled: true, params: {}, text: { expr: "stoch(14, 3)" } } },
+  }, "each indicator as Charts keeps one added by hand");
+  assert.deepEqual(chart, {
+    saved: true, id: 8, name: "Trend", ticker: "AAA", timeframe: "daily", panes: ["price"], on_the_price: ["Heikin-Ashi", "SMA 200", "SMA 50", "rsi 14", "SMA 40W", "Alert stoch(14, 3)"],
+    engine_lines: ["stoch(14, 3)"], open_it: "Charts, the My Charts menu: it is listed under AAA", saved_charts: 2,
+  });
+
+  // A chart of that name is kept; replace overwrites it through Charts' own update, the name as it was.
+  fresh();
+  const again = (await run("save_chart", { name: "trend", ticker: "BBB" })).data;
+  assert.deepEqual([again.saved, again.already_there.id, again.already_there.ticker], [false, 8, "AAA"]);
+  assert.equal(site.runs.length, 0, "nothing saved");
+  const over = (await run("save_chart", { name: "trend", ticker: "AAA", timeframe: "weekly", chart_type: "line", panes: ["P/FFO FY2", "close"], volume: true, log_scale: true, vwap: true, heikin_ashi: { smooth: "EMA", period: 5 }, replace: true })).data;
+  const [update] = posted("/api/custom-charts/8/update") as { name?: string; state: Record<string, any> }[];
+  assert.deepEqual([Object.keys(update), update.state.chartConfig, update.state.panes.map((x: { id: number; label: string; log?: boolean }) => [x.id, x.label, !!x.log])],
+    [["state"], { chartType: "line", showVolume: true, gridProminence: "normal", frequency: "weekly" }, [[1, "AAA \u2014 Price", true], [2, "AAA \u2014 P/FFO FY2", false]]]);
+  assert.deepEqual(update.state.indicatorsMap, { 1: { heikinAshi: { type: "EMA", period: 5 }, vwap: true } });
+  assert.deepEqual([over.replaced, over.name, over.panes, over.on_the_price, over.saved_charts], [true, "Trend", ["price", "P/FFO FY2"], ["Heikin-Ashi EMA 5", "VWAP"], 2]);
+
+  // What can't be drawn is refused before anything is saved.
+  fresh();
+  for (const [args, why] of [
+    [{ ticker: "AAA", indicators: ["nope(3)"] }, /the engine can't compute "nope\(3\)" on AAA: unknown function nope/],
+    [{ ticker: "AAA", indicators: ["close > sma(200)"] }, /is a test, not an indicator/],
+    [{ ticker: "AAA", timeframe: "weekly", indicators: ["sma(40)_weekly"] }, /weekly bars aren't coarser than the chart's weekly bars/],
+    [{ ticker: "AAA", indicators: ["sma(40)_daily"] }, /weekly or monthly bars/],
+    [{ ticker: "AAA", indicators: ["valuation(key='p_ffo_fy1')"] }, /a valuation is a pane, not a line on the price.*p_ffo_fy1/],
+    [{ ticker: "NOPE" }, /the site has no daily prices for NOPE/],
+    [{ ticker: "AAA/BBB" }, /a pair isn't saved as a chart yet/],
+    [{ ticker: "OFF", panes: ["P/FFO FY2"] }, /OFF isn't a workbook name/],
+    [{ ticker: "AAA", panes: ["P/Nothing"] }, /AAA has no series called "P\/Nothing"/],
+  ] as [Record<string, unknown>, RegExp][]) assert.match((await run("save_chart", { name: "New one", ...args })).error!, why);
+  assert.equal(site.runs.length, 0, "none of them saved anything");
+  assert.equal(site.charts.length, 2);
+
+  // list_charts: each chart as its state reads, a hand-made one too (an RSI set the old way, a switch).
+  const listedCharts = (await run("list_charts", {})).data;
+  assert.deepEqual([listedCharts.saved_charts, listedCharts.where], [2, "Charts, the My Charts menu"]);
+  assert.deepEqual(listedCharts.charts[0], {
+    id: 8, name: "Trend", ticker: "AAA", timeframe: "weekly", panes: [{ plots: ["price"], indicators: ["Heikin-Ashi EMA 5", "VWAP"] }, { plots: ["P/FFO FY2"] }], data_source: "factset", updated: "t",
+  });
+  assert.deepEqual(listedCharts.charts[1], {
+    id: 7, name: "Office watch", ticker: "BBB", timeframe: "weekly", panes: [{ plots: ["price"], indicators: ["EMA 21", "rsi", "Fibonacci"] }], data_source: "factset", updated: "2026-12-02T00:00:00.000Z",
+  });
+  assert.deepEqual((await run("list_charts", { ticker: "bbb" })).data.charts.map((c: { id: number }) => c.id), [7]);
+  assert.deepEqual((await run("list_charts", { search: "TREND" })).data.matching, 1);
+
+  // delete_chart: one chart, by id or exact name, through Charts' own delete.
+  fresh();
+  assert.match((await run("delete_chart", { chart: "Nothing like it" })).error!, /no saved chart is called "Nothing like it"/);
+  site.charts.push({ ...site.charts[1], id: 9 });
+  assert.match((await run("delete_chart", { chart: "office WATCH" })).error!, /2 saved charts are called "Office watch" \(ids 7, 9\): give the id/);
+  assert.equal(site.runs.length, 0);
+  const chartGone = (await run("delete_chart", { chart: 9 })).data;
+  assert.deepEqual([posted("/api/custom-charts/9/delete").length, chartGone.deleted, chartGone.chart.name, chartGone.saved_charts], [1, true, "Office watch", 2]);
+  assert.deepEqual((await run("delete_chart", { chart: "trend" })).data.chart.id, 8);
+  assert.deepEqual(site.charts.map((c) => c.id), [7], "the hand-made chart is still there");
 
   // exclude_names: the page's routes, only for what changes; never the clear-everything route.
   fresh();
