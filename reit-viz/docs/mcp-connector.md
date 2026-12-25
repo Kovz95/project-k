@@ -259,7 +259,7 @@ With `viz:write`:
   the browser, so there was no route: `server/alerts/research.ts` runs a page's own per-name code in the Nightly
   Screens' worker, through a try (below), and the try answers the page's rows (`data`) in place of hits.
   - The spec is the page's run settings: `client/src/lib/maCrossDefaults.ts`, which the page's own state reads
-    too, with what was asked (signal, types, frequency, period, target, minimum hold, basis). Unasked, it sweeps every
+    too, with what was asked (signal, types, frequency, period, target, minimum hold). Unasked, it sweeps every
     MA type, as the page does: about a thousand configurations a name, a second or two each. `mcp.test.ts` holds
     it to those defaults and to every field `MaCrossRunSettings` reads; `research-run.test.ts` runs it on the real
     engine.
@@ -270,6 +270,15 @@ With `viz:write`:
   - `period` is the page's preset. The page counts a preset's trading days (2,520 for 10Y) back as calendar days,
     so 10Y reads about 6.9 years; the tool says so and answers the dates read. Left as the page has it.
   - A research run can't be saved as a Nightly Screen (`POST /api/alerts` refuses a `research-` kind).
+  - **No `basis`.** The page's "Relative to peers" changes nothing in Optimize: the run loads the peers' median,
+    hands it to `computeForwardProfile` (`lib/forwardReturns`), and that function never reads it (found on
+    production, 2026-12-25: the same numbers either way, six seconds slower). Evaluate does subtract the peers'
+    return (`lib/signalUtils`). The tool sends the absolute basis until Optimize reads it; a test fails then, as
+    the cue to offer it. On weekly and monthly bars the run's benchmark is also on the wrong axis for the daily
+    series the returns are read on, so the fix is more than reading it.
+  - The worker runs one try at a time. A tool that starts one while another holds it (a second `ma_cross` or
+    `run_screen` call, or the nightly run) waits its turn within the same looks, and gives the site's refusal
+    only if they run out.
 - **`run_screen`** (2026-12-25) is a read: a try (`server/alerts/tryRun.ts`) runs one adapter in the Nightly
   Screens' own worker and stores nothing: no run row, no hit, no "seen" key, no Inbox card, so a nightly run's
   "new since last time" is what it would have been.

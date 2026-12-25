@@ -1248,6 +1248,18 @@ export function siteReadTools(k: Kit): void {
 
   /** How long run_screen waits on a try in one call: under Claude's 240 s as a tool call, the whole run as a job. */
   const TRY_WAIT_MS = 180_000, TRY_WAIT_JOB_MS = 14 * 60_000, TRY_LOOK_MS = 2000;
+  /** A try's looks, one every two seconds: three minutes as a call, fourteen as a job. Waiting to start and waiting
+   *  for the answer spend the same looks, so a call is never longer than that. */
+  const looksFor = (ctx: Ctx) => ({ left: (ctx.big ? TRY_WAIT_JOB_MS : TRY_WAIT_MS) / TRY_LOOK_MS });
+  const look = () => (d.pause ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(TRY_LOOK_MS);
+  /** Starts a try. The worker runs one thing at a time (server/alerts/tryRun.ts), so while another try or the
+   *  nightly run holds it (409, in these words) this waits its turn; if the looks run out, the site's refusal stands. */
+  const BUSY = /is being tried|screens are running now/;
+  const startTry = async (path: string, body: unknown, looks: { left: number }, what: string): Promise<any> => {
+    let a = await api.post(path, body);
+    for (; !a.ok && a.status === 409 && BUSY.test(String(a.body?.error ?? "")) && looks.left > 0; looks.left--) { await look(); a = await api.post(path, body); }
+    return need(a, what);
+  };
   tool("run_screen", {
     title: "Run a screen now",
     description: [
@@ -1270,13 +1282,14 @@ export function siteReadTools(k: Kit): void {
     if ((a.screen != null) === !!a.kind) throw new Error("give a saved `screen`, or a `kind` with its names, one of the two");
     type Try = { key: string; status: "running" | "done" | "failed"; startedAt: string; finishedAt: string | null; dataDate: string | null; ms: number; hits?: Record<string, any>[]; partial?: boolean; note?: string | null; error?: string };
     let what: Record<string, unknown>, started: { try?: Try };
+    const looks = looksFor(ctx);
     if (a.screen != null) {
       const screens = (need(await api.get("/api/alerts"), "the nightly screens").alerts ?? []) as Record<string, any>[];
       const wanted = String(a.screen).trim().toLowerCase();
       const hit = screens.filter((x) => String(x.id) === wanted || String(x.name ?? "").trim().toLowerCase() === wanted);
       if (hit.length !== 1) throw new Error(hit.length ? `${hit.length} screens are named "${a.screen}": give the id (${hit.map((x) => x.id).join(", ")})` : `no nightly screen "${a.screen}" (list_nightly_scans has them${screens.length ? "" : ": none is saved"})`);
       what = { id: hit[0].id, name: hit[0].name, kind: hit[0].screenId };
-      started = need(await api.post(`/api/alerts/${hit[0].id}/try`, { fresh: a.fresh }), "trying the screen");
+      started = await startTry(`/api/alerts/${hit[0].id}/try`, { fresh: a.fresh }, looks, "trying the screen");
     } else {
       if (!!a.list === !!a.tickers?.length) throw new Error("give tickers or a saved list, one of the two");
       const book = await workbook(api);
@@ -1290,13 +1303,13 @@ export function siteReadTools(k: Kit): void {
       };
       const spec = { targets: names.map((t) => ({ ticker: t, name: nameOf.get(t) ?? t })), frame: a.frame, params, mode: a.near ? "near" : "all" };
       what = { kind: "trend-template", names: names.length, frame: a.frame, passing: a.near ? "at least 7 of 8" : "all 8", params };
-      started = need(await api.post("/api/alerts/try", { screenId: "trend-template", spec, fresh: a.fresh }), "trying the screen");
+      started = await startTry("/api/alerts/try", { screenId: "trend-template", spec, fresh: a.fresh }, looks, "trying the screen");
     }
     let t = started.try;
     const path = t ? `/api/alerts/try/${seg(t.key)}` : "";
     // Looked at every two seconds, a fixed number of times: the wait is the looks, not a clock a test would have to turn.
-    for (let looks = (ctx.big ? TRY_WAIT_JOB_MS : TRY_WAIT_MS) / TRY_LOOK_MS; t?.status === "running" && looks > 0; looks--) {
-      await (d.pause ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(TRY_LOOK_MS);
+    for (; t?.status === "running" && looks.left > 0; looks.left--) {
+      await look();
       t = need(await api.get(path), "the screen's run").try as Try | undefined;
     }
     if (!t) throw new Error("the site lost the run (a deploy restarts it): call run_screen again");
@@ -1321,10 +1334,11 @@ export function siteReadTools(k: Kit): void {
 
   /** Starts (or reads) a try and waits on it as run_screen does: a fixed number of looks, then "running". */
   const tryRun = async (screenId: string, spec: unknown, fresh: boolean, ctx: Ctx): Promise<Record<string, any>> => {
-    let t = (need(await api.post("/api/alerts/try", { screenId, spec, fresh }), "starting the run") as { try?: Record<string, any> }).try;
+    const looks = looksFor(ctx);
+    let t = (await startTry("/api/alerts/try", { screenId, spec, fresh }, looks, "starting the run") as { try?: Record<string, any> }).try;
     const path = t ? `/api/alerts/try/${seg(t.key)}` : "";
-    for (let looks = (ctx.big ? TRY_WAIT_JOB_MS : TRY_WAIT_MS) / TRY_LOOK_MS; t?.status === "running" && looks > 0; looks--) {
-      await (d.pause ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(TRY_LOOK_MS);
+    for (; t?.status === "running" && looks.left > 0; looks.left--) {
+      await look();
       t = need(await api.get(path), "the run").try as Record<string, any> | undefined;
     }
     if (!t) throw new Error("the site lost the run (a deploy restarts it): call again");
@@ -1338,7 +1352,7 @@ export function siteReadTools(k: Kit): void {
     description: [
       "The MA Crossover optimizer (Research › MA Cross) run on names given, by the page's own code: every configuration swept over each name's own prices, and what followed its signals. `signal: crossover` is a fast average (10, 20, 50) crossing a slow one (50, 100, 200); `price_cross` is the price crossing one average (2 to 200 bars). `ma_types` is the page's `all` (every type, about a thousand configurations a name) or one type, e.g. SMA.",
       "It answers each name's best configurations by the page's 0–100 score, each with its cross up and cross down: signals, and at the score's best horizon the share that reached the target at any point, the average and median return to its end and the share that went the signal's way (`horizons: true`: all six). Returns are the price's own, in percent: a cross down is a sell signal, so its target is a fall. `now` is the signal today.",
-      "`basis: relative` reads returns against the name's peers. `period` is the page's button, which counts trading days as calendar days, so `10y` reads about seven years: `from` says what was read.",
+      "`period` is the page's button, which counts trading days as calendar days, so `10y` reads about seven years: `from` says what was read.",
       "The best of many configurations is picked after the fact. If it answers `running`, call again with the same arguments.",
     ].join(" "),
     inputSchema: {
@@ -1346,30 +1360,31 @@ export function siteReadTools(k: Kit): void {
       signal: z.enum(["crossover", "price_cross"]).default("crossover"), ma_types: z.enum(["all", ...MA_TYPES]).default(MA_CROSS_DEFAULTS.maScope as "all"),
       frequency: z.enum(["daily", "weekly", "monthly"]).default(MA_CROSS_DEFAULTS.frequency as "daily"), period: z.enum(MA_CROSS_PRESETS).default(MA_CROSS_DEFAULTS.datePreset as "10y"),
       target_return_pct: z.number().min(0.1).max(200).default(MA_CROSS_DEFAULTS.targetReturn * 100), min_hold_bars: z.number().int().min(0).max(250).default(MA_CROSS_DEFAULTS.minHold),
-      basis: z.enum(["absolute", "relative"]).default(MA_CROSS_DEFAULTS.returnBasis),
       top: z.number().int().min(1).max(20).default(3), horizons: z.boolean().default(false), fresh: z.boolean().default(false),
     },
     annotations: { ...READ_ONLY, title: "MA crossover backtest" },
   }, (async (a: {
     tickers?: string[]; list?: string; signal: "crossover" | "price_cross"; ma_types: string; frequency: "daily" | "weekly" | "monthly"; period: string;
-    target_return_pct: number; min_hold_bars: number; basis: "absolute" | "relative"; top: number; horizons: boolean; fresh: boolean;
+    target_return_pct: number; min_hold_bars: number; top: number; horizons: boolean; fresh: boolean;
   }, ctx: Ctx) => {
     if (!!a.list === !!a.tickers?.length) throw new Error("give tickers or a saved list, one of the two");
     const names = k.tickersOf(a.list ? (await k.basket(api, a.list)).tickers : a.tickers!, 40, ctx);
     const book = new Map((await workbook(api)).map((n) => [upper(n.ticker), n]));
-    // The page's run list: a workbook name with its classification (the relative basis reads its peers), any other by its symbol.
+    // The page's run list: a workbook name as the workbook has it, any other by its symbol.
     const metas = names.map((t) => book.get(t) ?? { ticker: t, name: t });
     // pages/MACrossoverOptimizer.tsx runOptimizer: the page's state, here its defaults (lib/maCrossDefaults) with what was asked.
     const D = MA_CROSS_DEFAULTS;
     const settings = {
       mode: "basket", pairTickerA: "", pairTickerB: "", timeframeMode: maCrossTimeframe(a.frequency), frequency: a.frequency,
-      returnBasis: a.basis, peerLevel: D.peerLevel, scopeTypes: a.ma_types === "all" ? [...MA_TYPES] : [a.ma_types],
+      // The page's "Relative to peers" basis isn't offered: its Optimize loads the peers' median and then reads the
+      // name's own returns all the same (lib/forwardReturns computeForwardProfile takes the benchmark and ignores it).
+      returnBasis: D.returnBasis, peerLevel: D.peerLevel, scopeTypes: a.ma_types === "all" ? [...MA_TYPES] : [a.ma_types],
       signalType: a.signal, signalFamily: D.signalFamily, framaFC: D.framaFC, framaSC: D.framaSC, t3Vf: D.t3Vf, almaOffset: D.almaOffset, almaSigma: D.almaSigma,
       slopeLookback: D.slopeLookback, indicatorSource: D.indicatorSource, indicatorSourcePeriod: D.indicatorSourcePeriod, maType: D.maType, legA: D.legA, legB: D.legB,
       returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: a.target_return_pct / 100, minHold: a.min_hold_bars,
     };
     const t = await tryRun("research-ma-cross", { list: metas, settings, datePreset: a.period, top: a.top }, a.fresh, ctx);
-    const asked = { names: names.length, signal: a.signal, ma_types: a.ma_types, frequency: a.frequency, period: a.period, target_return_pct: a.target_return_pct, min_hold_bars: a.min_hold_bars, basis: a.basis };
+    const asked = { names: names.length, signal: a.signal, ma_types: a.ma_types, frequency: a.frequency, period: a.period, target_return_pct: a.target_return_pct, min_hold_bars: a.min_hold_bars };
     if (t.status === "running") return { asked, running: true, seconds_so_far: Math.round(t.ms / 1000), note: "still running, and it carries on: call ma_cross again with the same arguments to read it (or start_job, which waits)" };
     const rows = ((t.data as { rows?: Record<string, any>[] })?.rows ?? []);
     const side = (s: Record<string, any>) => {
