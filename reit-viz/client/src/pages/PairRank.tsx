@@ -68,6 +68,10 @@ import {
   PAIR_RANK_DEFAULTS, judgeExtras, presetPatch, presetSpecs, pairingOf, scopeOf, confMinOf, basisModeOf, combineOf, ladderOf, freqOf, canRunOf,
   priceGateOf, runCfgOf, addedJudge, skippedOf, type GroupLevel, type PairRankConfig,
 } from "@/lib/pairRankSettings";
+import {
+  VAL_TOP_KS, VAL_NAME_CAP, basisLabelOf, validationScope, validationDates, validationSets, validationJobs, validationPayload, validationEntry,
+  judgeExtrasIfNeeded, bestEntry, type ValidationEntry,
+} from "@/lib/pairRankValidate";
 import { takeBuilderPipe, PAIR_RANK_BUILDER_EVENT } from "@/lib/pairRankChartsHandoff";
 import { JudgeBuilder, type SavedJudge, type PreviewData } from "@/components/pairRank/JudgeBuilder";
 import {
@@ -118,7 +122,6 @@ const NO_CENSUS: TriangleCensus = { triples: 0, decided: 0, cyclic: 0, consisten
 const GROUP_SCOPE_KEY = "reit-viz:pair-rank:group-scope-v1";
 const CFG_KEY = "reit-viz:pair-rank:config-v1";
 const LEGS_KEY = "reit-viz:pair-rank:legs-v1";
-const basisLabelOf = (basis: string): string => (basis === "close" ? "price" : basis);
 const needsExtras = (specs: JudgeSpec[]): boolean => specs.some((s) => s.id.startsWith(CATALOG_JUDGE_PREFIX) || s.id.startsWith("pipe:"));
 
 const RESULTS_KEY = "reit-viz:pair-rank:results-v1";
@@ -198,25 +201,8 @@ interface Snapshot { id: string; date: string; key: string; presetLabel: string;
 
 type Tab = "rank" | "ratios" | "matrix" | "logic" | "calls" | "validate" | "setups";
 const TAB_KEYS: Tab[] = ["rank", "ratios", "matrix", "logic", "calls", "validate", "setups"];
-const VAL_TOP_KS = [10, 25];
 const ALIGN_BUCKETS_HINT: Record<string, string> = Object.fromEntries(ALIGN_BUCKETS.map((b) => [b.key, b.hint]));
 const pct2 = (v: number | null | undefined) => (v === null || v === undefined ? "—" : `${(v * 100).toFixed(2)}%`);
-const VAL_NAME_CAP = 3;
-interface ValidationEntry {
-  label: string; presetId: string; basis: string; aggregation: Aggregation; tau: number; confMin: number; wf: WalkForwardResult; pw: PairWFResult; n: number; ms: number;
-  /** Compute frequency of the validated panel (hourly = 60m bars, week-end rebalances, 1W/1M horizons). */
-  freq: Frequency;
-  /** Within-group validation: group count + level label. */
-  groups?: number; level?: string;
-  /** Per-member walk-forward (each judge's votes alone, same aggregation) — which member carries the signal. */
-  byJudge?: Array<{ label: string; series: string | null; weight: number; sign: 1 | -1; wf: WalkForwardResult }>;
-  /** Walk-forward ridge proposal for the voters' weights (plan C4): a suggestion with its own OOS IC, applied only on click. */
-  fit?: FitWeightsResult & { specs: JudgeSpec[]; voterIdx: number[] };
-  /** Ladder validation (plan L3): the rung set + rule this row scored with ("single:<freq>" rows are one rung alone). */
-  ladder?: { label: string; rule: LadderRule | null; rungs: Frequency[] };
-  /** Forward pair returns in the top rung's direction, bucketed by lower-rung alignment (the chosen rule's row only). */
-  buckets?: AlignBucketResult;
-}
 const pct1 = (v: number | null | undefined) => (v === null || v === undefined ? "—" : `${(v * 100).toFixed(1)}%`);
 const num2 = (v: number | null | undefined) => (v === null || v === undefined ? "—" : v.toFixed(2));
 
@@ -1073,25 +1059,11 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
       setValProgress({ label: "loading legs", done: 0, total: useLegs.length });
       if (effLadder) { await runLadderValidation(useLegs, effLadder); return; }
       if (cfg.freq === "hourly" && !hourlyBasisOk(cfg.basis)) throw new Error(HOURLY_BASIS_NOTE);
-      const cal = freqCal(cfg.freq);
       const closes = await loadCloses(useLegs, cfg.basis, (done) => setValProgress({ label: "loading legs", done, total: useLegs.length }), effBasisMode, closesRef.current, cfg.freq);
       closesRef.current = closes; setClosesVersion((v) => v + 1);
       const extraCloses = await loadJudgeSeries(useLegs, (done) => setValProgress({ label: "loading judge series", done, total: useLegs.length * (1 + judgeSeries.length) }), useLegs.length);
-      const withHistory = useLegs.filter((l) => (closes.get(l)?.length ?? 0) >= cfg.minBars);
-      // Same group discipline as the run: within mode re-partitions after the
-      // history filter and validates each group as its own tournament.
-      let usable: string[]; let valGroups: PairGroup[];
-      if (within) {
-        const minGroup = (pairing as { minGroup: number }).minGroup;
-        const pre = partitionLegs(withHistory, groupOf, minGroup);
-        usable = pre.groups.flatMap((g) => g.idx.map((i) => withHistory[i])).sort();
-        valGroups = partitionLegs(usable, groupOf, minGroup).groups;
-        if (!valGroups.length || usable.length < 5) throw new Error(`Only ${usable.length} name(s) in ${pairingLevelLabel} groups with ≥${cfg.minBars} bars of "${cfg.basis}".`);
-      } else {
-        usable = withHistory;
-        if (usable.length < 5) throw new Error(`Only ${usable.length} leg(s) have ≥${cfg.minBars} bars of "${cfg.basis}".`);
-        valGroups = [{ label: "", idx: usable.map((_, i) => i) }];
-      }
+      // Same group discipline as the run: within mode re-partitions after the history filter (lib/pairRankValidate).
+      const { usable, valGroups } = validationScope(useLegs, closes, cfg, within ? { groupOf, minGroup: (pairing as { minGroup: number }).minGroup, levelLabel: pairingLevelLabel } : null);
       const panel = buildPanel(usable, closes, effBasisMode !== "spread");
       const extraFull = extraCloses.size ? extraPanelsFor(usable, panel.dates, extraCloses) : null;
       // Forward returns are always PRICE returns: on a multiple basis load the
@@ -1104,31 +1076,17 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
         await Promise.all(Array.from({ length: 8 }, async () => { for (;;) { const k = pi++; if (k >= usable.length) return; try { priceMap.set(usable[k], await loadPairSeries(usable[k], "close", "ratio", cfg.freq)); } catch { /* skip */ } setValProgress({ label: "loading prices", done: k + 1, total: usable.length }); } }));
         returnSeries = alignPanelTo(panel.dates, buildPanel(usable, priceMap));
       }
-      const T = panel.dates.length;
-      // minBars + 60 are trading days; W/M panels are on the daily axis, the H panel is hourly.
-      const warm = Math.round((cfg.minBars + 60) * (cfg.freq === "hourly" ? BARS_PER_SESSION.hourly : 1));
-      const all = rebalanceIndices(panel.dates, cfg.freq).filter((i) => i + 1 >= warm && i + cal.horizons[0] < T).map((i) => i + 1);
-      const endIdxs = all.slice(-Math.max(6, Math.round(valYears * cal.periodsPerYear)));
-      if (endIdxs.length < 6) throw new Error(`Only ${endIdxs.length} usable ${cal.rebalanceLabel} — not enough history for "${cfg.basis}" (need ≥${warm} bars before the first rebalance).`);
-      const wantBasis = cfg.basis === "close" ? "close" : "multiple";
-      const sets = valAll
-        ? JUDGE_PRESETS.filter((p) => p.basis === wantBasis).map((p) => ({ label: p.label, presetId: p.id, specs: p.specs, tau: p.tau, confMin: within ? Math.max(p.confMin, WITHIN_CONF_MIN) : p.confMin }))
-        : [{ label: presetLabel, presetId: cfg.presetId, specs: activeSpecs, tau: cfg.tau, confMin: effConfMin }];
+      const endIdxs = validationDates(panel, cfg, valYears);
+      const sets = validationSets(cfg, valAll, within, presetLabel, activeSpecs, effConfMin);
       const pool = createSweepPool(() => new Worker(new URL("../workers/pairRank.worker.ts", import.meta.url), { type: "module" }));
       const entries: ValidationEntry[] = [];
       try {
         for (const set of sets) {
           if (valCancelRef.current) break;
           const t0 = performance.now();
-          const extra = needsExtras(set.specs) ? judgeExtras(set.specs) : undefined;
-          // Jobs = group × round-robin slice of the rebalance dates, pulled by
-          // pool.size lanes. All-pairs mode is the single group over every leg
-          // (one panel copy per worker, as before). Within mode scores each
-          // group's sub-panel ON THE FULL DATE AXIS so the endIdxs line up, then
-          // stitches the per-date results back into global pair order.
-          const dateSlices: number[][] = Array.from({ length: Math.min(pool.size, endIdxs.length) }, () => []);
-          endIdxs.forEach((e, k) => dateSlices[k % dateSlices.length].push(e));
-          const jobs = valGroups.flatMap((g, gi) => dateSlices.map((slice) => ({ gi, g, slice })));
+          const extra = judgeExtrasIfNeeded(set.specs);
+          // Jobs = group × round-robin slice of the rebalance dates, pulled by pool.size lanes (lib/pairRankValidate).
+          const jobs = validationJobs(valGroups, endIdxs, pool.size);
           const doneBy = new Array<number>(jobs.length).fill(0);
           const total = endIdxs.length * valGroups.length;
           const report = () => setValProgress({ label: set.label, done: doneBy.reduce((a, b) => a + b, 0), total });
@@ -1139,53 +1097,20 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
             while (!valCancelRef.current) {
               const k = nextJob++; const job = jobs[k];
               if (!job) return;
-              const panelsFor = extraFull ? Object.fromEntries(Object.entries(extraFull).map(([k, arrs]) => [k, job.g.idx.map((i) => arrs[i])])) : undefined;
-              const payload: ValidatePayload = { dates: panel.dates, series: job.g.idx.map((i) => panel.series[i]), panels: panelsFor, specs: set.specs, n: job.g.idx.length, minBars: cfg.minBars, freq: cfg.freq, endIdxs: job.slice, keepParts: set.specs.length > 1 || combineCfg.rule === "rankMean", combine: combineCfg };
+              const payload = validationPayload(panel, extraFull, job, set, cfg, combineCfg);
               const r = await pool.run<ValidateResult>({ type: "validate", payload }, async () => scorePairsAtDates(payload, extra, (d) => { doneBy[k] = d; report(); }), (msg) => { if (typeof msg?.done === "number") { doneBy[k] = msg.done; report(); } });
               outs.push({ gi: job.gi, r: r ?? null });
             }
           };
           await Promise.all(Array.from({ length: pool.size }, lane));
           if (valCancelRef.current) break;
-          const mergeDates = (rs: Array<ValidateResult | null>): ValidateResult => {
-            const flat: Array<{ e: number; s: Float32Array; c: Float32Array; p?: Float32Array }> = [];
-            rs.forEach((r) => { if (r) r.endIdxs.forEach((e, k) => flat.push({ e, s: r.s[k], c: r.conf[k], p: r.parts?.[k] })); });
-            flat.sort((a, b) => a.e - b.e);
-            const allParts = flat.length > 0 && flat.every((f) => !!f.p);
-            return { endIdxs: flat.map((f) => f.e), s: flat.map((f) => f.s), conf: flat.map((f) => f.c), ...(allParts ? { parts: flat.map((f) => f.p!) } : {}) };
-          };
-          const perGroup = valGroups.map((g, gi) => ({ idx: g.idx, val: mergeDates(outs.filter((x) => x.gi === gi).map((x) => x.r)) }));
-          const merged = within ? stitchValidateResults(usable.length, perGroup) : perGroup[0].val;
-          // Rank-average rule: post-pass per rebalance date over that date's votes.
-          if (combineCfg.rule === "rankMean" && merged.parts) merged.s = merged.parts.map((pt) => rankMeanFromParts(pt, pairCount(usable.length), set.specs, extra));
-          const wf = walkForwardEval(panel, merged, cal.horizons, cfg.aggregation, set.tau, set.confMin, returnSeries, within ? valGroups : undefined, cal);
-          const pw = pairWalkForwardEval(panel, merged, cal.horizons, set.tau, set.confMin, returnSeries, VAL_TOP_KS, VAL_NAME_CAP, cal);
-          // Per-member walk-forward: each judge's own votes (from the kept parts), same aggregation — which member carries the signal.
-          const cat = judgeExtras(set.specs);
-          const voterSpecs = set.specs.map((sp, k) => ({ sp, k })).filter(({ sp }) => !isGateSpec(sp, cat));
-          const byJudge = merged.parts && voterSpecs.length > 1
-            ? voterSpecs.map(({ sp, k }) => ({
-              label: getJudge(sp.id, cat)?.label ?? sp.id, series: sp.pipe ? sourceLabel(sp.pipe, basisLabelOf(cfg.basis)) : sp.series ? judgeSeriesKey(sp.series) : null, weight: sp.weight, sign: sp.sign,
-              wf: walkForwardEval(panel, memberValidate(merged, set.specs.length, k), cal.horizons, cfg.aggregation, set.tau, set.confMin, returnSeries, within ? valGroups : undefined, cal),
-            }))
-            : undefined;
-          // Fitted weights: walk-forward ridge of 1M forward returns on the voters' as-of scores (a proposal, applied only on click).
-          let fit: ValidationEntry["fit"];
-          if (byJudge && merged.parts) {
-            const voterIdx = voterSpecs.map(({ k }) => k);
-            const rowsFit = buildFitRows(panel, merged, set.specs.length, voterIdx, cfg.aggregation, set.tau, set.confMin, returnSeries, cal.horizons[0], within ? valGroups : undefined);
-            const f = fitMemberWeights(rowsFit, voterIdx.length, 0.1);
-            if (f) fit = { ...f, specs: set.specs, voterIdx };
-          }
-          entries.push({ label: set.label, presetId: set.presetId, basis: cfg.basis, freq: cfg.freq, aggregation: cfg.aggregation, tau: set.tau, confMin: set.confMin, wf, pw, n: usable.length, ms: Math.round(performance.now() - t0), groups: within ? valGroups.length : undefined, level: within ? pairingLevelLabel : undefined, byJudge, fit });
+          entries.push(validationEntry({ set, outs, valGroups, usable, within, levelLabel: pairingLevelLabel, panel, returnSeries, cfg, combineCfg, ms: Math.round(performance.now() - t0) }));
           setValEntries(entries.slice());
         }
       } finally { pool.terminate(); }
       if (valCancelRef.current) setValNote("Validation cancelled.");
       // Open the judge with the strongest 1M IC t-stat first.
-      let best = 0;
-      entries.forEach((en, i) => { if ((en.wf.summaries[0].icT ?? -99) > (entries[best].wf.summaries[0].icT ?? -99)) best = i; });
-      setValOpen(best);
+      setValOpen(bestEntry(entries));
     } catch (e: any) {
       setValNote(e?.message ?? String(e));
     } finally { setValBusy(false); setValProgress(null); }

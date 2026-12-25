@@ -75,7 +75,7 @@
   ] },
   { "group": "Ranks", "page": "Pair Rank", "at": ["/pair-rank", "/pair-ratios"], "does": [
     {"what": "Rank a group by comparing every pair, with any judges", "is": "tool", "tools": ["pair_rank"]},
-    {"what": "Validate the judges (walk-forward)", "is": "todo", "step": "B6"},
+    {"what": "Validate the judges (walk-forward)", "is": "tool", "tools": ["pair_rank_validate"]},
     {"what": "Save judges, composites and a snapshot of a ranking", "is": "todo", "step": "A4"},
     {"what": "Ratios: every pair of a group on a metric", "is": "part", "tools": ["pairs_screen", "metric_pair"], "step": "B6"},
     {"what": "The Setups log: start one, read it, run it now", "is": "tool", "tools": ["setups_log", "log_setup", "run_now"]},

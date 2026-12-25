@@ -642,7 +642,8 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   (`PAGE_RUNS`, ids `research-…` so none can be saved as a screen), their tools `server/mcp/pageTools.ts`, which
   tools.ts registers with siteTools' try helper. The first is `pair_rank`: Pair Rank's nightly run
   (`runPairRankOrder`, with `detail` for the page's per-name numbers) on the page's settings, which moved out of its
-  component into `client/src/lib/pairRankSettings.ts` (presets: `pairRankPresets.ts`). Tests: `page-runs`.
+  component into `client/src/lib/pairRankSettings.ts` (presets: `pairRankPresets.ts`); `pair_rank_validate`, its
+  Validate tab on one bar size (`lib/pairRankValidate.ts`, which the page calls). Tests: `page-runs`.
 - **An optimizer's forward returns** (`client/src/lib/forwardReturns.ts`, `computeForwardProfile`) are read on the
   name's daily bars, also for weekly and monthly signals. On "Relative to peers" the return to a horizon's end is
   less the peers' return over the same bars (Evaluate's rule, `lib/signalUtils`); the path inside it stays the

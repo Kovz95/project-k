@@ -27,11 +27,10 @@ export interface PairRankAsk {
   within?: { level: string; minGroup?: number };
 }
 
-// ── Pair Rank (/pair-rank), Rank: lib/pairRankAlert runPairRankOrder, the page's run (closes → panel → pairwise
-// verdicts → the person's saved overrides → aggregate → order), on the page's settings worked out by
-// lib/pairRankSettings as the page works them out, and the page's derived numbers for each name. spec:
-// { legs: tickers, cfg: PairRankAsk, calls }.
-const pairRank: ResearchRun = async (spec) => {
+// ── Pair Rank (/pair-rank): the page's settings worked out by lib/pairRankSettings as the page works them out, from
+// what was asked over the page's defaults, with the workbook's classification (and its reclassifications) for the
+// within-group scope. Both runs below start here.
+async function pairRankSetup(spec: Record<string, any>) {
   const [S, A, R, pipe, { computeClassTaxonomy }, { classifiedMetas }] = await Promise.all([
     import("@/lib/pairRankSettings"), import("@/lib/pairRankAlert"), import("@/lib/pairRank"), import("@/lib/pairRankPipe"), import("@/lib/classTaxonomy"), import("./adapters"),
   ]);
@@ -59,15 +58,17 @@ const pairRank: ResearchRun = async (spec) => {
   // The workbook's names with their reclassifications, as the page reads them in Workbook mode.
   const metas = await classifiedMetas();
   const metaOf = new Map(metas.map((m: any) => [upper(m.ticker), m]));
-  const pairing = S.pairingOf(cfg, computeClassTaxonomy(metas));
+  const tax = computeClassTaxonomy(metas);
+  const pairing = S.pairingOf(cfg, tax);
   const within = pairing.mode === "within";
   const level = pairing.mode === "within" ? pairing.level : null;
+  const minGroup = pairing.mode === "within" ? pairing.minGroup : 2;
   const groupOf = (t: string) => (level ? String(metaOf.get(t)?.[level] ?? "") : "");
   const legsAll = [...new Set((spec.legs as unknown[]).map(upper).filter(Boolean))];
   const scope = S.scopeOf(legsAll, pairing, groupOf);
   if (!S.canRunOf(cfg, scope, within)) {
     throw new Error(cfg.mode === "ladder" && !S.ladderOf(cfg) ? "a ladder needs two bar sizes or more"
-      : within ? `no ${level} group has ${pairing.mode === "within" ? pairing.minGroup : 2} or more of these names` : "Pair Rank needs at least 3 names");
+      : within ? `no ${level} group has ${minGroup} or more of these names` : "Pair Rank needs at least 3 names");
   }
   const { rawSpecs, presetLabel } = S.presetSpecs(cfg);
   const basisMode = S.basisModeOf(cfg);
@@ -77,15 +78,23 @@ const pairRank: ResearchRun = async (spec) => {
   const gate = priceOnly.length ? S.priceGateOf(specs, cfg.basis) : null;
   if (gate) throw new Error(`${gate} (${priceOnly.length} of the names aren't workbook names)`);
   const runCfg = S.runCfgOf(cfg, within);
+  const extra = S.judgeExtras(specs);
+  const judges = specs.map((s) => ({ id: s.id, label: R.getJudge(s.id, extra)?.label ?? s.id, weight: s.weight, sign: s.sign, ...(s.params ? { params: s.params } : {}), ...(s.series ? { series: s.series } : {}) }));
+  const settings = { ...runCfg, ...(within ? { within: { level, minGroup } } : {}) };
+  return { S, A, R, cfg, pairing, within, level, minGroup, levelLabel: level ? tax.label(level as any) : "", groupOf, legsAll, scope, presetLabel, basisMode, specs, runCfg, judges, settings };
+}
+
+// ── Pair Rank, Rank: lib/pairRankAlert runPairRankOrder, the page's run (closes → panel → pairwise verdicts → the
+// person's saved overrides → aggregate → order), and the page's derived numbers for each name.
+// spec: { legs: tickers, cfg: PairRankAsk, calls }.
+const pairRank: ResearchRun = async (spec) => {
+  const { S, A, pairing, within, groupOf, legsAll, scope, presetLabel, specs, runCfg, judges, settings } = await pairRankSetup(spec);
   const groups = within && scope.partition ? scope.partition.groups.map((g) => ({ label: g.label, legs: g.idx.map((i) => scope.legs[i]) })) : undefined;
   const calls = Math.max(0, Math.min(200, Number(spec.calls) || 0));
   const r = await A.runPairRankOrder(scope.legs, runCfg, specs, within ? pairing : undefined, groups, { detail: true, calls });
-  const extra = S.judgeExtras(specs);
   const d = r.detail!;
   return {
-    presetLabel,
-    judges: specs.map((s) => ({ id: s.id, label: R.getJudge(s.id, extra)?.label ?? s.id, weight: s.weight, sign: s.sign, ...(s.params ? { params: s.params } : {}), ...(s.series ? { series: s.series } : {}) })),
-    settings: { ...runCfg, ...(within ? { within: { level, minGroup: pairing.mode === "within" ? pairing.minGroup : 2 } } : {}) },
+    presetLabel, judges, settings,
     asked: legsAll.length, ranked: d.rows.length, lastDate: r.lastDate, dropped: r.dropped,
     leftOut: within ? S.skippedOf(legsAll, scope.legs, groupOf, true) : null,
     ...(r.rungCount ? { rungCount: r.rungCount } : {}),
@@ -96,6 +105,73 @@ const pairRank: ResearchRun = async (spec) => {
   };
 };
 
+// ── Pair Rank, Validate (one bar size): lib/pairRankValidate, the page's walk-forward. Each rebalance date's verdicts
+// are scored on the bars up to it, ranked, and held to the returns that followed: the rank correlation and the
+// top-minus-bottom quintile spread at two horizons, the pair book, each member alone and the fitted weights. The page
+// scores the dates on its workers in slices; here each group is one job in this thread (the same numbers: the
+// slices are merged by date). spec: { legs, cfg: PairRankAsk, years, allPresets }.
+const pairRankValidate: ResearchRun = async (spec) => {
+  const { A, R, cfg, within, minGroup, levelLabel, groupOf, legsAll, scope, presetLabel, basisMode, specs, judges, settings } = await pairRankSetup(spec);
+  const [V, { loadPairSeries, hourlyBasisOk, HOURLY_BASIS_NOTE }] = await Promise.all([import("@/lib/pairRankValidate"), import("@/lib/pairRankSeries")]);
+  if (cfg.mode === "ladder") throw new Error("the ladder's validation isn't in the connector yet: validate one bar size (frequency)");
+  const useLegs = scope.legs;
+  if (useLegs.length < 5) throw new Error("Need at least 5 legs to validate.");
+  if (cfg.freq === "hourly" && !hourlyBasisOk(cfg.basis)) throw new Error(HOURLY_BASIS_NOTE);
+  const years = Math.max(1, Math.min(20, Number(spec.years) || 5));
+  const load = async (legs: string[], basis: string, mode: "ratio" | "spread") => {
+    const got: (Array<{ time: string; value: number }> | null)[] = new Array(legs.length).fill(null);
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(6, legs.length) }, async () => {
+      while (next < legs.length) { const i = next++; try { got[i] = await loadPairSeries(legs[i], basis, mode, cfg.freq); } catch { /* skip leg */ } }
+    }));
+    const m = new Map<string, Array<{ time: string; value: number }>>();
+    legs.forEach((leg, i) => { if (got[i]) m.set(leg, got[i]!); });
+    return m;
+  };
+  const closes = await load(useLegs, cfg.basis, basisMode === "spread" ? "spread" : "ratio");
+  const extraCloses = await A.loadJudgeSeries(useLegs, specs, cfg.basis);
+  const { usable, valGroups } = V.validationScope(useLegs, closes, cfg, within ? { groupOf, minGroup, levelLabel } : null);
+  const panel = R.buildPanel(usable, closes, basisMode !== "spread");
+  const extraFull = extraCloses.size ? R.extraPanelsFor(usable, panel.dates, extraCloses) : null;
+  // Forward returns are always PRICE returns: on a multiple basis the price series, on the multiple's date axis.
+  const returnSeries = cfg.basis !== "close" ? R.alignPanelTo(panel.dates, R.buildPanel(usable, await load(usable, "close", "ratio"))) : panel.series;
+  const endIdxs = V.validationDates(panel, cfg, years);
+  const effConfMin = (await import("@/lib/pairRankSettings")).confMinOf(cfg, within);
+  const sets = V.validationSets(cfg, !!spec.allPresets, within, presetLabel, specs, effConfMin);
+  const combineCfg = (await import("@/lib/pairRankSettings")).combineOf(cfg);
+  const entries = sets.map((set) => {
+    const t0 = Date.now();
+    const extra = V.judgeExtrasIfNeeded(set.specs);
+    const outs = V.validationJobs(valGroups, endIdxs, 1).map((job) => ({ gi: job.gi, r: R.scorePairsAtDates(V.validationPayload(panel, extraFull, job, set, cfg, combineCfg), extra) }));
+    return V.validationEntry({ set, outs, valGroups, usable, within, levelLabel, panel, returnSeries, cfg, combineCfg, ms: Date.now() - t0 });
+  });
+  const cal = R.freqCal(cfg.freq);
+  const h = (k: number) => R.horizonLabel(cal.horizons[k], cfg.freq);
+  const wfOf = (wf: { summaries: any[] }) => wf.summaries.map((m, k) => ({
+    horizon: h(k), periods: m.periods, meanIc: six(m.meanIc), icT: six(m.icT), hitRate: six(m.hitRate), meanSpread: six(m.meanSpread), annSpread: six(m.annSpread), spreadHit: six(m.spreadHit),
+  }));
+  const stat = (x: any) => ({ mean: six(x.mean), t: six(x.t), tNW: six(x.tNW), hit: six(x.hit), periods: x.periods });
+  return {
+    presetLabel, judges, settings, years, asked: legsAll.length, validated: usable.length, dropped: useLegs.filter((t) => !usable.includes(t)),
+    leftOut: within ? (await import("@/lib/pairRankSettings")).skippedOf(legsAll, scope.legs, groupOf, true) : null,
+    groups: within ? valGroups.map((g) => ({ label: g.label, size: g.idx.length })) : null,
+    dates: { count: endIdxs.length, first: panel.dates[endIdxs[0] - 1], last: panel.dates[endIdxs[endIdxs.length - 1] - 1], every: cal.rebalanceLabel },
+    horizons: cal.horizons.map((_, k) => h(k)),
+    best: entries.length ? V.bestEntry(entries) : null,
+    entries: entries.map((e) => ({
+      label: e.label, presetId: e.presetId, tau: e.tau, confMin: e.confMin, aggregation: e.aggregation, names: e.n, ms: e.ms,
+      ranking: wfOf(e.wf),
+      pairBook: {
+        topKs: e.pw.topKs, nameCap: e.pw.nameCap, meanDecided: six(e.pw.meanDecided), meanExcessShare: six(e.pw.meanExcessShare),
+        horizons: e.pw.summaries.map((m, k) => ({ horizon: h(k), ic: Object.fromEntries(Object.entries(m.ic).map(([sig, x]) => [sig, stat(x)])), top: Object.fromEntries(Object.entries(m.top).map(([sig, xs]) => [sig, (xs as any[]).map((x) => ({ k: x.k, ...stat(x), ann: six(x.ann) }))])) })),
+      },
+      ...(e.byJudge ? { members: e.byJudge.map((m) => ({ label: m.label, series: m.series, weight: m.weight, sign: m.sign, ranking: wfOf(m.wf) })) } : {}),
+      ...(e.fit ? { fit: { weights: e.fit.weights.map(six), signs: e.fit.signs, members: e.fit.voterIdx.map((k) => e.fit!.specs[k].id), oosIc: six(e.fit.oosIc), oosT: six(e.fit.oosT), oosPeriods: e.fit.oosPeriods, inIc: six(e.fit.inIc) } } : {}),
+    })),
+  };
+};
+
 export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-pair-rank": pairRank,
+  "research-pair-rank-validate": pairRankValidate,
 };

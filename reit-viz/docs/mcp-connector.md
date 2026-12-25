@@ -119,6 +119,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `rsi_regime` | `POST /api/alerts/try` (`research-rsi-regime`), `GET /api/alerts/try/:key` | the RSI Regime optimizer run on names: each name's best RSI configurations, what followed each zone or crossing, and where the RSI stands today |
 | `oscillators` | `POST /api/alerts/try` (`research-oscillators`), `GET /api/alerts/try/:key` | the Oscillators optimizer run on names, Stochastic or EWO: each name's best configurations, what followed their buy and sell signals, and the oscillator today |
 | `pair_rank` | `POST /api/alerts/try` (`research-pair-rank`), `GET /api/alerts/try/:key` | Pair Rank run on names: every pair judged by a preset or the page's judges, a ranking 1…N with each name's pairs won and lost, the strongest calls, within groups or across bar sizes |
+| `pair_rank_validate` | `POST /api/alerts/try` (`research-pair-rank-validate`), `GET /api/alerts/try/:key` | Pair Rank's walk-forward on names: each past rebalance date's ranking held to the returns that followed (IC, quintile spread, the pair book), each member judge alone, the fitted weights, one preset or all |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
 | `alert_history` | `audit-actions.getDashboardStatsFromServer`, `getTriggerCountByDayFromServer`, `getAlertHistory`, `alert-actions.getTopTriggeredAlerts`, `alert-history-actions.getTriggerHistoryByTicker` | the dashboard's counts and fires a day, a stock's fires, an alert's checks |
 | `alert_monitoring` | `scheduler-actions.getSchedulerStatus`, `getExchangeSchedule`, `audit-actions.getPerformanceMetrics`, `getFailedPriceData`, `getAuditLog` | whether the checker ran: the scheduler's state, the checks and their errors, the alerts whose prices failed, each exchange's last run |
@@ -324,8 +325,19 @@ With `viz:write`:
     too). The presets are `lib/pairRankPresets.ts`, which the tool reads for its list without loading the kernel.
   - A workbook name carries its classification (with the reclassifications); another name has prices only, so a
     valuation preset refuses it as the page does, and it is in no group.
-  - Not in it: the walk-forward validation, Ratios, the Setups tab, the Global universe's classification.
+  - Not in it: Ratios, the Setups tab, the Global universe's classification.
   - Tests: `page-runs` (the real engine: the order and scores are the nightly's to the digit) and `mcp.test.ts`.
+- **`pair_rank_validate`** (2026-12-26) is the page's Validate tab on one bar size. Its code was inline in the
+  page's component; it is `client/src/lib/pairRankValidate.ts` now, as it stood, and the page calls it: the legs and
+  groups with enough history, the rebalance dates, the judge sets ("compare all presets"), each scoring job's
+  payload, and what a set's scored dates come to (`walkForwardEval`, `pairWalkForwardEval`, each member alone, the
+  fitted weights). Before the move the page's block and the module were run against each other on 90 inputs (every
+  frequency but hourly, price and multiple bases, all pairs and within groups, a preset, a composite, every preset,
+  the rank-average rule, 1 to 4 worker slices; 99 judge sets and 9 refusals of 5 kinds): the same answer each time.
+  - `research-pair-rank-validate` scores each group's dates as one job in its thread; the page splits them across
+    its workers. The slices are merged by date, so the numbers are the same (`page-runs` holds the run to three
+    slices).
+  - Not in it: the ladder's validation (refused by name, not dropped), the judge builder's fitted-weights "apply".
 - **`run_screen`** (2026-12-25) is a read: a try (`server/alerts/tryRun.ts`) runs one adapter in the Nightly
   Screens' own worker and stores nothing: no run row, no hit, no "seen" key, no Inbox card, so a nightly run's
   "new since last time" is what it would have been.

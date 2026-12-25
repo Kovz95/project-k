@@ -1084,7 +1084,7 @@ test("an MCP client lists the tools, every one read-only", async () => {
     "alert_history", "alert_inbox", "alert_monitoring", "api_get", "basket_index", "book", "breadth", "chart_says", "cohort_backtest", "condition_history",
     "daily_ranks", "data_health", "direction_ranks", "dividends", "earnings_calendar", "earnings_history", "estimate_revisions", "event_returns", "formula_series",
     "fundamentals", "harsi_setup", "indicator_readings", "job_result", "job_status", "liquidity", "list_alerts", "list_indicators", "list_metrics", "list_names",
-    "list_nightly_scans", "listings", "ma_cross", "macro_regimes", "macro_series", "metric_cross_section", "metric_history", "metric_pair", "nightly_hits", "oscillators", "pair_rank", "pair_readings", "pairs_screen",
+    "list_nightly_scans", "listings", "ma_cross", "macro_regimes", "macro_series", "metric_cross_section", "metric_history", "metric_pair", "nightly_hits", "oscillators", "pair_rank", "pair_rank_validate", "pair_readings", "pairs_screen",
     "performance", "price_bars", "quintile_backtest", "relative_value", "rs_ratings", "rsi_regime", "run_screen", "saved_lists", "screen", "search_symbols", "seasonality", "setups_log",
     "short_interest", "signal_performance", "start_job", "tags", "valuation_snapshot", "vs_models", "yield_sensitivity",
   ], "none of the tools that change something: this connection reads only");
@@ -2722,6 +2722,50 @@ test("pair_rank: Pair Rank run on names, the page's settings by name, each name'
   const { tools } = await c.listTools();
   const desc = tools.find((t) => t.name === "pair_rank")!.description!;
   for (const p of JUDGE_PRESETS) assert.ok(desc.includes(`${p.id}: ${p.label.toLowerCase()}`), `the page's preset ${p.id} is offered by its label`);
+  await c.close();
+});
+
+test("pair_rank_validate: Pair Rank's walk-forward on names, each set's record, the page's caution", async () => {
+  const { tokens } = await connect(await login());
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "pair_rank_validate", arguments: args }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  const five = ["AAA", "BBB", "CCC", "DDD", "EEE"];
+  assert.match((await call({ tickers: ["AAA", "BBB", "CCC", "DDD"] })).error!, /at least 5 legs to validate/);
+  assert.match((await call({ tickers: five, all_presets: true, preset: "trend" })).error!, /leave preset and judges out/);
+  assert.match((await call({ tickers: five, ladder: ["daily", "weekly"] })).error!, /the ladder's validation isn't in the connector yet/, "one bar size: a ladder is refused, not dropped");
+  const ranking = (ic: number) => [
+    { horizon: "1M", periods: 58, meanIc: ic, icT: 2.345678, hitRate: 0.62069, meanSpread: 0.0123456, annSpread: 0.1481472, spreadHit: 0.6 },
+    { horizon: "3M", periods: 56, meanIc: ic / 2, icT: 1.1, hitRate: 0.55, meanSpread: 0.02, annSpread: 0.08, spreadHit: 0.5 },
+  ];
+  const stat = { mean: 0.01234, t: 1.234, tNW: 1.01, hit: 0.6, periods: 58 };
+  const data = {
+    presetLabel: JUDGE_PRESETS[0].label, judges: [{ id: "mom", label: "Ratio momentum", weight: 1, sign: 1 }], settings: { freq: "daily", basis: "close" }, years: 5,
+    asked: 5, validated: 5, dropped: [], leftOut: null, groups: null,
+    dates: { count: 60, first: "2022-01-31", last: "2026-11-30", every: "month-ends" }, horizons: ["1M", "3M"], best: 0,
+    entries: [{
+      label: JUDGE_PRESETS[0].label, presetId: "trend", tau: 0.1, confMin: 0.5, aggregation: "mean", names: 5, ms: 900, ranking: ranking(0.0812345),
+      pairBook: { topKs: [10, 25], nameCap: 3, meanDecided: 8.04, meanExcessShare: 0.2345, horizons: [{ horizon: "1M", ic: { direct: stat, implied: stat, excess: stat }, top: { direct: [{ k: 10, ...stat, ann: 0.148 }] } }] },
+      members: [{ label: "Ratio momentum", series: null, weight: 1, sign: 1, ranking: ranking(0.05) }],
+      fit: { weights: [1, 0.4567], signs: [1, -1], members: ["mom", "maTrend"], oosIc: 0.0345, oosT: 1.5, oosPeriods: 40, inIc: 0.09 },
+    }],
+  };
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 12_400, data };
+  const got = (await call({ list: "Scratch", within: "subsector", years: 3, tickers: undefined })).error;
+  assert.match(got!, /at least 5 legs/, "a saved list's names, counted as the page counts them");
+  const out = (await call({ tickers: ["aaa", ...five.slice(1)] })).data;
+  assert.deepEqual(site.tryPosts, [{ screenId: "research-pair-rank-validate", fresh: false, spec: { legs: five, cfg: {}, years: 5, allPresets: false } }], "the page's default five years");
+  assert.deepEqual(out.sets[0].ranking[0], { horizon: "1M", dates: 58, mean_ic: 0.0812, ic_t: 2.35, ic_positive: 0.621, spread_per_period: 0.0123, spread_annual: 0.148, spread_positive: 0.6 });
+  assert.deepEqual(out.sets[0].fitted_weights.proposal, [{ judge: "mom", weight: 1, sign: 1 }, { judge: "maTrend", weight: 0.457, sign: -1 }]);
+  assert.deepEqual(out.sets[0].pair_book.horizons[0].top.direct, [{ pairs: 10, mean: 0.0123, t: 1.23, t_nw: 1.01, positive: 0.6, dates: 58, annual: 0.148 }]);
+  assert.deepEqual([out.validated, out.dates.count, out.horizons, "strongest" in out.sets[0], out.seconds], [5, 60, ["1M", "3M"], false, 12]);
+  assert.match(out.caution, /has not shown that any judge predicts returns/);
+  await call({ tickers: five, all_presets: true, years: 2, frequency: "weekly", within: "sector", min_group: 3 });
+  assert.deepEqual((site.tryPosts[1] as { spec: unknown }).spec, { legs: five, cfg: { freq: "weekly", within: { level: "sector", minGroup: 3 } }, years: 2, allPresets: true });
   await c.close();
 });
 

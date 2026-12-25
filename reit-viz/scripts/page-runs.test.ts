@@ -56,10 +56,12 @@ g.fetch = async (u: any, init?: RequestInit) => {
 };
 
 let run: (spec: any) => Promise<any>;
+let validate: (spec: any) => Promise<any>;
 let order: typeof import("@/lib/pairRankAlert").runPairRankOrder;
 before(async () => {
   await engineOnNode();
   run = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-pair-rank"] as typeof run;
+  validate = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-pair-rank-validate"] as typeof run;
   order = (await import("@/lib/pairRankAlert")).runPairRankOrder;
 });
 
@@ -174,4 +176,60 @@ test("research-pair-rank: presets, judges and ladders as the page takes them, an
   await assert.rejects(run({ legs: ["UP1", "UP2", "MID", "OFFBOOK"], cfg: { presetId: "relval" } }), /Price-only names have no "P\/FFO \(FY1\)".*\(1 of the names aren't workbook names\)/, "the page's price-only gate");
   await assert.rejects(run({ legs: ["UP1", "FLAT", "UP2"], cfg: { within: { level: "subsector" } } }), /no subsector group has 2 or more of these names/);
   await assert.rejects(run({ legs: ["UP1", "UP2", "MID"], cfg: { ladder: { rungs: ["daily"] } } }), /a ladder needs two bar sizes or more/);
+});
+
+// ── Pair Rank's Validate tab: lib/pairRankValidate, the page's walk-forward ──
+test("research-pair-rank-validate: the page's walk-forward, its dates scored in one job as the page's slices score them", async () => {
+  const names = ["UP1", "UP2", "MID", "DN1", "DN2", "FLAT", "SHORT"];
+  writes.length = 0;
+  const out = await validate({ legs: names, cfg: {}, years: 2 });
+  assert.deepEqual([out.presetLabel, out.validated, out.dropped, out.years], [JUDGE_PRESETS[0].label, 6, ["SHORT"], 2]);
+  assert.deepEqual([out.dates.count, out.dates.every, out.horizons], [24, "month-ends", ["1M", "3M"]], "two years of month-ends, the page's two horizons");
+  assert.ok(out.dates.first < out.dates.last && out.dates.last <= axis.at(-1)!);
+  assert.equal(out.entries.length, 1);
+  const [e] = out.entries;
+  assert.deepEqual([e.label, e.names, e.ranking.map((m: any) => m.horizon)], [JUDGE_PRESETS[0].label, 6, ["1M", "3M"]]);
+  assert.ok(e.ranking[0].periods > 0 && typeof e.ranking[0].meanIc === "number" && typeof e.ranking[0].icT === "number");
+  assert.ok(e.ranking[0].meanIc > 0, "names that keep their drift: the trend judge's ranking held");
+  assert.ok(e.members.length >= 2 && e.members.every((m: any) => m.ranking.length === 2), "each member alone");
+  assert.ok(e.fit && e.fit.weights.length === e.fit.members.length && e.fit.signs.every((x: number) => x === 1 || x === -1), "the fitted weights' proposal");
+  assert.deepEqual(Object.keys(e.pairBook.horizons[0].ic).sort(), ["direct", "excess", "implied"]);
+  assert.deepEqual(e.pairBook.topKs, [10, 25]);
+  assert.deepEqual(writes, [], "a validation writes nothing");
+
+  // The page scores the dates on its workers in slices; the run, in one job a group: the same numbers.
+  const V = await import("@/lib/pairRankValidate");
+  const R = await import("@/lib/pairRank");
+  const { loadPairSeries } = await import("@/lib/pairRankSeries");
+  const closes = new Map<string, Array<{ time: string; value: number }>>();
+  for (const t of names) closes.set(t, await loadPairSeries(t, "close", "ratio", "daily"));
+  const cfg = { ...PAIR_RANK_DEFAULTS };
+  const { usable, valGroups } = V.validationScope(names, closes, cfg, null);
+  const panel = R.buildPanel(usable, closes, true);
+  const endIdxs = V.validationDates(panel, cfg, 2);
+  const [set] = V.validationSets(cfg, false, false, presetSpecs(cfg).presetLabel, presetSpecs(cfg).rawSpecs, confMinOf(cfg, false));
+  const outs = V.validationJobs(valGroups, endIdxs, 3).map((job) => ({ gi: job.gi, r: R.scorePairsAtDates(V.validationPayload(panel, null, job, set, cfg, R.DEFAULT_COMBINE)) }));
+  const page = V.validationEntry({ set, outs, valGroups, usable, within: false, levelLabel: "", panel, returnSeries: panel.series, cfg, combineCfg: R.DEFAULT_COMBINE, ms: 0 });
+  assert.deepEqual(e.ranking.map((m: any) => [m.meanIc, m.icT, m.annSpread]), page.wf.summaries.map((m) => [m.meanIc, m.icT, m.annSpread].map((v) => (v === null ? null : +v.toPrecision(6)))));
+  assert.deepEqual(e.fit.weights, page.fit!.weights.map((v) => +v.toPrecision(6)));
+});
+
+test("research-pair-rank-validate: every preset, within groups, a multiple's price returns, and its refusals", async () => {
+  const names = ["UP1", "UP2", "MID", "DN1", "DN2", "FLAT"];
+  const all = await validate({ legs: names, cfg: {}, years: 1, allPresets: true });
+  assert.deepEqual(all.entries.map((e: any) => e.presetId), JUDGE_PRESETS.filter((p) => p.basis === "close").map((p) => p.id), "every preset of the price basis");
+  assert.deepEqual(all.entries.map((e: any) => e.confMin), JUDGE_PRESETS.filter((p) => p.basis === "close").map((p) => p.confMin), "each with its own floor");
+  const icT = all.entries.map((e: any) => e.ranking[0].icT ?? -99);
+  assert.equal(all.best, icT.indexOf(Math.max(...icT)), "the set the page opens first: the strongest 1M t");
+  const grouped = await validate({ legs: [...names, "DN2"], cfg: { within: { level: "subsector" } }, years: 1 });
+  assert.deepEqual(grouped.groups, [{ label: "Office", size: 3 }, { label: "Retail", size: 2 }]);
+  assert.deepEqual(grouped.leftOut, { small: ["FLAT"], unclassified: [] });
+  assert.ok(grouped.entries[0].confMin >= WITHIN_CONF_MIN);
+  const val = await validate({ legs: names, cfg: { presetId: "relval" }, years: 1 });
+  assert.equal(val.settings.basis, PRESET_MULTIPLE);
+  assert.ok(val.entries[0].ranking[0].periods > 0, "judged on the multiple, held to the price returns that followed");
+
+  await assert.rejects(validate({ legs: ["UP1", "UP2", "MID", "DN1"], cfg: {} }), /Need at least 5 legs to validate/);
+  await assert.rejects(validate({ legs: names, cfg: { ladder: { rungs: ["daily", "weekly"] } } }), /the ladder's validation isn't in the connector yet/);
+  await assert.rejects(validate({ legs: ["UP1", "MID", "DN1", "UP2", "DN2"], cfg: { minBars: 5000 } }), /Only 0 leg\(s\) have ≥5000 bars of "close"/, "the page's own refusal");
 });

@@ -162,7 +162,10 @@ a try), the tools `server/mcp/pageTools.ts`. One PR a page, in this order:
    of its component into `client/src/lib/pairRankSettings.ts`, as they stood, and the page calls them; the presets
    are `lib/pairRankPresets.ts`. Its tests (`page-runs`) hold the run's order and scores to the nightly's on the
    real engine. Not in it: the validation, Ratios, Setups.
-2. Pair Rank's walk-forward validation.
+2. **Pair Rank's walk-forward validation** (`pair_rank_validate`, built 2026-12-26). The page's Validate tab on one
+   bar size moved out of its component into `client/src/lib/pairRankValidate.ts` as it stood (run against the old
+   block on 90 inputs: the same answer each time). `research-pair-rank-validate` scores each group's dates in one
+   job. Not in it: the ladder's validation.
 3. Correlation: the matrix and clusters, a pair's rolling correlation, beta and lag, the dislocation scan.
 4. Similar Setups and Analogs: past moments most like now.
 5. Sigma move and Price Action: today's move in sigmas, what followed a move.
@@ -223,7 +226,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 232: 58 covered, 70 partly, 90 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 232: 59 covered, 70 partly, 89 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
 | Server routes | 272: 167 covered, 0 partly, 44 to build, 41 off, 20 need none |
 | Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
@@ -292,7 +295,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Save or change a list; rank it now | ✅ `save_daily_ranks_list`, `run_now` |
 |  | Delete a Daily Ranks list | ☐ A4 |
 | **Pair Rank** `/pair-rank` `/pair-ratios` | Rank a group by comparing every pair, with any judges | ✅ `pair_rank` |
-|  | Validate the judges (walk-forward) | ☐ B6 |
+|  | Validate the judges (walk-forward) | ✅ `pair_rank_validate` |
 |  | Save judges, composites and a snapshot of a ranking | ☐ A4 |
 |  | Ratios: every pair of a group on a metric | ◐ `pairs_screen`, `metric_pair`; the rest: B6 |
 |  | The Setups log: start one, read it, run it now | ✅ `setups_log`, `log_setup`, `run_now` |
