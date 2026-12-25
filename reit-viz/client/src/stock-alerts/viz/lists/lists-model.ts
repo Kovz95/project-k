@@ -193,12 +193,6 @@ export function overlapText(p: SimilarPair, smaller: number): string {
 
 // ── Direction Ranks ─────────────────────────────────────────────────────────────────────────────────────────────
 
-/** The alert app's portfolios Direction Ranks still offers as `portfolio:<id>`: those viz has no list for (not
- *  imported yet). A list's own row is the Universe picker's. */
-export function portfoliosLeft<T extends { id: string }>(portfolios: readonly T[], listIds: ReadonlySet<string>): T[] {
-  return portfolios.filter((p) => !listIds.has(p.id) && !isBookListId(p.id));
-}
-
 /** Each list's pairs as Direction's "in my lists" marks: `A/B` (viz's spellings, leg order kept) → the lists' names. */
 export function listPairMarks(lists: readonly { name: string; pairs: readonly ListPair[] }[]): Map<string, string[]> {
   const out = new Map<string, string[]>();

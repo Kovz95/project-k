@@ -5,15 +5,5 @@ import { remote } from "@/stock-alerts/lib/remote";
 
 export type * from "../../../../server/stockAlerts/actions/portfolio-actions";
 
-export const {
-  listPortfolios,
-  sendPortfolioWebhookTest,
-  createPortfolio,
-  updatePortfolio,
-  deletePortfolio,
-  addStocksToPortfolio,
-  removeStocksFromPortfolio,
-  addPairToPortfolio,
-  removePairFromPortfolio,
-  importPortfolioCsv,
-} = remote<typeof M>("portfolio-actions");
+// Read only (plan L5): lists are edited on the Lists page.
+export const { listPortfolios } = remote<typeof M>("portfolio-actions");

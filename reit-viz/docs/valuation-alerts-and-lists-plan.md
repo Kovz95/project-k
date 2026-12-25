@@ -468,8 +468,8 @@ shared list for portfolios and baskets". This is the plan only: nothing in it is
   - In-App Channels' portfolio rules (`PortfoliosTab`, not one of the pickers above). It reads the copy, where every
     list is a portfolio, and only its wording now points at Lists.
   - Breadth's "by portfolio" grouping, which reads the copy too.
-  - The old Portfolios page's files (`app/portfolios/`) are unrouted and left for L5. Nothing in viz writes portfolios
-    the old way now.
+  - The old Portfolios page's files (`app/portfolios/`) are unrouted and left for L5 (deleted there). Nothing in viz
+    writes portfolios the old way now.
 - **The checker:** the Portfolios step is a Lists page step (`vizOnly`, read only: one list opened, then "Count
   first"). Two more checks: the old address opens Lists, and Delete's list picker offers "All", the Book's three and
   every saved list. The Scanner step picks "Filters & list".
@@ -485,6 +485,36 @@ shared list for portfolios and baskets". This is the plan only: nothing in it is
 - **The checker's** portfolio steps become list steps.
 
 ### L5. Clean-up
+
+**As built (2026-12-25).** After the import (L3's run on prod) no alert-owned portfolio is left and the old writes
+are refused, so:
+- **Gone from viz's client:** the old Portfolios page (`app/portfolios/`, L0's settings dialog with it), the write hooks in
+  `lib/hooks/usePortfolios.ts`, and the write actions' client stubs.
+- **Gone from the bridge:** every portfolio write in `server/stockAlerts/actions/portfolio-actions.ts`: create, update,
+  delete, add and remove stocks, add and remove a pair, the CSV import, and the webhook test send (which read the
+  stored webhook for the old page's settings). `portfolioView.ts` keeps only the view; its webhook helpers went with
+  the writes.
+- **Kept, and why:**
+  - `listPortfolios`, the one read left (no webhook, only `webhookSet`). In-App Channels' portfolio rules, the
+    nightly scan alert (`server/alerts/adapters.ts`), the checker and the MCP tools read it.
+  - `addStocksToPortfolio` and `removeStocksFromPortfolio`, on the server only (the client stub doesn't offer them):
+    MCP's `edit_list` names them for a portfolio not imported yet. They answer the alert app's refusal, and go when
+    that tool drops the branch.
+  - `lib/discord-webhook.ts`: the Discord pages' webhook check (`server/stockAlerts/discordView.ts`, #174) reads it.
+  - `usePortfoliosList` and `PORTFOLIOS_KEY`, for In-App Channels and the stock database's refresh.
+  - The `/portfolios` redirect to Lists.
+  - The import (`POST /api/lists/import-portfolios`) and its section on the Lists page. It answers 0 now, and the page
+    says "Nothing left to import".
+  - Direction Ranks' `getDirectionPortfolios` (the MCP tools read it) and the server's reading of `portfolio:<id>`: a
+    group saved that way still runs, named by its list.
+  - The alert app's eight old RPCs, still refused (`stockalert/Claude.md`): removing them is a proto change that
+    nothing gains from.
+- **Direction Ranks** no longer offers portfolio rows (`portfoliosLeft` is gone) or marks a portfolio's pairs: every
+  portfolio is a list, whose pairs it already marks. Its picker's extra section is "Daily Ranks lists".
+- **Not changed:** the MCP tools (`server/mcp/`). `edit_list`'s branch for a portfolio not imported yet still asks the
+  bridge for `addStocksToPortfolio` / `removeStocksFromPortfolio`, kept for it. Nothing reaches it, since every row is
+  a list's copy, and the alert app refuses it anyway.
+- Tests: `portfolio-webhooks` holds the actions to those three; `lists-pickers` lost `portfoliosLeft`'s case.
 
 - The portfolio-only code paths go, and the docs are updated.
 
