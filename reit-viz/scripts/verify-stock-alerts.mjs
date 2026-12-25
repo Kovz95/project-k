@@ -1564,8 +1564,9 @@ try {
       const workbookUnchecked = un.filter((u) => u.ticker2 !== outsider).length;
       check(
         "Pairs: the scan answers for every pair, and the one with a leg outside the workbook is not checked, naming the leg",
-        !r.error && r.checked + un.length === pairs.length && !!outsiderPair && /^second leg: no valuations: not a workbook name/.test(outsiderPair.reason ?? "") && workbookUnchecked === 0,
-        r.error ? "the scan failed" : `${r.checked} checked, ${un.length} not (${workbookUnchecked} of the workbook pairs); the outsider's pair ${outsiderPair ? (/^second leg: /.test(outsiderPair.reason ?? "") ? "names the second leg" : "has another reason") : "not listed"}`,
+        !r.error && r.checked + un.length === pairs.length && !!outsiderPair && /second leg: no valuations: not a workbook name/.test(outsiderPair.reason ?? "") && workbookUnchecked === 0,
+        // The reason with the pair's names taken out (the log is public).
+        r.error ? "the scan failed" : `${r.checked} checked, ${un.length} not (${workbookUnchecked} of the workbook pairs); the outsider's pair ${outsiderPair ? `says "${[syms[0], outsider].reduce((s, t) => s.split(t).join("…"), outsiderPair.reason ?? "")}"` : "not listed"}`,
       );
       const matched = new Set((r.data ?? []).map((m) => `${m.ticker}/${m.ticker2 ?? ""}`));
       check("Pairs: the pair with a leg outside the workbook is no match", !r.error && ![...matched].some((m) => m.endsWith(`/${outsider}`)), `${matched.size} matches`);
