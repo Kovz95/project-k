@@ -301,6 +301,14 @@ shared list for portfolios and baskets". This is the plan only: nothing in it is
   `./apps/grpc/price_service` (`TestValuationSeriesOnARatio`, `TestRatioValuationInTheScanAndHistory`); viz's
   `valuation-conditions`, `valuation-inputs` and `scan-alerts`.
 - **Not done:** the MCP connector's pair tools still refuse a workbook valuation on a pair.
+- **Live (PR #179, 2026-12-25 08:55 UTC).** `what=valuation action=alerts` passes 14 of 14:
+  - the single names as before (4,311,512 of 4,311,512 days);
+  - 40 sampled pairs, 702 series, the engine's ratio equal to viz's on 2,126,432 of 2,126,432 days (worst relative
+    4.9e-16), no day without a ratio bar, 173 s.
+
+  The checker's V4 steps (#188) pass from their branch (180 of 180). They cover a pairs scan with a leg outside the
+  workbook ("second leg: no valuations: not a workbook name", no match), and Add Alert on a ratio of two workbook
+  names, whose blocked save carries both legs and the condition.
 
 - On a ratio alert, `valuation()` is leg A's value ÷ leg B's, each on its own closes.
 - The Scanner's pairs mode gets it too.
@@ -331,6 +339,8 @@ shared list for portfolios and baskets". This is the plan only: nothing in it is
   - The timeframe form no longer fills in the stored webhook; a new one is pasted into a hidden field.
   - A custom or ticker edit left blank keeps the stored webhook, and every write takes only a Discord webhook URL.
   - `what=portfolios` checks the six Discord reads with `listPortfolios`.
+  - Live (PR #174, 2026-12-25 07:29 UTC). Before it, 51 webhook URLs reached the browser (3 custom channels, 14 hourly,
+    17 daily, 17 weekly). After it, `what=portfolios` passes 10 of 10: no URL, and every channel keeps its webhook.
 
 ### L1. One list in viz
 
@@ -559,6 +569,12 @@ are refused, so:
   bridge for `addStocksToPortfolio` / `removeStocksFromPortfolio`, kept for it. Nothing reaches it, since every row is
   a list's copy, and the alert app refuses it anyway.
 - Tests: `portfolio-webhooks` holds the actions to those three; `lists-pickers` lost `portfoliosLeft`'s case.
+- **Live (PR #176, 2026-12-25 08:08 UTC).** After it:
+  - `what=portfolios` passes 10 of 10;
+  - `what=lists`: 7 baskets, 241 tickers, the copy in step with 10 lists;
+  - the checker passes 175 of 175, with the old Portfolios address opening Lists.
+
+With L5 and V4 live, every step of this plan is done.
 
 - The portfolio-only code paths go, and the docs are updated.
 
