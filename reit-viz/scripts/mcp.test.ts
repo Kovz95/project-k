@@ -123,6 +123,8 @@ test("what the new tools call things is what the site calls them", () => {
   assert.deepEqual([...DIRECTION_CHARTS], [...DIR_TFS]);
   const mas = /export const BREADTH_MA_TYPES = \[([^\]]+)\]/.exec(src("server/stockAlerts/vizActions/breadth-actions.ts"))![1];
   assert.deepEqual([...BREADTH_MAS], [...mas.matchAll(/"([a-z0-9]+)"/g)].map((m) => m[1]));
+  // The units route answers with the site's own display rule, the one the batch-trailing routes scale by.
+  assert.match(src("server/routes.ts"), /app\.post\("\/api\/metric-units"[\s\S]{0,400}metricDisplayMult\(m\)/);
   // Which scans read a workbook valuation, and that the Scanner's dialog leaves their unchecked names out (so the tools do).
   for (const c of ["valuation(key='p_ffo_fy1') < 12", "close > sma(50)", "VALUATION (key='x')[-1] > 3", "revaluation(1) > 0"]) {
     assert.equal(readsValuation([c]), scanReadsValuation({ groups: [{ timeframe: "1d", conditions: [c], logic: "AND" }] }), c);
@@ -285,6 +287,8 @@ function mountSite(app: express.Express) {
   // ── The valuation and performance routes (server/routes.ts, server/yieldCorr.ts) ──
   const note = (req: express.Request) => site.asked.push({ path: req.path, q: req.method === "GET" ? { ...req.query } : req.body });
   const line = (n: number, f: (i: number) => number) => days(n).map((time, i) => ({ time, value: f(i) }));
+  // The site's display-unit rule (server/routes.ts metricDisplayMult): a yield or a growth rate is stored as a decimal.
+  app.post("/api/metric-units", (req, res) => void res.json({ units: Object.fromEntries((req.body.metrics as string[]).map((m) => [m, /yield|growth/i.test(m) ? 100 : 1])) }));
   app.get("/api/pairs", (req, res) => {
     note(req);
     if (req.query.b === "NOPE") return void res.status(404).json({ error: "NOPE not found" });
@@ -1150,6 +1154,7 @@ test("metric_pair and formula_series: the site's own series for a pair or a form
   assert.deepEqual([p.history.ratio.at(-1), p.history.z.at(-1), p.history.dates.length === p.history.ratio.length], [4.85, 1.5, true]);
   const two = (await call("metric_pair", { a: "AAA", b: "AAA", metric: "P/FFO FY2", metric_b: "Dividend Yield" })).data;
   assert.deepEqual([two.metric_a, two.metric_b, "history" in two], ["P/FFO FY2", "Dividend Yield", false]);
+  assert.deepEqual([two.a, two.b, two.ratio, two.z, two.ratio_in_own_history.high], [48.5, 1000, 0.0485, 1.5, 0.0485], "each leg in the site's units (a stored 10 is a 1,000% yield), and so their ratio; z is the same either way");
   assert.match((await call("metric_pair", { a: "AAA", b: "AAA" })).error!, /two different names, or one name on two series/);
   assert.match((await call("metric_pair", { a: "AAA", b: "NOPE" })).error!, /AAA\/NOPE: NOPE not found/);
 
@@ -1157,11 +1162,17 @@ test("metric_pair and formula_series: the site's own series for a pair or a form
   const f = (await call("formula_series", { ticker: "aaa", metric: "P/FFO FY2", operator: "/", other_ticker: "bbb", other_metric: "P/FFO FY2", every: "none" })).data;
   assert.deepEqual(site.asked[0].q, { tickerA: "AAA", metricA: "P/FFO FY2", operator: "/", tickerB: "BBB", metricB: "P/FFO FY2" });
   assert.deepEqual([f.formula, f.as_of, f.value, f.days, f.in_own_history.pct, "history" in f], ["AAA P/FFO FY2 ÷ BBB P/FFO FY2", "2024-02-29", 43, 44, 98.9, false]);
+  // A yield is stored as a decimal: "minus 4" means 4 points of yield, so the route is sent 0.04 and its answer comes back in percent.
   const c = (await call("formula_series", { ticker: "AAA", metric: "Dividend Yield", operator: "-", constant: 4 })).data;
-  assert.deepEqual(site.asked[1].q, { tickerA: "AAA", metricA: "Dividend Yield", operator: "-", constant: 4 });
-  assert.deepEqual([c.formula, c.history.every, c.history.dates, c.history.values], ["AAA Dividend Yield − 4", "month", ["2024-01-31", "2024-02-29"], [26, 47]]);
-  const same = (await call("formula_series", { ticker: "AAA", metric: "P/FFO FY2", operator: "-", other_metric: "Dividend Yield" })).data;
-  assert.equal(same.formula, "AAA P/FFO FY2 − AAA Dividend Yield", "the second series on the same name unless another is given");
+  assert.deepEqual(site.asked[1].q, { tickerA: "AAA", metricA: "Dividend Yield", operator: "-", constant: 0.04 });
+  assert.deepEqual([c.formula, c.history.every, c.history.dates, c.history.values], ["AAA Dividend Yield − 4", "month", ["2024-01-31", "2024-02-29"], [2204, 4304]]);
+  const same = (await call("formula_series", { ticker: "AAA", metric: "P/FFO FY2", operator: "-", other_metric: "EV/EBITDA FY2" })).data;
+  assert.equal(same.formula, "AAA P/FFO FY2 − AAA EV/EBITDA FY2", "the second series on the same name unless another is given");
+  assert.match((await call("formula_series", { ticker: "AAA", metric: "P/FFO FY2", operator: "-", other_metric: "Dividend Yield" })).error!, /aren't in one unit .* their difference has no meaning/);
+  const per = (await call("formula_series", { ticker: "AAA", metric: "Dividend Yield", operator: "/", other_metric: "P/FFO FY2", every: "none" })).data;
+  assert.equal(per.value, 4300, "a ratio carries each side's unit: the yield in percent over the multiple");
+  const times = (await call("formula_series", { ticker: "AAA", metric: "P/FFO FY2", operator: "*", constant: 2, every: "none" })).data;
+  assert.deepEqual([site.asked.at(-1)!.q.constant, times.value], [2, 45], "a multiplier isn't in any unit");
   assert.match((await call("formula_series", { ticker: "AAA", metric: "P/FFO FY2", operator: "+" })).error!, /`other_metric` or a `constant`: one of the two/);
   assert.match((await call("formula_series", { ticker: "AAA", metric: "P/FFO FY2", operator: "+", other_metric: "x", constant: 1 })).error!, /one of the two/);
   assert.match((await call("formula_series", { ticker: "AAA", metric: "Nope", operator: "+", constant: 1 })).error!, /Metric Nope not found for AAA/);
@@ -1184,6 +1195,7 @@ test("relative_value: a name against its peer group, by the page's own premium, 
   assert.deepEqual(r.names.OFF, { note: "peer-relative failed" });
   const mean = (await call("relative_value", { tickers: ["AAA"], metric: "Dividend Yield", dimension: "sector", peers: "mean" })).data;
   assert.deepEqual([site.asked.at(-1)!.q.dimension, site.asked.at(-1)!.q.aggregation, mean.cheaper_when], ["sector", "mean", "higher"]);
+  assert.deepEqual([mean.names.AAA.value, mean.names.AAA.peers, mean.names.AAA.premium_pct], [5200, 1000, 420], "a yield in percent, as valuation_snapshot gives it; the premium is the same either way");
   assert.match((await call("relative_value", { tickers: Array.from({ length: 11 }, (_, i) => `T${i}`), metric: "x" })).error!, /at most 10 tickers a call/);
 });
 
@@ -1196,7 +1208,7 @@ test("metric_cross_section and cohort_backtest: metrics across the workbook on a
   assert.deepEqual(one.no_values, ["HELD"]);
   const three = (await call("metric_cross_section", { metrics: ["P/FFO FY2", "Dividend Yield", "close"], date: "2026-12-01", avg_days: 5, tickers: ["bbb", "OFF"] })).data;
   assert.deepEqual(site.asked[1], { path: "/api/scatter", q: { x: "P/FFO FY2", y: "Dividend Yield", z: "close", date: "2026-12-01", avgDays: "5" } });
-  assert.deepEqual([three.as_of, three.averaged_over_days, three.rows, three.not_in_workbook], ["2026-11-30", 5, [{ ticker: "BBB", name: "Beta Office Trust", subindustry: "Office REITs", "P/FFO FY2": 20, "Dividend Yield": 6, close: 2 }], ["OFF"]]);
+  assert.deepEqual([three.as_of, three.averaged_over_days, three.rows, three.not_in_workbook], ["2026-11-30", 5, [{ ticker: "BBB", name: "Beta Office Trust", subindustry: "Office REITs", "P/FFO FY2": 20, "Dividend Yield": 600, close: 2 }], ["OFF"]], "each column in the site's units");
   const two = (await call("metric_cross_section", { metrics: ["P/FFO FY2", "Dividend Yield"], basket: "My Office" })).data;
   assert.deepEqual([site.asked[2].q, two.rows.map((x: { ticker: string }) => x.ticker), Object.keys(two.rows[0])], [{ x: "P/FFO FY2", y: "Dividend Yield" }, ["AAA", "BBB"], ["ticker", "name", "subindustry", "P/FFO FY2", "Dividend Yield"]]);
   assert.match((await call("metric_cross_section", { metrics: ["close"], tickers: ["AAA"], basket: "My Office" })).error!, /tickers or a basket, not both/);

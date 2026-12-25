@@ -673,6 +673,14 @@ export function siteReadTools(k: Kit): void {
     const w = recent(pts, years), own = w.length ? ownHistory(w.map((p) => p.value), w[w.length - 1].value) : null;
     return own ? { lookback_years: years, days: own.n, from: w[0].time, pct: round(own.pct, 3), median: round(own.median), low: round(own.low), high: round(own.high) } : null;
   };
+  /** Each metric's display multiplier by the site's own rule (POST /api/metric-units): 100 for a percentage the
+   *  workbook stores as a decimal (a yield, a growth rate, a payout), else 1. The routes these tools read answer
+   *  stored values; valuation_snapshot's route answers display units, and every tool has to say the same number. */
+  const unitsOf = async (metrics: string[]): Promise<(m: string) => number> => {
+    const u = (need(await api.post("/api/metric-units", { metrics: [...new Set(metrics)] }), "the metrics' units")?.units ?? {}) as Record<string, number>;
+    return (m) => (typeof u[m] === "number" && u[m] > 0 ? u[m] : 1);
+  };
+  const scaled = (pts: Pt[], by: number): Pt[] => (by === 1 ? pts : pts.map((p) => ({ time: p.time, value: p.value * by })));
   const query = (q: Record<string, string | number | undefined>) => Object.entries(q).filter(([, v]) => v !== undefined && v !== "").map(([key, v]) => `${key}=${encodeURIComponent(String(v))}`).join("&");
   /** A group given as tickers or a saved basket; null when neither was given. */
   const groupOf = async (a: { tickers?: string[]; basket?: string }, max: number, ctx: Ctx): Promise<string[] | null> => {
@@ -700,14 +708,16 @@ export function siteReadTools(k: Kit): void {
     if (!okTicker(A) || !okTicker(B)) throw new Error("not a ticker");
     if (A === B && mB === a.metric) throw new Error("a pair needs two different names, or one name on two series");
     const r = need(await api.get(`/api/pairs?${query({ a: A, b: B, metricA: a.metric, metricB: mB, zscore: a.z_window })}`), `${A}/${B}`);
-    const ratio: Pt[] = r.ratio ?? [], zs: Pt[] = r.zScore ?? [], corr: Pt[] = r.correlation ?? [];
+    // Each leg in the site's units; the ratio of two series in different units carries both (z and the correlation don't change).
+    const unit = await unitsOf([a.metric, mB]), uA = unit(a.metric), uB = unit(mB);
+    const ratio: Pt[] = scaled(r.ratio ?? [], uA / uB), zs: Pt[] = r.zScore ?? [], corr: Pt[] = r.correlation ?? [];
     if (!ratio.length) throw new Error(`${A}/${B}: no day both carry ${mB === a.metric ? `"${a.metric}"` : `"${a.metric}" and "${mB}"`} above zero`);
     const end = <T>(xs: T[]): T | undefined => xs[xs.length - 1];
     const zAt = new Map(zs.map((p) => [p.time, p.value]));
     const hist = a.every === "none" ? null : lastOfEach(recent(ratio, a.lookback_years), a.every);
     return {
       pair: `${A}/${B}`, ...(mB === a.metric ? { metric: a.metric } : { metric_a: a.metric, metric_b: mB }), as_of: end(ratio)!.time, days: ratio.length,
-      a: round(end(r.priceA as Pt[])?.value), b: round(end(r.priceB as Pt[])?.value), ratio: round(end(ratio)!.value),
+      a: round((end(r.priceA as Pt[])?.value ?? NaN) * uA), b: round((end(r.priceB as Pt[])?.value ?? NaN) * uB), ratio: round(end(ratio)!.value),
       z: end(zs)?.time === end(ratio)!.time ? end(zs)!.value : null, correlation: end(corr)?.value ?? null, z_window_days: a.z_window,
       ratio_in_own_history: standing(ratio, a.lookback_years),
       ...(hist ? { history: { every: a.every, dates: hist.map((p) => p.time), ratio: hist.map((p) => round(p.value)), z: hist.map((p) => zAt.get(p.time) ?? null) } } : {}),
@@ -729,6 +739,7 @@ export function siteReadTools(k: Kit): void {
     annotations: { ...READ_ONLY, title: "Against its peers" },
   }, (async (a: { tickers: string[]; metric: string; dimension: string; peers: "median" | "mean"; lookback_years: number }, ctx: Ctx) => {
     const names: Record<string, unknown> = {};
+    const u = (await unitsOf([a.metric]))(a.metric);
     for (const t of tickersOf(a.tickers, 10, ctx)) {
       const r = await api.get(`/api/peer-relative?${query({ ticker: t, dimension: a.dimension, metric: a.metric, aggregation: a.peers })}`);
       if (!r.ok) { names[t] = { note: r.body?.error ?? `the site answered ${r.status}` }; continue; }
@@ -743,7 +754,7 @@ export function siteReadTools(k: Kit): void {
         continue;
       }
       names[t] = {
-        peer_group: peerClass, names_in_group: n, as_of: last.time, value: round(targetSeries[last.i]), peers: round(groupSeries[last.i]),
+        peer_group: peerClass, names_in_group: n, as_of: last.time, value: round(targetSeries[last.i]! * u), peers: round(groupSeries[last.i]! * u),
         premium_pct: round(last.value, 4), premium_in_own_history: standing(pts, a.lookback_years), ...chartUrl(d, t),
       };
     }
@@ -778,7 +789,9 @@ export function siteReadTools(k: Kit): void {
       rows = s.points ?? [];
       resolved = s.resolvedDate ?? null;
     }
-    const valuesOf = (r: Row): (number | null | undefined)[] => (metrics.length === 1 ? [r.value] : [r.x, r.y, r.z].slice(0, metrics.length));
+    const unit = await unitsOf(metrics);
+    const valuesOf = (r: Row): (number | null | undefined)[] =>
+      (metrics.length === 1 ? [r.value] : [r.x, r.y, r.z].slice(0, metrics.length)).map((v, i) => (typeof v === "number" && Number.isFinite(v) ? v * unit(metrics[i]) : v));
     const want = only ? new Set(only) : null;
     const kept = rows.filter((r) => !want || want.has(upper(r.ticker)));
     const withAny = kept.filter((r) => valuesOf(r).some((v) => typeof v === "number" && Number.isFinite(v)));
@@ -844,7 +857,15 @@ export function siteReadTools(k: Kit): void {
     if (!okTicker(A)) throw new Error("not a ticker");
     if (!!otherMetric === (a.constant !== undefined)) throw new Error("give `other_metric` or a `constant`: one of the two");
     const B = otherMetric ? (a.other_ticker?.trim() ? upper(a.other_ticker) : A) : null;
-    const pts = need(await api.post("/api/formula", { tickerA: A, metricA: a.metric, operator: a.operator, ...(B ? { tickerB: B, metricB: otherMetric } : { constant: a.constant }) }), "the formula") as Pt[];
+    // The route computes on stored values. In the site's units: a sum or difference needs both sides in one unit
+    // (a constant is given in the site's units, so it goes to the route in the stored one); a product or a ratio
+    // carries each side's unit.
+    const unit = await unitsOf(otherMetric ? [a.metric, otherMetric] : [a.metric]), uA = unit(a.metric), uB = otherMetric ? unit(otherMetric) : 1;
+    const sum = a.operator === "+" || a.operator === "-";
+    if (sum && otherMetric && uA !== uB) throw new Error(`"${a.metric}" and "${otherMetric}" aren't in one unit (one is a percentage, the other isn't): their ${a.operator === "+" ? "sum" : "difference"} has no meaning`);
+    const out = sum ? uA : a.operator === "*" ? uA * uB : uA / uB;
+    const raw = need(await api.post("/api/formula", { tickerA: A, metricA: a.metric, operator: a.operator, ...(B ? { tickerB: B, metricB: otherMetric } : { constant: sum ? a.constant! / uA : a.constant }) }), "the formula") as Pt[];
+    const pts = Array.isArray(raw) ? scaled(raw, out) : raw;
     const sign = { "+": "+", "-": "−", "*": "×", "/": "÷" }[a.operator];
     const formula = `${A} ${a.metric} ${sign} ${B ? `${B} ${otherMetric}` : a.constant}`;
     if (!Array.isArray(pts) || !pts.length) throw new Error(`${formula}: no day carries both sides`);
