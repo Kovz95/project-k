@@ -48,11 +48,11 @@ import {
   type SignalDate,
   type CategoryResult,
   type ConfigResult,
-  type RocSweepPayload,
   type RocSweepResult,
 } from "@/lib/rocSweep";
 import { createSweepPool } from "@/lib/sweepPool";
-import { loadRocWork, rocScreenFiring, firingMatches, weekdaysSince, firingFromDates, downsampleWeeklyLocal, fetchTickerPriceData, MAX_HANDOFF_SIGNALS, type FiringInfo, type FiringFilter } from "@/lib/rocEngine";
+import { ROC_DEFAULTS, rocTimeframe } from "@/lib/rocDefaults";
+import { loadRocWork, runRocItem, rocScreenFiring, firingMatches, weekdaysSince, firingFromDates, downsampleWeeklyLocal, fetchTickerPriceData, MAX_HANDOFF_SIGNALS, type FiringInfo, type FiringFilter, type RocOptimizeSettings } from "@/lib/rocEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { MaPairRankingPanel } from "@/components/MaPairRankingPanel";
 import { useUniverseRanking } from "@/lib/useUniverseRanking";
@@ -62,14 +62,13 @@ import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency } from "@/lib/useFrequency";
 import { HOURLY_BARS_PER_DAY, HOURLY_MAX_NAMES, HOURLY_PLOT_HINT, isHourlyFrequency, loadHourlyOhlc } from "@/lib/hourlyBars";
-import { getTickers, getDates, getGroupMedianByIndex } from "@/lib/dataService";
+import { getTickers, getDates } from "@/lib/dataService";
 import { filterByDateRange, fetchInputSeries } from "@/lib/optimizerInputSeries";
 import { getTickerRaw } from "@/lib/dataService";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import { defaultInputSelection } from "@/lib/optimizerInputSeries";
 import { DATE_PRESETS, createDateRangeFromPreset } from "@/lib/forwardReturns";
-import { benchmarkOnBars } from "@/lib/peerBenchmark";
 import { downsampleWeekly, mapWeeklyIndexToDaily } from "@/lib/weeklyDownsample";
 import { computeForwardProfile, summarizeSignals, computeCompositeScore } from "@/lib/forwardReturns";
 import { TARGET_RETURN_OPTIONS, RETURN_BAND_PRESETS } from "@/lib/optimizerConstants";
@@ -492,19 +491,19 @@ export default function ROCOptimizer() {
   const [inputSelection, setInputSelection] = usePersistedState("roc-input-selection", defaultInputSelection);
   const [lastFetchedAt, setLastFetchedAt] = useState<number | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [returnMode, setReturnMode] = useState<"threshold" | "band">("threshold");
-  const [targetReturn, setTargetReturn] = useState(0.05);
-  const [bandMin, setBandMin] = useState(0.03);
-  const [bandMax, setBandMax] = useState(0.07);
-  const [minHold, setMinHold] = useState(1);
+  const [returnMode, setReturnMode] = useState<"threshold" | "band">(ROC_DEFAULTS.returnMode);
+  const [targetReturn, setTargetReturn] = useState(ROC_DEFAULTS.targetReturn);
+  const [bandMin, setBandMin] = useState(ROC_DEFAULTS.bandMin);
+  const [bandMax, setBandMax] = useState(ROC_DEFAULTS.bandMax);
+  const [minHold, setMinHold] = useState(ROC_DEFAULTS.minHold);
   const [minSignals, setMinSignals] = useState(0);
-  const [returnBasis, setReturnBasis] = useState<"absolute" | "relative">("absolute");
-  const [peerLevel, setPeerLevel] = useState("subsector");
-  const [signalType, setSignalType] = useState("zero_cross");
-  const [period, setPeriod] = useState(14);
-  const [slowPeriod, setSlowPeriod] = useState(50);
-  const [threshold, setThreshold] = useState(0.05);
-  const [slopeLookback, setSlopeLookback] = useState(5);
+  const [returnBasis, setReturnBasis] = useState<"absolute" | "relative">(ROC_DEFAULTS.returnBasis);
+  const [peerLevel, setPeerLevel] = useState(ROC_DEFAULTS.peerLevel);
+  const [signalType, setSignalType] = useState(ROC_DEFAULTS.signalType);
+  const [period, setPeriod] = useState(ROC_DEFAULTS.period);
+  const [slowPeriod, setSlowPeriod] = useState(ROC_DEFAULTS.slowPeriod);
+  const [threshold, setThreshold] = useState(ROC_DEFAULTS.threshold);
+  const [slopeLookback, setSlopeLookback] = useState(ROC_DEFAULTS.slopeLookback);
   const [mode, setMode] = useState<"single" | "universe" | "pair" | "pairCombo" | "basket">("single");
   const [pairTickerA, setPairTickerA] = useState("");
   const [pairTickerB, setPairTickerB] = useState("");
@@ -527,8 +526,8 @@ export default function ROCOptimizer() {
       return next;
     });
   }, []);
-  const [datePreset, setDatePreset] = useState("10y");
-  const [dateRange, setDateRange] = useState<any>(() => createDateRangeFromPreset("10y"));
+  const [datePreset, setDatePreset] = useState(ROC_DEFAULTS.datePreset);
+  const [dateRange, setDateRange] = useState<any>(() => createDateRangeFromPreset(ROC_DEFAULTS.datePreset));
   const [sortBy, setSortBy] = useState("score");
   const [rankBy, setRankBy] = useState("composite");
   const [rankMinSignals, setRankMinSignals] = useRankMinSignals("roc-optimizer");
@@ -595,14 +594,14 @@ export default function ROCOptimizer() {
   const pinLiveTickers = useMemo(() => classFilterState.filteredTickers.map((t: any) => t.ticker), [classFilterState.filteredTickers]);
   const pinPoolTickers = useMemo(() => pinPool.map((t: any) => t.ticker), [pinPool]);
   const classFilteredTickers = pinnedUniverse;
-  const { frequency, setFrequency, frequencyUI } = useFrequency("roc", "daily", running,
+  const { frequency, setFrequency, frequencyUI } = useFrequency("roc", ROC_DEFAULTS.frequency, running,
     // Pair modes run on daily bars only (the engine forces it) — offer only what runs. Hourly
     // bars (lib/hourlyBars) for single names on price: no combined basket, no metric input.
     mode === "pair" || mode === "pairCombo" ? ["daily"]
       : (mode === "basket" && basketMode === "combined") || inputMetricOf(inputSelection) ? undefined
       : ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily", "hourly"]);
   const hourlyRun = isHourlyFrequency(frequency);
-  const timeframeMode = frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
+  const timeframeMode = rocTimeframe(frequency);
 
   useEffect(() => {
     getTickers().then((t) => {
@@ -709,187 +708,18 @@ export default function ROCOptimizer() {
     // A metric switch mid-run bumps inputRunRef (M5): this run's rows are then stale.
     const flush = () => { if (runToken === inputRunRef.current) setResults(slots.filter((r): r is TickerResult => r != null)); };
 
+    // The page's state the run reads (lib/rocEngine RocOptimizeSettings); each name's run is runRocItem.
+    const runSettings: RocOptimizeSettings = {
+      mode, pairTickerA, pairTickerB, hourlyRun, dateRange, inputSelection, timeframeMode, frequency: frequency as string, returnBasis, peerLevel,
+      signalType, returnMode, bandMin, bandMax, targetReturn, minHold,
+    };
     const runItem = async (i: number) => {
-      const ticker = tickersToRun[i];
-      const legA = mode === "pairCombo" ? ticker.pairA : pairTickerA;
-      const legB = mode === "pairCombo" ? ticker.pairB : pairTickerB;
-
       try {
-        let closes: number[], highs: number[], lows: number[];
-        let volumes: number[] | null = null;
-        let priceDates: string[];
-        let globalIndexMap: number[];
-        let px: number[] | null = null; // metric input (M5): daily traded price aligned with closes
-
-        if (hourlyRun) {
-          // Hourly path (lib/hourlyBars): the name's adjusted 60-minute bars, labelled "YYYY-MM-DD HH:MM".
-          if (combinedBasket || mode === "pair" || mode === "pairCombo") return;
-          const h = await loadHourlyOhlc(ticker.ticker, dateRange);
-          if (!h || h.closes.length < 700) return;
-          closes = h.closes; highs = h.highs; lows = h.lows; volumes = h.volumes; priceDates = h.labels;
-          const dateIdxMap = new Map(dates.map((d, j) => [d, j] as const));
-          globalIndexMap = h.sessionDates.map((d) => dateIdxMap.get(d) ?? -1);
-        } else if (mode === "pair" || mode === "pairCombo") {
-          const ratio = await getYahooPairsRatio(legA, legB, dates);
-          if (!ratio || ratio.indices.length < 252) return;
-          const idxMap = new Map<number, number>();
-          for (let j = 0; j < ratio.indices.length; j++) idxMap.set(ratio.indices[j], ratio.prices[j]);
-          const validIdxs: number[] = [];
-          for (let j = 0; j < dates.length; j++) if (idxMap.has(j)) validIdxs.push(j);
-          if (validIdxs.length < 252) return;
-          closes = validIdxs.map((j) => idxMap.get(j)!);
-          priceDates = validIdxs.map((j) => dates[j]);
-          globalIndexMap = validIdxs;
-          highs = closes.slice();
-          lows = closes.slice();
-        } else {
-          const priceData = combinedBasket
-            ? await getBasketOhlc(combinedBasket, dateRange)
-            : await fetchTickerPriceData(ticker.ticker, dates, dateRange, inputSelection);
-          if (!priceData || priceData.closes.length < 252) return;
-          closes = priceData.closes;
-          priceDates = priceData.priceDates;
-          highs =
-            priceData.highs.length === closes.length ? priceData.highs : closes.slice();
-          lows = priceData.lows.length === closes.length ? priceData.lows : closes.slice();
-          volumes = priceData.volumes ?? null;
-          px = !combinedBasket ? ((priceData as any).priceCloses ?? null) : null;
-          const dateIdxMap = new Map<string, number>();
-          for (let j = 0; j < dates.length; j++) dateIdxMap.set(dates[j], j);
-          globalIndexMap = priceDates.map((d) => dateIdxMap.get(d) ?? -1);
-        }
-
-        const effectiveFreq =
-          mode === "pair" || mode === "pairCombo" ? "daily" : timeframeMode;
-        const downsampled = downsampleWeekly(
-          {
-            dates: priceDates,
-            highs,
-            lows,
-            closes,
-            adjCloses: closes,
-            volumes: volumes ?? undefined,
-          },
-          effectiveFreq
-        );
-        const rawCloses = closes;
-        const minBars = effectiveFreq === "weekly" ? 52 : effectiveFreq === "monthly" ? 24 : 252;
-        if (downsampled.closes.length < minBars) return;
-
-        let workingCloses: number[];
-        let workingDates: string[];
-        let weeklyData: { prices: number[]; weekIndex: number[] } | null = null;
-
-        if (effectiveFreq === "weekly" || effectiveFreq === "monthly") {
-          workingCloses = downsampled.closes;
-          workingDates = downsampled.dates;
-        } else if (frequency.endsWith("_on_daily")) {
-          workingCloses = closes;
-          workingDates = priceDates;
-          weeklyData = downsampleWeeklyLocal(closes, priceDates, frequency === "monthly_on_daily" ? "monthly" : undefined);
-          if (weeklyData.prices.length < (frequency === "monthly_on_daily" ? 24 : 60)) return;
-        } else {
-          workingCloses = closes;
-          workingDates = priceDates;
-        }
-
-        const barMultiplier = effectiveFreq === "monthly" ? 21 : effectiveFreq === "weekly" || frequency === "weekly" ? 5 : 1;
-
-        // Two axes: `benchmarkSeries` on the working bars (the price context), `benchmarkBase` on rawCloses' daily
-        // bars, which the sweep reads forward returns on in every frequency (lib/peerBenchmark).
-        let benchmarkSeries: number[] | null = null;
-        let benchmarkBase: number[] | null = null;
-        // The peer median is daily — hourly runs stay absolute.
-        if (returnBasis === "relative" && ticker[peerLevel] && !hourlyRun) {
-          try {
-            const peerMedian = await getGroupMedianByIndex(peerLevel, ticker[peerLevel], ticker.ticker, "median");
-            benchmarkBase = benchmarkOnBars(peerMedian, globalIndexMap);
-            const peerMapped = globalIndexMap.map((gi) => {
-              if (gi < 0) return NaN;
-              const v = peerMedian[gi];
-              return Number.isFinite(v) ? v : NaN;
-            });
-            if (frequency === "weekly" || frequency === "monthly") {
-              const wl: number[] = [];
-              let lastWk = "";
-              let lastVal = NaN;
-              let started = false;
-              for (let j = 0; j < peerMapped.length; j++) {
-                const wk = frequency === "monthly" ? (priceDates[j] || "").slice(0, 7) : (() => {
-                  const dt = new Date(priceDates[j] + "T00:00:00Z");
-                  if (isNaN(dt.getTime())) return priceDates[j];
-                  const thu = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate()));
-                  thu.setUTCDate(thu.getUTCDate() + 4 - (thu.getUTCDay() || 7));
-                  const jan1 = new Date(Date.UTC(thu.getUTCFullYear(), 0, 1));
-                  const wn = Math.ceil(((thu.getTime() - jan1.getTime()) / 864e5 + 1) / 7);
-                  return `${thu.getUTCFullYear()}-W${String(wn).padStart(2, "0")}`;
-                })();
-                if (wk !== lastWk) {
-                  if (started) wl.push(lastVal);
-                  lastWk = wk;
-                  started = true;
-                }
-                if (Number.isFinite(peerMapped[j])) lastVal = peerMapped[j];
-              }
-              if (started) wl.push(lastVal);
-              benchmarkSeries = wl;
-            } else {
-              benchmarkSeries = peerMapped;
-            }
-            if (benchmarkSeries) {
-              let lastFinite = NaN;
-              for (let j = 0; j < benchmarkSeries.length; j++) {
-                if (Number.isFinite(benchmarkSeries[j])) lastFinite = benchmarkSeries[j];
-                else benchmarkSeries[j] = lastFinite;
-              }
-            }
-          } catch {
-            benchmarkSeries = null;
-            benchmarkBase = null;
-          }
-        }
-
-        const payload: RocSweepPayload = {
-          workingCloses, workingDates, rawCloses, downsampled, weeklyData, benchmarkSeries, benchmarkBase,
-          effectiveFreq, frequency: frequency as string, barMultiplier, signalType,
-          returnMode, bandMin, bandMax, targetReturn, minHold,
-          ...(px ? { priceCloses: px } : {}), // outcomes on price (M5), rawCloses' daily axis
-          ...(hourlyRun ? { barsPerDay: HOURLY_BARS_PER_DAY } : {}),
-        };
-        const sweep = await sweepPool.run<RocSweepResult>(
-          { type: "run", payload },
-          () => runRocSweep(payload),
-        );
-        if (!sweep) return;
-        const { configs: allConfigs, bestCategoryKey, bestScore: sweepBestScore,
-          currentSignal, currentROCByPeriod, currentSlowROCByPeriod } = sweep;
-
-        const pxWork = px && (effectiveFreq === "weekly" || effectiveFreq === "monthly")
-          ? (downsampled.dailyIndexMap as number[]).map((j) => (px as number[])[j]) : px;
-        const priceContext = {
-          prices: pxWork ?? workingCloses,
-          highs: (effectiveFreq === "weekly" || effectiveFreq === "monthly") ? downsampled.highs : highs,
-          lows: (effectiveFreq === "weekly" || effectiveFreq === "monthly") ? downsampled.lows : lows,
-          volumes: (effectiveFreq === "weekly" || effectiveFreq === "monthly") ? (downsampled.volumes ?? null) : volumes,
-          dates: workingDates,
-          globalIndices: globalIndexMap,
-          benchmarkPrices: benchmarkSeries,
-          mode: mode === "pair" || mode === "pairCombo" ? "pair" : "single",
-          pairLegA: mode === "pair" || mode === "pairCombo" ? legA : undefined,
-          pairLegB: mode === "pair" || mode === "pairCombo" ? legB : undefined,
-        };
-
-        slots[i] = {
-          ticker: ticker.ticker,
-          name: ticker.name,
-          configs: allConfigs,
-          bestCategory: SIGNAL_META[bestCategoryKey]?.label ?? bestCategoryKey,
-          bestScore: sweepBestScore,
-          currentSignal,
-          currentROCByPeriod,
-          currentSlowROCByPeriod,
-          priceContext,
-        };
+        const row = await runRocItem(tickersToRun[i], runSettings, {
+          dates, combinedBasket,
+          sweep: (payload) => sweepPool.run<RocSweepResult>({ type: "run", payload }, () => runRocSweep(payload)),
+        });
+        if (row) slots[i] = row;
       } catch {} finally {
         completed++;
         setProgress({ current: completed, total: tickersToRun.length });

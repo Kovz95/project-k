@@ -115,15 +115,10 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `nightly_hits` | `/api/alerts/hits`, `/api/alerts` | what the Nightly Screens found, run by run, with the Inbox's own filters; marks nothing read |
 | `macro_regimes` | `/api/performance/regimes` | names' returns in each state of a macro regime (a page preset, or a driver read by direction, level or percentile), today's state, luck, what followed a state's start |
 | `run_screen` | `/api/alerts`, `POST /api/alerts/:id/try`, `POST /api/alerts/try`, `GET /api/alerts/try/:key` | one screen run now by its page's code, everything that passes; saves and posts nothing |
-| `ma_cross` | `POST /api/alerts/try` (`research-ma-cross`), `GET /api/alerts/try/:key` | the MA Crossover optimizer run on names: each name's best configurations and what followed their signals |
-| `rsi_regime` | `POST /api/alerts/try` (`research-rsi-regime`), `GET /api/alerts/try/:key` | the RSI Regime optimizer run on names: each name's best RSI configurations, what followed each zone or crossing, and where the RSI stands today |
-| `oscillators` | `POST /api/alerts/try` (`research-oscillators`), `GET /api/alerts/try/:key` | the Oscillators optimizer run on names, Stochastic or EWO: each name's best configurations, what followed their buy and sell signals, and the oscillator today |
-| `pair_rank` | `POST /api/alerts/try` (`research-pair-rank`), `GET /api/alerts/try/:key` | Pair Rank run on names: every pair judged by a preset or the page's judges, a ranking 1…N with each name's pairs won and lost, the strongest calls, within groups or across bar sizes |
-| `pair_rank_validate` | `POST /api/alerts/try` (`research-pair-rank-validate`), `GET /api/alerts/try/:key` | Pair Rank's walk-forward on names: each past rebalance date's ranking held to the returns that followed (IC, quintile spread, the pair book), each member judge alone, the fitted weights, one preset or all |
-| `pair_correlation` | `POST /api/alerts/try` (`research-correlation-pair`), `GET /api/alerts/try/:key` | Correlation's Pairwise tab on two series: correlation (Pearson, Spearman, R², beta, alpha, adjusted for autocorrelation), the rolling correlation and beta, the strongest leads and lags, stationarity and cointegration, and the four timeframes at one window |
-| `correlation_matrix` | `POST /api/alerts/try` (`research-correlation-matrix`), `GET /api/alerts/try/:key` | Correlation's Matrix tab on a group: every pair's correlation, the most and least correlated pairs, each name's average, and the page's clusters with HRP weights |
-| `dislocation_scan` | `POST /api/alerts/try` (`research-correlation-dislocation`), `GET /api/alerts/try/:key` | Correlation's Dislocations tab on a group: pairs whose correlation has come apart from their normal (or names from their peers), ranked, with each timeframe's reading and the page's suggestion |
-| `analogs` | `POST /api/alerts/try` (`research-analogs`), `GET /api/alerts/try/:key` | the Analogs page on a name or a pair's ratio: past bars whose readings matched today's on each condition, as episodes, and what followed at each horizon against an ordinary day, the luck test, the page's one-line reading, split by a macro regime |
+| `research_pages` | none: `shared/mcpCoverage.json` and `server/mcp/researchTools.ts` | the Research hub's pages, the verbs each has and the tool that runs each; with a page, what its Optimize sweeps and its own settings with their defaults |
+| `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC): each name's best configurations, what followed their signals, and where the name stands today |
+| `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
+| `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
 | `alert_history` | `audit-actions.getDashboardStatsFromServer`, `getTriggerCountByDayFromServer`, `getAlertHistory`, `alert-actions.getTopTriggeredAlerts`, `alert-history-actions.getTriggerHistoryByTicker` | the dashboard's counts and fires a day, a stock's fires, an alert's checks |
 | `alert_monitoring` | `scheduler-actions.getSchedulerStatus`, `getExchangeSchedule`, `audit-actions.getPerformanceMetrics`, `getFailedPriceData`, `getAuditLog` | whether the checker ran: the scheduler's state, the checks and their errors, the alerts whose prices failed, each exchange's last run |
@@ -265,7 +260,36 @@ With `viz:write`:
   here is the one the page would draw. Without names it lists the presets and drivers and asks the site nothing.
   The route answers every workbook name; the tool keeps the names asked for and only the states that can occur.
   Not in it: two regimes crossed, the walk-forward check of the rank, the sensitivity grid.
-- **`ma_cross`** (2026-12-25) is the first Research page run for the connector. Research's optimizers compute in
+- **`research_optimize` and `research_pages`** (2026-12-25) are the Research hub's tools: one set for every page,
+  not a tool a page (`docs/mcp-full-app-plan.md`, B2). They took the place of `ma_cross`, `rsi_regime` and
+  `oscillators`, whose runs, settings and answers they keep, and added the ROC optimizer.
+  - `server/mcp/researchTools.ts` holds one entry a page (`OPTIMIZE`): the kind of its run in the worker, its own
+    settings as a strict object whose defaults are the page's defaults module, how they become the page's run
+    settings, and how a row is answered. `research_optimize` takes `page`, the names, what every run is asked
+    (`frequency`, `period`, `target_return_pct`: left out, each is that page's own default) and `settings`, held to
+    the page's object: a setting or a choice the page doesn't have is refused with the page's settings named,
+    never dropped.
+  - `research_pages` lists the hub's pages and verbs from `shared/mcpCoverage.json` (which tool runs each, or that
+    none does yet), and a page's settings from its entry's own object: default, choices and a line each. Nothing
+    is written twice. `mcp.test.ts` holds the pages `OPTIMIZE` runs to the ones the coverage list gives
+    `research_optimize`, and every kind to one the worker has.
+  - A page joins with: a defaults module the page's state reads, its run in `server/alerts/research.ts`, an entry
+    in `OPTIMIZE`, and tests in `research-run` (the real engine) and `mcp.test.ts`.
+- **ROC** (2026-12-25) is the fourth Research page, and the second whose run had to move.
+  - The page's per-name Optimize run was written inside its component. It is `runRocItem` in
+    `client/src/lib/rocEngine.ts` now, with only its exits changed (a skipped name is null, the row is returned, the
+    sweep is handed in), and the page calls it on its own worker pool. Before the old block went, the two were run
+    against each other on 500 inputs (five frequencies, both bases, the five signal types, threshold and band
+    returns, two minimum holds, two date ranges, names with and without peers, too little history, no prices): the
+    same answer each time. The settings are `client/src/lib/rocDefaults.ts`, which the page's state reads.
+  - One signal type a run, as on the page: `zero_cross`, `threshold_cross`, `threshold_reversion`,
+    `fast_slow_cross`, `slope_curvature`. The sweep leaves out a configuration with under three signals.
+  - `now` is the page's: its reading on the name's best configuration, with the rate of change over that
+    configuration's period (and its slow period on a fast/slow run), in percent.
+  - The ROC page's minimum hold opens at 1 bar, MA Cross's at 0: each run takes its own page's.
+  - Not in it: pairs, combined baskets, a metric as the input, the W/D and M/D and hourly frequencies, Grid Search,
+    Evaluate and Screen.
+- **MA Cross** (2026-12-25, first as `ma_cross`) was the first Research page run for the connector. Research's optimizers compute in
   the browser, so there was no route: `server/alerts/research.ts` runs a page's own per-name code in the Nightly
   Screens' worker, through a try (below), and the try answers the page's rows (`data`) in place of hits.
   - The spec is the page's run settings: `client/src/lib/maCrossDefaults.ts`, which the page's own state reads
@@ -288,10 +312,10 @@ With `viz:write`:
     high, low) stays the name's own. The benchmark is on the daily bars the returns are read on, also for weekly
     and monthly signals (`lib/peerBenchmark`). A name with no peer in the workbook's sub-sector is listed in
     `no_peer_group`: its returns are its own.
-  - The worker runs one try at a time. A tool that starts one while another holds it (a second `ma_cross` or
+  - The worker runs one try at a time. A tool that starts one while another holds it (a second `research_optimize` or
     `run_screen` call, or the nightly run) waits its turn within the same looks, and gives the site's refusal
     only if they run out.
-- **`rsi_regime`** (2026-12-25) is the second Research page: `research-rsi-regime` runs `runRsiRegimeItem` and
+- **RSI Regime** (2026-12-25, first as `rsi_regime`) is the second Research page: `research-rsi-regime` runs `runRsiRegimeItem` and
   `runRsiRegimeSweep`, the page's own, on `client/src/lib/rsiRegimeDefaults.ts`, which the page's state reads too.
   - `signals`: `zone` (a signal is the RSI entering one of five zones) or `transition` (its crossing of the
     oversold or overbought level, in or out). Each side says which way the page reads it (`reads`); a side with no
@@ -300,7 +324,7 @@ With `viz:write`:
   - Not in it: pairs, a metric as the input series, the hourly frequencies, Evaluate and Screen.
   - The page opened with 10Y lit and a range from 2000 to today, so a first run read every bar there was until a
     preset was pressed. It opens on the lit preset's range now.
-- **`oscillators`** (2026-12-25) is the third Research page, and the first whose sweep had to move.
+- **Oscillators** (2026-12-25, first as `oscillators`) is the third Research page, and the first whose sweep had to move.
   - The page's Stochastic sweep was written inside its component. It is `runStochSweep` in
     `client/src/lib/oscillatorsRun.ts` now, line for line, and the page calls it; the settings, grids and labels are
     in `oscillatorsDefaults.ts` and `oscillatorsRun.ts`. Before the move the page's block and the module were run
@@ -461,6 +485,20 @@ With `viz:write`:
   does.
 - An answer over 100,000 characters is refused with a note to ask for less (Claude takes about 150,000).
 - A tool call has 240 seconds on Claude's side; the loopback call gives up at 200.
+
+- **A chart saved to open** (`save_chart`, `list_charts`, `delete_chart`; `mcp-full-app-plan.md` A1). The chart is
+  one of Charts' own saved charts (the My Charts menu, `/api/custom-charts`), never a workspace: opening a workspace
+  reloads the app with every page it doesn't carry at its defaults.
+  - Its state is built in the Nightly Screens' worker (`research-chart-state` → `client/src/lib/savedChart.ts`):
+    a view's layout (`lib/chartViewLayout.ts`), each indicator read by Open in Charts' rule
+    (`viz/condition-indicators.ts`) and put on the price pane by the hand-off's apply (`lib/handoffApply.ts`, the
+    loop `ChartArea` runs). The server's own thread reads only its defaults (`lib/savedChartDefaults.ts`).
+  - Before the worker is asked, the tool loads the name's bars at the chart's bar size (`barsOn`) and has the
+    engine compute each call on the bars it will be drawn on (`…_weekly` on weekly bars). A call the engine
+    refuses, a test in place of a call, and a valuation as a line are refused, and nothing is saved.
+  - A chart of that name is kept unless `replace: true` (Charts' own `/update`, the name as it was).
+    `delete_chart` deletes one chart, by id or exact name.
+  - `list_charts` reads each chart from the state Charts saved (`savedChartSummary`): a chart made by hand too.
 
 A new tool that changes something goes behind `viz:write` (registered with `writes`, so it is left out without the
 scope and can't be a job), and the consent page (`consentPage`) has to name what it does: the box is the person's

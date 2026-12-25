@@ -6,7 +6,8 @@
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { finishRuleForDates, formingCount } from "@shared/formingPeriod";
 import { getBasketOhlc } from "@/lib/basketOhlc";
-import { type GridCombo, type CategoryResult } from "@/lib/rocSweep";
+import { type GridCombo, type CategoryResult, type RocSweepPayload, type RocSweepResult } from "@/lib/rocSweep";
+import { SIGNAL_META } from "@/lib/rocSignalDetect";
 import { getGroupMedianByIndex } from "@/lib/dataService";
 import { filterByDateRange, fetchInputSeries } from "@/lib/optimizerInputSeries";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
@@ -15,7 +16,7 @@ import { defaultInputSelection } from "@/lib/optimizerInputSeries";
 import { downsampleWeekly } from "@/lib/weeklyDownsample";
 import { benchmarkOnBars } from "@/lib/peerBenchmark";
 import { isMetricInput, loadSignalSeries } from "@/lib/signalSeries";
-import { isHourlyFrequency, loadHourlyOhlc } from "@/lib/hourlyBars";
+import { HOURLY_BARS_PER_DAY, isHourlyFrequency, loadHourlyOhlc } from "@/lib/hourlyBars";
 
 // ── Research → Charts / Screen-this-config hand-offs (docs §8.2/§8.3) ──
 // ROC result rows already carry dated signals (CategoryResult.signalDates,
@@ -304,6 +305,209 @@ export async function loadRocWork(
           }
         }
     return { workingCloses, workingDates, rawCloses, downsampled, weeklyData, benchmarkSeries, benchmarkBase, effectiveFreq, ...(priceCloses ? { priceCloses } : {}) };
+  } catch {
+    return null;
+  }
+}
+
+// ── Optimize: one name's row ────────────────────────────────────────────────
+// The page's Optimize run for one name (pages/ROCOptimizer.tsx runOptimize's runItem), moved out as it stood
+// (2026-12-25) so the page and the connector's research run (server/alerts/research.ts) run the same code. Only
+// its exits changed: a name the page skipped is null, its row is returned, and the sweep is handed in (the page's
+// worker pool, or the sweep itself on a server thread).
+
+/** The page's state an Optimize run reads. */
+export interface RocOptimizeSettings {
+  mode: string; pairTickerA: string; pairTickerB: string; hourlyRun: boolean; dateRange: any; inputSelection: any;
+  timeframeMode: string; frequency: string; returnBasis: string; peerLevel: string; signalType: string;
+  returnMode: string; bandMin: number; bandMax: number; targetReturn: number; minHold: number;
+}
+
+/** One name's optimizer row, or null where the page skips it (too little history, no prices, a failed load). */
+export async function runRocItem(
+  ticker: any,
+  s: RocOptimizeSettings,
+  ctx: { dates: string[]; combinedBasket: any; sweep: (payload: RocSweepPayload) => Promise<RocSweepResult | null | undefined> },
+): Promise<any | null> {
+  const { mode, pairTickerA, pairTickerB, hourlyRun, dateRange, inputSelection, timeframeMode, frequency, returnBasis, peerLevel,
+    signalType, returnMode, bandMin, bandMax, targetReturn, minHold } = s;
+  const { dates, combinedBasket } = ctx;
+  const legA = mode === "pairCombo" ? ticker.pairA : pairTickerA;
+  const legB = mode === "pairCombo" ? ticker.pairB : pairTickerB;
+
+  try {
+    let closes: number[], highs: number[], lows: number[];
+    let volumes: number[] | null = null;
+    let priceDates: string[];
+    let globalIndexMap: number[];
+    let px: number[] | null = null; // metric input (M5): daily traded price aligned with closes
+
+    if (hourlyRun) {
+      // Hourly path (lib/hourlyBars): the name's adjusted 60-minute bars, labelled "YYYY-MM-DD HH:MM".
+      if (combinedBasket || mode === "pair" || mode === "pairCombo") return null;
+      const h = await loadHourlyOhlc(ticker.ticker, dateRange);
+      if (!h || h.closes.length < 700) return null;
+      closes = h.closes; highs = h.highs; lows = h.lows; volumes = h.volumes; priceDates = h.labels;
+      const dateIdxMap = new Map(dates.map((d, j) => [d, j] as const));
+      globalIndexMap = h.sessionDates.map((d) => dateIdxMap.get(d) ?? -1);
+    } else if (mode === "pair" || mode === "pairCombo") {
+      const ratio = await getYahooPairsRatio(legA, legB, dates);
+      if (!ratio || ratio.indices.length < 252) return null;
+      const idxMap = new Map<number, number>();
+      for (let j = 0; j < ratio.indices.length; j++) idxMap.set(ratio.indices[j], ratio.prices[j]);
+      const validIdxs: number[] = [];
+      for (let j = 0; j < dates.length; j++) if (idxMap.has(j)) validIdxs.push(j);
+      if (validIdxs.length < 252) return null;
+      closes = validIdxs.map((j) => idxMap.get(j)!);
+      priceDates = validIdxs.map((j) => dates[j]);
+      globalIndexMap = validIdxs;
+      highs = closes.slice();
+      lows = closes.slice();
+    } else {
+      const priceData = combinedBasket
+        ? await getBasketOhlc(combinedBasket, dateRange)
+        : await fetchTickerPriceData(ticker.ticker, dates, dateRange, inputSelection);
+      if (!priceData || priceData.closes.length < 252) return null;
+      closes = priceData.closes;
+      priceDates = priceData.priceDates;
+      highs =
+        priceData.highs.length === closes.length ? priceData.highs : closes.slice();
+      lows = priceData.lows.length === closes.length ? priceData.lows : closes.slice();
+      volumes = priceData.volumes ?? null;
+      px = !combinedBasket ? ((priceData as any).priceCloses ?? null) : null;
+      const dateIdxMap = new Map<string, number>();
+      for (let j = 0; j < dates.length; j++) dateIdxMap.set(dates[j], j);
+      globalIndexMap = priceDates.map((d) => dateIdxMap.get(d) ?? -1);
+    }
+
+    const effectiveFreq =
+      mode === "pair" || mode === "pairCombo" ? "daily" : timeframeMode;
+    const downsampled = downsampleWeekly(
+      {
+        dates: priceDates,
+        highs,
+        lows,
+        closes,
+        adjCloses: closes,
+        volumes: volumes ?? undefined,
+      },
+      effectiveFreq
+    );
+    const rawCloses = closes;
+    const minBars = effectiveFreq === "weekly" ? 52 : effectiveFreq === "monthly" ? 24 : 252;
+    if (downsampled.closes.length < minBars) return null;
+
+    let workingCloses: number[];
+    let workingDates: string[];
+    let weeklyData: { prices: number[]; weekIndex: number[] } | null = null;
+
+    if (effectiveFreq === "weekly" || effectiveFreq === "monthly") {
+      workingCloses = downsampled.closes;
+      workingDates = downsampled.dates;
+    } else if (frequency.endsWith("_on_daily")) {
+      workingCloses = closes;
+      workingDates = priceDates;
+      weeklyData = downsampleWeeklyLocal(closes, priceDates, frequency === "monthly_on_daily" ? "monthly" : undefined);
+      if (weeklyData.prices.length < (frequency === "monthly_on_daily" ? 24 : 60)) return null;
+    } else {
+      workingCloses = closes;
+      workingDates = priceDates;
+    }
+
+    const barMultiplier = effectiveFreq === "monthly" ? 21 : effectiveFreq === "weekly" || frequency === "weekly" ? 5 : 1;
+
+    // Two axes: `benchmarkSeries` on the working bars (the price context), `benchmarkBase` on rawCloses' daily
+    // bars, which the sweep reads forward returns on in every frequency (lib/peerBenchmark).
+    let benchmarkSeries: number[] | null = null;
+    let benchmarkBase: number[] | null = null;
+    // The peer median is daily — hourly runs stay absolute.
+    if (returnBasis === "relative" && ticker[peerLevel] && !hourlyRun) {
+      try {
+        const peerMedian = await getGroupMedianByIndex(peerLevel, ticker[peerLevel], ticker.ticker, "median");
+        benchmarkBase = benchmarkOnBars(peerMedian, globalIndexMap);
+        const peerMapped = globalIndexMap.map((gi) => {
+          if (gi < 0) return NaN;
+          const v = peerMedian[gi];
+          return Number.isFinite(v) ? v : NaN;
+        });
+        if (frequency === "weekly" || frequency === "monthly") {
+          const wl: number[] = [];
+          let lastWk = "";
+          let lastVal = NaN;
+          let started = false;
+          for (let j = 0; j < peerMapped.length; j++) {
+            const wk = frequency === "monthly" ? (priceDates[j] || "").slice(0, 7) : (() => {
+              const dt = new Date(priceDates[j] + "T00:00:00Z");
+              if (isNaN(dt.getTime())) return priceDates[j];
+              const thu = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate()));
+              thu.setUTCDate(thu.getUTCDate() + 4 - (thu.getUTCDay() || 7));
+              const jan1 = new Date(Date.UTC(thu.getUTCFullYear(), 0, 1));
+              const wn = Math.ceil(((thu.getTime() - jan1.getTime()) / 864e5 + 1) / 7);
+              return `${thu.getUTCFullYear()}-W${String(wn).padStart(2, "0")}`;
+            })();
+            if (wk !== lastWk) {
+              if (started) wl.push(lastVal);
+              lastWk = wk;
+              started = true;
+            }
+            if (Number.isFinite(peerMapped[j])) lastVal = peerMapped[j];
+          }
+          if (started) wl.push(lastVal);
+          benchmarkSeries = wl;
+        } else {
+          benchmarkSeries = peerMapped;
+        }
+        if (benchmarkSeries) {
+          let lastFinite = NaN;
+          for (let j = 0; j < benchmarkSeries.length; j++) {
+            if (Number.isFinite(benchmarkSeries[j])) lastFinite = benchmarkSeries[j];
+            else benchmarkSeries[j] = lastFinite;
+          }
+        }
+      } catch {
+        benchmarkSeries = null;
+        benchmarkBase = null;
+      }
+    }
+
+    const payload: RocSweepPayload = {
+      workingCloses, workingDates, rawCloses, downsampled, weeklyData, benchmarkSeries, benchmarkBase,
+      effectiveFreq, frequency: frequency as string, barMultiplier, signalType,
+      returnMode, bandMin, bandMax, targetReturn, minHold,
+      ...(px ? { priceCloses: px } : {}), // outcomes on price (M5), rawCloses' daily axis
+      ...(hourlyRun ? { barsPerDay: HOURLY_BARS_PER_DAY } : {}),
+    };
+    const sweep = await ctx.sweep(payload);
+    if (!sweep) return null;
+    const { configs: allConfigs, bestCategoryKey, bestScore: sweepBestScore,
+      currentSignal, currentROCByPeriod, currentSlowROCByPeriod } = sweep;
+
+    const pxWork = px && (effectiveFreq === "weekly" || effectiveFreq === "monthly")
+      ? (downsampled.dailyIndexMap as number[]).map((j) => (px as number[])[j]) : px;
+    const priceContext = {
+      prices: pxWork ?? workingCloses,
+      highs: (effectiveFreq === "weekly" || effectiveFreq === "monthly") ? downsampled.highs : highs,
+      lows: (effectiveFreq === "weekly" || effectiveFreq === "monthly") ? downsampled.lows : lows,
+      volumes: (effectiveFreq === "weekly" || effectiveFreq === "monthly") ? (downsampled.volumes ?? null) : volumes,
+      dates: workingDates,
+      globalIndices: globalIndexMap,
+      benchmarkPrices: benchmarkSeries,
+      mode: mode === "pair" || mode === "pairCombo" ? "pair" : "single",
+      pairLegA: mode === "pair" || mode === "pairCombo" ? legA : undefined,
+      pairLegB: mode === "pair" || mode === "pairCombo" ? legB : undefined,
+    };
+
+    return {
+      ticker: ticker.ticker,
+      name: ticker.name,
+      configs: allConfigs,
+      bestCategory: SIGNAL_META[bestCategoryKey]?.label ?? bestCategoryKey,
+      bestScore: sweepBestScore,
+      currentSignal,
+      currentROCByPeriod,
+      currentSlowROCByPeriod,
+      priceContext,
+    };
   } catch {
     return null;
   }

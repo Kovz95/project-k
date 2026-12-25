@@ -119,6 +119,7 @@ jobs:
           npx tsx scripts/auth.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/mcp.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/mcp-coverage.test.ts
+          npx tsx --tsconfig tsconfig.json --test scripts/saved-chart.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/research-run.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/page-runs.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/forward-returns.test.ts

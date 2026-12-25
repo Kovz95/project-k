@@ -1,0 +1,130 @@
+// A chart saved for the connector (lib/savedChart.ts, docs/mcp-full-app-plan.md A1) is one of Charts' own saved charts,
+// built by Charts' own code. This holds that:
+//   - its fields are the ones Charts saves for a chart, and the ones Charts reads when it opens one;
+//   - its panes and series are a view's, by the rules the page's own loader uses (lib/chartViewLayout);
+//   - its indicators go on by the hand-off's apply (lib/handoffApply), which is the loop Charts runs, and come back
+//     through the functions Charts' indicator panel reads them with;
+//   - the worker's run answers the builder's own answer.
+// npx tsx --tsconfig tsconfig.json --test scripts/saved-chart.test.ts
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { buildSavedChart, SAVED_CHART_DEFAULTS, SAVED_CHART_HA_SMOOTH, SAVED_CHART_TYPES, type SavedChartSpec } from "../client/src/lib/savedChart";
+import { CHART_CONFIG_DEFAULTS, LAYOUT_DEFAULT, PRICE_METRIC, viewLayout } from "../client/src/lib/chartViewLayout";
+import { applyHandoffIndicators } from "../client/src/lib/handoffApply";
+import { HA_SMOOTH_TYPES, type HandoffIndicator } from "../client/src/lib/chartIndicatorHandoff";
+import { getInstances } from "../client/src/lib/indicatorInstances";
+import { getMaLines, MA_KEYS } from "../client/src/lib/maLines";
+import { getSeriesColor } from "../client/src/lib/chartColors";
+import { RESEARCH } from "../server/alerts/research";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const read = (p: string) => fs.readFileSync(path.join(ROOT, p), "utf8");
+const spec = (over: Partial<SavedChartSpec> = {}): SavedChartSpec => ({ ...SAVED_CHART_DEFAULTS, ticker: "AAA", ...over });
+
+test("a saved chart has the fields Charts saves for one, and Charts reads no other", () => {
+  const dash = read("client/src/pages/Dashboard.tsx");
+  const snapshot = /const buildCustomChartSnapshot = useCallback\(\(\) => \(\{([\s\S]*?)\}\), \[\]\);/.exec(dash)?.[1] ?? "";
+  const saved = [...snapshot.matchAll(/^\s*(\w+):/gm)].map((m) => m[1]).sort();
+  assert.deepEqual(saved, ["activeTicker", "chartConfig", "indicatorsMap", "layoutMode", "panes", "plottedSeries"], "what Charts writes");
+  assert.deepEqual(Object.keys(buildSavedChart(spec()).state).sort(), saved);
+  const load = dash.slice(dash.indexOf("const handleLoadCustomChart = useCallback"), dash.indexOf("// Exit custom-chart mode"));
+  const readBack = [...new Set([...load.matchAll(/\bstate\.(\w+)/g)].map((m) => m[1]))].sort();
+  assert.deepEqual(readBack, saved, "what Charts reads when it opens a saved chart");
+});
+
+test("the panes and series are a view's: the page's loader and the builder read one set of rules", () => {
+  const dash = read("client/src/pages/Dashboard.tsx");
+  const loader = dash.slice(dash.indexOf("const loadViewForTicker = useCallback("), dash.indexOf("// Compared stocks go below the preset's panes."));
+  for (const rule of ["viewPaneLabel(tName, r.metric)", "viewSeriesId(ticker, r.metric, nextSeriesSeq++)", "viewSeriesLabel(tName, r.metric)", "getSeriesColor(r.idx)"]) assert.ok(loader.includes(rule), `loadViewForTicker uses ${rule}`);
+  assert.match(dash, /useState<ChartConfig>\(\{ \.\.\.CHART_CONFIG_DEFAULTS \}\)/);
+  assert.match(dash, /useState<GridLayout>\(LAYOUT_DEFAULT\)/);
+
+  const { state } = buildSavedChart(spec({ metrics: [PRICE_METRIC, "P/FFO FY2"] }));
+  assert.deepEqual(state.panes, [{ id: 1, label: "AAA \u2014 Price", ticker: "AAA" }, { id: 2, label: "AAA \u2014 P/FFO FY2", ticker: "AAA" }]);
+  assert.deepEqual(state.plottedSeries, [
+    { id: "AAA:close:1", ticker: "AAA", metric: "close", color: getSeriesColor(0), paneIndex: 1, data: [], visible: true, label: "AAA - close" },
+    { id: "AAA:P/FFO FY2:2", ticker: "AAA", metric: "P/FFO FY2", color: getSeriesColor(1), paneIndex: 2, data: [], visible: true, label: "AAA - P/FFO FY2" },
+  ], "no data: Charts fetches it on load, as for a chart it saved itself (stripRefetchableData)");
+  assert.deepEqual(viewLayout("AAA", "AAA", [PRICE_METRIC, "P/FFO FY2"]), { panes: state.panes, series: state.plottedSeries });
+  assert.deepEqual([state.activeTicker, state.layoutMode, state.chartConfig, state.indicatorsMap], ["AAA", LAYOUT_DEFAULT, CHART_CONFIG_DEFAULTS, {}], "asked for nothing more: a fresh Charts page's own settings");
+});
+
+test("the chart asked for in the plan: Heikin-Ashi with the 200- and 50-day averages", () => {
+  const built = buildSavedChart(spec({ expressions: ["sma(200)", "sma(50)"], switches: { heikinAshi: true } }));
+  const ind = built.state.indicatorsMap[1];
+  assert.deepEqual(ind, { heikinAshi: true, sma: [200, 50], maLines: { sma: [{ p: 200 }, { p: 50 }] } });
+  assert.deepEqual([built.drawn, built.engine, built.omitted, built.valuations], [["Heikin-Ashi", "SMA 200", "SMA 50"], [], [], []]);
+  // As Charts' indicator panel reads them back.
+  assert.deepEqual(getMaLines(ind, "sma"), [{ p: 200, f: "chart" }, { p: 50, f: "chart" }]);
+  assert.deepEqual(MA_KEYS.filter((k) => getMaLines(ind, k).length), ["sma"]);
+});
+
+test("each kind of indicator is kept as Charts keeps one added by hand", () => {
+  const built = buildSavedChart(spec({
+    frequency: "weekly", chartType: "line", showVolume: true, log: true,
+    expressions: ["ema(21)", "rsi(14)", "macd(12, 26, 9)", "bbands(20, 2)", "sma(10)_monthly", "mfi(14)", "stoch(14, 3)"],
+    switches: { heikinAshi: { smooth: "EMA", period: 5 }, vwap: true, fibLevels: true, autoTrendlines: true },
+  }));
+  const ind = built.state.indicatorsMap[1];
+  assert.deepEqual(built.state.chartConfig, { ...CHART_CONFIG_DEFAULTS, chartType: "line", showVolume: true, frequency: "weekly" });
+  assert.equal(built.state.panes[0].log, true);
+  assert.deepEqual([ind.heikinAshi, ind.vwap, ind.fibLevels, ind.autoTrendlines], [{ type: "EMA", period: 5 }, true, true, true]);
+  assert.deepEqual([getMaLines(ind, "ema"), getMaLines(ind, "sma")], [[{ p: 21, f: "chart" }], [{ p: 10, f: "monthly" }]], "an average on coarser bars than the chart's");
+  assert.deepEqual(getInstances(ind, "rsi"), [{ iid: "i1", params: { period: 14 } }]);
+  assert.deepEqual(getInstances(ind, "macd"), [{ iid: "i1", params: { fast: 12, slow: 26, signal: 9 } }]);
+  assert.deepEqual(getInstances(ind, "bollinger"), [{ iid: "i1", params: { period: 20, mult: 2 } }]);
+  assert.deepEqual(getInstances(ind, "mfi"), [{ iid: "i1", params: { period: 14 } }], "one of the engine's own indicators, Charts' since the one indicator library");
+  // What Charts has no indicator of its own for is the engine's line: the Alert indicator, the call as written.
+  assert.deepEqual(getInstances(ind, "alertexpr"), [{ iid: "i1", params: {}, text: { expr: "stoch(14, 3)" } }]);
+  assert.deepEqual(built.engine, ["stoch(14, 3)"]);
+  assert.deepEqual(built.drawn, ["Heikin-Ashi EMA 5", "VWAP", "Fibonacci", "Trendlines v2", "EMA 21", "rsi 14", "macd 12/26/9", "bollinger 20/2", "SMA 10M", "mfi 14", "Alert stoch(14, 3)"]);
+  // The same thing asked twice is there once.
+  assert.deepEqual(buildSavedChart(spec({ expressions: ["sma(50)", "sma(50)", "rsi(14)", "rsi(14)"] })).drawn, ["SMA 50", "rsi 14"]);
+});
+
+test("what a chart can't be: no price pane, and a valuation as a line", () => {
+  assert.throws(() => buildSavedChart(spec({ metrics: ["P/FFO FY2"] })), /first pane is the price/);
+  assert.throws(() => buildSavedChart(spec({ ticker: " " })), /needs a ticker/);
+  const v = buildSavedChart(spec({ expressions: ["valuation(key='p_ffo_fy1')"] }));
+  assert.deepEqual([v.valuations, v.drawn, v.state.indicatorsMap], [["p_ffo_fy1"], [], {}], "named, and not drawn: save_chart refuses it and asks for a pane");
+});
+
+test("the apply is the loop Charts runs for a hand-off, and Charts runs it from there", () => {
+  const area = read("client/src/components/ChartArea.tsx");
+  const effect = area.slice(area.indexOf("// ── Research → Charts indicator hand-off"), area.indexOf("// Per-frequency view of series/OHLC/vertical-line props."));
+  assert.match(effect, /applyHandoffIndicators\(indicatorsMapRef\.current\[target\.id\] \?\? \{\}, handoff\.indicators,/);
+  assert.ok(!/setMaLines\(|setInstances\(|flagSetting\(/.test(effect), "no second copy of the loop in the page");
+  const pane = read("client/src/components/ChartPane.tsx");
+  assert.match(pane, /export \{ indicatorPeriods, getMaLines, setMaLines, MA_KEYS, type MaFreqOpt, type MaLine, type MaKey \} from "@\/lib\/maLines";/);
+  assert.ok(!/^export function (getMaLines|setMaLines|indicatorPeriods)\b/m.test(pane), "ChartPane has no copy of the moving-average helpers");
+
+  // Onto a pane that already has indicators: added beside them, and one already there isn't added twice.
+  const start = applyHandoffIndicators({}, [{ kind: "ma", maType: "sma", period: 50 }, { kind: "builtin", key: "rsi", params: { period: 14 } }]).ind;
+  const more: HandoffIndicator[] = [
+    { kind: "ma", maType: "sma", period: 50 }, { kind: "ma", maType: "sma", period: 50, freq: "weekly" }, { kind: "ma", maType: "nope", period: 5 }, { kind: "ma", maType: "ema", period: 0 },
+    { kind: "builtin", key: "rsi", params: { period: 14 } }, { kind: "builtin", key: "rsi", params: { period: 21 } },
+    { kind: "registry", id: "alertexpr", params: {}, text: { expr: "zscore(rsi(14), lookback=20)" } },
+    { kind: "flag", field: "vwap", freq: "weekly" }, { kind: "fractalLines", n: 12, timeframe: "weekly" }, { kind: "autoTrendlines", pivotPeriod: 10 },
+  ];
+  const { ind, applied, labels } = applyHandoffIndicators(start, more);
+  assert.deepEqual(labels, ["SMA 50", "SMA 50W", "rsi 14", "rsi 21", "Alert zscore(rsi(14), lookback=20)", "Fractal TL n12 W", "Trendlines v2"], "an unknown average, a zero period and a switch on weekly bars are left out");
+  assert.equal(applied, labels.length);
+  assert.deepEqual(getMaLines(ind, "sma"), [{ p: 50, f: "chart" }, { p: 50, f: "weekly" }]);
+  assert.deepEqual(getInstances(ind, "rsi").map((i) => i.params.period), [14, 21]);
+  assert.deepEqual([ind.fractalLines, ind.autoTrendlines, ind.autoTrendlineCfg, ind.vwap], [{ n: 12, timeframe: "weekly" }, true, { pivotPeriod: 10 }, undefined]);
+  assert.deepEqual(start, applyHandoffIndicators({}, [{ kind: "ma", maType: "sma", period: 50 }, { kind: "builtin", key: "rsi", params: { period: 14 } }]).ind, "the pane handed in isn't changed");
+});
+
+test("the choices offered are Charts' own, and the worker's run is the builder", async () => {
+  assert.deepEqual([...SAVED_CHART_HA_SMOOTH], HA_SMOOTH_TYPES.filter((t) => t !== "none"));
+  assert.ok((SAVED_CHART_TYPES as readonly string[]).includes(CHART_CONFIG_DEFAULTS.chartType));
+  assert.deepEqual(SAVED_CHART_DEFAULTS, { metrics: [PRICE_METRIC], frequency: "daily", chartType: CHART_CONFIG_DEFAULTS.chartType, showVolume: CHART_CONFIG_DEFAULTS.showVolume, log: false, expressions: [], switches: {} });
+  const s = spec({ expressions: ["sma(200)", "rsi(14)"], switches: { heikinAshi: true } });
+  assert.deepEqual(await RESEARCH["research-chart-state"](s), buildSavedChart(s));
+  // The connector reads the defaults on the server's own thread: that module brings none of the builder's with it.
+  const defaults = read("client/src/lib/savedChartDefaults.ts");
+  assert.deepEqual([...defaults.matchAll(/^import (type )?.* from "([^"]+)";$/gm)].filter((m) => !m[1]).map((m) => m[2]), ["@/lib/chartViewLayout"]);
+});

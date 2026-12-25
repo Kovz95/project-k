@@ -15,14 +15,13 @@ import { planeBacktest, PLANE_BT_Q, type PlaneBacktestData } from "@/lib/planeBa
 import { appendLog, diffBook, normalizeLog, normalizeSnapshots, seedLog, sortSnapshots, type BookLogEntry, type HistBook, type HistPosition } from "@/lib/bookHistory";
 import { TAG_KEY_RE, tagKeyIndex, tagKeysBy } from "@/lib/tickerTagsCore";
 import { TREND_TEMPLATE_DEFAULTS, type TrendFrame, type TrendTemplateParams } from "@/lib/trendTemplate";
-import { MA_CROSS_DEFAULTS, MA_CROSS_PRESETS, MA_TYPES, maCrossTimeframe } from "@/lib/maCrossDefaults";
-import { RSI_REGIME_DEFAULTS, RSI_SIGNAL_MODES, rsiRegimeResample } from "@/lib/rsiRegimeDefaults";
-import { OSCILLATORS_DEFAULTS, OSC_FAMILIES, STOCH_SIGNAL_MODES } from "@/lib/oscillatorsDefaults";
-import { FORWARD_HORIZONS } from "@/lib/forwardReturns";
+import { getMaLines, MA_KEYS } from "@/lib/maLines";
+import { PRICE_METRIC } from "@/lib/chartViewLayout";
+import { SAVED_CHART_DEFAULTS, SAVED_CHART_FREQUENCIES, SAVED_CHART_HA_SMOOTH, SAVED_CHART_TYPES, type SavedChartSpec } from "@/lib/savedChartDefaults";
+import type { BuiltSavedChart } from "@/lib/savedChart";
 import { AFTER_H, AFTER_LABEL, DRIVERS, REGIME_PRESETS, driverOf, normalizeSpec as normalizeRegimeSpec, specLabel, stateNames, type DriverId } from "@shared/macroRegimes";
 import { Timeframe } from "../stockAlerts/gen/price/v1/price";
-import type { Api, ApiAnswer, Ctx, OwnHistory, ToolDef, ToolDeps } from "./tools";
-import type { PageRunKit } from "./pageTools";
+import type { Api, ApiAnswer, Bars, Ctx, OwnHistory, ToolDef, ToolDeps } from "./tools";
 
 /** What tools.ts lends: its `tool` (which registers one) and the helpers its own tools use. */
 export interface Kit {
@@ -44,6 +43,9 @@ export interface Kit {
   cheaperWhen: (metric: string) => "lower" | "higher" | null;
   seriesNote: (metric: string) => string | null;
   chartUrl: (d: ToolDeps, ticker: string) => { chart?: string };
+  /** A name's bars on a timeframe, as price_bars and indicator_readings read them (tools.ts barsOn): throws for a name
+   *  the site has no prices for. */
+  barsOn: (ticker: string, timeframe: "hourly" | "daily" | "weekly" | "monthly") => Promise<{ bars: Bars }>;
   READ_ONLY: Record<string, unknown>;
   /** How long a job's call to the site may take (tools.ts JOB_CALL_MS). */
   JOB_CALL_MS: number;
@@ -213,7 +215,87 @@ export function changeBook(stored: unknown, c: BookChange, today: string, now: n
 
 // ─── The tools that read ─────────────────────────────────────────────────────────────────────────────────────────
 
-export function siteReadTools(k: Kit): PageRunKit {
+// ─── Charts' saved charts (My Charts) ────────────────────────────────────────
+
+/** A saved chart as the site's store answers it (server/storage.ts custom_charts). */
+export interface SavedChartRow { id: number; name: string; state: string | Record<string, any>; dataMode?: string; updated_at?: string; updatedAt?: string }
+
+const onBarsOf = (f?: string) => (f === "weekly" || f === "monthly" ? ` ${f}` : "");
+/** The indicators on one pane of a saved chart, by name, read from the state Charts saved for it (ActiveIndicators). */
+function paneIndicatorNames(ind: Record<string, any> | null | undefined): string[] {
+  if (!ind || typeof ind !== "object") return [];
+  const out: string[] = [];
+  if (ind.heikinAshi) out.push(typeof ind.heikinAshi === "object" ? `Heikin-Ashi ${ind.heikinAshi.type} ${ind.heikinAshi.period}` : "Heikin-Ashi");
+  for (const key of MA_KEYS) for (const l of getMaLines(ind, key)) out.push(`${key.toUpperCase()} ${l.p}${onBarsOf(l.f)}`);
+  const instances = (ind.instances ?? {}) as Record<string, { params?: Record<string, number | number[]>; text?: Record<string, string>; freq?: string }[]>;
+  for (const [key, list] of Object.entries(instances)) {
+    for (const i of list ?? []) {
+      const values = Object.values(i.params ?? {}).flat();
+      out.push(`${i.text?.expr?.trim() || `${key}${values.length ? `(${values.join(", ")})` : ""}`}${onBarsOf(i.freq)}`);
+    }
+  }
+  // Set before a chart's indicators were kept one by one: only that it is on.
+  for (const key of ["rsi", "macd", "atr", "roc", "stochastic", "obv", "bollinger"]) if (ind[key] && !instances[key]?.length) out.push(key);
+  for (const [key, st] of Object.entries((ind.registry ?? {}) as Record<string, { enabled?: boolean }>)) if (st?.enabled && !instances[key]?.length) out.push(key);
+  for (const [field, label] of [["vwap", "VWAP"], ["fibLevels", "Fibonacci"], ["autoTrendlines", "Trendlines v2"], ["fractalLines", "Fractal Trendlines"], ["srLevels", "S/R levels"]] as const) if (ind[field]) out.push(label);
+  const overlays = Array.isArray(ind.indicatorOverlays) ? ind.indicatorOverlays.length : 0;
+  if (overlays) out.push(`${overlays} line${overlays === 1 ? "" : "s"} drawn on an indicator`);
+  return out;
+}
+
+/** A saved chart as Charts' My Charts menu knows it: its name, ticker and bar size, what each pane plots and the
+ *  indicators on it, read from the state the page saved (pages/Dashboard.tsx buildCustomChartSnapshot). */
+export function savedChartSummary(c: SavedChartRow): Record<string, unknown> & { name: string; ticker: string | null } {
+  let s: Record<string, any> | null = null;
+  try { const raw = typeof c.state === "string" ? JSON.parse(c.state) : c.state; s = raw && typeof raw === "object" ? raw : null; } catch { /* unreadable: listed by name */ }
+  const series = (Array.isArray(s?.plottedSeries) ? s!.plottedSeries : []) as { paneIndex?: number; metric?: string; ticker?: string }[];
+  const main = typeof s?.activeTicker === "string" ? s.activeTicker : null;
+  const panes = ((Array.isArray(s?.panes) ? s!.panes : []) as { id: number }[]).map((p) => {
+    const plots = series.filter((x) => x.paneIndex === p.id).map((x) => `${x.ticker && x.ticker !== main ? `${x.ticker} ` : ""}${x.metric === PRICE_METRIC ? "price" : x.metric ?? "?"}`);
+    const indicators = paneIndicatorNames(s?.indicatorsMap?.[p.id]);
+    return { plots, ...(indicators.length ? { indicators } : {}) };
+  });
+  return {
+    id: c.id, name: c.name, ticker: main, timeframe: s?.chartConfig?.frequency ?? "daily", panes,
+    ...(c.dataMode && c.dataMode !== "bloomberg" ? { data_source: c.dataMode } : {}), updated: c.updated_at ?? c.updatedAt ?? null,
+  };
+}
+
+/** Runs in the Nightly Screens' worker, through a try (server/alerts/tryRun.ts): run_screen, the Research runner and
+ *  save_chart share these. */
+export function tryKit(k: Kit) {
+  const { d, api, need, seg } = k;
+  /** How long run_screen waits on a try in one call: under Claude's 240 s as a tool call, the whole run as a job. */
+  const TRY_WAIT_MS = 180_000, TRY_WAIT_JOB_MS = 14 * 60_000, TRY_LOOK_MS = 2000;
+  /** A try's looks, one every two seconds: three minutes as a call, fourteen as a job. Waiting to start and waiting
+   *  for the answer spend the same looks, so a call is never longer than that. */
+  const looksFor = (ctx: Ctx) => ({ left: (ctx.big ? TRY_WAIT_JOB_MS : TRY_WAIT_MS) / TRY_LOOK_MS });
+  const look = () => (d.pause ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(TRY_LOOK_MS);
+  /** Starts a try. The worker runs one thing at a time (server/alerts/tryRun.ts), so while another try or the
+   *  nightly run holds it (409, in these words) this waits its turn; if the looks run out, the site's refusal stands. */
+  const BUSY = /is being tried|screens are running now/;
+  const startTry = async (path: string, body: unknown, looks: { left: number }, what: string): Promise<any> => {
+    let a = await api.post(path, body);
+    for (; !a.ok && a.status === 409 && BUSY.test(String(a.body?.error ?? "")) && looks.left > 0; looks.left--) { await look(); a = await api.post(path, body); }
+    return need(a, what);
+  };
+  /** Starts (or reads) a try and waits on it as run_screen does: a fixed number of looks, then "running". */
+  const tryRun = async (screenId: string, spec: unknown, fresh: boolean, ctx: Ctx): Promise<Record<string, any>> => {
+    const looks = looksFor(ctx);
+    let t = (await startTry("/api/alerts/try", { screenId, spec, fresh }, looks, "starting the run") as { try?: Record<string, any> }).try;
+    const path = t ? `/api/alerts/try/${seg(t.key)}` : "";
+    for (; t?.status === "running" && looks.left > 0; looks.left--) {
+      await look();
+      t = need(await api.get(path), "the run").try as Record<string, any> | undefined;
+    }
+    if (!t) throw new Error("the site lost the run (a deploy restarts it): call again");
+    if (t.status === "failed") throw new Error(`the run failed after ${Math.round(t.ms / 1000)} s: ${t.error ?? "no reason given"}`);
+    return t;
+  };
+  return { looksFor, look, startTry, tryRun };
+}
+
+export function siteReadTools(k: Kit): void {
   const { tool, d, api, sa, need, round, upper, okTicker, seg, tickersOf, alertSymbols, workbook, basket, trailing, ownHistory, cheaperWhen, seriesNote, chartUrl, READ_ONLY, JOB_CALL_MS, TF, SCAN_TF } = k;
   const today = () => d.today?.() ?? marketDay();
 
@@ -1273,20 +1355,8 @@ export function siteReadTools(k: Kit): PageRunKit {
     };
   }));
 
-  /** How long run_screen waits on a try in one call: under Claude's 240 s as a tool call, the whole run as a job. */
-  const TRY_WAIT_MS = 180_000, TRY_WAIT_JOB_MS = 14 * 60_000, TRY_LOOK_MS = 2000;
-  /** A try's looks, one every two seconds: three minutes as a call, fourteen as a job. Waiting to start and waiting
-   *  for the answer spend the same looks, so a call is never longer than that. */
-  const looksFor = (ctx: Ctx) => ({ left: (ctx.big ? TRY_WAIT_JOB_MS : TRY_WAIT_MS) / TRY_LOOK_MS });
-  const look = () => (d.pause ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(TRY_LOOK_MS);
-  /** Starts a try. The worker runs one thing at a time (server/alerts/tryRun.ts), so while another try or the
-   *  nightly run holds it (409, in these words) this waits its turn; if the looks run out, the site's refusal stands. */
-  const BUSY = /is being tried|screens are running now/;
-  const startTry = async (path: string, body: unknown, looks: { left: number }, what: string): Promise<any> => {
-    let a = await api.post(path, body);
-    for (; !a.ok && a.status === 409 && BUSY.test(String(a.body?.error ?? "")) && looks.left > 0; looks.left--) { await look(); a = await api.post(path, body); }
-    return need(a, what);
-  };
+  const { looksFor, look, startTry, tryRun } = tryKit(k);
+
   tool("run_screen", {
     title: "Run a screen now",
     description: [
@@ -1356,189 +1426,7 @@ export function siteReadTools(k: Kit): PageRunKit {
     };
   }));
 
-  // ── The Research runner (docs/mcp-tools-sweep-plan.md §4): a Research page's own engine, run in the screens'
-  // worker through a try (server/alerts/research.ts), its settings the page's own defaults. ──
-
-  /** Starts (or reads) a try and waits on it as run_screen does: a fixed number of looks, then "running". */
-  const tryRun = async (screenId: string, spec: unknown, fresh: boolean, ctx: Ctx): Promise<Record<string, any>> => {
-    const looks = looksFor(ctx);
-    let t = (await startTry("/api/alerts/try", { screenId, spec, fresh }, looks, "starting the run") as { try?: Record<string, any> }).try;
-    const path = t ? `/api/alerts/try/${seg(t.key)}` : "";
-    for (; t?.status === "running" && looks.left > 0; looks.left--) {
-      await look();
-      t = need(await api.get(path), "the run").try as Record<string, any> | undefined;
-    }
-    if (!t) throw new Error("the site lost the run (a deploy restarts it): call again");
-    if (t.status === "failed") throw new Error(`the run failed after ${Math.round(t.ms / 1000)} s: ${t.error ?? "no reason given"}`);
-    return t;
-  };
-  const pct = (v: unknown, sig = 4) => (typeof v === "number" && Number.isFinite(v) ? round(v * 100, sig) : null);
-  /** One side of a configuration as a research run answers it (server/alerts/research.ts sideOf: fractions, one a
-   *  horizon), in percent: the statistics at the score's best horizon, and with `horizons` all six. A side that
-   *  says which way it reads (`direction`) carries it as `reads`. */
-  const sideOut = (s: Record<string, any>, horizons: boolean) => {
-    const sum = s.summary ?? {}, h = s.bestHorizon as string | null;
-    return {
-      side: s.label, ...(s.direction ? { reads: s.direction } : {}), signals: s.signals, score: round(s.score, 3),
-      ...(s.signals && h ? { best_horizon: h, reached_target_pct: pct(sum.hitRate?.[h], 3), average_return_pct: pct(sum.avgReturn?.[h]), median_return_pct: pct(sum.medianReturn?.[h]), went_its_way_pct: pct(sum.winRate?.[h], 3) } : {}),
-      ...(horizons && s.signals ? { horizons: Object.fromEntries(FORWARD_HORIZONS.map(({ label }) => [label, { reached_target_pct: pct(sum.hitRate?.[label], 3), average_return_pct: pct(sum.avgReturn?.[label]), median_return_pct: pct(sum.medianReturn?.[label]), went_its_way_pct: pct(sum.winRate?.[label], 3), average_high_pct: pct(sum.avgPeak?.[label]), average_low_pct: pct(sum.avgTrough?.[label]) }])) } : {}),
-    };
-  };
-  const RESEARCH_CAUTION = "the best of many configurations on one name's own past: a score on few signals is an anecdote";
-
-  tool("ma_cross", {
-    title: "MA crossover backtest",
-    description: [
-      "The MA Crossover optimizer (Research › MA Cross) run on names given, by the page's own code: every configuration swept over each name's own prices, and what followed its signals. `signal: crossover` is a fast average (10, 20, 50) crossing a slow one (50, 100, 200); `price_cross` is the price crossing one average (2 to 200 bars). `ma_types` is the page's `all` (every type, about a thousand configurations a name) or one type, e.g. SMA.",
-      "It answers each name's best configurations by the page's 0–100 score, each with its cross up and cross down: signals, and at the score's best horizon the share that reached the target at any point, the average and median return to its end and the share that went the signal's way (`horizons: true`: all six). Returns are in percent: a cross down is a sell signal, so its target is a fall. `now` is the signal today.",
-      "`basis: relative` takes the median of the name's workbook peers (its sub-sector) off each return to a horizon's end; the target and the path stay the name's own.",
-      "The best of many configurations is picked after the fact. If it answers `running`, call again with the same arguments.",
-    ].join(" "),
-    inputSchema: {
-      tickers: z.array(z.string()).max(400).optional(), list: z.string().max(120).optional(),
-      signal: z.enum(["crossover", "price_cross"]).default("crossover"), ma_types: z.enum(["all", ...MA_TYPES]).default(MA_CROSS_DEFAULTS.maScope as "all"),
-      frequency: z.enum(["daily", "weekly", "monthly"]).default(MA_CROSS_DEFAULTS.frequency as "daily"), period: z.enum(MA_CROSS_PRESETS).default(MA_CROSS_DEFAULTS.datePreset as "10y"),
-      target_return_pct: z.number().min(0.1).max(200).default(MA_CROSS_DEFAULTS.targetReturn * 100), min_hold_bars: z.number().int().min(0).max(250).default(MA_CROSS_DEFAULTS.minHold),
-      basis: z.enum(["absolute", "relative"]).default(MA_CROSS_DEFAULTS.returnBasis),
-      top: z.number().int().min(1).max(20).default(3), horizons: z.boolean().default(false), fresh: z.boolean().default(false),
-    },
-    annotations: { ...READ_ONLY, title: "MA crossover backtest" },
-  }, (async (a: {
-    tickers?: string[]; list?: string; signal: "crossover" | "price_cross"; ma_types: string; frequency: "daily" | "weekly" | "monthly"; period: string;
-    target_return_pct: number; min_hold_bars: number; basis: "absolute" | "relative"; top: number; horizons: boolean; fresh: boolean;
-  }, ctx: Ctx) => {
-    if (!!a.list === !!a.tickers?.length) throw new Error("give tickers or a saved list, one of the two");
-    const names = k.tickersOf(a.list ? (await k.basket(api, a.list)).tickers : a.tickers!, 40, ctx);
-    const book = new Map((await workbook(api)).map((n) => [upper(n.ticker), n]));
-    // The page's run list: a workbook name with its classification (the relative basis reads its peers), any other by its symbol.
-    const metas = names.map((t) => book.get(t) ?? { ticker: t, name: t });
-    // pages/MACrossoverOptimizer.tsx runOptimizer: the page's state, here its defaults (lib/maCrossDefaults) with what was asked.
-    const D = MA_CROSS_DEFAULTS;
-    const settings = {
-      mode: "basket", pairTickerA: "", pairTickerB: "", timeframeMode: maCrossTimeframe(a.frequency), frequency: a.frequency,
-      returnBasis: a.basis, peerLevel: D.peerLevel, scopeTypes: a.ma_types === "all" ? [...MA_TYPES] : [a.ma_types],
-      signalType: a.signal, signalFamily: D.signalFamily, framaFC: D.framaFC, framaSC: D.framaSC, t3Vf: D.t3Vf, almaOffset: D.almaOffset, almaSigma: D.almaSigma,
-      slopeLookback: D.slopeLookback, indicatorSource: D.indicatorSource, indicatorSourcePeriod: D.indicatorSourcePeriod, maType: D.maType, legA: D.legA, legB: D.legB,
-      returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: a.target_return_pct / 100, minHold: a.min_hold_bars,
-    };
-    const t = await tryRun("research-ma-cross", { list: metas, settings, datePreset: a.period, top: a.top }, a.fresh, ctx);
-    const asked = { names: names.length, signal: a.signal, ma_types: a.ma_types, frequency: a.frequency, period: a.period, target_return_pct: a.target_return_pct, min_hold_bars: a.min_hold_bars, basis: a.basis };
-    if (t.status === "running") return { asked, running: true, seconds_so_far: Math.round(t.ms / 1000), note: "still running, and it carries on: call ma_cross again with the same arguments to read it (or start_job, which waits)" };
-    const rows = ((t.data as { rows?: Record<string, any>[] })?.rows ?? []);
-    const side = (x: Record<string, any>) => sideOut(x, a.horizons);
-    const done = rows.filter((r) => !r.none);
-    return {
-      asked, data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.partial ? { partial: true } : {}), ...(t.note ? { note: t.note } : {}),
-      rows: done.map((r) => ({
-        ticker: r.ticker, bars: r.bars, from: r.from, to: r.to, configurations_swept: r.swept,
-        best: (r.configs as Record<string, any>[]).map((c) => ({ configuration: c.label, score: round(c.score, 3), now: c.now ?? null, sides: (c.sides as Record<string, any>[]).map(side) })),
-      })),
-      ...(rows.some((r) => r.none) ? { too_little_history: rows.filter((r) => r.none).map((r) => r.ticker) } : {}),
-      // Asked for the relative basis, but the name has no peer group in the workbook: its returns are its own.
-      ...(done.some((r) => r.peers === false) ? { no_peer_group: done.filter((r) => r.peers === false).map((r) => r.ticker) } : {}),
-      caution: RESEARCH_CAUTION,
-    };
-  }));
-
-  tool("rsi_regime", {
-    title: "RSI regime backtest",
-    description: [
-      "The RSI Regime optimizer (Research › RSI Regime) run on names given, by the page's own code: RSI periods 7, 14 and 21 against oversold levels 20 to 35 and overbought levels 65 to 80, 48 configurations swept over each name's own prices, and what followed their signals.",
-      "`signals: zone` (the page's default) reads the RSI entering each of five zones (oversold, neutral low, neutral, neutral high, overbought); `transition` reads it crossing the oversold or overbought level, into it and out of it.",
-      "It answers each name's best configurations by the page's 0–100 score, each with its sides: signals, and at the score's best horizon the share that reached the target at any point, the average and median return to its end and the share that went the side's way (`horizons: true`: all six). `reads` is the way a side is read: `sell` means its target is a fall. `now` is the RSI and where it stands today, on the name's best configuration. Returns are the price's own, in percent.",
-      "The best of many configurations is picked after the fact. If it answers `running`, call again with the same arguments.",
-    ].join(" "),
-    inputSchema: {
-      tickers: z.array(z.string()).max(400).optional(), list: z.string().max(120).optional(),
-      signals: z.enum(RSI_SIGNAL_MODES).default(RSI_REGIME_DEFAULTS.signalMode as "zone"),
-      frequency: z.enum(["daily", "weekly", "monthly"]).default(RSI_REGIME_DEFAULTS.frequency as "daily"), period: z.enum(MA_CROSS_PRESETS).default(RSI_REGIME_DEFAULTS.datePreset as "10y"),
-      target_return_pct: z.number().min(0.1).max(200).default(RSI_REGIME_DEFAULTS.targetReturn * 100),
-      top: z.number().int().min(1).max(20).default(3), horizons: z.boolean().default(false), fresh: z.boolean().default(false),
-    },
-    annotations: { ...READ_ONLY, title: "RSI regime backtest" },
-  }, (async (a: {
-    tickers?: string[]; list?: string; signals: "zone" | "transition"; frequency: "daily" | "weekly" | "monthly"; period: string; target_return_pct: number; top: number; horizons: boolean; fresh: boolean;
-  }, ctx: Ctx) => {
-    if (!!a.list === !!a.tickers?.length) throw new Error("give tickers or a saved list, one of the two");
-    const names = k.tickersOf(a.list ? (await k.basket(api, a.list)).tickers : a.tickers!, 40, ctx);
-    const book = new Map((await workbook(api)).map((n) => [upper(n.ticker), n]));
-    const metas = names.map((t) => book.get(t) ?? { ticker: t, name: t });
-    // pages/RSIRegimeOptimizer.tsx handleRunOptimizer: the page's state, here its defaults (lib/rsiRegimeDefaults) with what was asked.
-    const D = RSI_REGIME_DEFAULTS;
-    const settings = {
-      runMode: "basket", pairTickerA: "", pairTickerB: "", frequency: a.frequency, resampleMode: rsiRegimeResample(a.frequency),
-      returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: a.target_return_pct / 100, runSignalMode: a.signals,
-    };
-    const t = await tryRun("research-rsi-regime", { list: metas, settings, datePreset: a.period, top: a.top }, a.fresh, ctx);
-    const asked = { names: names.length, signals: a.signals, frequency: a.frequency, period: a.period, target_return_pct: a.target_return_pct };
-    if (t.status === "running") return { asked, running: true, seconds_so_far: Math.round(t.ms / 1000), note: "still running, and it carries on: call rsi_regime again with the same arguments to read it (or start_job, which waits)" };
-    const rows = ((t.data as { rows?: Record<string, any>[] })?.rows ?? []);
-    const done = rows.filter((r) => !r.none);
-    return {
-      asked, data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.partial ? { partial: true } : {}), ...(t.note ? { note: t.note } : {}),
-      rows: done.map((r) => ({
-        ticker: r.ticker, bars: r.bars, from: r.from, to: r.to, configurations_swept: r.swept,
-        now: { configuration: r.now?.config ?? null, rsi: round(r.now?.rsi, 4), reading: r.now?.signal ?? null },
-        // A side with no signal in the window says nothing: left out, the rest in the page's order.
-        best: (r.configs as Record<string, any>[]).map((c) => ({ configuration: c.label, score: round(c.score, 3), sides: (c.sides as Record<string, any>[]).filter((x) => x.signals > 0).map((x) => sideOut(x, a.horizons)) })),
-      })),
-      ...(rows.some((r) => r.none) ? { too_little_history: rows.filter((r) => r.none).map((r) => r.ticker) } : {}),
-      caution: RESEARCH_CAUTION,
-    };
-  }));
-
-  tool("oscillators", {
-    title: "Stochastic / EWO backtest",
-    description: [
-      "The Oscillators optimizer (Research › Oscillators) run on names given, by the page's own code. `family: stoch` is the slow Stochastic: periods 5, 14, 21, %K smoothing 1, 3, 5, %D smoothing 3, 5, oversold 15 to 25, overbought 75 to 85, 162 configurations a name. `family: ewo` is the Elliott Wave Oscillator: fast 2 to 100 against slow 4 to 200 with six thresholds, about 22,000 a name (four seconds each).",
-      "`stoch_signals`: `cross_out_of_band` is %K crossing up through oversold (buy) or down through overbought (sell); `k_crosses_d_in_zone` is %K crossing %D while both sit in the zone. `close_only` reads the Stochastic on closes alone.",
-      "It answers each name's best configurations by the page's 0–100 score, each with its buy and sell signals: how many, and at the score's best horizon the share that reached the target at any point, the average and median return to its end and the share that went the signal's way (`horizons: true`: all six). A sell's target is a fall. `now` is the oscillator today on the name's best configuration. Returns are in percent.",
-      "The best of many configurations is picked after the fact. If it answers `running`, call again with the same arguments.",
-    ].join(" "),
-    inputSchema: {
-      tickers: z.array(z.string()).max(400).optional(), list: z.string().max(120).optional(),
-      family: z.enum(OSC_FAMILIES).default(OSCILLATORS_DEFAULTS.subMode as "stoch"),
-      stoch_signals: z.enum(STOCH_SIGNAL_MODES).default(OSCILLATORS_DEFAULTS.stochSignalMode as "cross_out_of_band"), close_only: z.boolean().default(false),
-      frequency: z.enum(["daily", "weekly", "monthly"]).default(OSCILLATORS_DEFAULTS.frequency as "daily"), period: z.enum(MA_CROSS_PRESETS).default(OSCILLATORS_DEFAULTS.datePreset as "10y"),
-      target_return_pct: z.number().min(0.1).max(200).default(OSCILLATORS_DEFAULTS.targetReturn * 100), min_hold_bars: z.number().int().min(0).max(250).default(OSCILLATORS_DEFAULTS.minHold),
-      top: z.number().int().min(1).max(20).default(3), horizons: z.boolean().default(false), fresh: z.boolean().default(false),
-    },
-    annotations: { ...READ_ONLY, title: "Stochastic / EWO backtest" },
-  }, (async (a: {
-    tickers?: string[]; list?: string; family: "stoch" | "ewo"; stoch_signals: string; close_only: boolean; frequency: "daily" | "weekly" | "monthly"; period: string;
-    target_return_pct: number; min_hold_bars: number; top: number; horizons: boolean; fresh: boolean;
-  }, ctx: Ctx) => {
-    if (!!a.list === !!a.tickers?.length) throw new Error("give tickers or a saved list, one of the two");
-    const names = k.tickersOf(a.list ? (await k.basket(api, a.list)).tickers : a.tickers!, 40, ctx);
-    const book = new Map((await workbook(api)).map((n) => [upper(n.ticker), n]));
-    const metas = names.map((t) => ({ ticker: t, name: book.get(t)?.name ?? t }));
-    // pages/Oscillators.tsx runOptimizer's `runSettings` (lib/oscillatorsRun OscRunSettings): the page's state, here
-    // its defaults (lib/oscillatorsDefaults) with what was asked. No hourly bars and no metric input here.
-    const D = OSCILLATORS_DEFAULTS;
-    const settings = {
-      frequency: a.frequency, stochSignalMode: a.stoch_signals, closeOnly: a.close_only,
-      returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: a.target_return_pct / 100, minHold: a.min_hold_bars, hourly: false,
-    };
-    const t = await tryRun("research-oscillators", { family: a.family, list: metas, settings, datePreset: a.period, top: a.top }, a.fresh, ctx);
-    const asked = {
-      names: names.length, family: a.family, ...(a.family === "stoch" ? { stoch_signals: a.stoch_signals, close_only: a.close_only } : {}),
-      frequency: a.frequency, period: a.period, target_return_pct: a.target_return_pct, min_hold_bars: a.min_hold_bars,
-    };
-    if (t.status === "running") return { asked, running: true, seconds_so_far: Math.round(t.ms / 1000), note: "still running, and it carries on: call oscillators again with the same arguments to read it (or start_job, which waits)" };
-    const rows = ((t.data as { rows?: Record<string, any>[] })?.rows ?? []);
-    const done = rows.filter((r) => !r.none);
-    return {
-      asked, data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.partial ? { partial: true } : {}), ...(t.note ? { note: t.note } : {}),
-      rows: done.map((r) => ({
-        ticker: r.ticker, bars: r.bars, from: r.from, to: r.to, configurations_swept: r.swept,
-        // The Stochastic's %K (0 to 100), or the EWO with its size against the name's average price.
-        now: { configuration: r.now?.config ?? null, value: round(r.now?.value, 4), ...(r.now?.valuePct != null ? { value_pct_of_price: round(r.now.valuePct, 3) } : {}), reading: r.now?.signal ?? null },
-        best: (r.configs as Record<string, any>[]).map((c) => ({ configuration: c.label, score: round(c.score, 3), sides: (c.sides as Record<string, any>[]).map((x) => sideOut(x, a.horizons)) })),
-      })),
-      ...(rows.some((r) => r.none) ? { too_little_history: rows.filter((r) => r.none).map((r) => r.ticker) } : {}),
-      caution: RESEARCH_CAUTION,
-    };
-  }));
+  // The Research runner's tools (research_pages, research_optimize) are ./researchTools.ts.
 
   // ── Batch 4 (docs/mcp-tools-sweep-plan.md §2): a saved list as an index, what the nightly screens and the alerts
   //    found, whether the checker ran, the logged setups, Weekly Ranks against the models, the HARSI setup, tags,
@@ -1852,6 +1740,20 @@ export function siteReadTools(k: Kit): PageRunKit {
     return { ...(a.as_of ? { as_of: a.as_of } : {}), charts: rows.length, long_setups: setups("long"), short_setups: setups("short"), rows, ...(none.length ? { no_reading: none } : {}) };
   }));
 
+  // ── Charts' saved charts (My Charts) ──
+
+  tool("list_charts", {
+    title: "Saved charts",
+    description: "The charts saved on Charts (its My Charts menu), newest first: each one's name, ticker and bar size, what every pane plots, and the indicators on it. `ticker` keeps one name's charts, `search` a word of the name. A chart saved while the site was on another data source says which (`data_source`): the menu hides those until switched. save_chart makes one.",
+    inputSchema: { ticker: z.string().max(40).optional(), search: z.string().max(80).optional(), limit: z.number().int().min(1).max(200).default(50) },
+    annotations: { ...READ_ONLY, title: "Saved charts" },
+  }, (async (a: { ticker?: string; search?: string; limit: number }) => {
+    const all = (need(await api.get("/api/custom-charts"), "the saved charts") ?? []) as SavedChartRow[];
+    const t = a.ticker ? upper(a.ticker) : "", q = (a.search ?? "").trim().toLowerCase();
+    const rows = all.map(savedChartSummary).filter((c) => (!t || String(c.ticker ?? "").toUpperCase() === t) && (!q || String(c.name).toLowerCase().includes(q)));
+    return { saved_charts: all.length, ...(rows.length < all.length ? { matching: rows.length } : {}), charts: rows.slice(0, a.limit), where: "Charts, the My Charts menu" };
+  }));
+
   tool("tags", {
     title: "Your tags and classification changes",
     description: [
@@ -1992,8 +1894,6 @@ export function siteReadTools(k: Kit): PageRunKit {
     };
   }));
 
-  // The try helper, for the page runs' tools (pageTools.ts).
-  return { tryRun };
 }
 
 // ─── The tools that change something: only for a connection that was allowed to (WRITE_SCOPE) ────────────────────
@@ -2699,6 +2599,114 @@ export function siteWriteTools(k: Kit): void {
     // ChartArea's own body: the ticker, the day, the text and a colour (its default amber).
     const made = need(await api.post("/api/annotations", { ticker: t, date: a.date, text, color: a.color ?? "#f59e0b" }), "saving the note") as { id?: number };
     return { saved: true, id: made?.id ?? null, ticker: t, date: a.date, text, notes_on_this_chart: have.length + 1, ...chartUrl(d, t) };
+  }), true);
+
+  // ── A chart, saved to open (docs/mcp-full-app-plan.md A1): one of Charts' own saved charts ──
+
+  /** Bar sizes, finest first: an indicator may be computed on coarser bars than the chart's, never finer. */
+  const BAR_ORDER = ["hourly", "daily", "weekly", "monthly"] as const;
+  /** `sma(40)_weekly` → the call and the bars it is computed on. */
+  const onBars = (expression: string): { call: string; bars?: "weekly" | "monthly" } => {
+    const m = /^(.*\S)_(hourly|daily|weekly|monthly)$/i.exec(expression);
+    if (!m) return { call: expression };
+    const bars = m[2].toLowerCase();
+    if (bars !== "weekly" && bars !== "monthly") throw new Error(`"${expression}": an indicator can be computed on weekly or monthly bars (…_weekly, …_monthly); for ${bars} bars set the chart's timeframe`);
+    return { call: m[1], bars };
+  };
+  const { tryRun } = tryKit(k);
+
+  tool("save_chart", {
+    title: "Save a chart",
+    description: [
+      "Build a chart and save it on Charts for the person to open: it appears in Charts' My Charts menu under its ticker, laid out as the page lays one out. Nothing that is open changes. `name`, `ticker` (one name; search_symbols has the spellings), `timeframe` (the bar size) and `chart_type`.",
+      "`indicators` are alert-engine calls drawn on the price, as indicator_readings takes them: sma(200), ema(50), rsi(14), bbands(20, 2), macd(12, 26, 9); list_indicators has them all. End one with _weekly or _monthly to compute it on those bars. Each is drawn as Charts' own indicator where the two give the same numbers, else as the engine's own line (`engine_lines`). One the engine can't compute on this name is refused, and nothing is saved.",
+      "Switches: `heikin_ashi` (true, or { smooth, period }), `vwap`, `fibonacci`, `trendlines`. `panes` adds a pane for each stored series of a workbook name (names from list_metrics), under the price. A chart of that name is kept unless `replace: true`, which overwrites it: pass that only when the person asked to replace that chart.",
+    ].join(" "),
+    inputSchema: {
+      name: z.string().min(1).max(80), ticker: z.string().min(1).max(40),
+      timeframe: z.enum(SAVED_CHART_FREQUENCIES).default(SAVED_CHART_DEFAULTS.frequency), chart_type: z.enum(SAVED_CHART_TYPES).default(SAVED_CHART_DEFAULTS.chartType),
+      indicators: z.array(z.string().min(1).max(200)).max(12).default([]),
+      heikin_ashi: z.union([z.boolean(), z.object({ smooth: z.enum(SAVED_CHART_HA_SMOOTH), period: z.number().int().min(2).max(200) })]).default(false),
+      vwap: z.boolean().default(false), fibonacci: z.boolean().default(false), trendlines: z.boolean().default(false),
+      panes: z.array(z.string().min(1).max(80)).max(6).default([]), volume: z.boolean().default(SAVED_CHART_DEFAULTS.showVolume), log_scale: z.boolean().default(SAVED_CHART_DEFAULTS.log),
+      replace: z.boolean().default(false),
+    },
+    annotations: { ...CHANGES, title: "Save a chart" },
+  }, (async (a: {
+    name: string; ticker: string; timeframe: SavedChartSpec["frequency"]; chart_type: SavedChartSpec["chartType"]; indicators: string[];
+    heikin_ashi: boolean | { smooth: (typeof SAVED_CHART_HA_SMOOTH)[number]; period: number }; vwap: boolean; fibonacci: boolean; trendlines: boolean;
+    panes: string[]; volume: boolean; log_scale: boolean; replace: boolean;
+  }, ctx: Ctx) => {
+    const name = a.name.trim(), t = upper(a.ticker);
+    if (!name) throw new Error("the chart needs a name");
+    if (!okTicker(t)) throw new Error(`"${a.ticker}" isn't a ticker (a pair isn't saved as a chart yet: give one name)`);
+
+    // The panes under the price: stored series of a workbook name, by their exact names.
+    const extra = [...new Set(a.panes.map((m) => m.trim()).filter((m) => m && m !== PRICE_METRIC))];
+    if (extra.length) {
+      const me = (await workbook(api)).find((n) => upper(n.ticker) === t);
+      if (!me) throw new Error(`${t} isn't a workbook name: it has a price and no other series to put in a pane`);
+      const missing = extra.filter((m) => !(me.metrics ?? []).includes(m));
+      if (missing.length) throw new Error(`${t} has no series called ${missing.map((m) => `"${m}"`).join(", ")}: list_metrics has the exact names`);
+    }
+
+    // The name has prices at this bar size, and the engine computes each indicator on them: what Charts would refuse
+    // under the indicator's row is refused here, before anything is saved.
+    const expressions = a.indicators.map((e) => e.trim()).filter(Boolean);
+    const barsFor = new Map<string, Bars>();
+    const bars = async (tf: SavedChartSpec["frequency"]): Promise<Bars> => {
+      if (!barsFor.has(tf)) barsFor.set(tf, (await k.barsOn(t, tf)).bars);
+      return barsFor.get(tf)!;
+    };
+    try { await bars(a.timeframe); }
+    catch (e) { throw new Error(`the site has no ${a.timeframe} prices for ${t} (${(e as Error).message}): search_symbols finds a name's spelling`); }
+    if (expressions.length && !d.series) throw new Error("the indicator engine isn't running on the server, so the indicators can't be checked: nothing was saved");
+    for (const expression of expressions) {
+      if (/[<>]|[=!]=/.test(expression.replace(/'[^']*'|"[^"]*"/g, ""))) throw new Error(`"${expression}" is a test, not an indicator: give the call alone (sma(200), not close > sma(200))`);
+      const { call, bars: on } = onBars(expression);
+      if (on && BAR_ORDER.indexOf(on) <= BAR_ORDER.indexOf(a.timeframe)) throw new Error(`"${expression}": ${on} bars aren't coarser than the chart's ${a.timeframe} bars, so drop the _${on}`);
+      try { await d.series!(call, await bars(on ?? a.timeframe)); }
+      catch (e) { throw new Error(`the engine can't compute "${expression}" on ${t}: ${(e as Error).message}`); }
+    }
+
+    const have = (need(await api.get("/api/custom-charts"), "the saved charts") ?? []) as SavedChartRow[];
+    const twin = have.find((c) => same(c.name, name));
+    if (twin && !a.replace) return { saved: false, already_there: savedChartSummary(twin), note: "a chart of this name exists: pick another name, or pass replace: true if the person asked to replace it" };
+
+    // The state is built by the page's own code, in the screens' worker (lib/savedChart.ts): its defaults with what was asked.
+    const spec: SavedChartSpec = {
+      ...SAVED_CHART_DEFAULTS, ticker: t, metrics: [PRICE_METRIC, ...extra], frequency: a.timeframe, chartType: a.chart_type, showVolume: a.volume, log: a.log_scale, expressions,
+      switches: { ...(a.heikin_ashi ? { heikinAshi: a.heikin_ashi } : {}), ...(a.vwap ? { vwap: true as const } : {}), ...(a.fibonacci ? { fibLevels: true as const } : {}), ...(a.trendlines ? { autoTrendlines: true as const } : {}) },
+    };
+    const run = await tryRun("research-chart-state", spec, false, ctx);
+    if (run.status === "running") return { saved: false, running: true, note: "the site is busy with another run: call save_chart again with the same arguments" };
+    const built = run.data as BuiltSavedChart | undefined;
+    if (!built?.state?.panes?.length) throw new Error("the site built no chart: nothing was saved");
+    if (built.valuations.length) throw new Error(`a valuation is a pane, not a line on the price: name its series in \`panes\` (list_metrics) and leave it out of \`indicators\` (${built.valuations.join(", ")})`);
+
+    // Charts' own save: a new chart, or its "update" for the one being replaced.
+    const stored = need(twin ? await api.post(`/api/custom-charts/${twin.id}/update`, { state: built.state }) : await api.post("/api/custom-charts", { name, state: built.state }), "saving the chart") as { id?: number; name?: string };
+    return {
+      saved: true, ...(twin ? { replaced: true } : {}), id: stored?.id ?? twin?.id ?? null, name: stored?.name ?? twin?.name ?? name, ticker: t, timeframe: a.timeframe,
+      panes: spec.metrics.map((m) => (m === PRICE_METRIC ? "price" : m)), on_the_price: built.drawn,
+      ...(built.engine.length ? { engine_lines: built.engine } : {}), ...(built.omitted.length ? { not_drawn: built.omitted } : {}),
+      open_it: `Charts, the My Charts menu: it is listed under ${t}`, saved_charts: have.length + (twin ? 0 : 1),
+    };
+  }), true);
+
+  tool("delete_chart", {
+    title: "Delete a saved chart",
+    description: "Delete one of Charts' saved charts (its My Charts menu), by `chart`: its id, or its exact name (list_charts has both). Only when the person asked for that chart to be deleted: it can't be brought back. Two charts of one name are told apart by id.",
+    inputSchema: { chart: z.union([z.number().int().positive(), z.string().min(1).max(80)]) },
+    annotations: { ...DELETES, title: "Delete a saved chart" },
+  }, (async (a: { chart: number | string }) => {
+    const have = (need(await api.get("/api/custom-charts"), "the saved charts") ?? []) as SavedChartRow[];
+    const hits = typeof a.chart === "number" ? have.filter((c) => c.id === a.chart) : have.filter((c) => same(c.name, a.chart as string));
+    if (!hits.length) throw new Error(`no saved chart ${typeof a.chart === "number" ? `has id ${a.chart}` : `is called "${a.chart}"`}: list_charts has them`);
+    if (hits.length > 1) throw new Error(`${hits.length} saved charts are called "${hits[0].name}" (ids ${hits.map((c) => c.id).join(", ")}): give the id`);
+    const was = savedChartSummary(hits[0]);
+    need(await api.post(`/api/custom-charts/${hits[0].id}/delete`, {}), "deleting the chart");
+    return { deleted: true, chart: was, saved_charts: have.length - 1 };
   }), true);
 
   tool("save_scan_setup", {

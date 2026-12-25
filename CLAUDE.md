@@ -585,9 +585,9 @@ against history and peers, price bars, "Chart says", any engine expression's rea
 group screened), screens, what a set of tests did before, estimate revisions, the alert inbox, Daily and Direction Ranks,
 Signal Performance, Breadth, earnings, dividends, fundamentals, short interest, the Book and the saved lists, a pair or a
 formula on any stored series, a name against its peers, metrics across names, a group's forward returns, a sort on a metric backtested, seasonality,
-returns around events, macro series, returns by macro regime, the MA Crossover, RSI Regime and Oscillators optimizers' backtests, rate sensitivity, RS ratings, liquidity, a saved list as an index, what the Nightly
+returns around events, macro series, returns by macro regime, the MA Crossover, RSI Regime, Oscillators and ROC optimizers' backtests (and the list of Research pages), rate sensitivity, RS ratings, liquidity, a saved list as an index, what the Nightly
 Screens found, which alerts fired and whether the checker ran, the Setups log, Weekly Ranks against the models, the HARSI
-setup, tags, the alert database's listings, the data's health, and any page's GET data. What is still to add: `reit-viz/docs/mcp-full-app-plan.md` (every button and feature of the app through the
+setup, tags, the alert database's listings, the data's health, Charts' saved charts, and any page's GET data. What is still to add: `reit-viz/docs/mcp-full-app-plan.md` (every button and feature of the app through the
 connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
 - On only with the site login. Its sign-in is a small OAuth server (`oauth.ts`): Claude registers itself, a signed-in
   person presses Allow on `/mcp/authorize` (behind the login), and the tokens are signed notes keyed like the session
@@ -595,15 +595,15 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   (`GET /api/mcp/connections`, `POST /api/mcp/connections/:id/revoke`).
 - Its open paths (`MCP_OPEN_PATHS`: `/mcp`, `/mcp/register`, `/mcp/token`, `/mcp/revoke`, two `/.well-known/` documents)
   pass the gate through `installAuth`'s `openPaths` and check their own callers.
-- Every tool (`tools.ts`, and `siteTools.ts` for ranks and signals, fundamentals and events, the Book and the lists,
-  and managing alerts) asks this server's own API over loopback with `internalHeaders()` (the alert section's
+- Every tool (`tools.ts`, `siteTools.ts` for ranks and signals, fundamentals and events, the Book and the lists,
+  and managing alerts, and `researchTools.ts` for the Research pages) asks this server's own API over loopback with `internalHeaders()` (the alert section's
   actions through `/api/sa`, `sa()`): a new tool wraps a route or an action, it doesn't read the data files or compute
   an indicator.
 - Most read. The ones that change something (`create_alerts`, `edit_alert`, `delete_alerts`, `save_nightly_scan`,
   `set_nightly_scan`, `delete_nightly_scan`, `edit_list`, `save_list`, `delete_list`, `save_daily_ranks_list`,
   `pause_alerts`, `mark_inbox`, `set_signal_read`, `run_now`, and the pages' own saves `set_tag`, `set_classification`,
-  `add_chart_note`, `exclude_names`, `book_snapshot`, `save_scan_setup`, `save_ranking_template`, `log_setup`) are
-  registered with `writes`: a connection has them only
+  `add_chart_note`, `save_chart`, `delete_chart`, `exclude_names`, `book_snapshot`, `save_scan_setup`,
+  `save_ranking_template`, `log_setup`) are registered with `writes`: a connection has them only
   when the box on the consent page was ticked (`viz:write`), and none runs as a job. Another one goes behind that
   scope too, and the consent page's box (`consentPage`) has to name what it does.
 - A tool that writes sends what the site's own page would (the alert update whole, the Scanner's nightly scan
@@ -634,24 +634,37 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
 - **Research pages** compute in the browser, so a tool on one runs the page's own code in the Nightly Screens'
   worker: its run goes in `server/alerts/research.ts` (`RESEARCH`, kinds named `research-…`), reached through a try
   (`POST /api/alerts/try`), which answers its rows as `data`. The spec is built from the page's defaults, a pure
-  module the page's own state reads too (`client/src/lib/maCrossDefaults.ts` for `ma_cross`, the first;
-  `rsiRegimeDefaults.ts` for `rsi_regime`; `oscillatorsDefaults.ts` for `oscillators`, whose Stochastic sweep moved
-  out of the page's component into `lib/oscillatorsRun.ts`, which the page calls). Tests:
-  `research-run` (the real engine) and `mcp.test.ts`.
-- **Pages outside Research** (the plan's B6) go the same way: their runs are `server/alerts/pageRuns.ts`
-  (`PAGE_RUNS`, ids `research-…` so none can be saved as a screen), their tools `server/mcp/pageTools.ts`, which
-  tools.ts registers with siteTools' try helper. The first is `pair_rank`: Pair Rank's nightly run
-  (`runPairRankOrder`, with `detail` for the page's per-name numbers) on the page's settings, which moved out of its
-  component into `client/src/lib/pairRankSettings.ts` (presets: `pairRankPresets.ts`); `pair_rank_validate`, its
-  Validate tab on one bar size (`lib/pairRankValidate.ts`, which the page calls); `pair_correlation`,
-  `correlation_matrix` and `dislocation_scan`, Correlation's tabs on the page's own calls, its defaults and run rules
-  in `lib/correlationRuns.ts`; `analogs`, the Analogs page's run (`lib/analogsRun.ts`). Tests: `page-runs`.
+  module the page's own state reads too (`client/src/lib/maCrossDefaults.ts`, `rsiRegimeDefaults.ts`,
+  `oscillatorsDefaults.ts`, `rocDefaults.ts`). Where a page's run was written inside its component it moved out as
+  it stood, and the page calls it (`lib/oscillatorsRun.ts` runStochSweep, `lib/rocEngine.ts` runRocItem): move the
+  next one the same way, and run the old block against the module before the old block goes.
+  - The tools are one set for every page (`server/mcp/researchTools.ts`): `research_pages` (the hub's pages and
+    verbs from the coverage list, a page's settings from its entry) and `research_optimize` (a page, names, and
+    that page's settings). A page joins with one entry in `OPTIMIZE`: its worker kind, its settings as a strict
+    object whose defaults are the page's defaults module, its spec builder and its row. No tool a page.
+  - Tests: `research-run` (the real engine) and `mcp.test.ts`.
+- **Pages outside Research** (the plan's B6) are one set too (`server/mcp/pageTools.ts`): `page_runs` (each run, its
+  page and its settings with the page's defaults) and `run_page` (a run and its settings). A run joins with one entry
+  in `PAGE_TOOLS`: its settings as a strict object, its handler, and its run in the screens' worker
+  (`server/alerts/pageRuns.ts` `PAGE_RUNS`, ids `research-…` so none can be saved as a screen). The runs so far:
+  `pair_rank` (Pair Rank's nightly run with `detail`, its settings in `client/src/lib/pairRankSettings.ts`, presets
+  `pairRankPresets.ts`), `pair_rank_validate` (its Validate tab on one bar size, `lib/pairRankValidate.ts`),
+  `pair_correlation`, `correlation_matrix` and `dislocation_scan` (Correlation's tabs, `lib/correlationRuns.ts`),
+  `analogs` (the Analogs page's run, `lib/analogsRun.ts`). Each page calls the module its code moved into. Tests:
+  `page-runs` (the real engine) and `mcp.test.ts`.
 - **An optimizer's forward returns** (`client/src/lib/forwardReturns.ts`, `computeForwardProfile`) are read on the
   name's daily bars, also for weekly and monthly signals. On "Relative to peers" the return to a horizon's end is
   less the peers' return over the same bars (Evaluate's rule, `lib/signalUtils`); the path inside it stays the
   name's own. The benchmark handed in must be on those daily bars: `benchmarkOnBars` (`lib/peerBenchmark.ts`). A
   date preset (`createDateRangeFromPreset`) is calendar time: 10Y is ten years to the day. Tests:
   `forward-returns`, and `research-run` for MA Cross and ROC on daily, weekly and monthly bars.
+- **A chart saved to open** (`save_chart`): one of Charts' own saved charts (My Charts, `/api/custom-charts`), never a
+  workspace, which reloads the app with every page it doesn't carry at its defaults. Its state is built in the
+  screens' worker (`research-chart-state`, `client/src/lib/savedChart.ts`) from the page's own pieces: a view's
+  layout (`lib/chartViewLayout.ts`, which `Dashboard`'s loader reads too), Open in Charts' rule for each indicator
+  (`viz/condition-indicators.ts`), and the hand-off's apply (`lib/handoffApply.ts`, which `ChartArea` calls; the
+  moving-average helpers are `lib/maLines.ts`, re-exported by `ChartPane`). A change to how Charts keeps a pane's
+  indicators goes in those modules, not in a second place. Tests: `saved-chart`, and `mcp.test.ts`.
 - Pairs (`pair_readings`) and screens (`screen`) are the alert engine's, so they need the alert stack. A long run goes
   through `start_job` / `job_status` / `job_result` (`jobs.ts`, in memory: a deploy forgets them).
 - **What it covers** is one list, `reit-viz/shared/mcpCoverage.json` (the plan's §8 is its table): every page, Research
@@ -659,7 +672,8 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   why it stays off. A new page, route or action fails `mcp-coverage` until the list has a line for it; so does a new
   tool no line names. After changing the list, write the table again:
   `npx tsx --tsconfig tsconfig.json scripts/mcp-coverage.ts --write`.
-- Tests: `npx tsx --tsconfig tsconfig.json --test scripts/mcp.test.ts` and `scripts/mcp-coverage.test.ts`.
+- Tests: `npx tsx --tsconfig tsconfig.json --test scripts/mcp.test.ts`, `scripts/mcp-coverage.test.ts` and
+  `scripts/saved-chart.test.ts`.
 
 ## Valuations between workbook uploads
 
