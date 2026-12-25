@@ -32,7 +32,7 @@ import {
   TARGET_RETURN_OPTIONS,
   RETURN_BAND_PRESETS,
 } from "@/lib/forwardReturns";
-import { filterByDateRange, createDateRange } from "@/lib/optimizerInputSeries";
+import { filterByDateRange } from "@/lib/optimizerInputSeries";
 import { useUniverse } from "@/lib/universeContext";
 import { useBaskets } from "@/lib/basketContext";
 import { getScoreWeights as getScoreWeightsAlias } from "@/lib/forwardReturns";
@@ -81,6 +81,8 @@ import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency, isValidFrequency } from "@/lib/useFrequency";
 import { HOURLY_BARS_PER_DAY, HOURLY_MAX_NAMES, HOURLY_PLOT_HINT, isHourlyFrequency, loadHourlyOhlc } from "@/lib/hourlyBars";
 import { weeklyDownsample, weeklyDownsamplePrices, expandWeeklyToDaily } from "@/lib/weeklyDownsample";
+import { OSCILLATORS_DEFAULTS, STOCH_PERIODS, SMOOTH_K_OPTIONS, SMOOTH_D_OPTIONS, OS_OPTIONS, OB_OPTIONS, EWO_FAST_PARAMS, EWO_SLOW_PARAMS, EWO_THRESH_PCT } from "@/lib/oscillatorsDefaults";
+import { SIGNAL_LABELS, stochCfgLabel, runStochSweep, ewoTaskOf, type OscRunSettings } from "@/lib/oscillatorsRun";
 import { getDailyIndexFromWeekly } from "@/lib/getDailyIndexFromWeekly";
 import { Button } from "@/components/ui/button";
 import { Download, LineChart, Filter } from "lucide-react";
@@ -186,7 +188,6 @@ const No = buildBasketOhlc as any;
 const wt = getBasketOhlc as any;
 const ir = refreshTickerData as any;
 const or = getScoreWeights as any;
-const rr = createDateRange as any;
 const ar = (pickBestByRankMode as any);
 const kt = (ticker: string) => ticker?.startsWith?.("BASKET:") ?? false;
 const qe = (closes: number[], dates: string[], mode?: string) => (weeklyDownsamplePrices as any)(closes, dates, mode);
@@ -212,44 +213,13 @@ function createOscWorker(opts?: { name?: string }) {
   });
 }
 
-const SIGNAL_LABELS = {
-  buy: {
-    label: "Buy Signal",
-    description: "Long-side signal — entry into long position",
-  },
-  sell: {
-    label: "Sell Signal",
-    description: "Short-side signal — entry into short position",
-  },
-};
-
-const STOCH_PERIODS = [5, 14, 21];
-const SMOOTH_K_OPTIONS = [1, 3, 5];
-const SMOOTH_D_OPTIONS = [3, 5];
-const OS_OPTIONS = [15, 20, 25];
-const OB_OPTIONS = [75, 80, 85];
-
-const EWO_FAST_PARAMS: number[] = (() => {
-  const arr: number[] = [];
-  for (let i = 2; i <= 100; i += 2) arr.push(i);
-  return arr;
-})();
-
-const EWO_SLOW_PARAMS: number[] = (() => {
-  const arr: number[] = [];
-  for (let i = 4; i <= 200; i += 2) arr.push(i);
-  return arr;
-})();
-
-const EWO_THRESH_PCT = [0, 0.25, 0.5, 1, 1.5, 2];
+// The signal labels, the sweeps' grids and the Stochastic's config label are in lib/oscillatorsRun and
+// lib/oscillatorsDefaults, with the Stochastic sweep itself: a run asked for elsewhere reads the same ones.
 
 // Input Series (docs/metric-expansion-partial-plan.md P4): the oscillators run on the price
 // close (this page never offered HL/2 etc.) or on a metric ("Metric…"), outcomes on price.
 const PRICE_INPUT: InputSelection = { kind: "close", series: "close" };
 const OSC_INPUT_OPTIONS: Array<{ label: string; value: InputSelection }> = [{ label: "Close", value: PRICE_INPUT }];
-/** Config label for a stochastic run: close-only gets its own name so it's never read as the classic H/L one. */
-const stochCfgLabel = (closeOnly: boolean, kLen: number, sk: number, sd: number, os: number, ob: number) =>
-  `${closeOnly ? "Stoch close-only" : "Stoch"}(${kLen},${sk},${sd}) ${os}/${ob}`;
 
 export default function Oscillators() {
   const tv = useTimeView();
@@ -257,13 +227,13 @@ export default function Oscillators() {
   const [selectedTicker, setSelectedTicker] = useState("");
   const [lastFetchTime, setLastFetchTime] = useState<number | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [subMode, setSubMode] = useState("stoch");
-  const [stochSignalMode, setStochSignalMode] = useState("cross_out_of_band");
-  const [returnMode, setReturnMode] = useState("threshold");
-  const [targetReturn, setTargetReturn] = useState(0.05);
-  const [bandMin, setBandMin] = useState(0.05);
-  const [bandMax, setBandMax] = useState(0.1);
-  const [minHold, setMinHold] = useState(0);
+  const [subMode, setSubMode] = useState(OSCILLATORS_DEFAULTS.subMode);
+  const [stochSignalMode, setStochSignalMode] = useState(OSCILLATORS_DEFAULTS.stochSignalMode);
+  const [returnMode, setReturnMode] = useState(OSCILLATORS_DEFAULTS.returnMode);
+  const [targetReturn, setTargetReturn] = useState(OSCILLATORS_DEFAULTS.targetReturn);
+  const [bandMin, setBandMin] = useState(OSCILLATORS_DEFAULTS.bandMin);
+  const [bandMax, setBandMax] = useState(OSCILLATORS_DEFAULTS.bandMax);
+  const [minHold, setMinHold] = useState(OSCILLATORS_DEFAULTS.minHold);
   const [ewoDisplay, setEwoDisplay] = useState("raw");
   const [mode, setMode] = useState("single");
   const [pairTickerA, setPairTickerA] = useState("");
@@ -309,8 +279,10 @@ export default function Oscillators() {
   const [rankMinSignals, setRankMinSignals] = useRankMinSignals("oscillators");
   const scoreWeights = useMemo(() => ({ ...or(rankBy), minSignals: rankMinSignals }), [rankBy, rankMinSignals]);
   const [filterText, setFilterText] = useState("");
-  const [datePreset, setDatePreset] = useState("10y");
-  const [dateRange, setDateRange] = useState(() => rr());
+  const [datePreset, setDatePreset] = useState(OSCILLATORS_DEFAULTS.datePreset);
+  // The range of the preset the buttons show as picked. Until 2026-12-25 the page opened with 10Y lit and a range
+  // from 2000 to today (createDateRange's own default), so a first run read every bar until a preset was pressed.
+  const [dateRange, setDateRange] = useState<any>(() => bo(OSCILLATORS_DEFAULTS.datePreset));
   const [viewMode, setViewMode] = useState("optimize");
   const [evalSide, setEvalSide] = useState("long");
   // Persisted like every sibling optimizer (`<page>:evalResult`) so the result survives navigation.
@@ -396,7 +368,7 @@ export default function Oscillators() {
   // to the grid but not Evaluate).
   const { frequency, setFrequency, frequencyUI } = useFrequency(
     "osc",
-    "daily",
+    OSCILLATORS_DEFAULTS.frequency,
     isRunning,
     // Hourly bars (lib/hourlyBars) for single names on price: no combined basket, no metric input.
     mode === "pair" || mode === "pairCombo" ? ["daily"]
@@ -517,6 +489,8 @@ export default function Oscillators() {
     const stochGrid = screen && screen.family === "stoch"
       ? { periods: [screen.kLen], smoothK: [screen.sk], smoothD: [screen.sd], os: [screen.os], ob: [screen.ob] }
       : { periods: STOCH_PERIODS, smoothK: SMOOTH_K_OPTIONS, smoothD: SMOOTH_D_OPTIONS, os: OS_OPTIONS, ob: OB_OPTIONS };
+    /** What the sweeps read of the page's settings (lib/oscillatorsRun). */
+    const runSettings: OscRunSettings = { frequency: frequency as string, stochSignalMode, closeOnly: closeOnlyRun, returnMode, bandMin, bandMax, targetReturn, minHold, hourly: hourlyRun };
     /** EWO single-config firing on whatever series the variant computes on. */
     const ewoFiring = (highsArr: number[], lowsArr: number[], closesArr: number[], datesArr: string[], expand?: { weekIndex: number[]; dailyLen: number; mult: number }) =>
       screen && screen.family === "ewo" ? ewoFiringOn(screen, highsArr, lowsArr, closesArr, datesArr, expand) : null;
@@ -555,18 +529,6 @@ export default function Oscillators() {
         const pool = new RealWorkerPool(() => createOscWorker(), concurrency);
         workerPoolRef.current = pool;
 
-        const ewoParams = {
-          ...(hourlyRun ? { barsPerDay: HOURLY_BARS_PER_DAY } : {}),
-          ewoFast: ewoGrid.fast,
-          ewoSlow: ewoGrid.slow,
-          ewoThresholdPct: ewoGrid.thr,
-          targetReturn,
-          returnMode,
-          bandMin,
-          bandMax,
-          minHold,
-        };
-
         const accumulated: any[] = [];
         let doneCount = 0;
 
@@ -595,16 +557,7 @@ export default function Oscillators() {
                 ? `${pairTickerA}/${pairTickerB}`
                 : (ticker.ticker.startsWith("__PAIR__:") && ticker.name) || ticker.ticker;
 
-            const workerResult = await pool.run({
-              type: "run",
-              ticker: label,
-              name: ticker.name,
-              closes: priceData.closes,
-              highs: priceData.highs,
-              lows: priceData.lows,
-              ...(priceData.priceCloses ? { priceCloses: priceData.priceCloses } : {}),
-              params: ewoParams,
-            });
+            const workerResult = await pool.run(ewoTaskOf(label, ticker.name, priceData, runSettings, ewoGrid));
 
             if (!workerResult || stale()) return;
             if (screen) {
@@ -676,17 +629,6 @@ export default function Oscillators() {
 
         const variant = frequency.endsWith("_on_daily") ? "wod" : "period";
         const coarseMode = frequency.startsWith("monthly") ? "monthly" : "weekly";
-        const ewoParams = {
-          ewoFast: ewoGrid.fast,
-          ewoSlow: ewoGrid.slow,
-          ewoThresholdPct: ewoGrid.thr,
-          targetReturn,
-          returnMode,
-          bandMin,
-          bandMax,
-          minHold,
-        };
-
         const accumulated: any[] = [];
         let doneCount = 0;
 
@@ -707,19 +649,7 @@ export default function Oscillators() {
                 ? `${pairTickerA}/${pairTickerB}`
                 : (ticker.ticker.startsWith("__PAIR__:") && ticker.name) || ticker.ticker;
 
-            const workerResult = await pool.run({
-              type: "coarse",
-              variant,
-              mode: coarseMode,
-              ticker: label,
-              name: ticker.name,
-              closes: priceData.closes,
-              highs: priceData.highs,
-              lows: priceData.lows,
-              dates: priceData.priceDates,
-              ...(priceData.priceCloses ? { priceCloses: priceData.priceCloses } : {}),
-              params: ewoParams,
-            });
+            const workerResult = await pool.run(ewoTaskOf(label, ticker.name, priceData, runSettings, ewoGrid));
             if (!workerResult || stale()) return;
             const px = tradePricesOf(priceData);
             const isMetricRow = !!priceData.priceCloses;
@@ -817,148 +747,15 @@ export default function Oscillators() {
           : await fetchTickerData(ticker.ticker, allDates);
 
         if (!priceData || stale()) continue;
-        // Forward profiles on the traded PRICE (a metric run's `closes` are the metric).
-        const dailyCloses = tradePricesOf(priceData);
-        const dailyLen = priceData.closes.length;
-
-        let wkHighs: number[], wkLows: number[], wkCloses_: number[], weeklyObj: any | null = null;
-        let wkData_daily: any | null = null, wkData_wod: any | null = null;
-
-        if (frequency.endsWith("_on_daily")) {
-          if (dailyLen < 252) continue;
-          const wodMode = frequency === "monthly_on_daily" ? "monthly" : undefined;
-          const wkC = qe(priceData.closes, priceData.priceDates, wodMode);
-          const wkH = qe(priceData.highs, priceData.priceDates, wodMode);
-          const wkL = qe(priceData.lows, priceData.priceDates, wodMode);
-          if (wkC.prices.length < (wodMode ? 24 : 52)) continue;
-          wkCloses_ = wkC.prices; wkHighs = wkH.prices; wkLows = wkL.prices;
-          wkData_wod = wkC;
-        } else {
-          weeklyObj = mo({ dates: priceData.priceDates, closes: priceData.closes, adjCloses: priceData.closes, highs: priceData.highs, lows: priceData.lows }, ht);
-          const minLen = ht === "weekly" ? 52 : ht === "monthly" ? 24 : 252;
-          if (weeklyObj.closes.length < minLen) continue;
-          wkCloses_ = weeklyObj.closes; wkHighs = weeklyObj.highs; wkLows = weeklyObj.lows;
-        }
-        // Stochastic (close-only): %K = the close's position in its own N-bar CLOSE range.
-        if (closeOnlyRun) { wkHighs = wkCloses_; wkLows = wkCloses_; }
-
-        const configs: any[] = [];
-        const isBand = returnMode === "band";
-        const bandObj = isBand ? { minReturn: bandMin, maxReturn: bandMax } : null;
-
-        for (const kLen of stochGrid.periods) {
-          for (const sk of stochGrid.smoothK) {
-            for (const sd of stochGrid.smoothD) {
-              // The lines depend on the period and smoothings only: once for every OS/OB pair.
-              const { k: kLine, d: dLine } = Kt(wkHighs, wkLows, wkCloses_, kLen, sk, sd);
-              let kDaily: any[], dDaily: any[];
-
-              if (frequency.endsWith("_on_daily") && wkData_wod) {
-                const mapToDaily = (arr: any[]) => {
-                  const mapped = arr.map((v: number | null) => (v === null ? NaN : v));
-                  return Vt(mapped, wkData_wod.weekIndex, dailyLen).map((v: number) =>
-                    Number.isFinite(v) ? v : null
-                  );
-                };
-                kDaily = mapToDaily(kLine);
-                dDaily = mapToDaily(dLine);
-              } else {
-                kDaily = kLine;
-                dDaily = dLine;
-              }
-
-              const warmup =
-                frequency.endsWith("_on_daily")
-                  ? Math.max((kLen + sk + sd) * (frequency === "monthly_on_daily" ? 21 : 5), 21) + 126
-                  : ht === "weekly"
-                  ? kLen + sk + sd + 26
-                  : ht === "monthly"
-                  ? kLen + sk + sd + 12
-                  : kLen + sk + sd + 126;
-
-              for (const os of stochGrid.os) {
-                for (const ob of stochGrid.ob) {
-                  if (os >= ob) continue;
-                  const signals = wo(kDaily, dDaily, os, ob, stochSignalMode, warmup);
-                  if (screen) {
-                    // Grid-of-one: this iteration IS the screened config — record its firing info.
-                    const barDates: string[] = (ht === "weekly" || ht === "monthly") && weeklyObj ? weeklyObj.dates : priceData.priceDates;
-                    firingMap.set(
-                      ticker.ticker === "__PAIR__" ? `${pairTickerA}/${pairTickerB}` : (ticker.ticker.startsWith("__PAIR__:") && ticker.name) || ticker.ticker,
-                      buildFiringInfo(signals, barDates),
-                    );
-                  }
-                  const buyProfiles: any[] = [];
-                  const sellProfiles: any[] = [];
-                  let lastIdx = -1;
-
-                  for (const sig of signals) {
-                    if (minHold > 0 && sig.index < lastIdx) continue;
-                    const dailyIdx =
-                      (ht === "weekly" || ht === "monthly") && weeklyObj ? fo(sig.index, weeklyObj) : sig.index;
-                    if (dailyIdx < 0) continue;
-                    const profile = Lt(dailyCloses, dailyIdx, targetReturn, sig.direction, bandObj, minHold, null, hourlyRun ? HOURLY_BARS_PER_DAY : 1);
-                    sig.direction === "buy" ? buyProfiles.push(profile) : sellProfiles.push(profile);
-                    if (minHold > 0) lastIdx = sig.index + minHold;
-                  }
-
-                  const buySummary = Ve(buyProfiles, "buy");
-                  const sellSummary = Ve(sellProfiles, "sell");
-                  const buyComposite = He(buySummary, "buy", isBand);
-                  const sellComposite = He(sellSummary, "sell", isBand);
-                  const cats = [
-                    { category: "buy", label: SIGNAL_LABELS.buy.label, description: SIGNAL_LABELS.buy.description, summary: buySummary, composite: buyComposite, profiles: buyProfiles },
-                    { category: "sell", label: SIGNAL_LABELS.sell.label, description: SIGNAL_LABELS.sell.description, summary: sellSummary, composite: sellComposite, profiles: sellProfiles },
-                  ];
-                  const best = cats.reduce((a, b) => (a.composite.score > b.composite.score ? a : b), cats[0]);
-                  configs.push({
-                    configLabel: stochCfgLabel(closeOnlyRun, kLen, sk, sd, os, ob),
-                    configKey: `${kLen}_${sk}_${sd}_${os}_${ob}`,
-                    categories: cats,
-                    bestCategory: best.category,
-                    bestScore: best.composite.score,
-                  });
-                }
-              }
-            }
-          }
-        }
-
-        if (configs.length === 0) continue;
-        const TOP_N = 6;
-        const sortedC = [...configs].sort((a, b) => (b.bestRank ?? b.bestScore) - (a.bestRank ?? a.bestScore));
-        const topKeys = new Set(sortedC.slice(0, TOP_N).map((c) => c.configKey));
-        for (const c of configs) {
-          if (!topKeys.has(c.configKey)) {
-            for (const cat of c.categories) cat.profiles = undefined;
-          }
-        }
-        const bestCfg = configs.reduce((a, b) => ((a.bestRank ?? a.bestScore) > (b.bestRank ?? b.bestScore) ? a : b));
-        const partsK = bestCfg.configKey.split("_").map(Number);
-        const [bKLen, bSK, bSD, bOS, bOB] = partsK;
-        const { k: bestK, d: bestD } = Kt(wkHighs!, wkLows!, wkCloses_!, bKLen, bSK, bSD);
-        const lastK = bestK[bestK.length - 1];
-        const prevK = bestK[bestK.length - 2] ?? null;
-        const currentValue = lastK !== null ? Math.round(lastK * 10) / 10 : null;
-
-        let currentSignal = "None";
-        if (lastK !== null) {
-          if (lastK <= bOS) currentSignal = "Oversold";
-          else if (lastK >= bOB) currentSignal = "Overbought";
-          else currentSignal = "Neutral";
-          if (prevK !== null) {
-            if (stochSignalMode === "cross_out_of_band") {
-              if (prevK <= bOS && lastK > bOS) currentSignal = "→ Exit OS";
-              else if (prevK >= bOB && lastK < bOB) currentSignal = "→ Exit OB";
-            } else {
-              const lastD = bestD[bestD.length - 1];
-              const prevD = bestD[bestD.length - 2] ?? null;
-              if (lastD !== null && prevD !== null) {
-                if (prevK <= prevD && lastK > lastD && lastK <= bOS && lastD <= bOS) currentSignal = "→ K×D Buy";
-                else if (prevK >= prevD && lastK < lastD && lastK >= bOB && lastD >= bOB) currentSignal = "→ K×D Sell";
-              }
-            }
-          }
+        // The sweep itself (every period, smoothing and band of the grid) is lib/oscillatorsRun's, moved from here.
+        const sweep = runStochSweep(priceData, runSettings, stochGrid, !!screen);
+        if (!sweep) continue;
+        const { configs, bestCfg, currentSignal, currentValue, weeklyObj, dailyCloses } = sweep;
+        if (screen && sweep.firing) {
+          firingMap.set(
+            ticker.ticker === "__PAIR__" ? `${pairTickerA}/${pairTickerB}` : (ticker.ticker.startsWith("__PAIR__:") && ticker.name) || ticker.ticker,
+            sweep.firing,
+          );
         }
 
         const tickerLabel =
