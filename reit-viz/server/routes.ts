@@ -950,6 +950,15 @@ export async function registerRoutes(server: Server, app: Express) {
       ? 100 : 1;
   }
 
+  // The display-unit multiplier of each metric asked for (metricDisplayMult): 100 for a percentage stored as a decimal,
+  // else 1. For readers of the routes that answer stored values (/api/pairs, /api/peer-relative, /api/scatter,
+  // /api/metric/:metric/latest, /api/formula), so they scale as the batch-trailing routes already do.
+  // POST body: { metrics: string[] } → { units: { [metric]: 1 | 100 } }
+  app.post("/api/metric-units", (req, res) => {
+    const metrics = Array.isArray(req.body?.metrics) ? (req.body.metrics as unknown[]).filter((m): m is string => typeof m === "string" && !!m).slice(0, 200) : [];
+    res.json({ units: Object.fromEntries(metrics.map((m) => [m, metricDisplayMult(m)])) });
+  });
+
   // ── Batch trailing values for all tickers (valuation overview, heatmap sparklines) ──
   // POST body: { metric: "P/FFO FY2", trailingDays?: 1260, end?: "2026-03-31" (the last date read) }
   // Returns: { data: { ADC: { current: 15.2, values: [...], dates: [...] }, ... } }

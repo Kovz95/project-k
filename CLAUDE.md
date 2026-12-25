@@ -572,6 +572,8 @@ macro series, rate sensitivity, RS ratings, liquidity, and any page's GET data. 
 - A tool that writes sends what the site's own page would (the alert update whole, the Scanner's nightly scan
   alert, the Book's blob with its change log): `mcp.test.ts` holds each to its source. There is no pause for one
   alert: the alert engine has none.
+- A workbook percentage (yield, growth, payout) is stored as a decimal. A tool on a route that answers stored values
+  scales by the site's own rule (`POST /api/metric-units` = `metricDisplayMult`), as `/api/batch-trailing` already does.
 - A read tool shapes its route's answer (the names asked for, rounded) and adds at most where the newest value stands
   in its own history (`ownHistory`) and one value a period (`lastOfEach`). A definition a page owns is imported from
   the page's own pure module (`computePeerDelta`), never written again.
