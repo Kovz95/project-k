@@ -3,11 +3,17 @@
 // L0). The pages learn only whether one is set; a new one goes in through a create or an update, and the test sends
 // read the stored one on the discord service.
 // Not an action module: actions/index.ts doesn't list this file, so the browser can't call it.
-import { isDiscordWebhookUrl } from "./portfolioView";
+import { isLikelyDiscordWebhook } from "../../client/src/stock-alerts/lib/discord-webhook";
 
 export const NOT_A_WEBHOOK = "That isn't a Discord webhook URL (https://discord.com/api/webhooks/…).";
 
 const isSet = (url: string | undefined) => (url ?? "").trim() !== "";
+
+/** A Discord webhook URL, and nothing else (blank isn't one). */
+export function isDiscordWebhookUrl(url: string): boolean {
+  const u = url.trim();
+  return u !== "" && isLikelyDiscordWebhook(u);
+}
 
 /** A custom or ticker channel as the browser sees it. */
 export function withoutWebhook<T extends { webhookUrl?: string }>(c: T): Omit<T, "webhookUrl"> & { webhookSet: boolean } {

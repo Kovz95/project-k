@@ -31,11 +31,11 @@ test("the view has no webhook, only whether one is set", () => {
   assert.equal(portfolioView({ ...portfolio, discordWebhook: "  " }).webhookSet, false);
 });
 
-test("the portfolio actions are one read, through the view (L5)", () => {
+test("the portfolio actions are one read, through the view (L5), and the two the MCP tools still name", () => {
   const src = fs.readFileSync(path.join(root, "server/stockAlerts/actions/portfolio-actions.ts"), "utf8");
   const exported = [...src.matchAll(/export (?:async )?function (\w+)/g)].map((m) => m[1]);
-  assert.deepEqual(exported, ["listPortfolios"]);
-  assert.equal(/alertClient\.(?!listPortfolios\b)\w+/.test(src), false, "an action calls the alert app for more than the list");
+  assert.deepEqual(exported, ["listPortfolios", "addStocksToPortfolio", "removeStocksFromPortfolio"]);
+  assert.equal(/alertClient\.(?!(listPortfolios|addStocksToPortfolio|removeStocksFromPortfolio)\b)\w+/.test(src), false, "an action calls the alert app for more than these");
   assert.equal(/Promise<Portfolio\b/.test(src), false, "an action returns the generated Portfolio");
   assert.match(src, /\(response\.portfolios \?\? \[\]\)\.map\(portfolioView\)/);
   const stub = fs.readFileSync(path.join(root, "client/src/stock-alerts/actions/portfolio-actions.ts"), "utf8");
