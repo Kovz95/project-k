@@ -3,7 +3,9 @@
 // API (a route, or one of the alert section's actions) and answers a small table: nothing here reads a data file,
 // scores a list or computes an indicator. buildTools (tools.ts) hands over its helpers as a Kit and registers these:
 // the read ones for every connection, the ones that change something only with WRITE_SCOPE.
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { normalizePair, type ListPair } from "@shared/lists";
 import { monthNumber, weekNumber } from "@shared/periodBars";
 import { verdictHorizon } from "@shared/signalStats";
 import { computePeerDelta } from "@/lib/computePeerDelta";
@@ -71,6 +73,15 @@ const dayIn = (zone: string, at = new Date()): string => {
 /** The earnings calendar's day: New York's, as the site's own calendar route dates it. A UTC "today" is already
  *  tomorrow from 7 or 8 PM New York, which left out that evening's after-the-close reports. */
 export const marketDay = (at = new Date()): string => dayIn("America/New_York", at);
+
+/** The ways Daily Ranks judges a pair (client/src/lib/dailyRank.ts DAILY_METHODS, by id) and the levels it compares within. */
+export const DAILY_JUDGINGS = ["trend", "breakout", "reversion", "valhist", "cheap", "revisions", "strengthrev", "balanced", "harsi"] as const;
+export const DAILY_WITHIN = ["economy", "sector", "subsector", "industryGroup", "industry", "subindustry"] as const;
+/** A new saved list as the Lists page makes one (viz/lists/lists-model.ts newList), with its first members. */
+export const newListBody = (id: string, name: string, tickers: string[], now: number) => ({
+  id, name: name.trim(), tickers, pairs: [], alerts: { enabled: false }, kind: "list" as const, createdAt: now, updatedAt: now,
+  weighting: "market_cap", rebalance: "monthly", customWeights: {}, volLookback: 60,
+});
 
 /** A scan or alert that reads a workbook valuation (viz/scan-alerts.ts scanReadsValuation): only a workbook name that
  *  carries the series can be checked, the engine refuses it on a pair, and a name it can't check reads no data. */
@@ -1047,7 +1058,7 @@ export function siteReadTools(k: Kit): void {
 // ─── The tools that change something: only for a connection that was allowed to (WRITE_SCOPE) ────────────────────
 
 export function siteWriteTools(k: Kit): void {
-  const { tool, d, api, sa, need, upper, okTicker, alertSymbols, workbook, TF, SCAN_TF } = k;
+  const { tool, d, api, sa, need, upper, okTicker, seg, alertSymbols, workbook, TF, SCAN_TF } = k;
   const CHANGES = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
   const DELETES = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false } as const;
   type Alert = Record<string, any> & { alertId: string; name: string; ticker: string; ticker1: string; ticker2: string; isRatio: boolean; timeframe: string };
@@ -1383,5 +1394,166 @@ export function siteWriteTools(k: Kit): void {
     if (adding.length) names = (await sa<{ tickers: string[] } | undefined>(api, "portfolio-actions", "addStocksToPortfolio", [p.portfolioId, adding]))?.tickers.length ?? names + adding.length;
     if (removing.length) names = (await sa<{ tickers: string[] } | undefined>(api, "portfolio-actions", "removeStocksFromPortfolio", [p.portfolioId, removing]))?.tickers.length ?? names - removing.length;
     return { where: "portfolio", name: p.name, added: adding, removed: removing, ...(not_changed.length ? { not_changed } : {}), now: { names } };
+  }), true);
+  // ── Saved lists: make one, rename it, its pairs; delete one ──
+
+  tool("save_list", {
+    title: "Make or change a saved list",
+    description: [
+      "Make a new saved list, rename one, or change its pairs. A saved list is one list for both apps: a basket on the research pages and a portfolio in the alert app, which gets its copy within seconds.",
+      "`action`: create (with its first `tickers`, up to 200; a name the site can't find is left out and named), rename (`new_name`), or pairs (`add_pairs` and `remove_pairs`, each [A, B] in leg order).",
+      "Members change with edit_list. The list's Discord switch and webhook stay on the site's Lists page. Say what will change before calling this.",
+    ].join(" "),
+    inputSchema: {
+      action: z.enum(["create", "rename", "pairs"]), name: z.string().min(1).max(120),
+      tickers: z.array(z.string()).max(200).optional(), new_name: z.string().max(120).optional(),
+      add_pairs: z.array(z.tuple([z.string(), z.string()])).max(100).optional(), remove_pairs: z.array(z.tuple([z.string(), z.string()])).max(100).optional(),
+    },
+    annotations: { ...CHANGES, title: "Make or change a saved list" },
+  }, (async (a: { action: "create" | "rename" | "pairs"; name: string; tickers?: string[]; new_name?: string; add_pairs?: [string, string][]; remove_pairs?: [string, string][] }) => {
+    const lists: Record<string, any>[] = need(await api.get("/api/baskets"), "the saved lists")?.baskets ?? [];
+    const name = a.name.trim(), hit = lists.find((x) => same(String(x.name), name));
+    const taken = (n: string, self?: string) => lists.some((x) => x.id !== self && same(String(x.name), n));
+    if (a.action === "create") {
+      // The Lists page's own rule (lists-model nameProblem): no other list of this name, whatever its case.
+      if (hit) return { created: false, already_there: { id: hit.id, name: hit.name, names: (hit.tickers ?? []).length }, note: "a list of this name exists: add to it with edit_list, or pick another name" };
+      const { ok, unknown } = await chartable([...new Set((a.tickers ?? []).map(upper).filter(okTicker))]);
+      const made = need(await api.post("/api/lists", newListBody(randomUUID(), name, ok, Date.now())), "saving the list")?.list as { id: string; name: string; tickers: string[] } | undefined;
+      if (!made) throw new Error("the site didn't answer with the saved list");
+      return { created: true, id: made.id, name: made.name, names: made.tickers.length, ...(unknown.length ? { left_out: unknown.map((t) => `${t}: the site doesn't know this ticker (search_symbols finds its spelling)`) } : {}), discord: "off until switched on, on the site's Lists page" };
+    }
+    if (!hit) throw new Error(`no list named "${name}" (there are: ${listed(lists as { name: string }[])})`);
+    if (a.action === "rename") {
+      const to = a.new_name?.trim() ?? "";
+      if (!to) throw new Error("give `new_name`");
+      if (to === hit.name) return { renamed: false, name: hit.name, note: "that is its name already" };
+      if (taken(to, hit.id)) throw new Error(`another list is called "${to}"`);
+      need(await api.post("/api/lists", { ...hit, name: to, updatedAt: Date.now() }), "saving the list");
+      return { renamed: true, id: hit.id, from: hit.name, name: to, note: "Daily Ranks lists, Inbox rules and nightly scans name it by its id, so they follow" };
+    }
+    const have: ListPair[] = (Array.isArray(hit.pairs) ? hit.pairs : []).map(normalizePair).filter((p: ListPair | null): p is ListPair => !!p);
+    const key = (p: ListPair) => `${p.a}|${p.b}`, text = (p: ListPair) => `${p.a}/${p.b}`;
+    const not_changed: string[] = [], added: ListPair[] = [], removed: ListPair[] = [];
+    let next = [...have];
+    for (const [x, y] of a.remove_pairs ?? []) {
+      const p = normalizePair({ a: x, b: y });
+      const at = p ? next.findIndex((q) => key(q) === key(p)) : -1;
+      if (at < 0) { not_changed.push(`${upper(x)}/${upper(y)}: not one of its pairs${p && next.some((q) => q.a === p.b && q.b === p.a) ? " (it has the pair the other way round)" : ""}`); continue; }
+      removed.push(next[at]);
+      next = next.filter((_, i) => i !== at);
+    }
+    for (const [x, y] of a.add_pairs ?? []) {
+      const p = normalizePair({ a: x, b: y });
+      if (!p) { not_changed.push(`${upper(x)}/${upper(y)}: a pair needs two different names`); continue; }
+      if (next.some((q) => key(q) === key(p))) { not_changed.push(`${text(p)}: is there already`); continue; }
+      next.push(p);
+      added.push(p);
+    }
+    if (!added.length && !removed.length && !not_changed.length) throw new Error("give `add_pairs` or `remove_pairs`");
+    if (added.length || removed.length) need(await api.post("/api/lists", { ...hit, pairs: next, updatedAt: Date.now() }), "saving the list");
+    return { name: hit.name, added: added.map(text), removed: removed.map(text), ...(not_changed.length ? { not_changed } : {}), now: { pairs: next.length } };
+  }), true);
+
+  tool("delete_list", {
+    title: "Delete a saved list",
+    description: "Delete one saved list by its name. Its copy in the alert app goes with it, so a Daily Ranks list, an Inbox rule, a Direction Ranks group or a nightly scan that reads it then has no names. Its alerts are not deleted. Only when the person asked for it: name the list and how many names it holds first.",
+    inputSchema: { name: z.string().min(1).max(120) },
+    annotations: { ...DELETES, title: "Delete a saved list" },
+  }, (async ({ name }: { name: string }) => {
+    const lists: Record<string, any>[] = need(await api.get("/api/baskets"), "the saved lists")?.baskets ?? [];
+    const hit = lists.find((x) => same(String(x.name), name));
+    if (!hit) throw new Error(`no list named "${name}" (there are: ${listed(lists as { name: string }[])})`);
+    const setups: { name: string; spec?: { group?: { kind?: string; id?: string } } }[] = (await api.get("/api/daily-ranks")).body?.setups ?? [];
+    const ranked = setups.filter((s) => s.spec?.group?.kind === "basket" && s.spec.group.id === hit.id).map((s) => s.name);
+    const r = need(await api.post(`/api/lists/${seg(String(hit.id))}/delete`, {}), "deleting the list");
+    if (!r?.deleted) throw new Error(`"${hit.name}" wasn't deleted: the site says there is no such list now`);
+    return { deleted: { id: hit.id, name: hit.name, names: (hit.tickers ?? []).length, pairs: (hit.pairs ?? []).length }, ...(ranked.length ? { daily_ranks_lists_now_without_names: ranked } : {}) };
+  }), true);
+
+  // ── Daily Ranks: save or change a list ──
+
+  tool("save_daily_ranks_list", {
+    title: "Save a Daily Ranks list",
+    description: [
+      "Save a Daily Ranks list, or change one (`list` names it): a group of names the site ranks 1…N every trading night by comparing every pair. `group`: workbook, book:all, book:long, book:short, or basket:<saved list> (make a fixed set of names a saved list first).",
+      "`judging` is how a pair is decided: trend (ride relative strength), breakout, reversion (fade the extreme), valhist (cheap against its own history), cheap (the lower P/FFO), revisions (estimates rising), strengthrev (strength and estimates), balanced (strength, value and estimates) or harsi (the HARSI pullback). The valuation and estimate ones rank workbook names only.",
+      "`within` compares a name only with others of its own sector or sub-industry. A new list is ranked at once (minutes); changing an existing one's group, judging, `within` or averaging starts a new history for it. " + NOT_A_FORECAST,
+    ].join(" "),
+    inputSchema: {
+      name: z.string().min(1).max(80), list: z.string().max(80).optional().describe("The existing list to change; left out, a new one is made."),
+      group: z.string().max(160).optional(), judging: z.enum(DAILY_JUDGINGS).optional(), within: z.enum([...DAILY_WITHIN, "everyone"]).optional(),
+      average_days: z.union([z.literal(1), z.literal(5)]).optional().describe("Sessions the pair verdicts are averaged over: 5 (the site's default) or 1."), on: z.boolean().optional(),
+    },
+    annotations: { ...CHANGES, title: "Save a Daily Ranks list" },
+  }, (async (a: { name: string; list?: string; group?: string; judging?: (typeof DAILY_JUDGINGS)[number]; within?: (typeof DAILY_WITHIN)[number] | "everyone"; average_days?: 1 | 5; on?: boolean }) => {
+    type Setup = { id: number; name: string; enabled: boolean; spec: Record<string, any> };
+    const setups: Setup[] = need(await api.get("/api/daily-ranks"), "Daily Ranks")?.setups ?? [];
+    const old = a.list?.trim() ? setups.find((s) => same(s.name, a.list!)) : undefined;
+    if (a.list?.trim() && !old) throw new Error(`no Daily Ranks list "${a.list}" (there are: ${listed(setups)})`);
+    if (!old && (!a.group?.trim() || !a.judging)) throw new Error("a new list needs its `group` and its `judging`");
+    let group: Record<string, unknown> | undefined, groupLabel: string | undefined;
+    if (a.group?.trim()) {
+      const g = a.group.trim(), book = /^book:(all|long|short)$/.exec(g), basket = /^basket:(.+)$/i.exec(g);
+      if (g === "workbook") { group = { kind: "workbook" }; groupLabel = "Whole workbook"; }
+      else if (book) { group = { kind: "book", side: book[1] }; groupLabel = book[1] === "all" ? "Long/Short Book" : `Long/Short Book: ${book[1]}s`; }
+      else if (basket) {
+        const lists: { id: string; name: string }[] = need(await api.get("/api/baskets"), "the saved lists")?.baskets ?? [];
+        const l = lists.find((x) => x.id === basket[1].trim() || same(x.name, basket[1]));
+        if (!l) throw new Error(`no saved list "${basket[1].trim()}" (there are: ${listed(lists)}): save_list makes one`);
+        group = { kind: "basket", id: l.id };
+        groupLabel = l.name;
+      } else throw new Error("group is one of: workbook, book:all, book:long, book:short, basket:<saved list>");
+    }
+    // The spec whole, as the page's editor sends it; the route makes the judging from its id (normalizeSetupSpec)
+    // and keeps the saved sizing settings. Left out when only the name or the switch changes.
+    const respec = !!(group || a.judging || a.within || a.average_days);
+    const spec = respec ? {
+      group: group ?? old!.spec.group, groupLabel: groupLabel ?? old!.spec.groupLabel ?? "",
+      judging: a.judging ? { id: a.judging } : old!.spec.judging,
+      within: a.within ? (a.within === "everyone" ? null : a.within) : old?.spec.within ?? null,
+      smooth: a.average_days ?? old?.spec.smooth ?? 5,
+    } : undefined;
+    const r = need(await api.post(old ? `/api/daily-ranks/setups/${old.id}` : "/api/daily-ranks/setups", { name: a.name.trim(), ...(spec ? { spec } : {}), ...(a.on === undefined ? {} : { enabled: a.on }) }), "saving the list");
+    const s = r.setup as Setup & { hash?: string };
+    const restarted = !!old && respec && (old as Setup & { hash?: string }).hash !== s.hash;
+    return {
+      saved: true, id: s.id, name: s.name, on: s.enabled, group: s.spec.groupLabel || s.spec.group?.kind, judging: s.spec.judging?.label ?? s.spec.judging?.id, within: s.spec.within ?? "everyone", average_days: s.spec.smooth,
+      ...(old ? { changed: true, ...(restarted ? { history: "a new history starts: the old lists are kept under the old settings" } : {}) } : { ranking: "started now; daily_ranks reads it in a few minutes" }),
+      running_now: r.state?.running ?? null,
+    };
+  }), true);
+
+  // ── The Inbox and the signals: what is read, what is starred, which way a signal is read ──
+
+  tool("mark_inbox", {
+    title: "Mark the Inbox read, or star an alert",
+    description: "Mark the Inbox read up to an alert (`read_up_to`: its id from alert_inbox, or 0 for everything so far), or star or unstar one alert (`star` or `unstar`: its id; a starred alert is kept past the Inbox's retention). The read position only moves forward and is shared with the site and the phone: their unread badges clear too.",
+    inputSchema: { read_up_to: z.number().int().min(0).optional(), star: z.number().int().min(1).optional(), unstar: z.number().int().min(1).optional() },
+    annotations: { ...CHANGES, title: "Mark the Inbox read, or star an alert" },
+  }, (async (a: { read_up_to?: number; star?: number; unstar?: number }) => {
+    if (a.read_up_to === undefined && a.star === undefined && a.unstar === undefined) throw new Error("give read_up_to, star or unstar");
+    type R = { ok: boolean; error?: string };
+    const done = (r: R, what: string) => { if (!r.ok) throw new Error(`${what}: ${r.error ?? "the alert app refused"}`); };
+    const out: Record<string, unknown> = {};
+    if (a.star !== undefined) { done(await sa<R>(api, "inbox-actions", "starInboxNotification", [a.star, true]), `starring ${a.star}`); out.starred = a.star; }
+    if (a.unstar !== undefined) { done(await sa<R>(api, "inbox-actions", "starInboxNotification", [a.unstar, false]), `unstarring ${a.unstar}`); out.unstarred = a.unstar; }
+    if (a.read_up_to !== undefined) { done(await sa<R>(api, "inbox-actions", "markInboxRead", ["all", a.read_up_to]), "marking read"); out.read_up_to = a.read_up_to === 0 ? "everything so far" : a.read_up_to; }
+    return out;
+  }), true);
+
+  tool("set_signal_read", {
+    title: "Which way a signal is read",
+    description: "Set which way Signal Performance reads one signal from now on: up (a fire is judged as a call that the stock rises), down, watch (recorded, not judged), or default to go back to the site's own reading. `signal` is its id from signal_performance. It changes how the record is judged, not the record: say so, and don't pick the side that makes a signal look good.",
+    inputSchema: { signal: z.string().min(1).max(400), read: z.enum(["up", "down", "watch", "default"]) },
+    annotations: { ...CHANGES, title: "Which way a signal is read" },
+  }, (async ({ signal, read }: { signal: string; read: "up" | "down" | "watch" | "default" }, ctx: Ctx) => {
+    // The page's own table, every signal in it (the live record, any timeframe, any name).
+    const table = await sa<{ rows?: { id: string; label: string; read: string; defaultRead: string }[] }>(api, "signal-actions", "getSignalTable", [{ source: "live", windowDays: null, names: "all", timeframe: "all" }], ctx);
+    const row = (table.rows ?? []).find((s) => s.id === signal);
+    if (!row) throw new Error(`no signal with the id "${signal}": signal_performance lists them`);
+    const to = read === "default" ? row.defaultRead : read;
+    if (row.read === to && read !== "default") return { signal: row.id, label: row.label, read: row.read, changed: false };
+    await sa<void>(api, "signal-actions", "setSignalRead", [row.id, read === "default" ? null : read]);
+    return { signal: row.id, label: row.label, was: row.read, read: to, changed: row.read !== to, ...(read === "default" ? { note: "back to the site's own reading" } : {}) };
   }), true);
 }

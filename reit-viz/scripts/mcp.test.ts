@@ -16,14 +16,15 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { hashPassword, installAuth, SESSION_COOKIE } from "../server/auth";
 import { engineLine, installMcp, MCP_OPEN_PATHS, publicOrigin } from "../server/mcp";
 import { ACCESS_S, CLAUDE_REDIRECTS, GrantStore, ROTATION_GRACE_S, redirectAllowed, sign, unsign } from "../server/mcp/oauth";
-import { apiGetRefusal, CHART_SAYS_PARTS, cheaperWhen, defaultMetrics, MAX_CHARS, operandReadings, ownHistory, toPeriod, type Bars } from "../server/mcp/tools";
-import { BOOK_PREF, BREADTH_MAS, changeBook, DIRECTION_CHARTS, directionLabel, isListCopy, marketDay, NIGHTLY_SCAN, NO_SCAN_FILTERS, readsValuation } from "../server/mcp/siteTools";
+import { alertConditions, ALERT_TF_ORDER, apiGetRefusal, CHART_SAYS_PARTS, cheaperWhen, defaultMetrics, MAX_CHARS, operandReadings, ownHistory, toPeriod, type Bars } from "../server/mcp/tools";
+import { BOOK_PREF, BREADTH_MAS, changeBook, DAILY_JUDGINGS, DAILY_WITHIN, DIRECTION_CHARTS, directionLabel, isListCopy, marketDay, newListBody, NIGHTLY_SCAN, NO_SCAN_FILTERS, readsValuation } from "../server/mcp/siteTools";
 import { DIR_PARTS } from "../client/src/lib/absDirection";
 import { DIR_TFS } from "../client/src/lib/directionRank";
 import { defaultStockDatabaseFilters } from "../client/src/stock-alerts/app/database/stock/_components/types";
 import { TIME_ZONE_KEY } from "../shared/timeZonePref";
 import { computePeerDelta } from "../client/src/lib/computePeerDelta";
-import { runSavedScan, scanReadsValuation, withoutUnchecked } from "../client/src/stock-alerts/viz/scan-alerts";
+import { alertTimeframe, runSavedScan, scanAlertConditions, scanReadsValuation, withoutUnchecked } from "../client/src/stock-alerts/viz/scan-alerts";
+import { addPair, newList } from "../client/src/stock-alerts/viz/lists/lists-model";
 import { engineFile } from "../server/engine";
 
 // ─── Pure parts ──────────────────────────────────────────────────────────────
@@ -123,6 +124,19 @@ test("what the new tools call things is what the site calls them", () => {
   assert.deepEqual([...DIRECTION_CHARTS], [...DIR_TFS]);
   const mas = /export const BREADTH_MA_TYPES = \[([^\]]+)\]/.exec(src("server/stockAlerts/vizActions/breadth-actions.ts"))![1];
   assert.deepEqual([...BREADTH_MAS], [...mas.matchAll(/"([a-z0-9]+)"/g)].map((m) => m[1]));
+  // Daily Ranks' ways of judging and levels, a new list, and an alert's conditions, each as its page's own code has them.
+  const daily = src("client/src/lib/dailyRank.ts");
+  const methods = /export const DAILY_METHODS[\s\S]*?\n\];/.exec(daily)![0];
+  assert.deepEqual([...DAILY_JUDGINGS], [...[...methods.matchAll(/\{ id: "([a-z]+)", label:/g)].map((m) => m[1]), /export const HARSI_METHOD_ID = "([a-z]+)";/.exec(src("client/src/lib/dailyHarsi.ts"))![1]]);
+  assert.match(methods, /id: HARSI_METHOD_ID, label:/);
+  assert.deepEqual([...DAILY_WITHIN], JSON.parse(/export const GROUP_LEVELS: GroupLevel\[\] = (\[[^\]]+\]);/.exec(daily)![1]));
+  assert.deepEqual(newListBody("id1", " Mine ", ["AAA"], 5), { ...newList("id1", " Mine ", 5), tickers: ["AAA"] });
+  assert.deepEqual(addPair([{ a: "AAA", b: "BBB" }], "aaa", "bbb").error, "AAA / BBB is there already", "a pair is the same whatever its case, and only in its own leg order");
+  const grouped = { timeframe: "1d" as const, mixed: true, conditions: [], combinationLogic: "AND", groups: [{ timeframe: "1wk", conditions: ["rsi(14) < 40"], logic: "AND" }, { timeframe: "1d", conditions: ["close > sma(50)"], logic: "OR" }], groupLogic: "OR", lookbackDays: 0 };
+  assert.deepEqual(alertConditions({ groups: grouped.groups, groupLogic: "OR" }), scanAlertConditions(grouped));
+  assert.deepEqual(alertConditions({ conditions: ["rsi(14) < 30"], logic: "AND" }), scanAlertConditions({ ...grouped, mixed: false, conditions: ["rsi(14) < 30"] }));
+  assert.equal(alertTimeframe(grouped), "1d", "the quickest group's bars");
+  assert.deepEqual(ALERT_TF_ORDER, ["hourly", "daily", "weekly", "monthly"]);
   // The units route answers with the site's own display rule, the one the batch-trailing routes scale by.
   assert.match(src("server/routes.ts"), /app\.post\("\/api\/metric-units"[\s\S]{0,400}metricDisplayMult\(m\)/);
   // Which scans read a workbook valuation, and that the Scanner's dialog leaves their unchecked names out (so the tools do).
@@ -269,6 +283,29 @@ function mountSite(app: express.Express) {
     res.json({ basket: req.body });
   });
   app.get("/api/lists", (req, res) => void res.json({ lists: site.baskets.map((b) => ({ pairs: [], alerts: { enabled: false }, kind: "list", ...b })), symbolsError: req.query.symbols === "0" ? undefined : null }));
+  // The Lists page's own saves (server/lists/index.ts): an upsert by id, and a delete.
+  app.post("/api/lists", (req, res) => {
+    const b = req.body as Record<string, any>;
+    if (typeof b?.id !== "string" || !b.id || typeof b.name !== "string" || !Array.isArray(b.tickers)) return void res.status(400).json({ error: "a list needs an id, a name and its tickers" });
+    const i = site.baskets.findIndex((x) => x.id === b.id);
+    if (i >= 0) site.baskets[i] = b; else site.baskets.push(b);
+    res.json({ list: b });
+  });
+  app.post("/api/lists/:id/delete", (req, res) => {
+    const n = site.baskets.length;
+    site.baskets = site.baskets.filter((x) => x.id !== req.params.id);
+    res.json({ deleted: site.baskets.length < n });
+  });
+  // Daily Ranks' save (server/dailyRanks/index.ts): the judging comes from its id, a spec left out keeps the saved one.
+  app.post(["/api/daily-ranks/setups", "/api/daily-ranks/setups/:id"], (req, res) => {
+    site.runs.push({ path: req.path, body: req.body });
+    const b = req.body as { name?: string; spec?: Record<string, any>; enabled?: boolean };
+    if (req.params.id !== undefined && req.params.id !== "1") return void res.status(404).json({ error: "unknown setup" });
+    if (b.spec && !["trend", "cheap"].includes(b.spec.judging?.id) && !b.spec.judging?.label) return void res.status(400).json({ error: "pick how pairs are judged" });
+    const old = { groupLabel: "Office REITs", group: { kind: "basket", id: "b1" }, judging: { id: "trend", label: "Ride relative strength" }, within: null, smooth: 5 };
+    const spec = b.spec ? { ...b.spec, judging: b.spec.judging?.id ? { id: b.spec.judging.id, label: b.spec.judging.id === "cheap" ? "Cheaper outright" : "Ride relative strength" } : b.spec.judging } : old;
+    res.json({ setup: { id: req.params.id === undefined ? 2 : 1, name: b.name, spec, enabled: b.enabled ?? true, hash: b.spec ? "h2" : undefined }, state: { running: req.params.id === undefined ? 2 : null, queued: [], nextScheduledAt: null } });
+  });
   app.get("/api/lists/alert-status", (_req, res) => void res.json({ on: true, lists: { b2: { webhookSet: true, members: 2, pairs: 1 } }, alertOwn: 1, portfolioWritesRefused: false, error: null }));
   // The pairs screen (server/routes.ts, server/pairsScreen.ts): every pair of the group, or with splitAt only those across the two blocks; a name without the series is left out.
   app.post("/api/pairs-screen", (req, res) => {
@@ -494,6 +531,9 @@ function mountSite(app: express.Express) {
         unmatched: a.universe ? [{ ticker: "OFF", tried: "OFF" }] : [], requested: a.universe?.length ?? 0,
       }),
       "portfolio-actions.listPortfolios": () => [site.portfolio, ...site.copies],
+      "inbox-actions.starInboxNotification": () => (args[0] === 404 ? { ok: false, error: "notification not found" } : { ok: true }),
+      "inbox-actions.markInboxRead": () => ({ ok: true }),
+      "signal-actions.setSignalRead": () => undefined,
       "direction-actions.followDirectionRanks": () => ({ key: a, label: args[1] || "Names with alerts", data: null, record: null, last: null, running: true, queued: false, behind: true, nextAt: null }),
       "condition-history-actions.getConditionHistory": () => {
         if (a.ticker === "CCC") throw new Error("CCC: only 12 bars");
@@ -1329,7 +1369,7 @@ test("a long run: started, asked after, and read in pages", async () => {
   assert.equal(Object.keys(JSON.parse(text).rows).length, 30);
 
   assert.match((await call("start_job", { tool: "create_alerts", arguments: {} })).error!, /no such tool to run as a job/);
-  for (const t of ["edit_alert", "delete_alerts", "save_nightly_scan", "set_nightly_scan", "delete_nightly_scan", "edit_list", "run_now"]) assert.match((await call("start_job", { tool: t, arguments: {} })).error!, /no such tool to run as a job/, t);
+  for (const t of ["edit_alert", "delete_alerts", "save_nightly_scan", "set_nightly_scan", "delete_nightly_scan", "edit_list", "run_now", "save_list", "delete_list", "save_daily_ranks_list", "mark_inbox", "set_signal_read"]) assert.match((await call("start_job", { tool: t, arguments: {} })).error!, /no such tool to run as a job/, t);
   assert.match((await call("start_job", { tool: "start_job", arguments: {} })).error!, /no such tool to run as a job/);
   assert.match((await call("start_job", { tool: "screen", arguments: { conditions: [] } })).error!, /screen's arguments: conditions/);
   assert.match((await call("job_status", { job_id: "job_nope" })).error!, /no job job_nope/);
@@ -1384,6 +1424,18 @@ test("creating alerts needs the box ticked at sign-in, and makes what the Scanne
   const valPair = await writer.callTool({ name: "create_alerts", arguments: { pairs: [["AAA", "BBB"]], conditions: cheap, name_prefix: "Cheap" } }) as { content: { text: string }[]; isError?: boolean };
   assert.match(valPair.content[0].text, /can't be read on a pair/);
   assert.equal(saCalls.filter((c) => c.key === "scan-alert-actions.createScanAlerts").length, 1, "nothing made for the pair");
+  // Tests on several timeframes: the groups as the Scanner's dialog writes them, the alert on its quickest group's bars.
+  saCalls.length = 0;
+  await writer.callTool({ name: "create_alerts", arguments: { tickers: ["AAA"], groups: [{ timeframe: "weekly", conditions: ["rsi(14) < 40"] }, { timeframe: "daily", conditions: [" close > sma(50)"], logic: "OR" }], group_logic: "OR", name_prefix: "Two charts" } });
+  assert.deepEqual(saCalls.find((c) => c.key === "scan-alert-actions.createScanAlerts")!.arg, [{
+    action: "", timeframe: "1d", triggerOnChange: false, combinationLogic: "OR",
+    mixedTimeframeParams: { timeframe_groups: [{ timeframe: "1wk", combination_logic: "AND", conditions: ["rsi(14) < 40"] }, { timeframe: "1d", combination_logic: "OR", conditions: ["close > sma(50)"] }], inter_group_logic: "OR" },
+    name: "Two charts · AAA.X", stockName: "Alpha Realty Inc", ticker: "AAA.X", ticker1: "", ticker2: "", exchange: "NYSE", country: "US", ratio: "No", isRatio: false,
+  }]);
+  const both = await writer.callTool({ name: "create_alerts", arguments: { tickers: ["AAA"], conditions: ["close > 0"], groups: [{ timeframe: "daily", conditions: ["close > 0"] }], name_prefix: "x" } }) as { content: { text: string }[] };
+  assert.match(both.content[0].text, /`conditions` \(one timeframe\) or `groups`/);
+  const hourlyGroup = await writer.callTool({ name: "create_alerts", arguments: { tickers: Array.from({ length: 21 }, (_, k) => `T${k}`), groups: [{ timeframe: "weekly", conditions: ["close > 0"] }, { timeframe: "hourly", conditions: ["close > 0"] }], name_prefix: "x" } }) as { content: { text: string }[] };
+  assert.match(hourlyGroup.content[0].text, /at most 20 hourly alerts a call/, "an hourly group makes it an hourly alert");
   const over = await writer.callTool({ name: "create_alerts", arguments: { tickers: Array.from({ length: 21 }, (_, k) => `T${k}`), conditions: ["close > 0"], timeframe: "hourly", name_prefix: "x" } }) as { content: { text: string }[]; isError?: boolean };
   assert.match(over.content[0].text, /at most 20 hourly alerts a call/);
   await writer.close();
@@ -1396,10 +1448,10 @@ test("the tools that change something: only with the box ticked, each as the sit
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
     return c;
   };
-  const WRITES = ["create_alerts", "delete_alerts", "delete_nightly_scan", "edit_alert", "edit_list", "run_now", "save_nightly_scan", "set_nightly_scan"];
+  const WRITES = ["create_alerts", "delete_alerts", "delete_list", "delete_nightly_scan", "edit_alert", "edit_list", "mark_inbox", "run_now", "save_daily_ranks_list", "save_list", "save_nightly_scan", "set_nightly_scan", "set_signal_read"];
   // The consent page says what the box covers; without it none of these tools is there to call.
   const asked = await connect(cookie, "asked");
-  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists; and start the site's own scheduled runs now \(ranks, nightly screens, Chart says\)\./);
+  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename or delete a list; save or change a Daily Ranks list; mark the Inbox read or star an alert; set which way a signal is read; and start the site's own scheduled runs now \(ranks, nightly screens, Chart says\)\./);
   assert.match((await connect(cookie)).html, /It can't change or delete what you've saved, send messages, or create alerts\./);
   const reader = await open(asked.tokens);
   assert.ok(!(await reader.listTools()).tools.some((t) => WRITES.includes(t.name)));
@@ -1409,7 +1461,7 @@ test("the tools that change something: only with the box ticked, each as the sit
   const writer = await open((await connect(cookie, "ticked")).tokens);
   const tools = (await writer.listTools()).tools;
   assert.deepEqual(tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name).sort(), WRITES);
-  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_nightly_scan"]);
+  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_list", "delete_nightly_scan"]);
   for (const t of tools) assert.ok((t.description ?? "").length > 40 && (t.description ?? "").length < 1200, t.name);
   const run = async (name: string, args: Record<string, unknown>) => {
     const r = await writer.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
@@ -1567,6 +1619,68 @@ test("the tools that change something: only with the box ticked, each as the sit
     { path: "/api/abs-direction/run", body: {} }, { path: "/api/setups-log/run", body: {} }, { path: "/api/vs-models/run", body: {} },
   ]);
   assert.deepEqual([directionLabel("workbook"), directionLabel("book:long"), directionLabel("daily:3"), directionLabel("daily:Office"), directionLabel("alerts")], ["Whole workbook", "Book: longs", "", "Office", ""]);
+
+  // ── save_list: a new list as the Lists page makes one; a new name; pairs in leg order ──
+  const made = (await run("save_list", { action: "create", name: " Watch ", tickers: ["aaa", "NEWT", "BBB", "AAA"] })).data;
+  assert.deepEqual([made.created, made.name, made.names, made.left_out], [true, "Watch", 2, ["NEWT: the site doesn't know this ticker (search_symbols finds its spelling)"]]);
+  const watch = site.baskets.find((b) => b.name === "Watch")!;
+  assert.deepEqual({ ...watch, id: "x", createdAt: 0, updatedAt: 0 }, { ...newList("x", "Watch", 0), tickers: ["AAA", "BBB"] }, "what the Lists page saves for a new list, with its first names");
+  assert.match(watch.id, /^[0-9a-f-]{36}$/);
+  assert.deepEqual((await run("save_list", { action: "create", name: "watch", tickers: ["CCC"] })).data.already_there, { id: watch.id, name: "Watch", names: 2 });
+  assert.equal(site.baskets.filter((b) => String(b.name).toLowerCase() === "watch").length, 1, "no second list of the name");
+  const prs = (await run("save_list", { action: "pairs", name: "watch", add_pairs: [["aaa", "bbb"], ["AAA", "BBB"], ["CCC", "CCC"], ["bbb", "aaa"]], remove_pairs: [["ZZZ", "AAA"]] })).data;
+  assert.deepEqual(prs, { name: "Watch", added: ["AAA/BBB", "BBB/AAA"], removed: [], not_changed: ["ZZZ/AAA: not one of its pairs", "AAA/BBB: is there already", "CCC/CCC: a pair needs two different names"], now: { pairs: 2 } });
+  assert.deepEqual(site.baskets.find((b) => b.id === watch.id)!.pairs, [{ a: "AAA", b: "BBB" }, { a: "BBB", b: "AAA" }], "legs in the order given");
+  assert.deepEqual((await run("save_list", { action: "pairs", name: "Watch", remove_pairs: [["BBB", "AAA"], ["BBB", "CCC"]] })).data, { name: "Watch", added: [], removed: ["BBB/AAA"], not_changed: ["BBB/CCC: not one of its pairs"], now: { pairs: 1 } });
+  assert.match((await run("save_list", { action: "pairs", name: "Watch" })).error!, /give `add_pairs` or `remove_pairs`/);
+  const renamed2 = (await run("save_list", { action: "rename", name: "watch", new_name: "Watchlist" })).data;
+  assert.deepEqual([renamed2.renamed, renamed2.id, renamed2.from, renamed2.name], [true, watch.id, "Watch", "Watchlist"]);
+  const kept = site.baskets.find((b) => b.id === watch.id)!;
+  assert.deepEqual([kept.name, kept.tickers, kept.pairs, kept.weighting], ["Watchlist", ["AAA", "BBB"], [{ a: "AAA", b: "BBB" }], "market_cap"], "the rest of the list goes back as it was");
+  assert.match((await run("save_list", { action: "rename", name: "Watchlist", new_name: "scratch" })).error!, /another list is called "scratch"/);
+  assert.match((await run("save_list", { action: "rename", name: "nope", new_name: "x" })).error!, /no list named "nope"/);
+
+  // ── save_daily_ranks_list: the spec the page's editor sends; a change of name alone sends none ──
+  site.runs.length = 0;
+  const dr = (await run("save_daily_ranks_list", { name: "Watch ranked", group: "basket:watchlist", judging: "cheap", within: "subindustry", average_days: 1 })).data;
+  assert.deepEqual(site.runs[0], { path: "/api/daily-ranks/setups", body: { name: "Watch ranked", spec: { group: { kind: "basket", id: watch.id }, groupLabel: "Watchlist", judging: { id: "cheap" }, within: "subindustry", smooth: 1 } } });
+  assert.deepEqual(dr, { saved: true, id: 2, name: "Watch ranked", on: true, group: "Watchlist", judging: "Cheaper outright", within: "subindustry", average_days: 1, ranking: "started now; daily_ranks reads it in a few minutes", running_now: 2 });
+  await run("save_daily_ranks_list", { name: "Book", group: "book:long", judging: "trend" });
+  assert.deepEqual(site.runs[1].body.spec, { group: { kind: "book", side: "long" }, groupLabel: "Long/Short Book: longs", judging: { id: "trend" }, within: null, smooth: 5 });
+  const off = (await run("save_daily_ranks_list", { name: "Office", list: "office", on: false })).data;
+  assert.deepEqual(site.runs[2], { path: "/api/daily-ranks/setups/1", body: { name: "Office", enabled: false } }, "nothing about the ranking changes, so no spec is sent and its history goes on");
+  assert.deepEqual([off.on, off.changed, "history" in off], [false, true, false]);
+  const rejudged = (await run("save_daily_ranks_list", { name: "Office", list: "Office", judging: "cheap" })).data;
+  assert.deepEqual(site.runs[3].body.spec.judging, { id: "cheap" });
+  assert.match(rejudged.history, /a new history starts/);
+  assert.match((await run("save_daily_ranks_list", { name: "x", group: "workbook" })).error!, /a new list needs its `group` and its `judging`/);
+  assert.match((await run("save_daily_ranks_list", { name: "x", group: "basket:nope", judging: "trend" })).error!, /no saved list "nope"/);
+  assert.match((await run("save_daily_ranks_list", { name: "x", group: "tickers:AAA", judging: "trend" })).error!, /group is one of: workbook, book:all/);
+  assert.match((await run("save_daily_ranks_list", { name: "x", list: "nope", on: true })).error!, /no Daily Ranks list "nope"/);
+
+  // ── delete_list: by name, and it says what went ──
+  const gone = (await run("delete_list", { name: "watchlist" })).data;
+  assert.deepEqual(gone, { deleted: { id: watch.id, name: "Watchlist", names: 2, pairs: 1 } });
+  assert.ok(!site.baskets.some((b) => b.id === watch.id) && site.baskets.length === 2);
+  assert.match((await run("delete_list", { name: "Watchlist" })).error!, /no list named "Watchlist" \(there are: My Office, Scratch\)/);
+
+  // ── mark_inbox and set_signal_read ──
+  saCalls.length = 0;
+  assert.deepEqual((await run("mark_inbox", { read_up_to: 9, star: 7 })).data, { starred: 7, read_up_to: 9 });
+  assert.deepEqual([sent("inbox-actions.starInboxNotification")[0].args, sent("inbox-actions.markInboxRead")[0].args], [[7, true], ["all", 9]]);
+  assert.deepEqual((await run("mark_inbox", { read_up_to: 0, unstar: 7 })).data, { unstarred: 7, read_up_to: "everything so far" });
+  assert.deepEqual(sent("inbox-actions.starInboxNotification")[1].args, [7, false]);
+  assert.match((await run("mark_inbox", { star: 404 })).error!, /starring 404: notification not found/);
+  assert.match((await run("mark_inbox", {})).error!, /give read_up_to, star or unstar/);
+  saCalls.length = 0;
+  const sig = "daily|rsi(14)[-1] < 30";
+  assert.deepEqual((await run("set_signal_read", { signal: sig, read: "down" })).data, { signal: sig, label: "1D RSI(14) under 30", was: "up", read: "down", changed: true });
+  assert.deepEqual(sent("signal-actions.getSignalTable")[0].arg, { source: "live", windowDays: null, names: "all", timeframe: "all" });
+  assert.deepEqual(sent("signal-actions.setSignalRead")[0].args, [sig, "down"]);
+  assert.deepEqual((await run("set_signal_read", { signal: sig, read: "up" })).data, { signal: sig, label: "1D RSI(14) under 30", read: "up", changed: false }, "already read that way: nothing is saved");
+  assert.deepEqual((await run("set_signal_read", { signal: sig, read: "default" })).data.note, "back to the site's own reading");
+  assert.deepEqual([sent("signal-actions.setSignalRead").length, sent("signal-actions.setSignalRead")[1].args], [2, [sig, null]]);
+  assert.match((await run("set_signal_read", { signal: "nope", read: "up" })).error!, /no signal with the id "nope"/);
   await writer.close();
 });
 

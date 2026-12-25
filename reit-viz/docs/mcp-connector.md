@@ -47,7 +47,8 @@ OAuth 2.1 as Claude's connectors ask for it (claude.com/docs/connectors/building
 - **One permission, widened on 2026-12-24.** Until then the box said "create alerts" and covered `create_alerts`
   alone. A connection ticked under that wording has the newer tools too, without being asked again: its owner
   asked for them behind the same permission. To take them away, remove the connection and make it again unticked.
-  `run_now` (2026-12-24) joined the same way, and the box now names it.
+  `run_now` (2026-12-24) joined the same way, and the box now names it; so did `save_list`, `delete_list`,
+  `save_daily_ranks_list`, `mark_inbox` and `set_signal_read` (2026-12-25).
 - Tokens are signed with a key derived from the password hash and the session secret, like the session cookie.
   A token is for the address it was issued at.
 - `data/mcp-grants.json` (gitignored; `/state/data` in the container) holds one entry per connection: the client's
@@ -114,13 +115,18 @@ With `viz:write`:
 
 | Tool | Calls | Does |
 |---|---|---|
-| `create_alerts` | `stock-database-actions.getFullStockMetadata`, `scan-alert-actions.createScanAlerts` | one alert per stock or pair, duplicates skipped |
+| `create_alerts` | `stock-database-actions.getFullStockMetadata`, `scan-alert-actions.createScanAlerts` | one alert per stock or pair, on one timeframe or on groups of tests per timeframe, duplicates skipped |
 | `edit_alert` | `alert-actions.getAlert`, `alert-scan-actions.scanTickers`, `alert-actions.updateAlert` | an alert's name, timeframe, "only when it changes", and a flat alert's tests and AND/OR |
 | `delete_alerts` | `alert-actions.getAlert`, `bulkDeleteAlerts` | deletes alerts by id (50 a call) and names what it deleted |
 | `save_nightly_scan` | `/api/alerts` (POST), `alert-scan-actions.scanTickers` | the Scanner's nightly scan alert over a list of names or pairs |
 | `set_nightly_scan` | `/api/alerts/:id/update` | a Nightly Screen off or on (the site's pause), or renamed |
 | `delete_nightly_scan` | `/api/alerts/:id/delete` | deletes a Nightly Screen with its history |
 | `edit_list` | `/api/prefs/reit-viz:book`, `/api/baskets`, `portfolio-actions.addStocksToPortfolio` / `removeStocksFromPortfolio` | adds or removes names in the Book or a saved list (or a portfolio not imported yet) |
+| `save_list` | `/api/baskets` (read), `/api/lists` (POST) | makes a saved list, renames one, adds or removes its pairs |
+| `delete_list` | `/api/lists/:id/delete` | deletes a saved list by name and says what went |
+| `save_daily_ranks_list` | `/api/daily-ranks/setups`, `/api/daily-ranks/setups/:id` | saves a Daily Ranks list or changes one |
+| `mark_inbox` | `inbox-actions.markInboxRead`, `starInboxNotification` | marks the Inbox read up to an alert; stars or unstars one |
+| `set_signal_read` | `signal-actions.getSignalTable`, `setSignalRead` | which way Signal Performance reads a signal |
 | `run_now` | `/api/daily-ranks/setups/:id/run`, `/api/alerts/run`, `direction-actions.followDirectionRanks`, `/api/abs-direction/run`, `/api/setups-log/run`, `/api/vs-models/run` | starts one of the site's own scheduled jobs now and answers at once |
 
 - `valuation_snapshot` ranks within `peers` or a saved `basket` when given, else the sub-industry, which is the
@@ -172,6 +178,22 @@ With `viz:write`:
   every name and leave out the ones it couldn't check, naming each with the reason, as the Scanner's dialog does
   (`withoutUnchecked`); a name the engine can't read a valuation on is no data on every check. Neither takes one on
   pairs: the engine refuses a valuation on a ratio.
+- **`save_list`** makes a list as the Lists page does (`newListBody`, held to `lists-model.newList`; a new id, market-cap
+  weights, no pairs, Discord off), with first members the site can chart. A rename or a change of pairs sends the
+  stored list whole with that one field changed. Pairs keep their leg order and a pair is there once (`normalizePair`).
+  It doesn't touch the Discord switch or the webhook: turning delivery on sends messages, and that stays on the Lists
+  page. **`delete_list`** names any Daily Ranks list that read it, which then has no names.
+- **`save_daily_ranks_list`** sends the editor's spec: the group (the workbook, the Book or a side of it, or a saved
+  list by its id), the judging by its id (the route builds the rest: `normalizeSetupSpec`), `within` and the
+  averaging. A change of name or of the on/off switch alone sends no spec, so the list's history goes on; anything
+  else starts a new one, and the answer says so. A fixed set of names is made a saved list first: the editor's
+  typed-names filter isn't sent from here. The ids are held to `DAILY_METHODS`.
+- **`create_alerts` with `groups`** writes `mixedTimeframeParams` as the Scanner's dialog does (`alertConditions`, held
+  to `scanAlertConditions`), and the alert's own timeframe is its quickest group's (`alertTimeframe`), which also
+  sets the cap. A valuation test is checked group by group.
+- **`mark_inbox`** moves the "all" view's read position, which the site and the phone share and which never moves
+  back; `alert_inbox` still marks nothing read. **`set_signal_read`** changes how a signal's record is judged, not the
+  record; the one verdict rule (`shared/signalStats.ts`) is untouched.
 - **`run_now`** presses the page's own "Run now". It changes no list, alert or setting, but it isn't a read: a
   Nightly Screens run posts newly passing names to the Inbox (and the phone), and a Direction Ranks run follows the
   group from then on, as opening it on the page does. Each route answers at once (`started`), one run of a kind at a
@@ -246,8 +268,8 @@ one test computes an expression with the real engine through the tool's own func
   control on the Alerts page), then a tool.
 - Changing an alert's stock or pair, or the tests of an alert built from timeframe groups; a nightly scan over
   filters or a portfolio.
-- Creating or deleting a list, a list's pairs or Discord switch, saving a Daily Ranks list, reading a signal
-  another way (`setSignalRead`).
+- A list's Discord switch and webhook; deleting a Daily Ranks list; tags, classification changes, chart notes,
+  Scanner and Screener presets, the Setups log, excluded names, a Book snapshot.
 - The rest of the page-by-page sweep: `mcp-tools-sweep-plan.md` lists every read and write tool still to add, what
   needs server work first, and what stays off.
 - A page in the site that lists connections (the two `/api/mcp/connections` routes are there for it).

@@ -1,7 +1,7 @@
 # The MCP connector: tools still to add, page by page
 
 A sweep of every page of the app on 2026-12-24, to list the read and write tools the connector
-(`mcp-connector.md`) should still get. Batches 1 and 2 are built (§6); the rest is a plan.
+(`mcp-connector.md`) should still get. Batches 1 to 3 are built (§6); the rest is a plan.
 
 ## 1. How the sweep was done
 
@@ -49,13 +49,13 @@ site's own page would, and is named on the consent page.
 | Tool | Wraps | Does |
 |---|---|---|
 | `run_now` ✅ | the run routes of Daily Ranks, Nightly Screens, Direction Ranks, Chart says, the Setups log, Vs models | starts a scheduled job now |
-| `save_daily_ranks_list` | `POST` / `DELETE /api/daily-ranks/setups` | saves, changes or deletes a Daily Ranks list |
-| `save_list` | `POST /api/lists`, `/api/lists/:id/delete`, `/api/lists/:id/alerts` | makes or deletes a saved list, its pairs, its Discord switch (never its webhook) |
+| `save_daily_ranks_list` ✅ | `POST /api/daily-ranks/setups` | saves or changes a Daily Ranks list (deleting one: not yet) |
+| `save_list`, `delete_list` ✅ | `POST /api/lists`, `/api/lists/:id/delete` | makes, renames or deletes a saved list, and its pairs (its Discord switch stays on the Lists page: §5) |
 | `book_snapshot` | the pref `reit-viz:book:snapshots` | saves the Book as it stands; moves a name between sides |
-| `mark_inbox` | `inbox-actions.markInboxRead`, `starInboxNotification`, `POST /api/alerts/hits/read` | marks read, stars |
-| `set_signal_read` | `signal-actions.setSignalRead` | which way a signal is read |
-| `create_alerts` with timeframe groups | `scan-alert-actions.createScanAlerts` | alerts whose tests sit on more than one timeframe |
-| `set_tag` | `/api/ticker-labels/values`, `/columns` | a tag on a name |
+| `mark_inbox` ✅ | `inbox-actions.markInboxRead`, `starInboxNotification` | marks read, stars (Nightly Screens' own hits: not yet) |
+| `set_signal_read` ✅ | `signal-actions.setSignalRead` | which way a signal is read |
+| `create_alerts` with timeframe groups ✅ | `scan-alert-actions.createScanAlerts` | alerts whose tests sit on more than one timeframe |
+| `set_tag` | `/api/ticker-labels/values`, `/columns` | a tag on a name (the key is the Global row id or the workbook ticker: the client picks, so read its rule first) |
 | `set_classification` | `/api/classification-overrides/:ticker` | a name's sector or sub-industry, the person's own |
 | `add_chart_note` | `/api/annotations` | a dated note on a chart |
 | `save_scan_setup` | the scanner preset and template actions, the MTF setup actions | a Scanner setup to reuse |
@@ -86,7 +86,7 @@ These pages compute in the browser or its workers, so there is no route to wrap:
 
 ## 5. Stays off
 
-Discord channels, webhooks and test sends; the scheduler's start, stop and run; uploads and wipes; deleting or
+Discord channels, webhooks and test sends, and a list's Discord switch (turning it on sends messages); the scheduler's start, stop and run; uploads and wipes; deleting or
 renaming a ticker; the data-mode switch; the price-source and workbook-price decisions; clearing audit data; push
 devices; the connector's own grants. Each is either a secret, a way to break the data, or a way to message people.
 
@@ -99,5 +99,8 @@ devices; the connector's own grants. Each is either a secret, a way to break the
      dialog does.
 2. **Done (2026-12-25):** ten valuation and performance read tools (`metric_pair` to `liquidity` in §2).
    `macro_regimes` waits for a design of its spec; the verdict, event returns and metric sorting moved to §4.
-3. The remaining write tools (§3).
+3. **Done (2026-12-25):** `save_list`, `delete_list`, `save_daily_ranks_list`, `mark_inbox`, `set_signal_read`, and
+   timeframe groups in `create_alerts`. Also the units fix for four of batch 2's tools (`/api/metric-units`).
+   Still to build from §3: `book_snapshot`, `set_tag`, `set_classification`, `add_chart_note`, `save_scan_setup`,
+   `save_screen_preset`, `log_setup`, `exclude_names`.
 4. `run_screen`, then the Research runner page by page.

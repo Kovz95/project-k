@@ -566,7 +566,8 @@ macro series, rate sensitivity, RS ratings, liquidity, and any page's GET data. 
   actions through `/api/sa`, `sa()`): a new tool wraps a route or an action, it doesn't read the data files or compute
   an indicator.
 - Most read. The ones that change something (`create_alerts`, `edit_alert`, `delete_alerts`, `save_nightly_scan`,
-  `set_nightly_scan`, `delete_nightly_scan`, `edit_list`, `run_now`) are registered with `writes`: a connection has them only
+  `set_nightly_scan`, `delete_nightly_scan`, `edit_list`, `save_list`, `delete_list`, `save_daily_ranks_list`,
+  `mark_inbox`, `set_signal_read`, `run_now`) are registered with `writes`: a connection has them only
   when the box on the consent page was ticked (`viz:write`), and none runs as a job. Another one goes behind that
   scope too, and the consent page's box (`consentPage`) has to name what it does.
 - A tool that writes sends what the site's own page would (the alert update whole, the Scanner's nightly scan
