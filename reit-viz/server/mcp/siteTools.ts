@@ -1793,7 +1793,7 @@ export function siteWriteTools(k: Kit): void {
     description: [
       "Change one saved alert (its id from list_alerts): its name, its timeframe, whether it fires only when its tests start passing, and, for an alert with one flat list of tests, the tests and their AND/OR. What isn't given stays as it is; the stock or pair can't be changed (delete it and create another).",
       "New tests are engine comparisons, as screen takes them, and are read by the engine first: one it can't read is refused. An alert built from timeframe groups keeps its tests (edit those on the site).",
-      "The site has no pause for a single alert: an alert is on until it is deleted. Say what will change before calling this.",
+      "An edit leaves a paused alert paused: pause_alerts pauses and resumes. Say what will change before calling this.",
     ].join(" "),
     inputSchema: {
       alert_id: z.string().min(1).max(80),
@@ -1856,6 +1856,36 @@ export function siteWriteTools(k: Kit): void {
     if (!found.length) throw new Error(`none of these is an alert's id: ${unknown.join(", ")} (list_alerts has the ids)`);
     const deleted = await sa<number>(api, "alert-actions", "bulkDeleteAlerts", [found.map((a) => a.alertId)]);
     return { deleted, alerts: found.map((a) => ({ id: a.alertId, name: a.name, on: on(a), timeframe: a.timeframe })), ...(unknown.length ? { not_found: unknown } : {}) };
+  }), true);
+
+  tool("pause_alerts", {
+    title: "Pause or resume alerts",
+    description: [
+      "Pause saved alerts, or resume them, by id (from list_alerts), up to 50 a call. A paused alert is kept as it is, with its history, and isn't checked: nothing fires, nothing goes to Discord or the Inbox, until it is resumed. Resumed, it is checked again from its timeframe's next run.",
+      "`paused: false` resumes. An alert already in that state is left alone and named. Name the alerts to the person before pausing or resuming them.",
+    ].join(" "),
+    inputSchema: { alert_ids: z.array(z.string().min(1).max(80)).min(1).max(50), paused: z.boolean().default(true) },
+    annotations: { ...CHANGES, title: "Pause or resume alerts" },
+  }, (async ({ alert_ids, paused }: { alert_ids: string[]; paused: boolean }) => {
+    const ids = [...new Set(alert_ids.map((x) => x.trim()).filter(Boolean))];
+    const found: Alert[] = [], unknown: string[] = [];
+    for (const id of ids) {
+      const a = await sa<Alert | null>(api, "alert-actions", "getAlert", [id]);
+      if (a) found.push(a);
+      else unknown.push(id);
+    }
+    if (!found.length) throw new Error(`none of these is an alert's id: ${unknown.join(", ")} (list_alerts has the ids)`);
+    const row = (a: Alert) => ({ id: a.alertId, name: a.name, on: on(a), timeframe: a.timeframe });
+    const change = found.filter((a) => !!a.paused !== paused), already = found.filter((a) => !!a.paused === paused);
+    // The Alerts page's own call (alert-actions setAlertsPaused): the ids and the state, nothing of the alert itself.
+    const r = change.length ? await sa<{ changed: number; notFound: string[] }>(api, "alert-actions", "setAlertsPaused", [change.map((a) => a.alertId), paused]) : { changed: 0, notFound: [] };
+    const gone = new Set(r.notFound);
+    return {
+      [paused ? "paused" : "resumed"]: r.changed, alerts: change.filter((a) => !gone.has(a.alertId)).map(row),
+      ...(already.length ? { [paused ? "already_paused" : "already_running"]: already.map(row) } : {}),
+      ...(unknown.length || gone.size ? { not_found: [...unknown, ...gone] } : {}),
+      ...(paused ? {} : { note: "each is checked again from its timeframe's next run" }),
+    };
   }), true);
 
   tool("save_nightly_scan", {

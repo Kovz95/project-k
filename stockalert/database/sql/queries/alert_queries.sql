@@ -5,7 +5,7 @@ SELECT
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at,
-    trigger_on_change
+    trigger_on_change, paused
 FROM alerts
 ORDER BY updated_at DESC, name ASC, alert_id ASC;
 
@@ -16,7 +16,7 @@ SELECT
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at,
-    trigger_on_change
+    trigger_on_change, paused
 FROM alerts
 -- alert_id last so equal updated_at + name never swap between pages.
 ORDER BY updated_at DESC, name ASC, alert_id ASC
@@ -32,7 +32,7 @@ SELECT
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at,
-    trigger_on_change
+    trigger_on_change, paused
 FROM alerts
 WHERE alert_id = $1;
 
@@ -85,6 +85,17 @@ DELETE FROM alerts WHERE alert_id = $1;
 -- name: BulkDeleteAlerts :execrows
 DELETE FROM alerts WHERE alert_id = ANY($1::uuid[]);
 
+-- Pause or resume alerts. updated_at is left alone: the alert's definition
+-- didn't change, and the lists sort by it. Rows already in that state aren't
+-- counted.
+-- name: SetAlertsPaused :execrows
+UPDATE alerts SET paused = sqlc.arg(paused)::boolean
+WHERE alert_id = ANY(sqlc.arg(alert_ids)::uuid[])
+  AND paused <> sqlc.arg(paused)::boolean;
+
+-- name: ExistingAlertIDs :many
+SELECT alert_id FROM alerts WHERE alert_id = ANY(sqlc.arg(alert_ids)::uuid[]);
+
 -- name: BulkUpdateLastTriggered :exec
 UPDATE alerts SET
     last_triggered = $2,
@@ -100,7 +111,7 @@ SELECT
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at,
-    trigger_on_change
+    trigger_on_change, paused
 FROM alerts
 WHERE
   (sqlc.arg(search)::text = '' OR
@@ -119,6 +130,11 @@ WHERE
       OR last_triggered >= sqlc.narg(triggered_since)::timestamptz END)
   AND (sqlc.arg(condition_search)::text = '' OR
     conditions::text ILIKE '%' || sqlc.arg(condition_search)::text || '%')
+  -- 'paused' or 'running'; anything else = both.
+  AND (CASE sqlc.arg(paused_filter)::text
+    WHEN 'paused' THEN paused
+    WHEN 'running' THEN NOT paused
+    ELSE TRUE END)
   -- Ticker-set filter (portfolio membership). Case-insensitive exact match on
   -- the primary ticker. Empty array = no filter.
   AND (cardinality(COALESCE(sqlc.arg(filter_tickers)::text[], '{}'::text[])) = 0
@@ -202,6 +218,11 @@ WHERE
       OR last_triggered >= sqlc.narg(triggered_since)::timestamptz END)
   AND (sqlc.arg(condition_search)::text = '' OR
     conditions::text ILIKE '%' || sqlc.arg(condition_search)::text || '%')
+  -- 'paused' or 'running'; anything else = both.
+  AND (CASE sqlc.arg(paused_filter)::text
+    WHEN 'paused' THEN paused
+    WHEN 'running' THEN NOT paused
+    ELSE TRUE END)
   -- Ticker-set filter (portfolio membership). Must stay identical to
   -- SearchAlertsPaginated's clause or the count will disagree with the rows.
   AND (cardinality(COALESCE(sqlc.arg(filter_tickers)::text[], '{}'::text[])) = 0
@@ -248,7 +269,7 @@ SELECT
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at,
-    trigger_on_change
+    trigger_on_change, paused
 FROM alerts
 WHERE exchange = ANY(sqlc.arg(exchanges)::text[])
 ORDER BY updated_at DESC, name ASC;
@@ -260,7 +281,7 @@ SELECT
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at,
-    trigger_on_change
+    trigger_on_change, paused
 FROM alerts
 WHERE exchange = ANY(sqlc.arg(exchanges)::text[])
   AND timeframe = sqlc.arg(timeframe)
@@ -273,10 +294,12 @@ SELECT
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at,
-    trigger_on_change
+    trigger_on_change, paused
 FROM alerts
 WHERE exchange = ANY(sqlc.arg(exchanges)::text[])
   AND timeframe = ANY(sqlc.arg(timeframes)::text[])
+  -- What a run evaluates: a paused alert is never loaded (migration 034).
+  AND NOT paused
 ORDER BY updated_at DESC, name ASC;
 
 -- Audit trail: single insert for deferred audit records.

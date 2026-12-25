@@ -584,14 +584,15 @@ setup, tags, the alert database's listings, the data's health, and any page's GE
   an indicator.
 - Most read. The ones that change something (`create_alerts`, `edit_alert`, `delete_alerts`, `save_nightly_scan`,
   `set_nightly_scan`, `delete_nightly_scan`, `edit_list`, `save_list`, `delete_list`, `save_daily_ranks_list`,
-  `mark_inbox`, `set_signal_read`, `run_now`, and the pages' own saves `set_tag`, `set_classification`,
+  `pause_alerts`, `mark_inbox`, `set_signal_read`, `run_now`, and the pages' own saves `set_tag`, `set_classification`,
   `add_chart_note`, `exclude_names`, `book_snapshot`, `save_scan_setup`, `save_ranking_template`, `log_setup`) are
   registered with `writes`: a connection has them only
   when the box on the consent page was ticked (`viz:write`), and none runs as a job. Another one goes behind that
   scope too, and the consent page's box (`consentPage`) has to name what it does.
 - A tool that writes sends what the site's own page would (the alert update whole, the Scanner's nightly scan
-  alert, the Book's blob with its change log): `mcp.test.ts` holds each to its source. There is no pause for one
-  alert: the alert engine has none.
+  alert, the Book's blob with its change log): `mcp.test.ts` holds each to its source. `pause_alerts` pauses or
+  resumes alerts by id through the Alerts page's own action (`setAlertsPaused`): a paused alert is kept and the
+  checker never loads it (`stockalert/Claude.md`, "A paused alert"); an edit leaves the state alone.
 - A workbook percentage (yield, growth, payout) is stored as a decimal. A tool on a route that answers stored values
   scales by the site's own rule (`POST /api/metric-units` = `metricDisplayMult`), as `/api/batch-trailing` already does.
 - The relative-value verdict is `shared/rvVerdict.ts` for the pages (`client/src/lib/rvVerdict.ts` fetches and calls it)

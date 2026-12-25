@@ -26,13 +26,15 @@ func (s *Server) GetDashboardStats(ctx context.Context, req *alertv1.GetDashboar
 	}
 	defer conn.Release()
 
-	var activeAlerts, triggeredToday, triggersLast7d int64
+	// Active = not paused: a paused alert is kept but never checked (migration 034).
+	var activeAlerts, pausedAlerts, triggeredToday, triggersLast7d int64
 	err = conn.QueryRow(ctx, `
 		SELECT
-			(SELECT COUNT(*) FROM alerts),
+			(SELECT COUNT(*) FROM alerts WHERE NOT paused),
+			(SELECT COUNT(*) FROM alerts WHERE paused),
 			(SELECT COUNT(*) FROM alert_audits WHERE alert_triggered = true AND timestamp >= $1),
 			(SELECT COUNT(*) FROM alert_audits WHERE alert_triggered = true AND timestamp >= (NOW() AT TIME ZONE 'UTC') - INTERVAL '7 days')
-	`, today).Scan(&activeAlerts, &triggeredToday, &triggersLast7d)
+	`, today).Scan(&activeAlerts, &pausedAlerts, &triggeredToday, &triggersLast7d)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "dashboard stats query: %v", err)
 	}
@@ -58,6 +60,7 @@ func (s *Server) GetDashboardStats(ctx context.Context, req *alertv1.GetDashboar
 			COUNT(*) FILTER (WHERE LOWER(TRIM(COALESCE(timeframe, ''))) IN ('weekly', '1wk', '1w')) AS weekly,
 			COUNT(*) FILTER (WHERE LOWER(TRIM(COALESCE(timeframe, ''))) IN ('monthly', '1mo', '1m')) AS monthly
 		FROM alerts
+		WHERE NOT paused
 	`).Scan(&activeHourly, &activeDaily, &activeWeekly, &activeMonthly)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "dashboard active by timeframe: %v", err)
@@ -95,6 +98,7 @@ func (s *Server) GetDashboardStats(ctx context.Context, req *alertv1.GetDashboar
 
 	return &alertv1.GetDashboardStatsResponse{
 		ActiveAlerts:    int32(activeAlerts),
+		PausedAlerts:    int32(pausedAlerts),
 		TriggeredToday:  int32(triggeredToday),
 		WatchedSymbols:  int32(watchedSymbols),
 		TriggersLast_7D: int32(triggersLast7d),
@@ -305,7 +309,7 @@ func (s *Server) GetTopTriggeredAlerts(ctx context.Context, req *alertv1.GetTopT
 			a.timeframe, a.exchange, a.country, a.ratio, a.is_ratio,
 			a.multi_timeframe_params,
 			a.mixed_timeframe_params, a.raw_payload, a.created_at, a.updated_at,
-			a.trigger_on_change
+			a.trigger_on_change, a.paused
 		FROM alerts a
 		INNER JOIN top ON top.alert_id::uuid = a.alert_id
 		ORDER BY top.trigger_count DESC
@@ -343,6 +347,7 @@ func (s *Server) GetTopTriggeredAlerts(ctx context.Context, req *alertv1.GetTopT
 			&a.CreatedAt,
 			&a.UpdatedAt,
 			&a.TriggerOnChange,
+			&a.Paused,
 		)
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "scan top triggered alert: %v", err)

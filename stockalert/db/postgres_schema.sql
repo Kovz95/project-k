@@ -204,7 +204,10 @@ CREATE TABLE IF NOT EXISTS alerts (
     created_at         TIMESTAMPTZ DEFAULT NOW(),
     updated_at         TIMESTAMPTZ DEFAULT NOW(),
     -- Alert-once trigger mode; see database/sql/schema.sql (migration 010).
-    trigger_on_change  BOOLEAN NOT NULL DEFAULT FALSE
+    trigger_on_change  BOOLEAN NOT NULL DEFAULT FALSE,
+    -- Paused: the checker doesn't load it (migration 034). Last, like
+    -- trigger_on_change, so RETURNING * reads the same order everywhere.
+    paused             BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 CREATE INDEX IF NOT EXISTS idx_alerts_ticker

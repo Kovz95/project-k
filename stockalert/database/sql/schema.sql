@@ -348,7 +348,10 @@ CREATE TABLE IF NOT EXISTS alerts (
     -- of the run timeframe) instead of on every run they hold. Kept last so
     -- fresh and migrated databases share column order (RETURNING * is
     -- positional). Migration 010.
-    trigger_on_change  BOOLEAN NOT NULL DEFAULT FALSE
+    trigger_on_change  BOOLEAN NOT NULL DEFAULT FALSE,
+    -- Paused: the checker doesn't load it (migration 034). Last, like
+    -- trigger_on_change, so RETURNING * reads the same order everywhere.
+    paused             BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 CREATE INDEX IF NOT EXISTS idx_alerts_ticker

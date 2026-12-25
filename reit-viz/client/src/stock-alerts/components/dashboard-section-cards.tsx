@@ -149,7 +149,7 @@ export function DashboardSectionCards() {
         <StatCard
           description="Active Alerts"
           value={stats.activeAlerts}
-          footer="Alerts currently enabled"
+          footer={stats.pausedAlerts > 0 ? `Alerts currently enabled · ${stats.pausedAlerts.toLocaleString()} paused` : "Alerts currently enabled"}
           icon={BellIcon}
           timeframeBreakdown={stats.activeAlertsByTimeframe}
         />

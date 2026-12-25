@@ -81,6 +81,12 @@ export interface Alert {
    * they hold. Default false = level-triggered (the original behaviour).
    */
   triggerOnChange: boolean;
+  /**
+   * Paused: the checker doesn't load it, so it is never evaluated and nothing
+   * is sent, until it is resumed. Set by SetAlertsPaused only: CreateAlert
+   * makes a running alert and UpdateAlert leaves it as it is.
+   */
+  paused: boolean;
 }
 
 /** ListAlerts (paginated) */
@@ -135,6 +141,8 @@ export interface ListAlertsRequest {
    * Empty or unknown = UTC.
    */
   timeZone: string;
+  /** "paused" or "running"; empty or unknown = both. */
+  pausedFilter: string;
 }
 
 export interface ListAlertsResponse {
@@ -170,6 +178,8 @@ export interface SearchAlertsStreamRequest {
   tickers: string[];
   /** Zone whose calendar days triggered_filter counts in. Empty or unknown = UTC. */
   timeZone: string;
+  /** "paused" or "running"; empty or unknown = both. */
+  pausedFilter: string;
 }
 
 export interface SearchAlertsStreamChunk {
@@ -282,6 +292,19 @@ export interface BulkDeleteAlertsResponse {
   deletedCount: number;
 }
 
+/** SetAlertsPaused: pause (true) or resume (false) the alerts named. */
+export interface SetAlertsPausedRequest {
+  alertIds: string[];
+  paused: boolean;
+}
+
+export interface SetAlertsPausedResponse {
+  /** Alerts whose state changed (one already in that state isn't counted). */
+  changedCount: number;
+  /** Ids that name no alert. */
+  notFound: string[];
+}
+
 /** BulkUpdateLastTriggered */
 export interface BulkUpdateLastTriggeredRequest {
   triggers: BulkUpdateLastTriggeredRequest_AlertTrigger[];
@@ -311,7 +334,7 @@ export interface DashboardTimeframeBreakdown {
 }
 
 export interface GetDashboardStatsResponse {
-  /** COUNT(*) FROM alerts */
+  /** COUNT(*) FROM alerts WHERE NOT paused */
   activeAlerts: number;
   /** COUNT(*) FROM alert_audits WHERE alert_triggered AND timestamp today (in the request's time_zone) */
   triggeredToday: number;
@@ -321,7 +344,11 @@ export interface GetDashboardStatsResponse {
   triggersLast7d: number;
   activeAlertsByTimeframe?: DashboardTimeframeBreakdown | undefined;
   triggeredTodayByTimeframe?: DashboardTimeframeBreakdown | undefined;
-  triggersLast7dByTimeframe?: DashboardTimeframeBreakdown | undefined;
+  triggersLast7dByTimeframe?:
+    | DashboardTimeframeBreakdown
+    | undefined;
+  /** COUNT(*) FROM alerts WHERE paused */
+  pausedAlerts: number;
 }
 
 /** GetTriggerCountByDay: trigger counts per day from alert_audits (same source as dashboard stats). */
@@ -847,6 +874,7 @@ function createBaseAlert(): Alert {
     createdAt: undefined,
     updatedAt: undefined,
     triggerOnChange: false,
+    paused: false,
   };
 }
 
@@ -914,6 +942,9 @@ export const Alert: MessageFns<Alert> = {
     }
     if (message.triggerOnChange !== false) {
       writer.uint32(184).bool(message.triggerOnChange);
+    }
+    if (message.paused !== false) {
+      writer.uint32(192).bool(message.paused);
     }
     return writer;
   },
@@ -1093,6 +1124,14 @@ export const Alert: MessageFns<Alert> = {
           message.triggerOnChange = reader.bool();
           continue;
         }
+        case 24: {
+          if (tag !== 192) {
+            break;
+          }
+
+          message.paused = reader.bool();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1169,6 +1208,7 @@ export const Alert: MessageFns<Alert> = {
         : isSet(object.trigger_on_change)
         ? globalThis.Boolean(object.trigger_on_change)
         : false,
+      paused: isSet(object.paused) ? globalThis.Boolean(object.paused) : false,
     };
   },
 
@@ -1237,6 +1277,9 @@ export const Alert: MessageFns<Alert> = {
     if (message.triggerOnChange !== false) {
       obj.triggerOnChange = message.triggerOnChange;
     }
+    if (message.paused !== false) {
+      obj.paused = message.paused;
+    }
     return obj;
   },
 
@@ -1266,6 +1309,7 @@ export const Alert: MessageFns<Alert> = {
     message.createdAt = object.createdAt ?? undefined;
     message.updatedAt = object.updatedAt ?? undefined;
     message.triggerOnChange = object.triggerOnChange ?? false;
+    message.paused = object.paused ?? false;
     return message;
   },
 };
@@ -1295,6 +1339,7 @@ function createBaseListAlertsRequest(): ListAlertsRequest {
     sortBy: "",
     sortDesc: false,
     timeZone: "",
+    pausedFilter: "",
   };
 }
 
@@ -1368,6 +1413,9 @@ export const ListAlertsRequest: MessageFns<ListAlertsRequest> = {
     }
     if (message.timeZone !== "") {
       writer.uint32(186).string(message.timeZone);
+    }
+    if (message.pausedFilter !== "") {
+      writer.uint32(194).string(message.pausedFilter);
     }
     return writer;
   },
@@ -1563,6 +1611,14 @@ export const ListAlertsRequest: MessageFns<ListAlertsRequest> = {
           message.timeZone = reader.string();
           continue;
         }
+        case 24: {
+          if (tag !== 194) {
+            break;
+          }
+
+          message.pausedFilter = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1661,6 +1717,11 @@ export const ListAlertsRequest: MessageFns<ListAlertsRequest> = {
         : isSet(object.time_zone)
         ? globalThis.String(object.time_zone)
         : "",
+      pausedFilter: isSet(object.pausedFilter)
+        ? globalThis.String(object.pausedFilter)
+        : isSet(object.paused_filter)
+        ? globalThis.String(object.paused_filter)
+        : "",
     };
   },
 
@@ -1735,6 +1796,9 @@ export const ListAlertsRequest: MessageFns<ListAlertsRequest> = {
     if (message.timeZone !== "") {
       obj.timeZone = message.timeZone;
     }
+    if (message.pausedFilter !== "") {
+      obj.pausedFilter = message.pausedFilter;
+    }
     return obj;
   },
 
@@ -1766,6 +1830,7 @@ export const ListAlertsRequest: MessageFns<ListAlertsRequest> = {
     message.sortBy = object.sortBy ?? "";
     message.sortDesc = object.sortDesc ?? false;
     message.timeZone = object.timeZone ?? "";
+    message.pausedFilter = object.pausedFilter ?? "";
     return message;
   },
 };
@@ -1891,6 +1956,7 @@ function createBaseSearchAlertsStreamRequest(): SearchAlertsStreamRequest {
     etfNiches: [],
     tickers: [],
     timeZone: "",
+    pausedFilter: "",
   };
 }
 
@@ -1952,6 +2018,9 @@ export const SearchAlertsStreamRequest: MessageFns<SearchAlertsStreamRequest> = 
     }
     if (message.timeZone !== "") {
       writer.uint32(154).string(message.timeZone);
+    }
+    if (message.pausedFilter !== "") {
+      writer.uint32(162).string(message.pausedFilter);
     }
     return writer;
   },
@@ -2115,6 +2184,14 @@ export const SearchAlertsStreamRequest: MessageFns<SearchAlertsStreamRequest> = 
           message.timeZone = reader.string();
           continue;
         }
+        case 20: {
+          if (tag !== 162) {
+            break;
+          }
+
+          message.pausedFilter = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -2197,6 +2274,11 @@ export const SearchAlertsStreamRequest: MessageFns<SearchAlertsStreamRequest> = 
         : isSet(object.time_zone)
         ? globalThis.String(object.time_zone)
         : "",
+      pausedFilter: isSet(object.pausedFilter)
+        ? globalThis.String(object.pausedFilter)
+        : isSet(object.paused_filter)
+        ? globalThis.String(object.paused_filter)
+        : "",
     };
   },
 
@@ -2259,6 +2341,9 @@ export const SearchAlertsStreamRequest: MessageFns<SearchAlertsStreamRequest> = 
     if (message.timeZone !== "") {
       obj.timeZone = message.timeZone;
     }
+    if (message.pausedFilter !== "") {
+      obj.pausedFilter = message.pausedFilter;
+    }
     return obj;
   },
 
@@ -2286,6 +2371,7 @@ export const SearchAlertsStreamRequest: MessageFns<SearchAlertsStreamRequest> = 
     message.etfNiches = object.etfNiches?.map((e) => e) || [];
     message.tickers = object.tickers?.map((e) => e) || [];
     message.timeZone = object.timeZone ?? "";
+    message.pausedFilter = object.pausedFilter ?? "";
     return message;
   },
 };
@@ -3824,6 +3910,170 @@ export const BulkDeleteAlertsResponse: MessageFns<BulkDeleteAlertsResponse> = {
   },
 };
 
+function createBaseSetAlertsPausedRequest(): SetAlertsPausedRequest {
+  return { alertIds: [], paused: false };
+}
+
+export const SetAlertsPausedRequest: MessageFns<SetAlertsPausedRequest> = {
+  encode(message: SetAlertsPausedRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.alertIds) {
+      writer.uint32(10).string(v!);
+    }
+    if (message.paused !== false) {
+      writer.uint32(16).bool(message.paused);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SetAlertsPausedRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSetAlertsPausedRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.alertIds.push(reader.string());
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.paused = reader.bool();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): SetAlertsPausedRequest {
+    return {
+      alertIds: globalThis.Array.isArray(object?.alertIds)
+        ? object.alertIds.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.alert_ids)
+        ? object.alert_ids.map((e: any) => globalThis.String(e))
+        : [],
+      paused: isSet(object.paused) ? globalThis.Boolean(object.paused) : false,
+    };
+  },
+
+  toJSON(message: SetAlertsPausedRequest): unknown {
+    const obj: any = {};
+    if (message.alertIds?.length) {
+      obj.alertIds = message.alertIds;
+    }
+    if (message.paused !== false) {
+      obj.paused = message.paused;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<SetAlertsPausedRequest>, I>>(base?: I): SetAlertsPausedRequest {
+    return SetAlertsPausedRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SetAlertsPausedRequest>, I>>(object: I): SetAlertsPausedRequest {
+    const message = createBaseSetAlertsPausedRequest();
+    message.alertIds = object.alertIds?.map((e) => e) || [];
+    message.paused = object.paused ?? false;
+    return message;
+  },
+};
+
+function createBaseSetAlertsPausedResponse(): SetAlertsPausedResponse {
+  return { changedCount: 0, notFound: [] };
+}
+
+export const SetAlertsPausedResponse: MessageFns<SetAlertsPausedResponse> = {
+  encode(message: SetAlertsPausedResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.changedCount !== 0) {
+      writer.uint32(8).int32(message.changedCount);
+    }
+    for (const v of message.notFound) {
+      writer.uint32(18).string(v!);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SetAlertsPausedResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSetAlertsPausedResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.changedCount = reader.int32();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.notFound.push(reader.string());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): SetAlertsPausedResponse {
+    return {
+      changedCount: isSet(object.changedCount)
+        ? globalThis.Number(object.changedCount)
+        : isSet(object.changed_count)
+        ? globalThis.Number(object.changed_count)
+        : 0,
+      notFound: globalThis.Array.isArray(object?.notFound)
+        ? object.notFound.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.not_found)
+        ? object.not_found.map((e: any) => globalThis.String(e))
+        : [],
+    };
+  },
+
+  toJSON(message: SetAlertsPausedResponse): unknown {
+    const obj: any = {};
+    if (message.changedCount !== 0) {
+      obj.changedCount = Math.round(message.changedCount);
+    }
+    if (message.notFound?.length) {
+      obj.notFound = message.notFound;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<SetAlertsPausedResponse>, I>>(base?: I): SetAlertsPausedResponse {
+    return SetAlertsPausedResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SetAlertsPausedResponse>, I>>(object: I): SetAlertsPausedResponse {
+    const message = createBaseSetAlertsPausedResponse();
+    message.changedCount = object.changedCount ?? 0;
+    message.notFound = object.notFound?.map((e) => e) || [];
+    return message;
+  },
+};
+
 function createBaseBulkUpdateLastTriggeredRequest(): BulkUpdateLastTriggeredRequest {
   return { triggers: [] };
 }
@@ -4226,6 +4476,7 @@ function createBaseGetDashboardStatsResponse(): GetDashboardStatsResponse {
     activeAlertsByTimeframe: undefined,
     triggeredTodayByTimeframe: undefined,
     triggersLast7dByTimeframe: undefined,
+    pausedAlerts: 0,
   };
 }
 
@@ -4251,6 +4502,9 @@ export const GetDashboardStatsResponse: MessageFns<GetDashboardStatsResponse> = 
     }
     if (message.triggersLast7dByTimeframe !== undefined) {
       DashboardTimeframeBreakdown.encode(message.triggersLast7dByTimeframe, writer.uint32(58).fork()).join();
+    }
+    if (message.pausedAlerts !== 0) {
+      writer.uint32(64).int32(message.pausedAlerts);
     }
     return writer;
   },
@@ -4318,6 +4572,14 @@ export const GetDashboardStatsResponse: MessageFns<GetDashboardStatsResponse> = 
           message.triggersLast7dByTimeframe = DashboardTimeframeBreakdown.decode(reader, reader.uint32());
           continue;
         }
+        case 8: {
+          if (tag !== 64) {
+            break;
+          }
+
+          message.pausedAlerts = reader.int32();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -4364,6 +4626,11 @@ export const GetDashboardStatsResponse: MessageFns<GetDashboardStatsResponse> = 
         : isSet(object.triggers_last_7d_by_timeframe)
         ? DashboardTimeframeBreakdown.fromJSON(object.triggers_last_7d_by_timeframe)
         : undefined,
+      pausedAlerts: isSet(object.pausedAlerts)
+        ? globalThis.Number(object.pausedAlerts)
+        : isSet(object.paused_alerts)
+        ? globalThis.Number(object.paused_alerts)
+        : 0,
     };
   },
 
@@ -4390,6 +4657,9 @@ export const GetDashboardStatsResponse: MessageFns<GetDashboardStatsResponse> = 
     if (message.triggersLast7dByTimeframe !== undefined) {
       obj.triggersLast7dByTimeframe = DashboardTimeframeBreakdown.toJSON(message.triggersLast7dByTimeframe);
     }
+    if (message.pausedAlerts !== 0) {
+      obj.pausedAlerts = Math.round(message.pausedAlerts);
+    }
     return obj;
   },
 
@@ -4414,6 +4684,7 @@ export const GetDashboardStatsResponse: MessageFns<GetDashboardStatsResponse> = 
       (object.triggersLast7dByTimeframe !== undefined && object.triggersLast7dByTimeframe !== null)
         ? DashboardTimeframeBreakdown.fromPartial(object.triggersLast7dByTimeframe)
         : undefined;
+    message.pausedAlerts = object.pausedAlerts ?? 0;
     return message;
   },
 };
@@ -11565,6 +11836,15 @@ export const AlertServiceDefinition = {
       responseStream: false,
       options: {},
     },
+    /** Pause or resume alerts: a paused alert is kept and not checked. */
+    setAlertsPaused: {
+      name: "SetAlertsPaused",
+      requestType: SetAlertsPausedRequest,
+      requestStream: false,
+      responseType: SetAlertsPausedResponse,
+      responseStream: false,
+      options: {},
+    },
     bulkUpdateLastTriggered: {
       name: "BulkUpdateLastTriggered",
       requestType: BulkUpdateLastTriggeredRequest,
@@ -11828,6 +12108,11 @@ export interface AlertServiceImplementation<CallContextExt = {}> {
     request: BulkDeleteAlertsRequest,
     context: CallContext & CallContextExt,
   ): Promise<DeepPartial<BulkDeleteAlertsResponse>>;
+  /** Pause or resume alerts: a paused alert is kept and not checked. */
+  setAlertsPaused(
+    request: SetAlertsPausedRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<SetAlertsPausedResponse>>;
   bulkUpdateLastTriggered(
     request: BulkUpdateLastTriggeredRequest,
     context: CallContext & CallContextExt,
@@ -11982,6 +12267,11 @@ export interface AlertServiceClient<CallOptionsExt = {}> {
     request: DeepPartial<BulkDeleteAlertsRequest>,
     options?: CallOptions & CallOptionsExt,
   ): Promise<BulkDeleteAlertsResponse>;
+  /** Pause or resume alerts: a paused alert is kept and not checked. */
+  setAlertsPaused(
+    request: DeepPartial<SetAlertsPausedRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<SetAlertsPausedResponse>;
   bulkUpdateLastTriggered(
     request: DeepPartial<BulkUpdateLastTriggeredRequest>,
     options?: CallOptions & CallOptionsExt,
