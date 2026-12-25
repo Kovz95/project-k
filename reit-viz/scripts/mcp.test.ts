@@ -11,6 +11,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import { MA_CROSS_DEFAULTS, MA_TYPES } from "../client/src/lib/maCrossDefaults";
 import { RSI_REGIME_DEFAULTS } from "../client/src/lib/rsiRegimeDefaults";
+import { OSCILLATORS_DEFAULTS } from "../client/src/lib/oscillatorsDefaults";
 import { FORWARD_HORIZONS } from "../client/src/lib/forwardReturns";
 import http from "node:http";
 import os from "node:os";
@@ -1082,7 +1083,7 @@ test("an MCP client lists the tools, every one read-only", async () => {
     "alert_history", "alert_inbox", "alert_monitoring", "api_get", "basket_index", "book", "breadth", "chart_says", "cohort_backtest", "condition_history",
     "daily_ranks", "data_health", "direction_ranks", "dividends", "earnings_calendar", "earnings_history", "estimate_revisions", "event_returns", "formula_series",
     "fundamentals", "harsi_setup", "indicator_readings", "job_result", "job_status", "liquidity", "list_alerts", "list_indicators", "list_metrics", "list_names",
-    "list_nightly_scans", "listings", "ma_cross", "macro_regimes", "macro_series", "metric_cross_section", "metric_history", "metric_pair", "nightly_hits", "pair_readings", "pairs_screen",
+    "list_nightly_scans", "listings", "ma_cross", "macro_regimes", "macro_series", "metric_cross_section", "metric_history", "metric_pair", "nightly_hits", "oscillators", "pair_readings", "pairs_screen",
     "performance", "price_bars", "quintile_backtest", "relative_value", "rs_ratings", "rsi_regime", "run_screen", "saved_lists", "screen", "search_symbols", "seasonality", "setups_log",
     "short_interest", "signal_performance", "start_job", "tags", "valuation_snapshot", "vs_models", "yield_sensitivity",
   ], "none of the tools that change something: this connection reads only");
@@ -2834,6 +2835,76 @@ test("rsi_regime: the RSI Regime optimizer run on names, the page's own settings
   assert.deepEqual(Object.keys(wide.rows[0].best[0].sides[0].horizons), H);
   site.tryOutcome = { ok: false, ms: 600_000, error: "timed out after 10 min" };
   assert.match((await call({ tickers: ["AAA"], fresh: true })).error!, /the run failed after 600 s: timed out after 10 min/);
+  site.tryOutcome = { ok: true, ms: 1, hits: [] };
+  await c.close();
+});
+
+test("oscillators: the Oscillators optimizer run on names, the page's own settings, Stochastic or EWO", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "oscillators", arguments: args }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  const H = FORWARD_HORIZONS.map((h) => h.label);
+  const each = (v: number[]) => Object.fromEntries(H.map((h, i) => [h, v[i]]));
+  const side = (cat: string, label: string, signals: number, score: number, best: string | null) => ({
+    side: cat, label, direction: cat, signals, score, bestHorizon: best,
+    summary: { count: signals, hitRate: each([0.1, 0.2, 0.4, 0.55, 0.625, 0.75]), avgReturn: each([0.01, 0.02, 0.03, 0.04, 0.05, 0.06]), medianReturn: each([0.004, 0.008, 0.012, 0.016, 0.02, 0.024]),
+      winRate: each([0.5, 0.52, 0.6, 0.61, 0.7, 0.72]), avgPeak: each([0.02, 0.03, 0.05, 0.07, 0.09, 0.14]), avgTrough: each([-0.01, -0.02, -0.03, -0.04, -0.05, -0.06]) },
+  });
+  const row = (now: Record<string, unknown>, label: string, swept: number) => ({ asked: 2, rows: [
+    { ticker: "AAA", swept, bestScore: 77.77, bars: 2513, from: "2016-12-27", to: "2026-12-24", now, configs: [
+      { label, best: "buy", score: 77.77, sides: [side("buy", "Buy Signal", 23, 77.77, "3M"), side("sell", "Sell Signal", 19, 40, "1M")] },
+    ] },
+    { ticker: "GLOB", none: true },
+  ] });
+  assert.match((await call({})).error!, /give tickers or a saved list, one of the two/);
+  assert.match((await call({ tickers: ["AAA"], family: "macd" })).error!, /family/i);
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 1400, data: row({ config: "Stoch(14,3,3) 20/80", signal: "Oversold", value: 12.34567 }, "Stoch(14,3,3) 20/80", 162) };
+  const got = (await call({ tickers: ["aaa", "GLOB"] })).data;
+  // What the site was asked: the page's runSettings (pages/Oscillators.tsx runOptimizer), each one the page's default.
+  const D = OSCILLATORS_DEFAULTS;
+  const post = site.tryPosts[0] as { screenId: string; fresh: boolean; spec: { family: string; list: Record<string, any>[]; settings: Record<string, unknown>; datePreset: string; top: number } };
+  assert.deepEqual([post.screenId, post.fresh, post.spec.family, post.spec.datePreset, post.spec.top, post.spec.list], ["research-oscillators", false, D.subMode, D.datePreset, 3, [{ ticker: "AAA", name: "Alpha Realty" }, { ticker: "GLOB", name: "GLOB" }]]);
+  assert.deepEqual(post.spec.settings, {
+    frequency: D.frequency, stochSignalMode: D.stochSignalMode, closeOnly: false,
+    returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: D.targetReturn, minHold: D.minHold, hourly: false,
+  });
+  // Every setting the sweeps read is sent (lib/oscillatorsRun OscRunSettings), and the page builds the same object.
+  const runSettings = /export interface OscRunSettings \{([\s\S]+?)\n\}/.exec(fs.readFileSync("client/src/lib/oscillatorsRun.ts", "utf8"))![1].replace(/\/\*\*[\s\S]*?\*\//g, "");
+  const fields = [...runSettings.matchAll(/(\w+): /g)].map((m) => m[1]).sort();
+  assert.deepEqual(Object.keys(post.spec.settings).sort(), fields);
+  const pageSettings = /const runSettings: OscRunSettings = \{([^}]+)\}/.exec(fs.readFileSync("client/src/pages/Oscillators.tsx", "utf8"))![1];
+  assert.deepEqual(pageSettings.split(",").map((x) => x.trim().split(":")[0].trim()).sort(), fields);
+  assert.deepEqual(got, {
+    asked: { names: 2, family: "stoch", stoch_signals: "cross_out_of_band", close_only: false, frequency: "daily", period: "10y", target_return_pct: 5, min_hold_bars: 0 },
+    data_to: "2026-12-24", seconds: 1,
+    rows: [{
+      ticker: "AAA", bars: 2513, from: "2016-12-27", to: "2026-12-24", configurations_swept: 162,
+      now: { configuration: "Stoch(14,3,3) 20/80", value: 12.35, reading: "Oversold" },
+      best: [{ configuration: "Stoch(14,3,3) 20/80", score: 77.8, sides: [
+        { side: "Buy Signal", reads: "buy", signals: 23, score: 77.8, best_horizon: "3M", reached_target_pct: 62.5, average_return_pct: 5, median_return_pct: 2, went_its_way_pct: 70 },
+        { side: "Sell Signal", reads: "sell", signals: 19, score: 40, best_horizon: "1M", reached_target_pct: 40, average_return_pct: 3, median_return_pct: 1.2, went_its_way_pct: 60 },
+      ] }],
+    }],
+    too_little_history: ["GLOB"],
+    caution: "the best of many configurations on one name's own past: a score on few signals is an anecdote",
+  });
+  // The EWO, and what was asked.
+  site.tryOutcome = { ok: true, ms: 9000, data: row({ config: "EWO(5,34) thr 0.5%", signal: "Above +Thr", value: 1.2345678, valuePct: 2.3 }, "EWO(5,34) thr 0.5%", 22350) };
+  const ewo = (await call({ list: "My Office", family: "ewo", stoch_signals: "k_crosses_d_in_zone", close_only: true, frequency: "weekly", period: "5y", target_return_pct: 8, min_hold_bars: 5, top: 1, horizons: true })).data;
+  const p2 = site.tryPosts[1] as typeof post;
+  assert.deepEqual([p2.spec.family, p2.spec.list.map((m) => m.ticker), p2.spec.datePreset, p2.spec.top, p2.spec.settings],
+    ["ewo", site.baskets[0].tickers, "5y", 1, { frequency: "weekly", stochSignalMode: "k_crosses_d_in_zone", closeOnly: true, returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: 0.08, minHold: 5, hourly: false }]);
+  assert.deepEqual([ewo.asked, ewo.rows[0].configurations_swept, ewo.rows[0].now], [
+    { names: site.baskets[0].tickers.length, family: "ewo", frequency: "weekly", period: "5y", target_return_pct: 8, min_hold_bars: 5 }, 22350,
+    { configuration: "EWO(5,34) thr 0.5%", value: 1.235, value_pct_of_price: 2.3, reading: "Above +Thr" },
+  ], "the Stochastic's own settings aren't echoed on an EWO run");
+  assert.deepEqual(Object.keys(ewo.rows[0].best[0].sides[0].horizons), H);
   site.tryOutcome = { ok: true, ms: 1, hits: [] };
   await c.close();
 });

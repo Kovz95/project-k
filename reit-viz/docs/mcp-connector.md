@@ -117,6 +117,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `run_screen` | `/api/alerts`, `POST /api/alerts/:id/try`, `POST /api/alerts/try`, `GET /api/alerts/try/:key` | one screen run now by its page's code, everything that passes; saves and posts nothing |
 | `ma_cross` | `POST /api/alerts/try` (`research-ma-cross`), `GET /api/alerts/try/:key` | the MA Crossover optimizer run on names: each name's best configurations and what followed their signals |
 | `rsi_regime` | `POST /api/alerts/try` (`research-rsi-regime`), `GET /api/alerts/try/:key` | the RSI Regime optimizer run on names: each name's best RSI configurations, what followed each zone or crossing, and where the RSI stands today |
+| `oscillators` | `POST /api/alerts/try` (`research-oscillators`), `GET /api/alerts/try/:key` | the Oscillators optimizer run on names, Stochastic or EWO: each name's best configurations, what followed their buy and sell signals, and the oscillator today |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
 | `alert_history` | `audit-actions.getDashboardStatsFromServer`, `getTriggerCountByDayFromServer`, `getAlertHistory`, `alert-actions.getTopTriggeredAlerts`, `alert-history-actions.getTriggerHistoryByTicker` | the dashboard's counts and fires a day, a stock's fires, an alert's checks |
 | `alert_monitoring` | `scheduler-actions.getSchedulerStatus`, `getExchangeSchedule`, `audit-actions.getPerformanceMetrics`, `getFailedPriceData`, `getAuditLog` | whether the checker ran: the scheduler's state, the checks and their errors, the alerts whose prices failed, each exchange's last run |
@@ -293,6 +294,23 @@ With `viz:write`:
   - Not in it: pairs, a metric as the input series, the hourly frequencies, Evaluate and Screen.
   - The page opened with 10Y lit and a range from 2000 to today, so a first run read every bar there was until a
     preset was pressed. It opens on the lit preset's range now.
+- **`oscillators`** (2026-12-25) is the third Research page, and the first whose sweep had to move.
+  - The page's Stochastic sweep was written inside its component. It is `runStochSweep` in
+    `client/src/lib/oscillatorsRun.ts` now, line for line, and the page calls it; the settings, grids and labels are
+    in `oscillatorsDefaults.ts` and `oscillatorsRun.ts`. Before the move the page's block and the module were run
+    against each other on 1,152 inputs (every frequency, both signals, close-only, a metric, band returns, a
+    minimum hold, a grid of one with its firing info): the same answer each time. `research-run` holds the module
+    to the nightly screen's own copy of the pass (`oscScreenFiring`) from then on.
+  - The EWO's kernels were already `lib/workerPool`'s. `ewoTaskOf` builds the task the page hands its worker, for
+    the page and for the run; `research-oscillators` calls the kernel with it, one name at a time (a name's grid is
+    about 22,000 configurations, four seconds).
+  - `now` is the page's: %K, or the EWO and its size against the name's average price, on the best configuration.
+    The sweeps pick a name's best with a reduce that keeps the last of equal scores, so the run lists equal scores
+    that way round and the best first (`ranked` in `server/alerts/research.ts`).
+  - Not in it: pairs, combined baskets, a metric as the input, the W/D and M/D and hourly frequencies, Evaluate
+    and Screen.
+  - The page opened with 10Y lit and a range from 2000 to today, as RSI Regime did. It opens on the lit preset's
+    range now.
 - **`run_screen`** (2026-12-25) is a read: a try (`server/alerts/tryRun.ts`) runs one adapter in the Nightly
   Screens' own worker and stores nothing: no run row, no hit, no "seen" key, no Inbox card, so a nightly run's
   "new since last time" is what it would have been.

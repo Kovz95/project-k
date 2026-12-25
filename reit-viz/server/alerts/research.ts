@@ -17,6 +17,16 @@ const SWEEP_LANES = 3;
 const SIDE_STATS = ["hitRate", "avgReturn", "medianReturn", "winRate", "avgPeak", "avgTrough"] as const;
 const six = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? +v.toPrecision(6) : null);
 
+/** A name's configurations, best first. The sweeps pick a name's best configuration with a reduce that keeps the
+ *  LAST of equal scores (scores tie at the top of the scale), and read "now" on that one: so equal scores are
+ *  ordered last first, and a best the sweep names (`bestLabel`) leads its equals. */
+function ranked(configs: any[], bestLabel?: string | null): any[] {
+  const out = configs.map((c, i) => ({ c, i })).sort((a, b) => (b.c?.bestScore ?? 0) - (a.c?.bestScore ?? 0) || b.i - a.i).map((x) => x.c);
+  const at = bestLabel ? out.findIndex((c) => c.configLabel === bestLabel) : -1;
+  if (at > 0 && out[at].bestScore === out[0].bestScore) out.unshift(...out.splice(at, 1));
+  return out;
+}
+
 /** One side of a configuration (a golden cross, a death cross…), without its per-signal profiles. */
 const sideOf = (cat: any) => ({
   side: cat.category, label: cat.label, signals: cat.summary?.count ?? 0, score: cat.composite?.score ?? 0,
@@ -70,7 +80,7 @@ const rsiRegime: ResearchRun = async (spec) => {
     const r = await eng.runRsiRegimeItem(meta, settings, null, { dates, combinedBasket: null, sweep: async (p) => sw.runRsiRegimeSweep(p) });
     const slot = r?.slot;
     if (!slot) return { ticker: meta.ticker, none: true };
-    const configs = [...(slot.configs as any[])].sort((a, b) => (b?.bestScore ?? 0) - (a?.bestScore ?? 0));
+    const configs = ranked(slot.configs as any[]);
     return {
       ticker: slot.ticker, swept: configs.length, bestCategory: slot.bestCategory, bestScore: slot.bestScore,
       bars: slot.priceContext?.prices?.length ?? null, from: slot.priceContext?.dates?.[0] ?? null, to: slot.priceContext?.dates?.at?.(-1) ?? null,
@@ -84,7 +94,57 @@ const rsiRegime: ResearchRun = async (spec) => {
   return { rows, asked: (spec.list as any[]).length };
 };
 
+// ── Oscillators optimizer (/oscillators), Optimize: the Stochastic's sweep (lib/oscillatorsRun runStochSweep, moved
+// out of the page's component) or the EWO's (lib/workerPool's kernels, handed the task the page hands its worker),
+// on the page's own per-name fetch (lib/oscillatorsEngine fetchOscTickerData). spec: { family: "stoch" | "ewo",
+// list: metas, settings: OscRunSettings, datePreset, top }. The page reads "now" on the name's best configuration.
+const oscillators: ResearchRun = async (spec) => {
+  const [eng, run, pool, ds, fr] = await Promise.all([
+    import("@/lib/oscillatorsEngine"), import("@/lib/oscillatorsRun"), import("@/lib/workerPool"), import("@/lib/dataService"), import("@/lib/forwardReturns"),
+  ]);
+  const allDates = await ds.getDates();
+  const dateRange = fr.createDateRangeFromPreset(spec.datePreset);
+  const s = spec.settings;
+  const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
+  // The EWO's kernels hold a name's whole grid while they run (about 22,000 configurations): one name at a time.
+  const lanes = spec.family === "ewo" ? 1 : SWEEP_LANES;
+  const rows = await boundedMap(spec.list as any[], async (meta) => {
+    const none = { ticker: meta.ticker, none: true };
+    const priceData = await eng.fetchOscTickerData(meta.ticker, allDates, { pairTickerA: "", pairTickerB: "", dateRange });
+    if (!priceData) return none;
+    let found: { configs: any[]; swept: number; dates: string[]; now: Record<string, unknown> };
+    if (spec.family === "ewo") {
+      // The page's daily branch skips a name under a year of bars before its worker sees it.
+      if (run.ewoIsDaily(s) && priceData.closes.length < 252) return none;
+      const task = run.ewoTaskOf(meta.ticker, meta.name, priceData, s, run.EWO_GRID);
+      const r = task.type === "coarse" ? await pool.runEwoCoarseScan(task as any, () => false) : await pool.runEwoDailyScan(task as any, () => false);
+      if (!r) return none;
+      // Weekly and monthly bars are the kernel's own; W/D and M/D stay on the daily ones (as the page's price context).
+      const coarse = task.type === "coarse" && (task as any).variant === "period";
+      found = { configs: r.configs, swept: r.configsTested ?? r.configs.length, dates: coarse ? r.weekly.dates : priceData.priceDates,
+        now: { config: r.bestConfigLabel ?? null, signal: r.currentSignal ?? null, value: six(r.currentValue), valuePct: six(r.currentValuePct) } };
+    } else {
+      const r = run.runStochSweep(priceData, s, run.STOCH_GRID);
+      if (!r) return none;
+      found = { configs: r.configs, swept: r.configs.length, dates: r.weeklyObj ? r.weeklyObj.dates : priceData.priceDates,
+        now: { config: r.bestCfg.configLabel ?? null, signal: r.currentSignal, value: six(r.currentValue) } };
+    }
+    const configs = ranked(found.configs, found.now.config as string | null);
+    return {
+      ticker: meta.ticker, swept: found.swept, bestScore: configs[0]?.bestScore ?? null,
+      bars: found.dates.length, from: found.dates[0] ?? null, to: found.dates.at(-1) ?? null, now: found.now,
+      configs: configs.slice(0, top).map((c) => ({
+        label: c.configLabel, best: c.bestCategory, score: c.bestScore,
+        // A side is the buy signals or the sell signals: its category says which.
+        sides: (c.categories as any[]).map((k) => ({ ...sideOf(k), direction: k.category })),
+      })),
+    };
+  }, { concurrency: lanes });
+  return { rows, asked: (spec.list as any[]).length };
+};
+
 export const RESEARCH: Record<string, ResearchRun> = {
   "research-ma-cross": maCross,
   "research-rsi-regime": rsiRegime,
+  "research-oscillators": oscillators,
 };

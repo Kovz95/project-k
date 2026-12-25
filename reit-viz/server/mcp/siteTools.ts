@@ -17,6 +17,7 @@ import { TAG_KEY_RE, tagKeyIndex, tagKeysBy } from "@/lib/tickerTagsCore";
 import { TREND_TEMPLATE_DEFAULTS, type TrendFrame, type TrendTemplateParams } from "@/lib/trendTemplate";
 import { MA_CROSS_DEFAULTS, MA_CROSS_PRESETS, MA_TYPES, maCrossTimeframe } from "@/lib/maCrossDefaults";
 import { RSI_REGIME_DEFAULTS, RSI_SIGNAL_MODES, rsiRegimeResample } from "@/lib/rsiRegimeDefaults";
+import { OSCILLATORS_DEFAULTS, OSC_FAMILIES, STOCH_SIGNAL_MODES } from "@/lib/oscillatorsDefaults";
 import { FORWARD_HORIZONS } from "@/lib/forwardReturns";
 import { AFTER_H, AFTER_LABEL, DRIVERS, REGIME_PRESETS, driverOf, normalizeSpec as normalizeRegimeSpec, specLabel, stateNames, type DriverId } from "@shared/macroRegimes";
 import { Timeframe } from "../stockAlerts/gen/price/v1/price";
@@ -1478,6 +1479,59 @@ export function siteReadTools(k: Kit): void {
         now: { configuration: r.now?.config ?? null, rsi: round(r.now?.rsi, 4), reading: r.now?.signal ?? null },
         // A side with no signal in the window says nothing: left out, the rest in the page's order.
         best: (r.configs as Record<string, any>[]).map((c) => ({ configuration: c.label, score: round(c.score, 3), sides: (c.sides as Record<string, any>[]).filter((x) => x.signals > 0).map((x) => sideOut(x, a.horizons)) })),
+      })),
+      ...(rows.some((r) => r.none) ? { too_little_history: rows.filter((r) => r.none).map((r) => r.ticker) } : {}),
+      caution: RESEARCH_CAUTION,
+    };
+  }));
+
+  tool("oscillators", {
+    title: "Stochastic / EWO backtest",
+    description: [
+      "The Oscillators optimizer (Research › Oscillators) run on names given, by the page's own code. `family: stoch` is the slow Stochastic: periods 5, 14, 21, %K smoothing 1, 3, 5, %D smoothing 3, 5, oversold 15 to 25, overbought 75 to 85, 162 configurations a name. `family: ewo` is the Elliott Wave Oscillator: fast 2 to 100 against slow 4 to 200 with six thresholds, about 22,000 a name (four seconds each).",
+      "`stoch_signals`: `cross_out_of_band` is %K crossing up through oversold (buy) or down through overbought (sell); `k_crosses_d_in_zone` is %K crossing %D while both sit in the zone. `close_only` reads the Stochastic on closes alone.",
+      "It answers each name's best configurations by the page's 0–100 score, each with its buy and sell signals: how many, and at the score's best horizon the share that reached the target at any point, the average and median return to its end and the share that went the signal's way (`horizons: true`: all six). A sell's target is a fall. `now` is the oscillator today on the name's best configuration. Returns are in percent.",
+      "The best of many configurations is picked after the fact. If it answers `running`, call again with the same arguments.",
+    ].join(" "),
+    inputSchema: {
+      tickers: z.array(z.string()).max(400).optional(), list: z.string().max(120).optional(),
+      family: z.enum(OSC_FAMILIES).default(OSCILLATORS_DEFAULTS.subMode as "stoch"),
+      stoch_signals: z.enum(STOCH_SIGNAL_MODES).default(OSCILLATORS_DEFAULTS.stochSignalMode as "cross_out_of_band"), close_only: z.boolean().default(false),
+      frequency: z.enum(["daily", "weekly", "monthly"]).default(OSCILLATORS_DEFAULTS.frequency as "daily"), period: z.enum(MA_CROSS_PRESETS).default(OSCILLATORS_DEFAULTS.datePreset as "10y"),
+      target_return_pct: z.number().min(0.1).max(200).default(OSCILLATORS_DEFAULTS.targetReturn * 100), min_hold_bars: z.number().int().min(0).max(250).default(OSCILLATORS_DEFAULTS.minHold),
+      top: z.number().int().min(1).max(20).default(3), horizons: z.boolean().default(false), fresh: z.boolean().default(false),
+    },
+    annotations: { ...READ_ONLY, title: "Stochastic / EWO backtest" },
+  }, (async (a: {
+    tickers?: string[]; list?: string; family: "stoch" | "ewo"; stoch_signals: string; close_only: boolean; frequency: "daily" | "weekly" | "monthly"; period: string;
+    target_return_pct: number; min_hold_bars: number; top: number; horizons: boolean; fresh: boolean;
+  }, ctx: Ctx) => {
+    if (!!a.list === !!a.tickers?.length) throw new Error("give tickers or a saved list, one of the two");
+    const names = k.tickersOf(a.list ? (await k.basket(api, a.list)).tickers : a.tickers!, 40, ctx);
+    const book = new Map((await workbook(api)).map((n) => [upper(n.ticker), n]));
+    const metas = names.map((t) => ({ ticker: t, name: book.get(t)?.name ?? t }));
+    // pages/Oscillators.tsx runOptimizer's `runSettings` (lib/oscillatorsRun OscRunSettings): the page's state, here
+    // its defaults (lib/oscillatorsDefaults) with what was asked. No hourly bars and no metric input here.
+    const D = OSCILLATORS_DEFAULTS;
+    const settings = {
+      frequency: a.frequency, stochSignalMode: a.stoch_signals, closeOnly: a.close_only,
+      returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: a.target_return_pct / 100, minHold: a.min_hold_bars, hourly: false,
+    };
+    const t = await tryRun("research-oscillators", { family: a.family, list: metas, settings, datePreset: a.period, top: a.top }, a.fresh, ctx);
+    const asked = {
+      names: names.length, family: a.family, ...(a.family === "stoch" ? { stoch_signals: a.stoch_signals, close_only: a.close_only } : {}),
+      frequency: a.frequency, period: a.period, target_return_pct: a.target_return_pct, min_hold_bars: a.min_hold_bars,
+    };
+    if (t.status === "running") return { asked, running: true, seconds_so_far: Math.round(t.ms / 1000), note: "still running, and it carries on: call oscillators again with the same arguments to read it (or start_job, which waits)" };
+    const rows = ((t.data as { rows?: Record<string, any>[] })?.rows ?? []);
+    const done = rows.filter((r) => !r.none);
+    return {
+      asked, data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.partial ? { partial: true } : {}), ...(t.note ? { note: t.note } : {}),
+      rows: done.map((r) => ({
+        ticker: r.ticker, bars: r.bars, from: r.from, to: r.to, configurations_swept: r.swept,
+        // The Stochastic's %K (0 to 100), or the EWO with its size against the name's average price.
+        now: { configuration: r.now?.config ?? null, value: round(r.now?.value, 4), ...(r.now?.valuePct != null ? { value_pct_of_price: round(r.now.valuePct, 3) } : {}), reading: r.now?.signal ?? null },
+        best: (r.configs as Record<string, any>[]).map((c) => ({ configuration: c.label, score: round(c.score, 3), sides: (c.sides as Record<string, any>[]).map((x) => sideOut(x, a.horizons)) })),
       })),
       ...(rows.some((r) => r.none) ? { too_little_history: rows.filter((r) => r.none).map((r) => r.ticker) } : {}),
       caution: RESEARCH_CAUTION,

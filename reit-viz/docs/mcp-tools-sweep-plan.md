@@ -82,8 +82,13 @@ These pages compute in the browser or its workers, so there is no route to wrap:
   - **RSI Regime, Optimize: done (2026-12-25), `rsi_regime`** (`client/src/lib/rsiRegimeDefaults.ts`,
     `runRsiRegimeItem`). Zone and transition signals, on names. Not yet: pairs, a metric as the input, the hourly
     frequencies, Evaluate and Screen.
-  - Next: the Oscillators optimizer (Stochastic and EWO). Unlike the two above, its Stochastic sweep is written
-    inside the page's component, so it has to move to a module the page calls before a tool can run it.
+  - **Oscillators, Optimize: done (2026-12-25), `oscillators`** (Stochastic and EWO). Its Stochastic sweep was
+    written inside the page's component: it moved, as it stood, to `client/src/lib/oscillatorsRun.ts`, which the
+    page calls (`docs/mcp-connector.md` says how the move was checked). Not yet: pairs, baskets, a metric as the
+    input, W/D, M/D and hourly, Evaluate and Screen.
+  - A page whose sweep is inline joins the same way: move the block to a module with only its exits changed, run
+    the old block against the module before deleting it, then the defaults module, the run and the tool.
+  - Next in the Research hub's order: ROC, Slow Stoch, HARSI, Momentum, Z-Score, Combo, TVA.
   - **Found in the page while building it, fixed 2026-12-25** (each changed the optimizer pages' own results):
     - *Date presets.* `createDateRangeFromPreset` (`lib/forwardReturns`, ten optimizer pages and their nightly
       screens) stepped a preset's trading-day count back in calendar days: 10Y read 2,520 days, about 6.9 years; 1Y
