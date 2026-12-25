@@ -62,9 +62,7 @@ func (s *Server) GetConditionHistory(ctx context.Context, req *pricev1.GetCondit
 	defer conn.Release()
 	q := db.New(conn)
 
-	all := context.WithValue(ctx, scanSinceKey{}, allHistorySince)
-	// A valuation it reads: the name's inputs, or both legs' for a ratio (plan step V4).
-	all = withScanValuations(all, q, readTickers(t1, t2), alertpkg.ConditionsValuationKeys(test.conditions, test.mixed))
+	all := historyContext(ctx, q, t1, t2, test.conditions, test.mixed)
 	load := func(tf string) *indicator.OHLCV {
 		if t2 != "" {
 			return s.loadRatioOHLCVForKey(all, q, t1, t2, tf)
@@ -94,6 +92,15 @@ func (s *Server) GetConditionHistory(ctx context.Context, req *pricev1.GetCondit
 		return fail("%s", problem)
 	}
 	return h, nil
+}
+
+// historyContext is what a test of conditions over one name's or ratio's whole history loads its bars with: every
+// stored bar, and the valuations the conditions read (the name's, or both legs' for a ratio: plan step V4). Condition
+// history and Signal Performance's replay both load through it, so a signal is replayed as "How did this do before?"
+// reads it.
+func historyContext(ctx context.Context, q *db.Queries, t1, t2 string, conditions []string, mixed *alertpkg.MixedTimeframeParams) context.Context {
+	all := context.WithValue(ctx, scanSinceKey{}, allHistorySince)
+	return withScanValuations(all, q, readTickers(t1, t2), alertpkg.ConditionsValuationKeys(conditions, mixed))
 }
 
 // conditionTest is one alert's conditions over one name's whole price history.
