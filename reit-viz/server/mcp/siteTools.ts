@@ -31,6 +31,7 @@ export interface Kit {
   trailing: (api: Api, metric: string, days: number) => Promise<Record<string, { current: number | null; values: number[]; dates: string[] }>>;
   ownHistory: (values: number[], current: number) => OwnHistory | null;
   cheaperWhen: (metric: string) => "lower" | "higher" | null;
+  seriesNote: (metric: string) => string | null;
   chartUrl: (d: ToolDeps, ticker: string) => { chart?: string };
   READ_ONLY: Record<string, unknown>;
   /** How long a job's call to the site may take (tools.ts JOB_CALL_MS). */
@@ -177,7 +178,7 @@ export function changeBook(stored: unknown, c: BookChange, today: string, now: n
 // ─── The tools that read ─────────────────────────────────────────────────────────────────────────────────────────
 
 export function siteReadTools(k: Kit): void {
-  const { tool, d, api, sa, need, round, upper, okTicker, seg, tickersOf, alertSymbols, workbook, basket, trailing, ownHistory, cheaperWhen, chartUrl, READ_ONLY, JOB_CALL_MS, TF, SCAN_TF } = k;
+  const { tool, d, api, sa, need, round, upper, okTicker, seg, tickersOf, alertSymbols, workbook, basket, trailing, ownHistory, cheaperWhen, seriesNote, chartUrl, READ_ONLY, JOB_CALL_MS, TF, SCAN_TF } = k;
   const today = () => d.today?.() ?? marketDay();
 
   // ── Ranks and signals ──
@@ -801,6 +802,7 @@ export function siteReadTools(k: Kit): void {
     description: [
       "Up to three workbook metrics for every workbook name on one day, side by side with each name's sub-industry: the data behind the site's scatter and cross-section pages (a multiple against growth, a yield against leverage).",
       "`date` reads an earlier day (the closest day on or before it); `avg_days` averages each value over that many days. Narrow with `tickers` or a saved `basket`. Metric names from list_metrics.",
+      "`as_of` is the day read. A value the site carried from an earlier day (an estimate or a fundamental between its prints) is dated in its row's `value_dates`; a metric's `note` says when the series isn't kept up at all.",
     ].join(" "),
     inputSchema: {
       metrics: z.array(z.string().min(1).max(80)).min(1).max(3), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), avg_days: z.number().int().min(0).max(252).default(0),
@@ -811,27 +813,45 @@ export function siteReadTools(k: Kit): void {
     const metrics = [...new Set(a.metrics.map((m) => m.trim()))];
     const only = await groupOf(a, 500, ctx);
     const when = { date: a.date, avgDays: a.avg_days > 1 ? a.avg_days : undefined };
-    type Row = { ticker: string; name: string; subindustry: string; value?: number | null; x?: number | null; y?: number | null; z?: number | null };
-    let rows: Row[], resolved: string | null = null;
-    if (metrics.length === 1) {
-      rows = need(await api.get(`/api/metric/${seg(metrics[0])}/latest${query(when) ? `?${query(when)}` : ""}`), `"${metrics[0]}"`) as Row[];
-    } else {
-      const s = need(await api.get(`/api/scatter?${query({ x: metrics[0], y: metrics[1], z: metrics[2], ...when })}`), "the cross-section") as { points: Row[]; resolvedDate: string };
-      rows = s.points ?? [];
-      resolved = s.resolvedDate ?? null;
+    type Row = { ticker: string; name: string; subindustry: string; x?: number | null; y?: number | null; z?: number | null };
+    // One metric is both axes, as quintile_backtest asks the backtest route: /api/metric/:metric/latest answers the
+    // same values without the day they were read on.
+    const s = need(await api.get(`/api/scatter?${query({ x: metrics[0], y: metrics[1] ?? metrics[0], z: metrics[2], ...when })}`), "the cross-section") as { points: Row[]; resolvedDate: string };
+    const rows: Row[] = s.points ?? [], resolved: string | null = s.resolvedDate ?? null;
+    // Each value's own day (POST /api/batch-trailing, the route valuation_snapshot dates its values by). Both routes
+    // carry a value forward inside its freshness window, so the day read isn't every value's day: a row says which of
+    // its values are older. An average over days has no one day.
+    const older: Record<string, Record<string, string>> = {};
+    if (resolved && a.avg_days <= 1) {
+      for (const m of metrics) {
+        const data = (need(await api.post("/api/batch-trailing", { metric: m, trailingDays: 1, end: resolved }, ctx.big ? JOB_CALL_MS : undefined), `"${m}"`)?.data ?? {}) as Record<string, { dates?: string[] }>;
+        for (const [t, v] of Object.entries(data)) {
+          const day = v.dates?.[v.dates.length - 1];
+          if (day && day < resolved) (older[upper(t)] ??= {})[m] = day;
+        }
+      }
     }
     const unit = await unitsOf(metrics);
     const valuesOf = (r: Row): (number | null | undefined)[] =>
-      (metrics.length === 1 ? [r.value] : [r.x, r.y, r.z].slice(0, metrics.length)).map((v, i) => (typeof v === "number" && Number.isFinite(v) ? v * unit(metrics[i]) : v));
+      [r.x, r.y, r.z].slice(0, metrics.length).map((v, i) => (typeof v === "number" && Number.isFinite(v) ? v * unit(metrics[i]) : v));
+    /** The row's values that are from an earlier day than the one read, each with its day. */
+    const datesOf = (r: Row): Record<string, string> | null => {
+      const vals = valuesOf(r);
+      const own = Object.entries(older[upper(r.ticker)] ?? {}).filter(([m]) => { const v = vals[metrics.indexOf(m)]; return typeof v === "number" && Number.isFinite(v); });
+      return own.length ? Object.fromEntries(own) : null;
+    };
     const want = only ? new Set(only) : null;
     const kept = rows.filter((r) => !want || want.has(upper(r.ticker)));
     const withAny = kept.filter((r) => valuesOf(r).some((v) => typeof v === "number" && Number.isFinite(v)));
     const found = new Set(kept.map((r) => upper(r.ticker)));
     return {
-      metrics: metrics.map((m) => ({ metric: m, ...(cheaperWhen(m) ? { cheaper_when: cheaperWhen(m) } : {}) })),
+      metrics: metrics.map((m) => ({ metric: m, ...(cheaperWhen(m) ? { cheaper_when: cheaperWhen(m) } : {}), ...(seriesNote(m) ? { note: seriesNote(m) } : {}) })),
       ...(resolved ? { as_of: resolved } : a.date ? { on_or_before: a.date } : {}), ...(a.avg_days > 1 ? { averaged_over_days: a.avg_days } : {}),
       names: withAny.length,
-      rows: withAny.map((r) => ({ ticker: r.ticker, name: r.name, subindustry: r.subindustry || null, ...Object.fromEntries(metrics.map((m, i) => [m, round(valuesOf(r)[i])])) })),
+      rows: withAny.map((r) => ({
+        ticker: r.ticker, name: r.name, subindustry: r.subindustry || null, ...Object.fromEntries(metrics.map((m, i) => [m, round(valuesOf(r)[i])])),
+        ...(datesOf(r) ? { value_dates: datesOf(r) } : {}),
+      })),
       ...(kept.length > withAny.length ? { no_values: kept.filter((r) => !withAny.includes(r)).map((r) => r.ticker) } : {}),
       ...(only && only.some((t) => !found.has(t)) ? { not_in_workbook: only.filter((t) => !found.has(t)) } : {}),
     };

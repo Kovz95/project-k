@@ -578,6 +578,9 @@ returns around events, macro series, rate sensitivity, RS ratings, liquidity, an
 - The relative-value verdict is `shared/rvVerdict.ts` for the pages (`client/src/lib/rvVerdict.ts` fetches and calls it)
   and the server (`POST /api/rv-verdict-batch`, which reads the two series with `peerRelativeSeries`): change the
   maths there only. `relative_value` asks the route when given a growth metric.
+- The workbook's names are classified through `workbook()` (`tools.ts`): `/api/tickers` is raw, so it applies the saved
+  overrides (`/api/classification-overrides` answers `{ overrides }`) by the pages' rule, `lib/classOverrideApply`.
+  A tool that groups or labels names reads them there or from a route that applies them (`readTickersMeta`).
 - A read tool shapes its route's answer (the names asked for, rounded) and adds at most where the newest value stands
   in its own history (`ownHistory`) and one value a period (`lastOfEach`). A definition a page owns is imported from
   the page's own pure module (`computePeerDelta`), never written again.

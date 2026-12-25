@@ -5,6 +5,7 @@
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { classifyPriceSeries } from "@shared/valuationRules";
+import { applyClassOverrides, type OverrideMap } from "@/lib/classOverrideApply";
 import { monthNumber, periodBars, weekNumber, type PeriodFreq } from "@shared/periodBars";
 import { finishRuleFor, formingCount } from "@shared/formingPeriod";
 import { fromWire, toWire } from "@shared/stockAlertsWire";
@@ -136,19 +137,33 @@ export function ownHistory(values: number[], current: number): OwnHistory | null
   };
 }
 
+/** What to know before reading a series the site doesn't keep up (shared/valuationRules' "volume" kind: the workbook's
+ *  own volumes and volatility, empty on the days after an upload), or null. A FactSet workbook's dollar-volume rows are
+ *  zero on all but its refresh days (docs/implied-cap-rate-removal-plan.md, decision 3). */
+export function seriesNote(metric: string): string | null {
+  if (classifyPriceSeries(metric) !== "volume") return null;
+  return /volume/i.test(metric)
+    ? "a workbook volume series: not kept up between uploads, and zero or empty on most days of a FactSet workbook. `liquidity` reads dollar volume from the bars"
+    : "a workbook series the site doesn't keep up between uploads";
+}
+
 const median = (xs: number[]): number | null => {
   if (!xs.length) return null;
   const s = [...xs].sort((a, b) => a - b), m = s.length >> 1;
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 };
 
-interface TickerMeta { ticker: string; name?: string; sector?: string; subsector?: string; industry?: string; subindustry?: string; metrics?: string[] }
-/** The workbook's names, classified as the site classifies them: the file's rows under the saved overrides. */
+type TickerMeta = { ticker: string; name?: string; sector?: string; subsector?: string; industry?: string; subindustry?: string; metrics?: string[] };
+/** The workbook's names, classified as the site classifies them: the file's rows (/api/tickers answers them raw) under
+ *  the saved overrides, by the rule the pages apply them with (lib/classOverrideApply). The overrides route answers
+ *  `{ overrides: { TICKER: { subindustry, … } } }`; without them every peer group would be the workbook's own, so a
+ *  route that doesn't answer is an error, never the raw classification. */
 const workbook = async (api: Api): Promise<TickerMeta[]> => {
   const [names, over] = await Promise.all([api.get("/api/tickers"), api.get("/api/classification-overrides")]);
   const body = need(names, "the workbook's names");
-  const overrides: Record<string, Partial<TickerMeta>> = over.ok && over.body && typeof over.body === "object" ? over.body : {};
-  return (Array.isArray(body) ? body : []).map((n: TickerMeta) => ({ ...n, ...(overrides[n.ticker] ?? overrides[upper(n.ticker)] ?? {}), ticker: n.ticker }));
+  const map = need(over, "the classification overrides")?.overrides;
+  if (!map || typeof map !== "object" || Array.isArray(map)) throw new Error("the classification overrides: the site answered no `overrides` map");
+  return applyClassOverrides<TickerMeta>(Array.isArray(body) ? body : [], map as OverrideMap);
 };
 
 /** A saved basket's tickers, by its name. */
@@ -330,7 +345,7 @@ export function buildTools(d: ToolDeps): ToolDef[] {
 
   tool("list_metrics", {
     title: "Metric names",
-    description: "The exact metric names the workbook stores, for one ticker or across all names (with how many names carry each). `cheaper_when` says which way is cheap for a valuation metric: lower (a multiple) or higher (a yield).",
+    description: "The exact metric names the workbook stores, for one ticker or across all names (with how many names carry each). `cheaper_when` says which way is cheap for a valuation metric: lower (a multiple) or higher (a yield). `note` marks a series the site doesn't keep up between uploads (the workbook's volumes), and where to read it instead.",
     inputSchema: { ticker: z.string().max(40).optional(), filter: z.string().max(60).optional() },
     annotations: { ...READ_ONLY, title: "Metric names" },
   }, (async ({ ticker, filter }: { ticker?: string; filter?: string }) => {
@@ -341,7 +356,7 @@ export function buildTools(d: ToolDeps): ToolDef[] {
     for (const n of of) for (const m of n.metrics ?? []) count.set(m, (count.get(m) ?? 0) + 1);
     const q = (filter ?? "").trim().toLowerCase();
     const metrics = [...count.entries()].filter(([m]) => !q || m.toLowerCase().includes(q))
-      .map(([metric, n]) => ({ metric, ...(ticker ? {} : { names: n }), ...(cheaperWhen(metric) ? { cheaper_when: cheaperWhen(metric) } : {}) }));
+      .map(([metric, n]) => ({ metric, ...(ticker ? {} : { names: n }), ...(cheaperWhen(metric) ? { cheaper_when: cheaperWhen(metric) } : {}), ...(seriesNote(metric) ? { note: seriesNote(metric) } : {}) }));
     return { ...(ticker ? { ticker: upper(ticker) } : { of_names: of.length }), metrics };
   }));
 
@@ -786,7 +801,7 @@ export function buildTools(d: ToolDeps): ToolDef[] {
 
   // ── Ranks and signals, fundamentals and events, the Book and the saved lists (siteTools.ts) ──
 
-  const kit: Kit = { tool, d, api, sa, need, round, upper, okTicker, seg, tickersOf, alertSymbols, workbook, basket, trailing, ownHistory, cheaperWhen, chartUrl, READ_ONLY, JOB_CALL_MS, TF, SCAN_TF };
+  const kit: Kit = { tool, d, api, sa, need, round, upper, okTicker, seg, tickersOf, alertSymbols, workbook, basket, trailing, ownHistory, cheaperWhen, seriesNote, chartUrl, READ_ONLY, JOB_CALL_MS, TF, SCAN_TF };
   siteReadTools(kit);
 
   // ── Long runs ──
