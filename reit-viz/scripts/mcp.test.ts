@@ -223,6 +223,10 @@ const site = {
   pairsScreen: null as any,
   /** What the valuation and performance routes were last asked. */
   asked: [] as { path: string; q: any }[],
+  /** What GET /api/classification-overrides answers (null = an error). */
+  overrides: { overrides: { HELD: { subindustry: "Office REITs" } } } as { overrides: Record<string, Record<string, string>> } | null,
+  /** metric_cross_section's asks for each value's own day (POST /api/batch-trailing, one day back). */
+  dated: [] as { metric: string; end?: string }[],
   alerts: new Map<string, Record<string, any>>([
     ["a1", { alertId: "a1", name: "RSI low · AAA", stockName: "Alpha Realty", ticker: "AAA.X", ticker1: "", ticker2: "", combinationLogic: "AND", action: "", timeframe: "daily", exchange: "NYSE", country: "US", ratio: "No", isRatio: false, lastTriggered: null, createdAt: null, updatedAt: null, conditions: { condition_1: { conditions: ["rsi(14) < 30"], combination_logic: "AND" } }, multiTimeframeParams: null, mixedTimeframeParams: null, rawPayload: { keep: "me" }, triggerOnChange: false }],
     ["g1", { alertId: "g1", name: "Groups · AAA/BBB", stockName: "AAA.X/BBB", ticker: "", ticker1: "AAA.X", ticker2: "BBB", combinationLogic: "AND", action: "", timeframe: "1d", exchange: "", country: "", ratio: "Yes", isRatio: true, lastTriggered: null, createdAt: null, updatedAt: null, conditions: {}, multiTimeframeParams: null, mixedTimeframeParams: { timeframe_groups: [{ timeframe: "1wk", combination_logic: "AND", conditions: ["rsi(14) < 40"] }], inter_group_logic: "AND" }, rawPayload: null, triggerOnChange: true }],
@@ -245,8 +249,15 @@ function mountSite(app: express.Express) {
     ...(String(req.query.q).toUpperCase() === "GLOB" ? [{ symbol: "GLOB", name: "Global Mining", exchange: "ASX", source: "store" }] : []),
   ] }));
   app.post("/api/batch-trailing", (req, res) => {
-    const { metric, trailingDays } = req.body as { metric: string; trailingDays: number };
+    const { metric, trailingDays, end } = req.body as { metric: string; trailingDays: number; end?: string };
     if (metric === "Nope") return void res.status(400).json({ error: "metric required" });
+    // metric_cross_section's ask, one day back from the day it read: each value's own day. BBB's yield is an older
+    // print the site still carries; every other value is that day's.
+    if (trailingDays === 1) {
+      site.dated.push({ metric, end });
+      const has: Record<string, string[]> = { "Dividend Yield": ["AAA", "BBB", "CCC"], close: ["AAA", "BBB", "CCC"] };
+      return void res.json({ data: Object.fromEntries((has[metric] ?? ["AAA", "BBB", "CCC"]).map((t) => [t, { current: 1, values: [1], dates: [metric === "Dividend Yield" && t === "BBB" ? "2026-09-29" : end ?? "2026-12-23"] }])) });
+    }
     const dates = days(60).slice(-Math.min(40, trailingDays));
     // AAA ends at its low (cheap on a multiple), BBB at its high, CCC flat; HELD's series has stopped (left out).
     const ramp = (from: number, to: number) => dates.map((_, i) => from + ((to - from) * i) / (dates.length - 1));
@@ -278,7 +289,8 @@ function mountSite(app: express.Express) {
     prev: { date: "2026-12-22", places: { AAA: 2, BBB: 1, CCC: 3 } }, week: null, detail: null, dropped: [{ t: "HELD", why: "no prices" }], labels: { AAA: "Alpha Realty" }, kinds: {}, test: null, record: null,
   })));
   app.get("/api/huge", (_req, res) => void res.json({ rows: Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`K${i}`, "y".repeat(5000)])) }));
-  app.get("/api/classification-overrides", (_req, res) => void res.json({ HELD: { subindustry: "Office REITs" } }));
+  // The route's own shape (server/routes.ts): the map under `overrides`. `site.overrides` lets a test break it.
+  app.get("/api/classification-overrides", (_req, res) => (site.overrides === null ? void res.status(500).json({ error: "no overrides" }) : void res.json(site.overrides)));
   app.get("/api/baskets", (_req, res) => void res.json({ baskets: site.baskets }));
   app.post("/api/baskets", (req, res) => {
     const i = site.baskets.findIndex((b) => b.id === req.body?.id);
@@ -352,7 +364,6 @@ function mountSite(app: express.Express) {
     res.json({ targetSeries: dates.map((_, i) => (t === "CCC" || i === dates.length - 1 ? null : 10 + i)), groupSeries: dates.map(() => 10), dates, peerClass: "Office REITs", n: 3 });
   });
   const cross: Record<string, number[]> = { AAA: [10.123456789, 4, 1], BBB: [20, 6, 2], CCC: [15, 5, 3] };
-  app.get("/api/metric/:metric/latest", (req, res) => { note(req); res.json(names.map((n) => ({ ticker: n.ticker, name: n.name, subindustry: n.subindustry, value: cross[n.ticker]?.[0] ?? null }))); });
   app.get("/api/scatter", (req, res) => {
     note(req);
     res.json({ points: names.map((n) => ({ ticker: n.ticker, name: n.name, subindustry: n.subindustry, x: cross[n.ticker]?.[0] ?? null, y: cross[n.ticker]?.[1] ?? null, z: req.query.z ? cross[n.ticker]?.[2] ?? null : null })), resolvedDate: req.query.date ? "2026-11-30" : "2026-12-23" });
@@ -856,6 +867,13 @@ test("search_symbols, list_names, list_metrics", async () => {
   const n = (await call("list_names", { filter: "office" })).data;
   assert.equal(n.count, 4, "HELD is an office name by the saved classification override");
   assert.deepEqual(n.names.map((x: { ticker: string }) => x.ticker), ["AAA", "BBB", "CCC", "HELD"]);
+  // The overrides route answers `{ overrides }`; read any other way, HELD would stay a retail name.
+  assert.equal((await call("list_names", { filter: "retail" })).data.count, 0);
+  site.overrides = { HELD: { subindustry: "Office REITs" } } as never;
+  assert.match((await call("list_names", {})).error!, /classification overrides: the site answered no `overrides` map/, "the bare map isn't the route's answer");
+  site.overrides = null;
+  assert.match((await call("list_names", {})).error!, /classification overrides: no overrides/, "never the raw classification");
+  site.overrides = { overrides: { HELD: { subindustry: "Office REITs" } } };
   const m = (await call("list_metrics", { ticker: "aaa" })).data;
   assert.deepEqual(m.metrics, [{ metric: "close" }, { metric: "P/FFO FY2", cheaper_when: "lower" }, { metric: "Dividend Yield", cheaper_when: "higher" }, { metric: "EV/EBITDA FY2", cheaper_when: "lower" }]);
   assert.equal((await call("list_metrics", {})).data.metrics.find((x: { metric: string }) => x.metric === "P/FFO FY2").names, 4);
@@ -1400,16 +1418,28 @@ test("the relative-value verdict: one implementation for the pages and the serve
 
 test("metric_cross_section and cohort_backtest: metrics across the workbook on a day, and a group's returns after a day", async () => {
   site.asked.length = 0;
+  site.dated.length = 0;
   const one = (await call("metric_cross_section", { metrics: ["P/FFO FY2"] })).data;
-  assert.deepEqual(site.asked[0], { path: "/api/metric/P%2FFFO%20FY2/latest", q: {} });
-  assert.deepEqual([one.metrics, one.names, "as_of" in one], [[{ metric: "P/FFO FY2", cheaper_when: "lower" }], 3, false]);
+  assert.deepEqual(site.asked[0], { path: "/api/scatter", q: { x: "P/FFO FY2", y: "P/FFO FY2" } }, "one metric is both axes, so the answer carries its day");
+  assert.deepEqual([one.metrics, one.names, one.as_of], [[{ metric: "P/FFO FY2", cheaper_when: "lower" }], 3, "2026-12-23"]);
   assert.deepEqual(one.rows[0], { ticker: "AAA", name: "Alpha Realty", subindustry: "Office REITs", "P/FFO FY2": 10.1235 });
   assert.deepEqual(one.no_values, ["HELD"]);
+  assert.deepEqual(site.dated, [{ metric: "P/FFO FY2", end: "2026-12-23" }], "each value's own day, read up to the day the cross-section is on");
   const three = (await call("metric_cross_section", { metrics: ["P/FFO FY2", "Dividend Yield", "close"], date: "2026-12-01", avg_days: 5, tickers: ["bbb", "OFF"] })).data;
   assert.deepEqual(site.asked[1], { path: "/api/scatter", q: { x: "P/FFO FY2", y: "Dividend Yield", z: "close", date: "2026-12-01", avgDays: "5" } });
   assert.deepEqual([three.as_of, three.averaged_over_days, three.rows, three.not_in_workbook], ["2026-11-30", 5, [{ ticker: "BBB", name: "Beta Office Trust", subindustry: "Office REITs", "P/FFO FY2": 20, "Dividend Yield": 600, close: 2 }], ["OFF"]], "each column in the site's units");
+  assert.equal(site.dated.length, 1, "an average over days has no one day: no value is dated");
   const two = (await call("metric_cross_section", { metrics: ["P/FFO FY2", "Dividend Yield"], basket: "My Office" })).data;
   assert.deepEqual([site.asked[2].q, two.rows.map((x: { ticker: string }) => x.ticker), Object.keys(two.rows[0])], [{ x: "P/FFO FY2", y: "Dividend Yield" }, ["AAA", "BBB"], ["ticker", "name", "subindustry", "P/FFO FY2", "Dividend Yield"]]);
+  // BBB's yield is a print from an earlier day the site still carries: the row dates it, and only it.
+  assert.deepEqual([two.as_of, two.rows[1].value_dates], ["2026-12-23", { "Dividend Yield": "2026-09-29" }]);
+  const past = (await call("metric_cross_section", { metrics: ["Dividend Yield"], date: "2026-12-01", tickers: ["BBB", "CCC"] })).data;
+  assert.deepEqual(site.dated[site.dated.length - 1], { metric: "Dividend Yield", end: "2026-11-30" }, "an earlier day's values are dated up to that day");
+  assert.deepEqual([past.as_of, past.rows[0].value_dates, "value_dates" in past.rows[1]], ["2026-11-30", { "Dividend Yield": "2026-09-29" }, false]);
+  // A workbook volume series says it isn't kept up, here and in list_metrics, and names the tool that is.
+  const vol = (await call("metric_cross_section", { metrics: ["3M Avg Daily Dollar Volume ($)", "HV 30D"] })).data;
+  assert.match(vol.metrics[0].note, /not kept up between uploads.*`liquidity`/);
+  assert.equal(vol.metrics[1].note, "a workbook series the site doesn't keep up between uploads");
   assert.match((await call("metric_cross_section", { metrics: ["close"], tickers: ["AAA"], basket: "My Office" })).error!, /tickers or a basket, not both/);
 
   site.asked.length = 0;

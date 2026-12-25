@@ -70,8 +70,8 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | Tool | Reads | Answers |
 |---|---|---|
 | `search_symbols` | `/api/yahoo-search`, `/api/tickers` | the site's spelling of a name, and whether it has valuation metrics |
-| `list_names` | `/api/tickers` | the workbook's names and their classification |
-| `list_metrics` | `/api/tickers` | the exact metric names, and which way is cheap |
+| `list_names` | `/api/tickers`, `/api/classification-overrides` | the workbook's names and their classification, the saved overrides applied |
+| `list_metrics` | `/api/tickers` | the exact metric names, which way is cheap, and a `note` on a series the site doesn't keep up (the workbook's volumes) |
 | `valuation_snapshot` | `/api/batch-trailing` | each name's metric now, its place in its own history, and its rank in its sub-industry |
 | `metric_history` | `/api/batch-trailing` | a metric through time, one value a month, week or day |
 | `price_bars` | `/api/chart-bars`, else `/api/ticker/:t/ohlc` | daily, weekly or monthly bars as Charts draws them |
@@ -100,7 +100,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `pairs_screen` | `/api/pairs-screen` | every pair of a group: how stretched its ratio is, correlation, beta, cointegration and half-life |
 | `metric_pair` | `/api/pairs` | one pair of workbook names on any series: the ratio, its z, the legs' correlation, the ratio against its own history |
 | `relative_value` | `/api/peer-relative`, `/api/rv-verdict-batch` | a name's metric against its peer group's, its premium, where that premium stands for the name, and with a growth metric the Attractive / Neutral / Expensive verdict |
-| `metric_cross_section` | `/api/metric/:metric/latest`, `/api/scatter` | up to three metrics for every workbook name on a day |
+| `metric_cross_section` | `/api/scatter`, `/api/batch-trailing` | up to three metrics for every workbook name on a day, the day read (`as_of`), and the day of each value carried from an earlier one (`value_dates`) |
 | `cohort_backtest` | `/api/cohort-backtest` | a group's forward returns from a start day beside the whole workbook's |
 | `quintile_backtest` | `/api/scatter-backtest` | names sorted into quintiles on a metric at each rebalance: each quintile's return, the top-minus-bottom spread, the IC |
 | `formula_series` | `/api/formula` | one series + − × ÷ another or a number, the newest value against its own history |
@@ -132,7 +132,18 @@ With `viz:write`:
 | `run_now` | `/api/daily-ranks/setups/:id/run`, `/api/alerts/run`, `direction-actions.followDirectionRanks`, `/api/abs-direction/run`, `/api/setups-log/run`, `/api/vs-models/run` | starts one of the site's own scheduled jobs now and answers at once |
 
 - `valuation_snapshot` ranks within `peers` or a saved `basket` when given, else the sub-industry, which is the
-  workbook's under the saved classification overrides (`/api/classification-overrides`).
+  workbook's under the saved classification overrides (`/api/classification-overrides`, which answers
+  `{ overrides }`; applied by the pages' own rule, `lib/classOverrideApply`). Until 2026-12-25 the tools read that
+  answer as the map itself, so `list_names`, `valuation_snapshot` and `screen`'s workbook filter grouped by the
+  workbook's raw classification while the routes behind `relative_value`, `metric_cross_section` and
+  `yield_sensitivity` applied the overrides. A route that doesn't answer the map is now an error.
+- `metric_cross_section` asks `/api/scatter` for one metric too (both axes), because `/api/metric/:metric/latest`
+  doesn't say which day it read. Both routes carry a value forward inside its freshness window, so each value's own
+  day comes from `/api/batch-trailing` (one day back, `end` = the day read) and a row dates the older ones.
+- A workbook volume series (`classifyPriceSeries` = `volume`) carries a `note` in `list_metrics` and
+  `metric_cross_section`: the site doesn't keep it up between uploads, and a FactSet workbook's dollar-volume rows
+  are zero on all but its refresh days. `liquidity` is the tool for dollar volume. Retiring those rows is still
+  decision 3 of `implied-cap-rate-removal-plan.md` (in Bloomberg mode they are real series).
 - `price_bars` and `indicator_readings` take `hourly` (`/api/bars/hourly/:ticker`: finished candles at their open
   time, UTC).
 - Answers that name a stock carry `chart`, an address that opens it on Charts (`/?ticker=T#/`).
