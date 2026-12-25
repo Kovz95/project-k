@@ -36,14 +36,11 @@
 
 import { getTickerEvents } from "@/lib/dataService";
 import { API_BASE } from "@/lib/queryClient";
-import { dayNum, leadingWorkbookDates, runIndices, todayIso, PLAIN_SYMBOL } from "@/lib/reportedEarnings";
+import { todayIso, PLAIN_SYMBOL } from "@/lib/reportedEarnings";
 
-export interface DividendHistoryRow {
-  /** Ex-dividend date (YYYY-MM-DD). */
-  date: string;
-  dividend: number | null;
-  frequency: string | null;
-}
+export type { DividendHistoryRow } from "@shared/reportedExDates";
+import { reportedExDates, type DividendHistoryRow } from "@shared/reportedExDates";
+export { reportedExDates };
 
 const histCache = new Map<string, Promise<DividendHistoryRow[]>>();
 
@@ -63,56 +60,6 @@ export function fetchDividendHistory(ticker: string): Promise<DividendHistoryRow
     histCache.set(key, p);
   }
   return p;
-}
-
-const MATCH_DAYS = 3;
-const FMP_GAP_DAYS = 45;
-const RUN_GAP_DAYS = 7;
-const RUN_MIN = 3;
-const ISO = /^\d{4}-\d{2}-\d{2}$/;
-
-/** The ex-dividend dates (see the rule above), ascending. `workbook` =
- *  events.ex_dividend as stored; `fmp` = /api/dividend-history rows;
- *  `today` = YYYY-MM-DD. Pure. */
-export function reportedExDates(workbook: readonly unknown[], fmp: readonly DividendHistoryRow[], today: string): string[] {
-  const wb = leadingWorkbookDates(workbook, today);
-  const wbN = wb.map(dayNum);
-  const junk = runIndices(wb, RUN_GAP_DAYS, RUN_MIN);
-  const rows = [...new Set(fmp.filter((r) => r && typeof r.date === "string" && ISO.test(r.date) && r.date >= "1990-01-01").map((r) => r.date))].sort();
-  const allN = rows.map(dayNum);
-  const past = rows.filter((d) => d <= today);
-  const pastN = past.map(dayNum);
-  const usedF: boolean[] = new Array(past.length).fill(false);
-
-  // 1: confirm workbook dates against FMP ex-dates, same-day pairs first.
-  const match: number[] = new Array(wb.length).fill(-1); // wb index → past index
-  for (let gap = 0; gap <= MATCH_DAYS; gap++) {
-    for (let i = 0; i < wb.length; i++) {
-      if (junk.has(i) || match[i] >= 0) continue;
-      const j = pastN.findIndex((n, k) => !usedF[k] && Math.abs(n - wbN[i]) === gap);
-      if (j >= 0) { usedF[j] = true; match[i] = j; }
-    }
-  }
-  const confirmedIdx = match.map((j, i) => (j >= 0 ? i : -1)).filter((i) => i >= 0);
-  const firstConf = confirmedIdx.length ? confirmedIdx[0] : Infinity;
-  const lastConf = confirmedIdx.length ? confirmedIdx[confirmedIdx.length - 1] : -Infinity;
-  const kept: string[] = [];
-  for (let i = 0; i < wb.length; i++) {
-    if (junk.has(i)) continue;
-    if (match[i] >= 0) { kept.push(past[match[i]]); continue; }
-    // 2: unconfirmed — between confirmed dates, or where FMP has nothing near it.
-    const interior = i > firstConf && i < lastConf;
-    if (interior || !allN.some((n) => Math.abs(n - wbN[i]) <= FMP_GAP_DAYS)) kept.push(wb[i]);
-  }
-  // 3: FMP fills outside the workbook's (kept) span.
-  const sorted = [...kept].sort();
-  const lo = sorted[0], hi = sorted[sorted.length - 1];
-  const out = new Set(kept);
-  for (let j = 0; j < past.length; j++) {
-    if (usedF[j]) continue;
-    if (!kept.length || past[j] < lo || past[j] > hi) out.add(past[j]);
-  }
-  return [...out].sort();
 }
 
 /** The ex-dividend dates of `ticker`, ascending (workbook checked against FMP). */

@@ -34,6 +34,10 @@ import { registerYieldCorrRoutes, yieldCorrStatus } from "./yieldCorr";
 import { earningsSymbolIndex, tagEarningsRows } from "./earningsSymbols";
 import { loadEarningsHistory } from "./earningsHistory";
 import { loadDividendHistory } from "./dividendHistory";
+import { reportedExDates } from "@shared/reportedExDates";
+import { reportedPrintDates } from "@shared/reportedPrints";
+import { nyClock } from "@shared/usMarketCalendar";
+import { EVENT_WINDOWS, EVENT_WINDOWS_POST, eventHasPreWindows, fillEventStats, isMacroEvent, type EventType } from "@/lib/eventWindowStats";
 import { computeBasketIndex, DenseSeries, type BasketSpec, type MemberSeries } from "./basketIndex";
 import { capSnapshotIndex, capWeightNote, yahooMemberSeries, yahooOwnCloses, type BasketCoverage } from "./basketYahoo";
 import { getMarketCaps, marketCapStatus } from "./marketCaps";
@@ -7048,110 +7052,64 @@ export async function registerRoutes(server: Server, app: Express) {
     }
   }));
 
-  // ── GET /api/performance/event-returns — forward returns around events ──
-  // Query: kind (e.g. earnings). Returns array of
-  // { ticker, name, eventCount, avg: {window: %}, winRate: {window: %} }
-  // where windows are calendar-day offsets (-5,-3,-1,1,3,5,10).
-  // Uses modeDataDir()/events.json (per-ticker event dates) when present.
+  // ── GET /api/performance/event-returns — returns around events, as Event Lab › Event Returns shows them ──
+  // Query: kind = earnings (default) | ex_div | CPI | NFP | FOMC | GDP; tickers? = A,B (only these names);
+  // metric / change (§1.1). Returns an array of
+  // { ticker, name, eventType, eventCount, avg, winRate, median: { window: number | null } } where a window is
+  // trading days from the event day's close: −21, −10, −5, −1 (earnings only: the move INTO the event) and
+  // +1, +5, +10, +21, +63. The page's own kernel (client/src/lib/eventWindowStats.ts fillEventStats) on the
+  // page's own dates: a company's checked earnings prints and ex-dividend dates (the workbook's list confirmed
+  // against FMP's history: shared/reportedPrints, shared/reportedExDates), never the raw workbook list; macro
+  // dates from server/macro-events.json. Daily bars. (Until 2026-12-25 this route read events.json as a list of
+  // dates per name, found none in its { earnings, ex_dividend } shape, and answered zero events for every name.)
   app.get("/api/performance/event-returns", cachedScanRoute("/api/performance/event-returns", async (req, res) => {
     try {
-      const PRE = [-5, -3, -1];
-      const POST = [1, 3, 5, 10];
-      const WINDOWS = [...PRE, ...POST];
+      const kind = String(req.query.kind || "earnings") as EventType;
+      if (kind !== "earnings" && kind !== "ex_div" && !isMacroEvent(kind)) return res.status(400).json({ error: "kind is one of: earnings, ex_div, CPI, NFP, FOMC, GDP" });
       // metric / change (§1.1): absent = price, % change.
       const pm = perfMetricParams(req.query as Record<string, unknown>);
+      if (pm.bar !== "daily") return res.status(400).json({ error: "event returns here are on daily bars" });
+      const only = typeof req.query.tickers === "string" && req.query.tickers.trim()
+        ? new Set(req.query.tickers.split(",").map((t) => t.trim().toUpperCase()).filter(Boolean))
+        : null;
       const tickerDir = path.join(modeDataDir(), "tickers");
       const dates = getDates();
+      const dateToIdx = new Map<string, number>();
+      dates.forEach((d, i) => dateToIdx.set(d, i));
       const tickersMeta: any[] = (() => {
         try { return readTickersMeta(); } catch { return []; }
-      })();
-      const metaByTicker = new Map(tickersMeta.map((t: any) => [t.ticker, t]));
-
-      // events.json shape is flexible: { TICKER: [{date, type?}, ...] } or
-      // an array of { ticker, date, type }. Normalise to Map<ticker, dates[]>.
-      const eventsByTicker = new Map<string, string[]>();
-      const eventsPath = path.join(modeDataDir(), "events.json");
-      const kind = (req.query.kind as string) || "";
-      if (fs.existsSync(eventsPath)) {
-        try {
-          const ev = readJSON(eventsPath);
-          const push = (tk: string, d: string) => {
-            if (!d) return;
-            let arr = eventsByTicker.get(tk);
-            if (!arr) { arr = []; eventsByTicker.set(tk, arr); }
-            arr.push(d);
-          };
-          if (Array.isArray(ev)) {
-            for (const e of ev) {
-              if (kind && e.type && String(e.type).toLowerCase() !== kind.toLowerCase()) continue;
-              if (e.ticker && e.date) push(String(e.ticker).toUpperCase(), String(e.date));
-            }
-          } else if (ev && typeof ev === "object") {
-            for (const [tk, list] of Object.entries(ev)) {
-              const arr = Array.isArray(list) ? list : [];
-              for (const e of arr as any[]) {
-                const d = typeof e === "string" ? e : e?.date;
-                const ty = typeof e === "object" ? e?.type : undefined;
-                if (kind && ty && String(ty).toLowerCase() !== kind.toLowerCase()) continue;
-                if (d) push(tk.toUpperCase(), String(d));
-              }
-            }
-          }
-        } catch { /* ignore malformed events */ }
-      }
-
-      if (!fs.existsSync(tickerDir) || dates.length === 0) {
-        return res.json(tickersMeta.map((m: any) => ({
-          ticker: m.ticker, name: m.name || "", eventCount: 0,
-          avg: Object.fromEntries(WINDOWS.map((w) => [w, null])),
-          winRate: Object.fromEntries(WINDOWS.map((w) => [w, null])),
-        })));
-      }
-
-      const files = fs.readdirSync(tickerDir).filter((f) => f.endsWith(".json"));
+      })().filter((m: any) => !only || only.has(String(m.ticker).toUpperCase()));
+      const windows: readonly number[] = eventHasPreWindows(kind) ? EVENT_WINDOWS : EVENT_WINDOWS_POST;
+      const today = nyClock().date;
+      // Macro dates as /api/events gives them to the page: scheduled ones held back until their (UTC) day.
+      const utcToday = new Date().toISOString().slice(0, 10);
+      const macro = isMacroEvent(kind) ? ((macroEventsJson as Record<string, string[]>)[kind] ?? []).filter((d) => d <= utcToday) : null;
+      let workbookEvents: Record<string, any> = {};
+      if (!macro) { try { workbookEvents = readJSON(path.join(modeDataDir(), "events.json")) ?? {}; } catch { /* none */ } }
+      // A company's checked dates, as lib/companyEvents gives the page: the workbook's list against FMP's history
+      // (a symbol FMP can't take, or a history that fails, leaves the workbook's own cleaned list).
+      const companyDates = async (ticker: string): Promise<string[]> => {
+        const own = workbookEvents[ticker] ?? {};
+        const plain = /^[A-Z0-9][A-Z0-9.\-]{0,14}$/i.test(ticker);
+        if (kind === "earnings") {
+          const fmp = plain ? await loadEarningsHistory(ticker).then((h) => h.rows ?? [], () => []) : [];
+          return reportedPrintDates(Array.isArray(own.earnings) ? own.earnings : [], fmp as any, today);
+        }
+        const fmp = plain ? await loadDividendHistory(ticker).then((h) => h.rows ?? [], () => []) : [];
+        return reportedExDates(Array.isArray(own.ex_dividend) ? own.ex_dividend : [], fmp as any, today);
+      };
       const rows: any[] = [];
-      for (const file of files) {
+      for (const m of tickersMeta) {
         await yieldToLoop();
-        const ticker = file.replace(".json", "");
-        const meta = metaByTicker.get(ticker);
-        const evDates = eventsByTicker.get(ticker) || [];
-        const row: any = {
-          ticker, name: meta?.name || "", eventCount: 0,
-          avg: Object.fromEntries(WINDOWS.map((w) => [w, null])),
-          winRate: Object.fromEntries(WINDOWS.map((w) => [w, null])),
-        };
-        if (!evDates.length) { rows.push(row); continue; }
+        const ticker = String(m.ticker);
+        const row: any = { ticker, name: m.name || "", eventType: kind, eventCount: 0, avg: {}, winRate: {}, median: {} };
+        for (const w of windows) { row.avg[w] = null; row.winRate[w] = null; row.median[w] = null; }
         try {
-          const raw = readJSON(path.join(tickerDir, file));
-          const enc = seriesFor(raw, pm.metric, ticker);
+          const file = path.join(tickerDir, `${ticker}.json`);
+          const enc = dates.length && fs.existsSync(file) ? seriesFor(readJSON(file), pm.metric, ticker) : undefined;
           if (!enc) { if (!pm.isPrice) row.noMetric = true; rows.push(row); continue; }
-          const closeMap = decodeMetricToMap(enc);
-          const collected: Record<number, number[]> = {};
-          for (const w of WINDOWS) collected[w] = [];
-          let count = 0;
-          for (const ed of evDates) {
-            const evIdx = perfFindDateIdx(dates, ed);
-            if (evIdx < 0) continue;
-            const base = perfCloseAt(closeMap, evIdx);
-            if (base === null || (pm.cs.mode === "pct" && base === 0)) continue;
-            count++;
-            for (const w of WINDOWS) {
-              const targetDate = perfSubtractDays(dates[evIdx], -w); // +w days
-              const ti = perfFindDateIdx(dates, targetDate);
-              const px = w < 0 ? perfCloseAt(closeMap, ti) : perfCloseAtForward(closeMap, ti);
-              if (px === null) continue;
-              const ch = changeBy(base, px, pm.cs);
-              if (ch !== null) collected[w].push(ch);
-            }
-          }
-          row.eventCount = count;
-          for (const w of WINDOWS) {
-            const arr = collected[w];
-            if (arr.length) {
-              row.avg[w] = arr.reduce((s, v) => s + v, 0) / arr.length;
-              row.winRate[w] = (arr.filter((v) => v > 0).length / arr.length) * 100;
-            }
-          }
+          const eventDates = macro ?? await companyDates(ticker.toUpperCase());
+          if (eventDates.length) fillEventStats(row, decodeMetricToMap(enc), eventDates, dates, dateToIdx, windows, pm.isPrice ? undefined : { mode: pm.cs.mode, scale: pm.cs.scale });
         } catch { /* skip */ }
         rows.push(row);
       }

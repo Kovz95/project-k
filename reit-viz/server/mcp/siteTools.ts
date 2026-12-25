@@ -945,6 +945,38 @@ export function siteReadTools(k: Kit): void {
     };
   }));
 
+  tool("event_returns", {
+    title: "Returns around events",
+    description: [
+      "How a workbook name has moved around its own earnings prints or ex-dividend dates, or around macro prints (CPI, NFP, FOMC, GDP), as the site's Event Lab shows it: for each window, in trading days from the event day's close, the average and median move and the share of events it rose on, over every event in its history.",
+      "Earnings also have the run-up windows (-21, -10, -5, -1: the move into the print). The dates are the checked ones the charts mark (the workbook's list confirmed against the vendor's history). Up to 10 names a call.",
+      "An average over a few dozen events describes the past: say how many events there were.",
+    ].join(" "),
+    inputSchema: { tickers: z.array(z.string()).min(1).max(100), kind: z.enum(["earnings", "ex_div", "CPI", "NFP", "FOMC", "GDP"]).default("earnings") },
+    annotations: { ...READ_ONLY, title: "Returns around events" },
+  }, (async (a: { tickers: string[]; kind: "earnings" | "ex_div" | "CPI" | "NFP" | "FOMC" | "GDP" }, ctx: Ctx) => {
+    const asked = tickersOf(a.tickers, 10, ctx);
+    type Row = { ticker: string; name: string; eventCount: number; avg: Record<string, number | null>; winRate: Record<string, number | null>; median: Record<string, number | null> };
+    const rows: Row[] = need(await api.get(`/api/performance/event-returns?${query({ kind: a.kind, tickers: asked.join(",") })}`, ctx.big ? JOB_CALL_MS : undefined), "the event returns");
+    const by = new Map(rows.map((r) => [upper(String(r.ticker)), r]));
+    const names: Record<string, unknown> = {}, none: string[] = [], missing: string[] = [];
+    for (const t of asked) {
+      const r = by.get(t);
+      if (!r) { missing.push(t); continue; }
+      if (!r.eventCount) { none.push(t); continue; }
+      const windows = Object.keys(r.avg).map(Number).sort((x, y) => x - y);
+      names[t] = {
+        name: r.name, events: r.eventCount,
+        windows: Object.fromEntries(windows.map((w) => [w > 0 ? `+${w}` : String(w), { avg_pct: round(r.avg[w], 4), median_pct: round(r.median[w], 4), rose_pct: round(r.winRate[w], 3) }])),
+        ...chartUrl(d, t),
+      };
+    }
+    return {
+      kind: a.kind, names, ...(none.length ? { no_events: none } : {}), ...(missing.length ? { not_in_workbook: missing } : {}),
+      reading: "a window is trading days from the event day's close: +5 is the move over the five sessions after it, -5 the move over the five sessions into it",
+    };
+  }));
+
   tool("macro_series", {
     title: "Macro series",
     description: [

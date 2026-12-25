@@ -24,6 +24,8 @@ import { defaultStockDatabaseFilters } from "../client/src/stock-alerts/app/data
 import { TIME_ZONE_KEY } from "../shared/timeZonePref";
 import { computePeerDelta } from "../client/src/lib/computePeerDelta";
 import { isInverseValuation, nullRvRow, rvVerdictRow } from "../shared/rvVerdict";
+import { reportedExDates } from "../shared/reportedExDates";
+import { EVENT_WINDOWS, EVENT_WINDOWS_POST, eventHasPreWindows, fillEventStats, isMacroEvent } from "../client/src/lib/eventWindowStats";
 import { alertTimeframe, runSavedScan, scanAlertConditions, scanReadsValuation, withoutUnchecked } from "../client/src/stock-alerts/viz/scan-alerts";
 import { addPair, newList } from "../client/src/stock-alerts/viz/lists/lists-model";
 import { engineFile } from "../server/engine";
@@ -378,6 +380,17 @@ function mountSite(app: express.Express) {
     note(req);
     const w = (startLabel: string, endLabel: string, avgReturn: number) => ({ startLabel, endLabel, calendarDays: 20, avgReturn, medianReturn: avgReturn / 2, winRate: 83.3333, years: 12, tStat: avgReturn * 1.11111, startMMDD: "07-01", endMMDD: "07-20" });
     res.json(names.map((n) => ({ ticker: n.ticker, name: n.name, yearsOfData: 12, bullish: [w("Jul 1", "Jul 20", 3.5), w("Oct 3", "Oct 22", 2.5), w("Nov 1", "Nov 20", 2)], bearish: [w("Sep 5", "Sep 24", -2.1)] })));
+  });
+  // Event Lab's event returns (server/routes.ts): a row a name, windows in trading days, the names asked for only.
+  app.get("/api/performance/event-returns", (req, res) => {
+    note(req);
+    const only = String(req.query.tickers ?? "").split(",").filter(Boolean);
+    const pre = req.query.kind === "earnings" ? [-21, -10, -5, -1] : [], windows = [...pre, 1, 5, 10, 21, 63];
+    res.json(names.filter((n) => !only.length || only.includes(n.ticker)).map((n) => ({
+      ticker: n.ticker, name: n.name, eventType: req.query.kind, eventCount: n.ticker === "CCC" ? 0 : 60,
+      avg: Object.fromEntries(windows.map((w) => [w, n.ticker === "CCC" ? null : w / 10 + 0.123456])), winRate: Object.fromEntries(windows.map((w) => [w, n.ticker === "CCC" ? null : 55.5555])),
+      median: Object.fromEntries(windows.map((w) => [w, n.ticker === "CCC" ? null : w / 20])),
+    })));
   });
   app.get("/api/macro/catalog", (_req, res) => void res.json([
     { id: "DGS10", label: "10-Year Treasury Yield", category: "Rates", unit: "%", freq: "D", cached: true, lastUpdate: "2026-12-25T02:41:35.639Z", lastObs: "2026-12-22" },
@@ -817,10 +830,10 @@ test("an MCP client lists the tools, every one read-only", async () => {
   const { tools } = await mcp.listTools();
   assert.deepEqual(tools.map((t) => t.name).sort(), [
     "alert_inbox", "api_get", "book", "breadth", "chart_says", "cohort_backtest", "condition_history", "daily_ranks", "direction_ranks", "dividends", "earnings_calendar",
-    "earnings_history", "estimate_revisions", "formula_series", "fundamentals", "indicator_readings", "job_result", "job_status", "liquidity", "list_alerts",
-    "list_indicators", "list_metrics", "list_names", "list_nightly_scans", "macro_series", "metric_cross_section", "metric_history", "metric_pair", "pair_readings",
-    "pairs_screen", "performance", "price_bars", "relative_value", "rs_ratings", "saved_lists", "screen", "search_symbols", "seasonality", "short_interest",
-    "signal_performance", "start_job", "valuation_snapshot", "yield_sensitivity",
+    "earnings_history", "estimate_revisions", "event_returns", "formula_series", "fundamentals", "indicator_readings", "job_result", "job_status", "liquidity",
+    "list_alerts", "list_indicators", "list_metrics", "list_names", "list_nightly_scans", "macro_series", "metric_cross_section", "metric_history", "metric_pair",
+    "pair_readings", "pairs_screen", "performance", "price_bars", "relative_value", "rs_ratings", "saved_lists", "screen", "search_symbols", "seasonality",
+    "short_interest", "signal_performance", "start_job", "valuation_snapshot", "yield_sensitivity",
   ], "none of the tools that change something: this connection reads only");
   for (const t of tools) {
     assert.equal(t.annotations?.readOnlyHint, true, t.name);
@@ -1258,6 +1271,38 @@ test("relative_value: a name against its peer group, by the page's own premium, 
   assert.deepEqual(v.names.CCC.verdict, { verdict: null, why: "insufficient history" });
 });
 
+test("event returns: the route runs the page's kernel on the page's dates", () => {
+  const src = (f: string) => fs.readFileSync(path.join(import.meta.dirname, "..", f), "utf8");
+  const routes = src("server/routes.ts");
+  const route = routes.slice(routes.indexOf('app.get("/api/performance/event-returns"'), routes.indexOf("// ── GET /api/performance/seasonal-patterns"));
+  assert.match(route, /fillEventStats\(row, decodeMetricToMap\(enc\), eventDates, dates, dateToIdx, windows,/);
+  assert.match(route, /eventHasPreWindows\(kind\) \? EVENT_WINDOWS : EVENT_WINDOWS_POST/);
+  assert.match(route, /reportedPrintDates\(Array\.isArray\(own\.earnings\) \? own\.earnings : \[\], fmp as any, today\)/);
+  assert.match(route, /reportedExDates\(Array\.isArray\(own\.ex_dividend\) \? own\.ex_dividend : \[\], fmp as any, today\)/);
+  assert.ok(!/calendar-day|perfSubtractDays/.test(route), "no calendar-day windows left");
+  // The page's modules re-export what moved, so one definition serves both.
+  assert.match(src("client/src/lib/reportedExDividends.ts"), /import \{ reportedExDates, type DividendHistoryRow \} from "@shared\/reportedExDates";/);
+  assert.match(src("client/src/lib/dataService.ts"), /export \{ MACRO_EVENT_TYPES, isMacroEvent, EVENT_WINDOWS_POST, EVENT_WINDOWS_PRE, EVENT_WINDOWS, EVENT_WINDOW_LABELS, eventHasPreWindows \};/);
+  assert.deepEqual([[...EVENT_WINDOWS], [...EVENT_WINDOWS_POST], eventHasPreWindows("earnings"), eventHasPreWindows("ex_div"), isMacroEvent("FOMC")], [[-21, -10, -5, -1, 1, 5, 10, 21, 63], [1, 5, 10, 21, 63], true, false, true]);
+
+  // The kernel counts trading days, not calendar days: closes 100, 101, … on weekdays, events on a Friday and on a
+  // Saturday (which lands on the next session).
+  const dates = Array.from({ length: 200 }, (_, i) => new Date(Date.UTC(2025, 0, 1) + i * 86_400_000)).filter((x) => ![0, 6].includes(x.getUTCDay())).map((x) => x.toISOString().slice(0, 10));
+  const closes = new Map(dates.map((_, i) => [i, 100 + i]));
+  const idx = new Map(dates.map((x, i) => [x, i]));
+  const row = { eventCount: 0, avg: {} as Record<number, number | null>, winRate: {} as Record<number, number | null>, median: {} as Record<number, number | null> };
+  fillEventStats(row, closes, ["2025-03-07", "2025-03-15"], dates, idx, EVENT_WINDOWS);
+  const fri = idx.get("2025-03-07")!, mon = idx.get("2025-03-17")!;
+  const after = (i: number, w: number) => ((closes.get(i + w)! - closes.get(i)!) / closes.get(i)!) * 100;
+  const into = (i: number, w: number) => ((closes.get(i)! - closes.get(i - w)!) / closes.get(i - w)!) * 100;
+  assert.equal(row.eventCount, 2);
+  assert.ok(Math.abs(row.avg[5]! - (after(fri, 5) + after(mon, 5)) / 2) < 1e-9, "+5 is five sessions on: the next Friday's close, not five calendar days");
+  assert.ok(Math.abs(row.avg[-5]! - (into(fri, 5) + into(mon, 5)) / 2) < 1e-9, "-5 is the move over the five sessions into the event");
+  assert.equal(row.winRate[1], 100);
+  // The checked ex-dividend dates: a workbook date FMP confirms is drawn on FMP's day; a daily run of junk is dropped.
+  assert.deepEqual(reportedExDates(["2025-03-14", "2025-06-13"], [{ date: "2025-03-13", dividend: 1, frequency: "Quarterly" }, { date: "2025-06-13", dividend: 1, frequency: "Quarterly" }, { date: "2025-09-12", dividend: 1, frequency: "Quarterly" }], "2025-12-01"), ["2025-03-13", "2025-06-13", "2025-09-12"]);
+});
+
 test("the relative-value verdict: one implementation for the pages and the server, judged as the pages judged it", () => {
   const src = (f: string) => fs.readFileSync(path.join(import.meta.dirname, "..", f), "utf8");
   // The pages' module keeps only the fetching; the route reads the same two series itself.
@@ -1341,6 +1386,15 @@ test("seasonality and macro_series: a name's months and windows, and the site's 
   const months = (await call("seasonality", { tickers: ["AAA"], windows: 0 })).data;
   assert.deepEqual([site.asked.length, "bullish_windows" in months.names.AAA], [1, false], "months only: the window scan isn't run");
   assert.match((await call("seasonality", { tickers: Array.from({ length: 11 }, (_, i) => `T${i}`) })).error!, /at most 10 tickers a call/);
+
+  site.asked.length = 0;
+  const ev = (await call("event_returns", { tickers: ["aaa", "CCC", "OFF"] })).data;
+  assert.deepEqual(site.asked[0], { path: "/api/performance/event-returns", q: { kind: "earnings", tickers: "AAA,CCC,OFF" } });
+  assert.deepEqual([ev.kind, Object.keys(ev.names), ev.no_events, ev.not_in_workbook], ["earnings", ["AAA"], ["CCC"], ["OFF"]]);
+  assert.deepEqual([ev.names.AAA.events, Object.keys(ev.names.AAA.windows)], [60, ["-21", "-10", "-5", "-1", "+1", "+5", "+10", "+21", "+63"]], "the run-up windows first, then the reaction's");
+  assert.deepEqual([ev.names.AAA.windows["-5"], ev.names.AAA.windows["+1"]], [{ avg_pct: -0.3765, median_pct: -0.25, rose_pct: 55.6 }, { avg_pct: 0.2235, median_pct: 0.05, rose_pct: 55.6 }]);
+  assert.deepEqual(Object.keys((await call("event_returns", { tickers: ["AAA"], kind: "FOMC" })).data.names.AAA.windows), ["+1", "+5", "+10", "+21", "+63"], "only earnings have a run-up");
+  assert.match((await call("event_returns", { tickers: Array.from({ length: 11 }, (_, i) => `T${i}`) })).error!, /at most 10 tickers a call/);
 
   const cat = (await call("macro_series", {})).data;
   assert.deepEqual([cat.series, cat.of, cat.catalog[1]], [3, 3, { id: "SPREAD_10Y_2Y", label: "10Y-2Y Spread", category: "Spreads", unit: "%", prints: null, newest: "2026-12-22", computed_spread: true }]);
