@@ -143,7 +143,9 @@ shared list for portfolios and baskets". This is the plan only: nothing in it is
   one function (`historyContext`, `apps/grpc/price_service/condition_history.go`), so a valuation signal, on a name
   or a ratio, is run back over past prices as "How did this do before?" runs it (`TestSignalFiresIntegration`). The
   signal backfill needs nothing: it named triggers from before migration 023 once, and no valuation alert is that
-  old. Not yet: the Inbox's structured reading has no note; only its text carries "estimates as of".
+  old. The Inbox stores the note in each condition's values text ("… (estimates as of D)"), which the card, the
+  phone's pushes and the connector's `alert_inbox` show; its structured readings carry numbers only, and nothing
+  shows those as text.
 
 - **Storage.** Table `valuation_inputs` (migration 032, and `schema.sql`), with primary key (ticker, key).
   - Columns: `ticker` (the alert symbol), `key`, `kind` (`per_close` or `over_close`), `days date[]`, `k float8[]`,
