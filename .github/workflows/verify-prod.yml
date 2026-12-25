@@ -18,7 +18,10 @@ name: Verify prod (signed in)
 #   valuation — price ÷ earnings multiples on the latest close: reit-viz/scripts/
 #             valuation-freshness-check.mjs (every name and series, held estimates
 #             and EV, the fiscal-year roll, the pages' as-of chips); action
-#             "server" skips the browser
+#             "server" skips the browser. Action "alerts": valuation alerts
+#             (valuation-alerts-and-lists-plan.md V2), the engine's reading against
+#             viz's series on every day, reit-viz/scripts/valuation-alerts-check.mjs,
+#             counts only; "alerts-send" sends what changed first
 #   prices  — the Price sources report (Charts' daily bars against the alert price
 #             database's): reit-viz/scripts/price-sources-check.mjs, counts only;
 #             action "run" compares every name again first, "server" skips the browser
@@ -206,13 +209,19 @@ jobs:
           CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable)"           PUPPETEER_DIR="$RUNNER_TEMP/pp/node_modules/"           VERIFY_OUT="$RUNNER_TEMP/shots"             node scripts/universe-sync-check.mjs "$VIZ"
 
       - name: Valuations on the latest close
-        if: github.event.inputs.what == 'valuation'
+        if: github.event.inputs.what == 'valuation' && github.event.inputs.action != 'alerts' && github.event.inputs.action != 'alerts-send'
         env:
           VALUATION_ONLY: ${{ github.event.inputs.action == 'server' && 'server' || '' }}
         run: |
           mkdir -p "$RUNNER_TEMP/pp" && cd "$RUNNER_TEMP/pp" && npm init -y > /dev/null && npm i --silent puppeteer-core@25.1.0
           cd "$GITHUB_WORKSPACE/reit-viz"
           CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable)" PUPPETEER_DIR="$RUNNER_TEMP/pp/node_modules/" node scripts/valuation-freshness-check.mjs "$VIZ"
+
+      - name: Valuation alerts
+        if: github.event.inputs.what == 'valuation' && (github.event.inputs.action == 'alerts' || github.event.inputs.action == 'alerts-send')
+        env:
+          VALUATION_ACTION: ${{ github.event.inputs.action == 'alerts-send' && 'send' || '' }}
+        run: cd reit-viz && node scripts/valuation-alerts-check.mjs "$VIZ"
 
       - name: Price sources
         if: github.event.inputs.what == 'prices'
