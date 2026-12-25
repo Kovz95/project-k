@@ -29,7 +29,7 @@ site's own page would, and is named on the consent page.
 | `formula_series` ✅ | `POST /api/formula` | a formula of stored series, as the formula builder computes it |
 | `seasonality` ✅ | `/api/performance/seasonal-patterns`, `monthly-seasonality` | a name's calendar patterns |
 | `macro_series` ✅ | `/api/macro/catalog`, `/api/macro/series` | the macro series the site holds |
-| `macro_regimes` | `/api/performance/regimes` | how names did in each macro regime (its `spec` needs a design: which driver, which states) |
+| `macro_regimes` ✅ | `/api/performance/regimes` | how names did in each macro regime (the spec is the page's: a preset of `REGIME_PRESETS`, or a driver's defaults through `normalizeSpec`) |
 | `yield_sensitivity` ✅ | `/api/yc/curve-ranking`, `/api/yc/sector-heatmap` | sensitivity to rates and the curve |
 | `rs_ratings` ✅ | `/api/rs-ratings` | relative-strength ratings |
 | `liquidity` ✅ | `POST /api/liquidity/adv` | dollar ADV, for sizing |
@@ -120,5 +120,8 @@ on their pages. A tool for one would first need the page's builder moved into a 
    `add_chart_note`, `save_scan_setup`, `save_ranking_template`, `log_setup`, `exclude_names`). None deletes.
    Left out on purpose: a Stock Screener preset, a Scanner preset and an MTF setup (each holds page state).
 6. **Done (2026-12-25):** `run_screen`, for a saved screen and the Trend Template (§4).
-7. Next: `macro_regimes`, then a pause for one alert, then the Research runner page by page, which also gives
-   `run_screen` its other kinds.
+7. **Done (2026-12-25):** `macro_regimes`. Its spec needed no new design: the page's presets and
+   `normalizeSpec` are in `shared/macroRegimes.ts`. Nothing is left in §2. Two regimes crossed (`spec2`), the
+   walk-forward check of the regime rank and the sensitivity grid aren't in the tool.
+8. Next: a pause for one alert, then the Research runner page by page, which also gives `run_screen` its other
+   kinds.

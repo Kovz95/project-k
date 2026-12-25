@@ -113,6 +113,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `liquidity` | `/api/liquidity/adv` | trailing dollar volume (median, mean, a thin day) for sizing |
 | `list_nightly_scans` | `/api/alerts` | the Nightly Screens: on or off, last run, hits |
 | `nightly_hits` | `/api/alerts/hits`, `/api/alerts` | what the Nightly Screens found, run by run, with the Inbox's own filters; marks nothing read |
+| `macro_regimes` | `/api/performance/regimes` | names' returns in each state of a macro regime (a page preset, or a driver read by direction, level or percentile), today's state, luck, what followed a state's start |
 | `run_screen` | `/api/alerts`, `POST /api/alerts/:id/try`, `POST /api/alerts/try`, `GET /api/alerts/try/:key` | one screen run now by its page's code, everything that passes; saves and posts nothing |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
 | `alert_history` | `audit-actions.getDashboardStatsFromServer`, `getTriggerCountByDayFromServer`, `getAlertHistory`, `alert-actions.getTopTriggeredAlerts`, `alert-history-actions.getTriggerHistoryByTicker` | the dashboard's counts and fires a day, a stock's fires, an alert's checks |
@@ -243,6 +244,11 @@ With `viz:write`:
 - **`mark_inbox`** moves the "all" view's read position, which the site and the phone share and which never moves
   back; `alert_inbox` still marks nothing read. **`set_signal_read`** changes how a signal's record is judged, not the
   record; the one verdict rule (`shared/signalStats.ts`) is untouched.
+- **`macro_regimes`** (2026-12-25) sends the page's own spec: a preset from `REGIME_PRESETS` or a driver's
+  defaults through `normalizeSpec` (`shared/macroRegimes.ts`), with the settings given on top, so a regime read
+  here is the one the page would draw. Without names it lists the presets and drivers and asks the site nothing.
+  The route answers every workbook name; the tool keeps the names asked for and only the states that can occur.
+  Not in it: two regimes crossed, the walk-forward check of the rank, the sensitivity grid.
 - **`run_screen`** (2026-12-25) is a read: a try (`server/alerts/tryRun.ts`) runs one adapter in the Nightly
   Screens' own worker and stores nothing: no run row, no hit, no "seen" key, no Inbox card, so a nightly run's
   "new since last time" is what it would have been.

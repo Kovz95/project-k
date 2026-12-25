@@ -6,6 +6,7 @@
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import { TryRuns, TRY_KEPT_MS, tryKey, type TryOutcome } from "../server/alerts/tryRun";
+import { REGIME_PRESETS, normalizeSpec } from "../shared/macroRegimes";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -247,6 +248,7 @@ const site = {
   /** Trying a screen: what the stand-in worker answers, a gate that holds it, and what the tool posted. */
   tryOutcome: { ok: true, ms: 4200, hits: [] } as TryOutcome,
   tryGate: null as Promise<void> | null,
+  regimeSpecs: [] as Record<string, any>[],
   tryJobs: [] as unknown[],
   tryPosts: [] as unknown[],
   /** Rows the Global Universe lists beside its fixed four. */
@@ -581,6 +583,25 @@ function mountSite(app: express.Express) {
   app.get("/api/price-sources", (_req, res) => void res.json({ mode: "factset", running: null, scheduled: true, report: site.priceReport }));
   // Nightly Screens (server/alerts/index.ts).
   app.get("/api/alerts", (_req, res) => void res.json({ alerts: site.screens.map((a) => ({ ...a, unread: a.id === 3 ? 2 : 0 })), run: { running: false, nextScheduledAt: "2026-12-24T22:45:00.000Z" }, inboxWaiting: 0 }));
+  // Performance › Regimes (server/routes.ts): the spec as the page sends it, rows flat as flattenStats / flattenAfter write them.
+  app.get("/api/performance/regimes", (req, res) => {
+    const spec = JSON.parse(String(req.query.spec));
+    site.regimeSpecs.push(spec);
+    const three = spec.mode === "direction";
+    const row = (ticker: string, subindustry: string, up: number, down: number) => ({
+      ticker, name: ticker, subindustry, lastClose: 10,
+      spread: up - down, spreadRel: (up - down) / 2, luck: 0.04, luckRel: 0.5,
+      s0Ann: up, s0AnnRel: up / 2, s0Days: 900, s0Ep: 7, s1Ann: down, s1AnnRel: down / 2, s1Days: 800, s1Ep: 6, s2Ann: 3.21, s2AnnRel: 0.1, s2Days: 300, s2Ep: 9,
+      rankScore: 1.23456, rankAvg: 0.812345, rankBlocks: 40, rankScoreRel: -0.5, rankAvgRel: -0.1, rankBlocksRel: 40,
+      a0Starts: 7, a0h5Avg: 0.5, a0h5Win: 57.1, a0h5N: 7, a0h5Edge: 0.2, a0h21Avg: 1.5, a0h21Win: 71.4, a0h21N: 7, a0h21Edge: 0.9, a0h63Avg: 4, a0h63Win: 66.7, a0h63N: 6, a0h63Edge: 1.1, a0h126Avg: null, a0h126Win: null, a0h126N: 0, a0h126Edge: null,
+      a1Starts: 6, a1h21Avg: -2, a1h21Win: 33.3, a1h21N: 6, a1h21Edge: -2.5,
+    });
+    res.json({
+      spec, spec2: null, names: three ? ["Rising", "Falling", "Flat"] : ["≥ 0%", "< 0%", "—"], nStates: 3, valid: three ? [0, 1, 2] : [0, 1], cross: null, asOf: "2026-12-24",
+      summary: { today: 0, since: "2026-11-03", daysIn: 51, value: 4.31, metric: 38.5, share: [0.45, 0.4, 0.15], episodes: [7, 6, 9] },
+      rows: [row("AAA", "Office REITs", 12.345678, -4.2), row("BBB", "Office REITs", 2, 9.5), row("HELD", "Retail REITs", 1, 1)],
+    });
+  });
   // Trying a screen: the site's own store (server/alerts/tryRun.ts) on a stand-in for the worker.
   const startTry = (res: express.Response, job: { alertId: number } | { screenId: string; spec: unknown }, fresh: boolean) => {
     try { res.json({ try: tryRuns.start(tryKey(job), job, { fresh, dataDate: "2026-12-24" }) }); }
@@ -1033,7 +1054,7 @@ test("an MCP client lists the tools, every one read-only", async () => {
     "alert_history", "alert_inbox", "alert_monitoring", "api_get", "basket_index", "book", "breadth", "chart_says", "cohort_backtest", "condition_history",
     "daily_ranks", "data_health", "direction_ranks", "dividends", "earnings_calendar", "earnings_history", "estimate_revisions", "event_returns", "formula_series",
     "fundamentals", "harsi_setup", "indicator_readings", "job_result", "job_status", "liquidity", "list_alerts", "list_indicators", "list_metrics", "list_names",
-    "list_nightly_scans", "listings", "macro_series", "metric_cross_section", "metric_history", "metric_pair", "nightly_hits", "pair_readings", "pairs_screen",
+    "list_nightly_scans", "listings", "macro_regimes", "macro_series", "metric_cross_section", "metric_history", "metric_pair", "nightly_hits", "pair_readings", "pairs_screen",
     "performance", "price_bars", "quintile_backtest", "relative_value", "rs_ratings", "run_screen", "saved_lists", "screen", "search_symbols", "seasonality", "setups_log",
     "short_interest", "signal_performance", "start_job", "tags", "valuation_snapshot", "vs_models", "yield_sensitivity",
   ], "none of the tools that change something: this connection reads only");
@@ -2547,5 +2568,55 @@ test("run_screen: a saved nightly screen run now, everything that passes, nothin
   const near = site.tryPosts[1] as { spec: Record<string, any> };
   assert.deepEqual([near.spec.targets.map((x: { ticker: string }) => x.ticker), near.spec.frame, near.spec.mode, near.spec.params], [site.baskets[0].tickers, "weekly", "near", { aboveLowPct: 30, withinHighPct: 25, rsMin: 80, slopeMonths: 1 }]);
   assert.match((await call({ kind: "trend_template", tickers: ["AAA"], params: { rsMin: 80 } })).error!, /rsMin|Unrecognized/i, "a threshold the page doesn't have is refused, not dropped");
+  await c.close();
+});
+
+test("macro_regimes: the page's regimes, and names read in one, by the page's own spec", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "macro_regimes", arguments: args }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  site.regimeSpecs.length = 0;
+  const menu = (await call({})).data;
+  assert.deepEqual(menu.presets.map((p: { preset: string }) => p.preset), REGIME_PRESETS.map((p) => p.key), "every regime the page offers");
+  assert.deepEqual(menu.presets[0], { preset: "10y-dir", label: "10Y up / down", reads: "10Y Treasury yield · 91d change ±25bp", states: ["Rising", "Falling", "Flat"] });
+  assert.deepEqual(menu.presets.find((p: { preset: string }) => p.preset === "curve-inv").states, ["≥ 0%", "< 0%"], "a two-state regime names two");
+  assert.equal(site.regimeSpecs.length, 0, "the menu asks the site nothing");
+  assert.match((await call({ preset: "fed", driver: "DFF" })).error!, /a preset or a driver, one of the two/);
+  assert.match((await call({ preset: "fed" })).error!, /give tickers or a saved list/);
+
+  const got = (await call({ preset: "10y-dir", tickers: ["bbb", "AAA", "GLOB"] })).data;
+  assert.deepEqual(site.regimeSpecs[0], REGIME_PRESETS[0].spec, "the preset's own spec, untouched");
+  assert.deepEqual(got, {
+    regime: "10Y Treasury yield · 91d change ±25bp", spec: REGIME_PRESETS[0].spec, states: ["Rising", "Falling", "Flat"],
+    today: { state: "Rising", since: "2026-11-03", days: 51, driver: 4.31, unit: "%", judged_on: 38.5 },
+    history_share_pct: { Rising: 45, Falling: 40, Flat: 15 }, spells: { Rising: 7, Falling: 6, Flat: 9 },
+    prices_to: "2026-12-24", basis: "each name's own return", names: 2, shown: 2,
+    rows: [
+      { ticker: "AAA", subindustry: "Office REITs", annualised_pct: { Rising: 12.35, Falling: -4.2, Flat: 3.21 }, days: { Rising: 900, Falling: 800, Flat: 300 }, spells: { Rising: 7, Falling: 6, Flat: 9 },
+        gap_first_minus_second: 16.55, luck: 0.04, in_todays_state: { average_month_pct: 0.8123, months: 40, score: 1.23 } },
+      { ticker: "BBB", subindustry: "Office REITs", annualised_pct: { Rising: 2, Falling: 9.5, Flat: 3.21 }, days: { Rising: 900, Falling: 800, Flat: 300 }, spells: { Rising: 7, Falling: 6, Flat: 9 },
+        gap_first_minus_second: -7.5, luck: 0.04, in_todays_state: { average_month_pct: 0.8123, months: 40, score: 1.23 } },
+    ],
+    not_workbook_names: ["GLOB"],
+  });
+  const rel = (await call({ preset: "10y-dir", tickers: ["AAA"], basis: "rel", after: "today" })).data;
+  assert.deepEqual([rel.basis, rel.after, rel.rows[0].annualised_pct.Rising, rel.rows[0].gap_first_minus_second, rel.rows[0].luck, rel.rows[0].in_todays_state.score], ["each name minus its sub-industry", "Rising", 6.173, 8.273, 0.5, -0.5]);
+  assert.deepEqual(rel.rows[0].after_a_start, { starts: 7, "1W": { average_pct: null, rose_pct: null, finished: 7, edge_pct: null }, "1M": { average_pct: null, rose_pct: null, finished: 7, edge_pct: null }, "3M": { average_pct: null, rose_pct: null, finished: 6, edge_pct: null }, "6M": { average_pct: null, rose_pct: null, finished: 0, edge_pct: null } }, "the fake has no relative after-start cells: none is made up from the absolute ones");
+  assert.deepEqual((await call({ preset: "10y-dir", tickers: ["AAA"], after: "falling" })).data.rows[0].after_a_start["1M"], { average_pct: -2, rose_pct: 33.3, finished: 6, edge_pct: -2.5 });
+  assert.match((await call({ preset: "10y-dir", tickers: ["AAA"], after: "sideways" })).error!, /no state "sideways" \(there are: Rising, Falling, Flat, or today\)/);
+
+  // A driver with one setting given: the rest are the page's defaults for that driver.
+  site.regimeSpecs.length = 0;
+  const custom = (await call({ driver: "CURVE_10_2", mode: "level", hi: 0.5, lo: 0.5, list: "My Office" })).data;
+  assert.deepEqual(site.regimeSpecs[0], normalizeSpec({ driver: "CURVE_10_2", mode: "level", hi: 0.5, lo: 0.5 }));
+  assert.deepEqual([site.regimeSpecs[0].band, site.regimeSpecs[0].confirmDays, custom.states, custom.regime], [15, 10, ["≥ 0%", "< 0%"], "Curve 10Y − 2Y · level 0.5/0.5%"]);
+  assert.deepEqual(Object.keys(custom.rows[0].annualised_pct), ["≥ 0%", "< 0%"], "only the states that can occur");
+  await call({ preset: "cpi-trend", transform: "ann3m", confirm_days: 30, tickers: ["AAA"] });
+  assert.deepEqual(site.regimeSpecs[1], { ...REGIME_PRESETS.find((p) => p.key === "cpi-trend")!.spec, transform: "ann3m", confirmDays: 30 }, "a preset with two settings changed");
   await c.close();
 });
