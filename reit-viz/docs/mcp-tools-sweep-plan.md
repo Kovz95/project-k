@@ -1,7 +1,7 @@
 # The MCP connector: tools still to add, page by page
 
 A sweep of every page of the app on 2026-12-24, to list the read and write tools the connector
-(`mcp-connector.md`) should still get. Batches 1 to 3 are built (§6); the rest is a plan.
+(`mcp-connector.md`) should still get. Batches 1 to 4 are built (§6); the rest is a plan.
 
 ## 1. How the sweep was done
 
@@ -24,7 +24,7 @@ site's own page would, and is named on the consent page.
 | `pairs_screen` ✅ | `POST /api/pairs-screen` | every pair of a group: stretch, correlation, cointegration, half-life |
 | `metric_pair` ✅ | `GET /api/pairs` | one pair on any metric: the ratio's history and statistics |
 | `relative_value` ✅ | `GET /api/peer-relative`, `POST /api/rv-verdict-batch` | a name against its peers on a metric, with the verdict |
-| `metric_cross_section` ✅ | `GET /api/scatter`, `/api/metric/:metric/latest` | up to three metrics across the workbook on a day |
+| `metric_cross_section` ✅ | `GET /api/scatter`, `POST /api/batch-trailing` | up to three metrics across the workbook on a day |
 | `cohort_backtest` ✅ | `POST /api/cohort-backtest` | how a group did after a start day (sorting on a metric: §4) |
 | `formula_series` ✅ | `POST /api/formula` | a formula of stored series, as the formula builder computes it |
 | `seasonality` ✅ | `/api/performance/seasonal-patterns`, `monthly-seasonality` | a name's calendar patterns |
@@ -33,16 +33,16 @@ site's own page would, and is named on the consent page.
 | `yield_sensitivity` ✅ | `/api/yc/curve-ranking`, `/api/yc/sector-heatmap` | sensitivity to rates and the curve |
 | `rs_ratings` ✅ | `/api/rs-ratings` | relative-strength ratings |
 | `liquidity` ✅ | `POST /api/liquidity/adv` | dollar ADV, for sizing |
-| `basket_index` | `POST /api/basket/series`, `/weights`, `/coverage` | a saved list as an index: its series, weights and coverage |
-| `harsi_setup` | `POST /api/harsi-setup` | the HARSI setup reading |
-| `setups_log` | `/api/setups-log` | the logged month-end setups and their record |
-| `vs_models` | `/api/vs-models/state` | Weekly Ranks against the models |
-| `nightly_hits` | `/api/alerts/hits` | what the Nightly Screens found, run by run |
-| `alert_history` | `alert-history-actions`, `dashboard-actions`, `getTopTriggeredAlerts` | which alerts fired, when and how often |
-| `alert_monitoring` | `audit-actions`, `scheduler-actions` (reads only) | whether the checker ran, and what it couldn't read |
-| `listings` | `stock-database-actions` (reads only) | the alert database's listings by exchange, country, sector |
-| `tags` | `/api/ticker-labels`, `/api/classification-overrides` | the person's own tags and classification changes |
-| `data_health` | `/api/data/status`, `/api/source-health`, `/api/series-audit`, `/api/price-sources` | how fresh and how whole the data is |
+| `basket_index` ✅ | `POST /api/basket/series`, `/weights`, `/coverage` | a saved list as an index: its series, weights and coverage |
+| `harsi_setup` ✅ | `POST /api/harsi-setup` | the HARSI setup reading |
+| `setups_log` ✅ | `/api/setups-log` | the logged month-end setups and their record |
+| `vs_models` ✅ | `/api/vs-models/state` | Weekly Ranks against the models |
+| `nightly_hits` ✅ | `/api/alerts/hits` | what the Nightly Screens found, run by run |
+| `alert_history` ✅ | `alert-history-actions`, `dashboard-actions`, `getTopTriggeredAlerts` | which alerts fired, when and how often |
+| `alert_monitoring` ✅ | `audit-actions`, `scheduler-actions` (reads only) | whether the checker ran, and what it couldn't read |
+| `listings` ✅ | `stock-database-actions` (reads only) | the alert database's listings by exchange, country, sector |
+| `tags` ✅ | `/api/ticker-labels`, `/api/classification-overrides` | the person's own tags and classification changes |
+| `data_health` ✅ | `/api/data/status`, `/api/source-health`, `/api/series-audit`, `/api/price-sources` | how fresh and how whole the data is |
 
 ## 3. Write tools (behind `viz:write`)
 
@@ -106,4 +106,7 @@ devices; the connector's own grants. Each is either a secret, a way to break the
    timeframe groups in `create_alerts`. Also the units fix for four of batch 2's tools (`/api/metric-units`).
    Still to build from §3: `book_snapshot`, `set_tag`, `set_classification`, `add_chart_note`, `save_scan_setup`,
    `save_screen_preset`, `log_setup`, `exclude_names`.
-4. `run_screen`, then the Research runner page by page.
+4. **Done (2026-12-25):** the ten read tools left in §2 (`basket_index` to `data_health`). `setups_log` answers
+   an entry as logged: its forward record is scored on the page from prices and isn't in the tool yet. Only
+   `macro_regimes` is left in §2.
+5. The write tools still to build from §3, then `run_screen`, then the Research runner page by page.
