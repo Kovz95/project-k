@@ -638,17 +638,25 @@ name's valuation on its own bars: `valuation(key='p_ffo_fy1')` (`stockalert/indi
   (production, or `VALUATION_INPUTS=1`). Status: `GET /api/valuation-inputs`.
 - Keys: `shared/valuationKeys.ts`. Every stored series that moves with the close gets one (52); EV and the
   growth-adjusted series get none.
-- The engine holds the last k 7 days past the last day sent, then refuses. Hourly and ratio alerts are refused.
+- The engine holds the last k 7 days past the last day sent, then refuses. Hourly alerts are refused.
   An alert it can't read is no data, never false.
+- A ratio alert (V4) reads leg A's valuation ÷ leg B's, each on its own close and k, on the days both legs have:
+  viz's `ratioSeries` (`client/src/lib/pairValuation.ts`), no reading where B's is 0 or missing. `RatioOHLCV` carries
+  both legs' figures (`Valuations.Legs`); each leg keeps its own hold, and a leg it can't read refuses the ratio with
+  its reason, naming the leg ("second leg: no valuations: not a workbook name"). Both legs need the key. The checker,
+  the Scanner's pairs mode, condition history and the scan view load both legs.
 - The figures are in the alert database's `valuation_days` / `valuation_inputs` (migration 032).
-- Check: `verify-prod.yml what=valuation action=alerts` (the engine's reading against viz's series on every day,
-  counts only; `alerts-send` sends first). Tests: `valuation-inputs`, `go test ./indicator ./expr ./alert`,
+- Check: `verify-prod.yml what=valuation action=alerts` (the engine's reading against viz's series on every day, and
+  a fixed sample of 40 pairs' ratio against `ratioSeries` through `GET /api/valuation-inputs/check-pairs`, counts
+  only; `alerts-send` sends first). Tests: `valuation-inputs`, `go test ./indicator ./expr ./alert`,
   `./apps/grpc/price_service`.
 - Add Alert and the Scanner (V3): a "Valuation" category for a workbook name only (`viz/valuation/`, keys from
   `vizActions/valuation-actions.ts`, pure part `valuation-keys.ts`). Each form is a comparison on `valuation(key=…)`
   (`valuationExpression` in `types.ts`); own history is years × the alert's bars a year. The Scanner lists names it
   couldn't check with the engine's reason (`viz/scan-unchecked.tsx`), and a valuation scan's alerts leave them out.
   Open in Charts opens the workbook ticker with the series as metric panes; the Alert indicator refuses `valuation(`.
+  A ratio (V4) offers the series both legs hold (`pairValuationOffer`); the Scanner's pairs mode lists a pair it
+  couldn't check by both legs (`ScanUnchecked.ticker2`), and Open in Charts names a ratio's valuation as not drawn.
   Tests: `valuation-conditions`.
 
 ## Daily Ranks

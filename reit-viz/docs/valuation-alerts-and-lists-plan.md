@@ -163,7 +163,8 @@ shared list for portfolios and baskets". This is the plan only: nothing in it is
   - A frozen price has no reading (E1), as for every function.
 - **Loading.** `expr` says which keys a condition reads. The checker's `PreWarmCache`, the Scanner's loader and condition
   history load those inputs once per run, beside the bars.
-- **Ratio alerts** are refused for now ("a ratio has no valuation"; see V4).
+- **Ratio alerts** are refused for now ("a ratio has no valuation"; see V4). Since V4 a ratio reads leg A's ÷ leg B's;
+  "a ratio has no valuation" is left only where nothing loaded the legs' figures (Signal Performance's replay).
 - **Readings.** `expr.Reading` gets an optional note, "estimates as of DATE". Discord, the Inbox card and the trigger log
   show it.
 - **Lists the engine keeps.**
@@ -218,8 +219,8 @@ shared list for portfolios and baskets". This is the plan only: nothing in it is
   `roc(input=V, timeperiod=N)[-1] > 10` (< −10, N = 20). L is 1, 3 or 5 years in the alert's own bars: 252, 756, 1260
   on daily, 52 a year weekly, 12 monthly. `ui_conditions_test.go` runs every form on bars with valuation inputs.
 - **The builder** (`viz/valuation/`): the series picker defaults to P/FFO (FY1) where the name has it. Nothing is added
-  without a series, or on hourly (a timeframe group's own timeframe counts), or for a ratio. The z-score switch is
-  off for the category.
+  without a series, or on hourly (a timeframe group's own timeframe counts), or for a ratio (until V4). The z-score
+  switch is off for the category.
 - **The Scanner** offers every key a workbook name holds. RunScan's `checked` / `unchecked` now reach the page: a note
   says how many names couldn't be checked and lists them with the engine's reason (`viz/scan-unchecked.tsx`). For a
   valuation scan, "Create alerts…" and the nightly scan alert leave those names out (`withoutUnchecked`).
@@ -257,6 +258,49 @@ shared list for portfolios and baskets". This is the plan only: nothing in it is
 - **Tests:** `indicator-catalog`, `ui-conditions`, the Scanner's adapters, `stock-alerts-crosslinks`.
 
 ### V4. Pairs (after V3, optional)
+
+**As built (2026-12-25).** Where it differs from the plan below:
+- **What a ratio reads:** leg A's valuation ÷ leg B's, each on its own close and its own k, on the ratio's bars (the
+  days both legs have, as `RatioOHLCV` joins them). It is viz's `ratioSeries` (`client/src/lib/pairValuation.ts`, the
+  pair ratio of the Re-Rating pages, the walls and Pair Rank, and Charts' own ratio of a metric): no reading where A's
+  is missing, or B's is missing or 0; a negative is a reading. Weekly and monthly: each leg's k is aligned on its own
+  bars first (the period rule), then the legs are joined. A higher ratio of multiples is A dearer
+  (`alert/signals.go`'s side rule, unchanged).
+- **The engine** (`stockalert/indicator/valuation.go`, `ratio.go`): `RatioOHLCV` carries each leg's aligned figures
+  and closes onto the ratio's bars (`Valuations.Legs`), and Slice / From / Between cut them with the bars. Each leg
+  keeps its own hold; the ratio reads up to the earlier leg's. A leg that can't be read refuses the ratio with its
+  reason, naming the leg: "second leg: no valuations: not a workbook name", "first leg: no p_nav for this name",
+  "second leg: valuations not sent since D". Both legs need the key. Hourly stays refused. A ratio whose legs carry
+  no figures at all (nothing loaded them) keeps "a ratio has no valuation". "Estimates as of" names both legs' days
+  when they differ ("D1 (first leg), D2 (second leg)"), one day when they don't. The kind (multiple or yield) is the
+  first leg's.
+- **Loading:** `AlertValuationKeys` answers for a ratio alert, and the checker loads both legs (`alertTickers`); the
+  no-data message names the ratio `A/B`. The Scanner's pairs mode loads every leg's figures in one query when the
+  conditions read one; condition history and the scan view (`GetIndicatorSeries` with `ticker2`) load both legs
+  (`readTickers`). Not loaded, as before: Signal Performance's replay and the signal backfill (V1's "not yet").
+- **The Scanner's pairs mode** now answers `checked` / `unchecked` for every pair scan, a pair named by both legs
+  (`ScanUnchecked.ticker2`), so a pair whose leg lacks the series is listed as not checked with the engine's reason
+  and left out of "Create alerts…" and the nightly scan alert (`withoutUnchecked`). Two changes ride along: a scan
+  over timeframe groups (single names too) now lists what its newest bar couldn't read, as the flat scan does (a V3
+  gap: a grouped valuation scan listed nothing), and a pair scan that is cut short answers an error, not part of its
+  pairs.
+- **viz:** Add Alert on a ratio offers the series both legs' workbook names hold (`pairValuationOffer`, two
+  `getValuationKeys`), with a note that names a leg that isn't a workbook name; a ratio group (every pair of a list)
+  offers none. The Scanner's pairs mode offers the workbook's keys. Open in Charts opens the pair as its other
+  conditions do and names the valuation as not drawn: Charts' pair view draws the price ratio alone and takes no
+  metric panes (its `ratio` series with a `metric` draws one metric's ratio in place of the prices, which would drop
+  the other conditions' indicators: not used).
+- **The check:** `PriceService.GetValuationSeries` takes `ticker2`. `GET /api/valuation-inputs/check-pairs` reads a
+  fixed sample of 40 workbook pairs (`pairSample`: 10 names spread through the sorted list, each against each) and
+  every series both legs send, the engine's ratio against `ratioSeries` of viz's two series on every day both legs
+  have (relative 1e-9), and the bars after a leg's last day against the held figures; it starts no pair after 4
+  minutes. `verify-prod.yml what=valuation action=alerts` runs it after the single names' check, counts only. A day
+  the ratio has no bar on (a leg's store price of 0 or less, which `RatioOHLCV` leaves out) is counted apart.
+- **Tests:** `go test ./indicator` (`TestValuationOnARatio*`), `./expr` (`TestRatioValuationIsVizsPairRatio`: the
+  engine's ratio against a copy of `ratioSeries` on legs with their own days, holes, losses and B at 0), `./alert`,
+  `./apps/grpc/price_service` (`TestValuationSeriesOnARatio`, `TestRatioValuationInTheScanAndHistory`); viz's
+  `valuation-conditions`, `valuation-inputs` and `scan-alerts`.
+- **Not done:** the MCP connector's pair tools still refuse a workbook valuation on a pair.
 
 - On a ratio alert, `valuation()` is leg A's value ÷ leg B's, each on its own closes.
 - The Scanner's pairs mode gets it too.
