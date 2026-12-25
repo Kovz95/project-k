@@ -13,16 +13,17 @@ keeps its state there.
 
 ## 1. Where it stands
 
-85 tools. What the app can already do through them:
+84 tools. What the app can already do through them:
 
 - **Read** nearly every page whose data comes from the server: valuations, prices, pairs, ranks, signals, events,
   fundamentals, macro, the Book and the lists, the alert section, the data's health (`mcp-tools-sweep-plan.md` §2).
 - **Save** what has a route: alerts, nightly scans, lists, Daily Ranks lists, tags, classifications, chart notes,
   Book snapshots, Scanner templates, ranking templates, the Setups log (§3 there), and a chart built to open.
-- **Run** a page's own computation where it lives in the browser: three Research pages so far, their Optimize mode
-  (`ma_cross`, `rsi_regime`, `oscillators`), and one Nightly Screen now (`run_screen`).
+- **Run** a page's own computation where it lives in the browser: four Research pages so far, their Optimize mode
+  (`research_optimize` on MA Cross, RSI Regime, Oscillators and ROC; `research_pages` lists the pages and each
+  one's settings), and one Nightly Screen now (`run_screen`).
 
-Both examples work: `ma_cross` with `ma_types: EMA`, and `save_chart` with `heikin_ashi: true` and
+Both examples work: `research_optimize` with `page: macross` and `settings: { ma_types: "EMA" }`, and `save_chart` with `heikin_ashi: true` and
 `indicators: ["sma(200)", "sma(50)"]`, which leaves the chart in Charts' My Charts menu.
 
 ## 2. What "done" means
@@ -141,13 +142,15 @@ where it is inline it moves as the Oscillators sweep did: line for line, and run
 old block is deleted.
 
 **B2. One set of tools, not one a page.** At 82 tools, a tool a page and verb would pass 130, and a model picks
-worse from a longer list. From the next page on:
+worse from a longer list. Done for Optimize (2026-12-25, `server/mcp/researchTools.ts`):
 
 - `research_pages`: the pages, their verbs, and each one's settings with the page's defaults (read from the
-  defaults modules).
-- `research_optimize`, `research_evaluate`, `research_screen`: a page, the names, and that page's settings.
-- `ma_cross`, `rsi_regime` and `oscillators` stay until `research_optimize` covers their pages, then go in the same
-  pull request. Nothing a person says changes.
+  page's entry, whose defaults are the defaults modules').
+- `research_optimize`: a page, the names, and that page's settings, held to the page's own. A page joins with one
+  entry in `OPTIMIZE`.
+- `research_evaluate` and `research_screen` come with B3 and B4, the same way.
+- `ma_cross`, `rsi_regime` and `oscillators` went in the same pull request: `research_optimize` runs their pages
+  with the same settings and answers. Nothing a person says changes.
 
 **B3. Evaluate** (19 pages): one configuration's full record, signal by signal. Most pages run it inside the
 component (`buildBacktestResult`), so each moves first. For a condition the alert engine can write,
@@ -188,7 +191,7 @@ They are the connector's (`mcp-connector.md`) and they are why the numbers can b
 
 1. **Step 0**, the inventory and its test. Done.
 2. **A1**, `save_chart` and its two companions. Done (the chart; §4 says what of A1 is left).
-3. **B2 with the next page**: the generic research tools, starting with ROC.
+3. **B2 with the next page**: the generic research tools, starting with ROC. Done.
 4. **B1**, the other optimizers, in the order step 0 gives (by use).
 5. **B4 and A3** together, page by page: Screen, and saving it as a nightly screen.
 6. **B3**, Evaluate on the pages `condition_history` can't answer.
@@ -219,7 +222,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 235: 59 covered, 70 partly, 92 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 235: 61 covered, 70 partly, 90 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
 | Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
 | Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
@@ -411,8 +414,8 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 
 | Page | What a person does there | Through the connector |
 |---|---|---|
-| **Research hub** `/research` `/research/:family` `/research/:family/:verb` `/screeners` `/optimizers` | The list of Research pages, their verbs and settings | ☐ B2 |
-| **MA Cross** `/ma-crossover` | Optimize | ✅ `ma_cross` |
+| **Research hub** `/research` `/research/:family` `/research/:family/:verb` `/screeners` `/optimizers` | The list of Research pages, their verbs and settings | ✅ `research_pages` |
+| **MA Cross** `/ma-crossover` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ☐ B3 |
 |  | Screen | ◐ `run_screen`; the rest: B4 |
 |  | Its nightly screen (`ma-cross-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
@@ -427,11 +430,11 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Shootout between configurations | ☐ B5 |
 | **Trend Template** `/trend-template` | Screen | ✅ `run_screen` |
 |  | Its nightly screen (`trend-template`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
-| **RSI Regime** `/rsi-regime` | Optimize | ✅ `rsi_regime` |
+| **RSI Regime** `/rsi-regime` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ☐ B3 |
 |  | Screen | ◐ `run_screen`; the rest: B4 |
 |  | Its nightly screen (`rsi-regime-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
-| **Oscillators** `/oscillators` | Optimize | ✅ `oscillators` |
+| **Oscillators** `/oscillators` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ☐ B3 |
 |  | Screen | ◐ `run_screen`; the rest: B4 |
 |  | Its nightly screen (`oscillators-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
@@ -449,7 +452,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Evaluate | ☐ B3 |
 |  | Screen | ◐ `run_screen`; the rest: B4 |
 |  | Its nightly screen (`tva-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
-| **ROC** `/roc-optimizer` | Optimize | ☐ B1 |
+| **ROC** `/roc-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ☐ B3 |
 |  | Screen | ◐ `run_screen`; the rest: B4 |
 |  | Its nightly screen (`roc-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |

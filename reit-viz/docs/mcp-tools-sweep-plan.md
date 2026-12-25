@@ -158,6 +158,7 @@ on their pages. A tool for one would first need the page's builder moved into a 
    `normalizeSpec` are in `shared/macroRegimes.ts`. Nothing is left in §2. Two regimes crossed (`spec2`), the
    walk-forward check of the regime rank and the sensitivity grid aren't in the tool.
 8. **Done (2026-12-25):** the pause for one alert (§4), engine, page and tool.
-9. **Done (2026-12-25):** the Research runner and its first page, `ma_cross` (§4).
+9. **Done (2026-12-25):** the Research runner and its first page, `ma_cross` (§4). Since the same day `ma_cross`,
+   `rsi_regime` and `oscillators` are `research_optimize` (`docs/mcp-full-app-plan.md`, B2): the runs are the same.
 10. Next: the other Research pages one by one (§4 says how a page joins), which also gives `run_screen` its other
     kinds.

@@ -585,7 +585,7 @@ against history and peers, price bars, "Chart says", any engine expression's rea
 group screened), screens, what a set of tests did before, estimate revisions, the alert inbox, Daily and Direction Ranks,
 Signal Performance, Breadth, earnings, dividends, fundamentals, short interest, the Book and the saved lists, a pair or a
 formula on any stored series, a name against its peers, metrics across names, a group's forward returns, a sort on a metric backtested, seasonality,
-returns around events, macro series, returns by macro regime, the MA Crossover, RSI Regime and Oscillators optimizers' backtests, rate sensitivity, RS ratings, liquidity, a saved list as an index, what the Nightly
+returns around events, macro series, returns by macro regime, the MA Crossover, RSI Regime, Oscillators and ROC optimizers' backtests (and the list of Research pages), rate sensitivity, RS ratings, liquidity, a saved list as an index, what the Nightly
 Screens found, which alerts fired and whether the checker ran, the Setups log, Weekly Ranks against the models, the HARSI
 setup, tags, the alert database's listings, the data's health, Charts' saved charts, and any page's GET data. What is still to add: `reit-viz/docs/mcp-full-app-plan.md` (every button and feature of the app through the
 connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
@@ -595,8 +595,8 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   (`GET /api/mcp/connections`, `POST /api/mcp/connections/:id/revoke`).
 - Its open paths (`MCP_OPEN_PATHS`: `/mcp`, `/mcp/register`, `/mcp/token`, `/mcp/revoke`, two `/.well-known/` documents)
   pass the gate through `installAuth`'s `openPaths` and check their own callers.
-- Every tool (`tools.ts`, and `siteTools.ts` for ranks and signals, fundamentals and events, the Book and the lists,
-  and managing alerts) asks this server's own API over loopback with `internalHeaders()` (the alert section's
+- Every tool (`tools.ts`, `siteTools.ts` for ranks and signals, fundamentals and events, the Book and the lists,
+  and managing alerts, and `researchTools.ts` for the Research pages) asks this server's own API over loopback with `internalHeaders()` (the alert section's
   actions through `/api/sa`, `sa()`): a new tool wraps a route or an action, it doesn't read the data files or compute
   an indicator.
 - Most read. The ones that change something (`create_alerts`, `edit_alert`, `delete_alerts`, `save_nightly_scan`,
@@ -634,10 +634,15 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
 - **Research pages** compute in the browser, so a tool on one runs the page's own code in the Nightly Screens'
   worker: its run goes in `server/alerts/research.ts` (`RESEARCH`, kinds named `research-…`), reached through a try
   (`POST /api/alerts/try`), which answers its rows as `data`. The spec is built from the page's defaults, a pure
-  module the page's own state reads too (`client/src/lib/maCrossDefaults.ts` for `ma_cross`, the first;
-  `rsiRegimeDefaults.ts` for `rsi_regime`; `oscillatorsDefaults.ts` for `oscillators`, whose Stochastic sweep moved
-  out of the page's component into `lib/oscillatorsRun.ts`, which the page calls). Tests:
-  `research-run` (the real engine) and `mcp.test.ts`.
+  module the page's own state reads too (`client/src/lib/maCrossDefaults.ts`, `rsiRegimeDefaults.ts`,
+  `oscillatorsDefaults.ts`, `rocDefaults.ts`). Where a page's run was written inside its component it moved out as
+  it stood, and the page calls it (`lib/oscillatorsRun.ts` runStochSweep, `lib/rocEngine.ts` runRocItem): move the
+  next one the same way, and run the old block against the module before the old block goes.
+  - The tools are one set for every page (`server/mcp/researchTools.ts`): `research_pages` (the hub's pages and
+    verbs from the coverage list, a page's settings from its entry) and `research_optimize` (a page, names, and
+    that page's settings). A page joins with one entry in `OPTIMIZE`: its worker kind, its settings as a strict
+    object whose defaults are the page's defaults module, its spec builder and its row. No tool a page.
+  - Tests: `research-run` (the real engine) and `mcp.test.ts`.
 - **An optimizer's forward returns** (`client/src/lib/forwardReturns.ts`, `computeForwardProfile`) are read on the
   name's daily bars, also for weekly and monthly signals. On "Relative to peers" the return to a horizon's end is
   less the peers' return over the same bars (Evaluate's rule, `lib/signalUtils`); the path inside it stays the

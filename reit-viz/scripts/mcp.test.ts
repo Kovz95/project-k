@@ -14,6 +14,8 @@ import fs from "node:fs";
 import { MA_CROSS_DEFAULTS, MA_TYPES } from "../client/src/lib/maCrossDefaults";
 import { RSI_REGIME_DEFAULTS } from "../client/src/lib/rsiRegimeDefaults";
 import { OSCILLATORS_DEFAULTS } from "../client/src/lib/oscillatorsDefaults";
+import { ROC_DEFAULTS, ROC_SIGNAL_TYPES } from "../client/src/lib/rocDefaults";
+import { OPTIMIZE } from "../server/mcp/researchTools";
 import { FORWARD_HORIZONS } from "../client/src/lib/forwardReturns";
 import http from "node:http";
 import os from "node:os";
@@ -1113,8 +1115,8 @@ test("an MCP client lists the tools, every one read-only", async () => {
     "alert_history", "alert_inbox", "alert_monitoring", "api_get", "basket_index", "book", "breadth", "chart_says", "cohort_backtest", "condition_history",
     "daily_ranks", "data_health", "direction_ranks", "dividends", "earnings_calendar", "earnings_history", "estimate_revisions", "event_returns", "formula_series",
     "fundamentals", "harsi_setup", "indicator_readings", "job_result", "job_status", "liquidity", "list_alerts", "list_charts", "list_indicators", "list_metrics", "list_names",
-    "list_nightly_scans", "listings", "ma_cross", "macro_regimes", "macro_series", "metric_cross_section", "metric_history", "metric_pair", "nightly_hits", "oscillators", "pair_readings", "pairs_screen",
-    "performance", "price_bars", "quintile_backtest", "relative_value", "rs_ratings", "rsi_regime", "run_screen", "saved_lists", "screen", "search_symbols", "seasonality", "setups_log",
+    "list_nightly_scans", "listings", "macro_regimes", "macro_series", "metric_cross_section", "metric_history", "metric_pair", "nightly_hits", "pair_readings", "pairs_screen",
+    "performance", "price_bars", "quintile_backtest", "relative_value", "research_optimize", "research_pages", "rs_ratings", "run_screen", "saved_lists", "screen", "search_symbols", "seasonality", "setups_log",
     "short_interest", "signal_performance", "start_job", "tags", "valuation_snapshot", "vs_models", "yield_sensitivity",
   ], "none of the tools that change something: this connection reads only");
   for (const t of tools) {
@@ -2761,13 +2763,22 @@ test("run_screen: a saved nightly screen run now, everything that passes, nothin
   await c.close();
 });
 
-test("ma_cross: the MA Crossover optimizer run on names, the page's own settings, its rows in percent", async () => {
+/** research_optimize's arguments from a page's flat ones: what every run is asked stays beside `page`, the page's
+ *  own settings go under `settings`. */
+const OPTIMIZE_COMMON = new Set(["tickers", "list", "frequency", "period", "target_return_pct", "top", "horizons", "fresh"]);
+function optimizeArgs(page: string, args: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { page }, settings: Record<string, unknown> = {};
+  for (const [key, v] of Object.entries(args)) (OPTIMIZE_COMMON.has(key) ? out : settings)[key] = v;
+  return Object.keys(settings).length ? { ...out, settings } : out;
+}
+
+test("research_optimize, MA Cross: the MA Crossover optimizer run on names, the page's own settings, its rows in percent", async () => {
   const cookie = await login();
   const { tokens } = await connect(cookie);
   const c = new Client({ name: "test", version: "1" });
   await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
   const call = async (args: Record<string, unknown>) => {
-    const r = await c.callTool({ name: "ma_cross", arguments: args }) as { content: { text: string }[]; isError?: boolean };
+    const r = await c.callTool({ name: "research_optimize", arguments: optimizeArgs("macross", args) }) as { content: { text: string }[]; isError?: boolean };
     return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
   };
   const H = FORWARD_HORIZONS.map((h) => h.label);
@@ -2812,7 +2823,7 @@ test("ma_cross: the MA Crossover optimizer run on names, the page's own settings
   // The names as the page's run list has them: a workbook name whole (the relative basis reads its classification), any other by its symbol.
   assert.deepEqual(post.spec.list.map((m) => [m.ticker, m.name, m.subindustry ?? null]), [["AAA", "Alpha Realty", "Office REITs"], ["GLOB", "GLOB", null], ["BBB", "Beta Office Trust", "Office REITs"]]);
   assert.deepEqual(got, {
-    asked: { names: 3, signal: "crossover", ma_types: "all", frequency: "daily", period: "10y", target_return_pct: 5, min_hold_bars: 0, basis: "absolute" },
+    asked: { page: "macross", names: 3, signal: "crossover", ma_types: "all", frequency: "daily", period: "10y", target_return_pct: 5, min_hold_bars: 0, basis: "absolute" },
     data_to: "2026-12-24", seconds: 3,
     rows: [
       { ticker: "AAA", bars: 1801, from: "2020-01-31", to: "2026-12-24", configurations_swept: 8, best: [{ configuration: "SMA 50/200", score: 71.2, now: "Golden Cross (active)", sides: [
@@ -2847,7 +2858,7 @@ test("ma_cross: the MA Crossover optimizer run on names, the page's own settings
   site.tryGate = new Promise<void>((r) => { open = r; });
   const waiting = (await call({ tickers: ["AAA"], fresh: true })).data;
   assert.deepEqual([waiting.running, waiting.asked.names, waiting.rows], [true, 1, undefined]);
-  assert.match(waiting.note, /call ma_cross again with the same arguments/);
+  assert.match(waiting.note, /call research_optimize again with the same arguments/);
   site.tryOutcome = { ok: true, ms: 500_000, data: { asked: 1, rows: [] }, resumeAt: 0, note: "covered 0 of 1 names" };
   open();
   site.tryGate = null;
@@ -2880,13 +2891,13 @@ test("ma_cross: the MA Crossover optimizer run on names, the page's own settings
   await c.close();
 });
 
-test("rsi_regime: the RSI Regime optimizer run on names, the page's own settings, its zones in percent", async () => {
+test("research_optimize, RSI Regime: the RSI Regime optimizer run on names, the page's own settings, its zones in percent", async () => {
   const cookie = await login();
   const { tokens } = await connect(cookie);
   const c = new Client({ name: "test", version: "1" });
   await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
   const call = async (args: Record<string, unknown>) => {
-    const r = await c.callTool({ name: "rsi_regime", arguments: args }) as { content: { text: string }[]; isError?: boolean };
+    const r = await c.callTool({ name: "research_optimize", arguments: optimizeArgs("rsi", args) }) as { content: { text: string }[]; isError?: boolean };
     return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
   };
   const H = FORWARD_HORIZONS.map((h) => h.label);
@@ -2922,7 +2933,7 @@ test("rsi_regime: the RSI Regime optimizer run on names, the page's own settings
   const runSettings = /export interface RsiRunSettings \{([^}]+)\}/.exec(fs.readFileSync("client/src/lib/rsiRegimeEngine.ts", "utf8"))![1];
   assert.deepEqual(Object.keys(post.spec.settings).sort(), [...runSettings.matchAll(/(\w+):/g)].map((m) => m[1]).filter((k) => k !== "dateRange" && k !== "inputSelection").sort());
   assert.deepEqual(got, {
-    asked: { names: 2, signals: "zone", frequency: "daily", period: "10y", target_return_pct: 5 },
+    asked: { page: "rsi", names: 2, signals: "zone", frequency: "daily", period: "10y", target_return_pct: 5 },
     data_to: "2026-12-24", seconds: 2,
     rows: [{
       ticker: "AAA", bars: 2513, from: "2016-12-27", to: "2026-12-24", configurations_swept: 48,
@@ -2947,13 +2958,13 @@ test("rsi_regime: the RSI Regime optimizer run on names, the page's own settings
   await c.close();
 });
 
-test("oscillators: the Oscillators optimizer run on names, the page's own settings, Stochastic or EWO", async () => {
+test("research_optimize, Oscillators: the Oscillators optimizer run on names, the page's own settings, Stochastic or EWO", async () => {
   const cookie = await login();
   const { tokens } = await connect(cookie);
   const c = new Client({ name: "test", version: "1" });
   await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
   const call = async (args: Record<string, unknown>) => {
-    const r = await c.callTool({ name: "oscillators", arguments: args }) as { content: { text: string }[]; isError?: boolean };
+    const r = await c.callTool({ name: "research_optimize", arguments: optimizeArgs("oscillators", args) }) as { content: { text: string }[]; isError?: boolean };
     return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
   };
   const H = FORWARD_HORIZONS.map((h) => h.label);
@@ -2989,7 +3000,7 @@ test("oscillators: the Oscillators optimizer run on names, the page's own settin
   const pageSettings = /const runSettings: OscRunSettings = \{([^}]+)\}/.exec(fs.readFileSync("client/src/pages/Oscillators.tsx", "utf8"))![1];
   assert.deepEqual(pageSettings.split(",").map((x) => x.trim().split(":")[0].trim()).sort(), fields);
   assert.deepEqual(got, {
-    asked: { names: 2, family: "stoch", stoch_signals: "cross_out_of_band", close_only: false, frequency: "daily", period: "10y", target_return_pct: 5, min_hold_bars: 0 },
+    asked: { page: "oscillators", names: 2, family: "stoch", stoch_signals: "cross_out_of_band", close_only: false, frequency: "daily", period: "10y", target_return_pct: 5, min_hold_bars: 0 },
     data_to: "2026-12-24", seconds: 1,
     rows: [{
       ticker: "AAA", bars: 2513, from: "2016-12-27", to: "2026-12-24", configurations_swept: 162,
@@ -3009,11 +3020,135 @@ test("oscillators: the Oscillators optimizer run on names, the page's own settin
   assert.deepEqual([p2.spec.family, p2.spec.list.map((m) => m.ticker), p2.spec.datePreset, p2.spec.top, p2.spec.settings],
     ["ewo", site.baskets[0].tickers, "5y", 1, { frequency: "weekly", stochSignalMode: "k_crosses_d_in_zone", closeOnly: true, returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: 0.08, minHold: 5, hourly: false }]);
   assert.deepEqual([ewo.asked, ewo.rows[0].configurations_swept, ewo.rows[0].now], [
-    { names: site.baskets[0].tickers.length, family: "ewo", frequency: "weekly", period: "5y", target_return_pct: 8, min_hold_bars: 5 }, 22350,
+    { page: "oscillators", names: site.baskets[0].tickers.length, family: "ewo", frequency: "weekly", period: "5y", target_return_pct: 8, min_hold_bars: 5 }, 22350,
     { configuration: "EWO(5,34) thr 0.5%", value: 1.235, value_pct_of_price: 2.3, reading: "Above +Thr" },
   ], "the Stochastic's own settings aren't echoed on an EWO run");
   assert.deepEqual(Object.keys(ewo.rows[0].best[0].sides[0].horizons), H);
   site.tryOutcome = { ok: true, ms: 1, hits: [] };
+  await c.close();
+});
+
+test("research_optimize, ROC: the ROC optimizer run on names, the page's own settings, its rate of change in percent", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "research_optimize", arguments: optimizeArgs("roc", args) }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  const H = FORWARD_HORIZONS.map((h) => h.label);
+  const each = (v: number[]) => Object.fromEntries(H.map((h, i) => [h, v[i]]));
+  const side = (cat: string, label: string, direction: string, signals: number, score: number, best: string | null) => ({
+    side: cat, label, direction, signals, score, bestHorizon: best,
+    summary: { count: signals, hitRate: each([0.1, 0.2, 0.4, 0.55, 0.625, 0.75]), avgReturn: each([0.01, 0.02, 0.03, 0.04, 0.05, 0.06]), medianReturn: each([0.004, 0.008, 0.012, 0.016, 0.02, 0.024]),
+      winRate: each([0.5, 0.52, 0.6, 0.61, 0.7, 0.72]), avgPeak: each([0.02, 0.03, 0.05, 0.07, 0.09, 0.14]), avgTrough: each([-0.01, -0.02, -0.03, -0.04, -0.05, -0.06]) },
+  });
+  const data = { asked: 2, rows: [
+    { ticker: "AAA", swept: 8, bestCategory: "ROC Cross Above 0 (Bull)", bestScore: 58.84, bars: 2513, from: "2016-12-27", to: "2026-12-24", now: { config: "ROC(21) cross 0", signal: "ROC Above 0 (Bull)", roc: 0.0345678 }, configs: [
+      { label: "ROC(21) cross 0", config: { signalType: "zero_cross", period: 21 }, best: "roc_zero_up", score: 58.84, sides: [
+        side("roc_zero_up", "ROC Cross Above 0 (Bull)", "buy", 31, 58.84, "3M"), side("roc_zero_down", "ROC Cross Below 0 (Bear)", "sell", 0, 0, null),
+      ] },
+    ] },
+    { ticker: "GLOB", none: true },
+  ] };
+  assert.match((await call({})).error!, /give tickers or a saved list, one of the two/);
+  // A page's own settings are held to the page: a choice it doesn't have, and a setting it doesn't have, are refused and never dropped.
+  assert.match((await call({ tickers: ["AAA"], signal: "crossover" })).error!, /roc's settings: signal: .*Its settings are signal, min_hold_bars, basis/s);
+  assert.match((await call({ tickers: ["AAA"], ma_types: "EMA" })).error!, /roc's settings: no setting "ma_types"/);
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 2100, data };
+  const got = (await call({ tickers: ["aaa", "GLOB"] })).data;
+  // What the site was asked: the page's runSettings (pages/ROCOptimizer.tsx runOptimize), each one the page's default.
+  const D = ROC_DEFAULTS;
+  const post = site.tryPosts[0] as { screenId: string; fresh: boolean; spec: { list: Record<string, any>[]; settings: Record<string, unknown>; datePreset: string; top: number } };
+  assert.deepEqual([post.screenId, post.fresh, post.spec.datePreset, post.spec.top], ["research-roc", false, D.datePreset, 3]);
+  assert.deepEqual(post.spec.settings, {
+    mode: "basket", pairTickerA: "", pairTickerB: "", hourlyRun: false, timeframeMode: "daily", frequency: D.frequency, returnBasis: D.returnBasis, peerLevel: D.peerLevel,
+    signalType: D.signalType, returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: D.targetReturn, minHold: D.minHold,
+  });
+  // Every setting the run reads is sent (lib/rocEngine RocOptimizeSettings, less the two the worker completes), and the page builds the same object.
+  const runSettings = /export interface RocOptimizeSettings \{([^}]+)\}/.exec(fs.readFileSync("client/src/lib/rocEngine.ts", "utf8"))![1];
+  const fields = [...runSettings.matchAll(/(\w+): /g)].map((m) => m[1]).sort();
+  assert.deepEqual(Object.keys(post.spec.settings).sort(), fields.filter((f) => f !== "dateRange" && f !== "inputSelection"));
+  const pageSettings = /const runSettings: RocOptimizeSettings = \{([^}]+)\}/.exec(fs.readFileSync("client/src/pages/ROCOptimizer.tsx", "utf8"))![1];
+  assert.deepEqual(pageSettings.split(",").map((x) => x.trim().split(":")[0].trim()).filter(Boolean).sort(), fields);
+  // The names as the page's run list has them: a workbook name whole (the relative basis reads its classification).
+  assert.deepEqual(post.spec.list.map((m) => [m.ticker, m.name, m.subindustry ?? null]), [["AAA", "Alpha Realty", "Office REITs"], ["GLOB", "GLOB", null]]);
+  assert.deepEqual(got, {
+    asked: { page: "roc", names: 2, frequency: "daily", period: "10y", target_return_pct: 5, signal: "zero_cross", min_hold_bars: 1, basis: "absolute" },
+    data_to: "2026-12-24", seconds: 2,
+    rows: [{
+      ticker: "AAA", bars: 2513, from: "2016-12-27", to: "2026-12-24", configurations_swept: 8,
+      now: { configuration: "ROC(21) cross 0", roc_pct: 3.457, reading: "ROC Above 0 (Bull)" },
+      best: [{ configuration: "ROC(21) cross 0", score: 58.8, sides: [
+        { side: "ROC Cross Above 0 (Bull)", reads: "buy", signals: 31, score: 58.8, best_horizon: "3M", reached_target_pct: 62.5, average_return_pct: 5, median_return_pct: 2, went_its_way_pct: 70 },
+      ] }],
+    }],
+    too_little_history: ["GLOB"],
+    caution: "the best of many configurations on one name's own past: a score on few signals is an anecdote",
+  }, "a side with no signal in the window is left out");
+  assert.equal(D.minHold, 1, "the ROC page's own minimum hold, not MA Cross's 0");
+  // What was asked reaches the run; a fast/slow run's now carries the slow rate of change too.
+  site.tryOutcome = { ok: true, ms: 2100, data: { asked: 1, rows: [{ ...data.rows[0], peers: false, now: { config: "ROC(10/50) cross", signal: "Fast ROC > Slow (Bull)", roc: 0.021, slowRoc: -0.0456 } }] } };
+  const wide = (await call({ list: "My Office", signal: "fast_slow_cross", basis: "relative", min_hold_bars: 3, frequency: "weekly", period: "5y", target_return_pct: 7.5, top: 2, horizons: true })).data;
+  const p2 = site.tryPosts[1] as typeof post;
+  assert.deepEqual([p2.spec.list.map((m) => m.ticker), p2.spec.datePreset, p2.spec.top, p2.spec.settings.signalType, p2.spec.settings.returnBasis, p2.spec.settings.minHold, p2.spec.settings.frequency, p2.spec.settings.timeframeMode, p2.spec.settings.targetReturn],
+    [site.baskets[0].tickers, "5y", 2, "fast_slow_cross", "relative", 3, "weekly", "weekly", 0.075]);
+  assert.deepEqual([wide.rows[0].now, wide.no_peer_group], [{ configuration: "ROC(10/50) cross", roc_pct: 2.1, slow_roc_pct: -4.56, reading: "Fast ROC > Slow (Bull)" }, ["AAA"]]);
+  assert.deepEqual(Object.keys(wide.rows[0].best[0].sides[0].horizons), H);
+  // Every signal type the page's menu offers is one the tool takes, and the sweep reads the same words.
+  const menu = [...fs.readFileSync("client/src/pages/ROCOptimizer.tsx", "utf8").matchAll(/<option value="(zero_cross|threshold_cross|threshold_reversion|fast_slow_cross|slope_curvature)">/g)].map((m) => m[1]);
+  assert.deepEqual([...new Set(menu)].sort(), [...ROC_SIGNAL_TYPES].sort());
+  site.tryOutcome = { ok: true, ms: 1, hits: [] };
+  await c.close();
+});
+
+test("research_pages: the hub's pages and verbs from the coverage list, and a page's settings from its own schema", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "research_pages", arguments: args }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  const coverage = JSON.parse(fs.readFileSync("shared/mcpCoverage.json", "utf8")) as { research: Record<string, Record<string, any>> };
+  const all = (await call({})).data;
+  // Every page of the hub, in the hub's order, each verb it has and no other.
+  assert.deepEqual(all.pages.map((p: { page: string }) => p.page), Object.keys(coverage.research));
+  for (const p of all.pages as Record<string, any>[]) {
+    assert.deepEqual(["screen", "optimize", "evaluate"].filter((v) => p[v]), ["screen", "optimize", "evaluate"].filter((v) => coverage.research[p.page][v]), p.page);
+    assert.match(String(p.at), /^\//, `${p.page} has its address`);
+  }
+  // The pages Optimize runs on are the registry's, and the coverage list says the same of each: no page claimed that isn't run.
+  const runs = OPTIMIZE.map((p) => p.key);
+  assert.deepEqual(all.optimize_runs_on, runs);
+  assert.deepEqual(Object.entries(coverage.research).filter(([, p]) => p.optimize?.is === "tool" && p.optimize.tools.includes("research_optimize")).map(([key]) => key).sort(), [...runs].sort());
+  const byPage = new Map((all.pages as Record<string, any>[]).map((p) => [p.page, p]));
+  assert.deepEqual([byPage.get("roc").optimize, byPage.get("dualma").optimize, byPage.get("trendtemplate").screen], [
+    { run_with: ["research_optimize"] }, { run_with: null, note: "not built yet: the page itself runs it" }, { run_with: ["run_screen"] },
+  ]);
+  // A run's kind is one the worker has, and no two pages share one.
+  assert.deepEqual(OPTIMIZE.map((p) => p.kind).filter((kind) => !RESEARCH[kind]), []);
+  assert.equal(new Set(OPTIMIZE.map((p) => p.kind)).size, OPTIMIZE.length);
+  // One page: what every run is asked (the page's own defaults) and its own settings, each with its default and choices.
+  const roc = (await call({ page: "roc" })).data;
+  assert.deepEqual([roc.page, roc.name, roc.at, roc.optimize.run_with], ["roc", coverage.research.roc.label, "/roc-optimizer", "research_optimize"]);
+  assert.deepEqual(roc.optimize.every_run, { frequency: ROC_DEFAULTS.frequency, period: ROC_DEFAULTS.datePreset, target_return_pct: ROC_DEFAULTS.targetReturn * 100, frequencies: ["daily", "weekly", "monthly"], periods: ["1y", "3y", "5y", "10y", "20y", "all"] });
+  assert.deepEqual(Object.keys(roc.optimize.settings), ["signal", "min_hold_bars", "basis"]);
+  assert.deepEqual([roc.optimize.settings.signal.default, roc.optimize.settings.signal.choices, roc.optimize.settings.min_hold_bars, roc.optimize.settings.basis.choices],
+    [ROC_DEFAULTS.signalType, [...ROC_SIGNAL_TYPES], { default: ROC_DEFAULTS.minHold, type: "number", what: "bars a signal must stand before the opposite one counts" }, ["absolute", "relative"]]);
+  // By the hub's name too; every setting of every page says what it is; a page without a run says so.
+  assert.equal((await call({ page: "MA Cross" })).data.page, "macross");
+  for (const p of OPTIMIZE) {
+    const got = (await call({ page: p.key })).data.optimize.settings as Record<string, { what?: string; default?: unknown }>;
+    for (const [name, v] of Object.entries(got)) { assert.ok(v.what && v.what.length > 10, `${p.key}.${name} is described`); assert.notEqual(v.default, undefined, `${p.key}.${name} has the page's default`); }
+  }
+  assert.equal((await call({ page: "macross" })).data.optimize.settings.min_hold_bars.default, MA_CROSS_DEFAULTS.minHold);
+  const none = (await call({ page: "dualma" })).data;
+  assert.deepEqual([none.optimize, none.note], [{ run_with: null, note: "not built yet: the page itself runs it" }, "no tool runs this page's Optimize yet"]);
+  assert.match((await call({ page: "nonesuch" })).error!, /no Research page "nonesuch"/);
   await c.close();
 });
 
