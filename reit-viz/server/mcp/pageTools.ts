@@ -3,6 +3,7 @@
 // its optimizer: one at a time, nothing stored. tools.ts registers them with siteTools' try helper.
 import { z } from "zod";
 import { JUDGE_PRESETS } from "@/lib/pairRankPresets";
+import { CORR_MODES, CORR_SAMPLES, DISLOC_DEFAULTS, DISLOC_MODES, MATRIX_DEFAULTS, PAIRWISE_DEFAULTS } from "@/lib/correlationRuns";
 import type { Kit } from "./siteTools";
 import type { Ctx } from "./tools";
 
@@ -152,5 +153,97 @@ export function pageReadTools(k: Kit, runs: PageRunKit): void {
       })),
       caution: VALIDATE_CAUTION,
     };
+  }));
+
+  // ── Correlation (/correlation): its Pairwise, Matrix and Dislocations tabs (server/alerts/pageRuns.ts) ──
+  const SPEC = z.string().min(1).max(120).describe("TICKER (its close), TICKER:metric, or MACRO:id");
+  const okSpec = (x: string) => /^MACRO:/i.test(x) || k.okTicker(x.split(":")[0]);
+  const specsOf = (xs: string[], max: number, ctx: Ctx) => {
+    const out = [...new Set(xs.map((x) => x.trim()).filter(Boolean))];
+    const bad = out.filter((x) => !okSpec(x));
+    if (bad.length) throw new Error(`not a series: ${bad.slice(0, 5).join(", ")}`);
+    const cap = ctx?.big ? max * 10 : max;
+    if (out.length > cap) throw new Error(ctx?.big ? `at most ${cap} series a job (got ${out.length})` : `at most ${max} series a call (got ${out.length}): use start_job for up to ${max * 10}`);
+    return out;
+  };
+  const running = (name: string, t: Record<string, any>) => ({ running: true, seconds_so_far: Math.round(t.ms / 1000), note: `still running, and it carries on: call ${name} again with the same arguments to read it (or start_job, which waits)` });
+
+  tool("pair_correlation", {
+    title: "Correlation: a pair",
+    description: [
+      "Correlation's Pairwise tab on two series, by the page's own code: their correlation (Pearson and Spearman), R², beta and alpha, adjusted for autocorrelation (effective N, t, p),",
+      "the rolling correlation over `window` bars (its last value, range, where the last sits in its own history, month-ends), the rolling beta, which lead or lag correlates most,",
+      "each leg's autocorrelation, whether each is stationary and whether the pair is cointegrated. A leg is TICKER (its close), TICKER:metric or MACRO:id.",
+      `Modes: ${CORR_MODES.join(", ")} (default ${PAIRWISE_DEFAULTS.mode}). \`sample\` limits the statistics to the last years (rolling lines use all history).`,
+      "`lag` correlates A now with B that many bars before. `timeframes` adds the page's TF Divergence: the same window on hourly, daily, weekly and monthly bars.",
+    ].join(" "),
+    inputSchema: {
+      a: SPEC, b: SPEC, mode: z.enum(CORR_MODES as [string, ...string[]]).optional(), window: z.number().int().min(5).max(2520).optional(),
+      frequency: z.enum(["hourly", "daily", "weekly", "monthly", "quarterly"]).optional(), lag: z.number().int().min(-500).max(500).optional(),
+      sample: z.enum(CORR_SAMPLES.map((x) => x.key) as [string, ...string[]]).optional(), extra_window: z.number().int().min(5).max(2520).optional(),
+      timeframes: z.boolean().default(false), fresh: z.boolean().default(false),
+    },
+    annotations: { ...READ_ONLY, title: "Correlation: a pair" },
+  }, (async (a: { a: string; b: string; mode?: string; window?: number; frequency?: string; lag?: number; sample?: string; extra_window?: number; timeframes: boolean; fresh: boolean }, ctx: Ctx) => {
+    const [x, y] = specsOf([a.a, a.b], 2, ctx);
+    if (!y) throw new Error("give two different series");
+    const t = await tryRun("research-correlation-pair", { a: x, b: y, mode: a.mode, window: a.window, freq: a.frequency, lag: a.lag, sample: a.sample, extraWindow: a.extra_window, timeframes: a.timeframes }, a.fresh, ctx);
+    if (t.status === "running") return running("pair_correlation", t);
+    return { ...(t.data as Record<string, unknown>), data_to: t.dataDate };
+  }));
+
+  tool("correlation_matrix", {
+    title: "Correlation: a group's matrix",
+    description: [
+      "Correlation's Matrix tab on a group, by the page's own code: every pair's correlation over the lookback, the most and least correlated pairs, each name's average correlation with the rest,",
+      "and the page's hierarchical clusters with HRP weights (inverse-risk weights down the cluster tree, vols on the matrix's bars). Give `series` (TICKER, TICKER:metric, MACRO:id) or a saved `list` with a `metric`.",
+      `\`window\` is in trading days (default ${MATRIX_DEFAULTS.window}); weekly and monthly bars count it in their own bars. Up to 40 names the whole matrix is in the answer.`,
+      "A group over 80 names, weekly or monthly bars, or names off the workbook go the page's group-run way (its numbers say which: `path`).",
+    ].join(" "),
+    inputSchema: {
+      series: z.array(SPEC).max(3000).optional(), list: z.string().max(120).optional(), metric: z.string().min(1).max(60).optional(),
+      mode: z.enum(CORR_MODES as [string, ...string[]]).optional(), window: z.number().int().min(20).max(5000).optional(),
+      frequency: z.enum(["daily", "weekly", "monthly"]).optional(), lag: z.number().int().min(-250).max(250).optional(),
+      clusters: z.number().int().min(2).max(20).optional(), fresh: z.boolean().default(false),
+    },
+    annotations: { ...READ_ONLY, title: "Correlation: a group's matrix" },
+  }, (async (a: { series?: string[]; list?: string; metric?: string; mode?: string; window?: number; frequency?: string; lag?: number; clusters?: number; fresh: boolean }, ctx: Ctx) => {
+    if (!!a.list === !!a.series?.length) throw new Error("give series or a saved list, one of the two");
+    if (a.metric && !a.list) throw new Error("metric goes with a list: write a series as TICKER:metric");
+    const specs = specsOf(a.list ? (await k.basket(api, a.list)).tickers.map((x) => `${x}:${a.metric ?? MATRIX_DEFAULTS.metric}`) : a.series!, 300, ctx);
+    if (specs.length < 2) throw new Error("a matrix needs two series or more");
+    const t = await tryRun("research-correlation-matrix", { specs, mode: a.mode, window: a.window, freq: a.frequency, lag: a.lag, clusters: a.clusters }, a.fresh, ctx);
+    if (t.status === "running") return running("correlation_matrix", t);
+    return { ...(t.data as Record<string, unknown>), data_to: t.dataDate };
+  }));
+
+  tool("dislocation_scan", {
+    title: "Correlation: dislocations",
+    description: [
+      "Correlation's Dislocations tab on a group, by the page's own code: pairs whose correlation has come apart from its own normal, ranked.",
+      `Modes: crossTF (one timeframe out of line with the others), breakdown, spreadZ (the price spread stretched while correlation holds), recoupling, and idio (a name drifting from its subindustry peers). Default ${DISLOC_DEFAULTS.mode}.`,
+      "Each pair: its kind, the worst and anchor timeframes and the z gap, each timeframe's correlation now against its mean (z, percentile), the spread's z and half-life, who moved, and the page's suggestion.",
+      `\`window\` in bars (default ${DISLOC_DEFAULTS.window}), \`z\`, \`anchor\` and \`min_baseline\` as the tab's fields; \`base\` weekly for breakdown, spreadZ and recoupling.`,
+      "Past 8,000 pairs or with names off the workbook it runs the page's group way. Names off the workbook carry no subindustry here, so idio leaves them out.",
+    ].join(" "),
+    inputSchema: {
+      tickers: z.array(z.string()).max(3000).optional(), list: z.string().max(120).optional(),
+      mode: z.enum(DISLOC_MODES as [string, ...string[]]).optional(), window: z.number().int().min(20).max(500).optional(),
+      z: z.number().min(0.5).max(10).optional(), anchor: z.number().min(0.1).max(10).optional(), min_baseline: z.number().min(0).max(0.9).optional(),
+      base: z.enum(["daily", "weekly"]).optional(), top: z.number().int().min(1).max(100).default(25), fresh: z.boolean().default(false),
+    },
+    annotations: { ...READ_ONLY, title: "Correlation: dislocations" },
+  }, (async (a: { tickers?: string[]; list?: string; mode?: string; window?: number; z?: number; anchor?: number; min_baseline?: number; base?: "daily" | "weekly"; top: number; fresh: boolean }, ctx: Ctx) => {
+    if (!!a.list === !!a.tickers?.length) throw new Error("give tickers or a saved list, one of the two");
+    const names = k.tickersOf(a.list ? (await k.basket(api, a.list)).tickers : a.tickers!, 300, ctx);
+    if (names.length < 2) throw new Error("Need at least 2 tickers in scope.");
+    const book = new Map((await k.workbook(api)).map((m: Record<string, any>) => [k.upper(m.ticker), m]));
+    const spec = {
+      names: names.map((x) => ({ ticker: x, inWorkbook: book.has(x), subindustry: book.get(x)?.subindustry })),
+      mode: a.mode, window: a.window, zTh: a.z, anchorTh: a.anchor, minBase: a.min_baseline, base: a.base, top: a.top,
+    };
+    const t = await tryRun("research-correlation-dislocation", spec, a.fresh, ctx);
+    if (t.status === "running") return running("dislocation_scan", t);
+    return { ...(t.data as Record<string, unknown>), data_to: t.dataDate };
   }));
 }

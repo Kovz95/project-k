@@ -233,3 +233,60 @@ test("research-pair-rank-validate: every preset, within groups, a multiple's pri
   await assert.rejects(validate({ legs: names, cfg: { ladder: { rungs: ["daily", "weekly"] } } }), /the ladder's validation isn't in the connector yet/);
   await assert.rejects(validate({ legs: ["UP1", "MID", "DN1", "UP2", "DN2"], cfg: { minBars: 5000 } }), /Only 0 leg\(s\) have ≥5000 bars of "close"/, "the page's own refusal");
 });
+
+// ── Correlation: the page's tabs on lib/correlationEngine, lib/hrp and the dislocation scan ──
+const pageRun = async (id: string, spec: unknown) => (await import("../server/alerts/pageRuns")).PAGE_RUNS[id](spec as any) as Promise<any>;
+test("research-correlation-pair: the Pairwise tab's numbers, the page's own call", async () => {
+  writes.length = 0;
+  const out = await pageRun("research-correlation-pair", { a: "UP1", b: "up2", timeframes: true });
+  assert.deepEqual([out.a, out.b, out.mode, out.window, out.freq, out.lag, out.sample], ["UP1:close", "UP2:close", "returns", 60, "daily", 0, "all"], "the tab's defaults");
+  const E = await import("@/lib/correlationEngine");
+  const page = await E.fetchPairwiseCorrelation("UP1:close", "UP2:close", 60, "returns", { lagBars: 0, startDate: "", extraWindows: [], freq: "daily" });
+  assert.equal(out.summary.correlation, +page.summary.correlation.toPrecision(6));
+  assert.equal(out.summary.observations, page.summary.observations);
+  assert.equal(out.rolling.last, +page.rolling.at(-1)!.value.toFixed(4));
+  assert.ok(out.rolling.month_ends.length > 0 && out.rolling.month_ends.length <= 24);
+  assert.deepEqual(out.timeframes.map((t: any) => t.timeframe), ["hourly", "daily", "weekly", "monthly"]);
+  assert.equal(out.timeframes[1].correlation, +page.summary.correlation.toFixed(4), "the TF pane's daily is the main call");
+  assert.ok(out.lags.length > 0 && out.diagnostics.fisherCI.lower <= out.diagnostics.fisherCI.upper);
+  const lagged = await pageRun("research-correlation-pair", { a: "UP1", b: "DN1", mode: "levels", window: 120, freq: "weekly", lag: 2, sample: "1y", extraWindow: 30 });
+  assert.deepEqual([lagged.mode, lagged.window, lagged.freq, lagged.lag, lagged.sample, lagged.extraWindow.window], ["levels", 120, "weekly", 2, "1y", 30]);
+  assert.ok(lagged.since && lagged.since > axis[0]);
+  await assert.rejects(pageRun("research-correlation-pair", { a: "UP1", b: "BASKET:b1" }), /a basket leg \(BASKET:b1\) isn't taken here/);
+  await assert.rejects(pageRun("research-correlation-pair", { a: "UP1", b: "UP2", mode: "ranks" }), /no mode "ranks": the page's modes are returns, changes, levels, sensitivity/);
+  assert.deepEqual(writes, []);
+});
+
+test("research-correlation-matrix: the Matrix tab's path by the page's rule, its clusters and HRP weights", async () => {
+  const names = ["UP1", "UP2", "MID", "DN1", "DN2", "FLAT"];
+  const out = await pageRun("research-correlation-matrix", { specs: names, clusters: 2 });
+  assert.deepEqual([out.path, out.mode, out.window, out.freq, out.names], ["matrix", "returns", 252, "daily", 6], "a small daily workbook matrix stays on the old path");
+  const E = await import("@/lib/correlationEngine");
+  const page = await E.fetchMatrixCorrelation(names.map((t) => `${t}:close`), "returns", "252", { transform: null, lagBars: 0 });
+  assert.deepEqual(out.matrix, page.matrix.map((r) => r.map((v) => +v.toFixed(3))));
+  assert.equal(out.clusters.length, 2);
+  const weights = out.clusters.flatMap((c: any) => c.members.map((m: any) => m.hrpWeight));
+  assert.ok(Math.abs(weights.reduce((s: number, v: number) => s + v, 0) - 1) < 1e-4, "HRP weights add to 1");
+  const { hrpCluster } = await import("@/lib/hrp");
+  const C = await import("@/lib/correlationRuns");
+  const h = hrpCluster(page.matrix, await C.hrpVols(page.labels, "daily"), 2);
+  assert.deepEqual(out.clusters.map((c: any) => c.members.map((m: any) => m.label)), h.clusters.map((cl) => cl.map((i) => page.labels[i])), "the panel's own clustering");
+  const weekly = await pageRun("research-correlation-matrix", { specs: names, freq: "weekly" });
+  assert.deepEqual([weekly.path, weekly.window, weekly.windowDays], ["group", 50, 252], "weekly bars are a group run, its lookback in weeks");
+  assert.ok(weekly.highest.length > 0 && weekly.byName.length === 6);
+  await assert.rejects(pageRun("research-correlation-matrix", { specs: ["UP1"] }), /two series or more/);
+});
+
+test("research-correlation-dislocation: the tab's scan on its settings", async () => {
+  const names = ["UP1", "UP2", "MID", "DN1", "DN2", "FLAT"].map((t) => ({ ticker: t, inWorkbook: true, subindustry: SUBSECTOR[t] }));
+  const out = await pageRun("research-correlation-dislocation", { names, mode: "breakdown" });
+  assert.deepEqual([out.path, out.settings.mode, out.settings.window, out.settings.zThreshold, out.settings.anchorThreshold, out.settings.minBaselineCorr], ["scan", "breakdown", 60, 1.5, 0.75, 0.3], "the tab's defaults");
+  assert.equal(out.totalPairs, 15);
+  assert.ok(Array.isArray(out.rows) && out.found === out.rows.length);
+  const weekly = await pageRun("research-correlation-dislocation", { names, mode: "spreadZ", base: "weekly", window: 1000 });
+  assert.deepEqual([weekly.settings.baseTf, weekly.settings.window], ["weekly", 500], "clamped as the tab clamps");
+  const crossTf = await pageRun("research-correlation-dislocation", { names, base: "weekly" });
+  assert.equal(crossTf.settings.baseTf, undefined, "a weekly base is for the single-timeframe modes only");
+  await assert.rejects(pageRun("research-correlation-dislocation", { names: names.slice(0, 1) }), /Need at least 2 tickers/);
+  await assert.rejects(pageRun("research-correlation-dislocation", { names, mode: "nope" }), /no mode "nope"/);
+});

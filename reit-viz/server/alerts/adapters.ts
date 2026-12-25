@@ -937,7 +937,7 @@ const corrDislocation: Adapter = async (spec) => {
 /** The page's group run (lib/dislocGroupScan) without Web Workers, walked a row of
  *  pairs at a time so it stops on the alert's budget. Past the budget it ranks what
  *  it scanned, and the next run covers the rest. */
-async function groupDislocationScan(spec: any): Promise<{ rows: any[]; idioRows: any[] }> {
+export async function groupDislocationScan(spec: any): Promise<{ rows: any[]; idioRows: any[] }> {
   const eng = await import("@/lib/dislocAlertScan");
   const { legs, missing, tooShort } = await eng.loadDislocLegs(spec.names, spec.window);
   for (const m of [...missing, ...tooShort]) noteSkipped(m);

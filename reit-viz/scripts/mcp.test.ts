@@ -1082,9 +1082,9 @@ test("an MCP client lists the tools, every one read-only", async () => {
   const { tools } = await mcp.listTools();
   assert.deepEqual(tools.map((t) => t.name).sort(), [
     "alert_history", "alert_inbox", "alert_monitoring", "api_get", "basket_index", "book", "breadth", "chart_says", "cohort_backtest", "condition_history",
-    "daily_ranks", "data_health", "direction_ranks", "dividends", "earnings_calendar", "earnings_history", "estimate_revisions", "event_returns", "formula_series",
+    "correlation_matrix", "daily_ranks", "data_health", "direction_ranks", "dislocation_scan", "dividends", "earnings_calendar", "earnings_history", "estimate_revisions", "event_returns", "formula_series",
     "fundamentals", "harsi_setup", "indicator_readings", "job_result", "job_status", "liquidity", "list_alerts", "list_indicators", "list_metrics", "list_names",
-    "list_nightly_scans", "listings", "ma_cross", "macro_regimes", "macro_series", "metric_cross_section", "metric_history", "metric_pair", "nightly_hits", "oscillators", "pair_rank", "pair_rank_validate", "pair_readings", "pairs_screen",
+    "list_nightly_scans", "listings", "ma_cross", "macro_regimes", "macro_series", "metric_cross_section", "metric_history", "metric_pair", "nightly_hits", "oscillators", "pair_correlation", "pair_rank", "pair_rank_validate", "pair_readings", "pairs_screen",
     "performance", "price_bars", "quintile_backtest", "relative_value", "rs_ratings", "rsi_regime", "run_screen", "saved_lists", "screen", "search_symbols", "seasonality", "setups_log",
     "short_interest", "signal_performance", "start_job", "tags", "valuation_snapshot", "vs_models", "yield_sensitivity",
   ], "none of the tools that change something: this connection reads only");
@@ -2766,6 +2766,52 @@ test("pair_rank_validate: Pair Rank's walk-forward on names, each set's record, 
   assert.match(out.caution, /has not shown that any judge predicts returns/);
   await call({ tickers: five, all_presets: true, years: 2, frequency: "weekly", within: "sector", min_group: 3 });
   assert.deepEqual((site.tryPosts[1] as { spec: unknown }).spec, { legs: five, cfg: { freq: "weekly", within: { level: "sector", minGroup: 3 } }, years: 2, allPresets: true });
+  await c.close();
+});
+
+test("pair_correlation, correlation_matrix, dislocation_scan: Correlation's tabs through a try, the page's own settings", async () => {
+  const { tokens } = await connect(await login());
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const r = await c.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 800, data: { a: "AAA:close", b: "MACRO:DGS10", summary: { correlation: 0.31 } } };
+  const pair = await call("pair_correlation", { a: "AAA", b: "MACRO:DGS10", window: 120, frequency: "weekly", lag: -3, sample: "5y", timeframes: true });
+  assert.deepEqual(site.tryPosts[0], { screenId: "research-correlation-pair", fresh: false, spec: { a: "AAA", b: "MACRO:DGS10", window: 120, freq: "weekly", lag: -3, sample: "5y", timeframes: true } });
+  assert.equal(pair.data.summary.correlation, 0.31, "the run's answer as it came");
+  assert.match((await call("pair_correlation", { a: "AAA", b: "AAA" })).error!, /two different series/);
+  assert.match((await call("pair_correlation", { a: "AAA", b: "x/../y" })).error!, /not a series/);
+  assert.match((await call("pair_correlation", { a: "AAA", b: "BBB", mode: "ranks" })).error!, /invalid/i, "the page's modes only");
+
+  site.tryOutcome = { ok: true, ms: 900, data: { path: "matrix", names: 2 } };
+  await call("correlation_matrix", { list: "Scratch", metric: "P/FFO FY2", frequency: "monthly", clusters: 3 });
+  assert.deepEqual(site.tryPosts[1], { screenId: "research-correlation-matrix", fresh: false, spec: { specs: site.baskets.find((b) => b.name === "Scratch")!.tickers.map((t) => `${t}:P/FFO FY2`), freq: "monthly", clusters: 3 } }, "a saved list's members on its metric");
+  await call("correlation_matrix", { series: ["AAA", "BBB:Dividend Yield", "MACRO:DGS10", "AAA"] });
+  assert.deepEqual((site.tryPosts[2] as { spec: { specs: string[] } }).spec.specs, ["AAA", "BBB:Dividend Yield", "MACRO:DGS10"]);
+  assert.match((await call("correlation_matrix", { series: ["AAA"], list: "Scratch" })).error!, /one of the two/);
+  assert.match((await call("correlation_matrix", { series: ["AAA", "BBB"], metric: "close" })).error!, /metric goes with a list/);
+  assert.match((await call("correlation_matrix", { series: ["AAA"] })).error!, /two series or more/);
+
+  site.tryOutcome = { ok: true, ms: 700, data: { path: "group", names: 3, rows: [] } };
+  await call("dislocation_scan", { tickers: ["aaa", "BBB", "ZZZ"], mode: "spreadZ", base: "weekly", z: 2, top: 10 });
+  assert.deepEqual(site.tryPosts[3], { screenId: "research-correlation-dislocation", fresh: false, spec: {
+    names: [{ ticker: "AAA", inWorkbook: true, subindustry: "Office REITs" }, { ticker: "BBB", inWorkbook: true, subindustry: "Office REITs" }, { ticker: "ZZZ", inWorkbook: false }],
+    mode: "spreadZ", zTh: 2, base: "weekly", top: 10,
+  } }, "each name's workbook place and subindustry, as the tab's scope gives them");
+  assert.match((await call("dislocation_scan", { tickers: ["AAA"] })).error!, /Need at least 2 tickers/);
+  let open!: () => void;
+  site.tryGate = new Promise<void>((r) => { open = r; });
+  const waiting = (await call("dislocation_scan", { list: "Scratch", fresh: true })).data;
+  assert.equal(waiting.running, true);
+  assert.match(waiting.note, /call dislocation_scan again with the same arguments/);
+  open();
+  site.tryGate = null;
+  await tryRuns.busy();
+  site.tryOutcome = { ok: false, ms: 1000, error: "Need at least 2 tickers in scope." };
+  assert.match((await call("pair_correlation", { a: "AAA", b: "CCC", fresh: true })).error!, /Need at least 2 tickers in scope/, "a failed run says why");
   await c.close();
 });
 

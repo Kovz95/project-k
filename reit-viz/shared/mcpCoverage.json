@@ -138,10 +138,10 @@
     {"nightly": "pair-screener"}
   ] },
   { "group": "Pairs", "page": "Correlation", "at": ["/correlation"], "does": [
-    {"what": "Correlation matrix of a group, clusters and HRP weights", "is": "todo", "step": "B6"},
-    {"what": "Pairwise: rolling correlation, beta, lag, across timeframes", "is": "todo", "step": "B6"},
+    {"what": "Correlation matrix of a group, clusters and HRP weights", "is": "tool", "tools": ["correlation_matrix"]},
+    {"what": "Pairwise: rolling correlation, beta, lag, across timeframes", "is": "tool", "tools": ["pair_correlation"]},
     {"what": "Regression of a name on drivers", "is": "todo", "step": "B6"},
-    {"what": "Dislocation scan: pairs that have come apart", "is": "todo", "step": "B6"},
+    {"what": "Dislocation scan: pairs that have come apart", "is": "tool", "tools": ["dislocation_scan"]},
     {"nightly": "corr-dislocation"},
     {"what": "Save a matrix list, a pair template, a scan preset", "is": "todo", "step": "A2"}
   ] },

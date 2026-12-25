@@ -166,7 +166,10 @@ a try), the tools `server/mcp/pageTools.ts`. One PR a page, in this order:
    bar size moved out of its component into `client/src/lib/pairRankValidate.ts` as it stood (run against the old
    block on 90 inputs: the same answer each time). `research-pair-rank-validate` scores each group's dates in one
    job. Not in it: the ladder's validation.
-3. Correlation: the matrix and clusters, a pair's rolling correlation, beta and lag, the dislocation scan.
+3. **Correlation** (`pair_correlation`, `correlation_matrix`, `dislocation_scan`, built 2026-12-26). Three runs,
+   `research-correlation-pair`, `-matrix` and `-dislocation`, on the page's own calls. Its tabs' defaults and run
+   rules moved out of the page into `client/src/lib/correlationRuns.ts` as they stood, and the page reads them. Not
+   in it: the regression on drivers, and a basket leg (the page builds its close in the browser).
 4. Similar Setups and Analogs: past moments most like now.
 5. Sigma move and Price Action: today's move in sigmas, what followed a move.
 6. Weekly Ranks' models and Rank Matrix.
@@ -226,7 +229,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 232: 59 covered, 70 partly, 89 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 232: 62 covered, 70 partly, 86 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
 | Server routes | 272: 167 covered, 0 partly, 44 to build, 41 off, 20 need none |
 | Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
@@ -354,10 +357,10 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Pair Screener** `/pair-screener` | Every pair of a group: stretch, correlation, cointegration, half-life | ✅ `pairs_screen` |
 |  | Save a pair screen preset | ☐ A2 |
 |  | Its nightly screen (`pair-screener`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
-| **Correlation** `/correlation` | Correlation matrix of a group, clusters and HRP weights | ☐ B6 |
-|  | Pairwise: rolling correlation, beta, lag, across timeframes | ☐ B6 |
+| **Correlation** `/correlation` | Correlation matrix of a group, clusters and HRP weights | ✅ `correlation_matrix` |
+|  | Pairwise: rolling correlation, beta, lag, across timeframes | ✅ `pair_correlation` |
 |  | Regression of a name on drivers | ☐ B6 |
-|  | Dislocation scan: pairs that have come apart | ☐ B6 |
+|  | Dislocation scan: pairs that have come apart | ✅ `dislocation_scan` |
 |  | Its nightly screen (`corr-dislocation`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 |  | Save a matrix list, a pair template, a scan preset | ☐ A2 |
 | **Liquidity and Capacity** `/liquidity-capacity` | Dollar volume a name trades | ✅ `liquidity` |
