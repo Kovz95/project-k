@@ -670,6 +670,16 @@ name's valuation on its own bars: `valuation(key='p_ffo_fy1')` (`stockalert/indi
   growth-adjusted series get none.
 - The engine holds the last k 7 days past the last day sent, then refuses. Hourly alerts are refused.
   An alert it can't read is no data, never false.
+- **A fiscal-year roll** (2026-12-25). viz's price update applies a name's roll (its FY1 series become its FY2 ones)
+  from the roll day's close, at 22:15 UTC, after that day's alert run. So once a roll is due on the next session,
+  viz sends that day ahead (`rollAheadDay` and `withRollAhead` in `server/valuationInputs.ts`):
+  - the roll is the price update's own rule (`rollDayFor`), with that session added to its new days;
+  - each FY1 key takes its FY2 key's figure, the rest their own;
+  - the engine reads the day by its date, and its real figures replace it at the next send.
+
+  The earnings store reads the last three days every hour (`refreshRecentEarnings`), so a report's results come in
+  before the market's alert run, and the sender runs again when the store changes. Tests: `valuation-inputs`,
+  `TestValuationDaySentAhead`.
 - A ratio alert (V4) reads leg A's valuation ÷ leg B's, each on its own close and k, on the days both legs have:
   viz's `ratioSeries` (`client/src/lib/pairValuation.ts`), no reading where B's is 0 or missing. `RatioOHLCV` carries
   both legs' figures (`Valuations.Legs`); each leg keeps its own hold, and a leg it can't read refuses the ratio with

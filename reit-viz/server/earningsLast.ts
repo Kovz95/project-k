@@ -8,6 +8,11 @@
 //   - every REFRESH_MS: re-read the last WINDOW_DAYS, so a print shows up the
 //     next refresh after FMP posts it (after-market reporters: that evening
 //     or the next morning), and a date FMP has since moved is dropped again.
+//   - every RECENT_MS: re-read today and the RECENT_DAYS before it (one call),
+//     so a Q4 report's results reach the valuations sent to the alert engine
+//     before that market's next alert run (server/valuationInputs.ts
+//     rollAheadDay). It writes the file only when a print changed: the sender
+//     runs again when the file does.
 // What counts as "reported": a past-or-today row WITH an actual (EPS or
 // revenue), or a row ≥ NO_ACTUAL_GRACE_DAYS past without one (small listings
 // FMP never posts actuals for) that is still on FMP's calendar.
@@ -40,6 +45,8 @@ const WINDOW_DAYS = 14;
 const NO_ACTUAL_GRACE_DAYS = 3;
 const KEEP = 4;
 const REFRESH_MS = 6 * 3600 * 1000;
+const RECENT_DAYS = 2;
+const RECENT_MS = 3600 * 1000;
 const CONCURRENCY = 4;
 
 const storeFile = () => path.join(sharedDataDir(), "earnings-last.json");
@@ -129,20 +136,32 @@ let lastError: string | null = null;
 
 /** Backfill once, then refresh the recent window. Safe to call any time (single-flight). */
 export function refreshEarningsLast(): Promise<void> {
+  return refresh(false);
+}
+
+/** Re-read the last few days only (after the backfill). Single-flight with refreshEarningsLast. */
+export function refreshRecentEarnings(): Promise<void> {
+  return refresh(true);
+}
+
+function refresh(recent: boolean): Promise<void> {
   if (running) return running;
   running = (async () => {
     const key = process.env.FMP_API_KEY?.trim() ?? "";
     if (!key) return;
     const store = readStore();
+    if (recent && !store.backfilledFrom) return; // the full refresh backfills first
     const today = etIso();
-    const from = store.backfilledFrom ? addDays(today, -WINDOW_DAYS) : addDays(today, -BACKFILL_DAYS);
+    const from = recent ? addDays(today, -RECENT_DAYS) : store.backfilledFrom ? addDays(today, -WINDOW_DAYS) : addDays(today, -BACKFILL_DAYS);
     const rows = await fetchRange(from, today, key);
     if (!rows) { lastError = `FMP fetch failed ${new Date().toISOString()}`; console.warn("[earnings-last] FMP refresh failed; keeping the previous store"); return; }
+    const before = recent ? JSON.stringify(store.bySymbol) : "";
     mergeWindow(store, rows, from, today, today);
+    lastError = null;
+    if (recent && JSON.stringify(store.bySymbol) === before) return;
     if (!store.backfilledFrom) store.backfilledFrom = from;
     store.updatedAt = Date.now();
     writeStore(store);
-    lastError = null;
     console.log(`[earnings-last] ${from}..${today}: ${rows.length} calendar rows → ${Object.keys(store.bySymbol).length} symbols`);
   })()
     .catch((e) => { lastError = String(e?.message ?? e); console.warn(`[earnings-last] ${lastError}`); })
@@ -150,10 +169,16 @@ export function refreshEarningsLast(): Promise<void> {
   return running;
 }
 
-/** Start the background schedule (boot + every REFRESH_MS). */
+/** When the store was last written ("-" before its first write): the valuation sender runs again when it moves. */
+export function earningsLastStamp(): string {
+  try { return String(fs.statSync(storeFile()).mtimeMs); } catch { return "-"; }
+}
+
+/** Start the background schedule (boot + every REFRESH_MS, and the last days every RECENT_MS). */
 export function startEarningsLastSchedule(): void {
   setTimeout(() => { void refreshEarningsLast(); }, 90 * 1000);
   setInterval(() => { void refreshEarningsLast(); }, REFRESH_MS).unref?.();
+  setInterval(() => { void refreshRecentEarnings(); }, RECENT_MS).unref?.();
 }
 
 /** Each workbook name's recent reports (server/fyRollDay.ts), by the names the ticker files have. */

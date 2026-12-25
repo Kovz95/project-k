@@ -6,12 +6,16 @@
 // The close is the store's own (the bars the engine reads), not the ticker file's, so the engine's reading on a day
 // viz has is viz's number exactly, whatever the workbook's closes were; on a day after it (the alert runs at 21:40
 // UTC, viz's price update at 22:15) the engine holds k, as viz's update does (a multiple moves with the close).
+// The one day the held k is wrong is a name's fiscal-year roll, which viz's update applies from the roll day's close:
+// once one is due on the next session, that day is sent ahead (rollAheadDay, withRollAhead).
 // Only names whose figures changed are sent; a failed send is tried again until the alert app has it.
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
+import { nextYearSeries } from "@shared/fyLabels";
 import { valuationKey, valuationKind, type ValuationKind } from "@shared/valuationKeys";
 import { ratioSeries } from "../client/src/lib/pairValuation";
+import { pastRolls, rollDayFor, type Print } from "./fyRollDay";
 import { rleDecode, type RleArray } from "./realign";
 
 export type Dense = (number | null)[];
@@ -26,6 +30,8 @@ export interface ValuationNameOut {
   sentThrough: string;
   digest: string;
   series: ValuationSeriesOut[];
+  /** Set when a fiscal-year roll's day is sent ahead (withRollAhead): that day, and viz's own last day. Not sent. */
+  ahead?: { day: string; through: string };
 }
 
 const DAY_MS = 86_400_000;
@@ -109,6 +115,71 @@ export function toSend(sent: Record<string, string>, now: ValuationNameOut[]): {
   };
 }
 
+// ── A fiscal-year roll due on the next session (plan §6, "a roll or upload day") ─────────────────────────────────
+// From a name's Q4 report its FY1 series take its FY2 series' values (server/fyRollDay.ts; server/priceTail.ts
+// tailAcrossRoll). viz's price update applies that from the roll day's close on (22:15 and 06:30 UTC), after that
+// day's alert run (the US one at 21:40): holding the last k, the alert would read the old year's figure that evening.
+// So once a roll is due on the next session, viz sends that day ahead: each FY1 key on its FY2 key's last figure
+// (which the update gives FY1 from the roll on), every other key on its own last figure (what the hold gives). The
+// engine reads a day sent by its date, so the session's bar takes it; its real figures replace it at the next send.
+
+/** What a roll needs from the price update and the reports. */
+export interface RollInputs {
+  /** How many of the axis' days are the workbook's (the price update's `workbookLen`). */
+  workbookLen: number;
+  /** The rolls the price update has applied: viz ticker → roll day. */
+  rolled: Record<string, string>;
+  /** Each name's recent reports (server/earningsLast.ts reportsByTicker), by viz ticker in capitals. */
+  reports: Map<string, readonly Print[]>;
+  /** Today, UTC. */
+  today: string;
+}
+
+/** The next session after `last`: the first weekday after it, and not before `today`. */
+export function nextSession(last: string, today: string): string {
+  let d = Math.max(epochDay(last) + 1, epochDay(today));
+  while (new Date(d * DAY_MS).getUTCDay() % 6 === 0) d++;
+  return isoOfDay(d);
+}
+
+/** The day to send ahead for a name whose roll is due, or null: the next session after the axis' last day, when the
+ *  roll falls on it, or when it fell on a day the axis has and the price update hasn't applied it yet (the report came
+ *  in after the update ran). The roll is the price update's own rule (rollDayFor on the name's past rolls), asked
+ *  with that session added to its new days. `get` reads the name's stored series. */
+export function rollAheadDay(ticker: string, axis: readonly string[], get: (m: string) => Dense | undefined, r: RollInputs): string | null {
+  const n = r.workbookLen;
+  const prints = r.reports.get(ticker.toUpperCase());
+  if (!prints?.length || !(n > 0) || n > axis.length) return null;
+  const day = nextSession(axis[axis.length - 1], r.today);
+  const roll = rollDayFor(pastRolls(get, axis.slice(0, n), n), prints, axis[n - 1], [...axis.slice(n), day]);
+  if (!roll) return null;
+  return roll === day || roll !== r.rolled[ticker] ? day : null;
+}
+
+/** Each FY1 key's FY2 key: the series the price update gives an FY1 row from the roll on (nextYearSeries). */
+export function nextYearKeys(metrics: readonly string[], has: (m: string) => boolean): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const m of [...metrics].sort()) {
+    const k1 = valuationKey(m), src = k1 ? nextYearSeries(m, has) : null, k2 = src ? valuationKey(src) : null;
+    if (k1 && k2 && !out.has(k1)) out.set(k1, k2);
+  }
+  return out;
+}
+
+/** The name with `day` sent ahead: each FY1 key on its FY2 key's figure on the name's last day (none when it had
+ *  none there), every other key, and an FY1 key whose FY2 key isn't sent, on its own. */
+export function withRollAhead(n: ValuationNameOut, day: string, next: ReadonlyMap<string, string>): ValuationNameOut {
+  const d = epochDay(day);
+  if (!n.days.length || d <= n.days[n.days.length - 1]) return n;
+  const last = new Map(n.series.map((s) => [s.key, s.k[s.k.length - 1]]));
+  const series = n.series.map((s) => {
+    const k2 = next.get(s.key);
+    return { ...s, k: [...s.k, k2 !== undefined && last.has(k2) ? last.get(k2)! : s.k[s.k.length - 1]] };
+  });
+  const out: Omit<ValuationNameOut, "digest"> = { ticker: n.ticker, days: [...n.days, d], estimatesAsOf: n.estimatesAsOf, sentThrough: day, series };
+  return { ...out, digest: digestOf(out), ahead: { day, through: n.sentThrough } };
+}
+
 /** Names in calls of at most `maxBytes` (8 bytes a number), one name per call at least. */
 export function batches(names: ValuationNameOut[], maxBytes = 8 * 1024 * 1024): ValuationNameOut[][] {
   const out: ValuationNameOut[][] = [];
@@ -134,6 +205,8 @@ export interface ValuationInputsDeps {
   storeBars: (tickers: string[]) => { synced: boolean; bars: Map<string, { symbol: string; dates: string[]; closes: number[] } | null> };
   /** The workbook's last day (price-extension.json), else the axis' last. */
   workbookLastDate: (dir: string) => string | undefined;
+  /** What a fiscal-year roll needs (rollAheadDay); none sends no day ahead. */
+  rolls?: (dir: string) => RollInputs | null;
   /** Waits until the price update isn't writing the ticker files. */
   settled: () => Promise<unknown>;
   /** PriceService.PutValuationInputs. */
@@ -144,7 +217,7 @@ export interface ValuationInputsDeps {
 export interface ValuationInputsState {
   /** symbol → digest the alert app has. */
   sent: Record<string, string>;
-  lastRun?: { at: string; ok: boolean; message: string; names: number; keys: number; sent: number; removed: number; refused: number; tookMs: number };
+  lastRun?: { at: string; ok: boolean; message: string; names: number; keys: number; sent: number; removed: number; refused: number; tookMs: number; ahead?: number };
   /** Names with figures and the ones the store doesn't hold, at the last run. */
   noStore?: number;
 }
@@ -159,7 +232,6 @@ function writeState(dir: string, s: ValuationInputsState): void {
   fs.renameSync(tmp, stateFile(dir));
 }
 
-/** Every workbook name's figures, read from the ticker files as they stand. */
 /** One name as read for the check: what is sent, and viz's own value of each series on each of its days. */
 export interface NameRead { name: ValuationNameOut; viz: Map<string, number[]> }
 
@@ -167,7 +239,7 @@ export interface NameRead { name: ValuationNameOut; viz: Map<string, number[]> }
  *  `withViz`, each series' own values on the name's days too. */
 export async function readNames(
   dir: string,
-  deps: Pick<ValuationInputsDeps, "storeBars" | "workbookLastDate">,
+  deps: Pick<ValuationInputsDeps, "storeBars" | "workbookLastDate" | "rolls">,
   each: (r: NameRead) => void | Promise<void>,
   withViz = false,
 ): Promise<{ noStore: number; synced: boolean }> {
@@ -179,6 +251,7 @@ export async function readNames(
   const store = deps.storeBars(tickers);
   if (!store.synced) return { noStore: 0, synced: false };
   const asOf = deps.workbookLastDate(dir) ?? axis[axis.length - 1] ?? "";
+  const roll = deps.rolls?.(dir) ?? null;
   const bySymbol = new Set<string>();
   const axisAt = new Map(axis.map((d, i) => [d, i]));
   let noStore = 0;
@@ -191,8 +264,13 @@ export async function readNames(
     const b = store.bars.get(t);
     if (!b) { noStore++; continue; }
     if (bySymbol.has(b.symbol)) continue; // two viz names on one listing: the first (sorted) is sent
-    const n = inputsForName({ symbol: b.symbol, axis, series, storeDates: b.dates, storeCloses: b.closes, estimatesAsOf: asOf });
+    let n = inputsForName({ symbol: b.symbol, axis, series, storeDates: b.dates, storeCloses: b.closes, estimatesAsOf: asOf });
     if (!n) continue;
+    if (roll) {
+      const has = (m: string) => Array.isArray(raw[m]);
+      const day = rollAheadDay(t, axis, (m) => (has(m) ? rleDecode(raw[m], axis.length) : undefined), roll);
+      if (day) n = withRollAhead(n, day, nextYearKeys(Object.keys(series), has));
+    }
     bySymbol.add(b.symbol);
     const viz = new Map<string, number[]>();
     if (withViz) {
@@ -207,7 +285,7 @@ export async function readNames(
   return { noStore, synced: true };
 }
 
-export async function computeAll(dir: string, deps: Pick<ValuationInputsDeps, "storeBars" | "workbookLastDate">): Promise<{ names: ValuationNameOut[]; noStore: number; synced: boolean }> {
+export async function computeAll(dir: string, deps: Pick<ValuationInputsDeps, "storeBars" | "workbookLastDate" | "rolls">): Promise<{ names: ValuationNameOut[]; noStore: number; synced: boolean }> {
   const names: ValuationNameOut[] = [];
   const r = await readNames(dir, deps, ({ name }) => { names.push(name); });
   return { names, ...r };
@@ -222,7 +300,8 @@ export interface CheckCounts {
   days: number; equal: number; differ: number; engineMissing: number;
   /** Days inside the sent range viz has no value on that the engine gave one for (it must not fill a hole). */
   engineFilled: number;
-  /** Bars after viz's last day inside the hold: the engine's value is the last k held on the bar's close. */
+  /** Bars after viz's last day inside the hold: the engine's value is the last k held on the bar's close (from a day
+   *  sent ahead for a roll, that day's). */
   heldBars: number; heldEqual: number;
   worstRel: number;
   /** The engine's refusals, by reason (e.g. "valuations not sent since …"). */
@@ -253,8 +332,11 @@ export function compareSeries(
   const at = new Map(engine.dates.map((d, i) => [d.slice(0, 10), engine.values[i]]));
   const s = name.series.find((x) => x.key === key);
   const first = name.days.length ? isoOfDay(name.days[0]) : "";
+  // A day sent ahead has no value of viz's yet: its bar is read below, with the held ones.
+  const ahead = name.ahead?.day;
   for (let j = 0; j < name.days.length; j++) {
     const day = isoOfDay(name.days[j]);
+    if (day === ahead) continue;
     const e = at.get(day);
     const v = viz[j];
     if (!Number.isFinite(v)) {
@@ -267,11 +349,12 @@ export function compareSeries(
     c.worstRel = Math.max(c.worstRel, r);
     if (r <= REL_TOL) c.equal++; else c.differ++;
   }
-  // The engine's bars after viz's last day: the last k held on that bar's own close.
+  // The engine's bars after viz's last day: the last k held on that bar's own close. With a day sent ahead, from that
+  // day on (a bar between viz's last day and it is a day viz's axis doesn't have, which the engine leaves empty).
   const lastK = s?.k[s.k.length - 1];
   if (s && lastK != null && Number.isFinite(lastK)) {
     for (const [d, e] of at) {
-      if (d <= name.sentThrough || d < first) continue;
+      if ((ahead ? d < ahead : d <= name.sentThrough) || d < first) continue;
       const c0 = closeOn(d);
       if (c0 == null) continue;
       c.heldBars++;
@@ -335,8 +418,9 @@ export function comparePairSeries(
   const tv = (l: PairLeg) => l.name.days.map((d, j) => ({ time: isoOfDay(d), value: l.viz[j] ?? NaN }));
   const want = new Map(ratioSeries(tv(a), tv(b)).map((p) => [p.time, p.value]));
   const bDays = new Set(b.name.days.map(isoOfDay));
+  const aheadOf = (l: PairLeg) => l.name.ahead?.day;
   for (const d of a.name.days.map(isoOfDay)) {
-    if (!bDays.has(d)) continue;
+    if (!bDays.has(d) || d === aheadOf(a) || d === aheadOf(b)) continue; // a day sent ahead is read with the held bars
     const e = at.get(d);
     const w = want.get(d);
     if (w === undefined) {
@@ -354,16 +438,16 @@ export function comparePairSeries(
   const legAt = (l: PairLeg) => {
     const s = l.name.series.find((x) => x.key === key);
     const own = new Map(l.name.days.map((d, j) => [isoOfDay(d), l.viz[j]]));
-    const lastK = s?.k[s.k.length - 1];
+    const lastK = s?.k[s.k.length - 1], ahead = aheadOf(l);
     return (d: string): number => {
-      if (d <= l.name.sentThrough) return own.get(d) ?? NaN;
+      if (ahead ? d < ahead : d <= l.name.sentThrough) return own.get(d) ?? NaN;
       const c0 = closeOn(l.name.ticker, d);
       return s && lastK != null && Number.isFinite(lastK) && c0 != null ? valueOf(s.kind, lastK, c0) : NaN;
     };
   };
   const va = legAt(a), vb = legAt(b);
   const first = [a, b].map((l) => (l.name.days.length ? isoOfDay(l.name.days[0]) : "")).sort()[1];
-  const since = [a.name.sentThrough, b.name.sentThrough].sort()[0];
+  const since = [a, b].map((l) => l.name.ahead?.through ?? l.name.sentThrough).sort()[0];
   for (const [d, e] of at) {
     if (d <= since || d < first) continue;
     const x = va(d), y = vb(d);
@@ -388,9 +472,10 @@ export function createValuationSender(deps: ValuationInputsDeps) {
     const state = readValuationState(dir);
     const { names, noStore, synced } = await computeAll(dir, deps);
     const keys = names.reduce((a, n) => a + n.series.length, 0);
+    const ahead = names.filter((n) => n.ahead).length;
     let refused = 0;
     const record = (ok: boolean, message: string, sent: number, removed: number) => {
-      state.lastRun = { at: new Date().toISOString(), ok, message, names: names.length, keys, sent, removed, refused, tookMs: Date.now() - t0 };
+      state.lastRun = { at: new Date().toISOString(), ok, message, names: names.length, keys, sent, removed, refused, tookMs: Date.now() - t0, ahead };
       state.noStore = noStore;
       writeState(dir, state);
       return message;
@@ -404,7 +489,7 @@ export function createValuationSender(deps: ValuationInputsDeps) {
       const parts = batches(send);
       if (!parts.length) parts.push([]);
       for (let i = 0; i < parts.length; i++) {
-        const r = await deps.put(parts[i], i === 0 ? remove : []);
+        const r = await deps.put(parts[i].map(({ ahead: _ahead, ...n }) => n), i === 0 ? remove : []);
         const no = new Set(r.refused.map((x) => x.ticker));
         for (const x of r.refused) reasons.set(x.reason, (reasons.get(x.reason) ?? 0) + 1);
         refused += no.size;
@@ -424,7 +509,8 @@ export function createValuationSender(deps: ValuationInputsDeps) {
     }
     // Counts and reasons only: the log's tail is printed in the public deploy log.
     const why = [...reasons].map(([r, c]) => `${c}× ${r}`).join("; ");
-    const msg = `${names.length} names, ${keys} series: sent ${sent}, removed ${removed}${refused ? `, refused ${refused} (${why})` : ""}`;
+    const msg = `${names.length} names, ${keys} series: sent ${sent}, removed ${removed}${refused ? `, refused ${refused} (${why})` : ""}`
+      + (ahead ? `; ${ahead} ${ahead === 1 ? "name" : "names"} with a roll due sent a day ahead` : "");
     log(msg);
     return record(refused === 0, msg, sent, removed);
   }

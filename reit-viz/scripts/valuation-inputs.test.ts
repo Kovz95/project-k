@@ -239,3 +239,181 @@ test("the sender: only what changed, refused names sent again, a failed send tri
   sender.stop();
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+// ── A fiscal-year roll due on the next session is sent ahead (plan §6, "a roll or upload day") ──────────────────
+// A name with four years of history, rolling each February (as scripts/test-fy-roll.ts), its workbook ending
+// 2027-01-29, and the price update's own new days (server/priceTail.ts tailAcrossRoll) through a given day.
+const rollFixture = () => {
+  const D: string[] = [];
+  for (let d = new Date("2023-01-02T00:00:00Z"); d <= new Date("2027-03-12T00:00:00Z"); d = new Date(d.getTime() + 864e5)) if (d.getUTCDay() % 6) D.push(d.toISOString().slice(0, 10));
+  const ROLLS = ["2023-02-10", "2024-02-09", "2025-02-13", "2026-02-12"], WB = "2027-01-29";
+  const n = D.indexOf(WB) + 1, yearOf = (d: string) => ROLLS.filter((r) => r <= d).length;
+  const G = 1.05, fy1 = D.slice(0, n).map((d) => 4 * G ** yearOf(d)), fy2 = D.slice(0, n).map((d) => 4 * G ** (yearOf(d) + 1));
+  const close = D.map((_, i) => 80 + 6 * Math.sin(i / 17));
+  const S: Record<string, (number | null)[]> = {
+    close: close.slice(0, n), "FFO FY1": fy1, "FFO FY2": fy2, "Sales FY1": fy1.map((v) => v * 100), "Sales FY2": fy2.map((v) => v * 100),
+    "P/FFO (FY1)": fy1.map((v, i) => close[i] / v), "P/FFO FY2": fy2.map((v, i) => close[i] / v),
+    "Dividend Yield (FY1)": fy1.map((_, i) => 3 / close[i]), // a row the vendor doesn't roll at the report
+  };
+  return { D, n, close, S };
+};
+
+test("a roll due on the next session is sent ahead, on the figure viz sends once that day's close is in", async () => {
+  const { tailAcrossRoll } = await import("../server/priceTail");
+  const { nextSession, nextYearKeys, rollAheadDay, withRollAhead, valueOf } = await import("../server/valuationInputs");
+  const { D, n, close, S } = rollFixture();
+  const get = (m: string) => S[m];
+  /** The name as the price update leaves it with its new days through `last`, rolled from `roll`. */
+  const extended = (last: string, roll: string | null) => {
+    const axis = D.slice(0, D.indexOf(last) + 1), ext = axis.slice(n);
+    const t = { n, ext: ext.length, closeWb: S.close, closeExt: ext.map((d) => close[D.indexOf(d)]), bars: { open: [], high: [], low: [] }, lastIdx: n - 1, priceStat: () => null };
+    const from = roll ? ext.indexOf(roll) : -1;
+    const series = Object.fromEntries(Object.keys(S).map((m) => [m, [...S[m], ...tailAcrossRoll(m, get, t, from)]]));
+    return { axis, series, get: (m: string) => series[m] };
+  };
+  const sent = (x: ReturnType<typeof extended>) => inputsForName({
+    symbol: "ABC.X", axis: x.axis, series: Object.fromEntries(Object.entries(x.series).filter(([m]) => valuationKey(m))),
+    storeDates: D, storeCloses: close, estimatesAsOf: "2027-01-29",
+  })!;
+  const P = (date: string, time: "bmo" | "amc" | "", eps: number | null = 1) => ({ date, time, epsActual: eps, revenueActual: null });
+  const inputs = (prints: ReturnType<typeof P>[], today: string, rolled: Record<string, string> = {}) =>
+    ({ workbookLen: n, rolled, reports: new Map([["ABC", prints]]), today });
+  const k = (name: ValuationNameOut, key: string) => name.series.find((s) => s.key === key)!.k.at(-1)!;
+
+  assert.equal(nextSession("2027-02-10", "2027-02-10"), "2027-02-11");
+  assert.equal(nextSession("2027-02-12", "2027-02-12"), "2027-02-15", "Friday's next is Monday");
+  assert.equal(nextSession("2027-02-12", "2027-02-13"), "2027-02-15");
+  assert.equal(nextSession("2026-12-24", "2026-12-28"), "2026-12-28", "after a holiday, today");
+
+  // After the close on the 10th: its close is in (22:15 UTC), the roll is the 11th, so the 11th is sent ahead.
+  const day10 = extended("2027-02-10", null);
+  const amc = [P("2027-02-10", "amc")];
+  assert.equal(rollAheadDay("ABC", day10.axis, day10.get, inputs(amc, "2027-02-10")), "2027-02-11");
+  // Seen before the 10th's close is in (the update hasn't run): the 10th is still the old year, nothing ahead.
+  const day9 = extended("2027-02-09", null);
+  assert.equal(rollAheadDay("ABC", day9.axis, day9.get, inputs(amc, "2027-02-10")), null);
+  // Before the open on the 10th, seen that morning: the 10th itself.
+  assert.equal(rollAheadDay("ABC", day9.axis, day9.get, inputs([P("2027-02-10", "bmo")], "2027-02-10")), "2027-02-10");
+  // A Friday after the close: Monday.
+  const day12 = extended("2027-02-12", null);
+  assert.equal(rollAheadDay("ABC", day12.axis, day12.get, inputs([P("2027-02-12", "amc")], "2027-02-12")), "2027-02-15");
+  // Results that came after the update ran: the roll fell on a day viz has, not applied yet, so the next session.
+  const day11 = extended("2027-02-11", null);
+  assert.equal(rollAheadDay("ABC", day11.axis, day11.get, inputs([P("2027-02-10", "bmo")], "2027-02-11")), "2027-02-12");
+  // Applied by the update: nothing ahead. No results, another quarter, no reports: nothing.
+  const rolled11 = extended("2027-02-11", "2027-02-11");
+  assert.equal(rollAheadDay("ABC", rolled11.axis, rolled11.get, inputs(amc, "2027-02-11", { ABC: "2027-02-11" })), null);
+  assert.equal(rollAheadDay("ABC", day10.axis, day10.get, inputs([P("2027-02-10", "amc", null)], "2027-02-10")), null);
+  assert.equal(rollAheadDay("ABC", day10.axis, day10.get, inputs([P("2026-10-28", "amc")], "2027-02-10")), null);
+  assert.equal(rollAheadDay("ABC", day10.axis, day10.get, { ...inputs(amc, "2027-02-10"), reports: new Map() }), null);
+
+  // The day sent ahead: FY1 on FY2's figure, the rest on their own (the hold's).
+  const before = sent(day10);
+  const next = nextYearKeys(Object.keys(day10.series), (m) => m in day10.series);
+  assert.deepEqual([...next], [["p_ffo_fy1", "p_ffo_fy2"]]);
+  const ahead = withRollAhead(before, "2027-02-11", next);
+  assert.equal(ahead.sentThrough, "2027-02-11");
+  assert.deepEqual(ahead.ahead, { day: "2027-02-11", through: "2027-02-10" });
+  assert.equal(isoOfDay(ahead.days.at(-1)!), "2027-02-11");
+  assert.notEqual(ahead.digest, before.digest);
+  assert.equal(k(ahead, "p_ffo_fy1"), k(before, "p_ffo_fy2"));
+  assert.ok(Math.abs(k(ahead, "p_ffo_fy1") / k(before, "p_ffo_fy1") - 1.05) < 1e-6, "next year's estimate");
+  for (const key of ["p_ffo_fy2", valuationKey("Dividend Yield (FY1)")!]) assert.equal(k(ahead, key), k(before, key), key);
+  assert.equal(withRollAhead(before, "2027-02-10", next), before, "never a day viz has");
+
+  // The next evening the update has rolled: the alert's reading from the day sent ahead is viz's number on the 11th.
+  const after = sent(rolled11);
+  const close11 = close[D.indexOf("2027-02-11")];
+  for (const key of ["p_ffo_fy1", "p_ffo_fy2", valuationKey("Dividend Yield (FY1)")!]) {
+    const kind = after.series.find((s) => s.key === key)!.kind;
+    const wanted = valueOf(kind, k(after, key), close11), read = valueOf(kind, k(ahead, key), close11);
+    assert.ok(Math.abs(read / wanted - 1) < 1e-9, `${key}: ${read} vs ${wanted}`);
+  }
+  const vizFy1 = rolled11.series["P/FFO (FY1)"].at(-1)!;
+  assert.ok(Math.abs(valueOf("per_close", k(ahead, "p_ffo_fy1"), close11) / vizFy1 - 1) < 1e-9, "viz's P/FFO (FY1) on the roll day");
+  // Without it the alert would have read the old year's: 5 % off.
+  assert.ok(Math.abs(valueOf("per_close", k(before, "p_ffo_fy1"), close11) / vizFy1 - 1) > 0.04);
+
+  // An FY1 key whose FY2 key isn't sent keeps its own.
+  const noFy2 = { ...before, series: before.series.filter((s) => s.key !== "p_ffo_fy2") };
+  assert.equal(k(withRollAhead(noFy2, "2027-02-11", next), "p_ffo_fy1"), k(before, "p_ffo_fy1"));
+});
+
+test("the checks read a day sent ahead with the held bars, never as a hole", async () => {
+  const { compareSeries, comparePairSeries, newCounts, newPairCounts, withRollAhead } = await import("../server/valuationInputs");
+  const axis = ["2026-12-15", "2026-12-16", "2026-12-17"];
+  const n = inputsForName({
+    symbol: "ABC", axis, series: { "P/FFO (FY1)": [14, 15, 16], "P/FFO FY2": [12, 13, 14] },
+    storeDates: axis, storeCloses: [21, 22, 23], estimatesAsOf: "2026-12-11",
+  })!;
+  const ahead = withRollAhead(n, "2026-12-18", new Map([["p_ffo_fy1", "p_ffo_fy2"]]));
+  const k1 = ahead.series.find((s) => s.key === "p_ffo_fy1")!.k;
+  assert.equal(k1.at(-1), 23 / 14);
+  const viz = [...[14, 15, 16], NaN];
+  const closeOn = (d: string) => ({ "2026-12-18": 25, "2026-12-21": 26 } as Record<string, number>)[d];
+  // The engine as it should be: viz's numbers, then the 18th and the 21st on the figure sent ahead.
+  const good = { dates: [...axis, "2026-12-18", "2026-12-21"], values: [21 / k1[0], 22 / k1[1], 23 / k1[2], 25 / k1[3], 26 / k1[3]] };
+  const c = newCounts();
+  compareSeries(c, ahead, "p_ffo_fy1", viz, good, closeOn);
+  assert.deepEqual([c.days, c.equal, c.engineFilled, c.heldBars, c.heldEqual], [3, 3, 0, 2, 2]);
+  // One that read the 18th on the old year's figure.
+  const old = { ...good, values: [...good.values.slice(0, 3), 25 / k1[2], 26 / k1[2]] };
+  const d = newCounts();
+  compareSeries(d, ahead, "p_ffo_fy1", viz, old, closeOn);
+  assert.deepEqual([d.heldBars, d.heldEqual], [2, 0]);
+
+  // A pair whose first leg is sent ahead: the 18th is A's figure sent ahead ÷ B's held one.
+  const b = inputsForName({ symbol: "BBB", axis, series: { "P/FFO (FY1)": [5, 5, 5] }, storeDates: axis, storeCloses: [30, 30, 30], estimatesAsOf: "2026-12-11" })!;
+  const A = { name: ahead, viz };
+  const B = { name: b, viz: [5, 5, 5] };
+  const pc = (t: string, dd: string) => ({ ABC: { "2026-12-18": 25 }, BBB: { "2026-12-18": 33 } } as Record<string, Record<string, number>>)[t]?.[dd];
+  const want18 = (25 / k1[3]) / (33 / 6);
+  const p = newPairCounts();
+  comparePairSeries(p, A, B, "p_ffo_fy1", { dates: [...axis, "2026-12-18"], values: [14 / 5, 15 / 5, 16 / 5, want18] }, pc);
+  assert.deepEqual([p.days, p.equal, p.engineFilled, p.heldBars, p.heldEqual], [3, 3, 0, 1, 1]);
+});
+
+test("the sender sends a roll's day ahead, without its marker, and the real day replaces it", async () => {
+  const fs = await import("fs");
+  const os = await import("os");
+  const path = await import("path");
+  const { createValuationSender, readValuationState } = await import("../server/valuationInputs");
+  const { D, n, close, S } = rollFixture();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "valroll-"));
+  const write = (last: string) => {
+    const i = D.indexOf(last) + 1;
+    fs.writeFileSync(path.join(dir, "dates.json"), JSON.stringify(D.slice(0, i)));
+    // New days held as the price update holds them (the figures move with the close; no roll applied).
+    const tail = (m: string) => D.slice(n, i).map((_, j) => (m === "close" ? close[n + j] : m.startsWith("P/") ? S[m][n - 1]! * close[n + j] / close[n - 1] : m.startsWith("Div") ? S[m][n - 1]! * close[n - 1] / close[n + j] : S[m][n - 1]));
+    fs.writeFileSync(path.join(dir, "tickers", "ABC.json"), JSON.stringify(Object.fromEntries(Object.keys(S).map((m) => [m, [...S[m], ...tail(m)]]))));
+  };
+  fs.mkdirSync(path.join(dir, "tickers"));
+  write("2027-02-10");
+  const puts: { days: number; through: string; marked: boolean }[] = [];
+  let today = "2027-02-10", prints = [{ date: "2027-02-10", time: "amc" as const, epsActual: 1, revenueActual: null }];
+  const sender = createValuationSender({
+    dataDir: () => dir,
+    storeBars: (ts) => ({ synced: true, bars: new Map(ts.map((t) => [t, { symbol: `${t}.X`, dates: D, closes: close }])) }),
+    workbookLastDate: () => "2027-01-29",
+    rolls: () => ({ workbookLen: n, rolled: {}, reports: new Map([["ABC", prints]]), today }),
+    settled: async () => undefined,
+    put: async (names) => {
+      for (const x of names) puts.push({ days: x.days.length, through: x.sentThrough, marked: "ahead" in x });
+      return { names: names.length, removed: 0, refused: [] };
+    },
+    log: () => undefined,
+  });
+  await sender.run();
+  assert.deepEqual(puts.at(-1), { days: D.indexOf("2027-02-10") + 2, through: "2027-02-11", marked: false });
+  assert.equal(readValuationState(dir).lastRun!.ahead, 1);
+  assert.match(readValuationState(dir).lastRun!.message, /1 name with a roll due sent a day ahead/);
+  // Nothing changed: nothing sent. FMP drops the report: the day ahead goes again, without it.
+  await sender.run();
+  assert.equal(puts.length, 1);
+  prints = [];
+  await sender.run();
+  assert.deepEqual(puts.at(-1), { days: D.indexOf("2027-02-10") + 1, through: "2027-02-10", marked: false });
+  assert.equal(readValuationState(dir).lastRun!.ahead, 0);
+  sender.stop();
+  fs.rmSync(dir, { recursive: true, force: true });
+});

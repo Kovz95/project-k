@@ -224,6 +224,36 @@ func TestValuationHoldsTheLastSentForSevenDays(t *testing.T) {
 	}
 }
 
+// A day sent ahead of the bars (viz sends a fiscal-year roll's day before its close: reit-viz
+// server/valuationInputs.ts withRollAhead) is read by its date: its own bar takes it once it exists, a later bar holds
+// it, a bar between viz's last day and it (a session viz's axis lacks) has no reading, and earlier bars are as they
+// were.
+func TestValuationDaySentAhead(t *testing.T) {
+	sent := vsent(t, "2026-12-14", []string{"2026-12-09", "2026-12-10", "2026-12-14"}, map[string]ValuationSeries{
+		"p_ffo_fy1": {Kind: ValuationPerClose, K: []float64{2, 4, 5}},
+	})
+	before := vbars([]string{"2026-12-09", "2026-12-10"}, []float64{20, 40})
+	before.Valuations = AlignValuations(sent, before, "daily", nil)
+	if got, err := readValuation(t, before, "p_ffo_fy1"); err != nil || !sameFloats(got, []float64{10, 10}) {
+		t.Fatalf("before its bar: %v %v", got, err)
+	}
+	data := vbars([]string{"2026-12-09", "2026-12-10", "2026-12-11", "2026-12-14", "2026-12-15"}, []float64{20, 40, 44, 50, 55})
+	data.Valuations = AlignValuations(sent, data, "daily", nil)
+	got, err := readValuation(t, data, "p_ffo_fy1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []float64{10, 10, nan, 10, 11}; !sameFloats(got, want) {
+		t.Errorf("daily: %v, want %v", got, want)
+	}
+	// Weekly: the week the day sent ahead ends (stamped Friday, after it) holds it; the week before takes its last day.
+	weeks := vbars([]string{"2026-12-11", "2026-12-18"}, []float64{44, 60})
+	weeks.Valuations = AlignValuations(sent, weeks, "weekly", nil)
+	if got, err := readValuation(t, weeks, "p_ffo_fy1"); err != nil || !sameFloats(got, []float64{11, 12}) {
+		t.Errorf("weekly: %v %v", got, err)
+	}
+}
+
 // What the function says when it can't read a valuation.
 func TestValuationSaysWhyItCantRead(t *testing.T) {
 	data := vbars([]string{"2026-12-10", "2026-12-11"}, []float64{20, 40})
