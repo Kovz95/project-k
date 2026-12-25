@@ -48,7 +48,8 @@ OAuth 2.1 as Claude's connectors ask for it (claude.com/docs/connectors/building
   alone. A connection ticked under that wording has the newer tools too, without being asked again: its owner
   asked for them behind the same permission. To take them away, remove the connection and make it again unticked.
   `run_now` (2026-12-24) joined the same way, and the box now names it; so did `save_list`, `delete_list`,
-  `save_daily_ranks_list`, `mark_inbox` and `set_signal_read` (2026-12-25).
+  `save_daily_ranks_list`, `mark_inbox` and `set_signal_read` (2026-12-25), and the pages' own saves the same day
+  (`set_tag` to `log_setup`, §4), which the box names in one clause.
 - Tokens are signed with a key derived from the password hash and the session secret, like the session cookie.
   A token is for the address it was issued at.
 - `data/mcp-grants.json` (gitignored; `/state/data` in the container) holds one entry per connection: the client's
@@ -139,6 +140,14 @@ With `viz:write`:
 | `save_daily_ranks_list` | `/api/daily-ranks/setups`, `/api/daily-ranks/setups/:id` | saves a Daily Ranks list or changes one |
 | `mark_inbox` | `inbox-actions.markInboxRead`, `starInboxNotification` | marks the Inbox read up to an alert; stars or unstars one |
 | `set_signal_read` | `signal-actions.getSignalTable`, `setSignalRead` | which way Signal Performance reads a signal |
+| `set_tag` | `/api/ticker-labels`, `/columns`, `/values`, `/values/_bulk`, `/api/global-universe/live` | a tag of yours on names, or cleared; makes the column when asked |
+| `set_classification` | `/api/tickers`, `/api/classification-overrides`, `/:ticker`, `/:ticker/delete` | a workbook name's classification, the person's own; `reset` drops it |
+| `add_chart_note` | `/api/annotations` | a dated note on a chart |
+| `exclude_names` | `/api/excluded-tickers/:namespace`, `/_bulk`, `/:ticker`, `/:ticker/delete` | hides names from the lists, or puts them back |
+| `book_snapshot` | the prefs `reit-viz:book` and `reit-viz:book:snapshots` | the Book as it stands, kept under a day |
+| `save_scan_setup` | `scanner-template-actions.listScannerTemplates`, `saveScannerTemplate`, `alert-scan-actions.scanTickers` | a Scanner template: the tests, their logic, timeframe and look-back |
+| `save_ranking_template` | `/api/ranking-templates` | a Ranking page template: its metrics, which rank low first, weights |
+| `log_setup` | `/api/setups-log` | starts a Setups log on a group |
 | `run_now` | `/api/daily-ranks/setups/:id/run`, `/api/alerts/run`, `direction-actions.followDirectionRanks`, `/api/abs-direction/run`, `/api/setups-log/run`, `/api/vs-models/run` | starts one of the site's own scheduled jobs now and answers at once |
 
 - `valuation_snapshot` ranks within `peers` or a saved `basket` when given, else the sub-industry, which is the
@@ -233,6 +242,26 @@ With `viz:write`:
 - **`mark_inbox`** moves the "all" view's read position, which the site and the phone share and which never moves
   back; `alert_inbox` still marks nothing read. **`set_signal_read`** changes how a signal's record is judged, not the
   record; the one verdict rule (`shared/signalStats.ts`) is untouched.
+- **The pages' own saves** (2026-12-25) each send what the page sends, and none deletes: a note, a template, a
+  snapshot or a log is removed on its page.
+  - **`set_tag`** saves under the company's own key, the Global row id before the workbook ticker, and clears a
+    copy under another spelling first, as `setTagValueBulk` does. The key rule is the page's (`tagKeyIndex`,
+    `tagKeysBy` in `lib/tickerTagsCore.ts`, pure, which the page's own `tagKeysOf` now calls). The built-in Book
+    column isn't a stored column, so it can't be written.
+  - **`set_classification`** posts the name's whole record, as `syncTickerToServer` does: the change already there
+    goes back with the new one, a field set to the workbook's own value is dropped, and an empty record is the
+    delete. Workbook names only: a Global row's key and baseline are the page's.
+  - **`exclude_names`** never calls the route that clears every hidden name.
+  - **`book_snapshot`** builds what `saveBookSnapshot` builds and passes it through `normalizeSnapshots`. A day
+    after today is refused, as the page's date box refuses it. `replace` swaps the one snapshot the page's Replace
+    would (the day's newest). It doesn't touch the Book: moving a name between sides is `edit_list`, a remove then
+    an add.
+  - **`save_scan_setup`** saves a template only. A preset (a scan with its list and filters) and a multi-timeframe
+    setup carry page state a tool would have to make up, so they stay on the Scanner.
+  - **`save_ranking_template`** sends only the metrics read lower-is-better and the weights that aren't 1, as
+    `handleSaveTemplate` does. The Stock Screener's presets hold the page's own condition objects and stay there.
+  - **`log_setup`** sends the names only: the route's default settings are the page's, and a log already running
+    on the same names and settings is answered, not started twice. The route checks for a month-end at once.
 - **`run_now`** presses the page's own "Run now". It changes no list, alert or setting, but it isn't a read: a
   Nightly Screens run posts newly passing names to the Inbox (and the phone), and a Direction Ranks run follows the
   group from then on, as opening it on the page does. Each route answers at once (`started`), one run of a kind at a

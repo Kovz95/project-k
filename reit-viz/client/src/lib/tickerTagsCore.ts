@@ -168,10 +168,12 @@ export const isLiveTagColumn = (columnId: string): boolean => liveColumns.has(co
 
 // ── Company keys ───────────────────────────────────────────────────────────
 
-export function setTagGlobalIndex(rows: { ticker?: unknown; fdsTicker?: unknown }[]): void {
-  if (!rows?.length) return;
+type RowLike = { ticker?: unknown; fdsTicker?: unknown } | string;
+
+/** Any spelling of a company (its Global row id, its FactSet listing) → its Global row id. Row ids first (they win),
+ *  then listings as a fallback. Pure: the page keeps one (setTagGlobalIndex), a server tool builds its own. */
+export function tagKeyIndex(rows: { ticker?: unknown; fdsTicker?: unknown }[]): Map<string, string> {
   const m = new Map<string, string>();
-  // Row ids first (they win), then listings as a fallback.
   for (const r of rows) {
     const id = up(r.ticker);
     if (id && !m.has(id)) m.set(id, id);
@@ -180,29 +182,42 @@ export function setTagGlobalIndex(rows: { ticker?: unknown; fdsTicker?: unknown 
     const f = up(r.fdsTicker);
     if (f && !m.has(f)) m.set(f, up(r.ticker));
   }
-  globalIndex = m;
-  rebuild(); // built-in columns re-key their symbols to Global row ids
-  notify();
+  return m;
 }
 
-type RowLike = { ticker?: unknown; fdsTicker?: unknown } | string;
-
-/** The key a value is SAVED under for this company (plan D3). */
-export function tagKeyOf(row: RowLike): string {
+/** The key a value is SAVED under for this company by an index (plan D3): its Global row id, else its ticker. */
+export function tagKeyBy(index: Map<string, string> | null, row: RowLike): string {
   const t = up(typeof row === "string" ? row : row?.ticker);
   const f = typeof row === "string" ? "" : up(row?.fdsTicker);
-  const id = globalIndex ? globalIndex.get(t) ?? (f ? globalIndex.get(f) : undefined) : undefined;
+  const id = index ? index.get(t) ?? (f ? index.get(f) : undefined) : undefined;
   return id ?? t;
 }
 
-/** Every key a value for this company may sit under, the saved key first. */
-export function tagKeysOf(row: RowLike): string[] {
-  const out = [tagKeyOf(row)];
+/** Every key a value for this company may sit under by an index, the saved key first. */
+export function tagKeysBy(index: Map<string, string> | null, row: RowLike): string[] {
+  const out = [tagKeyBy(index, row)];
   const t = up(typeof row === "string" ? row : row?.ticker);
   const f = typeof row === "string" ? "" : up(row?.fdsTicker);
   if (t && !out.includes(t)) out.push(t);
   if (f && !out.includes(f)) out.push(f);
   return out.filter(Boolean);
+}
+
+export function setTagGlobalIndex(rows: { ticker?: unknown; fdsTicker?: unknown }[]): void {
+  if (!rows?.length) return;
+  globalIndex = tagKeyIndex(rows);
+  rebuild(); // built-in columns re-key their symbols to Global row ids
+  notify();
+}
+
+/** The key a value is SAVED under for this company (plan D3). */
+export function tagKeyOf(row: RowLike): string {
+  return tagKeyBy(globalIndex, row);
+}
+
+/** Every key a value for this company may sit under, the saved key first. */
+export function tagKeysOf(row: RowLike): string[] {
+  return tagKeysBy(globalIndex, row);
 }
 
 /** This company's value in one column, or undefined. */

@@ -51,17 +51,17 @@ site's own page would, and is named on the consent page.
 | `run_now` ✅ | the run routes of Daily Ranks, Nightly Screens, Direction Ranks, Chart says, the Setups log, Vs models | starts a scheduled job now |
 | `save_daily_ranks_list` ✅ | `POST /api/daily-ranks/setups` | saves or changes a Daily Ranks list (deleting one: not yet) |
 | `save_list`, `delete_list` ✅ | `POST /api/lists`, `/api/lists/:id/delete` | makes, renames or deletes a saved list, and its pairs (its Discord switch stays on the Lists page: §5) |
-| `book_snapshot` | the pref `reit-viz:book:snapshots` | saves the Book as it stands; moves a name between sides |
+| `book_snapshot` ✅ | the pref `reit-viz:book:snapshots` | saves the Book as it stands (moving a name between sides is `edit_list`: a remove, then an add) |
 | `mark_inbox` ✅ | `inbox-actions.markInboxRead`, `starInboxNotification` | marks read, stars (Nightly Screens' own hits: not yet) |
 | `set_signal_read` ✅ | `signal-actions.setSignalRead` | which way a signal is read |
 | `create_alerts` with timeframe groups ✅ | `scan-alert-actions.createScanAlerts` | alerts whose tests sit on more than one timeframe |
-| `set_tag` | `/api/ticker-labels/values`, `/columns` | a tag on a name (the key is the Global row id or the workbook ticker: the client picks, so read its rule first) |
-| `set_classification` | `/api/classification-overrides/:ticker` | a name's sector or sub-industry, the person's own |
-| `add_chart_note` | `/api/annotations` | a dated note on a chart |
-| `save_scan_setup` | the scanner preset and template actions, the MTF setup actions | a Scanner setup to reuse |
-| `save_screen_preset` | `/api/screener-presets`, `/api/ranking-templates` | a Stock Screener preset or a ranking template |
-| `log_setup` | `/api/setups-log` | a setup into the log |
-| `exclude_names` | `/api/excluded-tickers` | names left out of the lists |
+| `set_tag` ✅ | `/api/ticker-labels/values`, `/columns` | a tag on names (the key is the Global row id or the workbook ticker, by the page's own rule, now pure in `lib/tickerTagsCore.ts`) |
+| `set_classification` ✅ | `/api/classification-overrides/:ticker` | a workbook name's classification, the person's own (a Global row: on the Universe page) |
+| `add_chart_note` ✅ | `/api/annotations` | a dated note on a chart |
+| `save_scan_setup` ✅ | the Scanner's template actions | a Scanner template to reuse (a preset with its list and filters, and an MTF setup, stay on the Scanner: page state a tool would make up) |
+| `save_ranking_template` ✅ | `/api/ranking-templates` | a ranking template (a Stock Screener preset holds the page's own condition objects: not built, see §5) |
+| `log_setup` ✅ | `/api/setups-log` | starts a Setups log on a group |
+| `exclude_names` ✅ | `/api/excluded-tickers` | names hidden from the lists, or put back (never the clear-all route) |
 
 ## 4. Needs server work first
 
@@ -93,6 +93,10 @@ Discord channels, webhooks and test sends, and a list's Discord switch (turning 
 renaming a ticker; the data-mode switch; the price-source and workbook-price decisions; clearing audit data; push
 devices; the connector's own grants. Each is either a secret, a way to break the data, or a way to message people.
 
+Also off, for another reason: saving a Stock Screener preset, a Scanner preset or a multi-timeframe setup. Each
+stores the page's own state (condition objects, filters, groups) that a tool would have to invent; they are saved
+on their pages. A tool for one would first need the page's builder moved into a pure module both can call.
+
 ## 6. Order, and what is done
 
 1. **Done (2026-12-24):** two fixes to shipped tools, then `run_now`, `condition_history` and `pairs_screen`.
@@ -109,4 +113,7 @@ devices; the connector's own grants. Each is either a secret, a way to break the
 4. **Done (2026-12-25):** the ten read tools left in §2 (`basket_index` to `data_health`). `setups_log` answers
    an entry as logged: its forward record is scored on the page from prices and isn't in the tool yet. Only
    `macro_regimes` is left in §2.
-5. The write tools still to build from §3, then `run_screen`, then the Research runner page by page.
+5. **Done (2026-12-25):** the eight write tools left in §3 (`book_snapshot`, `set_tag`, `set_classification`,
+   `add_chart_note`, `save_scan_setup`, `save_ranking_template`, `log_setup`, `exclude_names`). None deletes.
+   Left out on purpose: a Stock Screener preset, a Scanner preset and an MTF setup (each holds page state).
+6. Next: `run_screen`, then `macro_regimes`, then a pause for one alert, then the Research runner page by page.

@@ -12,7 +12,8 @@ import { computePeerDelta } from "@/lib/computePeerDelta";
 import { normalizeBlob } from "@/lib/rankingsModel";
 import { normalizeRunsBlob } from "@/lib/vsModels";
 import { planeBacktest, PLANE_BT_Q, type PlaneBacktestData } from "@/lib/planeBacktest";
-import { appendLog, diffBook, normalizeLog, seedLog, type BookLogEntry, type HistBook, type HistPosition } from "@/lib/bookHistory";
+import { appendLog, diffBook, normalizeLog, normalizeSnapshots, seedLog, sortSnapshots, type BookLogEntry, type HistBook, type HistPosition } from "@/lib/bookHistory";
+import { TAG_KEY_RE, tagKeyIndex, tagKeysBy } from "@/lib/tickerTagsCore";
 import type { Api, ApiAnswer, Ctx, OwnHistory, ToolDef, ToolDeps } from "./tools";
 
 /** What tools.ts lends: its `tool` (which registers one) and the helpers its own tools use. */
@@ -46,6 +47,8 @@ export interface Kit {
 
 /** The Long/Short Book's saved blob (client/src/lib/bookStore.ts BOOK_KEY), in the site's prefs. */
 export const BOOK_PREF = "reit-viz:book";
+/** The Book's saved snapshots (lib/bookStore BOOK_SNAPSHOTS_KEY): one array for both data modes. */
+export const BOOK_SNAPSHOTS_PREF = "reit-viz:book:snapshots";
 /** The saved time zone (shared/timeZonePref.ts TIME_ZONE_KEY): the Book dates a position in it. */
 const ZONE_PREF = "stock-alerts:time-zone:v1";
 /** A nightly scan alert as the Scanner's "Create alerts…" dialog saves one (ScanToAlertDialog.tsx, scan-alert-reopen.tsx). */
@@ -1623,7 +1626,7 @@ export function siteReadTools(k: Kit): void {
 // ─── The tools that change something: only for a connection that was allowed to (WRITE_SCOPE) ────────────────────
 
 export function siteWriteTools(k: Kit): void {
-  const { tool, d, api, sa, need, upper, okTicker, seg, alertSymbols, workbook, TF, SCAN_TF } = k;
+  const { tool, d, api, sa, need, upper, okTicker, seg, alertSymbols, workbook, chartUrl, JOB_CALL_MS, TF, SCAN_TF } = k;
   const CHANGES = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
   const DELETES = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false } as const;
   type Alert = Record<string, any> & { alertId: string; name: string; ticker: string; ticker1: string; ticker2: string; isRatio: boolean; timeframe: string };
@@ -2120,5 +2123,268 @@ export function siteWriteTools(k: Kit): void {
     if (row.read === to && read !== "default") return { signal: row.id, label: row.label, read: row.read, changed: false };
     await sa<void>(api, "signal-actions", "setSignalRead", [row.id, read === "default" ? null : read]);
     return { signal: row.id, label: row.label, was: row.read, read: to, changed: row.read !== to, ...(read === "default" ? { note: "back to the site's own reading" } : {}) };
+  }), true);
+
+  // ── Batch 5 (docs/mcp-tools-sweep-plan.md §3): the page-by-page writes. Each sends what its page sends. ──
+
+  const zoneDay = async (): Promise<string> => {
+    const zone = (await api.get(`/api/prefs/${encodeURIComponent(ZONE_PREF)}`)).body?.value;
+    return d.today?.() ?? dayIn(typeof zone === "string" && zone !== "auto" ? zone : "America/New_York");
+  };
+  /** A new id as the pages make theirs: a prefix, the time in base 36 and four random characters. */
+  const newId = (prefix: string) => `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  const DAY_ARG = z.string().regex(DAY);
+
+  tool("book_snapshot", {
+    title: "Save the Book as it stands",
+    description: [
+      "Save a snapshot of the Long/Short Book, as the Book page's own \"Save snapshot\" does: every long and short with its size and note, kept under a day so the page can show the Book as it stood then. `date` is the day it stands for (today unless given; an earlier day is allowed, a later one isn't), `note` a line about why.",
+      "When that day already has a snapshot, `replace: true` puts this one in its place, as the page's Replace does; otherwise this one is kept beside it. It changes nothing in the Book itself: edit_list adds and removes its names. Snapshots are deleted on the Book page. Say what will be saved before calling this.",
+    ].join(" "),
+    inputSchema: { date: DAY_ARG.optional(), note: z.string().max(200).default(""), replace: z.boolean().default(false) },
+    annotations: { ...CHANGES, title: "Save the Book as it stands" },
+  }, (async (a: { date?: string; note: string; replace: boolean }) => {
+    const book = need(await api.get(`/api/prefs/${encodeURIComponent(BOOK_PREF)}`), "the Book")?.value as (BookBlob & { window?: number; freq?: string; topK?: number }) | null;
+    const longs = positions(book?.longs), shorts = positions(book?.shorts);
+    if (!longs.length && !shorts.length) throw new Error("the Book is empty: there is nothing to snapshot");
+    const path = `/api/prefs/${encodeURIComponent(BOOK_SNAPSHOTS_PREF)}`;
+    const saved = normalizeSnapshots(need(await api.get(path), "the Book's snapshots")?.value);
+    const today = await zoneDay(), date = a.date ?? today;
+    if (date > today) throw new Error(`${date} is after today (${today}): a snapshot is of the Book as it stands, so its day can't be later`);
+    // The page's "already a snapshot for this day": the first one of that day, newest first.
+    const sameDay = saved.find((s) => s.date === date);
+    // lib/bookStore saveBookSnapshot: the Book's positions copied, with the page's window, frequency and top-K.
+    const snap = { id: newId("s"), date, savedAt: Date.now(), note: a.note.trim().slice(0, 200), longs: longs.map((p) => ({ ...p })), shorts: shorts.map((p) => ({ ...p })), window: book?.window, freq: book?.freq, topK: book?.topK };
+    const next = normalizeSnapshots([...saved.filter((s) => !(a.replace && s.id === sameDay?.id)), snap]);
+    const kept = next.find((s) => s.id === snap.id);
+    if (!kept) throw new Error("the snapshot didn't pass the page's own check: nothing was saved");
+    need(await api.post(path, { value: sortSnapshots(next) }), "saving the snapshot");
+    return {
+      saved: true, id: kept.id, date, longs: kept.longs.length, shorts: kept.shorts.length, ...(kept.note ? { note: kept.note } : {}),
+      ...(sameDay ? { [a.replace ? "replaced" : "kept_beside"]: { id: sameDay.id, ...(sameDay.note ? { note: sameDay.note } : {}) } } : {}),
+      snapshots_now: next.length,
+    };
+  }), true);
+
+  tool("set_tag", {
+    title: "Tag names",
+    description: [
+      "Put one of your own tags on names, as typing a value into a tag column on the Universe page does: `column` is the column's name (tags lists them), `value` the tag (60 characters at most; an empty value clears it), `tickers` the names.",
+      "A value is saved under the company's own key, its Global Universe row id or else its workbook ticker, and a copy under another spelling of the same company is cleared, as the page does. `create_column: true` makes the column when there is none of that name. The built-in Book column can't be written.",
+      "Say which names get which tag before calling this.",
+    ].join(" "),
+    inputSchema: {
+      column: z.string().min(1).max(40), value: z.string().max(60), tickers: z.array(z.string()).min(1).max(2000), create_column: z.boolean().default(false),
+    },
+    annotations: { ...CHANGES, title: "Tag names" },
+  }, (async (a: { column: string; value: string; tickers: string[]; create_column: boolean }) => {
+    // lib/tickerTags clean(): control characters and runs of white space become one space.
+    const clean = (v: string, max: number) => v.replace(/[\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+    const name = clean(a.column, 40), value = clean(a.value, 60);
+    if (!name) throw new Error("the column needs a name");
+    // The Book column is built in (lib/bookStore): its values are the Book's sides, not stored tags.
+    if (same(name, "Book")) throw new Error("the Book column is built from the Book itself: edit_list changes the Book, and a tag column needs another name");
+    const store = need(await api.get("/api/ticker-labels"), "the tags") as { columns?: { id: string; name: string }[]; values?: Record<string, Record<string, string>> };
+    let col = (store.columns ?? []).find((c) => same(c.name, name));
+    let made = false;
+    if (!col) {
+      if (!a.create_column) throw new Error(`no tag column "${name}" (there are: ${(store.columns ?? []).map((c) => c.name).join(", ") || "none"}): pass create_column: true to make it`);
+      if (!value) throw new Error(`no tag column "${name}": there is nothing to clear`);
+      col = { id: newId("c"), name };
+      need(await api.post("/api/ticker-labels/columns", { id: col.id, name }), "making the column");
+      made = true;
+    }
+    // The company's key (lib/tickerTagsCore tagKeysBy): its Global row id when the Global file lists it.
+    const live = need(await api.get("/api/global-universe/live", JOB_CALL_MS), "the global universe");
+    const index = tagKeyIndex((live.records ?? live.rows ?? []) as { ticker?: unknown; fdsTicker?: unknown }[]);
+    const held = { ...(store.values?.[col.id] ?? {}) };
+    const set: string[] = [], clear: string[] = [], unchanged: string[] = [], refused: string[] = [];
+    for (const t of [...new Set(a.tickers.map(upper).filter(Boolean))]) {
+      const [key, ...others] = tagKeysBy(index, t);
+      if (!key || !TAG_KEY_RE.test(key)) { refused.push(t); continue; }
+      for (const alt of others) if (held[alt] !== undefined && TAG_KEY_RE.test(alt)) { delete held[alt]; clear.push(alt); }
+      if (value) { if (held[key] === value) unchanged.push(t); else { held[key] = value; set.push(key); } }
+      else if (held[key] !== undefined) { delete held[key]; clear.push(key); }
+      else unchanged.push(t);
+    }
+    // One key is the page's single upsert, several its bulk one; clears first, as the page sends them.
+    const send = async (keys: string[], val: string) => {
+      if (!keys.length) return;
+      need(keys.length === 1 ? await api.post("/api/ticker-labels/values", { column: col!.id, key: keys[0], value: val }) : await api.post("/api/ticker-labels/values/_bulk", { column: col!.id, keys, value: val }), "saving the tag");
+    };
+    await send(clear, "");
+    await send(set, value);
+    return {
+      column: col.name, ...(made ? { column_made: true } : {}), ...(value ? { value, tagged: set } : { cleared: clear }),
+      ...(value && clear.length ? { cleared_other_spellings: clear } : {}), ...(unchanged.length ? { unchanged } : {}), ...(refused.length ? { not_a_key_the_site_takes: refused } : {}),
+      names_with_this_tag_now: Object.keys(held).length,
+    };
+  }), true);
+
+  const CLASS_FIELDS = ["economy", "sector", "subsector", "industryGroup", "industry", "subindustry"] as const;
+  tool("set_classification", {
+    title: "Reclassify a workbook name",
+    description: [
+      "Change how one workbook name is classified, as editing it on the Universe page does: any of `subindustry`, `industry`, `industry_group`, `subsector`, `sector`, `economy`. The change is yours (the workbook's own classification is kept underneath) and moves the name into that group on every page and in every tool that ranks or groups names: valuation_snapshot's peers, relative_value, breadth.",
+      "A field set back to the workbook's own value is no longer a change. `reset: true` drops every change of yours for the name. Workbook names only: a name off the workbook is reclassified on the Universe page. Say what the name moves from and to before calling this.",
+    ].join(" "),
+    inputSchema: {
+      ticker: z.string().min(1).max(40), subindustry: z.string().max(120).optional(), industry: z.string().max(120).optional(), industry_group: z.string().max(120).optional(),
+      subsector: z.string().max(120).optional(), sector: z.string().max(120).optional(), economy: z.string().max(120).optional(), reset: z.boolean().default(false),
+    },
+    annotations: { ...CHANGES, title: "Reclassify a workbook name" },
+  }, (async (a: { ticker: string; subindustry?: string; industry?: string; industry_group?: string; subsector?: string; sector?: string; economy?: string; reset: boolean }) => {
+    const t = upper(a.ticker);
+    // /api/tickers is the workbook as uploaded: the baseline a change is measured against.
+    const raw = ((need(await api.get("/api/tickers"), "the workbook's names") ?? []) as Record<string, any>[]).find((n) => upper(String(n.ticker)) === t);
+    if (!raw) throw new Error(`${t} isn't a workbook name: a name off the workbook is reclassified on the Universe page`);
+    const all = (need(await api.get("/api/classification-overrides"), "the classification overrides")?.overrides ?? {}) as Record<string, Record<string, string>>;
+    const mine = { ...(all[raw.ticker] ?? all[t] ?? {}) };
+    const asked: Record<string, string | undefined> = { economy: a.economy, sector: a.sector, subsector: a.subsector, industryGroup: a.industry_group, industry: a.industry, subindustry: a.subindustry };
+    const given = CLASS_FIELDS.filter((f) => asked[f] !== undefined);
+    if (a.reset === (given.length > 0)) throw new Error("give the fields to change, or reset: true, one of the two");
+    const shown = (o: Record<string, string>) => Object.fromEntries(CLASS_FIELDS.map((f) => [f, o[f] || raw[f] || null]));
+    const base = `/api/classification-overrides/${seg(t)}`;
+    const next: Record<string, string> = a.reset ? {} : { ...mine };
+    for (const f of given) {
+      const v = asked[f]!.trim();
+      // Empty, or the workbook's own value: not a change (the route keeps only non-empty fields).
+      if (!v || v === (raw[f] ?? "")) delete next[f];
+      else next[f] = v;
+    }
+    const changed = JSON.stringify(shown(mine)) !== JSON.stringify(shown(next)) || Object.keys(mine).length !== Object.keys(next).length;
+    if (!changed) return { ticker: t, changed: false, classification: shown(mine), your_changes: mine };
+    // The page posts the name's whole record, or the delete when none is left (lib/reclassificationOverrides).
+    need(Object.keys(next).length ? await api.post(base, { overrides: next }) : await api.post(`${base}/delete`, {}), "saving the classification");
+    return { ticker: t, changed: true, was: shown(mine), now: shown(next), your_changes: next, ...(Object.keys(next).length ? {} : { note: "back to the workbook's own classification" }) };
+  }), true);
+
+  tool("add_chart_note", {
+    title: "Add a note to a chart",
+    description: "Pin a dated note to a stock's chart, as adding an annotation on Charts does: `ticker`, the `date` it marks, and the `text`. `color` is a hex colour (amber unless given). A note with the same text on the same day isn't added twice. Notes are edited and deleted on the chart. Say what the note says before calling this.",
+    inputSchema: { ticker: z.string().min(1).max(40), date: DAY_ARG, text: z.string().min(1).max(500), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional() },
+    annotations: { ...CHANGES, title: "Add a note to a chart" },
+  }, (async (a: { ticker: string; date: string; text: string; color?: string }) => {
+    const t = upper(a.ticker), text = a.text.trim();
+    if (!okTicker(t)) throw new Error(`"${a.ticker}" isn't a ticker`);
+    if (!text) throw new Error("the note needs some text");
+    if ((await chartable([t])).unknown.length) throw new Error(`the site doesn't know ${t}: search_symbols finds its spelling`);
+    const have = (need(await api.get(`/api/annotations?ticker=${seg(t)}`), "the chart's notes") ?? []) as { id: number; date: string; text: string }[];
+    const twin = have.find((n) => n.date === a.date && n.text.trim() === text);
+    if (twin) return { saved: false, already_there: { id: twin.id, ticker: t, date: twin.date }, notes_on_this_chart: have.length };
+    // ChartArea's own body: the ticker, the day, the text and a colour (its default amber).
+    const made = need(await api.post("/api/annotations", { ticker: t, date: a.date, text, color: a.color ?? "#f59e0b" }), "saving the note") as { id?: number };
+    return { saved: true, id: made?.id ?? null, ticker: t, date: a.date, text, notes_on_this_chart: have.length + 1, ...chartUrl(d, t) };
+  }), true);
+
+  tool("save_scan_setup", {
+    title: "Save a Scanner template",
+    description: [
+      "Save a set of tests as a Scanner template, as the Scanner's own \"Save template\" does: the tests, their AND/OR, the timeframe and the look-back, to load again from its \"Load template…\" menu. A template holds no list of names: it is the question, to run on any list.",
+      "Tests are engine comparisons, as screen takes them, and are read by the engine first: one it can't read is refused. A template of that name is kept unless `replace: true`. The Scanner's saved presets (a scan with its list) and multi-timeframe setups are saved on the site.",
+    ].join(" "),
+    inputSchema: {
+      name: z.string().min(1).max(80), conditions: z.array(z.string().min(1).max(300)).min(1).max(30), logic: z.enum(["AND", "OR"]).default("AND"), timeframe: TF.default("daily"),
+      lookback_bars: z.number().int().min(0).max(100).default(0), replace: z.boolean().default(false),
+    },
+    annotations: { ...CHANGES, title: "Save a Scanner template" },
+  }, (async (a: { name: string; conditions: string[]; logic: "AND" | "OR"; timeframe: "hourly" | "daily" | "weekly" | "monthly"; lookback_bars: number; replace: boolean }) => {
+    const name = a.name.trim(), conditions = a.conditions.map((c) => c.trim()), timeframe = SCAN_TF[a.timeframe];
+    if (!name) throw new Error("the template needs a name");
+    const have = await sa<{ name: string; savedAt?: string }[]>(api, "scanner-template-actions", "listScannerTemplates", []);
+    const twin = have.find((x) => same(x.name, name));
+    if (twin && !a.replace) return { saved: false, already_there: { name: twin.name, saved_at: twin.savedAt ?? null }, note: "a template of this name exists: pick another name, or pass replace: true" };
+    await readable((await workbook(api)).slice(0, 5).map((n) => upper(n.ticker)), conditions, a.logic, timeframe);
+    // The Scanner page's own object (app/scanner/page.tsx handleSaveTemplate), one flat list of tests.
+    const template = { kind: "template", name: twin?.name ?? name, conditions, combinationLogic: a.logic, enableMixedTimeframe: false, timeframeGroups: [], interGroupLogic: "AND", timeframe, lookbackDays: a.lookback_bars, savedAt: new Date().toISOString() };
+    await sa<void>(api, "scanner-template-actions", "saveScannerTemplate", [template]);
+    return { saved: true, name: template.name, ...(twin ? { replaced: true } : {}), tests: conditions.length, logic: a.logic, timeframe: a.timeframe, templates_now: have.length + (twin ? 0 : 1) };
+  }), true);
+
+  tool("save_ranking_template", {
+    title: "Save a ranking template",
+    description: [
+      "Save a set of metrics as a template on the Ranking page, as its own \"Save template\" does: `label`, and the `metrics` it ranks on (exact names from list_metrics). `lower_is_better` names the metrics where a low value ranks first (a multiple); the rest rank high first. `weights` gives a metric a relative weight in the composite (equal unless given).",
+      "`revisions_metric` also turns on the estimate-revision columns for that series. A template of that label isn't saved twice. Templates are deleted on the Ranking page. The Stock Screener's presets are saved on its own page.",
+    ].join(" "),
+    inputSchema: {
+      label: z.string().min(1).max(80), metrics: z.array(z.string().min(1).max(80)).min(1).max(40), lower_is_better: z.array(z.string().max(80)).max(40).optional(),
+      weights: z.record(z.string(), z.number().positive().max(1000)).optional(), revisions_metric: z.string().max(80).optional(),
+    },
+    annotations: { ...CHANGES, title: "Save a ranking template" },
+  }, (async (a: { label: string; metrics: string[]; lower_is_better?: string[]; weights?: Record<string, number>; revisions_metric?: string }) => {
+    const label = a.label.trim(), metrics = [...new Set(a.metrics.map((m) => m.trim()))];
+    if (!label) throw new Error("the template needs a label");
+    const known = new Set((await workbook(api)).flatMap((n) => n.metrics ?? []));
+    const named = [...metrics, ...(a.lower_is_better ?? []), ...Object.keys(a.weights ?? {}), ...(a.revisions_metric ? [a.revisions_metric] : [])].map((m) => m.trim());
+    const unknown = [...new Set(named.filter((m) => !known.has(m)))];
+    if (unknown.length) throw new Error(`not a metric the workbook stores: ${unknown.join(", ")} (list_metrics has the exact names)`);
+    const outside = [...(a.lower_is_better ?? []), ...Object.keys(a.weights ?? {})].map((m) => m.trim()).filter((m) => !metrics.includes(m));
+    if (outside.length) throw new Error(`a direction or a weight for a metric the template doesn't rank on: ${[...new Set(outside)].join(", ")}`);
+    const have = (need(await api.get("/api/ranking-templates"), "the ranking templates") ?? []) as { id: number; label: string }[];
+    const twin = have.find((x) => same(x.label, label));
+    if (twin) return { saved: false, already_there: { id: twin.id, label: twin.label }, note: "a template of this label exists: pick another label, or delete that one on the Ranking page first" };
+    const low = new Set((a.lower_is_better ?? []).map((m) => m.trim()));
+    // The page's own body (pages/Ranking.tsx handleSaveTemplate): only the metrics read lower-is-better (−1), and only
+    // the weights that aren't 1; the rest are the page's defaults when it loads the template.
+    const directions = Object.fromEntries(metrics.filter((m) => low.has(m)).map((m) => [m, -1]));
+    const weights = Object.fromEntries(Object.entries(a.weights ?? {}).map(([m, w]) => [m.trim(), w] as const).filter(([, w]) => w !== 1));
+    const made = need(await api.post("/api/ranking-templates", {
+      label, metrics, showRevisions: !!a.revisions_metric, revMetric: a.revisions_metric?.trim() || undefined,
+      metricWeights: Object.keys(weights).length ? weights : undefined, metricDirections: Object.keys(directions).length ? directions : undefined,
+    }), "saving the template") as { id?: number };
+    return { saved: true, id: made?.id ?? null, label, metrics, lower_is_better: metrics.filter((m) => low.has(m)), ...(Object.keys(weights).length ? { weights } : {}), ...(a.revisions_metric ? { revisions_metric: a.revisions_metric.trim() } : {}), templates_now: have.length + 1 };
+  }), true);
+
+  tool("log_setup", {
+    title: "Start a Setups log",
+    description: [
+      "Start a Setups log on a group, as the Setups page's own \"Log this\" does: from now on the site writes down the pairs model's ranking and calls for these names at every month-end, before the result is known, with the page's default settings (setups_log reads what it wrote).",
+      "The group is `tickers` or a saved `list`, 3 to 300 names. A log that is already running on the same names and settings is answered, not started twice. A log is paused, renamed or deleted on the site. Say which names it will follow before calling this.",
+    ].join(" "),
+    inputSchema: { name: z.string().max(120).optional(), tickers: z.array(z.string()).max(300).optional(), list: z.string().max(120).optional() },
+    annotations: { ...CHANGES, title: "Start a Setups log" },
+  }, (async (a: { name?: string; tickers?: string[]; list?: string }) => {
+    if (!!a.list === !!a.tickers?.length) throw new Error("give tickers or a saved list, one of the two");
+    const names = [...new Set((a.list ? (await k.basket(api, a.list)).tickers : a.tickers!.map(upper)).filter(okTicker))];
+    const { ok, unknown } = await chartable(names);
+    if (unknown.length) throw new Error(`the site doesn't know ${unknown.slice(0, 20).join(", ")}: search_symbols finds the spellings`);
+    // The route normalises the spec (3 to 300 names, the page's default settings) and answers a running twin.
+    const r = need(await api.post("/api/setups-log", { ...(a.name?.trim() ? { name: a.name.trim() } : {}), spec: { legs: ok } }), "starting the log") as { log?: Record<string, any>; existing?: boolean; state?: Record<string, any> };
+    if (!r.log) throw new Error("the site didn't answer with the log");
+    return {
+      started: !r.existing, ...(r.existing ? { already_running: true } : {}), id: r.log.id, name: r.log.name, names: r.log.spec?.legs?.length ?? ok.length, settings: r.log.spec?.settings ?? null,
+      since: r.log.startFrom ?? null, next_month_end: r.state?.nextMonthEnd ?? null,
+    };
+  }), true);
+
+  tool("exclude_names", {
+    title: "Hide names from the lists",
+    description: [
+      "Hide names from the site's lists, or put them back, as the Universe page's own hide does: a hidden name is left out of the pickers, screens and group pages until it is restored, and nothing about it is deleted. `universe` is the workbook's names or the Global Universe's (there a name is its row id, which isn't always its price symbol).",
+      "`hide` and `restore` are the names. Say which names will be hidden or restored before calling this.",
+    ].join(" "),
+    inputSchema: { universe: z.enum(["workbook", "global"]).default("workbook"), hide: z.array(z.string()).max(2000).optional(), restore: z.array(z.string()).max(2000).optional() },
+    annotations: { ...CHANGES, title: "Hide names from the lists" },
+  }, (async (a: { universe: "workbook" | "global"; hide?: string[]; restore?: string[] }) => {
+    const list = (xs?: string[]) => [...new Set((xs ?? []).map(upper).filter(okTicker))];
+    const hide = list(a.hide), restore = list(a.restore);
+    if (!hide.length && !restore.length) throw new Error("give names to hide, to restore, or both");
+    const both = hide.filter((t) => restore.includes(t));
+    if (both.length) throw new Error(`asked to hide and to restore ${both.join(", ")}`);
+    const base = `/api/excluded-tickers/${a.universe}`;
+    const before = new Set(((need(await api.get(base), "the hidden names")?.tickers ?? []) as string[]).map(upper));
+    if (a.universe === "workbook" && hide.length) {
+      const have = new Set((await workbook(api)).map((n) => upper(n.ticker)));
+      const not = hide.filter((t) => !have.has(t));
+      if (not.length) throw new Error(`not a workbook name: ${not.join(", ")}`);
+    }
+    const adding = hide.filter((t) => !before.has(t)), back = restore.filter((t) => before.has(t));
+    // lib/excludedTickers: one name is its own route, several the bulk one; a restore is a route a name.
+    if (adding.length === 1) need(await api.post(`${base}/${seg(adding[0])}`, {}), "hiding the name");
+    else if (adding.length) need(await api.post(`${base}/_bulk`, { tickers: adding }), "hiding the names");
+    for (const t of back) need(await api.post(`${base}/${seg(t)}/delete`, {}), `restoring ${t}`);
+    const unchanged = [...hide.filter((t) => before.has(t)).map((t) => `${t}: already hidden`), ...restore.filter((t) => !before.has(t)).map((t) => `${t}: wasn't hidden`)];
+    return { universe: a.universe, hidden: adding, restored: back, ...(unchanged.length ? { unchanged } : {}), hidden_now: before.size + adding.length - back.length };
   }), true);
 }
