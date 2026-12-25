@@ -5,6 +5,7 @@ import { serveStatic } from "./static";
 import { installAuth } from "./auth";
 import { installOldSiteRedirects } from "./oldSiteRedirects";
 import { installPhoneAppRoutes } from "./phoneApp";
+import { installMcp, MCP_OPEN_PATHS } from "./mcp";
 import { createServer } from "http";
 import fs from "fs";
 import path from "path";
@@ -96,7 +97,10 @@ app.use((req, res, next) => {
 
 // Single-password login (server/auth.ts; on when the .env loaded above has
 // VIZ_LOGIN_HASH). After the body parsers, before every route and the client.
-installAuth(app, { log: (m) => log(m, "auth") });
+// The MCP connector's endpoints (server/mcp) pass the gate and check their own callers.
+const auth = installAuth(app, { log: (m) => log(m, "auth"), openPaths: MCP_OPEN_PATHS });
+// Claude's connector, POST /mcp (docs/mcp-connector.md): on with the login, for whom a signed-in person allowed.
+installMcp(app, { auth, port: parseInt(process.env.PORT || "5000", 10), log: (m) => log(m, "mcp") });
 // The alert app's old page addresses → the Stock Alerts section (P8 Step 4).
 installOldSiteRedirects(app);
 // The Stock Alerts phone app's short address, /app (docs/phone-app-plan.md).

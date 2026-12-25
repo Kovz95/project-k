@@ -16,6 +16,9 @@
 //   worker threads, scan prewarm) carry a per-process random token in
 //   `X-Viz-Internal` instead (internalHeaders()); it never leaves the process.
 // - Failed logins are limited per client address.
+// - The MCP connector (server/mcp, docs/mcp-connector.md) has its own gate: its endpoints are open paths here
+//   (`openPaths`), answer to a bearer token it issued, and it issues one only to a browser that is signed in
+//   (`loggedIn`). Its signing key comes from `keyFor`, so changing the password ends every connection too.
 
 import crypto from "node:crypto";
 import type { Express, NextFunction, Request, Response } from "express";
@@ -233,17 +236,29 @@ export interface AuthOptions {
   limiter?: LoginLimiter;
   /** Delay before answering a failed login (slows guessing). */
   failDelayMs?: number;
+  /** More paths that pass the gate without the session cookie: a module that checks its own callers (server/mcp). */
+  openPaths?: readonly string[];
+}
+
+/** What installAuth gives a module with a gate of its own (server/mcp). Without the login only `enabled: false`. */
+export interface InstalledAuth {
+  enabled: boolean;
+  /** Whether the request carries a valid session cookie. */
+  loggedIn?: (req: Request) => boolean;
+  /** A signing key for `label`, derived like the session's: a new password or session secret changes it. */
+  keyFor?: (label: string) => Buffer;
 }
 
 /**
  * Registers /healthz, /login, /logout, /api/auth/status and the gate. Call it
  * after the body parsers and before every other route or static handler.
  */
-export function installAuth(app: Express, opts: AuthOptions = {}): { enabled: boolean } {
+export function installAuth(app: Express, opts: AuthOptions = {}): InstalledAuth {
   const env = opts.env ?? process.env;
   const log = opts.log ?? ((m: string) => console.log(`[auth] ${m}`));
   const limiter = opts.limiter ?? new LoginLimiter();
   const failDelayMs = opts.failDelayMs ?? 400;
+  const openPaths = new Set([...OPEN_PATHS, ...(opts.openPaths ?? [])]);
   internalToken();
 
   app.get("/healthz", (_req, res) => {
@@ -311,7 +326,7 @@ export function installAuth(app: Express, opts: AuthOptions = {}): { enabled: bo
   });
 
   app.use((req: Request, res: Response, next: NextFunction) => {
-    if (OPEN_PATHS.has(req.path) || isInternal(req)) return next();
+    if (openPaths.has(req.path) || isInternal(req)) return next();
     const token = readCookie(req.headers.cookie, SESSION_COOKIE);
     if (verifySession(key, token)) {
       // In use: keep it signed in (the phone app stays signed in while used).
@@ -331,5 +346,9 @@ export function installAuth(app: Express, opts: AuthOptions = {}): { enabled: bo
   });
 
   log("login is ON");
-  return { enabled: true };
+  return {
+    enabled: true,
+    loggedIn,
+    keyFor: (label: string) => crypto.createHmac("sha256", secret).update(`${label}:${loginHash}`).digest(),
+  };
 }
