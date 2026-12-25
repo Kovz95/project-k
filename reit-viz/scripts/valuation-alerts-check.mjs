@@ -47,7 +47,7 @@ if (status.status !== 200 || !status.body) { bad("the sender answers", `HTTP ${s
 const s = status.body;
 const lr = s.lastRun;
 console.log(`  mode ${s.mode}, scheduled ${s.scheduled}, names the alert app has ${s.sentNames}, workbook names the store lacks ${s.noStore}`);
-if (lr) console.log(`  last run ${lr.at}: ok ${lr.ok}, ${lr.names} names, ${lr.keys} series, sent ${lr.sent}, removed ${lr.removed}, refused ${lr.refused ?? 0}, ${Math.round(lr.tookMs / 1000)} s`);
+if (lr) console.log(`  last run ${lr.at}: ok ${lr.ok}, ${lr.names} names, ${lr.keys} series, sent ${lr.sent}, removed ${lr.removed}, refused ${lr.refused ?? 0}, a roll's day sent ahead for ${lr.ahead ?? 0}, ${Math.round(lr.tookMs / 1000)} s`);
 if (lr?.ok) ok("the last send went through"); else bad("the last send went through", lr ? numbersOf(String(lr.message)) : "no run yet");
 if ((lr?.refused ?? 0) === 0) ok("the alert app refused no name"); else bad("the alert app refused no name", `${lr.refused}`);
 if (s.sentNames > 0 && s.sentNames === lr?.names) ok("every name with valuations is at the alert app", `${s.sentNames}`);

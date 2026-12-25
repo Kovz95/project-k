@@ -589,7 +589,17 @@ With L5 and V4 live, every step of this plan is done.
 ## 6. What can go wrong
 
 - **A roll or upload day.** The alert run before viz's next send reads the old estimate: the US run at 21:40 comes before
-  22:15. V2's check measures how often. If it matters, viz sends the roll day ahead of time.
+  22:15.
+  - An upload changes every name's estimates, as it changes viz's pages: the alerts read the new ones from the send
+    after it.
+  - A roll was the gap: one evening a year per name, about 5% off on FY1 (a threshold alert a day late, a cross at the
+    roll missed), mostly late January to March.
+  - **Done 2026-12-25:** viz sends the roll's day ahead.
+    - Once a roll is due on the next session, by the price update's own rule, that day goes with each FY1 key on its
+      FY2 key's figure.
+    - The earnings store reads the last three days every hour, so a report's results are in before the alert run.
+    - The engine reads the day by its date (`TestValuationDaySentAhead`).
+    - The check reads such a day with the held bars.
 - **The five names with a step.** k carries the level, and the check covers every day.
 - **Webhooks are secrets.** No workflow prints one, and the import leaves them in the alert database.
 - **A save while the alert stack is down.** The list is marked "not yet in the alert app" until the next write gets

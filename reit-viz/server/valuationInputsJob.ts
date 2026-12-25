@@ -1,15 +1,17 @@
 // When viz sends its valuations to the alert engine (server/valuationInputs.ts), and the status route. Production
-// only, unless VALUATION_INPUTS=1: a run 5 minutes after start, then whenever the price update has run again or the
-// data changed (an upload, a decision: both rerun the price update), checked every 5 minutes.
+// only, unless VALUATION_INPUTS=1: a run 5 minutes after start, then whenever the price update has run again, the
+// data changed (an upload, a decision: both rerun the price update) or the earnings reports did (a roll may be due:
+// server/earningsLast.ts reads the last days every hour), checked every 5 minutes.
 import fs from "fs";
 import path from "path";
 import type { Express } from "express";
 import { getActiveMode, modeDataDir } from "./dataMode";
+import { earningsLastStamp, reportsByTicker } from "./earningsLast";
 import { priceExtensionSettled, readExtensionState } from "./priceExtension";
 import { workbookStoreBars } from "./bars";
 import {
   compareSeries, comparePairSeries, createValuationSender, newCounts, newPairCounts, pairSample, readNames, readValuationState, sharedKeys,
-  type NameRead,
+  type NameRead, type RollInputs,
 } from "./valuationInputs";
 
 const CHECK_MS = 5 * 60_000;
@@ -17,11 +19,20 @@ const CHECK_MS = 5 * 60_000;
 const PAIRS_CHECKED = 40;
 const PAIRS_BUDGET_MS = 4 * 60_000;
 
-/** What the figures are read from: the axis, the price update's last run and the copy's newest sync. */
+/** What the figures are read from: the axis, the price update's last run, the copy's newest sync, and the earnings
+ *  reports (a roll due on the next session is sent ahead). */
 function stampOf(dir: string): string {
   const mt = (f: string) => { try { return String(fs.statSync(path.join(dir, f)).mtimeMs); } catch { return "-"; } };
   const st = readExtensionState(dir);
-  return [mt("dates.json"), st.appliedAt ?? "-", st.lastRun?.at ?? "-", st.workbook?.checkedAt ?? "-"].join("|");
+  return [mt("dates.json"), st.appliedAt ?? "-", st.lastRun?.at ?? "-", st.workbook?.checkedAt ?? "-", earningsLastStamp()].join("|");
+}
+
+/** What a fiscal-year roll needs (rollAheadDay): the price update's workbook days and the rolls it applied, and each
+ *  name's recent reports. None while the price update has no state. */
+function rollsOf(dir: string): RollInputs | null {
+  const st = readExtensionState(dir);
+  if (!(st.workbookLen && st.workbookLen > 0)) return null;
+  return { workbookLen: st.workbookLen, rolled: st.rolled ?? {}, reports: reportsByTicker(dir), today: new Date().toISOString().slice(0, 10) };
 }
 
 export function registerValuationInputs(app: Express, schedule: boolean): void {
@@ -37,6 +48,7 @@ export function registerValuationInputs(app: Express, schedule: boolean): void {
       const st = readExtensionState(dir);
       return st.state === "extended" ? st.workbookLastDate : undefined;
     },
+    rolls: rollsOf,
     settled: () => priceExtensionSettled(),
     put: async (names, removeTickers) => {
       const { priceClient } = await import("./stockAlerts/channel");
@@ -70,6 +82,7 @@ export function registerValuationInputs(app: Express, schedule: boolean): void {
         return { synced: r.synced, bars };
       },
       workbookLastDate: (d: string) => { const st = readExtensionState(d); return st.state === "extended" ? st.workbookLastDate : undefined; },
+      rolls: rollsOf,
     };
     return { closes, deps };
   };
