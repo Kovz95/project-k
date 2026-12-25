@@ -606,6 +606,24 @@ const CURATED_LIBRARY: { group: string; indicators: CuratedEntry[] }[] = [
         ],
       },
       {
+        key: "valuation",
+        description: "A workbook name's valuation series, as viz shows it: P/FFO (FY1), a dividend yield, P / NAV and the rest of the series that move with the close (the workbook's names only; not on pairs or hourly bars). viz sends the alert engine each day's held figure (the estimate per share), and the engine works the series out on its own bars from the close, so after viz's last day it moves with the price on the held estimates, as viz's daily update does. A message names the day the estimates are from. A name without the series, or whose figures stopped coming for a week, reads no data: nothing is made up. Its own history is 1, 3 or 5 years of the alert's bars.",
+        signals: [
+          { value: "val_above", label: "Above a Value", example: "valuation(key='p_ffo_fy1')[-1] > 15" },
+          { value: "val_below", label: "Below a Value", example: "valuation(key='p_ffo_fy1')[-1] < 12" },
+          { value: "val_cross_above", label: "Crosses Above a Value", example: "(valuation(key='p_ffo_fy1')[-1] > 15) and (valuation(key='p_ffo_fy1')[-2] <= 15)" },
+          { value: "val_cross_below", label: "Crosses Below a Value", example: "(valuation(key='p_ffo_fy1')[-1] < 12) and (valuation(key='p_ffo_fy1')[-2] >= 12)" },
+          { value: "val_above_avg", label: "Above Its Own Average", example: "valuation(key='p_ffo_fy1')[-1] > sma(period=200, input=valuation(key='p_ffo_fy1'))[-1]" },
+          { value: "val_below_avg", label: "Below Its Own Average", example: "valuation(key='p_ffo_fy1')[-1] < sma(period=200, input=valuation(key='p_ffo_fy1'))[-1]" },
+          { value: "val_z_above", label: "Z-score in Its Own History Above", example: "zscore(input=valuation(key='p_ffo_fy1'), lookback=756)[-1] > 2" },
+          { value: "val_z_below", label: "Z-score in Its Own History Below", example: "zscore(input=valuation(key='p_ffo_fy1'), lookback=756)[-1] < -2" },
+          { value: "val_pctile_above", label: "Percentile in Its Own History Above", example: "percent_rank(input=valuation(key='p_ffo_fy1'), timeperiod=756)[-1] > 80" },
+          { value: "val_pctile_below", label: "Percentile in Its Own History Below", example: "percent_rank(input=valuation(key='p_ffo_fy1'), timeperiod=756)[-1] < 20" },
+          { value: "val_change_above", label: "% Change Over N Bars Above", example: "roc(input=valuation(key='p_ffo_fy1'), timeperiod=20)[-1] > 10" },
+          { value: "val_change_below", label: "% Change Over N Bars Below", example: "roc(input=valuation(key='p_ffo_fy1'), timeperiod=20)[-1] < -10" },
+        ],
+      },
+      {
         key: "harsi_mtf",
         description: "Charts' HARSI MTF Deciles in its Own history mode: each day's HARSI RSI ranked against every value the stock's RSI has had since its first bar, ties counted half, as a decile from 1 (its lowest tenth) to 10 (its highest). Or the last completed week's RSI, each day reading the week before its own. The rank needs Min history values first, and reads the name's whole stored history, as Charts draws it. Its Fixed RSI bands mode is the HARSI RSI's level (HARSI).",
         signals: [

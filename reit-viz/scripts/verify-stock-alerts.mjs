@@ -133,6 +133,8 @@ const READ_ACTIONS = new Set([
   "discord-hourly-actions.resolveMonthlyChannelForTicker",
   "discord-custom-actions.listCustomDiscordChannels",
   "discord-ticker-actions.listTickerDiscordChannels",
+  "valuation-actions.getValuationKeys",
+  "valuation-actions.getWorkbookValuations",
 ]);
 
 // viz's own reads that take a list in a body: daily prices, for Direction Ranks' charts.
@@ -1411,6 +1413,133 @@ try {
       check("Direction Ranks: Pairs opens with at most 3 pairs per stock", pairsReady && perStock <= 3, `${perStock}`);
     }
     await page.evaluate(() => ["stock-alerts:signal-performance:v1", "stock-alerts:direction:v1"].forEach((k) => localStorage.removeItem(k)));
+  }
+
+  // ── Valuation conditions (docs/valuation-alerts-and-lists-plan.md V3: viz-only, read-only) ──
+  // Add Alert's Valuation category on a workbook name: the builder writes valuation(key='…') and the blocked save
+  // carries it. The Scanner with one valuation condition on some workbook names and one name outside the workbook,
+  // which is listed as not checked, never as a match or a miss. No names are printed (the log is public).
+  {
+    const wv = await callRead("valuation-actions", "getWorkbookValuations", []).catch((e) => ({ error: e.message }));
+    check(
+      "Valuations: the workbook's names and the series they hold",
+      !wv.error && !wv.reason && wv.names > 0 && wv.symbols.length > 0 && wv.keys.length > 0 && wv.keys.every((k) => /^[a-z0-9_]+$/.test(k.key) && !!k.label),
+      wv.error ?? wv.reason ?? `${wv.names} names, ${wv.symbols.length} symbols, ${wv.keys.length} series`,
+    );
+    const sym = wv.symbols?.[0];
+    const outsider = ["AAPL", "MSFT", "NVDA"].find((t) => !wv.symbols?.includes(t));
+    if (!wv.error && sym && outsider) {
+      const keys = await callRead("valuation-actions", "getValuationKeys", [sym]).catch((e) => ({ error: e.message }));
+      const none = await callRead("valuation-actions", "getValuationKeys", [outsider]).catch((e) => ({ error: e.message }));
+      check("Valuations: a workbook name's series, and none outside the workbook, with why", !keys.error && keys.keys.length > 0 && !!keys.ticker && !none.error && none.keys.length === 0 && /^valuations are the workbook's \d+ names$/.test(none.reason ?? ""), keys.error ?? none.error ?? `${keys.keys.length} series; outside: ${none.reason}`);
+
+      // Add Alert: ?ticker= picks the name (AddAlertPrefill), the builder fills the row.
+      const VAL_ROW = /valuation\(key='[a-z0-9_]+'\)\[-1\] > 15/;
+      const addRoot = { h1: "Add Alert", up: 1 };
+      const pickValuation = seq(
+        clickText('button[role="combobox"]', "Price", { prefix: true }),
+        typeInto('input[placeholder="Click a group below, or type to search all"]', "Valuation"),
+        clickSel('[data-radix-popper-content-wrapper] button[data-value="valuation"]'),
+      );
+      await page.goto(vizUrl(`/alerts/add?ticker=${encodeURIComponent(sym)}`), { waitUntil: "domcontentloaded" });
+      const picked = await waitFor(page, async () => { const t = await textOf(page, addRoot); return t.includes(`Selected: ${sym} - `) && /Select a signal/.test(t); }, 90000, "add alert with a workbook name");
+      let row = false;
+      let rowErr = "";
+      if (picked) {
+        try {
+          await seq(
+            pickValuation,
+            clickText('button[role="combobox"]', "Select a signal", { prefix: true }),
+            clickText('[role="option"]', "Above a Value"),
+            typeInto('input[placeholder="e.g. 15"]', "15"),
+            clickText("button", "Add condition"),
+          )(page);
+          row = await waitFor(page, async () => VAL_ROW.test(await textOf(page, addRoot)), 30000, "valuation row");
+        } catch (e) {
+          rowErr = e.message;
+        }
+      }
+      check("Add Alert: a workbook name's Valuation row writes valuation(key='…')", picked && row, rowErr || (picked ? (row ? "" : "no row") : "the name wasn't picked"));
+      if (row) {
+        const before = vizSaves.length;
+        await clickText("button", "Add alert")(page).catch(() => {});
+        await waitFor(page, async () => vizSaves.length > before, 20000, "valuation save");
+        const b = vizSaves.length > before ? saveArg(vizSaves.at(-1), true) : null;
+        const sent = JSON.stringify(b?.conditions ?? {});
+        check("Add Alert: the save sends the valuation condition as written (blocked)", !!b && b.ticker === sym && VAL_ROW.test(sent), b ? (sent.match(/valuation\(key='[a-z0-9_]+'\)[^"]*/)?.[0] ?? "no valuation condition") : "no save");
+      }
+
+      // A name outside the workbook: the category says why, and nothing can be added.
+      await page.goto(vizUrl(`/alerts/add?ticker=${encodeURIComponent(outsider)}`), { waitUntil: "domcontentloaded" });
+      const pickedOut = await waitFor(page, async () => { const t = await textOf(page, addRoot); return t.includes(`Selected: ${outsider} - `) && /Select a signal/.test(t); }, 90000, "add alert outside the workbook");
+      let note = "";
+      if (pickedOut) {
+        try {
+          await seq(pickValuation, clickText('button[role="combobox"]', "Select a signal", { prefix: true }), clickText('[role="option"]', "Above a Value"))(page);
+          await waitFor(page, () => page.evaluate(() => !!document.querySelector('[data-testid="valuation-note"]')), 20000, "valuation note");
+          note = await page.evaluate(() => document.querySelector('[data-testid="valuation-note"]')?.textContent.trim() ?? "");
+        } catch (e) {
+          note = e.message;
+        }
+      }
+      const addOff = await page.evaluate(() => [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Add condition")?.disabled ?? null);
+      check("Add Alert: a name outside the workbook gets the note, and no valuation row", pickedOut && /valuations are the workbook's \d+ names/.test(note) && addOff === true, `${note || "no note"}; Add condition ${addOff ? "off" : "on"}`);
+
+      // The Scanner: some workbook names and the outsider, one valuation condition.
+      const scanSyms = [...wv.symbols.slice(0, 7), outsider];
+      const scanRoot = { h1: "Market Scanner", up: 2 };
+      await page.goto(vizUrl("/scanner?probe=valuation"), { waitUntil: "domcontentloaded" });
+      let scanned = await waitFor(page, async () => { const t = await textOf(page, scanRoot); return /Run Scan/.test(t) && /Select a signal/.test(t); }, 90000, "scanner");
+      let scanErr = "";
+      let cond = "";
+      if (scanned) {
+        try {
+          await seq(
+            clickText('button[role="combobox"]', "Filters & portfolio"),
+            clickText('[role="option"]', "Specific symbols"),
+            typeInto('textarea[placeholder^="…or paste symbols"]', scanSyms.join(", ")),
+          )(page);
+          if (!(await waitFor(page, async () => new RegExp(`${scanSyms.length} symbols to scan`).test(await textOf(page, scanRoot)), 30000, "symbols"))) throw new Error("the symbols weren't taken");
+          await seq(
+            pickValuation,
+            clickText('button[role="combobox"]', "Select a signal", { prefix: true }),
+            clickText('[role="option"]', "Above Its Own Average"),
+            clickText("button", "Add condition"),
+          )(page);
+          const AVG = /valuation\(key='([a-z0-9_]+)'\)\[-1\] > sma\(period=200, input=valuation\(key='\1'\)\)\[-1\]/;
+          if (!(await waitFor(page, async () => AVG.test(await textOf(page, scanRoot)), 30000, "valuation condition"))) throw new Error("no valuation condition");
+          cond = (await textOf(page, scanRoot)).match(AVG)[0];
+          await clickText("button", "Run Scan")(page);
+          scanned = await waitFor(page, async () => { const t = await textOf(page, scanRoot); return /Scan results \(\d+ match/.test(t) && !/Scanning/.test(t); }, 120000, "valuation scan");
+        } catch (e) {
+          scanErr = e.message;
+          scanned = false;
+        }
+      }
+      check("Scanner: a valuation condition scans the workbook's names", scanned, scanErr);
+      if (scanned) {
+        const shown = await page.evaluate(() => {
+          document.querySelector('[data-testid="scan-unchecked-which"]')?.click();
+          return { note: document.querySelector('[data-testid="scan-unchecked-note"]')?.textContent.replace(/\s+/g, " ").trim() ?? "" };
+        });
+        await sleep(300);
+        const list = await page.evaluate(() => [...document.querySelectorAll('[data-testid="scan-unchecked-list"] li')].map((li) => li.textContent.trim()));
+        const direct = await callRead("scanner-actions", "runScan", [{ timeframe: TIMEFRAME_DAILY, conditions: [cond], combinationLogic: "AND", tickers: scanSyms, lookbackDays: 0 }]).catch((e) => ({ error: e.message }));
+        const notChecked = shown.note.match(/^(\d+) of (\d+) names couldn't be checked/);
+        const outsiderListed = list.some((l) => l.startsWith(`${outsider}:`) && /not a workbook name/.test(l));
+        const matched = new Set((direct.data ?? []).map((m) => m.ticker));
+        check(
+          "Scanner: the name outside the workbook is listed as not checked, with why, and is no match",
+          !!notChecked && +notChecked[2] === scanSyms.length && outsiderListed && !matched.has(outsider),
+          `${notChecked ? `${notChecked[1]} of ${notChecked[2]} not checked` : "no note"}; the outsider ${outsiderListed ? "listed with why" : "not listed"}`,
+        );
+        check(
+          "Scanner: every name is checked or named with a reason (the engine's own count)",
+          !direct.error && direct.checked + direct.unchecked.length === scanSyms.length && direct.unchecked.every((u) => !!u.reason) && !!notChecked && +notChecked[1] === direct.unchecked.length,
+          direct.error ?? `${direct.checked} checked, ${direct.unchecked.length} not, ${matched.size} match`,
+        );
+      }
+    }
   }
 
   // ── Discord on/off (viz-only; read here, never pressed) ──

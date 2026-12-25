@@ -206,6 +206,33 @@ shared list for portfolios and baskets". This is the plan only: nothing in it is
 
 ### V3. Add Alert, the Scanner and the pages
 
+**As built (2026-12-24).** Where it differs from the plan below:
+- **What a name offers:** `vizActions/valuation-actions.ts` (`getValuationKeys(symbol)`, `getWorkbookValuations()`),
+  pure part `vizActions/valuation-keys.ts`. A workbook name is found by the copy of the store's symbol for its ticker
+  (`workbookStoreSymbols`, the rule V2 sends by), not `price-extension.json`; the first ticker (sorted) of a shared
+  listing answers, as V2 sends it. It offers the keys whose series hold a value, named as viz names them. A name V2
+  hasn't sent yet keeps its keys, with a note that an alert reads no data until it has.
+- **The forms** (`types.ts` `valuationExpression`, 12 signals in `conditionCatalog.ts`), with `V` = `valuation(key='K')`:
+  `V[-1] > X` / `< X`; crossing `(V[-1] > X) and (V[-2] <= X)` and the other way; `V[-1] > sma(period=N, input=V)[-1]`
+  (N = 200); `zscore(input=V, lookback=L)[-1] > 2` (< −2); `percent_rank(input=V, timeperiod=L)[-1] > 80` (< 20);
+  `roc(input=V, timeperiod=N)[-1] > 10` (< −10, N = 20). L is 1, 3 or 5 years in the alert's own bars: 252, 756, 1260
+  on daily, 52 a year weekly, 12 monthly. `ui_conditions_test.go` runs every form on bars with valuation inputs.
+- **The builder** (`viz/valuation/`): the series picker defaults to P/FFO (FY1) where the name has it. Nothing is added
+  without a series, or on hourly (a timeframe group's own timeframe counts), or for a ratio. The z-score switch is
+  off for the category.
+- **The Scanner** offers every key a workbook name holds. RunScan's `checked` / `unchecked` now reach the page: a note
+  says how many names couldn't be checked and lists them with the engine's reason (`viz/scan-unchecked.tsx`). For a
+  valuation scan, "Create alerts…" and the nightly scan alert leave those names out (`withoutUnchecked`).
+- **Open in Charts** opens the workbook ticker with each series as a metric pane under the price; a statistic over the
+  valuation (its z-score, average…) is named as not drawn. The Alert indicator refuses `valuation(` with
+  "drawn as the metric on Charts…", and never asks the server. The scan view keeps the engine's line (it is read on
+  the scan's bars, which carry the inputs) and says Charts draws it as the metric.
+- **Messages:** unchanged from V1 ("estimates as of D").
+- **Signal Performance:** nothing to do: fires are in `signal_fires` like any other.
+- **Checker:** a viz-only block (Add Alert on a workbook name and on one outside it, the Scanner on seven workbook
+  names and one outside). Tests: `valuation-conditions`, and cases in `scan-alerts`, `test-alert-adapters`,
+  `stock-alerts-crosslinks`, `alert-indicator` and `scan-presets`.
+
 - **Add Alert** gets a "Valuation" category, offered for a workbook name. For any other name it shows a note: "valuations
   are the workbook's 72 names".
   - The metric picker lists the keys the name has.

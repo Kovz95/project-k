@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"stockalert/indicator"
 )
@@ -70,6 +71,41 @@ var uiConditionsNeverHold = map[string]string{
 // Conditions allowed to hold on every bar checked, and why.
 var uiConditionsAlwaysHold = map[string]string{}
 
+// uiValuations attaches a workbook name's valuation inputs to each series, as the alert checker loads them
+// (indicator.AlignValuations), for the conditions that read valuation(): for each key a multiple, close ÷ k, where k
+// (the figure per share the workbook holds) is the previous quarter's (63 bars') mean close ÷ 15, so the multiple
+// moves with the close and steps each quarter as a workbook's estimates do.
+func uiValuations(series []*indicator.OHLCV, keys []string) []*indicator.OHLCV {
+	out := make([]*indicator.OHLCV, len(series))
+	for n, d := range series {
+		sent := &indicator.ValuationSent{EstimatesAsOf: "2026-09-30", Series: map[string]indicator.ValuationSeries{}}
+		for _, s := range d.DateStrings() {
+			day, err := time.Parse("2006-01-02", s[:10])
+			if err != nil {
+				panic(fmt.Sprintf("bar date %q: %v", s, err))
+			}
+			sent.Days = append(sent.Days, int32(day.Unix()/86400))
+		}
+		k := make([]float64, d.Len())
+		for i := range k {
+			from := max(i/63*63-63, 0)
+			to := max(from+63, i/63*63)
+			sum := 0.0
+			for _, c := range d.Close[from:min(to, d.Len())] {
+				sum += c
+			}
+			k[i] = sum / float64(min(to, d.Len())-from) / 15
+		}
+		for _, key := range keys {
+			sent.Series[key] = indicator.ValuationSeries{Kind: indicator.ValuationPerClose, K: k}
+		}
+		c := *d
+		c.Valuations = indicator.AlignValuations(sent, &c, "daily", nil)
+		out[n] = &c
+	}
+	return out
+}
+
 func TestUIConditionsEvaluateAndFire(t *testing.T) {
 	raw, err := os.ReadFile("testdata/ui_conditions.json")
 	if err != nil {
@@ -84,9 +120,12 @@ func TestUIConditionsEvaluateAndFire(t *testing.T) {
 	}
 	_, series := loadVizParity(t)
 	seen := map[string]bool{}
+	var keys []string
 	for _, c := range f.Conditions {
 		seen[c.ID] = true
+		keys = append(keys, ValuationKeys([]string{c.Expression})...)
 	}
+	valued := uiValuations(series, keys)
 	for _, list := range []map[string]string{uiConditionsRare, uiConditionsNeverHold, uiConditionsAlwaysHold} {
 		for id := range list {
 			if !seen[id] {
@@ -106,11 +145,16 @@ func TestUIConditionsEvaluateAndFire(t *testing.T) {
 			ev := NewEvaluator(indicator.NewDefaultRegistry())
 			for i := range jobs {
 				c := f.Conditions[i]
-				ends := uiConditionsEnds
+				ends, load, bars := uiConditionsEnds, uiConditionsLoad, series
 				if uiConditionsRare[c.ID] != "" {
 					ends = -1
 				}
-				held, checked, err := holdCount(ev, series, c.Expression, ends)
+				if ReadsValuation([]string{c.Expression}) {
+					// A valuation's own history is years of bars: the alert loads what the condition reads
+					// (RequiredBars), so each evaluation sees that many here.
+					load, bars = max(load, RequiredBars([]string{c.Expression}, "daily", 0)["daily"]), valued
+				}
+				held, checked, err := holdCount(ev, bars, c.Expression, ends, load)
 				line := c.ID + ": " + c.Expression
 				switch {
 				case err != nil:
@@ -155,18 +199,18 @@ func TestUIConditionsEvaluateAndFire(t *testing.T) {
 	report("conditions excused as never holding now hold: take them out of uiConditionsNeverHold", stale)
 }
 
-// holdCount evaluates expression with uiConditionsLoad bars up to each of the last
-// `ends` bars of each series (-1: every bar a full window reaches) and counts the
-// bars it held on. It stops at the first error.
-func holdCount(ev *Evaluator, series []*indicator.OHLCV, expression string, ends int) (held, checked int, err error) {
+// holdCount evaluates expression with `load` bars up to each of the last `ends`
+// bars of each series (-1, or more than a full window reaches: every bar a full
+// window reaches) and counts the bars it held on. It stops at the first error.
+func holdCount(ev *Evaluator, series []*indicator.OHLCV, expression string, ends, load int) (held, checked int, err error) {
 	for _, d := range series {
 		n := d.Len()
 		first := n - ends + 1
-		if ends < 0 {
-			first = uiConditionsLoad
+		if ends < 0 || first < load {
+			first = load
 		}
 		for end := first; end <= n; end++ {
-			got, err := ev.EvalCondition(window(d, end-uiConditionsLoad, end), expression, nil)
+			got, err := ev.EvalCondition(window(d, end-load, end), expression, nil)
 			if err != nil {
 				return held, checked, err
 			}

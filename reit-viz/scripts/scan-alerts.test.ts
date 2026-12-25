@@ -15,7 +15,9 @@ import {
   scanAlertRequests,
   scanAlertSpec,
   scanNeedsHourly,
+  scanReadsValuation,
   scanSummary,
+  withoutUnchecked,
   SCAN_ALERT_CAP,
   SCAN_ALERT_HOURLY_CAP,
   type ScanQuestion,
@@ -92,6 +94,24 @@ test("single names, everything scanned: every name once, with what the page knew
   assert.equal(r[0].stockName, "Apple Inc.");
   assert.equal(r[2].country, "GB");
   assert.ok(r.every((a) => a.triggerOnChange === false));
+});
+
+test("a valuation scan: its exact strings, and the names it couldn't check left out (valuation-alerts-and-lists-plan.md V3)", () => {
+  const val = "percent_rank(input=valuation(key='p_ffo_fy1'), timeperiod=756)[-1] < 20";
+  assert.equal(conditionEntryToExpression({ id: "v", category: "valuation", type: "val_pctile_below", params: { valKey: "p_ffo_fy1", valLookback: 756, valPctile: 20 } }), val);
+  const q: ScanQuestion = { ...flat, conditions: [val], groups: [{ timeframe: "1d", conditions: [val], logic: "AND" }] };
+  assert.equal(scanReadsValuation(q), true);
+  assert.equal(scanReadsValuation(flat), false);
+  const unchecked = [{ ticker: "aapl", reason: "condition 1: no valuations: not a workbook name" }];
+  const kept = withoutUnchecked(q, names, unchecked);
+  assert.deepEqual(kept.names.map((n) => n.ticker), ["MSFT", "SHEL.L"]);
+  assert.deepEqual(scanAlertRequests(q, kept, "all", [], { prefix: "P", triggerOnChange: false }).map((a) => [a.ticker, a.conditions]), [
+    ["MSFT", { condition_1: { conditions: [val], combination_logic: "AND" } }],
+    ["SHEL.L", { condition_1: { conditions: [val], combination_logic: "AND" } }],
+  ]);
+  // Any other scan keeps every name (a name with too few bars may have them tomorrow), and so do pairs (V4).
+  assert.equal(withoutUnchecked(flat, names, unchecked), names);
+  assert.equal(withoutUnchecked(q, pairs, unchecked), pairs);
 });
 
 test("pairs with timeframe groups: ratio alerts carrying the groups as the scan sent them", () => {

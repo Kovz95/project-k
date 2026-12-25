@@ -97,6 +97,7 @@ import {
 // The list picker (plan L4): viz's lists and the Book in place of the portfolio filter, as alert symbols.
 import { useListPortfolios } from "@/stock-alerts/viz/lists/lists-api";
 import { ListPicker } from "@/stock-alerts/viz/lists/ListPicker";
+import { ValuationOfferProvider, useNameValuationOffer } from "@/stock-alerts/viz/valuation/valuation-offer";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -696,7 +697,27 @@ function TestThisSetup() {
   );
 }
 
+/** The Valuation category's series (valuation-alerts-and-lists-plan.md V3): the one ticker's workbook name's, on the
+ *  alert's timeframe (a timeframe group sets its own). A ratio, a list of tickers or the filtered symbols get none. */
+function AddAlertValuationOffer({ children }: { children: React.ReactNode }) {
+  const ticker = useAtomValue(addAlertTickerAtom);
+  const isRatio = useAtomValue(addAlertIsRatioAtom);
+  const bulk = useAtomValue(addAlertBulkModeAtom);
+  const filtered = useAtomValue(addAlertApplyToFilteredAtom);
+  const timeframe = useAtomValue(addAlertTimeframeAtom);
+  const offer = useNameValuationOffer(ticker, { ratio: isRatio, many: bulk || filtered, timeframe });
+  return <ValuationOfferProvider offer={offer}>{children}</ValuationOfferProvider>;
+}
+
 function RightConditionsPanel() {
+  return (
+    <AddAlertValuationOffer>
+      <RightConditionsPanelBody />
+    </AddAlertValuationOffer>
+  );
+}
+
+function RightConditionsPanelBody() {
   const enableMixedTimeframe = useAtomValue(addAlertEnableMixedTimeframeAtom);
   const conditions = useAtomValue(addAlertConditionsAtom);
   const setConditions = useSetAtom(addAlertConditionsAtom);

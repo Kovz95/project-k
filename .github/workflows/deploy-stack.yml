@@ -150,6 +150,7 @@ jobs:
           npx tsx --tsconfig tsconfig.json --test scripts/workbook-prices.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/valuation-inputs.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/lists.test.ts
+          npx tsx --tsconfig tsconfig.json --test scripts/valuation-conditions.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/lists-copy.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/lists-import.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/lists-pickers.test.ts
