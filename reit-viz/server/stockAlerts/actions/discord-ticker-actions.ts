@@ -1,11 +1,13 @@
 // Ported from stockalert/apps/ui/web/actions/discord-ticker-actions.ts (the Next UI, deleted in P8 Step 5).
 import { discordClient } from "../channel";
+import { webhookToSend, withoutWebhook } from "../discordView";
 
+// The channel's webhook stays on the server (../discordView.ts): the page sees only `webhookSet`.
 export type TickerDiscordChannel = {
   name: string;
   channelName: string;
   description: string;
-  webhookUrl: string;
+  webhookSet: boolean;
   tickers: string[];
   enabled: boolean;
   createdAt: string | null;
@@ -30,7 +32,7 @@ function toTickerChannel(proto: {
   timeframes: string[];
   pairs: string[];
 }): TickerDiscordChannel {
-  return {
+  return withoutWebhook({
     name: proto.name,
     channelName: proto.channelName,
     description: proto.description,
@@ -40,7 +42,7 @@ function toTickerChannel(proto: {
     createdAt: proto.createdAt ? proto.createdAt.toISOString() : null,
     timeframes: proto.timeframes ?? [],
     pairs: proto.pairs ?? [],
-  };
+  });
 }
 
 export async function listTickerDiscordChannels(): Promise<TickerDiscordChannel[]> {
@@ -57,7 +59,9 @@ export async function createTickerDiscordChannel(input: {
   timeframes: string[];
   pairs: string[];
 }): Promise<MutationResult> {
-  const res = await discordClient.createTickerDiscordChannel(input);
+  const hook = webhookToSend(input.webhookUrl);
+  if ("error" in hook) return { success: false, errorMessage: hook.error };
+  const res = await discordClient.createTickerDiscordChannel({ ...input, webhookUrl: hook.url ?? "" });
   return {
     success: res.success,
     errorMessage: res.errorMessage || undefined,
@@ -77,10 +81,13 @@ export async function updateTickerDiscordChannel(
   }
 ): Promise<MutationResult> {
   // The *Set flags tell the server which repeated fields to apply. Omitting a
-  // field leaves it unchanged; passing it replaces that list wholesale.
+  // field leaves it unchanged; passing it replaces that list wholesale. A blank
+  // webhook leaves the stored one: the page doesn't know it.
+  const hook = webhookToSend(patch.webhookUrl, { keep: true });
+  if ("error" in hook) return { success: false, errorMessage: hook.error };
   const res = await discordClient.updateTickerDiscordChannel({
     name,
-    webhookUrl: patch.webhookUrl,
+    webhookUrl: hook.url,
     description: patch.description,
     tickers: patch.tickers ?? [],
     tickersSet: patch.tickers !== undefined,
