@@ -48,6 +48,10 @@ const (
 	AlertService_AddPairToPortfolio_FullMethodName        = "/stockalert.alert.v1.AlertService/AddPairToPortfolio"
 	AlertService_ImportPortfolioCsv_FullMethodName        = "/stockalert.alert.v1.AlertService/ImportPortfolioCsv"
 	AlertService_RemovePairFromPortfolio_FullMethodName   = "/stockalert.alert.v1.AlertService/RemovePairFromPortfolio"
+	AlertService_ReplaceLists_FullMethodName              = "/stockalert.alert.v1.AlertService/ReplaceLists"
+	AlertService_GetListDigests_FullMethodName            = "/stockalert.alert.v1.AlertService/GetListDigests"
+	AlertService_SetListWebhook_FullMethodName            = "/stockalert.alert.v1.AlertService/SetListWebhook"
+	AlertService_AdoptPortfolios_FullMethodName           = "/stockalert.alert.v1.AlertService/AdoptPortfolios"
 	AlertService_EvaluateExchange_FullMethodName          = "/stockalert.alert.v1.AlertService/EvaluateExchange"
 	AlertService_GetSignalPerformance_FullMethodName      = "/stockalert.alert.v1.AlertService/GetSignalPerformance"
 )
@@ -90,6 +94,15 @@ type AlertServiceClient interface {
 	AddPairToPortfolio(ctx context.Context, in *AddPairToPortfolioRequest, opts ...grpc.CallOption) (*AddPairToPortfolioResponse, error)
 	ImportPortfolioCsv(ctx context.Context, in *ImportPortfolioCsvRequest, opts ...grpc.CallOption) (*ImportPortfolioCsvResponse, error)
 	RemovePairFromPortfolio(ctx context.Context, in *RemovePairFromPortfolioRequest, opts ...grpc.CallOption) (*RemovePairFromPortfolioResponse, error)
+	// Lists: viz's copy in the portfolio tables (plan L2). Once the switch is on
+	// (app_documents portfolio_writes), the eight portfolio writes above are
+	// refused; a viz row refuses them always.
+	ReplaceLists(ctx context.Context, in *ReplaceListsRequest, opts ...grpc.CallOption) (*ReplaceListsResponse, error)
+	GetListDigests(ctx context.Context, in *GetListDigestsRequest, opts ...grpc.CallOption) (*GetListDigestsResponse, error)
+	SetListWebhook(ctx context.Context, in *SetListWebhookRequest, opts ...grpc.CallOption) (*SetListWebhookResponse, error)
+	// The import (plan L3): imported portfolios become viz's rows; the switch
+	// goes on when none of the alert app's own is left.
+	AdoptPortfolios(ctx context.Context, in *AdoptPortfoliosRequest, opts ...grpc.CallOption) (*AdoptPortfoliosResponse, error)
 	// Synchronous evaluation: update prices, evaluate alerts, send Discord notifications
 	EvaluateExchange(ctx context.Context, in *EvaluateExchangeRequest, opts ...grpc.CallOption) (*EvaluateExchangeResponse, error)
 	// Signal performance: realized forward-return outcomes for triggered alerts.
@@ -403,6 +416,46 @@ func (c *alertServiceClient) RemovePairFromPortfolio(ctx context.Context, in *Re
 	return out, nil
 }
 
+func (c *alertServiceClient) ReplaceLists(ctx context.Context, in *ReplaceListsRequest, opts ...grpc.CallOption) (*ReplaceListsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReplaceListsResponse)
+	err := c.cc.Invoke(ctx, AlertService_ReplaceLists_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *alertServiceClient) GetListDigests(ctx context.Context, in *GetListDigestsRequest, opts ...grpc.CallOption) (*GetListDigestsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetListDigestsResponse)
+	err := c.cc.Invoke(ctx, AlertService_GetListDigests_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *alertServiceClient) SetListWebhook(ctx context.Context, in *SetListWebhookRequest, opts ...grpc.CallOption) (*SetListWebhookResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetListWebhookResponse)
+	err := c.cc.Invoke(ctx, AlertService_SetListWebhook_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *alertServiceClient) AdoptPortfolios(ctx context.Context, in *AdoptPortfoliosRequest, opts ...grpc.CallOption) (*AdoptPortfoliosResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AdoptPortfoliosResponse)
+	err := c.cc.Invoke(ctx, AlertService_AdoptPortfolios_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *alertServiceClient) EvaluateExchange(ctx context.Context, in *EvaluateExchangeRequest, opts ...grpc.CallOption) (*EvaluateExchangeResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(EvaluateExchangeResponse)
@@ -461,6 +514,15 @@ type AlertServiceServer interface {
 	AddPairToPortfolio(context.Context, *AddPairToPortfolioRequest) (*AddPairToPortfolioResponse, error)
 	ImportPortfolioCsv(context.Context, *ImportPortfolioCsvRequest) (*ImportPortfolioCsvResponse, error)
 	RemovePairFromPortfolio(context.Context, *RemovePairFromPortfolioRequest) (*RemovePairFromPortfolioResponse, error)
+	// Lists: viz's copy in the portfolio tables (plan L2). Once the switch is on
+	// (app_documents portfolio_writes), the eight portfolio writes above are
+	// refused; a viz row refuses them always.
+	ReplaceLists(context.Context, *ReplaceListsRequest) (*ReplaceListsResponse, error)
+	GetListDigests(context.Context, *GetListDigestsRequest) (*GetListDigestsResponse, error)
+	SetListWebhook(context.Context, *SetListWebhookRequest) (*SetListWebhookResponse, error)
+	// The import (plan L3): imported portfolios become viz's rows; the switch
+	// goes on when none of the alert app's own is left.
+	AdoptPortfolios(context.Context, *AdoptPortfoliosRequest) (*AdoptPortfoliosResponse, error)
 	// Synchronous evaluation: update prices, evaluate alerts, send Discord notifications
 	EvaluateExchange(context.Context, *EvaluateExchangeRequest) (*EvaluateExchangeResponse, error)
 	// Signal performance: realized forward-return outcomes for triggered alerts.
@@ -561,6 +623,18 @@ func (UnimplementedAlertServiceServer) ImportPortfolioCsv(context.Context, *Impo
 }
 func (UnimplementedAlertServiceServer) RemovePairFromPortfolio(context.Context, *RemovePairFromPortfolioRequest) (*RemovePairFromPortfolioResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RemovePairFromPortfolio not implemented")
+}
+func (UnimplementedAlertServiceServer) ReplaceLists(context.Context, *ReplaceListsRequest) (*ReplaceListsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReplaceLists not implemented")
+}
+func (UnimplementedAlertServiceServer) GetListDigests(context.Context, *GetListDigestsRequest) (*GetListDigestsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetListDigests not implemented")
+}
+func (UnimplementedAlertServiceServer) SetListWebhook(context.Context, *SetListWebhookRequest) (*SetListWebhookResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetListWebhook not implemented")
+}
+func (UnimplementedAlertServiceServer) AdoptPortfolios(context.Context, *AdoptPortfoliosRequest) (*AdoptPortfoliosResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AdoptPortfolios not implemented")
 }
 func (UnimplementedAlertServiceServer) EvaluateExchange(context.Context, *EvaluateExchangeRequest) (*EvaluateExchangeResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method EvaluateExchange not implemented")
@@ -1104,6 +1178,78 @@ func _AlertService_RemovePairFromPortfolio_Handler(srv interface{}, ctx context.
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AlertService_ReplaceLists_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReplaceListsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AlertServiceServer).ReplaceLists(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AlertService_ReplaceLists_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AlertServiceServer).ReplaceLists(ctx, req.(*ReplaceListsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AlertService_GetListDigests_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetListDigestsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AlertServiceServer).GetListDigests(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AlertService_GetListDigests_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AlertServiceServer).GetListDigests(ctx, req.(*GetListDigestsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AlertService_SetListWebhook_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetListWebhookRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AlertServiceServer).SetListWebhook(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AlertService_SetListWebhook_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AlertServiceServer).SetListWebhook(ctx, req.(*SetListWebhookRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AlertService_AdoptPortfolios_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AdoptPortfoliosRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AlertServiceServer).AdoptPortfolios(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AlertService_AdoptPortfolios_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AlertServiceServer).AdoptPortfolios(ctx, req.(*AdoptPortfoliosRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _AlertService_EvaluateExchange_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(EvaluateExchangeRequest)
 	if err := dec(in); err != nil {
@@ -1258,6 +1404,22 @@ var AlertService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RemovePairFromPortfolio",
 			Handler:    _AlertService_RemovePairFromPortfolio_Handler,
+		},
+		{
+			MethodName: "ReplaceLists",
+			Handler:    _AlertService_ReplaceLists_Handler,
+		},
+		{
+			MethodName: "GetListDigests",
+			Handler:    _AlertService_GetListDigests_Handler,
+		},
+		{
+			MethodName: "SetListWebhook",
+			Handler:    _AlertService_SetListWebhook_Handler,
+		},
+		{
+			MethodName: "AdoptPortfolios",
+			Handler:    _AlertService_AdoptPortfolios_Handler,
 		},
 		{
 			MethodName: "EvaluateExchange",

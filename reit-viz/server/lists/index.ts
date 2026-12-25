@@ -2,7 +2,8 @@
 // backup covers. Two doors onto the one file:
 //   /api/baskets  as it always answered, for the basket readers; a basket saved here keeps the list's own fields;
 //   /api/lists    the lists with their own fields (pairs, Discord on/off, kind) and each member's alert symbol.
-// The alert app's copy of the lists (L2) and the webhook (kept there, never here) come later.
+// The alert app's copy of the lists and the webhook (kept there, never here) are ./copy.ts (L2): each write here
+// calls `onChange`, which writes the copy a few seconds later.
 import fs from "fs";
 import path from "path";
 import type { Express } from "express";
@@ -21,6 +22,15 @@ export function readStored(file: string): Record<string, unknown>[] {
   } catch {
     return [];
   }
+}
+
+/** What is stored, as stored; unlike `readStored`, a file that is there but can't be read throws. For the writes that
+ *  read the whole file first (the import and the merge, L3): they must not take a broken file for no lists. */
+export function readStoredStrict(file: string): Record<string, unknown>[] {
+  if (!fs.existsSync(file)) return [];
+  const j = JSON.parse(fs.readFileSync(file, "utf8"));
+  if (!Array.isArray(j)) throw new Error("the lists file isn't a list");
+  return j.filter((x) => x && typeof x === "object");
 }
 
 /** Written whole, through a file beside it: a reader never sees half a file. */
@@ -48,11 +58,23 @@ export function saveBasket(file: string, body: Record<string, unknown>, activeMo
 export function saveList(file: string, body: Record<string, unknown>, activeMode: string, isMode: (m: unknown) => boolean): SavedList {
   const own = listFieldsOf(body);
   const next: Record<string, unknown> = { ...body };
+  delete next.symbols; // GET /api/lists' answer, never stored
   if ("pairs" in body) next.pairs = own.pairs;
   if ("alerts" in body) next.alerts = own.alerts;
   if ("kind" in body) next.kind = own.kind;
   const stored = saveBasket(file, next, activeMode, isMode);
   return asList(stored)!;
+}
+
+/** A saved list's Discord switch alone (the Lists page, L4): the rest of the list is left as stored. False when there
+ *  is no such list. */
+export function setListAlerts(file: string, id: string, enabled: boolean): boolean {
+  const list = readStored(file);
+  const idx = list.findIndex((x) => x.id === id);
+  if (idx < 0) return false;
+  list[idx] = { ...list[idx], alerts: { enabled }, updatedAt: Date.now() };
+  writeStored(file, list);
+  return true;
 }
 
 export function deleteList(file: string, id: string): boolean {
@@ -102,6 +124,14 @@ export interface ListRouteDeps {
   /** The alert app's listings (`alertSymbols()`, 30-minute cache), and the one rule. Rejects when it doesn't answer. */
   knownSymbols: () => Promise<Set<string>>;
   symbolFor: (ticker: string, known: Set<string>) => { symbol: string | null; tried: string };
+  /** A list was saved or deleted (through either door): the alert app's copy is written soon after (./copy.ts). */
+  onChange?: () => void;
+  /** The Book's three lists (L4): read-only here (members from the Book page), but each has a Discord switch. */
+  book?: {
+    lists: () => SavedList[];
+    isBookId: (id: string) => boolean;
+    setEnabled: (id: string, enabled: boolean) => void;
+  };
 }
 
 export function registerListRoutes(app: Express, deps: ListRouteDeps): void {
@@ -116,22 +146,38 @@ export function registerListRoutes(app: Express, deps: ListRouteDeps): void {
       return res.status(400).json({ error: "invalid basket" });
     }
     res.json({ basket: saveBasket(deps.file(), b, deps.activeMode(), deps.isMode) });
+    deps.onChange?.();
   });
   app.post("/api/baskets/:id/delete", (req, res) => {
     deleteList(deps.file(), String(req.params.id));
     res.json({});
+    deps.onChange?.();
   });
 
-  // ── Lists: every saved list with its own fields, and (unless ?symbols=0) each member's alert symbol.
+  // ── Lists: every saved list with its own fields, and (unless ?symbols=0) each member's alert symbol. With ?book=1,
+  // also the Book's three (`book`, kind "book"), read-only.
   app.get("/api/lists", async (req, res) => {
     const lists = readStored(deps.file()).map(asList).filter((l): l is SavedList => !!l);
-    if (req.query.symbols === "0") return res.json({ lists });
+    const book = req.query.book === "1" && deps.book ? deps.book.lists() : undefined;
+    if (req.query.symbols === "0") return res.json({ lists, ...(book ? { book } : {}) });
     let known: Set<string> | null = null, symbolsError: string | null = null;
     try { known = await deps.knownSymbols(); } catch (e: any) { symbolsError = `the alert app didn't answer: ${e?.message ?? e}`; }
+    const withSymbols = (l: SavedList) => ({ ...l, symbols: known ? symbolsOf(l, (t) => deps.symbolFor(t, known!)) : null });
     res.json({
-      lists: lists.map((l) => ({ ...l, symbols: known ? symbolsOf(l, (t) => deps.symbolFor(t, known!)) : null })),
+      lists: lists.map(withSymbols),
+      ...(book ? { book: book.map(withSymbols) } : {}),
       symbolsError,
     });
+  });
+  // One list's Discord switch (a saved list's, or one of the Book's three).
+  app.post("/api/lists/:id/alerts", (req, res) => {
+    const id = String(req.params.id ?? "");
+    const enabled = req.body?.enabled;
+    if (typeof enabled !== "boolean") return res.status(400).json({ error: "send { enabled: true | false }" });
+    if (deps.book?.isBookId(id)) deps.book.setEnabled(id, enabled);
+    else if (!setListAlerts(deps.file(), id, enabled)) return res.status(404).json({ error: "no such list" });
+    res.json({ enabled });
+    deps.onChange?.();
   });
   app.post("/api/lists", (req, res) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
@@ -140,8 +186,11 @@ export function registerListRoutes(app: Express, deps: ListRouteDeps): void {
     }
     if ("pairs" in b && !Array.isArray(b.pairs)) return res.status(400).json({ error: "pairs must be a list of { a, b }" });
     res.json({ list: saveList(deps.file(), b, deps.activeMode(), deps.isMode) });
+    deps.onChange?.();
   });
   app.post("/api/lists/:id/delete", (req, res) => {
-    res.json({ deleted: deleteList(deps.file(), String(req.params.id)) });
+    const deleted = deleteList(deps.file(), String(req.params.id));
+    res.json({ deleted });
+    if (deleted) deps.onChange?.();
   });
 }

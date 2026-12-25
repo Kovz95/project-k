@@ -1738,7 +1738,7 @@ const alertScanner: Adapter = async (spec) => {
   const portfolio = async (id: string) => {
     portfolios ??= import("@/stock-alerts/actions/portfolio-actions").then((m) => m.listPortfolios() as Promise<any[]>);
     const p = (await portfolios).find((x) => x?.portfolioId === id);
-    if (!p) throw new Error(`the portfolio this scan used no longer exists`);
+    if (!p) throw new Error(`the list this scan used no longer exists`);
     return p;
   };
   const { hits, scanned, stopped } = await sa.runSavedScan(spec, {

@@ -12,7 +12,7 @@ import {
   useSearchAlerts,
   useSearchAlertsStream,
 } from "@/stock-alerts/lib/hooks/useAlerts";
-import { usePortfoliosList } from "@/stock-alerts/lib/hooks/usePortfolios";
+import { useListPortfolios } from "@/stock-alerts/viz/lists/lists-api"; // viz's lists (plan L4), as alert symbols
 import {
   applyClientFilters,
   countActiveFilters,
@@ -44,7 +44,7 @@ export function AlertsContainer() {
   const setPage = useSetAtom(alertsPageAtom);
   const pageSize = useAtomValue(alertsPageSizeAtom);
   const [sort, setSort] = useAtom(alertsSortAtom);
-  const { data: portfolios = [] } = usePortfoliosList();
+  const { data: portfolios } = useListPortfolios();
 
   // The default order is updated, newest first, so that's what the headers show.
   const shownSort = sort.by ? sort : UPDATED_NEWEST_FIRST;

@@ -465,7 +465,43 @@ first line still names the Next file they came from. How it fits together:
   - All in `baskets.json` through `server/lists/`. `/api/baskets` answers as before, for the basket readers. A basket
     saved there keeps the stored list fields (`keepListFields`).
   - `/api/lists` adds the list fields and each member's alert symbol (`alertSymbolFor` on `alertSymbols()`).
-  - Tests: `lists`.
+  - **The copy in the alert database** (L2, `server/lists/copy.ts`): every saved list and the Book as `book:all`,
+    `book:long`, `book:short` go to the portfolio tables as `source = 'viz'` rows (migration 033), which the fan-out,
+    Inbox rules, Breadth, Direction Ranks, the Scanner and Add Alert read as portfolios. Members are alert symbols; one
+    without a listing is left out and counted. Each list carries viz's digest; `AlertService.GetListDigests` against
+    ours says what differs, and `ReplaceLists` (`complete`, unchanged ids as `keepIds`) writes only that, 5 s after a
+    save (lists, baskets, the Book's pref), a minute after start and every 15 min. Production only, unless `LISTS_COPY=1`.
+    - A list viz deleted is deleted there; its webhook waits 30 days under the id (`list_webhooks_kept`) and comes back
+      if the id does. `ReplaceLists` never touches a webhook or a `source = 'alert'` row (an id clash is refused).
+    - The webhook: `POST /api/lists/:id/webhook {url}` → `SetListWebhook`, answers only `{ webhookSet }`.
+    - The old portfolio writes refuse a viz row always, and every row once `app_documents` `portfolio_writes` is
+      `{"refused": true}` (off; L3's import turns it on). Deleting a ticker leaves viz rows alone.
+    - `GET /api/lists/copy`: counts only (`verify-prod what=lists`).
+  - **The import** (L3, `server/lists/import.ts`): `POST /api/lists/import-portfolios { dryRun }` (GET = the dry run,
+    counts only; `verify-prod what=lists action=import-dry`). Each `source = 'alert'` portfolio becomes a list with its
+    id (Inbox rules, Direction groups and nightly scan alerts name it), name, Discord switch, holdings and pairs in viz's
+    spellings, marked `imported`.
+    - Spellings: the Global Universe's `alertSymbol` join read backwards, else `toChartSymbol`, else as stored. A
+      spelling counts only if `alertSymbolFor` reads it back to the stored symbol.
+    - Order: viz's lists are written (copy held off, `ListsCopy.exclusive`), then `AlertService.AdoptPortfolios`
+      flips the rows to `source = 'viz'` (webhook kept) and turns the switch on when no alert row is left, then the
+      copy runs. A re-run skips and re-adopts.
+    - "Lists that look the same" (`server/lists/similar.ts`): `GET /api/lists/similar`, `POST /api/lists/merge`
+      (the portfolio's id kept, the other list deleted) and `/api/lists/keep-both` (remembered in `imported.keepApart`).
+  - **The Lists page and the pickers** (L4, `client/src/stock-alerts/viz/lists/`): `#/stock-alerts/lists` (the old
+    `/portfolios` redirects there) shows every saved list and the Book's three (`GET /api/lists?book=1`, the Book's
+    members read-only).
+    - It edits members, pairs (legs in order) and Discord on/off (`POST /api/lists/:id/alerts`; the Book's switches
+      are the pref `reit-viz:book-lists`). The webhook is pasted and cleared there, and the page only reads
+      `GET /api/lists/alert-status`: `webhookSet` per list, never a URL.
+    - It also has the alert symbols, "Lists that look the same" and the import (dry run first).
+    - Add Alert, the Scanner, the Alerts list, Delete and Audit pick a list with `ListPicker` (the Universe picker).
+      They get its alert symbols (`useListPortfolios`), and the value is the list's id, the portfolio id in the copy.
+      A missing list matches no names.
+    - Direction Ranks offers `portfolio:<id>` only for portfolios not imported yet.
+  - Tests: `lists`, `lists-copy`, `lists-import`, `lists-pickers`, and `go test ./apps/grpc/alert_service` (`lists_handler_test.go`;
+    the database half, `TestListsCopyIntegration` and `TestAdoptPortfoliosIntegration`, runs in `stockalert-ci.yml`
+    with `LISTS_TEST_DATABASE_URL`).
 - **Global Universe ↔ the alert price database** (`reit-viz/docs/universe-sync-plan.md`):
   the alert DB's `stock_metadata` decides which companies the Global Universe
   lists. `server/universeSync.ts` joins the mode's static file with the listings

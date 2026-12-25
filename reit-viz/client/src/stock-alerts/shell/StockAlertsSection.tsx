@@ -15,7 +15,7 @@ import { DiscordDeliveryBar, DiscordOffNote } from "@/stock-alerts/viz/discord-d
 import { cn } from "@/lib/utils";
 import { OLD_SITE, SECTION_GROUPS } from "./pages";
 import { stockAlertsQueryClient } from "./queryClient";
-import { AlertHealthRedirect, AlertHistoryRedirect, DISCORD_TIMEFRAME_REDIRECTS } from "./redirects";
+import { AlertHealthRedirect, AlertHistoryRedirect, DISCORD_TIMEFRAME_REDIRECTS, PortfoliosRedirect } from "./redirects";
 
 // The Discord custom and ticker stores read through jotai-tanstack-query's
 // atomWithQuery, whose client comes from `queryClientAtom` (its own
@@ -43,7 +43,7 @@ export const PAGE_COMPONENTS: Record<string, ComponentType> = {
   "/alerts/screens": lazy(() => import("@/stock-alerts/viz/nightly-screens/NightlyScreensPage")),
   "/alerts/performance": lazy(() => import("@/stock-alerts/app/alerts/performance/page")),
   "/alerts/delete": lazy(() => import("@/stock-alerts/app/alerts/delete/page")),
-  "/portfolios": lazy(() => import("@/stock-alerts/app/portfolios/page")),
+  "/lists": lazy(() => import("@/stock-alerts/viz/lists/ListsPage")),
   "/alerts/add": lazy(() => import("@/stock-alerts/app/alerts/add/page")),
   "/scanner": lazy(() => import("@/stock-alerts/app/scanner/page")),
   "/breadth": lazy(() => import("@/stock-alerts/viz/breadth/BreadthPage")),
@@ -54,12 +54,14 @@ export const PAGE_COMPONENTS: Record<string, ComponentType> = {
 };
 
 // Routes that aren't sidebar entries: Edit (linked from the alerts table), the
-// two old paths that now redirect into Alert Monitoring, and the old
-// /discord/<timeframe> paths, now tabs of Discord Channels.
+// two old paths that now redirect into Alert Monitoring, the old Portfolios
+// page (now Lists), and the old /discord/<timeframe> paths, now tabs of
+// Discord Channels.
 export const OTHER_ROUTES: { path: string; component: ComponentType }[] = [
   { path: "/alerts/:id/edit", component: lazy(() => import("@/stock-alerts/app/alerts/[id]/edit/page")) },
   { path: "/alerts/history", component: AlertHistoryRedirect },
   { path: "/alerts/health", component: AlertHealthRedirect },
+  { path: "/portfolios", component: PortfoliosRedirect },
   ...DISCORD_TIMEFRAME_REDIRECTS,
 ];
 

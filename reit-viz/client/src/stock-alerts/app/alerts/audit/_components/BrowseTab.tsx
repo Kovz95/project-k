@@ -1,7 +1,9 @@
 // Ported from stockalert/apps/ui/web/app/alerts/audit/_components/BrowseTab.tsx (the Next UI, deleted in P8 Step 5).
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { usePortfolios } from "@/stock-alerts/lib/hooks/useAlertHistory";
+// viz's lists and the Book in place of the portfolios (plan L4), as alert symbols.
+import { useListPortfolios } from "@/stock-alerts/viz/lists/lists-api";
+import { ListPicker } from "@/stock-alerts/viz/lists/ListPicker";
 import {
   searchAlerts,
   type SearchAlertsFilters,
@@ -41,7 +43,7 @@ type AppliedFilters = { filters: SearchAlertsFilters; label: string };
 
 export function BrowseTab({ onOpenTicker }: { onOpenTicker: (ticker: string) => void }) {
   const tz = useTimeZone();
-  const { data: portfolios } = usePortfolios();
+  const { data: portfolios } = useListPortfolios();
 
   const [search, setSearch] = useState("");
   const [triggerStatus, setTriggerStatus] = useState<TriggerStatus>("All");
@@ -70,10 +72,10 @@ export function BrowseTab({ onOpenTicker }: { onOpenTicker: (ticker: string) => 
     }
     if (portfolioId) {
       const p = portfolioById.get(portfolioId);
-      // Resolve the portfolio to its holdings server-side; an empty portfolio
+      // Resolve the list to its alert symbols; an empty (or missing) list
       // sends a sentinel so the result set is empty rather than unfiltered.
       filters.tickers = p && p.tickers.length > 0 ? p.tickers : [EMPTY_PORTFOLIO_SENTINEL];
-      parts.push(`Portfolio: ${p?.name ?? portfolioId}`);
+      parts.push(`List: ${p?.name ?? portfolioId}`);
     }
     return { filters, label: parts.length ? parts.join(" · ") : "All alerts" };
   };
@@ -128,18 +130,8 @@ export function BrowseTab({ onOpenTicker }: { onOpenTicker: (ticker: string) => 
               </Select>
             </div>
             <div>
-              <label className="text-xs text-muted-foreground block mb-1">Portfolio</label>
-              <Select value={portfolioId || "__all__"} onValueChange={(v) => setPortfolioId(v === "__all__" ? "" : v)}>
-                <SelectTrigger><SelectValue placeholder="All portfolios" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__all__">All portfolios</SelectItem>
-                  {portfolios?.map((p) => (
-                    <SelectItem key={p.portfolioId} value={p.portfolioId}>
-                      {p.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <label className="text-xs text-muted-foreground block mb-1">List</label>
+              <ListPicker value={portfolioId} onPick={setPortfolioId} lists={portfolios} allLabel="All lists" testId="audit-list" triggerClassName="h-9 w-full text-sm" />
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -195,7 +187,7 @@ export function BrowseTab({ onOpenTicker }: { onOpenTicker: (ticker: string) => 
                             <p>Timeframe: {alert.timeframe || "—"}</p>
                           </div>
                           {portfolioNames.length > 0 && (
-                            <p>Portfolio: {portfolioNames.join(", ")}</p>
+                            <p>Lists: {portfolioNames.join(", ")}</p>
                           )}
                           {conds.length > 0 && (
                             <div>

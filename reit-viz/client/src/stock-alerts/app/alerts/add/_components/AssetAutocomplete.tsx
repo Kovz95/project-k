@@ -74,7 +74,7 @@ export function AssetAutocomplete({
           {isLoading
             ? "Loading assets..."
             : portfolioFilterId
-              ? "No matching assets found in the selected portfolio."
+              ? "No matching assets found in the selected list."
               : emptyMessage}
         </ComboboxEmpty>
         <ComboboxList>

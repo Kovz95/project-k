@@ -22,6 +22,8 @@ import { bookTickers, resolveUniverse } from "@/stock-alerts/viz/breadth/univers
 import { getLastSignals, type LastSignal } from "@/stock-alerts/viz/signals/signal-actions";
 import { downloadCsv, SIGNALS_KEY } from "@/stock-alerts/viz/signals/signal-bits";
 import { toAlertTicker } from "@/stock-alerts/viz/symbols";
+import { useVizLists } from "@/stock-alerts/viz/lists/lists-api";
+import { listPairMarks, portfoliosLeft } from "@/stock-alerts/viz/lists/lists-model";
 import { followDirectionRanks, getDirectionPortfolios, getDirectionRanks, type DirectionView } from "./direction-actions";
 import { DirectionSheet } from "./DirectionSheet";
 import { PAIR_SORT, PairsTable, usePairRows, type PairsView } from "./PairsTable";
@@ -115,6 +117,13 @@ export default function DirectionPage() {
   const sides = React.useMemo(() => new Map([...book.longs.map((p) => [p.t.toUpperCase(), "Long"] as const), ...book.shorts.map((p) => [p.t.toUpperCase(), "Short"] as const)]), [book]);
   const side = React.useCallback((t: string) => sides.get(t) ?? "", [sides]);
   const portfolios = useQuery({ queryKey: ["direction", "portfolios"], queryFn: () => getDirectionPortfolios(), staleTime: 5 * 60_000, retry: 1 });
+  // viz's lists (plan L4): a list is the Universe picker's own row, and its pairs are "mine". The alert app's
+  // portfolios are offered only until they are imported (a group saved as `portfolio:<id>` still runs: the server
+  // reads the alert app's copy, where an imported list keeps the portfolio's id).
+  const vizLists = useVizLists();
+  const savedLists = React.useMemo(() => vizLists.data?.lists ?? [], [vizLists.data]);
+  const listNames = React.useMemo(() => new Map(savedLists.map((l) => [l.id, l.name])), [savedLists]);
+  const leftPortfolios = React.useMemo(() => portfoliosLeft(portfolios.data ?? [], new Set(listNames.keys())), [portfolios.data, listNames]);
 
   const data = v?.key === s.group ? v.data : null;
   const lists = data?.lists ?? null;
@@ -127,12 +136,16 @@ export default function DirectionPage() {
       const a = l.t.toUpperCase(), b = x.t.toUpperCase();
       if (here.has(a) && here.has(b)) add(`${a}/${b}`, "Book");
     }
-    for (const p of portfolios.data ?? []) for (const x of p.pairs) {
+    for (const [x, names] of listPairMarks(savedLists)) {
+      const [a, b] = x.split("/");
+      if (here.has(a) && here.has(b)) for (const n of names) add(x, n);
+    }
+    for (const p of leftPortfolios) for (const x of p.pairs) {
       const [a, b] = x.split("/");
       if (here.has(a) && here.has(b)) add(x, p.name);
     }
     return out;
-  }, [lists, book, portfolios.data]);
+  }, [lists, book, savedLists, leftPortfolios]);
 
   return (
     <div className="space-y-4 p-4 sm:p-6" data-testid="direction-page">
@@ -148,7 +161,7 @@ export default function DirectionPage() {
       </div>
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-lg border bg-card p-3">
-        <GroupPicker value={s.group} label={s.label} count={lists?.names.length ?? null} portfolios={portfolios.data ?? []} onPick={(group, label) => set({ group, label })} />
+        <GroupPicker value={s.group} label={s.label} count={lists?.names.length ?? null} portfolios={leftPortfolios} listNames={listNames} onPick={(group, label) => set({ group, label })} />
         <Tabs value={s.tab} onValueChange={(t) => set({ tab: t as Tab })}>
           <TabsList>{TABS.map(([t, label]) => <TabsTrigger key={t} value={t} data-testid={`direction-tab-${t}`}>{label}</TabsTrigger>)}</TabsList>
         </Tabs>
@@ -259,22 +272,25 @@ function Status({ v, tv, onRun }: { v: DirectionView | undefined; tv: TimeView; 
   );
 }
 
-function GroupPicker({ value, label, count, portfolios, onPick }: {
+function GroupPicker({ value, label, count, portfolios, listNames, onPick }: {
   value: string;
   label: string;
   count: number | null;
+  /** The alert app's portfolios not imported as lists yet. */
   portfolios: { id: string; name: string; count: number }[];
+  /** viz's lists by id: a group saved as an imported portfolio's `portfolio:<id>` is named by its list. */
+  listNames: ReadonlyMap<string, string>;
   onPick: (key: string, label: string) => void;
 }) {
   const { baskets } = useBaskets(), book = useBook(), workbook = useWorkbookCount(), daily = useDailySetups().data?.setups ?? [];
   const ready = savedBasketsLoaded() && getAutoBaskets().length > 0;
   const counts = React.useMemo(() => ({ all: bookTickers(book, "all").length, long: bookTickers(book, "long").length, short: bookTickers(book, "short").length }), [book]);
   const more = [
-    ...portfolios.map((p) => ({ key: `portfolio:${p.id}`, label: p.name, count: p.count, extra: "alert portfolio" })),
+    ...portfolios.map((p) => ({ key: `portfolio:${p.id}`, label: p.name, count: p.count, extra: "alert portfolio, not imported" })),
     ...daily.map((d) => ({ key: `daily:${d.id}`, label: d.name, count: null, extra: "Daily Ranks list" })),
   ];
   const nameOf = (key: string): string =>
-    key === DEFAULT_DIRECTION_GROUP ? DEFAULT_LABEL : key === "workbook" ? "Whole workbook" : more.find((m) => m.key === key)?.label ?? resolveUniverse(key, baskets, book, ready).label;
+    key === DEFAULT_DIRECTION_GROUP ? DEFAULT_LABEL : key === "workbook" ? "Whole workbook" : more.find((m) => m.key === key)?.label ?? (key.startsWith("portfolio:") ? listNames.get(key.slice(10)) : undefined) ?? resolveUniverse(key, baskets, book, ready).label;
   return (
     <UniversePicker
       activeKey={value}
@@ -283,7 +299,7 @@ function GroupPicker({ value, label, count, portfolios, onPick }: {
       baskets={baskets}
       bookCounts={counts}
       top={[{ key: DEFAULT_DIRECTION_GROUP, label: DEFAULT_LABEL, count: value === DEFAULT_DIRECTION_GROUP ? count : null }, { key: "workbook", label: "Whole workbook", count: workbook || null }]}
-      afterSaved={more.length ? { heading: "Portfolios and Daily Ranks lists", rows: more } : undefined}
+      afterSaved={more.length ? { heading: "Portfolios not imported, and Daily Ranks lists", rows: more } : undefined}
       footer={() => <p className="px-3 py-2 text-[11px] text-muted-foreground">Up to {MAX_DIR_NAMES} names. A group is kept up to date for two weeks after you last open it.</p>}
       onPick={(key) => onPick(key, nameOf(key))}
       testId="direction-group"

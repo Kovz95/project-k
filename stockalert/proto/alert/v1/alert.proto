@@ -583,6 +583,98 @@ message RemovePairFromPortfolioResponse {
 }
 
 // ---------------------------------------------------------------------------
+// Lists: viz's saved lists and its Book, copied into the portfolio tables
+// (reit-viz/docs/valuation-alerts-and-lists-plan.md, L2). viz owns them; the
+// worker, the Inbox, Breadth and Direction Ranks read the copy as they read
+// portfolios. Copied rows are source 'viz'; the alert app's own portfolios are
+// source 'alert', which ReplaceLists never touches.
+// ---------------------------------------------------------------------------
+
+message ListCopyPair {
+  string a = 1;
+  string b = 2;
+}
+
+message ListCopy {
+  string id = 1;                    // viz's id: a UUID, or book:all / book:long / book:short
+  string name = 2;
+  bool enabled = 3;                 // Discord delivery on; the webhook is set apart (SetListWebhook)
+  string kind = 4;                  // "list" or "book"
+  string digest = 5;                // viz's digest of the list, given back by GetListDigests
+  repeated string tickers = 6;      // the members' alert symbols
+  repeated ListCopyPair pairs = 7;  // stored leg for leg, in the order given
+}
+
+message ReplaceListsRequest {
+  // Each list is written whole (holdings, pairs, name, enabled, kind, digest),
+  // all in one transaction. The webhook is never touched here.
+  repeated ListCopy lists = 1;
+  // complete: every viz row whose id is in neither lists nor keep_ids is
+  // deleted; its webhook is kept under the id for 30 days, and a list created
+  // again with that id within them gets it back.
+  bool complete = 2;
+  // Ids viz still has but didn't send (unchanged): complete leaves them.
+  repeated string keep_ids = 3;
+}
+
+message RefusedList {
+  string id = 1;
+  string reason = 2;
+}
+
+message ReplaceListsResponse {
+  int32 written = 1;
+  int32 deleted = 2;
+  int32 webhooks_kept = 3;      // of the deleted, how many had a webhook
+  int32 webhooks_restored = 4;  // lists created again within 30 days that got theirs back
+  repeated RefusedList refused = 5;
+}
+
+message GetListDigestsRequest {}
+
+// Counts and whether a webhook is set, never the webhook.
+message ListDigest {
+  string id = 1;
+  string digest = 2;
+  string source = 3;  // "viz" or "alert"
+  int32 members = 4;
+  int32 pairs = 5;
+  bool webhook_set = 6;
+}
+
+message GetListDigestsResponse {
+  repeated ListDigest lists = 1;  // every row of portfolios
+  bool portfolio_writes_refused = 2;
+  int32 webhooks_kept = 3;        // deleted lists' webhooks still kept for their undo
+}
+
+message SetListWebhookRequest {
+  string id = 1;
+  string url = 2;  // a Discord webhook URL; "" clears it
+}
+
+message SetListWebhookResponse {
+  bool webhook_set = 1;
+}
+
+// AdoptPortfolios (plan L3): the alert app's own portfolios viz has imported
+// as its lists become viz's rows, in one transaction. Their holdings, pairs and
+// webhook stay as they are (viz's next copy writes the holdings and pairs
+// again); when no source 'alert' row is left, the old portfolio writes are
+// refused from then on (app_documents portfolio_writes {"refused": true}).
+message AdoptPortfoliosRequest {
+  repeated string ids = 1;  // the portfolios' ids, as viz's lists keep them
+}
+
+message AdoptPortfoliosResponse {
+  int32 adopted = 1;                  // source 'alert' rows made viz's now
+  int32 already = 2;                  // already viz's (a re-run)
+  int32 missing = 3;                  // no row with the id
+  int32 alert_left = 4;               // source 'alert' rows still there after the call
+  bool portfolio_writes_refused = 5;  // the switch after the call
+}
+
+// ---------------------------------------------------------------------------
 // EvaluateExchange — synchronous alert evaluation with price update + Discord
 // ---------------------------------------------------------------------------
 
@@ -666,6 +758,16 @@ service AlertService {
   rpc AddPairToPortfolio(AddPairToPortfolioRequest) returns (AddPairToPortfolioResponse);
   rpc ImportPortfolioCsv(ImportPortfolioCsvRequest) returns (ImportPortfolioCsvResponse);
   rpc RemovePairFromPortfolio(RemovePairFromPortfolioRequest) returns (RemovePairFromPortfolioResponse);
+
+  // Lists: viz's copy in the portfolio tables (plan L2). Once the switch is on
+  // (app_documents portfolio_writes), the eight portfolio writes above are
+  // refused; a viz row refuses them always.
+  rpc ReplaceLists(ReplaceListsRequest) returns (ReplaceListsResponse);
+  rpc GetListDigests(GetListDigestsRequest) returns (GetListDigestsResponse);
+  rpc SetListWebhook(SetListWebhookRequest) returns (SetListWebhookResponse);
+  // The import (plan L3): imported portfolios become viz's rows; the switch
+  // goes on when none of the alert app's own is left.
+  rpc AdoptPortfolios(AdoptPortfoliosRequest) returns (AdoptPortfoliosResponse);
 
   // Synchronous evaluation: update prices, evaluate alerts, send Discord notifications
   rpc EvaluateExchange(EvaluateExchangeRequest) returns (EvaluateExchangeResponse);

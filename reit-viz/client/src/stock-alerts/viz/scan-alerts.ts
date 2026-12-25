@@ -341,8 +341,8 @@ export function scanAlertSpec(q: ScanQuestion, universe: ScanUniverse, label: st
 /** Whether a nightly scan alert follows its list or keeps it, in words for the dialog. */
 export function scanAlertUniverseNote(universe: ScanUniverse): string {
   switch (universe.source.kind) {
-    case "filters": return "It re-reads your filters and portfolio each night, so names that join them are scanned too.";
-    case "portfolioPairs": return "It re-reads the portfolio's pairs each night, so pairs added to it are scanned too.";
+    case "filters": return "It re-reads your filters and list each night, so names that join them are scanned too.";
+    case "portfolioPairs": return "It re-reads the list's pairs each night, so pairs added to it are scanned too.";
     case "universe": return "It keeps today's names from the viz list; names that join the list later aren't added.";
     case "group": return "It keeps this ratio group's pairs.";
     default: return "It keeps this list of names.";

@@ -94,7 +94,9 @@ import {
   addAlertRatioGroupModeAtom,
   addAlertRatioGroupTickersAtom,
 } from "@/stock-alerts/lib/store/add-alert";
-import { usePortfoliosList } from "@/stock-alerts/lib/hooks/usePortfolios";
+// The list picker (plan L4): viz's lists and the Book in place of the portfolio filter, as alert symbols.
+import { useListPortfolios } from "@/stock-alerts/viz/lists/lists-api";
+import { ListPicker } from "@/stock-alerts/viz/lists/ListPicker";
 import { ValuationOfferProvider, useNameValuationOffer } from "@/stock-alerts/viz/valuation/valuation-offer";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -273,7 +275,7 @@ function CompactSettings() {
   const setFilteredSymbolCount = useSetAtom(addAlertFilteredSymbolCountAtom);
   const conditions = useAtomValue(addAlertConditionsAtom);
   const combinationLogic = useAtomValue(addAlertCombinationLogicAtom);
-  const { data: portfolios } = usePortfoliosList();
+  const { data: portfolios } = useListPortfolios();
 
   const [symbolCount, setSymbolCount] = useState<number | null>(null);
   const [isCountingSymbols, setIsCountingSymbols] = useState(false);
@@ -308,9 +310,10 @@ function CompactSettings() {
           const selectedPortfolio = (portfolios ?? []).find(
             (portfolio) => portfolio.portfolioId === portfolioFilterId
           );
+          // A picked list that isn't there (still loading, or deleted) is nobody, never everybody.
           const filteredSymbols = filterSymbolsByPortfolio(
             result.symbols,
-            selectedPortfolio?.tickers
+            portfolioFilterId ? selectedPortfolio?.tickers ?? [] : undefined
           );
 
           setSymbolCount(filteredSymbols.length);
@@ -509,13 +512,12 @@ function TickerControls() {
   const filteredSymbolCount = useAtomValue(addAlertFilteredSymbolCountAtom);
   const portfolioFilterId = useAtomValue(addAlertPortfolioFilterIdAtom);
   const setPortfolioFilterId = useSetAtom(addAlertPortfolioFilterIdAtom);
-  const { data: portfolios, isLoading: portfoliosLoading } = usePortfoliosList();
+  const { data: portfolios, isLoading: portfoliosLoading } = useListPortfolios();
 
   const portfolioList = portfolios ?? [];
   const selectedPortfolio = portfolioList.find(
     (portfolio) => portfolio.portfolioId === portfolioFilterId
   );
-  const PORTFOLIO_FILTER_ALL = "__all__";
 
   return (
     <CollapsibleSection title="Ticker Selection" defaultOpen>
@@ -524,40 +526,28 @@ function TickerControls() {
       {!isRatio && (
         <div className="space-y-3">
           <Field>
-            <FieldLegend>Filter tickers by portfolio</FieldLegend>
+            <FieldLegend>Filter tickers by list</FieldLegend>
             <FieldContent>
-              <Select
-                value={portfolioFilterId || PORTFOLIO_FILTER_ALL}
-                onValueChange={(value) =>
-                  setPortfolioFilterId(value === PORTFOLIO_FILTER_ALL ? "" : value)
-                }
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue
-                    placeholder={
-                      portfoliosLoading ? "Loading portfolios..." : "Filter by portfolio"
-                    }
-                  />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={PORTFOLIO_FILTER_ALL}>All portfolios</SelectItem>
-                  {portfolioList.map((portfolio) => (
-                    <SelectItem key={portfolio.portfolioId} value={portfolio.portfolioId}>
-                      {portfolio.name} ({portfolio.tickers.length})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <ListPicker
+                value={portfolioFilterId}
+                onPick={setPortfolioFilterId}
+                lists={portfolioList}
+                loading={portfoliosLoading}
+                allLabel="All tickers"
+                testId="add-alert-list"
+                triggerClassName="h-9 w-full text-sm"
+              />
               {selectedPortfolio ? (
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Ticker suggestions are limited to the {selectedPortfolio.tickers.length} holding(s)
-                  in {selectedPortfolio.name}. To create an alert for <strong>every</strong> stock in
-                  this portfolio, tick the box below.
+                  Ticker suggestions are limited to the {selectedPortfolio.tickers.length} name(s)
+                  in {selectedPortfolio.name} that the alert app lists
+                  {selectedPortfolio.missing.length > 0 && ` (${selectedPortfolio.missing.length} without a listing left out)`}.
+                  To create an alert for <strong>every</strong> name in the list, tick the box below.
                 </p>
               ) : (
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Optional. Pick a portfolio to narrow ticker suggestions — and to create alerts
-                  for all of its stocks at once via the box below.
+                  Optional. Pick a list to narrow ticker suggestions — and to create alerts
+                  for every name in it at once via the box below.
                 </p>
               )}
             </FieldContent>
@@ -578,11 +568,9 @@ function TickerControls() {
                 htmlFor="apply-to-filtered"
                 className="text-sm leading-tight"
               >
-                Create one alert for each of the{" "}
-                {filteredSymbolCount.toLocaleString()}{" "}
                 {selectedPortfolio
-                  ? `stock(s) in ${selectedPortfolio.name}`
-                  : "filtered symbol(s)"}
+                  ? `Create one alert for every name in the list (${filteredSymbolCount.toLocaleString()} in ${selectedPortfolio.name})`
+                  : `Create one alert for each of the ${filteredSymbolCount.toLocaleString()} filtered symbol(s)`}
               </Label>
             </div>
             {applyToFiltered && filteredSymbolCount > 100 && (
@@ -868,7 +856,7 @@ function RightConditionsPanelBody() {
 export function AddAlertForm() {
   const router = useRouter();
   const store = useStore();
-  const { data: portfolios } = usePortfoliosList();
+  const { data: portfolios } = useListPortfolios();
   const createAlert = useCreateAlert();
   const createAlertsBulk = useCreateAlertsBulk();
   const setBulkProgress = useSetAtom(addAlertBulkProgressAtom);
@@ -1018,7 +1006,7 @@ export function AddAlertForm() {
       });
       const filteredSymbols = result.error
         ? []
-        : filterSymbolsByPortfolio(result.symbols, selectedPortfolio?.tickers);
+        : filterSymbolsByPortfolio(result.symbols, portfolioFilterId ? selectedPortfolio?.tickers ?? [] : undefined);
 
       if (result.error || filteredSymbols.length === 0) {
         toast.error(result.error || "No symbols found matching the filters.");

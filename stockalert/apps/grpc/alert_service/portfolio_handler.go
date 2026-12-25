@@ -237,6 +237,9 @@ func (s *Server) CreatePortfolio(ctx context.Context, req *alertv1.CreatePortfol
 	if name == "" {
 		return nil, status.Error(codes.InvalidArgument, "name is required")
 	}
+	if err := s.guardPortfolioWrite(ctx, ""); err != nil {
+		return nil, err
+	}
 	webhook := strings.TrimSpace(req.GetDiscordWebhook())
 
 	portfolioID := shortID()
@@ -267,6 +270,9 @@ func (s *Server) UpdatePortfolio(ctx context.Context, req *alertv1.UpdatePortfol
 	pid := strings.TrimSpace(req.GetPortfolioId())
 	if pid == "" {
 		return nil, status.Error(codes.InvalidArgument, "portfolio_id is required")
+	}
+	if err := s.guardPortfolioWrite(ctx, pid); err != nil {
+		return nil, err
 	}
 
 	name := strings.TrimSpace(req.GetName())
@@ -304,6 +310,9 @@ func (s *Server) DeletePortfolio(ctx context.Context, req *alertv1.DeletePortfol
 	if pid == "" {
 		return nil, status.Error(codes.InvalidArgument, "portfolio_id is required")
 	}
+	if err := s.guardPortfolioWrite(ctx, pid); err != nil {
+		return nil, err
+	}
 
 	conn, err := s.pool.Acquire(ctx)
 	if err != nil {
@@ -336,6 +345,9 @@ func (s *Server) AddStocksToPortfolio(ctx context.Context, req *alertv1.AddStock
 	pid := strings.TrimSpace(req.GetPortfolioId())
 	if pid == "" {
 		return nil, status.Error(codes.InvalidArgument, "portfolio_id is required")
+	}
+	if err := s.guardPortfolioWrite(ctx, pid); err != nil {
+		return nil, err
 	}
 	tickers := req.GetTickers()
 	if len(tickers) == 0 {
@@ -385,6 +397,9 @@ func (s *Server) RemoveStocksFromPortfolio(ctx context.Context, req *alertv1.Rem
 	pid := strings.TrimSpace(req.GetPortfolioId())
 	if pid == "" {
 		return nil, status.Error(codes.InvalidArgument, "portfolio_id is required")
+	}
+	if err := s.guardPortfolioWrite(ctx, pid); err != nil {
+		return nil, err
 	}
 	tickers := req.GetTickers()
 	if len(tickers) == 0 {
@@ -442,6 +457,9 @@ func (s *Server) AddPairToPortfolio(ctx context.Context, req *alertv1.AddPairToP
 	pid := strings.TrimSpace(req.GetPortfolioId())
 	if pid == "" {
 		return nil, status.Error(codes.InvalidArgument, "portfolio_id is required")
+	}
+	if err := s.guardPortfolioWrite(ctx, pid); err != nil {
+		return nil, err
 	}
 	ticker1, ticker2, err := normalizePair(req.GetTicker1(), req.GetTicker2())
 	if err != nil {
@@ -501,6 +519,9 @@ func (s *Server) ImportPortfolioCsv(ctx context.Context, req *alertv1.ImportPort
 	pid := strings.TrimSpace(req.GetPortfolioId())
 	if pid == "" {
 		return nil, status.Error(codes.InvalidArgument, "portfolio_id is required")
+	}
+	if err := s.guardPortfolioWrite(ctx, pid); err != nil {
+		return nil, err
 	}
 	if req.GetMode() == alertv1.PortfolioImportMode_PORTFOLIO_IMPORT_MODE_UNSPECIFIED {
 		return nil, status.Error(codes.InvalidArgument, "mode is required")
@@ -715,6 +736,9 @@ func (s *Server) RemovePairFromPortfolio(ctx context.Context, req *alertv1.Remov
 	pid := strings.TrimSpace(req.GetPortfolioId())
 	if pid == "" {
 		return nil, status.Error(codes.InvalidArgument, "portfolio_id is required")
+	}
+	if err := s.guardPortfolioWrite(ctx, pid); err != nil {
+		return nil, err
 	}
 	ticker1, ticker2, err := normalizePair(req.GetTicker1(), req.GetTicker2())
 	if err != nil {

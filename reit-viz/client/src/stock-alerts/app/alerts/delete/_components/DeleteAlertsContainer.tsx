@@ -8,7 +8,7 @@ import {
   useSearchAlertsStream,
   useBulkDeleteAlerts,
 } from "@/stock-alerts/lib/hooks/useAlerts";
-import { usePortfoliosList } from "@/stock-alerts/lib/hooks/usePortfolios";
+import { useListPortfolios } from "@/stock-alerts/viz/lists/lists-api"; // viz's lists (plan L4), as alert symbols
 import { searchAlertsStream } from "@/stock-alerts/actions/alert-actions";
 import { AlertFilterSidebar } from "@/stock-alerts/components/alert-filters/AlertFilterSidebar";
 import {
@@ -49,7 +49,7 @@ export function DeleteAlertsContainer() {
   const setIsDeleting = useSetAtom(deleteAlertsIsDeletingAtom);
   const setIsSelectingAll = useSetAtom(deleteAlertsIsSelectingAllAtom);
   const setProgress = useSetAtom(deleteAlertsProgressAtom);
-  const { data: portfolios = [] } = usePortfoliosList();
+  const { data: portfolios } = useListPortfolios();
 
   // No column here stands for the default order (updated, newest first), so no
   // header shows an arrow until one is clicked. Selection is by id, so sorting

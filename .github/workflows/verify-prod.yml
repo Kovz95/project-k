@@ -70,7 +70,13 @@ name: Verify prod (signed in)
 #             counts and field names only. reit-viz/scripts/portfolio-webhook-check.mjs
 #   lists   — saved lists (valuation-alerts-and-lists-plan.md L1): /api/baskets (counts
 #             and a hash of the answer, to compare before and after a deploy) and
-#             /api/lists. reit-viz/scripts/lists-check.mjs, counts only, reads only
+#             /api/lists; and (L2) the alert app's copy, /api/lists/copy: lists, members
+#             and pairs on each side, how many differ, webhooks set.
+#             reit-viz/scripts/lists-check.mjs, counts only, reads only; (L3) action
+#             "import-dry" adds the import's dry run (the alert app's portfolios, holdings,
+#             pairs, how each is spelled in viz, ids viz has already), still reads only;
+#             action "import" runs the import of the portfolios (writes viz's lists, then
+#             the alert app adopts them and refuses the old portfolio writes): counts only
 #   login   — the login itself: wrong password refused, right one signs in,
 #             pages and API locked without it, the bridge works with it,
 #             /healthz open, plain-HTTP :8090 closed
@@ -173,6 +179,8 @@ jobs:
 
       - name: Lists
         if: github.event.inputs.what == 'lists'
+        env:
+          LISTS_ACTION: ${{ github.event.inputs.action }}
         run: VIZ_BASE="$VIZ" node reit-viz/scripts/lists-check.mjs
 
       - name: Read
