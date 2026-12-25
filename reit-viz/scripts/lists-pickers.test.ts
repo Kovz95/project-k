@@ -1,7 +1,7 @@
 // The Lists page and the list pickers (docs/valuation-alerts-and-lists-plan.md, L4): what a picker sends the alert
 // engine (alert symbols, pairs only when both legs have one, a missing list is nobody), the page's edits (pairs keep
 // their leg order, names stay unique, the symbols are never stored), the import's counts (no names), Direction Ranks'
-// leftover portfolios, the Book's Discord switches, and the routes the page reads (never a webhook).
+// pair marks, the Book's Discord switches, and the routes the page reads (never a webhook).
 // Made-up symbols only (ZQ…).
 // Run: npx tsx --tsconfig tsconfig.json --test scripts/lists-pickers.test.ts
 import { test } from "node:test";
@@ -23,7 +23,6 @@ import {
   parseMembers,
   pickedList,
   pickedLists,
-  portfoliosLeft,
   removePair,
   whyNotInAlertApp,
   type ImportCounts,
@@ -116,9 +115,7 @@ test("the import's counts as the page shows them: counts only", () => {
   assert.doesNotMatch(text, /clash|share an id/);
 });
 
-test("Direction Ranks: portfolios offered only until imported; lists' pairs marked with their names", () => {
-  const ps = [{ id: "l1", name: "x" }, { id: "p2", name: "y" }, { id: "book:all", name: "z" }];
-  assert.deepEqual(portfoliosLeft(ps, new Set(["l1"])).map((p) => p.id), ["p2"]);
+test("Direction Ranks: lists' pairs marked with their names", () => {
   const marks = listPairMarks([{ name: "Zq one", pairs: [{ a: "ZQA", b: "ZQB" }] }, { name: "Zq two", pairs: [{ a: "ZQA", b: "ZQB" }, { a: "ZQB", b: "ZQA" }] }]);
   assert.deepEqual([...marks], [["ZQA/ZQB", ["Zq one", "Zq two"]], ["ZQB/ZQA", ["Zq two"]]]);
 });

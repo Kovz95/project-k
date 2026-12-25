@@ -479,12 +479,13 @@ first line still names the Next file they came from. How it fits together:
       if the id does. `ReplaceLists` never touches a webhook or a `source = 'alert'` row (an id clash is refused).
     - The webhook: `POST /api/lists/:id/webhook {url}` → `SetListWebhook`, answers only `{ webhookSet }`.
     - The old portfolio writes refuse a viz row always, and every row once `app_documents` `portfolio_writes` is
-      `{"refused": true}` (off; L3's import turns it on). Deleting a ticker leaves viz rows alone.
+      `{"refused": true}` (on since L3's import ran, 2026-12-25). Deleting a ticker leaves viz rows alone.
     - `GET /api/lists/copy`: counts only (`verify-prod what=lists`).
   - **The import** (L3, `server/lists/import.ts`): `POST /api/lists/import-portfolios { dryRun }` (GET = the dry run,
     counts only; `verify-prod what=lists action=import-dry`). Each `source = 'alert'` portfolio becomes a list with its
     id (Inbox rules, Direction groups and nightly scan alerts name it), name, Discord switch, holdings and pairs in viz's
-    spellings, marked `imported`.
+    spellings, marked `imported`. It ran on 2026-12-25 and none is left, so it answers 0 now; the route and the Lists
+    page's section stay ("Nothing left to import").
     - Spellings: the Global Universe's `alertSymbol` join read backwards, else `toChartSymbol`, else as stored. A
       spelling counts only if `alertSymbolFor` reads it back to the stored symbol.
     - Order: viz's lists are written (copy held off, `ListsCopy.exclusive`), then `AlertService.AdoptPortfolios`
@@ -502,8 +503,15 @@ first line still names the Next file they came from. How it fits together:
     - Add Alert, the Scanner, the Alerts list, Delete and Audit pick a list with `ListPicker` (the Universe picker).
       They get its alert symbols (`useListPortfolios`), and the value is the list's id, the portfolio id in the copy.
       A missing list matches no names.
-    - Direction Ranks offers `portfolio:<id>` only for portfolios not imported yet.
-  - Tests: `lists`, `lists-copy`, `lists-import`, `lists-pickers`, and `go test ./apps/grpc/alert_service` (`lists_handler_test.go`;
+    - Direction Ranks offers no portfolio rows. A group saved as `portfolio:<id>` still runs and is named by its list:
+      the copy keeps the id.
+  - **Clean-up** (L5): the old Portfolios page (`app/portfolios/`) is gone, with its hooks, `lib/discord-webhook.ts`
+    and every portfolio write action (create, update, delete, add or remove stocks or pairs, the CSV import, the
+    webhook test send). The bridge offers only `portfolio-actions.listPortfolios`, through `portfolioView.ts` (no
+    webhook, only `webhookSet`): In-App Channels' portfolio rules, the nightly scan alert, the checker and the MCP tools
+    read it. The alert app keeps its eight old RPCs and refuses them (`stockalert/Claude.md`).
+  - Tests: `lists`, `lists-copy`, `lists-import`, `lists-pickers`, `portfolio-webhooks` (the actions are one read),
+    and `go test ./apps/grpc/alert_service` (`lists_handler_test.go`;
     the database half, `TestListsCopyIntegration` and `TestAdoptPortfoliosIntegration`, runs in `stockalert-ci.yml`
     with `LISTS_TEST_DATABASE_URL`).
 - **Global Universe ↔ the alert price database** (`reit-viz/docs/universe-sync-plan.md`):
