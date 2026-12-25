@@ -177,7 +177,8 @@ export function installMcp(app: Express, opts: McpOptions): { enabled: boolean }
     res.set("Cache-Control", "no-store").json({
       connections: grants.list().map((g) => ({
         id: g.id, client: g.clientName, resource: g.resource, connectedAt: g.createdAt, lastUsedAt: g.lastUsedAt, revokedAt: g.revokedAt ?? null,
-        mayCreateAlerts: !!g.scopes?.includes("viz:write"),
+        // One permission (viz:write) covers every tool that changes something; the older name stays for its readers.
+        mayCreateAlerts: !!g.scopes?.includes("viz:write"), mayMakeChanges: !!g.scopes?.includes("viz:write"),
       })),
     });
   });
