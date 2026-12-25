@@ -4,7 +4,9 @@
 // scores a list or computes an indicator. buildTools (tools.ts) hands over its helpers as a Kit and registers these:
 // the read ones for every connection, the ones that change something only with WRITE_SCOPE.
 import { z } from "zod";
+import { monthNumber, weekNumber } from "@shared/periodBars";
 import { verdictHorizon } from "@shared/signalStats";
+import { computePeerDelta } from "@/lib/computePeerDelta";
 import { appendLog, diffBook, normalizeLog, seedLog, type BookLogEntry, type HistBook, type HistPosition } from "@/lib/bookHistory";
 import type { Api, ApiAnswer, Ctx, OwnHistory, ToolDef, ToolDeps } from "./tools";
 
@@ -25,6 +27,7 @@ export interface Kit {
   basket: (api: Api, name: string) => Promise<{ name: string; tickers: string[] }>;
   trailing: (api: Api, metric: string, days: number) => Promise<Record<string, { current: number | null; values: number[]; dates: string[] }>>;
   ownHistory: (values: number[], current: number) => OwnHistory | null;
+  cheaperWhen: (metric: string) => "lower" | "higher" | null;
   chartUrl: (d: ToolDeps, ticker: string) => { chart?: string };
   READ_ONLY: Record<string, unknown>;
   /** How long a job's call to the site may take (tools.ts JOB_CALL_MS). */
@@ -162,7 +165,7 @@ export function changeBook(stored: unknown, c: BookChange, today: string, now: n
 // ─── The tools that read ─────────────────────────────────────────────────────────────────────────────────────────
 
 export function siteReadTools(k: Kit): void {
-  const { tool, d, api, sa, need, round, upper, okTicker, seg, tickersOf, alertSymbols, workbook, basket, trailing, ownHistory, chartUrl, READ_ONLY, JOB_CALL_MS, TF, SCAN_TF } = k;
+  const { tool, d, api, sa, need, round, upper, okTicker, seg, tickersOf, alertSymbols, workbook, basket, trailing, ownHistory, cheaperWhen, chartUrl, READ_ONLY, JOB_CALL_MS, TF, SCAN_TF } = k;
   const today = () => d.today?.() ?? marketDay();
 
   // ── Ranks and signals ──
@@ -647,6 +650,360 @@ export function siteReadTools(k: Kit): void {
       ...(unread.length ? { no_pairs_for: unread, why: `no "${a.metric}" series for the name, or fewer than ${Math.max(a.z_window, 10)} days shared with any other` } : {}),
       reading: "z above 0: A is rich against B on its own recent history; a stretched pair that isn't cointegrated has no record of coming back",
     };
+  }));
+
+  // ── Valuation and performance: a pair on any metric, a name against its peers, cross-sections, a group's
+  //    forward returns, formulas, calendar patterns, macro series, rate sensitivity, RS ratings, liquidity ──
+
+  type Pt = { time: string; value: number };
+  const EVERY = z.enum(["none", "week", "month"]);
+  const YEARS = z.number().min(0.25).max(17).default(5);
+  /** The last value of each week or month, as metric_history keeps them. */
+  const lastOfEach = (pts: Pt[], every: "week" | "month"): Pt[] => {
+    const key = every === "month" ? monthNumber : weekNumber, out: Pt[] = [];
+    for (const p of pts) {
+      if (out.length && key(out[out.length - 1].time) === key(p.time)) out.pop();
+      out.push(p);
+    }
+    return out;
+  };
+  const recent = <T>(xs: T[], years: number): T[] => xs.slice(-Math.round(years * 252));
+  /** Where the newest value stands among the last `years` of its own. */
+  const standing = (pts: Pt[], years: number) => {
+    const w = recent(pts, years), own = w.length ? ownHistory(w.map((p) => p.value), w[w.length - 1].value) : null;
+    return own ? { lookback_years: years, days: own.n, from: w[0].time, pct: round(own.pct, 3), median: round(own.median), low: round(own.low), high: round(own.high) } : null;
+  };
+  const query = (q: Record<string, string | number | undefined>) => Object.entries(q).filter(([, v]) => v !== undefined && v !== "").map(([key, v]) => `${key}=${encodeURIComponent(String(v))}`).join("&");
+  /** A group given as tickers or a saved basket; null when neither was given. */
+  const groupOf = async (a: { tickers?: string[]; basket?: string }, max: number, ctx: Ctx): Promise<string[] | null> => {
+    if (a.tickers?.length && a.basket) throw new Error("give tickers or a basket, not both");
+    if (a.tickers?.length) return tickersOf(a.tickers, max, ctx);
+    if (a.basket) return tickersOf((await basket(api, a.basket)).tickers, max, ctx);
+    return null;
+  };
+
+  tool("metric_pair", {
+    title: "A pair on any metric",
+    description: [
+      "One pair of workbook names on any stored series, as the site's Pairs page reads it: each leg's value and A ÷ B now, how stretched the log ratio is against its own last `z_window` days (`z`), the legs' correlation over the same window, and where the ratio stands in its own history.",
+      "`metric` is close or a name from list_metrics (the ratio of a multiple is the pair's relative valuation); `metric_b` reads the second leg on another series. `every` adds the ratio's history, one value a period.",
+      "Workbook names only: pair_readings reads any listed pair on the alert engine's bars, and pairs_screen ranks a whole group.",
+    ].join(" "),
+    inputSchema: {
+      a: z.string().min(1).max(30), b: z.string().min(1).max(30),
+      metric: z.string().min(1).max(80).default("close"), metric_b: z.string().max(80).optional(),
+      z_window: z.number().int().min(10).max(750).default(60), lookback_years: YEARS, every: EVERY.default("none"),
+    },
+    annotations: { ...READ_ONLY, title: "A pair on any metric" },
+  }, (async (a: { a: string; b: string; metric: string; metric_b?: string; z_window: number; lookback_years: number; every: "none" | "week" | "month" }) => {
+    const A = upper(a.a), B = upper(a.b), mB = a.metric_b?.trim() || a.metric;
+    if (!okTicker(A) || !okTicker(B)) throw new Error("not a ticker");
+    if (A === B && mB === a.metric) throw new Error("a pair needs two different names, or one name on two series");
+    const r = need(await api.get(`/api/pairs?${query({ a: A, b: B, metricA: a.metric, metricB: mB, zscore: a.z_window })}`), `${A}/${B}`);
+    const ratio: Pt[] = r.ratio ?? [], zs: Pt[] = r.zScore ?? [], corr: Pt[] = r.correlation ?? [];
+    if (!ratio.length) throw new Error(`${A}/${B}: no day both carry ${mB === a.metric ? `"${a.metric}"` : `"${a.metric}" and "${mB}"`} above zero`);
+    const end = <T>(xs: T[]): T | undefined => xs[xs.length - 1];
+    const zAt = new Map(zs.map((p) => [p.time, p.value]));
+    const hist = a.every === "none" ? null : lastOfEach(recent(ratio, a.lookback_years), a.every);
+    return {
+      pair: `${A}/${B}`, ...(mB === a.metric ? { metric: a.metric } : { metric_a: a.metric, metric_b: mB }), as_of: end(ratio)!.time, days: ratio.length,
+      a: round(end(r.priceA as Pt[])?.value), b: round(end(r.priceB as Pt[])?.value), ratio: round(end(ratio)!.value),
+      z: end(zs)?.time === end(ratio)!.time ? end(zs)!.value : null, correlation: end(corr)?.value ?? null, z_window_days: a.z_window,
+      ratio_in_own_history: standing(ratio, a.lookback_years),
+      ...(hist ? { history: { every: a.every, dates: hist.map((p) => p.time), ratio: hist.map((p) => round(p.value)), z: hist.map((p) => zAt.get(p.time) ?? null) } } : {}),
+      ...chartUrl(d, A),
+    };
+  }));
+
+  tool("relative_value", {
+    title: "Against its peers",
+    description: [
+      "A workbook name's metric against its peer group's through time, as the site's peer-relative charts read it: its value, the group's median (the name itself left out), its premium to the group in percent, and where that premium stands in its own history.",
+      "The group is the names sharing its `dimension`, the sub-industry unless said. valuation_snapshot ranks a name within its group today; this says whether today's premium is unusual for the name. Up to 10 names a call.",
+    ].join(" "),
+    inputSchema: {
+      tickers: z.array(z.string()).min(1).max(100), metric: z.string().min(1).max(80),
+      dimension: z.enum(["subindustry", "industry", "industryGroup", "sector", "subsector", "economy"]).default("subindustry"),
+      peers: z.enum(["median", "mean"]).default("median"), lookback_years: YEARS,
+    },
+    annotations: { ...READ_ONLY, title: "Against its peers" },
+  }, (async (a: { tickers: string[]; metric: string; dimension: string; peers: "median" | "mean"; lookback_years: number }, ctx: Ctx) => {
+    const names: Record<string, unknown> = {};
+    for (const t of tickersOf(a.tickers, 10, ctx)) {
+      const r = await api.get(`/api/peer-relative?${query({ ticker: t, dimension: a.dimension, metric: a.metric, aggregation: a.peers })}`);
+      if (!r.ok) { names[t] = { note: r.body?.error ?? `the site answered ${r.status}` }; continue; }
+      const { targetSeries, groupSeries, dates, peerClass, n } = r.body as { targetSeries: (number | null)[]; groupSeries: (number | null)[]; dates: string[]; peerClass: string; n: number };
+      // The page's own premium (lib/computePeerDelta, "pct"): (value − peers) ÷ |peers|, on the days both have one.
+      const delta = computePeerDelta(targetSeries as number[], groupSeries as number[], "pct");
+      const pts: (Pt & { i: number })[] = [];
+      dates.forEach((time, i) => { if (targetSeries[i] != null && groupSeries[i] != null && Number.isFinite(delta[i])) pts.push({ time, value: delta[i] * 100, i }); });
+      const last = pts[pts.length - 1];
+      if (!last) {
+        names[t] = { peer_group: peerClass || null, note: !peerClass ? `no ${a.dimension} for this name` : targetSeries.every((v) => v == null) ? `no "${a.metric}" series for this name` : "no day with both a value and a peer value" };
+        continue;
+      }
+      names[t] = {
+        peer_group: peerClass, names_in_group: n, as_of: last.time, value: round(targetSeries[last.i]), peers: round(groupSeries[last.i]),
+        premium_pct: round(last.value, 4), premium_in_own_history: standing(pts, a.lookback_years), ...chartUrl(d, t),
+      };
+    }
+    const way = cheaperWhen(a.metric);
+    return {
+      metric: a.metric, dimension: a.dimension, peers: `the group's ${a.peers}, the name left out`, ...(way ? { cheaper_when: way } : {}), names,
+      reading: "premium above 0: the name's value is above its peers'. `pct` is the share of its own past premiums at or below today's",
+    };
+  }));
+
+  tool("metric_cross_section", {
+    title: "Metrics across names",
+    description: [
+      "Up to three workbook metrics for every workbook name on one day, side by side with each name's sub-industry: the data behind the site's scatter and cross-section pages (a multiple against growth, a yield against leverage).",
+      "`date` reads an earlier day (the closest day on or before it); `avg_days` averages each value over that many days. Narrow with `tickers` or a saved `basket`. Metric names from list_metrics.",
+    ].join(" "),
+    inputSchema: {
+      metrics: z.array(z.string().min(1).max(80)).min(1).max(3), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), avg_days: z.number().int().min(0).max(252).default(0),
+      tickers: z.array(z.string()).max(1000).optional(), basket: z.string().max(120).optional(),
+    },
+    annotations: { ...READ_ONLY, title: "Metrics across names" },
+  }, (async (a: { metrics: string[]; date?: string; avg_days: number; tickers?: string[]; basket?: string }, ctx: Ctx) => {
+    const metrics = [...new Set(a.metrics.map((m) => m.trim()))];
+    const only = await groupOf(a, 500, ctx);
+    const when = { date: a.date, avgDays: a.avg_days > 1 ? a.avg_days : undefined };
+    type Row = { ticker: string; name: string; subindustry: string; value?: number | null; x?: number | null; y?: number | null; z?: number | null };
+    let rows: Row[], resolved: string | null = null;
+    if (metrics.length === 1) {
+      rows = need(await api.get(`/api/metric/${seg(metrics[0])}/latest${query(when) ? `?${query(when)}` : ""}`), `"${metrics[0]}"`) as Row[];
+    } else {
+      const s = need(await api.get(`/api/scatter?${query({ x: metrics[0], y: metrics[1], z: metrics[2], ...when })}`), "the cross-section") as { points: Row[]; resolvedDate: string };
+      rows = s.points ?? [];
+      resolved = s.resolvedDate ?? null;
+    }
+    const valuesOf = (r: Row): (number | null | undefined)[] => (metrics.length === 1 ? [r.value] : [r.x, r.y, r.z].slice(0, metrics.length));
+    const want = only ? new Set(only) : null;
+    const kept = rows.filter((r) => !want || want.has(upper(r.ticker)));
+    const withAny = kept.filter((r) => valuesOf(r).some((v) => typeof v === "number" && Number.isFinite(v)));
+    const found = new Set(kept.map((r) => upper(r.ticker)));
+    return {
+      metrics: metrics.map((m) => ({ metric: m, ...(cheaperWhen(m) ? { cheaper_when: cheaperWhen(m) } : {}) })),
+      ...(resolved ? { as_of: resolved } : a.date ? { on_or_before: a.date } : {}), ...(a.avg_days > 1 ? { averaged_over_days: a.avg_days } : {}),
+      names: withAny.length,
+      rows: withAny.map((r) => ({ ticker: r.ticker, name: r.name, subindustry: r.subindustry || null, ...Object.fromEntries(metrics.map((m, i) => [m, round(valuesOf(r)[i])])) })),
+      ...(kept.length > withAny.length ? { no_values: kept.filter((r) => !withAny.includes(r)).map((r) => r.ticker) } : {}),
+      ...(only && only.some((t) => !found.has(t)) ? { not_in_workbook: only.filter((t) => !found.has(t)) } : {}),
+    };
+  }));
+
+  tool("cohort_backtest", {
+    title: "How a group did afterwards",
+    description: [
+      "The forward returns of a group of workbook names from one start day, beside every workbook name's from the same day: per horizon (in trading days) the group's mean, median, share that rose, best and worst, the whole workbook's, and the edge between the two. The site's cohort backtest, for judging a screen's picks after the fact.",
+      "Without `start_date` it starts as late as the longest horizon still fits. Log returns, in percent. One start day is one sample: it says what happened, not what will.",
+    ].join(" "),
+    inputSchema: {
+      tickers: z.array(z.string()).max(1000).optional(), basket: z.string().max(120).optional(),
+      horizons: z.array(z.number().int().min(1).max(756)).min(1).max(5).default([63, 126, 252]), start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    },
+    annotations: { ...READ_ONLY, title: "How a group did afterwards" },
+  }, (async (a: { tickers?: string[]; basket?: string; horizons: number[]; start_date?: string }, ctx: Ctx) => {
+    const group = await groupOf(a, 500, ctx);
+    if (!group?.length) throw new Error("give the group: tickers or a saved basket");
+    const horizons = [...new Set(a.horizons)].sort((x, y) => x - y);
+    const r = need(await api.post("/api/cohort-backtest", { tickers: group, horizons, ...(a.start_date ? { startDate: a.start_date } : {}) }), "the cohort backtest");
+    const pct = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? round(v * 100, 4) : null);
+    type Sum = { n: number; mean: number; median: number; winRate: number; best: number; worst: number };
+    return {
+      start_date: r.startDate, group: { asked: r.cohortRequested, with_prices: r.cohortResolved }, workbook_names: r.universeSize,
+      horizons: horizons.map((h) => {
+        const x = r.results?.[h] as { cohort: Sum; baseline: Sum; edge: { meanEdge: number; medianEdge: number; winRateEdge: number } } | undefined;
+        if (!x) return { trading_days: h, note: "no result" };
+        return {
+          trading_days: h,
+          group: { n: x.cohort.n, mean_pct: pct(x.cohort.mean), median_pct: pct(x.cohort.median), rose_pct: pct(x.cohort.winRate), best_pct: pct(x.cohort.best), worst_pct: pct(x.cohort.worst) },
+          workbook: { n: x.baseline.n, mean_pct: pct(x.baseline.mean), median_pct: pct(x.baseline.median), rose_pct: pct(x.baseline.winRate) },
+          edge: { mean_pct: pct(x.edge.meanEdge), median_pct: pct(x.edge.medianEdge), rose_pct_points: pct(x.edge.winRateEdge) },
+        };
+      }),
+      reading: "log returns from the start day's close; the workbook's figures include the group's own names",
+    };
+  }));
+
+  tool("formula_series", {
+    title: "A formula of two series",
+    description: [
+      "One workbook series combined day by day with another, or with a number: A + − × ÷ B, as the site's formula builder computes it (a spread between two yields, a multiple ÷ a growth rate, one name's multiple minus another's).",
+      "Give `other_metric` (on `other_ticker`, or the same name) or a `constant`. It answers the newest value, where that stands in the formula's own history, and with `every` its history, one value a period.",
+    ].join(" "),
+    inputSchema: {
+      ticker: z.string().min(1).max(30), metric: z.string().min(1).max(80), operator: z.enum(["+", "-", "*", "/"]),
+      other_ticker: z.string().max(30).optional(), other_metric: z.string().max(80).optional(), constant: z.number().optional(),
+      lookback_years: YEARS, every: EVERY.default("month"),
+    },
+    annotations: { ...READ_ONLY, title: "A formula of two series" },
+  }, (async (a: { ticker: string; metric: string; operator: "+" | "-" | "*" | "/"; other_ticker?: string; other_metric?: string; constant?: number; lookback_years: number; every: "none" | "week" | "month" }) => {
+    const A = upper(a.ticker), otherMetric = a.other_metric?.trim();
+    if (!okTicker(A)) throw new Error("not a ticker");
+    if (!!otherMetric === (a.constant !== undefined)) throw new Error("give `other_metric` or a `constant`: one of the two");
+    const B = otherMetric ? (a.other_ticker?.trim() ? upper(a.other_ticker) : A) : null;
+    const pts = need(await api.post("/api/formula", { tickerA: A, metricA: a.metric, operator: a.operator, ...(B ? { tickerB: B, metricB: otherMetric } : { constant: a.constant }) }), "the formula") as Pt[];
+    const sign = { "+": "+", "-": "−", "*": "×", "/": "÷" }[a.operator];
+    const formula = `${A} ${a.metric} ${sign} ${B ? `${B} ${otherMetric}` : a.constant}`;
+    if (!Array.isArray(pts) || !pts.length) throw new Error(`${formula}: no day carries both sides`);
+    const hist = a.every === "none" ? null : lastOfEach(recent(pts, a.lookback_years), a.every);
+    return {
+      formula, as_of: pts[pts.length - 1].time, value: round(pts[pts.length - 1].value), days: pts.length, in_own_history: standing(pts, a.lookback_years),
+      ...(hist ? { history: { every: a.every, dates: hist.map((p) => p.time), values: hist.map((p) => round(p.value)) } } : {}),
+    };
+  }));
+
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
+  tool("seasonality", {
+    title: "Calendar patterns",
+    description: [
+      "A workbook name's calendar habits in its own price history: for each month the average and median return, the share of years it rose, and its average against its sub-industry peers that month; and its strongest recurring windows of the year, bullish and bearish (from, to, average and median return, the share of years it went that way, the years counted, t-statistic). The site's Seasonality pages.",
+      "Up to 10 names a call. `windows` is how many of each kind (0 = months only); `min_days` and `max_days` bound a window's length. A window found by searching the calendar describes the past: most don't repeat.",
+    ].join(" "),
+    inputSchema: {
+      tickers: z.array(z.string()).min(1).max(100), windows: z.number().int().min(0).max(10).default(3),
+      min_days: z.number().int().min(3).max(365).default(5), max_days: z.number().int().min(3).max(365).default(30), min_years: z.number().int().min(3).max(40).default(5),
+    },
+    annotations: { ...READ_ONLY, title: "Calendar patterns" },
+  }, (async (a: { tickers: string[]; windows: number; min_days: number; max_days: number; min_years: number }, ctx: Ctx) => {
+    const asked = tickersOf(a.tickers, 10, ctx), wait = ctx.big ? JOB_CALL_MS : undefined;
+    const monthly: Record<string, any>[] = need(await api.get("/api/performance/monthly-seasonality", wait), "monthly seasonality");
+    const scan: Record<string, any>[] = a.windows
+      ? need(await api.get(`/api/performance/seasonal-patterns?${query({ minYears: a.min_years, minDays: Math.min(a.min_days, a.max_days), maxDays: Math.max(a.min_days, a.max_days), top: a.windows })}`, wait), "the seasonal windows")
+      : [];
+    const byMonth = new Map(monthly.map((r) => [upper(String(r.ticker)), r])), byScan = new Map(scan.map((r) => [upper(String(r.ticker)), r]));
+    type Win = { startLabel: string; endLabel: string; calendarDays: number; avgReturn: number; medianReturn: number; winRate: number; years: number; tStat: number };
+    const win = (w: Win) => ({ from: w.startLabel, to: w.endLabel, days: w.calendarDays, avg_pct: round(w.avgReturn, 4), median_pct: round(w.medianReturn, 4), went_that_way_pct: round(w.winRate, 3), years: w.years, t: round(w.tStat, 3) });
+    const names: Record<string, unknown> = {}, missing: string[] = [];
+    for (const t of asked) {
+      const m = byMonth.get(t), s = byScan.get(t);
+      if (!m || !m.yearsOfData) { missing.push(t); continue; }
+      names[t] = {
+        years: m.yearsOfData,
+        months: Object.fromEntries(MONTHS.map((mo) => [mo, { avg_pct: round(m[mo], 3), median_pct: round(m[`${mo}Med`], 3), rose_pct: round(m[`${mo}Win`], 3), vs_peers_pct: round(m[`${mo}Rel`], 3) }])),
+        ...(a.windows ? { bullish_windows: ((s?.bullish ?? []) as Win[]).slice(0, a.windows).map(win), bearish_windows: ((s?.bearish ?? []) as Win[]).slice(0, a.windows).map(win) } : {}),
+        ...chartUrl(d, t),
+      };
+    }
+    return {
+      names, ...(missing.length ? { no_price_history: missing } : {}),
+      reading: "`vs_peers_pct`: the month's average minus the same month's sub-industry average. A bearish window's `went_that_way_pct` is the share of years it fell",
+      note: "calendar patterns describe the past; a window picked by searching every start and length is the best of many tries",
+    };
+  }));
+
+  tool("macro_series", {
+    title: "Macro series",
+    description: [
+      "The macro series the site keeps (Treasury yields, the spreads between them, inflation, credit and more). Without `ids`: the catalog, each series' id, what it is, its unit, how often it prints and its newest reading's day; `search` narrows it.",
+      "With `ids` (up to 6): each series' newest value and day, where that stands in its own history, and with `every` its history, one value a period.",
+    ].join(" "),
+    inputSchema: { ids: z.array(z.string().min(1).max(40)).max(6).optional(), search: z.string().max(60).optional(), lookback_years: YEARS, every: EVERY.default("none") },
+    annotations: { ...READ_ONLY, title: "Macro series" },
+  }, (async (a: { ids?: string[]; search?: string; lookback_years: number; every: "none" | "week" | "month" }) => {
+    if (!a.ids?.length) {
+      const all: { id: string; label?: string; category?: string; unit?: string; freq?: string; lastObs?: string | null; computed?: boolean }[] = need(await api.get("/api/macro/catalog"), "the macro catalog");
+      const q = a.search?.trim().toLowerCase();
+      const hits = all.filter((s) => !q || [s.id, s.label, s.category].some((x) => String(x ?? "").toLowerCase().includes(q)));
+      return { series: hits.length, of: all.length, catalog: hits.map((s) => ({ id: s.id, label: s.label ?? s.id, category: s.category ?? null, unit: s.unit ?? null, prints: s.freq ?? null, newest: s.lastObs ?? null, ...(s.computed ? { computed_spread: true } : {}) })) };
+    }
+    const ids = [...new Set(a.ids.map((x) => x.trim().toUpperCase()))];
+    const got = need(await api.get(`/api/macro/series?${query({ ids: ids.join(",") })}`), "the macro series") as Record<string, { data: Pt[]; meta: { label?: string; unit?: string; error?: string } }>;
+    const series: Record<string, unknown> = {}, unknown: string[] = [];
+    for (const id of ids) {
+      const s = got[id], pts = s?.data ?? [];
+      if (!s || s.meta?.error) { unknown.push(id); continue; }
+      if (!pts.length) { series[id] = { label: s.meta.label ?? id, note: "no readings on the site yet" }; continue; }
+      const hist = a.every === "none" ? null : lastOfEach(recent(pts, a.lookback_years), a.every);
+      series[id] = {
+        label: s.meta.label ?? id, unit: s.meta.unit ?? null, as_of: pts[pts.length - 1].time, value: round(pts[pts.length - 1].value), in_own_history: standing(pts, a.lookback_years),
+        ...(hist ? { history: { every: a.every, dates: hist.map((p) => p.time), values: hist.map((p) => round(p.value)) } } : {}),
+      };
+    }
+    return { series, ...(unknown.length ? { unknown_ids: unknown, hint: "call without ids for the catalog" } : {}) };
+  }));
+
+  tool("yield_sensitivity", {
+    title: "Sensitivity to rates",
+    description: [
+      "How each name's daily return has moved with Treasury yields, as the site's Yield Correlation pages rank it: its correlation with the daily change in the 2-, 5- and 10-year yield and in the 10y–2y spread over its whole history, with the spread over the last one and three years, its beta to the spread, and whether the spread correlation is distinguishable from none.",
+      "`tickers` narrows it; `groups: true` answers each sub-industry's average instead. A negative correlation with the 10-year: the name has tended to fall on days yields rose.",
+    ].join(" "),
+    inputSchema: { tickers: z.array(z.string()).max(1000).optional(), groups: z.boolean().default(false), top: z.number().int().min(1).max(500).default(60) },
+    annotations: { ...READ_ONLY, title: "Sensitivity to rates" },
+  }, (async (a: { tickers?: string[]; groups: boolean; top: number }, ctx: Ctx) => {
+    const health = (await api.get("/api/yc/health")).body as { endDate?: string | null; lastUpdated?: string | null } | undefined;
+    const through = { data_through: health?.endDate ?? null };
+    const r3 = (v: unknown) => (typeof v === "number" ? round(v, 3) : null);
+    if (a.groups) {
+      const s = need(await api.get("/api/yc/sector-heatmap"), "the yield correlations")?.sectors as { sector: string; tickers: string[]; r_vs_2y: number | null; r_vs_5y: number | null; r_vs_10y: number | null; r_vs_spread: number | null }[];
+      return { ...through, groups: (s ?? []).map((g) => ({ group: g.sector, names: g.tickers.length, vs_2y: r3(g.r_vs_2y), vs_5y: r3(g.r_vs_5y), vs_10y: r3(g.r_vs_10y), vs_spread: r3(g.r_vs_spread) })), reading: "each a group's average correlation of daily returns with the daily change in that yield, or in the 10y–2y spread" };
+    }
+    const rows: Record<string, any>[] = need(await api.get("/api/yc/curve-ranking"), "the yield correlations")?.rankings ?? [];
+    const only = a.tickers?.length ? tickersOf(a.tickers, 500, ctx) : null, have = new Set(rows.map((x) => upper(String(x.ticker))));
+    const kept = only ? rows.filter((x) => only.includes(upper(String(x.ticker)))) : rows;
+    return {
+      ...through, names: kept.length, shown: Math.min(a.top, kept.length),
+      rows: kept.slice(0, a.top).map((x) => ({
+        ticker: x.ticker, group: x.sector, days: x.n_obs, vs_2y: r3(x.corr_vs_2y), vs_5y: r3(x.corr_vs_5y), vs_10y: r3(x.corr_vs_10y), vs_spread: r3(x.corr_vs_spread),
+        vs_spread_1y: r3(x.corr_spread_1y), vs_spread_3y: r3(x.corr_spread_3y), beta_to_spread: r3(x.beta_vs_spread), spread_significant: !!x.significant, rank_by_spread: x.rank,
+      })),
+      ...(only && only.some((t) => !have.has(t)) ? { not_covered: only.filter((t) => !have.has(t)) } : {}),
+      reading: "correlations of daily returns with the daily change in each yield; ranked by the size of the spread correlation, either sign",
+    };
+  }));
+
+  tool("rs_ratings", {
+    title: "Relative-strength ratings",
+    description: "The site's relative-strength rating, 1 to 99, for names of its global universe: where a name's price performance ranks against every other's (99 = stronger than 99 in 100), on daily, weekly or monthly bars, as the Trend Template reads it. Give `tickers`, or `min_rating` for every name at or above it, strongest first.",
+    inputSchema: { tickers: z.array(z.string()).max(1000).optional(), frame: z.enum(["daily", "weekly", "monthly"]).default("daily"), min_rating: z.number().int().min(1).max(99).optional(), top: z.number().int().min(1).max(500).default(50) },
+    annotations: { ...READ_ONLY, title: "Relative-strength ratings" },
+  }, (async (a: { tickers?: string[]; frame: "daily" | "weekly" | "monthly"; min_rating?: number; top: number }, ctx: Ctx) => {
+    if (!a.tickers?.length && a.min_rating === undefined) throw new Error("give tickers, or min_rating for the strongest names");
+    const r = need(await api.get(`/api/rs-ratings?frame=${a.frame}`), "the RS ratings") as { asOf: string | null; computedAt: string | null; count: number; ratings: Record<string, number> | null };
+    if (!r.ratings) return { frame: a.frame, note: "no ratings yet: the nightly run hasn't finished once" };
+    const head = { frame: a.frame, as_of: r.asOf, names_rated: r.count };
+    if (a.tickers?.length) {
+      const asked = tickersOf(a.tickers, 500, ctx), floor = a.min_rating ?? 0;
+      const rated = asked.filter((t) => typeof r.ratings![t] === "number");
+      return {
+        ...head, ratings: Object.fromEntries(rated.filter((t) => r.ratings![t] >= floor).sort((x, y) => r.ratings![y] - r.ratings![x]).map((t) => [t, r.ratings![t]])),
+        ...(rated.length < asked.length ? { not_rated: asked.filter((t) => !rated.includes(t)) } : {}),
+      };
+    }
+    const strong = Object.entries(r.ratings).filter(([, v]) => v >= a.min_rating!).sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]));
+    return { ...head, at_or_above: a.min_rating, found: strong.length, shown: Math.min(a.top, strong.length), ratings: Object.fromEntries(strong.slice(0, a.top)) };
+  }));
+
+  tool("liquidity", {
+    title: "Trading liquidity",
+    description: [
+      "Each name's daily dollar volume over a trailing window of trading days, in $ millions, for sizing a position: the mean, the median (which an earnings-day spike doesn't move: the one to size on) and the 25th percentile (a thin day), with the average share volume, the newest close and its currency.",
+      "Give `tickers` (up to 100 a call), a saved `basket`, or `book: true` for the Book's names.",
+    ].join(" "),
+    inputSchema: { tickers: z.array(z.string()).max(1000).optional(), basket: z.string().max(120).optional(), book: z.boolean().default(false), window_days: z.number().int().min(5).max(504).default(90) },
+    annotations: { ...READ_ONLY, title: "Trading liquidity" },
+  }, (async (a: { tickers?: string[]; basket?: string; book: boolean; window_days: number }, ctx: Ctx) => {
+    if ([!!a.tickers?.length, !!a.basket, a.book].filter(Boolean).length !== 1) throw new Error("give one of: tickers, basket, or book: true");
+    let list: string[];
+    if (a.book) {
+      const v = need(await api.get(`/api/prefs/${encodeURIComponent(BOOK_PREF)}`), "the Book")?.value as BookBlob | null;
+      list = tickersOf([...positions(v?.longs), ...positions(v?.shorts)].map((p) => p.t), 100, ctx);
+      if (!list.length) return { window_days: a.window_days, names: {}, note: "the Book is empty" };
+    } else list = (await groupOf(a, 100, ctx))!;
+    const r = need(await api.post("/api/liquidity/adv", { tickers: list, window: a.window_days }, ctx.big ? JOB_CALL_MS : undefined), "the liquidity read") as { window: number; results: Record<string, Record<string, any> | null> };
+    const names: Record<string, unknown> = {}, none: string[] = [];
+    for (const t of list) {
+      const e = r.results?.[t] ?? r.results?.[upper(t)];
+      if (!e || e.medianUsdMM == null) { none.push(e?.delisted ? `${t}: no longer listed` : e?.stale ? `${t}: stopped trading (last bar ${e.asOf})` : `${t}: no volume history`); continue; }
+      names[t] = {
+        median_usd_mm: round(e.medianUsdMM, 4), mean_usd_mm: round(e.advUsdMM, 4), thin_day_usd_mm: round(e.p25UsdMM, 4), shares_mm: round(e.advShares, 4),
+        last_close: round(e.lastClose), currency: e.currency ?? null, days: e.days, as_of: e.asOf,
+      };
+    }
+    return { window_days: r.window, names, ...(none.length ? { no_reading: none } : {}), reading: "dollar volume = close × shares traded, converted to US dollars; a listing without a known currency has no reading" };
   }));
 
   tool("list_nightly_scans", {

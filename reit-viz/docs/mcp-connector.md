@@ -97,6 +97,16 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `saved_lists` | `/api/lists?symbols=0`, `/api/lists/alert-status`, `portfolio-actions.listPortfolios` | the saved lists with their names, pairs and Discord switch, and the alert app's portfolios not imported yet (never a webhook) |
 | `condition_history` | `condition-history-actions.getConditionHistory` | every past bar a set of tests turned true on for a name or a ratio, and the returns after it beside any day's |
 | `pairs_screen` | `/api/pairs-screen` | every pair of a group: how stretched its ratio is, correlation, beta, cointegration and half-life |
+| `metric_pair` | `/api/pairs` | one pair of workbook names on any series: the ratio, its z, the legs' correlation, the ratio against its own history |
+| `relative_value` | `/api/peer-relative` | a name's metric against its peer group's, its premium, and where that premium stands for the name |
+| `metric_cross_section` | `/api/metric/:metric/latest`, `/api/scatter` | up to three metrics for every workbook name on a day |
+| `cohort_backtest` | `/api/cohort-backtest` | a group's forward returns from a start day beside the whole workbook's |
+| `formula_series` | `/api/formula` | one series + − × ÷ another or a number, the newest value against its own history |
+| `seasonality` | `/api/performance/monthly-seasonality`, `/api/performance/seasonal-patterns` | a name's months and its strongest recurring windows |
+| `macro_series` | `/api/macro/catalog`, `/api/macro/series` | the macro catalog, or a series' newest value, standing and history |
+| `yield_sensitivity` | `/api/yc/curve-ranking`, `/api/yc/sector-heatmap`, `/api/yc/health` | each name's correlation with Treasury yields and the 10y–2y spread |
+| `rs_ratings` | `/api/rs-ratings` | the 1–99 relative-strength rating of names in the global universe |
+| `liquidity` | `/api/liquidity/adv` | trailing dollar volume (median, mean, a thin day) for sizing |
 | `list_nightly_scans` | `/api/alerts` | the Nightly Screens: on or off, last run, hits |
 | `start_job`, `job_status`, `job_result` | `server/mcp/jobs.ts` | a read tool run in the background, its state, and its answer in pages |
 
@@ -170,6 +180,21 @@ With `viz:write`:
 - **`condition_history`** steps through every bar the alert database holds (the price service's own maths), so one
   call can take a minute or two on a long hourly history. A signal is a bar the tests turned true on; the answer
   carries the count and says so when there are fewer than ten.
+- **The valuation and performance tools** (2026-12-25) each wrap one page's route and shape its answer: only the names
+  asked for, rounded, with the route's own definitions said in the description. What they add to the route's numbers
+  is the helper `valuation_snapshot` already had (`ownHistory`: where the newest value stands among its own past) and
+  one value a week or month of a series (`lastOfEach`, as `metric_history` keeps them).
+  - `relative_value`'s premium is the page's own (`client/src/lib/computePeerDelta`, imported, not copied): (value −
+    peers) ÷ |peers| on the days both have one. The Attractive / Neutral / Expensive verdict isn't answered: the route
+    for it (`/api/rv-verdict-batch`) is a stub that answers nothing, and the page computes it in the browser.
+  - `cohort_backtest` returns the route's log returns as percent and leaves its histograms out.
+  - `seasonality` runs the window scan only when windows are asked for; a new set of window lengths is a new scan of
+    the workbook, cached by the route.
+  - `macro_series` asks `/api/macro/series`, which fetches a series the site hasn't cached yet, as the Macro Overlay
+    does.
+  - `yield_sensitivity` reads the ranking and the group averages, not the per-name dashboard (several MB a name).
+  - `liquidity` asks the route the Book's ADV column asks; a name whose values were blanked (stopped trading,
+    delisted) is named with why.
 - **`pairs_screen`** sends the Pairs Screening page's own request with one series for both legs. Longs against shorts
   (or `book: true`) go as one list with `splitAt`, so only pairs across the two sides are scored, each long ÷ short.
   60 names a call (1,770 pairs), 150 in a job. The page's optional extras (relative multiple, MA state) aren't asked.
@@ -205,7 +230,7 @@ through a real MCP client against a stand-in for the site's API mounted behind t
 change something are held to what the site's own pages send (the alert update, the Scanner's nightly scan alert,
 which `runSavedScan` then reads, the list, the Book's log, each run-now route), and what `siteTools.ts` copies from
 the client (the Book's key, the Scanner's preset key, Breadth's averages, which scans read a valuation) to its
-sources. Where `engine.wasm` is built (CI),
+sources. The valuation and performance tools are held to the query or body each page sends its route. Where `engine.wasm` is built (CI),
 one test computes an expression with the real engine through the tool's own function.
 
 ## 6. Not there yet
