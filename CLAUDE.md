@@ -550,9 +550,10 @@ first line still names the Next file they came from. How it fits together:
 ## The MCP connector
 
 `reit-viz/docs/mcp-connector.md`. Claude reads the site as a custom connector at `POST /mcp` (`server/mcp/`): valuations
-against history and peers, price bars, "Chart says", any engine expression's readings, pairs, screens, estimate
-revisions, the alert inbox, Daily and Direction Ranks, Signal Performance, Breadth, earnings, dividends, fundamentals,
-short interest, the Book and the saved lists, and any page's GET data.
+against history and peers, price bars, "Chart says", any engine expression's readings, pairs (read in depth, or a whole
+group screened), screens, what a set of tests did before, estimate revisions, the alert inbox, Daily and Direction Ranks,
+Signal Performance, Breadth, earnings, dividends, fundamentals, short interest, the Book and the saved lists, and any
+page's GET data. What is still to add, page by page: `reit-viz/docs/mcp-tools-sweep-plan.md`.
 - On only with the site login. Its sign-in is a small OAuth server (`oauth.ts`): Claude registers itself, a signed-in
   person presses Allow on `/mcp/authorize` (behind the login), and the tokens are signed notes keyed like the session
   cookie, so a new password ends every connection. `data/mcp-grants.json` lists the connections
@@ -564,12 +565,17 @@ short interest, the Book and the saved lists, and any page's GET data.
   actions through `/api/sa`, `sa()`): a new tool wraps a route or an action, it doesn't read the data files or compute
   an indicator.
 - Most read. The ones that change something (`create_alerts`, `edit_alert`, `delete_alerts`, `save_nightly_scan`,
-  `set_nightly_scan`, `delete_nightly_scan`, `edit_list`) are registered with `writes`: a connection has them only
+  `set_nightly_scan`, `delete_nightly_scan`, `edit_list`, `run_now`) are registered with `writes`: a connection has them only
   when the box on the consent page was ticked (`viz:write`), and none runs as a job. Another one goes behind that
   scope too, and the consent page's box (`consentPage`) has to name what it does.
 - A tool that writes sends what the site's own page would (the alert update whole, the Scanner's nightly scan
   alert, the Book's blob with its change log): `mcp.test.ts` holds each to its source. There is no pause for one
   alert: the alert engine has none.
+- A saved list is edited in viz (`/api/baskets`, which keeps the list's own fields), never through its copy in the
+  alert app (`isListCopy`): `edit_list` and `saved_lists` tell the two apart. A valuation scan's alerts and nightly
+  scan leave out the names the engine couldn't check, as the Scanner's dialog does (`uncheckedNames`).
+- `run_now` presses a page's own "Run now" (Daily Ranks, Nightly Screens, Direction Ranks, Chart says, the Setups
+  log, Vs models): a write, because a Nightly Screens run posts to the Inbox.
 - Pairs (`pair_readings`) and screens (`screen`) are the alert engine's, so they need the alert stack. A long run goes
   through `start_job` / `job_status` / `job_result` (`jobs.ts`, in memory: a deploy forgets them).
 - Tests: `npx tsx --tsconfig tsconfig.json --test scripts/mcp.test.ts`.

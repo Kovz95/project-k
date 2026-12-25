@@ -27,6 +27,8 @@ export interface Kit {
   ownHistory: (values: number[], current: number) => OwnHistory | null;
   chartUrl: (d: ToolDeps, ticker: string) => { chart?: string };
   READ_ONLY: Record<string, unknown>;
+  /** How long a job's call to the site may take (tools.ts JOB_CALL_MS). */
+  JOB_CALL_MS: number;
   TF: z.ZodEnum<["hourly", "daily", "weekly", "monthly"]>;
   SCAN_TF: Record<"hourly" | "daily" | "weekly" | "monthly", string>;
 }
@@ -66,6 +68,59 @@ const dayIn = (zone: string, at = new Date()): string => {
 /** The earnings calendar's day: New York's, as the site's own calendar route dates it. A UTC "today" is already
  *  tomorrow from 7 or 8 PM New York, which left out that evening's after-the-close reports. */
 export const marketDay = (at = new Date()): string => dayIn("America/New_York", at);
+
+/** A scan or alert that reads a workbook valuation (viz/scan-alerts.ts scanReadsValuation): only a workbook name that
+ *  carries the series can be checked, the engine refuses it on a pair, and a name it can't check reads no data. */
+export const readsValuation = (conditions: string[]): boolean => conditions.some((c) => /\bvaluation\s*\(/i.test(c));
+/** The names the engine couldn't check these tests on, with why, asked of the site's scan 1,000 names a call. The
+ *  Scanner's dialog leaves them out of a valuation scan's alerts and nightly scan (`withoutUnchecked`): so do the tools. */
+export async function uncheckedNames(sa: Kit["sa"], api: Api, names: string[], conditions: string[], logic: string, timeframe: string): Promise<{ ticker: string; reason: string }[]> {
+  const out: { ticker: string; reason: string }[] = [];
+  for (let i = 0; i < names.length; i += 1000) {
+    const r = await sa<{ unchecked: { ticker: string; reason: string }[] }>(api, "alert-scan-actions", "scanTickers", [{ tickers: names.slice(i, i + 1000), timeframe, conditions, logic, lookbackBars: 0 }]);
+    out.push(...r.unchecked);
+  }
+  return out;
+}
+/** A portfolio row that is viz's copy of one of its own lists (server/lists/copy.ts): it carries the list's id, or
+ *  one of the Book's three. The rest are the alert app's own, not imported yet. */
+export const isListCopy = (portfolioId: string, listIds: ReadonlySet<string>): boolean => listIds.has(portfolioId) || /^book:(all|long|short)$/.test(portfolioId);
+
+/** A readable name for a Direction Ranks group opened from here (the page sends its picker's); "" where the group keeps its own. */
+export function directionLabel(group: string): string {
+  const g = group.trim();
+  if (g === "workbook") return "Whole workbook";
+  if (g === "book:all") return "Book";
+  if (g === "book:long") return "Book: longs";
+  if (g === "book:short") return "Book: shorts";
+  const m = /^(basket|portfolio|daily):(.+)$/i.exec(g);
+  return m && !/^daily:\d+$/i.test(g) ? m[2].trim().slice(0, 120) : "";
+}
+
+/** A Direction Ranks group as the tools take it (a basket, portfolio or Daily Ranks list by name) → the site's own key. */
+export async function directionKeyOf(k: Kit, group: string, ctx: Ctx): Promise<string> {
+const { api, sa, need } = k;
+  const g = group.trim();
+  if (g === "alerts" || g === "workbook" || /^book:(all|long|short)$/.test(g) || /^daily:\d+$/.test(g)) return g;
+  const m = /^(basket|portfolio|daily):(.+)$/i.exec(g);
+  if (!m) throw new Error("group is one of: alerts, workbook, book:all, book:long, book:short, basket:<name>, portfolio:<name>, daily:<list name>");
+  const kind = m[1].toLowerCase(), want = m[2].trim();
+  if (kind === "basket") {
+    const list: { id: string; name: string }[] = need(await api.get("/api/baskets"), "the baskets")?.baskets ?? [];
+    // An automatic basket (a sector, a tag value) has no saved entry: its key goes as given.
+    return `basket:${list.find((b) => b.id === want || same(b.name, want))?.id ?? want}`;
+  }
+  if (kind === "portfolio") {
+    const list = await sa<{ id: string; name: string }[]>(api, "direction-actions", "getDirectionPortfolios", [], ctx);
+    const p = list.find((x) => x.id === want || same(x.name, want));
+    if (!p) throw new Error(`no portfolio named "${want}" (there are: ${listed(list)})`);
+    return `portfolio:${p.id}`;
+  }
+  const setups: { id: number; name: string }[] = need(await api.get("/api/daily-ranks"), "Daily Ranks")?.setups ?? [];
+  const s = setups.find((x) => same(x.name, want));
+  if (!s) throw new Error(`no Daily Ranks list "${want}" (there are: ${listed(setups)})`);
+  return `daily:${s.id}`;
+}
 
 // ─── The Book, as the site's own store keeps it ──────────────────────────────────────────────────────────────────
 
@@ -107,7 +162,7 @@ export function changeBook(stored: unknown, c: BookChange, today: string, now: n
 // ─── The tools that read ─────────────────────────────────────────────────────────────────────────────────────────
 
 export function siteReadTools(k: Kit): void {
-  const { tool, d, api, sa, need, round, upper, seg, tickersOf, workbook, basket, trailing, ownHistory, chartUrl, READ_ONLY } = k;
+  const { tool, d, api, sa, need, round, upper, okTicker, seg, tickersOf, alertSymbols, workbook, basket, trailing, ownHistory, chartUrl, READ_ONLY, JOB_CALL_MS, TF, SCAN_TF } = k;
   const today = () => d.today?.() ?? marketDay();
 
   // ── Ranks and signals ──
@@ -151,28 +206,7 @@ export function siteReadTools(k: Kit): void {
   }));
 
   /** A group as Direction Ranks keys it; a basket, portfolio or Daily Ranks list may be given by its name. */
-  const directionKey = async (group: string, ctx: Ctx): Promise<string> => {
-    const g = group.trim();
-    if (g === "alerts" || g === "workbook" || /^book:(all|long|short)$/.test(g) || /^daily:\d+$/.test(g)) return g;
-    const m = /^(basket|portfolio|daily):(.+)$/i.exec(g);
-    if (!m) throw new Error("group is one of: alerts, workbook, book:all, book:long, book:short, basket:<name>, portfolio:<name>, daily:<list name>");
-    const kind = m[1].toLowerCase(), want = m[2].trim();
-    if (kind === "basket") {
-      const list: { id: string; name: string }[] = need(await api.get("/api/baskets"), "the baskets")?.baskets ?? [];
-      // An automatic basket (a sector, a tag value) has no saved entry: its key goes as given.
-      return `basket:${list.find((b) => b.id === want || same(b.name, want))?.id ?? want}`;
-    }
-    if (kind === "portfolio") {
-      const list = await sa<{ id: string; name: string }[]>(api, "direction-actions", "getDirectionPortfolios", [], ctx);
-      const p = list.find((x) => x.id === want || same(x.name, want));
-      if (!p) throw new Error(`no portfolio named "${want}" (there are: ${listed(list)})`);
-      return `portfolio:${p.id}`;
-    }
-    const setups: { id: number; name: string }[] = need(await api.get("/api/daily-ranks"), "Daily Ranks")?.setups ?? [];
-    const s = setups.find((x) => same(x.name, want));
-    if (!s) throw new Error(`no Daily Ranks list "${want}" (there are: ${listed(setups)})`);
-    return `daily:${s.id}`;
-  };
+  const directionKey = (group: string, ctx: Ctx) => directionKeyOf(k, group, ctx);
 
   tool("direction_ranks", {
     title: "Direction Ranks",
@@ -463,27 +497,156 @@ export function siteReadTools(k: Kit): void {
   }));
 
   tool("saved_lists", {
-    title: "Baskets and portfolios",
-    description: "The person's saved lists: the site's baskets (viz tickers, with any pairs kept in leg order and whether the list's Discord delivery is on) and the alert app's portfolios (alert symbols, their pairs, and whether their alerts are on). `name` answers the lists of that name only. A basket's name works as `basket` in screen, breadth and valuation_snapshot.",
+    title: "Saved lists",
+    description: "The person's saved lists as the site's Lists page holds them: each list's names (the site's tickers), its pairs in leg order, and whether its Discord delivery is on and a webhook is set (never the webhook). Also the alert app's own portfolios that haven't been imported as lists yet (alert symbols). `name` answers the lists of that name only; `kind` narrows to lists (baskets) or to those portfolios. A list's name works as `basket` in screen, breadth and valuation_snapshot.",
     inputSchema: { kind: z.enum(["all", "baskets", "portfolios"]).default("all"), name: z.string().max(120).optional() },
-    annotations: { ...READ_ONLY, title: "Baskets and portfolios" },
+    annotations: { ...READ_ONLY, title: "Saved lists" },
   }, (async ({ kind, name }: { kind: "all" | "baskets" | "portfolios"; name?: string }, ctx: Ctx) => {
     const named = <T extends { name: string }>(xs: T[]) => (name ? xs.filter((x) => same(x.name, name)) : xs);
+    const lists: { id: string; name: string; tickers: string[]; pairs: { a: string; b: string }[]; alerts: { enabled: boolean }; kind: string; imported?: unknown }[] = need(await api.get("/api/lists?symbols=0"), "the lists")?.lists ?? [];
     const out: Record<string, unknown> = {};
     if (kind !== "portfolios") {
-      const lists: { id: string; name: string; tickers: string[]; pairs: { a: string; b: string }[]; alerts: { enabled: boolean }; kind: string }[] = need(await api.get("/api/lists?symbols=0"), "the baskets")?.lists ?? [];
-      out.baskets = named(lists).map((l) => ({ id: l.id, name: l.name, ...(l.kind !== "list" ? { kind: l.kind } : {}), names: l.tickers.length, tickers: l.tickers, ...(l.pairs?.length ? { pairs: l.pairs.map((p) => `${p.a}/${p.b}`) } : {}), discord: !!l.alerts?.enabled }));
+      // Whether each list's copy in the alert app has a webhook: only that, and only when the alert app answers.
+      const status = (await api.get("/api/lists/alert-status")).body?.lists as Record<string, { webhookSet?: boolean }> | null | undefined;
+      out.lists = named(lists).map((l) => ({
+        id: l.id, name: l.name, ...(l.kind !== "list" ? { kind: l.kind } : {}), names: l.tickers.length, tickers: l.tickers, ...(l.pairs?.length ? { pairs: l.pairs.map((p) => `${p.a}/${p.b}`) } : {}),
+        discord: !!l.alerts?.enabled, ...(status?.[l.id] ? { discord_webhook_set: !!status[l.id].webhookSet } : {}), ...(l.imported ? { imported_from_a_portfolio: true } : {}),
+      }));
     }
     if (kind !== "baskets") {
       try {
-        const ps = await sa<{ portfolioId: string; name: string; tickers: string[]; pairs?: { ticker1: string; ticker2: string }[]; enabled: boolean; webhookSet: boolean }[]>(api, "portfolio-actions", "listPortfolios", [], ctx);
-        out.portfolios = named(ps).map((p) => ({ id: p.portfolioId, name: p.name, names: p.tickers.length, tickers: p.tickers, ...(p.pairs?.length ? { pairs: p.pairs.map((x) => `${x.ticker1}/${x.ticker2}`) } : {}), alerts_on: !!p.enabled, discord_webhook_set: !!p.webhookSet }));
+        const ids = new Set(lists.map((l) => l.id));
+        const ps = (await sa<{ portfolioId: string; name: string; tickers: string[]; pairs?: { ticker1: string; ticker2: string }[]; enabled: boolean; webhookSet: boolean }[]>(api, "portfolio-actions", "listPortfolios", [], ctx))
+          .filter((p) => !isListCopy(p.portfolioId, ids));
+        out.portfolios_not_imported = named(ps).map((p) => ({ id: p.portfolioId, name: p.name, names: p.tickers.length, tickers: p.tickers, ...(p.pairs?.length ? { pairs: p.pairs.map((x) => `${x.ticker1}/${x.ticker2}`) } : {}), alerts_on: !!p.enabled, discord_webhook_set: !!p.webhookSet }));
       } catch (e) {
         if (kind === "portfolios") throw e;
         out.portfolios_error = (e as Error).message;
       }
     }
     return out;
+  }));
+
+  // ── What a set of tests did before, and a group's pairs screened ──
+
+  tool("condition_history", {
+    title: "How did this do before?",
+    description: [
+      "Every past bar a set of tests turned true on for one stock, or for a ratio of two, and what the price did after, beside what it did from any day: the site's \"How did this do before?\" on Add Alert and the Scanner.",
+      "Tests are engine comparisons, as screen takes them (rsi(14) < 30, close > sma(200)); `ticker2` makes it the ratio ticker ÷ ticker2. Give `conditions` on one timeframe, or `groups` (one list of tests per timeframe) with `group_logic`.",
+      "It answers each horizon in trading days after the signal: how many times, the mean and median return and the share that rose, with the same over every day of the period to compare against. A handful of signals is an anecdote, not a record: say how many there were.",
+    ].join(" "),
+    inputSchema: {
+      ticker: z.string().min(1).max(30),
+      ticker2: z.string().max(30).optional(),
+      conditions: z.array(z.string().min(1).max(300)).max(30).optional(),
+      logic: z.enum(["AND", "OR"]).default("AND"),
+      timeframe: TF.default("daily"),
+      groups: z.array(z.object({ timeframe: TF, conditions: z.array(z.string().min(1).max(300)).min(1).max(30), logic: z.enum(["AND", "OR"]).default("AND") })).max(4).optional(),
+      group_logic: z.enum(["AND", "OR"]).default("AND"),
+      max_signals: z.number().int().min(0).max(500).default(20).describe("How many of the newest signals to list one by one."),
+    },
+    annotations: { ...READ_ONLY, title: "How did this do before?" },
+  }, (async (a: {
+    ticker: string; ticker2?: string; conditions?: string[]; logic: "AND" | "OR"; timeframe: "hourly" | "daily" | "weekly" | "monthly";
+    groups?: { timeframe: "hourly" | "daily" | "weekly" | "monthly"; conditions: string[]; logic: "AND" | "OR" }[]; group_logic: "AND" | "OR"; max_signals: number;
+  }, ctx: Ctx) => {
+    if (!!a.conditions?.length === !!a.groups?.length) throw new Error("give `conditions` (one timeframe) or `groups` (a list of tests per timeframe), not both");
+    const t1 = upper(a.ticker), t2 = a.ticker2?.trim() ? upper(a.ticker2) : "";
+    if (!okTicker(t1) || (t2 && !okTicker(t2))) throw new Error("not a ticker");
+    if (t2 === t1) throw new Error("a ratio needs two different names");
+    const { symbol } = await alertSymbols(api, t2 ? [t1, t2] : [t1], ctx);
+    const missing = [t1, t2].filter((t) => t && !symbol.has(t));
+    if (missing.length) throw new Error(`${missing.join(", ")}: not in the alert price database (search_symbols finds a ticker's spelling)`);
+    const groups = a.groups?.length
+      ? a.groups.map((g) => ({ timeframe: SCAN_TF[g.timeframe], conditions: g.conditions.map((c) => c.trim()), logic: g.logic }))
+      : [{ timeframe: SCAN_TF[a.timeframe], conditions: a.conditions!.map((c) => c.trim()), logic: a.logic }];
+    type Stats = { n: number; mean: number | null; median: number | null; up: number | null };
+    const h = await sa<{
+      fires: { bar: string; entryDate: string; close: number; returns: (number | null)[] }[]; horizons: { days: number; signal: Stats; anyDay: Stats }[];
+      from: string; to: string; barsTested: number; barsTrue: number; trueNow: boolean;
+    }>(api, "condition-history-actions", "getConditionHistory", [{ ticker: symbol.get(t1)!, ...(t2 ? { ticker2: symbol.get(t2)! } : {}), timeframe: SCAN_TF[a.timeframe], groups, logic: a.group_logic }], ctx);
+    const stats = (x: Stats) => ({ n: x.n, mean_pct: round(x.mean, 4), median_pct: round(x.median, 4), rose_pct: round(x.up, 3) });
+    const days = h.horizons.map((x) => x.days);
+    return {
+      on: t2 ? `${t1}/${t2}` : t1, timeframe: a.timeframe, tests: a.groups?.length ? groups.map((g) => ({ timeframe: g.timeframe, tests: g.conditions, logic: g.logic })) : groups[0].conditions,
+      ...(a.groups?.length ? { group_logic: a.group_logic } : groups[0].conditions.length > 1 ? { logic: a.logic } : {}),
+      period: { from: h.from, to: h.to, bars_tested: h.barsTested, bars_true: h.barsTrue }, true_on_newest_bar: h.trueNow, signals: h.fires.length,
+      horizons: h.horizons.map((x) => ({ trading_days_after: x.days, after_a_signal: stats(x.signal), from_any_day: stats(x.anyDay) })),
+      newest_signals: h.fires.slice(0, a.max_signals).map((f) => ({
+        bar: f.bar, ...(f.entryDate && f.entryDate !== f.bar ? { entry_close_of: f.entryDate } : {}), close: round(f.close, 6),
+        return_pct_after_days: Object.fromEntries(days.map((n, i) => [String(n), round(f.returns[i] ?? null, 4)])),
+      })),
+      reading: "a signal is a bar the tests turned true on (not every bar they stayed true); returns run from that bar's daily close; null = that day hasn't come yet",
+      ...(h.fires.length < 10 ? { note: `only ${h.fires.length} signal${h.fires.length === 1 ? "" : "s"} in the period: too few to call a record` } : {}),
+      ...chartUrl(d, t1),
+    };
+  }));
+
+  tool("pairs_screen", {
+    title: "Pairs screen",
+    description: [
+      "Screen every pair of a group at once, as the site's Pairs Screening page does: for each pair A ÷ B its ratio, how stretched it is (`z`: the log ratio against its own last `z_window` days; `spread_z` and `ols_resid_z`: beta-hedged versions), the two legs' correlation, beta and R² on daily returns, and whether the pair has held together (Engle-Granger: `adf_p` under 0.05 = cointegrated, with the spread's half-life in days and its Hurst exponent, under 0.5 = mean-reverting).",
+      "The group is `tickers`, a saved `basket`, or `longs` and `shorts` (each long ÷ each short only), or `book: true` for the Book's longs against its shorts. `metric` is close, or for workbook names any series from list_metrics (a multiple's ratio is a relative valuation).",
+      "Answers the most stretched pairs first. Up to 60 names a call; start_job takes 150. pair_readings reads chosen pairs in depth; this ranks a whole group.",
+    ].join(" "),
+    inputSchema: {
+      tickers: z.array(z.string()).max(150).optional(),
+      basket: z.string().max(120).optional(),
+      longs: z.array(z.string()).max(150).optional(),
+      shorts: z.array(z.string()).max(150).optional(),
+      book: z.boolean().default(false),
+      metric: z.string().min(1).max(80).default("close"),
+      z_window: z.number().int().min(10).max(750).default(60),
+      as_of: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("Read every statistic as of this day, not the newest."),
+      only_cointegrated: z.boolean().default(false),
+      min_abs_z: z.number().min(0).max(10).default(0),
+      max_pairs: z.number().int().min(1).max(500).default(40),
+    },
+    annotations: { ...READ_ONLY, title: "Pairs screen" },
+  }, (async (a: {
+    tickers?: string[]; basket?: string; longs?: string[]; shorts?: string[]; book: boolean; metric: string; z_window: number; as_of?: string; only_cointegrated: boolean; min_abs_z: number; max_pairs: number;
+  }, ctx: Ctx) => {
+    const sides = !!(a.longs?.length || a.shorts?.length);
+    if ([!!a.tickers?.length, !!a.basket, sides, a.book].filter(Boolean).length !== 1) throw new Error("give one of: tickers, basket, longs with shorts, or book: true");
+    const clean = (xs: string[]) => [...new Set(xs.map(upper).filter(okTicker))];
+    let first: string[] = [], second: string[] = [];
+    if (a.book) {
+      const v = need(await api.get(`/api/prefs/${encodeURIComponent(BOOK_PREF)}`), "the Book")?.value as BookBlob | null;
+      first = clean(positions(v?.longs).map((p) => p.t));
+      second = clean(positions(v?.shorts).map((p) => p.t));
+    } else if (sides) {
+      first = clean(a.longs ?? []);
+      second = clean(a.shorts ?? []);
+    } else {
+      first = clean(a.tickers?.length ? a.tickers : (await basket(api, a.basket!)).tickers);
+    }
+    const cross = a.book || sides;
+    if (cross) {
+      second = second.filter((t) => !first.includes(t));
+      if (!first.length || !second.length) throw new Error(a.book ? "the Book needs at least one long and one short" : "give at least one long and one short (a name on both sides counts as a long)");
+    } else if (first.length < 2) throw new Error("a pairs screen needs at least two names");
+    const names = [...first, ...second], cap = ctx.big ? 150 : 60;
+    if (names.length > cap) throw new Error(`${names.length} names: at most ${cap} a ${ctx.big ? "job" : "call (start_job takes 150)"}`);
+    const r = need(await api.post("/api/pairs-screen", {
+      tickers: names, metricA: a.metric, metricB: a.metric, zWindow: a.z_window, ...(cross ? { splitAt: first.length } : {}), ...(a.as_of ? { asOf: a.as_of } : {}),
+    }, ctx.big ? JOB_CALL_MS : undefined), "the pairs screen");
+    type Row = Record<string, any> & { tickerA: string; tickerB: string; rawZ: number };
+    const all: Row[] = r.results ?? [];
+    const read = new Set(all.flatMap((x) => [x.tickerA, x.tickerB]));
+    const kept = all.filter((x) => Math.abs(x.rawZ) >= a.min_abs_z && (!a.only_cointegrated || x.isCointegrated)).sort((x, y) => Math.abs(y.rawZ) - Math.abs(x.rawZ));
+    const unread = names.filter((t) => !read.has(t));
+    return {
+      group: a.book ? "the Book: each long ÷ each short" : cross ? "each long ÷ each short" : a.basket ? `basket ${a.basket}` : `${names.length} names`,
+      metric: a.metric, z_window_days: a.z_window, beta_window_days: r.betaLookback, ...(r.asOfDate ? { as_of: r.asOfDate } : {}),
+      pairs_screened: all.length, cointegrated: all.filter((x) => x.isCointegrated).length, passing: kept.length, shown: Math.min(a.max_pairs, kept.length),
+      pairs: kept.slice(0, a.max_pairs).map((x) => ({
+        pair: `${x.tickerA}/${x.tickerB}`, ratio: x.ratio, z: x.rawZ, spread_z: x.spreadZ, ols_resid_z: x.olsResidZ, correlation: x.correlation, beta: x.rollingBeta, r2: x.rollingR2,
+        half_life_days: x.halfLife, cointegrated: !!x.isCointegrated, adf_p: x.adfPValue ?? null, ou_half_life_days: x.ouHalfLife ?? null, hurst: x.hurstH ?? null, days: x.dataPoints,
+      })),
+      ...(unread.length ? { no_pairs_for: unread, why: `no "${a.metric}" series for the name, or fewer than ${Math.max(a.z_window, 10)} days shared with any other` } : {}),
+      reading: "z above 0: A is rich against B on its own recent history; a stretched pair that isn't cointegrated has no record of coming back",
+    };
   }));
 
   tool("list_nightly_scans", {
@@ -599,6 +762,7 @@ export function siteWriteTools(k: Kit): void {
     description: [
       "Save a scan that the site runs every night after the close, as the Scanner's own \"Create alerts…\" does: one saved scan over a list, which posts the names (or pairs) that newly pass to the Inbox, never to Discord. Use it for a list too long for one alert each.",
       "Tests are engine comparisons, as screen takes them, and are read by the engine first. The list is `tickers`, a saved `basket` (as its names are today) or `pairs`; names the alert price database doesn't hold are left out and named.",
+      "A scan that reads a workbook valuation (`valuation(key='…')`) keeps only the names the engine could check it on, as the Scanner's own dialog does, and names the rest with why; it can't be saved on pairs.",
       "Its first run only notes who passes already. It shows on Nightly Screens, where it can be switched off (set_nightly_scan) or deleted.",
     ].join(" "),
     inputSchema: {
@@ -628,8 +792,19 @@ export function siteWriteTools(k: Kit): void {
     const seen = new Set<string>();
     const pairs = legs.filter(([x, y]) => symbol.has(x) && symbol.has(y)).map(([x, y]) => ({ ticker1: symbol.get(x)!, ticker2: symbol.get(y)! })).filter((p) => !seen.has(`${p.ticker1}/${p.ticker2}`) && !!seen.add(`${p.ticker1}/${p.ticker2}`));
     if (!tickers.length && !pairs.length) throw new Error(`none of these is in the alert price database: ${missing.slice(0, 20).join(", ")}`);
+    const valuation = readsValuation(conditions);
+    if (valuation && pairs.length) throw new Error("a test on a workbook valuation can't be read on a pair: the alert engine reads valuation(…) on a single workbook name only");
     // Asked by the site's own tickers, which the scan turns into alert symbols itself.
-    await readable(legs.length ? [...new Set(legs.filter(([x, y]) => symbol.has(x) && symbol.has(y)).map(([x]) => x))] : singles.filter((t) => symbol.has(t)), conditions, a.logic, timeframe);
+    const held = singles.filter((t) => symbol.has(t));
+    await readable(legs.length ? [...new Set(legs.filter(([x, y]) => symbol.has(x) && symbol.has(y)).map(([x]) => x))] : held, conditions, a.logic, timeframe);
+    // A valuation scan: the names it couldn't be checked on would read no data every night, so they are left out
+    // (viz/scan-alerts.ts withoutUnchecked, which the Scanner's dialog applies before it saves).
+    const unchecked = valuation ? await uncheckedNames(sa, api, held, conditions, a.logic, timeframe) : [];
+    if (unchecked.length) {
+      const out = new Set(unchecked.map((u) => symbol.get(upper(u.ticker))).filter(Boolean));
+      for (let i = tickers.length - 1; i >= 0; i--) if (out.has(tickers[i])) tickers.splice(i, 1);
+      if (!tickers.length) throw new Error(`the alert engine couldn't check this valuation on any of the names: ${unchecked[0].reason}`);
+    }
     // What the Scanner's dialog saves (viz/scan-alerts.ts scanAlertSpec, scan-alert-reopen.tsx ScanAlertConfig): the
     // scan the nightly run repeats, and the Scanner's settings so the Inbox card reopens it there.
     const question = { timeframe, mixed: false, conditions, combinationLogic: a.logic, groups: [{ timeframe, conditions, logic: a.logic }], groupLogic: "AND", lookbackDays: a.lookback_bars };
@@ -646,6 +821,7 @@ export function siteWriteTools(k: Kit): void {
     return {
       saved: true, id: made.id, name: made.name, scans: pairs.length ? { pairs: pairs.length } : { names: tickers.length },
       ...(missing.length ? { not_in_alert_database: missing } : {}),
+      ...(unchecked.length ? { left_out_unchecked: unchecked.map((u) => `${u.ticker}: ${u.reason}`) } : {}),
       runs: "every night after the close; the first run only notes who passes already",
       ...(pairs.length ? { on_the_scanner: "its card reopens the Scanner with these legs as one ratio group (every pair among them); the nightly run keeps to the pairs given" } : {}),
     };
@@ -677,6 +853,54 @@ export function siteWriteTools(k: Kit): void {
     return { deleted: { id: hit.id, name: hit.name, screen: hit.screenId } };
   }), true);
 
+  tool("run_now", {
+    title: "Run a job now",
+    description: [
+      "Start one of the site's own scheduled jobs now, as its page's \"Run now\" button does, and answer at once: the job goes on in the background and its own tool reads the result a few minutes later.",
+      "`what`: daily_ranks (one list by `name`: daily_ranks reads it), nightly_screens (every screen that is on, or one by `name` or id: new names post to the Inbox, and to the phone, as at night; list_nightly_scans reads it), direction_ranks (a `group` as direction_ranks takes it, kept up to date from then on), chart_says (every name's reading: chart_says), setups_log (logs any month-end that is due) or vs_models (Weekly Ranks' model comparison).",
+      "Nothing here changes a list, an alert or a setting: it only brings a result forward. One run of a kind at a time: `started: false` means one is already running.",
+    ].join(" "),
+    inputSchema: {
+      what: z.enum(["daily_ranks", "nightly_screens", "direction_ranks", "chart_says", "setups_log", "vs_models"]),
+      name: z.string().max(120).optional().describe("The Daily Ranks list, or the nightly screen (its name or id)."),
+      group: z.string().max(160).optional().describe("direction_ranks only: alerts, workbook, book:all, basket:<name>, portfolio:<name>, daily:<list>."),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false, title: "Run a job now" },
+  }, (async (a: { what: "daily_ranks" | "nightly_screens" | "direction_ranks" | "chart_says" | "setups_log" | "vs_models"; name?: string; group?: string }, ctx: Ctx) => {
+    const want = a.name?.trim() ?? "";
+    if (a.what === "daily_ranks") {
+      const setups: { id: number; name: string; enabled?: boolean }[] = need(await api.get("/api/daily-ranks"), "Daily Ranks")?.setups ?? [];
+      if (!want) throw new Error(`which Daily Ranks list? give its \`name\` (there are: ${listed(setups)})`);
+      const s = setups.find((x) => same(x.name, want));
+      if (!s) throw new Error(`no Daily Ranks list "${want}" (there are: ${listed(setups)})`);
+      const r = need(await api.post(`/api/daily-ranks/setups/${s.id}/run`, {}), "starting the run");
+      return { what: a.what, list: s.name, started: !!r.started, running_now: r.state?.running ?? null, queued: r.state?.queued ?? [], read_it_with: "daily_ranks", note: "a list made tonight by the scheduled run is never replaced by this one" };
+    }
+    if (a.what === "nightly_screens") {
+      const screens: { id: number; name: string; enabled: boolean; screenId: string }[] = need(await api.get("/api/alerts"), "the nightly screens")?.alerts ?? [];
+      const one = want ? screens.find((x) => String(x.id) === want || same(String(x.name), want)) : undefined;
+      if (want && !one) throw new Error(`no nightly screen "${want}" (there are: ${listed(screens)})`);
+      if (!want && !screens.some((x) => x.enabled)) return { what: a.what, started: false, note: "no nightly screen is switched on" };
+      const r = need(await api.post("/api/alerts/run", one ? { ids: [one.id] } : {}), "starting the run");
+      return {
+        what: a.what, ...(one ? { screen: { id: one.id, name: one.name } } : { screens: screens.filter((x) => x.enabled).length }), started: !!r.started,
+        ...(r.message ? { note: r.message } : !r.started ? { note: "a run is already going" } : {}), read_it_with: "list_nightly_scans, then alert_inbox for what it posted",
+      };
+    }
+    if (a.what === "direction_ranks") {
+      const group = a.group?.trim() || "alerts", key = await directionKeyOf(k, group, ctx);
+      // The page sends the group's name with its key; an empty one keeps the name the group already has.
+      const v = await sa<{ label: string; running: boolean; queued: boolean; last: { at: string; ok: boolean; status: string } | null; nextAt: string | null }>(api, "direction-actions", "followDirectionRanks", [key, directionLabel(group), true], ctx);
+      return { what: a.what, group: key, label: v.label, started: v.running || v.queued, running: v.running, queued: v.queued, last_run: v.last, read_it_with: "direction_ranks" };
+    }
+    const path = a.what === "chart_says" ? "/api/abs-direction/run" : a.what === "setups_log" ? "/api/setups-log/run" : "/api/vs-models/run";
+    const r = need(await api.post(path, {}), "starting the run");
+    return {
+      what: a.what, started: !!r.started, ...(r.started ? {} : { note: "a run is already going" }),
+      read_it_with: a.what === "chart_says" ? "chart_says" : a.what === "setups_log" ? "api_get /api/setups-log" : "api_get /api/vs-models/state",
+    };
+  }), true);
+
   /** Tickers the site can chart: a workbook name, or one its symbol search knows by exactly that symbol. */
   const chartable = async (tickers: string[]): Promise<{ ok: string[]; unknown: string[] }> => {
     const have = new Set((await workbook(api)).map((n) => upper(n.ticker)));
@@ -692,12 +916,13 @@ export function siteWriteTools(k: Kit): void {
   tool("edit_list", {
     title: "Add or remove names",
     description: [
-      "Add names to, or remove names from, the Long/Short Book, a saved basket or an alert portfolio. `where`: book, basket or portfolio; `name` is the basket's or portfolio's (saved_lists has them). Up to 50 names each way a call.",
+      "Add names to, or remove names from, the Long/Short Book or a saved list. `where`: book, or list with the list's `name` (saved_lists has them). Up to 50 names each way a call.",
+      "A saved list is the site's one list for both apps: a basket on the research pages and a portfolio in the alert app, which gets its copy within seconds. `basket` means the same as `list`. `portfolio` is for a name in saved_lists' `portfolios_not_imported`, the alert app's own; a portfolio that has become a list is edited as that list. A list's pairs aren't changed here.",
       "The Book: `side` (long or short) for the names added, with an optional `size_pct` and `note`; adding a name already on that side updates its size or note; a name on the other side isn't moved. Its change log records the edit as the page's own would.",
       "A name the site can't find isn't added and is named in the answer. Removing a name from a list deletes no alert. Say what will change before calling this.",
     ].join(" "),
     inputSchema: {
-      where: z.enum(["book", "basket", "portfolio"]),
+      where: z.enum(["book", "list", "basket", "portfolio"]),
       name: z.string().max(120).optional(),
       add: z.array(z.string()).max(50).default([]),
       remove: z.array(z.string()).max(50).default([]),
@@ -706,7 +931,7 @@ export function siteWriteTools(k: Kit): void {
       note: z.string().max(500).optional(),
     },
     annotations: { ...CHANGES, title: "Add or remove names" },
-  }, (async (a: { where: "book" | "basket" | "portfolio"; name?: string; add: string[]; remove: string[]; side?: "long" | "short"; size_pct?: number | null; note?: string }) => {
+  }, (async (a: { where: "book" | "list" | "basket" | "portfolio"; name?: string; add: string[]; remove: string[]; side?: "long" | "short"; size_pct?: number | null; note?: string }) => {
     const add = [...new Set(a.add.map(upper).filter(okTicker))], remove = [...new Set(a.remove.map(upper).filter(okTicker))];
     if (!add.length && !remove.length) throw new Error("nothing to do: give names to add or to remove");
     const both = add.filter((t) => remove.includes(t));
@@ -729,26 +954,45 @@ export function siteWriteTools(k: Kit): void {
     }
 
     if (!a.name?.trim()) throw new Error(`which ${a.where}? give its \`name\` (saved_lists has them)`);
-    if (a.where === "basket") {
-      const list: Record<string, any>[] = need(await api.get("/api/baskets"), "the baskets")?.baskets ?? [];
-      const b = list.find((x) => same(String(x.name), a.name!));
-      if (!b) throw new Error(`no basket named "${a.name}" (there are: ${listed(list as { name: string }[])}). This tool adds to a basket that exists: make a new one on the site's Baskets page`);
+    // The stored lists whole (GET /api/baskets answers the stored objects), so one goes back as it was but for its tickers.
+    const lists: Record<string, any>[] = need(await api.get("/api/baskets"), "the saved lists")?.baskets ?? [];
+    let own: { portfolioId: string; name: string; tickers: string[] } | undefined;
+    if (a.where === "portfolio") {
+      // The alert app's own portfolios only: a row that is viz's copy of a list refuses the old portfolio writes.
+      const ids = new Set(lists.map((x) => String(x.id)));
+      const ps = await sa<{ portfolioId: string; name: string; tickers: string[] }[]>(api, "portfolio-actions", "listPortfolios", []);
+      const named = ps.filter((x) => same(x.name, a.name!));
+      own = named.find((x) => !isListCopy(x.portfolioId, ids));
+      if (!own && named.some((x) => /^book:/.test(x.portfolioId))) throw new Error(`"${a.name}" is the alert app's copy of the Book: change the Book itself (where: "book")`);
+      if (!own && !lists.some((x) => same(String(x.name), a.name!))) {
+        throw new Error(`no portfolio or list named "${a.name}" (portfolios not imported yet: ${listed(ps.filter((x) => !isListCopy(x.portfolioId, ids)))}; lists: ${listed(lists as { name: string }[])})`);
+      }
+    }
+
+    if (!own) {
+      const b = lists.find((x) => same(String(x.name), a.name!));
+      if (!b) throw new Error(`no list named "${a.name}" (there are: ${listed(lists as { name: string }[])}). This tool adds to a list that exists: make a new one on the site's Lists page`);
       const { ok, unknown } = await chartable(add);
       const have: string[] = (Array.isArray(b.tickers) ? b.tickers : []).map((t: string) => upper(String(t)));
       const added = ok.filter((t) => !have.includes(t)), removed = remove.filter((t) => have.includes(t));
       const not_changed = [...ok.filter((t) => have.includes(t)).map((t) => `${t}: already in it`), ...remove.filter((t) => !have.includes(t)).map((t) => `${t}: not in it`), ...unknown.map((t) => `${t}: the site doesn't know this ticker (search_symbols finds its spelling)`)];
       const tickers = [...have.filter((t) => !removed.includes(t)), ...added];
-      // The whole stored basket goes back with its tickers changed, as the Baskets page saves one; a removed name's custom weight goes with it.
+      // The whole stored list goes back with its tickers changed, as the Baskets page saves one (its pairs, Discord
+      // switch and import record are kept by the route: shared/lists.ts keepListFields); a removed name's custom weight goes with it.
       if (added.length || removed.length) {
         const customWeights = b.customWeights && typeof b.customWeights === "object" ? Object.fromEntries(Object.entries(b.customWeights).filter(([t]) => !removed.includes(upper(t)))) : b.customWeights;
-        need(await api.post("/api/baskets", { ...b, tickers, ...(b.customWeights === undefined ? {} : { customWeights }), updatedAt: Date.now() }), "saving the basket");
+        need(await api.post("/api/baskets", { ...b, tickers, ...(b.customWeights === undefined ? {} : { customWeights }), updatedAt: Date.now() }), "saving the list");
       }
-      return { where: "basket", name: b.name, added, removed, ...(not_changed.length ? { not_changed } : {}), now: { names: tickers.length } };
+      const legs = new Set((Array.isArray(b.pairs) ? b.pairs : []).flatMap((p: { a?: string; b?: string }) => [upper(String(p?.a ?? "")), upper(String(p?.b ?? ""))]));
+      const inPairs = removed.filter((t) => legs.has(t));
+      return {
+        where: "list", name: b.name, added, removed, ...(not_changed.length ? { not_changed } : {}), now: { names: tickers.length },
+        ...(a.where === "portfolio" ? { note: "this portfolio is one of the site's saved lists now: the list was changed, and the alert app's copy follows within seconds" } : {}),
+        ...(inPairs.length ? { still_in_its_pairs: inPairs } : {}),
+      };
     }
 
-    const ps = await sa<{ portfolioId: string; name: string; tickers: string[] }[]>(api, "portfolio-actions", "listPortfolios", []);
-    const p = ps.find((x) => same(x.name, a.name!));
-    if (!p) throw new Error(`no portfolio named "${a.name}" (there are: ${listed(ps)})`);
+    const p = own;
     const { symbol } = await alertSymbols(api, [...add, ...remove]);
     const have = new Set(p.tickers.map(upper));
     const sym = (t: string) => symbol.get(t) ?? t;

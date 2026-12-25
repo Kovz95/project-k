@@ -47,6 +47,7 @@ OAuth 2.1 as Claude's connectors ask for it (claude.com/docs/connectors/building
 - **One permission, widened on 2026-12-24.** Until then the box said "create alerts" and covered `create_alerts`
   alone. A connection ticked under that wording has the newer tools too, without being asked again: its owner
   asked for them behind the same permission. To take them away, remove the connection and make it again unticked.
+  `run_now` (2026-12-24) joined the same way, and the box now names it.
 - Tokens are signed with a key derived from the password hash and the session secret, like the session cookie.
   A token is for the address it was issued at.
 - `data/mcp-grants.json` (gitignored; `/state/data` in the container) holds one entry per connection: the client's
@@ -93,7 +94,9 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `fundamentals` | `/api/fundamentals/:ticker` | a name's own fundamentals rows, then their values by fiscal quarter or year |
 | `short_interest` | `/api/batch-trailing`, `/api/finra-si` | the workbook's short-interest series now, a month earlier and against their history |
 | `book` | `/api/prefs/reit-viz:book` | the Long/Short Book: each side's names, sizes, notes and dates added |
-| `saved_lists` | `/api/lists?symbols=0`, `portfolio-actions.listPortfolios` | baskets and alert portfolios with their names and pairs (never a webhook) |
+| `saved_lists` | `/api/lists?symbols=0`, `/api/lists/alert-status`, `portfolio-actions.listPortfolios` | the saved lists with their names, pairs and Discord switch, and the alert app's portfolios not imported yet (never a webhook) |
+| `condition_history` | `condition-history-actions.getConditionHistory` | every past bar a set of tests turned true on for a name or a ratio, and the returns after it beside any day's |
+| `pairs_screen` | `/api/pairs-screen` | every pair of a group: how stretched its ratio is, correlation, beta, cointegration and half-life |
 | `list_nightly_scans` | `/api/alerts` | the Nightly Screens: on or off, last run, hits |
 | `start_job`, `job_status`, `job_result` | `server/mcp/jobs.ts` | a read tool run in the background, its state, and its answer in pages |
 
@@ -107,7 +110,8 @@ With `viz:write`:
 | `save_nightly_scan` | `/api/alerts` (POST), `alert-scan-actions.scanTickers` | the Scanner's nightly scan alert over a list of names or pairs |
 | `set_nightly_scan` | `/api/alerts/:id/update` | a Nightly Screen off or on (the site's pause), or renamed |
 | `delete_nightly_scan` | `/api/alerts/:id/delete` | deletes a Nightly Screen with its history |
-| `edit_list` | `/api/prefs/reit-viz:book`, `/api/baskets`, `portfolio-actions.addStocksToPortfolio` / `removeStocksFromPortfolio` | adds or removes names in the Book, a basket or a portfolio |
+| `edit_list` | `/api/prefs/reit-viz:book`, `/api/baskets`, `portfolio-actions.addStocksToPortfolio` / `removeStocksFromPortfolio` | adds or removes names in the Book or a saved list (or a portfolio not imported yet) |
+| `run_now` | `/api/daily-ranks/setups/:id/run`, `/api/alerts/run`, `direction-actions.followDirectionRanks`, `/api/abs-direction/run`, `/api/setups-log/run`, `/api/vs-models/run` | starts one of the site's own scheduled jobs now and answers at once |
 
 - `valuation_snapshot` ranks within `peers` or a saved `basket` when given, else the sub-industry, which is the
   workbook's under the saved classification overrides (`/api/classification-overrides`).
@@ -142,10 +146,33 @@ With `viz:write`:
   filters or a portfolio, or with timeframe groups, is saved on the Scanner page.
 - **`edit_list`** writes each list the way its page does. The Book is one saved blob: it is read, changed and
   written back with its change log extended by `lib/bookHistory`, as `bookStore.setBook` does (`changeBook`), and
-  a new position is dated in the saved time zone (New York without one). A basket goes back whole through
-  `POST /api/baskets`. A portfolio changes through the alert service, in alert symbols. A name added to the Book or
-  a basket has to be one the site can chart (a workbook name, or an exact hit of its symbol search). A browser tab
-  that was open before the change and saves its own copy without reading again writes over it, as two tabs do.
+  a new position is dated in the saved time zone (New York without one). A saved list goes back whole through
+  `POST /api/baskets`, which keeps its pairs, Discord switch and import record (`keepListFields`); the alert app's
+  copy follows within seconds (`server/lists/copy.ts`). A name added to the Book or a list has to be one the site
+  can chart (a workbook name, or an exact hit of its symbol search). A browser tab that was open before the change
+  and saves its own copy without reading again writes over it, as two tabs do.
+- **Lists since the one-list change** (`valuation-alerts-and-lists-plan.md` part L). A portfolio row in the alert app
+  that carries a saved list's id, or one of the Book's three, is viz's copy (`isListCopy`): `saved_lists` doesn't list
+  it twice, and `edit_list` with `where: "portfolio"` changes the list (the copy refuses the old portfolio writes) or,
+  for the Book's copy, says to change the Book. Only a portfolio not imported yet changes through the alert service,
+  in alert symbols; once the import has turned `portfolio_writes` to refused, that call fails with the service's own
+  message. A removed name that is a leg of one of the list's pairs is named (`still_in_its_pairs`): the Lists page
+  keeps members and pairs apart too.
+- **A valuation scan** (`valuation(key='…')` in a test): `save_nightly_scan` and `create_alerts` ask the engine about
+  every name and leave out the ones it couldn't check, naming each with the reason, as the Scanner's dialog does
+  (`withoutUnchecked`); a name the engine can't read a valuation on is no data on every check. Neither takes one on
+  pairs: the engine refuses a valuation on a ratio.
+- **`run_now`** presses the page's own "Run now". It changes no list, alert or setting, but it isn't a read: a
+  Nightly Screens run posts newly passing names to the Inbox (and the phone), and a Direction Ranks run follows the
+  group from then on, as opening it on the page does. Each route answers at once (`started`), one run of a kind at a
+  time; the result is read with the job's own tool. Daily Ranks runs one list by name; a list the scheduled run made
+  live is never replaced. It can't be a job (no write tool can), and needs none.
+- **`condition_history`** steps through every bar the alert database holds (the price service's own maths), so one
+  call can take a minute or two on a long hourly history. A signal is a bar the tests turned true on; the answer
+  carries the count and says so when there are fewer than ten.
+- **`pairs_screen`** sends the Pairs Screening page's own request with one series for both legs. Longs against shorts
+  (or `book: true`) go as one list with `splitAt`, so only pairs across the two sides are scored, each long ÷ short.
+  60 names a call (1,770 pairs), 150 in a job. The page's optional extras (relative multiple, MA state) aren't asked.
 - `direction_ranks` reads a group's lists and never follows it: a group nobody opened on the site has none.
   `daily_ranks`, `direction_ranks` and `signal_performance` carry the site's own caution that none of it has been
   shown to predict returns, and give verdicts as the site judged them.
@@ -176,8 +203,9 @@ whole say in it.
 sign-in over HTTP (register, the consent page behind the login, code, tokens, rotation, revoking), and every tool
 through a real MCP client against a stand-in for the site's API mounted behind the same login. The tools that
 change something are held to what the site's own pages send (the alert update, the Scanner's nightly scan alert,
-which `runSavedScan` then reads, the basket, the Book's log), and the names `siteTools.ts` copies from the client
-(the Book's key, the Scanner's preset key, Breadth's averages) to their sources. Where `engine.wasm` is built (CI),
+which `runSavedScan` then reads, the list, the Book's log, each run-now route), and what `siteTools.ts` copies from
+the client (the Book's key, the Scanner's preset key, Breadth's averages, which scans read a valuation) to its
+sources. Where `engine.wasm` is built (CI),
 one test computes an expression with the real engine through the tool's own function.
 
 ## 6. Not there yet
@@ -186,6 +214,8 @@ one test computes an expression with the real engine through the tool's own func
   control on the Alerts page), then a tool.
 - Changing an alert's stock or pair, or the tests of an alert built from timeframe groups; a nightly scan over
   filters or a portfolio.
-- Creating or deleting a basket or a portfolio, a portfolio's pairs, starting a Daily Ranks run, reading a signal
+- Creating or deleting a list, a list's pairs or Discord switch, saving a Daily Ranks list, reading a signal
   another way (`setSignalRead`).
+- The rest of the page-by-page sweep: `mcp-tools-sweep-plan.md` lists every read and write tool still to add, what
+  needs server work first, and what stays off.
 - A page in the site that lists connections (the two `/api/mcp/connections` routes are there for it).
