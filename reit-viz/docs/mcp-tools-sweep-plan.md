@@ -3,6 +3,10 @@
 A sweep of every page of the app on 2026-12-24, to list the read and write tools the connector
 (`mcp-connector.md`) should still get. Batches 1 to 4 are built (§6); the rest is a plan.
 
+**What comes next is in `mcp-full-app-plan.md`** (2026-12-25): every button and feature of the app through the
+connector, including setting things up in the app (a saved chart) and running what the pages compute. This file
+stays as the record of the first pass.
+
 ## 1. How the sweep was done
 
 From the code, not from a browser: the pages viz mounts (about 85) and the alert section's (21), every server route
