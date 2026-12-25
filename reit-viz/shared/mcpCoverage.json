@@ -1,0 +1,923 @@
+{
+ "about": "What the connector covers, page by page and route by route (docs/mcp-full-app-plan.md). scripts/mcp-coverage.test.ts fails on a page, a Research verb, a nightly screen kind, a route, an action or a tool this file doesn't list. `is`: tool = a tool does it; part = partly, `step` finishes it; todo = to build in `step`; off = stays off, with why; view = a way of looking, no tool; for routes and actions also same = reached through another route a tool wraps, raw = a GET that api_get reads as it stands, none = needs no tool.",
+ "steps": {
+  "A1": "a chart, a view or a wall saved to open (workspaces)",
+  "A2": "presets that hold a page's own state (Stock Screener, Scanner, MTF setup, saved scans)",
+  "A3": "a nightly screen saved from any Research page",
+  "A4": "the small saves, deletes and refreshes left",
+  "B1": "Optimize on the other Research pages",
+  "B2": "one set of research tools, and the list of pages",
+  "B3": "Evaluate",
+  "B4": "Screen, built from the connector",
+  "B5": "wider settings on each run",
+  "B6": "pages outside Research that compute in the browser",
+  "C": "reads still unread"
+ },
+ "pages": [
+  { "group": "Charts", "page": "Charts", "at": ["/"], "does": [
+    {"what": "A name's bars on any timeframe, with what the chart says", "is": "tool", "tools": ["price_bars", "chart_says"]},
+    {"what": "Any indicator's readings on a name or a ratio", "is": "tool", "tools": ["indicator_readings", "list_indicators", "pair_readings"]},
+    {"what": "A valuation or fundamental series as a pane", "is": "tool", "tools": ["metric_history", "formula_series", "metric_pair"]},
+    {"what": "A dated note on a chart", "is": "tool", "tools": ["add_chart_note"]},
+    {"what": "Change or remove a note", "is": "todo", "step": "A4"},
+    {"what": "Create an alert from what is on the chart", "is": "tool", "tools": ["create_alerts"]},
+    {"what": "Set up a chart (name, timeframe, indicators, panes) and save it to open: a workspace", "is": "todo", "step": "A1"},
+    {"what": "A view template (label and metric panes), a custom chart (blank canvas)", "is": "todo", "step": "A1"},
+    {"what": "Live quote and the session so far", "is": "todo", "step": "C"},
+    {"what": "The Similar Setups and Patterns panels", "is": "todo", "step": "B6"},
+    {"what": "Drawings, zoom, colours, layout grid, PNG and CSV", "is": "view"}
+  ] },
+  { "group": "Universe", "page": "Universe › Workbook", "at": ["/universe"], "does": [
+    {"what": "The workbook's names with their classification", "is": "tool", "tools": ["list_names", "search_symbols"]},
+    {"what": "Your tags and classification changes", "is": "tool", "tools": ["tags", "set_tag", "set_classification"]},
+    {"what": "Hide names from the lists, or put them back", "is": "tool", "tools": ["exclude_names"]},
+    {"what": "Rename or delete a tag column; a rule that tags by group", "is": "todo", "step": "A4"},
+    {"what": "Import or reset every override at once", "is": "off", "why": "replaces what was set by hand in one press"},
+    {"what": "Sort, filter, columns, export", "is": "view"}
+  ] },
+  { "group": "Universe", "page": "Universe › Global", "at": ["/global-universe"], "does": [
+    {"what": "The alert database's listings by exchange, country and sector", "is": "tool", "tools": ["listings", "search_symbols"]},
+    {"what": "Tag or hide a listing", "is": "tool", "tools": ["set_tag", "exclude_names"]},
+    {"what": "The Global Universe's own rows (FactSet classification, last earnings)", "is": "part", "tools": ["api_get"], "step": "C"},
+    {"what": "Sort, filter, columns, export", "is": "view"}
+  ] },
+  { "group": "Universe", "page": "Universe › Baskets", "at": ["/baskets"], "does": [
+    {"what": "Your saved lists and the Book's sides", "is": "tool", "tools": ["saved_lists", "book"]},
+    {"what": "Make, change, rename or delete a list", "is": "tool", "tools": ["save_list", "edit_list", "delete_list"]},
+    {"what": "A list as one index, with its weights and coverage", "is": "tool", "tools": ["basket_index"]},
+    {"what": "Merge lists into a new one; add every name of a group", "is": "tool", "tools": ["save_list", "edit_list", "list_names"]}
+  ] },
+  { "group": "Universe", "page": "Universe › Basket Performance", "at": ["/basket-performance"], "does": [
+    {"what": "A list's index against others and against its members", "is": "tool", "tools": ["basket_index", "performance"]},
+    {"what": "Its correlation table and saved comparisons", "is": "todo", "step": "B6"}
+  ] },
+  { "group": "Ranks", "page": "Ranking", "at": ["/ranking", "/factor-backtest", "/relative-strength", "/ranker", "/spread"], "does": [
+    {"what": "Any metrics side by side across names, with own-history and peer readings", "is": "tool", "tools": ["metric_cross_section", "valuation_snapshot", "estimate_revisions", "performance", "rs_ratings"]},
+    {"what": "Save a ranking template", "is": "tool", "tools": ["save_ranking_template"]},
+    {"what": "Delete a ranking template", "is": "todo", "step": "A4"},
+    {"what": "Validate: what sorting on a metric or a weighted score would have earned", "is": "part", "tools": ["quintile_backtest", "cohort_backtest"], "step": "B6"},
+    {"what": "The weighted composite rank and the Ridge Ranker", "is": "todo", "step": "B6"},
+    {"what": "Grouping, columns, the wall of charts, CSV", "is": "view"},
+    {"nightly": "ranking"}
+  ] },
+  { "group": "Ranks", "page": "Weekly Ranks", "at": ["/weekly-ranks"], "does": [
+    {"what": "Your rankings against the models, and the models' record", "is": "tool", "tools": ["vs_models"]},
+    {"what": "Run the models again now", "is": "tool", "tools": ["run_now"]},
+    {"what": "Enter or change your own ranking of a group", "is": "todo", "step": "A4"},
+    {"what": "The models' ranks for a group (seasonal, strength, levels, analogs, residual…), run on demand", "is": "todo", "step": "B6"},
+    {"what": "Save a ranked group as a list", "is": "tool", "tools": ["save_list"]}
+  ] },
+  { "group": "Ranks", "page": "Daily Ranks", "at": ["/daily-ranks"], "does": [
+    {"what": "A list's newest ranks, with each name's own reading", "is": "tool", "tools": ["daily_ranks"]},
+    {"what": "Sizes from the ranks; the list's record over time", "is": "todo", "step": "C"},
+    {"what": "Save or change a list; rank it now", "is": "tool", "tools": ["save_daily_ranks_list", "run_now"]},
+    {"what": "Delete a Daily Ranks list", "is": "todo", "step": "A4"}
+  ] },
+  { "group": "Ranks", "page": "Pair Rank", "at": ["/pair-rank", "/pair-ratios"], "does": [
+    {"what": "Rank a group by comparing every pair, with any judges", "is": "todo", "step": "B6"},
+    {"what": "Validate the judges (walk-forward)", "is": "todo", "step": "B6"},
+    {"what": "Save judges, composites and a snapshot of a ranking", "is": "todo", "step": "A4"},
+    {"what": "Ratios: every pair of a group on a metric", "is": "part", "tools": ["pairs_screen", "metric_pair"], "step": "B6"},
+    {"what": "The Setups log: start one, read it, run it now", "is": "tool", "tools": ["setups_log", "log_setup", "run_now"]},
+    {"what": "Change or delete a Setups log", "is": "todo", "step": "A4"},
+    {"nightly": "pair-rank"}
+  ] },
+  { "group": "Ranks", "page": "Rank Matrix", "at": ["/rank-matrix"], "does": [
+    {"what": "Every rank of a group side by side, and where they disagree", "is": "todo", "step": "B6"},
+    {"what": "Save a snapshot", "is": "todo", "step": "A4"}
+  ] },
+  { "group": "Book", "page": "Long/Short Book", "at": ["/book"], "does": [
+    {"what": "The Book: longs, shorts, sizes", "is": "tool", "tools": ["book"]},
+    {"what": "Add or remove a name on a side", "is": "tool", "tools": ["edit_list"]},
+    {"what": "Save the Book as it stands", "is": "tool", "tools": ["book_snapshot"]},
+    {"what": "Restore a snapshot as the Book; delete one; a note on a name", "is": "todo", "step": "A4"},
+    {"what": "Every long against every short", "is": "tool", "tools": ["pair_readings", "pairs_screen"]},
+    {"what": "The longs × shorts correlation table and 'most hedged'", "is": "todo", "step": "B6"},
+    {"what": "Each name's Daily rank, HARSI setup and next earnings", "is": "tool", "tools": ["daily_ranks", "harsi_setup", "earnings_calendar"]},
+    {"what": "Open as a pairs wall, ordering, charts", "is": "view"}
+  ] },
+  { "group": "Valuation", "page": "Valuation, Distributions, Re-rate and Residence", "at": ["/valuation", "/distributions", "/val-rerate", "/val-residence"], "does": [
+    {"what": "A name's valuation against its own history and its peers", "is": "tool", "tools": ["valuation_snapshot", "metric_history"]},
+    {"what": "Re-rate: what followed when a name was this cheap or rich", "is": "todo", "step": "B6"},
+    {"what": "Residence: time spent in the tails, by name and by pair", "is": "todo", "step": "B6"},
+    {"nightly": "val-rerate"},
+    {"what": "Box, violin, small multiples, overlays", "is": "view"}
+  ] },
+  { "group": "Valuation", "page": "Valuation Workbench", "at": ["/valuation-workbench", "/premium-discount", "/attribution"], "does": [
+    {"what": "Premium or discount to peers, and whether it is unusual for the name (the verdict)", "is": "tool", "tools": ["relative_value"]},
+    {"what": "The verdict's track record", "is": "todo", "step": "B6"},
+    {"what": "Attribution: a price move split into multiple and earnings", "is": "todo", "step": "B6"},
+    {"what": "Bull and bear: your own target multiples, and the prices they give", "is": "todo", "step": "B6"}
+  ] },
+  { "group": "Valuation", "page": "Valuation Screener", "at": ["/valuation-screener", "/pd-screener", "/attribution-screener"], "does": [
+    {"research": "valscreen"},
+    {"nightly": "pd-screener"},
+    {"nightly": "attribution-screener"}
+  ] },
+  { "group": "Valuation", "page": "Scatter", "at": ["/scatter"], "does": [
+    {"what": "Two or three metrics across names on a day", "is": "tool", "tools": ["metric_cross_section"]},
+    {"what": "What sorting on the metric would have earned", "is": "tool", "tools": ["quintile_backtest"]},
+    {"what": "The fit line and each name's residual; a name's path over time", "is": "todo", "step": "C"},
+    {"what": "Templates, colours, zoom, PNG and CSV", "is": "view"}
+  ] },
+  { "group": "Valuation", "page": "Heatmap", "at": ["/heatmap"], "does": [
+    {"what": "Metrics across names as values, z-scores or percentiles", "is": "tool", "tools": ["metric_cross_section", "valuation_snapshot"]},
+    {"what": "Pair matrix: every pair of a group", "is": "tool", "tools": ["pairs_screen"]},
+    {"nightly": "heatmap-conviction"}
+  ] },
+  { "group": "Pairs", "page": "Pairs", "at": ["/pairs"], "does": [
+    {"what": "One pair on any metric: the ratio's history and statistics", "is": "tool", "tools": ["metric_pair", "formula_series"]},
+    {"what": "The pair as the alert engine reads it, with any indicator", "is": "tool", "tools": ["pair_readings", "condition_history"]},
+    {"what": "Rolling beta and R², the OLS residual, return distribution", "is": "todo", "step": "B6"},
+    {"what": "Predictive signals and ratio attribution", "is": "todo", "step": "B6"},
+    {"what": "Quick pairs, templates, Open in Charts", "is": "view"}
+  ] },
+  { "group": "Pairs", "page": "Pair Screener", "at": ["/pair-screener"], "does": [
+    {"what": "Every pair of a group: stretch, correlation, cointegration, half-life", "is": "tool", "tools": ["pairs_screen"]},
+    {"what": "Save a pair screen preset", "is": "todo", "step": "A2"},
+    {"nightly": "pair-screener"}
+  ] },
+  { "group": "Pairs", "page": "Correlation", "at": ["/correlation"], "does": [
+    {"what": "Correlation matrix of a group, clusters and HRP weights", "is": "todo", "step": "B6"},
+    {"what": "Pairwise: rolling correlation, beta, lag, across timeframes", "is": "todo", "step": "B6"},
+    {"what": "Regression of a name on drivers", "is": "todo", "step": "B6"},
+    {"what": "Dislocation scan: pairs that have come apart", "is": "todo", "step": "B6"},
+    {"nightly": "corr-dislocation"},
+    {"what": "Save a matrix list, a pair template, a scan preset", "is": "todo", "step": "A2"}
+  ] },
+  { "group": "Pairs", "page": "Liquidity and Capacity", "at": ["/liquidity-capacity"], "does": [
+    {"what": "Dollar volume a name trades", "is": "tool", "tools": ["liquidity"]},
+    {"what": "Largest position and days to exit for a fund size; the same for a pair", "is": "todo", "step": "C"}
+  ] },
+  { "group": "Events", "page": "Event Lab › Performance", "at": ["/event-lab", "/performance"], "does": [
+    {"what": "Returns over any periods", "is": "tool", "tools": ["performance"]},
+    {"what": "Calendar patterns", "is": "tool", "tools": ["seasonality"]},
+    {"what": "A group's table on its own calendar; a seasonal window's path and its out-of-sample check", "is": "todo", "step": "C"},
+    {"what": "How names did in each state of rates, the curve, inflation or credit", "is": "tool", "tools": ["macro_regimes"]},
+    {"what": "Two regimes crossed, the walk-forward check, the sensitivity grid", "is": "todo", "step": "C"},
+    {"nightly": "macro-regime-flip"},
+    {"nightly": "seasonal-upcoming"}
+  ] },
+  { "group": "Events", "page": "Event Lab › Earnings calendar", "at": ["/earnings-calendar"], "does": [
+    {"what": "Who reports when", "is": "tool", "tools": ["earnings_calendar"]}
+  ] },
+  { "group": "Events", "page": "Event Lab › Earnings reaction, Guidance walk, Fundamental drivers", "at": ["/earnings-reaction", "/guidance-walk", "/fundamental-drivers"], "does": [
+    {"what": "Past reports, surprises and the moves around them", "is": "tool", "tools": ["earnings_history", "event_returns"]},
+    {"what": "Reported and estimated fundamentals, with revisions", "is": "tool", "tools": ["fundamentals", "estimate_revisions", "dividends"]},
+    {"what": "Guidance walk and the drivers regression as the page lays them out", "is": "todo", "step": "B6"},
+    {"nightly": "earnings-reaction"},
+    {"nightly": "fundamentals-print"}
+  ] },
+  { "group": "Events", "page": "Event Lab › Price action and Sigma move", "at": ["/price-action", "/sigma-move"], "does": [
+    {"what": "What followed a move of a given size", "is": "part", "tools": ["condition_history", "cohort_backtest"], "step": "B6"},
+    {"what": "Today's move in sigmas across names, with the live session", "is": "todo", "step": "B6"}
+  ] },
+  { "group": "Macro", "page": "Macro", "at": ["/macro"], "does": [
+    {"what": "Any macro series the site holds", "is": "tool", "tools": ["macro_series"]},
+    {"what": "Refresh the macro data now", "is": "todo", "step": "A4"},
+    {"what": "Panes, overlays, templates", "is": "view"}
+  ] },
+  { "group": "Macro", "page": "Macro Regime", "at": ["/regime"], "does": [
+    {"what": "The growth and inflation quadrants over time, and how names did in each", "is": "part", "tools": ["macro_series", "macro_regimes"], "step": "B6"}
+  ] },
+  { "group": "Macro", "page": "Rates Forward", "at": ["/rates-forward"], "does": [
+    {"what": "The forward path, term premium and convexity score", "is": "part", "tools": ["macro_series"], "step": "B6"}
+  ] },
+  { "group": "Macro", "page": "Yield Correlation", "at": ["/yield-correlation"], "does": [
+    {"what": "Sensitivity to rates and the curve, by name and sector", "is": "tool", "tools": ["yield_sensitivity"]},
+    {"what": "Its dashboard and the spread's technicals", "is": "part", "tools": ["api_get"], "step": "C"},
+    {"what": "Refresh the rates data now", "is": "todo", "step": "A4"}
+  ] },
+  { "group": "Macro", "page": "Macro Sensitivity", "at": ["/macro-sensitivity"], "does": [
+    {"research": "macrosens"},
+    {"nightly": "macro-sensitivity"}
+  ] },
+  { "group": "Macro", "page": "Market Hours", "at": ["/market-hours"], "does": [
+    {"what": "Each exchange's hours and whether it is open", "is": "tool", "tools": ["listings", "alert_monitoring"]},
+    {"what": "Market holidays", "is": "tool", "tools": ["api_get"]}
+  ] },
+  { "group": "Sentiment", "page": "Ratings", "at": ["/sentiment", "/ratings"], "does": [
+    {"what": "Analyst ratings and their change across names", "is": "tool", "tools": ["metric_cross_section", "metric_history"]},
+    {"what": "The loved / unloved quadrants as the page sorts them", "is": "todo", "step": "C"},
+    {"nightly": "ratings"}
+  ] },
+  { "group": "Sentiment", "page": "Short Interest", "at": ["/short-interest"], "does": [
+    {"what": "Short interest and its history", "is": "tool", "tools": ["short_interest"]},
+    {"what": "Refresh the FINRA data now", "is": "todo", "step": "A4"},
+    {"nightly": "short-interest"}
+  ] },
+  { "group": "Research", "page": "Research hub", "at": ["/research", "/research/:family", "/research/:family/:verb", "/screeners", "/optimizers"], "does": [
+    {"what": "The list of Research pages, their verbs and settings", "is": "todo", "step": "B2"}
+  ] },
+  { "group": "Research", "page": "MA Cross", "at": ["/ma-crossover"], "does": [
+    {"research": "macross"},
+    {"nightly": "ma-cross-signal"},
+    {"what": "Its other signals (slope, combo, triple, indicator), pairs, a metric as input", "is": "todo", "step": "B5"}
+  ] },
+  { "group": "Research", "page": "Dual MA", "at": ["/dual-ma-optimizer"], "does": [
+    {"research": "dualma"},
+    {"nightly": "dual-ma-signal"}
+  ] },
+  { "group": "Research", "page": "MA Slope", "at": ["/ma-slope"], "does": [
+    {"research": "maslope"},
+    {"nightly": "ma-slope"},
+    {"what": "Shootout between configurations", "is": "todo", "step": "B5"}
+  ] },
+  { "group": "Research", "page": "Trend Template", "at": ["/trend-template"], "does": [
+    {"research": "trendtemplate"},
+    {"nightly": "trend-template"}
+  ] },
+  { "group": "Research", "page": "RSI Regime", "at": ["/rsi-regime"], "does": [
+    {"research": "rsi"},
+    {"nightly": "rsi-regime-signal"}
+  ] },
+  { "group": "Research", "page": "Oscillators", "at": ["/oscillators"], "does": [
+    {"research": "oscillators"},
+    {"nightly": "oscillators-signal"}
+  ] },
+  { "group": "Research", "page": "Slow Stochastic", "at": ["/slow-stoch-optimizer"], "does": [
+    {"research": "slowstoch"},
+    {"nightly": "slow-stoch-signal"}
+  ] },
+  { "group": "Research", "page": "HARSI", "at": ["/harsi-optimizer"], "does": [
+    {"research": "harsi"},
+    {"nightly": "harsi-signal"},
+    {"nightly": "harsi-deciles"},
+    {"what": "The pullback setup on a name or a pair", "is": "tool", "tools": ["harsi_setup"]}
+  ] },
+  { "group": "Research", "page": "TVA", "at": ["/tva-optimizer"], "does": [
+    {"research": "tva"},
+    {"nightly": "tva-signal"}
+  ] },
+  { "group": "Research", "page": "ROC", "at": ["/roc-optimizer"], "does": [
+    {"research": "roc"},
+    {"nightly": "roc-signal"}
+  ] },
+  { "group": "Research", "page": "Reversion Scanner", "at": ["/scanner"], "does": [
+    {"research": "scanner"},
+    {"nightly": "signal-scanner"},
+    {"what": "Save a scanner preset", "is": "todo", "step": "A2"}
+  ] },
+  { "group": "Research", "page": "Z-Score", "at": ["/z-optimizer"], "does": [
+    {"research": "z"},
+    {"nightly": "zscore-signal"}
+  ] },
+  { "group": "Research", "page": "Momentum", "at": ["/momentum"], "does": [
+    {"research": "momentum"},
+    {"nightly": "momentum-signal"}
+  ] },
+  { "group": "Research", "page": "Combo", "at": ["/combo-optimizer"], "does": [
+    {"research": "combo"},
+    {"nightly": "combo-signal"}
+  ] },
+  { "group": "Research", "page": "Range", "at": ["/range-optimizer"], "does": [
+    {"research": "range"},
+    {"nightly": "range-bands"}
+  ] },
+  { "group": "Research", "page": "PCA", "at": ["/pca"], "does": [
+    {"research": "pca"},
+    {"what": "Factors, clusters and each name's residual", "is": "todo", "step": "B6"}
+  ] },
+  { "group": "Research", "page": "Pair Optimizer", "at": ["/pair-optimizer"], "does": [
+    {"research": "pairopt"}
+  ] },
+  { "group": "Research", "page": "Pattern Screener", "at": ["/pattern-screener"], "does": [
+    {"research": "pattern"},
+    {"nightly": "pattern-screener"}
+  ] },
+  { "group": "Research", "page": "Levels and Trendlines", "at": ["/levels"], "does": [
+    {"research": "levels"},
+    {"nightly": "levels-breakouts"}
+  ] },
+  { "group": "Research", "page": "Fractal Trendline backtest", "at": ["/auto-trendline-backtest"], "does": [
+    {"research": "autotl"},
+    {"nightly": "auto-trendline"}
+  ] },
+  { "group": "Research", "page": "Fibonacci", "at": ["/fib-analysis"], "does": [
+    {"research": "fib"},
+    {"nightly": "fib-levels"}
+  ] },
+  { "group": "Research", "page": "Gap Analysis", "at": ["/gap-analysis", "/gap-fill"], "does": [
+    {"research": "gapfill"},
+    {"nightly": "gap-fill"}
+  ] },
+  { "group": "Research", "page": "Universal Hit-Rate", "at": ["/universal-screener"], "does": [
+    {"research": "universal"},
+    {"nightly": "universal-screener"},
+    {"what": "Live signal rank", "is": "todo", "step": "B6"},
+    {"what": "Save a screen", "is": "todo", "step": "A2"}
+  ] },
+  { "group": "Research", "page": "Stock Screener", "at": ["/screener"], "does": [
+    {"research": "stock"},
+    {"nightly": "stock-screener"},
+    {"what": "Save a screener preset", "is": "todo", "step": "A2"}
+  ] },
+  { "group": "Setups", "page": "Setups Screener", "at": ["/setups", "/setups-screener"], "does": [
+    {"what": "Names whose setup today looks like a chosen one", "is": "todo", "step": "B6"},
+    {"nightly": "setups-screener"}
+  ] },
+  { "group": "Setups", "page": "Similar Setups", "at": ["/similar-setups"], "does": [
+    {"what": "Past moments most like a name's chart now, and what followed", "is": "todo", "step": "B6"}
+  ] },
+  { "group": "Setups", "page": "MTF Setups", "at": ["/mtf-setups"], "does": [
+    {"what": "Names meeting a set of tests on several timeframes", "is": "todo", "step": "B4"},
+    {"nightly": "mtf-setups"},
+    {"what": "Save an MTF setup; bookmark a name", "is": "todo", "step": "A2"}
+  ] },
+  { "group": "Setups", "page": "Analogs", "at": ["/analogs"], "does": [
+    {"what": "Past stretches most like a name's now, ranked, and what followed", "is": "todo", "step": "B6"},
+    {"nightly": "analogs"}
+  ] },
+  { "group": "Walls", "page": "Walls", "at": ["/walls", "/wall/:wallId/overview", "/wall/:wallId/:page"], "does": [
+    {"what": "Make a wall of charts from a list and save it to open", "is": "todo", "step": "A1"},
+    {"what": "Scan a wall's names for a condition", "is": "todo", "step": "B4"},
+    {"nightly": "wall-scan"},
+    {"what": "Arrange windows, sync tiles, pick a bar", "is": "view"}
+  ] },
+  { "group": "Data", "page": "Data explorer and Data Management", "at": ["/data"], "does": [
+    {"what": "How fresh and how whole the data is", "is": "tool", "tools": ["data_health"]},
+    {"what": "Any stored series of a name; its fundamentals", "is": "tool", "tools": ["metric_history", "list_metrics", "fundamentals"]},
+    {"what": "Price sources, the copy of the store, uploads' status", "is": "part", "tools": ["api_get", "data_health"], "step": "C"},
+    {"what": "Uploads, wipes, deleting or renaming a ticker, the data-mode switch", "is": "off", "why": "ways to break the data"},
+    {"what": "The price-source and workbook-price decisions, the price update, the concept mapping", "is": "off", "why": "data set-up, decided on the page"}
+  ] },
+  { "group": "Data", "page": "Old addresses", "at": ["/alerts"], "does": [
+    {"what": "Redirects to Stock Alerts › Nightly Screens", "is": "view"}
+  ] }
+ ],
+ "alertPages": [
+  { "page": "Dashboard", "at": ["/"], "does": [
+    {"what": "Which alerts fired, when and how often", "is": "tool", "tools": ["alert_history", "list_alerts"]},
+    {"what": "Today's signals on the dashboard", "is": "todo", "step": "C"}
+  ] },
+  { "page": "Alerts", "at": ["/alerts", "/alerts/:id/edit", "/alerts/history", "/alerts/health"], "does": [
+    {"what": "Find alerts by name, list, condition or state", "is": "tool", "tools": ["list_alerts"]},
+    {"what": "Change, pause, resume or delete alerts", "is": "tool", "tools": ["edit_alert", "pause_alerts", "delete_alerts"]},
+    {"what": "Pause every alert a filter matches in one press", "is": "todo", "step": "A4"}
+  ] },
+  { "page": "Add Alert", "at": ["/alerts/add"], "does": [
+    {"what": "Create alerts: any condition, a ratio, timeframe groups, a valuation", "is": "tool", "tools": ["create_alerts", "list_indicators"]},
+    {"what": "How did this do before?", "is": "tool", "tools": ["condition_history"]},
+    {"what": "Indicator Response's past legs", "is": "todo", "step": "C"}
+  ] },
+  { "page": "Nightly Screens", "at": ["/alerts/screens"], "does": [
+    {"what": "What the screens found, night by night", "is": "tool", "tools": ["nightly_hits", "list_nightly_scans"]},
+    {"what": "Run one now and read everything that passes", "is": "tool", "tools": ["run_screen"]},
+    {"what": "Save, pause or delete a nightly scan alert; run them all now", "is": "tool", "tools": ["save_nightly_scan", "set_nightly_scan", "delete_nightly_scan", "run_now"]},
+    {"what": "Mark a night's finds read", "is": "todo", "step": "A4"}
+  ] },
+  { "page": "Alert Monitoring", "at": ["/alerts/audit"], "does": [
+    {"what": "Whether the checker ran, and what it couldn't read", "is": "tool", "tools": ["alert_monitoring"]},
+    {"what": "Clear the audit data", "is": "off", "why": "deletes the record"}
+  ] },
+  { "page": "Signal Performance", "at": ["/alerts/performance"], "does": [
+    {"what": "Each signal's record and verdict", "is": "tool", "tools": ["signal_performance"]},
+    {"what": "Which way a signal is read", "is": "tool", "tools": ["set_signal_read"]},
+    {"what": "The names behind a signal; each name's last signals", "is": "todo", "step": "C"}
+  ] },
+  { "page": "Delete Alerts", "at": ["/alerts/delete"], "does": [
+    {"what": "Delete alerts by id, never unless asked", "is": "tool", "tools": ["delete_alerts"]}
+  ] },
+  { "page": "Lists", "at": ["/lists", "/portfolios"], "does": [
+    {"what": "Every saved list and the Book's three, with their alert symbols", "is": "tool", "tools": ["saved_lists"]},
+    {"what": "Change members and pairs; make or delete a list", "is": "tool", "tools": ["edit_list", "save_list", "delete_list"]},
+    {"what": "Lists that look the same: merge, or keep both", "is": "todo", "step": "A4"},
+    {"what": "A list's Discord switch and webhook", "is": "off", "why": "turning it on sends messages; the webhook is a secret"}
+  ] },
+  { "page": "Inbox", "at": ["/inbox"], "does": [
+    {"what": "The inbox", "is": "tool", "tools": ["alert_inbox"]},
+    {"what": "Mark read, star", "is": "tool", "tools": ["mark_inbox"]}
+  ] },
+  { "page": "In-App Channels", "at": ["/inbox/channels"], "does": [
+    {"what": "Read the channels and their rules", "is": "todo", "step": "C"},
+    {"what": "Make a channel, change which alerts go to it", "is": "todo", "step": "A4"},
+    {"what": "Test notification; import from Discord", "is": "off", "why": "sends a message; reads Discord's set-up"}
+  ] },
+  { "page": "Discord Channels", "at": ["/discord"], "does": [
+    {"what": "Channels, webhooks, test sends, the on/off switches", "is": "off", "why": "secrets, and a way to message people"}
+  ] },
+  { "page": "Custom Channels", "at": ["/discord/custom"], "does": [
+    {"what": "Custom channels", "is": "off", "why": "secrets, and a way to message people"}
+  ] },
+  { "page": "Ticker Channels", "at": ["/discord/tickers"], "does": [
+    {"what": "Ticker channels", "is": "off", "why": "secrets, and a way to message people"}
+  ] },
+  { "page": "Indicator Library", "at": ["/indicators"], "does": [
+    {"what": "Every indicator the engine has, with its settings", "is": "tool", "tools": ["list_indicators"]}
+  ] },
+  { "page": "Scanner", "at": ["/scanner"], "does": [
+    {"what": "A condition over a list, a basket or a whole universe; pairs too", "is": "tool", "tools": ["screen", "pair_readings", "start_job"]},
+    {"what": "Alerts from a scan; a nightly scan alert", "is": "tool", "tools": ["create_alerts", "save_nightly_scan"]},
+    {"what": "Save a Scanner template", "is": "tool", "tools": ["save_scan_setup"]},
+    {"what": "Delete a template; a preset with its list and filters", "is": "todo", "step": "A2"},
+    {"what": "A scan's own view on Charts, saved to open", "is": "todo", "step": "A1"},
+    {"nightly": "alert-scanner"}
+  ] },
+  { "page": "Breadth", "at": ["/breadth"], "does": [
+    {"what": "Share of each group above its averages, and what followed", "is": "tool", "tools": ["breadth"]}
+  ] },
+  { "page": "Direction Ranks", "at": ["/direction"], "does": [
+    {"what": "Which way every stock and pair of a group points", "is": "tool", "tools": ["direction_ranks"]},
+    {"what": "Follow a group; run now", "is": "tool", "tools": ["run_now"]}
+  ] },
+  { "page": "Price Database", "at": ["/price-database"], "does": [
+    {"what": "A name's stored bars; what the database lists", "is": "tool", "tools": ["price_bars", "listings"]},
+    {"what": "The database's counts and freshness as the page shows them", "is": "todo", "step": "C"},
+    {"what": "Update prices now", "is": "off", "why": "data upkeep, run by the scheduler"}
+  ] },
+  { "page": "Stock", "at": ["/database/stock"], "does": [
+    {"what": "A listing's details", "is": "tool", "tools": ["listings"]},
+    {"what": "Delete a ticker", "is": "off", "why": "a way to break the data"}
+  ] },
+  { "page": "Scheduler Status", "at": ["/scheduler"], "does": [
+    {"what": "Whether the scheduler is running, and each exchange's schedule", "is": "tool", "tools": ["alert_monitoring"]},
+    {"what": "The queue's tasks", "is": "todo", "step": "C"},
+    {"what": "Start, stop, run an exchange's job", "is": "off", "why": "runs the alert checker, which messages people"}
+  ] },
+  { "page": "Exchange Hours", "at": ["/exchange-hours"], "does": [
+    {"what": "Each exchange's hours", "is": "tool", "tools": ["listings", "alert_monitoring"]}
+  ] }
+ ],
+ "research": {
+  "macross": {"label": "MA Cross", "optimize": {"is": "tool", "tools": ["ma_cross"]}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
+  "dualma": {"label": "DualMA Opt", "optimize": {"is": "todo", "step": "B1"}, "evaluate": {"is": "todo", "step": "B3"}},
+  "maslope": {"label": "MA Slope", "optimize": {"is": "todo", "step": "B1"}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
+  "trendtemplate": {"label": "Trend Template", "screen": {"is": "tool", "tools": ["run_screen"]}},
+  "rsi": {"label": "RSI Regime", "optimize": {"is": "tool", "tools": ["rsi_regime"]}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
+  "oscillators": {"label": "Oscillators", "optimize": {"is": "tool", "tools": ["oscillators"]}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
+  "slowstoch": {"label": "SlowStoch Opt", "optimize": {"is": "todo", "step": "B1"}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
+  "harsi": {"label": "HARSI Opt", "optimize": {"is": "todo", "step": "B1"}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
+  "tva": {"label": "TVA Opt", "optimize": {"is": "todo", "step": "B1"}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
+  "roc": {"label": "ROC Opt", "optimize": {"is": "todo", "step": "B1"}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
+  "scanner": {"label": "Reversion Scanner", "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
+  "z": {"label": "Z Optimizer", "optimize": {"is": "todo", "step": "B1"}, "evaluate": {"is": "todo", "step": "B3"}},
+  "momentum": {"label": "Momentum", "optimize": {"is": "todo", "step": "B1"}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
+  "combo": {"label": "Combo Opt", "optimize": {"is": "todo", "step": "B1"}, "evaluate": {"is": "todo", "step": "B3"}},
+  "range": {"label": "Range Opt", "optimize": {"is": "todo", "step": "B1"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
+  "pca": {"label": "PCA", "optimize": {"is": "todo", "step": "B1"}},
+  "macrosens": {"label": "Macro Sensitivity", "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
+  "pairopt": {"label": "Pair Opt", "optimize": {"is": "todo", "step": "B1"}},
+  "pattern": {"label": "Pattern Screener", "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
+  "levels": {"label": "Levels & Trendlines", "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
+  "autotl": {"label": "Fractal Trendline BT", "optimize": {"is": "todo", "step": "B1"}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
+  "fib": {"label": "Fibonacci", "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
+  "gapfill": {"label": "Gap Analysis", "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
+  "universal": {"label": "Universal Hit-Rate", "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
+  "stock": {"label": "Stock Screener", "screen": {"is": "part", "tools": ["screen", "run_screen"], "step": "B4"}},
+  "valscreen": {"label": "Valuation Screener", "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}}
+ },
+ "nightly": {
+  "alert-scanner": {"save": {"is": "tool", "tools": ["save_nightly_scan"]}},
+  "val-rerate": {"save": {"is": "todo", "step": "A3"}},
+  "heatmap-conviction": {"save": {"is": "todo", "step": "A3"}},
+  "ranking": {"save": {"is": "todo", "step": "A3"}},
+  "auto-trendline": {"save": {"is": "todo", "step": "A3"}},
+  "range-bands": {"save": {"is": "todo", "step": "A3"}},
+  "harsi-deciles": {"save": {"is": "todo", "step": "A3"}},
+  "universal-screener": {"save": {"is": "todo", "step": "A3"}},
+  "fundamentals-print": {"save": {"is": "todo", "step": "A3"}},
+  "setups-screener": {"save": {"is": "todo", "step": "A3"}},
+  "pd-screener": {"save": {"is": "todo", "step": "A3"}},
+  "ratings": {"save": {"is": "todo", "step": "A3"}},
+  "short-interest": {"save": {"is": "todo", "step": "A3"}},
+  "gap-fill": {"save": {"is": "todo", "step": "A3"}},
+  "pair-screener": {"save": {"is": "todo", "step": "A3"}},
+  "signal-scanner": {"save": {"is": "todo", "step": "A3"}},
+  "analogs": {"save": {"is": "todo", "step": "A3"}},
+  "stock-screener": {"save": {"is": "todo", "step": "A3"}},
+  "mtf-setups": {"save": {"is": "todo", "step": "A3"}},
+  "seasonal-upcoming": {"save": {"is": "todo", "step": "A3"}},
+  "corr-dislocation": {"save": {"is": "todo", "step": "A3"}},
+  "pair-rank": {"save": {"is": "todo", "step": "A3"}},
+  "fib-levels": {"save": {"is": "todo", "step": "A3"}},
+  "trend-template": {"save": {"is": "todo", "step": "A3"}},
+  "macro-sensitivity": {"save": {"is": "todo", "step": "A3"}},
+  "dual-ma-signal": {"save": {"is": "todo", "step": "A3"}},
+  "momentum-signal": {"save": {"is": "todo", "step": "A3"}},
+  "combo-signal": {"save": {"is": "todo", "step": "A3"}},
+  "zscore-signal": {"save": {"is": "todo", "step": "A3"}},
+  "roc-signal": {"save": {"is": "todo", "step": "A3"}},
+  "tva-signal": {"save": {"is": "todo", "step": "A3"}},
+  "harsi-signal": {"save": {"is": "todo", "step": "A3"}},
+  "slow-stoch-signal": {"save": {"is": "todo", "step": "A3"}},
+  "oscillators-signal": {"save": {"is": "todo", "step": "A3"}},
+  "rsi-regime-signal": {"save": {"is": "todo", "step": "A3"}},
+  "ma-cross-signal": {"save": {"is": "todo", "step": "A3"}},
+  "levels-breakouts": {"save": {"is": "todo", "step": "A3"}},
+  "attribution-screener": {"save": {"is": "todo", "step": "A3"}},
+  "pattern-screener": {"save": {"is": "todo", "step": "A3"}},
+  "ma-slope": {"save": {"is": "todo", "step": "A3"}},
+  "wall-scan": {"save": {"is": "todo", "step": "A3"}},
+  "earnings-reaction": {"save": {"is": "todo", "step": "A3"}},
+  "macro-regime-flip": {"save": {"is": "todo", "step": "A3"}}
+ },
+ "routes": {
+  "GET /.well-known/oauth-authorization-server": {"is": "none", "why": "the connector's own sign-in"},
+  "GET /.well-known/oauth-protected-resource": {"is": "none", "why": "the connector's own sign-in"},
+  "GET /.well-known/oauth-protected-resource/mcp": {"is": "none", "why": "the connector's own sign-in"},
+  "GET /api/abs-direction": {"is": "tool", "tools": ["chart_says"]},
+  "POST /api/abs-direction/run": {"is": "tool", "tools": ["run_now"]},
+  "GET /api/abs-direction/state": {"is": "raw"},
+  "GET /api/abs-direction/symbols": {"is": "tool", "tools": ["chart_says"]},
+  "GET /api/alerts": {"is": "tool", "tools": ["list_nightly_scans", "nightly_hits", "run_screen"]},
+  "POST /api/alerts": {"is": "tool", "tools": ["save_nightly_scan"]},
+  "POST /api/alerts/:id/delete": {"is": "tool", "tools": ["delete_nightly_scan"]},
+  "POST /api/alerts/:id/try": {"is": "tool", "tools": ["run_screen"]},
+  "POST /api/alerts/:id/update": {"is": "tool", "tools": ["set_nightly_scan"]},
+  "GET /api/alerts/hits": {"is": "tool", "tools": ["nightly_hits"]},
+  "POST /api/alerts/hits/read": {"is": "todo", "step": "A4"},
+  "POST /api/alerts/run": {"is": "tool", "tools": ["run_now"]},
+  "GET /api/alerts/runs/:id": {"is": "raw"},
+  "POST /api/alerts/try": {"is": "tool", "tools": ["run_screen", "ma_cross", "rsi_regime", "oscillators"]},
+  "GET /api/alerts/try/:key": {"is": "tool", "tools": ["run_screen", "ma_cross", "rsi_regime", "oscillators"]},
+  "GET /api/annotations": {"is": "tool", "tools": ["add_chart_note"]},
+  "POST /api/annotations": {"is": "tool", "tools": ["add_chart_note"]},
+  "DELETE /api/annotations/:id": {"is": "todo", "step": "A4"},
+  "POST /api/annotations/:id/delete": {"is": "todo", "step": "A4"},
+  "POST /api/annotations/:id/update": {"is": "todo", "step": "A4"},
+  "GET /api/auth/status": {"is": "none", "why": "the sign-in"},
+  "POST /api/bars/check": {"is": "off", "why": "data upkeep, run on its schedule or from Data Management"},
+  "GET /api/bars/hourly/:ticker": {"is": "tool", "tools": ["price_bars"]},
+  "GET /api/bars/kept": {"is": "raw"},
+  "POST /api/bars/kept/ask": {"is": "none", "why": "the hub asks by itself when a name is read"},
+  "GET /api/bars/name/:ticker": {"is": "raw"},
+  "GET /api/bars/periods": {"is": "raw"},
+  "GET /api/bars/prices/:ticker": {"is": "raw"},
+  "GET /api/bars/source": {"is": "raw"},
+  "POST /api/bars/source": {"is": "off", "why": "the price-source switch"},
+  "GET /api/bars/status": {"is": "raw"},
+  "POST /api/bars/sync": {"is": "off", "why": "data upkeep, run on its schedule or from Data Management"},
+  "POST /api/basket/coverage": {"is": "same", "tools": ["basket_index"]},
+  "POST /api/basket/ohlc": {"is": "todo", "step": "C"},
+  "POST /api/basket/series": {"is": "tool", "tools": ["basket_index"]},
+  "POST /api/basket/weights": {"is": "tool", "tools": ["basket_index"]},
+  "GET /api/baskets": {"is": "tool", "tools": ["basket_index", "edit_list", "save_list"]},
+  "POST /api/baskets": {"is": "tool", "tools": ["save_list", "edit_list"]},
+  "POST /api/baskets/:id/delete": {"is": "same", "tools": ["delete_list"]},
+  "POST /api/batch-metrics": {"is": "same", "tools": ["metric_cross_section", "valuation_snapshot"]},
+  "POST /api/batch-performance": {"is": "tool", "tools": ["performance"]},
+  "POST /api/batch-revision-momentum": {"is": "tool", "tools": ["estimate_revisions"]},
+  "POST /api/batch-series": {"is": "same", "tools": ["metric_history"]},
+  "POST /api/batch-trailing": {"is": "tool", "tools": ["metric_cross_section", "valuation_snapshot"]},
+  "POST /api/batch-trailing-multi": {"is": "same", "tools": ["metric_cross_section"]},
+  "GET /api/chart-bars/:ticker": {"is": "tool", "tools": ["price_bars"]},
+  "GET /api/chart-view-templates": {"is": "raw", "step": "A1"},
+  "POST /api/chart-view-templates": {"is": "todo", "step": "A1"},
+  "DELETE /api/chart-view-templates/:id": {"is": "todo", "step": "A1"},
+  "POST /api/chart-view-templates/:id/delete": {"is": "todo", "step": "A1"},
+  "GET /api/classification-overrides": {"is": "tool", "tools": ["tags", "set_classification"]},
+  "POST /api/classification-overrides/:ticker": {"is": "tool", "tools": ["set_classification"]},
+  "POST /api/classification-overrides/:ticker/delete": {"is": "tool", "tools": ["set_classification"]},
+  "POST /api/classification-overrides/_bulk": {"is": "off", "why": "replaces every override in one press"},
+  "POST /api/classification-overrides/_reset": {"is": "off", "why": "clears every override"},
+  "POST /api/cohort-backtest": {"is": "tool", "tools": ["cohort_backtest"]},
+  "GET /api/custom-charts": {"is": "raw", "step": "A1"},
+  "POST /api/custom-charts": {"is": "todo", "step": "A1"},
+  "DELETE /api/custom-charts/:id": {"is": "todo", "step": "A1"},
+  "GET /api/custom-charts/:id": {"is": "raw", "step": "A1"},
+  "PUT /api/custom-charts/:id": {"is": "todo", "step": "A1"},
+  "POST /api/custom-charts/:id/delete": {"is": "todo", "step": "A1"},
+  "POST /api/custom-charts/:id/rename": {"is": "todo", "step": "A1"},
+  "POST /api/custom-charts/:id/update": {"is": "todo", "step": "A1"},
+  "GET /api/daily-ranks": {"is": "tool", "tools": ["daily_ranks"]},
+  "GET /api/daily-ranks/places": {"is": "raw"},
+  "POST /api/daily-ranks/setups": {"is": "tool", "tools": ["save_daily_ranks_list"]},
+  "DELETE /api/daily-ranks/setups/:id": {"is": "todo", "step": "A4"},
+  "POST /api/daily-ranks/setups/:id": {"is": "tool", "tools": ["save_daily_ranks_list"]},
+  "GET /api/daily-ranks/setups/:id/history": {"is": "raw", "step": "C"},
+  "GET /api/daily-ranks/setups/:id/latest": {"is": "tool", "tools": ["daily_ranks"]},
+  "POST /api/daily-ranks/setups/:id/run": {"is": "tool", "tools": ["run_now"]},
+  "GET /api/data-mode": {"is": "raw"},
+  "POST /api/data-mode": {"is": "off", "why": "the data-mode switch"},
+  "POST /api/data/batch-job": {"is": "off", "why": "a way to break the data"},
+  "POST /api/data/batch-job/:id/file": {"is": "off", "why": "a way to break the data"},
+  "POST /api/data/batch-job/:id/start": {"is": "off", "why": "a way to break the data"},
+  "POST /api/data/delete-ticker": {"is": "off", "why": "a way to break the data"},
+  "GET /api/data/deleted-tickers": {"is": "raw"},
+  "POST /api/data/deleted-tickers/:id/discard": {"is": "off", "why": "a way to break the data"},
+  "POST /api/data/deleted-tickers/:id/restore": {"is": "off", "why": "a way to break the data"},
+  "DELETE /api/data/fundamentals": {"is": "off", "why": "a way to break the data"},
+  "POST /api/data/fundamentals/apply": {"is": "off", "why": "a way to break the data"},
+  "POST /api/data/fundamentals/job": {"is": "off", "why": "a way to break the data"},
+  "GET /api/data/fundamentals/job/:id": {"is": "raw"},
+  "POST /api/data/fundamentals/job/:id/file": {"is": "off", "why": "a way to break the data"},
+  "POST /api/data/fundamentals/preview": {"is": "off", "why": "a way to break the data"},
+  "POST /api/data/ingest/chunk": {"is": "off", "why": "a way to break the data"},
+  "POST /api/data/ingest/finish": {"is": "off", "why": "a way to break the data"},
+  "POST /api/data/ingest/start": {"is": "off", "why": "a way to break the data"},
+  "GET /api/data/job/:id": {"is": "raw"},
+  "GET /api/data/migrations": {"is": "raw"},
+  "GET /api/data/parse-progress": {"is": "raw"},
+  "POST /api/data/remove-date": {"is": "off", "why": "a way to break the data"},
+  "POST /api/data/server-merge-apply": {"is": "off", "why": "a way to break the data"},
+  "POST /api/data/server-parse": {"is": "off", "why": "a way to break the data"},
+  "POST /api/data/server-parse-async": {"is": "off", "why": "a way to break the data"},
+  "GET /api/data/sources": {"is": "raw"},
+  "GET /api/data/status": {"is": "tool", "tools": ["data_health"]},
+  "POST /api/data/ticker-names": {"is": "off", "why": "a way to break the data"},
+  "POST /api/data/wipe": {"is": "off", "why": "a way to break the data"},
+  "POST /api/data/wipe-workbook": {"is": "off", "why": "a way to break the data"},
+  "GET /api/dates": {"is": "raw"},
+  "GET /api/dividend-history/:symbol": {"is": "tool", "tools": ["dividends"]},
+  "GET /api/earnings-calendar": {"is": "tool", "tools": ["earnings_calendar"]},
+  "GET /api/earnings-history/:symbol": {"is": "tool", "tools": ["earnings_history"]},
+  "GET /api/earnings-last": {"is": "raw"},
+  "GET /api/events": {"is": "raw"},
+  "GET /api/events/:symbol": {"is": "raw"},
+  "GET /api/excluded-tickers/:namespace": {"is": "tool", "tools": ["exclude_names"]},
+  "POST /api/excluded-tickers/:namespace/:ticker": {"is": "tool", "tools": ["exclude_names"]},
+  "POST /api/excluded-tickers/:namespace/:ticker/delete": {"is": "tool", "tools": ["exclude_names"]},
+  "POST /api/excluded-tickers/:namespace/_bulk": {"is": "tool", "tools": ["exclude_names"]},
+  "POST /api/excluded-tickers/:namespace/_clear": {"is": "off", "why": "clears every hidden name in one press"},
+  "GET /api/finra-si": {"is": "tool", "tools": ["short_interest"]},
+  "POST /api/finra-si/refresh": {"is": "todo", "step": "A4"},
+  "POST /api/formula": {"is": "tool", "tools": ["formula_series"]},
+  "GET /api/fundamentals/:ticker": {"is": "tool", "tools": ["fundamentals"]},
+  "GET /api/fundamentals/:ticker.xlsx": {"is": "none", "why": "a file download"},
+  "GET /api/fundamentals/:ticker/revisions": {"is": "raw", "step": "C"},
+  "GET /api/fundamentals/concepts": {"is": "raw"},
+  "PUT /api/fundamentals/concepts": {"is": "off", "why": "data set-up: which reported line is which concept"},
+  "GET /api/fundamentals/health": {"is": "raw"},
+  "GET /api/fundamentals/periods": {"is": "raw"},
+  "GET /api/fundamentals/status": {"is": "raw"},
+  "GET /api/global-universe": {"is": "raw"},
+  "GET /api/global-universe/live": {"is": "tool", "tools": ["screen", "set_tag"]},
+  "POST /api/harsi-setup": {"is": "tool", "tools": ["harsi_setup"]},
+  "GET /api/intraday/:ticker": {"is": "same", "tools": ["price_bars"]},
+  "GET /api/kv": {"is": "same", "tools": ["book"]},
+  "GET /api/kv/:key": {"is": "same", "tools": ["book"]},
+  "POST /api/kv/:key": {"is": "same", "tools": ["book_snapshot"]},
+  "POST /api/kv/:key/delete": {"is": "none", "why": "the same store as /api/prefs, under a second address"},
+  "POST /api/liquidity/adv": {"is": "tool", "tools": ["liquidity"]},
+  "GET /api/liquidity/adv-bulk": {"is": "raw"},
+  "POST /api/liquidity/adv-nightly": {"is": "todo", "step": "A4"},
+  "GET /api/lists": {"is": "tool", "tools": ["saved_lists"]},
+  "POST /api/lists": {"is": "tool", "tools": ["save_list"]},
+  "POST /api/lists/:id/alerts": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "POST /api/lists/:id/delete": {"is": "tool", "tools": ["delete_list"]},
+  "POST /api/lists/:id/webhook": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "GET /api/lists/alert-status": {"is": "tool", "tools": ["saved_lists"]},
+  "GET /api/lists/copy": {"is": "raw"},
+  "GET /api/lists/import-portfolios": {"is": "raw"},
+  "POST /api/lists/import-portfolios": {"is": "off", "why": "ran once on 2026-12-25; nothing is left to import"},
+  "POST /api/lists/keep-both": {"is": "todo", "step": "A4"},
+  "POST /api/lists/merge": {"is": "todo", "step": "A4"},
+  "GET /api/lists/similar": {"is": "raw", "step": "A4"},
+  "GET /api/macro/catalog": {"is": "tool", "tools": ["macro_series"]},
+  "POST /api/macro/refresh": {"is": "todo", "step": "A4"},
+  "GET /api/macro/series": {"is": "tool", "tools": ["macro_series"]},
+  "GET /api/macro/status": {"is": "raw"},
+  "GET /api/market-caps/status": {"is": "raw"},
+  "GET /api/market-holidays": {"is": "raw"},
+  "GET /api/mcp/connections": {"is": "off", "why": "the connector's own grants"},
+  "POST /api/mcp/connections/:id/revoke": {"is": "off", "why": "the connector's own grants"},
+  "GET /api/metric-catalog": {"is": "raw"},
+  "POST /api/metric-units": {"is": "tool", "tools": ["metric_pair", "relative_value", "metric_cross_section", "formula_series", "basket_index"]},
+  "GET /api/metric/:metric/latest": {"is": "raw"},
+  "GET /api/ohlcv": {"is": "same", "tools": ["price_bars"]},
+  "GET /api/pairs": {"is": "tool", "tools": ["metric_pair"]},
+  "POST /api/pairs-screen": {"is": "tool", "tools": ["pairs_screen"]},
+  "GET /api/peer-relative": {"is": "tool", "tools": ["relative_value"]},
+  "GET /api/performance": {"is": "raw"},
+  "GET /api/performance/event-returns": {"is": "tool", "tools": ["event_returns"]},
+  "POST /api/performance/group": {"is": "todo", "step": "C"},
+  "GET /api/performance/monthly-seasonality": {"is": "tool", "tools": ["seasonality"]},
+  "GET /api/performance/regimes": {"is": "tool", "tools": ["macro_regimes"]},
+  "GET /api/performance/regimes/known": {"is": "raw"},
+  "POST /api/performance/regimes/sensitivity": {"is": "todo", "step": "C"},
+  "POST /api/performance/regimes/validate": {"is": "todo", "step": "C"},
+  "POST /api/performance/seasonal-course-study": {"is": "todo", "step": "C"},
+  "GET /api/performance/seasonal-path": {"is": "raw", "step": "C"},
+  "GET /api/performance/seasonal-patterns": {"is": "tool", "tools": ["seasonality"]},
+  "GET /api/prefs": {"is": "raw"},
+  "GET /api/prefs/:key": {"is": "tool", "tools": ["book", "vs_models", "liquidity"]},
+  "POST /api/prefs/:key": {"is": "tool", "tools": ["book_snapshot", "edit_list", "set_signal_read"]},
+  "POST /api/prefs/:key/delete": {"is": "none", "why": "no page setting is deleted through the connector"},
+  "GET /api/prewarm-status": {"is": "raw"},
+  "GET /api/price-extension": {"is": "raw"},
+  "POST /api/price-extension/run": {"is": "off", "why": "data upkeep, run on its schedule or from Data Management"},
+  "POST /api/price-extension/strip": {"is": "off", "why": "a way to break the data"},
+  "GET /api/price-sources": {"is": "tool", "tools": ["data_health"]},
+  "GET /api/price-sources/name/:ticker": {"is": "raw"},
+  "POST /api/price-sources/run": {"is": "off", "why": "data upkeep, run on its schedule or from Data Management"},
+  "POST /api/quotes/live": {"is": "todo", "step": "C"},
+  "GET /api/ranking-templates": {"is": "tool", "tools": ["save_ranking_template"]},
+  "POST /api/ranking-templates": {"is": "tool", "tools": ["save_ranking_template"]},
+  "DELETE /api/ranking-templates/:id": {"is": "todo", "step": "A4"},
+  "POST /api/ranking-templates/:id/delete": {"is": "todo", "step": "A4"},
+  "GET /api/rs-ratings": {"is": "tool", "tools": ["rs_ratings"]},
+  "POST /api/rs-ratings/run": {"is": "todo", "step": "A4"},
+  "POST /api/rv-verdict-batch": {"is": "tool", "tools": ["relative_value"]},
+  "POST /api/sa/:module/:fn": {"is": "none", "why": "the alert section's actions: each has its own line below"},
+  "GET /api/sa/health": {"is": "none", "why": "whether the alert stack answers"},
+  "GET /api/sa/inbox/stream": {"is": "none", "why": "a live stream; alert_inbox reads the inbox"},
+  "GET /api/scatter": {"is": "tool", "tools": ["metric_cross_section"]},
+  "GET /api/scatter-backtest": {"is": "tool", "tools": ["quintile_backtest"]},
+  "GET /api/screener-presets": {"is": "raw", "step": "A2"},
+  "POST /api/screener-presets": {"is": "todo", "step": "A2"},
+  "DELETE /api/screener-presets/:id": {"is": "todo", "step": "A2"},
+  "POST /api/screener-presets/:id/delete": {"is": "todo", "step": "A2"},
+  "GET /api/series-audit": {"is": "tool", "tools": ["data_health"]},
+  "GET /api/setups-log": {"is": "tool", "tools": ["setups_log"]},
+  "POST /api/setups-log": {"is": "tool", "tools": ["log_setup"]},
+  "POST /api/setups-log/:id/delete": {"is": "todo", "step": "A4"},
+  "GET /api/setups-log/:id/entries": {"is": "tool", "tools": ["setups_log"]},
+  "POST /api/setups-log/:id/update": {"is": "todo", "step": "A4"},
+  "POST /api/setups-log/run": {"is": "tool", "tools": ["run_now"]},
+  "GET /api/source-health": {"is": "tool", "tools": ["data_health"]},
+  "GET /api/stalls": {"is": "raw"},
+  "POST /api/stalls": {"is": "none", "why": "the browser's own freeze reports"},
+  "POST /api/stalls/clear": {"is": "none", "why": "the browser's own freeze reports"},
+  "GET /api/ticker-labels": {"is": "tool", "tools": ["tags", "set_tag"]},
+  "POST /api/ticker-labels/columns": {"is": "tool", "tools": ["set_tag"]},
+  "POST /api/ticker-labels/columns/:id": {"is": "todo", "step": "A4"},
+  "POST /api/ticker-labels/columns/:id/delete": {"is": "todo", "step": "A4"},
+  "POST /api/ticker-labels/values": {"is": "tool", "tools": ["set_tag"]},
+  "POST /api/ticker-labels/values/_bulk": {"is": "tool", "tools": ["set_tag"]},
+  "GET /api/ticker-renames": {"is": "raw"},
+  "POST /api/ticker-renames/:id/undo": {"is": "off", "why": "a way to break the data"},
+  "POST /api/ticker-renames/apply": {"is": "off", "why": "a way to break the data"},
+  "GET /api/ticker-renames/dangling": {"is": "raw"},
+  "GET /api/ticker-renames/preview": {"is": "raw"},
+  "GET /api/ticker/:symbol": {"is": "tool", "tools": ["metric_history", "valuation_snapshot"]},
+  "GET /api/ticker/:symbol/coverage": {"is": "raw"},
+  "GET /api/ticker/:symbol/metric/:metric": {"is": "same", "tools": ["metric_history"]},
+  "GET /api/ticker/:symbol/ohlc": {"is": "same", "tools": ["price_bars"]},
+  "GET /api/tickers": {"is": "tool", "tools": ["list_names"]},
+  "GET /api/universe-sync": {"is": "raw"},
+  "GET /api/valuation-asof": {"is": "raw"},
+  "GET /api/valuation-inputs": {"is": "raw"},
+  "GET /api/valuation-inputs/check": {"is": "raw"},
+  "GET /api/valuation-inputs/check-pairs": {"is": "raw"},
+  "POST /api/valuation-inputs/run": {"is": "off", "why": "data upkeep, run on its schedule or from Data Management"},
+  "POST /api/vs-models/run": {"is": "tool", "tools": ["run_now"]},
+  "GET /api/vs-models/state": {"is": "tool", "tools": ["vs_models"]},
+  "GET /api/workbook-prices": {"is": "raw"},
+  "POST /api/workbook-prices/decision": {"is": "off", "why": "the workbook-price decisions"},
+  "GET /api/workbook/data": {"is": "raw"},
+  "GET /api/workbook/series": {"is": "raw"},
+  "POST /api/workspace-folders/delete": {"is": "todo", "step": "A1"},
+  "POST /api/workspace-folders/rename": {"is": "todo", "step": "A1"},
+  "GET /api/workspaces": {"is": "raw", "step": "A1"},
+  "POST /api/workspaces": {"is": "todo", "step": "A1"},
+  "DELETE /api/workspaces/:id": {"is": "todo", "step": "A1"},
+  "GET /api/workspaces/:id": {"is": "raw", "step": "A1"},
+  "PUT /api/workspaces/:id": {"is": "todo", "step": "A1"},
+  "POST /api/workspaces/:id/delete": {"is": "todo", "step": "A1"},
+  "POST /api/workspaces/:id/move": {"is": "todo", "step": "A1"},
+  "POST /api/workspaces/:id/update": {"is": "todo", "step": "A1"},
+  "GET /api/yahoo-prices/:ticker": {"is": "same", "tools": ["price_bars"]},
+  "POST /api/yahoo-prices/bars": {"is": "same", "tools": ["price_bars"]},
+  "POST /api/yahoo-prices/closes": {"is": "same", "tools": ["price_bars"]},
+  "GET /api/yahoo-search": {"is": "tool", "tools": ["search_symbols"]},
+  "GET /api/yc/curve-ranking": {"is": "tool", "tools": ["yield_sensitivity"]},
+  "GET /api/yc/dashboard": {"is": "raw", "step": "C"},
+  "GET /api/yc/data-freshness": {"is": "raw"},
+  "GET /api/yc/health": {"is": "tool", "tools": ["yield_sensitivity"]},
+  "POST /api/yc/refresh": {"is": "todo", "step": "A4"},
+  "GET /api/yc/sector-heatmap": {"is": "tool", "tools": ["yield_sensitivity"]},
+  "GET /api/yc/spread-ta": {"is": "raw", "step": "C"},
+  "GET /app": {"is": "none", "why": "opens the phone app"},
+  "GET /data/macro/:file": {"is": "none", "why": "a static file"},
+  "GET /healthz": {"is": "none", "why": "the health check"},
+  "GET /login": {"is": "none", "why": "the sign-in"},
+  "POST /login": {"is": "none", "why": "the sign-in"},
+  "ALL /logout": {"is": "none", "why": "the sign-in"},
+  "POST /mcp/authorize/decision": {"is": "none", "why": "the connector's own sign-in"}
+ },
+ "actions": {
+  "alert-actions.bulkDeleteAlerts": {"is": "tool", "tools": ["delete_alerts"]},
+  "alert-actions.createAlert": {"is": "same", "tools": ["create_alerts"]},
+  "alert-actions.createAlertWithResult": {"is": "same", "tools": ["create_alerts"]},
+  "alert-actions.createAlertsBulk": {"is": "same", "tools": ["create_alerts"]},
+  "alert-actions.deleteAlert": {"is": "same", "tools": ["delete_alerts"]},
+  "alert-actions.getAlert": {"is": "tool", "tools": ["edit_alert"]},
+  "alert-actions.getDistinctAlertConditions": {"is": "none", "why": "a filter's list of choices"},
+  "alert-actions.getTopTriggeredAlerts": {"is": "tool", "tools": ["alert_history"]},
+  "alert-actions.listAlertsPaginated": {"is": "same", "tools": ["list_alerts"]},
+  "alert-actions.listAllAlertsForHistory": {"is": "same", "tools": ["list_alerts"]},
+  "alert-actions.searchAlerts": {"is": "tool", "tools": ["list_alerts"]},
+  "alert-actions.searchAlertsStream": {"is": "same", "tools": ["list_alerts"]},
+  "alert-actions.setAlertsPaused": {"is": "tool", "tools": ["pause_alerts"]},
+  "alert-actions.updateAlert": {"is": "tool", "tools": ["edit_alert"]},
+  "alert-history-actions.getTriggerHistoryByTicker": {"is": "tool", "tools": ["alert_history"]},
+  "alert-history-actions.searchStocks": {"is": "same", "tools": ["search_symbols", "listings"]},
+  "audit-actions.clearAuditData": {"is": "off", "why": "deletes the record"},
+  "audit-actions.getAlertHistory": {"is": "tool", "tools": ["alert_history"]},
+  "audit-actions.getAuditLog": {"is": "tool", "tools": ["alert_monitoring"]},
+  "audit-actions.getAuditSummary": {"is": "same", "tools": ["alert_monitoring"]},
+  "audit-actions.getDashboardStatsFromServer": {"is": "tool", "tools": ["alert_history"]},
+  "audit-actions.getFailedPriceData": {"is": "tool", "tools": ["alert_monitoring"]},
+  "audit-actions.getPerformanceMetrics": {"is": "tool", "tools": ["alert_monitoring"]},
+  "audit-actions.getTriggerCountByDayFromServer": {"is": "tool", "tools": ["alert_history"]},
+  "dashboard-actions.getDashboardAlerts": {"is": "same", "tools": ["alert_history"]},
+  "dashboard-actions.getDashboardStats": {"is": "same", "tools": ["alert_history"]},
+  "dashboard-actions.getTriggerCountByDay": {"is": "same", "tools": ["alert_history"]},
+  "discord-custom-actions.createCustomDiscordChannel": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "discord-custom-actions.deleteCustomDiscordChannel": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "discord-custom-actions.listCustomDiscordChannels": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "discord-custom-actions.sendCustomDiscordChannelTestMessage": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "discord-custom-actions.updateCustomDiscordChannel": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "discord-hourly-actions.copyBaseToDaily": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "discord-hourly-actions.copyBaseToMonthly": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "discord-hourly-actions.copyBaseToWeekly": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "discord-hourly-actions.copyDailyToHourly": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "discord-hourly-actions.getDailyDiscordConfig": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "discord-hourly-actions.getHourlyDiscordConfig": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "discord-hourly-actions.getMonthlyDiscordConfig": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "discord-hourly-actions.getWeeklyDiscordConfig": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "discord-hourly-actions.resolveDailyChannelForTicker": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "discord-hourly-actions.resolveHourlyChannelForTicker": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "discord-hourly-actions.resolveMonthlyChannelForTicker": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "discord-hourly-actions.resolveWeeklyChannelForTicker": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "discord-hourly-actions.sendDailyTestMessage": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "discord-hourly-actions.sendHourlyTestMessage": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "discord-hourly-actions.sendMonthlyTestMessage": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "discord-hourly-actions.sendWeeklyTestMessage": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "discord-hourly-actions.updateDailyChannelWebhook": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "discord-hourly-actions.updateHourlyChannelWebhook": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "discord-hourly-actions.updateMonthlyChannelWebhook": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "discord-hourly-actions.updateWeeklyChannelWebhook": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "discord-ticker-actions.createTickerDiscordChannel": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "discord-ticker-actions.deleteTickerDiscordChannel": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "discord-ticker-actions.listTickerDiscordChannels": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "discord-ticker-actions.sendTickerDiscordChannelTestMessage": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "discord-ticker-actions.updateTickerDiscordChannel": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "inbox-actions.copyInboxRoutes": {"is": "todo", "step": "A4"},
+  "inbox-actions.createInboxChannel": {"is": "todo", "step": "A4"},
+  "inbox-actions.deleteInboxChannel": {"is": "todo", "step": "A4"},
+  "inbox-actions.getInboxTimeframeCounts": {"is": "todo", "step": "C"},
+  "inbox-actions.getRouteMatrix": {"is": "todo", "step": "C"},
+  "inbox-actions.importInboxFromDiscord": {"is": "off", "why": "reads Discord's set-up"},
+  "inbox-actions.listChannelRules": {"is": "todo", "step": "C"},
+  "inbox-actions.listInboxChannels": {"is": "todo", "step": "C"},
+  "inbox-actions.listInboxNotifications": {"is": "tool", "tools": ["alert_inbox"]},
+  "inbox-actions.markInboxRead": {"is": "tool", "tools": ["mark_inbox"]},
+  "inbox-actions.previewInboxRouting": {"is": "todo", "step": "C"},
+  "inbox-actions.reorderInboxChannels": {"is": "todo", "step": "A4"},
+  "inbox-actions.sendInboxTestNotification": {"is": "off", "why": "sends a message"},
+  "inbox-actions.setChannelRules": {"is": "todo", "step": "A4"},
+  "inbox-actions.setInboxRoute": {"is": "todo", "step": "A4"},
+  "inbox-actions.starInboxNotification": {"is": "tool", "tools": ["mark_inbox"]},
+  "inbox-actions.updateInboxChannel": {"is": "todo", "step": "A4"},
+  "mtf-setup-actions.deleteMtfSetup": {"is": "todo", "step": "A2"},
+  "mtf-setup-actions.listMtfSetups": {"is": "todo", "step": "A2"},
+  "mtf-setup-actions.saveMtfSetup": {"is": "todo", "step": "A2"},
+  "portfolio-actions.addStocksToPortfolio": {"is": "tool", "tools": ["edit_list"]},
+  "portfolio-actions.listPortfolios": {"is": "tool", "tools": ["saved_lists", "edit_list"]},
+  "portfolio-actions.removeStocksFromPortfolio": {"is": "tool", "tools": ["edit_list"]},
+  "price-database-actions.getDatabaseStats": {"is": "todo", "step": "C"},
+  "price-database-actions.getStockMetadataMap": {"is": "same", "tools": ["listings"]},
+  "price-database-actions.loadPriceData": {"is": "same", "tools": ["price_bars"]},
+  "price-database-actions.updatePrices": {"is": "off", "why": "data upkeep, run by the scheduler"},
+  "scanner-actions.getIndicatorSeries": {"is": "tool", "tools": ["pair_readings"]},
+  "scanner-actions.getResponseAnalogs": {"is": "todo", "step": "C"},
+  "scanner-actions.runScan": {"is": "tool", "tools": ["create_alerts", "save_nightly_scan"]},
+  "scanner-preset-actions.deleteScannerPreset": {"is": "todo", "step": "A2"},
+  "scanner-preset-actions.listScannerPresets": {"is": "todo", "step": "A2"},
+  "scanner-preset-actions.saveScannerPreset": {"is": "todo", "step": "A2"},
+  "scanner-template-actions.deleteScannerTemplate": {"is": "todo", "step": "A4"},
+  "scanner-template-actions.listScannerTemplates": {"is": "tool", "tools": ["save_scan_setup"]},
+  "scanner-template-actions.saveScannerTemplate": {"is": "tool", "tools": ["save_scan_setup"]},
+  "scheduler-actions.evaluateExchange": {"is": "off", "why": "starts or stops the alert checker, which messages people"},
+  "scheduler-actions.getExchangeSchedule": {"is": "tool", "tools": ["alert_monitoring"]},
+  "scheduler-actions.getSchedulerStatus": {"is": "tool", "tools": ["alert_monitoring"]},
+  "scheduler-actions.listExchangeHours": {"is": "tool", "tools": ["listings"]},
+  "scheduler-actions.listQueueTasks": {"is": "todo", "step": "C"},
+  "scheduler-actions.runExchangeJob": {"is": "off", "why": "starts or stops the alert checker, which messages people"},
+  "scheduler-actions.startScheduler": {"is": "off", "why": "starts or stops the alert checker, which messages people"},
+  "scheduler-actions.stopScheduler": {"is": "off", "why": "starts or stops the alert checker, which messages people"},
+  "stock-database-actions.countSymbolsByFilters": {"is": "tool", "tools": ["listings"]},
+  "stock-database-actions.deleteTicker": {"is": "off", "why": "a way to break the data"},
+  "stock-database-actions.getEtfFilterOptions": {"is": "none", "why": "a filter's list of choices"},
+  "stock-database-actions.getFullStockMetadata": {"is": "tool", "tools": ["create_alerts"]},
+  "stock-database-actions.getIndustryFilterOptions": {"is": "tool", "tools": ["listings"]},
+  "stock-database-actions.getSymbolsByFilters": {"is": "tool", "tools": ["listings"]},
+  "stock-database-actions.previewDeleteTicker": {"is": "off", "why": "a way to break the data"},
+  "alert-scan-actions.scanTickers": {"is": "tool", "tools": ["screen"]},
+  "alert-series-actions.computeAlertSeries": {"is": "same", "tools": ["indicator_readings"]},
+  "breadth-actions.getBreadth": {"is": "tool", "tools": ["breadth"]},
+  "condition-history-actions.getConditionHistory": {"is": "tool", "tools": ["condition_history"]},
+  "direction-actions.followDirectionRanks": {"is": "tool", "tools": ["run_now"]},
+  "direction-actions.getDirectionPortfolios": {"is": "tool", "tools": ["direction_ranks", "run_now"]},
+  "direction-actions.getDirectionRanks": {"is": "tool", "tools": ["direction_ranks"]},
+  "discord-delivery-actions.getDiscordDelivery": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "discord-delivery-actions.setDiscordDelivery": {"is": "off", "why": "Discord: a secret, or a way to message people"},
+  "push-actions.getPushStatus": {"is": "off", "why": "a phone's own sign-up for notifications"},
+  "push-actions.removePushDevice": {"is": "off", "why": "a phone's own sign-up for notifications"},
+  "push-actions.sendTestPush": {"is": "off", "why": "a phone's own sign-up for notifications"},
+  "push-actions.subscribePush": {"is": "off", "why": "a phone's own sign-up for notifications"},
+  "push-actions.updatePushDevice": {"is": "off", "why": "a phone's own sign-up for notifications"},
+  "scan-alert-actions.createScanAlerts": {"is": "tool", "tools": ["create_alerts"]},
+  "scan-alert-actions.existingAlertKeys": {"is": "same", "tools": ["create_alerts"]},
+  "signal-actions.getDashboardSignals": {"is": "todo", "step": "C"},
+  "signal-actions.getLastSignals": {"is": "todo", "step": "C"},
+  "signal-actions.getSignalDetail": {"is": "tool", "tools": ["signal_performance"]},
+  "signal-actions.getSignalStocks": {"is": "todo", "step": "C"},
+  "signal-actions.getSignalTable": {"is": "tool", "tools": ["signal_performance"]},
+  "signal-actions.setSignalRead": {"is": "tool", "tools": ["set_signal_read"]},
+  "universe-actions.matchUniverse": {"is": "tool", "tools": ["pair_readings", "create_alerts", "save_nightly_scan"]},
+  "valuation-actions.getValuationKeys": {"is": "todo", "step": "C"},
+  "valuation-actions.getWorkbookValuations": {"is": "todo", "step": "C"}
+ }
+}

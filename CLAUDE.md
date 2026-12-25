@@ -646,7 +646,12 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   `forward-returns`, and `research-run` for MA Cross and ROC on daily, weekly and monthly bars.
 - Pairs (`pair_readings`) and screens (`screen`) are the alert engine's, so they need the alert stack. A long run goes
   through `start_job` / `job_status` / `job_result` (`jobs.ts`, in memory: a deploy forgets them).
-- Tests: `npx tsx --tsconfig tsconfig.json --test scripts/mcp.test.ts`.
+- **What it covers** is one list, `reit-viz/shared/mcpCoverage.json` (the plan's §8 is its table): every page, Research
+  verb, nightly screen kind, server route and alert-section action, with the tool that covers it, the step that will, or
+  why it stays off. A new page, route or action fails `mcp-coverage` until the list has a line for it; so does a new
+  tool no line names. After changing the list, write the table again:
+  `npx tsx --tsconfig tsconfig.json scripts/mcp-coverage.ts --write`.
+- Tests: `npx tsx --tsconfig tsconfig.json --test scripts/mcp.test.ts` and `scripts/mcp-coverage.test.ts`.
 
 ## Valuations between workbook uploads
 

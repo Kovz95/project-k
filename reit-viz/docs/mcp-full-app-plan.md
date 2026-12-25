@@ -32,21 +32,32 @@ A page is done when each thing a person can do on it is one of:
 2. marked **off**, with the reason (§7);
 3. marked **view only**: a way of looking (a sort, a column filter, a zoom) that an answer in words replaces.
 
-Step 0 (§3) turns that into a table kept in this file, and a test that fails when a page or a route appears that
-the table doesn't list. Until that table exists, "the full app" has no measure.
+Step 0 (§3) turned that into a table (§8) and a test that fails when a page or a route appears that the table
+doesn't list.
 
-## 3. Step 0: the inventory
+## 3. Step 0: the inventory (done 2026-12-25)
 
-The 2026-12-24 sweep set pages against routes. This goal needs it per control.
+The 2026-12-24 sweep set pages against routes. This goal needed it per thing a person does.
 
-- For each of viz's routed pages (about 85) and the alert section's (21): its modes and tabs, what each runs or
-  saves, and the tool that covers it, or "to build" with its phase, or "off", or "view only".
-- Built from the code (the route list in `App.tsx`, `researchRegistry.ts`, `shell/pages.ts`, each page's handlers),
-  not from a browser.
-- Kept as §8 of this file. A test (`mcp-coverage`) reads the pages and routes from the code and fails on one the
-  table doesn't have, as `indicator-catalog` does for indicators.
+- **The file** is `shared/mcpCoverage.json`. For each of viz's pages (64, at 88 addresses) and the alert
+  section's (21): what a person does there, and for each thing the tool that does it, the step that will, why it
+  is off, or "view only". Then every Research verb, every nightly screen kind, every server route (272) and every
+  action the alert section's bridge can call (133), each with the same kind of line.
+- **Built from the code**, not from a browser: the route list in `App.tsx`, `researchRegistry.ts`,
+  `shell/pages.ts`, each page's own imports (the routes it calls, its workers, what it saves), and the
+  connector's source for what each tool calls.
+- **The test** is `mcp-coverage`. It reads the pages, verbs, kinds, routes and actions from the code and fails on
+  one the file doesn't list, on one the file lists that is gone, on a tool the file names that doesn't exist, on
+  a tool no line names, and on a route or action given to a tool whose source never names it. So a new page or
+  route can't land without someone deciding what it is.
+- **§8** is the file as a table, written by `npx tsx --tsconfig tsconfig.json scripts/mcp-coverage.ts --write`.
+  The test fails when the two differ.
 
-One pull request, documentation and a test. It also fixes the order of everything below by what is used most.
+How to read a line's status: a tool "does it" when it runs the page's own route or code for that thing. Where a
+tool gives the same numbers another way and the page's own layout isn't reproduced, the line says partly.
+
+What the inventory can't see: a control that neither calls the server, nor starts a worker, nor saves anything is
+a way of looking, and is listed once a page as "view only", not control by control.
 
 ## 4. Three kinds of work
 
@@ -80,11 +91,18 @@ same move as A1.
 
 **A3. A nightly screen from any Research page.** `save_nightly_scan` saves the Scanner's kind only. Each Research
 page's "Alert me" builds a spec inside its component; as phase B moves those builders out, the same tool saves
-that page's kind.
+that page's kind. There are 43 kinds; `run_screen` already runs any one saved on its page.
+
+**A4. The small saves, deletes and refreshes left.** What the inventory found beside tools that exist: change or
+remove a chart note; delete a ranking template, a Scanner template, a Daily Ranks list, a Setups log; rename or
+delete a tag column; mark a night's finds read; restore a Book snapshot and a note on a name; your own Weekly
+Ranks; Pair Rank's judges and snapshots; In-App Channels' routing; "lists that look the same"; and the refresh
+buttons (macro, rates, FINRA, RS ratings, ADV) as more of `run_now`. Each wraps a route or action that is already
+there. A delete or an overwrite still takes a yes each time.
 
 ### B. Run what the pages compute (in progress)
 
-The Research hub has 27 pages and three verbs: 16 have Optimize, 20 Evaluate, 22 Screen. Done: Optimize on MA
+The Research hub has 26 pages and three verbs: 16 have Optimize, 19 Evaluate, 21 Screen. Done: Optimize on MA
 Cross, RSI Regime and Oscillators.
 
 **B1. Optimize, the other 13 pages.** Each has its sweep in a module already (a worker runs it), so each is the MA
@@ -119,11 +137,11 @@ worse from a longer list. From the next page on:
 - `ma_cross`, `rsi_regime` and `oscillators` stay until `research_optimize` covers their pages, then go in the same
   pull request. Nothing a person says changes.
 
-**B3. Evaluate** (20 pages): one configuration's full record, signal by signal. Most pages run it inside the
+**B3. Evaluate** (19 pages): one configuration's full record, signal by signal. Most pages run it inside the
 component (`buildBacktestResult`), so each moves first. For a condition the alert engine can write,
 `condition_history` already answers this today; the plan is the page-only ones (HARSI, TVA, the combos).
 
-**B4. Screen** (22 pages): which names meet one configuration now. The nightly adapters already run every page's
+**B4. Screen** (21 pages): which names meet one configuration now. The nightly adapters already run every page's
 screen (`server/alerts/adapters.ts`, 43 kinds); what is missing is the page's spec builder as a pure module
 (the same one A3 needs), then `run_screen` takes the kind.
 
@@ -137,7 +155,11 @@ on the server, as Daily and Direction Ranks have. Step 0 says which of these alr
 
 ### C. Read what is still unread
 
-Whatever step 0 finds with a route and no tool. The first sweep left few; expect a short list.
+What step 0 found with a route or an action and no shaped tool: live quotes, a basket's candles,
+a group's performance table, a seasonal window's path and its out-of-sample check, the regime page's cross,
+walk-forward and sensitivity, the yield dashboard, In-App Channels' rules, the queue's tasks, the names behind a
+signal, the Price Database's counts, Indicator Response's legs. §8 lists each. A plain GET among them can be
+read today through `api_get`, unshaped.
 
 ## 5. Rules that stay
 
@@ -152,14 +174,15 @@ They are the connector's (`mcp-connector.md`) and they are why the numbers can b
 
 ## 6. Order
 
-1. **Step 0**, the inventory and its test.
+1. **Step 0**, the inventory and its test. Done.
 2. **A1**, `save_chart` and its two companions.
 3. **B2 with the next page**: the generic research tools, starting with ROC.
 4. **B1**, the other optimizers, in the order step 0 gives (by use).
 5. **B4 and A3** together, page by page: Screen, and saving it as a nightly screen.
 6. **B3**, Evaluate on the pages `condition_history` can't answer.
 7. **B5**, widening.
-8. **A2**, the three presets.
+8. **A2 and A4**, the presets and the small saves, each beside the page it belongs to where a step above is
+   already there.
 9. **B6**, the pages outside Research.
 10. **C**, and whatever step 0's table still shows open.
 
@@ -175,4 +198,422 @@ data, or a way to message people.
 
 ## 8. The table
 
-To come with step 0.
+Written from `shared/mcpCoverage.json` by `scripts/mcp-coverage.ts --write`; change the file, not this section.
+`mcp-coverage` fails on a page, a Research verb, a nightly screen kind, a route, an action or a tool the file
+doesn't list.
+
+✅ a tool does it · ◐ partly, with the step that finishes it · ☐ to build, with its step · ✕ off, with why ·
+view only: a way of looking that an answer in words replaces.
+
+| What | Count |
+|---|---|
+| Things a person does on viz's pages | 232: 57 covered, 70 partly, 91 to build, 3 off, 11 need none |
+| Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
+| Server routes | 272: 167 covered, 0 partly, 44 to build, 41 off, 20 need none |
+| Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
+
+Steps: **A1** a chart, a view or a wall saved to open (workspaces); **A2** presets that hold a page's own state
+(Stock Screener, Scanner, MTF setup, saved scans); **A3** a nightly screen saved from any Research page; **A4** the
+small saves, deletes and refreshes left; **B1** Optimize on the other Research pages; **B2** one set of research
+tools, and the list of pages; **B3** Evaluate; **B4** Screen, built from the connector; **B5** wider settings on
+each run; **B6** pages outside Research that compute in the browser; **C** reads still unread.
+
+### Charts
+
+| Page | What a person does there | Through the connector |
+|---|---|---|
+| **Charts** `/` | A name's bars on any timeframe, with what the chart says | ✅ `price_bars`, `chart_says` |
+|  | Any indicator's readings on a name or a ratio | ✅ `indicator_readings`, `list_indicators`, `pair_readings` |
+|  | A valuation or fundamental series as a pane | ✅ `metric_history`, `formula_series`, `metric_pair` |
+|  | A dated note on a chart | ✅ `add_chart_note` |
+|  | Change or remove a note | ☐ A4 |
+|  | Create an alert from what is on the chart | ✅ `create_alerts` |
+|  | Set up a chart (name, timeframe, indicators, panes) and save it to open: a workspace | ☐ A1 |
+|  | A view template (label and metric panes), a custom chart (blank canvas) | ☐ A1 |
+|  | Live quote and the session so far | ☐ C |
+|  | The Similar Setups and Patterns panels | ☐ B6 |
+|  | Drawings, zoom, colours, layout grid, PNG and CSV | view only |
+
+### Universe
+
+| Page | What a person does there | Through the connector |
+|---|---|---|
+| **Universe › Workbook** `/universe` | The workbook's names with their classification | ✅ `list_names`, `search_symbols` |
+|  | Your tags and classification changes | ✅ `tags`, `set_tag`, `set_classification` |
+|  | Hide names from the lists, or put them back | ✅ `exclude_names` |
+|  | Rename or delete a tag column; a rule that tags by group | ☐ A4 |
+|  | Import or reset every override at once | ✕ off: replaces what was set by hand in one press |
+|  | Sort, filter, columns, export | view only |
+| **Universe › Global** `/global-universe` | The alert database's listings by exchange, country and sector | ✅ `listings`, `search_symbols` |
+|  | Tag or hide a listing | ✅ `set_tag`, `exclude_names` |
+|  | The Global Universe's own rows (FactSet classification, last earnings) | ◐ `api_get`; the rest: C |
+|  | Sort, filter, columns, export | view only |
+| **Universe › Baskets** `/baskets` | Your saved lists and the Book's sides | ✅ `saved_lists`, `book` |
+|  | Make, change, rename or delete a list | ✅ `save_list`, `edit_list`, `delete_list` |
+|  | A list as one index, with its weights and coverage | ✅ `basket_index` |
+|  | Merge lists into a new one; add every name of a group | ✅ `save_list`, `edit_list`, `list_names` |
+| **Universe › Basket Performance** `/basket-performance` | A list's index against others and against its members | ✅ `basket_index`, `performance` |
+|  | Its correlation table and saved comparisons | ☐ B6 |
+
+### Ranks
+
+| Page | What a person does there | Through the connector |
+|---|---|---|
+| **Ranking** `/ranking` `/factor-backtest` `/relative-strength` `/ranker` `/spread` | Any metrics side by side across names, with own-history and peer readings | ✅ `metric_cross_section`, `valuation_snapshot`, `estimate_revisions`, `performance`, `rs_ratings` |
+|  | Save a ranking template | ✅ `save_ranking_template` |
+|  | Delete a ranking template | ☐ A4 |
+|  | Validate: what sorting on a metric or a weighted score would have earned | ◐ `quintile_backtest`, `cohort_backtest`; the rest: B6 |
+|  | The weighted composite rank and the Ridge Ranker | ☐ B6 |
+|  | Grouping, columns, the wall of charts, CSV | view only |
+|  | Its nightly screen (`ranking`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+| **Weekly Ranks** `/weekly-ranks` | Your rankings against the models, and the models' record | ✅ `vs_models` |
+|  | Run the models again now | ✅ `run_now` |
+|  | Enter or change your own ranking of a group | ☐ A4 |
+|  | The models' ranks for a group (seasonal, strength, levels, analogs, residual…), run on demand | ☐ B6 |
+|  | Save a ranked group as a list | ✅ `save_list` |
+| **Daily Ranks** `/daily-ranks` | A list's newest ranks, with each name's own reading | ✅ `daily_ranks` |
+|  | Sizes from the ranks; the list's record over time | ☐ C |
+|  | Save or change a list; rank it now | ✅ `save_daily_ranks_list`, `run_now` |
+|  | Delete a Daily Ranks list | ☐ A4 |
+| **Pair Rank** `/pair-rank` `/pair-ratios` | Rank a group by comparing every pair, with any judges | ☐ B6 |
+|  | Validate the judges (walk-forward) | ☐ B6 |
+|  | Save judges, composites and a snapshot of a ranking | ☐ A4 |
+|  | Ratios: every pair of a group on a metric | ◐ `pairs_screen`, `metric_pair`; the rest: B6 |
+|  | The Setups log: start one, read it, run it now | ✅ `setups_log`, `log_setup`, `run_now` |
+|  | Change or delete a Setups log | ☐ A4 |
+|  | Its nightly screen (`pair-rank`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+| **Rank Matrix** `/rank-matrix` | Every rank of a group side by side, and where they disagree | ☐ B6 |
+|  | Save a snapshot | ☐ A4 |
+
+### Book
+
+| Page | What a person does there | Through the connector |
+|---|---|---|
+| **Long/Short Book** `/book` | The Book: longs, shorts, sizes | ✅ `book` |
+|  | Add or remove a name on a side | ✅ `edit_list` |
+|  | Save the Book as it stands | ✅ `book_snapshot` |
+|  | Restore a snapshot as the Book; delete one; a note on a name | ☐ A4 |
+|  | Every long against every short | ✅ `pair_readings`, `pairs_screen` |
+|  | The longs × shorts correlation table and 'most hedged' | ☐ B6 |
+|  | Each name's Daily rank, HARSI setup and next earnings | ✅ `daily_ranks`, `harsi_setup`, `earnings_calendar` |
+|  | Open as a pairs wall, ordering, charts | view only |
+
+### Valuation
+
+| Page | What a person does there | Through the connector |
+|---|---|---|
+| **Valuation, Distributions, Re-rate and Residence** `/valuation` `/distributions` `/val-rerate` `/val-residence` | A name's valuation against its own history and its peers | ✅ `valuation_snapshot`, `metric_history` |
+|  | Re-rate: what followed when a name was this cheap or rich | ☐ B6 |
+|  | Residence: time spent in the tails, by name and by pair | ☐ B6 |
+|  | Its nightly screen (`val-rerate`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Box, violin, small multiples, overlays | view only |
+| **Valuation Workbench** `/valuation-workbench` `/premium-discount` `/attribution` | Premium or discount to peers, and whether it is unusual for the name (the verdict) | ✅ `relative_value` |
+|  | The verdict's track record | ☐ B6 |
+|  | Attribution: a price move split into multiple and earnings | ☐ B6 |
+|  | Bull and bear: your own target multiples, and the prices they give | ☐ B6 |
+| **Valuation Screener** `/valuation-screener` `/pd-screener` `/attribution-screener` | Evaluate | ☐ B3 |
+|  | Screen | ◐ `run_screen`; the rest: B4 |
+|  | Its nightly screen (`pd-screener`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Its nightly screen (`attribution-screener`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+| **Scatter** `/scatter` | Two or three metrics across names on a day | ✅ `metric_cross_section` |
+|  | What sorting on the metric would have earned | ✅ `quintile_backtest` |
+|  | The fit line and each name's residual; a name's path over time | ☐ C |
+|  | Templates, colours, zoom, PNG and CSV | view only |
+| **Heatmap** `/heatmap` | Metrics across names as values, z-scores or percentiles | ✅ `metric_cross_section`, `valuation_snapshot` |
+|  | Pair matrix: every pair of a group | ✅ `pairs_screen` |
+|  | Its nightly screen (`heatmap-conviction`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+
+### Pairs
+
+| Page | What a person does there | Through the connector |
+|---|---|---|
+| **Pairs** `/pairs` | One pair on any metric: the ratio's history and statistics | ✅ `metric_pair`, `formula_series` |
+|  | The pair as the alert engine reads it, with any indicator | ✅ `pair_readings`, `condition_history` |
+|  | Rolling beta and R², the OLS residual, return distribution | ☐ B6 |
+|  | Predictive signals and ratio attribution | ☐ B6 |
+|  | Quick pairs, templates, Open in Charts | view only |
+| **Pair Screener** `/pair-screener` | Every pair of a group: stretch, correlation, cointegration, half-life | ✅ `pairs_screen` |
+|  | Save a pair screen preset | ☐ A2 |
+|  | Its nightly screen (`pair-screener`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+| **Correlation** `/correlation` | Correlation matrix of a group, clusters and HRP weights | ☐ B6 |
+|  | Pairwise: rolling correlation, beta, lag, across timeframes | ☐ B6 |
+|  | Regression of a name on drivers | ☐ B6 |
+|  | Dislocation scan: pairs that have come apart | ☐ B6 |
+|  | Its nightly screen (`corr-dislocation`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Save a matrix list, a pair template, a scan preset | ☐ A2 |
+| **Liquidity and Capacity** `/liquidity-capacity` | Dollar volume a name trades | ✅ `liquidity` |
+|  | Largest position and days to exit for a fund size; the same for a pair | ☐ C |
+
+### Events
+
+| Page | What a person does there | Through the connector |
+|---|---|---|
+| **Event Lab › Performance** `/event-lab` `/performance` | Returns over any periods | ✅ `performance` |
+|  | Calendar patterns | ✅ `seasonality` |
+|  | A group's table on its own calendar; a seasonal window's path and its out-of-sample check | ☐ C |
+|  | How names did in each state of rates, the curve, inflation or credit | ✅ `macro_regimes` |
+|  | Two regimes crossed, the walk-forward check, the sensitivity grid | ☐ C |
+|  | Its nightly screen (`macro-regime-flip`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Its nightly screen (`seasonal-upcoming`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+| **Event Lab › Earnings calendar** `/earnings-calendar` | Who reports when | ✅ `earnings_calendar` |
+| **Event Lab › Earnings reaction, Guidance walk, Fundamental drivers** `/earnings-reaction` `/guidance-walk` `/fundamental-drivers` | Past reports, surprises and the moves around them | ✅ `earnings_history`, `event_returns` |
+|  | Reported and estimated fundamentals, with revisions | ✅ `fundamentals`, `estimate_revisions`, `dividends` |
+|  | Guidance walk and the drivers regression as the page lays them out | ☐ B6 |
+|  | Its nightly screen (`earnings-reaction`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Its nightly screen (`fundamentals-print`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+| **Event Lab › Price action and Sigma move** `/price-action` `/sigma-move` | What followed a move of a given size | ◐ `condition_history`, `cohort_backtest`; the rest: B6 |
+|  | Today's move in sigmas across names, with the live session | ☐ B6 |
+
+### Macro
+
+| Page | What a person does there | Through the connector |
+|---|---|---|
+| **Macro** `/macro` | Any macro series the site holds | ✅ `macro_series` |
+|  | Refresh the macro data now | ☐ A4 |
+|  | Panes, overlays, templates | view only |
+| **Macro Regime** `/regime` | The growth and inflation quadrants over time, and how names did in each | ◐ `macro_series`, `macro_regimes`; the rest: B6 |
+| **Rates Forward** `/rates-forward` | The forward path, term premium and convexity score | ◐ `macro_series`; the rest: B6 |
+| **Yield Correlation** `/yield-correlation` | Sensitivity to rates and the curve, by name and sector | ✅ `yield_sensitivity` |
+|  | Its dashboard and the spread's technicals | ◐ `api_get`; the rest: C |
+|  | Refresh the rates data now | ☐ A4 |
+| **Macro Sensitivity** `/macro-sensitivity` | Screen | ◐ `run_screen`; the rest: B4 |
+|  | Its nightly screen (`macro-sensitivity`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+| **Market Hours** `/market-hours` | Each exchange's hours and whether it is open | ✅ `listings`, `alert_monitoring` |
+|  | Market holidays | ✅ `api_get` |
+
+### Sentiment
+
+| Page | What a person does there | Through the connector |
+|---|---|---|
+| **Ratings** `/sentiment` `/ratings` | Analyst ratings and their change across names | ✅ `metric_cross_section`, `metric_history` |
+|  | The loved / unloved quadrants as the page sorts them | ☐ C |
+|  | Its nightly screen (`ratings`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+| **Short Interest** `/short-interest` | Short interest and its history | ✅ `short_interest` |
+|  | Refresh the FINRA data now | ☐ A4 |
+|  | Its nightly screen (`short-interest`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+
+### Research
+
+| Page | What a person does there | Through the connector |
+|---|---|---|
+| **Research hub** `/research` `/research/:family` `/research/:family/:verb` `/screeners` `/optimizers` | The list of Research pages, their verbs and settings | ☐ B2 |
+| **MA Cross** `/ma-crossover` | Optimize | ✅ `ma_cross` |
+|  | Evaluate | ☐ B3 |
+|  | Screen | ◐ `run_screen`; the rest: B4 |
+|  | Its nightly screen (`ma-cross-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Its other signals (slope, combo, triple, indicator), pairs, a metric as input | ☐ B5 |
+| **Dual MA** `/dual-ma-optimizer` | Optimize | ☐ B1 |
+|  | Evaluate | ☐ B3 |
+|  | Its nightly screen (`dual-ma-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+| **MA Slope** `/ma-slope` | Optimize | ☐ B1 |
+|  | Evaluate | ☐ B3 |
+|  | Screen | ◐ `run_screen`; the rest: B4 |
+|  | Its nightly screen (`ma-slope`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Shootout between configurations | ☐ B5 |
+| **Trend Template** `/trend-template` | Screen | ✅ `run_screen` |
+|  | Its nightly screen (`trend-template`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+| **RSI Regime** `/rsi-regime` | Optimize | ✅ `rsi_regime` |
+|  | Evaluate | ☐ B3 |
+|  | Screen | ◐ `run_screen`; the rest: B4 |
+|  | Its nightly screen (`rsi-regime-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+| **Oscillators** `/oscillators` | Optimize | ✅ `oscillators` |
+|  | Evaluate | ☐ B3 |
+|  | Screen | ◐ `run_screen`; the rest: B4 |
+|  | Its nightly screen (`oscillators-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+| **Slow Stochastic** `/slow-stoch-optimizer` | Optimize | ☐ B1 |
+|  | Evaluate | ☐ B3 |
+|  | Screen | ◐ `run_screen`; the rest: B4 |
+|  | Its nightly screen (`slow-stoch-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+| **HARSI** `/harsi-optimizer` | Optimize | ☐ B1 |
+|  | Evaluate | ☐ B3 |
+|  | Screen | ◐ `run_screen`; the rest: B4 |
+|  | Its nightly screen (`harsi-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Its nightly screen (`harsi-deciles`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | The pullback setup on a name or a pair | ✅ `harsi_setup` |
+| **TVA** `/tva-optimizer` | Optimize | ☐ B1 |
+|  | Evaluate | ☐ B3 |
+|  | Screen | ◐ `run_screen`; the rest: B4 |
+|  | Its nightly screen (`tva-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+| **ROC** `/roc-optimizer` | Optimize | ☐ B1 |
+|  | Evaluate | ☐ B3 |
+|  | Screen | ◐ `run_screen`; the rest: B4 |
+|  | Its nightly screen (`roc-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+| **Reversion Scanner** `/scanner` | Evaluate | ☐ B3 |
+|  | Screen | ◐ `run_screen`; the rest: B4 |
+|  | Its nightly screen (`signal-scanner`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Save a scanner preset | ☐ A2 |
+| **Z-Score** `/z-optimizer` | Optimize | ☐ B1 |
+|  | Evaluate | ☐ B3 |
+|  | Its nightly screen (`zscore-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+| **Momentum** `/momentum` | Optimize | ☐ B1 |
+|  | Evaluate | ☐ B3 |
+|  | Screen | ◐ `run_screen`; the rest: B4 |
+|  | Its nightly screen (`momentum-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+| **Combo** `/combo-optimizer` | Optimize | ☐ B1 |
+|  | Evaluate | ☐ B3 |
+|  | Its nightly screen (`combo-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+| **Range** `/range-optimizer` | Optimize | ☐ B1 |
+|  | Screen | ◐ `run_screen`; the rest: B4 |
+|  | Its nightly screen (`range-bands`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+| **PCA** `/pca` | Optimize | ☐ B1 |
+|  | Factors, clusters and each name's residual | ☐ B6 |
+| **Pair Optimizer** `/pair-optimizer` | Optimize | ☐ B1 |
+| **Pattern Screener** `/pattern-screener` | Screen | ◐ `run_screen`; the rest: B4 |
+|  | Its nightly screen (`pattern-screener`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+| **Levels and Trendlines** `/levels` | Evaluate | ☐ B3 |
+|  | Screen | ◐ `run_screen`; the rest: B4 |
+|  | Its nightly screen (`levels-breakouts`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+| **Fractal Trendline backtest** `/auto-trendline-backtest` | Optimize | ☐ B1 |
+|  | Evaluate | ☐ B3 |
+|  | Screen | ◐ `run_screen`; the rest: B4 |
+|  | Its nightly screen (`auto-trendline`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+| **Fibonacci** `/fib-analysis` | Evaluate | ☐ B3 |
+|  | Screen | ◐ `run_screen`; the rest: B4 |
+|  | Its nightly screen (`fib-levels`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+| **Gap Analysis** `/gap-analysis` `/gap-fill` | Evaluate | ☐ B3 |
+|  | Screen | ◐ `run_screen`; the rest: B4 |
+|  | Its nightly screen (`gap-fill`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+| **Universal Hit-Rate** `/universal-screener` | Evaluate | ☐ B3 |
+|  | Screen | ◐ `run_screen`; the rest: B4 |
+|  | Its nightly screen (`universal-screener`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Live signal rank | ☐ B6 |
+|  | Save a screen | ☐ A2 |
+| **Stock Screener** `/screener` | Screen | ◐ `screen`, `run_screen`; the rest: B4 |
+|  | Its nightly screen (`stock-screener`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Save a screener preset | ☐ A2 |
+
+### Setups
+
+| Page | What a person does there | Through the connector |
+|---|---|---|
+| **Setups Screener** `/setups` `/setups-screener` | Names whose setup today looks like a chosen one | ☐ B6 |
+|  | Its nightly screen (`setups-screener`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+| **Similar Setups** `/similar-setups` | Past moments most like a name's chart now, and what followed | ☐ B6 |
+| **MTF Setups** `/mtf-setups` | Names meeting a set of tests on several timeframes | ☐ B4 |
+|  | Its nightly screen (`mtf-setups`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Save an MTF setup; bookmark a name | ☐ A2 |
+| **Analogs** `/analogs` | Past stretches most like a name's now, ranked, and what followed | ☐ B6 |
+|  | Its nightly screen (`analogs`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+
+### Walls
+
+| Page | What a person does there | Through the connector |
+|---|---|---|
+| **Walls** `/walls` `/wall/:wallId/overview` `/wall/:wallId/:page` | Make a wall of charts from a list and save it to open | ☐ A1 |
+|  | Scan a wall's names for a condition | ☐ B4 |
+|  | Its nightly screen (`wall-scan`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Arrange windows, sync tiles, pick a bar | view only |
+
+### Data
+
+| Page | What a person does there | Through the connector |
+|---|---|---|
+| **Data explorer and Data Management** `/data` | How fresh and how whole the data is | ✅ `data_health` |
+|  | Any stored series of a name; its fundamentals | ✅ `metric_history`, `list_metrics`, `fundamentals` |
+|  | Price sources, the copy of the store, uploads' status | ◐ `api_get`, `data_health`; the rest: C |
+|  | Uploads, wipes, deleting or renaming a ticker, the data-mode switch | ✕ off: ways to break the data |
+|  | The price-source and workbook-price decisions, the price update, the concept mapping | ✕ off: data set-up, decided on the page |
+| **Old addresses** `/alerts` | Redirects to Stock Alerts › Nightly Screens | view only |
+
+### The alert section
+
+| Page | What a person does there | Through the connector |
+|---|---|---|
+| **Dashboard** `/stock-alerts` | Which alerts fired, when and how often | ✅ `alert_history`, `list_alerts` |
+|  | Today's signals on the dashboard | ☐ C |
+| **Alerts** `/stock-alerts/alerts` `/stock-alerts/alerts/:id/edit` `/stock-alerts/alerts/history` `/stock-alerts/alerts/health` | Find alerts by name, list, condition or state | ✅ `list_alerts` |
+|  | Change, pause, resume or delete alerts | ✅ `edit_alert`, `pause_alerts`, `delete_alerts` |
+|  | Pause every alert a filter matches in one press | ☐ A4 |
+| **Add Alert** `/stock-alerts/alerts/add` | Create alerts: any condition, a ratio, timeframe groups, a valuation | ✅ `create_alerts`, `list_indicators` |
+|  | How did this do before? | ✅ `condition_history` |
+|  | Indicator Response's past legs | ☐ C |
+| **Nightly Screens** `/stock-alerts/alerts/screens` | What the screens found, night by night | ✅ `nightly_hits`, `list_nightly_scans` |
+|  | Run one now and read everything that passes | ✅ `run_screen` |
+|  | Save, pause or delete a nightly scan alert; run them all now | ✅ `save_nightly_scan`, `set_nightly_scan`, `delete_nightly_scan`, `run_now` |
+|  | Mark a night's finds read | ☐ A4 |
+| **Alert Monitoring** `/stock-alerts/alerts/audit` | Whether the checker ran, and what it couldn't read | ✅ `alert_monitoring` |
+|  | Clear the audit data | ✕ off: deletes the record |
+| **Signal Performance** `/stock-alerts/alerts/performance` | Each signal's record and verdict | ✅ `signal_performance` |
+|  | Which way a signal is read | ✅ `set_signal_read` |
+|  | The names behind a signal; each name's last signals | ☐ C |
+| **Delete Alerts** `/stock-alerts/alerts/delete` | Delete alerts by id, never unless asked | ✅ `delete_alerts` |
+| **Lists** `/stock-alerts/lists` `/stock-alerts/portfolios` | Every saved list and the Book's three, with their alert symbols | ✅ `saved_lists` |
+|  | Change members and pairs; make or delete a list | ✅ `edit_list`, `save_list`, `delete_list` |
+|  | Lists that look the same: merge, or keep both | ☐ A4 |
+|  | A list's Discord switch and webhook | ✕ off: turning it on sends messages; the webhook is a secret |
+| **Inbox** `/stock-alerts/inbox` | The inbox | ✅ `alert_inbox` |
+|  | Mark read, star | ✅ `mark_inbox` |
+| **In-App Channels** `/stock-alerts/inbox/channels` | Read the channels and their rules | ☐ C |
+|  | Make a channel, change which alerts go to it | ☐ A4 |
+|  | Test notification; import from Discord | ✕ off: sends a message; reads Discord's set-up |
+| **Discord Channels** `/stock-alerts/discord` | Channels, webhooks, test sends, the on/off switches | ✕ off: secrets, and a way to message people |
+| **Custom Channels** `/stock-alerts/discord/custom` | Custom channels | ✕ off: secrets, and a way to message people |
+| **Ticker Channels** `/stock-alerts/discord/tickers` | Ticker channels | ✕ off: secrets, and a way to message people |
+| **Indicator Library** `/stock-alerts/indicators` | Every indicator the engine has, with its settings | ✅ `list_indicators` |
+| **Scanner** `/stock-alerts/scanner` | A condition over a list, a basket or a whole universe; pairs too | ✅ `screen`, `pair_readings`, `start_job` |
+|  | Alerts from a scan; a nightly scan alert | ✅ `create_alerts`, `save_nightly_scan` |
+|  | Save a Scanner template | ✅ `save_scan_setup` |
+|  | Delete a template; a preset with its list and filters | ☐ A2 |
+|  | A scan's own view on Charts, saved to open | ☐ A1 |
+|  | Its nightly screen (`alert-scanner`) | ✅ run a saved one: `run_screen`; save one: `save_nightly_scan` |
+| **Breadth** `/stock-alerts/breadth` | Share of each group above its averages, and what followed | ✅ `breadth` |
+| **Direction Ranks** `/stock-alerts/direction` | Which way every stock and pair of a group points | ✅ `direction_ranks` |
+|  | Follow a group; run now | ✅ `run_now` |
+| **Price Database** `/stock-alerts/price-database` | A name's stored bars; what the database lists | ✅ `price_bars`, `listings` |
+|  | The database's counts and freshness as the page shows them | ☐ C |
+|  | Update prices now | ✕ off: data upkeep, run by the scheduler |
+| **Stock** `/stock-alerts/database/stock` | A listing's details | ✅ `listings` |
+|  | Delete a ticker | ✕ off: a way to break the data |
+| **Scheduler Status** `/stock-alerts/scheduler` | Whether the scheduler is running, and each exchange's schedule | ✅ `alert_monitoring` |
+|  | The queue's tasks | ☐ C |
+|  | Start, stop, run an exchange's job | ✕ off: runs the alert checker, which messages people |
+| **Exchange Hours** `/stock-alerts/exchange-hours` | Each exchange's hours | ✅ `listings`, `alert_monitoring` |
+
+### Routes and actions without a tool yet
+
+Every route and action is in the file with its line; these are the ones a step still has to reach.
+
+Routes:
+
+- **A1** (22): `GET /api/chart-view-templates`, `POST /api/chart-view-templates`, `DELETE
+  /api/chart-view-templates/:id`, `POST /api/chart-view-templates/:id/delete`, `GET /api/custom-charts`, `POST
+  /api/custom-charts`, `DELETE /api/custom-charts/:id`, `GET /api/custom-charts/:id`, `PUT /api/custom-charts/:id`,
+  `POST /api/custom-charts/:id/delete`, `POST /api/custom-charts/:id/rename`, `POST /api/custom-charts/:id/update`,
+  `POST /api/workspace-folders/delete`, `POST /api/workspace-folders/rename`, `GET /api/workspaces`, `POST
+  /api/workspaces`, `DELETE /api/workspaces/:id`, `GET /api/workspaces/:id`, `PUT /api/workspaces/:id`, `POST
+  /api/workspaces/:id/delete`, `POST /api/workspaces/:id/move`, `POST /api/workspaces/:id/update`
+- **A2** (4): `GET /api/screener-presets`, `POST /api/screener-presets`, `DELETE /api/screener-presets/:id`, `POST
+  /api/screener-presets/:id/delete`
+- **A4** (19): `POST /api/alerts/hits/read`, `DELETE /api/annotations/:id`, `POST /api/annotations/:id/delete`,
+  `POST /api/annotations/:id/update`, `DELETE /api/daily-ranks/setups/:id`, `POST /api/finra-si/refresh`, `POST
+  /api/liquidity/adv-nightly`, `POST /api/lists/keep-both`, `POST /api/lists/merge`, `GET /api/lists/similar`,
+  `POST /api/macro/refresh`, `DELETE /api/ranking-templates/:id`, `POST /api/ranking-templates/:id/delete`, `POST
+  /api/rs-ratings/run`, `POST /api/setups-log/:id/delete`, `POST /api/setups-log/:id/update`, `POST
+  /api/ticker-labels/columns/:id`, `POST /api/ticker-labels/columns/:id/delete`, `POST /api/yc/refresh`
+- **C** (11): `POST /api/basket/ohlc`, `GET /api/daily-ranks/setups/:id/history`, `GET
+  /api/fundamentals/:ticker/revisions`, `POST /api/performance/group`, `POST /api/performance/regimes/sensitivity`,
+  `POST /api/performance/regimes/validate`, `POST /api/performance/seasonal-course-study`, `GET
+  /api/performance/seasonal-path`, `POST /api/quotes/live`, `GET /api/yc/dashboard`, `GET /api/yc/spread-ta`
+
+Actions:
+
+- **A2** (6): `mtf-setup-actions.deleteMtfSetup`, `mtf-setup-actions.listMtfSetups`,
+  `mtf-setup-actions.saveMtfSetup`, `scanner-preset-actions.deleteScannerPreset`,
+  `scanner-preset-actions.listScannerPresets`, `scanner-preset-actions.saveScannerPreset`
+- **A4** (8): `inbox-actions.copyInboxRoutes`, `inbox-actions.createInboxChannel`,
+  `inbox-actions.deleteInboxChannel`, `inbox-actions.reorderInboxChannels`, `inbox-actions.setChannelRules`,
+  `inbox-actions.setInboxRoute`, `inbox-actions.updateInboxChannel`,
+  `scanner-template-actions.deleteScannerTemplate`
+- **C** (13): `inbox-actions.getInboxTimeframeCounts`, `inbox-actions.getRouteMatrix`,
+  `inbox-actions.listChannelRules`, `inbox-actions.listInboxChannels`, `inbox-actions.previewInboxRouting`,
+  `price-database-actions.getDatabaseStats`, `scanner-actions.getResponseAnalogs`,
+  `scheduler-actions.listQueueTasks`, `signal-actions.getDashboardSignals`, `signal-actions.getLastSignals`,
+  `signal-actions.getSignalStocks`, `valuation-actions.getValuationKeys`, `valuation-actions.getWorkbookValuations`
+
+Off, by reason: Discord: a secret, or a way to message people (34); a way to break the data (26); data upkeep, run
+on its schedule or from Data Management (5); a phone's own sign-up for notifications (5); starts or stops the alert
+checker, which messages people (4); the connector's own grants (2); the price-source switch (1); replaces every
+override in one press (1); clears every override (1); the data-mode switch (1); clears every hidden name in one
+press (1); data set-up: which reported line is which concept (1); ran once on 2026-12-25; nothing is left to import
+(1); the workbook-price decisions (1); deletes the record (1); reads Discord's set-up (1); sends a message (1);
+data upkeep, run by the scheduler (1).
