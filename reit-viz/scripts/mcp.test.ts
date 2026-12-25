@@ -235,8 +235,8 @@ const site = {
   /** The Universe page's tags (server/routes.ts TagStore): a column's values under its id, values[column id][key];
    *  a key is a workbook ticker or a Global row id. One column here was deleted (its values linger). */
   tags: {
-    columns: [{ id: "c_qrt", name: "QRT", createdAt: 1 }, { id: "c_gone", name: "Notes", createdAt: 2 }],
-    values: { c_qrt: { AAA: "core", BBB: "core", "054052": "tail", CCC: "" }, c_gone: { AAA: "watch" }, c_deleted: { AAA: "x" } },
+    columns: [{ id: "c_theme", name: "Theme", createdAt: 1 }, { id: "c_gone", name: "Notes", createdAt: 2 }],
+    values: { c_theme: { AAA: "core", BBB: "core", "054052": "tail", CCC: "" }, c_gone: { AAA: "watch" }, c_deleted: { AAA: "x" } },
   } as { columns: { id: string; name: string; createdAt: number }[]; values: Record<string, Record<string, string>> },
   /** Chart notes, ranking templates, hidden names and Scanner templates, as their stores keep them. */
   notes: [{ id: 1, ticker: "AAA", date: "2026-12-01", text: "guide cut", color: "#f59e0b" }] as Record<string, any>[],
@@ -2045,26 +2045,26 @@ test("the tools that change something: only with the box ticked, each as the sit
   fresh();
   const tagsBefore = structuredClone(site.tags);
   site.universeExtra = [{ ticker: "054052", fdsTicker: "DDD", name: "Delta Trust" }];
-  assert.match((await run("set_tag", { column: "Themes", value: "ai", tickers: ["AAA"] })).error!, /no tag column "Themes" \(there are: QRT, Notes\): pass create_column: true/);
+  assert.match((await run("set_tag", { column: "Sleeve", value: "ai", tickers: ["AAA"] })).error!, /no tag column "Sleeve" \(there are: Theme, Notes\): pass create_column: true/);
   assert.equal(site.runs.length, 0, "nothing was written");
-  site.tags.values.c_qrt.DDD = "old spelling";
-  const tagged = (await run("set_tag", { column: "qrt", value: "  core \n book ", tickers: ["aaa", "ccc", "DDD", "bad key!"] })).data;
-  assert.deepEqual(tagged, { column: "QRT", value: "core book", tagged: ["AAA", "CCC", "054052"], cleared_other_spellings: ["DDD"], not_a_key_the_site_takes: ["BAD KEY!"], names_with_this_tag_now: 4 });
+  site.tags.values.c_theme.DDD = "old spelling";
+  const tagged = (await run("set_tag", { column: "theme", value: "  core \n book ", tickers: ["aaa", "ccc", "DDD", "bad key!"] })).data;
+  assert.deepEqual(tagged, { column: "Theme", value: "core book", tagged: ["AAA", "CCC", "054052"], cleared_other_spellings: ["DDD"], not_a_key_the_site_takes: ["BAD KEY!"], names_with_this_tag_now: 4 });
   assert.deepEqual(site.runs.map((r) => [r.path, r.body]), [
-    ["/api/ticker-labels/values", { column: "c_qrt", key: "DDD", value: "" }],
-    ["/api/ticker-labels/values/_bulk", { column: "c_qrt", keys: ["AAA", "CCC", "054052"], value: "core book" }],
+    ["/api/ticker-labels/values", { column: "c_theme", key: "DDD", value: "" }],
+    ["/api/ticker-labels/values/_bulk", { column: "c_theme", keys: ["AAA", "CCC", "054052"], value: "core book" }],
   ], "the clear first, then the page's bulk upsert under each company's key");
-  assert.deepEqual(site.tags.values.c_qrt, { AAA: "core book", BBB: "core", "054052": "core book", CCC: "core book" });
+  assert.deepEqual(site.tags.values.c_theme, { AAA: "core book", BBB: "core", "054052": "core book", CCC: "core book" });
   fresh();
-  assert.deepEqual((await run("set_tag", { column: "QRT", value: "core book", tickers: ["AAA"] })).data, { column: "QRT", value: "core book", tagged: [], unchanged: ["AAA"], names_with_this_tag_now: 4 });
+  assert.deepEqual((await run("set_tag", { column: "Theme", value: "core book", tickers: ["AAA"] })).data, { column: "Theme", value: "core book", tagged: [], unchanged: ["AAA"], names_with_this_tag_now: 4 });
   assert.equal(site.runs.length, 0, "already tagged so: nothing sent");
-  assert.deepEqual((await run("set_tag", { column: "QRT", value: "", tickers: ["BBB", "HELD"] })).data, { column: "QRT", cleared: ["BBB"], unchanged: ["HELD"], names_with_this_tag_now: 3 });
-  assert.deepEqual(posted("/api/ticker-labels/values"), [{ column: "c_qrt", key: "BBB", value: "" }], "one key is the page's single upsert");
+  assert.deepEqual((await run("set_tag", { column: "Theme", value: "", tickers: ["BBB", "HELD"] })).data, { column: "Theme", cleared: ["BBB"], unchanged: ["HELD"], names_with_this_tag_now: 3 });
+  assert.deepEqual(posted("/api/ticker-labels/values"), [{ column: "c_theme", key: "BBB", value: "" }], "one key is the page's single upsert");
   fresh();
-  const themed = (await run("set_tag", { column: "Themes", value: "ai", tickers: ["AAA"], create_column: true })).data;
+  const themed = (await run("set_tag", { column: "Sleeve", value: "ai", tickers: ["AAA"], create_column: true })).data;
   const madeCol = posted("/api/ticker-labels/columns")[0] as { id: string; name: string };
   assert.match(madeCol.id, /^c_[a-z0-9]{3,24}$/, "an id the route takes, made as the page makes it");
-  assert.deepEqual([madeCol.name, themed], ["Themes", { column: "Themes", column_made: true, value: "ai", tagged: ["AAA"], names_with_this_tag_now: 1 }]);
+  assert.deepEqual([madeCol.name, themed], ["Sleeve", { column: "Sleeve", column_made: true, value: "ai", tagged: ["AAA"], names_with_this_tag_now: 1 }]);
   assert.match((await run("set_tag", { column: "Nope", value: "", tickers: ["AAA"], create_column: true })).error!, /nothing to clear/);
   assert.match((await run("set_tag", { column: "book", value: "long", tickers: ["AAA"], create_column: true })).error!, /the Book column is built from the Book itself/);
   site.tags = tagsBefore;
@@ -2352,15 +2352,15 @@ test("harsi_setup: your pullback read on stocks and pairs, by the site's own rul
 test("tags: your own columns and the classifications you changed", async () => {
   const t = (await call("tags", {})).data;
   assert.deepEqual(t.columns, [
-    { column: "QRT", names: 3, values: [{ value: "core", names: 2 }, { value: "tail", names: 1 }] },
+    { column: "Theme", names: 3, values: [{ value: "core", names: 2 }, { value: "tail", names: 1 }] },
     { column: "Notes", names: 1, values: [{ value: "watch", names: 1 }] },
   ], "an empty value is no tag");
   assert.deepEqual(t.reclassified, { names: 1, shown: 1, rows: [{ key: "HELD", subindustry: "Office REITs" }] }, "from the route's { overrides }");
-  assert.deepEqual((await call("tags", { column: "qrt", value: "CORE" })).data, { column: "QRT", value: "CORE", names: 2, shown: 2, rows: [{ key: "AAA", value: "core" }, { key: "BBB", value: "core" }] });
-  assert.equal((await call("tags", { column: "QRT" })).data.names, 3);
+  assert.deepEqual((await call("tags", { column: "theme", value: "CORE" })).data, { column: "Theme", value: "CORE", names: 2, shown: 2, rows: [{ key: "AAA", value: "core" }, { key: "BBB", value: "core" }] });
+  assert.equal((await call("tags", { column: "Theme" })).data.names, 3);
   // A name's tags by column name (a deleted column's value isn't shown), and its classification change.
-  assert.deepEqual((await call("tags", { tickers: ["aaa", "held", "ZZZ"] })).data.names, { AAA: { tags: { QRT: "core", Notes: "watch" }, reclassified: null }, HELD: { tags: {}, reclassified: { subindustry: "Office REITs" } }, ZZZ: { tags: {}, reclassified: null } });
-  assert.match((await call("tags", { column: "nope" })).error!, /no tag column "nope" \(there are: QRT, Notes\)/);
+  assert.deepEqual((await call("tags", { tickers: ["aaa", "held", "ZZZ"] })).data.names, { AAA: { tags: { Theme: "core", Notes: "watch" }, reclassified: null }, HELD: { tags: {}, reclassified: { subindustry: "Office REITs" } }, ZZZ: { tags: {}, reclassified: null } });
+  assert.match((await call("tags", { column: "nope" })).error!, /no tag column "nope" \(there are: Theme, Notes\)/);
 });
 
 test("listings: the alert database's exchanges, counts, names and classes", async () => {
