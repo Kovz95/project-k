@@ -427,6 +427,7 @@ export interface MaSweepPayload {
   bandMax: number;
   targetReturn: number;
   minHold: number;
+  /** Relative basis: the peers' series on baseSeries' daily bars (lib/peerBenchmark), else null. */
   benchmark: number[] | null;
   barMultiplier: number;
   /** Metric runs (docs/metric-expansion-plan.md M5): the traded PRICE on baseSeries' daily
@@ -1138,6 +1139,7 @@ export interface MaGridSweepPayload {
   lows: number[];
   baseSeries: number[];
   weekly: any;
+  /** Relative basis: the peers' series on baseSeries' daily bars (lib/peerBenchmark), else null. */
   benchmark: number[] | null;
   comboDefs: { legA: ComboLeg; legB: ComboLeg }[];
   framaFC: number;

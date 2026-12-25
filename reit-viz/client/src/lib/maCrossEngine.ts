@@ -8,6 +8,7 @@ import { getGroupMedianByIndex } from "@/lib/dataService";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import { fetchInputSeries, filterByDateRange, defaultInputSelection, type InputSelection } from "@/lib/optimizerInputSeries";
+import { benchmarkOnBars } from "@/lib/peerBenchmark";
 import { weeklyDownsample, weeklyDownsamplePrices, mapWeeklyIndexToDaily } from "@/lib/weeklyDownsample";
 import { periodRanges } from "@shared/periodBars";
 import { finishRuleForDates, formingCount } from "@shared/formingPeriod";
@@ -187,6 +188,8 @@ export async function runMaCrossItem(
 
         const dailyCloses = closes.slice();
         const dailyPx = pxCloses ? pxCloses.slice() : null;
+        // The daily bars' places on the date axis: the bars forward returns are read on, whatever the signal's bars.
+        const baseGlobal = globalIndices;
         let weekly: any = null;
         if ((timeframeMode === "weekly" || timeframeMode === "monthly") && mode !== "pair") {
           weekly = weeklyDownsample(
@@ -268,12 +271,16 @@ export async function runMaCrossItem(
         const barMultiplier = frequency === "weekly" ? 5 : frequency === "monthly" ? 21 : 1;
         const sigPrices = workClose;
 
+        // Two axes: `benchmark` on the signal's bars (the Hit Conditions' price context), `benchmarkBase` on the
+        // daily bars the sweep reads forward returns on (lib/peerBenchmark).
         let benchmark: number[] | null = null;
+        let benchmarkBase: number[] | null = null;
         if (returnBasis === "relative") {
           const peerVal = meta[peerLevel];
           if (peerVal && peerVal.trim() !== "")
             try {
               const peerSeries = await getGroupMedianByIndex(peerLevel, peerVal, meta.ticker, "median");
+              benchmarkBase = benchmarkOnBars(peerSeries, baseGlobal);
               const aligned = globalIndices.map((h) => {
                 if (h < 0) return NaN;
                 const v = peerSeries[h];
@@ -306,6 +313,7 @@ export async function runMaCrossItem(
               }
             } catch {
               benchmark = null;
+              benchmarkBase = null;
             }
         }
 
@@ -314,7 +322,7 @@ export async function runMaCrossItem(
           baseSeries, sigPrices, workClose, workHigh, workLow, wodWeekly, wodHighLow,
           framaFC, framaSC, t3Vf, almaOffset, almaSigma, slopeLookback,
           indicatorSource, indicatorSourcePeriod, maType, legA, legB,
-          returnMode, bandMin, bandMax, targetReturn, minHold, benchmark, barMultiplier,
+          returnMode, bandMin, bandMax, targetReturn, minHold, benchmark: benchmarkBase, barMultiplier,
           // Outcomes on price, on baseSeries' axis (the daily price either way: baseSeries is
           // the pre-resample daily closes when weekly, else the unresampled closes).
           ...(dailyPx ? { priceCloses: dailyPx } : {}),

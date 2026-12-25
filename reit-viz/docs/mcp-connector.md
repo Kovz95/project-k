@@ -267,15 +267,17 @@ With `viz:write`:
     statistics a horizon, no per-signal profiles and no price arrays. The tool turns fractions into percent.
   - A cross down is a sell signal: its target is a fall, its "went its way" counts falls, and its returns stay the
     price's own (negative when it worked).
-  - `period` is the page's preset. The page counts a preset's trading days (2,520 for 10Y) back as calendar days,
-    so 10Y reads about 6.9 years; the tool says so and answers the dates read. Left as the page has it.
+  - `period` is the page's preset, in calendar time since 2026-12-25: 10Y is ten years to the day. (It had
+    stepped a preset's trading-day count back in calendar days: 2,520 days, about 6.9 years.) The tool answers the
+    dates read.
   - A research run can't be saved as a Nightly Screen (`POST /api/alerts` refuses a `research-` kind).
-  - **No `basis`.** The page's "Relative to peers" changes nothing in Optimize: the run loads the peers' median,
-    hands it to `computeForwardProfile` (`lib/forwardReturns`), and that function never reads it (found on
-    production, 2026-12-25: the same numbers either way, six seconds slower). Evaluate does subtract the peers'
-    return (`lib/signalUtils`). The tool sends the absolute basis until Optimize reads it; a test fails then, as
-    the cue to offer it. On weekly and monthly bars the run's benchmark is also on the wrong axis for the daily
-    series the returns are read on, so the fix is more than reading it.
+  - **`basis: relative`** works since 2026-12-25. Until then the page's "Relative to peers" changed nothing in
+    Optimize: the run loaded the peers' median and `computeForwardProfile` (`lib/forwardReturns`) never read it
+    (found on production: the same numbers either way). Now the return to a horizon's end is less the peers'
+    return over the same bars, which is Evaluate's rule (`lib/signalUtils`); the path inside the horizon (target,
+    high, low) stays the name's own. The benchmark is on the daily bars the returns are read on, also for weekly
+    and monthly signals (`lib/peerBenchmark`). A name with no peer in the workbook's sub-sector is listed in
+    `no_peer_group`: its returns are its own.
   - The worker runs one try at a time. A tool that starts one while another holds it (a second `ma_cross` or
     `run_screen` call, or the nightly run) waits its turn within the same looks, and gives the site's refusal
     only if they run out.

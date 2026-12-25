@@ -42,6 +42,8 @@ const maCross: ResearchRun = async (spec) => {
     return {
       ticker: slot.ticker, swept: configs.length, bestCategory: slot.bestCategory, bestScore: slot.bestScore,
       bars: slot.priceContext?.prices?.length ?? null, from: slot.priceContext?.dates?.[0] ?? null, to: slot.priceContext?.dates?.at?.(-1) ?? null,
+      // On the relative basis: whether the name had a peer group to be read against (without one its returns are its own).
+      ...(settings.returnBasis === "relative" ? { peers: ((slot.priceContext?.benchmarkPrices ?? []) as number[]).some((v) => Number.isFinite(v)) } : {}),
       configs: configs.slice(0, top).map((c) => ({
         label: c.configLabel, config: c.config, best: c.bestCategory, score: c.bestScore,
         sides: (c.categories as any[]).map(sideOf),

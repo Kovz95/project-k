@@ -13,6 +13,7 @@ import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import { defaultInputSelection } from "@/lib/optimizerInputSeries";
 import { downsampleWeekly } from "@/lib/weeklyDownsample";
+import { benchmarkOnBars } from "@/lib/peerBenchmark";
 import { isMetricInput, loadSignalSeries } from "@/lib/signalSeries";
 import { isHourlyFrequency, loadHourlyOhlc } from "@/lib/hourlyBars";
 
@@ -168,7 +169,7 @@ export async function loadRocWork(
   ticker: any,
   s: RocRunSettings,
   ctx: { dates: string[]; combinedBasket: any },
-): Promise<{ workingCloses: number[]; workingDates: string[]; rawCloses: number[]; downsampled: any; weeklyData: { prices: number[]; weekIndex: number[] } | null; benchmarkSeries: number[] | null; effectiveFreq: string; priceCloses?: number[] } | null> {
+): Promise<{ workingCloses: number[]; workingDates: string[]; rawCloses: number[]; downsampled: any; weeklyData: { prices: number[]; weekIndex: number[] } | null; benchmarkSeries: number[] | null; benchmarkBase?: number[] | null; effectiveFreq: string; priceCloses?: number[] } | null> {
   const { mode, pairTickerA, pairTickerB, dateRange, inputSelection, timeframeMode, frequency, returnBasis, peerLevel } = s;
   const { dates, combinedBasket } = ctx;
   const legA = mode === "pairCombo" ? ticker.pairA : pairTickerA;
@@ -248,10 +249,14 @@ export async function loadRocWork(
           workingDates = priceDates;
         }
 
+        // Two axes: `benchmarkSeries` on the working bars, `benchmarkBase` on rawCloses' daily bars, which the
+        // sweep reads forward returns on in every frequency (lib/peerBenchmark).
         let benchmarkSeries: number[] | null = null;
+        let benchmarkBase: number[] | null = null;
         if (returnBasis === "relative" && ticker[peerLevel]) {
           try {
             const peerMedian = await getGroupMedianByIndex(peerLevel, ticker[peerLevel], ticker.ticker, "median");
+            benchmarkBase = benchmarkOnBars(peerMedian, globalIndexMap);
             const peerMapped = globalIndexMap.map((gi) => {
               if (gi < 0) return NaN;
               const v = peerMedian[gi];
@@ -295,9 +300,10 @@ export async function loadRocWork(
             }
           } catch {
             benchmarkSeries = null;
+            benchmarkBase = null;
           }
         }
-    return { workingCloses, workingDates, rawCloses, downsampled, weeklyData, benchmarkSeries, effectiveFreq, ...(priceCloses ? { priceCloses } : {}) };
+    return { workingCloses, workingDates, rawCloses, downsampled, weeklyData, benchmarkSeries, benchmarkBase, effectiveFreq, ...(priceCloses ? { priceCloses } : {}) };
   } catch {
     return null;
   }

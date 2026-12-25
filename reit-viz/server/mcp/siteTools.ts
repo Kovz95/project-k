@@ -1351,8 +1351,8 @@ export function siteReadTools(k: Kit): void {
     title: "MA crossover backtest",
     description: [
       "The MA Crossover optimizer (Research › MA Cross) run on names given, by the page's own code: every configuration swept over each name's own prices, and what followed its signals. `signal: crossover` is a fast average (10, 20, 50) crossing a slow one (50, 100, 200); `price_cross` is the price crossing one average (2 to 200 bars). `ma_types` is the page's `all` (every type, about a thousand configurations a name) or one type, e.g. SMA.",
-      "It answers each name's best configurations by the page's 0–100 score, each with its cross up and cross down: signals, and at the score's best horizon the share that reached the target at any point, the average and median return to its end and the share that went the signal's way (`horizons: true`: all six). Returns are the price's own, in percent: a cross down is a sell signal, so its target is a fall. `now` is the signal today.",
-      "`period` is the page's button, which counts trading days as calendar days, so `10y` reads about seven years: `from` says what was read.",
+      "It answers each name's best configurations by the page's 0–100 score, each with its cross up and cross down: signals, and at the score's best horizon the share that reached the target at any point, the average and median return to its end and the share that went the signal's way (`horizons: true`: all six). Returns are in percent: a cross down is a sell signal, so its target is a fall. `now` is the signal today.",
+      "`basis: relative` takes the median of the name's workbook peers (its sub-sector) off each return to a horizon's end; the target and the path stay the name's own.",
       "The best of many configurations is picked after the fact. If it answers `running`, call again with the same arguments.",
     ].join(" "),
     inputSchema: {
@@ -1360,31 +1360,30 @@ export function siteReadTools(k: Kit): void {
       signal: z.enum(["crossover", "price_cross"]).default("crossover"), ma_types: z.enum(["all", ...MA_TYPES]).default(MA_CROSS_DEFAULTS.maScope as "all"),
       frequency: z.enum(["daily", "weekly", "monthly"]).default(MA_CROSS_DEFAULTS.frequency as "daily"), period: z.enum(MA_CROSS_PRESETS).default(MA_CROSS_DEFAULTS.datePreset as "10y"),
       target_return_pct: z.number().min(0.1).max(200).default(MA_CROSS_DEFAULTS.targetReturn * 100), min_hold_bars: z.number().int().min(0).max(250).default(MA_CROSS_DEFAULTS.minHold),
+      basis: z.enum(["absolute", "relative"]).default(MA_CROSS_DEFAULTS.returnBasis),
       top: z.number().int().min(1).max(20).default(3), horizons: z.boolean().default(false), fresh: z.boolean().default(false),
     },
     annotations: { ...READ_ONLY, title: "MA crossover backtest" },
   }, (async (a: {
     tickers?: string[]; list?: string; signal: "crossover" | "price_cross"; ma_types: string; frequency: "daily" | "weekly" | "monthly"; period: string;
-    target_return_pct: number; min_hold_bars: number; top: number; horizons: boolean; fresh: boolean;
+    target_return_pct: number; min_hold_bars: number; basis: "absolute" | "relative"; top: number; horizons: boolean; fresh: boolean;
   }, ctx: Ctx) => {
     if (!!a.list === !!a.tickers?.length) throw new Error("give tickers or a saved list, one of the two");
     const names = k.tickersOf(a.list ? (await k.basket(api, a.list)).tickers : a.tickers!, 40, ctx);
     const book = new Map((await workbook(api)).map((n) => [upper(n.ticker), n]));
-    // The page's run list: a workbook name as the workbook has it, any other by its symbol.
+    // The page's run list: a workbook name with its classification (the relative basis reads its peers), any other by its symbol.
     const metas = names.map((t) => book.get(t) ?? { ticker: t, name: t });
     // pages/MACrossoverOptimizer.tsx runOptimizer: the page's state, here its defaults (lib/maCrossDefaults) with what was asked.
     const D = MA_CROSS_DEFAULTS;
     const settings = {
       mode: "basket", pairTickerA: "", pairTickerB: "", timeframeMode: maCrossTimeframe(a.frequency), frequency: a.frequency,
-      // The page's "Relative to peers" basis isn't offered: its Optimize loads the peers' median and then reads the
-      // name's own returns all the same (lib/forwardReturns computeForwardProfile takes the benchmark and ignores it).
-      returnBasis: D.returnBasis, peerLevel: D.peerLevel, scopeTypes: a.ma_types === "all" ? [...MA_TYPES] : [a.ma_types],
+      returnBasis: a.basis, peerLevel: D.peerLevel, scopeTypes: a.ma_types === "all" ? [...MA_TYPES] : [a.ma_types],
       signalType: a.signal, signalFamily: D.signalFamily, framaFC: D.framaFC, framaSC: D.framaSC, t3Vf: D.t3Vf, almaOffset: D.almaOffset, almaSigma: D.almaSigma,
       slopeLookback: D.slopeLookback, indicatorSource: D.indicatorSource, indicatorSourcePeriod: D.indicatorSourcePeriod, maType: D.maType, legA: D.legA, legB: D.legB,
       returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: a.target_return_pct / 100, minHold: a.min_hold_bars,
     };
     const t = await tryRun("research-ma-cross", { list: metas, settings, datePreset: a.period, top: a.top }, a.fresh, ctx);
-    const asked = { names: names.length, signal: a.signal, ma_types: a.ma_types, frequency: a.frequency, period: a.period, target_return_pct: a.target_return_pct, min_hold_bars: a.min_hold_bars };
+    const asked = { names: names.length, signal: a.signal, ma_types: a.ma_types, frequency: a.frequency, period: a.period, target_return_pct: a.target_return_pct, min_hold_bars: a.min_hold_bars, basis: a.basis };
     if (t.status === "running") return { asked, running: true, seconds_so_far: Math.round(t.ms / 1000), note: "still running, and it carries on: call ma_cross again with the same arguments to read it (or start_job, which waits)" };
     const rows = ((t.data as { rows?: Record<string, any>[] })?.rows ?? []);
     const side = (s: Record<string, any>) => {
@@ -1403,6 +1402,8 @@ export function siteReadTools(k: Kit): void {
         best: (r.configs as Record<string, any>[]).map((c) => ({ configuration: c.label, score: round(c.score, 3), now: c.now ?? null, sides: (c.sides as Record<string, any>[]).map(side) })),
       })),
       ...(rows.some((r) => r.none) ? { too_little_history: rows.filter((r) => r.none).map((r) => r.ticker) } : {}),
+      // Asked for the relative basis, but the name has no peer group in the workbook: its returns are its own.
+      ...(done.some((r) => r.peers === false) ? { no_peer_group: done.filter((r) => r.peers === false).map((r) => r.ticker) } : {}),
       caution: "the best of many configurations on one name's own past: a score on few signals is an anecdote",
     };
   }));
