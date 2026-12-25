@@ -250,6 +250,8 @@ const site = {
   /** Trying a screen: what the stand-in worker answers, a gate that holds it, and what the tool posted. */
   tryOutcome: { ok: true, ms: 4200, hits: [] } as TryOutcome,
   tryGate: null as Promise<void> | null,
+  /** While set, a tool's wait between two looks at a try holds here (a look is otherwise instant in these tests). */
+  lookHold: null as Promise<void> | null,
   regimeSpecs: [] as Record<string, any>[],
   tryJobs: [] as unknown[],
   tryPosts: [] as unknown[],
@@ -837,7 +839,7 @@ before(async () => {
     auth, port, env: ENV, dataDir, log: () => {}, now: () => clock,
     deps: {
       today: () => "2026-12-24",
-      pause: async () => {},
+      pause: async () => { if (site.lookHold) await site.lookHold; },
       // A stand-in for the engine: the close plus the number in the call, and a refusal the engine would give.
       series: async (expression, bars) => {
         seriesCalls.push({ expression, n: bars.dates.length, last: bars.dates[bars.dates.length - 1] });
@@ -2661,7 +2663,7 @@ test("ma_cross: the MA Crossover optimizer run on names, the page's own settings
   // The names as the page's run list has them: a workbook name whole (the relative basis reads its classification), any other by its symbol.
   assert.deepEqual(post.spec.list.map((m) => [m.ticker, m.name, m.subindustry ?? null]), [["AAA", "Alpha Realty", "Office REITs"], ["GLOB", "GLOB", null], ["BBB", "Beta Office Trust", "Office REITs"]]);
   assert.deepEqual(got, {
-    asked: { names: 3, signal: "crossover", ma_types: "all", frequency: "daily", period: "10y", target_return_pct: 5, min_hold_bars: 0, basis: "absolute" },
+    asked: { names: 3, signal: "crossover", ma_types: "all", frequency: "daily", period: "10y", target_return_pct: 5, min_hold_bars: 0 },
     data_to: "2026-12-24", seconds: 3,
     rows: [
       { ticker: "AAA", bars: 1801, from: "2020-01-31", to: "2026-12-24", configurations_swept: 8, best: [{ configuration: "SMA 50/200", score: 71.2, now: "Golden Cross (active)", sides: [
@@ -2675,12 +2677,16 @@ test("ma_cross: the MA Crossover optimizer run on names, the page's own settings
   });
   assert.equal(site.runs.length, 0, "nothing was run as a screen or stored");
   // What was asked reaches the run; the rest stays the page's.
-  const wide = (await call({ list: "My Office", signal: "price_cross", ma_types: "EMA", frequency: "weekly", period: "all", target_return_pct: 12.5, min_hold_bars: 10, basis: "relative", top: 1, horizons: true })).data;
+  const wide = (await call({ list: "My Office", signal: "price_cross", ma_types: "EMA", frequency: "weekly", period: "all", target_return_pct: 12.5, min_hold_bars: 10, top: 1, horizons: true })).data;
   const p2 = site.tryPosts[1] as typeof post;
   assert.deepEqual([p2.spec.list.map((m) => m.ticker), p2.spec.datePreset, p2.spec.top], [site.baskets[0].tickers, "all", 1]);
   assert.deepEqual(
     [p2.spec.settings.signalType, p2.spec.settings.scopeTypes, p2.spec.settings.frequency, p2.spec.settings.timeframeMode, p2.spec.settings.targetReturn, p2.spec.settings.minHold, p2.spec.settings.returnBasis, p2.spec.settings.peerLevel],
-    ["price_cross", ["EMA"], "weekly", "weekly", 0.125, 10, "relative", D.peerLevel]);
+    ["price_cross", ["EMA"], "weekly", "weekly", 0.125, 10, "absolute", D.peerLevel]);
+  // The page's relative basis changes nothing in Optimize (the benchmark is taken and never read), so the tool doesn't offer it.
+  assert.equal(wide.asked.basis, undefined);
+  assert.equal(fs.readFileSync("client/src/lib/forwardReturns.ts", "utf8").split("benchmarkSeries").length - 1, 1,
+    "computeForwardProfile names its benchmark once, as a parameter it never reads: once it reads it, offer `basis` on ma_cross again");
   assert.equal(D.maScope, "all", "the page sweeps every type unless told one");
   assert.deepEqual(wide.rows[0].best[0].sides[0].horizons["6M"], { reached_target_pct: 75, average_return_pct: 7.407, median_return_pct: 2.4, went_its_way_pct: 72, average_high_pct: 14, average_low_pct: -6 });
   assert.deepEqual(Object.keys(wide.rows[0].best[0].sides[0].horizons), H);
@@ -2699,6 +2705,26 @@ test("ma_cross: the MA Crossover optimizer run on names, the page's own settings
   assert.deepEqual([cut.partial, cut.note, cut.rows, cut.seconds], [true, "covered 0 of 1 names", [], 500]);
   site.tryOutcome = { ok: false, ms: 600_000, error: "timed out after 10 min" };
   assert.match((await call({ tickers: ["AAA"], fresh: true })).error!, /the run failed after 600 s: timed out after 10 min/);
+  // Two calls at once: the worker takes one try at a time, so the second waits its turn and then runs.
+  site.tryOutcome = { ok: true, ms: 900, data: { asked: 1, rows: [] } };
+  site.tryJobs.length = 0;
+  let free!: () => void, go!: () => void;
+  site.tryGate = new Promise<void>((r) => { free = r; });
+  site.lookHold = new Promise<void>((r) => { go = r; });
+  site.tryPosts.length = 0;
+  const first = call({ tickers: ["AAA"], fresh: true, top: 4 });
+  while (!site.tryJobs.length) await new Promise((r) => setTimeout(r, 2));
+  const second = call({ tickers: ["BBB"], fresh: true, top: 5 });
+  // The second was refused (the first holds the worker) and waits; then the first finishes and the looks go on.
+  while (site.tryPosts.length < 2) await new Promise((r) => setTimeout(r, 2));
+  assert.equal(site.tryJobs.length, 1, "refused while the first runs");
+  free();
+  site.tryGate = null;
+  await tryRuns.busy();
+  go();
+  site.lookHold = null;
+  const [one, two] = await Promise.all([first, second]);
+  assert.deepEqual([one.error, two.error, one.data.running ?? false, two.data.running ?? false, site.tryJobs.length], [null, null, false, false, 2], "both answered, one after the other");
   site.tryOutcome = { ok: true, ms: 1, hits: [] };
   await c.close();
 });
