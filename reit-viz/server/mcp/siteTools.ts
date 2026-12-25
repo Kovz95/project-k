@@ -16,6 +16,8 @@ import { appendLog, diffBook, normalizeLog, normalizeSnapshots, seedLog, sortSna
 import { TAG_KEY_RE, tagKeyIndex, tagKeysBy } from "@/lib/tickerTagsCore";
 import { TREND_TEMPLATE_DEFAULTS, type TrendFrame, type TrendTemplateParams } from "@/lib/trendTemplate";
 import { MA_CROSS_DEFAULTS, MA_CROSS_PRESETS, MA_TYPES, maCrossTimeframe } from "@/lib/maCrossDefaults";
+import { RSI_REGIME_DEFAULTS, RSI_SIGNAL_MODES, rsiRegimeResample } from "@/lib/rsiRegimeDefaults";
+import { OSCILLATORS_DEFAULTS, OSC_FAMILIES, STOCH_SIGNAL_MODES } from "@/lib/oscillatorsDefaults";
 import { FORWARD_HORIZONS } from "@/lib/forwardReturns";
 import { AFTER_H, AFTER_LABEL, DRIVERS, REGIME_PRESETS, driverOf, normalizeSpec as normalizeRegimeSpec, specLabel, stateNames, type DriverId } from "@shared/macroRegimes";
 import { Timeframe } from "../stockAlerts/gen/price/v1/price";
@@ -1370,6 +1372,18 @@ export function siteReadTools(k: Kit): void {
     return t;
   };
   const pct = (v: unknown, sig = 4) => (typeof v === "number" && Number.isFinite(v) ? round(v * 100, sig) : null);
+  /** One side of a configuration as a research run answers it (server/alerts/research.ts sideOf: fractions, one a
+   *  horizon), in percent: the statistics at the score's best horizon, and with `horizons` all six. A side that
+   *  says which way it reads (`direction`) carries it as `reads`. */
+  const sideOut = (s: Record<string, any>, horizons: boolean) => {
+    const sum = s.summary ?? {}, h = s.bestHorizon as string | null;
+    return {
+      side: s.label, ...(s.direction ? { reads: s.direction } : {}), signals: s.signals, score: round(s.score, 3),
+      ...(s.signals && h ? { best_horizon: h, reached_target_pct: pct(sum.hitRate?.[h], 3), average_return_pct: pct(sum.avgReturn?.[h]), median_return_pct: pct(sum.medianReturn?.[h]), went_its_way_pct: pct(sum.winRate?.[h], 3) } : {}),
+      ...(horizons && s.signals ? { horizons: Object.fromEntries(FORWARD_HORIZONS.map(({ label }) => [label, { reached_target_pct: pct(sum.hitRate?.[label], 3), average_return_pct: pct(sum.avgReturn?.[label]), median_return_pct: pct(sum.medianReturn?.[label]), went_its_way_pct: pct(sum.winRate?.[label], 3), average_high_pct: pct(sum.avgPeak?.[label]), average_low_pct: pct(sum.avgTrough?.[label]) }])) } : {}),
+    };
+  };
+  const RESEARCH_CAUTION = "the best of many configurations on one name's own past: a score on few signals is an anecdote";
 
   tool("ma_cross", {
     title: "MA crossover backtest",
@@ -1410,14 +1424,7 @@ export function siteReadTools(k: Kit): void {
     const asked = { names: names.length, signal: a.signal, ma_types: a.ma_types, frequency: a.frequency, period: a.period, target_return_pct: a.target_return_pct, min_hold_bars: a.min_hold_bars, basis: a.basis };
     if (t.status === "running") return { asked, running: true, seconds_so_far: Math.round(t.ms / 1000), note: "still running, and it carries on: call ma_cross again with the same arguments to read it (or start_job, which waits)" };
     const rows = ((t.data as { rows?: Record<string, any>[] })?.rows ?? []);
-    const side = (s: Record<string, any>) => {
-      const sum = s.summary ?? {}, h = s.bestHorizon as string | null;
-      return {
-        side: s.label, signals: s.signals, score: round(s.score, 3),
-        ...(s.signals && h ? { best_horizon: h, reached_target_pct: pct(sum.hitRate?.[h], 3), average_return_pct: pct(sum.avgReturn?.[h]), median_return_pct: pct(sum.medianReturn?.[h]), went_its_way_pct: pct(sum.winRate?.[h], 3) } : {}),
-        ...(a.horizons && s.signals ? { horizons: Object.fromEntries(FORWARD_HORIZONS.map(({ label }) => [label, { reached_target_pct: pct(sum.hitRate?.[label], 3), average_return_pct: pct(sum.avgReturn?.[label]), median_return_pct: pct(sum.medianReturn?.[label]), went_its_way_pct: pct(sum.winRate?.[label], 3), average_high_pct: pct(sum.avgPeak?.[label]), average_low_pct: pct(sum.avgTrough?.[label]) }])) } : {}),
-      };
-    };
+    const side = (x: Record<string, any>) => sideOut(x, a.horizons);
     const done = rows.filter((r) => !r.none);
     return {
       asked, data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.partial ? { partial: true } : {}), ...(t.note ? { note: t.note } : {}),
@@ -1428,7 +1435,107 @@ export function siteReadTools(k: Kit): void {
       ...(rows.some((r) => r.none) ? { too_little_history: rows.filter((r) => r.none).map((r) => r.ticker) } : {}),
       // Asked for the relative basis, but the name has no peer group in the workbook: its returns are its own.
       ...(done.some((r) => r.peers === false) ? { no_peer_group: done.filter((r) => r.peers === false).map((r) => r.ticker) } : {}),
-      caution: "the best of many configurations on one name's own past: a score on few signals is an anecdote",
+      caution: RESEARCH_CAUTION,
+    };
+  }));
+
+  tool("rsi_regime", {
+    title: "RSI regime backtest",
+    description: [
+      "The RSI Regime optimizer (Research › RSI Regime) run on names given, by the page's own code: RSI periods 7, 14 and 21 against oversold levels 20 to 35 and overbought levels 65 to 80, 48 configurations swept over each name's own prices, and what followed their signals.",
+      "`signals: zone` (the page's default) reads the RSI entering each of five zones (oversold, neutral low, neutral, neutral high, overbought); `transition` reads it crossing the oversold or overbought level, into it and out of it.",
+      "It answers each name's best configurations by the page's 0–100 score, each with its sides: signals, and at the score's best horizon the share that reached the target at any point, the average and median return to its end and the share that went the side's way (`horizons: true`: all six). `reads` is the way a side is read: `sell` means its target is a fall. `now` is the RSI and where it stands today, on the name's best configuration. Returns are the price's own, in percent.",
+      "The best of many configurations is picked after the fact. If it answers `running`, call again with the same arguments.",
+    ].join(" "),
+    inputSchema: {
+      tickers: z.array(z.string()).max(400).optional(), list: z.string().max(120).optional(),
+      signals: z.enum(RSI_SIGNAL_MODES).default(RSI_REGIME_DEFAULTS.signalMode as "zone"),
+      frequency: z.enum(["daily", "weekly", "monthly"]).default(RSI_REGIME_DEFAULTS.frequency as "daily"), period: z.enum(MA_CROSS_PRESETS).default(RSI_REGIME_DEFAULTS.datePreset as "10y"),
+      target_return_pct: z.number().min(0.1).max(200).default(RSI_REGIME_DEFAULTS.targetReturn * 100),
+      top: z.number().int().min(1).max(20).default(3), horizons: z.boolean().default(false), fresh: z.boolean().default(false),
+    },
+    annotations: { ...READ_ONLY, title: "RSI regime backtest" },
+  }, (async (a: {
+    tickers?: string[]; list?: string; signals: "zone" | "transition"; frequency: "daily" | "weekly" | "monthly"; period: string; target_return_pct: number; top: number; horizons: boolean; fresh: boolean;
+  }, ctx: Ctx) => {
+    if (!!a.list === !!a.tickers?.length) throw new Error("give tickers or a saved list, one of the two");
+    const names = k.tickersOf(a.list ? (await k.basket(api, a.list)).tickers : a.tickers!, 40, ctx);
+    const book = new Map((await workbook(api)).map((n) => [upper(n.ticker), n]));
+    const metas = names.map((t) => book.get(t) ?? { ticker: t, name: t });
+    // pages/RSIRegimeOptimizer.tsx handleRunOptimizer: the page's state, here its defaults (lib/rsiRegimeDefaults) with what was asked.
+    const D = RSI_REGIME_DEFAULTS;
+    const settings = {
+      runMode: "basket", pairTickerA: "", pairTickerB: "", frequency: a.frequency, resampleMode: rsiRegimeResample(a.frequency),
+      returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: a.target_return_pct / 100, runSignalMode: a.signals,
+    };
+    const t = await tryRun("research-rsi-regime", { list: metas, settings, datePreset: a.period, top: a.top }, a.fresh, ctx);
+    const asked = { names: names.length, signals: a.signals, frequency: a.frequency, period: a.period, target_return_pct: a.target_return_pct };
+    if (t.status === "running") return { asked, running: true, seconds_so_far: Math.round(t.ms / 1000), note: "still running, and it carries on: call rsi_regime again with the same arguments to read it (or start_job, which waits)" };
+    const rows = ((t.data as { rows?: Record<string, any>[] })?.rows ?? []);
+    const done = rows.filter((r) => !r.none);
+    return {
+      asked, data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.partial ? { partial: true } : {}), ...(t.note ? { note: t.note } : {}),
+      rows: done.map((r) => ({
+        ticker: r.ticker, bars: r.bars, from: r.from, to: r.to, configurations_swept: r.swept,
+        now: { configuration: r.now?.config ?? null, rsi: round(r.now?.rsi, 4), reading: r.now?.signal ?? null },
+        // A side with no signal in the window says nothing: left out, the rest in the page's order.
+        best: (r.configs as Record<string, any>[]).map((c) => ({ configuration: c.label, score: round(c.score, 3), sides: (c.sides as Record<string, any>[]).filter((x) => x.signals > 0).map((x) => sideOut(x, a.horizons)) })),
+      })),
+      ...(rows.some((r) => r.none) ? { too_little_history: rows.filter((r) => r.none).map((r) => r.ticker) } : {}),
+      caution: RESEARCH_CAUTION,
+    };
+  }));
+
+  tool("oscillators", {
+    title: "Stochastic / EWO backtest",
+    description: [
+      "The Oscillators optimizer (Research › Oscillators) run on names given, by the page's own code. `family: stoch` is the slow Stochastic: periods 5, 14, 21, %K smoothing 1, 3, 5, %D smoothing 3, 5, oversold 15 to 25, overbought 75 to 85, 162 configurations a name. `family: ewo` is the Elliott Wave Oscillator: fast 2 to 100 against slow 4 to 200 with six thresholds, about 22,000 a name (four seconds each).",
+      "`stoch_signals`: `cross_out_of_band` is %K crossing up through oversold (buy) or down through overbought (sell); `k_crosses_d_in_zone` is %K crossing %D while both sit in the zone. `close_only` reads the Stochastic on closes alone.",
+      "It answers each name's best configurations by the page's 0–100 score, each with its buy and sell signals: how many, and at the score's best horizon the share that reached the target at any point, the average and median return to its end and the share that went the signal's way (`horizons: true`: all six). A sell's target is a fall. `now` is the oscillator today on the name's best configuration. Returns are in percent.",
+      "The best of many configurations is picked after the fact. If it answers `running`, call again with the same arguments.",
+    ].join(" "),
+    inputSchema: {
+      tickers: z.array(z.string()).max(400).optional(), list: z.string().max(120).optional(),
+      family: z.enum(OSC_FAMILIES).default(OSCILLATORS_DEFAULTS.subMode as "stoch"),
+      stoch_signals: z.enum(STOCH_SIGNAL_MODES).default(OSCILLATORS_DEFAULTS.stochSignalMode as "cross_out_of_band"), close_only: z.boolean().default(false),
+      frequency: z.enum(["daily", "weekly", "monthly"]).default(OSCILLATORS_DEFAULTS.frequency as "daily"), period: z.enum(MA_CROSS_PRESETS).default(OSCILLATORS_DEFAULTS.datePreset as "10y"),
+      target_return_pct: z.number().min(0.1).max(200).default(OSCILLATORS_DEFAULTS.targetReturn * 100), min_hold_bars: z.number().int().min(0).max(250).default(OSCILLATORS_DEFAULTS.minHold),
+      top: z.number().int().min(1).max(20).default(3), horizons: z.boolean().default(false), fresh: z.boolean().default(false),
+    },
+    annotations: { ...READ_ONLY, title: "Stochastic / EWO backtest" },
+  }, (async (a: {
+    tickers?: string[]; list?: string; family: "stoch" | "ewo"; stoch_signals: string; close_only: boolean; frequency: "daily" | "weekly" | "monthly"; period: string;
+    target_return_pct: number; min_hold_bars: number; top: number; horizons: boolean; fresh: boolean;
+  }, ctx: Ctx) => {
+    if (!!a.list === !!a.tickers?.length) throw new Error("give tickers or a saved list, one of the two");
+    const names = k.tickersOf(a.list ? (await k.basket(api, a.list)).tickers : a.tickers!, 40, ctx);
+    const book = new Map((await workbook(api)).map((n) => [upper(n.ticker), n]));
+    const metas = names.map((t) => ({ ticker: t, name: book.get(t)?.name ?? t }));
+    // pages/Oscillators.tsx runOptimizer's `runSettings` (lib/oscillatorsRun OscRunSettings): the page's state, here
+    // its defaults (lib/oscillatorsDefaults) with what was asked. No hourly bars and no metric input here.
+    const D = OSCILLATORS_DEFAULTS;
+    const settings = {
+      frequency: a.frequency, stochSignalMode: a.stoch_signals, closeOnly: a.close_only,
+      returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: a.target_return_pct / 100, minHold: a.min_hold_bars, hourly: false,
+    };
+    const t = await tryRun("research-oscillators", { family: a.family, list: metas, settings, datePreset: a.period, top: a.top }, a.fresh, ctx);
+    const asked = {
+      names: names.length, family: a.family, ...(a.family === "stoch" ? { stoch_signals: a.stoch_signals, close_only: a.close_only } : {}),
+      frequency: a.frequency, period: a.period, target_return_pct: a.target_return_pct, min_hold_bars: a.min_hold_bars,
+    };
+    if (t.status === "running") return { asked, running: true, seconds_so_far: Math.round(t.ms / 1000), note: "still running, and it carries on: call oscillators again with the same arguments to read it (or start_job, which waits)" };
+    const rows = ((t.data as { rows?: Record<string, any>[] })?.rows ?? []);
+    const done = rows.filter((r) => !r.none);
+    return {
+      asked, data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.partial ? { partial: true } : {}), ...(t.note ? { note: t.note } : {}),
+      rows: done.map((r) => ({
+        ticker: r.ticker, bars: r.bars, from: r.from, to: r.to, configurations_swept: r.swept,
+        // The Stochastic's %K (0 to 100), or the EWO with its size against the name's average price.
+        now: { configuration: r.now?.config ?? null, value: round(r.now?.value, 4), ...(r.now?.valuePct != null ? { value_pct_of_price: round(r.now.valuePct, 3) } : {}), reading: r.now?.signal ?? null },
+        best: (r.configs as Record<string, any>[]).map((c) => ({ configuration: c.label, score: round(c.score, 3), sides: (c.sides as Record<string, any>[]).map((x) => sideOut(x, a.horizons)) })),
+      })),
+      ...(rows.some((r) => r.none) ? { too_little_history: rows.filter((r) => r.none).map((r) => r.ticker) } : {}),
+      caution: RESEARCH_CAUTION,
     };
   }));
 

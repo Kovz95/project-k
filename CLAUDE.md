@@ -585,7 +585,7 @@ against history and peers, price bars, "Chart says", any engine expression's rea
 group screened), screens, what a set of tests did before, estimate revisions, the alert inbox, Daily and Direction Ranks,
 Signal Performance, Breadth, earnings, dividends, fundamentals, short interest, the Book and the saved lists, a pair or a
 formula on any stored series, a name against its peers, metrics across names, a group's forward returns, a sort on a metric backtested, seasonality,
-returns around events, macro series, returns by macro regime, the MA Crossover optimizer's backtest, rate sensitivity, RS ratings, liquidity, a saved list as an index, what the Nightly
+returns around events, macro series, returns by macro regime, the MA Crossover, RSI Regime and Oscillators optimizers' backtests, rate sensitivity, RS ratings, liquidity, a saved list as an index, what the Nightly
 Screens found, which alerts fired and whether the checker ran, the Setups log, Weekly Ranks against the models, the HARSI
 setup, tags, the alert database's listings, the data's health, and any page's GET data. What is still to add, page by page: `reit-viz/docs/mcp-tools-sweep-plan.md`.
 - On only with the site login. Its sign-in is a small OAuth server (`oauth.ts`): Claude registers itself, a signed-in
@@ -633,7 +633,9 @@ setup, tags, the alert database's listings, the data's health, and any page's GE
 - **Research pages** compute in the browser, so a tool on one runs the page's own code in the Nightly Screens'
   worker: its run goes in `server/alerts/research.ts` (`RESEARCH`, kinds named `research-…`), reached through a try
   (`POST /api/alerts/try`), which answers its rows as `data`. The spec is built from the page's defaults, a pure
-  module the page's own state reads too (`client/src/lib/maCrossDefaults.ts` for `ma_cross`, the first). Tests:
+  module the page's own state reads too (`client/src/lib/maCrossDefaults.ts` for `ma_cross`, the first;
+  `rsiRegimeDefaults.ts` for `rsi_regime`; `oscillatorsDefaults.ts` for `oscillators`, whose Stochastic sweep moved
+  out of the page's component into `lib/oscillatorsRun.ts`, which the page calls). Tests:
   `research-run` (the real engine) and `mcp.test.ts`.
 - **An optimizer's forward returns** (`client/src/lib/forwardReturns.ts`, `computeForwardProfile`) are read on the
   name's daily bars, also for weekly and monthly signals. On "Relative to peers" the return to a horizon's end is

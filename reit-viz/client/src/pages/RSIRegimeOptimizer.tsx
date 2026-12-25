@@ -33,7 +33,6 @@ import { pct } from "@/lib/forwardReturns";
 import { TARGET_RETURN_OPTIONS } from "@/lib/optimizerConstants";
 import {
   filterByDateRange,
-  createDateRange,
   defaultInputSelection,
   isBasketTicker,
 } from "@/lib/optimizerInputSeries";
@@ -55,6 +54,7 @@ import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency } from "@/lib/useFrequency";
+import { RSI_REGIME_DEFAULTS, rsiRegimeResample } from "@/lib/rsiRegimeDefaults";
 import { HOURLY_MAX_NAMES } from "@/lib/hourlyRsiData";
 import { HOURLY_PLOT_HINT } from "@/lib/hourlyBars";
 import { weeklyDownsample as resampleWeekly, weeklyDownsamplePrices, expandWeeklyToDaily } from "@/lib/weeklyDownsample";
@@ -203,11 +203,11 @@ export default function RSIRegimeOptimizer() {
   const tv = useTimeView();
   const [allTickers, setAllTickers] = useState<TickerMeta[]>([]);
   const [selectedTicker, setSelectedTicker] = useState("");
-  const [returnMode, setReturnMode] = useState("threshold");
-  const [targetReturn, setTargetReturn] = useState(0.05);
-  const [bandMin, setBandMin] = useState(0.05);
-  const [bandMax, setBandMax] = useState(0.1);
-  const [signalMode, setSignalMode] = useState("zone");
+  const [returnMode, setReturnMode] = useState(RSI_REGIME_DEFAULTS.returnMode);
+  const [targetReturn, setTargetReturn] = useState(RSI_REGIME_DEFAULTS.targetReturn);
+  const [bandMin, setBandMin] = useState(RSI_REGIME_DEFAULTS.bandMin);
+  const [bandMax, setBandMax] = useState(RSI_REGIME_DEFAULTS.bandMax);
+  const [signalMode, setSignalMode] = useState(RSI_REGIME_DEFAULTS.signalMode);
   const [runMode, setRunMode] = useState("single");
   const [basketTickers, setBasketTickers] = useState<string[]>([]);
   /** Saved basket the list was loaded from ("" = hand-built); presets re-read it in live mode. */
@@ -236,8 +236,11 @@ export default function RSIRegimeOptimizer() {
   }, []);
   const [sortBy, setSortBy] = useState("score");
   const [rankBy, setRankBy] = useState("composite");
-  const [datePreset, setDatePreset] = useState("10y");
-  const [dateRange, setDateRange] = useState(() => (createDateRange as any)());
+  const [datePreset, setDatePreset] = useState(RSI_REGIME_DEFAULTS.datePreset);
+  // The range of the preset the buttons show as picked. Until 2026-12-25 the page opened with 10Y lit and a range
+  // from 2000 to today (createDateRange's own default, as Date objects the date boxes couldn't show), so a first
+  // run read every bar there was until a preset was pressed.
+  const [dateRange, setDateRange] = useState<any>(() => createDateRangeFromPreset(RSI_REGIME_DEFAULTS.datePreset));
   const [rankMinSignals, setRankMinSignals] = useRankMinSignals("rsi-regime-optimizer");
   const scoreWeights = useMemo(() => ({ ...(getScoreWeights as any)(rankBy), minSignals: rankMinSignals }), [rankBy, rankMinSignals]);
   const cancelRef = useRef(false);
@@ -316,14 +319,14 @@ export default function RSIRegimeOptimizer() {
   const pinLiveTickers = useMemo(() => classFilter.filteredTickers.map((t: any) => t.ticker), [classFilter.filteredTickers]);
   const pinPoolTickers = useMemo(() => pinPool.map((t: any) => t.ticker), [pinPool]);
   const universeTicks = pinnedUniverse;
-  const { frequency, setFrequency, frequencyUI } = useFrequency("rsiregime", "daily", running,
+  const { frequency, setFrequency, frequencyUI } = useFrequency("rsiregime", RSI_REGIME_DEFAULTS.frequency, running,
     // Pair modes run on daily bars only (the engine forces it) — offer only what runs. Single names
     // also get the hourly pilot (H, D/H; docs/frequency-coverage-plan.md "Hourly").
     runMode === "pair" || runMode === "pairCombo" ? ["daily"]
       : runMode === "basket" ? ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"]
       : ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily", "hourly", "daily_on_hourly"]);
   const hourlyRun = frequency === "hourly" || frequency === "daily_on_hourly";
-  const resampleMode = frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
+  const resampleMode = rsiRegimeResample(frequency);
 
   useEffect(() => {
     getTickers().then((tickers) => {

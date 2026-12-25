@@ -182,3 +182,163 @@ test("ROC, relative basis: the benchmark is on the daily bars in every frequency
     assert.ok((await sweepOf("absolute")).some((k) => Math.abs(k.summary.avgReturn["3M"]) > 1e-3), `${frequency}: its own returns aren't zero`);
   }
 });
+
+// ── RSI Regime (server/alerts/research.ts "research-rsi-regime") ──
+import fs from "node:fs";
+import { RSI_REGIME_DEFAULTS as R, RSI_SIGNAL_MODES, rsiRegimeResample } from "@/lib/rsiRegimeDefaults";
+import { RSI_PERIODS, OS_LEVELS, OB_LEVELS, RSI_CATEGORIES } from "@/lib/rsiRegimeSweep";
+
+/** The settings the connector's rsi_regime sends: the page's defaults with what was asked. */
+const rsiSettings = (over: Record<string, unknown> = {}) => ({
+  runMode: "basket", pairTickerA: "", pairTickerB: "", frequency: R.frequency, resampleMode: rsiRegimeResample(R.frequency),
+  returnMode: R.returnMode, bandMin: R.bandMin, bandMax: R.bandMax, targetReturn: R.targetReturn, runSignalMode: R.signalMode, ...over,
+});
+
+test("the RSI Regime page opens on the range of the preset it shows as picked", () => {
+  const page = fs.readFileSync("client/src/pages/RSIRegimeOptimizer.tsx", "utf8");
+  assert.match(page, /useState<any>\(\(\) => createDateRangeFromPreset\(RSI_REGIME_DEFAULTS\.datePreset\)\)/, "10Y lit and ten years read (it opened on every bar since 2000)");
+  assert.doesNotMatch(page, /createDateRange as any\)\(\)/);
+  assert.deepEqual([...RSI_SIGNAL_MODES], ["zone", "transition"]);
+  assert.deepEqual([rsiRegimeResample("weekly"), rsiRegimeResample("monthly"), rsiRegimeResample("weekly_on_daily"), rsiRegimeResample("daily")], ["weekly", "monthly", "daily", "daily"]);
+});
+
+test("research-rsi-regime: the optimizer's own run for each name, its zones and where the RSI stands", async () => {
+  const run2 = (await import("../server/alerts/research")).RESEARCH["research-rsi-regime"] as (spec: any) => Promise<any>;
+  const out = await run2({ list: [{ ticker: "AAA", name: "Alpha" }, { ticker: "NEW", name: "Newly listed" }, { ticker: "BBB", name: "Beta" }], settings: rsiSettings(), datePreset: "10y", top: 2 });
+  assert.deepEqual([out.asked, out.rows.map((r: any) => [r.ticker, !!r.none])], [3, [["AAA", false], ["NEW", true], ["BBB", false]]]);
+  const a = out.rows[0];
+  assert.equal(a.swept, RSI_PERIODS.length * OS_LEVELS.length * OB_LEVELS.length, "every period against every oversold and overbought level");
+  assert.ok(a.bars > 2590 && a.bars < 2625, `ten years of daily bars (${a.bars})`);
+  assert.ok(a.now.rsi > 0 && a.now.rsi < 100 && typeof a.now.signal === "string", "the RSI today and its reading");
+  assert.equal(a.now.config, a.configs[0].label, "read on the name's best configuration, as the page reads it");
+  assert.equal(a.configs.length, 2);
+  assert.ok(a.configs[0].score >= a.configs[1].score && a.configs[0].score === a.bestScore);
+  for (const c of a.configs) {
+    assert.match(c.label, /^RSI\((7|14|21)\) (20|25|30|35)\/(65|70|75|80)$/);
+    // Zone mode: the five zones, each read the page's way.
+    assert.deepEqual(c.sides.map((s: any) => [s.side, s.direction]), ["oversold", "neutral_low", "neutral", "neutral_high", "overbought"].map((z) => [z, RSI_CATEGORIES[z as "oversold"].direction]));
+    assert.ok(c.sides.some((s: any) => s.signals > 0));
+    for (const s of c.sides) {
+      assert.equal(s.summary.count, s.signals);
+      assert.equal(s.profiles, undefined);
+      if (s.signals) for (const h of FORWARD_HORIZONS) assert.ok(s.summary.hitRate[h.label] >= 0 && s.summary.hitRate[h.label] <= 1);
+    }
+  }
+  assert.ok(JSON.stringify(out).length < 30_000, "small enough to read");
+});
+
+test("research-rsi-regime: transitions, weekly bars and a harder target each change the run", async () => {
+  const run2 = (await import("../server/alerts/research")).RESEARCH["research-rsi-regime"] as (spec: any) => Promise<any>;
+  const one = async (over: Record<string, unknown>, preset = "10y") => (await run2({ list: [{ ticker: "AAA", name: "Alpha" }], settings: rsiSettings(over), datePreset: preset, top: 48 })).rows[0];
+  const zone = await one({});
+  const tr = await one({ runSignalMode: "transition" });
+  assert.deepEqual(tr.configs[0].sides.map((s: any) => [s.side, s.direction]), ["enter_oversold", "exit_oversold", "enter_overbought", "exit_overbought"].map((z) => [z, RSI_CATEGORIES[z as "oversold"].direction]));
+  const wk = await one({ frequency: "weekly", resampleMode: rsiRegimeResample("weekly") });
+  // The row's bars are the daily prices the returns are read on, whatever the RSI's bars; a weekly RSI signals less.
+  const count = (r: any) => r.configs.reduce((n: number, c: any) => n + c.sides.reduce((m: number, s: any) => m + s.signals, 0), 0);
+  assert.ok(count(wk) > 0 && count(wk) < count(zone), "weekly bars: fewer signals than daily");
+  const reached = (r: any) => r.configs.reduce((n: number, c: any) => n + c.sides.reduce((m: number, s: any) => m + (s.summary.hitRate["6M"] ?? 0), 0), 0);
+  assert.ok(reached(await one({ targetReturn: 0.5 })) < reached(zone), "fewer signals reach 50% than 5%");
+  assert.ok((await one({}, "all")).bars > zone.bars, "all = the whole history");
+});
+
+// ── Oscillators (server/alerts/research.ts "research-oscillators"; lib/oscillatorsRun, moved out of the page) ──
+import { OSCILLATORS_DEFAULTS as O, OSC_FAMILIES, STOCH_SIGNAL_MODES, STOCH_GRID, EWO_GRID, STOCH_PERIODS, SMOOTH_K_OPTIONS, SMOOTH_D_OPTIONS, OS_OPTIONS, OB_OPTIONS } from "@/lib/oscillatorsDefaults";
+
+/** The settings the connector's `oscillators` sends (the page's `runSettings`): its defaults with what was asked. */
+const oscSettings = (over: Record<string, unknown> = {}) => ({
+  frequency: O.frequency as string, stochSignalMode: O.stochSignalMode, closeOnly: false,
+  returnMode: O.returnMode, bandMin: O.bandMin, bandMax: O.bandMax, targetReturn: O.targetReturn, minHold: O.minHold, hourly: false, ...over,
+});
+
+test("the Oscillators page reads its settings, grids and sweep from the modules a run elsewhere reads", () => {
+  const page = fs.readFileSync("client/src/pages/Oscillators.tsx", "utf8");
+  assert.match(page, /useState<any>\(\(\) => bo\(OSCILLATORS_DEFAULTS\.datePreset\)\)/, "the page opens on the lit preset's range (it opened on every bar since 2000)");
+  assert.match(page, /const sweep = runStochSweep\(priceData, runSettings, stochGrid, !!screen\);/, "the Stochastic sweep is the module's");
+  assert.equal(page.split("pool.run(ewoTaskOf(label, ticker.name, priceData, runSettings, ewoGrid))").length - 1, 2, "both EWO branches hand their worker the module's task");
+  // Nothing of the sweep is left behind to drift: no grid, no label and no forward profile of the Stochastic in the page.
+  for (const gone of ["const STOCH_PERIODS", "const EWO_FAST_PARAMS", "const SIGNAL_LABELS", "const stochCfgLabel", "stochGrid.periods", "const ewoParams"]) assert.ok(!page.includes(gone), gone);
+  assert.deepEqual([[...OSC_FAMILIES], [...STOCH_SIGNAL_MODES], O.subMode, O.stochSignalMode], [["stoch", "ewo"], ["cross_out_of_band", "k_crosses_d_in_zone"], "stoch", "cross_out_of_band"]);
+  assert.deepEqual([EWO_GRID.fast.length, EWO_GRID.fast[0], EWO_GRID.fast.at(-1), EWO_GRID.slow.length, EWO_GRID.slow[0], EWO_GRID.slow.at(-1), EWO_GRID.thr], [50, 2, 100, 99, 4, 200, [0, 0.25, 0.5, 1, 1.5, 2]]);
+});
+
+test("research-oscillators, Stochastic: the page's sweep for each name, buy and sell sides, %K today", async () => {
+  const runO = (await import("../server/alerts/research")).RESEARCH["research-oscillators"] as (spec: any) => Promise<any>;
+  const out = await runO({ family: "stoch", list: [{ ticker: "AAA", name: "Alpha" }, { ticker: "NEW", name: "Newly listed" }, { ticker: "GONE", name: "No prices" }, { ticker: "BBB", name: "Beta" }], settings: oscSettings(), datePreset: "10y", top: 2 });
+  assert.deepEqual([out.asked, out.rows.map((r: any) => [r.ticker, !!r.none])], [4, [["AAA", false], ["NEW", true], ["GONE", true], ["BBB", false]]]);
+  const a = out.rows[0];
+  assert.equal(a.swept, STOCH_PERIODS.length * SMOOTH_K_OPTIONS.length * SMOOTH_D_OPTIONS.length * OS_OPTIONS.length * OB_OPTIONS.length);
+  assert.ok(a.bars > 2590 && a.bars < 2625 && a.to === axis.at(-1), `ten years of daily bars (${a.bars})`);
+  assert.ok(a.now.value >= 0 && a.now.value <= 100 && typeof a.now.signal === "string", "%K today and its reading");
+  assert.equal(a.now.config, a.configs[0].label, "read on the name's best configuration, which is listed first");
+  assert.ok(a.configs.length === 2 && a.configs[0].score >= a.configs[1].score && a.configs[0].score === a.bestScore);
+  for (const c of a.configs) {
+    assert.match(c.label, /^Stoch\((5|14|21),(1|3|5),(3|5)\) (15|20|25)\/(75|80|85)$/);
+    assert.deepEqual(c.sides.map((s: any) => [s.side, s.direction, s.label]), [["buy", "buy", "Buy Signal"], ["sell", "sell", "Sell Signal"]]);
+    for (const s of c.sides) {
+      assert.ok(s.signals > 0 && s.summary.count === s.signals && s.profiles === undefined);
+      for (const h of FORWARD_HORIZONS) assert.ok(s.summary.hitRate[h.label] >= 0 && s.summary.hitRate[h.label] <= 1);
+    }
+  }
+  // What was asked changes the run.
+  const one = async (over: Record<string, unknown>, preset = "10y") => (await runO({ family: "stoch", list: [{ ticker: "AAA", name: "Alpha" }], settings: oscSettings(over), datePreset: preset, top: 162 })).rows[0];
+  const count = (r: any) => r.configs.reduce((n: number, c: any) => n + c.sides.reduce((m: number, s: any) => m + s.signals, 0), 0);
+  const base = await one({});
+  const wk = await one({ frequency: "weekly" });
+  assert.ok(wk.bars > 500 && wk.bars < 530 && count(wk) < count(base), `weekly bars (${wk.bars}), fewer signals`);
+  assert.notEqual(count(await one({ stochSignalMode: "k_crosses_d_in_zone" })), count(base), "the other signal reads other bars");
+  assert.ok(count(await one({ minHold: 20 })) < count(base), "a minimum hold skips signals inside it");
+  assert.match((await one({ closeOnly: true })).configs[0].label, /^Stoch close-only\(/);
+  assert.ok((await one({}, "all")).bars > base.bars);
+});
+
+test("the moved Stochastic sweep and the nightly screen's own pass find the same signals for a configuration", async () => {
+  const [eng, runMod, ds] = await Promise.all([import("@/lib/oscillatorsEngine"), import("@/lib/oscillatorsRun"), import("@/lib/dataService")]);
+  const allDates = await ds.getDates();
+  const priceData = (await eng.fetchOscTickerData("AAA", allDates, { pairTickerA: "", pairTickerB: "", dateRange: createDateRangeFromPreset("10y") }))!;
+  let checked = 0;
+  for (const frequency of ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"]) for (const stochSignalMode of STOCH_SIGNAL_MODES) for (const closeOnly of [false, true]) {
+    for (const [kLen, sk, sd, os, ob] of [[14, 3, 3, 20, 80], [5, 1, 3, 15, 75], [21, 5, 5, 25, 85]]) {
+      // lib/oscillatorsEngine oscScreenFiring is the page's pass for one configuration, moved out earlier for the nightly alert.
+      const theirs = eng.oscScreenFiring({ family: "stoch", kLen, sk, sd, os, ob, label: "x" } as any, priceData, { frequency, stochSignalMode, closeOnly });
+      const mine = runMod.runStochSweep(priceData, oscSettings({ frequency, stochSignalMode, closeOnly }) as any, { periods: [kLen], smoothK: [sk], smoothD: [sd], os: [os], ob: [ob] }, true);
+      assert.deepEqual(mine?.firing ?? null, theirs, `${frequency} ${stochSignalMode} closeOnly=${closeOnly} ${kLen},${sk},${sd} ${os}/${ob}`);
+      // And the grid's own row for that configuration counts those signals (no minimum hold: every one is read).
+      if (mine && theirs) {
+        const cfg = runMod.runStochSweep(priceData, oscSettings({ frequency, stochSignalMode, closeOnly }) as any, STOCH_GRID)!.configs.find((c: any) => c.configKey === `${kLen}_${sk}_${sd}_${os}_${ob}`);
+        assert.equal(Math.min(cfg.categories[0].summary.count + cfg.categories[1].summary.count, eng.MAX_HANDOFF_SIGNALS), theirs.signals.length, `${frequency} ${stochSignalMode} ${kLen},${sk},${sd} ${os}/${ob}: the grid's row counts the same signals`);
+        checked++;
+      }
+    }
+  }
+  assert.ok(checked >= 50, `${checked} configurations compared`);
+});
+
+test("research-oscillators, EWO: the kernels the page's worker runs, handed the page's own task", async () => {
+  const runO = (await import("../server/alerts/research")).RESEARCH["research-oscillators"] as (spec: any) => Promise<any>;
+  const [runMod, pool, eng, ds] = await Promise.all([import("@/lib/oscillatorsRun"), import("@/lib/workerPool"), import("@/lib/oscillatorsEngine"), import("@/lib/dataService")]);
+  // The task is the page's: the daily kernel's for daily bars, the coarse one's with its variant and mode otherwise.
+  const pd = (await eng.fetchOscTickerData("AAA", await ds.getDates(), { pairTickerA: "", pairTickerB: "", dateRange: createDateRangeFromPreset("10y") }))!;
+  const params = { ewoFast: EWO_GRID.fast, ewoSlow: EWO_GRID.slow, ewoThresholdPct: EWO_GRID.thr, targetReturn: O.targetReturn, returnMode: O.returnMode, bandMin: O.bandMin, bandMax: O.bandMax, minHold: O.minHold };
+  assert.deepEqual(runMod.ewoTaskOf("AAA", "Alpha", pd, oscSettings() as any, EWO_GRID), { type: "run", ticker: "AAA", name: "Alpha", closes: pd.closes, highs: pd.highs, lows: pd.lows, params });
+  assert.deepEqual(runMod.ewoTaskOf("AAA", "Alpha", pd, oscSettings({ frequency: "monthly_on_daily" }) as any, EWO_GRID), { type: "coarse", variant: "wod", mode: "monthly", ticker: "AAA", name: "Alpha", closes: pd.closes, highs: pd.highs, lows: pd.lows, dates: pd.priceDates, params });
+  assert.deepEqual([(runMod.ewoTaskOf("A", "A", pd, oscSettings({ frequency: "weekly" }) as any, EWO_GRID) as any).variant, (runMod.ewoTaskOf("A", "A", pd, oscSettings({ frequency: "weekly" }) as any, EWO_GRID) as any).mode], ["period", "weekly"]);
+  assert.deepEqual((runMod.ewoTaskOf("A", "A", pd, oscSettings({ frequency: "hourly", hourly: true }) as any, EWO_GRID) as any).params.barsPerDay, 7, "hourly bars run the daily kernel, seven bars a day");
+  // The run: every fast under every slow with each threshold, the best configurations, the EWO today.
+  const grid = EWO_GRID.fast.reduce((n, f) => n + EWO_GRID.slow.filter((sl) => f < sl).length, 0) * EWO_GRID.thr.length;
+  const out = await runO({ family: "ewo", list: [{ ticker: "AAA", name: "Alpha" }, { ticker: "NEW", name: "Newly listed" }], settings: oscSettings(), datePreset: "10y", top: 2 });
+  const a = out.rows[0];
+  assert.deepEqual([out.rows.map((r: any) => [r.ticker, !!r.none]), a.swept], [[["AAA", false], ["NEW", true]], grid]);
+  assert.ok(grid > 20_000, `${grid} configurations a name`);
+  // The kernel's own answer for the same task: its best configuration is the one "now" is read on, listed first.
+  const direct = await pool.runEwoDailyScan(runMod.ewoTaskOf("AAA", "Alpha", pd, oscSettings() as any, EWO_GRID) as any, () => false);
+  assert.deepEqual([a.now.config, a.now.signal, a.now.value, a.configs[0].label, a.bestScore], [direct.bestConfigLabel, direct.currentSignal, direct.currentValue, direct.bestConfigLabel, direct.bestScore]);
+  for (const c of a.configs) {
+    assert.match(c.label, /^EWO\(\d+,\d+\) thr [\d.]+%$/);
+    assert.deepEqual(c.sides.map((s: any) => s.direction), ["buy", "sell"]);
+    for (const s of c.sides) assert.equal(s.profiles, undefined);
+  }
+  const wk = (await runO({ family: "ewo", list: [{ ticker: "AAA", name: "Alpha" }], settings: oscSettings({ frequency: "weekly" }), datePreset: "10y", top: 1 })).rows[0];
+  assert.ok(wk.bars > 500 && wk.bars < 530, `weekly: the kernel's own weekly bars (${wk.bars})`);
+  assert.ok(JSON.stringify(out).length < 12_000);
+});
