@@ -22,6 +22,7 @@ import { DIR_PARTS } from "../client/src/lib/absDirection";
 import { DIR_TFS } from "../client/src/lib/directionRank";
 import { defaultStockDatabaseFilters } from "../client/src/stock-alerts/app/database/stock/_components/types";
 import { TIME_ZONE_KEY } from "../shared/timeZonePref";
+import { computePeerDelta } from "../client/src/lib/computePeerDelta";
 import { runSavedScan, scanReadsValuation, withoutUnchecked } from "../client/src/stock-alerts/viz/scan-alerts";
 import { engineFile } from "../server/engine";
 
@@ -200,6 +201,8 @@ const site = {
   /** What the run-now routes and the pairs screen were last sent. */
   runs: [] as { path: string; body: any }[],
   pairsScreen: null as any,
+  /** What the valuation and performance routes were last asked. */
+  asked: [] as { path: string; q: any }[],
   alerts: new Map<string, Record<string, any>>([
     ["a1", { alertId: "a1", name: "RSI low · AAA", stockName: "Alpha Realty", ticker: "AAA.X", ticker1: "", ticker2: "", combinationLogic: "AND", action: "", timeframe: "daily", exchange: "NYSE", country: "US", ratio: "No", isRatio: false, lastTriggered: null, createdAt: null, updatedAt: null, conditions: { condition_1: { conditions: ["rsi(14) < 30"], combination_logic: "AND" } }, multiTimeframeParams: null, mixedTimeframeParams: null, rawPayload: { keep: "me" }, triggerOnChange: false }],
     ["g1", { alertId: "g1", name: "Groups · AAA/BBB", stockName: "AAA.X/BBB", ticker: "", ticker1: "AAA.X", ticker2: "BBB", combinationLogic: "AND", action: "", timeframe: "1d", exchange: "", country: "", ratio: "Yes", isRatio: true, lastTriggered: null, createdAt: null, updatedAt: null, conditions: {}, multiTimeframeParams: null, mixedTimeframeParams: { timeframe_groups: [{ timeframe: "1wk", combination_logic: "AND", conditions: ["rsi(14) < 40"] }], inter_group_logic: "AND" }, rawPayload: null, triggerOnChange: true }],
@@ -278,6 +281,76 @@ function mountSite(app: express.Express) {
       results.push({ tickerA: ts[i], tickerB: ts[j], ratio: 1.5, logRatio: 0.4055, rawZ: [0.5, -2.5, 1.2][n % 3], spreadZ: null, olsResidZ: 0.3, correlation: 0.8, rollingBeta: 1.1, rollingR2: 0.64, betaAdjSpread: 0.01, halfLife: 12.5, adfPValue: n === 1 ? 0.01 : 0.4, ouHalfLife: 9, hurstH: 0.42, isCointegrated: n === 1, dataPoints: 400 });
     }
     res.json({ results, metricA: b.metricA, metricB: b.metricB, zWindow: b.zWindow, betaLookback: 52, spreadZWindow: 8, olsResidWindow: 52, relMult: null, maState: null, asOf: b.asOf ?? null, asOfDate: b.asOf ? "2026-11-30" : null });
+  });
+  // ── The valuation and performance routes (server/routes.ts, server/yieldCorr.ts) ──
+  const note = (req: express.Request) => site.asked.push({ path: req.path, q: req.method === "GET" ? { ...req.query } : req.body });
+  const line = (n: number, f: (i: number) => number) => days(n).map((time, i) => ({ time, value: f(i) }));
+  app.get("/api/pairs", (req, res) => {
+    note(req);
+    if (req.query.b === "NOPE") return void res.status(404).json({ error: "NOPE not found" });
+    const w = Number(req.query.zscore);
+    res.json({ priceA: line(400, (i) => 20 + i / 10), priceB: line(400, () => 10), ratio: line(400, (i) => 2 + i / 100), logRatio: [], spread: [], zScore: line(400, () => 1.5).slice(w - 1), correlation: line(400, () => 0.75).slice(w) });
+  });
+  // AAA: 10 + i against a group at 10, its newest day without a value; CCC has no series; HELD has no group.
+  app.get("/api/peer-relative", (req, res) => {
+    note(req);
+    const t = String(req.query.ticker), dates = days(60);
+    if (t === "HELD") return void res.json({ targetSeries: dates.map(() => 5), groupSeries: dates.map(() => null), dates, peerClass: "", n: 0 });
+    if (t === "OFF") return void res.status(500).json({ error: "peer-relative failed" });
+    res.json({ targetSeries: dates.map((_, i) => (t === "CCC" || i === dates.length - 1 ? null : 10 + i)), groupSeries: dates.map(() => 10), dates, peerClass: "Office REITs", n: 3 });
+  });
+  const cross: Record<string, number[]> = { AAA: [10.123456789, 4, 1], BBB: [20, 6, 2], CCC: [15, 5, 3] };
+  app.get("/api/metric/:metric/latest", (req, res) => { note(req); res.json(names.map((n) => ({ ticker: n.ticker, name: n.name, subindustry: n.subindustry, value: cross[n.ticker]?.[0] ?? null }))); });
+  app.get("/api/scatter", (req, res) => {
+    note(req);
+    res.json({ points: names.map((n) => ({ ticker: n.ticker, name: n.name, subindustry: n.subindustry, x: cross[n.ticker]?.[0] ?? null, y: cross[n.ticker]?.[1] ?? null, z: req.query.z ? cross[n.ticker]?.[2] ?? null : null })), resolvedDate: req.query.date ? "2026-11-30" : "2026-12-23" });
+  });
+  app.post("/api/cohort-backtest", (req, res) => {
+    note(req);
+    const b = req.body as { tickers: string[]; horizons: number[]; startDate?: string };
+    if (b.startDate === "2030-01-01") return void res.status(400).json({ error: "startDate 2030-01-01 not in date series" });
+    const sum = (n: number, mean: number) => ({ n, mean, median: mean / 2, std: 0.1, winRate: 0.5, best: 0.2, worst: -0.1 });
+    res.json({
+      startDate: b.startDate ?? "2025-12-22", startIndex: 1, cohortRequested: b.tickers.length, cohortResolved: b.tickers.length - 1, universeSize: 4, horizons: b.horizons,
+      results: Object.fromEntries(b.horizons.map((h) => [h, { horizon: h, cohort: sum(2, 0.1234567), baseline: sum(4, 0.05), edge: { meanEdge: 0.0735, medianEdge: 0.0367, winRateEdge: 0 }, cohortHistogram: [{ bin: 0, count: 2 }], baselineHistogram: [] }])),
+    });
+  });
+  app.post("/api/formula", (req, res) => {
+    note(req);
+    if (req.body.metricA === "Nope") return void res.status(500).json({ error: "Metric Nope not found for AAA" });
+    res.json(req.body.metricA === "Empty" ? [] : line(60, (i) => i + (req.body.constant ?? 0)));
+  });
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  app.get("/api/performance/monthly-seasonality", (req, res) => {
+    note(req);
+    res.json(names.map((n) => ({ ticker: n.ticker, name: n.name, yearsOfData: n.ticker === "HELD" ? 0 : 12, ...Object.fromEntries(MONTHS.flatMap((m, k) => [[m, 1.23456 + k], [`${m}Win`, 58.3333], [`${m}Med`, 0.9], [`${m}Rel`, -0.4], [`${m}RelMed`, 0], [`${m}Hit`, 40]])) })));
+  });
+  app.get("/api/performance/seasonal-patterns", (req, res) => {
+    note(req);
+    const w = (startLabel: string, endLabel: string, avgReturn: number) => ({ startLabel, endLabel, calendarDays: 20, avgReturn, medianReturn: avgReturn / 2, winRate: 83.3333, years: 12, tStat: avgReturn * 1.11111, startMMDD: "07-01", endMMDD: "07-20" });
+    res.json(names.map((n) => ({ ticker: n.ticker, name: n.name, yearsOfData: 12, bullish: [w("Jul 1", "Jul 20", 3.5), w("Oct 3", "Oct 22", 2.5), w("Nov 1", "Nov 20", 2)], bearish: [w("Sep 5", "Sep 24", -2.1)] })));
+  });
+  app.get("/api/macro/catalog", (_req, res) => void res.json([
+    { id: "DGS10", label: "10-Year Treasury Yield", category: "Rates", unit: "%", freq: "D", cached: true, lastUpdate: "2026-12-25T02:41:35.639Z", lastObs: "2026-12-22" },
+    { id: "SPREAD_10Y_2Y", label: "10Y-2Y Spread", category: "Spreads", unit: "%", seriesA: "DGS10", seriesB: "DGS2", computed: true, cached: true, lastUpdate: null, lastObs: "2026-12-22" },
+    { id: "CPIAUCSL", label: "Consumer Price Index", category: "Inflation", unit: "index", freq: "M", cached: true, lastUpdate: null, lastObs: "2026-11-01" },
+  ]));
+  app.get("/api/macro/series", (req, res) => {
+    note(req);
+    res.json(Object.fromEntries(String(req.query.ids).split(",").map((id) => [id, id === "DGS10" ? { data: line(60, (i) => 4 + i / 100), meta: { id, label: "10-Year Treasury Yield", unit: "%" } } : id === "EMPTY" ? { data: [], meta: { id, label: "Not fetched yet" } } : { data: [], meta: { id, label: id, error: "Unknown series" } }])));
+  });
+  app.get("/api/yc/health", (_req, res) => void res.json({ ok: true, endDate: "2026-12-22", lastUpdated: "2026-12-23T08:00:00Z", tickers: 2 }));
+  app.get("/api/yc/curve-ranking", (_req, res) => void res.json({ rankings: [
+    { ticker: "BBB", sector: "Office REITs", n_obs: 4000, corr_vs_2y: 0.0878026, corr_vs_5y: 0.137, corr_vs_10y: 0.1898187, corr_vs_spread: 0.1610047, r_vs_spread: 0.1610047, beta_vs_spread: 0.0874247, r2_spread: 0.02, annualized_vol: 32.4, corr_spread_1y: -0.1468, corr_spread_3y: null, significant: true, rank: 1 },
+    { ticker: "AAA", sector: "Office REITs", n_obs: 3000, corr_vs_2y: -0.1, corr_vs_5y: -0.2, corr_vs_10y: -0.3123456, corr_vs_spread: -0.05, r_vs_spread: -0.05, beta_vs_spread: -0.01, r2_spread: 0.002, annualized_vol: 20, corr_spread_1y: 0.1, corr_spread_3y: 0.02, significant: false, rank: 2 },
+  ] }));
+  app.get("/api/yc/sector-heatmap", (_req, res) => void res.json({ sectors: [{ sector: "Office REITs", tickers: ["AAA", "BBB"], r_vs_2y: -0.0061, r_vs_5y: -0.0315, r_vs_10y: -0.0612634, r_vs_spread: 0.0555 }] }));
+  app.get("/api/rs-ratings", (req, res) => void res.json({ frame: req.query.frame ?? "daily", computedAt: "2026-12-24T09:00:00Z", asOf: "2026-12-23", count: req.query.frame === "monthly" ? 0 : 4, ratings: req.query.frame === "monthly" ? null : { AAA: 91, BBB: 40, ZZZ: 99, YYY: 91 }, status: {} }));
+  app.post("/api/liquidity/adv", (req, res) => {
+    note(req);
+    const full = { advUsdMM: 123.456789, medianUsdMM: 100.5, p25UsdMM: 80, advShares: 1.5, lastClose: 70.123456789, currency: "USD", days: 90, asOf: "2026-12-23", window: 90, computedAt: "" };
+    const none = { advUsdMM: null, medianUsdMM: null, p25UsdMM: null, advShares: null, lastClose: null, currency: null, days: 0, asOf: "2025-01-03", window: 90, computedAt: "" };
+    res.json({ window: req.body.window ?? 90, results: Object.fromEntries((req.body.tickers as string[]).map((t) => [t, t === "CCC" ? { ...none, stale: true } : t === "OFF" ? { ...none, asOf: null } : full])) });
   });
   // "Run now" on Daily Ranks, Nightly Screens, Chart says, the Setups log and Vs models: each answers at once.
   app.post("/api/daily-ranks/setups/:id/run", (req, res) => {
@@ -691,9 +764,11 @@ test("an MCP client lists the tools, every one read-only", async () => {
   assert.match(mcp.getInstructions() ?? "", /valuation_snapshot/);
   const { tools } = await mcp.listTools();
   assert.deepEqual(tools.map((t) => t.name).sort(), [
-    "alert_inbox", "api_get", "book", "breadth", "chart_says", "condition_history", "daily_ranks", "direction_ranks", "dividends", "earnings_calendar", "earnings_history", "estimate_revisions",
-    "fundamentals", "indicator_readings", "job_result", "job_status", "list_alerts", "list_indicators", "list_metrics", "list_names", "list_nightly_scans", "metric_history",
-    "pair_readings", "pairs_screen", "performance", "price_bars", "saved_lists", "screen", "search_symbols", "short_interest", "signal_performance", "start_job", "valuation_snapshot",
+    "alert_inbox", "api_get", "book", "breadth", "chart_says", "cohort_backtest", "condition_history", "daily_ranks", "direction_ranks", "dividends", "earnings_calendar",
+    "earnings_history", "estimate_revisions", "formula_series", "fundamentals", "indicator_readings", "job_result", "job_status", "liquidity", "list_alerts",
+    "list_indicators", "list_metrics", "list_names", "list_nightly_scans", "macro_series", "metric_cross_section", "metric_history", "metric_pair", "pair_readings",
+    "pairs_screen", "performance", "price_bars", "relative_value", "rs_ratings", "saved_lists", "screen", "search_symbols", "seasonality", "short_interest",
+    "signal_performance", "start_job", "valuation_snapshot", "yield_sensitivity",
   ], "none of the tools that change something: this connection reads only");
   for (const t of tools) {
     assert.equal(t.annotations?.readOnlyHint, true, t.name);
@@ -1062,6 +1137,137 @@ test("pairs_screen: every pair of a group, most stretched first; the Book's long
   assert.match((await call("pairs_screen", { tickers: ["AAA", "BBB"], book: true })).error!, /give one of: tickers, basket, longs with shorts, or book: true/);
   assert.match((await call("pairs_screen", { longs: ["AAA"] })).error!, /at least one long and one short/);
   assert.match((await call("pairs_screen", { tickers: Array.from({ length: 61 }, (_, i) => `T${i}`) })).error!, /61 names: at most 60 a call \(start_job takes 150\)/);
+});
+
+test("metric_pair and formula_series: the site's own series for a pair or a formula, the newest value against its own history", async () => {
+  site.asked.length = 0;
+  const p = (await call("metric_pair", { a: "aaa", b: "BBB", metric: "P/FFO FY2", z_window: 20, lookback_years: 1, every: "month" })).data;
+  assert.deepEqual(site.asked[0], { path: "/api/pairs", q: { a: "AAA", b: "BBB", metricA: "P/FFO FY2", metricB: "P/FFO FY2", zscore: "20" } });
+  assert.deepEqual([p.pair, p.metric, p.days, p.a, p.b, p.ratio, p.z, p.correlation, p.z_window_days], ["AAA/BBB", "P/FFO FY2", 286, 48.5, 10, 4.85, 1.5, 0.75, 20]);
+  assert.deepEqual([p.ratio_in_own_history.days, p.ratio_in_own_history.pct, p.ratio_in_own_history.high, p.ratio_in_own_history.low], [252, 99.8, 4.85, 2.34], "the last year of days, newest at the top of them");
+  assert.equal(p.history.dates.at(-1), p.as_of);
+  assert.equal(new Set(p.history.dates.map((x: string) => x.slice(0, 7))).size, p.history.dates.length, "one value a month: the last of each");
+  assert.deepEqual([p.history.ratio.at(-1), p.history.z.at(-1), p.history.dates.length === p.history.ratio.length], [4.85, 1.5, true]);
+  const two = (await call("metric_pair", { a: "AAA", b: "AAA", metric: "P/FFO FY2", metric_b: "Dividend Yield" })).data;
+  assert.deepEqual([two.metric_a, two.metric_b, "history" in two], ["P/FFO FY2", "Dividend Yield", false]);
+  assert.match((await call("metric_pair", { a: "AAA", b: "AAA" })).error!, /two different names, or one name on two series/);
+  assert.match((await call("metric_pair", { a: "AAA", b: "NOPE" })).error!, /AAA\/NOPE: NOPE not found/);
+
+  site.asked.length = 0;
+  const f = (await call("formula_series", { ticker: "aaa", metric: "P/FFO FY2", operator: "/", other_ticker: "bbb", other_metric: "P/FFO FY2", every: "none" })).data;
+  assert.deepEqual(site.asked[0].q, { tickerA: "AAA", metricA: "P/FFO FY2", operator: "/", tickerB: "BBB", metricB: "P/FFO FY2" });
+  assert.deepEqual([f.formula, f.as_of, f.value, f.days, f.in_own_history.pct, "history" in f], ["AAA P/FFO FY2 ÷ BBB P/FFO FY2", "2024-02-29", 43, 44, 98.9, false]);
+  const c = (await call("formula_series", { ticker: "AAA", metric: "Dividend Yield", operator: "-", constant: 4 })).data;
+  assert.deepEqual(site.asked[1].q, { tickerA: "AAA", metricA: "Dividend Yield", operator: "-", constant: 4 });
+  assert.deepEqual([c.formula, c.history.every, c.history.dates, c.history.values], ["AAA Dividend Yield − 4", "month", ["2024-01-31", "2024-02-29"], [26, 47]]);
+  const same = (await call("formula_series", { ticker: "AAA", metric: "P/FFO FY2", operator: "-", other_metric: "Dividend Yield" })).data;
+  assert.equal(same.formula, "AAA P/FFO FY2 − AAA Dividend Yield", "the second series on the same name unless another is given");
+  assert.match((await call("formula_series", { ticker: "AAA", metric: "P/FFO FY2", operator: "+" })).error!, /`other_metric` or a `constant`: one of the two/);
+  assert.match((await call("formula_series", { ticker: "AAA", metric: "P/FFO FY2", operator: "+", other_metric: "x", constant: 1 })).error!, /one of the two/);
+  assert.match((await call("formula_series", { ticker: "AAA", metric: "Nope", operator: "+", constant: 1 })).error!, /Metric Nope not found for AAA/);
+  assert.match((await call("formula_series", { ticker: "AAA", metric: "Empty", operator: "+", constant: 1 })).error!, /no day carries both sides/);
+});
+
+test("relative_value: a name against its peer group, by the page's own premium, and where that premium stands for the name", async () => {
+  site.asked.length = 0;
+  const r = (await call("relative_value", { tickers: ["aaa", "CCC", "HELD", "OFF"], metric: "P/FFO FY2", lookback_years: 1 })).data;
+  assert.deepEqual(site.asked[0], { path: "/api/peer-relative", q: { ticker: "AAA", dimension: "subindustry", metric: "P/FFO FY2", aggregation: "median" } });
+  assert.deepEqual([r.metric, r.dimension, r.cheaper_when], ["P/FFO FY2", "subindustry", "lower"]);
+  // 10 + i against 10: the newest day both have one is the day before the last, 52 against 10.
+  const series = { targetSeries: [52], groupSeries: [10] };
+  assert.deepEqual(r.names.AAA, {
+    peer_group: "Office REITs", names_in_group: 3, as_of: "2024-02-28", value: 52, peers: 10, premium_pct: computePeerDelta(series.targetSeries, series.groupSeries, "pct")[0] * 100,
+    premium_in_own_history: { lookback_years: 1, days: 43, from: "2024-01-01", pct: 98.8, median: 210, low: 0, high: 420 }, chart: `${base}/?ticker=AAA#/`,
+  });
+  assert.deepEqual(r.names.CCC, { peer_group: "Office REITs", note: 'no "P/FFO FY2" series for this name' });
+  assert.deepEqual(r.names.HELD, { peer_group: null, note: "no subindustry for this name" });
+  assert.deepEqual(r.names.OFF, { note: "peer-relative failed" });
+  const mean = (await call("relative_value", { tickers: ["AAA"], metric: "Dividend Yield", dimension: "sector", peers: "mean" })).data;
+  assert.deepEqual([site.asked.at(-1)!.q.dimension, site.asked.at(-1)!.q.aggregation, mean.cheaper_when], ["sector", "mean", "higher"]);
+  assert.match((await call("relative_value", { tickers: Array.from({ length: 11 }, (_, i) => `T${i}`), metric: "x" })).error!, /at most 10 tickers a call/);
+});
+
+test("metric_cross_section and cohort_backtest: metrics across the workbook on a day, and a group's returns after a day", async () => {
+  site.asked.length = 0;
+  const one = (await call("metric_cross_section", { metrics: ["P/FFO FY2"] })).data;
+  assert.deepEqual(site.asked[0], { path: "/api/metric/P%2FFFO%20FY2/latest", q: {} });
+  assert.deepEqual([one.metrics, one.names, "as_of" in one], [[{ metric: "P/FFO FY2", cheaper_when: "lower" }], 3, false]);
+  assert.deepEqual(one.rows[0], { ticker: "AAA", name: "Alpha Realty", subindustry: "Office REITs", "P/FFO FY2": 10.1235 });
+  assert.deepEqual(one.no_values, ["HELD"]);
+  const three = (await call("metric_cross_section", { metrics: ["P/FFO FY2", "Dividend Yield", "close"], date: "2026-12-01", avg_days: 5, tickers: ["bbb", "OFF"] })).data;
+  assert.deepEqual(site.asked[1], { path: "/api/scatter", q: { x: "P/FFO FY2", y: "Dividend Yield", z: "close", date: "2026-12-01", avgDays: "5" } });
+  assert.deepEqual([three.as_of, three.averaged_over_days, three.rows, three.not_in_workbook], ["2026-11-30", 5, [{ ticker: "BBB", name: "Beta Office Trust", subindustry: "Office REITs", "P/FFO FY2": 20, "Dividend Yield": 6, close: 2 }], ["OFF"]]);
+  const two = (await call("metric_cross_section", { metrics: ["P/FFO FY2", "Dividend Yield"], basket: "My Office" })).data;
+  assert.deepEqual([site.asked[2].q, two.rows.map((x: { ticker: string }) => x.ticker), Object.keys(two.rows[0])], [{ x: "P/FFO FY2", y: "Dividend Yield" }, ["AAA", "BBB"], ["ticker", "name", "subindustry", "P/FFO FY2", "Dividend Yield"]]);
+  assert.match((await call("metric_cross_section", { metrics: ["close"], tickers: ["AAA"], basket: "My Office" })).error!, /tickers or a basket, not both/);
+
+  site.asked.length = 0;
+  const b = (await call("cohort_backtest", { tickers: ["aaa", "BBB", "OFF"], horizons: [126, 21, 126] })).data;
+  assert.deepEqual(site.asked[0], { path: "/api/cohort-backtest", q: { tickers: ["AAA", "BBB", "OFF"], horizons: [21, 126] } });
+  assert.deepEqual([b.start_date, b.group, b.workbook_names, b.horizons.map((h: { trading_days: number }) => h.trading_days)], ["2025-12-22", { asked: 3, with_prices: 2 }, 4, [21, 126]]);
+  assert.deepEqual(b.horizons[0], {
+    trading_days: 21, group: { n: 2, mean_pct: 12.35, median_pct: 6.173, rose_pct: 50, best_pct: 20, worst_pct: -10 },
+    workbook: { n: 4, mean_pct: 5, median_pct: 2.5, rose_pct: 50 }, edge: { mean_pct: 7.35, median_pct: 3.67, rose_pct_points: 0 },
+  }, "log returns as percent; no histogram");
+  assert.equal((await call("cohort_backtest", { basket: "My Office", start_date: "2025-06-02" })).data.start_date, "2025-06-02");
+  assert.deepEqual(site.asked[1].q, { tickers: ["AAA", "BBB"], horizons: [63, 126, 252], startDate: "2025-06-02" });
+  assert.match((await call("cohort_backtest", { tickers: ["AAA"], start_date: "2030-01-01" })).error!, /startDate 2030-01-01 not in date series/);
+  assert.match((await call("cohort_backtest", {})).error!, /give the group: tickers or a saved basket/);
+});
+
+test("seasonality and macro_series: a name's months and windows, and the site's macro series", async () => {
+  site.asked.length = 0;
+  const s = (await call("seasonality", { tickers: ["aaa", "HELD", "OFF"], windows: 2, min_days: 40, max_days: 10 })).data;
+  assert.deepEqual(site.asked.map((x) => [x.path, x.q]), [["/api/performance/monthly-seasonality", {}], ["/api/performance/seasonal-patterns", { minYears: "5", minDays: "10", maxDays: "40", top: "2" }]]);
+  assert.deepEqual([Object.keys(s.names), s.no_price_history, s.names.AAA.years], [["AAA"], ["HELD", "OFF"], 12]);
+  assert.deepEqual([Object.keys(s.names.AAA.months).length, s.names.AAA.months.Jan, s.names.AAA.months.Dec.avg_pct], [12, { avg_pct: 1.23, median_pct: 0.9, rose_pct: 58.3, vs_peers_pct: -0.4 }, 12.2]);
+  assert.deepEqual(s.names.AAA.bullish_windows, [
+    { from: "Jul 1", to: "Jul 20", days: 20, avg_pct: 3.5, median_pct: 1.75, went_that_way_pct: 83.3, years: 12, t: 3.89 },
+    { from: "Oct 3", to: "Oct 22", days: 20, avg_pct: 2.5, median_pct: 1.25, went_that_way_pct: 83.3, years: 12, t: 2.78 },
+  ], "as many windows as asked for");
+  assert.equal(s.names.AAA.bearish_windows[0].avg_pct, -2.1);
+  site.asked.length = 0;
+  const months = (await call("seasonality", { tickers: ["AAA"], windows: 0 })).data;
+  assert.deepEqual([site.asked.length, "bullish_windows" in months.names.AAA], [1, false], "months only: the window scan isn't run");
+  assert.match((await call("seasonality", { tickers: Array.from({ length: 11 }, (_, i) => `T${i}`) })).error!, /at most 10 tickers a call/);
+
+  const cat = (await call("macro_series", {})).data;
+  assert.deepEqual([cat.series, cat.of, cat.catalog[1]], [3, 3, { id: "SPREAD_10Y_2Y", label: "10Y-2Y Spread", category: "Spreads", unit: "%", prints: null, newest: "2026-12-22", computed_spread: true }]);
+  assert.deepEqual((await call("macro_series", { search: "inflation" })).data.catalog.map((x: { id: string }) => x.id), ["CPIAUCSL"]);
+  site.asked.length = 0;
+  const m = (await call("macro_series", { ids: ["dgs10", "EMPTY", "NOPE", "DGS10"], every: "month", lookback_years: 1 })).data;
+  assert.deepEqual(site.asked[0], { path: "/api/macro/series", q: { ids: "DGS10,EMPTY,NOPE" } });
+  assert.deepEqual(m.series.DGS10, {
+    label: "10-Year Treasury Yield", unit: "%", as_of: "2024-02-29", value: 4.43, in_own_history: { lookback_years: 1, days: 44, from: "2024-01-01", pct: 98.9, median: 4.215, low: 4, high: 4.43 },
+    history: { every: "month", dates: ["2024-01-31", "2024-02-29"], values: [4.22, 4.43] },
+  });
+  assert.deepEqual([m.series.EMPTY, m.unknown_ids], [{ label: "Not fetched yet", note: "no readings on the site yet" }, ["NOPE"]]);
+});
+
+test("yield_sensitivity, rs_ratings and liquidity", async () => {
+  const y = (await call("yield_sensitivity", { tickers: ["aaa", "OFF"] })).data;
+  assert.deepEqual([y.data_through, y.names, y.not_covered], ["2026-12-22", 1, ["OFF"]]);
+  assert.deepEqual(y.rows, [{ ticker: "AAA", group: "Office REITs", days: 3000, vs_2y: -0.1, vs_5y: -0.2, vs_10y: -0.312, vs_spread: -0.05, vs_spread_1y: 0.1, vs_spread_3y: 0.02, beta_to_spread: -0.01, spread_significant: false, rank_by_spread: 2 }]);
+  const all = (await call("yield_sensitivity", { top: 1 })).data;
+  assert.deepEqual([all.names, all.shown, all.rows[0].ticker, all.rows[0].vs_spread_3y], [2, 1, "BBB", null]);
+  assert.deepEqual((await call("yield_sensitivity", { groups: true })).data.groups, [{ group: "Office REITs", names: 2, vs_2y: -0.0061, vs_5y: -0.0315, vs_10y: -0.0613, vs_spread: 0.0555 }]);
+
+  assert.deepEqual((await call("rs_ratings", { tickers: ["bbb", "AAA", "OFF"] })).data, { frame: "daily", as_of: "2026-12-23", names_rated: 4, ratings: { AAA: 91, BBB: 40 }, not_rated: ["OFF"] });
+  assert.deepEqual((await call("rs_ratings", { tickers: ["BBB", "AAA"], min_rating: 80 })).data.ratings, { AAA: 91 });
+  const strong = (await call("rs_ratings", { min_rating: 90, frame: "weekly", top: 2 })).data;
+  assert.deepEqual([strong.frame, strong.found, strong.shown, Object.entries(strong.ratings)], ["weekly", 3, 2, [["ZZZ", 99], ["AAA", 91]]], "strongest first, a tie by name");
+  assert.match((await call("rs_ratings", { frame: "monthly", min_rating: 1 })).data.note, /no ratings yet/);
+  assert.match((await call("rs_ratings", {})).error!, /give tickers, or min_rating/);
+
+  site.asked.length = 0;
+  const l = (await call("liquidity", { tickers: ["aaa", "CCC", "OFF"], window_days: 30 })).data;
+  assert.deepEqual(site.asked[0], { path: "/api/liquidity/adv", q: { tickers: ["AAA", "CCC", "OFF"], window: 30 } });
+  assert.deepEqual([l.window_days, l.names, l.no_reading], [30, { AAA: { median_usd_mm: 100.5, mean_usd_mm: 123.5, thin_day_usd_mm: 80, shares_mm: 1.5, last_close: 70.1235, currency: "USD", days: 90, as_of: "2026-12-23" } }, ["CCC: stopped trading (last bar 2025-01-03)", "OFF: no volume history"]]);
+  assert.deepEqual(Object.keys((await call("liquidity", { book: true })).data.names), ["AAA", "BBB"], "the Book's longs and shorts");
+  assert.deepEqual(site.asked.at(-1)!.q, { tickers: ["AAA", "BBB"], window: 90 });
+  assert.deepEqual(Object.keys((await call("liquidity", { basket: "Scratch" })).data.names), ["AAA"]);
+  assert.match((await call("liquidity", { tickers: ["AAA"], book: true })).error!, /give one of: tickers, basket, or book: true/);
+  assert.match((await call("liquidity", { tickers: Array.from({ length: 101 }, (_, i) => `T${i}`) })).error!, /at most 100 tickers a call/);
 });
 
 test("book, saved_lists and list_nightly_scans read what the person saved", async () => {

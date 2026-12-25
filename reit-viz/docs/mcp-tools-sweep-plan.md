@@ -1,7 +1,7 @@
 # The MCP connector: tools still to add, page by page
 
 A sweep of every page of the app on 2026-12-24, to list the read and write tools the connector
-(`mcp-connector.md`) should still get. Batch 1 is built (§6); the rest is a plan.
+(`mcp-connector.md`) should still get. Batches 1 and 2 are built (§6); the rest is a plan.
 
 ## 1. How the sweep was done
 
@@ -22,18 +22,17 @@ site's own page would, and is named on the consent page.
 |---|---|---|
 | `condition_history` ✅ | `condition-history-actions.getConditionHistory` | what a set of tests did before on a name or a ratio |
 | `pairs_screen` ✅ | `POST /api/pairs-screen` | every pair of a group: stretch, correlation, cointegration, half-life |
-| `metric_pair` | `GET /api/pairs` | one pair on any metric: the ratio's history and statistics |
-| `relative_value` | `POST /api/rv-verdict-batch`, `GET /api/peer-relative` | a name against its peers on a metric, with the page's verdict |
-| `metric_cross_section` | `GET /api/scatter`, `/api/metric/:metric/latest` | one or two metrics across the workbook on a day |
-| `factor_backtest` | `POST /api/cohort-backtest`, `GET /api/scatter-backtest` | how sorting on a metric did afterwards |
-| `formula_series` | `POST /api/formula` | a formula of stored series, as the formula builder computes it |
-| `seasonality` | `/api/performance/seasonal-patterns`, `monthly-seasonality`, `seasonal-path` | a name's calendar patterns |
-| `event_returns` | `/api/performance/event-returns` | returns around earnings and other dated events |
-| `macro_series` | `/api/macro/catalog`, `/api/macro/series` | the macro series the site holds |
-| `macro_regimes` | `/api/performance/regimes` | how names did in each macro regime |
-| `yield_sensitivity` | `/api/yc/*` | sensitivity to rates and the curve (yield correlation) |
-| `rs_ratings` | `/api/rs-ratings` | relative-strength ratings |
-| `liquidity` | `POST /api/liquidity/adv` | dollar ADV, for sizing |
+| `metric_pair` ✅ | `GET /api/pairs` | one pair on any metric: the ratio's history and statistics |
+| `relative_value` ✅ | `GET /api/peer-relative` | a name against its peers on a metric (the verdict: §4) |
+| `metric_cross_section` ✅ | `GET /api/scatter`, `/api/metric/:metric/latest` | up to three metrics across the workbook on a day |
+| `cohort_backtest` ✅ | `POST /api/cohort-backtest` | how a group did after a start day (sorting on a metric: §4) |
+| `formula_series` ✅ | `POST /api/formula` | a formula of stored series, as the formula builder computes it |
+| `seasonality` ✅ | `/api/performance/seasonal-patterns`, `monthly-seasonality` | a name's calendar patterns |
+| `macro_series` ✅ | `/api/macro/catalog`, `/api/macro/series` | the macro series the site holds |
+| `macro_regimes` | `/api/performance/regimes` | how names did in each macro regime (its `spec` needs a design: which driver, which states) |
+| `yield_sensitivity` ✅ | `/api/yc/curve-ranking`, `/api/yc/sector-heatmap` | sensitivity to rates and the curve |
+| `rs_ratings` ✅ | `/api/rs-ratings` | relative-strength ratings |
+| `liquidity` ✅ | `POST /api/liquidity/adv` | dollar ADV, for sizing |
 | `basket_index` | `POST /api/basket/series`, `/weights`, `/coverage` | a saved list as an index: its series, weights and coverage |
 | `harsi_setup` | `POST /api/harsi-setup` | the HARSI setup reading |
 | `setups_log` | `/api/setups-log` | the logged month-end setups and their record |
@@ -75,6 +74,13 @@ These pages compute in the browser or its workers, so there is no route to wrap:
   exist; it needs one route that runs an adapter without saving a screen.
 - Weekly Ranks, Pair Rank, Rank Matrix, Correlation, PCA, Similar Setups, Analogs, Sigma Snapshot, Price Action and
   the walls.
+- **Found while building batch 2** (the route is there, but doesn't answer what its page shows):
+  - *The relative-value verdict* (Attractive / Neutral / Expensive). `/api/rv-verdict-batch` is a stub that answers an
+    empty list; the page computes it in the browser (`client/src/lib/rvVerdict.ts`, pure). The route needs that maths.
+  - *Returns around events.* `/api/performance/event-returns` reads `events.json` as a list of dates per name, but the
+    file holds `{ earnings: [...], ex_dividend: [...] }` per name, so every name answers zero events; the page reads
+    the events itself. The route needs to read the file's shape before a tool wraps it.
+  - *Sorting on a metric* (quintiles, IC). `/api/scatter-backtest` only samples; the page computes the statistics.
 - **Pausing one alert**: the alert engine has no pause (a column, the checker skipping it, a control on the Alerts
   page), then a tool.
 
@@ -91,6 +97,7 @@ devices; the connector's own grants. Each is either a secret, a way to break the
      copy in the alert app.
    - `save_nightly_scan` and `create_alerts` leave out the names a valuation scan couldn't check, as the Scanner's
      dialog does.
-2. The valuation and performance read tools (`metric_pair` to `liquidity` in §2).
+2. **Done (2026-12-25):** ten valuation and performance read tools (`metric_pair` to `liquidity` in §2).
+   `macro_regimes` waits for a design of its spec; the verdict, event returns and metric sorting moved to §4.
 3. The remaining write tools (§3).
 4. `run_screen`, then the Research runner page by page.
