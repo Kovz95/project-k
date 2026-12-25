@@ -281,6 +281,12 @@ shared list for portfolios and baskets". This is the plan only: nothing in it is
     restores it into a throwaway database on the same Postgres, counts rows, and drops it. It prints counts only.
 - **No webhooks in the browser.** `listPortfolios` returns `webhookSet` in place of the webhook. The edit dialog sets a new
   one or keeps the old. The test send stays server-side, as it is.
+- **The Discord pages too** (2026-12-25, asked for after L4). Custom and ticker channels reach the browser with
+  `webhookSet`, and the hourly, daily, weekly and monthly channels with `configured`, never the URL
+  (`server/stockAlerts/discordView.ts`).
+  - The timeframe form no longer fills in the stored webhook; a new one is pasted into a hidden field.
+  - A custom or ticker edit left blank keeps the stored webhook, and every write takes only a Discord webhook URL.
+  - `what=portfolios` checks the six Discord reads with `listPortfolios`.
 
 ### L1. One list in viz
 

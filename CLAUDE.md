@@ -415,7 +415,11 @@ first line still names the Next file they came from. How it fits together:
   (`viz/discord-delivery/`, `vizActions/discord-delivery-actions.ts`), two
   switches (alerts, job status) that the shell shows above every `/discord*`
   page, plus an "alerts off" note on the sidebar's Discord heading; the worker
-  reads them before each send (`stockalert/discord/delivery.go`).
+  reads them before each send (`stockalert/discord/delivery.go`). **No webhook reaches the browser** (2026-12-25):
+  the Discord pages' custom, ticker and timeframe channels say only whether one is set (`webhookSet`, `configured`;
+  `server/stockAlerts/discordView.ts`), as portfolios and lists do. A blank field on an edit keeps the stored webhook,
+  a write takes only a Discord webhook URL, and `verify-prod.yml what=portfolios` checks all of them. Tests:
+  `discord-webhooks`.
 - **Time zone** (`reit-viz/docs/time-zone-plan.md`, §12 = the whole app): every time in viz, not only this section, is
   shown in the zone picked in the top bar (default: the device's). `useTimeZone()` (`client/src/lib/timeZone.ts`) gives
   it, and only `client/src/lib/timeFormat.ts` formats a date or time (`formatMoment` for a "saved" or "ran" stamp): a
