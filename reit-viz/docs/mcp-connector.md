@@ -424,6 +424,20 @@ With `viz:write`:
 - An answer over 100,000 characters is refused with a note to ask for less (Claude takes about 150,000).
 - A tool call has 240 seconds on Claude's side; the loopback call gives up at 200.
 
+- **A chart saved to open** (`save_chart`, `list_charts`, `delete_chart`; `mcp-full-app-plan.md` A1). The chart is
+  one of Charts' own saved charts (the My Charts menu, `/api/custom-charts`), never a workspace: opening a workspace
+  reloads the app with every page it doesn't carry at its defaults.
+  - Its state is built in the Nightly Screens' worker (`research-chart-state` → `client/src/lib/savedChart.ts`):
+    a view's layout (`lib/chartViewLayout.ts`), each indicator read by Open in Charts' rule
+    (`viz/condition-indicators.ts`) and put on the price pane by the hand-off's apply (`lib/handoffApply.ts`, the
+    loop `ChartArea` runs). The server's own thread reads only its defaults (`lib/savedChartDefaults.ts`).
+  - Before the worker is asked, the tool loads the name's bars at the chart's bar size (`barsOn`) and has the
+    engine compute each call on the bars it will be drawn on (`…_weekly` on weekly bars). A call the engine
+    refuses, a test in place of a call, and a valuation as a line are refused, and nothing is saved.
+  - A chart of that name is kept unless `replace: true` (Charts' own `/update`, the name as it was).
+    `delete_chart` deletes one chart, by id or exact name.
+  - `list_charts` reads each chart from the state Charts saved (`savedChartSummary`): a chart made by hand too.
+
 A new tool that changes something goes behind `viz:write` (registered with `writes`, so it is left out without the
 scope and can't be a job), and the consent page (`consentPage`) has to name what it does: the box is the person's
 whole say in it.

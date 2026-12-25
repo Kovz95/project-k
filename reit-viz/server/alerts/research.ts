@@ -143,8 +143,16 @@ const oscillators: ResearchRun = async (spec) => {
   return { rows, asked: (spec.list as any[]).length };
 };
 
+// ── A saved chart's state (Charts › My Charts): lib/savedChart buildSavedChart, which lays out the panes as a view
+// does, reads each indicator by Open in Charts' rule and puts it on the price pane by the hand-off's apply. Not a
+// backtest: it is here because those are the page's own modules, and this is the thread that runs them. Nothing is
+// read from the site and nothing is saved here: the connector's save_chart posts the state it gets back.
+// spec: lib/savedChart SavedChartSpec.
+const chartState: ResearchRun = async (spec) => (await import("@/lib/savedChart")).buildSavedChart(spec);
+
 export const RESEARCH: Record<string, ResearchRun> = {
   "research-ma-cross": maCross,
   "research-rsi-regime": rsiRegime,
   "research-oscillators": oscillators,
+  "research-chart-state": chartState,
 };
