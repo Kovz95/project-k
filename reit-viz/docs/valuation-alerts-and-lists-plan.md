@@ -597,15 +597,17 @@ routed (Discord, the Inbox's portfolio rules) and picked like a list's.
   list picker offers them folded. In-App Channels folds the ones without a rule.
 - **Check.** The checker: the server builds them, the Lists page and the picker fold them, and the server's kinds and
   counts equal the browser's (Direction Ranks' picker), tags aside. `what=lists` prints the auto counts on both sides.
+- **Live (PR #198, 2026-12-25 21:18 UTC).**
 
-- The portfolio-only code paths go, and the docs are updated.
+**Still open:** your call on the one imported list renamed "… (portfolio)" (L-D: merge or keep both, on the Lists
+page), and a look at the first real fiscal-year rolls in late January (`GET /api/valuation-inputs`: `lastRun.ahead`).
 
 ## 5. Order
 
 1. **L0.** It protects what L2 and L3 rewrite.
 2. **V1 → V2 → V3**, one PR each. Each is deployed and checked before the next. Nothing is migrated, and no decision but
    V-A to V-C is needed.
-3. **L1 → L2 → L3 → L4 → L5.** L3 waits for your merges (L-D).
+3. **L1 → L2 → L3 → L4 → L5.** The import (L3) ran first; "Lists that look the same" (L-D) is reviewed after it.
 4. **V4.**
 
 ## 6. What can go wrong
