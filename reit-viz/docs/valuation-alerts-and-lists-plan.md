@@ -408,6 +408,22 @@ shared list for portfolios and baskets". This is the plan only: nothing in it is
 - **Nothing that names a portfolio breaks.** Inbox `portfolio` rules, Direction Ranks groups and nightly scan alerts name
   portfolio ids, and the import keeps them.
 
+**Run on prod (2026-12-25 04:49 UTC, `verify-prod.yml what=lists action=import`).** Before it: L2–L4 live since 04:29
+(#169), a backup taken at 04:04, and the dry run (`action=import-dry`), whose counts matched the import's.
+- 3 portfolios with 97 holdings, 0 pairs and 3 webhooks.
+  - Holdings: 91 in viz's spelling, 5 in Charts' spelling, 1 with no listing anywhere. That one stays in viz's list; the copy
+    leaves it out, as it leaves out any member without a listing.
+  - 1 portfolio took a name a basket already had, so it is "… (portfolio)". The two are side by side for the user to
+    decide (L-D).
+- The alert app adopted all 3: none were missing or already adopted, and no alert-owned portfolio is left, so the old
+  writes are refused.
+- After it:
+  - viz has 7 saved lists (241 names, 3 with Discord on);
+  - the copy holds 10 lists (with the Book's 3) and 245 members, with all 3 webhooks kept and nothing refused;
+  - `listPortfolios` answers 10 portfolios, 3 with a webhook set and no webhook URL.
+- To undo: set those rows' `source` back to `alert`, turn the `portfolio_writes` switch off, and remove the 3 lists from
+  viz (their ids are the portfolios'). Or restore the 04:04 dump.
+
 ### L4. One picker
 
 **As built (2026-12-24).**
