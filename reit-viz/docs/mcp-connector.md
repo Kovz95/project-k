@@ -111,6 +111,16 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `rs_ratings` | `/api/rs-ratings` | the 1–99 relative-strength rating of names in the global universe |
 | `liquidity` | `/api/liquidity/adv` | trailing dollar volume (median, mean, a thin day) for sizing |
 | `list_nightly_scans` | `/api/alerts` | the Nightly Screens: on or off, last run, hits |
+| `nightly_hits` | `/api/alerts/hits`, `/api/alerts` | what the Nightly Screens found, run by run, with the Inbox's own filters; marks nothing read |
+| `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
+| `alert_history` | `audit-actions.getDashboardStatsFromServer`, `getTriggerCountByDayFromServer`, `getAlertHistory`, `alert-actions.getTopTriggeredAlerts`, `alert-history-actions.getTriggerHistoryByTicker` | the dashboard's counts and fires a day, a stock's fires, an alert's checks |
+| `alert_monitoring` | `scheduler-actions.getSchedulerStatus`, `getExchangeSchedule`, `audit-actions.getPerformanceMetrics`, `getFailedPriceData`, `getAuditLog` | whether the checker ran: the scheduler's state, the checks and their errors, the alerts whose prices failed, each exchange's last run |
+| `setups_log` | `/api/setups-log`, `/api/setups-log/:id/entries` | the Setups logs, and one month-end's ranking and calls by horizon as the model wrote them |
+| `vs_models` | `/api/vs-models/state`, `/api/prefs/:key` (the job's nightly store and your rankings) | the nightly job, and a ranking's newest reading by the models beside your own order |
+| `harsi_setup` | `/api/harsi-setup` | your HARSI pullback read on stocks and pairs: which of the four parts are met, each side |
+| `tags` | `/api/ticker-labels`, `/api/classification-overrides` | your tag columns and their values, the names carrying one, a name's tags and classification changes |
+| `listings` | `scheduler-actions.listExchangeHours`, `stock-database-actions.countSymbolsByFilters`, `getSymbolsByFilters`, `getIndustryFilterOptions` | the alert database's exchanges, and its listings counted or named under the Stock Database page's filters |
+| `data_health` | `/api/data/status`, `/api/source-health`, `/api/series-audit`, `/api/price-sources` | how fresh and whole the data is: the workbook, the outside sources, the series that stopped, the price check |
 | `start_job`, `job_status`, `job_result` | `server/mcp/jobs.ts` | a read tool run in the background, its state, and its answer in pages |
 
 With `viz:write`:
@@ -137,6 +147,17 @@ With `viz:write`:
   answer as the map itself, so `list_names`, `valuation_snapshot` and `screen`'s workbook filter grouped by the
   workbook's raw classification while the routes behind `relative_value`, `metric_cross_section` and
   `yield_sensitivity` applied the overrides. A route that doesn't answer the map is now an error.
+- Batch 4's reads of the alert engine (2026-12-25) use the actions that throw, never the dashboard's own wrappers
+  (`dashboard-actions`), which answer zeros when the engine is down: a count of 0 fires has to mean none fired. An
+  action that answers `{ error }` beside an empty result (`countSymbolsByFilters`) is an error too.
+- `alert_monitoring` and `listings` call only read actions: starting, stopping and running the scheduler, and deleting
+  a ticker, stay off (§6). `nightly_hits` reads `/api/alerts/hits` and never the route that marks hits read.
+- `vs_models` reads the job's own stores by its key rule (`server/vsModels` `modeKey`: one a data mode, Bloomberg's
+  without a suffix) and normalises them with the page's modules (`lib/vsModels`, `lib/rankingsModel`).
+- `setups_log` answers an entry as logged. The forward record (how the calls did) is scored on the page from prices
+  (`lib/setupsLog` `setupsLogRecord`): not in the tool yet.
+- `basket_index` posts a saved list's own scheme (weighting, custom weights, vol look-back, rebalance) to both routes,
+  as the basket charts do; names given without a list are weighted equally.
 - `metric_cross_section` asks `/api/scatter` for one metric too (both axes), because `/api/metric/:metric/latest`
   doesn't say which day it read. Both routes carry a value forward inside its freshness window, so each value's own
   day comes from `/api/batch-trailing` (one day back, `end` = the day read) and a row dates the older ones.

@@ -9,6 +9,8 @@ import { normalizePair, type ListPair } from "@shared/lists";
 import { monthNumber, weekNumber } from "@shared/periodBars";
 import { verdictHorizon } from "@shared/signalStats";
 import { computePeerDelta } from "@/lib/computePeerDelta";
+import { normalizeBlob } from "@/lib/rankingsModel";
+import { normalizeRunsBlob } from "@/lib/vsModels";
 import { planeBacktest, PLANE_BT_Q, type PlaneBacktestData } from "@/lib/planeBacktest";
 import { appendLog, diffBook, normalizeLog, seedLog, type BookLogEntry, type HistBook, type HistPosition } from "@/lib/bookHistory";
 import type { Api, ApiAnswer, Ctx, OwnHistory, ToolDef, ToolDeps } from "./tools";
@@ -1162,6 +1164,457 @@ export function siteReadTools(k: Kit): void {
         last_run: a.lastRunAt ?? null, last_status: a.lastStatus ?? null, last_hits: a.lastHitCount ?? null, unread_hits: a.unread ?? 0, data_mode: a.dataMode,
       })),
       running: !!r.run?.running, next_run: r.run?.nextScheduledAt ?? null,
+    };
+  }));
+
+  // ── Batch 4 (docs/mcp-tools-sweep-plan.md §2): a saved list as an index, what the nightly screens and the alerts
+  //    found, whether the checker ran, the logged setups, Weekly Ranks against the models, the HARSI setup, tags,
+  //    the alert database's listings and how whole the data is ──
+
+  /** A moment from an alert action (a Date after the wire) or a route (a string), as an ISO string. */
+  const iso = (v: unknown): string | null => (v instanceof Date ? (Number.isNaN(v.getTime()) ? null : v.toISOString()) : typeof v === "string" && v ? v : null);
+  const same = (x: unknown, y: string) => String(x ?? "").trim().toLowerCase() === y.trim().toLowerCase();
+  const DAY_ARG = z.string().regex(DAY);
+
+  tool("basket_index", {
+    title: "A list as an index",
+    description: [
+      "A saved list (or the names given) as one index, as the site's basket charts draw it: its level now, where that stands in its own history, today's weights (the largest first), the last time they were set, and which names it could price.",
+      "`list` is a saved list's name (saved_lists has them) and reads with its own weighting and rebalance; `tickers` are weighted equally. `every` adds the index's history, one value a period; `as_of` reads the holdings as they stood on an earlier day.",
+      "With `metric` (a name from list_metrics) it answers the members' weighted average of that series instead, in the site's units: only workbook names carry one.",
+    ].join(" "),
+    inputSchema: {
+      list: z.string().max(120).optional(), tickers: z.array(z.string()).min(1).max(1000).optional(), metric: z.string().max(80).optional(),
+      as_of: DAY_ARG.optional(), every: EVERY.default("month"), lookback_years: YEARS, top: z.number().int().min(1).max(500).default(25),
+    },
+    annotations: { ...READ_ONLY, title: "A list as an index" },
+  }, (async (a: { list?: string; tickers?: string[]; metric?: string; as_of?: string; every: "none" | "week" | "month"; lookback_years: number; top: number }, ctx: Ctx) => {
+    if (!!a.list === !!a.tickers?.length) throw new Error("give a saved list's name or tickers, one of the two");
+    const wait = ctx.big ? JOB_CALL_MS : undefined;
+    let name = "the names given", spec: Record<string, unknown>;
+    if (a.list) {
+      const all = (need(await api.get("/api/baskets"), "the saved lists")?.baskets ?? []) as Record<string, any>[];
+      const b = all.find((x) => same(x.name, a.list!));
+      if (!b) throw new Error(`no saved list named "${a.list}" (there are: ${all.map((x) => x.name).slice(0, 30).join(", ") || "none"})`);
+      name = b.name;
+      // What the basket charts post: the list's own scheme (server/routes.ts basketSpecOf).
+      spec = { tickers: ((b.tickers ?? []) as string[]).map(upper), weighting: b.weighting, customWeights: b.customWeights, volLookback: b.volLookback, rebalance: b.rebalance };
+    } else spec = { tickers: tickersOf(a.tickers!, 100, ctx), weighting: "equal" };
+    const metric = a.metric?.trim();
+    const s = need(await api.post("/api/basket/series", { basket: spec, ...(metric ? { metric } : {}) }, wait), "the index") as { closes?: number[]; priceDates?: string[]; coverage?: Record<string, any> | null };
+    const u = metric ? (await unitsOf([metric]))(metric) : 1;
+    const pts: Pt[] = [];
+    (s.priceDates ?? []).forEach((time, i) => { const v = s.closes?.[i]; if (typeof v === "number" && Number.isFinite(v)) pts.push({ time, value: v * u }); });
+    const cover = (c: Record<string, any> | null | undefined) => (c ? {
+      asked: c.requested, from_workbook: c.workbook, from_price_store: (c.yahoo ?? []).length,
+      ...(c.unpriced?.length ? { no_prices: c.unpriced } : {}), ...(c.pending?.length ? { still_loading: c.pending } : {}), ...(c.weightNote ? { note: c.weightNote } : {}),
+    } : undefined);
+    const head = { list: name, names: (spec.tickers as string[]).length, ...(metric ? { metric } : {}) };
+    if (!pts.length) return { ...head, note: metric ? `no member carries "${metric}"` : "none of these names has prices", coverage: cover(s.coverage) };
+    const last = pts[pts.length - 1];
+    const hist = a.every === "none" ? null : lastOfEach(recent(pts, a.lookback_years), a.every);
+    const out: Record<string, unknown> = { ...head, as_of: last.time, value: round(last.value), in_own_history: standing(pts, a.lookback_years) };
+    if (!metric) {
+      type W = { date: string; weights: Record<string, number> };
+      const w = need(await api.post("/api/basket/weights", { basket: spec, ...(a.as_of ? { asOf: a.as_of } : {}) }, wait), "the weights") as {
+        weighting?: string; rebalance?: string; latest: W | null; holdings: W | null; point: { date: string; reason: string } | null; coverage?: Record<string, any> | null;
+      };
+      const held = a.as_of ? w.holdings : w.latest;
+      const rows = Object.entries(held?.weights ?? {}).filter(([, v]) => Number.isFinite(v)).sort((x, y) => y[1] - x[1]);
+      Object.assign(out, {
+        weighting: w.weighting ?? null, rebalance: w.rebalance ?? null,
+        weights: held ? { on: held.date, held: rows.length, shown: Math.min(rows.length, a.top), rows: rows.slice(0, a.top).map(([ticker, v]) => ({ ticker, weight_pct: round(v * 100, 4) })) } : null,
+        weights_last_set: w.point ? { on: w.point.date, why: w.point.reason } : null,
+        coverage: cover(w.coverage ?? s.coverage),
+      });
+    }
+    if (hist) out.history = { every: a.every, dates: hist.map((p) => p.time), values: hist.map((p) => round(p.value)) };
+    return out;
+  }));
+
+  tool("nightly_hits", {
+    title: "What the nightly screens found",
+    description: "The names the Nightly Screens found, newest run first: the screen, the run, the stock or pair, what it found (a label, the way it points, the event's day, the supporting numbers) and whether it has been read. `screen` narrows to one screen (a name or id from list_nightly_scans); `unread_only`, `direction` and `search` (a ticker) narrow further. Reading here marks nothing read.",
+    inputSchema: {
+      screen: z.string().max(120).optional(), unread_only: z.boolean().default(false), direction: z.enum(["any", "long", "short"]).default("any"),
+      search: z.string().max(40).optional(), limit: z.number().int().min(1).max(500).default(100),
+    },
+    annotations: { ...READ_ONLY, title: "What the nightly screens found" },
+  }, (async (a: { screen?: string; unread_only: boolean; direction: "any" | "long" | "short"; search?: string; limit: number }) => {
+    let alertId: number | undefined;
+    if (a.screen) {
+      const screens = (need(await api.get("/api/alerts"), "the nightly screens").alerts ?? []) as { id: number; name: string }[];
+      const hit = screens.find((x) => String(x.id) === a.screen!.trim()) ?? screens.find((x) => same(x.name, a.screen!));
+      if (!hit) throw new Error(`no nightly screen "${a.screen}" (there are: ${screens.map((x) => x.name).slice(0, 30).join(", ") || "none"})`);
+      alertId = hit.id;
+    }
+    const r = need(await api.get(`/api/alerts/hits?${query({ limit: a.limit, alertId, unread: a.unread_only ? 1 : undefined, dir: a.direction === "any" ? undefined : a.direction, q: a.search?.trim() })}`), "the nightly hits") as { hits?: Record<string, any>[]; total?: number };
+    const hits = r.hits ?? [];
+    return {
+      total: r.total ?? hits.length, shown: hits.length,
+      hits: hits.map((h) => ({
+        id: h.id, screen: h.alertName, page: h.screenId, run_at: h.runAt, on: h.subject, found: h.label,
+        ...(h.direction === 1 ? { points: "up" } : h.direction === -1 ? { points: "down" } : {}), ...(h.date ? { date: h.date } : {}), ...(h.detail ? { detail: h.detail } : {}), read: !!h.readAt,
+      })),
+    };
+  }));
+
+  type AuditRow = { timestamp?: unknown; alertId: string; alertName: string; ticker: string; timeframe: string; alertTriggered: boolean; triggerReason: string; errorMessage: string; priceDataPulled: boolean; conditionsEvaluated: boolean };
+  const auditRow = (r: AuditRow) => ({
+    at: iso(r.timestamp), alert_id: r.alertId, alert: r.alertName || undefined, ticker: r.ticker, timeframe: r.timeframe, fired: !!r.alertTriggered,
+    ...(r.triggerReason ? { why: r.triggerReason } : {}), ...(r.priceDataPulled === false ? { no_prices: true } : {}), ...(r.errorMessage ? { error: r.errorMessage } : {}),
+  });
+  type Split = { hourly?: number; daily?: number; weekly?: number; monthly?: number } | undefined;
+
+  tool("alert_history", {
+    title: "Which alerts fired",
+    description: [
+      "The alert engine's record of what fired. Without a ticker or an alert: the Alerts dashboard's counts (active alerts, fired today and in the last 7 days, each by timeframe), the fires a day over `days`, and the alerts that fired most in the last 30 days.",
+      "With `ticker`: that stock's fires, newest first (`all_checks: true` adds the checks that didn't fire; `days` looks back that far, all of it unless said). With `alert_id` (list_alerts has them): that alert's checks.",
+      "Times are UTC. `time_zone` (an IANA name such as Europe/London) says where \"today\" starts, UTC unless given.",
+    ].join(" "),
+    inputSchema: {
+      ticker: z.string().max(40).optional(), alert_id: z.string().max(80).optional(), all_checks: z.boolean().default(false),
+      days: z.number().int().min(1).max(90).optional(), limit: z.number().int().min(1).max(500).default(50), time_zone: z.string().max(60).optional(),
+    },
+    annotations: { ...READ_ONLY, title: "Which alerts fired" },
+  }, (async (a: { ticker?: string; alert_id?: string; all_checks: boolean; days?: number; limit: number; time_zone?: string }, ctx: Ctx) => {
+    if (a.ticker && a.alert_id) throw new Error("give a ticker or an alert_id, not both");
+    if (a.alert_id) {
+      const rows = await sa<AuditRow[]>(api, "audit-actions", "getAlertHistory", [a.alert_id.trim(), a.limit], ctx);
+      return { alert_id: a.alert_id.trim(), checks: rows.length, fired: rows.filter((r) => r.alertTriggered).length, rows: rows.map(auditRow) };
+    }
+    if (a.ticker) {
+      const t = upper(a.ticker);
+      if (!okTicker(t)) throw new Error(`"${a.ticker}" isn't a ticker`);
+      // The engine files a fire under its own spelling of the listing.
+      const symbol = (await alertSymbols(api, [t], ctx)).symbol.get(t) ?? t;
+      const rows = await sa<AuditRow[]>(api, "alert-history-actions", "getTriggerHistoryByTicker", [symbol, { includeAllEvaluations: a.all_checks, limit: a.limit, daysBack: a.days ?? 0 }], ctx);
+      return { ticker: t, ...(symbol !== t ? { alert_symbol: symbol } : {}), looked_back: a.days ? `${a.days} days` : "all of it", shown: rows.length, fired: rows.filter((r) => r.alertTriggered).length, rows: rows.map(auditRow) };
+    }
+    const days = Math.max(7, a.days ?? 30), tz = a.time_zone?.trim() || undefined;
+    // The throwing reads (audit-actions, alert-actions): the dashboard's own wrappers answer zeros when the engine is down.
+    const stats = await sa<{ activeAlerts: number; triggeredToday: number; watchedSymbols: number; triggersLast7d: number; activeAlertsByTimeframe?: Split; triggeredTodayByTimeframe?: Split; triggersLast7dByTimeframe?: Split }>(api, "audit-actions", "getDashboardStatsFromServer", [tz], ctx);
+    const byDay = await sa<{ date: string; count: number }[]>(api, "audit-actions", "getTriggerCountByDayFromServer", [days, tz], ctx);
+    const top = await sa<{ alerts: Record<string, any>[]; triggerCountByAlertId?: Record<string, number> }>(api, "alert-actions", "getTopTriggeredAlerts", [30, Math.min(50, a.limit)], ctx);
+    const some = byDay.filter((x) => x.count > 0);
+    return {
+      active_alerts: stats.activeAlerts, watched_symbols: stats.watchedSymbols, fired_today: stats.triggeredToday, fired_last_7d: stats.triggersLast7d,
+      by_timeframe: { active: stats.activeAlertsByTimeframe ?? null, fired_today: stats.triggeredTodayByTimeframe ?? null, fired_last_7d: stats.triggersLast7dByTimeframe ?? null },
+      day_starts_in: tz ?? "UTC",
+      fires_by_day: { days, total: byDay.reduce((n, x) => n + x.count, 0), days_with_a_fire: some.length, rows: some },
+      most_fired_30d: top.alerts.map((x) => ({ id: x.alertId, name: x.name, on: x.isRatio ? `${x.ticker1}/${x.ticker2}` : x.ticker, timeframe: x.timeframe, fires: top.triggerCountByAlertId?.[x.alertId] ?? null })),
+    };
+  }));
+
+  tool("alert_monitoring", {
+    title: "Is the alert checker running",
+    description: [
+      "Whether the alert checker ran and what it couldn't read: the scheduler's state (its heartbeat, the job running now, its last run and last error, its queue, any cadence that is stopped), the checks of the last `days` (how many, the share that got prices, the errors), the alerts whose prices failed most, and each exchange's last run on a `timeframe` beside how many names it priced of those it expected.",
+      "`errors` lists that many of the newest failed checks with their messages. Times are UTC. It reads only: starting, stopping or running the scheduler stays on the site.",
+    ].join(" "),
+    inputSchema: {
+      days: z.number().int().min(1).max(90).default(7), timeframe: z.enum(["hourly", "daily", "weekly"]).default("daily"), errors: z.number().int().min(0).max(100).default(10),
+    },
+    annotations: { ...READ_ONLY, title: "Is the alert checker running" },
+  }, (async (a: { days: number; timeframe: "hourly" | "daily" | "weekly"; errors: number }, ctx: Ctx) => {
+    const st = await sa<Record<string, any>>(api, "scheduler-actions", "getSchedulerStatus", [], ctx);
+    const perf = await sa<Record<string, number> | null>(api, "audit-actions", "getPerformanceMetrics", [a.days], ctx);
+    const failed = await sa<{ rows?: Record<string, any>[]; totalFailedAlerts?: number; totalFailures?: number; failureRate?: number; exchangeBreakdown?: Record<string, any>[]; assetTypeBreakdown?: Record<string, any>[] } | null>(api, "audit-actions", "getFailedPriceData", [a.days], ctx);
+    const sched = await sa<{ rows: Record<string, any>[]; unscheduledAlerts: number }>(api, "scheduler-actions", "getExchangeSchedule", [a.timeframe], ctx);
+    const log = a.errors
+      ? await sa<{ rows: AuditRow[]; totalCount: number }>(api, "audit-actions", "getAuditLog", [{ days: a.days, page: 1, pageSize: a.errors, sortField: "timestamp", sortDirection: "desc", statusFilter: "error" }], ctx)
+      : null;
+    const stopped = (["hourly", "daily", "weekly", "monthly"] as const).filter((c) => st[`${c}Paused`]);
+    const tied = sched.rows.filter((r) => r.alertsTied > 0);
+    return {
+      checker: {
+        status: st.status, heartbeat: st.heartbeat ?? null, running_now: st.currentJob ?? null, last_run: st.lastRun ?? null, last_error: st.lastError ?? null,
+        queue: { size: st.queueSize, ...(st.queueBreakdown ?? {}) }, workers: st.activeWorkers, worker_processes: st.workerProcesses,
+        stopped: st.queuePaused ? "every cadence" : stopped.length ? stopped : "none",
+      },
+      checks: perf ? {
+        days: a.days, total: perf.totalChecks, got_prices: perf.successfulPricePulls, got_prices_pct: round(perf.successRate, 4), cache_hits_pct: round(perf.cacheHitRate, 4),
+        errors: perf.totalErrors, errors_pct: round(perf.errorRate, 4), avg_ms: round(perf.avgExecutionTimeMs, 4),
+      } : null,
+      prices_failed: failed ? {
+        alerts: failed.totalFailedAlerts ?? 0, failures: failed.totalFailures ?? 0, failures_pct: round(failed.failureRate, 4),
+        by_exchange: (failed.exchangeBreakdown ?? []).map((x) => ({ exchange: x.exchange, alerts: x.failedAlerts, failures: x.failureCount })),
+        by_asset_type: (failed.assetTypeBreakdown ?? []).map((x) => ({ asset_type: x.assetType, alerts: x.failedAlerts, failures: x.failureCount })),
+        most: (failed.rows ?? []).slice(0, 20).map((x) => ({ alert_id: x.alertId, ticker: x.ticker, exchange: x.exchange, timeframe: x.timeframe, failures: x.failureCount, last: iso(x.lastFailure) })),
+      } : null,
+      schedule: {
+        timeframe: a.timeframe, alerts_no_job_checks: sched.unscheduledAlerts, exchanges_with_alerts: tied.length,
+        rows: tied.map((r) => ({
+          exchange: r.exchange, alerts: r.alertsTied, last_run: r.lastRunDate || null, last_run_end: r.lastRunEnd || null, names_expected: r.stocksExpected,
+          names_priced: r.stocksPriced < 0 ? null : r.stocksPriced, next_run: r.nextRunUnix ? new Date(r.nextRunUnix * 1000).toISOString() : null, open_now: !!r.isOpen,
+        })),
+      },
+      ...(log ? { failed_checks: { in_days: a.days, total: log.totalCount, shown: log.rows.length, rows: log.rows.map(auditRow) } } : {}),
+    };
+  }));
+
+  tool("setups_log", {
+    title: "The logged month-end setups",
+    description: [
+      "The Setups log: the pairs model's reading of a group, written down at each month-end before the result is known. Without `log`: the logs, what each covers, its settings, the month-ends logged and when the next is due.",
+      "With `log` (a name or id): one month-end's entry (the newest, or `as_of`). For each horizon in trading days: the ranking of the names, best first, with scores, and the calls, strongest first, each a long and a short with its edge in basis points and its z.",
+      "A horizon with no `model_month_ends` had too little history to make calls. An entry is what the model said that day: how the calls did afterwards is on the site's Setups log page. " + NOT_A_FORECAST,
+    ].join(" "),
+    inputSchema: { log: z.string().max(140).optional(), as_of: DAY_ARG.optional(), top: z.number().int().min(1).max(500).default(25) },
+    annotations: { ...READ_ONLY, title: "The logged month-end setups" },
+  }, (async (a: { log?: string; as_of?: string; top: number }, ctx: Ctx) => {
+    const all = need(await api.get("/api/setups-log"), "the Setups log") as { logs?: Record<string, any>[]; state?: Record<string, any> };
+    const logs = all.logs ?? [];
+    const headOf = (l: Record<string, any>) => ({
+      id: l.id, name: l.name, names: l.spec?.legs?.length ?? 0, on: !!l.active, since: l.startFrom, settings: l.spec?.settings ?? null,
+      month_ends_logged: ((l.entries ?? []) as { asOf: string }[]).map((e) => e.asOf), last_check: l.lastRunAt ?? null, last_status: l.lastStatus ?? null,
+    });
+    const state = { running: !!all.state?.running, next_month_end: all.state?.nextMonthEnd ?? null, next_check: all.state?.nextScheduledAt ?? null };
+    if (!a.log) return { logs: logs.map(headOf), ...state };
+    const hit = logs.find((l) => String(l.id) === a.log!.trim()) ?? logs.find((l) => same(l.name, a.log!));
+    if (!hit) throw new Error(`no Setups log "${a.log}" (there are: ${logs.map((l) => l.name).slice(0, 20).join(", ") || "none"})`);
+    type Entry = { asOf: string; loggedAt: string; late: boolean; manual: boolean; payload: Record<string, any> | null };
+    const entries = (need(await api.get(`/api/setups-log/${hit.id}/entries`, ctx.big ? JOB_CALL_MS : undefined), "the log's entries").entries ?? []) as Entry[];
+    const e = a.as_of ? [...entries].reverse().find((x) => x.asOf <= a.as_of!) : entries[entries.length - 1];
+    if (!e?.payload) return { log: headOf(hit), note: entries.length ? `no entry on or before ${a.as_of}` : "nothing logged yet: the first entry is written at the next month-end", ...state };
+    const p = e.payload, legs: string[] = p.legs ?? [];
+    return {
+      log: headOf(hit), as_of: e.asOf, logged_at: e.loggedAt, ...(e.late ? { logged_late: true } : {}), ...(e.manual ? { back_filled: true } : {}),
+      names_read: legs.length, ...(p.dropped?.length ? { left_out: p.dropped } : {}), calls_need_z_of: p.zMin, market_adjusted: !!p.marketUsed,
+      horizons: ((p.horizons ?? []) as Record<string, any>[]).map((h) => {
+        const order: number[] = h.order ?? [], pairs: [number, number, number, number][] = h.pairs ?? [];
+        // A pair is [i, j, edge bp, z], signed toward leg i (lib/setupsLog LogPair): positive = long i, short j.
+        const calls = pairs.filter((x) => Math.abs(x[3]) >= (p.zMin ?? 0)).sort((x, y) => Math.abs(y[3]) - Math.abs(x[3]));
+        return {
+          trading_days: h.h, model_month_ends: h.modelDates ?? null,
+          ranking: { names: order.length, shown: Math.min(order.length, a.top), rows: order.slice(0, a.top).map((i, k) => ({ place: k + 1, ticker: legs[i], score: round(h.score?.[i], 4) })) },
+          calls: { count: calls.length, shown: Math.min(calls.length, a.top), rows: calls.slice(0, a.top).map(([i, j, bp, zz]) => ({ long: legs[bp >= 0 ? i : j], short: legs[bp >= 0 ? j : i], edge_bp: round(Math.abs(bp), 4), z: round(Math.abs(zz), 4) })) },
+        };
+      }),
+      ...state,
+    };
+  }));
+
+  tool("vs_models", {
+    title: "Weekly Ranks against the models",
+    description: [
+      "Weekly Ranks › Vs models: each of your rankings read every night by the Rank Matrix models. Without `ranking`: the nightly job's state, its last run's word on each ranking, and how many nights each has.",
+      "With `ranking` (a name or key): the newest night's reading (or the one on or before `as_of`), a row a name: the models' consensus percentile and each model's own, 100 = the models' favourite, beside the name's place in your own order.",
+      "A reading is the models' view of that day, kept as written. " + NOT_A_FORECAST,
+    ].join(" "),
+    inputSchema: { ranking: z.string().max(140).optional(), as_of: DAY_ARG.optional(), top: z.number().int().min(1).max(500).default(50) },
+    annotations: { ...READ_ONLY, title: "Weekly Ranks against the models" },
+  }, (async (a: { ranking?: string; as_of?: string; top: number }) => {
+    const state = need(await api.get("/api/vs-models/state"), "the models' job") as { running?: boolean; nextScheduledAt?: string | null; lastSummary?: string | null; lastFinishedAt?: string | null; mode?: string };
+    // The job's own keys (server/vsModels): one store a data mode, Bloomberg's without a suffix.
+    const key = (k: string) => (state.mode && state.mode !== "bloomberg" ? `${k}@${state.mode}` : k);
+    const pref = async (k: string) => need(await api.get(`/api/prefs/${encodeURIComponent(key(k))}`), "the saved rankings")?.value ?? null;
+    const [mine, nightly] = [normalizeBlob(await pref("reit-viz:weekly-ranks:rankings")), normalizeRunsBlob(await pref("reit-viz:weekly-ranks:model-runs-nightly"))];
+    const job = { running: !!state.running, next_run: state.nextScheduledAt ?? null, last_run: state.lastFinishedAt ?? null, last_summary: state.lastSummary ?? nightly.status?.summary ?? null, data_mode: state.mode ?? null };
+    const keys = [...new Set([...Object.keys(mine.rankings), ...Object.keys(nightly.runs)])];
+    const label = (k: string) => mine.rankings[k]?.label || k;
+    if (!a.ranking) {
+      return {
+        ...job, last_night: nightly.status ? { date: nightly.status.date, at: nightly.status.at } : null,
+        rankings: keys.map((k) => {
+          const runs = nightly.runs[k] ?? [];
+          return { key: k, name: label(k), names: mine.rankings[k]?.order.length ?? null, nights: runs.length, newest: runs.length ? runs[runs.length - 1].date : null, last_night: nightly.status?.rankings?.[k] ?? null };
+        }),
+        ...(keys.length ? {} : { note: "no ranking saved in this data mode: the job reads rankings with 5 names or more" }),
+      };
+    }
+    const k = keys.find((x) => x === a.ranking!.trim()) ?? keys.find((x) => same(label(x), a.ranking!));
+    if (!k) throw new Error(`no ranking "${a.ranking}" (there are: ${keys.map(label).slice(0, 30).join(", ") || "none"})`);
+    const runs = [...(nightly.runs[k] ?? [])].sort((x, y) => (x.date < y.date ? -1 : 1));
+    const run = a.as_of ? [...runs].reverse().find((r) => r.date <= a.as_of!) : runs[runs.length - 1];
+    if (!run) return { ...job, ranking: label(k), note: runs.length ? `no night on or before ${a.as_of}` : `the nightly job has no reading of it yet${nightly.status?.rankings?.[k] ? `: ${nightly.status.rankings[k]}` : ""}` };
+    const place = new Map((mine.rankings[k]?.order ?? []).map((t, i) => [t, i + 1]));
+    const val = (v: number | undefined) => (typeof v === "number" && v >= 0 ? v : null);
+    const rows = Object.entries(run.rows).map(([ticker, v]) => ({ ticker, consensus: val(v[0]), ...Object.fromEntries(run.cols.map((c, i) => [c, val(v[i + 1])])), your_place: place.get(ticker) ?? null }))
+      .sort((x, y) => (y.consensus ?? -1) - (x.consensus ?? -1));
+    return {
+      ...job, ranking: label(k), as_of: run.date, made: run.kind, computed_at: run.at, models: run.cols, nights: runs.length,
+      names: rows.length, shown: Math.min(rows.length, a.top), rows: rows.slice(0, a.top),
+    };
+  }));
+
+  tool("harsi_setup", {
+    title: "The HARSI pullback setup",
+    description: [
+      "Your HARSI pullback read on each chart, a stock's own or a pair's (\"A/B\" = A ÷ B), on the bars Charts draws. A long setup has four parts: the last finished week's HARSI candle closed back near 0 (within ±10) after a week at +20 or more in the 13 before; that candle is green after a red one in the 2 before; the trend holds (the week's close above its 20-week EMA, or the 10- and 20-week EMAs both higher than 4 weeks ago); and the daily HARSI candle closes at or below 0. A short setup is the mirror.",
+      "Each chart (`on`) answers the day and week read, the weekly and daily HARSI, and for each side which parts are met and whether all four are (`setup`). `as_of` reads an earlier day. Up to 100 charts a call. " + NOT_A_FORECAST,
+    ].join(" "),
+    inputSchema: { tickers: z.array(z.string()).max(1000).optional(), pairs: z.array(z.string().max(90)).max(1000).optional().describe("Each \"A/B\"."), as_of: DAY_ARG.optional() },
+    annotations: { ...READ_ONLY, title: "The HARSI pullback setup" },
+  }, (async (a: { tickers?: string[]; pairs?: string[]; as_of?: string }, ctx: Ctx) => {
+    const charts: string[][] = (a.tickers?.length ? tickersOf(a.tickers, 100, ctx) : []).map((t) => [t]);
+    for (const p of a.pairs ?? []) {
+      const legs = p.split("/").map((x) => upper(x.trim()));
+      if (legs.length !== 2 || !legs.every(okTicker) || legs[0] === legs[1]) throw new Error(`"${p}" isn't a pair: write it A/B`);
+      charts.push(legs);
+    }
+    const cap = ctx.big ? 1000 : 100;
+    if (!charts.length) throw new Error("give tickers, pairs or both");
+    if (charts.length > cap) throw new Error(ctx.big ? `at most ${cap} charts a job (got ${charts.length})` : `at most ${cap} charts a call (got ${charts.length}): use start_job for up to ${cap * 10}`);
+    type Side = { parts: Record<string, boolean>; met: number; setup: boolean; extreme: number; extremeAgo: number; otherAgo: number | null };
+    type Reading = { day: string; week: string; wHarsi: number; wGreen: boolean; dHarsi: number; long: Side; short: Side };
+    const r = need(await api.post("/api/harsi-setup", { charts, ...(a.as_of ? { asOf: a.as_of } : {}) }, ctx.big ? JOB_CALL_MS : undefined), "the HARSI setup") as { answers?: { reading: Reading | null; bars: number; error?: string }[] };
+    const side = (s: Side, turned: string) => ({
+      setup: !!s.setup, parts_met: s.met, pulled_back: !!s.parts.pulled, turning: !!s.parts.turning, trend_holds: !!s.parts.trend, daily: !!s.parts.daily,
+      weekly_extreme: round(s.extreme, 4), extreme_weeks_ago: s.extremeAgo || null, [turned]: s.otherAgo,
+    });
+    const name = (c: string[]) => c.join("/");
+    const rows: Record<string, unknown>[] = [], none: string[] = [];
+    charts.forEach((c, i) => {
+      const x = r.answers?.[i], g = x?.reading;
+      if (!g) return void none.push(`${name(c)}: ${x?.error ?? (x && x.bars === 0 ? "no prices" : "no finished week with a HARSI candle yet")}`);
+      rows.push({
+        on: name(c), day: g.day, week: g.week, weekly_harsi: round(g.wHarsi, 4), weekly_candle: g.wGreen ? "green" : "red", daily_harsi: round(g.dHarsi, 4),
+        long: side(g.long, "red_week_ago"), short: side(g.short, "green_week_ago"), ...(c.length === 1 ? chartUrl(d, c[0]) : {}),
+      });
+    });
+    const setups = (k: "long" | "short") => rows.filter((x) => (x[k] as { setup: boolean }).setup).map((x) => x.on);
+    return { ...(a.as_of ? { as_of: a.as_of } : {}), charts: rows.length, long_setups: setups("long"), short_setups: setups("short"), rows, ...(none.length ? { no_reading: none } : {}) };
+  }));
+
+  tool("tags", {
+    title: "Your tags and classification changes",
+    description: [
+      "The tags you keep on names (the Universe page's own columns) and the classifications you changed. Without arguments: each tag column with how many names carry it and its values, and how many names you reclassified.",
+      "`column` (a column's name) lists the names carrying it, `value` only those with that value; `tickers` answers those names' tags and classification changes. A key is a workbook ticker, or the Global Universe's row id for a name off the workbook, which isn't always its price symbol.",
+    ].join(" "),
+    inputSchema: { column: z.string().max(40).optional(), value: z.string().max(80).optional(), tickers: z.array(z.string()).max(200).optional(), limit: z.number().int().min(1).max(2000).default(200) },
+    annotations: { ...READ_ONLY, title: "Your tags and classification changes" },
+  }, (async (a: { column?: string; value?: string; tickers?: string[]; limit: number }) => {
+    // The store keeps a column's values under its id: values[column id][key] = value (server/routes.ts TagStore).
+    const store = need(await api.get("/api/ticker-labels"), "the tags") as { columns?: { id: string; name: string }[]; values?: Record<string, Record<string, string>> };
+    const over = (need(await api.get("/api/classification-overrides"), "the classification overrides")?.overrides ?? {}) as Record<string, Record<string, string>>;
+    const columns = store.columns ?? [];
+    const held = (id: string) => Object.entries(store.values?.[id] ?? {}).filter(([, v]) => typeof v === "string" && v !== "");
+    const find = <T>(m: Record<string, T>, t: string): T | undefined => m[t] ?? m[upper(t)] ?? Object.entries(m).find(([k]) => upper(k) === upper(t))?.[1];
+    if (a.tickers?.length) {
+      return {
+        names: Object.fromEntries(a.tickers.map((t) => [upper(t), {
+          tags: Object.fromEntries(columns.map((c) => [c.name, find(Object.fromEntries(held(c.id)), t)] as const).filter(([, v]) => v !== undefined)),
+          reclassified: find(over, t) ?? null,
+        }])),
+      };
+    }
+    if (a.column) {
+      const col = columns.find((c) => same(c.name, a.column!)) ?? columns.find((c) => c.id === a.column);
+      if (!col) throw new Error(`no tag column "${a.column}" (there are: ${columns.map((c) => c.name).join(", ") || "none"})`);
+      const rows = held(col.id).filter(([, v]) => !a.value || same(v, a.value)).map(([key, value]) => ({ key, value }));
+      return { column: col.name, ...(a.value ? { value: a.value } : {}), names: rows.length, shown: Math.min(rows.length, a.limit), rows: rows.slice(0, a.limit) };
+    }
+    return {
+      columns: columns.map((c) => {
+        const count = new Map<string, number>();
+        for (const [, v] of held(c.id)) count.set(v, (count.get(v) ?? 0) + 1);
+        const vals = [...count.entries()].sort((x, y) => y[1] - x[1]);
+        return { column: c.name, names: vals.reduce((n, x) => n + x[1], 0), values: vals.slice(0, 40).map(([value, names]) => ({ value, names })), ...(vals.length > 40 ? { more_values: vals.length - 40 } : {}) };
+      }),
+      reclassified: { names: Object.keys(over).length, shown: Math.min(Object.keys(over).length, a.limit), rows: Object.entries(over).slice(0, a.limit).map(([key, to]) => ({ key, ...to })) },
+    };
+  }));
+
+  tool("listings", {
+    title: "The alert database's listings",
+    description: [
+      "What the alert price database lists, which is every name an alert, a screen or the Global Universe can read. `show: \"exchanges\"` (the default): each exchange with its listings, hours and whether it is open. `show: \"count\"`: how many listings pass the filters. `show: \"names\"`: those listings (symbol, name, exchange, country). `show: \"classes\"`: the RBICS values to filter by, each level narrowed by the levels chosen above it.",
+      "Filters are exact names: `exchanges` (as `show: \"exchanges\"` spells them), `country` (a two-letter code or the country's name), `asset_type` (Stocks or ETFs), and the RBICS levels `economies`, `sectors`, `subsectors`, `industry_groups`, `industries`, `subindustries`. The symbols are the alert database's spellings.",
+    ].join(" "),
+    inputSchema: {
+      show: z.enum(["exchanges", "count", "names", "classes"]).default("exchanges"), exchanges: z.array(z.string().max(40)).max(60).optional(), country: z.string().max(60).optional(),
+      asset_type: z.enum(["Stocks", "ETFs"]).optional(), economies: z.array(z.string().max(80)).max(40).optional(), sectors: z.array(z.string().max(80)).max(40).optional(),
+      subsectors: z.array(z.string().max(80)).max(40).optional(), industry_groups: z.array(z.string().max(80)).max(40).optional(), industries: z.array(z.string().max(80)).max(40).optional(),
+      subindustries: z.array(z.string().max(80)).max(40).optional(), limit: z.number().int().min(1).max(2000).default(200),
+    },
+    annotations: { ...READ_ONLY, title: "The alert database's listings" },
+  }, (async (a: {
+    show: "exchanges" | "count" | "names" | "classes"; exchanges?: string[]; country?: string; asset_type?: "Stocks" | "ETFs"; economies?: string[]; sectors?: string[];
+    subsectors?: string[]; industry_groups?: string[]; industries?: string[]; subindustries?: string[]; limit: number;
+  }, ctx: Ctx) => {
+    if (a.show === "exchanges") {
+      const h = await sa<{ rows: Record<string, any>[]; referenceEt: string }>(api, "scheduler-actions", "listExchangeHours", [], ctx);
+      const rows = h.rows.filter((r) => !a.exchanges?.length || a.exchanges.some((e) => same(r.exchange, e)));
+      return {
+        exchanges: rows.length, listings: rows.reduce((n, r) => n + (r.stockCount ?? 0), 0),
+        rows: rows.sort((x, y) => (y.stockCount ?? 0) - (x.stockCount ?? 0)).map((r) => ({
+          exchange: r.exchange, name: r.displayName, listings: r.stockCount, time_zone: r.timezone, opens_local: r.openLocal, closes_local: r.closeLocal, open_now: !!r.isOpen,
+          ...(r.isHoliday ? { holiday_today: true } : {}), ...(r.isHalfDay ? { early_close_local: r.earlyCloseLocal } : {}), ...(r.supported ? {} : { checked_by_alerts: false }),
+        })),
+      };
+    }
+    const industry = { economies: a.economies, sectors: a.sectors, subsectors: a.subsectors, industryGroups: a.industry_groups, industries: a.industries, subindustries: a.subindustries };
+    const base = { ...(a.exchanges?.length ? { exchanges: a.exchanges } : {}), ...(a.country ? { country: a.country.trim() } : {}) };
+    const filters = { ...base, ...(a.asset_type ? { assetType: a.asset_type } : {}), industry };
+    if (a.show === "classes") {
+      const o = await sa<Record<string, string[]> & { error?: string }>(api, "stock-database-actions", "getIndustryFilterOptions", [base, industry], ctx);
+      if (o.error) throw new Error(`the alert engine: ${o.error}`);
+      const cut = (xs: string[] | undefined) => ({ count: xs?.length ?? 0, values: (xs ?? []).slice(0, a.limit) });
+      return { economies: cut(o.economies), sectors: cut(o.sectors), subsectors: cut(o.subsectors), industry_groups: cut(o.industryGroups), industries: cut(o.industries), subindustries: cut(o.subindustries) };
+    }
+    if (a.show === "count") {
+      const c = await sa<{ count: number; error?: string }>(api, "stock-database-actions", "countSymbolsByFilters", [filters], ctx);
+      if (c.error) throw new Error(`the alert engine: ${c.error}`);
+      return { listings: c.count };
+    }
+    const s = await sa<{ symbols: { symbol: string; name: string; exchange: string; country: string }[]; error?: string }>(api, "stock-database-actions", "getSymbolsByFilters", [filters], ctx);
+    if (s.error) throw new Error(`the alert engine: ${s.error}`);
+    const cap = ctx.big ? Math.max(a.limit, 20000) : a.limit;
+    return { listings: s.symbols.length, shown: Math.min(s.symbols.length, cap), rows: s.symbols.slice(0, cap) };
+  }));
+
+  tool("data_health", {
+    title: "How fresh and whole the data is",
+    description: [
+      "The site's own checks of its data, in one answer: the workbook (its last upload day, the day prices were extended to, names left out); the outside sources (macro series overdue, short interest, earnings dates, dollar volume, the rate-sensitivity build); the series audit (names and series that stopped updating, the EV series held at the upload, macro calendars that need new dates); and the price check of Charts' bars against the alert database's (names that agree, differ by over 1%, or are flagged for units, scale, a step or a stop).",
+      "`metric` lists the names where that series stopped, with each one's last day. Read it before trusting a number that looks stale.",
+    ].join(" "),
+    inputSchema: { metric: z.string().max(80).optional() },
+    annotations: { ...READ_ONLY, title: "How fresh and whole the data is" },
+  }, (async (a: { metric?: string }, ctx: Ctx) => {
+    const wait = ctx.big ? JOB_CALL_MS : undefined;
+    const audit = need(await api.get("/api/series-audit", wait), "the series audit") as Record<string, any>;
+    const stale = (audit.staleSeries ?? {}) as Record<string, { ticker: string; lastDate: string }[]>;
+    if (a.metric) {
+      const m = Object.keys(stale).find((k) => same(k, a.metric!));
+      return { metric: m ?? a.metric.trim(), data_through: audit.lastDate ?? null, stopped_for: m ? stale[m].length : 0, rows: m ? [...stale[m]].sort((x, y) => (x.lastDate < y.lastDate ? -1 : 1)).map((x) => ({ ticker: x.ticker, last_day: x.lastDate })) : [] };
+    }
+    const st = need(await api.get("/api/data/status"), "the data's status") as Record<string, any>;
+    const src = need(await api.get("/api/source-health", wait), "the sources' health") as Record<string, any>;
+    const px = need(await api.get("/api/price-sources"), "the price check") as { running?: unknown; report?: Record<string, any> | null };
+    const byNames = Object.entries(stale).map(([metric, rows]) => ({ metric, names: rows.length })).sort((x, y) => y.names - x.names);
+    const si = src.finraShortInterest, c = px.report?.counts;
+    return {
+      workbook: {
+        data_mode: st.mode, names: st.tickers, data_through: st.lastDate, last_upload_day: st.workbookLastDate, prices_extended_through: st.pricesExtendedThrough ?? null,
+        names_extended: st.pricesExtendedNames ?? null, names_not_extended: st.pricesSkippedNames ?? null, last_updated: st.lastUpdated ?? null,
+      },
+      sources: {
+        checked_at: src.checkedAt,
+        macro: src.fred ? { series: src.fred.series, current: src.fred.ok, overdue: src.fred.overdue ?? [] } : null,
+        rate_sensitivity: src.yieldCorr ? { through: src.yieldCorr.endDate ?? null, names: src.yieldCorr.tickers ?? null, building: !!src.yieldCorr.building } : null,
+        dollar_volume: src.adv ? { names: src.adv.entries, stale: src.adv.stale, newest: src.adv.newestAsOf ?? null, last_error: src.adv.nightly?.lastError ?? null } : null,
+        earnings_dates: src.earnings ? { cache_age_hours: src.earnings.cacheAgeHours ?? null, upcoming: src.earnings.upcoming ?? null } : null,
+        short_interest: si ? { latest_settlement: si.latestSettlement ?? null, names: si.names, covered: si.covered, last_run: si.lastRun ? { at: si.lastRun.at, ok: !!si.lastRun.ok, said: si.lastRun.message } : null, ...(si.lastError ? { last_error: si.lastError } : {}) } : null,
+        weekend_bars_dropped: src.weekendBars?.dropped ?? null,
+      },
+      series: {
+        audited_at: audit.generatedAt, names_stopped: audit.staleTickers ?? [],
+        series_stopped: { series: byNames.length, shown: Math.min(byNames.length, 25), rows: byNames.slice(0, 25) },
+        ev_held_at: audit.heldEv ? { day: audit.heldEv.asOf, series: audit.heldEv.metrics } : null,
+        ...(audit.derivedMissing?.length ? { derived_missing_sources: audit.derivedMissing } : {}),
+        ...(audit.unclassifiedPriceLike?.length ? { price_like_without_a_rule: audit.unclassifiedPriceLike } : {}),
+        macro_calendars_needing_dates: ((audit.macroCalendar ?? []) as { type: string; lastScheduled: string; needsUpdate: boolean }[]).filter((x) => x.needsUpdate).map((x) => ({ calendar: x.type, last_date_held: x.lastScheduled })),
+        new_since_last_audit: audit.newSinceLast ?? null,
+      },
+      price_check: px.report ? {
+        ran_at: px.report.ranAt, running: !!px.running, names: c?.names, on_workbook_prices: c?.workbook, on_store_prices: c?.store, agree: c?.agree, differ_over_1pct: c?.over1, flagged: c?.flagged,
+        flags: c?.flags ?? null, in_alert_database_only: c?.alertOnly, no_shared_days: c?.noOverlap,
+        with_an_issue: ((px.report.rows ?? []) as Record<string, any>[]).slice(0, 50).map((r) => ({ ticker: r.ticker, prices: r.charts, shared_days: r.shared, days_over_1pct: r.over1, worst: r.worst ?? null })),
+      } : { note: "no price check has run yet" },
     };
   }));
 }
