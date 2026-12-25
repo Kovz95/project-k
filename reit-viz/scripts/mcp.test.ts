@@ -26,6 +26,7 @@ import { computePeerDelta } from "../client/src/lib/computePeerDelta";
 import { isInverseValuation, nullRvRow, rvVerdictRow } from "../shared/rvVerdict";
 import { reportedExDates } from "../shared/reportedExDates";
 import { EVENT_WINDOWS, EVENT_WINDOWS_POST, eventHasPreWindows, fillEventStats, isMacroEvent } from "../client/src/lib/eventWindowStats";
+import { planeBacktest, type PlaneBacktestData } from "../client/src/lib/planeBacktest";
 import { alertTimeframe, runSavedScan, scanAlertConditions, scanReadsValuation, withoutUnchecked } from "../client/src/stock-alerts/viz/scan-alerts";
 import { addPair, newList } from "../client/src/stock-alerts/viz/lists/lists-model";
 import { engineFile } from "../server/engine";
@@ -355,6 +356,13 @@ function mountSite(app: express.Express) {
   app.get("/api/scatter", (req, res) => {
     note(req);
     res.json({ points: names.map((n) => ({ ticker: n.ticker, name: n.name, subindustry: n.subindustry, x: cross[n.ticker]?.[0] ?? null, y: cross[n.ticker]?.[1] ?? null, z: req.query.z ? cross[n.ticker]?.[2] ?? null : null })), resolvedDate: req.query.date ? "2026-11-30" : "2026-12-23" });
+  });
+  // The Scatter page's backtest samples (server/routes.ts): 12 names over 4 rebalance dates. Name i's metric is i
+  // (its second metric 2i + 1, so no residual), and it gains i % a period: the sort predicts the returns exactly.
+  app.get("/api/scatter-backtest", (req, res) => {
+    note(req);
+    if (req.query.x === "Nope") return void res.status(400).json({ error: "Not enough history for the requested window" });
+    res.json(planeSamples(Number(req.query.step)));
   });
   app.post("/api/cohort-backtest", (req, res) => {
     note(req);
@@ -832,8 +840,8 @@ test("an MCP client lists the tools, every one read-only", async () => {
     "alert_inbox", "api_get", "book", "breadth", "chart_says", "cohort_backtest", "condition_history", "daily_ranks", "direction_ranks", "dividends", "earnings_calendar",
     "earnings_history", "estimate_revisions", "event_returns", "formula_series", "fundamentals", "indicator_readings", "job_result", "job_status", "liquidity",
     "list_alerts", "list_indicators", "list_metrics", "list_names", "list_nightly_scans", "macro_series", "metric_cross_section", "metric_history", "metric_pair",
-    "pair_readings", "pairs_screen", "performance", "price_bars", "relative_value", "rs_ratings", "saved_lists", "screen", "search_symbols", "seasonality",
-    "short_interest", "signal_performance", "start_job", "valuation_snapshot", "yield_sensitivity",
+    "pair_readings", "pairs_screen", "performance", "price_bars", "quintile_backtest", "relative_value", "rs_ratings", "saved_lists", "screen", "search_symbols",
+    "seasonality", "short_interest", "signal_performance", "start_job", "valuation_snapshot", "yield_sensitivity",
   ], "none of the tools that change something: this connection reads only");
   for (const t of tools) {
     assert.equal(t.annotations?.readOnlyHint, true, t.name);
@@ -1301,6 +1309,53 @@ test("event returns: the route runs the page's kernel on the page's dates", () =
   assert.equal(row.winRate[1], 100);
   // The checked ex-dividend dates: a workbook date FMP confirms is drawn on FMP's day; a daily run of junk is dropped.
   assert.deepEqual(reportedExDates(["2025-03-14", "2025-06-13"], [{ date: "2025-03-13", dividend: 1, frequency: "Quarterly" }, { date: "2025-06-13", dividend: 1, frequency: "Quarterly" }, { date: "2025-09-12", dividend: 1, frequency: "Quarterly" }], "2025-12-01"), ["2025-03-13", "2025-06-13", "2025-09-12"]);
+});
+
+/** 12 names (P0…P11) over 4 rebalance dates: name i's X is i, its Y 2i + 1, and it gains i % a period. */
+function planeSamples(step: number): PlaneBacktestData {
+  return {
+    dates: ["2025-01-02", "2025-02-03", "2025-03-05", "2025-04-04"], step,
+    tickers: Array.from({ length: 12 }, (_, i) => ({ ticker: `P${i}`, x: [i, i, i, i], y: [2 * i + 1, 2 * i + 1, 2 * i + 1, 2 * i + 1], close: [0, 1, 2, 3].map((t) => Number((100 * (1 + i / 100) ** t).toPrecision(12))) })),
+  };
+}
+
+test("quintile_backtest: the Scatter page's own backtest on the page's own samples", async () => {
+  // The kernel, by hand: 12 names in quintiles of 3, 2, 3, 2 and 2 (floor(pos × 5 ÷ 12)); Q1 holds names 0–2
+  // (mean 1 % a period), Q5 names 10–11 (10.5 %); three periods, twelve a year.
+  const r = planeBacktest(planeSamples(21), "x", null)!;
+  const near = (got: number, want: number, what: string) => assert.ok(Math.abs(got - want) < 1e-6, `${what}: ${got} vs ${want}`);
+  assert.deepEqual([r.nPeriods, r.avgNames, r.usedDates], [3, 12, ["2025-02-03", "2025-03-05", "2025-04-04"]]);
+  near(r.curves[0][3], 1.01 ** 3, "Q1 compounds 1 % a period");
+  near(r.curves[4][3], 1.105 ** 3, "Q5 compounds 10.5 %");
+  near(r.annQ[0], (1.01 ** 12 - 1) * 100, "annualised: a monthly step is 12 periods a year");
+  near(r.spreadCurve[3], 1.095 ** 3, "the spread compounds Q5 − Q1");
+  near(r.icMean, 1, "the sort ranks the returns exactly");
+  assert.deepEqual([r.spreadHit, r.icT], [100, 0], "an IC that never varies has no t-statistic");
+  assert.equal(planeBacktest(planeSamples(21), "residual", null)!.icMean, 0, "Y is an exact line in X: no residual to sort on");
+  assert.equal(planeBacktest(planeSamples(21), "x", (t) => Number(t.slice(1)) < 9), null, "under 10 names: no rebalance");
+  // The page computes with the same function, on the same route's answer.
+  const page = fs.readFileSync(path.join(import.meta.dirname, "..", "client/src/pages/Scatter.tsx"), "utf8");
+  assert.match(page, /planeBacktest\(btData, btSignal, \(t\) => eligibleTickers\.has\(t\)\)/);
+  assert.ok(!/function (computeRegression|spearmanCorr|rankArray)\(/.test(page), "no second copy left in the page");
+  assert.deepEqual([...page.matchAll(/\{ key: "(\d+)", label: "(Daily|Weekly|Monthly|\dY)" \}/g)].map((m) => `${m[2]}=${m[1]}`), ["Daily=1", "Weekly=5", "Monthly=21", "1Y=252", "2Y=504", "3Y=756", "5Y=1260"], "the tool's steps and years are the page's");
+  assert.match(page, /periods: Math\.max\(2, Math\.floor\(\(parseInt\(btLookback\) \|\| 756\) \/ step\)\)/);
+
+  site.asked.length = 0;
+  const q = (await call("quintile_backtest", { metric: "P/FFO FY2" })).data;
+  assert.deepEqual(site.asked[0], { path: "/api/scatter-backtest", q: { x: "P/FFO FY2", y: "P/FFO FY2", step: "21", periods: "36" } }, "one metric is both axes; 3 years of monthly rebalances");
+  assert.deepEqual([q.sorted_on, q.rebalance, q.periods, q.period_ends, q.names_per_rebalance], ["P/FFO FY2", "monthly", 3, { first: "2025-02-03", last: "2025-04-04" }, 12]);
+  assert.deepEqual(q.quintiles[0], { quintile: 1, holds: "lowest", annualised_pct: 12.68, total_pct: 3.03 });
+  assert.deepEqual(q.quintiles[4], { quintile: 5, holds: "highest", annualised_pct: Number(((1.105 ** 12 - 1) * 100).toPrecision(4)), total_pct: 34.92 });
+  assert.deepEqual([q.top_minus_bottom, q.ic], [{ annualised_pct: Number(((1.095 ** 12 - 1) * 100).toPrecision(4)), total_pct: 31.29, positive_periods_pct: 100 }, { mean: 1, t: 0 }]);
+
+  site.asked.length = 0;
+  const res = (await call("quintile_backtest", { metric: "P/FFO FY2", against: "FY2 FFO Growth", rebalance: "weekly", years: 5, end_date: "2025-04-04", tickers: Array.from({ length: 11 }, (_, i) => `p${i}`) })).data;
+  assert.deepEqual(site.asked[0], { path: "/api/scatter-backtest", q: { x: "FY2 FFO Growth", y: "P/FFO FY2", step: "5", periods: "252", end: "2025-04-04" } }, "the metric is the plane's Y, sorted on its residual");
+  assert.deepEqual([res.against, res.limited_to, res.names_per_rebalance, res.ic.mean], ["FY2 FFO Growth", 11, 11, 0]);
+  assert.match(res.sorted_on, /P\/FFO FY2 minus its fit on FY2 FFO Growth/);
+
+  assert.match((await call("quintile_backtest", { metric: "P/FFO FY2", tickers: ["P0", "P1", "P2"] })).error!, /at least 10 names with the metric and a close, over at least 3 periods/);
+  assert.match((await call("quintile_backtest", { metric: "Nope" })).error!, /Not enough history for the requested window/);
 });
 
 test("the relative-value verdict: one implementation for the pages and the server, judged as the pages judged it", () => {

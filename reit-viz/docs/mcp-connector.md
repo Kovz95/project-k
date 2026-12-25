@@ -102,6 +102,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `relative_value` | `/api/peer-relative`, `/api/rv-verdict-batch` | a name's metric against its peer group's, its premium, where that premium stands for the name, and with a growth metric the Attractive / Neutral / Expensive verdict |
 | `metric_cross_section` | `/api/metric/:metric/latest`, `/api/scatter` | up to three metrics for every workbook name on a day |
 | `cohort_backtest` | `/api/cohort-backtest` | a group's forward returns from a start day beside the whole workbook's |
+| `quintile_backtest` | `/api/scatter-backtest` | names sorted into quintiles on a metric at each rebalance: each quintile's return, the top-minus-bottom spread, the IC |
 | `formula_series` | `/api/formula` | one series + − × ÷ another or a number, the newest value against its own history |
 | `seasonality` | `/api/performance/monthly-seasonality`, `/api/performance/seasonal-patterns` | a name's months and its strongest recurring windows |
 | `event_returns` | `/api/performance/event-returns` | how a name moved around its earnings prints, ex-dividend dates or macro prints: average, median and share up per window |
@@ -222,6 +223,11 @@ With `viz:write`:
     `metricDisplayMult` and takes the cheap side from the metric's name (`isInverseValuation`, held to the pages'
     curated list). Always against the group's median, as the pages do.
   - `cohort_backtest` returns the route's log returns as percent and leaves its histograms out.
+  - `quintile_backtest` is the Scatter page's Plane Backtest. The route only samples (X, Y and the close of every
+    name at each rebalance date), and the page computes the quintiles, the spread and the IC, so the tool imports the
+    page's own function (`planeBacktest`, `client/src/lib/planeBacktest.ts`) and runs it on the route's answer. One
+    metric is the plane's X; with `against`, the metric is Y and the sort its residual from the day's fit. Steps and
+    look-backs are the page's (daily, weekly, monthly; 1, 2, 3 or 5 years).
   - `event_returns` answers the Event Lab's own table. The route runs the page's kernel (`fillEventStats`: windows in
     trading days from the event day's close, the run-up windows for earnings only) on the dates the page uses: a
     company's checked prints and ex-dividend dates (the workbook's list against FMP's history), macro dates from

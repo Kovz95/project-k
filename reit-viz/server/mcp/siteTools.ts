@@ -9,6 +9,7 @@ import { normalizePair, type ListPair } from "@shared/lists";
 import { monthNumber, weekNumber } from "@shared/periodBars";
 import { verdictHorizon } from "@shared/signalStats";
 import { computePeerDelta } from "@/lib/computePeerDelta";
+import { planeBacktest, PLANE_BT_Q, type PlaneBacktestData } from "@/lib/planeBacktest";
 import { appendLog, diffBook, normalizeLog, seedLog, type BookLogEntry, type HistBook, type HistPosition } from "@/lib/bookHistory";
 import type { Api, ApiAnswer, Ctx, OwnHistory, ToolDef, ToolDeps } from "./tools";
 
@@ -867,6 +868,45 @@ export function siteReadTools(k: Kit): void {
         };
       }),
       reading: "log returns from the start day's close; the workbook's figures include the group's own names",
+    };
+  }));
+
+  // The Scatter page's own choices (BT_STEPS, BT_LOOKBACKS): trading days between rebalances, and a year's.
+  const REBALANCE = { daily: 1, weekly: 5, monthly: 21 } as const;
+  tool("quintile_backtest", {
+    title: "Sorting names on a metric",
+    description: [
+      "What sorting workbook names on a metric would have earned, as the site's Scatter page backtests it: at each rebalance the names with data are ranked into five equal groups on the metric, and each group is held equal-weight to the next rebalance.",
+      "It answers each quintile's annualised and total return (Q1 holds the lowest values: the cheapest names on a multiple, the lowest-yielding on a yield), the top-minus-bottom spread and how often it was positive, and the rank correlation between the metric and the next period's return (the IC, with its t-statistic).",
+      "With `against`, the names are sorted on how far `metric` sits from the line fitted against that second metric across the names that day (a multiple for its growth, say): Q1 is furthest below the line.",
+      "`tickers` or `basket` limits the names; a rebalance needs at least 10 with data. Price returns from closes, no dividends and no costs. A few years of one group describe the past.",
+    ].join(" "),
+    inputSchema: {
+      metric: z.string().min(1).max(80), against: z.string().max(80).optional(),
+      rebalance: z.enum(["daily", "weekly", "monthly"]).default("monthly"), years: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(5)]).default(3),
+      end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      tickers: z.array(z.string()).max(1000).optional(), basket: z.string().max(120).optional(),
+    },
+    annotations: { ...READ_ONLY, title: "Sorting names on a metric" },
+  }, (async (a: { metric: string; against?: string; rebalance: keyof typeof REBALANCE; years: number; end_date?: string; tickers?: string[]; basket?: string }, ctx: Ctx) => {
+    const group = await groupOf(a, 1000, ctx);
+    const step = REBALANCE[a.rebalance], periods = Math.max(2, Math.floor((252 * a.years) / step));
+    // The page's run: X and Y sampled at each rebalance. One metric is the plane's X; with `against`, the metric is Y
+    // and the signal its residual from the fit on X.
+    const x = a.against || a.metric, signal = a.against ? "residual" : "x";
+    const data: PlaneBacktestData = need(await api.get(`/api/scatter-backtest?${query({ x, y: a.metric, step, periods, end: a.end_date })}`, ctx.big ? JOB_CALL_MS : undefined), "the backtest's samples");
+    const only = group ? new Set(group) : null;
+    const r = planeBacktest(data, signal, only ? (t) => only.has(upper(t)) : null);
+    if (!r) throw new Error(`not enough to sort: a rebalance needs at least ${2 * PLANE_BT_Q} names with ${a.against ? "both metrics" : "the metric"} and a close, over at least 3 periods`);
+    const total = (curve: number[]) => round((curve[curve.length - 1] - 1) * 100, 4);
+    return {
+      metric: a.metric, ...(a.against ? { against: a.against, sorted_on: `${a.metric} minus its fit on ${a.against} across the names that day` } : { sorted_on: a.metric }),
+      rebalance: a.rebalance, periods: r.nPeriods, period_ends: { first: r.usedDates[0], last: r.usedDates[r.usedDates.length - 1] },
+      names_per_rebalance: round(r.avgNames, 3), ...(only ? { limited_to: only.size } : {}),
+      quintiles: r.annQ.map((ann, q) => ({ quintile: q + 1, ...(q === 0 ? { holds: "lowest" } : q === PLANE_BT_Q - 1 ? { holds: "highest" } : {}), annualised_pct: round(ann, 4), total_pct: total(r.curves[q]) })),
+      top_minus_bottom: { annualised_pct: round(r.annSpread, 4), total_pct: total(r.spreadCurve), positive_periods_pct: round(r.spreadHit, 3) },
+      ic: { mean: round(r.icMean, 3), t: round(r.icT, 3) },
+      reading: "equal-weight price returns from closes, no dividends or costs; the IC is the Spearman rank correlation between the sort and the next period's return, averaged over the periods",
     };
   }));
 
