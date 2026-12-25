@@ -505,6 +505,21 @@ first line still names the Next file they came from. How it fits together:
   phone's sign-up). Actions in `vizActions/push-actions.ts`. Tests:
   `npx tsx --test reit-viz/scripts/push.test.ts` and `phone-app.test.ts`.
 
+## The MCP connector
+
+`reit-viz/docs/mcp-connector.md`. Claude reads the site as a custom connector at `POST /mcp` (`server/mcp/`): valuations
+against history and peers, price bars, "Chart says", any engine expression's readings, and any page's GET data.
+- On only with the site login. Its sign-in is a small OAuth server (`oauth.ts`): Claude registers itself, a signed-in
+  person presses Allow on `/mcp/authorize` (behind the login), and the tokens are signed notes keyed like the session
+  cookie, so a new password ends every connection. `data/mcp-grants.json` lists the connections
+  (`GET /api/mcp/connections`, `POST /api/mcp/connections/:id/revoke`).
+- Its open paths (`MCP_OPEN_PATHS`: `/mcp`, `/mcp/register`, `/mcp/token`, `/mcp/revoke`, two `/.well-known/` documents)
+  pass the gate through `installAuth`'s `openPaths` and check their own callers.
+- Every tool (`tools.ts`) only reads, and asks this server's own API over loopback with `internalHeaders()`: a new tool
+  wraps a route, it doesn't read the data files or compute an indicator. One that changes something needs a scope of
+  its own and a line on the consent page.
+- Tests: `npx tsx --tsconfig tsconfig.json --test scripts/mcp.test.ts`.
+
 ## Valuations between workbook uploads
 
 `reit-viz/docs/live-valuation-plan.md`. The daily price update
