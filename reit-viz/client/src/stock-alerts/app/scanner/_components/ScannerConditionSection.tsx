@@ -27,9 +27,11 @@ import {
   scannerConditionsAtom,
   scannerEnableMixedTimeframeAtom,
   scannerInterGroupLogicAtom,
+  scannerPairModeAtom,
   scannerTimeframeAtom,
   scannerTimeframeGroupsAtom,
 } from "@/stock-alerts/lib/store/scanner";
+import { ValuationOfferProvider, useWorkbookValuationOffer } from "@/stock-alerts/viz/valuation/valuation-offer";
 
 function ScannerMixedTimeframeSection() {
   const [groups, setGroups] = useAtom(scannerTimeframeGroupsAtom);
@@ -185,29 +187,36 @@ function ScannerSingleTimeframeSection() {
 export function ScannerConditionSection() {
   const enableMixedTimeframe = useAtomValue(scannerEnableMixedTimeframeAtom);
   const setEnableMixedTimeframe = useSetAtom(scannerEnableMixedTimeframeAtom);
+  // The Valuation category (valuation-alerts-and-lists-plan.md V3): every workbook name's series; a name without the
+  // one picked is listed as not checked. Pairs have none.
+  const pairMode = useAtomValue(scannerPairModeAtom);
+  const timeframe = useAtomValue(scannerTimeframeAtom);
+  const valuationOffer = useWorkbookValuationOffer({ pairs: pairMode, timeframe });
 
   return (
-    <div className="space-y-4 rounded-lg border bg-card p-4">
-      <div className="space-y-3">
-        <h3 className="font-semibold">Build conditions</h3>
-        <div className="flex items-center gap-2">
-          <Checkbox
-            id="scanner-mixed-timeframe"
-            checked={enableMixedTimeframe}
-            onCheckedChange={(checked) => setEnableMixedTimeframe(!!checked)}
-          />
-          <Label htmlFor="scanner-mixed-timeframe" className="text-sm">
-            Grouped / Multi-Timeframe Conditions
-          </Label>
+    <ValuationOfferProvider offer={valuationOffer}>
+      <div className="space-y-4 rounded-lg border bg-card p-4">
+        <div className="space-y-3">
+          <h3 className="font-semibold">Build conditions</h3>
+          <div className="flex items-center gap-2">
+            <Checkbox
+              id="scanner-mixed-timeframe"
+              checked={enableMixedTimeframe}
+              onCheckedChange={(checked) => setEnableMixedTimeframe(!!checked)}
+            />
+            <Label htmlFor="scanner-mixed-timeframe" className="text-sm">
+              Grouped / Multi-Timeframe Conditions
+            </Label>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Off: a flat list of conditions on the page timeframe. On: build timeframe
+            groups (each with its own timeframe and AND/OR), combined across groups —
+            and add cross-timeframe comparisons within any group.
+          </p>
         </div>
-        <p className="text-xs text-muted-foreground">
-          Off: a flat list of conditions on the page timeframe. On: build timeframe
-          groups (each with its own timeframe and AND/OR), combined across groups —
-          and add cross-timeframe comparisons within any group.
-        </p>
-      </div>
 
-      {enableMixedTimeframe ? <ScannerMixedTimeframeSection /> : <ScannerSingleTimeframeSection />}
-    </div>
+        {enableMixedTimeframe ? <ScannerMixedTimeframeSection /> : <ScannerSingleTimeframeSection />}
+      </div>
+    </ValuationOfferProvider>
   );
 }

@@ -11,6 +11,7 @@ import * as pushActions from "./push-actions";
 import * as scanAlertActions from "./scan-alert-actions";
 import * as signalActions from "./signal-actions";
 import * as universeActions from "./universe-actions";
+import * as valuationActions from "./valuation-actions";
 
 export const VIZ_ACTION_MODULES = {
   "alert-scan-actions": alertScanActions,
@@ -23,4 +24,5 @@ export const VIZ_ACTION_MODULES = {
   "scan-alert-actions": scanAlertActions,
   "signal-actions": signalActions,
   "universe-actions": universeActions,
+  "valuation-actions": valuationActions,
 };

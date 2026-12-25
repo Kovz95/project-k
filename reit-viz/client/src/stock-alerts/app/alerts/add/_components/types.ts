@@ -115,6 +115,8 @@ export type ConditionCategory =
   | "td_combo"
   | "cross_timeframe"
   | "mtf_pullback"
+  // A workbook name's valuation series (docs/valuation-alerts-and-lists-plan.md V3): valuation(key='…')
+  | "valuation"
   // Carried over from viz (stock-alerts/viz/condition-bridge.ts): params.expression as it is.
   | "expression";
 
@@ -1043,6 +1045,19 @@ export type ConditionParams = {
   tl2Period?: number;
   tl2Pivots?: number;
   tl2Pct?: number;
+  // Valuation (valuation-alerts-and-lists-plan.md V3): the series' engine key (shared/valuationKeys.ts), the value it is
+  // compared with, its own average's bars, its own history (in years, and in the timeframe's bars), the z-score and
+  // percentile levels, and the % change's bars and level.
+  valKey?: string;
+  valLabel?: string; // viz's name for the series ("P/FFO (FY1)"), for the alert's name only
+  valValue?: number;
+  valAvgBars?: number;
+  valYears?: number;
+  valLookback?: number;
+  valZ?: number;
+  valPctile?: number;
+  valChangeBars?: number;
+  valChangePct?: number;
   // TTM Squeeze
   sqBbLength?: number;
   sqBbMult?: number;
@@ -2191,6 +2206,8 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
     }
     case "expression":
       return params.expression?.trim() ?? "";
+    case "valuation":
+      return valuationExpression(type, params);
     case "ma_zscore": {
       const threshold = params.maZScoreThreshold ?? 2;
       const maLen = params.maZScoreMaLength ?? 20;
@@ -3782,6 +3799,53 @@ export function buildConditionsStruct(
   };
 }
 
+/** Bars a year on an alert's timeframe, for a valuation's own history (hourly has no valuation). */
+export function valuationBarsPerYear(timeframe: string | undefined): number {
+  if (timeframe === "1wk" || timeframe === "weekly") return 52;
+  if (timeframe === "1mo" || timeframe === "monthly") return 12;
+  return 252;
+}
+
+/** A valuation condition (docs/valuation-alerts-and-lists-plan.md V3): always a comparison, never a bare value. The
+ *  key is the engine's (shared/valuationKeys.ts); without one, or without the value a form compares with, nothing. */
+export function valuationExpression(type: string, params: ConditionParams): string {
+  const key = params.valKey?.trim() ?? "";
+  if (!/^[a-z0-9_]+$/.test(key)) return "";
+  const v = `valuation(key='${key}')`;
+  const x = params.valValue;
+  const own = params.valLookback ?? (params.valYears ?? 3) * 252;
+  const avg = `sma(period=${params.valAvgBars ?? 200}, input=${v})`;
+  const change = `roc(input=${v}, timeperiod=${params.valChangeBars ?? 20})`;
+  switch (type) {
+    case "val_above":
+      return x != null ? `${v}[-1] > ${x}` : "";
+    case "val_below":
+      return x != null ? `${v}[-1] < ${x}` : "";
+    case "val_cross_above":
+      return x != null ? `(${v}[-1] > ${x}) and (${v}[-2] <= ${x})` : "";
+    case "val_cross_below":
+      return x != null ? `(${v}[-1] < ${x}) and (${v}[-2] >= ${x})` : "";
+    case "val_above_avg":
+      return `${v}[-1] > ${avg}[-1]`;
+    case "val_below_avg":
+      return `${v}[-1] < ${avg}[-1]`;
+    case "val_z_above":
+      return `zscore(input=${v}, lookback=${own})[-1] > ${params.valZ ?? 2}`;
+    case "val_z_below":
+      return `zscore(input=${v}, lookback=${own})[-1] < ${params.valZ ?? -2}`;
+    case "val_pctile_above":
+      return `percent_rank(input=${v}, timeperiod=${own})[-1] > ${params.valPctile ?? 80}`;
+    case "val_pctile_below":
+      return `percent_rank(input=${v}, timeperiod=${own})[-1] < ${params.valPctile ?? 20}`;
+    case "val_change_above":
+      return `${change}[-1] > ${params.valChangePct ?? 10}`;
+    case "val_change_below":
+      return `${change}[-1] < ${params.valChangePct ?? -10}`;
+    default:
+      return "";
+  }
+}
+
 /**
  * Human-readable label for a condition entry (for ConditionRow display).
  */
@@ -3809,7 +3873,7 @@ export function conditionEntryLabel(entry: ConditionEntry): string {
     "reg_slope", "reg_resid", "hurst", "half_life", "autocorr", "trend_template", "frac_diff", "heikin_ashi", "fibonacci", "cusum", "bases", "harsi_mtf", "major_levels", "kalman_trend", "trendlines_v2",
     "indicator_cross", "converging", "rolling_extreme", "indicator_trend", "arithmetic", "event_timing",
     "indicator_response",
-    "td_demarker", "td_rei", "td_sequential", "td_tdst", "td_combo",
+    "td_demarker", "td_rei", "td_sequential", "td_tdst", "td_combo", "valuation",
   ];
   if (presetCategories.includes(entry.category)) {
     const expr = conditionEntryToExpression(entry);
@@ -3939,6 +4003,8 @@ export function generateAlertNameFromConditions(
         return "HARSI (Charts)";
       case "expression":
         return params.expressionLabel || params.expression || "";
+      case "valuation":
+        return params.valLabel || params.valKey || "Valuation";
       default:
         return category.replace(/_/g, " ");
     }

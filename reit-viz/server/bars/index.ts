@@ -27,7 +27,7 @@ import type { Express } from "express";
 import { BAR_KINDS, KIND_COLUMNS, dayOf, isoOf } from "./format";
 import { BarStore } from "./store";
 import { checkBars, syncBars, type CheckResult, type SyncResult } from "./sync";
-import { storePrices } from "./read";
+import { storePrices, storeSymbolOf } from "./read";
 import { isReferenceSeries, resolveHeld, storeAnswer, sourceStats } from "./hub";
 import { searchStore, seriesHits, type SearchHit } from "./search";
 import { forgetIntraday, intradayFromStore, storeHourly } from "./hourly";
@@ -146,6 +146,19 @@ export function workbookStoreBars(tickers: string[]): { synced: boolean; bars: M
     try { bars.set(t, storePrices(s, t)); } catch { bars.set(t, null); }
   }
   return { synced: true, bars };
+}
+
+/** The store symbol of each workbook name, as `workbookStoreBars` finds it but without reading bars (the valuation
+ *  conditions' key list, server/stockAlerts/vizActions/valuation-actions.ts): null where the copy doesn't hold the
+ *  name. `synced` is false until the copy's first sync has finished (then nothing is looked up). */
+export function workbookStoreSymbols(tickers: string[]): { synced: boolean; symbols: Map<string, string | null> } {
+  const s = getStore();
+  const symbols = new Map<string, string | null>();
+  if (!s.read().cursor) return { synced: false, symbols };
+  for (const t of tickers) {
+    try { symbols.set(t, storeSymbolOf(s, t)); } catch { symbols.set(t, null); }
+  }
+  return { synced: true, symbols };
 }
 
 /** /api/quotes/live (part 4): FMP's quotes for the asked symbols the copy holds, by index (`resolved[i]`: the

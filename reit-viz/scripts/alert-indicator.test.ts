@@ -9,6 +9,7 @@ import {
   alertSeriesFor,
   alertSeriesStatus,
   engineTime,
+  VALUATION_NOT_A_LINE,
   resetAlertSeriesForTests,
   alertSeriesServerOnlyForTests,
   subscribeAlertSeries,
@@ -164,6 +165,17 @@ test("no expression or no bars is an answer of its own, never a call", async () 
   resetAlertSeriesForTests(eng.fetcher, { serverOnly: true });
   assert.equal(alertSeriesFor(bars(3), "  ", { candles: true, volume: true }).state, "error");
   assert.equal(alertSeriesFor([], "rsi(14)", { candles: true, volume: true }).state, "error");
+  await settle();
+  assert.equal(eng.calls.length, 0);
+});
+
+test("a valuation is refused here with where it is drawn, never asked of the server (valuation-alerts-and-lists-plan.md V3)", async () => {
+  const eng = fakeEngine();
+  resetAlertSeriesForTests(eng.fetcher, { serverOnly: true });
+  const r = alertSeriesFor(bars(40), "zscore(input=valuation(key='p_ffo_fy1'), lookback=20)", { candles: true, volume: true });
+  assert.equal(r.state, "error");
+  assert.equal((r as { message: string }).message, VALUATION_NOT_A_LINE);
+  assert.match(VALUATION_NOT_A_LINE, /^drawn as the metric on Charts/);
   await settle();
   assert.equal(eng.calls.length, 0);
 });

@@ -184,6 +184,10 @@ function flush() {
   }
 }
 
+/** Why the Alert indicator draws no workbook valuation (valuation-alerts-and-lists-plan.md V3): a chart's bars carry no
+ *  valuation inputs (the engine here and ComputeSeries both refuse it), and Charts draws the series itself. */
+export const VALUATION_NOT_A_LINE = "drawn as the metric on Charts: valuation() reads the workbook's series, which a chart's bars don't carry. Add the metric (P/FFO (FY1) and the like) as a series instead";
+
 /** The engine's series for `expr` on these bars: drawn data (from the engine in this thread, or the server's once it
  *  has come: until then "pending", and it is asked for), or why there is none. Call it while drawing;
  *  useAlertSeriesRev redraws when a server answer arrives. */
@@ -191,6 +195,10 @@ export function alertSeriesFor(bars: readonly OhlcBar[], expr: string, source: A
   const e = expr.trim();
   if (!e) return { state: "error", message: "no expression" };
   if (!bars.length) return { state: "error", message: "no bars" };
+  if (/\bvaluation\s*\(/i.test(e)) {
+    lastByExpr.set(e, { state: "error", message: VALUATION_NOT_A_LINE });
+    return { state: "error", message: VALUATION_NOT_A_LINE };
+  }
   const bk = barsKeyOf(bars, source);
   const key = `${bk}|${e}`;
   // Not known yet, still asked of the server, or a server call that failed: the engine here answers if it's on.

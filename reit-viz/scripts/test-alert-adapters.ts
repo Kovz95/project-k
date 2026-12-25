@@ -52,6 +52,11 @@ g.fetch = async (u: any, init?: any) => {
       const req = args[0];
       scanReqs.push(req);
       if (scanFails) return json({ result: { error: "connection refused" } });
+      // A valuation scan (valuation-alerts-and-lists-plan.md V3): O is a workbook name and passes, AAPL isn't one, so the
+      // engine couldn't check it.
+      if (req.conditions?.some((c: string) => c.includes("valuation("))) {
+        return json({ result: { data: req.tickers.includes("O") ? [{ ticker: "O", matchDate: "2026-12-14", conditionValues: "" }] : [], checked: 1, unchecked: req.tickers.includes("AAPL") ? [{ ticker: "AAPL", reason: "condition 1: no valuations: not a workbook name" }] : [] } });
+      }
       return json({ result: { data: req.pairs?.length ? [{ ticker: "O", ticker2: "NNN", isRatio: true, matchDate: "2026-12-14", conditionValues: "rsi=40.2" }] : req.tickers.includes("AAPL") ? [{ ticker: "AAPL", matchDate: "2026-12-14T15:30:00Z", conditionValues: "" }] : [] } });
     }
   }
@@ -207,6 +212,16 @@ async function main() {
   endAlertRun();
   check("alert scanner: a portfolio's pairs are read again", JSON.stringify(scanReqs.at(-1)?.pairs) === JSON.stringify([{ ticker1: "O", ticker2: "NNN" }]) && JSON.stringify(scanReqs.at(-1)?.tickers) === "[]");
   check("alert scanner: a pair hit is A/B, with its readings", pairHits.length === 1 && pairHits[0].key === "O/NNN" && pairHits[0].detail === "rsi=40.2", JSON.stringify(pairHits));
+  // A valuation condition goes as Add Alert writes it; a name the engine couldn't check is no hit, and no failure.
+  const { conditionEntryToExpression } = await import("../client/src/stock-alerts/app/alerts/add/_components/types");
+  const { resolveParamsForAdd } = await import("../client/src/stock-alerts/app/alerts/add/_components/addDefaults");
+  const valCond = conditionEntryToExpression({ id: "v", category: "valuation", type: "val_pctile_below", params: resolveParamsForAdd("valuation", "val_pctile_below", { valKey: "p_ffo_fy1" }) });
+  const vq = { ...q, conditions: [valCond], groups: [{ timeframe: "1d", conditions: [valCond], logic: "AND" }], lookbackDays: 0 };
+  beginAlertRun({ budgetMs: 60_000 });
+  const valHits = await ADAPTERS["alert-scanner"]({ v: 1, label: "Scan · cheap", question: vq, universe: { kind: "symbols", tickers: ["AAPL", "O"] } });
+  endAlertRun();
+  check("alert scanner: a valuation condition is sent as written", JSON.stringify(scanReqs.at(-1)?.conditions) === JSON.stringify(["percent_rank(input=valuation(key='p_ffo_fy1'), timeperiod=756)[-1] < 20"]), JSON.stringify(scanReqs.at(-1)?.conditions));
+  check("alert scanner: a name the valuation couldn't be checked on is no hit", JSON.stringify(valHits.map((h) => h.key)) === JSON.stringify(["O"]), JSON.stringify(valHits));
   let scanErr = "";
   scanFails = true;
   beginAlertRun({ budgetMs: 60_000 });
