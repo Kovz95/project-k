@@ -32,6 +32,11 @@ func TestValidateListReadsAWholeList(t *testing.T) {
 	if got, _ := validateList(&alertv1.ListCopy{Id: "book:all", Name: "Book", Kind: "book"}); got.Kind != "book" || got.Tickers != nil {
 		t.Fatalf("a book list with no members: %+v", got)
 	}
+	// An auto basket: its id names the value, longer than a UUID.
+	autoID := "auto:subindustry:Specialized REITs - Health Care Facilities:country:United States"
+	if got, why := validateList(&alertv1.ListCopy{Id: autoID, Name: "Auto Sub: Health Care (United States)", Kind: "auto", Tickers: []string{"well", "VTR"}}); why != "" || got.Kind != "auto" || got.ID != autoID || !reflect.DeepEqual(got.Tickers, []string{"WELL", "VTR"}) {
+		t.Fatalf("an auto basket: %+v (%s)", got, why)
+	}
 }
 
 func TestValidateListRefusals(t *testing.T) {
@@ -41,9 +46,11 @@ func TestValidateListRefusals(t *testing.T) {
 		want string
 	}{
 		{&alertv1.ListCopy{Id: " ", Name: "n"}, "the id is empty"},
-		{&alertv1.ListCopy{Id: long, Name: "n"}, "the id is longer than 64 characters"},
+		{&alertv1.ListCopy{Id: long, Name: "n"}, "the id is longer than 200 characters"},
 		{&alertv1.ListCopy{Id: strings.Repeat("x", listIDMaxLen), Name: " "}, "the name is empty"},
-		{&alertv1.ListCopy{Id: "a", Name: "n", Kind: "basket"}, "kind must be list or book"},
+		{&alertv1.ListCopy{Id: "a", Name: "n", Kind: "basket"}, "kind must be list, book or auto"},
+		{&alertv1.ListCopy{Id: "a", Name: "n", Kind: "auto"}, "an auto basket's id starts auto:, and only an auto basket's does"},
+		{&alertv1.ListCopy{Id: "auto:sector:Office", Name: "n"}, "an auto basket's id starts auto:, and only an auto basket's does"},
 		{&alertv1.ListCopy{Id: "a", Name: "n", Tickers: []string{"O", " "}}, "member 2 has no symbol"},
 		{&alertv1.ListCopy{Id: "a", Name: "n", Pairs: []*alertv1.ListCopyPair{{A: "O", B: "NNN"}, {A: "o", B: "O"}}}, "pair 2 needs two different legs"},
 		{&alertv1.ListCopy{Id: "a", Name: "n", Pairs: []*alertv1.ListCopyPair{{A: "O"}}}, "pair 1 needs two different legs"},

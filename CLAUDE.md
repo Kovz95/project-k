@@ -513,6 +513,22 @@ first line still names the Next file they came from. How it fits together:
     portfolio rules, the nightly scan alert, the checker and the MCP tools read it. `addStocksToPortfolio` and
     `removeStocksFromPortfolio` stay on the server for MCP's `edit_list` only (the client stub doesn't offer them);
     they answer the alert app's refusal. The alert app keeps its eight old RPCs and refuses them (`stockalert/Claude.md`).
+  - **Auto baskets as lists** (2026-12-25, after L5): every auto basket (each classification value, country, exchange,
+    a subindustry's country / exchange split, each tag value) goes to the alert app's copy as kind `auto`, id `auto:…`.
+    - The rule is `client/src/lib/autoBasketsCore.ts` (`buildAutoBasketDefs`), which the browser's `lib/autoBaskets.ts`
+      and the server's `server/lists/auto.ts` both call. The server reads its own files: the mode's `tickers.json`
+      without the hidden names, the reclassifications, the Global Universe and `ticker-tags.json`. The Book's tag column
+      (made in the browser) isn't sent: the Book's three lists are.
+    - Discord is off unless switched on (the pref `reit-viz:auto-lists`); the webhook is pasted on the Lists page like
+      a list's. A renamed value is a new id; the old one's webhook waits 30 days.
+    - Built on each copy run and on each `GET /api/lists?auto=1`. A tag, reclassification or hidden-name write pokes the
+      copy (a middleware in `routes.ts`). When they can't be built (a file unreadable: fixed reasons, never the file's
+      text) the copy keeps the alert app's auto lists as they are.
+    - Read-only everywhere: the Lists page folds them by kind (`AutoIndex`), `ListPicker` offers them in the Universe
+      picker's folded groups, In-App Channels' portfolio rules fold the ones without a rule, and Breadth's "Alert
+      portfolio" grouping leaves them out (`auto:` ids). `POST /api/lists` and `/api/baskets` refuse an `auto:` id; the
+      alert app takes kind `auto` only on an `auto:` id (ids up to 200 characters).
+    - The checker holds the server's groups to the browser's (Direction Ranks' picker), tags aside.
   - Tests: `lists`, `lists-copy`, `lists-import`, `lists-pickers`, `portfolio-webhooks` (the actions are those three),
     and `go test ./apps/grpc/alert_service` (`lists_handler_test.go`;
     the database half, `TestListsCopyIntegration` and `TestAdoptPortfoliosIntegration`, runs in `stockalert-ci.yml`

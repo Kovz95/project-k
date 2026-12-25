@@ -23,9 +23,10 @@ export function errorText(e: unknown): string {
   return m;
 }
 
-/** Every saved list and the Book's three, with each member's alert symbol. */
+/** Every saved list, the Book's three and the auto baskets (built on the server, read-only), with each member's alert
+ *  symbol. */
 export function useVizLists() {
-  return useQuery({ queryKey: [...LISTS_KEY], queryFn: () => getJson<ListsAnswer>("/api/lists?book=1"), staleTime: 60_000 });
+  return useQuery({ queryKey: [...LISTS_KEY], queryFn: () => getJson<ListsAnswer>("/api/lists?book=1&auto=1"), staleTime: 60_000 });
 }
 
 /** The lists as the alert pages' pickers use them (alert symbols). Shaped as `useQuery`'s answer. */

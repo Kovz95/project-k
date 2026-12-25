@@ -12,6 +12,8 @@ import path from "path";
 import express from "express";
 import {
   addPair,
+  autoGroupOf,
+  autoShortName,
   importCountLines,
   inAlertAppText,
   listBody,
@@ -72,8 +74,14 @@ test("the pickers' lists: the Book's three first, then saved lists by name; keys
   assert.deepEqual(got.map((l) => l.portfolioId), ["book:all", "book:long", "book:short", "a", "b"]);
   assert.deepEqual(got.map((l) => l.kind), ["book", "book", "book", "list", "list"]);
   assert.deepEqual(pickedLists(undefined), []);
-  for (const id of ["book:all", "book:long", "book:short", "a-uuid"]) assert.equal(listIdOfKey(listKey(id)), id);
+  for (const id of ["book:all", "book:long", "book:short", "a-uuid", "auto:subindustry:Net Lease:country:UNITED STATES"]) assert.equal(listIdOfKey(listKey(id)), id);
   assert.equal(listIdOfKey("__all__"), null);
+  // The auto baskets come last, as kind "auto", keyed as baskets (the Universe picker folds them by their name's prefix).
+  const auto = [view({ id: "auto:tag:c_theme1:Income", name: "Auto Tag: Theme › Income", kind: "auto" })];
+  const withAuto = pickedLists({ lists: [view({ id: "a", name: "Zq a" })], book, auto });
+  assert.deepEqual(withAuto.slice(-1).map((l) => [l.portfolioId, l.kind, l.key]), [["auto:tag:c_theme1:Income", "auto", "basket:auto:tag:c_theme1:Income"]]);
+  assert.equal(pickedList(view({ id: "b1", kind: "auto" })).kind, "list"); // only an auto id is an auto basket
+  assert.deepEqual([autoGroupOf("Auto Tag: Theme › Income"), autoShortName("Auto Tag: Theme › Income"), autoShortName("Auto Sub: Net Lease (UK)")], ["Auto Tag", "Theme › Income", "Net Lease (UK)"]);
   assert.ok(isBookListId("book:long") && !isBookListId("basket:book:long"));
 });
 

@@ -1,11 +1,12 @@
 // Lists (docs/valuation-alerts-and-lists-plan.md, L4): the page that was Portfolios. Every saved list (the lists the
-// Baskets tab edits) and the Book's three (read-only here: the Book page edits them): members, pairs (legs in order),
+// Baskets tab edits), the Book's three (read-only here: the Book page edits them) and the auto baskets (read-only: the
+// universe makes them; folded by kind): members, pairs (legs in order),
 // Discord on/off and the webhook, which the alert app keeps (this page only ever learns whether one is set), and each
 // member's alert symbol. Below: "Lists that look the same" after the import, and the import of the alert app's own
 // portfolios (L3), counted first.
 import * as React from "react";
 import { toast } from "sonner";
-import { ListChecks, Plus, Search, Trash2, X } from "lucide-react";
+import { ChevronDown, ChevronRight, ListChecks, Plus, Search, Trash2, X } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/stock-alerts/components/ui/badge";
 import { Button } from "@/stock-alerts/components/ui/button";
@@ -14,8 +15,11 @@ import { Textarea } from "@/stock-alerts/components/ui/textarea";
 import { Skeleton } from "@/stock-alerts/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { isImported } from "@shared/lists";
+import { AUTO_BASKET_GROUP_LABELS, AUTO_BASKET_GROUP_ORDER } from "@/lib/autoBaskets";
 import {
   addPair,
+  autoGroupOf,
+  autoShortName,
   importCountLines,
   inAlertAppText,
   listBody,
@@ -56,7 +60,8 @@ export default function ListsPage() {
 
   const saved = React.useMemo(() => [...(q.data?.lists ?? [])].sort((a, b) => a.name.localeCompare(b.name)), [q.data]);
   const book = q.data?.book ?? [];
-  const all = React.useMemo(() => [...book, ...saved], [book, saved]);
+  const auto = q.data?.auto ?? [];
+  const all = React.useMemo(() => [...book, ...saved, ...auto], [book, saved, auto]);
   const selected = all.find((l) => l.id === selectedId) ?? all[0] ?? null;
   const t = search.trim().toLowerCase();
   const shown = (ls: ListView[]) => (t ? ls.filter((l) => l.name.toLowerCase().includes(t) || l.tickers.some((x) => x.toLowerCase() === t)) : ls);
@@ -78,14 +83,16 @@ export default function ListsPage() {
           Lists
         </h1>
         <p className="max-w-3xl text-sm text-muted-foreground">
-          Your saved lists (the ones the Baskets tab edits) and the Book&apos;s three. Each goes to the alert app as a list
-          of alert symbols, for routing alerts to Discord and for the pickers on Add Alert, the Scanner, Alerts, Delete,
+          Your saved lists (the ones the Baskets tab edits), the Book&apos;s three and the auto baskets (each
+          classification value, country, exchange and tag value). Each goes to the alert app as a list of alert symbols,
+          for routing alerts to Discord and the Inbox and for the pickers on Add Alert, the Scanner, Alerts, Delete,
           Monitoring and Direction Ranks. The webhook stays in the alert app: this page only says whether one is set.
         </p>
       </div>
 
       {q.error && <Problem>Couldn&apos;t read the lists: {errorText(q.error)}</Problem>}
       {q.data?.symbolsError && <Problem>Alert symbols unknown: {q.data.symbolsError}</Problem>}
+      {q.data?.autoError && <Problem>Auto baskets unknown: {q.data.autoError}</Problem>}
       {status.data && !status.data.on && (
         <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground" data-testid="lists-copy-off">
           The alert app&apos;s copy of the lists is off on this server (it runs in production): saves here aren&apos;t sent.
@@ -101,6 +108,7 @@ export default function ListsPage() {
           <NewList lists={saved} onMade={(id) => setSelectedId(id)} />
           <IndexGroup title="Long/Short Book" lists={shown(book)} selectedId={selected?.id ?? null} onSelect={setSelectedId} status={status.data} />
           <IndexGroup title={`My lists (${saved.length})`} lists={shown(saved)} selectedId={selected?.id ?? null} onSelect={setSelectedId} status={status.data} />
+          <AutoIndex lists={shown(auto)} total={auto.length} searching={!!t} selectedId={selected?.id ?? null} onSelect={setSelectedId} status={status.data} />
         </aside>
         <section className="min-w-0">
           {selected ? (
@@ -127,6 +135,23 @@ function webhookOf(status: AlertStatus | undefined, id: string): "set" | "none" 
   return !row ? "not-there" : row.webhookSet ? "set" : "none";
 }
 
+function IndexRow({ list: l, label, selected, onSelect, status }: { list: ListView; label?: string; selected: boolean; onSelect: (id: string) => void; status: AlertStatus | undefined }) {
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect(l.id)}
+      className={cn("flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-muted", selected && "bg-primary/10 font-medium")}
+      data-testid="lists-row"
+      data-id={l.id}
+    >
+      <span className="min-w-0 flex-1 truncate" title={l.name}>{label ?? l.name}</span>
+      {l.alerts.enabled && webhookOf(status, l.id) === "set" && <span className="shrink-0 rounded bg-emerald-500/15 px-1 text-[9.5px] text-emerald-800 dark:text-emerald-300">Discord</span>}
+      {isImported(l) && <span className="shrink-0 rounded bg-violet-500/15 px-1 text-[9.5px] text-violet-800 dark:text-violet-300">imported</span>}
+      <span className="shrink-0 tabular-nums text-[10px] text-muted-foreground">{l.tickers.length}</span>
+    </button>
+  );
+}
+
 function IndexGroup({ title, lists, selectedId, onSelect, status }: {
   title: string;
   lists: ListView[];
@@ -139,21 +164,65 @@ function IndexGroup({ title, lists, selectedId, onSelect, status }: {
     <div>
       <div className="px-1 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{title}</div>
       <div className="space-y-0.5">
-        {lists.map((l) => (
-          <button
-            key={l.id}
-            type="button"
-            onClick={() => onSelect(l.id)}
-            className={cn("flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-muted", l.id === selectedId && "bg-primary/10 font-medium")}
-            data-testid="lists-row"
-            data-id={l.id}
-          >
-            <span className="min-w-0 flex-1 truncate">{l.name}</span>
-            {l.alerts.enabled && webhookOf(status, l.id) === "set" && <span className="shrink-0 rounded bg-emerald-500/15 px-1 text-[9.5px] text-emerald-800 dark:text-emerald-300">Discord</span>}
-            {isImported(l) && <span className="shrink-0 rounded bg-violet-500/15 px-1 text-[9.5px] text-violet-800 dark:text-violet-300">imported</span>}
-            <span className="shrink-0 tabular-nums text-[10px] text-muted-foreground">{l.tickers.length}</span>
-          </button>
-        ))}
+        {lists.map((l) => <IndexRow key={l.id} list={l} selected={l.id === selectedId} onSelect={onSelect} status={status} />)}
+      </div>
+    </div>
+  );
+}
+
+/** The auto baskets, one folded group per kind (a classification level, Country, Exchange, Your tags), in the Universe
+ *  picker's order. A group opens when clicked, while searching, or when it holds the list shown. */
+function AutoIndex({ lists, total, searching, selectedId, onSelect, status }: {
+  lists: ListView[];
+  total: number;
+  searching: boolean;
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+  status: AlertStatus | undefined;
+}) {
+  const [open, setOpen] = React.useState<Set<string>>(() => new Set());
+  const groups = React.useMemo(() => {
+    const m = new Map<string, ListView[]>();
+    for (const l of lists) {
+      const g = autoGroupOf(l.name);
+      const arr = m.get(g);
+      if (arr) arr.push(l);
+      else m.set(g, [l]);
+    }
+    return [...m.entries()].sort((a, b) => (AUTO_BASKET_GROUP_ORDER.indexOf(a[0]) + 1 || 99) - (AUTO_BASKET_GROUP_ORDER.indexOf(b[0]) + 1 || 99));
+  }, [lists]);
+  if (!lists.length) return null;
+  const on = lists.filter((l) => l.alerts.enabled).length;
+  return (
+    <div data-testid="lists-auto">
+      <div className="px-1 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+        Auto baskets ({total}){on > 0 ? ` · ${on} to Discord` : ""}
+      </div>
+      <div className="space-y-0.5">
+        {groups.map(([g, ls]) => {
+          const expanded = searching || open.has(g) || ls.some((l) => l.id === selectedId);
+          return (
+            <div key={g}>
+              <button
+                type="button"
+                className="flex w-full items-center gap-1 rounded px-1 py-1 text-left text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                onClick={() => setOpen((s) => { const n = new Set(s); if (n.has(g)) n.delete(g); else n.add(g); return n; })}
+                data-testid="lists-auto-group"
+                data-group={g}
+                aria-expanded={expanded}
+              >
+                {expanded ? <ChevronDown className="size-3" aria-hidden /> : <ChevronRight className="size-3" aria-hidden />}
+                <span className="flex-1">{AUTO_BASKET_GROUP_LABELS[g] ?? g}</span>
+                <span className="tabular-nums text-[10px]">{ls.length}</span>
+              </button>
+              {expanded && (
+                <div className="space-y-0.5 pl-3">
+                  {ls.map((l) => <IndexRow key={l.id} list={l} label={autoShortName(l.name)} selected={l.id === selectedId} onSelect={onSelect} status={status} />)}
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
     </div>
   );
@@ -185,7 +254,9 @@ function NewList({ lists, onMade }: { lists: ListView[]; onMade: (id: string) =>
 }
 
 function ListDetail({ list, lists, status, onDeleted }: { list: ListView; lists: ListView[]; status: AlertStatus | undefined; onDeleted: () => void }) {
-  const isBook = list.kind === "book";
+  // The Book's three and the auto baskets are read here, not edited: their members come from the Book page and the
+  // universe (classifications, countries, exchanges, tags).
+  const isBook = list.kind !== "list";
   const save = useSaveList();
   const del = useDeleteList();
   const [name, setName] = React.useState(list.name);
@@ -224,7 +295,8 @@ function ListDetail({ list, lists, status, onDeleted }: { list: ListView; lists:
           {nameIssue && name.trim() !== list.name && <p className="text-xs text-destructive">{nameIssue}</p>}
           <p className="text-xs text-muted-foreground" data-testid="list-in-alert-app">
             {list.tickers.length} member{list.tickers.length === 1 ? "" : "s"}, {list.pairs.length} pair{list.pairs.length === 1 ? "" : "s"} · {inAlertAppText(list.symbols)}
-            {isBook && " · members from the Book page"}
+            {list.kind === "book" && " · members from the Book page"}
+            {list.kind === "auto" && " · an auto basket: its members follow the universe (classifications, countries, exchanges and tags)"}
             {isImported(list) && " · imported from an alert app portfolio"}
           </p>
         </div>

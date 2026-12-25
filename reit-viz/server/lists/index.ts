@@ -7,7 +7,7 @@
 import fs from "fs";
 import path from "path";
 import type { Express } from "express";
-import { asList, keepListFields, listFieldsOf, type SavedList } from "@shared/lists";
+import { asList, isAutoListId, keepListFields, listFieldsOf, type SavedList } from "@shared/lists";
 
 export function listsFile(sharedDir: string): string {
   return path.join(sharedDir, "baskets.json");
@@ -132,7 +132,15 @@ export interface ListRouteDeps {
     isBookId: (id: string) => boolean;
     setEnabled: (id: string, enabled: boolean) => void;
   };
+  /** The auto baskets as lists (./auto.ts): read-only, each with a Discord switch. `lists` rejects when they can't be
+   *  built. */
+  auto?: {
+    lists: () => Promise<SavedList[]>;
+    setEnabled: (id: string, enabled: boolean) => void;
+  };
 }
+
+const AUTO_ID_REFUSED = "an id starting auto: is an auto basket's: a saved list can't have one";
 
 export function registerListRoutes(app: Express, deps: ListRouteDeps): void {
   // ── Baskets, as they always answered (shared across devices; the client owns name-uniqueness and ordering).
@@ -145,6 +153,7 @@ export function registerListRoutes(app: Express, deps: ListRouteDeps): void {
     if (!b || typeof b.id !== "string" || typeof b.name !== "string" || !Array.isArray(b.tickers)) {
       return res.status(400).json({ error: "invalid basket" });
     }
+    if (isAutoListId(b.id)) return res.status(400).json({ error: AUTO_ID_REFUSED });
     res.json({ basket: saveBasket(deps.file(), b, deps.activeMode(), deps.isMode) });
     deps.onChange?.();
   });
@@ -155,26 +164,39 @@ export function registerListRoutes(app: Express, deps: ListRouteDeps): void {
   });
 
   // ── Lists: every saved list with its own fields, and (unless ?symbols=0) each member's alert symbol. With ?book=1,
-  // also the Book's three (`book`, kind "book"), read-only.
+  // also the Book's three (`book`, kind "book"), read-only; with ?auto=1 the auto baskets (`auto`, kind "auto"),
+  // read-only, or why they couldn't be built (`autoError`).
   app.get("/api/lists", async (req, res) => {
-    const lists = readStored(deps.file()).map(asList).filter((l): l is SavedList => !!l);
+    const lists = readStored(deps.file()).map(asList).filter((l): l is SavedList => !!l && !isAutoListId(l.id));
     const book = req.query.book === "1" && deps.book ? deps.book.lists() : undefined;
-    if (req.query.symbols === "0") return res.json({ lists, ...(book ? { book } : {}) });
+    let auto: SavedList[] | undefined, autoError: string | null = null;
+    if (req.query.auto === "1" && deps.auto) {
+      try { auto = await deps.auto.lists(); } catch (e: any) { auto = []; autoError = `the auto baskets weren't built: ${e?.message ?? e}`; }
+    }
+    const extra = { ...(book ? { book } : {}), ...(auto ? { auto, autoError } : {}) };
+    if (req.query.symbols === "0") return res.json({ lists, ...extra });
     let known: Set<string> | null = null, symbolsError: string | null = null;
     try { known = await deps.knownSymbols(); } catch (e: any) { symbolsError = `the alert app didn't answer: ${e?.message ?? e}`; }
     const withSymbols = (l: SavedList) => ({ ...l, symbols: known ? symbolsOf(l, (t) => deps.symbolFor(t, known!)) : null });
     res.json({
       lists: lists.map(withSymbols),
       ...(book ? { book: book.map(withSymbols) } : {}),
+      ...(auto ? { auto: auto.map(withSymbols), autoError } : {}),
       symbolsError,
     });
   });
-  // One list's Discord switch (a saved list's, or one of the Book's three).
-  app.post("/api/lists/:id/alerts", (req, res) => {
+  // One list's Discord switch (a saved list's, one of the Book's three, or an auto basket's).
+  app.post("/api/lists/:id/alerts", async (req, res) => {
     const id = String(req.params.id ?? "");
     const enabled = req.body?.enabled;
     if (typeof enabled !== "boolean") return res.status(400).json({ error: "send { enabled: true | false }" });
-    if (deps.book?.isBookId(id)) deps.book.setEnabled(id, enabled);
+    if (isAutoListId(id)) {
+      if (!deps.auto) return res.status(404).json({ error: "no such list" });
+      let known: SavedList[];
+      try { known = await deps.auto.lists(); } catch (e: any) { return res.status(503).json({ error: `the auto baskets weren't built: ${e?.message ?? e}` }); }
+      if (!known.some((l) => l.id === id)) return res.status(404).json({ error: "no such list" });
+      deps.auto.setEnabled(id, enabled);
+    } else if (deps.book?.isBookId(id)) deps.book.setEnabled(id, enabled);
     else if (!setListAlerts(deps.file(), id, enabled)) return res.status(404).json({ error: "no such list" });
     res.json({ enabled });
     deps.onChange?.();
@@ -185,6 +207,7 @@ export function registerListRoutes(app: Express, deps: ListRouteDeps): void {
       return res.status(400).json({ error: "a list needs an id, a name and its tickers" });
     }
     if ("pairs" in b && !Array.isArray(b.pairs)) return res.status(400).json({ error: "pairs must be a list of { a, b }" });
+    if (isAutoListId(b.id)) return res.status(400).json({ error: AUTO_ID_REFUSED });
     res.json({ list: saveList(deps.file(), b, deps.activeMode(), deps.isMode) });
     deps.onChange?.();
   });

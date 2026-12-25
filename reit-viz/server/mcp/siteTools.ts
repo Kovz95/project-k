@@ -5,7 +5,7 @@
 // the read ones for every connection, the ones that change something only with WRITE_SCOPE.
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { normalizePair, type ListPair } from "@shared/lists";
+import { isAutoListId, normalizePair, type ListPair } from "@shared/lists";
 import { monthNumber, weekNumber } from "@shared/periodBars";
 import { verdictHorizon } from "@shared/signalStats";
 import { computePeerDelta } from "@/lib/computePeerDelta";
@@ -130,9 +130,10 @@ export async function pairScan(sa: Kit["sa"], api: Api, pairs: { ticker1: string
   }
   return { checked, unchecked };
 }
-/** A portfolio row that is viz's copy of one of its own lists (server/lists/copy.ts): it carries the list's id, or
- *  one of the Book's three. The rest are the alert app's own, not imported yet. */
-export const isListCopy = (portfolioId: string, listIds: ReadonlySet<string>): boolean => listIds.has(portfolioId) || /^book:(all|long|short)$/.test(portfolioId);
+/** A portfolio row that is viz's copy of one of its own lists (server/lists/copy.ts): it carries the list's id, one
+ *  of the Book's three, or an auto basket's (`auto:…`, server/lists/auto.ts). The rest are the alert app's own, not
+ *  imported yet. */
+export const isListCopy = (portfolioId: string, listIds: ReadonlySet<string>): boolean => listIds.has(portfolioId) || /^book:(all|long|short)$/.test(portfolioId) || isAutoListId(portfolioId);
 
 /** A readable name for a Direction Ranks group opened from here (the page sends its picker's); "" where the group keeps its own. */
 export function directionLabel(group: string): string {

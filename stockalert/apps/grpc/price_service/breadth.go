@@ -22,6 +22,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -563,6 +564,12 @@ func (s *Server) breadthGroups(ctx context.Context, p *breadthPanel, sc breadthS
 		}
 		byID := map[string]string{}
 		for _, n := range names {
+			// viz's auto baskets (ids "auto:…", one per classification value,
+			// country, exchange and tag value) repeat the other groupings, and
+			// there are hundreds: a portfolio here is a saved list or the Book's.
+			if strings.HasPrefix(n.ID, "auto:") {
+				continue
+			}
 			byID[n.ID] = n.Name
 		}
 		seen := map[string]bool{}

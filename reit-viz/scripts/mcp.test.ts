@@ -1766,7 +1766,7 @@ test("book, saved_lists and list_nightly_scans read what the person saved", asyn
   ], "the site's lists, with whether the alert app's copy has a webhook: never the webhook");
   // The alert app's rows that are viz's own copies (a list's id, the Book's) aren't listed twice: only its own portfolios.
   assert.deepEqual(l.portfolios_not_imported, [{ id: "p1", name: "Core", names: 2, tickers: ["AAA.X", "BBB"], pairs: ["AAA.X/BBB"], alerts_on: true, discord_webhook_set: true }]);
-  assert.deepEqual([isListCopy("b2", new Set(["b2"])), isListCopy("book:long", new Set()), isListCopy("p1", new Set(["b2"]))], [true, true, false]);
+  assert.deepEqual([isListCopy("b2", new Set(["b2"])), isListCopy("book:long", new Set()), isListCopy("p1", new Set(["b2"])), isListCopy("auto:sector:Office", new Set())], [true, true, false, true]);
   assert.deepEqual(Object.keys((await call("saved_lists", { kind: "baskets", name: "scratch" })).data), ["lists"]);
   assert.equal((await call("saved_lists", { kind: "baskets", name: "scratch" })).data.lists.length, 1);
   assert.deepEqual(Object.keys((await call("saved_lists", { kind: "portfolios" })).data), ["portfolios_not_imported"]);

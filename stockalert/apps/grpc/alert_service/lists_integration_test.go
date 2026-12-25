@@ -65,6 +65,8 @@ func TestListsCopyIntegration(t *testing.T) {
 	tick := func(s string) string { return "ZZ" + s + suffix } // symbols no real listing has
 	hookA := "https://discord.com/api/webhooks/1/zz-list-test-" + suffix
 	hookAlert := "https://discord.com/api/webhooks/2/zz-alert-test-" + suffix
+	// An auto basket: its id names a value, with spaces, colons and "›", longer than a UUID.
+	autoID := "auto:tag:c_zz" + suffix + ":Data centres › Europe (zz test)"
 
 	// The switch's document, put back as it was.
 	q := db.New(pool)
@@ -75,7 +77,7 @@ func TestListsCopyIntegration(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		c := context.Background()
-		ids := []string{alertID, listA, listB}
+		ids := []string{alertID, listA, listB, autoID}
 		for _, sql := range []string{
 			`DELETE FROM portfolio_pairs WHERE portfolio_id = ANY($1)`,
 			`DELETE FROM portfolio_stocks WHERE portfolio_id = ANY($1)`,
@@ -348,6 +350,22 @@ func TestListsCopyIntegration(t *testing.T) {
 	// ReplaceLists and SetListWebhook still work with the switch on.
 	if r := replace(&alertv1.ReplaceListsRequest{Lists: []*alertv1.ListCopy{listBv1}}); r.Written != 1 {
 		t.Fatalf("ReplaceLists with the switch on: %+v", r)
+	}
+
+	// ── An auto basket (kind 'auto'): written with its long id, Discord off, its webhook set like a list's; a list
+	// sent as 'auto' without the prefix is refused.
+	autoV1 := &alertv1.ListCopy{Id: autoID, Name: "Auto Tag: Theme › Europe", Kind: "auto", Digest: "a1", Tickers: []string{tick("A"), tick("C")}}
+	if r := replace(&alertv1.ReplaceListsRequest{Lists: []*alertv1.ListCopy{autoV1, {Id: "zz-notauto-" + suffix, Name: "n", Kind: "auto"}}}); r.Written != 1 || len(r.Refused) != 1 {
+		t.Fatalf("an auto basket: %+v", r)
+	}
+	if source, kind, digest, _, enabled, ok := row(autoID); !ok || source != "viz" || kind != "auto" || digest != "a1" || enabled {
+		t.Fatalf("the auto basket's row: %v %v %v enabled=%v", source, kind, digest, enabled)
+	}
+	if got := holdings(autoID); !reflect.DeepEqual(got, []string{tick("A"), tick("C")}) {
+		t.Fatalf("the auto basket's holdings: %v", got)
+	}
+	if r, err := s.SetListWebhook(ctx, &alertv1.SetListWebhookRequest{Id: autoID, Url: hookA}); err != nil || !r.WebhookSet {
+		t.Fatalf("the auto basket's webhook: %v %v", r, err)
 	}
 }
 

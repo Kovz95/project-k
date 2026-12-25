@@ -405,7 +405,8 @@ Routes (under `#/stock-alerts`) include: the dashboard, `/alerts` (+ `/add`,
   Postgres start.
 - Notable tables: `alerts`, `alert_audits`, `daily_prices`, `weekly_prices`,
   `hourly_prices`, `continuous_prices`, `stock_metadata`, `futures_metadata`,
-  `portfolios` (since migration 033 also viz's copied lists, `source = 'viz'`:
+  `portfolios` (since migration 033 also viz's copied lists, `source = 'viz'`, among them its auto baskets, kind
+  `'auto'` with ids `auto:…`, which Breadth's portfolio grouping leaves out:
   `apps/grpc/alert_service/lists_handler.go`; viz's import makes the alert app's own ones viz's with
   `AdoptPortfolios`, webhook kept, which turns `portfolio_writes` on once none is left), `portfolio_stocks`, `portfolio_pairs`, `app_documents`
   (JSON blobs for Discord routing config + scheduler status), and the

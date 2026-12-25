@@ -1,7 +1,9 @@
 package main
 
 // Lists (reit-viz/docs/valuation-alerts-and-lists-plan.md, L2): viz's saved
-// lists and its Book, copied into the portfolio tables. viz owns them; the
+// lists, its Book and its auto baskets (kind 'auto', ids 'auto:…': one per
+// classification value, country, exchange and tag value, built on viz's
+// server), copied into the portfolio tables. viz owns them; the
 // worker's Discord fan-out, the Inbox's portfolio rules, Breadth and Direction
 // Ranks read the copy as they read portfolios.
 //
@@ -42,7 +44,11 @@ import (
 const (
 	listSourceViz   = "viz"
 	listSourceAlert = "alert"
-	listIDMaxLen    = 64
+	// listIDMaxLen: an auto basket's id names its value ("auto:subindustry:
+	// <value>:country:<nation>"), so it is longer than a saved list's UUID.
+	listIDMaxLen = 200
+	// autoListPrefix: an auto basket's id, and only an auto basket's.
+	autoListPrefix = "auto:"
 	// listWebhookKeepDays: how long a deleted list's webhook waits for its id.
 	listWebhookKeepDays = 30
 	// portfolioWritesDocument: the switch that refuses the old portfolio writes.
@@ -100,8 +106,11 @@ func validateList(l *alertv1.ListCopy) (copiedList, string) {
 	if kind == "" {
 		kind = "list"
 	}
-	if kind != "list" && kind != "book" {
-		return copiedList{}, "kind must be list or book"
+	if kind != "list" && kind != "book" && kind != "auto" {
+		return copiedList{}, "kind must be list, book or auto"
+	}
+	if (kind == "auto") != strings.HasPrefix(id, autoListPrefix) {
+		return copiedList{}, "an auto basket's id starts auto:, and only an auto basket's does"
 	}
 	out := copiedList{ID: id, Name: name, Enabled: l.GetEnabled(), Kind: kind, Digest: strings.TrimSpace(l.GetDigest())}
 	seen := map[string]bool{}

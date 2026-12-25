@@ -64,9 +64,11 @@ else {
   else {
     const n = (x) => (typeof x === "number" ? x : "?");
     console.log(`  copy job ${s.on ? "on" : "off"}`);
-    if (s.viz) console.log(`  viz:   ${n(s.viz.lists)} lists, ${n(s.viz.members)} members, ${n(s.viz.pairs)} pairs (left out, no listing: ${n(s.viz.leftOut?.members)} members, ${n(s.viz.leftOut?.pairs)} pairs)`);
+    if (s.viz) console.log(`  viz:   ${n(s.viz.lists)} lists (${n(s.viz.auto)} auto baskets), ${n(s.viz.members)} members, ${n(s.viz.pairs)} pairs (left out, no listing: ${n(s.viz.leftOut?.members)} members, ${n(s.viz.leftOut?.pairs)} pairs)`);
+    // The auto baskets (server/lists/auto.ts): the reason they weren't built is the server's own text, no names in it.
+    if (s.viz?.autoError) bad("the auto baskets are built", String(s.viz.autoError).slice(0, 160));
     if (s.alert) {
-      console.log(`  alert: ${n(s.alert.lists)} lists, ${n(s.alert.members)} members, ${n(s.alert.pairs)} pairs, webhooks set ${n(s.alert.webhooksSet)}, kept for undo ${n(s.alert.webhooksKept)}`);
+      console.log(`  alert: ${n(s.alert.lists)} lists (${n(s.alert.auto)} auto baskets), ${n(s.alert.members)} members, ${n(s.alert.pairs)} pairs, webhooks set ${n(s.alert.webhooksSet)}, kept for undo ${n(s.alert.webhooksKept)}`);
       console.log(`  alert app's own portfolios: ${n(s.alert.portfolios)} (webhooks set ${n(s.alert.portfolioWebhooksSet)}), old writes ${s.alert.portfolioWritesRefused ? "refused" : "allowed"}`);
     }
     const w = s.lastWrite;

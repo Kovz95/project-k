@@ -1182,20 +1182,54 @@ try {
     // Counts only; the picker is opened and closed, nothing picked.
     const r = await fetch(`${BASE}/api/lists?book=1&symbols=0`, { headers: authHeaders() }).then((x) => x.json()).catch((e) => ({ error: e.message }));
     const want = r.error || !Array.isArray(r.lists) ? null : 1 + (r.book?.length ?? 0) + r.lists.length;
+    // The auto baskets (server/lists/auto.ts): built on the server by the browser's rule, folded by kind on the Lists page
+    // and in the picker (a group's rows only once opened or searched, so the picker's rows above don't count them).
+    const ra = await fetch(`${BASE}/api/lists?auto=1&symbols=0`, { headers: authHeaders() }).then((x) => x.json()).catch((e) => ({ error: e.message }));
+    const autoN = Array.isArray(ra.auto) ? ra.auto.length : null;
+    check("the server builds the auto baskets as lists", autoN !== null && autoN > 0 && !ra.autoError, `${autoN ?? "?"} auto baskets${ra.autoError || ra.error ? `: ${scrub(String(ra.autoError ?? ra.error))}` : ""}`);
     await page.goto(vizUrl("/portfolios"), { waitUntil: "domcontentloaded" });
     const listsOpen = await waitFor(page, async () => !!(await page.$('[data-testid="lists-page"]')), 60000, "lists page");
     check("the old Portfolios address opens Lists", listsOpen && /#\/stock-alerts\/lists$/.test(page.url()), page.url().replace(BASE, ""));
+    const autoGroups = await waitFor(page, () => page.evaluate(() => document.querySelectorAll('[data-testid="lists-auto-group"]').length > 0), 30000, "auto basket groups")
+      .then(() => page.evaluate(() => ({ groups: document.querySelectorAll('[data-testid="lists-auto-group"]').length, open: document.querySelectorAll('[data-testid="lists-auto-group"][aria-expanded="true"]').length })))
+      .catch(() => ({ groups: 0, open: 0 }));
+    check("Lists: the auto baskets are listed, folded by kind", autoN === 0 || (autoGroups.groups > 0 && autoGroups.open <= 1), `${autoGroups.groups} groups, ${autoGroups.open} open`);
     await page.goto(vizUrl("/alerts/delete"), { waitUntil: "domcontentloaded" });
-    let rows = 0;
+    let rows = 0, groups = 0;
     try {
       await clickSel('[data-testid="alert-filter-list"]')(page);
       await waitFor(page, () => page.evaluate(() => document.querySelectorAll('[data-testid="alert-filter-list-opt"]').length > 0), 30000, "list picker rows");
       rows = await page.evaluate(() => document.querySelectorAll('[data-testid="alert-filter-list-opt"]').length);
+      groups = await page.evaluate(() => document.querySelectorAll('[data-testid="alert-filter-list-group"]').length);
       await page.keyboard.press("Escape");
     } catch (e) {
       check("Delete Alerts' list picker opens", false, e.message);
     }
     check("Delete Alerts' list picker offers All, the Book's three and every saved list", want !== null && rows === want, `${rows} rows, ${want ?? scrub(String(r.error ?? "no lists"))} wanted`);
+    check("Delete Alerts' list picker offers the auto baskets, folded", autoN === 0 || groups > 0, `${groups} auto basket groups`);
+    // The server's auto baskets are the browser's: Direction Ranks' group picker (built in the browser) folds the same
+    // kinds with as many baskets each. Tags aside: the browser adds the Book's own tag column, the Book's lists stand
+    // for it on the server. Opening the picker picks nothing.
+    const groupCounts = async (testId) => page.evaluate((id) => Object.fromEntries([...document.querySelectorAll(`[data-testid="${id}-group"]`)].map((b) => [b.dataset.group, Number(b.querySelector("span:last-child")?.textContent ?? "NaN")])), testId);
+    let serverGroups = {}, browserGroups = {};
+    try {
+      await page.goto(vizUrl("/alerts/delete"), { waitUntil: "domcontentloaded" });
+      await clickSel('[data-testid="alert-filter-list"]')(page);
+      await waitFor(page, () => page.evaluate(() => document.querySelectorAll('[data-testid="alert-filter-list-group"]').length > 0), 30000, "list picker groups");
+      serverGroups = await groupCounts("alert-filter-list");
+      await page.keyboard.press("Escape");
+      await page.goto(vizUrl("/direction"), { waitUntil: "domcontentloaded" });
+      await clickSel('[data-testid="direction-group"]')(page);
+      await waitFor(page, () => page.evaluate(() => document.querySelectorAll('[data-testid="direction-group-group"]').length > 0), 60000, "direction picker groups");
+      browserGroups = await groupCounts("direction-group");
+      await page.keyboard.press("Escape");
+    } catch (e) {
+      check("the auto baskets' pickers open", false, scrub(String(e.message)));
+    }
+    const kinds = (g) => Object.keys(g).filter((k) => k !== "Auto Tag").sort();
+    const differ = [...new Set([...kinds(serverGroups), ...kinds(browserGroups)])].filter((k) => serverGroups[k] !== browserGroups[k]);
+    check("the server builds the browser's auto baskets (each kind, as many baskets)", autoN === 0 || (kinds(browserGroups).length > 0 && differ.length === 0),
+      `${kinds(serverGroups).length} kinds on the server, ${kinds(browserGroups).length} in the browser${differ.length ? `; differ: ${differ.map((k) => `${k} ${serverGroups[k] ?? 0}/${browserGroups[k] ?? 0}`).join(", ")}` : ""}`);
   }
 
   {
