@@ -62,6 +62,9 @@ name: Verify prod (signed in)
 #             newest month-ends to the judge asked about those days, and what
 #             Validate shows for it alone. reit-viz/scripts/ranks-harsi-check.ts,
 #             counts and statistics only, saves nothing; its own job (Go)
+#   portfolios — portfolios reach the browser without their Discord webhooks
+#             (valuation-alerts-and-lists-plan.md L0): the bridge's listPortfolios,
+#             counts and field names only. reit-viz/scripts/portfolio-webhook-check.mjs
 #   login   — the login itself: wrong password refused, right one signs in,
 #             pages and API locked without it, the bridge works with it,
 #             /healthz open, plain-HTTP :8090 closed
@@ -70,7 +73,7 @@ on:
   workflow_dispatch:
     inputs:
       what:
-        description: "checker | read | si | universe | valuation | prices | bars | clock | onesource | finder | harsisetup | dailyharsi | rankharsi | login"
+        description: "checker | read | si | universe | valuation | prices | bars | clock | onesource | finder | harsisetup | dailyharsi | rankharsi | portfolios | login"
         required: true
         default: login
       action:
@@ -168,6 +171,10 @@ jobs:
           ACTION: ${{ github.event.inputs.action }}
           ARGS: ${{ github.event.inputs.args }}
         run: VIZ_BASE="$VIZ" node reit-viz/scripts/prod-read.mjs "$ACTION" "$ARGS"
+
+      - name: Portfolios
+        if: github.event.inputs.what == 'portfolios'
+        run: VIZ_BASE="$VIZ" node reit-viz/scripts/portfolio-webhook-check.mjs
 
       - name: Checker
         if: github.event.inputs.what == 'checker'

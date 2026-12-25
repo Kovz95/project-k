@@ -22,6 +22,14 @@ both apps: `.github/workflows/deploy-stack.yml`. Docs-only (`*.md`,
   every go.mod that builds it (#136's first deploy failed on one).
 - It ships `stockalert/` and the viz release, backs up viz's data, then runs
   `docker-compose build` and `up -d` with the `viz` profile.
+- It also installs the alert database's nightly backup
+  (`/etc/cron.d/stockalert-db-backup`, 02:30 UTC, `stockalert/deploy/backup-alert-db.sh`):
+  - every table, with the price tables' schema but not their rows (FMP can give those again);
+  - the newest 14 dumps are kept in `/opt/backups/stockalert/nightly`;
+  - they hold Discord webhooks, so they never leave the box.
+
+  `server-alert-backup.yml` shows them (`status`), takes one (`run`) and test-restores the newest into a throwaway
+  database (`restore-check`). Before 2026-12-24 nothing backed it up.
 - A viz that fails its health check is replaced by the previous image.
 - `server-p8-viz.yml` inspects or restarts the viz container. To undo a bad
   release that passed its health check, revert it on `main`.
