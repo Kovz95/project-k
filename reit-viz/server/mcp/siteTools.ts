@@ -1547,8 +1547,9 @@ export function siteWriteTools(k: Kit): void {
     inputSchema: { signal: z.string().min(1).max(400), read: z.enum(["up", "down", "watch", "default"]) },
     annotations: { ...CHANGES, title: "Which way a signal is read" },
   }, (async ({ signal, read }: { signal: string; read: "up" | "down" | "watch" | "default" }, ctx: Ctx) => {
-    const table = await sa<{ signals?: { id: string; label: string; read: string; defaultRead: string }[] }>(api, "signal-actions", "getSignalTable", [{}], ctx);
-    const row = (table.signals ?? []).find((s) => s.id === signal);
+    // The page's own table, every signal in it (the live record, any timeframe, any name).
+    const table = await sa<{ rows?: { id: string; label: string; read: string; defaultRead: string }[] }>(api, "signal-actions", "getSignalTable", [{ source: "live", windowDays: null, names: "all", timeframe: "all" }], ctx);
+    const row = (table.rows ?? []).find((s) => s.id === signal);
     if (!row) throw new Error(`no signal with the id "${signal}": signal_performance lists them`);
     const to = read === "default" ? row.defaultRead : read;
     if (row.read === to && read !== "default") return { signal: row.id, label: row.label, read: row.read, changed: false };

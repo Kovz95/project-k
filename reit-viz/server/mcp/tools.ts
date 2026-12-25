@@ -271,7 +271,7 @@ export const INSTRUCTIONS = [
   "For a book: pair_readings reads every long against every short, and pairs_screen ranks every pair of a group by how stretched it is and whether it has held together; screen asks the alert engine a condition over a list, a basket or a whole universe; condition_history says what a set of tests did before on one name or ratio.",
   "A list too long for one call, or a run over a few minutes, goes through start_job, then job_status and job_result.",
   "Ranks and signals: daily_ranks, direction_ranks, signal_performance and breadth. Events and fundamentals: earnings_calendar, earnings_history, fundamentals, dividends, short_interest. Context for a position: liquidity (dollar volume, for sizing), yield_sensitivity (how it moves with rates), seasonality, rs_ratings and macro_series; metric_pair and formula_series read a ratio or a spread of stored series; cohort_backtest says how a group did after a day. The person's own lists: book (the long/short Book) and saved_lists (the saved lists, each a basket on the research pages and a portfolio in the alert app).",
-  "Tickers are the site's own spellings: search_symbols finds them. Most tools only read. The ones that change something (create_alerts, edit_alert, delete_alerts, save_nightly_scan, set_nightly_scan, delete_nightly_scan, edit_list, run_now) are there only when the connection was allowed to make changes: say what will change before calling one, and never delete without the person asking for it.",
+  "Tickers are the site's own spellings: search_symbols finds them. Most tools only read. The ones that change something (create_alerts, edit_alert, delete_alerts, save_nightly_scan, set_nightly_scan, delete_nightly_scan, edit_list, save_list, delete_list, save_daily_ranks_list, mark_inbox, set_signal_read, run_now) are there only when the connection was allowed to make changes: say what will change before calling one, and never delete without the person asking for it.",
 ].join(" ");
 
 // ─── The tools ───────────────────────────────────────────────────────────────
@@ -838,43 +838,57 @@ export function buildTools(d: ToolDeps): ToolDef[] {
       title: "Create alerts",
       description: [
         "Create one alert per stock, or per long/short pair, on the site: each is checked at every close of its exchange and, when its tests pass, posts to the Inbox and to Discord as the site's own alerts do.",
-        "Tests are engine comparisons, the strings a screen takes. An alert the site already has (same name or pair, timeframe and tests) is skipped. Up to 50 a call, 20 when hourly.",
+        "Tests are engine comparisons, the strings a screen takes: `conditions` on one `timeframe`, or `groups` (one list of tests per timeframe, joined by `group_logic`) for an alert that reads several charts, checked at the quickest one's close. An alert the site already has (same name or pair, timeframe and tests) is skipped. Up to 50 a call, 20 when hourly.",
         "A test on a workbook valuation (`valuation(key='…')`) makes alerts only for the names the engine could check it on, as the Scanner's own dialog does, and names the rest with why; none on a pair.",
         "Screen the same tests first to see what would fire now, and tell the person what will be created before calling this.",
       ].join(" "),
       inputSchema: {
         tickers: z.array(z.string()).max(50).optional(),
         pairs: z.array(z.tuple([z.string(), z.string()])).max(50).optional(),
-        conditions: z.array(z.string().min(1).max(300)).min(1).max(30),
+        conditions: z.array(z.string().min(1).max(300)).max(30).optional(),
         logic: z.enum(["AND", "OR"]).default("AND"),
         timeframe: TF.default("daily"),
+        groups: z.array(z.object({ timeframe: TF, conditions: z.array(z.string().min(1).max(300)).min(1).max(30), logic: z.enum(["AND", "OR"]).default("AND") })).max(4).optional(),
+        group_logic: z.enum(["AND", "OR"]).default("AND"),
         name_prefix: z.string().min(1).max(80),
         only_when_it_changes: z.boolean().default(false).describe("Fire when the tests start passing, not on every bar they pass."),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true, title: "Create alerts" },
-    }, (async (a: { tickers?: string[]; pairs?: [string, string][]; conditions: string[]; logic: "AND" | "OR"; timeframe: Tf; name_prefix: string; only_when_it_changes: boolean }) => {
+    }, (async (a: {
+      tickers?: string[]; pairs?: [string, string][]; conditions?: string[]; logic: "AND" | "OR"; timeframe: Tf;
+      groups?: { timeframe: Tf; conditions: string[]; logic: "AND" | "OR" }[]; group_logic: "AND" | "OR"; name_prefix: string; only_when_it_changes: boolean;
+    }) => {
       const singles = [...new Set((a.tickers ?? []).map(upper).filter(okTicker))];
       const pairs = (a.pairs ?? []).map(([x, y]) => [upper(x), upper(y)] as [string, string]).filter(([x, y]) => okTicker(x) && okTicker(y) && x !== y);
-      const cap = a.timeframe === "hourly" ? 20 : 50;
+      const flat = (a.conditions ?? []).map((c) => c.trim()).filter(Boolean), groups = a.groups ?? [];
+      if (!!flat.length === !!groups.length) throw new Error("give `conditions` (one timeframe) or `groups` (a list of tests per timeframe), not both");
+      // A grouped alert's own timeframe is its quickest group's, so it is checked as soon as any of its bars closes
+      // (viz/scan-alerts.ts alertTimeframe: the scheduler picks an alert's job by this field).
+      const own: Tf = groups.length ? ALERT_TF_ORDER.find((t) => groups.some((g) => g.timeframe === t))! : a.timeframe;
+      const tests = groups.length ? groups.flatMap((g) => g.conditions) : flat;
+      const cap = own === "hourly" ? 20 : 50;
       if (!singles.length && !pairs.length) throw new Error("nothing to create: give tickers or pairs");
-      if (singles.length + pairs.length > cap) throw new Error(`at most ${cap} ${a.timeframe} alerts a call (asked for ${singles.length + pairs.length})`);
+      if (singles.length + pairs.length > cap) throw new Error(`at most ${cap} ${own} alerts a call (asked for ${singles.length + pairs.length})`);
       const { symbol } = await alertSymbols(api, [...new Set([...singles, ...pairs.flat()])]);
       const listed = await sa<{ data?: { symbol: string; name: string; exchange: string; country: string }[]; error?: string }>(api, "stock-database-actions", "getFullStockMetadata", []);
       if (!listed.data) throw new Error(`the alert database's listings: ${listed.error ?? "no answer"}`);
       const info = new Map(listed.data.map((r) => [r.symbol, r]));
+      // The conditions as the Scanner's dialog writes them (viz/scan-alerts.ts scanAlertConditions).
       const base = {
-        action: "", timeframe: SCAN_TF[a.timeframe], triggerOnChange: a.only_when_it_changes, combinationLogic: a.logic,
-        conditions: { condition_1: { conditions: a.conditions, combination_logic: a.logic } },
+        action: "", timeframe: SCAN_TF[own], triggerOnChange: a.only_when_it_changes,
+        ...alertConditions(groups.length ? { groups: groups.map((g) => ({ timeframe: SCAN_TF[g.timeframe], conditions: g.conditions.map((c) => c.trim()), logic: g.logic })), groupLogic: a.group_logic } : { conditions: flat, logic: a.logic }),
       };
       const prefix = a.name_prefix.trim();
       const skipped: string[] = [];
       const inputs: Record<string, unknown>[] = [];
       // A valuation the engine can't read on a name is no data on every check: those names get no alert
       // (viz/scan-alerts.ts withoutUnchecked), and a pair never reads one.
-      const valuation = readsValuation(a.conditions);
+      const valuation = readsValuation(tests);
       if (valuation && pairs.length) throw new Error("a test on a workbook valuation can't be read on a pair: the alert engine reads valuation(…) on a single workbook name only");
       const why = new Map<string, string>();
-      if (valuation) for (const u of await uncheckedNames(sa, api, singles.filter((t) => symbol.has(t)), a.conditions, a.logic, SCAN_TF[a.timeframe])) why.set(upper(u.ticker), u.reason);
+      // Asked group by group: each list of tests on its own bars.
+      const asks = groups.length ? groups.filter((g) => readsValuation(g.conditions)).map((g) => ({ tests: g.conditions, logic: g.logic, tf: SCAN_TF[g.timeframe] })) : [{ tests: flat, logic: a.logic, tf: SCAN_TF[a.timeframe] }];
+      if (valuation) for (const q of asks) for (const u of await uncheckedNames(sa, api, singles.filter((t) => symbol.has(t)), q.tests, q.logic, q.tf)) why.set(upper(u.ticker), u.reason);
       for (const t of singles) {
         const s = symbol.get(t), row = s ? info.get(s) : undefined;
         if (!s || !row) { skipped.push(`${t}: not in the alert price database`); continue; }
@@ -894,6 +908,19 @@ export function buildTools(d: ToolDeps): ToolDef[] {
   }
 
   return defs;
+}
+
+/** Quickest first: a grouped alert is checked on its quickest group's bars. */
+export const ALERT_TF_ORDER: Tf[] = ["hourly", "daily", "weekly", "monthly"];
+/** An alert's conditions as the site stores them: one flat list, or timeframe groups (viz/scan-alerts.ts scanAlertConditions). */
+export function alertConditions(q: { conditions: string[]; logic: string } | { groups: { timeframe: string; conditions: string[]; logic: string }[]; groupLogic: string }): Record<string, unknown> {
+  if ("groups" in q) {
+    return {
+      combinationLogic: q.groupLogic,
+      mixedTimeframeParams: { timeframe_groups: q.groups.map((g) => ({ timeframe: g.timeframe, combination_logic: g.logic, conditions: [...g.conditions] })), inter_group_logic: q.groupLogic },
+    };
+  }
+  return { combinationLogic: q.logic, conditions: { condition_1: { conditions: [...q.conditions], combination_logic: q.logic } } };
 }
 
 /** The path as the site will read it (dot segments resolved), or null when it isn't one of its own under /api/. */
