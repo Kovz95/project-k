@@ -341,7 +341,13 @@ With `viz:write`:
     and Screen.
   - The page opened with 10Y lit and a range from 2000 to today, as RSI Regime did. It opens on the lit preset's
     range now.
-- **`pair_rank`** (2026-12-25) is the first page outside Research (the full-app plan's B6). Pair Rank's nightly run
+- **`page_runs` and `run_page`** (2026-12-26) are the pages outside Research (the full-app plan's B6), one set as
+  `research_pages` and `research_optimize` are for the hub (B2): `page_runs` lists the runs and, with one, its settings,
+  each read off the run's own strict schema (type, choices or limits, the page's default); `run_page` takes a run and
+  its `settings` and refuses one it doesn't have with the run's list. A run is one entry in `PAGE_TOOLS`
+  (`server/mcp/pageTools.ts`): its settings and its handler, which asks its run in the worker
+  (`server/alerts/pageRuns.ts`, `PAGE_RUNS`, beside `RESEARCH`) and shapes the answer. The runs:
+- **`pair_rank`** (2026-12-25) was the first. Pair Rank's nightly run
   was already one function, `runPairRankOrder` (`client/src/lib/pairRankAlert.ts`): closes, panel, every pair's
   verdict, the person's saved overrides, the order. `research-pair-rank` (`server/alerts/pageRuns.ts`, `PAGE_RUNS`,
   beside `RESEARCH` in the worker) calls it with `detail`, which adds what the page's Rank and Calls tabs show: its

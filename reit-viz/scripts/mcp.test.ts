@@ -15,6 +15,7 @@ import { MA_CROSS_DEFAULTS, MA_TYPES } from "../client/src/lib/maCrossDefaults";
 import { RSI_REGIME_DEFAULTS } from "../client/src/lib/rsiRegimeDefaults";
 import { OSCILLATORS_DEFAULTS } from "../client/src/lib/oscillatorsDefaults";
 import { JUDGE_PRESETS } from "../client/src/lib/pairRankPresets";
+import { PAGE_TOOLS } from "../server/mcp/pageTools";
 import { ROC_DEFAULTS, ROC_SIGNAL_TYPES } from "../client/src/lib/rocDefaults";
 import { OPTIMIZE } from "../server/mcp/researchTools";
 import { FORWARD_HORIZONS } from "../client/src/lib/forwardReturns";
@@ -1113,12 +1114,12 @@ test("an MCP client lists the tools, every one read-only", async () => {
   assert.match(mcp.getInstructions() ?? "", /valuation_snapshot/);
   const { tools } = await mcp.listTools();
   assert.deepEqual(tools.map((t) => t.name).sort(), [
-    "alert_history", "alert_inbox", "alert_monitoring", "analogs", "api_get", "basket_index", "book", "breadth", "chart_says", "cohort_backtest", "condition_history", "correlation_matrix",
-    "daily_ranks", "data_health", "direction_ranks", "dislocation_scan", "dividends", "earnings_calendar", "earnings_history", "estimate_revisions", "event_returns", "formula_series",
-    "fundamentals", "harsi_setup", "indicator_readings", "job_result", "job_status", "liquidity", "list_alerts", "list_charts", "list_indicators", "list_metrics", "list_names",
-    "list_nightly_scans", "listings", "macro_regimes", "macro_series", "metric_cross_section", "metric_history", "metric_pair", "nightly_hits", "pair_correlation", "pair_rank",
-    "pair_rank_validate", "pair_readings", "pairs_screen", "performance", "price_bars", "quintile_backtest", "relative_value", "research_optimize", "research_pages", "rs_ratings", "run_screen",
-    "saved_lists", "screen", "search_symbols", "seasonality", "setups_log", "short_interest", "signal_performance", "start_job", "tags", "valuation_snapshot", "vs_models", "yield_sensitivity",
+    "alert_history", "alert_inbox", "alert_monitoring", "api_get", "basket_index", "book", "breadth", "chart_says", "cohort_backtest", "condition_history", "daily_ranks", "data_health",
+    "direction_ranks", "dividends", "earnings_calendar", "earnings_history", "estimate_revisions", "event_returns", "formula_series", "fundamentals", "harsi_setup", "indicator_readings",
+    "job_result", "job_status", "liquidity", "list_alerts", "list_charts", "list_indicators", "list_metrics", "list_names", "list_nightly_scans", "listings", "macro_regimes", "macro_series",
+    "metric_cross_section", "metric_history", "metric_pair", "nightly_hits", "page_runs", "pair_readings", "pairs_screen", "performance", "price_bars", "quintile_backtest", "relative_value",
+    "research_optimize", "research_pages", "rs_ratings", "run_page", "run_screen", "saved_lists", "screen", "search_symbols", "seasonality", "setups_log", "short_interest",
+    "signal_performance", "start_job", "tags", "valuation_snapshot", "vs_models", "yield_sensitivity",
   ], "none of the tools that change something: this connection reads only");
   for (const t of tools) {
     assert.equal(t.annotations?.readOnlyHint, true, t.name);
@@ -2764,12 +2765,18 @@ test("run_screen: a saved nightly screen run now, everything that passes, nothin
   await c.close();
 });
 
+/** run_page's arguments from a run's flat ones: `fresh` stays beside `run`, the run's own settings go under `settings`. */
+function pageArgs(run: string, args: Record<string, unknown>): Record<string, unknown> {
+  const { fresh, ...settings } = args;
+  return { run, ...(fresh !== undefined ? { fresh } : {}), ...(Object.keys(settings).length ? { settings } : {}) };
+}
+
 test("pair_rank: Pair Rank run on names, the page's settings by name, each name's record", async () => {
   const { tokens } = await connect(await login());
   const c = new Client({ name: "test", version: "1" });
   await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
   const call = async (args: Record<string, unknown>) => {
-    const r = await c.callTool({ name: "pair_rank", arguments: args }) as { content: { text: string }[]; isError?: boolean };
+    const r = await c.callTool({ name: "run_page", arguments: pageArgs("pair_rank", args) }) as { content: { text: string }[]; isError?: boolean };
     return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
   };
   const three = ["AAA", "BBB", "CCC"];
@@ -2823,15 +2830,14 @@ test("pair_rank: Pair Rank run on names, the page's settings by name, each name'
   site.tryGate = new Promise<void>((r) => { open = r; });
   const waiting = (await call({ tickers: three, fresh: true })).data;
   assert.equal(waiting.running, true);
-  assert.match(waiting.note, /call pair_rank again with the same arguments/);
+  assert.match(waiting.note, /call run_page again with the same arguments/);
   open();
   site.tryGate = null;
   await tryRuns.busy();
   site.tryOutcome = { ok: false, ms: 1000, error: "Pair Rank needs at least 3 names" };
   assert.match((await call({ tickers: ["AAA", "BBB", "ZZZ"], fresh: true })).error!, /the run failed after 1 s: Pair Rank needs at least 3 names/);
-  const { tools } = await c.listTools();
-  const desc = tools.find((t) => t.name === "pair_rank")!.description!;
-  for (const p of JUDGE_PRESETS) assert.ok(desc.includes(`${p.id}: ${p.label.toLowerCase()}`), `the page's preset ${p.id} is offered by its label`);
+  const about = JSON.parse((await c.callTool({ name: "page_runs", arguments: { run: "pair_rank" } }) as { content: { text: string }[] }).content[0].text).about as string;
+  for (const p of JUDGE_PRESETS) assert.ok(about.includes(`${p.id}: ${p.label.toLowerCase()}`), `the page's preset ${p.id} is offered by its label`);
   await c.close();
 });
 
@@ -2840,7 +2846,7 @@ test("pair_rank_validate: Pair Rank's walk-forward on names, each set's record, 
   const c = new Client({ name: "test", version: "1" });
   await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
   const call = async (args: Record<string, unknown>) => {
-    const r = await c.callTool({ name: "pair_rank_validate", arguments: args }) as { content: { text: string }[]; isError?: boolean };
+    const r = await c.callTool({ name: "run_page", arguments: pageArgs("pair_rank_validate", args) }) as { content: { text: string }[]; isError?: boolean };
     return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
   };
   const five = ["AAA", "BBB", "CCC", "DDD", "EEE"];
@@ -2884,7 +2890,7 @@ test("pair_correlation, correlation_matrix, dislocation_scan: Correlation's tabs
   const c = new Client({ name: "test", version: "1" });
   await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
   const call = async (name: string, args: Record<string, unknown>) => {
-    const r = await c.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
+    const r = await c.callTool({ name: "run_page", arguments: pageArgs(name, args) }) as { content: { text: string }[]; isError?: boolean };
     return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
   };
   site.tryJobs.length = 0; site.tryPosts.length = 0;
@@ -2916,7 +2922,7 @@ test("pair_correlation, correlation_matrix, dislocation_scan: Correlation's tabs
   site.tryGate = new Promise<void>((r) => { open = r; });
   const waiting = (await call("dislocation_scan", { list: "Scratch", fresh: true })).data;
   assert.equal(waiting.running, true);
-  assert.match(waiting.note, /call dislocation_scan again with the same arguments/);
+  assert.match(waiting.note, /call run_page again with the same arguments/);
   open();
   site.tryGate = null;
   await tryRuns.busy();
@@ -2930,7 +2936,7 @@ test("analogs: the Analogs page through a try, the page's settings, its refusals
   const c = new Client({ name: "test", version: "1" });
   await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
   const call = async (args: Record<string, unknown>) => {
-    const r = await c.callTool({ name: "analogs", arguments: args }) as { content: { text: string }[]; isError?: boolean };
+    const r = await c.callTool({ name: "run_page", arguments: pageArgs("analogs", args) }) as { content: { text: string }[]; isError?: boolean };
     return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
   };
   site.tryJobs.length = 0; site.tryPosts.length = 0;
@@ -2946,6 +2952,44 @@ test("analogs: the Analogs page through a try, the page's settings, its refusals
   assert.match((await call({ ticker: "AAA", benchmark: "BBB", outcome: "P/FFO FY2" })).error!, /benchmark is for price returns/);
   assert.match((await call({ ticker: "AAA", conditions: [{ measure: "rsi", size: 3 }] })).error!, /size|unrecognized/i, "a condition's unknown field is refused, not dropped");
   assert.match((await call({ ticker: "x/../y" })).error!, /not a ticker/);
+  await c.close();
+});
+
+test("page_runs and run_page: one set for the pages outside Research, each run's settings read off its own schema", async () => {
+  const { tokens } = await connect(await login());
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const json = async (name: string, args: Record<string, unknown>) => {
+    const r = await c.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  const list = (await json("page_runs", {})).data;
+  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs"]);
+  assert.deepEqual(list.runs[0], { run: "pair_rank", page: "Pair Rank", at: "/pair-rank", does: PAGE_TOOLS[0].does });
+  // A run's settings: their limits, choices and defaults are the schema's, which holds the page's.
+  const pr = (await json("page_runs", { run: "PAIR_RANK" })).data;
+  assert.equal(pr.run_with, "run_page");
+  assert.deepEqual(pr.settings.calls, { type: "whole number", min: 0, max: 50, default: 10 });
+  assert.deepEqual(pr.settings.preset, { type: "choice", choices: JUDGE_PRESETS.map((p) => p.id) });
+  assert.deepEqual(Object.keys(pr.settings.judges.of.fields), ["id", "weight", "sign", "params"]);
+  assert.equal(pr.settings.judges.at_most, 12);
+  const an = (await json("page_runs", { run: "analogs" })).data;
+  assert.deepEqual(an.settings.ticker, { type: "text", required: true });
+  assert.deepEqual(an.settings.frequency, { type: "choice", choices: ["daily", "weekly", "monthly"], default: "daily" });
+  assert.match(an.settings.conditions.of.fields.measure.what, /the page's measure id/);
+  assert.equal(an.settings.regime.type, "one of");
+  assert.match((await json("page_runs", { run: "nope" })).error!, /no run "nope": one of pair_rank, pair_rank_validate, .*analogs/);
+  // run_page refuses what a run doesn't take, naming the run's own settings, before anything reaches the worker.
+  site.tryPosts.length = 0;
+  assert.match((await json("run_page", { run: "pair_correlation", settings: { a: "AAA", b: "BBB", windw: 60 } })).error!,
+    /pair_correlation's settings: no setting "windw"\. Its settings are a, b, mode, window, .* \(page_runs run: "pair_correlation"\)/);
+  assert.match((await json("run_page", { run: "analogs", settings: { ticker: "AAA", conditions: [{ measure: "rsi", colour: 1 }] } })).error!, /conditions\.0: no setting "colour"/);
+  assert.match((await json("run_page", { run: "analogs" })).error!, /analogs's settings: ticker: Required/);
+  assert.match((await json("run_page", { run: "pair_rank", settings: { tickers: ["AAA", "BBB", "CCC"], calls: 99 } })).error!, /calls: Number must be less than or equal to 50/);
+  assert.equal(site.tryPosts.length, 0, "nothing refused reaches the worker");
+  const { tools } = await c.listTools();
+  const desc = tools.find((t) => t.name === "run_page")!.description!;
+  for (const r of PAGE_TOOLS) assert.ok(desc.includes(`${r.run}, ${r.does}`), `run_page names ${r.run} and what it answers`);
   await c.close();
 });
 

@@ -77,8 +77,8 @@
     {"what": "Delete a Daily Ranks list", "is": "todo", "step": "A4"}
   ] },
   { "group": "Ranks", "page": "Pair Rank", "at": ["/pair-rank", "/pair-ratios"], "does": [
-    {"what": "Rank a group by comparing every pair, with any judges", "is": "tool", "tools": ["pair_rank"]},
-    {"what": "Validate the judges (walk-forward)", "is": "tool", "tools": ["pair_rank_validate"]},
+    {"what": "Rank a group by comparing every pair, with any judges", "is": "tool", "tools": ["run_page", "page_runs"]},
+    {"what": "Validate the judges (walk-forward)", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"what": "Save judges, composites and a snapshot of a ranking", "is": "todo", "step": "A4"},
     {"what": "Ratios: every pair of a group on a metric", "is": "part", "tools": ["pairs_screen", "metric_pair"], "step": "B6"},
     {"what": "The Setups log: start one, read it, run it now", "is": "tool", "tools": ["setups_log", "log_setup", "run_now"]},
@@ -141,10 +141,10 @@
     {"nightly": "pair-screener"}
   ] },
   { "group": "Pairs", "page": "Correlation", "at": ["/correlation"], "does": [
-    {"what": "Correlation matrix of a group, clusters and HRP weights", "is": "tool", "tools": ["correlation_matrix"]},
-    {"what": "Pairwise: rolling correlation, beta, lag, across timeframes", "is": "tool", "tools": ["pair_correlation"]},
+    {"what": "Correlation matrix of a group, clusters and HRP weights", "is": "tool", "tools": ["run_page", "page_runs"]},
+    {"what": "Pairwise: rolling correlation, beta, lag, across timeframes", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"what": "Regression of a name on drivers", "is": "todo", "step": "B6"},
-    {"what": "Dislocation scan: pairs that have come apart", "is": "tool", "tools": ["dislocation_scan"]},
+    {"what": "Dislocation scan: pairs that have come apart", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"nightly": "corr-dislocation"},
     {"what": "Save a matrix list, a pair template, a scan preset", "is": "todo", "step": "A2"}
   ] },
@@ -328,7 +328,7 @@
     {"what": "Save an MTF setup; bookmark a name", "is": "todo", "step": "A2"}
   ] },
   { "group": "Setups", "page": "Analogs", "at": ["/analogs"], "does": [
-    {"what": "Past stretches most like a name's now, ranked, and what followed", "is": "tool", "tools": ["analogs"]},
+    {"what": "Past stretches most like a name's now, ranked, and what followed", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"nightly": "analogs"}
   ] },
   { "group": "Walls", "page": "Walls", "at": ["/walls", "/wall/:wallId/overview", "/wall/:wallId/:page"], "does": [
@@ -531,8 +531,8 @@
   "POST /api/alerts/hits/read": {"is": "todo", "step": "A4"},
   "POST /api/alerts/run": {"is": "tool", "tools": ["run_now"]},
   "GET /api/alerts/runs/:id": {"is": "raw"},
-  "POST /api/alerts/try": {"is": "tool", "tools": ["run_screen", "research_optimize", "save_chart"]},
-  "GET /api/alerts/try/:key": {"is": "tool", "tools": ["run_screen", "research_optimize", "save_chart"]},
+  "POST /api/alerts/try": {"is": "tool", "tools": ["run_screen", "research_optimize", "save_chart", "run_page"]},
+  "GET /api/alerts/try/:key": {"is": "tool", "tools": ["run_screen", "research_optimize", "save_chart", "run_page"]},
   "GET /api/annotations": {"is": "tool", "tools": ["add_chart_note"]},
   "POST /api/annotations": {"is": "tool", "tools": ["add_chart_note"]},
   "DELETE /api/annotations/:id": {"is": "todo", "step": "A4"},
