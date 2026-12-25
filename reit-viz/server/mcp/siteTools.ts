@@ -3,10 +3,15 @@
 // API (a route, or one of the alert section's actions) and answers a small table: nothing here reads a data file,
 // scores a list or computes an indicator. buildTools (tools.ts) hands over its helpers as a Kit and registers these:
 // the read ones for every connection, the ones that change something only with WRITE_SCOPE.
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { normalizePair, type ListPair } from "@shared/lists";
 import { monthNumber, weekNumber } from "@shared/periodBars";
 import { verdictHorizon } from "@shared/signalStats";
 import { computePeerDelta } from "@/lib/computePeerDelta";
+import { normalizeBlob } from "@/lib/rankingsModel";
+import { normalizeRunsBlob } from "@/lib/vsModels";
+import { planeBacktest, PLANE_BT_Q, type PlaneBacktestData } from "@/lib/planeBacktest";
 import { appendLog, diffBook, normalizeLog, seedLog, type BookLogEntry, type HistBook, type HistPosition } from "@/lib/bookHistory";
 import type { Api, ApiAnswer, Ctx, OwnHistory, ToolDef, ToolDeps } from "./tools";
 
@@ -28,6 +33,7 @@ export interface Kit {
   trailing: (api: Api, metric: string, days: number) => Promise<Record<string, { current: number | null; values: number[]; dates: string[] }>>;
   ownHistory: (values: number[], current: number) => OwnHistory | null;
   cheaperWhen: (metric: string) => "lower" | "higher" | null;
+  seriesNote: (metric: string) => string | null;
   chartUrl: (d: ToolDeps, ticker: string) => { chart?: string };
   READ_ONLY: Record<string, unknown>;
   /** How long a job's call to the site may take (tools.ts JOB_CALL_MS). */
@@ -71,6 +77,15 @@ const dayIn = (zone: string, at = new Date()): string => {
 /** The earnings calendar's day: New York's, as the site's own calendar route dates it. A UTC "today" is already
  *  tomorrow from 7 or 8 PM New York, which left out that evening's after-the-close reports. */
 export const marketDay = (at = new Date()): string => dayIn("America/New_York", at);
+
+/** The ways Daily Ranks judges a pair (client/src/lib/dailyRank.ts DAILY_METHODS, by id) and the levels it compares within. */
+export const DAILY_JUDGINGS = ["trend", "breakout", "reversion", "valhist", "cheap", "revisions", "strengthrev", "balanced", "harsi"] as const;
+export const DAILY_WITHIN = ["economy", "sector", "subsector", "industryGroup", "industry", "subindustry"] as const;
+/** A new saved list as the Lists page makes one (viz/lists/lists-model.ts newList), with its first members. */
+export const newListBody = (id: string, name: string, tickers: string[], now: number) => ({
+  id, name: name.trim(), tickers, pairs: [], alerts: { enabled: false }, kind: "list" as const, createdAt: now, updatedAt: now,
+  weighting: "market_cap", rebalance: "monthly", customWeights: {}, volLookback: 60,
+});
 
 /** A scan or alert that reads a workbook valuation (viz/scan-alerts.ts scanReadsValuation): only a workbook name that
  *  carries the series can be checked, the engine refuses it on a pair, and a name it can't check reads no data. */
@@ -165,7 +180,7 @@ export function changeBook(stored: unknown, c: BookChange, today: string, now: n
 // ─── The tools that read ─────────────────────────────────────────────────────────────────────────────────────────
 
 export function siteReadTools(k: Kit): void {
-  const { tool, d, api, sa, need, round, upper, okTicker, seg, tickersOf, alertSymbols, workbook, basket, trailing, ownHistory, cheaperWhen, chartUrl, READ_ONLY, JOB_CALL_MS, TF, SCAN_TF } = k;
+  const { tool, d, api, sa, need, round, upper, okTicker, seg, tickersOf, alertSymbols, workbook, basket, trailing, ownHistory, cheaperWhen, seriesNote, chartUrl, READ_ONLY, JOB_CALL_MS, TF, SCAN_TF } = k;
   const today = () => d.today?.() ?? marketDay();
 
   // ── Ranks and signals ──
@@ -730,15 +745,18 @@ export function siteReadTools(k: Kit): void {
     description: [
       "A workbook name's metric against its peer group's through time, as the site's peer-relative charts read it: its value, the group's median (the name itself left out), its premium to the group in percent, and where that premium stands in its own history.",
       "The group is the names sharing its `dimension`, the sub-industry unless said. valuation_snapshot ranks a name within its group today; this says whether today's premium is unusual for the name. Up to 10 names a call.",
+      "With `growth_metric` (a growth series from list_metrics) it adds the site's verdict: Attractive, Neutral or Expensive, from whether the premium is low for the growth gap the name has over its peers, and the growth high for the premium it carries, each against the name's own history at a similar gap. A verdict needs 60 days of both series; it describes the past relation, not a forecast.",
     ].join(" "),
     inputSchema: {
       tickers: z.array(z.string()).min(1).max(100), metric: z.string().min(1).max(80),
       dimension: z.enum(["subindustry", "industry", "industryGroup", "sector", "subsector", "economy"]).default("subindustry"),
       peers: z.enum(["median", "mean"]).default("median"), lookback_years: YEARS,
+      growth_metric: z.string().max(80).optional(),
+      band: z.number().min(0.1).max(2).default(0.5).describe("How near in growth gap (or premium) a past day must be to count as similar, in standard deviations."),
     },
     annotations: { ...READ_ONLY, title: "Against its peers" },
-  }, (async (a: { tickers: string[]; metric: string; dimension: string; peers: "median" | "mean"; lookback_years: number }, ctx: Ctx) => {
-    const names: Record<string, unknown> = {};
+  }, (async (a: { tickers: string[]; metric: string; dimension: string; peers: "median" | "mean"; lookback_years: number; growth_metric?: string; band: number }, ctx: Ctx) => {
+    const names: Record<string, Record<string, unknown>> = {};
     const u = (await unitsOf([a.metric]))(a.metric);
     for (const t of tickersOf(a.tickers, 10, ctx)) {
       const r = await api.get(`/api/peer-relative?${query({ ticker: t, dimension: a.dimension, metric: a.metric, aggregation: a.peers })}`);
@@ -759,8 +777,24 @@ export function siteReadTools(k: Kit): void {
       };
     }
     const way = cheaperWhen(a.metric);
+    const growth = a.growth_metric?.trim();
+    if (growth) {
+      // The site's verdict (POST /api/rv-verdict-batch: shared/rvVerdict.ts, the maths its screeners run), always
+      // against the group's median.
+      type V = { ticker: string; label: string; premPctile: number | null; growthPctile: number | null; premGap: number | null; impliedPrem: number | null; lastP: number | null; lastG: number | null; rationale: string; n: number };
+      const rows: V[] = need(await api.post("/api/rv-verdict-batch", { tickers: Object.keys(names), dimension: a.dimension, valMetric: a.metric, growthMetric: growth, band: a.band }, ctx.big ? JOB_CALL_MS : undefined), "the verdict")?.data ?? [];
+      for (const v of rows) {
+        if (!names[v.ticker]) continue;
+        names[v.ticker].verdict = v.label === "—" ? { verdict: null, why: v.rationale } : {
+          verdict: v.label, why: v.rationale, premium_pct: round(v.lastP, 4), growth_gap_pts: round(v.lastG, 4),
+          premium_usual_for_this_growth_pct: round(v.impliedPrem, 4), premium_gap_pts: round(v.premGap, 4),
+          premium_pctile_at_this_growth: round(v.premPctile, 3), growth_pctile_at_this_premium: round(v.growthPctile, 3), similar_days: v.n,
+        };
+      }
+    }
     return {
-      metric: a.metric, dimension: a.dimension, peers: `the group's ${a.peers}, the name left out`, ...(way ? { cheaper_when: way } : {}), names,
+      metric: a.metric, dimension: a.dimension, peers: `the group's ${a.peers}, the name left out`, ...(way ? { cheaper_when: way } : {}),
+      ...(growth ? { growth_metric: growth, band: a.band, verdict_reading: "premium and growth gap against the group's median; `premium_usual_for_this_growth_pct` is the median premium on past days with a similar growth gap" } : {}), names,
       reading: "premium above 0: the name's value is above its peers'. `pct` is the share of its own past premiums at or below today's",
     };
   }));
@@ -770,6 +804,7 @@ export function siteReadTools(k: Kit): void {
     description: [
       "Up to three workbook metrics for every workbook name on one day, side by side with each name's sub-industry: the data behind the site's scatter and cross-section pages (a multiple against growth, a yield against leverage).",
       "`date` reads an earlier day (the closest day on or before it); `avg_days` averages each value over that many days. Narrow with `tickers` or a saved `basket`. Metric names from list_metrics.",
+      "`as_of` is the day read. A value the site carried from an earlier day (an estimate or a fundamental between its prints) is dated in its row's `value_dates`; a metric's `note` says when the series isn't kept up at all.",
     ].join(" "),
     inputSchema: {
       metrics: z.array(z.string().min(1).max(80)).min(1).max(3), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), avg_days: z.number().int().min(0).max(252).default(0),
@@ -780,27 +815,45 @@ export function siteReadTools(k: Kit): void {
     const metrics = [...new Set(a.metrics.map((m) => m.trim()))];
     const only = await groupOf(a, 500, ctx);
     const when = { date: a.date, avgDays: a.avg_days > 1 ? a.avg_days : undefined };
-    type Row = { ticker: string; name: string; subindustry: string; value?: number | null; x?: number | null; y?: number | null; z?: number | null };
-    let rows: Row[], resolved: string | null = null;
-    if (metrics.length === 1) {
-      rows = need(await api.get(`/api/metric/${seg(metrics[0])}/latest${query(when) ? `?${query(when)}` : ""}`), `"${metrics[0]}"`) as Row[];
-    } else {
-      const s = need(await api.get(`/api/scatter?${query({ x: metrics[0], y: metrics[1], z: metrics[2], ...when })}`), "the cross-section") as { points: Row[]; resolvedDate: string };
-      rows = s.points ?? [];
-      resolved = s.resolvedDate ?? null;
+    type Row = { ticker: string; name: string; subindustry: string; x?: number | null; y?: number | null; z?: number | null };
+    // One metric is both axes, as quintile_backtest asks the backtest route: /api/metric/:metric/latest answers the
+    // same values without the day they were read on.
+    const s = need(await api.get(`/api/scatter?${query({ x: metrics[0], y: metrics[1] ?? metrics[0], z: metrics[2], ...when })}`), "the cross-section") as { points: Row[]; resolvedDate: string };
+    const rows: Row[] = s.points ?? [], resolved: string | null = s.resolvedDate ?? null;
+    // Each value's own day (POST /api/batch-trailing, the route valuation_snapshot dates its values by). Both routes
+    // carry a value forward inside its freshness window, so the day read isn't every value's day: a row says which of
+    // its values are older. An average over days has no one day.
+    const older: Record<string, Record<string, string>> = {};
+    if (resolved && a.avg_days <= 1) {
+      for (const m of metrics) {
+        const data = (need(await api.post("/api/batch-trailing", { metric: m, trailingDays: 1, end: resolved }, ctx.big ? JOB_CALL_MS : undefined), `"${m}"`)?.data ?? {}) as Record<string, { dates?: string[] }>;
+        for (const [t, v] of Object.entries(data)) {
+          const day = v.dates?.[v.dates.length - 1];
+          if (day && day < resolved) (older[upper(t)] ??= {})[m] = day;
+        }
+      }
     }
     const unit = await unitsOf(metrics);
     const valuesOf = (r: Row): (number | null | undefined)[] =>
-      (metrics.length === 1 ? [r.value] : [r.x, r.y, r.z].slice(0, metrics.length)).map((v, i) => (typeof v === "number" && Number.isFinite(v) ? v * unit(metrics[i]) : v));
+      [r.x, r.y, r.z].slice(0, metrics.length).map((v, i) => (typeof v === "number" && Number.isFinite(v) ? v * unit(metrics[i]) : v));
+    /** The row's values that are from an earlier day than the one read, each with its day. */
+    const datesOf = (r: Row): Record<string, string> | null => {
+      const vals = valuesOf(r);
+      const own = Object.entries(older[upper(r.ticker)] ?? {}).filter(([m]) => { const v = vals[metrics.indexOf(m)]; return typeof v === "number" && Number.isFinite(v); });
+      return own.length ? Object.fromEntries(own) : null;
+    };
     const want = only ? new Set(only) : null;
     const kept = rows.filter((r) => !want || want.has(upper(r.ticker)));
     const withAny = kept.filter((r) => valuesOf(r).some((v) => typeof v === "number" && Number.isFinite(v)));
     const found = new Set(kept.map((r) => upper(r.ticker)));
     return {
-      metrics: metrics.map((m) => ({ metric: m, ...(cheaperWhen(m) ? { cheaper_when: cheaperWhen(m) } : {}) })),
+      metrics: metrics.map((m) => ({ metric: m, ...(cheaperWhen(m) ? { cheaper_when: cheaperWhen(m) } : {}), ...(seriesNote(m) ? { note: seriesNote(m) } : {}) })),
       ...(resolved ? { as_of: resolved } : a.date ? { on_or_before: a.date } : {}), ...(a.avg_days > 1 ? { averaged_over_days: a.avg_days } : {}),
       names: withAny.length,
-      rows: withAny.map((r) => ({ ticker: r.ticker, name: r.name, subindustry: r.subindustry || null, ...Object.fromEntries(metrics.map((m, i) => [m, round(valuesOf(r)[i])])) })),
+      rows: withAny.map((r) => ({
+        ticker: r.ticker, name: r.name, subindustry: r.subindustry || null, ...Object.fromEntries(metrics.map((m, i) => [m, round(valuesOf(r)[i])])),
+        ...(datesOf(r) ? { value_dates: datesOf(r) } : {}),
+      })),
       ...(kept.length > withAny.length ? { no_values: kept.filter((r) => !withAny.includes(r)).map((r) => r.ticker) } : {}),
       ...(only && only.some((t) => !found.has(t)) ? { not_in_workbook: only.filter((t) => !found.has(t)) } : {}),
     };
@@ -837,6 +890,45 @@ export function siteReadTools(k: Kit): void {
         };
       }),
       reading: "log returns from the start day's close; the workbook's figures include the group's own names",
+    };
+  }));
+
+  // The Scatter page's own choices (BT_STEPS, BT_LOOKBACKS): trading days between rebalances, and a year's.
+  const REBALANCE = { daily: 1, weekly: 5, monthly: 21 } as const;
+  tool("quintile_backtest", {
+    title: "Sorting names on a metric",
+    description: [
+      "What sorting workbook names on a metric would have earned, as the site's Scatter page backtests it: at each rebalance the names with data are ranked into five equal groups on the metric, and each group is held equal-weight to the next rebalance.",
+      "It answers each quintile's annualised and total return (Q1 holds the lowest values: the cheapest names on a multiple, the lowest-yielding on a yield), the top-minus-bottom spread and how often it was positive, and the rank correlation between the metric and the next period's return (the IC, with its t-statistic).",
+      "With `against`, the names are sorted on how far `metric` sits from the line fitted against that second metric across the names that day (a multiple for its growth, say): Q1 is furthest below the line.",
+      "`tickers` or `basket` limits the names; a rebalance needs at least 10 with data. Price returns from closes, no dividends and no costs. A few years of one group describe the past.",
+    ].join(" "),
+    inputSchema: {
+      metric: z.string().min(1).max(80), against: z.string().max(80).optional(),
+      rebalance: z.enum(["daily", "weekly", "monthly"]).default("monthly"), years: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(5)]).default(3),
+      end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      tickers: z.array(z.string()).max(1000).optional(), basket: z.string().max(120).optional(),
+    },
+    annotations: { ...READ_ONLY, title: "Sorting names on a metric" },
+  }, (async (a: { metric: string; against?: string; rebalance: keyof typeof REBALANCE; years: number; end_date?: string; tickers?: string[]; basket?: string }, ctx: Ctx) => {
+    const group = await groupOf(a, 1000, ctx);
+    const step = REBALANCE[a.rebalance], periods = Math.max(2, Math.floor((252 * a.years) / step));
+    // The page's run: X and Y sampled at each rebalance. One metric is the plane's X; with `against`, the metric is Y
+    // and the signal its residual from the fit on X.
+    const x = a.against || a.metric, signal = a.against ? "residual" : "x";
+    const data: PlaneBacktestData = need(await api.get(`/api/scatter-backtest?${query({ x, y: a.metric, step, periods, end: a.end_date })}`, ctx.big ? JOB_CALL_MS : undefined), "the backtest's samples");
+    const only = group ? new Set(group) : null;
+    const r = planeBacktest(data, signal, only ? (t) => only.has(upper(t)) : null);
+    if (!r) throw new Error(`not enough to sort: a rebalance needs at least ${2 * PLANE_BT_Q} names with ${a.against ? "both metrics" : "the metric"} and a close, over at least 3 periods`);
+    const total = (curve: number[]) => round((curve[curve.length - 1] - 1) * 100, 4);
+    return {
+      metric: a.metric, ...(a.against ? { against: a.against, sorted_on: `${a.metric} minus its fit on ${a.against} across the names that day` } : { sorted_on: a.metric }),
+      rebalance: a.rebalance, periods: r.nPeriods, period_ends: { first: r.usedDates[0], last: r.usedDates[r.usedDates.length - 1] },
+      names_per_rebalance: round(r.avgNames, 3), ...(only ? { limited_to: only.size } : {}),
+      quintiles: r.annQ.map((ann, q) => ({ quintile: q + 1, ...(q === 0 ? { holds: "lowest" } : q === PLANE_BT_Q - 1 ? { holds: "highest" } : {}), annualised_pct: round(ann, 4), total_pct: total(r.curves[q]) })),
+      top_minus_bottom: { annualised_pct: round(r.annSpread, 4), total_pct: total(r.spreadCurve), positive_periods_pct: round(r.spreadHit, 3) },
+      ic: { mean: round(r.icMean, 3), t: round(r.icT, 3) },
+      reading: "equal-weight price returns from closes, no dividends or costs; the IC is the Spearman rank correlation between the sort and the next period's return, averaged over the periods",
     };
   }));
 
@@ -912,6 +1004,38 @@ export function siteReadTools(k: Kit): void {
       names, ...(missing.length ? { no_price_history: missing } : {}),
       reading: "`vs_peers_pct`: the month's average minus the same month's sub-industry average. A bearish window's `went_that_way_pct` is the share of years it fell",
       note: "calendar patterns describe the past; a window picked by searching every start and length is the best of many tries",
+    };
+  }));
+
+  tool("event_returns", {
+    title: "Returns around events",
+    description: [
+      "How a workbook name has moved around its own earnings prints or ex-dividend dates, or around macro prints (CPI, NFP, FOMC, GDP), as the site's Event Lab shows it: for each window, in trading days from the event day's close, the average and median move and the share of events it rose on, over every event in its history.",
+      "Earnings also have the run-up windows (-21, -10, -5, -1: the move into the print). The dates are the checked ones the charts mark (the workbook's list confirmed against the vendor's history). Up to 10 names a call.",
+      "An average over a few dozen events describes the past: say how many events there were.",
+    ].join(" "),
+    inputSchema: { tickers: z.array(z.string()).min(1).max(100), kind: z.enum(["earnings", "ex_div", "CPI", "NFP", "FOMC", "GDP"]).default("earnings") },
+    annotations: { ...READ_ONLY, title: "Returns around events" },
+  }, (async (a: { tickers: string[]; kind: "earnings" | "ex_div" | "CPI" | "NFP" | "FOMC" | "GDP" }, ctx: Ctx) => {
+    const asked = tickersOf(a.tickers, 10, ctx);
+    type Row = { ticker: string; name: string; eventCount: number; avg: Record<string, number | null>; winRate: Record<string, number | null>; median: Record<string, number | null> };
+    const rows: Row[] = need(await api.get(`/api/performance/event-returns?${query({ kind: a.kind, tickers: asked.join(",") })}`, ctx.big ? JOB_CALL_MS : undefined), "the event returns");
+    const by = new Map(rows.map((r) => [upper(String(r.ticker)), r]));
+    const names: Record<string, unknown> = {}, none: string[] = [], missing: string[] = [];
+    for (const t of asked) {
+      const r = by.get(t);
+      if (!r) { missing.push(t); continue; }
+      if (!r.eventCount) { none.push(t); continue; }
+      const windows = Object.keys(r.avg).map(Number).sort((x, y) => x - y);
+      names[t] = {
+        name: r.name, events: r.eventCount,
+        windows: Object.fromEntries(windows.map((w) => [w > 0 ? `+${w}` : String(w), { avg_pct: round(r.avg[w], 4), median_pct: round(r.median[w], 4), rose_pct: round(r.winRate[w], 3) }])),
+        ...chartUrl(d, t),
+      };
+    }
+    return {
+      kind: a.kind, names, ...(none.length ? { no_events: none } : {}), ...(missing.length ? { not_in_workbook: missing } : {}),
+      reading: "a window is trading days from the event day's close: +5 is the move over the five sessions after it, -5 the move over the five sessions into it",
     };
   }));
 
@@ -1042,12 +1166,464 @@ export function siteReadTools(k: Kit): void {
       running: !!r.run?.running, next_run: r.run?.nextScheduledAt ?? null,
     };
   }));
+
+  // ── Batch 4 (docs/mcp-tools-sweep-plan.md §2): a saved list as an index, what the nightly screens and the alerts
+  //    found, whether the checker ran, the logged setups, Weekly Ranks against the models, the HARSI setup, tags,
+  //    the alert database's listings and how whole the data is ──
+
+  /** A moment from an alert action (a Date after the wire) or a route (a string), as an ISO string. */
+  const iso = (v: unknown): string | null => (v instanceof Date ? (Number.isNaN(v.getTime()) ? null : v.toISOString()) : typeof v === "string" && v ? v : null);
+  const same = (x: unknown, y: string) => String(x ?? "").trim().toLowerCase() === y.trim().toLowerCase();
+  const DAY_ARG = z.string().regex(DAY);
+
+  tool("basket_index", {
+    title: "A list as an index",
+    description: [
+      "A saved list (or the names given) as one index, as the site's basket charts draw it: its level now, where that stands in its own history, today's weights (the largest first), the last time they were set, and which names it could price.",
+      "`list` is a saved list's name (saved_lists has them) and reads with its own weighting and rebalance; `tickers` are weighted equally. `every` adds the index's history, one value a period; `as_of` reads the holdings as they stood on an earlier day.",
+      "With `metric` (a name from list_metrics) it answers the members' plain average of that series instead, each name counted once whatever the list's weighting (the site's route weights a metric only by fixed weights, which a saved list doesn't carry), in the site's units: only workbook names carry one.",
+    ].join(" "),
+    inputSchema: {
+      list: z.string().max(120).optional(), tickers: z.array(z.string()).min(1).max(1000).optional(), metric: z.string().max(80).optional(),
+      as_of: DAY_ARG.optional(), every: EVERY.default("month"), lookback_years: YEARS, top: z.number().int().min(1).max(500).default(25),
+    },
+    annotations: { ...READ_ONLY, title: "A list as an index" },
+  }, (async (a: { list?: string; tickers?: string[]; metric?: string; as_of?: string; every: "none" | "week" | "month"; lookback_years: number; top: number }, ctx: Ctx) => {
+    if (!!a.list === !!a.tickers?.length) throw new Error("give a saved list's name or tickers, one of the two");
+    const wait = ctx.big ? JOB_CALL_MS : undefined;
+    let name = "the names given", spec: Record<string, unknown>;
+    if (a.list) {
+      const all = (need(await api.get("/api/baskets"), "the saved lists")?.baskets ?? []) as Record<string, any>[];
+      const b = all.find((x) => same(x.name, a.list!));
+      if (!b) throw new Error(`no saved list named "${a.list}" (there are: ${all.map((x) => x.name).slice(0, 30).join(", ") || "none"})`);
+      name = b.name;
+      // What the basket charts post: the list's own scheme (server/routes.ts basketSpecOf).
+      spec = { tickers: ((b.tickers ?? []) as string[]).map(upper), weighting: b.weighting, customWeights: b.customWeights, volLookback: b.volLookback, rebalance: b.rebalance };
+    } else spec = { tickers: tickersOf(a.tickers!, 100, ctx), weighting: "equal" };
+    const metric = a.metric?.trim();
+    const s = need(await api.post("/api/basket/series", { basket: spec, ...(metric ? { metric } : {}) }, wait), "the index") as { closes?: number[]; priceDates?: string[]; coverage?: Record<string, any> | null };
+    const u = metric ? (await unitsOf([metric]))(metric) : 1;
+    const pts: Pt[] = [];
+    (s.priceDates ?? []).forEach((time, i) => { const v = s.closes?.[i]; if (typeof v === "number" && Number.isFinite(v)) pts.push({ time, value: v * u }); });
+    const cover = (c: Record<string, any> | null | undefined) => (c ? {
+      asked: c.requested, from_workbook: c.workbook, from_price_store: (c.yahoo ?? []).length,
+      ...(c.unpriced?.length ? { no_prices: c.unpriced } : {}), ...(c.pending?.length ? { still_loading: c.pending } : {}), ...(c.weightNote ? { note: c.weightNote } : {}),
+    } : undefined);
+    const head = { list: name, names: (spec.tickers as string[]).length, ...(metric ? { metric } : {}) };
+    if (!pts.length) return { ...head, note: metric ? `no member carries "${metric}"` : "none of these names has prices", coverage: cover(s.coverage) };
+    const last = pts[pts.length - 1];
+    const hist = a.every === "none" ? null : lastOfEach(recent(pts, a.lookback_years), a.every);
+    const out: Record<string, unknown> = { ...head, as_of: last.time, value: round(last.value), in_own_history: standing(pts, a.lookback_years) };
+    if (!metric) {
+      type W = { date: string; weights: Record<string, number> };
+      const w = need(await api.post("/api/basket/weights", { basket: spec, ...(a.as_of ? { asOf: a.as_of } : {}) }, wait), "the weights") as {
+        weighting?: string; rebalance?: string; latest: W | null; holdings: W | null; point: { date: string; reason: string } | null; coverage?: Record<string, any> | null;
+      };
+      const held = a.as_of ? w.holdings : w.latest;
+      const rows = Object.entries(held?.weights ?? {}).filter(([, v]) => Number.isFinite(v)).sort((x, y) => y[1] - x[1]);
+      Object.assign(out, {
+        weighting: w.weighting ?? null, rebalance: w.rebalance ?? null,
+        weights: held ? { on: held.date, held: rows.length, shown: Math.min(rows.length, a.top), rows: rows.slice(0, a.top).map(([ticker, v]) => ({ ticker, weight_pct: round(v * 100, 4) })) } : null,
+        weights_last_set: w.point ? { on: w.point.date, why: w.point.reason } : null,
+        coverage: cover(w.coverage ?? s.coverage),
+      });
+    }
+    if (hist) out.history = { every: a.every, dates: hist.map((p) => p.time), values: hist.map((p) => round(p.value)) };
+    return out;
+  }));
+
+  tool("nightly_hits", {
+    title: "What the nightly screens found",
+    description: "The names the Nightly Screens found, newest run first: the screen, the run, the stock or pair, what it found (a label, the way it points, the event's day, the supporting numbers) and whether it has been read. `screen` narrows to one screen (a name or id from list_nightly_scans); `unread_only`, `direction` and `search` (a ticker) narrow further. Reading here marks nothing read.",
+    inputSchema: {
+      screen: z.string().max(120).optional(), unread_only: z.boolean().default(false), direction: z.enum(["any", "long", "short"]).default("any"),
+      search: z.string().max(40).optional(), limit: z.number().int().min(1).max(500).default(100),
+    },
+    annotations: { ...READ_ONLY, title: "What the nightly screens found" },
+  }, (async (a: { screen?: string; unread_only: boolean; direction: "any" | "long" | "short"; search?: string; limit: number }) => {
+    let alertId: number | undefined;
+    if (a.screen) {
+      const screens = (need(await api.get("/api/alerts"), "the nightly screens").alerts ?? []) as { id: number; name: string }[];
+      const hit = screens.find((x) => String(x.id) === a.screen!.trim()) ?? screens.find((x) => same(x.name, a.screen!));
+      if (!hit) throw new Error(`no nightly screen "${a.screen}" (there are: ${screens.map((x) => x.name).slice(0, 30).join(", ") || "none"})`);
+      alertId = hit.id;
+    }
+    const r = need(await api.get(`/api/alerts/hits?${query({ limit: a.limit, alertId, unread: a.unread_only ? 1 : undefined, dir: a.direction === "any" ? undefined : a.direction, q: a.search?.trim() })}`), "the nightly hits") as { hits?: Record<string, any>[]; total?: number };
+    const hits = r.hits ?? [];
+    return {
+      total: r.total ?? hits.length, shown: hits.length,
+      hits: hits.map((h) => ({
+        id: h.id, screen: h.alertName, page: h.screenId, run_at: h.runAt, on: h.subject, found: h.label,
+        ...(h.direction === 1 ? { points: "up" } : h.direction === -1 ? { points: "down" } : {}), ...(h.date ? { date: h.date } : {}), ...(h.detail ? { detail: h.detail } : {}), read: !!h.readAt,
+      })),
+    };
+  }));
+
+  type AuditRow = { timestamp?: unknown; alertId: string; alertName: string; ticker: string; timeframe: string; alertTriggered: boolean; triggerReason: string; errorMessage: string; priceDataPulled: boolean; conditionsEvaluated: boolean };
+  const auditRow = (r: AuditRow) => ({
+    at: iso(r.timestamp), alert_id: r.alertId, alert: r.alertName || undefined, ticker: r.ticker, timeframe: r.timeframe, fired: !!r.alertTriggered,
+    ...(r.triggerReason ? { why: r.triggerReason } : {}), ...(r.priceDataPulled === false ? { no_prices: true } : {}), ...(r.errorMessage ? { error: r.errorMessage } : {}),
+  });
+  type Split = { hourly?: number; daily?: number; weekly?: number; monthly?: number } | undefined;
+
+  tool("alert_history", {
+    title: "Which alerts fired",
+    description: [
+      "The alert engine's record of what fired. Without a ticker or an alert: the Alerts dashboard's counts (active alerts, fired today and in the last 7 days, each by timeframe), the fires a day over `days`, and the alerts that fired most in the last 30 days.",
+      "With `ticker`: that stock's fires, newest first (`all_checks: true` adds the checks that didn't fire; `days` looks back that far, all of it unless said). With `alert_id` (list_alerts has them): that alert's checks.",
+      "Times are UTC. `time_zone` (an IANA name such as Europe/London) says where \"today\" starts, UTC unless given.",
+    ].join(" "),
+    inputSchema: {
+      ticker: z.string().max(40).optional(), alert_id: z.string().max(80).optional(), all_checks: z.boolean().default(false),
+      days: z.number().int().min(1).max(90).optional(), limit: z.number().int().min(1).max(500).default(50), time_zone: z.string().max(60).optional(),
+    },
+    annotations: { ...READ_ONLY, title: "Which alerts fired" },
+  }, (async (a: { ticker?: string; alert_id?: string; all_checks: boolean; days?: number; limit: number; time_zone?: string }, ctx: Ctx) => {
+    if (a.ticker && a.alert_id) throw new Error("give a ticker or an alert_id, not both");
+    if (a.alert_id) {
+      const rows = await sa<AuditRow[]>(api, "audit-actions", "getAlertHistory", [a.alert_id.trim(), a.limit], ctx);
+      return { alert_id: a.alert_id.trim(), checks: rows.length, fired: rows.filter((r) => r.alertTriggered).length, rows: rows.map(auditRow) };
+    }
+    if (a.ticker) {
+      const t = upper(a.ticker);
+      if (!okTicker(t)) throw new Error(`"${a.ticker}" isn't a ticker`);
+      // The engine files a fire under its own spelling of the listing.
+      const symbol = (await alertSymbols(api, [t], ctx)).symbol.get(t) ?? t;
+      const rows = await sa<AuditRow[]>(api, "alert-history-actions", "getTriggerHistoryByTicker", [symbol, { includeAllEvaluations: a.all_checks, limit: a.limit, daysBack: a.days ?? 0 }], ctx);
+      return { ticker: t, ...(symbol !== t ? { alert_symbol: symbol } : {}), looked_back: a.days ? `${a.days} days` : "all of it", shown: rows.length, fired: rows.filter((r) => r.alertTriggered).length, rows: rows.map(auditRow) };
+    }
+    const days = Math.max(7, a.days ?? 30), tz = a.time_zone?.trim() || undefined;
+    // The throwing reads (audit-actions, alert-actions): the dashboard's own wrappers answer zeros when the engine is down.
+    const stats = await sa<{ activeAlerts: number; triggeredToday: number; watchedSymbols: number; triggersLast7d: number; activeAlertsByTimeframe?: Split; triggeredTodayByTimeframe?: Split; triggersLast7dByTimeframe?: Split }>(api, "audit-actions", "getDashboardStatsFromServer", [tz], ctx);
+    const byDay = await sa<{ date: string; count: number }[]>(api, "audit-actions", "getTriggerCountByDayFromServer", [days, tz], ctx);
+    const top = await sa<{ alerts: Record<string, any>[]; triggerCountByAlertId?: Record<string, number> }>(api, "alert-actions", "getTopTriggeredAlerts", [30, Math.min(50, a.limit)], ctx);
+    const some = byDay.filter((x) => x.count > 0);
+    return {
+      active_alerts: stats.activeAlerts, watched_symbols: stats.watchedSymbols, fired_today: stats.triggeredToday, fired_last_7d: stats.triggersLast7d,
+      by_timeframe: { active: stats.activeAlertsByTimeframe ?? null, fired_today: stats.triggeredTodayByTimeframe ?? null, fired_last_7d: stats.triggersLast7dByTimeframe ?? null },
+      day_starts_in: tz ?? "UTC",
+      fires_by_day: { days, total: byDay.reduce((n, x) => n + x.count, 0), days_with_a_fire: some.length, rows: some },
+      most_fired_30d: top.alerts.map((x) => ({ id: x.alertId, name: x.name, on: x.isRatio ? `${x.ticker1}/${x.ticker2}` : x.ticker, timeframe: x.timeframe, fires: top.triggerCountByAlertId?.[x.alertId] ?? null })),
+    };
+  }));
+
+  tool("alert_monitoring", {
+    title: "Is the alert checker running",
+    description: [
+      "Whether the alert checker ran and what it couldn't read: the scheduler's state (its heartbeat, the job running now, its last run and last error, its queue, any cadence that is stopped), the checks of the last `days` (how many, the share that got prices, the errors), the alerts whose prices failed most, and each exchange's last run on a `timeframe` beside how many names it priced of those it expected.",
+      "`errors` lists that many of the newest failed checks with their messages. Times are UTC. It reads only: starting, stopping or running the scheduler stays on the site.",
+    ].join(" "),
+    inputSchema: {
+      days: z.number().int().min(1).max(90).default(7), timeframe: z.enum(["hourly", "daily", "weekly"]).default("daily"), errors: z.number().int().min(0).max(100).default(10),
+    },
+    annotations: { ...READ_ONLY, title: "Is the alert checker running" },
+  }, (async (a: { days: number; timeframe: "hourly" | "daily" | "weekly"; errors: number }, ctx: Ctx) => {
+    const st = await sa<Record<string, any>>(api, "scheduler-actions", "getSchedulerStatus", [], ctx);
+    const perf = await sa<Record<string, number> | null>(api, "audit-actions", "getPerformanceMetrics", [a.days], ctx);
+    const failed = await sa<{ rows?: Record<string, any>[]; totalFailedAlerts?: number; totalFailures?: number; failureRate?: number; exchangeBreakdown?: Record<string, any>[]; assetTypeBreakdown?: Record<string, any>[] } | null>(api, "audit-actions", "getFailedPriceData", [a.days], ctx);
+    const sched = await sa<{ rows: Record<string, any>[]; unscheduledAlerts: number }>(api, "scheduler-actions", "getExchangeSchedule", [a.timeframe], ctx);
+    const log = a.errors
+      ? await sa<{ rows: AuditRow[]; totalCount: number }>(api, "audit-actions", "getAuditLog", [{ days: a.days, page: 1, pageSize: a.errors, sortField: "timestamp", sortDirection: "desc", statusFilter: "error" }], ctx)
+      : null;
+    const stopped = (["hourly", "daily", "weekly", "monthly"] as const).filter((c) => st[`${c}Paused`]);
+    const tied = sched.rows.filter((r) => r.alertsTied > 0);
+    return {
+      checker: {
+        status: st.status, heartbeat: st.heartbeat ?? null, running_now: st.currentJob ?? null, last_run: st.lastRun ?? null, last_error: st.lastError ?? null,
+        queue: { size: st.queueSize, ...(st.queueBreakdown ?? {}) }, workers: st.activeWorkers, worker_processes: st.workerProcesses,
+        stopped: st.queuePaused ? "every cadence" : stopped.length ? stopped : "none",
+      },
+      checks: perf ? {
+        days: a.days, total: perf.totalChecks, got_prices: perf.successfulPricePulls, got_prices_pct: round(perf.successRate, 4), cache_hits_pct: round(perf.cacheHitRate, 4),
+        errors: perf.totalErrors, errors_pct: round(perf.errorRate, 4), avg_ms: round(perf.avgExecutionTimeMs, 4),
+      } : null,
+      prices_failed: failed ? {
+        alerts: failed.totalFailedAlerts ?? 0, failures: failed.totalFailures ?? 0, failures_pct: round(failed.failureRate, 4),
+        by_exchange: (failed.exchangeBreakdown ?? []).map((x) => ({ exchange: x.exchange, alerts: x.failedAlerts, failures: x.failureCount })),
+        by_asset_type: (failed.assetTypeBreakdown ?? []).map((x) => ({ asset_type: x.assetType, alerts: x.failedAlerts, failures: x.failureCount })),
+        most: (failed.rows ?? []).slice(0, 20).map((x) => ({ alert_id: x.alertId, ticker: x.ticker, exchange: x.exchange, timeframe: x.timeframe, failures: x.failureCount, last: iso(x.lastFailure) })),
+      } : null,
+      schedule: {
+        timeframe: a.timeframe, alerts_no_job_checks: sched.unscheduledAlerts, exchanges_with_alerts: tied.length,
+        rows: tied.map((r) => ({
+          exchange: r.exchange, ...(r.symbol ? { code: r.symbol } : {}), alerts: r.alertsTied, last_run: r.lastRunDate || null, last_run_end: r.lastRunEnd || null, names_expected: r.stocksExpected,
+          names_priced: r.stocksPriced < 0 ? null : r.stocksPriced, next_run: r.nextRunUnix ? new Date(r.nextRunUnix * 1000).toISOString() : null, open_now: !!r.isOpen,
+        })),
+      },
+      ...(log ? { failed_checks: { in_days: a.days, total: log.totalCount, shown: log.rows.length, rows: log.rows.map(auditRow) } } : {}),
+    };
+  }));
+
+  tool("setups_log", {
+    title: "The logged month-end setups",
+    description: [
+      "The Setups log: the pairs model's reading of a group, written down at each month-end before the result is known. Without `log`: the logs, what each covers, its settings, the month-ends logged and when the next is due.",
+      "With `log` (a name or id): one month-end's entry (the newest, or `as_of`). For each horizon in trading days: the ranking of the names, best first, with scores, and the calls, strongest first, each a long and a short with its edge in basis points and its z.",
+      "A horizon with no `model_month_ends` had too little history to make calls. An entry is what the model said that day: how the calls did afterwards is on the site's Setups log page. " + NOT_A_FORECAST,
+    ].join(" "),
+    inputSchema: { log: z.string().max(140).optional(), as_of: DAY_ARG.optional(), top: z.number().int().min(1).max(500).default(25) },
+    annotations: { ...READ_ONLY, title: "The logged month-end setups" },
+  }, (async (a: { log?: string; as_of?: string; top: number }, ctx: Ctx) => {
+    const all = need(await api.get("/api/setups-log"), "the Setups log") as { logs?: Record<string, any>[]; state?: Record<string, any> };
+    const logs = all.logs ?? [];
+    const headOf = (l: Record<string, any>) => ({
+      id: l.id, name: l.name, names: l.spec?.legs?.length ?? 0, on: !!l.active, since: l.startFrom, settings: l.spec?.settings ?? null,
+      month_ends_logged: ((l.entries ?? []) as { asOf: string }[]).map((e) => e.asOf), last_check: l.lastRunAt ?? null, last_status: l.lastStatus ?? null,
+    });
+    const state = { running: !!all.state?.running, next_month_end: all.state?.nextMonthEnd ?? null, next_check: all.state?.nextScheduledAt ?? null };
+    if (!a.log) return { logs: logs.map(headOf), ...state };
+    const hit = logs.find((l) => String(l.id) === a.log!.trim()) ?? logs.find((l) => same(l.name, a.log!));
+    if (!hit) throw new Error(`no Setups log "${a.log}" (there are: ${logs.map((l) => l.name).slice(0, 20).join(", ") || "none"})`);
+    type Entry = { asOf: string; loggedAt: string; late: boolean; manual: boolean; payload: Record<string, any> | null };
+    const entries = (need(await api.get(`/api/setups-log/${hit.id}/entries`, ctx.big ? JOB_CALL_MS : undefined), "the log's entries").entries ?? []) as Entry[];
+    const e = a.as_of ? [...entries].reverse().find((x) => x.asOf <= a.as_of!) : entries[entries.length - 1];
+    if (!e?.payload) return { log: headOf(hit), note: entries.length ? `no entry on or before ${a.as_of}` : "nothing logged yet: the first entry is written at the next month-end", ...state };
+    const p = e.payload, legs: string[] = p.legs ?? [];
+    return {
+      log: headOf(hit), as_of: e.asOf, logged_at: e.loggedAt, ...(e.late ? { logged_late: true } : {}), ...(e.manual ? { back_filled: true } : {}),
+      names_read: legs.length, ...(p.dropped?.length ? { left_out: p.dropped } : {}), calls_need_z_of: p.zMin, market_adjusted: !!p.marketUsed,
+      horizons: ((p.horizons ?? []) as Record<string, any>[]).map((h) => {
+        const order: number[] = h.order ?? [], pairs: [number, number, number, number][] = h.pairs ?? [];
+        // A pair is [i, j, edge bp, z], signed toward leg i (lib/setupsLog LogPair): positive = long i, short j.
+        const calls = pairs.filter((x) => Math.abs(x[3]) >= (p.zMin ?? 0)).sort((x, y) => Math.abs(y[3]) - Math.abs(x[3]));
+        return {
+          trading_days: h.h, model_month_ends: h.modelDates ?? null,
+          ranking: { names: order.length, shown: Math.min(order.length, a.top), rows: order.slice(0, a.top).map((i, k) => ({ place: k + 1, ticker: legs[i], score: round(h.score?.[i], 4) })) },
+          calls: { count: calls.length, shown: Math.min(calls.length, a.top), rows: calls.slice(0, a.top).map(([i, j, bp, zz]) => ({ long: legs[bp >= 0 ? i : j], short: legs[bp >= 0 ? j : i], edge_bp: round(Math.abs(bp), 4), z: round(Math.abs(zz), 4) })) },
+        };
+      }),
+      ...state,
+    };
+  }));
+
+  tool("vs_models", {
+    title: "Weekly Ranks against the models",
+    description: [
+      "Weekly Ranks › Vs models: each of your rankings read every night by the Rank Matrix models. Without `ranking`: the nightly job's state, its last run's word on each ranking, and how many nights each has.",
+      "With `ranking` (a name or key): the newest night's reading (or the one on or before `as_of`), a row a name: the models' consensus percentile and each model's own, 100 = the models' favourite, beside the name's place in your own order.",
+      "A reading is the models' view of that day, kept as written. " + NOT_A_FORECAST,
+    ].join(" "),
+    inputSchema: { ranking: z.string().max(140).optional(), as_of: DAY_ARG.optional(), top: z.number().int().min(1).max(500).default(50) },
+    annotations: { ...READ_ONLY, title: "Weekly Ranks against the models" },
+  }, (async (a: { ranking?: string; as_of?: string; top: number }) => {
+    const state = need(await api.get("/api/vs-models/state"), "the models' job") as { running?: boolean; nextScheduledAt?: string | null; lastSummary?: string | null; lastFinishedAt?: string | null; mode?: string };
+    // The job's own keys (server/vsModels): your rankings are one store for both data modes (lib/rankingsStore); its
+    // nightly readings are one store a mode, Bloomberg's without a suffix (modeKey).
+    const modeKey = (k: string) => (state.mode && state.mode !== "bloomberg" ? `${k}@${state.mode}` : k);
+    const pref = async (k: string) => need(await api.get(`/api/prefs/${encodeURIComponent(k)}`), "the saved rankings")?.value ?? null;
+    const [mine, nightly] = [normalizeBlob(await pref("reit-viz:weekly-ranks:rankings")), normalizeRunsBlob(await pref(modeKey("reit-viz:weekly-ranks:model-runs-nightly")))];
+    const job = { running: !!state.running, next_run: state.nextScheduledAt ?? null, last_run: state.lastFinishedAt ?? null, last_summary: state.lastSummary ?? nightly.status?.summary ?? null, data_mode: state.mode ?? null };
+    const keys = [...new Set([...Object.keys(mine.rankings), ...Object.keys(nightly.runs)])];
+    const label = (k: string) => mine.rankings[k]?.label || k;
+    if (!a.ranking) {
+      return {
+        ...job, last_night: nightly.status ? { date: nightly.status.date, at: nightly.status.at } : null,
+        rankings: keys.map((k) => {
+          const runs = nightly.runs[k] ?? [];
+          return { key: k, name: label(k), names: mine.rankings[k]?.order.length ?? null, nights: runs.length, newest: runs.length ? runs[runs.length - 1].date : null, last_night: nightly.status?.rankings?.[k] ?? null };
+        }),
+        ...(keys.length ? {} : { note: "no ranking saved yet: the job reads rankings with 5 names or more" }),
+      };
+    }
+    const k = keys.find((x) => x === a.ranking!.trim()) ?? keys.find((x) => same(label(x), a.ranking!));
+    if (!k) throw new Error(`no ranking "${a.ranking}" (there are: ${keys.map(label).slice(0, 30).join(", ") || "none"})`);
+    const runs = [...(nightly.runs[k] ?? [])].sort((x, y) => (x.date < y.date ? -1 : 1));
+    const run = a.as_of ? [...runs].reverse().find((r) => r.date <= a.as_of!) : runs[runs.length - 1];
+    if (!run) return { ...job, ranking: label(k), note: runs.length ? `no night on or before ${a.as_of}` : `the nightly job has no reading of it yet${nightly.status?.rankings?.[k] ? `: ${nightly.status.rankings[k]}` : ""}` };
+    const place = new Map((mine.rankings[k]?.order ?? []).map((t, i) => [t, i + 1]));
+    const val = (v: number | undefined) => (typeof v === "number" && v >= 0 ? v : null);
+    const rows = Object.entries(run.rows).map(([ticker, v]) => ({ ticker, consensus: val(v[0]), ...Object.fromEntries(run.cols.map((c, i) => [c, val(v[i + 1])])), your_place: place.get(ticker) ?? null }))
+      .sort((x, y) => (y.consensus ?? -1) - (x.consensus ?? -1));
+    return {
+      ...job, ranking: label(k), as_of: run.date, made: run.kind, computed_at: run.at, models: run.cols, nights: runs.length,
+      names: rows.length, shown: Math.min(rows.length, a.top), rows: rows.slice(0, a.top),
+    };
+  }));
+
+  tool("harsi_setup", {
+    title: "The HARSI pullback setup",
+    description: [
+      "Your HARSI pullback read on each chart, a stock's own or a pair's (\"A/B\" = A ÷ B), on the bars Charts draws. A long setup has four parts: the last finished week's HARSI candle closed back near 0 (within ±10) after a week at +20 or more in the 13 before; that candle is green after a red one in the 2 before; the trend holds (the week's close above its 20-week EMA, or the 10- and 20-week EMAs both higher than 4 weeks ago); and the daily HARSI candle closes at or below 0. A short setup is the mirror.",
+      "Each chart (`on`) answers the day and week read, the weekly and daily HARSI, and for each side which parts are met and whether all four are (`setup`). `as_of` reads an earlier day. Up to 100 charts a call. " + NOT_A_FORECAST,
+    ].join(" "),
+    inputSchema: { tickers: z.array(z.string()).max(1000).optional(), pairs: z.array(z.string().max(90)).max(1000).optional().describe("Each \"A/B\"."), as_of: DAY_ARG.optional() },
+    annotations: { ...READ_ONLY, title: "The HARSI pullback setup" },
+  }, (async (a: { tickers?: string[]; pairs?: string[]; as_of?: string }, ctx: Ctx) => {
+    const charts: string[][] = (a.tickers?.length ? tickersOf(a.tickers, 100, ctx) : []).map((t) => [t]);
+    for (const p of a.pairs ?? []) {
+      const legs = p.split("/").map((x) => upper(x.trim()));
+      if (legs.length !== 2 || !legs.every(okTicker) || legs[0] === legs[1]) throw new Error(`"${p}" isn't a pair: write it A/B`);
+      charts.push(legs);
+    }
+    const cap = ctx.big ? 1000 : 100;
+    if (!charts.length) throw new Error("give tickers, pairs or both");
+    if (charts.length > cap) throw new Error(ctx.big ? `at most ${cap} charts a job (got ${charts.length})` : `at most ${cap} charts a call (got ${charts.length}): use start_job for up to ${cap * 10}`);
+    type Side = { parts: Record<string, boolean>; met: number; setup: boolean; extreme: number; extremeAgo: number; otherAgo: number | null };
+    type Reading = { day: string; week: string; wHarsi: number; wGreen: boolean; dHarsi: number; long: Side; short: Side };
+    const r = need(await api.post("/api/harsi-setup", { charts, ...(a.as_of ? { asOf: a.as_of } : {}) }, ctx.big ? JOB_CALL_MS : undefined), "the HARSI setup") as { answers?: { reading: Reading | null; bars: number; error?: string }[] };
+    const side = (s: Side, turned: string) => ({
+      setup: !!s.setup, parts_met: s.met, pulled_back: !!s.parts.pulled, turning: !!s.parts.turning, trend_holds: !!s.parts.trend, daily: !!s.parts.daily,
+      weekly_extreme: round(s.extreme, 4), extreme_weeks_ago: s.extremeAgo || null, [turned]: s.otherAgo,
+    });
+    const name = (c: string[]) => c.join("/");
+    const rows: Record<string, unknown>[] = [], none: string[] = [];
+    charts.forEach((c, i) => {
+      const x = r.answers?.[i], g = x?.reading;
+      if (!g) return void none.push(`${name(c)}: ${x?.error ?? (x && x.bars === 0 ? "no prices" : "no finished week with a HARSI candle yet")}`);
+      rows.push({
+        on: name(c), day: g.day, week: g.week, weekly_harsi: round(g.wHarsi, 4), weekly_candle: g.wGreen ? "green" : "red", daily_harsi: round(g.dHarsi, 4),
+        long: side(g.long, "red_week_ago"), short: side(g.short, "green_week_ago"), ...(c.length === 1 ? chartUrl(d, c[0]) : {}),
+      });
+    });
+    const setups = (k: "long" | "short") => rows.filter((x) => (x[k] as { setup: boolean }).setup).map((x) => x.on);
+    return { ...(a.as_of ? { as_of: a.as_of } : {}), charts: rows.length, long_setups: setups("long"), short_setups: setups("short"), rows, ...(none.length ? { no_reading: none } : {}) };
+  }));
+
+  tool("tags", {
+    title: "Your tags and classification changes",
+    description: [
+      "The tags you keep on names (the Universe page's own columns) and the classifications you changed. Without arguments: each tag column with how many names carry it and its values, and how many names you reclassified.",
+      "`column` (a column's name) lists the names carrying it, `value` only those with that value; `tickers` answers those names' tags and classification changes. A key is a workbook ticker, or the Global Universe's row id for a name off the workbook, which isn't always its price symbol.",
+    ].join(" "),
+    inputSchema: { column: z.string().max(40).optional(), value: z.string().max(80).optional(), tickers: z.array(z.string()).max(200).optional(), limit: z.number().int().min(1).max(2000).default(200) },
+    annotations: { ...READ_ONLY, title: "Your tags and classification changes" },
+  }, (async (a: { column?: string; value?: string; tickers?: string[]; limit: number }) => {
+    // The store keeps a column's values under its id: values[column id][key] = value (server/routes.ts TagStore).
+    const store = need(await api.get("/api/ticker-labels"), "the tags") as { columns?: { id: string; name: string }[]; values?: Record<string, Record<string, string>> };
+    const over = (need(await api.get("/api/classification-overrides"), "the classification overrides")?.overrides ?? {}) as Record<string, Record<string, string>>;
+    const columns = store.columns ?? [];
+    const held = (id: string) => Object.entries(store.values?.[id] ?? {}).filter(([, v]) => typeof v === "string" && v !== "");
+    const find = <T>(m: Record<string, T>, t: string): T | undefined => m[t] ?? m[upper(t)] ?? Object.entries(m).find(([k]) => upper(k) === upper(t))?.[1];
+    if (a.tickers?.length) {
+      return {
+        names: Object.fromEntries(a.tickers.map((t) => [upper(t), {
+          tags: Object.fromEntries(columns.map((c) => [c.name, find(Object.fromEntries(held(c.id)), t)] as const).filter(([, v]) => v !== undefined)),
+          reclassified: find(over, t) ?? null,
+        }])),
+      };
+    }
+    if (a.column) {
+      const col = columns.find((c) => same(c.name, a.column!)) ?? columns.find((c) => c.id === a.column);
+      if (!col) throw new Error(`no tag column "${a.column}" (there are: ${columns.map((c) => c.name).join(", ") || "none"})`);
+      const rows = held(col.id).filter(([, v]) => !a.value || same(v, a.value)).map(([key, value]) => ({ key, value }));
+      return { column: col.name, ...(a.value ? { value: a.value } : {}), names: rows.length, shown: Math.min(rows.length, a.limit), rows: rows.slice(0, a.limit) };
+    }
+    return {
+      columns: columns.map((c) => {
+        const count = new Map<string, number>();
+        for (const [, v] of held(c.id)) count.set(v, (count.get(v) ?? 0) + 1);
+        const vals = [...count.entries()].sort((x, y) => y[1] - x[1]);
+        return { column: c.name, names: vals.reduce((n, x) => n + x[1], 0), values: vals.slice(0, 40).map(([value, names]) => ({ value, names })), ...(vals.length > 40 ? { more_values: vals.length - 40 } : {}) };
+      }),
+      reclassified: { names: Object.keys(over).length, shown: Math.min(Object.keys(over).length, a.limit), rows: Object.entries(over).slice(0, a.limit).map(([key, to]) => ({ key, ...to })) },
+    };
+  }));
+
+  tool("listings", {
+    title: "The alert database's listings",
+    description: [
+      "What the alert price database lists, which is every name an alert, a screen or the Global Universe can read. `show: \"exchanges\"` (the default): each exchange with its listings, hours and whether it is open. `show: \"count\"`: how many listings pass the filters. `show: \"names\"`: those listings (symbol, name, exchange, country). `show: \"classes\"`: the RBICS values to filter by, each level narrowed by the levels chosen above it.",
+      "Filters are exact names: `exchanges` (as `show: \"exchanges\"` spells them), `country` (a two-letter code or the country's name), `asset_type` (Stocks or ETFs), and the RBICS levels `economies`, `sectors`, `subsectors`, `industry_groups`, `industries`, `subindustries`. The symbols are the alert database's spellings.",
+    ].join(" "),
+    inputSchema: {
+      show: z.enum(["exchanges", "count", "names", "classes"]).default("exchanges"), exchanges: z.array(z.string().max(40)).max(60).optional(), country: z.string().max(60).optional(),
+      asset_type: z.enum(["Stocks", "ETFs"]).optional(), economies: z.array(z.string().max(80)).max(40).optional(), sectors: z.array(z.string().max(80)).max(40).optional(),
+      subsectors: z.array(z.string().max(80)).max(40).optional(), industry_groups: z.array(z.string().max(80)).max(40).optional(), industries: z.array(z.string().max(80)).max(40).optional(),
+      subindustries: z.array(z.string().max(80)).max(40).optional(), limit: z.number().int().min(1).max(2000).default(200),
+    },
+    annotations: { ...READ_ONLY, title: "The alert database's listings" },
+  }, (async (a: {
+    show: "exchanges" | "count" | "names" | "classes"; exchanges?: string[]; country?: string; asset_type?: "Stocks" | "ETFs"; economies?: string[]; sectors?: string[];
+    subsectors?: string[]; industry_groups?: string[]; industries?: string[]; subindustries?: string[]; limit: number;
+  }, ctx: Ctx) => {
+    if (a.show === "exchanges") {
+      const h = await sa<{ rows: Record<string, any>[]; referenceEt: string }>(api, "scheduler-actions", "listExchangeHours", [], ctx);
+      const rows = h.rows.filter((r) => !a.exchanges?.length || a.exchanges.some((e) => same(r.exchange, e)));
+      return {
+        exchanges: rows.length, listings: rows.reduce((n, r) => n + (r.stockCount ?? 0), 0),
+        rows: rows.sort((x, y) => (y.stockCount ?? 0) - (x.stockCount ?? 0)).map((r) => ({
+          exchange: r.exchange, name: r.displayName, listings: r.stockCount, time_zone: r.timezone, opens_local: r.openLocal, closes_local: r.closeLocal, open_now: !!r.isOpen,
+          ...(r.isHoliday ? { holiday_today: true } : {}), ...(r.isHalfDay ? { early_close_local: r.earlyCloseLocal } : {}), ...(r.supported ? {} : { checked_by_alerts: false }),
+        })),
+      };
+    }
+    const industry = { economies: a.economies, sectors: a.sectors, subsectors: a.subsectors, industryGroups: a.industry_groups, industries: a.industries, subindustries: a.subindustries };
+    const base = { ...(a.exchanges?.length ? { exchanges: a.exchanges } : {}), ...(a.country ? { country: a.country.trim() } : {}) };
+    const filters = { ...base, ...(a.asset_type ? { assetType: a.asset_type } : {}), industry };
+    if (a.show === "classes") {
+      const o = await sa<Record<string, string[]> & { error?: string }>(api, "stock-database-actions", "getIndustryFilterOptions", [base, industry], ctx);
+      if (o.error) throw new Error(`the alert engine: ${o.error}`);
+      const cut = (xs: string[] | undefined) => ({ count: xs?.length ?? 0, values: (xs ?? []).slice(0, a.limit) });
+      return { economies: cut(o.economies), sectors: cut(o.sectors), subsectors: cut(o.subsectors), industry_groups: cut(o.industryGroups), industries: cut(o.industries), subindustries: cut(o.subindustries) };
+    }
+    if (a.show === "count") {
+      const c = await sa<{ count: number; error?: string }>(api, "stock-database-actions", "countSymbolsByFilters", [filters], ctx);
+      if (c.error) throw new Error(`the alert engine: ${c.error}`);
+      return { listings: c.count };
+    }
+    const s = await sa<{ symbols: { symbol: string; name: string; exchange: string; country: string }[]; error?: string }>(api, "stock-database-actions", "getSymbolsByFilters", [filters], ctx);
+    if (s.error) throw new Error(`the alert engine: ${s.error}`);
+    const cap = ctx.big ? Math.max(a.limit, 20000) : a.limit;
+    return { listings: s.symbols.length, shown: Math.min(s.symbols.length, cap), rows: s.symbols.slice(0, cap) };
+  }));
+
+  tool("data_health", {
+    title: "How fresh and whole the data is",
+    description: [
+      "The site's own checks of its data, in one answer: the workbook (its last upload day, the day prices were extended to, names left out); the outside sources (macro series overdue, short interest, earnings dates, dollar volume, the rate-sensitivity build); the series audit (names and series that stopped updating, the EV series held at the upload, macro calendars that need new dates); and the price check of Charts' bars against the alert database's (names that agree, differ by over 1%, or are flagged for units, scale, a step or a stop).",
+      "`metric` lists the names where that series stopped, with each one's last day. Read it before trusting a number that looks stale.",
+    ].join(" "),
+    inputSchema: { metric: z.string().max(80).optional() },
+    annotations: { ...READ_ONLY, title: "How fresh and whole the data is" },
+  }, (async (a: { metric?: string }, ctx: Ctx) => {
+    const wait = ctx.big ? JOB_CALL_MS : undefined;
+    const audit = need(await api.get("/api/series-audit", wait), "the series audit") as Record<string, any>;
+    const stale = (audit.staleSeries ?? {}) as Record<string, { ticker: string; lastDate: string }[]>;
+    if (a.metric) {
+      const m = Object.keys(stale).find((k) => same(k, a.metric!));
+      return { metric: m ?? a.metric.trim(), data_through: audit.lastDate ?? null, stopped_for: m ? stale[m].length : 0, rows: m ? [...stale[m]].sort((x, y) => (x.lastDate < y.lastDate ? -1 : 1)).map((x) => ({ ticker: x.ticker, last_day: x.lastDate })) : [] };
+    }
+    const st = need(await api.get("/api/data/status"), "the data's status") as Record<string, any>;
+    const src = need(await api.get("/api/source-health", wait), "the sources' health") as Record<string, any>;
+    const px = need(await api.get("/api/price-sources"), "the price check") as { running?: unknown; report?: Record<string, any> | null };
+    const byNames = Object.entries(stale).map(([metric, rows]) => ({ metric, names: rows.length })).sort((x, y) => y.names - x.names);
+    const si = src.finraShortInterest, c = px.report?.counts;
+    return {
+      workbook: {
+        data_mode: st.mode, names: st.tickers, data_through: st.lastDate, last_upload_day: st.workbookLastDate, prices_extended_through: st.pricesExtendedThrough ?? null,
+        names_extended: st.pricesExtendedNames ?? null, names_not_extended: st.pricesSkippedNames ?? null, last_updated: st.lastUpdated ?? null,
+      },
+      sources: {
+        checked_at: src.checkedAt,
+        macro: src.fred ? { series: src.fred.series, current: src.fred.ok, overdue: src.fred.overdue ?? [] } : null,
+        rate_sensitivity: src.yieldCorr ? { through: src.yieldCorr.endDate ?? null, names: src.yieldCorr.tickers ?? null, building: !!src.yieldCorr.building } : null,
+        dollar_volume: src.adv ? { names: src.adv.entries, stale: src.adv.stale, newest: src.adv.newestAsOf ?? null, last_error: src.adv.nightly?.lastError ?? null } : null,
+        earnings_dates: src.earnings ? { cache_age_hours: src.earnings.cacheAgeHours ?? null, upcoming: src.earnings.upcoming ?? null } : null,
+        short_interest: si ? { latest_settlement: si.latestSettlement ?? null, names: si.names, covered: si.covered, last_run: si.lastRun ? { at: si.lastRun.at, ok: !!si.lastRun.ok, said: si.lastRun.message } : null, ...(si.lastError ? { last_error: si.lastError } : {}) } : null,
+        weekend_bars_dropped: src.weekendBars?.dropped ?? null,
+      },
+      series: {
+        audited_at: audit.generatedAt, names_stopped: audit.staleTickers ?? [],
+        series_stopped: { series: byNames.length, shown: Math.min(byNames.length, 25), rows: byNames.slice(0, 25) },
+        ev_held_at: audit.heldEv ? { day: audit.heldEv.asOf, series: audit.heldEv.metrics } : null,
+        ...(audit.derivedMissing?.length ? { derived_missing_sources: audit.derivedMissing } : {}),
+        ...(audit.unclassifiedPriceLike?.length ? { price_like_without_a_rule: audit.unclassifiedPriceLike } : {}),
+        macro_calendars_needing_dates: ((audit.macroCalendar ?? []) as { type: string; lastScheduled: string; needsUpdate: boolean }[]).filter((x) => x.needsUpdate).map((x) => ({ calendar: x.type, last_date_held: x.lastScheduled })),
+        new_since_last_audit: audit.newSinceLast ?? null,
+      },
+      price_check: px.report ? {
+        ran_at: px.report.ranAt, running: !!px.running, names: c?.names, on_workbook_prices: c?.workbook, on_store_prices: c?.store, agree: c?.agree, differ_over_1pct: c?.over1, flagged: c?.flagged,
+        flags: c?.flags ?? null, in_alert_database_only: c?.alertOnly, no_shared_days: c?.noOverlap,
+        with_an_issue: ((px.report.rows ?? []) as Record<string, any>[]).slice(0, 50).map((r) => ({ ticker: r.ticker, prices: r.charts, shared_days: r.shared, days_over_1pct: r.over1, worst: r.worst ?? null })),
+      } : { note: "no price check has run yet" },
+    };
+  }));
 }
 
 // ─── The tools that change something: only for a connection that was allowed to (WRITE_SCOPE) ────────────────────
 
 export function siteWriteTools(k: Kit): void {
-  const { tool, d, api, sa, need, upper, okTicker, alertSymbols, workbook, TF, SCAN_TF } = k;
+  const { tool, d, api, sa, need, upper, okTicker, seg, alertSymbols, workbook, TF, SCAN_TF } = k;
   const CHANGES = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
   const DELETES = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false } as const;
   type Alert = Record<string, any> & { alertId: string; name: string; ticker: string; ticker1: string; ticker2: string; isRatio: boolean; timeframe: string };
@@ -1383,5 +1959,166 @@ export function siteWriteTools(k: Kit): void {
     if (adding.length) names = (await sa<{ tickers: string[] } | undefined>(api, "portfolio-actions", "addStocksToPortfolio", [p.portfolioId, adding]))?.tickers.length ?? names + adding.length;
     if (removing.length) names = (await sa<{ tickers: string[] } | undefined>(api, "portfolio-actions", "removeStocksFromPortfolio", [p.portfolioId, removing]))?.tickers.length ?? names - removing.length;
     return { where: "portfolio", name: p.name, added: adding, removed: removing, ...(not_changed.length ? { not_changed } : {}), now: { names } };
+  }), true);
+  // ── Saved lists: make one, rename it, its pairs; delete one ──
+
+  tool("save_list", {
+    title: "Make or change a saved list",
+    description: [
+      "Make a new saved list, rename one, or change its pairs. A saved list is one list for both apps: a basket on the research pages and a portfolio in the alert app, which gets its copy within seconds.",
+      "`action`: create (with its first `tickers`, up to 200; a name the site can't find is left out and named), rename (`new_name`), or pairs (`add_pairs` and `remove_pairs`, each [A, B] in leg order).",
+      "Members change with edit_list. The list's Discord switch and webhook stay on the site's Lists page. Say what will change before calling this.",
+    ].join(" "),
+    inputSchema: {
+      action: z.enum(["create", "rename", "pairs"]), name: z.string().min(1).max(120),
+      tickers: z.array(z.string()).max(200).optional(), new_name: z.string().max(120).optional(),
+      add_pairs: z.array(z.tuple([z.string(), z.string()])).max(100).optional(), remove_pairs: z.array(z.tuple([z.string(), z.string()])).max(100).optional(),
+    },
+    annotations: { ...CHANGES, title: "Make or change a saved list" },
+  }, (async (a: { action: "create" | "rename" | "pairs"; name: string; tickers?: string[]; new_name?: string; add_pairs?: [string, string][]; remove_pairs?: [string, string][] }) => {
+    const lists: Record<string, any>[] = need(await api.get("/api/baskets"), "the saved lists")?.baskets ?? [];
+    const name = a.name.trim(), hit = lists.find((x) => same(String(x.name), name));
+    const taken = (n: string, self?: string) => lists.some((x) => x.id !== self && same(String(x.name), n));
+    if (a.action === "create") {
+      // The Lists page's own rule (lists-model nameProblem): no other list of this name, whatever its case.
+      if (hit) return { created: false, already_there: { id: hit.id, name: hit.name, names: (hit.tickers ?? []).length }, note: "a list of this name exists: add to it with edit_list, or pick another name" };
+      const { ok, unknown } = await chartable([...new Set((a.tickers ?? []).map(upper).filter(okTicker))]);
+      const made = need(await api.post("/api/lists", newListBody(randomUUID(), name, ok, Date.now())), "saving the list")?.list as { id: string; name: string; tickers: string[] } | undefined;
+      if (!made) throw new Error("the site didn't answer with the saved list");
+      return { created: true, id: made.id, name: made.name, names: made.tickers.length, ...(unknown.length ? { left_out: unknown.map((t) => `${t}: the site doesn't know this ticker (search_symbols finds its spelling)`) } : {}), discord: "off until switched on, on the site's Lists page" };
+    }
+    if (!hit) throw new Error(`no list named "${name}" (there are: ${listed(lists as { name: string }[])})`);
+    if (a.action === "rename") {
+      const to = a.new_name?.trim() ?? "";
+      if (!to) throw new Error("give `new_name`");
+      if (to === hit.name) return { renamed: false, name: hit.name, note: "that is its name already" };
+      if (taken(to, hit.id)) throw new Error(`another list is called "${to}"`);
+      need(await api.post("/api/lists", { ...hit, name: to, updatedAt: Date.now() }), "saving the list");
+      return { renamed: true, id: hit.id, from: hit.name, name: to, note: "Daily Ranks lists, Inbox rules and nightly scans name it by its id, so they follow" };
+    }
+    const have: ListPair[] = (Array.isArray(hit.pairs) ? hit.pairs : []).map(normalizePair).filter((p: ListPair | null): p is ListPair => !!p);
+    const key = (p: ListPair) => `${p.a}|${p.b}`, text = (p: ListPair) => `${p.a}/${p.b}`;
+    const not_changed: string[] = [], added: ListPair[] = [], removed: ListPair[] = [];
+    let next = [...have];
+    for (const [x, y] of a.remove_pairs ?? []) {
+      const p = normalizePair({ a: x, b: y });
+      const at = p ? next.findIndex((q) => key(q) === key(p)) : -1;
+      if (at < 0) { not_changed.push(`${upper(x)}/${upper(y)}: not one of its pairs${p && next.some((q) => q.a === p.b && q.b === p.a) ? " (it has the pair the other way round)" : ""}`); continue; }
+      removed.push(next[at]);
+      next = next.filter((_, i) => i !== at);
+    }
+    for (const [x, y] of a.add_pairs ?? []) {
+      const p = normalizePair({ a: x, b: y });
+      if (!p) { not_changed.push(`${upper(x)}/${upper(y)}: a pair needs two different names`); continue; }
+      if (next.some((q) => key(q) === key(p))) { not_changed.push(`${text(p)}: is there already`); continue; }
+      next.push(p);
+      added.push(p);
+    }
+    if (!added.length && !removed.length && !not_changed.length) throw new Error("give `add_pairs` or `remove_pairs`");
+    if (added.length || removed.length) need(await api.post("/api/lists", { ...hit, pairs: next, updatedAt: Date.now() }), "saving the list");
+    return { name: hit.name, added: added.map(text), removed: removed.map(text), ...(not_changed.length ? { not_changed } : {}), now: { pairs: next.length } };
+  }), true);
+
+  tool("delete_list", {
+    title: "Delete a saved list",
+    description: "Delete one saved list by its name. Its copy in the alert app goes with it, so a Daily Ranks list, an Inbox rule, a Direction Ranks group or a nightly scan that reads it then has no names. Its alerts are not deleted. Only when the person asked for it: name the list and how many names it holds first.",
+    inputSchema: { name: z.string().min(1).max(120) },
+    annotations: { ...DELETES, title: "Delete a saved list" },
+  }, (async ({ name }: { name: string }) => {
+    const lists: Record<string, any>[] = need(await api.get("/api/baskets"), "the saved lists")?.baskets ?? [];
+    const hit = lists.find((x) => same(String(x.name), name));
+    if (!hit) throw new Error(`no list named "${name}" (there are: ${listed(lists as { name: string }[])})`);
+    const setups: { name: string; spec?: { group?: { kind?: string; id?: string } } }[] = (await api.get("/api/daily-ranks")).body?.setups ?? [];
+    const ranked = setups.filter((s) => s.spec?.group?.kind === "basket" && s.spec.group.id === hit.id).map((s) => s.name);
+    const r = need(await api.post(`/api/lists/${seg(String(hit.id))}/delete`, {}), "deleting the list");
+    if (!r?.deleted) throw new Error(`"${hit.name}" wasn't deleted: the site says there is no such list now`);
+    return { deleted: { id: hit.id, name: hit.name, names: (hit.tickers ?? []).length, pairs: (hit.pairs ?? []).length }, ...(ranked.length ? { daily_ranks_lists_now_without_names: ranked } : {}) };
+  }), true);
+
+  // ── Daily Ranks: save or change a list ──
+
+  tool("save_daily_ranks_list", {
+    title: "Save a Daily Ranks list",
+    description: [
+      "Save a Daily Ranks list, or change one (`list` names it): a group of names the site ranks 1…N every trading night by comparing every pair. `group`: workbook, book:all, book:long, book:short, or basket:<saved list> (make a fixed set of names a saved list first).",
+      "`judging` is how a pair is decided: trend (ride relative strength), breakout, reversion (fade the extreme), valhist (cheap against its own history), cheap (the lower P/FFO), revisions (estimates rising), strengthrev (strength and estimates), balanced (strength, value and estimates) or harsi (the HARSI pullback). The valuation and estimate ones rank workbook names only.",
+      "`within` compares a name only with others of its own sector or sub-industry. A new list is ranked at once (minutes); changing an existing one's group, judging, `within` or averaging starts a new history for it. " + NOT_A_FORECAST,
+    ].join(" "),
+    inputSchema: {
+      name: z.string().min(1).max(80), list: z.string().max(80).optional().describe("The existing list to change; left out, a new one is made."),
+      group: z.string().max(160).optional(), judging: z.enum(DAILY_JUDGINGS).optional(), within: z.enum([...DAILY_WITHIN, "everyone"]).optional(),
+      average_days: z.union([z.literal(1), z.literal(5)]).optional().describe("Sessions the pair verdicts are averaged over: 5 (the site's default) or 1."), on: z.boolean().optional(),
+    },
+    annotations: { ...CHANGES, title: "Save a Daily Ranks list" },
+  }, (async (a: { name: string; list?: string; group?: string; judging?: (typeof DAILY_JUDGINGS)[number]; within?: (typeof DAILY_WITHIN)[number] | "everyone"; average_days?: 1 | 5; on?: boolean }) => {
+    type Setup = { id: number; name: string; enabled: boolean; spec: Record<string, any> };
+    const setups: Setup[] = need(await api.get("/api/daily-ranks"), "Daily Ranks")?.setups ?? [];
+    const old = a.list?.trim() ? setups.find((s) => same(s.name, a.list!)) : undefined;
+    if (a.list?.trim() && !old) throw new Error(`no Daily Ranks list "${a.list}" (there are: ${listed(setups)})`);
+    if (!old && (!a.group?.trim() || !a.judging)) throw new Error("a new list needs its `group` and its `judging`");
+    let group: Record<string, unknown> | undefined, groupLabel: string | undefined;
+    if (a.group?.trim()) {
+      const g = a.group.trim(), book = /^book:(all|long|short)$/.exec(g), basket = /^basket:(.+)$/i.exec(g);
+      if (g === "workbook") { group = { kind: "workbook" }; groupLabel = "Whole workbook"; }
+      else if (book) { group = { kind: "book", side: book[1] }; groupLabel = book[1] === "all" ? "Long/Short Book" : `Long/Short Book: ${book[1]}s`; }
+      else if (basket) {
+        const lists: { id: string; name: string }[] = need(await api.get("/api/baskets"), "the saved lists")?.baskets ?? [];
+        const l = lists.find((x) => x.id === basket[1].trim() || same(x.name, basket[1]));
+        if (!l) throw new Error(`no saved list "${basket[1].trim()}" (there are: ${listed(lists)}): save_list makes one`);
+        group = { kind: "basket", id: l.id };
+        groupLabel = l.name;
+      } else throw new Error("group is one of: workbook, book:all, book:long, book:short, basket:<saved list>");
+    }
+    // The spec whole, as the page's editor sends it; the route makes the judging from its id (normalizeSetupSpec)
+    // and keeps the saved sizing settings. Left out when only the name or the switch changes.
+    const respec = !!(group || a.judging || a.within || a.average_days);
+    const spec = respec ? {
+      group: group ?? old!.spec.group, groupLabel: groupLabel ?? old!.spec.groupLabel ?? "",
+      judging: a.judging ? { id: a.judging } : old!.spec.judging,
+      within: a.within ? (a.within === "everyone" ? null : a.within) : old?.spec.within ?? null,
+      smooth: a.average_days ?? old?.spec.smooth ?? 5,
+    } : undefined;
+    const r = need(await api.post(old ? `/api/daily-ranks/setups/${old.id}` : "/api/daily-ranks/setups", { name: a.name.trim(), ...(spec ? { spec } : {}), ...(a.on === undefined ? {} : { enabled: a.on }) }), "saving the list");
+    const s = r.setup as Setup & { hash?: string };
+    const restarted = !!old && respec && (old as Setup & { hash?: string }).hash !== s.hash;
+    return {
+      saved: true, id: s.id, name: s.name, on: s.enabled, group: s.spec.groupLabel || s.spec.group?.kind, judging: s.spec.judging?.label ?? s.spec.judging?.id, within: s.spec.within ?? "everyone", average_days: s.spec.smooth,
+      ...(old ? { changed: true, ...(restarted ? { history: "a new history starts: the old lists are kept under the old settings" } : {}) } : { ranking: "started now; daily_ranks reads it in a few minutes" }),
+      running_now: r.state?.running ?? null,
+    };
+  }), true);
+
+  // ── The Inbox and the signals: what is read, what is starred, which way a signal is read ──
+
+  tool("mark_inbox", {
+    title: "Mark the Inbox read, or star an alert",
+    description: "Mark the Inbox read up to an alert (`read_up_to`: its id from alert_inbox, or 0 for everything so far), or star or unstar one alert (`star` or `unstar`: its id; a starred alert is kept past the Inbox's retention). The read position only moves forward and is shared with the site and the phone: their unread badges clear too.",
+    inputSchema: { read_up_to: z.number().int().min(0).optional(), star: z.number().int().min(1).optional(), unstar: z.number().int().min(1).optional() },
+    annotations: { ...CHANGES, title: "Mark the Inbox read, or star an alert" },
+  }, (async (a: { read_up_to?: number; star?: number; unstar?: number }) => {
+    if (a.read_up_to === undefined && a.star === undefined && a.unstar === undefined) throw new Error("give read_up_to, star or unstar");
+    type R = { ok: boolean; error?: string };
+    const done = (r: R, what: string) => { if (!r.ok) throw new Error(`${what}: ${r.error ?? "the alert app refused"}`); };
+    const out: Record<string, unknown> = {};
+    if (a.star !== undefined) { done(await sa<R>(api, "inbox-actions", "starInboxNotification", [a.star, true]), `starring ${a.star}`); out.starred = a.star; }
+    if (a.unstar !== undefined) { done(await sa<R>(api, "inbox-actions", "starInboxNotification", [a.unstar, false]), `unstarring ${a.unstar}`); out.unstarred = a.unstar; }
+    if (a.read_up_to !== undefined) { done(await sa<R>(api, "inbox-actions", "markInboxRead", ["all", a.read_up_to]), "marking read"); out.read_up_to = a.read_up_to === 0 ? "everything so far" : a.read_up_to; }
+    return out;
+  }), true);
+
+  tool("set_signal_read", {
+    title: "Which way a signal is read",
+    description: "Set which way Signal Performance reads one signal from now on: up (a fire is judged as a call that the stock rises), down, watch (recorded, not judged), or default to go back to the site's own reading. `signal` is its id from signal_performance. It changes how the record is judged, not the record: say so, and don't pick the side that makes a signal look good.",
+    inputSchema: { signal: z.string().min(1).max(400), read: z.enum(["up", "down", "watch", "default"]) },
+    annotations: { ...CHANGES, title: "Which way a signal is read" },
+  }, (async ({ signal, read }: { signal: string; read: "up" | "down" | "watch" | "default" }, ctx: Ctx) => {
+    // The page's own table, every signal in it (the live record, any timeframe, any name).
+    const table = await sa<{ rows?: { id: string; label: string; read: string; defaultRead: string }[] }>(api, "signal-actions", "getSignalTable", [{ source: "live", windowDays: null, names: "all", timeframe: "all" }], ctx);
+    const row = (table.rows ?? []).find((s) => s.id === signal);
+    if (!row) throw new Error(`no signal with the id "${signal}": signal_performance lists them`);
+    const to = read === "default" ? row.defaultRead : read;
+    if (row.read === to && read !== "default") return { signal: row.id, label: row.label, read: row.read, changed: false };
+    await sa<void>(api, "signal-actions", "setSignalRead", [row.id, read === "default" ? null : read]);
+    return { signal: row.id, label: row.label, was: row.read, read: to, changed: row.read !== to, ...(read === "default" ? { note: "back to the site's own reading" } : {}) };
   }), true);
 }

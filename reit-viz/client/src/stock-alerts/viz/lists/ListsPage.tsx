@@ -484,10 +484,12 @@ function ImportPortfolios({ status }: { status: AlertStatus | undefined }) {
         <h2 className="text-lg font-semibold">The alert app&apos;s portfolios</h2>
         <p className="text-xs text-muted-foreground" data-testid="lists-import-left">
           {left == null ? (status?.error ? `Unknown: ${status.error}` : "Unknown.")
-            : left === 0 ? "None left: every portfolio is one of your lists."
+            : left === 0 ? `Nothing left to import: every portfolio is one of your lists${status?.portfolioWritesRefused ? ", and the alert app's old portfolio editing is off" : ""}.`
             : `${left} portfolio${left === 1 ? "" : "s"} of the alert app's own, not lists yet.`}
-          {" "}Importing makes each one a list with the same id, name, Discord switch, members and pairs; its webhook stays in
-          the alert app. Then the alert app's old portfolio editing is off.
+          {left !== 0 && <>
+            {" "}Importing makes each one a list with the same id, name, Discord switch, members and pairs; its webhook stays in
+            the alert app. Then the alert app's old portfolio editing is off.
+          </>}
         </p>
       </div>
       <div className="flex flex-wrap gap-2">

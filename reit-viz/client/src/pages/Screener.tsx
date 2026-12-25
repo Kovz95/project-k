@@ -1300,7 +1300,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
         try {
           setWarnSource((w) => (w ? `${w} · Computing RV verdicts...` : "Computing RV verdicts..."));
           // Client-side: same peer-relative math as the P/D Screener
-          // (`/api/rv-verdict-batch` is a server stub that returns []).
+          // (shared/rvVerdict.ts; the server's `/api/rv-verdict-batch` runs the same maths).
           const metaByTicker = new Map(scopedTickers.map((t) => [t.ticker, t]));
           const rvRows = await computeRvVerdictBatch(
             matchedResults.filter((r) => !r.priceOnly).map((r) => ({ ticker: r.ticker, peerClass: String((metaByTicker.get(r.ticker) as any)?.[rvDimension] ?? "") })),

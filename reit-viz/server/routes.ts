@@ -16,7 +16,7 @@ import { registerChatRoute } from "./chatRoute";
 import macroEventsJson from "./macro-events.json";
 import { toRatioSource, compareRatiosWithLive, type RatioSource, type RatioReport } from "./ratioCompare";
 import { realignTickerData, realignTickerFiles, realignTickerFilesAsync, mergeTickerDataByDate, dropStrayDuplicates, rleDecode, rleEncode, sameAxis, type RleArray } from "./realign";
-import { computeRvVerdictBatch } from "./rvVerdict";
+import { isInverseValuation, nullRvRow, rvVerdictRow, type RvVerdictRow } from "@shared/rvVerdict";
 import { computeSeriesAudit } from "./seriesAudit";
 import { computeValuationAsOf } from "./valuationAsOf";
 import { fetchWholeHistory, fetchYahooPrices, fetchYahooPricesPaced, resolvePriceSymbol, yahooSymbolCandidates, type YahooPriceData } from "./yahooPrices";
@@ -34,6 +34,10 @@ import { registerYieldCorrRoutes, yieldCorrStatus } from "./yieldCorr";
 import { earningsSymbolIndex, tagEarningsRows } from "./earningsSymbols";
 import { loadEarningsHistory } from "./earningsHistory";
 import { loadDividendHistory } from "./dividendHistory";
+import { reportedExDates } from "@shared/reportedExDates";
+import { reportedPrintDates } from "@shared/reportedPrints";
+import { nyClock } from "@shared/usMarketCalendar";
+import { EVENT_WINDOWS, EVENT_WINDOWS_POST, eventHasPreWindows, fillEventStats, isMacroEvent, type EventType } from "@/lib/eventWindowStats";
 import { computeBasketIndex, DenseSeries, type BasketSpec, type MemberSeries } from "./basketIndex";
 import { capSnapshotIndex, capWeightNote, yahooMemberSeries, yahooOwnCloses, type BasketCoverage } from "./basketYahoo";
 import { getMarketCaps, marketCapStatus } from "./marketCaps";
@@ -888,37 +892,52 @@ export async function registerRoutes(server: Server, app: Express) {
   //      of premiums seen historically at similar growth differentials)
   //   2. Growth-given-premium percentile (vice versa)
   // The two are combined into Attractive / Neutral / Expensive label.
-  // POST body: { tickers, dimension, valMetric, growthMetric, band }
-  // Returns: { data: RvVerdictResult[] }
-  app.post("/api/rv-verdict-batch", (req, res) => {
+  // POST body: { tickers (≤ 100), dimension, valMetric, growthMetric, band, asOf? }
+  // Returns: { data: RvVerdictRow[] } (shared/rvVerdict.ts: the maths the pages run in the browser)
+  app.post("/api/rv-verdict-batch", async (req, res) => {
     try {
       const {
         tickers,
-        dimension = "subsector",
+        dimension = "subindustry",
         valMetric = "P/FFO FY2",
         growthMetric = "FY2 FFO Growth",
         band = 0.5,
+        asOf,
       } = req.body as {
         tickers: string[];
         dimension?: string;
         valMetric?: string;
         growthMetric?: string;
         band?: number;
+        asOf?: string;
       };
       if (!Array.isArray(tickers) || tickers.length === 0) {
         return res.status(400).json({ error: "tickers array required" });
       }
+      if (tickers.length > 100) return res.status(400).json({ error: "at most 100 tickers a call" });
       if (typeof band !== "number" || band < 0.1 || band > 2.0) {
         return res.status(400).json({ error: "band must be number in [0.1, 2.0]" });
       }
-      const data = computeRvVerdictBatch(
-        tickers.map((t) => String(t).toUpperCase()),
-        dimension,
-        valMetric,
-        growthMetric,
-        band,
-      );
-      res.json({ data });
+      const day = typeof asOf === "string" && /^\d{4}-\d{2}-\d{2}$/.test(asOf) ? asOf : undefined;
+      const meta = new Map(readTickersMeta().map((t: any) => [String(t.ticker).toUpperCase(), t]));
+      // What the pages' computeRvVerdict does (client/src/lib/rvVerdict.ts) with the two series read here, not
+      // fetched: the name's class on `dimension`, its valuation and growth against that group's median, then
+      // shared/rvVerdict.ts. The growth series is put in percent by the display rule, the cheap side by the name's.
+      const data: RvVerdictRow[] = [];
+      for (const raw of tickers) {
+        await yieldToLoop();
+        const ticker = String(raw).toUpperCase();
+        const peerClass = String(meta.get(ticker)?.[dimension] ?? "");
+        if (!peerClass) { data.push(nullRvRow(ticker, `no ${dimension} classification`)); continue; }
+        try {
+          data.push(rvVerdictRow(ticker, peerRelativeSeries(ticker, dimension, peerClass, valMetric, "median"), peerRelativeSeries(ticker, dimension, peerClass, growthMetric, "median"), {
+            valuationMetric: valMetric, growthMetric, sigmaFactor: band, growthMult: metricDisplayMult(growthMetric), highIsCheap: isInverseValuation(valMetric), asOf: day,
+          }));
+        } catch (e: any) {
+          data.push(nullRvRow(ticker, e?.message ? `error: ${e.message}` : "computation failed"));
+        }
+      }
+      res.json({ data, dimension, valMetric, growthMetric, band, asOf: day ?? null });
     } catch (e: any) {
       res.status(500).json({ error: e?.message ?? "rv-verdict-batch failed" });
     }
@@ -6411,6 +6430,61 @@ export async function registerRoutes(server: Server, app: Express) {
   // Query: ticker, dimension, peerClass, metric, aggregation? (median|mean)
   // Returns { targetSeries: (number|null)[], groupSeries: (number|null)[], dates }.
   // Both series are full-length parallel arrays indexed by the dates array.
+  /** A name's metric and its peer group's, day by day on the global date axis: the peers are the names sharing its
+   *  `dimension` value (`peerClass`, else its own), the name itself left out. /api/peer-relative answers this, and
+   *  the relative-value verdict reads it twice (valuation, growth). */
+  function peerRelativeSeries(ticker: string, dimension: string, peerClass: string, metric: string, aggregation: string) {
+    const dates = getDates();
+    const n = dates.length;
+
+    const tickersMeta: any[] = (() => {
+      try { return readTickersMeta(); } catch { return []; }
+    })();
+    const metaByTicker = new Map(tickersMeta.map((t: any) => [t.ticker, t]));
+
+    // Resolve the peer group: all tickers sharing the same classification value.
+    const selfMeta = metaByTicker.get(ticker);
+    const classValue = peerClass || (selfMeta ? selfMeta[dimension] : "");
+    const peers = tickersMeta
+      .filter((t: any) => classValue && t[dimension] === classValue)
+      .map((t: any) => t.ticker);
+
+    // Target ticker series (full-length).
+    const targetRaw = readTickerRaw(ticker);
+    // encodedMetric: stored series OR a computed-on-read one (Sales LTM YoY%,
+    // HV nD… — shared/derivedMetrics), so derived growth/valuation picks load.
+    const targetEnc = targetRaw ? encodedMetric(targetRaw, metric, ticker) : undefined;
+    const targetSeries: (number | null)[] = targetEnc
+      ? metricToFullArray(targetEnc, n)
+      : new Array(n).fill(null);
+
+    // Peer aggregate per date index.
+    const perIdx: number[][] = [];
+    for (const peer of peers) {
+      if (peer === ticker) continue;
+      const raw = readTickerRaw(peer);
+      const enc = raw ? encodedMetric(raw, metric, peer) : undefined;
+      if (!enc) continue;
+      const map = decodeMetricToMap(enc);
+      for (const [idx, val] of map.entries()) {
+        if (idx < 0 || idx >= n) continue;
+        (perIdx[idx] ||= []).push(val);
+      }
+    }
+    const groupSeries: (number | null)[] = new Array(n).fill(null);
+    for (let i = 0; i < n; i++) {
+      const vals = perIdx[i];
+      if (!vals || !vals.length) continue;
+      if (aggregation === "mean") {
+        groupSeries[i] = vals.reduce((s, v) => s + v, 0) / vals.length;
+      } else {
+        const sorted = [...vals].sort((a, b) => a - b);
+        const m = sorted.length;
+        groupSeries[i] = m % 2 ? sorted[(m - 1) / 2] : (sorted[m / 2 - 1] + sorted[m / 2]) / 2;
+      }
+    }
+    return { targetSeries, groupSeries, dates, peerClass: classValue as string, n: peers.length };
+  }
   app.get("/api/peer-relative", (req, res) => {
     try {
       const ticker = String(req.query.ticker || "").toUpperCase();
@@ -6421,57 +6495,7 @@ export async function registerRoutes(server: Server, app: Express) {
       if (!ticker || !metric) {
         return res.status(400).json({ error: "ticker and metric required" });
       }
-      const dates = getDates();
-      const n = dates.length;
-
-      const tickersMeta: any[] = (() => {
-        try { return readTickersMeta(); } catch { return []; }
-      })();
-      const metaByTicker = new Map(tickersMeta.map((t: any) => [t.ticker, t]));
-
-      // Resolve the peer group: all tickers sharing the same classification value.
-      const selfMeta = metaByTicker.get(ticker);
-      const classValue = peerClass || (selfMeta ? selfMeta[dimension] : "");
-      const peers = tickersMeta
-        .filter((t: any) => classValue && t[dimension] === classValue)
-        .map((t: any) => t.ticker);
-
-      // Target ticker series (full-length).
-      const targetRaw = readTickerRaw(ticker);
-      // encodedMetric: stored series OR a computed-on-read one (Sales LTM YoY%,
-      // HV nD… — shared/derivedMetrics), so derived growth/valuation picks load.
-      const targetEnc = targetRaw ? encodedMetric(targetRaw, metric, ticker) : undefined;
-      const targetSeries: (number | null)[] = targetEnc
-        ? metricToFullArray(targetEnc, n)
-        : new Array(n).fill(null);
-
-      // Peer aggregate per date index.
-      const perIdx: number[][] = [];
-      for (const peer of peers) {
-        if (peer === ticker) continue;
-        const raw = readTickerRaw(peer);
-        const enc = raw ? encodedMetric(raw, metric, peer) : undefined;
-        if (!enc) continue;
-        const map = decodeMetricToMap(enc);
-        for (const [idx, val] of map.entries()) {
-          if (idx < 0 || idx >= n) continue;
-          (perIdx[idx] ||= []).push(val);
-        }
-      }
-      const groupSeries: (number | null)[] = new Array(n).fill(null);
-      for (let i = 0; i < n; i++) {
-        const vals = perIdx[i];
-        if (!vals || !vals.length) continue;
-        if (aggregation === "mean") {
-          groupSeries[i] = vals.reduce((s, v) => s + v, 0) / vals.length;
-        } else {
-          const sorted = [...vals].sort((a, b) => a - b);
-          const m = sorted.length;
-          groupSeries[i] = m % 2 ? sorted[(m - 1) / 2] : (sorted[m / 2 - 1] + sorted[m / 2]) / 2;
-        }
-      }
-
-      res.json({ targetSeries, groupSeries, dates, peerClass: classValue, n: peers.length });
+      res.json(peerRelativeSeries(ticker, dimension, peerClass, metric, aggregation));
     } catch (e: any) {
       res.status(500).json({ error: e?.message || "peer-relative failed" });
     }
@@ -7028,110 +7052,64 @@ export async function registerRoutes(server: Server, app: Express) {
     }
   }));
 
-  // ── GET /api/performance/event-returns — forward returns around events ──
-  // Query: kind (e.g. earnings). Returns array of
-  // { ticker, name, eventCount, avg: {window: %}, winRate: {window: %} }
-  // where windows are calendar-day offsets (-5,-3,-1,1,3,5,10).
-  // Uses modeDataDir()/events.json (per-ticker event dates) when present.
+  // ── GET /api/performance/event-returns — returns around events, as Event Lab › Event Returns shows them ──
+  // Query: kind = earnings (default) | ex_div | CPI | NFP | FOMC | GDP; tickers? = A,B (only these names);
+  // metric / change (§1.1). Returns an array of
+  // { ticker, name, eventType, eventCount, avg, winRate, median: { window: number | null } } where a window is
+  // trading days from the event day's close: −21, −10, −5, −1 (earnings only: the move INTO the event) and
+  // +1, +5, +10, +21, +63. The page's own kernel (client/src/lib/eventWindowStats.ts fillEventStats) on the
+  // page's own dates: a company's checked earnings prints and ex-dividend dates (the workbook's list confirmed
+  // against FMP's history: shared/reportedPrints, shared/reportedExDates), never the raw workbook list; macro
+  // dates from server/macro-events.json. Daily bars. (Until 2026-12-25 this route read events.json as a list of
+  // dates per name, found none in its { earnings, ex_dividend } shape, and answered zero events for every name.)
   app.get("/api/performance/event-returns", cachedScanRoute("/api/performance/event-returns", async (req, res) => {
     try {
-      const PRE = [-5, -3, -1];
-      const POST = [1, 3, 5, 10];
-      const WINDOWS = [...PRE, ...POST];
+      const kind = String(req.query.kind || "earnings") as EventType;
+      if (kind !== "earnings" && kind !== "ex_div" && !isMacroEvent(kind)) return res.status(400).json({ error: "kind is one of: earnings, ex_div, CPI, NFP, FOMC, GDP" });
       // metric / change (§1.1): absent = price, % change.
       const pm = perfMetricParams(req.query as Record<string, unknown>);
+      if (pm.bar !== "daily") return res.status(400).json({ error: "event returns here are on daily bars" });
+      const only = typeof req.query.tickers === "string" && req.query.tickers.trim()
+        ? new Set(req.query.tickers.split(",").map((t) => t.trim().toUpperCase()).filter(Boolean))
+        : null;
       const tickerDir = path.join(modeDataDir(), "tickers");
       const dates = getDates();
+      const dateToIdx = new Map<string, number>();
+      dates.forEach((d, i) => dateToIdx.set(d, i));
       const tickersMeta: any[] = (() => {
         try { return readTickersMeta(); } catch { return []; }
-      })();
-      const metaByTicker = new Map(tickersMeta.map((t: any) => [t.ticker, t]));
-
-      // events.json shape is flexible: { TICKER: [{date, type?}, ...] } or
-      // an array of { ticker, date, type }. Normalise to Map<ticker, dates[]>.
-      const eventsByTicker = new Map<string, string[]>();
-      const eventsPath = path.join(modeDataDir(), "events.json");
-      const kind = (req.query.kind as string) || "";
-      if (fs.existsSync(eventsPath)) {
-        try {
-          const ev = readJSON(eventsPath);
-          const push = (tk: string, d: string) => {
-            if (!d) return;
-            let arr = eventsByTicker.get(tk);
-            if (!arr) { arr = []; eventsByTicker.set(tk, arr); }
-            arr.push(d);
-          };
-          if (Array.isArray(ev)) {
-            for (const e of ev) {
-              if (kind && e.type && String(e.type).toLowerCase() !== kind.toLowerCase()) continue;
-              if (e.ticker && e.date) push(String(e.ticker).toUpperCase(), String(e.date));
-            }
-          } else if (ev && typeof ev === "object") {
-            for (const [tk, list] of Object.entries(ev)) {
-              const arr = Array.isArray(list) ? list : [];
-              for (const e of arr as any[]) {
-                const d = typeof e === "string" ? e : e?.date;
-                const ty = typeof e === "object" ? e?.type : undefined;
-                if (kind && ty && String(ty).toLowerCase() !== kind.toLowerCase()) continue;
-                if (d) push(tk.toUpperCase(), String(d));
-              }
-            }
-          }
-        } catch { /* ignore malformed events */ }
-      }
-
-      if (!fs.existsSync(tickerDir) || dates.length === 0) {
-        return res.json(tickersMeta.map((m: any) => ({
-          ticker: m.ticker, name: m.name || "", eventCount: 0,
-          avg: Object.fromEntries(WINDOWS.map((w) => [w, null])),
-          winRate: Object.fromEntries(WINDOWS.map((w) => [w, null])),
-        })));
-      }
-
-      const files = fs.readdirSync(tickerDir).filter((f) => f.endsWith(".json"));
+      })().filter((m: any) => !only || only.has(String(m.ticker).toUpperCase()));
+      const windows: readonly number[] = eventHasPreWindows(kind) ? EVENT_WINDOWS : EVENT_WINDOWS_POST;
+      const today = nyClock().date;
+      // Macro dates as /api/events gives them to the page: scheduled ones held back until their (UTC) day.
+      const utcToday = new Date().toISOString().slice(0, 10);
+      const macro = isMacroEvent(kind) ? ((macroEventsJson as Record<string, string[]>)[kind] ?? []).filter((d) => d <= utcToday) : null;
+      let workbookEvents: Record<string, any> = {};
+      if (!macro) { try { workbookEvents = readJSON(path.join(modeDataDir(), "events.json")) ?? {}; } catch { /* none */ } }
+      // A company's checked dates, as lib/companyEvents gives the page: the workbook's list against FMP's history
+      // (a symbol FMP can't take, or a history that fails, leaves the workbook's own cleaned list).
+      const companyDates = async (ticker: string): Promise<string[]> => {
+        const own = workbookEvents[ticker] ?? {};
+        const plain = /^[A-Z0-9][A-Z0-9.\-]{0,14}$/i.test(ticker);
+        if (kind === "earnings") {
+          const fmp = plain ? await loadEarningsHistory(ticker).then((h) => h.rows ?? [], () => []) : [];
+          return reportedPrintDates(Array.isArray(own.earnings) ? own.earnings : [], fmp as any, today);
+        }
+        const fmp = plain ? await loadDividendHistory(ticker).then((h) => h.rows ?? [], () => []) : [];
+        return reportedExDates(Array.isArray(own.ex_dividend) ? own.ex_dividend : [], fmp as any, today);
+      };
       const rows: any[] = [];
-      for (const file of files) {
+      for (const m of tickersMeta) {
         await yieldToLoop();
-        const ticker = file.replace(".json", "");
-        const meta = metaByTicker.get(ticker);
-        const evDates = eventsByTicker.get(ticker) || [];
-        const row: any = {
-          ticker, name: meta?.name || "", eventCount: 0,
-          avg: Object.fromEntries(WINDOWS.map((w) => [w, null])),
-          winRate: Object.fromEntries(WINDOWS.map((w) => [w, null])),
-        };
-        if (!evDates.length) { rows.push(row); continue; }
+        const ticker = String(m.ticker);
+        const row: any = { ticker, name: m.name || "", eventType: kind, eventCount: 0, avg: {}, winRate: {}, median: {} };
+        for (const w of windows) { row.avg[w] = null; row.winRate[w] = null; row.median[w] = null; }
         try {
-          const raw = readJSON(path.join(tickerDir, file));
-          const enc = seriesFor(raw, pm.metric, ticker);
+          const file = path.join(tickerDir, `${ticker}.json`);
+          const enc = dates.length && fs.existsSync(file) ? seriesFor(readJSON(file), pm.metric, ticker) : undefined;
           if (!enc) { if (!pm.isPrice) row.noMetric = true; rows.push(row); continue; }
-          const closeMap = decodeMetricToMap(enc);
-          const collected: Record<number, number[]> = {};
-          for (const w of WINDOWS) collected[w] = [];
-          let count = 0;
-          for (const ed of evDates) {
-            const evIdx = perfFindDateIdx(dates, ed);
-            if (evIdx < 0) continue;
-            const base = perfCloseAt(closeMap, evIdx);
-            if (base === null || (pm.cs.mode === "pct" && base === 0)) continue;
-            count++;
-            for (const w of WINDOWS) {
-              const targetDate = perfSubtractDays(dates[evIdx], -w); // +w days
-              const ti = perfFindDateIdx(dates, targetDate);
-              const px = w < 0 ? perfCloseAt(closeMap, ti) : perfCloseAtForward(closeMap, ti);
-              if (px === null) continue;
-              const ch = changeBy(base, px, pm.cs);
-              if (ch !== null) collected[w].push(ch);
-            }
-          }
-          row.eventCount = count;
-          for (const w of WINDOWS) {
-            const arr = collected[w];
-            if (arr.length) {
-              row.avg[w] = arr.reduce((s, v) => s + v, 0) / arr.length;
-              row.winRate[w] = (arr.filter((v) => v > 0).length / arr.length) * 100;
-            }
-          }
+          const eventDates = macro ?? await companyDates(ticker.toUpperCase());
+          if (eventDates.length) fillEventStats(row, decodeMetricToMap(enc), eventDates, dates, dateToIdx, windows, pm.isPrice ? undefined : { mode: pm.cs.mode, scale: pm.cs.scale });
         } catch { /* skip */ }
         rows.push(row);
       }

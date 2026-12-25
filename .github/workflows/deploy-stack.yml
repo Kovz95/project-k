@@ -130,6 +130,7 @@ jobs:
           npx tsx --test scripts/short-interest-sources.test.ts
           npx tsx --test scripts/push.test.ts
           npx tsx --test scripts/portfolio-webhooks.test.ts
+          npx tsx --test scripts/discord-webhooks.test.ts
           npx tsx --test scripts/inbox-timeframe-colors.test.ts
           npx tsx --test scripts/scanner-templates.test.ts
           npx tsx --test scripts/scan-alerts.test.ts

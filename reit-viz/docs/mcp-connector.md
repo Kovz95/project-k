@@ -47,7 +47,8 @@ OAuth 2.1 as Claude's connectors ask for it (claude.com/docs/connectors/building
 - **One permission, widened on 2026-12-24.** Until then the box said "create alerts" and covered `create_alerts`
   alone. A connection ticked under that wording has the newer tools too, without being asked again: its owner
   asked for them behind the same permission. To take them away, remove the connection and make it again unticked.
-  `run_now` (2026-12-24) joined the same way, and the box now names it.
+  `run_now` (2026-12-24) joined the same way, and the box now names it; so did `save_list`, `delete_list`,
+  `save_daily_ranks_list`, `mark_inbox` and `set_signal_read` (2026-12-25).
 - Tokens are signed with a key derived from the password hash and the session secret, like the session cookie.
   A token is for the address it was issued at.
 - `data/mcp-grants.json` (gitignored; `/state/data` in the container) holds one entry per connection: the client's
@@ -69,8 +70,8 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | Tool | Reads | Answers |
 |---|---|---|
 | `search_symbols` | `/api/yahoo-search`, `/api/tickers` | the site's spelling of a name, and whether it has valuation metrics |
-| `list_names` | `/api/tickers` | the workbook's names and their classification |
-| `list_metrics` | `/api/tickers` | the exact metric names, and which way is cheap |
+| `list_names` | `/api/tickers`, `/api/classification-overrides` | the workbook's names and their classification, the saved overrides applied |
+| `list_metrics` | `/api/tickers` | the exact metric names, which way is cheap, and a `note` on a series the site doesn't keep up (the workbook's volumes) |
 | `valuation_snapshot` | `/api/batch-trailing` | each name's metric now, its place in its own history, and its rank in its sub-industry |
 | `metric_history` | `/api/batch-trailing` | a metric through time, one value a month, week or day |
 | `price_bars` | `/api/chart-bars`, else `/api/ticker/:t/ohlc` | daily, weekly or monthly bars as Charts draws them |
@@ -98,33 +99,77 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `condition_history` | `condition-history-actions.getConditionHistory` | every past bar a set of tests turned true on for a name or a ratio, and the returns after it beside any day's |
 | `pairs_screen` | `/api/pairs-screen` | every pair of a group: how stretched its ratio is, correlation, beta, cointegration and half-life |
 | `metric_pair` | `/api/pairs` | one pair of workbook names on any series: the ratio, its z, the legs' correlation, the ratio against its own history |
-| `relative_value` | `/api/peer-relative` | a name's metric against its peer group's, its premium, and where that premium stands for the name |
-| `metric_cross_section` | `/api/metric/:metric/latest`, `/api/scatter` | up to three metrics for every workbook name on a day |
+| `relative_value` | `/api/peer-relative`, `/api/rv-verdict-batch` | a name's metric against its peer group's, its premium, where that premium stands for the name, and with a growth metric the Attractive / Neutral / Expensive verdict |
+| `metric_cross_section` | `/api/scatter`, `/api/batch-trailing` | up to three metrics for every workbook name on a day, the day read (`as_of`), and the day of each value carried from an earlier one (`value_dates`) |
 | `cohort_backtest` | `/api/cohort-backtest` | a group's forward returns from a start day beside the whole workbook's |
+| `quintile_backtest` | `/api/scatter-backtest` | names sorted into quintiles on a metric at each rebalance: each quintile's return, the top-minus-bottom spread, the IC |
 | `formula_series` | `/api/formula` | one series + − × ÷ another or a number, the newest value against its own history |
 | `seasonality` | `/api/performance/monthly-seasonality`, `/api/performance/seasonal-patterns` | a name's months and its strongest recurring windows |
+| `event_returns` | `/api/performance/event-returns` | how a name moved around its earnings prints, ex-dividend dates or macro prints: average, median and share up per window |
 | `macro_series` | `/api/macro/catalog`, `/api/macro/series` | the macro catalog, or a series' newest value, standing and history |
 | `yield_sensitivity` | `/api/yc/curve-ranking`, `/api/yc/sector-heatmap`, `/api/yc/health` | each name's correlation with Treasury yields and the 10y–2y spread |
 | `rs_ratings` | `/api/rs-ratings` | the 1–99 relative-strength rating of names in the global universe |
 | `liquidity` | `/api/liquidity/adv` | trailing dollar volume (median, mean, a thin day) for sizing |
 | `list_nightly_scans` | `/api/alerts` | the Nightly Screens: on or off, last run, hits |
+| `nightly_hits` | `/api/alerts/hits`, `/api/alerts` | what the Nightly Screens found, run by run, with the Inbox's own filters; marks nothing read |
+| `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
+| `alert_history` | `audit-actions.getDashboardStatsFromServer`, `getTriggerCountByDayFromServer`, `getAlertHistory`, `alert-actions.getTopTriggeredAlerts`, `alert-history-actions.getTriggerHistoryByTicker` | the dashboard's counts and fires a day, a stock's fires, an alert's checks |
+| `alert_monitoring` | `scheduler-actions.getSchedulerStatus`, `getExchangeSchedule`, `audit-actions.getPerformanceMetrics`, `getFailedPriceData`, `getAuditLog` | whether the checker ran: the scheduler's state, the checks and their errors, the alerts whose prices failed, each exchange's last run |
+| `setups_log` | `/api/setups-log`, `/api/setups-log/:id/entries` | the Setups logs, and one month-end's ranking and calls by horizon as the model wrote them |
+| `vs_models` | `/api/vs-models/state`, `/api/prefs/:key` (the job's nightly store and your rankings) | the nightly job, and a ranking's newest reading by the models beside your own order |
+| `harsi_setup` | `/api/harsi-setup` | your HARSI pullback read on stocks and pairs: which of the four parts are met, each side |
+| `tags` | `/api/ticker-labels`, `/api/classification-overrides` | your tag columns and their values, the names carrying one, a name's tags and classification changes |
+| `listings` | `scheduler-actions.listExchangeHours`, `stock-database-actions.countSymbolsByFilters`, `getSymbolsByFilters`, `getIndustryFilterOptions` | the alert database's exchanges, and its listings counted or named under the Stock Database page's filters |
+| `data_health` | `/api/data/status`, `/api/source-health`, `/api/series-audit`, `/api/price-sources` | how fresh and whole the data is: the workbook, the outside sources, the series that stopped, the price check |
 | `start_job`, `job_status`, `job_result` | `server/mcp/jobs.ts` | a read tool run in the background, its state, and its answer in pages |
 
 With `viz:write`:
 
 | Tool | Calls | Does |
 |---|---|---|
-| `create_alerts` | `stock-database-actions.getFullStockMetadata`, `scan-alert-actions.createScanAlerts` | one alert per stock or pair, duplicates skipped |
+| `create_alerts` | `stock-database-actions.getFullStockMetadata`, `scan-alert-actions.createScanAlerts` | one alert per stock or pair, on one timeframe or on groups of tests per timeframe, duplicates skipped |
 | `edit_alert` | `alert-actions.getAlert`, `alert-scan-actions.scanTickers`, `alert-actions.updateAlert` | an alert's name, timeframe, "only when it changes", and a flat alert's tests and AND/OR |
 | `delete_alerts` | `alert-actions.getAlert`, `bulkDeleteAlerts` | deletes alerts by id (50 a call) and names what it deleted |
 | `save_nightly_scan` | `/api/alerts` (POST), `alert-scan-actions.scanTickers` | the Scanner's nightly scan alert over a list of names or pairs |
 | `set_nightly_scan` | `/api/alerts/:id/update` | a Nightly Screen off or on (the site's pause), or renamed |
 | `delete_nightly_scan` | `/api/alerts/:id/delete` | deletes a Nightly Screen with its history |
 | `edit_list` | `/api/prefs/reit-viz:book`, `/api/baskets`, `portfolio-actions.addStocksToPortfolio` / `removeStocksFromPortfolio` | adds or removes names in the Book or a saved list (or a portfolio not imported yet) |
+| `save_list` | `/api/baskets` (read), `/api/lists` (POST) | makes a saved list, renames one, adds or removes its pairs |
+| `delete_list` | `/api/lists/:id/delete` | deletes a saved list by name and says what went |
+| `save_daily_ranks_list` | `/api/daily-ranks/setups`, `/api/daily-ranks/setups/:id` | saves a Daily Ranks list or changes one |
+| `mark_inbox` | `inbox-actions.markInboxRead`, `starInboxNotification` | marks the Inbox read up to an alert; stars or unstars one |
+| `set_signal_read` | `signal-actions.getSignalTable`, `setSignalRead` | which way Signal Performance reads a signal |
 | `run_now` | `/api/daily-ranks/setups/:id/run`, `/api/alerts/run`, `direction-actions.followDirectionRanks`, `/api/abs-direction/run`, `/api/setups-log/run`, `/api/vs-models/run` | starts one of the site's own scheduled jobs now and answers at once |
 
 - `valuation_snapshot` ranks within `peers` or a saved `basket` when given, else the sub-industry, which is the
-  workbook's under the saved classification overrides (`/api/classification-overrides`).
+  workbook's under the saved classification overrides (`/api/classification-overrides`, which answers
+  `{ overrides }`; applied by the pages' own rule, `lib/classOverrideApply`). Until 2026-12-25 the tools read that
+  answer as the map itself, so `list_names`, `valuation_snapshot` and `screen`'s workbook filter grouped by the
+  workbook's raw classification while the routes behind `relative_value`, `metric_cross_section` and
+  `yield_sensitivity` applied the overrides. A route that doesn't answer the map is now an error.
+- Batch 4's reads of the alert engine (2026-12-25) use the actions that throw, never the dashboard's own wrappers
+  (`dashboard-actions`), which answer zeros when the engine is down: a count of 0 fires has to mean none fired. An
+  action that answers `{ error }` beside an empty result (`countSymbolsByFilters`) is an error too.
+- `alert_monitoring` and `listings` call only read actions: starting, stopping and running the scheduler, and deleting
+  a ticker, stay off (§6). `nightly_hits` reads `/api/alerts/hits` and never the route that marks hits read.
+- `vs_models` reads the job's own stores by its key rule (`server/vsModels`): your rankings are one store for both
+  data modes (`reit-viz:weekly-ranks:rankings`, `lib/rankingsStore`), the nightly readings one a mode (`modeKey`:
+  Bloomberg's without a suffix). It normalises them with the page's modules (`lib/vsModels`, `lib/rankingsModel`).
+  As first built it read the rankings under the mode's key too, so on production every ranking had its key for a
+  name and no place of yours.
+- `basket_index` with a `metric` is a plain average: `/api/basket/series` weights a metric only by a fixed `weights`
+  array, which a saved list doesn't carry.
+- `setups_log` answers an entry as logged. The forward record (how the calls did) is scored on the page from prices
+  (`lib/setupsLog` `setupsLogRecord`): not in the tool yet.
+- `basket_index` posts a saved list's own scheme (weighting, custom weights, vol look-back, rebalance) to both routes,
+  as the basket charts do; names given without a list are weighted equally.
+- `metric_cross_section` asks `/api/scatter` for one metric too (both axes), because `/api/metric/:metric/latest`
+  doesn't say which day it read. Both routes carry a value forward inside its freshness window, so each value's own
+  day comes from `/api/batch-trailing` (one day back, `end` = the day read) and a row dates the older ones.
+- A workbook volume series (`classifyPriceSeries` = `volume`) carries a `note` in `list_metrics` and
+  `metric_cross_section`: the site doesn't keep it up between uploads, and a FactSet workbook's dollar-volume rows
+  are zero on all but its refresh days. `liquidity` is the tool for dollar volume. Retiring those rows is still
+  decision 3 of `implied-cap-rate-removal-plan.md` (in Bloomberg mode they are real series).
 - `price_bars` and `indicator_readings` take `hourly` (`/api/bars/hourly/:ticker`: finished candles at their open
   time, UTC).
 - Answers that name a stock carry `chart`, an address that opens it on Charts (`/?ticker=T#/`).
@@ -172,6 +217,22 @@ With `viz:write`:
   every name and leave out the ones it couldn't check, naming each with the reason, as the Scanner's dialog does
   (`withoutUnchecked`); a name the engine can't read a valuation on is no data on every check. Neither takes one on
   pairs: the engine refuses a valuation on a ratio.
+- **`save_list`** makes a list as the Lists page does (`newListBody`, held to `lists-model.newList`; a new id, market-cap
+  weights, no pairs, Discord off), with first members the site can chart. A rename or a change of pairs sends the
+  stored list whole with that one field changed. Pairs keep their leg order and a pair is there once (`normalizePair`).
+  It doesn't touch the Discord switch or the webhook: turning delivery on sends messages, and that stays on the Lists
+  page. **`delete_list`** names any Daily Ranks list that read it, which then has no names.
+- **`save_daily_ranks_list`** sends the editor's spec: the group (the workbook, the Book or a side of it, or a saved
+  list by its id), the judging by its id (the route builds the rest: `normalizeSetupSpec`), `within` and the
+  averaging. A change of name or of the on/off switch alone sends no spec, so the list's history goes on; anything
+  else starts a new one, and the answer says so. A fixed set of names is made a saved list first: the editor's
+  typed-names filter isn't sent from here. The ids are held to `DAILY_METHODS`.
+- **`create_alerts` with `groups`** writes `mixedTimeframeParams` as the Scanner's dialog does (`alertConditions`, held
+  to `scanAlertConditions`), and the alert's own timeframe is its quickest group's (`alertTimeframe`), which also
+  sets the cap. A valuation test is checked group by group.
+- **`mark_inbox`** moves the "all" view's read position, which the site and the phone share and which never moves
+  back; `alert_inbox` still marks nothing read. **`set_signal_read`** changes how a signal's record is judged, not the
+  record; the one verdict rule (`shared/signalStats.ts`) is untouched.
 - **`run_now`** presses the page's own "Run now". It changes no list, alert or setting, but it isn't a read: a
   Nightly Screens run posts newly passing names to the Inbox (and the phone), and a Direction Ranks run follows the
   group from then on, as opening it on the page does. Each route answers at once (`started`), one run of a kind at a
@@ -191,10 +252,23 @@ With `viz:write`:
     the first version of these four answered the decimal). A ratio of two series carries both units; z-scores,
     correlations and premiums don't change. `formula_series` sends a constant of a sum in the stored unit and
     refuses a sum of a percentage and a plain number.
-  - `relative_value`'s premium is the page's own (`client/src/lib/computePeerDelta`, imported, not copied): (value −
-    peers) ÷ |peers| on the days both have one. The Attractive / Neutral / Expensive verdict isn't answered: the route
-    for it (`/api/rv-verdict-batch`) is a stub that answers nothing, and the page computes it in the browser.
+  - `relative_value`'s premium is the site's own (`shared/rvVerdict.ts` `computePeerDelta`): (value − peers) ÷ |peers|
+    on the days both have one. With `growth_metric` it adds the verdict from `POST /api/rv-verdict-batch`, which since
+    2026-12-25 runs the maths the screeners run in the browser (`rvVerdictRow`, moved to shared code unchanged; the
+    client module keeps only the fetching). The route reads the two peer-relative series itself
+    (`peerRelativeSeries`, which `/api/peer-relative` answers from too), puts the growth series in percent by
+    `metricDisplayMult` and takes the cheap side from the metric's name (`isInverseValuation`, held to the pages'
+    curated list). Always against the group's median, as the pages do.
   - `cohort_backtest` returns the route's log returns as percent and leaves its histograms out.
+  - `quintile_backtest` is the Scatter page's Plane Backtest. The route only samples (X, Y and the close of every
+    name at each rebalance date), and the page computes the quintiles, the spread and the IC, so the tool imports the
+    page's own function (`planeBacktest`, `client/src/lib/planeBacktest.ts`) and runs it on the route's answer. One
+    metric is the plane's X; with `against`, the metric is Y and the sort its residual from the day's fit. Steps and
+    look-backs are the page's (daily, weekly, monthly; 1, 2, 3 or 5 years).
+  - `event_returns` answers the Event Lab's own table. The route runs the page's kernel (`fillEventStats`: windows in
+    trading days from the event day's close, the run-up windows for earnings only) on the dates the page uses: a
+    company's checked prints and ex-dividend dates (the workbook's list against FMP's history), macro dates from
+    `server/macro-events.json`. Daily bars, the names asked for only.
   - `seasonality` runs the window scan only when windows are asked for; a new set of window lengths is a new scan of
     the workbook, cached by the route.
   - `macro_series` asks `/api/macro/series`, which fetches a series the site hasn't cached yet, as the Macro Overlay
@@ -246,8 +320,8 @@ one test computes an expression with the real engine through the tool's own func
   control on the Alerts page), then a tool.
 - Changing an alert's stock or pair, or the tests of an alert built from timeframe groups; a nightly scan over
   filters or a portfolio.
-- Creating or deleting a list, a list's pairs or Discord switch, saving a Daily Ranks list, reading a signal
-  another way (`setSignalRead`).
+- A list's Discord switch and webhook; deleting a Daily Ranks list; tags, classification changes, chart notes,
+  Scanner and Screener presets, the Setups log, excluded names, a Book snapshot.
 - The rest of the page-by-page sweep: `mcp-tools-sweep-plan.md` lists every read and write tool still to add, what
   needs server work first, and what stays off.
 - A page in the site that lists connections (the two `/api/mcp/connections` routes are there for it).

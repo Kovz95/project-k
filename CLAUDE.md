@@ -415,7 +415,11 @@ first line still names the Next file they came from. How it fits together:
   (`viz/discord-delivery/`, `vizActions/discord-delivery-actions.ts`), two
   switches (alerts, job status) that the shell shows above every `/discord*`
   page, plus an "alerts off" note on the sidebar's Discord heading; the worker
-  reads them before each send (`stockalert/discord/delivery.go`).
+  reads them before each send (`stockalert/discord/delivery.go`). **No webhook reaches the browser** (2026-12-25):
+  the Discord pages' custom, ticker and timeframe channels say only whether one is set (`webhookSet`, `configured`;
+  `server/stockAlerts/discordView.ts`), as portfolios and lists do. A blank field on an edit keeps the stored webhook,
+  a write takes only a Discord webhook URL, and `verify-prod.yml what=portfolios` checks all of them. Tests:
+  `discord-webhooks`.
 - **Time zone** (`reit-viz/docs/time-zone-plan.md`, §12 = the whole app): every time in viz, not only this section, is
   shown in the zone picked in the top bar (default: the device's). `useTimeZone()` (`client/src/lib/timeZone.ts`) gives
   it, and only `client/src/lib/timeFormat.ts` formats a date or time (`formatMoment` for a "saved" or "ran" stamp): a
@@ -475,12 +479,13 @@ first line still names the Next file they came from. How it fits together:
       if the id does. `ReplaceLists` never touches a webhook or a `source = 'alert'` row (an id clash is refused).
     - The webhook: `POST /api/lists/:id/webhook {url}` → `SetListWebhook`, answers only `{ webhookSet }`.
     - The old portfolio writes refuse a viz row always, and every row once `app_documents` `portfolio_writes` is
-      `{"refused": true}` (off; L3's import turns it on). Deleting a ticker leaves viz rows alone.
+      `{"refused": true}` (on since L3's import ran, 2026-12-25). Deleting a ticker leaves viz rows alone.
     - `GET /api/lists/copy`: counts only (`verify-prod what=lists`).
   - **The import** (L3, `server/lists/import.ts`): `POST /api/lists/import-portfolios { dryRun }` (GET = the dry run,
     counts only; `verify-prod what=lists action=import-dry`). Each `source = 'alert'` portfolio becomes a list with its
     id (Inbox rules, Direction groups and nightly scan alerts name it), name, Discord switch, holdings and pairs in viz's
-    spellings, marked `imported`.
+    spellings, marked `imported`. It ran on 2026-12-25 and none is left, so it answers 0 now; the route and the Lists
+    page's section stay ("Nothing left to import").
     - Spellings: the Global Universe's `alertSymbol` join read backwards, else `toChartSymbol`, else as stored. A
       spelling counts only if `alertSymbolFor` reads it back to the stored symbol.
     - Order: viz's lists are written (copy held off, `ListsCopy.exclusive`), then `AlertService.AdoptPortfolios`
@@ -498,8 +503,16 @@ first line still names the Next file they came from. How it fits together:
     - Add Alert, the Scanner, the Alerts list, Delete and Audit pick a list with `ListPicker` (the Universe picker).
       They get its alert symbols (`useListPortfolios`), and the value is the list's id, the portfolio id in the copy.
       A missing list matches no names.
-    - Direction Ranks offers `portfolio:<id>` only for portfolios not imported yet.
-  - Tests: `lists`, `lists-copy`, `lists-import`, `lists-pickers`, and `go test ./apps/grpc/alert_service` (`lists_handler_test.go`;
+    - Direction Ranks offers no portfolio rows. A group saved as `portfolio:<id>` still runs and is named by its list:
+      the copy keeps the id.
+  - **Clean-up** (L5): the old Portfolios page (`app/portfolios/`) is gone, with its hooks and every portfolio write
+    action the page used (create, update, delete, pairs, the CSV import, the webhook test send). The bridge offers
+    `portfolio-actions.listPortfolios`, through `portfolioView.ts` (no webhook, only `webhookSet`): In-App Channels'
+    portfolio rules, the nightly scan alert, the checker and the MCP tools read it. `addStocksToPortfolio` and
+    `removeStocksFromPortfolio` stay on the server for MCP's `edit_list` only (the client stub doesn't offer them);
+    they answer the alert app's refusal. The alert app keeps its eight old RPCs and refuses them (`stockalert/Claude.md`).
+  - Tests: `lists`, `lists-copy`, `lists-import`, `lists-pickers`, `portfolio-webhooks` (the actions are those three),
+    and `go test ./apps/grpc/alert_service` (`lists_handler_test.go`;
     the database half, `TestListsCopyIntegration` and `TestAdoptPortfoliosIntegration`, runs in `stockalert-ci.yml`
     with `LISTS_TEST_DATABASE_URL`).
 - **Global Universe ↔ the alert price database** (`reit-viz/docs/universe-sync-plan.md`):
@@ -553,8 +566,10 @@ first line still names the Next file they came from. How it fits together:
 against history and peers, price bars, "Chart says", any engine expression's readings, pairs (read in depth, or a whole
 group screened), screens, what a set of tests did before, estimate revisions, the alert inbox, Daily and Direction Ranks,
 Signal Performance, Breadth, earnings, dividends, fundamentals, short interest, the Book and the saved lists, a pair or a
-formula on any stored series, a name against its peers, metrics across names, a group's forward returns, seasonality,
-macro series, rate sensitivity, RS ratings, liquidity, and any page's GET data. What is still to add, page by page: `reit-viz/docs/mcp-tools-sweep-plan.md`.
+formula on any stored series, a name against its peers, metrics across names, a group's forward returns, a sort on a metric backtested, seasonality,
+returns around events, macro series, rate sensitivity, RS ratings, liquidity, a saved list as an index, what the Nightly
+Screens found, which alerts fired and whether the checker ran, the Setups log, Weekly Ranks against the models, the HARSI
+setup, tags, the alert database's listings, the data's health, and any page's GET data. What is still to add, page by page: `reit-viz/docs/mcp-tools-sweep-plan.md`.
 - On only with the site login. Its sign-in is a small OAuth server (`oauth.ts`): Claude registers itself, a signed-in
   person presses Allow on `/mcp/authorize` (behind the login), and the tokens are signed notes keyed like the session
   cookie, so a new password ends every connection. `data/mcp-grants.json` lists the connections
@@ -566,7 +581,8 @@ macro series, rate sensitivity, RS ratings, liquidity, and any page's GET data. 
   actions through `/api/sa`, `sa()`): a new tool wraps a route or an action, it doesn't read the data files or compute
   an indicator.
 - Most read. The ones that change something (`create_alerts`, `edit_alert`, `delete_alerts`, `save_nightly_scan`,
-  `set_nightly_scan`, `delete_nightly_scan`, `edit_list`, `run_now`) are registered with `writes`: a connection has them only
+  `set_nightly_scan`, `delete_nightly_scan`, `edit_list`, `save_list`, `delete_list`, `save_daily_ranks_list`,
+  `mark_inbox`, `set_signal_read`, `run_now`) are registered with `writes`: a connection has them only
   when the box on the consent page was ticked (`viz:write`), and none runs as a job. Another one goes behind that
   scope too, and the consent page's box (`consentPage`) has to name what it does.
 - A tool that writes sends what the site's own page would (the alert update whole, the Scanner's nightly scan
@@ -574,6 +590,14 @@ macro series, rate sensitivity, RS ratings, liquidity, and any page's GET data. 
   alert: the alert engine has none.
 - A workbook percentage (yield, growth, payout) is stored as a decimal. A tool on a route that answers stored values
   scales by the site's own rule (`POST /api/metric-units` = `metricDisplayMult`), as `/api/batch-trailing` already does.
+- The relative-value verdict is `shared/rvVerdict.ts` for the pages (`client/src/lib/rvVerdict.ts` fetches and calls it)
+  and the server (`POST /api/rv-verdict-batch`, which reads the two series with `peerRelativeSeries`): change the
+  maths there only. `relative_value` asks the route when given a growth metric.
+- The workbook's names are classified through `workbook()` (`tools.ts`): `/api/tickers` is raw, so it applies the saved
+  overrides (`/api/classification-overrides` answers `{ overrides }`) by the pages' rule, `lib/classOverrideApply`.
+  A tool that groups or labels names reads them there or from a route that applies them (`readTickersMeta`).
+- A read of the alert engine uses an action that throws (`audit-actions`, `alert-actions`), never a dashboard wrapper
+  that answers zeros when the engine is down; an action that answers `{ error }` is an error.
 - A read tool shapes its route's answer (the names asked for, rounded) and adds at most where the newest value stands
   in its own history (`ownHistory`) and one value a period (`lastOfEach`). A definition a page owns is imported from
   the page's own pure module (`computePeerDelta`), never written again.

@@ -1,15 +1,19 @@
 // Ported from stockalert/apps/ui/web/actions/discord-hourly-actions.ts (the Next UI, deleted in P8 Step 5).
 import { discordClient } from "../channel";
 import type { GetHourlyDiscordConfigResponse } from "../gen/discord/v1/discord";
+import { timeframeChannelView, webhookToSend } from "../discordView";
 
-/** Local type for hourly channel; matches proto HourlyChannelInfo to avoid runtime re-export in server actions. */
+/** Local type for hourly channel; matches proto HourlyChannelInfo to avoid runtime re-export in server actions. Its
+ *  webhook stays on the server (../discordView.ts): `configured` says whether one is set. */
 export type HourlyChannelInfo = {
   name: string;
   channelName: string;
   description: string;
   configured: boolean;
-  webhookUrl: string;
 };
+
+const channelsOf = (cs: { name: string; channelName: string; description: string; configured: boolean; webhookUrl: string }[] | undefined): HourlyChannelInfo[] =>
+  (cs ?? []).map(timeframeChannelView);
 
 export type HourlyDiscordConfig = {
   enableIndustryRouting: boolean;
@@ -25,7 +29,7 @@ export async function getHourlyDiscordConfig(): Promise<HourlyDiscordConfig> {
   return {
     enableIndustryRouting: res.enableIndustryRouting,
     logRoutingDecisions: res.logRoutingDecisions,
-    channels: res.channels ?? [],
+    channels: channelsOf(res.channels),
     configuredCount: res.configuredCount ?? 0,
     totalCount: res.totalCount ?? 0,
   };
@@ -46,9 +50,11 @@ export async function updateHourlyChannelWebhook(
   channelName: string,
   webhookUrl: string
 ): Promise<{ success: boolean; errorMessage?: string }> {
+  const hook = webhookToSend(webhookUrl, { required: true });
+  if ("error" in hook) return { success: false, errorMessage: hook.error };
   const res = await discordClient.updateHourlyChannelWebhook({
     channelName,
-    webhookUrl,
+    webhookUrl: hook.url ?? "",
   });
   return {
     success: res.success,
@@ -93,7 +99,7 @@ export async function getDailyDiscordConfig(): Promise<HourlyDiscordConfig> {
   return {
     enableIndustryRouting: res.enableIndustryRouting,
     logRoutingDecisions: res.logRoutingDecisions,
-    channels: res.channels ?? [],
+    channels: channelsOf(res.channels),
     configuredCount: res.configuredCount ?? 0,
     totalCount: res.totalCount ?? 0,
   };
@@ -114,9 +120,11 @@ export async function updateDailyChannelWebhook(
   channelName: string,
   webhookUrl: string
 ): Promise<{ success: boolean; errorMessage?: string }> {
+  const hook = webhookToSend(webhookUrl, { required: true });
+  if ("error" in hook) return { success: false, errorMessage: hook.error };
   const res = await discordClient.updateDailyChannelWebhook({
     channelName,
-    webhookUrl,
+    webhookUrl: hook.url ?? "",
   });
   return {
     success: res.success,
@@ -155,7 +163,7 @@ export async function getWeeklyDiscordConfig(): Promise<HourlyDiscordConfig> {
   return {
     enableIndustryRouting: res.enableIndustryRouting,
     logRoutingDecisions: res.logRoutingDecisions,
-    channels: res.channels ?? [],
+    channels: channelsOf(res.channels),
     configuredCount: res.configuredCount ?? 0,
     totalCount: res.totalCount ?? 0,
   };
@@ -176,9 +184,11 @@ export async function updateWeeklyChannelWebhook(
   channelName: string,
   webhookUrl: string
 ): Promise<{ success: boolean; errorMessage?: string }> {
+  const hook = webhookToSend(webhookUrl, { required: true });
+  if ("error" in hook) return { success: false, errorMessage: hook.error };
   const res = await discordClient.updateWeeklyChannelWebhook({
     channelName,
-    webhookUrl,
+    webhookUrl: hook.url ?? "",
   });
   return {
     success: res.success,
@@ -217,7 +227,7 @@ export async function getMonthlyDiscordConfig(): Promise<HourlyDiscordConfig> {
   return {
     enableIndustryRouting: res.enableIndustryRouting,
     logRoutingDecisions: res.logRoutingDecisions,
-    channels: res.channels ?? [],
+    channels: channelsOf(res.channels),
     configuredCount: res.configuredCount ?? 0,
     totalCount: res.totalCount ?? 0,
   };
@@ -238,9 +248,11 @@ export async function updateMonthlyChannelWebhook(
   channelName: string,
   webhookUrl: string
 ): Promise<{ success: boolean; errorMessage?: string }> {
+  const hook = webhookToSend(webhookUrl, { required: true });
+  if ("error" in hook) return { success: false, errorMessage: hook.error };
   const res = await discordClient.updateMonthlyChannelWebhook({
     channelName,
-    webhookUrl,
+    webhookUrl: hook.url ?? "",
   });
   return {
     success: res.success,

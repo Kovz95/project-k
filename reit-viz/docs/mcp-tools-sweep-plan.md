@@ -1,7 +1,7 @@
 # The MCP connector: tools still to add, page by page
 
 A sweep of every page of the app on 2026-12-24, to list the read and write tools the connector
-(`mcp-connector.md`) should still get. Batches 1 and 2 are built (§6); the rest is a plan.
+(`mcp-connector.md`) should still get. Batches 1 to 4 are built (§6); the rest is a plan.
 
 ## 1. How the sweep was done
 
@@ -23,8 +23,8 @@ site's own page would, and is named on the consent page.
 | `condition_history` ✅ | `condition-history-actions.getConditionHistory` | what a set of tests did before on a name or a ratio |
 | `pairs_screen` ✅ | `POST /api/pairs-screen` | every pair of a group: stretch, correlation, cointegration, half-life |
 | `metric_pair` ✅ | `GET /api/pairs` | one pair on any metric: the ratio's history and statistics |
-| `relative_value` ✅ | `GET /api/peer-relative` | a name against its peers on a metric (the verdict: §4) |
-| `metric_cross_section` ✅ | `GET /api/scatter`, `/api/metric/:metric/latest` | up to three metrics across the workbook on a day |
+| `relative_value` ✅ | `GET /api/peer-relative`, `POST /api/rv-verdict-batch` | a name against its peers on a metric, with the verdict |
+| `metric_cross_section` ✅ | `GET /api/scatter`, `POST /api/batch-trailing` | up to three metrics across the workbook on a day |
 | `cohort_backtest` ✅ | `POST /api/cohort-backtest` | how a group did after a start day (sorting on a metric: §4) |
 | `formula_series` ✅ | `POST /api/formula` | a formula of stored series, as the formula builder computes it |
 | `seasonality` ✅ | `/api/performance/seasonal-patterns`, `monthly-seasonality` | a name's calendar patterns |
@@ -33,29 +33,29 @@ site's own page would, and is named on the consent page.
 | `yield_sensitivity` ✅ | `/api/yc/curve-ranking`, `/api/yc/sector-heatmap` | sensitivity to rates and the curve |
 | `rs_ratings` ✅ | `/api/rs-ratings` | relative-strength ratings |
 | `liquidity` ✅ | `POST /api/liquidity/adv` | dollar ADV, for sizing |
-| `basket_index` | `POST /api/basket/series`, `/weights`, `/coverage` | a saved list as an index: its series, weights and coverage |
-| `harsi_setup` | `POST /api/harsi-setup` | the HARSI setup reading |
-| `setups_log` | `/api/setups-log` | the logged month-end setups and their record |
-| `vs_models` | `/api/vs-models/state` | Weekly Ranks against the models |
-| `nightly_hits` | `/api/alerts/hits` | what the Nightly Screens found, run by run |
-| `alert_history` | `alert-history-actions`, `dashboard-actions`, `getTopTriggeredAlerts` | which alerts fired, when and how often |
-| `alert_monitoring` | `audit-actions`, `scheduler-actions` (reads only) | whether the checker ran, and what it couldn't read |
-| `listings` | `stock-database-actions` (reads only) | the alert database's listings by exchange, country, sector |
-| `tags` | `/api/ticker-labels`, `/api/classification-overrides` | the person's own tags and classification changes |
-| `data_health` | `/api/data/status`, `/api/source-health`, `/api/series-audit`, `/api/price-sources` | how fresh and how whole the data is |
+| `basket_index` ✅ | `POST /api/basket/series`, `/weights`, `/coverage` | a saved list as an index: its series, weights and coverage |
+| `harsi_setup` ✅ | `POST /api/harsi-setup` | the HARSI setup reading |
+| `setups_log` ✅ | `/api/setups-log` | the logged month-end setups and their record |
+| `vs_models` ✅ | `/api/vs-models/state` | Weekly Ranks against the models |
+| `nightly_hits` ✅ | `/api/alerts/hits` | what the Nightly Screens found, run by run |
+| `alert_history` ✅ | `alert-history-actions`, `dashboard-actions`, `getTopTriggeredAlerts` | which alerts fired, when and how often |
+| `alert_monitoring` ✅ | `audit-actions`, `scheduler-actions` (reads only) | whether the checker ran, and what it couldn't read |
+| `listings` ✅ | `stock-database-actions` (reads only) | the alert database's listings by exchange, country, sector |
+| `tags` ✅ | `/api/ticker-labels`, `/api/classification-overrides` | the person's own tags and classification changes |
+| `data_health` ✅ | `/api/data/status`, `/api/source-health`, `/api/series-audit`, `/api/price-sources` | how fresh and how whole the data is |
 
 ## 3. Write tools (behind `viz:write`)
 
 | Tool | Wraps | Does |
 |---|---|---|
 | `run_now` ✅ | the run routes of Daily Ranks, Nightly Screens, Direction Ranks, Chart says, the Setups log, Vs models | starts a scheduled job now |
-| `save_daily_ranks_list` | `POST` / `DELETE /api/daily-ranks/setups` | saves, changes or deletes a Daily Ranks list |
-| `save_list` | `POST /api/lists`, `/api/lists/:id/delete`, `/api/lists/:id/alerts` | makes or deletes a saved list, its pairs, its Discord switch (never its webhook) |
+| `save_daily_ranks_list` ✅ | `POST /api/daily-ranks/setups` | saves or changes a Daily Ranks list (deleting one: not yet) |
+| `save_list`, `delete_list` ✅ | `POST /api/lists`, `/api/lists/:id/delete` | makes, renames or deletes a saved list, and its pairs (its Discord switch stays on the Lists page: §5) |
 | `book_snapshot` | the pref `reit-viz:book:snapshots` | saves the Book as it stands; moves a name between sides |
-| `mark_inbox` | `inbox-actions.markInboxRead`, `starInboxNotification`, `POST /api/alerts/hits/read` | marks read, stars |
-| `set_signal_read` | `signal-actions.setSignalRead` | which way a signal is read |
-| `create_alerts` with timeframe groups | `scan-alert-actions.createScanAlerts` | alerts whose tests sit on more than one timeframe |
-| `set_tag` | `/api/ticker-labels/values`, `/columns` | a tag on a name |
+| `mark_inbox` ✅ | `inbox-actions.markInboxRead`, `starInboxNotification` | marks read, stars (Nightly Screens' own hits: not yet) |
+| `set_signal_read` ✅ | `signal-actions.setSignalRead` | which way a signal is read |
+| `create_alerts` with timeframe groups ✅ | `scan-alert-actions.createScanAlerts` | alerts whose tests sit on more than one timeframe |
+| `set_tag` | `/api/ticker-labels/values`, `/columns` | a tag on a name (the key is the Global row id or the workbook ticker: the client picks, so read its rule first) |
 | `set_classification` | `/api/classification-overrides/:ticker` | a name's sector or sub-industry, the person's own |
 | `add_chart_note` | `/api/annotations` | a dated note on a chart |
 | `save_scan_setup` | the scanner preset and template actions, the MTF setup actions | a Scanner setup to reuse |
@@ -75,18 +75,21 @@ These pages compute in the browser or its workers, so there is no route to wrap:
 - Weekly Ranks, Pair Rank, Rank Matrix, Correlation, PCA, Similar Setups, Analogs, Sigma Snapshot, Price Action and
   the walls.
 - **Found while building batch 2** (the route is there, but doesn't answer what its page shows):
-  - *The relative-value verdict* (Attractive / Neutral / Expensive). `/api/rv-verdict-batch` is a stub that answers an
-    empty list; the page computes it in the browser (`client/src/lib/rvVerdict.ts`, pure). The route needs that maths.
-  - *Returns around events.* `/api/performance/event-returns` reads `events.json` as a list of dates per name, but the
-    file holds `{ earnings: [...], ex_dividend: [...] }` per name, so every name answers zero events; the page reads
-    the events itself. The route needs to read the file's shape before a tool wraps it.
-  - *Sorting on a metric* (quintiles, IC). `/api/scatter-backtest` only samples; the page computes the statistics.
+  - *The relative-value verdict* (Attractive / Neutral / Expensive). **Done (2026-12-25):** the maths moved to
+    `shared/rvVerdict.ts`, `/api/rv-verdict-batch` runs it, and `relative_value` takes `growth_metric`.
+  - *Returns around events.* **Done (2026-12-25):** `/api/performance/event-returns` runs the page's own kernel
+    (`fillEventStats`, windows in trading days) on the page's checked dates (`shared/reportedPrints`,
+    `shared/reportedExDates`), and `event_returns` wraps it. It had read `events.json` as a list of dates per name,
+    found none in the file's `{ earnings, ex_dividend }` shape, and answered zero events for every name.
+  - *Sorting on a metric* (quintiles, IC). **Done (2026-12-25):** the Scatter page's backtest moved, unchanged, to
+    the pure `client/src/lib/planeBacktest.ts`; the page calls it, and `quintile_backtest` runs it on the same
+    samples (`/api/scatter-backtest`). No new route.
 - **Pausing one alert**: the alert engine has no pause (a column, the checker skipping it, a control on the Alerts
   page), then a tool.
 
 ## 5. Stays off
 
-Discord channels, webhooks and test sends; the scheduler's start, stop and run; uploads and wipes; deleting or
+Discord channels, webhooks and test sends, and a list's Discord switch (turning it on sends messages); the scheduler's start, stop and run; uploads and wipes; deleting or
 renaming a ticker; the data-mode switch; the price-source and workbook-price decisions; clearing audit data; push
 devices; the connector's own grants. Each is either a secret, a way to break the data, or a way to message people.
 
@@ -99,5 +102,11 @@ devices; the connector's own grants. Each is either a secret, a way to break the
      dialog does.
 2. **Done (2026-12-25):** ten valuation and performance read tools (`metric_pair` to `liquidity` in §2).
    `macro_regimes` waits for a design of its spec; the verdict, event returns and metric sorting moved to §4.
-3. The remaining write tools (§3).
-4. `run_screen`, then the Research runner page by page.
+3. **Done (2026-12-25):** `save_list`, `delete_list`, `save_daily_ranks_list`, `mark_inbox`, `set_signal_read`, and
+   timeframe groups in `create_alerts`. Also the units fix for four of batch 2's tools (`/api/metric-units`).
+   Still to build from §3: `book_snapshot`, `set_tag`, `set_classification`, `add_chart_note`, `save_scan_setup`,
+   `save_screen_preset`, `log_setup`, `exclude_names`.
+4. **Done (2026-12-25):** the ten read tools left in §2 (`basket_index` to `data_health`). `setups_log` answers
+   an entry as logged: its forward record is scored on the page from prices and isn't in the tool yet. Only
+   `macro_regimes` is left in §2.
+5. The write tools still to build from §3, then `run_screen`, then the Research runner page by page.
