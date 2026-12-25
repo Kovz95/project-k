@@ -1,5 +1,5 @@
 // Ported from stockalert/apps/ui/web/app/portfolios/_components/PortfolioList.tsx (the Next UI, deleted in P8 Step 5).
-import type { Portfolio } from "../../../../../../server/stockAlerts/gen/alert/v1/alert";
+import type { PortfolioView as Portfolio } from "@/stock-alerts/actions/portfolio-actions";
 import { Badge } from "@/stock-alerts/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { BellOffIcon, BellRingIcon, Link2OffIcon, Link2Icon } from "lucide-react";
@@ -70,17 +70,17 @@ export function PortfolioList({
             <span
               className={cn(
                 "inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px]",
-                p.discordWebhook
+                p.webhookSet
                   ? "bg-sky-500/10 text-sky-700 dark:text-sky-300"
                   : "bg-amber-500/10 text-amber-700 dark:text-amber-300"
               )}
             >
-              {p.discordWebhook ? (
+              {p.webhookSet ? (
                 <Link2Icon className="size-3" />
               ) : (
                 <Link2OffIcon className="size-3" />
               )}
-              {p.discordWebhook ? "Webhook set" : "Missing webhook"}
+              {p.webhookSet ? "Webhook set" : "Missing webhook"}
             </span>
           </div>
         </button>

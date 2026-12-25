@@ -678,6 +678,9 @@ var startRules = map[string]startRule{
 	"relative_gap": stOne(func(p map[string]interface{}) (StartClass, int) {
 		return stAdd(stEMA(max(stInt(p, "typical", 100), 2)), stW(stInt(p, "length", 3)+1))
 	}),
+
+	// A workbook name's valuation: its own bar's close and k (valuation.go); a statistic over it adds its own window.
+	"valuation": stOne(func(map[string]interface{}) (StartClass, int) { return stWin(0) }),
 }
 
 func stAbs(n int) int {

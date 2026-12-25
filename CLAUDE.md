@@ -22,6 +22,14 @@ both apps: `.github/workflows/deploy-stack.yml`. Docs-only (`*.md`,
   every go.mod that builds it (#136's first deploy failed on one).
 - It ships `stockalert/` and the viz release, backs up viz's data, then runs
   `docker-compose build` and `up -d` with the `viz` profile.
+- It also installs the alert database's nightly backup
+  (`/etc/cron.d/stockalert-db-backup`, 02:30 UTC, `stockalert/deploy/backup-alert-db.sh`):
+  - every table, with the price tables' schema but not their rows (FMP can give those again);
+  - the newest 14 dumps are kept in `/opt/backups/stockalert/nightly`;
+  - they hold Discord webhooks, so they never leave the box.
+
+  `server-alert-backup.yml` shows them (`status`), takes one (`run`) and test-restores the newest into a throwaway
+  database (`restore-check`). Before 2026-12-24 nothing backed it up.
 - A viz that fails its health check is replaced by the previous image.
 - `server-p8-viz.yml` inspects or restarts the viz container. To undo a bad
   release that passed its health check, revert it on `main`.
@@ -503,6 +511,21 @@ first line still names the Next file they came from. How it fits together:
   phone's sign-up). Actions in `vizActions/push-actions.ts`. Tests:
   `npx tsx --test reit-viz/scripts/push.test.ts` and `phone-app.test.ts`.
 
+## The MCP connector
+
+`reit-viz/docs/mcp-connector.md`. Claude reads the site as a custom connector at `POST /mcp` (`server/mcp/`): valuations
+against history and peers, price bars, "Chart says", any engine expression's readings, and any page's GET data.
+- On only with the site login. Its sign-in is a small OAuth server (`oauth.ts`): Claude registers itself, a signed-in
+  person presses Allow on `/mcp/authorize` (behind the login), and the tokens are signed notes keyed like the session
+  cookie, so a new password ends every connection. `data/mcp-grants.json` lists the connections
+  (`GET /api/mcp/connections`, `POST /api/mcp/connections/:id/revoke`).
+- Its open paths (`MCP_OPEN_PATHS`: `/mcp`, `/mcp/register`, `/mcp/token`, `/mcp/revoke`, two `/.well-known/` documents)
+  pass the gate through `installAuth`'s `openPaths` and check their own callers.
+- Every tool (`tools.ts`) only reads, and asks this server's own API over loopback with `internalHeaders()`: a new tool
+  wraps a route, it doesn't read the data files or compute an indicator. One that changes something needs a scope of
+  its own and a line on the consent page.
+- Tests: `npx tsx --tsconfig tsconfig.json --test scripts/mcp.test.ts`.
+
 ## Valuations between workbook uploads
 
 `reit-viz/docs/live-valuation-plan.md`. The daily price update
@@ -545,6 +568,22 @@ estimate, and FY2 is that same year (`shared/fyLabels.ts`, `server/fyRollDay.ts`
 code that divides FY2 by FY1 must ask `sameYearFrom` (`shared/fyRoll.ts`) first.
 Check all of it on prod with `verify-prod.yml what=valuation`
 (`reit-viz/scripts/valuation-freshness-check.mjs`; action `server` skips the browser).
+
+**Valuation alerts** (`reit-viz/docs/valuation-alerts-and-lists-plan.md`, part V). The alert engine reads a workbook
+name's valuation on its own bars: `valuation(key='p_ffo_fy1')` (`stockalert/indicator/valuation.go`) is close ÷ k
+(a yield: k ÷ close), where viz sends k per name, series and day.
+- viz's side (V2): `server/valuationInputs.ts` works out k = store close ÷ multiple (yield × close) on every day it has
+  both, from the ticker files and the copy's raw closes. `server/valuationInputsJob.ts` sends what changed through
+  `PriceService.PutValuationInputs` after each price update, and tries a failed send again every 10 minutes
+  (production, or `VALUATION_INPUTS=1`). Status: `GET /api/valuation-inputs`.
+- Keys: `shared/valuationKeys.ts`. Every stored series that moves with the close gets one (52); EV and the
+  growth-adjusted series get none.
+- The engine holds the last k 7 days past the last day sent, then refuses. Hourly and ratio alerts are refused.
+  An alert it can't read is no data, never false.
+- The figures are in the alert database's `valuation_days` / `valuation_inputs` (migration 032).
+- Check: `verify-prod.yml what=valuation action=alerts` (the engine's reading against viz's series on every day,
+  counts only; `alerts-send` sends first). Tests: `valuation-inputs`, `go test ./indicator ./expr ./alert`,
+  `./apps/grpc/price_service`.
 
 ## Daily Ranks
 

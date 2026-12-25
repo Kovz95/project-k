@@ -1003,6 +1003,75 @@ message GetBarDigestsResponse {
   repeated BarDigest digests = 1;
 }
 
+// Valuation inputs (reit-viz/docs/valuation-alerts-and-lists-plan.md step V1):
+// what viz sends for each workbook name, so the engine's valuation(key='…')
+// reads its valuations on the alert's own bars (stockalert/indicator/valuation.go,
+// apps/grpc/price_service/valuation_inputs.go). For a multiple k = close ÷ the
+// multiple (kind per_close), for a yield k = yield × close (kind over_close), on
+// each of the name's days; the engine's value on a bar is close ÷ k (k ÷ close).
+message ValuationSeries {
+  string key = 1;            // ^[a-z0-9_]+$, e.g. p_ffo_fy1
+  string kind = 2;           // per_close or over_close
+  repeated double k = 3;     // aligned to the name's days; NaN where the series has none
+}
+
+message ValuationName {
+  string ticker = 1;               // the alert symbol
+  repeated int32 days = 2;         // days since 1970-01-01, ascending
+  string estimates_as_of = 3;      // YYYY-MM-DD: the workbook's day ("" when unknown)
+  string sent_through = 4;         // YYYY-MM-DD: the last day viz had ("" = the last of days)
+  string digest = 5;               // viz's digest of what it sent
+  repeated ValuationSeries series = 6;
+}
+
+// Each name is written whole, in one transaction: its series not sent are
+// deleted. A name that fails validation is refused (reason) and the others are
+// still written.
+message PutValuationInputsRequest {
+  repeated ValuationName names = 1;
+  repeated string remove_tickers = 2;  // names viz no longer sends: deleted
+}
+
+message ValuationRefusal {
+  string ticker = 1;
+  string reason = 2;
+}
+
+message PutValuationInputsResponse {
+  int32 names_written = 1;
+  int32 series_written = 2;
+  int32 series_removed = 3;   // series a written name no longer has
+  int32 names_removed = 4;    // remove_tickers that were stored
+  repeated ValuationRefusal refused = 5;
+}
+
+message GetValuationInputsRequest {
+  string ticker = 1;
+}
+
+message GetValuationInputsResponse {
+  bool found = 1;                          // false: viz never sent this name
+  ValuationName name = 2;                  // as stored, every series
+  google.protobuf.Timestamp updated_at = 3;
+}
+
+// The engine's valuation(key=…) on the store's own bars of the name, loaded as
+// the alert checker loads them, every bar the store holds.
+message GetValuationSeriesRequest {
+  string ticker = 1;
+  string key = 2;
+  Timeframe timeframe = 3;  // daily, weekly or monthly (hourly is refused)
+}
+
+message GetValuationSeriesResponse {
+  repeated string dates = 1;    // YYYY-MM-DD, one per bar
+  repeated double values = 2;   // aligned to dates; NaN where there is no reading
+  string estimates_as_of = 3;
+  string sent_through = 4;
+  string kind = 5;
+  string error_message = 6;     // why there are no values ("no p_ffo_fy1 for this name", …)
+}
+
 // PriceService provides read-only access to the price database and on-demand updates.
 service PriceService {
   rpc GetStockMetadataMap(GetStockMetadataMapRequest) returns (GetStockMetadataMapResponse);
@@ -1032,4 +1101,7 @@ service PriceService {
   rpc GetBarDigests(GetBarDigestsRequest) returns (GetBarDigestsResponse);
   rpc GetHourlyBars(GetHourlyBarsRequest) returns (GetHourlyBarsResponse);
   rpc KeepDailyBars(KeepDailyBarsRequest) returns (KeepDailyBarsResponse);
+  rpc PutValuationInputs(PutValuationInputsRequest) returns (PutValuationInputsResponse);
+  rpc GetValuationInputs(GetValuationInputsRequest) returns (GetValuationInputsResponse);
+  rpc GetValuationSeries(GetValuationSeriesRequest) returns (GetValuationSeriesResponse);
 }

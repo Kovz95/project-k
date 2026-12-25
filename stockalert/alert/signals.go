@@ -369,6 +369,9 @@ var higherIsUp = map[string]bool{
 	"ha_color": true, "ha_flip": true, "ha_streak": true, "fib_direction": true, "cusum_mean": true,
 	"base_break":         true,
 	"kalman_trend_slope": true, // the Kalman trend's slope, as slope
+	// A workbook valuation (indicator/valuation.go), read by the value's own direction: a higher multiple or yield
+	// is up. Which way that is for the stock (a dearer multiple, a cheaper yield) is the user's read to pick.
+	"valuation": true,
 }
 
 // events fire at 1 and have one direction.

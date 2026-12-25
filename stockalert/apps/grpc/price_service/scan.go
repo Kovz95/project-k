@@ -141,6 +141,16 @@ func (s *Server) RunScan(ctx context.Context, req *pricev1.RunScanRequest) (resp
 		return s.runPairScan(ctx, req, metaBySymbol, legacyEval, mixedEval, combinationLogic, lookbackDays, mixedParams), nil
 	}
 
+	// Conditions that read a workbook valuation: every name's inputs in one query (valuation_inputs.go).
+	if keys := alertpkg.ConditionsValuationKeys(req.GetConditions(), mixedParams); len(keys) > 0 {
+		vconn, err := s.pool.Acquire(ctx)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "failed to acquire connection: %v", err)
+		}
+		ctx = withScanValuations(ctx, db.New(vconn), tickers, keys)
+		vconn.Release()
+	}
+
 	var mu sync.Mutex
 	var matches []*pricev1.ScanMatch
 	var tally scanTally
@@ -965,16 +975,19 @@ func sliceVisible(series *scanSeries, counts []int, barIdx int) (*indicator.OHLC
 }
 
 func (s *Server) loadOHLCVForKey(ctx context.Context, q *db.Queries, ticker, timeframeKey string) *indicator.OHLCV {
+	var data *indicator.OHLCV
 	switch timeframeKey {
 	case "hourly":
-		return s.loadHourlyOHLCV(ctx, q, ticker)
+		data = s.loadHourlyOHLCV(ctx, q, ticker)
 	case "weekly":
-		return s.loadWeeklyOHLCV(ctx, q, ticker)
+		data = s.loadWeeklyOHLCV(ctx, q, ticker)
 	case "monthly":
-		return s.loadMonthlyOHLCV(ctx, q, ticker)
+		data = s.loadMonthlyOHLCV(ctx, q, ticker)
 	default:
-		return s.loadDailyOHLCV(ctx, q, ticker)
+		data = s.loadDailyOHLCV(ctx, q, ticker)
 	}
+	// The name's valuation inputs, when the call's conditions read one (valuation_inputs.go).
+	return withLoadedValuations(ctx, ticker, timeframeKey, data)
 }
 
 func (s *Server) loadSeriesForKey(ctx context.Context, q *db.Queries, ticker, timeframeKey string) *scanSeries {
@@ -1260,6 +1273,9 @@ func (s *Server) GetIndicatorSeries(ctx context.Context, req *pricev1.GetIndicat
 	loadCtx := context.WithValue(ctx, scanNeedKey{}, alertpkg.ConditionsNeed(req.GetConditions(), nil, key, maxBars))
 	if req.GetFullHistory() {
 		loadCtx = context.WithValue(ctx, scanSinceKey{}, allHistorySince)
+	}
+	if ticker2 == "" {
+		loadCtx = withScanValuations(loadCtx, q, []string{ticker}, alertpkg.ConditionsValuationKeys(req.GetConditions(), nil))
 	}
 	var data *indicator.OHLCV
 	if ticker2 != "" {

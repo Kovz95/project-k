@@ -375,6 +375,9 @@ func newBaseRegistry() *Registry {
 	// Tom DeMark Combo (tom_demark_combo.go)
 	r.Register("td_combo", TDCombo)
 
+	// A workbook name's valuation on the bars, from what viz sends (valuation.go)
+	r.Register("valuation", Valuation)
+
 	return r
 }
 

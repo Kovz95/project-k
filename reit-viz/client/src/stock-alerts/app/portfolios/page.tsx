@@ -79,7 +79,7 @@ export default function PortfoliosPage() {
       const searchable = [
         portfolio.name,
         portfolio.enabled ? "active enabled" : "disabled inactive",
-        portfolio.discordWebhook ? "webhook configured" : "no webhook",
+        portfolio.webhookSet ? "webhook configured" : "no webhook",
         ...portfolio.tickers,
       ]
         .join(" ")
@@ -165,9 +165,9 @@ export default function PortfoliosPage() {
                 />
                 <WorkspaceStat
                   label="Missing hooks"
-                  value={String((portfolios ?? []).filter((p) => !p.discordWebhook).length)}
+                  value={String((portfolios ?? []).filter((p) => !p.webhookSet).length)}
                   tone={
-                    (portfolios ?? []).some((p) => !p.discordWebhook)
+                    (portfolios ?? []).some((p) => !p.webhookSet)
                       ? "warning"
                       : "default"
                   }
@@ -205,12 +205,12 @@ export default function PortfoliosPage() {
                         </span>
                         <span
                           className={`rounded-full px-2.5 py-1 text-xs font-medium ${
-                            selectedPortfolio.discordWebhook
+                            selectedPortfolio.webhookSet
                               ? "bg-sky-500/10 text-sky-700 dark:text-sky-300"
                               : "bg-amber-500/10 text-amber-700 dark:text-amber-300"
                           }`}
                         >
-                          {selectedPortfolio.discordWebhook
+                          {selectedPortfolio.webhookSet
                             ? "Webhook configured"
                             : "Webhook missing"}
                         </span>
@@ -254,8 +254,8 @@ export default function PortfoliosPage() {
                     />
                     <WorkspaceStat
                       label="Alert routing"
-                      value={selectedPortfolio.discordWebhook ? "Ready" : "Needs setup"}
-                      tone={selectedPortfolio.discordWebhook ? "success" : "warning"}
+                      value={selectedPortfolio.webhookSet ? "Ready" : "Needs setup"}
+                      tone={selectedPortfolio.webhookSet ? "success" : "warning"}
                     />
                     <WorkspaceStat
                       label="Portfolio state"
@@ -321,7 +321,7 @@ export default function PortfoliosPage() {
                             Discord destination
                           </div>
                           <p className="mt-1 text-muted-foreground">
-                            {selectedPortfolio.discordWebhook
+                            {selectedPortfolio.webhookSet
                               ? "Webhook is present. Keep it current if the target channel changes."
                               : "Add a webhook so triggered portfolio alerts have a delivery target."}
                           </p>

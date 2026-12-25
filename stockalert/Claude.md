@@ -414,6 +414,16 @@ Routes (under `#/stock-alerts`) include: the dashboard, `/alerts` (+ `/add`,
 - Local Postgres is `user=stockalertapp`, `db=stockalertapp`, host port **5433**.
 - A full data snapshot (`stockalert_full.dump`) is kept outside this repo;
   `db_snapshot/README.md` says where to get it and how to restore it.
+- **Nightly backup** (since 2026-12-24; `reit-viz/docs/valuation-alerts-and-lists-plan.md` L0):
+  - `deploy/backup-alert-db.sh` runs at 02:30 UTC from a cron entry the deploy writes. It dumps every table but
+    the price tables' rows (daily, weekly, monthly, hourly, dividends: 10 GB that FMP can give again).
+  - The newest 14 dumps are kept in `/opt/backups/stockalert/nightly`.
+  - Restore with `pg_restore --no-owner --no-privileges` into a new database. The repo root's
+    `server-alert-backup.yml` `restore-check` does that with the newest dump, compares row counts, and drops it.
+  - The dumps hold Discord webhooks: they stay on the box.
+- **Portfolio webhooks stay on the server.** viz's portfolio actions return `webhookSet` in place of the webhook
+  (`reit-viz/server/stockAlerts/portfolioView.ts`), and an update that sends none keeps the stored one. The test
+  send posts only to a Discord webhook URL. The Discord pages' channel webhooks still reach the browser.
 
 ### Redis (Asynq)
 - Job queue only. Address via `REDIS_ADDR` (`redis:6379` in compose; host **6378**).

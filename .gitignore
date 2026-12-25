@@ -30,6 +30,8 @@ reit-viz/data/*.bak
 reit-viz/data/*.bak-*
 # Push notification devices and keys (reit-viz/docs/phone-app-plan.md): server state, never committed.
 reit-viz/data/push-*.json
+# The MCP connector's connections (reit-viz/docs/mcp-connector.md): server state, never committed.
+reit-viz/data/mcp-grants.json
 # Which way each alert signal is read (Signal Performance): server state.
 reit-viz/data/signal-reads.json
 

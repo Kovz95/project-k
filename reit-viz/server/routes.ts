@@ -538,6 +538,9 @@ export async function registerRoutes(server: Server, app: Express) {
     // Price sources (server/priceCompare): Charts' daily bars against the alert price database's, every night.
     const { registerPriceCompareRoutes } = await import("./priceCompare");
     registerPriceCompareRoutes(app, process.env.NODE_ENV === "production" || process.env.PRICE_SOURCES_NIGHTLY === "1");
+    // The valuations viz sends the alert engine (server/valuationInputs.ts, valuation alerts V2).
+    const { registerValuationInputs } = await import("./valuationInputsJob");
+    registerValuationInputs(app, process.env.NODE_ENV === "production" || process.env.VALUATION_INPUTS === "1");
     // The copy of the alert price database (server/bars): synced every 15 min, checked weekly. Nothing reads it yet.
     const { registerBarsRoutes } = await import("./bars");
     registerBarsRoutes(app, process.env.NODE_ENV === "production" || process.env.BARS_MIRROR === "1");

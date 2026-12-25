@@ -96,6 +96,11 @@ func TestConditionValuesText(t *testing.T) {
 			ConditionValues{Met: false, Readings: []Reading{{Op: ">", Left: math.NaN(), Right: 178.65}}},
 			"**n/a** vs **178.65** (not met)",
 		},
+		{
+			"a workbook valuation says its estimates' day",
+			ConditionValues{Met: true, Readings: []Reading{{Op: "<", Left: 12.345, Right: 14, RightLiteral: true, Note: "estimates as of 2026-09-30"}}},
+			"**12.35** (estimates as of 2026-09-30)",
+		},
 	}
 	for _, tc := range cases {
 		if got := tc.v.text(); got != tc.want {

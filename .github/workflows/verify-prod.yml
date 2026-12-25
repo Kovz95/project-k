@@ -18,7 +18,10 @@ name: Verify prod (signed in)
 #   valuation — price ÷ earnings multiples on the latest close: reit-viz/scripts/
 #             valuation-freshness-check.mjs (every name and series, held estimates
 #             and EV, the fiscal-year roll, the pages' as-of chips); action
-#             "server" skips the browser
+#             "server" skips the browser. Action "alerts": valuation alerts
+#             (valuation-alerts-and-lists-plan.md V2), the engine's reading against
+#             viz's series on every day, reit-viz/scripts/valuation-alerts-check.mjs,
+#             counts only; "alerts-send" sends what changed first
 #   prices  — the Price sources report (Charts' daily bars against the alert price
 #             database's): reit-viz/scripts/price-sources-check.mjs, counts only;
 #             action "run" compares every name again first, "server" skips the browser
@@ -62,6 +65,9 @@ name: Verify prod (signed in)
 #             newest month-ends to the judge asked about those days, and what
 #             Validate shows for it alone. reit-viz/scripts/ranks-harsi-check.ts,
 #             counts and statistics only, saves nothing; its own job (Go)
+#   portfolios — portfolios reach the browser without their Discord webhooks
+#             (valuation-alerts-and-lists-plan.md L0): the bridge's listPortfolios,
+#             counts and field names only. reit-viz/scripts/portfolio-webhook-check.mjs
 #   lists   — saved lists (valuation-alerts-and-lists-plan.md L1): /api/baskets (counts
 #             and a hash of the answer, to compare before and after a deploy) and
 #             /api/lists. reit-viz/scripts/lists-check.mjs, counts only, reads only
@@ -73,7 +79,7 @@ on:
   workflow_dispatch:
     inputs:
       what:
-        description: "checker | read | si | universe | valuation | prices | bars | clock | onesource | finder | harsisetup | dailyharsi | rankharsi | lists | login"
+        description: "checker | read | si | universe | valuation | prices | bars | clock | onesource | finder | harsisetup | dailyharsi | rankharsi | portfolios | lists | login"
         required: true
         default: login
       action:
@@ -176,6 +182,10 @@ jobs:
           ARGS: ${{ github.event.inputs.args }}
         run: VIZ_BASE="$VIZ" node reit-viz/scripts/prod-read.mjs "$ACTION" "$ARGS"
 
+      - name: Portfolios
+        if: github.event.inputs.what == 'portfolios'
+        run: VIZ_BASE="$VIZ" node reit-viz/scripts/portfolio-webhook-check.mjs
+
       - name: Checker
         if: github.event.inputs.what == 'checker'
         run: |
@@ -206,13 +216,19 @@ jobs:
           CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable)"           PUPPETEER_DIR="$RUNNER_TEMP/pp/node_modules/"           VERIFY_OUT="$RUNNER_TEMP/shots"             node scripts/universe-sync-check.mjs "$VIZ"
 
       - name: Valuations on the latest close
-        if: github.event.inputs.what == 'valuation'
+        if: github.event.inputs.what == 'valuation' && github.event.inputs.action != 'alerts' && github.event.inputs.action != 'alerts-send'
         env:
           VALUATION_ONLY: ${{ github.event.inputs.action == 'server' && 'server' || '' }}
         run: |
           mkdir -p "$RUNNER_TEMP/pp" && cd "$RUNNER_TEMP/pp" && npm init -y > /dev/null && npm i --silent puppeteer-core@25.1.0
           cd "$GITHUB_WORKSPACE/reit-viz"
           CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable)" PUPPETEER_DIR="$RUNNER_TEMP/pp/node_modules/" node scripts/valuation-freshness-check.mjs "$VIZ"
+
+      - name: Valuation alerts
+        if: github.event.inputs.what == 'valuation' && (github.event.inputs.action == 'alerts' || github.event.inputs.action == 'alerts-send')
+        env:
+          VALUATION_ACTION: ${{ github.event.inputs.action == 'alerts-send' && 'send' || '' }}
+        run: cd reit-viz && node scripts/valuation-alerts-check.mjs "$VIZ"
 
       - name: Price sources
         if: github.event.inputs.what == 'prices'

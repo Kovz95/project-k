@@ -131,6 +131,17 @@ shared list for portfolios and baskets". This is the plan only: nothing in it is
 
 ### V1. The engine reads a valuation (Go; nothing in viz uses it yet)
 
+**As built (PR #161, 2026-12-24).** Where it differs from the plan below:
+- Two tables, not one: `valuation_days` (a name's days, `estimates_as_of`, `sent_through`, `digest`) and
+  `valuation_inputs` (a row per key, `k` aligned to the name's days; deleted with its name).
+- A negative k is a reading: a loss-making name's P/E, a PEG on falling growth. A yield's k of 0 reads 0.
+  A multiple's k of 0 has no reading.
+- Weekly and monthly bars take the latest day sent up to their period's end, capped at `sent_through`.
+- Hourly alerts are refused: "valuations are daily: use a daily, weekly or monthly alert".
+- `GetValuationSeries` reads the whole history. Past the hold it answers with NaN and the reason.
+- Not yet: Signal Performance's replay and the signal backfill don't load valuations. The Inbox's structured reading
+  has no note; only its text carries "estimates as of".
+
 - **Storage.** Table `valuation_inputs` (migration 032, and `schema.sql`), with primary key (ticker, key).
   - Columns: `ticker` (the alert symbol), `key`, `kind` (`per_close` or `over_close`), `days date[]`, `k float8[]`,
     `estimates_as_of`, `sent_through`, `digest`, `updated_at`.
@@ -169,6 +180,15 @@ shared list for portfolios and baskets". This is the plan only: nothing in it is
   - The PR check replays the migration on a throwaway Postgres.
 
 ### V2. viz sends them
+
+**As built (2026-12-24).**
+- `server/valuationInputs.ts` holds the pure parts and `server/valuationInputsJob.ts` the schedule and routes.
+- It runs 5 minutes after start, then whenever `dates.json`, the price update's run or the workbook check moved
+  (checked every 5 minutes).
+- k comes from the copy of the store's raw closes, the bars the engine reads.
+- A name the alert app refuses isn't marked sent: it goes again on the next change.
+- Logs print counts and reasons, never names.
+- Routes: `GET /api/valuation-inputs`, `POST /api/valuation-inputs/run`, `GET /api/valuation-inputs/check`.
 
 - **When and what.** `server/valuationInputs.ts` runs after each price update (22:15, 06:30, after an upload or a
   decision) and at start. For each workbook name with an alert symbol (`price-extension.json`'s `symbol`), for each

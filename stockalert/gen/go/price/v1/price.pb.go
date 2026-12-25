@@ -7549,6 +7549,589 @@ func (x *GetBarDigestsResponse) GetDigests() []*BarDigest {
 	return nil
 }
 
+// Valuation inputs (reit-viz/docs/valuation-alerts-and-lists-plan.md step V1):
+// what viz sends for each workbook name, so the engine's valuation(key='…')
+// reads its valuations on the alert's own bars (stockalert/indicator/valuation.go,
+// apps/grpc/price_service/valuation_inputs.go). For a multiple k = close ÷ the
+// multiple (kind per_close), for a yield k = yield × close (kind over_close), on
+// each of the name's days; the engine's value on a bar is close ÷ k (k ÷ close).
+type ValuationSeries struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`      // ^[a-z0-9_]+$, e.g. p_ffo_fy1
+	Kind          string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`    // per_close or over_close
+	K             []float64              `protobuf:"fixed64,3,rep,packed,name=k,proto3" json:"k,omitempty"` // aligned to the name's days; NaN where the series has none
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ValuationSeries) Reset() {
+	*x = ValuationSeries{}
+	mi := &file_price_v1_price_proto_msgTypes[94]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ValuationSeries) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ValuationSeries) ProtoMessage() {}
+
+func (x *ValuationSeries) ProtoReflect() protoreflect.Message {
+	mi := &file_price_v1_price_proto_msgTypes[94]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ValuationSeries.ProtoReflect.Descriptor instead.
+func (*ValuationSeries) Descriptor() ([]byte, []int) {
+	return file_price_v1_price_proto_rawDescGZIP(), []int{94}
+}
+
+func (x *ValuationSeries) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *ValuationSeries) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *ValuationSeries) GetK() []float64 {
+	if x != nil {
+		return x.K
+	}
+	return nil
+}
+
+type ValuationName struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ticker        string                 `protobuf:"bytes,1,opt,name=ticker,proto3" json:"ticker,omitempty"`                                      // the alert symbol
+	Days          []int32                `protobuf:"varint,2,rep,packed,name=days,proto3" json:"days,omitempty"`                                  // days since 1970-01-01, ascending
+	EstimatesAsOf string                 `protobuf:"bytes,3,opt,name=estimates_as_of,json=estimatesAsOf,proto3" json:"estimates_as_of,omitempty"` // YYYY-MM-DD: the workbook's day ("" when unknown)
+	SentThrough   string                 `protobuf:"bytes,4,opt,name=sent_through,json=sentThrough,proto3" json:"sent_through,omitempty"`         // YYYY-MM-DD: the last day viz had ("" = the last of days)
+	Digest        string                 `protobuf:"bytes,5,opt,name=digest,proto3" json:"digest,omitempty"`                                      // viz's digest of what it sent
+	Series        []*ValuationSeries     `protobuf:"bytes,6,rep,name=series,proto3" json:"series,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ValuationName) Reset() {
+	*x = ValuationName{}
+	mi := &file_price_v1_price_proto_msgTypes[95]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ValuationName) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ValuationName) ProtoMessage() {}
+
+func (x *ValuationName) ProtoReflect() protoreflect.Message {
+	mi := &file_price_v1_price_proto_msgTypes[95]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ValuationName.ProtoReflect.Descriptor instead.
+func (*ValuationName) Descriptor() ([]byte, []int) {
+	return file_price_v1_price_proto_rawDescGZIP(), []int{95}
+}
+
+func (x *ValuationName) GetTicker() string {
+	if x != nil {
+		return x.Ticker
+	}
+	return ""
+}
+
+func (x *ValuationName) GetDays() []int32 {
+	if x != nil {
+		return x.Days
+	}
+	return nil
+}
+
+func (x *ValuationName) GetEstimatesAsOf() string {
+	if x != nil {
+		return x.EstimatesAsOf
+	}
+	return ""
+}
+
+func (x *ValuationName) GetSentThrough() string {
+	if x != nil {
+		return x.SentThrough
+	}
+	return ""
+}
+
+func (x *ValuationName) GetDigest() string {
+	if x != nil {
+		return x.Digest
+	}
+	return ""
+}
+
+func (x *ValuationName) GetSeries() []*ValuationSeries {
+	if x != nil {
+		return x.Series
+	}
+	return nil
+}
+
+// Each name is written whole, in one transaction: its series not sent are
+// deleted. A name that fails validation is refused (reason) and the others are
+// still written.
+type PutValuationInputsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Names         []*ValuationName       `protobuf:"bytes,1,rep,name=names,proto3" json:"names,omitempty"`
+	RemoveTickers []string               `protobuf:"bytes,2,rep,name=remove_tickers,json=removeTickers,proto3" json:"remove_tickers,omitempty"` // names viz no longer sends: deleted
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PutValuationInputsRequest) Reset() {
+	*x = PutValuationInputsRequest{}
+	mi := &file_price_v1_price_proto_msgTypes[96]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PutValuationInputsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PutValuationInputsRequest) ProtoMessage() {}
+
+func (x *PutValuationInputsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_price_v1_price_proto_msgTypes[96]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PutValuationInputsRequest.ProtoReflect.Descriptor instead.
+func (*PutValuationInputsRequest) Descriptor() ([]byte, []int) {
+	return file_price_v1_price_proto_rawDescGZIP(), []int{96}
+}
+
+func (x *PutValuationInputsRequest) GetNames() []*ValuationName {
+	if x != nil {
+		return x.Names
+	}
+	return nil
+}
+
+func (x *PutValuationInputsRequest) GetRemoveTickers() []string {
+	if x != nil {
+		return x.RemoveTickers
+	}
+	return nil
+}
+
+type ValuationRefusal struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ticker        string                 `protobuf:"bytes,1,opt,name=ticker,proto3" json:"ticker,omitempty"`
+	Reason        string                 `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ValuationRefusal) Reset() {
+	*x = ValuationRefusal{}
+	mi := &file_price_v1_price_proto_msgTypes[97]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ValuationRefusal) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ValuationRefusal) ProtoMessage() {}
+
+func (x *ValuationRefusal) ProtoReflect() protoreflect.Message {
+	mi := &file_price_v1_price_proto_msgTypes[97]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ValuationRefusal.ProtoReflect.Descriptor instead.
+func (*ValuationRefusal) Descriptor() ([]byte, []int) {
+	return file_price_v1_price_proto_rawDescGZIP(), []int{97}
+}
+
+func (x *ValuationRefusal) GetTicker() string {
+	if x != nil {
+		return x.Ticker
+	}
+	return ""
+}
+
+func (x *ValuationRefusal) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+type PutValuationInputsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	NamesWritten  int32                  `protobuf:"varint,1,opt,name=names_written,json=namesWritten,proto3" json:"names_written,omitempty"`
+	SeriesWritten int32                  `protobuf:"varint,2,opt,name=series_written,json=seriesWritten,proto3" json:"series_written,omitempty"`
+	SeriesRemoved int32                  `protobuf:"varint,3,opt,name=series_removed,json=seriesRemoved,proto3" json:"series_removed,omitempty"` // series a written name no longer has
+	NamesRemoved  int32                  `protobuf:"varint,4,opt,name=names_removed,json=namesRemoved,proto3" json:"names_removed,omitempty"`    // remove_tickers that were stored
+	Refused       []*ValuationRefusal    `protobuf:"bytes,5,rep,name=refused,proto3" json:"refused,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PutValuationInputsResponse) Reset() {
+	*x = PutValuationInputsResponse{}
+	mi := &file_price_v1_price_proto_msgTypes[98]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PutValuationInputsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PutValuationInputsResponse) ProtoMessage() {}
+
+func (x *PutValuationInputsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_price_v1_price_proto_msgTypes[98]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PutValuationInputsResponse.ProtoReflect.Descriptor instead.
+func (*PutValuationInputsResponse) Descriptor() ([]byte, []int) {
+	return file_price_v1_price_proto_rawDescGZIP(), []int{98}
+}
+
+func (x *PutValuationInputsResponse) GetNamesWritten() int32 {
+	if x != nil {
+		return x.NamesWritten
+	}
+	return 0
+}
+
+func (x *PutValuationInputsResponse) GetSeriesWritten() int32 {
+	if x != nil {
+		return x.SeriesWritten
+	}
+	return 0
+}
+
+func (x *PutValuationInputsResponse) GetSeriesRemoved() int32 {
+	if x != nil {
+		return x.SeriesRemoved
+	}
+	return 0
+}
+
+func (x *PutValuationInputsResponse) GetNamesRemoved() int32 {
+	if x != nil {
+		return x.NamesRemoved
+	}
+	return 0
+}
+
+func (x *PutValuationInputsResponse) GetRefused() []*ValuationRefusal {
+	if x != nil {
+		return x.Refused
+	}
+	return nil
+}
+
+type GetValuationInputsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ticker        string                 `protobuf:"bytes,1,opt,name=ticker,proto3" json:"ticker,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetValuationInputsRequest) Reset() {
+	*x = GetValuationInputsRequest{}
+	mi := &file_price_v1_price_proto_msgTypes[99]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetValuationInputsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetValuationInputsRequest) ProtoMessage() {}
+
+func (x *GetValuationInputsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_price_v1_price_proto_msgTypes[99]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetValuationInputsRequest.ProtoReflect.Descriptor instead.
+func (*GetValuationInputsRequest) Descriptor() ([]byte, []int) {
+	return file_price_v1_price_proto_rawDescGZIP(), []int{99}
+}
+
+func (x *GetValuationInputsRequest) GetTicker() string {
+	if x != nil {
+		return x.Ticker
+	}
+	return ""
+}
+
+type GetValuationInputsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Found         bool                   `protobuf:"varint,1,opt,name=found,proto3" json:"found,omitempty"` // false: viz never sent this name
+	Name          *ValuationName         `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`    // as stored, every series
+	UpdatedAt     *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetValuationInputsResponse) Reset() {
+	*x = GetValuationInputsResponse{}
+	mi := &file_price_v1_price_proto_msgTypes[100]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetValuationInputsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetValuationInputsResponse) ProtoMessage() {}
+
+func (x *GetValuationInputsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_price_v1_price_proto_msgTypes[100]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetValuationInputsResponse.ProtoReflect.Descriptor instead.
+func (*GetValuationInputsResponse) Descriptor() ([]byte, []int) {
+	return file_price_v1_price_proto_rawDescGZIP(), []int{100}
+}
+
+func (x *GetValuationInputsResponse) GetFound() bool {
+	if x != nil {
+		return x.Found
+	}
+	return false
+}
+
+func (x *GetValuationInputsResponse) GetName() *ValuationName {
+	if x != nil {
+		return x.Name
+	}
+	return nil
+}
+
+func (x *GetValuationInputsResponse) GetUpdatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.UpdatedAt
+	}
+	return nil
+}
+
+// The engine's valuation(key=…) on the store's own bars of the name, loaded as
+// the alert checker loads them, every bar the store holds.
+type GetValuationSeriesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ticker        string                 `protobuf:"bytes,1,opt,name=ticker,proto3" json:"ticker,omitempty"`
+	Key           string                 `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
+	Timeframe     Timeframe              `protobuf:"varint,3,opt,name=timeframe,proto3,enum=stockalert.price.v1.Timeframe" json:"timeframe,omitempty"` // daily, weekly or monthly (hourly is refused)
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetValuationSeriesRequest) Reset() {
+	*x = GetValuationSeriesRequest{}
+	mi := &file_price_v1_price_proto_msgTypes[101]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetValuationSeriesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetValuationSeriesRequest) ProtoMessage() {}
+
+func (x *GetValuationSeriesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_price_v1_price_proto_msgTypes[101]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetValuationSeriesRequest.ProtoReflect.Descriptor instead.
+func (*GetValuationSeriesRequest) Descriptor() ([]byte, []int) {
+	return file_price_v1_price_proto_rawDescGZIP(), []int{101}
+}
+
+func (x *GetValuationSeriesRequest) GetTicker() string {
+	if x != nil {
+		return x.Ticker
+	}
+	return ""
+}
+
+func (x *GetValuationSeriesRequest) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *GetValuationSeriesRequest) GetTimeframe() Timeframe {
+	if x != nil {
+		return x.Timeframe
+	}
+	return Timeframe_TIMEFRAME_UNSPECIFIED
+}
+
+type GetValuationSeriesResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Dates         []string               `protobuf:"bytes,1,rep,name=dates,proto3" json:"dates,omitempty"`            // YYYY-MM-DD, one per bar
+	Values        []float64              `protobuf:"fixed64,2,rep,packed,name=values,proto3" json:"values,omitempty"` // aligned to dates; NaN where there is no reading
+	EstimatesAsOf string                 `protobuf:"bytes,3,opt,name=estimates_as_of,json=estimatesAsOf,proto3" json:"estimates_as_of,omitempty"`
+	SentThrough   string                 `protobuf:"bytes,4,opt,name=sent_through,json=sentThrough,proto3" json:"sent_through,omitempty"`
+	Kind          string                 `protobuf:"bytes,5,opt,name=kind,proto3" json:"kind,omitempty"`
+	ErrorMessage  string                 `protobuf:"bytes,6,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"` // why there are no values ("no p_ffo_fy1 for this name", …)
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetValuationSeriesResponse) Reset() {
+	*x = GetValuationSeriesResponse{}
+	mi := &file_price_v1_price_proto_msgTypes[102]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetValuationSeriesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetValuationSeriesResponse) ProtoMessage() {}
+
+func (x *GetValuationSeriesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_price_v1_price_proto_msgTypes[102]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetValuationSeriesResponse.ProtoReflect.Descriptor instead.
+func (*GetValuationSeriesResponse) Descriptor() ([]byte, []int) {
+	return file_price_v1_price_proto_rawDescGZIP(), []int{102}
+}
+
+func (x *GetValuationSeriesResponse) GetDates() []string {
+	if x != nil {
+		return x.Dates
+	}
+	return nil
+}
+
+func (x *GetValuationSeriesResponse) GetValues() []float64 {
+	if x != nil {
+		return x.Values
+	}
+	return nil
+}
+
+func (x *GetValuationSeriesResponse) GetEstimatesAsOf() string {
+	if x != nil {
+		return x.EstimatesAsOf
+	}
+	return ""
+}
+
+func (x *GetValuationSeriesResponse) GetSentThrough() string {
+	if x != nil {
+		return x.SentThrough
+	}
+	return ""
+}
+
+func (x *GetValuationSeriesResponse) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *GetValuationSeriesResponse) GetErrorMessage() string {
+	if x != nil {
+		return x.ErrorMessage
+	}
+	return ""
+}
+
 var File_price_v1_price_proto protoreflect.FileDescriptor
 
 const file_price_v1_price_proto_rawDesc = "" +
@@ -8204,7 +8787,48 @@ const file_price_v1_price_proto_rawDesc = "" +
 	"\x06sha256\x18\x06 \x01(\tR\x06sha256\x12'\n" +
 	"\x0fhistory_version\x18\a \x01(\x03R\x0ehistoryVersion\"Q\n" +
 	"\x15GetBarDigestsResponse\x128\n" +
-	"\adigests\x18\x01 \x03(\v2\x1e.stockalert.price.v1.BarDigestR\adigests*~\n" +
+	"\adigests\x18\x01 \x03(\v2\x1e.stockalert.price.v1.BarDigestR\adigests\"E\n" +
+	"\x0fValuationSeries\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x12\n" +
+	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\f\n" +
+	"\x01k\x18\x03 \x03(\x01R\x01k\"\xdc\x01\n" +
+	"\rValuationName\x12\x16\n" +
+	"\x06ticker\x18\x01 \x01(\tR\x06ticker\x12\x12\n" +
+	"\x04days\x18\x02 \x03(\x05R\x04days\x12&\n" +
+	"\x0festimates_as_of\x18\x03 \x01(\tR\restimatesAsOf\x12!\n" +
+	"\fsent_through\x18\x04 \x01(\tR\vsentThrough\x12\x16\n" +
+	"\x06digest\x18\x05 \x01(\tR\x06digest\x12<\n" +
+	"\x06series\x18\x06 \x03(\v2$.stockalert.price.v1.ValuationSeriesR\x06series\"|\n" +
+	"\x19PutValuationInputsRequest\x128\n" +
+	"\x05names\x18\x01 \x03(\v2\".stockalert.price.v1.ValuationNameR\x05names\x12%\n" +
+	"\x0eremove_tickers\x18\x02 \x03(\tR\rremoveTickers\"B\n" +
+	"\x10ValuationRefusal\x12\x16\n" +
+	"\x06ticker\x18\x01 \x01(\tR\x06ticker\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\"\xf5\x01\n" +
+	"\x1aPutValuationInputsResponse\x12#\n" +
+	"\rnames_written\x18\x01 \x01(\x05R\fnamesWritten\x12%\n" +
+	"\x0eseries_written\x18\x02 \x01(\x05R\rseriesWritten\x12%\n" +
+	"\x0eseries_removed\x18\x03 \x01(\x05R\rseriesRemoved\x12#\n" +
+	"\rnames_removed\x18\x04 \x01(\x05R\fnamesRemoved\x12?\n" +
+	"\arefused\x18\x05 \x03(\v2%.stockalert.price.v1.ValuationRefusalR\arefused\"3\n" +
+	"\x19GetValuationInputsRequest\x12\x16\n" +
+	"\x06ticker\x18\x01 \x01(\tR\x06ticker\"\xa5\x01\n" +
+	"\x1aGetValuationInputsResponse\x12\x14\n" +
+	"\x05found\x18\x01 \x01(\bR\x05found\x126\n" +
+	"\x04name\x18\x02 \x01(\v2\".stockalert.price.v1.ValuationNameR\x04name\x129\n" +
+	"\n" +
+	"updated_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\x83\x01\n" +
+	"\x19GetValuationSeriesRequest\x12\x16\n" +
+	"\x06ticker\x18\x01 \x01(\tR\x06ticker\x12\x10\n" +
+	"\x03key\x18\x02 \x01(\tR\x03key\x12<\n" +
+	"\ttimeframe\x18\x03 \x01(\x0e2\x1e.stockalert.price.v1.TimeframeR\ttimeframe\"\xce\x01\n" +
+	"\x1aGetValuationSeriesResponse\x12\x14\n" +
+	"\x05dates\x18\x01 \x03(\tR\x05dates\x12\x16\n" +
+	"\x06values\x18\x02 \x03(\x01R\x06values\x12&\n" +
+	"\x0festimates_as_of\x18\x03 \x01(\tR\restimatesAsOf\x12!\n" +
+	"\fsent_through\x18\x04 \x01(\tR\vsentThrough\x12\x12\n" +
+	"\x04kind\x18\x05 \x01(\tR\x04kind\x12#\n" +
+	"\rerror_message\x18\x06 \x01(\tR\ferrorMessage*~\n" +
 	"\tTimeframe\x12\x19\n" +
 	"\x15TIMEFRAME_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10TIMEFRAME_HOURLY\x10\x01\x12\x13\n" +
@@ -8221,7 +8845,7 @@ const file_price_v1_price_proto_rawDesc = "" +
 	"\x0eBAR_KIND_DAILY\x10\x01\x12\x13\n" +
 	"\x0fBAR_KIND_WEEKLY\x10\x02\x12\x14\n" +
 	"\x10BAR_KIND_MONTHLY\x10\x03\x12\x16\n" +
-	"\x12BAR_KIND_DIVIDENDS\x10\x042\xaf\x17\n" +
+	"\x12BAR_KIND_DIVIDENDS\x10\x042\x94\x1a\n" +
 	"\fPriceService\x12x\n" +
 	"\x13GetStockMetadataMap\x12/.stockalert.price.v1.GetStockMetadataMapRequest\x1a0.stockalert.price.v1.GetStockMetadataMapResponse\x12{\n" +
 	"\x14GetFullStockMetadata\x120.stockalert.price.v1.GetFullStockMetadataRequest\x1a1.stockalert.price.v1.GetFullStockMetadataResponse\x12o\n" +
@@ -8251,7 +8875,10 @@ const file_price_v1_price_proto_rawDesc = "" +
 	"StreamBars\x12&.stockalert.price.v1.StreamBarsRequest\x1a'.stockalert.price.v1.StreamBarsResponse0\x01\x12f\n" +
 	"\rGetBarDigests\x12).stockalert.price.v1.GetBarDigestsRequest\x1a*.stockalert.price.v1.GetBarDigestsResponse\x12f\n" +
 	"\rGetHourlyBars\x12).stockalert.price.v1.GetHourlyBarsRequest\x1a*.stockalert.price.v1.GetHourlyBarsResponse\x12f\n" +
-	"\rKeepDailyBars\x12).stockalert.price.v1.KeepDailyBarsRequest\x1a*.stockalert.price.v1.KeepDailyBarsResponseB\xb7\x01\n" +
+	"\rKeepDailyBars\x12).stockalert.price.v1.KeepDailyBarsRequest\x1a*.stockalert.price.v1.KeepDailyBarsResponse\x12u\n" +
+	"\x12PutValuationInputs\x12..stockalert.price.v1.PutValuationInputsRequest\x1a/.stockalert.price.v1.PutValuationInputsResponse\x12u\n" +
+	"\x12GetValuationInputs\x12..stockalert.price.v1.GetValuationInputsRequest\x1a/.stockalert.price.v1.GetValuationInputsResponse\x12u\n" +
+	"\x12GetValuationSeries\x12..stockalert.price.v1.GetValuationSeriesRequest\x1a/.stockalert.price.v1.GetValuationSeriesResponseB\xb7\x01\n" +
 	"\x17com.stockalert.price.v1B\n" +
 	"PriceProtoP\x01Z\"stockalert/gen/go/price/v1;pricev1\xa2\x02\x03SPX\xaa\x02\x13Stockalert.Price.V1\xca\x02\x13Stockalert\\Price\\V1\xe2\x02\x1fStockalert\\Price\\V1\\GPBMetadata\xea\x02\x15Stockalert::Price::V1b\x06proto3"
 
@@ -8268,7 +8895,7 @@ func file_price_v1_price_proto_rawDescGZIP() []byte {
 }
 
 var file_price_v1_price_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_price_v1_price_proto_msgTypes = make([]protoimpl.MessageInfo, 94)
+var file_price_v1_price_proto_msgTypes = make([]protoimpl.MessageInfo, 103)
 var file_price_v1_price_proto_goTypes = []any{
 	(Timeframe)(0),                       // 0: stockalert.price.v1.Timeframe
 	(DayFilter)(0),                       // 1: stockalert.price.v1.DayFilter
@@ -8367,35 +8994,44 @@ var file_price_v1_price_proto_goTypes = []any{
 	(*GetBarDigestsRequest)(nil),         // 94: stockalert.price.v1.GetBarDigestsRequest
 	(*BarDigest)(nil),                    // 95: stockalert.price.v1.BarDigest
 	(*GetBarDigestsResponse)(nil),        // 96: stockalert.price.v1.GetBarDigestsResponse
-	(*timestamppb.Timestamp)(nil),        // 97: google.protobuf.Timestamp
+	(*ValuationSeries)(nil),              // 97: stockalert.price.v1.ValuationSeries
+	(*ValuationName)(nil),                // 98: stockalert.price.v1.ValuationName
+	(*PutValuationInputsRequest)(nil),    // 99: stockalert.price.v1.PutValuationInputsRequest
+	(*ValuationRefusal)(nil),             // 100: stockalert.price.v1.ValuationRefusal
+	(*PutValuationInputsResponse)(nil),   // 101: stockalert.price.v1.PutValuationInputsResponse
+	(*GetValuationInputsRequest)(nil),    // 102: stockalert.price.v1.GetValuationInputsRequest
+	(*GetValuationInputsResponse)(nil),   // 103: stockalert.price.v1.GetValuationInputsResponse
+	(*GetValuationSeriesRequest)(nil),    // 104: stockalert.price.v1.GetValuationSeriesRequest
+	(*GetValuationSeriesResponse)(nil),   // 105: stockalert.price.v1.GetValuationSeriesResponse
+	(*timestamppb.Timestamp)(nil),        // 106: google.protobuf.Timestamp
 }
 var file_price_v1_price_proto_depIdxs = []int32{
 	3,   // 0: stockalert.price.v1.GetStockMetadataMapResponse.items:type_name -> stockalert.price.v1.StockMetadata
-	97,  // 1: stockalert.price.v1.FullStockMetadata.last_updated:type_name -> google.protobuf.Timestamp
+	106, // 1: stockalert.price.v1.FullStockMetadata.last_updated:type_name -> google.protobuf.Timestamp
 	6,   // 2: stockalert.price.v1.GetFullStockMetadataResponse.items:type_name -> stockalert.price.v1.FullStockMetadata
-	97,  // 3: stockalert.price.v1.DatabaseStats.hourly_min:type_name -> google.protobuf.Timestamp
-	97,  // 4: stockalert.price.v1.DatabaseStats.hourly_max:type_name -> google.protobuf.Timestamp
-	97,  // 5: stockalert.price.v1.DatabaseStats.daily_min:type_name -> google.protobuf.Timestamp
-	97,  // 6: stockalert.price.v1.DatabaseStats.daily_max:type_name -> google.protobuf.Timestamp
-	97,  // 7: stockalert.price.v1.DatabaseStats.weekly_min:type_name -> google.protobuf.Timestamp
-	97,  // 8: stockalert.price.v1.DatabaseStats.weekly_max:type_name -> google.protobuf.Timestamp
-	97,  // 9: stockalert.price.v1.DatabaseStats.monthly_min:type_name -> google.protobuf.Timestamp
-	97,  // 10: stockalert.price.v1.DatabaseStats.monthly_max:type_name -> google.protobuf.Timestamp
+	106, // 3: stockalert.price.v1.DatabaseStats.hourly_min:type_name -> google.protobuf.Timestamp
+	106, // 4: stockalert.price.v1.DatabaseStats.hourly_max:type_name -> google.protobuf.Timestamp
+	106, // 5: stockalert.price.v1.DatabaseStats.daily_min:type_name -> google.protobuf.Timestamp
+	106, // 6: stockalert.price.v1.DatabaseStats.daily_max:type_name -> google.protobuf.Timestamp
+	106, // 7: stockalert.price.v1.DatabaseStats.weekly_min:type_name -> google.protobuf.Timestamp
+	106, // 8: stockalert.price.v1.DatabaseStats.weekly_max:type_name -> google.protobuf.Timestamp
+	106, // 9: stockalert.price.v1.DatabaseStats.monthly_min:type_name -> google.protobuf.Timestamp
+	106, // 10: stockalert.price.v1.DatabaseStats.monthly_max:type_name -> google.protobuf.Timestamp
 	9,   // 11: stockalert.price.v1.GetDatabaseStatsResponse.stats:type_name -> stockalert.price.v1.DatabaseStats
-	97,  // 12: stockalert.price.v1.PriceRow.time:type_name -> google.protobuf.Timestamp
+	106, // 12: stockalert.price.v1.PriceRow.time:type_name -> google.protobuf.Timestamp
 	0,   // 13: stockalert.price.v1.LoadPriceDataRequest.timeframe:type_name -> stockalert.price.v1.Timeframe
-	97,  // 14: stockalert.price.v1.LoadPriceDataRequest.start_date:type_name -> google.protobuf.Timestamp
-	97,  // 15: stockalert.price.v1.LoadPriceDataRequest.end_date:type_name -> google.protobuf.Timestamp
+	106, // 14: stockalert.price.v1.LoadPriceDataRequest.start_date:type_name -> google.protobuf.Timestamp
+	106, // 15: stockalert.price.v1.LoadPriceDataRequest.end_date:type_name -> google.protobuf.Timestamp
 	1,   // 16: stockalert.price.v1.LoadPriceDataRequest.day_filter:type_name -> stockalert.price.v1.DayFilter
 	12,  // 17: stockalert.price.v1.LoadPriceDataResponse.rows:type_name -> stockalert.price.v1.PriceRow
-	97,  // 18: stockalert.price.v1.StaleTickerRow.last_update:type_name -> google.protobuf.Timestamp
+	106, // 18: stockalert.price.v1.StaleTickerRow.last_update:type_name -> google.protobuf.Timestamp
 	15,  // 19: stockalert.price.v1.ScanStaleDailyResponse.rows:type_name -> stockalert.price.v1.StaleTickerRow
 	15,  // 20: stockalert.price.v1.ScanStaleWeeklyResponse.rows:type_name -> stockalert.price.v1.StaleTickerRow
 	15,  // 21: stockalert.price.v1.ScanStaleMonthlyResponse.rows:type_name -> stockalert.price.v1.StaleTickerRow
-	97,  // 22: stockalert.price.v1.StaleHourlyRow.last_hour:type_name -> google.protobuf.Timestamp
+	106, // 22: stockalert.price.v1.StaleHourlyRow.last_hour:type_name -> google.protobuf.Timestamp
 	22,  // 23: stockalert.price.v1.ScanStaleHourlyResponse.rows:type_name -> stockalert.price.v1.StaleHourlyRow
-	97,  // 24: stockalert.price.v1.ScanStaleHourlyResponse.latest_hour:type_name -> google.protobuf.Timestamp
-	97,  // 25: stockalert.price.v1.GetHourlyDataQualityResponse.oldest_stale:type_name -> google.protobuf.Timestamp
+	106, // 24: stockalert.price.v1.ScanStaleHourlyResponse.latest_hour:type_name -> google.protobuf.Timestamp
+	106, // 25: stockalert.price.v1.GetHourlyDataQualityResponse.oldest_stale:type_name -> google.protobuf.Timestamp
 	28,  // 26: stockalert.price.v1.MixedTimeframeScanParams.timeframe_groups:type_name -> stockalert.price.v1.ScanTimeframeGroup
 	0,   // 27: stockalert.price.v1.RunScanRequest.timeframe:type_name -> stockalert.price.v1.Timeframe
 	27,  // 28: stockalert.price.v1.RunScanRequest.symbol_filter:type_name -> stockalert.price.v1.SymbolFilter
@@ -8414,11 +9050,11 @@ var file_price_v1_price_proto_depIdxs = []int32{
 	40,  // 41: stockalert.price.v1.GetIndicatorSeriesResponse.conditions:type_name -> stockalert.price.v1.ConditionTrace
 	45,  // 42: stockalert.price.v1.ComputeSeriesResponse.series:type_name -> stockalert.price.v1.ComputedSeries
 	0,   // 43: stockalert.price.v1.GetResponseAnalogsRequest.timeframe:type_name -> stockalert.price.v1.Timeframe
-	97,  // 44: stockalert.price.v1.AnalogLeg.start_time:type_name -> google.protobuf.Timestamp
-	97,  // 45: stockalert.price.v1.AnalogLeg.end_time:type_name -> google.protobuf.Timestamp
-	97,  // 46: stockalert.price.v1.AnalogLeg.sample_time:type_name -> google.protobuf.Timestamp
-	97,  // 47: stockalert.price.v1.GetResponseAnalogsResponse.leg_start_time:type_name -> google.protobuf.Timestamp
-	97,  // 48: stockalert.price.v1.GetResponseAnalogsResponse.bar_time:type_name -> google.protobuf.Timestamp
+	106, // 44: stockalert.price.v1.AnalogLeg.start_time:type_name -> google.protobuf.Timestamp
+	106, // 45: stockalert.price.v1.AnalogLeg.end_time:type_name -> google.protobuf.Timestamp
+	106, // 46: stockalert.price.v1.AnalogLeg.sample_time:type_name -> google.protobuf.Timestamp
+	106, // 47: stockalert.price.v1.GetResponseAnalogsResponse.leg_start_time:type_name -> google.protobuf.Timestamp
+	106, // 48: stockalert.price.v1.GetResponseAnalogsResponse.bar_time:type_name -> google.protobuf.Timestamp
 	48,  // 49: stockalert.price.v1.GetResponseAnalogsResponse.analogs:type_name -> stockalert.price.v1.AnalogLeg
 	0,   // 50: stockalert.price.v1.UpdatePricesRequest.timeframe:type_name -> stockalert.price.v1.Timeframe
 	52,  // 51: stockalert.price.v1.PreviewDeleteTickerResponse.counts:type_name -> stockalert.price.v1.TickerDeletionCounts
@@ -8448,81 +9084,93 @@ var file_price_v1_price_proto_depIdxs = []int32{
 	78,  // 75: stockalert.price.v1.GetSignalFiresResponse.signals:type_name -> stockalert.price.v1.SignalDef
 	79,  // 76: stockalert.price.v1.GetSignalFiresResponse.fires:type_name -> stockalert.price.v1.SignalFire
 	80,  // 77: stockalert.price.v1.GetSignalFiresResponse.stocks:type_name -> stockalert.price.v1.SignalStock
-	97,  // 78: stockalert.price.v1.GetBarTickersRequest.since:type_name -> google.protobuf.Timestamp
-	97,  // 79: stockalert.price.v1.BarTicker.changed_at:type_name -> google.protobuf.Timestamp
-	97,  // 80: stockalert.price.v1.GetBarTickersResponse.as_of:type_name -> google.protobuf.Timestamp
+	106, // 78: stockalert.price.v1.GetBarTickersRequest.since:type_name -> google.protobuf.Timestamp
+	106, // 79: stockalert.price.v1.BarTicker.changed_at:type_name -> google.protobuf.Timestamp
+	106, // 80: stockalert.price.v1.GetBarTickersResponse.as_of:type_name -> google.protobuf.Timestamp
 	83,  // 81: stockalert.price.v1.GetBarTickersResponse.tickers:type_name -> stockalert.price.v1.BarTicker
 	2,   // 82: stockalert.price.v1.StreamBarsRequest.kinds:type_name -> stockalert.price.v1.BarKind
-	97,  // 83: stockalert.price.v1.StreamBarsRequest.updated_since:type_name -> google.protobuf.Timestamp
+	106, // 83: stockalert.price.v1.StreamBarsRequest.updated_since:type_name -> google.protobuf.Timestamp
 	2,   // 84: stockalert.price.v1.StreamBarsResponse.kind:type_name -> stockalert.price.v1.BarKind
-	97,  // 85: stockalert.price.v1.GetHourlyBarsRequest.since:type_name -> google.protobuf.Timestamp
-	97,  // 86: stockalert.price.v1.GetHourlyBarsRequest.fresh_from:type_name -> google.protobuf.Timestamp
+	106, // 85: stockalert.price.v1.GetHourlyBarsRequest.since:type_name -> google.protobuf.Timestamp
+	106, // 86: stockalert.price.v1.GetHourlyBarsRequest.fresh_from:type_name -> google.protobuf.Timestamp
 	93,  // 87: stockalert.price.v1.GetHourlyBarsResponse.forming:type_name -> stockalert.price.v1.HourlyCandle
-	97,  // 88: stockalert.price.v1.GetHourlyBarsResponse.fetched_at:type_name -> google.protobuf.Timestamp
+	106, // 88: stockalert.price.v1.GetHourlyBarsResponse.fetched_at:type_name -> google.protobuf.Timestamp
 	90,  // 89: stockalert.price.v1.KeepDailyBarsRequest.asks:type_name -> stockalert.price.v1.KeepAsk
 	92,  // 90: stockalert.price.v1.KeepDailyBarsResponse.answers:type_name -> stockalert.price.v1.KeepAnswer
 	2,   // 91: stockalert.price.v1.GetBarDigestsRequest.kinds:type_name -> stockalert.price.v1.BarKind
 	2,   // 92: stockalert.price.v1.BarDigest.kind:type_name -> stockalert.price.v1.BarKind
 	95,  // 93: stockalert.price.v1.GetBarDigestsResponse.digests:type_name -> stockalert.price.v1.BarDigest
-	4,   // 94: stockalert.price.v1.PriceService.GetStockMetadataMap:input_type -> stockalert.price.v1.GetStockMetadataMapRequest
-	7,   // 95: stockalert.price.v1.PriceService.GetFullStockMetadata:input_type -> stockalert.price.v1.GetFullStockMetadataRequest
-	10,  // 96: stockalert.price.v1.PriceService.GetDatabaseStats:input_type -> stockalert.price.v1.GetDatabaseStatsRequest
-	13,  // 97: stockalert.price.v1.PriceService.LoadPriceData:input_type -> stockalert.price.v1.LoadPriceDataRequest
-	16,  // 98: stockalert.price.v1.PriceService.ScanStaleDaily:input_type -> stockalert.price.v1.ScanStaleDailyRequest
-	18,  // 99: stockalert.price.v1.PriceService.ScanStaleWeekly:input_type -> stockalert.price.v1.ScanStaleWeeklyRequest
-	20,  // 100: stockalert.price.v1.PriceService.ScanStaleMonthly:input_type -> stockalert.price.v1.ScanStaleMonthlyRequest
-	23,  // 101: stockalert.price.v1.PriceService.ScanStaleHourly:input_type -> stockalert.price.v1.ScanStaleHourlyRequest
-	25,  // 102: stockalert.price.v1.PriceService.GetHourlyDataQuality:input_type -> stockalert.price.v1.GetHourlyDataQualityRequest
-	31,  // 103: stockalert.price.v1.PriceService.RunScan:input_type -> stockalert.price.v1.RunScanRequest
-	35,  // 104: stockalert.price.v1.PriceService.GetConditionHistory:input_type -> stockalert.price.v1.GetConditionHistoryRequest
-	39,  // 105: stockalert.price.v1.PriceService.GetIndicatorSeries:input_type -> stockalert.price.v1.GetIndicatorSeriesRequest
-	44,  // 106: stockalert.price.v1.PriceService.ComputeSeries:input_type -> stockalert.price.v1.ComputeSeriesRequest
-	47,  // 107: stockalert.price.v1.PriceService.GetResponseAnalogs:input_type -> stockalert.price.v1.GetResponseAnalogsRequest
-	50,  // 108: stockalert.price.v1.PriceService.UpdatePrices:input_type -> stockalert.price.v1.UpdatePricesRequest
-	53,  // 109: stockalert.price.v1.PriceService.PreviewDeleteTicker:input_type -> stockalert.price.v1.PreviewDeleteTickerRequest
-	55,  // 110: stockalert.price.v1.PriceService.DeleteTicker:input_type -> stockalert.price.v1.DeleteTickerRequest
-	58,  // 111: stockalert.price.v1.PriceService.ListScannerPresets:input_type -> stockalert.price.v1.ListScannerPresetsRequest
-	60,  // 112: stockalert.price.v1.PriceService.SaveScannerPreset:input_type -> stockalert.price.v1.SaveScannerPresetRequest
-	62,  // 113: stockalert.price.v1.PriceService.DeleteScannerPreset:input_type -> stockalert.price.v1.DeleteScannerPresetRequest
-	66,  // 114: stockalert.price.v1.PriceService.GetBreadth:input_type -> stockalert.price.v1.GetBreadthRequest
-	77,  // 115: stockalert.price.v1.PriceService.GetSignalFires:input_type -> stockalert.price.v1.GetSignalFiresRequest
-	82,  // 116: stockalert.price.v1.PriceService.GetBarTickers:input_type -> stockalert.price.v1.GetBarTickersRequest
-	85,  // 117: stockalert.price.v1.PriceService.StreamBars:input_type -> stockalert.price.v1.StreamBarsRequest
-	94,  // 118: stockalert.price.v1.PriceService.GetBarDigests:input_type -> stockalert.price.v1.GetBarDigestsRequest
-	87,  // 119: stockalert.price.v1.PriceService.GetHourlyBars:input_type -> stockalert.price.v1.GetHourlyBarsRequest
-	89,  // 120: stockalert.price.v1.PriceService.KeepDailyBars:input_type -> stockalert.price.v1.KeepDailyBarsRequest
-	5,   // 121: stockalert.price.v1.PriceService.GetStockMetadataMap:output_type -> stockalert.price.v1.GetStockMetadataMapResponse
-	8,   // 122: stockalert.price.v1.PriceService.GetFullStockMetadata:output_type -> stockalert.price.v1.GetFullStockMetadataResponse
-	11,  // 123: stockalert.price.v1.PriceService.GetDatabaseStats:output_type -> stockalert.price.v1.GetDatabaseStatsResponse
-	14,  // 124: stockalert.price.v1.PriceService.LoadPriceData:output_type -> stockalert.price.v1.LoadPriceDataResponse
-	17,  // 125: stockalert.price.v1.PriceService.ScanStaleDaily:output_type -> stockalert.price.v1.ScanStaleDailyResponse
-	19,  // 126: stockalert.price.v1.PriceService.ScanStaleWeekly:output_type -> stockalert.price.v1.ScanStaleWeeklyResponse
-	21,  // 127: stockalert.price.v1.PriceService.ScanStaleMonthly:output_type -> stockalert.price.v1.ScanStaleMonthlyResponse
-	24,  // 128: stockalert.price.v1.PriceService.ScanStaleHourly:output_type -> stockalert.price.v1.ScanStaleHourlyResponse
-	26,  // 129: stockalert.price.v1.PriceService.GetHourlyDataQuality:output_type -> stockalert.price.v1.GetHourlyDataQualityResponse
-	34,  // 130: stockalert.price.v1.PriceService.RunScan:output_type -> stockalert.price.v1.RunScanResponse
-	38,  // 131: stockalert.price.v1.PriceService.GetConditionHistory:output_type -> stockalert.price.v1.GetConditionHistoryResponse
-	43,  // 132: stockalert.price.v1.PriceService.GetIndicatorSeries:output_type -> stockalert.price.v1.GetIndicatorSeriesResponse
-	46,  // 133: stockalert.price.v1.PriceService.ComputeSeries:output_type -> stockalert.price.v1.ComputeSeriesResponse
-	49,  // 134: stockalert.price.v1.PriceService.GetResponseAnalogs:output_type -> stockalert.price.v1.GetResponseAnalogsResponse
-	51,  // 135: stockalert.price.v1.PriceService.UpdatePrices:output_type -> stockalert.price.v1.UpdatePricesProgress
-	54,  // 136: stockalert.price.v1.PriceService.PreviewDeleteTicker:output_type -> stockalert.price.v1.PreviewDeleteTickerResponse
-	56,  // 137: stockalert.price.v1.PriceService.DeleteTicker:output_type -> stockalert.price.v1.DeleteTickerResponse
-	59,  // 138: stockalert.price.v1.PriceService.ListScannerPresets:output_type -> stockalert.price.v1.ListScannerPresetsResponse
-	61,  // 139: stockalert.price.v1.PriceService.SaveScannerPreset:output_type -> stockalert.price.v1.SaveScannerPresetResponse
-	63,  // 140: stockalert.price.v1.PriceService.DeleteScannerPreset:output_type -> stockalert.price.v1.DeleteScannerPresetResponse
-	76,  // 141: stockalert.price.v1.PriceService.GetBreadth:output_type -> stockalert.price.v1.GetBreadthResponse
-	81,  // 142: stockalert.price.v1.PriceService.GetSignalFires:output_type -> stockalert.price.v1.GetSignalFiresResponse
-	84,  // 143: stockalert.price.v1.PriceService.GetBarTickers:output_type -> stockalert.price.v1.GetBarTickersResponse
-	86,  // 144: stockalert.price.v1.PriceService.StreamBars:output_type -> stockalert.price.v1.StreamBarsResponse
-	96,  // 145: stockalert.price.v1.PriceService.GetBarDigests:output_type -> stockalert.price.v1.GetBarDigestsResponse
-	88,  // 146: stockalert.price.v1.PriceService.GetHourlyBars:output_type -> stockalert.price.v1.GetHourlyBarsResponse
-	91,  // 147: stockalert.price.v1.PriceService.KeepDailyBars:output_type -> stockalert.price.v1.KeepDailyBarsResponse
-	121, // [121:148] is the sub-list for method output_type
-	94,  // [94:121] is the sub-list for method input_type
-	94,  // [94:94] is the sub-list for extension type_name
-	94,  // [94:94] is the sub-list for extension extendee
-	0,   // [0:94] is the sub-list for field type_name
+	97,  // 94: stockalert.price.v1.ValuationName.series:type_name -> stockalert.price.v1.ValuationSeries
+	98,  // 95: stockalert.price.v1.PutValuationInputsRequest.names:type_name -> stockalert.price.v1.ValuationName
+	100, // 96: stockalert.price.v1.PutValuationInputsResponse.refused:type_name -> stockalert.price.v1.ValuationRefusal
+	98,  // 97: stockalert.price.v1.GetValuationInputsResponse.name:type_name -> stockalert.price.v1.ValuationName
+	106, // 98: stockalert.price.v1.GetValuationInputsResponse.updated_at:type_name -> google.protobuf.Timestamp
+	0,   // 99: stockalert.price.v1.GetValuationSeriesRequest.timeframe:type_name -> stockalert.price.v1.Timeframe
+	4,   // 100: stockalert.price.v1.PriceService.GetStockMetadataMap:input_type -> stockalert.price.v1.GetStockMetadataMapRequest
+	7,   // 101: stockalert.price.v1.PriceService.GetFullStockMetadata:input_type -> stockalert.price.v1.GetFullStockMetadataRequest
+	10,  // 102: stockalert.price.v1.PriceService.GetDatabaseStats:input_type -> stockalert.price.v1.GetDatabaseStatsRequest
+	13,  // 103: stockalert.price.v1.PriceService.LoadPriceData:input_type -> stockalert.price.v1.LoadPriceDataRequest
+	16,  // 104: stockalert.price.v1.PriceService.ScanStaleDaily:input_type -> stockalert.price.v1.ScanStaleDailyRequest
+	18,  // 105: stockalert.price.v1.PriceService.ScanStaleWeekly:input_type -> stockalert.price.v1.ScanStaleWeeklyRequest
+	20,  // 106: stockalert.price.v1.PriceService.ScanStaleMonthly:input_type -> stockalert.price.v1.ScanStaleMonthlyRequest
+	23,  // 107: stockalert.price.v1.PriceService.ScanStaleHourly:input_type -> stockalert.price.v1.ScanStaleHourlyRequest
+	25,  // 108: stockalert.price.v1.PriceService.GetHourlyDataQuality:input_type -> stockalert.price.v1.GetHourlyDataQualityRequest
+	31,  // 109: stockalert.price.v1.PriceService.RunScan:input_type -> stockalert.price.v1.RunScanRequest
+	35,  // 110: stockalert.price.v1.PriceService.GetConditionHistory:input_type -> stockalert.price.v1.GetConditionHistoryRequest
+	39,  // 111: stockalert.price.v1.PriceService.GetIndicatorSeries:input_type -> stockalert.price.v1.GetIndicatorSeriesRequest
+	44,  // 112: stockalert.price.v1.PriceService.ComputeSeries:input_type -> stockalert.price.v1.ComputeSeriesRequest
+	47,  // 113: stockalert.price.v1.PriceService.GetResponseAnalogs:input_type -> stockalert.price.v1.GetResponseAnalogsRequest
+	50,  // 114: stockalert.price.v1.PriceService.UpdatePrices:input_type -> stockalert.price.v1.UpdatePricesRequest
+	53,  // 115: stockalert.price.v1.PriceService.PreviewDeleteTicker:input_type -> stockalert.price.v1.PreviewDeleteTickerRequest
+	55,  // 116: stockalert.price.v1.PriceService.DeleteTicker:input_type -> stockalert.price.v1.DeleteTickerRequest
+	58,  // 117: stockalert.price.v1.PriceService.ListScannerPresets:input_type -> stockalert.price.v1.ListScannerPresetsRequest
+	60,  // 118: stockalert.price.v1.PriceService.SaveScannerPreset:input_type -> stockalert.price.v1.SaveScannerPresetRequest
+	62,  // 119: stockalert.price.v1.PriceService.DeleteScannerPreset:input_type -> stockalert.price.v1.DeleteScannerPresetRequest
+	66,  // 120: stockalert.price.v1.PriceService.GetBreadth:input_type -> stockalert.price.v1.GetBreadthRequest
+	77,  // 121: stockalert.price.v1.PriceService.GetSignalFires:input_type -> stockalert.price.v1.GetSignalFiresRequest
+	82,  // 122: stockalert.price.v1.PriceService.GetBarTickers:input_type -> stockalert.price.v1.GetBarTickersRequest
+	85,  // 123: stockalert.price.v1.PriceService.StreamBars:input_type -> stockalert.price.v1.StreamBarsRequest
+	94,  // 124: stockalert.price.v1.PriceService.GetBarDigests:input_type -> stockalert.price.v1.GetBarDigestsRequest
+	87,  // 125: stockalert.price.v1.PriceService.GetHourlyBars:input_type -> stockalert.price.v1.GetHourlyBarsRequest
+	89,  // 126: stockalert.price.v1.PriceService.KeepDailyBars:input_type -> stockalert.price.v1.KeepDailyBarsRequest
+	99,  // 127: stockalert.price.v1.PriceService.PutValuationInputs:input_type -> stockalert.price.v1.PutValuationInputsRequest
+	102, // 128: stockalert.price.v1.PriceService.GetValuationInputs:input_type -> stockalert.price.v1.GetValuationInputsRequest
+	104, // 129: stockalert.price.v1.PriceService.GetValuationSeries:input_type -> stockalert.price.v1.GetValuationSeriesRequest
+	5,   // 130: stockalert.price.v1.PriceService.GetStockMetadataMap:output_type -> stockalert.price.v1.GetStockMetadataMapResponse
+	8,   // 131: stockalert.price.v1.PriceService.GetFullStockMetadata:output_type -> stockalert.price.v1.GetFullStockMetadataResponse
+	11,  // 132: stockalert.price.v1.PriceService.GetDatabaseStats:output_type -> stockalert.price.v1.GetDatabaseStatsResponse
+	14,  // 133: stockalert.price.v1.PriceService.LoadPriceData:output_type -> stockalert.price.v1.LoadPriceDataResponse
+	17,  // 134: stockalert.price.v1.PriceService.ScanStaleDaily:output_type -> stockalert.price.v1.ScanStaleDailyResponse
+	19,  // 135: stockalert.price.v1.PriceService.ScanStaleWeekly:output_type -> stockalert.price.v1.ScanStaleWeeklyResponse
+	21,  // 136: stockalert.price.v1.PriceService.ScanStaleMonthly:output_type -> stockalert.price.v1.ScanStaleMonthlyResponse
+	24,  // 137: stockalert.price.v1.PriceService.ScanStaleHourly:output_type -> stockalert.price.v1.ScanStaleHourlyResponse
+	26,  // 138: stockalert.price.v1.PriceService.GetHourlyDataQuality:output_type -> stockalert.price.v1.GetHourlyDataQualityResponse
+	34,  // 139: stockalert.price.v1.PriceService.RunScan:output_type -> stockalert.price.v1.RunScanResponse
+	38,  // 140: stockalert.price.v1.PriceService.GetConditionHistory:output_type -> stockalert.price.v1.GetConditionHistoryResponse
+	43,  // 141: stockalert.price.v1.PriceService.GetIndicatorSeries:output_type -> stockalert.price.v1.GetIndicatorSeriesResponse
+	46,  // 142: stockalert.price.v1.PriceService.ComputeSeries:output_type -> stockalert.price.v1.ComputeSeriesResponse
+	49,  // 143: stockalert.price.v1.PriceService.GetResponseAnalogs:output_type -> stockalert.price.v1.GetResponseAnalogsResponse
+	51,  // 144: stockalert.price.v1.PriceService.UpdatePrices:output_type -> stockalert.price.v1.UpdatePricesProgress
+	54,  // 145: stockalert.price.v1.PriceService.PreviewDeleteTicker:output_type -> stockalert.price.v1.PreviewDeleteTickerResponse
+	56,  // 146: stockalert.price.v1.PriceService.DeleteTicker:output_type -> stockalert.price.v1.DeleteTickerResponse
+	59,  // 147: stockalert.price.v1.PriceService.ListScannerPresets:output_type -> stockalert.price.v1.ListScannerPresetsResponse
+	61,  // 148: stockalert.price.v1.PriceService.SaveScannerPreset:output_type -> stockalert.price.v1.SaveScannerPresetResponse
+	63,  // 149: stockalert.price.v1.PriceService.DeleteScannerPreset:output_type -> stockalert.price.v1.DeleteScannerPresetResponse
+	76,  // 150: stockalert.price.v1.PriceService.GetBreadth:output_type -> stockalert.price.v1.GetBreadthResponse
+	81,  // 151: stockalert.price.v1.PriceService.GetSignalFires:output_type -> stockalert.price.v1.GetSignalFiresResponse
+	84,  // 152: stockalert.price.v1.PriceService.GetBarTickers:output_type -> stockalert.price.v1.GetBarTickersResponse
+	86,  // 153: stockalert.price.v1.PriceService.StreamBars:output_type -> stockalert.price.v1.StreamBarsResponse
+	96,  // 154: stockalert.price.v1.PriceService.GetBarDigests:output_type -> stockalert.price.v1.GetBarDigestsResponse
+	88,  // 155: stockalert.price.v1.PriceService.GetHourlyBars:output_type -> stockalert.price.v1.GetHourlyBarsResponse
+	91,  // 156: stockalert.price.v1.PriceService.KeepDailyBars:output_type -> stockalert.price.v1.KeepDailyBarsResponse
+	101, // 157: stockalert.price.v1.PriceService.PutValuationInputs:output_type -> stockalert.price.v1.PutValuationInputsResponse
+	103, // 158: stockalert.price.v1.PriceService.GetValuationInputs:output_type -> stockalert.price.v1.GetValuationInputsResponse
+	105, // 159: stockalert.price.v1.PriceService.GetValuationSeries:output_type -> stockalert.price.v1.GetValuationSeriesResponse
+	130, // [130:160] is the sub-list for method output_type
+	100, // [100:130] is the sub-list for method input_type
+	100, // [100:100] is the sub-list for extension type_name
+	100, // [100:100] is the sub-list for extension extendee
+	0,   // [0:100] is the sub-list for field type_name
 }
 
 func init() { file_price_v1_price_proto_init() }
@@ -8537,7 +9185,7 @@ func file_price_v1_price_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_price_v1_price_proto_rawDesc), len(file_price_v1_price_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   94,
+			NumMessages:   103,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
