@@ -17,12 +17,12 @@ import { hashPassword, installAuth, SESSION_COOKIE } from "../server/auth";
 import { engineLine, installMcp, MCP_OPEN_PATHS, publicOrigin } from "../server/mcp";
 import { ACCESS_S, CLAUDE_REDIRECTS, GrantStore, ROTATION_GRACE_S, redirectAllowed, sign, unsign } from "../server/mcp/oauth";
 import { apiGetRefusal, CHART_SAYS_PARTS, cheaperWhen, defaultMetrics, MAX_CHARS, operandReadings, ownHistory, toPeriod, type Bars } from "../server/mcp/tools";
-import { BOOK_PREF, BREADTH_MAS, changeBook, DIRECTION_CHARTS, marketDay, NIGHTLY_SCAN, NO_SCAN_FILTERS } from "../server/mcp/siteTools";
+import { BOOK_PREF, BREADTH_MAS, changeBook, DIRECTION_CHARTS, directionLabel, isListCopy, marketDay, NIGHTLY_SCAN, NO_SCAN_FILTERS, readsValuation } from "../server/mcp/siteTools";
 import { DIR_PARTS } from "../client/src/lib/absDirection";
 import { DIR_TFS } from "../client/src/lib/directionRank";
 import { defaultStockDatabaseFilters } from "../client/src/stock-alerts/app/database/stock/_components/types";
 import { TIME_ZONE_KEY } from "../shared/timeZonePref";
-import { runSavedScan } from "../client/src/stock-alerts/viz/scan-alerts";
+import { runSavedScan, scanReadsValuation, withoutUnchecked } from "../client/src/stock-alerts/viz/scan-alerts";
 import { engineFile } from "../server/engine";
 
 // ─── Pure parts ──────────────────────────────────────────────────────────────
@@ -122,6 +122,13 @@ test("what the new tools call things is what the site calls them", () => {
   assert.deepEqual([...DIRECTION_CHARTS], [...DIR_TFS]);
   const mas = /export const BREADTH_MA_TYPES = \[([^\]]+)\]/.exec(src("server/stockAlerts/vizActions/breadth-actions.ts"))![1];
   assert.deepEqual([...BREADTH_MAS], [...mas.matchAll(/"([a-z0-9]+)"/g)].map((m) => m[1]));
+  // Which scans read a workbook valuation, and that the Scanner's dialog leaves their unchecked names out (so the tools do).
+  for (const c of ["valuation(key='p_ffo_fy1') < 12", "close > sma(50)", "VALUATION (key='x')[-1] > 3", "revaluation(1) > 0"]) {
+    assert.equal(readsValuation([c]), scanReadsValuation({ groups: [{ timeframe: "1d", conditions: [c], logic: "AND" }] }), c);
+  }
+  const q = { groups: [{ timeframe: "1d", conditions: ["valuation(key='p_ffo_fy1') < 12"], logic: "AND" }] };
+  const names = [{ ticker: "AAA.X" }, { ticker: "BBB" }] as Parameters<typeof withoutUnchecked>[1]["names"];
+  assert.deepEqual(withoutUnchecked(q, { pairMode: false, names, pairs: [] } as unknown as Parameters<typeof withoutUnchecked>[1], [{ ticker: "bbb" }]).names.map((n) => n.ticker), ["AAA.X"]);
 });
 
 test("the Book after an edit: one side a name, sizes and notes kept, and the change log the page's own would write", () => {
@@ -185,6 +192,14 @@ const site = {
     { id: 3, name: "Slope turns", screenId: "ma-slope", route: "/ma-slope", presetKey: null, config: {}, spec: {}, enabled: true, mode: "new", dataMode: "bloomberg", cooldownDays: 5, createdAt: "2026-12-01T00:00:00Z", lastRunAt: "2026-12-23T22:50:00Z", lastStatus: "ok", lastHitCount: 4 },
   ] as Record<string, any>[],
   portfolio: { portfolioId: "p1", name: "Core", tickers: ["AAA.X", "BBB"], pairs: [{ ticker1: "AAA.X", ticker2: "BBB", createdDate: "" }], enabled: true, createdDate: "", lastUpdated: "", webhookSet: true },
+  /** viz's copies in the alert app (server/lists/copy.ts): a saved list under its own id, and the Book. They refuse the old portfolio writes. */
+  copies: [
+    { portfolioId: "b2", name: "Scratch", tickers: ["AAA.X", "CCC"], pairs: [{ ticker1: "AAA.X", ticker2: "CCC", createdDate: "" }], enabled: true, createdDate: "", lastUpdated: "", webhookSet: true },
+    { portfolioId: "book:all", name: "Book", tickers: ["AAA.X", "BBB"], pairs: [], enabled: false, createdDate: "", lastUpdated: "", webhookSet: false },
+  ],
+  /** What the run-now routes and the pairs screen were last sent. */
+  runs: [] as { path: string; body: any }[],
+  pairsScreen: null as any,
   alerts: new Map<string, Record<string, any>>([
     ["a1", { alertId: "a1", name: "RSI low · AAA", stockName: "Alpha Realty", ticker: "AAA.X", ticker1: "", ticker2: "", combinationLogic: "AND", action: "", timeframe: "daily", exchange: "NYSE", country: "US", ratio: "No", isRatio: false, lastTriggered: null, createdAt: null, updatedAt: null, conditions: { condition_1: { conditions: ["rsi(14) < 30"], combination_logic: "AND" } }, multiTimeframeParams: null, mixedTimeframeParams: null, rawPayload: { keep: "me" }, triggerOnChange: false }],
     ["g1", { alertId: "g1", name: "Groups · AAA/BBB", stockName: "AAA.X/BBB", ticker: "", ticker1: "AAA.X", ticker2: "BBB", combinationLogic: "AND", action: "", timeframe: "1d", exchange: "", country: "", ratio: "Yes", isRatio: true, lastTriggered: null, createdAt: null, updatedAt: null, conditions: {}, multiTimeframeParams: null, mixedTimeframeParams: { timeframe_groups: [{ timeframe: "1wk", combination_logic: "AND", conditions: ["rsi(14) < 40"] }], inter_group_logic: "AND" }, rawPayload: null, triggerOnChange: true }],
@@ -249,6 +264,31 @@ function mountSite(app: express.Express) {
     res.json({ basket: req.body });
   });
   app.get("/api/lists", (req, res) => void res.json({ lists: site.baskets.map((b) => ({ pairs: [], alerts: { enabled: false }, kind: "list", ...b })), symbolsError: req.query.symbols === "0" ? undefined : null }));
+  app.get("/api/lists/alert-status", (_req, res) => void res.json({ on: true, lists: { b2: { webhookSet: true, members: 2, pairs: 1 } }, alertOwn: 1, portfolioWritesRefused: false, error: null }));
+  // The pairs screen (server/routes.ts, server/pairsScreen.ts): every pair of the group, or with splitAt only those across the two blocks; a name without the series is left out.
+  app.post("/api/pairs-screen", (req, res) => {
+    const b = req.body as { tickers: string[]; metricA: string; metricB: string; zWindow: number; splitAt?: number; asOf?: string };
+    site.pairsScreen = b;
+    if (!Array.isArray(b.tickers) || b.tickers.length < 2) return void res.status(400).json({ error: "Need at least 2 tickers" });
+    const ts = b.tickers.filter((t) => t !== "OFF"), first = b.splitAt ? new Set(b.tickers.slice(0, b.splitAt)) : null;
+    const results: Record<string, unknown>[] = [];
+    for (let i = 0; i < ts.length; i++) for (let j = i + 1; j < ts.length; j++) {
+      if (first && !(first.has(ts[i]) && !first.has(ts[j]))) continue;
+      const n = results.length;
+      results.push({ tickerA: ts[i], tickerB: ts[j], ratio: 1.5, logRatio: 0.4055, rawZ: [0.5, -2.5, 1.2][n % 3], spreadZ: null, olsResidZ: 0.3, correlation: 0.8, rollingBeta: 1.1, rollingR2: 0.64, betaAdjSpread: 0.01, halfLife: 12.5, adfPValue: n === 1 ? 0.01 : 0.4, ouHalfLife: 9, hurstH: 0.42, isCointegrated: n === 1, dataPoints: 400 });
+    }
+    res.json({ results, metricA: b.metricA, metricB: b.metricB, zWindow: b.zWindow, betaLookback: 52, spreadZWindow: 8, olsResidWindow: 52, relMult: null, maState: null, asOf: b.asOf ?? null, asOfDate: b.asOf ? "2026-11-30" : null });
+  });
+  // "Run now" on Daily Ranks, Nightly Screens, Chart says, the Setups log and Vs models: each answers at once.
+  app.post("/api/daily-ranks/setups/:id/run", (req, res) => {
+    if (req.params.id !== "1") return void res.status(404).json({ error: "unknown setup" });
+    site.runs.push({ path: req.path, body: req.body });
+    res.json({ started: true, state: { running: 1, queued: [], nextScheduledAt: null } });
+  });
+  app.post("/api/alerts/run", (req, res) => { site.runs.push({ path: req.path, body: req.body }); res.json({ started: true, run: { running: true } }); });
+  app.post("/api/abs-direction/run", (req, res) => { site.runs.push({ path: req.path, body: req.body }); res.json({ started: true }); });
+  app.post("/api/setups-log/run", (req, res) => { site.runs.push({ path: req.path, body: req.body }); res.json({ started: false, state: { running: true } }); });
+  app.post("/api/vs-models/run", (req, res) => { site.runs.push({ path: req.path, body: req.body }); res.json({ started: true, state: { running: true } }); });
   app.get("/api/prefs/:key", (req, res) => void res.json({ key: req.params.key, value: site.prefs.get(req.params.key) ?? null }));
   app.post("/api/prefs/:key", (req, res) => { site.prefs.set(req.params.key, req.body.value); res.json({ ok: true, key: req.params.key }); });
   // Nightly Screens (server/alerts/index.ts).
@@ -333,6 +373,11 @@ function mountSite(app: express.Express) {
       "alert-scan-actions.scanTickers": () => {
         if ((a.conditions as string[]).includes("boom(1) > 0")) throw new Error("condition 1: unknown indicator boom");
         const t = a.tickers as string[];
+        // A workbook valuation is read only on a name viz sends the series for: here AAA.
+        if ((a.conditions as string[]).some((c) => c.includes("valuation("))) {
+          const no = t.filter((x) => x !== "AAA");
+          return { matches: [], checked: t.length - no.length, unchecked: no.map((ticker) => ({ ticker, reason: "no valuation inputs for p_ffo_fy1" })), unreadable: 0, latestBar: "2026-12-24" };
+        }
         // A test the engine can't read on a name leaves that name unchecked, with why.
         if ((a.conditions as string[]).some((c) => c.includes("unreadable("))) return { matches: [], checked: 0, unchecked: t.map((ticker) => ({ ticker, reason: "condition 1: unknown indicator unreadable" })), unreadable: t.length, latestBar: "" };
         const short = t.length > 1 ? [t[t.length - 1]] : [];
@@ -371,7 +416,19 @@ function mountSite(app: express.Express) {
         ] } : null,
         unmatched: a.universe ? [{ ticker: "OFF", tried: "OFF" }] : [], requested: a.universe?.length ?? 0,
       }),
-      "portfolio-actions.listPortfolios": () => [site.portfolio],
+      "portfolio-actions.listPortfolios": () => [site.portfolio, ...site.copies],
+      "direction-actions.followDirectionRanks": () => ({ key: a, label: args[1] || "Names with alerts", data: null, record: null, last: null, running: true, queued: false, behind: true, nextAt: null }),
+      "condition-history-actions.getConditionHistory": () => {
+        if (a.ticker === "CCC") throw new Error("CCC: only 12 bars");
+        return {
+          fires: [{ bar: "2026-12-01", entryDate: "2026-12-01", close: 101.123456789, returns: [1.23456789, null] }, { bar: "2026-06-05", entryDate: "2026-06-05", close: 90, returns: [-2, 4.5] }],
+          horizons: [
+            { days: 5, signal: { n: 2, mean: -0.382716, median: -0.382716, up: 50 }, anyDay: { n: 4200, mean: 0.1, median: 0.05, up: 52.123456 } },
+            { days: 21, signal: { n: 1, mean: 4.5, median: 4.5, up: 100 }, anyDay: { n: 4184, mean: 0.4, median: 0.3, up: 55 } },
+          ],
+          from: "2010-01-04", to: "2026-12-23", barsTested: 4270, barsTrue: 31, trueNow: false,
+        };
+      },
       "portfolio-actions.addStocksToPortfolio": () => { site.portfolio.tickers.push(...(args[1] as string[])); return site.portfolio; },
       "portfolio-actions.removeStocksFromPortfolio": () => { site.portfolio.tickers = site.portfolio.tickers.filter((t) => !(args[1] as string[]).includes(t)); return site.portfolio; },
       "alert-actions.getAlert": () => site.alerts.get(a) ?? null,
@@ -634,9 +691,9 @@ test("an MCP client lists the tools, every one read-only", async () => {
   assert.match(mcp.getInstructions() ?? "", /valuation_snapshot/);
   const { tools } = await mcp.listTools();
   assert.deepEqual(tools.map((t) => t.name).sort(), [
-    "alert_inbox", "api_get", "book", "breadth", "chart_says", "daily_ranks", "direction_ranks", "dividends", "earnings_calendar", "earnings_history", "estimate_revisions",
+    "alert_inbox", "api_get", "book", "breadth", "chart_says", "condition_history", "daily_ranks", "direction_ranks", "dividends", "earnings_calendar", "earnings_history", "estimate_revisions",
     "fundamentals", "indicator_readings", "job_result", "job_status", "list_alerts", "list_indicators", "list_metrics", "list_names", "list_nightly_scans", "metric_history",
-    "pair_readings", "performance", "price_bars", "saved_lists", "screen", "search_symbols", "short_interest", "signal_performance", "start_job", "valuation_snapshot",
+    "pair_readings", "pairs_screen", "performance", "price_bars", "saved_lists", "screen", "search_symbols", "short_interest", "signal_performance", "start_job", "valuation_snapshot",
   ], "none of the tools that change something: this connection reads only");
   for (const t of tools) {
     assert.equal(t.annotations?.readOnlyHint, true, t.name);
@@ -953,19 +1010,76 @@ test("short_interest: the workbook's own series, now, a month earlier and agains
   assert.match((await call("short_interest", { tickers: ["CCC"] })).error!, /carry no short-interest series/);
 });
 
+test("condition_history: every past signal of a set of tests on a name or a ratio, beside any day", async () => {
+  saCalls.length = 0;
+  const h = (await call("condition_history", { ticker: "aaa", conditions: ["rsi(14) < 30 ", "close > sma(200)"], logic: "OR", max_signals: 1 })).data;
+  assert.deepEqual(saCalls.find((c) => c.key === "condition-history-actions.getConditionHistory")!.arg, {
+    ticker: "AAA.X", timeframe: "1d", groups: [{ timeframe: "1d", conditions: ["rsi(14) < 30", "close > sma(200)"], logic: "OR" }], logic: "AND",
+  }, "the alert database's symbol, and the tests as one list on the alert's own bars");
+  assert.deepEqual(h, {
+    on: "AAA", timeframe: "daily", tests: ["rsi(14) < 30", "close > sma(200)"], logic: "OR",
+    period: { from: "2010-01-04", to: "2026-12-23", bars_tested: 4270, bars_true: 31 }, true_on_newest_bar: false, signals: 2,
+    horizons: [
+      { trading_days_after: 5, after_a_signal: { n: 2, mean_pct: -0.3827, median_pct: -0.3827, rose_pct: 50 }, from_any_day: { n: 4200, mean_pct: 0.1, median_pct: 0.05, rose_pct: 52.1 } },
+      { trading_days_after: 21, after_a_signal: { n: 1, mean_pct: 4.5, median_pct: 4.5, rose_pct: 100 }, from_any_day: { n: 4184, mean_pct: 0.4, median_pct: 0.3, rose_pct: 55 } },
+    ],
+    newest_signals: [{ bar: "2026-12-01", close: 101.123, return_pct_after_days: { 5: 1.235, 21: null } }],
+    reading: "a signal is a bar the tests turned true on (not every bar they stayed true); returns run from that bar's daily close; null = that day hasn't come yet",
+    note: "only 2 signals in the period: too few to call a record", chart: `${base}/?ticker=AAA#/`,
+  });
+  // A ratio, and tests on more than one timeframe.
+  const r = (await call("condition_history", { ticker: "AAA", ticker2: "BBB", timeframe: "weekly", groups: [{ timeframe: "weekly", conditions: ["rsi(14) < 40"] }, { timeframe: "daily", conditions: ["close > sma(50)"], logic: "OR" }], group_logic: "OR" })).data;
+  assert.deepEqual([r.on, r.group_logic, r.tests], ["AAA/BBB", "OR", [{ timeframe: "1wk", tests: ["rsi(14) < 40"], logic: "AND" }, { timeframe: "1d", tests: ["close > sma(50)"], logic: "OR" }]]);
+  assert.deepEqual(saCalls.filter((c) => c.key === "condition-history-actions.getConditionHistory")[1].arg, {
+    ticker: "AAA.X", ticker2: "BBB", timeframe: "1wk", groups: [{ timeframe: "1wk", conditions: ["rsi(14) < 40"], logic: "AND" }, { timeframe: "1d", conditions: ["close > sma(50)"], logic: "OR" }], logic: "OR",
+  });
+  assert.match((await call("condition_history", { ticker: "OFF", conditions: ["close > 0"] })).error!, /OFF: not in the alert price database/);
+  assert.match((await call("condition_history", { ticker: "CCC", conditions: ["close > 0"] })).error!, /CCC: only 12 bars/);
+  assert.match((await call("condition_history", { ticker: "AAA" })).error!, /give `conditions` \(one timeframe\) or `groups`/);
+  assert.match((await call("condition_history", { ticker: "AAA", ticker2: "aaa", conditions: ["close > 0"] })).error!, /two different names/);
+});
+
+test("pairs_screen: every pair of a group, most stretched first; the Book's longs against its shorts", async () => {
+  const p = (await call("pairs_screen", { tickers: ["aaa", "BBB", "CCC", "OFF", "AAA"] })).data;
+  assert.deepEqual(site.pairsScreen, { tickers: ["AAA", "BBB", "CCC", "OFF"], metricA: "close", metricB: "close", zWindow: 60 }, "the page's own request: one series for both legs");
+  assert.deepEqual([p.group, p.metric, p.z_window_days, p.beta_window_days, p.pairs_screened, p.cointegrated, p.passing, p.shown], ["4 names", "close", 60, 52, 3, 1, 3, 3]);
+  assert.deepEqual(p.pairs.map((x: { pair: string; z: number }) => [x.pair, x.z]), [["AAA/CCC", -2.5], ["BBB/CCC", 1.2], ["AAA/BBB", 0.5]], "by how far the ratio is from its own average, either way");
+  assert.deepEqual(p.pairs[0], { pair: "AAA/CCC", ratio: 1.5, z: -2.5, spread_z: null, ols_resid_z: 0.3, correlation: 0.8, beta: 1.1, r2: 0.64, half_life_days: 12.5, cointegrated: true, adf_p: 0.01, ou_half_life_days: 9, hurst: 0.42, days: 400 });
+  assert.deepEqual([p.no_pairs_for, p.why], [["OFF"], 'no "close" series for the name, or fewer than 60 days shared with any other']);
+  const few = (await call("pairs_screen", { basket: "My Office", metric: "P/FFO FY2", z_window: 120, as_of: "2026-12-01", only_cointegrated: true })).data;
+  assert.deepEqual(site.pairsScreen, { tickers: ["AAA", "BBB"], metricA: "P/FFO FY2", metricB: "P/FFO FY2", zWindow: 120, asOf: "2026-12-01" });
+  assert.deepEqual([few.group, few.as_of, few.pairs_screened, few.passing, few.pairs], ["basket My Office", "2026-11-30", 1, 0, []]);
+  assert.equal((await call("pairs_screen", { tickers: ["AAA", "BBB", "CCC"], min_abs_z: 1, max_pairs: 1 })).data.pairs.length, 1);
+  // Longs against shorts: only pairs across the two sides, each written long ÷ short.
+  const book = (await call("pairs_screen", { book: true })).data;
+  assert.deepEqual(site.pairsScreen, { tickers: ["AAA", "BBB"], metricA: "close", metricB: "close", zWindow: 60, splitAt: 1 });
+  assert.deepEqual([book.group, book.pairs.map((x: { pair: string }) => x.pair)], ["the Book: each long ÷ each short", ["AAA/BBB"]]);
+  const cross = (await call("pairs_screen", { longs: ["AAA", "BBB"], shorts: ["CCC", "aaa"] })).data;
+  assert.deepEqual(site.pairsScreen.splitAt, 2);
+  assert.deepEqual(site.pairsScreen.tickers, ["AAA", "BBB", "CCC"], "a name on both sides counts once, as a long");
+  assert.deepEqual(cross.pairs.map((x: { pair: string }) => x.pair).sort(), ["AAA/CCC", "BBB/CCC"]);
+  assert.match((await call("pairs_screen", { tickers: ["AAA"] })).error!, /at least two names/);
+  assert.match((await call("pairs_screen", { tickers: ["AAA", "BBB"], book: true })).error!, /give one of: tickers, basket, longs with shorts, or book: true/);
+  assert.match((await call("pairs_screen", { longs: ["AAA"] })).error!, /at least one long and one short/);
+  assert.match((await call("pairs_screen", { tickers: Array.from({ length: 61 }, (_, i) => `T${i}`) })).error!, /61 names: at most 60 a call \(start_job takes 150\)/);
+});
+
 test("book, saved_lists and list_nightly_scans read what the person saved", async () => {
   assert.deepEqual((await call("book")).data, {
     longs: 1, shorts: 1, long: [{ ticker: "AAA", size_pct: 5, note: "core", added: "2026-11-02", chart: `${base}/?ticker=AAA#/` }],
     short: [{ ticker: "BBB", size_pct: null, added: "2026-12-01", chart: `${base}/?ticker=BBB#/` }],
   });
   const l = (await call("saved_lists")).data;
-  assert.deepEqual(l.baskets, [
+  assert.deepEqual(l.lists, [
     { id: "b1", name: "My Office", names: 2, tickers: ["AAA", "BBB"], discord: false },
-    { id: "b2", name: "Scratch", names: 2, tickers: ["AAA", "CCC"], pairs: ["AAA/CCC"], discord: true },
-  ]);
-  assert.deepEqual(l.portfolios, [{ id: "p1", name: "Core", names: 2, tickers: ["AAA.X", "BBB"], pairs: ["AAA.X/BBB"], alerts_on: true, discord_webhook_set: true }], "whether a webhook is set, never the webhook");
-  assert.deepEqual(Object.keys((await call("saved_lists", { kind: "baskets", name: "scratch" })).data), ["baskets"]);
-  assert.equal((await call("saved_lists", { kind: "baskets", name: "scratch" })).data.baskets.length, 1);
+    { id: "b2", name: "Scratch", names: 2, tickers: ["AAA", "CCC"], pairs: ["AAA/CCC"], discord: true, discord_webhook_set: true },
+  ], "the site's lists, with whether the alert app's copy has a webhook: never the webhook");
+  // The alert app's rows that are viz's own copies (a list's id, the Book's) aren't listed twice: only its own portfolios.
+  assert.deepEqual(l.portfolios_not_imported, [{ id: "p1", name: "Core", names: 2, tickers: ["AAA.X", "BBB"], pairs: ["AAA.X/BBB"], alerts_on: true, discord_webhook_set: true }]);
+  assert.deepEqual([isListCopy("b2", new Set(["b2"])), isListCopy("book:long", new Set()), isListCopy("p1", new Set(["b2"]))], [true, true, false]);
+  assert.deepEqual(Object.keys((await call("saved_lists", { kind: "baskets", name: "scratch" })).data), ["lists"]);
+  assert.equal((await call("saved_lists", { kind: "baskets", name: "scratch" })).data.lists.length, 1);
+  assert.deepEqual(Object.keys((await call("saved_lists", { kind: "portfolios" })).data), ["portfolios_not_imported"]);
   assert.deepEqual((await call("list_nightly_scans")).data, {
     screens: [{ id: 3, name: "Slope turns", screen: "ma-slope", on: true, posts: "newly passing names", cooldown_days: 5, last_run: "2026-12-23T22:50:00Z", last_status: "ok", last_hits: 4, unread_hits: 2, data_mode: "bloomberg" }],
     running: false, next_run: "2026-12-24T22:45:00.000Z",
@@ -997,7 +1111,7 @@ test("a long run: started, asked after, and read in pages", async () => {
   assert.equal(Object.keys(JSON.parse(text).rows).length, 30);
 
   assert.match((await call("start_job", { tool: "create_alerts", arguments: {} })).error!, /no such tool to run as a job/);
-  for (const t of ["edit_alert", "delete_alerts", "save_nightly_scan", "set_nightly_scan", "delete_nightly_scan", "edit_list"]) assert.match((await call("start_job", { tool: t, arguments: {} })).error!, /no such tool to run as a job/, t);
+  for (const t of ["edit_alert", "delete_alerts", "save_nightly_scan", "set_nightly_scan", "delete_nightly_scan", "edit_list", "run_now"]) assert.match((await call("start_job", { tool: t, arguments: {} })).error!, /no such tool to run as a job/, t);
   assert.match((await call("start_job", { tool: "start_job", arguments: {} })).error!, /no such tool to run as a job/);
   assert.match((await call("start_job", { tool: "screen", arguments: { conditions: [] } })).error!, /screen's arguments: conditions/);
   assert.match((await call("job_status", { job_id: "job_nope" })).error!, /no job job_nope/);
@@ -1042,6 +1156,16 @@ test("creating alerts needs the box ticked at sign-in, and makes what the Scanne
     { ...common, name: "RSI low · AAA.X", stockName: "Alpha Realty Inc", ticker: "AAA.X", ticker1: "", ticker2: "", exchange: "NYSE", country: "US", ratio: "No", isRatio: false },
     { ...common, name: "RSI low · AAA.X/BBB", stockName: "AAA.X/BBB", ticker: "AAA.X", ticker1: "AAA.X", ticker2: "BBB", exchange: "", country: "", ratio: "Yes", isRatio: true },
   ]);
+  // A test on a workbook valuation: an alert only where the engine could check it (the Scanner's dialog leaves the rest out too), and never on a pair.
+  saCalls.length = 0;
+  const cheap = ["valuation(key='p_ffo_fy1') < 12"];
+  const val = await writer.callTool({ name: "create_alerts", arguments: { tickers: ["AAA", "BBB", "OFF"], conditions: cheap, name_prefix: "Cheap" } }) as { content: { text: string }[] };
+  assert.deepEqual(saCalls.find((c) => c.key === "alert-scan-actions.scanTickers")!.arg, { tickers: ["AAA", "BBB"], timeframe: "1d", conditions: cheap, logic: "AND", lookbackBars: 0 }, "asked of the names the alert database holds");
+  assert.deepEqual(saCalls.find((c) => c.key === "scan-alert-actions.createScanAlerts")!.arg.map((x: { ticker: string }) => x.ticker), ["AAA.X"]);
+  assert.deepEqual(JSON.parse(val.content[0].text).not_created, ["BBB: no valuation inputs for p_ffo_fy1", "OFF: not in the alert price database"]);
+  const valPair = await writer.callTool({ name: "create_alerts", arguments: { pairs: [["AAA", "BBB"]], conditions: cheap, name_prefix: "Cheap" } }) as { content: { text: string }[]; isError?: boolean };
+  assert.match(valPair.content[0].text, /can't be read on a pair/);
+  assert.equal(saCalls.filter((c) => c.key === "scan-alert-actions.createScanAlerts").length, 1, "nothing made for the pair");
   const over = await writer.callTool({ name: "create_alerts", arguments: { tickers: Array.from({ length: 21 }, (_, k) => `T${k}`), conditions: ["close > 0"], timeframe: "hourly", name_prefix: "x" } }) as { content: { text: string }[]; isError?: boolean };
   assert.match(over.content[0].text, /at most 20 hourly alerts a call/);
   await writer.close();
@@ -1054,10 +1178,10 @@ test("the tools that change something: only with the box ticked, each as the sit
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
     return c;
   };
-  const WRITES = ["create_alerts", "delete_alerts", "delete_nightly_scan", "edit_alert", "edit_list", "save_nightly_scan", "set_nightly_scan"];
+  const WRITES = ["create_alerts", "delete_alerts", "delete_nightly_scan", "edit_alert", "edit_list", "run_now", "save_nightly_scan", "set_nightly_scan"];
   // The consent page says what the box covers; without it none of these tools is there to call.
   const asked = await connect(cookie, "asked");
-  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit and delete alerts; save, switch off and delete nightly screens; and add or remove names in your Book, baskets and portfolios\./);
+  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists; and start the site's own scheduled runs now \(ranks, nightly screens, Chart says\)\./);
   assert.match((await connect(cookie)).html, /It can't change or delete what you've saved, send messages, or create alerts\./);
   const reader = await open(asked.tokens);
   assert.ok(!(await reader.listTools()).tools.some((t) => WRITES.includes(t.name)));
@@ -1132,6 +1256,17 @@ test("the tools that change something: only with the box ticked, each as the sit
   assert.match((await run("save_nightly_scan", { name: "None", conditions: ["close > 0"] })).error!, /give one of tickers, basket or pairs/);
   assert.match((await run("save_nightly_scan", { name: "Gone", conditions: ["close > 0"], tickers: ["OFF"] })).error!, /none of these is in the alert price database: OFF/);
   assert.equal(site.screens.length, 3, "a refused scan saves nothing");
+  // A scan on a workbook valuation keeps the names the engine could check it on, and says which it left out; never pairs.
+  saCalls.length = 0;
+  const valScan = (await run("save_nightly_scan", { name: "Cheap office", conditions: ["valuation(key='p_ffo_fy1') < 12"], tickers: ["AAA", "BBB", "CCC"] })).data;
+  assert.deepEqual([valScan.saved, valScan.scans, valScan.left_out_unchecked], [true, { names: 1 }, ["BBB: no valuation inputs for p_ffo_fy1", "CCC: no valuation inputs for p_ffo_fy1"]]);
+  assert.deepEqual(site.screens.at(-1)!.spec.universe, { kind: "symbols", tickers: ["AAA.X"] });
+  assert.deepEqual(site.screens.at(-1)!.config.editor.symbolList, "AAA.X");
+  assert.deepEqual(sent("alert-scan-actions.scanTickers").map((c) => c.arg.tickers), [["AAA", "BBB", "CCC"], ["AAA", "BBB", "CCC"]], "read first, then every name asked");
+  assert.match((await run("save_nightly_scan", { name: "Cheap pairs", conditions: ["valuation(key='p_ffo_fy1') < 12"], pairs: [["AAA", "BBB"]] })).error!, /can't be read on a pair/);
+  assert.match((await run("save_nightly_scan", { name: "Cheap nowhere", conditions: ["valuation(key='p_ffo_fy1') < 12"], tickers: ["BBB", "CCC"] })).error!, /couldn't read these tests|couldn't check this valuation on any of the names/);
+  assert.deepEqual((await run("delete_nightly_scan", { id: valScan.id })).data.deleted.name, "Cheap office");
+  assert.equal(site.screens.length, 3);
 
   // ── set_nightly_scan (the site's pause) and delete_nightly_scan ──
   assert.deepEqual((await run("set_nightly_scan", { id: 5, on: false })).data, { id: 5, name: "Washouts", screen: "alert-scanner", on: false });
@@ -1160,15 +1295,18 @@ test("the tools that change something: only with the box ticked, each as the sit
   assert.equal(JSON.stringify(site.prefs.get("reit-viz:book")), untouched, "nothing changed, nothing written");
   assert.match((await run("edit_list", { where: "book", add: ["AAA"], remove: ["AAA"], side: "long" })).error!, /both added and removed/);
 
-  // ── edit_list: a basket goes back whole, with what the list and the Baskets page keep in it ──
+  // ── edit_list: a saved list (a basket) goes back whole, with what the list and the Baskets page keep in it ──
   assert.deepEqual((await run("edit_list", { where: "basket", name: "scratch", add: ["BBB", "AAA", "NEWT"], remove: ["CCC", "ZZZ"] })).data, {
-    where: "basket", name: "Scratch", added: ["BBB"], removed: ["CCC"],
+    where: "list", name: "Scratch", added: ["BBB"], removed: ["CCC"],
     not_changed: ["AAA: already in it", "ZZZ: not in it", "NEWT: the site doesn't know this ticker (search_symbols finds its spelling)"], now: { names: 2 },
+    still_in_its_pairs: ["CCC"],
   });
   const b2 = site.baskets.find((b) => b.id === "b2")!;
   assert.deepEqual([b2.tickers, b2.customWeights, b2.weighting, b2.pairs, b2.alerts], [["AAA", "BBB"], { AAA: 0.6 }, "custom", [{ a: "AAA", b: "CCC" }], { enabled: true }]);
   assert.deepEqual(site.baskets.find((b) => b.id === "b1")!.tickers, ["AAA", "BBB"], "the other basket isn't touched");
-  assert.match((await run("edit_list", { where: "basket", name: "nope", add: ["AAA"] })).error!, /no basket named "nope" \(there are: My Office, Scratch\)/);
+  assert.match((await run("edit_list", { where: "basket", name: "nope", add: ["AAA"] })).error!, /no list named "nope" \(there are: My Office, Scratch\)/);
+  assert.deepEqual((await run("edit_list", { where: "list", name: "my office", add: ["CCC"] })).data, { where: "list", name: "My Office", added: ["CCC"], removed: [], now: { names: 3 } });
+  assert.deepEqual((await run("edit_list", { where: "list", name: "My Office", remove: ["CCC"] })).data.now, { names: 2 });
   assert.match((await run("edit_list", { where: "basket", add: ["AAA"] })).error!, /which basket\?/);
   assert.match((await run("edit_list", { where: "basket", name: "Scratch" })).error!, /nothing to do/);
 
@@ -1179,7 +1317,38 @@ test("the tools that change something: only with the box ticked, each as the sit
   });
   assert.deepEqual([sent("portfolio-actions.addStocksToPortfolio")[0].args, sent("portfolio-actions.removeStocksFromPortfolio")[0].args], [["p1", ["CCC"]], ["p1", ["BBB"]]]);
   assert.deepEqual(site.portfolio.tickers, ["AAA.X", "CCC"]);
-  assert.match((await run("edit_list", { where: "portfolio", name: "nope", add: ["AAA"] })).error!, /no portfolio named "nope" \(there are: Core\)/);
+  assert.match((await run("edit_list", { where: "portfolio", name: "nope", add: ["AAA"] })).error!, /no portfolio or list named "nope" \(portfolios not imported yet: Core; lists: My Office, Scratch\)/);
+  // A portfolio that is the alert app's copy of a saved list: the list is changed (the copy refuses the old portfolio writes), and the copy follows.
+  saCalls.length = 0;
+  const viaCopy = (await run("edit_list", { where: "portfolio", name: "Scratch", add: ["CCC"] })).data;
+  assert.deepEqual([viaCopy.where, viaCopy.name, viaCopy.added, viaCopy.now], ["list", "Scratch", ["CCC"], { names: 3 }]);
+  assert.match(viaCopy.note, /one of the site's saved lists now/);
+  assert.deepEqual(site.baskets.find((b) => b.id === "b2")!.tickers, ["AAA", "BBB", "CCC"]);
+  assert.equal(sent("portfolio-actions.addStocksToPortfolio").length, 0, "no portfolio write for a copy");
+  assert.match((await run("edit_list", { where: "portfolio", name: "Book", add: ["CCC"] })).error!, /the alert app's copy of the Book: change the Book itself/);
+
+  // ── run_now: the page's own "Run now", answered at once ──
+  site.runs.length = 0;
+  saCalls.length = 0;
+  assert.deepEqual((await run("run_now", { what: "daily_ranks", name: "office" })).data, { what: "daily_ranks", list: "Office", started: true, running_now: 1, queued: [], read_it_with: "daily_ranks", note: "a list made tonight by the scheduled run is never replaced by this one" });
+  assert.match((await run("run_now", { what: "daily_ranks" })).error!, /which Daily Ranks list\? give its `name` \(there are: Office\)/);
+  assert.match((await run("run_now", { what: "daily_ranks", name: "nope" })).error!, /no Daily Ranks list "nope"/);
+  assert.deepEqual((await run("run_now", { what: "nightly_screens" })).data, { what: "nightly_screens", screens: 1, started: true, read_it_with: "list_nightly_scans, then alert_inbox for what it posted" });
+  assert.deepEqual((await run("run_now", { what: "nightly_screens", name: "washouts" })).data.screen, { id: 5, name: "Washouts" }, "one screen by name, on or off");
+  assert.match((await run("run_now", { what: "nightly_screens", name: "nope" })).error!, /no nightly screen "nope"/);
+  const dir = (await run("run_now", { what: "direction_ranks", group: "basket:my office" })).data;
+  assert.deepEqual([dir.group, dir.label, dir.started, dir.read_it_with], ["basket:b1", "my office", true, "direction_ranks"]);
+  assert.deepEqual(sent("direction-actions.followDirectionRanks")[0].args, ["basket:b1", "my office", true], "the group's key, a name for it, and run whatever");
+  assert.deepEqual((await run("run_now", { what: "direction_ranks" })).data.group, "alerts");
+  assert.deepEqual(sent("direction-actions.followDirectionRanks")[1].args, ["alerts", "", true]);
+  assert.deepEqual((await run("run_now", { what: "chart_says" })).data, { what: "chart_says", started: true, read_it_with: "chart_says" });
+  assert.deepEqual((await run("run_now", { what: "setups_log" })).data, { what: "setups_log", started: false, note: "a run is already going", read_it_with: "api_get /api/setups-log" });
+  assert.equal((await run("run_now", { what: "vs_models" })).data.started, true);
+  assert.deepEqual(site.runs, [
+    { path: "/api/daily-ranks/setups/1/run", body: {} }, { path: "/api/alerts/run", body: {} }, { path: "/api/alerts/run", body: { ids: [5] } },
+    { path: "/api/abs-direction/run", body: {} }, { path: "/api/setups-log/run", body: {} }, { path: "/api/vs-models/run", body: {} },
+  ]);
+  assert.deepEqual([directionLabel("workbook"), directionLabel("book:long"), directionLabel("daily:3"), directionLabel("daily:Office"), directionLabel("alerts")], ["Whole workbook", "Book: longs", "", "Office", ""]);
   await writer.close();
 });
 

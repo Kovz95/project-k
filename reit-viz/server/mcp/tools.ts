@@ -11,7 +11,7 @@ import { fromWire, toWire } from "@shared/stockAlertsWire";
 import catalog from "@shared/indicatorCatalog.json";
 import { JOB_PAGE_CHARS, type JobStore } from "./jobs";
 import { WRITE_SCOPE } from "./oauth";
-import { siteReadTools, siteWriteTools, type Kit } from "./siteTools";
+import { readsValuation, siteReadTools, siteWriteTools, uncheckedNames, type Kit } from "./siteTools";
 
 // ─── What the tools are given ────────────────────────────────────────────────
 
@@ -268,10 +268,10 @@ export const INSTRUCTIONS = [
   "Project K: an equity research site. Its workbook names carry valuation metrics (multiples, yields, estimates) with daily history; any listed stock has prices and indicators.",
   "To judge whether names are cheap: valuation_snapshot (each name against its own history and its sub-industry), then chart_says and indicator_readings for what the charts say.",
   "Metric names differ by data source: take them from list_metrics, never from memory. Yields and growth rates come in percent.",
-  "For a book: pair_readings reads every long against every short; screen asks the alert engine a condition over a list, a basket or a whole universe.",
+  "For a book: pair_readings reads every long against every short, and pairs_screen ranks every pair of a group by how stretched it is and whether it has held together; screen asks the alert engine a condition over a list, a basket or a whole universe; condition_history says what a set of tests did before on one name or ratio.",
   "A list too long for one call, or a run over a few minutes, goes through start_job, then job_status and job_result.",
-  "Ranks and signals: daily_ranks, direction_ranks, signal_performance and breadth. Events and fundamentals: earnings_calendar, earnings_history, fundamentals, dividends, short_interest. The person's own lists: book (the long/short Book) and saved_lists (baskets and alert portfolios).",
-  "Tickers are the site's own spellings: search_symbols finds them. Most tools only read. The ones that change something (create_alerts, edit_alert, delete_alerts, save_nightly_scan, set_nightly_scan, delete_nightly_scan, edit_list) are there only when the connection was allowed to make changes: say what will change before calling one, and never delete without the person asking for it.",
+  "Ranks and signals: daily_ranks, direction_ranks, signal_performance and breadth. Events and fundamentals: earnings_calendar, earnings_history, fundamentals, dividends, short_interest. The person's own lists: book (the long/short Book) and saved_lists (the saved lists, each a basket on the research pages and a portfolio in the alert app).",
+  "Tickers are the site's own spellings: search_symbols finds them. Most tools only read. The ones that change something (create_alerts, edit_alert, delete_alerts, save_nightly_scan, set_nightly_scan, delete_nightly_scan, edit_list, run_now) are there only when the connection was allowed to make changes: say what will change before calling one, and never delete without the person asking for it.",
 ].join(" ");
 
 // ─── The tools ───────────────────────────────────────────────────────────────
@@ -786,7 +786,7 @@ export function buildTools(d: ToolDeps): ToolDef[] {
 
   // ── Ranks and signals, fundamentals and events, the Book and the saved lists (siteTools.ts) ──
 
-  const kit: Kit = { tool, d, api, sa, need, round, upper, okTicker, seg, tickersOf, alertSymbols, workbook, basket, trailing, ownHistory, chartUrl, READ_ONLY, TF, SCAN_TF };
+  const kit: Kit = { tool, d, api, sa, need, round, upper, okTicker, seg, tickersOf, alertSymbols, workbook, basket, trailing, ownHistory, chartUrl, READ_ONLY, JOB_CALL_MS, TF, SCAN_TF };
   siteReadTools(kit);
 
   // ── Long runs ──
@@ -839,6 +839,7 @@ export function buildTools(d: ToolDeps): ToolDef[] {
       description: [
         "Create one alert per stock, or per long/short pair, on the site: each is checked at every close of its exchange and, when its tests pass, posts to the Inbox and to Discord as the site's own alerts do.",
         "Tests are engine comparisons, the strings a screen takes. An alert the site already has (same name or pair, timeframe and tests) is skipped. Up to 50 a call, 20 when hourly.",
+        "A test on a workbook valuation (`valuation(key='…')`) makes alerts only for the names the engine could check it on, as the Scanner's own dialog does, and names the rest with why; none on a pair.",
         "Screen the same tests first to see what would fire now, and tell the person what will be created before calling this.",
       ].join(" "),
       inputSchema: {
@@ -868,9 +869,16 @@ export function buildTools(d: ToolDeps): ToolDef[] {
       const prefix = a.name_prefix.trim();
       const skipped: string[] = [];
       const inputs: Record<string, unknown>[] = [];
+      // A valuation the engine can't read on a name is no data on every check: those names get no alert
+      // (viz/scan-alerts.ts withoutUnchecked), and a pair never reads one.
+      const valuation = readsValuation(a.conditions);
+      if (valuation && pairs.length) throw new Error("a test on a workbook valuation can't be read on a pair: the alert engine reads valuation(…) on a single workbook name only");
+      const why = new Map<string, string>();
+      if (valuation) for (const u of await uncheckedNames(sa, api, singles.filter((t) => symbol.has(t)), a.conditions, a.logic, SCAN_TF[a.timeframe])) why.set(upper(u.ticker), u.reason);
       for (const t of singles) {
         const s = symbol.get(t), row = s ? info.get(s) : undefined;
         if (!s || !row) { skipped.push(`${t}: not in the alert price database`); continue; }
+        if (why.has(t)) { skipped.push(`${t}: ${why.get(t)}`); continue; }
         inputs.push({ ...base, name: `${prefix} · ${s}`.slice(0, 200), stockName: row.name || s, ticker: s, ticker1: "", ticker2: "", exchange: row.exchange, country: row.country, ratio: "No", isRatio: false });
       }
       for (const [x, y] of pairs) {
