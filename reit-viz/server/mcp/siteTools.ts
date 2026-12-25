@@ -1181,7 +1181,7 @@ export function siteReadTools(k: Kit): void {
     description: [
       "A saved list (or the names given) as one index, as the site's basket charts draw it: its level now, where that stands in its own history, today's weights (the largest first), the last time they were set, and which names it could price.",
       "`list` is a saved list's name (saved_lists has them) and reads with its own weighting and rebalance; `tickers` are weighted equally. `every` adds the index's history, one value a period; `as_of` reads the holdings as they stood on an earlier day.",
-      "With `metric` (a name from list_metrics) it answers the members' weighted average of that series instead, in the site's units: only workbook names carry one.",
+      "With `metric` (a name from list_metrics) it answers the members' plain average of that series instead, each name counted once whatever the list's weighting (the site's route weights a metric only by fixed weights, which a saved list doesn't carry), in the site's units: only workbook names carry one.",
     ].join(" "),
     inputSchema: {
       list: z.string().max(120).optional(), tickers: z.array(z.string()).min(1).max(1000).optional(), metric: z.string().max(80).optional(),
@@ -1346,7 +1346,7 @@ export function siteReadTools(k: Kit): void {
       schedule: {
         timeframe: a.timeframe, alerts_no_job_checks: sched.unscheduledAlerts, exchanges_with_alerts: tied.length,
         rows: tied.map((r) => ({
-          exchange: r.exchange, alerts: r.alertsTied, last_run: r.lastRunDate || null, last_run_end: r.lastRunEnd || null, names_expected: r.stocksExpected,
+          exchange: r.exchange, ...(r.symbol ? { code: r.symbol } : {}), alerts: r.alertsTied, last_run: r.lastRunDate || null, last_run_end: r.lastRunEnd || null, names_expected: r.stocksExpected,
           names_priced: r.stocksPriced < 0 ? null : r.stocksPriced, next_run: r.nextRunUnix ? new Date(r.nextRunUnix * 1000).toISOString() : null, open_now: !!r.isOpen,
         })),
       },
@@ -1407,10 +1407,11 @@ export function siteReadTools(k: Kit): void {
     annotations: { ...READ_ONLY, title: "Weekly Ranks against the models" },
   }, (async (a: { ranking?: string; as_of?: string; top: number }) => {
     const state = need(await api.get("/api/vs-models/state"), "the models' job") as { running?: boolean; nextScheduledAt?: string | null; lastSummary?: string | null; lastFinishedAt?: string | null; mode?: string };
-    // The job's own keys (server/vsModels): one store a data mode, Bloomberg's without a suffix.
-    const key = (k: string) => (state.mode && state.mode !== "bloomberg" ? `${k}@${state.mode}` : k);
-    const pref = async (k: string) => need(await api.get(`/api/prefs/${encodeURIComponent(key(k))}`), "the saved rankings")?.value ?? null;
-    const [mine, nightly] = [normalizeBlob(await pref("reit-viz:weekly-ranks:rankings")), normalizeRunsBlob(await pref("reit-viz:weekly-ranks:model-runs-nightly"))];
+    // The job's own keys (server/vsModels): your rankings are one store for both data modes (lib/rankingsStore); its
+    // nightly readings are one store a mode, Bloomberg's without a suffix (modeKey).
+    const modeKey = (k: string) => (state.mode && state.mode !== "bloomberg" ? `${k}@${state.mode}` : k);
+    const pref = async (k: string) => need(await api.get(`/api/prefs/${encodeURIComponent(k)}`), "the saved rankings")?.value ?? null;
+    const [mine, nightly] = [normalizeBlob(await pref("reit-viz:weekly-ranks:rankings")), normalizeRunsBlob(await pref(modeKey("reit-viz:weekly-ranks:model-runs-nightly")))];
     const job = { running: !!state.running, next_run: state.nextScheduledAt ?? null, last_run: state.lastFinishedAt ?? null, last_summary: state.lastSummary ?? nightly.status?.summary ?? null, data_mode: state.mode ?? null };
     const keys = [...new Set([...Object.keys(mine.rankings), ...Object.keys(nightly.runs)])];
     const label = (k: string) => mine.rankings[k]?.label || k;
@@ -1421,7 +1422,7 @@ export function siteReadTools(k: Kit): void {
           const runs = nightly.runs[k] ?? [];
           return { key: k, name: label(k), names: mine.rankings[k]?.order.length ?? null, nights: runs.length, newest: runs.length ? runs[runs.length - 1].date : null, last_night: nightly.status?.rankings?.[k] ?? null };
         }),
-        ...(keys.length ? {} : { note: "no ranking saved in this data mode: the job reads rankings with 5 names or more" }),
+        ...(keys.length ? {} : { note: "no ranking saved yet: the job reads rankings with 5 names or more" }),
       };
     }
     const k = keys.find((x) => x === a.ranking!.trim()) ?? keys.find((x) => same(label(x), a.ranking!));
