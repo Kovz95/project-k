@@ -70,8 +70,11 @@ These pages compute in the browser or its workers, so there is no route to wrap:
 - **Research's optimizers and Evaluate modes** (27 registry entries: 16 with Optimize, 20 with Evaluate, 22 with
   Screen). A server-side runner, as Daily Ranks, Direction Ranks and the Nightly Screens workers run client code,
   then a tool per mode. Page by page, most used first.
-- **`run_screen`**: any of the Nightly Screens' roughly 40 adapters run once on demand. The worker and the adapters
-  exist; it needs one route that runs an adapter without saving a screen.
+- **`run_screen`**: any of the Nightly Screens' roughly 40 adapters run once on demand. **Done (2026-12-25) for a
+  saved screen and for the Trend Template on names given:** `POST /api/alerts/:id/try` and `POST /api/alerts/try`
+  run an adapter in the screens' worker and store nothing (`server/alerts/tryRun.ts`). The other kinds run once
+  saved on their page: each page builds its spec inside its component, so a tool can't send what the page would
+  until that builder is a pure module (page by page, with the Research runner below).
 - Weekly Ranks, Pair Rank, Rank Matrix, Correlation, PCA, Similar Setups, Analogs, Sigma Snapshot, Price Action and
   the walls.
 - **Found while building batch 2** (the route is there, but doesn't answer what its page shows):
@@ -116,4 +119,6 @@ on their pages. A tool for one would first need the page's builder moved into a 
 5. **Done (2026-12-25):** the eight write tools left in §3 (`book_snapshot`, `set_tag`, `set_classification`,
    `add_chart_note`, `save_scan_setup`, `save_ranking_template`, `log_setup`, `exclude_names`). None deletes.
    Left out on purpose: a Stock Screener preset, a Scanner preset and an MTF setup (each holds page state).
-6. Next: `run_screen`, then `macro_regimes`, then a pause for one alert, then the Research runner page by page.
+6. **Done (2026-12-25):** `run_screen`, for a saved screen and the Trend Template (§4).
+7. Next: `macro_regimes`, then a pause for one alert, then the Research runner page by page, which also gives
+   `run_screen` its other kinds.

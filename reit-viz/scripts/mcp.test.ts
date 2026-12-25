@@ -5,6 +5,7 @@
 // Run from reit-viz/: npx tsx --tsconfig tsconfig.json --test scripts/mcp.test.ts
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
+import { TryRuns, TRY_KEPT_MS, tryKey, type TryOutcome } from "../server/alerts/tryRun";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -243,6 +244,11 @@ const site = {
   templates: [{ id: 1, label: "Cheap and growing" }] as { id: number; label: string }[],
   excluded: { workbook: ["CCC"], global: [] } as Record<string, string[]>,
   scanTemplates: [{ kind: "template", name: "Washout", conditions: ["rsi(14) < 30"], savedAt: "2026-12-01T00:00:00.000Z" }] as Record<string, any>[],
+  /** Trying a screen: what the stand-in worker answers, a gate that holds it, and what the tool posted. */
+  tryOutcome: { ok: true, ms: 4200, hits: [] } as TryOutcome,
+  tryGate: null as Promise<void> | null,
+  tryJobs: [] as unknown[],
+  tryPosts: [] as unknown[],
   /** Rows the Global Universe lists beside its fixed four. */
   universeExtra: [] as Record<string, any>[],
   /** The alert engine not answering its dashboard counts. */
@@ -252,6 +258,7 @@ const site = {
     ["g1", { alertId: "g1", name: "Groups · AAA/BBB", stockName: "AAA.X/BBB", ticker: "", ticker1: "AAA.X", ticker2: "BBB", combinationLogic: "AND", action: "", timeframe: "1d", exchange: "", country: "", ratio: "Yes", isRatio: true, lastTriggered: null, createdAt: null, updatedAt: null, conditions: {}, multiTimeframeParams: null, mixedTimeframeParams: { timeframe_groups: [{ timeframe: "1wk", combination_logic: "AND", conditions: ["rsi(14) < 40"] }], inter_group_logic: "AND" }, rawPayload: null, triggerOnChange: true }],
   ]),
 };
+const tryRuns = new TryRuns<unknown>(async (job) => { site.tryJobs.push(job); if (site.tryGate) await site.tryGate; return site.tryOutcome; });
 
 /** A stand-in for the routes the tools read, with small fixed data. */
 function mountSite(app: express.Express) {
@@ -574,6 +581,23 @@ function mountSite(app: express.Express) {
   app.get("/api/price-sources", (_req, res) => void res.json({ mode: "factset", running: null, scheduled: true, report: site.priceReport }));
   // Nightly Screens (server/alerts/index.ts).
   app.get("/api/alerts", (_req, res) => void res.json({ alerts: site.screens.map((a) => ({ ...a, unread: a.id === 3 ? 2 : 0 })), run: { running: false, nextScheduledAt: "2026-12-24T22:45:00.000Z" }, inboxWaiting: 0 }));
+  // Trying a screen: the site's own store (server/alerts/tryRun.ts) on a stand-in for the worker.
+  const startTry = (res: express.Response, job: { alertId: number } | { screenId: string; spec: unknown }, fresh: boolean) => {
+    try { res.json({ try: tryRuns.start(tryKey(job), job, { fresh, dataDate: "2026-12-24" }) }); }
+    catch (e) { res.status(409).json({ error: (e as Error).message }); }
+  };
+  app.post("/api/alerts/try", (req, res) => {
+    site.tryPosts.push(req.body);
+    if (typeof req.body?.screenId !== "string" || !req.body.spec) return void res.status(400).json({ error: "screenId and spec are required" });
+    startTry(res, { screenId: req.body.screenId, spec: req.body.spec }, req.body.fresh === true);
+  });
+  app.post("/api/alerts/:id/try", (req, res) => {
+    const a = site.screens.find((x) => x.id === Number(req.params.id));
+    if (!a) return void res.status(404).json({ error: "unknown alert" });
+    site.tryPosts.push(req.body);
+    startTry(res, { alertId: a.id }, req.body?.fresh === true);
+  });
+  app.get("/api/alerts/try/:key", (req, res) => void res.json({ try: tryRuns.get(req.params.key) }));
   app.post("/api/alerts", (req, res) => {
     const b = req.body;
     if (typeof b.name !== "string" || typeof b.screenId !== "string" || typeof b.route !== "string" || b.spec == null) return void res.status(400).json({ error: "name, screenId, route and spec are required" });
@@ -776,6 +800,7 @@ before(async () => {
     auth, port, env: ENV, dataDir, log: () => {}, now: () => clock,
     deps: {
       today: () => "2026-12-24",
+      pause: async () => {},
       // A stand-in for the engine: the close plus the number in the call, and a refusal the engine would give.
       series: async (expression, bars) => {
         seriesCalls.push({ expression, n: bars.dates.length, last: bars.dates[bars.dates.length - 1] });
@@ -1009,7 +1034,7 @@ test("an MCP client lists the tools, every one read-only", async () => {
     "daily_ranks", "data_health", "direction_ranks", "dividends", "earnings_calendar", "earnings_history", "estimate_revisions", "event_returns", "formula_series",
     "fundamentals", "harsi_setup", "indicator_readings", "job_result", "job_status", "liquidity", "list_alerts", "list_indicators", "list_metrics", "list_names",
     "list_nightly_scans", "listings", "macro_series", "metric_cross_section", "metric_history", "metric_pair", "nightly_hits", "pair_readings", "pairs_screen",
-    "performance", "price_bars", "quintile_backtest", "relative_value", "rs_ratings", "saved_lists", "screen", "search_symbols", "seasonality", "setups_log",
+    "performance", "price_bars", "quintile_backtest", "relative_value", "rs_ratings", "run_screen", "saved_lists", "screen", "search_symbols", "seasonality", "setups_log",
     "short_interest", "signal_performance", "start_job", "tags", "valuation_snapshot", "vs_models", "yield_sensitivity",
   ], "none of the tools that change something: this connection reads only");
   for (const t of tools) {
@@ -2398,4 +2423,129 @@ test("data_health: the site's own checks of its data in one answer", async () =>
   site.priceReport = null;
   assert.deepEqual((await call("data_health", {})).data.price_check, { note: "no price check has run yet" });
   site.priceReport = report;
+});
+
+test("trying a screen: one run at a time, kept a quarter of an hour, nothing but its hits", async () => {
+  let clock = Date.parse("2026-12-24T23:00:00Z");
+  const ran: unknown[] = [];
+  let release!: (o: TryOutcome) => void;
+  const hit = (key: string, subject: string, direction: 1 | -1) => ({ key, subject, label: "flip", direction });
+  const runs = new TryRuns<{ alertId: number } | { screenId: string; spec: unknown }>((job) => { ran.push(job); return new Promise<TryOutcome>((r) => { release = r; }); }, () => clock);
+  const K = tryKey({ alertId: 3 });
+  assert.equal(K, "alert:3");
+  const adhoc = { screenId: "trend-template", spec: { targets: [{ ticker: "AAA", name: "Alpha" }], frame: "daily" } };
+  assert.match(tryKey(adhoc), /^adhoc:[0-9a-f]{20}$/);
+  assert.equal(tryKey(adhoc), tryKey(structuredClone(adhoc)), "the same spec is the same try");
+  assert.notEqual(tryKey(adhoc), tryKey({ ...adhoc, spec: { ...adhoc.spec, frame: "weekly" } }));
+  assert.equal(runs.get(K), null);
+  assert.equal(runs.busy(), null);
+  const started = runs.start(K, { alertId: 3 }, { dataDate: "2026-12-24" });
+  assert.deepEqual(started, { key: "alert:3", status: "running", startedAt: "2026-12-24T23:00:00.000Z", finishedAt: null, dataDate: "2026-12-24", ms: 0 });
+  clock += 5000;
+  assert.deepEqual([runs.start(K, { alertId: 3 }, { dataDate: "2026-12-24", fresh: true }).ms, ran.length], [5000, 1], "asked again while it runs: the same run, even when a fresh one was asked for");
+  assert.throws(() => runs.start(tryKey(adhoc), adhoc, { dataDate: "2026-12-24" }), /another screen is being tried/);
+  const busy = runs.busy();
+  release({ ok: true, ms: 5000, hits: [hit("A|1", "AAA", 1), hit("A|1", "AAA", 1), hit("B|-1", "BBB", -1)], note: null });
+  await busy;
+  assert.equal(runs.busy(), null, "a real run waits no longer");
+  const done = runs.get(K)!;
+  assert.deepEqual([done.status, done.hits!.map((h) => h.key), done.partial, done.ms, done.finishedAt], ["done", ["A|1", "B|-1"], false, 5000, "2026-12-24T23:00:05.000Z"], "one hit a key, as a stored run keeps them");
+  assert.deepEqual([runs.start(K, { alertId: 3 }, { dataDate: "2026-12-24" }), ran.length], [done, 1], "asked again: the kept answer, not another run");
+  runs.start(K, { alertId: 3 }, { dataDate: "2026-12-25" });
+  assert.equal(ran.length, 2, "the data moved on a day: run again");
+  const b2 = runs.busy();
+  release({ ok: true, ms: 9000, hits: [hit("A|1", "AAA", 1)], resumeAt: 40, note: "reached 40 of 90 names" });
+  await b2;
+  assert.deepEqual([runs.get(K)!.partial, runs.get(K)!.note], [true, "reached 40 of 90 names"], "stopped on its budget: said so");
+  runs.start(K, { alertId: 3 }, { dataDate: "2026-12-25", fresh: true });
+  assert.equal(ran.length, 3, "fresh: run again");
+  const b3 = runs.busy();
+  release({ ok: false, ms: 100, error: "timed out after 10 min" });
+  await b3;
+  assert.deepEqual([runs.get(K)!.status, runs.get(K)!.error, runs.get(K)!.hits], ["failed", "timed out after 10 min", undefined]);
+  runs.start(K, { alertId: 3 }, { dataDate: "2026-12-25" });
+  assert.equal(ran.length, 4, "a failed try isn't an answer to keep");
+  const b4 = runs.busy();
+  release({ ok: true, ms: 1, hits: [] });
+  await b4;
+  runs.start(tryKey(adhoc), adhoc, { dataDate: "2026-12-25" });
+  assert.deepEqual(ran[4], adhoc, "a given spec reaches the worker as given");
+  const b5 = runs.busy();
+  release({ ok: true, ms: 1, hits: [] });
+  await b5;
+  clock += TRY_KEPT_MS + 1;
+  assert.deepEqual([runs.get(K), runs.get(tryKey(adhoc))], [null, null], "kept a quarter of an hour");
+  const thrower = new TryRuns<number>(async () => { throw new Error("no worker"); }, () => clock);
+  thrower.start("alert:9", 9, { dataDate: null });
+  await thrower.busy();
+  assert.deepEqual([thrower.get("alert:9")!.status, thrower.get("alert:9")!.error], ["failed", "no worker"]);
+});
+
+test("run_screen: a saved nightly screen run now, everything that passes, nothing saved", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "run_screen", arguments: args }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  const scr = site.screens[0];
+  site.runs.length = 0;
+  assert.match((await call({ screen: "nope" })).error!, /no nightly screen "nope" \(list_nightly_scans has them\)/);
+  assert.match((await call({})).error!, /give a saved `screen`, or a `kind` with its names, one of the two/);
+  assert.match((await call({ screen: 3, kind: "trend_template", tickers: ["AAA"] })).error!, /one of the two/);
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 4200, note: null, hits: [
+    { key: "AAA|1", subject: "AAA", label: "▲ slope flip · EMA 50", direction: 1, date: "2026-12-24", detail: "slope +0.4%" },
+    { key: "BBB|-1", subject: "BBB", label: "▼ slope flip · EMA 50", direction: -1 },
+    { key: "AAA/BBB|0", subject: "AAA/BBB", label: "flat", direction: 0 },
+  ] };
+  const got = (await call({ screen: scr.name.toUpperCase() })).data;
+  assert.deepEqual({ ...got, started: "", finished: "" }, {
+    screen: { id: scr.id, name: scr.name, kind: scr.screenId }, started: "", data_to: "2026-12-24", finished: "", seconds: 4,
+    hits: 3, long: 1, short: 1, shown: 3,
+    rows: [
+      { subject: "AAA", label: "▲ slope flip · EMA 50", side: "long", date: "2026-12-24", detail: "slope +0.4%" },
+      { subject: "BBB", label: "▼ slope flip · EMA 50", side: "short" },
+      { subject: "AAA/BBB", label: "flat" },
+    ],
+    saved: "nothing: the nightly runs' record and the Inbox are as they were",
+  });
+  assert.deepEqual([site.tryPosts, site.tryJobs, site.runs.length], [[{ fresh: false }], [{ alertId: scr.id }], 0], "one try, and neither a run nor a save was asked of the site");
+  assert.deepEqual((await call({ screen: scr.id, side: "short" })).data.rows, [{ subject: "BBB", label: "▼ slope flip · EMA 50", side: "short" }]);
+  const found = (await call({ screen: scr.id, find: "aaa", limit: 1 })).data;
+  assert.deepEqual([found.hits, found.matching, found.shown, found.rows.length, site.tryJobs.length], [3, 2, 1, 1, 1], "asked again: the kept run, narrowed");
+  // A screen that outlasts the call: the answer says so, and the next call reads the same run.
+  let open!: () => void;
+  site.tryGate = new Promise<void>((r) => { open = r; });
+  const waiting = (await call({ screen: scr.id, fresh: true })).data;
+  assert.deepEqual([waiting.running, typeof waiting.seconds_so_far, site.tryJobs.length], [true, "number", 2]);
+  assert.match(waiting.note, /call run_screen again/);
+  site.tryOutcome = { ok: true, ms: 200_000, hits: [], resumeAt: 12, note: "reached 12 of 60 pairs" };
+  open();
+  site.tryGate = null;
+  await tryRuns.busy();
+  const later = (await call({ screen: scr.id })).data;
+  assert.deepEqual([later.hits, later.partial, later.note, later.seconds, site.tryJobs.length], [0, true, "reached 12 of 60 pairs", 200, 2]);
+  site.tryOutcome = { ok: false, ms: 600_000, error: "timed out after 10 min" };
+  assert.match((await call({ screen: scr.id, fresh: true })).error!, /the screen failed after 600 s: timed out after 10 min/);
+
+  // The Trend Template on names given: the page's own spec, its thresholds the page's defaults.
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 3100, hits: [{ key: "AAA|all", subject: "AAA", label: "passes all 8 Trend Template criteria", direction: 1, date: "2026-12-24", detail: "RS 91" }] };
+  assert.match((await call({ kind: "trend_template" })).error!, /give tickers or a saved list, one of the two/);
+  const tt = (await call({ kind: "trend_template", tickers: ["aaa", "GLOB", "AAA"] })).data;
+  assert.deepEqual(site.tryPosts, [{ screenId: "trend-template", fresh: false, spec: {
+    targets: [{ ticker: "AAA", name: "Alpha Realty" }, { ticker: "GLOB", name: "GLOB" }], frame: "daily", params: { aboveLowPct: 30, withinHighPct: 25, rsMin: 70, slopeMonths: 1 }, mode: "all",
+  } }], "pages/TrendTemplate.tsx getSpec, with TREND_TEMPLATE_DEFAULTS");
+  assert.deepEqual([tt.screen, tt.hits, tt.rows], [
+    { kind: "trend-template", names: 2, frame: "daily", passing: "all 8", params: { aboveLowPct: 30, withinHighPct: 25, rsMin: 70, slopeMonths: 1 } }, 1,
+    [{ subject: "AAA", label: "passes all 8 Trend Template criteria", side: "long", date: "2026-12-24", detail: "RS 91" }],
+  ]);
+  await call({ kind: "trend_template", list: "My Office", frame: "weekly", near: true, params: { rs_min: 80 } });
+  const near = site.tryPosts[1] as { spec: Record<string, any> };
+  assert.deepEqual([near.spec.targets.map((x: { ticker: string }) => x.ticker), near.spec.frame, near.spec.mode, near.spec.params], [site.baskets[0].tickers, "weekly", "near", { aboveLowPct: 30, withinHighPct: 25, rsMin: 80, slopeMonths: 1 }]);
+  assert.match((await call({ kind: "trend_template", tickers: ["AAA"], params: { rsMin: 80 } })).error!, /rsMin|Unrecognized/i, "a threshold the page doesn't have is refused, not dropped");
+  await c.close();
 });
