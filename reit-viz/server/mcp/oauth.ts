@@ -26,6 +26,9 @@ import {
 } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 
 export const SCOPE = "viz:read";
+/** Creating alerts: asked for by the client, and given only when the person ticks it on the consent page. */
+export const WRITE_SCOPE = "viz:write";
+export const SCOPES = [SCOPE, WRITE_SCOPE];
 export const ACCESS_S = 60 * 60;
 export const REFRESH_S = 90 * 24 * 60 * 60;
 export const CODE_S = 120;
@@ -95,7 +98,10 @@ export interface Grant {
   prevRt?: string;
   rotatedAt?: number;
   revokedAt?: string;
+  /** What the person allowed; a grant from before WRITE_SCOPE existed has none, and reads only. */
+  scopes?: string[];
 }
+const scopesOf = (g: Grant): string[] => (g.scopes?.length ? g.scopes : [SCOPE]);
 
 export class GrantStore {
   private grants: Map<string, Grant> | null = null;
@@ -142,8 +148,9 @@ export class GrantStore {
 // ─── The provider the SDK's handlers call ────────────────────────────────────
 
 interface ClientNote { u: string[]; n: string; i: number; r?: string }
-interface PendingNote { c: string; r: string; h: string; s?: string; o: string; x: number }
-interface CodeNote { j: string; c: string; r: string; h: string; o: string; x: number }
+/** `w`: the client asked for WRITE_SCOPE (pending), and the person ticked it (code). */
+interface PendingNote { c: string; r: string; h: string; s?: string; o: string; x: number; w?: 1 }
+interface CodeNote { j: string; c: string; r: string; h: string; o: string; x: number; w?: 1 }
 interface AccessNote { g: string; c: string; o: string; x: number }
 interface RefreshNote { g: string; c: string; j: string; o: string; x: number }
 
@@ -160,7 +167,7 @@ export interface OAuthDeps {
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const sameResource = (a: string, b: string) => a.replace(/#.*$/, "").replace(/\/$/, "") === b.replace(/#.*$/, "").replace(/\/$/, "");
 
-export function consentPage(o: { clientName: string; redirectHost: string; loopback: boolean; request: string }): string {
+export function consentPage(o: { clientName: string; redirectHost: string; loopback: boolean; request: string; asksWrite?: boolean }): string {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex"><title>Connect · Project K</title>
@@ -173,6 +180,8 @@ p.brand{font-size:13px;font-weight:600;letter-spacing:.02em;color:var(--accent);
 h1{font-size:18px;margin:0 0 14px}p{margin:0 0 12px}ul{margin:0 0 14px;padding-left:20px}
 .muted{color:var(--muted);font-size:13px}.warn{color:var(--warn);font-size:13px}code{font-size:13px;word-break:break-all}
 .row{display:flex;gap:10px;margin-top:18px}
+label.opt{display:flex;gap:8px;align-items:flex-start;margin:0 0 12px;padding:10px;border:1px solid var(--line);border-radius:6px}
+label.opt input{margin-top:4px}
 button{flex:1;padding:9px;border-radius:6px;font:inherit;font-weight:600;cursor:pointer;border:1px solid var(--line);background:transparent;color:inherit}
 button.go{border:0;background:var(--accent);color:#fff}
 </style></head><body>
@@ -181,7 +190,8 @@ button.go{border:0;background:var(--accent);color:#fff}
 <h1>Let ${escapeHtml(o.clientName)} use this site?</h1>
 <p>It will be able to read what you can see here:</p>
 <ul><li>prices, charts and indicator readings</li><li>valuation metrics and their history</li><li>the lists, ranks and screens the site has saved</li></ul>
-<p class="muted">It can't change or delete what you've saved, create alerts, or send messages. Asking for a stock the site has no prices for yet makes the site start keeping them, as opening its chart does.</p>
+<p class="muted">It can't change or delete what you've saved, or send messages${o.asksWrite ? "" : ", or create alerts"}. Asking for a stock the site has no prices for yet makes the site start keeping them, as opening its chart does.</p>
+${o.asksWrite ? `<label class="opt"><input type="checkbox" name="write" value="1"><span>Also let it <b>create alerts</b>. They are checked like your own and post to your Inbox and Discord when they fire. It still can't change or delete anything else.</span></label>` : ""}
 <p class="muted">After you allow it, you go back to <code>${escapeHtml(o.redirectHost)}</code>.</p>
 ${o.loopback ? `<p class="warn">That address is on this computer. Allow it only if you started this from a program you run here.</p>` : ""}
 <input type="hidden" name="request" value="${escapeHtml(o.request)}">
@@ -227,7 +237,7 @@ export class VizOAuth implements OAuthServerProvider {
       token_endpoint_auth_method: "none",
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
-      scope: SCOPE,
+      scope: SCOPES.join(" "),
     };
   }
 
@@ -237,6 +247,7 @@ export class VizOAuth implements OAuthServerProvider {
     if (params.resource && !sameResource(params.resource.href, own)) throw new InvalidTargetError(`this server's resource is ${own}`);
     const pending: PendingNote = {
       c: client.client_id, r: params.redirectUri, h: params.codeChallenge, s: params.state, o: own, x: this.now() + PENDING_S,
+      ...(params.scopes?.includes(WRITE_SCOPE) ? { w: 1 as const } : {}),
     };
     const to = new URL(params.redirectUri);
     res
@@ -251,11 +262,12 @@ export class VizOAuth implements OAuthServerProvider {
         redirectHost: to.host,
         loopback: LOOPBACK.has(to.hostname),
         request: sign(this.d.key, "pending", { ...pending }),
+        asksWrite: pending.w === 1,
       }));
   }
 
   /** POST /mcp/authorize/decision (behind the site login): where the browser goes next, or null for a stale form. */
-  decide(request: unknown, decision: unknown): string | null {
+  decide(request: unknown, decision: unknown, write?: unknown): string | null {
     const p = unsign<PendingNote & Record<string, unknown>>(this.d.key, "pending", request, this.now());
     if (!p || !this.clientsStore.getClient(p.c)) return null;
     const to = new URL(p.r);
@@ -266,7 +278,11 @@ export class VizOAuth implements OAuthServerProvider {
       to.searchParams.set("error_description", e.message);
       return to.href;
     }
-    const code: CodeNote = { j: crypto.randomBytes(16).toString("base64url"), c: p.c, r: p.r, h: p.h, o: p.o, x: this.now() + CODE_S };
+    const code: CodeNote = {
+      j: crypto.randomBytes(16).toString("base64url"), c: p.c, r: p.r, h: p.h, o: p.o, x: this.now() + CODE_S,
+      // Only what was both asked for and ticked.
+      ...(p.w === 1 && write === "1" ? { w: 1 as const } : {}),
+    };
     to.searchParams.set("code", sign(this.d.key, "code", { ...code }));
     return to.href;
   }
@@ -300,9 +316,9 @@ export class VizOAuth implements OAuthServerProvider {
     const at = new Date(now * 1000).toISOString();
     const grant: Grant = {
       id: grantId, clientId: client.client_id, clientName: client.client_name ?? "An MCP client", resource: c.o,
-      createdAt: at, lastUsedAt: at, rt: "", rtExp: 0,
+      createdAt: at, lastUsedAt: at, rt: "", rtExp: 0, scopes: c.w === 1 ? [...SCOPES] : [SCOPE],
     };
-    this.log(`connected: ${grant.clientName} (grant ${grant.id})`);
+    this.log(`connected: ${grant.clientName} (grant ${grant.id}${c.w === 1 ? ", may create alerts" : ""})`);
     return this.issue(grant, true);
   }
 
@@ -323,7 +339,7 @@ export class VizOAuth implements OAuthServerProvider {
       token_type: "Bearer",
       expires_in: ACCESS_S,
       refresh_token: sign(this.d.key, "refresh", { ...refresh }),
-      scope: SCOPE,
+      scope: scopesOf(g).join(" "),
     };
   }
 
@@ -341,8 +357,9 @@ export class VizOAuth implements OAuthServerProvider {
 
   async verifyAccessToken(token: string): Promise<AuthInfo> {
     const a = unsign<AccessNote & Record<string, unknown>>(this.d.key, "access", token, this.now());
-    if (!a || !this.d.grants.live(a.g)) throw new InvalidTokenError("the access token is invalid, expired or revoked");
-    return { token, clientId: a.c, scopes: [SCOPE], expiresAt: a.x, resource: new URL(a.o), extra: { grant: a.g } };
+    const g = a ? this.d.grants.live(a.g) : undefined;
+    if (!a || !g) throw new InvalidTokenError("the access token is invalid, expired or revoked");
+    return { token, clientId: a.c, scopes: scopesOf(g), expiresAt: a.x, resource: new URL(a.o), extra: { grant: a.g } };
   }
 
   async revokeToken(client: OAuthClientInformationFull, request: OAuthTokenRevocationRequest): Promise<void> {

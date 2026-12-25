@@ -460,6 +460,12 @@ first line still names the Next file they came from. How it fits together:
   `route` for URLs, `numbersOf`, `safeJson`); `SHOW_NAMES=1`, never set in CI, prints them on your own machine
   (2026-12-24, PR #159: the checker, the universe, short-interest and valuation checks had printed them). `what=read`
   prints an action's whole answer, so it is for actions whose answer holds no names.
+- **One list** (`reit-viz/docs/valuation-alerts-and-lists-plan.md`, part L). A saved list is a basket plus `pairs`
+  (legs in order), `alerts: { enabled }` (Discord on/off; the webhook stays in the alert app) and `kind` (`shared/lists.ts`).
+  - All in `baskets.json` through `server/lists/`. `/api/baskets` answers as before, for the basket readers. A basket
+    saved there keeps the stored list fields (`keepListFields`).
+  - `/api/lists` adds the list fields and each member's alert symbol (`alertSymbolFor` on `alertSymbols()`).
+  - Tests: `lists`.
 - **Global Universe ↔ the alert price database** (`reit-viz/docs/universe-sync-plan.md`):
   the alert DB's `stock_metadata` decides which companies the Global Universe
   lists. `server/universeSync.ts` joins the mode's static file with the listings
@@ -508,16 +514,20 @@ first line still names the Next file they came from. How it fits together:
 ## The MCP connector
 
 `reit-viz/docs/mcp-connector.md`. Claude reads the site as a custom connector at `POST /mcp` (`server/mcp/`): valuations
-against history and peers, price bars, "Chart says", any engine expression's readings, and any page's GET data.
+against history and peers, price bars, "Chart says", any engine expression's readings, pairs, screens, estimate
+revisions, the alert inbox, and any page's GET data.
 - On only with the site login. Its sign-in is a small OAuth server (`oauth.ts`): Claude registers itself, a signed-in
   person presses Allow on `/mcp/authorize` (behind the login), and the tokens are signed notes keyed like the session
   cookie, so a new password ends every connection. `data/mcp-grants.json` lists the connections
   (`GET /api/mcp/connections`, `POST /api/mcp/connections/:id/revoke`).
 - Its open paths (`MCP_OPEN_PATHS`: `/mcp`, `/mcp/register`, `/mcp/token`, `/mcp/revoke`, two `/.well-known/` documents)
   pass the gate through `installAuth`'s `openPaths` and check their own callers.
-- Every tool (`tools.ts`) only reads, and asks this server's own API over loopback with `internalHeaders()`: a new tool
-  wraps a route, it doesn't read the data files or compute an indicator. One that changes something needs a scope of
-  its own and a line on the consent page.
+- Every tool (`tools.ts`) asks this server's own API over loopback with `internalHeaders()` (the alert section's
+  actions through `/api/sa`, `sa()`): a new tool wraps a route or an action, it doesn't read the data files or compute
+  an indicator. All read but `create_alerts`, which a connection has only when the box on the consent page was ticked
+  (`viz:write`); another tool that changes something goes behind that scope, or one of its own, with a line on the page.
+- Pairs (`pair_readings`) and screens (`screen`) are the alert engine's, so they need the alert stack. A long run goes
+  through `start_job` / `job_status` / `job_result` (`jobs.ts`, in memory: a deploy forgets them).
 - Tests: `npx tsx --tsconfig tsconfig.json --test scripts/mcp.test.ts`.
 
 ## Valuations between workbook uploads

@@ -284,6 +284,16 @@ shared list for portfolios and baskets". This is the plan only: nothing in it is
 
 ### L1. One list in viz
 
+**As built (2026-12-24).**
+- `shared/lists.ts` has the shape; `server/lists/index.ts` has the file (written whole, through a file beside it) and
+  both routes.
+- `GET /api/lists` gives each list with `symbols` (members, pair legs, "inAlertApp of of"). When the alert app doesn't
+  answer it gives `symbols: null` and `symbolsError`. `?symbols=0` skips the symbols.
+- `POST /api/lists` checks the list fields, `POST /api/lists/:id/delete` deletes a list.
+- A list's Discord switch is off unless set.
+- `SetListWebhook` goes with the copy (L2), where the webhook is kept. The Book's three lists are made there too, from
+  the pref.
+
 - **Its shape.** `shared/lists.ts`: a saved list is today's basket, plus:
   - `pairs: {a, b}[]`, keeping the leg order;
   - `alerts: { enabled }`;
