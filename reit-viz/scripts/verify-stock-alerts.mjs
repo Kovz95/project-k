@@ -395,7 +395,8 @@ const PAGES = [
     name: "Lists",
     vizOnly: true,
     root: '[data-testid="lists-page"]',
-    ready: (t) => /Long\/Short Book/.test(t) && /in the alert app|alert symbols unknown/.test(t) && /Lists that look the same/.test(t) && /The alert app's portfolios/.test(t),
+    // innerText: the index's group titles are upper-cased by CSS, so "Long/Short Book" reads in any case.
+    ready: (t) => /Long\/Short Book/i.test(t) && /in the alert app|alert symbols unknown/.test(t) && /Lists that look the same/.test(t) && /The alert app's portfolios/.test(t),
     settle: 2000,
     steps: [
       {
@@ -1495,7 +1496,7 @@ try {
       if (scanned) {
         try {
           await seq(
-            clickText('button[role="combobox"]', "Filters & portfolio"),
+            clickText('button[role="combobox"]', "Filters & list"),
             clickText('[role="option"]', "Specific symbols"),
             typeInto('textarea[placeholder^="…or paste symbols"]', scanSyms.join(", ")),
           )(page);
