@@ -70,6 +70,16 @@ These pages compute in the browser or its workers, so there is no route to wrap:
 - **Research's optimizers and Evaluate modes** (27 registry entries: 16 with Optimize, 20 with Evaluate, 22 with
   Screen). A server-side runner, as Daily Ranks, Direction Ranks and the Nightly Screens workers run client code,
   then a tool per mode. Page by page, most used first.
+  - **The runner is there (2026-12-25):** `server/alerts/research.ts` holds a run per page (`RESEARCH`), run in the
+    Nightly Screens' worker through a try (`POST /api/alerts/try { screenId: "research-…", spec }`), which answers
+    the page's rows as `data` in place of hits. One at a time, never beside a nightly run, nothing stored.
+  - **MA Cross, Optimize: done (2026-12-25), `ma_cross`.** The page's settings are a module
+    (`client/src/lib/maCrossDefaults.ts`) the page and the tool both read; the run is the page's
+    (`runMaCrossItem`, `runMaSweep`). Signals: crossover and price cross, on names. Not yet: the page's other
+    signals (slope, combo, triple, indicator), pairs, a metric as the input series, its Evaluate and Screen modes.
+  - **A page joins by** moving its settings' defaults into a pure module its component reads, adding its run to
+    `RESEARCH` (rows slimmed in the worker), and a tool that builds the spec from those defaults.
+  - Next in the Research hub's order: the Oscillator and RSI Regime optimizers, which share MA Cross's shape.
 - **`run_screen`**: any of the Nightly Screens' roughly 40 adapters run once on demand. **Done (2026-12-25) for a
   saved screen and for the Trend Template on names given:** `POST /api/alerts/:id/try` and `POST /api/alerts/try`
   run an adapter in the screens' worker and store nothing (`server/alerts/tryRun.ts`). The other kinds run once
@@ -126,4 +136,6 @@ on their pages. A tool for one would first need the page's builder moved into a 
    `normalizeSpec` are in `shared/macroRegimes.ts`. Nothing is left in §2. Two regimes crossed (`spec2`), the
    walk-forward check of the regime rank and the sensitivity grid aren't in the tool.
 8. **Done (2026-12-25):** the pause for one alert (§4), engine, page and tool.
-9. Next: the Research runner page by page, which also gives `run_screen` its other kinds.
+9. **Done (2026-12-25):** the Research runner and its first page, `ma_cross` (§4).
+10. Next: the other Research pages one by one (§4 says how a page joins), which also gives `run_screen` its other
+    kinds.

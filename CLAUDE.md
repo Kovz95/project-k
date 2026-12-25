@@ -569,7 +569,7 @@ against history and peers, price bars, "Chart says", any engine expression's rea
 group screened), screens, what a set of tests did before, estimate revisions, the alert inbox, Daily and Direction Ranks,
 Signal Performance, Breadth, earnings, dividends, fundamentals, short interest, the Book and the saved lists, a pair or a
 formula on any stored series, a name against its peers, metrics across names, a group's forward returns, a sort on a metric backtested, seasonality,
-returns around events, macro series, returns by macro regime, rate sensitivity, RS ratings, liquidity, a saved list as an index, what the Nightly
+returns around events, macro series, returns by macro regime, the MA Crossover optimizer's backtest, rate sensitivity, RS ratings, liquidity, a saved list as an index, what the Nightly
 Screens found, which alerts fired and whether the checker ran, the Setups log, Weekly Ranks against the models, the HARSI
 setup, tags, the alert database's listings, the data's health, and any page's GET data. What is still to add, page by page: `reit-viz/docs/mcp-tools-sweep-plan.md`.
 - On only with the site login. Its sign-in is a small OAuth server (`oauth.ts`): Claude registers itself, a signed-in
@@ -613,6 +613,11 @@ setup, tags, the alert database's listings, the data's health, and any page's GE
   log, Vs models): a write, because a Nightly Screens run posts to the Inbox. `run_screen` is a read: it tries one
   screen (a saved one, or the Trend Template on names given) and nothing is stored or posted. A spec it builds is
   the page's own (`TREND_TEMPLATE_DEFAULTS`); another kind needs its page's spec builder as a pure module first.
+- **Research pages** compute in the browser, so a tool on one runs the page's own code in the Nightly Screens'
+  worker: its run goes in `server/alerts/research.ts` (`RESEARCH`, kinds named `research-…`), reached through a try
+  (`POST /api/alerts/try`), which answers its rows as `data`. The spec is built from the page's defaults, a pure
+  module the page's own state reads too (`client/src/lib/maCrossDefaults.ts` for `ma_cross`, the first). Tests:
+  `research-run` (the real engine) and `mcp.test.ts`.
 - Pairs (`pair_readings`) and screens (`screen`) are the alert engine's, so they need the alert stack. A long run goes
   through `start_job` / `job_status` / `job_result` (`jobs.ts`, in memory: a deploy forgets them).
 - Tests: `npx tsx --tsconfig tsconfig.json --test scripts/mcp.test.ts`.

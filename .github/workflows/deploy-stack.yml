@@ -118,6 +118,7 @@ jobs:
           set -e
           npx tsx scripts/auth.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/mcp.test.ts
+          npx tsx --tsconfig tsconfig.json --test scripts/research-run.test.ts
           npx tsx scripts/old-site-redirects.test.ts
           npx tsx --test scripts/stock-alerts-crosslinks.test.ts
           npx tsx --test scripts/condition-bridge.test.ts

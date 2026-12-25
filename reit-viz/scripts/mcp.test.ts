@@ -9,6 +9,8 @@ import { TryRuns, TRY_KEPT_MS, tryKey, type TryOutcome } from "../server/alerts/
 import { REGIME_PRESETS, normalizeSpec } from "../shared/macroRegimes";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import { MA_CROSS_DEFAULTS, MA_TYPES } from "../client/src/lib/maCrossDefaults";
+import { FORWARD_HORIZONS } from "../client/src/lib/forwardReturns";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -1068,7 +1070,7 @@ test("an MCP client lists the tools, every one read-only", async () => {
     "alert_history", "alert_inbox", "alert_monitoring", "api_get", "basket_index", "book", "breadth", "chart_says", "cohort_backtest", "condition_history",
     "daily_ranks", "data_health", "direction_ranks", "dividends", "earnings_calendar", "earnings_history", "estimate_revisions", "event_returns", "formula_series",
     "fundamentals", "harsi_setup", "indicator_readings", "job_result", "job_status", "liquidity", "list_alerts", "list_indicators", "list_metrics", "list_names",
-    "list_nightly_scans", "listings", "macro_regimes", "macro_series", "metric_cross_section", "metric_history", "metric_pair", "nightly_hits", "pair_readings", "pairs_screen",
+    "list_nightly_scans", "listings", "ma_cross", "macro_regimes", "macro_series", "metric_cross_section", "metric_history", "metric_pair", "nightly_hits", "pair_readings", "pairs_screen",
     "performance", "price_bars", "quintile_backtest", "relative_value", "rs_ratings", "run_screen", "saved_lists", "screen", "search_symbols", "seasonality", "setups_log",
     "short_interest", "signal_performance", "start_job", "tags", "valuation_snapshot", "vs_models", "yield_sensitivity",
   ], "none of the tools that change something: this connection reads only");
@@ -2605,6 +2607,99 @@ test("run_screen: a saved nightly screen run now, everything that passes, nothin
   const near = site.tryPosts[1] as { spec: Record<string, any> };
   assert.deepEqual([near.spec.targets.map((x: { ticker: string }) => x.ticker), near.spec.frame, near.spec.mode, near.spec.params], [site.baskets[0].tickers, "weekly", "near", { aboveLowPct: 30, withinHighPct: 25, rsMin: 80, slopeMonths: 1 }]);
   assert.match((await call({ kind: "trend_template", tickers: ["AAA"], params: { rsMin: 80 } })).error!, /rsMin|Unrecognized/i, "a threshold the page doesn't have is refused, not dropped");
+  await c.close();
+});
+
+test("ma_cross: the MA Crossover optimizer run on names, the page's own settings, its rows in percent", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "ma_cross", arguments: args }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  const H = FORWARD_HORIZONS.map((h) => h.label);
+  const each = (v: number[]) => Object.fromEntries(H.map((h, i) => [h, v[i]]));
+  // A side as server/alerts/research.ts answers it: fractions, one a horizon.
+  const side = (cat: string, label: string, signals: number, score: number, best: string | null, up: boolean) => ({
+    side: cat, label, signals, score, bestHorizon: best,
+    summary: {
+      count: signals, hitRate: each([0.1, 0.2, 0.4, 0.55, 0.625, 0.75]), avgReturn: each((up ? [1, 2, 3, 4, 5, 6] : [-1, -2, -3, -4, -5, -6]).map((v) => v * 0.0123456)),
+      medianReturn: each([0.004, 0.008, 0.012, 0.016, 0.02, 0.024]), winRate: each([0.5, 0.52, 0.6, 0.61, 0.7, 0.72]),
+      avgPeak: each([0.02, 0.03, 0.05, 0.07, 0.09, 0.14]), avgTrough: each([-0.01, -0.02, -0.03, -0.04, -0.05, -0.06]),
+    },
+  });
+  const data = { asked: 3, rows: [
+    { ticker: "AAA", swept: 8, bestCategory: "Golden Cross", bestScore: 71.236, bars: 1801, from: "2020-01-31", to: "2026-12-24", configs: [
+      { label: "SMA 50/200", config: {}, best: "Golden Cross", score: 71.236, now: "Golden Cross (active)", nowDetail: null,
+        sides: [side("golden_cross", "Golden Cross", 8, 71.236, "3M", true), side("death_cross", "Death Cross", 0, 0, null, false)] },
+    ] },
+    { ticker: "GLOB", none: true },
+    { ticker: "BBB", swept: 8, bestCategory: "Death Cross", bestScore: 40, bars: 1801, from: "2020-01-31", to: "2026-12-24", configs: [] },
+  ] };
+  assert.match((await call({})).error!, /give tickers or a saved list, one of the two/);
+  assert.match((await call({ tickers: ["AAA"], list: "My Office" })).error!, /one of the two/);
+  assert.match((await call({ tickers: ["AAA"], signal: "slope" })).error!, /signal/i, "a signal the tool doesn't run is refused");
+  assert.match((await call({ tickers: ["AAA"], period: "ytd" })).error!, /period/i);
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 2600, data };
+  const got = (await call({ tickers: ["aaa", "GLOB", "bbb", "AAA"] })).data;
+  // What the site was asked: the page's run settings (pages/MACrossoverOptimizer.tsx runOptimizer), each one the page's default.
+  const D = MA_CROSS_DEFAULTS;
+  const post = site.tryPosts[0] as { screenId: string; fresh: boolean; spec: { list: Record<string, any>[]; settings: Record<string, unknown>; datePreset: string; top: number } };
+  assert.deepEqual([post.screenId, post.fresh, post.spec.datePreset, post.spec.top], ["research-ma-cross", false, D.datePreset, 3]);
+  assert.deepEqual(post.spec.settings, {
+    mode: "basket", pairTickerA: "", pairTickerB: "", timeframeMode: "daily", frequency: D.frequency, returnBasis: D.returnBasis, peerLevel: D.peerLevel, scopeTypes: [...MA_TYPES],
+    signalType: D.signalType, signalFamily: D.signalFamily, framaFC: D.framaFC, framaSC: D.framaSC, t3Vf: D.t3Vf, almaOffset: D.almaOffset, almaSigma: D.almaSigma,
+    slopeLookback: D.slopeLookback, indicatorSource: D.indicatorSource, indicatorSourcePeriod: D.indicatorSourcePeriod, maType: D.maType, legA: D.legA, legB: D.legB,
+    returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: D.targetReturn, minHold: D.minHold,
+  });
+  // Every setting the run reads is sent: lib/maCrossEngine MaCrossRunSettings, less the two the worker completes.
+  const runSettings = /export interface MaCrossRunSettings \{([^}]+)\}/.exec(fs.readFileSync("client/src/lib/maCrossEngine.ts", "utf8"))![1];
+  assert.deepEqual(Object.keys(post.spec.settings).sort(), [...runSettings.matchAll(/(\w+):/g)].map((m) => m[1]).filter((k) => k !== "dateRange" && k !== "inputSelection").sort());
+  // The names as the page's run list has them: a workbook name whole (the relative basis reads its classification), any other by its symbol.
+  assert.deepEqual(post.spec.list.map((m) => [m.ticker, m.name, m.subindustry ?? null]), [["AAA", "Alpha Realty", "Office REITs"], ["GLOB", "GLOB", null], ["BBB", "Beta Office Trust", "Office REITs"]]);
+  assert.deepEqual(got, {
+    asked: { names: 3, signal: "crossover", ma_types: "all", frequency: "daily", period: "10y", target_return_pct: 5, min_hold_bars: 0, basis: "absolute" },
+    data_to: "2026-12-24", seconds: 3,
+    rows: [
+      { ticker: "AAA", bars: 1801, from: "2020-01-31", to: "2026-12-24", configurations_swept: 8, best: [{ configuration: "SMA 50/200", score: 71.2, now: "Golden Cross (active)", sides: [
+        { side: "Golden Cross", signals: 8, score: 71.2, best_horizon: "3M", reached_target_pct: 62.5, average_return_pct: 6.173, median_return_pct: 2, went_its_way_pct: 70 },
+        { side: "Death Cross", signals: 0, score: 0 },
+      ] }] },
+      { ticker: "BBB", bars: 1801, from: "2020-01-31", to: "2026-12-24", configurations_swept: 8, best: [] },
+    ],
+    too_little_history: ["GLOB"],
+    caution: "the best of many configurations on one name's own past: a score on few signals is an anecdote",
+  });
+  assert.equal(site.runs.length, 0, "nothing was run as a screen or stored");
+  // What was asked reaches the run; the rest stays the page's.
+  const wide = (await call({ list: "My Office", signal: "price_cross", ma_types: "EMA", frequency: "weekly", period: "all", target_return_pct: 12.5, min_hold_bars: 10, basis: "relative", top: 1, horizons: true })).data;
+  const p2 = site.tryPosts[1] as typeof post;
+  assert.deepEqual([p2.spec.list.map((m) => m.ticker), p2.spec.datePreset, p2.spec.top], [site.baskets[0].tickers, "all", 1]);
+  assert.deepEqual(
+    [p2.spec.settings.signalType, p2.spec.settings.scopeTypes, p2.spec.settings.frequency, p2.spec.settings.timeframeMode, p2.spec.settings.targetReturn, p2.spec.settings.minHold, p2.spec.settings.returnBasis, p2.spec.settings.peerLevel],
+    ["price_cross", ["EMA"], "weekly", "weekly", 0.125, 10, "relative", D.peerLevel]);
+  assert.equal(D.maScope, "all", "the page sweeps every type unless told one");
+  assert.deepEqual(wide.rows[0].best[0].sides[0].horizons["6M"], { reached_target_pct: 75, average_return_pct: 7.407, median_return_pct: 2.4, went_its_way_pct: 72, average_high_pct: 14, average_low_pct: -6 });
+  assert.deepEqual(Object.keys(wide.rows[0].best[0].sides[0].horizons), H);
+  assert.equal(wide.rows[0].best[0].sides[1].horizons, undefined, "a side with no signals has no statistics");
+  // A run that outlasts the call, one cut short, and one that failed.
+  let open!: () => void;
+  site.tryGate = new Promise<void>((r) => { open = r; });
+  const waiting = (await call({ tickers: ["AAA"], fresh: true })).data;
+  assert.deepEqual([waiting.running, waiting.asked.names, waiting.rows], [true, 1, undefined]);
+  assert.match(waiting.note, /call ma_cross again with the same arguments/);
+  site.tryOutcome = { ok: true, ms: 500_000, data: { asked: 1, rows: [] }, resumeAt: 0, note: "covered 0 of 1 names" };
+  open();
+  site.tryGate = null;
+  await tryRuns.busy();
+  const cut = (await call({ tickers: ["AAA"] })).data;
+  assert.deepEqual([cut.partial, cut.note, cut.rows, cut.seconds], [true, "covered 0 of 1 names", [], 500]);
+  site.tryOutcome = { ok: false, ms: 600_000, error: "timed out after 10 min" };
+  assert.match((await call({ tickers: ["AAA"], fresh: true })).error!, /the run failed after 600 s: timed out after 10 min/);
+  site.tryOutcome = { ok: true, ms: 1, hits: [] };
   await c.close();
 });
 

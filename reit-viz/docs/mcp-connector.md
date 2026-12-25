@@ -115,6 +115,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `nightly_hits` | `/api/alerts/hits`, `/api/alerts` | what the Nightly Screens found, run by run, with the Inbox's own filters; marks nothing read |
 | `macro_regimes` | `/api/performance/regimes` | names' returns in each state of a macro regime (a page preset, or a driver read by direction, level or percentile), today's state, luck, what followed a state's start |
 | `run_screen` | `/api/alerts`, `POST /api/alerts/:id/try`, `POST /api/alerts/try`, `GET /api/alerts/try/:key` | one screen run now by its page's code, everything that passes; saves and posts nothing |
+| `ma_cross` | `POST /api/alerts/try` (`research-ma-cross`), `GET /api/alerts/try/:key` | the MA Crossover optimizer run on names: each name's best configurations and what followed their signals |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
 | `alert_history` | `audit-actions.getDashboardStatsFromServer`, `getTriggerCountByDayFromServer`, `getAlertHistory`, `alert-actions.getTopTriggeredAlerts`, `alert-history-actions.getTriggerHistoryByTicker` | the dashboard's counts and fires a day, a stock's fires, an alert's checks |
 | `alert_monitoring` | `scheduler-actions.getSchedulerStatus`, `getExchangeSchedule`, `audit-actions.getPerformanceMetrics`, `getFailedPriceData`, `getAuditLog` | whether the checker ran: the scheduler's state, the checks and their errors, the alerts whose prices failed, each exchange's last run |
@@ -254,6 +255,21 @@ With `viz:write`:
   here is the one the page would draw. Without names it lists the presets and drivers and asks the site nothing.
   The route answers every workbook name; the tool keeps the names asked for and only the states that can occur.
   Not in it: two regimes crossed, the walk-forward check of the rank, the sensitivity grid.
+- **`ma_cross`** (2026-12-25) is the first Research page run for the connector. Research's optimizers compute in
+  the browser, so there was no route: `server/alerts/research.ts` runs a page's own per-name code in the Nightly
+  Screens' worker, through a try (below), and the try answers the page's rows (`data`) in place of hits.
+  - The spec is the page's run settings: `client/src/lib/maCrossDefaults.ts`, which the page's own state reads
+    too, with what was asked (signal, types, frequency, period, target, minimum hold, basis). Unasked, it sweeps every
+    MA type, as the page does: about a thousand configurations a name, a second or two each. `mcp.test.ts` holds
+    it to those defaults and to every field `MaCrossRunSettings` reads; `research-run.test.ts` runs it on the real
+    engine.
+  - The worker slims each row as the page does before keeping a run: the best configurations, both sides, six
+    statistics a horizon, no per-signal profiles and no price arrays. The tool turns fractions into percent.
+  - A cross down is a sell signal: its target is a fall, its "went its way" counts falls, and its returns stay the
+    price's own (negative when it worked).
+  - `period` is the page's preset. The page counts a preset's trading days (2,520 for 10Y) back as calendar days,
+    so 10Y reads about 6.9 years; the tool says so and answers the dates read. Left as the page has it.
+  - A research run can't be saved as a Nightly Screen (`POST /api/alerts` refuses a `research-` kind).
 - **`run_screen`** (2026-12-25) is a read: a try (`server/alerts/tryRun.ts`) runs one adapter in the Nightly
   Screens' own worker and stores nothing: no run row, no hit, no "seen" key, no Inbox card, so a nightly run's
   "new since last time" is what it would have been.
