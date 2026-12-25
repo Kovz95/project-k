@@ -77,9 +77,10 @@ These pages compute in the browser or its workers, so there is no route to wrap:
 - **Found while building batch 2** (the route is there, but doesn't answer what its page shows):
   - *The relative-value verdict* (Attractive / Neutral / Expensive). **Done (2026-12-25):** the maths moved to
     `shared/rvVerdict.ts`, `/api/rv-verdict-batch` runs it, and `relative_value` takes `growth_metric`.
-  - *Returns around events.* `/api/performance/event-returns` reads `events.json` as a list of dates per name, but the
-    file holds `{ earnings: [...], ex_dividend: [...] }` per name, so every name answers zero events; the page reads
-    the events itself. The route needs to read the file's shape before a tool wraps it.
+  - *Returns around events.* **Done (2026-12-25):** `/api/performance/event-returns` runs the page's own kernel
+    (`fillEventStats`, windows in trading days) on the page's checked dates (`shared/reportedPrints`,
+    `shared/reportedExDates`), and `event_returns` wraps it. It had read `events.json` as a list of dates per name,
+    found none in the file's `{ earnings, ex_dividend }` shape, and answered zero events for every name.
   - *Sorting on a metric* (quintiles, IC). `/api/scatter-backtest` only samples; the page computes the statistics.
 - **Pausing one alert**: the alert engine has no pause (a column, the checker skipping it, a control on the Alerts
   page), then a tool.

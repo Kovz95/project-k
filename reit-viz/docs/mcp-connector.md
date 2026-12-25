@@ -104,6 +104,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `cohort_backtest` | `/api/cohort-backtest` | a group's forward returns from a start day beside the whole workbook's |
 | `formula_series` | `/api/formula` | one series + − × ÷ another or a number, the newest value against its own history |
 | `seasonality` | `/api/performance/monthly-seasonality`, `/api/performance/seasonal-patterns` | a name's months and its strongest recurring windows |
+| `event_returns` | `/api/performance/event-returns` | how a name moved around its earnings prints, ex-dividend dates or macro prints: average, median and share up per window |
 | `macro_series` | `/api/macro/catalog`, `/api/macro/series` | the macro catalog, or a series' newest value, standing and history |
 | `yield_sensitivity` | `/api/yc/curve-ranking`, `/api/yc/sector-heatmap`, `/api/yc/health` | each name's correlation with Treasury yields and the 10y–2y spread |
 | `rs_ratings` | `/api/rs-ratings` | the 1–99 relative-strength rating of names in the global universe |
@@ -221,6 +222,10 @@ With `viz:write`:
     `metricDisplayMult` and takes the cheap side from the metric's name (`isInverseValuation`, held to the pages'
     curated list). Always against the group's median, as the pages do.
   - `cohort_backtest` returns the route's log returns as percent and leaves its histograms out.
+  - `event_returns` answers the Event Lab's own table. The route runs the page's kernel (`fillEventStats`: windows in
+    trading days from the event day's close, the run-up windows for earnings only) on the dates the page uses: a
+    company's checked prints and ex-dividend dates (the workbook's list against FMP's history), macro dates from
+    `server/macro-events.json`. Daily bars, the names asked for only.
   - `seasonality` runs the window scan only when windows are asked for; a new set of window lengths is a new scan of
     the workbook, cached by the route.
   - `macro_series` asks `/api/macro/series`, which fetches a series the site hasn't cached yet, as the Macro Overlay
