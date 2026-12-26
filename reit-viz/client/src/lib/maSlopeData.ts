@@ -19,6 +19,7 @@ import { fetchIntradayBars, type IntradayBar } from "@/lib/fetchIntradayBars";
 import { splitPairSymbol as splitPairShared } from "@/lib/pairSymbol";
 import { fetchDailyAnySymbol, fetchDailyMetric, ratioOhlc, type DailySeriesInput } from "@/lib/mtfData";
 import { isPriceMetric } from "@shared/metricChange";
+import { SLOPE_HORIZONS } from "@/lib/maSlopeDefaults";
 import { alignMetricOnPrice, metricMaxStaleDays, metricWindowGate, type MetricPt } from "@/lib/metricOnPrice";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { barDay } from "@/lib/chartFrequency";
@@ -54,25 +55,8 @@ export const BARS_PER_YEAR: Record<SlopeFreq, number> = {
 };
 
 /** Forward horizons in BARS per frequency, with display labels. */
-export const SLOPE_HORIZONS: Record<SlopeFreq, Array<{ bars: number; label: string }>> = {
-  daily: [
-    { bars: 5, label: "1W" }, { bars: 10, label: "2W" }, { bars: 21, label: "1M" },
-    { bars: 42, label: "2M" }, { bars: 63, label: "3M" }, { bars: 126, label: "6M" },
-  ],
-  weekly: [
-    { bars: 1, label: "1W" }, { bars: 2, label: "2W" }, { bars: 4, label: "1M" },
-    { bars: 8, label: "2M" }, { bars: 13, label: "3M" }, { bars: 26, label: "6M" },
-  ],
-  monthly: [
-    { bars: 1, label: "1M" }, { bars: 2, label: "2M" }, { bars: 3, label: "3M" },
-    { bars: 6, label: "6M" }, { bars: 12, label: "1Y" },
-  ],
-  // 6.5 trading hours per day.
-  hourly: [
-    { bars: 7, label: "1D" }, { bars: 14, label: "2D" }, { bars: 33, label: "1W" },
-    { bars: 65, label: "2W" }, { bars: 130, label: "1M" },
-  ],
-};
+// The horizons live with the page's other settings (lib/maSlopeDefaults), which the connector reads too.
+export { SLOPE_HORIZONS };
 
 export function defaultPrimaryHorizon(freq: SlopeFreq): number {
   const hs = SLOPE_HORIZONS[freq];

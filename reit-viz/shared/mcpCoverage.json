@@ -445,7 +445,7 @@
  "research": {
   "macross": {"label": "MA Cross", "optimize": {"is": "tool", "tools": ["research_optimize"]}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
   "dualma": {"label": "DualMA Opt", "optimize": {"is": "tool", "tools": ["research_optimize"]}, "evaluate": {"is": "todo", "step": "B3"}},
-  "maslope": {"label": "MA Slope", "optimize": {"is": "todo", "step": "B1"}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
+  "maslope": {"label": "MA Slope", "optimize": {"is": "tool", "tools": ["research_optimize"]}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
   "trendtemplate": {"label": "Trend Template", "screen": {"is": "tool", "tools": ["run_screen"]}},
   "rsi": {"label": "RSI Regime", "optimize": {"is": "tool", "tools": ["research_optimize"]}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
   "oscillators": {"label": "Oscillators", "optimize": {"is": "tool", "tools": ["research_optimize"]}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},

@@ -24,6 +24,7 @@ import { HARSI_DEFAULTS } from "../client/src/lib/harsiDefaults";
 import { ZSCORE_DEFAULTS } from "../client/src/lib/zscoreDefaults";
 import { MOMENTUM_DEFAULTS } from "../client/src/lib/momentumDefaults";
 import { COMBO_DEFAULTS } from "../client/src/lib/comboDefaults";
+import { MA_SLOPE_DEFAULTS, MA_SLOPE_DET_DEFAULTS } from "../client/src/lib/maSlopeDefaults";
 import { OPTIMIZE } from "../server/mcp/researchTools";
 import { FORWARD_HORIZONS } from "../client/src/lib/forwardReturns";
 import http from "node:http";
@@ -4001,6 +4002,91 @@ test("research_optimize, Combo: the page's own run settings, each combination ag
   for (const [bad, why] of [[{ horizon: "1W" }, /combo's settings: horizon: /], [{ max_filters: 3 }, /combo's settings: max_filters: /], [{ rank_by: "sharpe" }, /combo's settings: rank_by: /], [{ grid: "deep" }, /combo's settings: no setting "grid"/]] as const) {
     assert.match((await call({ tickers: ["AAA"], ...bad })).error!, why);
   }
+  site.tryOutcome = { ok: true, ms: 1, hits: [] };
+  await c.close();
+});
+
+test("research_optimize, MA Slope: the page's own deep-dive settings, an event study's row, its holdout, and what it doesn't take", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "research_optimize", arguments: optimizeArgs("maslope", args) }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
+  const hz = (labels: string[]) => labels.map((horizon, i) => ({ horizon, count: 25 - i, mean: -1.60586 - i, median: -3.01929, pUp: 0.36, base: 0.117869 }));
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 9800, data: { asked: 2, rows: [
+    { ticker: "AAA", swept: 216, ranked: 142, bars: 3393, from: "2013-12-25", to: "2026-12-24", horizon: "1M", configs: [
+      { label: "KAMA 20", maType: "KAMA", period: 20, side: "down", edge: 2.36182, tStat: 1.60289, score: 1.67006, insufficient: false, rankN: 20, rankPUp: 0.35, rankMean: -2.29008, rankWindow: "train",
+        nUp: 24, nDown: 25, eventsPerYear: 3.66409, holdout: { splitDate: "2023-02-01", trainN: 20, hoN: 5, hoEdge: -1.38652, hoT: -0.384463, confirmed: false },
+        last: { direction: "down", date: "2026-01-23", barsSince: 240 }, horizons: hz(["1W", "2W", "1M", "2M", "3M", "6M"]) },
+      { label: "T3 250", maType: "T3", period: 250, side: "up", edge: 0.8, tStat: 0.4, score: null, insufficient: true, rankN: 4, rankPUp: 0.75, rankMean: 1.1, rankWindow: "full",
+        nUp: 4, nDown: 5, eventsPerYear: 0.7, holdout: null, last: null, horizons: hz(["1W", "2W", "1M", "2M", "3M", "6M"]) },
+    ] },
+    { ticker: "GLOB", none: true, why: "no price data" },
+  ] } };
+  const got = (await call({ tickers: ["aaa", "GLOB"], top: 2 })).data;
+  const D = MA_SLOPE_DEFAULTS;
+  const post = site.tryPosts[0] as Post;
+  assert.deepEqual([post.screenId, post.spec.freq, post.spec.metric, post.spec.primaryH, post.spec.top, post.spec.datePreset], ["research-ma-slope", D.freq, "close", 21, 2, undefined]);
+  // "all" and "default" are the page's own empty lists, which its grid rule reads as every type and its default lengths.
+  assert.deepEqual(post.spec.settings, { ddTypes: [], ddPeriods: [], det: { ...MA_SLOPE_DET_DEFAULTS }, minEvents: D.minEvents, holdoutPct: D.holdoutPct });
+  // The settings a run is sent are what the page's grid rule takes, and the detection settings the engine's own.
+  const grid = /export function deepDiveGrid\(\s+settings: \{([^}]+\{[^}]+\}[^}]*|[^}]+)\}/.exec(fs.readFileSync("client/src/lib/maSlopeSweep.ts", "utf8"))![1];
+  assert.deepEqual(Object.keys(post.spec.settings).sort(), [...grid.matchAll(/(\w+): /g)].map((m) => m[1]).sort());
+  const params = /export interface MaSlopeParams \{([\s\S]+?)\n\}/.exec(fs.readFileSync("client/src/lib/maSlope.ts", "utf8"))![1].replace(/\/\*\*[\s\S]*?\*\//g, "");
+  assert.deepEqual(Object.keys(post.spec.settings.det).sort(), [...params.matchAll(/^\s+(\w+): /gm)].map((m) => m[1]).filter((f) => f !== "maType" && f !== "period").sort());
+  const worker = fs.readFileSync("server/alerts/research.ts", "utf8");
+  assert.match(worker, /sw\.runDeepDiveSweep\(\{ data, \.\.\.sw\.deepDiveGrid\(spec\.settings, primaryH\) \}\)/, "the worker asks the page's grid rule");
+  assert.deepEqual(got, {
+    asked: { page: "maslope", names: 2, frequency: "daily", metric: "close", ma_types: "all", periods: "default", horizon: "1M", min_events: 10, holdout_pct: 30,
+      slope_lookback: 3, measure: "diff", normalization: "ma", threshold_mode: "mad", threshold_k: 0.3, confirm_bars: 1, min_bars_between: 5, curvature: true, trend_filter: "off" },
+    data_to: "2026-12-24", seconds: 10,
+    rows: [{
+      ticker: "AAA", bars: 3393, from: "2013-12-25", to: "2026-12-24", configurations_swept: 216, horizon: "1M", configurations_ranked: 142,
+      best: [
+        { configuration: "KAMA 20", turn: "down", reads: "sell", score: 1.67, turns: 20, edge_points: 2.36, t: 1.6, mean_return_pct: -2.29, went_up_pct: 35, read_on: "the bars before the holdout",
+          holdout: { from: "2023-02-01", turns: 5, edge_points: -1.39, t: -0.384, held: false }, up_turns: 24, down_turns: 25, turns_a_year: 3.66,
+          last_turn: { direction: "down", date: "2026-01-23", bars_ago: 240 } },
+        { configuration: "T3 250", turn: "up", reads: "buy", too_few_turns: true, turns: 4, edge_points: 0.8, t: 0.4, mean_return_pct: 1.1, went_up_pct: 75, read_on: "every bar", up_turns: 4, down_turns: 5, turns_a_year: 0.7 },
+      ],
+    }],
+    skipped: [{ ticker: "GLOB", why: "no price data" }],
+    caution: "the best of many configurations on one name's own past: trust an edge the holdout confirmed over one it didn't, and neither on a handful of turns",
+  });
+  // A holdout with too few turns to judge says so: it is not a "no".
+  site.tryOutcome = { ok: true, ms: 100, data: { asked: 1, rows: [{ ticker: "AAA", swept: 1, ranked: 1, bars: 3393, from: "2013-12-25", to: "2026-12-24", horizon: "1M", configs: [
+    { label: "EMA 50", maType: "EMA", period: 50, side: "up", edge: 1, tStat: 1, score: 1, insufficient: false, rankN: 12, rankPUp: 0.5, rankMean: 1, rankWindow: "train", nUp: 14, nDown: 14, eventsPerYear: 2,
+      holdout: { splitDate: "2023-02-01", trainN: 12, hoN: 2, hoEdge: 0.4, hoT: 0.2, confirmed: null }, last: null, horizons: hz(["1W", "2W", "1M", "2M", "3M", "6M"]) }] }] } };
+  assert.deepEqual((await call({ tickers: ["AAA"] })).data.rows[0].best[0].holdout, { from: "2023-02-01", turns: 2, edge_points: 0.4, t: 0.2, held: "too few turns to say" });
+  site.tryOutcome = { ok: true, ms: 9800, data: { asked: 1, rows: [{ ticker: "AAA", swept: 216, ranked: 142, bars: 3393, from: "2013-12-25", to: "2026-12-24", horizon: "1M", configs: [
+    { label: "KAMA 20", maType: "KAMA", period: 20, side: "down", edge: 2.36182, tStat: 1.60289, score: 1.67006, insufficient: false, rankN: 20, rankPUp: 0.35, rankMean: -2.29008, rankWindow: "train",
+      nUp: 24, nDown: 25, eventsPerYear: 3.66409, holdout: null, last: null, horizons: hz(["1W", "2W", "1M", "2M", "3M", "6M"]) }] }] } };
+  // Every horizon, for the side read, over the whole history.
+  const wide = (await call({ tickers: ["AAA"], horizons: true })).data.rows[0].best[0];
+  assert.deepEqual([Object.keys(wide.horizons), wide.horizons["1M"]], [["1W", "2W", "1M", "2M", "3M", "6M"], { turns: 23, mean_return_pct: -3.61, median_return_pct: -3.02, went_up_pct: 36, every_bar_mean_pct: 0.118 }]);
+  // What was asked reaches the run, in the page's units; a horizon is the bar size's own.
+  site.tryPosts.length = 0;
+  await call({ list: "My Office", frequency: "weekly", metric: "P/FFO LTM", ma_types: "ema, kama", periods: "20,50, 200", horizon: "3m", min_events: 5, holdout_pct: 0, slope_lookback: 5, measure: "regress", normalization: "atr",
+    threshold_mode: "tstat", t_crit: 2.5, confirm_bars: 2, min_bars_between: 10, curvature: false, trend_filter: "counter" });
+  const p2 = site.tryPosts[0] as Post;
+  assert.deepEqual([p2.spec.freq, p2.spec.metric, p2.spec.primaryH], ["weekly", "P/FFO LTM", 13]);
+  assert.deepEqual(p2.spec.settings, { ddTypes: ["EMA", "KAMA"], ddPeriods: [20, 50, 200], minEvents: 5, holdoutPct: 0,
+    det: { slopeLookback: 5, measure: "regress", normalization: "atr", thresholdMode: "tstat", thresholdK: MA_SLOPE_DET_DEFAULTS.thresholdK, tCrit: 2.5, confirmBars: 2, minBarsBetween: 10, detectCurvature: false, trendFilter: "counter" } });
+  await call({ tickers: ["AAA"], frequency: "monthly", horizon: "1Y" });
+  assert.equal((site.tryPosts[1] as Post).spec.primaryH, 12);
+  // What the page doesn't have isn't taken, and a setting that makes no sense is refused before anything runs.
+  const before = site.tryPosts.length;
+  for (const [bad, why] of [
+    [{ period: "5y" }, /maslope takes no period: the page has no date range/], [{ target_return_pct: 5 }, /maslope takes no target return: it is an event study/],
+    [{ horizon: "1Y" }, /maslope's settings: horizon: no "1Y" on daily bars \(1W, 2W, 1M, 2M, 3M, 6M\)/], [{ frequency: "monthly", horizon: "1W" }, /no "1W" on monthly bars/],
+    [{ ma_types: "EMA,VWMA" }, /maslope's settings: ma_types: no average type "VWMA"/], [{ periods: "20,abc" }, /maslope's settings: periods: "abc" is not a length/], [{ periods: "1" }, /periods: "1" is not a length from 2 to 400/],
+    [{ holdout_pct: 25 }, /maslope's settings: holdout_pct: one of 0, 20, 30, 40/], [{ measure: "ols" }, /maslope's settings: measure: /], [{ grid: "deep" }, /maslope's settings: no setting "grid"/],
+  ] as const) assert.match((await call({ tickers: ["AAA"], ...bad })).error!, why);
+  assert.equal(site.tryPosts.length, before, "nothing reached the worker");
   site.tryOutcome = { ok: true, ms: 1, hits: [] };
   await c.close();
 });

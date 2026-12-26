@@ -18,6 +18,7 @@
 // event is stamped at the confirmation bar — the bar you could have acted on.
 
 import type { MaType } from "@/lib/maEngine";
+import { MA_SLOPE_DET_DEFAULTS } from "@/lib/maSlopeDefaults";
 
 export type SlopeMeasure = "diff" | "regress" | "kalman";
 export type SlopeNormalization = "ma" | "atr";
@@ -84,20 +85,7 @@ export interface MaSlopeSeries {
 }
 
 export function defaultMaSlopeParams(maType: MaType = "EMA", period = 50): MaSlopeParams {
-  return {
-    maType,
-    period,
-    slopeLookback: 3,
-    measure: "diff",
-    normalization: "ma",
-    thresholdMode: "mad",
-    thresholdK: 0.3,
-    tCrit: 2,
-    confirmBars: 1,
-    minBarsBetween: 5,
-    detectCurvature: true,
-    trendFilter: "off",
-  };
+  return { maType, period, ...MA_SLOPE_DET_DEFAULTS };
 }
 
 export function configKey(p: MaSlopeParams, freq: SlopeFreq): string {
