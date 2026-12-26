@@ -22,7 +22,7 @@ import {
   isBasketTicker,
   RANK_BY_OPTIONS,
 } from "@/lib/forwardReturns";
-import { createDateRange, filterByDateRange } from "@/lib/optimizerInputSeries";
+import { filterByDateRange } from "@/lib/optimizerInputSeries";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import { useUniverse } from "@/lib/universeContext";
@@ -195,7 +195,9 @@ export default function TVAOptimizer() {
     });
   }, []);
   const [datePreset, setDatePreset] = useState(TVA_DEFAULTS.datePreset);
-  const [dateRange, setDateRange] = useState<{ start: string; end: string }>(() => (createDateRange as any)());
+  // The range of the preset the buttons show as picked. Until 2026-12-25 the page opened with 10Y lit and a range
+  // from 2000 to today (createDateRange's own default), so a first run read every bar there was until a preset was pressed.
+  const [dateRange, setDateRange] = useState<{ start: string; end: string }>(() => (createDateRangeFromPreset as any)(TVA_DEFAULTS.datePreset));
   const [targetReturn, setTargetReturn] = useState(TVA_DEFAULTS.targetReturn);
   const [includeRegime, setIncludeRegime] = useState(TVA_DEFAULTS.includeRegime);
   const [includeThreshold, setIncludeThreshold] = useState(TVA_DEFAULTS.includeThreshold);

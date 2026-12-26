@@ -13,7 +13,6 @@ import { useRunResultsState, slimOptimizerRows } from "@/lib/runResultsState";
 import { useBaskets } from "@/lib/useBaskets";
 import { getScoreWeights, createDateRangeFromPreset, pct, hitRateColor, pctSigned,
   profitFactorColor, RANK_BY_OPTIONS, DATE_PRESETS, summarizeSignals, pickBestByRankMode } from "@/lib/forwardReturns";
-import { createDateRange } from "@/lib/optimizerInputSeries";
 import { computeROC as rocComputeROC } from "@/lib/rocSignalDetect";
 import { clipArraysByDateRange as clipArraysByDateRangeFn } from "@/lib/clipArraysByDateRange";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -184,6 +183,9 @@ const SCREEN_FILTER_COLUMNS: FilterColumn<ScreenRow>[] = [
   { key: "avg", type: "num", label: optFilterLabel("avg"), get: (r) => (r.avg == null || !Number.isFinite(r.avg) ? null : r.avg) }, // kernel avg is already percent
 ];
 
+/** The preset the page opens on: its button is lit, and the range read is that preset's. */
+const OPEN_PRESET = "10y";
+
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 interface DateRange {
@@ -250,8 +252,10 @@ export default function ComboOptimizer() {
   const [minLift, setMinLift] = useState(0);
   const [minHold, setMinHold] = useState(1);
   const [topN, setTopN] = useState(10);
-  const [datePreset, setDatePreset] = useState("10y");
-  const [dateRange, setDateRange] = useState<DateRange>(() => (createDateRange as any)());
+  const [datePreset, setDatePreset] = useState(OPEN_PRESET);
+  // The range of the preset the buttons show as picked. Until 2026-12-25 the page opened with 10Y lit and a range
+  // from 2000 to today (createDateRange's own default), so a first run read every bar there was until a preset was pressed.
+  const [dateRange, setDateRange] = useState<DateRange>(() => createDateRangeFromPreset(OPEN_PRESET) as any);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState({ current: 0, total: 0 });
   const { results, setResults, persistResults, persistedSnapshot } = useRunResultsState<ComboResult>("combo:results", (r) => slimOptimizerRows(r as any[], { maxConfigs: 24 }) as ComboResult[]);
