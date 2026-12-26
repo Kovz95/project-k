@@ -34,6 +34,7 @@ import {
   type WorkbookValuationsOf,
 } from "@/stock-alerts/viz/valuation/valuation-forms";
 import { researchTools } from "./researchTools";
+import { groupRows } from "./perfGroup";
 
 // ─── What the tools are given ────────────────────────────────────────────────
 
@@ -857,7 +858,7 @@ export function buildTools(d: ToolDeps): ToolDef[] {
 
   tool("performance", {
     title: "Price performance",
-    description: "Each workbook name's price return over the site's standard periods, as its Performance page shows them, and over a custom range when `start` and `end` (YYYY-MM-DD) are given. Returns are in the page's own units.",
+    description: "Each name's price return over the site's standard periods, as its Performance page shows them, and over a custom range when `start` and `end` (YYYY-MM-DD) are given. Returns are in the page's own units. A name outside the workbook is read as the page's group table reads it, on its own trading days from the price store (`own_calendar`).",
     inputSchema: {
       tickers: z.array(z.string()).min(1).max(2000),
       start: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -869,10 +870,18 @@ export function buildTools(d: ToolDeps): ToolDef[] {
     const rows: Record<string, unknown>[] = need(await api.post("/api/batch-performance", { customStart: start, customEnd: end }), "performance")?.data ?? [];
     const mine = rows.filter((r) => asked.has(upper(String(r.ticker ?? ""))));
     const found = new Set(mine.map((r) => upper(String(r.ticker))));
+    // Names outside the workbook: the page's group table (POST /api/performance/group, view periods, its range).
+    const outside = [...asked].filter((t) => !found.has(t));
+    const group = outside.length ? await groupRows(api, "periods", outside, { start, end }) : { rows: [], missing: [] };
+    const shape = (r: Record<string, unknown>, own: boolean) => Object.fromEntries(Object.entries(r).flatMap(([k, v]) =>
+      (own && k === "yearsOfData" ? [] : typeof v === "number" ? [[k, round(v)]] : v === null ? [[k, null]] : [])));
+    const theirs = group.rows.filter((r) => outside.includes(upper(String(r.ticker ?? ""))));
+    const read = new Set(theirs.map((r) => upper(String(r.ticker))));
+    const notRead = outside.filter((t) => !read.has(t));
     return {
-      names: Object.fromEntries(mine.map((r) => [upper(String(r.ticker)), Object.fromEntries(Object.entries(r).flatMap(([k, v]) =>
-        (typeof v === "number" ? [[k, round(v)]] : v === null ? [[k, null]] : [])))])),
-      ...(found.size < asked.size ? { not_in_workbook: [...asked].filter((t) => !found.has(t)) } : {}),
+      names: Object.fromEntries([...mine.map((r) => [upper(String(r.ticker)), shape(r, false)]), ...theirs.map((r) => [upper(String(r.ticker)), shape(r, true)])]),
+      ...(read.size ? { own_calendar: [...read], own_calendar_reads: "outside the workbook: each on its own trading days from the price store, price return as the workbook's closes are" } : {}),
+      ...(notRead.length ? { not_read: notRead, not_read_why: "no closes in the price store, or the site didn't answer for them" } : {}),
     };
   }));
 

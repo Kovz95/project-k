@@ -35,6 +35,7 @@ import type { CourseCell, CourseStat } from "@shared/seasonalCourse";
 import { dayLabel, fifthDays, pathCourseCounts, pathShapeName, pathShapeSentence, pathTypicalWorst, yearWorked } from "@/lib/seasonalPathWords";
 import { verdictFor as courseVerdict } from "@/lib/courseStudyWords";
 import { SEASONAL_POOL, SEASONAL_SETTINGS_DEFAULTS } from "@/lib/seasonalSettings";
+import { groupRows } from "./perfGroup";
 import { sensIsOne, sensLuck, sensThin, sensValue, validateVerdict } from "@/lib/regimeChecks";
 import { Timeframe } from "../stockAlerts/gen/price/v1/price";
 import { decisionLabel, drawnOnLabel, lasting, unitsLabel, workbookPriceNames, type WorkbookPricesAnswer } from "@/lib/workbookPricesView";
@@ -1349,7 +1350,7 @@ export function siteReadTools(k: Kit): void {
     title: "Calendar patterns",
     description: [
       "A workbook name's calendar habits in its own price history: for each month the average and median return, the share of years it rose, and its average against its sub-industry peers that month; and its strongest recurring windows of the year, bullish and bearish (from, to, average and median return, the share of years it went that way, the years counted, t-statistic). The site's Seasonality pages.",
-      "Up to 10 names a call. `windows` is how many of each kind (0 = months only); `min_days` and `max_days` bound a window's length. A window found by searching the calendar describes the past: most don't repeat.",
+      "Up to 10 names a call; a name outside the workbook is read on its own trading days, as the page's group table reads it, without peers (`own_calendar`). `windows` is how many of each kind (0 = months only); `min_days` and `max_days` bound a window's length. A window found by searching the calendar describes the past: most don't repeat.",
       "`window` (`from` MM-DD, `days`, `side`): that window's path, as the path panel draws it: its shape, where the average move happens, time on the right side, the typical worst point, how this year stands today and how years like it finished, and each year. `course_study`: the out-of-sample check of the windows the page's scan picks, whether a window that starts badly still finishes the pattern's way more often than a random one.",
     ].join(" "),
     inputSchema: {
@@ -1375,6 +1376,17 @@ export function siteReadTools(k: Kit): void {
       ? need(await api.get(`/api/performance/seasonal-patterns?${query({ minYears: a.min_years, minDays: Math.min(a.min_days, a.max_days), maxDays: Math.max(a.min_days, a.max_days), top: a.windows })}`, wait), "the seasonal windows")
       : [];
     const byMonth = new Map(monthly.map((r) => [upper(String(r.ticker)), r])), byScan = new Map(scan.map((r) => [upper(String(r.ticker)), r]));
+    // Names outside the workbook: the page's group table (POST /api/performance/group), its months and, when asked,
+    // its windows on the same scan settings, each on the name's own trading days.
+    const outside = asked.filter((t) => !byMonth.has(t)), own = new Set<string>();
+    if (outside.length) {
+      const g = await groupRows(api, "monthly", outside, { touch: 3 });
+      for (const r of g.rows) if (r.yearsOfData) { byMonth.set(upper(String(r.ticker)), r); own.add(upper(String(r.ticker))); }
+      if (a.windows && own.size) {
+        const w = await groupRows(api, "seasonal", [...own], { minYears: a.min_years, minDays: Math.min(a.min_days, a.max_days), maxDays: Math.max(a.min_days, a.max_days), top: a.windows });
+        for (const r of w.rows) byScan.set(upper(String(r.ticker)), r);
+      }
+    }
     type Win = { startLabel: string; endLabel: string; calendarDays: number; avgReturn: number; medianReturn: number; winRate: number; years: number; tStat: number };
     const win = (w: Win) => ({ from: w.startLabel, to: w.endLabel, days: w.calendarDays, avg_pct: round(w.avgReturn, 4), median_pct: round(w.medianReturn, 4), went_that_way_pct: round(w.winRate, 3), years: w.years, t: round(w.tStat, 3) });
     const names: Record<string, unknown> = {}, missing: string[] = [];
@@ -1390,6 +1402,7 @@ export function siteReadTools(k: Kit): void {
     }
     return {
       names, ...(missing.length ? { no_price_history: missing } : {}),
+      ...(own.size ? { own_calendar: asked.filter((t) => own.has(t)), own_calendar_reads: "outside the workbook: each on its own trading days from the price store, with no `vs_peers_pct` (the peers are the workbook's sub-industries)" } : {}),
       reading: "`vs_peers_pct`: the month's average minus the same month's sub-industry average. A bearish window's `went_that_way_pct` is the share of years it fell",
       note: "calendar patterns describe the past; a window picked by searching every start and length is the best of many tries",
     };
