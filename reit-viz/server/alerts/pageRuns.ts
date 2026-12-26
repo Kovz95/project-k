@@ -2289,6 +2289,62 @@ const guidanceWalk: ResearchRun = async (spec) => {
   };
 };
 
+// ── Charts › Similar Setups panel: the panel's own code (lib/chartSimilarSetups; its choices lib/chartSimilarDefaults).
+// Today's six signals on a name (distance from its 50- and 200-bar averages, 1M and 3M return, 30-day volatility, RSI),
+// each z-scored against the name's own history; the past bars nearest them, and what followed: the matches' forward
+// 1M / 3M / 6M / 1Y against every candidate's (the base rates). On the chart's bar size: weekly and monthly charts
+// match on their completed weeks and months, daily and hourly ones on days.
+const chartSimilarSetups: ResearchRun = async (spec) => {
+  const [CD, CS, DS, TS, { holidayCalendarFor }] = await Promise.all([
+    import("@/lib/chartSimilarDefaults"), import("@/lib/chartSimilarSetups"), import("@/lib/dataService"), import("@/lib/useTableSort"),
+    import("@shared/usMarketCalendar"),
+  ]);
+  const ticker = upper(spec.ticker);
+  if (!ticker) throw new Error("ticker: the name on the chart");
+  const bars = spec.bars == null ? "daily" : String(spec.bars);
+  if (bars !== "daily" && bars !== "weekly" && bars !== "monthly") throw new Error("bars is daily, weekly or monthly (an hourly chart matches on days)");
+  const topN = spec.top_n == null ? CD.CHART_SIMILAR_DEFAULTS.topN : Number(spec.top_n);
+  if (!CD.SIMILAR_TOP_NS.includes(topN)) throw new Error(`top_n is ${CD.SIMILAR_TOP_NS.join(", ")} (the panel's N)`);
+  const ex = spec.exclude_last == null ? CD.SIMILAR_EXCLUDE.find((x) => x.days === CD.CHART_SIMILAR_DEFAULTS.excludeLast) : CD.SIMILAR_EXCLUDE.find((x) => x.label === String(spec.exclude_last));
+  if (!ex) throw new Error(`exclude_last is ${CD.SIMILAR_EXCLUDE.map((x) => x.label).join(", ")}`);
+  const signals = spec.signals == null ? [...CD.SIGNAL_KEYS] : [...new Set((spec.signals as unknown[]).map(String))];
+  const bad = signals.filter((k) => !(CD.SIGNAL_KEYS as string[]).includes(k));
+  if (bad.length) throw new Error(`signals are ${CD.SIGNAL_KEYS.join(", ")}: not ${bad.join(", ")}`);
+  if (!signals.length) throw new Error("signals: at least one");
+  const keys = ["date", "distance", "fwd1M", "fwd3M", "fwd6M", "fwd1Y", ...CD.SIGNAL_KEYS.map((k) => `z:${k}`)];
+  const sortBy = spec.sort_by == null ? null : String(spec.sort_by);
+  if (sortBy != null && !keys.includes(sortBy)) throw new Error(`sort_by is ${keys.join(", ")} (left out: nearest first)`);
+  const sortDir = spec.sort_dir == null ? "desc" : String(spec.sort_dir);
+  if (sortDir !== "asc" && sortDir !== "desc") throw new Error("sort_dir is asc or desc");
+  // The panel's own load: the name's bars on the date axis, as Charts hands them to it (choice A1).
+  const ohlc = (await DS.getOhlcData(ticker, { slim: true })).map((bar) => ({ time: bar.time, close: bar.close }));
+  if (!ohlc.length) throw new Error(`${ticker}: no bars`);
+  const SP = CS.SIM_PARAMS[bars];
+  const series = bars === "daily" ? ohlc : CS.periodBars(ohlc, bars, holidayCalendarFor(ticker));
+  const res = CS.computeSimilarSetups({ ticker, ohlc, topN, excludeLast: ex.days, enabledSignals: new Set(signals as import("@/lib/chartSimilarDefaults").SignalKey[]), simBars: bars });
+  if (!res) throw new Error(`${ticker}: no match. It needs at least ${SP.min} ${bars === "daily" ? "daily" : bars === "weekly" ? "completed weekly" : "completed monthly"} bars (it has ${series.length}) and every chosen signal readable on the last one`);
+  const fin = (v: number) => (Number.isFinite(v) ? six(v) : null);
+  const stats = (s: import("@/lib/chartSimilarSetups").ForwardStats | null) => s && {
+    median: fin(s.median), mean: fin(s.mean), p25: fin(s.p25), p75: fin(s.p75), n: s.n,
+    up_pct: fin(s.hitRateLong), down_pct: fin(s.hitRateShort), base_up_pct: fin(s.baseLong), base_down_pct: fin(s.baseShort), base_n: s.baseN,
+  };
+  const rows = sortBy ? TS.sortRowsBy(res.matches, (m, k) => CS.similarMatchValue(res, m, k), sortBy, sortDir as "asc" | "desc") : res.matches;
+  return {
+    ticker, as_of: series.at(-1)!.time, bars, exclude_last: ex.label, top_n: topN, candidates: res.total,
+    today: res.enabledList.map((k, i) => ({ signal: k, label: CD.SIGNAL_LABELS[k], z: fin(res.todayZ[i]) })),
+    forward: Object.fromEntries((["1M", "3M", "6M", "1Y"] as const).map((h, i) => [h, { bars: SP.fwd[i], ...(stats(res[`h${h}`]) ?? { n: 0 }) }])),
+    matches: rows.map((m) => ({
+      date: m.date, distance: fin(m.distance), z: Object.fromEntries(res.enabledList.map((k, i) => [k, fin(m.zVec[i])])),
+      fwd_1m_pct: fin(m.fwd1M), fwd_3m_pct: fin(m.fwd3M), fwd_6m_pct: fin(m.fwd6M), fwd_1y_pct: fin(m.fwd1Y),
+    })),
+    note: [
+      `Each signal is z-scored against ${ticker}'s own history; matches are the past ${bars === "daily" ? "days" : bars === "weekly" ? "weeks" : "months"} nearest today's z's (Euclidean distance),`,
+      `none from the last ${ex.label}. Forward returns are the close ${SP.fwd.join(" / ")} ${SP.unit} on; up_pct and down_pct are the matches',`,
+      "base_ the share of every candidate. What followed similar setups before, not a forecast.",
+    ].join(" "),
+  };
+};
+
 // ── Event Lab › Fundamental drivers (/fundamental-drivers): the page's own code (lib/driversRun; the kernel and loader
 // lib/fundamentalDrivers). Which reported KPI moves the stock, and which way: the print-day reaction (or a metric's change
 // across the print) regressed on each KPI's reading at every print, one row per KPI × measure, ranked as the page's
@@ -2723,4 +2779,5 @@ export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-pair-ratios": pairRatios,
   "research-guidance-walk": guidanceWalk,
   "research-fundamental-drivers": fundamentalDrivers,
+  "research-chart-similar-setups": chartSimilarSetups,
 };

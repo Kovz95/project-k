@@ -405,6 +405,16 @@ the two; Similar Setups and the Setups Screener, one search on two pages, in one
    and sort values into `lib/driversRun.ts`; and the table hook's sort into `sortRowsBy` (`lib/useTableSort.tsx`), as
    they stood. Run against the old code on every setting (1,920, with 46,080 labels) and 3,000 random tables (48,968
    rows, 832,456 cells, 114,000 sorts): the same each time. Not in it: the scatter and the print list's chart.
+23. **Charts' Similar Setups panel** (run `chart_similar_setups`, built 2026-12-26). The past bars of the name on the
+   chart most like today on the panel's six signals (distance from the 50- and 200-bar averages, 1M and 3M return,
+   30-day volatility, RSI-14), each z-scored against the name's own history: the nearest N (none from the last 3M to
+   2Y), their distance and z's, and their forward 1M / 3M / 6M / 1Y against every candidate's (the base rates), on
+   the chart's bar size (weekly and monthly on completed periods). It reads the name's bars on the date axis, as
+   Charts hands them to the panel (choice A1). The matching moved out of `components/ChartsSimilarSetupsPanel.tsx`
+   into `lib/chartSimilarSetups.ts`, its signals and choices into the pure `lib/chartSimilarDefaults.ts`, as they
+   stood. Run against the old panel on 120 random price histories (60 to 5,200 bars, frozen and zero closes) on every
+   bar size, N and exclusion with random signal sets (7,200 runs, 134,589 matches, 94,948 sorts): the same each time.
+   The Patterns panel, the other half of that line, is still to build.
 
 ### C. Read what is still unread
 
@@ -466,7 +476,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 238: 117 covered, 53 partly, 54 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 239: 118 covered, 53 partly, 54 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
 | Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
 | Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
@@ -493,7 +503,8 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | A view template (label and metric panes) | ☐ A1 |
 |  | The session as it stands saved as a named workspace; the saved workspaces | ☐ A1 |
 |  | Live quote and the session so far | ☐ C |
-|  | The Similar Setups and Patterns panels | ☐ B6 |
+|  | The Similar Setups panel: the past bars most like today, and what followed | ✅ `run_page`, `page_runs` |
+|  | The Patterns panel: the chart patterns found, and the most relevant | ☐ B6 |
 |  | Drawings, zoom, colours, layout grid, PNG and CSV | view only |
 
 ### Universe
