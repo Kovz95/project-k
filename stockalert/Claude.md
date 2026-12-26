@@ -191,6 +191,24 @@ row with the reason in `trigger_reason`.
 - Tests: `TestSkippedCheckSaysWhy` (`alert/skip_audit_test.go`), `TestAuditSkippedIntegration`
   (`apps/grpc/alert_service`, in `stockalert-ci.yml`), and viz's `mcp.test.ts`.
 
+**Once a day, or once a bar** (migration 035, `alerts.repeat_within_day`): an hourly alert can lift the once-a-day
+cap. It is then held to once a bar (`firedOnNewestBar`, `alert/checker.go`): skipped only when it last fired at or
+after the newest bar's close, so a second run on the same candle sends nothing twice (`alert.SkipAlreadyTriggeredBar`,
+a skipped check like the others). The bar's close is its open plus the bar length the newest opens show; a session's
+short last candle reads as a whole one, so a second run on that candle isn't caught, and a real fire is never skipped.
+- Read on hourly runs only: a daily, weekly or monthly run has one bar a day at most, so the cap stays there.
+- Default false: every alert made before, and every alert that doesn't ask, keeps the cap. `UpdateAlert` takes it with
+  presence, like `trigger_on_change`: an edit that doesn't send it keeps the stored choice.
+- With the cap lifted an alert on a level ("RSI over 70") fires on every hourly candle the level holds; with
+  `trigger_on_change` too, on each candle it becomes true.
+- viz: the "At most once a day" box on Add Alert and the edit page, shown for an hourly alert only and stored the other
+  way round (`reit-viz/client/src/stock-alerts/viz/once-a-day/`); MCP's `edit_alert` takes `once_a_day`, and
+  `list_alerts` says `once_a_day: false` on an alert that lifted it.
+- sqlc's output for the column (`database/generated`) was written by hand to what sqlc v1.30.0 writes (the workspace
+  that added it could not run sqlc): the next `sqlc generate` should change nothing there.
+- Tests: `TestFiredOnNewestBar` and `TestRepeatWithinDay` (`alert/repeat_within_day_test.go`),
+  `TestRepeatWithinDayIntegration` (`apps/grpc/alert_service`, in `stockalert-ci.yml`), and viz's `mcp.test.ts`.
+
 **Verifying gRPC directly** (Envoy has no server reflection — pass the proto):
 ```bash
 grpcurl -import-path proto -proto scheduler/v1/scheduler.proto \

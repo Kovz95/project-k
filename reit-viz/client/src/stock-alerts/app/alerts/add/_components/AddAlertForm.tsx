@@ -27,6 +27,8 @@ import {
 } from "@/stock-alerts/components/ui/select";
 import { Checkbox } from "@/stock-alerts/components/ui/checkbox";
 import { Label } from "@/stock-alerts/components/ui/label";
+import { OnceADayCheckbox } from "@/stock-alerts/viz/once-a-day/OnceADayCheckbox";
+import { repeatWithinDayFor } from "@/stock-alerts/viz/once-a-day/once-a-day";
 import { Badge } from "@/stock-alerts/components/ui/badge";
 import {
   AlertTickerSection,
@@ -82,6 +84,7 @@ import {
   addAlertCombinationLogicAtom,
   addAlertTimeframeAtom,
   addAlertTriggerOnChangeAtom,
+  addAlertOncePerDayAtom,
   addAlertEnableMixedTimeframeAtom,
   timeframeGroupsAtom,
   interGroupLogicAtom,
@@ -263,6 +266,7 @@ function CompactSettings() {
   const timeframe = useAtomValue(addAlertTimeframeAtom);
   const setTimeframe = useSetAtom(addAlertTimeframeAtom);
   const [triggerOnChange, setTriggerOnChange] = useAtom(addAlertTriggerOnChangeAtom);
+  const [oncePerDay, setOncePerDay] = useAtom(addAlertOncePerDayAtom);
   const exchanges = useAtomValue(addAlertExchangesAtom);
   const setExchanges = useSetAtom(addAlertExchangesAtom);
   const country = useAtomValue(addAlertCountryAtom);
@@ -426,6 +430,9 @@ function CompactSettings() {
           </p>
         </div>
       </div>
+
+      {/* At most once a day (alerts.repeat_within_day): an hourly alert's choice */}
+      <OnceADayCheckbox timeframe={timeframe} checked={oncePerDay} onChange={setOncePerDay} labelClassName="text-sm" />
 
       {/* Exchanges — grouped by region; options from the live universe, with
           the static list as a fallback while metadata loads. */}
@@ -904,6 +911,7 @@ export function AddAlertForm() {
       action: "",
       timeframe,
       triggerOnChange: store.get(addAlertTriggerOnChangeAtom),
+      repeatWithinDay: repeatWithinDayFor(timeframe, store.get(addAlertOncePerDayAtom)),
       exchange,
       country: country === "All" ? "" : country,
       ratio: isRatio ? "Yes" : "No",

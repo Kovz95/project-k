@@ -9,6 +9,7 @@ import { isAutoListId, normalizePair, type ListPair } from "@shared/lists";
 import { monthNumber, weekNumber } from "@shared/periodBars";
 import { MAIN_HORIZONS, verdictHorizon } from "@shared/signalStats";
 import { auditSkipReason } from "@shared/auditSkip";
+import { isHourlyTimeframe } from "@/stock-alerts/viz/once-a-day/once-a-day";
 import { cellValue, DASHBOARD_EDGE_DAYS, MIN_STOCK_FIRES, NAME_BREAKDOWN_MIN, STOCK_SORTS, breakdownEnough, statAt, stockRowsView, stockSortDesc, thinStocks } from "@/stock-alerts/viz/signals/signalViews";
 import type { BreakdownRow, DashboardSignals, LastSignal, StockRow } from "../stockAlerts/vizActions/signal-actions";
 import { queueBreakdown, tasksFor } from "@/stock-alerts/app/scheduler/_components/queueView";
@@ -2112,6 +2113,7 @@ export function siteWriteTools(k: Kit): void {
     title: "Edit an alert",
     description: [
       "Change one saved alert (its id from list_alerts): its name, its timeframe, whether it fires only when its tests start passing, and, for an alert with one flat list of tests, the tests and their AND/OR. What isn't given stays as it is; the stock or pair can't be changed (delete it and create another).",
+      "`once_a_day`: an alert fires at most once a day; false lets an hourly alert fire on every hourly candle its tests pass on (the edit page's \"At most once a day\" box, unticked).",
       "New tests are engine comparisons, as screen takes them, and are read by the engine first: one it can't read is refused. An alert built from timeframe groups keeps its tests (edit those on the site).",
       "An edit leaves a paused alert paused: pause_alerts pauses and resumes. Say what will change before calling this.",
     ].join(" "),
@@ -2120,11 +2122,12 @@ export function siteWriteTools(k: Kit): void {
       name: z.string().min(1).max(200).optional(),
       timeframe: TF.optional(),
       only_when_it_changes: z.boolean().optional(),
+      once_a_day: z.boolean().optional(),
       conditions: z.array(z.string().min(1).max(300)).min(1).max(30).optional(),
       logic: z.enum(["AND", "OR"]).optional(),
     },
     annotations: { ...CHANGES, title: "Edit an alert" },
-  }, (async (a: { alert_id: string; name?: string; timeframe?: "hourly" | "daily" | "weekly" | "monthly"; only_when_it_changes?: boolean; conditions?: string[]; logic?: "AND" | "OR" }) => {
+  }, (async (a: { alert_id: string; name?: string; timeframe?: "hourly" | "daily" | "weekly" | "monthly"; only_when_it_changes?: boolean; once_a_day?: boolean; conditions?: string[]; logic?: "AND" | "OR" }) => {
     const old = await sa<Alert | null>(api, "alert-actions", "getAlert", [a.alert_id.trim()]);
     if (!old) throw new Error(`no alert ${a.alert_id}: take the id from list_alerts`);
     const tests = flat(old), grouped = filled(old.mixedTimeframeParams) || filled(old.multiTimeframeParams);
@@ -2142,6 +2145,10 @@ export function siteWriteTools(k: Kit): void {
       if (grouped) throw new Error("this alert is built from timeframe groups: its timeframe and tests are edited on the site");
       next.timeframe = timeframe; changed.push("timeframe");
     }
+    // The edit page's "At most once a day" box: only an hourly alert can untick it, and one moved off hourly gets the cap back.
+    if (a.once_a_day === false && !isHourlyTimeframe(timeframe)) throw new Error("only an hourly alert can fire more than once a day: every other timeframe has one bar a day at most");
+    const repeat = a.once_a_day !== undefined ? !a.once_a_day : !!old.repeatWithinDay && isHourlyTimeframe(timeframe);
+    if (repeat !== !!old.repeatWithinDay) { next.repeatWithinDay = repeat; if (a.once_a_day !== undefined) changed.push("once_a_day"); }
     const logic = a.logic ?? (String(old.combinationLogic).toUpperCase() === "OR" ? "OR" : "AND");
     const newTests = a.conditions?.map((c) => c.trim());
     const testsChange = !!newTests && JSON.stringify(newTests) !== JSON.stringify(tests), logicChange = !!a.logic && a.logic !== String(old.combinationLogic).toUpperCase();
@@ -2160,7 +2167,7 @@ export function siteWriteTools(k: Kit): void {
     }
     const saved = await sa<Alert | null>(api, "alert-actions", "updateAlert", [next]);
     if (!saved) throw new Error("the alert service didn't answer with the saved alert");
-    return { changed, alert: { id: saved.alertId, name: saved.name, on: on(saved), timeframe: saved.timeframe, logic: saved.combinationLogic || undefined, conditions: flat(saved) ?? saved.conditions, only_when_it_changes: !!saved.triggerOnChange } };
+    return { changed, alert: { id: saved.alertId, name: saved.name, on: on(saved), timeframe: saved.timeframe, logic: saved.combinationLogic || undefined, conditions: flat(saved) ?? saved.conditions, only_when_it_changes: !!saved.triggerOnChange, ...(saved.repeatWithinDay ? { once_a_day: false } : {}) } };
   }), true);
 
   tool("delete_alerts", {

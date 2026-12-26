@@ -207,7 +207,10 @@ CREATE TABLE IF NOT EXISTS alerts (
     trigger_on_change  BOOLEAN NOT NULL DEFAULT FALSE,
     -- Paused: the checker doesn't load it (migration 034). Last, like
     -- trigger_on_change, so RETURNING * reads the same order everywhere.
-    paused             BOOLEAN NOT NULL DEFAULT FALSE
+    paused             BOOLEAN NOT NULL DEFAULT FALSE,
+    -- An hourly alert may fire again the same day (migration 035): once a bar,
+    -- not once a day. Last, for the same reason.
+    repeat_within_day  BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 CREATE INDEX IF NOT EXISTS idx_alerts_ticker

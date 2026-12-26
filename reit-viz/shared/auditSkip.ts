@@ -12,6 +12,8 @@ export type AuditSkipRow = {
 
 export const AUDIT_SKIP_REASONS: Record<string, string> = {
   already_triggered_today: "already fired that day",
+  // An hourly alert that may fire again within the day is held to once a bar (alerts.repeat_within_day).
+  already_triggered_this_bar: "already fired on this bar",
   disabled: "alert is off",
 };
 

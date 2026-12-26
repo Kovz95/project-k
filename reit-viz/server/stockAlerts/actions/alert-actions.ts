@@ -39,6 +39,8 @@ export type AlertData = {
   triggerOnChange: boolean;
   /** Paused: kept, and not checked until it is resumed (setAlertsPaused). */
   paused: boolean;
+  /** An hourly alert may fire again within the day: once a bar, not once a day (alerts.repeat_within_day). */
+  repeatWithinDay: boolean;
 };
 
 function toAlertData(alert: AlertProto): AlertData {
@@ -65,6 +67,7 @@ function toAlertData(alert: AlertProto): AlertData {
     rawPayload: alert.rawPayload,
     triggerOnChange: alert.triggerOnChange,
     paused: alert.paused,
+    repeatWithinDay: alert.repeatWithinDay,
   };
 }
 
@@ -404,6 +407,8 @@ export type UpdateAlertInput = {
    * wire: leave it undefined and the backend keeps the stored value.
    */
   triggerOnChange?: boolean;
+  /** An hourly alert may fire again within the day. Presence on the wire too: undefined keeps the stored value. */
+  repeatWithinDay?: boolean;
 };
 
 export async function updateAlert(input: UpdateAlertInput): Promise<AlertData | null> {
@@ -427,6 +432,7 @@ export async function updateAlert(input: UpdateAlertInput): Promise<AlertData | 
     mixedTimeframeParams: input.mixedTimeframeParams as UpdateAlertRequest["mixedTimeframeParams"],
     rawPayload: input.rawPayload as UpdateAlertRequest["rawPayload"],
     triggerOnChange: input.triggerOnChange,
+    repeatWithinDay: input.repeatWithinDay,
   } as UpdateAlertRequest);
   return response.alert ? toAlertData(response.alert) : null;
 }
