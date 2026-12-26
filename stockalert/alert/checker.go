@@ -32,6 +32,13 @@ type CheckResult struct {
 	Readings []ConditionReading
 }
 
+// Why a check is skipped before any price is read (CheckResult.SkipReason). The audit row carries the same word
+// in trigger_reason, so a skipped check is told from one whose prices failed: neither has price_data_pulled.
+const (
+	SkipDisabled         = "disabled"
+	SkipAlreadyTriggered = "already_triggered_today"
+)
+
 // CheckStats aggregates results across all alerts in a run.
 type CheckStats struct {
 	Total     int `json:"total"`
@@ -575,14 +582,16 @@ func (ch *Checker) checkSingleAlert(ctx context.Context, alert *db.Alert, normal
 	// Check if disabled
 	if textStr(alert.Action) == "off" {
 		result.Skipped = true
-		result.SkipReason = "disabled"
+		result.SkipReason = SkipDisabled
+		audit.TriggerReason = SkipDisabled
 		return result
 	}
 
 	// Check if already triggered today (on the exchange's local calendar day)
 	if ch.shouldSkipAlreadyTriggered(alert.LastTriggered, textStr(alert.Exchange)) {
 		result.Skipped = true
-		result.SkipReason = "already_triggered_today"
+		result.SkipReason = SkipAlreadyTriggered
+		audit.TriggerReason = SkipAlreadyTriggered
 		return result
 	}
 

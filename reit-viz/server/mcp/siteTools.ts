@@ -8,6 +8,7 @@ import { z } from "zod";
 import { isAutoListId, normalizePair, type ListPair } from "@shared/lists";
 import { monthNumber, weekNumber } from "@shared/periodBars";
 import { MAIN_HORIZONS, verdictHorizon } from "@shared/signalStats";
+import { auditSkipReason } from "@shared/auditSkip";
 import { cellValue, DASHBOARD_EDGE_DAYS, MIN_STOCK_FIRES, NAME_BREAKDOWN_MIN, STOCK_SORTS, breakdownEnough, statAt, stockRowsView, stockSortDesc, thinStocks } from "@/stock-alerts/viz/signals/signalViews";
 import type { BreakdownRow, DashboardSignals, LastSignal, StockRow } from "../stockAlerts/vizActions/signal-actions";
 import { queueBreakdown, tasksFor } from "@/stock-alerts/app/scheduler/_components/queueView";
@@ -1636,8 +1637,11 @@ export function siteReadTools(k: Kit): void {
   type AuditRow = { timestamp?: unknown; alertId: string; alertName: string; ticker: string; timeframe: string; alertTriggered: boolean; triggerReason: string; errorMessage: string; priceDataPulled: boolean; conditionsEvaluated: boolean };
   const auditRow = (r: AuditRow) => ({
     at: iso(r.timestamp), alert_id: r.alertId, alert: r.alertName || undefined, ticker: r.ticker, timeframe: r.timeframe, fired: !!r.alertTriggered,
-    ...(r.triggerReason ? { why: r.triggerReason } : {}), ...(r.priceDataPulled === false ? { no_prices: true } : {}), ...(r.errorMessage ? { error: r.errorMessage } : {}),
+    // A check the checker skipped is not one whose prices failed (shared/auditSkip.ts).
+    ...(auditSkipReason(r) ? { skipped: auditSkipReason(r) } : { ...(r.triggerReason ? { why: r.triggerReason } : {}), ...(r.priceDataPulled === false ? { no_prices: true } : {}) }),
+    ...(r.errorMessage ? { error: r.errorMessage } : {}),
   });
+  const skippedCount = (rows: AuditRow[]) => { const n = rows.filter((r) => auditSkipReason(r)).length; return n ? { skipped: n } : {}; };
   type Split = { hourly?: number; daily?: number; weekly?: number; monthly?: number } | undefined;
 
   tool("alert_history", {
@@ -1645,6 +1649,7 @@ export function siteReadTools(k: Kit): void {
     description: [
       "The alert engine's record of what fired. Without a ticker or an alert: the Alerts dashboard's counts (active alerts, fired today and in the last 7 days, each by timeframe), the fires a day over `days`, and the alerts that fired most in the last 30 days.",
       "With `ticker`: that stock's fires, newest first (`all_checks: true` adds the checks that didn't fire; `days` looks back that far, all of it unless said). With `alert_id` (list_alerts has them): that alert's checks.",
+      "A row marked `skipped` is a check that wasn't made: an alert fires at most once a day, so after it fires it is skipped until its exchange's next day (or it was off). `no_prices` is a check whose prices failed.",
       "Times are UTC. `time_zone` (an IANA name such as Europe/London) says where \"today\" starts, UTC unless given.",
     ].join(" "),
     inputSchema: {
@@ -1656,7 +1661,7 @@ export function siteReadTools(k: Kit): void {
     if (a.ticker && a.alert_id) throw new Error("give a ticker or an alert_id, not both");
     if (a.alert_id) {
       const rows = await sa<AuditRow[]>(api, "audit-actions", "getAlertHistory", [a.alert_id.trim(), a.limit], ctx);
-      return { alert_id: a.alert_id.trim(), checks: rows.length, fired: rows.filter((r) => r.alertTriggered).length, rows: rows.map(auditRow) };
+      return { alert_id: a.alert_id.trim(), checks: rows.length, fired: rows.filter((r) => r.alertTriggered).length, ...skippedCount(rows), rows: rows.map(auditRow) };
     }
     if (a.ticker) {
       const t = upper(a.ticker);
@@ -1664,7 +1669,7 @@ export function siteReadTools(k: Kit): void {
       // The engine files a fire under its own spelling of the listing.
       const symbol = (await alertSymbols(api, [t], ctx)).symbol.get(t) ?? t;
       const rows = await sa<AuditRow[]>(api, "alert-history-actions", "getTriggerHistoryByTicker", [symbol, { includeAllEvaluations: a.all_checks, limit: a.limit, daysBack: a.days ?? 0 }], ctx);
-      return { ticker: t, ...(symbol !== t ? { alert_symbol: symbol } : {}), looked_back: a.days ? `${a.days} days` : "all of it", shown: rows.length, fired: rows.filter((r) => r.alertTriggered).length, rows: rows.map(auditRow) };
+      return { ticker: t, ...(symbol !== t ? { alert_symbol: symbol } : {}), looked_back: a.days ? `${a.days} days` : "all of it", shown: rows.length, fired: rows.filter((r) => r.alertTriggered).length, ...skippedCount(rows), rows: rows.map(auditRow) };
     }
     const days = Math.max(7, a.days ?? 30), tz = a.time_zone?.trim() || undefined;
     // The throwing reads (audit-actions, alert-actions): the dashboard's own wrappers answer zeros when the engine is down.
@@ -1684,7 +1689,7 @@ export function siteReadTools(k: Kit): void {
   tool("alert_monitoring", {
     title: "Is the alert checker running",
     description: [
-      "Whether the alert checker ran and what it couldn't read: the scheduler's state (its heartbeat, the job running now, its last run and last error, its queue, any cadence that is stopped), the checks of the last `days` (how many, the share that got prices, the errors), the alerts whose prices failed most, and each exchange's last run on a `timeframe` beside how many names it priced of those it expected.",
+      "Whether the alert checker ran and what it couldn't read: the scheduler's state (its heartbeat, the job running now, its last run and last error, its queue, any cadence that is stopped), the checks of the last `days` (how many were made, the share that got prices, the errors, and how many were `skipped`: not made, because the alert had already fired that day or was off), the alerts whose prices failed most, and each exchange's last run on a `timeframe` beside how many names it priced of those it expected.",
       "`errors` lists that many of the newest failed checks with their messages. `queue_tasks`: the `timeframe`'s tasks in the queue as the Scheduler page lists them (each exchange's job, waiting, ready or running). Times are UTC. It reads only: starting, stopping or running the scheduler stays on the site.",
     ].join(" "),
     inputSchema: {
@@ -1694,6 +1699,8 @@ export function siteReadTools(k: Kit): void {
   }, (async (a: { days: number; timeframe: "hourly" | "daily" | "weekly"; errors: number }, ctx: Ctx) => {
     const st = await sa<Record<string, any>>(api, "scheduler-actions", "getSchedulerStatus", [], ctx);
     const perf = await sa<Record<string, number> | null>(api, "audit-actions", "getPerformanceMetrics", [a.days], ctx);
+    // The checks not made (the alert had already fired that day, or was off): the audit log's own count of them.
+    const skipped = perf ? await sa<{ totalCount: number }>(api, "audit-actions", "getAuditLog", [{ days: a.days, page: 1, pageSize: 1, sortField: "timestamp", sortDirection: "desc", statusFilter: "skipped" }], ctx) : null;
     const failed = await sa<{ rows?: Record<string, any>[]; totalFailedAlerts?: number; totalFailures?: number; failureRate?: number; exchangeBreakdown?: Record<string, any>[]; assetTypeBreakdown?: Record<string, any>[] } | null>(api, "audit-actions", "getFailedPriceData", [a.days], ctx);
     const sched = await sa<{ rows: Record<string, any>[]; unscheduledAlerts: number }>(api, "scheduler-actions", "getExchangeSchedule", [a.timeframe], ctx);
     const log = a.errors
@@ -1709,7 +1716,7 @@ export function siteReadTools(k: Kit): void {
       },
       checks: perf ? {
         days: a.days, total: perf.totalChecks, got_prices: perf.successfulPricePulls, got_prices_pct: round(perf.successRate, 4), cache_hits_pct: round(perf.cacheHitRate, 4),
-        errors: perf.totalErrors, errors_pct: round(perf.errorRate, 4), avg_ms: round(perf.avgExecutionTimeMs, 4),
+        errors: perf.totalErrors, errors_pct: round(perf.errorRate, 4), skipped: skipped?.totalCount ?? 0, avg_ms: round(perf.avgExecutionTimeMs, 4),
       } : null,
       prices_failed: failed ? {
         alerts: failed.totalFailedAlerts ?? 0, failures: failed.totalFailures ?? 0, failures_pct: round(failed.failureRate, 4),

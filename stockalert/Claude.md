@@ -178,6 +178,19 @@ leaves it out, so it has no evaluation, audit row, Discord message, Inbox card o
   alert reads whole bars at once. A new query that loads alerts to evaluate them needs `AND NOT paused`.
 - Tests: `TestAlertPauseIntegration` (`apps/grpc/alert_service/pause_integration_test.go`, in `stockalert-ci.yml`).
 
+**A skipped check** (`alert.SkipAlreadyTriggered`, `alert.SkipDisabled`): an alert fires at most once a day on its
+exchange's calendar (`shouldSkipAlreadyTriggered`), so after an hourly alert fires it is skipped for the rest of the
+session, and an alert whose action is `off` is skipped always. The checker reads no price for it and writes an audit
+row with the reason in `trigger_reason`.
+- A skipped check is not a check made. alert_service's `auditSkipped` (`audit_handler.go`) leaves it out of every
+  count of checks, price reads, errors and failed price data; the audit log lists it, and its status filter
+  `skipped` lists only those. Rows from before 2026-12-26 carry no reason and are told by having no prices, no
+  evaluation and no error.
+- viz reads a row the same way (`reit-viz/shared/auditSkip.ts`): the Audit page's "Price data" says Skipped, and MCP's
+  `alert_history` / `alert_monitoring` say `skipped`, never `no_prices`.
+- Tests: `TestSkippedCheckSaysWhy` (`alert/skip_audit_test.go`), `TestAuditSkippedIntegration`
+  (`apps/grpc/alert_service`, in `stockalert-ci.yml`), and viz's `mcp.test.ts`.
+
 **Verifying gRPC directly** (Envoy has no server reflection — pass the proto):
 ```bash
 grpcurl -import-path proto -proto scheduler/v1/scheduler.proto \

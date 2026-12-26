@@ -1,4 +1,5 @@
 // Ported from stockalert/apps/ui/web/app/alerts/audit/_components/AuditDetailSheet.tsx (the Next UI, deleted in P8 Step 5).
+import { PriceDataCell } from "@/stock-alerts/app/alerts/audit/_components/PriceDataCell";
 import { useAtom, useAtomValue } from "jotai";
 import {
   Sheet,
@@ -116,7 +117,7 @@ export function AuditDetailSheet() {
                           {formatStamp(r.timestamp, tv)}
                         </TableCell>
                         <TableCell>{r.evaluationType}</TableCell>
-                        <TableCell>{r.priceDataPulled ? "Yes" : "No"}</TableCell>
+                        <PriceDataCell row={r} />
                         <TableCell>{r.cacheHit ? "Yes" : "No"}</TableCell>
                         <TableCell>{r.alertTriggered ? "Yes" : "No"}</TableCell>
                         <TableCell className="text-right">

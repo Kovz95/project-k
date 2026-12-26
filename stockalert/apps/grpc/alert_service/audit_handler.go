@@ -174,6 +174,13 @@ func (s *Server) GetTriggerCountByDay(ctx context.Context, req *alertv1.GetTrigg
 	return &alertv1.GetTriggerCountByDayResponse{Rows: out}, nil
 }
 
+// auditSkipped is true of a check the checker skipped before reading any price: the alert was off, or it had
+// already fired that day (alert.SkipDisabled, alert.SkipAlreadyTriggered, written to trigger_reason since
+// 2026-12-26). Such a row has no prices, no evaluation and no error, which also tells the rows written before
+// the reason was kept. A skipped check is not a check made: it is in no count of checks, price reads or
+// errors, and only the audit log lists it (status filter "skipped").
+const auditSkipped = `(price_data_pulled IS NOT TRUE AND conditions_evaluated IS NOT TRUE AND COALESCE(error_message, '') = '')`
+
 func (s *Server) GetAuditSummary(ctx context.Context, req *alertv1.GetAuditSummaryRequest) (*alertv1.GetAuditSummaryResponse, error) {
 	days := req.GetDays()
 	if days <= 0 {
@@ -200,7 +207,7 @@ func (s *Server) GetAuditSummary(ctx context.Context, req *alertv1.GetAuditSumma
 			COALESCE(timeframe, ''),
 			COALESCE(action, ''),
 			evaluation_type,
-			COUNT(*)::bigint AS total_checks,
+			(COUNT(*) FILTER (WHERE NOT ` + auditSkipped + `))::bigint AS total_checks,
 			SUM(CASE WHEN price_data_pulled THEN 1 ELSE 0 END)::bigint AS successful_price_pulls,
 			SUM(CASE WHEN conditions_evaluated THEN 1 ELSE 0 END)::bigint AS successful_evaluations,
 			SUM(CASE WHEN alert_triggered THEN 1 ELSE 0 END)::bigint AS total_triggers,
@@ -388,7 +395,7 @@ func (s *Server) GetPerformanceMetrics(ctx context.Context, req *alertv1.GetPerf
 	defer conn.Release()
 
 	var totalChecks int64
-	err = conn.QueryRow(ctx, "SELECT COUNT(*) FROM alert_audits WHERE timestamp >= $1", cutoff).Scan(&totalChecks)
+	err = conn.QueryRow(ctx, "SELECT COUNT(*) FROM alert_audits WHERE timestamp >= $1 AND NOT "+auditSkipped, cutoff).Scan(&totalChecks)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "total checks: %v", err)
 	}
@@ -440,7 +447,7 @@ func (s *Server) GetPerformanceMetrics(ctx context.Context, req *alertv1.GetPerf
 			OR error_message ILIKE '%No data available%'
 			OR error_message ILIKE '%FMP API%'
 		)
-	`, cutoff).Scan(&totalErrors)
+		AND NOT `+auditSkipped, cutoff).Scan(&totalErrors)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "total errors: %v", err)
 	}
@@ -581,6 +588,7 @@ func (s *Server) GetFailedPriceData(ctx context.Context, req *alertv1.GetFailedP
 			AVG(f.execution_time_ms)::float8 AS avg_execution_time
 		FROM alert_audits f
 		WHERE (f.price_data_pulled = false OR f.error_message ILIKE '%No data available%' OR f.error_message ILIKE '%FMP API%')
+		AND NOT ` + auditSkipped + `
 		AND f.timestamp >= $1
 		GROUP BY f.alert_id, f.ticker, f.stock_name, f.exchange, f.timeframe
 		ORDER BY failure_count DESC
@@ -698,7 +706,7 @@ func (s *Server) GetFailedPriceData(ctx context.Context, req *alertv1.GetFailedP
 	totalFailedAlerts := int64(len(failedRows))
 
 	var totalChecks int64
-	err = conn.QueryRow(ctx, "SELECT COUNT(*) FROM alert_audits WHERE timestamp >= $1", cutoff).Scan(&totalChecks)
+	err = conn.QueryRow(ctx, "SELECT COUNT(*) FROM alert_audits WHERE timestamp >= $1 AND NOT "+auditSkipped, cutoff).Scan(&totalChecks)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "total checks for failure rate: %v", err)
 	}
@@ -807,7 +815,9 @@ func (s *Server) GetAuditLog(ctx context.Context, req *alertv1.GetAuditLogReques
 		case "success":
 			conditions = append(conditions, "price_data_pulled = true AND conditions_evaluated = true")
 		case "error":
-			conditions = append(conditions, "(price_data_pulled = false OR error_message != '')")
+			conditions = append(conditions, "(price_data_pulled = false OR error_message != '') AND NOT "+auditSkipped)
+		case "skipped":
+			conditions = append(conditions, auditSkipped)
 		case "triggered":
 			conditions = append(conditions, "alert_triggered = true")
 		case "not_triggered":

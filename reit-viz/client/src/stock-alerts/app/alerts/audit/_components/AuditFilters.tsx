@@ -18,7 +18,7 @@ import {
 
 const DAYS_OPTIONS = [1, 7, 14, 30, 60, 90] as const;
 const EVALUATION_TYPES = ["All", "scheduled", "manual", "test"] as const;
-const STATUS_OPTIONS = ["All", "Success", "Error", "Triggered", "Not Triggered"] as const;
+const STATUS_OPTIONS = ["All", "Success", "Error", "Skipped", "Triggered", "Not Triggered"] as const;
 
 export function AuditFilters() {
   const [days, setDays] = useAtom(auditDaysAtom);
