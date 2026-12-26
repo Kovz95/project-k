@@ -1928,3 +1928,146 @@ test("research_screen, ROC, TVA and HARSI: the names firing one configuration, c
   assert.notDeepEqual(flip.hits.map((h) => `${h.subject}|${h.date}`), smooth.hits.map((h) => `${h.subject}|${h.date}`), "the smoothing and the confirmation move the flips");
   assert.ok(fired >= 30, `${fired} fired`);
 });
+
+// ── research_screen, the Evaluate tabs' screens: Momentum, Z-Score, Combo and Dual MA ──
+import { MOM_SCREEN_DEFAULTS, MOMENTUM_HORIZONS as PURE_MOM_HORIZONS, momEvalCfg, momScreenLabel } from "@/lib/momentumDefaults";
+import { MOMENTUM_HORIZONS as SWEEP_MOM_HORIZONS } from "@/lib/momentumSweep";
+import { Z_SCREEN_DEFAULTS, Z_TRANSFORM_LABELS, zScreenLabel } from "@/lib/zscoreDefaults";
+import { COMBO_SCREEN_DEFAULTS, buildFilters as PURE_FILTERS, buildTriggers as PURE_TRIGGERS, comboScreenLabel } from "@/lib/comboDefaults";
+import { buildFilters as SWEEP_FILTERS, buildTriggers as SWEEP_TRIGGERS } from "@/lib/comboSweep";
+import { DUAL_MA_SCREEN_DEFAULTS, SLOPE_METHODS as PURE_SLOPES, dualMaScreenSpec, dualMaScreenSummary, paramsLabel as PURE_PARAMS_LABEL } from "@/lib/dualMaDefaults";
+import { SLOPE_METHODS as SWEEP_SLOPES, paramsLabel as SWEEP_PARAMS_LABEL } from "@/lib/dualMaSweep";
+import { MA_TYPES as DUAL_MA_TYPES } from "@/lib/movingAverages";
+import { MA_TYPES as PURE_MA_TYPES } from "@/lib/maCrossDefaults";
+import { evalScreenSpec } from "@/lib/screenAlertDefaults";
+
+test("the Momentum, Z-Score, Combo and Dual MA pages name and save a screened configuration through the modules a screen elsewhere reads", () => {
+  const src = (f: string) => fs.readFileSync(f, "utf8");
+  const [mom, zp, combo, dual] = ["MomentumOptimizer", "ZScoreOptimizer", "ComboOptimizer", "DualMAOptimizer"].map((f) => src(`client/src/pages/${f}.tsx`));
+  // Each page's "Alert me" saves the shared shape, with the shared line.
+  assert.match(mom, /spec: evalScreenSpec\(\{\s+tickers: screenScope\.tickers, cfg: screenMeta\.cfg, label: screenMeta\.label, range: alertRange\(dateRange, datePreset, createDateRangeFromPreset as any\),\s+settings: momScreenSettings, metric: inputMetricOf\(inputSelection\), firingMode, firingN,\s+\}\),\s+summary: firingScreenSummary\(screenScope\.tickers\.length, screenMeta\.label, firingMode, firingN\),/);
+  assert.match(zp, /spec: evalScreenSpec\(\{\s+tickers: screenScope\.tickers, cfg: screenMeta\.cfg, label: screenMeta\.label, range: alertRange\(dateRange, datePreset, createDateRangeFromPreset\),\s+settings: zScreenSettings, firingMode, firingN,\s+\}\),\s+summary: firingScreenSummary\(screenScope\.tickers\.length, screenMeta\.label, firingMode, firingN\),/);
+  assert.match(combo, /spec: evalScreenSpec\(\{\s+tickers: screenScope\.tickers, cfg: screenMeta\.cfg, label: screenMeta\.label, range: alertRange\(dateRange, datePreset, createDateRangeFromPreset as any\),\s+settings: comboScreenSettings, firingMode, firingN,\s+\}\),\s+summary: firingScreenSummary\(screenScope\.tickers\.length, screenMeta\.label, firingMode, firingN\),/);
+  assert.match(dual, /spec: dualMaScreenSpec\(\{\s+list: screenScope\.list, params: screenCfg\.params, label, inputSelection, frequency: frequency as string,\s+metric: inputMetricOf\(inputSelection\), firingFilter, firingBars,\s+\}\),\s+summary: dualMaScreenSummary\(screenScope\.list\.length, label, firingFilter, firingBars\),/);
+  for (const page of [mom, zp, combo, dual]) for (const gone of ['firingMode === "all" ? "recent"', 'firingFilter === "all" ? "within"', "Every night: check"]) assert.ok(!page.includes(gone), gone);
+  // The labels, the Evaluate inputs and the firing windows are the modules'.
+  for (const line of ["const momConfigLabel = momScreenLabel;", "useMemo((): ScreenCfg => momEvalCfg({ signalMode, lookback: momentumLookback, threshold: evalThreshold, side: evalSide, revMetric: evalRevMetric, revLookback: evalRevLookback }, rollAdj),",
+    "useState<SignalMode>(MOM_SCREEN_DEFAULTS.signalMode)", "useState(MOM_SCREEN_DEFAULTS.lookback)", "useState(MOM_SCREEN_DEFAULTS.threshold)", "useState(MOM_SCREEN_DEFAULTS.revMetric)", "useState(MOM_SCREEN_DEFAULTS.revLookback)", 'useState<"long" | "short">(MOM_SCREEN_DEFAULTS.side)', '"mom:firing-n", MOM_SCREEN_DEFAULTS.firingN)']) assert.ok(mom.includes(line), line);
+  for (const line of ["zScreenLabel({ transform, frequency, metric: selectedMetric }, window, d, threshold, sigType, side),", "const windowLabelFor = zWindowLabel;", "const TRANSFORM_LABELS = Z_TRANSFORM_LABELS;", "useMemo((): ScreenCfg => zEvalCfg({ window: evalWindow, threshold: evalThreshold, signalType: evalSignalType, side: evalSide, transform, fracDiffD: evalFracDiffD }), [",
+    "useState(Z_SCREEN_DEFAULTS.fracDiffD)", "useState(Z_SCREEN_DEFAULTS.window)", "useState(Z_SCREEN_DEFAULTS.threshold)", '(Z_SCREEN_DEFAULTS.signalType)', '(Z_SCREEN_DEFAULTS.side)', '"zscore:firing-n", Z_SCREEN_DEFAULTS.firingN)']) assert.ok(zp.includes(line), line);
+  for (const line of ["const comboConfigLabel = comboScreenLabel;", "useMemo((): ScreenCfg => comboEvalCfg(evalTriggerKey, evalFilterKeys, evalDirection), [", '(COMBO_SCREEN_DEFAULTS.direction)', '"combo:firing-n", COMBO_SCREEN_DEFAULTS.firingN)']) assert.ok(combo.includes(line), line);
+  for (const line of ["useState<FiringFilter>(DUAL_MA_SCREEN_DEFAULTS.firingFilter)", "useState(DUAL_MA_SCREEN_DEFAULTS.firingBars)", "const label = paramsLabel(screenCfg.params);"]) assert.ok(dual.includes(line), line);
+  assert.deepEqual([MOM_SCREEN_DEFAULTS, Z_SCREEN_DEFAULTS, COMBO_SCREEN_DEFAULTS, DUAL_MA_SCREEN_DEFAULTS], [
+    { signalMode: "momentum", lookback: 63, threshold: 0.05, side: "long", revMetric: "FFO FY2", revLookback: 63, firingN: 5 }, { window: 63, threshold: 2, signalType: "breakout", side: "long", fracDiffD: 0.4, firingN: 5 },
+    { direction: "long", firingN: 5 }, { firingFilter: "within", firingBars: 5 }], "as the pages had them");
+  // What moved is one thing, read from both places.
+  assert.deepEqual([PURE_MOM_HORIZONS === SWEEP_MOM_HORIZONS, PURE_TRIGGERS === SWEEP_TRIGGERS, PURE_FILTERS === SWEEP_FILTERS, PURE_SLOPES === SWEEP_SLOPES, PURE_PARAMS_LABEL === SWEEP_PARAMS_LABEL], [true, true, true, true, true]);
+  assert.deepEqual([...PURE_MA_TYPES].sort(), [...DUAL_MA_TYPES].sort(), "the average types a Dual MA configuration takes");
+  assert.deepEqual([momScreenLabel(momEvalCfg({ signalMode: "momentum", lookback: 63, threshold: 0.05, side: "long", revMetric: "FFO FY2", revLookback: 63 }, true)), momScreenLabel({ signalMode: "percentile", lookback: 40, threshold: 0.8, side: "short", revMetric: "x", revLookback: 21, cross: "up" }),
+    zScreenLabel({ transform: "none", frequency: "weekly", metric: "P/FFO LTM" }, 52, undefined, -2, "breakout", "long"), Z_TRANSFORM_LABELS.fracdiff, comboScreenLabel({ triggerKey: "RSI(14)↑30", filterKeys: ["Px>MA200", "RSI<40"], direction: "long" }),
+    PURE_PARAMS_LABEL({ biasMAType: "EMA", biasLen: 50, triggerMAType: "WMA", triggerLen: 20, slopeMethod: "diff_pct", slopeLookback: 5, slopeMinPct: 0.001, allowShort: false }), dualMaScreenSummary(1, "x", "today", 5)],
+    ["Mom 3M >5% cross [long]", "Pctile 40d ↑80th cross [short]", "Z-Score 52w (1Y) breakout ±2.0σ [long] on P/FFO LTM", "Frac-Diff→Z", "RSI(14)↑30 ∧ Px>MA200 ∧ RSI<40 [long]", "EMA50/WMA20 · Diff + Magnitude(5, 0.10%) · long-only", "Every night: check 1 name for a new x entry on the latest bar."]);
+  // What the three Evaluate screens save, key for key; a metric only when the run was on one, never "all".
+  const range = { datePreset: "custom", rollingEnd: true };
+  assert.equal(JSON.stringify(evalScreenSpec({ tickers: ["A"], cfg: { a: 1 }, label: "L", range, settings: { s: 1 }, metric: "P/FFO LTM", firingMode: "all", firingN: 9 })),
+    JSON.stringify({ tickers: ["A"], cfg: { a: 1 }, label: "L", datePreset: "custom", rollingEnd: true, settings: { s: 1 }, metric: "P/FFO LTM", firingMode: "recent", firingN: 9 }));
+  const dp = { biasMAType: "EMA", biasLen: 50, triggerMAType: "WMA", triggerLen: 20, slopeMethod: "diff", slopeLookback: 5, slopeMinPct: 0.001, allowShort: true };
+  assert.equal(JSON.stringify(dualMaScreenSpec({ list: [{ ticker: "A", name: "A" }], params: dp, label: "L", inputSelection: { kind: "close", series: "close" }, frequency: "weekly", metric: "P/FFO LTM", firingFilter: "all", firingBars: 9 })),
+    JSON.stringify({ list: [{ ticker: "A", name: "A" }], params: dp, label: "L", settings: { inputSelection: { kind: "close", series: "close" }, frequency: "weekly" }, metric: "P/FFO LTM", firingFilter: "within", firingBars: 9 }));
+  assert.deepEqual(Object.keys(dualMaScreenSpec({ list: [], params: dp, label: "", inputSelection: null, frequency: "daily", metric: null, firingFilter: "today", firingBars: 1 })), ["list", "params", "label", "settings", "firingFilter", "firingBars"]);
+  assert.deepEqual(Object.keys(evalScreenSpec({ tickers: [], cfg: {}, label: "", range, settings: {}, metric: null, firingMode: "today", firingN: 1 })), ["tickers", "cfg", "label", "datePreset", "rollingEnd", "settings", "firingMode", "firingN"]);
+});
+
+test("research_screen, Momentum, Z-Score, Combo and Dual MA: the names firing one configuration, as each page's own evaluator finds them", async () => {
+  const list = ["AAA", "BBB", "T1", "SOLO", "NOVOL", "NEW"].map((ticker) => ({ ticker, name: ticker }));
+  const agoText = (ago: number) => `fired ${ago === 0 ? "on the latest bar" : `${ago} bar${ago === 1 ? "" : "s"} ago`}`;
+  let fired = 0;
+  // ── Momentum, the return itself: counted again from the closes of the ten years the screen reads. The return
+  // over L bars crossing up to at or over the level (long), or falling under it (short).
+  const tenY = createDateRangeFromPreset("10y").start as string, from = axis.findIndex((d) => d >= tenY);
+  for (const [settings, bars, L, thr, up] of [[{}, 30, 63, 0.05, true], [{ lookback_days: 21, threshold_pct: -3, signal_side: "short" }, 15, 21, -0.03, false], [{ lookback_days: 126, threshold_pct: 10 }, 60, 126, 0.1, true]] as [Record<string, any>, number, number, number, boolean][]) {
+    const { hits, spec } = await screenHits("momentum", { firingBars: bars }, settings, list);
+    const want: Record<string, { at: number; n: number }> = {};
+    for (const m of list.filter((x) => x.ticker !== "NEW")) {
+      const c = series[m.ticker].slice(from);
+      let prev: boolean | null = null, last = -1;
+      for (let i = L; i < c.length; i++) {
+        const above = (c[i] - c[i - L]) / c[i - L] >= thr;
+        if (prev !== null && (up ? !prev && above : prev && !above)) last = i;
+        prev = above;
+      }
+      if (last >= 0 && c.length - 1 - last <= bars) want[m.ticker] = { at: last, n: c.length };
+    }
+    assert.deepEqual(hits.map((h) => h.subject).sort(), Object.keys(want).sort(), `momentum ${JSON.stringify(settings)}`);
+    for (const h of hits) assert.deepEqual([h.date, h.direction], [axis[axis.length - want[h.subject].n + want[h.subject].at], up ? 1 : -1], `${h.subject}`);
+    assert.deepEqual([spec.cfg, spec.label, spec.settings.frequency, spec.settings.freqKey, spec.settings.inputSelection, spec.firingMode, spec.firingN, spec.datePreset, spec.tickers],
+      [{ signalMode: "momentum", lookback: L, threshold: thr, side: up ? "long" : "short", revMetric: "FFO FY2", revLookback: 63, rollAdjust: true }, `Mom ${L === 63 ? "3M" : L === 21 ? "1M" : "6M"} >${(thr * 100).toFixed(0)}% cross [${up ? "long" : "short"}]`, "daily", "daily", { kind: "ohlcv", series: "close" }, "recent", bars, "10y", list.map((m) => m.ticker)]);
+    fired += hits.length;
+  }
+  // Each page's other configurations, weekly bars and the newest bar: the page's own evaluator and its own
+  // firing rule, name by name.
+  const [mEng, zEng, cEng, dEng, dSw, ois, ds] = await Promise.all([import("@/lib/momentumEngine"), import("@/lib/zscoreEngine"), import("@/lib/comboEngine"), import("@/lib/dualMaEngine"), import("@/lib/dualMaSweep"), import("@/lib/optimizerInputSeries"), import("@/lib/dataService")]);
+  const dates = await ds.getDates();
+  const evalPages: [string, { evalTicker: (t: string, d: string[], cfg: any, st: any) => Promise<{ dates: string[]; signalIndices: number[] } | null>; firingPass: (b: number | null, m: any, n: number) => boolean; rangeFor: (p: string) => any }, [Partial<ScreenAsk>, Record<string, any>][]][] = [
+    ["momentum", { evalTicker: mEng.evalMomScreenTicker, firingPass: mEng.firingPass, rangeFor: (p) => createDateRangeFromPreset(p) }, [
+      [{ firingBars: 40 }, { mode: "percentile", threshold_pct: 20 }], [{ firingBars: 120 }, { mode: "revision", threshold_pct: 2 }], [{ frequency: "weekly", firingBars: 20 }, {}], [{ frequency: "monthly", period: "all", firingBars: 12 }, { lookback_days: 126 }], [{ firingFilter: "today" }, { lookback_days: 21, threshold_pct: 0 }]]],
+    ["z", { evalTicker: zEng.evalZScreenTicker, firingPass: zEng.firingPass, rangeFor: (p) => zEng.createDateRangeFromPreset(p) }, [
+      [{ firingBars: 60 }, {}], [{ firingBars: 60 }, { signal: "reversion", level: 1.5, signal_side: "short" }], [{ firingBars: 250 }, { metric: "close", transform: "robustz", window: 126, signal: "both" }], [{ firingBars: 250 }, { transform: "fracdiff", frac_diff_d: 0.3 }],
+      [{ frequency: "weekly", firingBars: 26 }, { window: 52 }], [{ firingBars: 30 }, { metric: "Dividend Yield", level: 1 }]]],
+    ["combo", { evalTicker: cEng.evalComboScreenTicker, firingPass: cEng.firingPass, rangeFor: (p) => createDateRangeFromPreset(p) }, [
+      [{ firingBars: 60 }, { trigger: "Golden 20/50" }], [{ firingBars: 120 }, { trigger: "RSI(14)↑30", filters: ["Px<MA200"] }], [{ firingBars: 60 }, { trigger: "Death 20/50" }], [{ firingBars: 120 }, { trigger: "ROC(20)↑0", filters: ["RSI>60", "MA50↗"], signal_side: "short" }],
+      [{ frequency: "weekly", firingBars: 30 }, { trigger: "Px↑MA20" }]]],
+  ];
+  for (const [page, eng, cases] of evalPages) {
+    let pageFired = 0;
+    for (const [ask, settings] of cases) {
+      const { hits, spec } = await screenHits(page, ask, settings, list);
+      const st = { ...spec.settings, dateRange: eng.rangeFor(spec.datePreset) };
+      const want: string[] = [];
+      for (const m of list) {
+        let r = null;
+        try { r = await eng.evalTicker(m.ticker, dates, spec.cfg, st); } catch { /* as the page */ }
+        if (!r || !r.signalIndices.length) continue;
+        const lastIdx = r.signalIndices.at(-1)!, since = r.dates.length - 1 - lastIdx;
+        if (eng.firingPass(since, spec.firingMode, spec.firingN)) want.push(`${m.ticker}|${r.dates[lastIdx]}|${(spec.cfg.side ?? spec.cfg.direction) === "short" ? -1 : 1}`);
+      }
+      assert.deepEqual(hits.map((h) => `${h.subject}|${h.date}|${h.direction}`).sort(), want.sort(), `${page} ${JSON.stringify([ask, settings])}`);
+      pageFired += hits.length;
+    }
+    assert.ok(pageFired >= 3, `${page}: ${pageFired} fired`);
+    fired += pageFired;
+  }
+  // What each of the three saves for what was asked.
+  const z = (await screenHits("z", { frequency: "weekly" }, { transform: "fracdiff", window: 52, level: 1.5, signal: "both", signal_side: "short", frac_diff_d: 0.3 }, list)).spec;
+  assert.deepEqual([z.cfg, z.label, z.settings.selectedMetric, z.settings.freqKey, z.settings.frequency], [{ window: 52, threshold: 1.5, signalType: "both", side: "short", transform: "fracdiff", fracDiffD: 0.3 }, "Frac-Diff→Z 52w (1Y) d=0.3 both ±1.5σ [short] on P/FFO LTM", "P/FFO LTM", "weekly", "weekly"]);
+  const co = (await screenHits("combo", {}, { trigger: "Death 50/200", filters: ["RSI>70"] }, list)).spec, coLong = (await screenHits("combo", {}, { trigger: "Death 50/200", signal_side: "long" }, list)).spec;
+  assert.deepEqual([co.cfg, co.label, coLong.cfg.direction, co.settings.inputSelection, co.settings.frequency], [{ triggerKey: "Death 50/200", filterKeys: ["RSI>70"], direction: "short" }, "Death 50/200 ∧ RSI>70 [short]", "long", { kind: "close", series: "close" }, "daily"]);
+  const comboPage = SCREENS.find((p) => p.key === "combo")!;
+  assert.match(comboPage.refuse!(comboPage.settings.parse({ trigger: "Golden 10/50", filters: ["RSI<30", "RSI under 30"] }))!, /no filter "RSI under 30"/);
+  assert.throws(() => comboPage.settings.parse({ trigger: "Golden cross" }));
+  assert.throws(() => comboPage.settings.parse({}), "a trigger has to be named");
+
+  // ── Dual MA: the page's own series and backtest of the configuration, its last entry and where it stands.
+  const dualPage = SCREENS.find((p) => p.key === "dualma")!;
+  for (const [ask, settings] of [[{ firingBars: 30 }, {}], [{ firingBars: 60 }, { bias_type: "SMA", bias_length: 100, trigger_type: "EMA", trigger_length: 10, slope: "ols", slope_lookback: 10 }], [{ firingBars: 60 }, { allow_short: false, slope: "diff_pct", slope_min_pct: 0.05 }],
+    [{ frequency: "weekly", firingBars: 20 }, { bias_length: 20, trigger_length: 5 }], [{ firingFilter: "today" }, { bias_length: 10, trigger_length: 3 }]] as [Partial<ScreenAsk>, Record<string, any>][]) {
+    const { hits, spec } = await screenHits("dualma", ask, settings, list);
+    const st = { ...spec.settings, dateRange: (ois as any).createDateRange() }, bpy = dSw.barsPerYearFor(st.frequency);
+    const want: string[] = [];
+    for (const m of list) {
+      let row = null;
+      try { const s = await dEng.loadDualMaSeries(m.ticker, st); if (s) row = dEng.dualMaScreenRow(s, spec.params, bpy); } catch { /* as the page */ }
+      const e = row?.lastEntry;
+      if (!e || (spec.firingFilter === "today" ? e.barsAgo !== 0 : e.barsAgo > spec.firingBars)) continue;
+      want.push(`${m.ticker}|${e.date}|${e.side === "short" ? -1 : 1}`);
+    }
+    assert.deepEqual(hits.map((h) => `${h.subject}|${h.date}|${h.direction}`).sort(), want.sort(), `dualma ${JSON.stringify([ask, settings])}`);
+    assert.deepEqual([spec.label, spec.firingFilter, "datePreset" in spec, spec.settings.inputSelection, spec.list.length], [PURE_PARAMS_LABEL(spec.params), ask.firingFilter === "today" ? "today" : "within", false, { kind: "close", series: "close" }, list.length]);
+    if (settings.allow_short === false) assert.ok(hits.every((h) => h.direction === 1) && spec.params.slopeMinPct === 0.0005, "long entries only");
+    fired += hits.length;
+  }
+  assert.deepEqual((await screenHits("dualma", {}, {}, list)).spec.params, { biasMAType: "EMA", biasLen: 50, triggerMAType: "WMA", triggerLen: 20, slopeMethod: "diff", slopeLookback: 5, slopeMinPct: 0.001, allowShort: true });
+  assert.match(dualPage.refuse!(dualPage.settings.parse({ bias_length: 20, trigger_length: 20 }))!, /trigger_length has to be under bias_length/);
+  assert.ok(fired >= 25, `${fired} fired`);
+  void agoText;
+});

@@ -804,9 +804,11 @@ const sideOut = (s: Row, horizons: boolean) => {
 /** A setting's default and choices, read off its schema (research_pages shows them: never a second copy). */
 function settingOf(schema: z.ZodTypeAny): { default: unknown; choices?: string[]; type: string } {
   const dflt = schema instanceof z.ZodDefault ? schema._def.defaultValue() : undefined;
-  const inner = schema instanceof z.ZodDefault ? schema._def.innerType : schema;
+  const bare = schema instanceof z.ZodDefault ? schema._def.innerType : schema;
+  // A setting that may be left out (Combo's side) is listed by what it takes.
+  const inner = bare instanceof z.ZodOptional ? bare.unwrap() : bare;
   return inner instanceof z.ZodEnum ? { default: dflt, choices: [...inner.options], type: "choice" }
-    : { default: dflt, type: inner instanceof z.ZodBoolean ? "true or false" : inner instanceof z.ZodNumber ? "number" : "text" };
+    : { default: dflt, type: inner instanceof z.ZodBoolean ? "true or false" : inner instanceof z.ZodNumber ? "number" : inner instanceof z.ZodArray ? "a list of text" : "text" };
 }
 
 type Verb = "optimize" | "evaluate" | "screen";

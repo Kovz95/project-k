@@ -655,11 +655,13 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
     one entry in `SCREENS`; its spec builder is a pure function in the page's defaults module, which the page's
     "Alert me" calls too (`rsiRegimeDefaults.ts` `rsiScreenSpec`, `oscillatorsDefaults.ts` `oscScreenSpec`,
     `slowStochDefaults.ts` `slowStochScreenSpec`, `rocDefaults.ts` `rocScreenSpec`, `tvaDefaults.ts`
-    `tvaScreenSpec`, `harsiDefaults.ts` `harsiScreenSpec`), beside the configuration's name by the rule the page's
-    sweep uses. What the optimizer pages share is `lib/screenAlertDefaults.ts`; the input they open on is
+    `tvaScreenSpec`, `harsiDefaults.ts` `harsiScreenSpec`, `dualMaDefaults.ts` `dualMaScreenSpec`, and
+    `screenAlertDefaults.ts` `evalScreenSpec` for the Evaluate tabs' screens of Momentum, Z-Score and Combo),
+    beside the configuration's name by the rule the page's sweep uses. What the optimizer pages share is `lib/screenAlertDefaults.ts`; the input they open on is
     `lib/optimizerInputDefaults.ts`. A defaults module loads types, other defaults modules and
     `lib/forwardReturns` (which loads nothing) only. A page's setting never takes a word the tool's own arguments
-    use (`period` is the date range: ROC's is `roc_period`). What a page gets wrong is said with the answer
+    use (`period` is the date range: ROC's is `roc_period`; `side` keeps one side of the hits: a configuration's
+    is `signal_side`). A page with no date range says so (`noPeriod`). What a page gets wrong is said with the answer
     (`caution`), not changed here.
   - **Saving it** (`save_research_screen`, A3): the same registry. The tool reads what was asked as
     `research_screen` does (`readAsk`), runs the screen once (a screen that hasn't run is never saved), and posts

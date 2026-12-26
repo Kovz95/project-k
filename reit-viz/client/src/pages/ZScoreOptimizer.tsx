@@ -71,7 +71,8 @@ import {
   type WindowResult,
 } from "@/lib/zscoreSweep";
 import { createSweepPool } from "@/lib/sweepPool";
-import { ZSCORE_DEFAULTS, zFreqKey } from "@/lib/zscoreDefaults";
+import { ZSCORE_DEFAULTS, Z_SCREEN_DEFAULTS, Z_TRANSFORM_LABELS, zEvalCfg, zFreqKey, zScreenLabel, zWindowLabel } from "@/lib/zscoreDefaults";
+import { evalScreenSpec, firingScreenSummary } from "@/lib/screenAlertDefaults";
 import { Hinted, HintExplainer } from "@/components/Hinted";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import "@/lib/hints/zscoreOptimizer";
@@ -87,12 +88,8 @@ import { ValuationAsOfChip } from "@/components/ValuationAsOf";
 
 /** Window label in the active bar frequency's units + calendar equivalent
  *  (windows are BAR counts — "21" means 21 weekly bars in weekly mode). */
-function windowLabelFor(w: number, frequency: string): string {
-  const unit = frequency === "weekly" ? "w" : frequency === "monthly" ? "mo" : "d";
-  const months = frequency === "weekly" ? w / 4.33 : frequency === "monthly" ? w : w / 21;
-  const cal = months >= 12 ? `${(months / 12).toFixed(1).replace(/\.0$/, "")}Y` : `${Math.max(1, Math.round(months))}M`;
-  return `${w}${unit} (${cal})`;
-}
+// A window's label and the transforms' names: lib/zscoreDefaults (moved there as they stood).
+const windowLabelFor = zWindowLabel;
 
 const METRICS = [
   "close",
@@ -194,11 +191,7 @@ const PLOT_TITLE = "Plot this config on Charts (indicator + entries) — Charts 
 const EVAL_STALE_TITLE = "Inputs changed since the last Evaluate — re-run Evaluate to plot";
 const SCREEN_TITLE = "Screen the universe for names firing this config now";
 
-const TRANSFORM_LABELS: Record<string, string> = {
-  none: "Z-Score", robustz: "Robust-Z", minmax: "Min-Max", pctile: "Percentile", pctspread: "Pctile Spread",
-  winsorz: "Winsorized-Z", iqrpos: "IQR Position", rankroc: "Rank RoC", pctldisp: "Pctile Dispersion→Z",
-  fracdiff: "Frac-Diff→Z", detrend: "Detrend→Z",
-};
+const TRANSFORM_LABELS = Z_TRANSFORM_LABELS;
 
 /** Optimizer transform → Charts registry id (all compute on the PRICE series on Charts). */
 const Z_TRANSFORM_REGISTRY_ID: Record<string, string> = {
@@ -287,7 +280,7 @@ export default function ZScoreOptimizer() {
   // fractionally-differences the metric (co-sweeping CANDIDATE_D in the sweep;
   // a single evalFracDiffD in Evaluate).
   const [transform, setTransform] = useState<TransformKind>(ZSCORE_DEFAULTS.transform);
-  const [evalFracDiffD, setEvalFracDiffD] = useState(0.4);
+  const [evalFracDiffD, setEvalFracDiffD] = useState(Z_SCREEN_DEFAULTS.fracDiffD);
   const [selectedTicker, setSelectedTicker] = useState("");
   const [mode, setMode] = useState<string>("single");
   const [basketTickers, setBasketTickers] = useState<string[]>([]);
@@ -327,7 +320,7 @@ export default function ZScoreOptimizer() {
   const abortRef = useRef(false);
   const restoredTickerRef = useRef(false);
   const [activeTab, setActiveTab] = useState<"optimize" | "evaluate">("optimize");
-  const [evalSide, setEvalSide] = useState<"long" | "short">("long");
+  const [evalSide, setEvalSide] = useState<"long" | "short">(Z_SCREEN_DEFAULTS.side);
   const [evalResult, setEvalResult] = usePersistedState<any>("zscore:evalResult", null);
   // Plot-freshness guard: the plot-input key captured when the last Evaluate
   // STARTED (null after a persisted restore → Plot disabled until re-run).
@@ -335,9 +328,9 @@ export default function ZScoreOptimizer() {
   const evalPlotKeyRef = useRef<string>("");
   const [evalPriceContext, setEvalPriceContext] = useState<PriceContext | null>(null);
   const [evaluating, setEvaluating] = useState(false);
-  const [evalSignalType, setEvalSignalType] = useState<"breakout" | "reversion" | "both">("breakout");
-  const [evalWindow, setEvalWindow] = useState(63);
-  const [evalThreshold, setEvalThreshold] = useState(2);
+  const [evalSignalType, setEvalSignalType] = useState<"breakout" | "reversion" | "both">(Z_SCREEN_DEFAULTS.signalType);
+  const [evalWindow, setEvalWindow] = useState(Z_SCREEN_DEFAULTS.window);
+  const [evalThreshold, setEvalThreshold] = useState(Z_SCREEN_DEFAULTS.threshold);
   const [evalHold, setEvalHold] = useState(0);
 
   const { universeTickers: universeSet, isFiltered } = useUniverse();
@@ -666,7 +659,7 @@ export default function ZScoreOptimizer() {
   // current scope (universe / basket stocks / single) — Evaluate is
   // single-ticker, and the sweep engine has no config-list entry point.
   const [firingMode, setFiringMode] = usePersistedState<FiringMode>("zscore:firing-mode", "all");
-  const [firingN, setFiringN] = usePersistedState<number>("zscore:firing-n", 5);
+  const [firingN, setFiringN] = usePersistedState<number>("zscore:firing-n", Z_SCREEN_DEFAULTS.firingN);
   const [screenRows, setScreenRows] = usePersistedState<ScreenRow[] | null>("zscore:screenRows", null);
   const [screenMeta, setScreenMeta] = usePersistedState<ScreenMeta | null>("zscore:screenMeta", null);
   const [screening, setScreening] = useState(false);
@@ -690,7 +683,7 @@ export default function ZScoreOptimizer() {
   }, [mode, basketMode, basketTickers, selectedTicker, filteredTickers]);
 
   const zConfigLabel = useCallback((window: number, d: number | undefined, threshold: number, sigType: string, side: string) =>
-    `${TRANSFORM_LABELS[transform] ?? transform} ${windowLabelFor(window, frequency)}${d != null ? ` d=${d}` : ""} ${sigType} ±${Math.abs(threshold).toFixed(1)}σ [${side}] on ${selectedMetric}`,
+    zScreenLabel({ transform, frequency, metric: selectedMetric }, window, d, threshold, sigType, side),
     [transform, frequency, selectedMetric]);
 
   const zScreenSettings = useMemo((): ZScreenSettings => ({ selectedMetric, dateRange, freqKey, frequency: frequency as string }), [selectedMetric, dateRange, freqKey, frequency]);
@@ -745,7 +738,7 @@ export default function ZScoreOptimizer() {
     }
   }, [evalOneTicker, targetReturn, evalHold, zConfigLabel, selectedMetric, frequency, setScreenRows, setScreenMeta]);
 
-  const currentEvalCfg = useMemo((): ScreenCfg => ({ window: evalWindow, threshold: evalThreshold, signalType: evalSignalType, side: evalSide, transform, fracDiffD: evalFracDiffD }), [evalWindow, evalThreshold, evalSignalType, evalSide, transform, evalFracDiffD]);
+  const currentEvalCfg = useMemo((): ScreenCfg => zEvalCfg({ window: evalWindow, threshold: evalThreshold, signalType: evalSignalType, side: evalSide, transform, fracDiffD: evalFracDiffD }), [evalWindow, evalThreshold, evalSignalType, evalSide, transform, evalFracDiffD]);
 
   /** The series the z-score ran on: the selected metric for a single ticker;
    *  pair rows (A/B) run on the price ratio and combined baskets on price, which
@@ -1194,12 +1187,11 @@ export default function ZScoreOptimizer() {
                         if (!screenScope || screenScope.label !== screenMeta.scope) return { error: "The scope changed since this screen ran — re-run the screen first." };
                         if (screenMeta.frequency !== frequency || screenMeta.metric !== selectedMetric) return { error: "The metric or frequency changed since this screen ran — re-run the screen first." };
                         return {
-                          spec: {
-                            tickers: screenScope.tickers, cfg: screenMeta.cfg, label: screenMeta.label, ...alertRange(dateRange, datePreset, createDateRangeFromPreset),
-                            settings: zScreenSettings,
-                            firingMode: firingMode === "all" ? "recent" : firingMode, firingN,
-                          },
-                          summary: `Every night: check ${screenScope.tickers.length} name${screenScope.tickers.length === 1 ? "" : "s"} for ${screenMeta.label} firing ${firingMode === "today" ? "on the latest bar" : `within ${firingN} bars`}.`,
+                          spec: evalScreenSpec({
+                            tickers: screenScope.tickers, cfg: screenMeta.cfg, label: screenMeta.label, range: alertRange(dateRange, datePreset, createDateRangeFromPreset),
+                            settings: zScreenSettings, firingMode, firingN,
+                          }),
+                          summary: firingScreenSummary(screenScope.tickers.length, screenMeta.label, firingMode, firingN),
                         };
                       }}
                       testIdPrefix="z-screen-alert"

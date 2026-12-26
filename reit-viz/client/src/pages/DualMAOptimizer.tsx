@@ -23,7 +23,7 @@ import { useFrequency } from "@/lib/useFrequency";
 
 import { weeklyDownsamplePrices } from "@/lib/weeklyDownsample";
 import { loadDualMaSeries, dualMaScreenRow, resampleDualMaSeries, runDualMaItem, type DualMaOptimizeSettings } from "@/lib/dualMaEngine";
-import { DUAL_MA_DEFAULT_CFG, DUAL_MA_FREQS, DUAL_MA_FREQUENCY } from "@/lib/dualMaDefaults";
+import { DUAL_MA_DEFAULT_CFG, DUAL_MA_FREQS, DUAL_MA_FREQUENCY, DUAL_MA_SCREEN_DEFAULTS, dualMaScreenSpec, dualMaScreenSummary } from "@/lib/dualMaDefaults";
 import { inputMetricOf, isMetricInput, loadSignalSeries, signalNote, metricHandoffSeries } from "@/lib/signalSeries";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
@@ -264,8 +264,8 @@ export default function DualMAOptimizer() {
   const [screenCfg, setScreenCfg] = usePersistedState<{ params: DualMAParams; scope: string; frequency: string } | null>("dualma:screenCfg", null);
   const [screening, setScreening] = useState(false);
   const [screenProgress, setScreenProgress] = useState({ current: 0, total: 0 });
-  const [firingFilter, setFiringFilter] = useState<FiringFilter>("within");
-  const [firingBars, setFiringBars] = useState(5);
+  const [firingFilter, setFiringFilter] = useState<FiringFilter>(DUAL_MA_SCREEN_DEFAULTS.firingFilter);
+  const [firingBars, setFiringBars] = useState(DUAL_MA_SCREEN_DEFAULTS.firingBars);
   const screenCancelRef = useRef(false);
   const [activeTab, setActiveTab] = useState("optimize");
   const [running, setRunning] = useState(false);
@@ -1511,13 +1511,11 @@ export default function DualMAOptimizer() {
                         if (screenCfg.frequency !== frequency) return { error: "The frequency changed since this screen ran — re-run the screen first." };
                         const label = paramsLabel(screenCfg.params);
                         return {
-                          spec: {
-                            list: screenScope.list, params: screenCfg.params, label,
-                            settings: { inputSelection, frequency: frequency as string },
-                            ...(inputMetricOf(inputSelection) ? { metric: inputMetricOf(inputSelection) } : {}),
-                            firingFilter: firingFilter === "all" ? "within" : firingFilter, firingBars,
-                          },
-                          summary: `Every night: check ${screenScope.list.length} name${screenScope.list.length === 1 ? "" : "s"} for a new ${label} entry ${firingFilter === "today" ? "on the latest bar" : `within ${firingBars} bars`}.`,
+                          spec: dualMaScreenSpec({
+                            list: screenScope.list, params: screenCfg.params, label, inputSelection, frequency: frequency as string,
+                            metric: inputMetricOf(inputSelection), firingFilter, firingBars,
+                          }),
+                          summary: dualMaScreenSummary(screenScope.list.length, label, firingFilter, firingBars),
                         };
                       }}
                       testIdPrefix="dualma-screen-alert"

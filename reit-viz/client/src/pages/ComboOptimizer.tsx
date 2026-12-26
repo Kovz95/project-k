@@ -75,7 +75,8 @@ import {
 } from "@/lib/comboSweep";
 import { createSweepPool } from "@/lib/sweepPool";
 import { evalComboScreenTicker, buildEvalIndicatorCache, loadTickerData, loadComboInput, firingPass, runComboItem, comboScoreWeights, type FiringMode, type ScreenCfg, type ComboScreenSettings, type ComboOptimizeSettings } from "@/lib/comboEngine";
-import { COMBO_DEFAULTS, COMBO_DIRECTIONS, COMBO_HORIZONS, COMBO_MAX_FILTERS, comboResample } from "@/lib/comboDefaults";
+import { COMBO_DEFAULTS, COMBO_DIRECTIONS, COMBO_HORIZONS, COMBO_MAX_FILTERS, COMBO_SCREEN_DEFAULTS, comboEvalCfg, comboResample, comboScreenLabel } from "@/lib/comboDefaults";
+import { evalScreenSpec, firingScreenSummary } from "@/lib/screenAlertDefaults";
 import { inputMetricOf, signalNote, primeSignalMetric } from "@/lib/signalSeries";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { alertRange, alertPresetKey } from "@/lib/alerts";
@@ -270,7 +271,7 @@ export default function ComboOptimizer() {
   const [view, setView] = useState<"optimize" | "evaluate">("optimize");
   const [evalTriggerKey, setEvalTriggerKey] = useState("");
   const [evalFilterKeys, setEvalFilterKeys] = useState<string[]>([]);
-  const [evalDirection, setEvalDirection] = useState<"long" | "short">("long");
+  const [evalDirection, setEvalDirection] = useState<"long" | "short">(COMBO_SCREEN_DEFAULTS.direction);
   const [evalResult, setEvalResult] = usePersistedState<any>("combo:evalResult", null);
   // Plot-freshness guard: the plot-input key captured when the last Evaluate
   // STARTED (null after a persisted restore → Plot disabled until re-run).
@@ -750,7 +751,7 @@ export default function ComboOptimizer() {
   // scope (universe / basket stocks / single). Filter + last screen persist
   // (small) across the Charts round-trip.
   const [firingMode, setFiringMode] = usePersistedState<FiringMode>("combo:firing-mode", "all");
-  const [firingN, setFiringN] = usePersistedState<number>("combo:firing-n", 5);
+  const [firingN, setFiringN] = usePersistedState<number>("combo:firing-n", COMBO_SCREEN_DEFAULTS.firingN);
   const [screenRows, setScreenRows] = usePersistedState<ScreenRow[] | null>("combo:screenRows", null);
   const [screenMeta, setScreenMeta] = usePersistedState<ScreenMeta | null>("combo:screenMeta", null);
   const [screening, setScreening] = useState(false);
@@ -771,7 +772,7 @@ export default function ComboOptimizer() {
     return null;
   }, [runMode, basketMode, basketTickers, selectedTicker, visibleTickers]);
 
-  const comboConfigLabel = (cfg: ScreenCfg) => `${cfg.triggerKey}${cfg.filterKeys.length ? " ∧ " + cfg.filterKeys.join(" ∧ ") : ""} [${cfg.direction}]`;
+  const comboConfigLabel = comboScreenLabel;
 
   const comboScreenSettings = useMemo((): ComboScreenSettings => ({ inputSelection, dateRange, frequency: frequency as string }), [inputSelection, dateRange, frequency]);
   const evalOneTicker = useCallback((t: string, globalDates: string[], cfg: ScreenCfg) => evalComboScreenTicker(t, globalDates, cfg, comboScreenSettings), [comboScreenSettings]);
@@ -825,7 +826,7 @@ export default function ComboOptimizer() {
     }
   }, [evalOneTicker, targetReturn, minHold, horizon, frequency, setScreenRows, setScreenMeta]);
 
-  const currentEvalCfg = useMemo((): ScreenCfg => ({ triggerKey: evalTriggerKey, filterKeys: evalFilterKeys, direction: evalDirection }), [evalTriggerKey, evalFilterKeys, evalDirection]);
+  const currentEvalCfg = useMemo((): ScreenCfg => comboEvalCfg(evalTriggerKey, evalFilterKeys, evalDirection), [evalTriggerKey, evalFilterKeys, evalDirection]);
 
   const handlePlotRow = useCallback((tickerResult: ComboResult, combo: ComboEntry) => {
     const trigger = allTriggers.find(t => t.label === combo.triggerLabel);
@@ -1743,12 +1744,11 @@ export default function ComboOptimizer() {
                         if (!screenScope || screenScope.label !== screenMeta.scope) return { error: "The scope changed since this screen ran — re-run the screen first." };
                         if (screenMeta.frequency !== frequency) return { error: "The frequency changed since this screen ran — re-run the screen first." };
                         return {
-                          spec: {
-                            tickers: screenScope.tickers, cfg: screenMeta.cfg, label: screenMeta.label, ...alertRange(dateRange, datePreset, createDateRangeFromPreset as any),
-                            settings: comboScreenSettings,
-                            firingMode: firingMode === "all" ? "recent" : firingMode, firingN,
-                          },
-                          summary: `Every night: check ${screenScope.tickers.length} name${screenScope.tickers.length === 1 ? "" : "s"} for ${screenMeta.label} firing ${firingMode === "today" ? "on the latest bar" : `within ${firingN} bars`}.`,
+                          spec: evalScreenSpec({
+                            tickers: screenScope.tickers, cfg: screenMeta.cfg, label: screenMeta.label, range: alertRange(dateRange, datePreset, createDateRangeFromPreset as any),
+                            settings: comboScreenSettings, firingMode, firingN,
+                          }),
+                          summary: firingScreenSummary(screenScope.tickers.length, screenMeta.label, firingMode, firingN),
                         };
                       }}
                       testIdPrefix="combo-screen-alert"

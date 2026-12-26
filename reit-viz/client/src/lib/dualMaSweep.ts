@@ -7,14 +7,12 @@
 import { computeMA } from "@/lib/movingAverages";
 import type { MAType } from "@/lib/movingAverages";
 import { yieldMain } from "@/lib/yieldMain";
+import { SLOPE_METHODS, paramsLabel } from "@/lib/dualMaDefaults";
 
 // ── Constants ──
 
-export const SLOPE_METHODS: Record<string, string> = {
-  diff: "Lookback Diff",
-  ols: "OLS Slope",
-  diff_pct: "Diff + Magnitude",
-};
+// The slope methods' names and a configuration's name: lib/dualMaDefaults (moved there as they stood, 2026-12-26).
+export { SLOPE_METHODS, paramsLabel };
 
 // ── Types ──
 
@@ -358,13 +356,6 @@ export function runGridSearch(prices: number[], cfg: GridConfig, topK = 50, bars
   return results.slice(0, topK);
 }
 
-export function paramsLabel(p: DualMAParams): string {
-  const slopeStr =
-    p.slopeMethod === "diff_pct"
-      ? `${SLOPE_METHODS[p.slopeMethod]}(${p.slopeLookback}, ${(p.slopeMinPct * 100).toFixed(2)}%)`
-      : `${SLOPE_METHODS[p.slopeMethod]}(${p.slopeLookback})`;
-  return `${p.biasMAType}${p.biasLen}/${p.triggerMAType}${p.triggerLen} · ${slopeStr}${p.allowShort ? "" : " · long-only"}`;
-}
 
 // ── Async sweep wrapper (worker entry + page fallback) ──
 
