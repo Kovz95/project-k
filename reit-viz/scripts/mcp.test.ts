@@ -4473,6 +4473,30 @@ test("ratings_verdict: the Ratings backtest through a try, as the modal opens an
   await c.close();
 });
 
+test("spread_technicals: Yield Correlation's Spread TA through a try, as the tab opens and with its choices; its refusals", async () => {
+  const { tokens } = await connect(await login());
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "run_page", arguments: pageArgs("spread_technicals", args) }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 200, data: { settings: { spread: "10y2y" }, newest: { spread_bps: 52 } } };
+  const out = (await call({})).data;
+  assert.deepEqual(site.tryPosts[0], { screenId: "research-spread-technicals", fresh: false, spec: { spread: "10y2y", bars: 0 } }, "the tab as it opens: 10y-2y, its averages left to the run");
+  assert.equal(out.newest.spread_bps, 52);
+  await call({ spread: "5y2y", mas: ["ema_200", "tema_50"], bars: 30 });
+  assert.deepEqual((site.tryPosts[1] as { spec: unknown }).spec, { spread: "5y2y", mas: ["ema_200", "tema_50"], bars: 30 });
+  const posts = site.tryPosts.length;
+  assert.match((await call({ spread: "30y10y" })).error!, /spread/);
+  assert.match((await call({ mas: ["sma_30"] })).error!, /mas/);
+  assert.match((await call({ mas: ["dema_200"] })).error!, /mas/, "dema and tema only on the short periods, as the tab offers them");
+  assert.match((await call({ bars: 5001 })).error!, /bars/);
+  assert.equal(site.tryPosts.length, posts, "nothing refused reaches the worker");
+  await c.close();
+});
+
 test("chart_patterns: Charts' Patterns panel through a try, the panel as it opens; its refusals", async () => {
   const { tokens } = await connect(await login());
   const c = new Client({ name: "test", version: "1" });
@@ -4655,7 +4679,7 @@ test("page_runs and run_page: one set for the pages outside Research, each run's
     return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
   };
   const list = (await json("page_runs", {})).data;
-  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups", "setups_screen", "sigma_snapshot", "price_action", "rank_matrix", "rank_matrix_pairs", "ranking", "val_rerate", "bull_bear", "attribution", "rv_track_record", "metric_regression", "driver_scan", "pair_detail", "pair_signals", "book_matrix", "basket_performance", "rates_forward", "macro_regime", "signal_rank", "pair_ratios", "guidance_walk", "fundamental_drivers", "chart_similar_setups", "chart_patterns", "ratings_verdict"]);
+  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups", "setups_screen", "sigma_snapshot", "price_action", "rank_matrix", "rank_matrix_pairs", "ranking", "val_rerate", "bull_bear", "attribution", "rv_track_record", "metric_regression", "driver_scan", "pair_detail", "pair_signals", "book_matrix", "basket_performance", "rates_forward", "macro_regime", "signal_rank", "pair_ratios", "guidance_walk", "fundamental_drivers", "chart_similar_setups", "chart_patterns", "ratings_verdict", "spread_technicals"]);
   assert.deepEqual(list.runs[0], { run: "pair_rank", page: "Pair Rank", at: "/pair-rank", does: PAGE_TOOLS[0].does });
   // A run's settings: their limits, choices and defaults are the schema's, which holds the page's.
   const pr = (await json("page_runs", { run: "PAIR_RANK" })).data;
@@ -4715,7 +4739,7 @@ test("page_runs and run_page: one set for the pages outside Research, each run's
   const desc = tools.find((t) => t.name === "run_page")!.description!;
   assert.ok(desc.includes(`The runs, by page: ${runsByPage()}.`), "run_page names every run by its page");
   assert.ok(runsByPage().startsWith("Pair Rank (pair_rank, pair_rank_validate, pair_ratios); Correlation (pair_correlation, correlation_matrix, dislocation_scan, metric_regression, driver_scan); "));
-  assert.ok(runsByPage().endsWith("; Valuation Workbench (bull_bear, attribution, rv_track_record); Pairs (pair_detail, pair_signals); Long/Short Book (book_matrix); Basket Performance (basket_performance); Rates Forward (rates_forward); Macro Regime (macro_regime); Universal Hit-Rate (signal_rank); Event Lab (guidance_walk, fundamental_drivers); Charts (chart_similar_setups, chart_patterns); Ratings (ratings_verdict)"));
+  assert.ok(runsByPage().endsWith("; Valuation Workbench (bull_bear, attribution, rv_track_record); Pairs (pair_detail, pair_signals); Long/Short Book (book_matrix); Basket Performance (basket_performance); Rates Forward (rates_forward); Macro Regime (macro_regime); Universal Hit-Rate (signal_rank); Event Lab (guidance_walk, fundamental_drivers); Charts (chart_similar_setups, chart_patterns); Ratings (ratings_verdict); Yield Correlation (spread_technicals)"));
   for (const r of PAGE_TOOLS) assert.ok(new RegExp(`[(, ]${r.run}[,)]`).test(desc), `run_page names ${r.run}`);
   for (const [i, r] of PAGE_TOOLS.entries()) assert.equal(list.runs[i].does, r.does, `page_runs says what ${r.run} answers`);
   await c.close();
