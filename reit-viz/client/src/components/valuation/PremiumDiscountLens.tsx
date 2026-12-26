@@ -30,14 +30,7 @@ import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { getTickers, fixedNoNegZero, metricDecimals } from "@/lib/dataService";
 import { reportedEarningsDates } from "@/lib/reportedEarnings";
 import { filterTickersByDimension } from "@/lib/dataService";
-import { getCapWeightedBasketSeries } from "@/lib/basketAggregation";
-import { getGroupMedianSeries } from "@/lib/dataService";
-import { computePremiumSeries } from "@/lib/premiumDiscount";
 import { getMetricSeries } from "@/lib/dataService";
-import { computePremiumDiff } from "@/lib/premiumDiscount";
-import { computePremiumDiffAbs } from "@/lib/premiumDiscount";
-import { getCloseSeries } from "@/lib/dataService";
-import { getCapWeightedPriceSeries } from "@/lib/basketAggregation";
 import { EarningsDatePrimitive } from "@/lib/earningsPrimitive";
 import { BasketEditorPanel } from "@/lib/basketEditorPanel";
 import { CLASSIFICATION_DIMENSIONS } from "@/lib/dataService";
@@ -68,7 +61,11 @@ const XIcon = X;
 import { useUniverseDefaults } from "@/lib/universeDefaults";
 import { useUniverse } from "@/lib/universeContext";
 import { useUniverseSignature } from "@/lib/universeSignature";
-import { valuationHighIsCheap, premiumScore, growthScore, pdVerdict } from "@/lib/rvVerdict";
+// The verdict, its walk-forward track record and the four compare modes' loaders: lib/pdVerdictCore and lib/pdLoad
+// (the connector's run reads them).
+import { pdVerdictAnalysis, pdTrackRecord, pdLastValues, pdGroupLabel, pdComparisonLabel } from "@/lib/pdVerdictCore";
+import { loadPdSeries, loadPdCloses, pdFetchBasketMetric } from "@/lib/pdLoad";
+import { PD_ALL_REITS_KEY, PD_BANDS } from "@/lib/pdDefaults";
 import { ValuationAsOfChip } from "@/components/ValuationAsOf";
 import { useDataRev } from "@/lib/dataRefresh";
 
@@ -172,7 +169,7 @@ const TEXT_COLOR = "rgba(255,255,255,0.55)";
 const GRID_LINE_COLOR = "rgba(255,255,255,0.05)";
 const TODAY_MARKER_COLOR = "rgba(245,158,11,0.95)";
 const ZERO_LINE_COLOR = "rgba(255,255,255,0.35)";
-const ALL_REITS_KEY = "__ALL__"; // placeholder; actual value comes from persistedState
+const ALL_REITS_KEY = PD_ALL_REITS_KEY; // the peer pickers' All REITs option (lib/pdDefaults)
 
 function formatPercent(val: number, decimals = 1): string {
   return Number.isFinite(val) ? `${val > 0 ? "+" : ""}${val.toFixed(decimals)}%` : "—";
@@ -643,21 +640,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
 
   const dataRev = useDataRev(); // the nightly price update, under an open page
   // ── Basket aggregation helper ─────────────────────────────────────────────
-  const fetchBasketMetric = useCallback(async (basket: any, metric: string) => {
-    if (basketAggregation === "capWeighted") {
-      const getVal = async (ticker: string, m: string) => {
-        try {
-          return await getMetricSeries(ticker, m, { slim: true });
-        } catch {
-          return await getCloseSeries(ticker, "close");
-        }
-      };
-      const { series } = await getCapWeightedBasketSeries(basket, metric, getVal);
-      const peerCount = new Array(series.length).fill(basket.tickers.length);
-      return { groupSeries: series, peerTickers: basket.tickers, peerCount };
-    }
-    return getGroupMedianSeries(basket.tickers, metric, slimMetricSeries);
-  }, [basketAggregation]);
+  const fetchBasketMetric = useCallback(async (basket: any, metric: string) => pdFetchBasketMetric(basket, metric, basketAggregation), [basketAggregation]);
 
   // ── Compute premium/growth series ─────────────────────────────────────────
   useEffect(() => {
@@ -686,59 +669,15 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
     setError(null);
     (async () => {
       try {
-        if (compareMode === "peer") {
-          const resVal = await computePremiumSeries(target, dimension, peerLabel, valMetric, "median", peerOpts, slimMetricSeries);
-          const premDiff = computePremiumDiff(resVal.targetSeries, resVal.groupSeries, "pct");
-          const resGrowth = await computePremiumSeries(target, dimension, peerLabel, growthMetric, "median", peerOpts, slimMetricSeries);
-          const growthDiff = computePremiumDiff(resGrowth.targetSeries, resGrowth.groupSeries, "abs");
-          if (!alive) return;
-          setPremiumSeries(premDiff);
-          setGrowthSeries(growthDiff);
-          setPeerCount(resVal.peerTickers.length);
-        } else if (compareMode === "ticker") {
-          const [aVal, bVal, aGrowth, bGrowth] = await Promise.all([
-            getMetricSeries(target, valMetric, { slim: true }).catch(() => []),
-            getMetricSeries(peerTicker, valMetric, { slim: true }).catch(() => []),
-            getMetricSeries(target, growthMetric, { slim: true }).catch(() => []),
-            getMetricSeries(peerTicker, growthMetric, { slim: true }).catch(() => []),
-          ]);
-          const premDiff = computePremiumDiff(aVal, bVal, "pct");
-          const growthDiff = computePremiumDiff(aGrowth, bGrowth, "abs");
-          if (!alive) return;
-          setPremiumSeries(premDiff);
-          setGrowthSeries(growthDiff);
-          setPeerCount(1);
-        } else if (compareMode === "basket") {
-          const basket = basketSelected!;
-          const [aVal, aGrowth, bValRes, bGrowthRes] = await Promise.all([
-            getMetricSeries(target, valMetric, { slim: true }).catch(() => []),
-            getMetricSeries(target, growthMetric, { slim: true }).catch(() => []),
-            fetchBasketMetric(basket, valMetric),
-            fetchBasketMetric(basket, growthMetric),
-          ]);
-          const premDiff = computePremiumDiff(aVal, bValRes.groupSeries, "pct");
-          const growthDiff = computePremiumDiff(aGrowth, bGrowthRes.groupSeries, "abs");
-          if (!alive) return;
-          setPremiumSeries(premDiff);
-          setGrowthSeries(growthDiff);
-          setPeerCount(basket.tickers.length);
-        } else {
-          // group mode
-          const aValPromise = groupAKind === "basket" && basketGroupA
-            ? [fetchBasketMetric(basketGroupA, valMetric), fetchBasketMetric(basketGroupA, growthMetric)]
-            : [computePremiumDiffAbs(groupADim, groupAValue, valMetric, "median", slimMetricSeries), computePremiumDiffAbs(groupADim, groupAValue, growthMetric, "median", slimMetricSeries)];
-          const bValPromise = groupBKind === "basket" && basketGroupB
-            ? [fetchBasketMetric(basketGroupB, valMetric), fetchBasketMetric(basketGroupB, growthMetric)]
-            : [computePremiumDiffAbs(groupBDim, groupBValue, valMetric, "median", slimMetricSeries), computePremiumDiffAbs(groupBDim, groupBValue, growthMetric, "median", slimMetricSeries)];
-          const [aValRes, aGrowthRes, bValRes, bGrowthRes] = await Promise.all([...aValPromise, ...bValPromise]);
-          const premDiff = computePremiumDiff(aValRes.groupSeries, bValRes.groupSeries, "pct");
-          const growthDiff = computePremiumDiff(aGrowthRes.groupSeries, bGrowthRes.groupSeries, "abs");
-          if (!alive) return;
-          setPremiumSeries(premDiff);
-          setGrowthSeries(growthDiff);
-          setPeerCount(aValRes.peerTickers.length);
-          setPeerCountA(aValRes.peerTickers.length);
-          setPeerCountB(bValRes.peerTickers.length);
+        const r = await loadPdSeries({ compareMode, target, dimension, peerLabel, valMetric, growthMetric, peerOpts, peerTicker,
+          basketSelected, groupAKind, groupBKind, basketGroupA, basketGroupB, groupADim, groupAValue, groupBDim, groupBValue, fetchBasketMetric });
+        if (!alive) return;
+        setPremiumSeries(r.premiumSeries);
+        setGrowthSeries(r.growthSeries);
+        setPeerCount(r.peerCount);
+        if (r.peerCountA != null && r.peerCountB != null) {
+          setPeerCountA(r.peerCountA);
+          setPeerCountB(r.peerCountB);
         }
       } catch (err: any) {
         if (!alive) return;
@@ -769,96 +708,13 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
     let alive = true;
     setLoadingCloses(true);
 
-    const medianFromSeries = (allSeries: any[][]): any[] => {
-      const times = new Set<string>();
-      const maps: Map<string, number>[] = [];
-      for (const s of allSeries) {
-        const m = new Map<string, number>();
-        let base: number | null = null;
-        for (const pt of s) {
-          if (!Number.isFinite(pt.value) || pt.value <= 0) continue;
-          if (base === null) base = pt.value;
-          m.set(pt.time, pt.value / base!);
-          times.add(pt.time);
-        }
-        maps.push(m);
-      }
-      const sorted = Array.from(times).sort();
-      const result: any[] = [];
-      // require ≥3 contributors for large groups, but let 1-2 name groups through
-      const nonEmpty = maps.filter((m) => m.size > 0).length;
-      const minVals = Math.max(1, Math.min(3, nonEmpty));
-      for (const t of sorted) {
-        const vals: number[] = [];
-        for (const m of maps) {
-          const v = m.get(t);
-          if (v != null && Number.isFinite(v)) vals.push(v);
-        }
-        if (vals.length < minVals) continue;
-        vals.sort((a, b) => a - b);
-        const mid = Math.floor(vals.length / 2);
-        const median = vals.length % 2 === 0 ? (vals[mid - 1] + vals[mid]) / 2 : vals[mid];
-        result.push({ time: t, value: median });
-      }
-      return result;
-    };
-
     (async () => {
       try {
-        if (compareMode === "group") {
-          const tickersA = groupAKind === "basket" && basketGroupA
-            ? basketGroupA.tickers
-            : filterTickersByDimension(tickers, groupADim, groupAValue).map((t: any) => t.ticker);
-          const tickersB = groupBKind === "basket" && basketGroupB
-            ? basketGroupB.tickers
-            : filterTickersByDimension(tickers, groupBDim, groupBValue).map((t: any) => t.ticker);
-          const [seriesA, seriesB] = await Promise.all([
-            Promise.all(tickersA.map((t: string) => getCloseSeries(t, "close").catch(() => []))),
-            Promise.all(tickersB.map((t: string) => getCloseSeries(t, "close").catch(() => []))),
-          ]);
-          if (!alive) return;
-          setClosesA(medianFromSeries(seriesA));
-          setClosesB(medianFromSeries(seriesB));
-          return;
-        }
-        if (compareMode === "basket") {
-          const basket = basketSelected!;
-          const targetClose = await getCloseSeries(target, "close").catch(() => []);
-          if (basketAggregation === "capWeighted") {
-            const basketWithoutTarget = {
-              ...basket,
-              tickers: basket.tickers.filter((t: string) => t !== target),
-            };
-            const basketClose = await getCapWeightedPriceSeries(
-              basketWithoutTarget.tickers.length === basket.tickers.length ? basket : basketWithoutTarget,
-              getCloseSeries
-            );
-            if (!alive) return;
-            setClosesA(targetClose);
-            setClosesB(basketClose as any);
-          } else {
-            const peers = await Promise.all(
-              basket.tickers.filter((t: string) => t !== target).map((t: string) => getCloseSeries(t, "close").catch(() => []))
-            );
-            if (!alive) return;
-            setClosesA(targetClose);
-            setClosesB(medianFromSeries(peers));
-          }
-          return;
-        }
-        const targetClose = await getCloseSeries(target, "close").catch(() => []);
-        if (compareMode === "ticker") {
-          const peerClose = await getCloseSeries(peerTicker, "close").catch(() => []);
-          if (!alive) return;
-          setClosesA(targetClose);
-          setClosesB(peerClose);
-        } else {
-          const peerList = peerTickers.filter((t: any) => t.ticker !== target).map((t: any) => t.ticker);
-          const peerCloses = await Promise.all(peerList.map((t: string) => getCloseSeries(t, "close").catch(() => [])));
-          if (!alive) return;
-          setClosesA(targetClose);
-          setClosesB(medianFromSeries(peerCloses));
-        }
+        const r = await loadPdCloses({ compareMode, target, peerTicker, peerTickers, tickers, basketSelected, basketAggregation,
+          groupAKind, groupBKind, basketGroupA, basketGroupB, groupADim, groupAValue, groupBDim, groupBValue });
+        if (!alive) return;
+        setClosesA(r.closesA);
+        setClosesB(r.closesB);
       } finally {
         if (alive) setLoadingCloses(false);
       }
@@ -870,12 +726,8 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
 
   // ── Derived memos ──────────────────────────────────────────────────────────
   const peerTickerName = useMemo(() => peerTicker ? tickers.find((t: any) => t.ticker === peerTicker)?.name || peerTicker : "", [tickers, peerTicker]);
-  const groupALabel = useMemo(() =>
-    groupAKind === "basket" ? (basketGroupA ? basketGroupA.name : "—") : (groupAValue === ALL_REITS_KEY ? "All REITs" : groupAValue || "—"),
-    [groupAKind, basketGroupA, groupAValue]);
-  const groupBLabel = useMemo(() =>
-    groupBKind === "basket" ? (basketGroupB ? basketGroupB.name : "—") : (groupBValue === ALL_REITS_KEY ? "All REITs" : groupBValue || "—"),
-    [groupBKind, basketGroupB, groupBValue]);
+  const groupALabel = useMemo(() => pdGroupLabel(groupAKind, basketGroupA, groupAValue), [groupAKind, basketGroupA, groupAValue]);
+  const groupBLabel = useMemo(() => pdGroupLabel(groupBKind, basketGroupB, groupBValue), [groupBKind, basketGroupB, groupBValue]);
   const basketLabel = useMemo(() => basketSelected ? basketSelected.name : "—", [basketSelected]);
 
   // Basket auto-select
@@ -1084,8 +936,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
 
   // ── Summary stats ─────────────────────────────────────────────────────────
   const summaryStats = useMemo(() => {
-    const lastP = premiumSeries.length ? premiumSeries[premiumSeries.length - 1].value : NaN;
-    const lastG = growthSeries.length ? growthSeries[growthSeries.length - 1].value : NaN;
+    const { lastP, lastG } = pdLastValues(premiumSeries, growthSeries);
     // One own-history convention app-wide (lib/valuationContext, phase X0):
     // sample σ, percentile = strictly-below / (n−1). Before X0 this card used
     // the population σ and a midpoint-ties / n percentile (third decimal).
@@ -1110,164 +961,12 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
   }, [premiumSeries, growthSeries, ratioSeries, rawRatioSeries, relReturnSeries, anchorDate]);
 
   // RV Verdict scatter analysis
-  const rvVerdictAnalysis = useMemo(() => {
-    const empty = {
-      premGivenGrowth: null, growthGivenPrem: null, impliedPrem: NaN, premGap: NaN,
-      impliedGrowth: NaN, growthGap: NaN, label: "—", score: 0, rationale: "insufficient history",
-    };
-    if (premiumSeries.length < 60 || growthSeries.length < 60) return empty;
-    const { lastP, lastG } = summaryStats;
-    if (!Number.isFinite(lastP) || !Number.isFinite(lastG)) return empty;
-    const gMap = new Map<string, number>();
-    for (const pt of growthSeries) gMap.set(pt.time, pt.value);
-    const pairs: Array<{ p: number; g: number }> = [];
-    for (const pt of premiumSeries) {
-      const gv = gMap.get(pt.time);
-      if (gv !== undefined && Number.isFinite(pt.value) && Number.isFinite(gv)) pairs.push({ p: pt.value, g: gv });
-    }
-    if (pairs.length < 60) return empty;
-    const meanP = pairs.reduce((s, v) => s + v.p, 0) / pairs.length;
-    const meanG = pairs.reduce((s, v) => s + v.g, 0) / pairs.length;
-    const stdP = Math.sqrt(pairs.reduce((s, v) => s + (v.p - meanP) ** 2, 0) / pairs.length);
-    const stdG = Math.sqrt(pairs.reduce((s, v) => s + (v.g - meanG) ** 2, 0) / pairs.length);
-    if (stdP === 0 || stdG === 0) return empty;
-
-    function conditionalSample(
-      axis: "p" | "g", condValue: number, condStd: number, bandMult: number, minN: number, targetVal: number
-    ) {
-      const lo = condValue - bandMult * condStd;
-      const hi = condValue + bandMult * condStd;
-      const sample: number[] = [];
-      for (const pair of pairs) {
-        const cv = axis === "p" ? pair.g : pair.p;
-        if (cv >= lo && cv <= hi) sample.push(axis === "p" ? pair.p : pair.g);
-      }
-      if (sample.length < minN) return null;
-      sample.sort((a, b) => a - b);
-      const pct = (f: number) => {
-        const i = Math.min(sample.length - 1, Math.max(0, Math.floor(f * (sample.length - 1))));
-        return sample[i];
-      };
-      let below = 0;
-      for (const v of sample) { if (v < targetVal) below++; else break; }
-      const todayPctile = sample.length > 1 ? (below / (sample.length - 1)) * 100 : 50;
-      return { n: sample.length, median: pct(0.5), p25: pct(0.25), p75: pct(0.75), bandLo: lo, bandHi: hi, todayPctile };
-    }
-
-    const pGivenG = conditionalSample("p", lastG, stdG, rvBand, 20, lastP);
-    const gGivenP = conditionalSample("g", lastP, stdP, rvBand, 20, lastG);
-    const impliedPrem = pGivenG ? pGivenG.median : NaN;
-    const premGap = Number.isFinite(impliedPrem) ? lastP - impliedPrem : NaN;
-    const impliedGrowth = gGivenP ? gGivenP.median : NaN;
-    const growthGap = Number.isFinite(impliedGrowth) ? lastG - impliedGrowth : NaN;
-
-    const hic = valuationHighIsCheap(valMetric);
-    const scoreP = pGivenG ? premiumScore(pGivenG.todayPctile, hic) : 0;
-    const scoreG = gGivenP ? growthScore(gGivenP.todayPctile) : 0;
-    const score = scoreP + scoreG;
-    const { label, rationale } = pdVerdict(scoreP, scoreG, hic);
-    return { premGivenGrowth: pGivenG, growthGivenPrem: gGivenP, impliedPrem, premGap, impliedGrowth, growthGap, label, score, rationale };
-  }, [premiumSeries, growthSeries, summaryStats, rvBand, valMetric]);
+  const rvVerdictAnalysis = useMemo(() => pdVerdictAnalysis(premiumSeries, growthSeries, summaryStats, rvBand, valMetric), [premiumSeries, growthSeries, summaryStats, rvBand, valMetric]);
 
   // Walk-forward backtest of the RV verdict: at each sampled historical date the
   // verdict is recomputed from data available up to that date only, then paired
   // with the realized forward 252-bar relative return (target vs comparison).
-  const rvBacktest = useMemo(() => {
-    const hicBt = valuationHighIsCheap(valMetric);
-    if (premiumSeries.length < 120 || growthSeries.length < 120) return null;
-    if (closesA.length < 60 || closesB.length < 60) return null;
-    const gMap = new Map<string, number>();
-    for (const pt of growthSeries) if (Number.isFinite(pt.value)) gMap.set(pt.time, pt.value);
-    const times: string[] = [];
-    const premArr: number[] = [];
-    const growthArr: number[] = [];
-    for (const pt of premiumSeries) {
-      const gv = gMap.get(pt.time);
-      if (gv !== undefined && Number.isFinite(pt.value) && Number.isFinite(gv)) {
-        times.push(pt.time); premArr.push(pt.value); growthArr.push(gv);
-      }
-    }
-    const count = times.length;
-    if (count < 120) return null;
-
-    // aligned closes for forward returns
-    const bMap = new Map<string, number>();
-    for (const pt of closesB) if (Number.isFinite(pt.value) && pt.value > 0) bMap.set(pt.time, pt.value);
-    const cTimes: string[] = []; const cA: number[] = []; const cB: number[] = [];
-    const cIdxByTime = new Map<string, number>();
-    for (const pt of closesA) {
-      if (!Number.isFinite(pt.value) || pt.value <= 0) continue;
-      const bv = bMap.get(pt.time);
-      if (bv == null) continue;
-      cIdxByTime.set(pt.time, cTimes.length);
-      cTimes.push(pt.time); cA.push(pt.value); cB.push(bv);
-    }
-    if (cTimes.length < 300) return null;
-
-    const HORIZON = 252;
-    const STEP = 5;
-    const verdictAt = (i: number, sumP: number, sumG: number, sumP2: number, sumG2: number): string | null => {
-      const meanP = sumP / i, meanG = sumG / i;
-      const stdP = Math.sqrt(Math.max(0, sumP2 / i - meanP * meanP));
-      const stdG = Math.sqrt(Math.max(0, sumG2 / i - meanG * meanG));
-      if (stdP <= 0 || stdG <= 0) return null;
-      const pctile = (condOnGrowth: boolean, condValue: number, condStd: number, targetValue: number): number | null => {
-        let mult = deferredRvBand;
-        for (let iter = 0; iter < 5; iter++) {
-          const lo = condValue - mult * condStd, hi = condValue + mult * condStd;
-          let found = 0, below = 0;
-          for (let k = 0; k < i; k++) {
-            const cv = condOnGrowth ? growthArr[k] : premArr[k];
-            if (cv >= lo && cv <= hi) {
-              found++;
-              const tv = condOnGrowth ? premArr[k] : growthArr[k];
-              if (tv < targetValue) below++;
-            }
-          }
-          if (found >= 20) return found > 1 ? (below / (found - 1)) * 100 : 50;
-          mult *= 1.4;
-        }
-        return null;
-      };
-      const pGivenG = pctile(true, growthArr[i], stdG, premArr[i]);
-      const gGivenP = pctile(false, premArr[i], stdP, growthArr[i]);
-      const scoreP = pGivenG != null ? premiumScore(pGivenG, hicBt) : 0;
-      const scoreG = gGivenP != null ? growthScore(gGivenP) : 0;
-      if ((scoreP === 1 && scoreG >= 0) || (scoreG === 1 && scoreP >= 0)) return "Attractive";
-      if ((scoreP === -1 && scoreG <= 0) || (scoreG === -1 && scoreP <= 0)) return "Expensive";
-      return "Neutral";
-    };
-
-    const samples: Record<string, number[]> = { Attractive: [], Neutral: [], Expensive: [] };
-    let sumP = 0, sumG = 0, sumP2 = 0, sumG2 = 0;
-    for (let i = 0; i < count; i++) {
-      if (i >= 60 && i % STEP === 0) {
-        const ci = cIdxByTime.get(times[i]);
-        if (ci != null && ci + HORIZON < cTimes.length) {
-          const label = verdictAt(i, sumP, sumG, sumP2, sumG2);
-          if (label) {
-            const fwd = (cA[ci + HORIZON] / cA[ci] - cB[ci + HORIZON] / cB[ci]) * 100;
-            if (Number.isFinite(fwd)) samples[label].push(fwd);
-          }
-        }
-      }
-      sumP += premArr[i]; sumG += growthArr[i];
-      sumP2 += premArr[i] * premArr[i]; sumG2 += growthArr[i] * growthArr[i];
-    }
-
-    const summarize = (vals: number[], wantPositive: boolean) => {
-      if (vals.length < 8) return null;
-      const sorted = [...vals].sort((a, b) => a - b);
-      const median = sorted[Math.floor(sorted.length / 2)];
-      const hits = vals.filter((v) => (wantPositive ? v > 0 : v < 0)).length;
-      return { n: vals.length, median, hitRate: (hits / vals.length) * 100 };
-    };
-    const attractive = summarize(samples.Attractive, true);
-    const neutral = summarize(samples.Neutral, true);
-    const expensive = summarize(samples.Expensive, false);
-    if (!attractive && !neutral && !expensive) return null;
-    return { attractive, neutral, expensive, horizonDays: HORIZON, stepDays: STEP };
-  }, [premiumSeries, growthSeries, closesA, closesB, deferredRvBand, valMetric]);
+  const rvBacktest = useMemo(() => pdTrackRecord(premiumSeries, growthSeries, closesA, closesB, deferredRvBand, valMetric), [premiumSeries, growthSeries, closesA, closesB, deferredRvBand, valMetric]);
 
   // Similar setups analysis
   const similarAnalysis = useMemo(() => {
@@ -2219,7 +1918,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
 
   // Workbench bridge: the verdict + its walk-forward track record for the
   // combined backtest modal (same numbers as the inline strip below).
-  const comparisonLabel = compareMode === "peer" ? `peer median · ${peerLabel || "—"}` : compareMode === "ticker" ? `vs ${peerTicker || "—"}` : compareMode === "basket" ? `basket ${basketLabel}` : `${groupALabel} vs ${groupBLabel}`;
+  const comparisonLabel = pdComparisonLabel(compareMode, peerLabel, peerTicker, basketLabel, groupALabel, groupBLabel);
   useEffect(() => {
     if (!onTrackRecord || !target) return;
     onTrackRecord({ subject: target, comparison: comparisonLabel, valMetric, growthMetric, band: rvBand, label: rvVerdictAnalysis.label, rationale: rvVerdictAnalysis.rationale, backtest: rvBacktest });
@@ -2574,11 +2273,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
                 <label className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider">Band</label>
                 {/* value formatted to the option spelling: String(0.2) = "0.2" matched no option, so the select showed "Ultra Tight" */}
                 <select data-testid="rv-band-select" value={rvBand.toFixed(2)} onChange={(e) => setRvBand(parseFloat(e.target.value))} className="h-6 text-[11px] font-mono bg-background border border-border rounded px-1.5">
-                  <option value="0.05">Ultra Tight (0.05σ)</option>
-                  <option value="0.10">Very Tight (0.10σ)</option>
-                  <option value="0.20">Tight (0.20σ)</option>
-                  <option value="0.35">Default (0.35σ)</option>
-                  <option value="0.50">Loose (0.50σ)</option>
+                  {PD_BANDS.map((b) => <option key={b.value} value={b.value.toFixed(2)}>{b.label}</option>)}
                 </select>
               </div>
             </div>

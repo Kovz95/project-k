@@ -109,7 +109,7 @@
   ] },
   { "group": "Valuation", "page": "Valuation Workbench", "at": ["/valuation-workbench", "/premium-discount", "/attribution"], "does": [
     {"what": "Premium or discount to peers, and whether it is unusual for the name (the verdict)", "is": "tool", "tools": ["relative_value"]},
-    {"what": "The verdict's track record", "is": "todo", "step": "B6"},
+    {"what": "The verdict's track record", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"what": "Attribution: a price move split into multiple and earnings", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"what": "Bull and bear: your own target multiples, and the prices they give", "is": "tool", "tools": ["run_page", "page_runs"]}
   ] },

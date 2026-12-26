@@ -3,6 +3,7 @@
 
 import { useMemo } from "react";
 import { useUniverse } from "@/lib/universeContext";
+import { UNIVERSE_VAL_METRIC, UNIVERSE_GROWTH_METRIC } from "@/lib/pdDefaults";
 
 export interface UniverseDefaults {
   /** Set of available metric names. Callers use .size and .has() to check availability. */
@@ -27,10 +28,10 @@ export function useUniverseDefaults(): UniverseDefaults {
       }
       return {
         available: metricSet,
-        valuationMetric: "P/FFO FY2",
+        valuationMetric: UNIVERSE_VAL_METRIC,
         // A growth series (the P/D growth gap compares growth rates, not
         // estimate levels — "FFO FY1" here made the default verdicts meaningless).
-        growthMetric:    "FY2 FFO Growth",
+        growthMetric:    UNIVERSE_GROWTH_METRIC,
       };
     },
     [allTickers]

@@ -20,6 +20,7 @@ import { PM_COLUMNS } from "@/lib/pairMatrix";
 import { DEFAULT_VAL_CFG, VAL_EVERY, VAL_LIMITS } from "@/lib/rankingValidateDefaults";
 import { VRR_DEFAULTS as VRR, VRR_BASES, VRR_IND_BASES, VRR_LEVEL_MODES, VRR_PAIR_BASES, VRR_RET_BARS, HORIZONS as VRR_HORIZONS, LOOKBACKS as VRR_LOOKBACKS } from "@/lib/vrrDefaults";
 import { MA_TYPES } from "@/lib/maEngine";
+import { PD_DEFAULTS as PD, PD_BANDS, PD_COMPARE_MODES, PD_LEVELS, PD_AGGREGATIONS, UNIVERSE_VAL_METRIC, UNIVERSE_GROWTH_METRIC } from "@/lib/pdDefaults";
 import { ATTR_DEFAULTS as ATTR, ATTR_FREQS, ATTR_SORT_KEYS, BASIS_FAMILIES, BASIS_PERIODS, WINDOW_OPTIONS as ATTR_WINDOWS } from "@/lib/attributionDefaults";
 import { BANDS as BB_BANDS, BB_PEER_LEVELS, BB_PERIODS, BEAR_WIDENS, DEFAULT_UI as BB, HORIZONS as BB_HORIZONS, LOOKBACKS as BB_LOOKBACKS, SHOCKS } from "@/lib/bullBearDefaults";
 import { tryKit, type Kit } from "./siteTools";
@@ -784,6 +785,53 @@ export const PAGE_TOOLS: PageTool[] = [
       const t = await tryRun("research-attribution", spec, fresh, ctx);
       if (t.status === "running") return running(t);
       return { ...(t.data as Row), ...(list ? { list: list.name } : {}), data_to: t.dataDate };
+    },
+  }),
+  page({
+    run: "rv_track_record", page: "Valuation Workbench › Premium / Discount", at: "/premium-discount",
+    does: "the lens's verdict on a name against what it is compared with, and the verdict's track record",
+    about: [
+      "The Premium / Discount lens's relative-value verdict by its own code: today's premium on the valuation metric against the",
+      "premiums history paid at a growth gap like today's, and the growth gap against the gaps at a premium like today's:",
+      "Attractive, Neutral or Expensive, with both samples. Then its track record: the verdict recomputed every 5 trading days",
+      "from earlier data only, against the subject's 1-year return less the comparison's after each day, per verdict.",
+      "compare: peer (the ticker's group at a level, its median), ticker (vs another name), basket (vs a saved list,",
+      "cap-weighted or median) or group (group_a vs group_b: each a level and name, or a list; All REITs by name). The",
+      "lens's own verdict, not relative_value's (the screeners').",
+    ].join(" "),
+    settings: {
+      compare: z.enum(PD_COMPARE_MODES).default(PD.compareMode),
+      ticker: z.string().min(1).max(40).optional().describe("the subject (all but compare: group)"),
+      level: z.enum(PD_LEVELS).default(PD.dimension as (typeof PD_LEVELS)[number]).describe("the peer group's level (compare: peer)"),
+      peer_value: z.string().min(1).max(120).optional().describe("another group at that level than the ticker's own (compare: peer)"),
+      vs: z.string().min(1).max(40).optional().describe("the other name (compare: ticker)"),
+      list: z.string().min(1).max(120).optional().describe("a saved list's name (compare: basket)"),
+      weighting: z.enum(PD_AGGREGATIONS).default(PD.basketAggregation).describe("a list's series (compare: basket, or a group side that is a list)"),
+      group_a: z.object({ level: z.enum(PD_LEVELS).optional(), name: z.string().min(1).max(120).optional(), list: z.string().min(1).max(120).optional() }).strict().optional()
+        .describe(`compare: group's first side (default: the ticker's own ${PD.groupADim})`),
+      group_b: z.object({ level: z.enum(PD_LEVELS).optional(), name: z.string().min(1).max(120).optional(), list: z.string().min(1).max(120).optional() }).strict().optional()
+        .describe("compare: group's second side (default: All REITs)"),
+      val_metric: z.string().min(1).max(80).default(UNIVERSE_VAL_METRIC),
+      growth_metric: z.string().min(1).max(80).default(UNIVERSE_GROWTH_METRIC).describe("a growth series"),
+      band: z.union(PD_BANDS.map((b) => z.literal(b.value)) as unknown as [z.ZodLiteral<number>, z.ZodLiteral<number>, ...z.ZodLiteral<number>[]])
+        .default(PD.rvBand).describe("how near a past day must be, in σ"),
+    },
+    async go(a, { k, tryRun, ctx, fresh }) {
+      const one = (t: string | undefined) => (t ? k.tickersOf([t], 1, ctx)[0] : undefined);
+      const listOf = async (name: string) => { const l = await k.basket(k.api, name); return { name: l.name, tickers: k.tickersOf(l.tickers, 1500, ctx) }; };
+      const sideOf = async (g?: { level?: string; name?: string; list?: string }) => {
+        if (!g) return undefined;
+        if (g.list && (g.level || g.name)) throw new Error("a group side is a level and name, or a list: not both");
+        return g.list ? { list: await listOf(g.list) } : { level: g.level, name: g.name };
+      };
+      const spec = {
+        compare: a.compare, ticker: one(a.ticker), level: a.level, peerValue: a.peer_value, vs: one(a.vs),
+        list: a.list ? await listOf(a.list) : undefined, weighting: a.weighting,
+        groupA: await sideOf(a.group_a), groupB: await sideOf(a.group_b), valMetric: a.val_metric, growthMetric: a.growth_metric, band: a.band,
+      };
+      const t = await tryRun("research-pd-verdict", spec, fresh, ctx);
+      if (t.status === "running") return running(t);
+      return { ...(t.data as Row), data_to: t.dataDate };
     },
   }),
 ];

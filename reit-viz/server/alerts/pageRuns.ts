@@ -1524,6 +1524,109 @@ const attribution: ResearchRun = async (spec) => {
   };
 };
 
+// ── The Premium / Discount lens's verdict and its track record (the Valuation Workbench) ──
+// The lens's own loaders for its four compare modes (lib/pdLoad), today's verdict and its walk-forward track record
+// (lib/pdVerdictCore), on the lens's list of names (getTickers) with no universe scope and no peer filter.
+const pdVerdict: ResearchRun = async (spec) => {
+  const [DS, PL, PV, PD] = await Promise.all([import("@/lib/dataService"), import("@/lib/pdLoad"), import("@/lib/pdVerdictCore"), import("@/lib/pdDefaults")]);
+  const d = PD.PD_DEFAULTS;
+  const oneOf = <K extends string>(v: unknown, ok: readonly K[], def: K, what: string): K => {
+    if (v == null) return def;
+    if (!ok.includes(v as K)) throw new Error(`${what} is ${ok.join(", ")}`);
+    return v as K;
+  };
+  const compareMode = oneOf(spec.compare, PD.PD_COMPARE_MODES, d.compareMode, "compare");
+  const tickers: any[] = await DS.getTickers();
+  const name = (t: unknown, what: string) => {
+    const want = String(t ?? "").trim().toUpperCase();
+    const row = tickers.find((x) => String(x.ticker).toUpperCase() === want);
+    if (!row) throw new Error(`${what} ${want || "(none)"} is not a workbook name`);
+    return row;
+  };
+  const allOrValue = (v: unknown) => (/^all reits$/i.test(String(v ?? "").trim()) ? PD.PD_ALL_REITS_KEY : String(v ?? "").trim());
+  const level = (v: unknown, what: string) => oneOf(v, PD.PD_LEVELS, d.dimension as (typeof PD.PD_LEVELS)[number], what);
+  const subjectRow = spec.ticker != null ? name(spec.ticker, "ticker") : null;
+  if (compareMode !== "group" && !subjectRow) throw new Error(`ticker: the name the ${compareMode === "peer" ? "peers" : compareMode === "ticker" ? "other name" : "list"} is compared with`);
+  const target: string = subjectRow?.ticker ?? "";
+  const dimension = level(spec.level, "level");
+  const valMetric = String(spec.valMetric ?? PD.UNIVERSE_VAL_METRIC), growthMetric = String(spec.growthMetric ?? PD.UNIVERSE_GROWTH_METRIC);
+  const band = spec.band == null ? d.rvBand : Number(spec.band);
+  if (!PD.PD_BANDS.some((b) => b.value === band)) throw new Error(`band is ${PD.PD_BANDS.map((b) => b.value).join(", ")}`);
+  const basketAggregation = oneOf(spec.weighting, PD.PD_AGGREGATIONS, d.basketAggregation, "weighting");
+  const listBasket = (l: any, what: string) => {
+    const t = [...new Set<string>((Array.isArray(l?.tickers) ? l.tickers : []).map((x: unknown) => String(x).toUpperCase()))];
+    if (t.length < 2) throw new Error(`${what}: a list of at least 2 names`);
+    return { id: `list:${l.name}`, name: String(l.name), tickers: t };
+  };
+  // Peers: the target's own group at the level, or the value asked for (the lens's peer value override).
+  let peerLabel = "", peerTickers: any[] = [], peerTicker = "", basketSelected: any = null;
+  if (compareMode === "peer") {
+    peerLabel = spec.peerValue != null ? allOrValue(spec.peerValue) : String(subjectRow![dimension] ?? "");
+    if (!peerLabel) throw new Error(`${target} has no ${dimension}`);
+    peerTickers = DS.filterTickersByDimension(tickers, dimension, peerLabel);
+    if (!peerTickers.some((t) => t.ticker !== target)) throw new Error(`no other workbook name has ${dimension} "${spec.peerValue ?? peerLabel}"`);
+  } else if (spec.peerValue != null) throw new Error("peer_value is the peers' (compare: peer)");
+  if (compareMode === "ticker") {
+    peerTicker = name(spec.vs, "vs").ticker;
+    if (peerTicker === target) throw new Error("vs: another name than the ticker");
+  } else if (spec.vs != null) throw new Error("vs is the other name's (compare: ticker)");
+  if (compareMode === "basket") basketSelected = listBasket(spec.list, "list");
+  else if (spec.list != null) throw new Error("list is the comparison's (compare: basket); a group side takes its own");
+  // Groups: each side a classification value at a level, or a list. A defaults to the ticker's own sub-industry, B to All REITs.
+  const side = (g: any, dim: string, value: (lv: string) => string, what: string) => {
+    if (g?.list) return { kind: "basket" as const, basket: listBasket(g.list, what), dim, value: "" };
+    const lv = g?.level != null ? level(g.level, `${what}.level`) : dim;
+    const v = g?.name != null ? allOrValue(g.name) : value(lv);
+    if (!v) throw new Error(`${what}: a group (level and name) or a list`);
+    if (v !== PD.PD_ALL_REITS_KEY && !DS.filterTickersByDimension(tickers, lv, v).length) throw new Error(`${what}: no workbook name has ${lv} "${g?.name ?? v}"`);
+    return { kind: "classification" as const, basket: null, dim: lv, value: v };
+  };
+  let A = { kind: "classification" as "classification" | "basket", basket: null as any, dim: d.groupADim as string, value: "" }, B = { ...A, dim: d.groupBDim as string };
+  if (compareMode === "group") {
+    A = side(spec.groupA, d.groupADim, (lv) => String(subjectRow?.[lv] ?? ""), "group_a");
+    B = side(spec.groupB, d.groupBDim, () => d.groupBValue, "group_b");
+    if (A.kind === "classification" && B.kind === "classification" && A.dim === B.dim && A.value === B.value) throw new Error("group_a and group_b are the same group");
+  } else if (spec.groupA != null || spec.groupB != null) throw new Error("group_a and group_b are compare: group's");
+  // The lens's median of a list (getGroupMedianSeries) is a series by date index, which computePremiumDiff can't pair
+  // with the subject's dated one: every premium comes out empty, and the lens fails on it. Refused, not made up.
+  if (basketAggregation === "median" && (compareMode === "basket" || A.kind === "basket" || B.kind === "basket"))
+    throw new Error("weighting median: the lens can't compute a list's median today (its series comes back by date index, so every premium is empty): use capWeighted");
+  const fetchBasketMetric = (basket: any, metric: string) => PL.pdFetchBasketMetric(basket, metric, basketAggregation);
+  const common = { compareMode, target, peerTicker, basketSelected, groupAKind: A.kind, groupBKind: B.kind, basketGroupA: A.basket, basketGroupB: B.basket,
+    groupADim: A.dim, groupAValue: A.value, groupBDim: B.dim, groupBValue: B.value };
+  const [ser, cl] = await Promise.all([
+    PL.loadPdSeries({ ...common, dimension, peerLabel, valMetric, growthMetric, peerOpts: undefined, fetchBasketMetric }),
+    PL.loadPdCloses({ ...common, peerTickers, tickers, basketAggregation }),
+  ]);
+  const last = PV.pdLastValues(ser.premiumSeries, ser.growthSeries);
+  const v = PV.pdVerdictAnalysis(ser.premiumSeries, ser.growthSeries, last, band, valMetric);
+  const bt = PV.pdTrackRecord(ser.premiumSeries, ser.growthSeries, cl.closesA, cl.closesB, band, valMetric);
+  const groupALabel = PV.pdGroupLabel(A.kind, A.basket, A.value), groupBLabel = PV.pdGroupLabel(B.kind, B.basket, B.value);
+  const comparison = PV.pdComparisonLabel(compareMode, peerLabel === PD.PD_ALL_REITS_KEY ? "All REITs" : peerLabel, peerTicker, basketSelected?.name ?? "—", groupALabel, groupBLabel);
+  const sample = (c: any, of: string, given: string) => c ? { n: c.n, [`median_${of}`]: six(c.median), [`p25_${of}`]: six(c.p25), [`p75_${of}`]: six(c.p75),
+    [`when_${given}_between`]: [six(c.bandLo), six(c.bandHi)], today_percentile: six(c.todayPctile) } : null;
+  const stat = (s: any, right: string) => s ? { samples: s.n, median_relative_return_pp: six(s.median), called_right_pct: six(s.hitRate), called_right_means: right } : null;
+  return {
+    compare: compareMode, subject: compareMode === "group" ? groupALabel : target, comparison, val_metric: valMetric, growth_metric: growthMetric, band,
+    names_in_comparison: compareMode === "group" ? { group_a: ser.peerCountA ?? null, group_b: ser.peerCountB ?? null } : ser.peerCount,
+    as_of: ser.premiumSeries.at(-1)?.time ?? null,
+    premium_pct: six(last.lastP), growth_gap: six(last.lastG),
+    units: `premium_pct: the subject's ${valMetric} over the comparison's, in % ((A − B) ÷ B); growth_gap: its ${growthMetric} less the comparison's, in the metric's points`,
+    verdict: v.label, rationale: v.rationale, score: v.score,
+    premium_given_growth: sample(v.premGivenGrowth, "premium_pct", "growth_gap"),
+    growth_given_premium: sample(v.growthGivenPrem, "growth_gap", "premium_pct"),
+    implied_premium_pct: six(v.impliedPrem), premium_vs_implied_pp: six(v.premGap), implied_growth_gap: six(v.impliedGrowth), growth_vs_implied: six(v.growthGap),
+    track_record: bt ? {
+      attractive: stat(bt.attractive, "share of Attractive verdicts followed by a relative return above 0"),
+      neutral: stat(bt.neutral, "share of Neutral verdicts followed by a relative return above 0"),
+      expensive: stat(bt.expensive, "share of Expensive verdicts followed by a relative return below 0"),
+      horizon_days: bt.horizonDays, step_days: bt.stepDays,
+      reads: "Forward 1Y (252 trading days) return of the subject less the comparison's, after each verdict date. The verdict is recomputed walk-forward from prior-only data, every 5 trading days. Verdicts lean long with drift: read Attractive's share against the Neutral row, not against 50%. A row with too few samples (under 8) is null.",
+    } : null,
+    track_record_note: bt ? undefined : "Insufficient history for a track record (needs ~120 paired premium/growth points and 300 aligned closes).",
+  };
+};
+
 export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-pair-rank": pairRank,
   "research-pair-rank-validate": pairRankValidate,
@@ -1541,4 +1644,5 @@ export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-val-rerate": valRerate,
   "research-bull-bear": bullBear,
   "research-attribution": attribution,
+  "research-pd-verdict": pdVerdict,
 };

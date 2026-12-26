@@ -39,6 +39,8 @@ const pfo: Record<string, number[]> = Object.fromEntries(Object.entries(series).
 const asked: string[] = [];
 /** Bull / Bear: your P/FFO for one name and basis (the page's server pref). */
 const BB_TARGETS: Record<string, number> = { "UP1|FY1": 15 };
+/** The Premium / Discount lens's growth series (stored as a fraction; shown ×100), a slow wave a name. */
+const GROWTH = (t: string, n: number) => Array.from({ length: n }, (_, i) => 0.03 + 0.02 * Math.sin(i / 55 + t.charCodeAt(0) + t.charCodeAt(1) / 3));
 /** Ranking's metrics, the ones the workbook holds (each name's `metrics`): a stored yield is a decimal. */
 const RANK_SERIES: Record<string, (t: string) => number[]> = {
   "P/FFO FY2": (t) => series[t].map((v, i) => 12 + v / 40 + Math.cos(i / 30 + t.charCodeAt(1))),
@@ -131,7 +133,7 @@ g.fetch = async (u: any, init?: RequestInit) => {
     const rerate = Object.fromEntries(Object.entries(RANK_SERIES).map(([m, f]) => [m, f(t)]));
     // Bull / Bear's FFO estimates: FY1 = close ÷ P/FFO (FY1), FY2 a few % above it.
     const ffo1 = c.map((v, i) => v / pfo[t].slice(-c.length)[i]), ffo2 = ffo1.map((v, i) => v * (1.04 + 0.02 * Math.sin(i / 70 + t.charCodeAt(0))));
-    return json({ dates: axis.slice(-c.length), metrics: { close: c, Close: c, Open: c, High: c.map((v) => v * 1.01), Low: c.map((v) => v * 0.99), Volume: c.map(() => 1e6), "P/FFO (FY1)": pfo[t].slice(-c.length), ...rerate, "FFO FY1": ffo1, "FFO FY2": ffo2 } });
+    return json({ dates: axis.slice(-c.length), metrics: { close: c, Close: c, Open: c, High: c.map((v) => v * 1.01), Low: c.map((v) => v * 0.99), Volume: c.map(() => 1e6), "P/FFO (FY1)": pfo[t].slice(-c.length), ...rerate, "FFO FY1": ffo1, "FFO FY2": ffo2, "FY2 FFO Growth": GROWTH(t, c.length) } });
   }
   return json({ error: "not stubbed" }, 404);
 };
@@ -1339,4 +1341,111 @@ test("research-attribution: names, a list, a group, a sort, the YTD window, and 
   await refused({ sort: "nope" }, /sort is one of ticker/);
   await refused({ symbol: "UP1", rolling: 1 }, /rolling is a whole number of bars/);
   await refused({ group: { level: "sector", name: "Nope" } }, /no workbook name has sector "Nope"/);
+});
+
+// ── The Premium / Discount lens's verdict and its track record ──
+/** What the lens computes for a state: its loaders, today's verdict, the track record (lib/pdLoad, lib/pdVerdictCore). */
+const pdDirect = async (st: Record<string, any>, band = 0.2, valMetric = "P/FFO FY2", growthMetric = "FY2 FFO Growth") => {
+  const [DS, PL, PV] = await Promise.all([import("@/lib/dataService"), import("@/lib/pdLoad"), import("@/lib/pdVerdictCore")]);
+  const tickers = await DS.getTickers();
+  const agg = st.basketAggregation ?? "capWeighted";
+  const base = { compareMode: "peer", target: "", peerTicker: "", basketSelected: null, groupAKind: "classification", groupBKind: "classification",
+    basketGroupA: null, basketGroupB: null, groupADim: "subindustry", groupAValue: "", groupBDim: "subindustry", groupBValue: "__ALL__", ...st } as any;
+  const ser = await PL.loadPdSeries({ ...base, dimension: st.dimension ?? "subindustry", peerLabel: st.peerLabel ?? "", valMetric, growthMetric, peerOpts: undefined,
+    fetchBasketMetric: (b: any, m: string) => PL.pdFetchBasketMetric(b, m, agg) });
+  const cl = await PL.loadPdCloses({ ...base, peerTickers: st.peerLabel ? DS.filterTickersByDimension(tickers, st.dimension, st.peerLabel) : [], tickers, basketAggregation: agg });
+  const last = PV.pdLastValues(ser.premiumSeries, ser.growthSeries);
+  return { ser, cl, last, v: PV.pdVerdictAnalysis(ser.premiumSeries, ser.growthSeries, last, band, valMetric), bt: PV.pdTrackRecord(ser.premiumSeries, ser.growthSeries, cl.closesA, cl.closesB, band, valMetric) };
+};
+const pdHeld = (out: any, want: Awaited<ReturnType<typeof pdDirect>>) => {
+  const { ser, last, v, bt } = want;
+  assert.equal(out.premium_pct, six6(last.lastP));
+  assert.equal(out.growth_gap, six6(last.lastG));
+  assert.equal(out.as_of, ser.premiumSeries.at(-1).time);
+  assert.deepEqual([out.verdict, out.rationale, out.score], [v.label, v.rationale, v.score]);
+  assert.deepEqual(out.premium_given_growth && [out.premium_given_growth.n, out.premium_given_growth.median_premium_pct, out.premium_given_growth.today_percentile],
+    v.premGivenGrowth && [v.premGivenGrowth.n, six6(v.premGivenGrowth.median), six6(v.premGivenGrowth.todayPctile)]);
+  assert.deepEqual(out.growth_given_premium?.when_premium_pct_between, v.growthGivenPrem ? [six6(v.growthGivenPrem.bandLo), six6(v.growthGivenPrem.bandHi)] : undefined);
+  assert.equal(out.implied_premium_pct, six6(v.impliedPrem));
+  for (const k of ["attractive", "neutral", "expensive"] as const) {
+    const s = bt?.[k];
+    assert.deepEqual(out.track_record?.[k] && [out.track_record[k].samples, out.track_record[k].median_relative_return_pp, out.track_record[k].called_right_pct],
+      s ? [s.n, six6(s.median), six6(s.hitRate)] : (bt ? null : undefined), k);
+  }
+};
+
+test("research-pd-verdict: peers, another name, a list and two groups on the lens's own loaders, verdict and track record", async () => {
+  const R = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-pd-verdict"] as typeof run;
+  writes.length = 0;
+  // Retail (DN2 against UP2): Office holds SHORT, whose 60 bars the lens's peer median needs on every day.
+  const peer = await R({ ticker: "dn2", level: "subsector" });
+  assert.equal(peer.compare, "peer");
+  assert.equal(peer.comparison, "peer median · Retail");
+  assert.deepEqual([peer.val_metric, peer.growth_metric, peer.band], ["P/FFO FY2", "FY2 FFO Growth", 0.2]);
+  const pw = await pdDirect({ compareMode: "peer", target: "DN2", dimension: "subsector", peerLabel: "Retail" });
+  pdHeld(peer, pw);
+  assert.equal(peer.names_in_comparison, pw.ser.peerCount);
+  assert.ok(pw.bt && pw.v.label !== "—", "four years of the fake's bars give a verdict and a track record");
+  assert.equal(peer.track_record.horizon_days, 252);
+  assert.match(peer.track_record.reads, /read Attractive's share against the Neutral row/);
+  // Another name, a band and another valuation metric.
+  const vs = await R({ compare: "ticker", ticker: "UP1", vs: "dn2", band: 0.35, valMetric: "P/AFFO FY2" });
+  assert.equal(vs.comparison, "vs DN2");
+  pdHeld(vs, await pdDirect({ compareMode: "ticker", target: "UP1", peerTicker: "DN2" }, 0.35, "P/AFFO FY2"));
+  // A saved list, cap-weighted (its median is refused: below).
+  const b = await R({ compare: "basket", ticker: "UP1", list: { name: "Scratch", tickers: ["MID", "DN1", "UP2"] } });
+  assert.equal(b.comparison, "basket Scratch");
+  pdHeld(b, await pdDirect({ compareMode: "basket", target: "UP1", basketSelected: { id: "list:Scratch", name: "Scratch", tickers: ["MID", "DN1", "UP2"] } }));
+  // Two groups: Office vs Retail, then Office vs a list; group A defaults to the ticker's own value at its level.
+  const g = await R({ compare: "group", groupA: { level: "subsector", name: "Office" }, groupB: { level: "subsector", name: "Retail" } });
+  assert.equal(g.subject, "Office");
+  assert.equal(g.comparison, "Office vs Retail");
+  const gw = await pdDirect({ compareMode: "group", groupADim: "subsector", groupAValue: "Office", groupBDim: "subsector", groupBValue: "Retail" });
+  pdHeld(g, gw);
+  assert.deepEqual(g.names_in_comparison, { group_a: gw.ser.peerCountA, group_b: gw.ser.peerCountB });
+  const gl = await R({ compare: "group", ticker: "DN2", groupA: { level: "subsector" }, groupB: { list: { name: "Scratch", tickers: ["UP1", "MID", "DN1"] } } });
+  assert.equal(gl.comparison, "Retail vs Scratch");
+  pdHeld(gl, await pdDirect({ compareMode: "group", groupADim: "subsector", groupAValue: "Retail", groupBKind: "basket",
+    basketGroupB: { id: "list:Scratch", name: "Scratch", tickers: ["UP1", "MID", "DN1"] } }));
+  assert.deepEqual(writes, [], "a read");
+  // The lens reads these modules.
+  const lens = fs.readFileSync("client/src/components/valuation/PremiumDiscountLens.tsx", "utf8");
+  for (const f of ["pdVerdictAnalysis(", "pdTrackRecord(", "loadPdSeries(", "loadPdCloses(", "pdFetchBasketMetric(", "pdLastValues(", "pdComparisonLabel(", "PD_BANDS.map("])
+    assert.ok(lens.includes(f), `the lens reads ${f}`);
+  assert.ok(!/const rvBacktest = useMemo\(\(\) => \{/.test(lens) && !/const medianFromSeries/.test(lens), "the lens's own copies are gone");
+});
+
+test("research-pd-verdict: too little history says so, and the lens's refusals", async () => {
+  const R = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-pd-verdict"] as typeof run;
+  // SHORT's 60 bars are the verdict's least (60 paired days), short of a track record's 120.
+  const short = await R({ compare: "ticker", ticker: "SHORT", vs: "UP1" });
+  pdHeld(short, await pdDirect({ compareMode: "ticker", target: "SHORT", peerTicker: "UP1" }));
+  assert.equal(short.track_record, null);
+  assert.match(short.track_record_note, /needs ~120 paired premium\/growth points and 300 aligned closes/);
+  const refused = (spec: Record<string, unknown>, re: RegExp) => assert.rejects(R(spec), re);
+  await refused({}, /ticker: the name the peers/);
+  await refused({ ticker: "NOPE" }, /ticker NOPE is not a workbook name/);
+  await refused({ ticker: "UP1" }, /UP1 has no subindustry/);
+  await refused({ ticker: "FLAT", level: "subsector" }, /no other workbook name has subsector "Alone"/);
+  await refused({ compare: "ticker", ticker: "UP1", vs: "up1" }, /vs: another name than the ticker/);
+  await refused({ compare: "ticker", ticker: "UP1" }, /vs \(none\) is not a workbook name/);
+  await refused({ compare: "basket", ticker: "UP1", list: { name: "One", tickers: ["DN1"] } }, /list: a list of at least 2 names/);
+  await refused({ ticker: "UP1", level: "subsector", vs: "DN1" }, /vs is the other name's \(compare: ticker\)/);
+  await refused({ ticker: "UP1", level: "subsector", list: { name: "Scratch", tickers: ["MID", "DN1"] } }, /list is the comparison's/);
+  await refused({ compare: "group", groupA: { level: "subsector", name: "Office" }, groupB: { level: "subsector", name: "Office" } }, /the same group/);
+  await refused({ compare: "group", groupA: { level: "subsector", name: "Nope" } }, /group_a: no workbook name has subsector "Nope"/);
+  await refused({ compare: "group" }, /group_a: a group \(level and name\) or a list/);
+  await refused({ ticker: "UP1", level: "subsector", band: 0.3 }, /band is 0.05, 0.1, 0.2, 0.35, 0.5/);
+  await refused({ compare: "pairs" }, /compare is peer, ticker, group, basket/);
+  await refused({ ticker: "UP1", level: "subsector", weighting: "mean" }, /weighting is capWeighted, median/);
+  // A list's median: the lens's own path gives a series by date index against the subject's dated one, so every
+  // premium comes out empty (the lens fails on it too). Refused until that path is fixed.
+  const PL = await import("@/lib/pdLoad");
+  const broken = await PL.loadPdSeries({ compareMode: "basket", target: "UP1", dimension: "subsector", peerLabel: "", valMetric: "P/FFO FY2", growthMetric: "FY2 FFO Growth",
+    peerOpts: undefined, peerTicker: "", basketSelected: { id: "l", name: "L", tickers: ["MID", "DN1"] }, groupAKind: "classification", groupBKind: "classification",
+    basketGroupA: null, basketGroupB: null, groupADim: "subsector", groupAValue: "", groupBDim: "subsector", groupBValue: "", fetchBasketMetric: (bk: any, m: string) => PL.pdFetchBasketMetric(bk, m, "median") });
+  assert.ok(broken.premiumSeries.length > 0 && broken.premiumSeries.every((x: unknown) => x === null), "the lens's median path still gives no premium: when it does, accept weighting median");
+  await refused({ compare: "basket", ticker: "UP1", list: { name: "Scratch", tickers: ["MID", "DN1"] }, weighting: "median" }, /weighting median: the lens can't compute a list's median today/);
+  await refused({ compare: "group", groupA: { level: "subsector", name: "Office" }, groupB: { list: { name: "S", tickers: ["UP2", "DN2"] } }, weighting: "median" }, /weighting median/);
+  await refused({ ticker: "UP1", level: "subsector", groupB: { name: "Retail" } }, /group_a and group_b are compare: group's/);
 });
