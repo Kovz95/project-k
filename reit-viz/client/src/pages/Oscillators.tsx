@@ -72,6 +72,7 @@ import { inputMetricOf, persistableInput, primeSignalMetric, metricHandoffSeries
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { alertRange, alertPresetKey } from "@/lib/alerts";
+import { firingScreenSummary } from "@/lib/screenAlertDefaults";
 import { UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import { BasketTickerPill } from "@/components/BasketTickerPill";
 import { BasketPicker } from "@/components/BasketPicker";
@@ -81,7 +82,7 @@ import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency, isValidFrequency } from "@/lib/useFrequency";
 import { HOURLY_BARS_PER_DAY, HOURLY_MAX_NAMES, HOURLY_PLOT_HINT, isHourlyFrequency, loadHourlyOhlc } from "@/lib/hourlyBars";
 import { weeklyDownsample, weeklyDownsamplePrices, expandWeeklyToDaily } from "@/lib/weeklyDownsample";
-import { OSCILLATORS_DEFAULTS, STOCH_PERIODS, SMOOTH_K_OPTIONS, SMOOTH_D_OPTIONS, OS_OPTIONS, OB_OPTIONS, EWO_FAST_PARAMS, EWO_SLOW_PARAMS, EWO_THRESH_PCT } from "@/lib/oscillatorsDefaults";
+import { OSCILLATORS_DEFAULTS, OSC_SCREEN_DEFAULTS, oscScreenSpec, STOCH_PERIODS, SMOOTH_K_OPTIONS, SMOOTH_D_OPTIONS, OS_OPTIONS, OB_OPTIONS, EWO_FAST_PARAMS, EWO_SLOW_PARAMS, EWO_THRESH_PCT } from "@/lib/oscillatorsDefaults";
 import { SIGNAL_LABELS, stochCfgLabel, runStochSweep, ewoTaskOf, type OscRunSettings } from "@/lib/oscillatorsRun";
 import { getDailyIndexFromWeekly } from "@/lib/getDailyIndexFromWeekly";
 import { Button } from "@/components/ui/button";
@@ -296,15 +297,15 @@ export default function Oscillators() {
   const [evalPriceContext, setEvalPriceContext] = useState<any>(null);
   const [isEvaluating, setIsEvaluating] = useState(false);
   // Stoch eval params
-  const [stochK, setStochK] = useState(14);
-  const [stochSmoothK, setStochSmoothK] = useState(3);
-  const [stochSmoothD, setStochSmoothD] = useState(3);
-  const [stochOS, setStochOS] = useState(20);
-  const [stochOB, setStochOB] = useState(80);
+  const [stochK, setStochK] = useState(OSC_SCREEN_DEFAULTS.stochK);
+  const [stochSmoothK, setStochSmoothK] = useState(OSC_SCREEN_DEFAULTS.stochSmoothK);
+  const [stochSmoothD, setStochSmoothD] = useState(OSC_SCREEN_DEFAULTS.stochSmoothD);
+  const [stochOS, setStochOS] = useState(OSC_SCREEN_DEFAULTS.stochOS);
+  const [stochOB, setStochOB] = useState(OSC_SCREEN_DEFAULTS.stochOB);
   // EWO eval params
-  const [ewoFast, setEwoFast] = useState(5);
-  const [ewoSlow, setEwoSlow] = useState(34);
-  const [ewoThreshPct, setEwoThreshPct] = useState(0);
+  const [ewoFast, setEwoFast] = useState(OSC_SCREEN_DEFAULTS.ewoFast);
+  const [ewoSlow, setEwoSlow] = useState(OSC_SCREEN_DEFAULTS.ewoSlow);
+  const [ewoThreshPct, setEwoThreshPct] = useState(OSC_SCREEN_DEFAULTS.ewoThreshPct);
   // Screen-this-config: pending one-config spec + per-ticker firing info (in-memory).
   const screenRef = useRef<ScreenSpec | null>(null);
   // The screen spec of the latest run (screenRef is consumed at run start) — what "Alert me" stores.
@@ -314,7 +315,7 @@ export default function Oscillators() {
   const [screenFiring, setScreenFiring] = useState<Map<string, FiringInfo>>(new Map());
   const [screenLabel, setScreenLabel] = useState<string | null>(null);
   const [firingFilter, setFiringFilter] = useState<FiringFilter>("all");
-  const [firingBars, setFiringBars] = useState(5);
+  const [firingBars, setFiringBars] = useState(OSC_SCREEN_DEFAULTS.firingBars);
   // Input Series: price close (default) or a metric. Pairs / combined baskets stay on price.
   const [inputSelection, setInputSelection] = useState<InputSelection>(PRICE_INPUT);
   // "Stochastic (close-only)" on PRICE runs (opt-in, default off: classic H/L stays the default).
@@ -2056,15 +2057,11 @@ export default function Oscillators() {
                             if (hourlyRun) return { error: "Hourly runs aren't available as nightly alerts — use a daily, weekly or monthly frequency." };
                             if (lastScreenFreqRef.current && lastScreenFreqRef.current !== String(frequency)) return { error: "The frequency changed since this screen ran — re-run the screen first." };
                             return {
-                              spec: {
-                                tickerList, combinedBasket, ...alertRange(dateRange, datePreset, createDateRangeFromPreset as any), dateRange, pairTickerA, pairTickerB,
-                                frequency, stochSignalMode, screen: lastScreen,
-                                firingFilter: firingFilter === "all" ? "recent" : firingFilter, firingBars,
-                                // Optional, only when not the default (absent = price / classic H/L).
-                                ...(runMetric ? { metric: runMetric } : {}),
-                                ...(stochCloseOnly ? { closeOnly: true } : {}),
-                              },
-                              summary: `Every night: check ${tickerList.length} name${tickerList.length === 1 ? "" : "s"} for ${lastScreen.label} firing ${firingFilter === "today" ? "on the latest bar" : `within ${firingBars} bars`}.`,
+                              spec: oscScreenSpec({
+                                tickerList, combinedBasket, range: alertRange(dateRange, datePreset, createDateRangeFromPreset as any), dateRange, pairTickerA, pairTickerB,
+                                frequency, stochSignalMode, screen: lastScreen, firingFilter, firingBars, metric: runMetric, closeOnly: stochCloseOnly,
+                              }),
+                              summary: firingScreenSummary(tickerList.length, lastScreen.label, firingFilter, firingBars),
                             };
                           }}
                           testIdPrefix="osc-screen-alert"
