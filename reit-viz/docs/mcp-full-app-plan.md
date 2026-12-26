@@ -374,6 +374,17 @@ the two; Similar Setups and the Setups Screener, one search on two pages, in one
    history, no names, cancelled at once or later, a state call that throws at the start or on a stock), every state
    call compared in order, and the list and verdict on each run's rows (350 lists, 3,150 verdicts): the same each time.
    Not in it: the Chart says column (`chart_says`), the CSV.
+20. **Pair Rank's Ratios** (run `pair_ratios`, built 2026-12-26). Every pair of the legs on one metric (price as the
+   tab opens, or a workbook metric): the ratio now, its z against its own lookback, its mean and spread, and its 30-
+   and 90-day changes, with the tab's filters (beyond ±z only, a range a column), its sort and its search. Legs: a saved
+   list or auto basket, typed tickers, or every workbook name (hidden names out), and lists as legs of their own (their
+   series), with or without only the pairs holding one. The tab's load, screen, legs, filters, sort and search moved as
+   they stood into `client/src/lib/pairRatiosRun.ts`, its choices into the pure `lib/pairRatiosDefaults.ts`. Run against
+   the old code on 126 leg sets and loads (seven name sets, among them names off the workbook, names nowhere and a bulk
+   load of 53; three metrics and one nobody holds; four sets of basket legs, among them a deleted and an empty one; and
+   the per-name path without the batch route), 830 row sets (five lookbacks, both basket switches), 132,800 tables and
+   219,120 searches: the same each time (three loads answered in another order, every value the same; the screen reads
+   them in the legs' order). Not in it: the column header filters and sorts, the detail charts, the CSV.
 
 ### C. Read what is still unread
 
@@ -431,7 +442,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 237: 114 covered, 54 partly, 55 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 237: 115 covered, 53 partly, 55 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
 | Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
 | Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
@@ -505,7 +516,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Pair Rank** `/pair-rank` `/pair-ratios` | Rank a group by comparing every pair, with any judges | ✅ `run_page`, `page_runs` |
 |  | Validate the judges (walk-forward) | ✅ `run_page`, `page_runs` |
 |  | Save judges, composites and a snapshot of a ranking | ☐ A4 |
-|  | Ratios: every pair of a group on a metric | ◐ `pairs_screen`, `metric_pair`; the rest: B6 |
+|  | Ratios: every pair of a group on a metric | ✅ `run_page`, `page_runs`, `pairs_screen`, `metric_pair` |
 |  | The Setups log: start one, read it, run it now | ✅ `setups_log`, `log_setup`, `run_now` |
 |  | Change or delete a Setups log | ☐ A4 |
 |  | Its nightly screen (`pair-rank`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |

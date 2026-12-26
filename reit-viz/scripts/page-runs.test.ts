@@ -2089,3 +2089,63 @@ test("research-signal-rank: the panel's own scan, list and Validate on the scree
   for (const s of ["scanSignalRank(", "rankSignalRows(", "signalRankVerdict(", "srIdsOf(", "SR_PANEL_DEFAULTS.by", "SR_HORIZONS.map(", "SR_LIMITS.liveBars"]) assert.ok(panel.includes(s), s);
   assert.ok(!panel.includes("computeTicker("), "the per-stock loop is the module's");
 });
+
+// ── Pair Rank › Ratios: the tab's load, screen and table (lib/pairRatiosRun) ──
+
+test("research-pair-ratios: the tab's own load, screen, filters and sort; legs, settings, refusals", async () => {
+  const R = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-pair-ratios"] as typeof run;
+  const [PR, PRR, GD, UB] = await Promise.all([import("@/lib/pairRatios"), import("@/lib/pairRatiosRun"), import("@/lib/fetchGlobalDates"), import("@/lib/useBaskets")]);
+  type Basket = import("@/lib/useBaskets").Basket;
+  const tabRows = async (names: string[], o: { metric?: string; lookback?: string; legBaskets?: Basket[]; basketPairsOnly?: boolean } = {}) => {
+    const tl = PRR.ratioTickers(names), lb = o.legBaskets ?? [];
+    const keys = PRR.basketLegKeys(lb), label = PRR.basketLegLabels(lb);
+    const data = await PRR.loadRatioData(tl, o.metric ?? "close", lb, () => {});
+    const { legs, screen } = PRR.ratioScreenOf(data, await GD.fetchGlobalDates(), tl, keys, o.metric ?? "close", o.lookback ?? "252", !!o.basketPairsOnly);
+    return PRR.ratioRowsOf(PR.screenRatios(screen), legs, keys, label);
+  };
+  const vf0 = { min: "", max: "" };
+  const table = (rows: import("@/lib/pairRatiosRun").RatioPair[], f: Record<string, unknown> = {}) => PRR.filterRatioPairs(rows, {
+    filterMode: "all", sortBy: "zscore", zThreshold: 2, vfZScore: vf0, vfRatio: vf0, vfChg30: vf0, vfChg90: vf0, vfMean: vf0, vfStd: vf0, ...f,
+  });
+  // As the tab opens, on every workbook name (hidden names out): price, a year, |z| first.
+  hiddenWb = ["FLAT"];
+  let open: any;
+  try { open = await R({}); } finally { hiddenWb = []; }
+  const names = Object.keys(series).filter((t) => t !== "FLAT");
+  const rows = await tabRows(names);
+  const t = table(rows);
+  assert.deepEqual([open.legs.scope, open.legs.names, open.metric, open.lookback, open.sorted_by, open.pairs, open.shown], ["every workbook name", names.length, "close", "1Y", "|Z-Score| (extreme first)", rows.length, t.length]);
+  assert.ok(rows.length > 10);
+  assert.deepEqual(open.rows.map((r: any) => r.pair), t.slice(0, 25).map(PRR.pairLabel));
+  assert.deepEqual([open.rows[0].z, open.rows[0].ratio], [+t[0].zScore.toFixed(2), +t[0].currentRatio.toFixed(4)]);
+  assert.equal(open.extreme, rows.filter((p) => Math.abs(p.zScore) >= 2).length);
+  assert.equal(open.more, t.length > 25 ? t.length - 25 : undefined);
+  // A metric, all history, by name, beyond 1σ only, a value range, a search, two rows.
+  const four = ["UP1", "UP2", "MID", "DN1"];
+  const m = await R({ tickers: four, metric: "P/FFO FY2", lookback: "all", sort_by: "name", extreme_only: true, z: 1, filters: { change_30d: { min: -50, max: 50 } }, search: "UP1", limit: 2 });
+  const mt = PRR.searchRatioPairs(table(await tabRows(four, { metric: "P/FFO FY2", lookback: "all" }), { filterMode: "extreme", sortBy: "name", zThreshold: 1, vfChg30: { min: "-50", max: "50" } }), "UP1");
+  assert.deepEqual([m.metric, m.lookback, m.only_extreme, m.shown], ["P/FFO FY2", "All", true, mt.length]);
+  assert.deepEqual(m.rows.map((r: any) => r.pair), mt.slice(0, 2).map(PRR.pairLabel));
+  // A list's names with a list as a leg of its own, only the pairs with it.
+  await UB.loadSavedBaskets();
+  const scratch = UB.findBasketSync("Scratch")!;
+  const bl = await R({ list: "Scratch", basket_legs: ["Scratch"], basket_pairs_only: true });
+  const br = table(await tabRows(scratch.tickers, { legBaskets: [scratch], basketPairsOnly: true }));
+  assert.deepEqual([bl.legs.scope, bl.legs.basket_legs], ["the list Scratch", ["Scratch"]]);
+  assert.deepEqual(bl.rows.map((r: any) => r.pair), br.slice(0, 25).map(PRR.pairLabel));
+  assert.ok(bl.rows.length > 0 && bl.rows.every((r: any) => r.a === "Scratch" || r.b === "Scratch"), "every pair has the basket leg");
+  // A name nowhere has no values.
+  const nope = await R({ tickers: ["UP1", "MID", "NOPE"] });
+  assert.deepEqual([nope.legs.without_values, nope.pairs], [["NOPE"], 1]);
+  // Refusals.
+  for (const [spec, re] of [
+    [{ lookback: "30" }, /lookback is 60, 120, 252, 504, all/], [{ z: 4 }, /z is 1, 1.5, 2, 2.5, 3/], [{ sort_by: "luck" }, /sort_by is zscore/],
+    [{ limit: 0 }, /limit/], [{ filters: { pe: { min: 1 } } }, /filters are z, ratio/], [{ list: "Scratch", tickers: ["UP1", "MID"] }, /a list or tickers/],
+    [{ list: "nope" }, /no list "nope"/], [{ basket_legs: ["nope"] }, /no list "nope" to use as a leg/],
+    [{ basket_pairs_only: true }, /basket_pairs_only is for basket legs/], [{ tickers: ["UP1"] }, /two legs or more/],
+  ] as Array<[any, RegExp]>) await assert.rejects(R(spec), re);
+  // The tab calls the module its code moved into, with its choices from the pure module.
+  const tab = fs.readFileSync("client/src/components/pairRank/PairRatiosTab.tsx", "utf8");
+  for (const s of ["loadRatioData(", "ratioScreenOf(", "ratioRowsOf(", "filterRatioPairs(", "searchRatioPairs(", "ratioTickers(", "PAIR_RATIOS_DEFAULTS.metric", "RATIO_SORTS.map("]) assert.ok(tab.includes(s), s);
+  assert.ok(!tab.includes("batchGetMetricSeries([metric])"), "the load is the module's");
+});
