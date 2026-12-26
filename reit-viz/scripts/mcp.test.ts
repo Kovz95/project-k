@@ -435,6 +435,10 @@ function mountSite(app: express.Express) {
     site.baskets[i] = req.body;
     res.json({ basket: req.body });
   });
+  // "Lists that look the same" (server/lists/similar.ts): one pair; the writes answer as the routes do and change nothing here.
+  app.get("/api/lists/similar", (_req, res) => void res.json({ pairs: [{ imported: "b2", other: "b1", shared: 1, importedSize: 2, otherSize: 2, overlap: 0.5 }], over: 0.8 }));
+  app.post("/api/lists/merge", (req, res) => { kept(req); res.json({ list: { id: req.body.imported, name: req.body.name, tickers: ["AAA", "BBB", "CCC"] } }); });
+  app.post("/api/lists/keep-both", (req, res) => { kept(req); res.json({}); });
   app.get("/api/lists", (req, res) => void res.json({ lists: site.baskets.map((b) => ({ pairs: [], alerts: { enabled: false }, kind: "list", ...b })), symbolsError: req.query.symbols === "0" ? undefined : null }));
   // The Lists page's own saves (server/lists/index.ts): an upsert by id, and a delete.
   app.post("/api/lists", (req, res) => {
@@ -2773,10 +2777,10 @@ test("the tools that change something: only with the box ticked, each as the sit
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
     return c;
   };
-  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_list", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "pause_alerts", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_ranking_template", "save_research_screen", "save_scan_setup", "set_classification", "set_nightly_scan", "set_setups_log", "set_signal_read", "set_tag"];
+  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_list", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_ranking_template", "save_research_screen", "save_scan_setup", "set_classification", "set_nightly_scan", "set_setups_log", "set_signal_read", "set_tag"];
   // The consent page says what the box covers; without it none of these tools is there to call.
   const asked = await connect(cookie, "asked");
-  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename or delete a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name, a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one deleted\), names hidden from the lists, a snapshot of the Book, a Scanner or ranking template \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
+  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name, a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one deleted\), names hidden from the lists, a snapshot of the Book, a Scanner or ranking template \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
   assert.match((await connect(cookie)).html, /It can't change or delete what you've saved, send messages, or create alerts\./);
   const reader = await open(asked.tokens);
   assert.ok(!(await reader.listTools()).tools.some((t) => WRITES.includes(t.name)));
@@ -2786,7 +2790,7 @@ test("the tools that change something: only with the box ticked, each as the sit
   const writer = await open((await connect(cookie, "ticked")).tokens);
   const tools = (await writer.listTools()).tools;
   assert.deepEqual(tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name).sort(), WRITES);
-  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note"], "a tool that can delete for good says so");
+  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "merge_lists"], "a tool that can delete for good says so");
   for (const t of tools) assert.ok((t.description ?? "").length > 40 && (t.description ?? "").length < 1200, t.name);
   const run = async (name: string, args: Record<string, unknown>) => {
     const r = await writer.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
@@ -3333,6 +3337,26 @@ test("the tools that change something: only with the box ticked, each as the sit
   await run("mark_nightly_read", { screen: "3", direction: "short", search: " aaa " });
   await run("mark_nightly_read", { direction: "long" });
   assert.deepEqual(posted("/api/alerts/hits/read"), [{ ids: [11, 12] }, { all: true }, { filter: { alertId: 3, dir: "short", q: "aaa" } }, { filter: { dir: "long" } }], "the page's own bodies");
+
+  // merge_lists: the pairs listed; the page's Merge (one of the two names, whose members) and Keep both.
+  fresh();
+  const simPairs = (await run("merge_lists", {})).data;
+  assert.deepEqual(simPairs.pairs, [{ imported: { id: "b2", name: "Scratch", names: 2 }, other: { id: "b1", name: "My Office", names: 2 }, shared: 1, overlap: 0.5 }]);
+  assert.match((await run("merge_lists", { imported: "b2" })).error!, /give both `imported` and `other`/);
+  assert.match((await run("merge_lists", { imported: "b2", other: "b1" })).error!, /say what to do/);
+  assert.match((await run("merge_lists", { do: "merge" })).error!, /say which pair/);
+  assert.match((await run("merge_lists", { imported: "b1", other: "b2", do: "merge" })).error!, /My Office and Scratch aren't a pair the page offers: the pairs are Scratch with My Office/);
+  assert.match((await run("merge_lists", { imported: "nope", other: "b1", do: "keep_both" })).error!, /no saved list "nope"/);
+  assert.equal(site.runs.length, 0, "nothing refused is sent");
+  const mergedL = (await run("merge_lists", { imported: "scratch", other: "My Office", do: "merge" })).data;
+  assert.deepEqual(posted("/api/lists/merge"), [{ imported: "b2", other: "b1", name: "Scratch", members: "both" }], "the page's defaults: the imported list's name, both lists' names");
+  assert.deepEqual(mergedL, { merged: true, list: { id: "b2", name: "Scratch", names: 3 }, deleted: { id: "b1", name: "My Office" }, members: "both" });
+  fresh();
+  await run("merge_lists", { imported: "b2", other: "b1", do: "merge", name: "other", members: "other" });
+  assert.deepEqual(posted("/api/lists/merge"), [{ imported: "b2", other: "b1", name: "My Office", members: "other" }]);
+  fresh();
+  assert.equal((await run("merge_lists", { imported: "b2", other: "b1", do: "keep_both" })).data.kept_both, true);
+  assert.deepEqual(posted("/api/lists/keep-both"), [{ imported: "b2", other: "b1" }]);
 
   // A Setups log: the page's Delete, the log and its month-ends.
   fresh();

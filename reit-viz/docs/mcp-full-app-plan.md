@@ -130,7 +130,10 @@ Under way (2026-12-26), in the session that built B6 and C, so the other one can
    `delete_saved` deletes one with its month-ends, as the page's Delete does.
 4. **A night's finds read** (2026-12-26): `mark_nightly_read` sends the Nightly Screens page's three presses (a find
    opened, "Mark filtered read" with nightly_hits' filters, "Mark all read") and says how many unread are left.
-5. **What no page has** (2026-12-26): no page has a working button for the macro, rates, FINRA, RS ratings or ADV
+5. **Lists that look the same** (2026-12-26): `merge_lists` lists the Lists page's pairs and sends its Merge (one of
+   the two names, the imported one's by default; either list's names or both, both by default) or Keep both, only on
+   a pair the page offers. It is marked destructive: a merge deletes the other list.
+6. **What no page has** (2026-12-26): no page has a working button for the macro, rates, FINRA, RS ratings or ADV
    refresh (the Macro page's "Refresh All Data" is off, the others have none). Each is a scheduled job, the rates
    build a heavy one, so `run_now` doesn't take them: the connector starts no job a person can't start on a page.
    Nor does the Alerts page pause every alert a filter matches: it pauses one at a time, and `pause_alerts` already
@@ -668,8 +671,8 @@ view only: a way of looking that an answer in words replaces.
 | What | Count |
 |---|---|
 | Things a person does on viz's pages | 243: 187 covered, 18 partly, 21 to build, 6 off, 11 need none |
-| Things a person does in the alert section | 49: 35 covered, 0 partly, 4 to build, 9 off, 1 need none |
-| Server routes | 272: 187 covered, 0 partly, 19 to build, 46 off, 20 need none |
+| Things a person does in the alert section | 49: 36 covered, 0 partly, 3 to build, 9 off, 1 need none |
+| Server routes | 272: 189 covered, 0 partly, 17 to build, 46 off, 20 need none |
 | Alert section actions | 133: 71 covered, 0 partly, 13 to build, 47 off, 2 need none |
 
 Steps: **A1** a chart, a view, a wall or a workspace saved to open; **A2** presets that hold a page's own state
@@ -1010,7 +1013,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Delete Alerts** `/stock-alerts/alerts/delete` | Delete alerts by id, never unless asked | ✅ `delete_alerts` |
 | **Lists** `/stock-alerts/lists` `/stock-alerts/portfolios` | Every saved list and the Book's three, with their alert symbols | ✅ `saved_lists` |
 |  | Change members and pairs; make or delete a list | ✅ `edit_list`, `save_list`, `delete_list` |
-|  | Lists that look the same: merge, or keep both | ☐ A4 |
+|  | Lists that look the same: merge, or keep both | ✅ `merge_lists` |
 |  | A list's Discord switch and webhook | ✕ off: turning it on sends messages; the webhook is a secret |
 | **Inbox** `/stock-alerts/inbox` | The inbox | ✅ `alert_inbox` |
 |  | Mark read, star | ✅ `mark_inbox` |
@@ -1054,8 +1057,7 @@ Routes:
   /api/workspaces/:id/update`
 - **A2** (4): `GET /api/screener-presets`, `POST /api/screener-presets`, `DELETE /api/screener-presets/:id`, `POST
   /api/screener-presets/:id/delete`
-- **A4** (5): `POST /api/lists/keep-both`, `POST /api/lists/merge`, `GET /api/lists/similar`, `POST
-  /api/ticker-labels/columns/:id`, `POST /api/ticker-labels/columns/:id/delete`
+- **A4** (2): `POST /api/ticker-labels/columns/:id`, `POST /api/ticker-labels/columns/:id/delete`
 
 Actions:
 

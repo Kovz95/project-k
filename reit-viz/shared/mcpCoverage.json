@@ -392,7 +392,7 @@
   { "page": "Lists", "at": ["/lists", "/portfolios"], "does": [
     {"what": "Every saved list and the Book's three, with their alert symbols", "is": "tool", "tools": ["saved_lists"]},
     {"what": "Change members and pairs; make or delete a list", "is": "tool", "tools": ["edit_list", "save_list", "delete_list"]},
-    {"what": "Lists that look the same: merge, or keep both", "is": "todo", "step": "A4"},
+    {"what": "Lists that look the same: merge, or keep both", "is": "tool", "tools": ["merge_lists"]},
     {"what": "A list's Discord switch and webhook", "is": "off", "why": "turning it on sends messages; the webhook is a secret"}
   ] },
   { "page": "Inbox", "at": ["/inbox"], "does": [
@@ -671,9 +671,9 @@
   "GET /api/lists/copy": {"is": "raw"},
   "GET /api/lists/import-portfolios": {"is": "raw"},
   "POST /api/lists/import-portfolios": {"is": "off", "why": "ran once on 2026-12-25; nothing is left to import"},
-  "POST /api/lists/keep-both": {"is": "todo", "step": "A4"},
-  "POST /api/lists/merge": {"is": "todo", "step": "A4"},
-  "GET /api/lists/similar": {"is": "raw", "step": "A4"},
+  "POST /api/lists/keep-both": {"is": "tool", "tools": ["merge_lists"]},
+  "POST /api/lists/merge": {"is": "tool", "tools": ["merge_lists"]},
+  "GET /api/lists/similar": {"is": "tool", "tools": ["merge_lists"]},
   "GET /api/macro/catalog": {"is": "tool", "tools": ["macro_series"]},
   "POST /api/macro/refresh": {"is": "off", "why": "a scheduled job no page starts: the connector starts no job a person can't"},
   "GET /api/macro/series": {"is": "tool", "tools": ["macro_series"]},
