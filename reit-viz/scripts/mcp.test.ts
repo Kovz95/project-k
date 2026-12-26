@@ -17,6 +17,9 @@ import { OSCILLATORS_DEFAULTS } from "../client/src/lib/oscillatorsDefaults";
 import { JUDGE_PRESETS } from "../client/src/lib/pairRankPresets";
 import { PAGE_TOOLS } from "../server/mcp/pageTools";
 import { ROC_DEFAULTS, ROC_SIGNAL_TYPES } from "../client/src/lib/rocDefaults";
+import { SLOW_STOCH_DEFAULTS } from "../client/src/lib/slowStochDefaults";
+import { TVA_DEFAULTS } from "../client/src/lib/tvaDefaults";
+import { DUAL_MA_DEFAULT_CFG } from "../client/src/lib/dualMaDefaults";
 import { OPTIMIZE } from "../server/mcp/researchTools";
 import { FORWARD_HORIZONS } from "../client/src/lib/forwardReturns";
 import http from "node:http";
@@ -3334,6 +3337,141 @@ test("research_optimize, ROC: the ROC optimizer run on names, the page's own set
   await c.close();
 });
 
+test("research_optimize, Slow Stochastic, TVA and Dual MA: each page's own run settings; a page with no period or target says so", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (page: string, args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "research_optimize", arguments: optimizeArgs(page, args) }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  const H = FORWARD_HORIZONS.map((h) => h.label);
+  const each = (v: number[]) => Object.fromEntries(H.map((h, i) => [h, v[i]]));
+  const side = (cat: string, label: string, direction: string, signals: number, score: number, best: string | null) => ({
+    side: cat, label, direction, signals, score, bestHorizon: best,
+    summary: { count: signals, hitRate: each([0.1, 0.2, 0.4, 0.55, 0.625, 0.75]), avgReturn: each([0.01, 0.02, 0.03, 0.04, 0.05, 0.06]), medianReturn: each([0.004, 0.008, 0.012, 0.016, 0.02, 0.024]),
+      winRate: each([0.5, 0.52, 0.6, 0.61, 0.7, 0.72]), avgPeak: each([0.02, 0.03, 0.05, 0.07, 0.09, 0.14]), avgTrough: each([-0.01, -0.02, -0.03, -0.04, -0.05, -0.06]) },
+  });
+  /** The fields an interface declares that a run must be sent (optional ones aside). */
+  const fieldsOf = (file: string, name: string) => {
+    const body = new RegExp(`export interface ${name} \\{([\\s\\S]+?)\\n\\}`).exec(fs.readFileSync(file, "utf8"))![1].replace(/\/\*\*[\s\S]*?\*\//g, "");
+    return [...body.matchAll(/(\w+)(\??): /g)].filter((m) => !m[2]).map((m) => m[1]).sort();
+  };
+  type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
+
+  // ── Slow Stochastic ──
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 1100, data: { asked: 2, rows: [
+    { ticker: "AAA", swept: 720, bestScore: 61.5, bars: 2513, from: "2016-12-27", to: "2026-12-24", now: { config: "KD Zone(14,3,3) OB80/OS20", signal: "K above D", k: 66.24, d: 60.812 }, configs: [
+      { label: "KD Zone(14,3,3) OB80/OS20", config: { kLength: 14, smoothK: 3, smoothD: 3, obThreshold: 80, osThreshold: 20 }, best: "buy", score: 61.5, signals: 41,
+        sides: [side("buy", "Buy Signal", "buy", 22, 61.5, "3M"), side("sell", "Sell Signal", "sell", 0, 0, null)] },
+    ] },
+    { ticker: "GLOB", none: true },
+  ] } };
+  const slow = (await call("slowstoch", { tickers: ["aaa", "GLOB"] })).data;
+  const S = SLOW_STOCH_DEFAULTS;
+  const sp = site.tryPosts[0] as Post;
+  assert.deepEqual([sp.screenId, sp.spec.datePreset, sp.spec.top, sp.spec.gridSize, sp.spec.list], ["research-slow-stoch", S.datePreset, 3, S.gridSize, [{ ticker: "AAA", name: "Alpha Realty" }, { ticker: "GLOB", name: "GLOB" }]]);
+  assert.deepEqual(sp.spec.settings, { mode: "basket", frequency: S.frequency, freqKey: "daily", pairTickerA: "", pairTickerB: "" }, "closeOnly is sent only when on, as the page sends it");
+  assert.deepEqual(sp.spec.opts, { kind: S.signalKind, targetReturn: S.targetReturn, returnMode: S.returnMode, bandMin: S.bandMin, bandMax: S.bandMax, minHold: S.minHold });
+  // Every field the load and the sweep need is sent: the worker adds the date range, the price variant and the grid.
+  assert.deepEqual(Object.keys(sp.spec.settings).sort(), fieldsOf("client/src/lib/slowStochEngine.ts", "SlowStochRunSettings").filter((f) => f !== "dateRange" && f !== "variant"));
+  assert.deepEqual(Object.keys(sp.spec.opts).sort(), fieldsOf("client/src/lib/slowStochSweep.ts", "OptimizerOptions").filter((f) => f !== "grid"));
+  assert.deepEqual(slow, {
+    asked: { page: "slowstoch", names: 2, frequency: "daily", period: "10y", target_return_pct: 5, signal: "kd_cross_in_zone", grid: "deep", close_only: false, min_hold_bars: 1 },
+    data_to: "2026-12-24", seconds: 1,
+    rows: [{
+      ticker: "AAA", bars: 2513, from: "2016-12-27", to: "2026-12-24", configurations_swept: 720,
+      now: { configuration: "KD Zone(14,3,3) OB80/OS20", k: 66.24, d: 60.81, reading: "K above D" },
+      best: [{ configuration: "KD Zone(14,3,3) OB80/OS20", score: 61.5, signals: 41, sides: [
+        { side: "Buy Signal", reads: "buy", signals: 22, score: 61.5, best_horizon: "3M", reached_target_pct: 62.5, average_return_pct: 5, median_return_pct: 2, went_its_way_pct: 70 },
+        { side: "Sell Signal", reads: "sell", signals: 0, score: 0 },
+      ] }],
+    }],
+    too_little_history: ["GLOB"],
+    caution: "the best of many configurations on one name's own past: a score on few signals is an anecdote",
+  });
+  await call("slowstoch", { list: "My Office", signal: "k_threshold", grid: "standard", close_only: true, min_hold_bars: 4, frequency: "weekly", period: "5y", target_return_pct: 8 });
+  const sp2 = site.tryPosts[1] as Post;
+  assert.deepEqual([sp2.spec.settings, sp2.spec.opts, sp2.spec.gridSize, sp2.spec.datePreset], [
+    { mode: "basket", frequency: "weekly", freqKey: "weekly", pairTickerA: "", pairTickerB: "", closeOnly: true },
+    { kind: "k_threshold", targetReturn: 0.08, returnMode: S.returnMode, bandMin: S.bandMin, bandMax: S.bandMax, minHold: 4 }, "standard", "5y"]);
+  assert.match((await call("slowstoch", { tickers: ["AAA"], grid: "huge" })).error!, /slowstoch's settings: grid: /);
+
+  // ── TVA: a skipped name comes with the page's reason ──
+  site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 800, data: { asked: 3, rows: [
+    { ticker: "AAA", swept: 162, bestScore: 69, bars: 2513, from: "2016-12-27", to: "2026-12-24", now: { config: "Regime Flip · L=20 smo=5 m=5", signal: "BULL", os: 0.123456, bull: 1.234567, bear: -0.456789 }, configs: [
+      { label: "Regime Flip · L=20 smo=5 m=5", config: { length: 20, smo: 5, mult: 5, threshold: 0, signalType: "regime" }, best: "long", score: 69, sides: [side("long", "long", "buy", 19, 69, "3M")] },
+    ] },
+    { ticker: "BBB", none: true, why: "no volume (workbook or alert price store)" },
+    { ticker: "GLOB", none: true, why: "insufficient history" },
+  ] } };
+  const tva = (await call("tva", { tickers: ["AAA", "BBB", "GLOB"] })).data;
+  const T = TVA_DEFAULTS;
+  const tp = site.tryPosts[0] as Post;
+  assert.deepEqual([tp.screenId, tp.spec.datePreset, tp.spec.enabledSignalTypes, tp.spec.targetReturn], ["research-tva", T.datePreset, ["regime", "threshold_cross", "divergence"], T.targetReturn]);
+  assert.deepEqual(tp.spec.settings, { runMode: "basket", resampleMode: "daily", frequency: T.frequency, pairTickerA: "", pairTickerB: "" });
+  assert.deepEqual(Object.keys(tp.spec.settings).sort(), fieldsOf("client/src/lib/tvaEngine.ts", "TvaRunSettings").filter((f) => f !== "dateRange" && f !== "variant"));
+  assert.deepEqual([tva.asked, tva.rows.length, tva.rows[0].now, tva.rows[0].best[0].sides, tva.too_little_history, tva.skipped], [
+    { page: "tva", names: 3, frequency: "daily", period: "10y", target_return_pct: 5, regime: true, threshold_cross: true, divergence: true }, 1,
+    { configuration: "Regime Flip · L=20 smo=5 m=5", oscillator: 0.1235, bull_pressure: 1.235, bear_pressure: -0.4568, reading: "BULL" },
+    [{ side: "long", reads: "buy", signals: 19, score: 69, best_horizon: "3M", reached_target_pct: 62.5, average_return_pct: 5, median_return_pct: 2, went_its_way_pct: 70 }],
+    undefined, [{ ticker: "BBB", why: "no volume (workbook or alert price store)" }, { ticker: "GLOB", why: "insufficient history" }],
+  ]);
+  await call("tva", { tickers: ["AAA"], regime: false, divergence: false, frequency: "monthly", target_return_pct: 10 });
+  const tp2 = site.tryPosts[1] as Post;
+  assert.deepEqual([tp2.spec.enabledSignalTypes, tp2.spec.settings.frequency, tp2.spec.settings.resampleMode, tp2.spec.targetReturn], [["threshold_cross"], "monthly", "monthly", 0.1]);
+  assert.match((await call("tva", { tickers: ["AAA"], regime: false, threshold_cross: false, divergence: false })).error!, /tva's settings: no signal type is switched on/);
+  assert.equal(site.tryPosts.length, 2, "refused before anything is run");
+
+  // ── Dual MA: a trade backtest, with no period and no target ──
+  site.tryPosts.length = 0;
+  const stats = { nTrades: 267, nWins: 127, hitRate: 0.475655, meanRet: 0.0246668, medianRet: -0.00118078, winRet: 0.0604137, lossRet: -0.0077608, profitFactor: 7.06162, totalReturn: 4.46366, annualReturn: 0.173498, annualVol: 0.262019, sharpe: 0.662158, maxDD: -0.0652855, timeInMarket: 0.675803, buyHoldReturn: -0.374371 };
+  site.tryOutcome = { ok: true, ms: 300, data: { asked: 2, rows: [
+    { ticker: "AAA", grid: 24, kept: 10, bars: 3393, from: "2013-12-25", to: "2026-12-24", now: { config: "EMA50/WMA10 · Lookback Diff(10)", position: null, lastEntry: { side: "short", date: "2026-12-15", barsAgo: 8 } }, configs: [
+      { label: "EMA50/WMA10 · Lookback Diff(10)", config: {}, stats },
+      { label: "EMA50/WMA20 · Lookback Diff(5)", config: {}, stats: { ...stats, nTrades: 3, profitFactor: "inf", lossRet: null, sharpe: null, annualVol: null } },
+    ] },
+    { ticker: "BBB", grid: 24, kept: 10, bars: 400, from: "2025-05-01", to: "2026-12-24", now: null, configs: [] },
+    { ticker: "GLOB", none: true },
+  ] } };
+  const dual = (await call("dualma", { tickers: ["AAA", "BBB", "GLOB"], top: 2 })).data;
+  const dp = site.tryPosts[0] as Post;
+  assert.deepEqual([dp.screenId, dp.spec.gridSize, dp.spec.top, "datePreset" in dp.spec], ["research-dual-ma", DUAL_MA_DEFAULT_CFG.gridSize, 2, false]);
+  assert.deepEqual(dp.spec.settings, { mode: "basket", pairTickerA: "", pairTickerB: "", frequency: "daily", topK: DUAL_MA_DEFAULT_CFG.topK });
+  const dualFields = fieldsOf("client/src/lib/dualMaEngine.ts", "DualMaOptimizeSettings");
+  assert.deepEqual(Object.keys(dp.spec.settings).sort(), dualFields.filter((f) => f !== "dateRange" && f !== "inputSelection"));
+  const dualPage = /const runSettings: DualMaOptimizeSettings = \{([^}]+)\}/.exec(fs.readFileSync("client/src/pages/DualMAOptimizer.tsx", "utf8"))![1];
+  assert.deepEqual(dualPage.split(",").map((x) => x.trim().split(":")[0].trim()).filter(Boolean).sort(), dualFields, "the page builds the same object");
+  assert.deepEqual(dual, {
+    asked: { page: "dualma", names: 3, frequency: "daily", grid: "quick" },
+    data_to: "2026-12-24", seconds: 0,
+    rows: [
+      { ticker: "AAA", bars: 3393, from: "2013-12-25", to: "2026-12-24", grid_size: 24,
+        now: { configuration: "EMA50/WMA10 · Lookback Diff(10)", position: "flat", last_entry: { side: "short", date: "2026-12-15", bars_ago: 8 } },
+        best: [
+          { configuration: "EMA50/WMA10 · Lookback Diff(10)", sharpe: 0.662, trades: 267, win_rate_pct: 47.6, average_trade_pct: 2.467, median_trade_pct: -0.1181, average_win_pct: 6.041, average_loss_pct: -0.7761, profit_factor: 7.06,
+            total_return_pct: 446.4, annual_return_pct: 17.35, annual_vol_pct: 26.2, max_drawdown_pct: -6.529, time_in_market_pct: 67.6, buy_and_hold_pct: -37.44 },
+          { configuration: "EMA50/WMA20 · Lookback Diff(5)", sharpe: null, trades: 3, win_rate_pct: 47.6, average_trade_pct: 2.467, median_trade_pct: -0.1181, average_win_pct: 6.041, average_loss_pct: null, profit_factor: null, no_losing_trade: true,
+            total_return_pct: 446.4, annual_return_pct: 17.35, annual_vol_pct: null, max_drawdown_pct: -6.529, time_in_market_pct: 67.6, buy_and_hold_pct: -37.44 },
+        ] },
+      { ticker: "BBB", bars: 400, from: "2025-05-01", to: "2026-12-24", grid_size: 24, now: null, best: [] },
+    ],
+    too_little_history: ["GLOB"],
+    caution: "the best of a grid on one name's own past, picked after the fact: its Sharpe is the search's best, not what to expect, and it counts no costs",
+  });
+  await call("dualma", { tickers: ["AAA"], grid: "standard", frequency: "weekly" });
+  assert.deepEqual([(site.tryPosts[1] as Post).spec.gridSize, (site.tryPosts[1] as Post).spec.settings.frequency], ["standard", "weekly"]);
+  // What the page doesn't have is refused, not taken and dropped.
+  assert.match((await call("dualma", { tickers: ["AAA"], period: "5y" })).error!, /dualma takes no period: the page has no date range: it reads every bar since 2000/);
+  assert.match((await call("dualma", { tickers: ["AAA"], target_return_pct: 8 })).error!, /dualma takes no target return: it is a trade backtest/);
+  assert.equal(site.tryPosts.length, 2);
+  site.tryOutcome = { ok: true, ms: 1, hits: [] };
+  await c.close();
+});
+
 test("research_pages: the hub's pages and verbs from the coverage list, and a page's settings from its own schema", async () => {
   const cookie = await login();
   const { tokens } = await connect(cookie);
@@ -3356,7 +3494,7 @@ test("research_pages: the hub's pages and verbs from the coverage list, and a pa
   assert.deepEqual(all.optimize_runs_on, runs);
   assert.deepEqual(Object.entries(coverage.research).filter(([, p]) => p.optimize?.is === "tool" && p.optimize.tools.includes("research_optimize")).map(([key]) => key).sort(), [...runs].sort());
   const byPage = new Map((all.pages as Record<string, any>[]).map((p) => [p.page, p]));
-  assert.deepEqual([byPage.get("roc").optimize, byPage.get("dualma").optimize, byPage.get("trendtemplate").screen], [
+  assert.deepEqual([byPage.get("roc").optimize, byPage.get("harsi").optimize, byPage.get("trendtemplate").screen], [
     { run_with: ["research_optimize"] }, { run_with: null, note: "not built yet: the page itself runs it" }, { run_with: ["run_screen"] },
   ]);
   // A run's kind is one the worker has, and no two pages share one.
@@ -3374,10 +3512,16 @@ test("research_pages: the hub's pages and verbs from the coverage list, and a pa
   for (const p of OPTIMIZE) {
     const got = (await call({ page: p.key })).data.optimize.settings as Record<string, { what?: string; default?: unknown }>;
     for (const [name, v] of Object.entries(got)) { assert.ok(v.what && v.what.length > 10, `${p.key}.${name} is described`); assert.notEqual(v.default, undefined, `${p.key}.${name} has the page's default`); }
+    assert.deepEqual(Object.keys(got).sort(), Object.keys(p.doc).sort(), `${p.key}: a line for every setting and no other`);
   }
   assert.equal((await call({ page: "macross" })).data.optimize.settings.min_hold_bars.default, MA_CROSS_DEFAULTS.minHold);
-  const none = (await call({ page: "dualma" })).data;
+  const none = (await call({ page: "harsi" })).data;
   assert.deepEqual([none.optimize, none.note], [{ run_with: null, note: "not built yet: the page itself runs it" }, "no tool runs this page's Optimize yet"]);
+  // A page with no date range and no target says so in place of a default.
+  const dual = (await call({ page: "dualma" })).data.optimize;
+  assert.deepEqual(dual.every_run, { frequency: "daily", frequencies: ["daily", "weekly", "monthly"], period: "none: the page has no date range: it reads every bar since 2000", target_return_pct: "none: it is a trade backtest: nothing is read against a target return" });
+  assert.deepEqual(dual.settings.grid, { default: DUAL_MA_DEFAULT_CFG.gridSize, choices: ["quick", "standard", "deep"], type: "choice", what: "quick, standard or deep: how many average types, lengths and slope readings are searched" });
+  assert.deepEqual((await call({ page: "tva" })).data.optimize.settings.regime, { default: true, type: "true or false", what: "sweep the regime flips (the oscillator crossing 0)" });
   assert.match((await call({ page: "nonesuch" })).error!, /no Research page "nonesuch"/);
   await c.close();
 });

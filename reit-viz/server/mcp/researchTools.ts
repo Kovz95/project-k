@@ -14,14 +14,18 @@ import { MA_CROSS_DEFAULTS, MA_CROSS_PRESETS, MA_TYPES, maCrossTimeframe } from 
 import { RSI_REGIME_DEFAULTS, RSI_SIGNAL_MODES, rsiRegimeResample } from "@/lib/rsiRegimeDefaults";
 import { OSCILLATORS_DEFAULTS, OSC_FAMILIES, STOCH_SIGNAL_MODES } from "@/lib/oscillatorsDefaults";
 import { ROC_DEFAULTS, ROC_SIGNAL_TYPES, rocTimeframe } from "@/lib/rocDefaults";
+import { SLOW_STOCH_DEFAULTS, SLOW_STOCH_GRID_SIZES, SLOW_STOCH_SIGNAL_KINDS, slowStochFreqKey } from "@/lib/slowStochDefaults";
+import { TVA_DEFAULTS, tvaEnabledSignalTypes, tvaResample } from "@/lib/tvaDefaults";
+import { DUAL_MA_DEFAULT_CFG, DUAL_MA_FREQUENCY, DUAL_MA_GRID_SIZES } from "@/lib/dualMaDefaults";
 import { FORWARD_HORIZONS } from "@/lib/forwardReturns";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
 
 type Row = Record<string, any>;
 type Meta = { ticker: string; name: string } & Record<string, unknown>;
-/** What every Optimize run is asked, whatever the page: its defaults are the page's own. */
-interface Common { frequency: string; period: string; target_return_pct: number }
+/** What an Optimize run is asked beside the page's own settings: its defaults are the page's own. A page with no
+ *  date range (it reads every bar) has no period, and one that isn't read against a target has no target. */
+interface Common { frequency: string; period?: string; target_return_pct?: number }
 
 /** The date ranges a run can read (lib/forwardReturns createDateRangeFromPreset reads the same words). */
 export const RESEARCH_PERIODS = MA_CROSS_PRESETS;
@@ -37,8 +41,13 @@ interface OptimizePage {
   kind: string;
   /** What Optimize sweeps and what its signals are, in a sentence or two. */
   sweeps: string;
-  /** The page's own defaults for what every run is asked. */
-  defaults: { frequency: string; datePreset: string; targetReturn: number };
+  /** The page's own defaults for what every run is asked. No `datePreset`: the page has no date range, and `noPeriod`
+   *  says what it reads. No `targetReturn`: its signals aren't read against a target, and `noTarget` says what is. */
+  defaults: { frequency: string; datePreset?: string; targetReturn?: number };
+  noPeriod?: string;
+  noTarget?: string;
+  /** What to keep in mind reading the answer, where it isn't the usual. */
+  caution?: string;
   /** The page's own settings: a strict object, each default the page's. */
   settings: z.ZodObject<z.ZodRawShape>;
   /** A line a setting, for research_pages. */
@@ -51,6 +60,8 @@ interface OptimizePage {
   asked(s: Row): Row;
   /** One name's row. */
   row(r: Row, side: (x: Row) => Row): Row;
+  /** The settings that have to make sense together, beyond each one's own choices: a reason, or nothing. */
+  refuse?(s: Row): string | undefined;
 }
 
 const MIN_HOLD = (dflt: number) => z.number().int().min(0).max(250).default(dflt);
@@ -82,7 +93,7 @@ export const OPTIMIZE: OptimizePage[] = [
         returnBasis: s.basis, peerLevel: D.peerLevel, scopeTypes: s.ma_types === "all" ? [...MA_TYPES] : [s.ma_types],
         signalType: s.signal, signalFamily: D.signalFamily, framaFC: D.framaFC, framaSC: D.framaSC, t3Vf: D.t3Vf, almaOffset: D.almaOffset, almaSigma: D.almaSigma,
         slopeLookback: D.slopeLookback, indicatorSource: D.indicatorSource, indicatorSourcePeriod: D.indicatorSourcePeriod, maType: D.maType, legA: D.legA, legB: D.legB,
-        returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: c.target_return_pct / 100, minHold: s.min_hold_bars,
+        returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: c.target_return_pct! / 100, minHold: s.min_hold_bars,
       } };
     },
     asked: (s) => ({ signal: s.signal, ma_types: s.ma_types, min_hold_bars: s.min_hold_bars, basis: s.basis }),
@@ -102,7 +113,7 @@ export const OPTIMIZE: OptimizePage[] = [
       const D = RSI_REGIME_DEFAULTS;
       return { settings: {
         runMode: "basket", pairTickerA: "", pairTickerB: "", frequency: c.frequency, resampleMode: rsiRegimeResample(c.frequency),
-        returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: c.target_return_pct / 100, runSignalMode: s.signals,
+        returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: c.target_return_pct! / 100, runSignalMode: s.signals,
       } };
     },
     asked: (s) => ({ signals: s.signals }),
@@ -135,7 +146,7 @@ export const OPTIMIZE: OptimizePage[] = [
       const D = OSCILLATORS_DEFAULTS;
       return { family: s.family, settings: {
         frequency: c.frequency, stochSignalMode: s.stoch_signals, closeOnly: s.close_only,
-        returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: c.target_return_pct / 100, minHold: s.min_hold_bars, hourly: false,
+        returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: c.target_return_pct! / 100, minHold: s.min_hold_bars, hourly: false,
       } };
     },
     asked: (s) => ({ family: s.family, ...(s.family === "stoch" ? { stoch_signals: s.stoch_signals, close_only: s.close_only } : {}), min_hold_bars: s.min_hold_bars }),
@@ -167,7 +178,7 @@ export const OPTIMIZE: OptimizePage[] = [
       return { settings: {
         mode: "basket", pairTickerA: "", pairTickerB: "", hourlyRun: false, timeframeMode: rocTimeframe(c.frequency), frequency: c.frequency,
         returnBasis: s.basis, peerLevel: D.peerLevel, signalType: s.signal,
-        returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: c.target_return_pct / 100, minHold: s.min_hold_bars,
+        returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: c.target_return_pct! / 100, minHold: s.min_hold_bars,
       } };
     },
     asked: (s) => ({ signal: s.signal, min_hold_bars: s.min_hold_bars, basis: s.basis }),
@@ -175,6 +186,97 @@ export const OPTIMIZE: OptimizePage[] = [
       // The best configuration's reading, and the rate of change over its period (and its slow period), in percent.
       now: { configuration: r.now?.config ?? null, roc_pct: pct(r.now?.roc), ...(r.now?.slowRoc != null ? { slow_roc_pct: pct(r.now.slowRoc) } : {}), reading: r.now?.signal ?? null },
       best: (r.configs as Row[]).map((c) => ({ configuration: c.label, score: three(c.score), sides: (c.sides as Row[]).filter((x) => x.signals > 0).map(side) })),
+    }),
+  },
+  {
+    key: "slowstoch", kind: "research-slow-stoch",
+    sweeps: "The slow Stochastic, one signal a run: `kd_cross` (%K crossing %D), `k_threshold` (%K coming up out of oversold is a buy, down out of overbought a sell) or `kd_cross_in_zone` (%K crossing %D while both sit in the zone). `grid`: quick is one configuration (14, 3, 3, 80/20); standard is %K lengths 9 to 21 with levels 75 to 85 and 15 to 25; deep is %K lengths 5 to 28, three smoothings each of %K and %D, levels 70 to 85 and 15 to 30 (720 configurations in the zone, about a second a name). `now` is %K, %D and the reading today on the name's best configuration.",
+    defaults: SLOW_STOCH_DEFAULTS,
+    settings: z.object({
+      signal: z.enum(SLOW_STOCH_SIGNAL_KINDS).default(SLOW_STOCH_DEFAULTS.signalKind),
+      grid: z.enum(SLOW_STOCH_GRID_SIZES).default(SLOW_STOCH_DEFAULTS.gridSize),
+      close_only: z.boolean().default(SLOW_STOCH_DEFAULTS.closeOnly),
+      min_hold_bars: MIN_HOLD(SLOW_STOCH_DEFAULTS.minHold),
+    }).strict(),
+    doc: {
+      signal: "kd_cross (%K crossing %D), k_threshold (%K leaving the oversold or overbought zone) or kd_cross_in_zone (%K crossing %D inside the zone)",
+      grid: "quick (one configuration), standard or deep: how many %K lengths, smoothings and levels are swept",
+      close_only: "read the Stochastic on closes alone (highs and lows replaced by the close)",
+      min_hold_bars: "bars after a signal in which the next one isn't counted",
+    },
+    classified: false,
+    // pages/SlowStochOptimizer.tsx handleRun: the series settings (lib/slowStochEngine SlowStochRunSettings) and the
+    // sweep's options (lib/slowStochSweep OptimizerOptions), here the page's defaults (lib/slowStochDefaults) with
+    // what was asked. The page sends `closeOnly` only when it is on. No hourly bars, no pair and no metric input.
+    spec: (c, s) => {
+      const D = SLOW_STOCH_DEFAULTS;
+      return {
+        settings: { mode: "basket", frequency: c.frequency, freqKey: slowStochFreqKey(c.frequency), pairTickerA: "", pairTickerB: "", ...(s.close_only ? { closeOnly: true } : {}) },
+        opts: { kind: s.signal, targetReturn: c.target_return_pct! / 100, returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, minHold: s.min_hold_bars },
+        gridSize: s.grid,
+      };
+    },
+    asked: (s) => ({ signal: s.signal, grid: s.grid, close_only: s.close_only, min_hold_bars: s.min_hold_bars }),
+    row: (r, side) => ({
+      now: { configuration: r.now?.config ?? null, k: four(r.now?.k), d: four(r.now?.d), reading: r.now?.signal ?? null },
+      best: (r.configs as Row[]).map((c) => ({ configuration: c.label, score: three(c.score), signals: c.signals, sides: (c.sides as Row[]).map(side) })),
+    }),
+  },
+  {
+    key: "tva", kind: "research-tva",
+    sweeps: "The Trend / Volume / Amplitude oscillator, over lengths 10 to 50, smoothings 3 to 10 and multipliers 3 to 10, for each signal type switched on: `regime` (the oscillator crossing 0), `threshold_cross` (bull or bear pressure crossing a share of the envelope, 0.3 to 0.9) and `divergence` (bull pressure crossing bear pressure). It reads volume, so a name without daily volume is skipped, and a side needs five signals. The sweep keeps a name's six best configurations: `top` is at most six. `now` is the oscillator and its bull and bear pressure today on the best configuration.",
+    defaults: TVA_DEFAULTS,
+    settings: z.object({
+      regime: z.boolean().default(TVA_DEFAULTS.includeRegime),
+      threshold_cross: z.boolean().default(TVA_DEFAULTS.includeThreshold),
+      divergence: z.boolean().default(TVA_DEFAULTS.includeDivergence),
+    }).strict(),
+    doc: {
+      regime: "sweep the regime flips (the oscillator crossing 0)",
+      threshold_cross: "sweep the threshold crosses (bull or bear pressure crossing a share of the envelope)",
+      divergence: "sweep the divergences (bull pressure crossing bear pressure)",
+    },
+    classified: false,
+    refuse: (s) => (s.regime || s.threshold_cross || s.divergence ? undefined : "no signal type is switched on: one of regime, threshold_cross, divergence has to be true"),
+    // pages/TVAOptimizer.tsx handleRun: the load's settings (lib/tvaEngine TvaRunSettings) and the sweep's payload,
+    // here the page's defaults (lib/tvaDefaults) with what was asked. No pair and no combined basket here.
+    spec: (c, s) => ({
+      settings: { runMode: "basket", resampleMode: tvaResample(c.frequency), frequency: c.frequency, pairTickerA: "", pairTickerB: "" },
+      enabledSignalTypes: tvaEnabledSignalTypes({ includeRegime: s.regime, includeThreshold: s.threshold_cross, includeDivergence: s.divergence }),
+      targetReturn: c.target_return_pct! / 100,
+    }),
+    asked: (s) => ({ regime: s.regime, threshold_cross: s.threshold_cross, divergence: s.divergence }),
+    row: (r, side) => ({
+      now: { configuration: r.now?.config ?? null, oscillator: four(r.now?.os), bull_pressure: four(r.now?.bull), bear_pressure: four(r.now?.bear), reading: r.now?.signal ?? null },
+      best: (r.configs as Row[]).map((c) => ({ configuration: c.label, score: three(c.score), sides: (c.sides as Row[]).map(side) })),
+    }),
+  },
+  {
+    key: "dualma", kind: "research-dual-ma",
+    sweeps: "A trade-level backtest, not signals against a target. The bias is up when the price is above the bias average and that average slopes up, down the other way. A long is entered when the bias is up and the price crosses above the trigger average, and closed when it crosses back below or the bias is no longer up; shorts mirror it. Each configuration (bias and trigger average types and lengths, how the slope is read and over how many bars) is traded over the name's whole history and the best are kept by Sharpe, up to ten. Its volatility is the spread of trade returns scaled to a year. `grid`: quick is EMA bias 20 to 200 with WMA trigger 10 to 50; standard adds SMA and HMA and more lengths (about a second a name); deep searches some 66,000 (about half a minute a name). `now` is the best configuration's open position and last entry.",
+    defaults: { frequency: DUAL_MA_FREQUENCY },
+    noPeriod: "the page has no date range: it reads every bar since 2000",
+    noTarget: "it is a trade backtest: nothing is read against a target return",
+    caution: "the best of a grid on one name's own past, picked after the fact: its Sharpe is the search's best, not what to expect, and it counts no costs",
+    settings: z.object({ grid: z.enum(DUAL_MA_GRID_SIZES).default(DUAL_MA_DEFAULT_CFG.gridSize as "quick") }).strict(),
+    doc: { grid: "quick, standard or deep: how many average types, lengths and slope readings are searched" },
+    classified: false,
+    // pages/DualMAOptimizer.tsx handleRun's `runSettings` (lib/dualMaEngine DualMaOptimizeSettings), here the page's
+    // defaults (lib/dualMaDefaults) with what was asked. No pair, no combined basket and no metric input here.
+    spec: (c, s) => ({ settings: { mode: "basket", pairTickerA: "", pairTickerB: "", frequency: c.frequency, topK: DUAL_MA_DEFAULT_CFG.topK }, gridSize: s.grid }),
+    asked: (s) => ({ grid: s.grid }),
+    row: (r) => ({
+      // The page's own count of its grid; a configuration whose trigger isn't shorter than its bias isn't traded.
+      grid_size: r.grid,
+      now: r.now ? { configuration: r.now.config, position: r.now.position ?? "flat", last_entry: r.now.lastEntry ? { side: r.now.lastEntry.side, date: r.now.lastEntry.date, bars_ago: r.now.lastEntry.barsAgo } : null } : null,
+      best: (r.configs as Row[]).map((c) => {
+        const t = c.stats as Row;
+        return {
+          configuration: c.label, sharpe: three(t.sharpe), trades: t.nTrades, win_rate_pct: pct(t.hitRate, 3), average_trade_pct: pct(t.meanRet), median_trade_pct: pct(t.medianRet),
+          average_win_pct: pct(t.winRet), average_loss_pct: pct(t.lossRet), ...(t.profitFactor === "inf" ? { profit_factor: null, no_losing_trade: true } : { profit_factor: three(t.profitFactor) }),
+          total_return_pct: pct(t.totalReturn), annual_return_pct: pct(t.annualReturn), annual_vol_pct: pct(t.annualVol), max_drawdown_pct: pct(t.maxDD), time_in_market_pct: pct(t.timeInMarket, 3), buy_and_hold_pct: pct(t.buyHoldReturn),
+        };
+      }),
     }),
   },
 ];
@@ -221,7 +323,11 @@ export function researchTools(k: Kit): void {
   const { tryRun } = tryKit(k);
   const byKey = new Map(OPTIMIZE.map((p) => [p.key, p]));
   const KEYS = OPTIMIZE.map((p) => p.key) as [string, ...string[]];
-  const commonOf = (p: OptimizePage) => ({ frequency: p.defaults.frequency, period: p.defaults.datePreset, target_return_pct: +(p.defaults.targetReturn * 100).toPrecision(6) });
+  const commonOf = (p: OptimizePage): Common => ({
+    frequency: p.defaults.frequency,
+    ...(p.defaults.datePreset ? { period: p.defaults.datePreset } : {}),
+    ...(p.defaults.targetReturn != null ? { target_return_pct: +(p.defaults.targetReturn * 100).toPrecision(6) } : {}),
+  });
 
   tool("research_pages", {
     title: "Research pages",
@@ -251,7 +357,11 @@ export function researchTools(k: Kit): void {
     return {
       ...head, optimize: {
         run_with: "research_optimize", sweeps: p.sweeps,
-        every_run: { ...commonOf(p), frequencies: FREQUENCIES, periods: RESEARCH_PERIODS },
+        every_run: {
+          ...commonOf(p), frequencies: FREQUENCIES,
+          ...(p.defaults.datePreset ? { periods: RESEARCH_PERIODS } : { period: `none: ${p.noPeriod}` }),
+          ...(p.defaults.targetReturn != null ? {} : { target_return_pct: `none: ${p.noTarget}` }),
+        },
         settings: Object.fromEntries(Object.entries(p.settings.shape).map(([name, schema]) => [name, { ...settingOf(schema as z.ZodTypeAny), what: p.doc[name] }])),
         not_offered: "hourly bars, pairs, a combined basket and a metric as the input series: the page itself runs those",
       },
@@ -261,8 +371,8 @@ export function researchTools(k: Kit): void {
   tool("research_optimize", {
     title: "Research: optimize",
     description: [
-      `A Research page's Optimize run on names given, by the page's own code: every configuration the page sweeps over each name's own prices, and what followed its signals. \`page\` is one of ${KEYS.join(", ")} (MA Cross, RSI Regime, Oscillators: Stochastic or EWO, ROC); research_pages lists them, and a page's own \`settings\` with their defaults. Anything left out is the page's own default.`,
-      "It answers each name's best configurations by the page's 0–100 score, each with its sides (a cross up and a cross down, a zone, a buy and a sell): signals, and at the score's best horizon the share that reached the target at any point, the average and median return to its end and the share that went the side's way (`horizons: true`: all six, with the average high and low on the way). Returns are in percent. `reads` is the way a side is read: `sell` means its target is a fall. `now` is where the name stands today.",
+      `A Research page's Optimize run on names given, by the page's own code: every configuration the page sweeps over each name's own prices, and what followed. \`page\` is one of ${KEYS.join(", ")}; research_pages says what each sweeps and lists its own \`settings\` with their defaults. Anything left out is the page's own default.`,
+      "Most pages read signals against a target: each name's best configurations by the page's 0–100 score, each with its sides (a cross up and down, a zone, a buy and a sell): signals, and at the score's best horizon the share that reached the target at any point, the average and median return to its end and the share that went the side's way (`horizons: true`: all six). Returns are in percent. `reads` is the way a side is read: `sell` means its target is a fall. dualma is a trade backtest instead: its best configurations by Sharpe, with trades, returns and drawdown against buy and hold. `now` is where the name stands today.",
       "Up to 40 names a call (`tickers`, or a saved `list`); more go through start_job. The best of many configurations is picked after the fact. If it answers `running`, call again with the same arguments.",
     ].join(" "),
     inputSchema: {
@@ -285,13 +395,18 @@ export function researchTools(k: Kit): void {
       throw new Error(`${a.page}'s settings: ${why}. Its settings are ${Object.keys(p.settings.shape).join(", ")} (research_pages page: "${a.page}")`);
     }
     const s = parsed.data as Row;
+    const no = p.refuse?.(s);
+    if (no) throw new Error(`${a.page}'s settings: ${no}`);
+    // What the page doesn't have isn't taken and quietly dropped.
+    if (a.period && !p.defaults.datePreset) throw new Error(`${a.page} takes no period: ${p.noPeriod}`);
+    if (a.target_return_pct != null && p.defaults.targetReturn == null) throw new Error(`${a.page} takes no target return: ${p.noTarget}`);
     const D = commonOf(p);
-    const c: Common = { frequency: a.frequency ?? D.frequency, period: a.period ?? D.period, target_return_pct: a.target_return_pct ?? D.target_return_pct };
+    const c: Common = { frequency: a.frequency ?? D.frequency, ...(D.period ? { period: a.period ?? D.period } : {}), ...(D.target_return_pct != null ? { target_return_pct: a.target_return_pct ?? D.target_return_pct } : {}) };
     const names = k.tickersOf(a.list ? (await k.basket(api, a.list)).tickers : a.tickers!, 40, ctx);
     const book = new Map((await workbook(api)).map((n) => [upper(n.ticker), n]));
     // The page's run list: a workbook name with its classification where the run reads it, any other by its symbol.
     const metas: Meta[] = names.map((t) => (p.classified ? (book.get(t) as Meta | undefined) ?? { ticker: t, name: t } : { ticker: t, name: book.get(t)?.name ?? t }));
-    const t = await tryRun(p.kind, { ...p.spec(c, s), list: metas, datePreset: c.period, top: a.top }, a.fresh, ctx);
+    const t = await tryRun(p.kind, { ...p.spec(c, s), list: metas, ...(c.period ? { datePreset: c.period } : {}), top: a.top }, a.fresh, ctx);
     const asked = { page: p.key, names: names.length, ...c, ...p.asked(s) };
     if (t.status === "running") return { asked, running: true, seconds_so_far: Math.round(t.ms / 1000), note: "still running, and it carries on: call research_optimize again with the same arguments to read it (or start_job, which waits)" };
     const rows = ((t.data as { rows?: Row[] })?.rows ?? []);
@@ -299,11 +414,13 @@ export function researchTools(k: Kit): void {
     const side = (x: Row) => sideOut(x, a.horizons);
     return {
       asked, data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.partial ? { partial: true } : {}), ...(t.note ? { note: t.note } : {}),
-      rows: done.map((r) => ({ ticker: r.ticker, bars: r.bars, from: r.from, to: r.to, configurations_swept: r.swept, ...p.row(r, side) })),
-      ...(rows.some((r) => r.none) ? { too_little_history: rows.filter((r) => r.none).map((r) => r.ticker) } : {}),
+      rows: done.map((r) => ({ ticker: r.ticker, bars: r.bars, from: r.from, to: r.to, ...(r.swept != null ? { configurations_swept: r.swept } : {}), ...p.row(r, side) })),
+      // A name the page skips: with the page's reason where it gives one, else too little history or no prices.
+      ...(rows.some((r) => r.none && !r.why) ? { too_little_history: rows.filter((r) => r.none && !r.why).map((r) => r.ticker) } : {}),
+      ...(rows.some((r) => r.none && r.why) ? { skipped: rows.filter((r) => r.none && r.why).map((r) => ({ ticker: r.ticker, why: r.why })) } : {}),
       // Asked for the relative basis, but the name has no peer group in the workbook: its returns are its own.
       ...(done.some((r) => r.peers === false) ? { no_peer_group: done.filter((r) => r.peers === false).map((r) => r.ticker) } : {}),
-      caution: RESEARCH_CAUTION,
+      caution: p.caution ?? RESEARCH_CAUTION,
     };
   }));
 }
