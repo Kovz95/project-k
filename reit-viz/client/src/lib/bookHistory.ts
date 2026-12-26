@@ -206,6 +206,59 @@ export function bookAsOf(date: string, snapshots: BookSnapshot[], log: BookLogEn
   return { longs, shorts, basis, snapshot: base, changes: entries.length, earliest };
 }
 
+/** A snapshot of a book, as lib/bookStore's saveBookSnapshot makes one: its positions copied, with the page's window,
+ *  frequency and top-K, and a note of at most 500 characters. */
+export function bookSnapshotOf(b: HistBook & Pick<BookSnapshot, "window" | "freq" | "topK">, date: string, note: string, id: string, savedAt: number): BookSnapshot {
+  return {
+    id,
+    date,
+    savedAt,
+    note: note.trim().slice(0, 500),
+    longs: b.longs.map((p) => ({ ...p })),
+    shorts: b.shorts.map((p) => ({ ...p })),
+    window: b.window,
+    freq: b.freq,
+    topK: b.topK,
+  };
+}
+
+/** A new snapshot's id (lib/bookStore saveBookSnapshot). */
+export const bookSnapshotId = (now: number): string => `s_${now.toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+/** Which book the Book page shows: the live one, a saved snapshot, or the book at the end of a day. */
+export type BookViewing = { kind: "live" } | { kind: "snap"; id: string } | { kind: "date"; date: string };
+
+export interface BookView {
+  longs: HistPosition[];
+  shorts: HistPosition[];
+  asOf: string;
+  snap: BookSnapshot | null;
+  basis: "snapshot" | AsOfBook["basis"];
+  changes: number;
+  earliest: string;
+}
+
+/** The Book page's view of a snapshot or a day (pages/Book.tsx): null for the live book, and for a snapshot that has
+ *  gone. A day is read from the stored log; with none yet, the current book stands in, each name from its added date. */
+export function bookViewOf(viewing: BookViewing, snapshots: BookSnapshot[], storeBook: HistBook & { log?: BookLogEntry[] }, today: string): BookView | null {
+  if (viewing.kind === "snap") {
+    const s = snapshots.find((x) => x.id === viewing.id);
+    if (s) return { longs: s.longs, shorts: s.shorts, asOf: s.date, snap: s as BookSnapshot | null, basis: "snapshot" as const, changes: 0, earliest: "" };
+  }
+  if (viewing.kind === "date") {
+    const log = storeBook.log?.length ? storeBook.log : [];
+    const live = { longs: storeBook.longs, shorts: storeBook.shorts };
+    // With no log yet, the current book stands in (each name from its added date).
+    const seeded = log.length ? log : live.longs.concat(live.shorts).map((p) => ({
+      d: p.at && p.at <= today ? p.at : today, ts: 0, op: "set" as const, t: p.t,
+      side: (live.longs.includes(p) ? "long" : "short") as HistSide, w: p.w, note: p.note, at: p.at,
+    }));
+    const b = bookAsOf(viewing.date, snapshots, seeded);
+    return { longs: b.longs, shorts: b.shorts, asOf: viewing.date, snap: b.snapshot, basis: b.basis, changes: b.changes, earliest: b.earliest };
+  }
+  return null;
+}
+
 /** What changed from `then` to `now`: names added, removed and flipped. */
 export function bookChanges(then: HistBook, now: HistBook): { added: { t: string; side: HistSide }[]; removed: { t: string; side: HistSide }[]; flipped: { t: string; from: HistSide; to: HistSide }[] } {
   const a = sideMap(then), b = sideMap(now);

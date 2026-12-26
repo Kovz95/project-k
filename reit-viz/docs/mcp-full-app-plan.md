@@ -147,7 +147,16 @@ Under way (2026-12-26), in the session that built B6 and C, so the other one can
    screen deleted since by its stored value, as the page's Remove does. An add beside a rule on a deleted list is
    refused before sending: the page's save would carry that rule too, and the alert app refuses it. Both tools are
    marked destructive.
-8. **What no page has** (2026-12-26): no page has a working button for the macro, rates, FINRA, RS ratings or ADV
+8. **The Book's snapshots** (2026-12-26): `book` reads a saved snapshot or the Book at the end of a past day, as the
+   page's view picker does, and lists the snapshots; `restore_book` is the page's "Restore as my book": the Book as it
+   stands saved first as "Before restoring <day>", then the positions copied in, with the change log the store keeps.
+   `delete_saved` deletes a snapshot as the page's Delete does. The page's view of a snapshot or a day and the
+   snapshot's builder moved as they stood into `lib/bookHistory.ts` (`bookViewOf`, `bookSnapshotOf`), run against the
+   old code on 4,000 random sets (8,000 checks: the same; 12 of 12 changes to it caught). `book_snapshot` now builds
+   with it too, so its note is cut at 500 characters as the page's, not 200. A size or a note on a name was already
+   `edit_list`. `restore_book` is marked destructive. The Rank Matrix's "Save a snapshot" needs nothing: the page
+   saves one by itself after each finished run, and has no button for it.
+9. **What no page has** (2026-12-26): no page has a working button for the macro, rates, FINRA, RS ratings or ADV
    refresh (the Macro page's "Refresh All Data" is off, the others have none). Each is a scheduled job, the rates
    build a heavy one, so `run_now` doesn't take them: the connector starts no job a person can't start on a page.
    Nor does the Alerts page pause every alert a filter matches: it pauses one at a time, and `pause_alerts` already
@@ -685,7 +694,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 243: 189 covered, 18 partly, 19 to build, 6 off, 11 need none |
+| Things a person does on viz's pages | 245: 192 covered, 18 partly, 17 to build, 6 off, 12 need none |
 | Things a person does in the alert section | 49: 37 covered, 0 partly, 2 to build, 9 off, 1 need none |
 | Server routes | 272: 191 covered, 0 partly, 15 to build, 46 off, 20 need none |
 | Alert section actions | 133: 78 covered, 0 partly, 6 to build, 47 off, 2 need none |
@@ -767,16 +776,18 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Its nightly screen (`pair-rank`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 | **Rank Matrix** `/rank-matrix` | Every rank of a group side by side, and where they disagree, with the page's Validate | ✅ `run_page`, `page_runs` |
 |  | The Pairs tab: the pair rankings side by side, with the tab's Validate | ✅ `run_page`, `page_runs` |
-|  | Save a snapshot | ☐ A4 |
+|  | Save a snapshot | – the page has no such press: it saves one by itself after each finished run (one a day for each group and settings), and a connector run is a try, which stores nothing |
 
 ### Book
 
 | Page | What a person does there | Through the connector |
 |---|---|---|
-| **Long/Short Book** `/book` | The Book: longs, shorts, sizes | ✅ `book` |
+| **Long/Short Book** `/book` | The Book: longs, shorts, sizes; a saved snapshot, or the Book on a past day | ✅ `book` |
 |  | Add or remove a name on a side | ✅ `edit_list` |
 |  | Save the Book as it stands | ✅ `book_snapshot` |
-|  | Restore a snapshot as the Book; delete one; a note on a name | ☐ A4 |
+|  | Restore a snapshot, or a past day, as the Book | ✅ `restore_book` |
+|  | Delete a snapshot | ✅ `delete_saved` |
+|  | A size or a note on a name | ✅ `edit_list` |
 |  | Every long against every short | ✅ `pair_readings`, `pairs_screen` |
 |  | The longs × shorts correlation table and 'most hedged' | ✅ `run_page`, `page_runs` |
 |  | Each name's Daily rank, HARSI setup and next earnings | ✅ `daily_ranks`, `harsi_setup`, `earnings_calendar` |

@@ -90,13 +90,15 @@
   { "group": "Ranks", "page": "Rank Matrix", "at": ["/rank-matrix"], "does": [
     {"what": "Every rank of a group side by side, and where they disagree, with the page's Validate", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"what": "The Pairs tab: the pair rankings side by side, with the tab's Validate", "is": "tool", "tools": ["run_page", "page_runs"]},
-    {"what": "Save a snapshot", "is": "todo", "step": "A4"}
+    {"what": "Save a snapshot", "is": "none", "why": "the page has no such press: it saves one by itself after each finished run (one a day for each group and settings), and a connector run is a try, which stores nothing"}
   ] },
   { "group": "Book", "page": "Long/Short Book", "at": ["/book"], "does": [
-    {"what": "The Book: longs, shorts, sizes", "is": "tool", "tools": ["book"]},
+    {"what": "The Book: longs, shorts, sizes; a saved snapshot, or the Book on a past day", "is": "tool", "tools": ["book"]},
     {"what": "Add or remove a name on a side", "is": "tool", "tools": ["edit_list"]},
     {"what": "Save the Book as it stands", "is": "tool", "tools": ["book_snapshot"]},
-    {"what": "Restore a snapshot as the Book; delete one; a note on a name", "is": "todo", "step": "A4"},
+    {"what": "Restore a snapshot, or a past day, as the Book", "is": "tool", "tools": ["restore_book"]},
+    {"what": "Delete a snapshot", "is": "tool", "tools": ["delete_saved"]},
+    {"what": "A size or a note on a name", "is": "tool", "tools": ["edit_list"]},
     {"what": "Every long against every short", "is": "tool", "tools": ["pair_readings", "pairs_screen"]},
     {"what": "The longs × shorts correlation table and 'most hedged'", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"what": "Each name's Daily rank, HARSI setup and next earnings", "is": "tool", "tools": ["daily_ranks", "harsi_setup", "earnings_calendar"]},
@@ -702,7 +704,7 @@
   "GET /api/performance/seasonal-patterns": {"is": "tool", "tools": ["seasonality"]},
   "GET /api/prefs": {"is": "raw"},
   "GET /api/prefs/:key": {"is": "tool", "tools": ["book", "vs_models", "liquidity"]},
-  "POST /api/prefs/:key": {"is": "tool", "tools": ["book_snapshot", "edit_list", "set_signal_read"]},
+  "POST /api/prefs/:key": {"is": "tool", "tools": ["book_snapshot", "edit_list", "restore_book", "set_signal_read"]},
   "POST /api/prefs/:key/delete": {"is": "none", "why": "no page setting is deleted through the connector"},
   "GET /api/prewarm-status": {"is": "raw"},
   "GET /api/price-extension": {"is": "raw"},

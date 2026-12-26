@@ -95,7 +95,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `dividends` | `/api/dividend-history/:symbol` | ex-dividend dates, amounts and how often |
 | `fundamentals` | `/api/fundamentals/:ticker`, `/api/fundamentals/:ticker/revisions` | a name's own fundamentals rows, then their values by fiscal quarter or year; with `revisions`, the cells a later upload overwrote |
 | `short_interest` | `/api/batch-trailing`, `/api/finra-si` | the workbook's short-interest series now, a month earlier and against their history |
-| `book` | `/api/prefs/reit-viz:book` | the Long/Short Book: each side's names, sizes, notes and dates added |
+| `book` | `/api/prefs/reit-viz:book`, `reit-viz:book:snapshots` | the Long/Short Book: each side's names, sizes, notes and dates added; a saved snapshot, or the Book at the end of a past day, as the page's view picker reads them; the snapshots |
 | `saved_lists` | `/api/lists?symbols=0`, `/api/lists/alert-status`, `portfolio-actions.listPortfolios` | the saved lists with their names, pairs and Discord switch, and the alert app's portfolios not imported yet (never a webhook) |
 | `condition_history` | `condition-history-actions.getConditionHistory`, `scanner-actions.getResponseAnalogs` | every past bar a set of tests turned true on for a name or a ratio, and the returns after it beside any day's; with `legs`, Indicator Response's past legs behind an `ind_response_*` / `ind_leg_*` test |
 | `pairs_screen` | `/api/pairs-screen` | every pair of a group: how stretched its ratio is, correlation, beta, cointegration and half-life |
@@ -153,7 +153,7 @@ With `viz:write`:
 | `set_tag` | `/api/ticker-labels`, `/columns`, `/values`, `/values/_bulk`, `/api/global-universe/live` | a tag of yours on names, or cleared; makes the column when asked |
 | `set_classification` | `/api/tickers`, `/api/classification-overrides`, `/:ticker`, `/:ticker/delete` | a workbook name's classification, the person's own; `reset` drops it |
 | `add_chart_note` | `/api/annotations` | a dated note on a chart |
-| `delete_saved` | `POST /api/ranking-templates/:id/delete`, `scanner-template-actions.deleteScannerTemplate`, `DELETE /api/daily-ranks/setups/:id`, `/api/setups-log/:id/delete` | one thing a page saved deleted by its page's own delete, by id or exact label (a ranking template, a Scanner template you saved, a Daily Ranks list with its saved days, a Setups log with its month-ends); without one, the kind's saved ones listed |
+| `delete_saved` | `POST /api/ranking-templates/:id/delete`, `scanner-template-actions.deleteScannerTemplate`, `DELETE /api/daily-ranks/setups/:id`, `/api/setups-log/:id/delete`, the pref `reit-viz:book:snapshots` | one thing a page saved deleted by its page's own delete, by id or exact label (a ranking template, a Scanner template you saved, a Daily Ranks list with its saved days, a Setups log with its month-ends, a snapshot of the Book); without one, the kind's saved ones listed |
 | `set_tag_column` | `/api/ticker-labels`, `/api/ticker-labels/columns/:id`, `/:id/delete` | a tag column renamed, or deleted with its values, as the column's menu does (a built-in column, and the Book's, left alone) |
 | `merge_lists` | `/api/lists/similar`, `/api/lists/merge`, `/api/lists/keep-both` | the Lists page's "Lists that look the same": the pairs, and Merge (the imported list's id kept, either list's name, either list's names or both, the other deleted) or Keep both |
 | `edit_inbox_channel` | `inbox-actions.createInboxChannel`, `updateInboxChannel`, `reorderInboxChannels`, `deleteInboxChannel` | an Inbox channel made, changed (only what differs, as the Edit dialog and the row's switches send it), moved within its category or deleted, as In-App Channels' Channels tab does |
@@ -163,6 +163,7 @@ With `viz:write`:
 | `edit_chart_note` | `/api/annotations`, `/api/annotations/:id/update`, `/:id/delete` | a chart's notes listed; one changed (Charts' own update: the text, day and colour whole) or removed |
 | `exclude_names` | `/api/excluded-tickers/:namespace`, `/_bulk`, `/:ticker`, `/:ticker/delete` | hides names from the lists, or puts them back |
 | `book_snapshot` | the prefs `reit-viz:book` and `reit-viz:book:snapshots` | the Book as it stands, kept under a day |
+| `restore_book` | the prefs `reit-viz:book` and `reit-viz:book:snapshots` | a snapshot, or the Book on a past day, put back as the Book, the Book as it stood saved first as a snapshot |
 | `save_scan_setup` | `scanner-template-actions.listScannerTemplates`, `saveScannerTemplate`, `alert-scan-actions.scanTickers` | a Scanner template: the tests, their logic, timeframe and look-back |
 | `save_ranking_template` | `/api/ranking-templates` | a Ranking page template: its metrics, which rank low first, weights |
 | `log_setup` | `/api/setups-log` | starts a Setups log on a group |
@@ -1384,7 +1385,11 @@ With `viz:write`:
   - **`book_snapshot`** builds what `saveBookSnapshot` builds and passes it through `normalizeSnapshots`. A day
     after today is refused, as the page's date box refuses it. `replace` swaps the one snapshot the page's Replace
     would (the day's newest). It doesn't touch the Book: moving a name between sides is `edit_list`, a remove then
-    an add.
+    an add. It builds with the page's own builder (`bookSnapshotOf`), so its note is cut at 500 characters.
+  - **`restore_book`** is the page's "Restore as my book": `saveBookSnapshot` of the Book as it stands, dated today,
+    noted "Before restoring <day>", then the longs and shorts of the book shown (`bookViewOf`: a snapshot, or a day
+    from the newest snapshot on or before it and the change log after) copied in, with `setBook`'s change log. Every
+    other field of the Book stays. An empty book is refused, as the page's button is off for one.
   - **`save_scan_setup`** saves a template only. A preset (a scan with its list and filters) and a multi-timeframe
     setup carry page state a tool would have to make up, so they stay on the Scanner.
   - **`save_ranking_template`** sends only the metrics read lower-is-better and the weights that aren't 1, as

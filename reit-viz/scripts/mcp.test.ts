@@ -2813,10 +2813,10 @@ test("the tools that change something: only with the box ticked, each as the sit
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
     return c;
   };
-  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "route_inbox", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_ranking_template", "save_research_screen", "save_scan_setup", "set_classification", "set_nightly_scan", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
+  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "restore_book", "route_inbox", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_ranking_template", "save_research_screen", "save_scan_setup", "set_classification", "set_nightly_scan", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
   // The consent page says what the box covers; without it none of these tools is there to call.
   const asked = await connect(cookie, "asked");
-  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one deleted\), names hidden from the lists, a snapshot of the Book, a Scanner or ranking template \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
+  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), a Scanner or ranking template \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
   assert.match((await connect(cookie)).html, /It can't change or delete what you've saved, send messages, or create alerts\./);
   const reader = await open(asked.tokens);
   assert.ok(!(await reader.listTools()).tools.some((t) => WRITES.includes(t.name)));
@@ -2826,7 +2826,7 @@ test("the tools that change something: only with the box ticked, each as the sit
   const writer = await open((await connect(cookie, "ticked")).tokens);
   const tools = (await writer.listTools()).tools;
   assert.deepEqual(tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name).sort(), WRITES);
-  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "edit_inbox_channel", "merge_lists", "route_inbox", "set_tag_column"], "a tool that can delete for good says so");
+  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "edit_inbox_channel", "merge_lists", "restore_book", "route_inbox", "set_tag_column"], "a tool that can delete for good says so");
   for (const t of tools) assert.ok((t.description ?? "").length > 40 && (t.description ?? "").length < 1200, t.name);
   const run = async (name: string, args: Record<string, unknown>) => {
     const r = await writer.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
@@ -3318,6 +3318,48 @@ test("the tools that change something: only with the box ticked, each as the sit
   site.prefs.set("reit-viz:book", { v: 1, longs: [], shorts: [] });
   assert.match((await run("book_snapshot", {})).error!, /the Book is empty/);
   site.prefs.set("reit-viz:book", stash);
+  site.prefs.delete(SNAPS);
+
+  // book's snapshot and day views, restore_book and delete_saved's book_snapshot: the Book page's own.
+  fresh();
+  const bookStash = site.prefs.get("reit-viz:book");
+  const liveBook = { v: 1, longs: [{ t: "AAA", w: 5, note: "core", at: "2026-11-02" }], shorts: [{ t: "BBB", w: null, note: "", at: "2026-12-01" }], window: 120, freq: "daily", topK: 3, hideBook: false, scope: null,
+    log: [{ d: "2026-12-10", ts: 5, op: "set", t: "CCC", side: "long", w: 2, note: "", at: "2026-12-10" }, { d: "2026-12-20", ts: 6, op: "remove", t: "CCC" }] };
+  site.prefs.set("reit-viz:book", liveBook);
+  const oldSnap = { id: "s_old", date: "2026-12-05", savedAt: 1, note: "early", longs: [{ t: "AAA", w: 4, note: "", at: "2026-11-02" }, { t: "DDD", w: 1, note: "x", at: "2026-11-30" }], shorts: [], window: 252, freq: "daily", topK: 5 };
+  site.prefs.set(SNAPS, [oldSnap]);
+  const pick = (r: Record<string, any>) => [r.long.map((p: { ticker: string }) => p.ticker), r.short.map((p: { ticker: string }) => p.ticker)];
+  const atSnap = (await call("book", { snapshot: "s_old" })).data;
+  assert.deepEqual([atSnap.viewing, atSnap.as_of, atSnap.note, pick(atSnap), atSnap.snapshots], ["snapshot", "2026-12-05", "early", [["AAA", "DDD"], []], [{ id: "s_old", date: "2026-12-05", note: "early", longs: 2, shorts: 0 }]]);
+  const onDay = (await call("book", { as_of: "2026-12-15" })).data;
+  assert.deepEqual([onDay.viewing, onDay.as_of, onDay.from, pick(onDay)], ["day", "2026-12-15", { snapshot: { id: "s_old", date: "2026-12-05" }, changes_replayed: 1, records_from: "2026-12-05" }, [["AAA", "DDD", "CCC"], []]],
+    "the newest snapshot on or before the day, and the log's changes after it replayed, as the page's date view reads them");
+  assert.deepEqual(pick((await call("book", {})).data), [["AAA"], ["BBB"]], "the live Book as before");
+  assert.match((await call("book", { as_of: "2026-12-25" })).error!, /2026-12-25 is after today \(2026-12-24\)/);
+  assert.match((await call("book", { snapshot: "nope" })).error!, /no snapshot "nope": the saved ones are 2026-12-05 "early" \(s_old\)/);
+
+  assert.match((await run("restore_book", {})).error!, /give a snapshot/);
+  assert.match((await run("restore_book", { as_of: "2026-01-01" })).error!, /the book as of 2026-01-01 holds nothing: the page doesn't restore an empty book/);
+  assert.deepEqual(site.prefs.get(SNAPS), [oldSnap], "nothing refused is written");
+  const restored = (await run("restore_book", { snapshot: "s_old" })).data;
+  const savedFirst = (site.prefs.get(SNAPS) as Record<string, any>[]).find((x) => x.id !== "s_old")!;
+  assert.deepEqual({ ...savedFirst, id: 0, savedAt: 0 }, { id: 0, date: "2026-12-24", savedAt: 0, note: "Before restoring 2026-12-05", longs: liveBook.longs, shorts: liveBook.shorts, window: 120, freq: "daily", topK: 3 },
+    "the Book as it stood, saved first as the page's Restore saves it");
+  assert.deepEqual(restored, { restored: "the 2026-12-05 snapshot", longs: 2, shorts: 0, added: ["DDD (long)"], removed: ["BBB (short)"], flipped: [], saved_first: { id: savedFirst.id, date: "2026-12-24", note: "Before restoring 2026-12-05" }, undo: "restore_book with that snapshot puts back the Book as it was" });
+  const nowBook = site.prefs.get("reit-viz:book") as Record<string, any>;
+  assert.deepEqual([nowBook.longs, nowBook.shorts, nowBook.window, nowBook.topK, nowBook.hideBook], [oldSnap.longs, [], 120, 3, false], "the snapshot's positions; the page's own settings stay");
+  assert.deepEqual(nowBook.log.slice(2).map((e: Record<string, any>) => [e.d, e.op, e.t]), [["2026-12-24", "set", "AAA"], ["2026-12-24", "set", "DDD"], ["2026-12-24", "remove", "BBB"]], "the change log records what moved, as setBook does");
+  await run("restore_book", { snapshot: savedFirst.id });
+  const undone = site.prefs.get("reit-viz:book") as Record<string, any>;
+  assert.deepEqual([undone.longs, undone.shorts], [liveBook.longs, liveBook.shorts], "restoring the saved-first snapshot puts the Book back");
+
+  const bookSnaps = (await run("delete_saved", { kind: "book_snapshot" })).data.saved;
+  assert.deepEqual(bookSnaps.map((x: Record<string, any>) => [x.date, x.note]), [["2026-12-24", "Before restoring 2026-12-24"], ["2026-12-24", "Before restoring 2026-12-05"], ["2026-12-05", "early"]], "the page's order: newest day first, then the newest saved");
+  assert.match((await run("delete_saved", { kind: "book_snapshot", which: "2026-12-24" })).error!, /2 are labelled "2026-12-24": give its id/);
+  const sGoneBook = (await run("delete_saved", { kind: "book_snapshot", which: "s_old" })).data;
+  assert.deepEqual([sGoneBook.was, sGoneBook.left], [{ id: "s_old", date: "2026-12-05", note: "early", longs: 2, shorts: 0 }, 2]);
+  assert.ok(!(site.prefs.get(SNAPS) as Record<string, any>[]).some((x) => x.id === "s_old"), "the page's delete: the list without it");
+  site.prefs.set("reit-viz:book", bookStash);
   site.prefs.delete(SNAPS);
 
   // save_scan_setup: the Scanner page's own template, its tests read by the engine first.

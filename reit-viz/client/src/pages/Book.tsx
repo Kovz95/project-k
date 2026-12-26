@@ -34,7 +34,7 @@ import {
   setBook, useBook, useBookServerRev, useBookSnapshots, whenBookHydrated,
   type BookBlob, type BookFreq as Freq, type BookPosition as Position, type BookSide as Side,
 } from "@/lib/bookStore";
-import { bookAsOf, bookChanges, type BookSnapshot } from "@/lib/bookHistory";
+import { bookChanges, bookViewOf, type BookSnapshot } from "@/lib/bookHistory";
 import { cutSeries, focusPairRho, isoToDay, dayToIso, positionReturn, vsOtherLegSince, type BookCorrResult, type Neighbor, type VsLeg } from "@/lib/bookCorr";
 import type { LoadReport, SeriesCache } from "@/lib/bookCorrLoad";
 import { avgRhoOf, bookPairsOf, type BookPairRow } from "@/lib/bookMatrix";
@@ -214,24 +214,10 @@ export default function Book() {
   const snapshots = useBookSnapshots();
   const storeBook = useBook(); // re-derives a date view when the log changes
   const [viewing, setViewing] = useState<Viewing>({ kind: "live" });
-  const view = useMemo(() => {
-    if (viewing.kind === "snap") {
-      const s = snapshots.find((x) => x.id === viewing.id);
-      if (s) return { longs: s.longs, shorts: s.shorts, asOf: s.date, snap: s as BookSnapshot | null, basis: "snapshot" as const, changes: 0, earliest: "" };
-    }
-    if (viewing.kind === "date") {
-      const log = storeBook.log?.length ? storeBook.log : [];
-      const live = { longs: storeBook.longs, shorts: storeBook.shorts };
-      // With no log yet, the current book stands in (each name from its added date).
-      const seeded = log.length ? log : live.longs.concat(live.shorts).map((p) => ({
-        d: p.at && p.at <= bookToday() ? p.at : bookToday(), ts: 0, op: "set" as const, t: p.t,
-        side: (live.longs.includes(p) ? "long" : "short") as Side, w: p.w, note: p.note, at: p.at,
-      }));
-      const b = bookAsOf(viewing.date, snapshots, seeded);
-      return { longs: b.longs, shorts: b.shorts, asOf: viewing.date, snap: b.snapshot, basis: b.basis, changes: b.changes, earliest: b.earliest };
-    }
-    return { longs, shorts, asOf: "", snap: null, basis: "live" as const, changes: 0, earliest: "" };
-  }, [viewing, snapshots, storeBook, longs, shorts]);
+  const view = useMemo(() => (
+    bookViewOf(viewing, snapshots, storeBook, bookToday())
+      ?? { longs, shorts, asOf: "", snap: null as BookSnapshot | null, basis: "live" as const, changes: 0, earliest: "" }
+  ), [viewing, snapshots, storeBook, longs, shorts]);
   const readOnly = viewing.kind !== "live";
   const vLongs = view.longs as Position[];
   const vShorts = view.shorts as Position[];

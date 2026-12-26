@@ -14,7 +14,7 @@ import { loadServerPref, saveServerPref } from "@/lib/serverPrefs";
 import { BOOK_TAG_COLUMN_ID, setVirtualTagColumn } from "@/lib/tickerTagsCore";
 import type { SerializedGroupScope } from "@/lib/useGroupScope";
 import {
-  appendLog, diffBook, normalizeLog, normalizeSnapshots, seedLog, sortSnapshots,
+  appendLog, bookSnapshotId, bookSnapshotOf, diffBook, normalizeLog, normalizeSnapshots, seedLog, sortSnapshots,
   type BookLogEntry, type BookSnapshot,
 } from "@/lib/bookHistory";
 
@@ -222,17 +222,7 @@ export const areBookSnapshotsHydrated = (): boolean => snapshotsHydrated;
  */
 export function saveBookSnapshot(opts: { date: string; note: string; replaceId?: string | null; from?: BookBlob }): BookSnapshot {
   const b = opts.from ?? book;
-  const snap: BookSnapshot = {
-    id: `s_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
-    date: opts.date,
-    savedAt: Date.now(),
-    note: opts.note.trim().slice(0, 500),
-    longs: b.longs.map((p) => ({ ...p })),
-    shorts: b.shorts.map((p) => ({ ...p })),
-    window: b.window,
-    freq: b.freq,
-    topK: b.topK,
-  };
+  const snap: BookSnapshot = bookSnapshotOf(b, opts.date, opts.note, bookSnapshotId(Date.now()), Date.now());
   saveSnapshots([...snapshots.filter((s) => s.id !== opts.replaceId), snap]);
   return snap;
 }
