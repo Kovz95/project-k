@@ -16,6 +16,9 @@ import { defaultInputSelection } from "@/lib/optimizerInputDefaults";
 import { RSI_CATEGORIES, RSI_REGIME_DEFAULTS, RSI_SCREEN_DEFAULTS, rsiRegimeResample, rsiScreenOf, rsiScreenSpec } from "@/lib/rsiRegimeDefaults";
 import { OSCILLATORS_DEFAULTS, OSC_FAMILIES, OSC_SCREEN_DEFAULTS, STOCH_SIGNAL_MODES, ewoCfgLabel, oscScreenSpec, stochCfgLabel, type OscScreen } from "@/lib/oscillatorsDefaults";
 import { SLOW_STOCH_DEFAULTS, SLOW_STOCH_KIND_LABELS, SLOW_STOCH_SCREEN_DEFAULTS, SLOW_STOCH_SIGNAL_KINDS, slowStochFreqKey, slowStochScreenOf, slowStochScreenSpec } from "@/lib/slowStochDefaults";
+import { ROC_DEFAULTS, ROC_SCREEN_DEFAULTS, ROC_SIGNAL_TYPES, rocConfigOf, rocScreenOf, rocScreenSpec, rocTimeframe } from "@/lib/rocDefaults";
+import { TVA_DEFAULTS, TVA_FREQS, TVA_SCREEN_DEFAULTS, TVA_SIGNAL_KEYS, TVA_SIGNAL_TYPES, tvaParamsOf, tvaResample, tvaScreenOf, tvaScreenSpec } from "@/lib/tvaDefaults";
+import { GRID_PRESETS as HARSI_GRIDS, HARSI_DEFAULTS, HARSI_SCREEN_DEFAULTS, SIGNAL_KINDS as HARSI_SIGNAL_KINDS, harsiCfgName, harsiResample, harsiScreenSpec, parseHarsiConfig } from "@/lib/harsiDefaults";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
 
@@ -56,6 +59,8 @@ export interface ScreenPage {
   asked(s: Row): Row;
   /** What the page does that a screen here doesn't. */
   notOffered: string;
+  /** What to know before reading this configuration's answer: said with it, or nothing. */
+  caution?(s: Row): string | undefined;
 }
 
 /** The Oscillators page's screen of what was asked, named as its sweep names the configuration. */
@@ -65,6 +70,26 @@ const oscScreenOfSettings = (s: Row): OscScreen => (s.family === "ewo"
 
 /** The Slow Stochastic page's screen of what was asked. */
 const slowStochScreenOfSettings = (s: Row) => slowStochScreenOf(s.signal, { kLength: s.k_length, smoothK: s.smooth_k, smoothD: s.smooth_d, obThreshold: s.overbought, osThreshold: s.oversold });
+
+/** The ROC page's screen of what was asked: the signal type's configuration as the sweep makes it. */
+const rocScreenOfSettings = (s: Row) => rocScreenOf(rocConfigOf(s.signal, { period: s.roc_period, slowPeriod: s.slow_period, threshold: s.threshold_pct / 100, slopeLookback: s.slope_lookback }));
+
+/** The TVA page's screen of what was asked. */
+const tvaScreenOfSettings = (s: Row) => tvaScreenOf(tvaParamsOf(s.signal, { length: s.length, smo: s.smoothing, mult: s.multiplier, threshold: s.threshold }));
+
+/** The HARSI page's screen of what was asked: the configuration's key and name as the sweep writes them, read by
+ *  the page's own parser on the grid the page opens with (which fills what the signal doesn't read). */
+const harsiScreenOfSettings = (s: Row) => {
+  const name = harsiCfgName(s.signal, { cl: s.candle_length, rl: s.rsi_length, sl: s.stoch_length, sk: s.smooth_k, sd: s.smooth_d, ob: s.overbought, os: s.oversold, cs: s.candle_smoothing, conf: s.confirmation, lb: s.lookback });
+  return parseHarsiConfig({ kind: s.signal, configKey: name.key, configLabel: name.label }, HARSI_GRIDS[HARSI_DEFAULTS.gridSize])!;
+};
+/** The settings each HARSI signal reads, in the answer's order. */
+const HARSI_READS: Record<string, string[]> = {
+  rsi_threshold: ["candle_length", "rsi_length", "overbought", "oversold", "candle_smoothing"],
+  stoch_kd_cross: ["candle_length", "rsi_length", "stoch_length", "smooth_k", "smooth_d", "overbought", "oversold", "candle_smoothing"],
+  ha_flip: ["candle_length", "candle_smoothing", "confirmation"],
+  composite: ["candle_length", "rsi_length", "stoch_length", "smooth_k", "smooth_d", "overbought", "oversold", "lookback", "candle_smoothing"],
+};
 
 /** The pages a tool runs Screen on. Exported for the tests and for research_pages. */
 export const SCREENS: ScreenPage[] = [
@@ -188,6 +213,138 @@ export const SCREENS: ScreenPage[] = [
     asked: (s) => ({ signal: s.signal, k_length: s.k_length, smooth_k: s.smooth_k, smooth_d: s.smooth_d, overbought: s.overbought, oversold: s.oversold, ...(s.close_only ? { close_only: true } : {}), min_hold_bars: s.min_hold_bars }),
     notOffered: "hourly bars, pairs, a combined basket and a metric as the input series: the page itself runs those",
   },
+  {
+    key: "roc", kind: "roc-signal",
+    what: "One rate-of-change configuration: a `signal` type and what it reads. zero_cross: the ROC over `roc_period` bars crossing 0 (up is the long side). threshold_cross: crossing up through +`threshold_pct` (long) or down through −`threshold_pct` (short). threshold_reversion: coming back inside a level it was beyond. fast_slow_cross: the ROC over `roc_period` crossing the ROC over `slow_period`. slope_curvature: the ROC's change over `slope_lookback` bars, or the change of that, turning up or down. A name fires when the configuration's last signal, either side, is recent enough; `side` keeps one.",
+    defaults: { frequency: ROC_DEFAULTS.frequency, datePreset: ROC_DEFAULTS.datePreset, firingBars: ROC_SCREEN_DEFAULTS.firingBars },
+    settings: z.object({
+      signal: z.enum(ROC_SIGNAL_TYPES).default(ROC_DEFAULTS.signalType as "zero_cross"),
+      roc_period: z.number().int().min(1).max(400).default(ROC_DEFAULTS.period),
+      slow_period: z.number().int().min(2).max(400).default(ROC_DEFAULTS.slowPeriod),
+      threshold_pct: z.number().min(0.1).max(100).default(ROC_DEFAULTS.threshold * 100),
+      slope_lookback: z.number().int().min(1).max(60).default(ROC_DEFAULTS.slopeLookback),
+      min_hold_bars: z.number().int().min(0).max(250).default(ROC_DEFAULTS.minHold),
+    }).strict(),
+    doc: {
+      signal: `one of ${ROC_SIGNAL_TYPES.join(", ")}`,
+      roc_period: "the ROC's period in bars (the sweep reads 5 to 200); the fast one of a fast_slow_cross",
+      slow_period: "the slow ROC's period, over `roc_period`; fast_slow_cross only",
+      threshold_pct: "the level in percent (the sweep reads 2, 5 and 10); threshold_cross and threshold_reversion only",
+      slope_lookback: "bars the slope is read over (the sweep reads 3, 5 and 10); slope_curvature only",
+      min_hold_bars: "bars after a signal in which the next one on its side isn't counted",
+    },
+    classified: false,
+    refuse: (s) => (s.signal === "fast_slow_cross" && s.roc_period >= s.slow_period ? "roc_period has to be under slow_period" : undefined),
+    label: (s) => rocScreenOfSettings(s).label,
+    // pages/ROCOptimizer.tsx "Alert me" getSpec (lib/rocDefaults rocScreenSpec): the page's state, here its
+    // defaults with what was asked. The basis stays absolute: it changes returns, never which names fire.
+    spec: (c, s, tickers) => {
+      const D = ROC_DEFAULTS;
+      return rocScreenSpec({
+        tickersToRun: tickers, combinedBasket: null, range: { datePreset: c.period, rollingEnd: false },
+        state: {
+          mode: "basket", pairTickerA: "", pairTickerB: "", dateRange: createDateRangeFromPreset(c.period), inputSelection: defaultInputSelection,
+          timeframeMode: rocTimeframe(c.frequency), frequency: c.frequency, returnBasis: D.returnBasis, peerLevel: D.peerLevel,
+        },
+        screen: rocScreenOfSettings(s), sweep: { returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: D.targetReturn, minHold: s.min_hold_bars },
+        firingFilter: c.firingFilter, firingBars: c.firingBars,
+      });
+    },
+    asked: (s) => ({
+      signal: s.signal, roc_period: s.roc_period, ...(s.signal === "fast_slow_cross" ? { slow_period: s.slow_period } : {}),
+      ...(s.signal === "threshold_cross" || s.signal === "threshold_reversion" ? { threshold_pct: s.threshold_pct } : {}),
+      ...(s.signal === "slope_curvature" ? { slope_lookback: s.slope_lookback } : {}), min_hold_bars: s.min_hold_bars,
+    }),
+    notOffered: "hourly bars, pairs, a combined basket and a metric as the input series: the page itself runs those",
+    // lib/rocSweep's grid lists (BULL_CATEGORIES, BEAR_CATEGORIES), which the Screen and its nightly alert read, put
+    // the two reversion signals on the other side from the detectors' own words (lib/rocSignalDetect SIGNAL_META),
+    // which the Optimize table shows. The page's, said here and not changed.
+    caution: (s) => (s.signal === "threshold_reversion"
+      ? "on this page's Screen a reversion's sides are the reverse of its Optimize table's: `long` here is the ROC falling back inside +threshold (Optimize calls that a sell), `short` the ROC coming back up inside −threshold (Optimize: a buy). Which names fire is the same either way"
+      : undefined),
+  },
+  {
+    key: "tva", kind: "tva-signal",
+    what: `One Trend / Volume / Amplitude configuration (a length, a smoothing, a multiplier) and one \`signal\`: ${TVA_SIGNAL_TYPES.map((t) => `${t.key} (${t.label})`).join(", ")}. regime: the oscillator crossing 0, up is the long side. threshold_cross: bull pressure crossing up through \`threshold\` × the envelope is long, bear pressure doing so is short. divergence: bull pressure crossing bear pressure. A name fires when the configuration's last signal, either side, is recent enough; \`side\` keeps one. The page keeps only names its sweep of that signal type gives a result for, so a name with too little history or too few signals isn't listed.`,
+    defaults: { frequency: TVA_DEFAULTS.frequency, datePreset: TVA_DEFAULTS.datePreset, firingBars: TVA_SCREEN_DEFAULTS.firingBars },
+    frequencies: TVA_FREQS,
+    settings: z.object({
+      signal: z.enum(TVA_SIGNAL_KEYS).default(TVA_SCREEN_DEFAULTS.signalType as "regime"),
+      length: z.number().int().min(2).max(250).default(TVA_SCREEN_DEFAULTS.length),
+      smoothing: z.number().int().min(1).max(100).default(TVA_SCREEN_DEFAULTS.smo),
+      multiplier: z.number().min(0.5).max(50).default(TVA_SCREEN_DEFAULTS.mult),
+      threshold: z.number().min(0.05).max(3).default(TVA_SCREEN_DEFAULTS.threshold),
+    }).strict(),
+    doc: {
+      signal: "regime, threshold_cross or divergence",
+      length: "the oscillator's length in bars (the sweep reads 10 to 50)",
+      smoothing: "the smoothing (the sweep reads 3, 5 and 10)",
+      multiplier: "the envelope's multiplier (the sweep reads 3 to 10)",
+      threshold: "the share of the envelope a pressure has to cross (the sweep reads 0.3 to 0.9); threshold_cross only",
+    },
+    classified: false,
+    label: (s) => tvaScreenOfSettings(s).label,
+    // pages/TVAOptimizer.tsx "Alert me" getSpec (lib/tvaDefaults tvaScreenSpec): the page's state, here its
+    // defaults with what was asked. The input is the price itself (no variant).
+    spec: (c, s, tickers) => tvaScreenSpec({
+      tickerEntries: tickers, combinedBasketDef: null, range: { datePreset: c.period, rollingEnd: false },
+      state: { runMode: "basket", resampleMode: tvaResample(c.frequency), frequency: c.frequency, dateRange: createDateRangeFromPreset(c.period), pairTickerA: "", pairTickerB: "" },
+      variant: null, screen: tvaScreenOfSettings(s), targetReturn: TVA_DEFAULTS.targetReturn, firingFilter: c.firingFilter, firingBars: c.firingBars,
+    }),
+    asked: (s) => ({ signal: s.signal, length: s.length, smoothing: s.smoothing, multiplier: s.multiplier, ...(s.signal === "threshold_cross" ? { threshold: s.threshold } : {}) }),
+    notOffered: "pairs, a combined basket and another input series: the page itself runs those",
+    // lib/tva: bull pressure is the smoothed oscillator plus the multiplier × its deviation, bear pressure the same
+    // minus it, so bull − bear is never under 0 and the two don't cross. The page's, said here and not changed.
+    caution: (s) => (s.signal === "divergence"
+      ? "as the page defines it this signal doesn't fire: bull pressure is the oscillator plus the multiplier × its deviation and bear pressure the oscillator minus it, so the two don't cross. Its sweep finds no signals, so no name is listed"
+      : undefined),
+  },
+  {
+    key: "harsi", kind: "harsi-signal",
+    what: "One Heikin-Ashi RSI configuration and one `signal`. The RSI is centred on 0 (−50 to 50), so the levels are around ±20. rsi_threshold: the RSI coming back up through `oversold` is the long side, back down through `overbought` the short side. stoch_kd_cross: the Stochastic of it, %K crossing up through %D with both under `oversold` (long), or down with both over `overbought` (short). ha_flip: the Heikin-Ashi candle changing colour and holding it for `confirmation` bars. composite: the RSI at or under `oversold` while %K was under %D within `lookback` bars is long, at or over `overbought` while %K was over %D is short, once a change of state. A name fires when the configuration's last signal, either side, is recent enough; `side` keeps one.",
+    defaults: { frequency: HARSI_DEFAULTS.frequency, datePreset: HARSI_DEFAULTS.datePreset, firingBars: HARSI_SCREEN_DEFAULTS.firingBars },
+    settings: z.object({
+      signal: z.enum(HARSI_SIGNAL_KINDS as [string, ...string[]]).default(HARSI_SCREEN_DEFAULTS.signalKind),
+      candle_length: z.number().int().min(2).max(200).default(HARSI_SCREEN_DEFAULTS.candleLength),
+      rsi_length: z.number().int().min(2).max(200).default(HARSI_SCREEN_DEFAULTS.rsiLength),
+      stoch_length: z.number().int().min(2).max(200).default(HARSI_SCREEN_DEFAULTS.stochLength),
+      smooth_k: z.number().int().min(1).max(50).default(HARSI_SCREEN_DEFAULTS.smoothK),
+      smooth_d: z.number().int().min(1).max(50).default(HARSI_SCREEN_DEFAULTS.smoothD),
+      overbought: z.number().int().min(1).max(49).default(HARSI_SCREEN_DEFAULTS.ob),
+      oversold: z.number().int().min(-49).max(-1).default(HARSI_SCREEN_DEFAULTS.os),
+      candle_smoothing: z.number().int().min(1).max(50).default(HARSI_DEFAULTS.candleSmoothing),
+      confirmation: z.number().int().min(0).max(20).default(HARSI_SCREEN_DEFAULTS.confirmation),
+      lookback: z.number().int().min(1).max(60).default(HARSI_SCREEN_DEFAULTS.lookback),
+    }).strict(),
+    doc: {
+      signal: "rsi_threshold, stoch_kd_cross, ha_flip or composite",
+      candle_length: "the Heikin-Ashi candles' RSI length in bars (the sweep reads 8 to 28)",
+      rsi_length: "the RSI line's length (the sweep reads 5 to 14); not read by ha_flip",
+      stoch_length: "the Stochastic's length (the sweep reads 10 to 21); stoch_kd_cross and composite",
+      smooth_k: "the %K smoothing; stoch_kd_cross and composite",
+      smooth_d: "the %D smoothing; stoch_kd_cross and composite",
+      overbought: "the overbought level on the centred RSI, above 0 (the sweep reads 15 to 30); not read by ha_flip",
+      oversold: "the oversold level on the centred RSI, below 0 (the sweep reads −15 to −30); not read by ha_flip",
+      candle_smoothing: "the candles' open smoothing (the sweep reads 1 to 10)",
+      confirmation: "bars the new colour has to hold; ha_flip only",
+      lookback: "bars back in which %K has to have been on that side of %D; composite only",
+    },
+    classified: false,
+    label: (s) => harsiScreenOfSettings(s).label,
+    // pages/HarsiOptimizer.tsx "Alert me" getSpec (lib/harsiDefaults harsiScreenSpec): the page's state, here its
+    // defaults with what was asked. The candle smoothing is the page's own setting, which a screened flip sets too.
+    spec: (c, s, tickers) => {
+      const D = HARSI_DEFAULTS;
+      return harsiScreenSpec({
+        tickerList: tickers, combinedBasket: null, range: { datePreset: c.period, rollingEnd: false },
+        state: { runMode: "basket", frequency: c.frequency, resampleMode: harsiResample(c.frequency), dateRange: createDateRangeFromPreset(c.period), pairTickerA: "", pairTickerB: "" },
+        variant: null, screen: harsiScreenOfSettings(s), firing: { candleSmoothing: s.candle_smoothing, rsiSmoothed: D.rsiSmoothed, stochFit: D.stochFit },
+        firingFilter: c.firingFilter, firingBars: c.firingBars,
+      });
+    },
+    asked: (s) => ({ signal: s.signal, ...Object.fromEntries(HARSI_READS[s.signal].map((key) => [key, s[key]])) }),
+    notOffered: "hourly bars, pairs, a combined basket, a metric as the input series, and the page's unsmoothed RSI and Stochastic fit: the page itself runs those",
+  },
 ];
 
 export const SCREEN_KEYS = SCREENS.map((p) => p.key) as [string, ...string[]];
@@ -250,7 +407,8 @@ export function researchScreenTool(k: Kit): void {
       page: p.key, names: names.length, frequency: c.frequency, period: c.period, ...p.asked(s),
       fired: a.fired, ...(a.fired === "recent" ? { within_bars: c.firingBars } : {}),
     };
-    const head = { asked, configuration: p.label(s) };
+    const caution = p.caution?.(s);
+    const head = { asked, configuration: p.label(s), ...(caution ? { caution } : {}) };
     if (t.status === "running") return { ...head, running: true, seconds_so_far: Math.round(t.ms / 1000), note: "still running, and it carries on: call research_screen again with the same arguments to read it (or start_job, which waits)" };
     const all = (t.hits ?? []) as Row[];
     const kept = all.filter((h) => !a.side || h.direction === (a.side === "long" ? 1 : -1));

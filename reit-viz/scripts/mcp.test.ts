@@ -228,8 +228,10 @@ const seriesCalls: { expression: string; n: number; last: string }[] = [];
 const saCalls: { key: string; arg: any; args: any[] }[] = [];
 /** What the stand-in site holds and the tools that change something write to. */
 /** The import lines of the defaults modules given, and of the defaults modules those load, that load anything else:
- *  a defaults module is read on the server's own thread, so it may load types and other defaults modules, nothing more. */
+ *  a defaults module is read on the server's own thread, so it may load types, other defaults modules and
+ *  lib/forwardReturns (which loads nothing), nothing more. */
 function impureDefaults(mods: string[]): string[] {
+  assert.ok(!/^(import|export)\b.*\bfrom\b/m.test(fs.readFileSync("client/src/lib/forwardReturns.ts", "utf8")), "lib/forwardReturns loads nothing");
   const bad: string[] = [], seen = new Set<string>(), todo = [...mods];
   while (todo.length) {
     const mod = todo.pop()!;
@@ -237,7 +239,8 @@ function impureDefaults(mods: string[]): string[] {
     seen.add(mod);
     for (const line of fs.readFileSync(`client/src/lib/${mod}.ts`, "utf8").split("\n").filter((l) => /^(import|export)\b.*\bfrom\b/.test(l) && !/^import type\b/.test(l))) {
       const from = /from "@\/lib\/(\w+Defaults)"/.exec(line)?.[1];
-      if (from) todo.push(from); else bad.push(`${mod}: ${line}`);
+      // lib/forwardReturns (the date presets, the percent format) loads nothing itself.
+      if (from) todo.push(from); else if (!/from "@\/lib\/forwardReturns"/.test(line)) bad.push(`${mod}: ${line}`);
     }
   }
   return bad;
@@ -4838,6 +4841,126 @@ test("research_screen, Oscillators and Slow Stochastic: each page's own saved sp
     ["slowstoch", { signal: "cross_out_of_band" }, /slowstoch's settings: signal: /], ["slowstoch", { overbought: 40 }, /slowstoch's settings: overbought: /], ["slowstoch", { family: "stoch" }, /slowstoch's settings: no setting "family"/],
   ] as const) assert.match((await call(page, bad)).error!, why);
   assert.equal(site.tryPosts.length, before, "nothing reached the worker");
+  site.tryOutcome = { ok: true, ms: 1, hits: [] };
+  await c.close();
+});
+
+test("research_screen, ROC, TVA and HARSI: each page's own saved spec for the configuration asked for, and what to know of it", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (page: string, args: Record<string, unknown>) => {
+    const { tickers, frequency, period, fired, within_bars, side, ...settings } = args;
+    const r = await c.callTool({ name: "research_screen", arguments: { page, tickers: tickers ?? ["AAA", "GLOB"], ...(frequency ? { frequency } : {}), ...(period ? { period } : {}), ...(fired ? { fired } : {}),
+      ...(within_bars != null ? { within_bars } : {}), ...(side ? { side } : {}), ...(Object.keys(settings).length ? { settings } : {}) } }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
+  const last = () => site.tryPosts.at(-1) as Post;
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 800, hits: [{ key: "k", subject: "AAA", label: "▲ x", direction: 1, date: "2026-12-23", detail: "fired 1 bar ago" }] };
+  const names = [{ ticker: "AAA", name: "Alpha Realty" }, { ticker: "GLOB", name: "GLOB" }];
+  const isRange = (r: unknown) => assert.ok(r && typeof r === "object" && typeof (r as { end?: unknown }).end === "string");
+
+  // ── ROC: the page's defaults, then each signal type's own configuration and name.
+  const RD = ROC_DEFAULTS;
+  const roc = (await call("roc", {})).data;
+  const { dateRange: rocRange, ...rocSettings } = last().spec.settings;
+  isRange(rocRange);
+  assert.deepEqual([last().screenId, Object.keys(last().spec), last().spec.tickersToRun, last().spec.combinedBasket, rocSettings, last().spec.screen, last().spec.sweep, last().spec.firingFilter, last().spec.firingBars, last().spec.datePreset, last().spec.rollingEnd], [
+    "roc-signal", ["tickersToRun", "combinedBasket", "datePreset", "rollingEnd", "settings", "screen", "sweep", "firingFilter", "firingBars"], names, null,
+    { mode: "basket", pairTickerA: "", pairTickerB: "", inputSelection: { kind: "close", series: "close" }, timeframeMode: "daily", frequency: "daily", returnBasis: "absolute", peerLevel: RD.peerLevel },
+    { config: { signalType: "zero_cross", period: 14 }, label: "ROC(14) cross 0" }, { returnMode: RD.returnMode, bandMin: RD.bandMin, bandMax: RD.bandMax, targetReturn: RD.targetReturn, minHold: RD.minHold }, "recent", 5, "10y", false]);
+  assert.deepEqual([roc.asked, roc.configuration, roc.caution, roc.firing, roc.long, roc.rows], [
+    { page: "roc", names: 2, frequency: "daily", period: "10y", signal: "zero_cross", roc_period: 14, min_hold_bars: 1, fired: "recent", within_bars: 5 }, "ROC(14) cross 0", undefined, 1, 1,
+    [{ ticker: "AAA", side: "long", fired_on: "2026-12-23", detail: "fired 1 bar ago" }]]);
+  for (const [settings, config, label, asked] of [
+    [{ signal: "threshold_cross", roc_period: 20, threshold_pct: 10 }, { signalType: "threshold_cross", period: 20, threshold: 0.1 }, "ROC(20) cross ±+10.0%", { signal: "threshold_cross", roc_period: 20, threshold_pct: 10, min_hold_bars: 1 }],
+    [{ signal: "threshold_reversion", threshold_pct: 2 }, { signalType: "threshold_reversion", period: 14, threshold: 0.02 }, "ROC(14) ±+2.0% reversion", { signal: "threshold_reversion", roc_period: 14, threshold_pct: 2, min_hold_bars: 1 }],
+    [{ signal: "fast_slow_cross", roc_period: 10, slow_period: 30 }, { signalType: "fast_slow_cross", period: 10, slowPeriod: 30 }, "ROC fast=10 vs slow=30", { signal: "fast_slow_cross", roc_period: 10, slow_period: 30, min_hold_bars: 1 }],
+    [{ signal: "slope_curvature", slope_lookback: 3, min_hold_bars: 4 }, { signalType: "slope_curvature", period: 14, slopeLookback: 3 }, "ROC(14) slope/curv lkb=3", { signal: "slope_curvature", roc_period: 14, slope_lookback: 3, min_hold_bars: 4 }],
+  ] as [Record<string, unknown>, Record<string, unknown>, string, Record<string, unknown>][]) {
+    const out = (await call("roc", { ...settings, frequency: "weekly", fired: "latest_bar" })).data;
+    assert.deepEqual([last().spec.screen, last().spec.sweep.minHold, last().spec.settings.timeframeMode, last().spec.settings.frequency, last().spec.firingFilter, out.configuration],
+      [{ config, label }, asked.min_hold_bars, "weekly", "weekly", "today", label]);
+    assert.deepEqual(out.asked, { page: "roc", names: 2, frequency: "weekly", period: "10y", ...asked, fired: "latest_bar" });
+    // A reversion's sides are the page's Screen's, the reverse of its Optimize table's: said with the answer.
+    assert.equal(/the reverse of its Optimize table's/.test(out.caution ?? ""), settings.signal === "threshold_reversion", String(settings.signal));
+  }
+
+  // ── TVA: the page's defaults, a threshold cross (the only signal that reads the threshold), and a divergence.
+  const tva = (await call("tva", {})).data;
+  const { dateRange: tvaRange, ...tvaSettings } = last().spec.settings;
+  isRange(tvaRange);
+  assert.deepEqual([last().screenId, Object.keys(last().spec), last().spec.tickerEntries, last().spec.combinedBasketDef, tvaSettings, last().spec.screen, last().spec.targetReturn, last().spec.firingFilter, last().spec.firingBars], [
+    "tva-signal", ["tickerEntries", "combinedBasketDef", "datePreset", "rollingEnd", "settings", "screen", "targetReturn", "firingFilter", "firingBars"], names, null,
+    { runMode: "basket", resampleMode: "daily", frequency: "daily", pairTickerA: "", pairTickerB: "", variant: null },
+    { params: { length: 20, smo: 5, mult: 5, threshold: 0, signalType: "regime" }, label: "Regime Flip · L=20 smo=5 m=5" }, TVA_DEFAULTS.targetReturn, "recent", 5]);
+  assert.deepEqual([tva.asked, tva.configuration, tva.caution], [{ page: "tva", names: 2, frequency: "daily", period: "10y", signal: "regime", length: 20, smoothing: 5, multiplier: 5, fired: "recent", within_bars: 5 }, "Regime Flip · L=20 smo=5 m=5", undefined]);
+  const thr = (await call("tva", { signal: "threshold_cross", length: 30, smoothing: 3, multiplier: 7, threshold: 0.7, frequency: "monthly", within_bars: 3 })).data;
+  assert.deepEqual([last().spec.screen, last().spec.settings.resampleMode, last().spec.settings.frequency, last().spec.firingBars, thr.asked.threshold, thr.configuration],
+    [{ params: { length: 30, smo: 3, mult: 7, threshold: 0.7, signalType: "threshold_cross" }, label: "Threshold Cross · L=30 smo=3 m=7 k=0.7" }, "monthly", "monthly", 3, 0.7, "Threshold Cross · L=30 smo=3 m=7 k=0.7"]);
+  const div = (await call("tva", { signal: "divergence", threshold: 0.9 })).data;
+  assert.deepEqual([last().spec.screen, "threshold" in div.asked], [{ params: { length: 20, smo: 5, mult: 5, threshold: 0, signalType: "divergence" }, label: "Bull / Bear Divergence · L=20 smo=5 m=5" }, false]);
+  assert.match(div.caution, /this signal doesn't fire/);
+
+  // ── HARSI: the page's defaults, then each signal with what it reads; the rest is the deep grid's first value.
+  const HD = HARSI_DEFAULTS;
+  const harsi = (await call("harsi", {})).data;
+  const { dateRange: harsiRange, ...harsiSettings } = last().spec.settings;
+  isRange(harsiRange);
+  const deep = (await import("../client/src/lib/harsiDefaults")).GRID_PRESETS.deep;
+  assert.deepEqual([last().screenId, Object.keys(last().spec), last().spec.tickerList, last().spec.combinedBasket, harsiSettings, last().spec.screen, last().spec.firing, last().spec.firingFilter, last().spec.firingBars], [
+    "harsi-signal", ["tickerList", "combinedBasket", "datePreset", "rollingEnd", "settings", "screen", "firing", "firingFilter", "firingBars"], names, null,
+    { runMode: "basket", frequency: "daily", resampleMode: "daily", pairTickerA: "", pairTickerB: "", variant: null },
+    { kind: "rsi_threshold", label: "CL14 RSI14 OB20/OS-20 · rsi_threshold", candleLength: 14, candleSmoothing: null, rsiLength: 14, stochLength: deep.stochLength[0], smoothK: deep.smoothK[0], smoothD: deep.smoothD[0], ob: 20, os: -20, confirmation: deep.confirmation[0], lookback: deep.compositeLookback[0],
+      grid: { candleLength: [14], candleSmoothing: [deep.candleSmoothing[0]], rsiLength: [14], stochLength: [deep.stochLength[0]], smoothK: [deep.smoothK[0]], smoothD: [deep.smoothD[0]], obThresholds: [20], osThresholds: [-20], confirmation: [deep.confirmation[0]], compositeLookback: [deep.compositeLookback[0]] } },
+    { candleSmoothing: HD.candleSmoothing, rsiSmoothed: HD.rsiSmoothed, stochFit: HD.stochFit }, "recent", 5]);
+  assert.deepEqual([harsi.asked, harsi.configuration], [{ page: "harsi", names: 2, frequency: "daily", period: "10y", signal: "rsi_threshold", candle_length: 14, rsi_length: 14, overbought: 20, oversold: -20, candle_smoothing: 1, fired: "recent", within_bars: 5 }, "CL14 RSI14 OB20/OS-20 · rsi_threshold"]);
+  for (const [settings, label, reads, screen] of [
+    [{ signal: "stoch_kd_cross", candle_length: 10, rsi_length: 7, stoch_length: 21, smooth_k: 5, smooth_d: 2, overbought: 25, oversold: -30 }, "CL10 RSI7 Stoch21 K5/D2 OB25/OS-30 · stoch_kd_cross",
+      { candle_length: 10, rsi_length: 7, stoch_length: 21, smooth_k: 5, smooth_d: 2, overbought: 25, oversold: -30, candle_smoothing: 1 }, { candleLength: 10, rsiLength: 7, stochLength: 21, smoothK: 5, smoothD: 2, ob: 25, os: -30, candleSmoothing: null }],
+    [{ signal: "ha_flip", candle_length: 21, candle_smoothing: 4, confirmation: 2, rsi_length: 9 }, "CL21 Smooth4 Confirm2 · ha_flip", { candle_length: 21, candle_smoothing: 4, confirmation: 2 }, { candleLength: 21, candleSmoothing: 4, confirmation: 2, rsiLength: deep.rsiLength[0] }],
+    [{ signal: "composite", lookback: 8, candle_smoothing: 3 }, "CL14 RSI14 Stoch14 K3/D3 OB20/OS-20 L8 · composite",
+      { candle_length: 14, rsi_length: 14, stoch_length: 14, smooth_k: 3, smooth_d: 3, overbought: 20, oversold: -20, lookback: 8, candle_smoothing: 3 }, { lookback: 8, candleSmoothing: null, stochLength: 14 }],
+  ] as [Record<string, unknown>, string, Record<string, unknown>, Record<string, unknown>][]) {
+    const out = (await call("harsi", { ...settings, frequency: "weekly" })).data;
+    const got = last().spec.screen as Record<string, unknown>;
+    assert.deepEqual([out.configuration, got.label, got.kind, Object.fromEntries(Object.keys(screen).map((key) => [key, got[key]])), last().spec.firing.candleSmoothing, last().spec.settings.resampleMode],
+      [label, label, settings.signal, screen, settings.candle_smoothing ?? 1, "weekly"]);
+    assert.deepEqual(out.asked, { page: "harsi", names: 2, frequency: "weekly", period: "10y", signal: settings.signal, ...reads, fired: "recent", within_bars: 5 });
+  }
+
+  // What a page can't run is refused before anything runs.
+  const before = site.tryPosts.length;
+  for (const [page, bad, why] of [
+    ["roc", { signal: "fast_slow_cross", roc_period: 50, slow_period: 50 }, /roc's settings: roc_period has to be under slow_period/], ["roc", { signal: "rsi" }, /roc's settings: signal: /], ["roc", { threshold: 0.05 }, /roc's settings: no setting "threshold"/],
+    ["roc", { basis: "relative" }, /roc's settings: no setting "basis"/], ["tva", { signal: "zero_cross" }, /tva's settings: signal: /], ["tva", { length: 1 }, /tva's settings: length: /], ["tva", { mult: 5 }, /tva's settings: no setting "mult"/],
+    ["harsi", { oversold: 20 }, /harsi's settings: oversold: /], ["harsi", { signal: "kd_cross" }, /harsi's settings: signal: /], ["harsi", { grid: "deep" }, /harsi's settings: no setting "grid"/],
+  ] as const) assert.match((await call(page, bad)).error!, why);
+  assert.equal(site.tryPosts.length, before, "nothing reached the worker");
+  // A fast and a slow period only have to make sense together on the signal that reads both.
+  assert.equal((await call("roc", { roc_period: 50, slow_period: 50 })).error, null);
+  // The date range and the ROC's period are two things, each with its own word.
+  const both = (await call("roc", { roc_period: 30, period: "5y" })).data;
+  assert.deepEqual([both.asked.period, both.asked.roc_period, last().spec.datePreset, last().spec.screen.config.period], ["5y", 30, "5y", 30]);
+  // research_pages lists each page's Screen with its settings and the page's own defaults.
+  const pagesOf = async (page: string) => JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page } })) as { content: { text: string }[] }).content[0].text);
+  for (const [page, kind, keys, def] of [
+    ["roc", "roc-signal", ["signal", "roc_period", "slow_period", "threshold_pct", "slope_lookback", "min_hold_bars"], { signal: "zero_cross", roc_period: 14, slow_period: 50, threshold_pct: 5, slope_lookback: 5, min_hold_bars: 1 }],
+    ["tva", "tva-signal", ["signal", "length", "smoothing", "multiplier", "threshold"], { signal: "regime", length: 20, smoothing: 5, multiplier: 5, threshold: 0.5 }],
+    ["harsi", "harsi-signal", ["signal", "candle_length", "rsi_length", "stoch_length", "smooth_k", "smooth_d", "overbought", "oversold", "candle_smoothing", "confirmation", "lookback"],
+      { signal: "rsi_threshold", candle_length: 14, rsi_length: 14, stoch_length: 14, smooth_k: 3, smooth_d: 3, overbought: 20, oversold: -20, candle_smoothing: 1, confirmation: 0, lookback: 5 }],
+  ] as [string, string, string[], Record<string, unknown>][]) {
+    const sc = (await pagesOf(page)).screen;
+    assert.deepEqual([sc.run_with, Object.keys(sc.settings), Object.fromEntries(Object.entries(sc.settings).map(([key, v]) => [key, (v as { default: unknown }).default])), sc.every_run.within_bars, sc.every_run.frequency, sc.every_run.period],
+      ["research_screen", keys, def, 5, "daily", "10y"], page);
+    assert.equal(SCREENS.find((p) => p.key === page)!.kind, kind);
+    for (const key of keys) assert.ok(sc.settings[key].what.length > 10, `${page} ${key}`);
+  }
+  // No page's setting takes a word the tool's own arguments or the answer's `asked` use.
+  for (const p of SCREENS) for (const key of Object.keys(p.settings.shape)) assert.ok(!["page", "names", "tickers", "list", "frequency", "period", "fired", "within_bars", "fresh", "side", "limit", "settings"].includes(key), `${p.key} ${key}`);
   site.tryOutcome = { ok: true, ms: 1, hits: [] };
   await c.close();
 });

@@ -3,6 +3,7 @@
 // connector's research run (server/alerts/research.ts) run the same code. Only its progress report changed: it is
 // handed in, where the worker posted it itself.
 import { harsiCompute } from "@/lib/engine/charts";
+import { harsiCfgName } from "@/lib/harsiDefaults";
 import {
   detectRsiThresholdSignals,
   detectStochKDCross,
@@ -95,8 +96,7 @@ export function runHarsiSweep(msg: any, onProgress?: (configsDone: number, confi
         for (const ob of g.obThresholds)
           for (const os of g.osThresholds)
             cfgs.push({
-              label: `CL${cl} RSI${rl} OB${ob}/OS${os}`,
-              key: `${cl}_${rl}_${ob}_${os}`,
+              ...harsiCfgName("rsi_threshold", { cl, rl, ob, os }),
               harsiOpts: { ...base, candleLength: cl, candleSmoothing: p.candleSmoothing, rsiLength: rl },
               detect: (h, m) => detectRsiThresholdSignals(h.rsi, ob, os, m),
             });
@@ -109,8 +109,7 @@ export function runHarsiSweep(msg: any, onProgress?: (configsDone: number, confi
               for (const ob of g.obThresholds)
                 for (const os of g.osThresholds)
                   cfgs.push({
-                    label: `CL${cl} RSI${rl} Stoch${sl} K${sk}/D${sd} OB${ob}/OS${os}`,
-                    key: `${cl}_${rl}_${sl}_${sk}_${sd}_${ob}_${os}`,
+                    ...harsiCfgName("stoch_kd_cross", { cl, rl, sl, sk, sd, ob, os }),
                     harsiOpts: { ...base, candleLength: cl, candleSmoothing: p.candleSmoothing, rsiLength: rl, stochLength: sl, smoothK: sk, smoothD: sd },
                     detect: (h, m) => detectStochKDCross(h.stochK, h.stochD, ob, os, m),
                   });
@@ -119,8 +118,7 @@ export function runHarsiSweep(msg: any, onProgress?: (configsDone: number, confi
       for (const cs of g.candleSmoothing)
         for (const conf of g.confirmation)
           cfgs.push({
-            label: `CL${cl} Smooth${cs} Confirm${conf}`,
-            key: `${cl}_${cs}_${conf}`,
+            ...harsiCfgName("ha_flip", { cl, cs, conf }),
             harsiOpts: { ...base, candleLength: cl, candleSmoothing: cs },
             detect: (h, m) => detectHaFlip(h.haClose, h.haOpen, conf, m),
           });
@@ -134,8 +132,7 @@ export function runHarsiSweep(msg: any, onProgress?: (configsDone: number, confi
                 for (const os of g.osThresholds)
                   for (const lb of g.compositeLookback)
                     cfgs.push({
-                      label: `CL${cl} RSI${rl} Stoch${sl} K${sk}/D${sd} OB${ob}/OS${os} L${lb}`,
-                      key: `${cl}_${rl}_${sl}_${sk}_${sd}_${ob}_${os}_${lb}`,
+                      ...harsiCfgName("composite", { cl, rl, sl, sk, sd, ob, os, lb }),
                       harsiOpts: { ...base, candleLength: cl, candleSmoothing: p.candleSmoothing, rsiLength: rl, stochLength: sl, smoothK: sk, smoothD: sd },
                       detect: (h, m) => detectComposite(h.rsi, h.stochK, h.stochD, ob, os, lb, m),
                     });

@@ -51,7 +51,8 @@ import {
   type RocSweepResult,
 } from "@/lib/rocSweep";
 import { createSweepPool } from "@/lib/sweepPool";
-import { ROC_DEFAULTS, rocTimeframe } from "@/lib/rocDefaults";
+import { ROC_DEFAULTS, ROC_SCREEN_DEFAULTS, rocScreenSpec, rocTimeframe } from "@/lib/rocDefaults";
+import { firingScreenSummary } from "@/lib/screenAlertDefaults";
 import { loadRocWork, runRocItem, rocScreenFiring, firingMatches, weekdaysSince, firingFromDates, downsampleWeeklyLocal, fetchTickerPriceData, MAX_HANDOFF_SIGNALS, type FiringInfo, type FiringFilter, type RocOptimizeSettings } from "@/lib/rocEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { MaPairRankingPanel } from "@/components/MaPairRankingPanel";
@@ -564,7 +565,7 @@ export default function ROCOptimizer() {
   const [screenFiring, setScreenFiring] = useState<Map<string, FiringInfo>>(new Map());
   const [screenLabel, setScreenLabel] = useState<string | null>(null);
   const [firingFilter, setFiringFilter] = useState<FiringFilter>("all");
-  const [firingBars, setFiringBars] = useState(5);
+  const [firingBars, setFiringBars] = useState(ROC_SCREEN_DEFAULTS.firingBars);
 
   const { universeTickers: globalUniverseTickers, isFiltered: universeIsFiltered } = useUniverse();
   const filteredByUniverse = useMemo(
@@ -2669,14 +2670,13 @@ export default function ROCOptimizer() {
                       if (hourlyRun) return { error: "Hourly runs aren't available as nightly alerts — use a daily, weekly or monthly frequency." };
                       if (lastScreenFreqRef.current && lastScreenFreqRef.current !== String(frequency)) return { error: "The frequency changed since this screen ran — re-run the screen first." };
                       return {
-                        spec: {
-                          tickersToRun, combinedBasket, ...alertRange(dateRange, datePreset, createDateRangeFromPreset as any),
-                          settings: { mode, pairTickerA, pairTickerB, dateRange, inputSelection, timeframeMode, frequency: frequency as string, returnBasis, peerLevel },
+                        spec: rocScreenSpec({
+                          tickersToRun, combinedBasket, range: alertRange(dateRange, datePreset, createDateRangeFromPreset as any),
+                          state: { mode, pairTickerA, pairTickerB, dateRange, inputSelection, timeframeMode, frequency: frequency as string, returnBasis, peerLevel },
                           screen: lastScreen, sweep: { returnMode, bandMin, bandMax, targetReturn, minHold },
-                          firingFilter: firingFilter === "all" ? "recent" : firingFilter, firingBars,
-                          ...(inputMetric ? { metric: inputMetric } : {}),
-                        },
-                        summary: `Every night: check ${tickersToRun.length} name${tickersToRun.length === 1 ? "" : "s"} for ${lastScreen.label} firing ${firingFilter === "today" ? "on the latest bar" : `within ${firingBars} bars`}.`,
+                          firingFilter, firingBars, metric: inputMetric,
+                        }),
+                        summary: firingScreenSummary(tickersToRun.length, lastScreen.label, firingFilter, firingBars),
                       };
                     }}
                     testIdPrefix="roc-screen-alert"
