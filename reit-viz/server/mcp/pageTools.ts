@@ -29,6 +29,7 @@ import { BOOK_FREQS, BOOK_WINDOWS, MATRIX_CORR_DEFAULTS, MATRIX_ORDERS, MATRIX_S
 import { BASKET_PERF_DEFAULTS, BASKET_PERF_PRESETS, DEFAULT_SETS, SET_SHORT } from "@/lib/basketPerfDefaults";
 import { PERIODS as BASKET_PERIODS } from "@/lib/basketPerf";
 import { SCORE_FREQ_DEFAULT, SCORE_FREQS } from "@/lib/ratesForwardDefaults";
+import { MACRO_REGIME_DEFAULTS } from "@/lib/macroRegimeDefaults";
 import { DEFAULT_REGRESSION as REG, REG_LAGS, REG_SIDES, REG_TRIMS, REG_WINDOWS, REG_YEARS } from "@/lib/regressionDefaults";
 import { tryKit, type Kit } from "./siteTools";
 import type { Ctx } from "./tools";
@@ -1071,6 +1072,35 @@ export const PAGE_TOOLS: PageTool[] = [
     },
     async go(a, { tryRun, ctx, fresh }) {
       const t = await tryRun("research-rates-forward", { score_freq: a.score_freq, history: a.history }, fresh, ctx);
+      if (t.status === "running") return running(t);
+      return { ...(t.data as Row), data_to: t.dataDate };
+    },
+  }),
+  page({
+    run: "macro_regime", page: "Macro Regime", at: "/regime",
+    does: "each month's growth × inflation regime, what would change it, and how names did in each",
+    about: [
+      "Macro Regime by its own code on FRED's GDP (GDPNow after the last print) and CPI: the regime now and its Mild / Strong tier, since",
+      "when, the 6-month moves in growth and inflation behind it, the moves that would change it, the market's latest readings, each",
+      "regime's share of history and recent episodes, and each name's return in each regime (or a workbook metric's change), with the",
+      "regime averages. Names: a saved list or auto basket, `tickers`, or every workbook name. What happened, not a forecast.",
+    ].join(" "),
+    settings: {
+      confirm_months: z.union([z.literal(1), z.literal(3), z.literal(6)]).default(MACRO_REGIME_DEFAULTS.confirmMonths as 3).describe("months in a row before a new regime counts (the page's 1, 3 or 6)"),
+      list: z.string().min(1).max(200).optional().describe("a saved list or auto basket, by id or name"),
+      tickers: z.array(z.string().min(1).max(40)).min(1).max(1000).optional(),
+      metric: z.string().min(1).max(80).optional().describe("a workbook metric's change instead of price"),
+      change: z.enum(["pct", "level"]).optional().describe("a metric's change: % or in its unit (default: the metric's own)"),
+      sort_by: z.enum(["goldilocks", "reflation", "stagflation", "deflation", "name"]).optional().describe("the names' order: a regime's stat, or name (default: Goldilocks)"),
+      stat: z.enum(["return", "up_months", "sharpe"]).optional().describe("which stat of that regime (default: return)"),
+      dir: z.enum(["asc", "desc"]).optional().describe("default: desc, a name asc"),
+      limit: z.number().int().min(1).max(500).default(25),
+      episodes: z.number().int().min(0).max(200).default(12).describe("how many of the latest episodes to list"),
+    },
+    async go(a, { tryRun, ctx, fresh }) {
+      if (a.list && a.tickers?.length) throw new Error("names: a list or tickers, one of the two");
+      if (a.change && !a.metric) throw new Error("change is for a metric: price moves are % changes");
+      const t = await tryRun("research-macro-regime", Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined)), fresh, ctx);
       if (t.status === "running") return running(t);
       return { ...(t.data as Row), data_to: t.dataDate };
     },

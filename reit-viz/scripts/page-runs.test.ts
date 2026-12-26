@@ -73,6 +73,20 @@ const BP_PRESETS = [
 const RF_OFF = new Set<string>();
 const RF_TENOR: Record<string, number> = { DGS1MO: 1 / 12, DGS3MO: 0.25, DGS6MO: 0.5, DGS1: 1, DGS2: 2, DGS3: 3, DGS5: 5, DGS7: 7 };
 const tenorAt = (y: number, i: number) => 3 + Math.sin(i / 90) + (1 - y / 10) * (0.8 + 0.5 * Math.cos(i / 120));
+/** Macro Regime: FRED's GDP by quarter (ending two quarters back, so GDPNow reads the quarter after), CPI and Fed
+ *  funds by month, the HY and IG spreads by day, and GDPNow's last two months. Growth and inflation cycle at different
+ *  speeds, so the regime moves through all four. RF_OFF leaves any of them out too. */
+const MONTHS = [...new Set(axis.map((d) => `${d.slice(0, 7)}-01`))];
+const QUARTERS = MONTHS.filter((m) => ["01", "04", "07", "10"].includes(m.slice(5, 7))).slice(0, -2);
+const GDP = (() => { let l = 20000; return QUARTERS.map((time, q) => ({ time, value: +(l *= 1 + (0.02 + 0.03 * Math.sin(q / 2.2)) / 4).toFixed(1) })); })();
+const CPI = (() => { let l = 300; return MONTHS.map((time, m) => ({ time, value: +(l *= 1 + (0.03 + 0.03 * Math.cos(m / 5)) / 12).toFixed(3) })); })();
+const MACRO_FAKE: Record<string, () => { time: string; value: number }[]> = {
+  GDPC1: () => GDP, CPIAUCSL: () => CPI,
+  FEDFUNDS: () => MONTHS.map((time, m) => ({ time, value: +(4 + Math.sin(m / 10)).toFixed(2) })),
+  BAMLH0A0HYM2: () => axis.map((time, i) => ({ time, value: +(3.5 + 0.5 * Math.sin(i / 50)).toFixed(2) })),
+  BAMLC0A0CM: () => axis.map((time, i) => ({ time, value: +(1.2 + 0.2 * Math.sin(i / 70)).toFixed(2) })),
+  GDPNOW: () => axis.slice(-40).map((time, i) => ({ time, value: +(1.5 + i / 40).toFixed(2) })),
+};
 /** Names off the workbook the hub holds (Sigma Snapshot's custom names and a list's outsiders). */
 const off: Record<string, number[]> = { OFF1: walk(0.0003), OFF2: walk(-0.0002, 700) };
 /** POSTs that only read: the batch of a metric's series, the bulk bars, the live quotes. */
@@ -118,6 +132,7 @@ g.fetch = async (u: any, init?: RequestInit) => {
   const fred = /^\/data\/macro\/(\w+)\.json$/.exec(p)?.[1];
   if (fred && RF_OFF.has(fred)) return json({ error: "left out" }, 404);
   if (fred && fred in RF_TENOR) return json(axis.flatMap((time, i) => (fred === "DGS7" && i % 5 === 3 ? [] : [{ time, value: +tenorAt(RF_TENOR[fred], i).toFixed(2) }])));
+  if (fred && fred in MACRO_FAKE) return json(MACRO_FAKE[fred]());
   if (fred === "THREEFYTP10") return json(axis.map((time, i) => ({ time, value: +(0.5 + 0.4 * Math.sin(i / 60)).toFixed(4) })));
   if (fred === "THREEFY10") return json(axis.map((time, i) => ({ time, value: +(2.5 + Math.sin(i / 90) - 0.4 * Math.sin(i / 60)).toFixed(4) })));
   if (fred === "THREEFF10") return json(axis.map((time, i) => ({ time, value: +(3 + Math.sin(i / 90) + 0.01 * Math.sin(i / 7)).toFixed(4) })));
@@ -1919,4 +1934,95 @@ test("research-rates-forward: the page's curve, the cuts it prices, the 10-year'
   const page = fs.readFileSync("client/src/pages/RatesForward.tsx", "utf8");
   for (const call of [/from "@\/lib\/ratesForward"/, /await loadRatesForward\(\)/, /scoreHistoryOf\(allSeries, expSeries, tpSeries, twoTenSpread, scoreFreq\)/, /convexityNowOf\(forwardScenarios, spot3m/]) assert.match(page, call);
   for (const gone of [/function bootstrapForwardCurve\(/, /function computeConvexityScore\(/, /fetchFredSeries\(/]) assert.ok(!gone.test(page), `moved out of the page: ${gone}`);
+});
+
+test("research-macro-regime: the page's regimes, what would change them, and each name's figures in each, on its scopes", async () => {
+  const R = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-macro-regime"];
+  const [MR, MV, WB] = await Promise.all([import("@/lib/macroRegime"), import("@/lib/metricView"), import("@/lib/fetchWorkbookTickers")]);
+  const n2 = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : +v.toFixed(2));
+  /** The page's own load, stats, averages and sort for these settings, straight through lib/macroRegime. */
+  const direct = async (confirm: number, tickers: string[], yahooTickers: string[], mv = MV.metricView("close"), sort = "GOLDILOCKS:annReturn", dir: "asc" | "desc" = "desc") => {
+    const { result, latestMacro } = await MR.loadMacroRegime(confirm);
+    const stats = (await MR.loadRegimeStats({ tickers, yahooTickers, classifications: result.classifications, mv }, { isCancelled: () => false, isStopped: () => false, onGroupLoad() {}, onMetricSkips() {} }))!;
+    return { result, latestMacro, stats, agg: MR.aggregateByRegime(stats), rows: MR.sortRegimeRows(MR.regimeRowsOf(stats), sort, dir) };
+  };
+  const visible = (await WB.fetchWorkbookTickers()).map((t) => String(t.ticker));
+  // As the page opens: every workbook name, 3 months' confirmation, by Goldilocks' return.
+  const out = await R({});
+  const p = await direct(3, visible, []);
+  const last = p.result.classifications.at(-1)!;
+  assert.equal(out.as_of, last.month);
+  assert.equal(out.regime.now, MR.COARSE_META[last.smoothedRegime].label);
+  assert.equal(out.regime.tier, MR.GRANULAR_META[last.smoothedGranular].label);
+  assert.equal(out.regime.since, p.result.episodes.at(-1)!.start);
+  assert.equal(out.growth.change_6m_pp, n2(last.growthDelta));
+  assert.equal(out.inflation.cpi_yoy_pct, n2(last.inflationYoY));
+  assert.equal(out.strong_from_pp, n2(p.result.intensityCutoff));
+  assert.equal(out.gdp.last_print, QUARTERS.at(-1));
+  assert.equal(out.gdp.nowcast.date, axis.at(-1), "GDPNow after the last print");
+  assert.equal(out.latest.ten_year.date, axis.at(-1));
+  assert.deepEqual(out.latest.cpi_yoy, p.latestMacro.cpiYoY ? { pct: n2(p.latestMacro.cpiYoY.value), date: p.latestMacro.cpiYoY.date } : null);
+  assert.equal(out.to_change.length, 3, "the three other regimes");
+  assert.deepEqual(out.to_change.map((t: any) => t.to), MR.transitionsOf(last).map((t) => MR.COARSE_META[t.to].label));
+  assert.ok(p.result.episodes.length >= 3, "the fake's cycles move the regime");
+  assert.equal(out.history.episodes, p.result.episodes.length);
+  assert.equal(out.history.months, p.result.classifications.length);
+  assert.equal(Object.values(out.history.share_pct as Record<string, number>).reduce((a, b) => a + b, 0).toFixed(0), "100");
+  assert.equal(out.trajectory.length, Math.min(24, p.result.classifications.length));
+  assert.deepEqual(out.by_regime.map((r: any) => r.names), MR.COARSE_ORDER.map((k) => p.agg[k].nTickers));
+  assert.deepEqual(out.by_regime.map((r: any) => r.avg_ann_return_pct), MR.COARSE_ORDER.map((k) => n2(p.agg[k].avgAnnReturn)));
+  assert.equal(out.names.scope, "every workbook name");
+  assert.equal(out.names.read, p.rows.length);
+  assert.deepEqual(out.names.rows.map((r: any) => r.ticker), p.rows.slice(0, 25).map((r) => r.ticker));
+  const r0 = p.rows[0].byR.GOLDILOCKS!;
+  assert.deepEqual(out.names.rows[0].Goldilocks, { months: r0.monthsObserved, ann_return_pct: n2(r0.annualizedReturn), up_months_pct: n2(r0.hitRate), sharpe: n2(r0.sharpe) });
+  assert.ok(!out.names.rows.some((r: any) => hiddenWb.includes(r.ticker)), "hidden names out, as the page's universe");
+  // Another confirmation, a list (its names off the workbook from their closes), sorted by name.
+  const one = await R({ confirm_months: 1, list: "Scratch", sort_by: "name" });
+  const p1 = await direct(1, visible.filter((t) => ["UP1", "MID", "DN1"].includes(t)), [], MV.metricView("close"), "ticker", "asc");
+  assert.equal(one.regime.unconfirmed_reading, MR.GRANULAR_META[p1.result.classifications.at(-1)!.rawGranular].label);
+  assert.equal(one.history.episodes, p1.result.episodes.length);
+  assert.ok(one.history.episodes >= out.history.episodes, "a shorter confirmation keeps at least as many episodes");
+  assert.equal(one.names.scope, "the list Scratch");
+  assert.deepEqual(one.names.rows.map((r: any) => r.ticker), ["DN1", "MID", "UP1"]);
+  assert.equal(one.names.sorted_by, "name asc");
+  // Typed names: one off the workbook (its closes), one nowhere, by Stagflation's up months, ascending, 2 rows.
+  const typed = await R({ tickers: ["UP1", "dn2", "OFF1", "NOPE"], sort_by: "stagflation", stat: "up_months", dir: "asc", limit: 2 });
+  const pt = await direct(3, ["UP1", "DN2"].filter((t) => visible.includes(t)), ["OFF1", "NOPE"], MV.metricView("close"), "STAGFLATION:hitRate", "asc");
+  assert.deepEqual(typed.names.rows.map((r: any) => r.ticker), pt.rows.slice(0, 2).map((r) => r.ticker));
+  assert.equal(typed.names.read, 3, "UP1, DN2 and OFF1");
+  assert.equal(typed.names.more, 1);
+  assert.deepEqual(typed.names.no_prices, ["NOPE"]);
+  assert.match(typed.names.sorted_by, /^Stagflation % up months asc$/);
+  // A metric's change: names off the workbook can't be read.
+  const met = await R({ tickers: ["UP1", "MID", "OFF1"], metric: "P/FFO FY2", change: "level" });
+  const pm = await direct(3, ["UP1", "MID"], ["OFF1"], MV.metricView("P/FFO FY2", "level"));
+  assert.equal(met.reads, MV.metricView("P/FFO FY2", "level").label);
+  assert.deepEqual(met.names.not_read.no_series, ["OFF1"]);
+  assert.deepEqual(met.names.rows.map((r: any) => r.ticker), pm.rows.map((r) => r.ticker));
+  assert.ok(!("sharpe" in (met.names.rows[0].Goldilocks ?? met.names.rows[0].Reflation ?? {})), "a level change has no Sharpe");
+  assert.ok("avg_monthly_change" in met.names.rows.flatMap((r: any) => Object.values(r).filter((v) => v && typeof v === "object"))[0]);
+  // Refusals.
+  const refused = async (sp: Record<string, unknown>, re: RegExp) => assert.rejects(() => R(sp), re, JSON.stringify(sp));
+  await refused({ confirm_months: 2 }, /confirm_months is 1, 3, 6/);
+  await refused({ list: "Nope" }, /no list "Nope"/);
+  await refused({ list: "Scratch", tickers: ["UP1"] }, /a list or tickers, one of the two/);
+  await refused({ change: "pct" }, /change is for a metric/);
+  await refused({ sort_by: "boom" }, /sort_by is name, goldilocks/);
+  await refused({ metric: "P/FFO FY2", change: "level", stat: "sharpe" }, /a level change has no Sharpe/);
+  // No GDP: no regimes.
+  RF_OFF.add("GDPC1");
+  try { await refused({}, /no regimes/); } finally { RF_OFF.delete("GDPC1"); }
+  // A name hidden on the workbook is out, as from the page's universe, and the answer says so.
+  hiddenWb = ["UP1"];
+  try {
+    const h = await R({ tickers: ["UP1", "MID"] });
+    assert.deepEqual(h.names.rows.map((r: any) => r.ticker), ["MID"]);
+    assert.deepEqual(h.names.hidden_on_the_workbook, ["UP1"]);
+    assert.ok(!(await R({})).names.rows.some((r: any) => r.ticker === "UP1"));
+  } finally { hiddenWb = []; }
+  // The page calls the module its code moved into.
+  const page = fs.readFileSync("client/src/pages/MacroRegime.tsx", "utf8");
+  for (const call of [/from "@\/lib\/macroRegime"/, /await loadMacroRegime\(confirmMonths\)/, /await loadRegimeStats\(\{ tickers, yahooTickers, classifications, mv \}/, /transitionsOf\(lastClassification\)/, /regimeRowsOf\(tickerStats\)/, /sortRegimeRows\(tickerFilteredRows, sortColumn, sortDir\)/]) assert.match(page, call);
+  for (const gone of [/function computeRegimes\(/, /function computeTransitions\(/, /function aggregateByRegime\(/, /fetchMacroSeriesBatch\(/]) assert.ok(!gone.test(page), `moved out of the page: ${gone}`);
 });

@@ -348,6 +348,19 @@ the two; Similar Setups and the Setups Screener, one search on two pages, in one
    moved as they stood into `client/src/lib/ratesForward.ts`, its points switch into the pure
    `lib/ratesForwardDefaults.ts`. Run against the old code on 20 loads (one refused alike: a series that fails), 60
    reading sets and 14 first choices of the points: the same each time. Not in it: the charts and their indicators.
+18. **Macro Regime** (run `macro_regime`, built 2026-12-26). The page's quadrants on FRED's GDP (the Atlanta Fed's
+   GDPNow after the last print) and CPI: each month's regime from the 6-month moves in growth and inflation, its Mild /
+   Strong tier, smoothed by the page's 1, 3 or 6 months' confirmation, the regime now and since when, the moves that
+   would change it, the market's latest readings (10-year, Fed funds, the HY and IG spreads, CPI), each regime's share of
+   history and the recent episodes, the last 24 months' path, and each name's return in each regime (or a workbook
+   metric's % or level change) with the regime averages, in the page's sort. Names: a saved list or an auto basket (a
+   level's group is its auto basket), typed tickers, or every workbook name as the page opens (hidden names out); names
+   off the workbook read their closes, as the page's do. The page's maths, its two loads, the transitions and the
+   table's rows and sort moved as they stood into `client/src/lib/macroRegime.ts`, its choices into the pure
+   `lib/macroRegimeDefaults.ts`. Run against the old code on 60 macro loads (ten worlds: series missing, GDPNow before
+   the print, junk rows, flat growth, falling prices), 234 transition reads, 200 stats loads (five metric views, five
+   name sets, run, cancelled at once or later, stopped) with their averages and rows, and 5,200 sorts: the same each
+   time. Not in it: the charts, the Global group scope, an open tab's universe filter, the column filters.
 
 ### C. Read what is still unread
 
@@ -405,7 +418,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 237: 112 covered, 55 partly, 56 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 237: 113 covered, 54 partly, 56 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
 | Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
 | Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
@@ -574,7 +587,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Macro** `/macro` | Any macro series the site holds | ✅ `macro_series` |
 |  | Refresh the macro data now | ☐ A4 |
 |  | Panes, overlays, templates | view only |
-| **Macro Regime** `/regime` | The growth and inflation quadrants over time, and how names did in each | ◐ `macro_series`, `macro_regimes`; the rest: B6 |
+| **Macro Regime** `/regime` | The growth and inflation quadrants over time, and how names did in each | ✅ `run_page`, `page_runs`, `macro_series`, `macro_regimes` |
 | **Rates Forward** `/rates-forward` | The forward path, term premium and convexity score | ✅ `run_page`, `page_runs`, `macro_series` |
 | **Yield Correlation** `/yield-correlation` | Sensitivity to rates and the curve, by name and sector | ✅ `yield_sensitivity` |
 |  | Its dashboard and the spread's technicals | ◐ `api_get`; the rest: C |
