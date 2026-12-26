@@ -17,6 +17,9 @@ import { ROC_DEFAULTS, ROC_SIGNAL_TYPES, rocTimeframe } from "@/lib/rocDefaults"
 import { SLOW_STOCH_DEFAULTS, SLOW_STOCH_GRID_SIZES, SLOW_STOCH_SIGNAL_KINDS, slowStochFreqKey } from "@/lib/slowStochDefaults";
 import { TVA_DEFAULTS, tvaEnabledSignalTypes, tvaResample } from "@/lib/tvaDefaults";
 import { DUAL_MA_DEFAULT_CFG, DUAL_MA_FREQUENCY, DUAL_MA_GRID_SIZES } from "@/lib/dualMaDefaults";
+import { GRID_SIZES as HARSI_GRID_SIZES, HARSI_DEFAULTS, SIGNAL_KINDS as HARSI_SIGNAL_KINDS, harsiResample } from "@/lib/harsiDefaults";
+import { ZSCORE_DEFAULTS, Z_SIGNAL_TYPES, Z_TRANSFORMS, zFreqKey } from "@/lib/zscoreDefaults";
+import { MOMENTUM_DEFAULTS, momFreqKey } from "@/lib/momentumDefaults";
 import { FORWARD_HORIZONS } from "@/lib/forwardReturns";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
@@ -62,6 +65,8 @@ interface OptimizePage {
   row(r: Row, side: (x: Row) => Row): Row;
   /** The settings that have to make sense together, beyond each one's own choices: a reason, or nothing. */
   refuse?(s: Row): string | undefined;
+  /** What to say when the page skipped every name asked for, where the likely reason is a setting. */
+  allSkipped?(s: Row): string;
 }
 
 const MIN_HOLD = (dflt: number) => z.number().int().min(0).max(250).default(dflt);
@@ -279,6 +284,109 @@ export const OPTIMIZE: OptimizePage[] = [
       }),
     }),
   },
+  {
+    key: "harsi", kind: "research-harsi",
+    sweeps: "The Heikin-Ashi RSI (an RSI centred on 0, drawn as Heikin-Ashi candles, with a Stochastic of it), one signal a run: `rsi_threshold` (the RSI coming back up through the oversold level is a buy, down through the overbought level a sell), `stoch_kd_cross` (%K crossing %D beyond those levels), `ha_flip` (the candle changing colour, with bars of confirmation) or `composite` (the RSI and the Stochastic agreeing within a few bars). `grid`: quick, standard or deep. Deep is 448 configurations on rsi_threshold and 210 on ha_flip (under a second a name), 12,096 on stoch_kd_cross (about 20 seconds a name) and 36,288 on composite (about a minute a name): take standard for those two unless asked. Levels are on the centred RSI: 20 is the usual 70. `now` is the RSI, %K, %D and the reading today on the name's best configuration.",
+    defaults: HARSI_DEFAULTS,
+    settings: z.object({
+      signal: z.enum(HARSI_SIGNAL_KINDS as [string, ...string[]]).default(HARSI_DEFAULTS.signalKind),
+      grid: z.enum(HARSI_GRID_SIZES as [string, ...string[]]).default(HARSI_DEFAULTS.gridSize),
+      min_hold_bars: MIN_HOLD(HARSI_DEFAULTS.minHold),
+    }).strict(),
+    doc: {
+      signal: "rsi_threshold, stoch_kd_cross, ha_flip or composite",
+      grid: "quick, standard or deep: how many candle, RSI and Stochastic lengths, smoothings and levels are swept",
+      min_hold_bars: "bars after a signal in which the next one isn't counted",
+    },
+    classified: false,
+    // pages/HarsiOptimizer.tsx handleRunOptimizer: the load's settings (lib/harsiEngine HarsiRunSettings) and the
+    // page's optimizerParams (lib/harsiSweep HarsiSweepParams), here the page's defaults (lib/harsiDefaults) with
+    // what was asked. The RSI's smoothing, the candle smoothing and the Stochastic's fit stay the page's own.
+    spec: (c, s) => {
+      const D = HARSI_DEFAULTS;
+      return {
+        settings: { runMode: "basket", frequency: c.frequency, resampleMode: harsiResample(c.frequency), pairTickerA: "", pairTickerB: "" },
+        params: { kind: s.signal, rsiSmoothed: D.rsiSmoothed, candleSmoothing: D.candleSmoothing, stochFit: D.stochFit, targetReturn: c.target_return_pct! / 100, returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, minHold: s.min_hold_bars },
+        gridSize: s.grid,
+      };
+    },
+    asked: (s) => ({ signal: s.signal, grid: s.grid, min_hold_bars: s.min_hold_bars }),
+    row: (r, side) => ({
+      // The RSI is centred on 0 (−50 to 50); %K and %D are the Stochastic of it.
+      now: { configuration: r.now?.config ?? null, rsi: four(r.now?.rsi), k: four(r.now?.k), d: four(r.now?.d), reading: r.now?.signal ?? null },
+      best: (r.configs as Row[]).map((c) => ({ configuration: c.label, score: three(c.score), sides: (c.sides as Row[]).map(side) })),
+    }),
+  },
+  {
+    key: "z", kind: "research-zscore",
+    sweeps: "A rolling z-score of one metric (a valuation multiple, a yield, an estimate, or the close) over windows of 21 to 1,260 bars, and what followed its crossings of the buy and sell levels: which window read the metric best on each name. `signal: breakout` (the page's word) reads the z-score going through a level outward: falling under the buy level (the metric getting cheap) is a buy, rising over the sell level a sell. `reversion` reads it coming back: up through the buy level is a buy, down through the sell level a sell. `both` reads all four. A yield is turned over, so a low z-score always means cheap. `transform` standardizes the metric another way before the levels are read (robust z, percentile, fractional differencing and so on); none is the plain z-score. A window longer than four fifths of the name's history is left out. Take `metric` from list_metrics; a name outside the workbook has only close, open, high, low and volume.",
+    defaults: ZSCORE_DEFAULTS,
+    settings: z.object({
+      metric: z.string().min(1).max(80).default(ZSCORE_DEFAULTS.selectedMetric),
+      signal: z.enum(Z_SIGNAL_TYPES).default(ZSCORE_DEFAULTS.signalType),
+      buy_level: z.number().min(-10).max(10).default(ZSCORE_DEFAULTS.buyThreshold),
+      sell_level: z.number().min(-10).max(10).default(ZSCORE_DEFAULTS.sellThreshold),
+      transform: z.enum(Z_TRANSFORMS).default(ZSCORE_DEFAULTS.transform),
+    }).strict(),
+    doc: {
+      metric: "the metric standardized, by its name in list_metrics (or close)",
+      signal: "breakout (the z-score going out through a level), reversion (coming back through it) or both",
+      buy_level: "the z-score under which the metric counts as cheap",
+      sell_level: "the z-score over which the metric counts as dear",
+      transform: `how the metric is standardized: ${Z_TRANSFORMS.join(", ")}`,
+    },
+    classified: false,
+    refuse: (s) => (s.buy_level < s.sell_level ? undefined : "buy_level has to be under sell_level"),
+    allSkipped: (s) => `no name asked for could be read on "${s.metric}": a name needs a year of daily prices and the metric (list_metrics has the names; a name outside the workbook has only close, open, high, low, volume)`,
+    // pages/ZScoreOptimizer.tsx runOptimizer's `runSettings` (lib/zscoreEngine ZOptimizeSettings), here the page's
+    // defaults (lib/zscoreDefaults) with what was asked. Returns against a target, not a band; no pair here.
+    spec: (c, s) => ({ settings: {
+      mode: "basket", pairTickerA: "", pairTickerB: "", selectedMetric: s.metric, freqKey: zFreqKey(c.frequency), frequency: c.frequency,
+      buyThreshold: s.buy_level, sellThreshold: s.sell_level, targetReturn: c.target_return_pct! / 100, band: null, signalType: s.signal, transform: s.transform,
+    } }),
+    asked: (s) => ({ metric: s.metric, signal: s.signal, buy_level: s.buy_level, sell_level: s.sell_level, transform: s.transform }),
+    row: (r, side) => ({
+      best_window_bars: r.bestWindow,
+      // A window's score is the mean of its sides that signalled; a side with no signal in the window is left out.
+      best: (r.configs as Row[]).map((w) => ({ window_bars: w.window, ...(w.d != null ? { frac_diff_d: w.d } : {}), score: three(w.score), sides: (w.sides as Row[]).filter((x) => x.signals > 0).map(side) })),
+    }),
+  },
+  {
+    key: "momentum", kind: "research-momentum",
+    sweeps: "Price momentum beside estimate revisions. Each bar is sorted by where the name's own return over a look-back (1, 3, 6 or 12 months) stands among a year of its readings, top or bottom share, and by whether the estimate (`revision_metric`) was revised up, down or neither over 1, 2 or 3 months: six classes (Momentum Long, Momentum Short, Oversold Quality, Overbought Fade, Deep Value, Value Trap). A signal is the name entering a class, and the sweep says which look-backs made the classes that worked: 12 configurations, or 4 on a name without the estimate, where every revision reads neutral (`estimate_read: false`). With `roll_adjust` the yearly step to the next fiscal year's estimate is taken out, so it isn't read as a revision. `now` is the class the name is in today on its best configuration.",
+    defaults: MOMENTUM_DEFAULTS,
+    settings: z.object({
+      revision_metric: z.string().min(1).max(80).default(MOMENTUM_DEFAULTS.selectedRevMetric),
+      momentum_share: z.number().min(0.01).max(0.5).default(MOMENTUM_DEFAULTS.momThreshold),
+      revision_threshold_pct: z.number().min(0).max(100).default(+(MOMENTUM_DEFAULTS.revThreshold * 100).toPrecision(6)),
+      min_hold_bars: MIN_HOLD(MOMENTUM_DEFAULTS.minHold),
+      roll_adjust: z.boolean().default(MOMENTUM_DEFAULTS.rollAdjust),
+    }).strict(),
+    doc: {
+      revision_metric: "the estimate whose revisions are read, by its name in list_metrics",
+      momentum_share: "the share of a year's momentum readings that counts as the top or the bottom (0.2 = a fifth); half of it is the deep bottom",
+      revision_threshold_pct: "how far, in percent, the estimate has to move over the revision look-back to count as revised",
+      min_hold_bars: "bars a signal is held when its outcome is read",
+      roll_adjust: "take the fiscal-year roll out of the estimate (the app-wide switch; on unless turned off)",
+    },
+    classified: false,
+    // pages/MomentumOptimizer.tsx runOptimizer's `runSettings` (lib/momentumEngine MomOptimizeSettings), here the
+    // page's defaults (lib/momentumDefaults) with what was asked. Momentum on the close; no pair here.
+    spec: (c, s) => {
+      const D = MOMENTUM_DEFAULTS;
+      return { settings: {
+        runMode: "basket", pairTickerA: "", pairTickerB: "", inputSelection: D.inputSelection, frequency: c.frequency, freqKey: momFreqKey(c.frequency),
+        selectedRevMetric: s.revision_metric, rollAdj: s.roll_adjust, momThreshold: s.momentum_share, revThreshold: s.revision_threshold_pct / 100,
+        returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: c.target_return_pct! / 100, minHold: s.min_hold_bars,
+      } };
+    },
+    asked: (s) => ({ revision_metric: s.revision_metric, momentum_share: s.momentum_share, revision_threshold_pct: s.revision_threshold_pct, min_hold_bars: s.min_hold_bars, roll_adjust: s.roll_adjust }),
+    row: (r, side) => ({
+      estimate_read: r.revisions,
+      now: { configuration: r.now?.config ?? null, reading: r.now?.signal ?? null },
+      best: (r.configs as Row[]).map((c) => ({ configuration: c.label, score: three(c.score), sides: (c.sides as Row[]).filter((x) => x.signals > 0).map(side) })),
+    }),
+  },
 ];
 
 const sig = (v: unknown, n: number) => (typeof v === "number" && Number.isFinite(v) ? +v.toPrecision(n) : null);
@@ -371,8 +479,8 @@ export function researchTools(k: Kit): void {
   tool("research_optimize", {
     title: "Research: optimize",
     description: [
-      `A Research page's Optimize run on names given, by the page's own code: every configuration the page sweeps over each name's own prices, and what followed. \`page\` is one of ${KEYS.join(", ")}; research_pages says what each sweeps and lists its own \`settings\` with their defaults. Anything left out is the page's own default.`,
-      "Most pages read signals against a target: each name's best configurations by the page's 0–100 score, each with its sides (a cross up and down, a zone, a buy and a sell): signals, and at the score's best horizon the share that reached the target at any point, the average and median return to its end and the share that went the side's way (`horizons: true`: all six). Returns are in percent. `reads` is the way a side is read: `sell` means its target is a fall. dualma is a trade backtest instead: its best configurations by Sharpe, with trades, returns and drawdown against buy and hold. `now` is where the name stands today.",
+      `A Research page's Optimize run on names given, by the page's own code: every configuration the page sweeps over each name's own history, and what followed. \`page\`: ${KEYS.join(", ")}; research_pages says what each sweeps and lists its \`settings\`. Anything left out is the page's own default.`,
+      "Most pages read signals against a target: each name's best configurations by the page's 0–100 score, each with its sides (a cross up and down, a buy and a sell): signals, and at the score's best horizon the share that reached the target at any point, the average and median return to its end and the share that went the side's way (`horizons: true`: all six). Returns are in percent. `reads` is the way a side is read: `sell` means its target is a fall. dualma is a trade backtest instead: its best configurations by Sharpe, with trades, returns and drawdown against buy and hold. `now` is where the name stands today.",
       "Up to 40 names a call (`tickers`, or a saved `list`); more go through start_job. The best of many configurations is picked after the fact. If it answers `running`, call again with the same arguments.",
     ].join(" "),
     inputSchema: {
@@ -420,6 +528,7 @@ export function researchTools(k: Kit): void {
       ...(rows.some((r) => r.none && r.why) ? { skipped: rows.filter((r) => r.none && r.why).map((r) => ({ ticker: r.ticker, why: r.why })) } : {}),
       // Asked for the relative basis, but the name has no peer group in the workbook: its returns are its own.
       ...(done.some((r) => r.peers === false) ? { no_peer_group: done.filter((r) => r.peers === false).map((r) => r.ticker) } : {}),
+      ...(rows.length && !done.length && p.allSkipped ? { note_on_names: p.allSkipped(s) } : {}),
       caution: p.caution ?? RESEARCH_CAUTION,
     };
   }));

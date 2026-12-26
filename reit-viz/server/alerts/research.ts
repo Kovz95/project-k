@@ -279,6 +279,108 @@ const dualMa: ResearchRun = async (spec) => {
   return { rows, asked: (spec.list as any[]).length };
 };
 
+// ── HARSI optimizer (/harsi-optimizer), Optimize: lib/harsiEngine loadHarsiItemData + lib/harsiSweep runHarsiSweep
+// (the kernel the page's worker runs, handed the message the page posts it), on a grid of lib/harsiDefaults. spec:
+// { list: metas, settings: HarsiRunSettings without dateRange / variant, params: the page's optimizerParams without
+// its grid, gridSize, datePreset, top }. The kernel reads "now" on the first of its best configurations (a stable
+// sort, so equal scores keep the grid's order): the row lists them that way.
+const harsi: ResearchRun = async (spec) => {
+  const [eng, sw, defs, ds, fr, input, pv] = await Promise.all([
+    import("@/lib/harsiEngine"), import("@/lib/harsiSweep"), import("@/lib/harsiDefaults"), import("@/lib/dataService"), import("@/lib/forwardReturns"), import("@/lib/optimizerInputSeries"), import("@/lib/priceVariant"),
+  ]);
+  const dates = await ds.getDates();
+  const settings = { ...spec.settings, dateRange: fr.createDateRangeFromPreset(spec.datePreset), variant: pv.priceVariantOf(input.defaultInputSelection) };
+  const grid = defs.GRID_PRESETS[spec.gridSize];
+  if (!grid) throw new Error(`no HARSI grid "${spec.gridSize}"`);
+  const params = { ...spec.params, grid };
+  const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
+  // The widest grids are tens of thousands of configurations a name, each sweep on this thread: one name at a time.
+  const rows = await boundedMap(spec.list as any[], async (meta) => {
+    const none = { ticker: meta.ticker, none: true };
+    const data = await eng.loadHarsiItemData(meta, settings, { dates, combinedBasket: null });
+    if (!data) return none;
+    const r = sw.runHarsiSweep({ type: "run", ticker: meta.ticker, name: meta.name ?? meta.ticker, closes: data.closes, highs: data.highs, lows: data.lows, params, frequency: settings.frequency, timeframe: settings.resampleMode });
+    if (!r) return none;
+    const configs = [...(r.configs as any[])].sort((a, b) => b.bestScore - a.bestScore);
+    return {
+      ticker: meta.ticker, swept: configs.length, bestScore: configs[0]?.bestScore ?? null,
+      bars: data.closes.length, from: data.priceDates[0] ?? null, to: data.priceDates.at(-1) ?? null,
+      now: { config: configs[0]?.configLabel ?? null, signal: r.currentSignal, rsi: r.currentRsi, k: r.currentStochK, d: r.currentStochD, haClose: r.currentHaClose },
+      configs: configs.slice(0, top).map((c) => ({
+        label: c.configLabel, best: c.bestCategory, score: c.bestScore,
+        sides: (c.categories as any[]).map((k) => ({ ...sideOf(k), direction: k.category })),
+      })),
+    };
+  }, { concurrency: 1 });
+  return { rows, asked: (spec.list as any[]).length };
+};
+
+// ── Z-Score optimizer (/z-optimizer), Optimize: lib/zscoreEngine runZscoreItem + lib/zscoreSweep runZscoreSweep, the
+// page's own per-name run and window sweep: a rolling z-score of a metric over windows of 21 to 1,260 bars, read
+// where it crosses the buy and sell levels. The page's date presets are its own (lib/zscoreEngine). spec: { list:
+// metas, settings: ZOptimizeSettings without dateRange, datePreset, top }. A window's sides are its buy and sell
+// crossings: on "both", the breakouts and the reversions apart.
+const zscore: ResearchRun = async (spec) => {
+  const [eng, sw, ds] = await Promise.all([import("@/lib/zscoreEngine"), import("@/lib/zscoreSweep"), import("@/lib/dataService")]);
+  const globalDates = await ds.getDates();
+  const settings = { ...spec.settings, dateRange: eng.createDateRangeFromPreset(spec.datePreset) };
+  const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
+  const both = settings.signalType === "both";
+  const way = settings.signalType === "reversion" ? "reversion" : "breakout";
+  const sidesOf = (w: any) => [
+    { category: `buy_${way}`, label: `Buy (${way})`, summary: w.buySummary, composite: w.buyComposite, direction: "buy" },
+    { category: `sell_${way}`, label: `Sell (${way})`, summary: w.sellSummary, composite: w.sellComposite, direction: "sell" },
+    ...(both ? [
+      { category: "buy_reversion", label: "Buy (reversion)", summary: w.buyRevSummary, composite: w.buyRevComposite, direction: "buy" },
+      { category: "sell_reversion", label: "Sell (reversion)", summary: w.sellRevSummary, composite: w.sellRevComposite, direction: "sell" },
+    ] : []),
+  ].map((k) => ({ ...sideOf(k), direction: k.direction }));
+  const rows = await boundedMap(spec.list as any[], async (meta) => {
+    const slot = await eng.runZscoreItem(meta, settings, { globalDates, basketObj: null, sweep: async (p) => sw.runZscoreSweep(p) });
+    if (!slot) return { ticker: meta.ticker, none: true };
+    // The page's best window is the last of equal scores (its reduce); the rest follow by score.
+    const windows = (slot.results as any[]).map((w, i) => ({ w, i })).sort((a, b) => (b.w.compositeScore - a.w.compositeScore) || b.i - a.i).map((x) => x.w);
+    return {
+      ticker: slot.ticker, swept: windows.length, bestScore: slot.bestScore, bestWindow: slot.bestWindow,
+      bars: slot.priceContext?.prices?.length ?? null, from: slot.priceContext?.dates?.[0] ?? null, to: slot.priceContext?.dates?.at?.(-1) ?? null,
+      configs: windows.slice(0, top).map((w) => ({ window: w.window, ...(w.d != null ? { d: w.d } : {}), score: w.compositeScore, sides: sidesOf(w) })),
+    };
+  }, { concurrency: SWEEP_LANES });
+  return { rows, asked: (spec.list as any[]).length };
+};
+
+// ── Momentum optimizer (/momentum), Optimize: lib/momentumEngine runMomentumItem + lib/momentumSweep
+// runMomentumSweep, the page's own per-name run and sweep: where a name's price momentum stands in its own year
+// (four look-backs), beside its estimate revisions (three look-backs, when the name has the estimate), sorted into
+// six classes; a signal is entering a class. spec: { list: metas, settings: MomOptimizeSettings without dateRange,
+// datePreset, top }. The page reads "now" on the best configuration (the last of equal scores).
+const momentum: ResearchRun = async (spec) => {
+  const [eng, sw, defs, ds, fr] = await Promise.all([
+    import("@/lib/momentumEngine"), import("@/lib/momentumSweep"), import("@/lib/momentumDefaults"), import("@/lib/dataService"), import("@/lib/forwardReturns"),
+  ]);
+  const globalDates = await ds.getDates();
+  const settings = { ...spec.settings, dateRange: fr.createDateRangeFromPreset(spec.datePreset) };
+  const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
+  const buys = new Set(defs.MOM_BUY_CATEGORIES);
+  const rows = await boundedMap(spec.list as any[], async (meta) => {
+    const slot = await eng.runMomentumItem(meta, settings, { globalDates, combinedBasket: null, sweep: async (p) => sw.runMomentumSweep(p) });
+    if (!slot) return { ticker: meta.ticker, none: true };
+    const configs = (slot.configs as any[]).map((c, i) => ({ c, i })).sort((a, b) => (b.c.bestScore - a.c.bestScore) || b.i - a.i).map((x) => x.c);
+    return {
+      ticker: slot.ticker, swept: configs.length, bestScore: slot.bestScore, bestCategory: slot.bestCategory,
+      // Without the estimate the sweep has one configuration a momentum look-back, and every revision reads neutral.
+      revisions: configs.length > sw.MOMENTUM_HORIZONS.length,
+      bars: slot.priceContext?.prices?.length ?? null, from: slot.priceContext?.dates?.[0] ?? null, to: slot.priceContext?.dates?.at?.(-1) ?? null,
+      now: { config: configs[0] ? defs.momConfigLabel(configs[0].config) : null, signal: slot.currentSignal },
+      configs: configs.slice(0, top).map((c) => ({
+        label: defs.momConfigLabel(c.config), config: c.config, best: c.bestCategory, score: c.bestScore,
+        sides: (c.categories as any[]).map((k) => ({ ...sideOf(k), direction: buys.has(k.category) ? "buy" : "sell" })),
+      })),
+    };
+  }, { concurrency: SWEEP_LANES });
+  return { rows, asked: (spec.list as any[]).length };
+};
+
 // ── A saved chart's state (Charts › My Charts): lib/savedChart buildSavedChart, which lays out the panes as a view
 // does, reads each indicator by Open in Charts' rule and puts it on the price pane by the hand-off's apply. Not a
 // backtest: it is here because those are the page's own modules, and this is the thread that runs them. Nothing is
@@ -294,5 +396,8 @@ export const RESEARCH: Record<string, ResearchRun> = {
   "research-slow-stoch": slowStoch,
   "research-tva": tva,
   "research-dual-ma": dualMa,
+  "research-harsi": harsi,
+  "research-zscore": zscore,
+  "research-momentum": momentum,
   "research-chart-state": chartState,
 };

@@ -19,11 +19,11 @@ keeps its state there.
   fundamentals, macro, the Book and the lists, the alert section, the data's health (`mcp-tools-sweep-plan.md` §2).
 - **Save** what has a route: alerts, nightly scans, lists, Daily Ranks lists, tags, classifications, chart notes,
   Book snapshots, Scanner templates, ranking templates, the Setups log (§3 there), and a chart built to open.
-- **Run** a page's own computation where it lives in the browser: seven Research pages so far, their Optimize
-  mode (`research_optimize` on MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA and Dual MA;
-  `research_pages` lists the pages and each one's settings), the pages outside Research the same way (`run_page` on
-  Pair Rank and its validation, Correlation's three tabs and Analogs; `page_runs` lists the runs and each one's
-  settings), and one Nightly Screen now (`run_screen`).
+- **Run** a page's own computation where it lives in the browser: ten Research pages so far, their Optimize
+  mode (`research_optimize` on MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI,
+  Z-Score and Momentum; `research_pages` lists the pages and each one's settings), the pages outside Research the
+  same way (`run_page` on Pair Rank and its validation, Correlation's three tabs and Analogs; `page_runs` lists the
+  runs and each one's settings), and one Nightly Screen now (`run_screen`).
 
 Both examples work: `research_optimize` with `page: macross` and `settings: { ma_types: "EMA" }`, and `save_chart` with `heikin_ashi: true` and
 `indicators: ["sma(200)", "sma(50)"]`, which leaves the chart in Charts' My Charts menu.
@@ -131,10 +131,10 @@ of job (a move first), not the MA Cross kind.
 | Slow Stochastic | `slowStochEngine`, `slowStochSweep` | Done. Load and sweep were modules: no move. |
 | TVA | `tvaEngine`, `tvaSweep` | Done. Load and sweep were modules: no move. |
 | Dual MA | `dualMaEngine`, `dualMaSweep` | Done. The per-name run was inline in the page: moved (`runDualMaItem`). |
-| HARSI | `harsiEngine`, the HARSI worker | Next. The sweep's kernel is written inside the worker file and the grids inside the page: both move first. |
-| Z-Score | `zscoreEngine`, `zscoreSweep` | Next. The per-name run is inline in the page (about 130 lines): moves first. |
-| Momentum | `momentumEngine`, `momentumSweep` | Next. The per-name run is inline in the page (about 135 lines): moves first. |
-| Combo | `comboEngine`, `comboSweep` | The per-name run is inline in the page (about 155 lines): moves first. |
+| HARSI | `harsiEngine`, `harsiSweep` | Done. The sweep's kernel was inside the worker file and the grids inside the page: both moved (`runHarsiSweep`, `harsiDefaults`). |
+| Z-Score | `zscoreEngine`, `zscoreSweep` | Done. The per-name run was inline in the page: moved (`runZscoreItem`). |
+| Momentum | `momentumEngine`, `momentumSweep` | Done. The per-name run was inline in the page: moved (`runMomentumItem`). |
+| Combo | `comboEngine`, `comboSweep` | Next. The per-name run is inline in the page (about 155 lines): moves first. |
 | MA Slope | `maSlopeSweep` | Not read yet. |
 | Range | `rangeEngine`, the range worker | Not read yet. |
 | Pair Optimizer | `pairSweep` | Not read yet. |
@@ -240,8 +240,8 @@ They are the connector's (`mcp-connector.md`) and they are why the numbers can b
 1. **Step 0**, the inventory and its test. Done.
 2. **A1**, `save_chart` and its two companions. Done (the chart; §4 says what of A1 is left).
 3. **B2 with the next page**: the generic research tools, starting with ROC. Done.
-4. **B1**, the other optimizers, in the order step 0 gives (by use). Under way: ROC, Slow Stochastic, TVA and Dual
-   MA are done (the table in §4 says what each of the rest needs).
+4. **B1**, the other optimizers, in the order step 0 gives (by use). Under way: ROC, Slow Stochastic, TVA, Dual
+   MA, HARSI, Z-Score and Momentum are done (the table in §4 says what each of the rest needs).
 5. **B4 and A3** together, page by page: Screen, and saving it as a nightly screen.
 6. **B3**, Evaluate on the pages `condition_history` can't answer.
 7. **B5**, widening.
@@ -271,7 +271,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 235: 74 covered, 69 partly, 78 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 235: 77 covered, 69 partly, 75 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
 | Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
 | Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
@@ -491,7 +491,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Evaluate | ☐ B3 |
 |  | Screen | ◐ `run_screen`; the rest: B4 |
 |  | Its nightly screen (`slow-stoch-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
-| **HARSI** `/harsi-optimizer` | Optimize | ☐ B1 |
+| **HARSI** `/harsi-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ☐ B3 |
 |  | Screen | ◐ `run_screen`; the rest: B4 |
 |  | Its nightly screen (`harsi-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
@@ -509,10 +509,10 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Screen | ◐ `run_screen`; the rest: B4 |
 |  | Its nightly screen (`signal-scanner`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 |  | Save a scanner preset | ☐ A2 |
-| **Z-Score** `/z-optimizer` | Optimize | ☐ B1 |
+| **Z-Score** `/z-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ☐ B3 |
 |  | Its nightly screen (`zscore-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
-| **Momentum** `/momentum` | Optimize | ☐ B1 |
+| **Momentum** `/momentum` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ☐ B3 |
 |  | Screen | ◐ `run_screen`; the rest: B4 |
 |  | Its nightly screen (`momentum-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |

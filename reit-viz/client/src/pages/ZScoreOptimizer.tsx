@@ -69,15 +69,15 @@ import {
   runZscoreSweep,
   type TransformKind,
   type WindowResult,
-  type ZscoreSweepPayload,
 } from "@/lib/zscoreSweep";
 import { createSweepPool } from "@/lib/sweepPool";
+import { ZSCORE_DEFAULTS, zFreqKey } from "@/lib/zscoreDefaults";
 import { Hinted, HintExplainer } from "@/components/Hinted";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import "@/lib/hints/zscoreOptimizer";
 import { Z_COL, Z_PLOT_ROW, Z_EXPORT_CSV, Z_MODE_UNIVERSE } from "@/lib/hints/zscoreOptimizer";
 import type { Hint } from "@/lib/hints/types";
-import { evalZScreenTicker, priceOnlyZSeries, metricSign, DATE_PRESETS, DEFAULT_PRESET, createDateRangeFromPreset, createDefaultDateRange, firingPass, type FiringMode, type ScreenCfg, type ZScreenSettings } from "@/lib/zscoreEngine";
+import { evalZScreenTicker, priceOnlyZSeries, runZscoreItem, metricSign, DATE_PRESETS, DEFAULT_PRESET, createDateRangeFromPreset, firingPass, type FiringMode, type ScreenCfg, type ZScreenSettings, type ZOptimizeSettings } from "@/lib/zscoreEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { alertRange, alertPresetKey } from "@/lib/alerts";
 import { fixedNoNegZero } from "@/lib/dataService";
@@ -282,11 +282,11 @@ interface TickerResult {
 
 export default function ZScoreOptimizer() {
   const [allTickers, setAllTickers] = useState<TickerMeta[]>([]);
-  const [selectedMetric, setSelectedMetric] = useState("P/FFO LTM");
+  const [selectedMetric, setSelectedMetric] = useState(ZSCORE_DEFAULTS.selectedMetric);
   // Optional source pre-transform applied before the rolling z-score. "fracdiff"
   // fractionally-differences the metric (co-sweeping CANDIDATE_D in the sweep;
   // a single evalFracDiffD in Evaluate).
-  const [transform, setTransform] = useState<TransformKind>("none");
+  const [transform, setTransform] = useState<TransformKind>(ZSCORE_DEFAULTS.transform);
   const [evalFracDiffD, setEvalFracDiffD] = useState(0.4);
   const [selectedTicker, setSelectedTicker] = useState("");
   const [mode, setMode] = useState<string>("single");
@@ -297,15 +297,15 @@ export default function ZScoreOptimizer() {
   const { baskets } = useBaskets();
   const [pairTickerA, setPairTickerA] = useState("");
   const [pairTickerB, setPairTickerB] = useState("");
-  const [buyThreshold, setBuyThreshold] = useState(-2);
-  const [sellThreshold, setSellThreshold] = useState(2);
-  const [returnMode, setReturnMode] = useState<"threshold" | "band">("threshold");
-  const [signalType, setSignalType] = useState<"breakout" | "reversion" | "both">("breakout");
-  const [targetReturn, setTargetReturn] = useState(0.05);
-  const [bandMin, setBandMin] = useState(0.05);
-  const [bandMax, setBandMax] = useState(0.1);
-  const [datePreset, setDatePreset] = useState("10y");
-  const [dateRange, setDateRange] = useState(() => createDefaultDateRange());
+  const [buyThreshold, setBuyThreshold] = useState(ZSCORE_DEFAULTS.buyThreshold);
+  const [sellThreshold, setSellThreshold] = useState(ZSCORE_DEFAULTS.sellThreshold);
+  const [returnMode, setReturnMode] = useState<"threshold" | "band">(ZSCORE_DEFAULTS.returnMode);
+  const [signalType, setSignalType] = useState<"breakout" | "reversion" | "both">(ZSCORE_DEFAULTS.signalType);
+  const [targetReturn, setTargetReturn] = useState(ZSCORE_DEFAULTS.targetReturn);
+  const [bandMin, setBandMin] = useState(ZSCORE_DEFAULTS.bandMin);
+  const [bandMax, setBandMax] = useState(ZSCORE_DEFAULTS.bandMax);
+  const [datePreset, setDatePreset] = useState(ZSCORE_DEFAULTS.datePreset);
+  const [dateRange, setDateRange] = useState(() => createDateRangeFromPreset(ZSCORE_DEFAULTS.datePreset));
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState({ current: 0, total: 0 });
   const { results, setResults, persistResults, persistedSnapshot } = useRunResultsState<TickerResult>("zscore:results", (r) => slimOptimizerRows(r as any[], { maxConfigs: 24 }) as TickerResult[]);
@@ -378,10 +378,10 @@ export default function ZScoreOptimizer() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [classFilter.isGlobal]);
   const pairComboPicker = usePairComboPicker(allTickers, mode === "pairCombo", "zs-pc");
-  const { frequency, setFrequency, frequencyUI } = useFrequency("zs", "daily", running,
+  const { frequency, setFrequency, frequencyUI } = useFrequency("zs", ZSCORE_DEFAULTS.frequency, running,
     // Pair modes run on daily bars only (the engine forces it) — offer only what runs.
     mode === "pair" || mode === "pairCombo" ? ["daily"] : undefined);
-  const freqKey = frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
+  const freqKey = zFreqKey(frequency);
 
   // Default pseudo-metrics on top of the metric picker — availability-probed
   // against the universe so a data-less default isn't offered.
@@ -445,136 +445,18 @@ export default function ZScoreOptimizer() {
     let completed = 0;
     const flush = () => setResults(slots.filter((r): r is TickerResult => r != null));
 
+    // The page's state the run reads (lib/zscoreEngine ZOptimizeSettings); each name's run is runZscoreItem.
+    const runSettings: ZOptimizeSettings = {
+      mode, pairTickerA, pairTickerB, selectedMetric, dateRange, freqKey, frequency: frequency as string,
+      buyThreshold, sellThreshold, targetReturn, band, signalType, transform,
+    };
     const runItem = async (si: number) => {
-      const item = tickerList[si];
       try {
-        let allIndices: number[];
-        let metricVals: number[];
-        let priceVals: number[];
-        let alignedDates: string[];
-        const own = mode === "pair" || mode === "pairCombo" || basketObj ? null : await priceOnlyZSeries(item.ticker, selectedMetric, dateRange).catch(() => null);
-
-        if (mode === "pair" || mode === "pairCombo") {
-          const legA = mode === "pairCombo" ? item.pairA! : pairTickerA;
-          const legB = mode === "pairCombo" ? item.pairB! : pairTickerB;
-          const ratio = await getYahooPairsRatio(legA, legB, globalDates);
-          if (!ratio || ratio.indices.length < 50) return;
-          allIndices = ratio.indices.slice();
-          priceVals = ratio.prices.slice();
-          metricVals = ratio.prices.slice();
-          alignedDates = allIndices.map((z: number) => globalDates[z] || "");
-        } else if (basketObj) {
-          const ohlc = await getBasketOhlc(basketObj, dateRange);
-          if (!ohlc || ohlc.closes.length < 252) return;
-          const dmap = new Map<string, number>();
-          for (let i = 0; i < globalDates.length; i++) dmap.set(globalDates[i], i);
-          allIndices = [];
-          priceVals = [];
-          for (let i = 0; i < ohlc.priceDates.length; i++) {
-            const gi = dmap.get(ohlc.priceDates[i]) ?? -1;
-            if (gi >= 0) { allIndices.push(gi); priceVals.push(ohlc.closes[i]); }
-          }
-          metricVals = priceVals.slice();
-          alignedDates = allIndices.map((i) => globalDates[i] || "");
-          if (allIndices.length < 50) return;
-        } else if (own) {
-          allIndices = own.indices;
-          metricVals = own.metricVals;
-          priceVals = own.priceVals;
-          alignedDates = own.dates;
-        } else {
-          const raw = await getTickerSlim(item.ticker, [selectedMetric]);
-          const mult = metricMultiplier(selectedMetric);
-          const sign = metricSign(selectedMetric);
-          const metricPairs = raw[selectedMetric];
-          if (!metricPairs || metricPairs.length === 0) return;
-          const metricMap = new Map<number, number>();
-          for (const [idx, val] of metricPairs as [number, number][]) metricMap.set(idx, val * mult * sign);
-          const ohlcRaw = await fetchTickerOHLCV(item.ticker);
-          const ohlc = sliceDateRange(ohlcRaw, dateRange);
-          if (!ohlc || ohlc.adjCloses.length < 252) return;
-          const ohlcDates = ohlc.dates.slice(0, ohlc.adjCloses.length);
-          const dmap = new Map<string, number>();
-          for (let i = 0; i < globalDates.length; i++) dmap.set(globalDates[i], i);
-          allIndices = [];
-          metricVals = [];
-          priceVals = [];
-          for (let i = 0; i < ohlc.adjCloses.length; i++) {
-            const gi = dmap.get(ohlcDates[i]);
-            if (gi != null && gi >= 0 && metricMap.has(gi)) {
-              allIndices.push(gi);
-              metricVals.push(metricMap.get(gi)!);
-              priceVals.push(ohlc.adjCloses[i]);
-            }
-          }
-          if (allIndices.length < 50) return;
-          alignedDates = allIndices.map((i) => globalDates[i] || "");
-        }
-
-        const effFreq = mode === "pair" || mode === "pairCombo" ? "daily" : freqKey;
-        const resampled = resampleWeekly({ dates: alignedDates, closes: priceVals, adjCloses: priceVals }, effFreq);
-
-        let metricSeries: number[];
-        let priceSeries: number[];
-        const effFrequency = mode === "pair" || mode === "pairCombo" ? "daily" : frequency;
-        if (effFreq === "weekly" || effFreq === "monthly") {
-          metricSeries = resampled.dailyIndexMap.map((c: number) => metricVals[c]);
-          priceSeries = resampled.adjCloses;
-        } else if (effFrequency.endsWith("_on_daily") || effFrequency === "monthly_on_daily") {
-          const wk = weeklyDownsamplePrices(metricVals, alignedDates, effFrequency === "monthly_on_daily" ? "monthly" : undefined);
-          metricSeries = expandWeeklyToDaily(wk.prices, wk.weekIndex, metricVals.length).map((w) => (Number.isNaN(w) ? metricVals[0] : w));
-          priceSeries = priceVals;
-        } else {
-          metricSeries = metricVals;
-          priceSeries = priceVals;
-        }
-
-        const minBars = effFreq === "weekly" ? 52 : effFreq === "monthly" ? 24 : 252;
-        if (metricSeries.length < minBars) return;
-        const weeklyCloses = effFreq === "weekly" || effFreq === "monthly" ? priceVals : undefined;
-        const weeklyResult = effFreq === "weekly" || effFreq === "monthly" ? resampled : undefined;
-
-        const payload: ZscoreSweepPayload = { metricSeries, priceSeries, buyThreshold, sellThreshold, targetReturn, band, signalType, weeklyCloses, weeklyResult, transform };
-        const windowResults = (await sweepPool.run<WindowResult[]>(
-          { type: "run", payload },
-          () => runZscoreSweep(payload),
-        )) ?? [];
-        if (windowResults.length === 0) return;
-
-        const best = windowResults.reduce((a, b) => (a.compositeScore > b.compositeScore ? a : b));
-        // Drop per-bar profiles for non-best windows to keep persisted state small.
-        for (const wr of windowResults) {
-          if (wr.window !== best.window) {
-            wr.buyProfiles = undefined;
-            wr.sellProfiles = undefined;
-            wr.buyRevProfiles = undefined;
-            wr.sellRevProfiles = undefined;
-          }
-        }
-
-        const ctxDates = alignedDates;
-        const priceContext: PriceContext = {
-          prices: priceVals,
-          highs: priceVals.slice(),
-          lows: priceVals.slice(),
-          volumes: null,
-          dates: ctxDates,
-          globalIndices: allIndices.slice(),
-          benchmarkPrices: null,
-          mode: mode === "pair" || mode === "pairCombo" ? "pair" : "single",
-          pairLegA: mode === "pairCombo" ? item.pairA : mode === "pair" ? pairTickerA : undefined,
-          pairLegB: mode === "pairCombo" ? item.pairB : mode === "pair" ? pairTickerB : undefined,
-        };
-
-        slots[si] = {
-          ticker: item.ticker,
-          name: item.name,
-          results: windowResults,
-          bestWindow: best.window,
-          bestD: best.d,
-          bestScore: best.compositeScore,
-          priceContext,
-        };
+        const row = await runZscoreItem(tickerList[si], runSettings, {
+          globalDates, basketObj,
+          sweep: (payload) => sweepPool.run<WindowResult[]>({ type: "run", payload }, () => runZscoreSweep(payload)),
+        });
+        if (row) slots[si] = row;
       } catch {} finally {
         completed++;
         setProgress({ current: completed, total: tickerList.length });
