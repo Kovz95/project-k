@@ -589,6 +589,10 @@ In-App Channels' rules on `alert_inbox`, the queue on `alert_monitoring`, the Pr
     are one more run on `run_page`, `spread_technicals`: the spread with its RSI, MACD, Bollinger Bands and moving
     averages, the newest reading of each and with `bars` the newest points. The tab's choices moved as they stood into
     `lib/spreadTaChoices.ts`, its indicators into `lib/spreadTechnicals.ts`.
+20. **The Short Interest page's verdict backtest** (2026-12-26): the list hadn't named it. A name's Backtest button on
+    the page opens the same kernel as Ratings' (17), on short interest: one more run on `run_page`, `si_verdict`, with
+    the page's source switch (the workbook's or FINRA's). The modal's monthly preset and run moved as they stood into
+    `lib/siVerdict.ts`, its loading into `lib/siVerdictLoad.ts`. The page's nightly screen is not part of it (A3).
 
 ## 5. Rules that stay
 
@@ -641,7 +645,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 242: 177 covered, 19 partly, 32 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 243: 178 covered, 19 partly, 32 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 34 covered, 0 partly, 6 to build, 9 off, 0 need none |
 | Server routes | 272: 178 covered, 0 partly, 33 to build, 41 off, 20 need none |
 | Alert section actions | 133: 70 covered, 0 partly, 14 to build, 47 off, 2 need none |
@@ -833,6 +837,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | The loved / unloved quadrants: a name's Buy% states and what followed each (its Backtest) | ✅ `run_page`, `page_runs` |
 |  | Its nightly screen (`ratings`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 | **Short Interest** `/short-interest` | Short interest and its history | ✅ `short_interest` |
+|  | A name's verdict backtest: short interest high or low, rising or falling, and what followed each (its Backtest) | ✅ `run_page`, `page_runs` |
 |  | Refresh the FINRA data now | ☐ A4 |
 |  | Its nightly screen (`short-interest`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 

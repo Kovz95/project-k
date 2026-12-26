@@ -182,6 +182,15 @@ const RATINGS_OF = (t: string, n: number) => {
   const sell = Array.from({ length: n }, (_, i) => Math.max(0, Math.round(1 + 1.5 * Math.sin(i / 45))));
   return { "Buy Ratings": buy, "Hold Ratings": hold, "Sell Ratings": sell };
 };
+/** The Short Interest backtest: each name's short interest (on only while its test runs, `g.__si`), the workbook's every
+ *  day bar one in 89, FINRA's held from one report to the next (a report every ten days, the first 30 days before its
+ *  first). It swings slowly between little and much, so it visits high and low, rising and falling. */
+const SI_OF = (t: string, n: number) => {
+  const k = t.charCodeAt(1) % 5;
+  const si = Array.from({ length: n }, (_, i) => (i % 89 === 40 ? null : +(5 + 3.5 * Math.sin(i / (60 + 11 * k) + k) + 0.6 * Math.sin(i / 17)).toFixed(3)));
+  const finra = Array.from({ length: n }, (_, i) => (i < 30 ? null : +(4 + 3 * Math.cos((i - (i % 10)) / (75 + 7 * k))).toFixed(3)));
+  return { "Short Interest%": si, "Short Interest% (FINRA)": finra };
+};
 /** Names off the workbook the hub holds (Sigma Snapshot's custom names and a list's outsiders). */
 const off: Record<string, number[]> = { OFF1: walk(0.0003), OFF2: walk(-0.0002, 700) };
 /** POSTs that only read: the batch of a metric's series, the bulk bars, the live quotes. */
@@ -282,7 +291,8 @@ g.fetch = async (u: any, init?: RequestInit) => {
     const rerate = Object.fromEntries(Object.entries(RANK_SERIES).map(([m, f]) => [m, f(t)]));
     const { ffo1, ffo2 } = FFO(t);
     const analysts = g.__ratings && t !== "FLAT" ? RATINGS_OF(t, c.length) : {};
-    return json({ dates: axis.slice(-c.length), metrics: { ...analysts, close: c, Close: c, Open: c, High: c.map((v) => v * 1.01), Low: c.map((v) => v * 0.99), Volume: c.map(() => 1e6), "P/FFO (FY1)": pfo[t].slice(-c.length), ...rerate, "FFO FY1": ffo1, "FFO FY2": ffo2, "FY2 FFO Growth": GROWTH(t, c.length), ...(GUIDE[t] ?? {}), ...(g.__drivers ? DRIVE[t] ?? {} : {}) } });
+    const shorts = g.__si && t !== "FLAT" ? SI_OF(t, c.length) : {};
+    return json({ dates: axis.slice(-c.length), metrics: { ...analysts, ...shorts, close: c, Close: c, Open: c, High: c.map((v) => v * 1.01), Low: c.map((v) => v * 0.99), Volume: c.map(() => 1e6), "P/FFO (FY1)": pfo[t].slice(-c.length), ...rerate, "FFO FY1": ffo1, "FFO FY2": ffo2, "FY2 FFO Growth": GROWTH(t, c.length), ...(GUIDE[t] ?? {}), ...(g.__drivers ? DRIVE[t] ?? {} : {}) } });
   }
   return json({ error: "not stubbed" }, 404);
 };
@@ -2706,4 +2716,92 @@ test("research-spread-technicals: the curve spread's averages, Bollinger, MACD a
   assert.match(tab, /const ind = useMemo\(\(\) => spreadIndicators\(pts\), \[pts\]\);/);
   assert.match(tab, /useState\(SPREAD_TA_DEFAULTS\.spread\)/);
   assert.doesNotMatch(tab, /const SPREADS = |const LONG_PERIODS|const MA_FN|computeBollingerBands|@\/lib\/engine\/charts/);
+});
+
+// ── Short Interest › Backtest: the modal's own code (lib/siVerdictLoad, lib/siVerdict) ──
+
+test("research-si-verdict: one name's short-interest states and what followed each, by the Short Interest backtest's own code", async () => {
+  const [SV, SL, SB, FS, DS, { PAGE_RUNS }] = await Promise.all([
+    import("@/lib/siVerdict"), import("@/lib/siVerdictLoad"), import("@/lib/siBacktest"), import("@/lib/forwardStatsColumns"), import("@/lib/dataService"), import("../server/alerts/pageRuns"),
+  ]);
+  const run = PAGE_RUNS["research-si-verdict"] as (s: any) => Promise<any>;
+  const six = (v: number | null) => (v == null ? null : +v.toPrecision(6));
+  const STATES = ["high-rising", "high-falling", "low-rising", "low-falling", "mid"] as const;
+  // The names' records with their short interest: an earlier test's records (loaded without it) are dropped first.
+  g.__si = true; DS.clearTickerDataCache();
+  try {
+    // As the modal opens: the workbook's short interest, daily bars and its preset.
+    const open = await run({ ticker: "up1" });
+    const data = await SL.loadSiVerdictData("UP1", "Short Interest%");
+    const own = SV.siVerdictBacktest(data, SB.DEFAULT_SI_BT, "daily")!;
+    assert.ok(own, "a result to compare");
+    assert.deepEqual(open.settings, { source: "workbook", series: "Short Interest%", bars: "daily", pctile_window: "756d", hi_pctile: 70, lo_pctile: 30, trend: "21d", deadband_pp: 0.1, step: "5d", horizons: ["21d", "63d", "126d"], horizon: "63d", min_samples: 8 });
+    assert.equal(open.ticker, "UP1");
+    // The series as stored, without the days it has no value.
+    const raw = SI_OF("UP1", series.UP1.length)["Short Interest%"], days = axis.slice(-series.UP1.length);
+    assert.deepEqual(data.si.map((p) => [p.time, p.value]), days.flatMap((d, i) => (raw[i] == null ? [] : [[d, raw[i]]])));
+    assert.equal(open.si_dates, data.si.length);
+    // The run is the modal's numbers.
+    assert.equal(open.sampled, own.sampled);
+    assert.deepEqual(open.states.map((x: any) => [x.state, x.dates_in_state]), STATES.map((st) => [SB.SI_STATE_LABELS[st].label, own.counts[st]]));
+    assert.deepEqual(open.states.map((x: any) => x.state), ["High & rising", "High & falling", "Low & rising", "Low & falling", "Mid / flat"]);
+    assert.ok(open.states.filter((x: any) => x.dates_in_state > 0).length >= 4, "the history visits most states");
+    for (const [i, st] of STATES.entries()) for (const h of SB.DEFAULT_SI_BT.horizons) {
+      const x = own.states[st][h], b = own.baseline[h];
+      assert.deepEqual(open.states[i].fwd[`${h}d`], x ? { median_pct: six(x.median), ...(b ? { vs_all_pp: six(x.median - b.median) } : {}), pct_up: six(x.hitRate), t: six(x.tStat) } : null, `${st} ${h}d`);
+    }
+    assert.deepEqual(open.all_dates["21d"], own.baseline[21] ? { median_pct: six(own.baseline[21].median), pct_up: six(own.baseline[21].hitRate) } : null);
+    assert.deepEqual(open.si_follow["126d"], own.deltaFollowCorr[126] ? { r: six(own.deltaFollowCorr[126].r), n: own.deltaFollowCorr[126].n } : null);
+    assert.deepEqual(open.verdict.side, own.verdict.side === "NONE" ? "NO EDGE" : own.verdict.side);
+    if (own.verdict.stats) assert.equal(open.verdict.n, own.verdict.stats.n);
+    assert.deepEqual(open.today, own.today && { state: SB.SI_STATE_LABELS[own.today.state].label, thesis: SB.SI_STATE_LABELS[own.today.state].thesis, si_pct: six(own.today.si), pctile: six(own.today.pctile), trend_pp: six(own.today.trend) });
+    assert.equal(open.states.filter((x: any) => x.today).length, own.today ? 1 : 0);
+    assert.equal(open.samples, undefined, "no samples unless asked");
+
+    // FINRA's short interest (the page's source switch), the boxes it lets you change and the samples (the modal's CSV).
+    const finra = await run({ ticker: "UP1", source: "finra", hi_pctile: 80, lo_pctile: 20, trend: 42, deadband: 0.3, step: 10, horizon: 21, samples: 5 });
+    const fData = await SL.loadSiVerdictData("UP1", "Short Interest% (FINRA)");
+    const ownF = SV.siVerdictBacktest(fData, { ...SB.DEFAULT_SI_BT, hiPctile: 80, loPctile: 20, trendLookback: 42, deadband: 0.3, stepDays: 10, primaryHorizon: 21 }, "daily");
+    assert.deepEqual([finra.settings.source, finra.settings.series, finra.si_dates], ["finra", "Short Interest% (FINRA)", fData.si.length]);
+    assert.deepEqual([fData.si.length, fData.si[0].time], [series.UP1.length - 30, days[30]], "FINRA's series, from its first report");
+    assert.ok(ownF, "FINRA's history has a result");
+    if (ownF) {
+      assert.deepEqual([finra.sampled, finra.verdict.horizon, finra.settings.trend, finra.settings.step], [ownF.sampled, "21d", "42d", "10d"]);
+      assert.deepEqual(finra.states.map((x: any) => x.dates_in_state), STATES.map((st) => ownF.counts[st]));
+      assert.deepEqual(finra.samples.map((x: any) => [x.date, x.si_pct, x.fwd["21d"]]), ownF.samples.slice(-5).map((x) => [x.date, six(x.si), six(x.fwd[21])]));
+      assert.equal(finra.earlier_samples, ownF.samples.length - 5);
+    } else assert.equal(finra.result, null);
+    // Monthly bars with their own preset.
+    const monthly = await run({ ticker: "UP1", bars: "monthly" });
+    const ownMonthly = SV.siVerdictBacktest(data, SV.MONTHLY_SI_BT, "monthly");
+    assert.deepEqual(monthly.settings.horizons, ["1mo", "3mo", "6mo"]);
+    assert.deepEqual(monthly.settings.horizons, SV.MONTHLY_SI_BT.horizons.map((h) => FS.barHorizon(h, "monthly")));
+    assert.ok(ownMonthly, "the monthly bars have a result");
+    if (ownMonthly) assert.deepEqual([monthly.sampled, monthly.states.map((x: any) => x.dates_in_state)], [ownMonthly.sampled, STATES.map((st) => ownMonthly.counts[st])]);
+    else assert.equal(monthly.result, null);
+
+    // Too short a history, and a name with no short interest: the modal's "Not enough" note.
+    for (const t of ["SHORT", "FLAT"]) {
+      const r = await run({ ticker: t });
+      assert.deepEqual([r.result, r.note], [null, "Not enough shared SI/price history for these parameters."], t);
+    }
+    // Refusals: not a workbook name, settings the modal doesn't take.
+    await assert.rejects(run({}), /ticker: the workbook name/);
+    await assert.rejects(run({ ticker: "ZZZ" }), /ZZZ is not a workbook name/);
+    await assert.rejects(run({ ticker: "UP1", source: "ortex" }), /source is workbook or finra/);
+    await assert.rejects(run({ ticker: "UP1", bars: "weekly" }), /bars is daily or monthly/);
+    await assert.rejects(run({ ticker: "UP1", lo_pctile: 0 }), /lo_pctile is a number of at least 1/);
+    await assert.rejects(run({ ticker: "UP1", step: 0 }), /step is a whole number of at least 1/);
+    await assert.rejects(run({ ticker: "UP1", horizon: 50 }), /horizon is one of 21, 63, 126 \(daily bars\)/);
+    await assert.rejects(run({ ticker: "UP1", bars: "monthly", horizon: 63 }), /horizon is one of 1, 3, 6 \(monthly bars\)/);
+  } finally {
+    g.__si = false; DS.clearTickerDataCache();
+  }
+
+  // The modal calls the modules its code moved into, and no longer writes it.
+  const modal = fs.readFileSync("client/src/components/SIBacktestModal.tsx", "utf8");
+  assert.match(modal, /from "@\/lib\/siVerdict"/);
+  assert.match(modal, /loadSiVerdictData\(ticker, metric\)/);
+  assert.match(modal, /return siVerdictBacktest\(data, params, barMode\);/);
+  assert.doesNotMatch(modal, /const MONTHLY_SI_BT|runSIVerdictBacktest|getMetricSeries|downsampleSeries/);
 });

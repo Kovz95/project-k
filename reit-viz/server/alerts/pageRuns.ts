@@ -2884,6 +2884,83 @@ const ratingsVerdict: ResearchRun = async (spec) => {
   };
 };
 
+// ── Short Interest › Backtest: the Short Interest page's verdict backtest on one name (components/SIBacktestModal's own
+// code: lib/siVerdictLoad, then lib/siVerdict on lib/siBacktest's kernel). Short interest (the workbook's, or FINRA's) on
+// each sampled date sorted into high / low × rising / falling against its own history, what the price did after each,
+// the verdict at the chosen horizon and today's state. The modal's settings: its bars and the boxes it lets you change.
+const siVerdict: ResearchRun = async (spec) => {
+  const [SV, SL, SB, FS, DS, SS] = await Promise.all([
+    import("@/lib/siVerdict"), import("@/lib/siVerdictLoad"), import("@/lib/siBacktest"), import("@/lib/forwardStatsColumns"), import("@/lib/dataService"),
+    import("@shared/shortInterestSources"),
+  ]);
+  const ticker = upper(spec.ticker);
+  if (!ticker) throw new Error("ticker: the workbook name to backtest");
+  const row = (await DS.getTickers()).find((t) => String(t.ticker).toUpperCase() === ticker);
+  if (!row) throw new Error(`${ticker} is not a workbook name: the backtest reads the workbook's short-interest series`);
+  const source = String(spec.source ?? "workbook");
+  if (!SS.isSiSource(source)) throw new Error(`source is ${Object.keys(SS.SI_SOURCES).join(" or ")}`);
+  const metric = SS.SI_SOURCES[source].level;
+  const bars = String(spec.bars ?? "daily");
+  if (bars !== "daily" && bars !== "monthly") throw new Error("bars is daily or monthly");
+  const preset = bars === "monthly" ? SV.MONTHLY_SI_BT : SB.DEFAULT_SI_BT;
+  // Each box as the modal takes it: a finite number at least its floor (whole bars for the bar counts).
+  const box = (v: unknown, key: "hiPctile" | "loPctile" | "trendLookback" | "deadband" | "stepDays", what: string, min: number, whole: boolean): number => {
+    if (v == null) return preset[key];
+    const n = Number(v);
+    if (!Number.isFinite(n) || n < min || (whole && !Number.isInteger(n))) throw new Error(`${what} is ${whole ? "a whole number" : "a number"} of at least ${min}`);
+    return n;
+  };
+  const params = {
+    ...preset,
+    hiPctile: box(spec.hi_pctile, "hiPctile", "hi_pctile", 50, false), loPctile: box(spec.lo_pctile, "loPctile", "lo_pctile", 1, false),
+    trendLookback: box(spec.trend, "trendLookback", "trend", 1, true), deadband: box(spec.deadband, "deadband", "deadband", 0, false),
+    stepDays: box(spec.step, "stepDays", "step", 1, true),
+    primaryHorizon: spec.horizon == null ? preset.primaryHorizon : Number(spec.horizon),
+  };
+  if (!preset.horizons.includes(params.primaryHorizon)) throw new Error(`horizon is one of ${preset.horizons.join(", ")} (${bars} bars)`);
+  const hl = (n: number) => FS.barHorizon(n, bars);
+  const settings = {
+    source, series: metric, bars, pctile_window: hl(params.pctileWindow), hi_pctile: params.hiPctile, lo_pctile: params.loPctile, trend: hl(params.trendLookback),
+    deadband_pp: params.deadband, step: hl(params.stepDays), horizons: params.horizons.map(hl), horizon: hl(params.primaryHorizon), min_samples: params.minN,
+  };
+  const data = await SL.loadSiVerdictData(row.ticker, metric);
+  const result = SV.siVerdictBacktest(data, params, bars);
+  const head = { ticker: row.ticker, name: row.name ?? row.ticker, settings, si_dates: data.si.length };
+  if (!result) return { ...head, result: null, note: "Not enough shared SI/price history for these parameters." };
+  const label = (st: keyof typeof SB.SI_STATE_LABELS) => SB.SI_STATE_LABELS[st].label;
+  const byH = <T,>(f: (h: number) => T) => Object.fromEntries(params.horizons.map((h) => [hl(h), f(h)]));
+  const v = result.verdict;
+  const samples = Math.max(0, Math.min(5000, Math.floor(Number(spec.samples ?? 0)) || 0));
+  return {
+    ...head,
+    verdict: {
+      side: v.side === "NONE" ? "NO EDGE" : v.side, horizon: hl(params.primaryHorizon),
+      ...(v.stats ? { median_pct: six(v.stats.median), pct_up: six(v.stats.hitRate), n: v.stats.n } : { note: "too few historical samples of this state to judge" }),
+    },
+    today: result.today ? {
+      state: label(result.today.state), thesis: SB.SI_STATE_LABELS[result.today.state].thesis,
+      si_pct: six(result.today.si), pctile: six(result.today.pctile), trend_pp: six(result.today.trend),
+    } : null,
+    sampled: result.sampled,
+    states: SB.SI_STATES.map((st) => ({
+      state: label(st), thesis: SB.SI_STATE_LABELS[st].thesis, dates_in_state: result.counts[st], ...(st === result.today?.state ? { today: true } : {}),
+      fwd: byH((h) => {
+        const x = result.states[st][h], b = result.baseline[h];
+        return x ? { median_pct: six(x.median), ...(b ? { vs_all_pp: six(x.median - b.median) } : {}), pct_up: six(x.hitRate), t: six(x.tStat) } : null;
+      }),
+    })),
+    all_dates: byH((h) => { const b = result.baseline[h]; return b ? { median_pct: six(b.median), pct_up: six(b.hitRate) } : null; }),
+    si_follow: byH((h) => { const c = result.deltaFollowCorr[h]; return c ? { r: six(c.r), n: c.n } : null; }),
+    ...(samples ? {
+      samples: result.samples.slice(-samples).map((x) => ({
+        date: x.date, state: label(x.state), si_pct: six(x.si), pctile: six(x.pctile), trend_pp: six(x.trend), fwd: byH((h) => six(x.fwd[h])),
+      })),
+      ...(result.samples.length > samples ? { earlier_samples: result.samples.length - samples } : {}),
+    } : {}),
+    note: "Walk-forward: each sample's state reads only trailing data (short interest's percentile against its prior history, and its change over the trend window), sampled every step; forward returns are log-% of the close, and the t-stats allow for the overlap of adjacent samples' windows (Newey-West). si_follow is the correlation of the trailing change in short interest with the return after it. A record on past dates, not a forecast.",
+  };
+};
+
 // ── Yield Correlation › Spread TA: the tab's own indicators (lib/spreadTechnicals) on the route's spread ──
 
 const spreadTechnicals: ResearchRun = async (spec) => {
@@ -2967,4 +3044,5 @@ export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-chart-patterns": chartPatterns,
   "research-ratings-verdict": ratingsVerdict,
   "research-spread-technicals": spreadTechnicals,
+  "research-si-verdict": siVerdict,
 };
