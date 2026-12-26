@@ -34,9 +34,9 @@ import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { DATE_PRESETS } from "@/lib/datePresets";
 import { computeAllMAs } from "@/lib/maUtils";
-import { D as DEFAULT_SR_CONFIG, d as detectSRLevels } from "@/components/SupportResistance";
+import { d as detectSRLevels } from "@/components/SupportResistance";
 import { MA_TYPES } from "@/lib/maEngine";
-import { d as detectTrendlines, D as DEFAULT_TRENDLINE_CONFIG } from "@/lib/trendlines";
+import { d as detectTrendlines } from "@/lib/trendlines";
 import { g as getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { C as ClassificationFiltersWithSource } from "@/components/ClassificationFiltersWithSource";
 import { u as useGlobalUniverse } from "@/lib/globalUniverse";
@@ -63,7 +63,7 @@ import type { ActiveIndicators } from "@/components/ChartPane";
 import { Anchor, ChevronDown, ChevronRight, TrendingUp } from "lucide-react";
 import DateInput from "@/components/DateInput";
 import { detectChartPatterns } from "@/lib/detectChartPatterns";
-import { patternBreakouts, KEY_DEFAULTS, lastCross, selectKeyLevels, selectKeyPatterns, patternBounds, patternTrigger } from "@/lib/keyTechnicals";
+import { patternBreakouts, lastCross, selectKeyLevels, selectKeyPatterns, patternBounds, patternTrigger } from "@/lib/keyTechnicals";
 import {
   MIN_BARS, scanLevelsItem, sortCrossRows, getLevelSeries, getTrendlineValue, getLevelLabel, volumeRatioAt,
   type LevelsScanParams, type LevelsItemResult, type TickerMeta, type CrossResult, type DetectorBars, type DetectorResult, type SkippedEntry,
@@ -78,6 +78,7 @@ import {
 } from "lightweight-charts";
 import { createThemedChart } from "@/lib/themedChart";
 import { PagePresets } from "@/components/PagePresets";
+import { LEVELS_DEFAULTS, LEVELS_DONCHIAN_NS, LEVELS_MA_PERIODS, levelsDetectors, levelsMacdSrConfig, levelsScreenName, levelsScreenSpec, levelsScreenSummary, levelsSrConfig, levelsTrendlineConfig, levelsUniverseLabel } from "@/lib/levelsDefaults";
 import { useUniversePin } from "@/lib/universePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { BacktestInUniversalButton } from "@/components/BacktestInUniversalButton";
@@ -90,7 +91,7 @@ import "@/lib/hints/levelsTrendlines"; // registers the page's control hints
 // ─── Constants ───────────────────────────────────────────────────────────────
 
 const ALL_MA_TYPES: string[] = [...MA_TYPES];
-const ALL_MA_PERIODS = [10, 20, 50, 100, 150, 200];
+const ALL_MA_PERIODS = LEVELS_MA_PERIODS;
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -431,7 +432,7 @@ export default function LevelsAndTrendlines() {
   }, []);
 
   // ── Source / mode ──
-  const [source, setSource] = useState("universe");
+  const [source, setSource] = useState(LEVELS_DEFAULTS.source);
   const [basketId, setBasketId] = useState("");
   const [singleTicker, setSingleTicker] = useState("");
   const [pairTickerA, setPairTickerA] = useState("");
@@ -462,8 +463,8 @@ export default function LevelsAndTrendlines() {
   const universePin = useUniversePin();
 
   const [showLevelRank, setShowLevelRank] = useState(false);
-  const [datePreset, setDatePreset] = useState("3y");
-  const [dateRange, setDateRange] = useState(() => getDateRangeFromPreset("3y"));
+  const [datePreset, setDatePreset] = useState(LEVELS_DEFAULTS.datePreset);
+  const [dateRange, setDateRange] = useState(() => getDateRangeFromPreset(LEVELS_DEFAULTS.datePreset));
   // "As of": run the detectors on the bars up to this date (the preset's span
   // ending there), so the screen shows what it would have shown that day.
   // Empty = today. Nightly alerts can't take it (they run on each night's data).
@@ -474,38 +475,37 @@ export default function LevelsAndTrendlines() {
     const span = Math.max(1, dateRange.end.getTime() - dateRange.start.getTime());
     return { start: new Date(end.getTime() - span), end };
   }, [asOfDate, dateRange]);
-  const [timeframe, setTimeframe] = useState("daily");
+  const [timeframe, setTimeframe] = useState(LEVELS_DEFAULTS.timeframe);
 
   // ── Method toggles ──
-  const [scanHorizontal, setScanHorizontal] = useState(true);
-  const [scanMA, setScanMA] = useState(true);
-  const [scanFib, setScanFib] = useState(true);
-  const [scanTrendlines, setScanTrendlines] = useState(true);
-  const [scanDonchian, setScanDonchian] = useState(true);
-  const [donchianNs, setDonchianNs] = useState<number[]>([20, 55, 252]);
-  const [scanSqueeze, setScanSqueeze] = useState(true);
-  const [squeezePctile, setSqueezePctile] = useState(20);
+  const [scanHorizontal, setScanHorizontal] = useState(LEVELS_DEFAULTS.scanHorizontal);
+  const [scanMA, setScanMA] = useState(LEVELS_DEFAULTS.scanMA);
+  const [scanFib, setScanFib] = useState(LEVELS_DEFAULTS.scanFib);
+  const [scanTrendlines, setScanTrendlines] = useState(LEVELS_DEFAULTS.scanTrendlines);
+  const [scanDonchian, setScanDonchian] = useState(LEVELS_DEFAULTS.scanDonchian);
+  const [donchianNs, setDonchianNs] = useState<number[]>(LEVELS_DEFAULTS.donchianNs);
+  const [scanSqueeze, setScanSqueeze] = useState(LEVELS_DEFAULTS.scanSqueeze);
+  const [squeezePctile, setSqueezePctile] = useState(LEVELS_DEFAULTS.squeezePctile);
   // Chart-pattern breakouts: close through the pattern's trigger (neckline / boundary).
-  const [scanPatterns, setScanPatterns] = useState(true);
+  const [scanPatterns, setScanPatterns] = useState(LEVELS_DEFAULTS.scanPatterns);
   // Levels on a metric (P8): "close" = price. Pairs keep their ratio.
   const [levelsMetric, setLevelsMetric] = useState<string>("close");
   const metricSel = isPriceMetric(levelsMetric) || source === "pair" || source === "pairCombo" ? null : levelsMetric;
   /** The metric the shown rows were found on (null = price): Charts hand-offs open that series. */
   const [ranMetric, setRanMetric] = useState<string | null>(null);
-  const [patternSens, setPatternSens] = useState(KEY_DEFAULTS.patternSensitivity);
+  const [patternSens, setPatternSens] = useState(LEVELS_DEFAULTS.patternSens);
   // MACD S/R levels (lib/macdSrLevels, ChartPrime port) — off by default so
   // existing nightly Levels alerts keep their row counts.
-  const [scanMacdSr, setScanMacdSr] = useState(false);
-  const [macdSrFast, setMacdSrFast] = useState(12);
-  const [macdSrSlow, setMacdSrSlow] = useState(26);
-  const [macdSrSignal, setMacdSrSignal] = useState(9);
-  const [macdSrOscMa, setMacdSrOscMa] = useState<"EMA" | "SMA">("EMA");
-  const [macdSrSigMa, setMacdSrSigMa] = useState<"EMA" | "SMA">("EMA");
-  const [macdSrBreakRule, setMacdSrBreakRule] = useState<"wick" | "close">("wick");
-  const macdSrConfig = useMemo(() => ({ fast: macdSrFast, slow: macdSrSlow, signal: macdSrSignal, oscMa: macdSrOscMa, sigMa: macdSrSigMa, breakRule: macdSrBreakRule }), [macdSrFast, macdSrSlow, macdSrSignal, macdSrOscMa, macdSrSigMa, macdSrBreakRule]);
-  const anyLevelScan = scanHorizontal || scanMA || scanFib;
-  const anyBreakoutScan = (scanDonchian && donchianNs.length > 0) || scanSqueeze || scanPatterns;
-  const anyDetector = anyLevelScan || scanTrendlines || anyBreakoutScan || scanMacdSr;
+  const [scanMacdSr, setScanMacdSr] = useState(LEVELS_DEFAULTS.scanMacdSr);
+  const [macdSrFast, setMacdSrFast] = useState(LEVELS_DEFAULTS.macdSrFast);
+  const [macdSrSlow, setMacdSrSlow] = useState(LEVELS_DEFAULTS.macdSrSlow);
+  const [macdSrSignal, setMacdSrSignal] = useState(LEVELS_DEFAULTS.macdSrSignal);
+  const [macdSrOscMa, setMacdSrOscMa] = useState<"EMA" | "SMA">(LEVELS_DEFAULTS.macdSrOscMa);
+  const [macdSrSigMa, setMacdSrSigMa] = useState<"EMA" | "SMA">(LEVELS_DEFAULTS.macdSrSigMa);
+  const [macdSrBreakRule, setMacdSrBreakRule] = useState<"wick" | "close">(LEVELS_DEFAULTS.macdSrBreakRule);
+  const macdSrConfig = useMemo(() => levelsMacdSrConfig({ macdSrFast, macdSrSlow, macdSrSignal, macdSrOscMa, macdSrSigMa, macdSrBreakRule }), [macdSrFast, macdSrSlow, macdSrSignal, macdSrOscMa, macdSrSigMa, macdSrBreakRule]);
+  // Which detectors are on, and whether the run is one kind alone (which names its nightly alert).
+  const { anyLevelScan, anyBreakoutScan, anyDetector, trendlinesOnly, levelsOnly, macdSrOnly } = levelsDetectors({ scanHorizontal, scanMA, scanFib, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, scanPatterns, scanMacdSr });
   const toggleDonchianN = (n: number) => setDonchianNs((prev) => (prev.includes(n) ? prev.filter((x) => x !== n) : [...prev, n].sort((a, b) => a - b)));
 
   // ── Shared params ──
@@ -513,67 +513,46 @@ export default function LevelsAndTrendlines() {
   // "No crossings" the normal first impression on every ticker (verified twice
   // in the detection audit); ~a month of bars is a useful first view. Saved
   // workspaces keep whatever value they persisted (see hydrateState).
-  const [lookback, setLookback] = useState(20);
+  const [lookback, setLookback] = useState(LEVELS_DEFAULTS.lookback);
   // A break needs a close at least this % beyond the line (and price must clear the
   // line by the same margin before it can break back) — no whipsaw "breaks".
-  const [breakPctUi, setBreakPctUi] = useState(KEY_DEFAULTS.breakPct * 100);
+  const [breakPctUi, setBreakPctUi] = useState(LEVELS_DEFAULTS.breakPctUi);
   // Also list what's still in play: key S/R levels + trendlines that haven't
   // broken, key patterns still forming, and patterns that failed.
   const [includeCurrent, setIncludeCurrent] = useState(true);
-  const [minScore, setMinScore] = useState(0);
+  const [minScore, setMinScore] = useState(LEVELS_DEFAULTS.minScore);
   const [minVolX, setMinVolX] = useState(0);
   // Main lines only (approved budget: top 3 per kind) — minor lines flood the screener.
-  const [topN, setTopN] = useState(KEY_DEFAULTS.maxDiagonals);
+  const [topN, setTopN] = useState(LEVELS_DEFAULTS.topN);
   const [futureBars, setFutureBars] = useState(60);
 
   // ── S/R detection knobs ──
-  const [srTolerancePct, setSrTolerancePct] = useState(0.5);
-  const [srBounceThresholdPct, setSrBounceThresholdPct] = useState(1.5);
-  const [srBounceLookahead, setSrBounceLookahead] = useState(5);
-  const [srHoldBars, setSrHoldBars] = useState(5);
-  const [srMinTouches, setSrMinTouches] = useState(3);
-  const [srPivotLeft, setSrPivotLeft] = useState(5);
-  const [srPivotRight, setSrPivotRight] = useState(5);
-  const [maTypesList, setMaTypesList] = useState<string[]>((DEFAULT_SR_CONFIG as any).maTypes);
-  const [maPeriodsList, setMaPeriodsList] = useState<number[]>((DEFAULT_SR_CONFIG as any).maPeriods);
+  const [srTolerancePct, setSrTolerancePct] = useState(LEVELS_DEFAULTS.srTolerancePct);
+  const [srBounceThresholdPct, setSrBounceThresholdPct] = useState(LEVELS_DEFAULTS.srBounceThresholdPct);
+  const [srBounceLookahead, setSrBounceLookahead] = useState(LEVELS_DEFAULTS.srBounceLookahead);
+  const [srHoldBars, setSrHoldBars] = useState(LEVELS_DEFAULTS.srHoldBars);
+  const [srMinTouches, setSrMinTouches] = useState(LEVELS_DEFAULTS.srMinTouches);
+  const [srPivotLeft, setSrPivotLeft] = useState(LEVELS_DEFAULTS.srPivotLeft);
+  const [srPivotRight, setSrPivotRight] = useState(LEVELS_DEFAULTS.srPivotRight);
+  const [maTypesList, setMaTypesList] = useState<string[]>(LEVELS_DEFAULTS.maTypesList);
+  const [maPeriodsList, setMaPeriodsList] = useState<number[]>(LEVELS_DEFAULTS.maPeriodsList);
   const toggleMaType = (t: string) => setMaTypesList((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]));
   const toggleMaPeriod = (p: number) => setMaPeriodsList((prev) => (prev.includes(p) ? prev.filter((x) => x !== p) : [...prev, p].sort((a, b) => a - b)));
 
   // ── Trendline detection knobs ──
   // TradingView "Trend Lines v2" knobs (lib/tvTrendlines): pivot period, pivots to check, tolerance %.
-  const [tlTvPeriod, setTlTvPeriod] = useState(20);
-  const [tlTvCount, setTlTvCount] = useState(3);
-  const [tlTvTolPct, setTlTvTolPct] = useState(0);
-  const [tlFilterBroken, setTlFilterBroken] = useState(false);
+  const [tlTvPeriod, setTlTvPeriod] = useState(LEVELS_DEFAULTS.tlTvPeriod);
+  const [tlTvCount, setTlTvCount] = useState(LEVELS_DEFAULTS.tlTvCount);
+  const [tlTvTolPct, setTlTvTolPct] = useState(LEVELS_DEFAULTS.tlTvTolPct);
+  const [tlFilterBroken, setTlFilterBroken] = useState(LEVELS_DEFAULTS.tlFilterBroken);
 
   const srConfig = useMemo(
-    () => ({
-      ...(DEFAULT_SR_CONFIG as any),
-      tolerancePct: srTolerancePct / 100,
-      bounceThresholdPct: srBounceThresholdPct / 100,
-      bounceLookahead: srBounceLookahead,
-      holdBars: srHoldBars,
-      minTouches: srMinTouches,
-      pivotLeft: srPivotLeft,
-      pivotRight: srPivotRight,
-      enableHorizontal: scanHorizontal,
-      enableMA: scanMA,
-      enableFib: scanFib,
-      maTypes: maTypesList,
-      maPeriods: maPeriodsList,
-    }),
+    () => levelsSrConfig({ srTolerancePct, srBounceThresholdPct, srBounceLookahead, srHoldBars, srMinTouches, srPivotLeft, srPivotRight, scanHorizontal, scanMA, scanFib, maTypesList, maPeriodsList }),
     [srTolerancePct, srBounceThresholdPct, srBounceLookahead, srHoldBars, srMinTouches, srPivotLeft, srPivotRight, scanHorizontal, scanMA, scanFib, maTypesList, maPeriodsList]
   );
 
   const trendlineConfig = useMemo(
-    () => ({
-      ...(DEFAULT_TRENDLINE_CONFIG as any),
-      tvPivotPeriod: tlTvPeriod,
-      tvPivotCount: tlTvCount,
-      tvTolPct: tlTvTolPct / 100,
-      topN,
-      filterBrokenLines: tlFilterBroken,
-    }),
+    () => levelsTrendlineConfig({ tlTvPeriod, tlTvCount, tlTvTolPct, topN, tlFilterBroken }),
     [tlTvPeriod, tlTvCount, tlTvTolPct, topN, tlFilterBroken]
   );
 
@@ -779,9 +758,6 @@ export default function LevelsAndTrendlines() {
   // so those universes stay frozen lists. Pair combo: the legs' class filter is
   // re-applied nightly and the unordered pairs regenerated (server
   // resolveLevelsItems), unless the legs were geo-narrowed.
-  const trendlinesOnly = scanTrendlines && !anyLevelScan && !scanDonchian && !scanSqueeze && !scanPatterns && !scanMacdSr;
-  const levelsOnly = scanHorizontal && !scanMA && !scanFib && !scanTrendlines && !scanDonchian && !scanSqueeze && !scanPatterns && !scanMacdSr;
-  const macdSrOnly = scanMacdSr && !anyLevelScan && !scanTrendlines && !scanDonchian && !scanSqueeze && !scanPatterns;
   const alertUniverse = useMemo<AlertUniverse>(() => {
     // An exact saved list is a frozen list by definition.
     if (universePin.exact && pinnable) return { kind: "list" };
@@ -813,8 +789,7 @@ export default function LevelsAndTrendlines() {
       return `${legs} pairs (${queuedCount})`;
     }
     const chips = [...Object.values(filters as Record<string, Set<string>>), ...Object.values(group.filters as Record<string, Set<string>>)].flatMap((s) => Array.from(s));
-    const base = chips.length ? chips.slice(0, 2).join(", ") + (chips.length > 2 ? ` +${chips.length - 2}` : "") : "universe";
-    return `${base} (${queuedCount})`;
+    return levelsUniverseLabel(chips, queuedCount);
   }, [source, basketId, getBasket, tickerList, queuedCount, filters, group.filters, pcFilters, pcLegs.length]);
 
   // ── Workspace state (one consolidated key) ──
@@ -1419,29 +1394,23 @@ export default function LevelsAndTrendlines() {
             <AlertMeButton
               screenId="levels-breakouts"
               route="/levels"
-              defaultName={trendlinesOnly ? `Trendline breaks · ${scopeLabel}` : levelsOnly ? `Level breaks · ${scopeLabel}` : macdSrOnly ? `MACD S/R breaks · ${scopeLabel}` : `Levels breakouts · ${scopeLabel}`}
+              defaultName={levelsScreenName({ trendlinesOnly, levelsOnly, macdSrOnly }, scopeLabel)}
               getSpec={() => (!anyDetector || queuedCount === 0 || asOfDate)
                 ? { error: !anyDetector ? "Select at least one detector method first." : asOfDate ? "Clear the as-of date first — a nightly alert runs on each night's data." : "No names in scope." }
                 : {
-                    spec: {
+                    spec: levelsScreenSpec({
                       // A pair combo re-resolves nightly, so it needs no frozen list.
                       items: alertUniverse.kind === "pairCombo" ? [] : [...iterRunItems()],
                       // A basket, or a classification-filtered universe, is re-resolved every night
                       // (the alert follows the membership); anything else keeps today's names.
                       universe: alertUniverse,
                       // A preset range (3Y, 5Y…) is re-measured from each night's date; a custom one is kept.
-                      datePreset, dateRange: datePreset === "custom" ? dateRange : null,
-                      params: {
-                        anyLevelScan, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi,
-                        includeCurrent: false, scanHorizontal, scanMacdSr, macdSrConfig, lookback, timeframe, srConfig, trendlineConfig, topN, minScore, source,
-                        ...(metricSel ? { metric: metricSel } : {}),
-                      },
-                    },
-                    summary: trendlinesOnly
-                      ? `Every night: re-draw the Trendlines v2 lines on ${alertUniverse.kind === "list" ? `${queuedCount} name${queuedCount === 1 ? "" : "s"}` : `${scopeLabel} (${alertUniverse.kind === "pairCombo" ? "legs re-filtered nightly" : "live membership"}, ${queuedCount} today)`} and report NEW breaks — support lines broken down, resistance lines broken up — within ${lookback} bar${lookback === 1 ? "" : "s"}.`
-                      : levelsOnly
-                      ? `Every night: re-detect the horizontal support / resistance levels on ${alertUniverse.kind === "list" ? `${queuedCount} name${queuedCount === 1 ? "" : "s"}` : `${scopeLabel} (${alertUniverse.kind === "pairCombo" ? "legs re-filtered nightly" : "live membership"}, ${queuedCount} today)`} and report NEW breaks — support broken down, resistance broken up — within ${lookback} bar${lookback === 1 ? "" : "s"}.`
-                      : `Every night: run these detectors on ${alertUniverse.kind === "list" ? `${queuedCount} name${queuedCount === 1 ? "" : "s"}` : `${scopeLabel} (${alertUniverse.kind === "pairCombo" ? "legs re-filtered nightly" : "live membership"}, ${queuedCount} today)`} and report NEW breaks (levels, trendlines, Donchian / squeeze breakouts, pattern breakouts) within ${lookback} bars.`,
+                      datePreset, dateRange,
+                      anyLevelScan, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi,
+                      scanHorizontal, scanMacdSr, macdSrConfig, lookback, timeframe, srConfig, trendlineConfig, topN, minScore, source,
+                      metric: metricSel || null,
+                    }),
+                    summary: levelsScreenSummary({ trendlinesOnly, levelsOnly, universeKind: alertUniverse.kind, queuedCount, scopeLabel, lookback }),
                   }}
               testIdPrefix="levels-alert"
             />
@@ -1493,7 +1462,7 @@ export default function LevelsAndTrendlines() {
             <Hinted id="cs-scan-donchian"><label className="flex items-center gap-1 text-[11px]"><input type="checkbox" checked={scanDonchian} onChange={(e) => setScanDonchian(e.target.checked)} data-testid="cs-scan-donchian" />N-bar high/low</label></Hinted>
             {scanDonchian && (
               <span className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-                {[{ n: 20, lbl: "20 (1mo)" }, { n: 55, lbl: "55" }, { n: 252, lbl: "252 (52wk)" }].map(({ n, lbl }) => (
+                {LEVELS_DONCHIAN_NS.map((n) => ({ n, lbl: n === 20 ? "20 (1mo)" : n === 252 ? "252 (52wk)" : String(n) })).map(({ n, lbl }) => (
                   <Hinted key={n} id={`cs-donchian-${n}`}><label className="flex items-center gap-0.5"><input type="checkbox" checked={donchianNs.includes(n)} onChange={() => toggleDonchianN(n)} data-testid={`cs-donchian-${n}`} />{lbl}</label></Hinted>
                 ))}
               </span>

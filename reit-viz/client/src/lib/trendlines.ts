@@ -78,15 +78,9 @@ interface OhlcData {
 
 // ── Default trendline detection config ──────────────────────────────────────────
 
-export const TrendlinesPanel: TrendlineConfig = {
-  tvPivotPeriod: 20,
-  tvPivotCount: 3,
-  tvMaxLines: 3,
-  tvTolPct: 0,
-  tvKeepBrokenBars: 250,
-  topN: 10,
-  filterBrokenLines: false,
-};
+// It lives with the Levels page's other settings (lib/levelsDefaults), which the connector reads too.
+import { TrendlinesPanel } from "@/lib/levelsDefaults";
+export { TrendlinesPanel };
 
 const DEFAULT_CONFIG = TrendlinesPanel;
 
