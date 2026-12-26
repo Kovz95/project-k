@@ -29,6 +29,8 @@ import { RANGE_DEFAULTS } from "../client/src/lib/rangeDefaults";
 import { PAIR_OPT_DEFAULTS } from "../client/src/lib/pairOptDefaults";
 import { ATL_DEFAULTS } from "../client/src/lib/autoTrendlineDefaults";
 import { PCA_DEFAULTS, pcaMinObsEff } from "../client/src/lib/pcaDefaults";
+import { SCREENS } from "../server/mcp/researchScreen";
+import { RSI_SCREEN_DEFAULTS, rsiScreenOf } from "../client/src/lib/rsiRegimeDefaults";
 import { OPTIMIZE } from "../server/mcp/researchTools";
 import { FORWARD_HORIZONS } from "../client/src/lib/forwardReturns";
 import http from "node:http";
@@ -1130,7 +1132,7 @@ test("an MCP client lists the tools, every one read-only", async () => {
     "direction_ranks", "dividends", "earnings_calendar", "earnings_history", "estimate_revisions", "event_returns", "formula_series", "fundamentals", "harsi_setup", "indicator_readings",
     "job_result", "job_status", "liquidity", "list_alerts", "list_charts", "list_indicators", "list_metrics", "list_names", "list_nightly_scans", "listings", "macro_regimes", "macro_series",
     "metric_cross_section", "metric_history", "metric_pair", "nightly_hits", "page_runs", "pair_readings", "pairs_screen", "performance", "price_bars", "quintile_backtest", "relative_value",
-    "research_optimize", "research_pages", "rs_ratings", "run_page", "run_screen", "saved_lists", "screen", "search_symbols", "seasonality", "setups_log", "short_interest",
+    "research_optimize", "research_pages", "research_screen", "rs_ratings", "run_page", "run_screen", "saved_lists", "screen", "search_symbols", "seasonality", "setups_log", "short_interest",
     "signal_performance", "start_job", "tags", "valuation_snapshot", "vs_models", "yield_sensitivity",
   ], "none of the tools that change something: this connection reads only");
   for (const t of tools) {
@@ -4649,6 +4651,94 @@ test("research_optimize, PCA: the page's run settings, a row a name in each mode
     [{ window: 250 }, /pca's settings: no setting "window"/], [{ tickers: ["AAA", "BBB"] }, /pca: it needs at least 3 names, and 2 were given/], [{ tickers: undefined, list: "My Office" }, /pca: it needs at least 3 names, and 2 were given/],
   ] as const) assert.match((await call({ tickers: ["AAA", "BBB", "CCC"], ...bad })).error!, why);
   assert.equal(site.tryPosts.length, before, "nothing reached the worker");
+  site.tryOutcome = { ok: true, ms: 1, hits: [] };
+  await c.close();
+});
+
+test("research_screen, RSI Regime: the page's own saved spec for one configuration, the names firing it, and nothing saved", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const { tickers, list, frequency, period, fired, within_bars, fresh, side, limit, ...settings } = args;
+    const r = await c.callTool({ name: "research_screen", arguments: { page: "rsi", ...(tickers ? { tickers } : {}), ...(list ? { list } : {}), ...(frequency ? { frequency } : {}), ...(period ? { period } : {}),
+      ...(fired ? { fired } : {}), ...(within_bars != null ? { within_bars } : {}), ...(fresh ? { fresh } : {}), ...(side ? { side } : {}), ...(limit ? { limit } : {}), ...(Object.keys(settings).length ? { settings } : {}) } }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
+  const hit = (subject: string, direction: number, date: string, detail: string) => ({ key: `${subject}|x|${date}`, subject, label: "▲ RSI(14) 30/70 · Exit Oversold", direction, date, detail });
+  const screensBefore = site.screens.length;
+  const coverage = JSON.parse(fs.readFileSync("shared/mcpCoverage.json", "utf8")) as { research: Record<string, Record<string, any>> };
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 1400, hits: [hit("AAA", 1, "2026-12-22", "fired 2 bars ago"), hit("BBB", 1, "2026-12-24", "fired on the latest bar")] };
+  const got = (await call({ tickers: ["aaa", "BBB", "GLOB"] })).data;
+  const D = RSI_SCREEN_DEFAULTS;
+  const post = site.tryPosts[0] as Post;
+  // The nightly screen's own kind, tried: its spec is what the page's "Alert me" saves.
+  assert.deepEqual([post.screenId, post.fresh, Object.keys(post.spec)], ["rsi-regime-signal", false, ["tickers", "combinedBasket", "datePreset", "rollingEnd", "settings", "screen", "firingFilter", "firingBars"]]);
+  assert.deepEqual([post.spec.screen, post.spec.firingFilter, post.spec.firingBars, post.spec.datePreset, post.spec.rollingEnd, post.spec.combinedBasket],
+    [rsiScreenOf(D.period, D.os, D.ob, D.category), "recent", D.firingBars, RSI_REGIME_DEFAULTS.datePreset, false, null]);
+  assert.deepEqual(post.spec.tickers.map((m: { ticker: string; name: string; subindustry?: string }) => [m.ticker, m.name, m.subindustry ?? null]), [["AAA", "Alpha Realty", "Office REITs"], ["BBB", "Beta Office Trust", "Office REITs"], ["GLOB", "GLOB", null]]);
+  const { dateRange, ...settings } = post.spec.settings;
+  assert.deepEqual(settings, { runMode: "basket", pairTickerA: "", pairTickerB: "", inputSelection: { kind: "close", series: "close" }, frequency: "daily", resampleMode: "daily",
+    returnMode: RSI_REGIME_DEFAULTS.returnMode, bandMin: RSI_REGIME_DEFAULTS.bandMin, bandMax: RSI_REGIME_DEFAULTS.bandMax, targetReturn: RSI_REGIME_DEFAULTS.targetReturn, runSignalMode: "transition" });
+  assert.ok(dateRange && typeof dateRange === "object", "the preset's range, as the page's state holds it");
+  // The fields the page's run reads are the ones the spec's settings carry.
+  const fields = /export interface RsiRunSettings \{([\s\S]+?)\n\}/.exec(fs.readFileSync("client/src/lib/rsiRegimeEngine.ts", "utf8"))![1];
+  assert.deepEqual(Object.keys(post.spec.settings).sort(), [...fields.matchAll(/(\w+): /g)].map((m) => m[1]).sort());
+  assert.deepEqual(got, {
+    asked: { page: "rsi", names: 3, frequency: "daily", period: "10y", rsi_period: 14, oversold: 30, overbought: 70, signal: "exit_oversold", fired: "recent", within_bars: 5 },
+    configuration: "RSI(14) 30/70 · Exit Oversold", data_to: "2026-12-24", seconds: 1, firing: 2, long: 2, short: 0, shown: 2,
+    rows: [{ ticker: "AAA", side: "long", fired_on: "2026-12-22", detail: "fired 2 bars ago" }, { ticker: "BBB", side: "long", fired_on: "2026-12-24", detail: "fired on the latest bar" }],
+    saved: "nothing: no nightly screen was made, and the Inbox is as it was",
+  });
+  // Another configuration, the newest bar only, weekly, a saved list, one side.
+  site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 900, hits: [hit("AAA", -1, "2026-12-25", "fired on the latest bar"), hit("BBB", 1, "2026-12-25", "fired on the latest bar")] };
+  const wk = (await call({ list: "My Office", rsi_period: 7, oversold: 25, overbought: 75, signal: "overbought", fired: "latest_bar", frequency: "weekly", period: "5y", side: "short", fresh: true })).data;
+  const p2 = site.tryPosts[0] as Post;
+  assert.deepEqual([p2.fresh, p2.spec.screen, p2.spec.firingFilter, p2.spec.datePreset, p2.spec.settings.frequency, p2.spec.settings.resampleMode, p2.spec.settings.runSignalMode],
+    [true, rsiScreenOf(7, 25, 75, "overbought"), "today", "5y", "weekly", "weekly", "zone"]);
+  assert.deepEqual([wk.asked, wk.configuration, wk.firing, wk.short, wk.matching, wk.rows],
+    [{ page: "rsi", names: 2, frequency: "weekly", period: "5y", rsi_period: 7, oversold: 25, overbought: 75, signal: "overbought", fired: "latest_bar" }, "RSI(7) 25/75 · Overbought Zone", 2, 1, 1,
+      [{ ticker: "AAA", side: "short", fired_on: "2026-12-25", detail: "fired on the latest bar" }]]);
+  // "Fired recently" takes its own count of bars.
+  site.tryPosts.length = 0;
+  const twelve = (await call({ tickers: ["AAA"], within_bars: 12 })).data;
+  assert.deepEqual([(site.tryPosts[0] as Post).spec.firingFilter, (site.tryPosts[0] as Post).spec.firingBars, twelve.asked.fired, twelve.asked.within_bars], ["recent", 12, "recent", 12]);
+  // Nothing was saved: the site has the nightly screens it had.
+  assert.equal(site.screens.length, screensBefore);
+  // What a screen can't take is refused before anything runs.
+  const before = site.tryPosts.length;
+  for (const [bad, why] of [
+    [{ signal: "golden_cross" }, /rsi's settings: signal: /], [{ rsi_period: 1 }, /rsi's settings: rsi_period: /], [{ oversold: 60 }, /rsi's settings: oversold: /], [{ overbought: 40 }, /rsi's settings: overbought: /],
+    [{ signals: "zone" }, /rsi's settings: no setting "signals"\. Its settings are rsi_period, oversold, overbought, signal/],
+    [{ fired: "latest_bar", within_bars: 3 }, /within_bars goes with fired: recent/], [{ tickers: undefined }, /give tickers or a saved list/],
+  ] as const) assert.match((await call({ tickers: ["AAA"], ...bad })).error!, why);
+  assert.equal(site.tryPosts.length, before, "nothing reached the worker");
+  // research_pages lists the page's Screen beside its Optimize, with the page's own defaults.
+  const pages = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page: "rsi" } })) as { content: { text: string }[] }).content[0].text);
+  assert.deepEqual([pages.screen.run_with, pages.screen.every_run, Object.keys(pages.screen.settings), pages.screen.settings.signal.default, pages.screen.settings.rsi_period, pages.optimize.run_with], [
+    "research_screen", { frequency: "daily", period: "10y", fired: "recent", within_bars: 5, frequencies: ["daily", "weekly", "monthly"], periods: ["1y", "3y", "5y", "10y", "20y", "all"], fired_choices: ["recent", "latest_bar"] },
+    ["rsi_period", "oversold", "overbought", "signal"], "exit_oversold", { default: 14, type: "number", what: "the RSI's period in bars (the page's sweep reads 7, 14 and 21)" }, "research_optimize"]);
+  const all = JSON.parse(((await c.callTool({ name: "research_pages", arguments: {} })) as { content: { text: string }[] }).content[0].text);
+  assert.deepEqual(all.screen_runs_on, SCREENS.map((x) => x.key));
+  // The registry and the coverage list say the same, each page's kind is a nightly screen, and the tool's own
+  // thread reads only defaults modules.
+  assert.deepEqual(Object.entries(coverage.research).filter(([, x]) => x.screen?.is === "tool" && x.screen.tools.includes("research_screen")).map(([key]) => key).sort(), SCREENS.map((x) => x.key).sort());
+  const adapters = fs.readFileSync("server/alerts/adapters.ts", "utf8");
+  for (const x of SCREENS) {
+    assert.ok(adapters.includes(`"${x.kind}": `), `${x.kind} is a nightly screen`);
+    assert.deepEqual(Object.keys(x.settings.shape).sort(), Object.keys(x.doc).sort(), `${x.key}: a line for every setting`);
+  }
+  const src = fs.readFileSync("server/mcp/researchScreen.ts", "utf8");
+  const mods = [...src.matchAll(/from "@\/lib\/(\w+)"/g)].map((m) => m[1]);
+  assert.deepEqual(mods.filter((m) => !/Defaults$/.test(m)), ["forwardReturns"], "the tool reads no client module but defaults and the date presets");
+  for (const mod of mods.filter((m) => /Defaults$/.test(m))) {
+    const imports = fs.readFileSync(`client/src/lib/${mod}.ts`, "utf8").split("\n").filter((l) => /^import\b/.test(l));
+    assert.deepEqual(imports.filter((l) => !/^import type\b/.test(l)), [], `${mod} imports types only`);
+  }
   site.tryOutcome = { ok: true, ms: 1, hits: [] };
   await c.close();
 });

@@ -15,6 +15,7 @@ import { fetchWorkbookSeriesForTicker as fetchWorkbookSeriesForTickerFn } from "
 import { isMetricInput, loadSignalSeries } from "@/lib/signalSeries";
 import { RSI_CATEGORIES, computeRSI, classifyRSIZone, rsiWarmup, HOURLY_BARS_PER_DAY, type RsiSweepPayload, type RsiSweepResult } from "@/lib/rsiRegimeSweep";
 import { loadHourlyAdjusted } from "@/lib/hourlyRsiData";
+import { RSI_TRANSITIONS, type RsiFiringFilter, type RsiScreen } from "@/lib/rsiRegimeDefaults";
 
 // ── Research → Charts / Screen-this-config hand-offs (docs §8.2/§8.3) ──
 // "Screen" re-runs the sweep on the current Optimize scope in the config's
@@ -41,7 +42,7 @@ export function buildFiringInfo(sigs: { index: number; direction: string }[], da
   };
 }
 
-export type FiringFilter = "all" | "today" | "recent";
+export type FiringFilter = RsiFiringFilter;
 export function firingMatches(info: FiringInfo | undefined, arrowToday: boolean, filter: FiringFilter, bars: number): boolean {
   if (filter === "all") return true;
   if (!info) return arrowToday; // no Screen data for this row → fall back to the Current Signal column
@@ -49,7 +50,7 @@ export function firingMatches(info: FiringInfo | undefined, arrowToday: boolean,
   return filter === "today" ? info.barsAgo === 0 : info.barsAgo <= Math.max(0, bars);
 }
 
-export const RSI_TRANSITIONS = ["enter_oversold", "exit_oversold", "enter_overbought", "exit_overbought"];
+export { RSI_TRANSITIONS };
 
 /** Signal indices of ONE RSI config/category on an RSI series (mirrors handleEvaluate's detection). */
 export function detectRsiCategorySignals(rsiValues: (number | null)[], category: string, os: number, ob: number, startIdx: number): { index: number; direction: string }[] {
@@ -83,7 +84,7 @@ export const getBasketOhlc = getBasketOhlcFn as any;
 
 export const fetchWorkbookSeriesForTicker = fetchWorkbookSeriesForTickerFn as any;
 
-export interface RsiScreenSpec { period: number; os: number; ob: number; category: string; label: string }
+export type RsiScreenSpec = RsiScreen;
 export interface RsiRunSettings {
   runMode: string; pairTickerA: string; pairTickerB: string; dateRange: any; inputSelection: any; frequency: string; resampleMode: string;
   returnMode: any; bandMin: number; bandMax: number; targetReturn: number; runSignalMode: string;

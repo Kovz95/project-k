@@ -117,6 +117,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `run_screen` | `/api/alerts`, `POST /api/alerts/:id/try`, `POST /api/alerts/try`, `GET /api/alerts/try/:key` | one screen run now by its page's code, everything that passes; saves and posts nothing |
 | `research_pages` | none: `shared/mcpCoverage.json` and `server/mcp/researchTools.ts` | the Research hub's pages, the verbs each has and the tool that runs each; with a page, what its Optimize sweeps and its own settings with their defaults |
 | `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`, `research-harsi`, `research-zscore`, `research-momentum`, `research-combo`, `research-ma-slope`, `research-range`, `research-pair-opt`, `research-auto-trendline`, `research-pca`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI, Z-Score, Momentum, Combo, MA Slope, Range, Pair Optimizer, Fractal Trendline backtest, PCA): each name's best configurations, what followed their signals (Dual MA: a trade backtest; Pair Optimizer: pairs, not names; PCA: the group as one), and where the name stands today |
+| `research_screen` | `POST /api/alerts/try` with the page's nightly kind (`rsi-regime-signal`), `GET /api/alerts/try/:key` | which of the names given are firing one configuration of a Research page now (RSI Regime so far), each with its side and the bar it fired on; nothing saved |
 | `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs, Similar Setups, the Setups Screener, Sigma Snapshot, Price action, Rank Matrix and its Pairs tab, Ranking, Re-rate and Residence, the Valuation Workbench's Bull / Bear, Attribution and the verdict's track record): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
 | `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`, `-rank-matrix-pairs`, `-ranking`, `-val-rerate`, `-bull-bear`, `-attribution`, `-pd-verdict`, `-regression`, `-driver-scan`, `-pair-detail`, `-pair-signals`, `-book-matrix`, `-basket-performance`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
@@ -380,6 +381,27 @@ With `viz:write`:
   - Not offered: names outside the workbook (the page's group run, in its own worker), a metric's changes in place
     of price returns (both stay in the page), and the charts.
   - `research_pages` says "this page has no Optimize" for a page without one, where it said no tool ran it yet.
+- **`research_screen`** (2026-12-26, `server/mcp/researchScreen.ts`) is the hub's Screen: which names fire one
+  configuration now. On the page it is "Screen this config"; the nightly screens already run it for every page
+  (`server/alerts/adapters.ts`) from the spec the page's "Alert me" saves. So no run is written for it: the tool
+  builds that spec and tries the page's nightly kind. Nothing is saved, recorded or posted.
+  - A page joins with one entry in `SCREENS`: its nightly kind, the configuration's settings (a strict object, each
+    default the page's), the configuration's name, and the spec, built by the page's own spec builder from the page's
+    defaults and what was asked. The builder is a pure module the page's "Alert me" calls too, so what is tried is
+    what the page would save.
+  - Every screen is asked the bars, the range the indicator is read over, and how recent a signal has to be:
+    `fired: recent` with `within_bars` (the page's own count unless given) or `latest_bar`.
+  - **RSI Regime** is the first page. Its "Alert me" spec, the name of a screened configuration and the save
+    dialog's line were inline in the page: they are `rsiScreenSpec`, `rsiScreenOf` and `rsiScreenSummary` in
+    `rsiRegimeDefaults.ts`, where the categories and the four crossings moved too (the sweep and the engine re-export
+    them). Old lines against new on 20,000 inputs: the same spec, label and line, key for key. The input the
+    optimizers open on is `optimizerInputDefaults.ts`.
+  - `research_pages` lists a page's Screen beside its Optimize (`screen`: what a configuration is, what every screen
+    is asked, its settings), and `screen_runs_on` names the pages.
+  - Checked on the real adapter: seven configurations' hits, dates and bars-ago counted again from the test site's
+    closes (the RSI, the signal's last occurrence).
+  - Saving a screen as a nightly one (A3) is next: it needs the page's preset capture as well, so that opening the
+    saved screen from Nightly Screens restores the page.
   - `horizon_bars` is in bars of the series searched: on weekly bars 21 is 21 weeks, as the page's own hint says.
   - A name with no prices or too little history carries the page's own message (`skipped`).
   - Well under a second a name. `research-run` counts the baseline again from the name's closes.

@@ -12,11 +12,10 @@ export { isBasketTicker };
 // them here so optimizer state and the picker component share one type.
 export type { InputSeriesKind, InputSelection } from "@/lib/inputSeriesSelector";
 import type { InputSelection } from "@/lib/inputSeriesSelector";
+import { defaultInputSelection } from "@/lib/optimizerInputDefaults";
 
-export const defaultInputSelection: InputSelection = {
-  kind: "close",
-  series: "close",
-};
+// The input the optimizers open on lives in a module with no imports, so the server can read it too.
+export { defaultInputSelection };
 
 export interface FilteredResult extends OHLCVResult {
   adjCloses: number[];
