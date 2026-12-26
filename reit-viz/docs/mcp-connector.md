@@ -128,7 +128,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `harsi_setup` | `/api/harsi-setup` | your HARSI pullback read on stocks and pairs: which of the four parts are met, each side |
 | `tags` | `/api/ticker-labels`, `/api/classification-overrides` | your tag columns and their values, the names carrying one, a name's tags and classification changes |
 | `listings` | `scheduler-actions.listExchangeHours`, `stock-database-actions.countSymbolsByFilters`, `getSymbolsByFilters`, `getIndustryFilterOptions` | the alert database's exchanges, and its listings counted or named under the Stock Database page's filters |
-| `data_health` | `/api/data/status`, `/api/source-health`, `/api/series-audit`, `/api/price-sources`, `price-database-actions.getDatabaseStats` | how fresh and whole the data is: the workbook, the outside sources, the series that stopped, the price check, the alert price database's counts |
+| `data_health` | `/api/data/status`, `/api/source-health`, `/api/series-audit`, `/api/price-sources`, `price-database-actions.getDatabaseStats`, `/api/workbook-prices`, `/api/data/sources` | how fresh and whole the data is: the workbook, the outside sources, the series that stopped, the price check, the alert price database's counts, the workbook names' prices, the uploads |
 | `start_job`, `job_status`, `job_result` | `server/mcp/jobs.ts` | a read tool run in the background, its state, and its answer in pages |
 
 With `viz:write`:
@@ -171,7 +171,9 @@ With `viz:write`:
 - `alert_monitoring` and `listings` call only read actions: starting, stopping and running the scheduler, and deleting
   a ticker, stay off (§6). `alert_monitoring`'s `queue_tasks` (plan step C, 2026-12-26) is the Scheduler page's queue
   card for the `timeframe`'s tab, by its rules (`app/scheduler/_components/queueView.ts`). `data_health`'s
-  `price_database` is the Price Database page's cards; the alert stack down is said there, and the rest still answers. `nightly_hits` reads `/api/alerts/hits` and never the route that marks hits read.
+  `price_database` is the Price Database page's cards; the alert stack down is said there, and the rest still answers. Its
+  `workbook_prices` is Data Management's "Workbook names' prices" and `uploads` its "Data sources", by their rules
+  (`lib/workbookPricesView.ts`, `lib/uploadsView.ts`); `passing_names` adds the names that pass. `nightly_hits` reads `/api/alerts/hits` and never the route that marks hits read.
 - `vs_models` reads the job's own stores by its key rule (`server/vsModels`): your rankings are one store for both
   data modes (`reit-viz:weekly-ranks:rankings`, `lib/rankingsStore`), the nightly readings one a mode (`modeKey`:
   Bloomberg's without a suffix). It normalises them with the page's modules (`lib/vsModels`, `lib/rankingsModel`).

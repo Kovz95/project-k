@@ -28,6 +28,7 @@ import { DataModeUploadPicker } from "@/components/DataModeUploadPicker";
 import FundamentalsPanel from "@/components/FundamentalsPanel";
 import { DataModeSwitch } from "@/components/DataModeSwitch";
 import { followServerDataMode, DATA_MODE_LABEL } from "@/lib/dataMode";
+import { STALE_DAYS, daysAgo, formatBytes, isStale } from "@/lib/uploadsView";
 
 interface DataStatus {
   tickers: number;
@@ -256,29 +257,6 @@ export default function DataManager() {
       else next.add(name);
       return next;
     });
-  };
-
-  const formatBytes = (bytes: number) => {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  };
-
-  const STALE_DAYS = 10;
-
-  const isStale = (iso: string) => {
-    try {
-      const uploaded = new Date(iso).getTime();
-      const now = Date.now();
-      return (now - uploaded) / (1000 * 60 * 60 * 24) > STALE_DAYS;
-    } catch { return false; }
-  };
-
-  const daysAgo = (iso: string) => {
-    try {
-      const uploaded = new Date(iso).getTime();
-      return Math.floor((Date.now() - uploaded) / (1000 * 60 * 60 * 24));
-    } catch { return 0; }
   };
 
   const resetState = () => {

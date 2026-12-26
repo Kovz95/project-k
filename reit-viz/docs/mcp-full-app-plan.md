@@ -116,6 +116,7 @@ delete a tag column; mark a night's finds read; restore a Book snapshot and a no
 Ranks; Pair Rank's judges and snapshots; In-App Channels' routing; "lists that look the same"; and the refresh
 buttons (macro, rates, FINRA, RS ratings, ADV) as more of `run_now`. Each wraps a route or action that is already
 there. A delete or an overwrite still takes a yes each time.
+Under way (2026-12-26), in the session that built B6 and C, so the other one can leave it: one pull request a page.
 
 ### B. Run what the pages compute (in progress)
 
@@ -477,6 +478,13 @@ In-App Channels' rules on `alert_inbox`, the queue on `alert_monitoring`, the Pr
    `valuationExpression`), for `create_alerts`' `conditions`. The two offers' rules moved as they stood out of
    `viz/valuation/valuation-offer.tsx`'s hooks into `valuation-forms.ts` (`nameValuationOffer`,
    `workbookValuationOffer`).
+7. **Data Management's panels** (2026-12-26): `data_health` adds `workbook_prices`, the "Workbook names' prices"
+   panel (the switch, the last check, the held names with why, your decision and whether FMP's prices could be used;
+   `passing_names` lists the names that pass, as its table does), and `uploads`, its "Data sources" (each workbook
+   upload, how old, its names, stale after 10 days). The panels' rules moved as they stood into
+   `lib/workbookPricesView.ts` and `lib/uploadsView.ts`, run against the old ones on 20,000 random panels (75,496
+   names, each decision cell rendered both ways) and 20,000 uploads: the same. `/api/bars/status` and `/api/bars/source`
+   are the checks' (no page reads them) and stay `api_get`'s.
 
 ## 5. Rules that stay
 
@@ -529,7 +537,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 239: 139 covered, 34 partly, 52 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 239: 140 covered, 33 partly, 52 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 34 covered, 0 partly, 6 to build, 9 off, 0 need none |
 | Server routes | 272: 173 covered, 0 partly, 38 to build, 41 off, 20 need none |
 | Alert section actions | 133: 70 covered, 0 partly, 14 to build, 47 off, 2 need none |
@@ -839,7 +847,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |---|---|---|
 | **Data explorer and Data Management** `/data` | How fresh and how whole the data is | ✅ `data_health` |
 |  | Any stored series of a name; its fundamentals | ✅ `metric_history`, `list_metrics`, `fundamentals` |
-|  | Price sources, the copy of the store, uploads' status | ◐ `api_get`, `data_health`; the rest: C |
+|  | Price sources, the copy of the store, uploads' status | ✅ `data_health`, `api_get` |
 |  | Uploads, wipes, deleting or renaming a ticker, the data-mode switch | ✕ off: ways to break the data |
 |  | The price-source and workbook-price decisions, the price update, the concept mapping | ✕ off: data set-up, decided on the page |
 | **Old addresses** `/alerts` | Redirects to Stock Alerts › Nightly Screens | view only |

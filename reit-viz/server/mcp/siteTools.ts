@@ -29,6 +29,8 @@ import { SAVED_CHART_DEFAULTS, SAVED_CHART_FREQUENCIES, SAVED_CHART_HA_SMOOTH, S
 import type { BuiltSavedChart } from "@/lib/savedChart";
 import { AFTER_H, AFTER_LABEL, DRIVERS, REGIME_PRESETS, driverOf, normalizeSpec as normalizeRegimeSpec, specLabel, stateNames, type DriverId } from "@shared/macroRegimes";
 import { Timeframe } from "../stockAlerts/gen/price/v1/price";
+import { decisionLabel, drawnOnLabel, lasting, unitsLabel, workbookPriceNames, type WorkbookPricesAnswer } from "@/lib/workbookPricesView";
+import { STALE_DAYS, daysAgo, formatBytes, isStale } from "@/lib/uploadsView";
 import type { Api, ApiAnswer, Bars, Ctx, OwnHistory, ToolDef, ToolDeps } from "./tools";
 
 /** What tools.ts lends: its `tool` (which registers one) and the helpers its own tools use. */
@@ -1972,10 +1974,11 @@ export function siteReadTools(k: Kit): void {
     description: [
       "The site's own checks of its data, in one answer: the workbook (its last upload day, the day prices were extended to, names left out); the outside sources (macro series overdue, short interest, earnings dates, dollar volume, the rate-sensitivity build); the series audit (names and series that stopped updating, the EV series held at the upload, macro calendars that need new dates); and the price check of Charts' bars against the alert database's (names that agree, differ by over 1%, or are flagged for units, scale, a step or a stop).",
       "`metric` lists the names where that series stopped, with each one's last day. `price_database`: the alert price database's bars as its Price Database page counts them (bars, names, first and last, by bar size). Read it before trusting a number that looks stale.",
+      "`workbook_prices`: Data Management's \"Workbook names' prices\", whether each workbook name is drawn on FMP's bars or held on the workbook's, the held names with why and whether FMP's prices could be used (`passing_names` lists the names that pass, as its table does). `uploads`: its \"Data sources\", each workbook upload, how old, how many names, stale after 10 days.",
     ].join(" "),
-    inputSchema: { metric: z.string().max(80).optional() },
+    inputSchema: { metric: z.string().max(80).optional(), passing_names: z.boolean().default(false).describe("list the workbook names that pass the price check, as the panel's \"Show the names that pass\" table") },
     annotations: { ...READ_ONLY, title: "How fresh and whole the data is" },
-  }, (async (a: { metric?: string }, ctx: Ctx) => {
+  }, (async (a: { metric?: string; passing_names?: boolean }, ctx: Ctx) => {
     const wait = ctx.big ? JOB_CALL_MS : undefined;
     const audit = need(await api.get("/api/series-audit", wait), "the series audit") as Record<string, any>;
     const stale = (audit.staleSeries ?? {}) as Record<string, { ticker: string; lastDate: string }[]>;
@@ -1998,6 +2001,48 @@ export function siteReadTools(k: Kit): void {
       } catch (e) {
         return { error: String((e as Error)?.message ?? e) };
       }
+    };
+    // Data Management's "Workbook names' prices" panel, read by its own rules (lib/workbookPricesView): its route not
+    // answering is said there.
+    const workbookPrices = async () => {
+      const r = await api.get("/api/workbook-prices");
+      if (!r.ok) return { error: r.body?.error ?? `the site answered ${r.status}` };
+      const w = r.body as WorkbookPricesAnswer;
+      const head = { switch: w.on ? "on" : "off", ...(w.on ? { since: w.at } : {}), last_run: w.lastRun ? { at: w.lastRun.at, ok: w.lastRun.ok, said: w.lastRun.message } : null };
+      if (!w.workbook) return { ...head, note: "No check yet: it runs with the daily price update." };
+      const wb = w.workbook;
+      const { names, held, onStore } = workbookPriceNames(wb);
+      return {
+        ...head, checked_at: wb.checkedAt,
+        ...(wb.synced ? {} : { note: "The copy of the price database hasn't synced yet, so nothing was checked." }),
+        names: names.length, pass: onStore.length, held: held.length,
+        ...(w.on ? { on_fmp_prices: wb.rebuilt, workbook_days_set_to_fmp: wb.days, days_kept_no_fmp_bar: wb.kept } : {}),
+        held_names: held.map(([t, x]) => ({
+          name: t, ...(x.symbol && x.symbol !== t ? { symbol: x.symbol } : {}), why: x.why ?? [],
+          decision: x.decision ? decisionLabel(x) : null, ...(x.decision === "workbook" && w.decisions[t]?.at ? { decided_at: w.decisions[t].at } : {}),
+          fmp_prices_possible: !lasting(x),
+        })),
+        ...(a.passing_names ? {
+          passing: onStore.map(([t, x]) => ({
+            name: t, symbol: x.symbol, days_compared: x.shared, largest_difference: x.worst ? { pct: x.worst.pct, on: x.worst.date } : null, units: unitsLabel(x.factor),
+            ...(x.level ? { step: { on: x.level.date, workbook_level_before: round(x.level.before, 3), after: round(x.level.after, 3) } } : {}),
+            drawn_on: drawnOnLabel(x, w.on),
+          })),
+        } : {}),
+      };
+    };
+    // Its "Data sources": each workbook upload, newest first as the route sorts them (lib/uploadsView's rules).
+    const uploads = async () => {
+      const r = await api.get("/api/data/sources");
+      if (!r.ok) return { error: r.body?.error ?? `the site answered ${r.status}` };
+      const sources = (r.body?.sources ?? {}) as Record<string, { uploadedAt: string }>;
+      const books = (r.body?.workbooks ?? []) as { name: string; uploadedAt: string; tickers: string[]; totalSize: number }[];
+      const now = Date.now();
+      return {
+        workbooks: books.length, stale_after_days: STALE_DAYS,
+        names_stale: Object.values(sources).filter((x) => isStale(x.uploadedAt, now)).length,
+        rows: books.slice(0, 50).map((b) => ({ workbook: b.name, uploaded_at: b.uploadedAt, days_old: daysAgo(b.uploadedAt, now), stale: isStale(b.uploadedAt, now), names: b.tickers.length, size: formatBytes(b.totalSize) })),
+      };
     };
     const si = src.finraShortInterest, c = px.report?.counts;
     return {
@@ -2029,6 +2074,8 @@ export function siteReadTools(k: Kit): void {
         with_an_issue: ((px.report.rows ?? []) as Record<string, any>[]).slice(0, 50).map((r) => ({ ticker: r.ticker, prices: r.charts, shared_days: r.shared, days_over_1pct: r.over1, worst: r.worst ?? null })),
       } : { note: "no price check has run yet" },
       price_database: await priceDatabase(),
+      workbook_prices: await workbookPrices(),
+      uploads: await uploads(),
     };
   }));
 
