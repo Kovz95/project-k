@@ -275,6 +275,23 @@ const site = {
   overrides: { overrides: { HELD: { subindustry: "Office REITs" } } } as { overrides: Record<string, Record<string, string>> } | null,
   /** The data mode /api/vs-models/state answers: the job's stores carry it in their keys. */
   vsMode: "factset",
+  /** What GET /api/workbook-prices answers ("down": it answers 500). Held: BBB (a step, kept by you), CCC (another
+   *  scale, no shared day), DDD (no listing, moved to FMP's by you: not possible). On FMP's: AAA (pence, a step's levels), ZED. */
+  workbookPrices: {
+    on: true, at: "2026-12-19T04:52:00.000Z",
+    workbook: {
+      on: true, synced: true, checkedAt: "2026-12-26T22:15:00.000Z", rebuilt: 2, days: 120, kept: 3,
+      names: {
+        ZED: { symbol: "ZED", factor: 1, shared: 4000, over1: 0, flags: [], use: "store", rebuilt: true },
+        AAA: { symbol: "AAA.X", factor: 100, shared: 3900, over1: 0, worst: { date: "2024-05-01", pct: 0.42 }, flags: [], use: "store", rebuilt: true, level: { date: "2020-01-02", before: 12.3456, after: 6.1728 } },
+        CCC: { symbol: "CCC", factor: 1, shared: 0, over1: 0, flags: [{ kind: "scale", ratio: 3 }], use: "workbook", why: ["another scale (×3)", "no workbook day the store also has"] },
+        BBB: { symbol: "BBB", factor: 1, shared: 4000, over1: 3, flags: [{ kind: "step", date: "2021-06-01", before: 10, after: 5 }], use: "workbook", why: ["a level change on 2021-06-01", "3 days over 1% apart"], decision: "workbook" },
+        DDD: { symbol: null, factor: 1, shared: 0, over1: 0, flags: [], use: "workbook", why: ["no listing"], decision: "store" },
+      },
+    },
+    decisions: { BBB: { use: "workbook", at: "2026-12-24T10:00:00.000Z" }, DDD: { use: "store", at: "2026-12-24T10:01:00.000Z" } },
+    lastRun: { at: "2026-12-26T22:15:00.000Z", ok: true, message: "the price update ran" },
+  } as Record<string, any> | "down",
   /** What GET /api/price-sources answers as its report (null = no check has run). */
   priceReport: { ranAt: "2026-12-25T09:40:00.000Z", counts: { names: 9573, workbook: 72, store: 9501, agree: 9572, over1: 1, flagged: 1, alertOnly: 0, noOverlap: 0, flags: { units: 0, scale: 0, step: 1, stops: 0 } }, rows: [{ ticker: "BBB", symbol: "BBB", charts: "store", shared: 4000, over01: 9, over1: 3, worst: { date: "2026-03-02", charts: 10, alert: 20, pct: 100 } }], listed: "issues" } as Record<string, any> | null,
   /** metric_cross_section's asks for each value's own day (POST /api/batch-trailing, one day back). */
@@ -663,6 +680,16 @@ function mountSite(app: express.Express) {
     macroCalendar: [{ type: "CPI", lastScheduled: "2026-12-10", needsUpdate: true }, { type: "FOMC", lastScheduled: "2027-12-08", needsUpdate: false }], newSinceLast: { staleTickers: [], staleSeries: [] },
   }));
   app.get("/api/price-sources", (_req, res) => void res.json({ mode: "factset", running: null, scheduled: true, report: site.priceReport }));
+  app.get("/api/workbook-prices", (_req, res) => void (site.workbookPrices === "down" ? res.status(500).json({ error: "the extension state couldn't be read" }) : res.json(site.workbookPrices)));
+  // Data Management's "Data sources": two uploads, one 2½ days old, one a month.
+  app.get("/api/data/sources", (_req, res) => {
+    const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+    const recent = ago(2.5), old = ago(30.5);
+    res.json({
+      sources: { AAA: { workbook: "reits.xlsx", uploadedAt: recent, dates: 4000, metrics: 90, fileSize: 1_500_000 }, ZED: { workbook: "reits.xlsx", uploadedAt: recent, dates: 4000, metrics: 90, fileSize: 1_000_000 }, BBB: { workbook: "old.xlsx", uploadedAt: old, dates: 10, metrics: 2, fileSize: 900 } },
+      workbooks: [{ name: "reits.xlsx", uploadedAt: recent, tickers: ["AAA", "ZED"], totalSize: 2_500_000 }, { name: "old.xlsx", uploadedAt: old, tickers: ["BBB"], totalSize: 900 }],
+    });
+  });
   // Nightly Screens (server/alerts/index.ts).
   app.get("/api/alerts", (_req, res) => void res.json({ alerts: site.screens.map((a) => ({ ...a, unread: a.id === 3 ? 2 : 0 })), run: { running: false, nextScheduledAt: "2026-12-24T22:45:00.000Z" }, inboxWaiting: 0 }));
   // Performance › Regimes (server/routes.ts): the spec as the page sends it, rows flat as flattenStats / flattenAfter write them.
@@ -3013,6 +3040,35 @@ test("data_health: the site's own checks of its data in one answer", async () =>
   const down = (await call("data_health", {})).data;
   assert.deepEqual([down.price_database, down.workbook.names], [{ error: "the alert engine: 14 UNAVAILABLE" }, 4], "the rest still answers");
   site.dbStats = "ok";
+  // Data Management's "Workbook names' prices", by the panel's own rules (lib/workbookPricesView).
+  assert.deepEqual(d.workbook_prices, {
+    switch: "on", since: "2026-12-19T04:52:00.000Z", last_run: { at: "2026-12-26T22:15:00.000Z", ok: true, said: "the price update ran" }, checked_at: "2026-12-26T22:15:00.000Z",
+    names: 5, pass: 2, held: 3, on_fmp_prices: 2, workbook_days_set_to_fmp: 120, days_kept_no_fmp_bar: 3,
+    held_names: [
+      { name: "BBB", why: ["a level change on 2021-06-01", "3 days over 1% apart"], decision: "workbook's prices", decided_at: "2026-12-24T10:00:00.000Z", fmp_prices_possible: true },
+      { name: "CCC", why: ["another scale (×3)", "no workbook day the store also has"], decision: null, fmp_prices_possible: false },
+      { name: "DDD", why: ["no listing"], decision: "FMP's (not possible: see why)", fmp_prices_possible: false },
+    ],
+  }, "the held names in the panel's order, with whether its \"Use FMP's prices\" is offered");
+  assert.deepEqual((await call("data_health", { passing_names: true })).data.workbook_prices.passing, [
+    { name: "AAA", symbol: "AAA.X", days_compared: 3900, largest_difference: { pct: 0.42, on: "2024-05-01" }, units: "×100 (pence)", step: { on: "2020-01-02", workbook_level_before: 12.3, after: 6.17 }, drawn_on: "FMP's prices" },
+    { name: "ZED", symbol: "ZED", days_compared: 4000, largest_difference: null, units: "same", drawn_on: "FMP's prices" },
+  ], "the names that pass, as the panel's table");
+  const kept = site.workbookPrices;
+  site.workbookPrices = { on: false, at: null, workbook: null, decisions: {}, lastRun: null };
+  assert.deepEqual((await call("data_health", {})).data.workbook_prices, { switch: "off", last_run: null, note: "No check yet: it runs with the daily price update." });
+  site.workbookPrices = "down";
+  const wpDown = (await call("data_health", {})).data;
+  assert.deepEqual([wpDown.workbook_prices, wpDown.workbook.names], [{ error: "the extension state couldn't be read" }, 4], "the rest still answers");
+  site.workbookPrices = kept;
+  // Its "Data sources": each upload, newest first, as old as the page counts, stale after its ten days.
+  const up = d.uploads;
+  assert.deepEqual({ ...up, rows: up.rows.map(({ uploaded_at, ...r }: Record<string, unknown>) => r) }, {
+    workbooks: 2, stale_after_days: 10, names_stale: 1,
+    rows: [{ workbook: "reits.xlsx", days_old: 2, stale: false, names: 2, size: "2.4 MB" }, { workbook: "old.xlsx", days_old: 30, stale: true, names: 1, size: "900 B" }],
+  });
+  assert.match(up.rows[0].uploaded_at, /^\d{4}-\d\d-\d\dT/);
+  assert.ok(!("passing" in d.workbook_prices), "the passing names only when asked");
 });
 
 test("trying a screen: one run at a time, kept a quarter of an hour, nothing but its hits", async () => {

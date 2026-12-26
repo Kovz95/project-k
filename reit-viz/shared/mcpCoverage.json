@@ -344,7 +344,7 @@
   { "group": "Data", "page": "Data explorer and Data Management", "at": ["/data"], "does": [
     {"what": "How fresh and how whole the data is", "is": "tool", "tools": ["data_health"]},
     {"what": "Any stored series of a name; its fundamentals", "is": "tool", "tools": ["metric_history", "list_metrics", "fundamentals"]},
-    {"what": "Price sources, the copy of the store, uploads' status", "is": "part", "tools": ["api_get", "data_health"], "step": "C"},
+    {"what": "Price sources, the copy of the store, uploads' status", "is": "tool", "tools": ["data_health", "api_get"]},
     {"what": "Uploads, wipes, deleting or renaming a ticker, the data-mode switch", "is": "off", "why": "ways to break the data"},
     {"what": "The price-source and workbook-price decisions, the price update, the concept mapping", "is": "off", "why": "data set-up, decided on the page"}
   ] },
@@ -619,7 +619,7 @@
   "POST /api/data/server-merge-apply": {"is": "off", "why": "a way to break the data"},
   "POST /api/data/server-parse": {"is": "off", "why": "a way to break the data"},
   "POST /api/data/server-parse-async": {"is": "off", "why": "a way to break the data"},
-  "GET /api/data/sources": {"is": "raw"},
+  "GET /api/data/sources": {"is": "tool", "tools": ["data_health"]},
   "GET /api/data/status": {"is": "tool", "tools": ["data_health"]},
   "POST /api/data/ticker-names": {"is": "off", "why": "a way to break the data"},
   "POST /api/data/wipe": {"is": "off", "why": "a way to break the data"},
@@ -759,7 +759,7 @@
   "POST /api/valuation-inputs/run": {"is": "off", "why": "data upkeep, run on its schedule or from Data Management"},
   "POST /api/vs-models/run": {"is": "tool", "tools": ["run_now"]},
   "GET /api/vs-models/state": {"is": "tool", "tools": ["vs_models"]},
-  "GET /api/workbook-prices": {"is": "raw"},
+  "GET /api/workbook-prices": {"is": "tool", "tools": ["data_health"]},
   "POST /api/workbook-prices/decision": {"is": "off", "why": "the workbook-price decisions"},
   "GET /api/workbook/data": {"is": "raw"},
   "GET /api/workbook/series": {"is": "raw"},

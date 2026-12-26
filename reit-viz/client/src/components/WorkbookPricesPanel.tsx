@@ -8,43 +8,16 @@ import { apiRequest } from "@/lib/queryClient";
 import { formatCalendarDay, formatMoment } from "@/lib/timeFormat";
 import { useTimeView } from "@/lib/timeZone";
 import { useExpandedSync } from "@/lib/usePersistedExpanded";
+import {
+  decisionLabel,
+  drawnOnLabel,
+  lasting,
+  unitsLabel,
+  workbookPriceNames,
+  type WorkbookPriceUse as Use,
+  type WorkbookPricesAnswer as Answer,
+} from "@/lib/workbookPricesView";
 
-type Flag =
-  | { kind: "units"; ratio: number }
-  | { kind: "scale"; ratio: number }
-  | { kind: "step"; date: string; before: number; after: number; split?: string }
-  | { kind: "stops"; side: "charts" | "alert"; last: string };
-type Use = "store" | "workbook";
-
-interface Check {
-  symbol: string | null;
-  factor: number;
-  shared: number;
-  over1: number;
-  worst?: { date: string; pct: number };
-  flags: Flag[];
-  listed?: boolean;
-  decision?: Use;
-  use: Use;
-  why?: string[];
-  rebuilt?: boolean;
-  /** A step's two levels (server/workbookPrices.ts): its valuations stay at the workbook's level on each side. */
-  level?: { date: string; before: number; after: number };
-}
-
-interface Answer {
-  on: boolean;
-  at: string | null;
-  workbook: { on: boolean; synced: boolean; checkedAt: string; names: Record<string, Check>; rebuilt: number; days: number; kept: number } | null;
-  decisions: Record<string, { use: Use; at: string }>;
-  lastRun: { at: string; ok: boolean; message: string } | null;
-}
-
-/** A disagreement FMP's prices can't be used through: keep the workbook's, or fix the workbook. */
-// server/workbookPrices.ts lastingFlags: another scale (unless a step explains it) or the store's bars ending.
-const lasting = (c: Check) =>
-  !c.symbol || !c.shared || c.flags.some((f) => f.kind === "stops" && f.side === "alert")
-  || (c.flags.some((f) => f.kind === "scale") && !c.flags.some((f) => f.kind === "step"));
 const n = (x: number) => x.toLocaleString("en-US");
 
 export default function WorkbookPricesPanel() {
@@ -104,9 +77,7 @@ export default function WorkbookPricesPanel() {
   };
 
   const wb = answer?.workbook ?? null;
-  const names = useMemo(() => Object.entries(wb?.names ?? {}).sort(([a], [b]) => a.localeCompare(b)), [wb]);
-  const held = names.filter(([, c]) => c.use === "workbook");
-  const onStore = names.filter(([, c]) => c.use === "store");
+  const { names, held, onStore } = useMemo(() => workbookPriceNames(wb), [wb]);
 
   return (
     <div className="rounded-md border border-border" data-testid="workbook-prices">
@@ -170,7 +141,7 @@ export default function WorkbookPricesPanel() {
                         <tr key={t} className="border-t border-border/50 align-top" data-testid={`workbook-held-${t}`}>
                           <td className="py-1 pr-2 font-mono">{t}{c.symbol && c.symbol !== t && <span className="text-muted-foreground"> ({c.symbol})</span>}</td>
                           <td className="py-1 pr-2">{(c.why ?? []).join(" · ")}</td>
-                          <td className="py-1 pr-2">{c.decision === "workbook" ? <>workbook's prices{answer!.decisions[t]?.at ? `, ${formatMoment(answer!.decisions[t].at, tv)}` : ""}</> : c.decision === "store" ? "FMP's (not possible: see why)" : "—"}</td>
+                          <td className="py-1 pr-2">{decisionLabel(c)}{c.decision === "workbook" && answer!.decisions[t]?.at ? `, ${formatMoment(answer!.decisions[t].at, tv)}` : ""}</td>
                           <td className="py-1 whitespace-nowrap space-x-2">
                             {!lasting(c) && <button className="underline hover:text-foreground disabled:opacity-50" disabled={!!applying} onClick={() => void decide(t, "store")}>Use FMP's prices</button>}
                             {c.decision !== "workbook" && <button className="underline hover:text-foreground disabled:opacity-50" disabled={!!applying} onClick={() => void decide(t, "workbook")}>Keep the workbook's</button>}
@@ -204,8 +175,8 @@ export default function WorkbookPricesPanel() {
                         <td className="py-1 pr-2 font-mono">{c.symbol}</td>
                         <td className="py-1 pr-2 text-right tabular-nums">{n(c.shared)}</td>
                         <td className="py-1 pr-2 text-right tabular-nums">{c.worst ? `${c.worst.pct > 0 ? "+" : ""}${c.worst.pct.toFixed(2)}% (${formatCalendarDay(c.worst.date)})` : "—"}</td>
-                        <td className="py-1 pr-2">{c.factor === 1 ? "same" : c.factor === 100 ? "×100 (pence)" : "÷100"}{c.level && <span className="text-muted-foreground"> · a step on {formatCalendarDay(c.level.date)}: valuations at the workbook's level ({c.level.before.toPrecision(3)} before, {c.level.after.toPrecision(3)} after)</span>}</td>
-                        <td className="py-1">{c.rebuilt ? "FMP's prices" : answer!.on ? "the workbook's (not rebuilt this run)" : "the workbook's (switch off)"}</td>
+                        <td className="py-1 pr-2">{unitsLabel(c.factor)}{c.level && <span className="text-muted-foreground"> · a step on {formatCalendarDay(c.level.date)}: valuations at the workbook's level ({c.level.before.toPrecision(3)} before, {c.level.after.toPrecision(3)} after)</span>}</td>
+                        <td className="py-1">{drawnOnLabel(c, answer!.on)}</td>
                       </tr>
                     ))}
                   </tbody>
