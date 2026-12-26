@@ -365,7 +365,7 @@
   { "page": "Add Alert", "at": ["/alerts/add"], "does": [
     {"what": "Create alerts: any condition, a ratio, timeframe groups, a valuation", "is": "tool", "tools": ["create_alerts", "list_indicators"]},
     {"what": "How did this do before?", "is": "tool", "tools": ["condition_history"]},
-    {"what": "Indicator Response's past legs", "is": "todo", "step": "C"}
+    {"what": "Indicator Response's past legs", "is": "tool", "tools": ["condition_history"]}
   ] },
   { "page": "Nightly Screens", "at": ["/alerts/screens"], "does": [
     {"what": "What the screens found, night by night", "is": "tool", "tools": ["nightly_hits", "list_nightly_scans"]},
@@ -878,7 +878,7 @@
   "price-database-actions.loadPriceData": {"is": "same", "tools": ["price_bars"]},
   "price-database-actions.updatePrices": {"is": "off", "why": "data upkeep, run by the scheduler"},
   "scanner-actions.getIndicatorSeries": {"is": "tool", "tools": ["pair_readings"]},
-  "scanner-actions.getResponseAnalogs": {"is": "todo", "step": "C"},
+  "scanner-actions.getResponseAnalogs": {"is": "tool", "tools": ["condition_history"]},
   "scanner-actions.runScan": {"is": "tool", "tools": ["create_alerts", "save_nightly_scan"]},
   "scanner-preset-actions.deleteScannerPreset": {"is": "todo", "step": "A2"},
   "scanner-preset-actions.listScannerPresets": {"is": "todo", "step": "A2"},

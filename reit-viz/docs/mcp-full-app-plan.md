@@ -463,6 +463,12 @@ In-App Channels' rules on `alert_inbox`, the queue on `alert_monitoring`, the Pr
    hour in progress, else today's session, folded into the week or month by Charts' own `withLiveBar`. The quote's
    bar rule moved as it stood into `lib/liveBarFrom.ts` (`lib/liveBar.ts` polls and imports React; it re-exports
    it), run against the old one on 200,000 random quotes: the same. Never in `rows`, never read by an indicator.
+5. **Indicator Response's past legs** (2026-12-26): `condition_history` takes `legs` (and `legs_at`, the bar to
+   explain): the Scanner's result dialog's "Past comparable legs" for the tests' first `ind_response_*` / `ind_leg_*`
+   condition on one stock, the leg in progress and every past leg of at least its size, weakest price response first
+   with the current one among them. The dialog's and panel's rules (which condition stands for all, the table's
+   order, the direction, legs enough to rank) moved as they stood into
+   `app/scanner/_components/responseAnalogRows.ts`, run against the old ones on 20,000 random panels: the same.
 
 ## 5. Rules that stay
 
@@ -513,9 +519,9 @@ view only: a way of looking that an answer in words replaces.
 | What | Count |
 |---|---|
 | Things a person does on viz's pages | 239: 120 covered, 53 partly, 52 to build, 3 off, 11 need none |
-| Things a person does in the alert section | 49: 33 covered, 0 partly, 7 to build, 9 off, 0 need none |
+| Things a person does in the alert section | 49: 34 covered, 0 partly, 6 to build, 9 off, 0 need none |
 | Server routes | 272: 173 covered, 0 partly, 38 to build, 41 off, 20 need none |
-| Alert section actions | 133: 67 covered, 0 partly, 17 to build, 47 off, 2 need none |
+| Alert section actions | 133: 68 covered, 0 partly, 16 to build, 47 off, 2 need none |
 
 Steps: **A1** a chart, a view, a wall or a workspace saved to open; **A2** presets that hold a page's own state
 (Stock Screener, Scanner, MTF setup, saved scans); **A3** a nightly screen saved from any Research page; **A4** the
@@ -838,7 +844,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Pause every alert a filter matches in one press | ☐ A4 |
 | **Add Alert** `/stock-alerts/alerts/add` | Create alerts: any condition, a ratio, timeframe groups, a valuation | ✅ `create_alerts`, `list_indicators` |
 |  | How did this do before? | ✅ `condition_history` |
-|  | Indicator Response's past legs | ☐ C |
+|  | Indicator Response's past legs | ✅ `condition_history` |
 | **Nightly Screens** `/stock-alerts/alerts/screens` | What the screens found, night by night | ✅ `nightly_hits`, `list_nightly_scans` |
 |  | Run one now and read everything that passes | ✅ `run_screen` |
 |  | Save, pause or delete a nightly scan alert; run them all now | ✅ `save_nightly_scan`, `set_nightly_scan`, `delete_nightly_scan`, `run_now` |
@@ -915,8 +921,7 @@ Actions:
   `inbox-actions.deleteInboxChannel`, `inbox-actions.reorderInboxChannels`, `inbox-actions.setChannelRules`,
   `inbox-actions.setInboxRoute`, `inbox-actions.updateInboxChannel`,
   `scanner-template-actions.deleteScannerTemplate`
-- **C** (3): `scanner-actions.getResponseAnalogs`, `valuation-actions.getValuationKeys`,
-  `valuation-actions.getWorkbookValuations`
+- **C** (2): `valuation-actions.getValuationKeys`, `valuation-actions.getWorkbookValuations`
 
 Off, by reason: Discord: a secret, or a way to message people (34); a way to break the data (26); data upkeep, run
 on its schedule or from Data Management (5); a phone's own sign-up for notifications (5); starts or stops the alert

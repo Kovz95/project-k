@@ -934,6 +934,20 @@ function mountSite(app: express.Express) {
         CCC: { id: signal.id, label: signal.label, read: "up", atMs: Date.parse("2026-12-24T15:00:00Z") },
       }),
       "direction-actions.followDirectionRanks": () => ({ key: a, label: args[1] || "Names with alerts", data: null, record: null, last: null, running: true, queued: false, behind: true, nextAt: null }),
+      // Indicator Response's past legs (scanner-actions.getResponseAnalogs): three legs, one too few to rank, a leg not
+      // yet established, and one the engine refuses.
+      "scanner-actions.getResponseAnalogs": () => {
+        const cond = String(a.condition);
+        if (cond.includes("rsi(9)")) return { error: "not enough bars" };
+        const leg = (start: string, end: string, move: number, sample: number, resp: number, full: number) =>
+          ({ startTime: `${start}T00:00:00.000Z`, endTime: `${end}T00:00:00.000Z`, sampleTime: null, indicatorMove: move, bars: 9, sampleBars: sample, responsePct: resp, fullPct: full });
+        return { data: {
+          label: "ind_response_pctile(rsi(14))", inputLabel: "RSI(14)", reversal: 5, history: 750, direction: cond.includes("rsi(2)") ? 0 : 1,
+          legStartTime: "2026-11-20T00:00:00.000Z", barTime: "2026-12-01T00:00:00.000Z", indicatorMove: 12.5, bars: 7, pricePct: 2.5,
+          pctile: 33.333333, ratio: 0.833333, medianResponse: 3, minAnalogs: cond.includes("rsi(5)") ? 5 : 3,
+          analogs: [leg("2023-02-01", "2023-02-15", 20, 5, 5, 8), leg("2024-05-01", "2024-05-20", 14, 6, -1, 0.5), leg("2025-08-04", "2025-08-25", 13, 8, 3, 6)],
+        } };
+      },
       "condition-history-actions.getConditionHistory": () => {
         if (a.ticker === "CCC") throw new Error("CCC: only 12 bars");
         return {
@@ -1504,6 +1518,45 @@ test("alert_inbox's channels and where: the In-App Channels page, its rules name
   assert.match((await call("alert_inbox", { view: "where", where: { ticker: " " } })).error!, /a ticker or a pair/);
   assert.match((await call("alert_inbox", { view: "where" })).error!, /needs `where`/);
   assert.match((await call("alert_inbox", { where: { ticker: "AAA" } })).error!, /for view "where"/);
+});
+
+test("condition_history's legs: Indicator Response's past legs, as the Scanner's result dialog shows them", async () => {
+  saCalls.length = 0;
+  const h = (await call("condition_history", { ticker: "AAA", conditions: ["close > 0", "ind_response_pctile(rsi(14)) > 80", "ind_leg_bars(rsi(9)) > 3"], legs: true, legs_at: "2026-12-01" })).data;
+  assert.deepEqual(saCalls.find((c) => c.key === "scanner-actions.getResponseAnalogs")!.arg,
+    { ticker: "AAA.X", timeframe: 2, condition: "ind_response_pctile(rsi(14)) > 80", barTime: "2026-12-01" }, "the first Indicator Response condition stands for all, on the alert's symbol, at the bar asked");
+  const row = (leg: string, from: string, to: string, move: number, match: number, at: number, full: number) =>
+    ({ leg, from, to, indicator_move: move, bars_to_match: match, price_at_match_pct: at, price_full_leg_pct: full });
+  assert.deepEqual(h.legs, {
+    condition: "ind_response_pctile(rsi(14)) > 80", input: "RSI(14)", reads: "ind_response_pctile(rsi(14))", history_bars: 750, reversal: 5,
+    leg: { direction: "up", from: "2026-11-20", at: "2026-12-01", bars: 7, indicator_move: 12.5, price_pct: 2.5 },
+    past_legs: 3, median_price_pct: 3, percentile: 33.33, ratio: 0.8333,
+    rows: [
+      row("A2", "2024-05-01", "2024-05-20", 14, 6, -1, 0.5),
+      { leg: "current", from: "2026-11-20", to: "now (2026-12-01)", indicator_move: 12.5, bars_to_match: 7, price_at_match_pct: 2.5 },
+      row("A3", "2025-08-04", "2025-08-25", 13, 8, 3, 6),
+      row("A1", "2023-02-01", "2023-02-15", 20, 5, 5, 8),
+    ],
+    reading: h.legs.reading,
+  }, "weakest response first, the current leg among them, as the panel's table");
+  assert.match(h.legs.reading, /how the percentile ranks them/);
+  assert.equal(h.signals, 2, "the history comes as before");
+  const hourly = (await call("condition_history", { ticker: "AAA", timeframe: "hourly", conditions: ["ind_leg_move(rsi(14)) > 3"], legs: true })).data;
+  assert.deepEqual([saCalls.filter((c) => c.key === "scanner-actions.getResponseAnalogs").at(-1)!.arg, hourly.legs.leg.from],
+    [{ ticker: "AAA.X", timeframe: 1, condition: "ind_leg_move(rsi(14)) > 3" }, "2026-11-20T00:00Z"], "the newest bar when none is asked; hourly times kept");
+  const few = (await call("condition_history", { ticker: "AAA", conditions: ["ind_response_ratio(rsi(5)) > 1"], legs: true })).data.legs;
+  assert.deepEqual([few.note, "percentile" in few, few.rows.length], ["Fewer than 5 analogs, so percentile and ratio are blank.", false, 4]);
+  const flat = (await call("condition_history", { ticker: "AAA", conditions: ["ind_leg_dir(rsi(2)) > 0"], legs: true })).data.legs;
+  assert.deepEqual([flat.leg, flat.note], [null, "No indicator leg is established yet for this ticker (not enough history to confirm a reversal)."]);
+  const err = (await call("condition_history", { ticker: "AAA", conditions: ["ind_leg_bars(rsi(9)) > 3"], legs: true })).data;
+  assert.deepEqual([err.legs, err.signals], [{ condition: "ind_leg_bars(rsi(9)) > 3", error: "the alert engine: not enough bars" }, 2], "a refusal is said there; the history still comes");
+  saCalls.length = 0;
+  const none = (await call("condition_history", { ticker: "AAA", conditions: ["rsi(14) < 30"], legs: true })).data;
+  assert.deepEqual([none.legs, saCalls.some((c) => c.key === "scanner-actions.getResponseAnalogs")], [{ none: "no Indicator Response condition (ind_response_* or ind_leg_*) among the tests" }, false]);
+  assert.ok(!("legs" in (await call("condition_history", { ticker: "AAA", conditions: ["ind_leg_bars(rsi(14)) > 3"] })).data), "no legs unless asked");
+  assert.match((await call("condition_history", { ticker: "AAA", ticker2: "BBB", conditions: ["ind_leg_bars(rsi(14)) > 3"], legs: true })).error!, /one stock's `conditions` on one timeframe/);
+  assert.match((await call("condition_history", { ticker: "AAA", groups: [{ timeframe: "daily", conditions: ["ind_leg_bars(rsi(14)) > 3"] }], legs: true })).error!, /one stock's `conditions`/);
+  assert.match((await call("condition_history", { ticker: "AAA", conditions: ["close > 0"], legs_at: "2026-12-01" })).error!, /`legs_at` is for `legs`/);
 });
 
 test("daily_ranks: the saved lists, and one list's newest ranking by place", async () => {

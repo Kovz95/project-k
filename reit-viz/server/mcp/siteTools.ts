@@ -11,6 +11,8 @@ import { MAIN_HORIZONS, verdictHorizon } from "@shared/signalStats";
 import { cellValue, DASHBOARD_EDGE_DAYS, MIN_STOCK_FIRES, NAME_BREAKDOWN_MIN, STOCK_SORTS, breakdownEnough, statAt, stockRowsView, stockSortDesc, thinStocks } from "@/stock-alerts/viz/signals/signalViews";
 import type { BreakdownRow, DashboardSignals, LastSignal, StockRow } from "../stockAlerts/vizActions/signal-actions";
 import { queueBreakdown, tasksFor } from "@/stock-alerts/app/scheduler/_components/queueView";
+import { analogConditionOf, analogRows, enoughAnalogs, legDirection } from "@/stock-alerts/app/scanner/_components/responseAnalogRows";
+import type { ResponseAnalogsData } from "../stockAlerts/actions/scanner-actions";
 import type { QueueTaskData } from "../stockAlerts/actions/scheduler-actions";
 import type { DatabaseStatsData } from "../stockAlerts/actions/price-database-actions";
 import { computePeerDelta } from "@/lib/computePeerDelta";
@@ -756,13 +758,18 @@ export function siteReadTools(k: Kit): void {
       groups: z.array(z.object({ timeframe: TF, conditions: z.array(z.string().min(1).max(300)).min(1).max(30), logic: z.enum(["AND", "OR"]).default("AND") })).max(4).optional(),
       group_logic: z.enum(["AND", "OR"]).default("AND"),
       max_signals: z.number().int().min(0).max(500).default(20).describe("How many of the newest signals to list one by one."),
+      legs: z.boolean().default(false).describe("Also Indicator Response's past legs behind the tests' first ind_response_* / ind_leg_* condition, as the Scanner's result dialog shows them: one stock, `conditions` on one timeframe."),
+      legs_at: z.string().regex(/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?Z)?$/).optional().describe("The bar the legs explain (a date; for hourly, its UTC time). The newest bar when left out."),
     },
     annotations: { ...READ_ONLY, title: "How did this do before?" },
   }, (async (a: {
     ticker: string; ticker2?: string; conditions?: string[]; logic: "AND" | "OR"; timeframe: "hourly" | "daily" | "weekly" | "monthly";
     groups?: { timeframe: "hourly" | "daily" | "weekly" | "monthly"; conditions: string[]; logic: "AND" | "OR" }[]; group_logic: "AND" | "OR"; max_signals: number;
+    legs: boolean; legs_at?: string;
   }, ctx: Ctx) => {
     if (!!a.conditions?.length === !!a.groups?.length) throw new Error("give `conditions` (one timeframe) or `groups` (a list of tests per timeframe), not both");
+    if (a.legs && (a.ticker2?.trim() || a.groups?.length)) throw new Error("`legs` reads one stock's `conditions` on one timeframe, as the Scanner's result dialog does");
+    if (a.legs_at && !a.legs) throw new Error("`legs_at` is for `legs`");
     const t1 = upper(a.ticker), t2 = a.ticker2?.trim() ? upper(a.ticker2) : "";
     if (!okTicker(t1) || (t2 && !okTicker(t2))) throw new Error("not a ticker");
     if (t2 === t1) throw new Error("a ratio needs two different names");
@@ -779,6 +786,7 @@ export function siteReadTools(k: Kit): void {
     }>(api, "condition-history-actions", "getConditionHistory", [{ ticker: symbol.get(t1)!, ...(t2 ? { ticker2: symbol.get(t2)! } : {}), timeframe: SCAN_TF[a.timeframe], groups, logic: a.group_logic }], ctx);
     const stats = (x: Stats) => ({ n: x.n, mean_pct: round(x.mean, 4), median_pct: round(x.median, 4), rose_pct: round(x.up, 3) });
     const days = h.horizons.map((x) => x.days);
+    const legs = a.legs ? await responseLegs(symbol.get(t1)!, a.timeframe, groups[0].conditions, a.legs_at, ctx) : undefined;
     return {
       on: t2 ? `${t1}/${t2}` : t1, timeframe: a.timeframe, tests: a.groups?.length ? groups.map((g) => ({ timeframe: g.timeframe, tests: g.conditions, logic: g.logic })) : groups[0].conditions,
       ...(a.groups?.length ? { group_logic: a.group_logic } : groups[0].conditions.length > 1 ? { logic: a.logic } : {}),
@@ -790,9 +798,37 @@ export function siteReadTools(k: Kit): void {
       })),
       reading: "a signal is a bar the tests turned true on (not every bar they stayed true); returns run from that bar's daily close; null = that day hasn't come yet",
       ...(h.fires.length < 10 ? { note: `only ${h.fires.length} signal${h.fires.length === 1 ? "" : "s"} in the period: too few to call a record` } : {}),
+      ...(legs ? { legs } : {}),
       ...chartUrl(d, t1),
     };
   }));
+
+  /** Indicator Response's past legs as the Scanner's result dialog shows them (ResponseAnalogPanel, by its own rules in
+   *  responseAnalogRows.ts): the condition that stands for all, the leg in progress, and every past leg of at least
+   *  its size with the current one among them, weakest price response first (the order the percentile ranks by). */
+  async function responseLegs(ticker: string, tf: "hourly" | "daily" | "weekly" | "monthly", conditions: string[], at: string | undefined, ctx: Ctx) {
+    const condition = analogConditionOf(conditions);
+    if (!condition) return { none: "no Indicator Response condition (ind_response_* or ind_leg_*) among the tests" };
+    const r = await sa<{ data?: ResponseAnalogsData; error?: string }>(api, "scanner-actions", "getResponseAnalogs", [{ ticker, timeframe: ENGINE_TF[SCAN_TF[tf]], condition, ...(at ? { barTime: at } : {}) }], ctx);
+    if (r.error || !r.data) return { condition, error: `the alert engine: ${r.error ?? "no answer"}` };
+    const x = r.data;
+    const when = (iso: string | null) => (!iso ? null : tf === "hourly" ? iso.slice(0, 16) + "Z" : iso.slice(0, 10));
+    const pct = (v: number | null | undefined) => round(v ?? null, 4);
+    const head = { condition, input: x.inputLabel, reads: x.label, history_bars: x.history, reversal: round(x.reversal, 6) };
+    if (x.direction === 0) return { ...head, leg: null, note: "No indicator leg is established yet for this ticker (not enough history to confirm a reversal)." };
+    const n = x.analogs.length;
+    return {
+      ...head,
+      leg: { direction: legDirection(x), from: when(x.legStartTime), at: when(x.barTime), bars: x.bars, indicator_move: round(x.indicatorMove, 6), price_pct: pct(x.pricePct) },
+      past_legs: n,
+      ...(n === 0 ? { note: "No past leg in the window reached this size, so there is nothing to compare against." }
+        : { median_price_pct: pct(x.medianResponse), ...(enoughAnalogs(x) ? { percentile: round(x.pctile, 4), ratio: round(x.ratio, 4) } : { note: `Fewer than ${x.minAnalogs} analogs, so percentile and ratio are blank.` }) }),
+      rows: n === 0 ? [] : analogRows(x).map((row) => row.kind === "current"
+        ? { leg: "current", from: when(x.legStartTime), to: `now (${when(x.barTime)})`, indicator_move: round(x.indicatorMove, 6), bars_to_match: x.bars, price_at_match_pct: pct(x.pricePct) }
+        : { leg: `A${row.index + 1}`, from: when(row.leg.startTime), to: when(row.leg.endTime), indicator_move: round(row.leg.indicatorMove, 6), bars_to_match: row.leg.sampleBars, price_at_match_pct: pct(row.leg.responsePct), price_full_leg_pct: pct(row.leg.fullPct) }),
+      reading: "Rows are sorted weakest response first, which is how the percentile ranks them; `current` is the current leg. \"Price at match\" is price's move by the bar where that leg had covered the same indicator distance the current leg has now.",
+    };
+  }
 
   tool("pairs_screen", {
     title: "Pairs screen",

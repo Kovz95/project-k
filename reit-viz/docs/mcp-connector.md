@@ -97,7 +97,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `short_interest` | `/api/batch-trailing`, `/api/finra-si` | the workbook's short-interest series now, a month earlier and against their history |
 | `book` | `/api/prefs/reit-viz:book` | the Long/Short Book: each side's names, sizes, notes and dates added |
 | `saved_lists` | `/api/lists?symbols=0`, `/api/lists/alert-status`, `portfolio-actions.listPortfolios` | the saved lists with their names, pairs and Discord switch, and the alert app's portfolios not imported yet (never a webhook) |
-| `condition_history` | `condition-history-actions.getConditionHistory` | every past bar a set of tests turned true on for a name or a ratio, and the returns after it beside any day's |
+| `condition_history` | `condition-history-actions.getConditionHistory`, `scanner-actions.getResponseAnalogs` | every past bar a set of tests turned true on for a name or a ratio, and the returns after it beside any day's; with `legs`, Indicator Response's past legs behind an `ind_response_*` / `ind_leg_*` test |
 | `pairs_screen` | `/api/pairs-screen` | every pair of a group: how stretched its ratio is, correlation, beta, cointegration and half-life |
 | `metric_pair` | `/api/pairs` | one pair of workbook names on any series: the ratio, its z, the legs' correlation, the ratio against its own history |
 | `relative_value` | `/api/peer-relative`, `/api/rv-verdict-batch` | a name's metric against its peer group's, its premium, where that premium stands for the name, and with a growth metric the Attractive / Neutral / Expensive verdict |

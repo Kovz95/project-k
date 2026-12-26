@@ -3,12 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { getResponseAnalogs } from "@/stock-alerts/actions/scanner-actions";
 import type { Timeframe } from "../../../../../server/stockAlerts/gen/price/v1/price";
 
-/** True when a serialized condition uses an ind_response_* / ind_leg_* operand. */
-export function isResponseAnalogCondition(condition: string): boolean {
-  return /\bind_(response_pctile|response_ratio|leg_price_pct|leg_move|leg_bars|leg_dir|leg_analogs)\s*\(/i.test(
-    condition
-  );
-}
+export { isResponseAnalogCondition } from "@/stock-alerts/app/scanner/_components/responseAnalogRows";
 
 /**
  * Fetches the analog legs behind an ind_response_* value for one ticker.

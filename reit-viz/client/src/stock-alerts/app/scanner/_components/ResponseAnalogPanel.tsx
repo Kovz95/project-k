@@ -1,6 +1,7 @@
 // Ported from stockalert/apps/ui/web/app/scanner/_components/ResponseAnalogPanel.tsx (the Next UI, deleted in P8 Step 5).
 import * as React from "react";
-import type { ResponseAnalogsData, AnalogLegData } from "@/stock-alerts/actions/scanner-actions";
+import type { ResponseAnalogsData } from "@/stock-alerts/actions/scanner-actions";
+import { analogRows, enoughAnalogs, legDirection, type AnalogRow } from "@/stock-alerts/app/scanner/_components/responseAnalogRows";
 import { Skeleton } from "@/stock-alerts/components/ui/skeleton";
 
 /**
@@ -15,9 +16,7 @@ const fmtNum = (v: number | null | undefined, digits = 1) =>
   v == null || !Number.isFinite(v) ? "—" : v.toFixed(digits);
 const fmtDate = (iso: string | null) => (iso ? iso.slice(0, 10) : "—");
 
-type Row =
-  | { kind: "analog"; index: number; leg: AnalogLegData; response: number }
-  | { kind: "current"; response: number };
+type Row = AnalogRow;
 
 export function ResponseAnalogPanel({
   data,
@@ -28,19 +27,7 @@ export function ResponseAnalogPanel({
   isPending: boolean;
   error: string | null;
 }) {
-  const rows = React.useMemo<Row[]>(() => {
-    if (!data) return [];
-    const out: Row[] = data.analogs.map((leg, index) => ({
-      kind: "analog",
-      index,
-      leg,
-      response: leg.responsePct,
-    }));
-    if (data.pricePct != null) out.push({ kind: "current", response: data.pricePct });
-    // Weakest response first: that is the order the percentile ranks by.
-    out.sort((a, b) => a.response - b.response);
-    return out;
-  }, [data]);
+  const rows = React.useMemo<Row[]>(() => analogRows(data), [data]);
 
   if (error) {
     return (
@@ -53,9 +40,9 @@ export function ResponseAnalogPanel({
     return <Skeleton className="h-40 w-full" />;
   }
 
-  const dirWord = data.direction > 0 ? "up" : data.direction < 0 ? "down" : "no";
+  const dirWord = legDirection(data);
   const n = data.analogs.length;
-  const enough = n >= data.minAnalogs;
+  const enough = enoughAnalogs(data);
 
   return (
     <div className="space-y-2 rounded-lg border bg-muted/20 p-3 text-xs">

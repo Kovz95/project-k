@@ -14,7 +14,8 @@ import { ScannerResultChart, type ChartMarker } from "@/stock-alerts/app/scanner
 import { ResponseAnalogPanel } from "@/stock-alerts/app/scanner/_components/ResponseAnalogPanel";
 import { formatMatchDate } from "@/lib/timeFormat";
 import { useTimeView } from "@/lib/timeZone";
-import { isResponseAnalogCondition, useResponseAnalogs } from "@/stock-alerts/lib/hooks/useResponseAnalogs";
+import { useResponseAnalogs } from "@/stock-alerts/lib/hooks/useResponseAnalogs";
+import { analogConditionOf } from "@/stock-alerts/app/scanner/_components/responseAnalogRows";
 
 function timeframeLabel(tf: Timeframe): string {
   switch (tf) {
@@ -46,10 +47,7 @@ export function ScannerResultChartDialog({ match, conditions, timeframe, onOpenC
   // If the scan used an ind_response_* / ind_leg_* condition, also fetch the
   // analog legs behind it (all such operands in one scan share one input, so
   // the first is representative).
-  const analogCondition = React.useMemo(
-    () => conditions.find(isResponseAnalogCondition) ?? null,
-    [conditions]
-  );
+  const analogCondition = React.useMemo(() => analogConditionOf(conditions), [conditions]);
   const analogs = useResponseAnalogs({
     ticker: match?.ticker ?? null,
     timeframe,
