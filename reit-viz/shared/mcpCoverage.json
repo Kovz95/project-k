@@ -170,7 +170,7 @@
     {"what": "Past reports, surprises and the moves around them", "is": "tool", "tools": ["earnings_history", "event_returns"]},
     {"what": "Reported and estimated fundamentals, with revisions", "is": "tool", "tools": ["fundamentals", "estimate_revisions", "dividends"]},
     {"what": "Guidance walk as the page lays it out: print by print, and each fiscal year's table", "is": "tool", "tools": ["run_page", "page_runs", "fundamentals"]},
-    {"what": "The drivers regression as the page lays it out", "is": "todo", "step": "B6"},
+    {"what": "The drivers regression as the page lays it out", "is": "tool", "tools": ["run_page", "page_runs", "fundamentals"]},
     {"nightly": "earnings-reaction"},
     {"nightly": "fundamentals-print"}
   ] },

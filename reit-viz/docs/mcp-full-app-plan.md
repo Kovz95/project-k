@@ -393,7 +393,18 @@ the two; Similar Setups and the Setups Screener, one search on two pages, in one
    pure `lib/guidanceDefaults.ts`; its load, pickers and per-year table into `client/src/lib/guidanceWalkRun.ts`, as
    they stood. Run against the old code on 400 random sheets (866 companies, 1,666 walks, 15,260 prints, 6,264 years,
    2,730 of them starting mid-year and 4,330 not yet reported, and the Street on 114,364 days): the same each time.
-   Not in it: the chart itself. The Fundamental Drivers regression is still to build.
+   Not in it: the chart itself.
+22. **Event Lab's Fundamental drivers** (run `fundamental_drivers`, built 2026-12-26). Which reported KPIs moved a stock
+   at its prints, and which way: the print-day reaction (the open gap, +5, +20 or +60 days, net of a benchmark if asked,
+   or a metric's change across the print) regressed on each KPI's reading at every print, a row per KPI and measure
+   (level, QoQ, YoY, YoY acceleration, vs Street, or the best of each), in the table's order (|t|), with the slope per
+   1σ, r, R², ρ, the hit rate, the partial r beyond the headline surprise and what the latest print implied; one
+   company, as the page opens, or a group pooled after a within-name z. The kernel and loader were already a module
+   (`lib/fundamentalDrivers.ts`); its choices moved into the pure `lib/driverChoices.ts` (which it re-exports, so the
+   tool reads them without it), with the page's benchmarks; the page's settings → kernel rule, reaction label, columns
+   and sort values into `lib/driversRun.ts`; and the table hook's sort into `sortRowsBy` (`lib/useTableSort.tsx`), as
+   they stood. Run against the old code on every setting (1,920, with 46,080 labels) and 3,000 random tables (48,968
+   rows, 832,456 cells, 114,000 sorts): the same each time. Not in it: the scatter and the print list's chart.
 
 ### C. Read what is still unread
 
@@ -455,7 +466,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 238: 116 covered, 53 partly, 55 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 238: 117 covered, 53 partly, 54 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
 | Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
 | Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
@@ -612,7 +623,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Event Lab › Earnings reaction, Guidance walk, Fundamental drivers** `/earnings-reaction` `/guidance-walk` `/fundamental-drivers` | Past reports, surprises and the moves around them | ✅ `earnings_history`, `event_returns` |
 |  | Reported and estimated fundamentals, with revisions | ✅ `fundamentals`, `estimate_revisions`, `dividends` |
 |  | Guidance walk as the page lays it out: print by print, and each fiscal year's table | ✅ `run_page`, `page_runs`, `fundamentals` |
-|  | The drivers regression as the page lays it out | ☐ B6 |
+|  | The drivers regression as the page lays it out | ✅ `run_page`, `page_runs`, `fundamentals` |
 |  | Its nightly screen (`earnings-reaction`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 |  | Its nightly screen (`fundamentals-print`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 | **Event Lab › Price action and Sigma move** `/price-action` `/sigma-move` | What followed each time a set of conditions fired, for a name, a pair, a group or a set of pairs | ✅ `run_page`, `page_runs`, `condition_history`, `cohort_backtest` |

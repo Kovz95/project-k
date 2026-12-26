@@ -705,7 +705,8 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   name's figures in each: `lib/macroRegime.ts`, the pure `lib/macroRegimeDefaults.ts`), `signal_rank` (the Universal
   Hit-Rate screener's Live Signal Rank: `lib/signalRankScan.ts`, the pure `lib/signalRankDefaults.ts`), `pair_ratios`
   (Pair Rank's Ratios: `lib/pairRatiosRun.ts`, the pure `lib/pairRatiosDefaults.ts`), `guidance_walk` (Event Lab's
-  Guidance walk: `lib/guidanceWalkRun.ts`, the pure `lib/guidanceDefaults.ts`). `run_page`'s description names its runs by page (`runsByPage`) and stays under
+  Guidance walk: `lib/guidanceWalkRun.ts`, the pure `lib/guidanceDefaults.ts`), `fundamental_drivers` (Event Lab's
+  Fundamental drivers: `lib/driversRun.ts`, the pure `lib/driverChoices.ts`). `run_page`'s description names its runs by page (`runsByPage`) and stays under
   1,200 characters; page_runs says what each answers. A
   server thread running the client's code never posts a server pref's local copy back (`__vizServerThread`, set by
   `browserStandIns.ts`): `loadServerPref`'s one-time migration would save a deleted value again. Each page

@@ -115,6 +115,26 @@ export function usePersistedSort<S>(persistKey: string, initial: S): [S, Dispatc
  * @param persistKey  when set, the active sort is saved to sessionStorage under
  *                    this key and restored on mount (survives tab switch + refresh)
  */
+/** The table's sort, outside the hook (a server run sorts as the page's table does): missing values last either way. */
+export function sortRowsBy<T>(rows: T[], accessor: SortAccessor<T>, sortKey: string | null, sortDir: SortDir): T[] {
+    if (!sortKey || rows.length < 2) return rows;
+    const arr = [...rows];
+    arr.sort((a, b) => {
+      const av = accessor(a, sortKey);
+      const bv = accessor(b, sortKey);
+      const am = isMissing(av), bm = isMissing(bv);
+      if (am && bm) return 0;
+      if (am) return 1;   // missing always last, regardless of direction
+      if (bm) return -1;
+      if (typeof av === "string" || typeof bv === "string") {
+        const cmp = String(av).localeCompare(String(bv));
+        return sortDir === "asc" ? cmp : -cmp;
+      }
+      return sortDir === "asc" ? (av as number) - (bv as number) : (bv as number) - (av as number);
+    });
+    return arr;
+}
+
 export function useTableSort<T>(
   initialKey = "",
   initialDir: SortDir = "desc",
@@ -169,24 +189,7 @@ export function useTableSort<T>(
     setSortDir(dir);
   }, [startDir]);
 
-  const apply = useCallback((rows: T[], accessor: SortAccessor<T>): T[] => {
-    if (!sortKey || rows.length < 2) return rows;
-    const arr = [...rows];
-    arr.sort((a, b) => {
-      const av = accessor(a, sortKey);
-      const bv = accessor(b, sortKey);
-      const am = isMissing(av), bm = isMissing(bv);
-      if (am && bm) return 0;
-      if (am) return 1;   // missing always last, regardless of direction
-      if (bm) return -1;
-      if (typeof av === "string" || typeof bv === "string") {
-        const cmp = String(av).localeCompare(String(bv));
-        return sortDir === "asc" ? cmp : -cmp;
-      }
-      return sortDir === "asc" ? (av as number) - (bv as number) : (bv as number) - (av as number);
-    });
-    return arr;
-  }, [sortKey, sortDir]);
+  const apply = useCallback((rows: T[], accessor: SortAccessor<T>): T[] => sortRowsBy(rows, accessor, sortKey, sortDir), [sortKey, sortDir]);
 
   return { sortKey, sortDir, onSort, apply, setSort };
 }

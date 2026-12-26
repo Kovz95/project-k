@@ -37,12 +37,13 @@ import { normalizeMetricParam, parseChangeParam, type ChangeMode, type ChangeUni
 import {
   computeDrivers, tickerRowsFor, loadDriverInputs, driverMeasureUnit,
   DRIVER_MEASURES, DRIVER_MEASURE_LABELS, DRIVER_HORIZONS, DRIVER_HORIZON_LABELS, DEFAULT_DRIVER_CFG, THIN_N,
-  type DriverInputs, type DriverRow, type DriverMeasure, type DriverHorizon, type DriverCfg,
+  type DriverInputs, type DriverRow, type DriverMeasure, type DriverHorizon,
 } from "@/lib/fundamentalDrivers";
+import { BENCHMARKS } from "@/lib/driverChoices";
+import { DRIVER_COLUMNS, driverSortValue, driversCfgOf, driversYLabel } from "@/lib/driversRun";
 import { Gauge, Loader2, Play, ChevronRight, ChevronDown, ExternalLink, LineChart as LineChartIcon, Megaphone } from "lucide-react";
 
 type View = "ticker" | "group";
-const BENCHMARKS = ["SPY", "XLRE", "RSP", "IWM"];
 const PALETTE = ["#60a5fa", "#f472b6", "#34d399", "#fbbf24", "#a78bfa", "#fb923c", "#22d3ee", "#f87171", "#a3e635", "#e879f9"];
 
 const num = (v: number | null | undefined, d = 2): string => (v == null || !Number.isFinite(v) ? "—" : v === Infinity ? "∞" : v.toFixed(d));
@@ -152,10 +153,8 @@ export default function DriversFamily({ initialTicker, onOpenEarnings }: { initi
   // A single-name view runs itself on pick (one company is cheap); the group view waits for Run.
   useEffect(() => { if (view === "ticker" && ticker && covered?.has(ticker.toUpperCase()) && loadedFor !== runKey && !loading) void run(); }, [view, ticker, covered, runKey, loadedFor, loading, run]);
 
-  // On a metric the open gap (price opens) and the excess vs a benchmark (a price move) don't apply.
-  const effHorizon: DriverHorizon = yIsM && horizon === "gap" ? "react" : horizon;
-  const effExcess = excess && !yIsM;
-  const cfg = useMemo<DriverCfg>(() => ({ measure, horizon: effHorizon, excess: effExcess, control, minN, pooled: view === "group" }), [measure, effHorizon, effExcess, control, minN, view]);
+  // On a metric the open gap (price opens) and the excess vs a benchmark (a price move) don't apply (lib/driversRun).
+  const { cfg, effHorizon, effExcess } = useMemo(() => driversCfgOf({ measure, horizon, excess, control, minN, view, yIsM }), [measure, horizon, excess, control, minN, view, yIsM]);
   const result = useMemo(() => (inputs && loadedFor === runKey ? computeDrivers(inputs, cfg) : null), [inputs, loadedFor, runKey, cfg]);
   const stale = !!inputs && loadedFor !== runKey;
   // The RUN's measure (headers / units): shown results always match runKey, so this is the control's metric.
@@ -165,32 +164,14 @@ export default function DriversFamily({ initialTicker, onOpenEarnings }: { initi
   // ── table ──
   // Headers / filter labels / hover text: lib/driversColumns (plan §D11). Keys never change
   // (the t-stat column sorts on `abst` but filters on the signed `t`).
-  const yLabel = runM ? `${runM.metric} change to ${DRIVER_HORIZON_LABELS[effHorizon]}` : `${DRIVER_HORIZON_LABELS[effHorizon]}${effExcess ? ` excess vs ${inputs?.benchmark ?? benchmark}` : ""}`;
+  const yLabel = driversYLabel(runM, effHorizon, effExcess, inputs?.benchmark ?? benchmark);
   const colCtx = useMemo<DriversColCtx>(() => ({ y: yLabel, pooled: view === "group", ...(runM ? { metric: runM.metric, unit: runM.unit } : {}) }), [yLabel, view, runM]);
   const dh = useCallback((k: string) => driversHead(k, colCtx), [colCtx]);
-  const cols = useMemo<FilterColumn<DriverRow>[]>(() => [
-    { key: "label", type: "text", label: dh("label").filterLabel, get: (r) => r.label },
-    { key: "group", type: "cat", label: dh("group").filterLabel, get: (r) => r.group },
-    { key: "measure", type: "cat", label: dh("measure").filterLabel, get: (r) => DRIVER_MEASURE_LABELS[r.measure] },
-    { key: "names", type: "num", label: dh("names").filterLabel, get: (r) => r.names },
-    { key: "n", type: "num", label: dh("n").filterLabel, get: (r) => r.n },
-    { key: "sign", type: "cat", label: dh("sign").filterLabel, get: (r) => (r.slope == null ? "—" : r.slope > 0 ? "▲ up" : "▼ down") },
-    { key: "slope", type: "num", label: dh("slope").filterLabel, get: (r) => r.slope },
-    { key: "r", type: "num", label: dh("r").filterLabel, get: (r) => r.r },
-    { key: "r2", type: "num", label: dh("r2").filterLabel, get: (r) => r.r2 },
-    { key: "t", type: "num", label: dh("t").filterLabel, get: (r) => r.t },
-    { key: "abst", type: "num", label: dh("abst").filterLabel, get: (r) => (r.t == null ? null : Math.abs(r.t)) },
-    { key: "rho", type: "num", label: dh("rho").filterLabel, get: (r) => r.rho },
-    { key: "hit", type: "num", label: dh("hit").filterLabel, get: (r) => (r.hit == null ? null : r.hit * 100) },
-    { key: "partialR", type: "num", label: dh("partialR").filterLabel, get: (r) => r.partialR },
-    { key: "latestX", type: "num", label: dh("latestX").filterLabel, get: (r) => r.latest?.x ?? null },
-    { key: "latestZ", type: "num", label: dh("latestZ").filterLabel, get: (r) => r.latest?.z ?? null },
-    { key: "implied", type: "num", label: dh("implied").filterLabel, get: (r) => r.latest?.implied ?? null },
-  ], [dh]);
+  const cols = useMemo<FilterColumn<DriverRow>[]>(() => DRIVER_COLUMNS.map((c) => ({ ...c, label: dh(c.key).filterLabel })), [dh]);
   const cf = useColumnFilters(cols, { persistKey: "drivers-rows" });
   const sort = useTableSort<DriverRow>("abst", "desc", "desc", "drivers-rows");
   const rows = result?.rows ?? [];
-  const shown = useMemo(() => sort.apply(cf.apply(rows), (r, k) => { const c = cols.find((x) => x.key === k); const v = c ? c.get(r) : null; return typeof v === "number" || typeof v === "string" || v == null ? (v as any) : String(v); }), [rows, cf, sort, cols]);
+  const shown = useMemo(() => sort.apply(cf.apply(rows), driverSortValue), [rows, cf, sort]);
 
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [expanded, setExpanded] = usePersistedExpanded<Set<string>>("drivers", new Set<string>());
