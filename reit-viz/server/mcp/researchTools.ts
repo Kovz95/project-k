@@ -21,6 +21,7 @@ import { GRID_SIZES as HARSI_GRID_SIZES, HARSI_DEFAULTS, SIGNAL_KINDS as HARSI_S
 import { ZSCORE_DEFAULTS, Z_SIGNAL_TYPES, Z_TRANSFORMS, zFreqKey } from "@/lib/zscoreDefaults";
 import { MOMENTUM_DEFAULTS, momFreqKey } from "@/lib/momentumDefaults";
 import { COMBO_DEFAULTS, COMBO_DIRECTIONS, COMBO_HORIZONS, COMBO_RANK_BY, comboResample } from "@/lib/comboDefaults";
+import { MA_SLOPE_DEFAULTS, MA_SLOPE_DET_DEFAULTS, MA_SLOPE_HOLDOUT_PCTS, MA_SLOPE_MEASURES, MA_SLOPE_NORMALIZATIONS, MA_SLOPE_THRESHOLD_MODES, MA_SLOPE_TREND_FILTERS, SLOPE_HORIZONS } from "@/lib/maSlopeDefaults";
 import { FORWARD_HORIZONS } from "@/lib/forwardReturns";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
@@ -63,7 +64,7 @@ interface OptimizePage {
   /** What was asked of the page's own settings, as the answer repeats it. */
   asked(s: Row): Row;
   /** One name's row. */
-  row(r: Row, side: (x: Row) => Row): Row;
+  row(r: Row, side: (x: Row) => Row, o: { horizons: boolean }): Row;
   /** The settings that have to make sense together, beyond each one's own choices: a reason, or nothing. */
   refuse?(s: Row): string | undefined;
   /** What to say when the page skipped every name asked for, where the likely reason is a setting. */
@@ -71,6 +72,9 @@ interface OptimizePage {
   /** What the page does that a run here doesn't, where it isn't the usual list. */
   notOffered?: string;
 }
+
+/** A setting that is a word for "the page's own" or a comma-separated list: the list, or none for the word. */
+const listOf = (v: unknown, own: string): string[] => (String(v).trim().toLowerCase() === own ? [] : String(v).split(",").map((x) => x.trim()).filter(Boolean));
 
 const MIN_HOLD = (dflt: number) => z.number().int().min(0).max(250).default(dflt);
 
@@ -445,6 +449,101 @@ export const OPTIMIZE: OptimizePage[] = [
       }),
     }),
   },
+  {
+    key: "maslope", kind: "research-ma-slope",
+    sweeps: "The page's deep dive: turns in the slope of a moving average, for every average type and length in the grid (12 types × 18 lengths = 216 configurations a name by default). A turn is the slope changing sign, with a dead zone so that a twitch isn't one. It is an event study, not a read against a target: at one `horizon`, the mean return after a configuration's up-turns against the mean over every bar (after its down-turns, the other way round). That difference is the `edge_points`; the stronger side is the one read. Configurations are ordered by the edge shrunk for few turns; one with fewer than `min_events` turns on its side is listed after the rest as `too_few_turns`. With a holdout (the last 30% of the bars by default) the ranking sees only the earlier part, and `holdout` says whether the edge was still there in the part it never saw. `metric` reads the turns on a valuation series while returns stay on price. The full grid takes ten to fifteen seconds a name: name fewer `ma_types` or `periods` for many names.",
+    defaults: { frequency: MA_SLOPE_DEFAULTS.freq },
+    noPeriod: "the page has no date range: it reads every bar the name has",
+    noTarget: "it is an event study: what followed a turn is read against every bar's return, not against a target",
+    caution: "the best of many configurations on one name's own past: trust an edge the holdout confirmed over one it didn't, and neither on a handful of turns",
+    settings: z.object({
+      metric: z.string().min(1).max(80).default("close"),
+      ma_types: z.string().min(1).max(120).default("all"),
+      periods: z.string().min(1).max(160).default("default"),
+      horizon: z.string().min(2).max(3).default(MA_SLOPE_DEFAULTS.primaryHorizon),
+      min_events: z.number().int().min(3).max(100).default(MA_SLOPE_DEFAULTS.minEvents),
+      holdout_pct: z.number().refine((v) => (MA_SLOPE_HOLDOUT_PCTS as readonly number[]).includes(v), { message: `one of ${MA_SLOPE_HOLDOUT_PCTS.join(", ")}` }).default(MA_SLOPE_DEFAULTS.holdoutPct),
+      slope_lookback: z.number().int().min(1).max(30).default(MA_SLOPE_DET_DEFAULTS.slopeLookback),
+      measure: z.enum(MA_SLOPE_MEASURES).default(MA_SLOPE_DET_DEFAULTS.measure),
+      normalization: z.enum(MA_SLOPE_NORMALIZATIONS).default(MA_SLOPE_DET_DEFAULTS.normalization),
+      threshold_mode: z.enum(MA_SLOPE_THRESHOLD_MODES).default(MA_SLOPE_DET_DEFAULTS.thresholdMode),
+      threshold_k: z.number().min(0).max(3).default(MA_SLOPE_DET_DEFAULTS.thresholdK),
+      t_crit: z.number().min(0.5).max(6).default(MA_SLOPE_DET_DEFAULTS.tCrit),
+      confirm_bars: z.number().int().min(1).max(10).default(MA_SLOPE_DET_DEFAULTS.confirmBars),
+      min_bars_between: z.number().int().min(0).max(60).default(MA_SLOPE_DET_DEFAULTS.minBarsBetween),
+      curvature: z.boolean().default(MA_SLOPE_DET_DEFAULTS.detectCurvature),
+      trend_filter: z.enum(MA_SLOPE_TREND_FILTERS).default(MA_SLOPE_DET_DEFAULTS.trendFilter),
+    }).strict(),
+    doc: {
+      metric: "the series the turns are read on: close (price), or a metric by its name in list_metrics; returns are always on price",
+      ma_types: `all, or the types to sweep, comma-separated (${MA_TYPES.join(", ")})`,
+      periods: `default (${MA_SLOPE_DEFAULTS.ddPeriods.join(", ")}), or the average lengths to sweep, comma-separated`,
+      horizon: "the horizon configurations are ranked at: 1W, 2W, 1M, 2M, 3M or 6M on daily and weekly bars; 1M, 2M, 3M, 6M or 1Y on monthly",
+      min_events: "the fewest turns with an outcome a configuration needs on its side to be ranked",
+      holdout_pct: "the share of the bars, from the end, kept out of the ranking to check it on: 0 (off), 20, 30 or 40",
+      slope_lookback: "bars the slope is measured over",
+      measure: "how the slope is measured: diff (the average's change), regress (a fitted line through it) or kalman (a filtered trend)",
+      normalization: "what the slope is divided by: ma (the average's level) or atr (the bars' own range)",
+      threshold_mode: "what counts as a turn: mad (the slope leaving a dead zone threshold_k wide, in units of its own usual size) or tstat (the fitted slope's t-statistic leaving ±t_crit)",
+      threshold_k: "the dead zone's half-width under mad; 0 is a bare change of sign",
+      t_crit: "the t-statistic a turn has to clear under tstat",
+      confirm_bars: "bars the slope has to stay beyond the dead zone before a turn counts",
+      min_bars_between: "bars in which a second turn the same way isn't counted",
+      curvature: "also detect turns in the slope's own slope (they are counted, never ranked)",
+      trend_filter: "off, counter (only up-turns while the long average falls and down-turns while it rises) or with (the opposite)",
+    },
+    classified: false,
+    notOffered: "hourly bars, pairs, a list scanned on one configuration (the page's Scan), the as-of replay and the shootout between ways of measuring: the page itself runs those",
+    // The page's `settings` as runDeepDive hands them to lib/maSlopeSweep deepDiveGrid, here the page's defaults
+    // (lib/maSlopeDefaults) with what was asked. An empty list is the page's own "every type" / "default lengths".
+    refuse: (s) => {
+      const types = listOf(s.ma_types, "all"), periods = listOf(s.periods, "default");
+      const badType = types.find((t) => !(MA_TYPES as readonly string[]).includes(t.toUpperCase()));
+      if (badType) return `ma_types: no average type "${badType}" (${MA_TYPES.join(", ")})`;
+      const badPeriod = periods.find((x) => !/^\d+$/.test(x) || +x < 2 || +x > 400);
+      if (badPeriod) return `periods: "${badPeriod}" is not a length from 2 to 400 bars`;
+      return undefined;
+    },
+    spec: (c, s) => {
+      const at = SLOPE_HORIZONS[c.frequency as "daily" | "weekly" | "monthly"].find((h) => h.label === String(s.horizon).toUpperCase());
+      if (!at) throw new Error(`maslope's settings: horizon: no "${s.horizon}" on ${c.frequency} bars (${SLOPE_HORIZONS[c.frequency as "daily"].map((h) => h.label).join(", ")})`);
+      return {
+        freq: c.frequency, metric: s.metric, primaryH: at.bars,
+        settings: {
+          ddTypes: listOf(s.ma_types, "all").map((t) => t.toUpperCase()), ddPeriods: listOf(s.periods, "default").map(Number),
+          det: {
+            slopeLookback: s.slope_lookback, measure: s.measure, normalization: s.normalization, thresholdMode: s.threshold_mode, thresholdK: s.threshold_k,
+            tCrit: s.t_crit, confirmBars: s.confirm_bars, minBarsBetween: s.min_bars_between, detectCurvature: s.curvature, trendFilter: s.trend_filter,
+          },
+          minEvents: s.min_events, holdoutPct: s.holdout_pct,
+        },
+      };
+    },
+    asked: (s) => ({
+      metric: s.metric, ma_types: s.ma_types, periods: s.periods, horizon: String(s.horizon).toUpperCase(), min_events: s.min_events, holdout_pct: s.holdout_pct,
+      slope_lookback: s.slope_lookback, measure: s.measure, normalization: s.normalization, threshold_mode: s.threshold_mode,
+      ...(s.threshold_mode === "tstat" ? { t_crit: s.t_crit } : { threshold_k: s.threshold_k }),
+      confirm_bars: s.confirm_bars, min_bars_between: s.min_bars_between, curvature: s.curvature, trend_filter: s.trend_filter,
+    }),
+    row: (r, _side, o) => ({
+      horizon: r.horizon, configurations_ranked: r.ranked, ...(r.metric ? { turns_read_on: r.metric } : {}),
+      best: (r.configs as Row[]).map((c) => ({
+        configuration: c.label,
+        // The side the edge is on: after an up-turn the name beat its usual bar (a buy), after a down-turn it lagged it (a sell).
+        turn: c.side, reads: c.side === "up" ? "buy" : "sell",
+        ...(c.insufficient ? { too_few_turns: true } : { score: three(c.score) }),
+        turns: c.rankN, edge_points: three(c.edge), t: three(c.tStat),
+        mean_return_pct: three(c.rankMean), went_up_pct: pct(c.rankPUp, 3),
+        // Which bars those numbers are from: the earlier part when a holdout is kept, else every bar.
+        read_on: c.rankWindow === "train" ? "the bars before the holdout" : "every bar",
+        ...(c.holdout ? { holdout: { from: c.holdout.splitDate, turns: c.holdout.hoN, edge_points: three(c.holdout.hoEdge), t: three(c.holdout.hoT), held: c.holdout.confirmed ?? "too few turns to say" } } : {}),
+        up_turns: c.nUp, down_turns: c.nDown, turns_a_year: three(c.eventsPerYear),
+        ...(c.last ? { last_turn: { direction: c.last.direction, date: c.last.date, bars_ago: c.last.barsSince } } : {}),
+        // Every horizon, over the whole history, for the side read.
+        ...(o.horizons ? { horizons: Object.fromEntries((c.horizons as Row[]).map((h) => [h.horizon, { turns: h.count, mean_return_pct: three(h.mean), median_return_pct: three(h.median), went_up_pct: pct(h.pUp, 3), every_bar_mean_pct: three(h.base) }])) } : {}),
+      })),
+    }),
+  },
 ];
 
 const sig = (v: unknown, n: number) => (typeof v === "number" && Number.isFinite(v) ? +v.toPrecision(n) : null);
@@ -537,8 +636,8 @@ export function researchTools(k: Kit): void {
   tool("research_optimize", {
     title: "Research: optimize",
     description: [
-      `A Research page's Optimize run on names given, by the page's own code: every configuration the page sweeps over each name's own history, and what followed. \`page\`: ${KEYS.join(", ")}; research_pages says what each sweeps and lists its \`settings\`. Anything left out is the page's own default.`,
-      "Most pages read signals against a target: each name's best configurations by the page's 0–100 score, each with its sides (a cross up and down, a buy and a sell): signals, and at the score's best horizon the share that reached the target at any point, the average and median return to its end and the share that went the side's way (`horizons: true`: all six). Returns are in percent. `reads` is the way a side is read: `sell` means its target is a fall. dualma is a trade backtest instead: its best configurations by Sharpe, with trades, returns and drawdown against buy and hold. `now` is where the name stands today.",
+      "A Research page's Optimize run on names given, by the page's own code: every configuration the page sweeps over each name's own history, and what followed. research_pages says what each `page` sweeps and lists its `settings`; anything left out is the page's own default.",
+      "Most pages read signals against a target: each name's best configurations by the page's 0–100 score, each with its sides (a cross up and down, a buy and a sell): signals, and at the score's best horizon the share that reached the target at any point, the average and median return to its end and the share that went the side's way (`horizons: true`: every horizon). Returns are in percent. `reads` is the way a side is read: `sell` means its target is a fall. Three answer differently: dualma is a trade backtest, combo reads a trigger with filters against the trigger alone, maslope is an event study with a holdout. `now` is where the name stands today.",
       "Up to 40 names a call (`tickers`, or a saved `list`); more go through start_job. The best of many configurations is picked after the fact. If it answers `running`, call again with the same arguments.",
     ].join(" "),
     inputSchema: {
@@ -580,7 +679,7 @@ export function researchTools(k: Kit): void {
     const side = (x: Row) => sideOut(x, a.horizons);
     return {
       asked, data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.partial ? { partial: true } : {}), ...(t.note ? { note: t.note } : {}),
-      rows: done.map((r) => ({ ticker: r.ticker, bars: r.bars, from: r.from, to: r.to, ...(r.swept != null ? { configurations_swept: r.swept } : {}), ...p.row(r, side) })),
+      rows: done.map((r) => ({ ticker: r.ticker, bars: r.bars, from: r.from, to: r.to, ...(r.swept != null ? { configurations_swept: r.swept } : {}), ...p.row(r, side, { horizons: a.horizons }) })),
       // A name the page skips: with the page's reason where it gives one, else too little history or no prices.
       ...(rows.some((r) => r.none && !r.why) ? { too_little_history: rows.filter((r) => r.none && !r.why).map((r) => r.ticker) } : {}),
       ...(rows.some((r) => r.none && r.why) ? { skipped: rows.filter((r) => r.none && r.why).map((r) => ({ ticker: r.ticker, why: r.why })) } : {}),

@@ -22,7 +22,8 @@ import { computeMaSlopeSeries } from "@/lib/engine/charts";
 import { isPriceMetric } from "@shared/metricChange";
 import { loadSlopeSeries, loadSlopeSeriesFor, SLOPE_HORIZONS, BARS_PER_YEAR, type SlopeSeriesData } from "@/lib/maSlopeData";
 import { primeDailyMetrics } from "@/lib/mtfData";
-import type { MaType } from "@/lib/maEngine";
+import { MA_TYPES, type MaType } from "@/lib/maEngine";
+import { DEFAULT_PERIODS } from "@/lib/findBestMA";
 
 /** t of the RAW mean return vs 0 (unsigned). Used by the per-side horizon
  *  table only; config / scan rows use edgeTStat (signed to the trade side). */
@@ -259,6 +260,27 @@ export interface SweepOpts {
   holdoutFrac?: number;
   onProgress?: (done: number, total: number) => void;
   cancelRef?: { current: boolean };
+}
+
+/** The deep dive's sweep as the page asks for it: its grid (an empty list is every type, or the default lengths),
+ *  the detection settings, the horizon to rank at, the fewest turns and the holdout. Moved out of
+ *  pages/MaSlope.tsx runDeepDive as it stood. A prefilled configuration (a scan row, an MA Cross hand-off) is swept
+ *  even when the grid doesn't hold it, for that run only. */
+export function deepDiveGrid(
+  settings: { ddTypes: MaType[]; ddPeriods: number[]; det: Omit<MaSlopeParams, "maType" | "period">; minEvents: number; holdoutPct: number },
+  primaryH: number,
+  prefill?: { maType: MaType; period: number },
+): Pick<SweepOpts, "types" | "periods" | "baseParams" | "primaryHorizonBars" | "minEvents" | "holdoutFrac"> {
+  const baseTypes = settings.ddTypes.length ? settings.ddTypes : [...MA_TYPES];
+  const basePeriods = settings.ddPeriods.length ? settings.ddPeriods : [...DEFAULT_PERIODS];
+  return {
+    types: prefill && !baseTypes.includes(prefill.maType) ? [...baseTypes, prefill.maType] : baseTypes,
+    periods: prefill && !basePeriods.includes(prefill.period) ? [...basePeriods, prefill.period].sort((a, b) => a - b) : basePeriods,
+    baseParams: settings.det,
+    primaryHorizonBars: primaryH,
+    minEvents: settings.minEvents,
+    holdoutFrac: settings.holdoutPct / 100,
+  };
 }
 
 /** Grid-sweep types × periods on one ticker; sorted by score desc (ranked

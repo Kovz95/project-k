@@ -19,9 +19,9 @@ keeps its state there.
   fundamentals, macro, the Book and the lists, the alert section, the data's health (`mcp-tools-sweep-plan.md` §2).
 - **Save** what has a route: alerts, nightly scans, lists, Daily Ranks lists, tags, classifications, chart notes,
   Book snapshots, Scanner templates, ranking templates, the Setups log (§3 there), and a chart built to open.
-- **Run** a page's own computation where it lives in the browser: eleven Research pages so far, their Optimize
+- **Run** a page's own computation where it lives in the browser: twelve Research pages so far, their Optimize
   mode (`research_optimize` on MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI,
-  Z-Score, Momentum and Combo; `research_pages` lists the pages and each one's settings), the pages outside Research the
+  Z-Score, Momentum, Combo and MA Slope; `research_pages` lists the pages and each one's settings), the pages outside Research the
   same way (`run_page` on Pair Rank and its validation, Correlation's three tabs and Analogs; `page_runs` lists the
   runs and each one's settings), and one Nightly Screen now (`run_screen`).
 
@@ -135,7 +135,7 @@ of job (a move first), not the MA Cross kind.
 | Z-Score | `zscoreEngine`, `zscoreSweep` | Done. The per-name run was inline in the page: moved (`runZscoreItem`). |
 | Momentum | `momentumEngine`, `momentumSweep` | Done. The per-name run was inline in the page: moved (`runMomentumItem`). |
 | Combo | `comboEngine`, `comboSweep` | Done. The per-name run was inline in the page: moved (`runComboItem`). |
-| MA Slope | `maSlopeSweep` | Not read yet. |
+| MA Slope | `maSlopeSweep` | Done: its deep dive. The sweep and the loader were modules already; the grid rule moved (`deepDiveGrid`). |
 | Range | `rangeEngine`, the range worker | Not read yet. |
 | Pair Optimizer | `pairSweep` | Not read yet. |
 | Fractal Trendline backtest, PCA | `autoTrendlineEngine`; the PCA worker (partial Optimize on both) | Not read yet. |
@@ -264,7 +264,7 @@ They are the connector's (`mcp-connector.md`) and they are why the numbers can b
 2. **A1**, `save_chart` and its two companions. Done (the chart; §4 says what of A1 is left).
 3. **B2 with the next page**: the generic research tools, starting with ROC. Done.
 4. **B1**, the other optimizers, in the order step 0 gives (by use). Under way: ROC, Slow Stochastic, TVA, Dual
-   MA, HARSI, Z-Score, Momentum and Combo are done (the table in §4 says what each of the rest needs).
+   MA, HARSI, Z-Score, Momentum, Combo and MA Slope are done (the table in §4 says what each of the rest needs).
 5. **B4 and A3** together, page by page: Screen, and saving it as a nightly screen.
 6. **B3**, Evaluate on the pages `condition_history` can't answer.
 7. **B5**, widening.
@@ -294,7 +294,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 236: 83 covered, 68 partly, 71 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 236: 84 covered, 68 partly, 70 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
 | Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
 | Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
@@ -496,7 +496,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Dual MA** `/dual-ma-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ☐ B3 |
 |  | Its nightly screen (`dual-ma-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
-| **MA Slope** `/ma-slope` | Optimize | ☐ B1 |
+| **MA Slope** `/ma-slope` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ☐ B3 |
 |  | Screen | ◐ `run_screen`; the rest: B4 |
 |  | Its nightly screen (`ma-slope`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
