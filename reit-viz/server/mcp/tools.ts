@@ -15,6 +15,8 @@ import { WRITE_SCOPE } from "./oauth";
 import { pairScan, readsValuation, siteReadTools, siteWriteTools, uncheckedNames, type Kit } from "./siteTools";
 import { researchScreenSaveTool } from "./researchScreen";
 import { pageTools } from "./pageTools";
+import { inboxChannels, inboxWhere } from "./inboxChannels";
+import { TIMEFRAME_OPTIONS } from "@/stock-alerts/app/inbox/channels/_components/channelText";
 import { researchTools } from "./researchTools";
 
 // ─── What the tools are given ────────────────────────────────────────────────
@@ -765,8 +767,13 @@ export function buildTools(d: ToolDeps): ToolDef[] {
 
   tool("alert_inbox", {
     title: "Alert inbox",
-    description: "The newest alerts that fired, as the site's Inbox lists them: the alert, the stock or pair, the timeframe, each condition with what it read, and when. Filter by `ticker` or `timeframes`; `before_id` pages back. Reading here doesn't mark anything read.",
+    description: "The newest alerts that fired, as the site's Inbox lists them: the alert, the stock or pair, the timeframe, each condition with what it read, and when, with how many are unread on each timeframe. Filter by `ticker` or `timeframes`; `before_id` pages back. Reading here doesn't mark anything read. `view: \"channels\"` is the In-App Channels page: every channel with its rules and unread count, and the routing table (which channel each economy's alerts go to on each timeframe). `view: \"where\"` is its Test tab: give `where` (a ticker or a pair, a timeframe, conditions) for the channels such an alert would reach and why; nothing is stored.",
     inputSchema: {
+      view: z.enum(["alerts", "channels", "where"]).default("alerts"),
+      where: z.object({
+        ticker: z.string().max(40).default(""), pair: z.string().max(81).default(""), timeframe: z.enum(TIMEFRAME_OPTIONS).default("daily"),
+        conditions: z.array(z.string().max(500)).max(30).default([]),
+      }).optional(),
       ticker: z.string().max(40).optional(),
       timeframes: z.array(z.string().max(10)).max(6).optional(),
       starred: z.boolean().default(false),
@@ -774,7 +781,14 @@ export function buildTools(d: ToolDeps): ToolDef[] {
       before_id: z.number().int().min(0).default(0),
     },
     annotations: { ...READ_ONLY, title: "Alert inbox" },
-  }, (async (a: { ticker?: string; timeframes?: string[]; starred: boolean; limit: number; before_id: number }, ctx: Ctx) => {
+  }, (async (a: { view: "alerts" | "channels" | "where"; where?: { ticker: string; pair: string; timeframe: string; conditions: string[] }; ticker?: string; timeframes?: string[]; starred: boolean; limit: number; before_id: number }, ctx: Ctx) => {
+    const call = <T,>(module: string, fn: string, args: unknown[]) => sa<T>(api, module, fn, args, ctx);
+    if (a.view === "channels") return inboxChannels(call, async () => { const r = await api.get("/api/alerts"); return r.ok ? r.body?.alerts ?? [] : null; });
+    if (a.view === "where") {
+      if (!a.where) throw new Error("view \"where\" needs `where`: a ticker or a pair, and a timeframe");
+      return inboxWhere(call, a.where);
+    }
+    if (a.where) throw new Error("`where` is for view \"where\"");
     const page = await sa<{ notifications: Record<string, any>[]; nextBeforeId: number; lastReadId: number }>(api, "inbox-actions", "listInboxNotifications",
       [{ channelId: "", beforeId: a.before_id, limit: a.limit, timeframes: a.timeframes ?? [], ticker: a.ticker ? upper(a.ticker) : "", starred: a.starred }], ctx);
     return {
@@ -785,6 +799,8 @@ export function buildTools(d: ToolDeps): ToolDef[] {
         ...(n.screen ? { screen: n.screen } : {}), ...(n.system ? { system: n.system } : {}),
       })),
       ...(page.nextBeforeId ? { older: { before_id: page.nextBeforeId } } : {}),
+      // The Inbox's timeframe filter: what is unread on each timeframe, from the read position (none on Starred).
+      ...(!a.starred && a.before_id === 0 ? { unread_by_timeframe: await call<{ counts: Record<string, number> }>("inbox-actions", "getInboxTimeframeCounts", ["", page.lastReadId]).then((c) => c.counts, (e: Error) => ({ error: e.message })) } : {}),
     };
   }));
 

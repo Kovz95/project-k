@@ -1,9 +1,9 @@
 // Ported from stockalert/apps/ui/web/components/channel-rules/TimeframeCheckboxes.tsx (the Next UI, deleted in P8 Step 5).
 import { Checkbox } from "@/stock-alerts/components/ui/checkbox";
 import { Label } from "@/stock-alerts/components/ui/label";
+import { TIMEFRAME_OPTIONS } from "@/stock-alerts/app/inbox/channels/_components/channelText";
 
-/** The timeframes a ticker channel can route. Order matches the worker/handlers. */
-export const TIMEFRAME_OPTIONS = ["hourly", "daily", "weekly", "monthly"] as const;
+export { TIMEFRAME_OPTIONS };
 
 export type Timeframe = (typeof TIMEFRAME_OPTIONS)[number];
 

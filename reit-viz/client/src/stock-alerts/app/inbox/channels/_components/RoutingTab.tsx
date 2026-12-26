@@ -17,13 +17,10 @@ import {
 import { useCopyInboxRoutes, useInboxChannels, useInboxRouteMatrix, useSetInboxRoute } from "@/stock-alerts/lib/hooks/useInbox";
 import type { InboxChannelData } from "@/stock-alerts/actions/inbox-actions";
 import { ChannelSelect, EmptyState, ErrorState } from "@/stock-alerts/app/inbox/channels/_components/channel-ui";
+import { SPECIAL_ROUTE_KEYS, unusedRouteKeys } from "@/stock-alerts/app/inbox/channels/_components/channelText";
 
 /** Rows that aren't RBICS economies, and what lands there. */
-const SPECIAL_KEYS: Record<string, string> = {
-  ETFs: "ETF tickers",
-  Pairs: "ratio alerts",
-  General: "fallback when an alert's own row has no channel",
-};
+const SPECIAL_KEYS = SPECIAL_ROUTE_KEYS;
 
 export function RoutingTab() {
   const matrix = useInboxRouteMatrix();
@@ -47,7 +44,7 @@ export function RoutingTab() {
   const cell = new Map(routes.map((r) => [`${r.routeKey}\u0000${r.timeframe}`, r.channelId]));
   // The server lists economies, then ETFs/Pairs/General, then keys that only
   // a leftover route still uses.
-  const lastSpecial = Math.max(...Object.keys(SPECIAL_KEYS).map((k) => routeKeys.indexOf(k)));
+  const unused = unusedRouteKeys(routeKeys);
 
   return (
     <div className="space-y-6">
@@ -80,12 +77,12 @@ export function RoutingTab() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {routeKeys.map((key, i) => (
+                    {routeKeys.map((key) => (
                       <TableRow key={key}>
                         <TableCell className="align-middle">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="font-medium">{key}</span>
-                            {lastSpecial >= 0 && i > lastSpecial && (
+                            {unused.has(key) && (
                               <Badge variant="destructive" title="No ticker has this economy any more; clear the row">
                                 unused
                               </Badge>

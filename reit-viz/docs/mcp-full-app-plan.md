@@ -450,6 +450,14 @@ In-App Channels' rules on `alert_inbox`, the queue on `alert_monitoring`, the Pr
    rules moved as they stood into `app/scheduler/_components/queueView.ts` (run against the old card on 3,000 random queues, 15,000 tabs: the same).
    `data_health` adds `price_database`, the Price Database page's cards (bars, names, first and last, by bar size); the
    alert stack being down is said there and the rest still answers.
+3. **In-App Channels** (2026-12-26): `alert_inbox` takes `view: "channels"`, the page's channels in its order (by
+   category, then position) with each one's unread count and rules named as its tabs name them (a keyword condition,
+   a system level, a screen or a portfolio by name, one since deleted said so), and the routing table, each economy's
+   channel per timeframe with the special and unused rows marked; and `view: "where"`, the Test tab's "Where would an
+   alert go?", which stores nothing. The alerts view adds the timeframe filter's unread numbers. The tabs' words and
+   rules moved as they stood into `app/inbox/channels/_components/channelText.ts`, run against the old tabs (the rules
+   list rendered both ways on 4,000 random sets of channels and rules; 20,907 rules, 112,000 screen names, 20,050
+   routing rows: the same). No answer carries a webhook: the Inbox's channels have none, and the tool names its fields.
 
 ## 5. Rules that stay
 
@@ -500,9 +508,9 @@ view only: a way of looking that an answer in words replaces.
 | What | Count |
 |---|---|
 | Things a person does on viz's pages | 239: 119 covered, 53 partly, 53 to build, 3 off, 11 need none |
-| Things a person does in the alert section | 49: 32 covered, 0 partly, 8 to build, 9 off, 0 need none |
+| Things a person does in the alert section | 49: 33 covered, 0 partly, 7 to build, 9 off, 0 need none |
 | Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
-| Alert section actions | 133: 62 covered, 0 partly, 22 to build, 47 off, 2 need none |
+| Alert section actions | 133: 67 covered, 0 partly, 17 to build, 47 off, 2 need none |
 
 Steps: **A1** a chart, a view, a wall or a workspace saved to open; **A2** presets that hold a page's own state
 (Stock Screener, Scanner, MTF setup, saved scans); **A3** a nightly screen saved from any Research page; **A4** the
@@ -842,7 +850,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | A list's Discord switch and webhook | ✕ off: turning it on sends messages; the webhook is a secret |
 | **Inbox** `/stock-alerts/inbox` | The inbox | ✅ `alert_inbox` |
 |  | Mark read, star | ✅ `mark_inbox` |
-| **In-App Channels** `/stock-alerts/inbox/channels` | Read the channels and their rules | ☐ C |
+| **In-App Channels** `/stock-alerts/inbox/channels` | Read the channels and their rules | ✅ `alert_inbox` |
 |  | Make a channel, change which alerts go to it | ☐ A4 |
 |  | Test notification; import from Discord | ✕ off: sends a message; reads Discord's set-up |
 | **Discord Channels** `/stock-alerts/discord` | Channels, webhooks, test sends, the on/off switches | ✕ off: secrets, and a way to message people |
@@ -902,9 +910,7 @@ Actions:
   `inbox-actions.deleteInboxChannel`, `inbox-actions.reorderInboxChannels`, `inbox-actions.setChannelRules`,
   `inbox-actions.setInboxRoute`, `inbox-actions.updateInboxChannel`,
   `scanner-template-actions.deleteScannerTemplate`
-- **C** (8): `inbox-actions.getInboxTimeframeCounts`, `inbox-actions.getRouteMatrix`,
-  `inbox-actions.listChannelRules`, `inbox-actions.listInboxChannels`, `inbox-actions.previewInboxRouting`,
-  `scanner-actions.getResponseAnalogs`, `valuation-actions.getValuationKeys`,
+- **C** (3): `scanner-actions.getResponseAnalogs`, `valuation-actions.getValuationKeys`,
   `valuation-actions.getWorkbookValuations`
 
 Off, by reason: Discord: a secret, or a way to message people (34); a way to break the data (26); data upkeep, run

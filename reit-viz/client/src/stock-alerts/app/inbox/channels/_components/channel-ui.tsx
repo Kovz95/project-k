@@ -75,9 +75,7 @@ export function ChannelSelect({
   );
 }
 
-export function timeframesLabel(timeframes: string[]): string {
-  return timeframes.length === 0 ? "all timeframes" : timeframes.join(", ");
-}
+export { timeframesLabel } from "@/stock-alerts/app/inbox/channels/_components/channelText";
 
 /** The server's empty-means-all convention, from a set of checkboxes. */
 export function normalizeTimeframes(selected: string[]): string[] {

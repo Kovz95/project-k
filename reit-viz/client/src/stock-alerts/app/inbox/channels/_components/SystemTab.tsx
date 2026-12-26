@@ -12,14 +12,10 @@ import { useCreateInboxChannel, useSetChannelRules } from "@/stock-alerts/lib/ho
 import type { ChannelRuleData, InboxSystemLevel } from "@/stock-alerts/actions/inbox-actions";
 import { ChannelSelect, ErrorState, normalizeTimeframes } from "@/stock-alerts/app/inbox/channels/_components/channel-ui";
 import { RulesByChannel, useRuleEditor } from "@/stock-alerts/app/inbox/channels/_components/rules-shared";
+import { SYSTEM_LEVELS, systemLevelLabel } from "@/stock-alerts/app/inbox/channels/_components/channelText";
 
-const LEVELS: { value: InboxSystemLevel; label: string; detail: string }[] = [
-  { value: "info", label: "Everything", detail: "started, complete, skipped, failed, worker online/stopped" },
-  { value: "warning", label: "Skipped and failed", detail: "jobs that were skipped (e.g. prices not published yet) or failed" },
-  { value: "error", label: "Failed only", detail: "jobs that failed" },
-];
-
-const levelLabel = (v: string) => LEVELS.find((l) => l.value === v)?.label ?? v;
+const LEVELS = SYSTEM_LEVELS;
+const levelLabel = systemLevelLabel;
 
 /**
  * Rules that send the scheduler worker's status messages to channels: the

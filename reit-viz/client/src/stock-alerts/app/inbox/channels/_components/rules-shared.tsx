@@ -6,7 +6,8 @@ import { Button } from "@/stock-alerts/components/ui/button";
 import { Badge } from "@/stock-alerts/components/ui/badge";
 import { useInboxChannels, useInboxRules, useSetChannelRules } from "@/stock-alerts/lib/hooks/useInbox";
 import type { ChannelRuleData, InboxChannelData, InboxRuleKind } from "@/stock-alerts/actions/inbox-actions";
-import { ChannelDot, EmptyState, groupChannels, timeframesLabel } from "@/stock-alerts/app/inbox/channels/_components/channel-ui";
+import { ChannelDot, EmptyState, timeframesLabel } from "@/stock-alerts/app/inbox/channels/_components/channel-ui";
+import { channelsWithRules } from "@/stock-alerts/app/inbox/channels/_components/channelText";
 
 export type NewRule = { kind: InboxRuleKind; value: string; timeframes: string[] };
 
@@ -76,12 +77,9 @@ export function RulesByChannel({
   empty: React.ReactNode;
 }) {
   if (rules.length === 0) return <EmptyState>{empty}</EmptyState>;
-  const ordered = groupChannels(channels).flatMap((g) => g.channels);
   return (
     <div className="space-y-3">
-      {ordered
-        .map((ch) => ({ ch, list: rules.filter((r) => r.channelId === ch.id) }))
-        .filter(({ list }) => list.length > 0)
+      {channelsWithRules(channels, rules)
         .map(({ ch, list }) => (
           <div key={ch.id} className="rounded-lg border border-border">
             <div className="flex items-center gap-2 border-b border-border px-3 py-2">

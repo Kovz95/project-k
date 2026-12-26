@@ -396,7 +396,7 @@
     {"what": "Mark read, star", "is": "tool", "tools": ["mark_inbox"]}
   ] },
   { "page": "In-App Channels", "at": ["/inbox/channels"], "does": [
-    {"what": "Read the channels and their rules", "is": "todo", "step": "C"},
+    {"what": "Read the channels and their rules", "is": "tool", "tools": ["alert_inbox"]},
     {"what": "Make a channel, change which alerts go to it", "is": "todo", "step": "A4"},
     {"what": "Test notification; import from Discord", "is": "off", "why": "sends a message; reads Discord's set-up"}
   ] },
@@ -853,14 +853,14 @@
   "inbox-actions.copyInboxRoutes": {"is": "todo", "step": "A4"},
   "inbox-actions.createInboxChannel": {"is": "todo", "step": "A4"},
   "inbox-actions.deleteInboxChannel": {"is": "todo", "step": "A4"},
-  "inbox-actions.getInboxTimeframeCounts": {"is": "todo", "step": "C"},
-  "inbox-actions.getRouteMatrix": {"is": "todo", "step": "C"},
+  "inbox-actions.getInboxTimeframeCounts": {"is": "tool", "tools": ["alert_inbox"]},
+  "inbox-actions.getRouteMatrix": {"is": "tool", "tools": ["alert_inbox"]},
   "inbox-actions.importInboxFromDiscord": {"is": "off", "why": "reads Discord's set-up"},
-  "inbox-actions.listChannelRules": {"is": "todo", "step": "C"},
-  "inbox-actions.listInboxChannels": {"is": "todo", "step": "C"},
+  "inbox-actions.listChannelRules": {"is": "tool", "tools": ["alert_inbox"]},
+  "inbox-actions.listInboxChannels": {"is": "tool", "tools": ["alert_inbox"]},
   "inbox-actions.listInboxNotifications": {"is": "tool", "tools": ["alert_inbox"]},
   "inbox-actions.markInboxRead": {"is": "tool", "tools": ["mark_inbox"]},
-  "inbox-actions.previewInboxRouting": {"is": "todo", "step": "C"},
+  "inbox-actions.previewInboxRouting": {"is": "tool", "tools": ["alert_inbox"]},
   "inbox-actions.reorderInboxChannels": {"is": "todo", "step": "A4"},
   "inbox-actions.sendInboxTestNotification": {"is": "off", "why": "sends a message"},
   "inbox-actions.setChannelRules": {"is": "todo", "step": "A4"},
