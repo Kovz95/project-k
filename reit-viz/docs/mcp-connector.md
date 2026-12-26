@@ -116,7 +116,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `macro_regimes` | `/api/performance/regimes` | names' returns in each state of a macro regime (a page preset, or a driver read by direction, level or percentile), today's state, luck, what followed a state's start |
 | `run_screen` | `/api/alerts`, `POST /api/alerts/:id/try`, `POST /api/alerts/try`, `GET /api/alerts/try/:key` | one screen run now by its page's code, everything that passes; saves and posts nothing |
 | `research_pages` | none: `shared/mcpCoverage.json` and `server/mcp/researchTools.ts` | the Research hub's pages, the verbs each has and the tool that runs each; with a page, what its Optimize sweeps and its own settings with their defaults |
-| `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA): each name's best configurations, what followed their signals (Dual MA: a trade backtest), and where the name stands today |
+| `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`, `research-harsi`, `research-zscore`, `research-momentum`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI, Z-Score, Momentum): each name's best configurations, what followed their signals (Dual MA: a trade backtest), and where the name stands today |
 | `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs, Similar Setups, the Setups Screener, Sigma Snapshot, Price action, Rank Matrix): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
 | `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
@@ -320,6 +320,37 @@ With `viz:write`:
     run read every bar there was until a preset was pressed, and a nightly screen saved then was saved as a custom
     range. Each opens on its lit preset's range now. `research-run` reads every page that has a date preset and
     fails on one whose opening range isn't that preset's.
+- **HARSI, Z-Score and Momentum** (2026-12-25) are the eighth, ninth and tenth pages. Each kept part of its run
+  outside a shared module, so each moved first, as it stood, and was run against what it replaced.
+  - **HARSI**: the sweep's kernel was written inside the page's worker file. It is `runHarsiSweep` in
+    `client/src/lib/harsiSweep.ts` now (its progress report handed in, where the worker posted it itself), and the
+    worker is its message loop. The grids, the signal and grid lists and the configuration count were the page's
+    own: they are `client/src/lib/harsiDefaults.ts`, with the page's settings. Old kernel against new on 192 sweeps
+    (four signals and an unknown one, three grids, three frequencies, band returns, a metric's price): the same rows,
+    the same errors and the same progress reports.
+    - `signal` (one a run), `grid`, `min_hold_bars`. The RSI's smoothing, the candle smoothing and the Stochastic's
+      fit stay the page's defaults. One name at a time: the deep grid is 12,096 configurations on `stoch_kd_cross`
+      (about 20 seconds a name) and 36,288 on `composite` (about a minute).
+    - The kernel reads "now" on the first of its best configurations (a stable sort keeps the grid's order among
+      equal scores), not the last as the reduces elsewhere do: the run lists them the kernel's way.
+  - **Z-Score**: the per-name run is `runZscoreItem` in `client/src/lib/zscoreEngine.ts`; settings in
+    `zscoreDefaults.ts`. Old block against new on 333 runs (five frequencies, a multiple, a yield, the close and a
+    metric no name has, the three signal types, every transform, names inside and outside the workbook, pairs).
+    - `metric` (any workbook metric, or the close), `signal` (the page's words: `breakout` is the z-score going out
+      through a level, `reversion` coming back, `both`), `buy_level`, `sell_level`, `transform`. A yield is turned
+      over, so low is always cheap.
+    - The answer is windows, not configurations: each with its score and its sides. `research-run` counts a
+      window's crossings from the metric itself. When every name is skipped the answer says the likely reason (the
+      metric's name) in `note_on_names`.
+    - The page's date presets are its own (`lib/zscoreEngine`), and the run reads its range from them.
+    - No "now": the page's Optimize row has none. `valuation_snapshot` says where a metric stands in its history.
+  - **Momentum**: the per-name run is `runMomentumItem` in `client/src/lib/momentumEngine.ts`; settings, the
+    page's configuration label and its list of buy classes in `momentumDefaults.ts`. Old block against new on 182
+    runs (five frequencies, the close, another price series and a metric as input, the estimate with and without
+    the fiscal-year roll taken out, an estimate no name has, names inside and outside the workbook, pairs).
+    - `revision_metric`, `momentum_share`, `revision_threshold_pct`, `min_hold_bars`, `roll_adjust` (the app-wide
+      switch's default, on). A name without the estimate has four configurations and `estimate_read: false`.
+  - `OPTIMIZE` entries can say what to tell the reader when the page skipped every name (`allSkipped`).
 - **MA Cross** (2026-12-25, first as `ma_cross`) was the first Research page run for the connector. Research's optimizers compute in
   the browser, so there was no route: `server/alerts/research.ts` runs a page's own per-name code in the Nightly
   Screens' worker, through a try (below), and the try answers the page's rows (`data`) in place of hits.

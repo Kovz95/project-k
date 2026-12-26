@@ -585,7 +585,7 @@ against history and peers, price bars, "Chart says", any engine expression's rea
 group screened), screens, what a set of tests did before, estimate revisions, the alert inbox, Daily and Direction Ranks,
 Signal Performance, Breadth, earnings, dividends, fundamentals, short interest, the Book and the saved lists, a pair or a
 formula on any stored series, a name against its peers, metrics across names, a group's forward returns, a sort on a metric backtested, seasonality,
-returns around events, macro series, returns by macro regime, the Research optimizers' backtests (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA) and the list of Research pages, rate sensitivity, RS ratings, liquidity, a saved list as an index, what the Nightly
+returns around events, macro series, returns by macro regime, the Research optimizers' backtests (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI, Z-Score, Momentum) and the list of Research pages, rate sensitivity, RS ratings, liquidity, a saved list as an index, what the Nightly
 Screens found, which alerts fired and whether the checker ran, the Setups log, Weekly Ranks against the models, the HARSI
 setup, tags, the alert database's listings, the data's health, Charts' saved charts, and any page's GET data. What is still to add: `reit-viz/docs/mcp-full-app-plan.md` (every button and feature of the app through the
 connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
@@ -635,10 +635,12 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   worker: its run goes in `server/alerts/research.ts` (`RESEARCH`, kinds named `research-…`), reached through a try
   (`POST /api/alerts/try`), which answers its rows as `data`. The spec is built from the page's defaults, a pure
   module the page's own state reads too (`client/src/lib/maCrossDefaults.ts`, `rsiRegimeDefaults.ts`,
-  `oscillatorsDefaults.ts`, `rocDefaults.ts`, `slowStochDefaults.ts`, `tvaDefaults.ts`, `dualMaDefaults.ts`). Where
-  a page's run was written inside its component it moved out as it stood, and the page calls it
-  (`lib/oscillatorsRun.ts` runStochSweep, `lib/rocEngine.ts` runRocItem, `lib/dualMaEngine.ts` runDualMaItem): move
-  the next one the same way, and run the old block against the module before the old block goes.
+  `oscillatorsDefaults.ts`, `rocDefaults.ts`, `slowStochDefaults.ts`, `tvaDefaults.ts`, `dualMaDefaults.ts`,
+  `harsiDefaults.ts`, `zscoreDefaults.ts`, `momentumDefaults.ts`). Where a page's run was written inside its
+  component or its worker file it moved out as it stood, and the page calls it (`lib/oscillatorsRun.ts`
+  runStochSweep, `lib/rocEngine.ts` runRocItem, `lib/dualMaEngine.ts` runDualMaItem, `lib/harsiSweep.ts`
+  runHarsiSweep, `lib/zscoreEngine.ts` runZscoreItem, `lib/momentumEngine.ts` runMomentumItem): move the next one
+  the same way, and run the old block against the module before the old block goes.
   - The tools are one set for every page (`server/mcp/researchTools.ts`): `research_pages` (the hub's pages and
     verbs from the coverage list, a page's settings from its entry) and `research_optimize` (a page, names, and
     that page's settings). A page joins with one entry in `OPTIMIZE`: its worker kind, its settings as a strict

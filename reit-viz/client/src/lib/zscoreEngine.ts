@@ -8,7 +8,10 @@ import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { sliceDateRange } from "@/lib/datePresets";
 import { resampleWeekly } from "@/lib/optimizerInputSeries";
 import { weeklyDownsamplePrices, expandWeeklyToDaily } from "@/lib/weeklyDownsample";
-import { standardizedSignal, type TransformKind } from "@/lib/zscoreSweep";
+import { standardizedSignal, type TransformKind, type WindowResult, type ZscoreSweepPayload } from "@/lib/zscoreSweep";
+import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
+import type { ReturnBand } from "@/lib/forwardReturns";
+import { getBasketOhlc } from "@/lib/basketOhlc";
 
 /** Sign multiplier: yield-type metrics are inverted so that "cheap" maps to a low z-score. */
 export const YIELD_METRICS = new Set([
@@ -165,4 +168,155 @@ export async function evalZScreenTicker(t: string, globalDates: string[], cfg: S
   }
   const signalIndices = (cfg.side === "long" ? buyIdx : sellIdx).sort((a, b) => a - b);
   return { prices: priceVals, dates, signalIndices };
+}
+
+// ── Optimize: one name's row ────────────────────────────────────────────────
+// The page's Optimize run for one name (pages/ZScoreOptimizer.tsx runOptimizer's runItem), moved out as it stood
+// (2026-12-25) so the page and the connector's research run (server/alerts/research.ts) run the same code. Only
+// its exits changed: a name the page skipped is null, its row is returned, and the sweep is handed in (the page's
+// worker pool, or the sweep itself on a server thread).
+
+/** The page's state an Optimize run reads. */
+export interface ZOptimizeSettings {
+  mode: string; pairTickerA: string; pairTickerB: string; selectedMetric: string; dateRange: any; freqKey: string; frequency: string;
+  buyThreshold: number; sellThreshold: number; targetReturn: number; band: ReturnBand | null;
+  signalType: "breakout" | "reversion" | "both"; transform: TransformKind;
+}
+
+/** One name's optimizer row (every window's result, and the best), or null where the page skips it. */
+export async function runZscoreItem(
+  item: { ticker: string; name: string; pairA?: string; pairB?: string },
+  st: ZOptimizeSettings,
+  ctx: { globalDates: string[]; basketObj: any; sweep: (payload: ZscoreSweepPayload) => Promise<WindowResult[] | null | undefined> },
+): Promise<any | null> {
+  const { mode, pairTickerA, pairTickerB, selectedMetric, dateRange, freqKey, frequency, buyThreshold, sellThreshold, targetReturn, band, signalType, transform } = st;
+  const { globalDates, basketObj } = ctx;
+  try {
+    let allIndices: number[];
+    let metricVals: number[];
+    let priceVals: number[];
+    let alignedDates: string[];
+    const own = mode === "pair" || mode === "pairCombo" || basketObj ? null : await priceOnlyZSeries(item.ticker, selectedMetric, dateRange).catch(() => null);
+
+    if (mode === "pair" || mode === "pairCombo") {
+      const legA = mode === "pairCombo" ? item.pairA! : pairTickerA;
+      const legB = mode === "pairCombo" ? item.pairB! : pairTickerB;
+      const ratio = await getYahooPairsRatio(legA, legB, globalDates);
+      if (!ratio || ratio.indices.length < 50) return null;
+      allIndices = ratio.indices.slice();
+      priceVals = ratio.prices.slice();
+      metricVals = ratio.prices.slice();
+      alignedDates = allIndices.map((z: number) => globalDates[z] || "");
+    } else if (basketObj) {
+      const ohlc = await getBasketOhlc(basketObj, dateRange);
+      if (!ohlc || ohlc.closes.length < 252) return null;
+      const dmap = new Map<string, number>();
+      for (let i = 0; i < globalDates.length; i++) dmap.set(globalDates[i], i);
+      allIndices = [];
+      priceVals = [];
+      for (let i = 0; i < ohlc.priceDates.length; i++) {
+        const gi = dmap.get(ohlc.priceDates[i]) ?? -1;
+        if (gi >= 0) { allIndices.push(gi); priceVals.push(ohlc.closes[i]); }
+      }
+      metricVals = priceVals.slice();
+      alignedDates = allIndices.map((i) => globalDates[i] || "");
+      if (allIndices.length < 50) return null;
+    } else if (own) {
+      allIndices = own.indices;
+      metricVals = own.metricVals;
+      priceVals = own.priceVals;
+      alignedDates = own.dates;
+    } else {
+      const raw = await getTickerSlim(item.ticker, [selectedMetric]);
+      const mult = metricMultiplier(selectedMetric);
+      const sign = metricSign(selectedMetric);
+      const metricPairs = raw[selectedMetric];
+      if (!metricPairs || metricPairs.length === 0) return null;
+      const metricMap = new Map<number, number>();
+      for (const [idx, val] of metricPairs as [number, number][]) metricMap.set(idx, val * mult * sign);
+      const ohlcRaw = await fetchTickerOHLCV(item.ticker);
+      const ohlc = sliceDateRange(ohlcRaw, dateRange);
+      if (!ohlc || ohlc.adjCloses.length < 252) return null;
+      const ohlcDates = ohlc.dates.slice(0, ohlc.adjCloses.length);
+      const dmap = new Map<string, number>();
+      for (let i = 0; i < globalDates.length; i++) dmap.set(globalDates[i], i);
+      allIndices = [];
+      metricVals = [];
+      priceVals = [];
+      for (let i = 0; i < ohlc.adjCloses.length; i++) {
+        const gi = dmap.get(ohlcDates[i]);
+        if (gi != null && gi >= 0 && metricMap.has(gi)) {
+          allIndices.push(gi);
+          metricVals.push(metricMap.get(gi)!);
+          priceVals.push(ohlc.adjCloses[i]);
+        }
+      }
+      if (allIndices.length < 50) return null;
+      alignedDates = allIndices.map((i) => globalDates[i] || "");
+    }
+
+    const effFreq = mode === "pair" || mode === "pairCombo" ? "daily" : freqKey;
+    const resampled = resampleWeekly({ dates: alignedDates, closes: priceVals, adjCloses: priceVals }, effFreq);
+
+    let metricSeries: number[];
+    let priceSeries: number[];
+    const effFrequency = mode === "pair" || mode === "pairCombo" ? "daily" : frequency;
+    if (effFreq === "weekly" || effFreq === "monthly") {
+      metricSeries = resampled.dailyIndexMap.map((c: number) => metricVals[c]);
+      priceSeries = resampled.adjCloses;
+    } else if (effFrequency.endsWith("_on_daily") || effFrequency === "monthly_on_daily") {
+      const wk = weeklyDownsamplePrices(metricVals, alignedDates, effFrequency === "monthly_on_daily" ? "monthly" : undefined);
+      metricSeries = expandWeeklyToDaily(wk.prices, wk.weekIndex, metricVals.length).map((w) => (Number.isNaN(w) ? metricVals[0] : w));
+      priceSeries = priceVals;
+    } else {
+      metricSeries = metricVals;
+      priceSeries = priceVals;
+    }
+
+    const minBars = effFreq === "weekly" ? 52 : effFreq === "monthly" ? 24 : 252;
+    if (metricSeries.length < minBars) return null;
+    const weeklyCloses = effFreq === "weekly" || effFreq === "monthly" ? priceVals : undefined;
+    const weeklyResult = effFreq === "weekly" || effFreq === "monthly" ? resampled : undefined;
+
+    const payload: ZscoreSweepPayload = { metricSeries, priceSeries, buyThreshold, sellThreshold, targetReturn, band, signalType, weeklyCloses, weeklyResult, transform };
+    const windowResults = (await ctx.sweep(payload)) ?? [];
+    if (windowResults.length === 0) return null;
+
+    const best = windowResults.reduce((a, b) => (a.compositeScore > b.compositeScore ? a : b));
+    // Drop per-bar profiles for non-best windows to keep persisted state small.
+    for (const wr of windowResults) {
+      if (wr.window !== best.window) {
+        wr.buyProfiles = undefined;
+        wr.sellProfiles = undefined;
+        wr.buyRevProfiles = undefined;
+        wr.sellRevProfiles = undefined;
+      }
+    }
+
+    const ctxDates = alignedDates;
+    const priceContext = {
+      prices: priceVals,
+      highs: priceVals.slice(),
+      lows: priceVals.slice(),
+      volumes: null,
+      dates: ctxDates,
+      globalIndices: allIndices.slice(),
+      benchmarkPrices: null,
+      mode: mode === "pair" || mode === "pairCombo" ? "pair" : "single",
+      pairLegA: mode === "pairCombo" ? item.pairA : mode === "pair" ? pairTickerA : undefined,
+      pairLegB: mode === "pairCombo" ? item.pairB : mode === "pair" ? pairTickerB : undefined,
+    };
+
+    return {
+      ticker: item.ticker,
+      name: item.name,
+      results: windowResults,
+      bestWindow: best.window,
+      bestD: best.d,
+      bestScore: best.compositeScore,
+      priceContext,
+    };
+  } catch {
+    return null;
+  }
 }
