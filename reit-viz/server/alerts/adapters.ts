@@ -19,7 +19,7 @@ function classOverrides(): Promise<Record<string, Record<string, string>>> {
 }
 /** Workbook metas with reclassifications applied — explicitly, from this run's server copy
  *  (getTickers() applies the worker's hydrated localStorage copy too; same map, same result). */
-async function classifiedMetas(): Promise<any[]> {
+export async function classifiedMetas(): Promise<any[]> {
   const [ds, { applyClassOverrides }] = await Promise.all([import("@/lib/dataService"), import("@/lib/classOverrideApply")]);
   return applyClassOverrides((await ds.getTickersRaw()) as any[], await classOverrides());
 }
@@ -937,7 +937,7 @@ const corrDislocation: Adapter = async (spec) => {
 /** The page's group run (lib/dislocGroupScan) without Web Workers, walked a row of
  *  pairs at a time so it stops on the alert's budget. Past the budget it ranks what
  *  it scanned, and the next run covers the rest. */
-async function groupDislocationScan(spec: any): Promise<{ rows: any[]; idioRows: any[] }> {
+export async function groupDislocationScan(spec: any): Promise<{ rows: any[]; idioRows: any[] }> {
   const eng = await import("@/lib/dislocAlertScan");
   const { legs, missing, tooShort } = await eng.loadDislocLegs(spec.names, spec.window);
   for (const m of [...missing, ...tooShort]) noteSkipped(m);

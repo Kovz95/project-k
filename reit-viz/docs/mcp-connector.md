@@ -117,6 +117,8 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `run_screen` | `/api/alerts`, `POST /api/alerts/:id/try`, `POST /api/alerts/try`, `GET /api/alerts/try/:key` | one screen run now by its page's code, everything that passes; saves and posts nothing |
 | `research_pages` | none: `shared/mcpCoverage.json` and `server/mcp/researchTools.ts` | the Research hub's pages, the verbs each has and the tool that runs each; with a page, what its Optimize sweeps and its own settings with their defaults |
 | `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA): each name's best configurations, what followed their signals (Dual MA: a trade backtest), and where the name stands today |
+| `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
+| `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
 | `alert_history` | `audit-actions.getDashboardStatsFromServer`, `getTriggerCountByDayFromServer`, `getAlertHistory`, `alert-actions.getTopTriggeredAlerts`, `alert-history-actions.getTriggerHistoryByTicker` | the dashboard's counts and fires a day, a stock's fires, an alert's checks |
 | `alert_monitoring` | `scheduler-actions.getSchedulerStatus`, `getExchangeSchedule`, `audit-actions.getPerformanceMetrics`, `getFailedPriceData`, `getAuditLog` | whether the checker ran: the scheduler's state, the checks and their errors, the alerts whose prices failed, each exchange's last run |
@@ -370,6 +372,59 @@ With `viz:write`:
     and Screen.
   - The page opened with 10Y lit and a range from 2000 to today, as RSI Regime did. It opens on the lit preset's
     range now.
+- **`page_runs` and `run_page`** (2026-12-26) are the pages outside Research (the full-app plan's B6), one set as
+  `research_pages` and `research_optimize` are for the hub (B2): `page_runs` lists the runs and, with one, its settings,
+  each read off the run's own strict schema (type, choices or limits, the page's default); `run_page` takes a run and
+  its `settings` and refuses one it doesn't have with the run's list. A run is one entry in `PAGE_TOOLS`
+  (`server/mcp/pageTools.ts`): its settings and its handler, which asks its run in the worker
+  (`server/alerts/pageRuns.ts`, `PAGE_RUNS`, beside `RESEARCH`) and shapes the answer. The runs:
+- **`pair_rank`** (2026-12-25) was the first. Pair Rank's nightly run
+  was already one function, `runPairRankOrder` (`client/src/lib/pairRankAlert.ts`): closes, panel, every pair's
+  verdict, the person's saved overrides, the order. `research-pair-rank` (`server/alerts/pageRuns.ts`, `PAGE_RUNS`,
+  beside `RESEARCH` in the worker) calls it with `detail`, which adds what the page's Rank and Calls tabs show: its
+  `deriveResult` per name (won, lost, too close, margin, agreement, best and worst pair, group and pooled place) and
+  the strongest decided pairs.
+  - The settings are the page's: its defaults, a preset's neutral band, floor and basis, the effective ratio or
+    spread, the ladder, the within-group scope and what it leaves out, the price-only gate. They were inline in the
+    page's component; they are `client/src/lib/pairRankSettings.ts` now, which the page calls (its "Alert me" spec
+    too). The presets are `lib/pairRankPresets.ts`, which the tool reads for its list without loading the kernel.
+  - A workbook name carries its classification (with the reclassifications); another name has prices only, so a
+    valuation preset refuses it as the page does, and it is in no group.
+  - Not in it: Ratios, the Setups tab, the Global universe's classification.
+  - Tests: `page-runs` (the real engine: the order and scores are the nightly's to the digit) and `mcp.test.ts`.
+- **`pair_rank_validate`** (2026-12-26) is the page's Validate tab on one bar size. Its code was inline in the
+  page's component; it is `client/src/lib/pairRankValidate.ts` now, as it stood, and the page calls it: the legs and
+  groups with enough history, the rebalance dates, the judge sets ("compare all presets"), each scoring job's
+  payload, and what a set's scored dates come to (`walkForwardEval`, `pairWalkForwardEval`, each member alone, the
+  fitted weights). Before the move the page's block and the module were run against each other on 90 inputs (every
+  frequency but hourly, price and multiple bases, all pairs and within groups, a preset, a composite, every preset,
+  the rank-average rule, 1 to 4 worker slices; 99 judge sets and 9 refusals of 5 kinds): the same answer each time.
+  - `research-pair-rank-validate` scores each group's dates as one job in its thread; the page splits them across
+    its workers. The slices are merged by date, so the numbers are the same (`page-runs` holds the run to three
+    slices).
+  - Not in it: the ladder's validation (refused by name, not dropped), the judge builder's fitted-weights "apply".
+- **`pair_correlation`, `correlation_matrix`, `dislocation_scan`** (2026-12-26) are Correlation's Pairwise, Matrix and
+  Dislocations tabs on the page's own code: `fetchPairwiseCorrelation`, `fetchMatrixCorrelation` or
+  `fetchGroupMatrix` with `hrpCluster`, and `runDislocationScan` or the nightly screen's group walk
+  (`groupDislocationScan`). The tabs' defaults and run rules were inline in the page: they are
+  `client/src/lib/correlationRuns.ts` now, which the page reads (when a matrix or a scan is a group run, a matrix's
+  lookback in its own bars, a group run's inputs, the vols HRP weighs by, a scan's clamped settings).
+  - A leg is a spec as the page writes one (`TICKER`, `TICKER:metric`, `MACRO:id`). A basket leg is refused: the page
+    builds its close from the members in the browser.
+  - A name off the workbook has no subindustry here, so the idio mode leaves it out, as the nightly screen does.
+  - Not in it: the regression on drivers, the saved lists and presets (A2).
+  - Tests: `page-runs` (the real engine, against the page's own calls) and `mcp.test.ts`.
+- **`analogs`** (2026-12-26) is the Analogs page's run. What it read and sent was spread across the page's effects
+  and its Run button; it is `client/src/lib/analogsRun.ts` now, which the page calls: the bars cut at the as-of date
+  (a pair's ratio, finished weeks or months), the macro and metric readings carried onto them, the outcome on a
+  metric or the benchmark, the regime split (its loader moved there from `components/AnalogRegime.tsx`, which
+  re-exports it), the request `runAnalogs` takes, and the page's one-line reading (`plainRead`). Before the move the
+  page's code and the module were run against each other on 528 inputs (three bar sizes, pairs, as-of dates,
+  benchmarks, a metric outcome, macro and metric conditions, every regime mode and a missing series): the same
+  answer each time, `runAnalogs`' whole result included.
+  - The run is seeded, so a repeat gives the same luck test.
+  - Not in it: Across peers and Rank the group (the page's other panels), Similar Setups.
+  - Tests: `page-runs` and `mcp.test.ts`.
 - **`run_screen`** (2026-12-25) is a read: a try (`server/alerts/tryRun.ts`) runs one adapter in the Nightly
   Screens' own worker and stores nothing: no run row, no hit, no "seen" key, no Inbox card, so a nightly run's
   "new since last time" is what it would have been.

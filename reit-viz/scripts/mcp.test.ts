@@ -14,6 +14,8 @@ import fs from "node:fs";
 import { MA_CROSS_DEFAULTS, MA_TYPES } from "../client/src/lib/maCrossDefaults";
 import { RSI_REGIME_DEFAULTS } from "../client/src/lib/rsiRegimeDefaults";
 import { OSCILLATORS_DEFAULTS } from "../client/src/lib/oscillatorsDefaults";
+import { JUDGE_PRESETS } from "../client/src/lib/pairRankPresets";
+import { PAGE_TOOLS } from "../server/mcp/pageTools";
 import { ROC_DEFAULTS, ROC_SIGNAL_TYPES } from "../client/src/lib/rocDefaults";
 import { SLOW_STOCH_DEFAULTS } from "../client/src/lib/slowStochDefaults";
 import { TVA_DEFAULTS } from "../client/src/lib/tvaDefaults";
@@ -1115,12 +1117,12 @@ test("an MCP client lists the tools, every one read-only", async () => {
   assert.match(mcp.getInstructions() ?? "", /valuation_snapshot/);
   const { tools } = await mcp.listTools();
   assert.deepEqual(tools.map((t) => t.name).sort(), [
-    "alert_history", "alert_inbox", "alert_monitoring", "api_get", "basket_index", "book", "breadth", "chart_says", "cohort_backtest", "condition_history",
-    "daily_ranks", "data_health", "direction_ranks", "dividends", "earnings_calendar", "earnings_history", "estimate_revisions", "event_returns", "formula_series",
-    "fundamentals", "harsi_setup", "indicator_readings", "job_result", "job_status", "liquidity", "list_alerts", "list_charts", "list_indicators", "list_metrics", "list_names",
-    "list_nightly_scans", "listings", "macro_regimes", "macro_series", "metric_cross_section", "metric_history", "metric_pair", "nightly_hits", "pair_readings", "pairs_screen",
-    "performance", "price_bars", "quintile_backtest", "relative_value", "research_optimize", "research_pages", "rs_ratings", "run_screen", "saved_lists", "screen", "search_symbols", "seasonality", "setups_log",
-    "short_interest", "signal_performance", "start_job", "tags", "valuation_snapshot", "vs_models", "yield_sensitivity",
+    "alert_history", "alert_inbox", "alert_monitoring", "api_get", "basket_index", "book", "breadth", "chart_says", "cohort_backtest", "condition_history", "daily_ranks", "data_health",
+    "direction_ranks", "dividends", "earnings_calendar", "earnings_history", "estimate_revisions", "event_returns", "formula_series", "fundamentals", "harsi_setup", "indicator_readings",
+    "job_result", "job_status", "liquidity", "list_alerts", "list_charts", "list_indicators", "list_metrics", "list_names", "list_nightly_scans", "listings", "macro_regimes", "macro_series",
+    "metric_cross_section", "metric_history", "metric_pair", "nightly_hits", "page_runs", "pair_readings", "pairs_screen", "performance", "price_bars", "quintile_backtest", "relative_value",
+    "research_optimize", "research_pages", "rs_ratings", "run_page", "run_screen", "saved_lists", "screen", "search_symbols", "seasonality", "setups_log", "short_interest",
+    "signal_performance", "start_job", "tags", "valuation_snapshot", "vs_models", "yield_sensitivity",
   ], "none of the tools that change something: this connection reads only");
   for (const t of tools) {
     assert.equal(t.annotations?.readOnlyHint, true, t.name);
@@ -2763,6 +2765,234 @@ test("run_screen: a saved nightly screen run now, everything that passes, nothin
   const near = site.tryPosts[1] as { spec: Record<string, any> };
   assert.deepEqual([near.spec.targets.map((x: { ticker: string }) => x.ticker), near.spec.frame, near.spec.mode, near.spec.params], [site.baskets[0].tickers, "weekly", "near", { aboveLowPct: 30, withinHighPct: 25, rsMin: 80, slopeMonths: 1 }]);
   assert.match((await call({ kind: "trend_template", tickers: ["AAA"], params: { rsMin: 80 } })).error!, /rsMin|Unrecognized/i, "a threshold the page doesn't have is refused, not dropped");
+  await c.close();
+});
+
+/** run_page's arguments from a run's flat ones: `fresh` stays beside `run`, the run's own settings go under `settings`. */
+function pageArgs(run: string, args: Record<string, unknown>): Record<string, unknown> {
+  const { fresh, ...settings } = args;
+  return { run, ...(fresh !== undefined ? { fresh } : {}), ...(Object.keys(settings).length ? { settings } : {}) };
+}
+
+test("pair_rank: Pair Rank run on names, the page's settings by name, each name's record", async () => {
+  const { tokens } = await connect(await login());
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "run_page", arguments: pageArgs("pair_rank", args) }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  const three = ["AAA", "BBB", "CCC"];
+  assert.match((await call({})).error!, /give tickers or a saved list, one of the two/);
+  assert.match((await call({ tickers: three, preset: "trend", judges: [{ id: "mom" }] })).error!, /a preset or judges, one of the two/);
+  assert.match((await call({ tickers: three, ladder: ["daily", "weekly"], frequency: "daily" })).error!, /frequency or ladder/);
+  assert.match((await call({ tickers: three, min_group: 3 })).error!, /min_group goes with within/);
+  assert.match((await call({ tickers: ["AAA", "BBB"] })).error!, /at least 3 names/);
+  assert.match((await call({ tickers: three, preset: "nope" })).error!, /preset/i, "a preset the page doesn't have is refused");
+  assert.match((await call({ tickers: three, judges: [{ id: "mom", colour: 1 }] })).error!, /colour|Unrecognized/i);
+  // The run's answer as server/alerts/pageRuns.ts gives it.
+  const data = {
+    presetLabel: JUDGE_PRESETS[0].label, judges: [{ id: "mom", label: "Ratio momentum", weight: 1, sign: 1 }],
+    settings: { aggregation: "mean", tau: 0.1, confMin: 0.5, freq: "daily", basis: "close", basisMode: "ratio", minBars: 126, combine: { rule: "mean", minAgree: 0, voteTau: 0.1 } },
+    asked: 4, ranked: 3, lastDate: "2026-12-24", dropped: ["NEW"], leftOut: null,
+    rows: [
+      { t: "AAA", place: 1, score: 0.512345, wins: 2, losses: 0, neutral: 0, margin: 0.312345, agree: 1, best: "CCC", worst: "BBB", group: "", groupSize: 3, pooled: null },
+      { t: "BBB", place: 2, score: 0.1, wins: 1, losses: 1, neutral: 0, margin: 0.05, agree: 1, best: "CCC", worst: "AAA", group: "", groupSize: 3, pooled: null },
+      { t: "CCC", place: 3, score: -0.6, wins: 0, losses: 2, neutral: 0, margin: -0.4, agree: null, best: null, worst: "AAA", group: "", groupSize: 3, pooled: null },
+    ],
+    calls: [{ a: "AAA", b: "CCC", s: 0.612345 }], groups: null, consistency: 1, decidedPairs: 3, neutralPairs: 0,
+  };
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 3100, data };
+  const got = (await call({ tickers: ["aaa", "BBB", "ccc", "NEW", "AAA"], calls: 1 })).data;
+  assert.deepEqual(site.tryPosts, [{ screenId: "research-pair-rank", fresh: false, spec: { legs: ["AAA", "BBB", "CCC", "NEW"], cfg: {}, calls: 1 } }],
+    "nothing asked: the run fills in the page's defaults (lib/pairRankSettings)");
+  assert.deepEqual(got.rows[0], { place: 1, ticker: "AAA", score: 0.5123, won: 2, lost: 0, too_close: 0, average_margin: 0.3123, agreement: 1, best_pair: "CCC", worst_pair: "BBB" });
+  assert.equal(got.rows[2].agreement, null, "no decided pair: nothing to agree with");
+  assert.deepEqual(got.strongest_calls, [{ over: "AAA", under: "CCC", margin: 0.6123 }]);
+  assert.deepEqual([got.judged_by, got.ranked, got.too_little_history, got.consistency, got.last_bar, got.data_to, got.seconds], [JUDGE_PRESETS[0].label, 3, ["NEW"], 1, "2026-12-24", "2026-12-24", 3]);
+  assert.equal("left_out" in got || "groups" in got, false);
+  assert.match(got.caution, /not shown that any judge predicts returns/);
+  // Asked settings, by the page's own names.
+  site.tryOutcome = { ok: true, ms: 10, data: {
+    ...data, settings: { ...data.settings, within: { level: "subsector", minGroup: 3 } }, leftOut: { small: ["DDD"], unclassified: ["GLOB"] },
+    groups: [{ label: "Office", size: 3, pairs: 3, consistency: 1, cyclic: 0, decided: 3 }], consistency: null,
+    rows: data.rows.map((r) => ({ ...r, group: "Office", pooled: r.place })),
+  } };
+  const grouped = (await call({ list: "My Office", preset: "relval", within: "subsector", min_group: 3, aggregation: "copeland", min_bars: 252, include_forming: true, basis: "EV/EBITDA (FY1)", calls: 0 })).data;
+  assert.deepEqual((site.tryPosts[1] as { spec: { legs: string[]; cfg: unknown } }).spec, {
+    legs: site.baskets[0].tickers, calls: 0,
+    cfg: { presetId: "relval", basis: "EV/EBITDA (FY1)", aggregation: "copeland", minBars: 252, partial: true, within: { level: "subsector", minGroup: 3 } },
+  });
+  assert.deepEqual(grouped.rows[0], { place: 1, ticker: "AAA", group: "Office", group_size: 3, pooled_place: 1, score: 0.5123, won: 2, lost: 0, too_close: 0, average_margin: 0.3123, agreement: 1, best_pair: "CCC", worst_pair: "BBB" });
+  assert.deepEqual([grouped.groups, grouped.left_out, "strongest_calls" in grouped, "consistency" in grouped], [[{ group: "Office", names: 3, pairs: 3, consistency: 1 }], { group_too_small: ["DDD"], no_group: ["GLOB"] }, false, false]);
+  await call({ tickers: three, judges: [{ id: "mom", params: { l1: 21 } }, { id: "rsi", sign: -1, weight: 0.5 }], ladder: ["weekly", "daily"], ladder_rule: "stack" });
+  assert.deepEqual((site.tryPosts[2] as { spec: { cfg: unknown } }).spec.cfg, { judges: [{ id: "mom", params: { l1: 21 } }, { id: "rsi", sign: -1, weight: 0.5 }], ladder: { rungs: ["weekly", "daily"], rule: "stack" } });
+  // A run that outlasts the call says so; a failed one says why.
+  let open!: () => void;
+  site.tryGate = new Promise<void>((r) => { open = r; });
+  const waiting = (await call({ tickers: three, fresh: true })).data;
+  assert.equal(waiting.running, true);
+  assert.match(waiting.note, /call run_page again with the same arguments/);
+  open();
+  site.tryGate = null;
+  await tryRuns.busy();
+  site.tryOutcome = { ok: false, ms: 1000, error: "Pair Rank needs at least 3 names" };
+  assert.match((await call({ tickers: ["AAA", "BBB", "ZZZ"], fresh: true })).error!, /the run failed after 1 s: Pair Rank needs at least 3 names/);
+  const about = JSON.parse((await c.callTool({ name: "page_runs", arguments: { run: "pair_rank" } }) as { content: { text: string }[] }).content[0].text).about as string;
+  for (const p of JUDGE_PRESETS) assert.ok(about.includes(`${p.id}: ${p.label.toLowerCase()}`), `the page's preset ${p.id} is offered by its label`);
+  await c.close();
+});
+
+test("pair_rank_validate: Pair Rank's walk-forward on names, each set's record, the page's caution", async () => {
+  const { tokens } = await connect(await login());
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "run_page", arguments: pageArgs("pair_rank_validate", args) }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  const five = ["AAA", "BBB", "CCC", "DDD", "EEE"];
+  assert.match((await call({ tickers: ["AAA", "BBB", "CCC", "DDD"] })).error!, /at least 5 legs to validate/);
+  assert.match((await call({ tickers: five, all_presets: true, preset: "trend" })).error!, /leave preset and judges out/);
+  assert.match((await call({ tickers: five, ladder: ["daily", "weekly"] })).error!, /the ladder's validation isn't in the connector yet/, "one bar size: a ladder is refused, not dropped");
+  const ranking = (ic: number) => [
+    { horizon: "1M", periods: 58, meanIc: ic, icT: 2.345678, hitRate: 0.62069, meanSpread: 0.0123456, annSpread: 0.1481472, spreadHit: 0.6 },
+    { horizon: "3M", periods: 56, meanIc: ic / 2, icT: 1.1, hitRate: 0.55, meanSpread: 0.02, annSpread: 0.08, spreadHit: 0.5 },
+  ];
+  const stat = { mean: 0.01234, t: 1.234, tNW: 1.01, hit: 0.6, periods: 58 };
+  const data = {
+    presetLabel: JUDGE_PRESETS[0].label, judges: [{ id: "mom", label: "Ratio momentum", weight: 1, sign: 1 }], settings: { freq: "daily", basis: "close" }, years: 5,
+    asked: 5, validated: 5, dropped: [], leftOut: null, groups: null,
+    dates: { count: 60, first: "2022-01-31", last: "2026-11-30", every: "month-ends" }, horizons: ["1M", "3M"], best: 0,
+    entries: [{
+      label: JUDGE_PRESETS[0].label, presetId: "trend", tau: 0.1, confMin: 0.5, aggregation: "mean", names: 5, ms: 900, ranking: ranking(0.0812345),
+      pairBook: { topKs: [10, 25], nameCap: 3, meanDecided: 8.04, meanExcessShare: 0.2345, horizons: [{ horizon: "1M", ic: { direct: stat, implied: stat, excess: stat }, top: { direct: [{ k: 10, ...stat, ann: 0.148 }] } }] },
+      members: [{ label: "Ratio momentum", series: null, weight: 1, sign: 1, ranking: ranking(0.05) }],
+      fit: { weights: [1, 0.4567], signs: [1, -1], members: ["mom", "maTrend"], oosIc: 0.0345, oosT: 1.5, oosPeriods: 40, inIc: 0.09 },
+    }],
+  };
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 12_400, data };
+  const got = (await call({ list: "Scratch", within: "subsector", years: 3, tickers: undefined })).error;
+  assert.match(got!, /at least 5 legs/, "a saved list's names, counted as the page counts them");
+  const out = (await call({ tickers: ["aaa", ...five.slice(1)] })).data;
+  assert.deepEqual(site.tryPosts, [{ screenId: "research-pair-rank-validate", fresh: false, spec: { legs: five, cfg: {}, years: 5, allPresets: false } }], "the page's default five years");
+  assert.deepEqual(out.sets[0].ranking[0], { horizon: "1M", dates: 58, mean_ic: 0.0812, ic_t: 2.35, ic_positive: 0.621, spread_per_period: 0.0123, spread_annual: 0.148, spread_positive: 0.6 });
+  assert.deepEqual(out.sets[0].fitted_weights.proposal, [{ judge: "mom", weight: 1, sign: 1 }, { judge: "maTrend", weight: 0.457, sign: -1 }]);
+  assert.deepEqual(out.sets[0].pair_book.horizons[0].top.direct, [{ pairs: 10, mean: 0.0123, t: 1.23, t_nw: 1.01, positive: 0.6, dates: 58, annual: 0.148 }]);
+  assert.deepEqual([out.validated, out.dates.count, out.horizons, "strongest" in out.sets[0], out.seconds], [5, 60, ["1M", "3M"], false, 12]);
+  assert.match(out.caution, /has not shown that any judge predicts returns/);
+  await call({ tickers: five, all_presets: true, years: 2, frequency: "weekly", within: "sector", min_group: 3 });
+  assert.deepEqual((site.tryPosts[1] as { spec: unknown }).spec, { legs: five, cfg: { freq: "weekly", within: { level: "sector", minGroup: 3 } }, years: 2, allPresets: true });
+  await c.close();
+});
+
+test("pair_correlation, correlation_matrix, dislocation_scan: Correlation's tabs through a try, the page's own settings", async () => {
+  const { tokens } = await connect(await login());
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "run_page", arguments: pageArgs(name, args) }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 800, data: { a: "AAA:close", b: "MACRO:DGS10", summary: { correlation: 0.31 } } };
+  const pair = await call("pair_correlation", { a: "AAA", b: "MACRO:DGS10", window: 120, frequency: "weekly", lag: -3, sample: "5y", timeframes: true });
+  assert.deepEqual(site.tryPosts[0], { screenId: "research-correlation-pair", fresh: false, spec: { a: "AAA", b: "MACRO:DGS10", window: 120, freq: "weekly", lag: -3, sample: "5y", timeframes: true } });
+  assert.equal(pair.data.summary.correlation, 0.31, "the run's answer as it came");
+  assert.match((await call("pair_correlation", { a: "AAA", b: "AAA" })).error!, /two different series/);
+  assert.match((await call("pair_correlation", { a: "AAA", b: "x/../y" })).error!, /not a series/);
+  assert.match((await call("pair_correlation", { a: "AAA", b: "BBB", mode: "ranks" })).error!, /invalid/i, "the page's modes only");
+
+  site.tryOutcome = { ok: true, ms: 900, data: { path: "matrix", names: 2 } };
+  await call("correlation_matrix", { list: "Scratch", metric: "P/FFO FY2", frequency: "monthly", clusters: 3 });
+  assert.deepEqual(site.tryPosts[1], { screenId: "research-correlation-matrix", fresh: false, spec: { specs: site.baskets.find((b) => b.name === "Scratch")!.tickers.map((t) => `${t}:P/FFO FY2`), freq: "monthly", clusters: 3 } }, "a saved list's members on its metric");
+  await call("correlation_matrix", { series: ["AAA", "BBB:Dividend Yield", "MACRO:DGS10", "AAA"] });
+  assert.deepEqual((site.tryPosts[2] as { spec: { specs: string[] } }).spec.specs, ["AAA", "BBB:Dividend Yield", "MACRO:DGS10"]);
+  assert.match((await call("correlation_matrix", { series: ["AAA"], list: "Scratch" })).error!, /one of the two/);
+  assert.match((await call("correlation_matrix", { series: ["AAA", "BBB"], metric: "close" })).error!, /metric goes with a list/);
+  assert.match((await call("correlation_matrix", { series: ["AAA"] })).error!, /two series or more/);
+
+  site.tryOutcome = { ok: true, ms: 700, data: { path: "group", names: 3, rows: [] } };
+  await call("dislocation_scan", { tickers: ["aaa", "BBB", "ZZZ"], mode: "spreadZ", base: "weekly", z: 2, top: 10 });
+  assert.deepEqual(site.tryPosts[3], { screenId: "research-correlation-dislocation", fresh: false, spec: {
+    names: [{ ticker: "AAA", inWorkbook: true, subindustry: "Office REITs" }, { ticker: "BBB", inWorkbook: true, subindustry: "Office REITs" }, { ticker: "ZZZ", inWorkbook: false }],
+    mode: "spreadZ", zTh: 2, base: "weekly", top: 10,
+  } }, "each name's workbook place and subindustry, as the tab's scope gives them");
+  assert.match((await call("dislocation_scan", { tickers: ["AAA"] })).error!, /Need at least 2 tickers/);
+  let open!: () => void;
+  site.tryGate = new Promise<void>((r) => { open = r; });
+  const waiting = (await call("dislocation_scan", { list: "Scratch", fresh: true })).data;
+  assert.equal(waiting.running, true);
+  assert.match(waiting.note, /call run_page again with the same arguments/);
+  open();
+  site.tryGate = null;
+  await tryRuns.busy();
+  site.tryOutcome = { ok: false, ms: 1000, error: "Need at least 2 tickers in scope." };
+  assert.match((await call("pair_correlation", { a: "AAA", b: "CCC", fresh: true })).error!, /Need at least 2 tickers in scope/, "a failed run says why");
+  await c.close();
+});
+
+test("analogs: the Analogs page through a try, the page's settings, its refusals", async () => {
+  const { tokens } = await connect(await login());
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "run_page", arguments: pageArgs("analogs", args) }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 600, data: { subject: "AAA", horizons: ["1W"], sets: [] } };
+  const out = (await call({ ticker: "aaa" })).data;
+  assert.deepEqual(site.tryPosts[0], { screenId: "research-analogs", fresh: false, spec: { ticker: "AAA", freq: "daily" } }, "the page's defaults are the run's");
+  assert.equal(out.subject, "AAA");
+  await call({ ticker: "AAA", frequency: "weekly", as_of: "2024-06-28", benchmark: "bbb", regime: false, conditions: [{ measure: "rsi", params: { period: 10, tf: "M" }, mode: "decile" }] });
+  assert.deepEqual((site.tryPosts[1] as { spec: unknown }).spec, { ticker: "AAA", freq: "weekly", asOf: "2024-06-28", bench: "BBB", regime: null, conditions: [{ measure: "rsi", params: { period: 10, tf: "M" }, mode: "decile" }] });
+  await call({ ticker: "AAA", pair_with: "ccc", regime: { series: "DGS10", mode: "level", level: 4 } });
+  assert.deepEqual((site.tryPosts[2] as { spec: unknown }).spec, { ticker: "AAA", pairB: "CCC", freq: "daily", regime: { series: "DGS10", mode: "level", months: 3, level: 4 } });
+  assert.match((await call({ ticker: "AAA", pair_with: "CCC", benchmark: "BBB" })).error!, /a pair is read on its own ratio/);
+  assert.match((await call({ ticker: "AAA", benchmark: "BBB", outcome: "P/FFO FY2" })).error!, /benchmark is for price returns/);
+  assert.match((await call({ ticker: "AAA", conditions: [{ measure: "rsi", size: 3 }] })).error!, /size|unrecognized/i, "a condition's unknown field is refused, not dropped");
+  assert.match((await call({ ticker: "x/../y" })).error!, /not a ticker/);
+  await c.close();
+});
+
+test("page_runs and run_page: one set for the pages outside Research, each run's settings read off its own schema", async () => {
+  const { tokens } = await connect(await login());
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const json = async (name: string, args: Record<string, unknown>) => {
+    const r = await c.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  const list = (await json("page_runs", {})).data;
+  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs"]);
+  assert.deepEqual(list.runs[0], { run: "pair_rank", page: "Pair Rank", at: "/pair-rank", does: PAGE_TOOLS[0].does });
+  // A run's settings: their limits, choices and defaults are the schema's, which holds the page's.
+  const pr = (await json("page_runs", { run: "PAIR_RANK" })).data;
+  assert.equal(pr.run_with, "run_page");
+  assert.deepEqual(pr.settings.calls, { type: "whole number", min: 0, max: 50, default: 10 });
+  assert.deepEqual(pr.settings.preset, { type: "choice", choices: JUDGE_PRESETS.map((p) => p.id) });
+  assert.deepEqual(Object.keys(pr.settings.judges.of.fields), ["id", "weight", "sign", "params"]);
+  assert.equal(pr.settings.judges.at_most, 12);
+  const an = (await json("page_runs", { run: "analogs" })).data;
+  assert.deepEqual(an.settings.ticker, { type: "text", required: true });
+  assert.deepEqual(an.settings.frequency, { type: "choice", choices: ["daily", "weekly", "monthly"], default: "daily" });
+  assert.match(an.settings.conditions.of.fields.measure.what, /the page's measure id/);
+  assert.equal(an.settings.regime.type, "one of");
+  assert.match((await json("page_runs", { run: "nope" })).error!, /no run "nope": one of pair_rank, pair_rank_validate, .*analogs/);
+  // run_page refuses what a run doesn't take, naming the run's own settings, before anything reaches the worker.
+  site.tryPosts.length = 0;
+  assert.match((await json("run_page", { run: "pair_correlation", settings: { a: "AAA", b: "BBB", windw: 60 } })).error!,
+    /pair_correlation's settings: no setting "windw"\. Its settings are a, b, mode, window, .* \(page_runs run: "pair_correlation"\)/);
+  assert.match((await json("run_page", { run: "analogs", settings: { ticker: "AAA", conditions: [{ measure: "rsi", colour: 1 }] } })).error!, /conditions\.0: no setting "colour"/);
+  assert.match((await json("run_page", { run: "analogs" })).error!, /analogs's settings: ticker: Required/);
+  assert.match((await json("run_page", { run: "pair_rank", settings: { tickers: ["AAA", "BBB", "CCC"], calls: 99 } })).error!, /calls: Number must be less than or equal to 50/);
+  assert.equal(site.tryPosts.length, 0, "nothing refused reaches the worker");
+  const { tools } = await c.listTools();
+  const desc = tools.find((t) => t.name === "run_page")!.description!;
+  for (const r of PAGE_TOOLS) assert.ok(desc.includes(`${r.run}, ${r.does}`), `run_page names ${r.run} and what it answers`);
   await c.close();
 });
 

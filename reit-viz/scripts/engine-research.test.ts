@@ -158,6 +158,7 @@ const SERVER_PATHS: Record<string, string> = {
   "server/absDirection/worker.ts": "a worker entry (checked above)",
   "server/alerts/adapters.ts": "only server/alerts/worker.ts imports it: a worker entry",
   "server/alerts/research.ts": "only server/alerts/worker.ts imports it: a worker entry",
+  "server/alerts/pageRuns.ts": "only server/alerts/worker.ts imports it: a worker entry",
   "server/dailyRanks/index.ts": "the schedule and routes: setupHash and the list's shape; the lists are made in its worker",
   "server/dailyRanks/worker.ts": "a worker entry",
   "server/directionRanks/index.ts": "the schedule and routes: the specs and keys; the runs are made in its worker",

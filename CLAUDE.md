@@ -645,6 +645,15 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
     object whose defaults are the page's defaults module, its spec builder and its row. A page with no date range
     or no target says so (`noPeriod`, `noTarget`) and the tool refuses them for it. No tool a page.
   - Tests: `research-run` (the real engine) and `mcp.test.ts`.
+- **Pages outside Research** (the plan's B6) are one set too (`server/mcp/pageTools.ts`): `page_runs` (each run, its
+  page and its settings with the page's defaults) and `run_page` (a run and its settings). A run joins with one entry
+  in `PAGE_TOOLS`: its settings as a strict object, its handler, and its run in the screens' worker
+  (`server/alerts/pageRuns.ts` `PAGE_RUNS`, ids `research-…` so none can be saved as a screen). The runs so far:
+  `pair_rank` (Pair Rank's nightly run with `detail`, its settings in `client/src/lib/pairRankSettings.ts`, presets
+  `pairRankPresets.ts`), `pair_rank_validate` (its Validate tab on one bar size, `lib/pairRankValidate.ts`),
+  `pair_correlation`, `correlation_matrix` and `dislocation_scan` (Correlation's tabs, `lib/correlationRuns.ts`),
+  `analogs` (the Analogs page's run, `lib/analogsRun.ts`). Each page calls the module its code moved into. Tests:
+  `page-runs` (the real engine) and `mcp.test.ts`.
 - **An optimizer's forward returns** (`client/src/lib/forwardReturns.ts`, `computeForwardProfile`) are read on the
   name's daily bars, also for weekly and monthly signals. On "Relative to peers" the return to a horizon's end is
   less the peers' return over the same bars (Evaluate's rule, `lib/signalUtils`); the path inside it stays the

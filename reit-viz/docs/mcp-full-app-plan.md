@@ -13,7 +13,7 @@ keeps its state there.
 
 ## 1. Where it stands
 
-84 tools. What the app can already do through them:
+86 tools. What the app can already do through them:
 
 - **Read** nearly every page whose data comes from the server: valuations, prices, pairs, ranks, signals, events,
   fundamentals, macro, the Book and the lists, the alert section, the data's health (`mcp-tools-sweep-plan.md` §2).
@@ -21,7 +21,9 @@ keeps its state there.
   Book snapshots, Scanner templates, ranking templates, the Setups log (§3 there), and a chart built to open.
 - **Run** a page's own computation where it lives in the browser: seven Research pages so far, their Optimize
   mode (`research_optimize` on MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA and Dual MA;
-  `research_pages` lists the pages and each one's settings), and one Nightly Screen now (`run_screen`).
+  `research_pages` lists the pages and each one's settings), the pages outside Research the same way (`run_page` on
+  Pair Rank and its validation, Correlation's three tabs and Analogs; `page_runs` lists the runs and each one's
+  settings), and one Nightly Screen now (`run_screen`).
 
 Both examples work: `research_optimize` with `page: macross` and `settings: { ma_types: "EMA" }`, and `save_chart` with `heikin_ashi: true` and
 `indicators: ["sma(200)", "sma(50)"]`, which leaves the chart in Charts' My Charts menu.
@@ -169,6 +171,34 @@ runs that exist, added page by page after B1.
 Correlation, PCA, Similar Setups, Analogs, Sigma move, Price Action, the walls. Each needs its own run in a worker
 on the server, as Daily and Direction Ranks have. Step 0 says which of these already answer from a route.
 
+The runs are `server/alerts/pageRuns.ts` (`PAGE_RUNS`, in the screens' worker beside `RESEARCH`, reached through
+a try). The tools are two for every page, as B2 made Research's (`server/mcp/pageTools.ts`): `page_runs` (the runs,
+and a run's settings read off its schema) and `run_page` (a run and its settings). A page joins with one entry in
+`PAGE_TOOLS`, never a tool of its own. One PR a page, in this order (1–4 went in one, when their six tools became
+the two):
+
+1. **Pair Rank's ranking** (run `pair_rank`, built 2026-12-25). The run is `research-pair-rank`: the page's nightly
+   run (`runPairRankOrder`) with `detail`, the per-name numbers of its Rank and Calls tabs (`deriveResult`). The
+   page's settings (defaults, presets, the run's settings, the within-group scope, the price-only gate) moved out
+   of its component into `client/src/lib/pairRankSettings.ts`, as they stood, and the page calls them; the presets
+   are `lib/pairRankPresets.ts`. Its tests (`page-runs`) hold the run's order and scores to the nightly's on the
+   real engine. Not in it: the validation, Ratios, Setups.
+2. **Pair Rank's walk-forward validation** (run `pair_rank_validate`, built 2026-12-26). The page's Validate tab on one
+   bar size moved out of its component into `client/src/lib/pairRankValidate.ts` as it stood (run against the old
+   block on 90 inputs: the same answer each time). `research-pair-rank-validate` scores each group's dates in one
+   job. Not in it: the ladder's validation.
+3. **Correlation** (runs `pair_correlation`, `correlation_matrix`, `dislocation_scan`, built 2026-12-26). Three runs,
+   `research-correlation-pair`, `-matrix` and `-dislocation`, on the page's own calls. Its tabs' defaults and run
+   rules moved out of the page into `client/src/lib/correlationRuns.ts` as they stood, and the page reads them. Not
+   in it: the regression on drivers, and a basket leg (the page builds its close in the browser).
+4. **Analogs** (run `analogs`, built 2026-12-26). `research-analogs` is the page's run; what it read and sent, spread
+   across the page's effects, moved into `client/src/lib/analogsRun.ts` as it stood (run against the old code on
+   528 inputs: the same answer each time), and the page calls it. Not in it: Across peers, Rank the group.
+   Next in this step: Similar Setups and the Setups Screener, past moments most like now.
+5. Sigma move and Price Action: today's move in sigmas, what followed a move.
+6. Weekly Ranks' models and Rank Matrix.
+7. PCA.
+
 ### C. Read what is still unread
 
 What step 0 found with a route or an action and no shaped tool: live quotes, a basket's candles,
@@ -224,7 +254,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 235: 64 covered, 70 partly, 87 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 235: 70 covered, 70 partly, 81 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
 | Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
 | Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
@@ -295,8 +325,8 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Sizes from the ranks; the list's record over time | ☐ C |
 |  | Save or change a list; rank it now | ✅ `save_daily_ranks_list`, `run_now` |
 |  | Delete a Daily Ranks list | ☐ A4 |
-| **Pair Rank** `/pair-rank` `/pair-ratios` | Rank a group by comparing every pair, with any judges | ☐ B6 |
-|  | Validate the judges (walk-forward) | ☐ B6 |
+| **Pair Rank** `/pair-rank` `/pair-ratios` | Rank a group by comparing every pair, with any judges | ✅ `run_page`, `page_runs` |
+|  | Validate the judges (walk-forward) | ✅ `run_page`, `page_runs` |
 |  | Save judges, composites and a snapshot of a ranking | ☐ A4 |
 |  | Ratios: every pair of a group on a metric | ◐ `pairs_screen`, `metric_pair`; the rest: B6 |
 |  | The Setups log: start one, read it, run it now | ✅ `setups_log`, `log_setup`, `run_now` |
@@ -355,10 +385,10 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Pair Screener** `/pair-screener` | Every pair of a group: stretch, correlation, cointegration, half-life | ✅ `pairs_screen` |
 |  | Save a pair screen preset | ☐ A2 |
 |  | Its nightly screen (`pair-screener`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
-| **Correlation** `/correlation` | Correlation matrix of a group, clusters and HRP weights | ☐ B6 |
-|  | Pairwise: rolling correlation, beta, lag, across timeframes | ☐ B6 |
+| **Correlation** `/correlation` | Correlation matrix of a group, clusters and HRP weights | ✅ `run_page`, `page_runs` |
+|  | Pairwise: rolling correlation, beta, lag, across timeframes | ✅ `run_page`, `page_runs` |
 |  | Regression of a name on drivers | ☐ B6 |
-|  | Dislocation scan: pairs that have come apart | ☐ B6 |
+|  | Dislocation scan: pairs that have come apart | ✅ `run_page`, `page_runs` |
 |  | Its nightly screen (`corr-dislocation`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 |  | Save a matrix list, a pair template, a scan preset | ☐ A2 |
 | **Liquidity and Capacity** `/liquidity-capacity` | Dollar volume a name trades | ✅ `liquidity` |
@@ -512,7 +542,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **MTF Setups** `/mtf-setups` | Names meeting a set of tests on several timeframes | ☐ B4 |
 |  | Its nightly screen (`mtf-setups`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 |  | Save an MTF setup; bookmark a name | ☐ A2 |
-| **Analogs** `/analogs` | Past stretches most like a name's now, ranked, and what followed | ☐ B6 |
+| **Analogs** `/analogs` | Past stretches most like a name's now, ranked, and what followed | ✅ `run_page`, `page_runs` |
 |  | Its nightly screen (`analogs`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 
 ### Walls

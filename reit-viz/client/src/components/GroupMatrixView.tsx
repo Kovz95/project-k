@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Hinted } from "@/components/Hinted";
 import { VirtualRows } from "@/components/VirtualRows";
 import type { GroupMatrixData } from "@/lib/correlationEngine";
+import { CLUSTER_NAMES, matrixRows } from "@/lib/correlationRuns";
 import { matrixEmptyRgb, matrixLightRgb, matrixFocusStroke } from "@/components/CanvasMatrix";
 import { useResolvedTheme } from "@/lib/theme";
 
@@ -22,7 +23,6 @@ function rhoColor(v: number, light: boolean): [number, number, number] {
 }
 
 /** Measured: 1,000 names 7 s, 1,500 24 s, 2,000 69 s on a worker. */
-const CLUSTER_NAMES = 2_000;
 
 function Heat({ data, onPair, focus }: { data: GroupMatrixData; onPair: (a: number, b: number) => void; focus: number | null }) {
   const N = data.labels.length;
@@ -186,8 +186,7 @@ export function GroupMatrixView({
     if (!data) return [];
     return data.labels.map((label, i) => ({ label, avg: data.avg[i] })).filter((r) => r.avg === r.avg).sort((a, b) => b.avg - a.avg);
   }, [data]);
-  const toRows = (flat: Float32Array): number[][] =>
-    Array.from({ length: N }, (_, i) => Array.from(flat.subarray(i * N, (i + 1) * N), (v) => (v === v ? v : 0)));
+  const toRows = (flat: Float32Array): number[][] => matrixRows(flat, N);
   const open = (a: number, b: number) => data && onPair(data.labels[a], data.labels[b]);
 
   if (error) return <div className="flex items-center justify-center h-full text-sm text-rose-400 p-6 text-center" data-testid="group-matrix-error">{error}</div>;

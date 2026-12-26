@@ -25,6 +25,10 @@ import { metricUniverseFrom } from "@/lib/metricUniverse";
 import { fetchMacroCatalog, resolveSeriesDataStatic } from "@/lib/macroStatic";
 import { PairDetailCharts } from "@/components/pairs/PairDetailCharts";
 import { fetchPairwiseCorrelation, fetchMatrixCorrelation } from "@/lib/correlationEngine";
+import {
+  CORR_SAMPLES, PAIRWISE_DEFAULTS, MATRIX_DEFAULTS, DISLOC_DEFAULTS, DISLOC_MODES, clampPairLag, customWindowOk, clampMatrixLag, matrixCustomWindow,
+  isGroupMatrixRun, matrixWindowBars, groupMatrixInputs, hrpVols, isGroupDislocRun, dislocBaseOf, dislocParams, type CorrSample,
+} from "@/lib/correlationRuns";
 import type { CorrFrequency, LegTransform } from "@/lib/correlationEngine";
 import ChartPane, { withSubTransform } from "@/components/ChartPane";
 import { HourlyTimeZone } from "@/components/TimeZonePicker";
@@ -205,7 +209,6 @@ interface MatrixResult {
 // Past this many series the labelled table stops being readable and the group
 // view takes over. Nothing is dropped. Was: Max series in the universe matrix — mirrors Heatmap's MATRIX_CAP. The N×N
 // table plus the O(n²) stat panels must stay bounded or the tab hard-locks.
-const UNI_MATRIX_CAP = 80;
 
 const BASKET_SPEC_PREFIX = "BASKET:";
 const isBasketSpec = (spec: string) => spec.startsWith(BASKET_SPEC_PREFIX);
@@ -917,7 +920,6 @@ interface DislocPreset {
   universe?: TemplateUniverse;
 }
 /** Scans up to this many pairs may run on the page. It's where the scan used to stop. */
-const MAIN_THREAD_SCAN_PAIRS = 8000;
 type ScanName = { ticker: string; subindustry?: string; inWorkbook: boolean };
 const DISLOC_PRESETS_KEY = "reit-viz:disloc-scan-presets";
 const DISLOC_LAST_KEY = "reit-viz:disloc-last-config";
@@ -1027,20 +1029,20 @@ function DislocationScanPanel({
   const [scope, setScope] = useState<"universe" | "basket">(last?.scope === "basket" ? "basket" : "universe");
   const [basketId, setBasketId] = useState(typeof last?.basketId === "string" ? last.basketId : "");
   const [mode, setMode] = useState<ScanMode>(
-    ["crossTF", "breakdown", "spreadZ", "recoupling", "idio"].includes(last?.mode as string) ? (last!.mode as ScanMode) : "crossTF"
+    DISLOC_MODES.includes(last?.mode as ScanMode) ? (last!.mode as ScanMode) : DISLOC_DEFAULTS.mode
   );
-  const [window_, setWindow_] = useState(typeof last?.window_ === "string" ? last.window_ : "60");
-  const [dislocBase, setDislocBase] = useState<"daily" | "weekly">(last?.baseTf === "weekly" ? "weekly" : "daily");
+  const [window_, setWindow_] = useState(typeof last?.window_ === "string" ? last.window_ : DISLOC_DEFAULTS.window);
+  const [dislocBase, setDislocBase] = useState<"daily" | "weekly">(last?.baseTf === "weekly" ? "weekly" : DISLOC_DEFAULTS.base);
   /** Weekly base applies to the single-timeframe pair modes only. */
   const baseApplies = mode === "breakdown" || mode === "spreadZ" || mode === "recoupling";
-  const effBase: "daily" | "weekly" = baseApplies ? dislocBase : "daily";
+  const effBase: "daily" | "weekly" = dislocBaseOf(mode, dislocBase);
   // Pin carries the scan's window (it used to open Pairwise on whatever window was set there).
   // A group run reads its Yahoo names over the last 10 years; workbook pairs use all history.
   const runBars = useRef<ReadonlySet<string> | null>(null);
   const pinPair = useCallback((a: string, b: string) => onPin(a, b, Math.max(20, Math.min(500, parseInt(window_) || 60)), runBars.current?.has(a) || runBars.current?.has(b) ? `${HISTORY_YEARS}y` as CorrSample : "all"), [onPin, window_]);
-  const [zTh, setZTh] = useState(typeof last?.zTh === "string" ? last.zTh : "1.5");
-  const [anchorTh, setAnchorTh] = useState(typeof last?.anchorTh === "string" ? last.anchorTh : "0.75");
-  const [minBase, setMinBase] = useState(typeof last?.minBase === "string" ? last.minBase : "0.3");
+  const [zTh, setZTh] = useState(typeof last?.zTh === "string" ? last.zTh : DISLOC_DEFAULTS.zTh);
+  const [anchorTh, setAnchorTh] = useState(typeof last?.anchorTh === "string" ? last.anchorTh : DISLOC_DEFAULTS.anchorTh);
+  const [minBase, setMinBase] = useState(typeof last?.minBase === "string" ? last.minBase : DISLOC_DEFAULTS.minBase);
   const [scanning, setScanning] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number; phase: string } | null>(null);
   const [result, setResult] = useState<(DislocationScanResult & { report?: GroupScanReport }) | null>(null);
@@ -1250,7 +1252,7 @@ function DislocationScanPanel({
   const pairCount = (scopeTickers.length * (scopeTickers.length - 1)) / 2;
   // Workers take any name outside the workbook and anything big. The rest stays
   // on the original path, hourly bars included, so those scans can't change.
-  const groupRun = pairCount > MAIN_THREAD_SCAN_PAIRS || scopeMeta.some((m) => !m.inWorkbook);
+  const groupRun = isGroupDislocRun(scopeTickers.length, scopeMeta.some((m) => !m.inWorkbook));
 
   const runScan = useCallback(async () => {
     if (scanning) {
@@ -1268,12 +1270,7 @@ function DislocationScanPanel({
     abortRef.current = controller;
     try {
       const params = {
-        window: Math.max(20, Math.min(500, parseInt(window_) || 60)),
-        zThreshold: Math.max(0.5, parseFloat(zTh) || 1.5),
-        anchorThreshold: Math.max(0.1, parseFloat(anchorTh) || 0.75),
-        minBaselineCorr: Math.max(0, Math.min(0.9, parseFloat(minBase) || 0.3)),
-        mode,
-        ...(effBase === "weekly" ? { baseTf: "weekly" as const } : {}),
+        ...dislocParams({ mode, window: window_, zTh, anchorTh, minBase, base: dislocBase }),
         signal: controller.signal,
         onProgress: (done: number, total: number, phase: "load" | "scan") => setProgress({ done, total, phase }),
       };
@@ -1572,12 +1569,8 @@ function DislocationScanPanel({
                   ...(groupRun
                     ? { names: scopeMeta.map((m: any) => ({ label: m.ticker, inWorkbook: m.inWorkbook, subindustry: m.subindustry })) }
                     : { tickers: scopeTickers, tickerMeta: scopeMeta.map((m: any) => ({ ticker: m.ticker, subindustry: m.subindustry })) }),
-                  window: Math.max(20, Math.min(500, parseInt(window_) || 60)),
-                  zThreshold: Math.max(0.5, parseFloat(zTh) || 1.5),
-                  anchorThreshold: Math.max(0.1, parseFloat(anchorTh) || 0.75),
-                  minBaselineCorr: Math.max(0, Math.min(0.9, parseFloat(minBase) || 0.3)),
-                  mode, top: 50,
-                  ...(effBase === "weekly" ? { baseTf: "weekly" as const } : {}),
+                  // The saved spec's keys in their old order: window … mode, top, then the base.
+                  ...(({ baseTf, ...p }) => ({ ...p, top: 50, ...(baseTf ? { baseTf } : {}) }))(dislocParams({ mode, window: window_, zTh, anchorTh, minBase, base: dislocBase })),
                 },
                 summary: `Every night: run the ${mode} dislocation scan on ${scopeTickers.length} tickers and report ${mode === "idio" ? "names" : "pairs"} that newly enter the top 50.${groupRun ? ` Daily closes over the ${groupHistoryLabel}. A very large group stops on its time budget, says how far it got, and carries on the next night.` : ""}`,
               };
@@ -3250,8 +3243,7 @@ interface CorrHandoff {
   changeA?: ChangeMode;
 }
 /** How much history the Pair tab's statistics use (rolling lines always use all of it). */
-export type CorrSample = "all" | "1y" | "3y" | "5y" | "10y";
-const CORR_SAMPLES: { key: CorrSample; label: string }[] = [{ key: "all", label: "All" }, { key: "1y", label: "1Y" }, { key: "3y", label: "3Y" }, { key: "5y", label: "5Y" }, { key: "10y", label: "10Y" }];
+export type { CorrSample } from "@/lib/correlationRuns";
 const asCorrSample = (v: unknown): CorrSample => (CORR_SAMPLES.some((s) => s.key === v) ? (v as CorrSample) : "all");
 let _corrHandoffMemo: { at: number; value: CorrHandoff | null } | null = null;
 function takeCorrHandoff(): CorrHandoff | null {
@@ -3291,8 +3283,8 @@ export default function Correlation() {
   // Pairwise state
   const [specA, setSpecA] = useState(initialHandoff?.specA ?? "SPG:close");
   const [specB, setSpecB] = useState(initialHandoff?.specB ?? "MACRO:DGS10");
-  const [corrMode, setCorrMode] = useState(initialHandoff?.mode ?? "returns");
-  const [corrWindow, setCorrWindow] = useState(initialHandoff?.window ? String(initialHandoff.window) : "60");
+  const [corrMode, setCorrMode] = useState<string>(initialHandoff?.mode ?? PAIRWISE_DEFAULTS.mode);
+  const [corrWindow, setCorrWindow] = useState(initialHandoff?.window ? String(initialHandoff.window) : String(PAIRWISE_DEFAULTS.window));
   // Which rolling windows are visible (user can toggle)
   const [visibleWindows, setVisibleWindows] = useState<Set<number>>(new Set([60, 252]));
   // Which pairwise charts are visible (user can toggle)
@@ -3304,7 +3296,7 @@ export default function Correlation() {
   // so anything tighter than Max leaves room to pan/scroll back through history.
   const [corrTimeRange, setCorrTimeRange] = useState(initialHandoff?.timeRange ?? "1Y");
   // History the cards, scatter, lag profile and diagnostics use.
-  const [corrSample, setCorrSample] = useState<CorrSample>(initialHandoff?.sample ?? "all");
+  const [corrSample, setCorrSample] = useState<CorrSample>(initialHandoff?.sample ?? PAIRWISE_DEFAULTS.sample);
 
   // ── Collapsible / drag-resizable sidebar ──
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
@@ -3360,7 +3352,7 @@ export default function Correlation() {
     window.addEventListener("pointerup", onUp);
   }, [sidebarWidth]);
   // Bar frequency for the pairwise analysis (hourly / daily / weekly)
-  const [corrFreq, setCorrFreq] = useState<CorrFrequency>(initialHandoff?.freq ?? "daily");
+  const [corrFreq, setCorrFreq] = useState<CorrFrequency>(initialHandoff?.freq ?? PAIRWISE_DEFAULTS.freq);
   const [corrChange, setCorrChange] = useState<LegChanges>(() => handoffChange(initialHandoff));
   // Custom rolling window (bars) alongside the 30/60/120/252 presets. A quarterly run's window is
   // shown on its own line: the presets are 7 to 63 years of quarters.
@@ -3368,11 +3360,11 @@ export default function Correlation() {
   const [customWindow, setCustomWindow] = useState(handoffCustom ?? "90");
   const [customWindowOn, setCustomWindowOn] = useState(!!handoffCustom);
   // Lag in bars: correlate A(t) with B(t − lag); same series + lag = autocorrelation
-  const [corrLag, setCorrLag] = useState(String(initialHandoff?.lag ?? 0));
+  const [corrLag, setCorrLag] = useState(String(initialHandoff?.lag ?? PAIRWISE_DEFAULTS.lag));
   // Optional per-leg technical transforms (RSI/SMA/… of the chosen series)
   const [corrTransformA, setCorrTransformA] = useState<LegTransform | null>(null);
   const [corrTransformB, setCorrTransformB] = useState<LegTransform | null>(null);
-  const corrLagNum = Math.max(-500, Math.min(500, Math.round(parseInt(corrLag) || 0)));
+  const corrLagNum = clampPairLag(corrLag);
   const corrStart = lookbackStart(corrSample);
   const changeA = corrMode === "sensitivity" ? legChangeMode(specA, corrTransformA, corrChange.a) : undefined;
   const changeB = corrMode === "sensitivity" ? legChangeMode(specB, corrTransformB, corrChange.b) : undefined;
@@ -3381,7 +3373,7 @@ export default function Correlation() {
   const [indicatorsMap, setIndicatorsMap] = useState<Record<number, ActiveIndicators>>({});
 
   const customWindowNum = parseInt(customWindow) || 0;
-  const customValid = customWindowOn && customWindowNum >= 5 && customWindowNum <= 2520;
+  const customValid = customWindowOn && customWindowOk(customWindowNum);
 
   const toggleCorrChart = useCallback((key: string) => {
     setVisibleCorrCharts(prev => {
@@ -3437,17 +3429,17 @@ export default function Correlation() {
 
   // Universe matrix state
   const { universeTickers, isFiltered, filteredCount, totalCount, filteredTickersList, nationOf, exchangeOf } = useUniverse();
-  const [uniMode, setUniMode] = useState("returns");
-  const [uniWindow, setUniWindow] = useState("252");
+  const [uniMode, setUniMode] = useState<string>(MATRIX_DEFAULTS.mode);
+  const [uniWindow, setUniWindow] = useState(MATRIX_DEFAULTS.window);
   const [uniCustomWindow, setUniCustomWindow] = useState("180");
-  const [uniMetric, setUniMetric] = useState("close");
+  const [uniMetric, setUniMetric] = useState(MATRIX_DEFAULTS.metric);
   // Scope for the merged Matrix tab: the (filtered) universe, a basket's
   // members, or a hand-picked custom spec list (the old Matrix tab).
   const [uniScope, setUniScope] = useState<"universe" | "basket" | "custom">("universe");
   // Global transform + lead/lag for the Universe matrix
   const [uniTransform, setUniTransform] = useState<LegTransform | null>(null);
-  const [uniLag, setUniLag] = useState("0");
-  const uniLagNum = Math.max(-250, Math.min(250, Math.round(parseInt(uniLag) || 0)));
+  const [uniLag, setUniLag] = useState(String(MATRIX_DEFAULTS.lag));
+  const uniLagNum = clampMatrixLag(uniLag);
   // Local scope for the Universe correlation tab: the app's universe filter
   // narrows the workbook; the group scope adds source, levels, geography and
   // typed names (docs/group-scope-plan.md).
@@ -3463,7 +3455,7 @@ export default function Correlation() {
   const uniFilteredList = uniGroup.members;
   const uniLocalFiltersActive = hasScopeFilters(uniGroup.selection);
   // Matrix bar size. The lookback is chosen in trading days and converted to these bars.
-  const [uniFreq, setUniFreq] = useState<"daily" | "weekly" | "monthly">("daily");
+  const [uniFreq, setUniFreq] = useState<"daily" | "weekly" | "monthly">(MATRIX_DEFAULTS.freq);
   // "Run on this group" lands on the tab that holds the control.
   useEffect(() => {
     if (uniGroup.handedOff) {
@@ -3473,9 +3465,7 @@ export default function Correlation() {
   }, [uniGroup.handedOff]);
 
   // Effective lookback (supports the "custom" option)
-  const uniWindowEff = uniWindow === "custom"
-    ? String(Math.max(20, Math.min(5000, parseInt(uniCustomWindow) || 252)))
-    : uniWindow;
+  const uniWindowEff = uniWindow === "custom" ? matrixCustomWindow(uniCustomWindow) : uniWindow;
   // Basket matrix tab (shares metric/mode/lookback with the universe tab)
   const { baskets } = useBaskets();
   const [corrBasketId, setCorrBasketId] = useState("");
@@ -3806,11 +3796,10 @@ export default function Correlation() {
   }, [workbookSet]);
   // Group runs: past the table's size, any Yahoo name, or weekly bars. Everything
   // else stays on the old path, so workbook numbers can't move.
-  const groupRun = universeSpecs.length > UNI_MATRIX_CAP || uniFreq !== "daily" || universeSpecs.some(isPriceSpec);
+  const groupRun = isGroupMatrixRun(universeSpecs, uniFreq, isPriceSpec);
   // The lookback is in trading days; weekly / monthly runs count it in their own bars
   // (252 days = 50 weeks / 12 months; it used to be 252 WEEKS, ~5 years).
-  const uniWindowBars = uniFreq === "weekly" ? Math.max(8, Math.round(Number(uniWindowEff) / 5))
-    : uniFreq === "monthly" ? Math.max(8, Math.round(Number(uniWindowEff) / 21)) : Number(uniWindowEff);
+  const uniWindowBars = matrixWindowBars(uniFreq, uniWindowEff);
 
   // BASKET:<id> legs: cache-key signature (so editing a basket's members
   // refetches) + resolver producing the weighted aggregate close as the
@@ -3913,20 +3902,7 @@ export default function Correlation() {
     // Reading the signal lets React Query abort the run when Cancel clears the key.
     queryFn: async ({ signal }) => {
       setGroupProgress(null);
-      const ids: { id: string; label: string }[] = [];
-      const given: { label: string; points: DataPoint[] }[] = [];
-      const needs = universeSpecs.filter((s) => {
-        if (isPriceSpec(s) && /:(close)?$/.test(s)) { ids.push({ id: s.split(":")[0], label: s }); return false; }
-        return true;
-      });
-      let next = 0;
-      await Promise.all(Array.from({ length: 6 }, async () => {
-        while (next < needs.length && !signal.aborted) {
-          const s = needs[next++];
-          const points = (await resolveBasketLeg(s)) ?? (await resolveSeriesDataStatic(s).catch(() => [] as DataPoint[]));
-          if (points.length) given.push({ label: s, points });
-        }
-      }));
+      const { ids, given } = await groupMatrixInputs(universeSpecs, isPriceSpec, async (s) => (await resolveBasketLeg(s)) ?? (await resolveSeriesDataStatic(s).catch(() => [] as DataPoint[])), signal);
       return fetchGroupMatrix(ids, given, universeSpecs, uniMode, uniWindowBars, { transform: uniTransform, lagBars: uniLagNum, freq: uniFreq, onProgress: setGroupProgress, signal });
     },
     enabled: activeTab === "matrix" && groupRun && groupRanKey !== "" && groupRanKey === groupKey,
@@ -5791,25 +5767,13 @@ function HrpPanel({ labels, displayLabels, matrix, bar = "daily" }: { labels: st
   const colCtx = useMemo<CorrColCtx>(() => ({ ...DEFAULT_CORR_COL_CTX, hrpBar: bar }), [bar]);
   const [res, setRes] = useState<{ order: number[]; clusters: number[][]; weights: number[]; vols: number[] } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [k, setK] = useState(5);
+  const [k, setK] = useState(MATRIX_DEFAULTS.clusters);
 
   const compute = async () => {
     setBusy(true);
     setRes(null);
     try {
-      const tickers = labels.map((l) => l.split(":")[0].toUpperCase());
-      const vols: number[] = new Array(labels.length).fill(0.02);
-      let i = 0;
-      await Promise.all(Array.from({ length: 6 }, async () => {
-        while (i < tickers.length) {
-          const idx = i++;
-          try {
-            const s = await getMetricSeries(tickers[idx], "close", { slim: true });
-            const v = closeVolOnBars(s, bar, holidayCalendarFor(tickers[idx]));
-            if (v !== null) vols[idx] = v;
-          } catch { /* default vol */ }
-        }
-      }));
+      const vols = await hrpVols(labels, bar);
       // Clustering runs in the shared correlation-math worker; the inline
       // fallback is the same lib kernel.
       const pool = createSweepPool(() =>

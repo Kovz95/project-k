@@ -64,6 +64,14 @@ import { LayoutGrid as WallIcon } from "lucide-react";
 import { catalogJudges, catalogJudgeCandidates, CATALOG_JUDGE_PREFIX, catalogSignalOf, catalogPresetParams } from "@/lib/pairRankCatalog";
 import { pipeJudgesFor, isLegPipeMetric, pipeSpec, resolvePipeSpecs, sourceLabel, STARTER_JUDGES, type IndicatorPipe, type PipeJudgeDef } from "@/lib/pairRankPipe";
 import { loadLegPipeCloses } from "@/lib/pairRankPipeLoad";
+import {
+  PAIR_RANK_DEFAULTS, judgeExtras, presetPatch, presetSpecs, pairingOf, scopeOf, confMinOf, basisModeOf, combineOf, ladderOf, freqOf, canRunOf,
+  priceGateOf, runCfgOf, addedJudge, skippedOf, type GroupLevel, type PairRankConfig,
+} from "@/lib/pairRankSettings";
+import {
+  VAL_TOP_KS, VAL_NAME_CAP, basisLabelOf, validationScope, validationDates, validationSets, validationJobs, validationPayload, validationEntry,
+  judgeExtrasIfNeeded, bestEntry, type ValidationEntry,
+} from "@/lib/pairRankValidate";
 import { takeBuilderPipe, PAIR_RANK_BUILDER_EVENT } from "@/lib/pairRankChartsHandoff";
 import { JudgeBuilder, type SavedJudge, type PreviewData } from "@/components/pairRank/JudgeBuilder";
 import {
@@ -112,15 +120,8 @@ const TILE_LEGS = 64;
 const MATRIX_TABLE_LEGS = 120;
 const NO_CENSUS: TriangleCensus = { triples: 0, decided: 0, cyclic: 0, consistency: 1, top: [] };
 const GROUP_SCOPE_KEY = "reit-viz:pair-rank:group-scope-v1";
-/** Judge families that read workbook metrics; price-only legs have none. */
-const NON_PRICE_FAMILIES = new Set<string>(["value", "estimates", "event"]);
 const CFG_KEY = "reit-viz:pair-rank:config-v1";
 const LEGS_KEY = "reit-viz:pair-rank:legs-v1";
-/** Extra judges a set of specs needs: the screener catalog + their builder pipes (lib/pairRankPipe). */
-function judgeExtras(specs: JudgeSpec[]): Record<string, import("@/lib/pairRank").JudgeDef> {
-  return { ...catalogJudges(), ...pipeJudgesFor(specs) };
-}
-const basisLabelOf = (basis: string): string => (basis === "close" ? "price" : basis);
 const needsExtras = (specs: JudgeSpec[]): boolean => specs.some((s) => s.id.startsWith(CATALOG_JUDGE_PREFIX) || s.id.startsWith("pipe:"));
 
 const RESULTS_KEY = "reit-viz:pair-rank:results-v1";
@@ -144,48 +145,12 @@ const BASIS_OPTIONS: { value: string; label: string }[] = [
 // (any series both legs carry); legs without the series are dropped per run.
 const BASIS_LABELS: Record<string, string> = Object.fromEntries(BASIS_OPTIONS.map((b) => [b.value, b.label]));
 
-type GroupLevel = "none" | "economy" | "sector" | "subsector" | "industryGroup" | "industry" | "subindustry";
 const GROUP_LEVELS: Array<{ value: GroupLevel; label: string }> = [
   { value: "none", label: "No grouping" }, { value: "economy", label: "Economy" }, { value: "sector", label: "Sector" },
   { value: "subsector", label: "Subsector" }, { value: "industryGroup", label: "Industry Group" }, { value: "industry", label: "Industry" }, { value: "subindustry", label: "Subindustry" },
 ];
 
-interface PairRankConfig {
-  presetId: string;
-  customSpecs: JudgeSpec[];
-  aggregation: Aggregation;
-  tau: number;
-  confMin: number;
-  freq: Frequency;
-  basis: string;
-  minBars: number;
-  groupBy: GroupLevel;
-  /** All pairs in scope, or only pairs sharing a classification value (docs/pair-rank-by-classification-plan.md). */
-  pairing: Pairing;
-  /** Within-group result view: one block per group, or the POOLED individual ranking (by within-group percentile). */
-  rankView: "group" | "pooled";
-  /** All-pairs result: also show each name's rank inside its <level> group and the pooled rank
-   *  (every group's tournament is a sub-matrix of the full verdict matrix — no extra scoring). */
-  rankColsLevel: GroupLevel;
-  /** How the two legs' basis series become one pair series: "ratio" x = ln(A/B)
-   *  (positive values), "spread" x = A − B (additive metrics, any sign), or
-   *  "auto" = spread for %-type metrics, ratio otherwise. */
-  basisMode: "auto" | BasisMode;
-  /** Rank tab: one extra column per composite member with that judge's OWN 1..N rank (from the stored per-judge votes). */
-  showJudgeRanks: boolean;
-  /** How the members' votes combine (plan C3). */
-  combine: CombineCfg;
-  /** single = one compute frequency (`freq`); ladder = one verdict per rung, combined top-down (docs/pair-rank-mtf-plan.md). */
-  mode: "single" | "ladder";
-  ladder: LadderCfg;
-  /** Weekly / monthly bars: include the forming (incomplete) period. Default false = closed bars only. */
-  partial: boolean;
-}
-const DEFAULT_CFG: PairRankConfig = {
-  presetId: "trend", customSpecs: JUDGE_PRESETS[0].specs, aggregation: "mean", tau: 0.1, confMin: 0.5, freq: "daily", basis: "close", minBars: 126, groupBy: "none",
-  pairing: DEFAULT_PAIRING, rankView: "group", rankColsLevel: "none", basisMode: "auto", showJudgeRanks: false, combine: DEFAULT_COMBINE,
-  mode: "single", ladder: DEFAULT_LADDER, partial: false,
-};
+const DEFAULT_CFG: PairRankConfig = PAIR_RANK_DEFAULTS;
 const PAIRING_LEVELS = GROUP_LEVELS.filter((g) => g.value !== "none") as Array<{ value: ClassKey; label: string }>;
 
 type NumList = number[] | Float32Array;
@@ -236,25 +201,8 @@ interface Snapshot { id: string; date: string; key: string; presetLabel: string;
 
 type Tab = "rank" | "ratios" | "matrix" | "logic" | "calls" | "validate" | "setups";
 const TAB_KEYS: Tab[] = ["rank", "ratios", "matrix", "logic", "calls", "validate", "setups"];
-const VAL_TOP_KS = [10, 25];
 const ALIGN_BUCKETS_HINT: Record<string, string> = Object.fromEntries(ALIGN_BUCKETS.map((b) => [b.key, b.hint]));
 const pct2 = (v: number | null | undefined) => (v === null || v === undefined ? "—" : `${(v * 100).toFixed(2)}%`);
-const VAL_NAME_CAP = 3;
-interface ValidationEntry {
-  label: string; presetId: string; basis: string; aggregation: Aggregation; tau: number; confMin: number; wf: WalkForwardResult; pw: PairWFResult; n: number; ms: number;
-  /** Compute frequency of the validated panel (hourly = 60m bars, week-end rebalances, 1W/1M horizons). */
-  freq: Frequency;
-  /** Within-group validation: group count + level label. */
-  groups?: number; level?: string;
-  /** Per-member walk-forward (each judge's votes alone, same aggregation) — which member carries the signal. */
-  byJudge?: Array<{ label: string; series: string | null; weight: number; sign: 1 | -1; wf: WalkForwardResult }>;
-  /** Walk-forward ridge proposal for the voters' weights (plan C4): a suggestion with its own OOS IC, applied only on click. */
-  fit?: FitWeightsResult & { specs: JudgeSpec[]; voterIdx: number[] };
-  /** Ladder validation (plan L3): the rung set + rule this row scored with ("single:<freq>" rows are one rung alone). */
-  ladder?: { label: string; rule: LadderRule | null; rungs: Frequency[] };
-  /** Forward pair returns in the top rung's direction, bucketed by lower-rung alignment (the chosen rule's row only). */
-  buckets?: AlignBucketResult;
-}
 const pct1 = (v: number | null | undefined) => (v === null || v === undefined ? "—" : `${(v * 100).toFixed(1)}%`);
 const num2 = (v: number | null | undefined) => (v === null || v === undefined ? "—" : v.toFixed(2));
 
@@ -396,68 +344,44 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   // (BICS: subsector → industryGroup, old "supersector" → broadest).
   const workbookTax = useClassTaxonomy();
   const tax = global ? group.taxonomy : workbookTax;
-  const pairing: Pairing = useMemo(() => {
-    const p = cfg.pairing ?? DEFAULT_PAIRING;
-    if (p.mode !== "within") return DEFAULT_PAIRING;
-    return { mode: "within", level: visibleClassKey(p.level, tax), minGroup: Math.max(2, Math.floor(p.minGroup || 2)) };
-  }, [cfg.pairing, tax]);
+  const pairing: Pairing = useMemo(() => pairingOf(cfg, tax), [cfg.pairing, tax]); // eslint-disable-line react-hooks/exhaustive-deps
   const within = pairing.mode === "within";
   const pairingLevel: ClassKey | null = within ? (pairing as { level: string }).level as ClassKey : null;
   const groupOf = useCallback((t: string) => (pairingLevel ? String((metaMap.get(t) as any)?.[pairingLevel] ?? "") : ""), [metaMap, pairingLevel]);
   // In within mode cost is Σ C(n_g,2), not C(N,2); names in groups below the
   // minimum or without a value at the level are left out.
-  const scope = useMemo(() => {
-    if (!within) return { legs: legsAll, partition: null as ReturnType<typeof partitionLegs> | null };
-    const minGroup = (pairing as { minGroup: number }).minGroup;
-    const pre = partitionLegs(legsAll, groupOf, minGroup);
-    const kept = pre.groups.flatMap((g) => g.idx.map((i) => legsAll[i])).sort();
-    return { legs: kept, partition: partitionLegs(kept, groupOf, minGroup) };
-  }, [legsAll, within, pairing, groupOf]);
+  const scope = useMemo(() => scopeOf(legsAll, pairing, groupOf), [legsAll, pairing, groupOf]);
   const legs = scope.legs;
   const priceOnlyLegs = useMemo(() => legs.filter((l) => !workbookLegs.has(l)).length, [legs, workbookLegs]);
-  const scopeSkipped = useMemo(() => {
-    if (!within) return { small: [] as string[], unclassified: [] as string[] };
-    const inLegs = new Set(legs);
-    return { small: legsAll.filter((t) => !inLegs.has(t) && groupOf(t)), unclassified: legsAll.filter((t) => !groupOf(t)) };
-  }, [within, legs, legsAll, groupOf]);
+  const scopeSkipped = useMemo(() => skippedOf(legsAll, legs, groupOf, within), [within, legs, legsAll, groupOf]);
   const pairingLevelLabel = pairingLevel ? tax.label(pairingLevel) : "";
   /** Confidence floor actually applied: cross-group "no pair" cells carry conf 0 and must never count as decided. */
-  const effConfMin = within ? Math.max(cfg.confMin, WITHIN_CONF_MIN) : cfg.confMin;
+  const effConfMin = confMinOf(cfg, within);
   const groupCount = scope.partition?.groups.length ?? 0;
   const P = within && scope.partition ? groupPairCount(scope.partition.groups) : pairCount(legs.length);
-  const canRun = (within ? groupCount >= 1 : legs.length >= 3) && (cfg.mode !== "ladder" || sortRungs(cfg.ladder?.rungs ?? DEFAULT_LADDER.rungs).length >= 2);
+  const canRun = canRunOf(cfg, scope, within);
   const preset = getPreset(cfg.presetId);
-  const rawSpecs: JudgeSpec[] = cfg.presetId === "custom" ? cfg.customSpecs : (preset?.specs ?? JUDGE_PRESETS[0].specs);
-  const presetLabel = cfg.presetId === "custom" ? "Custom composite" : (preset?.label ?? "");
+  const { rawSpecs, presetLabel } = presetSpecs(cfg);
   const [showJudgeEditor, setShowJudgeEditor] = useState(false);
   const choosePreset = (id: string) => {
-    const p = getPreset(id);
+    const p = presetPatch(cfg, id);
     if (!p) { patch({ presetId: "custom", customSpecs: activeSpecs.map((s) => ({ ...s, params: { ...(s.params ?? {}) } })) }); setShowJudgeEditor(true); return; }
-    patch({ presetId: id, tau: p.tau, confMin: p.confMin, basis: p.basis === "multiple" ? (cfg.basis === "close" ? "P/FFO (FY1)" : cfg.basis) : "close" });
+    patch(p);
   };
   // Ratio vs spread: auto = spread for %-type metrics (yields, growth, margins — any sign), ratio otherwise.
-  const effBasisMode: BasisMode = cfg.basisMode === "ratio" || cfg.basisMode === "spread" ? cfg.basisMode : isPercentMetric(cfg.basis) ? "spread" : "ratio";
+  const effBasisMode: BasisMode = basisModeOf(cfg);
   // Builder judges re-derive their own series for this run (run basis in another ratio/spread mode, a metric, per-leg panels).
   const activeSpecs: JudgeSpec[] = useMemo(() => resolvePipeSpecs(rawSpecs, cfg.basis, effBasisMode), [rawSpecs, cfg.basis, effBasisMode]);
-  const combineCfg: CombineCfg = { ...DEFAULT_COMBINE, ...(cfg.combine ?? {}) };
+  const combineCfg: CombineCfg = combineOf(cfg);
   /** Ladder in play (≥ 2 distinct rungs, top first) or null in single mode. */
-  const effLadder: LadderCfg | null = useMemo(() => {
-    if (cfg.mode !== "ladder") return null;
-    const rungs = sortRungs(cfg.ladder?.rungs ?? DEFAULT_LADDER.rungs);
-    return rungs.length >= 2 ? { rungs, rule: cfg.ladder?.rule ?? "ladder", ...(cfg.ladder?.presets ? { presets: cfg.ladder.presets } : {}) } : null;
-  }, [cfg.mode, cfg.ladder]);
+  const effLadder: LadderCfg | null = useMemo(() => ladderOf(cfg), [cfg.mode, cfg.ladder]); // eslint-disable-line react-hooks/exhaustive-deps
   /** Frequency the run is keyed under: the top rung of a ladder, else the single frequency. */
-  const effFreq: Frequency = effLadder ? effLadder.rungs[0] : cfg.freq;
+  const effFreq: Frequency = freqOf(cfg, effLadder);
   const needHourly = effLadder ? effLadder.rungs.includes("hourly") : cfg.freq === "hourly";
   const usesPeriods = effLadder ? effLadder.rungs.some((f) => f === "weekly" || f === "monthly") : cfg.freq === "weekly" || cfg.freq === "monthly";
   // Price-only legs have no multiples, estimates or event data, so a run that
   // needs them would rank those names on nothing. Say so rather than run.
-  const priceGate = useMemo(() => {
-    const cat = judgeExtras(activeSpecs);
-    const needs = activeSpecs.map((s) => getJudge(s.id, cat)).filter((j) => j && NON_PRICE_FAMILIES.has(j.family)).map((j) => j!.label);
-    if (cfg.basis !== "close") return `Price-only names have no "${cfg.basis}". Set the basis to close or use Workbook.`;
-    return needs.length ? `Price-only names can't be judged on ${[...new Set(needs)].join(", ")}. Pick a price judge or use Workbook.` : null;
-  }, [activeSpecs, cfg.basis]);
+  const priceGate = useMemo(() => priceGateOf(activeSpecs, cfg.basis), [activeSpecs, cfg.basis]);
   const currentJudgeHash = judgeHash(activeSpecs, effFreq, basisKey(cfg.basis, effBasisMode), cfg.minBars, combineCfg, effLadder, cfg.partial);
   const currentScopeHash = scopeHash(legs, pairingKey(pairing));
 
@@ -575,7 +499,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     if (!result || !matrix || !rankColsLevel) return null;
     const part = partitionLegs(result.legs, (t) => String((metaMap.get(t) as any)?.[rankColsLevel] ?? ""), 2);
     if (!part.groups.length) return null;
-    const floor = Math.max(cfg.confMin, WITHIN_CONF_MIN);
+    const floor = confMinOf(cfg, true);
     const ga = aggregateGrouped(matrix, part.groups, result.legs, cfg.aggregation, cfg.tau, floor);
     const labelOf = new Array<string>(result.n).fill("");
     const sizeOf = new Map<string, number>();
@@ -1135,25 +1059,11 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
       setValProgress({ label: "loading legs", done: 0, total: useLegs.length });
       if (effLadder) { await runLadderValidation(useLegs, effLadder); return; }
       if (cfg.freq === "hourly" && !hourlyBasisOk(cfg.basis)) throw new Error(HOURLY_BASIS_NOTE);
-      const cal = freqCal(cfg.freq);
       const closes = await loadCloses(useLegs, cfg.basis, (done) => setValProgress({ label: "loading legs", done, total: useLegs.length }), effBasisMode, closesRef.current, cfg.freq);
       closesRef.current = closes; setClosesVersion((v) => v + 1);
       const extraCloses = await loadJudgeSeries(useLegs, (done) => setValProgress({ label: "loading judge series", done, total: useLegs.length * (1 + judgeSeries.length) }), useLegs.length);
-      const withHistory = useLegs.filter((l) => (closes.get(l)?.length ?? 0) >= cfg.minBars);
-      // Same group discipline as the run: within mode re-partitions after the
-      // history filter and validates each group as its own tournament.
-      let usable: string[]; let valGroups: PairGroup[];
-      if (within) {
-        const minGroup = (pairing as { minGroup: number }).minGroup;
-        const pre = partitionLegs(withHistory, groupOf, minGroup);
-        usable = pre.groups.flatMap((g) => g.idx.map((i) => withHistory[i])).sort();
-        valGroups = partitionLegs(usable, groupOf, minGroup).groups;
-        if (!valGroups.length || usable.length < 5) throw new Error(`Only ${usable.length} name(s) in ${pairingLevelLabel} groups with ≥${cfg.minBars} bars of "${cfg.basis}".`);
-      } else {
-        usable = withHistory;
-        if (usable.length < 5) throw new Error(`Only ${usable.length} leg(s) have ≥${cfg.minBars} bars of "${cfg.basis}".`);
-        valGroups = [{ label: "", idx: usable.map((_, i) => i) }];
-      }
+      // Same group discipline as the run: within mode re-partitions after the history filter (lib/pairRankValidate).
+      const { usable, valGroups } = validationScope(useLegs, closes, cfg, within ? { groupOf, minGroup: (pairing as { minGroup: number }).minGroup, levelLabel: pairingLevelLabel } : null);
       const panel = buildPanel(usable, closes, effBasisMode !== "spread");
       const extraFull = extraCloses.size ? extraPanelsFor(usable, panel.dates, extraCloses) : null;
       // Forward returns are always PRICE returns: on a multiple basis load the
@@ -1166,31 +1076,17 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
         await Promise.all(Array.from({ length: 8 }, async () => { for (;;) { const k = pi++; if (k >= usable.length) return; try { priceMap.set(usable[k], await loadPairSeries(usable[k], "close", "ratio", cfg.freq)); } catch { /* skip */ } setValProgress({ label: "loading prices", done: k + 1, total: usable.length }); } }));
         returnSeries = alignPanelTo(panel.dates, buildPanel(usable, priceMap));
       }
-      const T = panel.dates.length;
-      // minBars + 60 are trading days; W/M panels are on the daily axis, the H panel is hourly.
-      const warm = Math.round((cfg.minBars + 60) * (cfg.freq === "hourly" ? BARS_PER_SESSION.hourly : 1));
-      const all = rebalanceIndices(panel.dates, cfg.freq).filter((i) => i + 1 >= warm && i + cal.horizons[0] < T).map((i) => i + 1);
-      const endIdxs = all.slice(-Math.max(6, Math.round(valYears * cal.periodsPerYear)));
-      if (endIdxs.length < 6) throw new Error(`Only ${endIdxs.length} usable ${cal.rebalanceLabel} — not enough history for "${cfg.basis}" (need ≥${warm} bars before the first rebalance).`);
-      const wantBasis = cfg.basis === "close" ? "close" : "multiple";
-      const sets = valAll
-        ? JUDGE_PRESETS.filter((p) => p.basis === wantBasis).map((p) => ({ label: p.label, presetId: p.id, specs: p.specs, tau: p.tau, confMin: within ? Math.max(p.confMin, WITHIN_CONF_MIN) : p.confMin }))
-        : [{ label: presetLabel, presetId: cfg.presetId, specs: activeSpecs, tau: cfg.tau, confMin: effConfMin }];
+      const endIdxs = validationDates(panel, cfg, valYears);
+      const sets = validationSets(cfg, valAll, within, presetLabel, activeSpecs, effConfMin);
       const pool = createSweepPool(() => new Worker(new URL("../workers/pairRank.worker.ts", import.meta.url), { type: "module" }));
       const entries: ValidationEntry[] = [];
       try {
         for (const set of sets) {
           if (valCancelRef.current) break;
           const t0 = performance.now();
-          const extra = needsExtras(set.specs) ? judgeExtras(set.specs) : undefined;
-          // Jobs = group × round-robin slice of the rebalance dates, pulled by
-          // pool.size lanes. All-pairs mode is the single group over every leg
-          // (one panel copy per worker, as before). Within mode scores each
-          // group's sub-panel ON THE FULL DATE AXIS so the endIdxs line up, then
-          // stitches the per-date results back into global pair order.
-          const dateSlices: number[][] = Array.from({ length: Math.min(pool.size, endIdxs.length) }, () => []);
-          endIdxs.forEach((e, k) => dateSlices[k % dateSlices.length].push(e));
-          const jobs = valGroups.flatMap((g, gi) => dateSlices.map((slice) => ({ gi, g, slice })));
+          const extra = judgeExtrasIfNeeded(set.specs);
+          // Jobs = group × round-robin slice of the rebalance dates, pulled by pool.size lanes (lib/pairRankValidate).
+          const jobs = validationJobs(valGroups, endIdxs, pool.size);
           const doneBy = new Array<number>(jobs.length).fill(0);
           const total = endIdxs.length * valGroups.length;
           const report = () => setValProgress({ label: set.label, done: doneBy.reduce((a, b) => a + b, 0), total });
@@ -1201,53 +1097,20 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
             while (!valCancelRef.current) {
               const k = nextJob++; const job = jobs[k];
               if (!job) return;
-              const panelsFor = extraFull ? Object.fromEntries(Object.entries(extraFull).map(([k, arrs]) => [k, job.g.idx.map((i) => arrs[i])])) : undefined;
-              const payload: ValidatePayload = { dates: panel.dates, series: job.g.idx.map((i) => panel.series[i]), panels: panelsFor, specs: set.specs, n: job.g.idx.length, minBars: cfg.minBars, freq: cfg.freq, endIdxs: job.slice, keepParts: set.specs.length > 1 || combineCfg.rule === "rankMean", combine: combineCfg };
+              const payload = validationPayload(panel, extraFull, job, set, cfg, combineCfg);
               const r = await pool.run<ValidateResult>({ type: "validate", payload }, async () => scorePairsAtDates(payload, extra, (d) => { doneBy[k] = d; report(); }), (msg) => { if (typeof msg?.done === "number") { doneBy[k] = msg.done; report(); } });
               outs.push({ gi: job.gi, r: r ?? null });
             }
           };
           await Promise.all(Array.from({ length: pool.size }, lane));
           if (valCancelRef.current) break;
-          const mergeDates = (rs: Array<ValidateResult | null>): ValidateResult => {
-            const flat: Array<{ e: number; s: Float32Array; c: Float32Array; p?: Float32Array }> = [];
-            rs.forEach((r) => { if (r) r.endIdxs.forEach((e, k) => flat.push({ e, s: r.s[k], c: r.conf[k], p: r.parts?.[k] })); });
-            flat.sort((a, b) => a.e - b.e);
-            const allParts = flat.length > 0 && flat.every((f) => !!f.p);
-            return { endIdxs: flat.map((f) => f.e), s: flat.map((f) => f.s), conf: flat.map((f) => f.c), ...(allParts ? { parts: flat.map((f) => f.p!) } : {}) };
-          };
-          const perGroup = valGroups.map((g, gi) => ({ idx: g.idx, val: mergeDates(outs.filter((x) => x.gi === gi).map((x) => x.r)) }));
-          const merged = within ? stitchValidateResults(usable.length, perGroup) : perGroup[0].val;
-          // Rank-average rule: post-pass per rebalance date over that date's votes.
-          if (combineCfg.rule === "rankMean" && merged.parts) merged.s = merged.parts.map((pt) => rankMeanFromParts(pt, pairCount(usable.length), set.specs, extra));
-          const wf = walkForwardEval(panel, merged, cal.horizons, cfg.aggregation, set.tau, set.confMin, returnSeries, within ? valGroups : undefined, cal);
-          const pw = pairWalkForwardEval(panel, merged, cal.horizons, set.tau, set.confMin, returnSeries, VAL_TOP_KS, VAL_NAME_CAP, cal);
-          // Per-member walk-forward: each judge's own votes (from the kept parts), same aggregation — which member carries the signal.
-          const cat = judgeExtras(set.specs);
-          const voterSpecs = set.specs.map((sp, k) => ({ sp, k })).filter(({ sp }) => !isGateSpec(sp, cat));
-          const byJudge = merged.parts && voterSpecs.length > 1
-            ? voterSpecs.map(({ sp, k }) => ({
-              label: getJudge(sp.id, cat)?.label ?? sp.id, series: sp.pipe ? sourceLabel(sp.pipe, basisLabelOf(cfg.basis)) : sp.series ? judgeSeriesKey(sp.series) : null, weight: sp.weight, sign: sp.sign,
-              wf: walkForwardEval(panel, memberValidate(merged, set.specs.length, k), cal.horizons, cfg.aggregation, set.tau, set.confMin, returnSeries, within ? valGroups : undefined, cal),
-            }))
-            : undefined;
-          // Fitted weights: walk-forward ridge of 1M forward returns on the voters' as-of scores (a proposal, applied only on click).
-          let fit: ValidationEntry["fit"];
-          if (byJudge && merged.parts) {
-            const voterIdx = voterSpecs.map(({ k }) => k);
-            const rowsFit = buildFitRows(panel, merged, set.specs.length, voterIdx, cfg.aggregation, set.tau, set.confMin, returnSeries, cal.horizons[0], within ? valGroups : undefined);
-            const f = fitMemberWeights(rowsFit, voterIdx.length, 0.1);
-            if (f) fit = { ...f, specs: set.specs, voterIdx };
-          }
-          entries.push({ label: set.label, presetId: set.presetId, basis: cfg.basis, freq: cfg.freq, aggregation: cfg.aggregation, tau: set.tau, confMin: set.confMin, wf, pw, n: usable.length, ms: Math.round(performance.now() - t0), groups: within ? valGroups.length : undefined, level: within ? pairingLevelLabel : undefined, byJudge, fit });
+          entries.push(validationEntry({ set, outs, valGroups, usable, within, levelLabel: pairingLevelLabel, panel, returnSeries, cfg, combineCfg, ms: Math.round(performance.now() - t0) }));
           setValEntries(entries.slice());
         }
       } finally { pool.terminate(); }
       if (valCancelRef.current) setValNote("Validation cancelled.");
       // Open the judge with the strongest 1M IC t-stat first.
-      let best = 0;
-      entries.forEach((en, i) => { if ((en.wf.summaries[0].icT ?? -99) > (entries[best].wf.summaries[0].icT ?? -99)) best = i; });
-      setValOpen(best);
+      setValOpen(bestEntry(entries));
     } catch (e: any) {
       setValNote(e?.message ?? String(e));
     } finally { setValBusy(false); setValProgress(null); }
@@ -1737,7 +1600,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   // Value / estimates judges arrive with the series they were designed for (plan C1); the row's picker can change or clear it.
   const addSpec = (id: string) => {
     const def = allJudgeDefs.find((d) => d.id === id);
-    patch({ presetId: "custom", customSpecs: [...activeSpecs, { id, weight: 1, sign: 1, ...(def?.defaultSeries ? { series: { ...def.defaultSeries } } : {}) }] });
+    patch({ presetId: "custom", customSpecs: [...activeSpecs, addedJudge(id, def)] });
   };
 
   // `picked`: a symbol from the Global button (the Add button passes its click event).
@@ -1901,7 +1764,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
             defaultName={`Pair Rank · ${presetLabel} · ${legs.length} names`}
             getSpec={() => {
               if (!canRun) return { error: within ? `No ${pairingLevelLabel} group has enough names.` : "Need at least 3 legs in scope." };
-              const runCfg = { aggregation: cfg.aggregation, tau: cfg.tau, confMin: effConfMin, freq: effFreq, basis: cfg.basis, basisMode: effBasisMode, minBars: cfg.minBars, combine: combineCfg, ...(effLadder ? { ladder: effLadder } : {}), ...(cfg.partial ? { partial: true } : {}) };
+              const runCfg = runCfgOf(cfg, within);
               const judgeLabel = effLadder ? `${ladderLabel(effLadder)} ${effLadder.rule} ladder${ladderPresetLabel(effLadder) ? ` (${ladderPresetLabel(effLadder)})` : ""} on ${presetLabel}` : presetLabel;
               if (within && scope.partition) {
                 // Groups resolved now (like legs), so the nightly run never depends on live classification data.

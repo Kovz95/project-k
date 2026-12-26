@@ -1893,6 +1893,7 @@ export function siteReadTools(k: Kit): void {
       } : { note: "no price check has run yet" },
     };
   }));
+
 }
 
 // ─── The tools that change something: only for a connection that was allowed to (WRITE_SCOPE) ────────────────────

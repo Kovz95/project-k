@@ -311,7 +311,7 @@ test("every research page reads finished periods; Sigma keeps its period so far 
   for (const f of ["client/src/lib/mtfData.ts", "client/src/lib/maSlopeData.ts"]) assert.doesNotMatch(read(f), /getUTCDay\(\) (===|!==) 5/, f);
   for (const f of ["client/src/lib/patternScreenEngine.ts", "client/src/lib/fractalTrendlines.ts"]) assert.match(read(f), /splitForming\(out, /, f);
   for (const f of ["client/src/lib/levelRankRun.ts", "client/src/lib/rocEngine.ts", "client/src/lib/maCrossEngine.ts"]) assert.match(read(f), /formingCount\(/, f);
-  for (const f of ["client/src/workers/analogs.worker.ts", "client/src/lib/analogRankBuild.ts", "client/src/pages/Analogs.tsx", "client/src/lib/correlationDislocationScan.ts", "client/src/components/SIBacktestModal.tsx", "client/src/components/RatingsBacktestModal.tsx", "server/alerts/adapters.ts"]) {
+  for (const f of ["client/src/workers/analogs.worker.ts", "client/src/lib/analogRankBuild.ts", "client/src/lib/analogsRun.ts", "client/src/lib/correlationDislocationScan.ts", "client/src/components/SIBacktestModal.tsx", "client/src/components/RatingsBacktestModal.tsx", "server/alerts/adapters.ts"]) {
     assert.match(read(f), /finishedPeriods\(/, f);
   }
 });
