@@ -6,22 +6,13 @@ import type { SeasonalCourse } from "@shared/seasonalScan";
 // Column header text + hover for every Course / Rest column (P1.8) — pure .ts so
 // lib/seasonalWindows (server-side too) can use it; re-exported here for pages.
 export * from "@/lib/courseColumns";
+import { courseCounts } from "@/lib/courseColumns";
 
 const pct = (v: number | null | undefined, d = 1) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
 /** Change unit of a metric run (docs/metric-expansion-plan.md M1); "%" = price (unchanged text). */
 type ChangeU = "%" | "bp" | "pp" | "";
 const fmtU = (v: number | null | undefined, u: ChangeU, d = 1) => (u === "%" ? pct(v, d) : v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(u === "bp" ? Math.max(0, d - 1) : d)}${u}`);
 export type CourseCtx = "seasonal" | "regime";
-
-/** Comparable occurrences and how many finished the expected way. */
-export function courseCounts(c: SeasonalCourse): { k: number; n: number; share: number | null } {
-  const n = c.against ? c.nAgainst : c.nOnTrack;
-  const k = c.against ? c.recovered : c.held;
-  return { k, n, share: n ? (k / n) * 100 : null };
-}
-
-/** 0–100 share of comparable occurrences that finished the expected way (null = none). */
-export const courseShare = (c: SeasonalCourse | null | undefined) => (c ? courseCounts(c).share : null);
 
 export function courseTone(c: SeasonalCourse): string {
   const { n, share } = courseCounts(c);

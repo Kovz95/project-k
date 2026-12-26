@@ -30,6 +30,7 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { RankCorrTable } from "@/components/ValidateTable";
+import { sensIsOne, sensLuck, sensThin, sensValue, validateVerdict } from "@/lib/regimeChecks";
 import { G, GH } from "@/lib/columns/glossary";
 import { compositeChartSymbol } from "./SeasonalSections";
 import { PathPanel } from "./PathPanel";
@@ -809,11 +810,7 @@ function ValidatePanel({ q, years, setYears, rel, todayName, unit = "%", metric 
   unit?: OutU; metric?: string;
 }) {
   const v = q.data;
-  const r1 = v?.real[0];
-  const verdict = !v || !r1 || r1.icT === null ? null
-    : r1.icT >= 2 && r1.icT > 1.5 * (v.placeboMedAbsT[0] ?? 0) ? "Has ranked names in the right order before, beyond what shifted regimes give"
-    : r1.icT > 0 ? "No reliable edge: within what time-shifted regimes produce by chance"
-    : "No edge: the names that did well in this state before did not keep doing better";
+  const verdict = validateVerdict(v);
   return (
     <div className="px-3 py-2 border-b border-border bg-card/30 space-y-1.5" data-testid="rg-validate">
       <div className="flex items-center gap-2 flex-wrap text-[11px]">
@@ -1067,8 +1064,8 @@ function SensitivityPanel({ q, rel, names, target, setTarget, options, isComposi
 }) {
   const g = q.data;
   // From the data, not the picker: while a name's grid loads, the previous (scope) grid stays on screen.
-  const one = g ? g.cells.some((c) => c.one) : !!target;
-  const val = (c: SensCell) => (one ? (rel ? c.one?.spreadRel : c.one?.spread) : rel ? c.medSpreadRel : c.medSpread) ?? null;
+  const one = sensIsOne(g, target);
+  const val = (c: SensCell) => sensValue(c, one, rel);
   const vals = g ? g.cells.map(val).filter((v): v is number => v !== null) : [];
   const maxAbs = Math.max(1, ...vals.map(Math.abs));
   const bg = (v0: number | null) => { const v = v0 === null || upGreen ? v0 : -v0; return v === null ? "transparent" : v >= 0 ? `rgba(52,211,153,${0.12 + 0.5 * Math.min(1, v / maxAbs)})` : `rgba(248,113,113,${0.12 + 0.5 * Math.min(1, -v / maxAbs)})`; };
@@ -1101,8 +1098,8 @@ function SensitivityPanel({ q, rel, names, target, setTarget, options, isComposi
                 {g.axes.cols.map((c, j) => {
                   const cell = g.cells.find((x) => x.i === i && x.j === j)!;
                   const v = cell.ok ? val(cell) : null;
-                  const thin = cell.ok && (cell.episodes[0] < MIN_EPISODES || cell.episodes[1] < MIN_EPISODES);
-                  const luck = one ? (rel ? cell.one?.luckRel : cell.one?.luck) : null;
+                  const thin = sensThin(cell);
+                  const luck = sensLuck(cell, one, rel);
                   const title = !cell.ok ? "Not a valid combination" : [
                     ...(thin ? [`Thin: fewer than ${MIN_EPISODES} spells in a state`] : []),
                     `${names[0]}: ${cell.episodes[0]} spells, ${(cell.share[0] * 100).toFixed(0)}% of days · ${names[1]}: ${cell.episodes[1]} spells, ${(cell.share[1] * 100).toFixed(0)}%`,

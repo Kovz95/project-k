@@ -28,7 +28,9 @@ import { getMaLines, MA_KEYS } from "@/lib/maLines";
 import { PRICE_METRIC } from "@/lib/chartViewLayout";
 import { SAVED_CHART_DEFAULTS, SAVED_CHART_FREQUENCIES, SAVED_CHART_HA_SMOOTH, SAVED_CHART_TYPES, type SavedChartSpec } from "@/lib/savedChartDefaults";
 import type { BuiltSavedChart } from "@/lib/savedChart";
-import { AFTER_H, AFTER_LABEL, DRIVERS, REGIME_PRESETS, driverOf, normalizeSpec as normalizeRegimeSpec, specLabel, stateNames, type DriverId } from "@shared/macroRegimes";
+import { AFTER_H, AFTER_LABEL, DRIVERS, MIN_EPISODES, REGIME_PRESETS, driverOf, normalizeSpec as normalizeRegimeSpec, specLabel, stateNames, type DriverId, type RankValidateResult, type RegimeCourse, type RegimeSpec, type SensAxes, type SensCell } from "@shared/macroRegimes";
+import { courseCounts } from "@/lib/courseColumns";
+import { sensIsOne, sensLuck, sensThin, sensValue, validateVerdict } from "@/lib/regimeChecks";
 import { Timeframe } from "../stockAlerts/gen/price/v1/price";
 import { decisionLabel, drawnOnLabel, lasting, unitsLabel, workbookPriceNames, type WorkbookPricesAnswer } from "@/lib/workbookPricesView";
 import { STALE_DAYS, daysAgo, formatBytes, isStale } from "@/lib/uploadsView";
@@ -1385,12 +1387,71 @@ export function siteReadTools(k: Kit): void {
 
   const REGIME_KEYS = REGIME_PRESETS.map((p) => p.key) as [string, ...string[]];
   const REGIME_DRIVERS = Object.keys(DRIVERS) as [string, ...string[]];
+  type RegimeAsk = {
+    preset?: string; driver?: string; mode?: "direction" | "level" | "percentile"; transform?: "yoy" | "ann3m" | "ann6m"; lookback_days?: number; band?: number; hi?: number; lo?: number;
+    pct_years?: number; pct_hi?: number; pct_lo?: number; confirm_days?: number;
+  };
+  /** The page's own spec: a preset's, or the driver's defaults (shared/macroRegimes normalizeSpec), with what was given on top. */
+  function regimeSpecOf(a: RegimeAsk): RegimeSpec {
+    const from = a.preset ? REGIME_PRESETS.find((p) => p.key === a.preset)!.spec : normalizeRegimeSpec({ driver: a.driver as DriverId, mode: a.mode });
+    const given = Object.fromEntries(Object.entries({
+      mode: a.mode, transform: a.transform, lookbackDays: a.lookback_days, band: a.band, hi: a.hi, lo: a.lo, pctYears: a.pct_years, pctHi: a.pct_hi, pctLo: a.pct_lo, confirmDays: a.confirm_days,
+    }).filter(([, v]) => v !== undefined));
+    return normalizeRegimeSpec({ ...from, ...given });
+  }
+
+  /** Regimes' Validate panel: the rank walked forward (POST /api/performance/regimes/validate, the page's body), with its
+   *  verdict and table by the panel's rules (lib/regimeChecks). */
+  async function regimeValidate(spec: RegimeSpec, spec2: RegimeSpec | null, names: string[], years: number, basis: "abs" | "rel", ctx: Ctx) {
+    const v = need(await api.post("/api/performance/regimes/validate", { spec, spec2, tickers: names, years, basis }, ctx.big ? JOB_CALL_MS : undefined), "the walk-forward check") as RankValidateResult & { basis: string; unit?: string };
+    return {
+      regime: specLabel(spec), ...(spec2 ? { crossed_with: specLabel(spec2) } : {}), view: "validate", years: years || "all history",
+      basis: v.basis === "rel" ? "each name minus its sub-industry" : "each name's own return",
+      verdict: validateVerdict(v), names: v.names, month_ends: v.rebalances, from: v.from, to: v.to,
+      rows: v.real.map((h, i) => ({
+        over_the_next: AFTER_LABEL[h.h] ?? `${h.h} bars`, dates: h.dates, rank_corr: round(h.icMean, 3), rank_corr_t: round(h.icT, 3), positive_pct: round(h.icHit, 3),
+        top_minus_bottom_fifth: round(h.lsMean, 4), top_minus_bottom_t: round(h.lsT, 3), chance_abs_t: round(v.placeboMedAbsT[i], 3),
+      })),
+      ...(v.unit ? { unit: v.unit } : {}),
+      note: "At each month-end: take the state then, score every name on the spells completed by then, and measure the next 1M and 3M. Chance |t| is the median |t| of the same walk on the regime shifted in time (5 shifts).",
+    };
+  }
+
+  /** Regimes' Sensitivity panel: the first-minus-second gap as the regime's two main parameters move (POST
+   *  /api/performance/regimes/sensitivity, the page's body), each cell by the panel's rules (lib/regimeChecks). */
+  async function regimeSensitivity(spec: RegimeSpec, names: string[], ticker: string | null, basis: "abs" | "rel", ctx: Ctx) {
+    const g = need(await api.post("/api/performance/regimes/sensitivity", { spec, tickers: names, ticker: ticker ?? undefined }, ctx.big ? JOB_CALL_MS : undefined), "the sensitivity grid") as { axes: SensAxes; cells: SensCell[]; names: number; ticker: string | null };
+    if (ticker && g.ticker == null) throw new Error(`${ticker} isn't a workbook name among the names given`);
+    const rel = basis === "rel", one = sensIsOne(g, ticker ?? "");
+    const st = stateNames(spec).names;
+    return {
+      regime: specLabel(spec), view: "sensitivity", for: one ? g.ticker : `median of the ${g.names} names`,
+      reads: `${st[0]} − ${st[1]} spread${rel ? " vs sub-industry" : ""} (%/yr, while in the regime)`, rows_are: g.axes.rowLabel, columns_are: g.axes.colLabel,
+      grid: g.axes.rows.map((row, i) => ({
+        [g.axes.rowLabel]: row.label,
+        cells: g.axes.cols.map((col, j) => {
+          const cell = g.cells.find((x) => x.i === i && x.j === j)!;
+          if (!cell.ok) return { [g.axes.colLabel]: col.label, ok: false };
+          const luck = sensLuck(cell, one, rel);
+          return {
+            [g.axes.colLabel]: col.label, value: round(sensValue(cell, one, rel), 4), ...(cell.current ? { current: true } : {}), ...(sensThin(cell) ? { thin: true } : {}),
+            spells: { [st[0]]: cell.episodes[0], [st[1]]: cell.episodes[1] }, share_of_days_pct: { [st[0]]: round(cell.share[0] * 100, 3), [st[1]]: round(cell.share[1] * 100, 3) },
+            ...(one ? { luck: luck == null ? null : round(luck, 3) } : { names_positive_pct: round(rel ? cell.posShareRel : cell.posShare, 3), names: cell.names }),
+            settings: { ...row.patch, ...col.patch },
+          };
+        }),
+      })),
+      note: `current = today's settings; thin = fewer than ${MIN_EPISODES} spells in a state. A result that holds in one cell only is fragile; one that keeps its sign across the grid is sturdier.`,
+    };
+  }
+
   tool("macro_regimes", {
     title: "Returns by macro regime",
     description: [
-      "How workbook names have done in each state of a macro regime, as the site's Performance › Regimes shows it. A regime is a driver (the 10-year or 2-year yield, the curve, the real yield, Fed funds, mortgage rates, CPI, breakevens, credit spreads, unemployment) read one way: its `direction` over a look-back, its `level` against two lines, or its `percentile` in its own history.",
+      "How workbook names have done in each state of a macro regime, as Performance › Regimes shows it. A regime is a driver (the 10-year or 2-year yield, the curve, the real yield, Fed funds, mortgage rates, CPI, breakevens, credit spreads, unemployment) read one way: its `direction` over a look-back, its `level` against two lines, or its `percentile` in its own history.",
       "`preset` is one of the page's ready-made regimes; or give `driver` and `mode`. Any setting not given is the page's default for that driver. Without names it answers the regimes on offer.",
-      "For `tickers` or a saved `list` it answers the states, which one holds today and since when, the share of history in each, and per name: its annualised return in each state, the gap between the first two, `luck` (the share of time-shifted regimes with a gap as wide: near 0 is unusual, near 1 is chance), and its average month in today's state. `basis: rel` reads each name against its sub-industry. `after` adds what followed each start of that state. Values are known-when (a CPI print counts from its release). Few spells is an anecdote: `spells` says how many.",
+      "For `tickers` or a saved `list`: the states, which holds today and since when, each one's share of history, and per name its annualised return in each state, the gap between the first two, `luck` (the share of time-shifted regimes with a gap as wide: near 0 is unusual, near 1 is chance), its average month in today's state and how today's spell is going (`todays_spell`). `basis: rel` reads names against their sub-industry; `after` adds what followed each start. Values are known-when. Few spells is an anecdote: `spells` says how many.",
+      "`cross` and `view` give the page's Cross, Validate and Sensitivity.",
     ].join(" "),
     inputSchema: {
       preset: z.enum(REGIME_KEYS).optional(), driver: z.enum(REGIME_DRIVERS).optional(), mode: z.enum(["direction", "level", "percentile"]).optional(),
@@ -1399,13 +1460,27 @@ export function siteReadTools(k: Kit): void {
       confirm_days: z.number().int().min(0).max(120).optional(),
       tickers: z.array(z.string()).max(1000).optional(), list: z.string().max(120).optional(), basis: z.enum(["abs", "rel"]).default("abs"),
       after: z.string().max(60).optional(), top: z.number().int().min(1).max(500).default(60),
+      cross: z.object({
+        preset: z.enum(REGIME_KEYS).optional(), driver: z.enum(REGIME_DRIVERS).optional(), mode: z.enum(["direction", "level", "percentile"]).optional(),
+        transform: z.enum(["yoy", "ann3m", "ann6m"]).optional(), lookback_days: z.number().int().min(5).max(730).optional(), band: z.number().min(0).optional(),
+        hi: z.number().optional(), lo: z.number().optional(), pct_years: z.number().int().min(0).max(30).optional(), pct_hi: z.number().min(1).max(99).optional(), pct_lo: z.number().min(1).max(99).optional(),
+        confirm_days: z.number().int().min(0).max(120).optional(),
+      }).optional().describe("Regime B, given as the first is: the rows read every pair of states, as the page's Cross does, sorted by today's spell at +1M, with no gap or luck"),
+      view: z.enum(["states", "validate", "sensitivity"]).default("states").describe("validate: the rank of today's state walked forward month-end to month-end over `years`, with its verdict and, per horizon, the rank correlation, its t, the top-minus-bottom-fifth spread and what time-shifted regimes give by chance (10 names at least). sensitivity (no cross): the first-minus-second gap as the regime's two main settings move, for the names' median or one `ticker`, each cell with its spells and settings"),
+      years: z.number().int().refine((y) => [0, 5, 8, 10].includes(y), "years is 5, 8, 10, or 0 for all history (the page's choices)").default(10).describe("validate: the years walked (0 = all history)"),
+      ticker: z.string().max(40).optional().describe("sensitivity: one name's grid instead of the median of the names"),
     },
     annotations: { ...READ_ONLY, title: "Returns by macro regime" },
   }, (async (a: {
     preset?: string; driver?: string; mode?: "direction" | "level" | "percentile"; transform?: "yoy" | "ann3m" | "ann6m"; lookback_days?: number; band?: number; hi?: number; lo?: number;
     pct_years?: number; pct_hi?: number; pct_lo?: number; confirm_days?: number; tickers?: string[]; list?: string; basis: "abs" | "rel"; after?: string; top: number;
+    cross?: RegimeAsk; view: "states" | "validate" | "sensitivity"; years: number; ticker?: string;
   }, ctx: Ctx) => {
     if (a.preset && a.driver) throw new Error("give a preset or a driver, one of the two");
+    if (a.cross && a.cross.preset && a.cross.driver) throw new Error("cross: give a preset or a driver, one of the two");
+    if (a.cross && !a.cross.preset && !a.cross.driver) throw new Error("cross: give the second regime's preset or driver");
+    if (a.view === "sensitivity" && a.cross) throw new Error("the sensitivity grid works on a single regime, as on the page: leave out `cross`");
+    if (a.ticker && a.view !== "sensitivity") throw new Error("`ticker` is the sensitivity grid's: give `view: \"sensitivity\"`");
     if (a.list && a.tickers?.length) throw new Error("give tickers or a saved list, one of the two");
     const offered = {
       presets: REGIME_PRESETS.map((p) => ({ preset: p.key, label: p.label, reads: specLabel(p.spec), states: stateNames(p.spec).names.slice(0, stateNames(p.spec).nStates) })),
@@ -1413,38 +1488,39 @@ export function siteReadTools(k: Kit): void {
       modes: ["direction", "level", "percentile"],
     };
     if (!a.preset && !a.driver) return { ...offered, note: "give a preset or a driver, with tickers or a list, to read names in it" };
-    // The page's own spec: a preset's, or the driver's defaults (shared/macroRegimes normalizeSpec), with what was given on top.
-    const from = a.preset ? REGIME_PRESETS.find((p) => p.key === a.preset)!.spec : normalizeRegimeSpec({ driver: a.driver as DriverId, mode: a.mode });
-    const given = Object.fromEntries(Object.entries({
-      mode: a.mode, transform: a.transform, lookbackDays: a.lookback_days, band: a.band, hi: a.hi, lo: a.lo, pctYears: a.pct_years, pctHi: a.pct_hi, pctLo: a.pct_lo, confirmDays: a.confirm_days,
-    }).filter(([, v]) => v !== undefined));
-    const spec = normalizeRegimeSpec({ ...from, ...given });
+    const spec = regimeSpecOf(a), spec2 = a.cross ? regimeSpecOf(a.cross) : null;
     const names = a.list ? (await k.basket(api, a.list)).tickers.map(upper) : (a.tickers ?? []).map(upper).filter(okTicker);
     if (!names.length) throw new Error("give tickers or a saved list to read in this regime (without a preset or a driver this lists the regimes)");
-    const r = need(await api.get(`/api/performance/regimes?spec=${encodeURIComponent(JSON.stringify(spec))}`, ctx.big ? JOB_CALL_MS : undefined), "the regimes") as {
+    if (a.view === "validate") return regimeValidate(spec, spec2, names, a.years, a.basis, ctx);
+    if (a.view === "sensitivity") return regimeSensitivity(spec, names, a.ticker ? upper(a.ticker) : null, a.basis, ctx);
+    const r = need(await api.get(`/api/performance/regimes?spec=${encodeURIComponent(JSON.stringify(spec))}${spec2 ? `&spec2=${encodeURIComponent(JSON.stringify(spec2))}` : ""}`, ctx.big ? JOB_CALL_MS : undefined), "the regimes") as {
       names: string[]; nStates: number; valid: number[]; asOf: string | null; rows: Record<string, any>[];
       summary: { today: number; since: string | null; daysIn: number; value: number | null; metric: number | null; share: number[]; episodes: number[] };
     };
-    const states = r.valid.map((s) => ({ s, name: r.names[s] }));
+    // The page's columns: the states that can occur and have days.
+    const states = r.valid.filter((s) => r.summary.share[s] > 0).map((s) => ({ s, name: r.names[s] }));
     const rel = a.basis === "rel" ? "Rel" : "";
     const want = new Set(names);
     const rows = r.rows.filter((x) => want.has(upper(String(x.ticker))));
     const found = new Set(rows.map((x) => upper(String(x.ticker))));
     const afterState = a.after === undefined ? null : states.find((x) => same(x.name, a.after!)) ?? (same("today", a.after) ? states.find((x) => x.s === r.summary.today) : undefined);
     if (a.after !== undefined && !afterState) throw new Error(`no state "${a.after}" (there are: ${states.map((x) => x.name).join(", ")}, or today)`);
-    const by = (x: Record<string, any>) => (typeof x[`spread${rel}`] === "number" ? x[`spread${rel}`] : -Infinity);
-    const out = rows.sort((x, y) => by(y) - by(x)).slice(0, a.top).map((x) => ({
+    // The table's opening sort: by the gap, or crossed (no gap) by today's spell on track at +1M; missing last.
+    const courseOf = (x: Record<string, any>, h: number): RegimeCourse | null => x.course?.[h]?.[a.basis === "rel" ? "rel" : "abs"] ?? null;
+    const sortOf = (x: Record<string, any>) => { const v = spec2 ? (courseOf(x, 21) ? courseCounts(courseOf(x, 21)!).share : null) : x[`spread${rel}`]; return typeof v === "number" && Number.isFinite(v) ? v : -Infinity; };
+    const out = rows.sort((x, y) => sortOf(y) - sortOf(x)).slice(0, a.top).map((x) => ({
       ticker: x.ticker, subindustry: x.subindustry || null,
       annualised_pct: Object.fromEntries(states.map(({ s, name }) => [name, round(x[`s${s}Ann${rel}`], 4)])),
       days: Object.fromEntries(states.map(({ s, name }) => [name, x[`s${s}Days`] ?? 0])),
       spells: Object.fromEntries(states.map(({ s, name }) => [name, x[`s${s}Ep`] ?? 0])),
-      gap_first_minus_second: round(x[`spread${rel}`], 4), luck: round(x[`luck${rel}`], 3),
+      ...(spec2 ? {} : { gap_first_minus_second: round(x[`spread${rel}`], 4), luck: round(x[`luck${rel}`], 3) }),
+      ...(AFTER_H.some((h) => courseOf(x, h)) ? { todays_spell: Object.fromEntries(AFTER_H.filter((h) => courseOf(x, h)).map((h) => { const c = courseOf(x, h)!, n = courseCounts(c); return [AFTER_LABEL[h], { going: c.against ? "against its usual way" : "its usual way", like_it_before: n.n, finished_the_usual_way: n.k, pct: n.share == null ? null : round(n.share, 3), rest_of_horizon_avg_pct: round(c.restMean, 4) }]; })) } : {}),
       ...(r.summary.today >= 0 ? { in_todays_state: { average_month_pct: round(x[`rankAvg${rel}`], 4), months: x[`rankBlocks${rel}`] ?? 0, score: round(x[`rankScore${rel}`], 3) } } : {}),
       ...(afterState ? { after_a_start: { starts: x[`a${afterState.s}Starts`] ?? 0, ...Object.fromEntries(AFTER_H.map((h) => [AFTER_LABEL[h], { average_pct: round(x[`a${afterState.s}h${h}Avg${rel}`], 4), rose_pct: round(x[`a${afterState.s}h${h}Win${rel}`], 3), finished: x[`a${afterState.s}h${h}N`] ?? 0, edge_pct: round(x[`a${afterState.s}h${h}Edge${rel}`], 4) }])) } } : {}),
     }));
     const drv = driverOf(spec);
     return {
-      regime: specLabel(spec), spec, states: states.map((x) => x.name),
+      regime: specLabel(spec), spec, ...(spec2 ? { crossed_with: specLabel(spec2), spec2 } : {}), states: states.map((x) => x.name),
       today: r.summary.today >= 0 ? { state: r.names[r.summary.today], since: r.summary.since, days: r.summary.daysIn, driver: round(r.summary.value, 5), unit: drv.unit || null, judged_on: round(r.summary.metric, 5) } : { state: null, note: "the driver has no current reading" },
       history_share_pct: Object.fromEntries(states.map(({ s, name }) => [name, round(r.summary.share[s] * 100, 3)])),
       spells: Object.fromEntries(states.map(({ s, name }) => [name, r.summary.episodes[s]])),
