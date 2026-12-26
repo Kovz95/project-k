@@ -292,15 +292,16 @@ test("a reading as of a past day leaves out that day's week (finishedPeriods)", 
 
 test("every research page reads finished periods; Sigma keeps its period so far by name", () => {
   const read = (f: string) => src(f);
-  // Sigma's live move is the period so far (formingTail); its σ reads the closed periods.
-  const sigma = read("client/src/pages/eventlab/SigmaFamily.tsx");
+  // Sigma's live move is the period so far (formingTail); its σ reads the closed periods. Its rows are built in
+  // lib/sigmaRun.ts, moved out of the page.
+  const sigma = read("client/src/pages/eventlab/SigmaFamily.tsx") + read("client/src/lib/sigmaRun.ts");
   const sigmaCalls = sigma.match(/weeklyDownsamplePrices\([^;]*?\)/g) ?? [];
   assert.ok(sigmaCalls.length >= 6);
   for (const c of sigmaCalls) assert.match(c, /, null\)/, c);
   assert.equal((sigma.match(/closes\.length - \(tail \? 2 : 1\)/g) ?? []).length, 4);
   assert.match(sigma, /closes, formingTail: tail,/);
   // Only Sigma and the universal screener (its own rule, with holidays) keep the forming period.
-  const keepers = new Set(["client/src/pages/eventlab/SigmaFamily.tsx", "client/src/lib/universalSweep.ts"]);
+  const keepers = new Set(["client/src/pages/eventlab/SigmaFamily.tsx", "client/src/lib/sigmaRun.ts", "client/src/lib/universalSweep.ts"]);
   const files = fs.readdirSync(path.join(ROOT, "client/src"), { recursive: true }) as string[];
   for (const f of files.filter((x) => /\.(ts|tsx)$/.test(x)).map((x) => `client/src/${x.replace(/\\/g, "/")}`)) {
     const t = read(f);

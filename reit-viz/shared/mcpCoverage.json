@@ -173,7 +173,7 @@
   ] },
   { "group": "Events", "page": "Event Lab › Price action and Sigma move", "at": ["/price-action", "/sigma-move"], "does": [
     {"what": "What followed a move of a given size", "is": "part", "tools": ["condition_history", "cohort_backtest"], "step": "B6"},
-    {"what": "Today's move in sigmas across names, with the live session", "is": "todo", "step": "B6"}
+    {"what": "Today's move in sigmas across names, with the live session", "is": "tool", "tools": ["run_page", "page_runs"]}
   ] },
   { "group": "Macro", "page": "Macro", "at": ["/macro"], "does": [
     {"what": "Any macro series the site holds", "is": "tool", "tools": ["macro_series"]},

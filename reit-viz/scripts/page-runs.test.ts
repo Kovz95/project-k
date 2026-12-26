@@ -37,12 +37,18 @@ const SUBSECTOR: Record<string, string> = { UP1: "Office", DN1: "Office", MID: "
 const pfo: Record<string, number[]> = Object.fromEntries(Object.entries(series).map(([t, c]) => [t, c.map((v, i) => 10 + v / 50 + Math.sin(i / 40))]));
 const asked: string[] = [];
 const writes: string[] = [];
+/** Names off the workbook the hub holds (Sigma Snapshot's custom names and a list's outsiders). */
+const off: Record<string, number[]> = { OFF1: walk(0.0003), OFF2: walk(-0.0002, 700) };
+/** POSTs that only read: the batch of a metric's series, the bulk bars, the live quotes. */
+const READ_POSTS = new Set(["/api/batch-series", "/api/yahoo-prices/bars", "/api/quotes/live"]);
+/** A live quote: the last close moved by a name's own amount; none for MID. */
+const quoteOf = (s: string) => { const c = series[s] ?? off[s]; return c && s !== "MID" ? { symbol: s, last: c[c.length - 1] * (1 + ((s.charCodeAt(1) % 9) - 4) / 100), previousClose: c[c.length - 1], regularMarketTime: "2026-12-24T21:00:00Z", marketState: "CLOSED" } : null; };
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json" } });
 g.fetch = async (u: any, init?: RequestInit) => {
   const url = new URL(String(u), `${BASE}/`);
   const p = url.pathname;
   asked.push(p);
-  if (init?.method && init.method !== "GET") writes.push(`${init.method} ${p}`);
+  if (init?.method && init.method !== "GET" && !READ_POSTS.has(p)) writes.push(`${init.method} ${p}`);
   if (p === "/api/classification-overrides") return json({ overrides: {} });
   if (p === "/api/dates") return json(axis);
   if (p === "/api/data/status") return json({ lastDate: axis.at(-1) });
@@ -53,6 +59,26 @@ g.fetch = async (u: any, init?: RequestInit) => {
   if (p === "/data/macro/DGS10.json") return json(axis.map((time, i) => ({ time, value: 3 + Math.sin(i / 90) })));
   // SPY, Similar Setups' benchmark (off the workbook: its price cache), a saved list and that list's index.
   if (p === "/api/yahoo-prices/SPY") return json({ dates: axis, closes: spy });
+  // Sigma Snapshot: a metric's series for every workbook name, a held name's prices, a list's outsiders in bulk, live quotes.
+  if (p === "/api/batch-series") {
+    const data: Record<string, Record<string, { i: number[]; v: number[] }>> = {};
+    for (const [t, c] of Object.entries(series)) {
+      data[t] = {};
+      for (const m of JSON.parse(String(init?.body ?? "{}")).metrics as string[]) {
+        const vals = /close/i.test(m) ? c : m === "P/FFO (FY1)" ? pfo[t] : null;
+        if (vals) data[t][m] = { i: vals.map((_, k) => axis.length - vals.length + k), v: vals };
+      }
+    }
+    return json({ data });
+  }
+  const held = /^\/api\/yahoo-prices\/([A-Z0-9]+)$/.exec(p)?.[1];
+  const heldBars = held ? off[held] ?? series[held] : undefined;
+  if (heldBars) return json({ dates: axis.slice(-heldBars.length), closes: heldBars });
+  if (p === "/api/yahoo-prices/bars") {
+    const asks: string[] = JSON.parse(String(init?.body ?? "{}")).tickers;
+    return json({ results: Object.fromEntries(asks.filter((x) => off[x]).map((x) => [x, { dates: axis.slice(-off[x].length), closes: off[x], adjCloses: off[x] }])), missing: asks.filter((x) => !off[x]) });
+  }
+  if (p === "/api/quotes/live") return json({ quotes: (JSON.parse(String(init?.body ?? "{}")).symbols as string[]).map(quoteOf).filter(Boolean), fetchedAt: "2026-12-24T21:05:00Z" });
   if (p === "/api/baskets") return json({ baskets: [{ id: "b-scratch", name: "Scratch", tickers: ["UP1", "MID", "DN1"] }] });
   if (p === "/api/basket/ohlc") {
     const legs = (JSON.parse(String(init?.body ?? "{}")).basket?.tickers ?? []).map((x: string) => series[x]).filter(Boolean);
@@ -462,4 +488,71 @@ test("research-setups-screen: the consensus, weekly bars, an as-of date, a horiz
   await assert.rejects(run({ tickers: ["UP1"], bars: "hourly" }), /bars is daily or weekly/);
   await assert.rejects(run({ tickers: ["UP1"], horizon: "2Y" }), /horizon is one of 1M, 3M, 6M, 1Y/);
   await assert.rejects(run({ tickers: ["UP1"], consensus: true, presets: ["Nope"] }), /no preset "Nope"/);
+});
+
+test("research-sigma-snapshot: the page's live table on its own code, its defaults, and the page reads the same module", async () => {
+  const page = fs.readFileSync("client/src/pages/eventlab/SigmaFamily.tsx", "utf8");
+  assert.match(page, /from "@\/lib\/sigmaRun"/);
+  assert.match(page, /from "@\/lib\/sigmaDefaults"/);
+  for (const call of [/await loadSigmaRows\(/, /sigmaQuoteSymbols\(liveRows, splitPair\)/, /sigmaQuoteMap\(data, pairRowTickers, splitPair\)/, /withSigmaQuote\(row, quoteMap, horizonN, lookbackDays\)/,
+    /sortSigmaRows\(liveRows, liveSort\)/, /sortSigmaRows\(periodRows, liveSort\)/, /sigmaSummary\(liveRows\)/, /sigmaPeriodRows\(liveRows, periodWindow, lookbackDays, lvl\)/]) {
+    assert.match(page, call, `the page calls ${call}`);
+  }
+  for (const gone of [/interface LiveRow \{/, /const LOOKBACK_OPTIONS/, /const quoteMap = new Map/, /customPairs\s*\.filter\(\(p, i, a\)/, /const liveSummaryStats = React\.useMemo\(\(\) => \{/]) assert.ok(!gone.test(page), `moved out of the page: ${gone}`);
+  writes.length = 0;
+  const run = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-sigma-snapshot"];
+  const R = await import("@/lib/sigmaRun");
+  const D = await import("@/lib/sigmaDefaults");
+  const out = await run({});
+  assert.deepEqual([out.mode, out.bars, out.on, out.lookback, out.horizon, out.market_state, out.quotes_at], ["live", "daily", "price", D.DEFAULT_LOOKBACK_DAYS, D.DEFAULT_HORIZON_N, "CLOSED", "2026-12-24T21:05:00Z"]);
+  assert.deepEqual(out.rows.map((r: any) => r.ticker).sort(), ["DN1", "DN2", "FLAT", "MID", "UP1", "UP2"], "the whole workbook when nothing is asked; a name shorter than the page loads is left out, as on the page");
+  assert.deepEqual(out.sort, { by: "absSigmaMove", dir: "desc" });
+  const abs = out.rows.filter((r: any) => r.sigma_move != null).map((r: any) => Math.abs(r.sigma_move));
+  assert.deepEqual(abs, [...abs].sort((a, b) => b - a), "biggest move either way first");
+  assert.equal(out.rows.at(-1).ticker, "MID", "no quote: no move, last");
+  assert.equal(out.rows.at(-1).sigma_move, null);
+  // The run is the module's: its rows, the quotes, each row's move.
+  const io = { stale: () => false, analogHistoryRef: { current: new Map() }, customHistoryCache: { current: new Map() }, pairLegHistoryCache: { current: new Map() }, groupStop: { current: false }, needQuoteRefreshRef: { current: false }, setGroupLoad() {}, setCustomTickerError() {} };
+  const base = (await R.loadSigmaRows({
+    tickerList: Object.keys(series).map((ticker) => ({ ticker })), customTickers: [], customPairs: [], lookbackDays: 90, horizonN: 1, distLookback: D.DEFAULT_DIST_LOOKBACK, isPeriodMode: false, isEarningsMode: false,
+    periodWindow: D.DEFAULT_PERIOD_WINDOW, freq: "daily", groupPriceOnly: [], isMetric: false, seriesMetric: "close", noMetricNote: "no close", mvMetric: "close", splitPair: () => [],
+  }, io))!;
+  const { pairRowTickers, symbols } = R.sigmaQuoteSymbols(base, () => []);
+  const qm = R.sigmaQuoteMap({ quotes: symbols.map(quoteOf).filter(Boolean) }, pairRowTickers, () => []);
+  const ref = R.sortSigmaRows(base.map((r) => R.withSigmaQuote(r, qm, 1, 90)), D.SIGMA_LIVE_SORT);
+  const six = (v: number | null) => (v == null ? null : +v.toPrecision(6));
+  assert.deepEqual(out.rows.map((r: any) => [r.ticker, r.sigma_move, r.percentile, r.vol_annual, r.change_today]), ref.map((r) => [r.ticker, six(r.sigmaMove), six(r.percentile), six(r.sigmaAnnualized), six(r.pctChange)]));
+  assert.deepEqual(out.counts, R.sigmaSummary(ref));
+  assert.ok(out.rows.filter((r: any) => r.sigma_move != null).length >= 5, "moves to read");
+  assert.deepEqual(writes, []);
+});
+
+test("research-sigma-snapshot: period mode, weekly bars, a metric, pairs, names off the workbook, a list's outsiders, and the page's refusals", async () => {
+  const run = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-sigma-snapshot"];
+  const period = await run({ tickers: ["up1", "dn1"], mode: "period", period: 21, lookback: 252 });
+  assert.deepEqual([period.mode, period.period, period.lookback, "market_state" in period], ["period", 21, 252, false]);
+  assert.ok(period.rows.every((r: any) => r.sigma_move != null && !("change_today" in r)), "a closes-only move for each");
+  const weekly = await run({ tickers: ["UP1", "UP2"], freq: "weekly", horizon: 5 });
+  assert.equal(weekly.bars, "weekly");
+  assert.ok(weekly.rows.every((r: any) => typeof r.vol_annual === "number"));
+  const mixed = await run({ tickers: ["UP1", "OFF1", "NOPE"], pairs: ["up1/dn1"], list: { name: "Mixed", tickers: ["DN2", "OFF2", "GONE"] } });
+  assert.deepEqual(mixed.rows.map((r: any) => r.ticker).sort(), ["DN2", "OFF1", "OFF2", "UP1", "UP1/DN1"]);
+  assert.deepEqual(mixed.no_prices.sort(), ["GONE", "NOPE"], "names with no prices are named");
+  const pair = mixed.rows.find((r: any) => r.ticker === "UP1/DN1");
+  assert.ok(pair.sigma_move != null && Math.abs(pair.last - quoteOf("UP1")!.last / quoteOf("DN1")!.last) < 1e-6 * pair.last, "a pair is quoted from its legs");
+  const metric = await run({ tickers: ["UP1", "DN1"], metric: "P/FFO (FY1)" });
+  assert.ok(metric.on.startsWith("P/FFO (FY1)"));
+  assert.equal("market_state" in metric, false, "no quotes on a metric");
+  assert.ok(metric.rows.every((r: any) => r.sigma_move != null));
+  const level = await run({ tickers: ["UP1"], metric: "P/FFO (FY1)", change: "level" });
+  assert.notEqual(level.moves_in, metric.moves_in);
+  await assert.rejects(run({ mode: "earnings" }), /mode is live or period/);
+  await assert.rejects(run({ freq: "hourly" }), /bars is one of daily, weekly, monthly/);
+  await assert.rejects(run({ lookback: 45 }), /lookback is one of 30, 60, 90, 180, 252, 504/);
+  await assert.rejects(run({ horizon: 3 }), /horizon is one of 1, 5, 10, 21/);
+  await assert.rejects(run({ mode: "period", period: 10 }), /period is one of 1, 5, 21, 42, 63/);
+  await assert.rejects(run({ metric: "P/FFO (FY1)", change: "bp" }), /change is pct or level/);
+  await assert.rejects(run({ sort: "nope" }), /sort is one of absSigmaMove/);
+  await assert.rejects(run({ tickers: ["UP1"], metric: "Nope Metric" }), /no name here has a Nope Metric series/);
+  await assert.rejects(run({ pairs: ["UP1"] }), /a pair is two names with a slash/);
 });
