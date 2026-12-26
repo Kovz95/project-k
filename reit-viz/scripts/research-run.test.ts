@@ -2237,3 +2237,111 @@ test("research_screen, MA Cross, Gap Fill, Fibonacci and MA Slope: what each pag
   delete series.GAPS;
   assert.ok(found >= 40, `${found} found`);
 });
+
+// ── Screen: the Reversion Scanner and Fractal Trendline (B4) ───────────────────────────────────────────────────
+import { ATL_SCREEN_DEFAULTS, atlScreenSpec } from "@/lib/autoTrendlineDefaults";
+import { SCANNER_DEFAULTS, SCANNER_PAIR_ALERT as PURE_PAIR_RULE, scannerScreenSpec } from "@/lib/scannerDefaults";
+import { SCANNER_PAIR_ALERT as ROW_PAIR_RULE } from "@/lib/scannerPairRow";
+
+test("the Reversion Scanner and Fractal Trendline pages save their screens through the modules a screen elsewhere reads", () => {
+  const src = (f: string) => fs.readFileSync(f, "utf8");
+  const sc = src("client/src/pages/Scanner.tsx"), tl = src("client/src/pages/AutoTrendlineBacktest.tsx");
+  for (const line of ["useState<ScanMode>(SCANNER_DEFAULTS.scanMode)", '(SCANNER_DEFAULTS.scanBars)', "useState(SCANNER_DEFAULTS.minN)", "const [pairRule, setPairRule] = useState(SCANNER_PAIR_ALERT);", "spec: scannerScreenSpec({",
+    'tickers: activeTickers, mode: scanMode, minN, pairRule, universe: universeMode === "classification" && !universePin.exact ? alertUniverseOfScope(group.serialize()) : { kind: "list" },', "metric: isPriceMetric(metric) ? null : metric, bars: effScanBars,",
+    "summary: scannerScreenSummary({ names: activeTickers.length, mode: scanMode, minN, pairRule, metric: isPriceMetric(metric) ? null : metric }),", 'const effScanBars: "daily" | "weekly" = scanMode === "singles" ? scanBars : "daily";']) assert.ok(sc.includes(line), line);
+  assert.ok(ROW_PAIR_RULE === PURE_PAIR_RULE, "the pair rule the rows score against is the module's");
+  assert.deepEqual([SCANNER_DEFAULTS, PURE_PAIR_RULE], [{ scanMode: "singles", scanBars: "daily", minN: 20 }, { minN: 100, minTradeHit: 75, minMovePct: 3, top: 25 }]);
+  for (const line of ["useState(ATL_SCREEN_DEFAULTS.liveOnly)", "useState(ATL_SCREEN_DEFAULTS.liveMaxBars)", "spec: atlScreenSpec({", "tickers: tickerList, baskets: usedBaskets, settings: { minBars, nValues, minSignals, enabledKinds, timeframe, scopeMode, inputSelection },",
+    "colFilters: cf.active.length ? cf.filters : null, primaryHorizon, firingBars: liveMaxBars, metric,", "filtered = filtered.filter((r: BacktestRow) => r.barsSinceLast <= liveMaxBars);"]) assert.ok(tl.includes(line), line);
+  assert.deepEqual(ATL_SCREEN_DEFAULTS, { liveOnly: false, liveMaxBars: 20 });
+  // The builders, on what a page can hold that a screen made elsewhere doesn't send: column filters, a price-only
+  // row, a metric; the scanner's metric on singles only, weekly bars.
+  assert.equal(JSON.stringify(atlScreenSpec({ tickers: [{ ticker: "A", name: "a", sector: "S" }, { ticker: "P", name: "p", priceOnly: true, x: 1 }], baskets: [{ id: "b" }],
+    settings: { minBars: 100, nValues: [5, 8], minSignals: 3, enabledKinds: new Set(["cross_above_upper"]), timeframe: "weekly", scopeMode: "universe", inputSelection: { kind: "workbook", metric: "M" } },
+    colFilters: { hitRate: { min: 0.6 } }, primaryHorizon: "3M", firingBars: 7, metric: "M" })),
+    JSON.stringify({ tickers: [{ ticker: "A", name: "a", sector: "S" }, { ticker: "P", name: "p" }], baskets: [{ id: "b" }],
+      settings: { minBars: 100, nValues: [5, 8], minSignals: 3, enabledKinds: ["cross_above_upper"], timeframe: "weekly", scopeMode: "universe", inputSelection: { kind: "workbook", metric: "M" } },
+      colFilters: { hitRate: { min: 0.6 } }, primaryHorizon: "3M", firingBars: 7, metric: "M" }));
+  const rule = { minN: 50, minTradeHit: 60, minMovePct: 2, top: 9 };
+  assert.equal(JSON.stringify(scannerScreenSpec({ tickers: ["A", "B"], mode: "singles", minN: 15, pairRule: rule, universe: { kind: "class", source: "global" }, metric: "P/FFO", bars: "weekly" })),
+    JSON.stringify({ tickers: ["A", "B"], mode: "singles", minN: 15, pairRule: rule, universe: { kind: "class", source: "global" }, metric: "P/FFO", bars: "weekly" }));
+  assert.deepEqual(Object.keys(scannerScreenSpec({ tickers: ["A", "B"], mode: "pairs", minN: 15, pairRule: rule, universe: { kind: "list" }, metric: "P/FFO", bars: "daily" })), ["tickers", "mode", "minN", "pairRule", "universe"]);
+});
+
+test("research_screen, the Reversion Scanner and Fractal Trendline: what each page's own scan finds now", async () => {
+  const list = ["AAA", "BBB", "T1", "SOLO", "NOVOL", "NEW"].map((ticker) => ({ ticker, name: ticker }));
+  let found = 0;
+  // ── The Reversion Scanner: the page's own row for each name and each pair, and the table's "hide small" rule.
+  const scan = await import("@/lib/scannerEngine");
+  for (const [ask, settings] of [[{}, {}], [{}, { min_n: 5 }], [{}, { min_n: 400 }], [{ frequency: "weekly" }, { min_n: 10 }]] as [Partial<ScreenAsk>, Record<string, any>][]) {
+    const { hits, spec } = await screenHits("scanner", ask, settings, list);
+    const want: string[] = [];
+    for (const t of spec.tickers as string[]) {
+      const prices = await scan.loadScannerPrices(t);
+      if (!prices) continue;
+      const r = scan.scannerSingleRow(t, "—", prices, undefined, spec.bars === "weekly" ? "weekly" : "daily") as any;
+      if (!scan.scannerRowShown(r, true, spec.minN) || (r.direction !== "long" && r.direction !== "short")) continue;
+      want.push(`${t}|${r.bestSignal}|${r.bestBucketLabel}|${r.direction === "long" ? 1 : -1}`);
+    }
+    assert.deepEqual(hits.map((h) => `${h.key.split("|").slice(0, 3).join("|")}|${h.direction}`).sort(), want.sort(), `scanner ${JSON.stringify([ask, settings])}`);
+    assert.ok(hits.every((h) => /^[▲▼] (LONG|SHORT) · /.test(h.label) && / · n \d+ · /.test(h.detail)), "each hit says its side, its signal and its sample");
+    assert.deepEqual([spec.mode, spec.universe, "metric" in spec, spec.bars ?? "daily", spec.minN], ["singles", { kind: "list" }, false, ask.frequency ?? "daily", settings.min_n ?? 20]);
+    found += hits.length;
+  }
+  assert.ok((await screenHits("scanner", {}, { min_n: 5 }, list)).hits.length >= (await screenHits("scanner", {}, { min_n: 400 }, list)).hits.length, "a higher sample floor never adds a name");
+  for (const settings of [{ mode: "pairs", pair_min_samples: 20, pair_min_worked_pct: 50, pair_min_move_pct: 0.5, pair_top: 4 }, { mode: "pairs", pair_min_samples: 20, pair_min_worked_pct: 50, pair_min_move_pct: 0.5, pair_top: 50 }, { mode: "pairs" }]) {
+    const { hits, spec } = await screenHits("scanner", {}, settings, list);
+    const prices = new Map<string, any>();
+    for (const t of spec.tickers as string[]) { const p = await scan.loadScannerPrices(t); if (p) prices.set(t, p); }
+    const legs = (spec.tickers as string[]).filter((t) => prices.has(t)), scored: [string, number][] = [];
+    for (let i = 0; i < legs.length; i++) for (let j = i + 1; j < legs.length; j++) {
+      const r = scan.scannerPairRow(legs[i], legs[j], "—", "—", prices.get(legs[i]), prices.get(legs[j])) as any;
+      if (!scan.scannerRowShown(r, true, spec.minN) || (r.direction !== "long_ratio" && r.direction !== "short_ratio")) continue;
+      const score = scan.scannerPairAlertScore(r, spec.pairRule);
+      if (score != null) scored.push([`${legs[i]}/${legs[j]}|${r.direction === "long_ratio" ? 1 : -1}`, score]);
+    }
+    const want = scored.sort((x, y) => y[1] - x[1]).slice(0, spec.pairRule.top).map((x) => x[0]);
+    assert.deepEqual(hits.map((h) => `${h.subject}|${h.direction}`).sort(), [...want].sort(), `scanner ${JSON.stringify(settings)}`);
+    assert.ok(hits.length <= spec.pairRule.top && hits.every((h) => /LONG A \/ SHORT B|SHORT A \/ LONG B/.test(h.label)), "pairs say which leg is long");
+    assert.deepEqual(spec.pairRule, { minN: settings.pair_min_samples ?? 100, minTradeHit: settings.pair_min_worked_pct ?? 75, minMovePct: settings.pair_min_move_pct ?? 3, top: settings.pair_top ?? 25 });
+    found += hits.length;
+  }
+
+  // ── Fractal Trendline: the crosses counted again from the bars. A row is listed when the newest cross of its
+  // kind on its length came within the window.
+  const KINDS: Record<string, string> = { breakout: "cross_above_upper", bounce: "cross_above_lower", rejection: "cross_below_upper", breakdown: "cross_below_lower" };
+  for (const [ask, settings, lengths] of [[{}, {}, [10]], [{ firingBars: 60 }, { length: 5, min_crosses: 3 }, [5]], [{ firingBars: 120 }, { sweep: true, lengths: "5,20", bounce: false, breakdown: false }, [5, 20]], [{ firingBars: 250 }, { length: 15, min_crosses: 1, rejection: false }, [15]]] as [Partial<ScreenAsk>, Record<string, any>, number[]][]) {
+    const { hits, spec } = await screenHits("autotl", ask, settings, list);
+    const window = ask.firingBars ?? 20, minCrosses = settings.min_crosses ?? 5, want: string[] = [];
+    for (const m of list) {
+      const c = series[m.ticker];
+      if (c.length < 252) continue;
+      for (const n of lengths) {
+        const crosses = computeFractalCrosses(c.map((v) => ({ high: v * 1.01, low: v * 0.99, close: v })), n);
+        for (const [name, kind] of Object.entries(KINDS)) {
+          if (settings[name] === false) continue;
+          const mine = crosses.filter((k) => k.kind === kind);
+          if (mine.length < minCrosses || c.length - 1 - mine.at(-1)!.barIdx > window) continue;
+          want.push(`${m.ticker}|${n}|${kind}|${axis[axis.length - c.length + mine.at(-1)!.barIdx]}|${kind.startsWith("cross_below") ? -1 : 1}`);
+        }
+      }
+    }
+    assert.deepEqual(hits.map((h) => `${h.key}|${h.direction}`).sort(), want.sort(), `autotl ${JSON.stringify([ask, settings])}`);
+    assert.deepEqual([spec.settings.nValues, spec.firingBars, spec.settings.scopeMode, spec.colFilters, spec.baskets, "metric" in spec, spec.settings.minSignals, spec.settings.minBars], [lengths, window, "basket", null, [], false, minCrosses, 252]);
+    found += hits.length;
+  }
+  // Weekly and monthly bars: each hit is a row of the page's own scan whose newest cross is inside the window.
+  const atl = await import("@/lib/autoTrendlineEngine");
+  for (const [ask, settings] of [[{ frequency: "weekly", firingBars: 30 }, { length: 5, min_crosses: 2 }], [{ frequency: "monthly", firingBars: 24 }, { length: 3, min_crosses: 1 }]] as [Partial<ScreenAsk>, Record<string, any>][]) {
+    const { hits, spec } = await screenHits("autotl", ask, settings, list);
+    const want: string[] = [];
+    for (const t of spec.tickers) {
+      const r = await atl.atlScanItem(t, spec.settings, { globalDates: [], baskets: [] }).catch(() => null) as any;
+      for (const row of r && "rows" in r ? r.rows : []) if (row.barsSinceLast <= spec.firingBars) want.push(`${row.ticker}|${row.n}|${row.kind}|${row.lastSignalDate}`);
+    }
+    assert.deepEqual(hits.map((h) => h.key).sort(), want.sort(), `autotl ${JSON.stringify([ask, settings])}`);
+    assert.equal(spec.settings.timeframe, ask.frequency);
+    found += hits.length;
+  }
+  assert.ok(found >= 15, `${found} found`);
+});
