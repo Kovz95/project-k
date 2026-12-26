@@ -20,6 +20,7 @@ import { DUAL_MA_DEFAULT_CFG, DUAL_MA_FREQUENCY, DUAL_MA_GRID_SIZES } from "@/li
 import { GRID_SIZES as HARSI_GRID_SIZES, HARSI_DEFAULTS, SIGNAL_KINDS as HARSI_SIGNAL_KINDS, harsiResample } from "@/lib/harsiDefaults";
 import { ZSCORE_DEFAULTS, Z_SIGNAL_TYPES, Z_TRANSFORMS, zFreqKey } from "@/lib/zscoreDefaults";
 import { MOMENTUM_DEFAULTS, momFreqKey } from "@/lib/momentumDefaults";
+import { COMBO_DEFAULTS, COMBO_DIRECTIONS, COMBO_HORIZONS, COMBO_RANK_BY, comboResample } from "@/lib/comboDefaults";
 import { FORWARD_HORIZONS } from "@/lib/forwardReturns";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
@@ -67,6 +68,8 @@ interface OptimizePage {
   refuse?(s: Row): string | undefined;
   /** What to say when the page skipped every name asked for, where the likely reason is a setting. */
   allSkipped?(s: Row): string;
+  /** What the page does that a run here doesn't, where it isn't the usual list. */
+  notOffered?: string;
 }
 
 const MIN_HOLD = (dflt: number) => z.number().int().min(0).max(250).default(dflt);
@@ -337,6 +340,7 @@ export const OPTIMIZE: OptimizePage[] = [
     },
     classified: false,
     refuse: (s) => (s.buy_level < s.sell_level ? undefined : "buy_level has to be under sell_level"),
+    notOffered: "hourly bars, pairs and a combined basket: the page itself runs those",
     allSkipped: (s) => `no name asked for could be read on "${s.metric}": a name needs a year of daily prices and the metric (list_metrics has the names; a name outside the workbook has only close, open, high, low, volume)`,
     // pages/ZScoreOptimizer.tsx runOptimizer's `runSettings` (lib/zscoreEngine ZOptimizeSettings), here the page's
     // defaults (lib/zscoreDefaults) with what was asked. Returns against a target, not a band; no pair here.
@@ -385,6 +389,60 @@ export const OPTIMIZE: OptimizePage[] = [
       estimate_read: r.revisions,
       now: { configuration: r.now?.config ?? null, reading: r.now?.signal ?? null },
       best: (r.configs as Row[]).map((c) => ({ configuration: c.label, score: three(c.score), sides: (c.sides as Row[]).filter((x) => x.signals > 0).map(side) })),
+    }),
+  },
+  {
+    key: "combo", kind: "research-combo",
+    sweeps: "Triggers with filters. A trigger is an event: a fast average crossing a slow one (10/50, 20/50, 50/200), the price crossing its 20, 50 or 200-bar average, the rate of change over 20, 50 or 200 bars crossing 0 or ±5%, or the RSI(14) coming up through 30 or down through 70: 26 of them, 13 read as buys and 13 as sells. A filter is a state on the trigger's bar: the 20 or 50-bar rate of change beyond ±5% or ±10%, the RSI under 30 or 40, over 60 or 70 or between 40 and 60, the price above or below its 50 or 200-bar average, that average rising or falling: 21 of them. Every trigger is read alone and with one or two filters (up to 6,032 combinations a name), each at one `horizon`: the share of its signals that reached the target, against the same trigger alone (`lift_points`). A combination with fewer than `min_signals` signals isn't kept, nor a filtered one whose lift is under `min_lift_pct`. The answer is each name's best combinations in the page's order (`rank_by`); it has no 0–100 score and no reading for today.",
+    defaults: COMBO_DEFAULTS,
+    settings: z.object({
+      direction: z.enum(COMBO_DIRECTIONS).default(COMBO_DEFAULTS.direction),
+      max_filters: z.number().int().min(0).max(2).default(COMBO_DEFAULTS.maxFilters),
+      horizon: z.enum(COMBO_HORIZONS).default(COMBO_DEFAULTS.horizon),
+      min_signals: z.number().int().min(1).max(500).default(COMBO_DEFAULTS.minSignals),
+      min_lift_pct: z.number().min(-100).max(100).default(COMBO_DEFAULTS.minLift),
+      min_hold_bars: z.number().int().min(0).max(60).default(COMBO_DEFAULTS.minHold),
+      rank_by: z.enum(COMBO_RANK_BY).default(COMBO_DEFAULTS.rankBy as (typeof COMBO_RANK_BY)[number]),
+    }).strict(),
+    doc: {
+      direction: "both, or only the triggers read as buys or as sells",
+      max_filters: "0 (triggers alone), 1 or 2 filters beside a trigger",
+      horizon: "the horizon every combination is judged at: 1M, 2M, 3M or 6M",
+      min_signals: "the fewest signals a combination needs to be kept",
+      min_lift_pct: "percentage points a filtered combination has to add to its trigger's own share that reached the target (0 keeps any that isn't worse)",
+      min_hold_bars: "bars a signal is held when its outcome is read",
+      rank_by: "what orders the combinations, each averaged over the six horizons: hitRate (the share that reached the target), avgReturn or profitFactor; composite is the page's default and, a combination having no blended score, orders as hitRate does",
+    },
+    classified: false,
+    notOffered: "indicators on weekly or monthly bars laid over daily ones (the page's W/D and M/D), hourly bars, pairs, a combined basket and a metric as the input series: the page itself runs those",
+    allSkipped: (s) => `no combination on any name asked for had ${s.min_signals} signals: a lower min_signals, a longer period or fewer filters keeps more`,
+    // pages/ComboOptimizer.tsx handleRun's `runSettings` (lib/comboEngine ComboOptimizeSettings), here the page's
+    // defaults (lib/comboDefaults) with what was asked. The worker adds what needs its thread: the date range, the
+    // triggers, the filters and the weights of `rankBy`. No pair here.
+    spec: (c, s) => ({
+      settings: {
+        runMode: "basket", pairTickerA: "", pairTickerB: "", frequency: c.frequency, resampleMode: comboResample(c.frequency),
+        direction: s.direction, minSignals: s.min_signals, maxFilters: s.max_filters, minLift: s.min_lift_pct, topN: COMBO_DEFAULTS.topN,
+        horizon: s.horizon, targetReturn: c.target_return_pct! / 100, minHold: s.min_hold_bars,
+      },
+      rankBy: s.rank_by,
+    }),
+    asked: (s) => ({ direction: s.direction, max_filters: s.max_filters, horizon: s.horizon, min_signals: s.min_signals, min_lift_pct: s.min_lift_pct, min_hold_bars: s.min_hold_bars, rank_by: s.rank_by }),
+    row: (r, side) => ({
+      horizon: r.horizon, trigger_signals: r.triggerSignals, combinations_kept: r.kept,
+      best: (r.combos as Row[]).map((c) => {
+        // The statistics a side has, at the page's one horizon; a combination has no score of its own.
+        const { side: _label, score: _score, best_horizon: _at, ...stats } = side({ label: c.trigger, direction: c.direction, signals: c.signals, score: null, bestHorizon: r.horizon, summary: c.summary });
+        const hit = c.summary?.hitRate?.[r.horizon];
+        return {
+          trigger: c.trigger, filters: c.filters, ...stats,
+          // Against the same trigger with no filter (itself, for a trigger alone).
+          trigger_alone_reached_target_pct: pct(c.baselineHitRate, 3), trigger_alone_signals: c.baselineSignals,
+          lift_points: typeof hit === "number" && typeof c.baselineHitRate === "number" ? sig((hit - c.baselineHitRate) * 100, 3) : null,
+          // The page writes 99 where no signal lost, and shows it as ∞.
+          profit_factor: typeof c.profitFactor === "number" && c.profitFactor >= 99 ? "no losing signal" : three(c.profitFactor),
+        };
+      }),
     }),
   },
 ];
@@ -471,7 +529,7 @@ export function researchTools(k: Kit): void {
           ...(p.defaults.targetReturn != null ? {} : { target_return_pct: `none: ${p.noTarget}` }),
         },
         settings: Object.fromEntries(Object.entries(p.settings.shape).map(([name, schema]) => [name, { ...settingOf(schema as z.ZodTypeAny), what: p.doc[name] }])),
-        not_offered: "hourly bars, pairs, a combined basket and a metric as the input series: the page itself runs those",
+        not_offered: p.notOffered ?? "hourly bars, pairs, a combined basket and a metric as the input series: the page itself runs those",
       },
     };
   }));
