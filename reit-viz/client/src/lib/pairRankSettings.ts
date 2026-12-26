@@ -70,11 +70,8 @@ export function presetPatch(cfg: Pick<PairRankConfig, "basis">, id: string): Par
   return { presetId: id, tau: p.tau, confMin: p.confMin, basis: p.basis === "multiple" ? (cfg.basis === "close" ? PRESET_MULTIPLE : cfg.basis) : "close" };
 }
 
-/** A judge as the page adds it to a composite: weight 1, its natural reading, and a value or estimates judge with the
- *  series it was designed for (plan C1). */
-export function addedJudge(id: string, def: JudgeDef | undefined): JudgeSpec {
-  return { id, weight: 1, sign: 1, ...(def?.defaultSeries ? { series: { ...def.defaultSeries } } : {}) };
-}
+// A judge as the page adds it to a composite, and the judges a connector asks for: lib/pairRankComposites.
+export { addedJudge, askedJudges, compositePatch } from "@/lib/pairRankComposites";
 
 /** The run's judges as picked, before builder judges are resolved, and the preset's label. */
 export function presetSpecs(cfg: Pick<PairRankConfig, "presetId" | "customSpecs">): { rawSpecs: JudgeSpec[]; presetLabel: string } {

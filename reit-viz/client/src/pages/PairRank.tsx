@@ -68,6 +68,7 @@ import {
   PAIR_RANK_DEFAULTS, judgeExtras, presetPatch, presetSpecs, pairingOf, scopeOf, confMinOf, basisModeOf, combineOf, ladderOf, freqOf, canRunOf,
   priceGateOf, runCfgOf, addedJudge, skippedOf, type GroupLevel, type PairRankConfig,
 } from "@/lib/pairRankSettings";
+import { compositeEntry, compositePatch, withComposite, withoutComposite, type SavedComposite } from "@/lib/pairRankComposites";
 import {
   VAL_TOP_KS, VAL_NAME_CAP, basisLabelOf, validationScope, validationDates, validationSets, validationJobs, validationPayload, validationEntry,
   judgeExtrasIfNeeded, bestEntry, type ValidationEntry,
@@ -83,7 +84,7 @@ import {
   rungSpecs, ladderPresetLabel, classicPresets, PRESET_SHORT, deriveResult, triangleCensusBits, stitchTile, LARGE_RUN_LEGS, type DerivedCore, type Panel,
   partitionLegs, groupPairCount, subMatrix, stitchGroupChunks, stitchValidateResults, aggregateGrouped, pairingKey, WITHIN_CONF_MIN, DEFAULT_PAIRING, basisKey, type BasisMode,
   distinctJudgeSeries, judgeSeriesKey, extraPanelsFor, JUDGE_FAMILY_LABELS, memberMatrix, memberValidate, GATE_TARGETS, isGateSpec, type JudgeSeries, type GateTarget,
-  COMBINE_RULES, DEFAULT_COMBINE, rankMeanFromParts, setMatrixFromPairs, selfCheckAntisymmetry, buildFitRows, fitMemberWeights, type CombineCfg, type SelfCheckResult, type FitWeightsResult,
+  COMBINE_RULES, rankMeanFromParts, setMatrixFromPairs, selfCheckAntisymmetry, buildFitRows, fitMemberWeights, type CombineCfg, type SelfCheckResult, type FitWeightsResult,
   type JudgeSpec, type Frequency, type Aggregation, type ChunkPayload, type ChunkResult, type VerdictMatrix, type Override, type Triangle, type TriangleCensus,
   type ValidatePayload, type ValidateResult, type WalkForwardResult, type PairWFResult, type Pairing, type PairGroup,
 } from "@/lib/pairRank";
@@ -131,7 +132,6 @@ const SNAPSHOTS_KEY = "reit-viz:pair-rank:snapshots";
 const COMPOSITES_KEY = "reit-viz:pair-rank:composites";
 /** Custom builder judges library (docs/pair-rank-judge-builder-plan.md §3.5). Composites store copies. */
 const JUDGES_LIB_KEY = "reit-viz:pair-rank:judges";
-interface SavedComposite { id: string; name: string; specs: JudgeSpec[]; combine?: CombineCfg; savedAt: string; }
 
 const BASIS_OPTIONS: { value: string; label: string }[] = [
   { value: "close", label: "Price" },
@@ -1586,11 +1586,11 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   const [compName, setCompName] = useState("");
   const saveComposite = () => {
     const name = compName.trim(); if (!name) return;
-    const entry: SavedComposite = { id: `cmp-${Date.now().toString(36)}`, name, specs: activeSpecs.map((s) => ({ ...s, params: s.params ? { ...s.params } : undefined, series: s.series ? { ...s.series } : undefined })), combine: combineCfg, savedAt: new Date().toISOString() };
-    setComposites((prev) => { const i = prev.findIndex((c) => c.name === name); return i >= 0 ? prev.map((c, k) => (k === i ? { ...entry, id: c.id } : c)) : [...prev, entry]; });
+    const entry: SavedComposite = compositeEntry(name, activeSpecs, combineCfg, Date.now());
+    setComposites((prev) => withComposite(prev, entry));
   };
-  const loadComposite = (c: SavedComposite) => { patch({ presetId: "custom", customSpecs: c.specs.map((s) => ({ ...s })), combine: { ...DEFAULT_COMBINE, ...(c.combine ?? {}) } }); setCompName(c.name); setShowJudgeEditor(true); };
-  const deleteComposite = () => { const name = compName.trim(); setComposites((prev) => prev.filter((c) => c.name !== name)); };
+  const loadComposite = (c: SavedComposite) => { patch(compositePatch(c)); setCompName(c.name); setShowJudgeEditor(true); };
+  const deleteComposite = () => { const name = compName.trim(); setComposites((prev) => withoutComposite(prev, name)); };
   const [selfCheck, setSelfCheck] = useState<SelfCheckResult | null>(null);
   const runSelfCheck = () => {
     const extra = needsExtras(activeSpecs) ? judgeExtras(activeSpecs) : undefined;

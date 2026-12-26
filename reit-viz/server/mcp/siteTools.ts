@@ -23,6 +23,9 @@ import {
   withoutCalls, withPin, withTie, workingOf,
 } from "@/lib/rankingsModel";
 import { analyzeConviction } from "@/lib/convictionGraph";
+import { DEFAULT_COMBINE, getJudge, type CombineCfg } from "@/lib/pairRank";
+import { JUDGE_PRESETS } from "@/lib/pairRankPresets";
+import { askedJudges, compositeEntry, compositeJudging, offeredComposites, withComposite, withoutComposite, type SavedComposite } from "@/lib/pairRankComposites";
 import { normalizeRunsBlob } from "@/lib/vsModels";
 import { planeBacktest, PLANE_BT_Q, type PlaneBacktestData } from "@/lib/planeBacktest";
 import {
@@ -356,6 +359,28 @@ export function savedChartSummary(c: SavedChartRow): Record<string, unknown> & {
 
 /** Runs in the Nightly Screens' worker, through a try (server/alerts/tryRun.ts): run_screen, the Research runner and
  *  save_chart share these. */
+// ── Pair Rank's saved composites (pages/PairRank.tsx), in the pref reit-viz:pair-rank:composites as { composites }. ──
+const COMPOSITES_PATH = `/api/prefs/${encodeURIComponent("reit-viz:pair-rank:composites")}`;
+/** The saved composites as the page loads them. */
+async function storedCompositesOf(k: Pick<Kit, "api" | "need">): Promise<SavedComposite[]> {
+  const v = k.need(await k.api.get(COMPOSITES_PATH), "Pair Rank's composites")?.value;
+  return Array.isArray(v?.composites) ? v.composites : [];
+}
+/** A composite by its id or its name (exactly, else case aside), as the pickers list them. */
+function findComposite(have: SavedComposite[], which: string): SavedComposite {
+  const w = which.trim();
+  const hits = have.filter((c) => c.id === w).length ? have.filter((c) => c.id === w) : have.filter((c) => c.name === w).length ? have.filter((c) => c.name === w) : have.filter((c) => same(c.name, w));
+  if (hits.length > 1) throw new Error(`${hits.length} composites are named "${w}": give its id (${hits.map((c) => c.id).join(", ")})`);
+  if (!hits.length) throw new Error(`no composite "${w}" saved on Pair Rank: ${have.length ? `the saved ones are ${have.map((c) => `${c.name} (${c.id})`).join(", ")}` : "none is saved"} (save_pair_composite saves one)`);
+  return hits[0];
+}
+/** pair_rank's `composite` (server/mcp/pageTools.ts): the page's Load, its judges and how they combine. */
+export async function pairComposite(k: Pick<Kit, "api" | "need">, which: string): Promise<Pick<SavedComposite, "name" | "specs" | "combine">> {
+  const c = findComposite(await storedCompositesOf(k), which);
+  if (!c.specs?.length) throw new Error(`the composite "${c.name}" has no judges`);
+  return { name: c.name, specs: c.specs, ...(c.combine ? { combine: c.combine } : {}) };
+}
+
 export function tryKit(k: Kit) {
   const { d, api, need, seg } = k;
   /** How long run_screen waits on a try in one call: under Claude's 240 s as a tool call, the whole run as a job. */
@@ -3197,25 +3222,70 @@ export function siteWriteTools(k: Kit): void {
 
   // ── Daily Ranks: save or change a list ──
 
+  // ── Pair Rank's composites (pages/PairRank.tsx Save, Delete and Load; lib/pairRankComposites). ──
+  const storedComposites = () => storedCompositesOf({ api, need });
+  const judgesShown = (specs: SavedComposite["specs"]) => specs.map((sp) => ({ id: sp.id, label: getJudge(sp.id)?.label ?? sp.id, weight: sp.weight, sign: sp.sign, ...(sp.params ? { params: sp.params } : {}), ...(sp.series ? { series: sp.series } : {}) }));
+
+  tool("save_pair_composite", {
+    title: "Save a composite of judges on Pair Rank",
+    description: [
+      "Saves a composite of Pair Rank's judges under a name, as the page's Save does: the judges with their weights, signs and settings, and how their votes combine.",
+      "Give `preset` (one of the page's presets: its judges as they stand) or `judges` (the page's built-in judges by id, as pair_rank takes them), and `combine` (rule mean, vote, geo or rankMean; min_agree and vote_tau 0 to 1; the page's default is mean, 0, 0.1).",
+      "A name already saved is replaced, keeping its id; a Daily Ranks list judged by it keeps its own copy. pair_rank runs one (`composite`), save_daily_ranks_list judges a list by one, and delete_saved deletes one.",
+      "A Pair Rank tab already open keeps its own copy: reload it first. Saving one shows nothing about whether it predicts returns: the site has not shown that any judge does.",
+    ].join(" "),
+    inputSchema: {
+      name: z.string().min(1).max(120),
+      preset: z.enum(JUDGE_PRESETS.map((p) => p.id) as [string, ...string[]]).optional(),
+      judges: z.array(z.object({
+        id: z.string().min(1).max(40), weight: z.number().min(0).max(10).optional(), sign: z.union([z.literal(1), z.literal(-1)]).optional(),
+        params: z.record(z.number()).optional(),
+      }).strict()).min(1).max(12).optional(),
+      combine: z.object({ rule: z.enum(["mean", "vote", "geo", "rankMean"]).optional(), min_agree: z.number().min(0).max(1).optional(), vote_tau: z.number().min(0).max(1).optional() }).strict().optional(),
+    },
+    annotations: { ...DELETES, title: "Save a composite of judges on Pair Rank" },
+  }, (async (a: { name: string; preset?: string; judges?: Array<{ id: string; weight?: number; sign?: 1 | -1; params?: Record<string, number> }>; combine?: { rule?: CombineCfg["rule"]; min_agree?: number; vote_tau?: number } }) => {
+    if (!!a.preset === !!a.judges) throw new Error("give a preset or judges, one of the two");
+    const name = a.name.trim();
+    if (!name) throw new Error("give the composite a name");
+    // The page's activeSpecs: a preset's judges, or the custom ones (built-in judges, whose series need no resolving).
+    const specs = a.preset ? JUDGE_PRESETS.find((p) => p.id === a.preset)!.specs : askedJudges(a.judges!);
+    const combine: CombineCfg = {
+      ...DEFAULT_COMBINE, ...(a.combine?.rule ? { rule: a.combine.rule } : {}),
+      ...(a.combine?.min_agree !== undefined ? { minAgree: a.combine.min_agree } : {}), ...(a.combine?.vote_tau !== undefined ? { voteTau: a.combine.vote_tau } : {}),
+    };
+    const have = await storedComposites();
+    const replaced = have.some((c) => c.name === name);
+    const next = withComposite(have, compositeEntry(name, specs, combine, Date.now()));
+    need(await api.post(COMPOSITES_PATH, { value: { composites: next } }), "saving the composite");
+    const saved = next.find((c) => c.name === name)!;
+    return { saved: true, composite: name, id: saved.id, replaced, judges: judgesShown(saved.specs), combine, composites: next.map((c) => c.name) };
+  }), true);
+
   tool("save_daily_ranks_list", {
     title: "Save a Daily Ranks list",
     description: [
       "Save a Daily Ranks list, or change one (`list` names it): a group of names the site ranks 1…N every trading night by comparing every pair. `group`: workbook, book:all, book:long, book:short, or basket:<saved list> (make a fixed set of names a saved list first).",
       "`judging` is how a pair is decided: trend (ride relative strength), breakout, reversion (fade the extreme), valhist (cheap against its own history), cheap (the lower P/FFO), revisions (estimates rising), strengthrev (strength and estimates), balanced (strength, value and estimates) or harsi (the HARSI pullback). The valuation and estimate ones rank workbook names only.",
-      "`within` compares a name only with others of its own sector or sub-industry. A new list is ranked at once (minutes); changing an existing one's group, judging, `within` or averaging starts a new history for it. " + NOT_A_FORECAST,
+      "Or `composite`: a composite of judges saved on Pair Rank (save_pair_composite), by name or id; the list keeps its own copy of the judges, as the page's editor does. "
+        + "`within` compares a name only with others of its own sector or sub-industry. A new list is ranked at once (minutes); changing an existing one's group, judging, `within` or averaging starts a new history for it. " + NOT_A_FORECAST,
     ].join(" "),
     inputSchema: {
       name: z.string().min(1).max(80), list: z.string().max(80).optional().describe("The existing list to change; left out, a new one is made."),
-      group: z.string().max(160).optional(), judging: z.enum(DAILY_JUDGINGS).optional(), within: z.enum([...DAILY_WITHIN, "everyone"]).optional(),
+      group: z.string().max(160).optional(), judging: z.enum(DAILY_JUDGINGS).optional(), composite: z.string().min(1).max(120).optional(),
+      within: z.enum([...DAILY_WITHIN, "everyone"]).optional(),
       average_days: z.union([z.literal(1), z.literal(5)]).optional().describe("Sessions the pair verdicts are averaged over: 5 (the site's default) or 1."), on: z.boolean().optional(),
     },
     annotations: { ...CHANGES, title: "Save a Daily Ranks list" },
-  }, (async (a: { name: string; list?: string; group?: string; judging?: (typeof DAILY_JUDGINGS)[number]; within?: (typeof DAILY_WITHIN)[number] | "everyone"; average_days?: 1 | 5; on?: boolean }) => {
+  }, (async (a: { name: string; list?: string; group?: string; judging?: (typeof DAILY_JUDGINGS)[number]; composite?: string; within?: (typeof DAILY_WITHIN)[number] | "everyone"; average_days?: 1 | 5; on?: boolean }) => {
     type Setup = { id: number; name: string; enabled: boolean; spec: Record<string, any> };
+    if (a.judging && a.composite) throw new Error("give judging or composite, one of the two");
     const setups: Setup[] = need(await api.get("/api/daily-ranks"), "Daily Ranks")?.setups ?? [];
     const old = a.list?.trim() ? setups.find((s) => same(s.name, a.list!)) : undefined;
     if (a.list?.trim() && !old) throw new Error(`no Daily Ranks list "${a.list}" (there are: ${listed(setups)})`);
-    if (!old && (!a.group?.trim() || !a.judging)) throw new Error("a new list needs its `group` and its `judging`");
+    if (!old && (!a.group?.trim() || !(a.judging || a.composite))) throw new Error("a new list needs its `group` and its `judging` (or a `composite`)");
+    // components/dailyRanks/SetupEditor: a composite saved on Pair Rank, copied into the list's judging.
+    const composite = a.composite ? findComposite(offeredComposites(need(await api.get(COMPOSITES_PATH), "Pair Rank's composites")?.value), a.composite) : null;
     let group: Record<string, unknown> | undefined, groupLabel: string | undefined;
     if (a.group?.trim()) {
       const g = a.group.trim(), book = /^book:(all|long|short)$/.exec(g), basket = /^basket:(.+)$/i.exec(g);
@@ -3231,10 +3301,10 @@ export function siteWriteTools(k: Kit): void {
     }
     // The spec whole, as the page's editor sends it; the route makes the judging from its id (normalizeSetupSpec)
     // and keeps the saved sizing settings. Left out when only the name or the switch changes.
-    const respec = !!(group || a.judging || a.within || a.average_days);
+    const respec = !!(group || a.judging || composite || a.within || a.average_days);
     const spec = respec ? {
       group: group ?? old!.spec.group, groupLabel: groupLabel ?? old!.spec.groupLabel ?? "",
-      judging: a.judging ? { id: a.judging } : old!.spec.judging,
+      judging: a.judging ? { id: a.judging } : composite ? compositeJudging(composite) : old!.spec.judging,
       within: a.within ? (a.within === "everyone" ? null : a.within) : old?.spec.within ?? null,
       smooth: a.average_days ?? old?.spec.smooth ?? 5,
     } : undefined;
@@ -3942,6 +4012,16 @@ export function siteWriteTools(k: Kit): void {
   const setupsLogs = async (): Promise<Saved[]> => ((need(await api.get("/api/setups-log"), "the Setups log")?.logs ?? []) as { id: number; name: string }[]).map((l) => ({ ...l, label: l.name }));
   const SAVED_KINDS: Record<string, { what: string; list: () => Promise<Saved[]>; del: (id: Saved["id"]) => Promise<unknown>; shown: (x: Saved) => Record<string, unknown> }> = {
     // The Book page's snapshot delete (lib/bookStore deleteBookSnapshot): the list without it, kept newest first.
+    // Pair Rank's Delete (pages/PairRank.tsx deleteComposite): every composite of that name.
+    pair_composite: {
+      what: "a composite of judges saved on Pair Rank",
+      list: async () => (await storedComposites()).map((c) => ({ ...c, label: c.name })),
+      del: async (id) => {
+        const have = await storedComposites(), hit = have.find((c) => c.id === id);
+        return hit ? need(await api.post(COMPOSITES_PATH, { value: { composites: withoutComposite(have, hit.name) } }), "deleting the composite") : null;
+      },
+      shown: (x) => ({ id: x.id, name: x.label, judges: Array.isArray(x.specs) ? x.specs.length : null, combine: (x.combine as CombineCfg | undefined)?.rule ?? "mean", saved: x.savedAt ?? null }),
+    },
     book_snapshot: {
       what: "a snapshot of the Long/Short Book (its label is its day)",
       list: async () => normalizeSnapshots(need(await api.get(`/api/prefs/${encodeURIComponent(BOOK_SNAPSHOTS_PREF)}`), "the Book's snapshots")?.value)
@@ -3991,7 +4071,7 @@ export function siteWriteTools(k: Kit): void {
   };
   tool("delete_saved", {
     title: "Delete something a page saved",
-    description: "Delete one thing a page saved, as that page's own delete does, for good: `kind` says what (a ranking template, a Scanner template, a Daily Ranks list, a Setups log, a snapshot of the Book), `which` is its id or its exact label. Without `which` the kind's saved ones are listed and nothing changes. Only when the person asked for that one to go: there is no undo. Two of one label are told apart by id.",
+    description: "Delete one thing a page saved, as that page's own delete does, for good: `kind` says what (a ranking template, a Scanner template, a Daily Ranks list, a Setups log, a snapshot of the Book, a Pair Rank composite), `which` is its id or its exact label. Without `which` the kind's saved ones are listed and nothing changes. Only when the person asked for that one to go: there is no undo. Two of one label are told apart by id.",
     inputSchema: {
       kind: z.enum(Object.keys(SAVED_KINDS) as [string, ...string[]]).describe(Object.entries(SAVED_KINDS).map(([k, v]) => `${k}: ${v.what}`).join("; ")),
       which: z.union([z.number().int().min(1), z.string().min(1).max(120)]).optional().describe("its id, or its exact label (case aside); left out, the kind's saved ones are listed"),

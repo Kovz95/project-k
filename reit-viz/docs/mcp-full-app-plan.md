@@ -174,7 +174,16 @@ Under way (2026-12-26), in the session that built B6 and C, so the other one can
    handlers on 4,000 random runs of six presses (55,865 checks: the same; 17 of 17 changes caught). A removal of a pin
    that isn't there is answered "not there" and logs nothing (the page only offers it on a pin that stands). Marked
    destructive: a removal drops a call the person made.
-11. **What no page has** (2026-12-26): no page has a working button for the macro, rates, FINRA, RS ratings or ADV
+11. **Pair Rank's composites** (2026-12-26): `save_pair_composite` saves a composite of the page's judges (a preset's,
+   or built-in judges by id with weights, signs and settings) with how its votes combine, as the page's Save does (a
+   name already saved is replaced, keeping its id); `delete_saved` deletes one as the page's Delete does; `pair_rank`
+   runs one (`composite`, the page's Load); and `save_daily_ranks_list` judges a list by one, copying its judges as the
+   Daily Ranks editor does. The page's Save, Delete and Load, the editor's list and judging, and the worker's judges
+   moved as they stood into `lib/pairRankComposites.ts`, which loads only `lib/pairRank` (the server's own thread has
+   it already, through `lib/dailyRank`), run against the old code on 4,000 random runs on two seeds (56,316 and 55,980
+   checks: the same; 22 of 22 changes caught). Marked destructive: a save can replace a composite of that name. The
+   judge builder's own judges are still to do.
+12. **What no page has** (2026-12-26): no page has a working button for the macro, rates, FINRA, RS ratings or ADV
    refresh (the Macro page's "Refresh All Data" is off, the others have none). Each is a scheduled job, the rates
    build a heavy one, so `run_now` doesn't take them: the connector starts no job a person can't start on a page.
    Nor does the Alerts page pause every alert a filter matches: it pauses one at a time, and `pause_alerts` already
@@ -719,7 +728,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 248: 196 covered, 18 partly, 16 to build, 6 off, 12 need none |
+| Things a person does on viz's pages | 251: 198 covered, 18 partly, 16 to build, 6 off, 13 need none |
 | Things a person does in the alert section | 49: 37 covered, 0 partly, 2 to build, 9 off, 1 need none |
 | Server routes | 272: 191 covered, 0 partly, 15 to build, 46 off, 20 need none |
 | Alert section actions | 133: 78 covered, 0 partly, 6 to build, 47 off, 2 need none |
@@ -795,7 +804,10 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Delete a Daily Ranks list | ✅ `delete_saved` |
 | **Pair Rank** `/pair-rank` `/pair-ratios` | Rank a group by comparing every pair, with any judges | ✅ `run_page`, `page_runs` |
 |  | Validate the judges (walk-forward) | ✅ `run_page`, `page_runs` |
-|  | Save judges, composites and a snapshot of a ranking | ☐ A4 |
+|  | Save a composite of judges, or delete one | ✅ `save_pair_composite`, `delete_saved` |
+|  | Load a saved composite and run it | ✅ `run_page`, `page_runs` |
+|  | Build a judge of your own (the judge builder) and save it | ☐ A4 |
+|  | Save a snapshot of a ranking | – the page has no such press: it saves one by itself after each finished run (one a day for each group and judges), and a connector run is a try, which stores nothing |
 |  | Ratios: every pair of a group on a metric | ✅ `run_page`, `page_runs`, `pairs_screen`, `metric_pair` |
 |  | The Setups log: start one, read it, run it now | ✅ `setups_log`, `log_setup`, `run_now` |
 |  | Change or delete a Setups log | ✅ `set_setups_log`, `delete_saved` |

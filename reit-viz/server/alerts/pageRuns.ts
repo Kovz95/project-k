@@ -13,6 +13,8 @@ export interface PairRankAsk {
   presetId?: string;
   /** In place of a preset, a composite of the page's built-in judges. */
   judges?: Array<{ id: string; weight?: number; sign?: 1 | -1; params?: Record<string, number> }>;
+  /** In place of a preset, a composite saved on the page, as its Load sets it (lib/pairRankComposites compositePatch). */
+  composite?: { specs: import("@/lib/pairRank").JudgeSpec[]; combine?: import("@/lib/pairRank").CombineCfg };
   aggregation?: "mean" | "copeland" | "bt";
   freq?: "hourly" | "daily" | "weekly" | "monthly";
   basis?: string;
@@ -37,14 +39,9 @@ async function pairRankSetup(spec: Record<string, any>) {
   const ask: PairRankAsk = spec.cfg ?? {};
   let cfg = { ...S.PAIR_RANK_DEFAULTS };
   if (ask.judges?.length) {
-    const customSpecs = ask.judges.map((j) => {
-      const def = R.getJudge(j.id);
-      if (!def) throw new Error(`no judge "${j.id}": the page's judges are ${R.JUDGES.map((d) => `${d.id} (${d.label})`).join(", ")}`);
-      const bad = Object.keys(j.params ?? {}).filter((k) => !(k in def.defaults));
-      if (bad.length) throw new Error(`judge ${j.id} has no setting ${bad.join(", ")}: its settings are ${Object.entries(def.defaults).map(([k, v]) => `${k} (${v})`).join(", ") || "none"}`);
-      return { ...S.addedJudge(j.id, def), weight: j.weight ?? 1, sign: j.sign ?? 1, ...(j.params && Object.keys(j.params).length ? { params: { ...j.params } } : {}) };
-    });
-    cfg = { ...cfg, presetId: "custom", customSpecs };
+    cfg = { ...cfg, presetId: "custom", customSpecs: S.askedJudges(ask.judges) };
+  } else if (ask.composite?.specs?.length) {
+    cfg = { ...cfg, ...S.compositePatch(ask.composite) };
   } else if (ask.presetId) {
     const patch = S.presetPatch(cfg, ask.presetId);
     if (!patch) throw new Error(`no preset "${ask.presetId}": the page's presets are ${R.JUDGE_PRESETS.map((p) => p.id).join(", ")}`);

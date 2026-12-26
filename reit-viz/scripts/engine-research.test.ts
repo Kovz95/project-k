@@ -160,7 +160,7 @@ const SERVER_PATHS: Record<string, string> = {
   "server/alerts/research.ts": "only server/alerts/worker.ts imports it: a worker entry",
   "server/alerts/pageRuns.ts": "only server/alerts/worker.ts imports it: a worker entry",
   "server/dailyRanks/index.ts": "the schedule and routes: setupHash and the list's shape; the lists are made in its worker",
-  "server/mcp/siteTools.ts": "daily_ranks' Sizes view: aloneRanks (lib/dailyRank, through lib/dailySizesView) orders the list's stored own readings; it reads no indicator",
+  "server/mcp/siteTools.ts": "daily_ranks' Sizes view: aloneRanks (lib/dailyRank, through lib/dailySizesView) orders the list's stored own readings, and Pair Rank's composites (lib/pairRankComposites) name and check judges by the judges' table; it reads no indicator",
   "server/dailyRanks/worker.ts": "a worker entry",
   "server/directionRanks/index.ts": "the schedule and routes: the specs and keys; the runs are made in its worker",
   "server/directionRanks/worker.ts": "a worker entry",
