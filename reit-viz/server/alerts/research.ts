@@ -570,6 +570,62 @@ const autoTrendlineBt: ResearchRun = async (spec) => {
   return { rows, asked: (spec.list as any[]).length };
 };
 
+// ── PCA (/pca): lib/pcaRun pcaWorkbookRun, the page's workbook-sized run moved out of the page: Fundamentals, and
+// the return modes (Factors, Clustering, Residual) on price. One run for the whole group, a row a name.
+// spec: { list, settings: what the page hands the run; selectedMetrics empty = the metrics the page opens with }.
+const pcaRun: ResearchRun = async (spec) => {
+  const [run, ds, dm, df] = await Promise.all([import("@/lib/pcaRun"), import("@/lib/dataService"), import("@shared/derivedMetrics"), import("@/lib/pcaDefaults")]);
+  const list = spec.list as any[];
+  // The page runs its workbook names here (universeTickers); any other name is its group run's, not offered.
+  const book = await ds.getTickers();
+  const held = new Set(book.map((t: any) => String(t.ticker).toUpperCase()));
+  const tickers = list.map((m) => m.ticker as string).filter((t) => held.has(t.toUpperCase()));
+  const st = { ...spec.settings };
+  if (st.mode === "fundamentals" && !st.selectedMetrics?.length) {
+    // The page's opening choice: the first six of its candidates that the workbook carries (stored or derived).
+    const metricSet = new Set<string>();
+    for (const t of book as any[]) for (const m of (t.metrics ?? []) as (string | { name: string })[]) metricSet.add(typeof m === "string" ? m : m.name);
+    st.selectedMetrics = df.pcaDefaultMetrics(df.DEFAULT_FUNDAMENTAL_METRICS.filter((m: string) => dm.isMetricBacked(m, (x: string) => metricSet.has(x))));
+  }
+  // The page's own refusals (too few names, too few observations) are thrown as it words them.
+  const done = await run.pcaWorkbookRun(tickers, st, { sectorByTicker: {} });
+  const r = done!.result, k = Math.min(st.numComponents, r.pca.eigenvalues.length);
+  const first = (row: number[] | undefined) => Array.from({ length: k }, (_, c) => six(row?.[c]));
+  const at = new Map(r.pointLabels.map((t, i) => [t, i]));
+  const resid = new Map((r.residuals ?? []).map((x) => [x.ticker, x]));
+  // Residual: the page's table opens on the s-score's size, largest first, a name without one last.
+  const order = st.mode === "residual"
+    ? [...r.pointLabels].map((t, i) => ({ t, i, z: run.absOrNeg(resid.get(t)?.residualZ ?? NaN) })).sort((p, q) => (q.z === p.z ? p.i - q.i : q.z - p.z)).map((p) => p.t)
+    : r.pointLabels;
+  const rows: any[] = order.map((t) => {
+    const i = at.get(t)!, x = resid.get(t);
+    return {
+      ticker: t, ...(st.mode === "fundamentals" ? { scores: first(r.scatterSource[i]) } : { loadings: first(r.scatterSource[i]) }),
+      ...(r.clusters ? { cluster: r.clusters[i] + 1 } : {}),
+      ...(x ? { sScore: six(x.residualZ), halfLife: six(x.halfLife), betas: first(x.betas) } : {}),
+    };
+  });
+  const inRun = new Set(r.pointLabels), dropped = new Set(r.dropped);
+  for (const m of list) {
+    const t = m.ticker as string;
+    if (inRun.has(t)) continue;
+    if (!held.has(t.toUpperCase())) rows.push({ ticker: t, none: true, why: "not a workbook name: the page runs other names in its group run" });
+    else if (st.mode === "fundamentals") rows.push({ ticker: t, none: true, why: dropped.has(t) ? "over half its metrics are missing" : "no fundamentals for it" });
+    else rows.push({ ticker: t, none: true });
+  }
+  const sizes: Record<string, number> = {};
+  for (const c of r.clusters ?? []) sizes[c + 1] = (sizes[c + 1] ?? 0) + 1;
+  return {
+    rows, asked: list.length,
+    summary: {
+      mode: st.mode, names: r.pointLabels.length, observations: r.pca.observations.length, from: r.obsDates[0] ?? null, to: r.obsDates.at(-1) ?? null,
+      variance: r.pca.varianceExplained.map(six), cumulative: r.pca.cumulativeVariance.map(six), components: k,
+      ...(r.clusters ? { clusterSizes: sizes } : {}),
+      ...(st.mode === "fundamentals" ? { metrics: r.pca.variables, metricLoadings: r.pca.variables.map((_, v) => first(r.pca.loadings[v])) } : {}),
+    },
+  };
+};
+
 export const RESEARCH: Record<string, ResearchRun> = {
   "research-ma-cross": maCross,
   "research-rsi-regime": rsiRegime,
@@ -586,5 +642,6 @@ export const RESEARCH: Record<string, ResearchRun> = {
   "research-range": range,
   "research-pair-opt": pairOpt,
   "research-auto-trendline": autoTrendlineBt,
+  "research-pca": pcaRun,
   "research-chart-state": chartState,
 };
