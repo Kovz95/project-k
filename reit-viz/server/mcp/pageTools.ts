@@ -28,6 +28,7 @@ import { PAIRS_DEFAULTS, PAIRS_WINDOW_MIN, PAIRS_Z_MAX, RETURN_DIST_BINS, RETURN
 import { BOOK_FREQS, BOOK_WINDOWS, MATRIX_CORR_DEFAULTS, MATRIX_ORDERS, MATRIX_SHAPES, MATRIX_WEIGHTINGS } from "@/lib/bookDefaults";
 import { BASKET_PERF_DEFAULTS, BASKET_PERF_PRESETS, DEFAULT_SETS, SET_SHORT } from "@/lib/basketPerfDefaults";
 import { PERIODS as BASKET_PERIODS } from "@/lib/basketPerf";
+import { SCORE_FREQ_DEFAULT, SCORE_FREQS } from "@/lib/ratesForwardDefaults";
 import { DEFAULT_REGRESSION as REG, REG_LAGS, REG_SIDES, REG_TRIMS, REG_WINDOWS, REG_YEARS } from "@/lib/regressionDefaults";
 import { tryKit, type Kit } from "./siteTools";
 import type { Ctx } from "./tools";
@@ -1051,6 +1052,25 @@ export const PAGE_TOOLS: PageTool[] = [
       // Only what was given: a preset sets what it sets, and the settings given go on top (the run fills the rest).
       const spec = Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined));
       const t = await tryRun("research-basket-performance", spec, fresh, ctx);
+      if (t.status === "running") return running(t);
+      return { ...(t.data as Row), data_to: t.dataDate };
+    },
+  }),
+  page({
+    run: "rates_forward", page: "Rates Forward", at: "/rates-forward",
+    does: "the Treasury curve's forward path, the cuts it prices, the term premium, and the convexity score",
+    about: [
+      "Rates Forward by its own code on FRED's Treasury yields: the spot curve, the forward curve bootstrapped from it today, 30 and",
+      "90 days back, the cuts it prices by 12 and 24 months from the 3-month bill, the 2-year and the 2s10s with their changes, the",
+      "10-year split into expectations and term premium, and the convexity score (forward path, 2-year direction, term premium, 2s10s)",
+      "with where it stands in its last 10 years on `score_freq` points; `history` adds the score's line. What is priced now, not a forecast.",
+    ].join(" "),
+    settings: {
+      score_freq: z.enum(SCORE_FREQS).default(SCORE_FREQ_DEFAULT).describe("the score history's points: daily, the last day of each week or month"),
+      history: z.boolean().default(false).describe("adds the score's line over the 10 years"),
+    },
+    async go(a, { tryRun, ctx, fresh }) {
+      const t = await tryRun("research-rates-forward", { score_freq: a.score_freq, history: a.history }, fresh, ctx);
       if (t.status === "running") return running(t);
       return { ...(t.data as Row), data_to: t.dataDate };
     },
