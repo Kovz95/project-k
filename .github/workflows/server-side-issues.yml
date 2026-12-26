@@ -1,0 +1,130 @@
+name: Server side issues (inspect, read-only)
+
+# The P8 inspection's "not ours, but on the same box" findings, plus viz's large
+# SQLite WAL (reit-viz/docs/p8-one-stack-plan.md, "What Step 0 found"). Read-only:
+# changes nothing on the box. Manual dispatch only. No secrets are printed:
+# file contents that could hold one (crontab lines, unit files, configs) have
+# key=value / URL passwords masked, and only the paths of files that mention
+# Postgres are listed, not their contents.
+#   - native PostgreSQL on 5432: version, listen address, pg_hba rules, databases
+#     and sizes, roles (names and flags, no passwords), who is connected, recent
+#     failed logins from the internet, and which files on the box mention it
+#   - viz's data.db WAL: file sizes now
+#   - stockviz-sync.service/.timer: what it runs, its state, last runs
+#   - ufw rules against what actually listens
+#   - cron jobs (masked)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Inspect over SSH
+        env:
+          SSHPASS: ${{ secrets.VULTR_SSH_PASSWORD }}
+          VHOST: ${{ vars.VULTR_HOST || '45.63.20.126' }}
+          VUSER: ${{ vars.VULTR_USER || 'root' }}
+        run: |
+          if [ -z "$SSHPASS" ]; then echo "::error::VULTR_SSH_PASSWORD not set"; exit 1; fi
+          timeout 300 sudo apt-get update -qq && timeout 300 sudo apt-get install -y -qq sshpass
+          SSHOPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=30"
+          timeout 400 sshpass -e ssh $SSHOPTS "$VUSER@$VHOST" 'bash -s' <<'REMOTE'
+            set -uo pipefail
+            h() { echo; echo "════ $* ════"; }
+            mask() { sed -E 's#(://[^:/@ ]+:)[^@ ]+@#\1***@#g; s#((key|token|secret|pass|password|pwd)[A-Za-z_]*[=:][ ]*)[^ "]+#\1***#Ig'; }
+            psqlq() { (cd /tmp && sudo -u postgres psql -X -At -F ' | ' -c "$1" 2>&1 | head -60); }
+            psqldb() { (cd /tmp && sudo -u postgres psql -X -At -F ' | ' -d "$1" -c "$2" 2>&1 | head -40); }
+
+            h "native PostgreSQL: packages, service, listen"
+            dpkg -l 2>/dev/null | awk '/^ii +postgresql/ {print $2, $3}'
+            systemctl is-active postgresql 2>/dev/null; systemctl is-enabled postgresql 2>/dev/null
+            ss -ltnp 2>/dev/null | grep -E ':5432\b' || echo "(nothing on 5432)"
+            for f in /etc/postgresql/*/main/postgresql.conf; do
+              [ -f "$f" ] || continue
+              echo "-- $f"; grep -E "^\s*(listen_addresses|port|ssl|password_encryption|log_connections)\b" "$f" || echo "(defaults)"
+            done
+
+            h "native PostgreSQL: pg_hba rules (non-comment lines)"
+            for f in /etc/postgresql/*/main/pg_hba.conf; do
+              [ -f "$f" ] && { echo "-- $f"; grep -vE '^\s*(#|$)' "$f"; }
+            done
+
+            h "native PostgreSQL: databases, roles, connections"
+            psqlq "select version()"
+            psqlq "select datname, pg_size_pretty(pg_database_size(datname)) from pg_database where not datistemplate order by pg_database_size(datname) desc"
+            echo "-- roles (name | login | superuser | has password)"
+            psqlq "select rolname, rolcanlogin, rolsuper, rolpassword is not null from pg_authid order by 1"
+            echo "-- connected now (db | user | client | app | state | since)"
+            psqlq "select datname, usename, coalesce(host(client_addr),'local'), application_name, state, date_trunc('second', backend_start) from pg_stat_activity where backend_type = 'client backend'"
+            echo "-- last activity per database (stats reset | xact commits)"
+            psqlq "select datname, stats_reset, xact_commit from pg_stat_database where datname is not null order by xact_commit desc"
+
+            h "native PostgreSQL: failed logins in its logs (count, then top sources)"
+            ls -la /var/log/postgresql/ 2>/dev/null | tail -6
+            cat /var/log/postgresql/*.log 2>/dev/null | grep -c "authentication failed\|no pg_hba.conf entry" || true
+            cat /var/log/postgresql/*.log 2>/dev/null | grep -oE "(user \"[^\"]+\")|(host \"[0-9.]+\")" | sort | uniq -c | sort -rn | head -10 || true
+            echo "-- last 5 auth lines"; cat /var/log/postgresql/*.log 2>/dev/null | grep -E "authentication failed|no pg_hba.conf entry|connection authorized" | tail -5 | mask || true
+
+            h "files that mention the native Postgres (paths only)"
+            grep -rlsE "localhost:5432|127\.0\.0\.1:5432|45\.63\.20\.126:5432|@[a-z0-9.-]+:5432|port=5432|PGPORT" \
+              /root /opt /etc/systemd/system /etc/cron* /var/spool/cron 2>/dev/null \
+              --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=backups --exclude-dir=data --exclude-dir='.cache' --exclude-dir=pgdata \
+              | grep -v "^/opt/stockalert/" | head -30 || true
+            echo "-- (the alert stack's own Postgres is the docker one on 127.0.0.1:5433)"
+
+            h "viz data.db and its WAL"
+            ls -la --time-style=+'%Y-%m-%d %H:%M' /opt/reit-viz/data.db* 2>/dev/null
+
+            h "stockviz-sync"
+            systemctl cat stockviz-sync.service --no-pager 2>/dev/null | mask || echo "(no unit)"
+            systemctl list-timers stockviz-sync.timer --no-pager 2>/dev/null | head -3
+            systemctl is-active stockviz-sync.timer 2>/dev/null; systemctl is-enabled stockviz-sync.timer 2>/dev/null
+            journalctl -u stockviz-sync.service -n 6 --no-pager 2>/dev/null | mask
+            echo "-- failures in the last 24 h: $(journalctl -u stockviz-sync.service --since '24 hours ago' --no-pager 2>/dev/null | grep -ciE 'fail|error')"
+            ls -d "/root/Stock visualizer app" 2>/dev/null || echo "(/root/Stock visualizer app does not exist)"
+
+            h "ufw rules vs listening ports"
+            ufw status numbered 2>/dev/null
+            echo "-- listening on public addresses:"
+            ss -ltn 2>/dev/null | awk 'NR>1 {print $4}' | grep -vE '^(127\.|\[::1\])' | sort -u
+
+            h "cron (masked)"
+            crontab -l 2>/dev/null | grep -vE '^\s*(#|$)' | mask
+            ls /etc/cron.d 2>/dev/null
+
+            h "who listens on the public ports"
+            ss -ltnp 2>/dev/null | awk 'NR==1 || $4 !~ /^(127\.|\[::1\])/'
+            echo "-- nginx listen lines:"
+            grep -HnE '^\s*listen\b' /etc/nginx/sites-enabled/* 2>/dev/null
+            echo "-- pm2:"; pm2 jlist 2>/dev/null | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const l=s.split(/\r?\n/).map(x=>x.trim()).filter(x=>x.startsWith('[{')||x==='[]').pop();try{for(const p of JSON.parse(l))console.log(p.name, p.pm2_env.status, 'cwd='+p.pm2_env.pm_cwd, 'PORT='+(p.pm2_env.env&&p.pm2_env.env.PORT||p.pm2_env.PORT||'-'))}catch{console.log('(no pm2 list)')}})"
+
+            h "native PostgreSQL: is anything using it?"
+            psqlq "select oid, datname from pg_database where not datistemplate"
+            for db in stockalertapp market; do
+              echo "-- $db: tables | rows written since stats start | last vacuum/analyze"
+              psqldb "$db" "select count(*), coalesce(sum(n_tup_ins+n_tup_upd+n_tup_del),0), max(greatest(last_vacuum,last_autovacuum,last_analyze,last_autoanalyze)) from pg_stat_user_tables"
+              echo "-- $db: largest tables"
+              psqldb "$db" "select relname, pg_size_pretty(pg_total_relation_size(relid)) from pg_statio_user_tables order by pg_total_relation_size(relid) desc limit 6"
+            done
+            echo "-- stockalertapp: newest stored price dates (if those tables exist)"
+            psqldb stockalertapp "select 'daily_prices', max(date) from daily_prices union all select 'weekly_prices', max(date) from weekly_prices"
+            echo "-- data files changed in the last 30 days, per database directory"
+            PGDATA=$(cd /tmp && sudo -u postgres psql -X -At -c 'show data_directory' 2>/dev/null)
+            for d in "$PGDATA"/base/*/; do echo "$(basename "$d"): $(find "$d" -type f -newermt '30 days ago' 2>/dev/null | wc -l) of $(find "$d" -type f 2>/dev/null | wc -l) files, newest $(find "$d" -type f -printf '%TY-%Tm-%Td\n' 2>/dev/null | sort | tail -1)"; done
+            echo "-- postmaster started: $(psqlq 'select pg_postmaster_start_time()')"
+            echo "-- the transcript app's database settings (key names only):"
+            for f in /opt/earnings-transcript-app/.env /opt/earnings-transcript-app/backend/.env; do
+              [ -f "$f" ] && { echo "$f:"; grep -oE '^[A-Za-z_]*(DB|DATABASE|PG|POSTGRES|SQL)[A-Za-z_]*' "$f"; }
+            done
+            grep -rlsE 'postgres|psycopg|sqlite' /opt/earnings-transcript-app/backend --include=*.py 2>/dev/null | head -5
+
+            h "disk"
+            df -h / | tail -1
+            du -sh /opt/reit-viz/backups /var/lib/postgresql /var/lib/docker 2>/dev/null
+          REMOTE

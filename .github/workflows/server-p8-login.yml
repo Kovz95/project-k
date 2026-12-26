@@ -1,0 +1,179 @@
+name: Server P8 login (reit-viz prod)
+
+# Step 2 of reit-viz/docs/p8-one-stack-plan.md: turns the site login on.
+# The deployed viz already carries the login code (reit-viz/server/auth.ts),
+# which stays off until /opt/reit-viz/.env has VIZ_LOGIN_HASH. Manual dispatch only.
+#   inspect  — read-only: .env KEY NAMES, the viz nginx sites, ufw lines for
+#              3000/8090, backups, and a self-test through nginx
+#   apply    — needs the VIZ_LOGIN_PASSWORD secret (`gh secret set
+#              VIZ_LOGIN_PASSWORD`). The runner hashes it (scrypt); only the hash
+#              goes to the box. Backs up .env and the nginx sites to
+#              /root/p8-login-backup (once), then:
+#                1. .env: VIZ_LOGIN_HASH (replaced) + VIZ_SESSION_SECRET (if missing)
+#                2. nginx: X-Real-IP $remote_addr on the HTTPS site (the failed-login
+#                   limiter counts per address) and the plain-HTTP :8090 site removed;
+#                   `nginx -t`, else the files are restored
+#                3. ufw: an exact 8090/tcp rule deleted (a range is left alone)
+#                4. restart viz (the stockalert-viz container; it reads .env
+#                   at start) and wait for
+#                   login ON; if it doesn't come up, the hash is removed again
+#              Run it again with a new secret to change the password: everyone is
+#              signed out. Then check with verify-prod.yml (what: login).
+#   rollback — login off (VIZ_LOGIN_HASH removed), nginx sites and the ufw rule
+#              restored from the backup, viz restarted
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "inspect | apply | rollback"
+        required: true
+        default: inspect
+
+permissions:
+  contents: read
+
+jobs:
+  login:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Login over SSH
+        env:
+          SSHPASS: ${{ secrets.VULTR_SSH_PASSWORD }}
+          VHOST: ${{ vars.VULTR_HOST || '45.63.20.126' }}
+          VUSER: ${{ vars.VULTR_USER || 'root' }}
+          MODE: ${{ github.event.inputs.mode }}
+          PW: ${{ secrets.VIZ_LOGIN_PASSWORD }}
+        run: |
+          if [ -z "$SSHPASS" ]; then echo "::error::VULTR_SSH_PASSWORD not set"; exit 1; fi
+          case "$MODE" in inspect|apply|rollback) ;; *) echo "::error::bad mode $MODE"; exit 1;; esac
+          HASH_B64=""; SECRET=""
+          if [ "$MODE" = apply ]; then
+            if [ -z "$PW" ]; then echo "::error::VIZ_LOGIN_PASSWORD secret not set (gh secret set VIZ_LOGIN_PASSWORD)"; exit 1; fi
+            if [ "${#PW}" -lt 8 ]; then echo "::error::VIZ_LOGIN_PASSWORD is shorter than 8 characters"; exit 1; fi
+            # Same format as reit-viz/server/auth.ts hashPassword: scrypt$N$r$p$salt$hash.
+            HASH="$(node -e '
+              const c = require("crypto");
+              const salt = c.randomBytes(16);
+              const h = c.scryptSync(process.env.PW, salt, 32, { N: 16384, r: 8, p: 1 });
+              process.stdout.write(["scrypt", 16384, 8, 1, salt.toString("base64url"), h.toString("base64url")].join("$"));
+            ')"
+            echo "::add-mask::$HASH"
+            HASH_B64="$(printf %s "$HASH" | base64 -w0)"
+            echo "::add-mask::$HASH_B64"
+            SECRET="$(openssl rand -hex 32)"
+            echo "::add-mask::$SECRET"
+          fi
+          unset PW
+          timeout 300 sudo apt-get update -qq && timeout 300 sudo apt-get install -y -qq sshpass
+          SSHOPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=30"
+          timeout 600 sshpass -e ssh $SSHOPTS "$VUSER@$VHOST" "MODE=$MODE HASH_B64=$HASH_B64 SECRET=$SECRET bash -s" <<'REMOTE'
+            set -uo pipefail
+            VDIR=/opt/reit-viz
+            ENVF=$VDIR/.env
+            SITE=/etc/nginx/sites-enabled/reit-viz-https
+            PLAIN=/etc/nginx/sites-enabled/reit-viz
+            BK=/root/p8-login-backup
+            APP=reit-viz
+            H=45-63-20-126.sslip.io
+            through_nginx() { curl -sk -m 20 --resolve "$H:443:127.0.0.1" "$@"; }
+            selftest() {
+              echo "── self-test through nginx ──"
+              echo "/api/auth/status -> $(through_nginx "https://$H/api/auth/status")"
+              through_nginx -o /dev/null -w "/healthz -> %{http_code}\n" "https://$H/healthz"
+              through_nginx -o /dev/null -w "/ (page) -> %{http_code} %{redirect_url}\n" -H "accept: text/html" "https://$H/"
+              through_nginx -o /dev/null -w "/api/workspaces -> %{http_code}\n" "https://$H/api/workspaces"
+              echo "── listening on 3000 / 8090 ──"; ss -ltn | grep -E ":(3000|8090)\b" || echo "(none)"
+            }
+            keys() { echo "── $ENVF key names ──"; grep -oE '^[A-Za-z_][A-Za-z0-9_]*=' "$ENVF" 2>/dev/null | sed 's/=$//' || true; }
+            login_state() { curl -s -m 5 http://127.0.0.1:3000/api/auth/status 2>/dev/null || true; }
+            wait_for() { # $1 = text the auth status must contain
+              sleep 3
+              for i in $(seq 1 40); do login_state | grep -q "$1" && return 0; sleep 3; done
+              return 1
+            }
+            # viz runs in Docker since P8 Step 3 (stockalert-viz); pm2 is gone (Step 6).
+            restart_app() { docker restart stockalert-viz > /dev/null && echo "restarted the stockalert-viz container"; }
+            app_logs() { docker logs --tail 40 stockalert-viz 2>&1; }
+            nginx_restore() {
+              [ -e "$BK/reit-viz-https" ] && cp -p "$BK/reit-viz-https" "$SITE"
+              if [ -e "$BK/reit-viz.plain" ] || [ -L "$BK/reit-viz.plain" ]; then cp -P "$BK/reit-viz.plain" "$PLAIN"; fi
+            }
+            case "$MODE" in
+              inspect)
+                keys
+                echo "── nginx sites-enabled ──"; ls -la /etc/nginx/sites-enabled/
+                echo "── $SITE ──"; cat -n "$SITE"
+                echo "── ufw lines for 3000 / 8090 ──"; ufw status numbered 2>/dev/null | grep -E "3000|8090" || echo "(none)"
+                echo "── backups ──"; ls -la "$BK" 2>/dev/null || echo "(none)"
+                echo "── deployed viz has the login code: $(grep -q VIZ_LOGIN_HASH $VDIR/dist/index.cjs && echo yes || echo NO)"
+                selftest
+                ;;
+              apply)
+                grep -q VIZ_LOGIN_HASH "$VDIR/dist/index.cjs" || { echo "::error::the deployed viz has no login code: deploy Step 2 first"; exit 1; }
+                [ -n "${HASH_B64:-}" ] && [ -n "${SECRET:-}" ] || { echo "::error::no hash or secret from the runner"; exit 1; }
+                HASH="$(printf %s "$HASH_B64" | base64 -d)"
+                case "$HASH" in scrypt\$*) ;; *) echo "::error::bad hash"; exit 1;; esac
+                mkdir -p "$BK" && chmod 700 "$BK"
+                touch "$ENVF" && chmod 600 "$ENVF"
+                [ -e "$BK/env" ] || cp -p "$ENVF" "$BK/env"
+                [ -e "$BK/reit-viz-https" ] || cp -p "$SITE" "$BK/reit-viz-https"
+                if { [ -e "$PLAIN" ] || [ -L "$PLAIN" ]; } && ! { [ -e "$BK/reit-viz.plain" ] || [ -L "$BK/reit-viz.plain" ]; }; then cp -P "$PLAIN" "$BK/reit-viz.plain"; fi
+                echo "backups in $BK:"; ls -la "$BK"
+
+                echo "── 1. .env ──"
+                [ -s "$ENVF" ] && [ -n "$(tail -c1 "$ENVF")" ] && echo >> "$ENVF"
+                sed -i '/^VIZ_LOGIN_HASH=/d' "$ENVF"
+                printf 'VIZ_LOGIN_HASH=%s\n' "$HASH" >> "$ENVF"
+                grep -q '^VIZ_SESSION_SECRET=' "$ENVF" || printf 'VIZ_SESSION_SECRET=%s\n' "$SECRET" >> "$ENVF"
+                keys
+
+                echo "── 2. nginx ──"
+                if grep -q "X-Real-IP" "$SITE"; then
+                  echo "X-Real-IP already set:"; grep -n "X-Real-IP" "$SITE"
+                else
+                  sed -i 's#^\([[:space:]]*\)proxy_pass http://127.0.0.1:3000;#&\n\1proxy_set_header X-Real-IP $remote_addr;#' "$SITE"
+                  grep -n "proxy_pass\|X-Real-IP" "$SITE"
+                fi
+                rm -f "$PLAIN" && echo "removed $PLAIN (plain-HTTP :8090)"
+                if ! nginx -t; then
+                  echo "::error::nginx -t failed: restoring the sites; login stays as written in .env, viz not restarted"
+                  nginx_restore; nginx -t && systemctl reload nginx
+                  exit 1
+                fi
+                systemctl reload nginx && echo "nginx reloaded"
+
+                echo "── 3. ufw ──"
+                if ufw status 2>/dev/null | grep -qE "^8090/tcp[[:space:]]"; then
+                  ufw delete allow 8090/tcp && touch "$BK/ufw-8090-deleted"
+                else
+                  echo "no exact 8090/tcp rule (a range rule, if any, is left alone)"
+                fi
+                ufw status 2>/dev/null | grep -E "8090|809[0-4]" || true
+
+                echo "── 4. restart viz ──"
+                restart_app
+                if wait_for '"enabled":true'; then
+                  echo "login is ON"
+                else
+                  echo "::error::viz didn't come up with login on: removing the hash and restarting"
+                  echo "auth status was: $(login_state)"
+                  sed -i '/^VIZ_LOGIN_HASH=/d' "$ENVF"
+                  restart_app; wait_for '"enabled":false' && echo "back up with login off"
+                  app_logs | grep -i "auth\|error" | tail -15 || true
+                  exit 1
+                fi
+                selftest
+                ;;
+              rollback)
+                sed -i '/^VIZ_LOGIN_HASH=/d' "$ENVF" && echo "VIZ_LOGIN_HASH removed (login off)"
+                nginx_restore
+                nginx -t && systemctl reload nginx && echo "nginx sites restored + reloaded"
+                if [ -e "$BK/ufw-8090-deleted" ]; then ufw allow 8090/tcp && rm -f "$BK/ufw-8090-deleted"; fi
+                restart_app
+                wait_for '"enabled":false' && echo "login is OFF" || echo "::warning::auth status: $(login_state)"
+                selftest
+                ;;
+            esac
+          REMOTE

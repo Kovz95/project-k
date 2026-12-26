@@ -1,0 +1,87 @@
+name: Server P8 viz container (inspect / restart)
+
+# viz runs as the stockalert-viz container since P8 Step 3
+# (reit-viz/docs/p8-one-stack-plan.md); deploy-stack.yml deploys it. Manual only.
+#   inspect — read-only: container state and health, image tags, the log (the
+#             nightly jobs' lines and any errors since the last deploy), pm2's
+#             list (cut-plan-app only), who listens on 127.0.0.1:3000, and the
+#             nightly outputs' dates
+#   restart — restart the container (it reads /opt/reit-viz/.env at start)
+# The pm2 rollback went with pm2 in P8 Step 6. A bad viz release: revert it on
+# main (deploy-stack.yml redeploys); a release that fails its health check is
+# replaced by the previous image (stockalert-viz:prev) automatically.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "inspect | restart"
+        required: true
+        default: inspect
+
+permissions:
+  contents: read
+
+jobs:
+  viz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: viz over SSH
+        env:
+          SSHPASS: ${{ secrets.VULTR_SSH_PASSWORD }}
+          VHOST: ${{ vars.VULTR_HOST || '45.63.20.126' }}
+          VUSER: ${{ vars.VULTR_USER || 'root' }}
+          MODE: ${{ github.event.inputs.mode }}
+        run: |
+          if [ -z "$SSHPASS" ]; then echo "::error::VULTR_SSH_PASSWORD not set"; exit 1; fi
+          case "$MODE" in inspect|restart) ;; *) echo "::error::bad mode $MODE"; exit 1;; esac
+          timeout 300 sudo apt-get update -qq && timeout 300 sudo apt-get install -y -qq sshpass
+          SSHOPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=30"
+          timeout 600 sshpass -e ssh $SSHOPTS "$VUSER@$VHOST" "MODE=$MODE bash -s" <<'REMOTE'
+            set -uo pipefail
+            STACK=/opt/stockalert
+            VIZ=/opt/reit-viz
+            export COMPOSE_PROFILES=viz
+            h() { echo; echo "════ $* ════"; }
+            up() { for i in $(seq 1 60); do [ "$(curl -s -o /dev/null -m 5 -w '%{http_code}' http://127.0.0.1:3000/healthz)" = 200 ] && return 0; sleep 3; done; return 1; }
+            pm2_list() { pm2 jlist 2>/dev/null | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{console.log(JSON.parse(s.slice(s.indexOf('['))).map(p=>p.name+'='+p.pm2_env.status).join(' ')||'(none)')}catch{console.log('?')}})"; }
+            state() {
+              h "state"
+              docker ps -a --filter name=stockalert-viz --format '{{.Names}}  {{.Image}}  {{.Status}}'
+              docker image ls stockalert-viz --format '{{.Repository}}:{{.Tag}}  {{.ID}}  {{.CreatedSince}}'
+              echo "pm2: $(pm2_list)"
+              echo "127.0.0.1:3000: $(ss -ltnp 2>/dev/null | grep ':3000 ' | sed -E 's/.*users:\(\("([^"]+)".*/\1/' | head -1)"
+              echo "/healthz: $(curl -s -o /dev/null -m 5 -w '%{http_code}' http://127.0.0.1:3000/healthz)  auth: $(curl -s -m 5 http://127.0.0.1:3000/api/auth/status)"
+            }
+            case "$MODE" in
+              inspect)
+                state
+                h "container"
+                docker inspect -f 'started {{.State.StartedAt}}  restarts {{.RestartCount}}  health {{.State.Health.Status}}' stockalert-viz 2>/dev/null || true
+                docker stats --no-stream --format '{{.Name}}  cpu {{.CPUPerc}}  mem {{.MemUsage}}' stockalert-viz 2>/dev/null || true
+                h "viz log (last 60 lines, request lines left out)"
+                docker logs --tail 400 stockalert-viz 2>&1 | grep -v "\] GET /\|\] POST /" | tail -60 || true
+                # The container is re-created by each deploy, so its log covers
+                # only the time since then.
+                h "nightly jobs in this container's log (since $(docker inspect -f '{{.State.StartedAt}}' stockalert-viz 2>/dev/null | cut -c1-16))"
+                docker logs stockalert-viz 2>&1 \
+                  | grep -E '^\[(alerts|setups-log|vs-models|yc|abs-direction|adv-nightly|rs-nightly|macro-refresh|finra-si|market-caps)\]' \
+                  | grep -v '^\[alerts\] #' | tail -50 || true
+                echo "per-alert lines ([alerts] #id): $(docker logs stockalert-viz 2>&1 | grep -c '^\[alerts\] #' || true)"
+                h "errors in this container's log"
+                docker logs stockalert-viz 2>&1 | grep -v "\] GET /\|\] POST /" | grep -iE "error|failed|exception" | tail -20 || true
+                h "nightly outputs (Step 6 checklist)"
+                cd "$VIZ" && ls -la --time-style=+'%Y-%m-%d %H:%M' data/adv-cache.json data/earnings-last.json data/modes/*/rs-ratings.json data/modes/*/abs-direction.json data/modes/*/yield-corr/data.json 2>/dev/null | awk '{print $6, $7, $8}'
+                echo "newest data/macro file: $(ls -t data/macro/ 2>/dev/null | head -1) $(stat -c '%y' "data/macro/$(ls -t data/macro/ | head -1)" 2>/dev/null | cut -c1-16)"
+                free -m | head -2; df -h / | tail -1
+                ;;
+              restart)
+                docker restart stockalert-viz > /dev/null && echo "restarted stockalert-viz"
+                up && echo "viz answers" || { echo "::error::viz doesn't answer after the restart"; docker logs --tail 40 stockalert-viz 2>&1; exit 1; }
+                state
+                ;;
+              *)
+                echo "::error::unknown mode '$MODE' (inspect | restart)"; exit 1
+                ;;
+            esac
+          REMOTE

@@ -1,0 +1,50 @@
+name: Restore earnings calendar cache (reit-viz prod)
+
+# One-off repair: a failed FMP refresh (429 "Bandwidth Limit Reach",
+# 2026-10-13) overwrote data/earnings-calendar.json with a near-empty feed.
+# Restores the newest copy from the deploy backups that still holds a full
+# calendar (> MIN_ROWS rows). The current file is kept as *.bad-<ts>.
+# Manual dispatch only; touches only that one file.
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type RESTORE to replace data/earnings-calendar.json'
+        type: string
+        required: true
+
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    if: ${{ github.event.inputs.confirm == 'RESTORE' }}
+    steps:
+      - name: Restore over SSH
+        env:
+          SSHPASS: ${{ secrets.VULTR_SSH_PASSWORD }}
+          VHOST: ${{ vars.VULTR_HOST || '45.63.20.126' }}
+          VUSER: ${{ vars.VULTR_USER || 'root' }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+          sshpass -e ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "$VUSER@$VHOST" 'bash -s' <<'REMOTE'
+            set -uo pipefail
+            cd /opt/reit-viz || exit 1
+            MIN_ROWS=5000
+            info() { node -e 'const j=JSON.parse(require("fs").readFileSync(process.argv[1]));const d=j.rows.map(r=>r.date).sort();console.log(j.rows.length, new Date(j.fetchedAt).toISOString(), d[0], d[d.length-1])' "$1" 2>/dev/null || echo "0 unreadable"; }
+            echo "current: $(info data/earnings-calendar.json)"
+            for B in $(ls -t backups/reit-viz-*.tar.gz 2>/dev/null | grep -v codeonly); do
+              tar -xzf "$B" -O data/earnings-calendar.json > /tmp/ec.json 2>/dev/null || continue
+              I=$(info /tmp/ec.json); echo "$B: $I"
+              N=${I%% *}
+              if [ "${N:-0}" -gt "$MIN_ROWS" ]; then
+                TS=$(date -u +%Y%m%d-%H%M%S)
+                cp data/earnings-calendar.json "data/earnings-calendar.json.bad-$TS"
+                cp /tmp/ec.json data/earnings-calendar.json
+                echo "RESTORED from $B -> $(info data/earnings-calendar.json)"
+                rm -f /tmp/ec.json
+                exit 0
+              fi
+            done
+            rm -f /tmp/ec.json
+            echo "::error::no backup with > $MIN_ROWS rows found"; exit 1
+          REMOTE

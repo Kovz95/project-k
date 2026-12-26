@@ -1,0 +1,151 @@
+name: Server weekly bars recheck (read-only)
+
+# Read-only check of the stored weekly bars against the stored dailies, done in
+# the live alert database (stockalert-postgres) so only counts leave the box.
+# Replaces the Dec 3 local grpcurl script (Envoy 8081 is localhost-only since
+# P8 Step 1). Every statement runs with default_transaction_read_only=on.
+#   - weeks ending 11-20 (control), 11-27 (the half-day week) and 12-04:
+#     weekly bars, their stamps, closes that differ from the week's last stored
+#     daily close (> 1e-6, > 0.1 %, > 1 %), high/low that differ from the dailies,
+#     by exchange, the worst examples, and when the rows were last written
+#   - week 12-04 per exchange: tickers with dailies that week, with a 12-04 daily,
+#     weekly bars, and when they were written
+#   - finality: for up to 6 tickers per selected exchange, the stored 12-04 daily
+#     and weekly close against FMP's 12-04 close now (the worker's endpoint,
+#     api/v3/historical-price-full); the key stays on the box and is never printed
+
+on:
+  workflow_dispatch:
+    inputs:
+      friday:
+        description: "the newest week's Friday (YYYY-MM-DD)"
+        required: true
+        default: "2026-12-04"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Over SSH
+        env:
+          SSHPASS: ${{ secrets.VULTR_SSH_PASSWORD }}
+          VHOST: ${{ vars.VULTR_HOST || '45.63.20.126' }}
+          VUSER: ${{ vars.VULTR_USER || 'root' }}
+          FRIDAY: ${{ github.event.inputs.friday }}
+        run: |
+          if [ -z "$SSHPASS" ]; then echo "::error::VULTR_SSH_PASSWORD not set"; exit 1; fi
+          echo "$FRIDAY" | grep -qE '^20[0-9]{2}-[01][0-9]-[0-3][0-9]$' || { echo "::error::bad date $FRIDAY"; exit 1; }
+          timeout 300 sudo apt-get update -qq && timeout 300 sudo apt-get install -y -qq sshpass
+          SSHOPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=30 -o ServerAliveInterval=30"
+          timeout 700 sshpass -e ssh $SSHOPTS "$VUSER@$VHOST" "FRIDAY=$FRIDAY bash -s" <<'REMOTE'
+            set -uo pipefail
+            h() { echo; echo "════ $* ════"; }
+            ENVF=/opt/stockalert/.env
+            val() { grep -E "^$1=" "$ENVF" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d "\"' \r"; }
+            PGU=$(val POSTGRES_USER); PGU=${PGU:-stockalertapp}
+            PGD=$(val POSTGRES_DB); PGD=${PGD:-stockalertapp}
+            q() { docker exec -e PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=120000" stockalert-postgres \
+                    psql -X -At -F ' | ' -U "$PGU" -d "$PGD" -c "$1" 2>&1; }
+            day() { date -u -d "$FRIDAY $1 days" +%F; }
+            # A week's rows joined to its stored dailies: last daily close, high/low over the week.
+            J() {
+              echo "with w as (select ticker, week_ending, high, low, close, updated_at from weekly_prices where week_ending between '$1' and '$2'),
+                d as (select distinct on (ticker) ticker, date, close from daily_prices where date between '$1' and '$2' order by ticker, date desc),
+                d2 as (select ticker, max(high) hi, min(low) lo from daily_prices where date between '$1' and '$2' group by ticker),
+                j as (select w.ticker, coalesce(m.exchange, '?') ex, w.week_ending, w.close wc, d.close dc, d.date dd, w.updated_at wu,
+                        case when d.close is null then null when d.close = 0 then 0 else abs(w.close - d.close) / abs(d.close) end rel,
+                        (abs(w.high - d2.hi) > 1e-6 * greatest(1, abs(d2.hi)) or abs(w.low - d2.lo) > 1e-6 * greatest(1, abs(d2.lo))) hl
+                      from w left join d using (ticker) left join d2 using (ticker) left join stock_metadata m on m.symbol = w.ticker)"
+            }
+
+            h "database"
+            q "select 'read-only: ' || current_setting('transaction_read_only') || ', newest daily ' || (select max(date) from daily_prices) || ', newest weekly ' || (select max(week_ending) from weekly_prices)"
+
+            for wk in -18 -11 -4; do
+              mon=$(day $wk); sun=$(day $((wk + 6))); fri=$(day $((wk + 4)))
+              h "week ending $fri ($mon to $sun)"
+              echo "weekly bars | close differs | by > 0.1% | by > 1% | high/low differ | no daily that week"
+              q "$(J $mon $sun) select count(*), count(*) filter (where rel > 1e-6), count(*) filter (where rel > 0.001), count(*) filter (where rel > 0.01), count(*) filter (where hl), count(*) filter (where dc is null) from j"
+              echo "-- stamps:"; q "$(J $mon $sun) select week_ending, count(*) from j group by 1 order by 1"
+              echo "-- rows last written (UTC date | rows):"; q "$(J $mon $sun) select to_char(wu at time zone 'UTC', 'YYYY-MM-DD'), count(*) from j group by 1 order by 1"
+              echo "-- close differs, by exchange (exchange | differs | > 0.1% | weekly bars):"
+              q "$(J $mon $sun) select ex, count(*) filter (where rel > 1e-6), count(*) filter (where rel > 0.001), count(*) from j group by ex having count(*) filter (where rel > 1e-6) > 0 order by 2 desc limit 20"
+              echo "-- worst (ticker | exchange | diff % | weekly close | last daily close | its date | weekly written UTC):"
+              q "$(J $mon $sun) select ticker, ex, round((rel * 100)::numeric, 3), wc, dc, dd, to_char(wu at time zone 'UTC', 'MM-DD HH24:MI') from j where rel > 1e-6 order by rel desc limit 15"
+              echo "-- every ticker whose close differs:"
+              q "$(J $mon $sun) select coalesce(string_agg(ticker, ',' order by ticker), '(none)') from j where rel > 1e-6"
+            done
+
+            mon=$(day -4); sun=$(day 2)
+            h "week ending $FRIDAY per exchange"
+            echo "exchange | weekly bars wk-1 | tickers with dailies | with a $FRIDAY daily | newest daily | weekly bars | newest stamp | weekly first written | last written (UTC)"
+            q "with dd as (select m.exchange ex, count(distinct d.ticker) n, count(distinct d.ticker) filter (where d.date = '$FRIDAY') nf, max(d.date) maxd
+                           from daily_prices d join stock_metadata m on m.symbol = d.ticker where d.date between '$mon' and '$sun' group by 1),
+                    ww as (select m.exchange ex, count(*) n, max(w.week_ending) we, to_char(min(w.updated_at) at time zone 'UTC', 'MM-DD HH24:MI') wmin, to_char(max(w.updated_at) at time zone 'UTC', 'MM-DD HH24:MI') wmax
+                           from weekly_prices w join stock_metadata m on m.symbol = w.ticker where w.week_ending between '$mon' and '$sun' group by 1),
+                    wp as (select m.exchange ex, count(*) n from weekly_prices w join stock_metadata m on m.symbol = w.ticker where w.week_ending between '$(day -11)' and '$(day -5)' group by 1)
+               select ex, coalesce(wp.n, 0), coalesce(dd.n, 0), coalesce(dd.nf, 0), dd.maxd, coalesce(ww.n, 0), ww.we, ww.wmin, ww.wmax
+               from dd full join ww using (ex) full join wp using (ex) order by 2 desc, 3 desc"
+
+            h "gaps"
+            echo "-- dailies this week but none on $FRIDAY (ticker | exchange | newest daily | weekly stamp | weekly written UTC):"
+            q "select d.ticker, coalesce(m.exchange, '?'), max(d.date),
+                      (select w.week_ending from weekly_prices w where w.ticker = d.ticker and w.week_ending between '$mon' and '$sun'),
+                      (select to_char(w.updated_at at time zone 'UTC', 'MM-DD HH24:MI') from weekly_prices w where w.ticker = d.ticker and w.week_ending between '$mon' and '$sun')
+               from daily_prices d left join stock_metadata m on m.symbol = d.ticker
+               where d.date between '$mon' and '$sun' group by d.ticker, m.exchange having max(d.date) < '$FRIDAY' order by 2, 1"
+            echo "-- a weekly bar last week but no dailies this week (ticker | exchange | newest daily ever):"
+            q "select w.ticker, coalesce(m.exchange, '?'), (select max(x.date) from daily_prices x where x.ticker = w.ticker)
+               from weekly_prices w left join stock_metadata m on m.symbol = w.ticker
+               where w.week_ending between '$(day -11)' and '$(day -5)'
+                 and not exists (select 1 from daily_prices d where d.ticker = w.ticker and d.date between '$mon' and '$sun') order by 2, 1"
+            echo "-- the two weeks before: rows not rewritten this week (ticker | exchange | week | written UTC):"
+            q "select w.ticker, coalesce(m.exchange, '?'), w.week_ending, to_char(w.updated_at at time zone 'UTC', 'MM-DD HH24:MI')
+               from weekly_prices w left join stock_metadata m on m.symbol = w.ticker
+               where w.week_ending between '$(day -18)' and '$(day -5)' and w.updated_at < '$mon' order by 3, 2, 1"
+            echo "-- last week's remaining mismatches: their dailies since then (ticker | date | close | written UTC):"
+            q "$(J $(day -11) $(day -5)) select x.ticker, x.date, x.close, to_char(x.updated_at at time zone 'UTC', 'MM-DD HH24:MI')
+               from daily_prices x where x.ticker in (select ticker from j where rel > 1e-6) and x.date >= '$(day -11)' order by 1, 2"
+
+            h "finality: stored $FRIDAY closes vs FMP's now"
+            KEY=$(val FMP_API_KEY)
+            [ -n "$KEY" ] || { echo "::warning::no FMP_API_KEY in $ENVF; skipped"; exit 0; }
+            S=$(docker exec -e PGOPTIONS="-c default_transaction_read_only=on" stockalert-postgres psql -X -At -F '|' -U "$PGU" -d "$PGD" -c "
+              select ex, ticker, dc, coalesce(wc::text, ''), du, coalesce(wu, '') from (
+                select m.exchange ex, d.ticker, d.close dc, w.close wc,
+                       to_char(d.updated_at at time zone 'UTC', 'MM-DD HH24:MI') du, to_char(w.updated_at at time zone 'UTC', 'MM-DD HH24:MI') wu,
+                       row_number() over (partition by m.exchange order by (a.ticker is null), md5(d.ticker)) rn
+                from daily_prices d join stock_metadata m on m.symbol = d.ticker
+                left join weekly_prices w on w.ticker = d.ticker and w.week_ending between '$mon' and '$sun'
+                left join (select distinct ticker from alerts) a on a.ticker = d.ticker
+                where d.date = '$FRIDAY'
+              ) s where rn <= case when ex ~* 'INDONES' then 1000 else 3 end order by ex, ticker" 2>&1)
+            echo "every exchange: 3 tickers (alert tickers first); Indonesia: every ticker. Only closes that differ from FMP are listed."
+            echo "exchange | ticker | stored daily | stored weekly | FMP now | daily vs FMP % | weekly vs FMP % | daily written | weekly written (UTC)"
+            pct() { [ -n "$1" ] && [ -n "$2" ] && python3 -I -c "import sys; a,b=float(sys.argv[1]),float(sys.argv[2]); print(f'{(a-b)/b*100:+.3f}' if b else '-')" "$1" "$2" || echo "-"; }
+            declare -A N M X
+            while IFS='|' read -r ex t dc wc du wu; do
+              [ -n "$t" ] || continue
+              fc=$(curl -s --max-time 20 "https://financialmodelingprep.com/api/v3/historical-price-full/${t}?from=${FRIDAY}&to=${FRIDAY}&apikey=${KEY}" 2>/dev/null \
+                   | python3 -I -c 'import sys,json
+          try:
+              d=json.load(sys.stdin); h=(d.get("historical") or []) if isinstance(d,dict) else []
+              print(h[0]["close"] if h else "")
+          except Exception: print("")' 2>/dev/null)
+              N["$ex"]=$(( ${N["$ex"]:-0} + 1 ))
+              if [ -z "$fc" ]; then X["$ex"]="${X["$ex"]:-} $t"; continue; fi
+              same=$(python3 -I -c "import sys
+          a,b,c=sys.argv[1:4]
+          ok=lambda x: x=='' or abs(float(x)-float(c))<=1e-6*max(1,abs(float(c)))
+          print('y' if ok(a) and ok(b) else 'n')" "$dc" "$wc" "$fc")
+              if [ "$same" = y ]; then M["$ex"]=$(( ${M["$ex"]:-0} + 1 ))
+              else echo "$ex | $t | $dc | ${wc:--} | $fc | $(pct "$dc" "$fc") | $(pct "$wc" "$fc") | $du | ${wu:--}"; fi
+              sleep 0.2
+            done <<< "$S"
+            echo "-- per exchange (exchange | checked | match FMP | no FMP bar for $FRIDAY):"
+            for ex in "${!N[@]}"; do echo "$ex | ${N["$ex"]} | ${M["$ex"]:-0} |${X["$ex"]:-}"; done | sort
+          REMOTE

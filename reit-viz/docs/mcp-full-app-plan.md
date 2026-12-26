@@ -402,10 +402,6 @@ a group's performance table, a seasonal window's path and its out-of-sample chec
 walk-forward and sensitivity, the yield dashboard, In-App Channels' rules, the queue's tasks, the names behind a
 signal, the Price Database's counts, Indicator Response's legs. §8 lists each. A plain GET among them can be
 read today through `api_get`, unshaped.
-Under way (2026-12-26), in the session that built B6, so the other one can leave it: each of these reads joins the
-tool that already reads beside it (live quotes on `price_bars`, the names behind a signal on `signal_performance`,
-In-App Channels' rules on `alert_inbox`, the queue on `alert_monitoring`, the Price Database's counts on
-`data_health`), so the tool count stays where it is (B2). One pull request a page.
 
 ## 5. Rules that stay
 
@@ -432,7 +428,7 @@ They are the connector's (`mcp-connector.md`) and they are why the numbers can b
 8. **A2 and A4**, the presets and the small saves, each beside the page it belongs to where a step above is
    already there.
 9. **B6**, the pages outside Research.
-10. **C**, and whatever step 0's table still shows open. Under way (2026-12-26), in the session that built B6 (§4).
+10. **C**, and whatever step 0's table still shows open.
 
 Roughly 40 to 50 pull requests. Steps 1 to 3 are five or six of them and change what can be asked the most.
 

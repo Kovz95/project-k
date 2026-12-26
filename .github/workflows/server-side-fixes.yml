@@ -1,0 +1,105 @@
+name: Server side fixes (firewall, stockviz-sync)
+
+# Fixes two of the side issues server-side-issues.yml found, approved by the
+# user on 2026-12-04. Manual dispatch only.
+#   plan   prints what apply would change, and changes nothing
+#   apply  removes the ufw allow rules for ports with nothing behind them
+#          (5432, the native PostgreSQL that bots probe; 8000, 3000, 8080, 8091,
+#          8093, 8094, 8502, 8503), and turns off stockviz-sync.timer, a OneDrive
+#          sync whose folder is gone. ufw rules and the timer state are saved to
+#          /root/side-fixes-backup-<time> first.
+#   undo   puts those rules back and turns the timer on again
+# Never touched: 22, 80, 443 and 8092 (the cut-plan app). Apply stops before
+# changing anything unless ufw's incoming default is deny (otherwise removing an
+# allow rule would change nothing), and re-adds 22 at once if it ever goes missing.
+# PostgreSQL itself keeps running for local use, with its data where it is.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "plan | apply | undo"
+        required: true
+        default: plan
+        type: choice
+        options: [plan, apply, undo]
+
+permissions:
+  contents: read
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Over SSH
+        env:
+          SSHPASS: ${{ secrets.VULTR_SSH_PASSWORD }}
+          VHOST: ${{ vars.VULTR_HOST || '45.63.20.126' }}
+          VUSER: ${{ vars.VULTR_USER || 'root' }}
+          MODE: ${{ github.event.inputs.mode }}
+        run: |
+          if [ -z "$SSHPASS" ]; then echo "::error::VULTR_SSH_PASSWORD not set"; exit 1; fi
+          case "$MODE" in plan|apply|undo) ;; *) echo "::error::bad mode $MODE"; exit 1;; esac
+          timeout 300 sudo apt-get update -qq && timeout 300 sudo apt-get install -y -qq sshpass
+          SSHOPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=30"
+          timeout 400 sshpass -e ssh $SSHOPTS "$VUSER@$VHOST" "MODE=$MODE bash -s" <<'REMOTE'
+            set -uo pipefail
+            h() { echo; echo "════ $* ════"; }
+            # ufw rule specs exactly as `ufw status` shows them (8502/8503 were added without a protocol)
+            SPECS="5432/tcp 8000/tcp 3000/tcp 8080/tcp 8091/tcp 8093/tcp 8094/tcp 8502 8503"
+            KEEP="22/tcp 80/tcp 443/tcp 8092/tcp"
+            has_rule() { ufw status | awk '{print $1}' | grep -qx "$1"; }
+            timer_state() { echo "active=$(systemctl is-active stockviz-sync.timer 2>/dev/null) enabled=$(systemctl is-enabled stockviz-sync.timer 2>/dev/null)"; }
+
+            h "before"
+            ufw status verbose | sed -n '1,4p'
+            ufw status numbered | tail -n +4
+            echo "stockviz-sync.timer: $(timer_state)"
+
+            case "$MODE" in
+              plan)
+                h "apply would"
+                for s in $SPECS; do has_rule "$s" && echo "remove: allow $s (IPv4 + IPv6)" || echo "skip:   allow $s (no such rule)"; done
+                echo "turn off: stockviz-sync.timer ($(timer_state))"
+                echo "keep: $KEEP"
+                ;;
+              apply)
+                if ! ufw status verbose | grep -q "Default: deny (incoming)"; then
+                  echo "::error::ufw's incoming default isn't deny; removing allow rules would change nothing. Nothing changed."; exit 1
+                fi
+                B="/root/side-fixes-backup-$(date -u +%Y%m%dT%H%M%SZ)"; mkdir -p "$B"
+                cp -a /etc/ufw/user.rules /etc/ufw/user6.rules "$B"/ && ufw status numbered > "$B/ufw-status.txt" && timer_state > "$B/timer-state.txt" \
+                  || { echo "::error::backup to $B failed; nothing changed"; exit 1; }
+                echo "backup: $B"
+                h "removing rules"
+                for s in $SPECS; do
+                  if has_rule "$s"; then ufw --force delete allow "$s" 2>&1 | sed "s|^|  $s: |"; else echo "  $s: no such rule"; fi
+                done
+                h "turning off stockviz-sync.timer"
+                systemctl disable --now stockviz-sync.timer 2>&1 | sed 's/^/  /'
+                systemctl reset-failed stockviz-sync.service 2>/dev/null || true
+                ;;
+              undo)
+                h "putting the rules back"
+                for s in $SPECS; do ufw allow "$s" 2>&1 | sed "s|^|  $s: |"; done
+                h "turning stockviz-sync.timer back on"
+                systemctl enable --now stockviz-sync.timer 2>&1 | sed 's/^/  /'
+                ;;
+            esac
+
+            h "after"
+            if ! has_rule 22/tcp; then
+              echo "::error::22/tcp is missing; adding it back now"; ufw allow 22/tcp
+            fi
+            for k in $KEEP; do has_rule "$k" && echo "kept: $k" || echo "::warning::$k is not in ufw's rules"; done
+            ufw status numbered | tail -n +4
+            echo "stockviz-sync.timer: $(timer_state)"
+          REMOTE
+          rc=$?
+          echo
+          echo "════ from outside (this runner) ════"
+          for p in 22 443 5432 8080; do
+            if timeout 6 bash -c "</dev/tcp/$VHOST/$p" 2>/dev/null; then echo "$p: open"; else echo "$p: closed or filtered"; fi
+          done
+          exit $rc

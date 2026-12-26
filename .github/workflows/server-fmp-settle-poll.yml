@@ -1,0 +1,123 @@
+name: Server FMP settle poll (read-only)
+
+# Measures when FMP's daily bar for an exchange stops changing after the close,
+# to size calendar.lateDailyRunOffsets (as done for Buenos Aires, Budapest and
+# Mexico on 2026-12-03). Polls FMP from the box (the worker's endpoint,
+# api/v3/historical-price-full, key from /opt/stockalert/.env, never printed)
+# every few minutes, logs each change of a ticker's bar for today, and ends with
+# the minutes after the close at which each bar last changed.
+# Read-only: no database access, nothing written on the box.
+# Scheduled once for Indonesia's session on Monday 2026-12-07 (the run time is
+# provisionally close + 360); the date guard makes the cron a no-op on any other
+# day. GitHub's hosted jobs stop at 6 h, so a window is at most ~340 minutes.
+
+on:
+  schedule:
+    - cron: "35 8 7 12 *"
+  workflow_dispatch:
+    inputs:
+      tickers:
+        description: "space-separated FMP symbols"
+        required: true
+        default: "BBCA.JK BBRI.JK BMRI.JK TLKM.JK ASII.JK BREN.JK AMRT.JK UNTR.JK INKP.JK MSIN.JK ARCI.JK KLBF.JK BBNI.JK JPFA.JK"
+      close_utc:
+        description: "the regular close, UTC HH:MM (minutes are counted from it)"
+        required: true
+        default: "08:50"
+      start_utc:
+        description: "first poll, UTC HH:MM (today)"
+        required: true
+        default: "08:45"
+      minutes:
+        description: "how long to poll (max ~340)"
+        required: true
+        default: "330"
+      interval:
+        description: "minutes between polls"
+        required: true
+        default: "5"
+
+permissions:
+  contents: read
+
+jobs:
+  poll:
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    steps:
+      - name: Poll over SSH
+        env:
+          SSHPASS: ${{ secrets.VULTR_SSH_PASSWORD }}
+          VHOST: ${{ vars.VULTR_HOST || '45.63.20.126' }}
+          VUSER: ${{ vars.VULTR_USER || 'root' }}
+          EVENT: ${{ github.event_name }}
+          ONLY_ON: "2026-12-07"
+          TICKERS: ${{ github.event.inputs.tickers || 'BBCA.JK BBRI.JK BMRI.JK TLKM.JK ASII.JK BREN.JK AMRT.JK UNTR.JK INKP.JK MSIN.JK ARCI.JK KLBF.JK BBNI.JK JPFA.JK' }}
+          CLOSE_UTC: ${{ github.event.inputs.close_utc || '08:50' }}
+          START_UTC: ${{ github.event.inputs.start_utc || '08:45' }}
+          MINUTES: ${{ github.event.inputs.minutes || '330' }}
+          INTERVAL: ${{ github.event.inputs.interval || '5' }}
+        run: |
+          if [ "$EVENT" = schedule ] && [ "$(date -u +%F)" != "$ONLY_ON" ]; then echo "scheduled for $ONLY_ON only; nothing to do"; exit 0; fi
+          if [ -z "$SSHPASS" ]; then echo "::error::VULTR_SSH_PASSWORD not set"; exit 1; fi
+          echo "$TICKERS" | grep -qE '^[A-Za-z0-9. ^-]+$' || { echo "::error::bad tickers"; exit 1; }
+          for v in "$CLOSE_UTC" "$START_UTC"; do echo "$v" | grep -qE '^[0-2][0-9]:[0-5][0-9]$' || { echo "::error::bad time $v"; exit 1; }; done
+          echo "$MINUTES$INTERVAL" | grep -qE '^[0-9]+$' || { echo "::error::bad minutes/interval"; exit 1; }
+          [ "$MINUTES" -le 345 ] || { echo "::error::minutes must be <= 345 (6 h job limit)"; exit 1; }
+          timeout 300 sudo apt-get update -qq && timeout 300 sudo apt-get install -y -qq sshpass
+          SSHOPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=30 -o ServerAliveInterval=30 -o ServerAliveCountMax=10"
+          timeout 21000 sshpass -e ssh $SSHOPTS "$VUSER@$VHOST" \
+            "TICKERS='$TICKERS' CLOSE_UTC=$CLOSE_UTC START_UTC=$START_UTC MINUTES=$MINUTES INTERVAL=$INTERVAL bash -s" <<'REMOTE'
+            set -uo pipefail
+            KEY=$(grep -E '^FMP_API_KEY=' /opt/stockalert/.env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d "\"' \r")
+            [ -n "$KEY" ] || { echo "::error::no FMP_API_KEY in /opt/stockalert/.env"; exit 1; }
+            DAY=$(date -u +%F)
+            start=$(date -u -d "$DAY $START_UTC" +%s); end=$(( start + MINUTES * 60 ))
+            now=$(date -u +%s)
+            if [ "$now" -lt "$start" ]; then echo "waiting until $START_UTC UTC"; sleep $(( start - now )); fi
+            echo "polling $DAY's bar every $INTERVAL min until $(date -u -d @$end +%H:%M) UTC; a line is printed when a ticker's bar changes"
+            echo "time | ticker | date open high low close volume"
+            declare -A PREV
+            LOG=""
+            while [ "$(date -u +%s)" -lt "$end" ]; do
+              t0=$(date -u +%s); hm=$(date -u +%H:%M); changed=0; errs=0
+              for t in $TICKERS; do
+                bar=$(curl -s --max-time 20 "https://financialmodelingprep.com/api/v3/historical-price-full/${t}?from=${DAY}&to=${DAY}&apikey=${KEY}" 2>/dev/null \
+                      | python3 -I -c 'import sys,json
+          try:
+              d=json.load(sys.stdin)
+              h=(d.get("historical") or []) if isinstance(d,dict) else []
+              b=h[0] if h else None
+              print(" ".join(str(b.get(k)) for k in ("date","open","high","low","close","volume")) if b else "none")
+          except Exception: print("ERR")' 2>/dev/null)
+                if [ -z "$bar" ] || [ "$bar" = ERR ]; then errs=$((errs + 1)); continue; fi
+                if [ "$bar" != "${PREV[$t]:-}" ]; then
+                  echo "$hm | $t | $bar"; LOG="$LOG$hm $t $bar"$'\n'; PREV[$t]="$bar"; changed=$((changed + 1))
+                fi
+              done
+              echo "$hm poll: $changed changed${errs:+, $errs errors}" | sed 's/, 0 errors//'
+              s=$(( INTERVAL * 60 - ($(date -u +%s) - t0) )); [ "$s" -gt 0 ] && sleep "$s"
+            done
+            echo
+            echo "════ summary: minutes after the $CLOSE_UTC UTC close at which each bar last changed ════"
+            printf '%s' "$LOG" | python3 -I -c 'import sys,statistics
+          day, close = sys.argv[1], sys.argv[2]
+          ch, cm = map(int, close.split(":"))
+          rows = {}
+          for line in sys.stdin:
+              p = line.split()
+              if len(p) < 3: continue
+              hm, t, rest = p[0], p[1], p[2:]
+              h, m = map(int, hm.split(":")); mins = (h * 60 + m) - (ch * 60 + cm)
+              r = rows.setdefault(t, {"first": None, "last": None, "n": 0, "bar": None})
+              if rest[0] == day:
+                  if r["first"] is None: r["first"] = mins
+                  r["last"] = mins; r["n"] += 1; r["bar"] = " ".join(rest[1:])
+          lasts = []
+          for t, r in sorted(rows.items()):
+              if r["first"] is None: print(f"{t}: no bar for {day}"); continue
+              first, last, n, bar = r["first"], r["last"], r["n"], r["bar"]
+              lasts.append(last)
+              print(f"{t}: appeared {first:+d}, last changed {last:+d} ({n} versions), final o h l c v = {bar}")
+          if lasts: print(f"settled by: median {statistics.median(lasts):+.0f}, max {max(lasts):+d} min after the close ({len(lasts)} tickers); a bar still changing at the last poll has not settled")' "$DAY" "$CLOSE_UTC"
+          REMOTE

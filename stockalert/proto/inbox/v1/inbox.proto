@@ -1,0 +1,400 @@
+syntax = "proto3";
+
+package stockalert.inbox.v1;
+
+option go_package = "stockalert/gen/go/inbox/v1;inboxv1";
+
+import "google/protobuf/timestamp.proto";
+
+// In-app alert channels (docs/IN_APP_ALERT_CHANNELS_PLAN.md). Triggered alerts
+// are stored next to the Discord send and routed into channels the user
+// manages here. Errors use gRPC status codes: INVALID_ARGUMENT for bad input,
+// NOT_FOUND for an unknown channel, ALREADY_EXISTS for a duplicate name.
+
+// ---------------------------------------------------------------------------
+// Channels
+// ---------------------------------------------------------------------------
+
+message InboxChannel {
+  string id = 1;                              // stable UUID; renaming keeps it
+  string name = 2;
+  string description = 3;
+  string category = 4;                        // sidebar group, user-defined
+  string color = 5;                           // accent shown in the sidebar
+  int32 position = 6;                         // order within the category
+  bool enabled = 7;                           // false: rules ignored, nothing delivered
+  bool muted = 8;                             // delivered and counted, but no toast/sound
+  google.protobuf.Timestamp created_at = 9;
+  google.protobuf.Timestamp updated_at = 10;
+  int32 unread_count = 11;                    // deliveries after the channel's read position
+  int32 rule_count = 12;                      // additive rules on the channel
+  int32 route_count = 13;                     // economy-routing cells pointing at it
+}
+
+message ListInboxChannelsRequest {}
+message ListInboxChannelsResponse {
+  repeated InboxChannel channels = 1;         // by category, then position
+  int32 all_unread_count = 2;                 // "All alerts" view
+  int32 starred_count = 3;                    // the "Starred" view
+}
+
+message CreateInboxChannelRequest {
+  string name = 1;
+  string description = 2;
+  string category = 3;
+  string color = 4;
+  optional bool enabled = 5;                  // default true
+}
+message CreateInboxChannelResponse {
+  InboxChannel channel = 1;
+}
+
+message UpdateInboxChannelRequest {
+  string id = 1;
+  optional string name = 2;                   // rename
+  optional string description = 3;
+  optional string category = 4;
+  optional string color = 5;
+  optional bool enabled = 6;
+  optional bool muted = 7;
+}
+message UpdateInboxChannelResponse {
+  InboxChannel channel = 1;
+}
+
+message DeleteInboxChannelRequest {
+  string id = 1;
+}
+message DeleteInboxChannelResponse {}
+
+message ChannelPlacement {
+  string id = 1;
+  string category = 2;
+  int32 position = 3;
+}
+message ReorderInboxChannelsRequest {
+  repeated ChannelPlacement placements = 1;   // channels not listed keep their place
+}
+message ReorderInboxChannelsResponse {}
+
+// ---------------------------------------------------------------------------
+// Economy routing (exclusive): one channel per route key and timeframe
+// ---------------------------------------------------------------------------
+
+message RouteCell {
+  string route_key = 1;                       // an RBICS economy, or ETFs | Pairs | General
+  string timeframe = 2;                       // hourly | daily | weekly | monthly
+  string channel_id = 3;
+}
+
+message GetRouteMatrixRequest {}
+message GetRouteMatrixResponse {
+  repeated string route_keys = 1;             // economies, then ETFs, Pairs, General
+  repeated string timeframes = 2;
+  repeated RouteCell routes = 3;              // assigned cells only
+}
+
+message SetRouteRequest {
+  string route_key = 1;
+  string timeframe = 2;
+  string channel_id = 3;                      // empty clears the cell
+}
+message SetRouteResponse {}
+
+message CopyRoutesRequest {
+  string from_timeframe = 1;
+  string to_timeframe = 2;                    // its column is replaced
+}
+message CopyRoutesResponse {
+  int32 copied = 1;
+}
+
+// ---------------------------------------------------------------------------
+// Additive rules
+// ---------------------------------------------------------------------------
+
+enum RuleKind {
+  RULE_KIND_UNSPECIFIED = 0;
+  RULE_KIND_CONDITION = 1;                    // value: a condition, or price_level / multi_timeframe
+  RULE_KIND_TICKER = 2;                       // value: a ticker
+  RULE_KIND_PAIR = 3;                         // value: "T1/T2", order-insensitive
+  RULE_KIND_PORTFOLIO = 4;                    // value: a portfolio id
+  RULE_KIND_ALL = 5;                          // every alert; value empty
+  // Worker status events (job started/complete/skipped/failed, worker
+  // online/stopped); value: the lowest level shown, info | warning | error.
+  RULE_KIND_SYSTEM = 6;
+  // viz's nightly screens; value: one saved screen's id, or empty for every
+  // screen. Their results have no timeframe, so the rule's timeframes are ignored.
+  RULE_KIND_SCREEN = 7;
+}
+
+message ChannelRule {
+  string channel_id = 1;                      // set in responses; ignored in SetChannelRules
+  RuleKind kind = 2;
+  string value = 3;
+  repeated string timeframes = 4;             // empty = every timeframe
+}
+
+message ListChannelRulesRequest {
+  string channel_id = 1;                      // empty = every channel's rules
+}
+message ListChannelRulesResponse {
+  repeated ChannelRule rules = 1;
+}
+
+message SetChannelRulesRequest {
+  string channel_id = 1;
+  repeated ChannelRule rules = 2;
+  // Only the channel's rules of these kinds are replaced, so one tab of the
+  // management page can save without touching the others. Empty = all kinds.
+  repeated RuleKind replace_kinds = 3;
+}
+message SetChannelRulesResponse {
+  repeated ChannelRule rules = 1;             // the channel's rules after the change, normalized
+}
+
+// ---------------------------------------------------------------------------
+// Feed
+// ---------------------------------------------------------------------------
+
+message InboxReading {
+  string op = 1;
+  optional double left = 2;                   // unset when it couldn't be computed
+  optional double right = 3;
+  bool left_literal = 4;
+  bool right_literal = 5;
+}
+
+message InboxCondition {
+  string text = 1;
+  string timeframe = 2;                       // a mixed-timeframe group's timeframe; empty = the alert's
+  bool met = 3;
+  string values_text = 4;                     // as the Discord embed shows them, e.g. "**75.10** vs **73.19** (+2.6%)"
+  repeated InboxReading readings = 5;
+}
+
+// A worker status event (source "system"), shown in channels with a system rule.
+message InboxSystemEvent {
+  string kind = 1;                            // job_started | job_complete | job_skipped | job_error | worker_online | worker_stopped
+  string level = 2;                           // info | warning | error
+  string title = 3;                           // e.g. "NYSE daily check complete"
+  repeated string lines = 4;                  // details, one per line
+}
+
+// One name a nightly screen found.
+message InboxScreenHit {
+  string subject = 1;                         // viz's ticker, or "A/B" for a pair
+  string label = 2;                           // e.g. "▲ slope flip · EMA 50"
+  int32 direction = 3;                        // 1 bullish, -1 bearish, 0 neutral
+  string date = 4;                            // the event's date (yyyy-mm-dd), if the screen has one
+  string detail = 5;                          // one line of supporting numbers
+}
+
+// What one of viz's nightly screens newly found in one run (source "screen"):
+// one notification per screen and run, however many names.
+message InboxScreenResult {
+  int64 screen_id = 1;                        // the saved screen, in viz's database
+  int64 run_id = 2;                           // its run there
+  string name = 3;                            // the name it was saved under
+  string kind = 4;                            // the page it's from, e.g. "MA Slope"
+  string route = 5;                           // that page in viz, e.g. "/ma-slope"
+  int32 new_count = 6;                        // every new name, also those past the hits listed
+  repeated InboxScreenHit hits = 7;           // the first of them
+  repeated string subjects = 8;               // every new name, for the Inbox's ticker search
+  google.protobuf.Timestamp ran_at = 9;       // the run, which can be before the notification
+  string data_date = 10;                      // last day of data it read (yyyy-mm-dd)
+}
+
+message InboxNotification {
+  int64 id = 1;
+  google.protobuf.Timestamp created_at = 2;
+  string source = 3;                          // scheduler | manual_eval | test | system | screen
+  string alert_id = 4;
+  string alert_name = 5;
+  string ticker = 6;
+  string pair = 7;                            // "T1/T2" for a ratio alert
+  string stock_name = 8;
+  string timeframe = 9;                       // hourly | daily | weekly | monthly
+  string exchange = 10;
+  string economy = 11;
+  string isin = 12;
+  repeated InboxCondition conditions = 13;
+  repeated string channel_ids = 14;           // channels it landed in
+  InboxSystemEvent system = 15;               // set when source is "system"
+  bool starred = 16;
+  InboxScreenResult screen = 17;              // set when source is "screen"
+}
+
+message ListNotificationsRequest {
+  string channel_id = 1;                      // empty = all alerts
+  int64 before_id = 2;                        // only older than this id; 0 = newest
+  int32 limit = 3;                            // default 50, max 200
+  repeated string timeframes = 4;             // empty = every timeframe
+  string ticker = 5;                          // case-insensitive substring of the ticker or pair, or of a name a screen found
+  // Only starred notifications, from every channel; channel_id must be empty.
+  bool starred = 6;
+}
+message ListNotificationsResponse {
+  repeated InboxNotification notifications = 1;
+  int64 next_before_id = 2;                   // pass as before_id for the next page; 0 = no more
+  // The view's read position when the page was read: notifications with a
+  // larger id are unread. Lets the UI draw a "new since you last looked" line.
+  int64 last_read_id = 3;
+}
+
+// One view's notifications newer than a read position, counted by timeframe:
+// the numbers on the Inbox's timeframe filter. The Inbox passes the view's read
+// position from when it opened (it marks the view read on opening), so alerts
+// that were unread then keep counting while it stays open.
+message CountByTimeframeRequest {
+  string channel_id = 1;                      // empty = all alerts (no worker status events)
+  int64 after_id = 2;                         // count notifications with a larger id
+}
+message CountByTimeframeResponse {
+  map<string, int32> counts = 1;              // timeframe ("hourly", "daily", ...) -> count; absent = 0
+  int64 newest_id = 2;                        // the newest notification counted; after_id when none
+}
+
+message GetUnreadCountsRequest {}
+message GetUnreadCountsResponse {
+  map<string, int32> channel_unread = 1;      // channel id -> unread
+  int32 all_unread = 2;
+}
+
+message MarkReadRequest {
+  string scope = 1;                           // a channel id, or "all"
+  int64 up_to_id = 2;                         // 0 = everything so far; never moves backwards
+}
+message MarkReadResponse {}
+
+// Starred notifications are listed in the Starred view and kept past retention.
+message StarNotificationRequest {
+  int64 id = 1;
+  bool starred = 2;                           // false unstars
+}
+message StarNotificationResponse {}
+
+// viz posts what a nightly screen newly found. It's stored once per key, so a
+// retry after an unclear failure can't post it twice, and goes to the channels
+// with a "screen" rule for it, plus "All alerts". Never to Discord.
+message PostScreenResultRequest {
+  string key = 1;                             // names this result, e.g. "screen:3:512:2026-12-11T22:47:03.120Z"
+  InboxScreenResult result = 2;
+}
+message PostScreenResultResponse {
+  int64 notification_id = 1;
+  bool already_posted = 2;                    // the key was stored before; nothing was added
+}
+
+// ---------------------------------------------------------------------------
+// Live
+// ---------------------------------------------------------------------------
+
+message StreamNotificationsRequest {
+  // Notifications with a larger id are sent first (the reconnect backfill, at
+  // most 200), then live ones as they're stored. 0 = live only, from now.
+  int64 after_id = 1;
+}
+
+// The stream's position: every notification up to latest_id has been sent, or
+// came before after_id. Sent once the backfill is done, then every 20 s, which
+// also keeps proxies from closing a quiet stream.
+message InboxHeartbeat {
+  int64 latest_id = 1;
+  // More than the backfill limit was missed: refetch the feed rather than
+  // relying on the stream for what came before latest_id.
+  bool resync = 2;
+}
+
+message StreamNotificationsResponse {
+  oneof event {
+    InboxNotification notification = 1;
+    InboxHeartbeat heartbeat = 2;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Tools
+// ---------------------------------------------------------------------------
+
+message PreviewRoutingRequest {
+  string ticker = 1;
+  string timeframe = 2;
+  repeated string conditions = 3;             // optional, for condition rules
+  string pair = 4;                            // "T1/T2" to preview a ratio alert
+}
+message RoutingMatch {
+  string channel_id = 1;
+  string channel_name = 2;
+  repeated string reasons = 3;                // every reason, e.g. "route: Technology (daily)", "ticker: AAPL"
+}
+message PreviewRoutingResponse {
+  string economy = 1;
+  bool is_etf = 2;
+  string route_key = 3;                       // economy-routing key used; empty = none
+  repeated RoutingMatch matches = 4;
+}
+
+message SendTestNotificationRequest {
+  string channel_id = 1;
+}
+message SendTestNotificationResponse {
+  int64 notification_id = 1;
+}
+
+message ImportFromDiscordRequest {
+  bool dry_run = 1;                           // report what would be created, change nothing
+  bool split_by_timeframe = 2;                // one channel per economy and timeframe, like Discord
+}
+message ImportedChannel {
+  string name = 1;
+  string category = 2;
+  string source = 3;                          // economy | custom | ticker | portfolio
+  repeated RouteCell routes = 4;              // channel_id empty in a dry run
+  repeated ChannelRule rules = 5;
+  bool enabled = 6;
+  bool skipped = 7;
+  string skip_reason = 8;
+  string channel_id = 9;                      // set when created
+}
+// In a dry run, created and routes_set count what the import would do.
+message ImportFromDiscordResponse {
+  repeated ImportedChannel channels = 1;      // every candidate, skipped ones included
+  int32 created = 2;
+  int32 skipped = 3;
+  int32 routes_set = 4;                       // cells assigned (existing cells are never overwritten)
+}
+
+service InboxService {
+  // Channels
+  rpc ListInboxChannels(ListInboxChannelsRequest) returns (ListInboxChannelsResponse);
+  rpc CreateInboxChannel(CreateInboxChannelRequest) returns (CreateInboxChannelResponse);
+  rpc UpdateInboxChannel(UpdateInboxChannelRequest) returns (UpdateInboxChannelResponse);
+  rpc DeleteInboxChannel(DeleteInboxChannelRequest) returns (DeleteInboxChannelResponse);
+  rpc ReorderInboxChannels(ReorderInboxChannelsRequest) returns (ReorderInboxChannelsResponse);
+
+  // Economy routing
+  rpc GetRouteMatrix(GetRouteMatrixRequest) returns (GetRouteMatrixResponse);
+  rpc SetRoute(SetRouteRequest) returns (SetRouteResponse);
+  rpc CopyRoutes(CopyRoutesRequest) returns (CopyRoutesResponse);
+
+  // Additive rules
+  rpc ListChannelRules(ListChannelRulesRequest) returns (ListChannelRulesResponse);
+  rpc SetChannelRules(SetChannelRulesRequest) returns (SetChannelRulesResponse);
+
+  // Feed
+  rpc ListNotifications(ListNotificationsRequest) returns (ListNotificationsResponse);
+  rpc GetUnreadCounts(GetUnreadCountsRequest) returns (GetUnreadCountsResponse);
+  rpc CountByTimeframe(CountByTimeframeRequest) returns (CountByTimeframeResponse);
+  rpc MarkRead(MarkReadRequest) returns (MarkReadResponse);
+  rpc StarNotification(StarNotificationRequest) returns (StarNotificationResponse);
+  rpc PostScreenResult(PostScreenResultRequest) returns (PostScreenResultResponse);
+
+  // Live: stays open, so Envoy routes it without the 30 s timeout.
+  rpc StreamNotifications(StreamNotificationsRequest) returns (stream StreamNotificationsResponse);
+
+  // Tools
+  rpc PreviewRouting(PreviewRoutingRequest) returns (PreviewRoutingResponse);
+  rpc SendTestNotification(SendTestNotificationRequest) returns (SendTestNotificationResponse);
+  rpc ImportFromDiscord(ImportFromDiscordRequest) returns (ImportFromDiscordResponse);
+}
