@@ -39,6 +39,7 @@ import { groupRows } from "./perfGroup";
 import { ADV_WINDOW, ADV_WINDOWS, capacityOf, capacityRowClass, sanitizeConfig, tierThresholds } from "@/lib/liquidityCapacity";
 import { buildLiquidityPairs, PAIR_LEVELS, pairOptsOf, sanitizePairCfg, type PairLeg } from "@/lib/liquidityPairs";
 import { computeClassTaxonomy } from "@/lib/classTaxonomy";
+import { revisionCellKey, revisionsByCell, type Revision } from "@/lib/fundamentalRevisions";
 import { ABOVE_LINE, BELOW_LINE, bandHalfWidth, confBandOf, fitLabel, groupFitLabel, groupFitsOf, loessOf, outliersOf, overallFitOf, REGRESSION_LEVEL_OPTIONS, residualsOf, transformPoints } from "@/lib/scatterFit";
 import { sensIsOne, sensLuck, sensThin, sensValue, validateVerdict } from "@/lib/regimeChecks";
 import { Timeframe } from "../stockAlerts/gen/price/v1/price";
@@ -828,6 +829,7 @@ export function siteReadTools(k: Kit): void {
     description: [
       "A name's reported fundamentals from the fundamentals workbook the site holds: its own rows (each company's sheet is its own, so row names differ by name), by fiscal quarter (Q) or fiscal year (FY), with each period's end and report date.",
       "Without `filter` or `rows`: the row names by category with their units, to pick from. With `filter` (part of a row or category name) or `rows` (exact names): their values over the newest `periods`.",
+      "`revisions` adds the cells a later upload overwrote.",
     ].join(" "),
     inputSchema: {
       ticker: z.string().min(1).max(40),
@@ -835,9 +837,10 @@ export function siteReadTools(k: Kit): void {
       rows: z.array(z.string().min(1).max(160)).max(40).optional(),
       cadence: z.enum(["Q", "FY"]).default("Q"),
       periods: z.number().int().min(1).max(60).default(8),
+      revisions: z.boolean().default(false).describe("the cells a later upload overwrote, as the Data Explorer's Revisions toggle underlines them: with the row names, how many the name has and on which rows; with values, each shown cell's revisions (a cell revised twice lists both, oldest first), its old and new value, the upload's time and workbook"),
     },
     annotations: { ...READ_ONLY, title: "Fundamentals" },
-  }, (async ({ ticker, filter, rows, cadence, periods }: { ticker: string; filter?: string; rows?: string[]; cadence: "Q" | "FY"; periods: number }) => {
+  }, (async ({ ticker, filter, rows, cadence, periods, revisions }: { ticker: string; filter?: string; rows?: string[]; cadence: "Q" | "FY"; periods: number; revisions: boolean }) => {
     const t = tickersOf([ticker], 1)[0];
     const table = need(await api.get(`/api/fundamentals/${seg(t)}`), t) as {
       fiscalYearEndMonth: number; order?: string[]; periods: Record<string, { label: string; end: string; reported: string | null }[]>;
@@ -849,18 +852,27 @@ export function siteReadTools(k: Kit): void {
     const pick = rows?.length ? all.filter((r) => rows.some((w) => same(w, r)))
       : q ? all.filter((r) => [r, meta(r)?.category, meta(r)?.subcategory].some((f) => (f ?? "").toLowerCase().includes(q)))
       : all.length <= 25 ? all : null;
+    // The cells a later upload overwrote (GET /api/fundamentals/:ticker/revisions), by cell as the table finds them.
+    const revs = revisions ? ((need(await api.get(`/api/fundamentals/${seg(t)}/revisions`), `${t}'s revisions`)?.revisions ?? []) as Revision[]) : null;
     if (!pick) {
       const by: Record<string, { row: string; unit: string }[]> = {};
       for (const r of all) (by[meta(r)?.category || "Other"] ??= []).push({ row: r, unit: meta(r)?.unitLabel || meta(r)?.unit || "" });
-      return { ticker: t, fiscal_year_ends_month: table.fiscalYearEndMonth, rows: all.length, by_category: by, note: "give `filter` or `rows` for the values" };
+      const perRow: Record<string, number> = {};
+      for (const r of revs ?? []) perRow[r.row] = (perRow[r.row] ?? 0) + 1;
+      return { ticker: t, fiscal_year_ends_month: table.fiscalYearEndMonth, rows: all.length, by_category: by, ...(revs ? { revisions: { total: revs.length, by_row: perRow } } : {}), note: "give `filter` or `rows` for the values" };
     }
     if (!pick.length) throw new Error(`${t} has no fundamentals row matching ${rows?.length ? rows.join(", ") : `"${filter}"`}: ask without a filter for its row names`);
     const ps = table.periods?.[cadence] ?? [], from = Math.max(0, ps.length - periods);
+    const byCell = revs ? revisionsByCell(revs) : null;
+    const shownRevs = byCell ? pick.flatMap((r) => ps.slice(from).flatMap((p) => (byCell.get(revisionCellKey(r, cadence, p.end)) ?? []).map((rv) => ({
+      row: r, period: p.label, end: p.end, old: round(rv.old, 9), new: round(rv.new, 9), uploaded_at: rv.uploadedAt, workbook: rv.workbook,
+    })))) : null;
     return {
       ticker: t, cadence, fiscal_year_ends_month: table.fiscalYearEndMonth,
       periods: ps.slice(from).map((p) => ({ label: p.label, end: p.end, reported: p.reported })),
       rows: Object.fromEntries(pick.map((r) => [r, { unit: meta(r)?.unitLabel || meta(r)?.unit || "", category: meta(r)?.category || undefined, values: (table.values[r]?.[cadence] ?? []).slice(from).map((x) => round(x, 9)) }])),
       ...(rows?.length && pick.length < rows.length ? { not_found: rows.filter((w) => !pick.some((r) => same(w, r))) } : {}),
+      ...(shownRevs ? { revisions: { all_cells: revs!.length, shown: shownRevs } } : {}),
     };
   }));
 

@@ -93,7 +93,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `earnings_calendar` | `/api/earnings-calendar` | upcoming report dates, bmo or amc, the EPS estimate, confirmed or projected |
 | `earnings_history` | `/api/earnings-history/:symbol` | past prints: EPS and revenue, reported and estimated; the next scheduled report |
 | `dividends` | `/api/dividend-history/:symbol` | ex-dividend dates, amounts and how often |
-| `fundamentals` | `/api/fundamentals/:ticker` | a name's own fundamentals rows, then their values by fiscal quarter or year |
+| `fundamentals` | `/api/fundamentals/:ticker`, `/api/fundamentals/:ticker/revisions` | a name's own fundamentals rows, then their values by fiscal quarter or year; with `revisions`, the cells a later upload overwrote |
 | `short_interest` | `/api/batch-trailing`, `/api/finra-si` | the workbook's short-interest series now, a month earlier and against their history |
 | `book` | `/api/prefs/reit-viz:book` | the Long/Short Book: each side's names, sizes, notes and dates added |
 | `saved_lists` | `/api/lists?symbols=0`, `/api/lists/alert-status`, `portfolio-actions.listPortfolios` | the saved lists with their names, pairs and Discord switch, and the alert app's portfolios not imported yet (never a webhook) |

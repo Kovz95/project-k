@@ -643,7 +643,7 @@
   "POST /api/formula": {"is": "tool", "tools": ["formula_series"]},
   "GET /api/fundamentals/:ticker": {"is": "tool", "tools": ["fundamentals"]},
   "GET /api/fundamentals/:ticker.xlsx": {"is": "none", "why": "a file download"},
-  "GET /api/fundamentals/:ticker/revisions": {"is": "raw", "step": "C"},
+  "GET /api/fundamentals/:ticker/revisions": {"is": "tool", "tools": ["fundamentals"]},
   "GET /api/fundamentals/concepts": {"is": "raw"},
   "PUT /api/fundamentals/concepts": {"is": "off", "why": "data set-up: which reported line is which concept"},
   "GET /api/fundamentals/health": {"is": "raw"},
