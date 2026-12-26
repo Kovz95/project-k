@@ -337,8 +337,8 @@ They are the connector's (`mcp-connector.md`) and they are why the numbers can b
 1. **Step 0**, the inventory and its test. Done.
 2. **A1**, `save_chart` and its two companions. Done (the chart; §4 says what of A1 is left).
 3. **B2 with the next page**: the generic research tools, starting with ROC. Done.
-4. **B1**, the other optimizers, in the order step 0 gives (by use). Under way: ROC, Slow Stochastic, TVA, Dual
-   MA, HARSI, Z-Score, Momentum, Combo, MA Slope and Range are done (the table in §4 says what each of the rest needs).
+4. **B1**, the other optimizers, in the order step 0 gives (by use). Done (2026-12-26): all sixteen Research
+   pages with an Optimize run through `research_optimize` (the table in §4 says what each run leaves for B5).
 5. **B4 and A3** together, page by page: Screen, and saving it as a nightly screen.
 6. **B3**, Evaluate on the pages `condition_history` can't answer.
 7. **B5**, widening.
