@@ -497,6 +497,10 @@ With `viz:write`:
   (all nine columns, seven, three, and seven with every history), 3,888 sorts and 16 validations: the same each time.
   - It runs on each ranking's defaults (the page's "defaults" settings mode): the pages' saved settings live in the
     browser. 8 names or more, as on the page; none is the whole workbook.
+  - The group is built as the page builds it (`matrixNames`): the workbook less the hidden names
+    (`fetchWorkbookTickers`), each with its classification, and a name off the workbook with its Global Universe
+    row's (matched by ticker, FactSet code or price symbol, as a basket's outsiders are). The classification is the
+    seasonal column's peers.
   - The answer: each column (what ranks high, how many readings, its own validate t), the rows in the page's order
     with each column's percentile, rank and reading, and Validate's rank correlations and top-minus-bottom returns
     with the page's warning about many tests.

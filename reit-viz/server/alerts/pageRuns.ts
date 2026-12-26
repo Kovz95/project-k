@@ -831,8 +831,32 @@ const priceAction: ResearchRun = async (spec) => {
 // defaults: its "defaults" settings mode, since the pages' saved settings live in the browser), Agreement and Split,
 // in the page's order, and its Validate if asked. The page's own code: lib/rankMatrixTable over lib/rankMatrixRun.
 const RM_LEVELS = ["subindustry", "industry", "industryGroup", "subsector", "sector"];
+/** The group as the page builds it (pages/RankMatrix.tsx's names): the workbook's names without the hidden ones
+ *  (fetchWorkbookTickers, all of them when nothing is asked), each with its classification, and a name off the
+ *  workbook with its Global Universe row's (a basket's outsiders, lib/groupScope's basketOutsiderRows: matched by
+ *  ticker, FactSet code or price symbol, delisted rows included). The classification is the seasonal column's peers
+ *  and the Pairs tab's sub-industry. */
+export async function matrixNames(asked: string[]): Promise<import("@/lib/rankMatrixRun").RMName[]> {
+  const [{ fetchWorkbookTickers }, GU, { priceSymbolOf }] = await Promise.all([import("@/lib/fetchWorkbookTickers"), import("@/lib/globalUniverse"), import("@shared/priceSymbol")]);
+  const meta = await fetchWorkbookTickers();
+  const byT = new Map(meta.map((m) => [m.ticker.toUpperCase(), m as Record<string, unknown>]));
+  const tickers = asked.length ? asked : meta.map((m) => m.ticker);
+  const gu = new Map<string, Record<string, unknown>>();
+  if (tickers.some((t) => !byT.has(t.toUpperCase()))) {
+    // Where the Global Universe can't be read the page has no rows for them either (useGlobalUniverse's error).
+    const [all, effective] = await Promise.all([GU.loadGlobalRecords(), GU.loadEffectiveGlobalRecords()]).catch(() => [[], []] as const);
+    for (const r of [...effective, ...all.filter(GU.isDelistedGlobal)]) {
+      for (const k of [r.ticker, r.fdsTicker, priceSymbolOf(r as any)]) if (k) gu.set(String(k).toUpperCase(), r as unknown as Record<string, unknown>);
+    }
+  }
+  return tickers.map((t) => {
+    const m = byT.get(t.toUpperCase()), r = m ?? gu.get(t.toUpperCase());
+    const levels = Object.fromEntries(RM_LEVELS.map((k) => [k, String(r?.[k] ?? "")]));
+    return { ticker: m ? String(m.ticker) : t, inWorkbook: !!m, group: levels.subindustry || levels.industry, levels };
+  });
+}
 const rankMatrix: ResearchRun = async (spec) => {
-  const [T, RR, RM, DS] = await Promise.all([import("@/lib/rankMatrixTable"), import("@/lib/rankMatrixRun"), import("@/lib/rankMatrix"), import("@/lib/dataService")]);
+  const [T, RR, RM] = await Promise.all([import("@/lib/rankMatrixTable"), import("@/lib/rankMatrixRun"), import("@/lib/rankMatrix")]);
   const keys = RM.RM_COLUMNS.map((c) => c.k);
   const want: import("@/lib/rankMatrix").RMColKey[] = Array.isArray(spec.columns) && spec.columns.length ? [...new Set<string>(spec.columns.map(String))] as any : keys;
   const bad = want.filter((k) => !keys.includes(k));
@@ -845,18 +869,9 @@ const rankMatrix: ResearchRun = async (spec) => {
   if (!SORTS.includes(sortK)) throw new Error(`sort is one of ${SORTS.join(", ")}`);
   if (spec.dir != null && spec.dir !== "asc" && spec.dir !== "desc") throw new Error(`dir is asc or desc`);
 
-  // The group as the page builds it: each name with its classification (the seasonal column's peers); the whole
-  // workbook when nothing is asked.
-  const meta = await DS.getTickers();
-  const byT = new Map(meta.map((m) => [m.ticker.toUpperCase(), m as unknown as Record<string, unknown>]));
   const asked: string[] = [...new Set<string>([...(Array.isArray(spec.tickers) ? spec.tickers : []), ...(Array.isArray(spec.list?.tickers) ? spec.list.tickers : [])].map(upper).filter(Boolean))];
-  const tickers = asked.length ? asked : meta.map((m) => m.ticker);
-  if (tickers.length < 8) throw new Error(`Rank Matrix ranks 8 names or more (the page's rule): ${tickers.length} asked`);
-  const names = tickers.map((t) => {
-    const m = byT.get(t.toUpperCase());
-    const levels = Object.fromEntries(RM_LEVELS.map((k) => [k, String(m?.[k] ?? "")]));
-    return { ticker: m ? String(m.ticker) : t, inWorkbook: !!m, group: levels.subindustry || levels.industry, levels };
-  });
+  const names = await matrixNames(asked);
+  if (names.length < 8) throw new Error(`Rank Matrix ranks 8 names or more (the page's rule): ${names.length} asked`);
   const S = RR.resolveSettings(false);
   const cols: Partial<Record<import("@/lib/rankMatrix").RMColKey, import("@/lib/rankMatrix").RMColumn>> = {};
   const failed: Partial<Record<string, string>> = {};

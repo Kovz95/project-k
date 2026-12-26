@@ -50,6 +50,9 @@ g.fetch = async (u: any, init?: RequestInit) => {
   asked.push(p);
   if (init?.method && init.method !== "GET" && !READ_POSTS.has(p)) writes.push(`${init.method} ${p}`);
   if (p === "/api/classification-overrides") return json({ overrides: {} });
+  // Workbook names hidden on the server, and the Global Universe's rows for names off the workbook (Rank Matrix).
+  if (p === "/api/excluded-tickers/workbook") return json({ tickers: hiddenWb });
+  if (p === "/api/global-universe/live") return json({ basis: "live", records: [{ ticker: "OFF1 GR", fdsTicker: "OFF1", subindustry: "Office", industry: "Office REITs", sector: "REIT" }, { ticker: "OFF2", subindustry: "Retail", sector: "REIT", listed: false }] });
   if (p === "/api/dates") return json(axis);
   if (p === "/api/data/status") return json({ lastDate: axis.at(-1) });
   if (p === "/api/tickers") return json(Object.keys(series).map((ticker) => ({ ticker, name: ticker, sector: "REIT", subsector: SUBSECTOR[ticker] })));
@@ -675,6 +678,20 @@ test("research-price-action: a group in the page's order, a pair, a set of pairs
 });
 
 const RM_NAMES = [...Object.keys(series), "OFF1", "OFF2"];
+let hiddenWb: string[] = [];
+test("research-rank-matrix: the group as the page builds it (hidden names out, names off the workbook classified by the Global Universe)", async () => {
+  const { matrixNames, PAGE_RUNS } = await import("../server/alerts/pageRuns");
+  const got = await matrixNames(["UP1", "OFF1", "OFF2", "NOPE"]);
+  assert.deepEqual(got.map((n) => [n.ticker, n.inWorkbook, n.group, n.levels.subsector, n.levels.industry]), [
+    ["UP1", true, "", "Office", ""], ["OFF1", false, "Office", "", "Office REITs"], ["OFF2", false, "Retail", "", ""], ["NOPE", false, "", "", ""],
+  ], "a workbook name its own classification; one off it its Global Universe row's, by FactSet code too, delisted rows included");
+  await assert.rejects(PAGE_RUNS["research-rank-matrix"]({}), /8 names or more \(the page's rule\): 7 asked/, "the whole workbook");
+  hiddenWb = ["FLAT"];
+  try {
+    assert.deepEqual((await matrixNames([])).map((n) => n.ticker), Object.keys(series).filter((t) => t !== "FLAT"), "a hidden name is out of the whole workbook, as on the page");
+    assert.equal((await matrixNames(["FLAT"]))[0].inWorkbook, false);
+  } finally { hiddenWb = []; }
+});
 test("research-rank-matrix: the page's Run, Agreement and order on its own code, and the page reads the same module", async () => {
   const page = fs.readFileSync("client/src/pages/RankMatrix.tsx", "utf8");
   assert.match(page, /from "@\/lib\/rankMatrixTable"/);
@@ -695,7 +712,9 @@ test("research-rank-matrix: the page's Run, Agreement and order on its own code,
   assert.deepEqual(out.sort, { by: "agreement", dir: "desc" });
   assert.deepEqual(out.no_prices, ["SHORT"], "a name with too few bars has no prices, as on the page");
   // The module's own Run, Agreement and order on the page's defaults.
-  const names = RM_NAMES.map((ticker) => ({ ticker, inWorkbook: !!series[ticker], group: series[ticker] ? SUBSECTOR[ticker] ?? "" : "", levels: Object.fromEntries(["subindustry", "industry", "industryGroup", "subsector", "sector"].map((k) => [k, series[ticker] ? (k === "sector" ? "REIT" : k === "subsector" ? SUBSECTOR[ticker] : "") : ""])) }));
+  const names = RM_NAMES.map((ticker) => series[ticker]
+    ? { ticker, inWorkbook: true, group: "", levels: { subindustry: "", industry: "", industryGroup: "", subsector: SUBSECTOR[ticker], sector: "REIT" } }
+    : { ticker, inWorkbook: false, group: ticker === "OFF2" ? "Retail" : "Office", levels: ticker === "OFF2" ? { subindustry: "Retail", industry: "", industryGroup: "", subsector: "", sector: "REIT" } : { subindustry: "Office", industry: "Office REITs", industryGroup: "", subsector: "", sector: "REIT" } });
   const cols: any = {};
   await T.runMatrixColumns(names, RR.resolveSettings(false), new Set(RM.RM_COLUMNS.map((c) => c.k)), { prog: () => {}, isCancelled: () => false, done: (k, c) => { cols[k] = c; }, failed: () => {}, prices: () => {} });
   const visible = RM.RM_COLUMNS.map((c) => c.k);
