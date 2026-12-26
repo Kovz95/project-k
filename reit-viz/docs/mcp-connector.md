@@ -77,7 +77,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `metric_history` | `/api/batch-trailing` | a metric through time, one value a month, week or day |
 | `price_bars` | `/api/chart-bars`, else `/api/ticker/:t/ohlc`; `/api/quotes/live` | daily, weekly or monthly bars as Charts draws them, the live quote, and the bar Charts draws apart while a market trades (`forming`) |
 | `chart_says` | `/api/abs-direction` | the "Chart says" reading |
-| `list_indicators` | `shared/indicatorCatalog.json` | the engine's functions |
+| `list_indicators` | `shared/indicatorCatalog.json`; `valuation-actions.getValuationKeys`, `getWorkbookValuations` | the engine's functions; with `valuation`, Add Alert's Valuation category: the workbook series a name (or a ratio's two legs, or any workbook name) holds, and each form's test |
 | `indicator_readings` | the bars above, then the engine | any engine expression's newest readings |
 | `api_get` | any `GET /api/…` | a page's data, whole or a part of it |
 | `pair_readings` | `scanner-actions.getIndicatorSeries` (ticker ÷ ticker2), `/api/batch-trailing` | each long ÷ short ratio: its moves, engine readings on it, and the pair's relative valuation |

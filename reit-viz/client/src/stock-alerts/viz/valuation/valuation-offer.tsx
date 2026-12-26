@@ -11,15 +11,14 @@ import type { ConditionParams } from "@/stock-alerts/app/alerts/add/_components/
 import { getValuationKeys, getWorkbookValuations } from "./valuation-actions";
 import {
   VALUATION_NOWHERE,
-  VALUATION_PAIRS,
-  VALUATION_RATIO_GROUP,
   VALUATION_YEARS,
+  nameValuationOffer,
   offerOnTimeframe,
-  pairValuationOffer,
   pickValuationKey,
   valuationLookback,
   valuationNeedsValue,
   valuationReadsOwnHistory,
+  workbookValuationOffer,
   type ValuationOffer,
 } from "./valuation-forms";
 
@@ -40,7 +39,6 @@ export function ValuationTimeframe({ timeframe, children }: { timeframe: string;
 export const useValuationOffer = (): ValuationOffer | null => React.useContext(OfferContext);
 
 const STALE_MS = 5 * 60_000;
-const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** Add Alert's: the series one alert symbol's workbook name holds, or for a ratio (symbol = its first leg, `ticker2`
  *  its second) the series both legs hold (V4). A list of names has none, nor has a ratio group. */
@@ -61,21 +59,10 @@ export function useNameValuationOffer(symbol: string, o: { ratio: boolean; ticke
     enabled: !!s && !!s2 && pair,
     staleTime: STALE_MS,
   });
-  return React.useMemo((): ValuationOffer => {
-    const tf = o.timeframe;
-    if (o.ratio) {
-      if (o.ratioGroup) return { keys: [], note: VALUATION_RATIO_GROUP, timeframe: tf };
-      if (!s || !s2) return { keys: [], note: "pick both tickers of the ratio first: valuations are the workbook's names", timeframe: tf };
-      if (q.isLoading || q2.isLoading) return { keys: [], loading: true, timeframe: tf };
-      if (q.error || !q.data || q2.error || !q2.data) return { keys: [], note: `couldn't find the legs' valuation series: ${errText(q.error ?? q2.error)}`, timeframe: tf };
-      return pairValuationOffer(q.data, q2.data, tf);
-    }
-    if (o.many) return { keys: [], note: "valuations are one workbook name's: pick a single ticker", timeframe: tf };
-    if (!s) return { keys: [], note: "pick a ticker first: valuations are the workbook's names", timeframe: tf };
-    if (q.isLoading) return { keys: [], loading: true, timeframe: tf };
-    if (q.error || !q.data) return { keys: [], note: `couldn't find this name's valuation series: ${errText(q.error)}`, timeframe: tf };
-    return offerOnTimeframe({ keys: q.data.keys, note: q.data.reason, timeframe: tf }, tf);
-  }, [s, s2, o.ratio, o.ratioGroup, o.many, o.timeframe, q.isLoading, q.error, q.data, q2.isLoading, q2.error, q2.data]);
+  return React.useMemo(
+    (): ValuationOffer => nameValuationOffer(s, s2, { ratio: o.ratio, ratioGroup: o.ratioGroup, many: o.many, timeframe: o.timeframe }, { isLoading: q.isLoading, error: q.error, data: q.data }, { isLoading: q2.isLoading, error: q2.error, data: q2.data }),
+    [s, s2, o.ratio, o.ratioGroup, o.many, o.timeframe, q.isLoading, q.error, q.data, q2.isLoading, q2.error, q2.data],
+  );
 }
 
 /** The Scanner's: every series any workbook name holds. A name without the one picked (in pairs mode, a pair whose
@@ -86,14 +73,10 @@ export function useWorkbookValuationOffer(o: { pairs: boolean; timeframe: string
     queryFn: () => getWorkbookValuations(),
     staleTime: STALE_MS,
   });
-  return React.useMemo((): ValuationOffer => {
-    const tf = o.timeframe;
-    if (q.isLoading) return { keys: [], loading: true, timeframe: tf };
-    if (q.error || !q.data) return { keys: [], note: `couldn't find the workbook's valuation series: ${errText(q.error)}`, timeframe: tf };
-    const d = q.data;
-    const note = d.reason ?? (o.pairs ? `the workbook's ${d.names} names; ${VALUATION_PAIRS}` : `the workbook's ${d.names} names: one without the series picked is listed as not checked`);
-    return offerOnTimeframe({ keys: d.keys, note, timeframe: tf }, tf);
-  }, [o.pairs, o.timeframe, q.isLoading, q.error, q.data]);
+  return React.useMemo(
+    (): ValuationOffer => workbookValuationOffer({ pairs: o.pairs, timeframe: o.timeframe }, { isLoading: q.isLoading, error: q.error, data: q.data }),
+    [o.pairs, o.timeframe, q.isLoading, q.error, q.data],
+  );
 }
 
 const numberOr = (v: string): number | undefined => (v.trim() === "" || !Number.isFinite(Number(v)) ? undefined : Number(v));
