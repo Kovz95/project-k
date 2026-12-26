@@ -634,7 +634,8 @@ function mountSite(app: express.Express) {
     if (t.includes("NOPE")) return void res.json({ closes: [], highs: [], lows: [], opens: [], volumes: [], priceDates: [], coverage: { ...cover([]), requested: 1, workbook: 0, unpriced: ["NOPE"] } });
     const priceDates = Array.from({ length: 300 }, (_, i) => new Date(Date.UTC(2026, 0, 1) + i * 86_400_000).toISOString().slice(0, 10));
     if (req.body.metric) return void res.json({ closes: priceDates.map((_, i) => 0.03 + i / 10000), priceDates, metric: req.body.metric });
-    res.json({ coverage: cover([]), closes: priceDates.map((_, i) => 100 + i), priceDates });
+    // The real route's shape: the index's candles as parallel arrays (the same bars /api/basket/ohlc answers as rows).
+    res.json({ coverage: cover([]), closes: priceDates.map((_, i) => 100 + i), opens: priceDates.map((_, i) => 99.5 + i), highs: priceDates.map((_, i) => 101 + i), lows: priceDates.map((_, i) => 99 + i), volumes: priceDates.map((_, i) => 1000.4 + i), priceDates });
   });
   app.post("/api/basket/weights", (req, res) => {
     note(req);
@@ -3183,6 +3184,7 @@ test("basket_index: a saved list as an index, with its own scheme, its weights a
   assert.deepEqual(b.coverage, { asked: 2, from_workbook: 1, from_price_store: 1 });
   assert.equal(b.in_own_history.pct > 99, true, "a series that only rose ends at its high");
   assert.deepEqual([b.history.every, b.history.dates[b.history.dates.length - 1], b.history.values.length], ["month", "2026-10-27", 10]);
+  assert.equal("candles" in b, false, "candles only when asked");
   // An earlier day reads the holdings as they stood then; names given are weighted equally.
   const then = (await call("basket_index", { tickers: ["aaa", "CCC"], as_of: "2026-06-30", every: "none" })).data;
   assert.deepEqual(site.asked[3].q, { basket: { tickers: ["AAA", "CCC"], weighting: "equal" }, asOf: "2026-06-30" });
@@ -3194,6 +3196,13 @@ test("basket_index: a saved list as an index, with its own scheme, its weights a
   assert.match((await call("basket_index", { list: "nope" })).error!, /no saved list named "nope" \(there are: .*Index Test/);
   assert.match((await call("basket_index", {})).error!, /a saved list's name or tickers, one of the two/);
   assert.match((await call("basket_index", { list: "Index Test", tickers: ["AAA"] })).error!, /one of the two/);
+  // Its last daily candles: the basket charts' own, read off the answer the index already came from (no other ask).
+  site.asked.length = 0;
+  const c = (await call("basket_index", { list: "Index Test", every: "none", candles: 2 })).data;
+  assert.deepEqual(c.candles, { dates: ["2026-10-26", "2026-10-27"], open: [397.5, 398.5], high: [399, 400], low: [397, 398], close: [398, 399], volume: [1298.4, 1299.4] });
+  assert.deepEqual(site.asked.map((x: { path: string }) => x.path), ["/api/basket/series", "/api/basket/weights"]);
+  assert.equal((await call("basket_index", { tickers: ["AAA"], every: "none", candles: 750 })).data.candles.dates.length, 300, "no more than the index has");
+  assert.match((await call("basket_index", { list: "Index Test", metric: "Dividend Yield", candles: 5 })).error!, /`candles` are the price index's: not with `metric`/);
   site.baskets.pop();
 });
 
