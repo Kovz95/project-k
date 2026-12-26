@@ -4,7 +4,7 @@
 // judge pipeline.
 import { loadServerPref } from "@/lib/serverPrefs";
 import type { BookSnap } from "@/lib/pairBook";
-import { DR_DEFAULTS, drScore, type DRPairNow, type TickerSeries } from "@/lib/dislocRank";
+import { DR_DEFAULTS, drScore, pairsHistory, pairsNow, type DRHistoryCall, type DRPairNow, type TickerSeries } from "@/lib/dislocRank";
 import { rankSeasonal, rankSeasonalMany, packBars, type SRInput } from "@/lib/seasonalRankRun";
 import { SR_DEFAULTS as SEASONAL_DEFAULTS } from "@shared/seasonalRank";
 import { loadPrintEvents } from "@/lib/earningsReaction";
@@ -39,7 +39,12 @@ const series = (px: Map<string, RMOhlc>): TickerSeries[] => [...px].map(([ticker
 
 export async function colDisloc(px: Map<string, RMOhlc>, pairs: Array<[string, string]>, onProgress: PMProgress, cancelled: () => boolean): Promise<PMColumn> {
   const res = await new Promise<Array<DRPairNow | null>>((resolve, reject) => {
-    const w = new Worker(new URL("../workers/dislocRank.worker.ts", import.meta.url), { type: "module" });
+    let w: Worker;
+    // No Web Workers (a server job runs this in a Node worker thread): the worker's own code inline.
+    try { w = new Worker(new URL("../workers/dislocRank.worker.ts", import.meta.url), { type: "module" }); } catch {
+      try { resolve(pairsNow(series(px), pairs, DR_DEFAULTS, (d, t) => onProgress("disloc", d, t))); } catch (e: any) { reject(e); }
+      return;
+    }
     const stop = setInterval(() => { if (cancelled()) { clearInterval(stop); w.terminate(); reject(new Error("cancelled")); } }, 500);
     w.onmessage = (e) => { const m = e.data; if (m.type === "progress") onProgress("disloc", m.done, m.total); else { clearInterval(stop); w.terminate(); if (m.type === "result") resolve(m.result); else reject(new Error(m.error)); } };
     w.onerror = (e) => { clearInterval(stop); w.terminate(); reject(new Error(e.message || "worker failed")); };
@@ -116,8 +121,12 @@ export async function colEarningsPairs(names: Array<{ ticker: string; inWorkbook
 // ── Validate-only histories ────────────────────────────────────────────────
 
 export async function histDisloc(px: Map<string, RMOhlc>, pairs: Array<[string, string]>, asOfs: string[], onProgress: PMProgress, cancelled: () => boolean): Promise<Map<string, Map<string, PMCall>>> {
-  const res = await new Promise<Array<Array<{ asOf: string; z: number; long: string; short: string; n: number; expected: number | null } | null> | null>>((resolve, reject) => {
-    const w = new Worker(new URL("../workers/dislocRank.worker.ts", import.meta.url), { type: "module" });
+  const res = await new Promise<Array<Array<DRHistoryCall | null> | null>>((resolve, reject) => {
+    let w: Worker;
+    try { w = new Worker(new URL("../workers/dislocRank.worker.ts", import.meta.url), { type: "module" }); } catch {
+      try { resolve(pairsHistory(series(px), pairs, asOfs, DR_DEFAULTS, (d, t) => onProgress("disloc", d, t))); } catch (e: any) { reject(e); }
+      return;
+    }
     const stop = setInterval(() => { if (cancelled()) { clearInterval(stop); w.terminate(); reject(new Error("cancelled")); } }, 500);
     w.onmessage = (e) => { const m = e.data; if (m.type === "progress") onProgress("disloc", m.done, m.total); else { clearInterval(stop); w.terminate(); if (m.type === "result") resolve(m.result); else reject(new Error(m.error)); } };
     w.onerror = (e) => { clearInterval(stop); w.terminate(); reject(new Error(e.message || "worker failed")); };

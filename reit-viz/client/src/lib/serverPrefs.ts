@@ -86,6 +86,12 @@ function postPref(key: string, value: any): Promise<any | undefined> {
  * localStorage has a value. Callers typically initialize state from
  * localStorage synchronously, then apply this promise's result if non-null.
  */
+/** A server thread running the client's code (server/alerts/browserStandIns.ts sets the flag) has no store of its
+ *  own to migrate: its localStorage is a stand-in that lives as long as the thread, so a copy kept from an earlier
+ *  read would be posted back by the one-time migration below once the server's value is gone (a deleted Pair Book
+ *  snapshot saved again by a connector's read). There a value the server no longer has is gone. */
+const onServerThread = (): boolean => (globalThis as any).__vizServerThread === true;
+
 export async function loadServerPref<T>(key: string): Promise<T | null> {
   const body = await prefRequest(`/${encodeURIComponent(modeScopedPrefKey(key))}`);
   const local = lsGet(key);
@@ -96,7 +102,7 @@ export async function loadServerPref<T>(key: string): Promise<T | null> {
     if (json !== null) lastSynced.set(key, json);
     return body.value as T;
   }
-  if (local !== null) {
+  if (local !== null && !onServerThread()) {
     void postPref(key, local); // one-time migration of existing local store
     return local as T;
   }

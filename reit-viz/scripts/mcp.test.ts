@@ -3126,6 +3126,37 @@ test("rank_matrix: Rank Matrix through a try, the page's settings, its refusals"
   await c.close();
 });
 
+test("rank_matrix_pairs: Rank Matrix's Pairs tab through a try, the tab's settings, its refusals", async () => {
+  const { tokens } = await connect(await login());
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "run_page", arguments: pageArgs("rank_matrix_pairs", args) }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 400, data: { pairs: 120, rows: [] } };
+  const D = { peers: "subindustry", book: "newest", minHave: 2, onlyConflict: false, sort: "consensus", dir: "desc", validate: false, top: 100 };
+  const out = (await call({})).data;
+  assert.deepEqual(site.tryPosts[0], { screenId: "research-rank-matrix-pairs", fresh: false, spec: D }, "nothing asked: the whole workbook on the tab's defaults");
+  assert.equal(out.pairs, 120);
+  await call({ tickers: ["a1", "b2", "a1"], peers: "any", book: "2026-12-20", min_have: 1, only_conflicts: true, sort: "disloc", dir: "asc", validate: true, top: 5 });
+  assert.deepEqual((site.tryPosts[1] as { spec: unknown }).spec, {
+    tickers: ["A1", "B2"], peers: "any", book: "2026-12-20", minHave: 1, onlyConflict: true, sort: "disloc", dir: "asc", validate: true, top: 5,
+  }, "a group and the tab's settings by name");
+  await call({ list: "my office", book: "none" });
+  assert.deepEqual((site.tryPosts[2] as { spec: { list: unknown; book: string } }).spec.list, { name: "My Office", tickers: ["AAA", "BBB"] });
+  const posts = site.tryPosts.length;
+  assert.match((await call({ tickers: ["A1", "B2"], list: "my office" })).error!, /one group/);
+  assert.match((await call({ tickers: ["A1"] })).error!, /tickers/);
+  assert.match((await call({ peers: "all" })).error!, /peers/);
+  assert.match((await call({ book: "latest" })).error!, /book/);
+  assert.match((await call({ min_have: 5 })).error!, /min_have/);
+  assert.match((await call({ sort: "chart" })).error!, /sort/);
+  assert.equal(site.tryPosts.length, posts, "nothing refused reaches the worker");
+  await c.close();
+});
+
 test("page_runs and run_page: one set for the pages outside Research, each run's settings read off its own schema", async () => {
   const { tokens } = await connect(await login());
   const c = new Client({ name: "test", version: "1" });
@@ -3135,7 +3166,7 @@ test("page_runs and run_page: one set for the pages outside Research, each run's
     return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
   };
   const list = (await json("page_runs", {})).data;
-  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups", "setups_screen", "sigma_snapshot", "price_action", "rank_matrix"]);
+  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups", "setups_screen", "sigma_snapshot", "price_action", "rank_matrix", "rank_matrix_pairs"]);
   assert.deepEqual(list.runs[0], { run: "pair_rank", page: "Pair Rank", at: "/pair-rank", does: PAGE_TOOLS[0].does });
   // A run's settings: their limits, choices and defaults are the schema's, which holds the page's.
   const pr = (await json("page_runs", { run: "PAIR_RANK" })).data;
@@ -3162,6 +3193,9 @@ test("page_runs and run_page: one set for the pages outside Research, each run's
   const rm = (await json("page_runs", { run: "rank_matrix" })).data;
   assert.deepEqual(rm.settings.columns.of.choices, ["strength", "earnings", "pca", "seasonal", "analogs", "signal", "regime", "level", "harsi"], "the page's columns, in its order");
   assert.deepEqual(rm.settings.min_have, { type: "whole number", min: 1, max: 9, default: 3, what: "counted columns a name needs for Agreement" });
+  const rmp = (await json("page_runs", { run: "rank_matrix_pairs" })).data;
+  assert.deepEqual(rmp.settings.sort.choices, ["consensus", "split", "pair", "book", "disloc", "seasonal", "earnings"], "the tab's sorts but its chart column");
+  assert.deepEqual(rmp.settings.peers, { type: "choice", choices: ["subindustry", "any"], default: "subindustry", what: "pairs of one sub-industry, or any two names" });
   assert.match((await json("page_runs", { run: "nope" })).error!, /no run "nope": one of pair_rank, pair_rank_validate, .*analogs/);
   // run_page refuses what a run doesn't take, naming the run's own settings, before anything reaches the worker.
   site.tryPosts.length = 0;

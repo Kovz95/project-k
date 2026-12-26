@@ -16,6 +16,7 @@ import { algoKeys, defaultFeatures as SS_FEATURES, featureKeys, featurePresets, 
 import * as SG from "@/lib/sigmaDefaults";
 import { FUND_CONDITION_KINDS, METRIC_COND_OPS, STUDY_CONDITION_TYPES } from "@/lib/studyConditions";
 import { RM_COLUMNS } from "@/lib/rankMatrix";
+import { PM_COLUMNS } from "@/lib/pairMatrix";
 import { tryKit, type Kit } from "./siteTools";
 import type { Ctx } from "./tools";
 
@@ -549,6 +550,41 @@ export const PAGE_TOOLS: PageTool[] = [
         levelCounts: a.level_counts, minHave: a.min_have, onlySplits: a.only_splits, sort: a.sort, dir: a.dir, validate: a.validate, top: a.top,
       };
       const t = await tryRun("research-rank-matrix", spec, fresh, ctx);
+      if (t.status === "running") return running(t);
+      return { ...(t.data as Row), ...(list ? { list: list.name } : {}), data_to: t.dataDate };
+    },
+  }),
+
+  page({
+    run: "rank_matrix_pairs", page: "Rank Matrix (Pairs tab)", at: "/rank-matrix",
+    does: "the pair rankings of a group side by side",
+    about: [
+      "Rank Matrix's Pairs tab by its own code: every pair of the group (two of one sub-industry, or any two) and the newest saved Pair Book's pairs in it,",
+      "each ranking's call (" + PM_COLUMNS.map((c) => c.k).join(", ") + ": the leg it favours and how strongly), the consensus leg, Split and Conflict, on each ranking's defaults.",
+      "The group is tickers or a saved list; none = the whole workbook. At most 20,000 pairs.",
+      "validate adds the tab's test: the consensus and each ranking (not the Pair Book) against the favoured leg less the other over the next 21 bars, month-end by month-end over five years (slow).",
+      "No ranking here is shown to predict returns: read validate's t-stats, many tests at once.",
+    ].join(" "),
+    settings: {
+      tickers: z.array(z.string().min(1).max(40)).min(2).max(1500).optional(),
+      list: z.string().min(1).max(120).optional().describe("a saved list's name: its names"),
+      peers: z.enum(["subindustry", "any"]).default("subindustry").describe("pairs of one sub-industry, or any two names"),
+      book: z.string().regex(/^(newest|none|\d{4}-\d{2}-\d{2})$/).default("newest").describe("the saved Pair Book: newest, none, or its date"),
+      min_have: z.number().int().min(1).max(4).default(2).describe("rankings with a call a pair needs to be listed"),
+      only_conflicts: z.boolean().default(false).describe("only pairs where rankings favour different legs"),
+      sort: z.enum(["consensus", "split", "pair", ...PM_COLUMNS.map((c) => c.k)] as [string, ...string[]]).default("consensus"), dir: z.enum(["asc", "desc"]).default("desc"),
+      validate: z.boolean().default(false),
+      top: z.number().int().min(1).max(2000).default(100).describe("rows listed"),
+    },
+    async go(a, { k, tryRun, ctx, fresh }) {
+      if (a.tickers && a.list) throw new Error("one group: tickers or list");
+      const tickers = a.tickers?.length ? k.tickersOf(a.tickers, 1500, ctx) : undefined;
+      const list = a.list ? await k.basket(k.api, a.list) : undefined;
+      const spec = {
+        tickers, list: list ? { name: list.name, tickers: k.tickersOf(list.tickers, 1500, ctx) } : undefined, peers: a.peers, book: a.book,
+        minHave: a.min_have, onlyConflict: a.only_conflicts, sort: a.sort, dir: a.dir, validate: a.validate, top: a.top,
+      };
+      const t = await tryRun("research-rank-matrix-pairs", spec, fresh, ctx);
       if (t.status === "running") return running(t);
       return { ...(t.data as Row), ...(list ? { list: list.name } : {}), data_to: t.dataDate };
     },

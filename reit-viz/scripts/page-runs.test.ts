@@ -17,6 +17,7 @@ import { computeClassTaxonomy } from "@/lib/classTaxonomy";
 const BASE = "http://pages.test";
 const g = globalThis as any;
 const mem = new Map<string, string>();
+g.__vizServerThread = true; // as server/alerts/browserStandIns.ts sets it
 g.localStorage = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v), removeItem: (k: string) => void mem.delete(k) };
 g.sessionStorage = g.localStorage;
 g.window = { location: { pathname: "/", origin: BASE, href: `${BASE}/`, search: "", hash: "", host: "pages.test" }, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => true, setTimeout, clearTimeout };
@@ -52,10 +53,11 @@ g.fetch = async (u: any, init?: RequestInit) => {
   if (p === "/api/classification-overrides") return json({ overrides: {} });
   // Workbook names hidden on the server, and the Global Universe's rows for names off the workbook (Rank Matrix).
   if (p === "/api/excluded-tickers/workbook") return json({ tickers: hiddenWb });
-  if (p === "/api/global-universe/live") return json({ basis: "live", records: [{ ticker: "OFF1 GR", fdsTicker: "OFF1", subindustry: "Office", industry: "Office REITs", sector: "REIT" }, { ticker: "OFF2", subindustry: "Retail", sector: "REIT", listed: false }] });
+  if (p === "/api/global-universe/live") return json({ basis: "live", records: [{ ticker: "OFF1 GR", fdsTicker: "OFF1", subindustry: "Office", industry: "Office REITs", sector: "REIT" }, { ticker: "OFF2", subindustry: "Retail", sector: "REIT", listed: false }, { ticker: "OFF3", subindustry: "Office", sector: "REIT" }] });
   if (p === "/api/dates") return json(axis);
   if (p === "/api/data/status") return json({ lastDate: axis.at(-1) });
   if (p === "/api/tickers") return json(Object.keys(series).map((ticker) => ({ ticker, name: ticker, sector: "REIT", subsector: SUBSECTOR[ticker] })));
+  if (/^\/api\/prefs\/reit-viz:pair-rank:snapshots(@\w+)?$/.test(decodeURIComponent(p))) return init?.method === "POST" ? json({ ok: true }) : json({ value: pairSnaps }); // mode-scoped
   if (p.startsWith("/api/prefs") || p.startsWith("/api/kv")) return json({ value: null });
   // One macro series, for Analogs' regime split and its macro conditions.
   if (p === "/data/macro/catalog.json") return json([{ id: "DGS10", label: "10-Year Treasury", category: "Rates", unit: "%", freq: "daily" }]);
@@ -679,6 +681,7 @@ test("research-price-action: a group in the page's order, a pair, a set of pairs
 
 const RM_NAMES = [...Object.keys(series), "OFF1", "OFF2"];
 let hiddenWb: string[] = [];
+let pairSnaps: unknown = null;
 test("research-rank-matrix: the group as the page builds it (hidden names out, names off the workbook classified by the Global Universe)", async () => {
   const { matrixNames, PAGE_RUNS } = await import("../server/alerts/pageRuns");
   const got = await matrixNames(["UP1", "OFF1", "OFF2", "NOPE"]);
@@ -748,4 +751,77 @@ test("research-rank-matrix: some columns, a sort, splits only, Validate, and the
   await assert.rejects(run({ tickers: RM_NAMES, columns: ["strength", "level"], minHave: 3 }), /min_have is a whole number from 1 to the columns shown \(2\)/);
   await assert.rejects(run({ tickers: RM_NAMES, sort: "course" }), /sort is one of agreement, split, name/);
   await assert.rejects(run({ tickers: RM_NAMES, dir: "up" }), /dir is asc or desc/);
+});
+
+const SNAP = { id: "s1", date: "2026-12-20", presetLabel: "Direct", order: ["UP1", "DN1", "UP2", "DN2"], book: { d: ["UP1>DN1", "DN2>UP2", "GONE>UP1"] } };
+test("research-rank-matrix-pairs: the tab's Run, consensus and order on its own code, and the tab reads the same module", async () => {
+  const tab = fs.readFileSync("client/src/components/rankMatrix/PairMatrixTab.tsx", "utf8");
+  assert.match(tab, /from "@\/lib\/pairMatrixTable"/);
+  for (const call of [/matrixPairs\(names, peers, snap\)/, /await runPairColumns\(names, pairs, snap, \{/, /pairRows\(cols\)/, /shownPairRows\(rows, \{ minHave, onlyConflict, sort, chart: chartSpread \}\)/,
+    /await pairExtraHistories\(px, pairsRef\.current, extra, /, /pairHists\(cols, extra\)/, /pairValidate\(hists, px, minHave\)/]) assert.match(tab, call, `the tab calls ${call}`);
+  for (const gone of [/scopePairs\(/, /colDisloc\(/, /validatePairMatrix\(/, /const key = \(r: PMRow\)/]) assert.ok(!gone.test(tab), `moved out of the tab: ${gone}`);
+  const worker = fs.readFileSync("client/src/workers/dislocRank.worker.ts", "utf8");
+  assert.match(worker, /result = pairsNow\(series, /); assert.match(worker, /result = pairsHistory\(series, /);
+  assert.match(fs.readFileSync("server/alerts/browserStandIns.ts", "utf8"), /g\.__vizServerThread = true;/);
+  writes.length = 0; pairSnaps = [SNAP];
+  try {
+    const run = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-rank-matrix-pairs"];
+    const T = await import("@/lib/pairMatrixTable");
+    const { matrixNames } = await import("../server/alerts/pageRuns");
+    const out = await run({ tickers: RM_NAMES, peers: "any" });
+    assert.equal(out.pairs, 36, "every two of nine names");
+    assert.deepEqual(out.pair_book, { date: "2026-12-20", preset: "Direct", legs: 4 });
+    assert.equal(out.columns.find((c: any) => c.column === "book").calls, 2, "the Pair Book's pairs in the group");
+    assert.deepEqual(out.sort, { by: "consensus", dir: "desc" });
+    // The module's own Run, rows and order on the tab's defaults.
+    const names = await matrixNames(RM_NAMES);
+    const snaps = await (await import("@/lib/pairMatrixRun")).listBookSnaps();
+    const pairs = T.matrixPairs(names, "any", snaps[0]);
+    const cols: any = {};
+    await T.runPairColumns(names, pairs, snaps[0], { prog: () => {}, isCancelled: () => false, book: (c) => { cols.book = c; }, done: (k, c) => { cols[k] = c; }, failed: () => {}, prices: () => {} });
+    const ref = T.shownPairRows(T.pairRows(cols), { minHave: 2, onlyConflict: false, sort: { k: "consensus", dir: -1 } });
+    assert.deepEqual(out.rows.map((r: any) => [r.pair, r.consensus?.long ?? null]), ref.map((r) => [`${r.a}/${r.b}`, r.consensus?.long ?? null]));
+    assert.ok(out.rows.length >= 5, "pairs to read");
+    assert.ok(["disloc", "seasonal", "earnings"].filter((k) => cols[k]).length >= 2, "rankings that ran");
+    assert.deepEqual(writes, []);
+  } finally { pairSnaps = null; }
+});
+
+test("research-rank-matrix-pairs: sub-industry peers, the Pair Book's pairs, Validate, refusals, and no pref posted back", async () => {
+  const run = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-rank-matrix-pairs"];
+  writes.length = 0;
+  // A copy left in the thread's localStorage from an earlier read: the server has none now, so there is none.
+  localStorage.setItem("reit-viz:pair-rank:snapshots", JSON.stringify([SNAP]));
+  const none = await run({ tickers: ["UP1", "DN1", "OFF1", "OFF3"] });
+  assert.equal(none.pair_book, "none saved");
+  assert.deepEqual(writes, [], "no Pair Book posted back to the server");
+  // In a browser the same read posts the local copy (the one-time migration): the flag is what stops it here.
+  (globalThis as any).__vizServerThread = false;
+  try { await (await import("@/lib/pairMatrixRun")).listBookSnaps(); } finally { (globalThis as any).__vizServerThread = true; }
+  assert.equal(writes.length, 1, "without the flag, a write");
+  assert.match(decodeURIComponent(writes[0]), /^POST \/api\/prefs\/reit-viz:pair-rank:snapshots/);
+  writes.length = 0;
+  assert.equal(none.pairs, 1, "one pair: the two Office names (Global Universe rows)");
+  assert.deepEqual(none.no_prices, ["OFF3"]);
+  pairSnaps = [SNAP];
+  try {
+    const withBook = await run({ tickers: ["UP1", "DN1", "OFF1", "OFF3"], minHave: 1, sort: "pair", dir: "asc" });
+    assert.equal(withBook.pairs, 2, "the Pair Book's pair joins whatever the peer rule");
+    const sorted = withBook.rows.map((r: any) => r.pair);
+    assert.deepEqual(sorted, [...sorted].sort());
+    const left = await run({ tickers: ["UP1", "DN1", "OFF1", "OFF3"], book: "none" });
+    assert.equal(left.pair_book, "left out"); assert.equal(left.pairs, 1);
+    await assert.rejects(run({ tickers: ["UP1", "DN1"], book: "2020-01-01" }), /no saved Pair Book of 2020-01-01: the saved ones are of 2026-12-20/);
+  } finally { pairSnaps = null; localStorage.removeItem("reit-viz:pair-rank:snapshots"); }
+  const v = await run({ tickers: RM_NAMES, peers: "any", validate: true, onlyConflict: true });
+  assert.ok(v.rows.every((r: any) => r.conflict), "conflicts only");
+  assert.ok(v.validate.months > 0, `the tab's test: ${JSON.stringify(v.validate).slice(0, 200)}`);
+  assert.deepEqual(v.validate.columns.map((c: any) => c.column), ["disloc", "seasonal", "earnings"], "the Pair Book has no history");
+  assert.equal(v.validate.forward_bars, 21);
+  assert.deepEqual(writes, []);
+  await assert.rejects(run({ tickers: ["UP1", "DN1"], book: "none" }), /no pairs in these 2 names: with peers subindustry/);
+  await assert.rejects(run({ tickers: RM_NAMES, minHave: 5 }), /min_have is 1, 2, 3 or 4/);
+  await assert.rejects(run({ tickers: RM_NAMES, sort: "chart" }), /sort is one of consensus, split, pair, book/);
+  await assert.rejects(run({ tickers: RM_NAMES, peers: "all" }), /peers is subindustry or any/);
+  await assert.rejects(run({ tickers: RM_NAMES, book: "latest" }), /book is newest, none or a saved Pair Book's date/);
 });

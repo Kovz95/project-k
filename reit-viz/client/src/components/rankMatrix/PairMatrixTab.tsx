@@ -11,18 +11,17 @@ import { GH } from "@/lib/columns/glossary";
 import { RMX_HINTS } from "@/lib/hints/rankMatrix";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { usePersistedState } from "@/lib/persistedState";
-import { PM_COLUMNS, buildPairMatrix, type PMColKey, type PMColumn, type PMRow } from "@/lib/pairMatrix";
-import { listBookSnaps, colBook, colDisloc, colSeasonalPairs, colEarningsPairs, histDisloc, histSeasonalPairs, type BookSnapRef } from "@/lib/pairMatrixRun";
-import { validatePairMatrix, pairFwdByMonth, type PMHist, type PMValidate } from "@/lib/pairMatrixValidate";
-import { loadOhlc, monthEndDates, type RMName, type RMOhlc } from "@/lib/rankMatrixRun";
-import { scopePairs } from "@/lib/pairEarnings";
-import { pairKey, legsOf } from "@/lib/pairMatrix";
+import { PM_COLUMNS, type PMColKey, type PMColumn, type PMRow } from "@/lib/pairMatrix";
+import { listBookSnaps, type BookSnapRef } from "@/lib/pairMatrixRun";
+import type { PMHist, PMValidate } from "@/lib/pairMatrixValidate";
+import type { RMName, RMOhlc } from "@/lib/rankMatrixRun";
+import { matrixPairs, runPairColumns, pairRows, shownPairRows, pairExtraHistories, pairHists, pairHistsReady, pairValidate, PAIR_MAX, PAIR_VAL_H, type PairPeers, type PairSortKey } from "@/lib/pairMatrixTable";
 import { DirectionBadge, DIRECTION_HEADER, directionPairHint, directionSort, directionCsv } from "@/components/DirectionBadge";
 import { useAbsDirection } from "@/lib/useAbsDirection";
 import type { Hint } from "@/lib/hints/types";
 
-type Peers = "subindustry" | "any";
-type SortKey = PMColKey | "consensus" | "split" | "pair" | "chart";
+type Peers = PairPeers;
+type SortKey = PairSortKey;
 type St = { status: "running" | "done" | "error"; done: number; total: number; error?: string };
 const f1 = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(0));
 /** Diverging: leg A side blue, leg B side amber, intensity = distance from 50. */
@@ -39,15 +38,7 @@ export function PairMatrixTab({ names }: { names: RMName[] }) {
   useEffect(() => { void listBookSnaps().then((v) => { setSnaps(v); setSnapId((id) => id || v[0]?.id || ""); }); }, []);
   const snap = snaps.find((s) => s.id === snapId) ?? null;
 
-  const inScope = useMemo(() => new Set(names.map((n) => n.ticker.toUpperCase())), [names]);
-  const pairs = useMemo<Array<[string, string]>>(() => {
-    const g = new Map(names.map((n) => [n.ticker, n.group]));
-    const base = scopePairs(names.map((n) => n.ticker), peers === "any" ? undefined : (t) => g.get(t) ?? "");
-    const have = new Set(base.map(([a, b]) => pairKey(a, b)));
-    // Pair Book pairs in scope are always included, whatever the peer rule.
-    if (snap) for (const k of snap.book.d) { const [l, s] = k.split(">"); if (l && s && inScope.has(l.toUpperCase()) && inScope.has(s.toUpperCase()) && !have.has(pairKey(l, s))) { have.add(pairKey(l, s)); base.push(legsOf(pairKey(l, s))); } }
-    return base;
-  }, [names, peers, snap, inScope]);
+  const pairs = useMemo<Array<[string, string]>>(() => matrixPairs(names, peers, snap), [names, peers, snap]);
 
   const [cols, setCols] = useState<Partial<Record<PMColKey, PMColumn>>>({});
   const [state, setState] = useState<Record<string, St>>({});
@@ -70,21 +61,18 @@ export function PairMatrixTab({ names }: { names: RMName[] }) {
     setState({ prices: { status: "running", done: 0, total: names.length }, disloc: { status: "running", done: 0, total: 0 }, seasonal: { status: "running", done: 0, total: 0 }, earnings: { status: "running", done: 0, total: 0 } });
     const isCancelled = () => cancel.current;
     const prog = (k: string, done: number, total: number) => setState((s) => ({ ...s, [k]: { ...(s[k] ?? { status: "running" }), status: "running", done, total } }));
-    const settle = (k: PMColKey, p: Promise<PMColumn>) => p.then((c) => { if (!cancel.current) { setCols((x) => ({ ...x, [k]: c })); setState((s) => ({ ...s, [k]: { ...s[k], status: "done" } })); } })
-      .catch((e) => setState((s) => ({ ...s, [k]: { ...s[k], status: "error", error: String(e?.message ?? e) } })));
-    setCols((x) => ({ ...x, book: colBook(snap, inScope) }));
-    const early = settle("earnings", colEarningsPairs(names, pairs, prog, isCancelled));
-    const legs = [...new Set(pairs.flat())];
-    setExtra({}); setValErr(""); pairsRef.current = pairs;
-    const px = await loadOhlc(names.filter((n) => legs.includes(n.ticker)), (_k, d, t) => prog("prices", d, t), isCancelled);
-    pxRef.current = px;
-    setState((s) => ({ ...s, prices: { status: "done", done: px.size, total: legs.length } }));
-    if (!cancel.current) await Promise.all([early, settle("disloc", colDisloc(px, pairs, prog, isCancelled)), settle("seasonal", colSeasonalPairs(px, pairs, prog, isCancelled))]);
+    await runPairColumns(names, pairs, snap, {
+      prog, isCancelled,
+      book: (c) => setCols((x) => ({ ...x, book: c })),
+      done: (k, c) => { setCols((x) => ({ ...x, [k]: c })); setState((s) => ({ ...s, [k]: { ...s[k], status: "done" } })); },
+      failed: (k, e: any) => setState((s) => ({ ...s, [k]: { ...s[k], status: "error", error: String(e?.message ?? e) } })),
+      started: () => { setExtra({}); setValErr(""); pairsRef.current = pairs; },
+      prices: (px, legs) => { pxRef.current = px; setState((s) => ({ ...s, prices: { status: "done", done: px.size, total: legs } })); },
+    });
     setRunning(false);
   };
 
-  const colList = useMemo(() => PM_COLUMNS.map((c) => cols[c.k]).filter((c): c is PMColumn => !!c), [cols]);
-  const rows = useMemo(() => buildPairMatrix(colList, 1), [colList]);
+  const rows = useMemo(() => pairRows(cols), [cols]);
   // Chart says: each leg's own-chart up / down (absolute) — lib/useAbsDirection.
   const { get: dirOf } = useAbsDirection(useMemo(() => names.map((n) => n.ticker), [names]));
   /** The pair's chart spread: consensus-long score minus the other leg's (null when a leg has no reading). */
@@ -92,11 +80,7 @@ export function PairMatrixTab({ names }: { names: RMName[] }) {
     const [l, s] = legPair(r); const a = directionSort(dirOf(l)), b = directionSort(dirOf(s));
     return a == null || b == null ? null : a - b;
   }, [dirOf]);
-  const shown = useMemo(() => {
-    const v = rows.filter((r) => r.have >= minHave && (!onlyConflict || r.conflict));
-    const key = (r: PMRow): number | string | null => sort.k === "pair" ? r.key : sort.k === "consensus" ? r.consensus?.strength ?? null : sort.k === "split" ? r.split : sort.k === "chart" ? chartSpread(r) : r.cells[sort.k] ? Math.abs(r.cells[sort.k]!.pos - 50) : null;
-    return v.sort((a, b) => { const x = key(a), y = key(b); if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (x < y ? -1 : x > y ? 1 : 0) * sort.dir; });
-  }, [rows, minHave, onlyConflict, sort, chartSpread]);
+  const shown = useMemo(() => shownPairRows(rows, { minHave, onlyConflict, sort, chart: chartSpread }), [rows, minHave, onlyConflict, sort, chartSpread]);
   const th = (k: SortKey, label: string, title: string | Hint, sub?: React.ReactNode) => (
     <th key={k} className="px-1.5 text-right align-bottom font-normal whitespace-normal cursor-pointer select-none hover:text-foreground" onClick={() => setSort((s) => ({ k, dir: s.k === k ? (-s.dir as 1 | -1) : k === "pair" ? 1 : -1 }))} data-testid={`rmxp-sort-${k}`} data-col={k}>
       <div><ColHead col={k} align="right" hintId={`rmxp-col-${k}`} hint={title} label={<>{label}{sort.k === k ? (sort.dir < 0 ? " ▼" : " ▲") : ""}</>} /></div>{sub}
@@ -125,7 +109,7 @@ export function PairMatrixTab({ names }: { names: RMName[] }) {
         {running ? (
           <Hinted id="rmxp-cancel"><Button size="sm" variant="outline" className="h-7 text-[11px] gap-1" onClick={() => { cancel.current = true; setRunning(false); }} data-testid="rmxp-cancel"><Square className="w-3 h-3" /> Cancel</Button></Hinted>
         ) : (
-          <Hinted id="rmxp-run"><Button size="sm" className="h-7 text-[11px] gap-1" disabled={!pairs.length || pairs.length > 20000} onClick={() => void run()} data-testid="rmxp-run"><Play className="w-3 h-3" /> Rank {pairs.length.toLocaleString()} pairs on all 4</Button></Hinted>
+          <Hinted id="rmxp-run"><Button size="sm" className="h-7 text-[11px] gap-1" disabled={!pairs.length || pairs.length > PAIR_MAX} onClick={() => void run()} data-testid="rmxp-run"><Play className="w-3 h-3" /> Rank {pairs.length.toLocaleString()} pairs on all 4</Button></Hinted>
         )}
         <Hinted id="rmxp-min-have"><label className="flex items-center gap-1">show pairs with ≥
           <select value={minHave} onChange={(e) => setMinHave(+e.target.value)} className="h-6 bg-background border border-border rounded text-[11px]" data-testid="rmxp-min-have">{[1, 2, 3, 4].map((x) => <option key={x} value={x}>{x}</option>)}</select> calls</label></Hinted>
@@ -150,9 +134,7 @@ export function PairMatrixTab({ names }: { names: RMName[] }) {
             const px = pxRef.current; if (!px) return;
             cancel.current = false; setValErr("");
             try {
-              const asOfs = monthEndDates(px, 5), next = { ...extra };
-              if (!next.disloc) { setValBusy("disloc history"); next.disloc = await histDisloc(px, pairsRef.current, asOfs, (_k, d, t) => setValBusy(`disloc history ${d}/${t} pairs`), () => cancel.current); }
-              if (!next.seasonal && !cancel.current) { setValBusy("seasonal history"); next.seasonal = await histSeasonalPairs(px, pairsRef.current, asOfs, () => {}); }
+              const next = await pairExtraHistories(px, pairsRef.current, extra, { busy: setValBusy, cancelled: () => cancel.current });
               if (!cancel.current) setExtra(next);
             } catch (e: any) { if (!cancel.current) setValErr(e?.message ?? "Validate failed"); }
             finally { setValBusy(""); }
@@ -203,26 +185,14 @@ export function PairMatrixTab({ names }: { names: RMName[] }) {
   );
 }
 
-const H = 21;
+const H = PAIR_VAL_H;
 function PairValidateBlock({ cols, extra, px, minHave, busy, err, onRun, onCancel }: {
   cols: Partial<Record<PMColKey, PMColumn>>; extra: Partial<Record<PMColKey, PMHist>>; px: Map<string, RMOhlc> | null;
   minHave: number; busy: string; err: string; onRun: () => void; onCancel: () => void;
 }) {
-  const hists = useMemo(() => {
-    const h: Partial<Record<PMColKey, PMHist>> = {};
-    if (extra.disloc) h.disloc = extra.disloc;
-    if (extra.seasonal) h.seasonal = extra.seasonal;
-    if (cols.earnings?.hist) h.earnings = cols.earnings.hist;
-    return h;
-  }, [cols, extra]);
-  const ready = !!(hists.disloc && hists.seasonal && hists.earnings);
-  const val = useMemo<PMValidate | null>(() => {
-    if (!ready || !px) return null;
-    const keys = new Set<string>(); for (const hh of Object.values(hists)) for (const m of hh!.values()) for (const k of m.keys()) keys.add(k);
-    const yms = [...hists.earnings!.keys(), ...hists.seasonal!.keys()].sort();
-    const since = yms.length ? yms[0] : "0000-00";
-    return validatePairMatrix(hists, pairFwdByMonth(px, [...keys], H, since), H, Math.min(minHave, 3));
-  }, [ready, hists, px, minHave]);
+  const hists = useMemo(() => pairHists(cols, extra), [cols, extra]);
+  const ready = pairHistsReady(hists);
+  const val = useMemo<PMValidate | null>(() => (!ready || !px ? null : pairValidate(hists, px, minHave)), [ready, hists, px, minHave]);
   const pct = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`);
   const f2 = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
   const c = val?.consensus;
