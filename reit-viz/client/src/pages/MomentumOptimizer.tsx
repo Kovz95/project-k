@@ -233,6 +233,9 @@ function momRankExtract(row: MomentumTickerResult): RankEntry[] {
 
 // ── Component ──
 
+/** The preset the page opens on: its button is lit, and the range read is that preset's. */
+const OPEN_PRESET = "10y";
+
 export default function MomentumOptimizer() {
   const [tickers, setTickers] = useState<TickerMeta[]>([]);
   const [selectedTicker, setSelectedTicker] = useState("");
@@ -270,8 +273,10 @@ export default function MomentumOptimizer() {
   }, []);
   const [sortBy, setSortBy] = useState("score");
   const [rankBy, setRankBy] = useState("composite");
-  const [datePreset, setDatePreset] = useState("10y");
-  const [dateRange, setDateRange] = useState(() => (createDateRangeFromPreset as any)());
+  const [datePreset, setDatePreset] = useState(OPEN_PRESET);
+  // The range of the preset the buttons show as picked. Until 2026-12-25 the page opened with 10Y lit and a range
+  // with no start (the preset helper called without a preset), so a first run read every bar there was until a preset was pressed.
+  const [dateRange, setDateRange] = useState(() => (createDateRangeFromPreset as any)(OPEN_PRESET));
   const [rankMinSignals, setRankMinSignals] = useRankMinSignals("momentum-optimizer");
   const scoreWeights = useMemo(() => ({ ...(getScoreWeights as any)(rankBy), minSignals: rankMinSignals }), [rankBy, rankMinSignals]);
   const cancelRef = useRef(false);

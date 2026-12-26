@@ -204,6 +204,26 @@ test("the RSI Regime page opens on the range of the preset it shows as picked", 
   assert.deepEqual([rsiRegimeResample("weekly"), rsiRegimeResample("monthly"), rsiRegimeResample("weekly_on_daily"), rsiRegimeResample("daily")], ["weekly", "monthly", "daily", "daily"]);
 });
 
+test("every page that opens with a date preset lit reads that preset's range (five opened on every bar there was)", async () => {
+  const dir = "client/src/pages";
+  const checked: string[] = [];
+  for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".tsx"))) {
+    const page = fs.readFileSync(`${dir}/${f}`, "utf8");
+    const preset = /const \[datePreset, setDatePreset\] = useState(?:<[^>]*>)?\(([^)]+)\);/.exec(page)?.[1];
+    const range = /const \[dateRange(?:, setDateRange)?\] = useState[^\n]*/.exec(page)?.[0];
+    if (!preset || !range) continue;
+    checked.push(f);
+    // The Z-Score page's helper takes no argument: it is its own preset's range (lib/zscoreEngine DEFAULT_PRESET).
+    if (range.includes("createDefaultDateRange()")) { assert.equal(preset, JSON.stringify((await import("@/lib/zscoreEngine")).DEFAULT_PRESET), f); continue; }
+    assert.ok(new RegExp(`\\w\\)?\\(${preset.replace(/[.$]/g, "\\$&")}\\)`).test(range), `${f}: lit ${preset}, but its range is ${range.slice(range.indexOf("useState"))}`);
+  }
+  for (const must of ["SlowStochOptimizer.tsx", "TVAOptimizer.tsx", "HarsiOptimizer.tsx", "ComboOptimizer.tsx", "MomentumOptimizer.tsx", "RSIRegimeOptimizer.tsx", "Oscillators.tsx", "ROCOptimizer.tsx", "MACrossoverOptimizer.tsx", "ZScoreOptimizer.tsx"]) assert.ok(checked.includes(must), `${must} is read`);
+  // The range itself: ten years to the day, as text the date boxes can show.
+  const r = createDateRangeFromPreset("10y");
+  assert.match(String(r.start), /^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(Number(String(r.end).slice(0, 4)) - Number(String(r.start).slice(0, 4)), 10);
+});
+
 test("research-rsi-regime: the optimizer's own run for each name, its zones and where the RSI stands", async () => {
   const run2 = (await import("../server/alerts/research")).RESEARCH["research-rsi-regime"] as (spec: any) => Promise<any>;
   const out = await run2({ list: [{ ticker: "AAA", name: "Alpha" }, { ticker: "NEW", name: "Newly listed" }, { ticker: "BBB", name: "Beta" }], settings: rsiSettings(), datePreset: "10y", top: 2 });

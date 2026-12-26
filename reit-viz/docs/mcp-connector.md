@@ -313,6 +313,11 @@ With `viz:write`:
     - The page's `DEFAULT_CFG` is `dualMaDefaults.ts` now.
   - `OPTIMIZE` entries can say they take no period or no target (`noPeriod`, `noTarget`), refuse settings that
     don't make sense together (`refuse`), and carry their own caution.
+  - **The range a page opens on** (2026-12-25). Slow Stochastic, TVA, HARSI and Combo opened with 10Y lit and a range
+    from 2000 to today, and Momentum with 10Y lit and no start at all, as RSI Regime and Oscillators had: a first
+    run read every bar there was until a preset was pressed, and a nightly screen saved then was saved as a custom
+    range. Each opens on its lit preset's range now. `research-run` reads every page that has a date preset and
+    fails on one whose opening range isn't that preset's.
 - **MA Cross** (2026-12-25, first as `ma_cross`) was the first Research page run for the connector. Research's optimizers compute in
   the browser, so there was no route: `server/alerts/research.ts` runs a page's own per-name code in the Nightly
   Screens' worker, through a try (below), and the try answers the page's rows (`data`) in place of hits.
