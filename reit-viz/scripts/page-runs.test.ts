@@ -2381,3 +2381,68 @@ test("research-fundamental-drivers: which reported KPIs moved a stock at its pri
   assert.equal(FD.DRIVER_MEASURES, DC.DRIVER_MEASURES, "the kernel re-exports the pure module's choices");
   assert.match(fs.readFileSync("client/src/lib/useTableSort.tsx", "utf8"), /sortRowsBy\(rows, accessor, sortKey, sortDir\)/, "the table's hook sorts with the function the run uses");
 });
+
+// ── Charts › Similar Setups panel: the panel's own code (lib/chartSimilarSetups) ──
+
+test("research-chart-similar-setups: a name's past bars most like today, and what followed, by the panel's own code", async () => {
+  const [CD, CS, DS, TS, { holidayCalendarFor }, { PAGE_RUNS }] = await Promise.all([
+    import("@/lib/chartSimilarDefaults"), import("@/lib/chartSimilarSetups"), import("@/lib/dataService"), import("@/lib/useTableSort"),
+    import("@shared/usMarketCalendar"), import("../server/alerts/pageRuns"),
+  ]);
+  const run = PAGE_RUNS["research-chart-similar-setups"] as (s: any) => Promise<any>;
+  const fin = (v: number) => (Number.isFinite(v) ? +v.toPrecision(6) : null);
+  const ohlc = (await DS.getOhlcData("UP1", { slim: true })).map((b) => ({ time: b.time, close: b.close }));
+  /** The panel's own path for these settings. */
+  const panel = (o: { bars?: "daily" | "weekly" | "monthly"; topN?: number; excludeLast?: number; signals?: string[] }, t = "UP1", bars = ohlc) => CS.computeSimilarSetups({
+    ticker: t, ohlc: bars, topN: o.topN ?? 20, excludeLast: o.excludeLast ?? 252, enabledSignals: new Set((o.signals ?? CD.SIGNAL_KEYS) as any), simBars: o.bars ?? "daily",
+  });
+  const asMatches = (ms: any[]) => ms.map((m) => [m.date, fin(m.distance), ...m.zVec.map(fin), fin(m.fwd1M), fin(m.fwd3M), fin(m.fwd6M), fin(m.fwd1Y)]);
+  const ofRun = (r: any) => r.matches.map((m: any) => [m.date, m.distance, ...Object.values(m.z), m.fwd_1m_pct, m.fwd_3m_pct, m.fwd_6m_pct, m.fwd_1y_pct]);
+
+  // As the panel opens: daily bars, N 20, nothing from the last year, every signal.
+  const open = await run({ ticker: "up1" });
+  const p1 = panel({})!;
+  assert.ok(p1 && p1.matches.length === 20);
+  assert.deepEqual([open.ticker, open.bars, open.top_n, open.exclude_last, open.candidates, open.as_of], ["UP1", "daily", 20, "1Y", p1.total, ohlc.at(-1)!.time]);
+  assert.deepEqual(ofRun(open), asMatches(p1.matches));
+  assert.deepEqual(open.today.map((x: any) => [x.signal, x.z]), p1.enabledList.map((k, i) => [k, fin(p1.todayZ[i])]));
+  assert.deepEqual(open.forward["3M"], { bars: 63, median: fin(p1.h3M!.median), mean: fin(p1.h3M!.mean), p25: fin(p1.h3M!.p25), p75: fin(p1.h3M!.p75), n: p1.h3M!.n,
+    up_pct: fin(p1.h3M!.hitRateLong), down_pct: fin(p1.h3M!.hitRateShort), base_up_pct: fin(p1.h3M!.baseLong), base_down_pct: fin(p1.h3M!.baseShort), base_n: p1.h3M!.baseN });
+  assert.ok(open.matches.every((m: any, i: number, a: any[]) => i === 0 || a[i - 1].distance <= m.distance), "nearest first");
+  // By hand: a match's 1M forward is the close 21 bars on, and no match is from the last 252 bars.
+  const at = new Map(ohlc.map((b, i) => [b.time, i]));
+  const m0 = open.matches.find((m: any) => m.fwd_1m_pct != null)!;
+  const i0 = at.get(m0.date)!;
+  assert.equal(m0.fwd_1m_pct, fin((ohlc[i0 + 21].close / ohlc[i0].close - 1) * 100));
+  assert.ok(open.matches.every((m: any) => at.get(m.date)! <= ohlc.length - 1 - 252));
+
+  // Weekly bars, two signals, N 10, three months excluded, sorted by the 3M forward.
+  const w = await run({ ticker: "UP1", bars: "weekly", signals: ["rsi14", "ret63", "rsi14"], top_n: 10, exclude_last: "3M", sort_by: "fwd3M", sort_dir: "asc" });
+  const p2 = panel({ bars: "weekly", topN: 10, excludeLast: 63, signals: ["rsi14", "ret63"] })!;
+  const sorted = TS.sortRowsBy(p2.matches, (m, k) => CS.similarMatchValue(p2, m, k), "fwd3M", "asc");
+  assert.deepEqual(ofRun(w), asMatches(sorted));
+  assert.deepEqual([w.today.map((x: any) => x.signal), w.forward["1M"].bars, w.as_of], [["ret63", "rsi14"], 4, CS.periodBars(ohlc, "weekly", holidayCalendarFor("UP1")).at(-1)!.time]);
+  const wz = await run({ ticker: "UP1", bars: "weekly", sort_by: "z:rsi14" });
+  const p3 = panel({ bars: "weekly" })!;
+  assert.deepEqual(ofRun(wz), asMatches(TS.sortRowsBy(p3.matches, (m, k) => CS.similarMatchValue(p3, m, k), "z:rsi14", "desc")));
+
+  // Monthly: the panel's floor is 48 completed months, which four years of bars sit at; the run says what the panel does.
+  const pm = panel({ bars: "monthly" });
+  if (pm) assert.deepEqual(ofRun(await run({ ticker: "UP1", bars: "monthly" })), asMatches(pm.matches));
+  else await assert.rejects(run({ ticker: "UP1", bars: "monthly" }), /needs at least 48 completed monthly bars/);
+
+  // Refusals: too few bars (the panel's "Need at least 252 bars"), and settings the panel doesn't offer.
+  await assert.rejects(run({ ticker: "SHORT" }), /SHORT: no match\. It needs at least 252 daily bars \(it has 60\)/);
+  for (const [bad, why] of [
+    [{}, /ticker/], [{ ticker: "UP1", bars: "hourly" }, /bars is daily, weekly or monthly/], [{ ticker: "UP1", top_n: 25 }, /top_n is 10, 20, 30, 50, 100/],
+    [{ ticker: "UP1", exclude_last: "5Y" }, /exclude_last is 3M, 6M, 1Y, 2Y/], [{ ticker: "UP1", signals: ["luck"] }, /not luck/], [{ ticker: "UP1", signals: [] }, /at least one/],
+    [{ ticker: "UP1", sort_by: "x" }, /sort_by is date/], [{ ticker: "UP1", sort_dir: "up" }, /sort_dir/], [{ ticker: "NOPE" }, /NOPE: no bars/],
+  ] as const) await assert.rejects(run(bad), why as RegExp);
+
+  // The panel calls the module its code moved into.
+  const pg = fs.readFileSync("client/src/components/ChartsSimilarSetupsPanel.tsx", "utf8");
+  assert.match(pg, /from "@\/lib\/chartSimilarSetups"/);
+  assert.match(pg, /computeSimilarSetups\(\{ ticker, ohlc, topN, excludeLast, enabledSignals, simBars \}\)/);
+  assert.match(pg, /sort\.apply\(filteredMatches, \(match, key\) => similarMatchValue\(result, match, key\)\)/);
+  for (const gone of [/function zScore/, /const SIM_PARAMS/, /function forwardStats/, /useState\(20\)/, /<option value=\{63\}>/]) assert.doesNotMatch(pg, gone);
+});

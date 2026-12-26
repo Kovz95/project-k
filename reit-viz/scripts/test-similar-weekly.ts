@@ -1,7 +1,7 @@
 // Charts Similar Setups panel on the chart's weekly / monthly bars (frequency plan, optional):
 // completed periods, day windows in bars, forward 1M..1Y in bars; daily unchanged.
 //   npx tsx --tsconfig tsconfig.json scripts/test-similar-weekly.ts
-import { computeSimilarSetups } from "../client/src/components/ChartsSimilarSetupsPanel";
+import { computeSimilarSetups } from "../client/src/lib/chartSimilarSetups";
 import { barKey, isPeriodComplete } from "../shared/barMode";
 
 let fails = 0;

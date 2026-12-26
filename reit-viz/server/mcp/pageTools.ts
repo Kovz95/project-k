@@ -35,6 +35,7 @@ import { LOOKBACK_OPTIONS as RATIO_LOOKBACKS, PAIR_RATIOS_DEFAULTS as PRD, RATIO
 import { SR_HORIZONS, SR_LIMITS as SRL, SR_PANEL_DEFAULTS as SRP } from "@/lib/signalRankDefaults";
 import { FAMILIES as GUIDANCE_FAMILIES } from "@/lib/guidanceDefaults";
 import { BENCHMARKS as DRIVER_BENCHMARKS, DEFAULT_DRIVER_CFG, DRIVER_HORIZONS, DRIVER_MEASURES } from "@/lib/driverChoices";
+import { CHART_SIMILAR_DEFAULTS, SIGNAL_KEYS as SIMILAR_SIGNAL_KEYS, SIMILAR_EXCLUDE, SIMILAR_TOP_NS } from "@/lib/chartSimilarDefaults";
 // Its columns only: lib/driversRun takes the kernel's types, not the kernel.
 import { DRIVER_COLUMNS } from "@/lib/driversRun";
 import { DEFAULT_REGRESSION as REG, REG_LAGS, REG_SIDES, REG_TRIMS, REG_WINDOWS, REG_YEARS } from "@/lib/regressionDefaults";
@@ -1231,6 +1232,30 @@ export const PAGE_TOOLS: PageTool[] = [
       if (a.view === "group" && a.ticker) throw new Error("the group view takes a list or tickers, not ticker");
       if (a.list && a.tickers?.length) throw new Error("names: a list or tickers, one of the two");
       const t = await tryRun("research-fundamental-drivers", Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined)), fresh, ctx);
+      if (t.status === "running") return running(t);
+      return { ...(t.data as Row), data_to: t.dataDate };
+    },
+  }),
+  page({
+    run: "chart_similar_setups", page: "Charts › Similar Setups panel", at: "/",
+    does: "a name's past bars most like today on six signals, and what followed",
+    about: [
+      "Charts' Similar Setups panel by its own code: today's six signals on `ticker` (distance from its 50- and 200-bar",
+      "averages, 1M and 3M return, 30-day volatility, RSI-14), each z-scored against the name's own history; the `top_n`",
+      "past bars nearest them (none from the last `exclude_last`), and their forward 1M / 3M / 6M / 1Y against every",
+      "candidate's. On the chart's `bars`: weekly and monthly match on completed periods. What followed, not a forecast.",
+    ].join(" "),
+    settings: {
+      ticker: z.string().min(1).max(40).describe("the name on the chart"),
+      bars: z.enum(["daily", "weekly", "monthly"]).default("daily").describe("the chart's bar size; an hourly chart matches on days"),
+      top_n: choiceOf(SIMILAR_TOP_NS, CHART_SIMILAR_DEFAULTS.topN).describe(`matches listed: ${SIMILAR_TOP_NS.join(", ")}`),
+      exclude_last: z.enum(SIMILAR_EXCLUDE.map((x) => x.label) as [string, ...string[]]).default(SIMILAR_EXCLUDE.find((x) => x.days === CHART_SIMILAR_DEFAULTS.excludeLast)!.label).describe("no match from this close to today"),
+      signals: z.array(z.enum(SIMILAR_SIGNAL_KEYS as [string, ...string[]])).min(1).max(6).optional().describe("the signals matched on; left out, all six"),
+      sort_by: z.enum(["date", "distance", "fwd1M", "fwd3M", "fwd6M", "fwd1Y", ...SIMILAR_SIGNAL_KEYS.map((k) => `z:${k}`)] as [string, ...string[]]).optional().describe("a column of the matches; left out, nearest first"),
+      sort_dir: z.enum(["desc", "asc"]).default("desc"),
+    },
+    async go(a, { tryRun, ctx, fresh }) {
+      const t = await tryRun("research-chart-similar-setups", Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined)), fresh, ctx);
       if (t.status === "running") return running(t);
       return { ...(t.data as Row), data_to: t.dataDate };
     },
