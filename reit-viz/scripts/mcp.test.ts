@@ -770,6 +770,19 @@ function mountSite(app: express.Express) {
     const signal = { id: "daily|rsi(14)[-1] < 30", timeframe: "daily", condition: "rsi(14)[-1] < 30", label: "1D RSI(14) under 30", family: "rsi", read: "up", defaultRead: "up", retired: false, alerts: 3, names: 3, sampleAlertId: "a1", replayProblem: "" };
     const breadthRow = (group: string) => ({ group, names: 3, withData: 3, above: 2, below: 1, aboveEach: [2], pctAbove: 66.666666, pctBelow: 33.333333, pctAboveEach: [66.666666], change1w: -5, change1m: 10, percentile: 40.123456, percentile1y: 55, sparkline: [1, 2, 3] });
     const answer: Record<string, () => unknown> = {
+      // Which workbook series a name holds (valuation-actions): AAA (as AAA.X) and BBB share one, CCC's read fails.
+      "valuation-actions.getValuationKeys": () => {
+        const sym = String(a);
+        const k = (key: string, label: string, kind: string) => ({ key, label, kind });
+        if (sym === "CCC") throw new Error("CCC: the workbook couldn't be read");
+        if (sym === "AAA.X") return { symbol: sym, ticker: "AAA", keys: [k("p_affo_fy1", "P/AFFO (FY1)", "per_close"), k("p_ffo_fy1", "P/FFO (FY1)", "per_close"), k("div_yield", "Dividend Yield", "over_close")] };
+        if (sym === "BBB") return { symbol: sym, ticker: "BBB", keys: [k("div_yield", "Dividend Yield", "over_close")], reason: "the alert app doesn't have this name's figures yet: until it does, an alert on them reads no data" };
+        return { symbol: sym, ticker: null, keys: [], reason: "not a workbook name: valuations are the workbook's 3 names" };
+      },
+      "valuation-actions.getWorkbookValuations": () => ({
+        names: 3, symbols: ["AAA.X", "BBB", "DDD"],
+        keys: [{ key: "div_yield", label: "Dividend Yield", kind: "over_close", names: 3 }, { key: "p_ffo_fy1", label: "P/FFO (FY1)", kind: "per_close", names: 1 }],
+      }),
       "universe-actions.matchUniverse": () => ({ matched: (a as string[]).filter((t) => t !== "OFF").map((t) => ({ ticker: t, symbol: t === "AAA" ? "AAA.X" : t })), unmatched: (a as string[]).filter((t) => t === "OFF").map((t) => ({ ticker: t, tried: t })) }),
       "scanner-actions.getIndicatorSeries": () => (a.ticker2 === "BAD" ? { error: "no price data for BAD" } : {
         bars: Array.from({ length: 300 }, (_, i) => ({ time: new Date(Date.UTC(2025, 0, 1) + i * 86_400_000).toISOString(), open: 1, high: 1, low: 1, close: 1 + i / 100, volume: 0 })),
@@ -1361,6 +1374,55 @@ test("list_indicators answers from the site's one indicator list", async () => {
   const l = (await call("list_indicators", { filter: "rsi" })).data;
   assert.ok(l.count >= 1);
   assert.ok(l.indicators.some((i: { functions: string[] }) => i.functions.includes("rsi")));
+});
+
+test("list_indicators' valuation: Add Alert's Valuation category, the series a name holds and each form's test", async () => {
+  saCalls.length = 0;
+  const one = (await call("list_indicators", { valuation: { ticker: "aaa" } })).data.valuation;
+  assert.deepEqual(saCalls.filter((c) => c.key.startsWith("valuation-actions.")).map((c) => [c.key, c.arg]), [["valuation-actions.getValuationKeys", "AAA.X"]], "asked under the alert database's symbol");
+  const v = "valuation(key='p_ffo_fy1')";
+  assert.deepEqual(one, {
+    on: "AAA", timeframe: "daily",
+    series: [{ key: "p_affo_fy1", name: "P/AFFO (FY1)", kind: "per_close" }, { key: "p_ffo_fy1", name: "P/FFO (FY1)", kind: "per_close" }, { key: "div_yield", name: "Dividend Yield", kind: "over_close" }],
+    picked: { key: "p_ffo_fy1", name: "P/FFO (FY1)" },
+    forms: [
+      { form: "Above a Value", needs: "value" }, { form: "Below a Value", needs: "value" },
+      { form: "Crosses Above a Value", needs: "value" }, { form: "Crosses Below a Value", needs: "value" },
+      { form: "Above Its Own Average", test: `${v}[-1] > sma(period=200, input=${v})[-1]` },
+      { form: "Below Its Own Average", test: `${v}[-1] < sma(period=200, input=${v})[-1]` },
+      { form: "Z-score in Its Own History Above", test: `zscore(input=${v}, lookback=756)[-1] > 2` },
+      { form: "Z-score in Its Own History Below", test: `zscore(input=${v}, lookback=756)[-1] < -2` },
+      { form: "Percentile in Its Own History Above", test: `percent_rank(input=${v}, timeperiod=756)[-1] > 80` },
+      { form: "Percentile in Its Own History Below", test: `percent_rank(input=${v}, timeperiod=756)[-1] < 20` },
+      { form: "% Change Over N Bars Above", test: `roc(input=${v}, timeperiod=20)[-1] > 10` },
+      { form: "% Change Over N Bars Below", test: `roc(input=${v}, timeperiod=20)[-1] < -10` },
+    ],
+    reading: one.reading,
+  }, "P/FFO (FY1) picked first, the page's defaults, three years of daily bars");
+  // The page's settings: a series, a value, years on the timeframe's bars.
+  const w = (await call("list_indicators", { valuation: { ticker: "AAA", key: "div_yield", value: 5.5, years: 1, timeframe: "weekly" } })).data.valuation;
+  const y = "valuation(key='div_yield')";
+  assert.deepEqual([w.picked.key, w.forms[0], w.forms[3], w.forms[6]], ["div_yield", { form: "Above a Value", test: `${y}[-1] > 5.5` },
+    { form: "Crosses Below a Value", test: `(${y}[-1] < 5.5) and (${y}[-2] >= 5.5)` }, { form: "Z-score in Its Own History Above", test: `zscore(input=${y}, lookback=52)[-1] > 2` }]);
+  // A ratio: the series both legs hold, the second leg's note named.
+  const r = (await call("list_indicators", { valuation: { ticker: "AAA", ticker2: "bbb" } })).data.valuation;
+  assert.deepEqual([r.on, r.series.map((k: { key: string }) => k.key), r.picked.key], ["AAA/BBB", ["div_yield"], "div_yield"]);
+  assert.match(r.note, /first leg's ÷ the second's.*second leg: the alert app doesn't have this name's figures yet/);
+  // No ticker: the Scanner's, every series any workbook name holds.
+  const all = (await call("list_indicators", { valuation: {} })).data.valuation;
+  assert.deepEqual([all.on, all.names, all.series[0], all.note, all.picked.key], ["the workbook's names", 3, { key: "div_yield", name: "Dividend Yield", kind: "over_close", names: 3 },
+    "the workbook's 3 names: one without the series picked is listed as not checked", "p_ffo_fy1"]);
+  // None offered: the page's reason, and no forms.
+  assert.deepEqual((await call("list_indicators", { valuation: { ticker: "AAA", timeframe: "hourly" } })).data.valuation,
+    { on: "AAA", timeframe: "hourly", series: [], note: "valuations are daily: use a daily, weekly or monthly alert" });
+  assert.deepEqual((await call("list_indicators", { valuation: { ticker: "ZZZ" } })).data.valuation,
+    { on: "ZZZ", timeframe: "daily", series: [], note: "not a workbook name: valuations are the workbook's 3 names" });
+  assert.match((await call("list_indicators", { valuation: { ticker: "CCC" } })).data.valuation.note, /^couldn't find this name's valuation series: .*CCC: the workbook couldn't be read/);
+  // What the page doesn't offer.
+  assert.match((await call("list_indicators", { valuation: { ticker: "AAA", key: "ev_ebitda" } })).error!, /`key` ev_ebitda isn't a series offered for AAA/);
+  assert.match((await call("list_indicators", { valuation: { ticker: "AAA", years: 2 } })).error!, /`years` is 1, 3, 5/);
+  assert.match((await call("list_indicators", { valuation: { ticker2: "BBB" } })).error!, /give `ticker` too/);
+  assert.match((await call("list_indicators", { filter: "rsi", valuation: { ticker: "AAA" } })).error!, /`filter` is for the list/);
 });
 
 test("api_get reads a page's data in parts, refuses what isn't GET data, and never answers more than a call carries", async () => {

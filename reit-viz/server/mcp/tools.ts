@@ -19,6 +19,20 @@ import { researchScreenSaveTool } from "./researchScreen";
 import { pageTools } from "./pageTools";
 import { inboxChannels, inboxWhere } from "./inboxChannels";
 import { TIMEFRAME_OPTIONS } from "@/stock-alerts/app/inbox/channels/_components/channelText";
+import { ALL_CONDITIONS } from "@/stock-alerts/app/alerts/add/_components/conditionCatalog";
+import { valuationExpression } from "@/stock-alerts/app/alerts/add/_components/types";
+import {
+  VALUATION_YEARS,
+  nameValuationOffer,
+  pickValuationKey,
+  valuationAddParams,
+  valuationNeedsValue,
+  workbookValuationOffer,
+  type OfferAsk,
+  type ValuationKeysOf,
+  type ValuationOffer,
+  type WorkbookValuationsOf,
+} from "@/stock-alerts/viz/valuation/valuation-forms";
 import { researchTools } from "./researchTools";
 
 // ─── What the tools are given ────────────────────────────────────────────────
@@ -285,6 +299,8 @@ const TF = z.enum(["hourly", "daily", "weekly", "monthly"]);
 type Tf = z.infer<typeof TF>;
 /** The alert engine's names for the timeframes: a scan's, and the price service's enum. */
 const SCAN_TF: Record<Tf, string> = { hourly: "1h", daily: "1d", weekly: "1wk", monthly: "1mo" };
+/** list_indicators' `valuation`: Add Alert's Valuation category's choices. */
+type ValuationAsk = { ticker?: string; ticker2?: string; timeframe: Tf; key?: string; value?: number; years?: number };
 const TF_ENUM: Record<Tf, number> = { hourly: 1, daily: 2, weekly: 3, monthly: 4 };
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const;
 const lastOf = <T,>(xs: ArrayLike<T> | undefined): T | undefined => (xs && xs.length ? xs[xs.length - 1] : undefined);
@@ -537,10 +553,27 @@ export function buildTools(d: ToolDeps): ToolDef[] {
 
   tool("list_indicators", {
     title: "Indicator functions",
-    description: "The alert engine's indicator functions, for indicator_readings: each entry's name, group and the function names to call. `filter` matches a name, group or function.",
-    inputSchema: { filter: z.string().max(60).optional() },
+    description:
+      "The alert engine's indicator functions, for indicator_readings: each entry's name, group and the function names to call. `filter` matches a name, group or function. " +
+      "With `valuation`, Add Alert's Valuation category instead: the workbook series a name holds (`ticker`; a ratio's, both legs', with `ticker2`; with neither, every series any workbook name holds, as the Scanner offers), " +
+      "the series picked (`key`, else P/FFO (FY1), else the first) and each of the category's forms as the test the page writes, for create_alerts' `conditions`.",
+    inputSchema: {
+      filter: z.string().max(60).optional(),
+      valuation: z.object({
+        ticker: z.string().max(40).optional(),
+        ticker2: z.string().max(40).optional().describe("a ratio's second leg"),
+        timeframe: TF.default("daily"),
+        key: z.string().max(60).optional().describe("one of the series offered, e.g. p_ffo_fy1"),
+        value: z.number().finite().optional().describe("what the forms that compare with a value compare with"),
+        years: z.number().int().optional().describe(`own history, in years, for the z-score and percentile forms: ${VALUATION_YEARS.join(", ")} (default 3)`),
+      }).optional(),
+    },
     annotations: { ...READ_ONLY, title: "Indicator functions" },
-  }, (async ({ filter }: { filter?: string }) => {
+  }, (async ({ filter, valuation }: { filter?: string; valuation?: ValuationAsk }, ctx: Ctx) => {
+    if (valuation) {
+      if (filter) throw new Error("`filter` is for the list of functions, not `valuation`");
+      return { valuation: await valuationOffer(valuation, ctx) };
+    }
     const q = (filter ?? "").trim().toLowerCase();
     const entries = (catalog.entries as unknown as { id: string; label?: string; group?: string; engine?: string[]; draw?: { params?: Record<string, unknown[]> } }[])
       .filter((e) => e.engine?.length)
@@ -551,6 +584,54 @@ export function buildTools(d: ToolDeps): ToolDef[] {
       }));
     return { count: entries.length, note: "an expression is a call such as rsi(14), sma(50), bbands(20, 2, type='upper') or zscore(rsi(14), lookback=20)", indicators: entries };
   }));
+
+  /** Add Alert's Valuation category (the Scanner's with no ticker), through the pages' own offer and forms
+   *  (viz/valuation/valuation-forms.ts, app/alerts/add/_components/types.ts' valuationExpression). */
+  async function valuationOffer(v: ValuationAsk, ctx: Ctx) {
+    const tf = SCAN_TF[v.timeframe];
+    const t1 = v.ticker?.trim() ? upper(v.ticker.trim()) : "";
+    const t2 = v.ticker2?.trim() ? upper(v.ticker2.trim()) : "";
+    if (t2 && !t1) throw new Error("`ticker2` is a ratio's second leg: give `ticker` too");
+    if (v.years != null && !(VALUATION_YEARS as readonly number[]).includes(v.years)) throw new Error(`\`years\` is ${VALUATION_YEARS.join(", ")}, as the page offers`);
+    const ask = async <T,>(read: () => Promise<T>): Promise<OfferAsk<T>> => {
+      try {
+        return { isLoading: false, error: null, data: await read() };
+      } catch (e) {
+        return { isLoading: false, error: e, data: undefined };
+      }
+    };
+    let offer: ValuationOffer;
+    let head: Record<string, unknown>;
+    if (!t1) {
+      const q = await ask(() => sa<WorkbookValuationsOf>(api, "valuation-actions", "getWorkbookValuations", [], ctx));
+      offer = workbookValuationOffer({ pairs: false, timeframe: tf }, q);
+      head = { on: "the workbook's names", ...(q.data ? { names: q.data.names } : {}) };
+    } else {
+      const { symbol } = await alertSymbols(api, t2 ? [t1, t2] : [t1], ctx);
+      const s1 = symbol.get(t1) ?? t1;
+      const s2 = t2 ? symbol.get(t2) ?? t2 : "";
+      const keysOf = (sym: string) => ask(() => sa<ValuationKeysOf>(api, "valuation-actions", "getValuationKeys", [sym], ctx));
+      const q = await keysOf(s1);
+      const q2: OfferAsk<ValuationKeysOf> = t2 ? await keysOf(s2) : { isLoading: false, error: null, data: undefined };
+      offer = nameValuationOffer(s1, s2, { ratio: !!t2, many: false, timeframe: tf }, q, q2);
+      head = { on: t2 ? `${t1}/${t2}` : t1 };
+    }
+    head = { ...head, timeframe: v.timeframe };
+    const series = offer.keys.map((k) => ({ key: k.key, name: k.label, kind: k.kind, ...(k.names != null ? { names: k.names } : {}) }));
+    const note = offer.note ? { note: offer.note } : {};
+    if (!series.length) return { ...head, series, ...note };
+    if (v.key && !offer.keys.some((k) => k.key === v.key)) throw new Error(`\`key\` ${v.key} isn't a series offered for ${head.on}: ask without \`key\` to see them`);
+    const picked = pickValuationKey(offer.keys, v.key)!;
+    const forms = ALL_CONDITIONS.filter((c) => c.category === "valuation").map((c) => {
+      if (valuationNeedsValue(c.type) && v.value == null) return { form: c.label, needs: "value" };
+      const r = valuationAddParams(c.type, { valKey: picked.key, valValue: v.value, ...(v.years != null ? { valYears: v.years } : {}) }, offer);
+      return "why" in r ? { form: c.label, why: r.why } : { form: c.label, test: valuationExpression(c.type, r.params) };
+    });
+    return {
+      ...head, series, ...note, picked: { key: picked.key, name: picked.label }, forms,
+      reading: "each `test` goes into create_alerts' (or a scan's) `conditions` as it stands; the z-score and percentile forms read the series' own history over `years` of the timeframe's bars",
+    };
+  }
 
   tool("indicator_readings", {
     title: "Indicator readings",

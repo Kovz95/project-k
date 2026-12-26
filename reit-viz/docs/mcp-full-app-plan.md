@@ -469,6 +469,13 @@ In-App Channels' rules on `alert_inbox`, the queue on `alert_monitoring`, the Pr
    with the current one among them. The dialog's and panel's rules (which condition stands for all, the table's
    order, the direction, legs enough to rank) moved as they stood into
    `app/scanner/_components/responseAnalogRows.ts`, run against the old ones on 20,000 random panels: the same.
+6. **The valuation series an alert can read** (2026-12-26): `list_indicators` takes `valuation` (`ticker`, a ratio's
+   `ticker2`, `timeframe`, and the category's settings `key`, `value`, `years`): Add Alert's Valuation category, the
+   series the name holds (a ratio's: both legs'; with no ticker, every series any workbook name holds, as the Scanner
+   offers), the one picked, and each of the twelve forms as the test the page writes (`valuationAddParams`,
+   `valuationExpression`), for `create_alerts`' `conditions`. The two offers' rules moved as they stood out of
+   `viz/valuation/valuation-offer.tsx`'s hooks into `valuation-forms.ts` (`nameValuationOffer`,
+   `workbookValuationOffer`).
 
 ## 5. Rules that stay
 
@@ -521,7 +528,7 @@ view only: a way of looking that an answer in words replaces.
 | Things a person does on viz's pages | 239: 120 covered, 53 partly, 52 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 34 covered, 0 partly, 6 to build, 9 off, 0 need none |
 | Server routes | 272: 173 covered, 0 partly, 38 to build, 41 off, 20 need none |
-| Alert section actions | 133: 68 covered, 0 partly, 16 to build, 47 off, 2 need none |
+| Alert section actions | 133: 70 covered, 0 partly, 14 to build, 47 off, 2 need none |
 
 Steps: **A1** a chart, a view, a wall or a workspace saved to open; **A2** presets that hold a page's own state
 (Stock Screener, Scanner, MTF setup, saved scans); **A3** a nightly screen saved from any Research page; **A4** the
@@ -921,7 +928,6 @@ Actions:
   `inbox-actions.deleteInboxChannel`, `inbox-actions.reorderInboxChannels`, `inbox-actions.setChannelRules`,
   `inbox-actions.setInboxRoute`, `inbox-actions.updateInboxChannel`,
   `scanner-template-actions.deleteScannerTemplate`
-- **C** (2): `valuation-actions.getValuationKeys`, `valuation-actions.getWorkbookValuations`
 
 Off, by reason: Discord: a secret, or a way to message people (34); a way to break the data (26); data upkeep, run
 on its schedule or from Data Management (5); a phone's own sign-up for notifications (5); starts or stops the alert

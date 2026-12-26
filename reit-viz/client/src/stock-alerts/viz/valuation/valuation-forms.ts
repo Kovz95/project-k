@@ -62,6 +62,57 @@ export function pairValuationOffer(a: ValuationKeysOf, b: ValuationKeysOf, timef
   return offerOnTimeframe({ keys, note: [VALUATION_RATIO, ...notes].join("; "), timeframe }, timeframe);
 }
 
+/** A query's state as an offer reads it: react-query's on the pages, one answer in the connector's list_indicators. */
+export interface OfferAsk<T> {
+  isLoading: boolean;
+  error: unknown;
+  data: T | null | undefined;
+}
+
+/** What the workbook holds (the server's workbook-valuations answer, the fields this needs). */
+export interface WorkbookValuationsOf {
+  names: number;
+  keys: ValuationKeyChoice[];
+  reason?: string;
+}
+
+const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** Add Alert's offer (moved from valuation-offer.tsx's useNameValuationOffer as it stood): the series one alert
+ *  symbol's workbook name holds, or for a ratio (s = its first leg, s2 its second) the series both legs hold (V4). A list
+ *  of names has none, nor has a ratio group. */
+export function nameValuationOffer(
+  s: string,
+  s2: string,
+  o: { ratio: boolean; ratioGroup?: boolean; many: boolean; timeframe: string },
+  q: OfferAsk<ValuationKeysOf>,
+  q2: OfferAsk<ValuationKeysOf>,
+): ValuationOffer {
+  const tf = o.timeframe;
+  if (o.ratio) {
+    if (o.ratioGroup) return { keys: [], note: VALUATION_RATIO_GROUP, timeframe: tf };
+    if (!s || !s2) return { keys: [], note: "pick both tickers of the ratio first: valuations are the workbook's names", timeframe: tf };
+    if (q.isLoading || q2.isLoading) return { keys: [], loading: true, timeframe: tf };
+    if (q.error || !q.data || q2.error || !q2.data) return { keys: [], note: `couldn't find the legs' valuation series: ${errText(q.error ?? q2.error)}`, timeframe: tf };
+    return pairValuationOffer(q.data, q2.data, tf);
+  }
+  if (o.many) return { keys: [], note: "valuations are one workbook name's: pick a single ticker", timeframe: tf };
+  if (!s) return { keys: [], note: "pick a ticker first: valuations are the workbook's names", timeframe: tf };
+  if (q.isLoading) return { keys: [], loading: true, timeframe: tf };
+  if (q.error || !q.data) return { keys: [], note: `couldn't find this name's valuation series: ${errText(q.error)}`, timeframe: tf };
+  return offerOnTimeframe({ keys: q.data.keys, note: q.data.reason, timeframe: tf }, tf);
+}
+
+/** The Scanner's offer (moved from useWorkbookValuationOffer as it stood): every series any workbook name holds. */
+export function workbookValuationOffer(o: { pairs: boolean; timeframe: string }, q: OfferAsk<WorkbookValuationsOf>): ValuationOffer {
+  const tf = o.timeframe;
+  if (q.isLoading) return { keys: [], loading: true, timeframe: tf };
+  if (q.error || !q.data) return { keys: [], note: `couldn't find the workbook's valuation series: ${errText(q.error)}`, timeframe: tf };
+  const d = q.data;
+  const note = d.reason ?? (o.pairs ? `the workbook's ${d.names} names; ${VALUATION_PAIRS}` : `the workbook's ${d.names} names: one without the series picked is listed as not checked`);
+  return offerOnTimeframe({ keys: d.keys, note, timeframe: tf }, tf);
+}
+
 /** What Open in Charts says of a ratio's valuation conditions (V4): Charts' pair view takes no metric panes (its research
  *  view draws the price ratio alone), so neither leg's series goes beside it. */
 export function ratioValuationNotDrawn(keys: readonly string[]): string {

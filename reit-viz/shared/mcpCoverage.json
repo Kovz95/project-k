@@ -924,7 +924,7 @@
   "signal-actions.getSignalTable": {"is": "tool", "tools": ["signal_performance"]},
   "signal-actions.setSignalRead": {"is": "tool", "tools": ["set_signal_read"]},
   "universe-actions.matchUniverse": {"is": "tool", "tools": ["pair_readings", "create_alerts", "save_nightly_scan"]},
-  "valuation-actions.getValuationKeys": {"is": "todo", "step": "C"},
-  "valuation-actions.getWorkbookValuations": {"is": "todo", "step": "C"}
+  "valuation-actions.getValuationKeys": {"is": "tool", "tools": ["list_indicators"]},
+  "valuation-actions.getWorkbookValuations": {"is": "tool", "tools": ["list_indicators"]}
  }
 }
