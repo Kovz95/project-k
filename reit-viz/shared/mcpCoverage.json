@@ -429,7 +429,7 @@
   ] },
   { "page": "Price Database", "at": ["/price-database"], "does": [
     {"what": "A name's stored bars; what the database lists", "is": "tool", "tools": ["price_bars", "listings"]},
-    {"what": "The database's counts and freshness as the page shows them", "is": "todo", "step": "C"},
+    {"what": "The database's counts and freshness as the page shows them", "is": "tool", "tools": ["data_health"]},
     {"what": "Update prices now", "is": "off", "why": "data upkeep, run by the scheduler"}
   ] },
   { "page": "Stock", "at": ["/database/stock"], "does": [
@@ -438,7 +438,7 @@
   ] },
   { "page": "Scheduler Status", "at": ["/scheduler"], "does": [
     {"what": "Whether the scheduler is running, and each exchange's schedule", "is": "tool", "tools": ["alert_monitoring"]},
-    {"what": "The queue's tasks", "is": "todo", "step": "C"},
+    {"what": "The queue's tasks", "is": "tool", "tools": ["alert_monitoring"]},
     {"what": "Start, stop, run an exchange's job", "is": "off", "why": "runs the alert checker, which messages people"}
   ] },
   { "page": "Exchange Hours", "at": ["/exchange-hours"], "does": [
@@ -873,7 +873,7 @@
   "portfolio-actions.addStocksToPortfolio": {"is": "tool", "tools": ["edit_list"]},
   "portfolio-actions.listPortfolios": {"is": "tool", "tools": ["saved_lists", "edit_list"]},
   "portfolio-actions.removeStocksFromPortfolio": {"is": "tool", "tools": ["edit_list"]},
-  "price-database-actions.getDatabaseStats": {"is": "todo", "step": "C"},
+  "price-database-actions.getDatabaseStats": {"is": "tool", "tools": ["data_health"]},
   "price-database-actions.getStockMetadataMap": {"is": "same", "tools": ["listings"]},
   "price-database-actions.loadPriceData": {"is": "same", "tools": ["price_bars"]},
   "price-database-actions.updatePrices": {"is": "off", "why": "data upkeep, run by the scheduler"},
@@ -890,7 +890,7 @@
   "scheduler-actions.getExchangeSchedule": {"is": "tool", "tools": ["alert_monitoring"]},
   "scheduler-actions.getSchedulerStatus": {"is": "tool", "tools": ["alert_monitoring"]},
   "scheduler-actions.listExchangeHours": {"is": "tool", "tools": ["listings"]},
-  "scheduler-actions.listQueueTasks": {"is": "todo", "step": "C"},
+  "scheduler-actions.listQueueTasks": {"is": "tool", "tools": ["alert_monitoring"]},
   "scheduler-actions.runExchangeJob": {"is": "off", "why": "starts or stops the alert checker, which messages people"},
   "scheduler-actions.startScheduler": {"is": "off", "why": "starts or stops the alert checker, which messages people"},
   "scheduler-actions.stopScheduler": {"is": "off", "why": "starts or stops the alert checker, which messages people"},

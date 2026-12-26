@@ -122,13 +122,13 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`, `-rank-matrix-pairs`, `-ranking`, `-val-rerate`, `-bull-bear`, `-attribution`, `-pd-verdict`, `-regression`, `-driver-scan`, `-pair-detail`, `-pair-signals`, `-book-matrix`, `-basket-performance`, `-rates-forward`, `-macro-regime`, `-signal-rank`, `-pair-ratios`, `-guidance-walk`, `-fundamental-drivers`, `-chart-similar-setups`, `-chart-patterns`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
 | `alert_history` | `audit-actions.getDashboardStatsFromServer`, `getTriggerCountByDayFromServer`, `getAlertHistory`, `alert-actions.getTopTriggeredAlerts`, `alert-history-actions.getTriggerHistoryByTicker` | the dashboard's counts and fires a day, a stock's fires, an alert's checks |
-| `alert_monitoring` | `scheduler-actions.getSchedulerStatus`, `getExchangeSchedule`, `audit-actions.getPerformanceMetrics`, `getFailedPriceData`, `getAuditLog` | whether the checker ran: the scheduler's state, the checks and their errors, the alerts whose prices failed, each exchange's last run |
+| `alert_monitoring` | `scheduler-actions.getSchedulerStatus`, `getExchangeSchedule`, `audit-actions.getPerformanceMetrics`, `getFailedPriceData`, `getAuditLog`, `scheduler-actions.listQueueTasks` | whether the checker ran: the scheduler's state, the checks and their errors, the alerts whose prices failed, each exchange's last run, the queue's tasks |
 | `setups_log` | `/api/setups-log`, `/api/setups-log/:id/entries` | the Setups logs, and one month-end's ranking and calls by horizon as the model wrote them |
 | `vs_models` | `/api/vs-models/state`, `/api/prefs/:key` (the job's nightly store and your rankings) | the nightly job, and a ranking's newest reading by the models beside your own order |
 | `harsi_setup` | `/api/harsi-setup` | your HARSI pullback read on stocks and pairs: which of the four parts are met, each side |
 | `tags` | `/api/ticker-labels`, `/api/classification-overrides` | your tag columns and their values, the names carrying one, a name's tags and classification changes |
 | `listings` | `scheduler-actions.listExchangeHours`, `stock-database-actions.countSymbolsByFilters`, `getSymbolsByFilters`, `getIndustryFilterOptions` | the alert database's exchanges, and its listings counted or named under the Stock Database page's filters |
-| `data_health` | `/api/data/status`, `/api/source-health`, `/api/series-audit`, `/api/price-sources` | how fresh and whole the data is: the workbook, the outside sources, the series that stopped, the price check |
+| `data_health` | `/api/data/status`, `/api/source-health`, `/api/series-audit`, `/api/price-sources`, `price-database-actions.getDatabaseStats` | how fresh and whole the data is: the workbook, the outside sources, the series that stopped, the price check, the alert price database's counts |
 | `start_job`, `job_status`, `job_result` | `server/mcp/jobs.ts` | a read tool run in the background, its state, and its answer in pages |
 
 With `viz:write`:
@@ -169,7 +169,9 @@ With `viz:write`:
   (`dashboard-actions`), which answer zeros when the engine is down: a count of 0 fires has to mean none fired. An
   action that answers `{ error }` beside an empty result (`countSymbolsByFilters`) is an error too.
 - `alert_monitoring` and `listings` call only read actions: starting, stopping and running the scheduler, and deleting
-  a ticker, stay off (§6). `nightly_hits` reads `/api/alerts/hits` and never the route that marks hits read.
+  a ticker, stay off (§6). `alert_monitoring`'s `queue_tasks` (plan step C, 2026-12-26) is the Scheduler page's queue
+  card for the `timeframe`'s tab, by its rules (`app/scheduler/_components/queueView.ts`). `data_health`'s
+  `price_database` is the Price Database page's cards; the alert stack down is said there, and the rest still answers. `nightly_hits` reads `/api/alerts/hits` and never the route that marks hits read.
 - `vs_models` reads the job's own stores by its key rule (`server/vsModels`): your rankings are one store for both
   data modes (`reit-viz:weekly-ranks:rankings`, `lib/rankingsStore`), the nightly readings one a mode (`modeKey`:
   Bloomberg's without a suffix). It normalises them with the page's modules (`lib/vsModels`, `lib/rankingsModel`).
