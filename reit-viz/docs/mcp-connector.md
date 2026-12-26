@@ -108,7 +108,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `seasonality` | `/api/performance/monthly-seasonality`, `/api/performance/seasonal-patterns`, `/api/performance/group` (names outside the workbook), `/api/performance/seasonal-path`, `/api/performance/seasonal-course-study` | a name's months and its strongest recurring windows; with `window`, that window's path as the path panel reads it; with `course_study`, Seasonal Rank's out-of-sample check, as its panel posts it |
 | `event_returns` | `/api/performance/event-returns` | how a name moved around its earnings prints, ex-dividend dates or macro prints: average, median and share up per window |
 | `macro_series` | `/api/macro/catalog`, `/api/macro/series` | the macro catalog, or a series' newest value, standing and history |
-| `yield_sensitivity` | `/api/yc/curve-ranking`, `/api/yc/sector-heatmap`, `/api/yc/health` | each name's correlation with Treasury yields and the 10y–2y spread |
+| `yield_sensitivity` | `/api/yc/curve-ranking`, `/api/yc/sector-heatmap`, `/api/yc/health`, `/api/yc/dashboard` | each name's correlation with Treasury yields and the 10y–2y spread; with `view: "dashboard"`, one name's Yield Correlation page |
 | `rs_ratings` | `/api/rs-ratings` | the 1–99 relative-strength rating of names in the global universe |
 | `liquidity` | `/api/liquidity/adv` | trailing dollar volume (median, mean, a thin day) for sizing; with `fund`, the Liquidity and Capacity page's largest position, tier and days to exit for a fund size; with `pairs`, its Pairs view |
 | `list_nightly_scans` | `/api/alerts` | the Nightly Screens: on or off, last run, hits |
@@ -1343,7 +1343,11 @@ With `viz:write`:
     the workbook, cached by the route.
   - `macro_series` asks `/api/macro/series`, which fetches a series the site hasn't cached yet, as the Macro Overlay
     does.
-  - `yield_sensitivity` reads the ranking and the group averages, not the per-name dashboard (several MB a name).
+  - `yield_sensitivity` reads the ranking and the group averages. Its `view: "dashboard"` (2026-12-26, plan step C)
+    asks the page's own request for one name (`ticker`, `window`, `bars`; left out, what the page opens on, from
+    `client/src/lib/ycChoices.ts`, where the page's choices moved as they stood) and answers its tables and the newest
+    point of each rolling line, with where it stands in its own history, never the several MB of series. `every`
+    adds the rolling 10-year lines one value a week or a month.
   - `liquidity` asks the route the Book's ADV column asks; a name whose values were blanked (stopped trading,
     delisted) is named with why.
 - **`pairs_screen`** sends the Pairs Screening page's own request with one series for both legs. Longs against shorts
