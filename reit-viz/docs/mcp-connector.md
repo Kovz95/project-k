@@ -105,7 +105,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `cohort_backtest` | `/api/cohort-backtest` | a group's forward returns from a start day beside the whole workbook's |
 | `quintile_backtest` | `/api/scatter-backtest` | names sorted into quintiles on a metric at each rebalance: each quintile's return, the top-minus-bottom spread, the IC |
 | `formula_series` | `/api/formula` | one series + − × ÷ another or a number, the newest value against its own history |
-| `seasonality` | `/api/performance/monthly-seasonality`, `/api/performance/seasonal-patterns` | a name's months and its strongest recurring windows |
+| `seasonality` | `/api/performance/monthly-seasonality`, `/api/performance/seasonal-patterns`, `/api/performance/seasonal-path`, `/api/performance/seasonal-course-study` | a name's months and its strongest recurring windows; with `window`, that window's path as the path panel reads it; with `course_study`, Seasonal Rank's out-of-sample check, as its panel posts it |
 | `event_returns` | `/api/performance/event-returns` | how a name moved around its earnings prints, ex-dividend dates or macro prints: average, median and share up per window |
 | `macro_series` | `/api/macro/catalog`, `/api/macro/series` | the macro catalog, or a series' newest value, standing and history |
 | `yield_sensitivity` | `/api/yc/curve-ranking`, `/api/yc/sector-heatmap`, `/api/yc/health` | each name's correlation with Treasury yields and the 10y–2y spread |

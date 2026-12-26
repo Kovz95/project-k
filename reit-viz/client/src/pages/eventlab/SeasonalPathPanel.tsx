@@ -11,19 +11,15 @@ import {
   Area, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis, CartesianGrid,
 } from "recharts";
 import {
-  summarizeSeasonalPaths, seasonalYearStats, isoAddDays, courseStats,
+  summarizeSeasonalPaths, seasonalYearStats, courseStats,
   type SeasonalPaths,
 } from "@shared/seasonalScan";
 import type { SeasonalWindow } from "@/lib/seasonalWindows";
 import { Hinted } from "@/components/Hinted";
 import { fmtChange } from "@/lib/metricView";
+import { dayLabel, fifthDays, pathCourseCounts, pathShapeName, pathShapeSentence, pathTypicalWorst, yearWorked } from "@/lib/seasonalPathWords";
 import { useChartTheme, themed, guardLine } from "@/lib/chartTheme";
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const dayLabel = (startMMDD: string, d: number) => {
-  const iso = isoAddDays(`2021-${startMMDD}`, d);
-  return `${MONTHS[parseInt(iso.slice(5, 7)) - 1]} ${parseInt(iso.slice(8, 10))}`;
-};
 
 const YEAR_COLORS = ["#60a5fa", "#a78bfa", "#f472b6", "#2dd4bf", "#facc15", "#fb923c", "#94a3b8", "#4ade80", "#e879f9", "#38bdf8"];
 
@@ -215,8 +211,8 @@ export function SeasonalPathPanel({ ticker, name, window: w, direction, load, on
 
           <div className="min-w-0 flex flex-col gap-2 text-[11px]">
             <div className={`rounded border px-2 py-1.5 ${summary.shape === "steady" ? "border-emerald-500/40 bg-emerald-500/10" : summary.shape === "weak" ? "border-zinc-500/40 bg-zinc-500/10" : "border-amber-500/40 bg-amber-500/10"}`} data-testid="seasonal-path-shape">
-              <span className="font-semibold capitalize">{summary.shape === "front" ? "Front-loaded" : summary.shape === "back" ? "Back-loaded" : summary.shape === "spread" ? "Spread out" : summary.shape === "weak" ? "No reliable move" : summary.shape}</span>
-              <span className="text-muted-foreground"> — {summary.shapeText.replace(/^[^:]+:\s*/, "")}</span>
+              <span className="font-semibold capitalize">{pathShapeName(summary.shape)}</span>
+              <span className="text-muted-foreground"> — {pathShapeSentence(summary)}</span>
             </div>
 
             <div>
@@ -229,7 +225,7 @@ export function SeasonalPathPanel({ ticker, name, window: w, direction, load, on
                   const H = 40;
                   return summary.fifths.map((f, i) => {
                     const h = Math.max(2, (Math.abs(f) / top) * H);
-                    const from = Math.round((days * i) / 5), to = Math.round((days * (i + 1)) / 5);
+                    const [from, to] = fifthDays(days, i);
                     return (
                       <div key={i} className="flex-1 flex flex-col items-center" title={`Days ${from}–${to} (${dayLabel(w.startMMDD, from)} → ${dayLabel(w.startMMDD, to)}): ${f >= 0 ? `${f.toFixed(0)}% of the average move` : `gives back ${Math.abs(f).toFixed(0)}% of it`}`}>
                         <span className={`text-[9px] font-mono ${f < 0 ? "text-zinc-400" : "text-muted-foreground"}`}>{f.toFixed(0)}%</span>
@@ -250,9 +246,7 @@ export function SeasonalPathPanel({ ticker, name, window: w, direction, load, on
             </div>
 
             {course && (() => {
-              const n = course.against ? course.nAgainst : course.nOnTrack;
-              const k = course.against ? course.recovered : course.held;
-              const share = n ? (k / n) * 100 : null;
+              const { n, k, share } = pathCourseCounts(course);
               const tone = share == null || n < 3 ? "border-zinc-500/40 bg-zinc-500/10" : share >= 60 ? "border-emerald-500/40 bg-emerald-500/10" : share >= 40 ? "border-amber-500/40 bg-amber-500/10" : "border-rose-500/40 bg-rose-500/10";
               return (
                 <div className={`rounded border px-2 py-1.5 ${tone}`} data-testid="seasonal-path-course">
@@ -271,7 +265,7 @@ export function SeasonalPathPanel({ ticker, name, window: w, direction, load, on
               <Stat label="Half the move by" value={summary.halfDay == null ? "—" : `day ${summary.halfDay} of ${days}`} title="First day the average path reaches half of its final value" />
               <Stat label="Average peak" value={`${pct(summary.peakValue)} on day ${summary.peakDay}`} title={`Day the average path is furthest the pattern's way; it ends at ${pct(summary.mean[days])}`} />
               <Stat label="Average at end" value={pct(summary.mean[days])} />
-              <Stat label="Typical worst point" value={pct(summary.medianWorst * (bull ? 1 : -1))} title="Median across years of each year's worst running return against the pattern inside the window (0 = never against)" />
+              <Stat label="Typical worst point" value={pct(pathTypicalWorst(summary, bull))} title="Median across years of each year's worst running return against the pattern inside the window (0 = never against)" />
               <Stat label="Went ≥ 2% against" value={`${summary.yearsAgainst2} of ${summary.n} years`} title="Years whose running return was at least 2% the wrong way at some point inside the window" />
             </div>
 
@@ -299,7 +293,7 @@ export function SeasonalPathPanel({ ticker, name, window: w, direction, load, on
                       </tr>
                     )}
                     {yearRows.map(({ y, timeOnSide, worst, best }) => {
-                      const worked = bull ? y.final > 0 : y.final < 0;
+                      const worked = yearWorked(y, bull);
                       return (
                         <tr key={y.year} className="border-t border-border/30">
                           <td className="px-1.5 py-0.5">{y.year} <span className={worked ? "text-emerald-400" : "text-red-400"}>{worked ? "✓" : "✗"}</span></td>

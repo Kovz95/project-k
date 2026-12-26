@@ -9,6 +9,8 @@ import { TryRuns, TRY_KEPT_MS, tryKey, type TryOutcome } from "../server/alerts/
 import { RESEARCH } from "../server/alerts/research";
 import { SAVED_CHART_DEFAULTS } from "../client/src/lib/savedChartDefaults";
 import { REGIME_PRESETS, normalizeSpec } from "../shared/macroRegimes";
+import { summarizeSeasonalPaths } from "../shared/seasonalScan";
+import { SEASONAL_SETTINGS_DEFAULTS } from "../client/src/lib/seasonalSettings";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { MA_CROSS_DEFAULTS, MA_TYPES } from "../client/src/lib/maCrossDefaults";
@@ -60,6 +62,9 @@ import { planeBacktest, type PlaneBacktestData } from "../client/src/lib/planeBa
 import { alertTimeframe, runSavedScan, scanAlertConditions, scanReadsValuation, withoutUnchecked } from "../client/src/stock-alerts/viz/scan-alerts";
 import { addPair, newList } from "../client/src/stock-alerts/viz/lists/lists-model";
 import { engineFile } from "../server/engine";
+
+/** The stand-in path panel's ten finished years: each a straight line with one of these slopes (% a day). */
+const SLOPES = [0.5, 0.3, -0.2, 0.4, 0.6, -0.1, 0.2, 0.5, 0.3, 0.1];
 
 // ─── Pure parts ──────────────────────────────────────────────────────────────
 
@@ -323,6 +328,7 @@ const site = {
   regimeSpecs: [] as Record<string, any>[],
   /** What the Regimes checks were sent (validate, sensitivity), in order. */
   regimePosts: [] as { path: string; body: Record<string, any> }[],
+  coursePosts: [] as Record<string, any>[],
   tryJobs: [] as unknown[],
   tryPosts: [] as unknown[],
   /** Rows the Global Universe lists beside its fixed four. */
@@ -522,6 +528,30 @@ function mountSite(app: express.Express) {
     note(req);
     const w = (startLabel: string, endLabel: string, avgReturn: number) => ({ startLabel, endLabel, calendarDays: 20, avgReturn, medianReturn: avgReturn / 2, winRate: 83.3333, years: 12, tStat: avgReturn * 1.11111, startMMDD: "07-01", endMMDD: "07-20" });
     res.json(names.map((n) => ({ ticker: n.ticker, name: n.name, yearsOfData: 12, bullish: [w("Jul 1", "Jul 20", 3.5), w("Oct 3", "Oct 22", 2.5), w("Nov 1", "Nov 20", 2)], bearish: [w("Sep 5", "Sep 24", -2.1)] })));
+  });
+  // Seasonal Patterns' path panel (GET /api/performance/seasonal-path): ten finished years of a 10-day window, each a
+  // straight line (the slopes below), and this year's first three days, against the pattern.
+  app.get("/api/performance/seasonal-path", (req, res) => {
+    note(req);
+    if (req.query.ticker === "OFF") return void res.status(404).json({ error: "No closes for OFF" });
+    const days = Number(req.query.days), start = String(req.query.start);
+    const yr = (year: number, points: number[]) => ({ year, start: `${year}-${start}`, end: `${year}-${start}`, points, final: points[points.length - 1] });
+    res.json({
+      ticker: req.query.ticker, startMMDD: start, days, asOf: "2026-03-04",
+      years: SLOPES.map((sl, k) => yr(2016 + k, Array.from({ length: days + 1 }, (_, d) => d * sl))),
+      current: req.query.ticker === "BBB" ? null : yr(2026, [0, -0.2, -0.4, -0.3]),
+    });
+  });
+  // Seasonal Rank's "Does it stay the course?" (POST /api/performance/seasonal-course-study): the six cells, bullish
+  // windows at halfway clearly above the random ones (40 and 200 cases), bearish ones too few to say.
+  app.post("/api/performance/seasonal-course-study", (req, res) => {
+    site.coursePosts.push(req.body);
+    const st = (n: number, finished: number | null, rest: number | null = null, restT: number | null = null) => ({ n, finished, rest, restT });
+    const cell = (side: "bull" | "bear", at: number) => ({
+      side, at, against: side === "bull" ? st(40, 62.5, 1.23456, 2.3456) : st(10, 50, -0.5, -0.8), onTrack: st(60, 70), all: st(100, 67),
+      placeboAgainst: side === "bull" ? st(200, 45, 0.20001, 0.5) : st(50, 48, 0.1, 0.2), placeboOnTrack: st(300, 55), placeboAll: st(500, 52),
+    });
+    res.json({ cells: (["bull", "bear"] as const).flatMap((side) => [0.25, 0.5, 0.75].map((at) => cell(side, at))), names: 2, windows: 340, testYears: [2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025], ms: 812 });
   });
   // Event Lab's event returns (server/routes.ts): a row a name, windows in trading days, the names asked for only.
   app.get("/api/performance/event-returns", (req, res) => {
@@ -2250,6 +2280,58 @@ test("seasonality and macro_series: a name's months and windows, and the site's 
   const months = (await call("seasonality", { tickers: ["AAA"], windows: 0 })).data;
   assert.deepEqual([site.asked.length, "bullish_windows" in months.names.AAA], [1, false], "months only: the window scan isn't run");
   assert.match((await call("seasonality", { tickers: Array.from({ length: 11 }, (_, i) => `T${i}`) })).error!, /at most 10 tickers a call/);
+
+  // One window's path, as the path panel reads it (shared/seasonalScan, lib/seasonalPathWords).
+  site.asked.length = 0;
+  const p = (await call("seasonality", { tickers: ["aaa", "BBB", "OFF"], window: { from: "03-01", days: 10 } })).data;
+  assert.deepEqual(site.asked.map((x) => x.q), ["AAA", "BBB", "OFF"].map((ticker) => ({ ticker, start: "03-01", days: "10" })), "the panel's ask: the name, the start and the length; nothing else");
+  assert.deepEqual([p.window, Object.keys(p.names), p.not_found], [{ from: "03-01", days: 10, side: "bullish", from_label: "Mar 1", to_label: "Mar 11" }, ["AAA", "BBB"], { OFF: "No closes for OFF" }]);
+  const aaa = p.names.AAA;
+  assert.deepEqual([aaa.finished_years, aaa.prices_to, aaa.this_year], [10, "2026-03-04", { year: 2026, day: 3, of: 10, so_far_pct: -0.3 }]);
+  assert.deepEqual(aaa.today, {
+    going: "against the pattern", day: 3, of: 10, so_far_pct: -0.3, years_like_it: 2, of_years: 10, finished_the_patterns_way: 0, pct: 0,
+    as_far_or_more: { years: 2, finished_the_patterns_way: 0 }, note: "this window was chosen because it worked most years, so these counts flatter it: course_study tests it out of sample",
+  }, "2018 and 2021 stood against it by day 3, and neither finished up");
+  assert.deepEqual(aaa.years.slice(0, 3), [
+    { year: "2026 (live)", window_pct: -0.3, days_right_side_pct: 0, worst_point_pct: -0.4, best_point_pct: 0 },
+    { year: 2025, went_the_patterns_way: true, window_pct: 1, days_right_side_pct: 100, worst_point_pct: 0, best_point_pct: 1 },
+    { year: 2024, went_the_patterns_way: true, window_pct: 3, days_right_side_pct: 100, worst_point_pct: 0, best_point_pct: 3 },
+  ], "this year first, then newest first");
+  assert.deepEqual(aaa.years.find((y: { year: number }) => y.year === 2018), { year: 2018, went_the_patterns_way: false, window_pct: -2, days_right_side_pct: 0, worst_point_pct: -2, best_point_pct: 0 });
+  assert.deepEqual([aaa.average_at_end_pct, aaa.went_2pct_against, aaa.time_on_right_side_pct], [2.6, { years: 1, of: 10 }, 80]);
+  assert.deepEqual(aaa.where_the_average_move_happens.map((f: { days: string; from: string; to: string }) => [f.days, f.from, f.to]),
+    [["0–2", "Mar 1", "Mar 3"], ["2–4", "Mar 3", "Mar 5"], ["4–6", "Mar 5", "Mar 7"], ["6–8", "Mar 7", "Mar 9"], ["8–10", "Mar 9", "Mar 11"]]);
+  const sum = summarizeSeasonalPaths({ startMMDD: "03-01", days: 10, years: SLOPES.map((sl, k) => ({ year: 2016 + k, start: "", end: "", points: Array.from({ length: 11 }, (_, d) => d * sl), final: 10 * sl })), current: null }, "bull")!;
+  assert.deepEqual([aaa.shape_says, aaa.where_the_average_move_happens.map((f: { share_pct: number }) => f.share_pct), aaa.half_the_move_by_day],
+    [sum.shapeText.replace(/^[^:]+:\s*/, ""), sum.fifths.map((f) => Math.round(f)), sum.halfDay], "the summary is shared/seasonalScan's; the panel's words on it");
+  assert.equal(aaa.shape, ({ steady: "steady", front: "Front-loaded", back: "Back-loaded", concentrated: "concentrated", spread: "Spread out", lumpy: "lumpy", choppy: "choppy", weak: "No reliable move" } as Record<string, string>)[sum.shape]);
+  assert.deepEqual([p.names.BBB.this_year, "today" in p.names.BBB], [undefined, false], "no year open: no today");
+  const bear = (await call("seasonality", { tickers: ["AAA"], window: { from: "03-01", days: 10, side: "bearish" } })).data.names.AAA;
+  assert.deepEqual([bear.today.going, bear.today.years_like_it, bear.today.finished_the_patterns_way, bear.years[1].went_the_patterns_way, bear.typical_worst_point_pct],
+    ["on track", 2, 2, false, 3], "read from the bearish side: down is right, and the typical worst point is a 3% rise");
+
+  // "Does it stay the course?": the panel's body (the page's scan settings and pool, the names, the test years) and its verdict.
+  site.coursePosts.length = 0;
+  const cs = (await call("seasonality", { tickers: ["aaa", "BBB"], course_study: {} })).data;
+  const D = SEASONAL_SETTINGS_DEFAULTS;
+  assert.deepEqual(site.coursePosts[0], { minYears: D.minYears, minDays: D.minDays, maxDays: D.maxDays, steps: D.steps, grid: D.grid, top: 30, distinct: D.distinct, tickers: ["AAA", "BBB"], testYears: 8 },
+    "the page's own scan settings as it opens, not this tool's 5 to 30 days");
+  assert.deepEqual([cs.scan, cs.names_read, cs.of, cs.picked_windows, cs.test_years], [{ min_days: 30, max_days: 180, lengths: 3, starts: "semimonth", min_years: 5, distinct: true }, 2, 2, 340, "2018–2025"]);
+  assert.deepEqual(cs.verdict, {
+    bullish_against_halfway: "still finished the pattern's way 63% of the time vs 45% for random windows — a bad start has NOT usually meant the window failed",
+    bearish_against_halfway: "too few cases to say",
+  });
+  assert.deepEqual(cs.rows[1], {
+    window: "Bullish · 50% in",
+    against_so_far: { windows: 40, finished_the_patterns_way_pct: 63, random_windows_pct: 45, rest_of_window_avg_pct: 1.235, its_t: 2.35, random_rest_avg_pct: 0.2 },
+    on_track_so_far: { windows: 60, finished_the_patterns_way_pct: 70, random_windows_pct: 55 }, all: { finished_the_patterns_way_pct: 67, random_windows_pct: 52 },
+  });
+  assert.deepEqual(cs.rows.map((r: { window: string }) => r.window), ["Bullish · 25% in", "Bullish · 50% in", "Bullish · 75% in", "Bearish · 25% in", "Bearish · 50% in", "Bearish · 75% in"]);
+  await call("seasonality", { tickers: ["AAA"], course_study: { years: 12, min_days: 60, max_days: 20, lengths: 5, starts: "week", min_years: 8, distinct: false } });
+  assert.deepEqual(site.coursePosts[1], { minYears: 8, minDays: 20, maxDays: 60, steps: 5, grid: "week", top: 30, distinct: false, tickers: ["AAA"], testYears: 12 });
+  assert.match((await call("seasonality", { tickers: ["AAA"], course_study: { years: 7 } })).error!, /years is 5, 8, 10 or 12/);
+  assert.match((await call("seasonality", { tickers: ["AAA"], window: { from: "03-01", days: 10 }, course_study: {} })).error!, /give `window` or `course_study`, one of the two/);
+  assert.match((await call("seasonality", { tickers: ["AAA"], window: { from: "3-1", days: 10 } })).error!, /MM-DD|Invalid/);
 
   site.asked.length = 0;
   const ev = (await call("event_returns", { tickers: ["aaa", "CCC", "OFF"] })).data;

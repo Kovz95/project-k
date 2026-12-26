@@ -40,12 +40,12 @@ import {
   type SeasonalSide,
   type SeasonalWindow,
 } from "@/lib/seasonalWindows";
+import { SEASONAL_SETTINGS_DEFAULTS, type SeasonalSettings } from "@/lib/seasonalSettings";
 import {
   SEASONAL_GRIDS,
   SEASONAL_LIMITS,
   seasonalDurations,
   seasonalStarts,
-  type SeasonalGrid,
 } from "@shared/seasonalScan";
 
 // ─── Section header ───────────────────────────────────────────────────────────
@@ -162,22 +162,7 @@ const Field = ({ label, children, title }: { label: string; children: ReactNode;
 
 // ─── Scan settings ────────────────────────────────────────────────────────────
 
-export interface SeasonalSettings {
-  grid: SeasonalGrid;
-  minDays: number;
-  maxDays: number;
-  steps: number;
-  minYears: number;
-  distinct: boolean;
-  showN: number;
-  rankBy: SeasonalRankBy;
-  /** Hide windows with |t-stat| below this; 0 = show all. */
-  minAbsT: number;
-}
-
-export const SEASONAL_SETTINGS_DEFAULTS: SeasonalSettings = {
-  grid: "semimonth", minDays: 30, maxDays: 180, steps: 3, minYears: 5, distinct: true, showN: 5, rankBy: "t", minAbsT: 2,
-};
+export { SEASONAL_SETTINGS_DEFAULTS, type SeasonalSettings } from "@/lib/seasonalSettings";
 
 export const RANK_OPTIONS: { key: SeasonalRankBy; label: string; title: string }[] = [
   { key: "t", label: "t-stat", title: "Rank by t-stat: average return ÷ its standard error — size AND consistency" },
