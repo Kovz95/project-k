@@ -13,6 +13,7 @@ import { weeklyDownsample, weeklyDownsamplePrices, mapWeeklyIndexToDaily } from 
 import { periodRanges } from "@shared/periodBars";
 import { finishRuleForDates, formingCount } from "@shared/formingPeriod";
 import { sliceDateRange } from "@/lib/datePresets";
+import { MA_FRESH_SIGNAL_TYPES } from "@/lib/maCrossDefaults";
 import { isMetricInput, loadSignalSeries } from "@/lib/signalSeries";
 import { SLOPE_SIGNAL_META, CROSSOVER_DEFS, PRICE_CROSS_DEFS, COMBO_DEFS, TRIPLE_DEFS, type MaSweepPayload, type MaSweepResult } from "@/lib/maSweep";
 
@@ -379,8 +380,7 @@ export async function runMaCrossItem(
  *  current slope sign only — no freshness there. */
 const FRESH_SIGNAL_MARKERS = ["Golden Cross", "Death Cross", "Price Cross Above", "Price Cross Below", "Combo Bull", "Combo Bear", "Turned Above 3", "Turned Below 3", "Stack Formed"];
 export const isFreshSignal = (s: string) => FRESH_SIGNAL_MARKERS.some((m) => s.includes(m));
-export const hasFreshInfo = (signalType: string) =>
-  signalType === "crossover" || signalType === "price_cross" || signalType === "combo" || signalType === "triple_price" || signalType === "ma_stack";
+export const hasFreshInfo = (signalType: string) => MA_FRESH_SIGNAL_TYPES.includes(signalType);
 
 export const maSignalDirection = (s: string) =>
   !s || s === "None"

@@ -3,6 +3,10 @@
 //
 //   research_screen   a page, the names, and one configuration of that page: the names firing it
 //
+// A scanner page (Gap Fill, Fibonacci, MA Slope's Scan) has no "fired within N bars": its configuration is the
+// scan's settings and the answer is what its nightly screen would report now (`noFired`). Its saved screen reopens
+// the page on a group scope of typed names (`config`), under the page's own preset key (`presetKey`).
+//
 // On the page this is "Screen this config": a run on one configuration that keeps the names whose signal fired on
 // the latest bar or within a few bars. The nightly screens already run every page's screen (server/alerts/adapters.ts),
 // from the spec the page's "Alert me" saves. So a page joins by one entry in SCREENS below: its nightly kind, the
@@ -10,7 +14,17 @@
 // own spec builder (a pure module the page's "Alert me" calls too) from the page's defaults and what was asked.
 // The run is a try (server/alerts/tryRun.ts): nothing is saved, recorded or posted.
 import { z } from "zod";
-import { MA_CROSS_PRESETS } from "@/lib/maCrossDefaults";
+import {
+  FAST_PERIODS, MA_CROSS_DEFAULTS, MA_CROSS_PRESETS, MA_CROSS_SCREEN_DEFAULTS, PRICE_CROSS_PERIODS, SLOW_PERIODS,
+  maCrossLabel, maCrossScreenName, maCrossScreenSpec, maCrossTimeframe, maPriceCrossLabel,
+} from "@/lib/maCrossDefaults";
+import { SCAN_DATE_PRESETS, typedNamesScope } from "@/lib/scanScopeDefaults";
+import { GAP_FILL_DEFAULTS, gapFillScreenLabel, gapFillScreenSpec } from "@/lib/gapFillDefaults";
+import { FIB_DEFAULTS, FIB_FREQS, FIB_LEVEL_KINDS, fibNameTarget, fibScreenLabel, fibScreenSpec } from "@/lib/fibDefaults";
+import {
+  MA_SLOPE_DEFAULTS, MA_SLOPE_DET_DEFAULTS, MA_SLOPE_HOLDOUT_PCTS, MA_SLOPE_MEASURES, MA_SLOPE_NORMALIZATIONS, MA_SLOPE_SCAN_DEFAULTS, MA_SLOPE_THRESHOLD_MODES,
+  MA_SLOPE_TREND_FILTERS, SLOPE_HORIZONS, maSlopeScreenLabel, maSlopeScreenSpec,
+} from "@/lib/maSlopeDefaults";
 import { createDateRangeFromPreset } from "@/lib/forwardReturns";
 import { defaultInputSelection } from "@/lib/optimizerInputDefaults";
 import { RSI_CATEGORIES, RSI_REGIME_DEFAULTS, RSI_SCREEN_DEFAULTS, rsiRegimeResample, rsiScreenOf, rsiScreenSpec } from "@/lib/rsiRegimeDefaults";
@@ -70,6 +84,17 @@ export interface ScreenPage {
   label(s: Row, c: ScreenAsk): string;
   /** The page has no date range: why. A `period` is refused for it. */
   noPeriod?: string;
+  /** The date presets the page's menu offers, where they aren't the optimizers'. */
+  periods?: readonly string[];
+  /** The page has no "fired within N bars": what it reads in its place. `fired` and `within_bars` are refused for it. */
+  noFired?: string;
+  /** Each row says what was found (the nightly hit's own line), where the configuration's name doesn't say it. */
+  says?: true;
+  /** The whole key the page's presets are kept under, where it isn't an optimizer's (`optimizer:<preset>`). */
+  presetKey?: string;
+  /** The page's state a saved screen reopens with, where the names aren't an optimizer's picked list (scopePreset):
+   *  the keys the page's own restore reads. */
+  config?(names: string[], c: ScreenAsk, s: Row): Row;
   /** What the page's "Alert me" saves for this screen: the nightly kind's spec. */
   spec(c: ScreenAsk, s: Row, tickers: Meta[]): Row;
   /** The configuration as the answer repeats it. */
@@ -127,6 +152,28 @@ const dualMaCfgOf = (s: Row) => dualMaParamsOf({
 });
 
 /** The pages a tool runs Screen on. Exported for the tests and for research_pages. */
+/** MA Cross: the configuration's name as the sweep names it, and the sweep's scope that holds it (one type, or
+ *  every type against every other when the two averages differ). */
+const maCrossCfgLabel = (s: Row) => (s.signal === "price_cross" ? maPriceCrossLabel(s.ma_type, s.length) : maCrossLabel(s.ma_type, s.slow_type ?? s.ma_type, s.fast, s.slow));
+const maScopeOf = (s: Row): string => (s.signal === "crossover" && (s.slow_type ?? s.ma_type) !== s.ma_type ? "all" : s.ma_type);
+
+/** MA Slope: the Scan's settings as the page holds them, on one fixed configuration, and a horizon's bars. */
+const slopeScanSettings = (s: Row) => ({
+  scanKind: "fixed" as const, fixedType: s.ma_type as string, fixedPeriod: s.length as number,
+  autoTypes: [...MA_SLOPE_SCAN_DEFAULTS.autoTypes], autoPeriods: [...MA_SLOPE_SCAN_DEFAULTS.autoPeriods],
+  det: {
+    slopeLookback: s.slope_lookback, measure: s.measure, normalization: s.normalization, thresholdMode: s.threshold_mode, thresholdK: s.threshold_k,
+    tCrit: s.t_crit, confirmBars: s.confirm_bars, minBarsBetween: s.min_bars_between, detectCurvature: s.curvature, trendFilter: s.trend_filter,
+  },
+  freshBars: s.fresh_bars as number, minEvents: s.min_events as number, holdoutPct: s.holdout_pct as number,
+});
+const slopeHorizonBars = (frequency: string, horizon: string): number => {
+  const hs = SLOPE_HORIZONS[frequency as "daily" | "weekly" | "monthly"];
+  const at = hs.find((h) => h.label === String(horizon).toUpperCase());
+  if (!at) throw new Error(`maslope's settings: horizon: no "${horizon}" on ${frequency} bars (${hs.map((h) => h.label).join(", ")})`);
+  return at.bars;
+};
+
 export const SCREENS: ScreenPage[] = [
   {
     key: "rsi", kind: "rsi-regime-signal",
@@ -539,20 +586,219 @@ export const SCREENS: ScreenPage[] = [
     }),
     notOffered: "pairs, a combined basket and a metric as the input series: the page itself runs those",
   },
+  {
+    key: "macross", kind: "ma-cross-signal",
+    route: "/ma-crossover", title: "MA Cross", preset: "ma",
+    reopen: (s) => ({ signalType: s.signal, minHold: s.min_hold_bars, optimizerMaScope: maScopeOf(s) }),
+    what: "One MA Cross configuration out of the optimizer's sweep, and each name's current signal on it. crossover: a fast average (`fast`: 10, 20 or 50 bars, of `ma_type`) against a slow one (`slow`: 50, 100 or 200, of `slow_type`); above is the long side (Golden), below the short (Death). price_cross: the price against one average (`length`, of `ma_type`). A name is listed when its signal is on `signal_side`: with `cross: fresh` only where it crossed lately (within 63 bars for an average cross, 21 for a price cross, the engine's own windows), with `cross: standing` wherever it stands on that side.",
+    defaults: { frequency: MA_CROSS_DEFAULTS.frequency, datePreset: MA_CROSS_DEFAULTS.datePreset, firingBars: 0 },
+    settings: z.object({
+      signal: z.enum(["crossover", "price_cross"]).default("crossover"),
+      ma_type: z.enum(MA_TYPES).default(MA_CROSS_DEFAULTS.maType as "SMA"),
+      slow_type: z.enum(MA_TYPES).optional(),
+      fast: z.number().int().refine((v) => FAST_PERIODS.includes(v), { message: `one of ${FAST_PERIODS.join(", ")}` }).default(MA_CROSS_DEFAULTS.legB.fastPeriod),
+      slow: z.number().int().refine((v) => SLOW_PERIODS.includes(v), { message: `one of ${SLOW_PERIODS.join(", ")}` }).default(MA_CROSS_DEFAULTS.legB.slowPeriod),
+      length: z.number().int().refine((v) => PRICE_CROSS_PERIODS.includes(v), { message: "an even length from 2 to 200" }).default(MA_CROSS_DEFAULTS.legA.fastPeriod),
+      signal_side: z.enum(["long", "short"]).default(MA_CROSS_SCREEN_DEFAULTS.side),
+      cross: z.enum(["fresh", "standing"]).default("fresh"),
+      min_hold_bars: z.number().int().min(0).max(250).default(MA_CROSS_DEFAULTS.minHold),
+    }).strict(),
+    doc: {
+      signal: "crossover (a fast average against a slow one) or price_cross (the price against one average)",
+      ma_type: `the average's type: the fast one's in a crossover (${MA_TYPES.join(", ")})`,
+      slow_type: "the slow average's type in a crossover; the fast one's unless given (two types make the nightly run sweep every type against every other, about 1,300 configurations a name)",
+      fast: `the fast average's length, one the sweep reads: ${FAST_PERIODS.join(", ")}; crossover only`,
+      slow: `the slow average's length: ${SLOW_PERIODS.join(", ")}, over fast; crossover only`,
+      length: "the average's length, an even number from 2 to 200; price_cross only",
+      signal_side: "long (the fast average or the price above) or short (below)",
+      cross: "fresh (the page's \"firing now\": crossed within the engine's window) or standing (on that side now, however long)",
+      min_hold_bars: "bars a signal must stand before the opposite one counts, in the run's backtest",
+    },
+    classified: true,
+    refuse: (s) => (s.signal === "crossover" && s.fast >= s.slow ? "fast has to be under slow" : undefined),
+    label: (s) => maCrossScreenName({ label: maCrossCfgLabel(s), side: s.signal_side }),
+    noFired: "it reads each name's current signal, fresh or standing: settings.cross",
+    says: true,
+    // pages/MACrossoverOptimizer.tsx "Alert me" getSpec (lib/maCrossDefaults maCrossScreenSpec): the optimizer's run
+    // as the page holds it, here its defaults with what was asked, and the configuration to read out of it. The
+    // nightly kind runs the sweep again for each name and looks the configuration up by its name.
+    spec: (c, s, tickers) => {
+      const D = MA_CROSS_DEFAULTS;
+      return maCrossScreenSpec({
+        list: tickers, combinedBasket: null, range: { datePreset: c.period, rollingEnd: false },
+        state: {
+          mode: "basket", pairTickerA: "", pairTickerB: "", dateRange: createDateRangeFromPreset(c.period), inputSelection: defaultInputSelection,
+          timeframeMode: maCrossTimeframe(c.frequency), frequency: c.frequency, returnBasis: D.returnBasis, peerLevel: D.peerLevel,
+          signalType: s.signal, signalFamily: D.signalFamily, framaFC: D.framaFC, framaSC: D.framaSC, t3Vf: D.t3Vf, almaOffset: D.almaOffset, almaSigma: D.almaSigma,
+          slopeLookback: D.slopeLookback, indicatorSource: D.indicatorSource, indicatorSourcePeriod: D.indicatorSourcePeriod, maType: D.maType, legA: D.legA, legB: D.legB,
+          returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: D.targetReturn, minHold: s.min_hold_bars,
+        },
+        maScope: maScopeOf(s), screen: { label: maCrossCfgLabel(s), side: s.signal_side, signalType: s.signal },
+        firingFilter: s.cross === "standing" ? "state" : "fresh",
+      });
+    },
+    asked: (s) => ({
+      signal: s.signal, ma_type: s.ma_type,
+      ...(s.signal === "crossover" ? { slow_type: s.slow_type ?? s.ma_type, fast: s.fast, slow: s.slow } : { length: s.length }),
+      signal_side: s.signal_side, cross: s.cross, min_hold_bars: s.min_hold_bars,
+    }),
+    notOffered: "the page's other signal types (three averages, an average's slope, an indicator against its average, two-leg combos), hourly bars, pairs, a combined basket and a metric as the input series: the page itself runs those",
+  },
+  {
+    key: "gapfill", kind: "gap-fill",
+    route: "/gap-fill", title: "Gap Fill", preset: "", presetKey: "reit-viz:gap-fill:presets",
+    config: (names, c, s) => ({ groupScope: typedNamesScope(names), search: "", universePin: null, datePreset: c.period, asOf: "", minGapPct: s.min_gap_pct, dirFilter: s.direction, includeFilled: false, bars: c.frequency }),
+    what: "The Gap Fill scan: every price gap of at least `min_gap_pct` percent within the period that is still open (not yet traded back through), on daily bars or completed weeks. A name is listed once for each open gap; a gap up is the short side (its fill is a fall), a gap down the long side.",
+    defaults: { frequency: GAP_FILL_DEFAULTS.bars, datePreset: GAP_FILL_DEFAULTS.datePreset, firingBars: 0 },
+    frequencies: ["daily", "weekly"], periods: SCAN_DATE_PRESETS,
+    settings: z.object({
+      min_gap_pct: z.number().min(0).max(50).default(GAP_FILL_DEFAULTS.minGapPct),
+      direction: z.enum(["both", "up", "down"]).default(GAP_FILL_DEFAULTS.dirFilter),
+    }).strict(),
+    doc: {
+      min_gap_pct: "the smallest gap, in percent of the price before it",
+      direction: "both, or only gaps up or only gaps down",
+    },
+    classified: false,
+    label: (s, c) => gapFillScreenLabel({ bars: c.frequency as "daily", dirFilter: s.direction, minGapPct: s.min_gap_pct }),
+    noFired: "it lists the gaps still open in the period, each with its date",
+    says: true,
+    // pages/GapFillScreener.tsx "Alert me" getSpec (lib/gapFillDefaults gapFillScreenSpec).
+    spec: (c, s, tickers) => gapFillScreenSpec(tickers, { datePreset: c.period, minGapPct: s.min_gap_pct, dirFilter: s.direction, bars: c.frequency as "daily" }),
+    asked: (s) => ({ min_gap_pct: s.min_gap_pct, direction: s.direction }),
+    notOffered: "gaps already filled, the as-of replay and the fill odds table: the page itself shows those",
+  },
+  {
+    key: "fib", kind: "fib-levels",
+    route: "/fib-analysis", title: "Fib", preset: "", presetKey: "reit-viz:fib:presets",
+    config: (names, c, s) => ({
+      groupScope: typedNamesScope(names), search: "", universePin: null, mode: "tickers", freq: c.frequency, datePreset: c.period, asOf: "",
+      lookbackBars: s.lookback_bars, tolPct: s.tolerance_pct, bounceThreshPct: s.bounce_pct, bounceLookahead: s.bounce_lookahead, holdBars: s.hold_bars, recentBounceBars: s.recent_bounce_bars,
+      maxAbsDistPct: s.within_pct, minTouchesFilter: s.min_touches, onlyRecentBounces: s.only_recent_bounces, levelKind: s.levels,
+    }),
+    what: "The Fibonacci screener: each name's swing (its high and low over `lookback_bars`) and the Fibonacci levels of it, and the level nearest the price. A name is listed when that level is within `within_pct` percent of the price (and has the touches and the recent bounce asked for); above the level is the long side, below it the short.",
+    defaults: { frequency: FIB_DEFAULTS.freq, datePreset: FIB_DEFAULTS.datePreset, firingBars: 0 },
+    frequencies: FIB_FREQS, periods: SCAN_DATE_PRESETS,
+    settings: z.object({
+      within_pct: z.number().min(0.1).max(50).default(FIB_DEFAULTS.maxAbsDistPct),
+      levels: z.enum(FIB_LEVEL_KINDS).default(FIB_DEFAULTS.levelKind),
+      min_touches: z.number().int().min(0).max(50).default(FIB_DEFAULTS.minTouchesFilter),
+      only_recent_bounces: z.boolean().default(FIB_DEFAULTS.onlyRecentBounces),
+      lookback_bars: z.number().int().min(10).max(2520).default(FIB_DEFAULTS.lookbackBars),
+      tolerance_pct: z.number().min(0.05).max(10).default(FIB_DEFAULTS.tolPct),
+      bounce_pct: z.number().min(0.1).max(30).default(FIB_DEFAULTS.bounceThreshPct),
+      bounce_lookahead: z.number().int().min(1).max(60).default(FIB_DEFAULTS.bounceLookahead),
+      hold_bars: z.number().int().min(1).max(60).default(FIB_DEFAULTS.holdBars),
+      recent_bounce_bars: z.number().int().min(1).max(120).default(FIB_DEFAULTS.recentBounceBars),
+    }).strict(),
+    doc: {
+      within_pct: "how near the nearest level has to be, in percent of the price",
+      levels: "which levels count: all, retracement (inside the swing) or extension (beyond it)",
+      min_touches: "the fewest times the price has touched the level",
+      only_recent_bounces: "only a level the price bounced off within recent_bounce_bars",
+      lookback_bars: "bars the swing's high and low are found in",
+      tolerance_pct: "how near a bar has to come to a level to count as a touch, in percent",
+      bounce_pct: "the move away from a level that makes a touch a bounce, in percent",
+      bounce_lookahead: "bars after a touch in which that move has to come",
+      hold_bars: "bars a level has to hold after a touch",
+      recent_bounce_bars: "how many bars back a bounce is still recent",
+    },
+    classified: false,
+    label: (s, c) => fibScreenLabel({ mode: "tickers", freq: c.frequency, maxAbsDistPct: s.within_pct }),
+    noFired: "it lists the names whose nearest level is within reach now",
+    says: true,
+    // pages/FibScreener.tsx "Alert me" getSpec (lib/fibDefaults fibScreenSpec), names mode on the price.
+    spec: (c, s, tickers) => fibScreenSpec(tickers.map(fibNameTarget), {
+      mode: "tickers", freq: c.frequency, datePreset: c.period, metric: null,
+      lookbackBars: s.lookback_bars, tolPct: s.tolerance_pct, bounceThreshPct: s.bounce_pct, bounceLookahead: s.bounce_lookahead, holdBars: s.hold_bars, recentBounceBars: s.recent_bounce_bars,
+      levelKind: s.levels, maxAbsDistPct: s.within_pct, minTouchesFilter: s.min_touches, onlyRecentBounces: s.only_recent_bounces,
+    }),
+    asked: (s) => ({
+      within_pct: s.within_pct, levels: s.levels, min_touches: s.min_touches, only_recent_bounces: s.only_recent_bounces, lookback_bars: s.lookback_bars,
+      tolerance_pct: s.tolerance_pct, bounce_pct: s.bounce_pct, bounce_lookahead: s.bounce_lookahead, hold_bars: s.hold_bars, recent_bounce_bars: s.recent_bounce_bars,
+    }),
+    notOffered: "pairs (the ratio's levels), a metric in place of the price and the as-of replay: the page itself runs those",
+  },
+  {
+    key: "maslope", kind: "ma-slope",
+    route: "/ma-slope", title: "MA Slope", preset: "", presetKey: "reit-viz:ma-slope:presets",
+    config: (names, c, s) => ({
+      settings: { ...slopeScanSettings(s), freq: c.frequency, asOf: "", scanScope: "list", listText: names.join(", ") },
+      primaryH: slopeHorizonBars(c.frequency, s.horizon), tab: "scan",
+    }),
+    what: "MA Slope's Scan on one configuration: a turn in the slope of one moving average (`ma_type`, `length`), read as the page's detection settings read it. A name is listed when its newest turn came within `fresh_bars` bars: a turn up is the long side, a turn down the short. Each row carries what followed that kind of turn on the name's own past (the edge at `horizon`).",
+    defaults: { frequency: MA_SLOPE_DEFAULTS.freq, datePreset: "", firingBars: 0 },
+    noPeriod: "the page has no date range: it reads every bar the name has",
+    settings: z.object({
+      ma_type: z.enum(MA_TYPES).default(MA_SLOPE_SCAN_DEFAULTS.fixedType as "EMA"),
+      length: z.number().int().min(2).max(400).default(MA_SLOPE_SCAN_DEFAULTS.fixedPeriod),
+      fresh_bars: z.number().int().min(1).max(60).default(MA_SLOPE_SCAN_DEFAULTS.freshBars),
+      horizon: z.string().min(2).max(3).default(MA_SLOPE_DEFAULTS.primaryHorizon),
+      min_events: z.number().int().min(3).max(100).default(MA_SLOPE_DEFAULTS.minEvents),
+      holdout_pct: z.number().refine((v) => (MA_SLOPE_HOLDOUT_PCTS as readonly number[]).includes(v), { message: `one of ${MA_SLOPE_HOLDOUT_PCTS.join(", ")}` }).default(MA_SLOPE_DEFAULTS.holdoutPct),
+      slope_lookback: z.number().int().min(1).max(30).default(MA_SLOPE_DET_DEFAULTS.slopeLookback),
+      measure: z.enum(MA_SLOPE_MEASURES).default(MA_SLOPE_DET_DEFAULTS.measure),
+      normalization: z.enum(MA_SLOPE_NORMALIZATIONS).default(MA_SLOPE_DET_DEFAULTS.normalization),
+      threshold_mode: z.enum(MA_SLOPE_THRESHOLD_MODES).default(MA_SLOPE_DET_DEFAULTS.thresholdMode),
+      threshold_k: z.number().min(0).max(3).default(MA_SLOPE_DET_DEFAULTS.thresholdK),
+      t_crit: z.number().min(0.5).max(6).default(MA_SLOPE_DET_DEFAULTS.tCrit),
+      confirm_bars: z.number().int().min(1).max(10).default(MA_SLOPE_DET_DEFAULTS.confirmBars),
+      min_bars_between: z.number().int().min(0).max(60).default(MA_SLOPE_DET_DEFAULTS.minBarsBetween),
+      curvature: z.boolean().default(MA_SLOPE_DET_DEFAULTS.detectCurvature),
+      trend_filter: z.enum(MA_SLOPE_TREND_FILTERS).default(MA_SLOPE_DET_DEFAULTS.trendFilter),
+    }).strict(),
+    doc: {
+      ma_type: `the average's type (${MA_TYPES.join(", ")})`,
+      length: "the average's length in bars",
+      fresh_bars: "a turn within this many bars is fresh",
+      horizon: "the horizon the turn's past outcomes are read at: 1W, 2W, 1M, 2M, 3M or 6M on daily and weekly bars; 1M, 2M, 3M, 6M or 1Y on monthly",
+      min_events: "the fewest past turns with an outcome the configuration needs on a side for its edge to be given",
+      holdout_pct: "the share of the bars, from the end, kept out of the edge to check it on: 0 (off), 20, 30 or 40",
+      slope_lookback: "bars the slope is measured over",
+      measure: "how the slope is measured: diff (the average's change), regress (a fitted line through it) or kalman (a filtered trend)",
+      normalization: "what the slope is divided by: ma (the average's level) or atr (the bars' own range)",
+      threshold_mode: "what counts as a turn: mad (the slope leaving a dead zone threshold_k wide) or tstat (the fitted slope's t-statistic leaving ±t_crit)",
+      threshold_k: "the dead zone's half-width under mad; 0 is a bare change of sign",
+      t_crit: "the t-statistic a turn has to clear under tstat",
+      confirm_bars: "bars the slope has to stay beyond the dead zone before a turn counts",
+      min_bars_between: "bars in which a second turn the same way isn't counted",
+      curvature: "also detect turns in the slope's own slope",
+      trend_filter: "off, counter (only up-turns while the long average falls and down-turns while it rises) or with (the opposite)",
+    },
+    classified: false,
+    refuse: (s) => (SLOPE_HORIZONS.daily.concat(SLOPE_HORIZONS.monthly).some((h) => h.label === String(s.horizon).toUpperCase()) ? undefined : `horizon: no "${s.horizon}" (1W, 2W, 1M, 2M, 3M, 6M, or 1Y on monthly bars)`),
+    label: (s, c) => maSlopeScreenLabel(slopeScanSettings(s), c.frequency),
+    noFired: "its window is the scan's own: settings.fresh_bars",
+    says: true,
+    // pages/MaSlope.tsx buildAlertSpec (lib/maSlopeDefaults maSlopeScreenSpec): the Scan on one fixed configuration,
+    // the names as a list (never a basket followed live), on the price.
+    spec: (c, s, tickers) => maSlopeScreenSpec({
+      targets: tickers.map((t) => t.ticker), liveBasketId: null, freq: c.frequency, settings: slopeScanSettings(s),
+      primaryHorizonBars: slopeHorizonBars(c.frequency, s.horizon), metric: null,
+    }),
+    asked: (s) => ({
+      ma_type: s.ma_type, length: s.length, fresh_bars: s.fresh_bars, horizon: String(s.horizon).toUpperCase(), min_events: s.min_events, holdout_pct: s.holdout_pct,
+      slope_lookback: s.slope_lookback, measure: s.measure, normalization: s.normalization, threshold_mode: s.threshold_mode,
+      ...(s.threshold_mode === "tstat" ? { t_crit: s.t_crit } : { threshold_k: s.threshold_k }),
+      confirm_bars: s.confirm_bars, min_bars_between: s.min_bars_between, curvature: s.curvature, trend_filter: s.trend_filter,
+    }),
+    notOffered: "each name's best of a grid (the Scan's Auto), a basket followed live, hourly bars, pairs, a metric in place of the price and the as-of replay: the page itself runs those",
+  },
 ];
 
 export const SCREEN_KEYS = SCREENS.map((p) => p.key) as [string, ...string[]];
 
 /** What a page's entry says of itself, for research_pages. */
 export const screenEveryRun = (p: ScreenPage) => ({
-  frequency: p.defaults.frequency, ...(p.noPeriod ? { period: `none: ${p.noPeriod}` } : { period: p.defaults.datePreset, periods: PERIODS }), fired: "recent", within_bars: p.defaults.firingBars,
-  frequencies: p.frequencies ?? FREQUENCIES, fired_choices: ["recent", "latest_bar"],
+  frequency: p.defaults.frequency, ...(p.noPeriod ? { period: `none: ${p.noPeriod}` } : { period: p.defaults.datePreset, periods: p.periods ?? PERIODS }),
+  ...(p.noFired ? { fired: `none: ${p.noFired}` } : { fired: "recent", within_bars: p.defaults.firingBars }),
+  frequencies: p.frequencies ?? FREQUENCIES, ...(p.noFired ? {} : { fired_choices: ["recent", "latest_bar"] }),
 });
 
 /** What research_screen and save_research_screen both take. */
 interface ScreenArgs {
   page: string; tickers?: string[]; list?: string; frequency?: string; period?: string; settings?: Record<string, string | number | boolean | string[]>;
-  fired: "recent" | "latest_bar"; within_bars?: number;
+  fired?: "recent" | "latest_bar"; within_bars?: number;
 }
 
 /** The names and the bars a saved screen reopens its page on, in the keys the page's restore reads: a list picked
@@ -561,6 +807,10 @@ export const scopePreset = (p: ScreenPage, names: string[], frequency: string): 
   mode: "basket", basketTickers: names, [p.scope?.basketModeKey ?? "basketMode"]: "stocks", frequency,
   ...(p.scope?.input === false ? {} : { inputSelection: defaultInputSelection }),
 });
+
+/** A hit's detail as the answer gives it. MA Cross's nightly kind writes its per-configuration detail, an object,
+ *  into the text (server/alerts/adapters.ts maCrossSignal): that part says nothing and is left out here. */
+const detailOf = (d: unknown): string => String(d ?? "").replace(/ · \[object Object\]/g, "").trim();
 
 /** What the screen and the save share: one reading of what was asked, and the try. */
 function screenKit(k: Kit) {
@@ -586,6 +836,9 @@ function screenKit(k: Kit) {
     // "Within N bars" belongs to `recent`: with latest_bar it would be taken and quietly dropped.
     if (a.fired === "latest_bar" && a.within_bars != null) throw new Error("within_bars goes with fired: recent; latest_bar is the newest bar alone");
     if (a.period && p.noPeriod) throw new Error(`${a.page} takes no period: ${p.noPeriod}`);
+    const periods: readonly string[] = p.periods ?? PERIODS;
+    if (a.period && !periods.includes(a.period)) throw new Error(`${a.page} has no "${a.period}" period: one of ${periods.join(", ")}`);
+    if (p.noFired && (a.fired != null || a.within_bars != null)) throw new Error(`${a.page} takes no fired or within_bars: ${p.noFired}`);
     const c: ScreenAsk = {
       frequency: a.frequency ?? p.defaults.frequency, period: a.period ?? p.defaults.datePreset,
       firingFilter: a.fired === "latest_bar" ? "today" : "recent", firingBars: a.within_bars ?? p.defaults.firingBars,
@@ -594,13 +847,13 @@ function screenKit(k: Kit) {
     const book = new Map((await workbook(k.api)).map((n) => [upper(n.ticker), n]));
     // The page's run list: a workbook name with its classification where the run reads it, any other by its symbol.
     const metas: Meta[] = names.map((t) => (p.classified ? (book.get(t) as Meta | undefined) ?? { ticker: t, name: t } : { ticker: t, name: book.get(t)?.name ?? t }));
-    return { p, s, c, names, metas };
+    return { p, s, c, names, metas, fired: a.fired ?? "recent" };
   };
   /** The answer's `asked`, its configuration and what to know of it. */
   const headOf = (p: ScreenPage, s: Row, c: ScreenAsk, names: string[], fired: "recent" | "latest_bar") => {
     const asked = {
       page: p.key, names: names.length, frequency: c.frequency, ...(p.noPeriod ? {} : { period: c.period }), ...p.asked(s),
-      fired, ...(fired === "recent" ? { within_bars: c.firingBars } : {}),
+      ...(p.noFired ? {} : { fired, ...(fired === "recent" ? { within_bars: c.firingBars } : {}) }),
     };
     const caution = p.caution?.(s);
     return { asked, configuration: p.label(s, c), ...(caution ? { caution } : {}) };
@@ -618,21 +871,21 @@ export function researchScreenTool(k: Kit): void {
     description: [
       "Which of the names given are firing one configuration of a Research page now: the page's own Screen (\"Screen this config\"), run by the page's code as its nightly screen runs it. Nothing is saved, recorded or posted.",
       "`page` and `settings` name the configuration; research_pages lists each page's settings, and anything left out is the page's own default. research_optimize says which configuration was best on a name's past; this says who is firing one today.",
-      "`fired: recent` (the default) keeps the names whose signal fired within `within_bars` bars (the page's own count unless given); `latest_bar` only those firing on the newest bar. The answer lists the names that fired, each with its side, the bar it fired on and how long ago; a name that isn't listed did not fire or has too little history.",
+      "`fired: recent` (the default) keeps the names whose signal fired within `within_bars` bars (the page's own count unless given); `latest_bar` only those firing on the newest bar. A scanner page (research_pages says which) takes neither: it answers what its scan finds now. The answer lists the names that fired, each with its side, the bar it fired on and how long ago; a name that isn't listed did not fire or has too little history.",
       "Up to 300 names a call (`tickers`, or a saved `list`). If it answers `running`, call again with the same arguments.",
     ].join(" "),
     inputSchema: {
       page: z.enum(SCREEN_KEYS), tickers: z.array(z.string()).max(3000).optional(), list: z.string().max(120).optional(),
-      frequency: z.enum(FREQUENCIES).optional(), period: z.enum(PERIODS).optional(),
+      frequency: z.enum(FREQUENCIES).optional(), period: z.string().min(2).max(8).optional(),
       settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string()).max(12)])).optional(),
-      fired: z.enum(["recent", "latest_bar"]).default("recent"), within_bars: z.number().int().min(0).max(252).optional(),
+      fired: z.enum(["recent", "latest_bar"]).optional(), within_bars: z.number().int().min(0).max(252).optional(),
       fresh: z.boolean().default(false), side: z.enum(["long", "short"]).optional(), limit: z.number().int().min(1).max(1000).default(200),
     },
     annotations: { ...READ_ONLY, title: "Research: screen" },
   }, (async (a: ScreenArgs & { fresh: boolean; side?: "long" | "short"; limit: number }, ctx: Ctx) => {
-    const { p, s, c, names, metas } = await readAsk(a, ctx);
+    const { p, s, c, names, metas, fired } = await readAsk(a, ctx);
     const t = await tryRun(p.kind, p.spec(c, s, metas), a.fresh, ctx);
-    const head = headOf(p, s, c, names, a.fired);
+    const head = headOf(p, s, c, names, fired);
     if (t.status === "running") return { ...head, running: true, seconds_so_far: Math.round(t.ms / 1000), note: "still running, and it carries on: call research_screen again with the same arguments to read it (or start_job, which waits)" };
     const all = (t.hits ?? []) as Row[];
     const kept = all.filter((h) => !a.side || h.direction === (a.side === "long" ? 1 : -1));
@@ -640,7 +893,7 @@ export function researchScreenTool(k: Kit): void {
       ...head, data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.partial ? { partial: true } : {}), ...(t.note ? { note: t.note } : {}),
       firing: all.length, long: all.filter((h) => h.direction === 1).length, short: all.filter((h) => h.direction === -1).length,
       ...(kept.length !== all.length ? { matching: kept.length } : {}), shown: Math.min(kept.length, a.limit),
-      rows: kept.slice(0, a.limit).map((h) => ({ ticker: h.subject, ...(h.direction === 1 ? { side: "long" } : h.direction === -1 ? { side: "short" } : {}), ...(h.date ? { fired_on: h.date } : {}), ...(h.detail ? { detail: h.detail } : {}) })),
+      rows: kept.slice(0, a.limit).map((h) => ({ ticker: h.subject, ...(h.direction === 1 ? { side: "long" } : h.direction === -1 ? { side: "short" } : {}), ...(h.date ? { [p.noFired ? "date" : "fired_on"]: h.date } : {}), ...(p.says && h.label ? { found: h.label } : {}), ...(detailOf(h.detail) ? { detail: detailOf(h.detail) } : {}) })),
       saved: "nothing: no nightly screen was made, and the Inbox is as it was",
     };
   }));
@@ -665,15 +918,15 @@ export function researchScreenSaveTool(k: Kit): void {
     ].join(" "),
     inputSchema: {
       page: z.enum(SCREEN_KEYS), tickers: z.array(z.string()).max(3000).optional(), list: z.string().max(120).optional(),
-      frequency: z.enum(FREQUENCIES).optional(), period: z.enum(PERIODS).optional(),
+      frequency: z.enum(FREQUENCIES).optional(), period: z.string().min(2).max(8).optional(),
       settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string()).max(12)])).optional(),
-      fired: z.enum(["recent", "latest_bar"]).default("recent"), within_bars: z.number().int().min(0).max(252).optional(),
+      fired: z.enum(["recent", "latest_bar"]).optional(), within_bars: z.number().int().min(0).max(252).optional(),
       name: z.string().min(1).max(120).optional(), every_run: z.boolean().default(false),
     },
     annotations: { ...CHANGES, title: "Research: save a screen to run nightly" },
   }, (async (a: ScreenArgs & { name?: string; every_run: boolean }, ctx: Ctx) => {
-    const { p, s, c, names, metas } = await readAsk(a, ctx);
-    const head = headOf(p, s, c, names, a.fired);
+    const { p, s, c, names, metas, fired } = await readAsk(a, ctx);
+    const head = headOf(p, s, c, names, fired);
     // The page's own name for it (its "Alert me" defaultName), unless one was given.
     const name = (a.name?.trim() || `${p.title} · ${head.configuration}`).slice(0, 120);
     const existing: Row[] = k.need(await k.api.get("/api/alerts"), "the nightly screens")?.alerts ?? [];
@@ -687,8 +940,8 @@ export function researchScreenSaveTool(k: Kit): void {
     // What the page's "Alert me" posts (components/AlertMeButton): the nightly kind, the page to reopen, the spec
     // the nightly run repeats, and the page's state to reopen it with.
     const made = k.need(await k.api.post("/api/alerts", {
-      name, screenId: p.kind, route: p.route, presetKey: `optimizer:${p.preset}`,
-      config: { ...scopePreset(p, names, c.frequency), ...p.reopen?.(s) }, spec, mode: a.every_run ? "every" : "new",
+      name, screenId: p.kind, route: p.route, presetKey: p.presetKey ?? `optimizer:${p.preset}`,
+      config: p.config ? p.config(names, c, s) : { ...scopePreset(p, names, c.frequency), ...p.reopen?.(s) }, spec, mode: a.every_run ? "every" : "new",
     }), "saving the nightly screen")?.alert as { id: number; name: string } | undefined;
     if (!made) throw new Error("the site didn't answer with the saved screen");
     return {

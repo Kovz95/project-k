@@ -19,7 +19,7 @@ import { fetchIntradayBars, type IntradayBar } from "@/lib/fetchIntradayBars";
 import { splitPairSymbol as splitPairShared } from "@/lib/pairSymbol";
 import { fetchDailyAnySymbol, fetchDailyMetric, ratioOhlc, type DailySeriesInput } from "@/lib/mtfData";
 import { isPriceMetric } from "@shared/metricChange";
-import { SLOPE_HORIZONS } from "@/lib/maSlopeDefaults";
+import { SLOPE_HORIZONS, slopePrimaryHorizon } from "@/lib/maSlopeDefaults";
 import { alignMetricOnPrice, metricMaxStaleDays, metricWindowGate, type MetricPt } from "@/lib/metricOnPrice";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { barDay } from "@/lib/chartFrequency";
@@ -58,12 +58,8 @@ export const BARS_PER_YEAR: Record<SlopeFreq, number> = {
 // The horizons live with the page's other settings (lib/maSlopeDefaults), which the connector reads too.
 export { SLOPE_HORIZONS };
 
-export function defaultPrimaryHorizon(freq: SlopeFreq): number {
-  const hs = SLOPE_HORIZONS[freq];
-  // 1M equivalent: daily 21, weekly 4, hourly 130.
-  const oneM = hs.find((h) => h.label === "1M");
-  return (oneM ?? hs[hs.length - 1]).bars;
-}
+// 1M equivalent: daily 21, weekly 4, hourly 130 (lib/maSlopeDefaults slopePrimaryHorizon).
+export const defaultPrimaryHorizon = (freq: SlopeFreq): number => slopePrimaryHorizon(freq);
 
 export function horizonLabel(freq: SlopeFreq, bars: number): string {
   return SLOPE_HORIZONS[freq].find((h) => h.bars === bars)?.label ?? `${bars}b`;

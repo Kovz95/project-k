@@ -2071,3 +2071,169 @@ test("research_screen, Momentum, Z-Score, Combo and Dual MA: the names firing on
   assert.ok(fired >= 25, `${fired} fired`);
   void agoText;
 });
+
+// ── Screen, the scanner pages and MA Cross (B4) ────────────────────────────────────────────────────────────────
+import { MA_FRESH_SIGNAL_TYPES, PRICE_CROSS_PERIODS as PURE_PX_PERIODS, FAST_PERIODS as PURE_FAST, SLOW_PERIODS as PURE_SLOW, maCrossLabel as PURE_MA_LABEL } from "@/lib/maCrossDefaults";
+import { PRICE_CROSS_PERIODS as SWEEP_PX_PERIODS } from "@/lib/maSweep";
+import { hasFreshInfo as ENGINE_FRESH } from "@/lib/maCrossEngine";
+import { SCAN_DATE_PRESETS, typedNamesScope } from "@/lib/scanScopeDefaults";
+import { DATE_PRESETS as PAGE_DATE_PRESETS } from "@/lib/datePresets";
+import { applyScope, savedScopeFields } from "@/lib/groupScope";
+import { GAP_FILL_DEFAULTS } from "@/lib/gapFillDefaults";
+import { FIB_DEFAULTS } from "@/lib/fibDefaults";
+import { DEFAULT_FIB_CONFIG } from "@/lib/fibAnalysis";
+import { MA_SLOPE_SCAN_DEFAULTS, slopePrimaryHorizon } from "@/lib/maSlopeDefaults";
+
+test("the MA Cross, Gap Fill, Fibonacci and MA Slope pages save their screens through the modules a screen elsewhere reads", () => {
+  const src = (f: string) => fs.readFileSync(f, "utf8");
+  // MA Cross: the page's "Alert me", the sweep's names and the engine's "fresh" all read the one module.
+  const ma = src("client/src/pages/MACrossoverOptimizer.tsx"), sweep = src("client/src/lib/maSweep.ts");
+  for (const line of ["spec: maCrossScreenSpec({", "maScope: optimizerMaScope, screen: screenCfg, firingFilter, metric: inputMetric,", "summary: maCrossScreenSummary(list.length, screenCfg, firingFilter),",
+    "useState<FiringFilter>(MA_CROSS_SCREEN_DEFAULTS.firingFilter)", "setFiringFilter(MA_CROSS_SCREEN_DEFAULTS.firingFilter);", "setScreenCfg({ label: data.cfg.configLabel, config: c, side, signalType: c.signalType ?? signalType });"]) assert.ok(ma.includes(line), line);
+  for (const line of ["configLabel: maCrossLabel(fastType, slowType, fast, slow),", "configLabel: maPriceCrossLabel(type, period),", "export { FAST_PERIODS, SLOW_PERIODS, PRICE_CROSS_PERIODS };"]) assert.ok(sweep.includes(line), line);
+  assert.ok(FAST_PERIODS === PURE_FAST && SLOW_PERIODS === PURE_SLOW && SWEEP_PX_PERIODS === PURE_PX_PERIODS, "the sweep's grid is the module's");
+  assert.deepEqual([PURE_PX_PERIODS.length, PURE_PX_PERIODS[0], PURE_PX_PERIODS[99], PURE_MA_LABEL("SMA", "SMA", 10, 50), PURE_MA_LABEL("EMA", "SMA", 20, 100)], [100, 2, 200, "SMA 10/50", "EMA20/SMA100"]);
+  for (const t of ["crossover", "price_cross", "combo", "triple_price", "ma_stack", "ma_slope", "indicator_ma"]) assert.equal(ENGINE_FRESH(t), MA_FRESH_SIGNAL_TYPES.includes(t), t);
+  assert.deepEqual([ENGINE_FRESH("crossover"), ENGINE_FRESH("price_cross"), ENGINE_FRESH("ma_slope")], [true, true, false]);
+
+  // Gap Fill and Fibonacci: state from the modules, "Alert me" through them, the presets the menus offer.
+  const gap = src("client/src/pages/GapFillScreener.tsx"), fib = src("client/src/pages/FibScreener.tsx");
+  for (const line of ["useState(GAP_FILL_DEFAULTS.datePreset)", "useState(GAP_FILL_DEFAULTS.minGapPct)", "(GAP_FILL_DEFAULTS.dirFilter)", "useState(GAP_FILL_DEFAULTS.includeFilled)", "(GAP_FILL_DEFAULTS.bars)",
+    "spec: gapFillScreenSpec(scanPool, { datePreset, minGapPct, dirFilter, bars }),", "summary: gapFillScreenSummary(scanPool.length, { minGapPct, dirFilter, bars }),", "{DATE_PRESETS.map((p) => (<option key={p.key} value={p.key}>{p.label}</option>))}"]) assert.ok(gap.includes(line), line);
+  for (const line of ["(FIB_DEFAULTS.mode)", "(FIB_DEFAULTS.freq)", "useState(FIB_DEFAULTS.datePreset)", "useState(FIB_DEFAULTS.lookbackBars)", "useState(FIB_DEFAULTS.tolPct)", "useState(FIB_DEFAULTS.bounceThreshPct)", "useState(FIB_DEFAULTS.bounceLookahead)",
+    "useState(FIB_DEFAULTS.holdBars)", "useState(FIB_DEFAULTS.recentBounceBars)", "useState(FIB_DEFAULTS.maxAbsDistPct)", "useState(FIB_DEFAULTS.minTouchesFilter)", "useState(FIB_DEFAULTS.onlyRecentBounces)", "(FIB_DEFAULTS.levelKind)",
+    "for (const t of scanPool) yield fibNameTarget(t);", "return { spec: fibScreenSpec([...iterTargets()], screen), summary: fibScreenSummary(targetCount, screen) };",
+    "const screen = { mode, freq, datePreset, metric: metricSel, lookbackBars, tolPct, bounceThreshPct, bounceLookahead, holdBars, recentBounceBars, levelKind, maxAbsDistPct, minTouchesFilter, onlyRecentBounces };"]) assert.ok(fib.includes(line), line);
+  assert.deepEqual([...SCAN_DATE_PRESETS], PAGE_DATE_PRESETS.map((p) => p.key), "the scanners' own date menu");
+  assert.deepEqual([GAP_FILL_DEFAULTS.datePreset, FIB_DEFAULTS.datePreset].map((p) => (SCAN_DATE_PRESETS as readonly string[]).includes(p)), [true, true]);
+  // The page's on-screen percents, ÷ 100, are the engine's own defaults.
+  assert.deepEqual({ lookbackBars: FIB_DEFAULTS.lookbackBars, tolerancePct: FIB_DEFAULTS.tolPct / 100, bounceLookahead: FIB_DEFAULTS.bounceLookahead, bounceThresholdPct: FIB_DEFAULTS.bounceThreshPct / 100, holdBars: FIB_DEFAULTS.holdBars,
+    recentBounceBars: FIB_DEFAULTS.recentBounceBars }, DEFAULT_FIB_CONFIG);
+
+  // MA Slope: the Scan and its alert build one mode; the page's settings start from the module.
+  const slope = src("client/src/pages/MaSlope.tsx");
+  for (const line of ["const mode = maSlopeScanMode(settings) as ScanMode;", "spec: maSlopeScreenSpec({ targets, liveBasketId: live ? scope.basketId : null, freq, settings, primaryHorizonBars: primaryH, metric: onMetric ? metricSel : null }),",
+    "fixedType: MA_SLOPE_SCAN_DEFAULTS.fixedType as MaType,", "fixedPeriod: MA_SLOPE_SCAN_DEFAULTS.fixedPeriod,", "scanKind: MA_SLOPE_SCAN_DEFAULTS.scanKind,", "autoTypes: [...MA_SLOPE_SCAN_DEFAULTS.autoTypes] as MaType[],",
+    "autoPeriods: [...MA_SLOPE_SCAN_DEFAULTS.autoPeriods],", "freshBars: MA_SLOPE_SCAN_DEFAULTS.freshBars,", "useState<number>(() => defaultPrimaryHorizon(loadSettings().freq))"]) assert.ok(slope.includes(line), line);
+  assert.equal(slope.split("maSlopeScanMode(settings)").length - 1, 1, "the Scan builds its mode in one place; the alert's spec builds it from the same settings");
+  for (const f of ["daily", "weekly", "monthly", "hourly"] as const) assert.equal(defaultPrimaryHorizon(f), slopePrimaryHorizon(f));
+  assert.deepEqual([slopePrimaryHorizon("daily"), slopePrimaryHorizon("weekly"), slopePrimaryHorizon("monthly"), MA_SLOPE_SCAN_DEFAULTS.fixedType, MA_SLOPE_SCAN_DEFAULTS.freshBars], [21, 4, 1, "EMA", 3]);
+
+  // "Exactly these names" as a group scope: restored by the page's own rules, it is those names, listed or not.
+  const pool = [{ ticker: "AAA", name: "A" }, { ticker: "BBB", name: "B" }, { ticker: "CCC", name: "C" }];
+  const f = savedScopeFields(typedNamesScope(["BBB", "ZZZ", "AAA"]));
+  assert.deepEqual([f.source, f.start, f.limit, [...f.manual!], [...f.nations!], [...f.exchanges!]], ["workbook", "blank", null, ["BBB", "ZZZ", "AAA"], [], []]);
+  const members = applyScope(pool, { filters: f.filters!, nations: f.nations!, exchanges: f.exchanges!, manual: f.manual!, limit: f.limit ?? null, start: f.start! });
+  assert.deepEqual(members.map((m) => m.ticker).sort(), ["AAA", "BBB", "ZZZ"]);
+  assert.deepEqual(applyScope(pool, { filters: f.filters!, nations: new Set(), exchanges: new Set(), manual: new Set(), limit: null, start: "blank" }), [], "a blank start with nothing typed is nothing");
+});
+
+test("research_screen, MA Cross, Gap Fill, Fibonacci and MA Slope: what each page's own scan finds now", async () => {
+  const list = ["AAA", "BBB", "T1", "SOLO", "NOVOL", "NEW"].map((ticker) => ({ ticker, name: ticker }));
+  const tenY = createDateRangeFromPreset("10y").start as string, from = axis.findIndex((d) => d >= tenY);
+  const sma = (c: number[], n: number) => c.map((_, i) => (i < n - 1 ? null : c.slice(i - n + 1, i + 1).reduce((a, b) => a + b, 0) / n));
+  let found = 0;
+  // ── MA Cross on simple averages, counted again from the closes of the ten years the run reads: where the fast
+  // average stands against the slow one on the last bar, and whether the newest change of side came within the
+  // engine's window (63 bars for two averages, 21 for the price against one).
+  for (const [settings, fastN, slowN, window] of [[{}, 50, 200, 63], [{ fast: 10, slow: 50 }, 10, 50, 63], [{ fast: 20, slow: 100 }, 20, 100, 63], [{ signal: "price_cross", length: 20 }, 1, 20, 21], [{ signal: "price_cross", length: 100 }, 1, 100, 21]] as [Record<string, any>, number, number, number][]) {
+    const want: Record<string, { side: 1 | -1; fresh: boolean }> = {};
+    for (const m of list) {
+      const c = series[m.ticker].slice(from), fast = fastN === 1 ? c : sma(c, fastN), slow = sma(c, slowN), last = c.length - 1;
+      if (fast[last] == null || slow[last] == null) continue;
+      let fresh = false;
+      for (let i = last; i > Math.max(0, last - window); i--) {
+        if (fast[i] == null || slow[i] == null || fast[i - 1] == null || slow[i - 1] == null) continue;
+        if ((fast[i]! > slow[i]!) !== (fast[i - 1]! > slow[i - 1]!)) { fresh = true; break; }
+      }
+      want[m.ticker] = { side: fast[last]! > slow[last]! ? 1 : -1, fresh };
+    }
+    for (const side of ["long", "short"] as const) for (const cross of ["fresh", "standing"] as const) {
+      const { hits, spec } = await screenHits("macross", {}, { ...settings, signal_side: side, cross }, list);
+      const names = Object.keys(want).filter((t) => want[t].side === (side === "long" ? 1 : -1) && (cross === "standing" || want[t].fresh)).sort();
+      assert.deepEqual(hits.map((h) => h.subject).sort(), names, `macross ${JSON.stringify(settings)} ${side} ${cross}`);
+      assert.ok(hits.every((h) => h.direction === (side === "long" ? 1 : -1) && /^[▲▼] /.test(h.label)), "each hit's side and its signal");
+      assert.deepEqual([spec.screen.label, spec.firingFilter, spec.settings.scopeTypes], [fastN === 1 ? `Price × SMA ${slowN}` : `SMA ${fastN}/${slowN}`, cross === "standing" ? "state" : "fresh", ["SMA"]]);
+      found += hits.length;
+    }
+    assert.ok(Object.keys(want).length >= 5, "the names with enough bars each stand on a side");
+  }
+  // Two types, and weekly bars: every name with enough bars stands long or short, never both.
+  for (const [ask, settings] of [[{}, { ma_type: "EMA", slow_type: "SMA", fast: 20, slow: 100 }], [{ frequency: "weekly" }, { fast: 10, slow: 50 }], [{ frequency: "monthly", period: "all" }, { signal: "price_cross", ma_type: "HMA", length: 12 }]] as [Partial<ScreenAsk>, Record<string, any>][]) {
+    const long = (await screenHits("macross", ask, { ...settings, signal_side: "long", cross: "standing" }, list)).hits.map((h) => h.subject);
+    const short = (await screenHits("macross", ask, { ...settings, signal_side: "short", cross: "standing" }, list)).hits.map((h) => h.subject);
+    assert.deepEqual([...long, ...short].sort(), ["AAA", "BBB", "NOVOL", "SOLO", "T1"], `macross ${JSON.stringify([ask, settings])}`);
+    const fresh = (await screenHits("macross", ask, { ...settings, signal_side: "long", cross: "fresh" }, list)).hits.map((h) => h.subject);
+    assert.ok(fresh.every((t) => long.includes(t)), "a fresh cross is on the side it crossed to");
+  }
+
+  // ── Gap Fill: a name with jumps in it, its gaps counted again from its bars. A gap up is a low over the bar
+  // before's high; it is open while no later low has come back to that high.
+  let p = 100;
+  series.GAPS = axis.map((_, i) => (p *= 1 + (i % 97 === 50 ? 0.06 : i % 131 === 70 ? -0.06 : (rnd() - 0.5) * 0.01)));
+  const gl = [...list, { ticker: "GAPS", name: "GAPS" }];
+  for (const [period, days, settings] of [["1y", 252, {}], ["5y", 1260, { min_gap_pct: 3, direction: "up" }], ["2y", 504, { direction: "down" }], ["10y", 2520, { min_gap_pct: 4.5 }]] as [string, number, Record<string, any>][]) {
+    const { hits, spec } = await screenHits("gapfill", { period }, settings, gl);
+    const start = new Date(Date.now() - Math.round(days * (365.25 / 252)) * 86_400_000).toISOString().slice(0, 10);
+    const k0 = axis.findIndex((d) => d >= start), c = series.GAPS.slice(k0), d = axis.slice(k0), H = c.map((v) => v * 1.01), L = c.map((v) => v * 0.99);
+    const min = settings.min_gap_pct ?? 0.5, dir = settings.direction ?? "both", want: string[] = [];
+    for (let t = 1; t < c.length; t++) {
+      const up = L[t] > H[t - 1], down = H[t] < L[t - 1];
+      if (!up && !down) continue;
+      const level = up ? H[t - 1] : L[t - 1], size = (Math.abs((up ? L[t] : H[t]) - level) / level) * 100;
+      if (size < min || (dir !== "both" && dir !== (up ? "up" : "down"))) continue;
+      let filled = false;
+      for (let u = t + 1; u < c.length; u++) if (up ? L[u] <= level : H[u] >= level) { filled = true; break; }
+      if (!filled) want.push(`GAPS|${d[t]}|${up ? -1 : 1}`);
+    }
+    assert.deepEqual(hits.map((h) => `${h.subject}|${h.date}|${h.direction}`).sort(), want.sort(), `gapfill ${period} ${JSON.stringify(settings)}`);
+    assert.deepEqual([spec.items.length, spec.datePreset, spec.minGapPct, spec.dirFilter, "bars" in spec], [7, period, min, dir, false]);
+    found += hits.length;
+  }
+  // Weekly: completed weeks only; every gap listed is a weekly one.
+  const gw = await screenHits("gapfill", { frequency: "weekly", period: "5y" }, { min_gap_pct: 1 }, gl);
+  assert.ok(gw.spec.bars === "weekly" && gw.hits.every((h) => h.subject === "GAPS" && /^open weekly gap (up|down) /.test(h.label)), "weekly gaps");
+
+  // ── Fibonacci: the page's own scan and table filter, name by name.
+  const [fibEng, dp] = await Promise.all([import("@/lib/fibScreenEngine"), import("@/lib/datePresets")]);
+  for (const [ask, settings] of [[{}, {}], [{}, { within_pct: 10 }], [{ period: "2y" }, { within_pct: 6, levels: "retracement", lookback_bars: 120 }], [{ frequency: "weekly", period: "10y" }, { within_pct: 8, levels: "extension" }],
+    [{}, { within_pct: 15, min_touches: 2 }], [{ frequency: "monthly", period: "10y" }, { within_pct: 20, lookback_bars: 36, only_recent_bounces: true, recent_bounce_bars: 12 }]] as [Partial<ScreenAsk>, Record<string, any>][]) {
+    const { hits, spec } = await screenHits("fib", ask, settings, list);
+    const want: string[] = [];
+    for (const item of spec.targets) {
+      let r: any;
+      try { r = await fibEng.fibScanItem(item, { dateRange: dp.getDateRangeFromPreset(spec.datePreset), freq: spec.freq, fibCfg: spec.fibCfg, metric: null }, { globalDates: [] }); } catch { continue; }
+      const row = "skip" in r ? null : fibEng.fibDisplayRow(r.row, spec.filters);
+      if (row) want.push(`${item.key}|${row.nearest.kind}|${row.nearest.ratio}|${row.nearest.distancePct >= 0 ? 1 : -1}`);
+    }
+    assert.deepEqual(hits.map((h) => `${h.key}|${h.direction}`).sort(), want.sort(), `fib ${JSON.stringify([ask, settings])}`);
+    const within = settings.within_pct ?? 3;
+    for (const h of hits) assert.ok(Number(/\(([\d.]+)% away\)/.exec(h.label)![1]) <= within + 0.005, `${h.subject} is within ${within}%: ${h.label}`);
+    if (settings.levels && settings.levels !== "all") assert.ok(hits.every((h) => h.label.includes(` ${settings.levels} `)), "only the kind of level asked for");
+    found += hits.length;
+  }
+  // A wider reach never loses a name.
+  const near = (await screenHits("fib", {}, { within_pct: 2 }, list)).hits.map((h) => h.subject), far = (await screenHits("fib", {}, { within_pct: 12 }, list)).hits.map((h) => h.subject);
+  assert.ok(near.every((t) => far.includes(t)) && far.length > near.length, `${near.length} within 2%, ${far.length} within 12%`);
+
+  // ── MA Slope: the page's own Scan on the fixed configuration; a hit is a fresh turn of that average.
+  const slopeSweep = await import("@/lib/maSlopeSweep");
+  for (const [ask, settings] of [[{}, { fresh_bars: 30 }], [{}, { ma_type: "SMA", length: 20, fresh_bars: 15 }], [{ frequency: "weekly" }, { length: 10, fresh_bars: 12, horizon: "3M" }], [{}, { ma_type: "HMA", length: 30, fresh_bars: 10, threshold_k: 0, curvature: false }],
+    [{ frequency: "monthly" }, { length: 6, fresh_bars: 12, horizon: "1Y", min_events: 3, holdout_pct: 0 }]] as [Partial<ScreenAsk>, Record<string, any>][]) {
+    const { hits, spec } = await screenHits("maslope", ask, settings, list);
+    const rows = await slopeSweep.runUniverseScan({ tickers: spec.targets, freq: spec.freq, mode: spec.mode, freshBars: spec.freshBars, primaryHorizonBars: spec.primaryHorizonBars, minEvents: spec.minEvents, holdoutFrac: spec.holdoutFrac });
+    const fresh = rows.filter((r: any) => r.fresh && r.status === "ok" && r.best?.lastEvent).map((r: any) => `${r.ticker}|${r.best.lastEvent.dailyDate}|${r.best.lastEvent.direction === "up" ? 1 : -1}`);
+    const got = hits.map((h) => `${h.subject}|${h.date}|${h.direction}`);
+    assert.ok(got.every((x) => fresh.includes(x)), `maslope ${JSON.stringify([ask, settings])}: each hit is a fresh turn of the page's scan`);
+    assert.ok(hits.every((h) => h.label.includes(`${spec.mode.params.maType.toUpperCase()} ${spec.mode.params.period}`) && /slope flip|curvature flip/.test(h.label)), "each hit names the average");
+    if (settings.curvature === false) assert.ok(hits.every((h) => h.label.includes("slope flip")), "no curvature turns when they aren't detected");
+    assert.deepEqual([spec.universe, spec.mode.kind, "metric" in spec], [{ kind: "list" }, "fixed", false]);
+    assert.deepEqual([spec.mode.params.maType, spec.mode.params.period, spec.freshBars, spec.mode.params.detectCurvature, spec.mode.params.thresholdK], [settings.ma_type ?? "EMA", settings.length ?? 50, settings.fresh_bars ?? 3, settings.curvature ?? true, settings.threshold_k ?? 0.3]);
+    found += hits.length;
+  }
+  // A longer window never loses a name.
+  const few = (await screenHits("maslope", {}, { ma_type: "SMA", length: 20, fresh_bars: 3 }, list)).hits.map((h) => h.subject), many = (await screenHits("maslope", {}, { ma_type: "SMA", length: 20, fresh_bars: 60 }, list)).hits.map((h) => h.subject);
+  assert.ok(few.every((t) => many.includes(t)) && many.length >= 3, `${few.length} within 3 bars, ${many.length} within 60`);
+  delete series.GAPS;
+  assert.ok(found >= 40, `${found} found`);
+});
