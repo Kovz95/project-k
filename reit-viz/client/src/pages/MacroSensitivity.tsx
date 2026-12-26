@@ -35,6 +35,10 @@ import MetricChangeControl from "@/components/MetricChangeControl";
 import { metricView } from "@/lib/metricView";
 import { normalizeMetricParam, parseChangeParam, type ChangeMode } from "@shared/metricChange";
 import "@/lib/hints/macroSensitivity"; // registers the msens-y-* hints
+import {
+  MACRO_SENS_DEFAULTS, REGIME_DEFAULT, ROLL_DEFAULT, macroSensEffective, macroSensFactorName, macroSensScreenLabel, macroSensScreenSpec, macroSensScreenSummary,
+  type MacroFactorSource, type MacroMarketCtrl,
+} from "@/lib/macroSensDefaults";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import {
@@ -58,8 +62,8 @@ import ClassificationFilters, {
 
 // ─── Types / constants ───────────────────────────────────────────────────────
 
-type FactorSource = "macro" | "ticker";
-type MarketCtrl = "none" | "SPY" | "VNQ" | "custom";
+type FactorSource = MacroFactorSource;
+type MarketCtrl = MacroMarketCtrl;
 type GroupField = PeerGroupKey;
 
 interface Row extends SensRow {
@@ -81,9 +85,6 @@ const FREQS: Array<{ key: SensFreq; label: string; short: string }> = [
   { key: "monthly", label: "Monthly", short: "M" },
   { key: "quarterly", label: "Quarterly", short: "Q" },
 ];
-const NATIVE_FREQ: Record<string, SensFreq> = { D: "daily", W: "weekly", M: "monthly", Q: "quarterly" };
-const ROLL_DEFAULT: Record<SensFreq, number> = { daily: 252, weekly: 52, monthly: 36, quarterly: 12 };
-const REGIME_DEFAULT: Record<SensFreq, number> = { daily: 126, weekly: 26, monthly: 6, quarterly: 2 };
 
 const QUICK_FACTORS: Array<{ id: string; label: string }> = [
   { id: "DGS10", label: "10Y" },
@@ -242,16 +243,16 @@ export default function MacroSensitivity() {
   );
 
   // ── Config
-  const [factorSource, setFactorSource] = useState<FactorSource>("macro");
-  const [macroId, setMacroId] = useState("DGS10");
-  const [factorTicker, setFactorTicker] = useState("TLT");
-  const [freq, setFreq] = useState<SensFreq>("weekly");
-  const [lookback, setLookback] = useState("5y");
-  const [marketCtrl, setMarketCtrl] = useState<MarketCtrl>("SPY");
-  const [customMarket, setCustomMarket] = useState("RSP");
-  const [lag, setLag] = useState(0);
-  const [rollWindow, setRollWindow] = useState<number | null>(null);   // null = auto by freq
-  const [regimeWindow, setRegimeWindow] = useState<number | null>(null);
+  const [factorSource, setFactorSource] = useState<FactorSource>(MACRO_SENS_DEFAULTS.factorSource);
+  const [macroId, setMacroId] = useState(MACRO_SENS_DEFAULTS.macroId);
+  const [factorTicker, setFactorTicker] = useState(MACRO_SENS_DEFAULTS.factorTicker);
+  const [freq, setFreq] = useState<SensFreq>(MACRO_SENS_DEFAULTS.freq);
+  const [lookback, setLookback] = useState(MACRO_SENS_DEFAULTS.lookback);
+  const [marketCtrl, setMarketCtrl] = useState<MarketCtrl>(MACRO_SENS_DEFAULTS.marketCtrl);
+  const [customMarket, setCustomMarket] = useState(MACRO_SENS_DEFAULTS.customMarket);
+  const [lag, setLag] = useState(MACRO_SENS_DEFAULTS.lag);
+  const [rollWindow, setRollWindow] = useState<number | null>(MACRO_SENS_DEFAULTS.rollWindow);   // null = auto by freq
+  const [regimeWindow, setRegimeWindow] = useState<number | null>(MACRO_SENS_DEFAULTS.regimeWindow);
   const classTax = useClassTaxonomy();
   const [groupField, setGroupField] = useState<GroupField>("subindustry");
   // Y on any metric (docs/metric-expansion-plan.md §3.7): "close" = the stock's price (default).
@@ -262,11 +263,8 @@ export default function MacroSensitivity() {
   const ySettings = useMemo(() => (yMv.isPrice ? {} : { yMetric: yMv.metric, ...(yChange ? { yChange } : {}) }), [yMv, yChange]);
 
   const factorMeta = useMemo(() => catalog.find((c) => c.id === macroId), [catalog, macroId]);
-  const nativeFreq: SensFreq = factorSource === "macro" ? (NATIVE_FREQ[factorMeta?.freq ?? "D"] ?? "daily") : "daily";
-  const effFreq: SensFreq = FREQ_ORDER[Math.max(FREQ_ORDER.indexOf(freq), FREQ_ORDER.indexOf(nativeFreq))];
-  const effRoll = rollWindow ?? ROLL_DEFAULT[effFreq];
-  const effRegime = regimeWindow ?? REGIME_DEFAULT[effFreq];
-  const marketSym = marketCtrl === "none" ? null : marketCtrl === "custom" ? customMarket.trim().toUpperCase() || null : marketCtrl;
+  // The bars a run reads (never shorter than the factor's own), its two windows and the control's symbol.
+  const { nativeFreq, effFreq, effRoll, effRegime, marketSym } = macroSensEffective({ factorSource, factorMeta, freq, rollWindow, regimeWindow, marketCtrl, customMarket });
 
   const catalogGroups = useMemo(() => {
     const m = new Map<string, MacroSeriesMeta[]>();
@@ -686,17 +684,13 @@ export default function MacroSensitivity() {
             screenId="macro-sensitivity"
             route="/macro-sensitivity"
             presetKey="reit-viz:macro-sens:presets"
-            defaultName={`Macro Sens · ${factorSource === "macro" ? macroId : factorTicker.trim().toUpperCase()} · ${effFreq}`}
+            defaultName={`Macro Sens · ${macroSensScreenLabel(factorSource, macroId, factorTicker, effFreq)}`}
             getSpec={() => {
               if (targets.length === 0) return { error: "Nothing in scope to screen." };
-              const factorName = factorSource === "macro" ? macroId : factorTicker.trim().toUpperCase();
+              const factorName = macroSensFactorName(factorSource, macroId, factorTicker);
               return {
-                spec: {
-                  targets,
-                  settings: { factorSource, macroId, factorTicker, factorMeta: factorMeta ?? null, effFreq, marketSym, lag, lookback, effRoll, effRegime, ...ySettings },
-                  factorName, hiPctile: 90, loPctile: 10,
-                },
-                summary: `Every night: re-run this regression on ${targets.length} symbols${yMv.isPrice ? "" : ` (Y = change in ${yMv.label})`} and report names whose rolling β to ${factorName}${marketSym ? ` (controlling for ${marketSym})` : ""} enters the top or bottom 10% of its own history.`,
+                spec: macroSensScreenSpec({ targets, factorSource, macroId, factorTicker, factorMeta, effFreq, marketSym, lag, lookback, effRoll, effRegime, ySettings }),
+                summary: macroSensScreenSummary(targets.length, factorName, marketSym, yMv.isPrice ? null : yMv.label),
               };
             }}
             getConfig={() => { const { rows, skipped: sk, runMeta: rm, ...c } = serializeState() as any; return c; }}

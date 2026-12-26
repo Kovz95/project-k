@@ -17,25 +17,10 @@ import { detectChartPatterns, type DetectedPattern } from "@/lib/detectChartPatt
 import { macdSrLevelStrength, type MacdSrConfig, type MacdSrLevel } from "@/lib/macdSrLevels";
 import { computeMacdSr, computeTvTrendlines } from "@/lib/engine/charts";
 
-export const KEY_DEFAULTS = {
-  /** Charts budget: diagonals PER SIDE (the TradingView engine's `maxline`, so
-   *  up to 3 support + 3 resistance), 2 support + 2 resistance levels, 2 patterns. */
-  maxDiagonals: 3,
-  levelsPerSide: 2,
-  maxPatterns: 2,
-  /** "Recent" window in bars (1 = last candle only). */
-  lookbackBars: 20,
-  /** Same scale/default as the Charts Pattern panel. */
-  patternSensitivity: 60,
-  /** Horizontal levels further than this from the last close are not "key". */
-  maxLevelDistPct: 0.15,
-  /** Patterns must have formed within this many bars to still count. */
-  patternMaxAgeBars: 120,
-  /** A break needs a close ≥ this fraction beyond the line; the side only flips
-   *  back after an equally clear close the other way (hysteresis), so price
-   *  wobbling around a line isn't a stream of "breaks". */
-  breakPct: 0.005,
-};
+// The key-technicals budget lives with the Levels page's other settings (lib/levelsDefaults), which the connector
+// reads too.
+import { KEY_DEFAULTS } from "@/lib/levelsDefaults";
+export { KEY_DEFAULTS };
 
 export interface KeyBars {
   dates: string[];

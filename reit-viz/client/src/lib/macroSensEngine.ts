@@ -21,13 +21,9 @@ const MIN_OBS: Record<SensFreq, number> = { daily: 120, weekly: 52, monthly: 24,
 const PER_YEAR: Record<SensFreq, number> = { daily: 252, weekly: 52, monthly: 12, quarterly: 4 };
 const MIN_OBS_FLOOR = 8;
 
-export const LOOKBACKS: Array<{ key: string; label: string; years: number | null }> = [
-  { key: "1y", label: "1Y", years: 1 },
-  { key: "3y", label: "3Y", years: 3 },
-  { key: "5y", label: "5Y", years: 5 },
-  { key: "10y", label: "10Y", years: 10 },
-  { key: "all", label: "All", years: null },
-];
+// The page's Lookback menu lives with its other settings (lib/macroSensDefaults), which the connector reads too.
+import { LOOKBACKS } from "@/lib/macroSensDefaults";
+export { LOOKBACKS };
 
 /** Minimum regression periods: the per-frequency default, relaxed for short
  *  lookbacks (≈70% of the periods the lookback can hold) so 1Y weekly/monthly

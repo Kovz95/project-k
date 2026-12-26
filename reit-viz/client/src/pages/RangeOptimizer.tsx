@@ -53,8 +53,8 @@ import {
 } from "lucide-react";
 import { sendConfigToCharts, toChartMaType, registryMaTypeParam, type HandoffIndicator, type HandoffFreq } from "@/lib/chartIndicatorHandoff";
 
-import { rangeSingleRun, computeHarsi, harsiIndicatorLabel, computeAllMAs, getMaLabel, isBasketTicker, computeRSI, computeROC, computeStoch, computeMaSlope, computePriceVsMa, computeMaSpread, HORIZON_OPTIONS, INDICATOR_KINDS, getFmtType, getIndicatorLabel, _idCounter, genId, DEFAULT_HARSI_OPTS, createIndicator, defaultIndicators, makeCache, computeIndicatorSeries, flattenFeatureMatrix, type IndicatorKind, type HarsiOpts, type Indicator, type RunMode, type BandPart, type Band, type RangeResult, type PoolExtras, type ProgressState, type MaCache, rangePoolItem } from "@/lib/rangeEngine";
-import { RANGE_BINS, RANGE_COMBO_SIZES, RANGE_DEFAULTS, rangeFreqMode } from "@/lib/rangeDefaults";
+import { rangeSingleRun, computeHarsi, harsiIndicatorLabel, computeAllMAs, getMaLabel, isBasketTicker, computeRSI, computeROC, computeStoch, computeMaSlope, computePriceVsMa, computeMaSpread, HORIZON_OPTIONS, INDICATOR_KINDS, getFmtType, getIndicatorLabel, genId, DEFAULT_HARSI_OPTS, createIndicator, defaultIndicators, makeCache, computeIndicatorSeries, flattenFeatureMatrix, type IndicatorKind, type HarsiOpts, type Indicator, type RunMode, type BandPart, type Band, type RangeResult, type PoolExtras, type ProgressState, type MaCache, rangePoolItem } from "@/lib/rangeEngine";
+import { RANGE_BINS, RANGE_COMBO_SIZES, RANGE_DEFAULTS, rangeFreqMode, rangeScreenLabel, rangeScreenSpec, rangeScreenSummary } from "@/lib/rangeDefaults";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { alertPresetKey } from "@/lib/alerts";
 
@@ -2504,19 +2504,14 @@ export default function RangeOptimizer() {
               route="/range-optimizer"
               presetKey={alertPresetKey("range")}
               getConfig={() => captureInputs()}
-              defaultName={`Range · ${activeIndicators.map((i: any) => getIndicatorLabel(i)).join(" + ").slice(0, 60)} · ${horizonDays}d`}
+              defaultName={`Range · ${rangeScreenLabel(activeIndicators, horizonDays)}`}
               getSpec={() => {
                 if (activeIndicators.length < comboSize) return { error: `Select at least ${comboSize} indicators.` };
                 const tickers = mode === "pool" ? runPoolTickers.map((t: any) => t.ticker) : basketTickers;
                 if (tickers.length === 0) return { error: "No tickers in scope." };
                 return {
-                  spec: {
-                    tickers, inputSelection, freqMode, activeIndicators,
-                    ...(inputMetricOf(inputSelection) ? { metric: inputMetricOf(inputSelection) } : {}),
-                    payload: { features: activeIndicators, horizonDays, bins, comboSize, minHits, minLift: minLiftPct / 100 },
-                    topBands: 25,
-                  },
-                  summary: `Every night: rerun this range search on ${tickers.length} names and report names that newly sit in one of the top 25 long or short bands.`,
+                  spec: rangeScreenSpec({ tickers, inputSelection, freqMode, activeIndicators, metric: inputMetricOf(inputSelection), horizonDays, bins, comboSize, minHits, minLiftPct }),
+                  summary: rangeScreenSummary(tickers.length),
                 };
               }}
               testIdPrefix="range-alert"

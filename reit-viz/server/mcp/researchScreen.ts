@@ -44,6 +44,15 @@ import { COMBO_DEFAULTS, COMBO_SCREEN_DEFAULTS, buildFilters, buildTriggers, com
 import { DUAL_MA_DEFAULT_CFG, DUAL_MA_FREQS, DUAL_MA_FREQUENCY, DUAL_MA_SCREEN_DEFAULTS, SLOPE_METHODS, dualMaParamsOf, dualMaScreenSpec, paramsLabel } from "@/lib/dualMaDefaults";
 import { MA_TYPES } from "@/lib/maCrossDefaults";
 import { evalScreenSpec } from "@/lib/screenAlertDefaults";
+import {
+  RANGE_BINS, RANGE_COMBO_SIZES, RANGE_DEFAULTS, RANGE_HORIZONS, RANGE_INPUT_SELECTION, RANGE_SCREEN_TOP_BANDS, rangeFreqMode, rangeOpeningIndicators, rangeScreenLabel, rangeScreenSpec,
+} from "@/lib/rangeDefaults";
+import {
+  LOOKBACKS as MACRO_LOOKBACKS, MACRO_SENS_DEFAULTS, MACRO_SENS_FREQS, MACRO_SENS_HI_PCTILE, MACRO_SENS_LO_PCTILE, macroSensEffective, macroSensScreenLabel, macroSensScreenSpec,
+} from "@/lib/macroSensDefaults";
+import {
+  LEVELS_DEFAULTS, LEVELS_DONCHIAN_NS, LEVELS_MA_PERIODS, levelsDetectors, levelsMacdSrConfig, levelsScreenName, levelsScreenSpec, levelsSrConfig, levelsTrendlineConfig, levelsUniverseLabel,
+} from "@/lib/levelsDefaults";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
 
@@ -51,6 +60,8 @@ type Row = Record<string, any>;
 type Meta = { ticker: string; name: string } & Record<string, unknown>;
 
 const FREQUENCIES = ["daily", "weekly", "monthly"] as const;
+/** The bars a call can ask for: the optimizers' three, and the quarters one page reads (a page says which it offers). */
+const ASK_FREQUENCIES = [...FREQUENCIES, "quarterly"] as const;
 /** The date ranges a screen can read (lib/forwardReturns createDateRangeFromPreset reads the same words). */
 const PERIODS = MA_CROSS_PRESETS;
 
@@ -100,11 +111,17 @@ export interface ScreenPage {
   noLatestBar?: string;
   /** Each row says what was found (the nightly hit's own line), where the configuration's name doesn't say it. */
   says?: true;
-  /** The whole key the page's presets are kept under, where it isn't an optimizer's (`optimizer:<preset>`). */
-  presetKey?: string;
+  /** The whole key the page's presets are kept under, where it isn't an optimizer's (`optimizer:<preset>`). null:
+   *  the page's "Alert me" keeps none, so a saved screen opens the page as it is, with no state of its own. */
+  presetKey?: string | null;
+  /** The configuration's name is the saved screen's whole name: the page puts no title before it. */
+  ownName?: true;
   /** The page's state a saved screen reopens with, where the names aren't an optimizer's picked list (scopePreset):
    *  the keys the page's own restore reads. */
   config?(names: string[], c: ScreenAsk, s: Row): Row;
+  /** What the configuration needs of the site before its spec can be built (a catalog's entry), read once a call
+   *  and joined to the settings: a refusal where the site doesn't have it. */
+  prepare?(s: Row, k: Kit): Promise<Row>;
   /** What the page's "Alert me" saves for this screen: the nightly kind's spec. */
   spec(c: ScreenAsk, s: Row, tickers: Meta[]): Row;
   /** The configuration as the answer repeats it. */
@@ -193,6 +210,38 @@ const atlLengthsOf = (s: Row): number[] => (s.sweep ? parseNList(String(s.length
 const scannerPairRule = (s: Row) => ({ minN: s.pair_min_samples as number, minTradeHit: s.pair_min_worked_pct as number, minMovePct: s.pair_min_move_pct as number, top: s.pair_top as number });
 /** Pairs grow with the square of the names: what one call takes. */
 const SCANNER_PAIR_NAMES = 80;
+
+/** Macro Sensitivity: the page's menus from the settings (a market control the menu doesn't name is its "custom"),
+ *  and what a run reads once they are resolved. `factor_meta` is the catalog's entry, joined by `prepare`. */
+const macroMenus = (s: Row, frequency: string) => {
+  const control = String(s.market_control).trim().toUpperCase();
+  const marketCtrl: "none" | "SPY" | "VNQ" | "custom" = control === "NONE" ? "none" : control === "SPY" || control === "VNQ" ? control : "custom";
+  const factorSource = s.factor_ticker ? "ticker" as const : "macro" as const;
+  const menus = {
+    factorSource, macroId: s.factor as string, factorTicker: s.factor_ticker ? String(s.factor_ticker).trim().toUpperCase() : MACRO_SENS_DEFAULTS.factorTicker,
+    freq: frequency as "weekly", marketCtrl, customMarket: marketCtrl === "custom" ? control : MACRO_SENS_DEFAULTS.customMarket,
+    lag: s.lag as number, rollWindow: (s.roll_window ?? null) as number | null, regimeWindow: (s.regime_window ?? null) as number | null,
+  };
+  return { menus, factorMeta: (s.factor_meta ?? null) as never, ...macroSensEffective({ ...menus, factorMeta: s.factor_meta ?? null }) };
+};
+
+/** Levels & Trendlines: the page's state from the settings (its own keys), and what a run derives from it. A list
+ *  of whole numbers is given as text. */
+const levelsNumbers = (raw: unknown): number[] => [...new Set(String(raw).split(/[,\s]+/).filter(Boolean).map(Number))].sort((a, b) => a - b);
+const levelsState = (s: Row) => {
+  const st = {
+    scanHorizontal: s.horizontal as boolean, scanMA: s.ma_levels as boolean, scanFib: s.fib_levels as boolean, scanTrendlines: s.trendlines as boolean, scanDonchian: s.donchian as boolean,
+    donchianNs: levelsNumbers(s.donchian_lengths), scanSqueeze: s.squeeze as boolean, squeezePctile: s.squeeze_pctile as number, scanPatterns: s.patterns as boolean, patternSens: s.pattern_sensitivity as number,
+    scanMacdSr: s.macd_levels as boolean, macdSrFast: s.macd_fast as number, macdSrSlow: s.macd_slow as number, macdSrSignal: s.macd_signal as number, macdSrOscMa: s.macd_osc_ma as "EMA", macdSrSigMa: s.macd_signal_ma as "EMA",
+    macdSrBreakRule: s.macd_break as "wick", breakPctUi: s.break_pct as number, minScore: s.min_score as number, topN: s.top_lines as number,
+    srTolerancePct: s.sr_tolerance_pct as number, srBounceThresholdPct: s.sr_bounce_pct as number, srBounceLookahead: s.sr_bounce_lookahead as number, srHoldBars: s.sr_hold_bars as number, srMinTouches: s.sr_min_touches as number,
+    srPivotLeft: s.sr_pivot_left as number, srPivotRight: s.sr_pivot_right as number, maTypesList: [...(s.ma_types as string[])], maPeriodsList: levelsNumbers(s.ma_periods),
+    tlTvPeriod: s.line_pivot_period as number, tlTvCount: s.line_pivot_count as number, tlTvTolPct: s.line_tolerance_pct as number, tlFilterBroken: s.hide_broken_lines as boolean,
+  };
+  return { st, ...levelsDetectors(st) };
+};
+/** The window a break counts in: the page's Lookback, where 1 is the newest bar alone. */
+const levelsLookback = (c: ScreenAsk) => (c.firingFilter === "today" ? 1 : c.firingBars);
 
 /** The Pattern Screener: the detectors' settings as the page holds them (lib/patternScreenDefaults), with what was
  *  asked, and a comma list of whole numbers. */
@@ -608,6 +657,211 @@ export const SCREENS: ScreenPage[] = [
       ...(s.slope === "diff_pct" ? { slope_min_pct: s.slope_min_pct } : {}), allow_short: s.allow_short,
     }),
     notOffered: "pairs, a combined basket and a metric as the input series: the page itself runs those",
+  },
+  {
+    key: "range", kind: "range-bands",
+    route: "/range-optimizer", title: "Range", preset: "range",
+    noPeriod: "the page has no date range: it reads every bar each name has",
+    frequencies: ["daily", "weekly", "monthly"],
+    what: `The Range search on the names given as one pool: the six indicators the page opens with (RSI 14, 20-bar rate of change, Stochastic %K, the 50-bar EMA's slope, price against its 200-bar SMA, the 50/200 SMA spread) are each cut into \`bins\` buckets, and every combination of \`combo_size\` of them is read for the return \`horizon_bars\` bars later, over every name's bars together. A name is listed when its newest bar sits in one of the ${RANGE_SCREEN_TOP_BANDS} strongest long bands (the long side) or the ${RANGE_SCREEN_TOP_BANDS} strongest short bands (the short side), once for each band it sits in, with the band and what followed it.`,
+    defaults: { frequency: RANGE_DEFAULTS.frequency, datePreset: "", firingBars: 0 },
+    settings: z.object({
+      combo_size: z.number().int().refine((v) => (RANGE_COMBO_SIZES as readonly number[]).includes(v), { message: `one of ${RANGE_COMBO_SIZES.join(", ")}` }).default(RANGE_DEFAULTS.comboSize),
+      bins: z.number().int().refine((v) => (RANGE_BINS as readonly number[]).includes(v), { message: `one of ${RANGE_BINS.join(", ")}` }).default(RANGE_DEFAULTS.bins),
+      horizon_bars: z.number().int().refine((v) => RANGE_HORIZONS.some((h) => h.days === v), { message: `one of ${RANGE_HORIZONS.map((h) => h.days).join(", ")}` }).default(RANGE_DEFAULTS.horizonDays),
+      min_hits: z.number().int().min(5).max(5000).default(RANGE_DEFAULTS.minHits),
+      min_lift_pct: z.number().min(0).max(100).default(RANGE_DEFAULTS.minLiftPct),
+    }).strict(),
+    doc: {
+      combo_size: "indicators in one band: 2 or 3",
+      bins: "buckets each indicator's readings are cut into: 3, 4, 5 or 10",
+      horizon_bars: `bars ahead a band's return is read: ${RANGE_HORIZONS.map((h) => `${h.days} (${h.label})`).join(", ")} on daily bars; on weekly or monthly bars it is that many of those bars`,
+      min_hits: "the fewest bars a band needs inside it, over the whole pool, to be kept",
+      min_lift_pct: "percentage points a band's mean return has to differ from every bar's mean",
+    },
+    classified: false,
+    label: (s) => rangeScreenLabel(rangeOpeningIndicators(), s.horizon_bars),
+    noFired: `it lists the names whose newest bar sits in one of the top ${RANGE_SCREEN_TOP_BANDS} long or short bands`,
+    says: true,
+    // The keys pages/RangeOptimizer.tsx applyInputs reads: the six indicators, all selected, and the search's settings.
+    reopen: (s) => {
+      const indicators = rangeOpeningIndicators();
+      return { indicators, selectedIds: indicators.map((i) => i.id), comboSize: s.combo_size, bins: s.bins, horizonDays: s.horizon_bars, minHits: s.min_hits, minLiftPct: s.min_lift_pct, maxPoolTickers: null };
+    },
+    // pages/RangeOptimizer.tsx "Alert me" getSpec (lib/rangeDefaults rangeScreenSpec): the page's state, here its
+    // opening indicators and input with what was asked.
+    spec: (c, s, tickers) => rangeScreenSpec({
+      tickers: tickers.map((t) => t.ticker), inputSelection: RANGE_INPUT_SELECTION, freqMode: rangeFreqMode(c.frequency), activeIndicators: rangeOpeningIndicators(), metric: null,
+      horizonDays: s.horizon_bars, bins: s.bins, comboSize: s.combo_size, minHits: s.min_hits, minLiftPct: s.min_lift_pct,
+    }),
+    asked: (s) => ({ combo_size: s.combo_size, bins: s.bins, horizon_bars: s.horizon_bars, min_hits: s.min_hits, min_lift_pct: s.min_lift_pct }),
+    notOffered: "other indicators than the six the page opens with, a walk-forward split, pairs, a combined basket and a metric as the input series: the page itself runs those",
+    caution: () => "the bands are the strongest of many found on these names' own past, after the fact, and nothing here was tested on bars the search didn't see; a band's bars are often consecutive days whose returns overlap, so its t overstates. A different set of names is a different pool, and so different bands",
+  },
+  {
+    key: "macrosens", kind: "macro-sensitivity",
+    route: "/macro-sensitivity", title: "Macro Sens", preset: "", presetKey: "reit-viz:macro-sens:presets",
+    // The page's template apply is its own restore (hydrateState): the factor, the bars and the windows by their
+    // keys, and the names as the template's exact saved list (lib/universePin), which the page runs as its targets.
+    config: (names, c, s) => {
+      const { menus } = macroMenus(s, c.frequency);
+      return { search: "", manualTickers: [], extraSymbols: "", ...menus, lookback: c.period, universePin: { name: "Nightly screen", tickers: names, savedAt: "", mode: "exact" } };
+    },
+    what: `The Macro Sensitivity regression: each name's return on the change in one factor (a series of the macro catalog, \`factor\`, or another symbol's price, \`factor_ticker\`), with a market control beside it, over the period, and that β again on a rolling window. A name is listed when its newest rolling β stands at or above the ${MACRO_SENS_HI_PCTILE}th percentile of its own rolling history (the long side: more sensitive than it usually is) or at or under the ${MACRO_SENS_LO_PCTILE}th (the short side). A side is a place in the β's own history, not a view on the price.`,
+    defaults: { frequency: MACRO_SENS_DEFAULTS.freq, datePreset: MACRO_SENS_DEFAULTS.lookback, firingBars: 0 },
+    frequencies: MACRO_SENS_FREQS, periods: MACRO_LOOKBACKS.map((l) => l.key),
+    settings: z.object({
+      factor: z.string().min(1).max(40).default(MACRO_SENS_DEFAULTS.macroId),
+      factor_ticker: z.string().min(1).max(20).optional(),
+      market_control: z.string().min(1).max(20).default(MACRO_SENS_DEFAULTS.marketCtrl),
+      lag: z.number().int().min(0).max(24).default(MACRO_SENS_DEFAULTS.lag),
+      roll_window: z.number().int().min(10).max(2520).optional(),
+      regime_window: z.number().int().min(1).max(1260).optional(),
+    }).strict(),
+    doc: {
+      factor: "the macro catalog's id of the factor (macro_series lists them): a rate is read as its change in basis points, any other series as its percent change",
+      factor_ticker: "a symbol whose price is the factor, in place of a catalog series",
+      market_control: "the symbol regressed beside the factor, so the β is what the factor adds: SPY, VNQ, any other symbol, or none",
+      lag: "bars the factor leads the return by: 0 is the same bar",
+      roll_window: "the rolling β's window in bars; left out, the page's own for the bars (252 daily, 52 weekly, 36 monthly, 12 quarterly)",
+      regime_window: "bars the factor's rising or falling is read over; left out, the page's own (126, 26, 6, 2)",
+    },
+    classified: false,
+    refuse: (s) => (s.factor_ticker && String(s.factor_ticker).trim().toUpperCase() === String(s.market_control).trim().toUpperCase() ? "the factor is also the market control, so the controlled β is undefined: another market_control, or none" : undefined),
+    // The catalog's entry of the factor, which the page holds beside its id: the bars it prints on and its unit.
+    prepare: async (s, k) => {
+      if (s.factor_ticker) return {};
+      const all = k.need(await k.api.get("/api/macro/catalog"), "the macro catalog") as { id: string }[];
+      const meta = all.find((x) => x.id === s.factor) ?? all.find((x) => x.id.toUpperCase() === String(s.factor).trim().toUpperCase());
+      if (!meta) throw new Error(`macrosens's settings: factor: no series "${s.factor}" in the macro catalog (macro_series lists them)`);
+      return { factor: meta.id, factor_meta: meta };
+    },
+    label: (s, c) => { const m = macroMenus(s, c.frequency); return macroSensScreenLabel(m.menus.factorSource, m.menus.macroId, m.menus.factorTicker, m.effFreq); },
+    noFired: `it lists the names whose rolling β stands in the top or bottom tenth of its own history now`,
+    says: true,
+    // pages/MacroSensitivity.tsx "Alert me" getSpec (lib/macroSensDefaults macroSensScreenSpec): the page's state,
+    // here its defaults with what was asked, resolved by the page's own rule.
+    spec: (c, s, tickers) => {
+      const m = macroMenus(s, c.frequency);
+      return macroSensScreenSpec({
+        targets: tickers.map((t) => t.ticker), factorSource: m.menus.factorSource, macroId: m.menus.macroId, factorTicker: m.menus.factorTicker, factorMeta: m.factorMeta,
+        effFreq: m.effFreq, marketSym: m.marketSym, lag: m.menus.lag, lookback: c.period, effRoll: m.effRoll, effRegime: m.effRegime, ySettings: {},
+      });
+    },
+    asked: (s) => ({
+      ...(s.factor_ticker ? { factor_ticker: String(s.factor_ticker).trim().toUpperCase() } : { factor: s.factor }), market_control: String(s.market_control).trim().toUpperCase() === "NONE" ? "none" : String(s.market_control).trim().toUpperCase(),
+      lag: s.lag, ...(s.roll_window != null ? { roll_window: s.roll_window } : {}), ...(s.regime_window != null ? { regime_window: s.regime_window } : {}),
+    }),
+    notOffered: "a metric in place of the price as the series regressed, the workbook's class filters as the scope, and the β table itself (every name's β, t and R², by regime): the page itself shows those",
+    caution: (s) => (s.factor_meta && s.factor_meta.freq && s.factor_meta.freq !== "D" ? `${s.factor} prints ${({ W: "weekly", M: "monthly", Q: "quarterly" } as Record<string, string>)[s.factor_meta.freq] ?? s.factor_meta.freq}: bars shorter than that are read on its own, as the page does (the configuration's name says which)` : undefined),
+  },
+  {
+    key: "levels", kind: "levels-breakouts",
+    // The page's "Alert me" keeps no preset: its nightly screen's cards open the page as it stands.
+    route: "/levels", title: "Levels", preset: "", presetKey: null, ownName: true,
+    what: "The Levels & Trendlines screen: each name's support and resistance (horizontal levels, moving averages, Fibonacci levels), its Trendlines v2 lines, N-bar highs and lows, volatility squeezes, chart patterns and, when switched on, MACD-cross levels, over the period, and which of them broke. A name is listed once for each break (or failed pattern) within the window: up through resistance is the long side, down through support the short. Levels still intact and patterns still forming are never listed.",
+    defaults: { frequency: LEVELS_DEFAULTS.timeframe, datePreset: LEVELS_DEFAULTS.datePreset, firingBars: LEVELS_DEFAULTS.lookback },
+    frequencies: ["daily", "weekly", "monthly"], periods: SCAN_DATE_PRESETS,
+    settings: z.object({
+      horizontal: z.boolean().default(LEVELS_DEFAULTS.scanHorizontal),
+      ma_levels: z.boolean().default(LEVELS_DEFAULTS.scanMA),
+      fib_levels: z.boolean().default(LEVELS_DEFAULTS.scanFib),
+      trendlines: z.boolean().default(LEVELS_DEFAULTS.scanTrendlines),
+      donchian: z.boolean().default(LEVELS_DEFAULTS.scanDonchian),
+      donchian_lengths: z.string().max(40).default(LEVELS_DEFAULTS.donchianNs.join(",")),
+      squeeze: z.boolean().default(LEVELS_DEFAULTS.scanSqueeze),
+      squeeze_pctile: z.number().int().min(1).max(50).default(LEVELS_DEFAULTS.squeezePctile),
+      patterns: z.boolean().default(LEVELS_DEFAULTS.scanPatterns),
+      pattern_sensitivity: z.number().int().min(0).max(100).default(LEVELS_DEFAULTS.patternSens),
+      macd_levels: z.boolean().default(LEVELS_DEFAULTS.scanMacdSr),
+      macd_fast: z.number().int().min(1).max(200).default(LEVELS_DEFAULTS.macdSrFast),
+      macd_slow: z.number().int().min(1).max(400).default(LEVELS_DEFAULTS.macdSrSlow),
+      macd_signal: z.number().int().min(1).max(100).default(LEVELS_DEFAULTS.macdSrSignal),
+      macd_osc_ma: z.enum(["EMA", "SMA"]).default(LEVELS_DEFAULTS.macdSrOscMa),
+      macd_signal_ma: z.enum(["EMA", "SMA"]).default(LEVELS_DEFAULTS.macdSrSigMa),
+      macd_break: z.enum(["wick", "close"]).default(LEVELS_DEFAULTS.macdSrBreakRule),
+      break_pct: z.number().min(0).max(10).default(LEVELS_DEFAULTS.breakPctUi),
+      min_score: z.number().min(0).max(1).default(LEVELS_DEFAULTS.minScore),
+      top_lines: z.number().int().min(1).max(20).default(LEVELS_DEFAULTS.topN),
+      sr_tolerance_pct: z.number().min(0.1).max(5).default(LEVELS_DEFAULTS.srTolerancePct),
+      sr_bounce_pct: z.number().min(0.5).max(10).default(LEVELS_DEFAULTS.srBounceThresholdPct),
+      sr_bounce_lookahead: z.number().int().min(1).max(20).default(LEVELS_DEFAULTS.srBounceLookahead),
+      sr_hold_bars: z.number().int().min(1).max(20).default(LEVELS_DEFAULTS.srHoldBars),
+      sr_min_touches: z.number().int().min(1).max(10).default(LEVELS_DEFAULTS.srMinTouches),
+      sr_pivot_left: z.number().int().min(1).max(50).default(LEVELS_DEFAULTS.srPivotLeft),
+      sr_pivot_right: z.number().int().min(1).max(50).default(LEVELS_DEFAULTS.srPivotRight),
+      ma_types: z.array(z.enum(MA_TYPES)).min(1).max(MA_TYPES.length).default([...LEVELS_DEFAULTS.maTypesList] as (typeof MA_TYPES)[number][]),
+      ma_periods: z.string().max(60).default(LEVELS_DEFAULTS.maPeriodsList.join(",")),
+      line_pivot_period: z.number().int().min(2).max(100).default(LEVELS_DEFAULTS.tlTvPeriod),
+      line_pivot_count: z.number().int().min(2).max(6).default(LEVELS_DEFAULTS.tlTvCount),
+      line_tolerance_pct: z.number().min(0).max(5).default(LEVELS_DEFAULTS.tlTvTolPct),
+      hide_broken_lines: z.boolean().default(LEVELS_DEFAULTS.tlFilterBroken),
+    }).strict(),
+    doc: {
+      horizontal: "horizontal support and resistance levels",
+      ma_levels: "moving averages as levels (`ma_types`, `ma_periods`)",
+      fib_levels: "Fibonacci levels of the last year's swing",
+      trendlines: "Trendlines v2 lines (support lines broken down, resistance lines broken up)",
+      donchian: "N-bar high and low breakouts (`donchian_lengths`)",
+      donchian_lengths: `the N-bar lengths, as text: any of ${LEVELS_DONCHIAN_NS.join(", ")}`,
+      squeeze: "breakouts out of a volatility squeeze",
+      squeeze_pctile: "a squeeze is a Bollinger width at or under this percentile of its own history",
+      patterns: "chart-pattern breakouts and failures",
+      pattern_sensitivity: "0 to 100, as Charts' Pattern panel",
+      macd_levels: "MACD-cross anchored levels and their breaks (off on the page until switched on)",
+      macd_fast: "MACD levels: the fast length", macd_slow: "the slow length", macd_signal: "the signal length",
+      macd_osc_ma: "the MACD line's averages: EMA or SMA", macd_signal_ma: "the signal line's average",
+      macd_break: "a MACD level breaks on a wick through it, or only on a close",
+      break_pct: "a break needs a close at least this percent beyond the line",
+      min_score: "the least strength, 0 to 1, a level or line needs",
+      top_lines: "trendlines kept a side",
+      sr_tolerance_pct: "how near a bar counts as touching a level, in percent",
+      sr_bounce_pct: "the move off a level that counts as a bounce, in percent",
+      sr_bounce_lookahead: "bars a bounce may take", sr_hold_bars: "bars a level has to hold",
+      sr_min_touches: "the fewest touches a horizontal level needs",
+      sr_pivot_left: "bars to the left a pivot has to top or bottom", sr_pivot_right: "bars to the right",
+      ma_types: "the averages read as levels",
+      ma_periods: `their lengths, as text: any of ${LEVELS_MA_PERIODS.join(", ")}`,
+      line_pivot_period: "Trendlines v2: a pivot is the extreme of this many bars on each side",
+      line_pivot_count: "lines run between the last so many pivots a side",
+      line_tolerance_pct: "how far past a line a close may go before the line counts as broken, in percent",
+      hide_broken_lines: "leave lines already broken out of the detector's list",
+    },
+    classified: false,
+    refuse: (s) => {
+      const d = levelsState(s);
+      if (!d.anyDetector) return "no detector is switched on";
+      const lens = levelsNumbers(s.donchian_lengths), periods = levelsNumbers(s.ma_periods);
+      if (lens.some((n) => !(LEVELS_DONCHIAN_NS as readonly number[]).includes(n))) return `donchian_lengths: any of ${LEVELS_DONCHIAN_NS.join(", ")}, as text ("20,55")`;
+      if (!periods.length || periods.some((n) => !LEVELS_MA_PERIODS.includes(n))) return `ma_periods: any of ${LEVELS_MA_PERIODS.join(", ")}, as text ("50,200")`;
+      return s.macd_fast >= s.macd_slow ? "macd_fast has to be under macd_slow" : undefined;
+    },
+    // The page's Lookback counts from 1 (the newest bar alone), which is `fired: latest_bar`.
+    refuseAsk: (_s, c) => (c.firingFilter === "recent" && c.firingBars < 1 ? "within_bars counts from 1 here (the newest bar alone, which is fired: latest_bar)" : undefined),
+    // The alert's own name on the page: what breaks it reports, then the Universe scope and how many names.
+    label: (s, _c, names) => levelsScreenName(levelsState(s), levelsUniverseLabel([], names)),
+    says: true,
+    // pages/LevelsAndTrendlines.tsx "Alert me" getSpec (lib/levelsDefaults levelsScreenSpec): the page's state,
+    // here its defaults with what was asked, on the Universe scope as a frozen list of the names.
+    spec: (c, s, tickers) => {
+      const d = levelsState(s);
+      return levelsScreenSpec({
+        items: tickers.map((t) => ({ ticker: t.ticker, name: t.name })), universe: { kind: "list" }, datePreset: c.period, dateRange: null,
+        anyLevelScan: d.anyLevelScan, scanTrendlines: d.st.scanTrendlines, scanDonchian: d.st.scanDonchian, donchianNs: d.st.donchianNs, scanSqueeze: d.st.scanSqueeze, squeezePctile: d.st.squeezePctile,
+        scanPatterns: d.st.scanPatterns, patternSens: d.st.patternSens, breakPctUi: d.st.breakPctUi, scanHorizontal: d.st.scanHorizontal, scanMacdSr: d.st.scanMacdSr, macdSrConfig: levelsMacdSrConfig(d.st),
+        lookback: levelsLookback(c), timeframe: c.frequency, srConfig: levelsSrConfig(d.st), trendlineConfig: levelsTrendlineConfig(d.st), topN: d.st.topN, minScore: d.st.minScore, source: LEVELS_DEFAULTS.source, metric: null,
+      });
+    },
+    asked: (s) => {
+      const on = ["horizontal", "ma_levels", "fib_levels", "trendlines", "donchian", "squeeze", "patterns", "macd_levels"].filter((key) => s[key]);
+      return {
+        detectors: on, break_pct: s.break_pct, min_score: s.min_score,
+        ...(s.donchian ? { donchian_lengths: levelsNumbers(s.donchian_lengths) } : {}), ...(s.squeeze ? { squeeze_pctile: s.squeeze_pctile } : {}), ...(s.patterns ? { pattern_sensitivity: s.pattern_sensitivity } : {}),
+        ...(s.ma_levels ? { ma_types: s.ma_types, ma_periods: levelsNumbers(s.ma_periods) } : {}), ...(s.trendlines ? { top_lines: s.top_lines } : {}),
+        ...(s.macd_levels ? { macd: `${s.macd_fast}/${s.macd_slow}/${s.macd_signal}, ${s.macd_break}` } : {}),
+      };
+    },
+    notOffered: "the detector's tables (every level and line with its strength, intact or broken), Level Proximity Rank, pairs and pair combos, a basket or a class as a scope that follows its members, a custom date range, an as-of date and a metric in place of the price: the page itself shows those",
   },
   {
     key: "macross", kind: "ma-cross-signal",
@@ -1029,7 +1283,10 @@ function screenKit(k: Kit) {
     const s = parsed.data as Row;
     const no = p.refuse?.(s);
     if (no) throw new Error(`${a.page}'s settings: ${no}`);
-    if (a.frequency && p.frequencies && !p.frequencies.includes(a.frequency)) throw new Error(`${a.page} has no ${a.frequency} frequency: the page offers ${p.frequencies.join(" and ")}`);
+    const offered: readonly string[] = p.frequencies ?? FREQUENCIES;
+    if (a.frequency && !offered.includes(a.frequency)) throw new Error(`${a.page} has no ${a.frequency} frequency: the page offers ${offered.join(" and ")}`);
+    // What the configuration needs of the site before its spec can be built.
+    if (p.prepare) Object.assign(s, await p.prepare(s, k));
     // "Within N bars" belongs to `recent`: with latest_bar it would be taken and quietly dropped.
     if (a.fired === "latest_bar" && a.within_bars != null) throw new Error("within_bars goes with fired: recent; latest_bar is the newest bar alone");
     if (a.period && p.noPeriod) throw new Error(`${a.page} takes no period: ${p.noPeriod}`);
@@ -1076,7 +1333,7 @@ export function researchScreenTool(k: Kit): void {
     ].join(" "),
     inputSchema: {
       page: z.enum(SCREEN_KEYS), tickers: z.array(z.string()).max(3000).optional(), list: z.string().max(120).optional(),
-      frequency: z.enum(FREQUENCIES).optional(), period: z.string().min(2).max(8).optional(),
+      frequency: z.enum(ASK_FREQUENCIES).optional(), period: z.string().min(2).max(8).optional(),
       settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string()).max(24)])).optional(),
       fired: z.enum(["recent", "latest_bar"]).optional(), within_bars: z.number().int().min(0).max(252).optional(),
       fresh: z.boolean().default(false), side: z.enum(["long", "short"]).optional(), limit: z.number().int().min(1).max(1000).default(200),
@@ -1114,11 +1371,11 @@ export function researchScreenSaveTool(k: Kit): void {
       "Save one configuration of a Research page as a nightly screen, as the page's own \"Alert me\" does after \"Screen this config\": the site then runs it every night after the close on the names given and posts the ones firing to the Inbox, never to Discord.",
       "It takes what research_screen takes (`page`, `settings`, `tickers` or a saved `list` as its names are today, `frequency`, `period`, `fired` and `within_bars`), and runs that screen once first: nothing is saved unless it runs. Read the screen with research_screen before saving it.",
       "By default it posts only names that newly fire (its first run only notes who fires already); `every_run` posts every firing name every night. `name` is the screen's name on Nightly Screens (the page's own, \"<page> · <configuration>\", unless given).",
-      "It shows on Nightly Screens, where it can be switched off (set_nightly_scan) or deleted (delete_nightly_scan); its Inbox cards reopen the page on these names and bars. Up to 300 names.",
+      "It shows on Nightly Screens, where it can be switched off (set_nightly_scan) or deleted (delete_nightly_scan); its Inbox cards reopen the page on these names and bars (Levels & Trendlines keeps no state for a screen, and opens as it stands). Up to 300 names.",
     ].join(" "),
     inputSchema: {
       page: z.enum(SCREEN_KEYS), tickers: z.array(z.string()).max(3000).optional(), list: z.string().max(120).optional(),
-      frequency: z.enum(FREQUENCIES).optional(), period: z.string().min(2).max(8).optional(),
+      frequency: z.enum(ASK_FREQUENCIES).optional(), period: z.string().min(2).max(8).optional(),
       settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string()).max(24)])).optional(),
       fired: z.enum(["recent", "latest_bar"]).optional(), within_bars: z.number().int().min(0).max(252).optional(),
       name: z.string().min(1).max(120).optional(), every_run: z.boolean().default(false),
@@ -1128,7 +1385,7 @@ export function researchScreenSaveTool(k: Kit): void {
     const { p, s, c, names, metas, fired } = await readAsk(a, ctx);
     const head = headOf(p, s, c, names, fired);
     // The page's own name for it (its "Alert me" defaultName), unless one was given.
-    const name = (a.name?.trim() || `${p.title} · ${head.configuration}`).slice(0, 120);
+    const name = (a.name?.trim() || (p.ownName ? head.configuration : `${p.title} · ${head.configuration}`)).slice(0, 120);
     const existing: Row[] = k.need(await k.api.get("/api/alerts"), "the nightly screens")?.alerts ?? [];
     const twin = existing.find((x) => x.screenId === p.kind && same(x.name, name));
     if (twin) return { saved: false, already_there: { id: twin.id, name: twin.name, on: !!twin.enabled }, note: "a nightly screen of this page has this name: give another `name`, or delete that one first" };
@@ -1140,14 +1397,17 @@ export function researchScreenSaveTool(k: Kit): void {
     // What the page's "Alert me" posts (components/AlertMeButton): the nightly kind, the page to reopen, the spec
     // the nightly run repeats, and the page's state to reopen it with.
     const made = k.need(await k.api.post("/api/alerts", {
-      name, screenId: p.kind, route: p.route, presetKey: p.presetKey ?? `optimizer:${p.preset}`,
-      config: p.config ? p.config(names, c, s) : { ...scopePreset(p, names, c.frequency), ...p.reopen?.(s) }, spec, mode: a.every_run ? "every" : "new",
+      name, screenId: p.kind, route: p.route, presetKey: p.presetKey === null ? null : p.presetKey ?? `optimizer:${p.preset}`,
+      // A page whose "Alert me" keeps no preset posts no state either (components/AlertMeButton).
+      config: p.presetKey === null ? null : p.config ? p.config(names, c, s) : { ...scopePreset(p, names, c.frequency), ...p.reopen?.(s) }, spec, mode: a.every_run ? "every" : "new",
     }), "saving the nightly screen")?.alert as { id: number; name: string } | undefined;
     if (!made) throw new Error("the site didn't answer with the saved screen");
     return {
       saved: true, id: made.id, name: made.name, ...head, firing_now: firing,
       runs: a.every_run ? "every night after the close, posting every name that fires" : "every night after the close; the first run only notes who fires already, then it posts the names that newly fire",
-      reopens: `its Inbox cards and its row on Nightly Screens open ${p.route} on these ${names.length} names and ${c.frequency} bars; the configuration is in its name`,
+      reopens: p.presetKey === null
+        ? `its Inbox cards and its row on Nightly Screens open ${p.route} as the page stands: this page's nightly screens carry no state to reopen with, so the detectors asked for are in the saved screen alone`
+        : `its Inbox cards and its row on Nightly Screens open ${p.route} on these ${names.length} names and ${c.frequency} bars; the configuration is in its name`,
     };
   }), true);
 }
