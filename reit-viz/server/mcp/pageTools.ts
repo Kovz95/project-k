@@ -33,6 +33,7 @@ import { MACRO_REGIME_DEFAULTS } from "@/lib/macroRegimeDefaults";
 import { SR_DEFAULTS, SR_RANK_BY } from "@/lib/signalRank";
 import { LOOKBACK_OPTIONS as RATIO_LOOKBACKS, PAIR_RATIOS_DEFAULTS as PRD, RATIO_SORTS, Z_THRESHOLDS as RATIO_ZS } from "@/lib/pairRatiosDefaults";
 import { SR_HORIZONS, SR_LIMITS as SRL, SR_PANEL_DEFAULTS as SRP } from "@/lib/signalRankDefaults";
+import { FAMILIES as GUIDANCE_FAMILIES } from "@/lib/guidanceDefaults";
 import { DEFAULT_REGRESSION as REG, REG_LAGS, REG_SIDES, REG_TRIMS, REG_WINDOWS, REG_YEARS } from "@/lib/regressionDefaults";
 import { tryKit, type Kit } from "./siteTools";
 import type { Ctx } from "./tools";
@@ -1171,6 +1172,26 @@ export const PAGE_TOOLS: PageTool[] = [
       if (a.list && a.tickers?.length) throw new Error("names: a list or tickers, one of the two");
       if (a.basket_pairs_only && !a.basket_legs?.length) throw new Error("basket_pairs_only is for basket legs");
       const t = await tryRun("research-pair-ratios", Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined)), fresh, ctx);
+      if (t.status === "running") return running(t);
+      return { ...(t.data as Row), data_to: t.dataDate };
+    },
+  }),
+  page({
+    run: "guidance_walk", page: "Event Lab › Guidance walk", at: "/guidance-walk",
+    does: "one company's guidance print by print, and where each fiscal year landed",
+    about: [
+      "Event Lab's Guidance walk by its own code, from the uploaded fundamentals: one company's guidance for one metric",
+      "`family` print by print (the low–high band and midpoint), the Street's FY1 at those prints and the fiscal-year",
+      "actual, and the per-year table (initial guide → latest, raises and cuts, actual vs initial, latest and the Street",
+      "at issuance). With no `ticker` it opens as the page does, on the first company, and lists every company covered.",
+    ].join(" "),
+    settings: {
+      ticker: z.string().min(1).max(40).optional().describe("the company; left out, the first covered A→Z, with the list"),
+      family: z.enum(GUIDANCE_FAMILIES.map((f) => f.key) as [string, ...string[]]).optional().describe("the guided metric; left out, the company's first"),
+      prints: z.boolean().default(true).describe("every print as the chart draws it, besides the per-year table"),
+    },
+    async go(a, { tryRun, ctx, fresh }) {
+      const t = await tryRun("research-guidance-walk", Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined)), fresh, ctx);
       if (t.status === "running") return running(t);
       return { ...(t.data as Row), data_to: t.dataDate };
     },

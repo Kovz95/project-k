@@ -46,6 +46,43 @@ const FFO = (t: string) => {
   const c = series[t], ffo1 = c.map((v, i) => v / pfo[t].slice(-c.length)[i]);
   return { ffo1, ffo2: ffo1.map((v, i) => v * (1.04 + 0.02 * Math.sin(i / 70 + t.charCodeAt(0)))) };
 };
+/** Event Lab's Guidance walk: uploaded fundamentals' guidance rows through the concept map (on only while its test runs,
+ *  `g.__guidance`). UP1 guides FFO / share as a low–high range from its 2Q23 print (so FY23's initial is only the first on
+ *  file), with FY actuals; MID guides EPS as a midpoint only, with no actuals and no Street series; DN1 maps a row but no
+ *  guidance. A print sits on the first weekday 30 days after its quarter's end. */
+const printOn = (end: string) => { const d = new Date(Date.parse(end) + 30 * 86_400_000).toISOString().slice(0, 10); return axis.find((a) => a >= d)!; };
+const qLabel = (end: string) => `${Math.ceil(Number(end.slice(5, 7)) / 3)}Q${end.slice(2, 4)}`;
+const UP1_GUIDE: [string, number, number][] = [
+  ["2023-06-30", 1.9, 2.0], ["2023-09-30", 1.95, 2.05], ["2023-12-31", 2.0, 2.1], ["2024-03-31", 2.0, 2.1], ["2024-06-30", 1.95, 2.05],
+  ["2024-09-30", 2.0, 2.1], ["2024-12-31", 2.1, 2.2], ["2025-03-31", 2.15, 2.25], ["2025-06-30", 2.15, 2.25], ["2025-09-30", 2.2, 2.3],
+  ["2025-12-31", 2.25, 2.35], ["2026-03-31", 2.25, 2.35], ["2026-06-30", 2.3, 2.4], ["2026-09-30", 2.3, 2.4],
+];
+const UP1_ACTUAL: [string, number][] = [["2023-12-31", 2.02], ["2024-12-31", 2.08], ["2025-12-31", 2.31]];
+const MID_GUIDE: [string, number][] = [["2025-03-31", 1.1], ["2025-06-30", 1.15], ["2025-09-30", 1.12], ["2025-12-31", 1.2]];
+const sparse = (pts: [string, number][]) => { const at = new Map(pts.map(([end, v]) => [printOn(end), v])); return axis.map((d) => at.get(d) ?? null); };
+const GUIDE: Record<string, Record<string, (number | null)[]>> = {
+  UP1: {
+    "UP1 · FFO guidance, low (Q)": sparse(UP1_GUIDE.map(([e, l]) => [e, l])),
+    "UP1 · FFO guidance, high (Q)": sparse(UP1_GUIDE.map(([e, , h]) => [e, h])),
+    "UP1 · Core FFO per share (FY)": sparse(UP1_ACTUAL),
+  },
+  MID: { "MID · EPS guidance, midpoint (Q)": sparse(MID_GUIDE) },
+};
+const GUIDE_CATALOG = {
+  version: 1, updatedAt: "2026-12-20", categories: [],
+  metrics: { "UP1 · FFO guidance, low (Q)": { ticker: "UP1", row: "FFO guidance, low", cadence: "Q" } },
+  concepts: {
+    UP1: { guidance_ffo_ps_low: { row: "FFO guidance, low" }, guidance_ffo_ps_high: { row: "FFO guidance, high" }, ffo_ps: { row: "Core FFO per share" } },
+    MID: { guidance_eps_mid: { row: "EPS guidance, midpoint" } },
+    DN1: { ffo_ps: { row: "FFO per share" } },
+  },
+};
+const periodsOf = (ends: string[], fyEnds: string[]) => ({
+  fiscalYearEndMonth: 12,
+  Q: ends.map((end) => ({ label: qLabel(end), end, reported: printOn(end), print: printOn(end) })),
+  FY: fyEnds.map((end) => ({ label: `FY${end.slice(2, 4)}`, end, reported: printOn(end), print: printOn(end) })),
+});
+const GUIDE_PERIODS = { UP1: periodsOf(UP1_GUIDE.map(([e]) => e), UP1_ACTUAL.map(([e]) => e)), MID: periodsOf(MID_GUIDE.map(([e]) => e), []) };
 /** Ranking's metrics, the ones the workbook holds (each name's `metrics`): a stored yield is a decimal. */
 const RANK_SERIES: Record<string, (t: string) => number[]> = {
   "P/FFO FY2": (t) => series[t].map((v, i) => 12 + v / 40 + Math.cos(i / 30 + t.charCodeAt(1))),
@@ -105,6 +142,8 @@ g.fetch = async (u: any, init?: RequestInit) => {
   if (p === "/api/global-universe/live") return json({ basis: "live", records: [{ ticker: "OFF1 GR", fdsTicker: "OFF1", subindustry: "Office", industry: "Office REITs", sector: "REIT" }, { ticker: "OFF2", subindustry: "Retail", sector: "REIT", listed: false }, { ticker: "OFF3", subindustry: "Office", sector: "REIT" }] });
   if (p === "/api/dates") return json(axis);
   if (p === "/api/data/status") return json({ lastDate: axis.at(-1) });
+  if (g.__guidance && p === "/api/metric-catalog") return json(GUIDE_CATALOG);
+  if (g.__guidance && p === "/api/fundamentals/periods") return json({ tickers: GUIDE_PERIODS });
   if (p === "/api/tickers") return json(Object.keys(series).map((ticker) => ({ ticker, name: ticker, sector: "REIT", subsector: SUBSECTOR[ticker], metrics: Object.keys(RANK_SERIES) })));
   // Ranking: every name's values at a date (averaged), a metric's trail for every name, the saved templates.
   if (p === "/api/batch-metrics") {
@@ -174,7 +213,7 @@ g.fetch = async (u: any, init?: RequestInit) => {
     // Re-rate's metrics too (a name's slim record: every metric it holds).
     const rerate = Object.fromEntries(Object.entries(RANK_SERIES).map(([m, f]) => [m, f(t)]));
     const { ffo1, ffo2 } = FFO(t);
-    return json({ dates: axis.slice(-c.length), metrics: { close: c, Close: c, Open: c, High: c.map((v) => v * 1.01), Low: c.map((v) => v * 0.99), Volume: c.map(() => 1e6), "P/FFO (FY1)": pfo[t].slice(-c.length), ...rerate, "FFO FY1": ffo1, "FFO FY2": ffo2, "FY2 FFO Growth": GROWTH(t, c.length) } });
+    return json({ dates: axis.slice(-c.length), metrics: { close: c, Close: c, Open: c, High: c.map((v) => v * 1.01), Low: c.map((v) => v * 0.99), Volume: c.map(() => 1e6), "P/FFO (FY1)": pfo[t].slice(-c.length), ...rerate, "FFO FY1": ffo1, "FFO FY2": ffo2, "FY2 FFO Growth": GROWTH(t, c.length), ...(GUIDE[t] ?? {}) } });
   }
   return json({ error: "not stubbed" }, 404);
 };
@@ -2148,4 +2187,74 @@ test("research-pair-ratios: the tab's own load, screen, filters and sort; legs, 
   const tab = fs.readFileSync("client/src/components/pairRank/PairRatiosTab.tsx", "utf8");
   for (const s of ["loadRatioData(", "ratioScreenOf(", "ratioRowsOf(", "filterRatioPairs(", "searchRatioPairs(", "ratioTickers(", "PAIR_RATIOS_DEFAULTS.metric", "RATIO_SORTS.map("]) assert.ok(tab.includes(s), s);
   assert.ok(!tab.includes("batchGetMetricSeries([metric])"), "the load is the module's");
+});
+
+// ── Event Lab › Guidance walk: the page's own code (lib/guidanceWalkRun) ──
+
+test("research-guidance-walk: one company's guidance print by print and each year's table, by the page's own code", async () => {
+  const [GW, GD, MC, FP, { PAGE_RUNS }] = await Promise.all([
+    import("@/lib/guidanceWalkRun"), import("@/lib/guidanceDefaults"), import("@/lib/metricCatalog"), import("@/lib/fundamentalPeriods"), import("../server/alerts/pageRuns"),
+  ]);
+  const walkRun = PAGE_RUNS["research-guidance-walk"] as (s: any) => Promise<any>;
+  g.__guidance = true; MC.clearMetricCatalog(); FP.clearFundamentalPeriodCache();
+  try {
+    // As the page opens: the first covered company A→Z, its first guided family, and every company covered.
+    const open = await walkRun({});
+    assert.deepEqual(open.companies, [{ ticker: "MID", name: "MID", families: ["EPS"] }, { ticker: "UP1", name: "UP1", families: ["FFO/share"] }]);
+    assert.deepEqual([open.company.ticker, open.family, open.street], ["MID", "EPS", "EPS FY1"]);
+    assert.equal(open.guidance_prints, 4);
+    assert.deepEqual(open.years.map((y: any) => [y.fy, y.initial.mid, y.latest?.mid ?? null, y.raises, y.cuts, y.actual, y.pending ?? false, y.street_at_issuance]),
+      [["FY26", 1.2, null, 0, 0, null, true, null], ["FY25", 1.1, 1.12, 1, 1, null, true, null]], "a midpoint alone; no actuals, no Street series");
+    assert.equal(open.years[1].initial.low, null);
+    assert.equal(open.years[1].initial.first_on_file, true, "MID's sheet starts in 2025: the FY25 initial is only the first print on file");
+
+    // UP1 on FFO / share, held to the page's own load and table.
+    const r = await walkRun({ ticker: "up1" });
+    assert.equal(r.companies, undefined, "the list only when no ticker is given");
+    assert.deepEqual([r.company.ticker, r.family, r.label, r.street, r.series, r.fye_month], ["UP1", "FFO/share", "FFO / share", "FFO FY1", "UP1 · Core FFO per share (FY)", 12]);
+    const loaded = (await GW.loadWalk("UP1", GD.FAMILIES[0]))!;
+    const counts = GW.walkCounts(loaded), years = GW.walkYears(loaded);
+    assert.deepEqual([r.guidance_prints, r.years_with_actual], [counts.prints, counts.yearsWithActual]);
+    assert.deepEqual([r.guidance_prints, r.years_with_actual], [14, 3]);
+    const six = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : +v.toPrecision(6));
+    const pct = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : +(v * 100).toFixed(2));
+    assert.deepEqual(r.years.map((y: any) => [y.fy, y.initial.mid, y.initial.at, y.latest?.mid ?? null, y.latest?.at ?? null, y.raises, y.cuts, y.mid_vs_initial_pct, y.street_at_issuance, y.actual, y.actual_vs_initial_pct, y.actual_vs_latest_pct, y.actual_vs_street_pct]),
+      years.map(({ w, fy, street, initialAt, latestAt, actualVsStreet }) => [fy, six(w.initial.mid), initialAt, w.prints.length > 1 ? six(w.latest.mid) : null, w.prints.length > 1 ? latestAt : null, w.raises, w.cuts, pct(w.midVsInitial), six(street), w.actual ? six(w.actual.value) : null, pct(w.actualVsInitial), pct(w.actualVsLatest), pct(actualVsStreet)]));
+    assert.deepEqual(r.prints.map((x: any) => [x.date, x.quarter, x.low, x.high, x.mid, x.street, x.actual]),
+      loaded.rows.map((x) => [x.date, x.label, six(x.low), six(x.high), six(x.mid), six(x.street), six(x.actual)]));
+    // By hand: newest year first; FY23 starts mid-year (the first print on file), FY24's initial came with 4Q23.
+    assert.deepEqual(r.years.map((y: any) => y.fy), ["FY26", "FY25", "FY24", "FY23"]);
+    const [fy26, fy25, fy24, fy23] = r.years;
+    assert.deepEqual([fy23.initial, fy23.latest.mid, fy23.raises, fy23.mid_vs_initial_pct, fy23.actual, fy23.actual_vs_initial_pct, fy23.actual_vs_latest_pct],
+      [{ low: 1.9, high: 2, mid: 1.95, at: "2Q23", first_on_file: true }, 2, 1, 2.56, 2.02, 3.59, 1]);
+    assert.deepEqual([fy24.initial.at, fy24.initial.first_on_file, fy24.initial.mid, fy24.latest.at, fy24.raises, fy24.cuts, fy24.mid_vs_initial_pct, fy24.actual, fy24.actual_vs_initial_pct],
+      ["4Q23", undefined, 2.05, "3Q24", 1, 1, 0, 2.08, 1.46]);
+    assert.deepEqual([fy25.initial.mid, fy25.latest.mid, fy25.raises, fy25.actual, fy25.actual_vs_latest_pct], [2.15, 2.25, 2, 2.31, 2.67]);
+    assert.deepEqual([fy26.actual, fy26.pending, fy26.actual_vs_initial_pct], [null, true, null], "FY26 isn't reported yet");
+    // The Street at issuance: the workbook's FFO FY1 about 30 calendar days after the initial guide's print.
+    const ffo1 = FFO("UP1").ffo1, at = (d: string) => { let v: number | null = null; axis.forEach((x, i) => { if (x <= d) v = ffo1[i]; }); return v; };
+    const initialPrint = r.prints.find((x: any) => x.quarter === "4Q23").date;
+    assert.equal(fy24.street_at_issuance, six(at(new Date(Date.parse(initialPrint) + 30 * 86_400_000).toISOString().slice(0, 10))));
+    assert.equal(fy24.actual_vs_street_pct, pct(2.08 / Math.abs(at(new Date(Date.parse(initialPrint) + 30 * 86_400_000).toISOString().slice(0, 10))!) - 1));
+    // A year's actual sits on its Q4 print, with what it is for.
+    assert.deepEqual(r.prints.filter((x: any) => x.actual != null).map((x: any) => [x.quarter, x.actual, x.actual_for]), [["4Q23", 2.02, "FY23"], ["4Q24", 2.08, "FY24"], ["4Q25", 2.31, "FY25"]]);
+    assert.equal((await walkRun({ ticker: "UP1", family: "FFO/share", prints: false })).prints, undefined, "prints: false leaves the chart's prints out");
+
+    // Refusals.
+    await assert.rejects(walkRun({ ticker: "UP1", family: "Nope" }), /family is FFO\/share, AFFO\/share, EPS, Revenue, EBITDA/);
+    await assert.rejects(walkRun({ ticker: "UP1", family: "EPS" }), /UP1 is guided on FFO\/share, not EPS/);
+    await assert.rejects(walkRun({ ticker: "DN1" }), /DN1's fundamentals map no guidance rows: 2 names' do/);
+    await assert.rejects(walkRun({ ticker: "NOPE" }), /NOPE's fundamentals map no guidance rows/);
+  } finally {
+    g.__guidance = false; MC.clearMetricCatalog(); FP.clearFundamentalPeriodCache();
+  }
+  // No guidance anywhere: what the page says.
+  assert.match((await walkRun({})).note, /No uploaded fundamentals carry guidance rows yet/);
+  MC.clearMetricCatalog();
+
+  // The page calls the module its code moved into.
+  const page = fs.readFileSync("client/src/pages/eventlab/GuidanceFamily.tsx", "utf8");
+  assert.match(page, /from "@\/lib\/guidanceWalkRun"/);
+  for (const call of [/guidedCompanies\(catalog, /, /guidedFamilies\(ticker\)/, /loadWalk\(ticker, family\)/, /walkYears\(loaded\)/, /walkCounts\(loaded\)/]) assert.match(page, call);
+  for (const gone of [/async function loadWalk/, /const FAMILIES/, /buildGuidanceWalk/, /guidancePrintsFrom/, /Math\.abs\(street\)/, /const shiftDays/]) assert.doesNotMatch(page, gone);
 });
