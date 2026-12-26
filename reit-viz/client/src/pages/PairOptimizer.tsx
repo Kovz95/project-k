@@ -10,9 +10,7 @@ import { useWorkspaceState } from "@/lib/workspaceState";
 import { fetchWorkbookTickers } from "@/lib/fetchWorkbookTickers";
 import { availableDefaultPseudoMetrics } from "@/lib/defaultEarningsMetric";
 import MetricPicker from "@/components/MetricPicker";
-import { fetchWorkbookData } from "@/lib/fetchWorkbookData";
 import { isMetricBacked } from "@shared/derivedMetrics";
-import { getMetricScalar, getMetricInverseFlag } from "@/lib/metricHelpers";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { getDailyIndexFromWeekly } from "@/lib/getDailyIndexFromWeekly";
@@ -39,11 +37,12 @@ import { useBasketScope, BasketScopeSelect, BasketPriceOnlyNote } from "@/compon
 import { useBasketOutsiders } from "@/lib/basketMembers";
 import { toListingRow } from "@/lib/scopeListing";
 import { useBaskets } from "@/lib/useBaskets";
-import { isBasketTicker, extractBasketId, basketDisplayName } from "@/lib/basketUtils";
-import { getCapWeightedBasketSeries, getCapWeightedPriceSeries } from "@/lib/basketAggregation";
+import { isBasketTicker, basketDisplayName } from "@/lib/basketUtils";
 // Compute kernel now lives in lib/pairSweep.ts, shared with
 // workers/pairSweep.worker.ts.
-import { runPairSweep, halfLifeTier, type PairResult, type PairSweepPayload } from "@/lib/pairSweep";
+import { runPairSweep, halfLifeTier, type PairResult } from "@/lib/pairSweep";
+import { runPairAnalysis, scanPairsOf } from "@/lib/pairOptEngine";
+import { GROUP_BY_OPTIONS, PAIR_OPT_DEFAULTS, PAIR_SIGNALS, PAIR_SPREADS } from "@/lib/pairOptDefaults";
 import { createSweepPool, type SweepPool } from "@/lib/sweepPool";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
@@ -91,35 +90,27 @@ const DEFAULT_METRICS = [
   "Dividend Yield",
 ];
 
-const GROUP_BY_OPTIONS = [
-  { key: "economy", label: "Economy" },
-  { key: "sector", label: "Sector" },
-  { key: "subsector", label: "Sub-Sector" },
-  { key: "industryGroup", label: "Industry Group" },
-  { key: "industry", label: "Industry" },
-  { key: "subindustry", label: "Sub-Industry" },
-];
 
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 
 export default function PairOptimizer() {
   const [allTickers, setAllTickers] = useState<any[]>([]);
-  const [selectedMetric, setSelectedMetric] = useState("P/FFO LTM");
-  const [returnMode, setReturnMode] = useState("threshold");
-  const [targetReturn, setTargetReturn] = useState(0.05);
-  const [bandMin, setBandMin] = useState(0.05);
-  const [bandMax, setBandMax] = useState(0.1);
-  const [buyThreshold, setBuyThreshold] = useState(-2);
-  const [sellThreshold, setSellThreshold] = useState(2);
-  const [signalType, setSignalType] = useState("breakout");
-  const [mode, setMode] = useState("scan");
-  const [groupBy, setGroupBy] = useState("subsector");
-  const [spreadMethod, setSpreadMethod] = useState("ratio");
+  const [selectedMetric, setSelectedMetric] = useState(PAIR_OPT_DEFAULTS.selectedMetric);
+  const [returnMode, setReturnMode] = useState(PAIR_OPT_DEFAULTS.returnMode);
+  const [targetReturn, setTargetReturn] = useState(PAIR_OPT_DEFAULTS.targetReturn);
+  const [bandMin, setBandMin] = useState(PAIR_OPT_DEFAULTS.bandMin);
+  const [bandMax, setBandMax] = useState(PAIR_OPT_DEFAULTS.bandMax);
+  const [buyThreshold, setBuyThreshold] = useState(PAIR_OPT_DEFAULTS.buyThreshold);
+  const [sellThreshold, setSellThreshold] = useState(PAIR_OPT_DEFAULTS.sellThreshold);
+  const [signalType, setSignalType] = useState<string>(PAIR_OPT_DEFAULTS.signalType);
+  const [mode, setMode] = useState<string>(PAIR_OPT_DEFAULTS.mode);
+  const [groupBy, setGroupBy] = useState(PAIR_OPT_DEFAULTS.groupBy);
+  const [spreadMethod, setSpreadMethod] = useState<string>(PAIR_OPT_DEFAULTS.spreadMethod);
   const [tickerA, setTickerA] = useState("");
   const [tickerB, setTickerB] = useState("");
   const [showLoading, setShowLoading] = useState(false);
-  const { frequency, setFrequency, frequencyUI } = useFrequency("pair", "daily", showLoading);
+  const { frequency, setFrequency, frequencyUI } = useFrequency("pair", PAIR_OPT_DEFAULTS.frequency, showLoading);
   const [progress, setProgress] = useState({ current: 0, total: 0, label: "" });
   const { results, setResults, persistResults, persistedSnapshot } = useRunResultsState<PairResult>("pair:results", (r) => slimOptimizerRows(r as any[], { maxConfigs: 24 }) as PairResult[]);
   const [expandedPair, setExpandedPair] = useState<string | null>(null);
@@ -339,66 +330,11 @@ export default function PairOptimizer() {
     tgtReturn: number, buyZ: number, sellZ: number,
     bandParam: { minReturn: number; maxReturn: number } | null,
     spread: string, sig: string, freq: string
-  ): Promise<PairResult | null> => {
-    try {
-      const scalar = getMetricScalar(metric);
-      const inverse = getMetricInverseFlag(metric) ? -1 : 1;
-      // Leg resolver: workbook tuples for plain tickers; BASKET:<id> legs use
-      // the size-weighted aggregate of the metric + a rebased price index,
-      // re-keyed from dates onto the global index axis.
-      const resolveLeg = async (tk: string): Promise<{ metricMap: Map<number, number>; closeMap: Map<number, number> } | null> => {
-        if (isBasketTicker(tk)) {
-          const id = extractBasketId(tk);
-          const b = (baskets as any[]).find((x) => x.id === id) ?? (baskets as any[]).find((x) => x.name === id);
-          if (!b || !b.tickers?.length) return null;
-          const [metricAgg, priceAgg] = await Promise.all([
-            getCapWeightedBasketSeries(b, metric),
-            getCapWeightedPriceSeries(b),
-          ]);
-          if (!metricAgg.series.length || !Array.isArray(priceAgg) || !priceAgg.length) return null;
-          const dateIdx = new Map<string, number>(dates.map((d, i) => [d, i]));
-          const metricMap = new Map<number, number>();
-          for (const p of metricAgg.series as { time: string; value: number }[]) {
-            const i = dateIdx.get(p.time);
-            if (i !== undefined && Number.isFinite(p.value)) metricMap.set(i, p.value * scalar * inverse);
-          }
-          const closeMap = new Map<number, number>();
-          for (const p of priceAgg as { time: string; value: number }[]) {
-            const i = dateIdx.get(p.time);
-            if (i !== undefined && Number.isFinite(p.value)) closeMap.set(i, p.value);
-          }
-          return metricMap.size && closeMap.size ? { metricMap, closeMap } : null;
-        }
-        const data = await fetchWorkbookData(tk);
-        if (!data) return null;
-        const series = data[metric] || [];
-        const closes = data.close || [];
-        if (!series.length || !closes.length) return null;
-        const metricMap = new Map<number, number>();
-        for (const [idx, val] of series) metricMap.set(idx, val * scalar * inverse);
-        const closeMap = new Map<number, number>();
-        for (const [idx, val] of closes) closeMap.set(idx, val);
-        return { metricMap, closeMap };
-      };
-      const [legA, legB] = await Promise.all([resolveLeg(tA), resolveLeg(tB)]);
-      if (!legA || !legB) return null;
-
-      // Post-fetch compute runs in a worker (Maps survive structured clone);
-      // the inline fallback is the same lib kernel.
-      const payload: PairSweepPayload = {
-        tA, tB, metric, dates, inverse,
-        mapA: legA.metricMap, mapB: legB.metricMap,
-        mapCA: legA.closeMap, mapCB: legB.closeMap,
-        tgtReturn, buyZ, sellZ, bandParam, spread, sig, freq,
-      };
-      return await pool.run<PairResult>(
-        { type: "run", payload },
-        async () => runPairSweep(payload),
-      );
-    } catch {
-      return null;
-    }
-  }, [baskets]);
+  ): Promise<PairResult | null> => runPairAnalysis(
+    // The page's own run (lib/pairOptEngine): the sweep goes to the worker pool, with the same kernel as its fallback.
+    { baskets: baskets as any[], sweep: (payload) => pool.run<PairResult>({ type: "run", payload }, async () => runPairSweep(payload)) },
+    tA, tB, metric, dates, tgtReturn, buyZ, sellZ, bandParam, spread, sig, freq,
+  ), [baskets]);
 
   const handleRun = useCallback(async () => {
     setShowLoading(true);
@@ -424,21 +360,7 @@ export default function PairOptimizer() {
       if (result) { setResults([result]); persistResults([result]); }
       setProgress({ current: 1, total: 1, label: "" });
     } else {
-      const groupMap = new Map<string, any[]>();
-      for (const t of effectiveTickers) {
-        const group = t[groupBy] || "Other";
-        if (!groupMap.has(group)) groupMap.set(group, []);
-        groupMap.get(group)!.push(t);
-      }
-      const pairs: [string, string][] = [];
-      for (const [, members] of groupMap) {
-        if (members.length < 2) continue;
-        for (let a = 0; a < members.length; a++) {
-          for (let b = a + 1; b < members.length; b++) {
-            pairs.push([members[a].ticker, members[b].ticker]);
-          }
-        }
-      }
+      const pairs = scanPairsOf(effectiveTickers, groupBy);
       setProgress({ current: 0, total: pairs.length, label: "Scanning pairs..." });
       // Lanes matched to the worker-pool width; slots keep result order stable.
       const slots: (PairResult | null)[] = new Array(pairs.length).fill(null);
@@ -687,7 +609,7 @@ export default function PairOptimizer() {
           <div className="flex flex-col gap-0.5">
             <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Spread</label>
             <div className="flex gap-px">
-              {(["ratio", "difference"] as const).map((m) => (
+              {PAIR_SPREADS.map((m) => (
                 <Hinted key={m} id={`pairopt-spread-${m}`}><button
                   data-testid={`pairopt-spread-${m}`}
                   className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${spreadMethod === m ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
@@ -811,7 +733,7 @@ export default function PairOptimizer() {
           <div className="flex flex-col gap-0.5">
             <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Signal</label>
             <div className="flex items-center gap-px">
-              {(["breakout", "reversion", "both"] as const).map((s) => (
+              {PAIR_SIGNALS.map((s) => (
                 <Hinted key={s} id={`pairopt-signal-${s}`}><button
                   data-testid={`pairopt-signal-${s}`}
                   className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${signalType === s ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}

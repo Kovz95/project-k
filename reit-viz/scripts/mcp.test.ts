@@ -26,6 +26,7 @@ import { MOMENTUM_DEFAULTS } from "../client/src/lib/momentumDefaults";
 import { COMBO_DEFAULTS } from "../client/src/lib/comboDefaults";
 import { MA_SLOPE_DEFAULTS, MA_SLOPE_DET_DEFAULTS } from "../client/src/lib/maSlopeDefaults";
 import { RANGE_DEFAULTS } from "../client/src/lib/rangeDefaults";
+import { PAIR_OPT_DEFAULTS } from "../client/src/lib/pairOptDefaults";
 import { OPTIMIZE } from "../server/mcp/researchTools";
 import { FORWARD_HORIZONS } from "../client/src/lib/forwardReturns";
 import http from "node:http";
@@ -4275,6 +4276,86 @@ test("research_optimize, Range: the page's own single-run settings, its long and
   await c.close();
 });
 
+test("research_optimize, Pair Optimizer: the page's scan and its one pair, each pair's sides, and what a run says of its pairs", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "research_optimize", arguments: optimizeArgs("pairopt", args) }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
+  const per = (v: number) => Object.fromEntries(["1W", "2W", "1M", "2M", "3M", "6M"].map((h) => [h, v]));
+  const sideRow = (side: string, direction: string, signals: number, score: number) => ({ side, label: side, signals, score, bestHorizon: "1M", direction,
+    summary: { count: signals, hitRate: per(0.5), avgReturn: per(0.02), medianReturn: per(0.015), winRate: per(0.6), avgPeak: per(0.04), avgTrough: per(-0.03) } });
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 2400, data: { asked: 3, summary: { pairs: 3, read: 3, scored: 1, groupBy: "subsector" }, rows: [
+    { ticker: "AAA/BBB", legA: "AAA", legB: "BBB", score: 51, bestWindow: 504, bestHorizon: "6M", halfLife: 12.7, adfPValue: 0.01, hurst: 0.2194,
+      sides: [sideRow("buy_breakout", "buy", 66, 39.4749), sideRow("sell_breakout", "sell", 0, 0)] },
+  ] } };
+  const got = (await call({ tickers: ["aaa", "bbb", "GLOB"] })).data;
+  const D = PAIR_OPT_DEFAULTS;
+  const post = site.tryPosts[0] as Post;
+  assert.deepEqual([post.screenId, post.spec.maxPairs, post.spec.datePreset], ["research-pair-opt", 20, undefined]);
+  assert.deepEqual(post.spec.settings, { mode: D.mode, groupBy: D.groupBy, selectedMetric: D.selectedMetric, targetReturn: D.targetReturn, buyThreshold: D.buyThreshold, sellThreshold: D.sellThreshold,
+    returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, spreadMethod: D.spreadMethod, signalType: D.signalType, frequency: D.frequency });
+  // The run list carries each name's classification: the scan pairs names inside a group.
+  assert.deepEqual(post.spec.list.map((m: { ticker: string; subindustry?: string }) => [m.ticker, m.subindustry ?? null]), [["AAA", "Office REITs"], ["BBB", "Office REITs"], ["GLOB", null]]);
+  // The worker hands the page's analysis what the page's own run hands it, in its order.
+  const page = fs.readFileSync("client/src/pages/PairOptimizer.tsx", "utf8").replace(/\s+/g, " ");
+  assert.ok(page.includes('const result = await runAnalysis( sweepPool, tickerA, tickerB, selectedMetric, dates, targetReturn, buyThreshold, sellThreshold, returnMode === "band" ? { minReturn: bandMin, maxReturn: bandMax } : null, spreadMethod, signalType, frequency );'), "manual mode's call");
+  assert.ok(page.includes('const result = await runAnalysis( sweepPool, pA, pB, selectedMetric, dates, targetReturn, buyThreshold, sellThreshold, returnMode === "band" ? { minReturn: bandMin, maxReturn: bandMax } : null, spreadMethod, signalType, frequency ); if (result && result.compositeScore > 0) slots[i] = result;'), "the scan's call, and what it keeps");
+  const worker = fs.readFileSync("server/alerts/research.ts", "utf8");
+  assert.ok(worker.includes("eng.runPairAnalysis(ctx, a, b, st.selectedMetric, dates, st.targetReturn, st.buyThreshold, st.sellThreshold, band, st.spreadMethod, st.signalType, st.frequency)"));
+  assert.ok(worker.includes('const band = st.returnMode === "band" ? { minReturn: st.bandMin, maxReturn: st.bandMax } : null;'), "the page's band rule");
+  assert.ok(worker.includes("eng.scanPairsOf(list, st.groupBy)") && worker.includes("x.r && (manual || x.r.compositeScore > 0)"), "the page's pairs, and the ones it keeps");
+  assert.deepEqual(got, {
+    asked: { page: "pairopt", names: 3, frequency: "daily", target_return_pct: 5, metric: "P/FFO LTM", pairs: "groups", group_by: "subsector", max_pairs: 20, spread: "ratio", signal: "breakout", buy_level: -2, sell_level: 2 },
+    data_to: "2026-12-24", seconds: 2,
+    // A side with no signals isn't listed.
+    rows: [{ ticker: "AAA/BBB", long_leg_on_a_buy: "AAA", short_leg_on_a_buy: "BBB", score: 51, best_window_bars: 504, best_horizon: "6M", half_life_bars: 12.7, adf_p: 0.01, hurst: 0.219,
+      sides: [{ side: "buy_breakout", reads: "buy", signals: 66, score: 39.5, best_horizon: "1M", reached_target_pct: 50, average_return_pct: 2, median_return_pct: 1.5, went_its_way_pct: 60 }] }],
+    pairs_read: 3, pairs_with_a_score: 1,
+    caution: "the best window of several on one pair's own past, and in a scan the best pairs of many: a score on a few signals is an anecdote. Over a long history the hedged price nears zero where the second leg has far outrun the first, and a mean return on it is then huge: read median_return_pct and went_its_way_pct first",
+  });
+  // One pair: two names, A then B, with what was asked; a spread that doesn't revert has no half-life; a pair the
+  // page has no result for is listed with why.
+  site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 300, data: { asked: 2, summary: { pairs: 1, read: 1, scored: 1, groupBy: null }, rows: [
+    { ticker: "BBB/AAA", legA: "BBB", legB: "AAA", score: 0, bestWindow: 21, bestHorizon: "1W", halfLife: null, adfPValue: 0.4, hurst: 0.61,
+      sides: [sideRow("buy_reversion", "buy", 3, 0), sideRow("sell_reversion", "sell", 2, 0), sideRow("buy_reversion", "buy", 0, 0)] }] } };
+  const one = (await call({ tickers: ["BBB", "AAA"], pairs: "pair", metric: "Dividend Yield", spread: "difference", signal: "reversion", buy_level: -1.5, sell_level: 1.5, group_by: "sector", frequency: "weekly", target_return_pct: 8 })).data;
+  const p2 = site.tryPosts[0] as Post;
+  assert.deepEqual(p2.spec.settings, { mode: "manual", groupBy: "sector", selectedMetric: "Dividend Yield", targetReturn: 0.08, buyThreshold: -1.5, sellThreshold: 1.5, returnMode: "threshold", bandMin: D.bandMin, bandMax: D.bandMax, spreadMethod: "difference", signalType: "reversion", frequency: "weekly" });
+  assert.deepEqual(p2.spec.list.map((m: { ticker: string }) => m.ticker), ["BBB", "AAA"], "in the order given");
+  assert.deepEqual(one.asked, { page: "pairopt", names: 2, frequency: "weekly", target_return_pct: 8, metric: "Dividend Yield", pairs: "pair", spread: "difference", signal: "reversion", buy_level: -1.5, sell_level: 1.5 });
+  assert.deepEqual([one.rows[0].half_life_bars, one.rows[0].sides.map((x: { side: string }) => x.side), one.pairs_read, one.pairs_with_a_score], ["none", ["buy_reversion", "sell_reversion"], 1, 1]);
+  site.tryOutcome = { ok: true, ms: 300, data: { asked: 2, summary: { pairs: 1, read: 1, scored: 0, groupBy: null }, rows: [{ ticker: "AAA/GLOB", none: true, why: "the page has no result for this pair on P/FFO LTM: a leg without the metric or prices" }] } };
+  const gone = (await call({ tickers: ["AAA", "GLOB"], pairs: "pair" })).data;
+  assert.deepEqual([gone.rows, gone.skipped, gone.pairs_with_a_score], [[], [{ ticker: "AAA/GLOB", why: "the page has no result for this pair on P/FFO LTM: a leg without the metric or prices" }], 0]);
+  // A scan whose pairs didn't score lists none, with the counts and no note on the names; max_pairs is sent.
+  site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 100, data: { asked: 3, summary: { pairs: 3, read: 3, scored: 0, groupBy: "sector" }, rows: [] } };
+  const flat = (await call({ tickers: ["AAA", "BBB", "GLOB"], group_by: "sector", max_pairs: 7 })).data;
+  assert.deepEqual([(site.tryPosts[0] as Post).spec.maxPairs, flat.asked.max_pairs, flat.rows, flat.pairs_read, flat.pairs_with_a_score, flat.note_on_names], [7, 7, [], 3, 0, undefined]);
+  // A scan of names that share no group reads no pair, and says what would.
+  site.tryOutcome = { ok: true, ms: 100, data: { asked: 2, summary: { pairs: 0, read: 0, scored: 0, groupBy: "subsector" }, rows: [] } };
+  const apart = (await call({ tickers: ["AAA", "GLOB"] })).data;
+  assert.deepEqual([apart.rows, apart.pairs_read, apart.note_on_names], [[], 0, "no two names asked for share a subsector: `pairs: pair` reads two names as one pair, and another group_by pairs more widely"]);
+  // What the page doesn't have isn't taken, and what it can't run is refused before anything runs.
+  const before = site.tryPosts.length;
+  for (const [bad, why] of [
+    [{ period: "5y" }, /pairopt takes no period: the page has no date range: it reads every day both legs have/], [{ buy_level: 2, sell_level: -2 }, /pairopt's settings: buy_level has to be under sell_level/],
+    [{ spread: "log" }, /pairopt's settings: spread: /], [{ signal: "cross" }, /pairopt's settings: signal: /], [{ group_by: "country" }, /pairopt's settings: group_by: /],
+    [{ max_pairs: 500 }, /pairopt's settings: max_pairs: /], [{ band_min: 5 }, /pairopt's settings: no setting "band_min"/],
+    [{ pairs: "pair", tickers: ["AAA", "BBB", "GLOB"] }, /pairopt: one pair is two names, A then B, and 3 were given/], [{ pairs: "pair", tickers: ["AAA"] }, /pairopt: one pair is two names, A then B, and 1 was given/],
+  ] as const) assert.match((await call({ tickers: ["AAA", "BBB"], ...bad })).error!, why);
+  assert.equal(site.tryPosts.length, before, "nothing reached the worker");
+  site.tryOutcome = { ok: true, ms: 1, hits: [] };
+  await c.close();
+});
+
 test("research_pages: the hub's pages and verbs from the coverage list, and a page's settings from its own schema", async () => {
   const cookie = await login();
   const { tokens } = await connect(cookie);
@@ -4297,7 +4378,7 @@ test("research_pages: the hub's pages and verbs from the coverage list, and a pa
   assert.deepEqual(all.optimize_runs_on, runs);
   assert.deepEqual(Object.entries(coverage.research).filter(([, p]) => p.optimize?.is === "tool" && p.optimize.tools.includes("research_optimize")).map(([key]) => key).sort(), [...runs].sort());
   const byPage = new Map((all.pages as Record<string, any>[]).map((p) => [p.page, p]));
-  assert.deepEqual([byPage.get("roc").optimize, byPage.get("pairopt").optimize, byPage.get("trendtemplate").screen], [
+  assert.deepEqual([byPage.get("roc").optimize, byPage.get("pca").optimize, byPage.get("trendtemplate").screen], [
     { run_with: ["research_optimize"] }, { run_with: null, note: "not built yet: the page itself runs it" }, { run_with: ["run_screen"] },
   ]);
   // A page's defaults module is read on the server's own thread: it imports types only, so it can't bring a page's
@@ -4328,7 +4409,7 @@ test("research_pages: the hub's pages and verbs from the coverage list, and a pa
     assert.deepEqual(Object.keys(got).sort(), Object.keys(p.doc).sort(), `${p.key}: a line for every setting and no other`);
   }
   assert.equal((await call({ page: "macross" })).data.optimize.settings.min_hold_bars.default, MA_CROSS_DEFAULTS.minHold);
-  const none = (await call({ page: "pairopt" })).data;
+  const none = (await call({ page: "pca" })).data;
   assert.deepEqual([none.optimize, none.note], [{ run_with: null, note: "not built yet: the page itself runs it" }, "no tool runs this page's Optimize yet"]);
   // A page with no date range and no target says so in place of a default.
   const dual = (await call({ page: "dualma" })).data.optimize;
