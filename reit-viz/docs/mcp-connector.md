@@ -153,6 +153,7 @@ With `viz:write`:
 | `set_tag` | `/api/ticker-labels`, `/columns`, `/values`, `/values/_bulk`, `/api/global-universe/live` | a tag of yours on names, or cleared; makes the column when asked |
 | `set_classification` | `/api/tickers`, `/api/classification-overrides`, `/:ticker`, `/:ticker/delete` | a workbook name's classification, the person's own; `reset` drops it |
 | `add_chart_note` | `/api/annotations` | a dated note on a chart |
+| `edit_chart_note` | `/api/annotations`, `/api/annotations/:id/update`, `/:id/delete` | a chart's notes listed; one changed (Charts' own update: the text, day and colour whole) or removed |
 | `exclude_names` | `/api/excluded-tickers/:namespace`, `/_bulk`, `/:ticker`, `/:ticker/delete` | hides names from the lists, or puts them back |
 | `book_snapshot` | the prefs `reit-viz:book` and `reit-viz:book:snapshots` | the Book as it stands, kept under a day |
 | `save_scan_setup` | `scanner-template-actions.listScannerTemplates`, `saveScannerTemplate`, `alert-scan-actions.scanTickers` | a Scanner template: the tests, their logic, timeframe and look-back |

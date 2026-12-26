@@ -117,6 +117,9 @@ Ranks; Pair Rank's judges and snapshots; In-App Channels' routing; "lists that l
 buttons (macro, rates, FINRA, RS ratings, ADV) as more of `run_now`. Each wraps a route or action that is already
 there. A delete or an overwrite still takes a yes each time.
 Under way (2026-12-26), in the session that built B6 and C, so the other one can leave it: one pull request a page.
+1. **A chart's notes** (2026-12-26): `edit_chart_note` lists a chart's notes and changes or removes one, as Charts' own
+   edit and delete do (the update sends the text, day and colour whole). A note on another chart is refused; it is
+   marked destructive, and deletes only when the person asked for that note to go.
 
 ### B. Run what the pages compute (in progress)
 
@@ -650,9 +653,9 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 243: 182 covered, 18 partly, 29 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 243: 183 covered, 18 partly, 28 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 34 covered, 0 partly, 6 to build, 9 off, 0 need none |
-| Server routes | 272: 178 covered, 0 partly, 33 to build, 41 off, 20 need none |
+| Server routes | 272: 181 covered, 0 partly, 30 to build, 41 off, 20 need none |
 | Alert section actions | 133: 70 covered, 0 partly, 14 to build, 47 off, 2 need none |
 
 Steps: **A1** a chart, a view, a wall or a workspace saved to open; **A2** presets that hold a page's own state
@@ -669,7 +672,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Any indicator's readings on a name or a ratio | ✅ `indicator_readings`, `list_indicators`, `pair_readings` |
 |  | A valuation or fundamental series as a pane | ✅ `metric_history`, `formula_series`, `metric_pair` |
 |  | A dated note on a chart | ✅ `add_chart_note` |
-|  | Change or remove a note | ☐ A4 |
+|  | Change or remove a note | ✅ `edit_chart_note` |
 |  | Create an alert from what is on the chart | ✅ `create_alerts` |
 |  | Build a chart (a name, its bar size, indicators, Heikin-Ashi and the other switches, metric panes) and save it to My Charts to open | ✅ `save_chart` |
 |  | The saved charts; delete one | ✅ `list_charts`, `delete_chart` |
@@ -1037,12 +1040,12 @@ Routes:
   /api/workspaces/:id/update`
 - **A2** (4): `GET /api/screener-presets`, `POST /api/screener-presets`, `DELETE /api/screener-presets/:id`, `POST
   /api/screener-presets/:id/delete`
-- **A4** (19): `POST /api/alerts/hits/read`, `DELETE /api/annotations/:id`, `POST /api/annotations/:id/delete`,
-  `POST /api/annotations/:id/update`, `DELETE /api/daily-ranks/setups/:id`, `POST /api/finra-si/refresh`, `POST
-  /api/liquidity/adv-nightly`, `POST /api/lists/keep-both`, `POST /api/lists/merge`, `GET /api/lists/similar`,
-  `POST /api/macro/refresh`, `DELETE /api/ranking-templates/:id`, `POST /api/ranking-templates/:id/delete`, `POST
-  /api/rs-ratings/run`, `POST /api/setups-log/:id/delete`, `POST /api/setups-log/:id/update`, `POST
-  /api/ticker-labels/columns/:id`, `POST /api/ticker-labels/columns/:id/delete`, `POST /api/yc/refresh`
+- **A4** (16): `POST /api/alerts/hits/read`, `DELETE /api/daily-ranks/setups/:id`, `POST /api/finra-si/refresh`,
+  `POST /api/liquidity/adv-nightly`, `POST /api/lists/keep-both`, `POST /api/lists/merge`, `GET
+  /api/lists/similar`, `POST /api/macro/refresh`, `DELETE /api/ranking-templates/:id`, `POST
+  /api/ranking-templates/:id/delete`, `POST /api/rs-ratings/run`, `POST /api/setups-log/:id/delete`, `POST
+  /api/setups-log/:id/update`, `POST /api/ticker-labels/columns/:id`, `POST /api/ticker-labels/columns/:id/delete`,
+  `POST /api/yc/refresh`
 
 Actions:
 
