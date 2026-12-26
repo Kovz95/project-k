@@ -13,6 +13,7 @@ import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { fetchWorkbookTickers, type TickerMeta } from "@/lib/fetchWorkbookTickers";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { DATE_PRESETS, getDateRangeFromPreset, sliceDateRange, dateRangeAsOf } from "@/lib/datePresets";
+import { GAP_FILL_DEFAULTS, gapFillScreenLabel, gapFillScreenSpec, gapFillScreenSummary } from "@/lib/gapFillDefaults";
 import DateInput from "@/components/DateInput";
 import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
@@ -123,12 +124,12 @@ export default function GapFillScreener({ embedded = false }: { embedded?: boole
   const fullPoolTickers = useMemo(() => fullPool.map((t) => t.ticker), [fullPool]);
 
   // ── Scan config
-  const [datePreset, setDatePreset] = useState("1y");
-  const [minGapPct, setMinGapPct] = useState(0.5);
-  const [dirFilter, setDirFilter] = useState<"both" | "up" | "down">("both");
-  const [includeFilled, setIncludeFilled] = useState(false);
+  const [datePreset, setDatePreset] = useState(GAP_FILL_DEFAULTS.datePreset);
+  const [minGapPct, setMinGapPct] = useState(GAP_FILL_DEFAULTS.minGapPct);
+  const [dirFilter, setDirFilter] = useState<"both" | "up" | "down">(GAP_FILL_DEFAULTS.dirFilter);
+  const [includeFilled, setIncludeFilled] = useState(GAP_FILL_DEFAULTS.includeFilled);
   // Daily or weekly full gaps (frequency plan F3 #11).
-  const [bars, setBars] = useState<"daily" | "weekly">("daily");
+  const [bars, setBars] = useState<"daily" | "weekly">(GAP_FILL_DEFAULTS.bars);
 
   // ── Run state
   const [running, setRunning] = useState(false);
@@ -432,13 +433,13 @@ export default function GapFillScreener({ embedded = false }: { embedded?: boole
             screenId="gap-fill"
             route="/gap-fill"
             presetKey="reit-viz:gap-fill:presets"
-            defaultName={`Gap Fill · ${bars === "weekly" ? "weekly " : ""}${dirFilter === "both" ? "gaps" : `${dirFilter} gaps`} ≥ ${minGapPct}%`}
+            defaultName={`Gap Fill · ${gapFillScreenLabel({ bars, dirFilter, minGapPct })}`}
             getSpec={() => {
               if (scanPool.length === 0) return { error: "Nothing in scope to scan." };
               if (asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
               return {
-                spec: { items: scanPool.map((t: any) => ({ ticker: t.ticker, name: t.name })), datePreset, minGapPct, dirFilter, ...(bars === "weekly" ? { bars } : {}) },
-                summary: `Every night: scan ${scanPool.length} names and report each new open ${bars === "weekly" ? "weekly " : ""}${dirFilter === "both" ? "" : `${dirFilter} `}gap of ≥ ${minGapPct}%${bars === "weekly" ? " (completed weeks)" : ""}.`,
+                spec: gapFillScreenSpec(scanPool, { datePreset, minGapPct, dirFilter, bars }),
+                summary: gapFillScreenSummary(scanPool.length, { minGapPct, dirFilter, bars }),
               };
             }}
             getConfig={() => { const { rows, skipped: sk, ...cfg } = serializeState() as any; return cfg; }}

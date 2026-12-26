@@ -663,6 +663,13 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
     use (`period` is the date range: ROC's is `roc_period`; `side` keeps one side of the hits: a configuration's
     is `signal_side`). A page with no date range says so (`noPeriod`). What a page gets wrong is said with the answer
     (`caution`), not changed here.
+    A scanner page (Gap Fill, Fibonacci, MA Slope's Scan) and MA Cross have no "fired within N bars" (`noFired`):
+    the answer is what the nightly kind reports now, each row with its own line (`says`). MA Cross's configuration
+    is looked up by the sweep's own name for it (`maCrossLabel`), so it has to be one the sweep reads. A scanner
+    keeps its own date menu (`periods`, `lib/scanScopeDefaults.ts`), preset key (`presetKey`) and reopen state
+    (`config`: a group scope of typed names, `typedNamesScope`). Their builders: `maCrossDefaults.ts`
+    `maCrossScreenSpec`, `gapFillDefaults.ts` `gapFillScreenSpec`, `fibDefaults.ts` `fibScreenSpec`,
+    `maSlopeDefaults.ts` `maSlopeScreenSpec`.
   - **Saving it** (`save_research_screen`, A3): the same registry. The tool reads what was asked as
     `research_screen` does (`readAsk`), runs the screen once (a screen that hasn't run is never saved), and posts
     what the page's "Alert me" posts: the page's kind, address (`route`), preset key (`preset`), name (`title`),

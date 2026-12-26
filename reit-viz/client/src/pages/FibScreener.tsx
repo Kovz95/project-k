@@ -10,6 +10,7 @@ import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { fetchWorkbookTickers, type TickerMeta } from "@/lib/fetchWorkbookTickers";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { DATE_PRESETS, getDateRangeFromPreset, sliceDateRange, dateRangeAsOf } from "@/lib/datePresets";
+import { FIB_DEFAULTS, fibNameTarget, fibScreenLabel, fibScreenSpec, fibScreenSummary, type FibLevelKind, type FibScanMode } from "@/lib/fibDefaults";
 import DateInput from "@/components/DateInput";
 import { fetchGlobalDates } from "@/lib/fetchGlobalDates";
 import { g as getYahooPairsRatio } from "@/lib/yahooPairsRatio";
@@ -48,8 +49,8 @@ import { normalizeMetricParam, isPriceMetric } from "@shared/metricChange";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
-type ScanMode = "tickers" | "pairs";
-type LevelKind = "all" | "retracement" | "extension";
+type ScanMode = FibScanMode;
+type LevelKind = FibLevelKind;
 
 /** FibLevelInfo minus the touch array (rows are workspace-persisted). */
 
@@ -155,15 +156,15 @@ export default function FibScreener() {
   const fullPoolTickers = useMemo(() => fullPool.map((t) => t.ticker), [fullPool]);
 
   // ── Scan config
-  const [mode, setMode] = useState<ScanMode>("tickers");
-  const [freq, setFreq] = useState<FibFreq>("daily");
-  const [datePreset, setDatePreset] = useState("5y");
-  const [lookbackBars, setLookbackBars] = useState(252);
-  const [tolPct, setTolPct] = useState(0.5);          // UI %, /100 for engine
-  const [bounceThreshPct, setBounceThreshPct] = useState(1.5); // UI %, /100
-  const [bounceLookahead, setBounceLookahead] = useState(5);
-  const [holdBars, setHoldBars] = useState(5);
-  const [recentBounceBars, setRecentBounceBars] = useState(10);
+  const [mode, setMode] = useState<ScanMode>(FIB_DEFAULTS.mode);
+  const [freq, setFreq] = useState<FibFreq>(FIB_DEFAULTS.freq);
+  const [datePreset, setDatePreset] = useState(FIB_DEFAULTS.datePreset);
+  const [lookbackBars, setLookbackBars] = useState(FIB_DEFAULTS.lookbackBars);
+  const [tolPct, setTolPct] = useState(FIB_DEFAULTS.tolPct);          // UI %, /100 for engine
+  const [bounceThreshPct, setBounceThreshPct] = useState(FIB_DEFAULTS.bounceThreshPct); // UI %, /100
+  const [bounceLookahead, setBounceLookahead] = useState(FIB_DEFAULTS.bounceLookahead);
+  const [holdBars, setHoldBars] = useState(FIB_DEFAULTS.holdBars);
+  const [recentBounceBars, setRecentBounceBars] = useState(FIB_DEFAULTS.recentBounceBars);
   // Fib on a metric (P12): "close" = price. Pairs keep their ratio.
   const [fibMetric, setFibMetric] = useState<string>("close");
   const metricSel = isPriceMetric(fibMetric) || mode === "pairs" ? null : fibMetric;
@@ -172,10 +173,10 @@ export default function FibScreener() {
   const runTokenRef = useRef(0);
 
   // ── Post-scan display filters (no re-run needed)
-  const [maxAbsDistPct, setMaxAbsDistPct] = useState(3);
-  const [minTouchesFilter, setMinTouchesFilter] = useState(0);
-  const [onlyRecentBounces, setOnlyRecentBounces] = useState(false);
-  const [levelKind, setLevelKind] = useState<LevelKind>("all");
+  const [maxAbsDistPct, setMaxAbsDistPct] = useState(FIB_DEFAULTS.maxAbsDistPct);
+  const [minTouchesFilter, setMinTouchesFilter] = useState(FIB_DEFAULTS.minTouchesFilter);
+  const [onlyRecentBounces, setOnlyRecentBounces] = useState(FIB_DEFAULTS.onlyRecentBounces);
+  const [levelKind, setLevelKind] = useState<LevelKind>(FIB_DEFAULTS.levelKind);
 
   // ── Run state
   const [running, setRunning] = useState(false);
@@ -195,7 +196,7 @@ export default function FibScreener() {
   const targetCount = mode === "tickers" ? scanPool.length : pairCountOf(pairLegs.length);
   const iterTargets = useCallback(function* (): Generator<ScanTarget> {
     if (mode === "tickers") {
-      for (const t of scanPool) yield { key: t.ticker, ticker: t.ticker, name: t.name || t.ticker };
+      for (const t of scanPool) yield fibNameTarget(t);
       return;
     }
     for (const [a, b] of pairsOf(pairLegs)) yield { key: `${a}/${b}`, ticker: `${a}/${b}`, name: `${a}/${b}`, pairA: a, pairB: b };
@@ -646,18 +647,12 @@ export default function FibScreener() {
             screenId="fib-levels"
             route="/fib-analysis"
             presetKey="reit-viz:fib:presets"
-            defaultName={`Fib · ${mode === "pairs" ? "pairs" : "names"} · ${freq} · within ${maxAbsDistPct}%`}
+            defaultName={`Fib · ${fibScreenLabel({ mode, freq, maxAbsDistPct })}`}
             getSpec={() => {
               if (targetCount === 0) return { error: "Nothing in scope to screen." };
               if (asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
-              return {
-                spec: {
-                  targets: [...iterTargets()], datePreset, freq, ...(metricSel ? { metric: metricSel } : {}),
-                  fibCfg: { lookbackBars, tolerancePct: tolPct / 100, bounceThresholdPct: bounceThreshPct / 100, bounceLookahead, holdBars, recentBounceBars },
-                  filters: { levelKind, maxAbsDistPct, minTouchesFilter, onlyRecentBounces },
-                },
-                summary: `Every night: scan ${targetCount} ${mode === "pairs" ? "pairs" : "names"}${metricSel ? ` on ${metricSel}` : ""} and report each one that newly comes within ${maxAbsDistPct}% of a ${levelKind === "all" ? "fib" : levelKind} level${minTouchesFilter > 0 ? ` with ≥${minTouchesFilter} touches` : ""}${onlyRecentBounces ? " that just bounced" : ""}.`,
-              };
+              const screen = { mode, freq, datePreset, metric: metricSel, lookbackBars, tolPct, bounceThreshPct, bounceLookahead, holdBars, recentBounceBars, levelKind, maxAbsDistPct, minTouchesFilter, onlyRecentBounces };
+              return { spec: fibScreenSpec([...iterTargets()], screen), summary: fibScreenSummary(targetCount, screen) };
             }}
             getConfig={() => { const { rows, skipped: sk, ...cfg } = serializeState() as any; return cfg; }}
             testIdPrefix="fib-alert"

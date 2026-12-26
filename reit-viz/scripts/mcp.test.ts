@@ -5510,6 +5510,95 @@ test("research_screen, ROC, TVA and HARSI: each page's own saved spec for the co
   await c.close();
 });
 
+test("research_screen, MA Cross, Gap Fill, Fibonacci and MA Slope: each page's own saved spec, and a scan that has no \"fired within\"", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (page: string, args: Record<string, unknown>) => {
+    const { tickers, frequency, period, fired, within_bars, side_kept, ...settings } = args;
+    const r = await c.callTool({ name: "research_screen", arguments: { page, tickers: tickers ?? ["AAA", "GLOB"], ...(frequency ? { frequency } : {}), ...(period ? { period } : {}), ...(fired ? { fired } : {}),
+      ...(within_bars != null ? { within_bars } : {}), ...(side_kept ? { side: side_kept } : {}), ...(Object.keys(settings).length ? { settings } : {}) } }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
+  const last = () => site.tryPosts.at(-1) as Post;
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 800, hits: [{ key: "k", subject: "AAA", label: "▲ Golden Cross (3 bars ago)", direction: 1, detail: "SMA 50/200 · [object Object]" }, { key: "k2", subject: "GLOB", label: "open gap up 2.1% on 2026-12-01 · 1.0% to fill", direction: -1, date: "2026-12-01", detail: "fill level 10" }] };
+
+  // ── MA Cross: the optimizer's run as the page holds it, and the configuration to read out of it.
+  const ma = (await call("macross", {})).data;
+  const { dateRange: maRange, ...maSettings } = last().spec.settings;
+  assert.ok(maRange && typeof maRange.end === "string");
+  const D = MA_CROSS_DEFAULTS;
+  assert.deepEqual([last().screenId, Object.keys(last().spec), last().spec.list.map((x: { ticker: string }) => x.ticker), last().spec.combinedBasket, last().spec.datePreset, last().spec.rollingEnd, last().spec.screen, last().spec.firingFilter, maSettings], [
+    "ma-cross-signal", ["list", "combinedBasket", "datePreset", "rollingEnd", "settings", "screen", "firingFilter"], ["AAA", "GLOB"], null, "10y", false, { label: "SMA 50/200", side: "long", signalType: "crossover" }, "fresh",
+    { mode: "basket", pairTickerA: "", pairTickerB: "", inputSelection: { kind: "close", series: "close" }, timeframeMode: "daily", frequency: "daily", returnBasis: D.returnBasis, peerLevel: D.peerLevel, scopeTypes: ["SMA"],
+      signalType: "crossover", signalFamily: D.signalFamily, framaFC: D.framaFC, framaSC: D.framaSC, t3Vf: D.t3Vf, almaOffset: D.almaOffset, almaSigma: D.almaSigma, slopeLookback: D.slopeLookback, indicatorSource: D.indicatorSource,
+      indicatorSourcePeriod: D.indicatorSourcePeriod, maType: D.maType, legA: D.legA, legB: D.legB, returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: D.targetReturn, minHold: 0 }]);
+  // The run list carries the workbook's classification, as the page's does.
+  assert.deepEqual([last().spec.list[0].name, last().spec.list[0].sector, last().spec.list[0].subindustry, last().spec.list[1]], ["Alpha Realty", "Real Estate", "Office REITs", { ticker: "GLOB", name: "GLOB" }]);
+  // No "fired": the answer repeats the configuration and says what each name's signal is.
+  assert.deepEqual([ma.asked, ma.configuration, ma.firing, ma.long, ma.short, ma.rows], [
+    { page: "macross", names: 2, frequency: "daily", period: "10y", signal: "crossover", ma_type: "SMA", slow_type: "SMA", fast: 50, slow: 200, signal_side: "long", cross: "fresh", min_hold_bars: 0 }, "SMA 50/200 [long]", 2, 1, 1,
+    [{ ticker: "AAA", side: "long", found: "▲ Golden Cross (3 bars ago)", detail: "SMA 50/200" }, { ticker: "GLOB", side: "short", date: "2026-12-01", found: "open gap up 2.1% on 2026-12-01 · 1.0% to fill", detail: "fill level 10" }]]);
+  // Two types: the sweep's every-type scope, where that configuration is; a price cross; standing; weekly bars.
+  await call("macross", { ma_type: "EMA", slow_type: "SMA", fast: 20, slow: 100, signal_side: "short", cross: "standing", frequency: "weekly", period: "5y" });
+  assert.deepEqual([last().spec.screen, last().spec.firingFilter, last().spec.settings.scopeTypes, last().spec.settings.timeframeMode, last().spec.settings.frequency, last().spec.datePreset],
+    [{ label: "EMA20/SMA100", side: "short", signalType: "crossover" }, "state", [...MA_TYPES], "weekly", "weekly", "5y"]);
+  const px = (await call("macross", { signal: "price_cross", ma_type: "HMA", length: 34, min_hold_bars: 3 })).data;
+  assert.deepEqual([last().spec.screen, last().spec.settings.signalType, last().spec.settings.scopeTypes, last().spec.settings.minHold, px.configuration, px.asked.length, "fast" in px.asked],
+    [{ label: "Price × HMA 34", side: "long", signalType: "price_cross" }, "price_cross", ["HMA"], 3, "Price × HMA 34 [long]", 34, false]);
+  // What the sweep doesn't read is refused before anything runs.
+  const tries = site.tryPosts.length;
+  for (const [args, why] of [[{ fast: 50, slow: 50 }, /fast has to be under slow/], [{ fast: 15 }, /fast: one of 10, 20, 50/], [{ slow: 150 }, /slow: one of 50, 100, 200/], [{ signal: "price_cross", length: 33 }, /an even length from 2 to 200/],
+    [{ fired: "latest_bar" }, /macross takes no fired or within_bars: it reads each name's current signal/], [{ within_bars: 5 }, /takes no fired or within_bars/], [{ period: "2y" }, /macross has no "2y" period: one of 1y, 3y, 5y, 10y, 20y, all/],
+    [{ side: "long" }, /no setting "side"/]] as [Record<string, unknown>, RegExp][]) assert.match((await call("macross", args)).error ?? "", why, JSON.stringify(args));
+  assert.equal(site.tryPosts.length, tries);
+
+  // ── Gap Fill: the names and the scan's settings; its own date presets; daily or weekly.
+  const gap = (await call("gapfill", {})).data;
+  assert.deepEqual([last().screenId, last().spec, gap.asked, gap.configuration], ["gap-fill", { items: [{ ticker: "AAA", name: "Alpha Realty" }, { ticker: "GLOB", name: "GLOB" }], datePreset: "1y", minGapPct: 0.5, dirFilter: "both" },
+    { page: "gapfill", names: 2, frequency: "daily", period: "1y", min_gap_pct: 0.5, direction: "both" }, "gaps ≥ 0.5%"]);
+  const gw = (await call("gapfill", { frequency: "weekly", period: "3m", min_gap_pct: 3, direction: "down" })).data;
+  assert.deepEqual([last().spec, gw.configuration], [{ items: [{ ticker: "AAA", name: "Alpha Realty" }, { ticker: "GLOB", name: "GLOB" }], datePreset: "3m", minGapPct: 3, dirFilter: "down", bars: "weekly" }, "weekly down gaps ≥ 3%"]);
+  for (const [args, why] of [[{ frequency: "monthly" }, /gapfill has no monthly frequency: the page offers daily and weekly/], [{ period: "20y" }, /gapfill has no "20y" period: one of 3m, 6m, 1y, 2y, 3y, 5y, 10y/], [{ fired: "recent" }, /gapfill takes no fired or within_bars: it lists the gaps still open/]] as [Record<string, unknown>, RegExp][])
+    assert.match((await call("gapfill", args)).error ?? "", why, JSON.stringify(args));
+  // The optimizers keep their own presets: a scanner's isn't theirs.
+  assert.match((await call("rsi", { period: "3m" })).error ?? "", /rsi has no "3m" period: one of 1y, 3y, 5y, 10y, 20y, all/);
+
+  // ── Fibonacci: names on the price; on-page percents become the engine's fractions.
+  const fib = (await call("fib", {})).data;
+  assert.deepEqual([last().screenId, last().spec, fib.asked.within_pct, fib.configuration], ["fib-levels", {
+    targets: [{ key: "AAA", ticker: "AAA", name: "Alpha Realty" }, { key: "GLOB", ticker: "GLOB", name: "GLOB" }], datePreset: "5y", freq: "daily",
+    fibCfg: { lookbackBars: 252, tolerancePct: 0.005, bounceThresholdPct: 0.015, bounceLookahead: 5, holdBars: 5, recentBounceBars: 10 },
+    filters: { levelKind: "all", maxAbsDistPct: 3, minTouchesFilter: 0, onlyRecentBounces: false } }, 3, "names · daily · within 3%"]);
+  const fb = (await call("fib", { frequency: "monthly", period: "10y", within_pct: 1, levels: "extension", min_touches: 2, only_recent_bounces: true, lookback_bars: 60, tolerance_pct: 1, bounce_pct: 4, bounce_lookahead: 3, hold_bars: 2, recent_bounce_bars: 6 })).data;
+  assert.deepEqual([last().spec.freq, last().spec.datePreset, last().spec.fibCfg, last().spec.filters, fb.configuration], ["monthly", "10y",
+    { lookbackBars: 60, tolerancePct: 0.01, bounceThresholdPct: 0.04, bounceLookahead: 3, holdBars: 2, recentBounceBars: 6 }, { levelKind: "extension", maxAbsDistPct: 1, minTouchesFilter: 2, onlyRecentBounces: true }, "names · monthly · within 1%"]);
+
+  // ── MA Slope: the Scan on one fixed configuration; no date range; the horizon in the bar size's own bars.
+  const sl = (await call("maslope", {})).data;
+  assert.deepEqual([last().screenId, last().spec, sl.configuration, "period" in sl.asked, sl.asked.horizon], ["ma-slope", {
+    targets: ["AAA", "GLOB"], universe: { kind: "list" }, freq: "daily", mode: { kind: "fixed", params: { ...MA_SLOPE_DET_DEFAULTS, maType: "EMA", period: 50 } }, freshBars: 3, primaryHorizonBars: 21, minEvents: 10, holdoutFrac: 0.3 },
+    "EMA 50 · daily", false, "1M"]);
+  await call("maslope", { frequency: "monthly", ma_type: "KAMA", length: 12, fresh_bars: 2, horizon: "1y", min_events: 5, holdout_pct: 0, threshold_mode: "tstat", t_crit: 2.5, curvature: false, trend_filter: "with" });
+  assert.deepEqual([last().spec.freq, last().spec.mode, last().spec.freshBars, last().spec.primaryHorizonBars, last().spec.minEvents, last().spec.holdoutFrac], ["monthly",
+    { kind: "fixed", params: { ...MA_SLOPE_DET_DEFAULTS, thresholdMode: "tstat", tCrit: 2.5, detectCurvature: false, trendFilter: "with", maType: "KAMA", period: 12 } }, 2, 12, 5, 0]);
+  for (const [args, why] of [[{ horizon: "1y" }, /horizon: no "1y" on daily bars \(1W, 2W, 1M, 2M, 3M, 6M\)/], [{ horizon: "9M" }, /horizon: no "9M"/], [{ period: "5y" }, /maslope takes no period: the page has no date range/], [{ within_bars: 3 }, /its window is the scan's own: settings.fresh_bars/],
+    [{ holdout_pct: 25 }, /one of 0, 20, 30, 40/]] as [Record<string, unknown>, RegExp][]) assert.match((await call("maslope", args)).error ?? "", why, JSON.stringify(args));
+
+  // research_pages says which pages are scans and what each takes.
+  const pg = async (page: string) => JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page } })) as { content: { text: string }[] }).content[0].text).screen;
+  const gp = await pg("gapfill"), mp = await pg("macross"), sp = await pg("maslope"), rp = await pg("rsi");
+  assert.deepEqual([gp.run_with, gp.save_nightly_with, gp.every_run, Object.keys(gp.settings)], ["research_screen", "save_research_screen",
+    { frequency: "daily", period: "1y", periods: ["3m", "6m", "1y", "2y", "3y", "5y", "10y"], fired: "none: it lists the gaps still open in the period, each with its date", frequencies: ["daily", "weekly"] }, ["min_gap_pct", "direction"]]);
+  assert.deepEqual([mp.every_run.fired, "within_bars" in mp.every_run, "fired_choices" in mp.every_run, mp.settings.slow_type.default ?? null, mp.settings.cross.choices], ["none: it reads each name's current signal, fresh or standing: settings.cross", false, false, null, ["fresh", "standing"]]);
+  assert.deepEqual([sp.every_run.period, sp.every_run.fired], ["none: the page has no date range: it reads every bar the name has", "none: its window is the scan's own: settings.fresh_bars"]);
+  assert.deepEqual([rp.every_run.fired, rp.every_run.fired_choices, rp.every_run.periods], ["recent", ["recent", "latest_bar"], ["1y", "3y", "5y", "10y", "20y", "all"]]);
+  await c.close();
+});
+
 test("save_research_screen: what each page's Alert me posts for a screen that has run, and nothing for one that hasn't", async () => {
   const cookie = await login();
   const { tokens } = await connect(cookie, "ticked");
@@ -5531,6 +5620,8 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
   const noInput = (frequency: string) => ({ mode: "basket", basketTickers: names, basketMode: "stocks", frequency });
   // Oscillators names "the names one by one" its own way, and keeps an input in its state only when it is a metric.
   const oscScope = (frequency: string) => ({ mode: "basket", basketTickers: names, basketRunMode: "stocks", frequency });
+  // A scanner page reopens on a group scope of typed names.
+  const typed = { source: "workbook", filters: {}, nations: [], exchanges: [], manual: names, limit: null, start: "blank" };
 
   // Each page: its nightly kind, its address, its preset kind, the page's own name for the screen, the spec the
   // screen itself ran, and the page's state to reopen with.
@@ -5546,6 +5637,16 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
     ["z", { frequency: "weekly" }, { metric: "Dividend Yield" }, { kind: "zscore-signal", route: "/z-optimizer", presetKey: "optimizer:zscore", name: "Z-Score · Z-Score 63w (1.2Y) breakout ±2.0σ [long] on Dividend Yield", config: { ...noInput("weekly"), selectedMetric: "Dividend Yield" } }],
     ["combo", {}, { trigger: "Death 20/50", filters: ["RSI>70"] }, { kind: "combo-signal", route: "/combo-optimizer", presetKey: "optimizer:combo", name: "Combo · Death 20/50 ∧ RSI>70 [short]", config: scope("daily") }],
     ["dualma", {}, { bias_length: 100 }, { kind: "dual-ma-signal", route: "/dual-ma-optimizer", presetKey: "optimizer:dualma", name: "Dual MA · EMA100/WMA20 · Lookback Diff(5)", config: scope("daily") }],
+    ["macross", {}, {}, { kind: "ma-cross-signal", route: "/ma-crossover", presetKey: "optimizer:ma", name: "MA Cross · SMA 50/200 [long]", config: { ...scope("daily"), signalType: "crossover", minHold: 0, optimizerMaScope: "SMA" } }],
+    ["macross", { frequency: "weekly" }, { signal: "price_cross", ma_type: "EMA", length: 20, signal_side: "short", cross: "standing", min_hold_bars: 2 }, { kind: "ma-cross-signal", route: "/ma-crossover", presetKey: "optimizer:ma", name: "MA Cross · Price × EMA 20 [short]", config: { ...scope("weekly"), signalType: "price_cross", minHold: 2, optimizerMaScope: "EMA" } }],
+    ["gapfill", { frequency: "weekly", period: "2y" }, { min_gap_pct: 2, direction: "up" }, { kind: "gap-fill", route: "/gap-fill", presetKey: "reit-viz:gap-fill:presets", name: "Gap Fill · weekly up gaps ≥ 2%",
+      config: { groupScope: typed, search: "", universePin: null, datePreset: "2y", asOf: "", minGapPct: 2, dirFilter: "up", includeFilled: false, bars: "weekly" } }],
+    ["fib", {}, { within_pct: 1.5, levels: "retracement" }, { kind: "fib-levels", route: "/fib-analysis", presetKey: "reit-viz:fib:presets", name: "Fib · names · daily · within 1.5%",
+      config: { groupScope: typed, search: "", universePin: null, mode: "tickers", freq: "daily", datePreset: "5y", asOf: "", lookbackBars: 252, tolPct: 0.5, bounceThreshPct: 1.5, bounceLookahead: 5, holdBars: 5, recentBounceBars: 10,
+        maxAbsDistPct: 1.5, minTouchesFilter: 0, onlyRecentBounces: false, levelKind: "retracement" } }],
+    ["maslope", { frequency: "weekly" }, { ma_type: "SMA", length: 100, horizon: "3m" }, { kind: "ma-slope", route: "/ma-slope", presetKey: "reit-viz:ma-slope:presets", name: "MA Slope · SMA 100 · weekly",
+      config: { settings: { scanKind: "fixed", fixedType: "SMA", fixedPeriod: 100, autoTypes: ["SMA", "EMA", "HMA", "KAMA"], autoPeriods: [10, 20, 50, 100, 150, 200], det: { ...MA_SLOPE_DET_DEFAULTS }, freshBars: 3, minEvents: 10, holdoutPct: 30,
+        freq: "weekly", asOf: "", scanScope: "list", listText: "BBB, GLOB" }, primaryH: 13, tab: "scan" } }],
   ];
   for (const [page, ask, settings, want] of pages) {
     const tries = site.tryPosts.length;
@@ -5565,26 +5666,57 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
   const src = (f: string) => fs.readFileSync(f, "utf8");
   assert.ok(src("client/src/lib/alerts.ts").includes("export const alertPresetKey = (kind: string) => `optimizer:${kind}`;"));
   const files: Record<string, string> = { rsi: "RSIRegimeOptimizer", oscillators: "Oscillators", slowstoch: "SlowStochOptimizer", roc: "ROCOptimizer", tva: "TVAOptimizer", harsi: "HarsiOptimizer",
-    momentum: "MomentumOptimizer", z: "ZScoreOptimizer", combo: "ComboOptimizer", dualma: "DualMAOptimizer" };
+    momentum: "MomentumOptimizer", z: "ZScoreOptimizer", combo: "ComboOptimizer", dualma: "DualMAOptimizer", macross: "MACrossoverOptimizer", gapfill: "GapFillScreener", fib: "FibScreener", maslope: "MaSlope" };
   assert.deepEqual(Object.keys(files).sort(), SCREENS.map((x) => x.key).sort(), "every page a screen runs on");
   for (const x of SCREENS) {
     const page = src(`client/src/pages/${files[x.key]}.tsx`);
-    for (const line of [`screenId="${x.kind}"`, `presetKey={alertPresetKey("${x.preset}")}`, `route="${x.route}"`]) assert.ok(page.includes(line), `${x.key}: ${line}`);
+    for (const line of [`screenId="${x.kind}"`, x.presetKey ? `presetKey="${x.presetKey}"` : `presetKey={alertPresetKey("${x.preset}")}`, `route="${x.route}"`]) assert.ok(page.includes(line), `${x.key}: ${line}`);
     // The page's own name for a saved screen: its title, then the configuration's name.
-    assert.match(page, new RegExp("defaultName=\\{`" + x.title + " · \\$\\{(lastScreen\\.label|screenMeta\\.label|paramsLabel\\(screenCfg\\.params\\))\\}`\\}"), `${x.key}: its name`);
+    assert.match(page, new RegExp("defaultName=\\{`" + x.title + " · \\$\\{(lastScreen\\.label|screenMeta\\.label|paramsLabel\\(screenCfg\\.params\\)|maCrossScreenName\\(screenCfg\\)|gapFillScreenLabel\\(\\{ bars, dirFilter, minGapPct \\}\\)|fibScreenLabel\\(\\{ mode, freq, maxAbsDistPct \\}\\)|maSlopeScreenLabel\\(settings, freq\\))\\}`\\}"), `${x.key}: its name`);
+    // A scanner page's state is its own (below): the rest is an optimizer's picked list.
+    if (x.config) continue;
     // What a reopen restores: each key is one the page's restore reads, and the values ones it takes.
     const sample = x.settings.parse(x.key === "oscillators" || x.key === "slowstoch" ? { close_only: true } : x.key === "combo" ? { trigger: "Golden 10/50" } : {});
     const config = { ...scopePreset(x, names, "daily"), ...x.reopen?.(sample) };
-    for (const key of Object.keys(config)) assert.match(page, new RegExp(`\\b(state|saved|data)\\.${key}\\b`), `${x.key} restores ${key}`);
+    for (const key of Object.keys(config)) assert.match(page, new RegExp(`\\b(state|saved|data|s)\\.${key}\\b`), `${x.key} restores ${key}`);
     const takes = x.key === "oscillators"
       ? ['if (["single", "universe", "pair", "pairCombo", "basket"].includes(saved.mode)) setMode(saved.mode);', 'if (saved.basketRunMode === "stocks" || saved.basketRunMode === "combined") setBasketRunMode(saved.basketRunMode);', "if (isValidFrequency(saved.frequency)) {",
         "if (Array.isArray(saved.basketTickers)) setBasketTickers(", "const sel = parseInputSelection(saved.inputSelection);\n    setInputSelection(sel && inputMetricOf(sel) ? { kind: \"workbook\", metric: inputMetricOf(sel) as string } : PRICE_INPUT);"]
-      : [/\.mode === "basket"|"basket"\]\.includes\((state|saved|data)\.mode\)/, /\.basketMode === "stocks"/, /\.frequency === "daily"/, /\.frequency === "weekly"/, /\.frequency === "monthly"/, /Array\.isArray\((state|saved|data)\.basketTickers\)/,
+      : [/\.mode === "basket"|"basket"\]\.includes\((state|saved|data)\.mode\)/, /\.basketMode === "stocks"/, /\.frequency === "daily"/, /\.frequency === "weekly"/, /\.frequency === "monthly"/, /Array\.isArray\((state|saved|data|s)\.basketTickers\)/,
         // Momentum and Z-Score keep no price input in a preset: a saved screen sets none.
-        ...(x.scope?.input === false ? [] : [/parseInputSelection\((state|saved|data)\.inputSelection\)/])];
+        ...(x.scope?.input === false ? [] : [/parseInputSelection\((state|saved|data|s)\.inputSelection\)/])];
     for (const t of takes) assert.ok(typeof t === "string" ? page.includes(t) : t.test(page), `${x.key} ${t}`);
     assert.deepEqual(["basketMode" in config, "basketRunMode" in config, "inputSelection" in config], x.key === "oscillators" ? [false, true, false] : [true, false, x.scope?.input !== false], x.key);
   }
+  // The scanner pages: every key of the state a saved screen reopens with is one the page's own restore reads, and
+  // every value one it takes.
+  const gapPage = src("client/src/pages/GapFillScreener.tsx"), fibPage = src("client/src/pages/FibScreener.tsx"), slopePage = src("client/src/pages/MaSlope.tsx");
+  const cfgOf = (key: string, settings: Record<string, unknown> = {}) => { const x = SCREENS.find((q) => q.key === key)!; return x.config!(names, { frequency: x.defaults.frequency, period: x.defaults.datePreset, firingFilter: "recent", firingBars: 0 }, x.settings.parse(settings)); };
+  for (const [page, key] of [[gapPage, "gapfill"], [fibPage, "fib"]] as const) {
+    assert.ok(page.includes("apply={hydrateState}"), `${key}: a saved screen is applied by the page's own restore`);
+    for (const k of Object.keys(cfgOf(key))) assert.ok(k === "universePin" ? page.includes('if ("universePin" in state) universePin.hydrate(state.universePin);') : new RegExp(`\\bstate\\.${k}\\b`).test(page), `${key} restores ${k}`);
+    for (const guard of ["if (state.groupScope) group.hydrate(state.groupScope);", 'if (typeof state.search === "string") setSearch(state.search);', 'if (typeof state.datePreset === "string" && DATE_PRESETS.some((p) => p.key === state.datePreset)) setDatePreset(state.datePreset);',
+      'if (typeof state.asOf === "string") setAsOf(state.asOf);']) assert.ok(page.includes(guard), `${key}: ${guard}`);
+  }
+  for (const guard of ['if (typeof state.minGapPct === "number" && Number.isFinite(state.minGapPct)) setMinGapPct(state.minGapPct);', 'if (state.dirFilter === "both" || state.dirFilter === "up" || state.dirFilter === "down") setDirFilter(state.dirFilter);',
+    'if (typeof state.includeFilled === "boolean") setIncludeFilled(state.includeFilled);', 'setBars(state.bars === "weekly" ? "weekly" : "daily");']) assert.ok(gapPage.includes(guard), guard);
+  for (const guard of ['if (state.mode === "tickers" || state.mode === "pairs") setMode(state.mode);', 'if (state.freq === "daily" || state.freq === "weekly" || state.freq === "monthly") setFreq(state.freq);',
+    "if (num(state.lookbackBars) && state.lookbackBars >= 10) setLookbackBars(state.lookbackBars);", "if (num(state.tolPct) && state.tolPct > 0) setTolPct(state.tolPct);", "if (num(state.bounceThreshPct) && state.bounceThreshPct > 0) setBounceThreshPct(state.bounceThreshPct);",
+    "if (num(state.bounceLookahead) && state.bounceLookahead >= 1) setBounceLookahead(state.bounceLookahead);", "if (num(state.holdBars) && state.holdBars >= 1) setHoldBars(state.holdBars);",
+    "if (num(state.recentBounceBars) && state.recentBounceBars >= 1) setRecentBounceBars(state.recentBounceBars);", "if (num(state.maxAbsDistPct) && state.maxAbsDistPct > 0) setMaxAbsDistPct(state.maxAbsDistPct);",
+    "if (num(state.minTouchesFilter) && state.minTouchesFilter >= 0) setMinTouchesFilter(state.minTouchesFilter);", 'if (typeof state.onlyRecentBounces === "boolean") setOnlyRecentBounces(state.onlyRecentBounces);',
+    'if (state.levelKind === "all" || state.levelKind === "retracement" || state.levelKind === "extension") setLevelKind(state.levelKind);']) assert.ok(fibPage.includes(guard), guard);
+  // MA Slope's templates apply the settings whole over the page's defaults, then the tab and the horizon; its list
+  // scope reads the names typed, and every setting sent is one the page's settings hold.
+  for (const guard of ["setSettings({ ...def, ...c.settings, det: { ...def.det, ...(c.settings.det ?? {}) } });", 'if (c?.tab === "scan" || c?.tab === "deep") setTab(c.tab);', "if (Number.isFinite(c?.primaryH)) setPrimaryH(c.primaryH);",
+    'case "list": return parseSymbols(settings.listText, false);', "for (const tok of text.toUpperCase().split(/[\\s,;]+/)) {", 'list: "Ticker list",']) assert.ok(slopePage.includes(guard), guard);
+  const slopeCfg = cfgOf("maslope") as { settings: Record<string, unknown> };
+  assert.deepEqual(Object.keys(slopeCfg).sort(), ["primaryH", "settings", "tab"]);
+  const slopeFields = slopePage.slice(slopePage.indexOf("interface PageSettings {"), slopePage.indexOf("function defaultSettings()"));
+  for (const k of Object.keys(slopeCfg.settings)) assert.match(slopeFields, new RegExp(`\\n  ${k}\\??: `), `MA Slope's settings hold ${k}`);
+  // MA Cross: the state its restore takes.
+  for (const guard of ["if (s.signalType) setSignalType(s.signalType);", 'if (typeof s.minHold === "number") setMinHold(s.minHold);', 'if (s.optimizerMaScope === "all" || (MA_TYPES as readonly string[]).includes(s.optimizerMaScope)) setOptimizerMaScope(s.optimizerMaScope);'])
+    assert.ok(src("client/src/pages/MACrossoverOptimizer.tsx").includes(guard), guard);
   for (const [page, key, value] of [["Oscillators", "subMode", "ewo"], ["Oscillators", "stochSignalMode", "k_crosses_d_in_zone"]] as const) assert.ok(src(`client/src/pages/${page}.tsx`).includes(`if (saved.${key}) set`), `${key} ${value}`);
   for (const [page, guard] of [["SlowStochOptimizer", "if (ALL_SIGNAL_KINDS.includes(saved.signalKind)) setSignalKind(saved.signalKind);"], ["SlowStochOptimizer", 'if (typeof saved.minHold === "number") setMinHold(saved.minHold);'], ["SlowStochOptimizer", "setStochCloseOnly(saved.stochCloseOnly === true);"],
     ["Oscillators", "setStochCloseOnly(saved.stochCloseOnly === true);"], ["ROCOptimizer", "if (data.signalType) setSignalType(data.signalType);"], ["ROCOptimizer", 'if (typeof data.minHold === "number") setMinHold(data.minHold);'],
@@ -5609,7 +5741,7 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
   const [count2, tries2] = [site.screens.length, site.tryPosts.length];
   for (const [bad, why] of [
     [{ page: "roc", tickers: names, settings: { signal: "fast_slow_cross", roc_period: 60 } }, /roc_period has to be under slow_period/], [{ page: "tva", tickers: names, settings: { mult: 5 } }, /no setting "mult"/],
-    [{ page: "rsi", tickers: names, fired: "latest_bar", within_bars: 3 }, /within_bars goes with fired: recent/], [{ page: "rsi" }, /give tickers or a saved list/], [{ page: "macross", tickers: names }, /page/],
+    [{ page: "rsi", tickers: names, fired: "latest_bar", within_bars: 3 }, /within_bars goes with fired: recent/], [{ page: "rsi" }, /give tickers or a saved list/], [{ page: "pattern", tickers: names }, /page/],
     [{ page: "tva", tickers: names, frequency: "hourly" }, /frequency/],
   ] as [Record<string, unknown>, RegExp][]) assert.match((await run("save_research_screen", bad)).error!, why);
   assert.deepEqual([site.screens.length, site.tryPosts.length], [count2, tries2], "nothing ran and nothing was saved");

@@ -40,3 +40,59 @@ export const MA_CROSS_DEFAULTS = {
 /** The bars a frequency reads its prices on (the page's `timeframeMode`). */
 export const maCrossTimeframe = (frequency: string): "daily" | "weekly" | "monthly" =>
   frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
+
+/** The lengths the crossover sweep reads (fast against slow) and the price-cross sweep's (lib/maSweep reads these). */
+export const FAST_PERIODS = [10, 20, 50];
+export const SLOW_PERIODS = [50, 100, 200];
+export const PRICE_CROSS_PERIODS = new Array(100).fill(0).map((_, i) => (i + 1) * 2);
+
+/** A crossover configuration's name, as the sweep names it and the screen looks it up. */
+export const maCrossLabel = (fastType: string, slowType: string, fast: number, slow: number) =>
+  (fastType === slowType ? `${fastType} ${fast}/${slow}` : `${fastType}${fast}/${slowType}${slow}`);
+/** A price-cross configuration's name. */
+export const maPriceCrossLabel = (type: string, period: number) => `Price × ${type} ${period}`;
+
+/** The Screen's "Firing now" choices: every name with a signal, a fresh cross on the screen's side, or standing on it. */
+export type MaFiringFilter = "all" | "fresh" | "state";
+export const MA_CROSS_SCREEN_DEFAULTS = { firingFilter: "fresh" as MaFiringFilter, side: "long" as "long" | "short" };
+
+/** The signal types whose current signal says whether it is a fresh cross (lib/maCrossEngine hasFreshInfo reads this). */
+export const MA_FRESH_SIGNAL_TYPES = ["crossover", "price_cross", "combo", "triple_price", "ma_stack"];
+
+export interface MaCrossScreen { label: string; side: "long" | "short"; signalType: string }
+/** The screen's name on a saved alert and in the panel's heading. */
+export const maCrossScreenName = (c: { label: string; side: string }) => `${c.label} [${c.side}]`;
+
+/** What the page's "Alert me" saves for a screened configuration (server/alerts/adapters.ts maCrossSignal reads it):
+ *  the optimizer's whole run as it stands, the configuration to read out of it, and the firing filter. */
+export function maCrossScreenSpec(a: {
+  list: unknown[]; combinedBasket: unknown; range: { datePreset: string; rollingEnd: boolean };
+  state: {
+    mode: string; pairTickerA: string; pairTickerB: string; dateRange: unknown; inputSelection: unknown; timeframeMode: unknown; frequency: string;
+    returnBasis: unknown; peerLevel: unknown; signalType: string; signalFamily: unknown; framaFC: number; framaSC: number; t3Vf: number;
+    almaOffset: number; almaSigma: number; slopeLookback: number; indicatorSource: unknown; indicatorSourcePeriod: number; maType: unknown;
+    legA: unknown; legB: unknown; returnMode: unknown; bandMin: number; bandMax: number; targetReturn: number; minHold: number;
+  };
+  maScope: string; screen: MaCrossScreen; firingFilter: MaFiringFilter; metric?: unknown;
+}) {
+  const {
+    mode, pairTickerA, pairTickerB, dateRange, inputSelection, timeframeMode, frequency, returnBasis, peerLevel,
+    signalType, signalFamily, framaFC, framaSC, t3Vf, almaOffset, almaSigma, slopeLookback, indicatorSource, indicatorSourcePeriod,
+    maType, legA, legB, returnMode, bandMin, bandMax, targetReturn, minHold,
+  } = a.state;
+  return {
+    list: a.list, combinedBasket: a.combinedBasket, ...a.range,
+    settings: {
+      mode, pairTickerA, pairTickerB, dateRange, inputSelection, timeframeMode, frequency, returnBasis, peerLevel,
+      scopeTypes: a.maScope === "all" ? [...MA_TYPES] : [a.maScope],
+      signalType, signalFamily, framaFC, framaSC, t3Vf, almaOffset, almaSigma, slopeLookback, indicatorSource, indicatorSourcePeriod,
+      maType, legA, legB, returnMode, bandMin, bandMax, targetReturn, minHold,
+    },
+    screen: { label: a.screen.label, side: a.screen.side, signalType: a.screen.signalType },
+    firingFilter: a.firingFilter,
+    ...(a.metric ? { metric: a.metric } : {}),
+  };
+}
+/** The line under "Alert me". */
+export const maCrossScreenSummary = (names: number, c: MaCrossScreen, firingFilter: MaFiringFilter) =>
+  `Every night: re-run this optimizer on ${names} name${names === 1 ? "" : "s"} and report names where ${c.label} is ${firingFilter === "state" ? "in" : "firing"} ${c.side === "long" ? "long" : "short"}${firingFilter === "fresh" && MA_FRESH_SIGNAL_TYPES.includes(c.signalType) ? " (a fresh cross)" : ""}.`;

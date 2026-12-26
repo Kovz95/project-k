@@ -93,7 +93,7 @@ import {
 } from "@/lib/forwardReturns";
 import { weeklyDownsample, mapWeeklyIndexToDaily } from "@/lib/weeklyDownsample";
 import { sliceDateRange } from "@/lib/datePresets";
-import { MA_CROSS_DEFAULTS, maCrossTimeframe } from "@/lib/maCrossDefaults";
+import { MA_CROSS_DEFAULTS, MA_CROSS_SCREEN_DEFAULTS, maCrossScreenName, maCrossScreenSpec, maCrossScreenSummary, maCrossTimeframe, type MaFiringFilter } from "@/lib/maCrossDefaults";
 import { benchmarkOnBars } from "@/lib/peerBenchmark";
 
 import { useUniverse } from "@/lib/universeContext";
@@ -247,7 +247,7 @@ function maCrossHandoff(config: any, ctx: MaCrossHandoffCtx): { indicators: Hand
   return { indicators, label };
 }
 
-type FiringFilter = "all" | "fresh" | "state";
+type FiringFilter = MaFiringFilter;
 
 function findSideCategory(cfg: any, side: "long" | "short"): any | null {
   const cats = side === "long" ? BULL_CATEGORIES : BEAR_CATEGORIES;
@@ -503,7 +503,7 @@ export default function MACrossoverOptimizer() {
   // "Screen this config": one sweep config pinned across the last run's rows
   // (every row already carries currentSignalByConfig for every config).
   const [screenCfg, setScreenCfg] = usePersistedState<{ label: string; config: any; side: "long" | "short"; signalType: string } | null>("ma:screenConfig", null);
-  const [firingFilter, setFiringFilter] = useState<FiringFilter>("fresh");
+  const [firingFilter, setFiringFilter] = useState<FiringFilter>(MA_CROSS_SCREEN_DEFAULTS.firingFilter);
   const abortRef = useRef(false);
   const gridRunRef = useRef(false);
   // Bumped when the Input Series metric changes (M5): runs tagged with an older token drop
@@ -1672,7 +1672,7 @@ export default function MACrossoverOptimizer() {
     setEvalSide(side);
     if (plottableTicker(tr.ticker)) setSelectedTicker(tr.ticker);
     setScreenCfg({ label: data.cfg.configLabel, config: c, side, signalType: c.signalType ?? signalType });
-    setFiringFilter("fresh");
+    setFiringFilter(MA_CROSS_SCREEN_DEFAULTS.firingFilter);
   };
 
   // No stored ranking (run from before the ranking existed): rank the restored
@@ -2808,24 +2808,21 @@ export default function MACrossoverOptimizer() {
                         presetKey={alertPresetKey("ma")}
                         getConfig={() => capturePresetInputs()}
                         route="/ma-crossover"
-                        defaultName={`MA Cross · ${screenCfg.label} [${screenCfg.side}]`}
+                        defaultName={`MA Cross · ${maCrossScreenName(screenCfg)}`}
                         getSpec={() => {
                           const { list, combinedBasket } = buildRunList();
                           if (!list.length) return { error: "Nothing in scope to screen." };
                           return {
-                            spec: {
-                              list, combinedBasket, ...alertRange(dateRange, datePreset, (createDateRangeFromPreset as any)),
-                              settings: {
+                            spec: maCrossScreenSpec({
+                              list, combinedBasket, range: alertRange(dateRange, datePreset, (createDateRangeFromPreset as any)),
+                              state: {
                                 mode, pairTickerA, pairTickerB, dateRange, inputSelection, timeframeMode, frequency, returnBasis, peerLevel,
-                                scopeTypes: optimizerMaScope === "all" ? [...MA_TYPES] : [optimizerMaScope],
                                 signalType, signalFamily, framaFC, framaSC, t3Vf, almaOffset, almaSigma, slopeLookback, indicatorSource, indicatorSourcePeriod,
                                 maType, legA, legB, returnMode, bandMin, bandMax, targetReturn, minHold,
                               },
-                              screen: { label: screenCfg.label, side: screenCfg.side, signalType: screenCfg.signalType },
-                              firingFilter,
-                              ...(inputMetric ? { metric: inputMetric } : {}),
-                            },
-                            summary: `Every night: re-run this optimizer on ${list.length} name${list.length === 1 ? "" : "s"} and report names where ${screenCfg.label} is ${firingFilter === "state" ? "in" : "firing"} ${screenCfg.side === "long" ? "long" : "short"}${firingFilter === "fresh" && hasFreshInfo(screenCfg.signalType) ? " (a fresh cross)" : ""}.`,
+                              maScope: optimizerMaScope, screen: screenCfg, firingFilter, metric: inputMetric,
+                            }),
+                            summary: maCrossScreenSummary(list.length, screenCfg, firingFilter),
                           };
                         }}
                         testIdPrefix="ma-screen-alert"

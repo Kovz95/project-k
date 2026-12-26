@@ -55,3 +55,52 @@ export const MA_SLOPE_DEFAULTS = {
   /** The horizon configurations are ranked at when the page opens (lib/maSlopeData defaultPrimaryHorizon). */
   primaryHorizon: "1M",
 };
+
+/** The Scan tab's own settings as the page opens with them (pages/MaSlope.tsx defaultSettings spreads these). */
+export const MA_SLOPE_SCAN_DEFAULTS = {
+  fixedType: "EMA",
+  fixedPeriod: 50,
+  scanKind: "fixed" as "fixed" | "auto",
+  autoTypes: ["SMA", "EMA", "HMA", "KAMA"],
+  autoPeriods: [10, 20, 50, 100, 150, 200],
+  /** A turn within this many bars is fresh. */
+  freshBars: 3,
+};
+
+/** The horizon configurations are ranked at when the page opens: 1M's bars on that bar size, else the longest
+ *  (lib/maSlopeData defaultPrimaryHorizon is this). */
+export function slopePrimaryHorizon(freq: SlopeFreq): number {
+  const hs = SLOPE_HORIZONS[freq];
+  const oneM = hs.find((h) => h.label === MA_SLOPE_DEFAULTS.primaryHorizon);
+  return (oneM ?? hs[hs.length - 1]).bars;
+}
+
+interface SlopeScanSettings {
+  scanKind: "fixed" | "auto"; det: Omit<MaSlopeParams, "maType" | "period">; fixedType: string; fixedPeriod: number; autoTypes: string[]; autoPeriods: number[];
+}
+/** The scan's mode as lib/maSlopeSweep runUniverseScan takes it: one configuration for every name, or each name's
+ *  best of a grid. The page's Scan and its "Alert me" both build it here. */
+export const maSlopeScanMode = (s: SlopeScanSettings) => (s.scanKind === "fixed"
+  ? { kind: "fixed" as const, params: { ...s.det, maType: s.fixedType, period: s.fixedPeriod } }
+  : { kind: "auto" as const, types: s.autoTypes, periods: s.autoPeriods, baseParams: s.det });
+
+/** The screen's name on a saved alert, after "MA Slope · ". */
+export const maSlopeScreenLabel = (s: Pick<SlopeScanSettings, "scanKind" | "fixedType" | "fixedPeriod">, freq: string) =>
+  `${s.scanKind === "fixed" ? `${s.fixedType.toUpperCase()} ${s.fixedPeriod}` : "auto"} · ${freq}`;
+
+/** What the page's "Alert me" saves (server/alerts/adapters.ts maSlope reads it). `liveBasketId`: the alert follows
+ *  that basket's names; otherwise the names are the ones given. */
+export function maSlopeScreenSpec(a: {
+  targets: string[]; liveBasketId: string | null; freq: string; settings: SlopeScanSettings & { freshBars: number; minEvents: number; holdoutPct: number };
+  primaryHorizonBars: number; metric?: string | null;
+}) {
+  return {
+    targets: a.targets, universe: a.liveBasketId ? { kind: "basket", id: a.liveBasketId } : { kind: "list" },
+    freq: a.freq, mode: maSlopeScanMode(a.settings), freshBars: a.settings.freshBars, primaryHorizonBars: a.primaryHorizonBars,
+    minEvents: a.settings.minEvents, holdoutFrac: a.settings.holdoutPct / 100,
+    ...(a.metric ? { metric: a.metric } : {}),
+  };
+}
+/** The line under "Alert me". */
+export const maSlopeScreenSummary = (a: { live: boolean; targets: number; metric?: string | null; freshBars: number }) =>
+  `Every night: scan ${a.live ? "the basket's current names" : `these ${a.targets} names`} for a fresh inflection${a.metric ? ` on ${a.metric} (returns on price)` : ""} (within ${a.freshBars} bars) and report the new ones.`;
