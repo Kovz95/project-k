@@ -19,11 +19,10 @@ import { SlidersHorizontal, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Download, Loader2, ExternalLink, Maximize2 } from "lucide-react";
 import { pairCountOf } from "@/lib/boundedRun";
-import { batchGetMetricSeries, getMetricSeries } from "@/lib/dataService";
-import { fetchWorkbookData } from "@/lib/fetchWorkbookData";
 import { fetchGlobalDates } from "@/lib/fetchGlobalDates";
-import { RATIO_FIELDS, legToDense, ratioZSeries, screenRatios, type RatioColumns, type RatioLegData, type RatioScreen } from "@/lib/pairRatios";
-import { loadBars } from "@/lib/yahooBars";
+import { legToDense, ratioZSeries, screenRatios, type RatioColumns } from "@/lib/pairRatios";
+import { basketLegKeys, basketLegLabels, chosenBasketLegs, loadRatioData, ratioTickers, pairLabel, ratioRowsOf, ratioScreenOf, filterRatioPairs, searchRatioPairs, type RatioPair, type ValueFilter } from "@/lib/pairRatiosRun";
+import { LOOKBACK_OPTIONS, PAIR_RATIOS_DEFAULTS, RATIO_SORTS, Z_THRESHOLDS } from "@/lib/pairRatiosDefaults";
 import { createSweepPool } from "@/lib/sweepPool";
 import { useUniverseSignature } from "@/lib/universeSignature";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
@@ -39,7 +38,6 @@ import { Star, Plus } from "lucide-react";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
 import { useBaskets } from "@/lib/useBaskets";
 import { listedBaskets, isAutoBasketId } from "@/lib/autoBaskets";
-import { getBasketMetricSeries } from "@/lib/basketMetricSeries";
 import { matchBasketsByName } from "@/lib/ratioLegSearch";
 import { PairDetailCharts } from "@/components/pairs/PairDetailCharts";
 import { useResolvedTheme } from "@/lib/theme";
@@ -66,23 +64,7 @@ function ratioColumns(ctx: RatioColCtx): Array<FilterColumn<RatioPair> & { hint:
   ];
 }
 
-interface RatioPair {
-  /** Leg keys: a ticker or "BASKET:<id>" (what data lookups / hand-offs use). */
-  tickerA: string;
-  tickerB: string;
-  /** Display names (basket legs show the basket's name). */
-  labelA?: string;
-  labelB?: string;
-  currentRatio: number;
-  zScore: number;
-  mean: number;
-  std: number;
-  /** null = the pair has 30 / 90 or fewer usable joint prints (shown blank). */
-  pctChange30d: number | null;
-  pctChange90d: number | null;
-}
 
-const nanToNull = (v: number): number | null => (v === v ? v : null);
 const fmtChg = (v: number | null) => (v == null ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(1)}%`);
 // DOM text as classes: dark keeps the original 500 hues; light uses 800 so the text
 // still reads ≥ 4.5:1 on the red/green z-tinted rows (zScoreBgColor).
@@ -90,14 +72,7 @@ const chgCls = (v: number | null) =>
   v == null || v === 0 ? "text-slate-400" : v > 0 ? "text-green-800 dark:text-green-500" : "text-red-800 dark:text-red-400";
 
 /** "A/B" as shown to the user — basket legs by name. */
-function pairLabel(p: RatioPair): string {
-  return `${p.labelA ?? p.tickerA}/${p.labelB ?? p.tickerB}`;
-}
 
-interface ValueFilter {
-  min: string;
-  max: string;
-}
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -122,15 +97,7 @@ const METRIC_LABELS: Record<string, string> = Object.fromEntries(
   METRIC_OPTIONS_BASE.map((o) => [o.value, o.label]),
 );
 
-const LOOKBACK_OPTIONS = [
-  { value: "60", label: "60d" },
-  { value: "120", label: "120d" },
-  { value: "252", label: "1Y" },
-  { value: "504", label: "2Y" },
-  { value: "all", label: "All" },
-];
 
-const Z_THRESHOLDS = [1, 1.5, 2, 2.5, 3];
 
 // ---------------------------------------------------------------------------
 // Color helpers
@@ -267,7 +234,6 @@ function PairSparkline({ pair, getZ }: { pair: RatioPair; /** Built when the row
 // Main PairRatios page
 // ---------------------------------------------------------------------------
 /** Past this many non-workbook legs they load in bulk. */
-const BULK_LEGS = 50;
 
 /** A bulk leg holds typed points; the detail chart reads tuples. */
 function tupleData(d: any, metric: string): any {
@@ -277,10 +243,10 @@ function tupleData(d: any, metric: string): any {
 }
 
 export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Legs with Yahoo prices only, in their own currency. */ priceOnly?: number }) {
-  const [metric, setMetric] = useState("close");
-  const [lookback, setLookback] = useState("252");
-  const [zThreshold, setZThreshold] = useState(2);
-  const [sortBy, setSortBy] = useState("zscore");
+  const [metric, setMetric] = useState<string>(PAIR_RATIOS_DEFAULTS.metric);
+  const [lookback, setLookback] = useState<string>(PAIR_RATIOS_DEFAULTS.lookback);
+  const [zThreshold, setZThreshold] = useState<number>(PAIR_RATIOS_DEFAULTS.zThreshold);
+  const [sortBy, setSortBy] = useState<string>(PAIR_RATIOS_DEFAULTS.sortBy);
   const headerSort = useTableSort<RatioPair>("", "desc", "desc", "pairratios"); // click-to-sort headers; "" = defer to sortBy dropdown
   const lbLabel = LOOKBACK_OPTIONS.find((o) => o.value === lookback)?.label ?? lookback;
   const ratioCols = useMemo(() => ratioColumns({
@@ -292,7 +258,7 @@ export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Leg
   const cf = useColumnFilters(ratioCols, { persistKey: "pair-ratios" });
   const [showZScore, setShowZScore] = useState(true);
   const [selectedPair, setSelectedPair] = useState<RatioPair | null>(null);
-  const [filterMode, setFilterMode] = useState("all");
+  const [filterMode, setFilterMode] = useState<string>(PAIR_RATIOS_DEFAULTS.filterMode);
   const [page, setPage] = useState(0);
   const [searchQuery, setSearchQuery] = useState("");
   // Baskets added as ratio legs: each in-scope ticker ÷ basket, plus basket ÷
@@ -440,10 +406,7 @@ export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Leg
   }, [restoreState, headerSort.setSort]);
   useWorkspaceTab("pair-ratios", serializeWorkspace, restoreWorkspace);
   // Pair Rank's legs (universe ∩ basket scope ∩ class filters, + added − removed; uncapped).
-  const tickerList = useMemo(
-    () => legs.filter((t) => t !== "TEST" && t !== "TST2").slice().sort(),
-    [legs]
-  );
+  const tickerList = useMemo(() => ratioTickers(legs), [legs]);
 
   const { baskets } = useBaskets();
   // Picker list: your baskets first, then auto baskets (duplicate BICS levels hidden).
@@ -452,17 +415,11 @@ export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Leg
     [baskets]
   );
   // Chosen baskets that still exist (a deleted basket just drops out).
-  const legBaskets = useMemo(
-    () => basketLegIds.map((id) => baskets.find((b) => b.id === id)).filter((b): b is NonNullable<typeof b> => !!b && b.tickers.length > 0),
-    [basketLegIds, baskets]
-  );
-  const legKeys = useMemo(() => legBaskets.map((b) => `BASKET:${b.id}`), [legBaskets]);
+  const legBaskets = useMemo(() => chosenBasketLegs(basketLegIds, baskets), [basketLegIds, baskets]);
+  const legKeys = useMemo(() => basketLegKeys(legBaskets), [legBaskets]);
   // Basket contents/weighting are part of the data key so editing a basket refetches.
   const legSig = useMemo(() => legBaskets.map((b) => `${b.id}:${b.weighting}:${b.tickers.join("|")}`).join(","), [legBaskets]);
-  const labelOf = useMemo(() => {
-    const names = new Map(legBaskets.map((b) => [`BASKET:${b.id}`, b.name]));
-    return (k: string) => names.get(k) ?? k;
-  }, [legBaskets]);
+  const labelOf = useMemo(() => basketLegLabels(legBaskets), [legBaskets]);
   const toggleBasketLeg = (id: string) =>
     setBasketLegIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
 
@@ -481,81 +438,7 @@ export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Leg
     // popover open) while the new legs load; a metric change still shows the
     // loading state rather than another metric's numbers.
     placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[2] === metric ? prev : undefined),
-    queryFn: async () => {
-      // Basket legs: dated series -> the same [dateIndex, value] pairs the
-      // batch endpoint returns, keyed "BASKET:<id>".
-      const addBasketLegs = async (m: Map<string, any>) => {
-        if (!legBaskets.length) return m;
-        const dates = await fetchGlobalDates();
-        const idx = new Map(dates.map((d, i) => [d, i]));
-        await Promise.all(legBaskets.map(async (b) => {
-          const series = await getBasketMetricSeries(b, metric).catch(() => []);
-          const pairs: [number, number][] = [];
-          for (const p of series) { const i = idx.get(p.time); if (i !== undefined) pairs.push([i, p.value]); }
-          if (pairs.length) m.set(`BASKET:${b.id}`, { [metric]: pairs });
-        }));
-        return m;
-      };
-      const batch = await batchGetMetricSeries([metric]);
-      if (batch) {
-        const m = new Map<string, any>();
-        const misses: string[] = [];
-        for (const t of tickerList) { const pairs = batch[t]?.[metric]; if (pairs?.length) m.set(t, { [metric]: pairs }); else misses.push(t); }
-        // Legs the workbook doesn't hold load onto the same date axis: a big group
-        // in bulk and typed, a few typed names one by one as before.
-        if (misses.length > BULK_LEGS && metric === "close") {
-          const dates = await fetchGlobalDates();
-          const at = new Map(dates.map((d, i) => [d, i]));
-          const byId = new Map(misses.map((t) => [t.toUpperCase(), t]));
-          await loadBars(misses, {
-            fields: ["closes"],
-            onChunk: (rows, done, total) => {
-              setLoadProgress({ done, total });
-              for (const [sym, row] of Object.entries(rows)) {
-                const t = byId.get(sym.toUpperCase());
-                if (!t || !row.closes) continue;
-                const i = new Int32Array(row.dates.length), v = new Float64Array(row.dates.length);
-                let k = 0;
-                for (let q = 0; q < row.dates.length; q++) {
-                  const gi = at.get(row.dates[q]);
-                  if (gi !== undefined && Number.isFinite(row.closes[q])) { i[k] = gi; v[k] = row.closes[q]; k++; }
-                }
-                if (k) m.set(t, { [metric]: { i: i.subarray(0, k), v: v.subarray(0, k) } });
-              }
-            },
-          });
-          setLoadProgress(null);
-        } else if (misses.length) {
-          const dates = await fetchGlobalDates();
-          const at = new Map(dates.map((d, i) => [d, i]));
-          let next = 0;
-          await Promise.all(Array.from({ length: 8 }, async () => {
-            while (next < misses.length) {
-              const t = misses[next++];
-              const series = await getMetricSeries(t, metric, { slim: true }).catch(() => []);
-              const pairs: [number, number][] = [];
-              for (const p of series) { const i = at.get(p.time); if (i !== undefined && Number.isFinite(p.value)) pairs.push([i, p.value]); }
-              if (pairs.length) m.set(t, { [metric]: pairs });
-            }
-          }));
-        }
-        return addBasketLegs(m);
-      }
-      const map = new Map<string, any>();
-      const batchSize = 20;
-      for (let i = 0; i < tickerList.length; i += batchSize) {
-        const batch = tickerList.slice(i, i + batchSize);
-        await Promise.all(
-          batch.map(async (ticker: string) => {
-            try {
-              const data = await fetchWorkbookData(ticker);
-              if (data) map.set(ticker, data);
-            } catch {}
-          })
-        );
-      }
-      return addBasketLegs(map);
-    },
+    queryFn: () => loadRatioData(tickerList, metric, legBaskets, setLoadProgress),
     enabled: tickerList.length >= 2,
   });
 
@@ -565,24 +448,12 @@ export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Leg
   useEffect(() => {
     if (!workbookData || workbookData.size < 2 || !globalDates || globalDates.length === 0) { setAllPairs([]); return; }
     let live = true;
-    const T = globalDates.length;
-    const named = [...tickerList, ...legKeys].filter((t) => workbookData.get(t)?.[metric]?.length !== 0 && workbookData.get(t)?.[metric]);
-    const legs: string[] = [], series: Float64Array[] = [];
-    for (const t of named) {
-      const dense = legToDense(workbookData.get(t)![metric] as RatioLegData, T);
-      if (dense.some((v) => v === v)) { legs.push(t); series.push(dense); }
-    }
-    const screen: RatioScreen = { legs, series, datesLen: T, metric, lookback, mustInclude: basketPairsOnly && legKeys.length ? legKeys : undefined };
+    const { legs, screen } = ratioScreenOf(workbookData, globalDates, tickerList, legKeys, metric, lookback, basketPairsOnly);
     const pool = createSweepPool(() => new Worker(new URL("../../workers/pairRatios.worker.ts", import.meta.url), { type: "module" }), 1);
     setRatioBusy(true);
     void pool.run<RatioColumns>({ type: "ratios", screen }, async () => screenRatios(screen)).then((c) => {
       if (!live || !c) return;
-      const rows: RatioPair[] = new Array(c.count);
-      for (let k = 0; k < c.count; k++) {
-        const o = k * RATIO_FIELDS, tickerA = legs[c.a[k]], tickerB = legs[c.b[k]];
-        rows[k] = { tickerA, tickerB, currentRatio: c.vals[o], zScore: c.vals[o + 1], mean: c.vals[o + 2], std: c.vals[o + 3], pctChange30d: nanToNull(c.vals[o + 4]), pctChange90d: nanToNull(c.vals[o + 5]), ...(legKeys.length ? { labelA: labelOf(tickerA), labelB: labelOf(tickerB) } : {}) };
-      }
-      setAllPairs(rows);
+      setAllPairs(ratioRowsOf(c, legs, legKeys, labelOf));
     }).finally(() => { if (live) setRatioBusy(false); pool.terminate(); });
     return () => { live = false; pool.terminate(); };
   }, [tickerList, legKeys, basketPairsOnly, labelOf, workbookData, globalDates, metric, lookback]);
@@ -593,75 +464,12 @@ export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Leg
     return a && b && T ? ratioZSeries(legToDense(a, T), legToDense(b, T), T, lookback) : [];
   }, [workbookData, globalDates, metric, lookback]);
 
-  const filteredPairs = useMemo(() => {
-    let list = [...allPairs];
-    if (filterMode === "extreme") {
-      list = list.filter((p) => Math.abs(p.zScore) >= zThreshold);
-    }
+  const filteredPairs = useMemo(
+    () => filterRatioPairs(allPairs, { filterMode, sortBy, zThreshold, vfZScore, vfRatio, vfChg30, vfChg90, vfMean, vfStd }),
+    [allPairs, filterMode, sortBy, zThreshold, vfZScore, vfRatio, vfChg30, vfChg90, vfMean, vfStd],
+  );
 
-    const applyFilter = (
-      arr: RatioPair[],
-      vf: ValueFilter,
-      getter: (p: RatioPair) => number | null
-    ) => {
-      const min = vf.min.trim() !== "" ? parseFloat(vf.min) : null;
-      const max = vf.max.trim() !== "" ? parseFloat(vf.max) : null;
-      if (min === null && max === null) return arr;
-      return arr.filter((p) => {
-        const val = getter(p);
-        // A blank value can't satisfy a range (null would coerce to 0).
-        if (val == null) return !((min !== null && !isNaN(min)) || (max !== null && !isNaN(max)));
-        return !(
-          (min !== null && !isNaN(min) && val < min) ||
-          (max !== null && !isNaN(max) && val > max)
-        );
-      });
-    };
-
-    list = applyFilter(list, vfZScore, (p) => p.zScore);
-    list = applyFilter(list, vfRatio, (p) => p.currentRatio);
-    list = applyFilter(list, vfChg30, (p) => p.pctChange30d);
-    list = applyFilter(list, vfChg90, (p) => p.pctChange90d);
-    list = applyFilter(list, vfMean, (p) => p.mean);
-    list = applyFilter(list, vfStd, (p) => p.std);
-
-    switch (sortBy) {
-      case "zscore":
-        list.sort((a, b) => Math.abs(b.zScore) - Math.abs(a.zScore));
-        break;
-      case "name":
-        list.sort((a, b) => pairLabel(a).localeCompare(pairLabel(b)));
-        break;
-      case "change30":
-        list.sort((a, b) => (b.pctChange30d == null ? -1 : Math.abs(b.pctChange30d)) - (a.pctChange30d == null ? -1 : Math.abs(a.pctChange30d)));
-        break;
-      case "change90":
-        list.sort((a, b) => (b.pctChange90d == null ? -1 : Math.abs(b.pctChange90d)) - (a.pctChange90d == null ? -1 : Math.abs(a.pctChange90d)));
-        break;
-    }
-    return list;
-  }, [allPairs, filterMode, sortBy, zThreshold, vfZScore, vfRatio, vfChg30, vfChg90, vfMean, vfStd]);
-
-  const searchFilteredPairs = useMemo(() => {
-    if (!searchQuery.trim()) return filteredPairs;
-    // "A/B" splits on the slash only (basket names contain spaces — "WELL/health
-    // care"); without a slash, whitespace/commas separate the two legs.
-    const q = searchQuery.trim().toUpperCase();
-    const parts = (q.includes("/") ? q.split("/") : q.split(/[\s,]+/)).map((x) => x.trim()).filter(Boolean);
-    if (parts.length === 0) return filteredPairs;
-    const legA = (p: RatioPair) => (p.labelA ?? p.tickerA).toUpperCase();
-    const legB = (p: RatioPair) => (p.labelB ?? p.tickerB).toUpperCase();
-    if (parts.length === 1) {
-      return filteredPairs.filter(
-        (p) => legA(p).includes(parts[0]) || legB(p).includes(parts[0])
-      );
-    }
-    return filteredPairs.filter(
-      (p) =>
-        (legA(p).includes(parts[0]) && legB(p).includes(parts[1])) ||
-        (legA(p).includes(parts[1]) && legB(p).includes(parts[0]))
-    );
-  }, [filteredPairs, searchQuery]);
+  const searchFilteredPairs = useMemo(() => searchRatioPairs(filteredPairs, searchQuery), [filteredPairs, searchQuery]);
   // Per-column header filters, applied after every page-level filter, before sort/paging.
   const colFilteredPairs = useMemo(() => cf.apply(searchFilteredPairs), [cf.apply, searchFilteredPairs]);
 
@@ -964,10 +772,7 @@ export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Leg
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="zscore">|Z-Score| (extreme first)</SelectItem>
-                <SelectItem value="name">Name (A-Z)</SelectItem>
-                <SelectItem value="change30">|30d Change|</SelectItem>
-                <SelectItem value="change90">|90d Change|</SelectItem>
+                {RATIO_SORTS.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>

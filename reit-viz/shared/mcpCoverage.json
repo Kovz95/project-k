@@ -80,7 +80,7 @@
     {"what": "Rank a group by comparing every pair, with any judges", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"what": "Validate the judges (walk-forward)", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"what": "Save judges, composites and a snapshot of a ranking", "is": "todo", "step": "A4"},
-    {"what": "Ratios: every pair of a group on a metric", "is": "part", "tools": ["pairs_screen", "metric_pair"], "step": "B6"},
+    {"what": "Ratios: every pair of a group on a metric", "is": "tool", "tools": ["run_page", "page_runs", "pairs_screen", "metric_pair"]},
     {"what": "The Setups log: start one, read it, run it now", "is": "tool", "tools": ["setups_log", "log_setup", "run_now"]},
     {"what": "Change or delete a Setups log", "is": "todo", "step": "A4"},
     {"nightly": "pair-rank"}

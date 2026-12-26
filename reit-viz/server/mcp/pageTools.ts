@@ -31,6 +31,7 @@ import { PERIODS as BASKET_PERIODS } from "@/lib/basketPerf";
 import { SCORE_FREQ_DEFAULT, SCORE_FREQS } from "@/lib/ratesForwardDefaults";
 import { MACRO_REGIME_DEFAULTS } from "@/lib/macroRegimeDefaults";
 import { SR_DEFAULTS, SR_RANK_BY } from "@/lib/signalRank";
+import { LOOKBACK_OPTIONS as RATIO_LOOKBACKS, PAIR_RATIOS_DEFAULTS as PRD, RATIO_SORTS, Z_THRESHOLDS as RATIO_ZS } from "@/lib/pairRatiosDefaults";
 import { SR_HORIZONS, SR_LIMITS as SRL, SR_PANEL_DEFAULTS as SRP } from "@/lib/signalRankDefaults";
 import { DEFAULT_REGRESSION as REG, REG_LAGS, REG_SIDES, REG_TRIMS, REG_WINDOWS, REG_YEARS } from "@/lib/regressionDefaults";
 import { tryKit, type Kit } from "./siteTools";
@@ -1137,6 +1138,39 @@ export const PAGE_TOOLS: PageTool[] = [
     async go(a, { tryRun, ctx, fresh }) {
       if (a.list && a.tickers?.length) throw new Error("names: a list or tickers, one of the two");
       const t = await tryRun("research-signal-rank", Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined)), fresh, ctx);
+      if (t.status === "running") return running(t);
+      return { ...(t.data as Row), data_to: t.dataDate };
+    },
+  }),
+  page({
+    run: "pair_ratios", page: "Pair Rank › Ratios", at: "/pair-rank",
+    does: "every pair of a group on one metric: where each ratio stands against its own past",
+    about: [
+      "Pair Rank's Ratios tab by its own code: every pair of the legs on one `metric` (price as the tab opens, or a workbook",
+      "metric), the ratio now, its z against its own `lookback`, its mean and spread, and its 30- and 90-day changes, in the",
+      "tab's sort, with its filters (`extreme_only` beyond `z`, value ranges) and search. Legs: a saved list or auto basket,",
+      "`tickers`, or every workbook name, and `basket_legs` (lists as legs of their own; `basket_pairs_only` keeps the pairs",
+      "with one). A leg off the workbook is its price in its own currency.",
+    ].join(" "),
+    settings: {
+      list: z.string().min(1).max(200).optional().describe("a saved list or auto basket, by id or name"),
+      tickers: z.array(z.string().min(1).max(40)).min(2).max(1000).optional(),
+      basket_legs: z.array(z.string().min(1).max(200)).min(1).max(20).optional().describe("lists as legs of their own (their series)"),
+      basket_pairs_only: z.boolean().optional().describe("only pairs with a basket leg"),
+      metric: z.string().min(1).max(80).default(PRD.metric),
+      lookback: z.enum(RATIO_LOOKBACKS.map((o) => o.value) as [string, ...string[]]).default(PRD.lookback).describe("trading days of the ratio's past, or all"),
+      z: z.union(RATIO_ZS.map((v) => z.literal(v)) as unknown as [z.ZodLiteral<number>, z.ZodLiteral<number>, ...z.ZodLiteral<number>[]]).default(PRD.zThreshold).describe("the extreme threshold, σ"),
+      extreme_only: z.boolean().default((PRD.filterMode as string) === "extreme").describe("only pairs beyond ±z (the tab opens on all)"),
+      sort_by: z.enum(RATIO_SORTS.map((o) => o.value) as [string, ...string[]]).default(PRD.sortBy),
+      search: z.string().min(1).max(200).optional().describe("one leg, or A/B"),
+      filters: z.object(Object.fromEntries(["z", "ratio", "change_30d", "change_90d", "mean", "std"].map((k) => [k, z.object({ min: z.number().optional(), max: z.number().optional() }).optional()]))).optional()
+        .describe("value ranges a column (change in %)"),
+      limit: z.number().int().min(1).max(500).default(25),
+    },
+    async go(a, { tryRun, ctx, fresh }) {
+      if (a.list && a.tickers?.length) throw new Error("names: a list or tickers, one of the two");
+      if (a.basket_pairs_only && !a.basket_legs?.length) throw new Error("basket_pairs_only is for basket legs");
+      const t = await tryRun("research-pair-ratios", Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined)), fresh, ctx);
       if (t.status === "running") return running(t);
       return { ...(t.data as Row), data_to: t.dataDate };
     },

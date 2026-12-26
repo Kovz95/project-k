@@ -703,7 +703,8 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   pure `lib/basketPerfDefaults.ts`), `rates_forward` (Rates Forward's curve, cuts, term premium and convexity score:
   `lib/ratesForward.ts`, the pure `lib/ratesForwardDefaults.ts`), `macro_regime` (Macro Regime's quadrants and each
   name's figures in each: `lib/macroRegime.ts`, the pure `lib/macroRegimeDefaults.ts`), `signal_rank` (the Universal
-  Hit-Rate screener's Live Signal Rank: `lib/signalRankScan.ts`, the pure `lib/signalRankDefaults.ts`). `run_page`'s description names its runs by page (`runsByPage`) and stays under
+  Hit-Rate screener's Live Signal Rank: `lib/signalRankScan.ts`, the pure `lib/signalRankDefaults.ts`), `pair_ratios`
+  (Pair Rank's Ratios: `lib/pairRatiosRun.ts`, the pure `lib/pairRatiosDefaults.ts`). `run_page`'s description names its runs by page (`runsByPage`) and stays under
   1,200 characters; page_runs says what each answers. A
   server thread running the client's code never posts a server pref's local copy back (`__vizServerThread`, set by
   `browserStandIns.ts`): `loadServerPref`'s one-time migration would save a deleted value again. Each page

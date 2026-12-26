@@ -2230,6 +2230,94 @@ const ratesForward: ResearchRun = async (spec) => {
   };
 };
 
+// ── Pair Rank › Ratios (/pair-rank's Ratios tab, /pair-ratios): the tab's own code (lib/pairRatiosRun; the screen
+// lib/pairRatios). Every pair of the legs on one metric: the ratio now, its z against its own lookback, its mean and
+// spread, and its 30- and 90-day changes, with the tab's filters, sort and search. Legs: a saved list or auto basket,
+// typed tickers, or every workbook name (hidden names out), plus baskets as legs of their own.
+const pairRatios: ResearchRun = async (spec) => {
+  const [PR, PRR, PD, DS, WB, UB, AB, GD] = await Promise.all([
+    import("@/lib/pairRatios"), import("@/lib/pairRatiosRun"), import("@/lib/pairRatiosDefaults"), import("@/lib/dataService"),
+    import("@/lib/fetchWorkbookTickers"), import("@/lib/useBaskets"), import("@/lib/autoBaskets"), import("@/lib/fetchGlobalDates"),
+  ]);
+  const D = PD.PAIR_RATIOS_DEFAULTS;
+  const metric = String(spec.metric ?? D.metric);
+  const lookback = String(spec.lookback ?? D.lookback);
+  const lb = PD.LOOKBACK_OPTIONS.find((o) => o.value === lookback);
+  if (!lb) throw new Error(`lookback is ${PD.LOOKBACK_OPTIONS.map((o) => o.value).join(", ")} (the tab's choices)`);
+  const z = spec.z == null ? D.zThreshold : Number(spec.z);
+  if (!PD.Z_THRESHOLDS.includes(z)) throw new Error(`z is ${PD.Z_THRESHOLDS.join(", ")} (the tab's thresholds)`);
+  const sortBy = String(spec.sort_by ?? D.sortBy);
+  const sort = PD.RATIO_SORTS.find((o) => o.value === sortBy);
+  if (!sort) throw new Error(`sort_by is ${PD.RATIO_SORTS.map((o) => o.value).join(", ")}`);
+  const filterMode = spec.extreme_only ? "extreme" : D.filterMode;
+  const limit = spec.limit == null ? 25 : Number(spec.limit);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new Error("limit is a whole number from 1 to 500");
+  // The tab's value filters: a range a column, as its min / max boxes hold them.
+  const COLS = ["z", "ratio", "change_30d", "change_90d", "mean", "std"] as const;
+  const f = (spec.filters ?? {}) as Record<string, { min?: number; max?: number }>;
+  for (const k of Object.keys(f)) if (!(COLS as readonly string[]).includes(k)) throw new Error(`filters are ${COLS.join(", ")}`);
+  const vf = (k: (typeof COLS)[number]) => ({ min: f[k]?.min == null ? "" : String(f[k].min), max: f[k]?.max == null ? "" : String(f[k].max) });
+  // The legs, as Pair Rank's scope hands them to the tab.
+  if (spec.list != null && Array.isArray(spec.tickers) && spec.tickers.length) throw new Error("names: a list or tickers, one of the two");
+  const needLists = spec.list != null || (Array.isArray(spec.basket_legs) && spec.basket_legs.length > 0);
+  if (needLists) {
+    // findBasketSync reads the saved lists and the auto baskets these load.
+    await UB.loadSavedBaskets();
+    await (await import("@/lib/tickerTags")).hydrateTags(true);
+    await AB.refreshAutoBaskets();
+  }
+  let names: string[], scope = "every workbook name";
+  if (spec.list != null) {
+    const b = UB.findBasketSync(String(spec.list));
+    if (!b) throw new Error(`no list "${spec.list}"`);
+    names = [...b.tickers]; scope = `the list ${b.name}`;
+  } else if (Array.isArray(spec.tickers) && spec.tickers.length) {
+    names = [...new Set((spec.tickers as unknown[]).map(upper).filter(Boolean))]; scope = "the names given";
+  } else names = (await WB.fetchWorkbookTickers()).map((t) => String(t.ticker));
+  const asked = ((spec.basket_legs ?? []) as unknown[]).map((x) => {
+    const b = UB.findBasketSync(String(x));
+    if (!b) throw new Error(`no list "${x}" to use as a leg`);
+    return b;
+  });
+  const legBaskets = PRR.chosenBasketLegs(asked.map((b) => b.id), asked);
+  if (spec.basket_pairs_only && !legBaskets.length) throw new Error("basket_pairs_only is for basket legs");
+  const tickerList = PRR.ratioTickers(names);
+  const legKeys = PRR.basketLegKeys(legBaskets), labelOf = PRR.basketLegLabels(legBaskets);
+  if (tickerList.length < 2) throw new Error("Ratios needs two legs or more");
+  const [data, dates, wb] = await Promise.all([PRR.loadRatioData(tickerList, metric, legBaskets, () => {}), GD.fetchGlobalDates(), DS.getTickers()]);
+  const wbSet = new Set((wb as { ticker: string }[]).map((t) => String(t.ticker).toUpperCase()));
+  let all: import("@/lib/pairRatiosRun").RatioPair[] = [], used: string[] = [];
+  if (data.size >= 2 && dates.length) {
+    const { legs, screen } = PRR.ratioScreenOf(data, dates, tickerList, legKeys, metric, lookback, !!spec.basket_pairs_only);
+    used = legs;
+    all = PRR.ratioRowsOf(PR.screenRatios(screen), legs, legKeys, labelOf);
+  }
+  const filtered = PRR.filterRatioPairs(all, {
+    filterMode, sortBy, zThreshold: z,
+    vfZScore: vf("z"), vfRatio: vf("ratio"), vfChg30: vf("change_30d"), vfChg90: vf("change_90d"), vfMean: vf("mean"), vfStd: vf("std"),
+  });
+  const shown = PRR.searchRatioPairs(filtered, String(spec.search ?? ""));
+  const usedSet = new Set(used);
+  const n = (v: number | null | undefined, d: number) => (v == null || !Number.isFinite(v) ? null : +v.toFixed(d));
+  const priceOnly = used.filter((t) => !t.startsWith("BASKET:") && !wbSet.has(t.toUpperCase()));
+  return {
+    as_of: dates.at(-1) ?? null, metric, lookback: lb.label, z_threshold: z, sorted_by: sort.label, only_extreme: filterMode === "extreme",
+    legs: {
+      scope, names: tickerList.length, basket_legs: legBaskets.map((b) => b.name), with_values: used.length,
+      without_values: [...tickerList, ...legKeys].filter((t) => !usedSet.has(t)).map(labelOf),
+      ...(priceOnly.length ? { price_only: priceOnly, note: "A leg off the workbook is its price in its own currency." } : {}),
+    },
+    pairs: all.length, extreme: all.filter((p) => Math.abs(p.zScore) >= z).length, shown: shown.length,
+    rows: shown.slice(0, limit).map((p) => ({
+      pair: PRR.pairLabel(p), a: p.labelA ?? p.tickerA, b: p.labelB ?? p.tickerB,
+      ratio: n(p.currentRatio, 4), z: n(p.zScore, 2), mean: n(p.mean, 4), std: n(p.std, 4),
+      change_30d_pct: n(p.pctChange30d, 1), change_90d_pct: n(p.pctChange90d, 1),
+    })),
+    ...(shown.length > limit ? { more: shown.length - limit } : {}),
+    note: "Where each ratio stands against its own past, not a forecast.",
+  };
+};
+
 // ── Universal Hit-Rate › Live Signal Rank (/universal-screener, its Rank view): the panel's own code
 // (lib/signalRankScan; the kernel lib/signalRank, each stock lib/signalRankRun). At every month-end each stock's live
 // signals (fired within the last few trading days) are scored on the trades finished by then, and the best is that
@@ -2477,4 +2565,5 @@ export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-rates-forward": ratesForward,
   "research-macro-regime": macroRegime,
   "research-signal-rank": signalRank,
+  "research-pair-ratios": pairRatios,
 };
