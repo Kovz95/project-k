@@ -22,7 +22,8 @@ import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency } from "@/lib/useFrequency";
 
 import { weeklyDownsamplePrices } from "@/lib/weeklyDownsample";
-import { loadDualMaSeries, dualMaScreenRow, resampleDualMaSeries } from "@/lib/dualMaEngine";
+import { loadDualMaSeries, dualMaScreenRow, resampleDualMaSeries, runDualMaItem, type DualMaOptimizeSettings } from "@/lib/dualMaEngine";
+import { DUAL_MA_DEFAULT_CFG, DUAL_MA_FREQS, DUAL_MA_FREQUENCY } from "@/lib/dualMaDefaults";
 import { inputMetricOf, isMetricInput, loadSignalSeries, signalNote, metricHandoffSeries } from "@/lib/signalSeries";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
@@ -55,7 +56,6 @@ import {
   Tooltip,
   Line,
 } from "recharts";
-import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { useChartTheme, themed, guardLine } from "@/lib/chartTheme";
 // Grid-search kernel + types now live in lib/dualMaSweep.ts, shared with
 // workers/dualMaSweep.worker.ts.
@@ -85,19 +85,7 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
 // ── Default state ──
 
-const DEFAULT_CFG = {
-  biasMAType: "EMA",
-  biasLen: 50,
-  triggerMAType: "WMA",
-  triggerLen: 20,
-  slopeMethod: "diff",
-  slopeLookback: 5,
-  slopeMinPct: 0.001,
-  allowShort: true,
-  gridSize: "quick",
-  topK: 10,
-  mode: "single",
-};
+const DEFAULT_CFG = DUAL_MA_DEFAULT_CFG;
 
 // ── Research → Charts / Screen (docs §8.2/§8.3, Phase 2b) ──
 
@@ -319,10 +307,10 @@ export default function DualMAOptimizer() {
   const pinLiveTickers = useMemo(() => classFilter.filteredTickers.map((t: any) => t.ticker), [classFilter.filteredTickers]);
   const pinPoolTickers = useMemo(() => pinPool.map((t: any) => t.ticker), [pinPool]);
   const pairComboPicker = usePairComboPicker(filteredTickers.map(t => t.ticker), mode === "pairCombo", "dualma-pc");
-  const { frequency, setFrequency, frequencyUI } = useFrequency("dualma", "daily", running,
+  const { frequency, setFrequency, frequencyUI } = useFrequency("dualma", DUAL_MA_FREQUENCY, running,
     // Pair modes run on daily bars only (the engine forces it) — offer only what runs.
     // W/D and M/D ran on plain weekly / monthly bars (= W, M), so only D/W/M are offered (B11).
-    mode === "pair" || mode === "pairCombo" ? ["daily"] : ["daily", "weekly", "monthly"]);
+    mode === "pair" || mode === "pairCombo" ? ["daily"] : DUAL_MA_FREQS);
 
   useEffect(() => {
     getTickers().then(t => {
@@ -475,70 +463,18 @@ export default function DualMAOptimizer() {
     let completed = 0;
     const flush = () => { if (token === runTokenRef.current) setResults(slots.filter((r): r is TickerResult => r != null)); };
 
+    // The page's state the run reads (lib/dualMaEngine DualMaOptimizeSettings); each name's run is runDualMaItem.
+    const runSettings: DualMaOptimizeSettings = { mode, pairTickerA, pairTickerB, dateRange, inputSelection, frequency: frequency as string, topK };
     const runItem = async (i: number) => {
-      const item = tickerList[i];
       try {
-        const isPair = mode === "pair" || mode === "pairCombo";
-        const pA = isPair ? (item.pairA ?? pairTickerA) : "";
-        const pB = isPair ? (item.pairB ?? pairTickerB) : "";
-        let prices: number[] | null = null;
-        let priceDates: string[] | null = null;
-        // Metric input (M5): signal on the metric, trades on the aligned price. Per-ticker
-        // items only; pairs and the combined basket run on price.
-        let tradePrices: number[] | null = null;
-
-        if (isPair) {
-          const allDates = dates.length ? dates : await getDates();
-          const ratio = await getYahooPairsRatio(pA, pB, allDates);
-          prices = ratio && ratio.prices.length >= 50 ? ratio.prices : null;
-        } else if (basketObj && mode === "basket") {
-          const ohlc = await getBasketOhlc(basketObj, dateRange);
-          if (!ohlc || ohlc.closes.length < 50) return;
-          prices = ohlc.closes;
-          priceDates = ohlc.dates;
-        } else if (isMetricInput(inputSelection)) {
-          const ss = await loadSignalSeries(item.ticker, inputSelection, { dateRange, minBars: 50 });
-          if (!ss) return;
-          prices = ss.signal;
-          priceDates = ss.dates;
-          tradePrices = ss.price;
-        } else if (inputSelection.kind === "workbook") {
-          const ws = await getWorkbookSeries(item.ticker, inputSelection, { dateRange });
-          if (!ws || ws.closes.length < 50) return;
-          prices = ws.closes;
-          priceDates = ws.dates;
-        } else {
-          const raw = withPriceVariant(await (fetchTickerOHLCV as any)(item.ticker), priceVariantOf(inputSelection));
-          if (!raw || raw.adjCloses.length < 50) return;
-          const filtered = filterByDateRange(raw, dateRange);
-          prices = filtered.adjCloses;
-          priceDates = filtered.dates;
-        }
-
-        if (!prices) return;
-
-        let series = prices;
-        let trade: number[] | null = null;
-        if (tradePrices && priceDates) {
-          const r = resampleDualMaSeries(prices, priceDates, frequency as string, tradePrices);
-          series = r.prices;
-          trade = r.tradePrices ?? null;
-        } else if (!isPair && priceDates && (frequency === "weekly" || frequency === "monthly")) {
-          series = resampleWeekly({ dates: priceDates, closes: prices, adjCloses: prices }, frequency).closes;
-        } else if (!isPair && priceDates && frequency.endsWith("_on_daily")) {
-          series = weeklyDownsamplePrices(prices, priceDates, frequency === "monthly_on_daily" ? "monthly" : undefined).prices;
-        }
-
-        if (series.length < (frequency.startsWith("monthly") ? 24 : 50)) return;
-
-        const s = series;
-        const bpy = barsPerYearFor(isPair ? "daily" : frequency);
-        const topResults = (await sweepPool.run<ParamResult[]>(
-          trade ? { type: "run", prices: s, cfg: gridCfg, topK, barsPerYear: bpy, tradePrices: trade } : { type: "run", prices: s, cfg: gridCfg, topK, barsPerYear: bpy },
-          () => runDualMaSweep(s, gridCfg, topK, bpy, trade),
-        )) ?? [];
-        if (topResults.length === 0) return;
-        slots[i] = { ticker: item.ticker, name: (item as any).name ?? item.ticker, topK: topResults };
+        const row = await runDualMaItem(tickerList[i], runSettings, {
+          dates, basketObj, gridCfg,
+          sweep: (s, cfg, k, bpy, trade) => sweepPool.run<ParamResult[]>(
+            trade ? { type: "run", prices: s, cfg, topK: k, barsPerYear: bpy, tradePrices: trade } : { type: "run", prices: s, cfg, topK: k, barsPerYear: bpy },
+            () => runDualMaSweep(s, cfg, k, bpy, trade),
+          ),
+        });
+        if (row) slots[i] = row;
       } catch {} finally {
         completed++;
         setProgress({ current: completed, total: tickerList.length });

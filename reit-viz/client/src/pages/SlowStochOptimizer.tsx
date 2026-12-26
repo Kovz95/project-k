@@ -106,6 +106,7 @@ import {
   type OptimizerOptions,
 } from "@/lib/slowStochSweep";
 import { createSweepPool } from "@/lib/sweepPool";
+import { SLOW_STOCH_DEFAULTS, slowStochFreqKey } from "@/lib/slowStochDefaults";
 import { buildFiringInfo, firingMatches, type FiringInfo, type FiringFilter } from "@/lib/screenFiring";
 import { fetchTickerSeries, fetchPairSeries, fetchMetricSeries, loadSlowStochSeries, loadSlowStochHourly, slowStochFiring, slowStochRunMetric, type SeriesData } from "@/lib/slowStochEngine";
 import { inputMetricOf, primeSignalMetric, metricHandoffSeries, closeOnlyBars } from "@/lib/signalSeries";
@@ -191,18 +192,18 @@ export default function SlowStochOptimizer() {
   const [basketSourceId, setBasketSourceId] = useState("");
   const [basketMode, setBasketMode] = useState("stocks");
   const { baskets } = useBaskets();
-  const [signalKind, setSignalKind] = useState<SignalKind>("kd_cross_in_zone");
-  const [gridSize, setGridSize] = useState<GridSize>("deep");
-  const [datePreset, setDatePreset] = useState("10y");
+  const [signalKind, setSignalKind] = useState<SignalKind>(SLOW_STOCH_DEFAULTS.signalKind);
+  const [gridSize, setGridSize] = useState<GridSize>(SLOW_STOCH_DEFAULTS.gridSize);
+  const [datePreset, setDatePreset] = useState(SLOW_STOCH_DEFAULTS.datePreset);
   const [dateRange, setDateRange] = useState(() => (createDateRange as any)());
-  const [returnMode, setReturnMode] = useState<ReturnMode>("threshold");
-  const [targetReturn, setTargetReturn] = useState(0.05);
-  const [bandMin, setBandMin] = useState(0.03);
-  const [bandMax, setBandMax] = useState(0.07);
-  const [minHold, setMinHold] = useState(1);
+  const [returnMode, setReturnMode] = useState<ReturnMode>(SLOW_STOCH_DEFAULTS.returnMode);
+  const [targetReturn, setTargetReturn] = useState(SLOW_STOCH_DEFAULTS.targetReturn);
+  const [bandMin, setBandMin] = useState(SLOW_STOCH_DEFAULTS.bandMin);
+  const [bandMax, setBandMax] = useState(SLOW_STOCH_DEFAULTS.bandMax);
+  const [minHold, setMinHold] = useState(SLOW_STOCH_DEFAULTS.minHold);
   const [running, setRunning] = useState(false);
   const [inputSelection, setInputSelection] = usePersistedState("slow-stoch-input-selection", defaultInputSelection);
-  const { frequency, setFrequency, frequencyUI } = useFrequency("slowstoch", "daily", running,
+  const { frequency, setFrequency, frequencyUI } = useFrequency("slowstoch", SLOW_STOCH_DEFAULTS.frequency, running,
     // Offer only what runs: pairs and a combined basket load daily bars with no resampling, so
     // they are daily-only; W/D and M/D ran on plain weekly / monthly bars (= W, M), so they are
     // not offered (docs/frequency-coverage-plan.md B10, B11).
@@ -210,12 +211,12 @@ export default function SlowStochOptimizer() {
       // Hourly bars (lib/hourlyBars) for single names on price — a metric has no hourly series.
       : inputMetricOf(inputSelection) ? ["daily", "weekly", "monthly"] : ["daily", "weekly", "monthly", "hourly"]);
   const hourlyRun = isHourlyFrequency(frequency);
-  const freqKey = frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
+  const freqKey = slowStochFreqKey(frequency);
   const [progress, setProgress] = useState({ current: 0, total: 0 });
   const [runningConfig, setRunningConfig] = useState<{ ticker: string; done: number; total: number } | null>(null);
   // "Stochastic (close-only)" on PRICE runs (docs/metric-expansion-partial-plan.md P5, decision 4:
   // opt-in, default off). Metric runs are always close-only (a metric has no intrabar high / low).
-  const [stochCloseOnly, setStochCloseOnly] = useState(false);
+  const [stochCloseOnly, setStochCloseOnly] = useState(SLOW_STOCH_DEFAULTS.closeOnly);
   const pickedMetric = inputMetricOf(inputSelection);
   const { results, setResults, persistResults, persistedSnapshot } = useRunResultsState<TickerStochResult>("slowstoch:results", (r) => slimOptimizerRows(r as any[], { maxConfigs: 24 }) as TickerStochResult[]);
   const rank = useUniverseRanking({ storageKey: "slowstoch:pairRanking", results, running, extract: stochRankEntries });

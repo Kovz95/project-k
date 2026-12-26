@@ -177,6 +177,108 @@ const roc: ResearchRun = async (spec) => {
   return { rows, asked: (spec.list as any[]).length };
 };
 
+// ── Slow Stochastic optimizer (/slow-stoch-optimizer), Optimize: lib/slowStochEngine loadSlowStochSeries +
+// lib/slowStochSweep runStochOptimizer, the page's own per-name load and sweep (one signal a run, on the quick,
+// standard or deep grid). spec: { list: metas, settings: SlowStochRunSettings without dateRange / variant, opts:
+// OptimizerOptions without its grid, gridSize, datePreset, top }. The page reads "now" on the best configuration.
+const slowStoch: ResearchRun = async (spec) => {
+  const [eng, sw, ds, fr, input, pv] = await Promise.all([
+    import("@/lib/slowStochEngine"), import("@/lib/slowStochSweep"), import("@/lib/dataService"), import("@/lib/forwardReturns"), import("@/lib/optimizerInputSeries"), import("@/lib/priceVariant"),
+  ]);
+  const globalDates = await ds.getDates();
+  const settings = { ...spec.settings, dateRange: fr.createDateRangeFromPreset(spec.datePreset), variant: pv.priceVariantOf(input.defaultInputSelection) };
+  const grid = (sw.STOCH_GRIDS as Record<string, unknown>)[spec.gridSize];
+  if (!grid) throw new Error(`no Slow Stochastic grid "${spec.gridSize}"`);
+  const opts = { ...spec.opts, grid };
+  const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
+  const rows = await boundedMap(spec.list as any[], async (meta) => {
+    const none = { ticker: meta.ticker, none: true };
+    const series = await eng.loadSlowStochSeries(meta, settings, { globalDates, basketObj: null });
+    if (!series) return none;
+    const r = await sw.runStochOptimizer(meta.ticker, meta.name ?? meta.ticker, series.closes, series.highs, series.lows, opts);
+    if (!r) return none;
+    const configs = ranked(r.configs as any[], r.bestConfigLabel);
+    return {
+      ticker: meta.ticker, swept: configs.length, bestScore: r.bestScore,
+      bars: series.closes.length, from: series.priceDates[0] ?? null, to: series.priceDates.at(-1) ?? null,
+      now: { config: r.bestConfigLabel, signal: r.currentSignal, k: six(r.currentSlowK), d: six(r.currentSlowD) },
+      configs: configs.slice(0, top).map((c) => ({
+        label: c.configLabel, config: c.params, best: c.bestCategory, score: c.bestScore, signals: c.totalSignals,
+        // A side is the buy signals or the sell signals: its category says which.
+        sides: (c.categories as any[]).map((k) => ({ ...sideOf(k), direction: k.category })),
+      })),
+    };
+  }, { concurrency: SWEEP_LANES });
+  return { rows, asked: (spec.list as any[]).length };
+};
+
+// ── TVA optimizer (/tva-optimizer), Optimize: lib/tvaEngine loadTvaWork + lib/tvaSweep runTvaSweep, the page's own
+// per-name load and sweep (the signal types switched on, over length, smoothing, multiplier and threshold). The
+// sweep keeps a name's six best configurations, so `top` is at most six. A name the page skips is skipped with the
+// page's reason. spec: { list: metas, settings: TvaRunSettings without dateRange / variant, enabledSignalTypes,
+// targetReturn, datePreset, top }.
+const tva: ResearchRun = async (spec) => {
+  const [eng, sw, fr, input, pv] = await Promise.all([
+    import("@/lib/tvaEngine"), import("@/lib/tvaSweep"), import("@/lib/forwardReturns"), import("@/lib/optimizerInputSeries"), import("@/lib/priceVariant"),
+  ]);
+  const settings = { ...spec.settings, dateRange: fr.createDateRangeFromPreset(spec.datePreset), variant: pv.priceVariantOf(input.defaultInputSelection) };
+  // As the page hands it over for names: empty, and the load fills it with the date axis.
+  const globalDates: string[] = [];
+  const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
+  const rows = await boundedMap(spec.list as any[], async (meta) => {
+    const work = await eng.loadTvaWork(meta, settings, { globalDates, combinedBasketDef: null });
+    if ("skip" in work) return { ticker: meta.ticker, none: true, why: work.skip };
+    const { freq, workPrices, workVolumes, dailyPrices, workDates, weeklyResult, weeklyResampled } = work;
+    const sweep = await sw.runTvaSweep({ workPrices, workVolumes, dailyPrices, weeklyResult, weeklyResampled, frequency: settings.frequency, freq, enabledSignalTypes: spec.enabledSignalTypes, targetReturn: spec.targetReturn });
+    if (!sweep) return { ticker: meta.ticker, none: true, why: "no signals met thresholds" };
+    return {
+      ticker: meta.ticker, swept: new Set(((sweep.rankEntries ?? []) as any[]).map((e) => e.label)).size, bestScore: sweep.bestScore,
+      bars: workPrices.length, from: workDates[0] ?? null, to: workDates.at(-1) ?? null,
+      now: { config: sweep.bestConfigLabel, signal: sw.formatOsSignal(sweep.currentOs), os: six(sweep.currentOs), bull: six(sweep.currentBullP), bear: six(sweep.currentBearP) },
+      configs: (sweep.topConfigs as any[]).slice(0, top).map((c) => ({
+        label: c.configLabel, config: { length: c.length, smo: c.smo, mult: c.mult, threshold: c.threshold, signalType: c.signalType }, best: c.bestDirection, score: c.bestScore,
+        // A direction is a side: long signals are read as buys, short ones as sells (the page's own reading).
+        sides: (c.directions as any[]).map((d) => ({ ...sideOf({ category: d.direction, label: d.direction, summary: d.summary, composite: d.composite }), direction: d.direction === "long" ? "buy" : "sell" })),
+      })),
+    };
+  }, { concurrency: SWEEP_LANES });
+  return { rows, asked: (spec.list as any[]).length };
+};
+
+// ── Dual MA optimizer (/dual-ma-optimizer), Optimize: lib/dualMaEngine runDualMaItem + lib/dualMaSweep
+// runDualMaSweep, the page's own per-name run and grid search: a trade-level backtest of each configuration, the
+// best by Sharpe. The page reads every bar since 2000 (it has no date range). spec: { list: metas, settings:
+// DualMaOptimizeSettings without dateRange / inputSelection, gridSize, top }.
+// "Now" is the page's Screen reading of the best configuration (dualMaScreenRow on loadDualMaSeries): its open
+// position and last entry. It is given only where that reading's backtest is the grid search's own.
+const dualMa: ResearchRun = async (spec) => {
+  const [eng, sw, input] = await Promise.all([import("@/lib/dualMaEngine"), import("@/lib/dualMaSweep"), import("@/lib/optimizerInputSeries")]);
+  const gridCfg = (sw.GRID_CONFIGS as Record<string, any>)[spec.gridSize];
+  if (!gridCfg) throw new Error(`no Dual MA grid "${spec.gridSize}"`);
+  const settings = { ...spec.settings, dateRange: input.createDateRange(), inputSelection: input.defaultInputSelection };
+  const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
+  const bpy = sw.barsPerYearFor(settings.frequency);
+  const same = (a: number, b: number) => a === b || (Number.isNaN(a) && Number.isNaN(b));
+  const rows = await boundedMap(spec.list as any[], async (meta) => {
+    const slot = await eng.runDualMaItem(meta, settings, { dates: [], basketObj: null, gridCfg, sweep: (p, cfg, k, b, trade) => sw.runDualMaSweep(p, cfg, k, b, trade) });
+    if (!slot) return { ticker: meta.ticker, none: true };
+    const series = await eng.loadDualMaSeries(meta.ticker, settings);
+    const best = slot.topK[0];
+    const read = series ? eng.dualMaScreenRow(series, best.params, bpy) : null;
+    const agrees = !!read && same(read.stats.sharpe, best.stats.sharpe) && read.stats.nTrades === best.stats.nTrades && same(read.stats.totalReturn, best.stats.totalReturn);
+    return {
+      ticker: slot.ticker, grid: sw.countGridCombos(gridCfg), kept: slot.topK.length,
+      bars: series?.prices.length ?? null, from: series?.dates[0] ?? null, to: series?.dates.at(-1) ?? null,
+      now: agrees ? { config: sw.paramsLabel(best.params), position: read!.inPosition, lastEntry: read!.lastEntry } : null,
+      configs: slot.topK.slice(0, top).map((c) => {
+        const { maOpts: _m, ...params } = c.params;
+        return { label: sw.paramsLabel(c.params), config: params, stats: Object.fromEntries(Object.entries(c.stats).map(([k, v]) => [k, v === Infinity ? "inf" : six(v)])) };
+      }),
+    };
+  }, { concurrency: SWEEP_LANES });
+  return { rows, asked: (spec.list as any[]).length };
+};
+
 // ── A saved chart's state (Charts › My Charts): lib/savedChart buildSavedChart, which lays out the panes as a view
 // does, reads each indicator by Open in Charts' rule and puts it on the price pane by the hand-off's apply. Not a
 // backtest: it is here because those are the page's own modules, and this is the thread that runs them. Nothing is
@@ -189,5 +291,8 @@ export const RESEARCH: Record<string, ResearchRun> = {
   "research-rsi-regime": rsiRegime,
   "research-oscillators": oscillators,
   "research-roc": roc,
+  "research-slow-stoch": slowStoch,
+  "research-tva": tva,
+  "research-dual-ma": dualMa,
   "research-chart-state": chartState,
 };

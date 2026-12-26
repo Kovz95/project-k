@@ -30,7 +30,9 @@ const series: Record<string, number[]> = { AAA: walk(), BBB: walk(), NEW: walk(1
 series.T1 = walk();
 series.T2 = series.T1.slice();
 series.SOLO = walk();
-const SUBSECTOR: Record<string, string> = { AAA: "Office", BBB: "Office", T1: "Twins", T2: "Twins", SOLO: "Alone", NEW: "New" };
+// NOVOL trades without volume (a volume-driven page skips it and says why).
+series.NOVOL = walk();
+const SUBSECTOR: Record<string, string> = { AAA: "Office", BBB: "Office", T1: "Twins", T2: "Twins", SOLO: "Alone", NEW: "New", NOVOL: "Quiet" };
 const asked: string[] = [];
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json" } });
 g.fetch = async (u: any) => {
@@ -44,7 +46,7 @@ g.fetch = async (u: any) => {
   const t = /^\/api\/ticker\/([A-Z0-9]+)$/.exec(p)?.[1];
   if (t && series[t]) {
     const c = series[t];
-    return json({ dates: axis.slice(-c.length), metrics: { close: c, Close: c, Open: c, High: c.map((v) => v * 1.01), Low: c.map((v) => v * 0.99), Volume: c.map(() => 1e6) } });
+    return json({ dates: axis.slice(-c.length), metrics: { close: c, Close: c, Open: c, High: c.map((v) => v * 1.01), Low: c.map((v) => v * 0.99), Volume: c.map((v, k) => (t === "NOVOL" ? 0 : Math.round(1e6 * (1 + 0.6 * Math.sin(k / 9) + 0.3 * Math.sin(v))))) } });
   }
   return json({ error: "not stubbed" }, 404);
 };
@@ -433,4 +435,180 @@ test("research-roc: each signal type sweeps its own grid, and what was asked cha
     assert.ok(sides.length > 0, `${frequency}: signals to read`);
     for (const s of sides) for (const h of FORWARD_HORIZONS) assert.ok(Math.abs(s.summary.avgReturn[h.label] ?? 0) < 1e-9, `${frequency} ${s.side} ${h.label}`);
   }
+});
+
+// ── Slow Stochastic (server/alerts/research.ts "research-slow-stoch"; the page's own load and sweep modules) ──
+import { SLOW_STOCH_DEFAULTS as SD, SLOW_STOCH_GRID_SIZES, SLOW_STOCH_SIGNAL_KINDS, slowStochFreqKey } from "@/lib/slowStochDefaults";
+import { STOCH_GRIDS as SLOW_GRIDS, countCombos } from "@/lib/slowStochSweep";
+
+/** What research_optimize sends for Slow Stochastic: the page's defaults with what was asked. */
+const slowSpec = (over: { settings?: Record<string, unknown>; opts?: Record<string, unknown>; gridSize?: string } = {}) => ({
+  settings: { mode: "basket", frequency: SD.frequency as string, freqKey: slowStochFreqKey(SD.frequency), pairTickerA: "", pairTickerB: "", ...over.settings },
+  opts: { kind: SD.signalKind as string, targetReturn: SD.targetReturn, returnMode: SD.returnMode, bandMin: SD.bandMin, bandMax: SD.bandMax, minHold: SD.minHold, ...over.opts },
+  gridSize: over.gridSize ?? SD.gridSize,
+});
+
+test("the Slow Stochastic page reads its settings from the module a run elsewhere reads, and its run is the load and sweep modules", () => {
+  const page = fs.readFileSync("client/src/pages/SlowStochOptimizer.tsx", "utf8");
+  for (const from of ["useState<SignalKind>(SLOW_STOCH_DEFAULTS.signalKind)", "useState<GridSize>(SLOW_STOCH_DEFAULTS.gridSize)", "useState(SLOW_STOCH_DEFAULTS.datePreset)", "useState(SLOW_STOCH_DEFAULTS.targetReturn)", "useState(SLOW_STOCH_DEFAULTS.minHold)", "useState(SLOW_STOCH_DEFAULTS.closeOnly)", 'useFrequency("slowstoch", SLOW_STOCH_DEFAULTS.frequency', "slowStochFreqKey(frequency)"]) assert.ok(page.includes(from), from);
+  assert.match(page, /const series: SeriesData \| null = await loadSlowStochSeries\(item, \{/);
+  assert.match(page, /\(\) => runStochOptimizer\(item\.ticker, item\.name \?\? item\.ticker, s\.closes, s\.highs, s\.lows, itemOpts,/);
+  assert.match(page, /const opts: OptimizerOptions = \{ kind: screen\?\.kind \?\? signalKind, grid: screenGrid \?\? STOCH_GRIDS\[gridSize\], targetReturn, returnMode, bandMin, bandMax, minHold,/);
+  assert.deepEqual([[...SLOW_STOCH_SIGNAL_KINDS], [...SLOW_STOCH_GRID_SIZES].sort(), SD.signalKind, SD.gridSize, SD.minHold], [["kd_cross", "k_threshold", "kd_cross_in_zone"], Object.keys(SLOW_GRIDS).sort(), "kd_cross_in_zone", "deep", 1]);
+});
+
+test("research-slow-stoch: the page's sweep for each name, its grid, both sides, %K and %D today", async () => {
+  const runS = (await import("../server/alerts/research")).RESEARCH["research-slow-stoch"] as (spec: any) => Promise<any>;
+  const list = [{ ticker: "AAA", name: "Alpha" }, { ticker: "NEW", name: "Newly listed" }, { ticker: "GONE", name: "No prices" }, { ticker: "BBB", name: "Beta" }];
+  const out = await runS({ ...slowSpec(), list, datePreset: "10y", top: 2 });
+  assert.deepEqual([out.asked, out.rows.map((r: any) => [r.ticker, !!r.none])], [4, [["AAA", false], ["NEW", true], ["GONE", true], ["BBB", false]]]);
+  const a = out.rows[0];
+  assert.equal(a.swept, countCombos(SLOW_GRIDS.deep, "kd_cross_in_zone"), "the deep grid, every configuration");
+  assert.equal(a.swept, 720);
+  assert.ok(a.bars > 2590 && a.bars < 2625 && a.to === axis.at(-1), `ten years of daily bars (${a.bars})`);
+  assert.ok(a.now.k >= 0 && a.now.k <= 100 && a.now.d >= 0 && a.now.d <= 100 && typeof a.now.signal === "string", "%K, %D and the reading today");
+  assert.equal(a.now.config, a.configs[0].label, "read on the name's best configuration, which is listed first");
+  assert.ok(a.configs.length === 2 && a.configs[0].score >= a.configs[1].score && a.configs[0].score === a.bestScore);
+  for (const c of a.configs) {
+    assert.match(c.label, /^KD Zone\(\d+,\d+,\d+\) OB\d+\/OS\d+$/);
+    assert.deepEqual(c.sides.map((x: any) => [x.side, x.direction, x.label]), [["buy", "buy", "Buy Signal"], ["sell", "sell", "Sell Signal"]]);
+    assert.ok(c.signals >= c.sides.reduce((n: number, x: any) => n + x.signals, 0), "every signal found; a side counts the ones a minimum hold keeps");
+    for (const x of c.sides) { assert.ok(x.summary.count === x.signals && x.profiles === undefined); if (x.signals) for (const h of FORWARD_HORIZONS) assert.ok(x.summary.hitRate[h.label] >= 0 && x.summary.hitRate[h.label] <= 1); }
+  }
+  assert.ok(JSON.stringify(out).length < 12_000, "small enough to read");
+  // What was asked changes the run: each signal on each grid sweeps that grid, weekly bars, a minimum hold, closes only.
+  const one = async (over: Parameters<typeof slowSpec>[0], preset = "10y") => (await runS({ ...slowSpec(over), list: list.slice(0, 1), datePreset: preset, top: 800 })).rows[0];
+  const count = (r: any) => r.configs.reduce((n: number, c: any) => n + c.sides.reduce((m: number, x: any) => m + x.signals, 0), 0);
+  for (const kind of SLOW_STOCH_SIGNAL_KINDS) for (const gridSize of SLOW_STOCH_GRID_SIZES) {
+    const r = await one({ opts: { kind }, gridSize });
+    assert.equal(r.swept, countCombos(SLOW_GRIDS[gridSize], kind), `${kind} on ${gridSize}`);
+    assert.equal(r.now.config, r.configs[0].label, `${kind} on ${gridSize}: the best first`);
+  }
+  const base = await one({ gridSize: "standard" });
+  const wk = await one({ gridSize: "standard", settings: { frequency: "weekly", freqKey: "weekly" } });
+  assert.ok(wk.bars > 500 && wk.bars < 530 && count(wk) < count(base), `weekly bars (${wk.bars}), fewer signals`);
+  assert.ok(count(await one({ gridSize: "standard", opts: { minHold: 30 } })) < count(base), "a minimum hold skips signals inside it");
+  assert.notEqual(count(await one({ gridSize: "standard", settings: { closeOnly: true } })), count(base), "on closes alone the Stochastic reads other bars");
+  assert.ok((await one({ gridSize: "quick" }, "all")).bars > base.bars, "all = the whole history");
+  await assert.rejects(() => runS({ ...slowSpec({ gridSize: "huge" }), list, datePreset: "10y", top: 1 }), /no Slow Stochastic grid "huge"/);
+});
+
+// ── TVA (server/alerts/research.ts "research-tva"; the page's own load and sweep modules) ──
+import { TVA_DEFAULTS as TD, TVA_FREQS, TVA_SIGNAL_KEYS, tvaEnabledSignalTypes, tvaResample } from "@/lib/tvaDefaults";
+import { SIGNAL_TYPES as TVA_TYPES, LENGTH_OPTIONS, SMO_OPTIONS, MULT_OPTIONS, THRESHOLD_OPTIONS, TOP_N, MIN_SIGNALS } from "@/lib/tvaSweep";
+
+const tvaSpec = (over: { settings?: Record<string, unknown>; enabledSignalTypes?: string[]; targetReturn?: number } = {}) => ({
+  settings: { runMode: "basket", resampleMode: tvaResample(TD.frequency), frequency: TD.frequency as string, pairTickerA: "", pairTickerB: "", ...over.settings },
+  enabledSignalTypes: over.enabledSignalTypes ?? tvaEnabledSignalTypes(TD), targetReturn: over.targetReturn ?? TD.targetReturn,
+});
+
+test("the TVA page reads its settings from the module a run elsewhere reads, and its run is the load and sweep modules", () => {
+  const page = fs.readFileSync("client/src/pages/TVAOptimizer.tsx", "utf8");
+  for (const from of ["useState(TVA_DEFAULTS.includeRegime)", "useState(TVA_DEFAULTS.includeThreshold)", "useState(TVA_DEFAULTS.includeDivergence)", "useState(TVA_DEFAULTS.targetReturn)", "useState(TVA_DEFAULTS.datePreset)", 'useFrequency("tva", TVA_DEFAULTS.frequency, running, TVA_FREQS)', "tvaResample(frequency)", "tvaEnabledSignalTypes({ includeRegime, includeThreshold, includeDivergence })"]) assert.ok(page.includes(from), from);
+  assert.ok(!page.includes("const TVA_FREQS"), "the page keeps no list of its own");
+  assert.match(page, /const work = await loadTvaWork\(entry, \{/);
+  assert.match(page, /\(\) => runTvaSweep\(payload\),/);
+  assert.deepEqual([[...TVA_SIGNAL_KEYS], tvaEnabledSignalTypes(TD), tvaEnabledSignalTypes({ includeRegime: false, includeThreshold: true, includeDivergence: false }), [...TVA_FREQS]],
+    [TVA_TYPES.map((t) => t.key), ["regime", "threshold_cross", "divergence"], ["threshold_cross"], ["daily", "weekly", "monthly"]]);
+});
+
+test("research-tva: the page's sweep for each name, its six best, long and short sides, and why a name is skipped", async () => {
+  const runT = (await import("../server/alerts/research")).RESEARCH["research-tva"] as (spec: any) => Promise<any>;
+  const list = [{ ticker: "AAA", name: "Alpha" }, { ticker: "NEW", name: "Newly listed" }, { ticker: "NOVOL", name: "No volume" }, { ticker: "BBB", name: "Beta" }];
+  const out = await runT({ ...tvaSpec(), list, datePreset: "10y", top: 20 });
+  assert.deepEqual(out.rows.map((r: any) => [r.ticker, r.why ?? null]), [["AAA", null], ["NEW", "insufficient history"], ["NOVOL", "no volume (workbook or alert price store)"], ["BBB", null]], "a skipped name carries the page's own reason");
+  const a = out.rows[0];
+  const grid = LENGTH_OPTIONS.length * SMO_OPTIONS.length * MULT_OPTIONS.length;
+  assert.ok(a.swept > 0 && a.swept <= grid * (2 + THRESHOLD_OPTIONS.length), `the configurations with ${MIN_SIGNALS} signals on a side (${a.swept})`);
+  assert.ok(a.bars > 2590 && a.bars < 2625 && a.to === axis.at(-1));
+  assert.ok(a.configs.length > 0 && a.configs.length <= TOP_N, `the sweep keeps ${TOP_N}`);
+  assert.equal(a.now.config, a.configs[0].label);
+  assert.ok(Number.isFinite(a.now.os) && Number.isFinite(a.now.bull) && Number.isFinite(a.now.bear));
+  assert.equal(a.now.signal, a.now.os > 0 ? "BULL" : a.now.os < 0 ? "BEAR" : "FLAT");
+  // The reading is the oscillator's sign on the best configuration: the module's own detection on the page's load says the same.
+  const [tvaEng, tvaSw, fr2, ois2] = await Promise.all([import("@/lib/tvaEngine"), import("@/lib/tvaSweep"), import("@/lib/forwardReturns"), import("@/lib/optimizerInputSeries")]);
+  const work = await tvaEng.loadTvaWork({ ticker: "AAA", name: "Alpha" }, { ...tvaSpec().settings, dateRange: fr2.createDateRangeFromPreset("10y"), variant: null } as any, { globalDates: [], combinedBasketDef: null });
+  assert.ok(!("skip" in work) && ois2.defaultInputSelection.kind === "close");
+  const direct = tvaSw.detectTvaSignals((work as any).workPrices, (work as any).workVolumes, a.configs[0].config);
+  assert.deepEqual([a.now.os, a.now.bull, a.now.bear], [direct.currentOs, direct.currentBullP, direct.currentBearP].map((v) => +v.toPrecision(6)));
+  const t1 = (await runT({ ...tvaSpec(), list: [{ ticker: "T1", name: "Twin" }], datePreset: "10y", top: 1 })).rows[0];
+  assert.deepEqual([a.now.signal, t1.now.signal, t1.now.os < 0, t1.now.bull > 0], ["BULL", "BEAR", true, true], "read off the oscillator, not the bull pressure");
+  for (let k = 1; k < a.configs.length; k++) assert.ok(a.configs[k - 1].score >= a.configs[k].score, "best first");
+  for (const c of a.configs) {
+    assert.ok(TVA_TYPES.some((t) => c.label.startsWith(`${t.label} · L=`)), c.label);
+    assert.ok(c.sides.length >= 1 && c.sides.length <= 2);
+    for (const x of c.sides) {
+      assert.deepEqual([x.direction, x.label], [x.side === "long" ? "buy" : "sell", x.side]);
+      assert.ok(x.signals >= MIN_SIGNALS && x.summary.count === x.signals && x.profiles === undefined);
+    }
+  }
+  assert.ok(JSON.stringify(out).length < 30_000);
+  // One signal type, weekly bars, a harder target.
+  const one = async (over: Parameters<typeof tvaSpec>[0], preset = "10y") => (await runT({ ...tvaSpec(over), list: list.slice(0, 1), datePreset: preset, top: 6 })).rows[0];
+  const regime = await one({ enabledSignalTypes: ["regime"] });
+  assert.ok(regime.swept <= grid && regime.configs.every((c: any) => c.label.startsWith("Regime Flip · ") && c.config.signalType === "regime"));
+  const thr = await one({ enabledSignalTypes: ["threshold_cross"] });
+  assert.ok(thr.configs.every((c: any) => c.label.startsWith("Threshold Cross · ") && THRESHOLD_OPTIONS.includes(c.config.threshold)));
+  const wk = await one({ settings: { frequency: "weekly", resampleMode: "weekly" } });
+  assert.ok(wk.bars > 500 && wk.bars < 530, `weekly bars (${wk.bars})`);
+  const reached = (r: any) => r.configs.reduce((n: number, c: any) => n + c.sides.reduce((m: number, x: any) => m + (x.summary.hitRate["6M"] ?? 0), 0), 0);
+  assert.ok(reached(await one({ enabledSignalTypes: ["regime"], targetReturn: 0.5 })) < reached(regime), "fewer signals reach 50% than 5%");
+  assert.ok((await one({}, "all")).bars > a.bars, "all = the whole history");
+});
+
+// ── Dual MA (server/alerts/research.ts "research-dual-ma"; lib/dualMaEngine runDualMaItem, moved out of the page) ──
+import { DUAL_MA_DEFAULT_CFG as DC, DUAL_MA_FREQS, DUAL_MA_FREQUENCY, DUAL_MA_GRID_SIZES } from "@/lib/dualMaDefaults";
+import { GRID_CONFIGS as DUAL_GRIDS, barsPerYearFor, countGridCombos, paramsLabel, runBacktest } from "@/lib/dualMaSweep";
+
+const dualSpec = (over: { settings?: Record<string, unknown>; gridSize?: string } = {}) => ({
+  settings: { mode: "basket", pairTickerA: "", pairTickerB: "", frequency: DUAL_MA_FREQUENCY as string, topK: DC.topK, ...over.settings }, gridSize: over.gridSize ?? DC.gridSize,
+});
+
+test("the Dual MA page reads its configuration and its per-name run from the modules a run elsewhere reads", () => {
+  const page = fs.readFileSync("client/src/pages/DualMAOptimizer.tsx", "utf8");
+  assert.match(page, /const DEFAULT_CFG = DUAL_MA_DEFAULT_CFG;/);
+  assert.match(page, /const row = await runDualMaItem\(tickerList\[i\], runSettings, \{/, "the page's Optimize run is the module's");
+  assert.match(page, /\(\) => runDualMaSweep\(s, cfg, k, bpy, trade\),/, "on the page's own worker pool, with the module's search as its fallback");
+  const optimize = page.slice(page.indexOf("const handleRun = useCallback"), page.indexOf("useOptimizerRunAll(handleRun)"));
+  for (const gone of ["getYahooPairsRatio(", "loadSignalSeries(", "getWorkbookSeries(", "fetchTickerOHLCV", "resampleWeekly(", "barsPerYearFor("]) assert.ok(!optimize.includes(gone), gone);
+  for (const from of ['useFrequency("dualma", DUAL_MA_FREQUENCY', '? ["daily"] : DUAL_MA_FREQS);']) assert.ok(page.includes(from), from);
+  assert.deepEqual([[...DUAL_MA_GRID_SIZES].sort(), DC.gridSize, DC.topK, [...DUAL_MA_FREQS]], [Object.keys(DUAL_GRIDS).sort(), "quick", 10, ["daily", "weekly", "monthly"]]);
+});
+
+test("research-dual-ma: the page's grid search for each name, its best by Sharpe, and the best one's position today", async () => {
+  const runD = (await import("../server/alerts/research")).RESEARCH["research-dual-ma"] as (spec: any) => Promise<any>;
+  const [eng, ois] = await Promise.all([import("@/lib/dualMaEngine"), import("@/lib/optimizerInputSeries")]);
+  const list = [{ ticker: "AAA", name: "Alpha" }, { ticker: "NEW", name: "Newly listed" }, { ticker: "GONE", name: "No prices" }];
+  const out = await runD({ ...dualSpec(), list, top: 3 });
+  assert.deepEqual([out.asked, out.rows.map((r: any) => [r.ticker, !!r.none])], [3, [["AAA", false], ["NEW", false], ["GONE", true]]], "the page takes a name with 50 bars");
+  const a = out.rows[0];
+  assert.deepEqual([a.grid, a.kept, a.configs.length], [countGridCombos(DUAL_GRIDS.quick), DC.topK, 3]);
+  assert.ok(a.bars === series.AAA.length && a.from === axis[0] && a.to === axis.at(-1), "every bar there is: the page has no date range");
+  for (let k = 1; k < a.configs.length; k++) assert.ok(a.configs[k - 1].stats.sharpe >= a.configs[k].stats.sharpe, "best Sharpe first");
+  // Each configuration's numbers are the backtest's own, on the series the page's Screen loads for the name.
+  const s = (await eng.loadDualMaSeries("AAA", { inputSelection: ois.defaultInputSelection, dateRange: ois.createDateRange(), frequency: "daily" }))!;
+  const six = (v: number) => +v.toPrecision(6);
+  for (const c of a.configs) {
+    assert.equal(c.label, paramsLabel(c.config));
+    assert.equal(c.config.maOpts, undefined);
+    const direct = runBacktest(s.prices, c.config, barsPerYearFor("daily"));
+    assert.deepEqual(c.stats, Object.fromEntries(Object.entries(direct.stats).map(([k, v]) => [k, v === Infinity ? "inf" : Number.isFinite(v) ? six(v as number) : null])), c.label);
+    assert.ok(c.stats.nTrades > 0 && c.stats.hitRate >= 0 && c.stats.hitRate <= 1 && c.stats.maxDD <= 0 && c.stats.timeInMarket > 0 && c.stats.timeInMarket <= 1);
+  }
+  // Now: the best configuration's open position and last entry, as the page's Screen reads them.
+  const best = runBacktest(s.prices, a.configs[0].config, barsPerYearFor("daily"));
+  const pos = best.position[s.prices.length - 1];
+  const last = best.trades.at(-1)!;
+  assert.deepEqual(a.now, { config: a.configs[0].label, position: pos === 1 ? "long" : pos === -1 ? "short" : null, lastEntry: { side: last.side, date: s.dates[last.entryIdx], barsAgo: s.prices.length - 1 - last.entryIdx } });
+  assert.ok(JSON.stringify(out).length < 12_000);
+  // The grids, weekly and monthly bars, and a name too short for monthly bars.
+  const one = async (over: Parameters<typeof dualSpec>[0], ticker = "AAA") => (await runD({ ...dualSpec(over), list: [{ ticker, name: ticker }], top: 1 })).rows[0];
+  const std = await one({ gridSize: "standard" });
+  assert.equal(std.grid, countGridCombos(DUAL_GRIDS.standard));
+  assert.ok(std.configs[0].stats.sharpe >= a.configs[0].stats.sharpe, "a wider grid's best is at least the narrower one's");
+  const wk = await one({ settings: { frequency: "weekly" } });
+  assert.ok(wk.bars > 660 && wk.bars < 700 && wk.now, `weekly bars over the whole history (${wk.bars})`);
+  assert.ok((await one({ settings: { frequency: "monthly" } })).bars > 150);
+  assert.equal((await one({ settings: { frequency: "monthly" } }, "NEW")).none, true, "under 24 monthly bars");
+  await assert.rejects(() => runD({ ...dualSpec({ gridSize: "huge" }), list, top: 1 }), /no Dual MA grid "huge"/);
 });
