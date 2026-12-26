@@ -25,6 +25,7 @@ import { ZSCORE_DEFAULTS } from "../client/src/lib/zscoreDefaults";
 import { MOMENTUM_DEFAULTS } from "../client/src/lib/momentumDefaults";
 import { COMBO_DEFAULTS } from "../client/src/lib/comboDefaults";
 import { MA_SLOPE_DEFAULTS, MA_SLOPE_DET_DEFAULTS } from "../client/src/lib/maSlopeDefaults";
+import { RANGE_DEFAULTS } from "../client/src/lib/rangeDefaults";
 import { OPTIMIZE } from "../server/mcp/researchTools";
 import { FORWARD_HORIZONS } from "../client/src/lib/forwardReturns";
 import http from "node:http";
@@ -4091,6 +4092,69 @@ test("research_optimize, MA Slope: the page's own deep-dive settings, an event s
   await c.close();
 });
 
+test("research_optimize, Range: the page's own single-run settings, its long and short ranges, the walk-forward's unseen part", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "research_optimize", arguments: optimizeArgs("range", args) }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
+  const band = (over: Record<string, unknown> = {}) => ({ parts: ["RSI(14) ≤ 31.2  (Q1/5)", "Px vs SMA(200) ≥ 12.0%  (Q5/5)"], hits: 94, winRate: 0.712766, meanReturn: 0.0451172, medianReturn: 0.0373581, lift: 0.0329793, tStat: 3.3012, lastDate: "2025-04-23", currentlyIn: true, ...over });
+  const features = ["RSI(14)", "ROC(20)", "Stoch %K(14,3)", "EMA(50) slope(5)", "Px vs SMA(200)", "SMA(50) / SMA(200) spread"];
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 600, data: { asked: 2, rows: [
+    { ticker: "AAA", bars: 3393, from: "2013-12-25", to: "2026-12-24", features, swept: 375, baselineMean: 0.0121379, baselineN: 3120, walkForward: false, longsFound: 100, shortsFound: 120,
+      longs: [band()], shorts: [band({ parts: ["ROC(20) ≥ 6.2%  (Q5/5)", "EMA(50) slope(5) ≤ -1.6%  (Q1/5)"], hits: 48, winRate: 0.25, meanReturn: -0.0408, medianReturn: -0.0312, lift: -0.0529379, tStat: -4.1, lastDate: "2026-03-05", currentlyIn: false })] },
+    { ticker: "GLOB", none: true, why: "Insufficient history for GLOB (need ≥252 daily bars)." },
+  ] } };
+  const got = (await call({ tickers: ["aaa", "GLOB"], top: 1 })).data;
+  const D = RANGE_DEFAULTS;
+  const post = site.tryPosts[0] as Post;
+  assert.deepEqual([post.screenId, post.spec.top, post.spec.datePreset], ["research-range", 1, undefined]);
+  assert.deepEqual(post.spec.settings, { freqMode: "daily", horizonDays: D.horizonDays, bins: D.bins, comboSize: D.comboSize, minHits: D.minHits, minLiftPct: D.minLiftPct, walkForwardEnabled: D.walkForwardEnabled, trainPct: D.trainPct });
+  // The settings a run is sent are the page's single-run settings, less what the worker adds on its own thread.
+  const body = /export interface RangeSingleSettings \{([\s\S]+?)\n\}/.exec(fs.readFileSync("client/src/lib/rangeEngine.ts", "utf8"))![1];
+  const fields = [...body.matchAll(/(\w+): /g)].map((m) => m[1]).sort();
+  assert.deepEqual(Object.keys(post.spec.settings).sort(), fields.filter((f) => f !== "inputSelection" && f !== "activeIndicators"));
+  const pageRun = /const run = await rangeSingleRun\(selectedTicker, \{([^}]+)\}/.exec(fs.readFileSync("client/src/pages/RangeOptimizer.tsx", "utf8"))![1].split(",").map((x) => x.trim()).filter(Boolean).sort();
+  assert.deepEqual(pageRun, fields, "the page hands its run the same fields");
+  const worker = fs.readFileSync("server/alerts/research.ts", "utf8");
+  assert.match(worker, /const settings = \{ \.\.\.spec\.settings, inputSelection: input\.DEFAULT_INPUT_SELECTION, activeIndicators \};/, "the worker adds the page's opening input and indicators");
+  assert.deepEqual(got, {
+    asked: { page: "range", names: 2, frequency: "daily", combo_size: 2, bins: 5, horizon_bars: 21, min_hits: 30, min_lift_pct: 1.5, walk_forward: false },
+    data_to: "2026-12-24", seconds: 1,
+    rows: [{
+      ticker: "AAA", bars: 3393, from: "2013-12-25", to: "2026-12-24", configurations_swept: 375, indicators: features,
+      every_bar: { bars: 3120, mean_return_pct: 1.21 }, long_ranges_found: 100, short_ranges_found: 120,
+      long: [{ range: ["RSI(14) ≤ 31.2  (Q1/5)", "Px vs SMA(200) ≥ 12.0%  (Q5/5)"], bars_in_it: 94, mean_return_pct: 4.51, median_return_pct: 3.74, went_up_pct: 71.3, lift_points: 3.3, t: 3.3, last_in_it: "2025-04-23", in_it_now: true }],
+      short: [{ range: ["ROC(20) ≥ 6.2%  (Q5/5)", "EMA(50) slope(5) ≤ -1.6%  (Q1/5)"], bars_in_it: 48, mean_return_pct: -4.08, median_return_pct: -3.12, went_up_pct: 25, lift_points: -5.29, t: -4.1, last_in_it: "2026-03-05", in_it_now: false }],
+    }],
+    skipped: [{ ticker: "GLOB", why: "Insufficient history for GLOB (need ≥252 daily bars)." }],
+    caution: "the strongest of many ranges on one name's own past, found after the fact: without walk_forward nothing here was tested on bars it didn't see, and a range's bars are often consecutive days whose returns overlap, so its t overstates",
+  });
+  // Walk-forward: each range read again on the bars it wasn't found on, beside every bar's mean there.
+  site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 600, data: { asked: 1, rows: [{ ticker: "AAA", bars: 3393, from: "2013-12-25", to: "2026-12-24", features, swept: 375, baselineMean: 0.0121379, baselineN: 1800, walkForward: true, oosBaselineMean: 0.0084, oosBaselineN: 1320,
+    longsFound: 1, shortsFound: 0, longs: [band({ oosHits: 40, oosMean: 0.0201, oosLift: 0.0117, oosWinRate: 0.6 })], shorts: [] }] } };
+  const wf = (await call({ list: "My Office", walk_forward: true, train_pct: 60, combo_size: 3, bins: 10, horizon_bars: 63, min_hits: 50, min_lift_pct: 3, frequency: "weekly", top: 5 })).data;
+  const p2 = site.tryPosts[0] as Post;
+  assert.deepEqual([p2.spec.settings, p2.spec.top], [{ freqMode: "weekly", horizonDays: 63, bins: 10, comboSize: 3, minHits: 50, minLiftPct: 3, walkForwardEnabled: true, trainPct: 60 }, 5]);
+  assert.deepEqual([wf.asked.train_pct, wf.rows[0].every_bar, wf.rows[0].long[0].unseen], [60, { bars: 1800, mean_return_pct: 1.21, unseen_bars: 1320, unseen_mean_return_pct: 0.84 }, { bars_in_it: 40, mean_return_pct: 2.01, lift_points: 1.17, went_up_pct: 60 }]);
+  // What the page doesn't have isn't taken, and a choice it doesn't offer is refused before anything runs.
+  const before = site.tryPosts.length;
+  for (const [bad, why] of [
+    [{ period: "5y" }, /range takes no period: the page has no date range/], [{ target_return_pct: 5 }, /range takes no target return: a range's return at the horizon/],
+    [{ bins: 7 }, /range's settings: bins: one of 3, 4, 5, 10/], [{ combo_size: 4 }, /range's settings: combo_size: one of 2, 3/], [{ horizon_bars: 30 }, /range's settings: horizon_bars: one of 5, 10, 21, 42, 63, 126/],
+    [{ min_hits: 2 }, /range's settings: min_hits: /], [{ indicators: "rsi" }, /range's settings: no setting "indicators"/],
+  ] as const) assert.match((await call({ tickers: ["AAA"], ...bad })).error!, why);
+  assert.equal(site.tryPosts.length, before, "nothing reached the worker");
+  site.tryOutcome = { ok: true, ms: 1, hits: [] };
+  await c.close();
+});
+
 test("research_pages: the hub's pages and verbs from the coverage list, and a page's settings from its own schema", async () => {
   const cookie = await login();
   const { tokens } = await connect(cookie);
@@ -4113,7 +4177,7 @@ test("research_pages: the hub's pages and verbs from the coverage list, and a pa
   assert.deepEqual(all.optimize_runs_on, runs);
   assert.deepEqual(Object.entries(coverage.research).filter(([, p]) => p.optimize?.is === "tool" && p.optimize.tools.includes("research_optimize")).map(([key]) => key).sort(), [...runs].sort());
   const byPage = new Map((all.pages as Record<string, any>[]).map((p) => [p.page, p]));
-  assert.deepEqual([byPage.get("roc").optimize, byPage.get("range").optimize, byPage.get("trendtemplate").screen], [
+  assert.deepEqual([byPage.get("roc").optimize, byPage.get("pairopt").optimize, byPage.get("trendtemplate").screen], [
     { run_with: ["research_optimize"] }, { run_with: null, note: "not built yet: the page itself runs it" }, { run_with: ["run_screen"] },
   ]);
   // A page's defaults module is read on the server's own thread: it imports types only, so it can't bring a page's
@@ -4144,7 +4208,7 @@ test("research_pages: the hub's pages and verbs from the coverage list, and a pa
     assert.deepEqual(Object.keys(got).sort(), Object.keys(p.doc).sort(), `${p.key}: a line for every setting and no other`);
   }
   assert.equal((await call({ page: "macross" })).data.optimize.settings.min_hold_bars.default, MA_CROSS_DEFAULTS.minHold);
-  const none = (await call({ page: "range" })).data;
+  const none = (await call({ page: "pairopt" })).data;
   assert.deepEqual([none.optimize, none.note], [{ run_with: null, note: "not built yet: the page itself runs it" }, "no tool runs this page's Optimize yet"]);
   // A page with no date range and no target says so in place of a default.
   const dual = (await call({ page: "dualma" })).data.optimize;

@@ -116,7 +116,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `macro_regimes` | `/api/performance/regimes` | names' returns in each state of a macro regime (a page preset, or a driver read by direction, level or percentile), today's state, luck, what followed a state's start |
 | `run_screen` | `/api/alerts`, `POST /api/alerts/:id/try`, `POST /api/alerts/try`, `GET /api/alerts/try/:key` | one screen run now by its page's code, everything that passes; saves and posts nothing |
 | `research_pages` | none: `shared/mcpCoverage.json` and `server/mcp/researchTools.ts` | the Research hub's pages, the verbs each has and the tool that runs each; with a page, what its Optimize sweeps and its own settings with their defaults |
-| `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`, `research-harsi`, `research-zscore`, `research-momentum`, `research-combo`, `research-ma-slope`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI, Z-Score, Momentum, Combo, MA Slope): each name's best configurations, what followed their signals (Dual MA: a trade backtest), and where the name stands today |
+| `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`, `research-harsi`, `research-zscore`, `research-momentum`, `research-combo`, `research-ma-slope`, `research-range`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI, Z-Score, Momentum, Combo, MA Slope, Range): each name's best configurations, what followed their signals (Dual MA: a trade backtest), and where the name stands today |
 | `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs, Similar Setups, the Setups Screener, Sigma Snapshot, Price action, Rank Matrix and its Pairs tab, Ranking, Re-rate and Residence): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
 | `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`, `-rank-matrix-pairs`, `-ranking`, `-val-rerate`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
@@ -320,6 +320,19 @@ With `viz:write`:
     run read every bar there was until a preset was pressed, and a nightly screen saved then was saved as a custom
     range. Each opens on its lit preset's range now. `research-run` reads every page that has a date preset and
     fails on one whose opening range isn't that preset's.
+- **Range** (2026-12-26) is the thirteenth page: its Single mode, a name at a time. The single run was inline in
+  the page: it is `rangeSingleRun` in `client/src/lib/rangeEngine.ts` (only its exits changed: the page's progress
+  line is a callback, and what it handed its worker is returned), with the page's settings and choices in
+  `rangeDefaults.ts`, which `rangeEngine` reads for the horizons. Old lines against new on 288 runs (three bar sizes,
+  four input series, three sets of indicators, with and without walk-forward, names with and without history): the
+  same payload, bit for bit, and the same refusal messages.
+  - The answer is a name's long and short ranges (two or three indicators' buckets), strongest first, each with the
+    bars in it, its mean and median return, the lift over every bar's mean, when the name was last in it and whether
+    it is in it now. With walk-forward each range is read again on the bars it wasn't found on (`unseen`).
+  - No date range and no target. The indicators are the six the page opens with; others are for B5.
+  - `horizon_bars` is in bars of the series searched: on weekly bars 21 is 21 weeks, as the page's own hint says.
+  - A name with no prices or too little history carries the page's own message (`skipped`).
+  - Well under a second a name. `research-run` counts the baseline again from the name's closes.
 - **MA Slope** (2026-12-26) is the twelfth page: its deep dive, which the hub lists as its Optimize. The sweep and
   the loader were already modules (`lib/maSlopeSweep.ts` runDeepDiveSweep, `lib/maSlopeData.ts` loadSlopeSeriesFor),
   so little moved: the page's grid rule (an empty list is every type or the default lengths, a prefilled
@@ -335,7 +348,7 @@ With `viz:write`:
     words `all` and `default`, or comma-separated lists), `horizon` (a label of the bar size's own table),
     `min_events`, `holdout_pct`, and the detection settings. A horizon the bar size doesn't have, an unknown type
     and a length that isn't one are refused before anything runs.
-  - Ten to fifteen seconds a name on the full grid of 216 configurations (12 in the bundled worker); fewer types or lengths for many names.
+  - Up to a minute a name on the full grid of 216 configurations (44 seconds on production for a name with 17 years of bars; 12 here); fewer types or lengths for many names.
   - A row's own fields can depend on `horizons: true` now (`row`'s third argument).
 - **Combo** (2026-12-26) is the eleventh page. Its per-name run was inline in the page: it is `runComboItem` in
   `client/src/lib/comboEngine.ts` (only its exits changed), with the page's settings in `comboDefaults.ts` and its

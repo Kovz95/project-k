@@ -1054,3 +1054,88 @@ test("research-ma-slope: the deep dive's sweep for each name, ranked as the page
   assert.ok(onMetric.metric === "P/FFO LTM" && turns(onMetric) !== turns(ema));
   assert.equal((await run1({ metric: "No Such Metric" })).why, "no No Such Metric");
 });
+
+// ── Range (server/alerts/research.ts "research-range"; lib/rangeEngine rangeSingleRun, moved out of the page) ──
+import { RANGE_BINS, RANGE_COMBO_SIZES, RANGE_DEFAULTS as RGD, RANGE_HORIZONS, rangeFreqMode } from "@/lib/rangeDefaults";
+import { HORIZON_OPTIONS, defaultIndicators, rangeSingleRun, rangeWarmup } from "@/lib/rangeEngine";
+import { runRangeSearch } from "@/lib/rangeSearch";
+import { DEFAULT_INPUT_SELECTION } from "@/lib/inputSeriesSelector";
+
+const rangeSettings = (over: Record<string, unknown> = {}) => ({
+  freqMode: rangeFreqMode(RGD.frequency), horizonDays: RGD.horizonDays, bins: RGD.bins as number, comboSize: RGD.comboSize as number, minHits: RGD.minHits,
+  minLiftPct: RGD.minLiftPct, walkForwardEnabled: RGD.walkForwardEnabled, trainPct: RGD.trainPct, ...over,
+});
+
+test("the Range page reads its settings and its single-name run from the modules a run elsewhere reads", () => {
+  const page = fs.readFileSync("client/src/pages/RangeOptimizer.tsx", "utf8");
+  assert.match(page, /const run = await rangeSingleRun\(selectedTicker, \{\s+inputSelection, freqMode, activeIndicators, horizonDays, bins, comboSize, minHits, minLiftPct, walkForwardEnabled, trainPct,\s+\}, \{ onCompute: /, "the page's Single run is the module's");
+  assert.match(page, /captureRunMeta\(selectedTicker, run\.dates\);\s+await dispatchWorker\(run\.payload, run\.transfers\);/);
+  const single = page.slice(page.indexOf("const runSingle = async"), page.indexOf("const runPair = async"));
+  for (const gone of ["fetchTickerOHLCV", "weeklyDownsampleObj(", "computeIndicatorSeries(", "flattenFeatureMatrix(", "minLift:", "Insufficient history"]) assert.ok(!single.includes(gone), gone);
+  for (const from of ["useState<number>(RANGE_DEFAULTS.comboSize)", "useState<number>(RANGE_DEFAULTS.bins)", "useState(RANGE_DEFAULTS.horizonDays)", "useState(RANGE_DEFAULTS.minHits)", "useState(RANGE_DEFAULTS.minLiftPct)", "useState(RANGE_DEFAULTS.walkForwardEnabled)", "useState(RANGE_DEFAULTS.trainPct)", 'useFrequency("range", RANGE_DEFAULTS.frequency', "const freqMode = rangeFreqMode(frequency);", "RANGE_COMBO_SIZES.map((n) =>", "RANGE_BINS.map((n) =>"]) assert.ok(page.includes(from), from);
+  // The values themselves, as the page had them before they moved.
+  assert.deepEqual([RGD.comboSize, RGD.bins, RGD.horizonDays, RGD.minHits, RGD.minLiftPct, RGD.walkForwardEnabled, RGD.trainPct, RGD.frequency], [2, 5, 21, 30, 1.5, false, 70, "daily"]);
+  assert.deepEqual([[...RANGE_COMBO_SIZES], [...RANGE_BINS], RANGE_HORIZONS.map((h) => [h.days, h.label])], [[2, 3], [3, 4, 5, 10], [[5, "1W"], [10, "2W"], [21, "1M"], [42, "2M"], [63, "3M"], [126, "6M"]]]);
+  assert.equal(HORIZON_OPTIONS, RANGE_HORIZONS, "one table of horizons");
+  assert.deepEqual([rangeFreqMode("weekly"), rangeFreqMode("monthly"), rangeFreqMode("weekly_on_daily"), rangeFreqMode("daily")], ["weekly", "monthly", "daily", "daily"]);
+  // What the tool says is searched is what the page opens with.
+  assert.deepEqual(defaultIndicators().map((i) => i.kind), ["rsi", "roc", "stoch_k", "ma_slope", "price_vs_ma", "ma_spread"]);
+});
+
+test("research-range: each name's long and short ranges as the page's Single run finds them, with its walk-forward", async () => {
+  const runR = (await import("../server/alerts/research")).RESEARCH["research-range"] as (spec: any) => Promise<any>;
+  const list = [{ ticker: "AAA", name: "Alpha" }, { ticker: "NEW", name: "Newly listed" }, { ticker: "BBB", name: "Beta" }];
+  const out = await runR({ list, settings: rangeSettings(), top: 3 });
+  assert.deepEqual([out.asked, out.rows.map((r: any) => [r.ticker, !!r.none, r.why ?? null])], [3, [["AAA", false, null], ["NEW", true, `Insufficient history for NEW (need ≥${rangeWarmup("daily")} daily bars).`], ["BBB", false, null]]]);
+  const a = out.rows[0];
+  assert.deepEqual([a.bars, a.to, a.features.length, a.walkForward, a.longs.length, a.shorts.length], [axis.length, axis.at(-1), 6, false, 3, 3]);
+  assert.ok(JSON.stringify(out).length < 12_000);
+
+  // The page's own run, asked directly: the same ranges in the same order, number for number.
+  const direct = async (over: Record<string, unknown> = {}, ticker = "AAA") => {
+    const run = await rangeSingleRun(ticker, { ...rangeSettings(over), inputSelection: DEFAULT_INPUT_SELECTION, activeIndicators: defaultIndicators() } as any);
+    return { run, result: runRangeSearch(run.payload) };
+  };
+  const one = async (over: Record<string, unknown> = {}, top = 50, ticker = "AAA") => (await runR({ list: [{ ticker, name: ticker }], settings: rangeSettings(over), top })).rows[0];
+  const page = await direct();
+  const key = (b: any) => (b.parts as any[]).map((x) => x.display ?? x).join(" + ");
+  assert.deepEqual(a.longs.map(key), page.result.longs.slice(0, 3).map(key));
+  assert.deepEqual(a.shorts.map(key), page.result.shorts.slice(0, 3).map(key));
+  assert.deepEqual([a.longsFound, a.shortsFound, a.swept, a.baselineN, a.baselineMean], [page.result.longs.length, page.result.shorts.length, page.result.totalBuckets, page.result.baselineN, +page.result.baselineMean.toPrecision(6)]);
+  // Every range: enough bars in it, far enough from every bar's mean, on its side, strongest first.
+  const all = await one();
+  for (const [side, sign] of [["longs", 1], ["shorts", -1]] as const) {
+    const bands = all[side] as any[];
+    assert.ok(bands.length > 5);
+    for (let k = 0; k < bands.length; k++) {
+      const b = bands[k];
+      assert.ok(b.hits >= RGD.minHits && sign * b.lift >= RGD.minLiftPct / 100 - 1e-9 && b.parts.length === RGD.comboSize, key(b));
+      assert.ok(Math.abs(b.lift - (b.meanReturn - all.baselineMean)) < 1e-6, "lift = the range's mean less every bar's");
+      assert.ok(b.winRate >= 0 && b.winRate <= 1 && typeof b.currentlyIn === "boolean" && b.oosHits === undefined);
+      if (k) assert.ok(sign * bands[k - 1].lift >= sign * b.lift, "strongest first");
+    }
+  }
+  // The baseline, counted again from the name's closes: the mean return 21 bars on, from the warm-up to the last bar with one.
+  const closes: number[] = page.run.payload.single.closes;
+  let sum = 0, n = 0;
+  for (let t = rangeWarmup("daily"); t + RGD.horizonDays < closes.length; t++) { sum += closes[t + RGD.horizonDays] / closes[t] - 1; n++; }
+  assert.ok(Math.abs(all.baselineN - n) <= 1 && Math.abs(all.baselineMean - sum / n) < 2e-4, `the baseline is every eligible bar's return (${all.baselineN} against ${n})`);
+
+  // What was asked changes the run.
+  const triple = await one({ comboSize: 3 });
+  assert.ok(triple.longs.every((b: any) => b.parts.length === 3) && triple.swept > all.swept);
+  const coarse = await one({ bins: 3 });
+  assert.ok(coarse.swept < all.swept && coarse.longs[0].parts[0].includes("/3)"), "three buckets an indicator");
+  assert.ok((await one({ minHits: 150 })).longsFound < all.longsFound && (await one({ minLiftPct: 6 })).longsFound < all.longsFound);
+  const h6 = await one({ horizonDays: 126 });
+  assert.ok(h6.baselineN < all.baselineN && h6.longs.map(key).join() !== all.longs.map(key).join(), "a longer horizon leaves fewer bars with an outcome");
+  const wf = await one({ walkForwardEnabled: true, trainPct: 60 }), wfPage = (await direct({ walkForwardEnabled: true, trainPct: 60 })).result;
+  assert.ok(wf.walkForward && wf.baselineN < all.baselineN && wf.oosBaselineN > 500 && wf.baselineN + wf.oosBaselineN <= all.baselineN + 1);
+  assert.deepEqual(wf.longs.slice(0, 5).map((b: any) => [key(b), b.oosHits, b.oosLift]), wfPage.longs.slice(0, 5).map((b) => [key(b), b.oosHits, b.oosLift == null ? null : +b.oosLift.toPrecision(6)]));
+  assert.ok(wf.longs.some((b: any) => b.oosHits > 0 && typeof b.oosMean === "number"));
+  assert.deepEqual([wf.baselineMean, wf.oosBaselineMean, wf.baselineN, wf.oosBaselineN], [+wfPage.baselineMean.toPrecision(6), +wfPage.oosBaselineMean!.toPrecision(6), wfPage.baselineN, wfPage.oosBaselineN], "each part's own baseline");
+  assert.notEqual(wf.baselineMean, wf.oosBaselineMean);
+  const wk = await one({ freqMode: "weekly", minHits: 10 });
+  assert.ok(wk.bars > 660 && wk.bars < 690 && wk.baselineN < 700);
+  assert.match((await one({ freqMode: "monthly" }, 3, "NEW")).why, /^Insufficient history for NEW \(need ≥24 monthly bars\)\.$/);
+});
