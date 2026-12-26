@@ -312,6 +312,18 @@ the two; Similar Setups and the Setups Screener, one search on two pages, in one
    statistics out of `components/valuation/DistributionViews.tsx` into `lib/distStats.ts` (which it re-exports). Run
    against the old blocks on 81 loads (9 refused alike), 72 stat reads, 288 distributions, 8 signal analyses and 7 lens
    pairs: the same each time. Not in either: the charts, quick pairs, templates, Open in Charts.
+15. **The Long/Short Book's Matrix** (run `book_matrix`, built 2026-12-26). The Correlation view on the person's saved
+   Book: its window and bars (or the ones asked), with its saved scope as the pool (the kernel's dates are every
+   series' days, so the pool moves the window), each long against each short (`shape` all: every name against every
+   other, with its average to the other side and to its own), the averages weighted by size where every position has
+   one, in book order or most hedged first, the overall, the Hedged tile and the long leg against the short leg (ρ, the
+   longs' beta on the shorts, the rolling ρ and with `every` its line). The page's run moved as it stood into
+   `client/src/lib/bookRun.ts`, the Matrix's block into `lib/bookMatrix.ts`, the scope's restore out of
+   `lib/useGroupScope.ts` into `lib/groupScope.ts` (`initialScopeState`, `savedScopeFields`), the Book's choices and the
+   Matrix's view defaults into the pure `lib/bookDefaults.ts`. Run against the old blocks on 24 scope restores, 360 rule
+   sets, 216 runs (their progress too), 144 matrices and 36 pair lists: the same each time. The live Book only: not a
+   snapshot or a past date, the page's Universe filter (an open tab's), the Matrix's other views (the judges' scores,
+   Charts' indicators), the Ratios tab or the Find tab.
 
 ### C. Read what is still unread
 
@@ -368,7 +380,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 237: 97 covered, 68 partly, 58 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 237: 98 covered, 68 partly, 57 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
 | Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
 | Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
@@ -459,7 +471,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Save the Book as it stands | ✅ `book_snapshot` |
 |  | Restore a snapshot as the Book; delete one; a note on a name | ☐ A4 |
 |  | Every long against every short | ✅ `pair_readings`, `pairs_screen` |
-|  | The longs × shorts correlation table and 'most hedged' | ☐ B6 |
+|  | The longs × shorts correlation table and 'most hedged' | ✅ `run_page`, `page_runs` |
 |  | Each name's Daily rank, HARSI setup and next earnings | ✅ `daily_ranks`, `harsi_setup`, `earnings_calendar` |
 |  | Open as a pairs wall, ordering, charts | view only |
 

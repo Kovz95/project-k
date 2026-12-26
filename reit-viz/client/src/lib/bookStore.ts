@@ -48,8 +48,8 @@ export interface BookBlob {
   log?: BookLogEntry[];
 }
 
-export const BOOK_WINDOWS = [60, 120, 252, 504] as const;
-export const BOOK_TOPKS = [3, 5, 10] as const;
+import { BOOK_TOPKS, BOOK_WINDOWS } from "@/lib/bookDefaults";
+export { BOOK_WINDOWS, BOOK_TOPKS };
 export const BOOK_DEFAULTS: BookBlob = { v: 1, longs: [], shorts: [], window: 252, freq: "daily", topK: 5, hideBook: false, scope: null };
 
 /** Today in the app's time zone, YYYY-MM-DD. */

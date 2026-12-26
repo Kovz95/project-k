@@ -96,7 +96,7 @@
     {"what": "Save the Book as it stands", "is": "tool", "tools": ["book_snapshot"]},
     {"what": "Restore a snapshot as the Book; delete one; a note on a name", "is": "todo", "step": "A4"},
     {"what": "Every long against every short", "is": "tool", "tools": ["pair_readings", "pairs_screen"]},
-    {"what": "The longs × shorts correlation table and 'most hedged'", "is": "todo", "step": "B6"},
+    {"what": "The longs × shorts correlation table and 'most hedged'", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"what": "Each name's Daily rank, HARSI setup and next earnings", "is": "tool", "tools": ["daily_ranks", "harsi_setup", "earnings_calendar"]},
     {"what": "Open as a pairs wall, ordering, charts", "is": "view"}
   ] },

@@ -1959,6 +1959,93 @@ const pairSignals: ResearchRun = async (spec) => {
   };
 };
 
+// ── The Long/Short Book (/book), its Matrix's Correlation view: the person's saved Book (lib/bookStore, as the page
+// reads it), correlated over its window and bar size against its saved scope as the pool (the kernel's date axis is
+// every series' days, so the pool moves the window: lib/bookRun), then each long against each short, the averages,
+// "Most hedged first", the overall and the long leg against the short leg (lib/bookMatrix). The live Book only.
+const bookMatrix: ResearchRun = async (spec) => {
+  const [BS, BD, BR, BM, BC, GS, DS, GU, EX] = await Promise.all([
+    import("@/lib/bookStore"), import("@/lib/bookDefaults"), import("@/lib/bookRun"), import("@/lib/bookMatrix"), import("@/lib/bookCorr"), import("@/lib/groupScope"), import("@/lib/dataService"), import("@/lib/globalUniverse"), import("@/lib/excludedTickers"),
+  ]);
+  // Read again each run (the screens' worker outlives an edit to the Book; whenBookHydrated reads once).
+  await BS.hydrateBook(true);
+  const b = BS.getBook();
+  const windowDays = spec.window == null ? b.window : Number(spec.window);
+  if (!(BD.BOOK_WINDOWS as readonly number[]).includes(windowDays)) throw new Error(`window is ${BD.BOOK_WINDOWS.join(", ")} days`);
+  const choice = <T extends string>(name: string, v: unknown, dflt: T, all: readonly T[]): T => {
+    const x = String(v ?? dflt) as T;
+    if (!all.includes(x)) throw new Error(`${name} is ${all.join(", ")}`);
+    return x;
+  };
+  const freq = choice("freq", spec.freq, b.freq, BD.BOOK_FREQS);
+  const weighting = choice("weighting", spec.weighting, BD.MATRIX_CORR_DEFAULTS.weighting, BD.MATRIX_WEIGHTINGS);
+  const order = choice("order", spec.order, BD.MATRIX_CORR_DEFAULTS.order, BD.MATRIX_ORDERS);
+  const shape = choice("shape", spec.shape, BD.MATRIX_CORR_DEFAULTS.shape, BD.MATRIX_SHAPES);
+  const every = String(spec.every ?? "none");
+  if (!["none", "week", "month"].includes(every)) throw new Error("every is none, week, month");
+  const longs = b.longs, shorts = b.shorts;
+  const bookSyms = [...longs.map((p) => p.t), ...shorts.map((p) => p.t)];
+  if (!bookSyms.length) throw new Error("the Book is empty");
+  if (shape === "ls" && (!longs.length || !shorts.length)) throw new Error("the matrix needs at least one long and one short (shape all reads the whole book)");
+  if (bookSyms.length < 2) throw new Error("add at least two names to see how they move together");
+  // The scope as the page holds it (lib/useGroupScope): its start, then the Book's saved scope. The workbook rows are
+  // every workbook name with its reclassifications (the page's Universe filter is the open tab's); the Global rows the
+  // Global Universe's, less the names hidden there.
+  const wbRows = (await DS.getTickers()) as unknown as import("@/lib/groupScope").ScopeRow[];
+  await (await import("@/lib/tickerTags")).hydrateTags(true);
+  const [globalRows, hiddenGlobal] = await Promise.all([GU.loadEffectiveGlobalRecords().catch(() => []), EX.loadExcludedTickers("global")]);
+  const globalMetas = (globalRows as unknown as import("@/lib/groupScope").ScopeRow[]).filter((r) => !hiddenGlobal.has(String(r.ticker).toUpperCase()));
+  const st = { ...GS.initialScopeState(), ...(b.scope ? GS.savedScopeFields(b.scope) : {}) };
+  const sel = { filters: st.filters as any, nations: st.nations, exchanges: st.exchanges, manual: st.manual, limit: st.limit, start: st.start };
+  const members = GS.applyScope(GS.mergeScopePool(st.source, wbRows, globalMetas), sel);
+  const candidates = BR.bookCandidates(members, bookSyms);
+  const out = await BR.bookCorrRun({
+    focus: BR.bookFocus(bookSyms, ""), candidates, bars: BR.bookWindowBars(windowDays, freq), freq, k: BR.bookKernelK(b.topK, bookSyms.length),
+    earliest: BR.bookEarliestAt(longs, shorts), asOf: "", find: false,
+  }, { workbookSet: new Set(wbRows.map((t) => String(t.ticker).toUpperCase())), cache: new Map() });
+  const r = out!.result;
+  const M = BM.bookMatrixOf(r, longs, shorts, weighting, order);
+  const pairs = BM.bookPairsOf(r, longs, shorts);
+  const avg = BM.avgRhoOf(pairs);
+  const cellsOf = (row: string, cols: string[]) => Object.fromEntries(cols.filter((c) => c !== row).map((c) => [c, six(M.rho(row, c).rho)]));
+  const legs = M.legs;
+  const rolling = legs?.rolling.filter((p) => Number.isFinite(p.rho)) ?? [];
+  const rollHist = await thinned(rolling.map((p) => ({ time: BC.dayToIso(p.day), value: p.rho })), every, null);
+  const inBook = new Set(bookSyms);
+  return {
+    longs: longs.length, shorts: shorts.length, freq, window_days: windowDays, window_bars: BR.bookWindowBars(windowDays, freq),
+    from: r.dateRange.from, to: r.dateRange.to, returns: r.observations, min_overlap: r.minOverlap,
+    // A blank scope (nothing picked: the page's isBlank) leaves the book's names alone as the pool.
+    scope: { source: st.source, names: members.length, ...(st.start === "blank" && !st.manual.size && !GS.hasScopeFilters(sel) ? { blank: true } : {}) },
+    pool: r.candidateCount,
+    weighting: M.bySize ? "by size" : "equal",
+    ...(weighting === "size" && !M.allSized ? { weighting_note: "By size needs a size on every position: equal weights." } : {}),
+    ...(r.tooShort.some((t) => inBook.has(t)) ? { too_little_history: r.tooShort.filter((t) => inBook.has(t)) } : {}),
+    ...(out!.report.missing.some((t) => inBook.has(t)) ? { no_prices: out!.report.missing.filter((t) => inBook.has(t)) } : {}),
+    hedged: { avg_hedge_rho: six(avg.hedge), hedge_pairs: pairs.filter((p) => p.kind === "hedge").length, avg_same_side_rho: six(avg.same), same_side_pairs: pairs.filter((p) => p.kind !== "hedge").length },
+    ...(longs.length && shorts.length ? { overall_long_vs_short: six(M.overall), overall_reads: BM.pairWords(M.overall, true) } : {}),
+    legs: legs ? {
+      rho: six(legs.rho), beta_longs_on_shorts: six(legs.beta), returns: legs.n, rolling_window_bars: legs.rollWindow,
+      rolling_now: six(rolling.at(-1)?.rho), rolling_low: rolling.length ? six(Math.min(...rolling.map((p) => p.rho))) : null, rolling_high: rolling.length ? six(Math.max(...rolling.map((p) => p.rho))) : null,
+      ...(rollHist ? { rolling: { every, dates: rollHist.map((p) => p.time), rho: rollHist.map((p) => six(p.value)) } } : {}),
+    } : null,
+    order: order === "hedged" ? "most hedged first" : "book order",
+    ...(shape === "ls" ? {
+      matrix: M.rowsL.map((l) => {
+        const best = BM.bestAgainst(M.rho, l, M.S);
+        return { long: l, avg_vs_shorts: six(M.avgOf(l, M.S)), best_short: best.best ? { ticker: best.best, rho: six(best.bestRho), reads: BM.pairWords(best.bestRho, true) } : null, rho: cellsOf(l, M.colsS) };
+      }),
+      shorts_avg_vs_longs: Object.fromEntries(M.colsS.map((c) => [c, six(M.avgOf(c, M.L))])),
+    } : {
+      whole_book: [...M.rowsL, ...M.colsS].map((t) => {
+        const mine = M.side.get(t) === "long" ? M.L : M.S, theirs = M.side.get(t) === "long" ? M.S : M.L;
+        return { ticker: t, side: M.side.get(t), avg_vs_other_side: six(M.avgOf(t, theirs)), avg_vs_same_side: six(M.avgOf(t, mine)), rho: cellsOf(t, [...M.rowsL, ...M.colsS]) };
+      }),
+    }),
+    note: "ρ of the two names' returns over the window: a long and a short that move together hedge each other; two on one side that do are the same bet held twice. How they moved, not what comes next.",
+  };
+};
+
 export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-pair-rank": pairRank,
   "research-pair-rank-validate": pairRankValidate,
@@ -1981,4 +2068,5 @@ export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-driver-scan": driverScan,
   "research-pair-detail": pairDetail,
   "research-pair-signals": pairSignals,
+  "research-book-matrix": bookMatrix,
 };

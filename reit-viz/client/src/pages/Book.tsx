@@ -29,8 +29,6 @@ import { useGroupScope } from "@/lib/useGroupScope";
 import { scopeSymbolOf } from "@/lib/scopeResolve";
 import type { ScopeRow } from "@/lib/groupScope";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
-import { sinceForWindow } from "@/lib/yahooBars";
-import { getDates } from "@/lib/dataService";
 import {
   BOOK_TOPKS as TOPKS, BOOK_WINDOWS as WINDOWS, bookToday, deleteBookSnapshot, getBook, getBookServerRev, saveBookSnapshot,
   setBook, useBook, useBookServerRev, useBookSnapshots, whenBookHydrated,
@@ -38,10 +36,12 @@ import {
 } from "@/lib/bookStore";
 import { bookAsOf, bookChanges, type BookSnapshot } from "@/lib/bookHistory";
 import { cutSeries, focusPairRho, isoToDay, dayToIso, positionReturn, vsOtherLegSince, type BookCorrResult, type Neighbor, type VsLeg } from "@/lib/bookCorr";
-import { ensureSeries, runBookCorr, seriesFor, type LoadReport, type SeriesCache } from "@/lib/bookCorrLoad";
+import type { LoadReport, SeriesCache } from "@/lib/bookCorrLoad";
+import { avgRhoOf, bookPairsOf, type BookPairRow } from "@/lib/bookMatrix";
+import { BOOK_AUTO_MAX as AUTO_MAX, bookCandidates, bookCorrRun, bookEarliestAt, bookFocus, bookKernelK, bookWindowBars } from "@/lib/bookRun";
 import { BookMatrixPanel } from "@/components/book/BookMatrix";
 import { BookFind } from "@/components/book/BookFind";
-import { RATIO_HISTORY_DAYS, type RatioLegInput } from "@/lib/bookRatios";
+import type { RatioLegInput } from "@/lib/bookRatios";
 import { onDataCleared } from "@/lib/dataCaches";
 import { READING_LABEL, readingOf } from "@/lib/dailyRank";
 import { listsFor, sidesWith, type PlaceList } from "@/lib/dailyPlaces";
@@ -58,10 +58,6 @@ import type { ClassTaxonomy } from "@/lib/classTaxonomy";
 
 // ── Settings ────────────────────────────────────────────────────────────────
 
-/** Past this many names the page waits for Run instead of recomputing on every change. */
-const AUTO_MAX = 600;
-/** The "most correlated pairs in scope" list is skipped past this many names (pairs grow with the square). */
-const PAIRS_MAX = 800;
 const SYM_RE = /^[A-Z0-9.^=*-]{1,20}$/;
 
 type Viewing = { kind: "live" } | { kind: "snap"; id: string } | { kind: "date"; date: string };
@@ -278,25 +274,12 @@ export default function Book() {
   const dailyLists = useMemo(() => (readOnly ? [] : listsFor(places.data?.lists ?? [], bookSyms, "book:all", dailyWant)), [readOnly, places.data, bookSyms, dailyWant]);
   const daily = dailyLists[0] ?? null;
   const [lookup, setLookup] = useState("");
-  const candidates = useMemo(() => {
-    const out: string[] = [];
-    const seen = new Set<string>();
-    for (const r of scope.members) {
-      const s = scopeSymbolOf(r);
-      if (s && !seen.has(s)) { seen.add(s); out.push(s); }
-    }
-    for (const s of bookSyms) if (!seen.has(s)) { seen.add(s); out.push(s); }
-    return out;
-  }, [scope.members, bookSyms]);
+  const candidates = useMemo(() => bookCandidates(scope.members, bookSyms), [scope.members, bookSyms]);
   const scopeCount = scope.members.length;
-  const focus = useMemo(() => {
-    const f = [...bookSyms];
-    if (lookup && !f.includes(lookup)) f.push(lookup);
-    return f;
-  }, [bookSyms, lookup]);
-  const windowBars = freq === "weekly" ? Math.max(8, Math.round(windowDays / 5)) : windowDays;
-  const kernelK = Math.min(60, Math.max(10, topK) + bookSyms.length);
-  const earliestAt = useMemo(() => [...vLongs, ...vShorts].reduce((m, p) => (p.at && p.at < m ? p.at : m), "9999-12-31"), [vLongs, vShorts]);
+  const focus = useMemo(() => bookFocus(bookSyms, lookup), [bookSyms, lookup]);
+  const windowBars = bookWindowBars(windowDays, freq);
+  const kernelK = bookKernelK(topK, bookSyms.length);
+  const earliestAt = useMemo(() => bookEarliestAt(vLongs, vShorts), [vLongs, vShorts]);
   // Once the Find tab has been opened, the pool loads the history its ratio charts judge (lib/bookRatios), not only
   // the correlation window: one loader, so a shorter load never replaces a longer one in the cache.
   const [findOn, setFindOn] = useState(false);
@@ -326,44 +309,17 @@ export default function Book() {
     try {
       const [focusL, candL, bars, fq, k, earliest, asOfKey, find] = JSON.parse(key) as [string[], string[], number, Freq, number, string, string, boolean];
       if (!focusL.length) { setResult(null); setResultKey(key); return; }
-      const days = fq === "weekly" ? bars * 5 : bars;
-      // The window ends where most names' data ends (lib/bookCorr), or on the as-of date:
-      // start the loads early enough to cover a window ending there.
-      const axis = await getDates().catch(() => [] as string[]);
-      const wbEnd = axis.length ? Date.parse(`${axis[axis.length - 1]}T00:00:00Z`) : NaN;
-      const liveEnd = Number.isFinite(wbEnd) ? Math.min(Date.now(), wbEnd) : Date.now();
-      const end = asOfKey ? Math.min(Date.parse(`${asOfKey}T00:00:00Z`), Date.now()) : liveEnd;
-      const candSince = sinceForWindow(days, 0, end);
-      const addedSince = earliest < "9999" ? dayToIso(isoToDay(earliest) - 14) : candSince;
-      // Book names also load the history the Matrix's ratio charts judge (lib/bookRatios).
-      const ratioSince = sinceForWindow(RATIO_HISTORY_DAYS, 0, end);
-      const focusSince = [addedSince, candSince, ratioSince].sort()[0];
-      const poolSince = find ? [candSince, ratioSince].sort()[0] : candSince;
-      const focusSet = new Set(focusL);
-      const reqs = [
-        ...focusL.map((sym) => ({ sym, workbook: workbookSet.has(sym), since: focusSince })),
-        ...candL.filter((s) => !focusSet.has(s)).map((sym) => ({ sym, workbook: workbookSet.has(sym), since: poolSince })),
-      ];
-      setProgress({ done: 0, total: reqs.length, phase: "Loading prices" });
-      const rep = await ensureSeries(reqs, cacheRef.current, {
+      const out = await bookCorrRun({ focus: focusL, candidates: candL, bars, freq: fq, k, earliest, asOf: asOfKey, find }, {
+        workbookSet,
+        cache: cacheRef.current,
         signal: ctrl.signal,
+        onPhase: setProgress,
         onProgress: (done, total) => { if (id === runId.current) setProgress({ done, total, phase: "Loading prices" }); },
+        stale: () => id !== runId.current,
       });
-      if (id !== runId.current || ctrl.signal.aborted) return;
-      setProgress({ done: 0, total: 0, phase: "Correlating" });
-      const r = await runBookCorr({
-        series: seriesFor([...focusL, ...candL], cacheRef.current, asOfKey ? isoToDay(asOfKey) : undefined),
-        focus: focusL,
-        candidates: candL,
-        window: bars,
-        freq: fq,
-        topK: k,
-        pairsMaxNames: PAIRS_MAX,
-        pairsTop: 10,
-      });
-      if (id !== runId.current) return;
-      setReport(rep);
-      setResult(r);
+      if (!out || id !== runId.current) return;
+      setReport(out.report);
+      setResult(out.result);
       setResultKey(key);
     } catch (e: any) {
       if (id === runId.current && e?.name !== "AbortError") setError(e?.message ?? String(e));
@@ -475,28 +431,9 @@ export default function Book() {
     return best;
   }, [result, vLongs, vShorts]);
 
-  const bookPairs = useMemo(() => {
-    if (!result) return [];
-    const all = [...vLongs.map((p) => ({ t: p.t, s: "long" as Side })), ...vShorts.map((p) => ({ t: p.t, s: "short" as Side }))];
-    const out: PairRow[] = [];
-    for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
-      // Long first in a hedge pair.
-      const [x, y] = all[i].s === "short" && all[j].s === "long" ? [all[j], all[i]] : [all[i], all[j]];
-      const { rho, n } = focusPairRho(result, x.t, y.t);
-      if (!Number.isFinite(rho)) continue;
-      const kind: PairRow["kind"] = x.s !== y.s ? "hedge" : x.s === "long" ? "long2" : "short2";
-      out.push({ key: `${x.t}-${y.t}`, a: x.t, b: y.t, sa: x.s, sb: y.s, kind, rho, n });
-    }
-    return out;
-  }, [result, vLongs, vShorts]);
+  const bookPairs = useMemo(() => bookPairsOf(result, vLongs, vShorts), [result, vLongs, vShorts]);
 
-  const avgRho = useMemo(() => {
-    let hs = 0, hc = 0, ss = 0, sc = 0;
-    for (const p of bookPairs) {
-      if (p.kind === "hedge") { hs += p.rho; hc++; } else { ss += p.rho; sc++; }
-    }
-    return { hedge: hc ? hs / hc : NaN, same: sc ? ss / sc : NaN };
-  }, [bookPairs]);
+  const avgRho = useMemo(() => avgRhoOf(bookPairs), [bookPairs]);
 
   const gross = (list: Position[]) => list.reduce((s, p) => s + (p.w ?? 0), 0);
   const anyWeights = [...vLongs, ...vShorts].some((p) => p.w != null);
@@ -1372,7 +1309,7 @@ function RowMenu({ side, t, onFlip, onNote, onRemove }: { side: Side; t: string;
 
 // ── Pairs inside the book ───────────────────────────────────────────────────
 
-type PairRow = { key: string; a: string; b: string; sa: Side; sb: Side; kind: "hedge" | "long2" | "short2"; rho: number; n: number };
+type PairRow = BookPairRow;
 const KIND_LABEL: Record<PairRow["kind"], string> = { hedge: "Long vs short (hedge)", long2: "Two longs (same bet)", short2: "Two shorts (same bet)" };
 
 function BookPairsPanel({ pairs, hasResult, freq }: { pairs: PairRow[]; hasResult: boolean; freq: Freq }) {

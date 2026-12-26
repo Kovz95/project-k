@@ -3,9 +3,9 @@
 // assume it. A page takes `members` and renders <GroupScopeControl scope={…} />.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { computeClassTaxonomy, type ClassKey, type ClassTaxonomy } from "@/lib/classTaxonomy";
-import { emptyClassFilters, serializeClassFilters, deserializeClassFilters, type ClassFilters } from "@/lib/classFilterCore";
+import { emptyClassFilters, serializeClassFilters, type ClassFilters } from "@/lib/classFilterCore";
 import { useGlobalUniverse } from "@/lib/globalUniverse";
-import { applyScope, defaultScopeStart, hasScopeFilters, mergeScopePool, restoredScopeStart, type ScopeRow, type ScopeSelection, type ScopeSource, type ScopeStart } from "@/lib/groupScope";
+import { applyScope, defaultScopeStart, hasScopeFilters, initialScopeState, mergeScopePool, savedScopeFields, type ScopeRow, type ScopeSelection, type ScopeSource, type ScopeStart } from "@/lib/groupScope";
 import { takeScopeHandoff } from "@/lib/scopeHandoff";
 import { useTagVersion } from "@/lib/tickerTags";
 
@@ -66,13 +66,14 @@ export interface SerializedGroupScope {
 }
 
 export function useGroupScope(workbook: ScopeRow[], testIdPrefix: string): GroupScope {
-  const [source, setSourceState] = useState<ScopeSource>("workbook");
-  const [filters, setFilters] = useState<ClassFilters>(() => emptyClassFilters());
-  const [nations, setNations] = useState<Set<string>>(() => new Set());
-  const [exchanges, setExchanges] = useState<Set<string>>(() => new Set());
-  const [manual, setManual] = useState<Set<string>>(() => new Set());
-  const [limit, setLimit] = useState<number | null>(null);
-  const [start, setStart] = useState<ScopeStart>(() => defaultScopeStart("workbook"));
+  const [init] = useState(initialScopeState);
+  const [source, setSourceState] = useState<ScopeSource>(init.source);
+  const [filters, setFilters] = useState<ClassFilters>(init.filters);
+  const [nations, setNations] = useState<Set<string>>(init.nations);
+  const [exchanges, setExchanges] = useState<Set<string>>(init.exchanges);
+  const [manual, setManual] = useState<Set<string>>(init.manual);
+  const [limit, setLimit] = useState<number | null>(init.limit);
+  const [start, setStart] = useState<ScopeStart>(init.start);
   const { metas, loading, error } = useGlobalUniverse();
 
   const pool = useMemo(() => mergeScopePool(source, workbook, metas as ScopeRow[]), [source, workbook, metas]);
@@ -143,16 +144,15 @@ export function useGroupScope(workbook: ScopeRow[], testIdPrefix: string): Group
   const hydrate = useCallback((s: Partial<SerializedGroupScope> | null | undefined) => {
     // A hand-off from Universe › Global beats the workspace state restored just after it.
     if (!s || Date.now() < pinnedUntil.current) return;
-    if (s.source === "workbook" || s.source === "global") setSourceState(s.source);
-    if (s.filters !== undefined) setFilters(deserializeClassFilters(s.filters as any));
-    if (Array.isArray(s.nations)) setNations(new Set(s.nations));
-    if (Array.isArray(s.exchanges)) setExchanges(new Set(s.exchanges));
-    if (Array.isArray(s.manual)) setManual(new Set(s.manual));
-    if (s.limit !== undefined) setLimit(s.limit);
-    // Saves from before blank starts showed "everything" when nothing was picked:
-    // restore those as "all" so no saved view changes what it shows (plan D3).
-    const restored = restoredScopeStart(s);
-    if (restored) setStart(restored);
+    // The rules are lib/groupScope's savedScopeFields (a server run rebuilds a saved scope with them).
+    const f = savedScopeFields(s);
+    if (f.source) setSourceState(f.source);
+    if (f.filters) setFilters(f.filters);
+    if (f.nations) setNations(f.nations);
+    if (f.exchanges) setExchanges(f.exchanges);
+    if (f.manual) setManual(f.manual);
+    if ("limit" in f) setLimit(f.limit ?? null);
+    if (f.start) setStart(f.start);
   }, []);
 
   const [handedOff, setHandedOff] = useState(false);
