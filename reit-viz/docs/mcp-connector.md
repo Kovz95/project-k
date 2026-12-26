@@ -154,6 +154,7 @@ With `viz:write`:
 | `set_classification` | `/api/tickers`, `/api/classification-overrides`, `/:ticker`, `/:ticker/delete` | a workbook name's classification, the person's own; `reset` drops it |
 | `add_chart_note` | `/api/annotations` | a dated note on a chart |
 | `delete_saved` | `POST /api/ranking-templates/:id/delete`, `scanner-template-actions.deleteScannerTemplate`, `DELETE /api/daily-ranks/setups/:id`, `/api/setups-log/:id/delete` | one thing a page saved deleted by its page's own delete, by id or exact label (a ranking template, a Scanner template you saved, a Daily Ranks list with its saved days, a Setups log with its month-ends); without one, the kind's saved ones listed |
+| `set_tag_column` | `/api/ticker-labels`, `/api/ticker-labels/columns/:id`, `/:id/delete` | a tag column renamed, or deleted with its values, as the column's menu does (a built-in column, and the Book's, left alone) |
 | `merge_lists` | `/api/lists/similar`, `/api/lists/merge`, `/api/lists/keep-both` | the Lists page's "Lists that look the same": the pairs, and Merge (the imported list's id kept, either list's name, either list's names or both, the other deleted) or Keep both |
 | `mark_nightly_read` | `/api/alerts/hits/read`, `/api/alerts/hits` | the Nightly Screens' finds marked read, as the page's presses do: some by id, the ones a filter matches, or all |
 | `set_setups_log` | `/api/setups-log`, `/api/setups-log/:id/update` | a Setups log paused, resumed or renamed, as the page's Pause and Resume do (resuming starts it again from today) |
