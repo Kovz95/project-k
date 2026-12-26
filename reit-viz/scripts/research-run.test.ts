@@ -527,12 +527,15 @@ const tvaSpec = (over: { settings?: Record<string, unknown>; enabledSignalTypes?
 
 test("the TVA page reads its settings from the module a run elsewhere reads, and its run is the load and sweep modules", () => {
   const page = fs.readFileSync("client/src/pages/TVAOptimizer.tsx", "utf8");
-  for (const from of ["useState(TVA_DEFAULTS.includeRegime)", "useState(TVA_DEFAULTS.includeThreshold)", "useState(TVA_DEFAULTS.includeDivergence)", "useState(TVA_DEFAULTS.targetReturn)", "useState(TVA_DEFAULTS.datePreset)", 'useFrequency("tva", TVA_DEFAULTS.frequency, running, TVA_FREQS)', "tvaResample(frequency)", "tvaEnabledSignalTypes({ includeRegime, includeThreshold, includeDivergence })"]) assert.ok(page.includes(from), from);
+  for (const from of ["useState(TVA_DEFAULTS.includeRegime)", "useState(TVA_DEFAULTS.includeThreshold)", "useState(TVA_DEFAULTS.targetReturn)", "useState(TVA_DEFAULTS.datePreset)", 'useFrequency("tva", TVA_DEFAULTS.frequency, running, TVA_FREQS)', "tvaResample(frequency)", "tvaEnabledSignalTypes({ includeRegime, includeThreshold })"]) assert.ok(page.includes(from), from);
   assert.ok(!page.includes("const TVA_FREQS"), "the page keeps no list of its own");
   assert.match(page, /const work = await loadTvaWork\(entry, \{/);
   assert.match(page, /\(\) => runTvaSweep\(payload\),/);
-  assert.deepEqual([[...TVA_SIGNAL_KEYS], tvaEnabledSignalTypes(TD), tvaEnabledSignalTypes({ includeRegime: false, includeThreshold: true, includeDivergence: false }), [...TVA_FREQS]],
-    [TVA_TYPES.map((t) => t.key), ["regime", "threshold_cross", "divergence"], ["threshold_cross"], ["daily", "weekly", "monthly"]]);
+  assert.deepEqual([[...TVA_SIGNAL_KEYS], tvaEnabledSignalTypes(TD), tvaEnabledSignalTypes({ includeRegime: false, includeThreshold: true }), [...TVA_FREQS]],
+    [TVA_TYPES.map((t) => t.key), ["regime", "threshold_cross"], ["threshold_cross"], ["daily", "weekly", "monthly"]]);
+  // "Bull / Bear Divergence" is gone from the page, the sweep and the lists: as the page defined it, bull pressure
+  // less bear pressure is never under 0, so the two never crossed.
+  assert.ok(!/[Dd]ivergence/.test(page) && !fs.readFileSync("client/src/lib/tvaSweep.ts", "utf8").includes("divergence"), "no divergence type left on the page or in the sweep");
 });
 
 test("research-tva: the page's sweep for each name, its six best, long and short sides, and why a name is skipped", async () => {
@@ -1724,7 +1727,6 @@ test("the ROC, TVA and HARSI pages name and save a screened configuration throug
       seen++;
     }
   }
-  // (On these bars no divergence configuration has enough signals: the sweep has no result for that type.)
   const tvaTypes: string[] = [];
   for (const type of TVA_SIGNAL_TYPES.map((t) => t.key)) {
     const row = (await research["research-tva"]({ ...tvaSpec({ enabledSignalTypes: [type] }), list: one, datePreset: "10y", top: 50 })).rows[0];
@@ -1808,8 +1810,9 @@ test("research_screen, ROC, TVA and HARSI: the names firing one configuration, c
     [{}, 15, 14, (p: number, c: number) => p <= 0 && c > 0, (p: number, c: number) => p >= 0 && c < 0],
     [{ roc_period: 50 }, 40, 50, (p: number, c: number) => p <= 0 && c > 0, (p: number, c: number) => p >= 0 && c < 0],
     [{ signal: "threshold_cross", roc_period: 10, threshold_pct: 2 }, 30, 10, (p: number, c: number) => p <= 2 && c > 2, (p: number, c: number) => p >= -2 && c < -2],
-    // A reversion's sides as the page's Screen has them: falling back inside the upper level is its long side.
-    [{ signal: "threshold_reversion", roc_period: 10, threshold_pct: 2 }, 30, 10, (p: number, c: number) => p >= 2 && c < 2, (p: number, c: number) => p <= -2 && c > -2],
+    // A reversion's sides are its detector's own: coming back up inside the lower level is the long side, falling
+    // back inside the upper one the short.
+    [{ signal: "threshold_reversion", roc_period: 10, threshold_pct: 2 }, 30, 10, (p: number, c: number) => p <= -2 && c > -2, (p: number, c: number) => p >= 2 && c < 2],
   ] as [Record<string, any>, number, number, (p: number, c: number) => boolean, (p: number, c: number) => boolean][]) {
     const { hits, spec } = await screenHits("roc", { firingBars: bars }, settings, list);
     const want = rocNames.map((m) => ({ t: m.ticker, x: rocLast(m.ticker, n, up, down) })).filter((w) => w.x).map((w) => ({ t: w.t, ...w.x! }));
@@ -1817,11 +1820,13 @@ test("research_screen, ROC, TVA and HARSI: the names firing one configuration, c
     assert.deepEqual([spec.screen, spec.settings.mode, spec.settings.returnBasis, spec.settings.timeframeMode, spec.sweep.minHold, spec.firingFilter, spec.firingBars, spec.datePreset],
       [rocScreenOf(rocConfigOf(settings.signal ?? "zero_cross", { period: n, slowPeriod: 50, threshold: (settings.threshold_pct ?? 5) / 100, slopeLookback: 5 })), "basket", "absolute", "daily", 1, "recent", bars, "10y"]);
   }
-  // The caution's claim, from the page's own lists: the two reversion signals sit on the other side from their own words.
-  assert.deepEqual([ROC_BULL.includes("roc_thresh_down_rev"), ROC_BEAR.includes("roc_thresh_up_rev"), SIGNAL_META.roc_thresh_down_rev.direction, SIGNAL_META.roc_thresh_up_rev.direction], [true, true, "sell", "buy"]);
-  const rocPage = SCREENS.find((p) => p.key === "roc")!;
-  assert.match(rocPage.caution!(rocPage.settings.parse({ signal: "threshold_reversion" }))!, /the reverse of its Optimize table's/);
-  assert.equal(rocPage.caution!(rocPage.settings.parse({ signal: "threshold_cross" })), undefined);
+  // Every signal sits on the side its own detector and label give it: the Long / Short rows, the Grid Search and the
+  // Screen read these lists, the Optimize table the detector's words. The two reversions were the other way round
+  // until 2026-12-26.
+  for (const c of ROC_BULL) assert.equal(SIGNAL_META[c].direction, "buy", c);
+  for (const c of ROC_BEAR) assert.equal(SIGNAL_META[c].direction, "sell", c);
+  assert.deepEqual([ROC_BULL.length, ROC_BEAR.length, ROC_BULL.includes("roc_thresh_up_rev"), ROC_BEAR.includes("roc_thresh_down_rev"), Object.keys(SIGNAL_META).filter((c) => !ROC_BULL.includes(c) && !ROC_BEAR.includes(c))], [6, 6, true, true, []]);
+  assert.equal(SCREENS.find((p) => p.key === "roc")!.caution, undefined, "nothing left to warn of");
   // The other two signal types, weekly bars and a longer hold: each is the page's own grid of one, name by name.
   const [rEng, rSw] = await Promise.all([import("@/lib/rocEngine"), import("@/lib/rocSweep")]);
   for (const [ask, settings] of [[{ firingBars: 30 }, { signal: "fast_slow_cross", roc_period: 10, slow_period: 30 }], [{ firingBars: 10 }, { signal: "slope_curvature", roc_period: 20, slope_lookback: 3 }],
@@ -1866,7 +1871,7 @@ test("research_screen, ROC, TVA and HARSI: the names firing one configuration, c
       { runMode: "basket", resampleMode: "daily", frequency: "daily", dateRange: JSON.parse(JSON.stringify(createDateRangeFromPreset("10y"))), pairTickerA: "", pairTickerB: "", variant: null }, TD.targetReturn, "recent", bars, "10y"]);
   }
   // The other two signals and weekly bars: the page's own firing for the configuration, name by name.
-  for (const [ask, settings] of [[{ firingBars: 30 }, { signal: "threshold_cross", threshold: 0.7 }], [{ firingBars: 30 }, { signal: "divergence", length: 30 }], [{ frequency: "weekly", firingBars: 12 }, {}], [{ frequency: "weekly", firingFilter: "today" }, { signal: "divergence" }]] as [Partial<ScreenAsk>, Record<string, any>][]) {
+  for (const [ask, settings] of [[{ firingBars: 30 }, { signal: "threshold_cross", threshold: 0.7 }], [{ firingBars: 30 }, { length: 30 }], [{ frequency: "weekly", firingBars: 12 }, {}], [{ frequency: "weekly", firingFilter: "today" }, { signal: "threshold_cross", threshold: 0.7 }]] as [Partial<ScreenAsk>, Record<string, any>][]) {
     const { hits, spec } = await screenHits("tva", ask, settings, list);
     const want: string[] = [];
     for (const m of list) {
@@ -2073,7 +2078,7 @@ test("research_screen, Momentum, Z-Score, Combo and Dual MA: the names firing on
 });
 
 // ── Screen, the scanner pages and MA Cross (B4) ────────────────────────────────────────────────────────────────
-import { MA_FRESH_SIGNAL_TYPES, PRICE_CROSS_PERIODS as PURE_PX_PERIODS, FAST_PERIODS as PURE_FAST, SLOW_PERIODS as PURE_SLOW, maCrossLabel as PURE_MA_LABEL } from "@/lib/maCrossDefaults";
+import { maSignalDetailText, MA_FRESH_SIGNAL_TYPES, PRICE_CROSS_PERIODS as PURE_PX_PERIODS, FAST_PERIODS as PURE_FAST, SLOW_PERIODS as PURE_SLOW, maCrossLabel as PURE_MA_LABEL } from "@/lib/maCrossDefaults";
 import { PRICE_CROSS_PERIODS as SWEEP_PX_PERIODS } from "@/lib/maSweep";
 import { hasFreshInfo as ENGINE_FRESH } from "@/lib/maCrossEngine";
 import { SCAN_DATE_PRESETS, typedNamesScope } from "@/lib/scanScopeDefaults";
@@ -2094,6 +2099,13 @@ test("the MA Cross, Gap Fill, Fibonacci and MA Slope pages save their screens th
   assert.ok(FAST_PERIODS === PURE_FAST && SLOW_PERIODS === PURE_SLOW && SWEEP_PX_PERIODS === PURE_PX_PERIODS, "the sweep's grid is the module's");
   assert.deepEqual([PURE_PX_PERIODS.length, PURE_PX_PERIODS[0], PURE_PX_PERIODS[99], PURE_MA_LABEL("SMA", "SMA", 10, 50), PURE_MA_LABEL("EMA", "SMA", 20, 100)], [100, 2, 200, "SMA 10/50", "EMA20/SMA100"]);
   for (const t of ["crossover", "price_cross", "combo", "triple_price", "ma_stack", "ma_slope", "indicator_ma"]) assert.equal(ENGINE_FRESH(t), MA_FRESH_SIGNAL_TYPES.includes(t), t);
+  // A signal's own figures as one line: the page's table, its Screen and the nightly card word them with one function.
+  assert.ok(ma.includes("return maSignalDetailText(tr.currentDetailByConfig?.[label], money);") && fs.readFileSync("server/alerts/adapters.ts", "utf8").includes("const d = maSignalDetailText(slot?.currentDetailByConfig?.[label], !metric);"));
+  assert.deepEqual([
+    maSignalDetailText({ price: 51.234, fastMA: 49.1, slowMA: 1234.5, fastType: "SMA", slowType: "EMA", fastPeriod: 50, slowPeriod: 200, freq: "daily" }),
+    maSignalDetailText({ price: 9.87654, ma: 10.5, maType: "HMA", fastPeriod: 20, freq: "weekly" }), maSignalDetailText({ price: 14.2, ma: 13.9, maType: "SMA", fastPeriod: 50, freq: "monthly_on_daily" }, false),
+    maSignalDetailText({ price: 3.2, freq: "weekly_on_daily" }), maSignalDetailText({ price: NaN, ma: 2, maType: "SMA", fastPeriod: 10, freq: "monthly" }), maSignalDetailText({}), maSignalDetailText(null),
+  ], ["SMA50 $49.10 vs EMA200 $1235 · daily", "$9.877 vs HMA20 $10.50 · weekly", "14.20 vs SMA50 13.90 · monthly→daily", "$3.200 · weekly→daily", "– vs SMA10 $2.000 · monthly", null, null]);
   assert.deepEqual([ENGINE_FRESH("crossover"), ENGINE_FRESH("price_cross"), ENGINE_FRESH("ma_slope")], [true, true, false]);
 
   // Gap Fill and Fibonacci: state from the modules, "Alert me" through them, the presets the menus offer.
@@ -2153,6 +2165,9 @@ test("research_screen, MA Cross, Gap Fill, Fibonacci and MA Slope: what each pag
       const names = Object.keys(want).filter((t) => want[t].side === (side === "long" ? 1 : -1) && (cross === "standing" || want[t].fresh)).sort();
       assert.deepEqual(hits.map((h) => h.subject).sort(), names, `macross ${JSON.stringify(settings)} ${side} ${cross}`);
       assert.ok(hits.every((h) => h.direction === (side === "long" ? 1 : -1) && /^[▲▼] /.test(h.label)), "each hit's side and its signal");
+      // The card's detail is the configuration and the signal's own figures, worded as the page's table words them.
+      const figures = fastN === 1 ? new RegExp(`^Price × SMA ${slowN} · \\$[\\d.]+ vs SMA${slowN} \\$[\\d.]+ · daily$`) : new RegExp(`^SMA ${fastN}/${slowN} · SMA${fastN} \\$[\\d.]+ vs SMA${slowN} \\$[\\d.]+ · daily$`);
+      for (const h of hits) assert.match(h.detail, figures, `${h.subject}: ${h.detail}`);
       assert.deepEqual([spec.screen.label, spec.firingFilter, spec.settings.scopeTypes], [fastN === 1 ? `Price × SMA ${slowN}` : `SMA ${fastN}/${slowN}`, cross === "standing" ? "state" : "fresh", ["SMA"]]);
       found += hits.length;
     }

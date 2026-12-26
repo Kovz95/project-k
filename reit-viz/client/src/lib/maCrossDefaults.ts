@@ -96,3 +96,21 @@ export function maCrossScreenSpec(a: {
 /** The line under "Alert me". */
 export const maCrossScreenSummary = (names: number, c: MaCrossScreen, firingFilter: MaFiringFilter) =>
   `Every night: re-run this optimizer on ${names} name${names === 1 ? "" : "s"} and report names where ${c.label} is ${firingFilter === "state" ? "in" : "firing"} ${c.side === "long" ? "long" : "short"}${firingFilter === "fresh" && MA_FRESH_SIGNAL_TYPES.includes(c.signalType) ? " (a fresh cross)" : ""}.`;
+
+/** A current signal's own figures as one line: the price against its average, or the fast average against the slow
+ *  one, and the bars they were read on. `d` is a sweep's `currentDetailByConfig` entry (lib/maSweep); `money` is
+ *  off for a metric signal, which is not a price. The page's results table, its Screen and the nightly screen's
+ *  Inbox card all word it here. */
+export function maSignalDetailText(d: Record<string, any> | null | undefined, money = true): string | null {
+  if (!d) return null;
+  const cur = money ? "$" : ""; // a metric signal (M5) is not a price
+  const fmt = (x: any) => (x === undefined || !Number.isFinite(x) ? "–" : x >= 1e3 ? `${cur}${x.toFixed(0)}` : x >= 10 ? `${cur}${x.toFixed(2)}` : `${cur}${x.toFixed(3)}`);
+  const fq = d.freq === "weekly" ? "weekly" : d.freq === "monthly" ? "monthly" : d.freq === "weekly_on_daily" ? "weekly→daily" : d.freq === "monthly_on_daily" ? "monthly→daily" : "daily";
+  return d.ma !== undefined && d.maType && d.fastPeriod !== undefined
+    ? `${fmt(d.price)} vs ${d.maType}${d.fastPeriod} ${fmt(d.ma)} · ${fq}`
+    : d.fastMA !== undefined && d.slowMA !== undefined && d.fastType && d.slowType
+    ? `${d.fastType}${d.fastPeriod} ${fmt(d.fastMA)} vs ${d.slowType}${d.slowPeriod} ${fmt(d.slowMA)} · ${fq}`
+    : d.price !== undefined
+    ? `${fmt(d.price)} · ${fq}`
+    : null;
+}

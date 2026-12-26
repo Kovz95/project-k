@@ -28,7 +28,7 @@
  *   result.os[i]             — for regime sign and flip recency
  * TVAOptimizer additionally uses:
  *   result.bullPressure[i], result.bearPressure[i],
- *   result.a[i], result.b[i] — for threshold-cross and divergence signals
+ *   result.a[i], result.b[i] — for threshold-cross signals
  */
 
 export interface TvaInput {

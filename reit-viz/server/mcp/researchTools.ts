@@ -251,28 +251,26 @@ export const OPTIMIZE: OptimizePage[] = [
   },
   {
     key: "tva", kind: "research-tva",
-    sweeps: "The Trend / Volume / Amplitude oscillator, over lengths 10 to 50, smoothings 3 to 10 and multipliers 3 to 10, for each signal type switched on: `regime` (the oscillator crossing 0), `threshold_cross` (bull or bear pressure crossing a share of the envelope, 0.3 to 0.9) and `divergence` (bull pressure crossing bear pressure). It reads volume, so a name without daily volume is skipped, and a side needs five signals. The sweep keeps a name's six best configurations: `top` is at most six. `now` is the oscillator and its bull and bear pressure today on the best configuration.",
+    sweeps: "The Trend / Volume / Amplitude oscillator, over lengths 10 to 50, smoothings 3 to 10 and multipliers 3 to 10, for each signal type switched on: `regime` (the oscillator crossing 0) and `threshold_cross` (bull or bear pressure crossing a share of the envelope, 0.3 to 0.9). It reads volume, so a name without daily volume is skipped, and a side needs five signals. The sweep keeps a name's six best configurations: `top` is at most six. `now` is the oscillator and its bull and bear pressure today on the best configuration.",
     defaults: TVA_DEFAULTS,
     settings: z.object({
       regime: z.boolean().default(TVA_DEFAULTS.includeRegime),
       threshold_cross: z.boolean().default(TVA_DEFAULTS.includeThreshold),
-      divergence: z.boolean().default(TVA_DEFAULTS.includeDivergence),
     }).strict(),
     doc: {
       regime: "sweep the regime flips (the oscillator crossing 0)",
       threshold_cross: "sweep the threshold crosses (bull or bear pressure crossing a share of the envelope)",
-      divergence: "sweep the divergences (bull pressure crossing bear pressure)",
     },
     classified: false,
-    refuse: (s) => (s.regime || s.threshold_cross || s.divergence ? undefined : "no signal type is switched on: one of regime, threshold_cross, divergence has to be true"),
+    refuse: (s) => (s.regime || s.threshold_cross ? undefined : "no signal type is switched on: one of regime, threshold_cross has to be true"),
     // pages/TVAOptimizer.tsx handleRun: the load's settings (lib/tvaEngine TvaRunSettings) and the sweep's payload,
     // here the page's defaults (lib/tvaDefaults) with what was asked. No pair and no combined basket here.
     spec: (c, s) => ({
       settings: { runMode: "basket", resampleMode: tvaResample(c.frequency), frequency: c.frequency, pairTickerA: "", pairTickerB: "" },
-      enabledSignalTypes: tvaEnabledSignalTypes({ includeRegime: s.regime, includeThreshold: s.threshold_cross, includeDivergence: s.divergence }),
+      enabledSignalTypes: tvaEnabledSignalTypes({ includeRegime: s.regime, includeThreshold: s.threshold_cross }),
       targetReturn: c.target_return_pct! / 100,
     }),
-    asked: (s) => ({ regime: s.regime, threshold_cross: s.threshold_cross, divergence: s.divergence }),
+    asked: (s) => ({ regime: s.regime, threshold_cross: s.threshold_cross }),
     row: (r, side) => ({
       now: { configuration: r.now?.config ?? null, oscillator: four(r.now?.os), bull_pressure: four(r.now?.bull), bear_pressure: four(r.now?.bear), reading: r.now?.signal ?? null },
       best: (r.configs as Row[]).map((c) => ({ configuration: c.label, score: three(c.score), sides: (c.sides as Row[]).map(side) })),

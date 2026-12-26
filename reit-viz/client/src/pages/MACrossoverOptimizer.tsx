@@ -93,7 +93,7 @@ import {
 } from "@/lib/forwardReturns";
 import { weeklyDownsample, mapWeeklyIndexToDaily } from "@/lib/weeklyDownsample";
 import { sliceDateRange } from "@/lib/datePresets";
-import { MA_CROSS_DEFAULTS, MA_CROSS_SCREEN_DEFAULTS, maCrossScreenName, maCrossScreenSpec, maCrossScreenSummary, maCrossTimeframe, type MaFiringFilter } from "@/lib/maCrossDefaults";
+import { MA_CROSS_DEFAULTS, MA_CROSS_SCREEN_DEFAULTS, maCrossScreenName, maCrossScreenSpec, maCrossScreenSummary, maCrossTimeframe, maSignalDetailText, type MaFiringFilter } from "@/lib/maCrossDefaults";
 import { benchmarkOnBars } from "@/lib/peerBenchmark";
 
 import { useUniverse } from "@/lib/universeContext";
@@ -349,18 +349,7 @@ function maCurrentSignalOf(tr: any, label?: string): string {
 }
 function maCurrentDetailOf(tr: any, label?: string, money = true): string | null {
   if (!label) return null;
-  const d = tr.currentDetailByConfig?.[label];
-  if (!d) return null;
-  const cur = money ? "$" : ""; // a metric signal (M5) is not a price
-  const fmt = (x: any) => (x === undefined || !Number.isFinite(x) ? "–" : x >= 1e3 ? `${cur}${x.toFixed(0)}` : x >= 10 ? `${cur}${x.toFixed(2)}` : `${cur}${x.toFixed(3)}`);
-  const fq = d.freq === "weekly" ? "weekly" : d.freq === "monthly" ? "monthly" : d.freq === "weekly_on_daily" ? "weekly→daily" : d.freq === "monthly_on_daily" ? "monthly→daily" : "daily";
-  return d.ma !== undefined && d.maType && d.fastPeriod !== undefined
-    ? `${fmt(d.price)} vs ${d.maType}${d.fastPeriod} ${fmt(d.ma)} · ${fq}`
-    : d.fastMA !== undefined && d.slowMA !== undefined && d.fastType && d.slowType
-    ? `${d.fastType}${d.fastPeriod} ${fmt(d.fastMA)} vs ${d.slowType}${d.slowPeriod} ${fmt(d.slowMA)} · ${fq}`
-    : d.price !== undefined
-    ? `${fmt(d.price)} · ${fq}`
-    : null;
+  return maSignalDetailText(tr.currentDetailByConfig?.[label], money);
 }
 
 // ── Weekly aggregation (legacy "weekly" frequency path) ──

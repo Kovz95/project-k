@@ -9,23 +9,25 @@ import { savedFiringFilter, type ScreenFiringFilter } from "@/lib/screenAlertDef
 export const TVA_FREQS: Frequency[] = ["daily", "weekly", "monthly"];
 
 /** The signal types a run can include, in the sweep's order (lib/tvaSweep SIGNAL_TYPES has one entry for each). */
-export const TVA_SIGNAL_KEYS = ["regime", "threshold_cross", "divergence"] as const;
+// "Bull / Bear Divergence" (bull pressure crossing bear pressure) was a third type until 2026-12-26. It could not
+// fire: bull pressure is the smoothed oscillator plus the multiplier × its deviation and bear pressure the same
+// minus it, so bull − bear is never under 0 and the two don't cross. A saved run or screen that names it finds no
+// signals, as it always did.
+export const TVA_SIGNAL_KEYS = ["regime", "threshold_cross"] as const;
 
 export const TVA_DEFAULTS = {
   includeRegime: true,
   includeThreshold: true,
-  includeDivergence: true,
   targetReturn: 0.05,
   datePreset: "10y",
   frequency: "daily" as Frequency,
 };
 
-/** The signal types a run sweeps, from the page's three switches (the page's `enabledSignalTypes`). */
-export function tvaEnabledSignalTypes(on: { includeRegime: boolean; includeThreshold: boolean; includeDivergence: boolean }): string[] {
+/** The signal types a run sweeps, from the page's two switches (the page's `enabledSignalTypes`). */
+export function tvaEnabledSignalTypes(on: { includeRegime: boolean; includeThreshold: boolean }): string[] {
   const types: string[] = [];
   if (on.includeRegime) types.push("regime");
   if (on.includeThreshold) types.push("threshold_cross");
-  if (on.includeDivergence) types.push("divergence");
   return types;
 }
 
@@ -48,17 +50,13 @@ export const TVA_SIGNAL_TYPES = [
     label: "Threshold Cross",
     description: "bull/bear pressure crosses k × |envelope|",
   },
-  {
-    key: "divergence",
-    label: "Bull / Bear Divergence",
-    description: "bullPressure crosses bearPressure",
-  },
 ];
 
 /** A configuration's name, as the sweep names its rows (lib/tvaSweep calls this). */
 export const tvaCfgLabel = (p: TvaParams): string => (p.signalType === "threshold_cross"
   ? `${TVA_SIGNAL_TYPES.find(s => s.key === p.signalType)!.label} · L=${p.length} smo=${p.smo} m=${p.mult} k=${p.threshold}`
-  : `${TVA_SIGNAL_TYPES.find(s => s.key === p.signalType)!.label} · L=${p.length} smo=${p.smo} m=${p.mult}`);
+  // A type no longer offered (a saved divergence configuration) is named by its key.
+  : `${TVA_SIGNAL_TYPES.find(s => s.key === p.signalType)?.label ?? p.signalType} · L=${p.length} smo=${p.smo} m=${p.mult}`);
 
 /** The configuration of one signal type as the sweep makes it: only a threshold cross reads the threshold. */
 export const tvaParamsOf = (signalType: string, v: { length: number; smo: number; mult: number; threshold: number }): TvaParams =>
