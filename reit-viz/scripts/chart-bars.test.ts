@@ -69,9 +69,11 @@ test("the daily axis adds the name's own days the date axis lacks; a name that a
 
 test("Charts loads its candles through the name's own bars; research keeps the date axis (A1)", () => {
   const dash = read("client/src/pages/Dashboard.tsx");
-  assert.match(dash, /fetchChartBars\(tk\)\) \?\? getOhlcData\(tk/);
+  // Charts' loader is lib/chartOhlc.ts, moved out of the page as it stood (the connector's Patterns run reads it too).
+  assert.match(read("client/src/lib/chartOhlc.ts"), /fetchChartBars\(tk\)\) \?\? getOhlcData\(tk/);
+  assert.match(dash, /import \{ chartOhlc \} from "@\/lib\/chartOhlc"/);
   // Every candle load on the page goes through chartOhlc (baskets and pairs are built from their legs).
-  assert.doesNotMatch(dash.replace(/const chartOhlc = [^\n]+/, ""), /\bgetOhlcData\(/);
+  assert.doesNotMatch(dash, /\bgetOhlcData\(/);
   const area = read("client/src/components/ChartArea.tsx");
   assert.match(area, /if \(frequency === "daily"\) return buildDailyView\(dailyAxis, activeTicker, ohlcCache, seriesByPane, dailyViewMemo\.current\)/);
   // Research reads getOhlcData's axis-mapped bars from 2009-12-31: none of it reads Charts' loader.
@@ -88,7 +90,7 @@ test("Charts loads its candles through the name's own bars; research keeps the d
   // One exception: Daily Ranks' run reads Charts' candles for your HARSI pullback only (loadHarsiCandles), the bars the
   // Book's HARSI judge reads on the server (POST /api/harsi-setup), so the two agree (docs/long-short-candidates-plan.md
   // §14.4). Its Pair Rank closes stay research's.
-  assert.deepEqual(users.sort(), ["lib/dailyRankRun.ts", "lib/dailyView.ts", "pages/Dashboard.tsx"]);
+  assert.deepEqual(users.sort(), ["lib/chartOhlc.ts", "lib/dailyRankRun.ts", "lib/dailyView.ts"]);
   assert.match(read("client/src/lib/dailyRankRun.ts").replace(/\r\n/g, "\n"), /export async function loadHarsiCandles[\s\S]*?await fetchChartBars\(m\.t\)/);
   assert.equal((read("client/src/lib/dailyRankRun.ts").match(/fetchChartBars\(/g) ?? []).length, 1, "only loadHarsiCandles reads Charts' bars");
   // The hub's other readers keep research's span; only Charts' route reads the whole history.
