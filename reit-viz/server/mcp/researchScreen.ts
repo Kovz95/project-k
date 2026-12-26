@@ -44,6 +44,12 @@ import { COMBO_DEFAULTS, COMBO_SCREEN_DEFAULTS, buildFilters, buildTriggers, com
 import { DUAL_MA_DEFAULT_CFG, DUAL_MA_FREQS, DUAL_MA_FREQUENCY, DUAL_MA_SCREEN_DEFAULTS, SLOPE_METHODS, dualMaParamsOf, dualMaScreenSpec, paramsLabel } from "@/lib/dualMaDefaults";
 import { MA_TYPES } from "@/lib/maCrossDefaults";
 import { evalScreenSpec } from "@/lib/screenAlertDefaults";
+import {
+  RANGE_BINS, RANGE_COMBO_SIZES, RANGE_DEFAULTS, RANGE_HORIZONS, RANGE_INPUT_SELECTION, RANGE_SCREEN_TOP_BANDS, rangeFreqMode, rangeOpeningIndicators, rangeScreenLabel, rangeScreenSpec,
+} from "@/lib/rangeDefaults";
+import {
+  LOOKBACKS as MACRO_LOOKBACKS, MACRO_SENS_DEFAULTS, MACRO_SENS_FREQS, MACRO_SENS_HI_PCTILE, MACRO_SENS_LO_PCTILE, macroSensEffective, macroSensScreenLabel, macroSensScreenSpec,
+} from "@/lib/macroSensDefaults";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
 
@@ -51,6 +57,8 @@ type Row = Record<string, any>;
 type Meta = { ticker: string; name: string } & Record<string, unknown>;
 
 const FREQUENCIES = ["daily", "weekly", "monthly"] as const;
+/** The bars a call can ask for: the optimizers' three, and the quarters one page reads (a page says which it offers). */
+const ASK_FREQUENCIES = [...FREQUENCIES, "quarterly"] as const;
 /** The date ranges a screen can read (lib/forwardReturns createDateRangeFromPreset reads the same words). */
 const PERIODS = MA_CROSS_PRESETS;
 
@@ -105,6 +113,9 @@ export interface ScreenPage {
   /** The page's state a saved screen reopens with, where the names aren't an optimizer's picked list (scopePreset):
    *  the keys the page's own restore reads. */
   config?(names: string[], c: ScreenAsk, s: Row): Row;
+  /** What the configuration needs of the site before its spec can be built (a catalog's entry), read once a call
+   *  and joined to the settings: a refusal where the site doesn't have it. */
+  prepare?(s: Row, k: Kit): Promise<Row>;
   /** What the page's "Alert me" saves for this screen: the nightly kind's spec. */
   spec(c: ScreenAsk, s: Row, tickers: Meta[]): Row;
   /** The configuration as the answer repeats it. */
@@ -193,6 +204,20 @@ const atlLengthsOf = (s: Row): number[] => (s.sweep ? parseNList(String(s.length
 const scannerPairRule = (s: Row) => ({ minN: s.pair_min_samples as number, minTradeHit: s.pair_min_worked_pct as number, minMovePct: s.pair_min_move_pct as number, top: s.pair_top as number });
 /** Pairs grow with the square of the names: what one call takes. */
 const SCANNER_PAIR_NAMES = 80;
+
+/** Macro Sensitivity: the page's menus from the settings (a market control the menu doesn't name is its "custom"),
+ *  and what a run reads once they are resolved. `factor_meta` is the catalog's entry, joined by `prepare`. */
+const macroMenus = (s: Row, frequency: string) => {
+  const control = String(s.market_control).trim().toUpperCase();
+  const marketCtrl: "none" | "SPY" | "VNQ" | "custom" = control === "NONE" ? "none" : control === "SPY" || control === "VNQ" ? control : "custom";
+  const factorSource = s.factor_ticker ? "ticker" as const : "macro" as const;
+  const menus = {
+    factorSource, macroId: s.factor as string, factorTicker: s.factor_ticker ? String(s.factor_ticker).trim().toUpperCase() : MACRO_SENS_DEFAULTS.factorTicker,
+    freq: frequency as "weekly", marketCtrl, customMarket: marketCtrl === "custom" ? control : MACRO_SENS_DEFAULTS.customMarket,
+    lag: s.lag as number, rollWindow: (s.roll_window ?? null) as number | null, regimeWindow: (s.regime_window ?? null) as number | null,
+  };
+  return { menus, factorMeta: (s.factor_meta ?? null) as never, ...macroSensEffective({ ...menus, factorMeta: s.factor_meta ?? null }) };
+};
 
 /** The Pattern Screener: the detectors' settings as the page holds them (lib/patternScreenDefaults), with what was
  *  asked, and a comma list of whole numbers. */
@@ -608,6 +633,103 @@ export const SCREENS: ScreenPage[] = [
       ...(s.slope === "diff_pct" ? { slope_min_pct: s.slope_min_pct } : {}), allow_short: s.allow_short,
     }),
     notOffered: "pairs, a combined basket and a metric as the input series: the page itself runs those",
+  },
+  {
+    key: "range", kind: "range-bands",
+    route: "/range-optimizer", title: "Range", preset: "range",
+    noPeriod: "the page has no date range: it reads every bar each name has",
+    frequencies: ["daily", "weekly", "monthly"],
+    what: `The Range search on the names given as one pool: the six indicators the page opens with (RSI 14, 20-bar rate of change, Stochastic %K, the 50-bar EMA's slope, price against its 200-bar SMA, the 50/200 SMA spread) are each cut into \`bins\` buckets, and every combination of \`combo_size\` of them is read for the return \`horizon_bars\` bars later, over every name's bars together. A name is listed when its newest bar sits in one of the ${RANGE_SCREEN_TOP_BANDS} strongest long bands (the long side) or the ${RANGE_SCREEN_TOP_BANDS} strongest short bands (the short side), once for each band it sits in, with the band and what followed it.`,
+    defaults: { frequency: RANGE_DEFAULTS.frequency, datePreset: "", firingBars: 0 },
+    settings: z.object({
+      combo_size: z.number().int().refine((v) => (RANGE_COMBO_SIZES as readonly number[]).includes(v), { message: `one of ${RANGE_COMBO_SIZES.join(", ")}` }).default(RANGE_DEFAULTS.comboSize),
+      bins: z.number().int().refine((v) => (RANGE_BINS as readonly number[]).includes(v), { message: `one of ${RANGE_BINS.join(", ")}` }).default(RANGE_DEFAULTS.bins),
+      horizon_bars: z.number().int().refine((v) => RANGE_HORIZONS.some((h) => h.days === v), { message: `one of ${RANGE_HORIZONS.map((h) => h.days).join(", ")}` }).default(RANGE_DEFAULTS.horizonDays),
+      min_hits: z.number().int().min(5).max(5000).default(RANGE_DEFAULTS.minHits),
+      min_lift_pct: z.number().min(0).max(100).default(RANGE_DEFAULTS.minLiftPct),
+    }).strict(),
+    doc: {
+      combo_size: "indicators in one band: 2 or 3",
+      bins: "buckets each indicator's readings are cut into: 3, 4, 5 or 10",
+      horizon_bars: `bars ahead a band's return is read: ${RANGE_HORIZONS.map((h) => `${h.days} (${h.label})`).join(", ")} on daily bars; on weekly or monthly bars it is that many of those bars`,
+      min_hits: "the fewest bars a band needs inside it, over the whole pool, to be kept",
+      min_lift_pct: "percentage points a band's mean return has to differ from every bar's mean",
+    },
+    classified: false,
+    label: (s) => rangeScreenLabel(rangeOpeningIndicators(), s.horizon_bars),
+    noFired: `it lists the names whose newest bar sits in one of the top ${RANGE_SCREEN_TOP_BANDS} long or short bands`,
+    says: true,
+    // The keys pages/RangeOptimizer.tsx applyInputs reads: the six indicators, all selected, and the search's settings.
+    reopen: (s) => {
+      const indicators = rangeOpeningIndicators();
+      return { indicators, selectedIds: indicators.map((i) => i.id), comboSize: s.combo_size, bins: s.bins, horizonDays: s.horizon_bars, minHits: s.min_hits, minLiftPct: s.min_lift_pct, maxPoolTickers: null };
+    },
+    // pages/RangeOptimizer.tsx "Alert me" getSpec (lib/rangeDefaults rangeScreenSpec): the page's state, here its
+    // opening indicators and input with what was asked.
+    spec: (c, s, tickers) => rangeScreenSpec({
+      tickers: tickers.map((t) => t.ticker), inputSelection: RANGE_INPUT_SELECTION, freqMode: rangeFreqMode(c.frequency), activeIndicators: rangeOpeningIndicators(), metric: null,
+      horizonDays: s.horizon_bars, bins: s.bins, comboSize: s.combo_size, minHits: s.min_hits, minLiftPct: s.min_lift_pct,
+    }),
+    asked: (s) => ({ combo_size: s.combo_size, bins: s.bins, horizon_bars: s.horizon_bars, min_hits: s.min_hits, min_lift_pct: s.min_lift_pct }),
+    notOffered: "other indicators than the six the page opens with, a walk-forward split, pairs, a combined basket and a metric as the input series: the page itself runs those",
+    caution: () => "the bands are the strongest of many found on these names' own past, after the fact, and nothing here was tested on bars the search didn't see; a band's bars are often consecutive days whose returns overlap, so its t overstates. A different set of names is a different pool, and so different bands",
+  },
+  {
+    key: "macrosens", kind: "macro-sensitivity",
+    route: "/macro-sensitivity", title: "Macro Sens", preset: "", presetKey: "reit-viz:macro-sens:presets",
+    // The page's template apply is its own restore (hydrateState): the factor, the bars and the windows by their
+    // keys, and the names as the template's exact saved list (lib/universePin), which the page runs as its targets.
+    config: (names, c, s) => {
+      const { menus } = macroMenus(s, c.frequency);
+      return { search: "", manualTickers: [], extraSymbols: "", ...menus, lookback: c.period, universePin: { name: "Nightly screen", tickers: names, savedAt: "", mode: "exact" } };
+    },
+    what: `The Macro Sensitivity regression: each name's return on the change in one factor (a series of the macro catalog, \`factor\`, or another symbol's price, \`factor_ticker\`), with a market control beside it, over the period, and that β again on a rolling window. A name is listed when its newest rolling β stands at or above the ${MACRO_SENS_HI_PCTILE}th percentile of its own rolling history (the long side: more sensitive than it usually is) or at or under the ${MACRO_SENS_LO_PCTILE}th (the short side). A side is a place in the β's own history, not a view on the price.`,
+    defaults: { frequency: MACRO_SENS_DEFAULTS.freq, datePreset: MACRO_SENS_DEFAULTS.lookback, firingBars: 0 },
+    frequencies: MACRO_SENS_FREQS, periods: MACRO_LOOKBACKS.map((l) => l.key),
+    settings: z.object({
+      factor: z.string().min(1).max(40).default(MACRO_SENS_DEFAULTS.macroId),
+      factor_ticker: z.string().min(1).max(20).optional(),
+      market_control: z.string().min(1).max(20).default(MACRO_SENS_DEFAULTS.marketCtrl),
+      lag: z.number().int().min(0).max(24).default(MACRO_SENS_DEFAULTS.lag),
+      roll_window: z.number().int().min(10).max(2520).optional(),
+      regime_window: z.number().int().min(1).max(1260).optional(),
+    }).strict(),
+    doc: {
+      factor: "the macro catalog's id of the factor (macro_series lists them): a rate is read as its change in basis points, any other series as its percent change",
+      factor_ticker: "a symbol whose price is the factor, in place of a catalog series",
+      market_control: "the symbol regressed beside the factor, so the β is what the factor adds: SPY, VNQ, any other symbol, or none",
+      lag: "bars the factor leads the return by: 0 is the same bar",
+      roll_window: "the rolling β's window in bars; left out, the page's own for the bars (252 daily, 52 weekly, 36 monthly, 12 quarterly)",
+      regime_window: "bars the factor's rising or falling is read over; left out, the page's own (126, 26, 6, 2)",
+    },
+    classified: false,
+    refuse: (s) => (s.factor_ticker && String(s.factor_ticker).trim().toUpperCase() === String(s.market_control).trim().toUpperCase() ? "the factor is also the market control, so the controlled β is undefined: another market_control, or none" : undefined),
+    // The catalog's entry of the factor, which the page holds beside its id: the bars it prints on and its unit.
+    prepare: async (s, k) => {
+      if (s.factor_ticker) return {};
+      const all = k.need(await k.api.get("/api/macro/catalog"), "the macro catalog") as { id: string }[];
+      const meta = all.find((x) => x.id === s.factor) ?? all.find((x) => x.id.toUpperCase() === String(s.factor).trim().toUpperCase());
+      if (!meta) throw new Error(`macrosens's settings: factor: no series "${s.factor}" in the macro catalog (macro_series lists them)`);
+      return { factor: meta.id, factor_meta: meta };
+    },
+    label: (s, c) => { const m = macroMenus(s, c.frequency); return macroSensScreenLabel(m.menus.factorSource, m.menus.macroId, m.menus.factorTicker, m.effFreq); },
+    noFired: `it lists the names whose rolling β stands in the top or bottom tenth of its own history now`,
+    says: true,
+    // pages/MacroSensitivity.tsx "Alert me" getSpec (lib/macroSensDefaults macroSensScreenSpec): the page's state,
+    // here its defaults with what was asked, resolved by the page's own rule.
+    spec: (c, s, tickers) => {
+      const m = macroMenus(s, c.frequency);
+      return macroSensScreenSpec({
+        targets: tickers.map((t) => t.ticker), factorSource: m.menus.factorSource, macroId: m.menus.macroId, factorTicker: m.menus.factorTicker, factorMeta: m.factorMeta,
+        effFreq: m.effFreq, marketSym: m.marketSym, lag: m.menus.lag, lookback: c.period, effRoll: m.effRoll, effRegime: m.effRegime, ySettings: {},
+      });
+    },
+    asked: (s) => ({
+      ...(s.factor_ticker ? { factor_ticker: String(s.factor_ticker).trim().toUpperCase() } : { factor: s.factor }), market_control: String(s.market_control).trim().toUpperCase() === "NONE" ? "none" : String(s.market_control).trim().toUpperCase(),
+      lag: s.lag, ...(s.roll_window != null ? { roll_window: s.roll_window } : {}), ...(s.regime_window != null ? { regime_window: s.regime_window } : {}),
+    }),
+    notOffered: "a metric in place of the price as the series regressed, the workbook's class filters as the scope, and the β table itself (every name's β, t and R², by regime): the page itself shows those",
+    caution: (s) => (s.factor_meta && s.factor_meta.freq && s.factor_meta.freq !== "D" ? `${s.factor} prints ${({ W: "weekly", M: "monthly", Q: "quarterly" } as Record<string, string>)[s.factor_meta.freq] ?? s.factor_meta.freq}: bars shorter than that are read on its own, as the page does (the configuration's name says which)` : undefined),
   },
   {
     key: "macross", kind: "ma-cross-signal",
@@ -1029,7 +1151,10 @@ function screenKit(k: Kit) {
     const s = parsed.data as Row;
     const no = p.refuse?.(s);
     if (no) throw new Error(`${a.page}'s settings: ${no}`);
-    if (a.frequency && p.frequencies && !p.frequencies.includes(a.frequency)) throw new Error(`${a.page} has no ${a.frequency} frequency: the page offers ${p.frequencies.join(" and ")}`);
+    const offered: readonly string[] = p.frequencies ?? FREQUENCIES;
+    if (a.frequency && !offered.includes(a.frequency)) throw new Error(`${a.page} has no ${a.frequency} frequency: the page offers ${offered.join(" and ")}`);
+    // What the configuration needs of the site before its spec can be built.
+    if (p.prepare) Object.assign(s, await p.prepare(s, k));
     // "Within N bars" belongs to `recent`: with latest_bar it would be taken and quietly dropped.
     if (a.fired === "latest_bar" && a.within_bars != null) throw new Error("within_bars goes with fired: recent; latest_bar is the newest bar alone");
     if (a.period && p.noPeriod) throw new Error(`${a.page} takes no period: ${p.noPeriod}`);
@@ -1076,7 +1201,7 @@ export function researchScreenTool(k: Kit): void {
     ].join(" "),
     inputSchema: {
       page: z.enum(SCREEN_KEYS), tickers: z.array(z.string()).max(3000).optional(), list: z.string().max(120).optional(),
-      frequency: z.enum(FREQUENCIES).optional(), period: z.string().min(2).max(8).optional(),
+      frequency: z.enum(ASK_FREQUENCIES).optional(), period: z.string().min(2).max(8).optional(),
       settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string()).max(24)])).optional(),
       fired: z.enum(["recent", "latest_bar"]).optional(), within_bars: z.number().int().min(0).max(252).optional(),
       fresh: z.boolean().default(false), side: z.enum(["long", "short"]).optional(), limit: z.number().int().min(1).max(1000).default(200),
@@ -1118,7 +1243,7 @@ export function researchScreenSaveTool(k: Kit): void {
     ].join(" "),
     inputSchema: {
       page: z.enum(SCREEN_KEYS), tickers: z.array(z.string()).max(3000).optional(), list: z.string().max(120).optional(),
-      frequency: z.enum(FREQUENCIES).optional(), period: z.string().min(2).max(8).optional(),
+      frequency: z.enum(ASK_FREQUENCIES).optional(), period: z.string().min(2).max(8).optional(),
       settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string()).max(24)])).optional(),
       fired: z.enum(["recent", "latest_bar"]).optional(), within_bars: z.number().int().min(0).max(252).optional(),
       name: z.string().min(1).max(120).optional(), every_run: z.boolean().default(false),

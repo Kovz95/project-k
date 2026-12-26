@@ -8,18 +8,21 @@ import { MA_TYPES, type MaType } from "@/lib/maEngine";
 import { computeMaByType, harsiCompute, stochSeries, wilderRSI } from "@/lib/engine/charts";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { inputMetricOf, isMetricInput, loadSignalSeries } from "@/lib/signalSeries";
-import { RANGE_HORIZONS } from "@/lib/rangeDefaults";
+import {
+  RANGE_HORIZONS, DEFAULT_HARSI_OPTS, createIndicator, defaultIndicators, genId, getFmtType, getIndicatorLabel, getMaLabel, harsiIndicatorLabel,
+  type HarsiOpts, type Indicator, type IndicatorKind,
+} from "@/lib/rangeDefaults";
+
+// The indicators' types, names and opening list live with the page's other settings (lib/rangeDefaults), which the
+// connector reads too.
+export { DEFAULT_HARSI_OPTS, createIndicator, defaultIndicators, genId, getFmtType, getIndicatorLabel, getMaLabel, harsiIndicatorLabel };
+export type { HarsiOpts, Indicator, IndicatorKind };
 
 // HARSI feature series. The reconstructed page used to call window.__harsiCompute /
 // __harsiLabel, which nothing ever assigned — every harsi_* indicator kind silently
 // produced an empty series. Call the library directly.
 export const computeHarsi = (closes: number[], highs: number[], lows: number[], opts: any): any => {
   try { return harsiCompute(closes, highs, lows, opts ?? {}); } catch { return {}; }
-};
-export const harsiIndicatorLabel = (field: string, opts: any): string => {
-  const o = opts ?? {};
-  const bits = [o.rsiLength != null ? `rsi ${o.rsiLength}` : null, o.stochLength != null ? `stoch ${o.stochLength}` : null].filter(Boolean);
-  return `HARSI ${field}${bits.length ? ` (${bits.join(", ")})` : ""}`;
 };
 
 // ─── MA compute: the shared 12-type engine (same series Charts plots) ─────────
@@ -28,7 +31,6 @@ export const computeAllMAs = (closes: number[], period: number, maType: string, 
   return computeMaByType(closes, period, t, opts);
 };
 
-export const getMaLabel = (maType: string, period: number, _opts?: any): string => `${maType}(${period})`;
 
 // ─── weeklyDownsample cast ────────────────────────────────────────────────────
 export const weeklyDownsampleObj = weeklyDownsample as any;
@@ -98,55 +100,6 @@ export function computeMaSpread(fastMa: (number | null)[], slowMa: (number | nul
 }
 
 // ─── Types ────────────────────────────────────────────────────────────────────
-export type IndicatorKind =
-  | "rsi"
-  | "roc"
-  | "stoch_k"
-  | "stoch_d"
-  | "stoch_kd"
-  | "ma_slope"
-  | "price_vs_ma"
-  | "ma_spread"
-  | "harsi_rsi"
-  | "harsi_ha_close"
-  | "harsi_stoch_k"
-  | "harsi_stoch_d"
-  | "harsi_stoch_kd";
-
-export interface HarsiOpts {
-  candleLength?: number;
-  candleSmoothing?: number;
-  rsiLength?: number;
-  rsiSmoothed?: boolean;
-  stochLength?: number;
-  smoothK?: number;
-  smoothD?: number;
-  stochFit?: number;
-}
-
-export interface Indicator {
-  id: string;
-  kind: IndicatorKind;
-  fmt: string;
-  label: string;
-  period?: number;
-  dPeriod?: number;
-  maType?: string;
-  maOpts?: Record<string, any>;
-  fastMaType?: string;
-  fastPeriod?: number;
-  fastMaOpts?: Record<string, any>;
-  slowMaType?: string;
-  slowPeriod?: number;
-  slowMaOpts?: Record<string, any>;
-  slopeLookback?: number;
-  harsi?: HarsiOpts;
-  /** "weekly" / "monthly" = compute on weekly / calendar-month bars built from the run's bars and
-   *  give each bar the value of the last COMPLETED week / month (no lookahead). Default: the
-   *  run's own bars. Used to pair e.g. weekly HARSI RSI with daily HARSI RSI. */
-  timeframe?: "weekly" | "monthly";
-}
-
 export type RunMode = "single" | "pool" | "pair" | "pairCombo" | "basket";
 
 export interface BandPart {
@@ -218,151 +171,6 @@ export const INDICATOR_KINDS: { kind: IndicatorKind; group: string; label: strin
 ];
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
-export function getFmtType(kind: IndicatorKind): string {
-  switch (kind) {
-    case "rsi":
-    case "stoch_k":
-    case "stoch_d":
-    case "harsi_rsi":
-    case "harsi_ha_close":
-    case "harsi_stoch_k":
-    case "harsi_stoch_d":
-      return "num0";
-    case "stoch_kd":
-    case "harsi_stoch_kd":
-      return "num2";
-    case "roc":
-    case "ma_slope":
-    case "price_vs_ma":
-    case "ma_spread":
-      return "pct";
-    default:
-      return "num2";
-  }
-}
-
-export function getIndicatorLabel(ind: Indicator): string {
-  const base = baseIndicatorLabel(ind);
-  return ind.timeframe === "weekly" ? `${base} [W]` : ind.timeframe === "monthly" ? `${base} [M]` : base;
-}
-
-function baseIndicatorLabel(ind: Indicator): string {
-  switch (ind.kind) {
-    case "rsi":
-      return `RSI(${ind.period ?? 14})`;
-    case "roc":
-      return `ROC(${ind.period ?? 10})`;
-    case "stoch_k":
-      return `Stoch %K(${ind.period ?? 14},${ind.dPeriod ?? 3})`;
-    case "stoch_d":
-      return `Stoch %D(${ind.period ?? 14},${ind.dPeriod ?? 3})`;
-    case "stoch_kd":
-      return `Stoch %K−%D(${ind.period ?? 14},${ind.dPeriod ?? 3})`;
-    case "ma_slope":
-      return `${getMaLabel(ind.maType ?? "EMA", ind.period ?? 50, ind.maOpts)} slope(${ind.slopeLookback ?? 5})`;
-    case "price_vs_ma":
-      return `Px vs ${getMaLabel(ind.maType ?? "SMA", ind.period ?? 50, ind.maOpts)}`;
-    case "ma_spread": {
-      const fast = getMaLabel(ind.fastMaType ?? "EMA", ind.fastPeriod ?? 20, ind.fastMaOpts);
-      const slow = getMaLabel(ind.slowMaType ?? "EMA", ind.slowPeriod ?? 50, ind.slowMaOpts);
-      return `${fast} / ${slow} spread`;
-    }
-    case "harsi_rsi":
-      return harsiIndicatorLabel("rsi", ind.harsi);
-    case "harsi_ha_close":
-      return harsiIndicatorLabel("ha_close", ind.harsi);
-    case "harsi_stoch_k":
-      return harsiIndicatorLabel("stoch_k", ind.harsi);
-    case "harsi_stoch_d":
-      return harsiIndicatorLabel("stoch_d", ind.harsi);
-    case "harsi_stoch_kd":
-      return harsiIndicatorLabel("stoch_kd", ind.harsi);
-    default:
-      return ind.kind;
-  }
-}
-
-export let _idCounter = 0;
-export function genId(): string {
-  _idCounter += 1;
-  return `c${Date.now().toString(36)}-${_idCounter.toString(36)}`;
-}
-
-export const DEFAULT_HARSI_OPTS: HarsiOpts = {
-  candleLength: 14,
-  candleSmoothing: 1,
-  rsiLength: 7,
-  rsiSmoothed: true,
-  stochLength: 14,
-  smoothK: 3,
-  smoothD: 3,
-  stochFit: 80,
-};
-
-export function createIndicator(kind: IndicatorKind, overrides: Partial<Indicator> = {}): Indicator {
-  const base: Indicator = {
-    id: genId(),
-    kind,
-    fmt: getFmtType(kind),
-    label: "",
-    period: undefined,
-    ...overrides,
-  };
-  switch (kind) {
-    case "rsi":
-      base.period = base.period ?? 14;
-      break;
-    case "roc":
-      base.period = base.period ?? 10;
-      break;
-    case "stoch_k":
-    case "stoch_d":
-    case "stoch_kd":
-      base.period = base.period ?? 14;
-      base.dPeriod = base.dPeriod ?? 3;
-      break;
-    case "ma_slope":
-      base.maType = base.maType ?? "EMA";
-      base.period = base.period ?? 50;
-      base.slopeLookback = base.slopeLookback ?? 5;
-      break;
-    case "price_vs_ma":
-      base.maType = base.maType ?? "SMA";
-      base.period = base.period ?? 50;
-      break;
-    case "ma_spread":
-      base.fastMaType = base.fastMaType ?? "EMA";
-      base.fastPeriod = base.fastPeriod ?? 20;
-      base.slowMaType = base.slowMaType ?? "EMA";
-      base.slowPeriod = base.slowPeriod ?? 50;
-      break;
-    case "harsi_rsi":
-    case "harsi_ha_close":
-    case "harsi_stoch_k":
-    case "harsi_stoch_d":
-    case "harsi_stoch_kd":
-      base.harsi = { ...DEFAULT_HARSI_OPTS, ...base.harsi };
-      break;
-  }
-  base.label = getIndicatorLabel(base);
-  return base;
-}
-
-export function defaultIndicators(): Indicator[] {
-  return [
-    createIndicator("rsi", { period: 14 }),
-    createIndicator("roc", { period: 20 }),
-    createIndicator("stoch_k", { period: 14, dPeriod: 3 }),
-    createIndicator("ma_slope", { maType: "EMA", period: 50, slopeLookback: 5 }),
-    createIndicator("price_vs_ma", { maType: "SMA", period: 200 }),
-    createIndicator("ma_spread", {
-      fastMaType: "SMA",
-      fastPeriod: 50,
-      slowMaType: "SMA",
-      slowPeriod: 200,
-    }),
-  ];
-}
 
 export interface MaCache {
   ma: Map<string, (number | null)[]>;
