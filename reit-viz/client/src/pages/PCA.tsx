@@ -49,6 +49,8 @@ import { RealWorkerPool } from "@/lib/realWorkerPool";
 import { sinceForWindow } from "@/lib/yahooBars";
 import { getMetricSeries } from "@/lib/dataService";
 import { usePersistedState } from "@/lib/persistedState";
+import { DEFAULT_FUNDAMENTAL_METRICS, PCA_DEFAULTS, pcaDefaultMetrics, pcaMinObsEff } from "@/lib/pcaDefaults";
+import { absOrNeg, pcaWorkbookRun, type PcaMode, type PcaRun } from "@/lib/pcaRun";
 import { useGridColor } from "@/lib/gridPref";
 import { useResolvedTheme } from "@/lib/theme";
 import { chartTheme, useChartTheme } from "@/lib/chartTheme";
@@ -66,14 +68,11 @@ import { ColHead } from "@/components/ColHead";
 import { G } from "@/lib/columns/glossary";
 import type { Hint } from "@/lib/hints/types";
 import {
-  buildPriceMatrix,
   alignAndClean,
-  toLogReturns,
   computePCA,
   clusterLoadings,
   factorModelResiduals,
   GROUP_PCA_BARS,
-  buildFundamentalsMatrix,
   buildMetricMatrix,
   selectColumns,
   toMetricChanges,
@@ -90,7 +89,6 @@ import { ValuationAsOfChip } from "@/components/ValuationAsOf";
 
 // ── Constants ──
 
-type PcaMode = "factors" | "clustering" | "residual" | "fundamentals";
 /** Above this the page's own eigensolve gets slow, so the worker takes over. */
 const GROUP_RUN_NAMES = 150;
 
@@ -103,29 +101,6 @@ const MODES: { value: PcaMode; label: string; hint: string }[] = [
 
 // Candidate fundamentals for mode 4 — filtered on mount to those the workbook
 // actually carries.
-const DEFAULT_FUNDAMENTAL_METRICS = [
-  "P/E FY2",
-  "P/FFO FY2",
-  "P/AFFO FY2",
-  "EV/EBITDA FY2",
-  "Dividend Yield",
-  "FFO Yield FY2",
-  "AFFO Yield FY2",
-  "1Y Price Chg%",
-  "% off 52wk High",
-  // Beyond the first six defaults: more multiples, growth and positioning.
-  "P/E LTM",
-  "P/FFO LTM",
-  "P/AFFO LTM",
-  "EV/EBITDA LTM",
-  "P/FFO (FY1)",
-  "P/AFFO (FY1)",
-  "P/S FY2",
-  "FY2 FFO Growth",
-  "FY2 AFFO Growth",
-  "FY2 EPS Growth",
-  "Short Interest%",
-];
 
 const PALETTE = [
   "#0ea5e9", "#f59e0b", "#22c55e", "#ef4444", "#a855f7", "#14b8a6",
@@ -153,23 +128,6 @@ const CHART_OPTIONS = {
 
 // ── Result shape held after a run ──
 
-interface PcaRun {
-  mode: PcaMode;
-  pca: PcaResult;
-  obsDates: string[]; // observation dates for factor series (empty in fundamentals)
-  pointLabels: string[]; // scatter point labels (tickers)
-  scatterSource: number[][]; // per-point component coordinates (loadings, or scores for fundamentals)
-  colorKey: string[]; // sector (or cluster label) per point → color
-  clusters?: number[];
-  residuals?: ResidualRow[];
-  numComponents: number;
-  dropped: string[];
-  /** Group runs only: what was left out and why. */
-  report?: { missing: string[]; tooShort: string[]; stale: string[]; bars: number };
-  /** Returns modes on a METRIC (docs/metric-expansion-partial-plan.md P3): what was measured and
-   *  who was left out. Absent on price runs. */
-  metric?: { label: string; metric: string; sparse: string[]; thin: string[]; offBook: number };
-}
 
 /** A METRIC's own observations must cover this share of the common window (P3). */
 const METRIC_MIN_COVERAGE = 0.7;
@@ -510,7 +468,6 @@ function LoadingsHeatmap({
 const RESID_LABEL = { ticker: "Ticker", z: "Stretch vs factors (s-score)", halfLife: G.halfLifeDays } as const;
 const betaLabel = (c: number) => `Beta to factor ${c + 1}`;
 /** |s| for ranking; non-reverting names (NaN) sort last. */
-const absOrNeg = (v: number) => (Number.isFinite(v) ? Math.abs(v) : -Infinity);
 const RESID_HINT: Record<"ticker" | "z" | "halfLife", Hint> = {
   ticker: { does: "The name. Click a row to plot its cumulative residual above." },
   z: {
@@ -730,23 +687,23 @@ export default function PCA() {
   const universePin = useUniversePin();
   const ct = useChartTheme(); // scree recharts axis/tooltip/line colours
 
-  const [mode, setMode] = usePersistedState<PcaMode>("pca.mode", "factors");
-  const [minObs, setMinObs] = usePersistedState<number>("pca.minObs", 120);
+  const [mode, setMode] = usePersistedState<PcaMode>("pca.mode", PCA_DEFAULTS.mode);
+  const [minObs, setMinObs] = usePersistedState<number>("pca.minObs", PCA_DEFAULTS.minObs);
   // Return frequency for the return modes: weekly (week-end closes dated Friday) lines up names on
   // different exchanges / holiday calendars that daily returns misalign (frequency plan F3 #6).
-  const [retFreq, setRetFreq] = usePersistedState<"daily" | "weekly">("pca.retFreq", "daily");
+  const [retFreq, setRetFreq] = usePersistedState<"daily" | "weekly">("pca.retFreq", PCA_DEFAULTS.retFreq);
   const weeklyRet = retFreq === "weekly";
   /** Min obs is entered in trading days; weekly counts weeks (floor 26). */
-  const minObsEff = weeklyRet ? Math.max(26, Math.round(minObs / 5)) : minObs;
-  const [numComponents, setNumComponents] = usePersistedState<number>("pca.numComponents", 3);
+  const minObsEff = pcaMinObsEff(minObs, weeklyRet);
+  const [numComponents, setNumComponents] = usePersistedState<number>("pca.numComponents", PCA_DEFAULTS.numComponents);
   const [standardizeMode, setStandardizeMode] = usePersistedState<PcaStandardizeMode>(
     "pca.standardize",
-    "correlation",
+    PCA_DEFAULTS.standardizeMode,
   );
-  const [kClusters, setKClusters] = usePersistedState<number>("pca.kClusters", 4);
+  const [kClusters, setKClusters] = usePersistedState<number>("pca.kClusters", PCA_DEFAULTS.kClusters);
   const [selectedMetrics, setSelectedMetrics] = usePersistedState<string[]>(
     "pca.metrics",
-    DEFAULT_FUNDAMENTAL_METRICS.slice(0, 6),
+    pcaDefaultMetrics(DEFAULT_FUNDAMENTAL_METRICS),
   );
   // Returns modes run on price by default, or on a metric's changes (P3).
   const [seriesMetric, setSeriesMetric] = usePersistedState<string>("pca.seriesMetric", "close");
@@ -774,8 +731,8 @@ export default function PCA() {
   const cancelRef = useRef(false);
   const cancelPoolRef = useRef<(() => void) | null>(null);
   // Residual table sort + column filters (lifted out of ResidualTable).
-  const [residSortKey, setResidSortKey] = useState<string>("z");
-  const [residSortDir, setResidSortDir] = useState<"asc" | "desc">("desc");
+  const [residSortKey, setResidSortKey] = useState<string>(PCA_DEFAULTS.residSortKey);
+  const [residSortDir, setResidSortDir] = useState<"asc" | "desc">(PCA_DEFAULTS.residSortDir);
   const residNumFactors = result?.numComponents ?? 0;
   const residFilterColumns = useMemo(() => residualFilterColumns(residNumFactors), [residNumFactors]);
   const residCf = useColumnFilters(residFilterColumns, { persistKey: "pca-residuals" });
@@ -838,7 +795,7 @@ export default function PCA() {
         setAvailableMetrics(present);
         setSelectedMetrics((prev) => {
           const filtered = prev.filter((m) => present.includes(m));
-          return filtered.length >= 2 ? filtered : present.slice(0, 6);
+          return filtered.length >= 2 ? filtered : pcaDefaultMetrics(present);
         });
       }
     });
@@ -1005,80 +962,13 @@ export default function PCA() {
         return;
       }
 
-      const tickers = universeTickers;
-      if (tickers.length < 3) throw new Error("Need at least 3 tickers in the universe.");
-
-      if (mode === "fundamentals") {
-        if (selectedMetrics.length < 2) throw new Error("Select at least 2 fundamental metrics.");
-        setProgress({ current: 0, total: 1 });
-        const fm = await buildFundamentalsMatrix(tickers, selectedMetrics);
-        if (fm.rowLabels.length < 3) throw new Error("Too few tickers with complete fundamentals.");
-        const pca = computePCA(
-          { rowLabels: fm.rowLabels, colLabels: fm.colLabels, matrix: fm.matrix },
-          { mode: "correlation", maxComponents: Math.min(fm.colLabels.length, 10) },
-        );
-        // Scatter = tickers projected onto scores; loadings heatmap rows = metrics.
-        setResult({
-          mode,
-          pca,
-          obsDates: [],
-          pointLabels: fm.rowLabels,
-          scatterSource: pca.scores,
-          colorKey: fm.rowLabels.map((t) => sectorByTicker[t] || "—"),
-          numComponents,
-          dropped: fm.dropped,
-        });
-        setProgress({ current: 1, total: 1 });
-        return;
-      }
-
-      // Return-based modes (factors / clustering / residual).
-      setProgress({ current: 0, total: tickers.length });
-      const pm0 = await buildPriceMatrix(tickers, "close", (d, t) => {
-        if (!cancelRef.current) setProgress({ current: d, total: t });
+      // The workbook-sized run (fundamentals, and the return modes on price): lib/pcaRun.
+      const done = await pcaWorkbookRun(universeTickers, { mode, selectedMetrics, weeklyRet, minObsEff, numComponents, standardizeMode, kClusters }, {
+        sectorByTicker, isCancelled: () => cancelRef.current, onProgress: setProgress,
       });
-      if (cancelRef.current) return;
-      const pm = weeklyRet ? weeklyPriceMatrix(pm0) : pm0;
-      const cleaned = alignAndClean(pm, minObsEff);
-      if (cleaned.tickers.length < 2) throw new Error("Too few tickers with sufficient price history.");
-      if (cleaned.prices.length < numComponents + 2) {
-        throw new Error("Not enough observations for the requested components.");
-      }
-      const returns = toLogReturns(cleaned.prices);
-      const obsDates = cleaned.dates.slice(1);
-      const pca = computePCA(
-        { rowLabels: obsDates, colLabels: cleaned.tickers, matrix: returns },
-        { mode: standardizeMode, maxComponents: Math.min(cleaned.tickers.length, 10) },
-      );
-
-      let clusters: number[] | undefined;
-      let colorKey: string[];
-      if (mode === "clustering") {
-        clusters = clusterLoadings(pca.loadings, Math.max(2, numComponents), kClusters);
-        colorKey = clusters.map((c) => `Cluster ${c + 1}`);
-      } else {
-        colorKey = cleaned.tickers.map((t) => sectorByTicker[t] || "—");
-      }
-
-      let residuals: ResidualRow[] | undefined;
-      if (mode === "residual") {
-        residuals = factorModelResiduals(returns, pca.scores, numComponents, cleaned.tickers);
-        const top = [...residuals].sort((a, b) => absOrNeg(b.residualZ) - absOrNeg(a.residualZ))[0];
-        if (top) setResidualTicker(top.ticker);
-      }
-
-      setResult({
-        mode,
-        pca,
-        obsDates,
-        pointLabels: cleaned.tickers,
-        scatterSource: pca.loadings,
-        colorKey,
-        clusters,
-        residuals,
-        numComponents,
-        dropped: cleaned.dropped,
-      });
+      if (!done) return;
+      if (done.residualTicker) setResidualTicker(done.residualTicker);
+      setResult(done.result);
     } catch (e: any) {
       setError(e?.message || "PCA run failed.");
     } finally {

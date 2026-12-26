@@ -19,9 +19,9 @@ keeps its state there.
   fundamentals, macro, the Book and the lists, the alert section, the data's health (`mcp-tools-sweep-plan.md` §2).
 - **Save** what has a route: alerts, nightly scans, lists, Daily Ranks lists, tags, classifications, chart notes,
   Book snapshots, Scanner templates, ranking templates, the Setups log (§3 there), and a chart built to open.
-- **Run** a page's own computation where it lives in the browser: fifteen Research pages so far, their Optimize
-  mode (`research_optimize` on MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI,
-  Z-Score, Momentum, Combo, MA Slope, Range, Pair Optimizer and the Fractal Trendline backtest; `research_pages` lists the pages and each one's settings), the pages outside Research the
+- **Run** a page's own computation where it lives in the browser: the sixteen Research pages that have an Optimize
+  mode, all of them now (`research_optimize` on MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI,
+  Z-Score, Momentum, Combo, MA Slope, Range, Pair Optimizer, the Fractal Trendline backtest and PCA; `research_pages` lists the pages and each one's settings), the pages outside Research the
   same way (`run_page` on Pair Rank and its validation, Correlation's three tabs and Analogs; `page_runs` lists the
   runs and each one's settings), and one Nightly Screen now (`run_screen`).
 
@@ -139,7 +139,7 @@ of job (a move first), not the MA Cross kind.
 | Range | `rangeEngine`, `rangeSearch` | Done: its Single mode. The single run was inline in the page: moved (`rangeSingleRun`). Pool and Basket are B5. |
 | Pair Optimizer | `pairOptEngine`, `pairSweep` | Done: its scan inside groups and its one pair. The pair analysis and the scan's pair list were inline in the page: moved (`runPairAnalysis`, `scanPairsOf`). A saved list as a leg and the band measure are B5. |
 | Fractal Trendline backtest | `autoTrendlineEngine` | Done: names on their own price. The scan of one name was a module already (`atlScanItem`); the length-list rule moved (`parseNList`). Pairs, saved lists as one series and a metric as the input are B5. |
-| PCA | the PCA worker (partial Optimize) | Not read yet. |
+| PCA | `pcaRun`, `pcaMath` | Done: its workbook-sized run (Fundamentals, and the return modes on price). The run was inline in the page: moved (`pcaWorkbookRun`). Names outside the workbook (the group run) and a metric's changes are B5. |
 
 What each page's run still keeps in its component (the per-name load, the payload) is read before it is built;
 where it is inline it moves as the Oscillators sweep did: line for line, and run against the old block before the
@@ -633,7 +633,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Range** `/range-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Screen | ◐ `run_screen`; the rest: B4 |
 |  | Its nightly screen (`range-bands`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
-| **PCA** `/pca` | Optimize | ☐ B1 |
+| **PCA** `/pca` | Optimize | ✅ `research_optimize` |
 |  | Factors, clusters and each name's residual | ☐ B6 |
 | **Pair Optimizer** `/pair-optimizer` | Optimize | ✅ `research_optimize` |
 | **Pattern Screener** `/pattern-screener` | Screen | ◐ `run_screen`; the rest: B4 |
