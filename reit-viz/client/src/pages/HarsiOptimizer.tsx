@@ -26,7 +26,7 @@ import {
 } from "@/lib/forwardReturns";
 import type { SignalSummary, CompositeScore } from "@/lib/forwardReturns";
 import { TARGET_RETURN_OPTIONS } from "@/lib/optimizerConstants";
-import { filterByDateRange, createDateRange, defaultInputSelection, resampleWeekly } from "@/lib/optimizerInputSeries";
+import { filterByDateRange, defaultInputSelection, resampleWeekly } from "@/lib/optimizerInputSeries";
 import { getTickers, getDates, refreshTickerData } from "@/lib/dataService";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
@@ -69,6 +69,8 @@ const weeklyDownsampleD = weeklyDownsamplePrices as any;
 import { fetchWorkbookSeriesForTicker as fetchWorkbookSeriesForTickerFn } from "@/lib/fetchWorkbookSeriesForTicker";
 const fetchWorkbookSeriesForTicker = fetchWorkbookSeriesForTickerFn as any;
 const LOAD_LANES = 8;
+/** The preset the page opens on: its button is lit, and the range read is that preset's. */
+const OPEN_PRESET = "10y";
 import { P as PresetBar } from "@/components/PresetBar";
 import { useUniversePin } from "@/lib/universePin";
 import { useBasketModePin } from "@/lib/basketModePin";
@@ -620,8 +622,10 @@ export default function HarsiOptimizer() {
   const { baskets } = useBaskets();
   const [signalKind, setSignalKind] = useState("rsi_threshold");
   const [gridSize, setGridSize] = useState("deep");
-  const [datePreset, setDatePreset] = useState("10y");
-  const [dateRange, setDateRange] = useState(() => (createDateRange as any)());
+  const [datePreset, setDatePreset] = useState(OPEN_PRESET);
+  // The range of the preset the buttons show as picked. Until 2026-12-25 the page opened with 10Y lit and a range
+  // from 2000 to today (createDateRange's own default), so a first run read every bar there was until a preset was pressed.
+  const [dateRange, setDateRange] = useState<any>(() => createDateRangeFromPreset(OPEN_PRESET));
   const [rsiSmoothed, setRsiSmoothed] = useState(true);
   const [candleSmoothing, setCandleSmoothing] = useState(1);
   const [stochFit, setStochFit] = useState(80);

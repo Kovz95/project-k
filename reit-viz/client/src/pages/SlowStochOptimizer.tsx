@@ -28,7 +28,7 @@ import {
 } from "@/lib/forwardReturns";
 import type { ForwardReturnProfile, SignalSummary, CompositeScore, HorizonLabel } from "@/lib/forwardReturns";
 import { TARGET_RETURN_OPTIONS } from "@/lib/optimizerConstants";
-import { filterByDateRange, resampleWeekly, createDateRange, defaultInputSelection, isBasketTicker } from "@/lib/optimizerInputSeries";
+import { filterByDateRange, resampleWeekly, defaultInputSelection, isBasketTicker } from "@/lib/optimizerInputSeries";
 import { getTickers, getDates, refreshTickerData } from "@/lib/dataService";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { withPriceVariant, priceVariantOf, type PriceVariant } from "@/lib/priceVariant";
@@ -195,7 +195,9 @@ export default function SlowStochOptimizer() {
   const [signalKind, setSignalKind] = useState<SignalKind>(SLOW_STOCH_DEFAULTS.signalKind);
   const [gridSize, setGridSize] = useState<GridSize>(SLOW_STOCH_DEFAULTS.gridSize);
   const [datePreset, setDatePreset] = useState(SLOW_STOCH_DEFAULTS.datePreset);
-  const [dateRange, setDateRange] = useState(() => (createDateRange as any)());
+  // The range of the preset the buttons show as picked. Until 2026-12-25 the page opened with 10Y lit and a range
+  // from 2000 to today (createDateRange's own default), so a first run read every bar there was until a preset was pressed.
+  const [dateRange, setDateRange] = useState<any>(() => createDateRangeFromPreset(SLOW_STOCH_DEFAULTS.datePreset));
   const [returnMode, setReturnMode] = useState<ReturnMode>(SLOW_STOCH_DEFAULTS.returnMode);
   const [targetReturn, setTargetReturn] = useState(SLOW_STOCH_DEFAULTS.targetReturn);
   const [bandMin, setBandMin] = useState(SLOW_STOCH_DEFAULTS.bandMin);
