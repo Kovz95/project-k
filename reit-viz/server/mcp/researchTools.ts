@@ -21,6 +21,7 @@ import { GRID_SIZES as HARSI_GRID_SIZES, HARSI_DEFAULTS, SIGNAL_KINDS as HARSI_S
 import { ZSCORE_DEFAULTS, Z_SIGNAL_TYPES, Z_TRANSFORMS, zFreqKey } from "@/lib/zscoreDefaults";
 import { MOMENTUM_DEFAULTS, momFreqKey } from "@/lib/momentumDefaults";
 import { COMBO_DEFAULTS, COMBO_DIRECTIONS, COMBO_HORIZONS, COMBO_RANK_BY, comboResample } from "@/lib/comboDefaults";
+import { RANGE_BINS, RANGE_COMBO_SIZES, RANGE_DEFAULTS, RANGE_HORIZONS, rangeFreqMode } from "@/lib/rangeDefaults";
 import { MA_SLOPE_DEFAULTS, MA_SLOPE_DET_DEFAULTS, MA_SLOPE_HOLDOUT_PCTS, MA_SLOPE_MEASURES, MA_SLOPE_NORMALIZATIONS, MA_SLOPE_THRESHOLD_MODES, MA_SLOPE_TREND_FILTERS, SLOPE_HORIZONS } from "@/lib/maSlopeDefaults";
 import { FORWARD_HORIZONS } from "@/lib/forwardReturns";
 import type { Ctx } from "./tools";
@@ -451,7 +452,7 @@ export const OPTIMIZE: OptimizePage[] = [
   },
   {
     key: "maslope", kind: "research-ma-slope",
-    sweeps: "The page's deep dive: turns in the slope of a moving average, for every average type and length in the grid (12 types × 18 lengths = 216 configurations a name by default). A turn is the slope changing sign, with a dead zone so that a twitch isn't one. It is an event study, not a read against a target: at one `horizon`, the mean return after a configuration's up-turns against the mean over every bar (after its down-turns, the other way round). That difference is the `edge_points`; the stronger side is the one read. Configurations are ordered by the edge shrunk for few turns; one with fewer than `min_events` turns on its side is listed after the rest as `too_few_turns`. With a holdout (the last 30% of the bars by default) the ranking sees only the earlier part, and `holdout` says whether the edge was still there in the part it never saw. `metric` reads the turns on a valuation series while returns stay on price. The full grid takes ten to fifteen seconds a name: name fewer `ma_types` or `periods` for many names.",
+    sweeps: "The page's deep dive: turns in the slope of a moving average, for every average type and length in the grid (12 types × 18 lengths = 216 configurations a name by default). A turn is the slope changing sign, with a dead zone so that a twitch isn't one. It is an event study, not a read against a target: at one `horizon`, the mean return after a configuration's up-turns against the mean over every bar (after its down-turns, the other way round). That difference is the `edge_points`; the stronger side is the one read. Configurations are ordered by the edge shrunk for few turns; one with fewer than `min_events` turns on its side is listed after the rest as `too_few_turns`. With a holdout (the last 30% of the bars by default) the ranking sees only the earlier part, and `holdout` says whether the edge was still there in the part it never saw. `metric` reads the turns on a valuation series while returns stay on price. The full grid takes up to a minute a name: name fewer `ma_types` or `periods` for many names.",
     defaults: { frequency: MA_SLOPE_DEFAULTS.freq },
     noPeriod: "the page has no date range: it reads every bar the name has",
     noTarget: "it is an event study: what followed a turn is read against every bar's return, not against a target",
@@ -543,6 +544,54 @@ export const OPTIMIZE: OptimizePage[] = [
         ...(o.horizons ? { horizons: Object.fromEntries((c.horizons as Row[]).map((h) => [h.horizon, { turns: h.count, mean_return_pct: three(h.mean), median_return_pct: three(h.median), went_up_pct: pct(h.pUp, 3), every_bar_mean_pct: three(h.base) }])) } : {}),
       })),
     }),
+  },
+  {
+    key: "range", kind: "research-range",
+    sweeps: "Which ranges of indicator readings were followed by unusual returns on a name's own history. The six indicators the page opens with (RSI 14, 20-bar rate of change, Stochastic %K, the 50-bar EMA's slope, price against its 200-bar SMA, the 50/200 SMA spread) are each cut into `bins` buckets of equal size, and every pair (or triple) of indicators' buckets is a range. A range is kept when at least `min_hits` bars fell in it and the mean return `horizon_bars` later differs from every bar's mean by `min_lift_pct` points: above is a long range, below a short one, strongest first. `in_it_now` says the name's newest bar is inside the range. With `walk_forward` the ranges are found on the first `train_pct` of the bars and each is read again on the rest (`unseen`).",
+    defaults: { frequency: RANGE_DEFAULTS.frequency },
+    noPeriod: "the page has no date range: it reads every bar the name has",
+    noTarget: "a range's return at the horizon is read against every bar's, not against a target",
+    caution: "the strongest of many ranges on one name's own past, found after the fact: without walk_forward nothing here was tested on bars it didn't see, and a range's bars are often consecutive days whose returns overlap, so its t overstates",
+    settings: z.object({
+      combo_size: z.number().int().refine((v) => (RANGE_COMBO_SIZES as readonly number[]).includes(v), { message: `one of ${RANGE_COMBO_SIZES.join(", ")}` }).default(RANGE_DEFAULTS.comboSize),
+      bins: z.number().int().refine((v) => (RANGE_BINS as readonly number[]).includes(v), { message: `one of ${RANGE_BINS.join(", ")}` }).default(RANGE_DEFAULTS.bins),
+      horizon_bars: z.number().int().refine((v) => RANGE_HORIZONS.some((h) => h.days === v), { message: `one of ${RANGE_HORIZONS.map((h) => h.days).join(", ")}` }).default(RANGE_DEFAULTS.horizonDays),
+      min_hits: z.number().int().min(5).max(5000).default(RANGE_DEFAULTS.minHits),
+      min_lift_pct: z.number().min(0).max(100).default(RANGE_DEFAULTS.minLiftPct),
+      walk_forward: z.boolean().default(RANGE_DEFAULTS.walkForwardEnabled),
+      train_pct: z.number().int().min(30).max(95).default(RANGE_DEFAULTS.trainPct),
+    }).strict(),
+    doc: {
+      combo_size: "indicators in one range: 2 or 3",
+      bins: "buckets each indicator's readings are cut into: 3, 4, 5 or 10",
+      horizon_bars: `bars ahead a range's return is read: ${RANGE_HORIZONS.map((h) => `${h.days} (${h.label})`).join(", ")} on daily bars; on weekly or monthly bars it is that many of those bars, so 21 is 21 weeks`,
+      min_hits: "the fewest bars a range needs inside it to be kept",
+      min_lift_pct: "percentage points a range's mean return has to differ from every bar's mean",
+      walk_forward: "find the ranges on the first part of the bars and read each again on the rest",
+      train_pct: "with walk_forward: the share of the bars, from the start, the ranges are found on",
+    },
+    classified: false,
+    notOffered: "other indicators than the six the page opens with, names pooled into one search (the page's Pool and Basket), pairs, a metric as the input series and the W/D and M/D frequencies: the page itself runs those",
+    // pages/RangeOptimizer.tsx runSingle's settings (lib/rangeEngine RangeSingleSettings), here the page's defaults
+    // (lib/rangeDefaults) with what was asked. The worker adds the page's opening indicators and its input series.
+    spec: (c, s) => ({ settings: {
+      freqMode: rangeFreqMode(c.frequency), horizonDays: s.horizon_bars, bins: s.bins, comboSize: s.combo_size, minHits: s.min_hits,
+      minLiftPct: s.min_lift_pct, walkForwardEnabled: s.walk_forward, trainPct: s.train_pct,
+    } }),
+    asked: (s) => ({ combo_size: s.combo_size, bins: s.bins, horizon_bars: s.horizon_bars, min_hits: s.min_hits, min_lift_pct: s.min_lift_pct, walk_forward: s.walk_forward, ...(s.walk_forward ? { train_pct: s.train_pct } : {}) }),
+    row: (r) => {
+      const band = (b: Row) => ({
+        range: b.parts, bars_in_it: b.hits, mean_return_pct: pct(b.meanReturn, 3), median_return_pct: pct(b.medianReturn, 3), went_up_pct: pct(b.winRate, 3),
+        lift_points: pct(b.lift, 3), t: three(b.tStat), last_in_it: b.lastDate, in_it_now: b.currentlyIn,
+        // The same range on the bars it wasn't found on.
+        ...(b.oosHits != null ? { unseen: { bars_in_it: b.oosHits, mean_return_pct: pct(b.oosMean, 3), lift_points: pct(b.oosLift, 3), went_up_pct: pct(b.oosWinRate, 3) } } : {}),
+      });
+      return {
+        indicators: r.features, every_bar: { bars: r.baselineN, mean_return_pct: pct(r.baselineMean, 3), ...(r.walkForward ? { unseen_bars: r.oosBaselineN, unseen_mean_return_pct: pct(r.oosBaselineMean, 3) } : {}) },
+        long_ranges_found: r.longsFound, short_ranges_found: r.shortsFound,
+        long: (r.longs as Row[]).map(band), short: (r.shorts as Row[]).map(band),
+      };
+    },
   },
 ];
 
@@ -637,7 +686,7 @@ export function researchTools(k: Kit): void {
     title: "Research: optimize",
     description: [
       "A Research page's Optimize run on names given, by the page's own code: every configuration the page sweeps over each name's own history, and what followed. research_pages says what each `page` sweeps and lists its `settings`; anything left out is the page's own default.",
-      "Most pages read signals against a target: each name's best configurations by the page's 0–100 score, each with its sides (a cross up and down, a buy and a sell): signals, and at the score's best horizon the share that reached the target at any point, the average and median return to its end and the share that went the side's way (`horizons: true`: every horizon). Returns are in percent. `reads` is the way a side is read: `sell` means its target is a fall. Three answer differently: dualma is a trade backtest, combo reads a trigger with filters against the trigger alone, maslope is an event study with a holdout. `now` is where the name stands today.",
+      "Most pages read signals against a target: each name's best configurations by the page's 0–100 score, each with its sides (a cross up and down, a buy and a sell): signals, and at the score's best horizon the share that reached the target at any point, the average and median return to its end and the share that went the side's way (`horizons: true`: every horizon). Returns are in percent. `reads` is the way a side is read: `sell` means its target is a fall. Four answer differently: dualma is a trade backtest, combo reads a trigger with filters against the trigger alone, maslope is an event study with a holdout, range lists ranges of indicator readings. `now` is where the name stands today.",
       "Up to 40 names a call (`tickers`, or a saved `list`); more go through start_job. The best of many configurations is picked after the fact. If it answers `running`, call again with the same arguments.",
     ].join(" "),
     inputSchema: {
