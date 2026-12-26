@@ -155,3 +155,43 @@ export function exitDaysFor(cfg: CapacityConfig, pct: number, effAdvMM: number |
   const perDay = effAdvMM * (cfg.exitParticipationPct / 100);
   return perDay > 0 ? posMM / perDay : null;
 }
+
+// ── The page's table (moved from pages/LiquidityCapacity.tsx as it stood) ──
+
+export const ADV_WINDOW = 63; // trading days ≈ 3 months (pair stats; the default $ ADV window)
+/** $ ADV windows (frequency plan F3 low). Global mode reads the nightly 63-day job, so it stays on 3M. */
+export const ADV_WINDOWS: { d: number; label: string }[] = [{ d: 21, label: "1M" }, { d: 63, label: "3M" }, { d: 126, label: "6M" }];
+
+/** One name's row on the page: the ADV on the chosen basis (else the snapshot), after the stress haircut; the tier it
+ *  clears (`bucket`, as bucketIndex); the largest position; and the days to exit a position of the tier it clears. */
+export function capacityOf(
+  cfg: CapacityConfig,
+  thresholds: TierThreshold[],
+  entry: { advUsdMM: number | null; medianUsdMM?: number | null; p25UsdMM?: number | null } | undefined,
+  snapshotMM: number | null,
+  effBasis: AdvBasis,
+): { liveMM: number | null; basisMM: number | null; eff: number | null; bucket: number; tierPct: number | null; maxPct: number | null; maxPosMM: number | null; exitDays: number | null } {
+  const liveMM = entry ? basisValue(entry, effBasis) : null;
+  const basisMM = liveMM ?? snapshotMM;
+  const eff = effectiveAdvMM(cfg, basisMM);
+  const bucket = bucketIndex(thresholds, eff);
+  const tierPct = bucket >= 0 && bucket < thresholds.length ? thresholds[bucket].tier.pct : null;
+  const maxPct = maxPositionPct(cfg, eff);
+  const maxPosMM = maxPct == null ? null : (maxPct / 100) * cfg.aumMM;
+  const exitDays = tierPct == null ? null : exitDaysFor(cfg, tierPct, eff);
+  return { liveMM, basisMM, eff, bucket, tierPct, maxPct, maxPosMM, exitDays };
+}
+
+type ClassOf = { economy?: string; sector?: string; subsector?: string; industryGroup?: string; industry?: string; subindustry?: string };
+/** A row's classification, "—" where it has none. */
+export function capacityRowClass(t: ClassOf, subsectorVisible: boolean): Required<ClassOf> {
+  return {
+    economy: t.economy || "—",
+    sector: t.sector || "—",
+    // Bloomberg BICS: subsector only repeats the industry group — show the sub-industry.
+    subsector: (subsectorVisible ? t.subsector : t.subindustry) || "—",
+    industryGroup: t.industryGroup || "—",
+    industry: t.industry || "—",
+    subindustry: t.subindustry || "—",
+  };
+}

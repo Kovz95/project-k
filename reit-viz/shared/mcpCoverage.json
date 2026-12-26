@@ -154,7 +154,7 @@
   ] },
   { "group": "Pairs", "page": "Liquidity and Capacity", "at": ["/liquidity-capacity"], "does": [
     {"what": "Dollar volume a name trades", "is": "tool", "tools": ["liquidity"]},
-    {"what": "Largest position and days to exit for a fund size; the same for a pair", "is": "todo", "step": "C"}
+    {"what": "Largest position and days to exit for a fund size; the same for a pair", "is": "tool", "tools": ["liquidity"]}
   ] },
   { "group": "Events", "page": "Event Lab › Performance", "at": ["/event-lab", "/performance"], "does": [
     {"what": "Returns over any periods", "is": "tool", "tools": ["performance"]},

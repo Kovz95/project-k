@@ -248,3 +248,43 @@ export function computePairStats(
     return [p.key, { corr: pairReturnCorrelation(sa, sb, window), z: pairSpreadZ(sa, sb, window), asOf, stale: !!asOf && sessionsBehind(asOf) >= 3 }];
   });
 }
+
+// ── The page's pair settings (moved from pages/LiquidityCapacity.tsx as they stood) ──
+
+export type PairLevel = "economy" | "sector" | "subsector" | "industryGroup" | "industry" | "subindustry";
+export const PAIR_LEVELS: Array<{ value: PairLevel; label: string }> = [
+  { value: "subindustry", label: "Subindustry" },
+  { value: "industry", label: "Industry" },
+  { value: "industryGroup", label: "Industry Group" },
+  { value: "subsector", label: "Subsector" },
+  { value: "sector", label: "Sector" },
+  { value: "economy", label: "Economy" },
+];
+
+export interface PairCfg {
+  level: PairLevel;
+  sameBucketOnly: boolean;
+  /** Smaller leg's ADV must be ≥ this % of the larger leg's. */
+  minAdvRatioPct: number;
+  /** Highest tier index allowed (99 = any bucketed name). */
+  maxTier: number;
+}
+export const DEFAULT_PAIR_CFG: PairCfg = { level: "subindustry", sameBucketOnly: true, minAdvRatioPct: 50, maxTier: 99 };
+
+export function sanitizePairCfg(raw: any): PairCfg {
+  const d = DEFAULT_PAIR_CFG;
+  if (!raw || typeof raw !== "object") return d;
+  return {
+    level: PAIR_LEVELS.some((l) => l.value === raw.level) ? raw.level : d.level,
+    sameBucketOnly: typeof raw.sameBucketOnly === "boolean" ? raw.sameBucketOnly : d.sameBucketOnly,
+    minAdvRatioPct: Number.isFinite(raw.minAdvRatioPct) && raw.minAdvRatioPct >= 0 && raw.minAdvRatioPct <= 100 ? raw.minAdvRatioPct : d.minAdvRatioPct,
+    maxTier: Number.isFinite(raw.maxTier) && raw.maxTier >= 0 ? Math.floor(raw.maxTier) : d.maxTier,
+  };
+}
+
+/** The pair builder's options from the page's settings and its tier count. */
+export const pairOptsOf = (pairCfg: PairCfg, tierCount: number): PairGenOptions => ({
+  sameBucketOnly: pairCfg.sameBucketOnly,
+  minAdvRatio: pairCfg.minAdvRatioPct / 100,
+  maxTier: Math.min(pairCfg.maxTier, Math.max(0, tierCount - 1)),
+});

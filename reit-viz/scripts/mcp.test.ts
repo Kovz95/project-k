@@ -2420,6 +2420,27 @@ test("yield_sensitivity, rs_ratings and liquidity", async () => {
   assert.deepEqual(Object.keys((await call("liquidity", { basket: "Scratch" })).data.names), ["AAA"]);
   assert.match((await call("liquidity", { tickers: ["AAA"], book: true })).error!, /give one of: tickers, basket, or book: true/);
   assert.match((await call("liquidity", { tickers: Array.from({ length: 101 }, (_, i) => `T${i}`) })).error!, /at most 100 tickers a call/);
+
+  // The Liquidity and Capacity page's sizing: its defaults (a $3,000 million book) put a $100.5 million median below
+  // every tier, sized at the exit's 2 days × 20% (40.2 of the build's 75.4), on the page's 63-day window.
+  const d = (await call("liquidity", { tickers: ["AAA"], fund: {} })).data;
+  assert.deepEqual(site.asked.at(-1)!.q, { tickers: ["AAA"], window: 63 });
+  assert.deepEqual(d.names.AAA.capacity, { sized_on_usd_mm: 100.5, tier: "below every tier", max_position_pct: 1.34, max_position_usd_mm: 40.2, days_to_exit_its_tier: null });
+  assert.deepEqual(d.fund.tiers.map((x: { tier: string; needs_adv_usd_mm: number }) => [x.tier, x.needs_adv_usd_mm]), [["Core", 375], ["Standard", 187.5], ["Starter", 112.5]]);
+  assert.deepEqual([d.fund.aum_mm, d.fund.adv_basis, "pairs" in d], [3000, "median", false]);
+  // A $500 million book: Core, exited in 25 ÷ 20.1 days. AAA and BBB pair in their sub-industry; GLOB (read from the
+  // Global Universe) has none; CCC has no reading.
+  const f = (await call("liquidity", { tickers: ["AAA", "BBB", "GLOB", "CCC"], window_days: 126, fund: { aum_mm: 500 }, pairs: {} })).data;
+  assert.deepEqual(site.asked.at(-1)!.q, { tickers: ["AAA", "BBB", "GLOB", "CCC"], window: 126 });
+  assert.deepEqual(f.names.BBB.capacity, { sized_on_usd_mm: 100.5, tier: "Core", max_position_pct: 8.04, max_position_usd_mm: 40.2, days_to_exit_its_tier: 1.24 });
+  assert.deepEqual([Object.keys(f.names), f.no_reading.length], [["AAA", "BBB", "GLOB"], 1]);
+  assert.deepEqual([f.pairs.level, f.pairs.same_bucket_only, f.pairs.min_adv_ratio_pct, f.pairs.max_tier, f.pairs.total], ["subindustry", true, 50, 99, 1]);
+  assert.deepEqual(f.pairs.groups, [{ group: "Office REITs", pairs: [{ a: "AAA", b: "BBB", adv_ratio: 1, max_position_pct: 8.04, max_position_usd_mm: 40.2, exit_days: 1.24 }] }]);
+  // Own tiers; a sector pairs GLOB with nothing still.
+  const g = (await call("liquidity", { tickers: ["AAA", "GLOB"], fund: { aum_mm: 500, tiers: [{ label: "Big", pct: 4 }, { label: "Small", pct: 1 }] }, pairs: { level: "sector" } })).data;
+  assert.deepEqual([g.names.AAA.capacity.tier, g.names.AAA.capacity.days_to_exit_its_tier, g.fund.tiers.map((x: { needs_adv_usd_mm: number }) => x.needs_adv_usd_mm), g.pairs.total], ["Big", 0.995, [50, 12.5], 0]);
+  assert.match((await call("liquidity", { tickers: ["AAA"], pairs: { level: "subsector" } })).error!, /no subsector level \(the page offers subindustry, industry, industryGroup, sector, economy\)/);
+  assert.match((await call("liquidity", { tickers: ["AAA"], fund: {}, window_days: 30 })).error!, /window_days is one of the page's: 21, 63, 126/);
 });
 
 test("book, saved_lists and list_nightly_scans read what the person saved", async () => {
