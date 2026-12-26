@@ -421,6 +421,114 @@ const analogs: ResearchRun = async (spec) => {
   };
 };
 
+// Similar Setups (/similar-setups) on its own code (lib/similarSetupsRun): the series for a selection with SPY aligned
+// onto it as the benchmark, the search (computeSetupResult), the consensus across feature presets, the per-ticker rows.
+// spec: { ticker (a name, or A/B: the page's typed pair), pairB (the page's Pair mode), list (a saved list's index),
+// group (names: their equal-weight composite), perName, features, algo, n, exclusion, lookbackBars, dtwWindow,
+// kernelH, regimeK, consensus, presets, matches }; anything left out is the page's default.
+const similarSetups: ResearchRun = async (spec) => {
+  const [S, A, MF] = await Promise.all([import("@/lib/similarSetupsRun"), import("@/lib/similarSetupsAlgorithms"), import("@/lib/similarMetricFeatures")]);
+  const D = S.SIMILAR_SETUPS_DEFAULTS;
+  const ticker = upper(spec.ticker), pairB = upper(spec.pairB), listName = String(spec.list ?? "").trim();
+  const group: string[] = Array.isArray(spec.group) ? [...new Set<string>(spec.group.map(upper).filter(Boolean))] : [];
+  if ([ticker, listName, group.length ? "g" : ""].filter(Boolean).length !== 1) throw new Error("give one of: a ticker (A/B for a pair's ratio), a saved list, a group of names");
+  if (pairB && !ticker) throw new Error("pairB goes with a ticker");
+  const typedPair = ticker.includes("/") ? ticker : "";
+  if (typedPair && pairB) throw new Error("a pair is A/B or a ticker with pairB, one of the two");
+  const mode = group.length ? "industry" : listName ? "basket" : pairB ? "pair" : "single";
+  if (spec.perName && mode !== "industry" && mode !== "basket") throw new Error("the per-name run goes with a list or a group");
+  // A saved list is the page's Basket mode: its own index (weighting and all), the basket as the page holds it.
+  let basket: import("@/lib/baskets").Basket | null = null;
+  if (mode === "basket") {
+    const r = await fetch("/api/baskets");
+    const list: import("@/lib/baskets").Basket[] = r.ok ? ((await r.json())?.baskets ?? []) : [];
+    basket = list.find((b) => b.name.trim().toLowerCase() === listName.toLowerCase()) ?? null;
+    if (!basket) throw new Error(`no saved list named "${listName}"`);
+  }
+  // The page's settings, each one of its choices.
+  const known = new Set([...A.featureKeys, ...Object.keys(A.timeFeatureMeta)]);
+  const enabled = Array.isArray(spec.features) && spec.features.length ? new Set<string>(spec.features.map(String)) : S.defaultSimilarFeatures();
+  const unknown = [...enabled].filter((k) => !known.has(k) && !MF.parseMetricFeatureKey(k));
+  if (unknown.length) throw new Error(`no feature ${unknown.slice(0, 5).map((k) => `"${k}"`).join(", ")}: the page's are ${[...known].join(", ")}, or a metric's as m:z252:<metric> or m:chg63:<metric>`);
+  const algo = String(spec.algo ?? D.algo);
+  if (!A.algoKeys.includes(algo)) throw new Error(`no algorithm "${algo}": ${A.algoKeys.join(", ")}`);
+  const C = S.SIMILAR_SETUPS_CHOICES;
+  const pick = (name: string, v: unknown, dflt: number, choices: readonly (number | { value: number })[]) => {
+    if (v === undefined || v === null) return dflt;
+    const ok = choices.map((c) => (typeof c === "number" ? c : c.value));
+    if (!ok.includes(Number(v))) throw new Error(`${name} is one of ${ok.join(", ")} (the page's choices)`);
+    return Number(v);
+  };
+  const params: import("@/lib/similarSetupsRun").SimilarAlgoParams = {
+    n: pick("n", spec.n, D.n, C.n), exclusion: pick("exclusion", spec.exclusion, D.exclusion, C.exclusion), lookbackBars: pick("lookbackBars", spec.lookbackBars, D.lookbackBars, C.lookbackBars),
+    algo, dtwWindow: pick("dtwWindow", spec.dtwWindow, D.dtwWindow, C.dtwWindow), kernelH: pick("kernelH", spec.kernelH, D.kernelH, C.kernelH), regimeK: pick("regimeK", spec.regimeK, D.regimeK, C.regimeK),
+  };
+  const presets = Array.isArray(spec.presets) && spec.presets.length ? new Set<string>(spec.presets.map(String)) : S.defaultConsensusPresets();
+  const badPreset = [...presets].filter((x) => !(x in A.featurePresets));
+  if (badPreset.length) throw new Error(`no preset ${badPreset.map((x) => `"${x}"`).join(", ")}: the page's are ${Object.keys(A.featurePresets).join(", ")}`);
+
+  const series = await S.loadSimilarTarget({
+    mode, singleTicker: typedPair ? "" : ticker, typedPair, basketSymbol: basket ? `BASKET:${basket.id}` : "", basket,
+    industryTickers: group, industryLabel: `${group.length} names`, pairA: ticker, pairB,
+  });
+  if (!series) throw new Error("No data returned for this selection.");
+  if (series.closes.length < 252) throw new Error(`only ${series.closes.length} bars: the page searches a series of 252 or more`);
+  // The page's main search: a single name reads its metric features too (the page's main series effect).
+  const single = mode === "single" && !typedPair && !ticker.startsWith("BASKET:");
+  const featureMetrics = MF.metricsOfFeatures(MF.metricFeatureKeys(enabled));
+  const mc = single && featureMetrics.length ? await S.loadMainMetricCols(ticker, series.times, featureMetrics) : null;
+  const main = S.computeSetupResult(series, enabled, params, single ? mc?.cols : null);
+  if (!main) throw new Error("no reading today on the features asked (each needs a value on the last bar)");
+
+  const label = (k: string) => (A.featureMeta as Record<string, { label: string }>)[k]?.label ?? (A.timeFeatureMeta as Record<string, { label: string }>)[k]?.label ?? MF.metricFeatureLabel(k);
+  const used = new Set(main.enabledList);
+  const why = (k: string) => {
+    const m = (A.featureMeta as Record<string, { requiresVolume?: boolean; requiresBench?: boolean }>)[k];
+    if (MF.parseMetricFeatureKey(k)) return (S.metricFeaturesUnavailable(mode, typedPair) ?? Object.values(mc?.skipped ?? {}).join("; ")) || "no readings";
+    return m?.requiresVolume && !series.hasVolume ? "needs volume, which this series has none of" : m?.requiresBench && !series.benchCloses ? "needs SPY, which didn't load" : "not read";
+  };
+  const stats = (h: import("@/lib/similarSetupsRun").WeightedStats | null) => (h ? {
+    median: six(h.median), mean: six(h.mean), p25: six(h.p25), p75: six(h.p75), up: six(h.hitRateLong), down: six(h.hitRateShort),
+    up_usually: six(h.baseLong), down_usually: six(h.baseShort), matches: h.n, all_bars: h.baseN,
+  } : null);
+  const out: Record<string, unknown> = {
+    subject: series.label, mode, bars: series.closes.length, from: series.times[0], to: series.times[series.times.length - 1],
+    ...(series.coverage ? { coverage: series.coverage } : {}), volume: series.hasVolume, spy: !!series.benchCloses,
+    settings: params, algorithm: (A.algoMeta as Record<string, { label: string }>)[algo]?.label ?? algo, algoInfo: main.algoInfo,
+    features: main.enabledList.map((k, i) => ({ key: k, label: label(k), today_z: six(main.todayZ[i]) })),
+    ...([...enabled].some((k) => !used.has(k)) ? { left_out: [...enabled].filter((k) => !used.has(k)).map((k) => ({ key: k, label: label(k), why: why(k) })) } : {}),
+    candidates: main.total, matched: main.matches.length,
+    horizons: { "1M": stats(main.h1M), "3M": stats(main.h3M), "6M": stats(main.h6M), "1Y": stats(main.h1Y) },
+    // The matched dates as the page's table opens: nearest first.
+    matches: [...main.matches].sort((a, b) => a.distance - b.distance).slice(0, Math.max(0, Math.min(100, Number(spec.matches ?? 20)))).map((m) => ({
+      date: m.date, distance: six(m.distance), ...(algo === "kernel" ? { weight: six(m.weight) } : {}),
+      forward: { "1M": six(m.fwd1M), "3M": six(m.fwd3M), "6M": six(m.fwd6M), "1Y": six(m.fwd1Y) },
+    })),
+  };
+  if (spec.consensus) {
+    const c = S.similarConsensus(series, presets, params);
+    if (c) out.consensus = {
+      verdict: c.verdict, direction: c.direction, agreement: six(c.agreement), long_3M: c.long3M ?? null, short_3M: c.short3M ?? null, snr: six(c.snr),
+      ...(c.cons ? { weighted_median: { "1M": six(c.cons.med1M), "3M": six(c.cons.med3M), "6M": six(c.cons.med6M), "1Y": six(c.cons.med1Y) }, spread: { "1M": six(c.cons.sd1M), "3M": six(c.cons.sd3M), "6M": six(c.cons.sd6M), "1Y": six(c.cons.sd1Y) } } : {}),
+      presets: c.rows.map((r) => ({ preset: r.preset, matches: r.n, valid: r.valid, median: { "1M": six(r.med1M), "3M": six(r.med3M), "6M": six(r.med6M), "1Y": six(r.med1Y) }, up_3M: six(r.hLong3M), up_usually_3M: six(r.baseLong3M), down_3M: six(r.hShort3M), down_usually_3M: six(r.baseShort3M) })),
+    };
+  }
+  if (spec.perName) {
+    const items = S.perTickerItems(mode, { industryTickers: group, basketTickers: (basket?.tickers ?? []) as string[], pairs: [] });
+    const runMetrics = MF.metricsOfFeatures(MF.metricFeatureKeys(enabled));
+    const rows: import("@/lib/similarSetupsRun").PerTickerRow[] = [];
+    for (let i = 0; i < items.length; i += S.PER_TICKER_BATCH) rows.push(...await Promise.all(items.slice(i, i + S.PER_TICKER_BATCH).map((x) => S.perTickerRow(x, enabled, { ...params }, runMetrics))));
+    // As the page's table opens: by median 3M, highest first, a name without one last.
+    const fin = (v: number) => Number.isFinite(v);
+    rows.sort((a, b) => (fin(a.med3M) ? (fin(b.med3M) ? b.med3M - a.med3M : -1) : fin(b.med3M) ? 1 : 0));
+    out.per_name = rows.map((r) => ({
+      ticker: r.ticker, matches: r.nMatches, bars: r.total, median: { "1M": six(r.med1M), "3M": six(r.med3M), "6M": six(r.med6M), "1Y": six(r.med1Y) },
+      up_3M: six(r.hLong3M), up_usually_3M: six(r.baseLong3M), down_3M: six(r.hShort3M), down_usually_3M: six(r.baseShort3M), ...(r.note ? { note: r.note } : {}),
+    }));
+  }
+  return out;
+};
+
 export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-pair-rank": pairRank,
   "research-pair-rank-validate": pairRankValidate,
@@ -428,4 +536,5 @@ export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-correlation-matrix": correlationMatrix,
   "research-correlation-dislocation": correlationDislocation,
   "research-analogs": analogs,
+  "research-similar-setups": similarSetups,
 };

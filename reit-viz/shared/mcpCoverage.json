@@ -320,7 +320,7 @@
     {"nightly": "setups-screener"}
   ] },
   { "group": "Setups", "page": "Similar Setups", "at": ["/similar-setups"], "does": [
-    {"what": "Past moments most like a name's chart now, and what followed", "is": "todo", "step": "B6"}
+    {"what": "Past moments most like a name's chart now, and what followed", "is": "tool", "tools": ["run_page", "page_runs"]}
   ] },
   { "group": "Setups", "page": "MTF Setups", "at": ["/mtf-setups"], "does": [
     {"what": "Names meeting a set of tests on several timeframes", "is": "todo", "step": "B4"},

@@ -652,7 +652,9 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   `pair_rank` (Pair Rank's nightly run with `detail`, its settings in `client/src/lib/pairRankSettings.ts`, presets
   `pairRankPresets.ts`), `pair_rank_validate` (its Validate tab on one bar size, `lib/pairRankValidate.ts`),
   `pair_correlation`, `correlation_matrix` and `dislocation_scan` (Correlation's tabs, `lib/correlationRuns.ts`),
-  `analogs` (the Analogs page's run, `lib/analogsRun.ts`). Each page calls the module its code moved into. Tests:
+  `analogs` (the Analogs page's run, `lib/analogsRun.ts`), `similar_setups` (Similar Setups' search, consensus and
+  per-name rows, `lib/similarSetupsRun.ts`; its defaults and choices `lib/similarSetupsDefaults.ts`). Each page calls
+  the module its code moved into. Tests:
   `page-runs` (the real engine) and `mcp.test.ts`.
 - **An optimizer's forward returns** (`client/src/lib/forwardReturns.ts`, `computeForwardProfile`) are read on the
   name's daily bars, also for weekly and monthly signals. On "Relative to peers" the return to a horizon's end is

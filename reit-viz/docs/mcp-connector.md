@@ -117,8 +117,8 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `run_screen` | `/api/alerts`, `POST /api/alerts/:id/try`, `POST /api/alerts/try`, `GET /api/alerts/try/:key` | one screen run now by its page's code, everything that passes; saves and posts nothing |
 | `research_pages` | none: `shared/mcpCoverage.json` and `server/mcp/researchTools.ts` | the Research hub's pages, the verbs each has and the tool that runs each; with a page, what its Optimize sweeps and its own settings with their defaults |
 | `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA): each name's best configurations, what followed their signals (Dual MA: a trade backtest), and where the name stands today |
-| `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
-| `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
+| `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs, Similar Setups): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
+| `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
 | `alert_history` | `audit-actions.getDashboardStatsFromServer`, `getTriggerCountByDayFromServer`, `getAlertHistory`, `alert-actions.getTopTriggeredAlerts`, `alert-history-actions.getTriggerHistoryByTicker` | the dashboard's counts and fires a day, a stock's fires, an alert's checks |
 | `alert_monitoring` | `scheduler-actions.getSchedulerStatus`, `getExchangeSchedule`, `audit-actions.getPerformanceMetrics`, `getFailedPriceData`, `getAuditLog` | whether the checker ran: the scheduler's state, the checks and their errors, the alerts whose prices failed, each exchange's last run |
@@ -425,6 +425,20 @@ With `viz:write`:
   - The run is seeded, so a repeat gives the same luck test.
   - Not in it: Across peers and Rank the group (the page's other panels), Similar Setups.
   - Tests: `page-runs` and `mcp.test.ts`.
+- **`similar_setups`** (2026-12-26) is the Similar Setups page's search. What the page did in its component (the
+  series for a selection with SPY aligned onto it, the consensus across feature presets, the per-name list and each
+  name's row, the note on metric features) moved into `client/src/lib/similarSetupsRun.ts` with the page's top-level
+  helpers, and its defaults and the choices its selects offer into `lib/similarSetupsDefaults.ts`, which `run_page`
+  holds a run's settings to. The page calls both. Before the move the old code and the module were run against each
+  other 1,027 times (twelve subjects: names, a short one, a missing one, a typed pair, Pair mode, two lists, two
+  groups; seven feature sets with time and metric features; ten algorithm settings; the consensus; the per-name rows of
+  names and pairs): the same answer each time.
+  - A subject is a name, a pair's ratio (`A/B` or `pair_with`), a saved list's own index (its weighting), or a group's
+    equal-weight index; `per_name` adds each member's search, held to 100 names a call (1,000 as a job).
+  - The answer: today's z on each feature (and the features left out, with why), the horizons' statistics against
+    every bar's, the matched dates nearest first, the consensus and the per-name rows as the page sorts them.
+  - Not in it: Charts' Similar Setups panel, and the Setups Screener (next).
+  - Tests: `page-runs` (the real engine) and `mcp.test.ts`.
 - **`run_screen`** (2026-12-25) is a read: a try (`server/alerts/tryRun.ts`) runs one adapter in the Nightly
   Screens' own worker and stores nothing: no run row, no hit, no "seen" key, no Inbox card, so a nightly run's
   "new since last time" is what it would have been.
