@@ -8,15 +8,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Loader2, Play, Square } from "lucide-react";
-import { getMetricSeriesForTickers, getMetricSeries, type TimeValue } from "@/lib/dataService";
-import { fundamentalInfo } from "@/lib/metricCatalog";
-import { resolveDir } from "@/lib/rankingEngine";
-import { createSweepPool } from "@/lib/sweepPool";
 import { useLocalStorage } from "@/lib/useLocalStorage";
-import {
-  buildRankPanel, runRankValidate, DEFAULT_RV_CFG,
-  type RankValidateCfg, type RankValidateResult, type RankValidatePayload, type RvHorizonSummary,
-} from "@/lib/rankValidate";
+import { type RankValidateResult, type RvHorizonSummary } from "@/lib/rankValidate";
+import { VAL_EVERY, VAL_LIMITS } from "@/lib/rankingValidateDefaults";
+import { DEFAULT_VAL_CFG, fitBeatsNoise, fittedWeights, runRankingValidate, validateDirs, validateRefusal, validateWeights, type RunMeta, type ValCfg } from "@/lib/rankingValidateRun";
 import { Hinted, HintExplainer } from "@/components/Hinted";
 import { ColHead } from "@/components/ColHead";
 import { G, GH } from "@/lib/columns/glossary";
@@ -38,11 +33,6 @@ export interface RankingValidateProps {
   onApply: (weights: Record<string, number>, dirs: Record<string, number>) => void;
 }
 
-interface ValCfg { years: number; every: number; cadence?: "weekly"; alpha: number; tsWindow: number; scope: string; nBuckets: number; hitThreshold: number; lambda: number }
-const DEFAULT_VAL_CFG: ValCfg = { years: 5, every: 1, alpha: 1, tsWindow: 504, scope: "universe", nBuckets: 5, hitThreshold: 0, lambda: 0.1 };
-/** Batch-series takes ≤ 12 metrics per request. */
-const BATCH_METRICS = 12;
-const FFILL_MARKET = 21, FFILL_FUNDAMENTAL = 378;
 
 const num2 = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(2));
 const pct1 = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? "—" : `${(v * 100).toFixed(1)}%`);
@@ -51,7 +41,6 @@ const tcls = (t: number | null | undefined) => (Math.abs(t ?? 0) >= 2 ? "font-se
 /** Plain-English header label with hover definition (docs/plain-english-headers-plan.md §A2). */
 const ch = (col: string, label: React.ReactNode, hint: Hint | string, align: "left" | "right" | "center" = "right") => <ColHead col={col} label={label} hint={hint} align={align} hintId={`rk-val-col-${col}`} />;
 
-interface RunMeta { n: number; dropped: number; scopeLabel: string; ms: number; metrics: string[]; weights: number[]; dirs: Array<1 | -1> }
 
 export default function RankingValidate({ tickers, metrics, weights, dirs, groupOf, levels, loading = false, onApply }: RankingValidateProps) {
   const [cfg, setCfg] = useLocalStorage<ValCfg>("reit-viz:ranking:validate-v1", DEFAULT_VAL_CFG);
@@ -66,66 +55,21 @@ export default function RankingValidate({ tickers, metrics, weights, dirs, group
   const scopeLevel = levels.find((l) => l.key === c.scope);
   const scopeValid = c.scope === "universe" || !!scopeLevel;
 
-  const weightsArr = useMemo(() => metrics.map((m) => (weights[m] !== undefined ? weights[m] : 1)), [metrics, weights]);
-  const dirsArr = useMemo(() => metrics.map((m) => resolveDir(m, dirs)), [metrics, dirs]);
+  const weightsArr = useMemo(() => validateWeights(metrics, weights), [metrics, weights]);
+  const dirsArr = useMemo(() => validateDirs(metrics, dirs), [metrics, dirs]);
   // The result describes the composite it was run on; flag when the Table has moved on.
   const stale = !!meta && (meta.metrics.join("|") !== metrics.join("|") || meta.weights.join(",") !== weightsArr.join(",") || meta.dirs.join(",") !== dirsArr.join(","));
 
   const run = useCallback(async () => {
-    if (metrics.length === 0) { setNote("Pick at least one metric."); return; }
-    if (tickers.length < DEFAULT_RV_CFG.minNames) { setNote(`Need at least ${DEFAULT_RV_CFG.minNames} names in scope.`); return; }
+    const refused = validateRefusal(metrics, tickers);
+    if (refused) { setNote(refused); return; }
     setBusy(true); cancelRef.current = false; setNote(null); setResult(null); setMeta(null);
-    const t0 = performance.now();
     try {
-      setProgress(`loading ${metrics.length} metric${metrics.length === 1 ? "" : "s"} + closes for ${tickers.length} names…`);
-      const closesBy: Record<string, TimeValue[]> = {};
-      const valuesBy: Record<string, Record<string, TimeValue[]>> = {};
-      for (const t of tickers) valuesBy[t] = {};
-      const closeBatch = await getMetricSeriesForTickers(tickers, ["close"]);
-      for (const t of tickers) closesBy[t] = closeBatch[t]?.close ?? [];
-      // Closes are stored per ticker; if the batch did not carry them, fall back one by one.
-      if (tickers.every((t) => !closesBy[t].length)) {
-        let i = 0;
-        await Promise.all(Array.from({ length: 8 }, async () => { for (;;) { const k = i++; if (k >= tickers.length || cancelRef.current) return; closesBy[tickers[k]] = await getMetricSeries(tickers[k], "close").catch(() => [] as TimeValue[]); setProgress(`loading closes ${k + 1}/${tickers.length}…`); } }));
-      }
-      if (cancelRef.current) return;
-      for (let i = 0; i < metrics.length; i += BATCH_METRICS) {
-        const chunk = metrics.slice(i, i + BATCH_METRICS);
-        const got = await getMetricSeriesForTickers(tickers, chunk);
-        for (const t of tickers) for (const m of chunk) valuesBy[t][m] = got[t]?.[m] ?? [];
-        setProgress(`loading metrics ${Math.min(i + BATCH_METRICS, metrics.length)}/${metrics.length}…`);
-        if (cancelRef.current) return;
-      }
-      const withCloses = tickers.filter((t) => closesBy[t].length >= 252);
-      if (withCloses.length < DEFAULT_RV_CFG.minNames) throw new Error(`Only ${withCloses.length} name(s) have a year of closes.`);
-      const ffill = metrics.map((m) => (fundamentalInfo(m) ? FFILL_FUNDAMENTAL : FFILL_MARKET));
-      const panel = buildRankPanel(withCloses, metrics, closesBy, valuesBy, ffill);
-      const empty = metrics.filter((_, k) => panel.values[k].every((row) => row.every((v) => !Number.isFinite(v))));
-      if (empty.length === metrics.length) throw new Error(`No history for ${empty.join(", ")} on these names.`);
-      let groups: number[] | undefined;
-      let scopeLabel = "universe";
-      if (scopeLevel) {
-        const ids = new Map<string, number>();
-        groups = withCloses.map((t) => { const g = groupOf(t, scopeLevel.key); if (!g) return -1; if (!ids.has(g)) ids.set(g, ids.size); return ids.get(g)!; });
-        scopeLabel = `within ${scopeLevel.fullLabel} (${ids.size} group${ids.size === 1 ? "" : "s"})`;
-      }
-      const kcfg: RankValidateCfg = {
-        ...DEFAULT_RV_CFG, weights: weightsArr, dirs: dirsArr, alpha: c.alpha, tsWindow: c.tsWindow, tsMinBars: DEFAULT_RV_CFG.tsMinBars,
-        groups, every: c.cadence === "weekly" ? 1 : c.every, years: c.years, nBuckets: c.nBuckets, hitThreshold: c.hitThreshold, lambda: c.lambda,
-        ...(c.cadence === "weekly" ? { cadence: "weekly" as const } : {}),
-      };
-      setProgress("walking forward…");
-      const pool = createSweepPool(() => new Worker(new URL("../../workers/rankValidate.worker.ts", import.meta.url), { type: "module" }), 1);
-      let res: RankValidateResult | null = null;
-      try {
-        const payload: RankValidatePayload = { panel, cfg: kcfg };
-        res = await pool.run<RankValidateResult>({ type: "validate", payload }, async () => runRankValidate(panel, kcfg), (msg) => { if (typeof msg?.done === "number") setProgress(`walking forward ${msg.done}/${msg.total}…`); });
-      } finally { pool.terminate(); }
-      if (cancelRef.current || !res) return;
-      if (!res.rows.length) throw new Error("No rebalance date had enough scoreable names — widen the scope or shorten the horizon.");
-      setResult(res);
-      setMeta({ n: withCloses.length, dropped: tickers.length - withCloses.length, scopeLabel, ms: Math.round(performance.now() - t0), metrics: metrics.slice(), weights: weightsArr.slice(), dirs: dirsArr.slice() });
-      if (empty.length) setNote(`No history for ${empty.join(", ")} — those members abstained.`);
+      const out = await runRankingValidate({ tickers, metrics, weightsArr, dirsArr, c, scopeLevel, groupOf }, { progress: setProgress, isCancelled: () => cancelRef.current });
+      if (!out) return;
+      setResult(out.result);
+      setMeta(out.meta);
+      if (out.note) setNote(out.note);
     } catch (e: any) {
       setNote(e?.message ?? String(e));
     } finally { setBusy(false); setProgress(null); }
@@ -136,9 +80,7 @@ export default function RankingValidate({ tickers, metrics, weights, dirs, group
 
   const apply = () => {
     if (!result?.fit || !meta) return;
-    const f = result.fit;
-    const w: Record<string, number> = {}; const d: Record<string, number> = {};
-    meta.metrics.forEach((m, k) => { const pw = Math.round(f.weights[k] * 100) / 100; w[m] = pw < 0.05 ? 0 : pw; d[m] = f.signs[k] * meta.dirs[k]; });
+    const { w, d } = fittedWeights(result.fit, meta);
     onApply(w, d);
   };
 
@@ -149,16 +91,12 @@ export default function RankingValidate({ tickers, metrics, weights, dirs, group
         <Hinted id="rk-val-intro"><span className="text-muted-foreground" data-testid="rk-val-intro">the Table's composite, walked forward</span></Hinted>
         <div className="h-4 w-px bg-border" />
         <span className="text-muted-foreground">Years</span>
-        <Hinted id="rk-val-years"><Input type="number" step="1" min={1} max={15} value={c.years} onChange={(e) => patch({ years: Math.max(1, Math.min(15, +e.target.value || 5)) })} className="h-6 w-12 text-[11px] px-1" data-testid="rk-val-years" /></Hinted>
+        <Hinted id="rk-val-years"><Input type="number" step="1" min={VAL_LIMITS.years[0]} max={VAL_LIMITS.years[1]} value={c.years} onChange={(e) => patch({ years: Math.max(VAL_LIMITS.years[0], Math.min(VAL_LIMITS.years[1], +e.target.value || DEFAULT_VAL_CFG.years)) })} className="h-6 w-12 text-[11px] px-1" data-testid="rk-val-years" /></Hinted>
         <span className="text-muted-foreground">Rebalance</span>
         <Select value={c.cadence === "weekly" ? "w" : String(c.every)} onValueChange={(v) => patch(v === "w" ? { cadence: "weekly", every: 1 } : { cadence: undefined, every: +v })}>
           <Hinted id="rk-val-every"><SelectTrigger className="h-6 text-[11px] w-auto min-w-[96px]" data-testid="rk-val-every"><SelectValue /></SelectTrigger></Hinted>
           <SelectContent>
-            <SelectItem value="w" className="text-[11px]">Weekly</SelectItem>
-            <SelectItem value="1" className="text-[11px]">Monthly</SelectItem>
-            <SelectItem value="3" className="text-[11px]">Quarterly</SelectItem>
-            <SelectItem value="6" className="text-[11px]">Semi-annual</SelectItem>
-            <SelectItem value="12" className="text-[11px]">Annual</SelectItem>
+            {VAL_EVERY.map((e) => <SelectItem key={e.value} value={e.value} className="text-[11px]">{e.label}</SelectItem>)}
           </SelectContent>
         </Select>
         <span className="text-muted-foreground">Scope</span>
@@ -171,13 +109,13 @@ export default function RankingValidate({ tickers, metrics, weights, dirs, group
         </Select>
         <HintExplainer id="rk-val-scope" />
         <span className="text-muted-foreground">XS share</span>
-        <Hinted id="rk-val-alpha"><Input type="number" step="0.1" min={0} max={1} value={c.alpha} onChange={(e) => patch({ alpha: Math.max(0, Math.min(1, +e.target.value)) })} className="h-6 w-12 text-[11px] px-1" data-testid="rk-val-alpha" /></Hinted>
+        <Hinted id="rk-val-alpha"><Input type="number" step="0.1" min={VAL_LIMITS.alpha[0]} max={VAL_LIMITS.alpha[1]} value={c.alpha} onChange={(e) => patch({ alpha: Math.max(VAL_LIMITS.alpha[0], Math.min(VAL_LIMITS.alpha[1], +e.target.value)) })} className="h-6 w-12 text-[11px] px-1" data-testid="rk-val-alpha" /></Hinted>
         {c.alpha < 1 && (<>
           <span className="text-muted-foreground">TS window</span>
-          <Hinted id="rk-val-tswindow"><Input type="number" step="21" min={0} max={2520} value={c.tsWindow} onChange={(e) => patch({ tsWindow: Math.max(0, +e.target.value || 0) })} className="h-6 w-16 text-[11px] px-1" data-testid="rk-val-tswindow" /></Hinted>
+          <Hinted id="rk-val-tswindow"><Input type="number" step="21" min={VAL_LIMITS.tsWindow[0]} max={VAL_LIMITS.tsWindow[1]} value={c.tsWindow} onChange={(e) => patch({ tsWindow: Math.max(VAL_LIMITS.tsWindow[0], +e.target.value || 0) })} className="h-6 w-16 text-[11px] px-1" data-testid="rk-val-tswindow" /></Hinted>
         </>)}
         <span className="text-muted-foreground">Buckets</span>
-        <Hinted id="rk-val-buckets-n"><Input type="number" step="1" min={2} max={10} value={c.nBuckets} onChange={(e) => patch({ nBuckets: Math.max(2, Math.min(10, +e.target.value || 5)) })} className="h-6 w-12 text-[11px] px-1" data-testid="rk-val-buckets-n" /></Hinted>
+        <Hinted id="rk-val-buckets-n"><Input type="number" step="1" min={VAL_LIMITS.nBuckets[0]} max={VAL_LIMITS.nBuckets[1]} value={c.nBuckets} onChange={(e) => patch({ nBuckets: Math.max(VAL_LIMITS.nBuckets[0], Math.min(VAL_LIMITS.nBuckets[1], +e.target.value || DEFAULT_VAL_CFG.nBuckets)) })} className="h-6 w-12 text-[11px] px-1" data-testid="rk-val-buckets-n" /></Hinted>
         <div className="h-4 w-px bg-border" />
         {busy ? (
           <Hinted id="rk-val-cancel"><Button size="sm" variant="destructive" className="h-6 px-2 text-[11px] gap-1" onClick={() => { cancelRef.current = true; }} data-testid="rk-val-cancel"><Square className="w-3 h-3" /> Cancel</Button></Hinted>
@@ -225,7 +163,7 @@ function SummaryCard({ s, nBuckets, periodBars }: { s: RvHorizonSummary; nBucket
 function ResultView({ r, meta, apply }: { r: RankValidateResult; meta: RunMeta; apply: () => void }) {
   const B = r.cfg.nBuckets;
   const f = r.fit;
-  const good = !!f && (f.oosT ?? 0) >= 2 && (f.oosIc ?? 0) > 0;
+  const good = fitBeatsNoise(f);
   const first = r.rows[0]?.date, last = r.rows[r.rows.length - 1]?.date;
   // L−S equity sparkline.
   const W = 640, H = 64;

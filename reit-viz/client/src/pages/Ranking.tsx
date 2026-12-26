@@ -6,7 +6,7 @@ import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { getMultiMetricForAllTickers, getMetricTrailingForTickers, type MetricTrail, formatMetricDisplay, formatMetricValue, metricDecimals, getRevisionMomentumAll, getTickersCacheSync, getTickers, getMetricSeries } from "@/lib/dataService";
+import { getMultiMetricForAllTickers, type MetricTrail, formatMetricDisplay, formatMetricValue, metricDecimals, getRevisionMomentumAll, getTickersCacheSync, getTickers, getMetricSeries } from "@/lib/dataService";
 import {
   WINDOW_OPTIONS,
   BASIS_FAMILIES,
@@ -22,7 +22,7 @@ import { groupMetricsByCategory, isMetricUnavailable } from "@/lib/metricCategor
 import { useMetricUniverse } from "@/lib/metricUniverse";
 import MetricPicker from "@/components/MetricPicker";
 import RankingValidate from "@/components/ranking/RankingValidate";
-import type { RevisionData, ClassifiedBase } from "@/lib/dataService";
+import type { RevisionData } from "@/lib/dataService";
 import ClassificationFilters, {
   emptyClassFilters,
   applyClassFilters,
@@ -35,7 +35,7 @@ import { BOOK_TAG_COLUMN_ID, filterValueOf, isLiveTagColumn, isSystemTagColumn, 
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { useUniverse } from "@/lib/universeContext";
-import { resolveDir, computeZScores, crossSectionalZ, compositeZAt } from "@/lib/rankingEngine";
+import { resolveDir } from "@/lib/rankingEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useAlertApply } from "@/lib/alerts";
 import { useBasketScope, BasketScopeSelect, BasketLeftOutNote } from "@/components/BasketScopeSelect";
@@ -68,7 +68,8 @@ import {
 } from "lucide-react";
 import { LayoutGrid as WallIcon } from "lucide-react";
 import { createWallFromTickers } from "@/lib/walls";
-import { historyContext, ownHistorySample } from "@/lib/valuationContext";
+import { RANKING_TEMPLATES, customTemplatesFrom, templateOrder, type RankingTemplate, type CustomTemplate } from "@/lib/rankingTemplates";
+import { CLASS_LEVELS, compositeRowsOf, loadRankingTrails, sortRankingRows, type ClassLevelKey, type CompositeRow } from "@/lib/rankingTable";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import {
   DropdownMenu,
@@ -88,7 +89,6 @@ import {
 import { apiRequest, API_BASE } from "@/lib/queryClient";
 import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
 import PeriodChip from "@/components/PeriodChip";
-import { REPORTED_RANKING_TEMPLATE, REPORTED_ACCEL_RANKING_TEMPLATE } from "@/lib/reportedTemplates";
 import { Hinted, HintExplainer } from "@/components/Hinted";
 import { HintTh } from "@/components/ValidateTable";
 import { filterLabelOf, headerOf, helpOf } from "@/lib/columns/types";
@@ -97,171 +97,19 @@ import "@/lib/hints/ranking"; // registers the page's control hints (Table + Val
 import { DirectionBadge, directionSort, directionCsv, directionFilterColumn } from "@/components/DirectionBadge";
 import { useAbsDirection, type DirCell } from "@/lib/useAbsDirection";
 
-// ── Ranking Templates ──
-interface RankingTemplate {
-  label: string;
-  metrics: string[];
-  showRevisions?: boolean;
-  revMetric?: string;
-  /** Composite signs seeded by the template (−1 = lower is better). */
-  metricDirections?: Record<string, number>;
-  /** Composite weights seeded by the template (relative; absent = equal). */
-  metricWeights?: Record<string, number>;
-  /** Column toggles / sort / history window the template turns on. */
-  colVis?: Partial<Pick<ColumnVisibility, "value" | "zScore" | "histPctile" | "histZScore" | "sparkline">>;
-  sortCol?: string;
-  sortDir?: "asc" | "desc";
-  sparklineLookback?: number;
-}
 
 /** Table = today's cross-section; Validate = the composite walked forward (lib/rankValidate). */
 type RankingTab = "table" | "validate";
 
-interface CustomTemplate {
-  id: number;
-  label: string;
-  metrics: string[];
-  showRevisions: boolean;
-  revMetric: string | null;
-  metricWeights?: Record<string, number> | null;
-  metricDirections?: Record<string, number> | null;
-}
 
 /** True when running on the deployed static site (POST/PUT/DELETE blocked). */
 const isDeployed = API_BASE !== "";
 
-const RANKING_TEMPLATES: RankingTemplate[] = [
-  // Reported numbers (uploaded fundamentals): growth of the per-share cash
-  // metrics, operating quality, leverage — the cross-company `Reported ·`
-  // names, so every covered company ranks (plan P7).
-  {
-    label: "Reported growth & quality",
-    metrics: REPORTED_RANKING_TEMPLATE.metrics,
-    metricDirections: REPORTED_RANKING_TEMPLATE.metricDirections,
-    metricWeights: REPORTED_RANKING_TEMPLATE.metricWeights,
-  },
-  // Second-derivative read: is the reported growth rate accelerating or rolling over
-  // (docs/fundamental-drivers-plan.md Phase 0).
-  {
-    label: "Reported acceleration",
-    metrics: REPORTED_ACCEL_RANKING_TEMPLATE.metrics,
-    metricDirections: REPORTED_ACCEL_RANKING_TEMPLATE.metricDirections,
-    metricWeights: REPORTED_ACCEL_RANKING_TEMPLATE.metricWeights,
-  },
-  {
-    label: "Rel Value",
-    metrics: [
-      "P/FFO FY2", "P/AFFO FY2", "P/E FY2", "EV/EBITDA FY2", "FFO Yield FY2",
-      "Dividend Yield", "FY1 FFO Growth", "FY2 FFO Growth", "% off 52wk High", "1M Price Chg%",
-      "Short Interest%", "SI Δ Last Report", "SI Δ 1M", "SI Δ 3M", "P/FFO LTM", "P/AFFO LTM", "P/E LTM",
-      "EV/EBITDA LTM", "AFFO Yield FY2", "FFO Yield LTM", "AFFO Yield LTM", "FY1 AFFO Growth",
-      "FY2 AFFO Growth", "FY1 EPS Growth", "FY2 EPS Growth",
-    ],
-  },
-  {
-    label: "REIT FFO Overview",
-    metrics: ["P/FFO FY2", "FFO FY2", "FY2 FFO Growth", "Dividend Yield"],
-    showRevisions: true,
-    revMetric: "FFO FY2",
-  },
-  {
-    label: "REIT AFFO Overview",
-    metrics: ["P/AFFO FY2", "AFFO FY2", "FY2 AFFO Growth", "Dividend Yield"],
-    showRevisions: true,
-    revMetric: "AFFO FY2",
-  },
-  {
-    label: "EPS Overview",
-    metrics: ["P/E FY2", "EPS FY2", "FY2 EPS Growth", "Dividend Yield"],
-    showRevisions: true,
-    revMetric: "EPS FY2",
-  },
-  {
-    label: "Valuation Multiples",
-    metrics: ["P/FFO FY2", "P/AFFO FY2", "P/E FY2", "EV/EBITDA FY2", "Dividend Yield"],
-  },
-  {
-    label: "Estimate Revisions",
-    metrics: ["FFO FY2", "FFO FY1", "AFFO FY2", "EPS FY2"],
-    showRevisions: true,
-    revMetric: "FFO FY2",
-  },
-  {
-    label: "Yields & Income",
-    metrics: ["FFO Yield FY2", "AFFO Yield FY2", "Dividend Yield"],
-  },
-  {
-    label: "Growth",
-    metrics: ["FY2 FFO Growth", "FY2 AFFO Growth", "FY2 EPS Growth", "1Y Price Chg%"],
-  },
-  {
-    label: "Multiples & Growth",
-    metrics: [
-      "P/FFO FY2", "P/AFFO FY2", "FY1 AFFO Growth", "FY1 FFO Growth", "FY2 AFFO Growth",
-      "FY2 FFO Growth",
-    ],
-  },
-  {
-    label: "Short Squeeze Screen",
-    metrics: ["Short Interest%", "SI Δ 1M", "SI Δ 3M", "P/FFO FY2", "1M Price Chg%"],
-  },
-  {
-    label: "Performance",
-    metrics: ["1M Price Chg%", "3M Price Chg%", "6M Price Chg%", "1Y Price Chg%", "% off 52wk High"],
-  },
-  // The retired Relative Strength Engine's default framework (its XS/TS blend
-  // is the Validate tab's "XS share"); signs per its metric directions.
-  {
-    label: "Relative Strength",
-    metrics: ["P/AFFO FY2", "P/FFO FY2", "FY2 AFFO Growth", "Dividend Yield", "3M Price Chg%", "% off 52wk High"],
-    metricDirections: { "P/AFFO FY2": -1, "P/FFO FY2": -1 },
-  },
-  // The retired Ridge Ranker's features on workbook metrics (12-1M / 3M
-  // momentum, valuation richness, short-interest change; its 63d vol has no
-  // metric). Validate › Fitted weights is the ridge.
-  {
-    label: "Ridge Ranker",
-    metrics: ["1Y Price Chg%", "3M Price Chg%", "P/FFO FY2", "SI Δ 3M"],
-    metricDirections: { "P/FFO FY2": -1, "SI Δ 3M": -1 },
-  },
-  // The retired /spread page: Dividend Yield − Treasury as a metric
-  // (lib/divSpreadSeries). Value = spread, Hist Z / Hist % = its z-score and
-  // history percentile over the history window, sparkline = the trail.
-  {
-    label: "Dividend Spread",
-    metrics: ["Dividend Yield − 10Y Treasury", "Dividend Yield − 2Y Treasury"],
-    colVis: { histZScore: true, histPctile: true },
-    sortCol: "sub:hz::Dividend Yield − 10Y Treasury",
-    sortDir: "desc",
-    sparklineLookback: 1260,
-  },
-  // Seasonal Rank (docs/seasonal-rank-plan.md): point-in-time seasonal edge
-  // (prior years only, vs subindustry peers) with momentum and value for context.
-  // Validate tests it month-end by month-end like any composite.
-  {
-    label: "Seasonal",
-    metrics: ["Seasonal edge 1M vs peers", "Seasonal edge 3M vs peers", "Seasonal avg return 1M", "3M Price Chg%", "P/FFO FY2"],
-    metricDirections: { "P/FFO FY2": -1 },
-    sortCol: "sub:val::Seasonal edge 1M vs peers",
-    sortDir: "desc",
-  },
-];
 
 const REVISION_METRICS = [
   "FFO FY2", "FFO FY1", "EPS FY2", "EPS FY1", "AFFO FY2", "AFFO FY1",
 ];
 
-// Classification levels for group percentiles/z-scores
-const CLASS_LEVELS = [
-  { key: "economy", label: "Econ", fullLabel: "Economy" },
-  { key: "sector", label: "Sect", fullLabel: "Sector" },
-  { key: "subsector", label: "SubS", fullLabel: "Subsector" },
-  { key: "industryGroup", label: "IndG", fullLabel: "Industry Group" },
-  { key: "industry", label: "Ind", fullLabel: "Industry" },
-  { key: "subindustry", label: "SubI", fullLabel: "Subindustry" },
-] as const;
-
-type ClassLevelKey = typeof CLASS_LEVELS[number]["key"];
 
 // Column-filter key → metric for the raw "Value" columns (the only ones in a
 // metric's display units; z / pctile columns are unitless). Lets saved filters
@@ -538,26 +386,8 @@ function Sparkline({ trail, span, currentValue, width = 80, height = 24 }: {
   return <canvas ref={canvasRef} style={{ width, height }} />;
 }
 
-// Percentile rank (0-100)
-function computePercentileRank(value: number, allValues: number[]): number {
-  if (allValues.length <= 1) return 50;
-  return (allValues.reduce((acc, v) => acc + (v < value ? 1 : 0), 0) / (allValues.length - 1)) * 100;
-}
 
 
-interface CompositeRow extends ClassifiedBase {
-  values: Record<string, number | null>;
-  zScores: Record<string, number | null>;
-  compositeZ: number | null;
-  /** Percentile within each classification group: groupPctile[metric][levelKey] */
-  groupPctile: Record<string, Record<ClassLevelKey, number | null>>;
-  /** Z-score within each classification group: groupZScore[metric][levelKey] */
-  groupZScore: Record<string, Record<ClassLevelKey, number | null>>;
-  histPctile: Record<string, number | null>;
-  /** Historical z-score: (current - trailingMean) / trailingStd */
-  histZScore: Record<string, number | null>;
-  sparklineData: Record<string, MetricTrail | undefined>;
-}
 
 export default function Ranking({ initialTab = "table", initialTemplate }: { initialTab?: RankingTab; initialTemplate?: string } = {}) {
   const qc = useQueryClient();
@@ -615,22 +445,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
 
   const customTemplates: CustomTemplate[] = useMemo(() => {
     if (isDeployed) return memTemplates;
-    const parseJson = (raw: any) => {
-      if (!raw) return null;
-      if (typeof raw === "string") {
-        try { return JSON.parse(raw); } catch { return null; }
-      }
-      return raw;
-    };
-    return backendTemplatesRaw.map((t: any) => ({
-      id: t.id,
-      label: t.label,
-      metrics: typeof t.metrics === "string" ? JSON.parse(t.metrics) : t.metrics,
-      showRevisions: !!t.showRevisions,
-      revMetric: t.revMetric,
-      metricWeights: parseJson(t.metricWeights),
-      metricDirections: parseJson(t.metricDirections),
-    }));
+    return customTemplatesFrom(backendTemplatesRaw);
   }, [isDeployed, memTemplates, backendTemplatesRaw]);
 
   const saveTemplateMut = useMutation({
@@ -886,20 +701,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
   // Fetch sparkline/historical data for each ticker's metrics
   const { data: sparklineMap = {} } = useQuery({
     queryKey: ["sparklines", metrics.join(","), sparklineLookback, dateInput],
-    queryFn: async () => {
-      const map: Record<string, Record<string, MetricTrail>> = {};
-      // Only fetch for tickers that have data
-      const tickers = rawRows.filter(r => Object.values(r.values).some(v => v !== null)).map(r => r.ticker);
-      // One batch request per metric (not every ticker's full history).
-      for (const metric of metrics) {
-        const byTicker = await getMetricTrailingForTickers(tickers, metric, sparklineLookback, dateInput || undefined); // a past Date's history ends there
-        for (const [ticker, trail] of Object.entries(byTicker)) {
-          if (!map[ticker]) map[ticker] = {};
-          map[ticker][metric] = trail;
-        }
-      }
-      return map;
-    },
+    queryFn: () => loadRankingTrails(rawRows, metrics, sparklineLookback, dateInput),
     // Pair rows are keyed "A/B", so nothing here is ever read in pairs mode — and the
     // serial crawl over the whole universe competes with the leg-close fetches.
     enabled: rawRows.length > 0 && metrics.length > 0,
@@ -947,106 +749,10 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
   const trailSpans = useMemo(() => Object.fromEntries(activeMetrics.map((m) => [m, trailSpan(Object.values(sparklineMap).flatMap((t) => (t[m] ? [t[m]] : [])))])), [sparklineMap, activeMetrics]);
 
   // Build composite rows with Z-scores, percentiles (all classification levels), sparklines
-  const compositeRows = useMemo(() => {
-    if (effectiveRawRows.length === 0) return [];
-    const rawRows = effectiveRawRows;
-    const metrics = activeMetrics;
-
-    // Cross-sectional z-scores for each metric (across all tickers)
-    const zScoresByMetric = crossSectionalZ(rawRows, metrics);
-
-    // Build group value maps for all 6 classification levels
-    // groupValuesMap[metric][levelKey][groupName] = array of values
-    const groupValuesMap: Record<string, Record<ClassLevelKey, Record<string, number[]>>> = {};
-    for (const metric of metrics) {
-      groupValuesMap[metric] = {} as any;
-      for (const lv of CLASS_LEVELS) {
-        groupValuesMap[metric][lv.key] = {};
-      }
-      for (const r of rawRows) {
-        const val = r.values[metric];
-        if (val !== null) {
-          for (const lv of CLASS_LEVELS) {
-            const groupName = (r as any)[lv.key] as string;
-            if (!groupValuesMap[metric][lv.key][groupName]) groupValuesMap[metric][lv.key][groupName] = [];
-            groupValuesMap[metric][lv.key][groupName].push(val);
-          }
-        }
-      }
-    }
-
-    return rawRows.map((r, idx) => {
-      const zScores: Record<string, number | null> = {};
-      const groupPctileMap: Record<string, Record<ClassLevelKey, number | null>> = {};
-      const groupZScoreMap: Record<string, Record<ClassLevelKey, number | null>> = {};
-      const histPctileMap: Record<string, number | null> = {};
-      const histZScoreMap: Record<string, number | null> = {};
-      const sparkData: CompositeRow["sparklineData"] = {};
-
-      for (const metric of metrics) {
-        const z = zScoresByMetric[metric][idx];
-        zScores[metric] = z;
-
-        const val = r.values[metric];
-
-        // Group percentiles and z-scores for all 6 levels
-        groupPctileMap[metric] = {} as Record<ClassLevelKey, number | null>;
-        groupZScoreMap[metric] = {} as Record<ClassLevelKey, number | null>;
-        for (const lv of CLASS_LEVELS) {
-          const groupName = (r as any)[lv.key] as string;
-          const groupVals = groupValuesMap[metric]?.[lv.key]?.[groupName] || [];
-          if (val !== null && groupVals.length > 1) {
-            groupPctileMap[metric][lv.key] = computePercentileRank(val, groupVals);
-            // Group z-score: (val - groupMean) / groupStd
-            const gMean = groupVals.reduce((s, v) => s + v, 0) / groupVals.length;
-            const gStd = groupVals.length > 1 ? Math.sqrt(groupVals.reduce((s, v) => s + (v - gMean) ** 2, 0) / (groupVals.length - 1)) : 0;
-            groupZScoreMap[metric][lv.key] = gStd > 0 ? (val - gMean) / gStd : 0;
-          } else {
-            groupPctileMap[metric][lv.key] = null;
-            groupZScoreMap[metric][lv.key] = null;
-          }
-        }
-
-        // Historical percentile + historical z-score
-        const trail = sparklineMap[r.ticker]?.[metric];
-        const trailing = trail?.values ?? [];
-        sparkData[metric] = trail;
-        // A print series (parsed fundamentals) is judged on its PRINTS — at
-        // least 4 of them (plan P11); a daily metric keeps the > 5 bars gate.
-        const own = ownHistorySample(metric, trailing, 6);
-        if (val !== null && own.enough) {
-          // Own-history convention shared app-wide (lib/valuationContext):
-          // sample σ, percentile = strictly-below / (n−1) — what this page
-          // always used, so nothing moves here.
-          const h = historyContext(own.sample, val);
-          histPctileMap[metric] = h ? h.pct : null;
-          histZScoreMap[metric] = h && Number.isFinite(h.z) ? h.z : 0;
-        } else {
-          histPctileMap[metric] = null;
-          histZScoreMap[metric] = null;
-        }
-      }
-
-      return {
-        ticker: r.ticker,
-        name: r.name,
-        economy: r.economy,
-        sector: r.sector,
-        subsector: r.subsector,
-        industryGroup: r.industryGroup,
-        industry: r.industry,
-        subindustry: r.subindustry,
-        values: r.values,
-        zScores,
-        compositeZ: compositeZAt(zScoresByMetric, idx, metrics, metricWeights, metricDirections),
-        groupPctile: groupPctileMap,
-        groupZScore: groupZScoreMap,
-        histPctile: histPctileMap,
-        histZScore: histZScoreMap,
-        sparklineData: sparkData,
-      } as CompositeRow;
-    });
-  }, [effectiveRawRows, activeMetrics, sparklineMap, metricWeights, metricDirections]);
+  const compositeRows = useMemo(
+    () => compositeRowsOf(effectiveRawRows, activeMetrics, sparklineMap, metricWeights, metricDirections),
+    [effectiveRawRows, activeMetrics, sparklineMap, metricWeights, metricDirections],
+  );
 
   const geo = useGeoFilter(compositeRows, "rank-geo");
   // Tag filters (the built-in Book column included) re-run when tags or the book load
@@ -1080,59 +786,11 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
     [cf.apply, baseRows, revisionMap, attributionMap, dirOf],
   );
 
-  const sorted = useMemo(() => {
-    return [...filteredRows].sort((a, b) => {
-      let av: number, bv: number;
-      const inf = sortDir === "asc" ? Infinity : -Infinity;
-      if (sortCol === "compositeZ") {
-        av = a.compositeZ ?? inf;
-        bv = b.compositeZ ?? inf;
-      } else if (sortCol === "chartSays") {
-        av = directionSort(dirOf(a.ticker)) ?? inf;
-        bv = directionSort(dirOf(b.ticker)) ?? inf;
-      } else if (sortCol === "rev30d" || sortCol === "rev60d" || sortCol === "rev90d") {
-        const ra = revisionMap.get(a.ticker);
-        const rb = revisionMap.get(b.ticker);
-        av = (ra?.[sortCol as keyof RevisionData] as number) ?? inf;
-        bv = (rb?.[sortCol as keyof RevisionData] as number) ?? inf;
-      } else if (sortCol === "revEst") {
-        av = revisionMap.get(a.ticker)?.currentEstimate ?? inf;
-        bv = revisionMap.get(b.ticker)?.currentEstimate ?? inf;
-      } else if (sortCol.startsWith("sub:")) {
-        // Sub-column sort key: "sub:<kind>:<levelKey>:<metric>" (levelKey empty
-        // for non-group kinds; metric last so metric names may contain colons).
-        const parts = sortCol.split(":");
-        const kind = parts[1];
-        const lvKey = parts[2] as ClassLevelKey;
-        const metric = parts.slice(3).join(":");
-        const pick = (r: CompositeRow): number | null => {
-          switch (kind) {
-            case "val": return r.values[metric] ?? null;
-            case "z": return r.zScores[metric] ?? null;
-            case "gp": return r.groupPctile[metric]?.[lvKey] ?? null;
-            case "gz": return r.groupZScore[metric]?.[lvKey] ?? null;
-            case "hp": return r.histPctile[metric] ?? null;
-            case "hz": return r.histZScore[metric] ?? null;
-            default: return null;
-          }
-        };
-        av = pick(a) ?? inf;
-        bv = pick(b) ?? inf;
-      } else if (sortCol.startsWith("attr")) {
-        const pick = (row: AttributionRow | undefined) =>
-          sortCol === "attrTotal" ? row?.totalPct
-            : sortCol === "attrMult" ? row?.multiplePct
-            : sortCol === "attrEst" ? row?.estimatePct
-            : row?.multipleShare;
-        av = pick(attributionMap[a.ticker]) ?? inf;
-        bv = pick(attributionMap[b.ticker]) ?? inf;
-      } else {
-        av = a.values[sortCol] ?? inf;
-        bv = b.values[sortCol] ?? inf;
-      }
-      return sortDir === "asc" ? av - bv : bv - av;
-    });
-  }, [filteredRows, sortCol, sortDir, revisionMap, showRevisions, attributionMap, dirOf]);
+  const sorted = useMemo(
+    () => sortRankingRows(filteredRows, sortCol, sortDir, { chart: (t) => directionSort(dirOf(t)), revision: (t) => revisionMap.get(t), attribution: (t) => attributionMap[t] }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [filteredRows, sortCol, sortDir, revisionMap, showRevisions, attributionMap, dirOf],
+  );
 
   // Validate tab inputs: the Table's scope (universe ∩ basket ∩ class filters ∩
   // geo, before per-column filters) and the classification of each name.
@@ -1188,8 +846,9 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
     setMetricDirections(t.metricDirections ?? {});
     if (t.colVis) setColVis((prev) => ({ ...prev, ...t.colVis }));
     if (t.sparklineLookback) setSparklineLookback(t.sparklineLookback);
-    setSortCol(t.sortCol ?? "compositeZ");
-    setSortDir(t.sortDir ?? (t.metricDirections ? "desc" : "asc"));
+    const o = templateOrder(t);
+    setSortCol(o.sortCol);
+    setSortDir(o.sortDir);
   }, []);
 
   // Alias entrances (/spread) open a template; applied after the workspace's

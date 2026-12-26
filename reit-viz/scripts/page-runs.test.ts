@@ -37,11 +37,24 @@ const spy = walk(0.0004);
 const SUBSECTOR: Record<string, string> = { UP1: "Office", DN1: "Office", MID: "Office", UP2: "Retail", DN2: "Retail", FLAT: "Alone", SHORT: "Office" };
 const pfo: Record<string, number[]> = Object.fromEntries(Object.entries(series).map(([t, c]) => [t, c.map((v, i) => 10 + v / 50 + Math.sin(i / 40))]));
 const asked: string[] = [];
+/** Ranking's metrics, the ones the workbook holds (each name's `metrics`): a stored yield is a decimal. */
+const RANK_SERIES: Record<string, (t: string) => number[]> = {
+  "P/FFO FY2": (t) => series[t].map((v, i) => 12 + v / 40 + Math.cos(i / 30 + t.charCodeAt(1))),
+  "P/AFFO FY2": (t) => series[t].map((v, i) => 15 + v / 30 + Math.sin(i / 45 + t.charCodeAt(0))),
+  "Dividend Yield": (t) => series[t].map((v) => 4 / v),
+};
+/** A metric's value at a date index, the mean over `n` days ending there (the series ends on the axis' last day). */
+const rankAt = (vals: number[], idx: number, n: number) => {
+  const k = idx - (axis.length - vals.length), w = vals.slice(Math.max(0, k - n + 1), k + 1);
+  return k < 0 || !w.length ? null : w.reduce((a, b) => a + b, 0) / w.length;
+};
+/** Templates saved on the Ranking page, as /api/ranking-templates answers them. */
+const SAVED_RANKINGS = [{ id: 7, label: "Cheap and yielding", metrics: '["P/FFO FY2","Dividend Yield"]', showRevisions: 0, revMetric: "", metricWeights: '{"P/FFO FY2":2}', metricDirections: '{"P/FFO FY2":-1}' }];
 const writes: string[] = [];
 /** Names off the workbook the hub holds (Sigma Snapshot's custom names and a list's outsiders). */
 const off: Record<string, number[]> = { OFF1: walk(0.0003), OFF2: walk(-0.0002, 700) };
 /** POSTs that only read: the batch of a metric's series, the bulk bars, the live quotes. */
-const READ_POSTS = new Set(["/api/batch-series", "/api/yahoo-prices/bars", "/api/quotes/live", "/api/harsi-setup"]);
+const READ_POSTS = new Set(["/api/batch-series", "/api/yahoo-prices/bars", "/api/quotes/live", "/api/harsi-setup", "/api/batch-metrics", "/api/batch-trailing"]);
 /** A live quote: the last close moved by a name's own amount; none for MID. */
 const quoteOf = (s: string) => { const c = series[s] ?? off[s]; return c && s !== "MID" ? { symbol: s, last: c[c.length - 1] * (1 + ((s.charCodeAt(1) % 9) - 4) / 100), previousClose: c[c.length - 1], regularMarketTime: "2026-12-24T21:00:00Z", marketState: "CLOSED" } : null; };
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json" } });
@@ -56,7 +69,22 @@ g.fetch = async (u: any, init?: RequestInit) => {
   if (p === "/api/global-universe/live") return json({ basis: "live", records: [{ ticker: "OFF1 GR", fdsTicker: "OFF1", subindustry: "Office", industry: "Office REITs", sector: "REIT" }, { ticker: "OFF2", subindustry: "Retail", sector: "REIT", listed: false }, { ticker: "OFF3", subindustry: "Office", sector: "REIT" }] });
   if (p === "/api/dates") return json(axis);
   if (p === "/api/data/status") return json({ lastDate: axis.at(-1) });
-  if (p === "/api/tickers") return json(Object.keys(series).map((ticker) => ({ ticker, name: ticker, sector: "REIT", subsector: SUBSECTOR[ticker] })));
+  if (p === "/api/tickers") return json(Object.keys(series).map((ticker) => ({ ticker, name: ticker, sector: "REIT", subsector: SUBSECTOR[ticker], metrics: Object.keys(RANK_SERIES) })));
+  // Ranking: every name's values at a date (averaged), a metric's trail for every name, the saved templates.
+  if (p === "/api/batch-metrics") {
+    const b = JSON.parse(String(init?.body ?? "{}"));
+    return json({ data: Object.fromEntries(Object.keys(series).map((t) => [t, Object.fromEntries((b.metrics as string[]).map((m) => [m, RANK_SERIES[m] ? rankAt(RANK_SERIES[m](t), b.dateIdx, Math.max(1, b.avgDays || 0)) : null]))])) });
+  }
+  if (p === "/api/batch-trailing") {
+    const b = JSON.parse(String(init?.body ?? "{}"));
+    return json({ data: Object.fromEntries(Object.keys(series).flatMap((t) => {
+      if (!RANK_SERIES[b.metric]) return [];
+      const vals = RANK_SERIES[b.metric](t), dates = axis.slice(-vals.length);
+      const upTo = dates.filter((d) => !b.end || d <= b.end).length, from = Math.max(0, upTo - b.trailingDays);
+      return [[t, { current: vals[upTo - 1] ?? null, values: vals.slice(from, upTo), dates: dates.slice(from, upTo) }]];
+    })) });
+  }
+  if (p === "/api/ranking-templates") return json(SAVED_RANKINGS);
   if (/^\/api\/prefs\/reit-viz:pair-rank:snapshots(@\w+)?$/.test(decodeURIComponent(p))) return init?.method === "POST" ? json({ ok: true }) : json({ value: pairSnaps }); // mode-scoped
   if (p.startsWith("/api/prefs") || p.startsWith("/api/kv")) return json({ value: null });
   // One macro series, for Analogs' regime split and its macro conditions.
@@ -70,7 +98,7 @@ g.fetch = async (u: any, init?: RequestInit) => {
     for (const [t, c] of Object.entries(series)) {
       data[t] = {};
       for (const m of JSON.parse(String(init?.body ?? "{}")).metrics as string[]) {
-        const vals = /close/i.test(m) ? c : m === "P/FFO (FY1)" ? pfo[t] : null;
+        const vals = /close/i.test(m) ? c : m === "P/FFO (FY1)" ? pfo[t] : RANK_SERIES[m]?.(t) ?? null;
         if (vals) data[t][m] = { i: vals.map((_, k) => axis.length - vals.length + k), v: vals };
       }
     }
@@ -824,4 +852,130 @@ test("research-rank-matrix-pairs: sub-industry peers, the Pair Book's pairs, Val
   await assert.rejects(run({ tickers: RM_NAMES, sort: "chart" }), /sort is one of consensus, split, pair, book/);
   await assert.rejects(run({ tickers: RM_NAMES, peers: "all" }), /peers is subindustry or any/);
   await assert.rejects(run({ tickers: RM_NAMES, book: "latest" }), /book is newest, none or a saved Pair Book's date/);
+});
+
+// ── Ranking: the Table's composite and the Validate tab, on the page's own modules ──
+const HELD = Object.keys(RANK_SERIES);
+test("research-ranking: the Table on the page's own code (a template's held metrics, weights, signs and order), and the page reads the same module", async () => {
+  const R = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-ranking"] as typeof run;
+  const [T, TM, DS] = await Promise.all([import("@/lib/rankingTable"), import("@/lib/rankingTemplates"), import("@/lib/dataService")]);
+  writes.length = 0;
+  const out = await R({ template: "valuation multiples" });
+  const tpl = TM.RANKING_TEMPLATES.find((t) => t.label === "Valuation Multiples")!;
+  const metrics = tpl.metrics.filter((m) => HELD.includes(m));
+  assert.ok(metrics.length >= 2 && metrics.length < tpl.metrics.length, "the fake holds some of the template's metrics");
+  assert.equal(out.template, "Valuation Multiples");
+  assert.deepEqual(out.metrics.map((m: { metric: string }) => m.metric), metrics, "the template's metrics the workbook holds, in its order (the page's applyTemplate)");
+  const o = TM.templateOrder(tpl);
+  assert.deepEqual(out.sort, { by: o.sortCol, dir: o.sortDir });
+  // The page's own numbers, from the same modules.
+  const raw = await DS.getMultiMetricForAllTickers(metrics, undefined, 0);
+  const trails = await T.loadRankingTrails(raw, metrics, 250, "");
+  const rows = T.sortRankingRows(T.compositeRowsOf(raw, metrics, trails, {}, {}).filter((r) => metrics.some((m) => r.values[m] !== null)), o.sortCol, o.sortDir, {});
+  assert.equal(out.ranked, Object.keys(series).length);
+  assert.deepEqual(out.rows.map((r: { ticker: string }) => r.ticker), rows.map((r) => r.ticker), "the page's order");
+  assert.deepEqual(out.rows.map((r: { composite: number }) => r.composite), rows.map((r) => +r.compositeZ!.toPrecision(6)));
+  const first = out.rows[0], row = rows[0];
+  assert.equal(DS.metricMultiplier("Dividend Yield"), 100, "a stored decimal");
+  assert.equal(first.metrics["Dividend Yield"].value, +row.values["Dividend Yield"]!.toPrecision(6), "in the page's units: the loader's rows carry them");
+  assert.equal(first.metrics["Dividend Yield"].value, +(rankAt(RANK_SERIES["Dividend Yield"](first.ticker), axis.length - 1, 1)! * 100).toPrecision(6));
+  assert.equal(first.metrics["Dividend Yield"].own_percentile, +row.histPctile["Dividend Yield"]!.toFixed(1), "its own history's percentile, from the trail");
+  assert.equal(first.metrics["P/FFO FY2"].group_z, row.groupZScore["P/FFO FY2"].subindustry == null ? null : +row.groupZScore["P/FFO FY2"].subindustry!.toPrecision(6));
+  assert.equal(first.group, null, "the fake's names have no subindustry");
+  assert.deepEqual(writes, [], "a read");
+  // The page and its Validate tab read these modules.
+  const page = fs.readFileSync("client/src/pages/Ranking.tsx", "utf8"), tab = fs.readFileSync("client/src/components/ranking/RankingValidate.tsx", "utf8");
+  for (const f of ["compositeRowsOf(", "loadRankingTrails(", "sortRankingRows(", "templateOrder(", "customTemplatesFrom(", "RANKING_TEMPLATES.map("]) assert.ok(page.includes(f), f);
+  for (const f of ["runRankingValidate(", "validateRefusal(", "validateWeights(", "validateDirs(", "fittedWeights(", "fitBeatsNoise(", "VAL_EVERY.map(", "VAL_LIMITS.years"]) assert.ok(tab.includes(f), f);
+});
+
+test("research-ranking: a saved template, metrics with weights and signs, a reading's order, a group, a past day, and the page's refusals", async () => {
+  const R = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-ranking"] as typeof run;
+  const [T, DS] = await Promise.all([import("@/lib/rankingTable"), import("@/lib/dataService")]);
+  const saved = await R({ template: "cheap and yielding" });
+  assert.equal(saved.template, "Cheap and yielding (saved)");
+  assert.deepEqual(saved.metrics, [{ metric: "P/FFO FY2", weight: 2, sign: "lower is better" }, { metric: "Dividend Yield", weight: 1, sign: "higher is better" }]);
+  assert.deepEqual(saved.sort, { by: "compositeZ", dir: "asc" }, "a saved template sorts as the menu's custom items do");
+  const raw = await DS.getMultiMetricForAllTickers(["P/FFO FY2", "Dividend Yield"], undefined, 0);
+  const comp = T.compositeRowsOf(raw, ["P/FFO FY2", "Dividend Yield"], {}, { "P/FFO FY2": 2 }, { "P/FFO FY2": -1 });
+  for (const r of saved.rows) assert.equal(r.composite, +comp.find((x) => x.ticker === r.ticker)!.compositeZ!.toPrecision(6), "(−2·z P/FFO + z yield) ÷ 3");
+  // Given metrics and signs, a group, ordered on a group reading.
+  const ask = { metrics: ["Dividend Yield", "P/AFFO FY2"], lowerIsBetter: ["P/AFFO FY2"] };
+  const grp = await R({ ...ask, tickers: ["up1", "DN1", "MID", "UP2", "NOPE"], sort: "Dividend Yield", reading: "group_percentile", level: "subsector", dir: "desc" });
+  assert.equal(grp.ranked, 4);
+  assert.deepEqual(grp.not_ranked, ["NOPE"]);
+  assert.deepEqual(grp.sort, { by: "sub:gp:subsector:Dividend Yield", dir: "desc" });
+  const gp = grp.rows.map((r: any) => r.metrics["Dividend Yield"].group_percentile);
+  for (let i = 1; i < gp.length; i++) assert.ok(gp[i] == null || gp[i - 1] >= gp[i], "highest group percentile first");
+  assert.ok(grp.rows.every((r: any) => r.group === SUBSECTOR[r.ticker]));
+  const whole = await R(ask);
+  for (const r of grp.rows) assert.equal(r.metrics["Dividend Yield"].z, whole.rows.find((x: any) => x.ticker === r.ticker).metrics["Dividend Yield"].z, "z's over the whole workbook, as on the page");
+  // A past day, averaged.
+  const day = axis[axis.length - 300];
+  const past = await R({ metrics: ["Dividend Yield"], asOf: day, avgDays: 5, top: 50 });
+  assert.equal(past.as_of, day);
+  const up1 = past.rows.find((r: any) => r.ticker === "UP1");
+  assert.equal(up1.metrics["Dividend Yield"].value, +(rankAt(RANK_SERIES["Dividend Yield"]("UP1"), axis.length - 300, 5)! * 100).toPrecision(6));
+  // The page's refusals.
+  await assert.rejects(R({}), /give a template or metrics/);
+  await assert.rejects(R({ template: "Nope" }), /no template "Nope": the page's are Reported growth & quality, .*; saved: Cheap and yielding/);
+  await assert.rejects(R({ template: "Estimate Revisions" }), /none of Estimate Revisions's metrics is held/);
+  await assert.rejects(R({ metrics: ["P/E FY2"] }), /the workbook holds no P\/E FY2/);
+  await assert.rejects(R({ metrics: ["Dividend Yield"], weights: { "P/FFO FY2": 1 } }), /a weight for P\/FFO FY2, which isn't ranked/);
+  await assert.rejects(R({ metrics: ["Dividend Yield"], lowerIsBetter: ["P/FFO FY2"] }), /isn't ranked/);
+  await assert.rejects(R({ metrics: ["Dividend Yield"], sort: "P/FFO FY2" }), /sort is composite or a ranked metric/);
+  await assert.rejects(R({ metrics: ["Dividend Yield"], sort: "Dividend Yield", reading: "rank" }), /reading is one of value, z/);
+  await assert.rejects(R({ metrics: ["Dividend Yield"], level: "country" }), /level is one of/);
+  await assert.rejects(R({ metrics: ["Dividend Yield"], asOf: "June" }), /as_of is a date/);
+  await assert.rejects(R({ metrics: ["Dividend Yield"], avgDays: -1 }), /avg_days/);
+});
+
+test("research-ranking: Validate on the tab's own run, its fitted weights, the tab's settings, and its refusals", async () => {
+  const R = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-ranking"] as typeof run;
+  const [V, VD] = await Promise.all([import("@/lib/rankingValidateRun"), import("@/lib/rankingValidateDefaults")]);
+  writes.length = 0;
+  const ask = { metrics: ["P/FFO FY2", "Dividend Yield"], lowerIsBetter: ["P/FFO FY2"], weights: { "Dividend Yield": 0.5 } };
+  const out = await R({ ...ask, validate: true });
+  const v = out.validate;
+  assert.ok(!v.not_run, v.not_run);
+  // The tab's own run on the same names and settings.
+  const names = Object.keys(series);
+  const own = (await V.runRankingValidate({
+    tickers: names, metrics: ask.metrics, weightsArr: V.validateWeights(ask.metrics, ask.weights), dirsArr: V.validateDirs(ask.metrics, { "P/FFO FY2": -1 }),
+    c: VD.DEFAULT_VAL_CFG, scopeLevel: undefined, groupOf: () => undefined,
+  }, { progress: () => {}, isCancelled: () => false }))!;
+  assert.equal(v.names, own.meta.n);
+  assert.equal(v.dropped_without_a_year_of_closes, 1, "SHORT has 60 bars");
+  assert.equal(v.scope, "universe");
+  assert.equal(v.rebalances, own.result.rows.length);
+  assert.equal(v.every, "monthly");
+  assert.deepEqual(v.horizons.map((h: any) => h.rank_correlation), own.result.summaries.map((s) => (s.icMean == null ? null : +s.icMean.toPrecision(6))));
+  assert.deepEqual(v.horizons.map((h: any) => h.best_minus_worst_pct), own.result.summaries.map((s) => (s.lsMean == null ? null : +(s.lsMean * 100).toFixed(1))));
+  assert.deepEqual(v.members.map((m: any) => m.metric), ask.metrics);
+  const f = own.result.fit!;
+  const fitted = V.fittedWeights(f, own.meta);
+  assert.equal(v.fitted_weights.beats_noise, V.fitBeatsNoise(f));
+  assert.deepEqual(v.fitted_weights.proposed.map((p: any) => p.weight), ask.metrics.map((m) => fitted.w[m]), "what Apply to Weights would set");
+  assert.deepEqual(v.fitted_weights.proposed.map((p: any) => p.weight_now), [1, 0.5]);
+  if (!v.fitted_weights.beats_noise) assert.match(v.fitted_weights.caution, /does not beat noise/);
+  assert.equal(v.latest.best[0].ticker, own.result.latest!.scores[0].ticker);
+  assert.deepEqual(writes, [], "a read");
+  // The tab's settings by name, within groups.
+  const small = await R({ ...ask, tickers: ["UP1", "UP2", "MID", "DN1", "DN2", "FLAT"], validate: { within: "subsector" } });
+  assert.match(small.validate.not_run, /^No rebalance date had enough scoreable names/, "groups of 3, 2 and 1 names: none has the tab's 5");
+  const q = await R({ ...ask, tickers: ["UP1", "UP2", "MID", "DN1", "DN2", "FLAT"], validate: { every: "quarterly", within: "sector", buckets: 3, years: 3 } });
+  assert.equal(q.validate.every, "quarterly");
+  assert.equal(q.validate.buckets, 3);
+  assert.equal(q.validate.scope, "within Sector (1 group)");
+  assert.equal(q.validate.years, 3);
+  assert.ok(q.validate.buckets_by_horizon.every((h: any) => h.buckets.length <= 3));
+  const w = await R({ metrics: ["Dividend Yield"], validate: { every: "weekly" } });
+  assert.equal(w.validate.every, "weekly");
+  assert.equal(w.validate.fitted_weights, undefined, "no fit for one metric, as on the tab");
+  // The tab's refusals.
+  assert.equal((await R({ ...ask, tickers: ["UP1", "UP2", "MID", "DN1"], validate: true })).validate.not_run, "Need at least 5 names in scope.");
+  assert.match((await R({ ...ask, tickers: ["UP1", "UP2", "MID", "DN1", "SHORT"], validate: true })).validate.not_run, /^Only 4 name\(s\) have a year of closes/);
+  await assert.rejects(R({ ...ask, validate: { years: 20 } }), /validate.years is a whole number from 1 to 15 \(the tab's range\)/);
+  await assert.rejects(R({ ...ask, validate: { every: "daily" } }), /validate.every is one of weekly, monthly, quarterly, semi-annual, annual/);
+  await assert.rejects(R({ ...ask, validate: { within: "country" } }), /validate.within is one of/);
 });

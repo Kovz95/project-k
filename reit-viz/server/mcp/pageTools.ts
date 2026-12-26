@@ -17,6 +17,7 @@ import * as SG from "@/lib/sigmaDefaults";
 import { FUND_CONDITION_KINDS, METRIC_COND_OPS, STUDY_CONDITION_TYPES } from "@/lib/studyConditions";
 import { RM_COLUMNS } from "@/lib/rankMatrix";
 import { PM_COLUMNS } from "@/lib/pairMatrix";
+import { DEFAULT_VAL_CFG, VAL_EVERY, VAL_LIMITS } from "@/lib/rankingValidateDefaults";
 import { tryKit, type Kit } from "./siteTools";
 import type { Ctx } from "./tools";
 
@@ -132,7 +133,7 @@ const CONDITION = z.object({
 export const PAGE_TOOLS: PageTool[] = [
   page({
     run: "pair_rank", page: "Pair Rank", at: "/pair-rank",
-    does: "names ranked 1…N by judging every pair, one's chart against the other's",
+    does: "names ranked 1…N by judging every pair's charts",
     about: [
       "Pair Rank run on names by the page's own code: every pair is judged on the chart of one against the other, and the verdicts add up to a ranking 1…N. Nothing is saved.",
       `Judged by a \`preset\` (${JUDGE_PRESETS.map((p) => `${p.id}: ${p.label.toLowerCase()}`).join("; ")}; default ${JUDGE_PRESETS[0].id}), or \`judges\`, the page's built-in judges by id with weight, sign and settings (a wrong one is answered with the list).`,
@@ -177,7 +178,7 @@ export const PAGE_TOOLS: PageTool[] = [
 
   page({
     run: "pair_rank_validate", page: "Pair Rank › Validate", at: "/pair-rank",
-    does: "Pair Rank's walk-forward: past rankings against the returns that followed",
+    does: "Pair Rank's past rankings against the returns after",
     about: [
       "Pair Rank's Validate tab run on names by the page's own code: on each past rebalance date (month-ends; week-ends on hourly bars) the names are ranked from the bars up to that date,",
       "and the ranking is held to the returns that followed. Nothing is saved. Takes pair_rank's settings (one bar size: no ladder) and `years` of dates (the page's default 5);",
@@ -314,7 +315,7 @@ export const PAGE_TOOLS: PageTool[] = [
 
   page({
     run: "analogs", page: "Analogs", at: "/analogs",
-    does: "past bars whose readings matched a name's now, and what followed at each horizon",
+    does: "past bars whose readings matched a name's now, and what followed",
     about: [
       "The Analogs page on a name (or a pair's ratio), by the page's own code: every past bar whose readings matched today's on each condition, grouped into episodes,",
       "and what followed at each horizon (median, mean, quartiles, share up, worst drop and best rise inside the window, against an ordinary day, t),",
@@ -585,6 +586,63 @@ export const PAGE_TOOLS: PageTool[] = [
         minHave: a.min_have, onlyConflict: a.only_conflicts, sort: a.sort, dir: a.dir, validate: a.validate, top: a.top,
       };
       const t = await tryRun("research-rank-matrix-pairs", spec, fresh, ctx);
+      if (t.status === "running") return running(t);
+      return { ...(t.data as Row), ...(list ? { list: list.name } : {}), data_to: t.dataDate };
+    },
+  }),
+
+  page({
+    run: "ranking", page: "Ranking", at: "/ranking",
+    does: "a weighted composite of metrics, and its test",
+    about: [
+      "Ranking's Table by its own code: each name's cross-sectional z of every metric (over the whole workbook, as on the page), the composite",
+      "(the signed, weighted mean of the z's), and each metric's value (the page's units) and its percentile and z in its own history and in its group (level).",
+      "Rank by a template from the page's menu (Relative Strength, Ridge Ranker, Dividend Spread, …) or one saved on it, or by metrics; metrics, weights and signs given replace the template's.",
+      "The order is the template's, unless sort names a metric and reading. The names are tickers or a saved list; none = the whole workbook.",
+      "The page's revision, attribution and Chart says columns are not here.",
+      "validate adds the Validate tab on those names: the composite at each rebalance against the returns after (rank correlation, best less worst bucket, by horizon), each metric alone,",
+      "and with two metrics or more the ridge fit's proposed weights (the Ridge Ranker), which fit noise unless beats_noise. Slow.",
+      "No composite is shown to predict returns until its validate says so, and many tests at once can pass by luck.",
+    ].join(" "),
+    settings: {
+      template: z.string().min(1).max(120).optional().describe("a template's name: one of the page's or a saved one"),
+      metrics: z.array(z.string().min(1).max(120)).min(1).max(40).optional().describe("the metrics ranked, by the page's names"),
+      weights: z.record(z.number().min(0)).optional().describe("a metric's weight (1 when not given)"),
+      lower_is_better: z.array(z.string().min(1).max(120)).optional().describe("metrics whose lower values rank better"),
+      higher_is_better: z.array(z.string().min(1).max(120)).optional().describe("metrics whose higher values rank better (the default)"),
+      as_of: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("a past day's ranking (default: the latest)"),
+      avg_days: z.number().int().min(0).optional().describe("average each value over this many days (default 0: the day's own)"),
+      history: z.number().int().min(2).optional().describe("days of own history the own readings read (default 250, or the template's)"),
+      level: z.enum(LEVELS).default("subindustry").describe("the group readings' level"),
+      tickers: z.array(z.string().min(1).max(40)).min(1).max(1500).optional(),
+      list: z.string().min(1).max(120).optional().describe("a saved list's name: its names"),
+      sort: z.string().min(1).max(120).optional().describe("composite, or a ranked metric (default: the template's order)"),
+      reading: z.enum(["value", "z", "own_percentile", "own_z", "group_percentile", "group_z"]).default("value").describe("which of the metric's readings sort reads"),
+      dir: z.enum(["asc", "desc"]).optional().describe("default: the template's (a template that signs its metrics ranks the highest composite first, else the lowest)"),
+      validate: z.union([z.boolean(), z.object({
+        years: z.number().int().min(VAL_LIMITS.years[0]).max(VAL_LIMITS.years[1]).default(DEFAULT_VAL_CFG.years),
+        every: z.enum(VAL_EVERY.map((e) => e.key) as [string, ...string[]]).default(VAL_EVERY.find((e) => !("cadence" in e) && e.every === DEFAULT_VAL_CFG.every)!.key).describe("how often it rebalances"),
+        within: z.enum(LEVELS).optional().describe("rank within each group of this level (default: across all the names)"),
+        alpha: z.number().min(VAL_LIMITS.alpha[0]).max(VAL_LIMITS.alpha[1]).default(DEFAULT_VAL_CFG.alpha).describe("the cross-section's share: below 1 blends in each name against its own history"),
+        ts_window: z.number().int().min(VAL_LIMITS.tsWindow[0]).max(VAL_LIMITS.tsWindow[1]).default(DEFAULT_VAL_CFG.tsWindow).describe("bars of own history, when alpha is below 1"),
+        buckets: z.number().int().min(VAL_LIMITS.nBuckets[0]).max(VAL_LIMITS.nBuckets[1]).default(DEFAULT_VAL_CFG.nBuckets),
+      }).strict()]).default(false).describe("true, or the tab's settings"),
+      top: z.number().int().min(1).max(2000).default(100).describe("rows listed"),
+    },
+    async go(a, { k, tryRun, ctx, fresh }) {
+      if (a.tickers && a.list) throw new Error("one group: tickers or list");
+      if (!a.template && !a.metrics?.length) throw new Error("give a template or metrics");
+      const tickers = a.tickers?.length ? k.tickersOf(a.tickers, 1500, ctx) : undefined;
+      const list = a.list ? await k.basket(k.api, a.list) : undefined;
+      const v = a.validate;
+      const spec = {
+        template: a.template, metrics: a.metrics, weights: a.weights, lowerIsBetter: a.lower_is_better, higherIsBetter: a.higher_is_better,
+        asOf: a.as_of, avgDays: a.avg_days, history: a.history, level: a.level,
+        tickers, list: list ? { name: list.name, tickers: k.tickersOf(list.tickers, 1500, ctx) } : undefined,
+        sort: a.sort, reading: a.reading, dir: a.dir, top: a.top,
+        validate: v === false ? false : v === true ? true : { years: v.years, every: v.every, within: v.within, alpha: v.alpha, tsWindow: v.ts_window, buckets: v.buckets },
+      };
+      const t = await tryRun("research-ranking", spec, fresh, ctx);
       if (t.status === "running") return running(t);
       return { ...(t.data as Row), ...(list ? { list: list.name } : {}), data_to: t.dataDate };
     },

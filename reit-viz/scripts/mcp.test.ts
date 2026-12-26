@@ -3157,6 +3157,46 @@ test("rank_matrix_pairs: Rank Matrix's Pairs tab through a try, the tab's settin
   await c.close();
 });
 
+test("ranking: Ranking's Table and Validate through a try, the page's settings, its refusals", async () => {
+  const { tokens } = await connect(await login());
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "run_page", arguments: pageArgs("ranking", args) }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 400, data: { ranked: 40, rows: [] } };
+  const out = (await call({ template: "Ridge Ranker" })).data;
+  assert.deepEqual(site.tryPosts[0], { screenId: "research-ranking", fresh: false, spec: { template: "Ridge Ranker", level: "subindustry", reading: "value", top: 100, validate: false } }, "a template on the page's defaults");
+  assert.equal(out.ranked, 40);
+  await call({
+    metrics: ["P/FFO FY2", "Dividend Yield"], weights: { "P/FFO FY2": 2 }, lower_is_better: ["P/FFO FY2"], as_of: "2026-06-30", avg_days: 5, history: 500, level: "industry",
+    tickers: ["a1", "b2", "a1"], sort: "Dividend Yield", reading: "group_percentile", dir: "desc", top: 5, validate: { every: "quarterly", within: "sector", buckets: 3 },
+  });
+  assert.deepEqual((site.tryPosts[1] as { spec: unknown }).spec, {
+    metrics: ["P/FFO FY2", "Dividend Yield"], weights: { "P/FFO FY2": 2 }, lowerIsBetter: ["P/FFO FY2"], asOf: "2026-06-30", avgDays: 5, history: 500, level: "industry",
+    tickers: ["A1", "B2"], sort: "Dividend Yield", reading: "group_percentile", dir: "desc", top: 5,
+    validate: { years: 5, every: "quarterly", within: "sector", alpha: 1, tsWindow: 504, buckets: 3 },
+  }, "metrics, weights, signs, a group and the Validate tab's settings by name, its defaults filled in");
+  await call({ template: "Seasonal", list: "my office", validate: true });
+  const sp = (site.tryPosts[2] as { spec: { list: unknown; validate: unknown } }).spec;
+  assert.deepEqual(sp.list, { name: "My Office", tickers: ["AAA", "BBB"] });
+  assert.equal(sp.validate, true);
+  const posts = site.tryPosts.length;
+  assert.match((await call({})).error!, /a template or metrics/);
+  assert.match((await call({ template: "Ridge Ranker", tickers: ["A1"], list: "my office" })).error!, /one group/);
+  assert.match((await call({ template: "Ridge Ranker", level: "country" })).error!, /level/);
+  assert.match((await call({ template: "Ridge Ranker", as_of: "June" })).error!, /as_of/);
+  assert.match((await call({ template: "Ridge Ranker", reading: "rank" })).error!, /reading/);
+  assert.match((await call({ template: "Ridge Ranker", validate: { years: 20 } })).error!, /validate/);
+  assert.match((await call({ template: "Ridge Ranker", validate: { every: "daily" } })).error!, /validate/);
+  assert.match((await call({ template: "Ridge Ranker", validate: { lambda: 1 } })).error!, /validate/);
+  assert.match((await call({ template: "Ridge Ranker", weights: { "P/FFO FY2": -1 } })).error!, /weights/);
+  assert.equal(site.tryPosts.length, posts, "nothing refused reaches the worker");
+  await c.close();
+});
+
 test("page_runs and run_page: one set for the pages outside Research, each run's settings read off its own schema", async () => {
   const { tokens } = await connect(await login());
   const c = new Client({ name: "test", version: "1" });
@@ -3166,7 +3206,7 @@ test("page_runs and run_page: one set for the pages outside Research, each run's
     return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
   };
   const list = (await json("page_runs", {})).data;
-  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups", "setups_screen", "sigma_snapshot", "price_action", "rank_matrix", "rank_matrix_pairs"]);
+  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups", "setups_screen", "sigma_snapshot", "price_action", "rank_matrix", "rank_matrix_pairs", "ranking"]);
   assert.deepEqual(list.runs[0], { run: "pair_rank", page: "Pair Rank", at: "/pair-rank", does: PAGE_TOOLS[0].does });
   // A run's settings: their limits, choices and defaults are the schema's, which holds the page's.
   const pr = (await json("page_runs", { run: "PAIR_RANK" })).data;
@@ -3196,6 +3236,11 @@ test("page_runs and run_page: one set for the pages outside Research, each run's
   const rmp = (await json("page_runs", { run: "rank_matrix_pairs" })).data;
   assert.deepEqual(rmp.settings.sort.choices, ["consensus", "split", "pair", "book", "disloc", "seasonal", "earnings"], "the tab's sorts but its chart column");
   assert.deepEqual(rmp.settings.peers, { type: "choice", choices: ["subindustry", "any"], default: "subindustry", what: "pairs of one sub-industry, or any two names" });
+  const rk = (await json("page_runs", { run: "ranking" })).data;
+  assert.equal(rk.settings.validate.type, "one of");
+  assert.deepEqual(rk.settings.validate.options[1].fields.every, { type: "choice", choices: ["weekly", "monthly", "quarterly", "semi-annual", "annual"], default: "monthly", what: "how often it rebalances" }, "the tab's rebalance menu");
+  assert.deepEqual(rk.settings.validate.options[1].fields.years, { type: "whole number", min: 1, max: 15, default: 5 }, "the tab's range and default");
+  assert.deepEqual(rk.settings.reading.choices, ["value", "z", "own_percentile", "own_z", "group_percentile", "group_z"]);
   assert.match((await json("page_runs", { run: "nope" })).error!, /no run "nope": one of pair_rank, pair_rank_validate, .*analogs/);
   // run_page refuses what a run doesn't take, naming the run's own settings, before anything reaches the worker.
   site.tryPosts.length = 0;

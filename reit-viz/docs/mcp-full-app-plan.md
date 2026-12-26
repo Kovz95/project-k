@@ -228,6 +228,16 @@ the two; Similar Setups and the Setups Screener, one search on two pages, in one
    Web Workers runs inline. A server thread no longer posts a pref's local copy back (`lib/serverPrefs`, flag
    `__vizServerThread`). Run against the old code on 12 runs, 1,536 sorts and 48 validations: the same each time.
 7. PCA.
+8. **Ranking's composite and its Validate** (run `ranking`, built 2026-12-26). `research-ranking` is the Table's
+   composite (each name's cross-sectional z of every metric over the whole workbook, signed and weighted, with each
+   metric's own-history and group readings, in the table's order) on a template (the page's, or one saved on it) or
+   on metrics given, and the Validate tab's walk forward, whose ridge fit is the Ridge Ranker's proposed weights
+   (shown with whether they beat noise out of sample). The templates moved out of the page into
+   `client/src/lib/rankingTemplates.ts`, the composite rows, the trails and the order into `lib/rankingTable.ts`, the
+   Validate tab's run, its weights and its fit's reading into `lib/rankingValidateRun.ts` and the tab's defaults,
+   ranges and rebalance choices into the pure `lib/rankingValidateDefaults.ts`, as they stood (run against the old
+   code on 17 templates, 120 tables, 12,840 sorts and 10 validations: the same each time). Not in it: the revision,
+   attribution and Chart says columns (loaders of their own), Validate's two-metric quadrant, and the CSV.
 
 ### C. Read what is still unread
 
@@ -284,7 +294,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 236: 80 covered, 69 partly, 73 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 236: 82 covered, 68 partly, 72 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
 | Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
 | Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
@@ -342,8 +352,8 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Ranking** `/ranking` `/factor-backtest` `/relative-strength` `/ranker` `/spread` | Any metrics side by side across names, with own-history and peer readings | ✅ `metric_cross_section`, `valuation_snapshot`, `estimate_revisions`, `performance`, `rs_ratings` |
 |  | Save a ranking template | ✅ `save_ranking_template` |
 |  | Delete a ranking template | ☐ A4 |
-|  | Validate: what sorting on a metric or a weighted score would have earned | ◐ `quintile_backtest`, `cohort_backtest`; the rest: B6 |
-|  | The weighted composite rank and the Ridge Ranker | ☐ B6 |
+|  | Validate: what sorting on a metric or a weighted score would have earned | ✅ `run_page`, `page_runs`, `quintile_backtest`, `cohort_backtest` |
+|  | The weighted composite rank and the Ridge Ranker | ✅ `run_page`, `page_runs` |
 |  | Grouping, columns, the wall of charts, CSV | view only |
 |  | Its nightly screen (`ranking`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 | **Weekly Ranks** `/weekly-ranks` | Your rankings against the models, and the models' record | ✅ `vs_models` |
