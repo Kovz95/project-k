@@ -38,7 +38,7 @@ import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency, type Frequency } from "@/lib/useFrequency";
-const TVA_FREQS: Frequency[] = ["daily", "weekly", "monthly"];
+import { TVA_DEFAULTS, TVA_FREQS, tvaEnabledSignalTypes, tvaResample } from "@/lib/tvaDefaults";
 import { UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import DateInput from "@/components/DateInput";
 import { Hinted, HintExplainer } from "@/components/Hinted";
@@ -194,12 +194,12 @@ export default function TVAOptimizer() {
       return next;
     });
   }, []);
-  const [datePreset, setDatePreset] = useState("10y");
+  const [datePreset, setDatePreset] = useState(TVA_DEFAULTS.datePreset);
   const [dateRange, setDateRange] = useState<{ start: string; end: string }>(() => (createDateRange as any)());
-  const [targetReturn, setTargetReturn] = useState(0.05);
-  const [includeRegime, setIncludeRegime] = useState(true);
-  const [includeThreshold, setIncludeThreshold] = useState(true);
-  const [includeDivergence, setIncludeDivergence] = useState(true);
+  const [targetReturn, setTargetReturn] = useState(TVA_DEFAULTS.targetReturn);
+  const [includeRegime, setIncludeRegime] = useState(TVA_DEFAULTS.includeRegime);
+  const [includeThreshold, setIncludeThreshold] = useState(TVA_DEFAULTS.includeThreshold);
+  const [includeDivergence, setIncludeDivergence] = useState(TVA_DEFAULTS.includeDivergence);
   const [view, setView] = useState<"optimize" | "evaluate">("optimize");
   const [evalSide, setEvalSide] = useState<"long" | "short">("long");
   const [evalResult, setEvalResult] = usePersistedState<any>("tva:evalResult", null);
@@ -258,8 +258,8 @@ export default function TVAOptimizer() {
 
   // D / W / M only: the engine scores a weekly / monthly signal at its week- / month-end
   // daily close either way, so W/D and M/D were duplicates of W and M (frequency plan B11).
-  const { frequency, frequencyUI, setFrequency } = useFrequency("tva", "daily", running, TVA_FREQS);
-  const resampleMode = frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
+  const { frequency, frequencyUI, setFrequency } = useFrequency("tva", TVA_DEFAULTS.frequency, running, TVA_FREQS);
+  const resampleMode = tvaResample(frequency);
 
   useEffect(() => {
     (getTickers as any)().then((tickers: any[]) => {
@@ -339,13 +339,7 @@ export default function TVAOptimizer() {
     return rest;
   }, [getWorkspaceState]);
 
-  const enabledSignalTypes = useMemo(() => {
-    const types: string[] = [];
-    if (includeRegime) types.push("regime");
-    if (includeThreshold) types.push("threshold_cross");
-    if (includeDivergence) types.push("divergence");
-    return types;
-  }, [includeRegime, includeThreshold, includeDivergence]);
+  const enabledSignalTypes = useMemo(() => tvaEnabledSignalTypes({ includeRegime, includeThreshold, includeDivergence }), [includeRegime, includeThreshold, includeDivergence]);
 
   const handleCancel = useCallback(() => { cancelRef.current = true; }, []);
 

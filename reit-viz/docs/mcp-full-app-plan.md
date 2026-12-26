@@ -19,9 +19,9 @@ keeps its state there.
   fundamentals, macro, the Book and the lists, the alert section, the data's health (`mcp-tools-sweep-plan.md` §2).
 - **Save** what has a route: alerts, nightly scans, lists, Daily Ranks lists, tags, classifications, chart notes,
   Book snapshots, Scanner templates, ranking templates, the Setups log (§3 there), and a chart built to open.
-- **Run** a page's own computation where it lives in the browser: four Research pages so far, their Optimize mode
-  (`research_optimize` on MA Cross, RSI Regime, Oscillators and ROC; `research_pages` lists the pages and each
-  one's settings), and one Nightly Screen now (`run_screen`).
+- **Run** a page's own computation where it lives in the browser: seven Research pages so far, their Optimize
+  mode (`research_optimize` on MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA and Dual MA;
+  `research_pages` lists the pages and each one's settings), and one Nightly Screen now (`run_screen`).
 
 Both examples work: `research_optimize` with `page: macross` and `settings: { ma_types: "EMA" }`, and `save_chart` with `heikin_ashi: true` and
 `indicators: ["sma(200)", "sma(50)"]`, which leaves the chart in Charts' My Charts menu.
@@ -118,24 +118,25 @@ there. A delete or an overwrite still takes a yes each time.
 The Research hub has 26 pages and three verbs: 16 have Optimize, 19 Evaluate, 21 Screen. Done: Optimize on MA
 Cross, RSI Regime and Oscillators.
 
-**B1. Optimize, the other 13 pages.** Each has its sweep in a module already (a worker runs it), so each is the MA
-Cross kind of job, not the Oscillators kind: a defaults module the page reads, the run in
-`server/alerts/research.ts`, a tool, tests on the real engine.
+**B1. Optimize, the other 13 pages.** Each has its sweep in a module already (a worker runs it): a defaults module
+the page reads, the run in `server/alerts/research.ts`, an entry in `research_optimize`, tests on the real engine.
+Reading them showed that about half also keep the per-name run inside the page, so those are the Oscillators kind
+of job (a move first), not the MA Cross kind.
 
-| Page | Its sweep lives in |
-|---|---|
-| ROC | `rocEngine`, `rocSweep` |
-| Slow Stochastic | `slowStochEngine`, `slowStochSweep` |
-| HARSI | `harsiEngine`, the HARSI worker |
-| TVA | `tvaEngine`, `tvaSweep` |
-| Dual MA | `dualMaEngine`, `dualMaSweep` |
-| MA Slope | `maSlopeSweep` |
-| Z-Score | `zscoreEngine`, `zscoreSweep` |
-| Momentum | `momentumEngine`, `momentumSweep` |
-| Combo | `comboEngine`, `comboSweep` |
-| Range | `rangeEngine`, the range worker |
-| Pair Optimizer | `pairSweep` |
-| Fractal Trendline backtest, PCA | `autoTrendlineEngine`; the PCA worker (partial Optimize on both) |
+| Page | Its sweep lives in | Where it stands (2026-12-25) |
+|---|---|---|
+| ROC | `rocEngine`, `rocSweep` | Done. The per-name run was inline in the page: moved (`runRocItem`). |
+| Slow Stochastic | `slowStochEngine`, `slowStochSweep` | Done. Load and sweep were modules: no move. |
+| TVA | `tvaEngine`, `tvaSweep` | Done. Load and sweep were modules: no move. |
+| Dual MA | `dualMaEngine`, `dualMaSweep` | Done. The per-name run was inline in the page: moved (`runDualMaItem`). |
+| HARSI | `harsiEngine`, the HARSI worker | Next. The sweep's kernel is written inside the worker file and the grids inside the page: both move first. |
+| Z-Score | `zscoreEngine`, `zscoreSweep` | Next. The per-name run is inline in the page (about 130 lines): moves first. |
+| Momentum | `momentumEngine`, `momentumSweep` | Next. The per-name run is inline in the page (about 135 lines): moves first. |
+| Combo | `comboEngine`, `comboSweep` | The per-name run is inline in the page (about 155 lines): moves first. |
+| MA Slope | `maSlopeSweep` | Not read yet. |
+| Range | `rangeEngine`, the range worker | Not read yet. |
+| Pair Optimizer | `pairSweep` | Not read yet. |
+| Fractal Trendline backtest, PCA | `autoTrendlineEngine`; the PCA worker (partial Optimize on both) | Not read yet. |
 
 What each page's run still keeps in its component (the per-name load, the payload) is read before it is built;
 where it is inline it moves as the Oscillators sweep did: line for line, and run against the old block before the
@@ -192,7 +193,8 @@ They are the connector's (`mcp-connector.md`) and they are why the numbers can b
 1. **Step 0**, the inventory and its test. Done.
 2. **A1**, `save_chart` and its two companions. Done (the chart; §4 says what of A1 is left).
 3. **B2 with the next page**: the generic research tools, starting with ROC. Done.
-4. **B1**, the other optimizers, in the order step 0 gives (by use).
+4. **B1**, the other optimizers, in the order step 0 gives (by use). Under way: ROC, Slow Stochastic, TVA and Dual
+   MA are done (the table in §4 says what each of the rest needs).
 5. **B4 and A3** together, page by page: Screen, and saving it as a nightly screen.
 6. **B3**, Evaluate on the pages `condition_history` can't answer.
 7. **B5**, widening.
@@ -222,7 +224,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 235: 61 covered, 70 partly, 90 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 235: 64 covered, 70 partly, 87 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
 | Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
 | Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
@@ -420,7 +422,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Screen | ◐ `run_screen`; the rest: B4 |
 |  | Its nightly screen (`ma-cross-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 |  | Its other signals (slope, combo, triple, indicator), pairs, a metric as input | ☐ B5 |
-| **Dual MA** `/dual-ma-optimizer` | Optimize | ☐ B1 |
+| **Dual MA** `/dual-ma-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ☐ B3 |
 |  | Its nightly screen (`dual-ma-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 | **MA Slope** `/ma-slope` | Optimize | ☐ B1 |
@@ -438,7 +440,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Evaluate | ☐ B3 |
 |  | Screen | ◐ `run_screen`; the rest: B4 |
 |  | Its nightly screen (`oscillators-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
-| **Slow Stochastic** `/slow-stoch-optimizer` | Optimize | ☐ B1 |
+| **Slow Stochastic** `/slow-stoch-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ☐ B3 |
 |  | Screen | ◐ `run_screen`; the rest: B4 |
 |  | Its nightly screen (`slow-stoch-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
@@ -448,7 +450,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Its nightly screen (`harsi-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 |  | Its nightly screen (`harsi-deciles`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 |  | The pullback setup on a name or a pair | ✅ `harsi_setup` |
-| **TVA** `/tva-optimizer` | Optimize | ☐ B1 |
+| **TVA** `/tva-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ☐ B3 |
 |  | Screen | ◐ `run_screen`; the rest: B4 |
 |  | Its nightly screen (`tva-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |

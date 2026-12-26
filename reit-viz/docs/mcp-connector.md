@@ -116,7 +116,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `macro_regimes` | `/api/performance/regimes` | names' returns in each state of a macro regime (a page preset, or a driver read by direction, level or percentile), today's state, luck, what followed a state's start |
 | `run_screen` | `/api/alerts`, `POST /api/alerts/:id/try`, `POST /api/alerts/try`, `GET /api/alerts/try/:key` | one screen run now by its page's code, everything that passes; saves and posts nothing |
 | `research_pages` | none: `shared/mcpCoverage.json` and `server/mcp/researchTools.ts` | the Research hub's pages, the verbs each has and the tool that runs each; with a page, what its Optimize sweeps and its own settings with their defaults |
-| `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC): each name's best configurations, what followed their signals, and where the name stands today |
+| `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA): each name's best configurations, what followed their signals (Dual MA: a trade backtest), and where the name stands today |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
 | `alert_history` | `audit-actions.getDashboardStatsFromServer`, `getTriggerCountByDayFromServer`, `getAlertHistory`, `alert-actions.getTopTriggeredAlerts`, `alert-history-actions.getTriggerHistoryByTicker` | the dashboard's counts and fires a day, a stock's fires, an alert's checks |
 | `alert_monitoring` | `scheduler-actions.getSchedulerStatus`, `getExchangeSchedule`, `audit-actions.getPerformanceMetrics`, `getFailedPriceData`, `getAuditLog` | whether the checker ran: the scheduler's state, the checks and their errors, the alerts whose prices failed, each exchange's last run |
@@ -287,6 +287,32 @@ With `viz:write`:
   - The ROC page's minimum hold opens at 1 bar, MA Cross's at 0: each run takes its own page's.
   - Not in it: pairs, combined baskets, a metric as the input, the W/D and M/D and hourly frequencies, Grid Search,
     Evaluate and Screen.
+- **Slow Stochastic, TVA and Dual MA** (2026-12-25) are the fifth, sixth and seventh pages.
+  - **Slow Stochastic** and **TVA** needed no move: each page's load and sweep were modules already
+    (`loadSlowStochSeries` + `runStochOptimizer`, `loadTvaWork` + `runTvaSweep`), and the page's run is the two
+    calls. Their settings are `slowStochDefaults.ts` and `tvaDefaults.ts`, which the pages' state reads.
+    - Slow Stochastic: `signal` (one a run), `grid` (quick, standard, deep: 720 configurations in the zone, about a
+      second a name), `close_only`, `min_hold_bars`. `now` is %K, %D and the reading on the best configuration.
+    - TVA: three switches, one a signal type; with none on the call is refused. The sweep keeps a name's six best,
+      so `top` is at most six. It reads volume: a name the page skips comes back in `skipped` with the page's own
+      reason ("insufficient history", "no volume…"). `now` is the oscillator, its bull and bear pressure, and
+      BULL / BEAR by the oscillator's sign.
+  - **Dual MA** is a trade backtest, not signals against a target: the best configurations by Sharpe, each with
+    its trades, returns, drawdown and buy and hold. Its per-name Optimize run was written inside the page; it is
+    `runDualMaItem` in `client/src/lib/dualMaEngine.ts` now, exits only changed, and the page calls it. The old
+    block and the module were run against each other on 324 inputs (five frequencies, two grids, four input
+    series with a metric among them, two date ranges, single pairs and combo pairs): the same answer each time.
+    - The page has no date range (it reads every bar since 2000) and no target, so `period` and
+      `target_return_pct` are refused for it with that reason, and `research_pages` says "none" for both.
+    - `now` is the best configuration's open position and last entry, read by the page's Screen row
+      (`dualMaScreenRow` on `loadDualMaSeries`); it is given only where that reading's backtest is the grid
+      search's own (same trades, Sharpe and total return). `research-run` holds every configuration's numbers to
+      `runBacktest` on that series.
+    - `grid_size` is the page's own count of its grid; a configuration whose trigger isn't shorter than its bias
+      isn't traded. The deep grid is some 66,000 configurations: about half a minute a name.
+    - The page's `DEFAULT_CFG` is `dualMaDefaults.ts` now.
+  - `OPTIMIZE` entries can say they take no period or no target (`noPeriod`, `noTarget`), refuse settings that
+    don't make sense together (`refuse`), and carry their own caution.
 - **MA Cross** (2026-12-25, first as `ma_cross`) was the first Research page run for the connector. Research's optimizers compute in
   the browser, so there was no route: `server/alerts/research.ts` runs a page's own per-name code in the Nightly
   Screens' worker, through a try (below), and the try answers the page's rows (`data`) in place of hits.
