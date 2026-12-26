@@ -2992,6 +2992,33 @@ test("similar_setups: the Similar Setups page through a try, the page's settings
   await c.close();
 });
 
+test("setups_screen: the Setups Screener through a try, the page's settings, its refusals", async () => {
+  const { tokens } = await connect(await login());
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "run_page", arguments: pageArgs("setups_screen", args) }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 600, data: { names: 2, rows: [] } };
+  const D = { algo: "knn", n: 20, exclusion: 252, dtwWindow: 60, kernelH: 0, regimeK: 5, bars: "daily", horizon: "3M", consensus: false, top: 50 };
+  const out = (await call({ tickers: ["aaa", "bbb", "aaa"] })).data;
+  assert.deepEqual(site.tryPosts[0], { screenId: "research-setups-screen", fresh: false, spec: { tickers: ["AAA", "BBB"], ...D } }, "the page's defaults are the run's");
+  assert.equal(out.names, 2);
+  await call({ list: "my office", consensus: true, presets: ["Trend"], horizon: "1Y", bars: "weekly", as_of: "2024-06-28", algorithm: "dtw", dtw_window: 120, top: 5 });
+  assert.deepEqual((site.tryPosts[1] as { spec: unknown }).spec, { tickers: ["AAA", "BBB"], ...D, algo: "dtw", dtwWindow: 120, bars: "weekly", asOf: "2024-06-28", horizon: "1Y", consensus: true, presets: ["Trend"], top: 5 }, "a saved list's names");
+  const posts = site.tryPosts.length;
+  assert.match((await call({})).error!, /give tickers or a saved list/);
+  assert.match((await call({ tickers: ["AAA"], list: "Scratch" })).error!, /give tickers or a saved list/);
+  assert.match((await call({ tickers: ["AAA"], features: ["rsi99"] })).error!, /no feature "rsi99"/);
+  assert.match((await call({ tickers: ["AAA"], kernel_h: 0.7 })).error!, /kernel_h/);
+  assert.match((await call({ tickers: ["AAA"], horizon: "2Y" })).error!, /horizon/);
+  assert.match((await call({ list: "nope" })).error!, /no basket named "nope"/);
+  assert.equal(site.tryPosts.length, posts, "nothing refused reaches the worker");
+  await c.close();
+});
+
 test("page_runs and run_page: one set for the pages outside Research, each run's settings read off its own schema", async () => {
   const { tokens } = await connect(await login());
   const c = new Client({ name: "test", version: "1" });
@@ -3001,7 +3028,7 @@ test("page_runs and run_page: one set for the pages outside Research, each run's
     return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
   };
   const list = (await json("page_runs", {})).data;
-  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups"]);
+  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups", "setups_screen"]);
   assert.deepEqual(list.runs[0], { run: "pair_rank", page: "Pair Rank", at: "/pair-rank", does: PAGE_TOOLS[0].does });
   // A run's settings: their limits, choices and defaults are the schema's, which holds the page's.
   const pr = (await json("page_runs", { run: "PAIR_RANK" })).data;

@@ -444,6 +444,116 @@ export function compositeScore(row: TickerResult, horizon: Horizon, consensus: b
   return med * Math.sqrt(row.matchN) * (Math.max(0, sideEdge) / 50);
 }
 
+// ─── The page's Run, moved out of its component ───────────────────────────────
+
+/** SPY's dates and closes, the page's benchmark: none when SPY doesn't load (the page runs on). */
+export async function loadSetupsBench(): Promise<{ benchDates: string[]; benchCloses: number[] }> {
+  let benchDates: string[] = [], benchCloses: number[] = [];
+  try {
+    const spyData = await fetchOhlcSeries("SPY");
+    benchDates = spyData.dates; benchCloses = spyData.closes;
+  } catch { /**/ }
+  return { benchDates, benchCloses };
+}
+
+export interface SetupsScreenRun {
+  tickers: string[];
+  consensusMode: boolean;
+  enabled: Set<string>;
+  presetsMap: Record<string, string[]>;
+  algo: AlgoKey;
+  algoParams: { n: number; dtwWindow: number; kernelH: number; regimeK: number };
+  exclusion: number;
+  asOf?: string;
+  bars: "daily" | "weekly";
+}
+
+/** The page's Run: each name's search in batches (4 names at once with the consensus, else 6), in the universe's
+ *  order. `cancelled` stops it between batches; `onBatchStart` and `onBatch` are the page's table and progress. */
+export async function runSetupsScreen(
+  run: SetupsScreenRun,
+  bench: { benchDates: string[]; benchCloses: number[] },
+  hooks: { cancelled?: () => boolean; onBatchStart?: (batch: string[]) => void; onBatch?: (batchResults: TickerResult[], done: number) => void } = {},
+): Promise<TickerResult[]> {
+  const { consensusMode, enabled: enabledFeatures, presetsMap, algo, algoParams, exclusion, asOf, bars: setupsBars } = run;
+  const { benchDates, benchCloses } = bench;
+  const BATCH = consensusMode ? 4 : 6;
+  const queue = [...run.tickers];
+  let done = 0;
+  const all: TickerResult[] = [];
+
+  while (queue.length > 0 && !hooks.cancelled?.()) {
+    const batch = queue.splice(0, BATCH);
+    hooks.onBatchStart?.(batch);
+    const batchResults = await Promise.all(batch.map(ticker =>
+      consensusMode
+        ? analyzeConsensus({ ticker, benchDates, benchClosesArr: benchCloses, algo, algoParams, exclusion, presets: presetsMap, asOf: asOf || undefined, bars: setupsBars })
+        : analyzeOneTicker({ ticker, benchDates, benchClosesArr: benchCloses, enabled: enabledFeatures, algo, algoParams, exclusion, asOf: asOf || undefined, bars: setupsBars })
+    ));
+    done += batchResults.length;
+    all.push(...batchResults);
+    hooks.onBatch?.(batchResults, done);
+  }
+  return all;
+}
+
+/** Each finished row with its composite at the horizon (the page's table and its top lists read these). */
+export const withComposite = (results: TickerResult[], selectedHorizon: Horizon, consensusMode: boolean): TickerResult[] =>
+  results.map(r => r.status === "ok" ? { ...r, composite: compositeScore(r, selectedHorizon, consensusMode) } : r);
+
+/** The page's table order: finished rows by the column, a missing value last, then the rest as they came; a sort on
+ *  status sorts the whole list. */
+export function sortSetupsRows(filteredResults: TickerResult[], sortCol: string, sortDir: SortDir, selectedHorizon: Horizon): TickerResult[] {
+  // Status sorts the WHOLE list (the ok/other split below intentionally
+  // pins non-ok rows to the bottom for every other column).
+  if (sortCol === "status") {
+    return [...filteredResults].sort((a, b) =>
+      sortDir === "asc" ? a.status.localeCompare(b.status) : b.status.localeCompare(a.status));
+  }
+  const ok = filteredResults.filter(r => r.status === "ok");
+  const other = filteredResults.filter(r => r.status !== "ok");
+  const getVal = (r: TickerResult): number | string => {
+    const h = getHorizonStats(r, selectedHorizon);
+    switch (sortCol) {
+      case "ticker": return r.ticker;
+      case "median": return h.med ?? NaN;
+      case "mean": return h.mean ?? NaN;
+      case "p25": return h.p25 ?? NaN;
+      case "p75": return h.p75 ?? NaN;
+      case "hitLong": return h.hL ?? NaN;
+      case "hitLongEdge": return (h.hL ?? NaN) - (h.bL ?? NaN);
+      case "hitShort": return h.hS ?? NaN;
+      case "hitShortEdge": return (h.hS ?? NaN) - (h.bS ?? NaN);
+      case "n": return r.matchN ?? NaN;
+      case "composite": return r.composite ?? NaN;
+      case "agreement": return r.consensus_agreement ?? NaN;
+      case "dispersion": return (selectedHorizon === "1M" ? r.consensus_sd1M : selectedHorizon === "3M" ? r.consensus_sd3M : selectedHorizon === "6M" ? r.consensus_sd6M : r.consensus_sd1Y) ?? NaN;
+      case "snr": return r.consensus_snr ?? NaN;
+      case "validPresets": return r.consensus_validPresets ?? NaN;
+      case "verdict": return r.consensus_verdict ?? "";
+      default: return NaN;
+    }
+  };
+  ok.sort((a, b) => {
+    const va = getVal(a), vb = getVal(b);
+    if (typeof va === "string" && typeof vb === "string") return sortDir === "asc" ? va.localeCompare(vb) : vb.localeCompare(va);
+    const na = typeof va === "number" ? va : NaN;
+    const nb = typeof vb === "number" ? vb : NaN;
+    if (!Number.isFinite(na) && !Number.isFinite(nb)) return 0;
+    if (!Number.isFinite(na)) return 1;
+    if (!Number.isFinite(nb)) return -1;
+    return sortDir === "asc" ? na - nb : nb - na;
+  });
+  return [...ok, ...other];
+}
+
+/** The page's top lists: the ten finished names with the highest composite (long) or the lowest (short). */
+export function topSetups(resultsWithComposite: TickerResult[], side: "long" | "short"): TickerResult[] {
+  return side === "long"
+    ? [...resultsWithComposite].filter(r => r.status === "ok" && Number.isFinite(r.composite ?? NaN)).sort((a, b) => (b.composite ?? -Infinity) - (a.composite ?? -Infinity)).slice(0, 10)
+    : [...resultsWithComposite].filter(r => r.status === "ok" && Number.isFinite(r.composite ?? NaN)).sort((a, b) => (a.composite ?? Infinity) - (b.composite ?? Infinity)).slice(0, 10);
+}
+
 // Result rows hold NaN in their stat slots when a horizon had no data; JSON
 // round-trips NaN as null. Put NaN back on restore so compositeScore / the
 // `?? NaN` guards see the same shape a live run produces (a null baseLong

@@ -529,6 +529,64 @@ const similarSetups: ResearchRun = async (spec) => {
   return out;
 };
 
+// The Setups Screener (/setups-screener) on its own code (lib/setupsScreenEngine): the page's Run over the names (each
+// name's search, or the consensus across presets), the composite at the horizon, the page's table order and top lists.
+// spec: { tickers, features, algo, n, exclusion, dtwWindow, kernelH, regimeK, bars, asOf, horizon, consensus, presets,
+// top }; anything left out is the page's default.
+const setupsScreen: ResearchRun = async (spec) => {
+  const [E, SD, A, MF] = await Promise.all([import("@/lib/setupsScreenEngine"), import("@/lib/setupsScreenDefaults"), import("@/lib/similarSetupsAlgorithms"), import("@/lib/similarMetricFeatures")]);
+  const D = SD.SETUPS_SCREEN_DEFAULTS, C = SD.SETUPS_SCREEN_CHOICES;
+  const tickers: string[] = Array.isArray(spec.tickers) ? [...new Set<string>(spec.tickers.map(upper).filter(Boolean))] : [];
+  if (!tickers.length) throw new Error("Universe is empty");
+  const known = new Set([...A.featureKeys, ...Object.keys(A.timeFeatureMeta)]);
+  const enabled = Array.isArray(spec.features) && spec.features.length ? new Set<string>(spec.features.map(String)) : SD.defaultSetupsFeatures();
+  const unknown = [...enabled].filter((k) => !known.has(k) && !MF.parseMetricFeatureKey(k));
+  if (unknown.length) throw new Error(`no feature ${unknown.slice(0, 5).map((k) => `"${k}"`).join(", ")}: the page's are ${[...known].join(", ")}, or a metric's as m:z252:<metric> or m:chg63:<metric>`);
+  const algo = String(spec.algo ?? D.algo);
+  if (!A.algoKeys.includes(algo)) throw new Error(`no algorithm "${algo}": ${A.algoKeys.join(", ")}`);
+  const pick = (name: string, v: unknown, dflt: number, choices: readonly (number | { value: number })[]) => {
+    if (v === undefined || v === null) return dflt;
+    const ok = choices.map((c) => (typeof c === "number" ? c : c.value));
+    if (!ok.includes(Number(v))) throw new Error(`${name} is one of ${ok.join(", ")} (the page's choices)`);
+    return Number(v);
+  };
+  const bars = String(spec.bars ?? D.bars), horizon = String(spec.horizon ?? D.horizon);
+  if (!(C.bars as readonly string[]).includes(bars)) throw new Error(`bars is daily or weekly`);
+  if (!(C.horizon as readonly string[]).includes(horizon)) throw new Error(`horizon is one of ${C.horizon.join(", ")}`);
+  const consensus = !!spec.consensus;
+  const presets = Array.isArray(spec.presets) && spec.presets.length ? new Set<string>(spec.presets.map(String)) : SD.defaultSetupsConsensusPresets();
+  const badPreset = [...presets].filter((x) => !(x in A.featurePresets));
+  if (badPreset.length) throw new Error(`no preset ${badPreset.map((x) => `"${x}"`).join(", ")}: the page's are ${Object.keys(A.featurePresets).join(", ")}`);
+  const presetsMap = consensus ? SD.setupsPresetsMap(presets) : {};
+  const run = {
+    tickers, consensusMode: consensus, enabled, presetsMap, algo, exclusion: pick("exclusion", spec.exclusion, D.exclusion, C.exclusion),
+    algoParams: { n: pick("n", spec.n, D.n, C.n), dtwWindow: pick("dtwWindow", spec.dtwWindow, D.dtwWindow, C.dtwWindow), kernelH: pick("kernelH", spec.kernelH, D.kernelH, C.kernelH), regimeK: pick("regimeK", spec.regimeK, D.regimeK, C.regimeK) },
+    asOf: spec.asOf ? String(spec.asOf) : undefined, bars: bars as "daily" | "weekly",
+  };
+  const results = E.withComposite(await E.runSetupsScreen(run, await E.loadSetupsBench()), horizon as import("@/lib/setupsScreenEngine").Horizon, consensus);
+  // The page's table as it opens: by composite, highest first, a name without one after, then the names not searched.
+  const sorted = E.sortSetupsRows(results, D.sortCol, D.sortDir, horizon as import("@/lib/setupsScreenEngine").Horizon);
+  const row = (r: import("@/lib/setupsScreenEngine").TickerResult) => {
+    const h = E.getHorizonStats(r, horizon as import("@/lib/setupsScreenEngine").Horizon);
+    return {
+      ticker: r.ticker, composite: six(r.composite), matches: r.matchN ?? 0, all_bars: r.baseN ?? null,
+      median: six(h.med), mean: six(h.mean), ...(h.p25 !== undefined ? { p25: six(h.p25), p75: six(h.p75) } : {}),
+      up: six(h.hL), up_usually: six(h.bL), down: six(h.hS), down_usually: six(h.bS),
+      ...(consensus ? { verdict: r.consensus_verdict ?? null, agreement: six(r.consensus_agreement), snr: six(r.consensus_snr), presets_valid: r.consensus_validPresets ?? 0, presets: r.consensus_totalPresets ?? 0 } : {}),
+      ...(r.metricNote ? { metric_note: r.metricNote } : {}),
+    };
+  };
+  const ok = sorted.filter((r) => r.status === "ok");
+  const top = Math.max(1, Math.min(1000, Number(spec.top ?? 50)));
+  return {
+    names: tickers.length, searched: ok.length, horizon, bars, ...(run.asOf ? { asOf: run.asOf } : {}), algorithm: (A.algoMeta as Record<string, { label: string }>)[algo]?.label ?? algo,
+    settings: { ...run.algoParams, exclusion: run.exclusion }, features: consensus ? null : [...enabled], ...(consensus ? { presets: Object.keys(presetsMap) } : {}),
+    rows: ok.slice(0, top).map(row), ...(ok.length > top ? { more: ok.length - top } : {}),
+    top_long: E.topSetups(results, "long").map((r) => r.ticker), top_short: E.topSetups(results, "short").map((r) => r.ticker),
+    not_searched: sorted.filter((r) => r.status !== "ok").map((r) => ({ ticker: r.ticker, status: r.status, why: r.errorMsg ?? null })),
+  };
+};
+
 export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-pair-rank": pairRank,
   "research-pair-rank-validate": pairRankValidate,
@@ -537,4 +595,5 @@ export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-correlation-dislocation": correlationDislocation,
   "research-analogs": analogs,
   "research-similar-setups": similarSetups,
+  "research-setups-screen": setupsScreen,
 };

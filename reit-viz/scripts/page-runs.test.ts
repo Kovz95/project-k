@@ -413,3 +413,53 @@ test("research-similar-setups: the consensus, a pair, a list's index, a group an
   await assert.rejects(run({ ticker: "SHORT" }), /only 60 bars/);
   await assert.rejects(run({ ticker: "NOPE" }), /No data returned for this selection\./);
 });
+
+// ── The Setups Screener: the page's Run over a group, through lib/setupsScreenEngine ──
+
+test("research-setups-screen: the page's Run on a group, its defaults, its table order, the module's own numbers", async () => {
+  const page = fs.readFileSync("client/src/pages/SetupsScreener.tsx", "utf8");
+  assert.match(page, /from "@\/lib\/setupsScreenDefaults"/);
+  for (const call of [/await runSetupsScreen\(/, /await loadSetupsBench\(\)/, /withComposite\(results, selectedHorizon, consensusMode\)/, /sortSetupsRows\(filteredResults, sortCol, sortDir, selectedHorizon\)/, /topSetups\(resultsWithComposite, "long"\)/, /setupsPresetsMap\(consensusPresets\)/, /SETUPS_SCREEN_CHOICES\.n\.map/]) {
+    assert.match(page, call, `the page calls ${call}`);
+  }
+  for (const gone of [/const BATCH = consensusMode \? 4 : 6;/, /fetchOhlcSeries\("SPY"\)/, /\[10, 20, 30, 50, 100\]\.map/, /case "hitLongEdge"/]) assert.doesNotMatch(page, gone, "moved out of the page");
+  writes.length = 0;
+  const run = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-setups-screen"];
+  const E = await import("@/lib/setupsScreenEngine");
+  const SD = await import("@/lib/setupsScreenDefaults");
+  const names = ["UP1", "UP2", "MID", "DN1", "DN2", "FLAT", "SHORT", "NOPE"];
+  const out = await run({ tickers: names.map((x) => x.toLowerCase()) });
+  assert.deepEqual([out.names, out.horizon, out.bars, out.algorithm], [8, "3M", "daily", "KNN"]);
+  assert.deepEqual(out.settings, { n: 20, dtwWindow: 60, kernelH: 0, regimeK: 5, exclusion: 252 }, "the page's settings when nothing is asked");
+  assert.deepEqual(out.features, [...SD.defaultSetupsFeatures()]);
+  assert.deepEqual(out.not_searched.map((r: any) => r.ticker).sort(), ["NOPE", "SHORT"], "too short and unknown aren't searched, with why");
+  assert.ok(out.not_searched.every((r: any) => r.why), "each says why");
+  // The run is the module's: the page's Run, composite and order.
+  const ref = E.sortSetupsRows(E.withComposite(await E.runSetupsScreen({ tickers: names, consensusMode: false, enabled: SD.defaultSetupsFeatures(), presetsMap: {}, algo: "knn", algoParams: { n: 20, dtwWindow: 60, kernelH: 0, regimeK: 5 }, exclusion: 252, bars: "daily" }, await E.loadSetupsBench()), "3M", false), "composite", "desc", "3M");
+  const refOk = ref.filter((r) => r.status === "ok");
+  assert.deepEqual(out.rows.map((r: any) => r.ticker), refOk.map((r) => r.ticker));
+  assert.deepEqual(out.rows.map((r: any) => r.composite), refOk.map((r) => (Number.isFinite(r.composite) ? +r.composite!.toPrecision(6) : null)));
+  assert.equal(out.searched, 6);
+  assert.deepEqual(out.top_long, E.topSetups(ref, "long").map((r) => r.ticker));
+  assert.deepEqual(writes, []);
+});
+
+test("research-setups-screen: the consensus, weekly bars, an as-of date, a horizon, and the page's refusals", async () => {
+  const run = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-setups-screen"];
+  const cons = await run({ tickers: ["UP1", "DN1", "MID"], consensus: true, presets: ["Trend", "Momentum"], horizon: "1M", top: 2 });
+  assert.deepEqual(cons.presets, ["Trend", "Momentum"]);
+  assert.equal(cons.features, null);
+  assert.equal(cons.rows.length, 2);
+  assert.equal(cons.more, 1);
+  assert.ok(["verdict", "agreement", "presets_valid"].every((k) => k in cons.rows[0]), "the consensus columns");
+  assert.ok(!("p25" in (await run({ tickers: ["UP1"], horizon: "6M" })).rows[0]), "6M has no quartiles on the page");
+  const weekly = await run({ tickers: ["UP1", "DN2"], bars: "weekly", asOf: axis.at(-300), algo: "regime", regimeK: 3 });
+  assert.deepEqual([weekly.bars, weekly.asOf, weekly.algorithm], ["weekly", axis.at(-300), "Regime"]);
+  await assert.rejects(run({}), /Universe is empty/);
+  await assert.rejects(run({ tickers: ["UP1"], features: ["rsi99"] }), /no feature "rsi99"/);
+  await assert.rejects(run({ tickers: ["UP1"], algo: "lstm" }), /no algorithm "lstm"/);
+  await assert.rejects(run({ tickers: ["UP1"], n: 25 }), /n is one of 10, 20, 30, 50, 100/);
+  await assert.rejects(run({ tickers: ["UP1"], bars: "hourly" }), /bars is daily or weekly/);
+  await assert.rejects(run({ tickers: ["UP1"], horizon: "2Y" }), /horizon is one of 1M, 3M, 6M, 1Y/);
+  await assert.rejects(run({ tickers: ["UP1"], consensus: true, presets: ["Nope"] }), /no preset "Nope"/);
+});

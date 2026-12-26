@@ -11,6 +11,7 @@ import { z } from "zod";
 import { JUDGE_PRESETS } from "@/lib/pairRankPresets";
 import { CORR_MODES, CORR_SAMPLES, DISLOC_DEFAULTS, DISLOC_MODES, MATRIX_DEFAULTS, PAIRWISE_DEFAULTS } from "@/lib/correlationRuns";
 import { SIMILAR_SETUPS_CHOICES as SS_CHOICES, SIMILAR_SETUPS_DEFAULTS as SS } from "@/lib/similarSetupsDefaults";
+import { SETUPS_SCREEN_CHOICES as ST_CHOICES, SETUPS_SCREEN_DEFAULTS as ST } from "@/lib/setupsScreenDefaults";
 import { algoKeys, defaultFeatures as SS_FEATURES, featureKeys, featurePresets, timeFeatureMeta } from "@/lib/similarSetupsAlgorithms";
 import { tryKit, type Kit } from "./siteTools";
 import type { Ctx } from "./tools";
@@ -370,6 +371,43 @@ export const PAGE_TOOLS: PageTool[] = [
         regimeK: a.regime_k, consensus: a.consensus, presets: a.presets, matches: a.matches,
       };
       const t = await tryRun("research-similar-setups", spec, fresh, ctx);
+      if (t.status === "running") return running(t);
+      return { ...(t.data as Row), data_to: t.dataDate };
+    },
+  }),
+
+  page({
+    run: "setups_screen", page: "Setups Screener", at: "/setups-screener",
+    does: "names ranked by what followed past moments most like each one's chart now",
+    about: [
+      "The Setups Screener by its own code: Similar Setups' search on each name (the page's features, algorithm and SPY benchmark), then the page's composite at a horizon:",
+      "the median forward return × √matches × how far the share up (or down, on the median's side) beat every bar's; with the consensus, × the presets' agreement and signal to noise.",
+      "rows are the page's table as it opens, highest composite first; top_long and top_short are its ten each way; not_searched says why a name wasn't (too few bars, no prices).",
+      "Weekly bars read completed weeks (forward 1M / 3M / 6M / 1Y = 4 / 13 / 26 / 52 weeks). `as_of` pretends it is that day. Features are the page's keys; a workbook metric's as m:z252:<metric> or m:chg63:<metric>.",
+      "No composite has been shown to predict returns.",
+    ].join(" "),
+    settings: {
+      tickers: z.array(z.string().min(1).max(40)).min(1).max(1000).optional(), list: z.string().min(1).max(120).optional().describe("a saved list's name: its names"),
+      features: z.array(z.string().min(1).max(80)).min(1).max(40).optional().describe(`the page's feature keys (default ${SS_FEATURES.join(", ")}; the same keys as similar_setups)`),
+      algorithm: z.enum(algoKeys as [string, ...string[]]).default(ST.algo),
+      neighbors: choiceOf(ST_CHOICES.n, ST.n), exclude_last: choiceOf(ST_CHOICES.exclusion, ST.exclusion).describe("bars before today left out of the search"),
+      dtw_window: choiceOf(ST_CHOICES.dtwWindow, ST.dtwWindow), kernel_h: choiceOf(ST_CHOICES.kernelH, ST.kernelH).describe("0 = auto"), regime_k: choiceOf(ST_CHOICES.regimeK, ST.regimeK),
+      bars: z.enum(ST_CHOICES.bars).default(ST.bars), as_of: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), horizon: z.enum(ST_CHOICES.horizon).default(ST.horizon),
+      consensus: z.boolean().default(false),
+      presets: z.array(z.enum(Object.keys(featurePresets) as [string, ...string[]])).min(1).max(20).optional().describe("the consensus' presets (default all but Classic (6))"),
+      top: z.number().int().min(1).max(1000).default(50).describe("rows listed"),
+    },
+    async go(a, { k, tryRun, ctx, fresh }) {
+      if (!!a.list === !!a.tickers?.length) throw new Error("give tickers or a saved list, one of the two");
+      const known = new Set([...featureKeys, ...Object.keys(timeFeatureMeta)]);
+      const unknown = (a.features ?? []).filter((f) => !known.has(f) && !/^m:(z252|chg63):./.test(f));
+      if (unknown.length) throw new Error(`no feature ${unknown.slice(0, 5).map((f) => `"${f}"`).join(", ")}: page_runs { run: "similar_setups" } lists them`);
+      const tickers = k.tickersOf(a.list ? (await k.basket(k.api, a.list)).tickers : a.tickers!, 100, ctx);
+      const spec = {
+        tickers, features: a.features, algo: a.algorithm, n: a.neighbors, exclusion: a.exclude_last, dtwWindow: a.dtw_window, kernelH: a.kernel_h, regimeK: a.regime_k,
+        bars: a.bars, asOf: a.as_of, horizon: a.horizon, consensus: a.consensus, presets: a.presets, top: a.top,
+      };
+      const t = await tryRun("research-setups-screen", spec, fresh, ctx);
       if (t.status === "running") return running(t);
       return { ...(t.data as Row), data_to: t.dataDate };
     },

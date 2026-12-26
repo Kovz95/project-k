@@ -316,7 +316,7 @@
     {"what": "Save a screener preset", "is": "todo", "step": "A2"}
   ] },
   { "group": "Setups", "page": "Setups Screener", "at": ["/setups", "/setups-screener"], "does": [
-    {"what": "Names whose setup today looks like a chosen one", "is": "todo", "step": "B6"},
+    {"what": "Names whose setup today looks like a chosen one", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"nightly": "setups-screener"}
   ] },
   { "group": "Setups", "page": "Similar Setups", "at": ["/similar-setups"], "does": [
