@@ -669,7 +669,9 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
     keeps its own date menu (`periods`, `lib/scanScopeDefaults.ts`), preset key (`presetKey`) and reopen state
     (`config`: a group scope of typed names, `typedNamesScope`). Their builders: `maCrossDefaults.ts`
     `maCrossScreenSpec`, `gapFillDefaults.ts` `gapFillScreenSpec`, `fibDefaults.ts` `fibScreenSpec`,
-    `maSlopeDefaults.ts` `maSlopeScreenSpec`.
+    `maSlopeDefaults.ts` `maSlopeScreenSpec`, `scannerDefaults.ts` `scannerScreenSpec`, `autoTrendlineDefaults.ts`
+    `atlScreenSpec`. What a page needs of the bars or of how many names were asked for is `refuseAsk` (the Reversion
+    Scanner's pairs: daily bars, 80 names at most); a window that starts at one bar is `noLatestBar` (Fractal Trendline).
   - **Saving it** (`save_research_screen`, A3): the same registry. The tool reads what was asked as
     `research_screen` does (`readAsk`), runs the screen once (a screen that hasn't run is never saved), and posts
     what the page's "Alert me" posts: the page's kind, address (`route`), preset key (`preset`), name (`title`),

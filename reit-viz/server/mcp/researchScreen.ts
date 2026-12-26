@@ -20,6 +20,8 @@ import {
 } from "@/lib/maCrossDefaults";
 import { SCAN_DATE_PRESETS, typedNamesScope } from "@/lib/scanScopeDefaults";
 import { GAP_FILL_DEFAULTS, gapFillScreenLabel, gapFillScreenSpec } from "@/lib/gapFillDefaults";
+import { SCANNER_DEFAULTS, SCANNER_PAIR_ALERT, scannerScreenLabel, scannerScreenSpec } from "@/lib/scannerDefaults";
+import { ATL_CROSS_KINDS, ATL_DEFAULTS, ATL_FREQS, ATL_HORIZONS, ATL_N_MAX, ATL_N_MIN, ATL_SCREEN_DEFAULTS, atlScreenLabel, atlScreenSpec, parseNList } from "@/lib/autoTrendlineDefaults";
 import { FIB_DEFAULTS, FIB_FREQS, FIB_LEVEL_KINDS, fibNameTarget, fibScreenLabel, fibScreenSpec } from "@/lib/fibDefaults";
 import {
   MA_SLOPE_DEFAULTS, MA_SLOPE_DET_DEFAULTS, MA_SLOPE_HOLDOUT_PCTS, MA_SLOPE_MEASURES, MA_SLOPE_NORMALIZATIONS, MA_SLOPE_SCAN_DEFAULTS, MA_SLOPE_THRESHOLD_MODES,
@@ -80,14 +82,19 @@ export interface ScreenPage {
   classified: boolean;
   /** The settings that have to make sense together: a reason, or nothing. */
   refuse?(s: Row): string | undefined;
-  /** The configuration's name, as the page names it (Z-Score's carries the bars it is read on). */
-  label(s: Row, c: ScreenAsk): string;
+  /** What the settings need of the bars and the names asked for (how many names): a reason, or nothing. */
+  refuseAsk?(s: Row, c: ScreenAsk, names: number): string | undefined;
+  /** The configuration's name, as the page names it (Z-Score's carries the bars it is read on, the Reversion
+   *  Scanner's how many names). */
+  label(s: Row, c: ScreenAsk, names: number): string;
   /** The page has no date range: why. A `period` is refused for it. */
   noPeriod?: string;
   /** The date presets the page's menu offers, where they aren't the optimizers'. */
   periods?: readonly string[];
   /** The page has no "fired within N bars": what it reads in its place. `fired` and `within_bars` are refused for it. */
   noFired?: string;
+  /** The page's window is a whole number of bars from 1: why `fired: latest_bar` isn't offered. */
+  noLatestBar?: string;
   /** Each row says what was found (the nightly hit's own line), where the configuration's name doesn't say it. */
   says?: true;
   /** The whole key the page's presets are kept under, where it isn't an optimizer's (`optimizer:<preset>`). */
@@ -173,6 +180,16 @@ const slopeHorizonBars = (frequency: string, horizon: string): number => {
   if (!at) throw new Error(`maslope's settings: horizon: no "${horizon}" on ${frequency} bars (${hs.map((h) => h.label).join(", ")})`);
   return at.bars;
 };
+
+/** Fractal Trendline: the four kinds of cross by the names the tools give them, and the ones switched on. */
+export const ATL_KIND_SETTING = { cross_above_upper: "breakout", cross_above_lower: "bounce", cross_below_upper: "rejection", cross_below_lower: "breakdown" } as const;
+const atlKindsOf = (s: Row) => ATL_CROSS_KINDS.filter((k) => s[ATL_KIND_SETTING[k]]);
+const atlLengthsOf = (s: Row): number[] => (s.sweep ? parseNList(String(s.lengths)) : [s.length]);
+
+/** The Reversion Scanner: its pair alert rule from the settings. */
+const scannerPairRule = (s: Row) => ({ minN: s.pair_min_samples as number, minTradeHit: s.pair_min_worked_pct as number, minMovePct: s.pair_min_move_pct as number, top: s.pair_top as number });
+/** Pairs grow with the square of the names: what one call takes. */
+const SCANNER_PAIR_NAMES = 80;
 
 export const SCREENS: ScreenPage[] = [
   {
@@ -784,6 +801,103 @@ export const SCREENS: ScreenPage[] = [
     }),
     notOffered: "each name's best of a grid (the Scan's Auto), a basket followed live, hourly bars, pairs, a metric in place of the price and the as-of replay: the page itself runs those",
   },
+  {
+    key: "scanner", kind: "signal-scanner",
+    route: "/scanner", title: "Reversion Scanner", preset: "", presetKey: "reit-viz:scanner:presets",
+    // The page's template apply reads the scope, the mode and the sample floor; it restores neither weekly bars
+    // nor a pair rule, so those aren't sent.
+    config: (names, _c, s) => ({ universeMode: "classification", groupScope: typedNamesScope(names), scanMode: s.mode, minN: s.min_n, asOf: "" }),
+    what: "The Reversion Scanner: for each name (`mode: singles`) or each pair of the names (`pairs`, A over B), which of four readings (the price's z-score, its distance from the 200-day average, RSI 14, its percentile) sits in a bucket of its own history that was followed by a move one way over 20 days. A name is listed when its best bucket has a direction and at least `min_n` past cases; a pair also has to clear the pair rule, and only the strongest `pair_top` are kept. Long is the bucket that was followed by a rise (for a pair: long A, short B).",
+    defaults: { frequency: SCANNER_DEFAULTS.scanBars, datePreset: "", firingBars: 0 },
+    frequencies: ["daily", "weekly"],
+    noPeriod: "the page has no date range: it reads every bar a name has",
+    settings: z.object({
+      mode: z.enum(["singles", "pairs"]).default(SCANNER_DEFAULTS.scanMode),
+      min_n: z.number().int().min(1).max(2000).default(SCANNER_DEFAULTS.minN),
+      pair_min_samples: z.number().int().min(1).max(5000).default(SCANNER_PAIR_ALERT.minN),
+      pair_min_worked_pct: z.number().min(0).max(100).default(SCANNER_PAIR_ALERT.minTradeHit),
+      pair_min_move_pct: z.number().min(0).max(100).default(SCANNER_PAIR_ALERT.minMovePct),
+      pair_top: z.number().int().min(1).max(500).default(SCANNER_PAIR_ALERT.top),
+    }).strict(),
+    doc: {
+      mode: "singles (each name) or pairs (every pair of the names, on daily bars)",
+      min_n: "the fewest past cases the best bucket needs",
+      pair_min_samples: "pairs only: the fewest past cases a pair's bucket needs (20-day windows overlap, so this overstates the evidence)",
+      pair_min_worked_pct: "pairs only: the least share of past 20-day moves that went the trade's way",
+      pair_min_move_pct: "pairs only: the least expected 20-day move, in percent",
+      pair_top: "pairs only: how many pairs are kept, the strongest first",
+    },
+    classified: false,
+    refuseAsk: (s, c, names) => (s.mode !== "pairs" ? undefined
+      : c.frequency === "weekly" ? "pairs are scanned on daily bars: weekly is singles'"
+      : names < 2 ? "pairs need at least two names"
+      : names > SCANNER_PAIR_NAMES ? `pairs grow with the square of the names: at most ${SCANNER_PAIR_NAMES} names (${(SCANNER_PAIR_NAMES * (SCANNER_PAIR_NAMES - 1)) / 2} pairs) a call; the page itself runs more` : undefined),
+    label: (s, _c, names) => scannerScreenLabel(s.mode, names),
+    noFired: "it lists the names whose best bucket has a direction now",
+    says: true,
+    // pages/Scanner.tsx "Alert me" getSpec (lib/scannerDefaults scannerScreenSpec): the names as a fixed list, the
+    // signals on the price.
+    spec: (c, s, tickers) => scannerScreenSpec({
+      tickers: tickers.map((t) => t.ticker), mode: s.mode, minN: s.min_n, pairRule: scannerPairRule(s), universe: { kind: "list" }, metric: null, bars: c.frequency as "daily",
+    }),
+    asked: (s) => ({
+      mode: s.mode, min_n: s.min_n,
+      ...(s.mode === "pairs" ? { pair_min_samples: s.pair_min_samples, pair_min_worked_pct: s.pair_min_worked_pct, pair_min_move_pct: s.pair_min_move_pct, pair_top: s.pair_top } : {}),
+    }),
+    notOffered: "a Global group followed live, a metric in place of the price, the as-of replay and the drill-down into a name's buckets: the page itself runs those. A saved screen's page reopens on daily bars with the page's own pair rule",
+    caution: () => "the page's own note: history only; replayed from 2013 on today's names, these rankings and labels showed no edge over the next 20 days",
+  },
+  {
+    key: "autotl", kind: "auto-trendline",
+    route: "/auto-trendline-backtest", title: "Fractal TL", preset: "", presetKey: "page:auto-trendline",
+    config: (names, c, s) => ({
+      n: s.length, sweepMode: s.sweep, nList: String(s.lengths), scopeMode: "basket", basketTickers: names, timeframe: c.frequency, minSignals: s.min_crosses, minBars: s.min_bars,
+      enabledKinds: atlKindsOf(s), primaryHorizon: s.horizon, liveOnly: true, liveMaxBars: c.firingBars, inputSelection: defaultInputSelection, universePin: null,
+    }),
+    what: "The Fractal Trendlines scan: trendlines drawn from a name's swing highs and lows (`length` bars each side of a swing), and the close crossing them: up through the upper line (`breakout`) or the lower (`bounce`), read as longs; down through the upper (`rejection`) or the lower (`breakdown`), read as shorts. A row is one kind of cross on one length; it is listed when its newest cross came within `within_bars` bars, with what followed that kind of cross on the name's own past.",
+    defaults: { frequency: ATL_DEFAULTS.timeframe, datePreset: "", firingBars: ATL_SCREEN_DEFAULTS.liveMaxBars },
+    frequencies: ATL_FREQS,
+    noPeriod: "the page has no date range: it reads every bar a name has",
+    noLatestBar: "the page's window starts at one bar: within_bars: 1",
+    settings: z.object({
+      length: z.number().int().min(ATL_N_MIN).max(ATL_N_MAX).default(ATL_DEFAULTS.n),
+      sweep: z.boolean().default(ATL_DEFAULTS.sweepMode),
+      lengths: z.string().min(1).max(80).default(ATL_DEFAULTS.nList),
+      min_crosses: z.number().int().min(1).max(500).default(ATL_DEFAULTS.minSignals),
+      min_bars: z.number().int().min(50).max(5000).default(ATL_DEFAULTS.minBars),
+      horizon: z.enum(ATL_HORIZONS.map((h) => h.label) as [string, ...string[]]).default(ATL_DEFAULTS.primaryHorizon),
+      breakout: z.boolean().default(true),
+      bounce: z.boolean().default(true),
+      rejection: z.boolean().default(true),
+      breakdown: z.boolean().default(true),
+    }).strict(),
+    doc: {
+      length: `bars each side of a swing high or low (${ATL_N_MIN} to ${ATL_N_MAX}); read when sweep is off`,
+      sweep: "read each of `lengths` in place of the one `length`",
+      lengths: `the lengths a sweep reads, as a comma list (each ${ATL_N_MIN} to ${ATL_N_MAX})`,
+      min_crosses: "a kind of cross with fewer crosses than this on a name isn't listed",
+      min_bars: "daily bars a name needs (a fifth of it in weekly bars, a twenty-first in monthly, with floors of 30 and 24)",
+      horizon: "the horizon each row's past outcome is given at",
+      breakout: "read closes crossing up through the upper line (a long)",
+      bounce: "read closes crossing up through the lower line (a long)",
+      rejection: "read closes crossing down through the upper line (a short)",
+      breakdown: "read closes crossing down through the lower line (a short)",
+    },
+    classified: true,
+    refuse: (s) => (s.breakout || s.bounce || s.rejection || s.breakdown ? undefined : "no kind of cross is switched on: one of breakout, bounce, rejection, breakdown has to be true"),
+    label: (s, c) => atlScreenLabel({ sweepMode: s.sweep, nValues: atlLengthsOf(s), n: s.length, timeframe: c.frequency }),
+    says: true,
+    // pages/AutoTrendlineBacktest.tsx "Alert me" getSpec (lib/autoTrendlineDefaults atlScreenSpec): the names as the
+    // page's list scope runs them, on the price, with no column filters.
+    spec: (c, s, tickers) => atlScreenSpec({
+      tickers, baskets: [], settings: { minBars: s.min_bars, nValues: atlLengthsOf(s), minSignals: s.min_crosses, enabledKinds: atlKindsOf(s), timeframe: c.frequency, scopeMode: "basket", inputSelection: defaultInputSelection },
+      colFilters: null, primaryHorizon: s.horizon, firingBars: c.firingBars, metric: null,
+    }),
+    asked: (s) => ({
+      ...(s.sweep ? { lengths: atlLengthsOf(s) } : { length: s.length }), crosses: atlKindsOf(s).map((k) => ATL_KIND_SETTING[k]), min_crosses: s.min_crosses, min_bars: s.min_bars, horizon: s.horizon,
+    }),
+    notOffered: "a pair, a set of pairs or a saved list as one series, a metric in place of the price, and the table's own column filters: the page itself runs those",
+  },
 ];
 
 export const SCREEN_KEYS = SCREENS.map((p) => p.key) as [string, ...string[]];
@@ -792,7 +906,7 @@ export const SCREEN_KEYS = SCREENS.map((p) => p.key) as [string, ...string[]];
 export const screenEveryRun = (p: ScreenPage) => ({
   frequency: p.defaults.frequency, ...(p.noPeriod ? { period: `none: ${p.noPeriod}` } : { period: p.defaults.datePreset, periods: p.periods ?? PERIODS }),
   ...(p.noFired ? { fired: `none: ${p.noFired}` } : { fired: "recent", within_bars: p.defaults.firingBars }),
-  frequencies: p.frequencies ?? FREQUENCIES, ...(p.noFired ? {} : { fired_choices: ["recent", "latest_bar"] }),
+  frequencies: p.frequencies ?? FREQUENCIES, ...(p.noFired ? {} : { fired_choices: p.noLatestBar ? ["recent"] : ["recent", "latest_bar"] }),
 });
 
 /** What research_screen and save_research_screen both take. */
@@ -839,11 +953,14 @@ function screenKit(k: Kit) {
     const periods: readonly string[] = p.periods ?? PERIODS;
     if (a.period && !periods.includes(a.period)) throw new Error(`${a.page} has no "${a.period}" period: one of ${periods.join(", ")}`);
     if (p.noFired && (a.fired != null || a.within_bars != null)) throw new Error(`${a.page} takes no fired or within_bars: ${p.noFired}`);
+    if (p.noLatestBar && (a.fired === "latest_bar" || a.within_bars === 0)) throw new Error(`${a.page} has no latest_bar: ${p.noLatestBar}`);
     const c: ScreenAsk = {
       frequency: a.frequency ?? p.defaults.frequency, period: a.period ?? p.defaults.datePreset,
       firingFilter: a.fired === "latest_bar" ? "today" : "recent", firingBars: a.within_bars ?? p.defaults.firingBars,
     };
     const names = k.tickersOf(a.list ? (await k.basket(k.api, a.list)).tickers : a.tickers!, 300, ctx);
+    const noAsk = p.refuseAsk?.(s, c, names.length);
+    if (noAsk) throw new Error(`${a.page}: ${noAsk}`);
     const book = new Map((await workbook(k.api)).map((n) => [upper(n.ticker), n]));
     // The page's run list: a workbook name with its classification where the run reads it, any other by its symbol.
     const metas: Meta[] = names.map((t) => (p.classified ? (book.get(t) as Meta | undefined) ?? { ticker: t, name: t } : { ticker: t, name: book.get(t)?.name ?? t }));
@@ -856,7 +973,7 @@ function screenKit(k: Kit) {
       ...(p.noFired ? {} : { fired, ...(fired === "recent" ? { within_bars: c.firingBars } : {}) }),
     };
     const caution = p.caution?.(s);
-    return { asked, configuration: p.label(s, c), ...(caution ? { caution } : {}) };
+    return { asked, configuration: p.label(s, c, names.length), ...(caution ? { caution } : {}) };
   };
 
   return { readAsk, headOf, tryRun };

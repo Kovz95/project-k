@@ -28,7 +28,7 @@ import { navigateToTicker } from "@/lib/navigateToTicker";
 import { Button } from "@/components/ui/button";
 import { Download } from "lucide-react";
 import { CROSS_KIND_LABELS } from "@/lib/crossKindLabels";
-import { ATL_DEFAULTS, ATL_FREQS, parseNList } from "@/lib/autoTrendlineDefaults";
+import { ATL_DEFAULTS, ATL_FREQS, ATL_SCREEN_DEFAULTS, atlScreenLabel, atlScreenSpec, atlScreenSummary, parseNList } from "@/lib/autoTrendlineDefaults";
 import { InputSeriesSelector } from "@/lib/inputSeriesSelector";
 import { inputMetricOf, signalNote, primeSignalMetric } from "@/lib/signalSeries";
 import { ChevronRight } from "lucide-react";
@@ -149,8 +149,8 @@ export default function AutoTrendlineBacktest() {
   const [primaryHorizon, setPrimaryHorizon] = useState(ATL_DEFAULTS.primaryHorizon);
   const [sortKey, setSortKey] = useState(ATL_DEFAULTS.sortKey);
   const [sortDir, setSortDir] = useState<"asc" | "desc">(ATL_DEFAULTS.sortDir);
-  const [liveOnly, setLiveOnly] = useState(false);
-  const [liveMaxBars, setLiveMaxBars] = useState(20);
+  const [liveOnly, setLiveOnly] = useState(ATL_SCREEN_DEFAULTS.liveOnly);
+  const [liveMaxBars, setLiveMaxBars] = useState(ATL_SCREEN_DEFAULTS.liveMaxBars);
 
   // ── Run state ──
   const [running, setRunning] = useState(false);
@@ -609,18 +609,17 @@ export default function AutoTrendlineBacktest() {
                 route="/auto-trendline-backtest"
                 presetKey="page:auto-trendline"
                 getConfig={() => serializeState()}
-                defaultName={`Fractal TL · ${sweepMode ? `n ${nValues.join(",")}` : `n ${n}`} · ${timeframe}`}
+                defaultName={`Fractal TL · ${atlScreenLabel({ sweepMode, nValues, n, timeframe })}`}
                 getSpec={() => {
                   if (tickerList.length === 0) return { error: "Nothing in scope." };
                   const usedBaskets = (baskets as any[]).filter((b) => tickerList.some((t) => t.ticker === `BASKET:${b.id}` || t.ticker === `BASKET:${b.name}`));
+                  const metric = (scopeMode === "single" || scopeMode === "universe") && inputMetricOf(inputSelection) ? inputMetricOf(inputSelection) : null;
                   return {
-                    spec: {
-                      tickers: tickerList.map((t: any) => (t.priceOnly ? { ticker: t.ticker, name: t.name } : t)), baskets: usedBaskets,
-                      settings: { minBars, nValues, minSignals, enabledKinds: [...enabledKinds], timeframe, scopeMode, inputSelection },
-                      colFilters: cf.active.length ? cf.filters : null, primaryHorizon, firingBars: liveMaxBars,
-                      ...((scopeMode === "single" || scopeMode === "universe") && inputMetricOf(inputSelection) ? { metric: inputMetricOf(inputSelection) } : {}),
-                    },
-                    summary: `Every night: rerun the Fractal Trendlines scan on ${tickerList.length} ${scopeMode === "pair" || scopeMode === "pairCombo" ? "pairs" : "names"} and report each new trendline cross (within ${liveMaxBars} bars)${cf.active.length ? ` on rows passing ${cf.active.length} column filter${cf.active.length === 1 ? "" : "s"}` : ""}.`,
+                    spec: atlScreenSpec({
+                      tickers: tickerList, baskets: usedBaskets, settings: { minBars, nValues, minSignals, enabledKinds, timeframe, scopeMode, inputSelection },
+                      colFilters: cf.active.length ? cf.filters : null, primaryHorizon, firingBars: liveMaxBars, metric,
+                    }),
+                    summary: atlScreenSummary({ rows: tickerList.length, pairs: scopeMode === "pair" || scopeMode === "pairCombo", firingBars: liveMaxBars, filters: cf.active.length }),
                   };
                 }}
                 testIdPrefix="atl-alert"

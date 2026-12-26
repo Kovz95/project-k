@@ -29,7 +29,7 @@ import { MA_SLOPE_DEFAULTS, MA_SLOPE_DET_DEFAULTS, MA_SLOPE_HOLDOUT_PCTS, MA_SLO
 import { FORWARD_HORIZONS } from "@/lib/forwardReturns";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
-import { SCREENS, researchScreenTool, screenEveryRun } from "./researchScreen";
+import { ATL_KIND_SETTING, SCREENS, researchScreenTool, screenEveryRun } from "./researchScreen";
 
 type Row = Record<string, any>;
 type Meta = { ticker: string; name: string } & Record<string, unknown>;
@@ -89,7 +89,6 @@ const listOf = (v: unknown, own: string): string[] => (String(v).trim().toLowerC
 const MIN_HOLD = (dflt: number) => z.number().int().min(0).max(250).default(dflt);
 
 /** The Fractal Trendline backtest's cross kinds by the page's own word for each (lib/crossKindLabels). */
-const ATL_KIND_SETTING = { cross_above_upper: "breakout", cross_above_lower: "bounce", cross_below_upper: "rejection", cross_below_lower: "breakdown" } as const;
 
 /** A name's first components, by their names: { PC1: …, PC2: … }. */
 const byPc = (v: unknown) => Object.fromEntries(((v as unknown[]) ?? []).map((x, i) => [`PC${i + 1}`, four(x)]));
