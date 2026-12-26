@@ -29,6 +29,7 @@ import { MA_SLOPE_DEFAULTS, MA_SLOPE_DET_DEFAULTS, MA_SLOPE_HOLDOUT_PCTS, MA_SLO
 import { FORWARD_HORIZONS } from "@/lib/forwardReturns";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
+import { SCREENS, researchScreenTool, screenEveryRun } from "./researchScreen";
 
 type Row = Record<string, any>;
 type Meta = { ticker: string; name: string } & Record<string, unknown>;
@@ -823,6 +824,7 @@ const verbOut = (c: Covered) => (c.is === "tool" ? { run_with: c.tools } : c.is 
 export function researchTools(k: Kit): void {
   const { tool, api, upper, workbook, READ_ONLY } = k;
   const { tryRun } = tryKit(k);
+  const screenByKey = new Map(SCREENS.map((x) => [x.key, x]));
   const byKey = new Map(OPTIMIZE.map((p) => [p.key, p]));
   const KEYS = OPTIMIZE.map((p) => p.key) as [string, ...string[]];
   const commonOf = (p: OptimizePage): Common => ({
@@ -835,7 +837,7 @@ export function researchTools(k: Kit): void {
     title: "Research pages",
     description: [
       "The Research hub's pages (the optimizers, screeners and evaluators), and what each does through this connector. Without `page`: every page with its address and its verbs (screen = which names meet a condition now, optimize = which configuration was best on a name's own past, evaluate = how one configuration did), each verb with the tool that runs it or a note that it isn't built yet.",
-      "With `page`: what that page's Optimize sweeps, and its own settings for research_optimize, each with its default (the page's own) and its choices. Read a page here before running it with settings other than its defaults.",
+      "With `page`: what that page's Optimize sweeps and its own settings for research_optimize, and what one configuration of its Screen is with its settings for research_screen, each with its default (the page's own) and its choices. Read a page here before running it with settings other than its defaults.",
     ].join(" "),
     inputSchema: { page: z.string().max(40).optional() },
     annotations: { ...READ_ONLY, title: "Research pages" },
@@ -847,14 +849,20 @@ export function researchTools(k: Kit): void {
           page: key, name: p.label, at: HUB_AT.get(key) ?? null,
           ...Object.fromEntries(VERBS.filter((v) => p[v]).map((v) => [v, verbOut(p[v]!)])),
         })),
-        optimize_runs_on: KEYS, note: "research_pages with `page` lists a page's settings",
+        optimize_runs_on: KEYS, screen_runs_on: SCREENS.map((x) => x.key), note: "research_pages with `page` lists a page's settings",
       };
     }
     // By its key, or by its name as the hub shows it.
     const key = HUB[want] ? want : Object.entries(HUB).find(([, p]) => p.label.toLowerCase() === want)?.[0];
     if (!key) throw new Error(`no Research page "${a.page}": research_pages without a page lists them`);
-    const hub = HUB[key], p = byKey.get(key);
-    const head = { page: key, name: hub.label, at: HUB_AT.get(key) ?? null, ...Object.fromEntries(VERBS.filter((v) => hub[v]).map((v) => [v, verbOut(hub[v]!)])) };
+    const hub = HUB[key], p = byKey.get(key), sc = screenByKey.get(key);
+    const settingsOf = (x: { settings: z.ZodObject<z.ZodRawShape>; doc: Record<string, string> }) =>
+      Object.fromEntries(Object.entries(x.settings.shape).map(([name, schema]) => [name, { ...settingOf(schema as z.ZodTypeAny), what: x.doc[name] }]));
+    const head = {
+      page: key, name: hub.label, at: HUB_AT.get(key) ?? null, ...Object.fromEntries(VERBS.filter((v) => hub[v]).map((v) => [v, verbOut(hub[v]!)])),
+      // Screen: one configuration, and the names firing it now.
+      ...(sc ? { screen: { run_with: "research_screen", what: sc.what, every_run: screenEveryRun(sc), settings: settingsOf(sc), not_offered: sc.notOffered } } : {}),
+    };
     if (!p) return { ...head, note: hub.optimize ? "no tool runs this page's Optimize yet" : "this page has no Optimize: what it has is listed above" };
     return {
       ...head, optimize: {
@@ -864,7 +872,7 @@ export function researchTools(k: Kit): void {
           ...(p.defaults.datePreset ? { periods: RESEARCH_PERIODS } : { period: `none: ${p.noPeriod}` }),
           ...(p.defaults.targetReturn != null ? {} : { target_return_pct: `none: ${p.noTarget}` }),
         },
-        settings: Object.fromEntries(Object.entries(p.settings.shape).map(([name, schema]) => [name, { ...settingOf(schema as z.ZodTypeAny), what: p.doc[name] }])),
+        settings: settingsOf(p),
         not_offered: p.notOffered ?? "hourly bars, pairs, a combined basket and a metric as the input series: the page itself runs those",
       },
     };
@@ -930,4 +938,7 @@ export function researchTools(k: Kit): void {
       caution: p.caution ?? RESEARCH_CAUTION,
     };
   }));
+
+  // Screen: which names fire one configuration now (./researchScreen.ts).
+  researchScreenTool(k);
 }

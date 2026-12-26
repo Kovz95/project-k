@@ -1441,3 +1441,96 @@ test("research-pca: the page's run on the group, a row a name, in each mode", as
   assert.ok(page.includes("const present = DEFAULT_FUNDAMENTAL_METRICS.filter((m) => isMetricBacked(m, (s) => metricSet.has(s)));") && page.includes("pcaDefaultMetrics(present)"), "the page's own rule");
 
 });
+
+// ── Screen (server/mcp/researchScreen.ts): a page's "Screen this config", run by its nightly screen's own adapter ──
+import { ADAPTERS } from "../server/alerts/adapters";
+import { SCREENS, type ScreenAsk } from "../server/mcp/researchScreen";
+import { RSI_CATEGORIES as RSI_CATS, RSI_SCREEN_DEFAULTS, RSI_TRANSITIONS as RSI_TRANS, rsiConfigLabel, rsiScreenOf, rsiScreenSummary } from "@/lib/rsiRegimeDefaults";
+import { RSI_CATEGORIES as SWEEP_CATS } from "@/lib/rsiRegimeSweep";
+import { RSI_TRANSITIONS as ENGINE_TRANS } from "@/lib/rsiRegimeEngine";
+import { defaultInputSelection as OPENING_INPUT } from "@/lib/optimizerInputSeries";
+import { defaultInputSelection as PURE_INPUT } from "@/lib/optimizerInputDefaults";
+import { wilderRSI } from "@/lib/engine/charts";
+
+/** The spec the connector's research_screen sends for a page, after the wire (JSON), run by the nightly adapter. */
+const screenHits = async (page: string, ask: Partial<ScreenAsk>, settings: Record<string, unknown>, tickers: { ticker: string; name: string }[]) => {
+  const p = SCREENS.find((x) => x.key === page)!;
+  const c: ScreenAsk = { frequency: p.defaults.frequency, period: p.defaults.datePreset, firingFilter: "recent", firingBars: p.defaults.firingBars, ...ask };
+  const spec = JSON.parse(JSON.stringify(p.spec(c, p.settings.parse(settings), tickers)));
+  return { spec, hits: await ADAPTERS[p.kind](spec) };
+};
+
+test("the RSI Regime page names and saves a screened configuration through the module a screen elsewhere reads", () => {
+  const page = fs.readFileSync("client/src/pages/RSIRegimeOptimizer.tsx", "utf8");
+  assert.ok(page.includes("screenRef.current = rsiScreenOf(rsiPeriod, oversoldLevel, overboughtLevel, cfg.bestCategory);"), "Screen this config");
+  assert.match(page, /spec: rsiScreenSpec\(\{\s+tickers, combinedBasket, range: alertRange\(dateRange, datePreset, \(createDateRangeFromPreset as any\)\),\s+state: \{ runMode, pairTickerA, pairTickerB, dateRange, inputSelection, frequency, resampleMode, returnMode, bandMin, bandMax, targetReturn \},\s+screen: lastScreen, firingFilter, firingBars, metric: inputMetricOf\(inputSelection\),\s+\}\),\s+summary: rsiScreenSummary\(tickers\.length, lastScreen\.label, firingFilter, firingBars\),/, "Alert me saves the module's spec");
+  for (const from of ["useState(RSI_SCREEN_DEFAULTS.category)", "useState(RSI_SCREEN_DEFAULTS.period)", "useState(RSI_SCREEN_DEFAULTS.os)", "useState(RSI_SCREEN_DEFAULTS.ob)", "useState(RSI_SCREEN_DEFAULTS.firingBars)"]) assert.ok(page.includes(from), from);
+  assert.deepEqual(RSI_SCREEN_DEFAULTS, { period: 14, os: 30, ob: 70, category: "exit_oversold", firingBars: 5 }, "as the page had them");
+  // The sweep names a configuration by the module's rule, so a screen's label is the page's.
+  const sweep = fs.readFileSync("client/src/lib/rsiRegimeSweep.ts", "utf8");
+  assert.equal(sweep.split("configLabel: rsiConfigLabel(period, osLevel, obLevel),").length - 1, 2);
+  assert.deepEqual([rsiConfigLabel(14, 30, 70), rsiScreenOf(14, 30, 70, "exit_oversold"), rsiScreenOf(7, 20, 80, "overbought").label],
+    ["RSI(14) 30/70", { period: 14, os: 30, ob: 70, category: "exit_oversold", label: "RSI(14) 30/70 · Exit Oversold" }, "RSI(7) 20/80 · Overbought Zone"]);
+  assert.equal(rsiScreenSummary(1, "X", "today", 5) + rsiScreenSummary(3, "X", "recent", 7), "Every night: check 1 name for X firing on the latest bar.Every night: check 3 names for X firing within 7 bars.");
+  // One list of categories and crossings, and one opening input, wherever they are read.
+  assert.equal(SWEEP_CATS, RSI_CATS); assert.equal(ENGINE_TRANS, RSI_TRANS); assert.equal(OPENING_INPUT, PURE_INPUT);
+  assert.deepEqual([Object.keys(RSI_CATS), RSI_TRANS, PURE_INPUT], [["oversold", "neutral_low", "neutral", "neutral_high", "overbought", "enter_oversold", "exit_oversold", "enter_overbought", "exit_overbought"], ["enter_oversold", "exit_oversold", "enter_overbought", "exit_overbought"], { kind: "close", series: "close" }]);
+});
+
+test("research_screen, RSI Regime: the names firing one configuration, as the nightly screen finds them, counted again from the closes", async () => {
+  const list = ["AAA", "BBB", "T1", "SOLO", "NOVOL", "NEW"].map((ticker) => ({ ticker, name: ticker, subsector: SUBSECTOR[ticker] }));
+  // Counted again from the test site's closes: the RSI, the signal's last occurrence, and how many bars ago it was.
+  // The five zones: at or under the oversold level, at or over the overbought one, and between them neutral within
+  // five points of their midpoint, neutral low under that and neutral high over it.
+  const zoneOf = (v: number, os: number, ob: number) => (v <= os ? "oversold" : v >= ob ? "overbought" : v < (os + ob) / 2 - 5 ? "neutral_low" : v > (os + ob) / 2 + 5 ? "neutral_high" : "neutral");
+  const lastFired = (ticker: string, period: number, os: number, ob: number, signal: string): number | null => {
+    const c = series[ticker], rsi = wilderRSI(c, period);
+    let last: number | null = null, prevZone: string | null = null;
+    for (let d = 1; d < c.length; d++) {
+      const [cur, prev] = [rsi[d], rsi[d - 1]];
+      if (cur == null || !Number.isFinite(cur)) continue;
+      if (RSI_TRANS.includes(signal)) {
+        if (prev == null || !Number.isFinite(prev)) continue;
+        if ((signal === "enter_oversold" && cur <= os && prev > os) || (signal === "exit_oversold" && cur > os && prev <= os) || (signal === "enter_overbought" && cur >= ob && prev < ob) || (signal === "exit_overbought" && cur < ob && prev >= ob)) last = d;
+      } else {
+        const zone = zoneOf(cur, os, ob);
+        if (prevZone !== null && zone !== prevZone && zone === signal) last = d;
+        prevZone = zone;
+      }
+    }
+    return last;
+  };
+  let fired = 0, quiet = 0;
+  for (const [settings, ask] of [
+    [{ signal: "exit_oversold" }, { firingBars: 30 }], [{ signal: "enter_overbought" }, { firingBars: 60 }], [{ signal: "neutral" }, { firingBars: 3 }], [{ signal: "oversold" }, { firingBars: 250 }],
+    [{ signal: "exit_overbought", rsi_period: 7, oversold: 25, overbought: 75 }, { firingBars: 20 }], [{ signal: "neutral_high", rsi_period: 21 }, { firingFilter: "today" }], [{ signal: "overbought", overbought: 65 }, { firingBars: 120 }],
+  ] as [Record<string, any>, Partial<ScreenAsk>][]) {
+    const { hits, spec } = await screenHits("rsi", ask, settings, list);
+    const [period, os, ob] = [settings.rsi_period ?? 14, settings.oversold ?? 30, settings.overbought ?? 70];
+    const within = ask.firingFilter === "today" ? 0 : ask.firingBars!;
+    const want = list.filter((m) => m.ticker !== "NEW").map((m) => ({ t: m.ticker, at: lastFired(m.ticker, period, os, ob, settings.signal) }))
+      .filter((x) => x.at != null && series[x.t].length - 1 - x.at! <= within);
+    assert.deepEqual(hits.map((h) => h.subject).sort(), want.map((x) => x.t).sort(), JSON.stringify([settings, ask]));
+    for (const h of hits) {
+      const x = want.find((w) => w.t === h.subject)!, ago = series[x.t].length - 1 - x.at!;
+      assert.deepEqual([h.date, h.detail, h.direction], [axis[x.at!], ago === 0 ? "fired on the latest bar" : `fired ${ago} bar${ago === 1 ? "" : "s"} ago`, (RSI_CATS as any)[settings.signal].direction === "sell" ? -1 : 1]);
+    }
+    fired += hits.length; quiet += list.length - hits.length;
+    // The spec is the page's own: its screen, its firing rule, the preset's range, the page's opening input.
+    assert.deepEqual([spec.screen, spec.firingFilter, spec.firingBars, spec.datePreset, spec.rollingEnd, spec.settings.runSignalMode, spec.settings.inputSelection, spec.combinedBasket],
+      [rsiScreenOf(period, os, ob, settings.signal), ask.firingFilter ?? "recent", ask.firingBars ?? RSI_SCREEN_DEFAULTS.firingBars, "10y", false, RSI_TRANS.includes(settings.signal) ? "transition" : "zone", PURE_INPUT, null]);
+  }
+  assert.ok(fired >= 8 && quiet >= 8, `${fired} fired, ${quiet} did not: both happen`);
+  // Too little history fires nothing; weekly bars are read as weeks.
+  assert.deepEqual((await screenHits("rsi", { firingBars: 250 }, { signal: "neutral" }, [list[5]])).hits, []);
+  const wk = await screenHits("rsi", { frequency: "weekly", firingBars: 8 }, { signal: "neutral" }, list.slice(0, 4));
+  assert.equal(wk.spec.settings.resampleMode, "weekly");
+  assert.ok(wk.hits.every((h) => /fired (on the latest bar|[0-8] bars? ago)/.test(h.detail ?? "")), JSON.stringify(wk.hits.map((h) => h.detail)));
+  // The screen is the page's own run of the configuration: its firing info for a name is the hit's.
+  const { runRsiRegimeItem } = await import("@/lib/rsiRegimeEngine");
+  const one = await screenHits("rsi", { firingBars: 250 }, { signal: "exit_oversold" }, list.slice(0, 1));
+  const st = { ...one.spec.settings, dateRange: createDateRangeFromPreset("10y") };
+  const direct = await runRsiRegimeItem(list[0], st, one.spec.screen, { dates: axis, combinedBasket: null });
+  assert.deepEqual([one.hits[0].date, one.hits.length], [direct!.firing!.lastDate, 1]);
+
+});
