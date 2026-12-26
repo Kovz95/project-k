@@ -569,6 +569,11 @@ In-App Channels' rules on `alert_inbox`, the queue on `alert_monitoring`, the Pr
     which rows; with values, each shown cell's revisions (both, oldest first, for a cell revised twice), old and new,
     with the upload's time and workbook. The table's rule for finding a cell's revisions (by row, cadence and period
     end) moved as it stood from `components/FundamentalsTable.tsx` into `lib/fundamentalRevisions.ts`.
+17. **Ratings' loved / unloved quadrants** (2026-12-26): the page sorts a name's Buy% into them in its verdict backtest
+    (a name's Backtest button), so they are one more run on `run_page`, `ratings_verdict`, beside the page's other runs:
+    each state's dates and forward returns, the verdict, today's state and the analyst-follow correlation, on daily or
+    monthly bars with the modal's settings. The modal's code moved as it stood into `lib/ratingsBacktest.ts` and
+    `lib/ratingsBacktestLoad.ts`. The page's nightly screen is not part of it (its save is A3's).
 
 ## 5. Rules that stay
 
@@ -621,7 +626,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 241: 173 covered, 20 partly, 34 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 241: 174 covered, 20 partly, 33 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 34 covered, 0 partly, 6 to build, 9 off, 0 need none |
 | Server routes | 272: 178 covered, 0 partly, 33 to build, 41 off, 20 need none |
 | Alert section actions | 133: 70 covered, 0 partly, 14 to build, 47 off, 2 need none |
@@ -809,7 +814,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | Page | What a person does there | Through the connector |
 |---|---|---|
 | **Ratings** `/sentiment` `/ratings` | Analyst ratings and their change across names | ✅ `metric_cross_section`, `metric_history` |
-|  | The loved / unloved quadrants as the page sorts them | ☐ C |
+|  | The loved / unloved quadrants: a name's Buy% states and what followed each (its Backtest) | ✅ `run_page`, `page_runs` |
 |  | Its nightly screen (`ratings`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 | **Short Interest** `/short-interest` | Short interest and its history | ✅ `short_interest` |
 |  | Refresh the FINRA data now | ☐ A4 |

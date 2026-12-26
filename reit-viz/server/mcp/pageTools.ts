@@ -39,6 +39,7 @@ import { PATTERN_BOUNDS, PATTERN_LIST, TIMEFRAMES as PATTERN_TIMEFRAMES, default
 import { CHART_SIMILAR_DEFAULTS, SIGNAL_KEYS as SIMILAR_SIGNAL_KEYS, SIMILAR_EXCLUDE, SIMILAR_TOP_NS } from "@/lib/chartSimilarDefaults";
 // Its columns only: lib/driversRun takes the kernel's types, not the kernel.
 import { DRIVER_COLUMNS } from "@/lib/driversRun";
+import { DEFAULT_RATINGS_BT as RATINGS_DAILY, MONTHLY_RATINGS_BT as RATINGS_MONTHLY } from "@/lib/ratingsBacktest";
 import { DEFAULT_REGRESSION as REG, REG_LAGS, REG_SIDES, REG_TRIMS, REG_WINDOWS, REG_YEARS } from "@/lib/regressionDefaults";
 import { tryKit, type Kit } from "./siteTools";
 import type { Ctx } from "./tools";
@@ -1287,6 +1288,33 @@ export const PAGE_TOOLS: PageTool[] = [
     },
     async go(a, { tryRun, ctx, fresh }) {
       const t = await tryRun("research-chart-patterns", Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined)), fresh, ctx);
+      if (t.status === "running") return running(t);
+      return { ...(t.data as Row), data_to: t.dataDate };
+    },
+  }),
+  page({
+    run: "ratings_verdict", page: "Ratings › Backtest", at: "/ratings",
+    does: "one name's Buy% read as loved or unloved, rising or falling, and what the price did after each",
+    about: [
+      "The Ratings page's verdict backtest (a name's Backtest button) by its own code: Buy% (the share of Buy in the",
+      "Buy / Hold / Sell analyst counts) on each sampled date sorted into loved / unloved × rising / falling (and mid)",
+      "against its own history, the forward returns after each state against all dates, the verdict at `horizon`,",
+      "today's state, and how the Buy% change has lined up with the return after it. Daily or monthly `bars`, each with",
+      "the modal's preset; the boxes it lets you change can be set. A record on past dates, not a forecast.",
+    ].join(" "),
+    settings: {
+      ticker: z.string().min(1).max(40).describe("the workbook name"),
+      bars: z.enum(["daily", "monthly"]).default("daily").describe("daily bars, or calendar months (finished ones): the bar counts below count months then"),
+      hi_pctile: z.number().min(50).max(100).optional().describe("Buy%'s own-history percentile at or above which it is loved; left out, the bars' preset's"),
+      lo_pctile: z.number().min(1).max(100).optional().describe("the percentile at or below which it is unloved; left out, the preset's"),
+      trend: z.number().int().min(1).max(2000).optional().describe("bars over which Buy%'s change is its trend; left out, the preset's"),
+      deadband: z.number().min(0).max(100).optional().describe("a change within this many points is flat; left out, the preset's"),
+      step: z.number().int().min(1).max(2000).optional().describe("sample every this many bars; left out, the preset's"),
+      horizon: z.number().int().min(1).optional().describe(`the verdict's horizon in bars, one of the bars' preset's (daily ${RATINGS_DAILY.horizons.join(", ")}; monthly ${RATINGS_MONTHLY.horizons.join(", ")}); left out, the preset's`),
+      samples: z.number().int().min(0).max(5000).default(0).describe("the last this many sampled dates with their state and forward returns, as the modal's CSV"),
+    },
+    async go(a, { tryRun, ctx, fresh }) {
+      const t = await tryRun("research-ratings-verdict", Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined)), fresh, ctx);
       if (t.status === "running") return running(t);
       return { ...(t.data as Row), data_to: t.dataDate };
     },

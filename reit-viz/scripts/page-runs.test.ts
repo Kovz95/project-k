@@ -172,6 +172,16 @@ const MACRO_FAKE: Record<string, () => { time: string; value: number }[]> = {
   BAMLC0A0CM: () => axis.map((time, i) => ({ time, value: +(1.2 + 0.2 * Math.sin(i / 70)).toFixed(2) })),
   GDPNOW: () => axis.slice(-40).map((time, i) => ({ time, value: +(1.5 + i / 40).toFixed(2) })),
 };
+/** The Ratings backtest: each name's Buy, Hold and Sell analyst counts (on only while its test runs, `g.__ratings`).
+ *  Buy swings slowly between few and many, so Buy% visits loved and unloved, rising and falling; a day in 97 has no
+ *  Hold count, so it has no Buy%. */
+const RATINGS_OF = (t: string, n: number) => {
+  const k = t.charCodeAt(0) % 7;
+  const buy = Array.from({ length: n }, (_, i) => Math.round(8 + 6 * Math.sin(i / (70 + 9 * k) + k)));
+  const hold = Array.from({ length: n }, (_, i) => (i % 97 === 50 ? null : Math.round(6 + 2 * Math.cos(i / 130))));
+  const sell = Array.from({ length: n }, (_, i) => Math.max(0, Math.round(1 + 1.5 * Math.sin(i / 45))));
+  return { "Buy Ratings": buy, "Hold Ratings": hold, "Sell Ratings": sell };
+};
 /** Names off the workbook the hub holds (Sigma Snapshot's custom names and a list's outsiders). */
 const off: Record<string, number[]> = { OFF1: walk(0.0003), OFF2: walk(-0.0002, 700) };
 /** POSTs that only read: the batch of a metric's series, the bulk bars, the live quotes. */
@@ -265,7 +275,8 @@ g.fetch = async (u: any, init?: RequestInit) => {
     // Re-rate's metrics too (a name's slim record: every metric it holds).
     const rerate = Object.fromEntries(Object.entries(RANK_SERIES).map(([m, f]) => [m, f(t)]));
     const { ffo1, ffo2 } = FFO(t);
-    return json({ dates: axis.slice(-c.length), metrics: { close: c, Close: c, Open: c, High: c.map((v) => v * 1.01), Low: c.map((v) => v * 0.99), Volume: c.map(() => 1e6), "P/FFO (FY1)": pfo[t].slice(-c.length), ...rerate, "FFO FY1": ffo1, "FFO FY2": ffo2, "FY2 FFO Growth": GROWTH(t, c.length), ...(GUIDE[t] ?? {}), ...(g.__drivers ? DRIVE[t] ?? {} : {}) } });
+    const analysts = g.__ratings && t !== "FLAT" ? RATINGS_OF(t, c.length) : {};
+    return json({ dates: axis.slice(-c.length), metrics: { ...analysts, close: c, Close: c, Open: c, High: c.map((v) => v * 1.01), Low: c.map((v) => v * 0.99), Volume: c.map(() => 1e6), "P/FFO (FY1)": pfo[t].slice(-c.length), ...rerate, "FFO FY1": ffo1, "FFO FY2": ffo2, "FY2 FFO Growth": GROWTH(t, c.length), ...(GUIDE[t] ?? {}), ...(g.__drivers ? DRIVE[t] ?? {} : {}) } });
   }
   return json({ error: "not stubbed" }, 404);
 };
@@ -2542,4 +2553,84 @@ test("research-chart-patterns: the chart patterns a daily chart finds, and the m
   const db = fs.readFileSync("client/src/pages/Dashboard.tsx", "utf8");
   assert.match(db, /import \{ chartOhlc \} from "@\/lib\/chartOhlc"/);
   assert.doesNotMatch(db, /const chartOhlc = /);
+});
+
+// ── Ratings › Backtest: the modal's own code (lib/ratingsBacktestLoad, lib/ratingsBacktest) ──
+
+test("research-ratings-verdict: one name's Buy% states and what followed each, by the Ratings backtest's own code", async () => {
+  const [RB, RL, FS, DS, { PAGE_RUNS }] = await Promise.all([
+    import("@/lib/ratingsBacktest"), import("@/lib/ratingsBacktestLoad"), import("@/lib/forwardStatsColumns"), import("@/lib/dataService"), import("../server/alerts/pageRuns"),
+  ]);
+  const run = PAGE_RUNS["research-ratings-verdict"] as (s: any) => Promise<any>;
+  const six = (v: number | null) => (v == null ? null : +v.toPrecision(6));
+  // The names' records with their analyst counts: an earlier test's records (loaded without them) are dropped first.
+  g.__ratings = true; DS.clearTickerDataCache();
+  try {
+    // As the modal opens: daily bars and its preset.
+    const open = await run({ ticker: "up1" });
+    const data = await RL.loadRatingsBacktestData("UP1");
+    const own = RB.ratingsBacktest(data, RB.DEFAULT_RATINGS_BT, "daily")!;
+    assert.ok(own, "a result to compare");
+    assert.deepEqual(open.settings, { bars: "daily", pctile_window: "504d", hi_pctile: 70, lo_pctile: 30, trend: "63d", deadband_pp: 2, step: "5d", horizons: ["21d", "63d", "126d"], horizon: "63d", min_samples: 8 });
+    assert.equal(open.ticker, "UP1");
+    // By hand: Buy% is Buy ÷ (Buy + Hold + Sell), on the days all three have a count.
+    const c = RATINGS_OF("UP1", series.UP1.length);
+    const days = axis.slice(-series.UP1.length);
+    const hand = days.flatMap((time, i) => { const h = c["Hold Ratings"][i]; const tot = c["Buy Ratings"][i] + (h ?? NaN) + c["Sell Ratings"][i]; return h == null || !(tot > 0) ? [] : [{ time, value: (c["Buy Ratings"][i] / tot) * 100 }]; });
+    assert.deepEqual(data.buyPct, hand);
+    assert.equal(open.buy_pct_dates, hand.length);
+    assert.ok(hand.length < days.length, "a day without a Hold count has no Buy%");
+    // The run is the modal's numbers.
+    assert.equal(open.sampled, own.sampled);
+    assert.deepEqual(open.states.map((x: any) => [x.state, x.dates_in_state]), ["high-rising", "high-falling", "low-rising", "low-falling", "mid"].map((st) => [RB.RATINGS_STATE_LABELS[st as "mid"].label, own.counts[st as "mid"]]));
+    assert.deepEqual(open.states.map((x: any) => x.state), ["Loved & rising", "Loved & fading", "Unloved & improving", "Unloved & falling", "Mid / flat"]);
+    assert.ok(open.states.filter((x: any) => x.dates_in_state > 0).length >= 4, "the history visits most states");
+    const hi = open.states[0], s0 = own.states["high-rising"][63], b0 = own.baseline[63];
+    if (s0 && b0) assert.deepEqual(hi.fwd["63d"], { median_pct: six(s0.median), vs_all_pp: six(s0.median - b0.median), pct_up: six(s0.hitRate), t: six(s0.tStat) });
+    assert.deepEqual(open.all_dates["21d"], own.baseline[21] ? { median_pct: six(own.baseline[21].median), pct_up: six(own.baseline[21].hitRate) } : null);
+    assert.deepEqual(open.analyst_follow["126d"], own.deltaFollowCorr[126] ? { r: six(own.deltaFollowCorr[126].r), n: own.deltaFollowCorr[126].n } : null);
+    assert.deepEqual(open.verdict.side, own.verdict.side === "NONE" ? "NO EDGE" : own.verdict.side);
+    if (own.verdict.stats) assert.equal(open.verdict.n, own.verdict.stats.n);
+    assert.deepEqual(open.today, own.today && { state: RB.RATINGS_STATE_LABELS[own.today.state].label, thesis: RB.RATINGS_STATE_LABELS[own.today.state].thesis, buy_pct: six(own.today.si), pctile: six(own.today.pctile), trend_pp: six(own.today.trend) });
+    assert.equal(open.states.filter((x: any) => x.today).length, own.today ? 1 : 0);
+    assert.equal(open.samples, undefined, "no samples unless asked");
+
+    // The boxes it lets you change, the samples (the modal's CSV), and monthly bars with their own preset.
+    const set = { hi_pctile: 80, lo_pctile: 20, trend: 21, deadband: 0.5, step: 10, horizon: 21 };
+    const edited = await run({ ticker: "UP1", ...set, samples: 5 });
+    const ownEdited = RB.ratingsBacktest(data, { ...RB.DEFAULT_RATINGS_BT, hiPctile: 80, loPctile: 20, trendLookback: 21, deadband: 0.5, stepDays: 10, primaryHorizon: 21 }, "daily")!;
+    assert.deepEqual([edited.sampled, edited.verdict.horizon, edited.settings.trend, edited.settings.step], [ownEdited.sampled, "21d", "21d", "10d"]);
+    assert.deepEqual(edited.states.map((x: any) => x.dates_in_state), ["high-rising", "high-falling", "low-rising", "low-falling", "mid"].map((st) => ownEdited.counts[st as "mid"]));
+    assert.deepEqual(edited.samples.map((x: any) => [x.date, x.buy_pct, x.fwd["21d"]]), ownEdited.samples.slice(-5).map((x) => [x.date, six(x.si), six(x.fwd[21])]));
+    assert.equal(edited.earlier_samples, ownEdited.samples.length - 5);
+    const monthly = await run({ ticker: "UP1", bars: "monthly" });
+    const ownMonthly = RB.ratingsBacktest(data, RB.MONTHLY_RATINGS_BT, "monthly");
+    assert.deepEqual(monthly.settings.horizons, RB.MONTHLY_RATINGS_BT.horizons.map((h) => FS.barHorizon(h, "monthly")));
+    assert.deepEqual(monthly.settings.horizons, ["1mo", "3mo", "6mo"]);
+    if (ownMonthly) assert.equal(monthly.sampled, ownMonthly.sampled);
+    else assert.equal(monthly.result, null);
+
+    // Too short a history, and a name with no analyst counts: the modal's "Not enough" note.
+    for (const t of ["SHORT", "FLAT"]) {
+      const r = await run({ ticker: t });
+      assert.deepEqual([r.result, r.note], [null, "Not enough shared ratings/price history for these parameters."], t);
+    }
+    // Refusals: not a workbook name, settings the modal doesn't take.
+    await assert.rejects(run({}), /ticker: the workbook name/);
+    await assert.rejects(run({ ticker: "ZZZ" }), /ZZZ is not a workbook name/);
+    await assert.rejects(run({ ticker: "UP1", bars: "weekly" }), /bars is daily or monthly/);
+    await assert.rejects(run({ ticker: "UP1", hi_pctile: 40 }), /hi_pctile is a number of at least 50/);
+    await assert.rejects(run({ ticker: "UP1", trend: 2.5 }), /trend is a whole number of at least 1/);
+    await assert.rejects(run({ ticker: "UP1", horizon: 50 }), /horizon is one of 21, 63, 126 \(daily bars\)/);
+    await assert.rejects(run({ ticker: "UP1", bars: "monthly", horizon: 63 }), /horizon is one of 1, 3, 6 \(monthly bars\)/);
+  } finally {
+    g.__ratings = false; DS.clearTickerDataCache();
+  }
+
+  // The modal calls the modules its code moved into, and no longer writes it.
+  const modal = fs.readFileSync("client/src/components/RatingsBacktestModal.tsx", "utf8");
+  assert.match(modal, /from "@\/lib\/ratingsBacktest"/);
+  assert.match(modal, /loadRatingsBacktestData\(ticker\)/);
+  assert.match(modal, /return ratingsBacktest\(data, params, barMode\);/);
+  assert.doesNotMatch(modal, /const RATINGS_STATE_LABELS|const DEFAULT_RATINGS_BT|const MONTHLY_RATINGS_BT|runSIVerdictBacktest|getMetricSeries/);
 });

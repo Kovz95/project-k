@@ -2811,6 +2811,79 @@ const macroRegime: ResearchRun = async (spec) => {
   };
 };
 
+// ── Ratings › Backtest: the Ratings page's verdict backtest on one name (components/RatingsBacktestModal's own code:
+// lib/ratingsBacktestLoad, then lib/ratingsBacktest on lib/siBacktest's kernel). Buy% on each sampled date sorted into
+// loved / unloved × rising / falling against its own history, what the price did after each, the verdict at the chosen
+// horizon and today's state. The modal's settings: its bars and the boxes it lets you change; the rest are the bars'.
+const ratingsVerdict: ResearchRun = async (spec) => {
+  const [RB, RL, SB, FS, DS] = await Promise.all([
+    import("@/lib/ratingsBacktest"), import("@/lib/ratingsBacktestLoad"), import("@/lib/siBacktest"), import("@/lib/forwardStatsColumns"), import("@/lib/dataService"),
+  ]);
+  const ticker = upper(spec.ticker);
+  if (!ticker) throw new Error("ticker: the workbook name to backtest");
+  const row = (await DS.getTickers()).find((t) => String(t.ticker).toUpperCase() === ticker);
+  if (!row) throw new Error(`${ticker} is not a workbook name: the backtest reads the workbook's analyst counts`);
+  const bars = String(spec.bars ?? "daily");
+  if (bars !== "daily" && bars !== "monthly") throw new Error("bars is daily or monthly");
+  const preset = bars === "monthly" ? RB.MONTHLY_RATINGS_BT : RB.DEFAULT_RATINGS_BT;
+  // Each box as the modal takes it: a finite number at least its floor (whole bars for the bar counts).
+  const box = (v: unknown, key: "hiPctile" | "loPctile" | "trendLookback" | "deadband" | "stepDays", what: string, min: number, whole: boolean): number => {
+    if (v == null) return preset[key];
+    const n = Number(v);
+    if (!Number.isFinite(n) || n < min || (whole && !Number.isInteger(n))) throw new Error(`${what} is ${whole ? "a whole number" : "a number"} of at least ${min}`);
+    return n;
+  };
+  const params = {
+    ...preset,
+    hiPctile: box(spec.hi_pctile, "hiPctile", "hi_pctile", 50, false), loPctile: box(spec.lo_pctile, "loPctile", "lo_pctile", 1, false),
+    trendLookback: box(spec.trend, "trendLookback", "trend", 1, true), deadband: box(spec.deadband, "deadband", "deadband", 0, false),
+    stepDays: box(spec.step, "stepDays", "step", 1, true),
+    primaryHorizon: spec.horizon == null ? preset.primaryHorizon : Number(spec.horizon),
+  };
+  if (!preset.horizons.includes(params.primaryHorizon)) throw new Error(`horizon is one of ${preset.horizons.join(", ")} (${bars} bars)`);
+  const hl = (n: number) => FS.barHorizon(n, bars);
+  const settings = {
+    bars, pctile_window: hl(params.pctileWindow), hi_pctile: params.hiPctile, lo_pctile: params.loPctile, trend: hl(params.trendLookback),
+    deadband_pp: params.deadband, step: hl(params.stepDays), horizons: params.horizons.map(hl), horizon: hl(params.primaryHorizon), min_samples: params.minN,
+  };
+  const data = await RL.loadRatingsBacktestData(row.ticker);
+  const result = RB.ratingsBacktest(data, params, bars);
+  const head = { ticker: row.ticker, name: row.name ?? row.ticker, settings, buy_pct_dates: data.buyPct.length };
+  if (!result) return { ...head, result: null, note: "Not enough shared ratings/price history for these parameters." };
+  const label = (st: keyof typeof RB.RATINGS_STATE_LABELS) => RB.RATINGS_STATE_LABELS[st].label;
+  const byH = <T,>(f: (h: number) => T) => Object.fromEntries(params.horizons.map((h) => [hl(h), f(h)]));
+  const v = result.verdict;
+  const samples = Math.max(0, Math.min(5000, Math.floor(Number(spec.samples ?? 0)) || 0));
+  return {
+    ...head,
+    verdict: {
+      side: v.side === "NONE" ? "NO EDGE" : v.side, horizon: hl(params.primaryHorizon),
+      ...(v.stats ? { median_pct: six(v.stats.median), pct_up: six(v.stats.hitRate), n: v.stats.n } : { note: "too few historical samples of this state to judge" }),
+    },
+    today: result.today ? {
+      state: label(result.today.state), thesis: RB.RATINGS_STATE_LABELS[result.today.state].thesis,
+      buy_pct: six(result.today.si), pctile: six(result.today.pctile), trend_pp: six(result.today.trend),
+    } : null,
+    sampled: result.sampled,
+    states: SB.SI_STATES.map((st) => ({
+      state: label(st), thesis: RB.RATINGS_STATE_LABELS[st].thesis, dates_in_state: result.counts[st], ...(st === result.today?.state ? { today: true } : {}),
+      fwd: byH((h) => {
+        const x = result.states[st][h], b = result.baseline[h];
+        return x ? { median_pct: six(x.median), ...(b ? { vs_all_pp: six(x.median - b.median) } : {}), pct_up: six(x.hitRate), t: six(x.tStat) } : null;
+      }),
+    })),
+    all_dates: byH((h) => { const b = result.baseline[h]; return b ? { median_pct: six(b.median), pct_up: six(b.hitRate) } : null; }),
+    analyst_follow: byH((h) => { const c = result.deltaFollowCorr[h]; return c ? { r: six(c.r), n: c.n } : null; }),
+    ...(samples ? {
+      samples: result.samples.slice(-samples).map((x) => ({
+        date: x.date, state: label(x.state), buy_pct: six(x.si), pctile: six(x.pctile), trend_pp: six(x.trend), fwd: byH((h) => six(x.fwd[h])),
+      })),
+      ...(result.samples.length > samples ? { earlier_samples: result.samples.length - samples } : {}),
+    } : {}),
+    note: "Walk-forward: each sample's state reads only trailing data (Buy%'s percentile against its prior history, and its change over the trend window), sampled every step; forward returns are log-% of the close, and the t-stats allow for the overlap of adjacent samples' windows (Newey-West). A record on past dates, not a forecast.",
+  };
+};
+
 export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-pair-rank": pairRank,
   "research-pair-rank-validate": pairRankValidate,
@@ -2843,4 +2916,5 @@ export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-fundamental-drivers": fundamentalDrivers,
   "research-chart-similar-setups": chartSimilarSetups,
   "research-chart-patterns": chartPatterns,
+  "research-ratings-verdict": ratingsVerdict,
 };
