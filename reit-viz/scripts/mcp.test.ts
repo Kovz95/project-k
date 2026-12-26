@@ -29,7 +29,7 @@ import { RANGE_DEFAULTS } from "../client/src/lib/rangeDefaults";
 import { PAIR_OPT_DEFAULTS } from "../client/src/lib/pairOptDefaults";
 import { ATL_DEFAULTS } from "../client/src/lib/autoTrendlineDefaults";
 import { PCA_DEFAULTS, pcaMinObsEff } from "../client/src/lib/pcaDefaults";
-import { SCREENS } from "../server/mcp/researchScreen";
+import { SCREENS, scopePreset } from "../server/mcp/researchScreen";
 import { RSI_SCREEN_DEFAULTS, rsiScreenOf } from "../client/src/lib/rsiRegimeDefaults";
 import { OPTIMIZE } from "../server/mcp/researchTools";
 import { FORWARD_HORIZONS } from "../client/src/lib/forwardReturns";
@@ -1870,7 +1870,7 @@ test("a long run: started, asked after, and read in pages", async () => {
   assert.equal(Object.keys(JSON.parse(text).rows).length, 30);
 
   assert.match((await call("start_job", { tool: "create_alerts", arguments: {} })).error!, /no such tool to run as a job/);
-  for (const t of ["edit_alert", "delete_alerts", "save_nightly_scan", "set_nightly_scan", "delete_nightly_scan", "edit_list", "run_now", "save_list", "delete_list", "save_daily_ranks_list", "mark_inbox", "set_signal_read"]) assert.match((await call("start_job", { tool: t, arguments: {} })).error!, /no such tool to run as a job/, t);
+  for (const t of ["edit_alert", "delete_alerts", "save_nightly_scan", "save_research_screen", "set_nightly_scan", "delete_nightly_scan", "edit_list", "run_now", "save_list", "delete_list", "save_daily_ranks_list", "mark_inbox", "set_signal_read"]) assert.match((await call("start_job", { tool: t, arguments: {} })).error!, /no such tool to run as a job/, t);
   assert.match((await call("start_job", { tool: "start_job", arguments: {} })).error!, /no such tool to run as a job/);
   assert.match((await call("start_job", { tool: "screen", arguments: { conditions: [] } })).error!, /screen's arguments: conditions/);
   assert.match((await call("job_status", { job_id: "job_nope" })).error!, /no job job_nope/);
@@ -1961,7 +1961,7 @@ test("the tools that change something: only with the box ticked, each as the sit
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
     return c;
   };
-  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "edit_alert", "edit_list", "exclude_names", "log_setup", "mark_inbox", "pause_alerts", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_ranking_template", "save_scan_setup", "set_classification", "set_nightly_scan", "set_signal_read", "set_tag"];
+  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "edit_alert", "edit_list", "exclude_names", "log_setup", "mark_inbox", "pause_alerts", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_ranking_template", "save_research_screen", "save_scan_setup", "set_classification", "set_nightly_scan", "set_signal_read", "set_tag"];
   // The consent page says what the box covers; without it none of these tools is there to call.
   const asked = await connect(cookie, "asked");
   assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename or delete a list; save or change a Daily Ranks list; mark the Inbox read or star an alert; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name, a note on a chart, a chart saved to My Charts \(or one deleted\), names hidden from the lists, a snapshot of the Book, a Scanner or ranking template, a new Setups log\./);
@@ -4961,6 +4961,127 @@ test("research_screen, ROC, TVA and HARSI: each page's own saved spec for the co
   }
   // No page's setting takes a word the tool's own arguments or the answer's `asked` use.
   for (const p of SCREENS) for (const key of Object.keys(p.settings.shape)) assert.ok(!["page", "names", "tickers", "list", "frequency", "period", "fired", "within_bars", "fresh", "side", "limit", "settings"].includes(key), `${p.key} ${key}`);
+  site.tryOutcome = { ok: true, ms: 1, hits: [] };
+  await c.close();
+});
+
+test("save_research_screen: what each page's Alert me posts for a screen that has run, and nothing for one that hasn't", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie, "ticked");
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const run = async (name: string, args: Record<string, unknown>) => {
+    const r = await c.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  const tool = (await c.listTools()).tools.find((x) => x.name === "save_research_screen")!;
+  assert.deepEqual([tool.annotations?.readOnlyHint, tool.annotations?.destructiveHint, (tool.description ?? "").length < 1200], [false, false, true]);
+  type Saved = { id: number; name: string; screenId: string; route: string; presetKey: string; config: Record<string, any>; spec: Record<string, any>; mode: string };
+  const before = site.screens.length;
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 900, hits: [{ key: "k", subject: "BBB", label: "▲ x", direction: 1, date: "2026-12-23", detail: "fired 1 bar ago" }, { key: "k2", subject: "GLOB", label: "▼ x", direction: -1, date: "2026-12-22", detail: "fired 2 bars ago" }] };
+  // Names no earlier test screened: a try of the same spec is kept, and this one has to run.
+  const names = ["BBB", "GLOB"];
+  const scope = (frequency: string) => ({ mode: "basket", basketTickers: names, basketMode: "stocks", frequency, inputSelection: { kind: "close", series: "close" } });
+  // Oscillators names "the names one by one" its own way, and keeps an input in its state only when it is a metric.
+  const oscScope = (frequency: string) => ({ mode: "basket", basketTickers: names, basketRunMode: "stocks", frequency });
+
+  // Each page: its nightly kind, its address, its preset kind, the page's own name for the screen, the spec the
+  // screen itself ran, and the page's state to reopen with.
+  const pages: [string, Record<string, unknown>, Record<string, unknown>, { kind: string; route: string; presetKey: string; name: string; config: Record<string, unknown> }][] = [
+    ["rsi", {}, {}, { kind: "rsi-regime-signal", route: "/rsi-regime", presetKey: "optimizer:rsi-regime", name: "RSI Regime · RSI(14) 30/70 · Exit Oversold", config: scope("daily") }],
+    ["oscillators", { frequency: "weekly" }, { close_only: true }, { kind: "oscillators-signal", route: "/oscillators", presetKey: "optimizer:osc", name: "Oscillators · Stoch close-only(14,3,3) 20/80", config: { ...oscScope("weekly"), subMode: "stoch", stochSignalMode: "cross_out_of_band", stochCloseOnly: true } }],
+    ["oscillators", {}, { family: "ewo", close_only: true }, { kind: "oscillators-signal", route: "/oscillators", presetKey: "optimizer:osc", name: "Oscillators · EWO(5,34) thr 0%", config: { ...oscScope("daily"), subMode: "ewo" } }],
+    ["slowstoch", {}, { signal: "k_threshold", min_hold_bars: 3 }, { kind: "slow-stoch-signal", route: "/slow-stoch-optimizer", presetKey: "optimizer:slowstoch", name: "Slow Stoch · K Thr(14,3) OB80/OS20 · K OB/OS Cross", config: { ...scope("daily"), signalKind: "k_threshold", minHold: 3 } }],
+    ["roc", { frequency: "monthly" }, { signal: "fast_slow_cross", roc_period: 10, slow_period: 30 }, { kind: "roc-signal", route: "/roc-optimizer", presetKey: "optimizer:roc", name: "ROC · ROC fast=10 vs slow=30", config: { ...scope("monthly"), signalType: "fast_slow_cross", minHold: 1 } }],
+    ["tva", {}, {}, { kind: "tva-signal", route: "/tva-optimizer", presetKey: "optimizer:tva", name: "TVA · Regime Flip · L=20 smo=5 m=5", config: scope("daily") }],
+    ["harsi", {}, { signal: "ha_flip" }, { kind: "harsi-signal", route: "/harsi-optimizer", presetKey: "optimizer:harsi", name: "HARSI · CL14 Smooth1 Confirm0 · ha_flip", config: { ...scope("daily"), signalKind: "ha_flip" } }],
+  ];
+  for (const [page, ask, settings, want] of pages) {
+    const tries = site.tryPosts.length;
+    const out = (await run("save_research_screen", { page, tickers: ["bbb", "GLOB"], ...ask, ...(Object.keys(settings).length ? { settings } : {}) })).data;
+    const made = site.screens.at(-1) as Saved, tried = site.tryPosts.at(-1) as { screenId: string; fresh: boolean; spec: Record<string, any> };
+    assert.deepEqual([site.tryPosts.length, tried.screenId, tried.fresh], [tries + 1, want.kind, false], `${page}: the screen ran once first`);
+    assert.deepEqual([made.screenId, made.route, made.presetKey, made.name, made.mode, made.config], [want.kind, want.route, want.presetKey, want.name, "new", want.config], page);
+    assert.equal(JSON.stringify(made.spec), JSON.stringify(tried.spec), `${page}: the saved spec is the one that ran`);
+    assert.deepEqual([out.saved, out.id, out.name, out.asked.page, out.asked.names, out.configuration, out.firing_now, /first run only notes who fires already/.test(out.runs), out.reopens.includes(want.route)],
+      [true, made.id, want.name, page, 2, want.name.slice(want.name.indexOf(" · ") + 3), 2, true, true], page);
+    // The screen tool, asked the same, tries the same spec: one reading of what was asked.
+    await run("research_screen", { page, tickers: ["bbb", "GLOB"], ...ask, ...(Object.keys(settings).length ? { settings } : {}) });
+    assert.equal(JSON.stringify((site.tryPosts.at(-1) as { spec: unknown }).spec), JSON.stringify(made.spec), `${page}: research_screen's spec`);
+  }
+  assert.equal(site.screens.length, before + pages.length);
+  // The registry's page facts are the pages' own: each page's "Alert me" names the same kind, address and presets.
+  const src = (f: string) => fs.readFileSync(f, "utf8");
+  assert.ok(src("client/src/lib/alerts.ts").includes("export const alertPresetKey = (kind: string) => `optimizer:${kind}`;"));
+  const files: Record<string, string> = { rsi: "RSIRegimeOptimizer", oscillators: "Oscillators", slowstoch: "SlowStochOptimizer", roc: "ROCOptimizer", tva: "TVAOptimizer", harsi: "HarsiOptimizer" };
+  assert.deepEqual(Object.keys(files).sort(), SCREENS.map((x) => x.key).sort(), "every page a screen runs on");
+  for (const x of SCREENS) {
+    const page = src(`client/src/pages/${files[x.key]}.tsx`);
+    for (const line of [`screenId="${x.kind}"`, `presetKey={alertPresetKey("${x.preset}")}`, `route="${x.route}"`, "defaultName={`" + x.title + " · ${lastScreen.label}`}"]) assert.ok(page.includes(line), `${x.key}: ${line}`);
+    // What a reopen restores: each key is one the page's restore reads, and the values ones it takes.
+    const sample = x.settings.parse(x.key === "oscillators" || x.key === "slowstoch" ? { close_only: true } : {});
+    const config = { ...scopePreset(x, names, "daily"), ...x.reopen?.(sample) };
+    for (const key of Object.keys(config)) assert.match(page, new RegExp(`\\b(state|saved|data)\\.${key}\\b`), `${x.key} restores ${key}`);
+    const takes = x.key === "oscillators"
+      ? ['if (["single", "universe", "pair", "pairCombo", "basket"].includes(saved.mode)) setMode(saved.mode);', 'if (saved.basketRunMode === "stocks" || saved.basketRunMode === "combined") setBasketRunMode(saved.basketRunMode);', "if (isValidFrequency(saved.frequency)) {",
+        "if (Array.isArray(saved.basketTickers)) setBasketTickers(", "const sel = parseInputSelection(saved.inputSelection);\n    setInputSelection(sel && inputMetricOf(sel) ? { kind: \"workbook\", metric: inputMetricOf(sel) as string } : PRICE_INPUT);"]
+      : [/\.mode === "basket"/, /\.basketMode === "stocks"/, /\.frequency === "daily"/, /\.frequency === "weekly"/, /\.frequency === "monthly"/, /Array\.isArray\((state|saved|data)\.basketTickers\)/, /parseInputSelection\((state|saved|data)\.inputSelection\)/];
+    for (const t of takes) assert.ok(typeof t === "string" ? page.includes(t) : t.test(page), `${x.key} ${t}`);
+    assert.deepEqual(["basketMode" in config, "basketRunMode" in config, "inputSelection" in config], x.key === "oscillators" ? [false, true, false] : [true, false, true], x.key);
+  }
+  for (const [page, key, value] of [["Oscillators", "subMode", "ewo"], ["Oscillators", "stochSignalMode", "k_crosses_d_in_zone"]] as const) assert.ok(src(`client/src/pages/${page}.tsx`).includes(`if (saved.${key}) set`), `${key} ${value}`);
+  for (const [page, guard] of [["SlowStochOptimizer", "if (ALL_SIGNAL_KINDS.includes(saved.signalKind)) setSignalKind(saved.signalKind);"], ["SlowStochOptimizer", 'if (typeof saved.minHold === "number") setMinHold(saved.minHold);'], ["SlowStochOptimizer", "setStochCloseOnly(saved.stochCloseOnly === true);"],
+    ["Oscillators", "setStochCloseOnly(saved.stochCloseOnly === true);"], ["ROCOptimizer", "if (data.signalType) setSignalType(data.signalType);"], ["ROCOptimizer", 'if (typeof data.minHold === "number") setMinHold(data.minHold);'],
+    ["HarsiOptimizer", "if (SIGNAL_KINDS.includes(state.signalKind)) setSignalKind(state.signalKind);"]] as const) assert.ok(src(`client/src/pages/${page}.tsx`).includes(guard), guard);
+
+  // A name of one's own, every firing name every night, a saved list, the newest bar alone.
+  const own = (await run("save_research_screen", { page: "rsi", list: "My Office", name: "  Office washouts  ", every_run: true, fired: "latest_bar", settings: { signal: "oversold", oversold: 25 } })).data;
+  const ownMade = site.screens.at(-1) as Saved;
+  assert.deepEqual([own.saved, own.name, ownMade.name, ownMade.mode, ownMade.config.basketTickers, ownMade.spec.firingFilter, ownMade.spec.screen.label, own.asked.fired, /posting every name that fires/.test(own.runs)],
+    [true, "Office washouts", "Office washouts", "every", ["AAA", "BBB"], "today", "RSI(14) 25/70 · Oversold Zone", "latest_bar", true]);
+  // What to know of a configuration is said with the save too.
+  const rev = (await run("save_research_screen", { page: "roc", tickers: names, settings: { signal: "threshold_reversion" } })).data;
+  assert.deepEqual([rev.saved, /the reverse of its Optimize table's/.test(rev.caution)], [true, true]);
+
+  // The same page and name again: nothing saved, nothing run.
+  const count = site.screens.length, tries = site.tryPosts.length;
+  const again = (await run("save_research_screen", { page: "rsi", tickers: ["BBB"], name: "office WASHOUTS" })).data;
+  assert.deepEqual([again.saved, again.already_there, site.screens.length, site.tryPosts.length], [false, { id: ownMade.id, name: "Office washouts", on: true }, count, tries]);
+  // Another page may carry the name: a twin is the same page's.
+  assert.equal((await run("save_research_screen", { page: "tva", tickers: names, name: "Office washouts" })).data.saved, true);
+  // What a page can't run is refused before anything runs or is saved.
+  const [count2, tries2] = [site.screens.length, site.tryPosts.length];
+  for (const [bad, why] of [
+    [{ page: "roc", tickers: names, settings: { signal: "fast_slow_cross", roc_period: 60 } }, /roc_period has to be under slow_period/], [{ page: "tva", tickers: names, settings: { mult: 5 } }, /no setting "mult"/],
+    [{ page: "rsi", tickers: names, fired: "latest_bar", within_bars: 3 }, /within_bars goes with fired: recent/], [{ page: "rsi" }, /give tickers or a saved list/], [{ page: "macross", tickers: names }, /page/],
+    [{ page: "tva", tickers: names, frequency: "hourly" }, /frequency/],
+  ] as [Record<string, unknown>, RegExp][]) assert.match((await run("save_research_screen", bad)).error!, why);
+  assert.deepEqual([site.screens.length, site.tryPosts.length], [count2, tries2], "nothing ran and nothing was saved");
+  // A screen that fails isn't saved; one still on its first run isn't saved yet, and is once it has run.
+  site.tryOutcome = { ok: false, ms: 600_000, error: "timed out after 10 min" };
+  assert.match((await run("save_research_screen", { page: "harsi", tickers: ["AAA"], name: "Fails" })).error!, /the run failed after 600 s: timed out after 10 min/);
+  assert.equal(site.screens.length, count2);
+  let open!: () => void;
+  site.tryGate = new Promise<void>((r) => { open = r; });
+  site.tryOutcome = { ok: true, ms: 200_000, hits: [] };
+  const waiting = (await run("save_research_screen", { page: "harsi", tickers: ["BBB"], name: "Slow one" })).data;
+  assert.deepEqual([waiting.saved, waiting.running, site.screens.length], [false, true, count2]);
+  assert.match(waiting.note, /nothing is saved until it has run: call save_research_screen again/);
+  open();
+  site.tryGate = null;
+  await tryRuns.busy();
+  const later = (await run("save_research_screen", { page: "harsi", tickers: ["BBB"], name: "Slow one" })).data;
+  assert.deepEqual([later.saved, later.firing_now, site.screens.length, (site.screens.at(-1) as Saved).name], [true, 0, count2 + 1, "Slow one"]);
+  // A save is never run as a job, also on a connection that may make changes; the screen itself can be.
+  assert.match((await run("start_job", { tool: "save_research_screen", arguments: { page: "rsi", tickers: names } })).error!, /no such tool to run as a job: save_research_screen/);
+  assert.equal(typeof (await run("start_job", { tool: "research_screen", arguments: { page: "rsi", tickers: names } })).data.job_id, "string");
+  // The coverage list: each of these pages' nightly kinds is saved by this tool, and research_pages says so.
+  const coverage = JSON.parse(src("shared/mcpCoverage.json")) as { nightly: Record<string, { save?: { is: string; tools?: string[] } }> };
+  assert.deepEqual(Object.entries(coverage.nightly).filter(([, x]) => x.save?.tools?.includes("save_research_screen")).map(([kind]) => kind).sort(), SCREENS.map((x) => x.kind).sort());
+  const listed = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page: "roc" } })) as { content: { text: string }[] }).content[0].text);
+  assert.equal(listed.screen.save_nightly_with, "save_research_screen");
+  site.screens = site.screens.filter((x) => x.id < 4 + before);
   site.tryOutcome = { ok: true, ms: 1, hits: [] };
   await c.close();
 });
