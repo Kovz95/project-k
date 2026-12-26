@@ -83,6 +83,39 @@ const periodsOf = (ends: string[], fyEnds: string[]) => ({
   FY: fyEnds.map((end) => ({ label: `FY${end.slice(2, 4)}`, end, reported: printOn(end), print: printOn(end) })),
 });
 const GUIDE_PERIODS = { UP1: periodsOf(UP1_GUIDE.map(([e]) => e), UP1_ACTUAL.map(([e]) => e)), MID: periodsOf(MID_GUIDE.map(([e]) => e), []) };
+/** Event Lab's Fundamental drivers: reported KPIs on the days the fake's earnings history reports (on only while its test
+ *  runs, `g.__drivers`). UP1, MID and DN1 map FFO per share, occupancy and same-store NOI growth (a percent stored as a
+ *  fraction); FLAT maps nothing. */
+const REPORTS = axis.filter((_, i) => i % 63 === 30);
+const KPI_ROWS: Record<string, { row: string; unit: string; at: (k: number, t: string) => number }> = {
+  ffo_ps: { row: "Core FFO per share", unit: "usd", at: (k, t) => 0.5 + 0.012 * k + 0.02 * Math.sin(k * 1.7 + t.charCodeAt(0)) },
+  occupancy: { row: "Occupancy", unit: "pct", at: (k, t) => 0.92 + 0.015 * Math.sin(k * 0.9 + t.charCodeAt(1)) },
+  ss_noi_growth: { row: "Same-store NOI growth", unit: "pct", at: (k, t) => 0.03 + 0.012 * Math.cos(k * 1.3 + t.charCodeAt(0) / 7) },
+};
+const DRIVE_NAMES = ["UP1", "MID", "DN1"];
+/** Print k's quarter ends exactly 3k months after 2022-11-30 (each before its report: the reports come 63 weekdays
+ *  apart), so a change finds the quarter it compares with; the period-end companion carries it on the report's day. */
+const QUARTER_END = REPORTS.map((_, k) => new Date(Date.UTC(2022, 11 + 3 * k, 0)).toISOString().slice(0, 10));
+const DRIVE: Record<string, Record<string, (number | null)[]>> = Object.fromEntries(DRIVE_NAMES.map((t) => [t, {
+  ...Object.fromEntries(Object.values(KPI_ROWS).map((c) => {
+    const at = new Map(REPORTS.map((d, k) => [d, c.at(k, t)]));
+    return [`${t} · ${c.row} (Q)`, axis.map((d) => at.get(d) ?? null)];
+  })),
+  "__fiscal_period_end (Q)": (() => { const at = new Map(REPORTS.map((d, k) => [d, Number(QUARTER_END[k].replace(/-/g, ""))])); return axis.map((d) => at.get(d) ?? null); })(),
+}]));
+const DRIVE_CATALOG = {
+  version: 1, updatedAt: "2026-12-20", categories: [],
+  metrics: Object.fromEntries(DRIVE_NAMES.flatMap((t) => Object.entries(KPI_ROWS).map(([id, c]) => [`${t} · ${c.row} (Q)`, {
+    base: `${t} · ${c.row}`, ticker: t, row: c.row, cadence: "Q", kind: "fundamental", category: "KPIs", subcategory: "", unit: c.unit, unitLabel: c.unit,
+    source: "sheet", decimals: 2, tickers: 1, order: 0, concept: id, conceptSource: "auto",
+  }]))),
+  concepts: Object.fromEntries(DRIVE_NAMES.map((t) => [t, Object.fromEntries(Object.entries(KPI_ROWS).map(([id, c]) => [id, { row: c.row }]))])),
+};
+const DRIVE_PERIODS = Object.fromEntries(DRIVE_NAMES.map((t) => [t, {
+  fiscalYearEndMonth: 12,
+  Q: REPORTS.map((d, k) => ({ label: `P${k + 1}`, end: QUARTER_END[k], reported: d, print: d })),
+  FY: [],
+}]));
 /** Ranking's metrics, the ones the workbook holds (each name's `metrics`): a stored yield is a decimal. */
 const RANK_SERIES: Record<string, (t: string) => number[]> = {
   "P/FFO FY2": (t) => series[t].map((v, i) => 12 + v / 40 + Math.cos(i / 30 + t.charCodeAt(1))),
@@ -143,6 +176,8 @@ g.fetch = async (u: any, init?: RequestInit) => {
   if (p === "/api/dates") return json(axis);
   if (p === "/api/data/status") return json({ lastDate: axis.at(-1) });
   if (g.__guidance && p === "/api/metric-catalog") return json(GUIDE_CATALOG);
+  if (g.__drivers && p === "/api/metric-catalog") return json(DRIVE_CATALOG);
+  if (g.__drivers && p === "/api/fundamentals/periods") return json({ tickers: DRIVE_PERIODS });
   if (g.__guidance && p === "/api/fundamentals/periods") return json({ tickers: GUIDE_PERIODS });
   if (p === "/api/tickers") return json(Object.keys(series).map((ticker) => ({ ticker, name: ticker, sector: "REIT", subsector: SUBSECTOR[ticker], metrics: Object.keys(RANK_SERIES) })));
   // Ranking: every name's values at a date (averaged), a metric's trail for every name, the saved templates.
@@ -213,7 +248,7 @@ g.fetch = async (u: any, init?: RequestInit) => {
     // Re-rate's metrics too (a name's slim record: every metric it holds).
     const rerate = Object.fromEntries(Object.entries(RANK_SERIES).map(([m, f]) => [m, f(t)]));
     const { ffo1, ffo2 } = FFO(t);
-    return json({ dates: axis.slice(-c.length), metrics: { close: c, Close: c, Open: c, High: c.map((v) => v * 1.01), Low: c.map((v) => v * 0.99), Volume: c.map(() => 1e6), "P/FFO (FY1)": pfo[t].slice(-c.length), ...rerate, "FFO FY1": ffo1, "FFO FY2": ffo2, "FY2 FFO Growth": GROWTH(t, c.length), ...(GUIDE[t] ?? {}) } });
+    return json({ dates: axis.slice(-c.length), metrics: { close: c, Close: c, Open: c, High: c.map((v) => v * 1.01), Low: c.map((v) => v * 0.99), Volume: c.map(() => 1e6), "P/FFO (FY1)": pfo[t].slice(-c.length), ...rerate, "FFO FY1": ffo1, "FFO FY2": ffo2, "FY2 FFO Growth": GROWTH(t, c.length), ...(GUIDE[t] ?? {}), ...(g.__drivers ? DRIVE[t] ?? {} : {}) } });
   }
   return json({ error: "not stubbed" }, 404);
 };
@@ -2257,4 +2292,92 @@ test("research-guidance-walk: one company's guidance print by print and each yea
   assert.match(page, /from "@\/lib\/guidanceWalkRun"/);
   for (const call of [/guidedCompanies\(catalog, /, /guidedFamilies\(ticker\)/, /loadWalk\(ticker, family\)/, /walkYears\(loaded\)/, /walkCounts\(loaded\)/]) assert.match(page, call);
   for (const gone of [/async function loadWalk/, /const FAMILIES/, /buildGuidanceWalk/, /guidancePrintsFrom/, /Math\.abs\(street\)/, /const shiftDays/]) assert.doesNotMatch(page, gone);
+});
+
+// ── Event Lab › Fundamental drivers: the page's own code (lib/driversRun; the kernel lib/fundamentalDrivers) ──
+
+test("research-fundamental-drivers: which reported KPIs moved a stock at its prints, by the page's own code", async () => {
+  const [FD, DC, DR, TS, MV, DS, MC, FP, { PAGE_RUNS }] = await Promise.all([
+    import("@/lib/fundamentalDrivers"), import("@/lib/driverChoices"), import("@/lib/driversRun"), import("@/lib/useTableSort"), import("@/lib/metricView"),
+    import("@/lib/dataService"), import("@/lib/metricCatalog"), import("@/lib/fundamentalPeriods"), import("../server/alerts/pageRuns"),
+  ]);
+  const drv = PAGE_RUNS["research-fundamental-drivers"] as (s: any) => Promise<any>;
+  const reset = () => { DS.clearAllCaches(); MC.clearMetricCatalog(); FP.clearFundamentalPeriodCache(); };
+  g.__drivers = true; reset();
+  try {
+    const six = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : +v.toPrecision(6));
+    /** The page's own path for these settings: the loader, the kernel and the table's sort. */
+    const page = async (targets: string[], s: { measure?: any; horizon?: any; excess?: boolean; control?: boolean; minN?: number; view?: "ticker" | "group"; metric?: string; benchmark?: string; sortBy?: string; dir?: "asc" | "desc" }) => {
+      const yView = MV.metricView(s.metric ?? "close", undefined), yIsM = !yView.isPrice;
+      const { cfg } = DR.driversCfgOf({ measure: s.measure ?? "yoy", horizon: s.horizon ?? "react", excess: !!s.excess, control: s.control ?? true, minN: s.minN ?? 6, view: s.view ?? "ticker", yIsM });
+      const inputs = await FD.loadDriverInputs(targets, { benchmark: s.benchmark ?? "SPY", ...(yIsM ? { measure: { metric: yView.metric, mode: yView.mode } } : {}) });
+      const res = FD.computeDrivers(inputs, cfg);
+      return { inputs, res, rows: TS.sortRowsBy(res.rows, DR.driverSortValue, s.sortBy ?? "abst", s.dir ?? "desc") };
+    };
+    const asRows = (rows: any[]) => rows.map((r) => [r.ticker ?? null, r.label, r.measure, r.n, six(r.slope), six(r.t), six(r.r2), r.latest ? six(r.latest.x) : null]);
+    const ofRun = (rows: any[]) => rows.map((r) => [r.ticker ?? null, r.kpi, Object.entries(DC.DRIVER_MEASURE_LABELS).find(([, l]) => l === r.measure)![0], r.n, r.slope, r.t, r.r2, r.latest?.x ?? null]);
+
+    // As the page opens: one company, the first covered in the workbook's order, YoY, the reaction day.
+    const open = await drv({ limit: 500 });
+    assert.equal(open.scope, "UP1");
+    assert.deepEqual(open.names.analysed, ["UP1"]);
+    assert.deepEqual([open.reaction, open.measure, open.horizon, open.excess, open.control, open.min_n], ["Reaction day", "YoY change", "Reaction day", false, true, 6]);
+    const p1 = await page(["UP1"], {});
+    assert.ok(p1.rows.length >= 2, "rows to compare");
+    assert.deepEqual(ofRun(open.rows), asRows(p1.rows));
+    assert.deepEqual([open.prints, open.first_print, open.last_print, open.rows_total], [p1.res.prints, p1.res.firstPrint, p1.res.lastPrint, p1.rows.length]);
+    assert.equal(open.expected_false, six(p1.res.expectedFalse));
+    assert.deepEqual(open.rows.map((r: any) => r.t == null ? null : Math.abs(r.t)), [...open.rows.map((r: any) => r.t == null ? null : Math.abs(r.t))].sort((a, b) => (a == null ? 1 : b == null ? -1 : b - a)), "|t|, largest first");
+    // By hand: occupancy's level on its newest print is the row's last value, as a percent.
+    const occ = (await drv({ ticker: "UP1", measure: "level", limit: 500 })).rows.find((r: any) => r.kpi === "Occupancy");
+    assert.equal(occ.latest.x, six(KPI_ROWS.occupancy.at(REPORTS.length - 1, "UP1") * 100));
+    assert.equal(occ.latest.report_date, REPORTS.at(-1));
+    assert.ok(occ.n >= 6 && occ.n <= REPORTS.length, "a print each report, at most");
+
+    // Every measure, a later horizon, net of a benchmark, without the control, a higher floor, sorted another way.
+    const sx = { ticker: "MID", measure: "best", horizon: "d20", excess: true, benchmark: "SPY", control: false, min_n: 8, sort_by: "n", sort_dir: "asc", limit: 500 };
+    const r2 = await drv(sx);
+    const p2 = await page(["MID"], { measure: "best", horizon: "d20", excess: true, benchmark: "SPY", control: false, minN: 8, sortBy: "n", dir: "asc" });
+    assert.deepEqual(ofRun(r2.rows), asRows(p2.rows));
+    assert.deepEqual([r2.reaction, r2.horizon, r2.excess, r2.benchmark, r2.control, r2.min_n], ["+20d excess vs SPY", "+20d", true, "SPY", false, 8]);
+    assert.ok(r2.rows.every((r: any) => r.partial_r === null), "no control, no partial r");
+
+    // A group, pooled after a within-name z: every covered name; a list; names given, one without fundamentals.
+    const grp = await drv({ view: "group", limit: 500 });
+    assert.deepEqual([grp.scope, grp.names.analysed], ["every name with uploaded fundamentals", ["DN1", "MID", "UP1"]]);
+    const p3 = await page(["UP1", "MID", "DN1"], { view: "group" });
+    assert.deepEqual(ofRun(grp.rows), asRows(p3.rows));
+    assert.ok(grp.rows.every((r: any) => r.ticker === undefined && r.names >= 1), "pooled rows carry how many names, not one");
+    const given = await drv({ view: "group", tickers: ["up1", "dn1", "flat"], limit: 2 });
+    assert.deepEqual([given.names.analysed, given.names.no_fundamentals, given.rows.length, given.more], [["DN1", "UP1"], ["FLAT"], 2, given.rows_total - 2]);
+    const list = await drv({ view: "group", list: "Scratch" });
+    assert.deepEqual([list.scope, list.names.analysed], ["the list Scratch", ["DN1", "MID", "UP1"]]);
+
+    // On a metric: its change across the print; the open gap and the excess don't apply.
+    const m = await drv({ ticker: "UP1", metric: "P/FFO (FY1)", horizon: "gap", excess: true, limit: 500 });
+    const p4 = await page(["UP1"], { metric: "P/FFO (FY1)", horizon: "gap", excess: true });
+    assert.deepEqual(ofRun(m.rows), asRows(p4.rows));
+    assert.deepEqual([m.metric, m.horizon, m.excess, m.benchmark, m.reaction.startsWith("P/FFO (FY1) change to Reaction day")], ["P/FFO (FY1)", "Reaction day", false, undefined, true]);
+
+    // Refusals, before anything loads.
+    for (const [bad, why] of [
+      [{ view: "both" }, /view is ticker or group/], [{ measure: "luck" }, /measure is best, yoy/], [{ horizon: "d1" }, /horizon is react/],
+      [{ benchmark: "QQQ" }, /benchmark is SPY, XLRE, RSP, IWM/], [{ min_n: 2 }, /min_n is a whole number from 3 to 40/], [{ sort_by: "x" }, /sort_by is label/],
+      [{ change: "log" }, /change is pct or level/], [{ ticker: "FLAT" }, /FLAT has no uploaded fundamentals: 3 names do/],
+      [{ tickers: ["UP1"] }, /a list or tickers is for the group view/], [{ view: "group", ticker: "UP1" }, /not ticker/],
+      [{ view: "group", tickers: ["FLAT"] }, /No covered company in the scope/],
+    ] as const) await assert.rejects(drv(bad), why as RegExp);
+  } finally {
+    g.__drivers = false; reset();
+  }
+  await assert.rejects(drv({}), /No uploaded fundamentals yet/);
+  reset();
+
+  // The page calls the module its code moved into, and the kernel's choices are the pure module's.
+  const pg = fs.readFileSync("client/src/pages/eventlab/DriversFamily.tsx", "utf8");
+  assert.match(pg, /from "@\/lib\/driversRun"/);
+  for (const call of [/driversCfgOf\(\{ measure, horizon, excess, control, minN, view, yIsM \}\)/, /driversYLabel\(runM, effHorizon, effExcess, /, /DRIVER_COLUMNS\.map\(/, /sort\.apply\(cf\.apply\(rows\), driverSortValue\)/]) assert.match(pg, call);
+  for (const gone of [/const BENCHMARKS/, /yIsM && horizon === "gap"/, /get: \(r\) => r\.partialR/, /excess vs \$\{inputs\?\.benchmark/]) assert.doesNotMatch(pg, gone);
+  assert.equal(FD.DRIVER_MEASURES, DC.DRIVER_MEASURES, "the kernel re-exports the pure module's choices");
+  assert.match(fs.readFileSync("client/src/lib/useTableSort.tsx", "utf8"), /sortRowsBy\(rows, accessor, sortKey, sortDir\)/, "the table's hook sorts with the function the run uses");
 });

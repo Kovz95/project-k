@@ -21,6 +21,10 @@
  * ops per run — loading dominates.
  */
 import { CONCEPTS, CONCEPT_BY_ID, type ConceptDef } from "@shared/fundamentalConcepts";
+import { DRIVER_MEASURES, DRIVER_HORIZONS, DEFAULT_DRIVER_CFG, THIN_N, type DriverMeasure, type DriverHorizon, type DriverCfg } from "./driverChoices";
+// The choices live in the pure ./driverChoices (the connector's tool reads them without this kernel).
+export { DRIVER_MEASURES, DRIVER_MEASURE_LABELS, DRIVER_HORIZONS, DRIVER_HORIZON_LABELS, DEFAULT_DRIVER_CFG, THIN_N } from "./driverChoices";
+export type { DriverMeasure, DriverHorizon, DriverCfg } from "./driverChoices";
 import { spearman } from "./pairRank";
 import { conceptSignalMetric, type FundMeasure } from "./fundamentalSignals";
 import { loadPrintEvents, loadReportedSurprise, metricChangeAt, REPORTED_SURPRISE_METRICS, type PrintEvent, type PrintMeasure } from "./earningsReaction";
@@ -33,19 +37,9 @@ import { clientSeriesChangeSpec } from "./metricChangeClient";
 
 // ── vocabulary ───────────────────────────────────────────────────────────────
 
-export type DriverMeasure = "level" | "qoq" | "yoy" | "accel" | "street";
-export const DRIVER_MEASURES: DriverMeasure[] = ["yoy", "level", "qoq", "accel", "street"];
-export const DRIVER_MEASURE_LABELS: Record<DriverMeasure, string> = {
-  level: "Level", qoq: "QoQ change", yoy: "YoY change", accel: "YoY acceleration", street: "vs Street",
-};
 /** Which reported-series measure backs each driver measure (street is a lookup, not a series). */
 const FUND_MEASURE_OF: Record<Exclude<DriverMeasure, "street">, FundMeasure> = { level: "level", qoq: "qoq", yoy: "yoy", accel: "yoy_accel" };
 
-export type DriverHorizon = "react" | "gap" | "d5" | "d20" | "d60";
-export const DRIVER_HORIZONS: DriverHorizon[] = ["react", "gap", "d5", "d20", "d60"];
-export const DRIVER_HORIZON_LABELS: Record<DriverHorizon, string> = {
-  react: "Reaction day", gap: "Open gap", d5: "+5d", d20: "+20d", d60: "+60d",
-};
 const HORIZON_BARS: Record<DriverHorizon, number | null> = { react: 0, gap: null, d5: 5, d20: 20, d60: 60 };
 
 /** Unit of a measure's values for a concept (axis labels). */
@@ -91,21 +85,6 @@ export interface DriverInputs {
   measure?: { metric: string; mode: ChangeMode; unit: ChangeUnitLabel } | null;
 }
 
-export interface DriverCfg {
-  measure: DriverMeasure | "best";
-  horizon: DriverHorizon;
-  /** reaction net of the benchmark (needs inputs.benchmark) */
-  excess: boolean;
-  /** partial r beyond the headline surprise */
-  control: boolean;
-  /** rows need at least this many observations (default 6) */
-  minN: number;
-  /** pool the tickers (within-ticker z of x) instead of one row set per ticker */
-  pooled: boolean;
-}
-export const DEFAULT_DRIVER_CFG: DriverCfg = { measure: "yoy", horizon: "react", excess: false, control: true, minN: 6, pooled: false };
-/** Rows with fewer observations than this are tagged `thin`. */
-export const THIN_N = 10;
 
 // ── results ──────────────────────────────────────────────────────────────────
 

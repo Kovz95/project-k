@@ -34,6 +34,9 @@ import { SR_DEFAULTS, SR_RANK_BY } from "@/lib/signalRank";
 import { LOOKBACK_OPTIONS as RATIO_LOOKBACKS, PAIR_RATIOS_DEFAULTS as PRD, RATIO_SORTS, Z_THRESHOLDS as RATIO_ZS } from "@/lib/pairRatiosDefaults";
 import { SR_HORIZONS, SR_LIMITS as SRL, SR_PANEL_DEFAULTS as SRP } from "@/lib/signalRankDefaults";
 import { FAMILIES as GUIDANCE_FAMILIES } from "@/lib/guidanceDefaults";
+import { BENCHMARKS as DRIVER_BENCHMARKS, DEFAULT_DRIVER_CFG, DRIVER_HORIZONS, DRIVER_MEASURES } from "@/lib/driverChoices";
+// Its columns only: lib/driversRun takes the kernel's types, not the kernel.
+import { DRIVER_COLUMNS } from "@/lib/driversRun";
 import { DEFAULT_REGRESSION as REG, REG_LAGS, REG_SIDES, REG_TRIMS, REG_WINDOWS, REG_YEARS } from "@/lib/regressionDefaults";
 import { tryKit, type Kit } from "./siteTools";
 import type { Ctx } from "./tools";
@@ -1192,6 +1195,42 @@ export const PAGE_TOOLS: PageTool[] = [
     },
     async go(a, { tryRun, ctx, fresh }) {
       const t = await tryRun("research-guidance-walk", Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined)), fresh, ctx);
+      if (t.status === "running") return running(t);
+      return { ...(t.data as Row), data_to: t.dataDate };
+    },
+  }),
+  page({
+    run: "fundamental_drivers", page: "Event Lab › Fundamental drivers", at: "/fundamental-drivers",
+    does: "which reported KPIs moved the stock at its prints, and which way",
+    about: [
+      "Event Lab's Fundamental drivers by its own code, from the uploaded fundamentals: the print-day reaction (or a",
+      "`metric`'s change across the print) regressed on each KPI's reading at every print, a row per KPI × `measure`, in",
+      "the table's order (|t| unless `sort_by`), with the slope per 1σ, r, R², ρ, the hit rate, the partial r beyond the",
+      "headline surprise and what the latest print implied. One `ticker` (the first covered as the page opens), or",
+      "`view: group` pooled over a list, tickers or every covered name. A regression on past prints, not a forecast.",
+    ].join(" "),
+    settings: {
+      view: z.enum(["ticker", "group"]).default("ticker"),
+      ticker: z.string().min(1).max(40).optional().describe("one company; left out, the first with uploaded fundamentals"),
+      list: z.string().min(1).max(200).optional().describe("the group view: a saved list or auto basket"),
+      tickers: z.array(z.string().min(1).max(40)).min(1).max(1000).optional().describe("the group view: the names"),
+      measure: z.enum(["best", ...DRIVER_MEASURES] as [string, ...string[]]).default(DEFAULT_DRIVER_CFG.measure).describe("how a KPI is read: its level, QoQ, YoY, YoY acceleration, vs Street, or the best of each"),
+      horizon: z.enum(DRIVER_HORIZONS as [string, ...string[]]).default(DEFAULT_DRIVER_CFG.horizon).describe("the reaction day, the open gap, or +5/+20/+60 days"),
+      excess: z.boolean().default(DEFAULT_DRIVER_CFG.excess).describe("the reaction net of the benchmark (price only)"),
+      benchmark: z.enum(DRIVER_BENCHMARKS as [string, ...string[]]).default("SPY"),
+      control: z.boolean().default(DEFAULT_DRIVER_CFG.control).describe("the partial r beyond the headline surprise"),
+      min_n: z.number().int().min(3).max(40).default(DEFAULT_DRIVER_CFG.minN).describe("rows need this many prints"),
+      metric: z.string().min(1).max(120).optional().describe("the reaction measured on a metric's change across the print, not the price"),
+      change: z.enum(["pct", "level"]).optional().describe("the metric's change as % or as a level"),
+      sort_by: z.enum(DRIVER_COLUMNS.map((c) => c.key) as [string, ...string[]]).default("abst").describe("a column of the table; abst = |t|"),
+      sort_dir: z.enum(["desc", "asc"]).default("desc"),
+      limit: z.number().int().min(1).max(500).default(25),
+    },
+    async go(a, { tryRun, ctx, fresh }) {
+      if (a.view === "ticker" && (a.list || a.tickers?.length)) throw new Error("one company: ticker (a list or tickers is for view: group)");
+      if (a.view === "group" && a.ticker) throw new Error("the group view takes a list or tickers, not ticker");
+      if (a.list && a.tickers?.length) throw new Error("names: a list or tickers, one of the two");
+      const t = await tryRun("research-fundamental-drivers", Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined)), fresh, ctx);
       if (t.status === "running") return running(t);
       return { ...(t.data as Row), data_to: t.dataDate };
     },

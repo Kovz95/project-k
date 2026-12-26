@@ -2289,6 +2289,102 @@ const guidanceWalk: ResearchRun = async (spec) => {
   };
 };
 
+// ── Event Lab › Fundamental drivers (/fundamental-drivers): the page's own code (lib/driversRun; the kernel and loader
+// lib/fundamentalDrivers). Which reported KPI moves the stock, and which way: the print-day reaction (or a metric's change
+// across the print) regressed on each KPI's reading at every print, one row per KPI × measure, ranked as the page's
+// table ranks them (|t|), with the slope per 1σ, r, R², ρ, the hit rate, the partial r beyond the headline surprise and
+// what the latest print implied. One company, as the page opens, or a group pooled after a within-name z.
+const fundamentalDrivers: ResearchRun = async (spec) => {
+  const [FD, DC, DR, FP, DS, MV, TS, UB, AB] = await Promise.all([
+    import("@/lib/fundamentalDrivers"), import("@/lib/driverChoices"), import("@/lib/driversRun"), import("@/lib/fundamentalPeriods"),
+    import("@/lib/dataService"), import("@/lib/metricView"), import("@/lib/useTableSort"), import("@/lib/useBaskets"), import("@/lib/autoBaskets"),
+  ]);
+  const D = DC.DEFAULT_DRIVER_CFG;
+  const view = spec.view == null ? "ticker" : String(spec.view);
+  if (view !== "ticker" && view !== "group") throw new Error("view is ticker or group");
+  const measure = spec.measure == null ? D.measure : String(spec.measure);
+  if (measure !== "best" && !(DC.DRIVER_MEASURES as string[]).includes(measure)) throw new Error(`measure is best, ${DC.DRIVER_MEASURES.join(", ")}`);
+  const horizon = spec.horizon == null ? D.horizon : String(spec.horizon);
+  if (!(DC.DRIVER_HORIZONS as string[]).includes(horizon)) throw new Error(`horizon is ${DC.DRIVER_HORIZONS.join(", ")}`);
+  const benchmark = spec.benchmark == null ? "SPY" : upper(spec.benchmark);
+  if (!DC.BENCHMARKS.includes(benchmark)) throw new Error(`benchmark is ${DC.BENCHMARKS.join(", ")}`);
+  const minN = spec.min_n == null ? D.minN : Number(spec.min_n);
+  if (!Number.isInteger(minN) || minN < 3 || minN > 40) throw new Error("min_n is a whole number from 3 to 40 (the page's Min prints)");
+  const sortBy = spec.sort_by == null ? "abst" : String(spec.sort_by);
+  if (!DR.DRIVER_COLUMNS.some((c) => c.key === sortBy)) throw new Error(`sort_by is ${DR.DRIVER_COLUMNS.map((c) => c.key).join(", ")}`);
+  const sortDir = spec.sort_dir == null ? "desc" : String(spec.sort_dir);
+  if (sortDir !== "asc" && sortDir !== "desc") throw new Error("sort_dir is asc or desc");
+  const limit = spec.limit == null ? 25 : Number(spec.limit);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new Error("limit is a whole number from 1 to 500");
+  if (spec.change != null && spec.change !== "pct" && spec.change !== "level") throw new Error("change is pct or level");
+  const yView = MV.metricView(spec.metric == null ? "close" : String(spec.metric), spec.change ?? undefined);
+  const yIsM = !yView.isPrice;
+  const { cfg, effHorizon, effExcess } = DR.driversCfgOf({
+    measure: measure as import("@/lib/driverChoices").DriverMeasure | "best", horizon: horizon as import("@/lib/driverChoices").DriverHorizon,
+    excess: !!spec.excess, control: spec.control !== false, minN, view, yIsM,
+  });
+  // The names: the page's covered names (uploaded fundamentals), in the workbook's order.
+  const [covered, wb] = await Promise.all([FP.fundamentalTickers(), DS.getTickers()]);
+  const coveredList = (wb as { ticker: string }[]).map((t) => String(t.ticker)).filter((t) => covered.has(t.toUpperCase()));
+  let targets: string[], scope: string, leftOut: string[] = [];
+  if (view === "ticker") {
+    if (spec.list != null || (Array.isArray(spec.tickers) && spec.tickers.length)) throw new Error("one company: ticker (a list or tickers is for the group view)");
+    // As the page opens: the first covered name.
+    const t = spec.ticker == null ? coveredList[0] : upper(spec.ticker);
+    if (!t) throw new Error("No uploaded fundamentals yet (Data Management › Fundamentals)");
+    if (!covered.has(t)) throw new Error(`${t} has no uploaded fundamentals: ${covered.size} names do`);
+    targets = [t]; scope = t;
+  } else {
+    if (spec.ticker != null) throw new Error("the group view takes a list or tickers, not ticker");
+    if (spec.list != null && Array.isArray(spec.tickers) && spec.tickers.length) throw new Error("names: a list or tickers, one of the two");
+    let names: string[];
+    if (spec.list != null) {
+      await UB.loadSavedBaskets();
+      await (await import("@/lib/tickerTags")).hydrateTags(true);
+      await AB.refreshAutoBaskets();
+      const b = UB.findBasketSync(String(spec.list));
+      if (!b) throw new Error(`no list "${spec.list}"`);
+      names = [...b.tickers]; scope = `the list ${b.name}`;
+    } else if (Array.isArray(spec.tickers) && spec.tickers.length) {
+      names = [...new Set((spec.tickers as unknown[]).map(upper).filter(Boolean))]; scope = "the names given";
+    } else { names = coveredList; scope = "every name with uploaded fundamentals"; }
+    targets = names.filter((t) => covered.has(t.toUpperCase()));
+    leftOut = names.filter((t) => !covered.has(t.toUpperCase()));
+    if (!targets.length) throw new Error("No covered company in the scope.");
+  }
+  const inputs = await FD.loadDriverInputs(targets, { benchmark, ...(yIsM ? { measure: { metric: yView.metric, mode: yView.mode } } : {}) });
+  const result = FD.computeDrivers(inputs, cfg);
+  const runM = inputs.measure ?? null;
+  const rows = TS.sortRowsBy(result.rows, DR.driverSortValue, sortBy, sortDir as "asc" | "desc");
+  return {
+    as_of: result.lastPrint, view, scope,
+    names: {
+      analysed: inputs.tickers.map((t) => t.ticker),
+      ...(inputs.skipped.length ? { skipped: inputs.skipped } : {}),
+      ...(leftOut.length ? { no_fundamentals: leftOut } : {}),
+    },
+    reaction: DR.driversYLabel(runM, effHorizon, effExcess, inputs.benchmark ?? benchmark),
+    ...(runM ? { metric: runM.metric, change: runM.mode, unit: runM.unit } : {}),
+    measure: measure === "best" ? "best of each KPI's measures" : DC.DRIVER_MEASURE_LABELS[measure as import("@/lib/driverChoices").DriverMeasure],
+    horizon: DC.DRIVER_HORIZON_LABELS[effHorizon], excess: effExcess, ...(effExcess ? { benchmark: inputs.benchmark } : {}),
+    control: cfg.control, min_n: minN,
+    prints: result.prints, first_print: result.firstPrint, last_print: result.lastPrint,
+    rows_total: rows.length, expected_false: six(result.expectedFalse),
+    rows: rows.slice(0, limit).map((r) => ({
+      ...(r.ticker ? { ticker: r.ticker } : { names: r.names }),
+      kpi: r.label, group: r.group, measure: DC.DRIVER_MEASURE_LABELS[r.measure], n: r.n, ...(r.thin ? { thin: true } : {}),
+      slope: six(r.slope), r: six(r.r), r2: six(r.r2), t: six(r.t), rho: six(r.rho), hit_pct: r.hit == null ? null : six(r.hit * 100), partial_r: six(r.partialR),
+      latest: r.latest ? { ticker: r.latest.ticker, period: r.latest.period, report_date: r.latest.reportDate, x: six(r.latest.x), z: six(r.latest.z), implied: six(r.latest.implied) } : null,
+    })),
+    ...(rows.length > limit ? { more: rows.length - limit } : {}),
+    note: [
+      "slope = the reaction per +1σ of the KPI's reading (a group: the within-name z). thin: fewer than 10 prints.",
+      `expected_false = how many rows with |t| ≥ 2 a world with no drivers would give by chance (rows × 0.05).`,
+      "A regression on past prints, not a forecast.",
+    ].join(" "),
+  };
+};
+
 // ── Pair Rank › Ratios (/pair-rank's Ratios tab, /pair-ratios): the tab's own code (lib/pairRatiosRun; the screen
 // lib/pairRatios). Every pair of the legs on one metric: the ratio now, its z against its own lookback, its mean and
 // spread, and its 30- and 90-day changes, with the tab's filters, sort and search. Legs: a saved list or auto basket,
@@ -2626,4 +2722,5 @@ export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-signal-rank": signalRank,
   "research-pair-ratios": pairRatios,
   "research-guidance-walk": guidanceWalk,
+  "research-fundamental-drivers": fundamentalDrivers,
 };
