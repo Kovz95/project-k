@@ -671,7 +671,10 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   `val_rerate` (Re-rate and Residence's table, its pairs mode and pinned pairs: `lib/vrrTable.ts`; its settings the
   pure `lib/vrrDefaults.ts`), `bull_bear` (the Valuation Workbench's Bull / Bear: the All names run
   `bullBearUniverse`, `lib/bullBearTable.ts`; `ticker` = the One name view; your multiples read, never written; its
-  settings the pure `lib/bullBearDefaults.ts`). `run_page`'s description is at its 1,200-character cap. A
+  settings the pure `lib/bullBearDefaults.ts`), `attribution` (the Workbench's Attribution: `symbol` = the Single
+  view, `lib/attributionView.ts`; else the Table, `lib/attributionTable.ts`; its settings the pure
+  `lib/attributionDefaults.ts`). `run_page`'s description names its runs by page (`runsByPage`) and stays under
+  1,200 characters; page_runs says what each answers. A
   server thread running the client's code never posts a server pref's local copy back (`__vizServerThread`, set by
   `browserStandIns.ts`): `loadServerPref`'s one-time migration would save a deleted value again. Each page
   calls the module its code moved into. Tests:

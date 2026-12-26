@@ -1230,3 +1230,113 @@ test("research-bull-bear: names, a list, a group, a sort, anchors on many names,
   await refused({ group: { level: "nope", name: "x" } }, /group.level is/);
   await refused({ tickers: ["NOPE"] }, /none of the names asked is a workbook name/);
 });
+
+// ── Price Attribution (the Valuation Workbench's Attribution lens) ──
+/** The Single view as the page computes it: its loader, the view on a frequency, the multiple's context, the takeaway. */
+const attrSingle = async (symbol: string, mode: string, period: string, windowDays: number, freq: "daily" | "weekly" | "monthly", rolling: number) => {
+  const [A, AV, AC] = await Promise.all([import("@/lib/attribution"), import("@/lib/attributionView"), import("@/lib/attributionContext")]);
+  const res = (await A.loadBasisAlignedAny(symbol, mode as any, period as any, undefined, () => undefined))!;
+  const v = AV.deriveAttributionView(res.aligned, freq, windowDays, rolling);
+  const ctx = AC.multipleContext(v.alignedView, v.start, freq, AC.multipleName(A.getBasisDef(res.basis, period as any).label, period as any));
+  return { res, v, ctx, takeaway: AV.attributionTakeaway(symbol, AV.windowPhrase(windowDays), v.cumPath, v.summary!, ctx) };
+};
+
+test("research-attribution: the Table on the page's own run, order and aggregate, its defaults, and the page reads the same modules", async () => {
+  const R = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-attribution"] as typeof run;
+  const [A, AT] = await Promise.all([import("@/lib/attribution"), import("@/lib/attributionTable")]);
+  writes.length = 0;
+  const out = await R({});
+  assert.equal(out.view, "table");
+  assert.equal(out.basis, "auto (FFO, then EPRA, then EPS) FY2");
+  assert.equal(out.window, "1Y");
+  assert.equal(out.roll_adjust, true);
+  assert.equal(A.getRollAdjust(), true, "the page's switch, on");
+  const all = (await (await import("@/lib/fetchWorkbookTickers")).fetchWorkbookTickers()).map((t) => t.ticker);
+  const rows = await AT.attributionRows(all, "auto", "FY2", 252);
+  assert.ok(rows.length >= 5, "the walks have a split");
+  const sorted = AT.sortAttributionRows(rows, "multipleShare", "desc");
+  assert.deepEqual(out.rows.map((r: { ticker: string }) => r.ticker), sorted.map((r) => r.ticker), "the page's order: most from the multiple first");
+  for (const [i, r] of sorted.entries()) {
+    assert.deepEqual(out.rows[i], { ticker: r.ticker, name: r.ticker, basis: r.basis, price_move_pct: six6(r.totalPct), rerating_log_pct: six6(r.multiplePct),
+      revisions_log_pct: six6(r.estimatePct), share_from_rerating: six6(r.multipleShare * 100), drivers: r.sameDirection ? "aligned" : "offsetting" }, r.ticker);
+  }
+  const agg = AT.attributionAggregate(rows)!;
+  assert.deepEqual(out.equal_weight, { n: agg.n, rerating_log_pct: six6(agg.mult), revisions_log_pct: six6(agg.est), price_move_pct: six6(agg.total),
+    share_from_rerating: six6(agg.multShare * 100), share_from_revisions: six6(agg.estShare * 100) });
+  assert.ok(out.columns.rerating_log_pct.startsWith("Re-rating (log %). Change in the valuation multiple over the 1Y window"), "the page's own words");
+  assert.deepEqual(out.sort, { by: "multipleShare", dir: "desc" });
+  assert.deepEqual(writes, [], "a read");
+  // The page and the lens read these modules.
+  const page = fs.readFileSync("client/src/pages/ValuationWorkbench.tsx", "utf8");
+  for (const f of ["attributionRows(", "attributionAggregate(", "sortAttributionRows(", '"@/lib/attributionTable"']) assert.ok(page.includes(f), `the Workbench reads ${f}`);
+  const lens = fs.readFileSync("client/src/components/valuation/AttributionLens.tsx", "utf8");
+  assert.ok(lens.includes('from "@/lib/attributionView"') && !/^export function (deriveAttributionView|attributionTakeaway)/m.test(lens), "the lens's view is the lib's");
+  assert.ok(fs.readFileSync("client/src/components/AttributionValuation.tsx", "utf8").includes('from "@/lib/attributionContext"'));
+  assert.ok(fs.readFileSync("client/src/lib/attribution.ts", "utf8").includes('from "./attributionDefaults"'));
+});
+
+test("research-attribution: one symbol is the Single view (its split, takeaway, multiple's context and paths), a ticker and a pair", async () => {
+  const R = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-attribution"] as typeof run;
+  const out = await R({ symbol: "up1" });
+  assert.equal(out.view, "single");
+  const { res, v, ctx, takeaway } = await attrSingle("UP1", "auto", "FY2", 252, "daily", 21);
+  const s = v.summary!;
+  assert.equal(out.basis, `${res.basis} FY2`);
+  assert.deepEqual([out.start, out.end], [s.startDate, s.endDate]);
+  assert.deepEqual([out.price_move_pct, out.price_move_log_pct, out.rerating_log_pct, out.revisions_log_pct, out.share_from_rerating, out.residual_log_pct],
+    [six6(s.totalSimple), six6(s.total), six6(s.mult), six6(s.est), six6(s.multShare * 100), six6(s.total - s.mult - s.est)]);
+  assert.equal(out.takeaway, takeaway, "the page's own sentence");
+  assert.match(out.takeaway, /^UP1 (rose|fell) .* over 1 year: /);
+  assert.ok(ctx, "five years' multiple");
+  assert.deepEqual(out.multiple, { name: ctx!.name, now: six6(ctx!.now), at_start: six6(ctx!.atStart), average: six6(ctx!.mean), sd: six6(ctx!.sd), z: six6(ctx!.z),
+    percentile: six6(ctx!.pct), min: six6(ctx!.min), max: six6(ctx!.max), since: ctx!.since, years: six6(ctx!.years),
+    reads: (await import("@/lib/attributionContext")).richCheap(ctx!.z).label, lookback: (await import("@/lib/attributionContext")).lookbackLabel(ctx!) });
+  const last = v.cumPath.at(-1)!;
+  assert.deepEqual(out.cumulative_month_ends.at(-1), { date: last.date, total: six6(last.total), multiple: six6(last.mult), estimate: six6(last.est) });
+  assert.ok(out.cumulative_month_ends.length >= 12 && out.cumulative_month_ends.length <= 14, "one a month over the year");
+  assert.equal(out.rolling.bars, 21);
+  // A pair on weekly bars, another basis and window, the roll switch off.
+  const p = await R({ symbol: "up1/dn1", basis: "FFO", period: "FY1", window: "6M", frequency: "weekly", rolling: 13, rollAdjust: false });
+  const A = await import("@/lib/attribution");
+  assert.equal(A.getRollAdjust(), false);
+  const pr = await attrSingle("UP1/DN1", "FFO", "FY1", 126, "weekly", 13);
+  assert.equal(p.symbol, "UP1/DN1");
+  assert.equal(p.window, "6M");
+  assert.equal(p.rerating_log_pct, six6(pr.v.summary!.mult));
+  assert.equal(p.takeaway, pr.takeaway);
+  assert.equal(p.rolling.month_ends.at(-1).total, six6(pr.v.rollingPath.at(-1)!.total));
+  A.setRollAdjust(true);
+});
+
+test("research-attribution: names, a list, a group, a sort, the YTD window, and the page's refusals", async () => {
+  const R = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-attribution"] as typeof run;
+  const asked = await R({ tickers: ["UP1", "DN1", "NOPE"], sort: "ticker", dir: "asc" });
+  assert.equal(asked.names, 2);
+  assert.deepEqual(asked.not_in_workbook, ["NOPE"]);
+  assert.deepEqual(asked.rows.map((r: { ticker: string }) => r.ticker), ["DN1", "UP1"]);
+  const list = await R({ list: { name: "Scratch", tickers: ["UP1", "MID", "DN1"] }, top: 2 });
+  assert.equal(list.names, 3);
+  assert.equal(list.rows.length, 2);
+  assert.equal(list.more, list.rows_with_reading - 2);
+  const group = await R({ group: { level: "subsector", name: "retail" }, window: "YTD" });
+  assert.equal(group.window, "YTD");
+  assert.deepEqual(group.rows.map((r: { ticker: string }) => r.ticker).sort(), ["DN2", "UP2"]);
+  const days = await R({ window: 40, tickers: ["UP1"] });
+  assert.equal(days.window, "40d");
+  const ltm = await R({ period: "LTM" });
+  assert.equal(ltm.rows_with_reading, 0);
+  assert.equal(ltm.no_basis.length, ltm.names, "no LTM estimate in the fake");
+  const refused = (spec: Record<string, unknown>, re: RegExp) => assert.rejects(R(spec), re);
+  await refused({ symbol: "UP1", tickers: ["DN1"] }, /not both/);
+  await refused({ symbol: "BASKET:b-scratch" }, /a basket: give its names as tickers/);
+  await refused({ symbol: "A/B/C" }, /a pair is written A\/B/);
+  await refused({ symbol: "NOPE" }, /NOPE: no price, multiple and estimate on any basis for FY2/);
+  await refused({ frequency: "weekly" }, /the Single view's: give a symbol/);
+  await refused({ window: "2W" }, /window is 1M, 3M, 6M, YTD, 1Y, 2Y, 3Y, 5Y or a number/);
+  await refused({ window: 1 }, /window is/);
+  await refused({ period: "FY3" }, /period is FY0, FY1, FY2, LTM, ACT/);
+  await refused({ basis: "XYZ" }, /basis is auto, FFO, AFFO, EPS, EPRA, Default/);
+  await refused({ sort: "nope" }, /sort is one of ticker/);
+  await refused({ symbol: "UP1", rolling: 1 }, /rolling is a whole number of bars/);
+  await refused({ group: { level: "sector", name: "Nope" } }, /no workbook name has sector "Nope"/);
+});

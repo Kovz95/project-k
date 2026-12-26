@@ -261,6 +261,18 @@ the two; Similar Setups and the Setups Screener, one search on two pages, in one
    stood (run against the old code on 180 tables, 7,560 sorts, 240 peer pools and the settings reads: the same each
    time; the One name view's own path gives the same row). Not in it: the charts (range by anchor, the history, the
    distribution), saving a multiple of yours, the CSV and the Valuation Screener's tab (a Research hub page).
+11. **The Valuation Workbench's Attribution** (run `attribution`, built 2026-12-26). `research-attribution` splits a
+   price move over a window into re-rating (the multiple) and revisions (the estimate), Δln(P) = Δln(M) + Δln(E). One
+   `symbol` (a ticker or a pair A/B) is the Single view: the split, the shares, the page's one-line takeaway, where the
+   multiple sits against its own last 5 years, and the cumulative and rolling paths at month ends. Else the Table: each
+   name's split (names, a saved list or a group) in the page's order, and their equal-weight average (the basket strip).
+   The page's FY roll switch is a setting (on, as on the page). The lens's view, paths, shares and takeaway moved out of
+   `AttributionLens.tsx` into `client/src/lib/attributionView.ts`, the context helpers out of `AttributionValuation.tsx`
+   into `lib/attributionContext.ts`, the Workbench's run over names, aggregate and order into `lib/attributionTable.ts`,
+   and the settings into the pure `lib/attributionDefaults.ts` (`lib/attribution` re-exports them), each as it stood
+   (run against the old code on 4,050 views and contexts, 4,030 takeaways, 200 aggregates and 3,200 sorts: the same each
+   time). `run_page`'s description now names its runs by page, and page_runs says what each answers. Not in it: the
+   charts, the Runs panel, a basket as one symbol (its names go in as the Table, whose average is the strip's), the CSV.
 
 ### C. Read what is still unread
 
@@ -317,7 +329,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 236: 88 covered, 68 partly, 66 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 236: 89 covered, 68 partly, 65 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
 | Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
 | Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
@@ -423,7 +435,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Box, violin, small multiples, overlays | view only |
 | **Valuation Workbench** `/valuation-workbench` `/premium-discount` `/attribution` | Premium or discount to peers, and whether it is unusual for the name (the verdict) | ✅ `relative_value` |
 |  | The verdict's track record | ☐ B6 |
-|  | Attribution: a price move split into multiple and earnings | ☐ B6 |
+|  | Attribution: a price move split into multiple and earnings | ✅ `run_page`, `page_runs` |
 |  | Bull and bear: your own target multiples, and the prices they give | ✅ `run_page`, `page_runs` |
 | **Valuation Screener** `/valuation-screener` `/pd-screener` `/attribution-screener` | Evaluate | ☐ B3 |
 |  | Screen | ◐ `run_screen`; the rest: B4 |

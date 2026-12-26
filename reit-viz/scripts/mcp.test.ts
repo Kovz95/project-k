@@ -15,7 +15,7 @@ import { MA_CROSS_DEFAULTS, MA_TYPES } from "../client/src/lib/maCrossDefaults";
 import { RSI_REGIME_DEFAULTS } from "../client/src/lib/rsiRegimeDefaults";
 import { OSCILLATORS_DEFAULTS } from "../client/src/lib/oscillatorsDefaults";
 import { JUDGE_PRESETS } from "../client/src/lib/pairRankPresets";
-import { PAGE_TOOLS } from "../server/mcp/pageTools";
+import { PAGE_TOOLS, runsByPage } from "../server/mcp/pageTools";
 import { ROC_DEFAULTS, ROC_SIGNAL_TYPES } from "../client/src/lib/rocDefaults";
 import { SLOW_STOCH_DEFAULTS } from "../client/src/lib/slowStochDefaults";
 import { TVA_DEFAULTS } from "../client/src/lib/tvaDefaults";
@@ -3276,6 +3276,43 @@ test("bull_bear: the Workbench's Bull / Bear through a try, the page's settings,
   await c.close();
 });
 
+test("attribution: the Workbench's Attribution through a try, the page's settings, its refusals", async () => {
+  const { tokens } = await connect(await login());
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "run_page", arguments: pageArgs("attribution", args) }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 300, data: { view: "table", rows: [] } };
+  const out = (await call({})).data;
+  assert.deepEqual(site.tryPosts[0], { screenId: "research-attribution", fresh: false, spec: {
+    basis: "auto", period: "FY2", window: "1Y", rollAdjust: true, sort: "multipleShare", dir: "desc", top: 100,
+  } }, "the page's defaults");
+  assert.equal(out.view, "table");
+  await call({ symbol: "aaa/bbb", basis: "FFO", period: "FY1", window: 40, frequency: "weekly", rolling: 13, roll_adjust: false });
+  assert.deepEqual((site.tryPosts[1] as { spec: unknown }).spec, {
+    symbol: "aaa/bbb", basis: "FFO", period: "FY1", window: 40, frequency: "weekly", rolling: 13, rollAdjust: false, sort: "multipleShare", dir: "desc", top: 100,
+  }, "the page's settings by name; the run reads the symbol (a pair too)");
+  await call({ list: "my office", group: { level: "sector", name: "Office" }, window: "YTD", sort: "ticker", dir: "asc", top: 5 });
+  const s2 = (site.tryPosts[2] as { spec: { list: unknown; group: unknown; window: string; sort: string } }).spec;
+  assert.deepEqual([s2.list, s2.group, s2.window, s2.sort], [{ name: "My Office", tickers: ["AAA", "BBB"] }, { level: "sector", name: "Office" }, "YTD", "ticker"]);
+  await call({ tickers: ["a1", "b2"] });
+  assert.deepEqual((site.tryPosts[3] as { spec: { tickers: string[] } }).spec.tickers, ["A1", "B2"]);
+  const posts = site.tryPosts.length;
+  assert.match((await call({ symbol: "AAA", tickers: ["BBB"] })).error!, /one group/);
+  assert.match((await call({ period: "FY3" })).error!, /period/);
+  assert.match((await call({ basis: "NAV" })).error!, /basis/);
+  assert.match((await call({ window: "2W" })).error!, /window/);
+  assert.match((await call({ window: 1 })).error!, /window/);
+  assert.match((await call({ frequency: "hourly" })).error!, /frequency/);
+  assert.match((await call({ rolling: 1 })).error!, /rolling/);
+  assert.match((await call({ sort: "nope" })).error!, /sort/);
+  assert.equal(site.tryPosts.length, posts, "nothing refused reaches the worker");
+  await c.close();
+});
+
 test("page_runs and run_page: one set for the pages outside Research, each run's settings read off its own schema", async () => {
   const { tokens } = await connect(await login());
   const c = new Client({ name: "test", version: "1" });
@@ -3285,7 +3322,7 @@ test("page_runs and run_page: one set for the pages outside Research, each run's
     return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
   };
   const list = (await json("page_runs", {})).data;
-  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups", "setups_screen", "sigma_snapshot", "price_action", "rank_matrix", "rank_matrix_pairs", "ranking", "val_rerate", "bull_bear"]);
+  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups", "setups_screen", "sigma_snapshot", "price_action", "rank_matrix", "rank_matrix_pairs", "ranking", "val_rerate", "bull_bear", "attribution"]);
   assert.deepEqual(list.runs[0], { run: "pair_rank", page: "Pair Rank", at: "/pair-rank", does: PAGE_TOOLS[0].does });
   // A run's settings: their limits, choices and defaults are the schema's, which holds the page's.
   const pr = (await json("page_runs", { run: "PAIR_RANK" })).data;
@@ -3343,7 +3380,11 @@ test("page_runs and run_page: one set for the pages outside Research, each run's
   assert.equal(site.tryPosts.length, 0, "nothing refused reaches the worker");
   const { tools } = await c.listTools();
   const desc = tools.find((t) => t.name === "run_page")!.description!;
-  for (const r of PAGE_TOOLS) assert.ok(desc.includes(`${r.run}, ${r.does}`), `run_page names ${r.run} and what it answers`);
+  assert.ok(desc.includes(`The runs, by page: ${runsByPage()}.`), "run_page names every run by its page");
+  assert.ok(runsByPage().startsWith("Pair Rank (pair_rank, pair_rank_validate); Correlation (pair_correlation, correlation_matrix, dislocation_scan); "));
+  assert.ok(runsByPage().endsWith("; Valuation Workbench (bull_bear, attribution)"));
+  for (const r of PAGE_TOOLS) assert.ok(new RegExp(`[(, ]${r.run}[,)]`).test(desc), `run_page names ${r.run}`);
+  for (const [i, r] of PAGE_TOOLS.entries()) assert.equal(list.runs[i].does, r.does, `page_runs says what ${r.run} answers`);
   await c.close();
 });
 

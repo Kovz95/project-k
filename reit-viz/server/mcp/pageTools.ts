@@ -20,6 +20,7 @@ import { PM_COLUMNS } from "@/lib/pairMatrix";
 import { DEFAULT_VAL_CFG, VAL_EVERY, VAL_LIMITS } from "@/lib/rankingValidateDefaults";
 import { VRR_DEFAULTS as VRR, VRR_BASES, VRR_IND_BASES, VRR_LEVEL_MODES, VRR_PAIR_BASES, VRR_RET_BARS, HORIZONS as VRR_HORIZONS, LOOKBACKS as VRR_LOOKBACKS } from "@/lib/vrrDefaults";
 import { MA_TYPES } from "@/lib/maEngine";
+import { ATTR_DEFAULTS as ATTR, ATTR_FREQS, ATTR_SORT_KEYS, BASIS_FAMILIES, BASIS_PERIODS, WINDOW_OPTIONS as ATTR_WINDOWS } from "@/lib/attributionDefaults";
 import { BANDS as BB_BANDS, BB_PEER_LEVELS, BB_PERIODS, BEAR_WIDENS, DEFAULT_UI as BB, HORIZONS as BB_HORIZONS, LOOKBACKS as BB_LOOKBACKS, SHOCKS } from "@/lib/bullBearDefaults";
 import { tryKit, type Kit } from "./siteTools";
 import type { Ctx } from "./tools";
@@ -745,7 +746,54 @@ export const PAGE_TOOLS: PageTool[] = [
       return { ...(t.data as Row), ...(list ? { list: list.name } : {}), data_to: t.dataDate };
     },
   }),
+  page({
+    run: "attribution", page: "Valuation Workbench › Attribution", at: "/valuation-workbench",
+    does: "a price move split into its multiple and its estimate",
+    about: [
+      "The Workbench's Attribution lens by its own code: over a window, the price move (simple %) and its log split, Δln(P) = Δln(M) + Δln(E), into",
+      "re-rating (the multiple) and revisions (the estimate), each one's share and whether they agree. `symbol` (a ticker or a pair A/B) is the Single view:",
+      "the split, the page's one-line takeaway, where the multiple sits against its own last 5 years, and the cumulative and rolling paths at month ends.",
+      "Else the Table: each name's split (tickers, a saved list or a group; none = the whole workbook) and their equal-weight average. basis auto = FFO,",
+      "then EPRA, then EPS. roll_adjust books a fiscal-year roll's step to the multiple, not to revisions (the page's switch).",
+    ].join(" "),
+    settings: {
+      symbol: z.string().min(1).max(80).optional().describe("a ticker or a pair A/B: the Single view"),
+      basis: z.enum(["auto", ...BASIS_FAMILIES] as [string, ...string[]]).default(ATTR.basisMode).describe("the estimate's family"),
+      period: z.enum(BASIS_PERIODS as [string, ...string[]]).default(ATTR.basisPeriod).describe("the estimate's year, the last twelve months, or ACT (the reported TTM)"),
+      window: z.union([z.enum(ATTR_WINDOWS.map((o) => o.label) as [string, ...string[]]), z.number().int().min(2)])
+        .default(ATTR_WINDOWS.find((o) => o.days === ATTR.windowDays)!.label).describe("a preset or trading days"),
+      frequency: z.enum(ATTR_FREQS as [string, ...string[]]).optional().describe(`the Single view's bars (default ${ATTR.attrFreq})`),
+      rolling: z.number().int().min(2).max(1000).optional().describe(`the Single view's rolling window in bars (default ${ATTR.rollingDays})`),
+      roll_adjust: z.boolean().default(true).describe("the page's FY roll switch"),
+      tickers: z.array(z.string().min(1).max(40)).min(1).max(1500).optional(),
+      list: z.string().min(1).max(120).optional().describe("a saved list's name: its names"),
+      group: z.object({ level: z.enum(LEVELS), name: z.string().min(1).max(120) }).strict().optional().describe("only the workbook names of one group"),
+      sort: z.enum(ATTR_SORT_KEYS).default(ATTR.sortKey as (typeof ATTR_SORT_KEYS)[number]).describe("the Table's order"),
+      dir: z.enum(["asc", "desc"]).default(ATTR.sortDir),
+      top: z.number().int().min(1).max(2000).default(100).describe("rows listed"),
+    },
+    async go(a, { k, tryRun, ctx, fresh }) {
+      if ([a.symbol, a.tickers, a.list].filter(Boolean).length > 1) throw new Error("one group: symbol, tickers or list");
+      const tickers = a.tickers?.length ? k.tickersOf(a.tickers, 1500, ctx) : undefined;
+      const list = a.list ? await k.basket(k.api, a.list) : undefined;
+      const spec = {
+        symbol: a.symbol, basis: a.basis, period: a.period, window: a.window, frequency: a.frequency, rolling: a.rolling, rollAdjust: a.roll_adjust,
+        tickers, list: list ? { name: list.name, tickers: k.tickersOf(list.tickers, 1500, ctx) } : undefined, group: a.group,
+        sort: a.sort, dir: a.dir, top: a.top,
+      };
+      const t = await tryRun("research-attribution", spec, fresh, ctx);
+      if (t.status === "running") return running(t);
+      return { ...(t.data as Row), ...(list ? { list: list.name } : {}), data_to: t.dataDate };
+    },
+  }),
 ];
+
+/** run_page's list of runs: each page as the site's menu names it (its tab left off), with its runs. */
+export function runsByPage(): string {
+  const by = new Map<string, string[]>();
+  for (const t of PAGE_TOOLS) { const pg = t.page.split(/ › | \(/)[0]; by.set(pg, [...(by.get(pg) ?? []), t.run]); }
+  return [...by].map(([pg, runs]) => `${pg} (${runs.join(", ")})`).join("; ");
+}
 
 /** A setting as page_runs shows it, read off its schema (never a second copy of a default or a choice). */
 export function settingOf(schema: z.ZodTypeAny): Row {
@@ -806,9 +854,9 @@ export function pageTools(k: Kit): void {
   tool("run_page", {
     title: "Run a page",
     description: [
-      "Runs a page outside Research on its own code with its own `settings` (page_runs lists them). Nothing is saved.",
-      `The runs: ${PAGE_TOOLS.map((t) => `${t.run}, ${t.does}`).join("; ")}.`,
-      "An unknown setting is refused. `running`: call again the same way (or start_job).",
+      "Runs a page outside Research on its own code with its own `settings`; page_runs says what each run answers and lists its settings.",
+      `Nothing is saved. The runs, by page: ${runsByPage()}.`,
+      "An unknown setting is refused. `running`: call again with the same arguments (or start_job).",
     ].join(" "),
     inputSchema: {
       run: z.enum(RUNS), settings: z.record(z.string(), z.unknown()).optional(), fresh: z.boolean().default(false),
