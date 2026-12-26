@@ -21,6 +21,9 @@ import {
 import { SCAN_DATE_PRESETS, typedNamesScope } from "@/lib/scanScopeDefaults";
 import { GAP_FILL_DEFAULTS, gapFillScreenLabel, gapFillScreenSpec } from "@/lib/gapFillDefaults";
 import { SCANNER_DEFAULTS, SCANNER_PAIR_ALERT, scannerScreenLabel, scannerScreenSpec } from "@/lib/scannerDefaults";
+import {
+  PATTERN_CHANNEL_TYPES, PATTERN_DEFS, PATTERN_DIRECTIONS, PATTERN_DISPLAY_MODES, PATTERN_SCREEN_CONFIG, PATTERN_SCREEN_DEFAULTS, patternNameItem, patternScreenLabel, patternScreenSpec,
+} from "@/lib/patternScreenDefaults";
 import { ATL_CROSS_KINDS, ATL_DEFAULTS, ATL_FREQS, ATL_HORIZONS, ATL_N_MAX, ATL_N_MIN, ATL_SCREEN_DEFAULTS, atlScreenLabel, atlScreenSpec, parseNList } from "@/lib/autoTrendlineDefaults";
 import { FIB_DEFAULTS, FIB_FREQS, FIB_LEVEL_KINDS, fibNameTarget, fibScreenLabel, fibScreenSpec } from "@/lib/fibDefaults";
 import {
@@ -190,6 +193,20 @@ const atlLengthsOf = (s: Row): number[] => (s.sweep ? parseNList(String(s.length
 const scannerPairRule = (s: Row) => ({ minN: s.pair_min_samples as number, minTradeHit: s.pair_min_worked_pct as number, minMovePct: s.pair_min_move_pct as number, top: s.pair_top as number });
 /** Pairs grow with the square of the names: what one call takes. */
 const SCANNER_PAIR_NAMES = 80;
+
+/** The Pattern Screener: the detectors' settings as the page holds them (lib/patternScreenDefaults), with what was
+ *  asked, and a comma list of whole numbers. */
+const PC = PATTERN_SCREEN_CONFIG;
+const numbersOf = (raw: unknown): number[] => String(raw).split(/[,\s]+/).filter(Boolean).map(Number);
+const patternConfigOf = (s: Row, frequency: string) => ({
+  timeframe: frequency, patternsEnabled: s.patterns, patternPivotLookback: s.pivot_lookback, patternMinR2: s.pattern_min_r2, patternSensitivity: s.sensitivity,
+  patternMinTouches: s.pattern_min_touches, patternMinBars: s.pattern_min_bars, patternMaxBars: s.pattern_max_bars, patternLookbackBars: s.pattern_lookback_bars,
+  patternEnabled: Object.fromEntries(PATTERN_DEFS.map((p) => [p.id, !s.pattern_types || (s.pattern_types as string[]).includes(p.id)])),
+  channelsEnabled: s.channels, channelMinR2: s.channel_min_r2, channelMinContainment: s.channel_min_containment, channelMinTouches: s.channel_min_touches,
+  channelStdevMult: s.channel_stdev, channelMaxChannels: s.channel_max, channelLookbacks: numbersOf(s.channel_lookbacks),
+  channelTypes: Object.fromEntries(PATTERN_CHANNEL_TYPES.map((t) => [t.id, s.channel_types ? (s.channel_types as string[]).includes(t.id) : PC.channelTypes[t.id]])),
+  minConfidence: s.min_confidence_pct / 100, maxAgeBars: s.max_age_bars, directionFilter: s.direction,
+});
 
 export const SCREENS: ScreenPage[] = [
   {
@@ -898,6 +915,84 @@ export const SCREENS: ScreenPage[] = [
     }),
     notOffered: "a pair, a set of pairs or a saved list as one series, a metric in place of the price, and the table's own column filters: the page itself runs those",
   },
+  {
+    key: "pattern", kind: "pattern-screener",
+    route: "/pattern-screener", title: "Patterns", preset: "", presetKey: "reit-viz:pattern-screener:presets",
+    // The page's template apply takes the detectors' settings flat and the universe as `scopeDef`: here the
+    // Universe scope pinned to exactly these names (lib/universePin), as a template's saved list is.
+    config: (names, c, s) => ({ ...patternConfigOf(s, c.frequency), scopeDef: { scope: "universe", universePin: { name: "Nightly screen", tickers: names, savedAt: "", mode: "exact" } } }),
+    what: "The Pattern Screener: chart patterns (triangles, wedges, rectangles, head and shoulders, double and triple tops and bottoms, cups, flags, pennants) and price channels on each name's recent bars. A name is listed for its best hit (`display: latest`) or for every hit (`all`) that ended within `max_age_bars` bars with at least `min_confidence_pct` confidence; a pattern that leans up is the long side, one that leans down the short.",
+    defaults: { frequency: PC.timeframe, datePreset: "", firingBars: 0 },
+    noPeriod: "the page has no date range: the detectors read each name's last pattern_lookback_bars bars",
+    settings: z.object({
+      display: z.enum(PATTERN_DISPLAY_MODES).default(PATTERN_SCREEN_DEFAULTS.displayMode as "latest"),
+      min_confidence_pct: z.number().min(0).max(100).default(PC.minConfidence * 100),
+      max_age_bars: z.number().int().min(1).max(500).default(PC.maxAgeBars),
+      direction: z.enum(PATTERN_DIRECTIONS).default(PC.directionFilter as "any"),
+      patterns: z.boolean().default(PC.patternsEnabled),
+      channels: z.boolean().default(PC.channelsEnabled),
+      pattern_types: z.array(z.string()).min(1).max(24).optional(),
+      channel_types: z.array(z.string()).min(1).max(3).optional(),
+      sensitivity: z.number().min(0).max(100).default(PC.patternSensitivity),
+      pivot_lookback: z.number().int().min(2).max(30).default(PC.patternPivotLookback),
+      pattern_min_r2: z.number().min(0).max(1).default(PC.patternMinR2),
+      pattern_min_touches: z.number().int().min(2).max(20).default(PC.patternMinTouches),
+      pattern_min_bars: z.number().int().min(5).max(500).default(PC.patternMinBars),
+      pattern_max_bars: z.number().int().min(10).max(1000).default(PC.patternMaxBars),
+      pattern_lookback_bars: z.number().int().min(50).max(5000).default(PC.patternLookbackBars),
+      channel_min_r2: z.number().min(0).max(1).default(PC.channelMinR2),
+      channel_min_containment: z.number().min(0).max(1).default(PC.channelMinContainment),
+      channel_min_touches: z.number().int().min(2).max(20).default(PC.channelMinTouches),
+      channel_stdev: z.number().min(0.5).max(5).default(PC.channelStdevMult),
+      channel_max: z.number().int().min(1).max(20).default(PC.channelMaxChannels),
+      channel_lookbacks: z.string().min(1).max(80).default(PC.channelLookbacks.join(",")),
+    }).strict(),
+    doc: {
+      display: "latest (each name's best hit) or all (every hit)",
+      min_confidence_pct: "the least confidence a hit needs, in percent",
+      max_age_bars: "a hit that ended longer ago than this many bars isn't listed",
+      direction: "any, or only hits that lean up (bull), down (bear) or neither (neutral)",
+      patterns: "detect chart patterns",
+      channels: "detect price channels",
+      pattern_types: `the patterns to detect, by id; every one unless given: ${PATTERN_DEFS.map((p) => p.id).join(", ")}`,
+      channel_types: `the channels to detect, by id (${PATTERN_CHANNEL_TYPES.map((t) => t.id).join(", ")}); regression and parallel unless given`,
+      sensitivity: "0 to 100: how readily a pattern is called (Charts' pattern panel's scale)",
+      pivot_lookback: "bars each side of a swing point a pattern is built from",
+      pattern_min_r2: "how well a pattern's lines have to fit its swing points",
+      pattern_min_touches: "the fewest touches of a pattern's lines",
+      pattern_min_bars: "the shortest pattern, in bars",
+      pattern_max_bars: "the longest pattern, in bars",
+      pattern_lookback_bars: "how many of a name's last bars the pattern detector reads",
+      channel_min_r2: "how well a channel's centre line has to fit",
+      channel_min_containment: "the share of bars a channel has to hold inside it",
+      channel_min_touches: "the fewest touches of a channel's edges",
+      channel_stdev: "a regression channel's half-width, in standard deviations",
+      channel_max: "the most channels kept for a name",
+      channel_lookbacks: "the windows channels are fitted on, in bars, as a comma list",
+    },
+    classified: false,
+    refuse: (s) => {
+      const badP = (s.pattern_types as string[] | undefined)?.find((x) => !PATTERN_DEFS.some((p) => p.id === x));
+      if (badP) return `pattern_types: no pattern "${badP}" (${PATTERN_DEFS.map((p) => p.id).join(", ")})`;
+      const badC = (s.channel_types as string[] | undefined)?.find((x) => !PATTERN_CHANNEL_TYPES.some((t) => t.id === x));
+      if (badC) return `channel_types: no channel "${badC}" (${PATTERN_CHANNEL_TYPES.map((t) => t.id).join(", ")})`;
+      const lb = numbersOf(s.channel_lookbacks);
+      if (!lb.length || lb.some((n) => !Number.isInteger(n) || n < 20 || n > 5000)) return "channel_lookbacks: whole numbers of bars from 20 to 5000, as a comma list";
+      if (s.pattern_min_bars >= s.pattern_max_bars) return "pattern_min_bars has to be under pattern_max_bars";
+      return s.patterns || s.channels ? undefined : "neither detector is on: one of patterns, channels has to be true";
+    },
+    label: (_s, _c, names) => patternScreenLabel("universe", Array.from({ length: names }, () => ({ label: "" }))),
+    noFired: "its window is the scan's own: settings.max_age_bars",
+    says: true,
+    // pages/PatternScreener.tsx "Alert me" getSpec (lib/patternScreenDefaults patternScreenSpec): the names as the
+    // page's Universe scope lists them, the detectors' settings and the table's mode.
+    spec: (c, s, tickers) => patternScreenSpec(tickers.map((t) => patternNameItem(t.ticker, t.ticker)), patternConfigOf(s, c.frequency), s.display),
+    asked: (s) => ({
+      display: s.display, min_confidence_pct: s.min_confidence_pct, max_age_bars: s.max_age_bars, direction: s.direction, patterns: s.patterns, channels: s.channels,
+      ...(s.pattern_types ? { pattern_types: s.pattern_types } : {}), ...(s.channel_types ? { channel_types: s.channel_types } : {}), sensitivity: s.sensitivity,
+    }),
+    notOffered: "one name, a pair, a set of pairs or a saved list as one series (the page's other scopes), the as-of replay and the table's column filters: the page itself runs those. A saved screen's page reopens with these settings on these names, in its \"latest per ticker\" view",
+  },
 ];
 
 export const SCREEN_KEYS = SCREENS.map((p) => p.key) as [string, ...string[]];
@@ -994,7 +1089,7 @@ export function researchScreenTool(k: Kit): void {
     inputSchema: {
       page: z.enum(SCREEN_KEYS), tickers: z.array(z.string()).max(3000).optional(), list: z.string().max(120).optional(),
       frequency: z.enum(FREQUENCIES).optional(), period: z.string().min(2).max(8).optional(),
-      settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string()).max(12)])).optional(),
+      settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string()).max(24)])).optional(),
       fired: z.enum(["recent", "latest_bar"]).optional(), within_bars: z.number().int().min(0).max(252).optional(),
       fresh: z.boolean().default(false), side: z.enum(["long", "short"]).optional(), limit: z.number().int().min(1).max(1000).default(200),
     },
@@ -1036,7 +1131,7 @@ export function researchScreenSaveTool(k: Kit): void {
     inputSchema: {
       page: z.enum(SCREEN_KEYS), tickers: z.array(z.string()).max(3000).optional(), list: z.string().max(120).optional(),
       frequency: z.enum(FREQUENCIES).optional(), period: z.string().min(2).max(8).optional(),
-      settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string()).max(12)])).optional(),
+      settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string()).max(24)])).optional(),
       fired: z.enum(["recent", "latest_bar"]).optional(), within_bars: z.number().int().min(0).max(252).optional(),
       name: z.string().min(1).max(120).optional(), every_run: z.boolean().default(false),
     },

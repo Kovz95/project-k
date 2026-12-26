@@ -498,8 +498,9 @@ They are the connector's (`mcp-connector.md`) and they are why the numbers can b
    pages with an Optimize run through `research_optimize` (the table in §4 says what each run leaves for B5).
 5. **B4 and A3** together, page by page: Screen, and saving it as a nightly screen. Under way: `research_screen`
    and `save_research_screen` take RSI Regime, Oscillators, Slow Stochastic, ROC, TVA, HARSI, Momentum, Z-Score, Combo,
-   Dual MA, MA Cross, Gap Fill, Fibonacci, MA Slope, the Reversion Scanner and Fractal Trendline. Left: Range, Macro
-   Sensitivity, Pattern, Levels & Trendlines, Universal Hit-Rate, the Stock Screener and the Valuation Screener.
+   Dual MA, MA Cross, Gap Fill, Fibonacci, MA Slope, the Reversion Scanner, Fractal Trendline and the Pattern
+   Screener. Left: Range, Macro Sensitivity, Levels & Trendlines, Universal Hit-Rate, the Stock Screener and the
+   Valuation Screener.
 6. **B3**, Evaluate on the pages `condition_history` can't answer.
 7. **B5**, widening.
 8. **A2 and A4**, the presets and the small saves, each beside the page it belongs to where a step above is
@@ -528,7 +529,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 239: 137 covered, 36 partly, 52 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 239: 139 covered, 34 partly, 52 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 34 covered, 0 partly, 6 to build, 9 off, 0 need none |
 | Server routes | 272: 173 covered, 0 partly, 38 to build, 41 off, 20 need none |
 | Alert section actions | 133: 70 covered, 0 partly, 14 to build, 47 off, 2 need none |
@@ -786,8 +787,8 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **PCA** `/pca` | Optimize | ✅ `research_optimize` |
 |  | Factors, clusters and each name's residual | ☐ B6 |
 | **Pair Optimizer** `/pair-optimizer` | Optimize | ✅ `research_optimize` |
-| **Pattern Screener** `/pattern-screener` | Screen | ◐ `run_screen`; the rest: B4 |
-|  | Its nightly screen (`pattern-screener`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+| **Pattern Screener** `/pattern-screener` | Screen | ✅ `research_screen` |
+|  | Its nightly screen (`pattern-screener`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 | **Levels and Trendlines** `/levels` | Evaluate | ☐ B3 |
 |  | Screen | ◐ `run_screen`; the rest: B4 |
 |  | Its nightly screen (`levels-breakouts`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
