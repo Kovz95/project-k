@@ -465,7 +465,7 @@ test("the client formats times only in lib/timeFormat.ts", () => {
     "workers/pairSetups.worker.ts": "bars cut into New York sessions",
     "lib/universeContext.tsx": "the US trading day",
     "pages/EarningsCalendar.tsx": "the US trading day",
-    "pages/GlobalUniverseExplorer.tsx": "the US trading day",
+    "lib/globalUniverseRows.ts": "the US trading day (Universe › Global's Reported filter, moved out of its page)",
     "pages/eventlab/EarningsFamily.tsx": "the US trading day",
     "pages/eventlab/SigmaFamily.tsx": "the last day a study reads to",
     "lib/sigmaRun.ts": "the last day a study reads to (Sigma Snapshot's rows, moved out of its page)",

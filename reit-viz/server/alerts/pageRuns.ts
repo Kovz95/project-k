@@ -3010,6 +3010,96 @@ const spreadTechnicals: ResearchRun = async (spec) => {
   };
 };
 
+// ── Universe › Global (/global-universe): its rows, as the page lists them (lib/globalUniverseRows): the Global
+// Universe less the alert database's dropped rows and the names hidden there, with the reclassifications, each row's
+// next earnings and last report; the page's level filters, search, pasted tickers, "Reported in the last" and sort;
+// and its Group by's headers (lib/universeGroups). The page's column funnels and tag columns stay the open tab's.
+
+const GU_NUM = ["price", "marketCapMM", "salesMM", "adv", "dollarVolMM", "peFy2"];
+const globalUniverse: ResearchRun = async (spec) => {
+  const [GU, GR, GC, CF, CT, UG, CO, ES, LR, FP, EX, DS, TT, UC] = await Promise.all([
+    import("@/lib/globalUniverse"), import("@/lib/globalUniverseRows"), import("@/lib/globalUniverseChoices"), import("@/lib/classFilterCore"),
+    import("@/lib/classTaxonomy"), import("@/lib/universeGroups"), import("@/lib/classOverrideApply"), import("@/lib/earningsStatus"),
+    import("@/lib/lastReported"), import("@/lib/fundamentalPeriods"), import("@/lib/excludedTickers"), import("@/lib/dataService"),
+    import("@/lib/tickerTags"), import("@/lib/universeColumns"),
+  ]);
+  const D = GC.GLOBAL_DEFAULTS;
+  const levels = CT.ALL_CLASS_KEYS as string[];
+  const f = spec.filters ?? {};
+  if (typeof f !== "object" || Array.isArray(f)) throw new Error(`filters is an object of levels (${levels.join(", ")}) to lists of values`);
+  const badLevel = Object.keys(f).filter((k) => !levels.includes(k));
+  if (badLevel.length) throw new Error(`filters' levels are ${levels.join(", ")}, not ${badLevel.join(", ")}`);
+  for (const [k, v] of Object.entries(f)) if (!Array.isArray(v)) throw new Error(`filters.${k} is a list of values`);
+  const filters = CF.deserializeClassFilters(Object.fromEntries(Object.entries(f as Record<string, unknown[]>).map(([k, v]) => [k, v.map(String)])));
+  const search = spec.search == null ? "" : String(spec.search);
+  const pasted = GR.pastedTickersOf((Array.isArray(spec.tickers) ? spec.tickers : []).map(String).join(" "));
+  const within = spec.reportedWithinDays == null ? null : Number(spec.reportedWithinDays);
+  if (within != null && !GC.REPORTED_WITHIN_DAYS.includes(within)) throw new Error(`reported_within_days is one of ${GC.REPORTED_WITHIN_DAYS.join(", ")} (0 = any report on record)`);
+  const sortKeys = [...levels, ...Object.keys(UC.GLOBAL_COLS)];
+  // A column picked starts A→Z as a header's first click does; the page opens on its own sort.
+  const sortKey = String(spec.sort ?? D.sort.key);
+  const sort = { key: sortKey, dir: (spec.dir ?? (sortKey === D.sort.key ? D.sort.dir : "asc")) as "asc" | "desc" };
+  if (!sortKeys.includes(sort.key)) throw new Error(`sort is one of ${sortKeys.join(", ")}`);
+  if (sort.dir !== "asc" && sort.dir !== "desc") throw new Error("dir is asc or desc");
+  const groupByRaw = spec.groupBy == null ? "none" : String(spec.groupBy);
+  if (groupByRaw !== "none" && !levels.includes(groupByRaw)) throw new Error(`group_by is none or one of ${levels.join(", ")}`);
+  const nested = spec.nested == null ? true : !!spec.nested;
+  const limit = spec.limit == null ? 50 : Number(spec.limit);
+  if (!Number.isInteger(limit) || limit < 0) throw new Error("limit is a whole number of rows, 0 or more");
+
+  // The page's data, settled: the workbook (its reclassifications' first load), the tags, the Global rows, the hidden
+  // names, and the three report sources.
+  const rawWorkbook = (await DS.getTickersRaw().catch(() => [])) as unknown as { ticker: string }[];
+  await DS.getTickers();
+  await TT.hydrateTags(true);
+  const [effective, excluded, calendar, lastRep, fundPeriods] = await Promise.all([
+    GU.loadEffectiveGlobalRecords(), EX.loadExcludedTickers("global"), ES.loadCalendar(), LR.loadLastReported(), FP.loadFundamentalPeriods().catch(() => null),
+  ]);
+  if (!effective.length) throw new Error("the Global Universe can't be read: no rows");
+  const { records, hidden } = GU.splitHidden(effective, excluded);
+  const tax = GR.globalTaxonomyOf(records);
+  const index = ES.earningsIndex(calendar);
+  const rows = GR.withReportCols(records, (t) => ES.statusIn(index, t), fundPeriods, lastRep, CO.workbookKeyIndex(rawWorkbook));
+  const pre = CF.applyClassFilters(rows, filters, search, pasted);
+  const cutoff = GR.reportedCutoffOf(within ?? D.reportedWithinDays);
+  const reported = within == null ? null : pre.filter((r) => GR.passesReported(r, cutoff)).length;
+  const base = within == null ? pre : pre.filter((r) => GR.passesReported(r, cutoff));
+  const sorted = GR.sortGlobalRows(base, sort);
+  const shown = tax.keys as string[];
+  const rowOf = (r: any) => ({
+    ticker: r.ticker, name: r.name ?? null, nation: r.nation ?? null, exchange: r.exchange ?? null,
+    ...Object.fromEntries(shown.map((k) => [k, r[k] ?? null])),
+    ...Object.fromEntries(GU_NUM.map((k) => [k, six(r[k])])),
+    next_earnings: r.nextEarnings, earn_days: r.earnDays, earn_time: r.earnTime || null, earn_status: r.earnStatus || null,
+    reported: r.reported || null, reported_date: r.reportedDate || null,
+  });
+  const groupBy = UG.visibleGroupBy(groupByRaw, tax);
+  const gLevels = UG.classGroupLevels(groupBy, nested, tax);
+  const SUMMED = ["marketCapMM", "salesMM", "dollarVolMM"];
+  const tree = gLevels.length ? UG.buildClassGroups(sorted, gLevels, {
+    sums: Object.fromEntries(SUMMED.map((k) => [k, (r: any) => r[k] as number | null])),
+    order: SUMMED.includes(sort.key) ? { sum: sort.key, dir: sort.dir } : undefined,
+  }) : null;
+  const groups: Record<string, unknown>[] = [];
+  const walk = (nodes: import("@/lib/universeGroups").GroupNode<any>[], depth: number) => {
+    for (const n of nodes) {
+      groups.push({ depth, levels: n.levels, values: n.values, count: n.count, ...Object.fromEntries(SUMMED.map((k) => [k, { total: six(n.sums[k].total), known: n.sums[k].known }])) });
+      walk(n.children, depth + 1);
+    }
+  };
+  if (tree) walk(tree, 0);
+  const GROUPS_MAX = 1000;
+  return {
+    settings: { filters: CF.serializeClassFilters(filters), search, tickers: [...pasted], reported_within_days: within, sort, group_by: groupBy, nested, limit },
+    levels: shown, listed: records.length, hidden: hidden.length, matched: sorted.length,
+    ...(reported != null ? { reported_in_window: reported, from_day: cutoff || null } : {}),
+    earnings_calendar: calendar.length > 0, last_reports: lastRep ? { names: lastRep.byTicker.size, stale: lastRep.stale } : null,
+    rows: sorted.slice(0, limit).map(rowOf), ...(sorted.length > limit ? { more_rows: sorted.length - limit } : {}),
+    ...(tree ? { groups: groups.slice(0, GROUPS_MAX), ...(groups.length > GROUPS_MAX ? { more_groups: groups.length - GROUPS_MAX } : {}) } : {}),
+    note: "Universe › Global's table: the listings the alert database keeps, less the names hidden on the page, with your reclassifications. Mkt Cap, Sales and $ ADV in $ millions and Price in US dollars, from the snapshot (not live); Next earnings from FMP's calendar, Reported from FMP's actuals (the upload's last print where FMP has none). A level filter keeps a row with any of its values; levels, search and the Reported filter all apply, and pasted tickers are added back.",
+  };
+};
+
 export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-pair-rank": pairRank,
   "research-pair-rank-validate": pairRankValidate,
@@ -3045,4 +3135,5 @@ export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-ratings-verdict": ratingsVerdict,
   "research-spread-technicals": spreadTechnicals,
   "research-si-verdict": siVerdict,
+  "research-global-universe": globalUniverse,
 };

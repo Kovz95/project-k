@@ -22,7 +22,7 @@ import { useLastReported, lastReportedFor, reportedCell, shortDay } from "@/lib/
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { basketSymbolOf } from "@/lib/basketMembers";
 import { displaySymbolOf } from "@shared/priceSymbol";
-import { computeClassTaxonomy, ALL_CLASS_KEYS } from "@/lib/classTaxonomy";
+import { ALL_CLASS_KEYS } from "@/lib/classTaxonomy";
 import { useQuery } from "@tanstack/react-query";
 import { getTickers } from "@/lib/dataService";
 import { Hinted } from "@/components/Hinted";
@@ -40,6 +40,8 @@ import { overrideKeyFor, overrideFor, overrideBaseFor, workbookKeyIndex, workboo
 import { AddTagColumnButton, TagCell, TagColumnLabel, TagColumnMenu, TagValueDatalists } from "@/components/TagColumns";
 import { isTagKey, tagColumnIdOf, tagFilterKey, tagValueOf, useTagColumns, useTagVersion } from "@/lib/tickerTags";
 import { useValuationAsOf } from "@/lib/valuationAsOf";
+import { GLOBAL_DEFAULTS, REPORTED_WITHIN_DAYS } from "@/lib/globalUniverseChoices";
+import { globalTaxonomyOf, passesReported as passesReportedOn, pastedTickersOf, reportedCutoffOf, sortGlobalRows, withReportCols } from "@/lib/globalUniverseRows";
 
 // Classification cell colours, broad → narrow (by position among the visible levels).
 const CLASS_CELL_CLASS = ["text-cyan-400 max-w-[140px]", "text-cyan-300 max-w-[160px]", "text-cyan-200 max-w-[180px]",
@@ -110,14 +112,6 @@ function fmtMM(val: number | null | undefined): string {
 /** A group header's total ($ millions): trillions read as "42.69T", not "42694.56B". */
 function fmtTotalMM(val: number): string {
   return Math.abs(val) >= 1e6 ? (val / 1e6).toFixed(2) + "T" : fmtMM(val);
-}
-
-function compareValues(a: any, b: any): number {
-  if (a == null && b == null) return 0;
-  if (a == null) return 1;
-  if (b == null) return -1;
-  if (typeof a === "number" && typeof b === "number") return a - b;
-  return String(a).localeCompare(String(b));
 }
 
 /** Columns a group header totals (docs/universe-group-by-plan.md §12). */
@@ -238,11 +232,7 @@ export default function GlobalUniverseExplorer() {
   );
   // Levels this dataset actually distinguishes: Bloomberg BICS has four (its
   // Economy = Sector and Sub-Sector = Industry Group columns repeat), FactSet six.
-  const classTax = useMemo(() => {
-    const t0 = computeClassTaxonomy(records as any[]);
-    const bics = (records as any[]).length > 0 && !t0.isVisible("economy") && !t0.isVisible("subsector");
-    return bics ? computeClassTaxonomy((records as any[]).map((r) => ({ ...r, classSource: "bloomberg-bics" }))) : t0;
-  }, [records]);
+  const classTax = useMemo(() => globalTaxonomyOf(records as any[]), [records]);
   // The levels' names as the table's headers write them (BICS mode → Bloomberg spellings).
   const levelLabel = useCallback((k: string) => (classTax.isBics ? classTax.label(k) : LABELS[k] ?? k), [classTax]);
   // Group by a classification level (docs/universe-group-by-plan.md §12).
@@ -266,15 +256,12 @@ export default function GlobalUniverseExplorer() {
   const [classFilters, setClassFilters] = useState<ClassFilters>(() => emptyClassFilters());
   const [search, setSearch] = useState("");
   const [pastedTickers, setPastedTickers] = useState("");
-  const [sort, setSort] = useState<{ key: string; dir: "asc" | "desc" }>({
-    key: "marketCapMM",
-    dir: "desc",
-  });
+  const [sort, setSort] = useState<{ key: string; dir: "asc" | "desc" }>({ ...GLOBAL_DEFAULTS.sort });
   const [page, setPage] = useState(0);
   // "Reported only" (same control as Universe › Workbook, local to this page):
   // keep names whose latest report falls in the last N days (0 = any report on record).
-  const [reportedOnly, setReportedOnly] = useState(false);
-  const [reportedWithinDays, setReportedWithinDays] = useState(14);
+  const [reportedOnly, setReportedOnly] = useState(GLOBAL_DEFAULTS.reportedOnly);
+  const [reportedWithinDays, setReportedWithinDays] = useState(GLOBAL_DEFAULTS.reportedWithinDays);
   // Custom tag columns (docs/custom-tags-plan.md): shared with Universe › Workbook.
   const tagColumns = useTagColumns();
   const tagVersion = useTagVersion();
@@ -319,14 +306,7 @@ export default function GlobalUniverseExplorer() {
   }, [cf.setAll, setGroupBy, setGroupNested]);
   useWorkspaceTab("global-universe", serializeGlobalUniverse, restoreGlobalUniverse);
 
-  const pastedTickerSet = useMemo(() => {
-    const set = new Set<string>();
-    for (const tok of pastedTickers.split(/[\s,;]+/)) {
-      const t = tok.trim().toUpperCase();
-      if (t) set.add(t);
-    }
-    return set;
-  }, [pastedTickers]);
+  const pastedTickerSet = useMemo(() => pastedTickersOf(pastedTickers), [pastedTickers]);
 
   // Next earnings date (FMP forward calendar) + days-until, per row, plus
   // FMP's `confirmed` flag (company-confirmed vs FMP's projected date).
@@ -336,23 +316,7 @@ export default function GlobalUniverseExplorer() {
   const fundPeriods = useFundamentalPeriods();
   const lastRep = useLastReported();
   const recordsWithEarnings = useMemo(
-    () =>
-      (records as any[]).map((r) => {
-        const st = earnings.statusFor(String(r.ticker ?? ""));
-        const earnStatus = st ? (st.confirmed === true ? "Confirmed" : st.confirmed === false ? "Projected" : "") : "";
-        const wbT = overrideKeyFor(r, wbIndex).workbookTicker;
-        let lp = null as ReturnType<typeof latestPrint>;
-        if (fundPeriods && Object.keys(fundPeriods).length) {
-          for (const k of [wbT, r.ticker, r.fdsTicker]) {
-            if (k && (lp = latestPrint(fundPeriods, String(k)))) break;
-          }
-        }
-        const c = reportedCell(lastReportedFor(lastRep, wbT, r.ticker, r.fdsTicker), lp);
-        const rep = { reported: c.label, reportedDate: c.date, reportedTitle: c.title, reportedUploadBehind: c.uploadBehind };
-        return st
-          ? { ...r, nextEarnings: st.date, earnDays: st.days, earnTime: st.time, earnStatus, ...rep }
-          : { ...r, nextEarnings: null, earnDays: null, earnTime: "", earnStatus, ...rep };
-      }),
+    () => withReportCols(records as any[], earnings.statusFor, fundPeriods, lastRep, wbIndex),
     [records, earnings, fundPeriods, lastRep, wbIndex],
   );
 
@@ -362,14 +326,8 @@ export default function GlobalUniverseExplorer() {
     return applyClassFilters(recordsWithEarnings, classFilters, search, pastedTickerSet) as GlobalRecord[];
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recordsWithEarnings, loading, error, classFilters, search, pastedTickerSet, tagVersion]);
-  const reportedCutoff = useMemo(() => {
-    if (!reportedWithinDays) return "";
-    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
-    const d = new Date(`${today}T12:00:00Z`);
-    d.setUTCDate(d.getUTCDate() - reportedWithinDays);
-    return d.toISOString().slice(0, 10);
-  }, [reportedWithinDays]);
-  const passesReported = useCallback((r: any) => !!r.reportedDate && r.reportedDate >= reportedCutoff, [reportedCutoff]);
+  const reportedCutoff = useMemo(() => reportedCutoffOf(reportedWithinDays), [reportedWithinDays]);
+  const passesReported = useCallback((r: any) => passesReportedOn(r, reportedCutoff), [reportedCutoff]);
   const reportedCount = useMemo(() => (lastRep ? preReportedRows.filter(passesReported).length : null), [lastRep, preReportedRows, passesReported]);
   // (Until the report dates load the filter waits rather than showing a wrong subset.)
   const baseRows = useMemo(
@@ -378,25 +336,9 @@ export default function GlobalUniverseExplorer() {
   );
   const filteredRows = useMemo(() => cf.apply(baseRows), [cf.apply, baseRows]);
 
-  const sortedRows = useMemo(() => {
-    const arr = filteredRows.slice();
-    const dir = sort.dir === "asc" ? 1 : -1;
-    // Nulls sink to the BOTTOM regardless of direction (otherwise a
-    // descending sort floats every "—" row above the real values).
-    // Reported sorts by the print date, not the "2Q26" label.
-    const sk = sort.key === "reported" ? "reportedDate" : sort.key;
-    const tagId = isTagKey(sk) ? tagColumnIdOf(sk) : null;
-    arr.sort((a: any, b: any) => {
-      const av = tagId ? tagValueOf(a, tagId) ?? null : a[sk];
-      const bv = tagId ? tagValueOf(b, tagId) ?? null : b[sk];
-      if (av == null && bv == null) return 0;
-      if (av == null) return 1;
-      if (bv == null) return -1;
-      return compareValues(av, bv) * dir;
-    });
-    return arr;
+  const sortedRows = useMemo(() => sortGlobalRows(filteredRows, sort),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filteredRows, sort, tagVersion]);
+    [filteredRows, sort, tagVersion]);
 
   useEffect(() => {
     setPage(0);
@@ -925,7 +867,7 @@ export default function GlobalUniverseExplorer() {
                   data-testid="global-universe-reported-window"
                   title="Report window"
                 >
-                  {[7, 14, 30, 90, 0].map((d) => <option key={d} value={d}>{d ? `last ${d}d` : "any"}</option>)}
+                  {REPORTED_WITHIN_DAYS.map((d) => <option key={d} value={d}>{d ? `last ${d}d` : "any"}</option>)}
                 </select>
                 ({reportedCount == null ? "…" : reportedCount.toLocaleString()})
               </label>

@@ -197,6 +197,8 @@ const off: Record<string, number[]> = { OFF1: walk(0.0003), OFF2: walk(-0.0002, 
 const READ_POSTS = new Set(["/api/batch-series", "/api/yahoo-prices/bars", "/api/quotes/live", "/api/harsi-setup", "/api/batch-metrics", "/api/batch-trailing"]);
 /** A live quote: the last close moved by a name's own amount; none for MID. */
 const quoteOf = (s: string) => { const c = series[s] ?? off[s]; return c && s !== "MID" ? { symbol: s, last: c[c.length - 1] * (1 + ((s.charCodeAt(1) % 9) - 4) / 100), previousClose: c[c.length - 1], regularMarketTime: "2026-12-24T21:00:00Z", marketState: "CLOSED" } : null; };
+/** A day this many days from today (UTC), for the report columns' dates. */
+const dayFrom = (n: number) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json" } });
 g.fetch = async (u: any, init?: RequestInit) => {
   const url = new URL(String(u), `${BASE}/`);
@@ -277,6 +279,12 @@ g.fetch = async (u: any, init?: RequestInit) => {
   // Price action's calendars: each workbook name's quarterly reports, and the macro prints.
   const eh = /^\/api\/earnings-history\/([A-Z0-9]+)$/.exec(p)?.[1];
   if (eh) return json({ rows: (series[eh] ? axis.filter((_, i) => i % 63 === 30) : []).map((date) => ({ date, time: "bmo", epsActual: 1, epsEstimated: 1, revenueActual: null, revenueEstimated: null })) });
+  // Universe › Global's report columns: FMP's forward calendar (one name ahead, one date already past) and its last reports.
+  if (p === "/api/earnings-calendar") return json([
+    { symbol: "OFF1.DE", date: dayFrom(9), time: "bmo", epsEstimated: 0.42, confirmed: true, tickers: ["OFF1 GR"] },
+    { symbol: "OFF3", date: dayFrom(-3), time: "amc", epsEstimated: 0.1, confirmed: false },
+  ]);
+  if (p === "/api/earnings-last") return json({ updatedAt: 1, stale: false, rows: [{ symbol: "OFF3", date: dayFrom(-3), time: "amc", epsActual: 0.11, epsEstimated: 0.1, revenueActual: null, revenueEstimated: null, tickers: ["OFF3"] }] });
   if (p === "/api/events") return json({ __macro__: { CPI: axis.filter((_, i) => i % 21 === 9) } });
   // Yield Correlation's spread: 600 days of 10y-2y (a slow wave and a drift), 5y-2y empty (no dataset yet).
   if (p === "/api/yc/spread-ta") {
@@ -2804,4 +2812,66 @@ test("research-si-verdict: one name's short-interest states and what followed ea
   assert.match(modal, /loadSiVerdictData\(ticker, metric\)/);
   assert.match(modal, /return siVerdictBacktest\(data, params, barMode\);/);
   assert.doesNotMatch(modal, /const MONTHLY_SI_BT|runSIVerdictBacktest|getMetricSeries|downsampleSeries/);
+});
+
+test("global_universe: Universe › Global's rows with their report columns, its filters, sort and group headers, by the page's own code", async () => {
+  const run = (spec: unknown) => pageRun("research-global-universe", spec);
+  const [MC, FP] = await Promise.all([import("@/lib/metricCatalog"), import("@/lib/fundamentalPeriods")]);
+  try {
+    // As the page opens: the alert database's listings (OFF2 dropped there), the largest first (no sizes: as listed).
+    const all = await run({});
+    assert.deepEqual([all.listed, all.hidden, all.matched, all.rows.map((r: any) => r.ticker)], [2, 0, 2, ["OFF1 GR", "OFF3"]]);
+    assert.deepEqual(all.settings.sort, { key: "marketCapMM", dir: "desc" });
+    const [o1, o3] = all.rows;
+    assert.deepEqual([o1.next_earnings, o1.earn_days, o1.earn_time, o1.earn_status], [dayFrom(9), 9, "bmo", "Confirmed"], "by the internal ticker FMP's symbol was matched to");
+    assert.deepEqual([o3.next_earnings, o3.earn_days, o3.earn_status], [null, null, null], "a calendar date already past is no next report");
+    assert.deepEqual([o3.reported_date, o1.reported_date, o1.reported], [dayFrom(-3), null, null]);
+    assert.ok(all.levels.includes("subindustry") && all.levels.includes("sector"));
+    assert.equal(all.reported_in_window, undefined, "the Reported filter is off");
+
+    // The level filters (any value within a level, every level), the search, the pasted tickers added back.
+    assert.deepEqual((await run({ filters: { subindustry: ["Office"] } })).rows.map((r: any) => r.ticker), ["OFF1 GR", "OFF3"]);
+    assert.deepEqual((await run({ filters: { industry: ["Office REITs"] } })).rows.map((r: any) => r.ticker), ["OFF1 GR"]);
+    assert.deepEqual((await run({ filters: { industry: ["Office REITs"], sector: ["Retail"] } })).matched, 0);
+    assert.deepEqual((await run({ search: "off3" })).rows.map((r: any) => r.ticker), ["OFF3"]);
+    assert.deepEqual((await run({ filters: { industry: ["Office REITs"] }, tickers: ["off3"] })).rows.map((r: any) => r.ticker), ["OFF1 GR", "OFF3"]);
+    // "Reported in the last": OFF3 three days ago; 0 = any report on record.
+    for (const d of [7, 0]) {
+      const r = await run({ reportedWithinDays: d });
+      assert.deepEqual([r.matched, r.reported_in_window, r.rows.map((x: any) => x.ticker)], [1, 1, ["OFF3"]], String(d));
+    }
+    // The sort: a column picked starts A→Z; Reported by its day, blanks last either way.
+    assert.deepEqual((await run({ sort: "ticker" })).rows.map((r: any) => r.ticker), ["OFF1 GR", "OFF3"]);
+    assert.deepEqual((await run({ sort: "ticker", dir: "desc" })).rows.map((r: any) => r.ticker), ["OFF3", "OFF1 GR"]);
+    for (const dir of ["asc", "desc"]) assert.deepEqual((await run({ sort: "reported", dir })).rows.map((r: any) => r.ticker), ["OFF3", "OFF1 GR"], dir);
+    // Group by: one level's headers, blanks ("—") last; nested from the top level down.
+    const flat = await run({ groupBy: "industry", nested: false });
+    assert.deepEqual(flat.groups.map((x: any) => [x.depth, x.values, x.count]), [[0, ["Office REITs"], 1], [0, ["—"], 1]]);
+    assert.deepEqual(flat.groups[0].marketCapMM, { total: 0, known: 0 });
+    const deep = await run({ groupBy: "subindustry" });
+    assert.ok(deep.groups.length >= 2 && deep.groups.every((x: any) => x.count >= 1));
+    assert.equal(deep.groups.filter((x: any) => x.depth === 0).reduce((n: number, x: any) => n + x.count, 0), 2);
+    // limit
+    const one = await run({ limit: 1 });
+    assert.deepEqual([one.rows.length, one.more_rows], [1, 1]);
+    // Refusals.
+    await assert.rejects(run({ filters: { nation: ["DE"] } }), /filters' levels are economy, sector/);
+    await assert.rejects(run({ filters: { sector: "REIT" } }), /filters.sector is a list of values/);
+    await assert.rejects(run({ sort: "nope" }), /sort is one of economy/);
+    await assert.rejects(run({ sort: "ticker", dir: "up" }), /dir is asc or desc/);
+    await assert.rejects(run({ reportedWithinDays: 5 }), /reported_within_days is one of 7, 14, 30, 90, 0/);
+    await assert.rejects(run({ groupBy: "nation" }), /group_by is none or one of economy/);
+    await assert.rejects(run({ limit: -1 }), /limit is a whole number/);
+  } finally {
+    MC.clearMetricCatalog(); FP.clearFundamentalPeriodCache();
+  }
+
+  // The page calls the modules its code moved into, and no longer writes it.
+  const pageSrc = fs.readFileSync("client/src/pages/GlobalUniverseExplorer.tsx", "utf8");
+  assert.match(pageSrc, /from "@\/lib\/globalUniverseRows"/);
+  assert.match(pageSrc, /withReportCols\(records as any\[\], earnings\.statusFor, fundPeriods, lastRep, wbIndex\)/);
+  assert.match(pageSrc, /sortGlobalRows\(filteredRows, sort\)/);
+  assert.doesNotMatch(pageSrc, /function compareValues|DateTimeFormat|computeClassTaxonomy|\[7, 14, 30, 90, 0\]/);
+  assert.match(fs.readFileSync("client/src/lib/earningsNow.tsx", "utf8"), /useMemo\(\(\) => earningsIndex\(rows\), \[rows\]\)/);
+  assert.match(fs.readFileSync("client/src/lib/useClassGroupBy.ts", "utf8"), /classGroupLevels\(groupBy, groupNested, tax\)/);
 });

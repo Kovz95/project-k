@@ -593,6 +593,11 @@ In-App Channels' rules on `alert_inbox`, the queue on `alert_monitoring`, the Pr
     the page opens the same kernel as Ratings' (17), on short interest: one more run on `run_page`, `si_verdict`, with
     the page's source switch (the workbook's or FINRA's). The modal's monthly preset and run moved as they stood into
     `lib/siVerdict.ts`, its loading into `lib/siVerdictLoad.ts`. The page's nightly screen is not part of it (A3).
+21. **The Global Universe's own rows** (2026-12-26): the page builds its table in the browser (the rows, each one's next
+    earnings and last report, its filters and sort), so they are one more run on `run_page`, `global_universe`, with the
+    page's level filters, search, pasted tickers, Reported filter, sort and Group by headers. The page's code moved as
+    it stood into `lib/globalUniverseRows.ts`, `lib/globalUniverseChoices.ts`, `lib/earningsStatus.ts` and
+    `lib/universeGroups.ts`. Its column funnels and tag columns stay the page's.
 
 ## 5. Rules that stay
 
@@ -645,7 +650,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 243: 181 covered, 19 partly, 29 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 243: 182 covered, 18 partly, 29 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 34 covered, 0 partly, 6 to build, 9 off, 0 need none |
 | Server routes | 272: 178 covered, 0 partly, 33 to build, 41 off, 20 need none |
 | Alert section actions | 133: 70 covered, 0 partly, 14 to build, 47 off, 2 need none |
@@ -688,7 +693,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Sort, filter, columns, export | view only |
 | **Universe › Global** `/global-universe` | The alert database's listings by exchange, country and sector | ✅ `listings`, `search_symbols` |
 |  | Tag or hide a listing | ✅ `set_tag`, `exclude_names` |
-|  | The Global Universe's own rows (FactSet classification, last earnings) | ◐ `api_get`; the rest: C |
+|  | The Global Universe's own rows (FactSet classification, size, next earnings, last report), with the page's level filters, search, Reported filter, sort and Group by headers | ✅ `run_page`, `page_runs` |
 |  | Sort, filter, columns, export | view only |
 | **Universe › Baskets** `/baskets` | Your saved lists and the Book's sides | ✅ `saved_lists`, `book` |
 |  | Make, change, rename or delete a list | ✅ `save_list`, `edit_list`, `delete_list` |

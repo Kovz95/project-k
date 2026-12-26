@@ -42,7 +42,7 @@
   { "group": "Universe", "page": "Universe › Global", "at": ["/global-universe"], "does": [
     {"what": "The alert database's listings by exchange, country and sector", "is": "tool", "tools": ["listings", "search_symbols"]},
     {"what": "Tag or hide a listing", "is": "tool", "tools": ["set_tag", "exclude_names"]},
-    {"what": "The Global Universe's own rows (FactSet classification, last earnings)", "is": "part", "tools": ["api_get"], "step": "C"},
+    {"what": "The Global Universe's own rows (FactSet classification, size, next earnings, last report), with the page's level filters, search, Reported filter, sort and Group by headers", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"what": "Sort, filter, columns, export", "is": "view"}
   ] },
   { "group": "Universe", "page": "Universe › Baskets", "at": ["/baskets"], "does": [
@@ -632,7 +632,7 @@
   "GET /api/dividend-history/:symbol": {"is": "tool", "tools": ["dividends"]},
   "GET /api/earnings-calendar": {"is": "tool", "tools": ["earnings_calendar"]},
   "GET /api/earnings-history/:symbol": {"is": "tool", "tools": ["earnings_history"]},
-  "GET /api/earnings-last": {"is": "raw"},
+  "GET /api/earnings-last": {"is": "same", "tools": ["run_page"]},
   "GET /api/events": {"is": "raw"},
   "GET /api/events/:symbol": {"is": "raw"},
   "GET /api/excluded-tickers/:namespace": {"is": "tool", "tools": ["exclude_names"]},
