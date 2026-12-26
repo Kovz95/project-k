@@ -117,8 +117,8 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `run_screen` | `/api/alerts`, `POST /api/alerts/:id/try`, `POST /api/alerts/try`, `GET /api/alerts/try/:key` | one screen run now by its page's code, everything that passes; saves and posts nothing |
 | `research_pages` | none: `shared/mcpCoverage.json` and `server/mcp/researchTools.ts` | the Research hub's pages, the verbs each has and the tool that runs each; with a page, what its Optimize sweeps and its own settings with their defaults |
 | `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`, `research-harsi`, `research-zscore`, `research-momentum`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI, Z-Score, Momentum): each name's best configurations, what followed their signals (Dual MA: a trade backtest), and where the name stands today |
-| `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs, Similar Setups, the Setups Screener, Sigma Snapshot, Price action, Rank Matrix): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
-| `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
+| `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs, Similar Setups, the Setups Screener, Sigma Snapshot, Price action, Rank Matrix and its Pairs tab): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
+| `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`, `-rank-matrix-pairs`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
 | `alert_history` | `audit-actions.getDashboardStatsFromServer`, `getTriggerCountByDayFromServer`, `getAlertHistory`, `alert-actions.getTopTriggeredAlerts`, `alert-history-actions.getTriggerHistoryByTicker` | the dashboard's counts and fires a day, a stock's fires, an alert's checks |
 | `alert_monitoring` | `scheduler-actions.getSchedulerStatus`, `getExchangeSchedule`, `audit-actions.getPerformanceMetrics`, `getFailedPriceData`, `getAuditLog` | whether the checker ran: the scheduler's state, the checks and their errors, the alerts whose prices failed, each exchange's last run |
@@ -537,6 +537,25 @@ With `viz:write`:
     with the page's warning about many tests.
   - Not in it: the course, chart and snapshot columns, the column correlations, and the Pairs tab.
   - Tests: `page-runs` (the real engine) and `mcp.test.ts`.
+- **`rank_matrix_pairs`** (2026-12-26) is Rank Matrix's Pairs tab: every pair of the group (two of one sub-industry,
+  or any two) and the newest saved Pair Book's pairs in it, each pair ranking's call (the Pair Book, Disloc
+  reversion, Seasonal pairs, Relative earnings: the leg it favours and how strongly), the consensus leg, Split,
+  Conflict, and Validate if asked (the consensus and each ranking but the Pair Book, which has no history).
+  - The tab's code (the pairs in scope, the Run on one load of the legs' prices, the filter and order, Validate's
+    extra histories and its test) moved into `client/src/lib/pairMatrixTable.ts` as it stood. Disloc reversion's
+    two batch calls moved out of `workers/dislocRank.worker.ts` into `lib/dislocRank` (`pairsNow`,
+    `pairsHistory`): the worker calls them, and where there are no Web Workers `lib/pairMatrixRun` runs them inline,
+    as Seasonal pairs already did. Run against the old code (the old worker through a stand-in) on 12 runs, 1,536
+    sorts and 48 validations: the same each time.
+  - The group is `matrixNames`'s, as for `rank_matrix`. `book` is `newest` (the tab's start), `none`, or a saved
+    Pair Book's date. At most 20,000 pairs, as on the tab.
+  - The Pair Book is read from the saved Pair Rank snapshots (`loadServerPref`). A server thread never posts a
+    pref's local copy back (`lib/serverPrefs`: `__vizServerThread`, set by `server/alerts/browserStandIns.ts`): its
+    stand-in localStorage lives as long as the thread, and the one-time migration would otherwise post an earlier
+    read's copy back once the server's value is gone (a deleted snapshot saved again by a read). There a value the
+    server no longer has reads as none; the copy is still the answer when the server can't be reached.
+  - Not in it: the Chart says column and sort (the browser's own direction reader) and the CSV.
+  - Tests: `page-runs` (the real engine; the migration guard proved by turning the flag off) and `mcp.test.ts`.
 - **`run_screen`** (2026-12-25) is a read: a try (`server/alerts/tryRun.ts`) runs one adapter in the Nightly
   Screens' own worker and stores nothing: no run row, no hit, no "seen" key, no Inbox card, so a nightly run's
   "new since last time" is what it would have been.

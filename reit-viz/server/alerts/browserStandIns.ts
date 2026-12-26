@@ -15,6 +15,9 @@ export function installBrowserStandIns(base: string): void {
     get length() { return mem.size; },
   };
   const g = globalThis as any;
+  // The client's code reads it to keep no copy of a server pref of its own (lib/serverPrefs.ts): a read here never
+  // posts one back.
+  g.__vizServerThread = true;
   g.localStorage = storage;
   g.sessionStorage = storage;
   g.window = {

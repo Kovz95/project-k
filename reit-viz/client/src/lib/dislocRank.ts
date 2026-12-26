@@ -243,3 +243,27 @@ export function validateDisloc(series: TickerSeries[], cfg: DRValidateCfg, onPro
     pairs: use.length, candidates: rows.reduce((a, r) => a + r.n, 0), ms: Date.now() - t0,
   };
 }
+
+// ── The worker's batch calls (workers/dislocRank.worker.ts), here so that a thread without Web Workers (a server job
+// running Rank Matrix's Pairs tab) runs the same code. Moved out of the worker as they stood.
+export interface DRHistoryCall { asOf: string; z: number | null; long: string; short: string; n: number; expected: number | null }
+
+/** Each pair's reading now ("rank"): null where a leg has no series. */
+export function pairsNow(series: TickerSeries[], pairs: Array<[string, string]>, cfg: DRCfg, post: (done: number, total: number) => void): Array<DRPairNow | null> {
+  const by = new Map(series.map((s) => [s.ticker.toUpperCase(), s]));
+  return pairs.map(([a, b], i) => {
+    const A = by.get(a.toUpperCase()), B = by.get(b.toUpperCase());
+    if (i % 50 === 0) post(i, pairs.length);
+    return A && B ? pairNow(A, B, cfg) : null;
+  });
+}
+
+/** Rank Matrix Validate ("history"): each pair's call at each month-end, point-in-time. */
+export function pairsHistory(series: TickerSeries[], pairs: Array<[string, string]>, asOfs: string[], cfg: DRCfg, post: (done: number, total: number) => void): Array<Array<DRHistoryCall | null> | null> {
+  const by = new Map(series.map((s) => [s.ticker.toUpperCase(), s]));
+  return pairs.map(([a, b], i) => {
+    const A = by.get(a.toUpperCase()), B = by.get(b.toUpperCase());
+    if (i % 25 === 0) post(i, pairs.length);
+    return A && B ? pairHistory(A, B, asOfs, cfg).map((p) => (p && p.stretched ? { asOf: p.asOf, z: p.z, long: p.long, short: p.short, n: p.stats.n, expected: p.stats.expected } : null)) : null;
+  });
+}

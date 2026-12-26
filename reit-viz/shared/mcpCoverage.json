@@ -87,7 +87,7 @@
   ] },
   { "group": "Ranks", "page": "Rank Matrix", "at": ["/rank-matrix"], "does": [
     {"what": "Every rank of a group side by side, and where they disagree, with the page's Validate", "is": "tool", "tools": ["run_page", "page_runs"]},
-    {"what": "The Pairs tab: the pair rankings side by side", "is": "todo", "step": "B6"},
+    {"what": "The Pairs tab: the pair rankings side by side, with the tab's Validate", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"what": "Save a snapshot", "is": "todo", "step": "A4"}
   ] },
   { "group": "Book", "page": "Long/Short Book", "at": ["/book"], "does": [

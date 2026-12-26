@@ -221,7 +221,12 @@ the two; Similar Setups and the Setups Screener, one search on two pages, in one
    analogs history Validate reads runs its worker's kernel inline where there are no Web Workers, as the other columns
    did (run against the old code on 4 runs, 3,888 sorts and 16 validations: the same answer each time). Not in it:
    the course, chart and snapshot columns (other loaders, and a snapshot is saved), the column correlations, and the
-   Pairs tab, next in a PR of its own.
+   Pairs tab, next in a PR of its own. **The Pairs tab** (run `rank_matrix_pairs`, built 2026-12-26): the tab's pairs
+   (one sub-industry or any two, and the newest saved Pair Book's), its Run, consensus, Split, Conflict, order and
+   Validate, moved into `client/src/lib/pairMatrixTable.ts` as it stood. Disloc reversion's two batch calls moved
+   out of its worker into `lib/dislocRank` (`pairsNow`, `pairsHistory`), which the worker calls and a thread without
+   Web Workers runs inline. A server thread no longer posts a pref's local copy back (`lib/serverPrefs`, flag
+   `__vizServerThread`). Run against the old code on 12 runs, 1,536 sorts and 48 validations: the same each time.
 7. PCA.
 
 ### C. Read what is still unread
@@ -279,7 +284,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 236: 79 covered, 69 partly, 74 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 236: 80 covered, 69 partly, 73 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
 | Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
 | Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
@@ -358,7 +363,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Change or delete a Setups log | ☐ A4 |
 |  | Its nightly screen (`pair-rank`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 | **Rank Matrix** `/rank-matrix` | Every rank of a group side by side, and where they disagree, with the page's Validate | ✅ `run_page`, `page_runs` |
-|  | The Pairs tab: the pair rankings side by side | ☐ B6 |
+|  | The Pairs tab: the pair rankings side by side, with the tab's Validate | ✅ `run_page`, `page_runs` |
 |  | Save a snapshot | ☐ A4 |
 
 ### Book

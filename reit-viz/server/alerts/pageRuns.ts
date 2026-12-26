@@ -927,6 +927,85 @@ const rankMatrix: ResearchRun = async (spec) => {
   return out;
 };
 
+// ── Rank Matrix's Pairs tab: the pair rankings side by side (the Pair Book, Disloc reversion, Seasonal pairs and
+// Relative earnings), one call per pair, the consensus, Split and Conflict, in the tab's order, and its Validate if
+// asked. The tab's own code: lib/pairMatrixTable over lib/pairMatrixRun.
+const rankMatrixPairs: ResearchRun = async (spec) => {
+  const [T, R, PM] = await Promise.all([import("@/lib/pairMatrixTable"), import("@/lib/pairMatrixRun"), import("@/lib/pairMatrix")]);
+  const peers = String(spec.peers ?? "subindustry");
+  if (peers !== "subindustry" && peers !== "any") throw new Error(`peers is subindustry or any`);
+  const minHave = Number(spec.minHave ?? 2);
+  if (![1, 2, 3, 4].includes(minHave)) throw new Error(`min_have is 1, 2, 3 or 4 (the tab's choices)`);
+  const keys = PM.PM_COLUMNS.map((c) => c.k);
+  const SORTS = ["consensus", "split", "pair", ...keys];
+  const sortK = String(spec.sort ?? "consensus");
+  if (!SORTS.includes(sortK)) throw new Error(`sort is one of ${SORTS.join(", ")}`);
+  if (spec.dir != null && spec.dir !== "asc" && spec.dir !== "desc") throw new Error(`dir is asc or desc`);
+  const dir = spec.dir === "asc" ? 1 : -1;
+  const book = String(spec.book ?? "newest");
+  if (book !== "newest" && book !== "none" && !/^\d{4}-\d{2}-\d{2}$/.test(book)) throw new Error(`book is newest, none or a saved Pair Book's date (YYYY-MM-DD)`);
+
+  const asked: string[] = [...new Set<string>([...(Array.isArray(spec.tickers) ? spec.tickers : []), ...(Array.isArray(spec.list?.tickers) ? spec.list.tickers : [])].map(upper).filter(Boolean))];
+  const names = await matrixNames(asked);
+  // The Pair Book: the tab offers the saved Pair Rank snapshots that carry one, newest first, and starts on the newest.
+  const snaps = book === "none" ? [] : await R.listBookSnaps();
+  const snap = book === "none" ? null : book === "newest" ? snaps[0] ?? null : snaps.find((x) => x.date === book) ?? null;
+  if (book !== "none" && book !== "newest" && !snap) throw new Error(`no saved Pair Book of ${book}: ${snaps.length ? `the saved ones are of ${[...new Set(snaps.map((x) => x.date))].slice(0, 12).join(", ")}` : "none is saved (run Pair Rank and save a snapshot)"}`);
+  const pairs = T.matrixPairs(names, peers as import("@/lib/pairMatrixTable").PairPeers, snap);
+  if (!pairs.length) throw new Error(`no pairs in these ${names.length} names${peers === "subindustry" ? ": with peers subindustry a pair is two names of one sub-industry (peers any pairs every two)" : ""}`);
+  if (pairs.length > T.PAIR_MAX) throw new Error(`${pairs.length} pairs: the tab ranks at most ${T.PAIR_MAX} (ask for fewer names, or peers subindustry)`);
+
+  const cols: Partial<Record<import("@/lib/pairMatrix").PMColKey, import("@/lib/pairMatrix").PMColumn>> = {};
+  const failed: Partial<Record<string, string>> = {};
+  let px: Map<string, import("@/lib/rankMatrixRun").RMOhlc> = new Map(), legs = 0;
+  await T.runPairColumns(names, pairs, snap, {
+    prog: () => {}, isCancelled: () => false, book: (c) => { cols.book = c; }, done: (k, c) => { cols[k] = c; },
+    failed: (k, e) => { failed[k] = String((e as Error)?.message ?? e); }, prices: (p, n) => { px = p; legs = n; },
+  });
+  const rows = T.pairRows(cols);
+  const shown = T.shownPairRows(rows, { minHave, onlyConflict: !!spec.onlyConflict, sort: { k: sortK as import("@/lib/pairMatrixTable").PairSortKey, dir } });
+  const top = Math.max(1, Math.min(2000, Number(spec.top ?? 100)));
+  const one = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : +v.toFixed(1));
+  const out: Record<string, unknown> = {
+    names: names.length, peers, pairs: pairs.length, legs, with_prices: px.size, settings: "each ranking's defaults",
+    pair_book: snap ? { date: snap.date, ...(snap.presetLabel ? { preset: snap.presetLabel } : {}), legs: snap.legs } : book === "none" ? "left out" : "none saved",
+    columns: PM.PM_COLUMNS.map((d) => {
+      const c = cols[d.k];
+      return {
+        column: d.k, name: d.label, reads: d.reads,
+        ...(c ? { calls: c.calls.size, ...(c.t != null ? { validate_t: six(c.t) } : {}), ...(c.tNote ? { t_note: c.tNote } : {}), ...(c.note ? { note: c.note } : {}) } : { error: failed[d.k] ?? "returned nothing" }),
+      };
+    }),
+    with_calls: rows.length, conflicts: rows.filter((r) => r.conflict).length,
+    sort: { by: sortK, dir: dir === 1 ? "asc" : "desc" }, min_have: minHave, ...(spec.onlyConflict ? { only_conflicts: true } : {}),
+    rows: shown.slice(0, top).map((r) => ({
+      pair: `${r.a}/${r.b}`, calls: r.have,
+      consensus: r.consensus ? { long: r.consensus.long, strength: one(r.consensus.strength) } : null, split: one(r.split), ...(r.conflict ? { conflict: true } : {}),
+      ...Object.fromEntries(keys.filter((k) => r.cells[k]).map((k) => [k, { long: r.cells[k]!.long, strength_pct: one(r.cells[k]!.strengthPct), reading: r.cells[k]!.text }])),
+    })),
+    ...(shown.length > top ? { more: shown.length - top } : {}),
+    ...(px.size < legs ? { no_prices: [...new Set(pairs.flat())].filter((t) => !px.has(t)) } : {}),
+  };
+  // Validate: the tab's test of the consensus and each ranking, month-end by month-end over five years, against the
+  // favoured leg less the other over the next 21 bars. The Pair Book has no history, so it is not in it.
+  if (spec.validate) {
+    const extra = await T.pairExtraHistories(px, pairs, {}, { busy: () => {}, cancelled: () => false });
+    const hists = T.pairHists(cols, extra);
+    if (!T.pairHistsReady(hists)) out.validate = { not_run: `no month-end history for ${(["disloc", "seasonal", "earnings"] as const).filter((k) => !hists[k]).join(", ")}` };
+    else {
+      const v = T.pairValidate(hists, px, minHave);
+      const st = (x: import("@/lib/pairMatrixValidate").PMStat) => ({ mean_pct: six(x.mean), t: six(x.t), hit_pct: one(x.hit), months: x.months, pairs_a_month: one(x.perMonth) });
+      out.validate = {
+        forward_bars: T.PAIR_VAL_H, months: v.months, decisions: v.decisions,
+        consensus: st(v.consensus), consensus_any_calls: st(v.consensusAll), consensus_rank_correlation: st(v.ic), strongest_third: st(v.strong),
+        agreeing: st(v.agreeing), conflicted: st(v.conflicted), columns: v.columns.map((c) => ({ column: c.k, trade: st(c.trade) })),
+        caution: "many tests here: one |t| ≥ 2 among them can be luck",
+      };
+    }
+  }
+  return out;
+};
+
 export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-pair-rank": pairRank,
   "research-pair-rank-validate": pairRankValidate,
@@ -939,4 +1018,5 @@ export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-sigma-snapshot": sigmaSnapshot,
   "research-price-action": priceAction,
   "research-rank-matrix": rankMatrix,
+  "research-rank-matrix-pairs": rankMatrixPairs,
 };
