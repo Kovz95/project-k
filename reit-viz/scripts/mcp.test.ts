@@ -360,6 +360,13 @@ function mountSite(app: express.Express) {
     const closes = dates.map((_, i) => 100 + i);
     res.json({ ticker: t, dates, opens: closes.map((c) => c - 1), highs: closes.map((c) => c + 2), lows: closes.map((c) => c - 2), closes, adjCloses: closes, volumes: closes.map(() => 1000), currency: "USD", source: "store" });
   });
+  // Live quotes (server/bars/quotes.ts LiveQuote). The daily bars above end Monday 2024-04-29: AAA's session is the
+  // Tuesday after, WEEK's the next Monday (a new week), SHUT's market is closed, NOQ has none.
+  app.post("/api/quotes/live", (req, res) => void res.json({ fetchedAt: "2024-04-30T15:00:00.000Z", quotes: (req.body.symbols as string[]).map((symbol) => {
+    if (symbol === "NOQ") return { symbol, last: null, previousClose: null, regularMarketTime: null, currency: null, marketState: null, error: "no quote: FMP has none" };
+    const day = symbol === "WEEK" ? "2024-05-06" : "2024-04-30";
+    return { symbol, last: 222, previousClose: 219, regularMarketTime: 1714489200, currency: "USD", marketState: symbol === "SHUT" ? "CLOSED" : "REGULAR", source: "fmp", day, open: 220, high: 221, low: 218, volume: 500 };
+  }) }));
   app.get("/api/ticker/:symbol/ohlc", (_req, res) => void res.json(days(30).map((time, i) => ({ time, open: 50 + i, high: 52 + i, low: 49 + i, close: 51 + i }))));
   app.get("/api/abs-direction", (_req, res) => void res.json({ computedAt: "2026-12-23T22:40:00Z", rows: { AAA: [3, "++0+-", 12, "2026-12-23", 1] } }));
   app.get("/api/abs-direction/symbols", (req, res) => void res.json({ rows: String(req.query.s).includes("OFF") ? { OFF: [-5, "-----", 1, "2026-12-23", 0] } : {} }));
@@ -742,7 +749,7 @@ function mountSite(app: express.Express) {
   app.get("/api/bars/hourly/:ticker", (req, res) => {
     if (req.params.ticker === "NOPE") return void res.json({ ticker: "NOPE", noHistory: true, bars: [], forming: null, fetchError: "" });
     const t0 = Date.UTC(2026, 11, 23, 14, 30);
-    res.json({ ticker: req.params.ticker, bars: Array.from({ length: 30 }, (_, i) => ({ t: t0 + i * 3_600_000, o: 10 + i, h: 11 + i, l: 9 + i, c: 10.5 + i, v: i === 29 ? null : 100, day: "2026-12-23" })), forming: null, noHistory: false, fetchError: "" });
+    res.json({ ticker: req.params.ticker, bars: Array.from({ length: 30 }, (_, i) => ({ t: t0 + i * 3_600_000, o: 10 + i, h: 11 + i, l: 9 + i, c: 10.5 + i, v: i === 29 ? null : 100, day: "2026-12-23" })), forming: req.query.forming === "1" ? { t: t0 + 30 * 3_600_000, o: 40, h: 41, l: 39, c: 40.5, v: 50, day: "2026-12-24" } : null, noHistory: false, fetchError: "" });
   });
   app.get("/api/global-universe/live", (_req, res) => void res.json({ count: 4, records: [
     { ticker: "AAA", name: "Alpha Realty", sector: "Real Estate", nation: "United States" }, { ticker: "GLOB", name: "Global Mining", sector: "Materials", nation: "Australia" },
@@ -1297,6 +1304,22 @@ test("price_bars: Charts' bars, the workbook's for a held name, weekly by the pe
   assert.match((await call("price_bars", { ticker: "NOPE" })).error!, /no prices: FMP has none/);
 });
 
+test("price_bars' forming bar: today's session from the live quote, as Charts draws it apart and folds it", async () => {
+  const quote = { last: 222, previous_close: 219, market: "REGULAR", at: "2024-04-30T15:00:00.000Z", session: "2024-04-30" };
+  const d = (await call("price_bars", { ticker: "AAA", bars: 2 })).data;
+  assert.deepEqual([d.quote, d.forming], [quote, { label: "Day forming", date: "2024-04-30", open: 220, high: 222, low: 218, close: 222, volume: 500 }],
+    "the bar holds its open and last (the quote's high lags its last)");
+  assert.equal(d.rows.at(-1)[0], "2024-04-29", "never in the rows");
+  const w = (await call("price_bars", { ticker: "WEEK", timeframe: "weekly", bars: 2 })).data;
+  assert.deepEqual([w.last_bar_forming, w.forming], [false, { label: "Week forming", date: "2024-05-06", open: 220, high: 222, low: 218, close: 222, volume: 500 }], "a session in a new week opens it");
+  const same = (await call("price_bars", { ticker: "AAA", timeframe: "monthly", bars: 2 })).data;
+  assert.ok(!("forming" in same), "a session in the newest finished bar's month adds nothing, as Charts adds nothing");
+  const shut = (await call("price_bars", { ticker: "SHUT", bars: 2 })).data;
+  assert.deepEqual([shut.quote.market, "forming" in shut], ["CLOSED", false], "no forming bar while the market is shut");
+  const noq = (await call("price_bars", { ticker: "NOQ", bars: 2 })).data;
+  assert.deepEqual([noq.quote, "forming" in noq, noq.rows.length], [{ error: "no quote: FMP has none" }, false, 2], "no quote: the bars still come");
+});
+
 test("chart_says reads the nightly file, and asks for names off it", async () => {
   const c = (await call("chart_says", { tickers: ["AAA", "off", "ZZZ"] })).data;
   assert.deepEqual(c.readings.AAA, { score: 3, parts: { long: "up", medium: "up", weekly: "flat", momentum: "up", structure: "down" }, bars_held: 12, as_of: "2026-12-23", chart: `${base}/?ticker=AAA#/` });
@@ -1355,6 +1378,7 @@ test("hourly bars and hourly indicators, on finished candles", async () => {
   assert.equal(h.source, "price store (hourly)");
   assert.deepEqual(h.rows, [["2026-12-24T18:30Z", 38, 39, 37, 38.5, 100], ["2026-12-24T19:30Z", 39, 40, 38, 39.5, null]]);
   assert.equal(h.last_bar_forming, undefined);
+  assert.deepEqual([h.forming, "quote" in h], [{ label: "Hour forming", date: "2026-12-24T20:30Z", open: 40, high: 41, low: 39, close: 40.5, volume: 50 }, false], "the store's hour in progress, apart from the rows");
   const r = (await call("indicator_readings", { tickers: ["AAA", "NOPE"], expressions: ["rsi(14)"], timeframe: "hourly" })).data;
   assert.equal(r.names.AAA.as_of, "2026-12-24T19:30Z");
   assert.equal(r.names.AAA.readings["rsi(14)"], 39.5 + 14);

@@ -26,7 +26,7 @@
     {"what": "A saved chart of a pair, of two names compared, or with indicators on a metric pane; rename one", "is": "todo", "step": "A1"},
     {"what": "A view template (label and metric panes)", "is": "todo", "step": "A1"},
     {"what": "The session as it stands saved as a named workspace; the saved workspaces", "is": "todo", "step": "A1"},
-    {"what": "Live quote and the session so far", "is": "todo", "step": "C"},
+    {"what": "Live quote and the session so far", "is": "tool", "tools": ["price_bars"]},
     {"what": "The Similar Setups panel: the past bars most like today, and what followed", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"what": "The Patterns panel: the chart patterns found, and the most relevant", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"what": "Drawings, zoom, colours, layout grid, PNG and CSV", "is": "view"}
@@ -707,7 +707,7 @@
   "GET /api/price-sources": {"is": "tool", "tools": ["data_health"]},
   "GET /api/price-sources/name/:ticker": {"is": "raw"},
   "POST /api/price-sources/run": {"is": "off", "why": "data upkeep, run on its schedule or from Data Management"},
-  "POST /api/quotes/live": {"is": "todo", "step": "C"},
+  "POST /api/quotes/live": {"is": "tool", "tools": ["price_bars"]},
   "GET /api/ranking-templates": {"is": "tool", "tools": ["save_ranking_template"]},
   "POST /api/ranking-templates": {"is": "tool", "tools": ["save_ranking_template"]},
   "DELETE /api/ranking-templates/:id": {"is": "todo", "step": "A4"},

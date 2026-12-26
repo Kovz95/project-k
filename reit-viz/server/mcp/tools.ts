@@ -6,6 +6,8 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { classifyPriceSeries } from "@shared/valuationRules";
 import { applyClassOverrides, type OverrideMap } from "@/lib/classOverrideApply";
+import { formingTitle, withLiveBar } from "@/lib/chartFrequency";
+import { liveBarFrom, type QuoteLike } from "@/lib/liveBarFrom";
 import { monthNumber, periodBars, weekNumber, type PeriodFreq } from "@shared/periodBars";
 import { finishRuleFor, formingCount } from "@shared/formingPeriod";
 import { fromWire, toWire } from "@shared/stockAlertsWire";
@@ -189,15 +191,42 @@ const trailing = async (api: Api, metric: string, days: number): Promise<Trailin
   (need(await api.post("/api/batch-trailing", { metric, trailingDays: days }), `"${metric}"`)?.data ?? {}) as Trailing;
 
 /** A name's stored hourly candles (GET /api/bars/hourly), each at its open time; the hour still forming isn't among them. */
-export async function hourlyBars(api: Api, ticker: string): Promise<Bars & { source: string }> {
-  const a = need(await api.get(`/api/bars/hourly/${seg(ticker)}`), ticker);
+type HourRow = { t: number; o: number; h: number; l: number; c: number; v: number | null };
+export async function hourlyBars(api: Api, ticker: string, opts: { forming?: boolean } = {}): Promise<Bars & { source: string; forming?: HourRow | null }> {
+  const a = need(await api.get(`/api/bars/hourly/${seg(ticker)}${opts.forming ? "?forming=1" : ""}`), ticker);
   const rows: { t: number; o: number; h: number; l: number; c: number; v: number | null }[] = a.bars ?? [];
   if (!rows.length) throw new Error(`${ticker}: ${a.noHistory ? "no hourly prices: FMP has none" : a.fetchError || "no hourly prices yet"}`);
   return {
     dates: rows.map((r) => new Date(r.t).toISOString().slice(0, 16) + "Z"), open: rows.map((r) => r.o), high: rows.map((r) => r.h),
     low: rows.map((r) => r.l), close: rows.map((r) => r.c), volume: rows.map((r) => r.v ?? NaN), source: "price store (hourly)",
+    ...(opts.forming ? { forming: (a.forming as HourRow | null) ?? null } : {}),
   };
 }
+
+/** The bar Charts draws apart from a name's finished ones, as ChartPane draws it (never an indicator's): the store's
+ *  hour in progress on 1H; else today's session so far from the live quote (`liveBarFrom`), folded into the week or
+ *  month still forming by Charts' own `withLiveBar`. With the quote it read. */
+async function formingBar(api: Api, ticker: string, timeframe: Tf, bars: Bars, lastForming: boolean, hour?: HourRow | null) {
+  const row = (label: string, date: string, b: { open: number; high: number; low: number; close: number; volume?: number | null }) => ({
+    label, date, open: round(b.open), high: round(b.high), low: round(b.low), close: round(b.close), ...(b.volume != null ? { volume: round(b.volume, 9) } : {}),
+  });
+  if (timeframe === "hourly") {
+    return hour ? { forming: row(formingTitle("hourly"), new Date(hour.t).toISOString().slice(0, 16) + "Z", { open: hour.o, high: hour.h, low: hour.l, close: hour.c, volume: hour.v }) } : {};
+  }
+  const a = await api.post("/api/quotes/live", { symbols: [ticker] });
+  const q: LiveQuoteLike | undefined = a.ok ? a.body?.quotes?.[0] : undefined;
+  const quote = !q ? { error: a.body?.error ?? `the site answered ${a.status}` } : q.error ? { error: q.error } : {
+    last: round(q.last), previous_close: round(q.previousClose), market: q.marketState,
+    at: q.regularMarketTime ? new Date(q.regularMarketTime * 1000).toISOString() : null, ...(q.day ? { session: q.day } : {}),
+  };
+  const n = bars.dates.length, at = (i: number) => ({ time: bars.dates[i], open: bars.open[i], high: bars.high[i], low: bars.low[i], close: bars.close[i], ...(bars.volume ? { volume: bars.volume[i] } : {}) });
+  const nFinal = lastForming ? n - 1 : n;
+  const final = nFinal > 0 ? [at(nFinal - 1)] : [];
+  const period = timeframe as "daily" | "weekly" | "monthly";
+  const f = withLiveBar(final, lastForming && n ? { bar: at(n - 1), period } : null, q && !q.error ? liveBarFrom(q) : null, period);
+  return { quote, ...(f ? { forming: row(formingTitle(f.period), String(f.bar.time), f.bar) } : {}) };
+}
+type LiveQuoteLike = QuoteLike & { previousClose: number | null; regularMarketTime: number | null; error?: string };
 
 /** A name's finished bars on a timeframe, and whether a newer one is still forming. */
 async function barsOn(d: ToolDeps, ticker: string, timeframe: Tf): Promise<{ bars: Bars; forming: boolean; source: string; currency?: string }> {
@@ -463,12 +492,12 @@ export function buildTools(d: ToolDeps): ToolDef[] {
 
   tool("price_bars", {
     title: "Price bars",
-    description: "A name's newest hourly, daily, weekly or monthly bars as the site's Charts draw them: rows of [date, open, high, low, close, volume]. Weekly and monthly bars follow the site's period rule; `last_bar_forming` says the newest one isn't finished. Hourly bars are finished candles at their open time (UTC).",
+    description: "A name's newest hourly, daily, weekly or monthly bars as the site's Charts draw them: rows of [date, open, high, low, close, volume]. Weekly and monthly bars follow the site's period rule; `last_bar_forming` says the newest one isn't finished. Hourly bars are finished candles at their open time (UTC). `forming` is the bar Charts draws apart while a market trades (Hour, Day, Week or Month forming: the store's hour in progress, or today's session from the live `quote`, folded into the week or month); no indicator reads it.",
     inputSchema: { ticker: z.string().min(1).max(40), timeframe: TF.default("daily"), bars: z.number().int().min(1).max(1500).default(250) },
     annotations: { ...READ_ONLY, title: "Price bars" },
   }, (async ({ ticker, timeframe, bars }: { ticker: string; timeframe: Tf; bars: number }) => {
     const t = tickersOf([ticker], 1)[0];
-    const daily = timeframe === "hourly" ? await hourlyBars(api, t) : await dailyBars(api, t);
+    const daily = timeframe === "hourly" ? await hourlyBars(api, t, { forming: true }) : await dailyBars(api, t);
     const p = timeframe === "daily" || timeframe === "hourly" ? { bars: daily as Bars, forming: false } : toPeriod(daily, timeframe, t, d.today?.());
     const n = p.bars.dates.length, from = Math.max(0, n - bars);
     const b = sliceBars(p.bars, from, n);
@@ -477,6 +506,7 @@ export function buildTools(d: ToolDeps): ToolDef[] {
       ...(timeframe === "weekly" || timeframe === "monthly" ? { last_bar_forming: p.forming } : {}),
       columns: ["date", "open", "high", "low", "close", "volume"],
       rows: b.dates.map((day, i) => [day, round(b.open[i]), round(b.high[i]), round(b.low[i]), round(b.close[i]), round(b.volume?.[i], 9)]),
+      ...(await formingBar(api, t, timeframe, p.bars, p.forming, (daily as { forming?: HourRow | null }).forming)),
     };
   }));
 

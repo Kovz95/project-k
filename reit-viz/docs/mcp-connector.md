@@ -75,7 +75,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `list_metrics` | `/api/tickers` | the exact metric names, which way is cheap, and a `note` on a series the site doesn't keep up (the workbook's volumes) |
 | `valuation_snapshot` | `/api/batch-trailing` | each name's metric now, its place in its own history, and its rank in its sub-industry |
 | `metric_history` | `/api/batch-trailing` | a metric through time, one value a month, week or day |
-| `price_bars` | `/api/chart-bars`, else `/api/ticker/:t/ohlc` | daily, weekly or monthly bars as Charts draws them |
+| `price_bars` | `/api/chart-bars`, else `/api/ticker/:t/ohlc`; `/api/quotes/live` | daily, weekly or monthly bars as Charts draws them, the live quote, and the bar Charts draws apart while a market trades (`forming`) |
 | `chart_says` | `/api/abs-direction` | the "Chart says" reading |
 | `list_indicators` | `shared/indicatorCatalog.json` | the engine's functions |
 | `indicator_readings` | the bars above, then the engine | any engine expression's newest readings |
@@ -191,7 +191,9 @@ With `viz:write`:
   are zero on all but its refresh days. `liquidity` is the tool for dollar volume. Retiring those rows is still
   decision 3 of `implied-cap-rate-removal-plan.md` (in Bloomberg mode they are real series).
 - `price_bars` and `indicator_readings` take `hourly` (`/api/bars/hourly/:ticker`: finished candles at their open
-  time, UTC).
+  time, UTC). `price_bars`' `forming` is what Charts draws apart (plan step C, 2026-12-26): on 1H the store's hour in
+  progress (`?forming=1`), else today's session from the live quote (`lib/liveBarFrom.ts`) folded into the week or
+  month by Charts' own `withLiveBar`. It is never in `rows`, and no indicator reads it.
 - Answers that name a stock carry `chart`, an address that opens it on Charts (`/?ticker=T#/`).
 - A pair's ratio and a screen are the alert engine's own, on the alert database's bars, so they need the alert
   stack; the site's tickers go through `universe-actions.matchUniverse` first.
