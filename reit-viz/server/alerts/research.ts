@@ -429,6 +429,46 @@ const combo: ResearchRun = async (spec) => {
   return { rows, asked: (spec.list as any[]).length };
 };
 
+// ── MA Slope (/ma-slope), its deep dive (the hub's Optimize): lib/maSlopeData loadSlopeSeriesFor + lib/maSlopeSweep
+// runDeepDiveSweep on the page's own grid (deepDiveGrid). spec: { list: metas, freq, metric, settings: the page's
+// { ddTypes, ddPeriods, det, minEvents, holdoutPct }, primaryH (bars), top }.
+// It is an event study, not a read against a target: a turn's return at the horizon against every bar's.
+const maSlope: ResearchRun = async (spec) => {
+  const [load, sw, lbl] = await Promise.all([import("@/lib/maSlopeData"), import("@/lib/maSlopeSweep"), import("@/lib/maSlope")]);
+  const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
+  const primaryH = Number(spec.primaryH);
+  const num = (v: unknown) => six(v);
+  const rows = await boundedMap(spec.list as any[], async (meta) => {
+    const got = await load.loadSlopeSeriesFor(meta.ticker, spec.freq, undefined, spec.metric);
+    // The loader's own reason (no prices, no such metric, a metric that stopped, too few bars).
+    if (!got.ok) return { ticker: meta.ticker, none: true, why: got.reason };
+    const data = got.data;
+    const evals = await sw.runDeepDiveSweep({ data, ...sw.deepDiveGrid(spec.settings, primaryH) });
+    return {
+      ticker: meta.ticker, swept: evals.length, ranked: evals.filter((e) => !e.insufficient).length,
+      bars: data.closes.length, from: data.dailyDates[0] ?? null, to: data.dailyDates.at(-1) ?? null,
+      horizon: load.horizonLabel(spec.freq, primaryH), ...(data.signalMetric ? { metric: data.signalMetric } : {}),
+      configs: evals.slice(0, top).map((e) => {
+        // The trade side's own study over the whole history, a row a horizon (the page's horizon table).
+        const study = e.side === "up" ? e.upStudy : e.downStudy;
+        return {
+          label: lbl.configLabel(e.params), maType: e.maType, period: e.period, side: e.side,
+          edge: num(e.edge), tStat: num(e.tStat), score: num(e.score), insufficient: e.insufficient,
+          rankN: e.rankN, rankPUp: num(e.rankPUp), rankMean: num(e.rankMean), rankWindow: e.rankWindow,
+          nUp: e.nUp, nDown: e.nDown, eventsPerYear: num(e.eventsPerYear),
+          holdout: e.holdout ? { splitDate: e.holdout.splitDate, trainN: e.holdout.trainN, hoN: e.holdout.hoN, hoEdge: num(e.holdout.hoEdge), hoT: num(e.holdout.hoT), confirmed: e.holdout.confirmed } : null,
+          last: e.lastEvent ? { direction: e.lastEvent.direction, date: e.lastEvent.dailyDate, barsSince: e.barsSinceLast } : null,
+          horizons: study.stats.map((st) => {
+            const base = study.baseline.find((b) => b.horizon === st.horizon);
+            return { horizon: load.horizonLabel(spec.freq, st.horizon), count: st.count, mean: num(st.mean), median: num(st.median), pUp: num(st.pUp), base: num(base?.mean) };
+          }),
+        };
+      }),
+    };
+  }, { concurrency: SWEEP_LANES });
+  return { rows, asked: (spec.list as any[]).length };
+};
+
 export const RESEARCH: Record<string, ResearchRun> = {
   "research-ma-cross": maCross,
   "research-rsi-regime": rsiRegime,
@@ -441,5 +481,6 @@ export const RESEARCH: Record<string, ResearchRun> = {
   "research-zscore": zscore,
   "research-momentum": momentum,
   "research-combo": combo,
+  "research-ma-slope": maSlope,
   "research-chart-state": chartState,
 };

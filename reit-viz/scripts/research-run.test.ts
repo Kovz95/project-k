@@ -955,3 +955,102 @@ test("research-combo: each name's best combinations in the page's order, counted
   const none = (await runC({ list: list.slice(0, 2), settings: comboSettings({ minSignals: 400 }), rankBy: CD.rankBy, datePreset: "10y", top: 3 })).rows;
   assert.deepEqual(none.map((r: any) => [r.ticker, r.none, r.why ?? null]), [["AAA", true, "no trigger, alone or filtered, had 400 signals with an outcome at 3M"], ["NEW", true, null]]);
 });
+
+// ── MA Slope (server/alerts/research.ts "research-ma-slope"; the page's deep dive, lib/maSlopeSweep) ──
+import { MA_SLOPE_DEFAULTS as MSD, MA_SLOPE_DET_DEFAULTS as SDET, MA_SLOPE_HOLDOUT_PCTS, MA_SLOPE_MEASURES, MA_SLOPE_NORMALIZATIONS, MA_SLOPE_THRESHOLD_MODES, MA_SLOPE_TREND_FILTERS, SLOPE_HORIZONS as SLOPE_H } from "@/lib/maSlopeDefaults";
+import { defaultMaSlopeParams, configLabel as slopeLabel } from "@/lib/maSlope";
+import { SLOPE_HORIZONS as DATA_HORIZONS, defaultPrimaryHorizon, loadSlopeSeriesFor } from "@/lib/maSlopeData";
+import { deepDiveGrid, evalConfig, runDeepDiveSweep } from "@/lib/maSlopeSweep";
+import { DEFAULT_PERIODS } from "@/lib/findBestMA";
+import { MA_TYPES as ENGINE_MA_TYPES } from "@/lib/maEngine";
+
+const slopeSettings = (over: Record<string, unknown> = {}) => ({ ddTypes: [] as string[], ddPeriods: [...MSD.ddPeriods], det: { ...SDET }, minEvents: MSD.minEvents, holdoutPct: MSD.holdoutPct as number, ...over });
+
+test("the MA Slope page reads its settings and its deep dive's grid from the modules a run elsewhere reads", () => {
+  const page = fs.readFileSync("client/src/pages/MaSlope.tsx", "utf8");
+  assert.match(page, /const results = await runDeepDiveSweep\(\{\s+data,\s+\.\.\.deepDiveGrid\(settings, primaryH, prefill\),/, "the page's deep dive asks the module for its grid");
+  const dive = page.slice(page.indexOf("const runDeepDive = async"), page.indexOf("// ── MA Cross Evaluate <-> Deep Dive"));
+  for (const gone of ["const baseTypes", "const basePeriods", "holdoutFrac:", "baseParams:"]) assert.ok(!dive.includes(gone), gone);
+  for (const from of ["freq: MA_SLOPE_DEFAULTS.freq,", "minEvents: MA_SLOPE_DEFAULTS.minEvents,", "holdoutPct: MA_SLOPE_DEFAULTS.holdoutPct,", "ddPeriods: [...MA_SLOPE_DEFAULTS.ddPeriods],", "MA_SLOPE_HOLDOUT_PCTS.map((p) =>", "const d = defaultMaSlopeParams();"]) assert.ok(page.includes(from), from);
+  // The detection defaults are the engine's own (it spreads the module), and the rest the page's.
+  const { maType, period, ...det } = defaultMaSlopeParams();
+  assert.deepEqual([maType, period, det], ["EMA", 50, SDET]);
+  assert.deepEqual([[...MSD.ddPeriods], MSD.minEvents, MSD.holdoutPct, MSD.freq], [[...DEFAULT_PERIODS], 10, 30, "daily"]);
+  // The values themselves, as the page had them before they moved here.
+  assert.deepEqual(SDET, { slopeLookback: 3, measure: "diff", normalization: "ma", thresholdMode: "mad", thresholdK: 0.3, tCrit: 2, confirmBars: 1, minBarsBetween: 5, detectCurvature: true, trendFilter: "off" });
+  assert.deepEqual([SLOPE_H.daily.map((h) => h.bars), SLOPE_H.weekly.map((h) => h.bars), SLOPE_H.monthly.map((h) => h.bars), SLOPE_H.hourly.map((h) => h.bars)], [[5, 10, 21, 42, 63, 126], [1, 2, 4, 8, 13, 26], [1, 2, 3, 6, 12], [7, 14, 33, 65, 130]]);
+  assert.equal(DATA_HORIZONS, SLOPE_H, "one table of horizons");
+  for (const f of ["daily", "weekly", "monthly"] as const) assert.equal(SLOPE_H[f].find((h) => h.label === MSD.primaryHorizon)!.bars, defaultPrimaryHorizon(f), `${f}: the page's opening horizon`);
+  // The choices are the page's controls'.
+  for (const [choices, re] of [[MA_SLOPE_MEASURES, /<option value="(diff|regress|kalman)">/g], [MA_SLOPE_NORMALIZATIONS, /<option value="(ma|atr)">/g], [MA_SLOPE_THRESHOLD_MODES, /<option value="(mad|tstat)">/g], [MA_SLOPE_TREND_FILTERS, /<option value="(off|counter|with)">/g]] as const) {
+    assert.deepEqual([...new Set([...page.matchAll(re)].map((m) => m[1]))].sort(), [...choices].sort());
+  }
+  assert.deepEqual([...MA_SLOPE_HOLDOUT_PCTS], [0, 20, 30, 40]);
+  // What the tool says is swept is the grid.
+  const told = fs.readFileSync("server/mcp/researchTools.ts", "utf8");
+  assert.ok(told.includes(`${ENGINE_MA_TYPES.length} types × ${DEFAULT_PERIODS.length} lengths = ${ENGINE_MA_TYPES.length * DEFAULT_PERIODS.length} configurations`));
+  assert.deepEqual([...MA_TYPES].sort(), [...ENGINE_MA_TYPES].sort(), "the types the tool names are the engine's");
+});
+
+test("research-ma-slope: the deep dive's sweep for each name, ranked as the page ranks it, with its holdout", async () => {
+  const runS = (await import("../server/alerts/research")).RESEARCH["research-ma-slope"] as (spec: any) => Promise<any>;
+  const list = [{ ticker: "AAA", name: "Alpha" }, { ticker: "GONE", name: "No prices" }];
+  const spec = (over: Record<string, unknown> = {}, settings: Record<string, unknown> = {}) => ({ list, freq: "daily", metric: "close", settings: slopeSettings(settings), primaryH: 21, top: 3, ...over });
+  const out = await runS(spec());
+  assert.deepEqual([out.asked, out.rows.map((r: any) => [r.ticker, !!r.none, r.why ?? null])], [2, [["AAA", false, null], ["GONE", true, "no price data"]]]);
+  const a = out.rows[0];
+  assert.deepEqual([a.swept, a.horizon, a.bars, a.to], [ENGINE_MA_TYPES.length * DEFAULT_PERIODS.length, "1M", axis.length, axis.at(-1)], "every type and length, on every bar the name has");
+  assert.ok(a.ranked > 20 && a.ranked < a.swept && a.configs.length === 3 && JSON.stringify(out).length < 12_000);
+
+  // The page's own sweep, asked directly: the same configurations in the same order, number for number.
+  const got = await loadSlopeSeriesFor("AAA", "daily", undefined, "close");
+  assert.ok(got.ok);
+  const data = (got as any).data;
+  const direct = async (settings: Record<string, unknown> = {}, primaryH = 21, d = data) => runDeepDiveSweep({ data: d, ...deepDiveGrid(slopeSettings(settings) as any, primaryH) });
+  const page = await direct();
+  assert.deepEqual(a.configs.map((c: any) => [c.label, c.side, c.rankN, c.score, c.edge]), page.slice(0, 3).map((e) => [slopeLabel(e.params), e.side, e.rankN, +e.score.toPrecision(6), +e.edge.toPrecision(6)]));
+  assert.equal(a.ranked, page.filter((e) => !e.insufficient).length);
+  for (let k = 1; k < a.configs.length; k++) assert.ok(a.configs[k - 1].score >= a.configs[k].score, "best first");
+  for (const c of a.configs) {
+    const e = page.find((x) => slopeLabel(x.params) === c.label)!;
+    // The edge is the turns' mean against every bar's, on the side read, in the window the ranking saw.
+    assert.ok(c.rankWindow === "train" && c.holdout && c.holdout.trainN === c.rankN && c.rankN >= MSD.minEvents && !c.insufficient);
+    assert.ok(c.holdout.splitDate > a.from && c.holdout.splitDate < a.to && [true, false, null].includes(c.holdout.confirmed));
+    assert.equal(c.holdout.confirmed, c.holdout.hoN >= 3 ? c.holdout.hoEdge > 0 : null, "held = the edge was still there in the bars the ranking never saw");
+    assert.ok(c.nUp === e.upStudy.events.length && c.nDown === e.downStudy.events.length && c.rankN <= (c.side === "up" ? c.nUp : c.nDown));
+    assert.deepEqual(c.horizons.map((h: any) => h.horizon), SLOPE_H.daily.map((h) => h.label));
+    const study = c.side === "up" ? e.upStudy : e.downStudy;
+    assert.deepEqual(c.horizons.map((h: any) => h.count), study.stats.map((s) => s.count));
+    assert.ok(c.last && c.last.date <= a.to && c.last.barsSince === e.barsSinceLast);
+    assert.equal(c.events, undefined, "no per-turn list");
+  }
+  // One configuration by hand: the same call the sweep makes.
+  const top1 = a.configs[0], one = evalConfig(data, { ...SDET, maType: top1.maType, period: top1.period }, 21, MSD.minEvents, MSD.holdoutPct / 100);
+  assert.deepEqual([top1.edge, top1.tStat, top1.rankPUp], [+one.edge.toPrecision(6), +one.tStat.toPrecision(6), +one.rankPUp.toPrecision(6)]);
+
+  // What was asked changes the run.
+  const run1 = async (over: Record<string, unknown> = {}, settings: Record<string, unknown> = {}, top = 50) => (await runS({ ...spec(over, settings), list: list.slice(0, 1), top })).rows[0];
+  const small = await run1({}, { ddTypes: ["EMA", "SMA"], ddPeriods: [20, 50] });
+  assert.deepEqual([small.swept, small.configs.map((c: any) => c.label).sort()], [4, ["EMA 20", "EMA 50", "SMA 20", "SMA 50"]]);
+  const whole = await run1({}, { holdoutPct: 0, ddTypes: ["EMA"] });
+  assert.ok(whole.configs.every((c: any) => c.rankWindow === "full" && c.holdout === null), "no holdout: ranked on every bar");
+  const ema = await run1({}, { ddTypes: ["EMA"] });
+  assert.ok(whole.configs.find((c: any) => c.label === "EMA 50").rankN > ema.configs.find((c: any) => c.label === "EMA 50").rankN, "the holdout keeps turns out of the ranking");
+  const strict = await run1({}, { minEvents: 40, ddTypes: ["EMA"] });
+  assert.ok(strict.ranked < ema.ranked && strict.configs.some((c: any) => c.insufficient && c.score === null), "too few turns: listed, not ranked");
+  assert.ok(strict.configs.findIndex((c: any) => c.insufficient) >= strict.ranked, "after the ranked ones");
+  const h3 = await run1({ primaryH: 63 }, { ddTypes: ["EMA"] });
+  assert.ok(h3.horizon === "3M" && h3.configs.map((c: any) => c.edge).join() !== ema.configs.map((c: any) => c.edge).join());
+  const gated = await run1({}, { ddTypes: ["EMA"], det: { ...SDET, thresholdMode: "tstat" } }), raw = await run1({}, { ddTypes: ["EMA"], det: { ...SDET, thresholdK: 0 } });
+  const turns = (r: any) => r.configs.reduce((n: number, c: any) => n + c.nUp + c.nDown, 0);
+  assert.ok(turns(raw) > turns(ema) && turns(gated) !== turns(ema), "the dead zone and the gate decide what a turn is");
+  assert.ok(turns(await run1({}, { ddTypes: ["EMA"], det: { ...SDET, trendFilter: "counter" } })) < turns(ema), "counter-trend turns only");
+  const wk = await run1({ freq: "weekly", primaryH: 4 }, { ddTypes: ["EMA"] });
+  assert.ok(wk.bars > 660 && wk.bars < 690 && wk.horizon === "1M" && wk.configs[0].horizons.length === 6);
+  const mo = await run1({ freq: "monthly", primaryH: 1 }, { ddTypes: ["EMA"], minEvents: 3 });
+  assert.ok(mo.bars > 150 && mo.bars < 160 && mo.horizon === "1M" && mo.swept < DEFAULT_PERIODS.length, "an average too long for the bars isn't swept");
+  // Turns read on a metric, returns on price; a metric no name has is the loader's own reason.
+  const onMetric = await run1({ metric: "P/FFO LTM" }, { ddTypes: ["EMA"] });
+  assert.ok(onMetric.metric === "P/FFO LTM" && turns(onMetric) !== turns(ema));
+  assert.equal((await run1({ metric: "No Such Metric" })).why, "no No Such Metric");
+});

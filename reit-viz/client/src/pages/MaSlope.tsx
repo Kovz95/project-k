@@ -49,6 +49,7 @@ import { msHeader, msFilterLabel, msHelp, slopeOnText, type MsCtx } from "@/lib/
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { MA_TYPES, type MaType } from "@/lib/maEngine";
 import { DEFAULT_PERIODS } from "@/lib/findBestMA";
+import { MA_SLOPE_DEFAULTS, MA_SLOPE_HOLDOUT_PCTS } from "@/lib/maSlopeDefaults";
 import { defaultMaSlopeParams, configLabel, type MaSlopeParams, type SlopeFreq } from "@/lib/maSlope";
 import { SLOPE_HORIZONS, defaultPrimaryHorizon, horizonLabel, loadSlopeSeriesFor, type SlopeSeriesData } from "@/lib/maSlopeData";
 import MetricChangeControl from "@/components/MetricChangeControl";
@@ -58,7 +59,7 @@ import "@/lib/hints/maSlope"; // registers the ma-slope-metric hint
 import { analyzeConditioners } from "@/lib/maSlopeConditioners";
 import { pctFmt, buildHistogram, type StudyResult } from "@/lib/eventStudy";
 import {
-  runDeepDiveSweep, runUniverseScan, runMethodologyShootout, tStatOf, statsAt,
+  runDeepDiveSweep, deepDiveGrid, runUniverseScan, runMethodologyShootout, tStatOf, statsAt,
   SHOOTOUT_COMBOS, type ConfigEval, type ScanRow, type ScanMode, type ShootoutResult,
 } from "@/lib/maSlopeSweep";
 
@@ -126,7 +127,7 @@ interface PageSettings {
 function defaultSettings(): PageSettings {
   const d = defaultMaSlopeParams();
   return {
-    freq: "daily",
+    freq: MA_SLOPE_DEFAULTS.freq,
     det: {
       slopeLookback: d.slopeLookback, measure: d.measure, normalization: d.normalization,
       thresholdMode: d.thresholdMode, thresholdK: d.thresholdK, tCrit: d.tCrit,
@@ -139,11 +140,11 @@ function defaultSettings(): PageSettings {
     autoTypes: ["SMA", "EMA", "HMA", "KAMA"],
     autoPeriods: [10, 20, 50, 100, 150, 200],
     freshBars: 3,
-    minEvents: 10,
-    holdoutPct: 30,
+    minEvents: MA_SLOPE_DEFAULTS.minEvents,
+    holdoutPct: MA_SLOPE_DEFAULTS.holdoutPct,
     asOf: "",
     ddTypes: [...MA_TYPES],
-    ddPeriods: [...DEFAULT_PERIODS],
+    ddPeriods: [...MA_SLOPE_DEFAULTS.ddPeriods],
     scanScope: "universe",
     listText: "",
     pairsText: "",
@@ -826,18 +827,12 @@ export default function MaSlope() {
       }
       const data = got.data;
       deepDataRef.current = data;
-      // A prefilled config (scan row / MA Cross handoff) is swept even when the
-      // grid doesn't contain it, for this run only.
-      const baseTypes = settings.ddTypes.length ? settings.ddTypes : [...MA_TYPES];
-      const basePeriods = settings.ddPeriods.length ? settings.ddPeriods : [...DEFAULT_PERIODS];
+      // The grid, the detection settings, the horizon and the holdout as the sweep takes them (lib/maSlopeSweep
+      // deepDiveGrid): a prefilled config (scan row / MA Cross handoff) is swept even when the grid doesn't
+      // contain it, for this run only.
       const results = await runDeepDiveSweep({
         data,
-        types: prefill && !baseTypes.includes(prefill.maType) ? [...baseTypes, prefill.maType] : baseTypes,
-        periods: prefill && !basePeriods.includes(prefill.period) ? [...basePeriods, prefill.period].sort((a, b) => a - b) : basePeriods,
-        baseParams: settings.det,
-        primaryHorizonBars: primaryH,
-        minEvents: settings.minEvents,
-        holdoutFrac: settings.holdoutPct / 100,
+        ...deepDiveGrid(settings, primaryH, prefill),
         onProgress: (d, t) => setDdProgress([d, t]),
         cancelRef: ddCancel.current,
       });
@@ -1280,10 +1275,7 @@ export default function MaSlope() {
             </span>
             <select className={selectCls} value={settings.holdoutPct}
               onChange={(e) => set("holdoutPct", Number(e.target.value))} data-testid="holdout-select">
-              <option value={0}>Off</option>
-              <option value={20}>Last 20%</option>
-              <option value={30}>Last 30%</option>
-              <option value={40}>Last 40%</option>
+              {MA_SLOPE_HOLDOUT_PCTS.map((p) => <option key={p} value={p}>{p === 0 ? "Off" : `Last ${p}%`}</option>)}
             </select>
           </label>
           <label className="flex flex-col gap-1 text-xs">
