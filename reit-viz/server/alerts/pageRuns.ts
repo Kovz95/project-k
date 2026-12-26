@@ -1587,10 +1587,6 @@ const pdVerdict: ResearchRun = async (spec) => {
     B = side(spec.groupB, d.groupBDim, () => d.groupBValue, "group_b");
     if (A.kind === "classification" && B.kind === "classification" && A.dim === B.dim && A.value === B.value) throw new Error("group_a and group_b are the same group");
   } else if (spec.groupA != null || spec.groupB != null) throw new Error("group_a and group_b are compare: group's");
-  // The lens's median of a list (getGroupMedianSeries) is a series by date index, which computePremiumDiff can't pair
-  // with the subject's dated one: every premium comes out empty, and the lens fails on it. Refused, not made up.
-  if (basketAggregation === "median" && (compareMode === "basket" || A.kind === "basket" || B.kind === "basket"))
-    throw new Error("weighting median: the lens can't compute a list's median today (its series comes back by date index, so every premium is empty): use capWeighted");
   const fetchBasketMetric = (basket: any, metric: string) => PL.pdFetchBasketMetric(basket, metric, basketAggregation);
   const common = { compareMode, target, peerTicker, basketSelected, groupAKind: A.kind, groupBKind: B.kind, basketGroupA: A.basket, basketGroupB: B.basket,
     groupADim: A.dim, groupAValue: A.value, groupBDim: B.dim, groupBValue: B.value };

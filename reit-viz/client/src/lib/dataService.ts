@@ -3353,27 +3353,37 @@ async function _aggregateGroupIndexed(
  *
  * Used by the Premium/Discount basket-aggregation path:
  *   getGroupMedianSeries(basket.tickers, metric, getMetricSeries)
- * returns { groupSeries, peerTickers, peerCount } mirroring the cap-weighted
+ * returns { groupSeries, peerTickers, peerCount } in the cap-weighted
  * branch's `{ groupSeries: series, peerTickers, peerCount }` shape.
  *
- * - groupSeries: number[] aligned to the global dates array (NaN where no peer
- *   has data at that date).
+ * - groupSeries: {time, value}[], one point a date some peer has data on (the
+ *   cap-weighted series' shape). It was the aggregate by date index, which
+ *   computePremiumDiff can't pair with a name's dated series: every premium
+ *   came out empty (the Premium / Discount lens and Charts' P/D subplots, a
+ *   list by its median).
  * - peerTickers: tickers that yielded at least one observation.
- * - peerCount:   per-date count of contributing peers.
+ * - peerCount:   the count of contributing peers at each of those points.
  */
 export async function getGroupMedianSeries(
   tickers: string[],
   metric: string,
   getMetricSeriesFn: (ticker: string, metric: string) => Promise<TimeValue[]> = getMetricSeries,
   aggregation: "median" | "mean" = "median",
-): Promise<{ groupSeries: number[]; peerTickers: string[]; peerCount: number[] }> {
+): Promise<{ groupSeries: TimeValue[]; peerTickers: string[]; peerCount: number[] }> {
   if (!tickers || tickers.length === 0) {
     return { groupSeries: [], peerTickers: [], peerCount: [] };
   }
-  const { indexed, peerCount, peerTickers } = await _aggregateGroupIndexed(
+  const { indexed, peerCount, peerTickers, dates } = await _aggregateGroupIndexed(
     tickers, metric, aggregation, getMetricSeriesFn || getMetricSeries,
   );
-  return { groupSeries: Array.from(indexed), peerTickers, peerCount };
+  const groupSeries: TimeValue[] = [];
+  const counts: number[] = [];
+  for (let i = 0; i < dates.length; i++) {
+    if (!Number.isFinite(indexed[i])) continue;
+    groupSeries.push({ time: dates[i], value: indexed[i] });
+    counts.push(peerCount[i]);
+  }
+  return { groupSeries, peerTickers, peerCount: counts };
 }
 
 /** Fetch a {time,value}[] series for a ticker metric (default "close").

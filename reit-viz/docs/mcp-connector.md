@@ -707,9 +707,10 @@ With `viz:write`:
   long with drift, so Attractive's share is read against the Neutral row. This is the lens's verdict; `relative_value`
   gives the screeners' (`shared/rvVerdict.ts`).
   - `compare`: `peer` (the ticker's group at `level`, or `peer_value`), `ticker` (`vs` another name), `basket` (a saved
-    `list`, cap-weighted) or `group` (`group_a` against `group_b`, each a level and name or a list; All REITs by name).
-  - A list's median is refused: the lens's median path gives a series by date index, which it pairs with a dated one,
-    so every premium is empty and the lens fails on it. A test notices when that is fixed.
+    `list`) or `group` (`group_a` against `group_b`, each a level and name or a list; All REITs by name). A list is
+    cap-weighted or its median (`weighting`).
+  - A list's median failed on the lens until 2026-12-26 (`getGroupMedianSeries` gave its aggregate by date index, so
+    every premium came out empty, on Charts' P/D subplots too); it now gives dated points, as the cap-weighted one does.
   - The page's code moved as it stood: the verdict and the track record into `client/src/lib/pdVerdictCore.ts`, the
     four modes' loaders into `lib/pdLoad.ts`, the defaults and band choices into the pure `lib/pdDefaults.ts` (the
     universe defaults' two metrics live there too). Run against the old code on 58 loads, 960 verdicts and 960 track

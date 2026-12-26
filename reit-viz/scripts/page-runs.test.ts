@@ -1392,10 +1392,13 @@ test("research-pd-verdict: peers, another name, a list and two groups on the len
   const vs = await R({ compare: "ticker", ticker: "UP1", vs: "dn2", band: 0.35, valMetric: "P/AFFO FY2" });
   assert.equal(vs.comparison, "vs DN2");
   pdHeld(vs, await pdDirect({ compareMode: "ticker", target: "UP1", peerTicker: "DN2" }, 0.35, "P/AFFO FY2"));
-  // A saved list, cap-weighted (its median is refused: below).
-  const b = await R({ compare: "basket", ticker: "UP1", list: { name: "Scratch", tickers: ["MID", "DN1", "UP2"] } });
-  assert.equal(b.comparison, "basket Scratch");
-  pdHeld(b, await pdDirect({ compareMode: "basket", target: "UP1", basketSelected: { id: "list:Scratch", name: "Scratch", tickers: ["MID", "DN1", "UP2"] } }));
+  // A saved list, cap-weighted and by its median.
+  for (const weighting of ["capWeighted", "median"] as const) {
+    const b = await R({ compare: "basket", ticker: "UP1", list: { name: "Scratch", tickers: ["MID", "DN1", "UP2"] }, weighting });
+    assert.equal(b.comparison, "basket Scratch");
+    assert.ok(Number.isFinite(b.premium_pct) && b.verdict, `a list's ${weighting} gives a premium and a verdict`);
+    pdHeld(b, await pdDirect({ compareMode: "basket", target: "UP1", basketAggregation: weighting, basketSelected: { id: "list:Scratch", name: "Scratch", tickers: ["MID", "DN1", "UP2"] } }));
+  }
   // Two groups: Office vs Retail, then Office vs a list; group A defaults to the ticker's own value at its level.
   const g = await R({ compare: "group", groupA: { level: "subsector", name: "Office" }, groupB: { level: "subsector", name: "Retail" } });
   assert.equal(g.subject, "Office");
@@ -1403,9 +1406,10 @@ test("research-pd-verdict: peers, another name, a list and two groups on the len
   const gw = await pdDirect({ compareMode: "group", groupADim: "subsector", groupAValue: "Office", groupBDim: "subsector", groupBValue: "Retail" });
   pdHeld(g, gw);
   assert.deepEqual(g.names_in_comparison, { group_a: gw.ser.peerCountA, group_b: gw.ser.peerCountB });
-  const gl = await R({ compare: "group", ticker: "DN2", groupA: { level: "subsector" }, groupB: { list: { name: "Scratch", tickers: ["UP1", "MID", "DN1"] } } });
+  const gl = await R({ compare: "group", ticker: "DN2", groupA: { level: "subsector" }, groupB: { list: { name: "Scratch", tickers: ["UP1", "MID", "DN1"] } }, weighting: "median" });
   assert.equal(gl.comparison, "Retail vs Scratch");
-  pdHeld(gl, await pdDirect({ compareMode: "group", groupADim: "subsector", groupAValue: "Retail", groupBKind: "basket",
+  assert.ok(Number.isFinite(gl.premium_pct), "a group against a list's median");
+  pdHeld(gl, await pdDirect({ compareMode: "group", basketAggregation: "median", groupADim: "subsector", groupAValue: "Retail", groupBKind: "basket",
     basketGroupB: { id: "list:Scratch", name: "Scratch", tickers: ["UP1", "MID", "DN1"] } }));
   assert.deepEqual(writes, [], "a read");
   // The lens reads these modules.
@@ -1438,14 +1442,18 @@ test("research-pd-verdict: too little history says so, and the lens's refusals",
   await refused({ ticker: "UP1", level: "subsector", band: 0.3 }, /band is 0.05, 0.1, 0.2, 0.35, 0.5/);
   await refused({ compare: "pairs" }, /compare is peer, ticker, group, basket/);
   await refused({ ticker: "UP1", level: "subsector", weighting: "mean" }, /weighting is capWeighted, median/);
-  // A list's median: the lens's own path gives a series by date index against the subject's dated one, so every
-  // premium comes out empty (the lens fails on it too). Refused until that path is fixed.
+  // A list's median is the lens's dated series, as its cap-weighted one is (it was by date index: every premium empty).
   const PL = await import("@/lib/pdLoad");
-  const broken = await PL.loadPdSeries({ compareMode: "basket", target: "UP1", dimension: "subsector", peerLabel: "", valMetric: "P/FFO FY2", growthMetric: "FY2 FFO Growth",
-    peerOpts: undefined, peerTicker: "", basketSelected: { id: "l", name: "L", tickers: ["MID", "DN1"] }, groupAKind: "classification", groupBKind: "classification",
-    basketGroupA: null, basketGroupB: null, groupADim: "subsector", groupAValue: "", groupBDim: "subsector", groupBValue: "", fetchBasketMetric: (bk: any, m: string) => PL.pdFetchBasketMetric(bk, m, "median") });
-  assert.ok(broken.premiumSeries.length > 0 && broken.premiumSeries.every((x: unknown) => x === null), "the lens's median path still gives no premium: when it does, accept weighting median");
-  await refused({ compare: "basket", ticker: "UP1", list: { name: "Scratch", tickers: ["MID", "DN1"] }, weighting: "median" }, /weighting median: the lens can't compute a list's median today/);
-  await refused({ compare: "group", groupA: { level: "subsector", name: "Office" }, groupB: { list: { name: "S", tickers: ["UP2", "DN2"] } }, weighting: "median" }, /weighting median/);
+  const [DS] = await Promise.all([import("@/lib/dataService")]);
+  const med = await DS.getGroupMedianSeries(["MID", "DN1"], "P/FFO FY2");
+  assert.ok(med.groupSeries.length > 0 && med.groupSeries.every((p: any) => typeof p.time === "string" && Number.isFinite(p.value)));
+  assert.equal(med.peerCount.length, med.groupSeries.length);
+  const both = await PL.loadPdSeries({ compareMode: "group", target: "UP1", dimension: "subsector", peerLabel: "", valMetric: "P/FFO FY2", growthMetric: "FY2 FFO Growth",
+    peerOpts: undefined, peerTicker: "", basketSelected: null, groupAKind: "basket", groupBKind: "basket", basketGroupA: { id: "a", name: "A", tickers: ["UP1", "UP2"] },
+    basketGroupB: { id: "b", name: "B", tickers: ["MID", "DN1"] }, groupADim: "subsector", groupAValue: "", groupBDim: "subsector", groupBValue: "", fetchBasketMetric: (bk: any, m: string) => PL.pdFetchBasketMetric(bk, m, "median") });
+  assert.ok(both.premiumSeries.length > 0 && both.premiumSeries.every((p: any) => p && typeof p.time === "string"), "two lists' medians pair by date");
+  const ll = await R({ compare: "group", groupA: { list: { name: "A", tickers: ["UP1", "UP2"] } }, groupB: { list: { name: "B", tickers: ["MID", "DN1"] } }, weighting: "median" });
+  assert.equal(ll.comparison, "A vs B");
+  assert.ok(Number.isFinite(ll.premium_pct) && ll.verdict);
   await refused({ ticker: "UP1", level: "subsector", groupB: { name: "Retail" } }, /group_a and group_b are compare: group's/);
 });
