@@ -107,6 +107,8 @@ same move as A1.
 **A3. A nightly screen from any Research page.** `save_nightly_scan` saves the Scanner's kind only. Each Research
 page's "Alert me" builds a spec inside its component; as phase B moves those builders out, the same tool saves
 that page's kind. There are 43 kinds; `run_screen` already runs any one saved on its page.
+Under way (2026-12-26): `save_research_screen` saves the screen of any page `research_screen` runs (six so far): a
+page that joins `SCREENS` gets both.
 
 **A4. The small saves, deletes and refreshes left.** What the inventory found beside tools that exist: change or
 remove a chart note; delete a ranking template, a Scanner template, a Daily Ranks list, a Setups log; rename or
@@ -386,7 +388,8 @@ They are the connector's (`mcp-connector.md`) and they are why the numbers can b
 3. **B2 with the next page**: the generic research tools, starting with ROC. Done.
 4. **B1**, the other optimizers, in the order step 0 gives (by use). Done (2026-12-26): all sixteen Research
    pages with an Optimize run through `research_optimize` (the table in §4 says what each run leaves for B5).
-5. **B4 and A3** together, page by page: Screen, and saving it as a nightly screen.
+5. **B4 and A3** together, page by page: Screen, and saving it as a nightly screen. Under way: `research_screen`
+   and `save_research_screen` take RSI Regime, Oscillators, Slow Stochastic, ROC, TVA and HARSI.
 6. **B3**, Evaluate on the pages `condition_history` can't answer.
 7. **B5**, widening.
 8. **A2 and A4**, the presets and the small saves, each beside the page it belongs to where a step above is
@@ -415,7 +418,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 237: 107 covered, 60 partly, 56 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 237: 113 covered, 54 partly, 56 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
 | Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
 | Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
@@ -628,29 +631,29 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **RSI Regime** `/rsi-regime` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ☐ B3 |
 |  | Screen | ✅ `research_screen` |
-|  | Its nightly screen (`rsi-regime-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Its nightly screen (`rsi-regime-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 | **Oscillators** `/oscillators` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ☐ B3 |
 |  | Screen | ✅ `research_screen` |
-|  | Its nightly screen (`oscillators-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Its nightly screen (`oscillators-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 | **Slow Stochastic** `/slow-stoch-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ☐ B3 |
 |  | Screen | ✅ `research_screen` |
-|  | Its nightly screen (`slow-stoch-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Its nightly screen (`slow-stoch-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 | **HARSI** `/harsi-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ☐ B3 |
 |  | Screen | ✅ `research_screen` |
-|  | Its nightly screen (`harsi-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Its nightly screen (`harsi-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 |  | Its nightly screen (`harsi-deciles`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 |  | The pullback setup on a name or a pair | ✅ `harsi_setup` |
 | **TVA** `/tva-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ☐ B3 |
 |  | Screen | ✅ `research_screen` |
-|  | Its nightly screen (`tva-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Its nightly screen (`tva-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 | **ROC** `/roc-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ☐ B3 |
 |  | Screen | ✅ `research_screen` |
-|  | Its nightly screen (`roc-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Its nightly screen (`roc-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 | **Reversion Scanner** `/scanner` | Evaluate | ☐ B3 |
 |  | Screen | ◐ `run_screen`; the rest: B4 |
 |  | Its nightly screen (`signal-scanner`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |

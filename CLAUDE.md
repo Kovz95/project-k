@@ -600,7 +600,7 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   actions through `/api/sa`, `sa()`): a new tool wraps a route or an action, it doesn't read the data files or compute
   an indicator.
 - Most read. The ones that change something (`create_alerts`, `edit_alert`, `delete_alerts`, `save_nightly_scan`,
-  `set_nightly_scan`, `delete_nightly_scan`, `edit_list`, `save_list`, `delete_list`, `save_daily_ranks_list`,
+  `save_research_screen`, `set_nightly_scan`, `delete_nightly_scan`, `edit_list`, `save_list`, `delete_list`, `save_daily_ranks_list`,
   `pause_alerts`, `mark_inbox`, `set_signal_read`, `run_now`, and the pages' own saves `set_tag`, `set_classification`,
   `add_chart_note`, `save_chart`, `delete_chart`, `exclude_names`, `book_snapshot`, `save_scan_setup`,
   `save_ranking_template`, `log_setup`) are registered with `writes`: a connection has them only
@@ -661,6 +661,11 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
     `lib/forwardReturns` (which loads nothing) only. A page's setting never takes a word the tool's own arguments
     use (`period` is the date range: ROC's is `roc_period`). What a page gets wrong is said with the answer
     (`caution`), not changed here.
+  - **Saving it** (`save_research_screen`, A3): the same registry. The tool reads what was asked as
+    `research_screen` does (`readAsk`), runs the screen once (a screen that hasn't run is never saved), and posts
+    what the page's "Alert me" posts: the page's kind, address (`route`), preset key (`preset`), name (`title`),
+    the spec, and the state the page reopens with (`scopePreset` and the page's `reopen`: keys the page's own
+    restore reads; `mcp.test.ts` holds each to the page's source). A page that joins `SCREENS` gets both tools.
   - Tests: `research-run` (the real engine) and `mcp.test.ts`.
 - **Pages outside Research** (the plan's B6) are one set too (`server/mcp/pageTools.ts`): `page_runs` (each run, its
   page and its settings with the page's defaults) and `run_page` (a run and its settings). A run joins with one entry

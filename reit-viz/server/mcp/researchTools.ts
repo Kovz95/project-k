@@ -861,7 +861,7 @@ export function researchTools(k: Kit): void {
     const head = {
       page: key, name: hub.label, at: HUB_AT.get(key) ?? null, ...Object.fromEntries(VERBS.filter((v) => hub[v]).map((v) => [v, verbOut(hub[v]!)])),
       // Screen: one configuration, and the names firing it now.
-      ...(sc ? { screen: { run_with: "research_screen", what: sc.what, every_run: screenEveryRun(sc), settings: settingsOf(sc), not_offered: sc.notOffered } } : {}),
+      ...(sc ? { screen: { run_with: "research_screen", save_nightly_with: "save_research_screen", what: sc.what, every_run: screenEveryRun(sc), settings: settingsOf(sc), not_offered: sc.notOffered } } : {}),
     };
     if (!p) return { ...head, note: hub.optimize ? "no tool runs this page's Optimize yet" : "this page has no Optimize: what it has is listed above" };
     return {
