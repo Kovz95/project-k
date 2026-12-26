@@ -2230,6 +2230,112 @@ const ratesForward: ResearchRun = async (spec) => {
   };
 };
 
+// ── Universal Hit-Rate › Live Signal Rank (/universal-screener, its Rank view): the panel's own code
+// (lib/signalRankScan; the kernel lib/signalRank, each stock lib/signalRankRun). At every month-end each stock's live
+// signals (fired within the last few trading days) are scored on the trades finished by then, and the best is that
+// month's pick; today's stocks with a live pick are ranked by how their past picks did, and Validate tests that record
+// across the stocks. Names: a saved list or auto basket, typed tickers, or every workbook name as the screener opens;
+// signals: the screener's enabled ones (its defaults unless given) among the audited price/volume ones.
+const signalRank: ResearchRun = async (spec) => {
+  const [SR, SS, SD, SRR, SP, US, CAT, WB, UB, AB] = await Promise.all([
+    import("@/lib/signalRank"), import("@/lib/signalRankScan"), import("@/lib/signalRankDefaults"), import("@/lib/signalRankRun"),
+    import("@/lib/sweepPool"), import("@/lib/universalSweep"), import("@/lib/universalSignalCatalog"),
+    import("@/lib/fetchWorkbookTickers"), import("@/lib/useBaskets"), import("@/lib/autoBaskets"),
+  ]);
+  const P = SD.SR_PANEL_DEFAULTS, L = SD.SR_LIMITS, D = SR.SR_DEFAULTS;
+  const read = (k: string, d: number, [lo, hi]: readonly [number, number], whole = true) => {
+    const v = spec[k] == null ? d : Number(spec[k]);
+    if (!Number.isFinite(v) || v < lo || v > hi || (whole && !Number.isInteger(v))) throw new Error(`${k} is ${whole ? "a whole number" : "a number"} from ${lo} to ${hi}`);
+    return v;
+  };
+  const bars = spec.bars == null ? (D.bars ?? "daily") : String(spec.bars);
+  if (bars !== "daily" && bars !== "weekly") throw new Error("bars is daily or weekly (the panel's D and W)");
+  const h = spec.horizon == null ? D.h : Number(spec.horizon);
+  if (!(SD.SR_HORIZONS as readonly number[]).includes(h)) throw new Error(`horizon is ${SD.SR_HORIZONS.join(", ")} trading days (the panel's choices)`);
+  const cfg: import("@/lib/signalRank").SRCfg = {
+    ...D, h,
+    liveBars: read("live_bars", D.liveBars, L.liveBars), minOcc: read("min_trades", D.minOcc, L.minOcc),
+    maxPerYear: read("max_per_year", D.maxPerYear, L.maxPerYear), minT: read("min_t", D.minT, L.minT, false),
+    bars: bars === "daily" ? undefined : "weekly",
+  };
+  const by = String(spec.rank_by ?? P.by) as import("@/lib/signalRank").SRRankBy;
+  const byOpt = SR.SR_RANK_BY.find((b) => b.v === by);
+  if (!byOpt) throw new Error(`rank_by is ${SR.SR_RANK_BY.map((b) => b.v).join(", ")}`);
+  const minRec = read("min_picks", P.minRec, L.minRec), years = read("years", P.years, L.years);
+  const limit = read("limit", 25, [1, 500]);
+  // The signals: the screener's enabled ones (its defaults when none are picked, as resolvedSettings has it), of
+  // which the rank reads the audited price/volume ones.
+  const usable = new Set(SRR.srSignalIds(true));
+  let enabled: string[];
+  if (Array.isArray(spec.signals) && spec.signals.length) {
+    enabled = spec.signals.map(String);
+    const bad = enabled.filter((id) => !usable.has(id));
+    if (bad.length) throw new Error(`not a signal the rank reads: ${bad.slice(0, 5).join(", ")}; it reads ${[...usable].join(", ")}`);
+  } else enabled = CAT.defaultEnabledSignalIds();
+  const ids = SS.srIdsOf(enabled);
+  if (!ids.length) throw new Error("no signals: none of them is a price/volume signal the rank reads");
+  // The names, as the screener's universe: every workbook name (hidden names out), a list's members, or typed ones.
+  if (spec.list != null && Array.isArray(spec.tickers) && spec.tickers.length) throw new Error("names: a list or tickers, one of the two");
+  let tickers: string[], scope = "every workbook name";
+  if (spec.list != null) {
+    // findBasketSync reads the saved lists and the auto baskets these load.
+    await UB.loadSavedBaskets();
+    await (await import("@/lib/tickerTags")).hydrateTags(true);
+    await AB.refreshAutoBaskets();
+    const b = UB.findBasketSync(String(spec.list));
+    if (!b) throw new Error(`no list "${spec.list}"`);
+    tickers = [...b.tickers]; scope = `the list ${b.name}`;
+  } else if (Array.isArray(spec.tickers) && spec.tickers.length) {
+    tickers = [...new Set((spec.tickers as unknown[]).map(upper).filter(Boolean))]; scope = "the names given";
+  } else tickers = (await WB.fetchWorkbookTickers()).map((t) => String(t.ticker));
+  if (!tickers.length) throw new Error("no names to rank");
+  // No worker here: the pool runs each stock inline, as the panel's does where a worker won't start.
+  const pool = SP.createSweepPool(() => { throw new Error("no worker on the server"); }, 1);
+  let res: Awaited<ReturnType<typeof SS.scanSignalRank>>;
+  try {
+    res = await SS.scanSignalRank({ tickers, cfg, ids, minYears: US.DEFAULT_SWEEP_SETTINGS.minYearsData }, { pool, isCancelled: () => false, onProgress: () => {} });
+  } finally { pool.terminate(); }
+  if (res.error) throw new Error(res.error);
+  const ranked = SS.rankSignalRows(res.out, by, minRec);
+  const val = res.out.length ? SR.validateSignalRank(res.out, { by, minRec, years, h: cfg.h }) : null;
+  const n2 = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? null : +v.toFixed(d));
+  const st = (x: { mean: number | null; t: number | null; hit?: number | null }, d = 2) => ({
+    mean: n2(x.mean, d), t: n2(x.t), ...(x.hit !== undefined ? { up_months_pct: n2(x.hit, 0) } : {}),
+  });
+  const asOf = res.out.reduce((m, r) => (r.asOf > m ? r.asOf : m), "");
+  return {
+    as_of: asOf || null,
+    settings: {
+      bars, horizon: { bars: cfg.h, as: SD.SR_H_LABEL[cfg.h] ?? `${cfg.h} days` }, live_within_trading_days: cfg.liveBars,
+      min_training_trades: cfg.minOcc, max_events_a_year: cfg.maxPerYear, min_training_t: cfg.minT,
+      rank_by: byOpt.label, min_past_picks: minRec, validate_years: years, min_years_of_history: US.DEFAULT_SWEEP_SETTINGS.minYearsData,
+    },
+    signals: { read: ids.length, of: usable.size, ids },
+    names: {
+      scope, asked: tickers.length, scanned: res.out.length,
+      without_enough_history: res.missing.slice(0, 200), ...(res.missing.length > 200 ? { more_without: res.missing.length - 200 } : {}),
+      with_a_live_pick: ranked.length, scored: ranked.filter((x) => x.s != null).length,
+    },
+    rows: ranked.slice(0, limit).map((x, i) => {
+      const p = x.r.now.pick!, w = x.r.now.rec;
+      return {
+        rank: x.s == null ? null : i + 1, ticker: x.r.ticker, signal: p.label, signal_id: p.signalId, side: p.dir > 0 ? "long" : "short",
+        last_fired: x.r.now.lastSignalDate, score: n2(x.s, 3),
+        training: { trades: p.n, avg_pct: n2(p.mean), t: n2(p.t) },
+        past_picks: { n: w.n, avg_pct: n2(w.mean), expected_pct: w.mean == null ? null : n2((w.mean * w.n) / (w.n + 3)), up_pct: n2(w.hit, 0), t: n2(w.t) },
+        settings_tried: x.r.cands,
+        ...(spec.picks ? { recent_picks: x.r.now.recent.map((q) => ({ date: q.date, side: q.dir > 0 ? "long" : "short", signal: q.label, return_pct: n2(q.fwd) })) } : {}),
+      };
+    }),
+    ...(ranked.length > limit ? { more: ranked.length - limit } : {}),
+    validate: val && {
+      verdict: SS.signalRankVerdict(val), decisions: val.decisions, month_ends: val.months.length,
+      past_record_rank_corr: st(val.ic, 3), top_minus_bottom_pct: st(val.tmb), every_pick_pct: st(val.all), training_t_rank_corr: st(val.icIS, 3),
+    },
+    note: "What past picks did, not a forecast: Validate's verdict says whether the record ranked which live signals paid. Chart says' column is the chart_says tool's.",
+  };
+};
+
 // ── Macro Regime (/regime): the page's own code (lib/macroRegime) on FRED's GDP (with GDPNow after the last print)
 // and CPI: each month's growth × inflation regime and tier, smoothed by the page's confirmation months, the episodes,
 // the moves that would change the regime, the market's latest readings, and each name's return (or a metric's change)
@@ -2370,4 +2476,5 @@ export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-basket-performance": basketPerformance,
   "research-rates-forward": ratesForward,
   "research-macro-regime": macroRegime,
+  "research-signal-rank": signalRank,
 };

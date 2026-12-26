@@ -3509,6 +3509,36 @@ test("rates_forward: Rates Forward through a try, on the page's weekly points un
   await c.close();
 });
 
+test("signal_rank: Live Signal Rank through a try, the panel's settings as it opens; its refusals", async () => {
+  const { tokens } = await connect(await login());
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "run_page", arguments: pageArgs("signal_rank", args) }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 300, data: { as_of: "2026-12-24", names: { scanned: 3, with_a_live_pick: 1 } } };
+  const out = (await call({})).data;
+  assert.deepEqual(site.tryPosts[0], {
+    screenId: "research-signal-rank", fresh: false,
+    spec: { bars: "daily", horizon: 21, live_bars: 5, min_trades: 8, max_per_year: 24, min_t: 1, rank_by: "expected", min_picks: 6, years: 5, limit: 25, picks: false },
+  }, "the panel's settings as it opens; names and signals left to the run");
+  assert.equal(out.names.with_a_live_pick, 1);
+  assert.ok(out.data_to);
+  await call({ list: "Office REITs", signals: ["a", "b"], bars: "weekly", horizon: 63, live_bars: 21, min_trades: 3, max_per_year: 250, min_t: 0.5, rank_by: "inSampleT", min_picks: 1, years: 20, limit: 5, picks: true });
+  assert.deepEqual((site.tryPosts[1] as { spec: unknown }).spec, { list: "Office REITs", signals: ["a", "b"], bars: "weekly", horizon: 63, live_bars: 21, min_trades: 3, max_per_year: 250, min_t: 0.5, rank_by: "inSampleT", min_picks: 1, years: 20, limit: 5, picks: true });
+  const posts = site.tryPosts.length;
+  assert.match((await call({ horizon: 7 })).error!, /horizon/);
+  assert.match((await call({ bars: "monthly" })).error!, /bars/);
+  assert.match((await call({ live_bars: 22 })).error!, /live_bars/);
+  assert.match((await call({ min_t: 6 })).error!, /min_t/);
+  assert.match((await call({ rank_by: "luck" })).error!, /rank_by/);
+  assert.match((await call({ list: "x", tickers: ["UP1"] })).error!, /a list or tickers, one of the two/);
+  assert.equal(site.tryPosts.length, posts, "nothing refused reaches the worker");
+  await c.close();
+});
+
 test("macro_regime: Macro Regime through a try, the page's confirmation as it opens, only the settings given; its refusals", async () => {
   const { tokens } = await connect(await login());
   const c = new Client({ name: "test", version: "1" });
@@ -3569,7 +3599,7 @@ test("page_runs and run_page: one set for the pages outside Research, each run's
     return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
   };
   const list = (await json("page_runs", {})).data;
-  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups", "setups_screen", "sigma_snapshot", "price_action", "rank_matrix", "rank_matrix_pairs", "ranking", "val_rerate", "bull_bear", "attribution", "rv_track_record", "metric_regression", "driver_scan", "pair_detail", "pair_signals", "book_matrix", "basket_performance", "rates_forward", "macro_regime"]);
+  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups", "setups_screen", "sigma_snapshot", "price_action", "rank_matrix", "rank_matrix_pairs", "ranking", "val_rerate", "bull_bear", "attribution", "rv_track_record", "metric_regression", "driver_scan", "pair_detail", "pair_signals", "book_matrix", "basket_performance", "rates_forward", "macro_regime", "signal_rank"]);
   assert.deepEqual(list.runs[0], { run: "pair_rank", page: "Pair Rank", at: "/pair-rank", does: PAGE_TOOLS[0].does });
   // A run's settings: their limits, choices and defaults are the schema's, which holds the page's.
   const pr = (await json("page_runs", { run: "PAIR_RANK" })).data;
@@ -3629,7 +3659,7 @@ test("page_runs and run_page: one set for the pages outside Research, each run's
   const desc = tools.find((t) => t.name === "run_page")!.description!;
   assert.ok(desc.includes(`The runs, by page: ${runsByPage()}.`), "run_page names every run by its page");
   assert.ok(runsByPage().startsWith("Pair Rank (pair_rank, pair_rank_validate); Correlation (pair_correlation, correlation_matrix, dislocation_scan, metric_regression, driver_scan); "));
-  assert.ok(runsByPage().endsWith("; Valuation Workbench (bull_bear, attribution, rv_track_record); Pairs (pair_detail, pair_signals); Long/Short Book (book_matrix); Basket Performance (basket_performance); Rates Forward (rates_forward); Macro Regime (macro_regime)"));
+  assert.ok(runsByPage().endsWith("; Valuation Workbench (bull_bear, attribution, rv_track_record); Pairs (pair_detail, pair_signals); Long/Short Book (book_matrix); Basket Performance (basket_performance); Rates Forward (rates_forward); Macro Regime (macro_regime); Universal Hit-Rate (signal_rank)"));
   for (const r of PAGE_TOOLS) assert.ok(new RegExp(`[(, ]${r.run}[,)]`).test(desc), `run_page names ${r.run}`);
   for (const [i, r] of PAGE_TOOLS.entries()) assert.equal(list.runs[i].does, r.does, `page_runs says what ${r.run} answers`);
   await c.close();

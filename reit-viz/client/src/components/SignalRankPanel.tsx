@@ -15,16 +15,11 @@ import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { DirectionBadge, DIRECTION_HEADER, directionHint, directionCsv } from "@/components/DirectionBadge";
 import { useAbsDirection } from "@/lib/useAbsDirection";
 import { createSweepPool } from "@/lib/sweepPool";
-import { buildSingleBundle, resampleBundle } from "@/lib/universalSweep";
-import { holidayCalendarFor } from "@shared/usMarketCalendar";
 import { usePublishRankSettings } from "@/lib/rankSettings";
-import { SR_DEFAULTS, SR_RANK_BY, srScore, validateSignalRank, type SRCfg, type SRRankBy, type SRTicker } from "@/lib/signalRank";
-import { computeTicker, srSignalIds } from "@/lib/signalRankRun";
+import { SR_DEFAULTS, SR_RANK_BY, validateSignalRank, type SRCfg, type SRRankBy, type SRTicker } from "@/lib/signalRank";
+import { f2, pct, rankSignalRows, scanSignalRank, signalRankVerdict, srIdsOf } from "@/lib/signalRankScan";
+import { SR_HORIZONS, SR_H_LABEL, SR_LIMITS, SR_PANEL_DEFAULTS } from "@/lib/signalRankDefaults";
 
-const pct = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
-const f2 = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
-/** Horizons in calendar time (trading days; a weekly run counts them in weeks). */
-const SR_H_LABEL: Record<number, string> = { 5: "1 week", 10: "2 weeks", 21: "1 month", 42: "2 months", 63: "3 months" };
 const tone = (v: number | null | undefined) => (v == null ? "" : v > 0 ? "text-emerald-400" : v < 0 ? "text-rose-400" : "");
 
 export function SignalRankPanel({ tickers, minYears, enabledSignalIds, sweepBarMode = "daily" }: {
@@ -37,9 +32,9 @@ export function SignalRankPanel({ tickers, minYears, enabledSignalIds, sweepBarM
   enabledSignalIds: string[];
 }) {
   const [cfg, setCfg] = useState<SRCfg>(SR_DEFAULTS);
-  const [by, setBy] = useState<SRRankBy>("expected");
-  const [minRec, setMinRec] = useState(6);
-  const [years, setYears] = useState(5);
+  const [by, setBy] = useState<SRRankBy>(SR_PANEL_DEFAULTS.by);
+  const [minRec, setMinRec] = useState<number>(SR_PANEL_DEFAULTS.minRec);
+  const [years, setYears] = useState<number>(SR_PANEL_DEFAULTS.years);
   const [res, setRes] = useState<{ key: string; rows: SRTicker[]; missing: string[]; ms: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<[number, number]>([0, 0]);
@@ -49,7 +44,7 @@ export function SignalRankPanel({ tickers, minYears, enabledSignalIds, sweepBarM
   const cancel = useRef(false);
   const th = (col: string, label: string, hint: Hint | string, align: "left" | "right" = "right") => <HintTh col={col} label={label} hint={hint} align={align} hintId={`sr-col-${col}`} />;
 
-  const ids = useMemo(() => { const ok = new Set(srSignalIds(true)); return enabledSignalIds.filter((id) => ok.has(id)); }, [enabledSignalIds]);
+  const ids = useMemo(() => srIdsOf(enabledSignalIds), [enabledSignalIds]);
   const runKey = `${tickers.join(",")}|${JSON.stringify(cfg)}|${ids.join(",")}|${minYears}`;
   usePublishRankSettings("signal", { cfg, by, minRec, ids }, "Universal Screener");
   const current = res && res.key === runKey ? res : null;
@@ -58,40 +53,22 @@ export function SignalRankPanel({ tickers, minYears, enabledSignalIds, sweepBarM
     cancel.current = false; setBusy(true); setErr(""); setProgress([0, tickers.length]);
     const t0 = performance.now();
     const pool = createSweepPool(() => new Worker(new URL("../workers/signalRank.worker.ts", import.meta.url), { type: "module" }));
-    const out: SRTicker[] = [], missing: string[] = []; const queue = [...tickers]; let done = 0;
-    const minBars = Math.max(504, Math.round(minYears * 252));
+    let error: string | null = null, out: SRTicker[] = [], missing: string[] = [];
     try {
-      await Promise.all(Array.from({ length: Math.min(Math.max(pool.size, 4), queue.length) }, async () => {
-        while (queue.length && !cancel.current) {
-          const t = queue.shift()!;
-          try {
-            const b0 = await buildSingleBundle(t, minBars, []);
-            // Weekly: completed weeks only (the forming week is dropped), as the sweep's weekly bars.
-            const b = b0 && cfg.bars === "weekly" ? resampleBundle(b0, "weekly", holidayCalendarFor(t)) : b0;
-            if (b && !cancel.current) { const r = await pool.run<SRTicker>({ type: "run", payload: { bundle: b, cfg, signalIds: ids } }, async () => computeTicker(b, cfg, ids)); if (r) out.push(r); else missing.push(t); }
-            else if (!b) missing.push(t);
-          } catch { missing.push(t); }
-          setProgress([++done, tickers.length]);
-        }
-      }));
-    } catch (e: any) { setErr(e?.message ?? "Run failed"); }
+      ({ out, missing, error } = await scanSignalRank({ tickers, cfg, ids, minYears }, { pool, isCancelled: () => cancel.current, onProgress: setProgress }));
+      if (error) setErr(error);
+    }
     finally { pool.terminate(); setBusy(false); }
     if (!cancel.current) setRes({ key: runKey, rows: out, missing, ms: performance.now() - t0 });
   };
 
-  const ranked = useMemo(() => {
-    if (!current) return [];
-    return current.rows.filter((r) => r.now.pick).map((r) => ({ r, s: srScore(r.now.rec, r.now.pick, by, minRec) }))
-      .sort((a, b) => (b.s ?? -Infinity) - (a.s ?? -Infinity) || (b.r.now.pick!.t - a.r.now.pick!.t));
-  }, [current, by, minRec]);
+  const ranked = useMemo(() => (current ? rankSignalRows(current.rows, by, minRec) : []), [current, by, minRec]);
   const val = useMemo(() => (current ? validateSignalRank(current.rows, { by, minRec, years, h: cfg.h }) : null), [current, by, minRec, years, cfg.h]);
   const scoredN = ranked.filter((x) => x.s != null).length;
   // Chart says: each stock's own-chart up/down (absolute; the list is ranked by the signal record) — lib/useAbsDirection.
   const { get: dirOf } = useAbsDirection(useMemo(() => ranked.map((x) => x.r.ticker), [ranked]));
 
-  const verdict = !val ? "" : val.ic.t == null ? "Too few stocks with live picks per month-end to judge."
-    : val.ic.t >= 2 ? `The walk-forward record ranks the live signals: IC t ${val.ic.t.toFixed(2)}, top-minus-bottom ${pct(val.tmb.mean)} per pick (t ${f2(val.tmb.t)}).`
-    : `The walk-forward record doesn't rank which live signals pay (IC t ${val.ic.t.toFixed(2)}).${(val.all.t ?? 0) >= 2 ? ` Acting on every pick did pay (${pct(val.all.mean)}, t ${f2(val.all.t)}).` : (val.all.t ?? 0) <= -2 ? ` Acting on every pick LOST money (${pct(val.all.mean)}, t ${f2(val.all.t)}).` : ` Acting on every pick was about flat (${pct(val.all.mean)}, t ${f2(val.all.t)}).`}`;
+  const verdict = signalRankVerdict(val);
   const csv = () => {
     const head = ["rank", "ticker", "signal", "dir", "last_fired", "train_trades", "train_mean_pct", "train_t", "wf_picks", "wf_mean_pct", "wf_expected_pct", "wf_hit_pct", "wf_t", "score", "chart_says"];
     const lines = ranked.map((x, i) => { const p = x.r.now.pick!, w = x.r.now.rec; return [x.s == null ? "" : i + 1, x.r.ticker, `"${p.label}"`, p.dir > 0 ? "long" : "short", x.r.now.lastSignalDate, p.n, p.mean.toFixed(3), p.t.toFixed(2), w.n, w.mean?.toFixed(3) ?? "", w.mean != null ? ((w.mean * w.n) / (w.n + 3)).toFixed(3) : "", w.hit?.toFixed(1) ?? "", w.t?.toFixed(2) ?? "", x.s?.toFixed(4) ?? "", `"${directionCsv(dirOf(x.r.ticker))}"`].join(","); });
@@ -122,14 +99,14 @@ export function SignalRankPanel({ tickers, minYears, enabledSignalIds, sweepBarM
         </span></Hinted>
         <Hinted id="sr-h"><label className="flex items-center gap-1">horizon
           <select value={cfg.h} onChange={(e) => setCfg((c) => ({ ...c, h: +e.target.value }))} className="h-6 bg-background border border-border rounded text-[11px]" data-testid="sr-h">
-            {[5, 10, 21, 42, 63].map((h) => <option key={h} value={h}>{SR_H_LABEL[h]}</option>)}
+            {SR_HORIZONS.map((h) => <option key={h} value={h}>{SR_H_LABEL[h]}</option>)}
           </select></label></Hinted>
-        <Hinted id="sr-liveBars"><label className="flex items-center gap-1">live within {num("liveBars", 1, 1, 21)} trading days</label></Hinted>
-        <Hinted id="sr-minOcc"><label className="flex items-center gap-1">min training trades {num("minOcc", 1, 3, 100)}</label></Hinted>
-        <Hinted id="sr-maxPerYear"><label className="flex items-center gap-1">max events/yr {num("maxPerYear", 2, 2, 250)}</label></Hinted>
-        <Hinted id="sr-minT"><label className="flex items-center gap-1">min training t {num("minT", 0.25, 0, 5)}</label></Hinted>
+        <Hinted id="sr-liveBars"><label className="flex items-center gap-1">live within {num("liveBars", 1, ...SR_LIMITS.liveBars)} trading days</label></Hinted>
+        <Hinted id="sr-minOcc"><label className="flex items-center gap-1">min training trades {num("minOcc", 1, ...SR_LIMITS.minOcc)}</label></Hinted>
+        <Hinted id="sr-maxPerYear"><label className="flex items-center gap-1">max events/yr {num("maxPerYear", 2, ...SR_LIMITS.maxPerYear)}</label></Hinted>
+        <Hinted id="sr-minT"><label className="flex items-center gap-1">min training t {num("minT", 0.25, ...SR_LIMITS.minT)}</label></Hinted>
         <Hinted id="sr-min-rec"><label className="flex items-center gap-1">min WF picks
-          <Input type="number" min={1} max={60} defaultValue={minRec} onChange={(e) => { const v = Math.round(+e.target.value); if (v >= 1) setMinRec(v); }} className="h-6 w-12 text-[11px]" data-testid="sr-min-rec" /></label></Hinted>
+          <Input type="number" min={SR_LIMITS.minRec[0]} max={SR_LIMITS.minRec[1]} defaultValue={minRec} onChange={(e) => { const v = Math.round(+e.target.value); if (v >= 1) setMinRec(v); }} className="h-6 w-12 text-[11px]" data-testid="sr-min-rec" /></label></Hinted>
         <Hinted id="sr-by"><label className="flex items-center gap-1">rank by
           <select value={by} onChange={(e) => setBy(e.target.value as SRRankBy)} className="h-6 bg-background border border-border rounded text-[11px]" data-testid="sr-by">
             {SR_RANK_BY.map((b) => <option key={b.v} value={b.v} title={b.hint}>{b.label}</option>)}
@@ -214,7 +191,7 @@ export function SignalRankPanel({ tickers, minYears, enabledSignalIds, sweepBarM
                 <span className="font-semibold text-foreground text-[11px]">Validate</span>
                 <span>at each month-end, stocks with a live pick and ≥ {minRec} finished past picks get this score; the outcome is the pick's next {cfg.h}-bar return</span>
                 <Hinted id="sr-val-years"><label className="flex items-center gap-1">years
-                  <Input type="number" min={2} max={20} defaultValue={years} onChange={(e) => { const v = Math.round(+e.target.value); if (v >= 2) setYears(v); }} className="h-6 w-12 text-[11px]" data-testid="sr-val-years" /></label></Hinted>
+                  <Input type="number" min={SR_LIMITS.years[0]} max={SR_LIMITS.years[1]} defaultValue={years} onChange={(e) => { const v = Math.round(+e.target.value); if (v >= 2) setYears(v); }} className="h-6 w-12 text-[11px]" data-testid="sr-val-years" /></label></Hinted>
               </div>
               <div className="text-[11px]" data-testid="sr-val-verdict"><b>{verdict}</b> <span className="text-muted-foreground">{val.decisions.toLocaleString()} stock-month decisions · {val.months.length} month-ends</span></div>
               <ValidateTable testId="sr-val-table" whatLabel="What it is" rows={[

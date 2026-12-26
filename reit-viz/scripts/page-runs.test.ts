@@ -2026,3 +2026,66 @@ test("research-macro-regime: the page's regimes, what would change them, and eac
   for (const call of [/from "@\/lib\/macroRegime"/, /await loadMacroRegime\(confirmMonths\)/, /await loadRegimeStats\(\{ tickers, yahooTickers, classifications, mv \}/, /transitionsOf\(lastClassification\)/, /regimeRowsOf\(tickerStats\)/, /sortRegimeRows\(tickerFilteredRows, sortColumn, sortDir\)/]) assert.match(page, call);
   for (const gone of [/function computeRegimes\(/, /function computeTransitions\(/, /function aggregateByRegime\(/, /fetchMacroSeriesBatch\(/]) assert.ok(!gone.test(page), `moved out of the page: ${gone}`);
 });
+
+// ── Universal Hit-Rate › Live Signal Rank: the panel's scan, list and Validate (lib/signalRankScan) ──
+
+test("research-signal-rank: the panel's own scan, list and Validate on the screener's signals; names, settings, refusals", async () => {
+  const R = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-signal-rank"] as typeof run;
+  const [SS, SR, SP, CAT, SRR] = await Promise.all([
+    import("@/lib/signalRankScan"), import("@/lib/signalRank"), import("@/lib/sweepPool"), import("@/lib/universalSignalCatalog"), import("@/lib/signalRankRun"),
+  ]);
+  const ids = SS.srIdsOf(CAT.defaultEnabledSignalIds());
+  const direct = async (tickers: string[], cfg: import("@/lib/signalRank").SRCfg, use = ids) => {
+    const pool = SP.createSweepPool(() => { throw new Error("no worker"); }, 1);
+    try { return await SS.scanSignalRank({ tickers, cfg, ids: use, minYears: 2 }, { pool, isCancelled: () => false, onProgress: () => {} }); } finally { pool.terminate(); }
+  };
+  const byTicker = (rows: import("@/lib/signalRank").SRTicker[]) => [...rows].sort((a, b) => a.ticker.localeCompare(b.ticker));
+  // As the panel opens, on every workbook name (hidden names out): held to the module's own scan, list and verdict.
+  hiddenWb = ["FLAT"];
+  let open: any;
+  try { open = await R({}); } finally { hiddenWb = []; }
+  const names = Object.keys(series).filter((t) => t !== "FLAT");
+  const d = await direct(names, SR.SR_DEFAULTS);
+  const ranked = SS.rankSignalRows(byTicker(d.out), "expected", 6);
+  assert.deepEqual([open.names.scope, open.names.asked, open.names.scanned], ["every workbook name", names.length, d.out.length]);
+  assert.deepEqual([...open.names.without_enough_history].sort(), [...d.missing].sort(), "a name too short is listed");
+  assert.ok(open.names.without_enough_history.includes("SHORT"));
+  assert.equal(open.names.with_a_live_pick, ranked.length);
+  assert.deepEqual(open.rows.map((x: any) => [x.ticker, x.signal, x.rank]), ranked.slice(0, 25).map((x, i) => [x.r.ticker, x.r.now.pick!.label, x.s == null ? null : i + 1]));
+  for (const row of open.rows) {
+    const x = ranked.find((y) => y.r.ticker === row.ticker)!, p = x.r.now.pick!, w = x.r.now.rec;
+    assert.deepEqual([row.side, row.last_fired, row.training.trades, row.past_picks.n], [p.dir > 0 ? "long" : "short", x.r.now.lastSignalDate, p.n, w.n]);
+    assert.equal(row.recent_picks, undefined, "picks only when asked");
+  }
+  const val = SR.validateSignalRank(d.out, { by: "expected", minRec: 6, years: 5, h: 21 });
+  assert.deepEqual([open.validate.verdict, open.validate.decisions, open.validate.month_ends], [SS.signalRankVerdict(val), val.decisions, val.months.length]);
+  assert.deepEqual(open.signals, { read: ids.length, of: SRR.srSignalIds(true).length, ids });
+  assert.deepEqual(open.settings.horizon, { bars: 21, as: "1 month" });
+  assert.ok(open.rows.length > 0, "the fake's walks have a live pick somewhere");
+  // A saved list, weekly, a short horizon, by WF t with one past pick enough, each row's recent picks.
+  const wk = await R({ list: "Scratch", bars: "weekly", horizon: 5, rank_by: "t", min_picks: 1, picks: true, years: 2 });
+  const dw = await direct(["UP1", "MID", "DN1"], { ...SR.SR_DEFAULTS, h: 5, bars: "weekly" });
+  const rw = SS.rankSignalRows(byTicker(dw.out), "t", 1);
+  assert.deepEqual([wk.names.scope, wk.settings.bars, wk.settings.rank_by], ["the list Scratch", "weekly", "WF t"]);
+  assert.deepEqual(wk.rows.map((x: any) => x.ticker), rw.map((x) => x.r.ticker));
+  for (const row of wk.rows) assert.deepEqual(row.recent_picks.map((q: any) => q.date), rw.find((y) => y.r.ticker === row.ticker)!.r.now.recent.map((q) => q.date));
+  assert.equal(wk.validate.verdict, SS.signalRankVerdict(SR.validateSignalRank(dw.out, { by: "t", minRec: 1, years: 2, h: 5 })));
+  // Typed names, one off the workbook (its closes) and one nowhere; a few signals given; two rows.
+  const few = ids.slice(0, 4);
+  const ty = await R({ tickers: ["up1", "OFF1", "NOPE"], signals: few, limit: 2 });
+  assert.deepEqual([ty.names.scope, ty.names.asked, ty.signals.read], ["the names given", 3, 4]);
+  assert.ok(ty.names.without_enough_history.includes("NOPE"));
+  assert.ok(!ty.names.without_enough_history.includes("OFF1"), "a name off the workbook reads its closes");
+  assert.ok(ty.rows.length <= 2);
+  // Refusals.
+  for (const [spec, re] of [
+    [{ bars: "monthly" }, /bars is daily or weekly/], [{ horizon: 7 }, /horizon is 5, 10, 21, 42, 63/], [{ live_bars: 0 }, /live_bars/],
+    [{ min_trades: 101 }, /min_trades/], [{ max_per_year: 1 }, /max_per_year/], [{ min_t: 5.5 }, /min_t/], [{ rank_by: "luck" }, /rank_by is expected/],
+    [{ min_picks: 0 }, /min_picks/], [{ years: 1 }, /years/], [{ limit: 0 }, /limit/], [{ list: "Scratch", tickers: ["UP1"] }, /a list or tickers/],
+    [{ list: "nope" }, /no list "nope"/], [{ signals: ["nope-signal"] }, /not a signal the rank reads: nope-signal; it reads /],
+  ] as Array<[any, RegExp]>) await assert.rejects(R(spec), re);
+  // The panel calls the module its code moved into, with its choices from the pure module.
+  const panel = fs.readFileSync("client/src/components/SignalRankPanel.tsx", "utf8");
+  for (const s of ["scanSignalRank(", "rankSignalRows(", "signalRankVerdict(", "srIdsOf(", "SR_PANEL_DEFAULTS.by", "SR_HORIZONS.map(", "SR_LIMITS.liveBars"]) assert.ok(panel.includes(s), s);
+  assert.ok(!panel.includes("computeTicker("), "the per-stock loop is the module's");
+});
