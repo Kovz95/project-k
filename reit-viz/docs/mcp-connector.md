@@ -86,7 +86,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `performance` | `/api/batch-performance` | price returns over the Performance page's periods |
 | `alert_inbox` | `inbox-actions.listInboxNotifications`, `getInboxTimeframeCounts`, `listInboxChannels`, `listChannelRules`, `getRouteMatrix`, `previewInboxRouting` | the alerts that fired (marks nothing read), with the unread on each timeframe; `view: "channels"`, the In-App Channels page (each channel's rules, the routing table); `view: "where"`, its Test tab |
 | `list_alerts` | `alert-actions.searchAlerts` | the saved alerts |
-| `daily_ranks` | `/api/daily-ranks`, `/api/daily-ranks/setups/:id/latest` | the saved lists; one list's newest ranking by place, with each name's margin, own reading and place a session and a week before |
+| `daily_ranks` | `/api/daily-ranks`, `/api/daily-ranks/setups/:id/latest`, `/api/daily-ranks/setups/:id/history` | the saved lists; one list's newest ranking by place, with each name's margin, own reading and place a session and a week before; `view: "record"` its Track record tab, `"over_time"` its Over time tab |
 | `direction_ranks` | `direction-actions.getDirectionRanks` | each name's hourly, daily and weekly score, the page's average, and the strongest pairs |
 | `signal_performance` | `signal-actions.getSignalTable`, `getSignalDetail`, `getSignalStocks`, `getDashboardSignals`, `getLastSignals` | every signal's fires and verdict; one signal's record by horizon and year and the names behind it; By stock; the Dashboard's signals; each name's last signal |
 | `breadth` | `breadth-actions.getBreadth` | the share of each group above one or two averages, its change and percentile, a group's members |

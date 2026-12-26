@@ -26,9 +26,8 @@ import { cn } from "@/lib/utils";
 import { Hinted } from "@/components/Hinted";
 import type { Hint } from "@/lib/hints/types";
 
-export type SortDir = "asc" | "desc";
-export type SortValue = number | string | null | undefined;
-export type SortAccessor<T> = (row: T, key: string) => SortValue;
+import { sortRowsBy, type SortAccessor, type SortDir, type SortValue } from "@/lib/tableSortRows";
+export { sortRowsBy, type SortAccessor, type SortDir, type SortValue } from "@/lib/tableSortRows";
 
 export interface TableSort<T> {
   sortKey: string;
@@ -38,10 +37,6 @@ export interface TableSort<T> {
   /** Return a new, sorted copy of `rows` using `accessor` for the active key. */
   apply: (rows: T[], accessor: SortAccessor<T>) => T[];
   setSort: (key: string, dir?: SortDir) => void;
-}
-
-function isMissing(v: SortValue): boolean {
-  return v === null || v === undefined || (typeof v === "number" && !Number.isFinite(v));
 }
 
 // Sort state persists to sessionStorage (survives in-app tab switches AND a
@@ -115,26 +110,6 @@ export function usePersistedSort<S>(persistKey: string, initial: S): [S, Dispatc
  * @param persistKey  when set, the active sort is saved to sessionStorage under
  *                    this key and restored on mount (survives tab switch + refresh)
  */
-/** The table's sort, outside the hook (a server run sorts as the page's table does): missing values last either way. */
-export function sortRowsBy<T>(rows: T[], accessor: SortAccessor<T>, sortKey: string | null, sortDir: SortDir): T[] {
-    if (!sortKey || rows.length < 2) return rows;
-    const arr = [...rows];
-    arr.sort((a, b) => {
-      const av = accessor(a, sortKey);
-      const bv = accessor(b, sortKey);
-      const am = isMissing(av), bm = isMissing(bv);
-      if (am && bm) return 0;
-      if (am) return 1;   // missing always last, regardless of direction
-      if (bm) return -1;
-      if (typeof av === "string" || typeof bv === "string") {
-        const cmp = String(av).localeCompare(String(bv));
-        return sortDir === "asc" ? cmp : -cmp;
-      }
-      return sortDir === "asc" ? (av as number) - (bv as number) : (bv as number) - (av as number);
-    });
-    return arr;
-}
-
 export function useTableSort<T>(
   initialKey = "",
   initialDir: SortDir = "desc",
