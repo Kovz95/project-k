@@ -15,24 +15,14 @@ import { isBasketTicker, extractBasketId } from "@/lib/basketUtils";
 import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
 import type { FilterColumn } from "@/lib/columnFilters";
 import { CROSS_KIND_LABELS } from "@/lib/crossKindLabels";
+import { ATL_CROSS_KINDS, ATL_HORIZONS } from "@/lib/autoTrendlineDefaults";
 import { catalogIndex, filterLabelOf, headerOf, helpOf, type ColumnDef } from "@/lib/columns/types";
 import { G, GH } from "@/lib/columns/glossary";
 
-export const HORIZONS = [
-  { days: 5, label: "1W" },
-  { days: 10, label: "2W" },
-  { days: 21, label: "1M" },
-  { days: 42, label: "2M" },
-  { days: 63, label: "3M" },
-  { days: 126, label: "6M" },
-];
+// The horizons and the cross kinds live with the page's defaults (no imports there: the server reads them too).
+export const HORIZONS = ATL_HORIZONS;
 
-export const ALL_CROSS_KINDS = [
-  "cross_above_upper",
-  "cross_above_lower",
-  "cross_below_upper",
-  "cross_below_lower",
-] as const;
+export const ALL_CROSS_KINDS = ATL_CROSS_KINDS;
 
 export type CrossKind = typeof ALL_CROSS_KINDS[number];
 
