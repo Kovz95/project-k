@@ -49,7 +49,7 @@ import { msHeader, msFilterLabel, msHelp, slopeOnText, type MsCtx } from "@/lib/
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { MA_TYPES, type MaType } from "@/lib/maEngine";
 import { DEFAULT_PERIODS } from "@/lib/findBestMA";
-import { MA_SLOPE_DEFAULTS, MA_SLOPE_HOLDOUT_PCTS } from "@/lib/maSlopeDefaults";
+import { MA_SLOPE_DEFAULTS, MA_SLOPE_HOLDOUT_PCTS, MA_SLOPE_SCAN_DEFAULTS, maSlopeScanMode, maSlopeScreenLabel, maSlopeScreenSpec, maSlopeScreenSummary } from "@/lib/maSlopeDefaults";
 import { defaultMaSlopeParams, configLabel, type MaSlopeParams, type SlopeFreq } from "@/lib/maSlope";
 import { SLOPE_HORIZONS, defaultPrimaryHorizon, horizonLabel, loadSlopeSeriesFor, type SlopeSeriesData } from "@/lib/maSlopeData";
 import MetricChangeControl from "@/components/MetricChangeControl";
@@ -134,12 +134,12 @@ function defaultSettings(): PageSettings {
       confirmBars: d.confirmBars, minBarsBetween: d.minBarsBetween, detectCurvature: d.detectCurvature,
       trendFilter: d.trendFilter,
     },
-    fixedType: "EMA",
-    fixedPeriod: 50,
-    scanKind: "fixed",
-    autoTypes: ["SMA", "EMA", "HMA", "KAMA"],
-    autoPeriods: [10, 20, 50, 100, 150, 200],
-    freshBars: 3,
+    fixedType: MA_SLOPE_SCAN_DEFAULTS.fixedType as MaType,
+    fixedPeriod: MA_SLOPE_SCAN_DEFAULTS.fixedPeriod,
+    scanKind: MA_SLOPE_SCAN_DEFAULTS.scanKind,
+    autoTypes: [...MA_SLOPE_SCAN_DEFAULTS.autoTypes] as MaType[],
+    autoPeriods: [...MA_SLOPE_SCAN_DEFAULTS.autoPeriods],
+    freshBars: MA_SLOPE_SCAN_DEFAULTS.freshBars,
     minEvents: MA_SLOPE_DEFAULTS.minEvents,
     holdoutPct: MA_SLOPE_DEFAULTS.holdoutPct,
     asOf: "",
@@ -581,20 +581,12 @@ export default function MaSlope() {
   const buildAlertSpec = () => {
     if (!targets.length) return { error: "Nothing to scan — pick a universe, list or pairs first." };
     if (settings.asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
-    const det = settings.det;
-    const mode: ScanMode = settings.scanKind === "fixed"
-      ? { kind: "fixed", params: { ...det, maType: settings.fixedType, period: settings.fixedPeriod } }
-      : { kind: "auto", types: settings.autoTypes, periods: settings.autoPeriods, baseParams: det };
     const narrowed = group.source === "global" || hasScopeFilters(group.selection) || group.manual.size > 0 || group.limit != null;
     const live = scanScope === "universe" && !!scope.basketId && !narrowed && !universePin.exact;
     return {
-      spec: {
-        targets, universe: live ? { kind: "basket", id: scope.basketId } : { kind: "list" },
-        freq, mode, freshBars: settings.freshBars, primaryHorizonBars: primaryH, minEvents: settings.minEvents, holdoutFrac: settings.holdoutPct / 100,
-        // Slope turns on a metric (absent = price); returns stay on price.
-        ...(onMetric ? { metric: metricSel } : {}),
-      },
-      summary: `Every night: scan ${live ? "the basket's current names" : `these ${targets.length} names`} for a fresh inflection${onMetric ? ` on ${metricSel} (returns on price)` : ""} (within ${settings.freshBars} bars) and report the new ones.`,
+      // Slope turns on a metric (absent = price); returns stay on price.
+      spec: maSlopeScreenSpec({ targets, liveBasketId: live ? scope.basketId : null, freq, settings, primaryHorizonBars: primaryH, metric: onMetric ? metricSel : null }),
+      summary: maSlopeScreenSummary({ live, targets: targets.length, metric: onMetric ? metricSel : null, freshBars: settings.freshBars }),
     };
   };
 
@@ -606,10 +598,7 @@ export default function MaSlope() {
     setScanRows([]);
     setExpandedRow(null);
     setScanProgress([0, targets.length]);
-    const det = settings.det;
-    const mode: ScanMode = settings.scanKind === "fixed"
-      ? { kind: "fixed", params: { ...det, maType: settings.fixedType, period: settings.fixedPeriod } }
-      : { kind: "auto", types: settings.autoTypes, periods: settings.autoPeriods, baseParams: det };
+    const mode = maSlopeScanMode(settings) as ScanMode;
     // Mirror of the rows appended to state — persisted once, when the scan
     // ends (complete or cancelled), without waiting for state to flush.
     const collected: ScanRow[] = [];
@@ -1116,7 +1105,7 @@ export default function MaSlope() {
             screenId="ma-slope"
             route="/ma-slope"
             presetKey="reit-viz:ma-slope:presets"
-            defaultName={`MA Slope · ${settings.scanKind === "fixed" ? `${settings.fixedType.toUpperCase()} ${settings.fixedPeriod}` : "auto"} · ${freq}`}
+            defaultName={`MA Slope · ${maSlopeScreenLabel(settings, freq)}`}
             getSpec={buildAlertSpec}
             getConfig={() => ({ ...captureTemplate(), tab: "scan" })}
             testIdPrefix="ma-slope-alert"

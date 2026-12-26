@@ -5,7 +5,7 @@ import { computeForwardProfile, summarizeSignals, computeCompositeScore } from "
 import type { ForwardReturnProfile, ReturnBand } from "@/lib/forwardReturns";
 import { mapWeeklyIndexToDaily } from "@/lib/weeklyDownsample";
 import { yieldMain } from "@/lib/yieldMain";
-import { MA_TYPES } from "@/lib/maCrossDefaults";
+import { MA_TYPES, FAST_PERIODS, SLOW_PERIODS, PRICE_CROSS_PERIODS, maCrossLabel, maPriceCrossLabel } from "@/lib/maCrossDefaults";
 import { type MaType, type MaOptions } from "@/lib/maEngine";
 import { smaSeries, emaSeries, hmaSeries, wmaSeries, kamaSeries, framaSeries, t3Series, almaSeries, lsmaSeries, slsmaSeries, computeMaByType, wilderRSI } from "@/lib/engine/charts";
 
@@ -348,9 +348,7 @@ export function tripleConfigLabel(signalType: string, maType: string, p: [number
     : `${maType} ${p[0]}/${p[1]}/${p[2]} stack${withPrice ? " +Px" : ""}`;
 }
 
-export const FAST_PERIODS = [10, 20, 50];
-export const SLOW_PERIODS = [50, 100, 200];
-export const PRICE_CROSS_PERIODS = Array.from({ length: 100 }, (_, i) => (i + 1) * 2);
+export { FAST_PERIODS, SLOW_PERIODS, PRICE_CROSS_PERIODS };
 
 // ── MA computation ──
 // ONE engine: every moving average the sweep uses is lib/maEngine's (the chart /
@@ -547,10 +545,9 @@ export async function runMaSweep(pl: MaSweepPayload): Promise<MaSweepResult | nu
                 });
               }
               const best = cats.reduce((a, b) => (a.composite.score > b.composite.score ? a : b), cats[0]);
-              const same = fastType === slowType;
               configs.push({
                 config: { signalType: "crossover", maType: fastType, slowMaType: slowType, fastPeriod: fast, slowPeriod: slow },
-                configLabel: same ? `${fastType} ${fast}/${slow}` : `${fastType}${fast}/${slowType}${slow}`,
+                configLabel: maCrossLabel(fastType, slowType, fast, slow),
                 categories: cats,
                 bestCategory: best.category,
                 bestScore: best.composite.score,
@@ -609,7 +606,7 @@ export async function runMaSweep(pl: MaSweepPayload): Promise<MaSweepResult | nu
           const best = cats.reduce((a, b) => (a.composite.score > b.composite.score ? a : b), cats[0]);
           configs.push({
             config: { signalType: "price_cross", maType: type, fastPeriod: period, slowPeriod: 0 },
-            configLabel: `Price × ${type} ${period}`,
+            configLabel: maPriceCrossLabel(type, period),
             categories: cats,
             bestCategory: best.category,
             bestScore: best.composite.score,

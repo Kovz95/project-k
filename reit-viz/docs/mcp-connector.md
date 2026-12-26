@@ -117,7 +117,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `run_screen` | `/api/alerts`, `POST /api/alerts/:id/try`, `POST /api/alerts/try`, `GET /api/alerts/try/:key` | one screen run now by its page's code, everything that passes; saves and posts nothing |
 | `research_pages` | none: `shared/mcpCoverage.json` and `server/mcp/researchTools.ts` | the Research hub's pages, the verbs each has and the tool that runs each; with a page, what its Optimize sweeps and its own settings with their defaults |
 | `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`, `research-harsi`, `research-zscore`, `research-momentum`, `research-combo`, `research-ma-slope`, `research-range`, `research-pair-opt`, `research-auto-trendline`, `research-pca`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI, Z-Score, Momentum, Combo, MA Slope, Range, Pair Optimizer, Fractal Trendline backtest, PCA): each name's best configurations, what followed their signals (Dual MA: a trade backtest; Pair Optimizer: pairs, not names; PCA: the group as one), and where the name stands today |
-| `research_screen` | `POST /api/alerts/try` with the page's nightly kind (`rsi-regime-signal`, `oscillators-signal`, `slow-stoch-signal`, `roc-signal`, `tva-signal`, `harsi-signal`, `momentum-signal`, `zscore-signal`, `combo-signal`, `dual-ma-signal`), `GET /api/alerts/try/:key` | which of the names given are firing one configuration of a Research page now (RSI Regime, Oscillators, Slow Stochastic, ROC, TVA, HARSI, Momentum, Z-Score, Combo, Dual MA so far), each with its side and the bar it fired on; nothing saved |
+| `research_screen` | `POST /api/alerts/try` with the page's nightly kind (`rsi-regime-signal`, `oscillators-signal`, `slow-stoch-signal`, `roc-signal`, `tva-signal`, `harsi-signal`, `momentum-signal`, `zscore-signal`, `combo-signal`, `dual-ma-signal`, `ma-cross-signal`, `gap-fill`, `fib-levels`, `ma-slope`), `GET /api/alerts/try/:key` | which of the names given are firing one configuration of a Research page now (RSI Regime, Oscillators, Slow Stochastic, ROC, TVA, HARSI, Momentum, Z-Score, Combo, Dual MA, MA Cross so far), each with its side and the bar it fired on, or what a scanner page's scan finds now (Gap Fill, Fibonacci, MA Slope); nothing saved |
 | `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs, Similar Setups, the Setups Screener, Sigma Snapshot, Price action, Rank Matrix and its Pairs tab, Ranking, Re-rate and Residence, the Valuation Workbench's Bull / Bear, Attribution and the verdict's track record): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
 | `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`, `-rank-matrix-pairs`, `-ranking`, `-val-rerate`, `-bull-bear`, `-attribution`, `-pd-verdict`, `-regression`, `-driver-scan`, `-pair-detail`, `-pair-signals`, `-book-matrix`, `-basket-performance`, `-rates-forward`, `-macro-regime`, `-signal-rank`, `-pair-ratios`, `-guidance-walk`, `-fundamental-drivers`, `-chart-similar-setups`, `-chart-patterns`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
@@ -449,6 +449,29 @@ With `viz:write`:
     - A setting may be a list of text (Combo's filters), and may be left out (Combo's side).
     - Checked on the real adapters: Momentum's return crossings counted again from the closes; every other case
       held to the page's own evaluator and firing rule, name by name, on daily, weekly and monthly bars.
+  - **MA Cross, Gap Fill, Fibonacci and MA Slope** (2026-12-26): the first pages whose Screen isn't "fired within
+    N bars".
+    - Such a page says so (`noFired`, with what it reads in its place): `fired` and `within_bars` are refused for
+      it, the answer's `asked` carries neither, a row's date is `date` (not `fired_on`), and each row says what was
+      found (`found`, the nightly hit's own line: `says`). `research_pages` shows `fired: "none: …"` for it.
+    - MA Cross (`maCrossScreenSpec`): the optimizer's run as the page holds it and one configuration to read out
+      of it by its name, which the sweep and the tool both build (`maCrossLabel`, `maPriceCrossLabel`). The
+      configuration has to be one the sweep reads (`fast` 10, 20 or 50; `slow` 50, 100 or 200; a price cross's even
+      `length`), or the nightly run would find nothing under that name. `cross: fresh` is the page's "firing now"
+      (crossed within the engine's window: 63 bars for two averages, 21 for the price against one), `standing` its
+      "in direction". Two average types make the run sweep every type against every other, as the page's "all"
+      scope does.
+    - Gap Fill (`gapFillScreenSpec`), Fibonacci (`fibScreenSpec`, names on the price) and MA Slope's Scan on one
+      fixed configuration (`maSlopeScreenSpec`, `maSlopeScanMode`, which the page's Scan builds its mode with too).
+      Gap Fill and Fibonacci have their own date menu (`periods`: `lib/scanScopeDefaults` `SCAN_DATE_PRESETS`, held
+      to `lib/datePresets`); MA Slope has no date range.
+    - A saved scanner screen reopens its page under the page's own preset key (`presetKey`) with the page's own
+      state (`config`): a group scope of the names typed (`typedNamesScope`: a blank start, nothing picked, each
+      name typed), or MA Slope's "Ticker list" scope. The page's own basket narrowing is kept apart from that state
+      and still applies when the page opens.
+    - Checked on the real adapters: MA Cross's sides and fresh crosses counted again from the closes on simple
+      averages; Gap Fill's open gaps counted again from the bars of a name with jumps in it; Fibonacci held to the
+      page's scan and table filter; MA Slope's hits held to the fresh turns of the page's scan.
   - **`save_research_screen`** (A3, 2026-12-26) saves that screen to run every night: what the page's "Alert me"
     posts after "Screen this config" (`components/AlertMeButton`).
     - It reads what was asked exactly as `research_screen` does (one function, `readAsk`), so the saved spec is the

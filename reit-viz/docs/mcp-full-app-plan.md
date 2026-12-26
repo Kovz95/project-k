@@ -497,8 +497,9 @@ They are the connector's (`mcp-connector.md`) and they are why the numbers can b
 4. **B1**, the other optimizers, in the order step 0 gives (by use). Done (2026-12-26): all sixteen Research
    pages with an Optimize run through `research_optimize` (the table in §4 says what each run leaves for B5).
 5. **B4 and A3** together, page by page: Screen, and saving it as a nightly screen. Under way: `research_screen`
-   and `save_research_screen` take RSI Regime, Oscillators, Slow Stochastic, ROC, TVA, HARSI, Momentum, Z-Score, Combo
-   and Dual MA.
+   and `save_research_screen` take RSI Regime, Oscillators, Slow Stochastic, ROC, TVA, HARSI, Momentum, Z-Score, Combo,
+   Dual MA, MA Cross, Gap Fill, Fibonacci and MA Slope. Left: the Reversion Scanner, Range, Macro Sensitivity,
+   Pattern, Levels & Trendlines, Fractal Trendline, Universal Hit-Rate, the Stock Screener and the Valuation Screener.
 6. **B3**, Evaluate on the pages `condition_history` can't answer.
 7. **B5**, widening.
 8. **A2 and A4**, the presets and the small saves, each beside the page it belongs to where a step above is
@@ -527,7 +528,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 239: 125 covered, 48 partly, 52 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 239: 133 covered, 40 partly, 52 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 34 covered, 0 partly, 6 to build, 9 off, 0 need none |
 | Server routes | 272: 173 covered, 0 partly, 38 to build, 41 off, 20 need none |
 | Alert section actions | 133: 70 covered, 0 partly, 14 to build, 47 off, 2 need none |
@@ -726,16 +727,16 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Research hub** `/research` `/research/:family` `/research/:family/:verb` `/screeners` `/optimizers` | The list of Research pages, their verbs and settings | ✅ `research_pages` |
 | **MA Cross** `/ma-crossover` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ☐ B3 |
-|  | Screen | ◐ `run_screen`; the rest: B4 |
-|  | Its nightly screen (`ma-cross-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Screen | ✅ `research_screen` |
+|  | Its nightly screen (`ma-cross-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 |  | Its other signals (slope, combo, triple, indicator), pairs, a metric as input | ☐ B5 |
 | **Dual MA** `/dual-ma-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ☐ B3 |
 |  | Its nightly screen (`dual-ma-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 | **MA Slope** `/ma-slope` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ☐ B3 |
-|  | Screen | ◐ `run_screen`; the rest: B4 |
-|  | Its nightly screen (`ma-slope`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Screen | ✅ `research_screen` |
+|  | Its nightly screen (`ma-slope`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 |  | Shootout between configurations | ☐ B5 |
 | **Trend Template** `/trend-template` | Screen | ✅ `run_screen` |
 |  | Its nightly screen (`trend-template`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
@@ -795,11 +796,11 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Screen | ◐ `run_screen`; the rest: B4 |
 |  | Its nightly screen (`auto-trendline`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 | **Fibonacci** `/fib-analysis` | Evaluate | ☐ B3 |
-|  | Screen | ◐ `run_screen`; the rest: B4 |
-|  | Its nightly screen (`fib-levels`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Screen | ✅ `research_screen` |
+|  | Its nightly screen (`fib-levels`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 | **Gap Analysis** `/gap-analysis` `/gap-fill` | Evaluate | ☐ B3 |
-|  | Screen | ◐ `run_screen`; the rest: B4 |
-|  | Its nightly screen (`gap-fill`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Screen | ✅ `research_screen` |
+|  | Its nightly screen (`gap-fill`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 | **Universal Hit-Rate** `/universal-screener` | Evaluate | ☐ B3 |
 |  | Screen | ◐ `run_screen`; the rest: B4 |
 |  | Its nightly screen (`universal-screener`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
