@@ -11,10 +11,10 @@ import { usePortfoliosList } from "@/stock-alerts/lib/hooks/usePortfolios";
 import type { ChannelRuleData, InboxChannelData } from "@/stock-alerts/actions/inbox-actions";
 import { ChannelDot, ChannelSelect, EmptyState, ErrorState, timeframesLabel } from "@/stock-alerts/app/inbox/channels/_components/channel-ui";
 import { useRuleEditor } from "@/stock-alerts/app/inbox/channels/_components/rules-shared";
-import { orphanedRules } from "@/stock-alerts/app/inbox/channels/_components/channelText";
+import { RULE_TAB_KINDS, orphanedRules } from "@/stock-alerts/app/inbox/channels/_components/channelText";
 
 export function PortfoliosTab() {
-  const editor = useRuleEditor(["portfolio"]);
+  const editor = useRuleEditor(RULE_TAB_KINDS.portfolios);
   const portfoliosQ = usePortfoliosList();
   const [showAuto, setShowAuto] = React.useState(false);
   const [autoQ, setAutoQ] = React.useState("");

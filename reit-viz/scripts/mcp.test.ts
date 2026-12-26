@@ -1166,6 +1166,29 @@ function mountSite(app: express.Express) {
         matches: a.ticker === "NONE" ? [] : [{ channelId: "c1", channelName: "Daily", reasons: ["economy route Finance · daily"] }],
       } }),
       "inbox-actions.getInboxTimeframeCounts": () => ({ counts: { daily: 4, hourly: 1 }, newestId: 9 }),
+      // The In-App Channels page's saves, answering as the actions do. A channel named Refused is the alert app's
+      // refusal; a rules save answers the channel's rules afterwards, a duplicate dropped as the server drops it.
+      "inbox-actions.createInboxChannel": () => (a.name.trim() === "Refused" ? { ok: false, error: "a channel named Refused already exists" } : { ok: true, data: {
+        id: "c9", name: a.name.trim(), description: a.description.trim(), category: a.category.trim(), color: a.color, position: 0, enabled: true, muted: false,
+        createdAt: null, updatedAt: null, unreadCount: 0, ruleCount: 0, routeCount: 0,
+      } }),
+      "inbox-actions.updateInboxChannel": () => ({ ok: true, data: {
+        id: args[0], name: args[1].name?.trim() ?? "Office", description: "office names", category: args[1].category?.trim() ?? "Sectors", color: args[1].color ?? "blue", position: 2,
+        enabled: args[1].enabled ?? false, muted: args[1].muted ?? true, createdAt: null, updatedAt: null, unreadCount: 3, ruleCount: 2, routeCount: 1,
+      } }),
+      "inbox-actions.deleteInboxChannel": () => ({ ok: true }),
+      "inbox-actions.reorderInboxChannels": () => ({ ok: true }),
+      "inbox-actions.setInboxRoute": () => ({ ok: true }),
+      "inbox-actions.copyInboxRoutes": () => ({ ok: true, data: 3 }),
+      "inbox-actions.setChannelRules": () => {
+        const kinds = new Set(args[2] as string[]), seen = new Set<string>();
+        const kept = (answer["inbox-actions.listChannelRules"]() as { channelId: string; kind: string }[]).filter((r) => r.channelId === args[0] && !kinds.has(r.kind));
+        const sent = (args[1] as { kind: string; value: string; timeframes: string[] }[]).filter((r) => {
+          const key = `${r.kind}|${r.kind === "pair" ? r.value.toUpperCase().split("/").sort().join("/") : r.value.toUpperCase()}|${r.timeframes.join(",")}`;
+          return !seen.has(key) && !!seen.add(key);
+        });
+        return { ok: true, data: [...kept, ...sent.map((r) => ({ channelId: args[0], ...r }))] };
+      },
       "signal-actions.setSignalRead": () => undefined,
       "signal-actions.getSignalStocks": () => {
         const row = (symbol: string, name: string, type: string, nEdge: number, edge: number | null) => ({
@@ -2790,10 +2813,10 @@ test("the tools that change something: only with the box ticked, each as the sit
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
     return c;
   };
-  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_list", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_ranking_template", "save_research_screen", "save_scan_setup", "set_classification", "set_nightly_scan", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
+  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "route_inbox", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_ranking_template", "save_research_screen", "save_scan_setup", "set_classification", "set_nightly_scan", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
   // The consent page says what the box covers; without it none of these tools is there to call.
   const asked = await connect(cookie, "asked");
-  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one deleted\), names hidden from the lists, a snapshot of the Book, a Scanner or ranking template \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
+  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one deleted\), names hidden from the lists, a snapshot of the Book, a Scanner or ranking template \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
   assert.match((await connect(cookie)).html, /It can't change or delete what you've saved, send messages, or create alerts\./);
   const reader = await open(asked.tokens);
   assert.ok(!(await reader.listTools()).tools.some((t) => WRITES.includes(t.name)));
@@ -2803,7 +2826,7 @@ test("the tools that change something: only with the box ticked, each as the sit
   const writer = await open((await connect(cookie, "ticked")).tokens);
   const tools = (await writer.listTools()).tools;
   assert.deepEqual(tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name).sort(), WRITES);
-  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "merge_lists", "set_tag_column"], "a tool that can delete for good says so");
+  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "edit_inbox_channel", "merge_lists", "route_inbox", "set_tag_column"], "a tool that can delete for good says so");
   for (const t of tools) assert.ok((t.description ?? "").length > 40 && (t.description ?? "").length < 1200, t.name);
   const run = async (name: string, args: Record<string, unknown>) => {
     const r = await writer.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
@@ -3369,6 +3392,94 @@ test("the tools that change something: only with the box ticked, each as the sit
   await run("mark_nightly_read", { screen: "3", direction: "short", search: " aaa " });
   await run("mark_nightly_read", { direction: "long" });
   assert.deepEqual(posted("/api/alerts/hits/read"), [{ ids: [11, 12] }, { all: true }, { filter: { alertId: 3, dir: "short", q: "aaa" } }, { filter: { dir: "long" } }], "the page's own bodies");
+
+  // edit_inbox_channel: the Channels tab's New channel, Edit dialog and switches, drag and Delete.
+  fresh();
+  const sentTo = (fn: string) => saCalls.filter((x) => x.key === `inbox-actions.${fn}`).map((x) => x.args);
+  assert.match((await run("edit_inbox_channel", { do: "create" })).error!, /a new channel needs a name/);
+  assert.match((await run("edit_inbox_channel", { do: "create", name: "Tech", channel: "Office" })).error!, /do: create takes no channel/);
+  assert.match((await run("edit_inbox_channel", { do: "create", name: "Tech", on: false })).error!, /do: create takes no on/);
+  assert.match((await run("edit_inbox_channel", { do: "create", name: "Refused" })).error!, /making the channel: a channel named Refused already exists/);
+  assert.deepEqual((await run("edit_inbox_channel", { do: "create", name: " Tech ", category: "Sectors", color: "sky" })).data,
+    { created: { id: "c9", name: "Tech", category: "Sectors" }, note: "A channel receives nothing until a route or a rule points at it (route_inbox)." });
+  assert.deepEqual(sentTo("createInboxChannel").slice(-1), [[{ name: " Tech ", category: "Sectors", color: "sky", description: "" }]], "the page's New channel, as typed");
+  assert.match((await run("edit_inbox_channel", { do: "change" })).error!, /give `channel`/);
+  assert.match((await run("edit_inbox_channel", { do: "change", channel: "nope" })).error!, /no channel "nope": the channels are Loose \(c3\), Office \(c2\), Daily \(c1\), Ops \(c4\)/);
+  assert.match((await run("edit_inbox_channel", { do: "change", channel: "office", name: " " })).error!, /a channel's name can't be empty/);
+  assert.match((await run("edit_inbox_channel", { do: "change", channel: "office", position: 1 })).error!, /do: change takes no position/);
+  assert.deepEqual((await run("edit_inbox_channel", { do: "change", channel: "office", name: "Office ", category: " Sectors", color: "blue", muted: true })).data, { changed: false, channel: "Office" });
+  assert.deepEqual(sentTo("updateInboxChannel"), [], "nothing that differs, nothing sent");
+  assert.deepEqual((await run("edit_inbox_channel", { do: "change", channel: "office", name: "Offices", on: true, muted: true })).data,
+    { changed: ["name", "on"], channel: { id: "c2", name: "Offices", category: "Sectors", color: "blue", on: true, muted: true } });
+  assert.deepEqual(sentTo("updateInboxChannel"), [["c2", { name: "Offices", enabled: true }]], "only what differs, as the Edit dialog and the On switch send it");
+  assert.deepEqual((await run("edit_inbox_channel", { do: "move", channel: "Office", position: 1 })).data, { moved: "Office", category: "Sectors", order: ["Office", "Daily"] });
+  assert.deepEqual(sentTo("reorderInboxChannels"), [[[{ id: "c2", category: "Sectors", position: 0 }, { id: "c1", category: "Sectors", position: 1 }]]], "the category's whole order, as a drag saves it");
+  assert.deepEqual((await run("edit_inbox_channel", { do: "move", channel: "Daily", position: 1 })).data, { changed: false, category: "Sectors", order: ["Daily", "Office"] });
+  assert.deepEqual((await run("edit_inbox_channel", { do: "move", channel: "c3", position: 9 })).data, { changed: false, category: "Uncategorized", order: ["Loose"] });
+  assert.match((await run("edit_inbox_channel", { do: "move", channel: "Ops" })).error!, /give `position`/);
+  assert.equal(sentTo("reorderInboxChannels").length, 1);
+  assert.match((await run("edit_inbox_channel", { do: "delete", channel: "Ops", name: "x" })).error!, /do: delete takes no name/);
+  assert.deepEqual((await run("edit_inbox_channel", { do: "delete", channel: "ops" })).data,
+    { deleted: "Ops", with_it: { rules: 2, routes: 0 }, note: "Its routes and rules went with it, and its alerts left it (they stay in All alerts). This can't be undone." });
+  assert.deepEqual(sentTo("deleteInboxChannel"), [["c4"]]);
+
+  // route_inbox: the Routing tab's cells and Copy column, and the rules tabs' add and remove.
+  fresh();
+  assert.match((await run("route_inbox", { do: "route", row: "Nowhere", timeframe: "daily", channel: "Ops" })).error!, /`row` must be one of the routing table's rows: Finance, ETFs, Pairs, General, Mining/);
+  assert.match((await run("route_inbox", { do: "route", row: "Finance", timeframe: "weekly", channel: "Ops" })).error!, /`timeframe` must be one of the routing table's timeframes: hourly, daily/);
+  assert.match((await run("route_inbox", { do: "route", row: "Finance", timeframe: "daily", rules: [{ kind: "all" }] })).error!, /do: route takes no rules/);
+  assert.deepEqual((await run("route_inbox", { do: "route", row: "finance", timeframe: "hourly", channel: "Ops" })).data, { row: "Finance", timeframe: "hourly", channel: "Ops", was: "none" });
+  assert.deepEqual((await run("route_inbox", { do: "route", row: "Finance", timeframe: "daily", channel: "daily" })).data, { changed: false, row: "Finance", timeframe: "daily", channel: "Daily" });
+  assert.deepEqual((await run("route_inbox", { do: "route", row: "General", timeframe: "hourly" })).data, { row: "General", timeframe: "hourly", channel: "none", was: "Office" });
+  assert.deepEqual(sentTo("setInboxRoute"), [["Finance", "hourly", "c4"], ["General", "hourly", ""]], "a cell's channel, or none to clear it");
+  assert.match((await run("route_inbox", { do: "copy_column", from: "daily", to: "Daily" })).error!, /`from` and `to` are the same timeframe/);
+  assert.deepEqual((await run("route_inbox", { do: "copy_column", from: "daily", to: "hourly" })).data, { copied: 3, from: "daily", to: "hourly", note: "Every cell of the hourly column was replaced by the daily column's." });
+  assert.deepEqual(sentTo("copyInboxRoutes"), [["daily", "hourly"]]);
+
+  fresh();
+  assert.match((await run("route_inbox", { do: "add_rules", channel: "Office" })).error!, /give `rules`/);
+  assert.match((await run("route_inbox", { do: "add_rules", channel: "Office", rules: [{ kind: "screen", value: "3", timeframes: ["daily"] }] })).error!, /a screen rule has no timeframes on the page/);
+  assert.match((await run("route_inbox", { do: "add_rules", channel: "Office", rules: [{ kind: "pair", value: "AAA" }] })).error!, /a pair rule's value looks like T1\/T2/);
+  assert.match((await run("route_inbox", { do: "add_rules", channel: "Office", rules: [{ kind: "system", value: "loud" }] })).error!, /a system rule's value is a level: info, warning, error/);
+  assert.match((await run("route_inbox", { do: "add_rules", channel: "Office", rules: [{ kind: "screen", value: "Nope" }] })).error!, /no nightly screen "Nope": the screens are .*\(3\)/);
+  assert.match((await run("route_inbox", { do: "add_rules", channel: "Office", rules: [{ kind: "portfolio", value: "Nope" }] })).error!, /no list "Nope"/);
+  assert.match((await run("route_inbox", { do: "add_rules", channel: "Daily", rules: [{ kind: "portfolio", value: "Scratch" }] })).error!, /Daily has a rule on a list that no longer exists \(gone\)/);
+  assert.deepEqual(sentTo("setChannelRules"), [], "nothing refused is sent");
+  const added = (await run("route_inbox", { do: "add_rules", channel: "Office", rules: [
+    { kind: "ticker", value: "aaa", timeframes: ["daily", "hourly"] }, { kind: "pair", value: "aaa/ccc" }, { kind: "screen", value: site.screens.find((x) => x.id === 3)!.name },
+    { kind: "system", value: "Warning", timeframes: ["monthly", "hourly", "daily", "weekly"] }, { kind: "portfolio", value: "core" },
+  ] })).data;
+  assert.deepEqual(sentTo("setChannelRules"), [
+    ["c2", [{ kind: "ticker", value: "AAA", timeframes: [] }, { kind: "ticker", value: "AAA.X", timeframes: ["hourly", "daily"] }, { kind: "pair", value: "AAA.X/CCC", timeframes: [] }], ["ticker", "pair"]],
+    ["c2", [{ kind: "screen", value: "3", timeframes: [] }, { kind: "screen", value: "3", timeframes: [] }], ["screen"]],
+    ["c2", [{ kind: "system", value: "warning", timeframes: [] }], ["system"]],
+    ["c2", [{ kind: "portfolio", value: "p1", timeframes: [] }], ["portfolio"]],
+  ], "each tab's save: the channel's rules of its kinds, then the new ones, the timeframes in the checkboxes' order and all four as none");
+  assert.deepEqual(added, {
+    channel: "Office",
+    saved: [{ kinds: ["ticker", "pair"], added: 2 }, { kinds: ["screen"], added: 0, already_there: 1 }, { kinds: ["system"], added: 1 }, { kinds: ["portfolio"], added: 1 }],
+    spelled_as_the_alert_app_does: { AAA: "AAA.X" },
+    rules_now: [
+      { kind: "ticker", value: "AAA", timeframes: "all timeframes" }, { kind: "ticker", value: "AAA.X", timeframes: "hourly, daily" },
+      { kind: "pair", value: "AAA.X/CCC", timeframes: "all timeframes" }, { kind: "screen", value: "3" },
+      { kind: "system", value: "Skipped and failed", timeframes: "all timeframes" }, { kind: "portfolio", value: "p1" },
+    ],
+  });
+
+  fresh();
+  assert.match((await run("route_inbox", { do: "remove_rules", channel: "Daily", rules: [{ kind: "condition", value: "rsi(14)[-1] < 30", timeframes: ["daily"] }] })).error!,
+    /Daily has no condition rule "rsi\(14\)\[-1\] < 30" on daily: its condition rules are price_level \(daily\), rsi\(14\)\[-1\] < 30 \(daily, weekly\)/);
+  assert.deepEqual((await run("route_inbox", { do: "remove_rules", channel: "Daily", rules: [{ kind: "condition", value: "price_level" }, { kind: "portfolio", value: "gone" }] })).data.saved,
+    [{ kinds: ["condition", "all"], removed: 1 }, { kinds: ["portfolio"], removed: 1 }], "a rule on a list deleted since is removed by its stored value, as the page's Remove does");
+  assert.deepEqual((await run("route_inbox", { do: "remove_rules", channel: "Office", rules: [{ kind: "ticker", value: "aaa" }] })).data.saved, [{ kinds: ["ticker", "pair"], removed: 1 }],
+    "a ticker saved as typed on the page matches as given, though the alert app spells the site's AAA as AAA.X");
+  assert.deepEqual((await run("route_inbox", { do: "remove_rules", channel: "Ops", rules: [{ kind: "screen", value: "99" }] })).data.saved, [{ kinds: ["screen"], removed: 1 }]);
+  assert.deepEqual(sentTo("setChannelRules"), [
+    ["c1", [{ kind: "all", value: "", timeframes: [] }, { kind: "condition", value: "rsi(14)[-1] < 30", timeframes: ["daily", "weekly"] }], ["condition", "all"]],
+    ["c1", [{ kind: "portfolio", value: "p1", timeframes: [] }], ["portfolio"]],
+    ["c2", [], ["ticker", "pair"]],
+    ["c4", [], ["screen"]],
+  ], "the channel's rules of the tab's kinds but the one removed; never an empty kinds list, which would clear every kind");
 
   // merge_lists: the pairs listed; the page's Merge (one of the two names, whose members) and Keep both.
   fresh();

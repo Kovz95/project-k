@@ -10,7 +10,7 @@ import { TIMEFRAME_OPTIONS, TimeframeCheckboxes } from "@/stock-alerts/component
 import type { ChannelRuleData } from "@/stock-alerts/actions/inbox-actions";
 import { ChannelSelect, EmptyState, ErrorState, normalizeTimeframes } from "@/stock-alerts/app/inbox/channels/_components/channel-ui";
 import { RulesByChannel, useRuleEditor } from "@/stock-alerts/app/inbox/channels/_components/rules-shared";
-import { CONDITION_KEYWORD_LABELS, conditionRuleLabel } from "@/stock-alerts/app/inbox/channels/_components/channelText";
+import { CONDITION_KEYWORD_LABELS, RULE_TAB_KINDS, conditionRuleLabel } from "@/stock-alerts/app/inbox/channels/_components/channelText";
 
 function RuleValue({ rule }: { rule: ChannelRuleData }) {
   if (rule.kind === "all" || CONDITION_KEYWORD_LABELS[rule.value]) return <span className="font-medium">{conditionRuleLabel(rule)}</span>;
@@ -18,7 +18,7 @@ function RuleValue({ rule }: { rule: ChannelRuleData }) {
 }
 
 export function ConditionsTab() {
-  const editor = useRuleEditor(["condition", "all"]);
+  const editor = useRuleEditor(RULE_TAB_KINDS.conditions);
   const [channelId, setChannelId] = React.useState("");
   const [condition, setCondition] = React.useState("");
   const [timeframes, setTimeframes] = React.useState<string[]>([...TIMEFRAME_OPTIONS]);

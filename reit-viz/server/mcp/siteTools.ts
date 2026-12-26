@@ -58,6 +58,9 @@ import { sortRowsBy } from "@/lib/tableSortRows";
 import { YC_DEFAULTS, YC_FREQS, YC_WINDOWS } from "@/lib/ycChoices";
 import type { YcDashboard } from "@/pages/yieldcorr/shared";
 import type { Api, ApiAnswer, Bars, Ctx, OwnHistory, ToolDef, ToolDeps } from "./tools";
+import { inboxChannelEdit, inboxRouteEdit, type ChannelEdit, type RouteEdit } from "./inboxChannels";
+import { RULE_TAB_KINDS, TIMEFRAME_OPTIONS } from "@/stock-alerts/app/inbox/channels/_components/channelText";
+import type { InboxRuleKind } from "../stockAlerts/actions/inbox-actions";
 
 /** What tools.ts lends: its `tool` (which registers one) and the helpers its own tools use. */
 export interface Kit {
@@ -3245,6 +3248,41 @@ export function siteWriteTools(k: Kit): void {
     if (a.read_up_to !== undefined) { done(await sa<R>(api, "inbox-actions", "markInboxRead", ["all", a.read_up_to]), "marking read"); out.read_up_to = a.read_up_to === 0 ? "everything so far" : a.read_up_to; }
     return out;
   }), true);
+
+  // The In-App Channels page's saves (plan step A4), through its own actions: server/mcp/inboxChannels.ts.
+  tool("edit_inbox_channel", {
+    title: "Make, change, move or delete an Inbox channel",
+    description: "The In-App Channels page's Channels tab. do: create (a `name`, and a `category`, `color` and `description` if wanted; it starts on and receives nothing until route_inbox points a route or a rule at it), change (`channel`, then any of name, category, color, description, `on` (the row's switch: off, it receives nothing) and `muted` (alerts arrive and count, without a pop-up or sound); only what differs is sent), move (`channel` to `position` in its category, 1 = first) or delete (`channel`: its routes and rules go with it and its alerts stay in All alerts; it can't be undone). `channel` is an id or a name from alert_inbox's channels view. A colour is one the page offers (slate, red, orange, amber, green, emerald, teal, sky, blue, violet, pink), a hex colour, or \"\" for none.",
+    inputSchema: {
+      do: z.enum(["create", "change", "move", "delete"]),
+      channel: z.string().max(200).optional(),
+      name: z.string().max(80).optional(), category: z.string().max(60).optional(), color: z.string().max(20).optional(), description: z.string().max(500).optional(),
+      on: z.boolean().optional(), muted: z.boolean().optional(), position: z.number().int().min(1).max(1000).optional(),
+    },
+    annotations: { ...DELETES, title: "Make, change, move or delete an Inbox channel" },
+  }, (async (a: ChannelEdit, ctx: Ctx) => inboxChannelEdit(<T,>(m: string, f: string, args: unknown[]) => sa<T>(api, m, f, args, ctx), a)), true);
+
+  tool("route_inbox", {
+    title: "Change which alerts go to an Inbox channel",
+    description: "The In-App Channels page's Routing and rules tabs. do: route (the routing table's `row` on one `timeframe` goes to `channel`; no channel clears the cell), copy_column (every cell of the `to` timeframe's column becomes the `from` column's), add_rules or remove_rules (`channel` and `rules`, each a `kind` and `value`: condition (a condition, or price_level / multi_timeframe for any of that kind), all (every alert, no value), ticker, pair (T1/T2), portfolio (a list's id or name), system (info, warning or error: that level and above), screen (a nightly screen's id or name, none for every screen); condition, ticker, pair and system take `timeframes`, none = all four). A removal takes out each rule of that kind and value, only those timeframes' when given. Each save sends the channel's whole list of its tab's kinds, as the page does. alert_inbox's channels view reads the table and the rules; its where view tests them.",
+    inputSchema: {
+      do: z.enum(["route", "copy_column", "add_rules", "remove_rules"]),
+      row: z.string().max(100).optional(), timeframe: z.string().max(10).optional(), channel: z.string().max(200).optional(),
+      from: z.string().max(10).optional(), to: z.string().max(10).optional(),
+      rules: z.array(z.object({
+        kind: z.enum(Object.values(RULE_TAB_KINDS).flat() as [InboxRuleKind, ...InboxRuleKind[]]),
+        value: z.string().max(500).optional(),
+        timeframes: z.array(z.enum(TIMEFRAME_OPTIONS)).max(4).optional(),
+      }).strict()).min(1).max(200).optional(),
+    },
+    annotations: { ...DELETES, title: "Change which alerts go to an Inbox channel" },
+  }, (async (a: RouteEdit, ctx: Ctx) => inboxRouteEdit(
+    <T,>(m: string, f: string, args: unknown[]) => sa<T>(api, m, f, args, ctx),
+    async () => { const r = await api.get("/api/alerts"); return r.ok ? r.body?.alerts ?? [] : null; },
+    async () => (await sa<{ portfolioId: string; name: string }[]>(api, "portfolio-actions", "listPortfolios", [], ctx)).map((x) => ({ portfolioId: x.portfolioId, name: x.name })),
+    async (tickers) => (await alertSymbols(api, tickers, ctx)).symbol,
+    a,
+  )), true);
 
   tool("set_signal_read", {
     title: "Which way a signal is read",

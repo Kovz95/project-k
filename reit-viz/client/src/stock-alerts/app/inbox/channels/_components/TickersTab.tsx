@@ -9,11 +9,12 @@ import { Skeleton } from "@/stock-alerts/components/ui/skeleton";
 import { TickerMultiSelect } from "@/stock-alerts/components/channel-rules/TickerMultiSelect";
 import { PairMultiSelect } from "@/stock-alerts/components/channel-rules/PairMultiSelect";
 import { TIMEFRAME_OPTIONS, TimeframeCheckboxes } from "@/stock-alerts/components/channel-rules/TimeframeCheckboxes";
+import { RULE_TAB_KINDS } from "@/stock-alerts/app/inbox/channels/_components/channelText";
 import { ChannelSelect, EmptyState, ErrorState, normalizeTimeframes } from "@/stock-alerts/app/inbox/channels/_components/channel-ui";
 import { RulesByChannel, useRuleEditor, type NewRule } from "@/stock-alerts/app/inbox/channels/_components/rules-shared";
 
 export function TickersTab() {
-  const editor = useRuleEditor(["ticker", "pair"]);
+  const editor = useRuleEditor(RULE_TAB_KINDS.tickers);
   const [channelId, setChannelId] = React.useState("");
   const [tickers, setTickers] = React.useState<string[]>([]);
   const [pairs, setPairs] = React.useState<string[]>([]);

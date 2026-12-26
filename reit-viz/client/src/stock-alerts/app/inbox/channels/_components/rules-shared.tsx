@@ -7,33 +7,28 @@ import { Badge } from "@/stock-alerts/components/ui/badge";
 import { useInboxChannels, useInboxRules, useSetChannelRules } from "@/stock-alerts/lib/hooks/useInbox";
 import type { ChannelRuleData, InboxChannelData, InboxRuleKind } from "@/stock-alerts/actions/inbox-actions";
 import { ChannelDot, EmptyState, timeframesLabel } from "@/stock-alerts/app/inbox/channels/_components/channel-ui";
-import { channelsWithRules } from "@/stock-alerts/app/inbox/channels/_components/channelText";
+import {
+  channelRulesOf, channelsWithRules, rulesWithAdded, rulesWithout, type NewRule,
+} from "@/stock-alerts/app/inbox/channels/_components/channelText";
 
-export type NewRule = { kind: InboxRuleKind; value: string; timeframes: string[] };
-
-const sameRule = (a: NewRule, b: NewRule) =>
-  a.kind === b.kind && a.value === b.value && a.timeframes.join(",") === b.timeframes.join(",");
+export type { NewRule };
 
 /**
  * Edits the rules of some kinds. The API replaces a channel's rules of the
  * given kinds in one call, so adding or removing one rule sends the channel's
  * whole list of those kinds.
  */
-export function useRuleEditor(kinds: InboxRuleKind[]) {
+export function useRuleEditor(kinds: readonly InboxRuleKind[]) {
   const channelsQ = useInboxChannels();
   const rulesQ = useInboxRules();
   const setRules = useSetChannelRules();
   const kindSet = new Set(kinds);
   const rules = (rulesQ.data ?? []).filter((r) => kindSet.has(r.kind));
 
-  function channelRules(channelId: string): NewRule[] {
-    return rules
-      .filter((r) => r.channelId === channelId)
-      .map(({ kind, value, timeframes }) => ({ kind, value, timeframes }));
-  }
+  const channelRules = (channelId: string): NewRule[] => channelRulesOf(rulesQ.data ?? [], kinds, channelId);
 
   async function save(channelId: string, next: NewRule[], success: string) {
-    const res = await setRules.mutateAsync({ channelId, rules: next, replaceKinds: kinds });
+    const res = await setRules.mutateAsync({ channelId, rules: next, replaceKinds: [...kinds] });
     if (res.ok) toast.success(success);
     else toast.error(res.error);
     return res.ok;
@@ -47,15 +42,10 @@ export function useRuleEditor(kinds: InboxRuleKind[]) {
     isSaving: setRules.isPending,
     /** Adds rules to a channel; ones it already has are left alone. */
     add(channelId: string, added: NewRule[], success = "Rule added.") {
-      return save(channelId, [...channelRules(channelId), ...added], success);
+      return save(channelId, rulesWithAdded(channelRules(channelId), added), success);
     },
     remove(rule: ChannelRuleData, success = "Rule removed.") {
-      const target: NewRule = { kind: rule.kind, value: rule.value, timeframes: rule.timeframes };
-      return save(
-        rule.channelId,
-        channelRules(rule.channelId).filter((r) => !sameRule(r, target)),
-        success
-      );
+      return save(rule.channelId, rulesWithout(channelRules(rule.channelId), rule), success);
     },
   };
 }

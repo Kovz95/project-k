@@ -57,6 +57,7 @@ import {
   useUpdateInboxChannel,
 } from "@/stock-alerts/lib/hooks/useInbox";
 import type { InboxChannelData } from "@/stock-alerts/actions/inbox-actions";
+import { channelPlacements } from "@/stock-alerts/app/inbox/channels/_components/channelText";
 import { ChannelDot, ColorPicker, EmptyState, ErrorState, groupChannels } from "@/stock-alerts/app/inbox/channels/_components/channel-ui";
 
 const CATEGORY_LIST_ID = "inbox-channel-categories";
@@ -181,7 +182,7 @@ function CategoryGroup({ label, category, channels }: { label: string; category:
     const current = ordered.map((c) => c.id);
     const next = arrayMove(current, current.indexOf(String(active.id)), current.indexOf(String(over.id)));
     setPending({ base: serverOrder, ids: next });
-    const res = await reorder.mutateAsync(next.map((id, position) => ({ id, category, position })));
+    const res = await reorder.mutateAsync(channelPlacements(next, category));
     if (!res.ok) {
       setPending(null);
       toast.error(res.error);
