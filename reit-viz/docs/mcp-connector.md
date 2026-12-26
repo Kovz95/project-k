@@ -116,7 +116,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `macro_regimes` | `/api/performance/regimes` | names' returns in each state of a macro regime (a page preset, or a driver read by direction, level or percentile), today's state, luck, what followed a state's start |
 | `run_screen` | `/api/alerts`, `POST /api/alerts/:id/try`, `POST /api/alerts/try`, `GET /api/alerts/try/:key` | one screen run now by its page's code, everything that passes; saves and posts nothing |
 | `research_pages` | none: `shared/mcpCoverage.json` and `server/mcp/researchTools.ts` | the Research hub's pages, the verbs each has and the tool that runs each; with a page, what its Optimize sweeps and its own settings with their defaults |
-| `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`, `research-harsi`, `research-zscore`, `research-momentum`, `research-combo`, `research-ma-slope`, `research-range`, `research-pair-opt`, `research-auto-trendline`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI, Z-Score, Momentum, Combo, MA Slope, Range, Pair Optimizer, Fractal Trendline backtest): each name's best configurations, what followed their signals (Dual MA: a trade backtest; Pair Optimizer: pairs, not names), and where the name stands today |
+| `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`, `research-harsi`, `research-zscore`, `research-momentum`, `research-combo`, `research-ma-slope`, `research-range`, `research-pair-opt`, `research-auto-trendline`, `research-pca`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI, Z-Score, Momentum, Combo, MA Slope, Range, Pair Optimizer, Fractal Trendline backtest, PCA): each name's best configurations, what followed their signals (Dual MA: a trade backtest; Pair Optimizer: pairs, not names; PCA: the group as one), and where the name stands today |
 | `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs, Similar Setups, the Setups Screener, Sigma Snapshot, Price action, Rank Matrix and its Pairs tab, Ranking, Re-rate and Residence, the Valuation Workbench's Bull / Bear, Attribution and the verdict's track record): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
 | `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`, `-rank-matrix-pairs`, `-ranking`, `-val-rerate`, `-bull-bear`, `-attribution`, `-pd-verdict`, `-regression`, `-driver-scan`, `-pair-detail`, `-pair-signals`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
@@ -363,6 +363,23 @@ With `viz:write`:
     often enough, which the page lists nothing for, says so.
   - Not offered: a pair, a set of pairs or a saved list as one series, a metric in place of the price, and the
     table's own filters.
+- **PCA** (2026-12-26) is the sixteenth page, and the last with an Optimize: every Research page that has one
+  runs through `research_optimize` now. It isn't a sweep: one principal-component analysis of the whole group.
+  - The page's workbook-sized run (Fundamentals, and Factors, Clustering and Residual on price) was inline in the
+    page: it is `pcaWorkbookRun` in `client/src/lib/pcaRun.ts` (only its exits changed: progress and the cancel are
+    the caller's, and what the page set in its state is returned). The page's settings, limits, candidate metrics and
+    its weekly min-obs rule are `pcaDefaults.ts`. Old lines against new on 1,170 runs (five sets of names, the four
+    modes, daily and weekly, both standardisations, components, clusters, three bars for min obs, three sets of
+    metrics): the same results, progress and refusal messages.
+  - The answer is a row a name (its loadings on the first components; its cluster; its residual's s-score, half-life
+    and factor betas, in the residual table's opening order; or its scores in Fundamentals) and `group`: the names
+    kept, the observations and their dates, the variance each component explains, the clusters' sizes, each
+    metric's loadings.
+  - The window is the one every name kept shares, so one short history shortens it for all; the tool's text says so.
+  - Daily and weekly only (`frequencies` on an `OPTIMIZE` entry; monthly is refused). No date range and no target.
+  - Not offered: names outside the workbook (the page's group run, in its own worker), a metric's changes in place
+    of price returns (both stay in the page), and the charts.
+  - `research_pages` says "this page has no Optimize" for a page without one, where it said no tool ran it yet.
   - `horizon_bars` is in bars of the series searched: on weekly bars 21 is 21 weeks, as the page's own hint says.
   - A name with no prices or too little history carries the page's own message (`skipped`).
   - Well under a second a name. `research-run` counts the baseline again from the name's closes.

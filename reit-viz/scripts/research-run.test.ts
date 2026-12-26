@@ -1332,3 +1332,112 @@ test("research-auto-trendline: the page's scan of each name, its rows in the pag
   // With no outcome to order by, the rows keep the scan's order: the page's kinds in its order.
   assert.deepEqual(short.lines.map((x: any) => x.kind), ATL_CROSS_KINDS.filter((k) => young.some((y) => y.kind === k)));
 });
+
+// ── PCA (server/alerts/research.ts "research-pca"; lib/pcaRun, moved out of the page) ──
+import { DEFAULT_FUNDAMENTAL_METRICS, PCA_CLUSTERS, PCA_COMPONENTS, PCA_DEFAULTS as PCD, PCA_MIN_OBS_FLOOR, PCA_MODE_VALUES, PCA_RET_FREQS, PCA_STANDARDIZE, pcaDefaultMetrics, pcaMinObsEff } from "@/lib/pcaDefaults";
+import { pcaWorkbookRun } from "@/lib/pcaRun";
+
+const pcaSettings = (over: Record<string, unknown> = {}) => ({
+  mode: PCD.mode as string, selectedMetrics: [] as string[], weeklyRet: false, minObsEff: pcaMinObsEff(PCD.minObs, false), numComponents: PCD.numComponents, standardizeMode: PCD.standardizeMode as string, kClusters: PCD.kClusters, ...over,
+});
+
+test("the PCA page reads its settings and its workbook run from the modules a run elsewhere reads", () => {
+  const page = fs.readFileSync("client/src/pages/PCA.tsx", "utf8");
+  assert.ok(page.includes("const done = await pcaWorkbookRun(universeTickers, { mode, selectedMetrics, weeklyRet, minObsEff, numComponents, standardizeMode, kClusters }, {\n        sectorByTicker, isCancelled: () => cancelRef.current, onProgress: setProgress,\n      });"));
+  assert.ok(page.includes("if (!done) return;\n      if (done.residualTicker) setResidualTicker(done.residualTicker);\n      setResult(done.result);"));
+  for (const gone of ["buildPriceMatrix", "buildFundamentalsMatrix", "toLogReturns", "const DEFAULT_FUNDAMENTAL_METRICS", "interface PcaRun", "Need at least 3 tickers in the universe"]) assert.ok(!page.includes(gone), gone);
+  for (const from of ['"pca.mode", PCA_DEFAULTS.mode', '"pca.minObs", PCA_DEFAULTS.minObs', '"pca.retFreq", PCA_DEFAULTS.retFreq', "pcaMinObsEff(minObs, weeklyRet)", '"pca.numComponents", PCA_DEFAULTS.numComponents', "PCA_DEFAULTS.standardizeMode,", '"pca.kClusters", PCA_DEFAULTS.kClusters',
+    "pcaDefaultMetrics(DEFAULT_FUNDAMENTAL_METRICS)", "pcaDefaultMetrics(present)", "useState<string>(PCA_DEFAULTS.residSortKey)", "(PCA_DEFAULTS.residSortDir)"]) assert.ok(page.includes(from), from);
+  // The values themselves, as the page had them before they moved, and the limits its inputs clamp to.
+  assert.deepEqual([PCD.mode, PCD.minObs, PCD.retFreq, PCD.numComponents, PCD.standardizeMode, PCD.kClusters, PCD.residSortKey, PCD.residSortDir], ["factors", 120, "daily", 3, "correlation", 4, "z", "desc"]);
+  assert.deepEqual([[...PCA_MODE_VALUES], [...PCA_RET_FREQS], [...PCA_STANDARDIZE], PCA_MIN_OBS_FLOOR, PCA_COMPONENTS, PCA_CLUSTERS], [["factors", "clustering", "residual", "fundamentals"], ["daily", "weekly"], ["correlation", "covariance"], 20, { min: 1, max: 10 }, { min: 2, max: 12 }]);
+  for (const clamp of ["setMinObs(Math.max(20, parseInt(e.target.value) || 20))", "setNumComponents(Math.max(1, Math.min(10, parseInt(e.target.value) || 1)))", "setKClusters(Math.max(2, Math.min(12, parseInt(e.target.value) || 2)))"]) assert.ok(page.includes(clamp), clamp);
+  assert.deepEqual([pcaMinObsEff(120, false), pcaMinObsEff(120, true), pcaMinObsEff(500, true)], [120, 26, 100]);
+  assert.deepEqual([DEFAULT_FUNDAMENTAL_METRICS.length, DEFAULT_FUNDAMENTAL_METRICS.slice(0, 3), pcaDefaultMetrics(["a", "b", "c", "d", "e", "f", "g"])], [20, ["P/E FY2", "P/FFO FY2", "P/AFFO FY2"], ["a", "b", "c", "d", "e", "f"]]);
+  // The page's modes are the module's.
+  assert.deepEqual([...page.matchAll(/\{ value: "(\w+)", label: /g)].map((m) => m[1]), [...PCA_MODE_VALUES]);
+});
+
+test("research-pca: the page's run on the group, a row a name, in each mode", async () => {
+  const runP = (await import("../server/alerts/research")).RESEARCH["research-pca"] as (spec: any) => Promise<any>;
+  const list = ["AAA", "BBB", "T1", "SOLO", "NOVOL", "NEW", "ZZZ"].map((ticker) => ({ ticker, name: ticker }));
+  const names = (r: any) => r.rows.filter((x: any) => !x.none).map((x: any) => x.ticker);
+  // The run answers six significant figures.
+  const near = (x: number, y: number, tol = 5e-6) => assert.ok(Math.abs(x - y) <= tol * Math.max(1, Math.abs(y)), `${x} against ${y}`);
+
+  // Factors, on the five names with the whole history: the run's rows are the page's own run's loadings.
+  const five = list.slice(0, 5);
+  const f = await runP({ list: [...five, list[6]], settings: pcaSettings() });
+  const direct = (await pcaWorkbookRun(five.map((m) => m.ticker), pcaSettings() as any, { sectorByTicker: {} }))!.result;
+  assert.deepEqual(names(f), direct.pointLabels);
+  assert.deepEqual(f.rows.at(-1), { ticker: "ZZZ", none: true, why: "not a workbook name: the page runs other names in its group run" });
+  assert.equal(f.asked, 6);
+  f.rows.slice(0, 5).forEach((x: any, i: number) => { assert.equal(x.loadings.length, PCD.numComponents); x.loadings.forEach((v: number, c: number) => near(v, direct.pca.loadings[i][c])); assert.equal(x.cluster, undefined); assert.equal("sScore" in x, false); });
+  assert.deepEqual([f.summary.mode, f.summary.names, f.summary.observations, f.summary.from, f.summary.to, f.summary.components, f.summary.variance.length], ["factors", 5, axis.length - 1, axis[1], axis.at(-1), 3, 5]);
+  near(f.summary.cumulative.at(-1), 1);
+  // Counted again from the test site's closes: the first component is the top eigenvector of the names' return
+  // correlations, and its share of the variance is its eigenvalue over the number of names.
+  const rets = five.map((m) => series[m.ticker].slice(1).map((v, k) => Math.log(v / series[m.ticker][k])));
+  const mean = (a: number[]) => a.reduce((p, q) => p + q, 0) / a.length;
+  const z = rets.map((r) => { const m = mean(r), sd = Math.sqrt(mean(r.map((v) => (v - m) ** 2))); return r.map((v) => (v - m) / sd); });
+  const corr = z.map((a) => z.map((b) => mean(a.map((v, k) => v * b[k]))));
+  const v1 = f.rows.slice(0, 5).map((x: any) => x.loadings[0] as number);
+  near(Math.hypot(...direct.pca.loadings.map((l) => l[0])), 1, 1e-9);
+  const lambda = f.summary.variance[0] * 5;
+  corr.forEach((row, i) => near(row.reduce((p, c, k) => p + c * v1[k], 0), lambda * v1[i], 1e-4));
+  assert.ok(f.summary.variance.every((v: number, k: number) => k === 0 || v <= f.summary.variance[k - 1] + 1e-12), "largest first");
+
+  // Clustering: every name in one of k groups, and two names with the same prices in the same one.
+  const twins = [list[0], list[1], list[2], { ticker: "T2", name: "T2" }, list[3], list[4]];
+  const cl = await runP({ list: twins, settings: pcaSettings({ mode: "clustering", kClusters: 3 }) });
+  const byName = Object.fromEntries(cl.rows.map((x: any) => [x.ticker, x.cluster]));
+  assert.ok(cl.rows.every((x: any) => x.cluster >= 1 && x.cluster <= 3));
+  assert.equal(byName.T1, byName.T2);
+  assert.equal(Object.values(cl.summary.clusterSizes as Record<string, number>).reduce((p, q) => p + q, 0), 6);
+  assert.deepEqual(cl.summary.clusterSizes, cl.rows.reduce((acc: Record<string, number>, x: any) => ({ ...acc, [x.cluster]: (acc[x.cluster] ?? 0) + 1 }), {}));
+
+  // Residual: the page's own residual rows, in its table's opening order (the s-score's size, largest first).
+  const res = await runP({ list: five, settings: pcaSettings({ mode: "residual", numComponents: 2 }) });
+  const dres = (await pcaWorkbookRun(five.map((m) => m.ticker), pcaSettings({ mode: "residual", numComponents: 2 }) as any, { sectorByTicker: {} }))!;
+  const sizes = res.rows.map((x: any) => (x.sScore == null ? -Infinity : Math.abs(x.sScore)));
+  assert.deepEqual(sizes, [...sizes].sort((p, q) => q - p));
+  assert.equal(res.rows[0].ticker, dres.residualTicker, "the name the page's residual chart opens on is first");
+  for (const x of res.rows) {
+    const d = dres.result.residuals!.find((r) => r.ticker === x.ticker)!;
+    if (Number.isFinite(d.residualZ)) near(x.sScore, d.residualZ); else assert.equal(x.sScore, null);
+    if (Number.isFinite(d.halfLife)) near(x.halfLife, d.halfLife); else assert.equal(x.halfLife, null);
+    assert.equal(x.betas.length, 2); x.betas.forEach((b: number, c: number) => near(b, d.betas[c]));
+  }
+
+  // What was asked changes the run: weekly returns, covariance, the components answered.
+  const wk = await runP({ list: five, settings: pcaSettings({ weeklyRet: true, minObsEff: pcaMinObsEff(PCD.minObs, true) }) });
+  assert.ok(wk.summary.observations > axis.length / 5 - 10 && wk.summary.observations < axis.length / 5 + 10, `${wk.summary.observations} weeks`);
+  const cov = await runP({ list: five, settings: pcaSettings({ standardizeMode: "covariance" }) });
+  assert.notDeepEqual(cov.rows[0].loadings, f.rows[0].loadings);
+  const one = await runP({ list: five, settings: pcaSettings({ numComponents: 1 }) });
+  assert.deepEqual([one.rows[0].loadings.length, one.summary.components, one.summary.variance.length], [1, 1, 5]);
+  // The window is the one every name kept shares: a short history shortens it for all, and a higher bar drops the name.
+  const withNew = await runP({ list: [...five, list[5]], settings: pcaSettings() });
+  assert.deepEqual([names(withNew).length, withNew.summary.observations], [6, 119]);
+  const bar = await runP({ list: [...five, list[5]], settings: pcaSettings({ minObsEff: 500 }) });
+  assert.deepEqual([names(bar).length, bar.summary.observations, bar.rows.at(-1)], [5, axis.length - 1, { ticker: "NEW", none: true }]);
+  // The page's own refusal, as it words it.
+  await assert.rejects(runP({ list: [list[0], list[1], list[6]], settings: pcaSettings() }), /Need at least 3 tickers in the universe\./);
+
+  // Fundamentals: a snapshot of the metrics across the names: each name's scores, each metric's loadings.
+  const metrics = ["P/FFO LTM", "Dividend Yield", "FFO FY2"];
+  const fu = await runP({ list, settings: pcaSettings({ mode: "fundamentals", selectedMetrics: metrics }) });
+  const dfu = (await pcaWorkbookRun(list.slice(0, 6).map((m) => m.ticker), pcaSettings({ mode: "fundamentals", selectedMetrics: metrics }) as any, { sectorByTicker: {} }))!.result;
+  assert.deepEqual(names(fu), dfu.pointLabels);
+  fu.rows.slice(0, dfu.pointLabels.length).forEach((x: any, i: number) => x.scores.forEach((v: number, c: number) => near(v, dfu.pca.scores[i][c])));
+  assert.deepEqual([fu.summary.metrics, fu.summary.from, fu.summary.observations, fu.summary.metricLoadings.length], [metrics, null, dfu.pointLabels.length, 3]);
+  fu.summary.metricLoadings.forEach((row: number[], v: number) => row.forEach((x, c) => near(x, dfu.pca.loadings[v][c])));
+  assert.deepEqual(fu.rows.filter((x: any) => x.none), [...dfu.dropped.map((ticker) => ({ ticker, none: true, why: "over half its metrics are missing" })), { ticker: "ZZZ", none: true, why: "not a workbook name: the page runs other names in its group run" }]);
+  // No metrics named: the ones the page opens with, read from the workbook as the page reads them. This site's
+  // workbook lists none, so the run says what the page says.
+  await assert.rejects(runP({ list, settings: pcaSettings({ mode: "fundamentals" }) }), /Select at least 2 fundamental metrics\./);
+  const worker = fs.readFileSync("server/alerts/research.ts", "utf8"), page = fs.readFileSync("client/src/pages/PCA.tsx", "utf8");
+  assert.ok(worker.includes("df.pcaDefaultMetrics(df.DEFAULT_FUNDAMENTAL_METRICS.filter((m: string) => dm.isMetricBacked(m, (x: string) => metricSet.has(x))))"));
+  assert.ok(page.includes("const present = DEFAULT_FUNDAMENTAL_METRICS.filter((m) => isMetricBacked(m, (s) => metricSet.has(s)));") && page.includes("pcaDefaultMetrics(present)"), "the page's own rule");
+
+});

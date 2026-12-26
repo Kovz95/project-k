@@ -24,6 +24,7 @@ import { COMBO_DEFAULTS, COMBO_DIRECTIONS, COMBO_HORIZONS, COMBO_RANK_BY, comboR
 import { RANGE_BINS, RANGE_COMBO_SIZES, RANGE_DEFAULTS, RANGE_HORIZONS, rangeFreqMode } from "@/lib/rangeDefaults";
 import { GROUP_BY_OPTIONS, PAIR_OPT_DEFAULTS, PAIR_SIGNALS, PAIR_SPREADS } from "@/lib/pairOptDefaults";
 import { ATL_CROSS_KINDS, ATL_DEFAULTS, ATL_HORIZONS, ATL_N_MAX, ATL_N_MIN, parseNList } from "@/lib/autoTrendlineDefaults";
+import { PCA_CLUSTERS, PCA_COMPONENTS, PCA_DEFAULTS, PCA_MIN_OBS_FLOOR, PCA_MODE_VALUES, PCA_RET_FREQS, PCA_STANDARDIZE, pcaMinObsEff } from "@/lib/pcaDefaults";
 import { MA_SLOPE_DEFAULTS, MA_SLOPE_DET_DEFAULTS, MA_SLOPE_HOLDOUT_PCTS, MA_SLOPE_MEASURES, MA_SLOPE_NORMALIZATIONS, MA_SLOPE_THRESHOLD_MODES, MA_SLOPE_TREND_FILTERS, SLOPE_HORIZONS } from "@/lib/maSlopeDefaults";
 import { FORWARD_HORIZONS } from "@/lib/forwardReturns";
 import type { Ctx } from "./tools";
@@ -54,6 +55,8 @@ interface OptimizePage {
   defaults: { frequency: string; datePreset?: string; targetReturn?: number };
   noPeriod?: string;
   noTarget?: string;
+  /** The frequencies the page offers, where it isn't all three. */
+  frequencies?: readonly string[];
   /** What to keep in mind reading the answer, where it isn't the usual. */
   caution?: string;
   /** The page's own settings: a strict object, each default the page's. */
@@ -84,10 +87,13 @@ const listOf = (v: unknown, own: string): string[] => (String(v).trim().toLowerC
 
 const MIN_HOLD = (dflt: number) => z.number().int().min(0).max(250).default(dflt);
 
-/** The pages a tool runs Optimize on. Exported for the tests, which hold it to the coverage list. */
 /** The Fractal Trendline backtest's cross kinds by the page's own word for each (lib/crossKindLabels). */
 const ATL_KIND_SETTING = { cross_above_upper: "breakout", cross_above_lower: "bounce", cross_below_upper: "rejection", cross_below_lower: "breakdown" } as const;
 
+/** A name's first components, by their names: { PC1: …, PC2: … }. */
+const byPc = (v: unknown) => Object.fromEntries(((v as unknown[]) ?? []).map((x, i) => [`PC${i + 1}`, four(x)]));
+
+/** The pages a tool runs Optimize on. Exported for the tests, which hold it to the coverage list. */
 export const OPTIMIZE: OptimizePage[] = [
   {
     key: "macross", kind: "research-ma-cross",
@@ -718,6 +724,63 @@ export const OPTIMIZE: OptimizePage[] = [
       }),
     }),
   },
+  {
+    key: "pca", kind: "research-pca",
+    sweeps: "Not a sweep: one principal-component analysis of the whole group given, by the page's workbook-sized run. `factors` finds the common factors in the names' returns (PC1 is usually the market) and answers each name's loading on the first `components`. `clustering` groups the names by those loadings into `clusters` groups. `residual` regresses each name on the first `components` factors and answers the s-score of its cumulative residual (plus: it has run ahead of its factors) with its half-life, largest s-score first. `fundamentals` is a PCA of a snapshot of `metrics` across the names: each name's score on each component, and each metric's loading. The answer says how much of the variance each component explains. `frequency` is the returns' (weekly lines up names on different calendars); fundamentals reads no returns. The window is the one every name kept shares (the answer gives its dates), so one short history shortens it for all: a higher `min_obs` drops such a name.",
+    defaults: { frequency: PCA_DEFAULTS.retFreq },
+    frequencies: PCA_RET_FREQS,
+    noPeriod: "the page has no date range: it reads the window every name kept has prices for",
+    noTarget: "nothing is read against a target return: it is a decomposition of the group, not a signal",
+    caution: "a description of one window of the past, not a forecast: components, clusters and loadings move when the window or the names change, and a component's sign is arbitrary. An s-score assumes the cumulative residual keeps reverting as it did in the window",
+    settings: z.object({
+      mode: z.enum(PCA_MODE_VALUES).default(PCA_DEFAULTS.mode),
+      components: z.number().int().min(PCA_COMPONENTS.min).max(PCA_COMPONENTS.max).default(PCA_DEFAULTS.numComponents),
+      min_obs: z.number().int().min(PCA_MIN_OBS_FLOOR).max(5000).default(PCA_DEFAULTS.minObs),
+      standardize: z.enum(PCA_STANDARDIZE).default(PCA_DEFAULTS.standardizeMode),
+      clusters: z.number().int().min(PCA_CLUSTERS.min).max(PCA_CLUSTERS.max).default(PCA_DEFAULTS.kClusters),
+      metrics: z.string().min(1).max(600).default("page"),
+    }).strict(),
+    doc: {
+      mode: "factors (each name's loadings), clustering (names grouped by loadings), residual (each name's s-score against its factors) or fundamentals (a snapshot of metrics)",
+      components: "how many components are answered for each name, and how many factors residual regresses on",
+      min_obs: "trading days of price history a name needs to stay in (weekly: a fifth of it in weeks, at least 26)",
+      standardize: "correlation (each name's returns scaled to one volatility) or covariance (volatile names weigh more); fundamentals is always correlation",
+      clusters: "with mode: clustering, how many groups",
+      metrics: "with mode: fundamentals, the metrics as a comma list of names from list_metrics, or `page` for the six the page opens with",
+    },
+    classified: false,
+    notOffered: "names outside the workbook (the page's group run), a metric's changes in place of price returns, and the charts (scree, scatter, factor series): the page itself runs those",
+    refuse: (s, names) => (names
+      ? (names.length < 3 ? `it needs at least 3 names, and ${names.length} ${names.length === 1 ? "was" : "were"} given` : undefined)
+      : s.mode === "fundamentals" && listOf(s.metrics, "page").length === 1 ? "fundamentals needs at least 2 metrics" : undefined),
+    // What pages/PCA.tsx run hands pcaWorkbookRun, here the page's defaults (lib/pcaDefaults) with what was asked.
+    // No metrics named: the worker reads the ones the page opens with from the workbook.
+    spec: (c, s) => ({
+      settings: {
+        mode: s.mode, selectedMetrics: listOf(s.metrics, "page"), weeklyRet: c.frequency === "weekly", minObsEff: pcaMinObsEff(s.min_obs, c.frequency === "weekly"),
+        numComponents: s.components, standardizeMode: s.standardize, kClusters: s.clusters,
+      },
+    }),
+    asked: (s) => ({
+      mode: s.mode, components: s.components,
+      ...(s.mode === "fundamentals" ? { metrics: listOf(s.metrics, "page").length ? listOf(s.metrics, "page") : "the page's own" } : { min_obs: s.min_obs, standardize: s.standardize }),
+      ...(s.mode === "clustering" ? { clusters: s.clusters } : {}),
+    }),
+    summary: (sum) => ({
+      group: {
+        names_in: sum.names, observations: sum.observations, ...(sum.from ? { from: sum.from, to: sum.to } : {}),
+        variance_explained_pct: (sum.variance as unknown[]).map((v) => pct(v, 3)), cumulative_pct: (sum.cumulative as unknown[]).map((v) => pct(v, 3)),
+        ...(sum.clusterSizes ? { names_in_each_cluster: sum.clusterSizes } : {}),
+        ...(sum.metrics ? { metric_loadings: Object.fromEntries((sum.metrics as string[]).map((m, i) => [m, byPc((sum.metricLoadings as unknown[][])[i])])) } : {}),
+      },
+    }),
+    row: (r) => ({
+      ...(r.loadings ? { loadings: byPc(r.loadings) } : {}), ...(r.scores ? { scores: byPc(r.scores) } : {}),
+      ...(r.cluster != null ? { cluster: r.cluster } : {}),
+      // In observations of the run's frequency; none where the cumulative residual doesn't revert.
+      ...("sScore" in r ? { s_score: r.sScore != null ? three(r.sScore) : "none", half_life_obs: r.halfLife != null ? three(r.halfLife) : "none", factor_betas: byPc(r.betas) } : {}),
+    }),
+  },
 ];
 
 const sig = (v: unknown, n: number) => (typeof v === "number" && Number.isFinite(v) ? +v.toPrecision(n) : null);
@@ -792,12 +855,12 @@ export function researchTools(k: Kit): void {
     if (!key) throw new Error(`no Research page "${a.page}": research_pages without a page lists them`);
     const hub = HUB[key], p = byKey.get(key);
     const head = { page: key, name: hub.label, at: HUB_AT.get(key) ?? null, ...Object.fromEntries(VERBS.filter((v) => hub[v]).map((v) => [v, verbOut(hub[v]!)])) };
-    if (!p) return { ...head, note: "no tool runs this page's Optimize yet" };
+    if (!p) return { ...head, note: hub.optimize ? "no tool runs this page's Optimize yet" : "this page has no Optimize: what it has is listed above" };
     return {
       ...head, optimize: {
         run_with: "research_optimize", sweeps: p.sweeps,
         every_run: {
-          ...commonOf(p), frequencies: FREQUENCIES,
+          ...commonOf(p), frequencies: p.frequencies ?? FREQUENCIES,
           ...(p.defaults.datePreset ? { periods: RESEARCH_PERIODS } : { period: `none: ${p.noPeriod}` }),
           ...(p.defaults.targetReturn != null ? {} : { target_return_pct: `none: ${p.noTarget}` }),
         },
@@ -811,7 +874,7 @@ export function researchTools(k: Kit): void {
     title: "Research: optimize",
     description: [
       "A Research page's Optimize run on names given, by the page's own code: every configuration the page sweeps over each name's own history, and what followed. research_pages says what each `page` sweeps and lists its `settings`; anything left out is the page's own default.",
-      "Most pages read signals against a target: each name's best configurations by the page's 0–100 score, each with its sides (a cross up and down, a buy and a sell): signals, and at the score's best horizon the share that reached the target at any point, the average and median return to its end and the share that went the side's way (`horizons: true`: every horizon). Returns are in percent. `reads` is the way a side is read: `sell` means its target is a fall. Some answer differently: dualma is a trade backtest, combo reads a trigger with filters against the trigger alone, maslope is an event study, range lists ranges of indicator readings, pairopt reads pairs, autotl trendline crosses. `now` is where the name stands today.",
+      "Most pages read signals against a target: each name's best configurations by the page's 0–100 score, each with its sides (a cross up and down, a buy and a sell): signals, and at the score's best horizon the share that reached the target at any point, the average and median return to its end and the share that went the side's way (`horizons: true`: every horizon). Returns are in percent. `reads` is the way a side is read: `sell` means its target is a fall. Some answer differently: dualma is a trade backtest, combo reads a trigger with and without filters, maslope is an event study, range lists indicator ranges, pairopt reads pairs, autotl trendline crosses, pca the whole group. `now` is where the name stands today.",
       "Up to 40 names a call (`tickers`, or a saved `list`); more go through start_job. The best of many configurations is picked after the fact. If it answers `running`, call again with the same arguments.",
     ].join(" "),
     inputSchema: {
@@ -837,6 +900,7 @@ export function researchTools(k: Kit): void {
     const no = p.refuse?.(s);
     if (no) throw new Error(`${a.page}'s settings: ${no}`);
     // What the page doesn't have isn't taken and quietly dropped.
+    if (a.frequency && p.frequencies && !p.frequencies.includes(a.frequency)) throw new Error(`${a.page} has no ${a.frequency} frequency: the page offers ${p.frequencies.join(" and ")}`);
     if (a.period && !p.defaults.datePreset) throw new Error(`${a.page} takes no period: ${p.noPeriod}`);
     if (a.target_return_pct != null && p.defaults.targetReturn == null) throw new Error(`${a.page} takes no target return: ${p.noTarget}`);
     const D = commonOf(p);

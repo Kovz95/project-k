@@ -28,6 +28,7 @@ import { MA_SLOPE_DEFAULTS, MA_SLOPE_DET_DEFAULTS } from "../client/src/lib/maSl
 import { RANGE_DEFAULTS } from "../client/src/lib/rangeDefaults";
 import { PAIR_OPT_DEFAULTS } from "../client/src/lib/pairOptDefaults";
 import { ATL_DEFAULTS } from "../client/src/lib/autoTrendlineDefaults";
+import { PCA_DEFAULTS, pcaMinObsEff } from "../client/src/lib/pcaDefaults";
 import { OPTIMIZE } from "../server/mcp/researchTools";
 import { FORWARD_HORIZONS } from "../client/src/lib/forwardReturns";
 import http from "node:http";
@@ -4527,6 +4528,78 @@ test("research_optimize, Fractal Trendline backtest: the page's scan settings, a
   await c.close();
 });
 
+test("research_optimize, PCA: the page's run settings, a row a name in each mode, and what the run says of the group", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "research_optimize", arguments: optimizeArgs("pca", args) }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
+  const group = (over: Record<string, unknown> = {}) => ({ mode: "factors", names: 3, observations: 3392, from: "2013-12-26", to: "2026-12-24", variance: [0.412345, 0.2, 0.1], cumulative: [0.412345, 0.612345, 0.712345], components: 2, ...over });
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 900, data: { asked: 5, summary: group(), rows: [
+    { ticker: "AAA", loadings: [0.453163, -0.490534] }, { ticker: "BBB", loadings: [0.57155, 0.0890253] }, { ticker: "CCC", loadings: [0.3, 0.1] },
+    { ticker: "DDD", none: true }, { ticker: "GLOB", none: true, why: "not a workbook name: the page runs other names in its group run" },
+  ] } };
+  const got = (await call({ tickers: ["aaa", "BBB", "CCC", "DDD", "GLOB"], components: 2 })).data;
+  const D = PCA_DEFAULTS;
+  const post = site.tryPosts[0] as Post;
+  assert.deepEqual([post.screenId, post.spec.datePreset], ["research-pca", undefined]);
+  assert.deepEqual(post.spec.settings, { mode: D.mode, selectedMetrics: [], weeklyRet: false, minObsEff: D.minObs, numComponents: 2, standardizeMode: D.standardizeMode, kClusters: D.kClusters });
+  // The settings a run is sent are the fields the page's workbook run reads.
+  const fields = /export interface PcaWorkbookSettings \{([\s\S]+?)\n\}/.exec(fs.readFileSync("client/src/lib/pcaRun.ts", "utf8"))![1];
+  assert.deepEqual(Object.keys(post.spec.settings).sort(), [...fields.matchAll(/(\w+): /g)].map((m) => m[1]).sort());
+  assert.deepEqual(got, {
+    asked: { page: "pca", names: 5, frequency: "daily", mode: "factors", components: 2, min_obs: 120, standardize: "correlation" },
+    data_to: "2026-12-24", seconds: 1,
+    rows: [{ ticker: "AAA", loadings: { PC1: 0.4532, PC2: -0.4905 } }, { ticker: "BBB", loadings: { PC1: 0.5716, PC2: 0.08903 } }, { ticker: "CCC", loadings: { PC1: 0.3, PC2: 0.1 } }],
+    too_little_history: ["DDD"],
+    skipped: [{ ticker: "GLOB", why: "not a workbook name: the page runs other names in its group run" }],
+    group: { names_in: 3, observations: 3392, from: "2013-12-26", to: "2026-12-24", variance_explained_pct: [41.2, 20, 10], cumulative_pct: [41.2, 61.2, 71.2] },
+    caution: "a description of one window of the past, not a forecast: components, clusters and loadings move when the window or the names change, and a component's sign is arbitrary. An s-score assumes the cumulative residual keeps reverting as it did in the window",
+  });
+  // Clustering on weekly returns: the page's weekly bar for min obs, each name's group, and the groups' sizes.
+  site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 900, data: { asked: 3, summary: group({ mode: "clustering", clusterSizes: { 1: 2, 2: 1 } }), rows: [{ ticker: "AAA", loadings: [0.4, 0.1], cluster: 1 }, { ticker: "BBB", loadings: [0.5, 0.2], cluster: 1 }, { ticker: "CCC", loadings: [-0.3, 0.6], cluster: 2 }] } };
+  const cl = (await call({ tickers: ["AAA", "BBB", "CCC"], mode: "clustering", clusters: 2, min_obs: 500, standardize: "covariance", frequency: "weekly", components: 2 })).data;
+  assert.deepEqual((site.tryPosts[0] as Post).spec.settings, { mode: "clustering", selectedMetrics: [], weeklyRet: true, minObsEff: pcaMinObsEff(500, true), numComponents: 2, standardizeMode: "covariance", kClusters: 2 });
+  assert.deepEqual([cl.asked, cl.rows[2], cl.group.names_in_each_cluster], [{ page: "pca", names: 3, frequency: "weekly", mode: "clustering", components: 2, min_obs: 500, standardize: "covariance", clusters: 2 }, { ticker: "CCC", loadings: { PC1: -0.3, PC2: 0.6 }, cluster: 2 }, { 1: 2, 2: 1 }]);
+  // Residual: each name's s-score, half-life and factor betas; a residual that doesn't revert has neither.
+  site.tryOutcome = { ok: true, ms: 900, data: { asked: 3, summary: group({ mode: "residual" }), rows: [
+    { ticker: "CCC", loadings: [0.3, 0.1], sScore: 2.10898, halfLife: 11.9656, betas: [0.00269175, 0.00353052] }, { ticker: "AAA", loadings: [0.4, 0.1], sScore: null, halfLife: null, betas: [0.004, -0.001] }] } };
+  const re = (await call({ tickers: ["AAA", "BBB", "CCC"], mode: "residual", components: 2 })).data;
+  assert.deepEqual(re.rows, [{ ticker: "CCC", loadings: { PC1: 0.3, PC2: 0.1 }, s_score: 2.11, half_life_obs: 12, factor_betas: { PC1: 0.002692, PC2: 0.003531 } },
+    { ticker: "AAA", loadings: { PC1: 0.4, PC2: 0.1 }, s_score: "none", half_life_obs: "none", factor_betas: { PC1: 0.004, PC2: -0.001 } }]);
+  // Fundamentals: the metrics named (or the page's own), each name's scores and each metric's loadings.
+  site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 300, data: { asked: 3, summary: group({ mode: "fundamentals", from: null, to: null, observations: 3, metrics: ["P/FFO FY2", "Dividend Yield"], metricLoadings: [[0.7, 0.7], [-0.7, 0.7]], variance: [0.6, 0.4], cumulative: [0.6, 1] }),
+    rows: [{ ticker: "AAA", scores: [1.2, -0.3] }, { ticker: "BBB", scores: [-1.1, 0.2] }, { ticker: "CCC", none: true, why: "over half its metrics are missing" }] } };
+  const fu = (await call({ tickers: ["AAA", "BBB", "CCC"], mode: "fundamentals", metrics: "P/FFO FY2, Dividend Yield", components: 2 })).data;
+  assert.deepEqual((site.tryPosts[0] as Post).spec.settings.selectedMetrics, ["P/FFO FY2", "Dividend Yield"]);
+  assert.deepEqual([fu.asked, fu.rows, fu.skipped, fu.group], [
+    { page: "pca", names: 3, frequency: "daily", mode: "fundamentals", components: 2, metrics: ["P/FFO FY2", "Dividend Yield"] },
+    [{ ticker: "AAA", scores: { PC1: 1.2, PC2: -0.3 } }, { ticker: "BBB", scores: { PC1: -1.1, PC2: 0.2 } }], [{ ticker: "CCC", why: "over half its metrics are missing" }],
+    { names_in: 3, observations: 3, variance_explained_pct: [60, 40], cumulative_pct: [60, 100], metric_loadings: { "P/FFO FY2": { PC1: 0.7, PC2: 0.7 }, "Dividend Yield": { PC1: -0.7, PC2: 0.7 } } },
+  ]);
+  assert.equal((await call({ tickers: ["AAA", "BBB", "CCC"], mode: "fundamentals" })).data.asked.metrics, "the page's own");
+  assert.deepEqual((site.tryPosts.at(-1) as Post).spec.settings.selectedMetrics, [], "none named: the worker reads the page's own");
+  // What the page doesn't have isn't taken, and what it can't run is refused before anything runs.
+  const before = site.tryPosts.length;
+  for (const [bad, why] of [
+    [{ period: "5y" }, /pca takes no period: the page has no date range/], [{ target_return_pct: 5 }, /pca takes no target return: nothing is read against a target return/],
+    [{ frequency: "monthly" }, /pca has no monthly frequency: the page offers daily and weekly/],
+    [{ mode: "fundamentals", metrics: "P/FFO FY2" }, /pca's settings: fundamentals needs at least 2 metrics/],
+    [{ mode: "scree" }, /pca's settings: mode: /], [{ components: 11 }, /pca's settings: components: /], [{ clusters: 1 }, /pca's settings: clusters: /], [{ min_obs: 5 }, /pca's settings: min_obs: /],
+    [{ window: 250 }, /pca's settings: no setting "window"/], [{ tickers: ["AAA", "BBB"] }, /pca: it needs at least 3 names, and 2 were given/], [{ tickers: undefined, list: "My Office" }, /pca: it needs at least 3 names, and 2 were given/],
+  ] as const) assert.match((await call({ tickers: ["AAA", "BBB", "CCC"], ...bad })).error!, why);
+  assert.equal(site.tryPosts.length, before, "nothing reached the worker");
+  site.tryOutcome = { ok: true, ms: 1, hits: [] };
+  await c.close();
+});
+
 test("research_pages: the hub's pages and verbs from the coverage list, and a page's settings from its own schema", async () => {
   const cookie = await login();
   const { tokens } = await connect(cookie);
@@ -4549,7 +4622,7 @@ test("research_pages: the hub's pages and verbs from the coverage list, and a pa
   assert.deepEqual(all.optimize_runs_on, runs);
   assert.deepEqual(Object.entries(coverage.research).filter(([, p]) => p.optimize?.is === "tool" && p.optimize.tools.includes("research_optimize")).map(([key]) => key).sort(), [...runs].sort());
   const byPage = new Map((all.pages as Record<string, any>[]).map((p) => [p.page, p]));
-  assert.deepEqual([byPage.get("roc").optimize, byPage.get("pca").optimize, byPage.get("trendtemplate").screen], [
+  assert.deepEqual([byPage.get("roc").optimize, byPage.get("macross").evaluate, byPage.get("trendtemplate").screen], [
     { run_with: ["research_optimize"] }, { run_with: null, note: "not built yet: the page itself runs it" }, { run_with: ["run_screen"] },
   ]);
   // A page's defaults module is read on the server's own thread: it imports types only, so it can't bring a page's
@@ -4580,8 +4653,10 @@ test("research_pages: the hub's pages and verbs from the coverage list, and a pa
     assert.deepEqual(Object.keys(got).sort(), Object.keys(p.doc).sort(), `${p.key}: a line for every setting and no other`);
   }
   assert.equal((await call({ page: "macross" })).data.optimize.settings.min_hold_bars.default, MA_CROSS_DEFAULTS.minHold);
-  const none = (await call({ page: "pca" })).data;
-  assert.deepEqual([none.optimize, none.note], [{ run_with: null, note: "not built yet: the page itself runs it" }, "no tool runs this page's Optimize yet"]);
+  // Every page with an Optimize has a run now; a page without one says so.
+  assert.deepEqual(Object.entries(coverage.research).filter(([, p]) => p.optimize && p.optimize.is !== "tool").map(([key]) => key), []);
+  const none = (await call({ page: "trendtemplate" })).data;
+  assert.deepEqual([none.optimize, none.screen, none.note], [undefined, { run_with: ["run_screen"] }, "this page has no Optimize: what it has is listed above"]);
   // A page with no date range and no target says so in place of a default.
   const dual = (await call({ page: "dualma" })).data.optimize;
   assert.deepEqual(dual.every_run, { frequency: "daily", frequencies: ["daily", "weekly", "monthly"], period: "none: the page has no date range: it reads every bar since 2000", target_return_pct: "none: it is a trade backtest: nothing is read against a target return" });
