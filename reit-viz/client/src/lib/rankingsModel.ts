@@ -9,7 +9,8 @@
 // PURE and dependency-free (relative + type-only imports) so
 // scripts/test-rank-trends.ts runs it under tsx.
 import type { CallEvent, CallMeta, CallSrc, HistSnapshot } from "./rankHistory";
-import { appendLog, pinKey, tieKey } from "./rankCalls";
+import { appendLog, noteLastAdd, pinKey, tieKey } from "./rankCalls";
+import { pairKey } from "./convictionGraph";
 import { normalizeHistory, recordPoint, thinHistory, type RankPoint } from "./rankTrends";
 
 export type BookKey = "book:all" | "book:long" | "book:short";
@@ -132,6 +133,37 @@ export function withoutCalls<W extends Pick<RankingWorking, "pins" | "ties" | "p
     ...w, pins: pinsWithout(w.pins, pk), ties: tiesWithout(w.ties, tk), pinMeta: metaWithout(w.pinMeta, pk), tieMeta: metaWithout(w.tieMeta, tk),
     log: appendLog(w.log, ...removalEvents(gonePins, goneTies, w.pinMeta, w.tieMeta, src, at)),
   };
+}
+
+// The page's calls (addPin, addTie, delTie, setCallNote), a field at a time as the page applies them: whether a call
+// would be new, each list with it, its logged add, delTie's matches and a call's meta with its note.
+export const pinIsNew = (pins: Array<[string, string]>, winner: string, loser: string): boolean => !(winner === loser || pins.some(([a, b]) => a === winner && b === loser));
+export const pinsWith = (p: Array<[string, string]>, winner: string, loser: string): Array<[string, string]> => (p.some(([a, b]) => a === winner && b === loser) ? p : [...p, [winner, loser]]);
+export const tieIsNew = (ties: Array<[string, string]>, a: string, b: string): boolean => !(a === b || ties.some(([x, y]) => pairKey(x, y) === pairKey(a, b)));
+export const tiesWith = (t: Array<[string, string]>, a: string, b: string): Array<[string, string]> => (t.some(([x, y]) => pairKey(x, y) === pairKey(a, b)) ? t : [...t, [a, b]]);
+export const callAdded = (kind: "pin" | "tie", a: string, b: string, src: CallSrc, at: string): CallEvent => ({ at, kind, a, b, op: "add", src });
+export const tiesOf = (ties: Array<[string, string]>, a: string, b: string): Array<[string, string]> => ties.filter(([x, y]) => pairKey(x, y) === pairKey(a, b));
+/** A live call's note set or cleared (`txt` trimmed): a legacy call has no stamp, and the note alone is fine. */
+export function metaWithNote(m: Record<string, CallMeta>, k: string, txt: string): Record<string, CallMeta> {
+  const cur = m[k] ?? { at: "" };
+  return { ...m, [k]: { ...cur, note: txt || undefined } };
+}
+
+/** The calls on a working ranking at once (the server's tools), as the page's handlers make them. false when the call
+ *  isn't new (the page's addPin and addTie answer false). */
+export function withPin<W extends Pick<RankingWorking, "pins" | "pinMeta" | "log">>(w: W, winner: string, loser: string, src: CallSrc, at: string): W | false {
+  if (!pinIsNew(w.pins, winner, loser)) return false;
+  return { ...w, pins: pinsWith(w.pins, winner, loser), pinMeta: { ...w.pinMeta, [pinKey(winner, loser)]: { at } }, log: appendLog(w.log, callAdded("pin", winner, loser, src, at)) };
+}
+export function withTie<W extends Pick<RankingWorking, "ties" | "tieMeta" | "log">>(w: W, a: string, b: string, src: CallSrc, at: string): W | false {
+  if (!tieIsNew(w.ties, a, b)) return false;
+  return { ...w, ties: tiesWith(w.ties, a, b), tieMeta: { ...w.tieMeta, [tieKey(a, b)]: { at } }, log: appendLog(w.log, callAdded("tie", a, b, src, at)) };
+}
+/** setCallNote: the note on the live call and on its latest logged add. */
+export function withCallNote<W extends Pick<RankingWorking, "pinMeta" | "tieMeta" | "log">>(w: W, kind: "pin" | "tie", a: string, b: string, note: string): W {
+  const k = kind === "pin" ? pinKey(a, b) : tieKey(a, b);
+  const txt = note.trim();
+  return { ...w, ...(kind === "pin" ? { pinMeta: metaWithNote(w.pinMeta, k, txt) } : { tieMeta: metaWithNote(w.tieMeta, k, txt) }), log: noteLastAdd(w.log, kind, a, b, txt) };
 }
 
 /** History › Load this order: `first`'s names still in `order` go first in its order, the rest after in theirs. */

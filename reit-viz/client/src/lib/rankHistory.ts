@@ -10,10 +10,11 @@
 
 import { dayInZone } from "@/lib/timeFormat";
 import { currentTimeZone } from "@/lib/timeZone";
-import { LOG_CAP, appendLog, pinKey, tieKey } from "./rankCalls";
+import { LOG_CAP, appendLog, noteLastAdd, pinKey, sameTie, tieKey } from "./rankCalls";
 
-// The call keys and the log's append live in ./rankCalls (no imports), which the server's tools read too.
-export { LOG_CAP, appendLog, pinKey, tieKey };
+// The call keys, the log's append and a call's note on the log live in ./rankCalls (no imports), which the server's
+// tools read too.
+export { LOG_CAP, appendLog, noteLastAdd, pinKey, tieKey };
 
 export interface CallMeta {
   /** ISO datetime the call was made. */
@@ -71,7 +72,6 @@ export function sortSnapshots<T extends HistSnapshot>(snaps: T[]): T[] {
     .map((x) => x.s);
 }
 
-const sameTie = (x: [string, string], a: string, b: string) => (x[0] === a && x[1] === b) || (x[0] === b && x[1] === a);
 
 /** The date a snapshot proves its CALLS existed by. A backdated snapshot dates its
  *  order to the past, but its calls are copies of the live calls when it was
@@ -120,20 +120,6 @@ export function dropLastAdd(log: CallEvent[], kind: "pin" | "tie", a: string, b:
   return log;
 }
 
-/** Set the note on the latest `add` of this call (so the log keeps the reason). */
-export function noteLastAdd(log: CallEvent[], kind: "pin" | "tie", a: string, b: string, note: string): CallEvent[] {
-  for (let i = log.length - 1; i >= 0; i--) {
-    const e = log[i];
-    if (e.op !== "add" || e.kind !== kind) continue;
-    const match = kind === "pin" ? e.a === a && e.b === b : sameTie([e.a, e.b], a, b);
-    if (match) {
-      const next = log.slice();
-      next[i] = { ...e, note: note || undefined };
-      return next;
-    }
-  }
-  return log;
-}
 
 /** Events in time order (stable for equal stamps). */
 function chronological(log: CallEvent[]): CallEvent[] {

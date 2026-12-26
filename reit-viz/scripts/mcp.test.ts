@@ -2819,10 +2819,10 @@ test("the tools that change something: only with the box ticked, each as the sit
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
     return c;
   };
-  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "restore_book", "route_inbox", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_ranking_template", "save_research_screen", "save_scan_setup", "set_classification", "set_my_ranking", "set_nightly_scan", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
+  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "restore_book", "route_inbox", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_ranking_template", "save_research_screen", "save_scan_setup", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
   // The consent page says what the box covers; without it none of these tools is there to call.
   const asked = await connect(cookie, "asked");
-  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks, a Scanner or ranking template \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
+  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Scanner or ranking template \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
   assert.match((await connect(cookie)).html, /It can't change or delete what you've saved, send messages, or create alerts\./);
   const reader = await open(asked.tokens);
   assert.ok(!(await reader.listTools()).tools.some((t) => WRITES.includes(t.name)));
@@ -2832,7 +2832,7 @@ test("the tools that change something: only with the box ticked, each as the sit
   const writer = await open((await connect(cookie, "ticked")).tokens);
   const tools = (await writer.listTools()).tools;
   assert.deepEqual(tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name).sort(), WRITES);
-  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "edit_inbox_channel", "merge_lists", "restore_book", "route_inbox", "set_my_ranking", "set_tag_column"], "a tool that can delete for good says so");
+  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "edit_inbox_channel", "merge_lists", "restore_book", "route_inbox", "set_my_ranking", "set_rank_calls", "set_tag_column"], "a tool that can delete for good says so");
   for (const t of tools) assert.ok((t.description ?? "").length > 40 && (t.description ?? "").length < 1200, t.name);
   const run = async (name: string, args: Record<string, unknown>) => {
     const r = await writer.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
@@ -3383,7 +3383,7 @@ test("the tools that change something: only with the box ticked, each as the sit
   assert.equal(JSON.stringify((site.prefs.get(RANKS) as Record<string, any>).rankings["basket:b1"]), JSON.stringify(oldMine), "nothing refused is written");
   const myRanked = (await run("set_my_ranking", { ranking: "My Office", order: ["aaa"] })).data;
   assert.deepEqual(myRanked, { ranking: "My Office", key: "basket:b1", changed: true, names: 2, followed_group: { joined: 0, left: 1, pins_dropped: 1, ties_dropped: 0 },
-    top: [{ place: 1, ticker: "AAA", was: 2 }, { place: 2, ticker: "BBB", was: 1 }] });
+    conflicts: ["BBB above AAA, but placed below"], top: [{ place: 1, ticker: "AAA", was: 2 }, { place: 2, ticker: "BBB", was: 1 }] }, "the pin the new order breaks, as the page marks it");
   const rb = site.prefs.get(RANKS) as Record<string, any>;
   const mine = rb.rankings["basket:b1"];
   assert.deepEqual([mine.order, mine.pins, Object.keys(mine.pinMeta), mine.history.map((p: { date: string }) => p.date)], [["AAA", "BBB"], [["BBB", "AAA"]], ["BBB>AAA"], ["2026-12-20", "2026-12-24"]],
@@ -3405,6 +3405,31 @@ test("the tools that change something: only with the box ticked, each as the sit
   (site.prefs.get(RANKS) as Record<string, any>).rankings["basket:auto:sub:office"] = { ...oldGone, label: "Subindustry: Office", order: ["CCC", "BBB"] };
   const autoR = (await run("set_my_ranking", { ranking: "auto:sub:office", order: ["AAA"] })).data;
   assert.deepEqual([autoR.ranking, (site.prefs.get(RANKS) as Record<string, any>).rankings["basket:auto:sub:office"].order], ["Subindustry: Office", ["AAA", "CCC", "BBB"]], "an auto basket myRanked before keeps the label the page gave it");
+
+  // set_rank_calls: the page's pins and ties on the same ranking (AAA, BBB; the pin BBB above AAA standing).
+  const rankOf = () => (site.prefs.get(RANKS) as Record<string, any>).rankings["basket:b1"];
+  assert.match((await run("set_rank_calls", { ranking: "My Office" })).error!, /give a call: pin, tie, unpin or untie/);
+  assert.match((await run("set_rank_calls", { ranking: "My Office", pin: [{ above: "AAA", below: "aaa" }] })).error!, /AAA can't be pinned above or tied with itself/);
+  assert.match((await run("set_rank_calls", { ranking: "My Office", tie: [{ a: "AAA", b: "CCC" }] })).error!, /not in My Office: CCC\. Add them to it first/);
+  const callsBefore = JSON.stringify(rankOf());
+  const calls1 = (await run("set_rank_calls", { ranking: "My Office", unpin: [{ above: "BBB", below: "AAA" }, { above: "AAA", below: "BBB" }], pin: [{ above: "aaa", below: "bbb", note: " first " }], tie: [{ a: "AAA", b: "BBB" }] })).data;
+  assert.deepEqual(calls1, { ranking: "My Office", key: "basket:b1", changed: true, added: ["AAA above BBB", "AAA = BBB"], removed: ["BBB above AAA"], not_there: ["AAA above BBB"], now: { pins: 1, ties: 1 }, contradictions: [["AAA", "BBB"]] }, "a pin between two names tied: the page marks it a contradiction");
+  const r1 = rankOf();
+  assert.deepEqual([r1.order, r1.pins, r1.ties, Object.keys(r1.pinMeta), r1.pinMeta["AAA>BBB"].note, Object.keys(r1.tieMeta)], [["AAA", "BBB"], [["AAA", "BBB"]], [["AAA", "BBB"]], ["AAA>BBB"], "first", ["AAA≈BBB"]], "the order stays; the calls as the page makes them");
+  assert.deepEqual(r1.log.slice(1).map((e: Record<string, any>) => [e.kind, e.a, e.b, e.op, e.src, e.note ?? null]), [["pin", "BBB", "AAA", "remove", "row", null], ["pin", "AAA", "BBB", "add", "row", "first"], ["tie", "AAA", "BBB", "add", "row", null]], "each logged, the note on the pin's add");
+  assert.notEqual(JSON.stringify(r1), callsBefore);
+  const calls2 = (await run("set_rank_calls", { ranking: "My Office", pin: [{ above: "AAA", below: "BBB" }] })).data;
+  assert.deepEqual([calls2.changed, calls2.already_there], [false, ["AAA above BBB"]], "a call that stands, with no note: nothing to save");
+  const calls3 = (await run("set_rank_calls", { ranking: "My Office", tie: [{ a: "BBB", b: "AAA", note: "same" }] })).data;
+  assert.deepEqual([calls3.changed, calls3.noted], [true, ["BBB = AAA"]]);
+  assert.deepEqual([rankOf().tieMeta["AAA≈BBB"].note, rankOf().log[rankOf().log.length - 1].note], ["same", "same"], "a tie's note either way round, on the call and its logged add");
+  const calls4 = (await run("set_rank_calls", { ranking: "My Office", untie: [{ a: "BBB", b: "AAA" }] })).data;
+  assert.deepEqual([calls4.removed, calls4.now, rankOf().log[rankOf().log.length - 1]].map((x) => JSON.parse(JSON.stringify(x))), [["BBB = AAA"], { pins: 1, ties: 0 }, { at: rankOf().log[rankOf().log.length - 1].at, kind: "tie", a: "AAA", b: "BBB", op: "remove", src: "row", note: "same" }], "the removal logged with the call's note");
+  assert.equal("contradictions" in calls4 || "conflicts" in calls4, false, "nothing marked: the order keeps the one pin");
+  const calls5 = (await run("set_rank_calls", { ranking: "My Office", pin: [{ above: "BBB", below: "AAA" }] })).data;
+  assert.deepEqual([calls5.contradictions, calls5.conflicts], [[["AAA", "BBB"]], ["BBB above AAA, but placed below"]], "pins both ways: a circle, and one the order breaks");
+  const calls6 = (await run("set_rank_calls", { ranking: "My Office", unpin: [{ above: "AAA", below: "BBB" }] })).data;
+  assert.deepEqual(["contradictions" in calls6, calls6.conflicts, rankOf().order], [false, ["BBB above AAA, but placed below"], ["AAA", "BBB"]], "a call moves no row: set_my_ranking does");
   if (ranksStash === undefined) site.prefs.delete(RANKS); else site.prefs.set(RANKS, ranksStash);
 
   // save_scan_setup: the Scanner page's own template, its tests read by the engine first.
