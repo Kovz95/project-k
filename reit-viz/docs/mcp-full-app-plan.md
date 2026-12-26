@@ -324,6 +324,18 @@ the two; Similar Setups and the Setups Screener, one search on two pages, in one
    sets, 216 runs (their progress too), 144 matrices and 36 pair lists: the same each time. The live Book only: not a
    snapshot or a past date, the page's Universe filter (an open tab's), the Matrix's other views (the judges' scores,
    Charts' indicators), the Ratios tab or the Find tab.
+16. **Basket Performance** (run `basket_performance`, built 2026-12-26). The page's table: every basket of the sets
+   switched on (an auto basket kind, or the saved lists), with its returns over each period and an optional custom start
+   (its own index, or its members' plain average), against the benchmark (the universe either way, VNQ, SPY or a list),
+   its members' breadth, spread, best and worst five on the sort period, and its Move z, in the page's sort under each
+   set. `basket` opens one basket's member table: each member's returns, z in the basket, vs the basket, and its
+   valuation on a metric against the basket's peers and its own 5 years. `preset` applies one of the page's presets
+   first, a ready-made one or one saved on the page (another data mode's says so), then the settings given. (The plan's
+   line here had said "correlation table and saved comparisons": the page has no correlation table; its presets are
+   the saved comparisons.) The page's load and table moved as they stood into `client/src/lib/basketPerfRun.ts`, its
+   settings, presets and their reading into the pure `lib/basketPerfDefaults.ts`. Run against the old blocks on 22
+   setting applies, 100 loads (their progress too), 225 tables, 7,200 sorts, 225 member valuations and 6,000 member
+   sorts: the same each time. Not in it: the sparklines, the heat colours, the member table's Group by.
 
 ### C. Read what is still unread
 
@@ -380,7 +392,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 237: 98 covered, 68 partly, 57 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 237: 99 covered, 68 partly, 56 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
 | Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
 | Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
@@ -429,7 +441,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | A list as one index, with its weights and coverage | ✅ `basket_index` |
 |  | Merge lists into a new one; add every name of a group | ✅ `save_list`, `edit_list`, `list_names` |
 | **Universe › Basket Performance** `/basket-performance` | A list's index against others and against its members | ✅ `basket_index`, `performance` |
-|  | Its correlation table and saved comparisons | ☐ B6 |
+|  | Its table of every basket (returns by period, breadth, spread, Move z), a basket's members, its presets | ✅ `run_page`, `page_runs` |
 
 ### Ranks
 

@@ -21,10 +21,13 @@ import { Hinted, HintExplainer } from "@/components/Hinted";
 import "@/lib/hints/basketPerformance"; // registers the page's control hints
 import { useUniverse } from "@/lib/universeContext";
 import { useBaskets, type Basket } from "@/lib/useBaskets";
-import { AUTO_BASKET_GROUP_LABELS, groupAutoBaskets, isAutoBasketId, listedBaskets } from "@/lib/autoBaskets";
-import { fetchBasketOhlcFor } from "@/lib/basketMetricSeries";
-import { ensureSeries, type SeriesCache } from "@/lib/bookCorrLoad";
-import { getMultiMetricForAllTickers, getMetricTrailingForTickers, type MetricTrail } from "@/lib/dataService";
+import { BASKET_PERF_DEFAULTS, BASKET_PERF_PRESETS, MINE, SET_SHORT, basketPerfSettingsFrom, type BasketBench, type BasketWeighting } from "@/lib/basketPerfDefaults";
+import {
+  basketKey, basketPerfTable, basketSetsOf, benchBasketOf, benchLabelOf, bySetOf, isSplit, loadBasketPerf, memberSymsOf,
+  memberValZ, memberValuation, shortName, shownBasketsOf, sortBasketRows, sortMemberRows, type Row,
+} from "@/lib/basketPerfRun";
+import { AUTO_BASKET_GROUP_LABELS, listedBaskets } from "@/lib/autoBaskets";
+import type { SeriesCache } from "@/lib/bookCorrLoad";
 import { useCollapsedGroups } from "@/lib/useCollapsedGroups";
 import { useClassTaxonomy } from "@/lib/classLevels";
 import { useClassGroupBy } from "@/lib/useClassGroupBy";
@@ -39,60 +42,21 @@ import { ValuationAsOfChip, ValuationRowMark } from "@/components/ValuationAsOf"
 import { onDataCleared } from "@/lib/dataCaches";
 import { useDataRev } from "@/lib/dataRefresh";
 import {
-  PERIODS, PERIOD_LABEL, dayToIso, isoToDay, moveZ, percentileOf, periodBars, periodReturn, periodStartDay, summarize, zScores,
+  PERIODS, PERIOD_LABEL, dayToIso, periodStartDay,
   type BasketSummary, type PeriodKey, type Series,
 } from "@/lib/basketPerf";
 
 // ── Basket sets ─────────────────────────────────────────────────────────────
 
-const MINE = "mine";
-const DEFAULT_SETS = ["Auto Sect", "Auto Sub", "Auto Tag", MINE];
-const SET_SHORT: Record<string, string> = {
-  "Auto Econ": "Economy", "Auto Sect": "Sector", "Auto Subsect": "Subsector", "Auto IndGrp": "Ind. group",
-  "Auto Ind": "Industry", "Auto Sub": "Subindustry", "Auto Ctry": "Country", "Auto Exch": "Exchange", "Auto Tag": "Tags", [MINE]: "My baskets",
-};
-const isSplit = (b: Basket) => /^auto:subindustry:.+:(country|exchange):/.test(b.id);
-
-/** Ready-made starting points (partial settings; anything left out keeps its current value). */
-const BUILTIN_PRESETS: BuiltinPreset[] = [
-  { name: "Sector leaders · 3M", title: "Sectors ranked by 3-month return, basket weights, vs the REIT universe", config: { sets: ["Auto Sect"], sortPeriod: "3M", sortCol: "ret", sortDir: "desc", weighting: "basket", bench: "universe" } },
-  { name: "Subindustry momentum · 1M", title: "Subindustries ranked by 1-month return", config: { sets: ["Auto Sub"], splits: false, sortPeriod: "1M", sortCol: "ret", sortDir: "desc", weighting: "basket" } },
-  { name: "Year to date", title: "Sectors and subindustries ranked by YTD return", config: { sets: ["Auto Sect", "Auto Sub"], splits: false, sortPeriod: "YTD", sortCol: "ret", sortDir: "desc" } },
-  { name: "Unusual moves · 1M", title: "Subindustries ranked by Move z: 1-month moves that are unusual for each basket", config: { sets: ["Auto Sub"], splits: false, sortPeriod: "1M", sortCol: "z", sortDir: "desc" } },
-  { name: "Equal-weight subindustries · 12M", title: "Every name counts the same; ranked by 12-month return", config: { sets: ["Auto Sub"], splits: false, sortPeriod: "12M", sortCol: "ret", sortDir: "desc", weighting: "equal", bench: "universe-eq" } },
-  { name: "My baskets vs VNQ", title: "Your saved baskets and tags against VNQ, ranked by 3-month return", config: { sets: ["mine", "Auto Tag"], sortPeriod: "3M", sortCol: "ret", sortDir: "desc", bench: "VNQ" } },
-];
-type Weighting = "basket" | "equal";
-type Bench = string; // "universe" | "universe-eq" | "VNQ" | "SPY" | a basket id
+/** Ready-made starting points (partial settings; anything left out keeps its current value): lib/basketPerfDefaults. */
+const BUILTIN_PRESETS: BuiltinPreset[] = BASKET_PERF_PRESETS;
+type Weighting = BasketWeighting;
+type Bench = BasketBench; // "universe" | "universe-eq" | "VNQ" | "SPY" | a basket id
 
 // Module caches: kept while the app is open, so switching tabs doesn't refetch.
 const seriesCache: SeriesCache = new Map();
 const indexCache = new Map<string, Promise<Series | null>>();
 onDataCleared(() => { seriesCache.clear(); indexCache.clear(); });
-
-function basketKey(b: Pick<Basket, "tickers" | "weighting" | "rebalance" | "customWeights" | "volLookback">): string {
-  return JSON.stringify([[...b.tickers].sort(), b.weighting, b.rebalance, b.customWeights ?? {}, b.volLookback]);
-}
-function loadIndex(b: Basket): Promise<Series | null> {
-  const k = basketKey(b);
-  let p = indexCache.get(k);
-  if (!p) {
-    p = fetchBasketOhlcFor(b).then((r) => {
-      if (!r || !r.closes?.length) return null;
-      const days: number[] = [], values: number[] = [];
-      for (let i = 0; i < r.priceDates.length; i++) {
-        const d = isoToDay(r.priceDates[i]);
-        const v = Number(r.closes[i]);
-        if (!Number.isFinite(d) || !(v > 0) || (days.length && d <= days[days.length - 1])) continue;
-        days.push(d); values.push(v);
-      }
-      return days.length ? { days, values } : null;
-    }).catch(() => null);
-    indexCache.set(k, p);
-    p.then((s) => { if (!s) indexCache.delete(k); });
-  }
-  return p;
-}
 
 // ── Formatting ──────────────────────────────────────────────────────────────
 
@@ -106,17 +70,6 @@ const heat = (x: number, scale: number): React.CSSProperties | undefined => {
   return { backgroundColor: x >= 0 ? `rgba(16,185,129,${a})` : `rgba(244,63,94,${a})` };
 };
 const zTone = (z: number) => (!Number.isFinite(z) ? "text-muted-foreground" : z >= 2 ? "text-emerald-700 dark:text-emerald-400 font-semibold" : z <= -2 ? "text-rose-700 dark:text-rose-400 font-semibold" : Math.abs(z) >= 1 ? "text-foreground" : "text-muted-foreground");
-const shortName = (b: Basket) => b.name.replace(/^Auto [A-Za-z]+: /, "");
-
-interface Row {
-  b: Basket;
-  set: string;
-  rets: Record<PeriodKey, number>;
-  summary: BasketSummary;
-  vsBench: number;
-  moveZ: number;
-  noData: boolean;
-}
 
 // ── Page ────────────────────────────────────────────────────────────────────
 
@@ -127,17 +80,17 @@ export default function BasketPerformance() {
   const { baskets } = useBaskets();
 
   // ── Controls ──
-  const [sets, setSets] = useState<string[]>(DEFAULT_SETS);
-  const [splits, setSplits] = useState(false);
-  const [sortPeriod, setSortPeriod] = useState<PeriodKey>("3M");
-  const [weighting, setWeighting] = useState<Weighting>("basket");
-  const [bench, setBench] = useState<Bench>("universe");
-  const [customStart, setCustomStart] = useState("");
-  const [search, setSearch] = useState("");
+  const [sets, setSets] = useState<string[]>(BASKET_PERF_DEFAULTS.sets);
+  const [splits, setSplits] = useState(BASKET_PERF_DEFAULTS.splits);
+  const [sortPeriod, setSortPeriod] = useState<PeriodKey>(BASKET_PERF_DEFAULTS.sortPeriod);
+  const [weighting, setWeighting] = useState<Weighting>(BASKET_PERF_DEFAULTS.weighting);
+  const [bench, setBench] = useState<Bench>(BASKET_PERF_DEFAULTS.bench);
+  const [customStart, setCustomStart] = useState(BASKET_PERF_DEFAULTS.customStart);
+  const [search, setSearch] = useState(BASKET_PERF_DEFAULTS.search);
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [metric, setMetric] = useState("P/FFO FY2");
-  const [sortCol, setSortCol] = useState<string>("ret");
-  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+  const [metric, setMetric] = useState(BASKET_PERF_DEFAULTS.metric);
+  const [sortCol, setSortCol] = useState<string>(BASKET_PERF_DEFAULTS.sortCol);
+  const [sortDir, setSortDir] = useState<"asc" | "desc">(BASKET_PERF_DEFAULTS.sortDir);
   // Group by (docs/universe-group-by-plan.md §14): the open basket's members under
   // classification headers. One setting for every basket; folds per basket.
   const tax = useClassTaxonomy();
@@ -148,16 +101,17 @@ export default function BasketPerformance() {
   /** Apply saved settings (a workspace, a preset, or a built-in's partial config). */
   const applySettings = useCallback((s: any) => {
     if (!s || typeof s !== "object") return;
-    if (Array.isArray(s.sets)) setSets(s.sets.filter((x: unknown) => typeof x === "string"));
-    if (typeof s.splits === "boolean") setSplits(s.splits);
-    if (typeof s.sortPeriod === "string" && ([...PERIODS, "custom"] as string[]).includes(s.sortPeriod)) setSortPeriod(s.sortPeriod as PeriodKey);
-    if (s.weighting === "basket" || s.weighting === "equal") setWeighting(s.weighting);
-    if (typeof s.bench === "string") setBench(s.bench);
-    if (typeof s.customStart === "string") setCustomStart(s.customStart);
-    if (typeof s.search === "string") setSearch(s.search);
-    if (typeof s.metric === "string") setMetric(s.metric);
-    if (typeof s.sortCol === "string") setSortCol(s.sortCol);
-    if (s.sortDir === "asc" || s.sortDir === "desc") setSortDir(s.sortDir);
+    const f = basketPerfSettingsFrom(s);
+    if ("sets" in f) setSets(f.sets!);
+    if ("splits" in f) setSplits(f.splits!);
+    if ("sortPeriod" in f) setSortPeriod(f.sortPeriod!);
+    if ("weighting" in f) setWeighting(f.weighting!);
+    if ("bench" in f) setBench(f.bench!);
+    if ("customStart" in f) setCustomStart(f.customStart!);
+    if ("search" in f) setSearch(f.search!);
+    if ("metric" in f) setMetric(f.metric!);
+    if ("sortCol" in f) setSortCol(f.sortCol!);
+    if ("sortDir" in f) setSortDir(f.sortDir!);
     // Workspaces only: presets leave Group by as it is.
     if (typeof s.groupBy === "string") setGroupBy(s.groupBy);
     if (typeof s.groupNested === "boolean") setGroupNested(s.groupNested);
@@ -171,34 +125,10 @@ export default function BasketPerformance() {
   const capturePreset = () => ({ sets, splits, sortPeriod, weighting, bench, customStart, metric, sortCol, sortDir });
 
   // ── Which baskets ──
-  const grouped = useMemo(() => {
-    const listed = listedBaskets(baskets);
-    const autos = listed.filter((b) => isAutoBasketId(b.id));
-    const mine = listed.filter((b) => !isAutoBasketId(b.id));
-    const out: [string, Basket[]][] = groupAutoBaskets(autos);
-    if (mine.length) out.push([MINE, mine]);
-    return out;
-  }, [baskets]);
+  const grouped = useMemo(() => basketSetsOf(baskets), [baskets]);
   const setKeys = useMemo(() => grouped.map(([k]) => k), [grouped]);
-  const shown = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const out: { set: string; b: Basket }[] = [];
-    for (const [k, bs] of grouped) {
-      if (!sets.includes(k)) continue;
-      for (const b of bs) {
-        if (k === "Auto Sub" && !splits && isSplit(b)) continue;
-        if (q && !b.name.toLowerCase().includes(q) && !b.tickers.some((t) => t.toLowerCase() === q)) continue;
-        out.push({ set: k, b });
-      }
-    }
-    return out;
-  }, [grouped, sets, splits, search]);
-  const benchBasket = useMemo<Basket | null>(() => {
-    if (bench === "universe" || bench === "universe-eq") {
-      return { id: "bp:universe", name: "REIT universe", tickers: allTickers.map((t) => t.ticker.toUpperCase()), createdAt: 0, updatedAt: 0, weighting: "market_cap", rebalance: "monthly", customWeights: {}, volLookback: 60 };
-    }
-    return baskets.find((b) => b.id === bench) ?? null;
-  }, [bench, allTickers, baskets]);
+  const shown = useMemo(() => shownBasketsOf(grouped, sets, splits, search), [grouped, sets, splits, search]);
+  const benchBasket = useMemo<Basket | null>(() => benchBasketOf(bench, allTickers, baskets), [bench, allTickers, baskets]);
 
   // ── Load prices ──
   const [loading, setLoading] = useState<{ done: number; total: number; phase: string } | null>(null);
@@ -206,13 +136,7 @@ export default function BasketPerformance() {
   const storeRev = useDataRev(); // the nightly price update, under an open page
   const indexes = useRef(new Map<string, Series | null>());
   const runId = useRef(0);
-  const memberSyms = useMemo(() => {
-    const s = new Set<string>();
-    for (const { b } of shown) for (const t of b.tickers) s.add(t.toUpperCase());
-    if (benchBasket && bench === "universe-eq") for (const t of benchBasket.tickers) s.add(t);
-    if (bench === "VNQ" || bench === "SPY") s.add(bench);
-    return [...s].sort();
-  }, [shown, benchBasket, bench]);
+  const memberSyms = useMemo(() => memberSymsOf(shown, benchBasket, bench), [shown, benchBasket, bench]);
   const loadKey = JSON.stringify([memberSyms, shown.map(({ b }) => basketKey(b)), benchBasket ? basketKey(benchBasket) : "", customStart]);
 
   useEffect(() => {
@@ -220,31 +144,15 @@ export default function BasketPerformance() {
     const id = ++runId.current;
     const ctrl = new AbortController();
     (async () => {
-      const now = new Date();
-      const today = Math.floor(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) / 86400000);
-      const earliest = Math.min(periodStartDay("12M", today), periodStartDay("YTD", today), customStart ? isoToDay(customStart) : Infinity) - 21;
-      // 3M sparklines and the 12M column both fit in this window.
-      setLoading({ done: 0, total: memberSyms.length, phase: "Loading member prices" });
-      await ensureSeries(memberSyms.map((sym) => ({ sym, workbook: workbookSet.has(sym), since: dayToIso(earliest) })), seriesCache, {
+      const ok = await loadBasketPerf({ memberSyms, shown, benchBasket, customStart, workbookSet }, {
+        seriesCache,
+        indexCache,
+        indexes: indexes.current,
         signal: ctrl.signal,
-        onProgress: (done, total) => { if (id === runId.current) setLoading({ done, total, phase: "Loading member prices" }); },
+        onPhase: (p) => setLoading(p),
+        stale: () => id !== runId.current,
       });
-      if (id !== runId.current) return;
-      // Basket indexes (the basket's own weighting), 6 at a time.
-      const want: Basket[] = [...shown.map(({ b }) => b), ...(benchBasket ? [benchBasket] : [])];
-      let done = 0;
-      setLoading({ done: 0, total: want.length, phase: "Loading basket indexes" });
-      let next = 0;
-      await Promise.all(Array.from({ length: Math.min(6, want.length) }, async () => {
-        while (next < want.length && !ctrl.signal.aborted) {
-          const b = want[next++];
-          const s = await loadIndex(b);
-          indexes.current.set(basketKey(b), s);
-          done++;
-          if (id === runId.current) setLoading({ done, total: want.length, phase: "Loading basket indexes" });
-        }
-      }));
-      if (id !== runId.current) return;
+      if (!ok) return;
       setLoading(null);
       setDataRev((r) => r + 1);
     })().catch(() => { if (id === runId.current) setLoading(null); });
@@ -253,88 +161,13 @@ export default function BasketPerformance() {
   }, [loadKey, allTickers.length, storeRev]);
 
   // ── Compute ──
-  const memberSeries = useCallback((t: string): Series | null => {
-    const c = seriesCache.get(t);
-    return c ? { days: c.days, values: c.closes } : null;
-  }, []);
-  const asOfDay = useMemo(() => {
-    let m = -Infinity;
-    for (const t of memberSyms) {
-      const s = memberSeries(t);
-      if (s && s.days.length) m = Math.max(m, s.days[s.days.length - 1]);
-    }
-    return m > -Infinity ? m : NaN;
+  const { memberSeries, asOfDay, cs, periods, activeSort, memberRet, benchRets, rows, scale } = useMemo(
+    () => basketPerfTable({ shown, memberSyms, seriesCache, indexes: indexes.current, customStart, sortPeriod, weighting, bench, benchBasket }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [memberSyms, dataRev]);
-  const cs = customStart && /^\d{4}-\d{2}-\d{2}$/.test(customStart) ? isoToDay(customStart) : undefined;
-  const periods: PeriodKey[] = cs !== undefined ? [...PERIODS, "custom"] : PERIODS;
-  const activeSort: PeriodKey = sortPeriod === "custom" && cs === undefined ? "3M" : sortPeriod;
+    [shown, memberSyms, dataRev, customStart, sortPeriod, weighting, bench, benchBasket],
+  );
 
-  const memberRet = useCallback((t: string, p: PeriodKey) => {
-    const s = memberSeries(t);
-    return s ? periodReturn(s, p, asOfDay, cs)?.ret ?? NaN : NaN;
-  }, [memberSeries, asOfDay, cs]);
-
-  const basketRet = useCallback((b: Basket, p: PeriodKey, equal: boolean): number => {
-    if (equal) return summarize(b.tickers.map((t) => ({ t, ret: memberRet(t.toUpperCase(), p) }))).equalRet;
-    const s = indexes.current.get(basketKey(b));
-    return s ? periodReturn(s, p, asOfDay, cs)?.ret ?? NaN : NaN;
-  }, [memberRet, asOfDay, cs]);
-
-  const benchRets = useMemo(() => {
-    const out = {} as Record<PeriodKey, number>;
-    for (const p of periods) {
-      if (bench === "VNQ" || bench === "SPY") out[p] = memberRet(bench, p);
-      else out[p] = benchBasket ? basketRet(benchBasket, p, bench === "universe-eq") : NaN;
-    }
-    return out;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bench, benchBasket, basketRet, memberRet, dataRev, cs]);
-
-  const rows: Row[] = useMemo(() => {
-    if (!(asOfDay === asOfDay)) return [];
-    return shown.map(({ set, b }) => {
-      const rets = {} as Record<PeriodKey, number>;
-      for (const p of periods) rets[p] = basketRet(b, p, weighting === "equal");
-      const members = b.tickers.map((t) => ({ t: t.toUpperCase(), ret: memberRet(t.toUpperCase(), activeSort) }));
-      const summary = summarize(members, 5);
-      const idx = indexes.current.get(basketKey(b));
-      const mz = idx ? moveZ(idx, periodBars(idx, activeSort, asOfDay, cs), asOfDay) : NaN;
-      return { b, set, rets, summary, vsBench: rets[activeSort] - benchRets[activeSort], moveZ: mz, noData: summary.priced === 0 && !Number.isFinite(rets[activeSort]) };
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shown, basketRet, memberRet, weighting, activeSort, benchRets, asOfDay, dataRev, cs]);
-
-  // Heat scale per period: the 90th percentile of |return| across rows.
-  const scale = useMemo(() => {
-    const out = {} as Record<PeriodKey, number>;
-    for (const p of periods) {
-      const xs = rows.map((r) => Math.abs(r.rets[p])).filter(Number.isFinite).sort((a, b) => a - b);
-      out[p] = xs.length ? xs[Math.floor(xs.length * 0.9)] || xs[xs.length - 1] : 0;
-    }
-    return out;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows]);
-
-  const sortVal = (r: Row): number | string => {
-    switch (sortCol) {
-      case "name": return r.b.name;
-      case "n": return r.b.tickers.length;
-      case "vs": return r.vsBench;
-      case "breadth": return r.summary.breadth;
-      case "spread": return r.summary.spread;
-      case "z": return r.moveZ;
-      case "ret": return r.rets[activeSort];
-      default: return PERIODS.includes(sortCol as PeriodKey) || sortCol === "custom" ? r.rets[sortCol as PeriodKey] : r.rets[activeSort];
-    }
-  };
-  const sortRows = (list: Row[]) => [...list].sort((a, b) => {
-    const x = sortVal(a), y = sortVal(b);
-    if (typeof x === "string" || typeof y === "string") return (sortDir === "asc" ? 1 : -1) * String(x).localeCompare(String(y));
-    const fx = Number.isFinite(x), fy = Number.isFinite(y);
-    if (!fx || !fy) return fx === fy ? 0 : fx ? -1 : 1; // blanks last
-    return sortDir === "asc" ? (x as number) - (y as number) : (y as number) - (x as number);
-  });
+  const sortRows = (list: Row[]) => sortBasketRows(list, sortCol, sortDir, activeSort);
   const clickSort = (col: string) => {
     if (sortCol === col) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
     else { setSortCol(col); setSortDir(col === "name" ? "asc" : "desc"); }
@@ -342,13 +175,9 @@ export default function BasketPerformance() {
   };
 
   const groups = useCollapsedGroups("basket-perf-groups");
-  const bySet = useMemo(() => {
-    const m = new Map<string, Row[]>();
-    for (const r of rows) { const a = m.get(r.set) ?? []; a.push(r); m.set(r.set, a); }
-    return [...m.entries()];
-  }, [rows]);
+  const bySet = useMemo(() => bySetOf(rows), [rows]);
   const asOfIso = asOfDay === asOfDay ? dayToIso(asOfDay) : "";
-  const benchLabel = bench === "universe" ? "REIT universe (cap-wtd)" : bench === "universe-eq" ? "REIT universe (equal)" : bench === "VNQ" || bench === "SPY" ? bench : benchBasket?.name ?? bench;
+  const benchLabel = benchLabelOf(bench, benchBasket);
   const colCount = 3 + periods.length + 7;
 
   return (
@@ -600,54 +429,20 @@ function MemberTable(props: {
     let alive = true;
     setVal(null);
     (async () => {
-      const [rows, trail] = await Promise.all([
-        getMultiMetricForAllTickers([metric], asOfIso).catch(() => [] as any[]),
-        getMetricTrailingForTickers(tickers, metric, 1260, asOfIso).catch(() => ({} as Record<string, MetricTrail>)),
-      ]);
+      const out = await memberValuation(tickers, metric, asOfIso);
       if (!alive) return;
-      const v = new Map<string, number>();
-      for (const r of rows) {
-        const x = r.values?.[metric];
-        if (tickers.includes(String(r.ticker).toUpperCase()) && typeof x === "number" && Number.isFinite(x)) v.set(String(r.ticker).toUpperCase(), x);
-      }
-      const pct = new Map<string, number>();
-      for (const t of tickers) {
-        const h = trail[t]?.values ?? [];
-        const x = v.get(t);
-        if (x !== undefined) pct.set(t, percentileOf(x, h));
-      }
-      setVal({ metric, v, pct });
+      setVal(out);
     })();
     return () => { alive = false; };
   }, [tickers, metric, asOfIso]);
-  const valZ = useMemo(() => {
-    const m = new Map<string, number>();
-    if (!val) return m;
-    const zs = zScores(tickers.map((t) => val.v.get(t) ?? NaN));
-    tickers.forEach((t, i) => m.set(t, zs[i]));
-    return m;
-  }, [val, tickers]);
+  const valZ = useMemo(() => memberValZ(val, tickers), [val, tickers]);
 
   const [sortCol, setSortCol] = useState<string>(activeSort);
   const [dir, setDir] = useState<"asc" | "desc">("desc");
-  const rows = useMemo(() => {
-    const get = (t: string): number | string => {
-      if (sortCol === "t") return t;
-      if (sortCol === "z") return summary.z.get(t) ?? NaN;
-      if (sortCol === "x") return memberRet(t, activeSort) - basketRets[activeSort];
-      if (sortCol === "val") return val?.v.get(t) ?? NaN;
-      if (sortCol === "valz") return valZ.get(t) ?? NaN;
-      if (sortCol === "pct") return val?.pct.get(t) ?? NaN;
-      return memberRet(t, sortCol as PeriodKey);
-    };
-    return [...tickers].sort((a, c) => {
-      const x = get(a), y = get(c);
-      if (typeof x === "string" || typeof y === "string") return (dir === "asc" ? 1 : -1) * String(x).localeCompare(String(y));
-      const fx = Number.isFinite(x), fy = Number.isFinite(y);
-      if (!fx || !fy) return fx === fy ? 0 : fx ? -1 : 1;
-      return dir === "asc" ? (x as number) - (y as number) : (y as number) - (x as number);
-    });
-  }, [tickers, sortCol, dir, memberRet, summary, activeSort, basketRets, val, valZ]);
+  const rows = useMemo(
+    () => sortMemberRows(tickers, sortCol, dir, { memberRet, summary, activeSort, basketRets, val, valZ }),
+    [tickers, sortCol, dir, memberRet, summary, activeSort, basketRets, val, valZ],
+  );
 
   // Group by: members in the table's order under classification headers. Each
   // header averages its members' returns (equal weight); sorting by a period or

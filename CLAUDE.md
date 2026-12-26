@@ -681,7 +681,9 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   `driver_scan` (its Drivers tab: `lib/driverScanRun.ts`, the pure `lib/driverScanDefaults.ts`), `pair_detail` and
   `pair_signals` (Pairs › Compare: its stats, residence, fit and return distribution; its Signal Analyzer and valuation
   lenses: `lib/pairsDetail.ts`, `lib/distStats.ts`, the pure `lib/pairsDefaults.ts`), `book_matrix` (the Long/Short
-  Book's Matrix on the saved Book: `lib/bookRun.ts`, `lib/bookMatrix.ts`, the pure `lib/bookDefaults.ts`). `run_page`'s description names its runs by page (`runsByPage`) and stays under
+  Book's Matrix on the saved Book: `lib/bookRun.ts`, `lib/bookMatrix.ts`, the pure `lib/bookDefaults.ts`),
+  `basket_performance` (Basket Performance's table, a basket's members and its presets: `lib/basketPerfRun.ts`, the
+  pure `lib/basketPerfDefaults.ts`). `run_page`'s description names its runs by page (`runsByPage`) and stays under
   1,200 characters; page_runs says what each answers. A
   server thread running the client's code never posts a server pref's local copy back (`__vizServerThread`, set by
   `browserStandIns.ts`): `loadServerPref`'s one-time migration would save a deleted value again. Each page

@@ -26,6 +26,8 @@ import { BANDS as BB_BANDS, BB_PEER_LEVELS, BB_PERIODS, BEAR_WIDENS, DEFAULT_UI 
 import { DRIVER_DEFAULTS, DRIVER_MIN_OBS_FLOOR, DRIVER_TARGET_MODES } from "@/lib/driverScanDefaults";
 import { PAIRS_DEFAULTS, PAIRS_WINDOW_MIN, PAIRS_Z_MAX, RETURN_DIST_BINS, RETURN_DIST_DEFAULTS, RETURN_DIST_WINDOWS } from "@/lib/pairsDefaults";
 import { BOOK_FREQS, BOOK_WINDOWS, MATRIX_CORR_DEFAULTS, MATRIX_ORDERS, MATRIX_SHAPES, MATRIX_WEIGHTINGS } from "@/lib/bookDefaults";
+import { BASKET_PERF_DEFAULTS, BASKET_PERF_PRESETS, DEFAULT_SETS, SET_SHORT } from "@/lib/basketPerfDefaults";
+import { PERIODS as BASKET_PERIODS } from "@/lib/basketPerf";
 import { DEFAULT_REGRESSION as REG, REG_LAGS, REG_SIDES, REG_TRIMS, REG_WINDOWS, REG_YEARS } from "@/lib/regressionDefaults";
 import { tryKit, type Kit } from "./siteTools";
 import type { Ctx } from "./tools";
@@ -1015,6 +1017,40 @@ export const PAGE_TOOLS: PageTool[] = [
     async go(a, { tryRun, ctx, fresh }) {
       const spec = { ...(a.window != null ? { window: a.window } : {}), ...(a.freq ? { freq: a.freq } : {}), shape: a.shape, order: a.order, weighting: a.weighting, every: a.every };
       const t = await tryRun("research-book-matrix", spec, fresh, ctx);
+      if (t.status === "running") return running(t);
+      return { ...(t.data as Row), data_to: t.dataDate };
+    },
+  }),
+  page({
+    run: "basket_performance", page: "Basket Performance", at: "/basket-performance",
+    does: "every auto basket and saved list side by side: returns by period, breadth, spread, Move z, a basket's members",
+    about: [
+      "Basket Performance by its own code: each basket of the sets switched on (sectors, subindustries, tags, your lists…) with its",
+      "returns over 1D to 12M, YTD and an optional custom start (its own index, or its members' plain average with `weighting` equal),",
+      "against the benchmark, its members' breadth, spread, best and worst five on the sort `period`, and its Move z (how unusual the",
+      "move is for that basket), in the page's sort, under each set (`limit` rows a set). `basket` opens one basket's member table:",
+      "each member's returns, z in the basket, vs the basket, and its valuation on `metric` against the basket's peers and its own",
+      "5 years. `preset` applies one of the page's presets (ready-made, or saved on the page) first; the settings given go on top.",
+    ].join(" "),
+    settings: {
+      preset: z.string().optional().describe(`a preset by name: ${BASKET_PERF_PRESETS.map((p) => p.name).join("; ")}; or one saved on the page`),
+      sets: z.array(z.string()).optional().describe(`basket sets: ${Object.values(SET_SHORT).join(", ")} (default ${DEFAULT_SETS.map((k) => SET_SHORT[k]).join(", ")})`),
+      splits: z.boolean().optional().describe("subindustries split by country and exchange too"),
+      period: z.enum(["custom", ...BASKET_PERIODS] as [string, ...string[]]).optional().describe(`the sort period (default ${BASKET_PERF_DEFAULTS.sortPeriod})`),
+      custom_start: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("adds a Since column from this date (YYYY-MM-DD)"),
+      weighting: z.enum(["basket", "equal"]).optional().describe("each basket's own index, or its members' plain average"),
+      bench: z.string().optional().describe("universe (cap-weighted), universe-eq, VNQ, SPY, or a list's name or id (default universe)"),
+      search: z.string().optional().describe("baskets whose name holds this, or that hold this ticker"),
+      sort_by: z.enum(["return", "vs_bench", "breadth", "spread", "move_z", "name", "members"]).optional().describe("default return on the period"),
+      dir: z.enum(["asc", "desc"]).optional(),
+      basket: z.string().optional().describe("a basket shown, by name or id: its member table"),
+      metric: z.string().optional().describe(`the member table's valuation metric (default ${BASKET_PERF_DEFAULTS.metric})`),
+      limit: z.number().int().min(1).max(500).optional().describe("rows a set, and members (default 25)"),
+    },
+    async go(a, { tryRun, ctx, fresh }) {
+      // Only what was given: a preset sets what it sets, and the settings given go on top (the run fills the rest).
+      const spec = Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined));
+      const t = await tryRun("research-basket-performance", spec, fresh, ctx);
       if (t.status === "running") return running(t);
       return { ...(t.data as Row), data_to: t.dataDate };
     },

@@ -2046,6 +2046,153 @@ const bookMatrix: ResearchRun = async (spec) => {
   };
 };
 
+// ── Basket Performance (/basket-performance): every auto basket and saved list side by side, by the page's own code
+// (lib/basketPerfRun): which baskets show, the benchmark, the member closes and each basket's own index, each basket's
+// returns over the page's periods, its members' breadth, spread, best and worst, its Move z, in the page's sort; with
+// `basket`, that basket's member table (each member's returns, z in the basket, vs the basket, and its valuation on
+// `metric`: the value, its z against the basket's peers, its percentile against its own 5 years). A preset (a
+// ready-made one, or one saved on the page) sets what it sets, then the settings given go on top, as on the page.
+const basketPerformance: ResearchRun = async (spec) => {
+  const [BD, BP, BPf, DS, UB, AB, { loadServerPref }, { foreignModeLabel }] = await Promise.all([
+    import("@/lib/basketPerfDefaults"), import("@/lib/basketPerfRun"), import("@/lib/basketPerf"), import("@/lib/dataService"), import("@/lib/useBaskets"),
+    import("@/lib/autoBaskets"), import("@/lib/serverPrefs"), import("@/lib/dataMode"),
+  ]);
+  // The page's list: useBaskets() = the saved lists, then the auto baskets.
+  const saved = await UB.loadSavedBaskets();
+  const allTickers = await DS.getTickers(); // waits for the reclassifications' first load (lib/reclassificationOverrides)
+  await (await import("@/lib/tickerTags")).hydrateTags(true);
+  await AB.refreshAutoBaskets();
+  const baskets = [...saved, ...AB.getAutoBaskets()];
+  const grouped = BP.basketSetsOf(baskets);
+  let st = { ...BD.BASKET_PERF_DEFAULTS };
+  let preset: Record<string, unknown> | null = null;
+  if (spec.preset != null && String(spec.preset).trim()) {
+    const want = String(spec.preset).trim().toLowerCase();
+    const builtin = BD.BASKET_PERF_PRESETS.find((p) => p.name.toLowerCase() === want);
+    const mine = builtin ? null : await loadServerPref<{ name?: string; config?: unknown; dataMode?: string }[]>(BD.BASKET_PERF_PRESETS_KEY).catch(() => null);
+    const hit = builtin ?? (Array.isArray(mine) ? mine.find((p) => String(p?.name ?? "").trim().toLowerCase() === want) : undefined);
+    if (!hit) {
+      const names = [...BD.BASKET_PERF_PRESETS.map((p) => p.name), ...(Array.isArray(mine) ? mine.map((p) => String(p?.name ?? "")) : [])].filter(Boolean);
+      throw new Error(`no preset "${spec.preset}" (presets: ${names.join("; ")})`);
+    }
+    // The page's apply: the preset's settings, the search box cleared.
+    st = { ...st, ...BD.basketPerfSettingsFrom({ ...(hit.config as object), search: "" }) };
+    const mode = builtin ? null : foreignModeLabel((hit as { dataMode?: string }).dataMode);
+    preset = { name: hit.name, kind: builtin ? "ready-made" : "saved on the page", ...(mode ? { saved_in: `${mode} data` } : {}) };
+  }
+  // Basket sets by the page's key ("Auto Sub") or its label ("Subindustry").
+  const setKey = (x: unknown) => {
+    const v = String(x ?? "").trim().toLowerCase();
+    const known = [...new Set([...Object.keys(BD.SET_SHORT), ...grouped.map(([k]) => k)])];
+    const k = known.find((k) => k.toLowerCase() === v || (BD.SET_SHORT[k] ?? "").toLowerCase() === v);
+    if (!k) throw new Error(`no basket set "${x}" (sets: ${known.map((k) => BD.SET_SHORT[k] ?? k).join(", ")})`);
+    return k;
+  };
+  if (spec.sets != null) {
+    if (!Array.isArray(spec.sets) || !spec.sets.length) throw new Error("sets is a list of basket sets");
+    st.sets = [...new Set((spec.sets as unknown[]).map(setKey))];
+  }
+  if (spec.splits != null) st.splits = !!spec.splits;
+  if (spec.custom_start != null && String(spec.custom_start)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(spec.custom_start)) || !Number.isFinite(BPf.isoToDay(String(spec.custom_start)))) throw new Error("custom_start is a date, YYYY-MM-DD");
+    st.customStart = String(spec.custom_start);
+  }
+  if (spec.period != null) {
+    const p = String(spec.period);
+    if (!([...BPf.PERIODS, "custom"] as string[]).includes(p)) throw new Error(`period is ${[...BPf.PERIODS, "custom"].join(", ")}`);
+    if (p === "custom" && !st.customStart) throw new Error("period custom needs custom_start");
+    st.sortPeriod = p as typeof st.sortPeriod;
+  }
+  if (spec.weighting != null) {
+    if (spec.weighting !== "basket" && spec.weighting !== "equal") throw new Error("weighting is basket, equal");
+    st.weighting = spec.weighting;
+  }
+  if (spec.bench != null) {
+    const v = String(spec.bench).trim();
+    const fixed = ["universe", "universe-eq", "VNQ", "SPY"].find((x) => x.toLowerCase() === v.toLowerCase());
+    // A basket as the benchmark: the page's lookup, an id first, then a name.
+    const b = fixed ? null : baskets.find((x) => x.id === v) ?? baskets.find((x) => x.name === v) ?? baskets.find((x) => x.name.toLowerCase() === v.toLowerCase());
+    if (!fixed && !b) throw new Error(`bench is universe, universe-eq, VNQ, SPY or a list: no list "${v}"`);
+    st.bench = fixed ?? b!.id;
+  }
+  if (spec.search != null) st.search = String(spec.search);
+  if (spec.metric != null) st.metric = String(spec.metric);
+  const SORTS: Record<string, string> = { return: "ret", vs_bench: "vs", breadth: "breadth", spread: "spread", move_z: "z", name: "name", members: "n" };
+  if (spec.sort_by != null) {
+    const c = SORTS[String(spec.sort_by)];
+    if (!c) throw new Error(`sort_by is ${Object.keys(SORTS).join(", ")}`);
+    st.sortCol = c;
+    if (spec.dir == null) st.sortDir = c === "name" ? "asc" : "desc"; // the page's header click
+  }
+  if (spec.dir != null) {
+    if (spec.dir !== "asc" && spec.dir !== "desc") throw new Error("dir is asc, desc");
+    st.sortDir = spec.dir;
+  }
+  const limit = spec.limit == null ? 25 : Number(spec.limit);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new Error("limit is a whole number from 1 to 500");
+  // A saved preset's start that isn't a date: the page's load fails on it and shows nothing.
+  if (st.customStart && !Number.isFinite(BPf.isoToDay(st.customStart))) throw new Error(`the preset's custom start "${st.customStart}" is not a date`);
+
+  const shown = BP.shownBasketsOf(grouped, st.sets, st.splits, st.search);
+  const benchBasket = BP.benchBasketOf(st.bench, allTickers, baskets);
+  const memberSyms = BP.memberSymsOf(shown, benchBasket, st.bench);
+  const seriesCache = new Map(), indexes = new Map<string, import("@/lib/basketPerf").Series | null>();
+  await BP.loadBasketPerf({ memberSyms, shown, benchBasket, customStart: st.customStart, workbookSet: new Set(allTickers.map((t) => t.ticker.toUpperCase())) }, { seriesCache, indexCache: new Map(), indexes });
+  const T = BP.basketPerfTable({ shown, memberSyms, seriesCache, indexes, customStart: st.customStart, sortPeriod: st.sortPeriod, weighting: st.weighting, bench: st.bench, benchBasket });
+  const pc = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : +(v * 100).toFixed(2));
+  const two = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : +v.toFixed(2));
+  const rets = (f: (p: import("@/lib/basketPerf").PeriodKey) => number) => Object.fromEntries(T.periods.map((p) => [p, pc(f(p))]));
+  const nameOf = new Map(allTickers.map((t) => [t.ticker.toUpperCase(), t.name ?? ""]));
+  const asOf = T.asOfDay === T.asOfDay ? BPf.dayToIso(T.asOfDay) : null;
+  const sortLabel = Object.entries(SORTS).find(([, c]) => c === st.sortCol)?.[0] ?? (st.sortCol === "custom" || (BPf.PERIODS as string[]).includes(st.sortCol) ? `return ${st.sortCol}` : "return");
+  const out: Record<string, unknown> = {
+    ...(preset ? { preset } : {}),
+    as_of: asOf,
+    period: T.activeSort,
+    ...(st.customStart && T.cs !== undefined ? { custom_start: st.customStart } : {}),
+    weighting: st.weighting === "equal" ? "equal: each basket is its members' plain average" : "each basket's own index (its weighting)",
+    bench: { name: BP.benchLabelOf(st.bench, benchBasket), returns_pct: rets((p) => T.benchRets[p]), ...(!benchBasket && st.bench !== "VNQ" && st.bench !== "SPY" ? { missing: true } : {}) },
+    sorted_by: `${sortLabel} ${st.sortDir === "asc" ? "ascending" : "descending"}`,
+    ...(st.search ? { search: st.search } : {}),
+    baskets: T.rows.length,
+    sets: BP.bySetOf(T.rows).map(([set, list]) => {
+      const sorted = BP.sortBasketRows(list, st.sortCol, st.sortDir, T.activeSort);
+      return {
+        set: BD.SET_SHORT[set] ?? set, baskets: list.length,
+        rows: sorted.slice(0, limit).map((r) => ({
+          basket: BP.shortName(r.b), id: r.b.id, members: r.b.tickers.length, priced: r.summary.priced,
+          returns_pct: rets((p) => r.rets[p]), vs_bench_pct: pc(r.vsBench),
+          breadth_pct: Number.isFinite(r.summary.breadth) ? Math.round(r.summary.breadth * 100) : null, spread_pct: pc(r.summary.spread), move_z: two(r.moveZ),
+          best: r.summary.top.map((m) => ({ ticker: m.t, return_pct: pc(m.ret) })), worst: r.summary.worst.map((m) => ({ ticker: m.t, return_pct: pc(m.ret) })),
+          ...(r.noData ? { no_prices: true } : {}),
+        })),
+        ...(list.length > limit ? { more: list.length - limit } : {}),
+      };
+    }),
+  };
+  if (spec.basket != null && String(spec.basket).trim()) {
+    const want = String(spec.basket).trim(), lw = want.toLowerCase();
+    const r = T.rows.find((x) => x.b.id === want) ?? T.rows.find((x) => x.b.name === want) ?? T.rows.find((x) => x.b.name.toLowerCase() === lw || BP.shortName(x.b).toLowerCase() === lw);
+    if (!r) throw new Error(`"${want}" is not among the baskets shown: its set is off, or the search leaves it out`);
+    const tickers = [...new Set(r.b.tickers.map((t) => t.toUpperCase()))];
+    const val = await BP.memberValuation(tickers, st.metric, asOf ?? undefined);
+    const valZ = BP.memberValZ(val, tickers);
+    // The member table as it opens: by the period's return, highest first.
+    const order = BP.sortMemberRows(tickers, T.activeSort, "desc", { memberRet: T.memberRet, summary: r.summary, activeSort: T.activeSort, basketRets: r.rets, val, valZ });
+    out.members = {
+      basket: BP.shortName(r.b), id: r.b.id, metric: st.metric, members: order.length,
+      rows: order.slice(0, limit).map((t) => ({
+        ticker: t, ...(nameOf.get(t) ? { name: nameOf.get(t) } : {}), returns_pct: rets((p) => T.memberRet(t, p)),
+        vs_basket_pct: pc(T.memberRet(t, T.activeSort) - r.rets[T.activeSort]), z_in_basket: two(r.summary.z.get(t)),
+        value: six(val.v.get(t)), value_z_vs_peers: two(valZ.get(t)), own_5y_percentile: Number.isFinite(val.pct.get(t) ?? NaN) ? Math.round(val.pct.get(t)! * 100) : null,
+      })),
+      ...(order.length > limit ? { more: order.length - limit } : {}),
+    };
+  }
+  out.note = "Returns to the last close (as_of) over each period. Breadth: the share of priced members up over the period; spread: best member minus worst; Move z: how unusual the move is against the basket's own history. What happened, not what comes next.";
+  return out;
+};
+
 export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-pair-rank": pairRank,
   "research-pair-rank-validate": pairRankValidate,
@@ -2069,4 +2216,5 @@ export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-pair-detail": pairDetail,
   "research-pair-signals": pairSignals,
   "research-book-matrix": bookMatrix,
+  "research-basket-performance": basketPerformance,
 };
