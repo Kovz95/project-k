@@ -7,21 +7,21 @@ import { ColHead } from "@/components/ColHead";
 import type { Hint } from "@/lib/hints/types";
 import { PS, PSH } from "@/lib/columns/pairStats";
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
-import { loadBasisAlignedAny, buildRollingPath } from "@/lib/attribution";
-import { computePremiumDiff } from "@/lib/premiumDiscount";
 import { useUniverseDefaults } from "@/lib/universeDefaults";
 import { PairReturnDistTile } from "@/components/pairs/PairReturnDist";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useRouterState, PAIRS_HANDOFF_EVENT, pairsHandoffPending, takePairsHandoff, type PairsHandoff } from "@/lib/navigateToPairs";
 import { useQuery } from "@tanstack/react-query";
-import { getTickers, getPairsData, getMetricSeries, formatMetricValue } from "@/lib/dataService";
+import { getTickers, getPairsData, formatMetricValue } from "@/lib/dataService";
 import { LineStyle } from "lightweight-charts";
 import type { IChartApi, ISeriesApi } from "lightweight-charts";
 import { Select } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Anchor, Download, ArrowRightLeft, Maximize2, Minimize2, TrendingUp, X, Layers, ChevronsUpDown, Check, ChevronDown, ChevronRight, LayoutGrid, ListFilter, Filter, AlertTriangle, Info, Star, Plus } from "lucide-react";
-import { analyzePairSignals, signalLabel, signalValueFormat } from "@/lib/pairSignalAnalyzer";
+import { signalLabel, signalValueFormat } from "@/lib/pairSignalAnalyzer";
+import { fetchPairsFor, isPriceOnlyLeg, olsReturnFit, pairAttribution, pairDataEndsOf, pairPremiumGrowth, pairResidence, pairSignalAnalysis, pairStatsOf, rollingBetaAdjSpreadOf } from "@/lib/pairsDetail";
+import { PAIRS_DEFAULTS, PAIRS_WINDOW_MIN, PAIRS_Z_MAX, type ResidenceBasis } from "@/lib/pairsDefaults";
 import GridLayoutPicker, { gridContainerStyle, parseGrid } from "@/components/GridLayoutPicker";
 import type { GridLayout } from "@/components/GridLayoutPicker";
 import GridProminenceToggle from "@/components/GridProminenceToggle";
@@ -45,13 +45,11 @@ import type { ScopeSource } from "@/lib/groupScope";
 import { useBaskets } from "@/lib/useBaskets";
 import type { Basket } from "@/lib/useBaskets";
 import { isBasketTicker, extractBasketId, basketDisplayName } from "@/lib/basketUtils";
-import { getBasketMetricSeries, basketMetricCoverage } from "@/lib/basketMetricSeries";
+import { basketMetricCoverage } from "@/lib/basketMetricSeries";
 import { REPORTED_PAIR_TEMPLATES } from "@/lib/reportedTemplates";
 import { listedBaskets, isAutoBasketId } from "@/lib/autoBaskets";
 import { resolveRatioLeg, matchBasketsByName, splitRatioQuery } from "@/lib/ratioLegSearch";
-import { alignSeries, computeRollingBetaAdjSpread } from "@/lib/pairMath";
-import { useFreshnessAxis, staleSince } from "@/lib/freshness";
-import { maxStaleLag } from "@shared/derivedMetrics";
+import { useFreshnessAxis } from "@/lib/freshness";
 import { type DataPoint, MiniChart, type PairChartFreq, PairsHiddenSubPanes, pairPanelFrequency, usePairChartSync } from "@/components/pairs/MiniChart";
 import { BAR_UNIT, parseBarMode, type BarMode } from "@shared/barMode";
 import { useResolvedTheme } from "@/lib/theme";
@@ -260,15 +258,7 @@ function SignalAnalyzerChart({
   // Analog matching granularity: daily bars (5/20/60d fwd) or month-end
   // sampling (distinct months, 1/3/6mo fwd) — see computeSignalAnalogsMonthly.
   const [analogBarMode, setAnalogBarMode] = useState<"daily" | "monthly">("daily");
-  const analysis = useMemo(() => {
-    if (!priceA || !priceB || priceA.length < 200 || priceB.length < 200) return null;
-    try {
-      return analyzePairSignals(priceA, priceB, tickerA, tickerB);
-    } catch (err) {
-      console.warn("[PairSignalAnalyzer]", err);
-      return null;
-    }
-  }, [priceA, priceB, tickerA, tickerB]);
+  const analysis = useMemo(() => pairSignalAnalysis(priceA, priceB, tickerA, tickerB), [priceA, priceB, tickerA, tickerB]);
 
   if (!analysis) {
     return (
@@ -537,60 +527,6 @@ function SignalAnalyzerChart({
 // natural coordinate. This panel answers "what fraction of trading days has
 // A/B spent stretched vs. mean-reverted?" and, for the extreme tails, how long
 // each excursion typically lasts (median dwell in days).
-type ResidenceBasis = "zscore" | "percentile";
-
-interface ResBand {
-  label: string;
-  lo: number; // inclusive
-  hi: number; // exclusive (use Infinity for the top band)
-  color: string;
-}
-
-// Z-score bands: both tails are "stretched" (reversion setups); centre is calm.
-const Z_RES_BANDS: ResBand[] = [
-  { label: "≤ −2σ", lo: -Infinity, hi: -2, color: "#0ea5e9" },
-  { label: "−2 to −1σ", lo: -2, hi: -1, color: "#38bdf8" },
-  { label: "−1 to 0σ", lo: -1, hi: 0, color: "#475569" },
-  { label: "0 to +1σ", lo: 0, hi: 1, color: "#475569" },
-  { label: "+1 to +2σ", lo: 1, hi: 2, color: "#fb7185" },
-  { label: "≥ +2σ", lo: 2, hi: Infinity, color: "#f43f5e" },
-];
-
-// Percentile bands mirror the app-wide Residence tab (richness 0–100).
-const PCT_RES_BANDS: ResBand[] = [
-  { label: "0–10", lo: -Infinity, hi: 10, color: "#0ea5e9" },
-  { label: "10–25", lo: 10, hi: 25, color: "#38bdf8" },
-  { label: "25–50", lo: 25, hi: 50, color: "#475569" },
-  { label: "50–75", lo: 50, hi: 75, color: "#475569" },
-  { label: "75–90", lo: 75, hi: 90, color: "#fb7185" },
-  { label: "90–100", lo: 90, hi: Infinity, color: "#f43f5e" },
-];
-
-function resMedian(xs: number[]): number {
-  if (!xs.length) return NaN;
-  const s = [...xs].sort((a, b) => a - b);
-  const m = s.length >> 1;
-  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
-}
-
-// Count + median duration (trading days) of consecutive runs where pred holds.
-function resExcursions(values: number[], pred: (v: number) => boolean) {
-  const durations: number[] = [];
-  let run = 0;
-  for (const v of values) {
-    if (Number.isFinite(v) && pred(v)) run++;
-    else if (run > 0) { durations.push(run); run = 0; }
-  }
-  if (run > 0) durations.push(run);
-  return { count: durations.length, medDur: resMedian(durations) };
-}
-
-function bandIndexOf(v: number, bands: ResBand[]): number {
-  for (let i = 0; i < bands.length; i++) {
-    if (v >= bands[i].lo && v < bands[i].hi) return i;
-  }
-  return -1;
-}
 
 function PairResidenceChart({
   zScore,
@@ -614,31 +550,7 @@ function PairResidenceChart({
 }) {
   const [basis, setBasis] = useState<ResidenceBasis>("zscore");
 
-  const res = useMemo(() => {
-    const bands = basis === "zscore" ? Z_RES_BANDS : PCT_RES_BANDS;
-    const src = basis === "zscore" ? zScore : percentileRank;
-    const values = src.map((d) => d.value).filter((v) => Number.isFinite(v));
-    const n = values.length;
-    if (n === 0) return null;
-
-    const counts = new Array(bands.length).fill(0);
-    for (const v of values) {
-      const bi = bandIndexOf(v, bands);
-      if (bi >= 0) counts[bi]++;
-    }
-    const pct = counts.map((c) => (c / n) * 100);
-
-    // Tail dwell: extreme low band (index 0) and extreme high band (last).
-    const lowBand = bands[0];
-    const highBand = bands[bands.length - 1];
-    const lowEx = resExcursions(values, (v) => v >= lowBand.lo && v < lowBand.hi);
-    const highEx = resExcursions(values, (v) => v >= highBand.lo && v < highBand.hi);
-
-    const current = values[values.length - 1];
-    const currentIdx = bandIndexOf(current, bands);
-
-    return { bands, counts, pct, n, current, currentIdx, lowEx, highEx };
-  }, [basis, zScore, percentileRank]);
+  const res = useMemo(() => pairResidence(basis, zScore, percentileRank), [basis, zScore, percentileRank]);
 
   const fmtPct = (v: number) => (Number.isFinite(v) ? `${v.toFixed(1)}%` : "—");
   const fmtDur = (v: number) => (Number.isFinite(v) ? `${v.toFixed(0)}${unit}` : "—");
@@ -831,41 +743,7 @@ function OlsScatterChart({
   }, []);
 
   // Compute log returns and OLS
-  const scatter = useMemo(() => {
-    if (priceA.length < 3 || priceB.length < 3) return null;
-    const retA: number[] = [];
-    const retB: number[] = [];
-    for (let i = 1; i < priceA.length; i++) {
-      if (priceA[i].value > 0 && priceA[i - 1].value > 0 &&
-          priceB[i].value > 0 && priceB[i - 1].value > 0) {
-        retA.push(Math.log(priceA[i].value / priceA[i - 1].value));
-        retB.push(Math.log(priceB[i].value / priceB[i - 1].value));
-      }
-    }
-    if (retA.length < 10) return null;
-    // OLS: retA = alpha + beta * retB
-    const n = retA.length;
-    let sx = 0, sy = 0, sxy = 0, sxx = 0;
-    for (let i = 0; i < n; i++) {
-      sx += retB[i]; sy += retA[i];
-      sxy += retB[i] * retA[i]; sxx += retB[i] * retB[i];
-    }
-    const mx = sx / n;
-    const my = sy / n;
-    const ssxx = sxx - n * mx * mx;
-    const ssxy = sxy - n * mx * my;
-    const beta = ssxx === 0 ? 0 : ssxy / ssxx;
-    const alpha = my - beta * mx;
-    // R²
-    let ssRes = 0, ssTot = 0;
-    for (let i = 0; i < n; i++) {
-      const pred = alpha + beta * retB[i];
-      ssRes += (retA[i] - pred) ** 2;
-      ssTot += (retA[i] - my) ** 2;
-    }
-    const r2 = ssTot === 0 ? 0 : 1 - ssRes / ssTot;
-    return { retA, retB, alpha, beta, r2, n };
-  }, [priceA, priceB]);
+  const scatter = useMemo(() => olsReturnFit(priceA, priceB), [priceA, priceB]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -1183,19 +1061,19 @@ export default function Pairs() {
   // Read the cache for a cold mount, and listen for the event for the common case
   // where this page is already mounted when the hand-off happens.
   const handoff = useRouterState().getCachedState("pairs");
-  const [tickerA, setTickerA] = useState(() => handoff?.tickerA || "ESS");
-  const [tickerB, setTickerB] = useState(() => handoff?.tickerB || "MAA");
-  const [metricA, setMetricA] = useState(() => handoff?.metricA || "close");
-  const [metricB, setMetricB] = useState(() => handoff?.metricB || "close");
+  const [tickerA, setTickerA] = useState(() => handoff?.tickerA || PAIRS_DEFAULTS.tickerA);
+  const [tickerB, setTickerB] = useState(() => handoff?.tickerB || PAIRS_DEFAULTS.tickerB);
+  const [metricA, setMetricA] = useState(() => handoff?.metricA || PAIRS_DEFAULTS.metricA);
+  const [metricB, setMetricB] = useState(() => handoff?.metricB || PAIRS_DEFAULTS.metricB);
 
-  const [zWindow, setZWindow] = useState(60);
-  const [betaLookback, setBetaLookback] = useState(52);
-  const [spreadZWindow, setSpreadZWindow] = useState(8);
-  const [olsResidWindow, setOlsResidWindow] = useState(52);
+  const [zWindow, setZWindow] = useState(PAIRS_DEFAULTS.zWindow);
+  const [betaLookback, setBetaLookback] = useState(PAIRS_DEFAULTS.betaLookback);
+  const [spreadZWindow, setSpreadZWindow] = useState(PAIRS_DEFAULTS.spreadZWindow);
+  const [olsResidWindow, setOlsResidWindow] = useState(PAIRS_DEFAULTS.olsResidWindow);
   // Stats on D / W / M (frequency plan F3 #5): z, β, correlation, spread-z, OLS-z, percentile and
   // cointegration recompute on that bar size, every window counting its bars. The Signal Analyzer,
   // legs-vs-MA strip and Return Distribution (own D/W/M) keep the daily rows.
-  const [statsFreq, setStatsFreq] = useState<BarMode>("daily");
+  const [statsFreq, setStatsFreq] = useState<BarMode>(PAIRS_DEFAULTS.statsFreq);
   const u = BAR_UNIT[statsFreq];
   const unitWord = statsFreq === "weekly" ? "weeks" : statsFreq === "monthly" ? "months" : "days";
   // Additional OLS Residual Z plots, each with its own metric pair
@@ -1351,7 +1229,7 @@ export default function Pairs() {
 
   // A leg the workbook doesn't hold has Yahoo price and volume only, so the pair
   // compares close, and the valuation panels have nothing to read.
-  const isPriceOnly = useCallback((t: string) => !!tickers && !!t && !isBasketTicker(t) && !tickers.some((m) => m.ticker === t.toUpperCase()), [tickers]);
+  const isPriceOnly = useCallback((t: string) => isPriceOnlyLeg(tickers, t), [tickers]);
   const priceOnlyLegs = [tickerA, tickerB].filter(isPriceOnly);
   const hasPriceOnly = priceOnlyLegs.length > 0;
   const effMetricA = hasPriceOnly ? "close" : metricA;
@@ -1369,18 +1247,7 @@ export default function Pairs() {
 
   // Pairs data
   const fetchPairs = useCallback(async (mode: BarMode): Promise<PairsData> => {
-      const resolveLeg = async (tk: string, metric: string) => {
-        if (!isBasketTicker(tk)) return null;
-        const id = extractBasketId(tk);
-        const b = baskets.find((x) => x.id === id);
-        if (!b) throw new Error(`Basket not found for ${tk} — it may have been deleted.`);
-        if (b.tickers.length === 0) throw new Error(`Basket "${b.name}" is empty.`);
-        const series = await getBasketMetricSeries(b, metric);
-        if (series.length === 0) throw new Error(`No ${metric} data for basket "${b.name}".`);
-        return { dates: series.map((p) => p.time), values: series.map((p) => p.value) };
-      };
-      const [ovA, ovB] = await Promise.all([resolveLeg(tickerA, effMetricA), resolveLeg(tickerB, effMetricB)]);
-      return getPairsData(tickerA, tickerB, effMetricA, effMetricB, zWindow, betaLookback, spreadZWindow, olsResidWindow, { a: ovA, b: ovB }, null, mode);
+      return fetchPairsFor({ baskets, tickerA, tickerB, effMetricA, effMetricB, zWindow, betaLookback, spreadZWindow, olsResidWindow }, mode);
   }, [baskets, tickerA, tickerB, effMetricA, effMetricB, zWindow, betaLookback, spreadZWindow, olsResidWindow]);
   const pairsKey = ["pairs", basketLegSig(tickerA), basketLegSig(tickerB), effMetricA, effMetricB, zWindow, betaLookback, spreadZWindow, olsResidWindow];
   // Daily rows always (Signal Analyzer, legs-vs-MA, Return Distribution); the coarse run only
@@ -1406,53 +1273,10 @@ export default function Pairs() {
   // stricter of the two legs' windows) has no CURRENT ratio/z/corr — the
   // stats bar shows "—" and when the data ends instead of old values.
   const freshAxis = useFreshnessAxis();
-  const pairDataEnds = useMemo(() => {
-    const m = maxStaleLag(metricA) <= maxStaleLag(metricB) ? metricA : metricB;
-    return staleSince(pairsData?.ratio, m, freshAxis);
-  }, [pairsData, metricA, metricB, freshAxis]);
+  const pairDataEnds = useMemo(() => pairDataEndsOf(pairsData, metricA, metricB, freshAxis), [pairsData, metricA, metricB, freshAxis]);
 
   // Stats summary
-  const stats = useMemo(() => {
-    if (!pairsData) return null;
-    const { ratio, logRatio, zScore, spreadZ, olsResidZ, correlation, percentileRank } = pairsData;
-    if (ratio.length === 0) return null;
-
-    const lastRatio = ratio[ratio.length - 1]?.value;
-    const lastLogRatio = logRatio[logRatio.length - 1]?.value;
-    const lastZScore = zScore[zScore.length - 1]?.value;
-    const lastSpreadZ = spreadZ.length > 0 ? spreadZ[spreadZ.length - 1]?.value : undefined;
-    const lastOlsResidZ = olsResidZ.length > 0 ? olsResidZ[olsResidZ.length - 1]?.value : undefined;
-    const lastCorr = correlation[correlation.length - 1]?.value;
-    const lastPctRank = percentileRank.length > 0 ? percentileRank[percentileRank.length - 1]?.value : undefined;
-
-    const ratioVals = ratio.map((d) => d.value);
-    const ratioMean = ratioVals.reduce((s, v) => s + v, 0) / ratioVals.length;
-    const ratioStd = Math.sqrt(
-      ratioVals.reduce((s, v) => s + (v - ratioMean) ** 2, 0) / ratioVals.length
-    );
-    const ratioMin = Math.min(...ratioVals);
-    const ratioMax = Math.max(...ratioVals);
-
-    const lastBeta = pairsData.rollingBeta.length > 0 ? pairsData.rollingBeta[pairsData.rollingBeta.length - 1]?.value : undefined;
-    const lastR2 = pairsData.rollingR2.length > 0 ? pairsData.rollingR2[pairsData.rollingR2.length - 1]?.value : undefined;
-
-    if (pairDataEnds) {
-      return {
-        lastRatio: undefined, lastLogRatio: undefined, lastZScore: undefined, lastSpreadZ: undefined,
-        lastOlsResidZ: undefined, lastCorr: undefined, lastBeta: undefined, lastR2: undefined, lastPctRank: undefined,
-        ratioMean, ratioStd, ratioMin, ratioMax,
-        dataPoints: ratio.length,
-        cointStats: pairsData.cointStats,
-      };
-    }
-    return {
-      lastRatio, lastLogRatio, lastZScore, lastSpreadZ, lastOlsResidZ, lastCorr,
-      lastBeta, lastR2, lastPctRank,
-      ratioMean, ratioStd, ratioMin, ratioMax,
-      dataPoints: ratio.length,
-      cointStats: pairsData.cointStats,
-    };
-  }, [pairsData, pairDataEnds]);
+  const stats = useMemo(() => pairStatsOf(pairsData, pairDataEnds), [pairsData, pairDataEnds]);
 
   // Export CSV
   const exportCSV = useCallback(() => {
@@ -1504,10 +1328,7 @@ export default function Pairs() {
 
   // Chart configs
   // Rolling-β (OOS-clean) beta-adjusted spread for the EG-Spread β toggle.
-  const rollingBetaAdjSpread = useMemo(() => {
-    if (!pairsData?.priceA?.length || !pairsData?.priceB?.length) return [] as DataPoint[];
-    try { return computeRollingBetaAdjSpread(alignSeries(pairsData.priceA as any, pairsData.priceB as any), betaLookback) as DataPoint[]; } catch { return [] as DataPoint[]; }
-  }, [pairsData, betaLookback]);
+  const rollingBetaAdjSpread = useMemo(() => rollingBetaAdjSpreadOf(pairsData, betaLookback), [pairsData, betaLookback]);
 
   // ── Valuation lens charts (plan X5) ──────────────────────────────────────
   // "attribution": the Attribution page's pair decomposition (lib/attribution —
@@ -1523,36 +1344,13 @@ export default function Pairs() {
     queryKey: ["pairs-attribution", tickerA, tickerB],
     enabled: wantAttribution && legsOk,
     staleTime: 5 * 60_000,
-    queryFn: async () => {
-      const res = await loadBasisAlignedAny(`${tickerA}/${tickerB}`, "auto", "FY2", undefined, (id) => baskets.find((b) => b.id === id) as any);
-      if (!res) return null;
-      const path = buildRollingPath(res.aligned, 0, 252);
-      return {
-        basis: res.basis,
-        mult: path.map((p) => ({ time: p.date, value: p.mult })),
-        est: path.map((p) => ({ time: p.date, value: p.est })),
-      };
-    },
+    queryFn: () => pairAttribution(tickerA, tickerB, baskets),
   });
   const { data: pgData } = useQuery({
     queryKey: ["pairs-premium-growth", tickerA, tickerB, pgValMetric, pgGrowthMetric],
     enabled: wantPremiumGrowth && legsOk,
     staleTime: 5 * 60_000,
-    queryFn: async () => {
-      const leg = async (t: string, m: string): Promise<{ time: string; value: number }[]> => {
-        if (isBasketTicker(t)) {
-          const b = baskets.find((x) => x.id === extractBasketId(t));
-          return b ? getBasketMetricSeries(b, m).catch(() => []) : [];
-        }
-        return getMetricSeries(t, m, { slim: true }).catch(() => []);
-      };
-      const [aVal, bVal, aG, bG] = await Promise.all([leg(tickerA, pgValMetric), leg(tickerB, pgValMetric), leg(tickerA, pgGrowthMetric), leg(tickerB, pgGrowthMetric)]);
-      const finite = (xs: any[]) => (xs as { time: string; value: number }[]).filter((p) => p && Number.isFinite(p.value));
-      return {
-        premium: finite(computePremiumDiff(aVal, bVal, "pct") as any[]),
-        growth: finite(computePremiumDiff(aG, bG, "abs") as any[]),
-      };
-    },
+    queryFn: () => pairPremiumGrowth(tickerA, tickerB, baskets, pgValMetric, pgGrowthMetric),
   });
 
   const chartConfigs = useMemo(() => {
@@ -1819,11 +1617,11 @@ export default function Pairs() {
             </Button>
           ))}
           <Input
-            type="number" min={2} max={1000} step={1}
+            type="number" min={PAIRS_WINDOW_MIN.zWindow} max={PAIRS_Z_MAX} step={1}
             value={zWindow}
             onChange={(e) => {
               const v = parseInt(e.target.value);
-              if (!isNaN(v) && v >= 2) setZWindow(v);
+              if (!isNaN(v) && v >= PAIRS_WINDOW_MIN.zWindow) setZWindow(v);
             }}
             className="h-6 w-[52px] text-[10px] font-mono px-1.5 text-center"
             data-testid="pairs-z-custom"
@@ -1897,7 +1695,7 @@ export default function Pairs() {
                 <Input
                   type="number" min={5} max={500} step={1}
                   value={betaLookback}
-                  onChange={(e) => setBetaLookback(Math.max(5, parseInt(e.target.value) || 52))}
+                  onChange={(e) => setBetaLookback(Math.max(PAIRS_WINDOW_MIN.betaLookback, parseInt(e.target.value) || PAIRS_DEFAULTS.betaLookback))}
                   className="h-6 text-[10px] w-[60px] font-mono"
                   data-testid="pairs-beta-lookback"
                 />
@@ -1908,7 +1706,7 @@ export default function Pairs() {
                 <Input
                   type="number" min={2} max={200} step={1}
                   value={spreadZWindow}
-                  onChange={(e) => setSpreadZWindow(Math.max(2, parseInt(e.target.value) || 8))}
+                  onChange={(e) => setSpreadZWindow(Math.max(PAIRS_WINDOW_MIN.spreadZWindow, parseInt(e.target.value) || PAIRS_DEFAULTS.spreadZWindow))}
                   className="h-6 text-[10px] w-[60px] font-mono"
                   data-testid="pairs-spread-z-window"
                 />
@@ -1922,7 +1720,7 @@ export default function Pairs() {
                 <Input
                   type="number" min={5} max={500} step={1}
                   value={olsResidWindow}
-                  onChange={(e) => setOlsResidWindow(Math.max(5, parseInt(e.target.value) || 52))}
+                  onChange={(e) => setOlsResidWindow(Math.max(PAIRS_WINDOW_MIN.olsResidWindow, parseInt(e.target.value) || PAIRS_DEFAULTS.olsResidWindow))}
                   className="h-6 text-[10px] w-[60px] font-mono"
                   data-testid="pairs-ols-resid-window"
                 />

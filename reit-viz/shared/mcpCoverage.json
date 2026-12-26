@@ -132,8 +132,8 @@
   { "group": "Pairs", "page": "Pairs", "at": ["/pairs"], "does": [
     {"what": "One pair on any metric: the ratio's history and statistics", "is": "tool", "tools": ["metric_pair", "formula_series"]},
     {"what": "The pair as the alert engine reads it, with any indicator", "is": "tool", "tools": ["pair_readings", "condition_history"]},
-    {"what": "Rolling beta and R², the OLS residual, return distribution", "is": "todo", "step": "B6"},
-    {"what": "Predictive signals and ratio attribution", "is": "todo", "step": "B6"},
+    {"what": "Rolling beta and R², the OLS residual, % residence, return distribution", "is": "tool", "tools": ["run_page", "page_runs"]},
+    {"what": "Predictive signals, ratio attribution, premium vs growth", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"what": "Quick pairs, templates, Open in Charts", "is": "view"}
   ] },
   { "group": "Pairs", "page": "Pair Screener", "at": ["/pair-screener"], "does": [
