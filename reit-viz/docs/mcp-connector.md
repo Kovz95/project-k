@@ -88,7 +88,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `list_alerts` | `alert-actions.searchAlerts` | the saved alerts |
 | `daily_ranks` | `/api/daily-ranks`, `/api/daily-ranks/setups/:id/latest` | the saved lists; one list's newest ranking by place, with each name's margin, own reading and place a session and a week before |
 | `direction_ranks` | `direction-actions.getDirectionRanks` | each name's hourly, daily and weekly score, the page's average, and the strongest pairs |
-| `signal_performance` | `signal-actions.getSignalTable`, `getSignalDetail` | every signal's fires and verdict; one signal's record by horizon and year |
+| `signal_performance` | `signal-actions.getSignalTable`, `getSignalDetail`, `getSignalStocks`, `getDashboardSignals`, `getLastSignals` | every signal's fires and verdict; one signal's record by horizon and year and the names behind it; By stock; the Dashboard's signals; each name's last signal |
 | `breadth` | `breadth-actions.getBreadth` | the share of each group above one or two averages, its change and percentile, a group's members |
 | `earnings_calendar` | `/api/earnings-calendar` | upcoming report dates, bmo or amc, the EPS estimate, confirmed or projected |
 | `earnings_history` | `/api/earnings-history/:symbol` | past prints: EPS and revenue, reported and estimated; the next scheduled report |
@@ -1057,6 +1057,15 @@ With `viz:write`:
 - `direction_ranks` reads a group's lists and never follows it: a group nobody opened on the site has none.
   `daily_ranks`, `direction_ranks` and `signal_performance` carry the site's own caution that none of it has been
   shown to predict returns, and give verdicts as the site judged them.
+- `signal_performance`'s views (plan step C, 2026-12-26) show what the pages show, by the pages' own rules, moved as
+  they stood into `client/src/stock-alerts/viz/signals/signalViews.ts`:
+  - `by_stock` is the By stock tab: names with under 5 fires left out unless `include_thin`, sorted as the table
+    sorts (a name or property type up first, the rest down);
+  - one `signal`'s `by_name` is its Name breakdown, from 5 fires (compared, else with a price);
+  - `today` is the Dashboard's signal table (its edges after 5 and 20 days, blank without a compared fire) and its
+    Recent triggers, "today" in the site's saved zone, else `time_zone`, else UTC (a connector has no device);
+  - `last` is each name's newest signal (Direction Ranks shows it), a name by the alert database's spelling or the
+    site's ticker.
 - `earnings_calendar` starts today, New York's day as the route's own (`marketDay`: a UTC day left out an
   evening's after-the-close reports). It doesn't pass `?from=`, which would make the route fetch the vendor again.
 - `earnings_history` answers past prints; the reports still to come that the site's history also holds (a date and

@@ -355,7 +355,7 @@
  "alertPages": [
   { "page": "Dashboard", "at": ["/"], "does": [
     {"what": "Which alerts fired, when and how often", "is": "tool", "tools": ["alert_history", "list_alerts"]},
-    {"what": "Today's signals on the dashboard", "is": "todo", "step": "C"}
+    {"what": "Today's signals on the dashboard", "is": "tool", "tools": ["signal_performance"]}
   ] },
   { "page": "Alerts", "at": ["/alerts", "/alerts/:id/edit", "/alerts/history", "/alerts/health"], "does": [
     {"what": "Find alerts by name, list, condition or state", "is": "tool", "tools": ["list_alerts"]},
@@ -380,7 +380,7 @@
   { "page": "Signal Performance", "at": ["/alerts/performance"], "does": [
     {"what": "Each signal's record and verdict", "is": "tool", "tools": ["signal_performance"]},
     {"what": "Which way a signal is read", "is": "tool", "tools": ["set_signal_read"]},
-    {"what": "The names behind a signal; each name's last signals", "is": "todo", "step": "C"}
+    {"what": "The names behind a signal; each name's last signals", "is": "tool", "tools": ["signal_performance"]}
   ] },
   { "page": "Delete Alerts", "at": ["/alerts/delete"], "does": [
     {"what": "Delete alerts by id, never unless asked", "is": "tool", "tools": ["delete_alerts"]}
@@ -917,10 +917,10 @@
   "push-actions.updatePushDevice": {"is": "off", "why": "a phone's own sign-up for notifications"},
   "scan-alert-actions.createScanAlerts": {"is": "tool", "tools": ["create_alerts"]},
   "scan-alert-actions.existingAlertKeys": {"is": "same", "tools": ["create_alerts"]},
-  "signal-actions.getDashboardSignals": {"is": "todo", "step": "C"},
-  "signal-actions.getLastSignals": {"is": "todo", "step": "C"},
+  "signal-actions.getDashboardSignals": {"is": "tool", "tools": ["signal_performance"]},
+  "signal-actions.getLastSignals": {"is": "tool", "tools": ["signal_performance"]},
   "signal-actions.getSignalDetail": {"is": "tool", "tools": ["signal_performance"]},
-  "signal-actions.getSignalStocks": {"is": "todo", "step": "C"},
+  "signal-actions.getSignalStocks": {"is": "tool", "tools": ["signal_performance"]},
   "signal-actions.getSignalTable": {"is": "tool", "tools": ["signal_performance"]},
   "signal-actions.setSignalRead": {"is": "tool", "tools": ["set_signal_read"]},
   "universe-actions.matchUniverse": {"is": "tool", "tools": ["pair_readings", "create_alerts", "save_nightly_scan"]},

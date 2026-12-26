@@ -8,18 +8,7 @@ import { cn } from "@/lib/utils";
 import { getSignalStocks, type SignalQuery, type StockRow } from "./signal-actions";
 import { EdgeCell, share, signed, SIGNALS_KEY, tone } from "./signal-bits";
 import { HorizonPicker } from "./SignalDetail";
-
-/** A name needs this many fires before it is ranked: one lucky trade tops any list. */
-const MIN_FIRES = 5;
-
-const VALUE: Record<string, (r: StockRow) => string | number | null> = {
-  symbol: (r) => r.symbol,
-  type: (r) => r.type,
-  fired: (r) => r.fired,
-  edge: (r) => r.stats.edge,
-  ret: (r) => r.stats.ret,
-  beat: (r) => r.stats.beat,
-};
+import { MIN_STOCK_FIRES as MIN_FIRES, stockRowsView, stockSortDesc, thinStocks } from "./signalViews";
 
 export function StocksPanel({ query }: { query: SignalQuery }) {
   const [horizon, setHorizon] = React.useState(10);
@@ -32,20 +21,10 @@ export function StocksPanel({ query }: { query: SignalQuery }) {
     staleTime: 60_000,
     placeholderData: keepPreviousData,
   });
-  const rows = React.useMemo(() => {
-    const by = VALUE[sort.by] ?? VALUE.edge, text = find.trim().toLowerCase();
-    return (q.data ?? [])
-      .filter((r) => (all || r.stats.nEdge >= MIN_FIRES) && (!text || `${r.symbol} ${r.name} ${r.type}`.toLowerCase().includes(text)))
-      .sort((a, b) => {
-        const x = by(a), y = by(b);
-        if (x == null || y == null) return x == null && y == null ? a.symbol.localeCompare(b.symbol) : x == null ? 1 : -1;
-        const c = typeof x === "string" ? x.localeCompare(y as string) : x - (y as number);
-        return (sort.desc ? -c : c) || a.symbol.localeCompare(b.symbol);
-      });
-  }, [q.data, sort, find, all]);
-  const thin = (q.data ?? []).filter((r) => r.stats.nEdge < MIN_FIRES).length;
+  const rows = React.useMemo(() => stockRowsView(q.data ?? [], sort, find, all), [q.data, sort, find, all]);
+  const thin = thinStocks(q.data ?? []);
   const th = (key: string, label: string, className?: string) => (
-    <SortableTh label={label} sortKey={key} shown={sort} onSort={(by) => setSort({ by, desc: sort.by === by ? !sort.desc : by !== "symbol" && by !== "type" })} className={className} />
+    <SortableTh label={label} sortKey={key} shown={sort} onSort={(by) => setSort({ by, desc: sort.by === by ? !sort.desc : stockSortDesc(by) })} className={className} />
   );
   const right = "text-right [&>button]:justify-end";
 
