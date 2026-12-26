@@ -117,8 +117,8 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `run_screen` | `/api/alerts`, `POST /api/alerts/:id/try`, `POST /api/alerts/try`, `GET /api/alerts/try/:key` | one screen run now by its page's code, everything that passes; saves and posts nothing |
 | `research_pages` | none: `shared/mcpCoverage.json` and `server/mcp/researchTools.ts` | the Research hub's pages, the verbs each has and the tool that runs each; with a page, what its Optimize sweeps and its own settings with their defaults |
 | `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA): each name's best configurations, what followed their signals (Dual MA: a trade backtest), and where the name stands today |
-| `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs, Similar Setups, the Setups Screener, Sigma Snapshot): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
-| `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
+| `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs, Similar Setups, the Setups Screener, Sigma Snapshot, Price action): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
+| `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
 | `alert_history` | `audit-actions.getDashboardStatsFromServer`, `getTriggerCountByDayFromServer`, `getAlertHistory`, `alert-actions.getTopTriggeredAlerts`, `alert-history-actions.getTriggerHistoryByTicker` | the dashboard's counts and fires a day, a stock's fires, an alert's checks |
 | `alert_monitoring` | `scheduler-actions.getSchedulerStatus`, `getExchangeSchedule`, `audit-actions.getPerformanceMetrics`, `getFailedPriceData`, `getAuditLog` | whether the checker ran: the scheduler's state, the checks and their errors, the alerts whose prices failed, each exchange's last run |
@@ -465,6 +465,25 @@ With `viz:write`:
     down), when the quotes were read and the market's state, and the names with no prices. A metric with no series for
     any name asked is refused.
   - Not in it: Earnings mode, the index and ETF rows, the past-moves analogs and the distribution chart.
+  - Tests: `page-runs` (the real engine) and `mcp.test.ts`.
+- **`price_action`** (2026-12-26) is Event Lab's Price action: every bar where its conditions fired, and what followed
+  at each horizon against an ordinary bar's (the edge). The study was already `lib/eventStudyRun`'s `computeStudy`;
+  what the component did around it (each name's series: the workbook's, a basket's or the store's; the calendar,
+  fundamental and metric inputs; one name's and one pair's study; the group's run, the workbook's names then the names
+  off it in bulk; the pair set's run; the table's order; the pooled summary) moved into
+  `client/src/lib/priceActionRun.ts` as it stood. The condition vocabulary (types, kinds, a new condition's defaults)
+  moved out of `lib/eventSources.ts`, which reaches the engine, into the pure `lib/studyConditions.ts`, which
+  `eventSources` re-exports, so the connector's settings read it. The page calls them. Before the move the old code
+  and the module were run against each other on 582 studies (18 condition sets of every type, daily, weekly and
+  monthly bars, price and a metric outcome, a name, a basket, names off the workbook and a missing one, pairs) with
+  61,693 events, 690 group rows, 162 pair-set rows, 7,560 sorts and 105 pooled summaries: the same each time.
+  - Conditions are the page's, in its own field names (`sigma`, `sigmaWindow`, `mcMetric`, …); a field left out is
+    the page's new condition's. The subject is one of `ticker` (with `pair_with` for a pair), `pairs`, `tickers` or a
+    saved `list`; none is the whole workbook as a group. 1,000 names a call.
+  - The answer: one subject's stats and baseline at each horizon and its newest events; a group's or a pair set's rows
+    in the page's order (edge at 20 bars, or a weekly or monthly study's third horizon) and the pooled summary, with
+    the names it couldn't load or left out and why.
+  - Not in it: the column filters, the presets and the CSV.
   - Tests: `page-runs` (the real engine) and `mcp.test.ts`.
 - **`run_screen`** (2026-12-25) is a read: a try (`server/alerts/tryRun.ts`) runs one adapter in the Nightly
   Screens' own worker and stores nothing: no run row, no hit, no "seen" key, no Inbox card, so a nightly run's

@@ -3051,6 +3051,46 @@ test("sigma_snapshot: Sigma Snapshot through a try, the page's settings, its ref
   await c.close();
 });
 
+test("price_action: Price action through a try, the page's conditions by their own names, its refusals", async () => {
+  const { tokens } = await connect(await login());
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "run_page", arguments: pageArgs("price_action", args) }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 400, data: { mode: "single", events: 12, stats: [] } };
+  const D = { combine: "AND", bars: "daily", sort: "edge", dir: "desc", events: 50, top: 100 };
+  const out = (await call({ ticker: "aaa" })).data;
+  assert.deepEqual(site.tryPosts[0], { screenId: "research-price-action", fresh: false, spec: { ticker: "AAA", ...D } }, "one name on the page's defaults");
+  assert.equal(out.events, 12);
+  const conditions = [{ type: "sigma", sigma: 1.5, sigmaDirection: "down" }, { type: "earnings", withinBars: 3 }];
+  await call({ tickers: ["aaa", "bbb", "aaa"], conditions, combine: "OR", bars: "weekly", outcome: "P/FFO (FY1)", change: "level", horizon: 13, sort: "mean", dir: "asc", top: 10 });
+  assert.deepEqual((site.tryPosts[1] as { spec: unknown }).spec, {
+    tickers: ["AAA", "BBB"], conditions, combine: "OR", bars: "weekly", outcome: "P/FFO (FY1)", change: "level", horizon: 13, sort: "mean", dir: "asc", events: 50, top: 10,
+  }, "a group, the page's conditions in its own field names, and its settings");
+  await call({ list: "my office" });
+  assert.deepEqual((site.tryPosts[2] as { spec: { list: unknown } }).spec.list, { name: "My Office", tickers: ["AAA", "BBB"] });
+  await call({ ticker: "aaa", pair_with: "bbb" });
+  assert.deepEqual((site.tryPosts[3] as { spec: Record<string, unknown> }).spec, { ticker: "AAA", pairB: "BBB", ...D });
+  await call({ pairs: ["aaa/bbb"] });
+  assert.deepEqual((site.tryPosts[4] as { spec: { pairs: unknown } }).spec.pairs, ["AAA/BBB"]);
+  const posts = site.tryPosts.length;
+  assert.match((await call({ ticker: "AAA", tickers: ["BBB"] })).error!, /one subject/);
+  assert.match((await call({ pair_with: "BBB" })).error!, /pair_with goes with ticker/);
+  assert.match((await call({ ticker: "AAA", change: "pct" })).error!, /change is for an outcome metric/);
+  assert.match((await call({ ticker: "AAA", pair_with: "BBB", outcome: "P/FFO (FY1)" })).error!, /a pair stays on its ratio's price/);
+  assert.match((await call({ pairs: ["AAA/B%D"] })).error!, /not a ticker: B%D/);
+  assert.match((await call({ ticker: "A%A" })).error!, /not a ticker: A%A/);
+  assert.match((await call({ conditions: [{ type: "nope" }] })).error!, /conditions\.0\.type/);
+  assert.match((await call({ conditions: [{ type: "sigma", sigmaz: 2 }] })).error!, /no setting "sigmaz"/);
+  assert.match((await call({ list: "nope" })).error!, /no basket named "nope"/);
+  assert.match((await call({ sort: "nope" })).error!, /sort/);
+  assert.equal(site.tryPosts.length, posts, "nothing refused reaches the worker");
+  await c.close();
+});
+
 test("page_runs and run_page: one set for the pages outside Research, each run's settings read off its own schema", async () => {
   const { tokens } = await connect(await login());
   const c = new Client({ name: "test", version: "1" });
@@ -3060,7 +3100,7 @@ test("page_runs and run_page: one set for the pages outside Research, each run's
     return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
   };
   const list = (await json("page_runs", {})).data;
-  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups", "setups_screen", "sigma_snapshot"]);
+  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups", "setups_screen", "sigma_snapshot", "price_action"]);
   assert.deepEqual(list.runs[0], { run: "pair_rank", page: "Pair Rank", at: "/pair-rank", does: PAGE_TOOLS[0].does });
   // A run's settings: their limits, choices and defaults are the schema's, which holds the page's.
   const pr = (await json("page_runs", { run: "PAIR_RANK" })).data;
@@ -3081,6 +3121,9 @@ test("page_runs and run_page: one set for the pages outside Research, each run's
   const sg = (await json("page_runs", { run: "sigma_snapshot" })).data;
   assert.deepEqual(sg.settings.lookback, { type: "choice", choices: [30, 60, 90, 180, 252, 504], default: 90, what: "bars σ is measured over" }, "the page's lookbacks");
   assert.deepEqual(sg.settings.mode, { type: "choice", choices: ["live", "period"], default: "live" });
+  const pa = (await json("page_runs", { run: "price_action" })).data;
+  assert.deepEqual(pa.settings.conditions.of.fields.type.choices, ["sigma", "high52", "low52", "gap", "earnings", "ex_dividend", "CPI", "NFP", "FOMC", "GDP", "month", "window", "fundamental", "metric"], "the page's condition types");
+  assert.deepEqual(pa.settings.sort, { type: "choice", choices: ["edge", "mean", "median", "pUp", "baseMean", "events", "ticker", "name"], default: "edge" });
   assert.match((await json("page_runs", { run: "nope" })).error!, /no run "nope": one of pair_rank, pair_rank_validate, .*analogs/);
   // run_page refuses what a run doesn't take, naming the run's own settings, before anything reaches the worker.
   site.tryPosts.length = 0;

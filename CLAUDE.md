@@ -657,7 +657,10 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   (the Setups Screener's Run, composite, table order and top lists, `lib/setupsScreenEngine.ts`; its defaults and
   choices `lib/setupsScreenDefaults.ts`), `sigma_snapshot` (Sigma Snapshot's Live and Period tables: the rows'
   history, the live quotes, each row's move, the order and counts, `lib/sigmaRun.ts`; its defaults and choices
-  `lib/sigmaDefaults.ts`). Each page calls the module its code moved into. Tests:
+  `lib/sigmaDefaults.ts`), `price_action` (Price action's Run on a name, a pair, a group or a pair set: each name's
+  series and inputs, the group's and the pair set's loops, the table's order and the pooled summary,
+  `lib/priceActionRun.ts`; its conditions' vocabulary the pure `lib/studyConditions.ts`, which `lib/eventSources`
+  re-exports). Each page calls the module its code moved into. Tests:
   `page-runs` (the real engine) and `mcp.test.ts`.
 - **An optimizer's forward returns** (`client/src/lib/forwardReturns.ts`, `computeForwardProfile`) are read on the
   name's daily bars, also for weekly and monthly signals. On "Relative to peers" the return to a horizon's end is
