@@ -111,7 +111,7 @@
     {"what": "Premium or discount to peers, and whether it is unusual for the name (the verdict)", "is": "tool", "tools": ["relative_value"]},
     {"what": "The verdict's track record", "is": "todo", "step": "B6"},
     {"what": "Attribution: a price move split into multiple and earnings", "is": "todo", "step": "B6"},
-    {"what": "Bull and bear: your own target multiples, and the prices they give", "is": "todo", "step": "B6"}
+    {"what": "Bull and bear: your own target multiples, and the prices they give", "is": "tool", "tools": ["run_page", "page_runs"]}
   ] },
   { "group": "Valuation", "page": "Valuation Screener", "at": ["/valuation-screener", "/pd-screener", "/attribution-screener"], "does": [
     {"research": "valscreen"},

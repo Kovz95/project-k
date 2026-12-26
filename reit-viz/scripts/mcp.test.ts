@@ -3240,6 +3240,42 @@ test("val_rerate: Re-rate and Residence's table through a try, the page's settin
   await c.close();
 });
 
+test("bull_bear: the Workbench's Bull / Bear through a try, the page's settings, its refusals", async () => {
+  const { tokens } = await connect(await login());
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "run_page", arguments: pageArgs("bull_bear", args) }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 300, data: { view: "all names", rows: [] } };
+  const out = (await call({})).data;
+  assert.deepEqual(site.tryPosts[0], { screenId: "research-bull-bear", fresh: false, spec: {
+    period: "FY1", band: "20/80", horizon: "12M", lookback: "10Y", peers: "subindustry", rateMove: "hist", widenBear: 1.5, anchors: false, sort: "rr", top: 100,
+  } }, "the page's defaults");
+  assert.equal(out.view, "all names");
+  await call({ ticker: "aaa", period: "FY2", band: "10/90", horizon: "6M", lookback: "Max", peers: "sector", rate_move: 100, widen_bear: 1, anchors: true, sort: "m0", dir: "asc", top: 5 });
+  assert.deepEqual((site.tryPosts[1] as { spec: unknown }).spec, {
+    period: "FY2", band: "10/90", horizon: "6M", lookback: "Max", peers: "sector", rateMove: 100, widenBear: 1, ticker: "aaa", anchors: true, sort: "m0", dir: "asc", top: 5,
+  }, "the page's settings by name; the run reads the ticker against the workbook");
+  await call({ list: "my office", group: { level: "sector", name: "Office" } });
+  assert.deepEqual((site.tryPosts[2] as { spec: { list: unknown; group: unknown } }).spec.list, { name: "My Office", tickers: ["AAA", "BBB"] });
+  await call({ tickers: ["a1", "b2"] });
+  assert.deepEqual((site.tryPosts[3] as { spec: { tickers: string[] } }).spec.tickers, ["A1", "B2"]);
+  const posts = site.tryPosts.length;
+  assert.match((await call({ ticker: "AAA", list: "my office" })).error!, /one group/);
+  assert.match((await call({ period: "FY3" })).error!, /period/);
+  assert.match((await call({ band: "30/70" })).error!, /band/);
+  assert.match((await call({ horizon: "2Y" })).error!, /horizon/);
+  assert.match((await call({ lookback: "3Y" })).error!, /lookback/);
+  assert.match((await call({ peers: "country" })).error!, /peers/);
+  assert.match((await call({ rate_move: 75 })).error!, /rate_move/);
+  assert.match((await call({ widen_bear: 2 })).error!, /widen_bear/);
+  assert.equal(site.tryPosts.length, posts, "nothing refused reaches the worker");
+  await c.close();
+});
+
 test("page_runs and run_page: one set for the pages outside Research, each run's settings read off its own schema", async () => {
   const { tokens } = await connect(await login());
   const c = new Client({ name: "test", version: "1" });
@@ -3249,7 +3285,7 @@ test("page_runs and run_page: one set for the pages outside Research, each run's
     return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
   };
   const list = (await json("page_runs", {})).data;
-  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups", "setups_screen", "sigma_snapshot", "price_action", "rank_matrix", "rank_matrix_pairs", "ranking", "val_rerate"]);
+  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups", "setups_screen", "sigma_snapshot", "price_action", "rank_matrix", "rank_matrix_pairs", "ranking", "val_rerate", "bull_bear"]);
   assert.deepEqual(list.runs[0], { run: "pair_rank", page: "Pair Rank", at: "/pair-rank", does: PAGE_TOOLS[0].does });
   // A run's settings: their limits, choices and defaults are the schema's, which holds the page's.
   const pr = (await json("page_runs", { run: "PAIR_RANK" })).data;
@@ -3289,6 +3325,13 @@ test("page_runs and run_page: one set for the pages outside Research, each run's
   assert.equal(vr.settings.lookback.type, "one of");
   assert.equal(vr.settings.lookback.default, "5Y", "the page's 1,260 days");
   assert.deepEqual(vr.settings.anchor.choices, ["percent", "critical", "indicator"]);
+  const bb = (await json("page_runs", { run: "bull_bear" })).data;
+  assert.deepEqual(bb.settings.rate_move, { type: "choice", choices: ["hist", 50, 100], default: "hist", what: "the rates anchor's 10-year move: hist = its usual move over the horizon, or ± basis points" }, "the page's 10Y moves");
+  assert.deepEqual(bb.settings.widen_bear.choices, [1, 1.25, 1.5]);
+  assert.equal(bb.settings.widen_bear.default, 1.5, "the page's ×1.5");
+  assert.deepEqual(bb.settings.band, { type: "choice", choices: ["10/90", "20/80", "25/75"], default: "20/80", what: "each anchor's bear and bull percentiles" });
+  assert.deepEqual(bb.settings.horizon.choices, ["3M", "6M", "12M"]);
+  assert.equal(bb.settings.horizon.default, "12M");
   assert.match((await json("page_runs", { run: "nope" })).error!, /no run "nope": one of pair_rank, pair_rank_validate, .*analogs/);
   // run_page refuses what a run doesn't take, naming the run's own settings, before anything reaches the worker.
   site.tryPosts.length = 0;

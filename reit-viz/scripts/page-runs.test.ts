@@ -37,6 +37,8 @@ const spy = walk(0.0004);
 const SUBSECTOR: Record<string, string> = { UP1: "Office", DN1: "Office", MID: "Office", UP2: "Retail", DN2: "Retail", FLAT: "Alone", SHORT: "Office" };
 const pfo: Record<string, number[]> = Object.fromEntries(Object.entries(series).map(([t, c]) => [t, c.map((v, i) => 10 + v / 50 + Math.sin(i / 40))]));
 const asked: string[] = [];
+/** Bull / Bear: your P/FFO for one name and basis (the page's server pref). */
+const BB_TARGETS: Record<string, number> = { "UP1|FY1": 15 };
 /** Ranking's metrics, the ones the workbook holds (each name's `metrics`): a stored yield is a decimal. */
 const RANK_SERIES: Record<string, (t: string) => number[]> = {
   "P/FFO FY2": (t) => series[t].map((v, i) => 12 + v / 40 + Math.cos(i / 30 + t.charCodeAt(1))),
@@ -86,6 +88,7 @@ g.fetch = async (u: any, init?: RequestInit) => {
   }
   if (p === "/api/ranking-templates") return json(SAVED_RANKINGS);
   if (/^\/api\/prefs\/reit-viz:pair-rank:snapshots(@\w+)?$/.test(decodeURIComponent(p))) return init?.method === "POST" ? json({ ok: true }) : json({ value: pairSnaps }); // mode-scoped
+  if (/^\/api\/prefs\/reit-viz:bullbear:targets(@\w+)?$/.test(decodeURIComponent(p))) return json({ value: BB_TARGETS }); // mode-scoped
   if (p.startsWith("/api/prefs") || p.startsWith("/api/kv")) return json({ value: null });
   // One macro series, for Analogs' regime split and its macro conditions.
   if (p === "/data/macro/catalog.json") return json([{ id: "DGS10", label: "10-Year Treasury", category: "Rates", unit: "%", freq: "daily" }]);
@@ -126,7 +129,9 @@ g.fetch = async (u: any, init?: RequestInit) => {
     const c = series[t];
     // Re-rate's metrics too (a name's slim record: every metric it holds).
     const rerate = Object.fromEntries(Object.entries(RANK_SERIES).map(([m, f]) => [m, f(t)]));
-    return json({ dates: axis.slice(-c.length), metrics: { close: c, Close: c, Open: c, High: c.map((v) => v * 1.01), Low: c.map((v) => v * 0.99), Volume: c.map(() => 1e6), "P/FFO (FY1)": pfo[t].slice(-c.length), ...rerate } });
+    // Bull / Bear's FFO estimates: FY1 = close ÷ P/FFO (FY1), FY2 a few % above it.
+    const ffo1 = c.map((v, i) => v / pfo[t].slice(-c.length)[i]), ffo2 = ffo1.map((v, i) => v * (1.04 + 0.02 * Math.sin(i / 70 + t.charCodeAt(0))));
+    return json({ dates: axis.slice(-c.length), metrics: { close: c, Close: c, Open: c, High: c.map((v) => v * 1.01), Low: c.map((v) => v * 0.99), Volume: c.map(() => 1e6), "P/FFO (FY1)": pfo[t].slice(-c.length), ...rerate, "FFO FY1": ffo1, "FFO FY2": ffo2 } });
   }
   return json({ error: "not stubbed" }, 404);
 };
@@ -1101,4 +1106,127 @@ test("research-val-rerate: pairs as ratios, on the price or a metric, and the pa
   await refused({ group: { level: "sector", name: "Nope" } }, /no workbook name has sector "Nope"/);
   await refused({ tickers: ["NOPE"] }, /none of the names asked is a workbook name/);
   await refused({ move: -100 }, /move is a % above/);
+});
+
+// ── Bull / Bear (the Valuation Workbench's lens) ──
+const bbAll = async () => (await (await import("@/lib/fetchWorkbookTickers")).fetchWorkbookTickers()).map((t) => ({
+  ticker: t.ticker, name: t.name, subindustry: t.subindustry, industry: t.industry, industryGroup: t.industryGroup, sector: t.sector,
+}));
+const six6 = (v: number) => (Number.isFinite(v) ? +v.toPrecision(6) : null);
+/** The One name view as the lens computes it: the subject first, then its peer pool, one context, one row. */
+const bbOneName = async (subject: string, ui: import("@/lib/bullBearDefaults").BBUiSettings) => {
+  const [D, M, U] = await Promise.all([import("@/lib/bullBearData"), import("@/lib/bullBearMultiple"), import("@/lib/bullBearUi")]);
+  const all = await bbAll();
+  const [me, rates] = await Promise.all([D.loadBullBearInput(subject, ui.period), D.loadTenYear()]);
+  assert.ok(me, `${subject} has an input`);
+  const pool = U.peerPool([subject], all, ui.peerLevel).filter((t) => t !== subject);
+  const { inputs: peers } = await D.loadBullBearInputs(pool, ui.period);
+  return M.bullBearAt(M.buildContext([me!, ...peers], all, rates, U.settingsFrom(ui), [subject]), subject)!;
+};
+const sameBbRow = (got: any, r: import("@/lib/bullBearMultiple").BBRow, what: string) => {
+  for (const k of ["close", "est", "m0", "pct", "bear", "mid", "bull", "down", "toMid", "up", "bearPrice", "bullPrice"] as const) assert.equal(got[k], six6(r[k]), `${what} ${k}`);
+  assert.equal(got.anchors_used, r.nOk, `${what} anchors used`);
+  assert.equal(got.anchors_disagree, r.disagree, `${what} disagree`);
+  assert.deepEqual(got.peers, { n: r.peers.length, level: r.peerLevel }, `${what} peers`);
+};
+
+test("research-bull-bear: the All names table on the page's own run, its defaults, your multiple, and the page reads the same modules", async () => {
+  const R = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-bull-bear"] as typeof run;
+  const [BD, BT, BR, BU] = await Promise.all([import("@/lib/bullBearDefaults"), import("@/lib/bullBearTable"), import("@/components/valuation/bullBearUniverse"), import("@/lib/bullBearUi")]);
+  writes.length = 0;
+  const out = await R({});
+  assert.equal(out.view, "all names");
+  assert.deepEqual(out.settings, { period: "P/FFO FY1", band: "20/80", horizon: "12M", lookback: "10Y", peers: "subindustry", rate_move: "Hist", widen_bear: "×1.5" }, "the page's defaults");
+  const all = await bbAll();
+  const res = (await BR.runBullBearUniverse({ subjects: all.map((t) => t.ticker), all, ui: BD.DEFAULT_UI }))!;
+  assert.ok(res.rows.length >= 5, "the walks have bull and bear rows");
+  assert.equal(out.names, all.length);
+  assert.equal(out.rows_with_reading, res.rows.length);
+  const sorted = BT.bbSortRows(BT.bbAllRows(res.rows, new Map(all.map((t) => [t.ticker, t])), { "UP1|FY1": 15 }, "FY1"), BT.columns("FY1"), { key: "rr", dir: -1 });
+  assert.deepEqual(out.rows.map((r: { ticker: string }) => r.ticker), sorted.map((x) => x.t), "the page's order: best R/R first");
+  for (const [i, x] of sorted.entries()) {
+    sameBbRow(out.rows[i], x.r, x.t);
+    assert.equal(out.rows[i].midPrice, six6(x.midPrice), `${x.t} mid price`);
+    assert.equal(out.rows[i].rr, Number.isFinite(x.r.down) && x.r.down >= 0 ? "all ↑" : six6(x.r.skew), `${x.t} R/R`);
+    // The lens's rule: shown when widening moved a bear there is.
+    assert.equal(out.rows[i].bear_before_widening, Number.isFinite(x.r.bearRaw) && x.r.bearRaw !== x.r.bear ? six6(x.r.bearRaw) : undefined, `${x.t} the bear before widening`);
+    assert.equal(out.rows[i].anchors, undefined, "anchors only when asked");
+  }
+  const c = BT.bbCounts(res.rows);
+  assert.deepEqual(out.summary, { rr_at_least_1_5: c.up, rr_at_most_0_67: c.down, anchors_disagree: c.dis, median_rr: six6(c.med) });
+  const up1 = out.rows.find((r: { ticker: string }) => r.ticker === "UP1"), r1 = res.rows.find((r) => r.ticker === "UP1")!;
+  assert.deepEqual(up1.yours, { multiple: 15, price: six6(15 * r1.est), move_pct: six6(BU.move(r1.m0, 15)),
+    where: 15 < r1.bear ? "below the bear case" : 15 > r1.bull ? "above the bull case" : "inside the blended range" }, "your multiple, from the page's pref");
+  assert.equal(out.your_multiples, 1);
+  assert.ok(out.columns.rr.startsWith("R/R (up ÷ down). ") && out.columns.rr.includes("Did not predict 12-month returns"), "the page's own words, its warning too");
+  assert.ok(out.columns.bearPrice.startsWith("Implied price ($): Bear. "));
+  assert.deepEqual(out.sort, { by: "rr", dir: "desc" });
+  assert.deepEqual(writes, [], "a read: no pref posted back");
+  // The page reads these modules.
+  const allNames = fs.readFileSync("client/src/components/valuation/BullBearAllNames.tsx", "utf8");
+  for (const f of ["bbAllRows(", "bbSortRows(", "bbCounts(", "columns(period)", '"@/lib/bullBearTable"']) assert.ok(allNames.includes(f), `All names reads ${f}`);
+  const controls = fs.readFileSync("client/src/components/valuation/bullBearControls.tsx", "utf8");
+  for (const f of ['from "@/lib/bullBearDefaults"', 'from "@/lib/bullBearUi"']) assert.ok(controls.includes(f), `the controls re-export ${f}`);
+  assert.ok(!/export (const|function) (DEFAULT_UI|settingsFrom|peerPool|readUiSettings)\b/.test(controls), "no second copy in the controls");
+  assert.ok(fs.readFileSync("client/src/lib/bullBearData.ts", "utf8").includes('from "./bullBearDefaults"'), "the periods are the defaults module's");
+});
+
+test("research-bull-bear: one name is the One name view (its four anchors), on the page's defaults and on other settings", async () => {
+  const R = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-bull-bear"] as typeof run;
+  const [BD, BM, BU] = await Promise.all([import("@/lib/bullBearDefaults"), import("@/lib/bullBearMultiple"), import("@/lib/bullBearUi")]);
+  const out = await R({ ticker: "up1" });
+  assert.equal(out.view, "one name");
+  assert.equal(out.rows.length, 1);
+  const row = await bbOneName("UP1", BD.DEFAULT_UI);
+  sameBbRow(out.rows[0], row, "UP1");
+  assert.deepEqual(out.rows[0].anchors.map((a: { anchor: string }) => a.anchor), BM.ANCHOR_KEYS.map((k) => BM.ANCHOR_LABELS[k]));
+  for (const [i, k] of BM.ANCHOR_KEYS.entries()) {
+    const a = row.anchors[k], got = out.rows[0].anchors[i];
+    assert.deepEqual(got, { anchor: BM.ANCHOR_LABELS[k], used: a.ok, bear: six6(a.bear), mid: six6(a.mid), bull: six6(a.bull), bear_price: six6(a.bear * row.est), bull_price: six6(a.bull * row.est),
+      down_pct: six6(BU.move(row.m0, a.bear)), up_pct: six6(BU.move(row.m0, a.bull)), your_percentile: six6(BU.quantileOf(a.samples, 15)), n: a.n || null, note: a.note }, `UP1 ${k}`);
+  }
+  assert.ok(row.anchors.own.ok && row.anchors.rates.ok, "own history and rates read on four years");
+  // Other settings: FY2, the 10/90 band, 6M, 5Y, sector peers, a 50bp rate move, no widening.
+  const ui = { period: "FY2" as const, band: 10, horizon: 126, lookback: 1260, peerLevel: "sector" as const, shock: 50, bearWiden: 1 };
+  const o2 = await R({ ticker: "DN1", period: "FY2", band: "10/90", horizon: "6M", lookback: "5Y", peers: "sector", rateMove: 50, widenBear: 1 });
+  assert.deepEqual(o2.settings, { period: "P/FFO FY2", band: "10/90", horizon: "6M", lookback: "5Y", peers: "sector", rate_move: "±50bp", widen_bear: "Off" });
+  const r2 = await bbOneName("DN1", ui);
+  sameBbRow(o2.rows[0], r2, "DN1 FY2");
+  assert.equal(r2.bear, r2.bearRaw, "no widening");
+  assert.equal(o2.rows[0].bear_before_widening, undefined);
+  assert.equal(o2.rows[0].yours, undefined, "no multiple of yours on DN1");
+  assert.notEqual(o2.rows[0].bear, out.rows[0].bear);
+});
+
+test("research-bull-bear: names, a list, a group, a sort, anchors on many names, and the page's refusals", async () => {
+  const R = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-bull-bear"] as typeof run;
+  const byTicker = await R({ sort: "ticker", top: 2 });
+  assert.deepEqual(byTicker.sort, { by: "ticker", dir: "asc" }, "a text column sorts A to Z first, as the page's does");
+  assert.equal(byTicker.rows.length, 2);
+  assert.equal(byTicker.more, byTicker.rows_with_reading - 2);
+  assert.ok(byTicker.rows[0].ticker < byTicker.rows[1].ticker);
+  const asked = await R({ tickers: ["UP1", "DN1", "NOPE"], sort: "m0", dir: "asc", anchors: true });
+  assert.equal(asked.names, 2);
+  assert.deepEqual(asked.not_in_workbook, ["NOPE"]);
+  assert.ok(asked.rows[0].m0 <= asked.rows[1].m0);
+  assert.equal(asked.rows[0].anchors.length, 4);
+  const list = await R({ list: { name: "Scratch", tickers: ["UP1", "MID", "DN1"] } });
+  assert.equal(list.names, 3);
+  const group = await R({ group: { level: "subsector", name: "retail" } });
+  assert.deepEqual(group.rows.map((r: { ticker: string }) => r.ticker).sort(), ["DN2", "UP2"]);
+  const ltm = await R({ period: "LTM" });
+  assert.equal(ltm.rows_with_reading, 0);
+  assert.equal(ltm.no_positive_pffo.length, ltm.names, "no P/FFO LTM in the fake");
+  const refused = (spec: Record<string, unknown>, re: RegExp) => assert.rejects(R(spec), re);
+  await refused({ ticker: "UP1", period: "LTM" }, /UP1 has no positive P\/FFO LTM history/);
+  await refused({ ticker: "UP1", tickers: ["DN1"] }, /not both/);
+  await refused({ ticker: "UP1/DN1" }, /works on single names/);
+  await refused({ ticker: "NOPE" }, /NOPE is not a workbook name/);
+  await refused({ band: "30/70" }, /band is 10\/90, 20\/80, 25\/75/);
+  await refused({ horizon: "2Y" }, /horizon is 3M, 6M, 12M/);
+  await refused({ rateMove: 75 }, /rate_move is Hist/);
+  await refused({ sort: "range" }, /sort is one of ticker/);
+  await refused({ dir: "up" }, /dir is asc or desc/);
+  await refused({ group: { level: "nope", name: "x" } }, /group.level is/);
+  await refused({ tickers: ["NOPE"] }, /none of the names asked is a workbook name/);
 });

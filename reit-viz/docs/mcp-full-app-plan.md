@@ -249,6 +249,18 @@ the two; Similar Setups and the Setups Screener, one search on two pages, in one
    `valuationRerate` re-export them), and `computeReturns` out of a component into `lib/valuationContext.ts` (run
    against the old code on 108 runs, 99,144 cells and 16,128 sorts: the same each time). Not in it: the distribution
    views (small multiples, overlay, box, peers now), the grouping, the column filters and the CSV.
+10. **The Valuation Workbench's Bull / Bear** (run `bull_bear`, built 2026-12-26). `research-bull-bear` is the lens's
+   All names table: for each name a bear, mid and bull P/FFO from its four anchors (own history, peers, the growth its
+   peers are paid for, the 10-year rate), their blend, the prices they give with the estimate held flat, the moves to
+   them, R/R and the anchors' spread, in the table's order and with its counts; one `ticker` is the One name view, the
+   name's row with its four anchors. Your own multiple for a name (the page's pref) is read, never written, and shown
+   with its price and where it sits. The run is the All names view's own (`bullBearUniverse`, which with no Web Worker
+   in the thread takes its own inline path); the table's columns, rows, order and counts moved out of
+   `BullBearAllNames.tsx` into `client/src/lib/bullBearTable.ts`, the controls' settings and lists into the pure
+   `lib/bullBearDefaults.ts` and its formatters, settings mapping and peer pool into `lib/bullBearUi.ts`, each as it
+   stood (run against the old code on 180 tables, 7,560 sorts, 240 peer pools and the settings reads: the same each
+   time; the One name view's own path gives the same row). Not in it: the charts (range by anchor, the history, the
+   distribution), saving a multiple of yours, the CSV and the Valuation Screener's tab (a Research hub page).
 
 ### C. Read what is still unread
 
@@ -305,7 +317,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 236: 87 covered, 68 partly, 67 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 236: 88 covered, 68 partly, 66 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
 | Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
 | Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
@@ -412,7 +424,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Valuation Workbench** `/valuation-workbench` `/premium-discount` `/attribution` | Premium or discount to peers, and whether it is unusual for the name (the verdict) | ✅ `relative_value` |
 |  | The verdict's track record | ☐ B6 |
 |  | Attribution: a price move split into multiple and earnings | ☐ B6 |
-|  | Bull and bear: your own target multiples, and the prices they give | ☐ B6 |
+|  | Bull and bear: your own target multiples, and the prices they give | ✅ `run_page`, `page_runs` |
 | **Valuation Screener** `/valuation-screener` `/pd-screener` `/attribution-screener` | Evaluate | ☐ B3 |
 |  | Screen | ◐ `run_screen`; the rest: B4 |
 |  | Its nightly screen (`pd-screener`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
