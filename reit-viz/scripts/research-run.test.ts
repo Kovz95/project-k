@@ -46,7 +46,10 @@ g.fetch = async (u: any) => {
   const t = /^\/api\/ticker\/([A-Z0-9]+)$/.exec(p)?.[1];
   if (t && series[t]) {
     const c = series[t];
-    return json({ dates: axis.slice(-c.length), metrics: { close: c, Close: c, Open: c, High: c.map((v) => v * 1.01), Low: c.map((v) => v * 0.99), Volume: c.map((v, k) => (t === "NOVOL" ? 0 : Math.round(1e6 * (1 + 0.6 * Math.sin(k / 9) + 0.3 * Math.sin(v))))) } });
+    return json({ dates: axis.slice(-c.length), metrics: { close: c, Close: c, Open: c, High: c.map((v) => v * 1.01), Low: c.map((v) => v * 0.99),
+      // A multiple, a yield and an estimate, for the pages that read a metric.
+      "P/FFO LTM": c.map((v, k) => 14 + Math.sin(k / 55) * 4 + (v % 7) / 5), "Dividend Yield": c.map((v, k) => 0.04 + Math.sin(k / 70) * 0.012 + (v % 5) / 900), "FFO FY2": c.map((v, k) => 5 + Math.sin(k / 45) * 0.8 + (v % 3) / 40),
+      Volume: c.map((v, k) => (t === "NOVOL" ? 0 : Math.round(1e6 * (1 + 0.6 * Math.sin(k / 9) + 0.3 * Math.sin(v))))) } });
   }
   return json({ error: "not stubbed" }, 404);
 };
@@ -631,4 +634,201 @@ test("research-dual-ma: the page's grid search for each name, its best by Sharpe
   assert.ok((await one({ settings: { frequency: "monthly" } })).bars > 150);
   assert.equal((await one({ settings: { frequency: "monthly" } }, "NEW")).none, true, "under 24 monthly bars");
   await assert.rejects(() => runD({ ...dualSpec({ gridSize: "huge" }), list, top: 1 }), /no Dual MA grid "huge"/);
+});
+
+// ── HARSI (server/alerts/research.ts "research-harsi"; lib/harsiSweep runHarsiSweep, moved out of the page's worker) ──
+import { GRID_PRESETS as HARSI_GRIDS, GRID_SIZES as HARSI_SIZES, HARSI_DEFAULTS as HD, SIGNAL_KINDS as HARSI_KINDS, countCombos as harsiCombos, harsiResample } from "@/lib/harsiDefaults";
+
+const harsiSpec = (over: { settings?: Record<string, unknown>; params?: Record<string, unknown>; gridSize?: string } = {}) => ({
+  settings: { runMode: "basket", frequency: HD.frequency as string, resampleMode: harsiResample(HD.frequency), pairTickerA: "", pairTickerB: "", ...over.settings },
+  params: { kind: HD.signalKind, rsiSmoothed: HD.rsiSmoothed, candleSmoothing: HD.candleSmoothing, stochFit: HD.stochFit, targetReturn: HD.targetReturn, returnMode: HD.returnMode, bandMin: HD.bandMin, bandMax: HD.bandMax, minHold: HD.minHold, ...over.params },
+  gridSize: over.gridSize ?? HD.gridSize,
+});
+
+test("the HARSI page and its worker read the sweep, the grids and the settings from the modules a run elsewhere reads", () => {
+  const page = fs.readFileSync("client/src/pages/HarsiOptimizer.tsx", "utf8");
+  const worker = fs.readFileSync("client/src/workers/harsiOptimizer.worker.ts", "utf8");
+  assert.match(worker, /const result = runHarsiSweep\(msg, \(configsDone, configsTotal\) => \(self as any\)\.postMessage\(\{ type: "progress", id: msg\.id, configsDone, configsTotal \}\)\);/);
+  for (const gone of ["harsiCompute", "computeForwardProfile", "function run(", "detectRsiThresholdSignals"]) assert.ok(!worker.includes(gone), `the worker keeps no kernel of its own: ${gone}`);
+  for (const gone of ["const GRID_PRESETS", "function countCombos", "const SIGNAL_KINDS", "const GRID_SIZES ="]) assert.ok(!page.includes(gone), gone);
+  for (const from of ["useState(HARSI_DEFAULTS.signalKind)", "useState(HARSI_DEFAULTS.gridSize)", "useState(HARSI_DEFAULTS.rsiSmoothed)", "useState(HARSI_DEFAULTS.candleSmoothing)", "useState(HARSI_DEFAULTS.stochFit)", "useState(HARSI_DEFAULTS.minHold)", "useState(HARSI_DEFAULTS.datePreset)", 'useFrequency("harsi", HARSI_DEFAULTS.frequency', "harsiResample(frequency)", "grid: screen?.grid ?? GRID_PRESETS[gridSize],"]) assert.ok(page.includes(from), from);
+  assert.match(page, /const data: any = await loadHarsiItemData\(ticker, \{/);
+  assert.deepEqual([[...HARSI_KINDS], [...HARSI_SIZES], Object.keys(HARSI_GRIDS), HD.signalKind, HD.gridSize], [["rsi_threshold", "stoch_kd_cross", "ha_flip", "composite"], ["quick", "standard", "deep"], ["quick", "standard", "deep"], "rsi_threshold", "deep"]);
+  assert.deepEqual([harsiCombos(HARSI_GRIDS.deep, "rsi_threshold"), harsiCombos(HARSI_GRIDS.deep, "ha_flip"), harsiCombos(HARSI_GRIDS.deep, "stoch_kd_cross"), harsiCombos(HARSI_GRIDS.deep, "composite")], [448, 210, 12096, 36288]);
+});
+
+test("research-harsi: the worker's kernel for each name, its grid, both sides, and the RSI and Stochastic today", async () => {
+  const runH = (await import("../server/alerts/research")).RESEARCH["research-harsi"] as (spec: any) => Promise<any>;
+  const [hEng, hSw, ds, pv] = await Promise.all([import("@/lib/harsiEngine"), import("@/lib/harsiSweep"), import("@/lib/dataService"), import("@/lib/priceVariant")]);
+  const list = [{ ticker: "AAA", name: "Alpha" }, { ticker: "NEW", name: "Newly listed" }, { ticker: "GONE", name: "No prices" }, { ticker: "BBB", name: "Beta" }];
+  const out = await runH({ ...harsiSpec(), list, datePreset: "10y", top: 2 });
+  assert.deepEqual([out.asked, out.rows.map((r: any) => [r.ticker, !!r.none])], [4, [["AAA", false], ["NEW", true], ["GONE", true], ["BBB", false]]]);
+  const a = out.rows[0];
+  assert.equal(a.swept, harsiCombos(HARSI_GRIDS.deep, "rsi_threshold"), "the deep grid, every configuration");
+  assert.ok(a.bars > 2590 && a.bars < 2625 && a.to === axis.at(-1), `ten years of daily bars (${a.bars})`);
+  assert.ok(a.configs.length === 2 && a.configs[0].score >= a.configs[1].score && a.configs[0].score === a.bestScore && a.now.config === a.configs[0].label);
+  for (const c of a.configs) {
+    assert.match(c.label, /^CL\d+ RSI\d+ OB\d+\/OS-\d+$/);
+    assert.deepEqual(c.sides.map((x: any) => [x.side, x.direction, x.label]), [["buy", "buy", "Buy Signal"], ["sell", "sell", "Sell Signal"]]);
+    for (const x of c.sides) assert.ok(x.summary.count === x.signals && x.profiles === undefined);
+  }
+  // "Now" is the kernel's own, on the data the page's loader gives: the same call, read directly.
+  const data = (await hEng.loadHarsiItemData({ ticker: "AAA" } as any, { ...harsiSpec().settings, dateRange: createDateRangeFromPreset("10y"), variant: pv.priceVariantOf({ kind: "close", series: "close" }) } as any, { dates: await ds.getDates(), combinedBasket: null }))!;
+  const direct: any = hSw.runHarsiSweep({ type: "run", ticker: "AAA", name: "Alpha", closes: data.closes, highs: data.highs, lows: data.lows, params: { ...harsiSpec().params, grid: HARSI_GRIDS.deep } });
+  assert.deepEqual(a.now, { config: [...direct.configs].sort((x: any, y: any) => y.bestScore - x.bestScore)[0].configLabel, signal: direct.currentSignal, rsi: direct.currentRsi, k: direct.currentStochK, d: direct.currentStochD, haClose: direct.currentHaClose });
+  assert.ok(a.now.rsi >= -50 && a.now.rsi <= 50, "the RSI is centred on 0");
+  assert.ok(JSON.stringify(out).length < 12_000);
+  // Every signal sweeps its own grid (the quick one, and the two light ones on the deep one too); the best is first.
+  const one = async (over: Parameters<typeof harsiSpec>[0], preset = "10y") => (await runH({ ...harsiSpec(over), list: list.slice(0, 1), datePreset: preset, top: 500 })).rows[0];
+  const count = (r: any) => r.configs.reduce((n: number, c: any) => n + c.sides.reduce((m: number, x: any) => m + x.signals, 0), 0);
+  for (const kind of HARSI_KINDS) {
+    const r = await one({ params: { kind }, gridSize: "quick" });
+    assert.equal(r.swept, harsiCombos(HARSI_GRIDS.quick, kind), `${kind} on quick`);
+    assert.equal(r.now.config, r.configs[0].label, `${kind}: read on the best configuration`);
+  }
+  assert.equal((await one({ params: { kind: "ha_flip" } })).swept, 210);
+  assert.equal((await one({ params: { kind: "ha_flip" }, gridSize: "quick" })).now.signal.match(/^(Green|Red|Flat)$/)?.length, 2, "a flip run reads the candle's colour");
+  const base = await one({ gridSize: "standard" });
+  const wk = await one({ gridSize: "standard", settings: { frequency: "weekly", resampleMode: "weekly" } });
+  assert.ok(wk.bars > 500 && wk.bars < 530 && count(wk) < count(base), `weekly bars (${wk.bars}), fewer signals`);
+  assert.ok(count(await one({ gridSize: "standard", params: { minHold: 30 } })) < count(base), "a minimum hold skips signals inside it");
+  assert.ok((await one({ gridSize: "quick" }, "all")).bars > base.bars);
+  await assert.rejects(() => runH({ ...harsiSpec({ gridSize: "huge" }), list, datePreset: "10y", top: 1 }), /no HARSI grid "huge"/);
+});
+
+// ── Z-Score (server/alerts/research.ts "research-zscore"; lib/zscoreEngine runZscoreItem, moved out of the page) ──
+import { ZSCORE_DEFAULTS as ZD, Z_SIGNAL_TYPES, Z_TRANSFORMS, zFreqKey } from "@/lib/zscoreDefaults";
+import { CANDIDATE_WINDOWS, CANDIDATE_D, standardizedSignal } from "@/lib/zscoreSweep";
+import { DATE_PRESETS as Z_PRESETS, DEFAULT_PRESET as Z_PRESET } from "@/lib/zscoreEngine";
+
+const zSettings = (over: Record<string, unknown> = {}) => ({
+  mode: "basket", pairTickerA: "", pairTickerB: "", selectedMetric: ZD.selectedMetric, freqKey: zFreqKey(ZD.frequency), frequency: ZD.frequency as string,
+  buyThreshold: ZD.buyThreshold, sellThreshold: ZD.sellThreshold, targetReturn: ZD.targetReturn, band: null, signalType: ZD.signalType as string, transform: ZD.transform as string, ...over,
+});
+
+test("the Z-Score page reads its settings and its per-name run from the modules a run elsewhere reads", () => {
+  const page = fs.readFileSync("client/src/pages/ZScoreOptimizer.tsx", "utf8");
+  assert.match(page, /const row = await runZscoreItem\(tickerList\[si\], runSettings, \{/, "the page's Optimize run is the module's");
+  assert.match(page, /sweep: \(payload\) => sweepPool\.run<WindowResult\[\]>\(\{ type: "run", payload \}, \(\) => runZscoreSweep\(payload\)\)/);
+  const optimize = page.slice(page.indexOf("const runOptimizer = useCallback"), page.indexOf("useOptimizerRunAll(runOptimizer)"));
+  for (const gone of ["getTickerSlim(", "priceOnlyZSeries(", "getYahooPairsRatio(", "resampleWeekly(", "const payload: ZscoreSweepPayload", "metricSign("]) assert.ok(!optimize.includes(gone), gone);
+  for (const from of ["useState(ZSCORE_DEFAULTS.selectedMetric)", "useState<TransformKind>(ZSCORE_DEFAULTS.transform)", "useState(ZSCORE_DEFAULTS.buyThreshold)", "useState(ZSCORE_DEFAULTS.sellThreshold)", "(ZSCORE_DEFAULTS.signalType)", "useState(ZSCORE_DEFAULTS.targetReturn)", "useState(ZSCORE_DEFAULTS.datePreset)", "createDateRangeFromPreset(ZSCORE_DEFAULTS.datePreset)", 'useFrequency("zs", ZSCORE_DEFAULTS.frequency', "zFreqKey(frequency)"]) assert.ok(page.includes(from), from);
+  // The transforms are the page's menu, and the opening preset one of the page's own.
+  assert.equal(ZD.datePreset, Z_PRESET, "the opening preset is the engine's own (the defaults module can't import it: types only)");
+  const menu = [...page.slice(page.indexOf('<option value="none">None (Z-Score)</option>') - 200).matchAll(/<option value="([a-z]+)">/g)].map((m) => m[1]);
+  for (const t of Z_TRANSFORMS) assert.ok(menu.includes(t), `the page offers ${t}`);
+  assert.deepEqual([[...Z_SIGNAL_TYPES], ZD.datePreset, Z_PRESETS.some((x) => x.value === ZD.datePreset), ZD.selectedMetric, ZD.buyThreshold, ZD.sellThreshold], [["breakout", "reversion", "both"], Z_PRESET, true, "P/FFO LTM", -2, 2]);
+});
+
+test("research-zscore: every window for each name, its buy and sell crossings, and the page's best window first", async () => {
+  const runZ = (await import("../server/alerts/research")).RESEARCH["research-zscore"] as (spec: any) => Promise<any>;
+  const list = [{ ticker: "AAA", name: "Alpha" }, { ticker: "NEW", name: "Newly listed" }, { ticker: "GONE", name: "No prices" }, { ticker: "BBB", name: "Beta" }];
+  const out = await runZ({ list, settings: zSettings(), datePreset: "10y", top: 20 });
+  assert.deepEqual([out.asked, out.rows.map((r: any) => [r.ticker, !!r.none])], [4, [["AAA", false], ["NEW", true], ["GONE", true], ["BBB", false]]]);
+  const a = out.rows[0];
+  assert.deepEqual([a.swept, a.configs.map((w: any) => w.window).sort((x: number, y: number) => x - y)], [CANDIDATE_WINDOWS.length, [...CANDIDATE_WINDOWS]], "every window fits ten years of bars");
+  assert.ok(a.bars > 2590 && a.bars < 2625 && a.to === axis.at(-1));
+  assert.deepEqual([a.configs[0].window, a.configs[0].score], [a.bestWindow, a.bestScore], "the page's best window leads");
+  for (let k = 1; k < a.configs.length; k++) assert.ok(a.configs[k - 1].score >= a.configs[k].score);
+  for (const w of a.configs) {
+    assert.deepEqual(w.sides.map((x: any) => [x.side, x.direction, x.label]), [["buy_breakout", "buy", "Buy (breakout)"], ["sell_breakout", "sell", "Sell (breakout)"]]);
+    for (const x of w.sides) assert.ok(x.summary.count === x.signals && x.profiles === undefined);
+    assert.equal(w.d, undefined, "no frac-diff order without that transform");
+  }
+  // A window's buys are the bars its z-score fell through the buy level: counted here from the metric itself.
+  const metric = series.AAA.map((v, k) => 14 + Math.sin(k / 55) * 4 + (v % 7) / 5).slice(-a.bars);
+  for (const w of a.configs.slice(0, 3)) {
+    const zs = standardizedSignal(metric, w.window, "none", 0.4);
+    let buys = 0, sells = 0;
+    for (let i = 1; i < zs.length; i++) { const p = zs[i - 1], z = zs[i]; if (p == null || z == null) continue; if (p >= ZD.buyThreshold && z < ZD.buyThreshold) buys++; if (p <= ZD.sellThreshold && z > ZD.sellThreshold) sells++; }
+    assert.deepEqual(w.sides.map((x: any) => x.signals), [buys, sells], `window ${w.window}`);
+  }
+  assert.ok(JSON.stringify(out).length < 40_000);
+  // What was asked changes the run.
+  const one = async (over: Record<string, unknown>, preset = "10y", ticker = "AAA") => (await runZ({ list: [{ ticker, name: ticker }], settings: zSettings(over), datePreset: preset, top: 20 })).rows[0];
+  const both = await one({ signalType: "both" });
+  assert.deepEqual(both.configs[0].sides.map((x: any) => [x.side, x.direction]), [["buy_breakout", "buy"], ["sell_breakout", "sell"], ["buy_reversion", "buy"], ["sell_reversion", "sell"]]);
+  const rev = await one({ signalType: "reversion" });
+  assert.deepEqual(rev.configs[0].sides.map((x: any) => x.side), ["buy_reversion", "sell_reversion"]);
+  const byWindow = (r: any) => new Map(r.configs.map((w: any) => [w.window, w]));
+  for (const [win, w] of byWindow(both)) assert.deepEqual([(w as any).sides[2].signals, (w as any).sides[3].signals], (byWindow(rev).get(win) as any).sides.map((x: any) => x.signals), `window ${win}: "both" reads the reversions a reversion run reads`);
+  // A yield is turned over: its cheap side is a high yield, so its signals aren't the multiple's.
+  const yieldRun = await one({ selectedMetric: "Dividend Yield" });
+  assert.ok(yieldRun.swept === CANDIDATE_WINDOWS.length && JSON.stringify(yieldRun.configs) !== JSON.stringify(a.configs));
+  assert.equal((await one({ selectedMetric: "No Such Metric" })).none, true, "a metric the name hasn't is a skipped name");
+  const fd = await one({ transform: "fracdiff" });
+  assert.ok(fd.configs.every((w: any) => CANDIDATE_D.includes(w.d)), "the frac-diff order each window settled on");
+  const wk = await one({ frequency: "weekly", freqKey: "weekly" });
+  assert.ok(wk.swept < CANDIDATE_WINDOWS.length && wk.configs.every((w: any) => w.window <= 0.8 * 530), `weekly bars: the windows that fit (${wk.swept})`);
+  const tight = await one({ buyThreshold: -1, sellThreshold: 1 });
+  const count = (r: any) => r.configs.reduce((n: number, w: any) => n + w.sides.reduce((m: number, x: any) => m + x.signals, 0), 0);
+  assert.ok(count(tight) > count(a), "nearer levels are crossed more often");
+  assert.ok((await one({}, "all")).bars > a.bars, "all = the whole history");
+  // Scores are whole numbers, so windows tie: the page's best is the last of equal scores, and it still leads.
+  let tiedAtTheTop = 0;
+  for (const ticker of ["AAA", "BBB", "T1", "SOLO"]) for (const over of [{}, { signalType: "both" }, { signalType: "reversion" }, { buyThreshold: -1, sellThreshold: 1 }, { targetReturn: 0.5 }, { frequency: "monthly", freqKey: "monthly" }]) {
+    const r = await one(over, "10y", ticker);
+    assert.equal(r.configs[0].window, r.bestWindow, `${ticker} ${JSON.stringify(over)}`);
+    if (r.configs[1] && r.configs[1].score === r.configs[0].score) tiedAtTheTop++;
+  }
+  assert.ok(tiedAtTheTop > 0, "at least one of these runs ties at the top");
+});
+
+// ── Momentum (server/alerts/research.ts "research-momentum"; lib/momentumEngine runMomentumItem, moved out of the page) ──
+import { MOMENTUM_DEFAULTS as MD, MOM_BUY_CATEGORIES, momConfigLabel, momFreqKey } from "@/lib/momentumDefaults";
+import { MOMENTUM_HORIZONS, REVISION_HORIZONS, SIGNAL_CATEGORY_META as MOM_CLASSES } from "@/lib/momentumSweep";
+
+const momSettings = (over: Record<string, unknown> = {}) => ({
+  runMode: "basket", pairTickerA: "", pairTickerB: "", inputSelection: MD.inputSelection, frequency: MD.frequency as string, freqKey: momFreqKey(MD.frequency),
+  selectedRevMetric: MD.selectedRevMetric, rollAdj: MD.rollAdjust, momThreshold: MD.momThreshold, revThreshold: MD.revThreshold,
+  returnMode: MD.returnMode, bandMin: MD.bandMin, bandMax: MD.bandMax, targetReturn: MD.targetReturn, minHold: MD.minHold, ...over,
+});
+
+test("the Momentum page reads its settings and its per-name run from the modules a run elsewhere reads", async () => {
+  const page = fs.readFileSync("client/src/pages/MomentumOptimizer.tsx", "utf8");
+  assert.match(page, /const row = await runMomentumItem\(tickersToRun\[s\], runSettings, \{/, "the page's Optimize run is the module's");
+  assert.match(page, /sweep: \(payload\) => sweepPool\.run<MomentumSweepResult>\(\{ type: "run", payload \}, \(\) => runMomentumSweep\(payload\)\)/);
+  const optimize = page.slice(page.indexOf("const runOptimizer = useCallback"), page.indexOf("useOptimizerRunAll(runOptimizer)"));
+  for (const gone of ["loadRevisionValues(", "signalOntoAxis(", "isPriceOnlyName(", "const payload: MomentumSweepPayload", "fetchWorkbookSeriesForTicker("]) assert.ok(!optimize.includes(gone), gone);
+  for (const from of ["useState(MOMENTUM_DEFAULTS.selectedRevMetric)", "useState(MOMENTUM_DEFAULTS.momThreshold)", "useState(MOMENTUM_DEFAULTS.revThreshold)", "useState(MOMENTUM_DEFAULTS.minHold)", "useState(MOMENTUM_DEFAULTS.targetReturn)", "useState(MOMENTUM_DEFAULTS.datePreset)", 'usePersistedState<any>("momentum-input-selection", MOMENTUM_DEFAULTS.inputSelection)', 'useFrequency("mom", MOMENTUM_DEFAULTS.frequency', "momFreqKey(frequency)", "=> momConfigLabel(c);"]) assert.ok(page.includes(from), from);
+  assert.ok(!page.includes("const MOM_BUY_CATEGORIES"), "the buy classes are the module's");
+  // The app-wide roll switch's own default is the module's (no storage here: its default).
+  assert.equal((await import("@/lib/attribution")).getRollAdjust(), MD.rollAdjust);
+  assert.deepEqual([[...MOM_BUY_CATEGORIES].sort(), Object.keys(MOM_CLASSES).length, MD.selectedRevMetric, MD.momThreshold, MD.revThreshold, MD.minHold], [["momentum_buy", "oversold_quality", "reversal_buy"], 6, "FFO FY2", 0.2, 0.02, 0]);
+});
+
+test("research-momentum: each name's classes by look-back, with and without the estimate, and the class it is in today", async () => {
+  const runM = (await import("../server/alerts/research")).RESEARCH["research-momentum"] as (spec: any) => Promise<any>;
+  const list = [{ ticker: "AAA", name: "Alpha" }, { ticker: "NEW", name: "Newly listed" }, { ticker: "GONE", name: "No prices" }, { ticker: "BBB", name: "Beta" }];
+  const out = await runM({ list, settings: momSettings(), datePreset: "10y", top: 2 });
+  assert.deepEqual([out.asked, out.rows.map((r: any) => [r.ticker, !!r.none])], [4, [["AAA", false], ["NEW", true], ["GONE", true], ["BBB", false]]]);
+  const a = out.rows[0];
+  assert.deepEqual([a.swept, a.revisions], [MOMENTUM_HORIZONS.length * REVISION_HORIZONS.length, true], "every momentum look-back with every revision look-back");
+  assert.ok(a.bars > 2590 && a.bars < 2625 && a.to === axis.at(-1));
+  assert.ok(a.configs.length === 2 && a.configs[0].score >= a.configs[1].score && a.configs[0].score === a.bestScore);
+  assert.deepEqual([a.now.config, MOM_CLASSES[a.configs[0].best].label], [a.configs[0].label, a.bestCategory]);
+  assert.ok(a.now.signal === "None" || Object.values(MOM_CLASSES).some((c) => c.label === a.now.signal), a.now.signal);
+  for (const c of a.configs) {
+    assert.equal(c.label, momConfigLabel(c.config));
+    assert.match(c.label, /^Mom (1M|3M|6M|1Y) × Rev (21|42|63)d \(FFO FY2\)$/);
+    assert.deepEqual(c.sides.map((x: any) => [x.side, x.direction, x.label]), Object.keys(MOM_CLASSES).map((k) => [k, MOM_BUY_CATEGORIES.includes(k) ? "buy" : "sell", MOM_CLASSES[k].label]));
+    for (const x of c.sides) assert.ok(x.summary.count === x.signals && x.profiles === undefined && x.entries === undefined, "counts, no per-signal profiles or entries");
+    assert.ok(c.sides.some((x: any) => x.signals > 0));
+  }
+  assert.ok(JSON.stringify(out).length < 30_000);
+  // Without the estimate: one configuration a momentum look-back, and no class that needs a revision.
+  const one = async (over: Record<string, unknown>, preset = "10y") => (await runM({ list: list.slice(0, 1), settings: momSettings(over), datePreset: preset, top: 12 })).rows[0];
+  const bare = await one({ selectedRevMetric: "No Such Estimate" });
+  assert.deepEqual([bare.swept, bare.revisions], [MOMENTUM_HORIZONS.length, false]);
+  const signals = (r: any, cls: string) => r.configs.reduce((n: number, c: any) => n + (c.sides.find((x: any) => x.side === cls)?.signals ?? 0), 0);
+  for (const needsRevision of ["momentum_sell", "reversal_sell", "oversold_quality", "value_trap"]) assert.equal(signals(bare, needsRevision), 0, `${needsRevision} needs a revision`);
+  const full = await one({});
+  assert.ok(signals(full, "value_trap") + signals(full, "oversold_quality") + signals(full, "momentum_sell") + signals(full, "reversal_sell") > 0, "with the estimate, the revision classes are entered");
+  // What was asked changes the run.
+  const all = (r: any) => r.configs.reduce((n: number, c: any) => n + c.sides.reduce((m: number, x: any) => m + x.signals, 0), 0);
+  assert.notEqual(all(await one({ momThreshold: 0.05 })), all(full), "a narrower share of the year counts fewer bars as top or bottom");
+  assert.notEqual(signals(await one({ revThreshold: 0.5 }), "value_trap"), signals(full, "value_trap"), "a revision has to be larger to count");
+  const wk = await one({ frequency: "weekly", freqKey: "weekly" });
+  assert.ok(wk.swept === 12 && all(wk) < all(full), "weekly bars: fewer entries");
+  assert.ok((await one({}, "all")).bars > full.bars, "all = the whole history");
 });

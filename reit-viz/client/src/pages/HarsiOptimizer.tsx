@@ -69,8 +69,7 @@ const weeklyDownsampleD = weeklyDownsamplePrices as any;
 import { fetchWorkbookSeriesForTicker as fetchWorkbookSeriesForTickerFn } from "@/lib/fetchWorkbookSeriesForTicker";
 const fetchWorkbookSeriesForTicker = fetchWorkbookSeriesForTickerFn as any;
 const LOAD_LANES = 8;
-/** The preset the page opens on: its button is lit, and the range read is that preset's. */
-const OPEN_PRESET = "10y";
+import { GRID_PRESETS, GRID_SIZES, HARSI_DEFAULTS, SIGNAL_KINDS, countCombos, harsiResample } from "@/lib/harsiDefaults";
 import { P as PresetBar } from "@/components/PresetBar";
 import { useUniversePin } from "@/lib/universePin";
 import { useBasketModePin } from "@/lib/basketModePin";
@@ -146,75 +145,7 @@ const SIGNAL_KIND_LABELS: Record<string, string> = {
 
 // Signal-kind descriptions moved to the hint catalog (lib/hints/harsiOptimizer.ts).
 
-const GRID_PRESETS: Record<string, any> = {
-  quick: {
-    candleLength: [14],
-    candleSmoothing: [1, 2, 3, 4, 5],
-    rsiLength: [7, 14],
-    stochLength: [14],
-    smoothK: [3],
-    smoothD: [3],
-    obThresholds: [20, 25],
-    osThresholds: [-20, -25],
-    confirmation: [0, 1],
-    compositeLookback: [3, 5],
-  },
-  standard: {
-    candleLength: [10, 14, 21],
-    candleSmoothing: [1, 2, 3, 4, 5, 6, 7, 8],
-    rsiLength: [7, 9, 14],
-    stochLength: [10, 14, 21],
-    smoothK: [3, 5],
-    smoothD: [3, 5],
-    obThresholds: [15, 20, 25, 30],
-    osThresholds: [-15, -20, -25, -30],
-    confirmation: [0, 1, 2],
-    compositeLookback: [3, 5, 8],
-  },
-  deep: {
-    candleLength: [8, 10, 12, 14, 18, 21, 28],
-    candleSmoothing: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
-    rsiLength: [5, 7, 9, 14],
-    stochLength: [10, 14, 21],
-    smoothK: [2, 3, 5],
-    smoothD: [2, 3, 5],
-    obThresholds: [15, 20, 25, 30],
-    osThresholds: [-15, -20, -25, -30],
-    confirmation: [0, 1, 2],
-    compositeLookback: [3, 5, 8],
-  },
-};
-
-const SIGNAL_KINDS = ["rsi_threshold", "stoch_kd_cross", "ha_flip", "composite"];
-const GRID_SIZES = ["quick", "standard", "deep"];
 const GRID_SIZE_LABELS: Record<string, string> = { quick: "Quick", standard: "Standard", deep: "Deep" };
-
-// ── Helper: count combos ───────────────────────────────────────────────────────
-
-function countCombos(grid: any, kind: string): number {
-  const a = grid.candleLength.length;
-  const S = grid.candleSmoothing.length;
-  const y = grid.rsiLength.length;
-  const c = grid.stochLength.length;
-  const x = grid.smoothK.length;
-  const l = grid.smoothD.length;
-  const s = grid.obThresholds.length;
-  const i = grid.osThresholds.length;
-  const o = grid.confirmation.length;
-  const j = grid.compositeLookback.length;
-  switch (kind) {
-    case "rsi_threshold":
-      return a * y * s * i;
-    case "stoch_kd_cross":
-      return a * y * c * x * l * s * i;
-    case "ha_flip":
-      return a * S * o;
-    case "composite":
-      return a * y * c * x * l * s * i * j;
-    default:
-      return 0;
-  }
-}
 
 // ── Signal detection helpers: lib/harsiEngine.ts ──
 
@@ -620,26 +551,26 @@ export default function HarsiOptimizer() {
   const [basketSourceId, setBasketSourceId] = useState("");
   const [basketMode, setBasketMode] = useState("stocks");
   const { baskets } = useBaskets();
-  const [signalKind, setSignalKind] = useState("rsi_threshold");
-  const [gridSize, setGridSize] = useState("deep");
-  const [datePreset, setDatePreset] = useState(OPEN_PRESET);
+  const [signalKind, setSignalKind] = useState(HARSI_DEFAULTS.signalKind);
+  const [gridSize, setGridSize] = useState(HARSI_DEFAULTS.gridSize);
+  const [datePreset, setDatePreset] = useState(HARSI_DEFAULTS.datePreset);
   // The range of the preset the buttons show as picked. Until 2026-12-25 the page opened with 10Y lit and a range
   // from 2000 to today (createDateRange's own default), so a first run read every bar there was until a preset was pressed.
-  const [dateRange, setDateRange] = useState<any>(() => createDateRangeFromPreset(OPEN_PRESET));
-  const [rsiSmoothed, setRsiSmoothed] = useState(true);
-  const [candleSmoothing, setCandleSmoothing] = useState(1);
-  const [stochFit, setStochFit] = useState(80);
-  const [returnMode, setReturnMode] = useState("threshold");
-  const [targetReturn, setTargetReturn] = useState(0.05);
-  const [bandMin, setBandMin] = useState(0.03);
-  const [bandMax, setBandMax] = useState(0.07);
-  const [minHold, setMinHold] = useState(1);
+  const [dateRange, setDateRange] = useState<any>(() => createDateRangeFromPreset(HARSI_DEFAULTS.datePreset));
+  const [rsiSmoothed, setRsiSmoothed] = useState(HARSI_DEFAULTS.rsiSmoothed);
+  const [candleSmoothing, setCandleSmoothing] = useState(HARSI_DEFAULTS.candleSmoothing);
+  const [stochFit, setStochFit] = useState(HARSI_DEFAULTS.stochFit);
+  const [returnMode, setReturnMode] = useState(HARSI_DEFAULTS.returnMode);
+  const [targetReturn, setTargetReturn] = useState(HARSI_DEFAULTS.targetReturn);
+  const [bandMin, setBandMin] = useState(HARSI_DEFAULTS.bandMin);
+  const [bandMax, setBandMax] = useState(HARSI_DEFAULTS.bandMax);
+  const [minHold, setMinHold] = useState(HARSI_DEFAULTS.minHold);
   const [running, setRunning] = useState(false);
   const [inputSelection, setInputSelection] = usePersistedState(
     "harsi-input-selection",
     defaultInputSelection
   );
-  const { frequency, setFrequency, frequencyUI } = useFrequency("harsi", "daily", running,
+  const { frequency, setFrequency, frequencyUI } = useFrequency("harsi", HARSI_DEFAULTS.frequency, running,
     // Offer only what runs: pairs and a combined basket load daily bars with no resampling (the
     // worker ignores the frequency there), so they are daily-only; W/D and M/D ran on plain
     // weekly / monthly bars (= W, M), so they are not offered (frequency plan B10, B11).
@@ -647,7 +578,7 @@ export default function HarsiOptimizer() {
       // Hourly bars (lib/hourlyBars) for single names on price — a metric has no hourly series.
       : inputMetricOf(inputSelection) ? ["daily", "weekly", "monthly"] : ["daily", "weekly", "monthly", "hourly"]);
   const hourlyRun = isHourlyFrequency(frequency);
-  const resampleMode = frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
+  const resampleMode = harsiResample(frequency);
   const [progress, setProgress] = useState({ current: 0, total: 0 });
   const [workerProgress, setWorkerProgress] = useState<{
     ticker: string;

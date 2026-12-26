@@ -20,6 +20,9 @@ import { ROC_DEFAULTS, ROC_SIGNAL_TYPES } from "../client/src/lib/rocDefaults";
 import { SLOW_STOCH_DEFAULTS } from "../client/src/lib/slowStochDefaults";
 import { TVA_DEFAULTS } from "../client/src/lib/tvaDefaults";
 import { DUAL_MA_DEFAULT_CFG } from "../client/src/lib/dualMaDefaults";
+import { HARSI_DEFAULTS } from "../client/src/lib/harsiDefaults";
+import { ZSCORE_DEFAULTS } from "../client/src/lib/zscoreDefaults";
+import { MOMENTUM_DEFAULTS } from "../client/src/lib/momentumDefaults";
 import { OPTIMIZE } from "../server/mcp/researchTools";
 import { FORWARD_HORIZONS } from "../client/src/lib/forwardReturns";
 import http from "node:http";
@@ -3615,6 +3618,157 @@ test("research_optimize, Slow Stochastic, TVA and Dual MA: each page's own run s
   await c.close();
 });
 
+test("research_optimize, HARSI, Z-Score and Momentum: each page's own run settings, its rows, and a metric no name has", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (page: string, args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "research_optimize", arguments: optimizeArgs(page, args) }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  const H = FORWARD_HORIZONS.map((h) => h.label);
+  const each = (v: number[]) => Object.fromEntries(H.map((h, i) => [h, v[i]]));
+  const side = (cat: string, label: string, direction: string, signals: number, score: number, best: string | null) => ({
+    side: cat, label, direction, signals, score, bestHorizon: best,
+    summary: { count: signals, hitRate: each([0.1, 0.2, 0.4, 0.55, 0.625, 0.75]), avgReturn: each([0.01, 0.02, 0.03, 0.04, 0.05, 0.06]), medianReturn: each([0.004, 0.008, 0.012, 0.016, 0.02, 0.024]),
+      winRate: each([0.5, 0.52, 0.6, 0.61, 0.7, 0.72]), avgPeak: each([0.02, 0.03, 0.05, 0.07, 0.09, 0.14]), avgTrough: each([-0.01, -0.02, -0.03, -0.04, -0.05, -0.06]) },
+  });
+  const read = { best_horizon: "3M", reached_target_pct: 62.5, average_return_pct: 5, median_return_pct: 2, went_its_way_pct: 70 };
+  /** The fields an interface declares that a run must be sent (optional ones aside). */
+  const fieldsOf = (file: string, name: string) => {
+    const body = new RegExp(`export interface ${name} \\{([\\s\\S]+?)\\n\\}`).exec(fs.readFileSync(file, "utf8"))![1].replace(/\/\*\*[\s\S]*?\*\//g, "");
+    return [...body.matchAll(/(\w+)(\??): /g)].filter((m) => !m[2]).map((m) => m[1]).sort();
+  };
+  /** The fields the page puts in the object it hands its own run. */
+  const pageFields = (file: string, type: string) => new RegExp(`const runSettings: ${type} = \\{([^}]+)\\}`).exec(fs.readFileSync(file, "utf8"))![1].split(",").map((x) => x.trim().split(":")[0].trim()).filter(Boolean).sort();
+  type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
+
+  // ── HARSI ──
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 900, data: { asked: 2, rows: [
+    { ticker: "AAA", swept: 448, bestScore: 34, bars: 2513, from: "2016-12-27", to: "2026-12-24", now: { config: "CL21 RSI5 OB15/OS-15", signal: "OB zone", rsi: 20.14, k: 13.66, d: 8.25, haClose: 62.8218 }, configs: [
+      { label: "CL21 RSI5 OB15/OS-15", best: "buy", score: 34.456, sides: [side("buy", "Buy Signal", "buy", 112, 34.456, "3M"), side("sell", "Sell Signal", "sell", 118, 30, "3M")] },
+    ] },
+    { ticker: "GLOB", none: true },
+  ] } };
+  const harsi = (await call("harsi", { tickers: ["aaa", "GLOB"] })).data;
+  const HD = HARSI_DEFAULTS;
+  const hp = site.tryPosts[0] as Post;
+  assert.deepEqual([hp.screenId, hp.spec.datePreset, hp.spec.gridSize, hp.spec.top, hp.spec.list], ["research-harsi", HD.datePreset, HD.gridSize, 3, [{ ticker: "AAA", name: "Alpha Realty" }, { ticker: "GLOB", name: "GLOB" }]]);
+  assert.deepEqual(hp.spec.settings, { runMode: "basket", frequency: HD.frequency, resampleMode: "daily", pairTickerA: "", pairTickerB: "" });
+  assert.deepEqual(hp.spec.params, { kind: HD.signalKind, rsiSmoothed: HD.rsiSmoothed, candleSmoothing: HD.candleSmoothing, stochFit: HD.stochFit, targetReturn: HD.targetReturn, returnMode: HD.returnMode, bandMin: HD.bandMin, bandMax: HD.bandMax, minHold: HD.minHold });
+  assert.deepEqual(Object.keys(hp.spec.settings).sort(), fieldsOf("client/src/lib/harsiEngine.ts", "HarsiRunSettings").filter((f) => f !== "dateRange" && f !== "variant"));
+  assert.deepEqual(Object.keys(hp.spec.params).sort(), fieldsOf("client/src/lib/harsiSweep.ts", "HarsiSweepParams").filter((f) => f !== "grid"));
+  // The page's own optimizerParams are those fields too (the hourly bars-per-day aside, which the tool doesn't run).
+  const pageParams = /const optimizerParams = \{([\s\S]+?)\n    \};/.exec(fs.readFileSync("client/src/pages/HarsiOptimizer.tsx", "utf8"))![1];
+  assert.deepEqual([...pageParams.matchAll(/^\s{6}(\w+)[,:]/gm)].map((m) => m[1]).sort(), [...Object.keys(hp.spec.params), "grid"].sort());
+  assert.deepEqual(harsi, {
+    asked: { page: "harsi", names: 2, frequency: "daily", period: "10y", target_return_pct: 5, signal: "rsi_threshold", grid: "deep", min_hold_bars: 1 },
+    data_to: "2026-12-24", seconds: 1,
+    rows: [{
+      ticker: "AAA", bars: 2513, from: "2016-12-27", to: "2026-12-24", configurations_swept: 448,
+      now: { configuration: "CL21 RSI5 OB15/OS-15", rsi: 20.14, k: 13.66, d: 8.25, reading: "OB zone" },
+      best: [{ configuration: "CL21 RSI5 OB15/OS-15", score: 34.5, sides: [
+        { side: "Buy Signal", reads: "buy", signals: 112, score: 34.5, ...read },
+        { side: "Sell Signal", reads: "sell", signals: 118, score: 30, ...read },
+      ] }],
+    }],
+    too_little_history: ["GLOB"],
+    caution: "the best of many configurations on one name's own past: a score on few signals is an anecdote",
+  });
+  await call("harsi", { list: "My Office", signal: "ha_flip", grid: "standard", min_hold_bars: 3, frequency: "weekly", period: "5y", target_return_pct: 8 });
+  const hp2 = site.tryPosts[1] as Post;
+  assert.deepEqual([hp2.spec.params.kind, hp2.spec.params.minHold, hp2.spec.params.targetReturn, hp2.spec.gridSize, hp2.spec.settings.frequency, hp2.spec.settings.resampleMode, hp2.spec.datePreset], ["ha_flip", 3, 0.08, "standard", "weekly", "weekly", "5y"]);
+  assert.match((await call("harsi", { tickers: ["AAA"], signal: "macd" })).error!, /harsi's settings: signal: /);
+
+  // ── Z-Score: windows, not configurations; a metric no name has is said ──
+  site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 300, data: { asked: 2, rows: [
+    { ticker: "AAA", swept: 10, bestScore: 47, bestWindow: 189, bars: 2513, from: "2016-12-27", to: "2026-12-24", configs: [
+      { window: 189, score: 47, sides: [side("buy_breakout", "Buy (breakout)", "buy", 63, 29, "3M"), side("sell_breakout", "Sell (breakout)", "sell", 0, 0, null)] },
+      { window: 63, d: 0.4, score: 41.26, sides: [side("buy_breakout", "Buy (breakout)", "buy", 12, 41.26, "3M")] },
+    ] },
+    { ticker: "GLOB", none: true },
+  ] } };
+  const zs = (await call("z", { tickers: ["AAA", "GLOB"] })).data;
+  const Z = ZSCORE_DEFAULTS;
+  const zp = site.tryPosts[0] as Post;
+  assert.deepEqual([zp.screenId, zp.spec.datePreset, zp.spec.top], ["research-zscore", Z.datePreset, 3]);
+  assert.deepEqual(zp.spec.settings, {
+    mode: "basket", pairTickerA: "", pairTickerB: "", selectedMetric: Z.selectedMetric, freqKey: "daily", frequency: Z.frequency,
+    buyThreshold: Z.buyThreshold, sellThreshold: Z.sellThreshold, targetReturn: Z.targetReturn, band: null, signalType: Z.signalType, transform: Z.transform,
+  });
+  const zFields = fieldsOf("client/src/lib/zscoreEngine.ts", "ZOptimizeSettings");
+  assert.deepEqual(Object.keys(zp.spec.settings).sort(), zFields.filter((f) => f !== "dateRange"));
+  assert.deepEqual(pageFields("client/src/pages/ZScoreOptimizer.tsx", "ZOptimizeSettings"), zFields, "the page builds the same object");
+  assert.deepEqual(zs, {
+    asked: { page: "z", names: 2, frequency: "daily", period: "10y", target_return_pct: 5, metric: "P/FFO LTM", signal: "breakout", buy_level: -2, sell_level: 2, transform: "none" },
+    data_to: "2026-12-24", seconds: 0,
+    rows: [{
+      ticker: "AAA", bars: 2513, from: "2016-12-27", to: "2026-12-24", configurations_swept: 10, best_window_bars: 189,
+      best: [
+        { window_bars: 189, score: 47, sides: [{ side: "Buy (breakout)", reads: "buy", signals: 63, score: 29, ...read }] },
+        { window_bars: 63, frac_diff_d: 0.4, score: 41.3, sides: [{ side: "Buy (breakout)", reads: "buy", signals: 12, score: 41.3, ...read }] },
+      ],
+    }],
+    too_little_history: ["GLOB"],
+    caution: "the best of many configurations on one name's own past: a score on few signals is an anecdote",
+  });
+  site.tryOutcome = { ok: true, ms: 300, data: { asked: 2, rows: [{ ticker: "AAA", none: true }, { ticker: "BBB", none: true }] } };
+  const lost = (await call("z", { tickers: ["AAA", "BBB"], metric: "P/Nonesuch", signal: "both", buy_level: -1.5, sell_level: 1.5, transform: "robustz", frequency: "weekly", period: "all", target_return_pct: 10 })).data;
+  const zp2 = site.tryPosts[1] as Post;
+  assert.deepEqual([zp2.spec.settings.selectedMetric, zp2.spec.settings.signalType, zp2.spec.settings.buyThreshold, zp2.spec.settings.sellThreshold, zp2.spec.settings.transform, zp2.spec.settings.frequency, zp2.spec.settings.freqKey, zp2.spec.settings.targetReturn, zp2.spec.datePreset],
+    ["P/Nonesuch", "both", -1.5, 1.5, "robustz", "weekly", "weekly", 0.1, "all"]);
+  assert.deepEqual([lost.rows, lost.too_little_history], [[], ["AAA", "BBB"]]);
+  assert.match(lost.note_on_names, /no name asked for could be read on "P\/Nonesuch".*list_metrics/);
+  assert.equal(zs.note_on_names, undefined, "said only when every name was skipped");
+  assert.match((await call("z", { tickers: ["AAA"], buy_level: 2, sell_level: -2 })).error!, /z's settings: buy_level has to be under sell_level/);
+  assert.match((await call("z", { tickers: ["AAA"], transform: "log" })).error!, /z's settings: transform: /);
+
+  // ── Momentum ──
+  site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 400, data: { asked: 2, rows: [
+    { ticker: "AAA", swept: 12, bestScore: 71, bestCategory: "Value Trap", revisions: true, bars: 2513, from: "2016-12-27", to: "2026-12-24", now: { config: "Mom 3M × Rev 63d (FFO FY2)", signal: "Momentum Long" }, configs: [
+      { label: "Mom 3M × Rev 63d (FFO FY2)", config: {}, best: "value_trap", score: 71, sides: [side("momentum_buy", "Momentum Long", "buy", 7, 40, "3M"), side("reversal_sell", "Overbought Fade", "sell", 0, 0, null), side("value_trap", "Value Trap", "sell", 24, 71, "3M")] },
+    ] },
+    { ticker: "BBB", swept: 4, bestScore: 55, bestCategory: "Momentum Long", revisions: false, bars: 2513, from: "2016-12-27", to: "2026-12-24", now: { config: "Mom 1M × Rev 63d (FFO FY2)", signal: "None" }, configs: [] },
+  ] } };
+  const mom = (await call("momentum", { tickers: ["AAA", "BBB"] })).data;
+  const M = MOMENTUM_DEFAULTS;
+  const mp = site.tryPosts[0] as Post;
+  assert.deepEqual([mp.screenId, mp.spec.datePreset, mp.spec.top], ["research-momentum", M.datePreset, 3]);
+  assert.deepEqual(mp.spec.settings, {
+    runMode: "basket", pairTickerA: "", pairTickerB: "", inputSelection: M.inputSelection, frequency: M.frequency, freqKey: "daily",
+    selectedRevMetric: M.selectedRevMetric, rollAdj: true, momThreshold: M.momThreshold, revThreshold: M.revThreshold,
+    returnMode: M.returnMode, bandMin: M.bandMin, bandMax: M.bandMax, targetReturn: M.targetReturn, minHold: M.minHold,
+  });
+  const mFields = fieldsOf("client/src/lib/momentumEngine.ts", "MomOptimizeSettings");
+  assert.deepEqual(Object.keys(mp.spec.settings).sort(), mFields.filter((f) => f !== "dateRange"));
+  assert.deepEqual(pageFields("client/src/pages/MomentumOptimizer.tsx", "MomOptimizeSettings"), mFields, "the page builds the same object");
+  assert.deepEqual(mom, {
+    asked: { page: "momentum", names: 2, frequency: "daily", period: "10y", target_return_pct: 5, revision_metric: "FFO FY2", momentum_share: 0.2, revision_threshold_pct: 2, min_hold_bars: 0, roll_adjust: true },
+    data_to: "2026-12-24", seconds: 0,
+    rows: [
+      { ticker: "AAA", bars: 2513, from: "2016-12-27", to: "2026-12-24", configurations_swept: 12, estimate_read: true,
+        now: { configuration: "Mom 3M × Rev 63d (FFO FY2)", reading: "Momentum Long" },
+        best: [{ configuration: "Mom 3M × Rev 63d (FFO FY2)", score: 71, sides: [
+          { side: "Momentum Long", reads: "buy", signals: 7, score: 40, ...read },
+          { side: "Value Trap", reads: "sell", signals: 24, score: 71, ...read },
+        ] }] },
+      { ticker: "BBB", bars: 2513, from: "2016-12-27", to: "2026-12-24", configurations_swept: 4, estimate_read: false, now: { configuration: "Mom 1M × Rev 63d (FFO FY2)", reading: "None" }, best: [] },
+    ],
+    caution: "the best of many configurations on one name's own past: a score on few signals is an anecdote",
+  }, "a class no bar entered is left out");
+  await call("momentum", { tickers: ["AAA"], revision_metric: "EPS FY1", momentum_share: 0.1, revision_threshold_pct: 5, min_hold_bars: 10, roll_adjust: false, frequency: "monthly", target_return_pct: 12 });
+  const mp2 = site.tryPosts[1] as Post;
+  assert.deepEqual([mp2.spec.settings.selectedRevMetric, mp2.spec.settings.momThreshold, mp2.spec.settings.revThreshold, mp2.spec.settings.minHold, mp2.spec.settings.rollAdj, mp2.spec.settings.frequency, mp2.spec.settings.freqKey, mp2.spec.settings.targetReturn],
+    ["EPS FY1", 0.1, 0.05, 10, false, "monthly", "monthly", 0.12]);
+  assert.match((await call("momentum", { tickers: ["AAA"], momentum_share: 0.8 })).error!, /momentum's settings: momentum_share: /);
+  site.tryOutcome = { ok: true, ms: 1, hits: [] };
+  await c.close();
+});
+
 test("research_pages: the hub's pages and verbs from the coverage list, and a page's settings from its own schema", async () => {
   const cookie = await login();
   const { tokens } = await connect(cookie);
@@ -3637,9 +3791,19 @@ test("research_pages: the hub's pages and verbs from the coverage list, and a pa
   assert.deepEqual(all.optimize_runs_on, runs);
   assert.deepEqual(Object.entries(coverage.research).filter(([, p]) => p.optimize?.is === "tool" && p.optimize.tools.includes("research_optimize")).map(([key]) => key).sort(), [...runs].sort());
   const byPage = new Map((all.pages as Record<string, any>[]).map((p) => [p.page, p]));
-  assert.deepEqual([byPage.get("roc").optimize, byPage.get("harsi").optimize, byPage.get("trendtemplate").screen], [
+  assert.deepEqual([byPage.get("roc").optimize, byPage.get("combo").optimize, byPage.get("trendtemplate").screen], [
     { run_with: ["research_optimize"] }, { run_with: null, note: "not built yet: the page itself runs it" }, { run_with: ["run_screen"] },
   ]);
+  // A page's defaults module is read on the server's own thread: it imports types only, so it can't bring a page's
+  // engine and the browser's data layer with it (the Z-Score one did, through a constant, until it was caught).
+  const tools = fs.readFileSync("server/mcp/researchTools.ts", "utf8");
+  const defaultsModules = [...tools.matchAll(/from "@\/lib\/(\w+Defaults)"/g)].map((m) => m[1]);
+  assert.ok(defaultsModules.length >= OPTIMIZE.length, "each page reads a defaults module");
+  for (const mod of defaultsModules) {
+    const imports = fs.readFileSync(`client/src/lib/${mod}.ts`, "utf8").split("\n").filter((l) => /^import\b/.test(l));
+    assert.deepEqual(imports.filter((l) => !/^import type\b/.test(l)), [], `${mod} imports types only`);
+  }
+  assert.deepEqual([...tools.matchAll(/from "@\/lib\/(\w+)"/g)].map((m) => m[1]).filter((m) => !/Defaults$/.test(m)), ["forwardReturns"], "and the tools read no other client module but the horizons' labels");
   // A run's kind is one the worker has, and no two pages share one.
   assert.deepEqual(OPTIMIZE.map((p) => p.kind).filter((kind) => !RESEARCH[kind]), []);
   assert.equal(new Set(OPTIMIZE.map((p) => p.kind)).size, OPTIMIZE.length);
@@ -3658,7 +3822,7 @@ test("research_pages: the hub's pages and verbs from the coverage list, and a pa
     assert.deepEqual(Object.keys(got).sort(), Object.keys(p.doc).sort(), `${p.key}: a line for every setting and no other`);
   }
   assert.equal((await call({ page: "macross" })).data.optimize.settings.min_hold_bars.default, MA_CROSS_DEFAULTS.minHold);
-  const none = (await call({ page: "harsi" })).data;
+  const none = (await call({ page: "combo" })).data;
   assert.deepEqual([none.optimize, none.note], [{ run_with: null, note: "not built yet: the page itself runs it" }, "no tool runs this page's Optimize yet"]);
   // A page with no date range and no target says so in place of a default.
   const dual = (await call({ page: "dualma" })).data.optimize;

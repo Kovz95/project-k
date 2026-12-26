@@ -80,7 +80,6 @@ import {
   runMomentumSweep,
   type MomentumCategoryResult,
   type MomentumConfigResult,
-  type MomentumSweepPayload,
   type MomentumSweepResult,
 } from "@/lib/momentumSweep";
 import { createSweepPool } from "@/lib/sweepPool";
@@ -88,8 +87,9 @@ import { Hinted, HintExplainer } from "@/components/Hinted";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import "@/lib/hints/momentumOptimizer";
 import { MOM_COL, MOM_PLOT_ROW } from "@/lib/hints/momentumOptimizer";
-import { evalMomScreenTicker, firingPass, signalOntoAxis, type FiringMode, type ScreenCfg, type SeriesData, type MomScreenSettings } from "@/lib/momentumEngine";
+import { evalMomScreenTicker, firingPass, signalOntoAxis, runMomentumItem, type FiringMode, type ScreenCfg, type SeriesData, type MomScreenSettings, type MomOptimizeSettings } from "@/lib/momentumEngine";
 import { loadRevisionValues, revisionChartMetric } from "@/lib/revisionSeries";
+import { MOMENTUM_DEFAULTS, MOM_BUY_CATEGORIES, momConfigLabel, momFreqKey } from "@/lib/momentumDefaults";
 import { useRollAdjust } from "@/lib/useRollAdjust";
 import { inputMetricOf, isMetricInput, loadSignalSeries, signalNote, metricHandoffSeries } from "@/lib/signalSeries";
 import { AlertMeButton } from "@/components/AlertMeButton";
@@ -200,9 +200,8 @@ interface MomentumTickerResult {
 
 // ── Universe ranking adapter ──
 
-const MOM_BUY_CATEGORIES = ["momentum_buy", "reversal_buy", "oversold_quality"];
 /** Same label the page uses for a config (Plot hand-off), minus the category. */
-const momRankLabel = (c: MomentumConfigResult["config"]) => `Mom ${c.lookbackLabel} × Rev ${c.revisionLookback}d (${c.revisionMetric})`;
+const momRankLabel = (c: MomentumConfigResult["config"]) => momConfigLabel(c);
 /** A config's best-scoring category on a side (buy categories = long). */
 function momRankSideCategory(cfg: MomentumConfigResult, side: RankSide): MomentumCategoryResult | null {
   let best: MomentumCategoryResult | null = null;
@@ -233,22 +232,19 @@ function momRankExtract(row: MomentumTickerResult): RankEntry[] {
 
 // ── Component ──
 
-/** The preset the page opens on: its button is lit, and the range read is that preset's. */
-const OPEN_PRESET = "10y";
-
 export default function MomentumOptimizer() {
   const [tickers, setTickers] = useState<TickerMeta[]>([]);
   const [selectedTicker, setSelectedTicker] = useState("");
-  const [returnMode, setReturnMode] = useState<ReturnMode>("threshold");
-  const [targetReturn, setTargetReturn] = useState(0.05);
-  const [bandMin, setBandMin] = useState(0.05);
-  const [bandMax, setBandMax] = useState(0.10);
-  const [selectedRevMetric, setSelectedRevMetric] = useState("FFO FY2");
+  const [returnMode, setReturnMode] = useState<ReturnMode>(MOMENTUM_DEFAULTS.returnMode);
+  const [targetReturn, setTargetReturn] = useState(MOMENTUM_DEFAULTS.targetReturn);
+  const [bandMin, setBandMin] = useState(MOMENTUM_DEFAULTS.bandMin);
+  const [bandMax, setBandMax] = useState(MOMENTUM_DEFAULTS.bandMax);
+  const [selectedRevMetric, setSelectedRevMetric] = useState(MOMENTUM_DEFAULTS.selectedRevMetric);
   // App-wide fiscal-year roll switch (on by default): revision signals chain-link the roll out.
   const [rollAdj] = useRollAdjust();
-  const [momThreshold, setMomThreshold] = useState(0.2);
-  const [revThreshold, setRevThreshold] = useState(0.02);
-  const [minHold, setMinHold] = useState(0);
+  const [momThreshold, setMomThreshold] = useState(MOMENTUM_DEFAULTS.momThreshold);
+  const [revThreshold, setRevThreshold] = useState(MOMENTUM_DEFAULTS.revThreshold);
+  const [minHold, setMinHold] = useState(MOMENTUM_DEFAULTS.minHold);
   const [runMode, setRunMode] = useState<RunMode>("single");
   const [basketTickers, setBasketTickers] = useState<string[]>([]);
   /** Saved basket the list was loaded from ("" = hand-built); presets re-read it in live mode. */
@@ -273,10 +269,10 @@ export default function MomentumOptimizer() {
   }, []);
   const [sortBy, setSortBy] = useState("score");
   const [rankBy, setRankBy] = useState("composite");
-  const [datePreset, setDatePreset] = useState(OPEN_PRESET);
+  const [datePreset, setDatePreset] = useState(MOMENTUM_DEFAULTS.datePreset);
   // The range of the preset the buttons show as picked. Until 2026-12-25 the page opened with 10Y lit and a range
   // with no start (the preset helper called without a preset), so a first run read every bar there was until a preset was pressed.
-  const [dateRange, setDateRange] = useState(() => (createDateRangeFromPreset as any)(OPEN_PRESET));
+  const [dateRange, setDateRange] = useState(() => (createDateRangeFromPreset as any)(MOMENTUM_DEFAULTS.datePreset));
   const [rankMinSignals, setRankMinSignals] = useRankMinSignals("momentum-optimizer");
   const scoreWeights = useMemo(() => ({ ...(getScoreWeights as any)(rankBy), minSignals: rankMinSignals }), [rankBy, rankMinSignals]);
   const cancelRef = useRef(false);
@@ -328,11 +324,11 @@ export default function MomentumOptimizer() {
   useEffect(() => {
     if (revisionBlocked && signalMode === "revision") setSignalMode("momentum");
   }, [revisionBlocked, signalMode]);
-  const { frequency, setFrequency, frequencyUI } = useFrequency("mom", "daily", running,
+  const { frequency, setFrequency, frequencyUI } = useFrequency("mom", MOMENTUM_DEFAULTS.frequency, running,
     // Pair modes run on daily bars only (the engine forces it) — offer only what runs.
     runMode === "pair" || runMode === "pairCombo" ? ["daily"] : undefined);
-  const [inputSelection, setInputSelection] = usePersistedState<any>("momentum-input-selection", { kind: "ohlcv", series: "close" });
-  const freqKey = frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
+  const [inputSelection, setInputSelection] = usePersistedState<any>("momentum-input-selection", MOMENTUM_DEFAULTS.inputSelection);
+  const freqKey = momFreqKey(frequency);
   const [availableRevMetrics, setAvailableRevMetrics] = useState<string[]>(DEFAULT_REVISION_METRICS);
 
   useEffect(() => {
@@ -927,141 +923,18 @@ export default function MomentumOptimizer() {
     let completed = 0;
     const flush = () => { if (token === runTokenRef.current) setResults(slots.filter((r): r is MomentumTickerResult => r != null)); };
 
+    // The page's state the run reads (lib/momentumEngine MomOptimizeSettings); each name's run is runMomentumItem.
+    const runSettings: MomOptimizeSettings = {
+      runMode, pairTickerA, pairTickerB, dateRange, inputSelection, frequency: frequency as string, freqKey,
+      selectedRevMetric, rollAdj, momThreshold, revThreshold, returnMode, bandMin, bandMax, targetReturn, minHold,
+    };
     const runItem = async (s: number) => {
-      const entry = tickersToRun[s];
       try {
-        let ownDates: string[] | null = null;
-        let globalIndices: number[], closes: number[],
-          revValues: number[], hasRevisions: boolean;
-        // Metric input (M5): `closes` = signal, `priceCloses` = traded price (per-ticker items;
-        // pairs and the combined basket run on price).
-        let priceCloses: number[] | undefined;
-
-        if (runMode === "pair" || runMode === "pairCombo") {
-          const legA = runMode === "pairCombo" ? entry.pairA! : pairTickerA;
-          const legB = runMode === "pairCombo" ? entry.pairB! : pairTickerB;
-          const ratio = await getYahooPairsRatio(legA, legB, globalDates);
-          if (!ratio || ratio.indices.length < 252) return;
-          globalIndices = ratio.indices.slice();
-          closes = ratio.prices.slice();
-          revValues = new Array(globalIndices.length).fill(NaN);
-          hasRevisions = false;
-        } else if (combinedBasket) {
-          const basketData = await (getBasketOhlc as any)(combinedBasket, dateRange);
-          if (!basketData || basketData.closes.length < 252) return;
-          const dateMap = new Map<string, number>();
-          for (let i = 0; i < globalDates.length; i++) dateMap.set(globalDates[i], i);
-          globalIndices = [];
-          closes = [];
-          for (let i = 0; i < basketData.priceDates.length; i++) {
-            const idx = dateMap.get(basketData.priceDates[i]) ?? -1;
-            if (idx >= 0) { globalIndices.push(idx); closes.push(basketData.closes[i]); }
-          }
-          if (closes.length < 252) return;
-          revValues = new Array(closes.length).fill(NaN);
-          hasRevisions = false;
-        } else {
-          globalIndices = [];
-          closes = [];
-          // A price-only name keeps every bar on its own dates; `i` stands in for the axis index.
-          const priceOnly = await isPriceOnlyName(entry.ticker);
-          if (isMetricInput(inputSelection)) {
-            const ss = await loadSignalSeries(entry.ticker, inputSelection, { dateRange, minBars: 252 });
-            if (!ss) return;
-            const ax = signalOntoAxis(ss, globalDates, priceOnly);
-            ({ globalIndices, closes, ownDates } = ax);
-            priceCloses = ax.priceCloses;
-          } else if (inputSelection.kind === "workbook") {
-            const wb = await fetchWorkbookSeriesForTicker(entry.ticker, inputSelection);
-            if (!wb || wb.closes.length < 252) return;
-            const dateMap = new Map<string, number>();
-            for (let i = 0; i < globalDates.length; i++) dateMap.set(globalDates[i], i);
-            for (let i = 0; i < wb.closes.length; i++) {
-              const idx = priceOnly ? i : dateMap.get(wb.priceDates[i] ?? "");
-              if (idx != null && idx >= 0) { globalIndices.push(idx); closes.push(wb.closes[i]); }
-            }
-            if (priceOnly) ownDates = wb.priceDates.slice(0, closes.length) as string[];
-          } else {
-            const raw = withPriceVariant(await (fetchTickerOHLCV as any)(entry.ticker), priceVariantOf(inputSelection));
-            if (!raw || (raw as any).adjCloses.length < 252) return;
-            const filtered = (filterByDateRange as any)(raw, dateRange);
-            const dates = filtered.dates.slice(0, filtered.adjCloses.length);
-            const dateMap = new Map<string, number>();
-            for (let i = 0; i < globalDates.length; i++) dateMap.set(globalDates[i], i);
-            for (let i = 0; i < filtered.adjCloses.length; i++) {
-              const idx = priceOnly ? i : dateMap.get(dates[i]);
-              if (idx != null && idx >= 0) { globalIndices.push(idx); closes.push(filtered.adjCloses[i]); }
-            }
-            if (priceOnly) ownDates = dates;
-          }
-          if (globalIndices.length < 252) return;
-          revValues = new Array(closes.length).fill(NaN);
-          hasRevisions = false;
-          try {
-            // Price-only names have no estimates to load. Fiscal-year roll chain-linked
-            // out unless Roll adjust is off (lib/revisionSeries).
-            if (!(priceOnly || (entry as any).priceOnly)) {
-              ({ revValues, hasRevisions } = await loadRevisionValues(entry.ticker, selectedRevMetric, globalIndices, globalDates, rollAdj));
-            }
-          } catch {}
-        }
-
-        const priceDates = ownDates ?? globalIndices.map(idx => globalDates[idx] || "");
-        const actualFreq = (runMode === "pair" || runMode === "pairCombo" ? "daily" : frequency) as string;
-        const fKey = runMode === "pair" || runMode === "pairCombo" ? "daily" : freqKey;
-
-        // Resample for weekly
-        const resampledData = (weeklyDownsample as any)({ dates: priceDates, closes, adjCloses: closes }, fKey);
-        const rawPrices = priceCloses ?? closes;
-        let weeklyAgg: any = null;
-        let effectivePrices: number[];
-
-        if (actualFreq.endsWith("_on_daily") && (weeklyDownsample as any).aggregate) {
-          weeklyAgg = (weeklyDownsample as any).aggregate(closes, priceDates, actualFreq === "monthly_on_daily" ? "monthly" : undefined);
-          effectivePrices = closes;
-        } else {
-          effectivePrices = resampledData.closes;
-        }
-
-        const minLength = fKey === "weekly" ? 52 : fKey === "monthly" ? 24 : 252;
-        const effLen = actualFreq.endsWith("_on_daily") ? closes.length : effectivePrices.length;
-        if (effLen < minLength) return;
-
-        const payload: MomentumSweepPayload = {
-          closes, effectivePrices, weeklyAgg, resampledData, actualFreq, fKey,
-          hasRevisions, revValues, selectedRevMetric,
-          momThreshold, revThreshold, returnMode, bandMin, bandMax, targetReturn, minHold,
-          ...(priceCloses ? { priceCloses } : {}),
-        };
-        const sweep = await sweepPool.run<MomentumSweepResult>(
-          { type: "run", payload },
-          () => runMomentumSweep(payload),
-        );
-        if (!sweep) return;
-        const { configs: configResults, bestConfig, currentSignal } = sweep;
-
-        const priceContext = {
-          prices: rawPrices,
-          highs: rawPrices.slice(),
-          lows: rawPrices.slice(),
-          volumes: null,
-          dates: priceDates,
-          globalIndices: globalIndices.slice(),
-          benchmarkPrices: null,
-          mode: runMode === "pair" || runMode === "pairCombo" ? "pair" : "single",
-          pairLegA: runMode === "pairCombo" ? entry.pairA : runMode === "pair" ? pairTickerA : undefined,
-          pairLegB: runMode === "pairCombo" ? entry.pairB : runMode === "pair" ? pairTickerB : undefined,
-        };
-
-        slots[s] = {
-          ticker: entry.ticker,
-          name: entry.name,
-          configs: configResults,
-          bestCategory: SIGNAL_CATEGORY_META[bestConfig.bestCategory].label,
-          bestScore: bestConfig.bestScore,
-          currentSignal,
-          priceContext,
-        };
+        const row = await runMomentumItem(tickersToRun[s], runSettings, {
+          globalDates, combinedBasket,
+          sweep: (payload) => sweepPool.run<MomentumSweepResult>({ type: "run", payload }, () => runMomentumSweep(payload)),
+        });
+        if (row) slots[s] = row;
       } catch {} finally {
         completed++;
         setProgress({ current: completed, total: tickersToRun.length });
