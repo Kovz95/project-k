@@ -3019,6 +3019,38 @@ test("setups_screen: the Setups Screener through a try, the page's settings, its
   await c.close();
 });
 
+test("sigma_snapshot: Sigma Snapshot through a try, the page's settings, its refusals", async () => {
+  const { tokens } = await connect(await login());
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "run_page", arguments: pageArgs("sigma_snapshot", args) }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 400, data: { mode: "live", names: 3, rows: [] } };
+  const D = { mode: "live", freq: "daily", lookback: 90, horizon: 1, period: 5, sort: "absSigmaMove", dir: "desc", top: 100 };
+  const out = (await call({})).data;
+  assert.deepEqual(site.tryPosts[0], { screenId: "research-sigma-snapshot", fresh: false, spec: D }, "nothing asked: the whole workbook on the page's defaults");
+  assert.equal(out.names, 3);
+  await call({ tickers: ["aaa", "bbb", "aaa"], pairs: ["aaa/bbb"], list: "my office", mode: "period", period: 21, bars: "weekly", lookback: 252, metric: "P/FFO (FY1)", change: "level", sort: "percentile", dir: "asc", top: 10 });
+  assert.deepEqual((site.tryPosts[1] as { spec: unknown }).spec, {
+    mode: "period", tickers: ["AAA", "BBB"], pairs: ["AAA/BBB"], list: { name: "My Office", tickers: ["AAA", "BBB"] },
+    freq: "weekly", lookback: 252, horizon: 1, period: 21, metric: "P/FFO (FY1)", change: "level", sort: "percentile", dir: "asc", top: 10,
+  }, "names, pairs, a saved list's names, and the page's settings by name");
+  const posts = site.tryPosts.length;
+  assert.match((await call({ lookback: 45 })).error!, /lookback/);
+  assert.match((await call({ horizon: 3 })).error!, /horizon/);
+  assert.match((await call({ mode: "earnings" })).error!, /mode/);
+  assert.match((await call({ change: "level" })).error!, /change is for a metric/);
+  assert.match((await call({ pairs: ["AAA"] })).error!, /pairs/);
+  assert.match((await call({ pairs: ["AAA/B%D"] })).error!, /not a ticker: B%D/);
+  assert.match((await call({ list: "nope" })).error!, /no basket named "nope"/);
+  assert.match((await call({ sort: "nope" })).error!, /sort/);
+  assert.equal(site.tryPosts.length, posts, "nothing refused reaches the worker");
+  await c.close();
+});
+
 test("page_runs and run_page: one set for the pages outside Research, each run's settings read off its own schema", async () => {
   const { tokens } = await connect(await login());
   const c = new Client({ name: "test", version: "1" });
@@ -3028,7 +3060,7 @@ test("page_runs and run_page: one set for the pages outside Research, each run's
     return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
   };
   const list = (await json("page_runs", {})).data;
-  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups", "setups_screen"]);
+  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups", "setups_screen", "sigma_snapshot"]);
   assert.deepEqual(list.runs[0], { run: "pair_rank", page: "Pair Rank", at: "/pair-rank", does: PAGE_TOOLS[0].does });
   // A run's settings: their limits, choices and defaults are the schema's, which holds the page's.
   const pr = (await json("page_runs", { run: "PAIR_RANK" })).data;
@@ -3046,6 +3078,9 @@ test("page_runs and run_page: one set for the pages outside Research, each run's
   assert.deepEqual(ss.settings.neighbors, { type: "choice", choices: [10, 20, 30, 50, 100], default: 20 }, "the page's choices for n");
   assert.deepEqual(ss.settings.algorithm, { type: "choice", choices: ["knn", "kernel", "dtw", "regime"], default: "knn" });
   assert.match(ss.settings.features.what, /default smaDist50, smaDist200, ret20, ret63, vol30, rsi14\): smaDist20, /);
+  const sg = (await json("page_runs", { run: "sigma_snapshot" })).data;
+  assert.deepEqual(sg.settings.lookback, { type: "choice", choices: [30, 60, 90, 180, 252, 504], default: 90, what: "bars σ is measured over" }, "the page's lookbacks");
+  assert.deepEqual(sg.settings.mode, { type: "choice", choices: ["live", "period"], default: "live" });
   assert.match((await json("page_runs", { run: "nope" })).error!, /no run "nope": one of pair_rank, pair_rank_validate, .*analogs/);
   // run_page refuses what a run doesn't take, naming the run's own settings, before anything reaches the worker.
   site.tryPosts.length = 0;

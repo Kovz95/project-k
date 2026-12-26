@@ -202,7 +202,11 @@ the two; Similar Setups and the Setups Screener, one search on two pages, in one
    the component into `client/src/lib/setupsScreenEngine.ts`, beside the search its nightly screen already read, and
    its defaults and choices into `lib/setupsScreenDefaults.ts` (run against the old code 53,861 times: the same answer
    each time).
-5. Sigma move and Price Action: today's move in sigmas, what followed a move.
+5. Sigma move and Price Action: today's move in sigmas, what followed a move. **Sigma Snapshot** (run
+   `sigma_snapshot`, built 2026-12-26). `research-sigma-snapshot` is the page's Live and Period tables; what the
+   component did to make them moved into `client/src/lib/sigmaRun.ts` as it stood, and its defaults and choices into
+   `lib/sigmaDefaults.ts` (run against the old code on 311 settings: the same answer each time). Not in it: Earnings
+   mode, the index rows, the past-moves analogs. Price Action is next, in a PR of its own.
 6. Weekly Ranks' models and Rank Matrix.
 7. PCA.
 
@@ -261,7 +265,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 235: 72 covered, 70 partly, 79 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 235: 73 covered, 70 partly, 78 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
 | Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
 | Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
@@ -419,7 +423,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Its nightly screen (`earnings-reaction`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 |  | Its nightly screen (`fundamentals-print`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 | **Event Lab › Price action and Sigma move** `/price-action` `/sigma-move` | What followed a move of a given size | ◐ `condition_history`, `cohort_backtest`; the rest: B6 |
-|  | Today's move in sigmas across names, with the live session | ☐ B6 |
+|  | Today's move in sigmas across names, with the live session | ✅ `run_page`, `page_runs` |
 
 ### Macro
 

@@ -587,6 +587,101 @@ const setupsScreen: ResearchRun = async (spec) => {
   };
 };
 
+/** Sigma Snapshot (Event Lab › Sigma, /sigma-move), Live or Period: each name's move in sigmas of its own volatility, on
+ *  the page's code (lib/sigmaRun): the rows' history, then in Live the live quotes (a pair quoted from its legs), the
+ *  page's order and counts. Workbook names, names off it (price only), pairs (the ratio of the legs' closes) and a saved
+ *  list's members (its names off the workbook as the page's bulk load reads them). */
+const sigmaSnapshot: ResearchRun = async (spec) => {
+  const [R, D, DS, MV, WP, AR] = await Promise.all([
+    import("@/lib/sigmaRun"), import("@/lib/sigmaDefaults"), import("@/lib/dataService"), import("@/lib/metricView"), import("@/lib/wallPairs"), import("@/lib/apiRequest"),
+  ]);
+  const mode = String(spec.mode ?? "live");
+  if (mode !== "live" && mode !== "period") throw new Error(`mode is live or period`);
+  const freq = String(spec.freq ?? "daily") as (typeof D.SIGMA_FREQS)[number];
+  if (!(D.SIGMA_FREQS as readonly string[]).includes(freq)) throw new Error(`bars is one of ${D.SIGMA_FREQS.join(", ")}`);
+  const pick = (name: string, v: unknown, dflt: number, opts: readonly number[]) => {
+    if (v === undefined || v === null) return dflt;
+    if (!opts.includes(Number(v))) throw new Error(`${name} is one of ${opts.join(", ")} (the page's choices)`);
+    return Number(v);
+  };
+  const lookbackDays = pick("lookback", spec.lookback, D.DEFAULT_LOOKBACK_DAYS, D.LOOKBACK_OPTIONS.map((o) => o.days));
+  const horizonN = pick("horizon", spec.horizon, D.DEFAULT_HORIZON_N, D.HORIZON_OPTIONS.map((o) => o.n));
+  const periodWindow = pick("period", spec.period, D.DEFAULT_PERIOD_WINDOW, D.PERIOD_WINDOW_OPTIONS.map((o) => o.days));
+  const change = spec.change == null ? undefined : String(spec.change);
+  if (change !== undefined && change !== "pct" && change !== "level") throw new Error(`change is pct or level`);
+  const mv = MV.metricView(spec.metric == null ? "close" : String(spec.metric), change as "pct" | "level" | undefined);
+  const isMetric = !mv.isPrice;
+  const lvl: number | undefined = isMetric && mv.mode === "level" ? mv.spec.scale : undefined;
+  const sort = String(spec.sort ?? D.SIGMA_LIVE_SORT.key), dir = String(spec.dir ?? D.SIGMA_LIVE_SORT.dir);
+  if (!(D.SIGMA_SORT_KEYS as readonly string[]).includes(sort)) throw new Error(`sort is one of ${D.SIGMA_SORT_KEYS.join(", ")}`);
+  if (dir !== "asc" && dir !== "desc") throw new Error(`dir is asc or desc`);
+
+  // Who: the workbook's names asked for (all of them when nothing is asked), names off it, pairs, a list's members.
+  const meta = await DS.getTickers();
+  const wb = new Set(meta.map((t) => t.ticker.toUpperCase()));
+  const asked: string[] = Array.isArray(spec.tickers) ? [...new Set<string>(spec.tickers.map(upper).filter(Boolean))] : [];
+  const members: string[] = Array.isArray(spec.list?.tickers) ? [...new Set<string>(spec.list.tickers.map(upper).filter(Boolean))] : [];
+  const pairs: string[] = Array.isArray(spec.pairs) ? [...new Set<string>(spec.pairs.map(upper).filter(Boolean))] : [];
+  const pairLegs = pairs.map((p) => WP.splitPairKey(p));
+  const badPair = pairs.filter((_, i) => !pairLegs[i]);
+  if (badPair.length) throw new Error(`a pair is two names with a slash, like "AAA/BBB": ${badPair.slice(0, 5).join(", ")}`);
+  const legs = new Set(pairLegs.flatMap((ab) => ab ?? []));
+  const splitPair = (key: string): string[] => WP.splitPairKey(key, legs) ?? [];
+  const everyone = !asked.length && !members.length && !pairs.length;
+  const inWb = everyone ? [...wb] : [...asked, ...members].filter((t) => wb.has(t));
+  const customTickers = asked.filter((t) => !wb.has(t));
+  const groupPriceOnly = members.filter((t) => !wb.has(t) && !customTickers.includes(t)).map((t) => ({ sym: t, name: t, sector: "", subindustry: "" }));
+
+  let groupLoad: { missing: string[] } | null = null, noHistory: string | null = null;
+  const rows0 = await R.loadSigmaRows(
+    {
+      tickerList: inWb.map((ticker) => ({ ticker })), customTickers, customPairs: pairs, lookbackDays, horizonN, distLookback: D.DEFAULT_DIST_LOOKBACK,
+      isPeriodMode: mode === "period", isEarningsMode: false, periodWindow, freq, groupPriceOnly, isMetric,
+      seriesMetric: isMetric ? mv.metric : D.SIGMA_SERIES_METRIC, lvl, noMetricNote: `no ${mv.metric}`, mvMetric: mv.metric, splitPair,
+    },
+    {
+      stale: () => false, analogHistoryRef: { current: new Map() }, customHistoryCache: { current: new Map() }, pairLegHistoryCache: { current: new Map() },
+      groupStop: { current: false }, needQuoteRefreshRef: { current: false },
+      setGroupLoad: (v) => { if (v) groupLoad = v; }, setCustomTickerError: (v) => { noHistory = v; },
+    },
+  );
+  let rows = rows0 ?? [];
+  if (isMetric && rows.length && rows.every((r) => r.note === `no ${mv.metric}`)) throw new Error(`no name here has a ${mv.metric} series: a workbook metric's name, as the page's "Run on" lists it`);
+  let marketState: string | null = null, quotesAt: string | null = null;
+  // Live on price: the page's live quotes, then each row's move today (or the week or month so far) against them.
+  if (mode === "live" && !isMetric && rows.length) {
+    const { pairRowTickers, symbols } = R.sigmaQuoteSymbols(rows, splitPair);
+    const resp = await AR.apiRequest("POST", "/api/quotes/live", { symbols });
+    const data = await resp.json();
+    const quoteMap = R.sigmaQuoteMap(data, pairRowTickers, splitPair);
+    marketState = data.quotes.find((q: any) => q.marketState)?.marketState ?? null;
+    quotesAt = data.fetchedAt ?? null;
+    rows = rows.map((row) => R.withSigmaQuote(row, quoteMap, horizonN, lookbackDays));
+  }
+  if (mode === "period") rows = R.sigmaPeriodRows(rows, periodWindow, lookbackDays, lvl);
+  const sorted = R.sortSigmaRows(rows, { key: sort, dir });
+  const top = Math.max(1, Math.min(2000, Number(spec.top ?? 100)));
+  const row = (r: import("@/lib/sigmaRun").LiveRow) => ({
+    ticker: r.ticker, name: r.name, sector: r.sector || null, subindustry: r.subindustry || null,
+    sigma_move: six(r.sigmaMove), sigma_move_ewma: six(r.sigmaMoveEwma), move: six(r.pctChangeN), percentile: six(r.percentile), percentile_of: r.percentileN,
+    vol_annual: six(r.sigmaAnnualized), vol_ewma_annual: six(r.sigmaEwmaAnnualized), vol_bars: r.hvWindow,
+    last: six(r.last), previous: six(r.previousClose),
+    ...(mode === "live" && !isMetric ? { change_today: six(r.pctChange), quote_time: r.quoteTime ?? null, ...(r.quoteError ? { quote_error: r.quoteError } : {}) } : {}),
+    ...(r.formingTail ? { period_forming: true } : {}),
+    ...(r.note ? { note: r.noteTitle ?? r.note } : {}),
+  });
+  const missing = [...new Set([...(noHistory ? String(noHistory).replace(/^No price history for: /, "").split(", ") : []), ...((groupLoad as { missing: string[] } | null)?.missing ?? [])])].filter(Boolean);
+  const unit = lvl != null ? mv.unit : "a fraction (0.012 = 1.2%)";
+  return {
+    mode, bars: freq, on: isMetric ? mv.label : "price", moves_in: unit, lookback: lookbackDays,
+    ...(mode === "live" ? { horizon: horizonN } : { period: periodWindow }),
+    ...(mode === "live" && !isMetric ? { market_state: marketState, quotes_at: quotesAt } : {}),
+    names: rows.length, counts: R.sigmaSummary(rows), sort: { by: sort, dir },
+    rows: sorted.slice(0, top).map(row), ...(sorted.length > top ? { more: sorted.length - top } : {}),
+    ...(missing.length ? { no_prices: missing } : {}),
+  };
+};
+
 export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-pair-rank": pairRank,
   "research-pair-rank-validate": pairRankValidate,
@@ -596,4 +691,5 @@ export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-analogs": analogs,
   "research-similar-setups": similarSetups,
   "research-setups-screen": setupsScreen,
+  "research-sigma-snapshot": sigmaSnapshot,
 };

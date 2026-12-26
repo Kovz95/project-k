@@ -13,6 +13,7 @@ import { CORR_MODES, CORR_SAMPLES, DISLOC_DEFAULTS, DISLOC_MODES, MATRIX_DEFAULT
 import { SIMILAR_SETUPS_CHOICES as SS_CHOICES, SIMILAR_SETUPS_DEFAULTS as SS } from "@/lib/similarSetupsDefaults";
 import { SETUPS_SCREEN_CHOICES as ST_CHOICES, SETUPS_SCREEN_DEFAULTS as ST } from "@/lib/setupsScreenDefaults";
 import { algoKeys, defaultFeatures as SS_FEATURES, featureKeys, featurePresets, timeFeatureMeta } from "@/lib/similarSetupsAlgorithms";
+import * as SG from "@/lib/sigmaDefaults";
 import { tryKit, type Kit } from "./siteTools";
 import type { Ctx } from "./tools";
 
@@ -114,7 +115,7 @@ const CONDITION = z.object({
 export const PAGE_TOOLS: PageTool[] = [
   page({
     run: "pair_rank", page: "Pair Rank", at: "/pair-rank",
-    does: "ranks names 1…N by judging every pair on the chart of one against the other",
+    does: "names ranked 1…N by judging every pair, one's chart against the other's",
     about: [
       "Pair Rank run on names by the page's own code: every pair is judged on the chart of one against the other, and the verdicts add up to a ranking 1…N. Nothing is saved.",
       `Judged by a \`preset\` (${JUDGE_PRESETS.map((p) => `${p.id}: ${p.label.toLowerCase()}`).join("; ")}; default ${JUDGE_PRESETS[0].id}), or \`judges\`, the page's built-in judges by id with weight, sign and settings (a wrong one is answered with the list).`,
@@ -159,7 +160,7 @@ export const PAGE_TOOLS: PageTool[] = [
 
   page({
     run: "pair_rank_validate", page: "Pair Rank › Validate", at: "/pair-rank",
-    does: "Pair Rank's walk-forward: each past rebalance date's ranking held to the returns that followed",
+    does: "Pair Rank's walk-forward: past rankings against the returns that followed",
     about: [
       "Pair Rank's Validate tab run on names by the page's own code: on each past rebalance date (month-ends; week-ends on hourly bars) the names are ranked from the bars up to that date,",
       "and the ranking is held to the returns that followed. Nothing is saved. Takes pair_rank's settings (one bar size: no ladder) and `years` of dates (the page's default 5);",
@@ -214,7 +215,7 @@ export const PAGE_TOOLS: PageTool[] = [
 
   page({
     run: "pair_correlation", page: "Correlation › Pairwise", at: "/correlation",
-    does: "two series' correlation, beta, rolling correlation, lead or lag, stationarity and cointegration",
+    does: "two series' correlation, beta, lead or lag, cointegration",
     about: [
       "Correlation's Pairwise tab on two series, by the page's own code: their correlation (Pearson and Spearman), R², beta and alpha, adjusted for autocorrelation (effective N, t, p),",
       "the rolling correlation over `window` bars (its last value, range, where the last sits in its own history, month-ends), the rolling beta, which lead or lag correlates most,",
@@ -239,7 +240,7 @@ export const PAGE_TOOLS: PageTool[] = [
 
   page({
     run: "correlation_matrix", page: "Correlation › Matrix", at: "/correlation",
-    does: "every pair's correlation in a group, the most and least correlated, clusters and HRP weights",
+    does: "a group's correlations, clusters and HRP weights",
     about: [
       "Correlation's Matrix tab on a group, by the page's own code: every pair's correlation over the lookback, the most and least correlated pairs, each name's average correlation with the rest,",
       "and the page's hierarchical clusters with HRP weights (inverse-risk weights down the cluster tree, vols on the matrix's bars). Give `series` (TICKER, TICKER:metric, MACRO:id) or a saved `list` with a `metric`.",
@@ -265,7 +266,7 @@ export const PAGE_TOOLS: PageTool[] = [
 
   page({
     run: "dislocation_scan", page: "Correlation › Dislocations", at: "/correlation",
-    does: "pairs in a group whose correlation has come apart from its own normal, ranked",
+    does: "a group's pairs whose correlation broke from its normal",
     about: [
       "Correlation's Dislocations tab on a group, by the page's own code: pairs whose correlation has come apart from its own normal, ranked.",
       `Modes: crossTF (one timeframe out of line with the others), breakdown, spreadZ (the price spread stretched while correlation holds), recoupling, and idio (a name drifting from its subindustry peers). Default ${DISLOC_DEFAULTS.mode}.`,
@@ -378,7 +379,7 @@ export const PAGE_TOOLS: PageTool[] = [
 
   page({
     run: "setups_screen", page: "Setups Screener", at: "/setups-screener",
-    does: "names ranked by what followed past moments most like each one's chart now",
+    does: "names ranked by what followed setups like each one's now",
     about: [
       "The Setups Screener by its own code: Similar Setups' search on each name (the page's features, algorithm and SPY benchmark), then the page's composite at a horizon:",
       "the median forward return × √matches × how far the share up (or down, on the median's side) beat every bar's; with the consensus, × the presets' agreement and signal to noise.",
@@ -410,6 +411,47 @@ export const PAGE_TOOLS: PageTool[] = [
       const t = await tryRun("research-setups-screen", spec, fresh, ctx);
       if (t.status === "running") return running(t);
       return { ...(t.data as Row), data_to: t.dataDate };
+    },
+  }),
+
+  page({
+    run: "sigma_snapshot", page: "Sigma Snapshot", at: "/sigma-move",
+    does: "each name's move now in sigmas of its own volatility",
+    about: [
+      "Sigma Snapshot (Event Lab) by its own code. σ is the name's own volatility over `lookback` bars, and an EWMA one; the move is in those σ (× √bars for a longer move);",
+      "percentile is where it falls among the name's own moves of that length over the lookback. Live: the live quote against the close `horizon` bars back",
+      "(weekly or monthly bars: the week or month so far, period_forming); a pair is its legs' ratio. Period: the latest `period`-bar move from closes, no quotes.",
+      "On a workbook metric (`change` pct or level) there are no quotes, and a series too sparse or stopped says why in note.",
+      "Names: tickers (the workbook's or any held name, price only), pairs \"A/B\", a saved list; none = the whole workbook. rows are the page's table, biggest |σ| first; counts its strip.",
+    ].join(" "),
+    settings: {
+      mode: z.enum(["live", "period"]).default("live"),
+      tickers: z.array(z.string().min(1).max(40)).min(1).max(500).optional(),
+      pairs: z.array(z.string().regex(/^[^/\s]+\/[^/\s]+$/)).min(1).max(100).optional().describe("\"A/B\": the ratio of the legs' closes"),
+      list: z.string().min(1).max(120).optional().describe("a saved list's name: its names"),
+      bars: z.enum(SG.SIGMA_FREQS).default("daily"),
+      lookback: choiceOf(SG.LOOKBACK_OPTIONS.map((o) => o.days), SG.DEFAULT_LOOKBACK_DAYS).describe("bars σ is measured over"),
+      horizon: choiceOf(SG.HORIZON_OPTIONS.map((o) => o.n), SG.DEFAULT_HORIZON_N).describe("Live: bars the move spans"),
+      period: choiceOf(SG.PERIOD_WINDOW_OPTIONS.map((o) => o.days), SG.DEFAULT_PERIOD_WINDOW).describe("Period: bars the move spans"),
+      metric: z.string().min(1).max(80).optional().describe("a workbook metric instead of price"),
+      change: z.enum(["pct", "level"]).optional().describe("a metric's change: % or in its unit (default: the metric's own)"),
+      sort: z.enum(SG.SIGMA_SORT_KEYS).default(SG.SIGMA_LIVE_SORT.key), dir: z.enum(["asc", "desc"]).default(SG.SIGMA_LIVE_SORT.dir),
+      top: z.number().int().min(1).max(2000).default(100).describe("rows listed"),
+    },
+    async go(a, { k, tryRun, ctx, fresh }) {
+      if (a.change && !a.metric) throw new Error("change is for a metric: price moves are % changes");
+      const tickers = a.tickers?.length ? k.tickersOf(a.tickers, 500, ctx) : undefined;
+      const pairs = a.pairs?.map((p) => k.upper(p));
+      const badLeg = (pairs ?? []).flatMap((p) => p.split("/")).filter((l) => !k.okTicker(l));
+      if (badLeg.length) throw new Error(`not a ticker: ${badLeg.slice(0, 5).join(", ")}`);
+      const list = a.list ? await k.basket(k.api, a.list) : undefined;
+      const spec = {
+        mode: a.mode, tickers, pairs, list: list ? { name: list.name, tickers: k.tickersOf(list.tickers, 500, ctx) } : undefined,
+        freq: a.bars, lookback: a.lookback, horizon: a.horizon, period: a.period, metric: a.metric, change: a.change, sort: a.sort, dir: a.dir, top: a.top,
+      };
+      const t = await tryRun("research-sigma-snapshot", spec, fresh, ctx);
+      if (t.status === "running") return running(t);
+      return { ...(t.data as Row), ...(list ? { list: list.name } : {}), data_to: t.dataDate };
     },
   }),
 ];
@@ -473,9 +515,9 @@ export function pageTools(k: Kit): void {
   tool("run_page", {
     title: "Run a page",
     description: [
-      "Runs a page outside Research by the page's own code, with `settings` held to the page's own (page_runs lists each run's, with the page's defaults). Nothing is saved.",
+      "Runs a page outside Research on its own code; `settings` are the page's own (page_runs lists them, with defaults). Nothing is saved.",
       `The runs: ${PAGE_TOOLS.map((t) => `${t.run}, ${t.does}`).join("; ")}.`,
-      "A setting it doesn't know is refused with the list. If it answers `running`, call again with the same arguments (or start_job, which waits).",
+      "An unknown setting is refused with the list. `running`: call again with the same arguments (or start_job, which waits).",
     ].join(" "),
     inputSchema: {
       run: z.enum(RUNS), settings: z.record(z.string(), z.unknown()).optional(), fresh: z.boolean().default(false),

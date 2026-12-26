@@ -468,6 +468,7 @@ test("the client formats times only in lib/timeFormat.ts", () => {
     "pages/GlobalUniverseExplorer.tsx": "the US trading day",
     "pages/eventlab/EarningsFamily.tsx": "the US trading day",
     "pages/eventlab/SigmaFamily.tsx": "the last day a study reads to",
+    "lib/sigmaRun.ts": "the last day a study reads to (Sigma Snapshot's rows, moved out of its page)",
     "pages/weeklyRanks/rankCharts.tsx": "a calendar date",
     "components/seasonal/SeasonalGroupCalls.tsx": "a day of the year",
   };
