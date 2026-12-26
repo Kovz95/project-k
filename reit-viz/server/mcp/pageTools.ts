@@ -15,6 +15,7 @@ import { SETUPS_SCREEN_CHOICES as ST_CHOICES, SETUPS_SCREEN_DEFAULTS as ST } fro
 import { algoKeys, defaultFeatures as SS_FEATURES, featureKeys, featurePresets, timeFeatureMeta } from "@/lib/similarSetupsAlgorithms";
 import * as SG from "@/lib/sigmaDefaults";
 import { FUND_CONDITION_KINDS, METRIC_COND_OPS, STUDY_CONDITION_TYPES } from "@/lib/studyConditions";
+import { RM_COLUMNS } from "@/lib/rankMatrix";
 import { tryKit, type Kit } from "./siteTools";
 import type { Ctx } from "./tools";
 
@@ -513,6 +514,41 @@ export const PAGE_TOOLS: PageTool[] = [
         horizon: a.horizon, sort: a.sort, dir: a.dir, events: a.events, top: a.top,
       };
       const t = await tryRun("research-price-action", spec, fresh, ctx);
+      if (t.status === "running") return running(t);
+      return { ...(t.data as Row), ...(list ? { list: list.name } : {}), data_to: t.dataDate };
+    },
+  }),
+
+  page({
+    run: "rank_matrix", page: "Rank Matrix", at: "/rank-matrix",
+    does: "every ranking of a group side by side, where they split",
+    about: [
+      "Rank Matrix's Stocks tab by its own code: each ranking (the models Weekly Ranks compares with) as a column of oriented percentiles (100 = ranks best),",
+      "Agreement (their mean, over at least min_have counted columns) and Split (best less worst), on each ranking's defaults. Columns: " + RM_COLUMNS.map((c) => c.k).join(", ") + ";",
+      "level is near support, not a call; harsi is shown, never counted. The group is tickers or a saved list (8 names or more); none = the whole workbook.",
+      "validate adds the page's test: Agreement and each column against the next 21 bars, month-end by month-end over five years (slow).",
+      "No ranking here is shown to predict returns: read validate's t-stats, many tests at once.",
+    ].join(" "),
+    settings: {
+      tickers: z.array(z.string().min(1).max(40)).min(8).max(1500).optional(),
+      list: z.string().min(1).max(120).optional().describe("a saved list's name: its names"),
+      columns: z.array(z.enum(RM_COLUMNS.map((c) => c.k) as [string, ...string[]])).min(1).optional().describe("the columns shown (default: all)"),
+      level_counts: z.boolean().default(true).describe("Level counts toward Agreement"),
+      min_have: z.number().int().min(1).max(RM_COLUMNS.length).default(3).describe("counted columns a name needs for Agreement"),
+      only_splits: z.boolean().default(false).describe("only names top fifth on one column and bottom fifth on another"),
+      sort: z.enum(["agreement", "split", "name", ...RM_COLUMNS.map((c) => c.k)] as [string, ...string[]]).default("agreement"), dir: z.enum(["asc", "desc"]).default("desc"),
+      validate: z.boolean().default(false),
+      top: z.number().int().min(1).max(2000).default(100).describe("rows listed"),
+    },
+    async go(a, { k, tryRun, ctx, fresh }) {
+      if (a.tickers && a.list) throw new Error("one group: tickers or list");
+      const tickers = a.tickers?.length ? k.tickersOf(a.tickers, 1500, ctx) : undefined;
+      const list = a.list ? await k.basket(k.api, a.list) : undefined;
+      const spec = {
+        tickers, list: list ? { name: list.name, tickers: k.tickersOf(list.tickers, 1500, ctx) } : undefined, columns: a.columns,
+        levelCounts: a.level_counts, minHave: a.min_have, onlySplits: a.only_splits, sort: a.sort, dir: a.dir, validate: a.validate, top: a.top,
+      };
+      const t = await tryRun("research-rank-matrix", spec, fresh, ctx);
       if (t.status === "running") return running(t);
       return { ...(t.data as Row), ...(list ? { list: list.name } : {}), data_to: t.dataDate };
     },

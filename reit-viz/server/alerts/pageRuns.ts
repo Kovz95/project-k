@@ -827,6 +827,106 @@ const priceAction: ResearchRun = async (spec) => {
   };
 };
 
+// ── Rank Matrix (/rank-matrix), its Stocks tab: every ranking of a group side by side (each a column, on the page's
+// defaults: its "defaults" settings mode, since the pages' saved settings live in the browser), Agreement and Split,
+// in the page's order, and its Validate if asked. The page's own code: lib/rankMatrixTable over lib/rankMatrixRun.
+const RM_LEVELS = ["subindustry", "industry", "industryGroup", "subsector", "sector"];
+/** The group as the page builds it (pages/RankMatrix.tsx's names): the workbook's names without the hidden ones
+ *  (fetchWorkbookTickers, all of them when nothing is asked), each with its classification, and a name off the
+ *  workbook with its Global Universe row's (a basket's outsiders, lib/groupScope's basketOutsiderRows: matched by
+ *  ticker, FactSet code or price symbol, delisted rows included). The classification is the seasonal column's peers
+ *  and the Pairs tab's sub-industry. */
+export async function matrixNames(asked: string[]): Promise<import("@/lib/rankMatrixRun").RMName[]> {
+  const [{ fetchWorkbookTickers }, GU, { priceSymbolOf }] = await Promise.all([import("@/lib/fetchWorkbookTickers"), import("@/lib/globalUniverse"), import("@shared/priceSymbol")]);
+  const meta = await fetchWorkbookTickers();
+  const byT = new Map(meta.map((m) => [m.ticker.toUpperCase(), m as Record<string, unknown>]));
+  const tickers = asked.length ? asked : meta.map((m) => m.ticker);
+  const gu = new Map<string, Record<string, unknown>>();
+  if (tickers.some((t) => !byT.has(t.toUpperCase()))) {
+    // Where the Global Universe can't be read the page has no rows for them either (useGlobalUniverse's error).
+    const [all, effective] = await Promise.all([GU.loadGlobalRecords(), GU.loadEffectiveGlobalRecords()]).catch(() => [[], []] as const);
+    for (const r of [...effective, ...all.filter(GU.isDelistedGlobal)]) {
+      for (const k of [r.ticker, r.fdsTicker, priceSymbolOf(r as any)]) if (k) gu.set(String(k).toUpperCase(), r as unknown as Record<string, unknown>);
+    }
+  }
+  return tickers.map((t) => {
+    const m = byT.get(t.toUpperCase()), r = m ?? gu.get(t.toUpperCase());
+    const levels = Object.fromEntries(RM_LEVELS.map((k) => [k, String(r?.[k] ?? "")]));
+    return { ticker: m ? String(m.ticker) : t, inWorkbook: !!m, group: levels.subindustry || levels.industry, levels };
+  });
+}
+const rankMatrix: ResearchRun = async (spec) => {
+  const [T, RR, RM] = await Promise.all([import("@/lib/rankMatrixTable"), import("@/lib/rankMatrixRun"), import("@/lib/rankMatrix")]);
+  const keys = RM.RM_COLUMNS.map((c) => c.k);
+  const want: import("@/lib/rankMatrix").RMColKey[] = Array.isArray(spec.columns) && spec.columns.length ? [...new Set<string>(spec.columns.map(String))] as any : keys;
+  const bad = want.filter((k) => !keys.includes(k));
+  if (bad.length) throw new Error(`columns are ${keys.join(", ")}: not ${bad.join(", ")}`);
+  const visible = keys.filter((k) => want.includes(k));
+  const minHave = Number(spec.minHave ?? 3);
+  if (!Number.isInteger(minHave) || minHave < 1 || minHave > visible.length) throw new Error(`min_have is a whole number from 1 to the columns shown (${visible.length})`);
+  const sortK = String(spec.sort ?? "agreement"), dir = spec.dir === "asc" ? 1 : -1;
+  const SORTS = ["agreement", "split", "name", ...keys];
+  if (!SORTS.includes(sortK)) throw new Error(`sort is one of ${SORTS.join(", ")}`);
+  if (spec.dir != null && spec.dir !== "asc" && spec.dir !== "desc") throw new Error(`dir is asc or desc`);
+
+  const asked: string[] = [...new Set<string>([...(Array.isArray(spec.tickers) ? spec.tickers : []), ...(Array.isArray(spec.list?.tickers) ? spec.list.tickers : [])].map(upper).filter(Boolean))];
+  const names = await matrixNames(asked);
+  if (names.length < 8) throw new Error(`Rank Matrix ranks 8 names or more (the page's rule): ${names.length} asked`);
+  const S = RR.resolveSettings(false);
+  const cols: Partial<Record<import("@/lib/rankMatrix").RMColKey, import("@/lib/rankMatrix").RMColumn>> = {};
+  const failed: Partial<Record<string, string>> = {};
+  let px: Map<string, import("@/lib/rankMatrixRun").RMOhlc> = new Map();
+  await T.runMatrixColumns(names, S, new Set(visible), {
+    prog: () => {}, isCancelled: () => false, done: (k, c) => { cols[k] = c; }, failed: (k, e) => { failed[k] = String((e as Error)?.message ?? e); }, prices: (p) => { px = p; },
+  });
+  const levelCounts = spec.levelCounts !== false;
+  const include = T.matrixInclude(visible, levelCounts);
+  const colList = visible.map((k) => cols[k]).filter((c): c is import("@/lib/rankMatrix").RMColumn => !!c);
+  if (!colList.length) throw new Error(`no ranking returned a reading for these names${Object.keys(failed).length ? ` (${Object.entries(failed).map(([k, e]) => `${k}: ${e}`).join("; ")})` : ""}`);
+  const rows = RM.buildMatrix(names.map((n) => n.ticker), colList, include, minHave);
+  const shown = T.shownRows(rows, { onlySplits: !!spec.onlySplits, sort: { k: sortK as import("@/lib/rankMatrixTable").MatrixSortKey, dir } });
+  const top = Math.max(1, Math.min(2000, Number(spec.top ?? 100)));
+  const one = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : +v.toFixed(1));
+  const out: Record<string, unknown> = {
+    names: names.length, with_prices: px.size, settings: "each ranking's defaults",
+    columns: visible.map((k) => {
+      const d = RM.RM_COLUMNS.find((c) => c.k === k)!, c = cols[k];
+      return {
+        column: k, name: d.label, ranks_high: d.orient, counted: include.includes(k),
+        ...(c ? { readings: c.cells.size, missing: c.missing, ...(c.t != null ? { validate_t: six(c.t) } : {}), ...(c.tNote ? { t_note: c.tNote } : {}) } : { error: failed[k] ?? "returned nothing" }),
+      };
+    }),
+    with_agreement: rows.filter((r) => r.agreement != null).length, splits: rows.filter((r) => RM.isSplit(r)).length,
+    sort: { by: sortK, dir: dir === 1 ? "asc" : "desc" }, ...(spec.onlySplits ? { only_splits: true } : {}),
+    rows: shown.slice(0, top).map((r) => ({
+      ticker: r.name, agreement: one(r.agreement), counted: r.have,
+      ...(r.split ? { split: { gap: one(r.split.gap), best: r.split.best, worst: r.split.worst } } : {}),
+      ...Object.fromEntries(visible.filter((k) => r.cells[k]).map((k) => [k, { percentile: one(r.cells[k]!.pct), rank: r.cells[k]!.rank, reading: r.cells[k]!.text }])),
+    })),
+    ...(shown.length > top ? { more: shown.length - top } : {}),
+    ...(px.size < names.length ? { no_prices: names.filter((n) => !px.has(n.ticker)).map((n) => n.ticker) } : {}),
+  };
+  // Validate: the page's test of Agreement and each column, month-end by month-end, against the next 21 bars.
+  if (spec.validate) {
+    const extra = await T.matrixExtraHistories(px, names, S, new Set(visible), cols, {}, { busy: () => {}, cancelled: () => false });
+    const hists = T.matrixHists(visible, cols, extra);
+    const lacking = visible.filter((k) => !hists[k]);
+    if (lacking.length) out.validate = { not_run: `no month-end history for ${lacking.join(", ")}: leave ${lacking.length > 1 ? "them" : "it"} out of columns to validate the rest` };
+    else {
+      const v = T.matrixValidate(hists, px, visible, include, minHave);
+      const st = (x: import("@/lib/rankMatrixValidate").RMStat) => ({ mean: six(x.mean), t: six(x.t), hit_pct: one(x.hit), months: x.months });
+      out.validate = {
+        forward_bars: T.VAL_H, months: v.months, scored_name_months: v.decisions,
+        agreement: { rank_correlation: st(v.agreement.ic), top_minus_bottom_third_pct: st(v.agreement.tmb) },
+        columns: v.columns.map((c) => ({ column: c.k, rank_correlation: st(c.ic), top_minus_bottom_third_pct: st(c.tmb) })),
+        agreement_among_consensus: st(v.consensusIc), agreement_among_contested: st(v.contestedIc), contested_minus_consensus_pct: st(v.splitSpread),
+        caution: "many tests here: one |t| ≥ 2 among them can be luck (the page's own words)",
+      };
+    }
+  }
+  return out;
+};
+
 export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-pair-rank": pairRank,
   "research-pair-rank-validate": pairRankValidate,
@@ -838,4 +938,5 @@ export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-setups-screen": setupsScreen,
   "research-sigma-snapshot": sigmaSnapshot,
   "research-price-action": priceAction,
+  "research-rank-matrix": rankMatrix,
 };

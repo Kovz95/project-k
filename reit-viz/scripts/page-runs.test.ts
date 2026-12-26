@@ -40,7 +40,7 @@ const writes: string[] = [];
 /** Names off the workbook the hub holds (Sigma Snapshot's custom names and a list's outsiders). */
 const off: Record<string, number[]> = { OFF1: walk(0.0003), OFF2: walk(-0.0002, 700) };
 /** POSTs that only read: the batch of a metric's series, the bulk bars, the live quotes. */
-const READ_POSTS = new Set(["/api/batch-series", "/api/yahoo-prices/bars", "/api/quotes/live"]);
+const READ_POSTS = new Set(["/api/batch-series", "/api/yahoo-prices/bars", "/api/quotes/live", "/api/harsi-setup"]);
 /** A live quote: the last close moved by a name's own amount; none for MID. */
 const quoteOf = (s: string) => { const c = series[s] ?? off[s]; return c && s !== "MID" ? { symbol: s, last: c[c.length - 1] * (1 + ((s.charCodeAt(1) % 9) - 4) / 100), previousClose: c[c.length - 1], regularMarketTime: "2026-12-24T21:00:00Z", marketState: "CLOSED" } : null; };
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json" } });
@@ -50,6 +50,9 @@ g.fetch = async (u: any, init?: RequestInit) => {
   asked.push(p);
   if (init?.method && init.method !== "GET" && !READ_POSTS.has(p)) writes.push(`${init.method} ${p}`);
   if (p === "/api/classification-overrides") return json({ overrides: {} });
+  // Workbook names hidden on the server, and the Global Universe's rows for names off the workbook (Rank Matrix).
+  if (p === "/api/excluded-tickers/workbook") return json({ tickers: hiddenWb });
+  if (p === "/api/global-universe/live") return json({ basis: "live", records: [{ ticker: "OFF1 GR", fdsTicker: "OFF1", subindustry: "Office", industry: "Office REITs", sector: "REIT" }, { ticker: "OFF2", subindustry: "Retail", sector: "REIT", listed: false }] });
   if (p === "/api/dates") return json(axis);
   if (p === "/api/data/status") return json({ lastDate: axis.at(-1) });
   if (p === "/api/tickers") return json(Object.keys(series).map((ticker) => ({ ticker, name: ticker, sector: "REIT", subsector: SUBSECTOR[ticker] })));
@@ -672,4 +675,77 @@ test("research-price-action: a group in the page's order, a pair, a set of pairs
   await assert.rejects(run({ bars: "hourly" }), /bars is one of daily, weekly, monthly/);
   await assert.rejects(run({ sort: "nope" }), /sort is one of ticker, name, events/);
   await assert.rejects(run({ pairs: ["UP1/UP1"] }), /a pair is two different names with a slash/);
+});
+
+const RM_NAMES = [...Object.keys(series), "OFF1", "OFF2"];
+let hiddenWb: string[] = [];
+test("research-rank-matrix: the group as the page builds it (hidden names out, names off the workbook classified by the Global Universe)", async () => {
+  const { matrixNames, PAGE_RUNS } = await import("../server/alerts/pageRuns");
+  const got = await matrixNames(["UP1", "OFF1", "OFF2", "NOPE"]);
+  assert.deepEqual(got.map((n) => [n.ticker, n.inWorkbook, n.group, n.levels.subsector, n.levels.industry]), [
+    ["UP1", true, "", "Office", ""], ["OFF1", false, "Office", "", "Office REITs"], ["OFF2", false, "Retail", "", ""], ["NOPE", false, "", "", ""],
+  ], "a workbook name its own classification; one off it its Global Universe row's, by FactSet code too, delisted rows included");
+  await assert.rejects(PAGE_RUNS["research-rank-matrix"]({}), /8 names or more \(the page's rule\): 7 asked/, "the whole workbook");
+  hiddenWb = ["FLAT"];
+  try {
+    assert.deepEqual((await matrixNames([])).map((n) => n.ticker), Object.keys(series).filter((t) => t !== "FLAT"), "a hidden name is out of the whole workbook, as on the page");
+    assert.equal((await matrixNames(["FLAT"]))[0].inWorkbook, false);
+  } finally { hiddenWb = []; }
+});
+test("research-rank-matrix: the page's Run, Agreement and order on its own code, and the page reads the same module", async () => {
+  const page = fs.readFileSync("client/src/pages/RankMatrix.tsx", "utf8");
+  assert.match(page, /from "@\/lib\/rankMatrixTable"/);
+  for (const call of [/await runMatrixColumns\(names, S, want, \{/, /matrixInclude\(visible\.map\(\(c\) => c\.k\), levelCounts\)/, /shownRows\(rows, \{/, /await matrixExtraHistories\(px, names, S, vis, cols, extraHist, /,
+    /matrixHists\(visible, cols, extra\)/, /matrixValidate\(hists, px, visible, include, minHave\)/]) {
+    assert.match(page, call, `the page calls ${call}`);
+  }
+  for (const gone of [/function peerGroups\(/, /const settle = \(k: RMColKey/, /const VAL_YEARS = /, /const key = \(r: RMRow\)/]) assert.ok(!gone.test(page), `moved out of the page: ${gone}`);
+  writes.length = 0;
+  const run = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-rank-matrix"];
+  const T = await import("@/lib/rankMatrixTable");
+  const RR = await import("@/lib/rankMatrixRun");
+  const RM = await import("@/lib/rankMatrix");
+  const out = await run({ tickers: RM_NAMES });
+  assert.equal(out.names, RM_NAMES.length);
+  assert.deepEqual(out.columns.map((c: any) => c.column), RM.RM_COLUMNS.map((c) => c.k), "every column, in the page's order");
+  assert.equal(out.columns.find((c: any) => c.column === "harsi").counted, false, "HARSI is shown, never counted");
+  assert.deepEqual(out.sort, { by: "agreement", dir: "desc" });
+  assert.deepEqual(out.no_prices, ["SHORT"], "a name with too few bars has no prices, as on the page");
+  // The module's own Run, Agreement and order on the page's defaults.
+  const names = RM_NAMES.map((ticker) => series[ticker]
+    ? { ticker, inWorkbook: true, group: "", levels: { subindustry: "", industry: "", industryGroup: "", subsector: SUBSECTOR[ticker], sector: "REIT" } }
+    : { ticker, inWorkbook: false, group: ticker === "OFF2" ? "Retail" : "Office", levels: ticker === "OFF2" ? { subindustry: "Retail", industry: "", industryGroup: "", subsector: "", sector: "REIT" } : { subindustry: "Office", industry: "Office REITs", industryGroup: "", subsector: "", sector: "REIT" } });
+  const cols: any = {};
+  await T.runMatrixColumns(names, RR.resolveSettings(false), new Set(RM.RM_COLUMNS.map((c) => c.k)), { prog: () => {}, isCancelled: () => false, done: (k, c) => { cols[k] = c; }, failed: () => {}, prices: () => {} });
+  const visible = RM.RM_COLUMNS.map((c) => c.k);
+  const rows = RM.buildMatrix(RM_NAMES, visible.map((k) => cols[k]).filter(Boolean), T.matrixInclude(visible, true), 3);
+  const ref = T.shownRows(rows, { onlySplits: false, sort: { k: "agreement", dir: -1 } });
+  assert.deepEqual(out.rows.map((r: any) => [r.ticker, r.agreement]), ref.map((r) => [r.name, r.agreement == null ? null : +r.agreement.toFixed(1)]));
+  assert.ok(out.rows.filter((r: any) => r.agreement != null).length >= 5, "Agreement to read");
+  assert.ok(Object.keys(cols).length >= 4, "columns that ran");
+  assert.deepEqual(writes, []);
+});
+
+test("research-rank-matrix: some columns, a sort, splits only, Validate, and the page's refusals", async () => {
+  writes.length = 0;
+  const run = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-rank-matrix"];
+  const three = await run({ tickers: RM_NAMES, columns: ["seasonal", "strength", "level"], sort: "strength", dir: "asc", validate: true, minHave: 2 });
+  assert.deepEqual(three.columns.map((c: any) => c.column), ["strength", "seasonal", "level"], "the page's order, not the asking order");
+  const pcts = three.rows.map((r: any) => r.strength?.percentile).filter((v: any) => v != null);
+  assert.deepEqual(pcts, [...pcts].sort((a, b) => a - b), "lowest strength first");
+  assert.ok(three.validate.months > 0, "every column shown has a history: the page's test");
+  assert.equal(three.validate.forward_bars, 21);
+  assert.deepEqual(three.validate.columns.map((c: any) => c.column), ["strength", "seasonal", "level"]);
+  const off = await run({ tickers: RM_NAMES, columns: ["strength", "level"], levelCounts: false, minHave: 1 });
+  assert.deepEqual(off.columns.map((c: any) => c.counted), [true, false], "level left out of Agreement");
+  const splits = await run({ tickers: RM_NAMES, columns: ["strength", "seasonal", "level"], onlySplits: true, minHave: 2 });
+  assert.ok(splits.rows.length <= splits.splits);
+  const lacking = await run({ tickers: RM_NAMES, validate: true });
+  assert.match(lacking.validate.not_run, /no month-end history for /, "a column with no history: the page's test can't run, and says which");
+  assert.deepEqual(writes, []);
+  await assert.rejects(run({ tickers: ["UP1", "UP2"] }), /8 names or more/);
+  await assert.rejects(run({ tickers: RM_NAMES, columns: ["nope"] }), /columns are strength, earnings/);
+  await assert.rejects(run({ tickers: RM_NAMES, columns: ["strength", "level"], minHave: 3 }), /min_have is a whole number from 1 to the columns shown \(2\)/);
+  await assert.rejects(run({ tickers: RM_NAMES, sort: "course" }), /sort is one of agreement, split, name/);
+  await assert.rejects(run({ tickers: RM_NAMES, dir: "up" }), /dir is asc or desc/);
 });

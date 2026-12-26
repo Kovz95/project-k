@@ -23,12 +23,12 @@ import { useBasketScope, BasketScopeSelect, BasketPriceOnlyNote } from "@/compon
 import { useBasketOutsiders } from "@/lib/basketMembers";
 import { scopeTargets, scopeSymbol } from "@/lib/boundedRun";
 import { usePersistedState } from "@/lib/persistedState";
-import { NOT_COUNTED, RM_COLUMNS, buildMatrix, columnCorr, isSplit, scopeHash, snapshotOf, diffVsSnap, addSnap, type RMColKey, type RMColDef, type RMColumn, type RMRow, type RMSnap, type RMDelta } from "@/lib/rankMatrix";
+import { NOT_COUNTED, RM_COLUMNS, buildMatrix, columnCorr, scopeHash, snapshotOf, diffVsSnap, addSnap, type RMColKey, type RMColDef, type RMColumn, type RMRow, type RMSnap, type RMDelta } from "@/lib/rankMatrix";
 import { loadServerPref, saveServerPref } from "@/lib/serverPrefs";
-import { loadOhlc, colStrength, colLevel, colPca, colSeasonal, colAnalogs, colEarnings, colSignal, colRegime, colHarsi, histSeasonal, histAnalogs, monthEndDates, resolveSettings, type RMName, type RMOhlc, type RMSettings } from "@/lib/rankMatrixRun";
-import { histHarsi } from "@/lib/harsiColumn";
-import { validateMatrix, forwardByMonth, type RMHist, type RMValidate } from "@/lib/rankMatrixValidate";
+import { resolveSettings, type RMName, type RMOhlc, type RMSettings } from "@/lib/rankMatrixRun";
+import type { RMHist, RMValidate } from "@/lib/rankMatrixValidate";
 import { PairMatrixTab } from "@/components/rankMatrix/PairMatrixTab";
+import { runMatrixColumns, matrixInclude, shownRows, matrixExtraHistories, matrixHists, matrixValidate, VAL_YEARS, VAL_H } from "@/lib/rankMatrixTable";
 import { ValidateTable, type ValTestRow } from "@/components/ValidateTable";
 import { GH } from "@/lib/columns/glossary";
 import "@/lib/hints/rankMatrix";
@@ -38,7 +38,6 @@ const f2 = (v: number | null | undefined, d = 2) => (v == null || !Number.isFini
 type SortKey = RMColKey | "agreement" | "split" | "name" | "delta" | "course" | "rest" | "chart";
 const SNAPS_KEY = "reit-viz:rank-matrix:snapshots";
 const LEVEL_KEYS = ["subindustry", "industry", "industryGroup", "subsector", "sector"];
-const VAL_YEARS = 5, VAL_H = 21;
 type ColState = { status: "idle" | "running" | "done" | "error"; done: number; total: number; error?: string };
 
 export default function RankMatrix() {
@@ -135,24 +134,13 @@ function StockMatrix({ names }: { names: RMName[] }) {
     setState(init);
     const isCancelled = () => cancel.current;
     const prog = (k: RMColKey | "prices", done: number, total: number) => setState((s) => ({ ...s, [k]: { ...(s[k] ?? { status: "running" }), status: "running", done, total } }));
-    const settle = (k: RMColKey, p: Promise<RMColumn>) => p.then((c) => { if (!cancel.current) { setCols((x) => ({ ...x, [k]: c })); setState((s) => ({ ...s, [k]: { ...(s[k] as ColState), status: "done" } })); } })
-      .catch((e) => setState((s) => ({ ...s, [k]: { ...(s[k] as ColState), status: "error", error: String(e?.message ?? e) } })));
-    // Earnings and Live signal have their own loaders — start them at once.
-    const early = [want.has("earnings") ? settle("earnings", colEarnings(names, prog, isCancelled, S)) : null, want.has("signal") ? settle("signal", colSignal(names, prog, isCancelled, S)) : null, want.has("regime") ? settle("regime", colRegime(names, prog, isCancelled, S)) : null];
-    setExtraHist({}); setValErr("");
-    const px = await loadOhlc(names, prog, isCancelled);
-    pxRef.current = px;
-    setState((s) => ({ ...s, prices: { status: "done", done: px.size, total: names.length } }));
-    const groupOf = peerGroups(names, S);
-    if (!cancel.current) await Promise.all([
-      ...early,
-      want.has("strength") ? settle("strength", colStrength(px, prog, isCancelled, S)) : null,
-      want.has("level") ? settle("level", colLevel(px, prog, isCancelled, S)) : null,
-      want.has("pca") ? settle("pca", colPca(px, prog, isCancelled, S)) : null,
-      want.has("seasonal") ? settle("seasonal", colSeasonal(px, groupOf, prog, isCancelled, S)) : null,
-      want.has("analogs") ? settle("analogs", colAnalogs(px, prog, isCancelled, S)) : null,
-      want.has("harsi") ? settle("harsi", colHarsi(names, px, prog, isCancelled)) : null,
-    ]);
+    await runMatrixColumns(names, S, want, {
+      prog, isCancelled,
+      done: (k, c) => { setCols((x) => ({ ...x, [k]: c })); setState((s) => ({ ...s, [k]: { ...(s[k] as ColState), status: "done" } })); },
+      failed: (k, e) => setState((s) => ({ ...s, [k]: { ...(s[k] as ColState), status: "error", error: String((e as any)?.message ?? e) } })),
+      started: () => { setExtraHist({}); setValErr(""); },
+      prices: (px) => { pxRef.current = px; setState((s) => ({ ...s, prices: { status: "done", done: px.size, total: names.length } })); },
+    });
     setRunning(false);
   };
   const stop = () => { cancel.current = true; setRunning(false); setValBusy(""); };
@@ -161,17 +149,9 @@ function StockMatrix({ names }: { names: RMName[] }) {
     const px = pxRef.current; if (!px) return;
     cancel.current = false; setValErr("");
     try {
-      const asOfs = monthEndDates(px, VAL_YEARS);
       const S = ranS ?? resolveSettings(false);
-      const groupOf = peerGroups(names, S);
       const vis = new Set(visible.map((c) => c.k));
-      const next: Partial<Record<RMColKey, RMHist>> = { ...extraHist };
-      if (vis.has("seasonal") && cols.seasonal && !next.seasonal) { setValBusy("seasonal history"); next.seasonal = await histSeasonal(px, groupOf, asOfs, () => {}, S); }
-      if (vis.has("analogs") && cols.analogs && !next.analogs && !cancel.current) {
-        setValBusy("analog history");
-        next.analogs = await histAnalogs(px, VAL_YEARS, (_k, d, t) => setValBusy(`analog history ${d}/${t} month-ends`), () => cancel.current, S);
-      }
-      if (vis.has("harsi") && cols.harsi && !next.harsi && !cancel.current) { setValBusy("HARSI history"); next.harsi = await histHarsi(px, VAL_YEARS, () => cancel.current); }
+      const next = await matrixExtraHistories(px, names, S, vis, cols, extraHist, { busy: setValBusy, cancelled: () => cancel.current });
       if (!cancel.current) setExtraHist(next);
     } catch (e: any) { if (!cancel.current) setValErr(e?.message ?? "Validate failed"); }
     finally { setValBusy(""); }
@@ -179,7 +159,7 @@ function StockMatrix({ names }: { names: RMName[] }) {
 
   const colList = useMemo(() => visible.map((c) => cols[c.k]).filter((c): c is RMColumn => !!c), [cols, visible]);
   // Your HARSI pullback is shown, never counted (NOT_COUNTED): Agreement and its history stay what they were.
-  const include = useMemo(() => visible.filter((c) => (c.k !== "level" || levelCounts) && !NOT_COUNTED.has(c.k)).map((c) => c.k), [levelCounts, visible]);
+  const include = useMemo(() => matrixInclude(visible.map((c) => c.k), levelCounts), [levelCounts, visible]);
   const rows = useMemo(() => (colList.length ? buildMatrix(names.map((n) => n.ticker), colList, include, minHave) : []), [colList, names, include, minHave]);
   // Snapshot: saved once per finished run (one per day per scope and settings mode).
   const scope = useMemo(() => scopeHash(names.map((n) => n.ticker)), [names]);
@@ -212,12 +192,11 @@ function StockMatrix({ names }: { names: RMName[] }) {
     const lowUp = new Set(ranked.slice(ranked.length - fifth).filter((r) => dirOf(r.name)?.v === "up").map((r) => r.name));
     return { highDown, lowUp };
   }, [rows, dirOf]);
-  const shown = useMemo(() => {
-    const v = rows.filter((r) => Object.keys(r.cells).length > 0 && (!onlySplits || isSplit(r)) && (!vsChart || (vsChart === "high-down" ? vsChartSets.highDown : vsChartSets.lowUp).has(r.name)));
-    const key = (r: RMRow): number | string | null => sort.k === "name" ? r.name : sort.k === "agreement" ? r.agreement : sort.k === "split" ? r.split?.gap ?? null : sort.k === "delta" ? delta?.get(r.name)?.dAgree ?? null
-      : sort.k === "course" ? courseShare(courseOfRow(r)?.c) : sort.k === "rest" ? courseOfRow(r)?.c.restMean ?? null : sort.k === "chart" ? directionSort(dirOf(r.name)) : r.cells[sort.k]?.pct ?? null;
-    return v.sort((a, b) => { const x = key(a), y = key(b); if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (x < y ? -1 : x > y ? 1 : 0) * sort.dir; });
-  }, [rows, onlySplits, sort, delta, courseOfRow, dirOf, vsChart, vsChartSets]);
+  const shown = useMemo(() => shownRows(rows, {
+    onlySplits, sort, delta,
+    keep: vsChart ? (r) => (vsChart === "high-down" ? vsChartSets.highDown : vsChartSets.lowUp).has(r.name) : undefined,
+    own: (k, r) => (k === "course" ? courseShare(courseOfRow(r)?.c) : k === "rest" ? courseOfRow(r)?.c.restMean ?? null : directionSort(dirOf(r.name))),
+  }), [rows, onlySplits, sort, delta, courseOfRow, dirOf, vsChart, vsChartSets]);
   const stale = ranKey && ranKey !== scopeKey && !running;
   // ⚠ `short` stays the CSV cell value (split_best / split_worst); the screen shows `head`.
   const short = (k: RMColKey) => RM_COLUMNS.find((c) => c.k === k)!.short;
@@ -431,19 +410,9 @@ function ValidateBlock({ visible, cols, extra, px, include, minHave, busy, err, 
   visible: RMColKey[]; cols: Partial<Record<RMColKey, RMColumn>>; extra: Partial<Record<RMColKey, RMHist>>; px: Map<string, RMOhlc> | null;
   include: RMColKey[]; minHave: number; busy: string; err: string; onRun: () => void; onCancel: () => void;
 }) {
-  const hists = useMemo(() => {
-    const h: Partial<Record<RMColKey, RMHist>> = {};
-    for (const k of visible) { const x = extra[k] ?? cols[k]?.hist; if (x) h[k] = x; }
-    return h;
-  }, [cols, extra, visible]);
+  const hists = useMemo(() => matrixHists(visible, cols, extra), [cols, extra, visible]);
   const ready = visible.every((k) => hists[k]);
-  const val = useMemo<RMValidate | null>(() => {
-    if (!ready || !px) return null;
-    const yms = [...(hists[visible.find((k) => k !== "seasonal" && k !== "analogs") ?? visible[0]]?.keys() ?? [])].sort();
-    const since = yms.length ? yms[Math.max(0, yms.length - VAL_YEARS * 12)] : "0000-00";
-    const fwd = forwardByMonth(px, VAL_H, since);
-    return validateMatrix(hists, fwd, VAL_H, include, minHave);
-  }, [ready, hists, px, include, minHave]);
+  const val = useMemo<RMValidate | null>(() => (!ready || !px ? null : matrixValidate(hists, px, visible, include, minHave)), [ready, hists, px, include, minHave]);
   const short = (k: RMColKey) => RM_COLUMNS.find((c) => c.k === k)!.head;
   const pct = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
   const best = val ? [...val.columns].filter((c) => c.ic.t != null).sort((a, b) => Math.abs(b.ic.t!) - Math.abs(a.ic.t!))[0] : null;
@@ -483,10 +452,4 @@ function ValidateBlock({ visible, cols, extra, px, include, minHave, busy, err, 
       )}
     </div>
   );
-}
-
-/** Seasonal peer groups at the level the seasonal settings use ("scope" = everyone together). */
-function peerGroups(names: RMName[], S: RMSettings): Map<string, string> {
-  const lvl = S.seasonal.peerLevel;
-  return new Map(names.map((n) => [n.ticker, lvl === "scope" ? "scope" : (n.levels?.[lvl] ?? n.group ?? "")]));
 }
