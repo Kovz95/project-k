@@ -10,6 +10,9 @@
 import { z } from "zod";
 import { JUDGE_PRESETS } from "@/lib/pairRankPresets";
 import { CORR_MODES, CORR_SAMPLES, DISLOC_DEFAULTS, DISLOC_MODES, MATRIX_DEFAULTS, PAIRWISE_DEFAULTS } from "@/lib/correlationRuns";
+import { SIMILAR_SETUPS_CHOICES as SS_CHOICES, SIMILAR_SETUPS_DEFAULTS as SS } from "@/lib/similarSetupsDefaults";
+import { SETUPS_SCREEN_CHOICES as ST_CHOICES, SETUPS_SCREEN_DEFAULTS as ST } from "@/lib/setupsScreenDefaults";
+import { algoKeys, defaultFeatures as SS_FEATURES, featureKeys, featurePresets, timeFeatureMeta } from "@/lib/similarSetupsAlgorithms";
 import { tryKit, type Kit } from "./siteTools";
 import type { Ctx } from "./tools";
 
@@ -36,6 +39,12 @@ export interface PageTool {
 function page<S extends z.ZodRawShape>(t: Omit<PageTool, "settings" | "go"> & { settings: S; go(a: z.infer<z.ZodObject<S>>, x: Go): Promise<Row> }): PageTool {
   return { ...t, settings: z.object(t.settings).strict(), go: t.go as PageTool["go"] };
 }
+
+/** One of a page's numeric choices: the select's values, its default the page's. */
+const choiceOf = (vals: readonly (number | { value: number })[], dflt: number) => {
+  const lits = vals.map((v) => z.literal(typeof v === "number" ? v : v.value));
+  return z.union(lits as unknown as [z.ZodLiteral<number>, z.ZodLiteral<number>, ...z.ZodLiteral<number>[]]).default(dflt);
+};
 
 const running = (t: Row) => ({ running: true, seconds_so_far: Math.round(t.ms / 1000), note: "still running, and it carries on: call run_page again with the same arguments to read it (or start_job, which waits)" });
 
@@ -315,6 +324,94 @@ export const PAGE_TOOLS: PageTool[] = [
       return { ...(t.data as Row), data_to: t.dataDate };
     },
   }),
+
+  page({
+    run: "similar_setups", page: "Similar Setups", at: "/similar-setups",
+    does: "past moments most like a name's chart now, and what followed",
+    about: [
+      "The Similar Setups page by its own code: today's reading on each feature (z-scored on the series' own history), the past bars nearest to it, and what followed",
+      "1, 3, 6 and 12 months on (median, mean, quartiles, share up and down, against every bar's). The subject is a name, a pair's ratio (ticker A/B, or pair_with),",
+      "a saved list's index (list) or a group's equal-weight index (tickers); per_name adds each member's own search. SPY is the benchmark the cross-sectional features read.",
+      "Algorithms: knn (the n nearest), kernel (all bars weighted by nearness), dtw (the recent path's shape), regime (today's K-means cluster).",
+      "consensus runs every feature preset and says how far they agree. Features are the page's keys; a workbook metric's as m:z252:<metric> or m:chg63:<metric>, for a single name.",
+      "Nothing here has been shown to predict returns: read the up and down shares against every bar's.",
+    ].join(" "),
+    settings: {
+      ticker: z.string().min(1).max(40).optional().describe("a name, or A/B for a pair's ratio"),
+      pair_with: z.string().max(40).optional().describe("the page's Pair mode: ticker ÷ this"),
+      list: z.string().min(1).max(120).optional().describe("a saved list's name: its own index"),
+      tickers: z.array(z.string().min(1).max(40)).min(2).max(1000).optional().describe("a group: its equal-weight index"),
+      per_name: z.boolean().default(false).describe("each member's own search too (a list or a group)"),
+      features: z.array(z.string().min(1).max(80)).min(1).max(40).optional()
+        .describe(`the page's feature keys (default ${SS_FEATURES.join(", ")}): ${[...featureKeys, ...Object.keys(timeFeatureMeta)].join(", ")}`),
+      algorithm: z.enum(algoKeys as [string, ...string[]]).default(SS.algo),
+      neighbors: choiceOf(SS_CHOICES.n, SS.n), exclude_last: choiceOf(SS_CHOICES.exclusion, SS.exclusion).describe("bars before today left out of the search"),
+      lookback: choiceOf(SS_CHOICES.lookbackBars, SS.lookbackBars).describe("bars searched (0 = all)"), dtw_window: choiceOf(SS_CHOICES.dtwWindow, SS.dtwWindow),
+      kernel_h: choiceOf(SS_CHOICES.kernelH, SS.kernelH).describe("0 = auto"), regime_k: choiceOf(SS_CHOICES.regimeK, SS.regimeK),
+      consensus: z.boolean().default(false),
+      presets: z.array(z.enum(Object.keys(featurePresets) as [string, ...string[]])).min(1).max(20).optional().describe("the consensus' presets (default all but Classic (6))"),
+      matches: z.number().int().min(0).max(100).default(20).describe("matched dates listed, nearest first"),
+    },
+    async go(a, { k, tryRun, ctx, fresh }) {
+      if ([a.ticker, a.list, a.tickers?.length].filter(Boolean).length !== 1) throw new Error("give one of: ticker (A/B for a pair's ratio), list, tickers");
+      if (a.pair_with && !a.ticker) throw new Error("pair_with goes with ticker");
+      if (a.pair_with && a.ticker?.includes("/")) throw new Error("a pair is A/B or a ticker with pair_with, one of the two");
+      for (const t of [...(a.ticker ?? "").split("/"), a.pair_with]) if (t && !k.okTicker(t)) throw new Error(`not a ticker: ${t}`);
+      if (a.per_name && !a.list && !a.tickers) throw new Error("per_name goes with a list or tickers");
+      const known = new Set([...featureKeys, ...Object.keys(timeFeatureMeta)]);
+      const unknown = (a.features ?? []).filter((f) => !known.has(f) && !/^m:(z252|chg63):./.test(f));
+      if (unknown.length) throw new Error(`no feature ${unknown.slice(0, 5).map((f) => `"${f}"`).join(", ")}: page_runs { run: "similar_setups" } lists them`);
+      const list = a.list ? await k.basket(k.api, a.list) : null;
+      // The per-name run searches each member: held to a call's (or a job's) size.
+      if (a.per_name && list) k.tickersOf(list.tickers, 100, ctx);
+      const group = a.tickers ? k.tickersOf(a.tickers, 100, ctx) : undefined;
+      const spec = {
+        ticker: a.ticker ? k.upper(a.ticker) : undefined, pairB: a.pair_with ? k.upper(a.pair_with) : undefined, list: list?.name, group, perName: a.per_name,
+        features: a.features, algo: a.algorithm, n: a.neighbors, exclusion: a.exclude_last, lookbackBars: a.lookback, dtwWindow: a.dtw_window, kernelH: a.kernel_h,
+        regimeK: a.regime_k, consensus: a.consensus, presets: a.presets, matches: a.matches,
+      };
+      const t = await tryRun("research-similar-setups", spec, fresh, ctx);
+      if (t.status === "running") return running(t);
+      return { ...(t.data as Row), data_to: t.dataDate };
+    },
+  }),
+
+  page({
+    run: "setups_screen", page: "Setups Screener", at: "/setups-screener",
+    does: "names ranked by what followed past moments most like each one's chart now",
+    about: [
+      "The Setups Screener by its own code: Similar Setups' search on each name (the page's features, algorithm and SPY benchmark), then the page's composite at a horizon:",
+      "the median forward return × √matches × how far the share up (or down, on the median's side) beat every bar's; with the consensus, × the presets' agreement and signal to noise.",
+      "rows are the page's table as it opens, highest composite first; top_long and top_short are its ten each way; not_searched says why a name wasn't (too few bars, no prices).",
+      "Weekly bars read completed weeks (forward 1M / 3M / 6M / 1Y = 4 / 13 / 26 / 52 weeks). `as_of` pretends it is that day. Features are the page's keys; a workbook metric's as m:z252:<metric> or m:chg63:<metric>.",
+      "No composite has been shown to predict returns.",
+    ].join(" "),
+    settings: {
+      tickers: z.array(z.string().min(1).max(40)).min(1).max(1000).optional(), list: z.string().min(1).max(120).optional().describe("a saved list's name: its names"),
+      features: z.array(z.string().min(1).max(80)).min(1).max(40).optional().describe(`the page's feature keys (default ${SS_FEATURES.join(", ")}; the same keys as similar_setups)`),
+      algorithm: z.enum(algoKeys as [string, ...string[]]).default(ST.algo),
+      neighbors: choiceOf(ST_CHOICES.n, ST.n), exclude_last: choiceOf(ST_CHOICES.exclusion, ST.exclusion).describe("bars before today left out of the search"),
+      dtw_window: choiceOf(ST_CHOICES.dtwWindow, ST.dtwWindow), kernel_h: choiceOf(ST_CHOICES.kernelH, ST.kernelH).describe("0 = auto"), regime_k: choiceOf(ST_CHOICES.regimeK, ST.regimeK),
+      bars: z.enum(ST_CHOICES.bars).default(ST.bars), as_of: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), horizon: z.enum(ST_CHOICES.horizon).default(ST.horizon),
+      consensus: z.boolean().default(false),
+      presets: z.array(z.enum(Object.keys(featurePresets) as [string, ...string[]])).min(1).max(20).optional().describe("the consensus' presets (default all but Classic (6))"),
+      top: z.number().int().min(1).max(1000).default(50).describe("rows listed"),
+    },
+    async go(a, { k, tryRun, ctx, fresh }) {
+      if (!!a.list === !!a.tickers?.length) throw new Error("give tickers or a saved list, one of the two");
+      const known = new Set([...featureKeys, ...Object.keys(timeFeatureMeta)]);
+      const unknown = (a.features ?? []).filter((f) => !known.has(f) && !/^m:(z252|chg63):./.test(f));
+      if (unknown.length) throw new Error(`no feature ${unknown.slice(0, 5).map((f) => `"${f}"`).join(", ")}: page_runs { run: "similar_setups" } lists them`);
+      const tickers = k.tickersOf(a.list ? (await k.basket(k.api, a.list)).tickers : a.tickers!, 100, ctx);
+      const spec = {
+        tickers, features: a.features, algo: a.algorithm, n: a.neighbors, exclusion: a.exclude_last, dtwWindow: a.dtw_window, kernelH: a.kernel_h, regimeK: a.regime_k,
+        bars: a.bars, asOf: a.as_of, horizon: a.horizon, consensus: a.consensus, presets: a.presets, top: a.top,
+      };
+      const t = await tryRun("research-setups-screen", spec, fresh, ctx);
+      if (t.status === "running") return running(t);
+      return { ...(t.data as Row), data_to: t.dataDate };
+    },
+  }),
 ];
 
 /** A setting as page_runs shows it, read off its schema (never a second copy of a default or a choice). */
@@ -324,6 +421,7 @@ export function settingOf(schema: z.ZodTypeAny): Row {
     if (s instanceof z.ZodDefault) { dflt = s._def.defaultValue(); s = s._def.innerType; } else if (s instanceof z.ZodOptional) { optional = true; s = s.unwrap(); } else break;
   }
   const out: Row = s instanceof z.ZodEnum ? { type: "choice", choices: [...s.options] }
+    : s instanceof z.ZodUnion && (s.options as z.ZodTypeAny[]).every((o) => o instanceof z.ZodLiteral) ? { type: "choice", choices: (s.options as z.ZodLiteral<unknown>[]).map((o) => o.value) }
     : s instanceof z.ZodNumber ? { type: s.isInt ? "whole number" : "number", ...(s.minValue !== null ? { min: s.minValue } : {}), ...(s.maxValue !== null ? { max: s.maxValue } : {}) }
     : s instanceof z.ZodBoolean ? { type: "true or false" }
     : s instanceof z.ZodString ? { type: "text" }

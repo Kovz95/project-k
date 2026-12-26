@@ -32,6 +32,7 @@ const walk = (drift: number, n = axis.length) => { let p = 100; return Array.fro
 const series: Record<string, number[]> = {
   UP1: walk(0.0012), UP2: walk(0.0009), MID: walk(0.0002), DN1: walk(-0.0006), DN2: walk(-0.001), FLAT: walk(0), SHORT: walk(0.001, 60),
 };
+const spy = walk(0.0004);
 const SUBSECTOR: Record<string, string> = { UP1: "Office", DN1: "Office", MID: "Office", UP2: "Retail", DN2: "Retail", FLAT: "Alone", SHORT: "Office" };
 const pfo: Record<string, number[]> = Object.fromEntries(Object.entries(series).map(([t, c]) => [t, c.map((v, i) => 10 + v / 50 + Math.sin(i / 40))]));
 const asked: string[] = [];
@@ -50,6 +51,13 @@ g.fetch = async (u: any, init?: RequestInit) => {
   // One macro series, for Analogs' regime split and its macro conditions.
   if (p === "/data/macro/catalog.json") return json([{ id: "DGS10", label: "10-Year Treasury", category: "Rates", unit: "%", freq: "daily" }]);
   if (p === "/data/macro/DGS10.json") return json(axis.map((time, i) => ({ time, value: 3 + Math.sin(i / 90) })));
+  // SPY, Similar Setups' benchmark (off the workbook: its price cache), a saved list and that list's index.
+  if (p === "/api/yahoo-prices/SPY") return json({ dates: axis, closes: spy });
+  if (p === "/api/baskets") return json({ baskets: [{ id: "b-scratch", name: "Scratch", tickers: ["UP1", "MID", "DN1"] }] });
+  if (p === "/api/basket/ohlc") {
+    const legs = (JSON.parse(String(init?.body ?? "{}")).basket?.tickers ?? []).map((x: string) => series[x]).filter(Boolean);
+    return json(axis.map((date, i) => { const c = legs.reduce((a: number, l: number[]) => a + l[i], 0) / legs.length; return { date, open: c, high: c * 1.01, low: c * 0.99, close: c, volume: 3e6 }; }));
+  }
   const t = /^\/api\/ticker\/([A-Z0-9]+)$/.exec(p)?.[1];
   if (t && series[t]) {
     const c = series[t];
@@ -341,4 +349,117 @@ test("research-analogs: bar sizes, pairs, a benchmark, the regime off, and the p
   await assert.rejects(run({ ticker: "UP1", conditions: [{ measure: "rsi", params: { length: 9 } }] }), /rsi has no setting length: it takes period/);
   await assert.rejects(run({ ticker: "NOPE" }), /No prices for NOPE\./);
   await assert.rejects(run({ ticker: "UP1", freq: "hourly" }), /no bar size "hourly"/);
+});
+
+// ── Similar Setups: the page's search on a name, a pair, a list's index or a group, through lib/similarSetupsRun ──
+
+test("research-similar-setups: the page's search on a name, with its defaults, the module's own numbers", async () => {
+  const page = fs.readFileSync("client/src/pages/SimilarSetups.tsx", "utf8");
+  assert.match(page, /from "@\/lib\/similarSetupsRun"/);
+  for (const call of [/await loadSimilarTarget\(/, /similarConsensus\(priceSeries, consensusPresets, algoParams\)/, /perTickerRow\(item, featSet, params, runMetrics\)/, /perTickerItems\(mode, \{/, /SIMILAR_SETUPS_CHOICES\.n\.map/, /React\.useState<number>\(SIMILAR_SETUPS_DEFAULTS\.n\)/]) {
+    assert.match(page, call, `the page calls ${call}`);
+  }
+  for (const gone of [/function computeSetupResult/, /async function loadTargetSeries/, /const loadOne = /, /\[10, 20, 30, 50, 100\]\.map/, /const wtAvg = /]) assert.doesNotMatch(page, gone, "moved out of the page");
+  writes.length = 0;
+  const run = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-similar-setups"];
+  const S = await import("@/lib/similarSetupsRun");
+  const out = await run({ ticker: "up1" });
+  assert.deepEqual([out.subject, out.mode, out.bars, out.spy, typeof out.volume], ["UP1", "single", axis.length, true, "boolean"]);
+  assert.deepEqual(out.settings, { ...S.SIMILAR_SETUPS_DEFAULTS }, "the page's settings when nothing is asked");
+  assert.deepEqual(out.features.map((f: any) => f.key).sort(), [...S.defaultSimilarFeatures()].sort(), "the page's six features");
+  assert.equal(out.matched, S.SIMILAR_SETUPS_DEFAULTS.n, "KNN: the 20 nearest");
+  // The run is the module's search on the module's series.
+  const series = (await S.loadSimilarTarget({ mode: "single", singleTicker: "UP1", typedPair: "", basketSymbol: "", basket: null, industryTickers: [], industryLabel: "", pairA: "UP1", pairB: "" }))!;
+  const ref = S.computeSetupResult(series, S.defaultSimilarFeatures(), { ...S.SIMILAR_SETUPS_DEFAULTS }, null)!;
+  assert.equal(out.candidates, ref.total);
+  assert.deepEqual(out.horizons["3M"].median, +ref.h3M!.median.toPrecision(6));
+  assert.deepEqual(out.horizons["1Y"].up_usually, +ref.h1Y!.baseLong.toPrecision(6));
+  assert.deepEqual(out.matches.map((m: any) => m.date), [...ref.matches].sort((a, b) => a.distance - b.distance).map((m) => m.date), "nearest first, as the page's table opens");
+  assert.equal("weight" in out.matches[0], false, "a weight only for the kernel");
+  assert.deepEqual(writes, []);
+});
+
+test("research-similar-setups: the consensus, a pair, a list's index, a group and its names, and the page's refusals", async () => {
+  const run = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-similar-setups"];
+  const S = await import("@/lib/similarSetupsRun");
+  const cons = await run({ ticker: "UP1", consensus: true, algo: "kernel", n: 30, matches: 5 });
+  assert.deepEqual(cons.consensus.presets.map((r: any) => r.preset), [...S.defaultConsensusPresets()]);
+  assert.match(cons.consensus.verdict, /^(Strong|Moderate|Weak|Mixed)/);
+  assert.equal(cons.matches.length, 5);
+  assert.ok("weight" in cons.matches[0]);
+  const pair = await run({ ticker: "UP1", pairB: "DN1" });
+  assert.deepEqual([pair.subject, pair.mode, pair.volume], ["UP1 / DN1", "pair", false]);
+  const typed = await run({ ticker: "UP1/DN1" });
+  assert.deepEqual([typed.subject, typed.mode], ["UP1 / DN1", "single"]);
+  const list = await run({ list: "scratch", perName: true });
+  assert.deepEqual([list.subject, list.mode], ["Scratch", "basket"]);
+  assert.deepEqual(list.per_name.map((r: any) => r.ticker).sort(), ["DN1", "MID", "UP1"]);
+  const group = await run({ group: ["UP1", "MID", "DN1", "UP2", "SHORT"], perName: true, features: ["ret20", "rsi14", "volumeZ20"] });
+  assert.deepEqual([group.mode, group.coverage], ["industry", { used: 5, total: 5 }]);
+  assert.deepEqual(group.left_out, [{ key: "volumeZ20", label: group.left_out[0].label, why: "needs volume, which this series has none of" }], "the composite has no volume");
+  const meds = group.per_name.map((r: any) => r.median["3M"]).filter((v: any) => v !== null);
+  assert.deepEqual(meds, [...meds].sort((a: number, b: number) => b - a), "by median 3M, highest first");
+  assert.equal(group.per_name.at(-1).note, "<252 bars (60)", "a name too short says so, last");
+  const one = await S.perTickerRow({ kind: "single", ticker: "UP2" }, new Set(["ret20", "rsi14", "volumeZ20"]), { ...S.SIMILAR_SETUPS_DEFAULTS }, []);
+  assert.equal(group.per_name.find((r: any) => r.ticker === "UP2").median["3M"], +one.med3M.toPrecision(6), "each name's row is the page's");
+  await assert.rejects(run({}), /give one of: a ticker/);
+  await assert.rejects(run({ ticker: "UP1", list: "Scratch" }), /give one of/);
+  await assert.rejects(run({ ticker: "UP1", perName: true }), /the per-name run goes with a list or a group/);
+  await assert.rejects(run({ list: "nope" }), /no saved list named "nope"/);
+  await assert.rejects(run({ ticker: "UP1", features: ["rsi99"] }), /no feature "rsi99": the page's are smaDist20, smaDist50, .*dowSin, dowCos, moySin, moyCos, or a metric's as m:z252:<metric>/);
+  await assert.rejects(run({ ticker: "UP1", algo: "lstm" }), /no algorithm "lstm": knn, kernel, dtw, regime/);
+  await assert.rejects(run({ ticker: "UP1", n: 25 }), /n is one of 10, 20, 30, 50, 100/);
+  await assert.rejects(run({ ticker: "UP1", consensus: true, presets: ["Nope"] }), /no preset "Nope"/);
+  await assert.rejects(run({ ticker: "SHORT" }), /only 60 bars/);
+  await assert.rejects(run({ ticker: "NOPE" }), /No data returned for this selection\./);
+});
+
+// ── The Setups Screener: the page's Run over a group, through lib/setupsScreenEngine ──
+
+test("research-setups-screen: the page's Run on a group, its defaults, its table order, the module's own numbers", async () => {
+  const page = fs.readFileSync("client/src/pages/SetupsScreener.tsx", "utf8");
+  assert.match(page, /from "@\/lib\/setupsScreenDefaults"/);
+  for (const call of [/await runSetupsScreen\(/, /await loadSetupsBench\(\)/, /withComposite\(results, selectedHorizon, consensusMode\)/, /sortSetupsRows\(filteredResults, sortCol, sortDir, selectedHorizon\)/, /topSetups\(resultsWithComposite, "long"\)/, /setupsPresetsMap\(consensusPresets\)/, /SETUPS_SCREEN_CHOICES\.n\.map/]) {
+    assert.match(page, call, `the page calls ${call}`);
+  }
+  for (const gone of [/const BATCH = consensusMode \? 4 : 6;/, /fetchOhlcSeries\("SPY"\)/, /\[10, 20, 30, 50, 100\]\.map/, /case "hitLongEdge"/]) assert.doesNotMatch(page, gone, "moved out of the page");
+  writes.length = 0;
+  const run = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-setups-screen"];
+  const E = await import("@/lib/setupsScreenEngine");
+  const SD = await import("@/lib/setupsScreenDefaults");
+  const names = ["UP1", "UP2", "MID", "DN1", "DN2", "FLAT", "SHORT", "NOPE"];
+  const out = await run({ tickers: names.map((x) => x.toLowerCase()) });
+  assert.deepEqual([out.names, out.horizon, out.bars, out.algorithm], [8, "3M", "daily", "KNN"]);
+  assert.deepEqual(out.settings, { n: 20, dtwWindow: 60, kernelH: 0, regimeK: 5, exclusion: 252 }, "the page's settings when nothing is asked");
+  assert.deepEqual(out.features, [...SD.defaultSetupsFeatures()]);
+  assert.deepEqual(out.not_searched.map((r: any) => r.ticker).sort(), ["NOPE", "SHORT"], "too short and unknown aren't searched, with why");
+  assert.ok(out.not_searched.every((r: any) => r.why), "each says why");
+  // The run is the module's: the page's Run, composite and order.
+  const ref = E.sortSetupsRows(E.withComposite(await E.runSetupsScreen({ tickers: names, consensusMode: false, enabled: SD.defaultSetupsFeatures(), presetsMap: {}, algo: "knn", algoParams: { n: 20, dtwWindow: 60, kernelH: 0, regimeK: 5 }, exclusion: 252, bars: "daily" }, await E.loadSetupsBench()), "3M", false), "composite", "desc", "3M");
+  const refOk = ref.filter((r) => r.status === "ok");
+  assert.deepEqual(out.rows.map((r: any) => r.ticker), refOk.map((r) => r.ticker));
+  assert.deepEqual(out.rows.map((r: any) => r.composite), refOk.map((r) => (Number.isFinite(r.composite) ? +r.composite!.toPrecision(6) : null)));
+  assert.equal(out.searched, 6);
+  assert.deepEqual(out.top_long, E.topSetups(ref, "long").map((r) => r.ticker));
+  assert.deepEqual(writes, []);
+});
+
+test("research-setups-screen: the consensus, weekly bars, an as-of date, a horizon, and the page's refusals", async () => {
+  const run = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-setups-screen"];
+  const cons = await run({ tickers: ["UP1", "DN1", "MID"], consensus: true, presets: ["Trend", "Momentum"], horizon: "1M", top: 2 });
+  assert.deepEqual(cons.presets, ["Trend", "Momentum"]);
+  assert.equal(cons.features, null);
+  assert.equal(cons.rows.length, 2);
+  assert.equal(cons.more, 1);
+  assert.ok(["verdict", "agreement", "presets_valid"].every((k) => k in cons.rows[0]), "the consensus columns");
+  assert.ok(!("p25" in (await run({ tickers: ["UP1"], horizon: "6M" })).rows[0]), "6M has no quartiles on the page");
+  const weekly = await run({ tickers: ["UP1", "DN2"], bars: "weekly", asOf: axis.at(-300), algo: "regime", regimeK: 3 });
+  assert.deepEqual([weekly.bars, weekly.asOf, weekly.algorithm], ["weekly", axis.at(-300), "Regime"]);
+  await assert.rejects(run({}), /Universe is empty/);
+  await assert.rejects(run({ tickers: ["UP1"], features: ["rsi99"] }), /no feature "rsi99"/);
+  await assert.rejects(run({ tickers: ["UP1"], algo: "lstm" }), /no algorithm "lstm"/);
+  await assert.rejects(run({ tickers: ["UP1"], n: 25 }), /n is one of 10, 20, 30, 50, 100/);
+  await assert.rejects(run({ tickers: ["UP1"], bars: "hourly" }), /bars is daily or weekly/);
+  await assert.rejects(run({ tickers: ["UP1"], horizon: "2Y" }), /horizon is one of 1M, 3M, 6M, 1Y/);
+  await assert.rejects(run({ tickers: ["UP1"], consensus: true, presets: ["Nope"] }), /no preset "Nope"/);
 });

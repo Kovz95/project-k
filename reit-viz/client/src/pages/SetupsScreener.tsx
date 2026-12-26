@@ -15,7 +15,6 @@ import ClassificationFilters, {
   type ClassFilters,
 } from "@/components/ClassificationFilters";
 import { useGeoFilter } from "@/lib/useGeoFilter";
-import { fetchOhlcSeries } from "@/lib/fetchOhlcSeries";
 import { fetchCloseSeries } from "@/lib/fetchCloseSeries";
 import { useGlobalUniverse } from "@/lib/globalUniverse";
 import { useClassTaxonomy, visibleClassKey } from "@/lib/classLevels";
@@ -27,7 +26,6 @@ import { restoredScopeStart, type ScopeStart } from "@/lib/groupScope";
 import { useTableWindow } from "@/lib/useTableWindow";
 import { PriceOnlyBadge, ScopeSummary } from "@/components/ScopeSummary";
 import {
-  defaultFeatures,
   featurePresets,
   algoMeta,
   algoKeys,
@@ -48,7 +46,8 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { ColHead } from "@/components/ColHead";
 import { Hinted } from "@/components/Hinted";
 
-import { normalizeZ, computeWeightedStats, alignBenchCloses, loadOhlcData, analyzeOneTicker, analyzeConsensus, getHorizonStats, compositeScore, SETUPS_NON_NUMERIC_KEYS, SETUPS_STATUSES, reviveSetupsRow, STATUS_LABEL, fin, setupsColumns, allSetupsColumns, setupsColHead, type AlgoKey, type Horizon, type SortDir, type UniverseMode, type TickerRow, type HorizonStats, type TickerResult } from "@/lib/setupsScreenEngine";
+import { normalizeZ, computeWeightedStats, alignBenchCloses, loadOhlcData, getHorizonStats, loadSetupsBench, runSetupsScreen, sortSetupsRows, topSetups, withComposite, SETUPS_NON_NUMERIC_KEYS, SETUPS_STATUSES, reviveSetupsRow, STATUS_LABEL, fin, setupsColumns, allSetupsColumns, setupsColHead, type AlgoKey, type Horizon, type SortDir, type UniverseMode, type TickerRow, type HorizonStats, type TickerResult } from "@/lib/setupsScreenEngine";
+import { SETUPS_SCREEN_CHOICES, SETUPS_SCREEN_DEFAULTS, defaultSetupsConsensusPresets, defaultSetupsFeatures, setupsPresetsMap } from "@/lib/setupsScreenDefaults";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import DateInput from "@/components/DateInput";
@@ -139,22 +138,22 @@ export default function SetupsScreener() {
   const priceOnly = useMemo(() => priceOnlySet(globalPool), [globalPool]);
 
   // Algo controls
-  const [algo, setAlgo] = useState<AlgoKey>("knn");
-  const [dtwWindow, setDtwWindow] = useState(60);
-  const [kernelH, setKernelH] = useState(0);
-  const [regimeK, setRegimeK] = useState(5);
-  const [nNeighbors, setNNeighbors] = useState(20);
-  const [exclusion, setExclusion] = useState(252);
+  const [algo, setAlgo] = useState<AlgoKey>(SETUPS_SCREEN_DEFAULTS.algo);
+  const [dtwWindow, setDtwWindow] = useState<number>(SETUPS_SCREEN_DEFAULTS.dtwWindow);
+  const [kernelH, setKernelH] = useState<number>(SETUPS_SCREEN_DEFAULTS.kernelH);
+  const [regimeK, setRegimeK] = useState<number>(SETUPS_SCREEN_DEFAULTS.regimeK);
+  const [nNeighbors, setNNeighbors] = useState<number>(SETUPS_SCREEN_DEFAULTS.n);
+  const [exclusion, setExclusion] = useState<number>(SETUPS_SCREEN_DEFAULTS.exclusion);
   // Daily or completed weekly bars (frequency plan F3 low).
-  const [setupsBars, setSetupsBars] = useState<"daily" | "weekly">("daily");
-  const [enabledFeatures, setEnabledFeatures] = useState<Set<string>>(() => new Set(defaultFeatures as string[]));
-  const [selectedHorizon, setSelectedHorizon] = useState<Horizon>("3M");
+  const [setupsBars, setSetupsBars] = useState<"daily" | "weekly">(SETUPS_SCREEN_DEFAULTS.bars);
+  const [enabledFeatures, setEnabledFeatures] = useState<Set<string>>(defaultSetupsFeatures);
+  const [selectedHorizon, setSelectedHorizon] = useState<Horizon>(SETUPS_SCREEN_DEFAULTS.horizon);
   const [consensusMode, setConsensusMode] = useState(false);
-  const [consensusPresets, setConsensusPresets] = useState<Set<string>>(() => new Set(Object.keys(featurePresets as object).filter(k => k !== "Classic (6)")));
+  const [consensusPresets, setConsensusPresets] = useState<Set<string>>(defaultSetupsConsensusPresets);
 
   // Sort
-  const [sortCol, setSortCol] = useState("composite");
-  const [sortDir, setSortDir] = useState<SortDir>("desc");
+  const [sortCol, setSortCol] = useState<string>(SETUPS_SCREEN_DEFAULTS.sortCol);
+  const [sortDir, setSortDir] = useState<SortDir>(SETUPS_SCREEN_DEFAULTS.sortDir);
 
   // Run state
   const [isRunning, setIsRunning] = useState(false);
@@ -280,50 +279,35 @@ export default function SetupsScreener() {
     setProgress({ done: 0, total: universeTickers.length });
     setResults(universeTickers.map(ticker => ({ ticker, status: "pending" })));
 
-    let benchDates: string[] = [], benchCloses: number[] = [];
-    try {
-      const spyData = await fetchOhlcSeries("SPY");
-      benchDates = spyData.dates; benchCloses = spyData.closes;
-    } catch { /**/ }
+    const bench = await loadSetupsBench();
 
     const algoParams = { n: nNeighbors, dtwWindow, kernelH, regimeK };
-    const presetsMap: Record<string, string[]> = {};
-    if (consensusMode) {
-      for (const key of Object.keys(featurePresets as object)) {
-        if (consensusPresets.has(key)) presetsMap[key] = (featurePresets as Record<string, string[]>)[key];
-      }
-      if (Object.keys(presetsMap).length === 0) { setErrorMsg("Consensus mode requires at least one selected preset"); setIsRunning(false); return; }
-    }
+    const presetsMap: Record<string, string[]> = consensusMode ? setupsPresetsMap(consensusPresets) : {};
+    if (consensusMode && Object.keys(presetsMap).length === 0) { setErrorMsg("Consensus mode requires at least one selected preset"); setIsRunning(false); return; }
 
-    const BATCH = consensusMode ? 4 : 6;
-    const queue = [...universeTickers];
-    let done = 0;
-
-    while (queue.length > 0 && !cancelRef.current) {
-      const batch = queue.splice(0, BATCH);
-      const inBatch = new Set(batch);
-      setResults(prev => prev.map(r => inBatch.has(r.ticker) ? { ...r, status: "running" } : r));
-      const batchResults = await Promise.all(batch.map(ticker =>
-        consensusMode
-          ? analyzeConsensus({ ticker, benchDates, benchClosesArr: benchCloses, algo, algoParams, exclusion, presets: presetsMap, asOf: asOf || undefined, bars: setupsBars })
-          : analyzeOneTicker({ ticker, benchDates, benchClosesArr: benchCloses, enabled: enabledFeatures, algo, algoParams, exclusion, asOf: asOf || undefined, bars: setupsBars })
-      ));
-      done += batchResults.length;
-      setProgress({ done, total: universeTickers.length });
-      setResults(prev => {
-        const updated = prev.slice();
-        const byTicker = new Map(batchResults.map((r) => [r.ticker, r]));
-        for (let k = 0; k < updated.length; k++) { const r = byTicker.get(updated[k].ticker); if (r) updated[k] = r; }
-        return updated;
-      });
-    }
+    await runSetupsScreen({ tickers: universeTickers, consensusMode, enabled: enabledFeatures, presetsMap, algo, algoParams, exclusion, asOf: asOf || undefined, bars: setupsBars }, bench, {
+      cancelled: () => cancelRef.current,
+      onBatchStart: (batch) => {
+        const inBatch = new Set(batch);
+        setResults(prev => prev.map(r => inBatch.has(r.ticker) ? { ...r, status: "running" } : r));
+      },
+      onBatch: (batchResults, done) => {
+        setProgress({ done, total: universeTickers.length });
+        setResults(prev => {
+          const updated = prev.slice();
+          const byTicker = new Map(batchResults.map((r) => [r.ticker, r]));
+          for (let k = 0; k < updated.length; k++) { const r = byTicker.get(updated[k].ticker); if (r) updated[k] = r; }
+          return updated;
+        });
+      },
+    });
     setIsRunning(false);
     cancelRef.current = false;
   };
 
   const handleCancel = () => { cancelRef.current = true; };
 
-  const resultsWithComposite = useMemo(() => results.map(r => r.status === "ok" ? { ...r, composite: compositeScore(r, selectedHorizon, consensusMode) } : r), [results, selectedHorizon, consensusMode]);
+  const resultsWithComposite = useMemo(() => withComposite(results, selectedHorizon, consensusMode), [results, selectedHorizon, consensusMode]);
 
   const cfColumns = useMemo(() => setupsColumns(selectedHorizon, consensusMode), [selectedHorizon, consensusMode]);
   const cf = useColumnFilters(cfColumns, { persistKey: "setups-screener" });
@@ -382,54 +366,12 @@ export default function SetupsScreener() {
   useWorkspaceTab("setups-screener", serializeWorkspace, restoreWorkspace);
   const filteredResults = useMemo(() => cf.apply(resultsWithComposite), [cf.apply, resultsWithComposite]);
 
-  const sortedResults = useMemo(() => {
-    // Status sorts the WHOLE list (the ok/other split below intentionally
-    // pins non-ok rows to the bottom for every other column).
-    if (sortCol === "status") {
-      return [...filteredResults].sort((a, b) =>
-        sortDir === "asc" ? a.status.localeCompare(b.status) : b.status.localeCompare(a.status));
-    }
-    const ok = filteredResults.filter(r => r.status === "ok");
-    const other = filteredResults.filter(r => r.status !== "ok");
-    const getVal = (r: TickerResult): number | string => {
-      const h = getHorizonStats(r, selectedHorizon);
-      switch (sortCol) {
-        case "ticker": return r.ticker;
-        case "median": return h.med ?? NaN;
-        case "mean": return h.mean ?? NaN;
-        case "p25": return h.p25 ?? NaN;
-        case "p75": return h.p75 ?? NaN;
-        case "hitLong": return h.hL ?? NaN;
-        case "hitLongEdge": return (h.hL ?? NaN) - (h.bL ?? NaN);
-        case "hitShort": return h.hS ?? NaN;
-        case "hitShortEdge": return (h.hS ?? NaN) - (h.bS ?? NaN);
-        case "n": return r.matchN ?? NaN;
-        case "composite": return r.composite ?? NaN;
-        case "agreement": return r.consensus_agreement ?? NaN;
-        case "dispersion": return (selectedHorizon === "1M" ? r.consensus_sd1M : selectedHorizon === "3M" ? r.consensus_sd3M : selectedHorizon === "6M" ? r.consensus_sd6M : r.consensus_sd1Y) ?? NaN;
-        case "snr": return r.consensus_snr ?? NaN;
-        case "validPresets": return r.consensus_validPresets ?? NaN;
-        case "verdict": return r.consensus_verdict ?? "";
-        default: return NaN;
-      }
-    };
-    ok.sort((a, b) => {
-      const va = getVal(a), vb = getVal(b);
-      if (typeof va === "string" && typeof vb === "string") return sortDir === "asc" ? va.localeCompare(vb) : vb.localeCompare(va);
-      const na = typeof va === "number" ? va : NaN;
-      const nb = typeof vb === "number" ? vb : NaN;
-      if (!Number.isFinite(na) && !Number.isFinite(nb)) return 0;
-      if (!Number.isFinite(na)) return 1;
-      if (!Number.isFinite(nb)) return -1;
-      return sortDir === "asc" ? na - nb : nb - na;
-    });
-    return [...ok, ...other];
-  }, [filteredResults, sortCol, sortDir, selectedHorizon]);
+  const sortedResults = useMemo(() => sortSetupsRows(filteredResults, sortCol, sortDir, selectedHorizon), [filteredResults, sortCol, sortDir, selectedHorizon]);
 
   const win = useTableWindow(sortedResults.length, 20);
 
-  const topLong = useMemo(() => [...resultsWithComposite].filter(r => r.status === "ok" && Number.isFinite(r.composite ?? NaN)).sort((a, b) => (b.composite ?? -Infinity) - (a.composite ?? -Infinity)).slice(0, 10), [resultsWithComposite]);
-  const topShort = useMemo(() => [...resultsWithComposite].filter(r => r.status === "ok" && Number.isFinite(r.composite ?? NaN)).sort((a, b) => (a.composite ?? Infinity) - (b.composite ?? Infinity)).slice(0, 10), [resultsWithComposite]);
+  const topLong = useMemo(() => topSetups(resultsWithComposite, "long"), [resultsWithComposite]);
+  const topShort = useMemo(() => topSetups(resultsWithComposite, "short"), [resultsWithComposite]);
 
   const handleOpenTicker = (ticker: string) => navigate(`/similar-setups?ticker=${encodeURIComponent(ticker)}`);
   const applyPreset = (name: string) => {
@@ -576,7 +518,7 @@ export default function SetupsScreener() {
           <>
             <label className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider">W</label>
             <select value={dtwWindow} onChange={e => setDtwWindow(Number(e.target.value))} className="text-[11px] font-mono px-1.5 py-0.5 bg-background border border-border rounded text-foreground">
-              {[20, 30, 40, 60, 90, 120, 180, 252].map(v => <option key={v} value={v}>{v}b</option>)}
+              {SETUPS_SCREEN_CHOICES.dtwWindow.map(v => <option key={v} value={v}>{v}b</option>)}
             </select>
           </>
         )}
@@ -585,7 +527,7 @@ export default function SetupsScreener() {
             <label className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider">h</label>
             <select value={kernelH} onChange={e => setKernelH(Number(e.target.value))} className="text-[11px] font-mono px-1.5 py-0.5 bg-background border border-border rounded text-foreground">
               <option value={0}>auto</option>
-              {[0.5, 1, 1.5, 2, 3].map(v => <option key={v} value={v}>{v}</option>)}
+              {SETUPS_SCREEN_CHOICES.kernelH.filter(v => v > 0).map(v => <option key={v} value={v}>{v}</option>)}
             </select>
           </>
         )}
@@ -593,19 +535,19 @@ export default function SetupsScreener() {
           <>
             <label className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider">K</label>
             <select value={regimeK} onChange={e => setRegimeK(Number(e.target.value))} className="text-[11px] font-mono px-1.5 py-0.5 bg-background border border-border rounded text-foreground">
-              {[2, 3, 4, 5, 6, 8, 10, 12].map(v => <option key={v} value={v}>{v}</option>)}
+              {SETUPS_SCREEN_CHOICES.regimeK.map(v => <option key={v} value={v}>{v}</option>)}
             </select>
           </>
         )}
 
         <label className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider">N</label>
         <select value={nNeighbors} onChange={e => setNNeighbors(Number(e.target.value))} className="text-[11px] font-mono px-1.5 py-0.5 bg-background border border-border rounded text-foreground">
-          {[10, 20, 30, 50, 100].map(v => <option key={v} value={v}>{v}</option>)}
+          {SETUPS_SCREEN_CHOICES.n.map(v => <option key={v} value={v}>{v}</option>)}
         </select>
 
         <label className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider" title="Bar size: daily, or completed weekly bars — every feature on weekly bars, analogs matched week to week, forward 1M / 3M / 6M / 1Y = 4 / 13 / 26 / 52 weeks; day-of-week features are skipped. Needs 2 years of weekly history.">Bars</label>
         <div className="flex rounded border border-border overflow-hidden">
-          {(["daily", "weekly"] as const).map((b) => (
+          {SETUPS_SCREEN_CHOICES.bars.map((b) => (
             <button key={b} type="button" onClick={() => setSetupsBars(b)} data-testid={`setups-bars-${b}`}
               className={`text-[11px] font-mono px-1.5 py-0.5 ${setupsBars === b ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>{b === "daily" ? "D" : "W"}</button>
           ))}
@@ -613,13 +555,12 @@ export default function SetupsScreener() {
 
         <label className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider">Excl</label>
         <select value={exclusion} onChange={e => setExclusion(Number(e.target.value))} className="text-[11px] font-mono px-1.5 py-0.5 bg-background border border-border rounded text-foreground">
-          <option value={63}>3M</option><option value={126}>6M</option>
-          <option value={252}>1Y</option><option value={504}>2Y</option>
+          {SETUPS_SCREEN_CHOICES.exclusion.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
 
         <label className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider">Horizon</label>
         <div className="flex rounded border border-border overflow-hidden">
-          {(["1M", "3M", "6M", "1Y"] as Horizon[]).map(h => (
+          {SETUPS_SCREEN_CHOICES.horizon.map(h => (
             <button key={h} onClick={() => setSelectedHorizon(h)}
               className={`text-[11px] font-mono px-2 py-0.5 transition-colors ${selectedHorizon === h ? "bg-amber-500/15 text-amber-300 border-r border-border last:border-r-0" : "bg-card text-muted-foreground hover:text-foreground hover:bg-accent border-r border-border last:border-r-0"}`}>
               {h}
@@ -657,11 +598,8 @@ export default function SetupsScreener() {
           getSpec={() => {
             if (asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
             if (universeTickers.length === 0) return { error: "Universe is empty" };
-            const presets: Record<string, string[]> = {};
-            if (consensusMode) {
-              for (const key of Object.keys(featurePresets as object)) if (consensusPresets.has(key)) presets[key] = (featurePresets as Record<string, string[]>)[key];
-              if (Object.keys(presets).length === 0) return { error: "Consensus mode requires at least one selected preset" };
-            }
+            const presets: Record<string, string[]> = consensusMode ? setupsPresetsMap(consensusPresets) : {};
+            if (consensusMode && Object.keys(presets).length === 0) return { error: "Consensus mode requires at least one selected preset" };
             return {
               spec: {
                 tickers: universeTickers, consensusMode, presets, algo, exclusion, horizon: selectedHorizon, ...(setupsBars === "weekly" ? { bars: "weekly" } : {}),

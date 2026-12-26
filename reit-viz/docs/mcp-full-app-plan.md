@@ -175,7 +175,7 @@ The runs are `server/alerts/pageRuns.ts` (`PAGE_RUNS`, in the screens' worker be
 a try). The tools are two for every page, as B2 made Research's (`server/mcp/pageTools.ts`): `page_runs` (the runs,
 and a run's settings read off its schema) and `run_page` (a run and its settings). A page joins with one entry in
 `PAGE_TOOLS`, never a tool of its own. One PR a page, in this order (1–4 went in one, when their six tools became
-the two):
+the two; Similar Setups and the Setups Screener, one search on two pages, in one more):
 
 1. **Pair Rank's ranking** (run `pair_rank`, built 2026-12-25). The run is `research-pair-rank`: the page's nightly
    run (`runPairRankOrder`) with `detail`, the per-name numbers of its Rank and Calls tabs (`deriveResult`). The
@@ -194,7 +194,14 @@ the two):
 4. **Analogs** (run `analogs`, built 2026-12-26). `research-analogs` is the page's run; what it read and sent, spread
    across the page's effects, moved into `client/src/lib/analogsRun.ts` as it stood (run against the old code on
    528 inputs: the same answer each time), and the page calls it. Not in it: Across peers, Rank the group.
-   Next in this step: Similar Setups and the Setups Screener, past moments most like now.
+   **Similar Setups** (run `similar_setups`, built 2026-12-26). `research-similar-setups` is the page's search, its
+   consensus and its per-name rows; what the component did moved into `client/src/lib/similarSetupsRun.ts`, and its
+   defaults and choices into `lib/similarSetupsDefaults.ts` (run against the old code 1,027 times: the same answer
+   each time). Not in it: Charts' Similar Setups panel. **The Setups Screener** (run `setups_screen`, built
+   2026-12-26). `research-setups-screen` is the page's Run; its loop, composite, table order and top lists moved out of
+   the component into `client/src/lib/setupsScreenEngine.ts`, beside the search its nightly screen already read, and
+   its defaults and choices into `lib/setupsScreenDefaults.ts` (run against the old code 53,861 times: the same answer
+   each time).
 5. Sigma move and Price Action: today's move in sigmas, what followed a move.
 6. Weekly Ranks' models and Rank Matrix.
 7. PCA.
@@ -254,7 +261,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 235: 70 covered, 70 partly, 81 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 235: 72 covered, 70 partly, 79 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
 | Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
 | Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
@@ -536,9 +543,9 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 
 | Page | What a person does there | Through the connector |
 |---|---|---|
-| **Setups Screener** `/setups` `/setups-screener` | Names whose setup today looks like a chosen one | ☐ B6 |
+| **Setups Screener** `/setups` `/setups-screener` | Names whose setup today looks like a chosen one | ✅ `run_page`, `page_runs` |
 |  | Its nightly screen (`setups-screener`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
-| **Similar Setups** `/similar-setups` | Past moments most like a name's chart now, and what followed | ☐ B6 |
+| **Similar Setups** `/similar-setups` | Past moments most like a name's chart now, and what followed | ✅ `run_page`, `page_runs` |
 | **MTF Setups** `/mtf-setups` | Names meeting a set of tests on several timeframes | ☐ B4 |
 |  | Its nightly screen (`mtf-setups`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 |  | Save an MTF setup; bookmark a name | ☐ A2 |
