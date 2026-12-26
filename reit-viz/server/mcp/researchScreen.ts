@@ -339,7 +339,7 @@ export const SCREENS: ScreenPage[] = [
     key: "roc", kind: "roc-signal",
     route: "/roc-optimizer", title: "ROC", preset: "roc",
     reopen: (s) => ({ signalType: s.signal, minHold: s.min_hold_bars }),
-    what: "One rate-of-change configuration: a `signal` type and what it reads. zero_cross: the ROC over `roc_period` bars crossing 0 (up is the long side). threshold_cross: crossing up through +`threshold_pct` (long) or down through −`threshold_pct` (short). threshold_reversion: coming back inside a level it was beyond. fast_slow_cross: the ROC over `roc_period` crossing the ROC over `slow_period`. slope_curvature: the ROC's change over `slope_lookback` bars, or the change of that, turning up or down. A name fires when the configuration's last signal, either side, is recent enough; `side` keeps one.",
+    what: "One rate-of-change configuration: a `signal` type and what it reads. zero_cross: the ROC over `roc_period` bars crossing 0 (up is the long side). threshold_cross: crossing up through +`threshold_pct` (long) or down through −`threshold_pct` (short). threshold_reversion: coming back inside a level it was beyond (up from under −`threshold_pct` is the long side, down from over +`threshold_pct` the short). fast_slow_cross: the ROC over `roc_period` crossing the ROC over `slow_period`. slope_curvature: the ROC's change over `slope_lookback` bars, or the change of that, turning up or down. A name fires when the configuration's last signal, either side, is recent enough; `side` keeps one.",
     defaults: { frequency: ROC_DEFAULTS.frequency, datePreset: ROC_DEFAULTS.datePreset, firingBars: ROC_SCREEN_DEFAULTS.firingBars },
     settings: z.object({
       signal: z.enum(ROC_SIGNAL_TYPES).default(ROC_DEFAULTS.signalType as "zero_cross"),
@@ -380,17 +380,11 @@ export const SCREENS: ScreenPage[] = [
       ...(s.signal === "slope_curvature" ? { slope_lookback: s.slope_lookback } : {}), min_hold_bars: s.min_hold_bars,
     }),
     notOffered: "hourly bars, pairs, a combined basket and a metric as the input series: the page itself runs those",
-    // lib/rocSweep's grid lists (BULL_CATEGORIES, BEAR_CATEGORIES), which the Screen and its nightly alert read, put
-    // the two reversion signals on the other side from the detectors' own words (lib/rocSignalDetect SIGNAL_META),
-    // which the Optimize table shows. The page's, said here and not changed.
-    caution: (s) => (s.signal === "threshold_reversion"
-      ? "on this page's Screen a reversion's sides are the reverse of its Optimize table's: `long` here is the ROC falling back inside +threshold (Optimize calls that a sell), `short` the ROC coming back up inside −threshold (Optimize: a buy). Which names fire is the same either way"
-      : undefined),
   },
   {
     key: "tva", kind: "tva-signal",
     route: "/tva-optimizer", title: "TVA", preset: "tva",
-    what: `One Trend / Volume / Amplitude configuration (a length, a smoothing, a multiplier) and one \`signal\`: ${TVA_SIGNAL_TYPES.map((t) => `${t.key} (${t.label})`).join(", ")}. regime: the oscillator crossing 0, up is the long side. threshold_cross: bull pressure crossing up through \`threshold\` × the envelope is long, bear pressure doing so is short. divergence: bull pressure crossing bear pressure. A name fires when the configuration's last signal, either side, is recent enough; \`side\` keeps one. The page keeps only names its sweep of that signal type gives a result for, so a name with too little history or too few signals isn't listed.`,
+    what: `One Trend / Volume / Amplitude configuration (a length, a smoothing, a multiplier) and one \`signal\`: ${TVA_SIGNAL_TYPES.map((t) => `${t.key} (${t.label})`).join(", ")}. regime: the oscillator crossing 0, up is the long side. threshold_cross: bull pressure crossing up through \`threshold\` × the envelope is long, bear pressure doing so is short. A name fires when the configuration's last signal, either side, is recent enough; \`side\` keeps one. The page keeps only names its sweep of that signal type gives a result for, so a name with too little history or too few signals isn't listed.`,
     defaults: { frequency: TVA_DEFAULTS.frequency, datePreset: TVA_DEFAULTS.datePreset, firingBars: TVA_SCREEN_DEFAULTS.firingBars },
     frequencies: TVA_FREQS,
     settings: z.object({
@@ -401,7 +395,7 @@ export const SCREENS: ScreenPage[] = [
       threshold: z.number().min(0.05).max(3).default(TVA_SCREEN_DEFAULTS.threshold),
     }).strict(),
     doc: {
-      signal: "regime, threshold_cross or divergence",
+      signal: "regime or threshold_cross",
       length: "the oscillator's length in bars (the sweep reads 10 to 50)",
       smoothing: "the smoothing (the sweep reads 3, 5 and 10)",
       multiplier: "the envelope's multiplier (the sweep reads 3 to 10)",
@@ -418,11 +412,6 @@ export const SCREENS: ScreenPage[] = [
     }),
     asked: (s) => ({ signal: s.signal, length: s.length, smoothing: s.smoothing, multiplier: s.multiplier, ...(s.signal === "threshold_cross" ? { threshold: s.threshold } : {}) }),
     notOffered: "pairs, a combined basket and another input series: the page itself runs those",
-    // lib/tva: bull pressure is the smoothed oscillator plus the multiplier × its deviation, bear pressure the same
-    // minus it, so bull − bear is never under 0 and the two don't cross. The page's, said here and not changed.
-    caution: (s) => (s.signal === "divergence"
-      ? "as the page defines it this signal doesn't fire: bull pressure is the oscillator plus the multiplier × its deviation and bear pressure the oscillator minus it, so the two don't cross. Its sweep finds no signals, so no name is listed"
-      : undefined),
   },
   {
     key: "harsi", kind: "harsi-signal",
@@ -821,9 +810,12 @@ export const SCREENS: ScreenPage[] = [
   {
     key: "scanner", kind: "signal-scanner",
     route: "/scanner", title: "Reversion Scanner", preset: "", presetKey: "reit-viz:scanner:presets",
-    // The page's template apply reads the scope, the mode and the sample floor; it restores neither weekly bars
-    // nor a pair rule, so those aren't sent.
-    config: (names, _c, s) => ({ universeMode: "classification", groupScope: typedNamesScope(names), scanMode: s.mode, minN: s.min_n, asOf: "" }),
+    // What the page's template apply reads: the scope, the mode, the bars (written only when weekly, as the page
+    // saves them), the sample floor and the pair rule.
+    config: (names, c, s) => ({
+      universeMode: "classification", groupScope: typedNamesScope(names), scanMode: s.mode, ...(c.frequency === "weekly" ? { scanBars: "weekly" } : {}), minN: s.min_n,
+      pairRule: scannerPairRule(s), asOf: "",
+    }),
     what: "The Reversion Scanner: for each name (`mode: singles`) or each pair of the names (`pairs`, A over B), which of four readings (the price's z-score, its distance from the 200-day average, RSI 14, its percentile) sits in a bucket of its own history that was followed by a move one way over 20 days. A name is listed when its best bucket has a direction and at least `min_n` past cases; a pair also has to clear the pair rule, and only the strongest `pair_top` are kept. Long is the bucket that was followed by a rise (for a pair: long A, short B).",
     defaults: { frequency: SCANNER_DEFAULTS.scanBars, datePreset: "", firingBars: 0 },
     frequencies: ["daily", "weekly"],
@@ -861,7 +853,7 @@ export const SCREENS: ScreenPage[] = [
       mode: s.mode, min_n: s.min_n,
       ...(s.mode === "pairs" ? { pair_min_samples: s.pair_min_samples, pair_min_worked_pct: s.pair_min_worked_pct, pair_min_move_pct: s.pair_min_move_pct, pair_top: s.pair_top } : {}),
     }),
-    notOffered: "a Global group followed live, a metric in place of the price, the as-of replay and the drill-down into a name's buckets: the page itself runs those. A saved screen's page reopens on daily bars with the page's own pair rule",
+    notOffered: "a Global group followed live, a metric in place of the price, the as-of replay and the drill-down into a name's buckets: the page itself runs those",
     caution: () => "the page's own note: history only; replayed from 2013 on today's names, these rankings and labels showed no edge over the next 20 days",
   },
   {
@@ -1017,10 +1009,6 @@ export const scopePreset = (p: ScreenPage, names: string[], frequency: string): 
   ...(p.scope?.input === false ? {} : { inputSelection: defaultInputSelection }),
 });
 
-/** A hit's detail as the answer gives it. MA Cross's nightly kind writes its per-configuration detail, an object,
- *  into the text (server/alerts/adapters.ts maCrossSignal): that part says nothing and is left out here. */
-const detailOf = (d: unknown): string => String(d ?? "").replace(/ · \[object Object\]/g, "").trim();
-
 /** What the screen and the save share: one reading of what was asked, and the try. */
 function screenKit(k: Kit) {
   const { upper, workbook } = k;
@@ -1105,7 +1093,7 @@ export function researchScreenTool(k: Kit): void {
       ...head, data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.partial ? { partial: true } : {}), ...(t.note ? { note: t.note } : {}),
       firing: all.length, long: all.filter((h) => h.direction === 1).length, short: all.filter((h) => h.direction === -1).length,
       ...(kept.length !== all.length ? { matching: kept.length } : {}), shown: Math.min(kept.length, a.limit),
-      rows: kept.slice(0, a.limit).map((h) => ({ ticker: h.subject, ...(h.direction === 1 ? { side: "long" } : h.direction === -1 ? { side: "short" } : {}), ...(h.date ? { [p.noFired ? "date" : "fired_on"]: h.date } : {}), ...(p.says && h.label ? { found: h.label } : {}), ...(detailOf(h.detail) ? { detail: detailOf(h.detail) } : {}) })),
+      rows: kept.slice(0, a.limit).map((h) => ({ ticker: h.subject, ...(h.direction === 1 ? { side: "long" } : h.direction === -1 ? { side: "short" } : {}), ...(h.date ? { [p.noFired ? "date" : "fired_on"]: h.date } : {}), ...(p.says && h.label ? { found: h.label } : {}), ...(h.detail ? { detail: h.detail } : {}) })),
       saved: "nothing: no nightly screen was made, and the Inbox is as it was",
     };
   }));

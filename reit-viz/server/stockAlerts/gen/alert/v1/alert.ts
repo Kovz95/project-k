@@ -87,6 +87,13 @@ export interface Alert {
    * makes a running alert and UpdateAlert leaves it as it is.
    */
   paused: boolean;
+  /**
+   * An alert fires at most once a day on its exchange's calendar. True lifts
+   * that cap for an hourly alert: it is held to once a bar instead, so it can
+   * fire on every hourly candle its conditions hold on. Read on hourly runs
+   * only. Default false = at most once a day (the original behaviour).
+   */
+  repeatWithinDay: boolean;
 }
 
 /** ListAlerts (paginated) */
@@ -236,6 +243,8 @@ export interface CreateAlertRequest {
     | undefined;
   /** see Alert.trigger_on_change */
   triggerOnChange: boolean;
+  /** see Alert.repeat_within_day */
+  repeatWithinDay: boolean;
 }
 
 export interface CreateAlertResponse {
@@ -268,7 +277,11 @@ export interface UpdateAlertRequest {
    * replaces the whole row: an absent field keeps the stored value instead of
    * resetting it to false.
    */
-  triggerOnChange?: boolean | undefined;
+  triggerOnChange?:
+    | boolean
+    | undefined;
+  /** See Alert.repeat_within_day. Optional for the same reason. */
+  repeatWithinDay?: boolean | undefined;
 }
 
 export interface UpdateAlertResponse {
@@ -875,6 +888,7 @@ function createBaseAlert(): Alert {
     updatedAt: undefined,
     triggerOnChange: false,
     paused: false,
+    repeatWithinDay: false,
   };
 }
 
@@ -945,6 +959,9 @@ export const Alert: MessageFns<Alert> = {
     }
     if (message.paused !== false) {
       writer.uint32(192).bool(message.paused);
+    }
+    if (message.repeatWithinDay !== false) {
+      writer.uint32(200).bool(message.repeatWithinDay);
     }
     return writer;
   },
@@ -1132,6 +1149,14 @@ export const Alert: MessageFns<Alert> = {
           message.paused = reader.bool();
           continue;
         }
+        case 25: {
+          if (tag !== 200) {
+            break;
+          }
+
+          message.repeatWithinDay = reader.bool();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1209,6 +1234,11 @@ export const Alert: MessageFns<Alert> = {
         ? globalThis.Boolean(object.trigger_on_change)
         : false,
       paused: isSet(object.paused) ? globalThis.Boolean(object.paused) : false,
+      repeatWithinDay: isSet(object.repeatWithinDay)
+        ? globalThis.Boolean(object.repeatWithinDay)
+        : isSet(object.repeat_within_day)
+        ? globalThis.Boolean(object.repeat_within_day)
+        : false,
     };
   },
 
@@ -1280,6 +1310,9 @@ export const Alert: MessageFns<Alert> = {
     if (message.paused !== false) {
       obj.paused = message.paused;
     }
+    if (message.repeatWithinDay !== false) {
+      obj.repeatWithinDay = message.repeatWithinDay;
+    }
     return obj;
   },
 
@@ -1310,6 +1343,7 @@ export const Alert: MessageFns<Alert> = {
     message.updatedAt = object.updatedAt ?? undefined;
     message.triggerOnChange = object.triggerOnChange ?? false;
     message.paused = object.paused ?? false;
+    message.repeatWithinDay = object.repeatWithinDay ?? false;
     return message;
   },
 };
@@ -2833,6 +2867,7 @@ function createBaseCreateAlertRequest(): CreateAlertRequest {
     mixedTimeframeParams: undefined,
     rawPayload: undefined,
     triggerOnChange: false,
+    repeatWithinDay: false,
   };
 }
 
@@ -2888,6 +2923,9 @@ export const CreateAlertRequest: MessageFns<CreateAlertRequest> = {
     }
     if (message.triggerOnChange !== false) {
       writer.uint32(152).bool(message.triggerOnChange);
+    }
+    if (message.repeatWithinDay !== false) {
+      writer.uint32(160).bool(message.repeatWithinDay);
     }
     return writer;
   },
@@ -3035,6 +3073,14 @@ export const CreateAlertRequest: MessageFns<CreateAlertRequest> = {
           message.triggerOnChange = reader.bool();
           continue;
         }
+        case 20: {
+          if (tag !== 160) {
+            break;
+          }
+
+          message.repeatWithinDay = reader.bool();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -3090,6 +3136,11 @@ export const CreateAlertRequest: MessageFns<CreateAlertRequest> = {
         ? globalThis.Boolean(object.triggerOnChange)
         : isSet(object.trigger_on_change)
         ? globalThis.Boolean(object.trigger_on_change)
+        : false,
+      repeatWithinDay: isSet(object.repeatWithinDay)
+        ? globalThis.Boolean(object.repeatWithinDay)
+        : isSet(object.repeat_within_day)
+        ? globalThis.Boolean(object.repeat_within_day)
         : false,
     };
   },
@@ -3147,6 +3198,9 @@ export const CreateAlertRequest: MessageFns<CreateAlertRequest> = {
     if (message.triggerOnChange !== false) {
       obj.triggerOnChange = message.triggerOnChange;
     }
+    if (message.repeatWithinDay !== false) {
+      obj.repeatWithinDay = message.repeatWithinDay;
+    }
     return obj;
   },
 
@@ -3172,6 +3226,7 @@ export const CreateAlertRequest: MessageFns<CreateAlertRequest> = {
     message.mixedTimeframeParams = object.mixedTimeframeParams ?? undefined;
     message.rawPayload = object.rawPayload ?? undefined;
     message.triggerOnChange = object.triggerOnChange ?? false;
+    message.repeatWithinDay = object.repeatWithinDay ?? false;
     return message;
   },
 };
@@ -3254,6 +3309,7 @@ function createBaseUpdateAlertRequest(): UpdateAlertRequest {
     mixedTimeframeParams: undefined,
     rawPayload: undefined,
     triggerOnChange: undefined,
+    repeatWithinDay: undefined,
   };
 }
 
@@ -3312,6 +3368,9 @@ export const UpdateAlertRequest: MessageFns<UpdateAlertRequest> = {
     }
     if (message.triggerOnChange !== undefined) {
       writer.uint32(160).bool(message.triggerOnChange);
+    }
+    if (message.repeatWithinDay !== undefined) {
+      writer.uint32(168).bool(message.repeatWithinDay);
     }
     return writer;
   },
@@ -3467,6 +3526,14 @@ export const UpdateAlertRequest: MessageFns<UpdateAlertRequest> = {
           message.triggerOnChange = reader.bool();
           continue;
         }
+        case 21: {
+          if (tag !== 168) {
+            break;
+          }
+
+          message.repeatWithinDay = reader.bool();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -3528,6 +3595,11 @@ export const UpdateAlertRequest: MessageFns<UpdateAlertRequest> = {
         : isSet(object.trigger_on_change)
         ? globalThis.Boolean(object.trigger_on_change)
         : undefined,
+      repeatWithinDay: isSet(object.repeatWithinDay)
+        ? globalThis.Boolean(object.repeatWithinDay)
+        : isSet(object.repeat_within_day)
+        ? globalThis.Boolean(object.repeat_within_day)
+        : undefined,
     };
   },
 
@@ -3587,6 +3659,9 @@ export const UpdateAlertRequest: MessageFns<UpdateAlertRequest> = {
     if (message.triggerOnChange !== undefined) {
       obj.triggerOnChange = message.triggerOnChange;
     }
+    if (message.repeatWithinDay !== undefined) {
+      obj.repeatWithinDay = message.repeatWithinDay;
+    }
     return obj;
   },
 
@@ -3613,6 +3688,7 @@ export const UpdateAlertRequest: MessageFns<UpdateAlertRequest> = {
     message.mixedTimeframeParams = object.mixedTimeframeParams ?? undefined;
     message.rawPayload = object.rawPayload ?? undefined;
     message.triggerOnChange = object.triggerOnChange ?? undefined;
+    message.repeatWithinDay = object.repeatWithinDay ?? undefined;
     return message;
   },
 };

@@ -5,7 +5,7 @@ SELECT
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at,
-    trigger_on_change, paused
+    trigger_on_change, paused, repeat_within_day
 FROM alerts
 ORDER BY updated_at DESC, name ASC, alert_id ASC;
 
@@ -16,7 +16,7 @@ SELECT
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at,
-    trigger_on_change, paused
+    trigger_on_change, paused, repeat_within_day
 FROM alerts
 -- alert_id last so equal updated_at + name never swap between pages.
 ORDER BY updated_at DESC, name ASC, alert_id ASC
@@ -32,7 +32,7 @@ SELECT
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at,
-    trigger_on_change, paused
+    trigger_on_change, paused, repeat_within_day
 FROM alerts
 WHERE alert_id = $1;
 
@@ -43,13 +43,13 @@ INSERT INTO alerts (
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at,
-    trigger_on_change
+    trigger_on_change, repeat_within_day
 ) VALUES (
     $1, $2, $3, $4, $5, $6,
     $7, $8, $9, $10,
     $11, $12, $13, $14, $15,
     $16, $17, $18, NOW(), NOW(),
-    $19
+    $19, $20
 )
 RETURNING *;
 
@@ -57,6 +57,7 @@ RETURNING *;
 -- Named parameters (not $N) because trigger_on_change needs sqlc.narg: a NULL
 -- (field absent from the request) keeps the stored value, so a client that
 -- doesn't send it can't silently switch an alert back to level-triggered.
+-- repeat_within_day likewise: absent keeps an hourly alert's choice.
 UPDATE alerts SET
     name = sqlc.arg(name),
     stock_name = sqlc.arg(stock_name),
@@ -75,6 +76,7 @@ UPDATE alerts SET
     mixed_timeframe_params = sqlc.arg(mixed_timeframe_params),
     raw_payload = sqlc.arg(raw_payload),
     trigger_on_change = COALESCE(sqlc.narg(trigger_on_change), trigger_on_change),
+    repeat_within_day = COALESCE(sqlc.narg(repeat_within_day), repeat_within_day),
     updated_at = NOW()
 WHERE alert_id = sqlc.arg(alert_id)
 RETURNING *;
@@ -111,7 +113,7 @@ SELECT
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at,
-    trigger_on_change, paused
+    trigger_on_change, paused, repeat_within_day
 FROM alerts
 WHERE
   (sqlc.arg(search)::text = '' OR
@@ -269,7 +271,7 @@ SELECT
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at,
-    trigger_on_change, paused
+    trigger_on_change, paused, repeat_within_day
 FROM alerts
 WHERE exchange = ANY(sqlc.arg(exchanges)::text[])
 ORDER BY updated_at DESC, name ASC;
@@ -281,7 +283,7 @@ SELECT
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at,
-    trigger_on_change, paused
+    trigger_on_change, paused, repeat_within_day
 FROM alerts
 WHERE exchange = ANY(sqlc.arg(exchanges)::text[])
   AND timeframe = sqlc.arg(timeframe)
@@ -294,7 +296,7 @@ SELECT
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
     mixed_timeframe_params, raw_payload, created_at, updated_at,
-    trigger_on_change, paused
+    trigger_on_change, paused, repeat_within_day
 FROM alerts
 WHERE exchange = ANY(sqlc.arg(exchanges)::text[])
   AND timeframe = ANY(sqlc.arg(timeframes)::text[])

@@ -20,6 +20,8 @@ const STATUS_MAP: Record<string, string> = {
   All: "",
   Success: "success",
   Error: "error",
+  // Not made: the alert had already fired that day, or was off (shared/auditSkip.ts).
+  Skipped: "skipped",
   Triggered: "triggered",
   "Not Triggered": "not_triggered",
 };

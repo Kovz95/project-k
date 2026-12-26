@@ -202,7 +202,6 @@ export default function TVAOptimizer() {
   const [targetReturn, setTargetReturn] = useState(TVA_DEFAULTS.targetReturn);
   const [includeRegime, setIncludeRegime] = useState(TVA_DEFAULTS.includeRegime);
   const [includeThreshold, setIncludeThreshold] = useState(TVA_DEFAULTS.includeThreshold);
-  const [includeDivergence, setIncludeDivergence] = useState(TVA_DEFAULTS.includeDivergence);
   const [view, setView] = useState<"optimize" | "evaluate">("optimize");
   const [evalSide, setEvalSide] = useState<"long" | "short">("long");
   const [evalResult, setEvalResult] = usePersistedState<any>("tva:evalResult", null);
@@ -290,7 +289,6 @@ export default function TVAOptimizer() {
     targetReturn,
     includeRegime,
     includeThreshold,
-    includeDivergence,
     pairCombo: pairComboPicker.serialize(),
     inputSelection,
     expandedTicker,
@@ -299,7 +297,7 @@ export default function TVAOptimizer() {
     colFilters: cfResults.filters,
     colFiltersConfigs: cfConfigs.filters,
     universePin: universePin.serialize(),
-  }), [selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode, runMode, frequency, targetReturn, includeRegime, includeThreshold, includeDivergence, pairComboPicker, inputSelection, expandedTicker, sortBy, expandedRows, cfResults.filters, cfConfigs.filters, universePin.serialize, basketSourceId]);
+  }), [selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode, runMode, frequency, targetReturn, includeRegime, includeThreshold, pairComboPicker, inputSelection, expandedTicker, sortBy, expandedRows, cfResults.filters, cfConfigs.filters, universePin.serialize, basketSourceId]);
 
   const restoreWorkspaceState = useCallback((state: any) => {
     if (!state || typeof state !== "object") return;
@@ -320,7 +318,6 @@ export default function TVAOptimizer() {
     if (typeof state.targetReturn === "number") setTargetReturn(state.targetReturn);
     if (typeof state.includeRegime === "boolean") setIncludeRegime(state.includeRegime);
     if (typeof state.includeThreshold === "boolean") setIncludeThreshold(state.includeThreshold);
-    if (typeof state.includeDivergence === "boolean") setIncludeDivergence(state.includeDivergence);
     if (state.inputSelection && typeof state.inputSelection === "object") {
       const sel = parseInputSelection(state.inputSelection); // all current + legacy shapes
       if (sel) setInputSelection(sel);
@@ -342,7 +339,7 @@ export default function TVAOptimizer() {
     return rest;
   }, [getWorkspaceState]);
 
-  const enabledSignalTypes = useMemo(() => tvaEnabledSignalTypes({ includeRegime, includeThreshold, includeDivergence }), [includeRegime, includeThreshold, includeDivergence]);
+  const enabledSignalTypes = useMemo(() => tvaEnabledSignalTypes({ includeRegime, includeThreshold }), [includeRegime, includeThreshold]);
 
   const handleCancel = useCallback(() => { cancelRef.current = true; }, []);
 
@@ -1131,7 +1128,6 @@ export default function TVAOptimizer() {
               <div className="flex items-center gap-2 text-[10px] font-mono">
                 <Hinted id="tva-signal-regime"><label className="flex items-center gap-1 cursor-pointer"><input data-testid="tva-signal-regime" type="checkbox" checked={includeRegime} onChange={e => setIncludeRegime(e.target.checked)} disabled={running} /> Regime</label></Hinted>
                 <Hinted id="tva-signal-threshold"><label className="flex items-center gap-1 cursor-pointer"><input data-testid="tva-signal-threshold" type="checkbox" checked={includeThreshold} onChange={e => setIncludeThreshold(e.target.checked)} disabled={running} /> Threshold</label></Hinted>
-                <Hinted id="tva-signal-divergence"><label className="flex items-center gap-1 cursor-pointer"><input data-testid="tva-signal-divergence" type="checkbox" checked={includeDivergence} onChange={e => setIncludeDivergence(e.target.checked)} disabled={running} /> Divergence</label></Hinted>
                 <HintExplainer id="tva-signal" />
               </div>
             </div>

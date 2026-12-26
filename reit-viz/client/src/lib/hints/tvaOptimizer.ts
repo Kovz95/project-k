@@ -62,10 +62,6 @@ const SIGNAL_TYPE = {
     does: "Long when bull pressure crosses above k × |upper envelope|; short when bear pressure crosses above k × |lower envelope|.",
     note: "As coded the short test compares the (normally negative) bear pressure with a positive level, so shorts fire only in strongly bullish stretches — treat short results of this type with suspicion.",
   },
-  divergence: {
-    does: "Long when bull pressure crosses above bear pressure, short when it crosses below.",
-    note: "bull − bear = EMA(2·mult·σ) is never negative, so this type can fire a long once at warm-up and practically never a short; expect few or no rows from it.",
-  },
 };
 
 export const TVA_HINTS: HintCatalog = {
@@ -80,7 +76,6 @@ export const TVA_HINTS: HintCatalog = {
   "tva-eval-side-short": { does: "Score only the short signals: a hit is a fall of at least the target within the horizon." },
   "tva-eval-signal-regime": SIGNAL_TYPE.regime,
   "tva-eval-signal-threshold_cross": SIGNAL_TYPE.threshold_cross,
-  "tva-eval-signal-divergence": SIGNAL_TYPE.divergence,
   "tva-eval-length": { does: "Lookback in bars for the VWMA, the SMA and the rolling σ of the raw oscillator.", read: TVA_MATH, note: "Grid values 10, 15, 20, 30, 50; default 20." },
   "tva-eval-smo": { does: "EMA period that smooths the raw oscillator into os and the envelopes into bull / bear pressure.", note: "Grid values 3, 5, 10; default 5." },
   "tva-eval-mult": { does: "Envelope width in σ: upper = os_raw + mult·σ, lower = os_raw − mult·σ.", note: "Grid values 3, 5, 7, 10; default 5." },
@@ -126,7 +121,6 @@ export const TVA_HINTS: HintCatalog = {
   },
   "tva-signal-regime": { does: SIGNAL_TYPE.regime.does, read: "Ticked = its 60 configs (length × smo × mult) are swept; untick to drop them.", note: SIGNAL_TYPE.regime.read },
   "tva-signal-threshold": { does: SIGNAL_TYPE.threshold_cross.does, read: "Ticked = its 240 configs (length × smo × mult × k) are swept.", note: SIGNAL_TYPE.threshold_cross.note },
-  "tva-signal-divergence": { does: SIGNAL_TYPE.divergence.does, read: "Ticked = its 60 configs are swept.", note: SIGNAL_TYPE.divergence.note },
   "tva-run": {
     does: "Load every name in scope (prices + volume), sweep the fixed grid for the ticked signal types in Web Workers, and keep each name's top 6 configs ranked by composite.",
     read: "A direction needs at least 5 signals to count. Names without volume or with fewer than 252 daily (52 weekly) bars are listed under Skipped.",
@@ -167,7 +161,6 @@ export const TVA_EXPLAINERS: ExplainerCatalog = {
     rows: [
       { label: "Regime", does: "os crosses 0: up = long, down = short.", reads: "Volume-weighted price overtaking plain price." },
       { label: "Threshold", does: "Bull pressure crosses above k·|upper envelope| = long; bear pressure crosses above k·|lower envelope| = short.", reads: "Longs behave as expected; the short test is asymmetric as coded (see hint)." },
-      { label: "Divergence", does: "bull pressure − bear pressure crosses 0.", reads: "Mathematically ≥ 0, so it almost never fires." },
     ],
     finding: COMPOSITE_RULE + " " + HIT_RULE,
     more: "lib/tva.ts, lib/tvaSweep.ts",

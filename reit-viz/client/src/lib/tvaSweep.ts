@@ -129,16 +129,6 @@ export function detectTvaSignals(prices: number[], volumes: number[], params: Tv
       const threshBearCur = Math.abs(bCur2) * params.threshold;
       if (bPrev <= threshBullPrev && bCur > threshBullCur) longIdx.push(x);
       if (rPrev <= threshBearPrev && rCur > threshBearCur) shortIdx.push(x);
-    } else if (params.signalType === "divergence") {
-      const bPrev = tva.bullPressure[x - 1];
-      const bCur = tva.bullPressure[x];
-      const rPrev = tva.bearPressure[x - 1];
-      const rCur = tva.bearPressure[x];
-      if (!Number.isFinite(bPrev) || !Number.isFinite(bCur) || !Number.isFinite(rPrev) || !Number.isFinite(rCur)) continue;
-      const diffPrev = bPrev - rPrev;
-      const diffCur = bCur - rCur;
-      if (diffPrev <= 0 && diffCur > 0) longIdx.push(x);
-      else if (diffPrev >= 0 && diffCur < 0) shortIdx.push(x);
     }
   }
 

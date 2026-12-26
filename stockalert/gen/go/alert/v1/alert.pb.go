@@ -102,9 +102,14 @@ type Alert struct {
 	// Paused: the checker doesn't load it, so it is never evaluated and nothing
 	// is sent, until it is resumed. Set by SetAlertsPaused only: CreateAlert
 	// makes a running alert and UpdateAlert leaves it as it is.
-	Paused        bool `protobuf:"varint,24,opt,name=paused,proto3" json:"paused,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Paused bool `protobuf:"varint,24,opt,name=paused,proto3" json:"paused,omitempty"`
+	// An alert fires at most once a day on its exchange's calendar. True lifts
+	// that cap for an hourly alert: it is held to once a bar instead, so it can
+	// fire on every hourly candle its conditions hold on. Read on hourly runs
+	// only. Default false = at most once a day (the original behaviour).
+	RepeatWithinDay bool `protobuf:"varint,25,opt,name=repeat_within_day,json=repeatWithinDay,proto3" json:"repeat_within_day,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Alert) Reset() {
@@ -287,6 +292,13 @@ func (x *Alert) GetTriggerOnChange() bool {
 func (x *Alert) GetPaused() bool {
 	if x != nil {
 		return x.Paused
+	}
+	return false
+}
+
+func (x *Alert) GetRepeatWithinDay() bool {
+	if x != nil {
+		return x.RepeatWithinDay
 	}
 	return false
 }
@@ -1116,6 +1128,7 @@ type CreateAlertRequest struct {
 	MixedTimeframeParams *structpb.Struct       `protobuf:"bytes,17,opt,name=mixed_timeframe_params,json=mixedTimeframeParams,proto3" json:"mixed_timeframe_params,omitempty"`
 	RawPayload           *structpb.Struct       `protobuf:"bytes,18,opt,name=raw_payload,json=rawPayload,proto3" json:"raw_payload,omitempty"`
 	TriggerOnChange      bool                   `protobuf:"varint,19,opt,name=trigger_on_change,json=triggerOnChange,proto3" json:"trigger_on_change,omitempty"` // see Alert.trigger_on_change
+	RepeatWithinDay      bool                   `protobuf:"varint,20,opt,name=repeat_within_day,json=repeatWithinDay,proto3" json:"repeat_within_day,omitempty"` // see Alert.repeat_within_day
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
@@ -1269,6 +1282,13 @@ func (x *CreateAlertRequest) GetTriggerOnChange() bool {
 	return false
 }
 
+func (x *CreateAlertRequest) GetRepeatWithinDay() bool {
+	if x != nil {
+		return x.RepeatWithinDay
+	}
+	return false
+}
+
 type CreateAlertResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Alert         *Alert                 `protobuf:"bytes,1,opt,name=alert,proto3" json:"alert,omitempty"`
@@ -1337,6 +1357,8 @@ type UpdateAlertRequest struct {
 	// replaces the whole row: an absent field keeps the stored value instead of
 	// resetting it to false.
 	TriggerOnChange *bool `protobuf:"varint,20,opt,name=trigger_on_change,json=triggerOnChange,proto3,oneof" json:"trigger_on_change,omitempty"`
+	// See Alert.repeat_within_day. Optional for the same reason.
+	RepeatWithinDay *bool `protobuf:"varint,21,opt,name=repeat_within_day,json=repeatWithinDay,proto3,oneof" json:"repeat_within_day,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -1493,6 +1515,13 @@ func (x *UpdateAlertRequest) GetRawPayload() *structpb.Struct {
 func (x *UpdateAlertRequest) GetTriggerOnChange() bool {
 	if x != nil && x.TriggerOnChange != nil {
 		return *x.TriggerOnChange
+	}
+	return false
+}
+
+func (x *UpdateAlertRequest) GetRepeatWithinDay() bool {
+	if x != nil && x.RepeatWithinDay != nil {
+		return *x.RepeatWithinDay
 	}
 	return false
 }
@@ -6392,7 +6421,7 @@ var File_alert_v1_alert_proto protoreflect.FileDescriptor
 
 const file_alert_v1_alert_proto_rawDesc = "" +
 	"\n" +
-	"\x14alert/v1/alert.proto\x12\x13stockalert.alert.v1\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x85\a\n" +
+	"\x14alert/v1/alert.proto\x12\x13stockalert.alert.v1\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xb1\a\n" +
 	"\x05Alert\x12\x19\n" +
 	"\balert_id\x18\x01 \x01(\tR\aalertId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1d\n" +
@@ -6422,7 +6451,8 @@ const file_alert_v1_alert_proto_rawDesc = "" +
 	"\n" +
 	"updated_at\x18\x16 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12*\n" +
 	"\x11trigger_on_change\x18\x17 \x01(\bR\x0ftriggerOnChange\x12\x16\n" +
-	"\x06paused\x18\x18 \x01(\bR\x06pausedJ\x04\b\x10\x10\x11J\x04\b\x11\x10\x12\"\x8e\x06\n" +
+	"\x06paused\x18\x18 \x01(\bR\x06paused\x12*\n" +
+	"\x11repeat_within_day\x18\x19 \x01(\bR\x0frepeatWithinDayJ\x04\b\x10\x10\x11J\x04\b\x11\x10\x12\"\x8e\x06\n" +
 	"\x11ListAlertsRequest\x12\x1b\n" +
 	"\tpage_size\x18\x01 \x01(\x05R\bpageSize\x12\x12\n" +
 	"\x04page\x18\x02 \x01(\x05R\x04page\x12\x16\n" +
@@ -6512,7 +6542,7 @@ const file_alert_v1_alert_proto_rawDesc = "" +
 	"\x1dGetTopTriggeredAlertsResponse\x12>\n" +
 	"\x06alerts\x18\x01 \x03(\v2&.stockalert.alert.v1.TopTriggeredAlertR\x06alerts\x12\x1f\n" +
 	"\vtotal_count\x18\x02 \x01(\x05R\n" +
-	"totalCount\"\xa6\x05\n" +
+	"totalCount\"\xd2\x05\n" +
 	"\x12CreateAlertRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1d\n" +
 	"\n" +
@@ -6535,9 +6565,10 @@ const file_alert_v1_alert_proto_rawDesc = "" +
 	"\x16mixed_timeframe_params\x18\x11 \x01(\v2\x17.google.protobuf.StructR\x14mixedTimeframeParams\x128\n" +
 	"\vraw_payload\x18\x12 \x01(\v2\x17.google.protobuf.StructR\n" +
 	"rawPayload\x12*\n" +
-	"\x11trigger_on_change\x18\x13 \x01(\bR\x0ftriggerOnChangeJ\x04\b\x0e\x10\x0fJ\x04\b\x0f\x10\x10\"G\n" +
+	"\x11trigger_on_change\x18\x13 \x01(\bR\x0ftriggerOnChange\x12*\n" +
+	"\x11repeat_within_day\x18\x14 \x01(\bR\x0frepeatWithinDayJ\x04\b\x0e\x10\x0fJ\x04\b\x0f\x10\x10\"G\n" +
 	"\x13CreateAlertResponse\x120\n" +
-	"\x05alert\x18\x01 \x01(\v2\x1a.stockalert.alert.v1.AlertR\x05alert\"\xdc\x05\n" +
+	"\x05alert\x18\x01 \x01(\v2\x1a.stockalert.alert.v1.AlertR\x05alert\"\xa3\x06\n" +
 	"\x12UpdateAlertRequest\x12\x19\n" +
 	"\balert_id\x18\x01 \x01(\tR\aalertId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1d\n" +
@@ -6561,8 +6592,10 @@ const file_alert_v1_alert_proto_rawDesc = "" +
 	"\x16mixed_timeframe_params\x18\x12 \x01(\v2\x17.google.protobuf.StructR\x14mixedTimeframeParams\x128\n" +
 	"\vraw_payload\x18\x13 \x01(\v2\x17.google.protobuf.StructR\n" +
 	"rawPayload\x12/\n" +
-	"\x11trigger_on_change\x18\x14 \x01(\bH\x00R\x0ftriggerOnChange\x88\x01\x01B\x14\n" +
-	"\x12_trigger_on_changeJ\x04\b\x0f\x10\x10J\x04\b\x10\x10\x11\"G\n" +
+	"\x11trigger_on_change\x18\x14 \x01(\bH\x00R\x0ftriggerOnChange\x88\x01\x01\x12/\n" +
+	"\x11repeat_within_day\x18\x15 \x01(\bH\x01R\x0frepeatWithinDay\x88\x01\x01B\x14\n" +
+	"\x12_trigger_on_changeB\x14\n" +
+	"\x12_repeat_within_dayJ\x04\b\x0f\x10\x10J\x04\b\x10\x10\x11\"G\n" +
 	"\x13UpdateAlertResponse\x120\n" +
 	"\x05alert\x18\x01 \x01(\v2\x1a.stockalert.alert.v1.AlertR\x05alert\"/\n" +
 	"\x12DeleteAlertRequest\x12\x19\n" +

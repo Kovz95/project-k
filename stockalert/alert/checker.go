@@ -32,6 +32,16 @@ type CheckResult struct {
 	Readings []ConditionReading
 }
 
+// Why a check is skipped before any price is read (CheckResult.SkipReason). The audit row carries the same word
+// in trigger_reason, so a skipped check is told from one whose prices failed: neither has price_data_pulled.
+const (
+	SkipDisabled         = "disabled"
+	SkipAlreadyTriggered = "already_triggered_today"
+	// An hourly alert that may fire again within the day (alerts.repeat_within_day)
+	// is held to once a bar: it already fired on the newest bar.
+	SkipAlreadyTriggeredBar = "already_triggered_this_bar"
+)
+
 // CheckStats aggregates results across all alerts in a run.
 type CheckStats struct {
 	Total     int `json:"total"`
@@ -575,14 +585,26 @@ func (ch *Checker) checkSingleAlert(ctx context.Context, alert *db.Alert, normal
 	// Check if disabled
 	if textStr(alert.Action) == "off" {
 		result.Skipped = true
-		result.SkipReason = "disabled"
+		result.SkipReason = SkipDisabled
+		audit.TriggerReason = SkipDisabled
 		return result
 	}
 
-	// Check if already triggered today (on the exchange's local calendar day)
-	if ch.shouldSkipAlreadyTriggered(alert.LastTriggered, textStr(alert.Exchange)) {
+	// An alert fires at most once a day (on the exchange's local calendar day).
+	// An hourly alert that asked to fire again within the day (repeat_within_day)
+	// is held to once a bar instead; the setting is read on hourly runs only,
+	// since a daily, weekly or monthly run has one bar a day at most.
+	if alert.RepeatWithinDay && normalizedTF == "hourly" {
+		if clock, ok := ch.seriesForAlert(alert, normalizedTF); ok && firedOnNewestBar(alert.LastTriggered, clock) {
+			result.Skipped = true
+			result.SkipReason = SkipAlreadyTriggeredBar
+			audit.TriggerReason = SkipAlreadyTriggeredBar
+			return result
+		}
+	} else if ch.shouldSkipAlreadyTriggered(alert.LastTriggered, textStr(alert.Exchange)) {
 		result.Skipped = true
-		result.SkipReason = "already_triggered_today"
+		result.SkipReason = SkipAlreadyTriggered
+		audit.TriggerReason = SkipAlreadyTriggered
 		return result
 	}
 
@@ -1042,6 +1064,67 @@ func (ch *Checker) shouldSkipAlreadyTriggered(lastTriggered pgtype.Timestamptz, 
 	now := time.Now().In(loc)
 	last := lastTriggered.Time.In(loc)
 	return now.Year() == last.Year() && now.YearDay() == last.YearDay()
+}
+
+// barDateLayout is how the cache dates a bar (formatBarDate): its open, in UTC.
+const barDateLayout = "2006-01-02 15:04:05"
+
+// firedOnNewestBar reports whether the alert last fired at or after the close
+// of the newest bar of clock, that is, on this bar. It is the once-a-bar rule
+// of an alert that may fire again within the day: without the once-a-day cap
+// nothing else stops a second run on the same candle (a manual run, a late
+// run) from sending the same alert twice.
+//
+// A fire on the bar before lands about ten minutes after that bar closed,
+// which is ten minutes into the newest bar and well before its close, so it
+// never reads as a fire on the newest one. The close is the bar's open plus
+// the bar length (barLength). A session's last candle can be shorter than
+// that (NYSE's 15:30 candle is 30 minutes), which puts its close later than
+// it was: a second run on that candle is then not caught, and a real fire is
+// still never skipped. Undated or unparseable bars are never skipped either.
+func firedOnNewestBar(lastTriggered pgtype.Timestamptz, clock *indicator.OHLCV) bool {
+	if !lastTriggered.Valid || clock == nil {
+		return false
+	}
+	n := clock.Len()
+	if n == 0 || len(clock.Dates) != n {
+		return false
+	}
+	open, err := time.Parse(barDateLayout, clock.Dates[n-1])
+	if err != nil {
+		return false
+	}
+	return !lastTriggered.Time.Before(open.Add(barLength(clock.Dates)))
+}
+
+// barLength is the bar length the newest bars' opens show: the smallest gap of
+// at least 15 minutes between consecutive opens among the newest six, as
+// calendar.CandleDuration measures it (lunch and overnight gaps are longer
+// than a candle, so they never win). One hour when no gap qualifies.
+func barLength(dates []string) time.Duration {
+	const lookback, minGap = 6, 15 * time.Minute
+	from := len(dates) - lookback
+	if from < 0 {
+		from = 0
+	}
+	length := time.Duration(0)
+	var prev time.Time
+	for i, d := range dates[from:] {
+		t, err := time.Parse(barDateLayout, d)
+		if err != nil {
+			return time.Hour
+		}
+		if i > 0 {
+			if gap := t.Sub(prev); gap >= minGap && (length == 0 || gap < length) {
+				length = gap
+			}
+		}
+		prev = t
+	}
+	if length == 0 {
+		return time.Hour
+	}
+	return length
 }
 
 // textStr extracts the string from a pgtype.Text, returning "" if not valid.

@@ -376,10 +376,14 @@ export async function runRocSweep(pl: RocSweepPayload): Promise<RocSweepResult |
 
 // ── Grid-search tab kernel (moved from the page with the grid sweep) ──
 
+// Each category is on the side its own detector and label give it (lib/rocSignalDetect SIGNAL_META: buy is the long
+// side, sell the short). Until 2026-12-26 the two reversions sat on the other side: the ROC falling back inside
+// +threshold (a sell, "Fade Short") was listed long, and its bounce back inside −threshold (a buy) short, so the
+// Long / Short rows, the Grid Search and the Screen showed a reversion against the Optimize table.
 export const BULL_CATEGORIES = [
   "roc_zero_up",
   "roc_thresh_up",
-  "roc_thresh_down_rev",
+  "roc_thresh_up_rev",
   "roc_fast_above",
   "roc_slope_up",
   "roc_curv_up",
@@ -388,7 +392,7 @@ export const BULL_CATEGORIES = [
 export const BEAR_CATEGORIES = [
   "roc_zero_down",
   "roc_thresh_down",
-  "roc_thresh_up_rev",
+  "roc_thresh_down_rev",
   "roc_fast_below",
   "roc_slope_down",
   "roc_curv_down",

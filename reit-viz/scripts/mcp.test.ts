@@ -859,7 +859,13 @@ function mountSite(app: express.Express) {
       "alert-actions.searchAlerts": () => ({ alerts: [{ alertId: "a1", name: "RSI low · AAA", ticker: "AAA", ticker1: "", ticker2: "", isRatio: false, timeframe: "1d", exchange: "NYSE", combinationLogic: "AND", conditions: { condition_1: { conditions: ["rsi(14) < 30"] } }, lastTriggered: null, paused: (args[0] as { pausedFilter?: string })?.pausedFilter === "paused" }], totalCount: 1, hasNextPage: false }),
       "stock-database-actions.getFullStockMetadata": () => ({ data: [{ symbol: "AAA.X", name: "Alpha Realty Inc", exchange: "NYSE", country: "US" }, { symbol: "BBB", name: "Beta Office", exchange: "NASDAQ", country: "US" }] }),
       // Batch 4's reads of the alert engine. Moments cross the wire as the site sends them (toWire): Dates.
-      "audit-actions.getAlertHistory": () => toWire([auditRow(1, "2026-12-23T21:00:00.000Z", true), auditRow(2, "2026-12-22T21:00:00.000Z", false)]),
+      // After a fire the checker skips the alert for the rest of its exchange's day: the row has no prices on purpose, with
+      // the reason since 2026-12-26 and without it before.
+      "audit-actions.getAlertHistory": () => toWire([
+        { ...auditRow(6, "2026-12-23T22:00:00.000Z", false), priceDataPulled: false, conditionsEvaluated: false, triggerReason: "already_triggered_today" },
+        auditRow(1, "2026-12-23T21:00:00.000Z", true), auditRow(2, "2026-12-22T21:00:00.000Z", false),
+        { ...auditRow(7, "2026-12-19T22:00:00.000Z", false), priceDataPulled: false, conditionsEvaluated: false },
+      ]),
       "alert-history-actions.getTriggerHistoryByTicker": () => toWire(a === "NOPE" ? [] : [auditRow(3, "2026-12-23T21:00:00.000Z", true), { ...auditRow(4, "2026-12-20T21:00:00.000Z", false), priceDataPulled: false, errorMessage: "No data available" }].slice(0, args[1].includeAllEvaluations ? 2 : 1)),
       "audit-actions.getDashboardStatsFromServer": () => { if (site.engineDown) throw new Error("14 UNAVAILABLE"); return { activeAlerts: 12, triggeredToday: 2, watchedSymbols: 9, triggersLast7d: 5, activeAlertsByTimeframe: { hourly: 1, daily: 9, weekly: 2, monthly: 0 }, triggeredTodayByTimeframe: { hourly: 0, daily: 2, weekly: 0, monthly: 0 }, triggersLast7dByTimeframe: { hourly: 0, daily: 5, weekly: 0, monthly: 0 } }; },
       "audit-actions.getTriggerCountByDayFromServer": () => Array.from({ length: a as number }, (_, i) => ({ date: new Date(Date.UTC(2026, 10, 25) + i * 86_400_000).toISOString().slice(0, 10), count: i === 3 ? 2 : i === 10 ? 3 : 0 })),
@@ -890,7 +896,8 @@ function mountSite(app: express.Express) {
         { exchange: "LSE", alertsTied: 1, lastRunDate: "", lastRunEnd: "", stocksExpected: 900, stocksPriced: -1, nextRunUnix: 0, isOpen: true },
         { exchange: "TSE", alertsTied: 0, lastRunDate: "2026-12-24", lastRunEnd: "", stocksExpected: 800, stocksPriced: 800, nextRunUnix: 0, isOpen: false },
       ] }),
-      "audit-actions.getAuditLog": () => toWire({ rows: [{ ...auditRow(5, "2026-12-24T21:05:00.000Z", false), priceDataPulled: false, errorMessage: "No data available" }], totalCount: 10, page: 1, pageSize: a.pageSize }),
+      "audit-actions.getAuditLog": () => a.statusFilter === "skipped" ? toWire({ rows: [{ ...auditRow(8, "2026-12-24T21:10:00.000Z", false), priceDataPulled: false, conditionsEvaluated: false, triggerReason: "already_triggered_today" }], totalCount: 60, page: 1, pageSize: a.pageSize })
+        : toWire({ rows: [{ ...auditRow(5, "2026-12-24T21:05:00.000Z", false), priceDataPulled: false, errorMessage: "No data available" }], totalCount: 10, page: 1, pageSize: a.pageSize }),
       "scheduler-actions.listExchangeHours": () => ({ referenceEt: "02:20", rows: [
         { exchange: "LSE", displayName: "London", timezone: "Europe/London", openLocal: "08:00", closeLocal: "16:30", isOpen: false, supported: true, stockCount: 900, isHoliday: true, isHalfDay: false, earlyCloseLocal: "" },
         { exchange: "NYSE", displayName: "New York", timezone: "America/New_York", openLocal: "09:30", closeLocal: "16:00", isOpen: true, supported: true, stockCount: 3000, isHoliday: false, isHalfDay: true, earlyCloseLocal: "13:00" },
@@ -1015,6 +1022,9 @@ function mountSite(app: express.Express) {
       "alert-actions.updateAlert": () => {
         const old = site.alerts.get(a.alertId)!;
         const next = { ...a, action: "", lastTriggered: old.lastTriggered, createdAt: old.createdAt, updatedAt: null, triggerOnChange: a.triggerOnChange ?? old.triggerOnChange, paused: !!old.paused };
+        // "May fire again within the day" has presence too: not sent, the stored choice stays.
+        const repeat = a.repeatWithinDay ?? old.repeatWithinDay;
+        if (repeat === undefined) delete next.repeatWithinDay; else next.repeatWithinDay = repeat;
         site.alerts.set(a.alertId, next);
         return next;
       },
@@ -2438,6 +2448,20 @@ test("the tools that change something: only with the box ticked, each as the sit
   assert.deepEqual([relEdit.changed, sent("alert-actions.updateAlert")[0].arg.ticker2], [["conditions"], "DDD"]);
   site.alerts.delete("r1");
   assert.match((await run("edit_alert", { alert_id: "zz", name: "x" })).error!, /no alert zz/);
+  // once_a_day is the edit page's "At most once a day" box, stored the other way round (repeatWithinDay): only an
+  // hourly alert can untick it, what isn't sent keeps the stored choice, and an alert moved off hourly gets the cap back.
+  assert.match((await run("edit_alert", { alert_id: "a1", once_a_day: false })).error!, /only an hourly alert can fire more than once a day/);
+  assert.match((await run("edit_alert", { alert_id: "a1", once_a_day: true })).error!, /nothing to change/);
+  const capOff = (await run("edit_alert", { alert_id: "a1", timeframe: "hourly", once_a_day: false })).data;
+  assert.deepEqual([capOff.changed, capOff.alert.timeframe, capOff.alert.once_a_day], [["timeframe", "once_a_day"], "1h", false]);
+  assert.equal(sent("alert-actions.updateAlert").at(-1)!.arg.repeatWithinDay, true);
+  await run("edit_alert", { alert_id: "a1", name: "RSI washout, hourly" });
+  assert.ok(!("repeatWithinDay" in sent("alert-actions.updateAlert").at(-1)!.arg) && site.alerts.get("a1")!.repeatWithinDay === true, "a rename doesn't send it, so the choice stays");
+  const capOn = (await run("edit_alert", { alert_id: "a1", once_a_day: true })).data;
+  assert.deepEqual([capOn.changed, sent("alert-actions.updateAlert").at(-1)!.arg.repeatWithinDay, "once_a_day" in capOn.alert], [["once_a_day"], false, false]);
+  await run("edit_alert", { alert_id: "a1", once_a_day: false });
+  const capBack = (await run("edit_alert", { alert_id: "a1", name: "RSI washout", timeframe: "weekly" })).data;
+  assert.deepEqual([capBack.changed, sent("alert-actions.updateAlert").at(-1)!.arg.repeatWithinDay, "once_a_day" in capBack.alert, capBack.alert.timeframe], [["name", "timeframe"], false, false, "1wk"]);
 
   // ── pause_alerts: the Alerts page's own call, only for the alerts whose state changes ──
   const pausesBefore = sent("alert-actions.setAlertsPaused").length;
@@ -2940,6 +2964,24 @@ test("nightly_hits: what the nightly screens found, narrowed as the Inbox narrow
   site.screens.pop();
 });
 
+test("at most once a day: one rule for Add Alert, the edit page and edit_alert", async () => {
+  const { isHourlyTimeframe, repeatWithinDayFor } = await import("../client/src/stock-alerts/viz/once-a-day/once-a-day");
+  assert.deepEqual(["1h", "hourly", " 1H ", "60m", "1d", "daily", "1wk", "1mo", "", null, undefined].map(isHourlyTimeframe), [true, true, true, true, false, false, false, false, false, false, false]);
+  // Stored the other way round: true only for an hourly alert whose box is unticked. Another timeframe never stores it.
+  assert.deepEqual([repeatWithinDayFor("1h", true), repeatWithinDayFor("1h", false), repeatWithinDayFor("1d", false), repeatWithinDayFor("1wk", true)], [false, true, false, false]);
+  const read = (p: string) => fs.readFileSync(path.join(import.meta.dirname, p), "utf8");
+  const form = read("../client/src/stock-alerts/app/alerts/add/_components/AddAlertForm.tsx"), edit = read("../client/src/stock-alerts/app/alerts/[id]/edit/page.tsx");
+  // Both pages show the box (hourly only: the component hides itself) and send what the rule says for the timeframe picked.
+  assert.match(form, /<OnceADayCheckbox timeframe=\{timeframe\} checked=\{oncePerDay\} onChange=\{setOncePerDay\}/);
+  assert.match(form, /repeatWithinDay: repeatWithinDayFor\(timeframe, store\.get\(addAlertOncePerDayAtom\)\)/);
+  assert.match(edit, /React\.useState\(!alert\.repeatWithinDay\)/);
+  assert.match(edit, /<OnceADayCheckbox timeframe=\{timeframe\} checked=\{oncePerDay\} onChange=\{setOncePerDay\}/);
+  assert.match(edit, /repeatWithinDay: repeatWithinDayFor\(timeframe, oncePerDay\)/);
+  assert.match(read("../client/src/stock-alerts/viz/once-a-day/OnceADayCheckbox.tsx"), /if \(!isHourlyTimeframe\(timeframe\)\) return null;/);
+  // A new alert keeps the cap unless the box is unticked.
+  assert.match(read("../client/src/stock-alerts/lib/store/add-alert.ts"), /addAlertOncePerDayAtom = atom<boolean>\(true\)/);
+});
+
 test("alert_history: the dashboard's counts, a stock's fires, an alert's checks", async () => {
   saCalls.length = 0;
   const dash = (await call("alert_history", { time_zone: "Europe/London" })).data;
@@ -2962,18 +3004,23 @@ test("alert_history: the dashboard's counts, a stock's fires, an alert's checks"
   const all = (await call("alert_history", { ticker: "BBB" })).data;
   assert.deepEqual([saCalls[saCalls.length - 1].args[1].daysBack, all.looked_back, "alert_symbol" in all], [0, "all of it", false]);
   const one = (await call("alert_history", { alert_id: " a1 " })).data;
-  assert.deepEqual([saCalls[saCalls.length - 1].args, one.alert_id, one.checks, one.fired], [["a1", 50], "a1", 2, 1]);
+  assert.deepEqual([saCalls[saCalls.length - 1].args, one.alert_id, one.checks, one.fired, one.skipped], [["a1", 50], "a1", 4, 1, 2]);
+  // A check skipped after the day's fire is said to be skipped, with why; never "no prices", which is a failed read.
+  assert.deepEqual(one.rows[0], { at: "2026-12-23T22:00:00.000Z", alert_id: "a1", alert: "RSI low · AAA", ticker: "AAA.X", timeframe: "daily", fired: false, skipped: "already fired that day" });
+  assert.deepEqual(one.rows[3], { at: "2026-12-19T22:00:00.000Z", alert_id: "a1", alert: "RSI low · AAA", ticker: "AAA.X", timeframe: "daily", fired: false, skipped: "already fired that day, or the alert was off" }, "a row from before the reason was kept");
+  assert.ok(!("skipped" in t) && !("skipped" in t.rows[1]), "a check whose prices failed is not a skipped one");
   assert.match((await call("alert_history", { ticker: "AAA", alert_id: "a1" })).error!, /a ticker or an alert_id, not both/);
 });
 
 test("alert_monitoring: whether the checker ran, and what it couldn't read", async () => {
   saCalls.length = 0;
   const m = (await call("alert_monitoring", { errors: 1 })).data;
-  assert.deepEqual(saCalls.map((c) => c.key), ["scheduler-actions.getSchedulerStatus", "audit-actions.getPerformanceMetrics", "audit-actions.getFailedPriceData", "scheduler-actions.getExchangeSchedule", "audit-actions.getAuditLog", "scheduler-actions.listQueueTasks"], "reads only: nothing that starts, stops or runs the scheduler");
-  assert.deepEqual(saCalls[4].arg, { days: 7, page: 1, pageSize: 1, sortField: "timestamp", sortDirection: "desc", statusFilter: "error" }, "the Errors tab's own ask");
+  assert.deepEqual(saCalls.map((c) => c.key), ["scheduler-actions.getSchedulerStatus", "audit-actions.getPerformanceMetrics", "audit-actions.getAuditLog", "audit-actions.getFailedPriceData", "scheduler-actions.getExchangeSchedule", "audit-actions.getAuditLog", "scheduler-actions.listQueueTasks"], "reads only: nothing that starts, stops or runs the scheduler");
+  assert.deepEqual(saCalls[2].arg, { days: 7, page: 1, pageSize: 1, sortField: "timestamp", sortDirection: "desc", statusFilter: "skipped" }, "the checks not made, counted by the audit log's own filter");
+  assert.deepEqual(saCalls[5].arg, { days: 7, page: 1, pageSize: 1, sortField: "timestamp", sortDirection: "desc", statusFilter: "error" }, "the Errors tab's own ask");
   assert.deepEqual([m.checker.status, m.checker.heartbeat, m.checker.last_run.exchange, m.checker.stopped], ["running", "2026-12-25T07:20:00.000Z", "NYSE", ["hourly"]]);
   assert.deepEqual(m.checker.queue, { size: 3, pending: 1, scheduled: 2, active: 0, retry: 0, archived: 0 });
-  assert.deepEqual(m.checks, { days: 7, total: 400, got_prices: 390, got_prices_pct: 97.51, cache_hits_pct: 12.5, errors: 10, errors_pct: 2.5, avg_ms: 41.23 });
+  assert.deepEqual(m.checks, { days: 7, total: 400, got_prices: 390, got_prices_pct: 97.51, cache_hits_pct: 12.5, errors: 10, errors_pct: 2.5, skipped: 60, avg_ms: 41.23 });
   assert.deepEqual(m.prices_failed.most, [{ alert_id: "a9", ticker: "ZZZ.L", exchange: "LSE", timeframe: "daily", failures: 7, last: "2026-12-24T21:05:00.000Z" }]);
   assert.deepEqual([m.prices_failed.alerts, m.prices_failed.failures_pct, m.prices_failed.by_exchange], [1, 1.75, [{ exchange: "LSE", alerts: 1, failures: 7 }]]);
   // Only the exchanges an alert is tied to; one never run has no names priced, not minus one.
@@ -2983,7 +3030,7 @@ test("alert_monitoring: whether the checker ran, and what it couldn't read", asy
   assert.deepEqual([m.failed_checks.total, m.failed_checks.rows[0].error, m.failed_checks.rows[0].at], [10, "No data available", "2026-12-24T21:05:00.000Z"]);
   saCalls.length = 0;
   const quiet = (await call("alert_monitoring", { days: 30, timeframe: "weekly", errors: 0 })).data;
-  assert.deepEqual([saCalls.length, saCalls[1].arg, saCalls[3].arg, "failed_checks" in quiet], [5, 30, "weekly", false]);
+  assert.deepEqual([saCalls.length, saCalls[1].arg, saCalls[4].arg, "failed_checks" in quiet], [6, 30, "weekly", false]);
   // The queue card's tab: that timeframe's tasks, counted by state (queueView), in the queue's order.
   assert.deepEqual(m.queue_tasks, {
     timeframe: "daily", scheduled: 1, pending: 0, active: 1, shown: 2,
@@ -4714,19 +4761,21 @@ test("research_optimize, Slow Stochastic, TVA and Dual MA: each page's own run s
   const tva = (await call("tva", { tickers: ["AAA", "BBB", "GLOB"] })).data;
   const T = TVA_DEFAULTS;
   const tp = site.tryPosts[0] as Post;
-  assert.deepEqual([tp.screenId, tp.spec.datePreset, tp.spec.enabledSignalTypes, tp.spec.targetReturn], ["research-tva", T.datePreset, ["regime", "threshold_cross", "divergence"], T.targetReturn]);
+  assert.deepEqual([tp.screenId, tp.spec.datePreset, tp.spec.enabledSignalTypes, tp.spec.targetReturn], ["research-tva", T.datePreset, ["regime", "threshold_cross"], T.targetReturn]);
   assert.deepEqual(tp.spec.settings, { runMode: "basket", resampleMode: "daily", frequency: T.frequency, pairTickerA: "", pairTickerB: "" });
   assert.deepEqual(Object.keys(tp.spec.settings).sort(), fieldsOf("client/src/lib/tvaEngine.ts", "TvaRunSettings").filter((f) => f !== "dateRange" && f !== "variant"));
   assert.deepEqual([tva.asked, tva.rows.length, tva.rows[0].now, tva.rows[0].best[0].sides, tva.too_little_history, tva.skipped], [
-    { page: "tva", names: 3, frequency: "daily", period: "10y", target_return_pct: 5, regime: true, threshold_cross: true, divergence: true }, 1,
+    { page: "tva", names: 3, frequency: "daily", period: "10y", target_return_pct: 5, regime: true, threshold_cross: true }, 1,
     { configuration: "Regime Flip · L=20 smo=5 m=5", oscillator: 0.1235, bull_pressure: 1.235, bear_pressure: -0.4568, reading: "BULL" },
     [{ side: "long", reads: "buy", signals: 19, score: 69, best_horizon: "3M", reached_target_pct: 62.5, average_return_pct: 5, median_return_pct: 2, went_its_way_pct: 70 }],
     undefined, [{ ticker: "BBB", why: "no volume (workbook or alert price store)" }, { ticker: "GLOB", why: "insufficient history" }],
   ]);
-  await call("tva", { tickers: ["AAA"], regime: false, divergence: false, frequency: "monthly", target_return_pct: 10 });
+  await call("tva", { tickers: ["AAA"], regime: false, frequency: "monthly", target_return_pct: 10 });
   const tp2 = site.tryPosts[1] as Post;
   assert.deepEqual([tp2.spec.enabledSignalTypes, tp2.spec.settings.frequency, tp2.spec.settings.resampleMode, tp2.spec.targetReturn], [["threshold_cross"], "monthly", "monthly", 0.1]);
-  assert.match((await call("tva", { tickers: ["AAA"], regime: false, threshold_cross: false, divergence: false })).error!, /tva's settings: no signal type is switched on/);
+  assert.match((await call("tva", { tickers: ["AAA"], regime: false, threshold_cross: false })).error!, /tva's settings: no signal type is switched on/);
+  // The divergence type is gone (it could not fire): asking for it is refused, not quietly taken.
+  assert.match((await call("tva", { tickers: ["AAA"], divergence: true })).error!, /no setting "divergence"/);
   assert.equal(site.tryPosts.length, 2, "refused before anything is run");
 
   // ── Dual MA: a trade backtest, with no period and no target ──
@@ -5559,8 +5608,8 @@ test("research_screen, ROC, TVA and HARSI: each page's own saved spec for the co
     assert.deepEqual([last().spec.screen, last().spec.sweep.minHold, last().spec.settings.timeframeMode, last().spec.settings.frequency, last().spec.firingFilter, out.configuration],
       [{ config, label }, asked.min_hold_bars, "weekly", "weekly", "today", label]);
     assert.deepEqual(out.asked, { page: "roc", names: 2, frequency: "weekly", period: "10y", ...asked, fired: "latest_bar" });
-    // A reversion's sides are the page's Screen's, the reverse of its Optimize table's: said with the answer.
-    assert.equal(/the reverse of its Optimize table's/.test(out.caution ?? ""), settings.signal === "threshold_reversion", String(settings.signal));
+    // A reversion's sides are its detector's own now (lib/rocSweep), so nothing is said of them.
+    assert.equal(out.caution, undefined, String(settings.signal));
   }
 
   // ── TVA: the page's defaults, a threshold cross (the only signal that reads the threshold), and a divergence.
@@ -5575,9 +5624,11 @@ test("research_screen, ROC, TVA and HARSI: each page's own saved spec for the co
   const thr = (await call("tva", { signal: "threshold_cross", length: 30, smoothing: 3, multiplier: 7, threshold: 0.7, frequency: "monthly", within_bars: 3 })).data;
   assert.deepEqual([last().spec.screen, last().spec.settings.resampleMode, last().spec.settings.frequency, last().spec.firingBars, thr.asked.threshold, thr.configuration],
     [{ params: { length: 30, smo: 3, mult: 7, threshold: 0.7, signalType: "threshold_cross" }, label: "Threshold Cross · L=30 smo=3 m=7 k=0.7" }, "monthly", "monthly", 3, 0.7, "Threshold Cross · L=30 smo=3 m=7 k=0.7"]);
-  const div = (await call("tva", { signal: "divergence", threshold: 0.9 })).data;
-  assert.deepEqual([last().spec.screen, "threshold" in div.asked], [{ params: { length: 20, smo: 5, mult: 5, threshold: 0, signalType: "divergence" }, label: "Bull / Bear Divergence · L=20 smo=5 m=5" }, false]);
-  assert.match(div.caution, /this signal doesn't fire/);
+  // The divergence type is gone (it could not fire): it isn't a signal a screen can name.
+  const triesTva = site.tryPosts.length;
+  assert.match((await call("tva", { signal: "divergence" })).error ?? "", /signal/);
+  assert.equal(site.tryPosts.length, triesTva);
+  assert.equal("threshold" in (await call("tva", { signal: "regime", threshold: 0.9 })).data.asked, false, "only a threshold cross reads the threshold");
 
   // ── HARSI: the page's defaults, then each signal with what it reads; the rest is the deep grid's first value.
   const HD = HARSI_DEFAULTS;
@@ -5653,7 +5704,7 @@ test("research_screen, MA Cross, Gap Fill, Fibonacci and MA Slope: each page's o
   type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
   const last = () => site.tryPosts.at(-1) as Post;
   site.tryJobs.length = 0; site.tryPosts.length = 0;
-  site.tryOutcome = { ok: true, ms: 800, hits: [{ key: "k", subject: "AAA", label: "▲ Golden Cross (3 bars ago)", direction: 1, detail: "SMA 50/200 · [object Object]" }, { key: "k2", subject: "GLOB", label: "open gap up 2.1% on 2026-12-01 · 1.0% to fill", direction: -1, date: "2026-12-01", detail: "fill level 10" }] };
+  site.tryOutcome = { ok: true, ms: 800, hits: [{ key: "k", subject: "AAA", label: "▲ Golden Cross (3 bars ago)", direction: 1, detail: "SMA 50/200 · SMA50 $51.20 vs SMA200 $48.90 · daily" }, { key: "k2", subject: "GLOB", label: "open gap up 2.1% on 2026-12-01 · 1.0% to fill", direction: -1, date: "2026-12-01", detail: "fill level 10" }] };
 
   // ── MA Cross: the optimizer's run as the page holds it, and the configuration to read out of it.
   const ma = (await call("macross", {})).data;
@@ -5670,7 +5721,7 @@ test("research_screen, MA Cross, Gap Fill, Fibonacci and MA Slope: each page's o
   // No "fired": the answer repeats the configuration and says what each name's signal is.
   assert.deepEqual([ma.asked, ma.configuration, ma.firing, ma.long, ma.short, ma.rows], [
     { page: "macross", names: 2, frequency: "daily", period: "10y", signal: "crossover", ma_type: "SMA", slow_type: "SMA", fast: 50, slow: 200, signal_side: "long", cross: "fresh", min_hold_bars: 0 }, "SMA 50/200 [long]", 2, 1, 1,
-    [{ ticker: "AAA", side: "long", found: "▲ Golden Cross (3 bars ago)", detail: "SMA 50/200" }, { ticker: "GLOB", side: "short", date: "2026-12-01", found: "open gap up 2.1% on 2026-12-01 · 1.0% to fill", detail: "fill level 10" }]]);
+    [{ ticker: "AAA", side: "long", found: "▲ Golden Cross (3 bars ago)", detail: "SMA 50/200 · SMA50 $51.20 vs SMA200 $48.90 · daily" }, { ticker: "GLOB", side: "short", date: "2026-12-01", found: "open gap up 2.1% on 2026-12-01 · 1.0% to fill", detail: "fill level 10" }]]);
   // Two types: the sweep's every-type scope, where that configuration is; a price cross; standing; weekly bars.
   await call("macross", { ma_type: "EMA", slow_type: "SMA", fast: 20, slow: 100, signal_side: "short", cross: "standing", frequency: "weekly", period: "5y" });
   assert.deepEqual([last().spec.screen, last().spec.firingFilter, last().spec.settings.scopeTypes, last().spec.settings.timeframeMode, last().spec.settings.frequency, last().spec.datePreset],
@@ -5871,9 +5922,9 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
     ["maslope", { frequency: "weekly" }, { ma_type: "SMA", length: 100, horizon: "3m" }, { kind: "ma-slope", route: "/ma-slope", presetKey: "reit-viz:ma-slope:presets", name: "MA Slope · SMA 100 · weekly",
       config: { settings: { scanKind: "fixed", fixedType: "SMA", fixedPeriod: 100, autoTypes: ["SMA", "EMA", "HMA", "KAMA"], autoPeriods: [10, 20, 50, 100, 150, 200], det: { ...MA_SLOPE_DET_DEFAULTS }, freshBars: 3, minEvents: 10, holdoutPct: 30,
         freq: "weekly", asOf: "", scanScope: "list", listText: "BBB, GLOB" }, primaryH: 13, tab: "scan" } }],
-    ["scanner", {}, {}, { kind: "signal-scanner", route: "/scanner", presetKey: "reit-viz:scanner:presets", name: "Reversion Scanner · singles · 2 names", config: { universeMode: "classification", groupScope: typed, scanMode: "singles", minN: 20, asOf: "" } }],
+    ["scanner", {}, {}, { kind: "signal-scanner", route: "/scanner", presetKey: "reit-viz:scanner:presets", name: "Reversion Scanner · singles · 2 names", config: { universeMode: "classification", groupScope: typed, scanMode: "singles", minN: 20, pairRule: { minN: 100, minTradeHit: 75, minMovePct: 3, top: 25 }, asOf: "" } }],
     ["scanner", {}, { mode: "pairs", min_n: 30, pair_top: 5 }, { kind: "signal-scanner", route: "/scanner", presetKey: "reit-viz:scanner:presets", name: "Reversion Scanner · pairs · 2 names",
-      config: { universeMode: "classification", groupScope: typed, scanMode: "pairs", minN: 30, asOf: "" } }],
+      config: { universeMode: "classification", groupScope: typed, scanMode: "pairs", minN: 30, pairRule: { minN: 100, minTradeHit: 75, minMovePct: 3, top: 5 }, asOf: "" } }],
     ["autotl", { frequency: "weekly", within_bars: 8 }, { sweep: true, lengths: "5, 10", rejection: false }, { kind: "auto-trendline", route: "/auto-trendline-backtest", presetKey: "page:auto-trendline", name: "Fractal TL · n 5,10 · weekly",
       config: { n: 10, sweepMode: true, nList: "5, 10", scopeMode: "basket", basketTickers: names, timeframe: "weekly", minSignals: 5, minBars: 252, enabledKinds: ["cross_above_upper", "cross_above_lower", "cross_below_lower"], primaryHorizon: "1M",
         liveOnly: true, liveMaxBars: 8, inputSelection: { kind: "close", series: "close" }, universePin: null } }],
@@ -5951,11 +6002,17 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
   // whole state, each key by its own guard.
   const scanPage = src("client/src/pages/Scanner.tsx"), atlPage = src("client/src/pages/AutoTrendlineBacktest.tsx");
   const scanApply = scanPage.slice(scanPage.indexOf('storageKey="reit-viz:scanner:presets"'), scanPage.indexOf("universe={() => activeTickers}"));
-  assert.deepEqual(Object.keys(cfgOf("scanner")).sort(), ["asOf", "groupScope", "minN", "scanMode", "universeMode"]);
+  assert.deepEqual(Object.keys(cfgOf("scanner")).sort(), ["asOf", "groupScope", "minN", "pairRule", "scanMode", "universeMode"]);
   for (const guard of ['if (c?.universeMode === "workbook" || c?.universeMode === "basket" || c?.universeMode === "classification") setUniverseMode(c.universeMode);', "restoreGroup(c);", 'if (c?.scanMode === "singles" || c?.scanMode === "pairs") setScanMode(c.scanMode);',
-    "if (Number.isFinite(c?.minN)) setMinN(c.minN);", 'if (typeof c?.asOf === "string") setAsOf(c.asOf);']) assert.ok(scanApply.includes(guard), guard);
+    "if (Number.isFinite(c?.minN)) setMinN(c.minN);", 'if (typeof c?.asOf === "string") setAsOf(c.asOf);', 'setScanBars(c?.scanBars === "weekly" ? "weekly" : "daily");',
+    "if (c?.pairRule) setPairRule({ ...SCANNER_PAIR_ALERT, ...c.pairRule });"]) assert.ok(scanApply.includes(guard), guard);
+  // The page saves the bars only when weekly, and so does a screen saved here.
+  assert.ok(scanPage.includes('...(scanBars === "weekly" ? { scanBars } : {}),'));
+  const scanX = SCREENS.find((q) => q.key === "scanner")!;
+  assert.deepEqual(scanX.config!(names, { frequency: "weekly", period: "", firingFilter: "recent", firingBars: 0 }, scanX.settings.parse({ min_n: 12, pair_min_samples: 60 })),
+    { universeMode: "classification", groupScope: typed, scanMode: "singles", scanBars: "weekly", minN: 12, pairRule: { minN: 60, minTradeHit: 75, minMovePct: 3, top: 25 }, asOf: "" });
+  assert.equal("scanBars" in cfgOf("scanner"), false, "daily bars write no scanBars");
   assert.ok(scanPage.includes("if (c?.groupScope) group.hydrate(c.groupScope);") && scanPage.includes("return groupPicked ? group.members.map(scopeSymbol) : [];"), "a group of typed names is the scan's names");
-  assert.ok(!/scanBars|pairRule/.test(scanApply), "the template apply restores neither the bars nor the pair rule: the tool says so");
   assert.ok(atlPage.includes('useAlertApply("page:auto-trendline", hydrateState);'));
   for (const k of Object.keys(cfgOf("autotl"))) assert.ok(k === "universePin" ? atlPage.includes('if (state && "universePin" in state) universePin.hydrate(state.universePin);') : new RegExp(`\\bstate\\??\\.${k}\\b`).test(atlPage), `autotl restores ${k}`);
   for (const guard of ['state?.scopeMode === "basket"', "if (Array.isArray(state?.basketTickers)) setBasketTickers(state.basketTickers);", 'if (state?.timeframe === "daily" || state?.timeframe === "weekly" || state?.timeframe === "monthly") setTimeframe(state.timeframe);',
@@ -5984,8 +6041,8 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
   assert.deepEqual([own.saved, own.name, ownMade.name, ownMade.mode, ownMade.config.basketTickers, ownMade.spec.firingFilter, ownMade.spec.screen.label, own.asked.fired, /posting every name that fires/.test(own.runs)],
     [true, "Office washouts", "Office washouts", "every", ["AAA", "BBB"], "today", "RSI(14) 25/70 · Oversold Zone", "latest_bar", true]);
   // What to know of a configuration is said with the save too.
-  const rev = (await run("save_research_screen", { page: "roc", tickers: names, settings: { signal: "threshold_reversion" } })).data;
-  assert.deepEqual([rev.saved, /the reverse of its Optimize table's/.test(rev.caution)], [true, true]);
+  const rev = (await run("save_research_screen", { page: "scanner", tickers: names, name: "Scanner, with its note", settings: { min_n: 25 } })).data;
+  assert.deepEqual([rev.saved, /showed no edge over the next 20 days/.test(rev.caution)], [true, true]);
 
   // The same page and name again: nothing saved, nothing run.
   const count = site.screens.length, tries = site.tryPosts.length;

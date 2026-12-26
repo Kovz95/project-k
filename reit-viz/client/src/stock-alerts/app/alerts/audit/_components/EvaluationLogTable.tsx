@@ -1,4 +1,5 @@
 // Ported from stockalert/apps/ui/web/app/alerts/audit/_components/EvaluationLogTable.tsx (the Next UI, deleted in P8 Step 5).
+import { PriceDataCell } from "@/stock-alerts/app/alerts/audit/_components/PriceDataCell";
 import { useAtom, useSetAtom } from "jotai";
 import {
   Table,
@@ -113,7 +114,7 @@ export function EvaluationLogTable({ rows, isLoading }: EvaluationLogTableProps)
               <TableCell>{r.evaluationType}</TableCell>
               <TableCell>{r.exchange || "—"}</TableCell>
               <TableCell>{r.timeframe || "—"}</TableCell>
-              <TableCell>{r.priceDataPulled ? "Yes" : "No"}</TableCell>
+              <PriceDataCell row={r} />
               <TableCell>{r.conditionsEvaluated ? "Yes" : "No"}</TableCell>
               <TableCell>{r.alertTriggered ? "Yes" : "No"}</TableCell>
               <TableCell className="text-right">

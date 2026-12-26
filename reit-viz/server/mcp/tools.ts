@@ -917,7 +917,7 @@ export function buildTools(d: ToolDeps): ToolDef[] {
 
   tool("list_alerts", {
     title: "Saved alerts",
-    description: "The alerts saved on the site, 50 a page: name, stock or pair, timeframe, conditions, when each last fired, and `paused: true` on one that is kept but not checked. `search` matches an alert's name or ticker; `state` keeps the paused ones or the running ones.",
+    description: "The alerts saved on the site, 50 a page: name, stock or pair, timeframe, conditions, when each last fired, `paused: true` on one that is kept but not checked, and `once_a_day: false` on an hourly alert that may fire again the same day (an alert fires at most once a day otherwise). `search` matches an alert's name or ticker; `state` keeps the paused ones or the running ones.",
     inputSchema: { search: z.string().max(80).optional(), timeframes: z.array(z.string().max(10)).max(6).optional(), state: z.enum(["paused", "running"]).optional(), page: z.number().int().min(1).max(1000).default(1) },
     annotations: { ...READ_ONLY, title: "Saved alerts" },
   }, (async (a: { search?: string; timeframes?: string[]; state?: "paused" | "running"; page: number }, ctx: Ctx) => {
@@ -928,7 +928,7 @@ export function buildTools(d: ToolDeps): ToolDef[] {
       alerts: r.alerts.map((x) => ({
         id: x.alertId, name: x.name, on: x.isRatio ? `${x.ticker1}/${x.ticker2}` : x.ticker, timeframe: x.timeframe, exchange: x.exchange || undefined,
         logic: x.combinationLogic || undefined, conditions: x.conditions ?? undefined, last_fired: x.lastTriggered,
-        ...(x.paused ? { paused: true } : {}),
+        ...(x.paused ? { paused: true } : {}), ...(x.repeatWithinDay ? { once_a_day: false } : {}),
       })),
     };
   }));

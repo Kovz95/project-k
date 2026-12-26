@@ -1001,6 +1001,10 @@ export default function Scanner() {
               if (typeof c?.classField === "string" && c.classField) setClassField(c.classField);
               restoreGroup(c);
               if (c?.scanMode === "singles" || c?.scanMode === "pairs") setScanMode(c.scanMode);
+              // The bars and the pair alert's rule are part of what a template or a saved screen ran on (a save
+              // writes scanBars only when weekly: absent is daily). Until 2026-12-26 neither was restored here.
+              setScanBars(c?.scanBars === "weekly" ? "weekly" : "daily");
+              if (c?.pairRule) setPairRule({ ...SCANNER_PAIR_ALERT, ...c.pairRule });
               if (c?.singleSort && typeof c.singleSort.key === "string") setSingleSort(c.singleSort);
               if (c?.pairSort && typeof c.pairSort.key === "string") setPairSort(c.pairSort);
               if (Number.isFinite(c?.minN)) setMinN(c.minN);
