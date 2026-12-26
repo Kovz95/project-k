@@ -144,7 +144,8 @@
   { "group": "Pairs", "page": "Correlation", "at": ["/correlation"], "does": [
     {"what": "Correlation matrix of a group, clusters and HRP weights", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"what": "Pairwise: rolling correlation, beta, lag, across timeframes", "is": "tool", "tools": ["run_page", "page_runs"]},
-    {"what": "Regression of a name on drivers", "is": "todo", "step": "B6"},
+    {"what": "Regression: how much one metric moves for a move in another, on a name or pooled over a group", "is": "tool", "tools": ["run_page", "page_runs"]},
+    {"what": "Drivers: which macro series or lists move with a name or a list's close", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"what": "Dislocation scan: pairs that have come apart", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"nightly": "corr-dislocation"},
     {"what": "Save a matrix list, a pair template, a scan preset", "is": "todo", "step": "A2"}

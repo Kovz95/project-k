@@ -1623,6 +1623,155 @@ const pdVerdict: ResearchRun = async (spec) => {
   };
 };
 
+// ── Correlation (/correlation), its Regression tab: "if X moves this much, how much does Y move?" for any two metrics,
+// on one name or pooled over a group, by the page's own code: lib/regressionRun (the panel's members, spec, fit
+// settings and readings) over lib/metricRegressionLoad's loader and lib/metricRegression's fit, which the page runs in
+// a worker and this thread runs inline (the pool's own fallback). The group is the page's group control: the scope's
+// pool of the page's names (getTickers), a level's value, or typed names on a blank start (lib/groupScope's applyScope).
+const regression: ResearchRun = async (spec) => {
+  const [RD, RV, L, MR, GS, DS] = await Promise.all([
+    import("@/lib/regressionDefaults"), import("@/lib/regressionRun"), import("@/lib/metricRegressionLoad"), import("@/lib/metricRegression"),
+    import("@/lib/groupScope"), import("@/lib/dataService"),
+  ]);
+  const d = RD.DEFAULT_REGRESSION;
+  const oneOf = <T,>(name: string, v: unknown, opts: readonly T[], dflt: T): T => {
+    if (v == null) return dflt;
+    if (!opts.includes(v as T)) throw new Error(`${name} is ${opts.map((o) => (o === null ? "all" : String(o))).join(", ")}`);
+    return v as T;
+  };
+  const change = (name: string, v: unknown) => (v == null ? undefined : oneOf(name, v, ["pct", "level"] as const, "pct"));
+  const str = (v: unknown, dflt: string) => (v == null ? dflt : String(v).trim() || dflt);
+  const cfg: import("@/lib/regressionDefaults").RegressionCfg = {
+    ...d,
+    xKind: oneOf("x_kind", spec.xKind, ["metric", "macro", "ticker"] as const, d.xKind),
+    xMetric: str(spec.xMetric, d.xMetric), xChange: change("x_change", spec.xChange),
+    xMacro: str(spec.xMacro, d.xMacro), xTicker: upper(spec.xTicker ?? d.xTicker), xTickerMetric: str(spec.xTickerMetric, d.xTickerMetric),
+    xTickerChange: change("x_ticker_change", spec.xTickerChange), yMetric: str(spec.yMetric, d.yMetric), yChange: change("y_change", spec.yChange),
+    move: spec.move == null ? d.move : Number(spec.move), names: oneOf("names", spec.names, ["group", "one"] as const, d.names),
+    focus: String(spec.focus ?? ""), window: oneOf("window", spec.window, RD.REG_WINDOWS.map((w) => w.v), d.window),
+    lag: oneOf("lag", spec.lag, RD.REG_LAGS, d.lag), peers: spec.peers == null ? d.peers : !!spec.peers,
+    trim: oneOf("trim", spec.trim, RD.REG_TRIMS.map((t) => t.v), d.trim), side: oneOf("side", spec.side, RD.REG_SIDES.map((x) => x.v), d.side),
+    fromYear: oneOf("history", spec.fromYear === undefined ? undefined : spec.fromYear, RD.REG_YEARS.map((y) => y.v), d.fromYear),
+    roll: spec.roll == null ? d.roll : !!spec.roll,
+  };
+  if (!Number.isFinite(cfg.move)) throw new Error("move is a number: the move in X");
+  const tickers = await DS.getTickers();
+  const focus = cfg.focus.trim().toUpperCase();
+  const g = (spec.group ?? {}) as { level?: string; value?: string; tickers?: string[] };
+  let groupRows: import("@/lib/groupScope").ScopeRow[] = [];
+  if (cfg.names === "group") {
+    const pool = GS.mergeScopePool("workbook", tickers as unknown as import("@/lib/groupScope").ScopeRow[], []);
+    const typed = (g.tickers ?? []).map(upper).filter(Boolean);
+    if (g.level != null && !g.value) throw new Error("group: a level and its value");
+    const filters: Record<string, Set<string>> = g.level ? { [g.level]: new Set([String(g.value)]) } : {};
+    groupRows = GS.applyScope(pool, { filters, nations: new Set(), exchanges: new Set(), manual: new Set(typed), limit: null, start: typed.length && !g.level ? "blank" : "all" });
+    if (g.level && !groupRows.some((r) => String(r[g.level!] ?? "") === g.value)) throw new Error(`group: no workbook name has ${g.level} "${g.value}"`);
+  } else if (spec.group != null) throw new Error("group is names: group's (one name reads focus alone)");
+  const members = RV.regressionMembers(cfg.names, groupRows, focus, tickers);
+  if (cfg.names === "one" ? !focus : members.length === 0) throw new Error(cfg.names === "one" ? "focus: the name (names: one)" : "the group has no names");
+  const load = await L.loadRegression(RV.regressionSpec(cfg), members);
+  const short = RV.regressionWindowRefusal(load.minWindow, cfg.window);
+  if (short) throw new Error(short);
+  const r = MR.runRegression(load.data, RV.regressionFitCfg(cfg, new Date().getUTCFullYear()));
+  const x = load.data.x, y = load.data.y, move = cfg.move;
+  const { pred, restP, arith } = RV.regressionPredictions(r, x, y, move);
+  const per = (v: number | null | undefined) => (v == null ? null : six(RV.perStep(v, x)));
+  const fit = (f: import("@/lib/metricRegression").Fit | null | undefined) => (f ? {
+    per_step: per(f.b), lo: per(f.lo), hi: per(f.hi), t: Number.isFinite(f.t) && Math.abs(f.t) < 1000 ? +f.t.toFixed(2) : null,
+    p: six(f.p), r2: six(f.r2), observations: f.n, names: f.names, windows: f.periods,
+  } : null);
+  const similar = RV.regressionSimilar(r, x, move);
+  const own = RV.regressionOwn(r, focus);
+  const top = Math.max(1, Math.min(500, Number(spec.top) || 50));
+  const byPulled = [...r.names].sort((a, b) => b.shrunk - a.shrunk);
+  const unit = (sd: import("@/lib/metricRegression").RegSide) => sd.unit || "units";
+  return {
+    x: { kind: cfg.xKind, label: x.label, unit: unit(x) }, y: { label: y.label, unit: unit(y) },
+    per: MR.stepOf(x).label, move,
+    answer: pred ? { y_moves: six(pred.mid), lo: six(pred.lo), hi: six(pred.hi) } : null,
+    answer_note: pred ? null : MR.thinReason(r.total) ?? "That move isn't possible.",
+    arithmetic_and_rest: restP && arith ? { arithmetic: six(arith.mid), rest_name: load.restName, rest: six(restP.mid), rest_lo: six(restP.lo), rest_hi: six(restP.hi) } : null,
+    verdict: MR.regVerdict(r), x_explains_pct: r.total ? +(r.total.r2 * 100).toFixed(1) : null,
+    warning: MR.moveWarning(move, x, r),
+    similar_moves: similar ? (similar.fit
+      ? { n: similar.n, y_moves: six(RV.atMove(similar.fit.b, move, x, y)), lo: six(RV.atMove(similar.fit.lo, move, x, y)), hi: six(RV.atMove(similar.fit.hi, move, x, y)) }
+      : { n: similar.n, note: `Only ${similar.n} past moves of about this size, too few to check it on their own.` }) : null,
+    focus: focus && cfg.names === "group" ? (own
+      ? { id: own.id, own_history: six(RV.atMove(own.b, move, x, y)), plus_minus: six(RV.ownSpread(own.se, move, x)), own_weight_pct: +(own.weight * 100).toFixed(0), pulled: six(RV.atMove(own.shrunk, move, x, y)) }
+      : { id: focus, note: `${focus} has too little history for its own slope.` }) : null,
+    sample: r.total ? { observations: r.total.n, names: r.total.names, windows: r.total.periods, window_months: cfg.window, from: r.from, to: r.to, vs_peers: r.peers } : null,
+    cuts: RV.regressionStatRows(r, load.restName).map((st) => ({ id: st.id, cut: st.label, note: st.note ?? null, fit: fit(st.f) })),
+    far_off_points_counted_less: per(r.robust),
+    placebo: r.placebo ? { per_step: per(r.placebo.mean), note: `${r.rest ? "On the rest. " : ""}Should be about zero.` } : null,
+    dates_slid: r.luck ? { at_least_as_strong: r.luck.strong, of: r.luck.samples } : null,
+    timing: r.timing.map((t) => ({ y_after_x_months: t.lag * cfg.window, fit: fit(t.fit) })),
+    by_size: r.buckets.map((b) => ({ x_move: b.label, fit: fit(b.fit) })),
+    move_sizes: { median: six(r.size.p50), p90: six(r.size.p90), p95: six(r.size.p95), cutoff: six(r.size.cutoff), dropped: r.size.dropped },
+    real_spread_across_names_pct: r.realSpread == null ? null : +(r.realSpread * 100).toFixed(0),
+    names: byPulled.slice(0, top).map((n) => ({
+      id: n.id, observations: n.n, own_per_step: per(n.b), se_per_step: per(n.se), t: +n.t.toFixed(2), pulled_per_step: per(n.shrunk),
+      own_weight_pct: +(n.weight * 100).toFixed(0), at_move: six(RV.atMove(n.shrunk, move, x, y)),
+    })),
+    names_listed: Math.min(top, r.names.length), names_fitted: r.names.length,
+    notes: load.notes, left_out: load.skipped,
+    caution: `${x.unit === "%" || y.unit === "%" ? "% moves are fitted as log changes. " : ""}It measures how the two have moved together, not whether one causes the other.`,
+  };
+};
+
+// ── Correlation (/correlation), its Drivers tab: which factors (the cached macro series, and the lists if asked) move
+// with a name or a list's aggregate close, each scanned over the page's windows and leads / lags for its strongest
+// correlation, with its rank correlation, how steady it is across windows and its p-value there, by the page's own
+// code (lib/driverScanRun over lib/driverScan).
+// The list factors are the page's baskets: the saved lists, then the auto baskets, built here by lib/autoBaskets from
+// the workbook with the reclassifications and tags this thread loads from the server, as the browser builds them.
+const driverScan: ResearchRun = async (spec) => {
+  const [DR, DD, UB, AB, DS, DSC] = await Promise.all([
+    import("@/lib/driverScanRun"), import("@/lib/driverScanDefaults"), import("@/lib/useBaskets"), import("@/lib/autoBaskets"),
+    import("@/lib/dataService"), import("@/lib/driverScan"),
+  ]);
+  const D = DD.DRIVER_DEFAULTS;
+  const targetMode = String(spec.targetMode ?? D.targetMode);
+  if (!DD.DRIVER_TARGET_MODES.some((m) => m.value === targetMode)) throw new Error(`target is ${DD.DRIVER_TARGET_MODES.map((m) => m.value).join(", ")}`);
+  const minObs = spec.minObs == null ? D.minObs : Number(spec.minObs);
+  if (!Number.isInteger(minObs) || minObs < DD.DRIVER_MIN_OBS_FLOOR) throw new Error(`min_obs is a whole number, ${DD.DRIVER_MIN_OBS_FLOOR} or more`);
+  const includeMacro = spec.includeMacro == null ? D.includeMacro : !!spec.includeMacro;
+  const includeBaskets = spec.includeBaskets == null ? D.includeBaskets : !!spec.includeBaskets;
+  const want = spec.basket == null ? "" : String(spec.basket);
+  const ticker = want ? "" : upper(spec.ticker);
+  if (!want && !ticker) throw new Error("ticker, or a list as the target");
+  if (want && spec.ticker != null) throw new Error("the target is a ticker or a list, one of the two");
+  let baskets: import("@/lib/useBaskets").Basket[] = [];
+  if (want || includeBaskets) {
+    // The page's list: useBaskets() = the saved lists, then the auto baskets.
+    const saved = await UB.loadSavedBaskets();
+    await DS.getTickers(); // waits for the reclassifications' first load (lib/reclassificationOverrides)
+    await (await import("@/lib/tickerTags")).hydrateTags(true);
+    await AB.refreshAutoBaskets();
+    baskets = [...saved, ...AB.getAutoBaskets()];
+  }
+  // The page's lookup: an id first, then a name.
+  const targetBasket = want ? UB.findBasketSync(want) ?? null : null;
+  if (want && !targetBasket) throw new Error(`no list "${want}"`);
+  const res = await DR.driverScanFor({
+    ticker, isBasketTarget: !!want, targetBasket, targetMode, includeMacro, includeBaskets, baskets, minObs, signal: new AbortController().signal, onProgress: () => {},
+  });
+  const top = Math.max(1, Math.min(500, Number(spec.top) || 30));
+  const r4 = (v: number) => (Number.isFinite(v) ? +v.toFixed(4) : null);
+  const listsScanned = includeBaskets ? baskets.filter((b) => b.tickers.length > 0 && b.id !== targetBasket?.id).length : 0;
+  return {
+    target: targetBasket ? { list: targetBasket.name, names: targetBasket.tickers.length } : { ticker }, target_mode: targetMode,
+    include_macro: includeMacro, include_lists: includeBaskets, lists_scanned: listsScanned,
+    factors: res.totalFactors, with_a_reading: res.rows.length, min_obs: minObs,
+    windows_bars: DSC.SCAN_WINDOWS, lags_bars: DSC.SCAN_LAGS,
+    rows: res.rows.slice(0, top).map((r) => ({
+      rank: r.rank, factor: r.label, spec: r.spec, category: r.category, best_abs_corr: r4(r.bestAbsCorr), best_corr: r4(r.bestCorr),
+      spearman: r4(r.spearman), best_window_bars: r.bestWindow, best_lag_bars: r.bestLag, stability: r4(r.stability), observations: r.nObs,
+      p_value: r4(r.pVal), by_window: r.windowCorrs.map(r4),
+    })),
+    caution: "A positive lag is the factor leading; a negative one the target leading. Each factor's row is its best of every window and lag tried, so a strong-looking one can be chance, and its p-value (read at that best) is smaller than a single test's. Correlation, not cause.",
+  };
+};
+
 export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-pair-rank": pairRank,
   "research-pair-rank-validate": pairRankValidate,
@@ -1641,4 +1790,6 @@ export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-bull-bear": bullBear,
   "research-attribution": attribution,
   "research-pd-verdict": pdVerdict,
+  "research-regression": regression,
+  "research-driver-scan": driverScan,
 };

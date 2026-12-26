@@ -16,61 +16,26 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useGroupScope } from "@/lib/useGroupScope";
-import { scopeLabel, type ScopeRow } from "@/lib/groupScope";
+import type { ScopeRow } from "@/lib/groupScope";
 import { createSweepPool, untilAborted } from "@/lib/sweepPool";
 import type { MacroSeriesMeta } from "@/lib/macroStatic";
 import type { TickerMeta } from "@/lib/fetchWorkbookTickers";
 import type { Hint } from "@/lib/hints/types";
-import { normalizeMetricParam, type ChangeMode } from "@shared/metricChange";
+import { normalizeMetricParam } from "@shared/metricChange";
 import { loadRegression, regDefaultChange, rollKindOf, type RegLoad, type RegSpec } from "@/lib/metricRegressionLoad";
 import {
-  modelToMove, moveToModel, moveWarning, predict, regVerdict, runRegression, similarMoves, stepOf, thinReason,
+  moveToModel, moveWarning, regVerdict, runRegression, stepOf, thinReason,
   type Fit, type NameSlope, type RegCfg, type RegResult, type RegSide, type RegWindow,
 } from "@/lib/metricRegression";
+import { DEFAULT_REGRESSION, normalizeRegression, REG_LAGS, REG_SIDES, REG_TRIMS, REG_WINDOWS as WINDOWS, REG_YEARS as YEARS, type RegressionCfg } from "@/lib/regressionDefaults";
+import {
+  atMove, ownSpread, perStep, regressionFitCfg, regressionMembers, regressionOwn, regressionPredictions, regressionSimilar, regressionSpec,
+  regressionStatRows, regressionWindowRefusal,
+} from "@/lib/regressionRun";
 
-export interface RegressionCfg {
-  xKind: "metric" | "macro" | "ticker";
-  xMetric: string;
-  xChange?: ChangeMode;
-  xMacro: string;
-  xTicker: string;
-  xTickerMetric: string;
-  xTickerChange?: ChangeMode;
-  yMetric: string;
-  yChange?: ChangeMode;
-  /** The typed move in X. */
-  move: number;
-  names: "group" | "one";
-  focus: string;
-  window: RegWindow;
-  lag: number;
-  peers: boolean;
-  trim: number;
-  side: RegCfg["side"];
-  fromYear: number | null;
-  roll: boolean;
-  scope?: any;
-}
-export const DEFAULT_REGRESSION: RegressionCfg = {
-  xKind: "metric", xMetric: "FFO FY2", xMacro: "DGS10", xTicker: "SPY", xTickerMetric: "close", yMetric: "P/FFO FY2", move: 1,
-  names: "group", focus: "", window: 1, lag: 0, peers: true, trim: 0.02, side: "all", fromYear: null, roll: true,
-};
-/** A stored config over the defaults, junk dropped. */
-export function normalizeRegression(v: any): RegressionCfg {
-  const o = v && typeof v === "object" ? v : {}, d = DEFAULT_REGRESSION;
-  const str = (x: any, f: string) => (typeof x === "string" && x.trim() ? x : f);
-  const ch = (x: any): ChangeMode | undefined => (x === "pct" || x === "level" ? x : undefined);
-  return {
-    xKind: ["metric", "macro", "ticker"].includes(o.xKind) ? o.xKind : d.xKind,
-    xMetric: str(o.xMetric, d.xMetric), xChange: ch(o.xChange), xMacro: str(o.xMacro, d.xMacro), xTicker: str(o.xTicker, d.xTicker),
-    xTickerMetric: str(o.xTickerMetric, d.xTickerMetric), xTickerChange: ch(o.xTickerChange), yMetric: str(o.yMetric, d.yMetric), yChange: ch(o.yChange),
-    move: Number.isFinite(o.move) ? o.move : d.move, names: o.names === "one" ? "one" : "group", focus: typeof o.focus === "string" ? o.focus : "",
-    window: [1, 3, 6, 12].includes(o.window) ? o.window : d.window, lag: Number.isInteger(o.lag) && Math.abs(o.lag) <= 6 ? o.lag : 0,
-    peers: typeof o.peers === "boolean" ? o.peers : d.peers, trim: [0, 0.01, 0.02, 0.05, 0.1].includes(o.trim) ? o.trim : d.trim,
-    side: ["all", "up", "down"].includes(o.side) ? o.side : "all", fromYear: Number.isInteger(o.fromYear) ? o.fromYear : null,
-    roll: typeof o.roll === "boolean" ? o.roll : d.roll, scope: o.scope,
-  };
-}
+// The settings moved to lib/regressionDefaults (pure, for the connector); re-exported for the page.
+export { DEFAULT_REGRESSION, normalizeRegression, type RegressionCfg };
+
 
 const U = (s: RegSide) => (s.unit === "" ? " units" : s.unit);
 /** Enough digits to read, few enough to scan. */
@@ -79,8 +44,6 @@ const num = (v: number) => { const a = Math.abs(v); return v.toFixed(a >= 100 ? 
 const typed = (v: number, unit: string) => `${v > 0 ? "+" : ""}${Number(v.toFixed(4))}${unit}`;
 const signed = (v: number | null | undefined, unit: string) => (v == null || !Number.isFinite(v) ? "—" : `${v > 0 ? "+" : ""}${num(v)}${unit}`);
 const th = (col: string, label: string, hint: Hint | string, align: "left" | "right" = "right") => <HintTh col={col} label={label} hint={hint} align={align} className="py-1" hintId={`corr-reg-col-${col}`} />;
-const WINDOWS: { v: RegWindow; label: string }[] = [{ v: 1, label: "1M" }, { v: 3, label: "3M" }, { v: 6, label: "6M" }, { v: 12, label: "12M" }];
-const YEARS: { v: number | null; label: string }[] = [{ v: null, label: "All years" }, { v: 15, label: "Last 15y" }, { v: 10, label: "Last 10y" }, { v: 5, label: "Last 5y" }];
 const sel = "h-7 bg-background border border-border rounded text-[11px] px-1";
 const lab = "flex flex-col gap-0.5 text-[10px] text-muted-foreground";
 
@@ -224,7 +187,7 @@ function NameTable({ r, x, y, focus, move }: { r: RegResult; x: RegSide; y: RegS
                 <td className="py-0.5 px-2 text-right">{n.t.toFixed(1)}</td>
                 <td className="py-0.5 px-2 text-right font-semibold">{signed(n.shrunk * k, U(y))}</td>
                 <td className="py-0.5 px-2 text-right">{(n.weight * 100).toFixed(0)}%</td>
-                <td className="py-0.5 px-2 text-right">{signed(Number.isFinite(dx) ? modelToMove(n.shrunk * dx, y) : null, U(y))}</td>
+                <td className="py-0.5 px-2 text-right">{signed(Number.isFinite(dx) ? atMove(n.shrunk, move, x, y) : null, U(y))}</td>
               </tr>
             ))}
           </tbody>
@@ -258,21 +221,9 @@ export function RegressionPanel({ cfg, onChange, tickers, macro }: {
   }, [cfg.scope]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const focus = cfg.focus.trim().toUpperCase();
-  const members = useMemo(() => {
-    const list = cfg.names === "one" ? [] : group.members.map((m) => ({ ticker: m.inWorkbook ? String(m.ticker) : scopeLabel(m), label: scopeLabel(m), inWorkbook: !!m.inWorkbook }));
-    if (focus && !list.some((m) => m.label.toUpperCase() === focus)) {
-      const t = tickers.find((x) => String(x.ticker).toUpperCase() === focus);
-      list.push({ ticker: t ? String(t.ticker) : focus, label: t ? String(t.ticker) : focus, inWorkbook: !!t });
-    }
-    return list;
-  }, [cfg.names, group.members, focus, tickers]);
+  const members = useMemo(() => regressionMembers(cfg.names, group.members, focus, tickers), [cfg.names, group.members, focus, tickers]);
 
-  const spec = useMemo<RegSpec>(() => ({
-    x: cfg.xKind === "macro" ? { kind: "macro", id: cfg.xMacro }
-      : cfg.xKind === "ticker" ? { kind: "ticker", ticker: cfg.xTicker, metric: cfg.xTickerMetric, change: cfg.xTickerChange }
-      : { kind: "metric", metric: cfg.xMetric, change: cfg.xChange },
-    y: { metric: cfg.yMetric, change: cfg.yChange }, roll: cfg.roll,
-  }), [cfg.xKind, cfg.xMacro, cfg.xTicker, cfg.xTickerMetric, cfg.xTickerChange, cfg.xMetric, cfg.xChange, cfg.yMetric, cfg.yChange, cfg.roll]);
+  const spec = useMemo<RegSpec>(() => regressionSpec(cfg), [cfg.xKind, cfg.xMacro, cfg.xTicker, cfg.xTickerMetric, cfg.xTickerChange, cfg.xMetric, cfg.xChange, cfg.yMetric, cfg.yChange, cfg.roll]);
   const loadKey = useMemo(() => JSON.stringify([spec, members.map((m) => m.label)]), [spec, members]);
   const statKey = JSON.stringify([cfg.window, cfg.lag, cfg.peers, cfg.trim, cfg.side, cfg.fromYear]);
 
@@ -295,10 +246,10 @@ export function RegressionPanel({ cfg, onChange, tickers, macro }: {
         loadRef.current = { key: loadKey, load };
       }
       const load = loadRef.current.load;
-      if (load.minWindow > cfg.window) throw new Error(`One of these metrics updates quarterly. Use ${load.minWindow}-month windows or longer.`);
+      const short = regressionWindowRefusal(load.minWindow, cfg.window);
+      if (short) throw new Error(short);
       setRunning("Fitting and testing…");
-      const now = new Date().getUTCFullYear();
-      const rc: RegCfg = { window: cfg.window, lag: cfg.lag, peers: cfg.peers && cfg.names === "group", trim: cfg.trim, side: cfg.side, fromYear: cfg.fromYear == null ? null : now - cfg.fromYear + 1, shifts: 120 };
+      const rc: RegCfg = regressionFitCfg(cfg, new Date().getUTCFullYear());
       const r = await untilAborted(pool.run<RegResult>({ type: "run", data: load.data, cfg: rc }, async () => runRegression(load.data, rc)) as Promise<RegResult>, ctl.signal);
       setOut({ key: loadKey, stat: statKey, load, r });
     } catch (e: any) {
@@ -319,35 +270,19 @@ export function RegressionPanel({ cfg, onChange, tickers, macro }: {
   const current = out && out.key === loadKey && out.stat === statKey ? out : null;
   const x = current?.load.data.x, y = current?.load.data.y, r = current?.r;
   const move = useDeferredValue(cfg.move);
-  const similar = useMemo(() => {
-    if (!r || !x) return null;
-    const dx = moveToModel(move, x);
-    return Number.isFinite(dx) && dx !== 0 ? similarMoves(r.obs, r.peers, dx) : null;
-  }, [r, x, move]);
+  const similar = useMemo(() => regressionSimilar(r, x, move), [r, x, move]);
 
   const canRoll = !!(rollKindOf(cfg.yMetric) || (cfg.xKind === "metric" && rollKindOf(cfg.xMetric)));
   const xName = cfg.xKind === "macro" ? macro.find((m) => m.id === cfg.xMacro)?.label ?? cfg.xMacro : cfg.xKind === "ticker" ? `${cfg.xTicker} ${normalizeMetricParam(cfg.xTickerMetric) === "close" ? "price" : cfg.xTickerMetric}` : normalizeMetricParam(cfg.xMetric) === "close" ? "Price" : cfg.xMetric;
   const unitGuess = x && current ? U(x) : cfg.xKind === "macro" ? (["%", "bps"].includes(macro.find((m) => m.id === cfg.xMacro)?.unit ?? "") ? "bp" : "%") : (cfg.xKind === "ticker" ? cfg.xTickerChange ?? regDefaultChange(cfg.xTickerMetric) : cfg.xChange ?? regDefaultChange(cfg.xMetric)) === "pct" ? "%" : "";
   const ready = (cfg.names === "group" ? members.length > 0 : !!focus) && !!cfg.yMetric;
 
-  const own = r && focus ? r.names.find((n) => n.id.toUpperCase() === focus) : undefined;
-  const pred = r?.total && x && y ? predict(r.total, move, x, y) : null;
-  const restP = r?.rest && x && y ? predict(r.rest, move, x, y) : null;
-  const arith = r?.arithmetic && x && y ? predict({ b: r.arithmetic.b, lo: r.arithmetic.b, hi: r.arithmetic.b }, move, x, y) : null;
-  const range = (f: Fit | null | undefined) => (f && x && y ? `${signed(f.lo * stepOf(x).step, U(y))} to ${signed(f.hi * stepOf(x).step, U(y))}` : "—");
-  const slopeTxt = (f: Fit | null | undefined) => (f && x && y ? signed(f.b * stepOf(x).step, U(y)) : "—");
+  const own = regressionOwn(r, focus);
+  const { pred, restP, arith } = regressionPredictions(r, x, y, move);
+  const range = (f: Fit | null | undefined) => (f && x && y ? `${signed(perStep(f.lo, x), U(y))} to ${signed(perStep(f.hi, x), U(y))}` : "—");
+  const slopeTxt = (f: Fit | null | undefined) => (f && x && y ? signed(perStep(f.b, x), U(y)) : "—");
 
-  const statRows: { id: string; label: string; f: Fit | null | undefined; note?: string; txt?: string }[] = r ? [
-    { id: "total", label: "All of it", f: r.total, note: "The answer above." },
-    ...(r.rest ? [
-      { id: "arith", label: "Arithmetic only", f: r.arithmetic, note: "Y contains X, so this part is certain and says nothing about behaviour." },
-      { id: "rest", label: `The rest (${current!.load.restName})`, f: r.rest, note: "What actually reacted." },
-    ] : []),
-    { id: "up", label: "X rises only", f: r.up },
-    { id: "down", label: "X falls only", f: r.down },
-    { id: "early", label: `Before ${r.splitAt}${r.rest ? ", the rest" : ""}`, f: r.early },
-    { id: "late", label: `From ${r.splitAt}${r.rest ? ", the rest" : ""}`, f: r.late },
-  ] : [];
+  const statRows = regressionStatRows(r, r ? current!.load.restName : "");
 
   return (
     <div className="h-full overflow-y-auto p-3 space-y-3" data-testid="corr-reg-panel">
@@ -414,13 +349,13 @@ export function RegressionPanel({ cfg, onChange, tickers, macro }: {
           <Hinted id="corr-reg-window"><select value={cfg.window} onChange={(e) => patch({ window: Number(e.target.value) as RegWindow })} className={sel} data-testid="corr-reg-window">{WINDOWS.map((w) => <option key={w.v} value={w.v}>{w.label}</option>)}</select></Hinted>
         </label>
         <label className={lab}>X leads by (windows)
-          <Hinted id="corr-reg-lag"><select value={cfg.lag} onChange={(e) => patch({ lag: Number(e.target.value) })} className={sel} data-testid="corr-reg-lag">{[-3, -2, -1, 0, 1, 2, 3].map((l) => <option key={l} value={l}>{l === 0 ? "0 (same)" : l > 0 ? `+${l}` : l}</option>)}</select></Hinted>
+          <Hinted id="corr-reg-lag"><select value={cfg.lag} onChange={(e) => patch({ lag: Number(e.target.value) })} className={sel} data-testid="corr-reg-lag">{REG_LAGS.map((l) => <option key={l} value={l}>{l === 0 ? "0 (same)" : l > 0 ? `+${l}` : l}</option>)}</select></Hinted>
         </label>
         <label className={lab}>Outliers
-          <Hinted id="corr-reg-trim"><select value={cfg.trim} onChange={(e) => patch({ trim: Number(e.target.value) })} className={sel} data-testid="corr-reg-trim"><option value={0}>keep all</option><option value={0.01}>drop biggest 1% of X moves</option><option value={0.02}>drop biggest 2%</option><option value={0.05}>drop biggest 5%</option><option value={0.1}>drop biggest 10%</option></select></Hinted>
+          <Hinted id="corr-reg-trim"><select value={cfg.trim} onChange={(e) => patch({ trim: Number(e.target.value) })} className={sel} data-testid="corr-reg-trim">{REG_TRIMS.map((t) => <option key={t.v} value={t.v}>{t.label}</option>)}</select></Hinted>
         </label>
         <label className={lab}>Moves
-          <Hinted id="corr-reg-side"><select value={cfg.side} onChange={(e) => patch({ side: e.target.value as RegCfg["side"] })} className={sel} data-testid="corr-reg-side"><option value="all">rises and falls</option><option value="up">X rises only</option><option value="down">X falls only</option></select></Hinted>
+          <Hinted id="corr-reg-side"><select value={cfg.side} onChange={(e) => patch({ side: e.target.value as RegCfg["side"] })} className={sel} data-testid="corr-reg-side">{REG_SIDES.map((v) => <option key={v.v} value={v.v}>{v.label}</option>)}</select></Hinted>
         </label>
         <label className={lab}>History
           <Hinted id="corr-reg-years"><select value={cfg.fromYear ?? ""} onChange={(e) => patch({ fromYear: e.target.value === "" ? null : Number(e.target.value) })} className={sel} data-testid="corr-reg-years">{YEARS.map((v) => <option key={v.label} value={v.v ?? ""}>{v.label}</option>)}</select></Hinted>
@@ -459,13 +394,13 @@ export function RegressionPanel({ cfg, onChange, tickers, macro }: {
             {moveWarning(move, x, r) && <div className="text-[12px] text-yellow-400" data-testid="corr-reg-warning">{moveWarning(move, x, r)}</div>}
             {similar && (
               <div className="text-[12px]" data-testid="corr-reg-similar">
-                {similar.fit ? <>Past moves of about this size (half to double, {similar.n.toLocaleString()} of them): {signed(modelToMove(similar.fit.b * moveToModel(move, x), y), U(y))} ({signed(modelToMove(similar.fit.lo * moveToModel(move, x), y), U(y))} to {signed(modelToMove(similar.fit.hi * moveToModel(move, x), y), U(y))}).</>
+                {similar.fit ? <>Past moves of about this size (half to double, {similar.n.toLocaleString()} of them): {signed(atMove(similar.fit.b, move, x, y), U(y))} ({signed(atMove(similar.fit.lo, move, x, y), U(y))} to {signed(atMove(similar.fit.hi, move, x, y), U(y))}).</>
                   : <span className="text-yellow-400">Only {similar.n} past moves of about this size, too few to check it on their own.</span>}
               </div>
             )}
             {focus && cfg.names === "group" && (
               <div className="text-[12px]" data-testid="corr-reg-focus-read">
-                {own ? <><b>{own.id}</b>: its own history says {signed(modelToMove(own.b * moveToModel(move, x), y), U(y))} (± {num(Math.abs(2 * own.se * moveToModel(move, x)))}). Pulled toward the group for noise ({(own.weight * 100).toFixed(0)}% its own): <b className="font-mono">{signed(modelToMove(own.shrunk * moveToModel(move, x), y), U(y))}</b>.</>
+                {own ? <><b>{own.id}</b>: its own history says {signed(atMove(own.b, move, x, y), U(y))} (± {num(ownSpread(own.se, move, x))}). Pulled toward the group for noise ({(own.weight * 100).toFixed(0)}% its own): <b className="font-mono">{signed(atMove(own.shrunk, move, x, y), U(y))}</b>.</>
                   : <span className="text-yellow-400">{focus} has too little history for its own slope.</span>}
               </div>
             )}

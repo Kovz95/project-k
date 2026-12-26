@@ -41,6 +41,11 @@ const asked: string[] = [];
 const BB_TARGETS: Record<string, number> = { "UP1|FY1": 15 };
 /** The Premium / Discount lens's growth series (stored as a fraction; shown ×100), a slow wave a name. */
 const GROWTH = (t: string, n: number) => Array.from({ length: n }, (_, i) => 0.03 + 0.02 * Math.sin(i / 55 + t.charCodeAt(0) + t.charCodeAt(1) / 3));
+/** Bull / Bear's FFO estimates (Correlation's Regression reads them too): FY1 = close ÷ P/FFO (FY1), FY2 a few % above it. */
+const FFO = (t: string) => {
+  const c = series[t], ffo1 = c.map((v, i) => v / pfo[t].slice(-c.length)[i]);
+  return { ffo1, ffo2: ffo1.map((v, i) => v * (1.04 + 0.02 * Math.sin(i / 70 + t.charCodeAt(0)))) };
+};
 /** Ranking's metrics, the ones the workbook holds (each name's `metrics`): a stored yield is a decimal. */
 const RANK_SERIES: Record<string, (t: string) => number[]> = {
   "P/FFO FY2": (t) => series[t].map((v, i) => 12 + v / 40 + Math.cos(i / 30 + t.charCodeAt(1))),
@@ -93,7 +98,7 @@ g.fetch = async (u: any, init?: RequestInit) => {
   if (/^\/api\/prefs\/reit-viz:bullbear:targets(@\w+)?$/.test(decodeURIComponent(p))) return json({ value: BB_TARGETS }); // mode-scoped
   if (p.startsWith("/api/prefs") || p.startsWith("/api/kv")) return json({ value: null });
   // One macro series, for Analogs' regime split and its macro conditions.
-  if (p === "/data/macro/catalog.json") return json([{ id: "DGS10", label: "10-Year Treasury", category: "Rates", unit: "%", freq: "daily" }]);
+  if (p === "/data/macro/catalog.json") return json([{ id: "DGS10", label: "10-Year Treasury", category: "Rates", unit: "%", freq: "daily", cached: true }]);
   if (p === "/data/macro/DGS10.json") return json(axis.map((time, i) => ({ time, value: 3 + Math.sin(i / 90) })));
   // SPY, Similar Setups' benchmark (off the workbook: its price cache), a saved list and that list's index.
   if (p === "/api/yahoo-prices/SPY") return json({ dates: axis, closes: spy });
@@ -103,7 +108,7 @@ g.fetch = async (u: any, init?: RequestInit) => {
     for (const [t, c] of Object.entries(series)) {
       data[t] = {};
       for (const m of JSON.parse(String(init?.body ?? "{}")).metrics as string[]) {
-        const vals = /close/i.test(m) ? c : m === "P/FFO (FY1)" ? pfo[t] : RANK_SERIES[m]?.(t) ?? null;
+        const vals = /close/i.test(m) ? c : m === "P/FFO (FY1)" ? pfo[t] : m === "FFO FY1" ? FFO(t).ffo1 : m === "FFO FY2" ? FFO(t).ffo2 : RANK_SERIES[m]?.(t) ?? null;
         if (vals) data[t][m] = { i: vals.map((_, k) => axis.length - vals.length + k), v: vals };
       }
     }
@@ -131,8 +136,7 @@ g.fetch = async (u: any, init?: RequestInit) => {
     const c = series[t];
     // Re-rate's metrics too (a name's slim record: every metric it holds).
     const rerate = Object.fromEntries(Object.entries(RANK_SERIES).map(([m, f]) => [m, f(t)]));
-    // Bull / Bear's FFO estimates: FY1 = close ÷ P/FFO (FY1), FY2 a few % above it.
-    const ffo1 = c.map((v, i) => v / pfo[t].slice(-c.length)[i]), ffo2 = ffo1.map((v, i) => v * (1.04 + 0.02 * Math.sin(i / 70 + t.charCodeAt(0))));
+    const { ffo1, ffo2 } = FFO(t);
     return json({ dates: axis.slice(-c.length), metrics: { close: c, Close: c, Open: c, High: c.map((v) => v * 1.01), Low: c.map((v) => v * 0.99), Volume: c.map(() => 1e6), "P/FFO (FY1)": pfo[t].slice(-c.length), ...rerate, "FFO FY1": ffo1, "FFO FY2": ffo2, "FY2 FFO Growth": GROWTH(t, c.length) } });
   }
   return json({ error: "not stubbed" }, 404);
@@ -1456,4 +1460,123 @@ test("research-pd-verdict: too little history says so, and the lens's refusals",
   assert.equal(ll.comparison, "A vs B");
   assert.ok(Number.isFinite(ll.premium_pct) && ll.verdict);
   await refused({ ticker: "UP1", level: "subsector", groupB: { name: "Retail" } }, /group_a and group_b are compare: group's/);
+});
+
+// ── Correlation's Regression (research-regression): the panel's own code ──
+
+/** The fit as the panel makes it from these settings and names (lib/regressionRun over the loader and the fit). */
+async function regDirect(over: Record<string, unknown>, members: { ticker: string; label: string; inWorkbook: boolean }[]) {
+  const [RD, RV, L, MR] = await Promise.all([import("@/lib/regressionDefaults"), import("@/lib/regressionRun"), import("@/lib/metricRegressionLoad"), import("@/lib/metricRegression")]);
+  const cfg = { ...RD.DEFAULT_REGRESSION, ...over } as import("@/lib/regressionDefaults").RegressionCfg;
+  const load = await L.loadRegression(RV.regressionSpec(cfg), members);
+  const r = MR.runRegression(load.data, RV.regressionFitCfg(cfg, new Date().getUTCFullYear()));
+  return { load, r, ...RV.regressionPredictions(r, load.data.x, load.data.y, cfg.move), step: MR.stepOf(load.data.x).step };
+}
+const wbMember = (t: string) => ({ ticker: t, label: t, inWorkbook: true });
+
+test("research-regression: the Regression tab by its own code, pooled, on a level's group, one name, and X a macro series or a ticker", async () => {
+  const R = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-regression"];
+  const all = ["UP1", "UP2", "MID", "DN1", "DN2", "FLAT", "SHORT"];
+  const cases: [Record<string, unknown>, Record<string, unknown>, string[]][] = [
+    [{}, {}, all],
+    [{ names: "one", focus: "UP1" }, { names: "one", focus: "UP1" }, ["UP1"]],
+    [{ group: { level: "subsector", value: "Office" }, focus: "MID", window: 3, lag: 1, trim: 0, side: "up" }, { focus: "MID", window: 3, lag: 1, trim: 0, side: "up" }, ["UP1", "DN1", "MID", "SHORT"]],
+    [{ group: { tickers: ["dn2", "up2"] }, xKind: "macro", xMacro: "DGS10", yMetric: "close", move: 0.25 }, { xKind: "macro", xMacro: "DGS10", yMetric: "close", move: 0.25 }, ["DN2", "UP2"]],
+    [{ xKind: "ticker", xTicker: "SPY", xTickerMetric: "close", yMetric: "close", window: 6, fromYear: 5, peers: false }, { xKind: "ticker", xTicker: "SPY", xTickerMetric: "close", yMetric: "close", window: 6, fromYear: 5, peers: false }, all],
+  ];
+  for (const [sp, cfg, names] of cases) {
+    const out = await R(sp);
+    const d = await regDirect(cfg, names.map(wbMember));
+    const label = JSON.stringify(sp);
+    assert.equal(out.names_fitted, d.r.names.length, label);
+    assert.deepEqual(out.answer, d.pred ? { y_moves: six6(d.pred.mid), lo: six6(d.pred.lo), hi: six6(d.pred.hi) } : null, label);
+    assert.equal(out.verdict, (await import("@/lib/metricRegression")).regVerdict(d.r), label);
+    assert.equal(out.cuts[0].fit?.per_step ?? null, d.r.total ? six6(d.r.total.b * d.step) : null, label);
+    assert.equal(out.sample?.observations ?? null, d.r.total?.n ?? null);
+    assert.deepEqual(out.left_out, d.load.skipped);
+    assert.deepEqual(out.names.map((n: any) => n.id), [...d.r.names].sort((a, b) => b.shrunk - a.shrunk).map((n) => n.id).slice(0, 50), "by pulled slope, the page's order");
+    assert.match(out.caution, /not whether one causes the other/);
+  }
+  const office = await R({ group: { level: "subsector", value: "Office" }, focus: "MID" });
+  assert.equal(office.focus.id, "MID");
+  assert.ok(Number.isFinite(office.focus.pulled) && Number.isFinite(office.focus.own_history));
+  // A highlighted name off the group joins it, as on the page.
+  const joined = await R({ group: { level: "subsector", value: "Office" }, focus: "UP2" });
+  const dj = await regDirect({ focus: "UP2" }, ["UP1", "DN1", "MID", "SHORT", "UP2"].map(wbMember));
+  assert.equal(joined.sample.names, dj.r.total!.names);
+  assert.ok(joined.sample.names > office.sample.names, "UP2 is in the fit");
+  assert.equal(joined.focus.id, "UP2");
+});
+
+test("research-regression: the panel's refusals, and settings it doesn't offer", async () => {
+  const R = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-regression"];
+  const refused = async (sp: Record<string, unknown>, re: RegExp) => assert.rejects(() => R(sp), re, JSON.stringify(sp));
+  await refused({ names: "one" }, /focus: the name/);
+  await refused({ names: "one", focus: "UP1", group: { level: "subsector", value: "Office" } }, /names: group's/);
+  await refused({ group: { level: "subsector", value: "Nowhere" } }, /no workbook name has subsector "Nowhere"/);
+  await refused({ group: { level: "subsector" } }, /a level and its value/);
+  await refused({ xMetric: "P/FFO FY2" }, /X and Y are the same metric/);
+  await refused({ window: 2 }, /window is 1, 3, 6, 12/);
+  await refused({ lag: 4 }, /lag is -3, -2, -1, 0, 1, 2, 3/);
+  await refused({ trim: 0.03 }, /trim is 0, 0.01, 0.02, 0.05, 0.1/);
+  await refused({ side: "both" }, /side is all, up, down/);
+  await refused({ fromYear: 7 }, /history is all, 15, 10, 5/);
+  await refused({ xKind: "basket" }, /x_kind is metric, macro, ticker/);
+  await refused({ xChange: "log" }, /x_change is pct, level/);
+  await refused({ move: "big" }, /move is a number/);
+});
+
+// ── Correlation's Drivers (research-driver-scan): the page's scan by its own code ──
+
+test("research-driver-scan: the Drivers tab's scan, on a name, on a list's close, and with the lists as factors", async () => {
+  const R = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-driver-scan"];
+  const [DR, UB, AB] = await Promise.all([import("@/lib/driverScanRun"), import("@/lib/useBaskets"), import("@/lib/autoBaskets")]);
+  const direct = async (o: Partial<import("@/lib/driverScanRun").DriverScanFor>) => DR.driverScanFor({
+    ticker: "", isBasketTarget: false, targetBasket: null, targetMode: "1d", includeMacro: true, includeBaskets: false, baskets: [], minObs: 60,
+    signal: new AbortController().signal, onProgress: () => {}, ...o,
+  });
+  const same = (out: any, d: Awaited<ReturnType<typeof direct>>, label: string) => {
+    assert.equal(out.factors, d.totalFactors, label);
+    assert.equal(out.with_a_reading, d.rows.length, label);
+    assert.deepEqual(out.rows.map((r: any) => [r.rank, r.spec, r.best_window_bars, r.best_lag_bars, r.observations]), d.rows.slice(0, 30).map((r) => [r.rank, r.spec, r.bestWindow, r.bestLag, r.nObs]), label);
+    assert.deepEqual(out.rows.map((r: any) => r.best_corr), d.rows.slice(0, 30).map((r) => +r.bestCorr.toFixed(4)), label);
+  };
+  // A name, against the macro series.
+  for (const mode of ["price", "1d", "21d"]) {
+    const out = await R({ ticker: "up1", targetMode: mode });
+    same(out, await direct({ ticker: "UP1", targetMode: mode }), mode);
+    assert.deepEqual(out.target, { ticker: "UP1" });
+    assert.equal(out.rows[0].factor, "10-Year Treasury");
+    assert.equal(out.rows[0].category, "Macro / Rates");
+  }
+  // The lists as factors: the saved ones, then the auto baskets, as the page's useBaskets() lists them.
+  const saved = await UB.loadSavedBaskets();
+  await AB.refreshAutoBaskets();
+  const all = [...saved, ...AB.getAutoBaskets()];
+  assert.ok(all.some((b) => b.id.startsWith("auto:")), "auto baskets built in this thread");
+  const withLists = await R({ ticker: "MID", includeBaskets: true, includeMacro: false });
+  same(withLists, await direct({ ticker: "MID", includeBaskets: true, includeMacro: false, baskets: all }), "lists");
+  assert.ok(withLists.rows.every((r: any) => r.category === "Basket" && r.spec.startsWith(DR.BASKET_SPEC_PREFIX)));
+  assert.equal(withLists.lists_scanned, all.filter((b) => b.tickers.length > 0).length);
+  // A list's aggregate close as the target (itself left out of the factors).
+  const scratch = saved.find((b) => b.id === "b-scratch")!;
+  const onList = await R({ basket: "Scratch", includeBaskets: true, targetMode: "5d" });
+  same(onList, await direct({ isBasketTarget: true, targetBasket: scratch, includeBaskets: true, baskets: all, targetMode: "5d" }), "list target");
+  assert.deepEqual(onList.target, { list: "Scratch", names: 3 });
+  assert.ok(!onList.rows.some((r: any) => r.spec === `${DR.BASKET_SPEC_PREFIX}b-scratch`));
+  assert.equal(onList.lists_scanned, withLists.lists_scanned - 1);
+  // An auto basket as the target (one without SHORT, whose 60 days the fake's list close can't average in).
+  const auto = all.find((b) => b.id.startsWith("auto:") && b.tickers.length > 1 && !b.tickers.includes("SHORT"))!;
+  const onAuto = await R({ basket: auto.id });
+  same(onAuto, await direct({ isBasketTarget: true, targetBasket: auto, baskets: all }), "auto target");
+  // top, and the page's refusals.
+  assert.equal((await R({ ticker: "UP1", includeBaskets: true, top: 2 })).rows.length, 2);
+  const refused = async (sp: Record<string, unknown>, re: RegExp) => assert.rejects(() => R(sp), re, JSON.stringify(sp));
+  await refused({}, /ticker, or a list as the target/);
+  await refused({ ticker: "UP1", basket: "b-scratch" }, /a ticker or a list, one of the two/);
+  await refused({ ticker: "UP1", targetMode: "2d" }, /target is price, 1d, 5d, 21d, 63d/);
+  await refused({ ticker: "UP1", minObs: 5 }, /min_obs is a whole number, 10 or more/);
+  await refused({ basket: "nope" }, /no list "nope"/);
+  await refused({ ticker: "SHORT" }, /Insufficient data for SHORT with minObs=60/);
+  await refused({ ticker: "NOPE" }, /No price data found for NOPE/);
 });

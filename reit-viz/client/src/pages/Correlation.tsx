@@ -43,7 +43,9 @@ import { navigateToPairs } from "@/lib/navigateToPairs";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { useUniverse } from "@/lib/universeContext";
 import { useUniverseSignature } from "@/lib/universeSignature";
-import { runDriverScan, driverScanToCsv, SCAN_WINDOWS } from "@/lib/driverScan";
+import { driverScanToCsv, SCAN_WINDOWS } from "@/lib/driverScan";
+import { BASKET_SPEC_PREFIX, driverScanFor } from "@/lib/driverScanRun";
+import { DRIVER_DEFAULTS, DRIVER_MIN_OBS_FLOOR, DRIVER_TARGET_MODES } from "@/lib/driverScanDefaults";
 import { runDislocationScan, dislocationScanToCsv } from "@/lib/correlationDislocationScan";
 import { DislocRankPanel } from "@/components/DislocRankPanel";
 import { groupHistoryLabel, HISTORY_YEARS, runGroupDislocationScan, type GroupScanReport } from "@/lib/dislocGroupScan";
@@ -210,7 +212,6 @@ interface MatrixResult {
 // view takes over. Nothing is dropped. Was: Max series in the universe matrix — mirrors Heatmap's MATRIX_CAP. The N×N
 // table plus the O(n²) stat panels must stay bounded or the tab hard-locks.
 
-const BASKET_SPEC_PREFIX = "BASKET:";
 const isBasketSpec = (spec: string) => spec.startsWith(BASKET_SPEC_PREFIX);
 const basketSpecId = (spec: string) => spec.slice(BASKET_SPEC_PREFIX.length);
 
@@ -613,11 +614,11 @@ function DriverScanPanel({ tickers, onPin }: { tickers: TickerMeta[]; onPin?: (s
   const { baskets } = useBaskets();
   const [targetSource, setTargetSource] = useState<"stock" | "basket">("stock");
   const [basketId, setBasketId] = useState("");
-  const [ticker, setTicker] = useState("SPG");
-  const [targetMode, setTargetMode] = useState("1d");
-  const [includeMacro, setIncludeMacro] = useState(true);
-  const [includeBaskets, setIncludeBaskets] = useState(false);
-  const [minObs, setMinObs] = useState(60);
+  const [ticker, setTicker] = useState(DRIVER_DEFAULTS.ticker);
+  const [targetMode, setTargetMode] = useState(DRIVER_DEFAULTS.targetMode);
+  const [includeMacro, setIncludeMacro] = useState(DRIVER_DEFAULTS.includeMacro);
+  const [includeBaskets, setIncludeBaskets] = useState(DRIVER_DEFAULTS.includeBaskets);
+  const [minObs, setMinObs] = useState(DRIVER_DEFAULTS.minObs);
   const [scanning, setScanning] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number; phase: string } | null>(null);
   const [result, setResult] = useState<any>(null);
@@ -644,50 +645,9 @@ function DriverScanPanel({ tickers, onPin }: { tickers: TickerMeta[]; onPin?: (s
     const controller = new AbortController();
     abortRef.current = controller;
     try {
-      // Basket target: aggregate close as the target series. Fund factors key
-      // off a single ticker's workbook metrics, so they're skipped for baskets.
-      const loadBasketSeries = async (b: Basket) => {
-        const ohlc = await getBasketOhlc(buildBasketOhlc(b.tickers, b, { weighting: b.weighting, rebalance: b.rebalance }));
-        if (!ohlc || !ohlc.dates || ohlc.dates.length === 0) return null;
-        return ohlc.dates
-          .map((d, i) => ({ time: d, value: ohlc.closes[i] }))
-          .filter((p) => Number.isFinite(p.value));
-      };
-      let priceOverride: { time: string; value: number }[] | undefined;
-      if (isBasketTarget) {
-        if (targetBasket!.tickers.length === 0) throw new Error(`Basket "${targetBasket!.name}" is empty.`);
-        priceOverride = (await loadBasketSeries(targetBasket!)) ?? undefined;
-        if (!priceOverride) throw new Error(`No data for basket "${targetBasket!.name}".`);
-      }
-      // Basket factors: every saved + auto basket's aggregate close as a
-      // candidate driver (the target basket itself is excluded).
-      const extraFactors: { spec: string; label: string; category: string; data: { time: string; value: number }[] }[] = [];
-      if (includeBaskets) {
-        const candidates = baskets.filter((b) => b.tickers.length > 0 && !(isBasketTarget && b.id === targetBasket!.id));
-        let loaded = 0;
-        const chunk = 6;
-        for (let i = 0; i < candidates.length; i += chunk) {
-          if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
-          const batch = candidates.slice(i, i + chunk);
-          const series = await Promise.all(batch.map((b) => loadBasketSeries(b).catch(() => null)));
-          batch.forEach((b, j) => {
-            if (series[j]) extraFactors.push({ spec: `${BASKET_SPEC_PREFIX}${b.id}`, label: b.name, category: "Basket", data: series[j]! });
-          });
-          loaded = Math.min(i + chunk, candidates.length);
-          setProgress({ done: loaded, total: candidates.length, phase: "baskets" });
-        }
-      }
-      const res = await runDriverScan({
-        ticker: isBasketTarget ? `${BASKET_SPEC_PREFIX}${targetBasket!.id}` : ticker,
-        targetMode,
-        includeMacro,
-        minObs,
-        signal: controller.signal,
-        priceOverride,
-        extraFactors,
-        onProgress: (done: number, total: number, phase: string) => {
-          setProgress({ done, total, phase });
-        },
+      const res = await driverScanFor({
+        ticker, isBasketTarget, targetBasket, targetMode, includeMacro, includeBaskets, baskets, minObs, signal: controller.signal,
+        onProgress: setProgress,
       });
       setResult(res);
     } catch (e: any) {
@@ -717,13 +677,7 @@ function DriverScanPanel({ tickers, onPin }: { tickers: TickerMeta[]; onPin?: (s
     onPin?.(targetSpec, spec, row.bestWindow);
   }, [ticker, onPin, isBasketTarget, targetBasket]);
 
-  const targetModes = [
-    { value: "price", label: "Price" },
-    { value: "1d", label: "1d Ret" },
-    { value: "5d", label: "5d Ret" },
-    { value: "21d", label: "21d Ret" },
-    { value: "63d", label: "63d Ret" },
-  ];
+  const targetModes = DRIVER_TARGET_MODES;
 
   useMemo(() => tickers.find(t => t.ticker === ticker), [tickers, ticker]);
 
@@ -812,7 +766,7 @@ function DriverScanPanel({ tickers, onPin }: { tickers: TickerMeta[]; onPin?: (s
             min={10}
             max={500}
             value={minObs}
-            onChange={e => setMinObs(Math.max(10, parseInt(e.target.value) || 60))}
+            onChange={e => setMinObs(Math.max(DRIVER_MIN_OBS_FLOOR, parseInt(e.target.value) || DRIVER_DEFAULTS.minObs))}
             className="h-7 w-[70px] text-[11px] font-mono px-2"
             data-testid="driver-min-obs"
           /></Hinted>
