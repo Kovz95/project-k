@@ -458,6 +458,11 @@ In-App Channels' rules on `alert_inbox`, the queue on `alert_monitoring`, the Pr
    rules moved as they stood into `app/inbox/channels/_components/channelText.ts`, run against the old tabs (the rules
    list rendered both ways on 4,000 random sets of channels and rules; 20,907 rules, 112,000 screen names, 20,050
    routing rows: the same). No answer carries a webhook: the Inbox's channels have none, and the tool names its fields.
+4. **The live quote and the session so far** (2026-12-26): `price_bars` adds the `quote` (last, previous close, the
+   market's state, its session) and `forming`, the bar Charts draws apart while a market trades: on 1H the store's
+   hour in progress, else today's session, folded into the week or month by Charts' own `withLiveBar`. The quote's
+   bar rule moved as it stood into `lib/liveBarFrom.ts` (`lib/liveBar.ts` polls and imports React; it re-exports
+   it), run against the old one on 200,000 random quotes: the same. Never in `rows`, never read by an indicator.
 
 ## 5. Rules that stay
 
@@ -507,9 +512,9 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 239: 119 covered, 53 partly, 53 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 239: 120 covered, 53 partly, 52 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 33 covered, 0 partly, 7 to build, 9 off, 0 need none |
-| Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
+| Server routes | 272: 173 covered, 0 partly, 38 to build, 41 off, 20 need none |
 | Alert section actions | 133: 67 covered, 0 partly, 17 to build, 47 off, 2 need none |
 
 Steps: **A1** a chart, a view, a wall or a workspace saved to open; **A2** presets that hold a page's own state
@@ -533,7 +538,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | A saved chart of a pair, of two names compared, or with indicators on a metric pane; rename one | ☐ A1 |
 |  | A view template (label and metric panes) | ☐ A1 |
 |  | The session as it stands saved as a named workspace; the saved workspaces | ☐ A1 |
-|  | Live quote and the session so far | ☐ C |
+|  | Live quote and the session so far | ✅ `price_bars` |
 |  | The Similar Setups panel: the past bars most like today, and what followed | ✅ `run_page`, `page_runs` |
 |  | The Patterns panel: the chart patterns found, and the most relevant | ✅ `run_page`, `page_runs` |
 |  | Drawings, zoom, colours, layout grid, PNG and CSV | view only |
@@ -896,10 +901,10 @@ Routes:
   `POST /api/macro/refresh`, `DELETE /api/ranking-templates/:id`, `POST /api/ranking-templates/:id/delete`, `POST
   /api/rs-ratings/run`, `POST /api/setups-log/:id/delete`, `POST /api/setups-log/:id/update`, `POST
   /api/ticker-labels/columns/:id`, `POST /api/ticker-labels/columns/:id/delete`, `POST /api/yc/refresh`
-- **C** (11): `POST /api/basket/ohlc`, `GET /api/daily-ranks/setups/:id/history`, `GET
+- **C** (10): `POST /api/basket/ohlc`, `GET /api/daily-ranks/setups/:id/history`, `GET
   /api/fundamentals/:ticker/revisions`, `POST /api/performance/group`, `POST /api/performance/regimes/sensitivity`,
   `POST /api/performance/regimes/validate`, `POST /api/performance/seasonal-course-study`, `GET
-  /api/performance/seasonal-path`, `POST /api/quotes/live`, `GET /api/yc/dashboard`, `GET /api/yc/spread-ta`
+  /api/performance/seasonal-path`, `GET /api/yc/dashboard`, `GET /api/yc/spread-ta`
 
 Actions:
 
