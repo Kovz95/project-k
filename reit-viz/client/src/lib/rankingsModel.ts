@@ -8,8 +8,9 @@
 //
 // PURE and dependency-free (relative + type-only imports) so
 // scripts/test-rank-trends.ts runs it under tsx.
-import type { CallEvent, CallMeta, HistSnapshot } from "./rankHistory";
-import { normalizeHistory, type RankPoint } from "./rankTrends";
+import type { CallEvent, CallMeta, CallSrc, HistSnapshot } from "./rankHistory";
+import { appendLog, pinKey, tieKey } from "./rankCalls";
+import { normalizeHistory, recordPoint, thinHistory, type RankPoint } from "./rankTrends";
 
 export type BookKey = "book:all" | "book:long" | "book:short";
 export const BOOK_KEYS: readonly BookKey[] = ["book:all", "book:long", "book:short"];
@@ -56,6 +57,102 @@ export const emptyBlob = (): RankingsBlob => ({ v: 2, activeKey: "", rankings: {
 
 export function emptyRanking(label = ""): Ranking {
   return { label, order: [], pins: [], ties: [], pinMeta: {}, tieMeta: {}, log: [], snapshots: [], compareId: "", history: [] };
+}
+
+// ── The Weekly Ranks page's working ranking (pages/WeeklyRanks.tsx), moved as it stood: what the page loads, how it
+// follows the source's names, how a whole order is put in, and what it saves. The page and the server's tools share it.
+
+/** What the page edits of one ranking. */
+export interface RankingWorking {
+  order: string[];
+  pins: Array<[string, string]>;
+  ties: Array<[string, string]>;
+  pinMeta: Record<string, CallMeta>;
+  tieMeta: Record<string, CallMeta>;
+  log: CallEvent[];
+  snapshots: HistSnapshot[];
+  compareId: string;
+  note: string;
+}
+
+/** The page's loadRankingIntoWorking: a ranking's fields, or an empty ranking's. */
+export function workingOf(r: Ranking | undefined): RankingWorking {
+  const x = r ?? emptyRanking();
+  return { order: x.order, pins: x.pins, ties: x.ties, pinMeta: x.pinMeta, tieMeta: x.tieMeta, log: x.log, snapshots: x.snapshots, compareId: x.compareId, note: x.note ?? "" };
+}
+
+/** The order against the source's members: existing ranks kept, newcomers appended (a "to place" tail), names that
+ *  left dropped. The same array when nothing changes. */
+export function reconciledOrder(prev: string[], members: string[]): string[] {
+  const uniq = [...new Set(members)];
+  const memberSet = new Set(uniq);
+  const kept = prev.filter((t) => memberSet.has(t));
+  const keptSet = new Set(kept);
+  const next = [...kept, ...uniq.filter((t) => !keptSet.has(t))];
+  if (next.length === prev.length && next.every((t, i) => t === prev[i])) return prev;
+  return next;
+}
+
+/** The calls with a name no longer among the source's members. */
+export function callsOutside(pins: Array<[string, string]>, ties: Array<[string, string]>, members: string[]): { pins: Array<[string, string]>; ties: Array<[string, string]> } {
+  const memberSet = new Set(members);
+  return {
+    pins: pins.filter(([a, b]) => !(memberSet.has(a) && memberSet.has(b))),
+    ties: ties.filter(([a, b]) => !(memberSet.has(a) && memberSet.has(b))),
+  };
+}
+
+// The page's dropCalls, a field at a time (the page applies each to its own state): the calls' keys, each list and
+// meta without them (the same object when nothing goes), and the log's removals with each call's note.
+export function goneCallKeys(gonePins: Array<[string, string]>, goneTies: Array<[string, string]>): { pk: Set<string>; tk: Set<string> } {
+  return { pk: new Set(gonePins.map(([a, b]) => pinKey(a, b))), tk: new Set(goneTies.map(([a, b]) => tieKey(a, b))) };
+}
+export function pinsWithout(p: Array<[string, string]>, pk: Set<string>): Array<[string, string]> {
+  const n = p.filter(([a, b]) => !pk.has(pinKey(a, b))); return n.length === p.length ? p : n;
+}
+export function tiesWithout(t: Array<[string, string]>, tk: Set<string>): Array<[string, string]> {
+  const n = t.filter(([a, b]) => !tk.has(tieKey(a, b))); return n.length === t.length ? t : n;
+}
+export function metaWithout(m: Record<string, CallMeta>, keys: Set<string>): Record<string, CallMeta> {
+  if (![...keys].some((k) => k in m)) return m; const n = { ...m }; keys.forEach((k) => delete n[k]); return n;
+}
+export function removalEvents(gonePins: Array<[string, string]>, goneTies: Array<[string, string]>, pm: Record<string, CallMeta>, tm: Record<string, CallMeta>, src: CallSrc, at: string): CallEvent[] {
+  return [
+    ...gonePins.map(([a, b]) => ({ at, kind: "pin" as const, a, b, op: "remove" as const, src, note: pm[pinKey(a, b)]?.note })),
+    ...goneTies.map(([a, b]) => ({ at, kind: "tie" as const, a, b, op: "remove" as const, src, note: tm[tieKey(a, b)]?.note })),
+  ];
+}
+
+/** dropCalls on a working ranking at once (the server's tools): the calls taken out with their meta, each logged as
+ *  removed from `src`. */
+export function withoutCalls<W extends Pick<RankingWorking, "pins" | "ties" | "pinMeta" | "tieMeta" | "log">>(w: W, gonePins: Array<[string, string]>, goneTies: Array<[string, string]>, src: CallSrc, at: string): W {
+  if (!gonePins.length && !goneTies.length) return w;
+  const { pk, tk } = goneCallKeys(gonePins, goneTies);
+  return {
+    ...w, pins: pinsWithout(w.pins, pk), ties: tiesWithout(w.ties, tk), pinMeta: metaWithout(w.pinMeta, pk), tieMeta: metaWithout(w.tieMeta, tk),
+    log: appendLog(w.log, ...removalEvents(gonePins, goneTies, w.pinMeta, w.tieMeta, src, at)),
+  };
+}
+
+/** History › Load this order: `first`'s names still in `order` go first in its order, the rest after in theirs. */
+export function orderWithFirst(first: string[], order: string[]): string[] {
+  const inList = new Set(order);
+  // Names no longer in the list can't be ranked; names added since go to the tail.
+  const kept = first.filter((t) => inList.has(t));
+  const keptSet = new Set(kept);
+  return [...kept, ...order.filter((t) => !keptSet.has(t))];
+}
+
+/** What the page saves for a ranking from its working state: today's order recorded in the automatic history, the
+ *  label kept when the source has none. null when it is the stored one already (nothing to save). */
+export function mirroredRanking(prev: Ranking | undefined, w: RankingWorking, label: string, today: string, now: string): Ranking | null {
+  const base = prev ?? emptyRanking(label);
+  const history = thinHistory(recordPoint(base.history, today, w.order), today);
+  const next: Ranking = { ...base, label: label || base.label, order: w.order, pins: w.pins, ties: w.ties, pinMeta: w.pinMeta, tieMeta: w.tieMeta, log: w.log, snapshots: w.snapshots, compareId: w.compareId, history };
+  if (w.note) next.note = w.note; else delete next.note;
+  const sig = (r: Ranking) => JSON.stringify({ ...r, updatedAt: undefined });
+  if (prev && sig(prev) === sig(next)) return null;
+  return { ...next, updatedAt: now };
 }
 
 const strArr = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);

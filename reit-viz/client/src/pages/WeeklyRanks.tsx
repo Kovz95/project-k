@@ -33,8 +33,11 @@ import { dedupeUpperTickers } from "@/lib/basketUtils";
 import { getBook, setBook, useBook, useBookHydrated, hydrateBook, bookToday } from "@/lib/bookStore";
 import { BOOK_TAG_COLUMN_ID, filterValueOf, isSystemTagColumn, isTagKey, tagFilterKey, useTagColumns, useTagVersion } from "@/lib/tickerTags";
 import { hydrateRankings, getRankingsBlob, setRankingsBlob, useRankingsBlob, useRankingsHydrated, resolveLegacyId } from "@/lib/rankingsStore";
-import { basketKey, basketIdOfKey, isBookKey, BOOK_KEY_LABEL, emptyRanking, uniqueName, rankingHasContent, type Ranking } from "@/lib/rankingsModel";
-import { recordPoint, thinHistory, mergeChartPoints, pointOnOrBefore, daysBefore, rankSeries } from "@/lib/rankTrends";
+import {
+  basketKey, basketIdOfKey, isBookKey, BOOK_KEY_LABEL, emptyRanking, uniqueName, rankingHasContent, type Ranking,
+  workingOf, reconciledOrder, callsOutside, goneCallKeys, pinsWithout, tiesWithout, metaWithout, removalEvents, orderWithFirst, mirroredRanking,
+} from "@/lib/rankingsModel";
+import { mergeChartPoints, pointOnOrBefore, daysBefore, rankSeries } from "@/lib/rankTrends";
 import { RankSourcePicker } from "@/pages/weeklyRanks/RankSourcePicker";
 import { OverTimeView } from "@/pages/weeklyRanks/OverTimeView";
 import { GroupsView } from "@/pages/weeklyRanks/GroupsView";
@@ -223,7 +226,7 @@ export default function WeeklyRanks() {
 
   const [loadSeq, setLoadSeq] = useState(0);
   const loadRankingIntoWorking = useCallback((r: Ranking | undefined) => {
-    const x = r ?? emptyRanking();
+    const x = workingOf(r);
     setLoadSeq((n) => n + 1);
     setOrder(x.order);
     setPins(x.pins);
@@ -233,7 +236,7 @@ export default function WeeklyRanks() {
     setPinMeta(x.pinMeta);
     setTieMeta(x.tieMeta);
     setCallLog(x.log);
-    setNote(x.note ?? "");
+    setNote(x.note);
     setPinFrom(null); setTieFrom(null); setSkipped(new Set()); setDuelUndo([]); setNoteEdit(null); setAddMsg("");
   }, []);
 
@@ -300,19 +303,10 @@ export default function WeeklyRanks() {
     if (!hydratedRef.current) return;
     const members = source.members;
     if (members == null) return;
-    const uniq = [...new Set(members)];
-    const memberSet = new Set(uniq);
-    setOrder((prev) => {
-      const kept = prev.filter((t) => memberSet.has(t));
-      const keptSet = new Set(kept);
-      const next = [...kept, ...uniq.filter((t) => !keptSet.has(t))];
-      if (next.length === prev.length && next.every((t, i) => t === prev[i])) return prev;
-      return next;
-    });
+    setOrder((prev) => reconciledOrder(prev, members));
     // Drop calls whose names left the source, and record why they went.
     const cur = callsRef.current;
-    const goneP = cur.pins.filter(([a, b]) => !(memberSet.has(a) && memberSet.has(b)));
-    const goneT = cur.ties.filter(([a, b]) => !(memberSet.has(a) && memberSet.has(b)));
+    const { pins: goneP, ties: goneT } = callsOutside(cur.pins, cur.ties, members);
     if (goneP.length || goneT.length) dropCalls(goneP, goneT, "book");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [source.members, loadSeq]);
@@ -325,14 +319,9 @@ export default function WeeklyRanks() {
     const b = getRankingsBlob();
     const prev = b.rankings[activeKey];
     if (!prev && !touchedRef.current.has(activeKey) && !pins.length && !ties.length && !snapshots.length && !callLog.length) return;
-    const base = prev ?? emptyRanking(source.label);
-    const today = localDate();
-    const history = thinHistory(recordPoint(base.history, today, order), today);
-    const next: Ranking = { ...base, label: source.label || base.label, order, pins, ties, pinMeta, tieMeta, log: callLog, snapshots, compareId, history };
-    if (note) next.note = note; else delete next.note;
-    const sig = (r: Ranking) => JSON.stringify({ ...r, updatedAt: undefined });
-    if (prev && sig(prev) === sig(next)) return;
-    setRankingsBlob({ ...b, rankings: { ...b.rankings, [activeKey]: { ...next, updatedAt: nowIso() } } });
+    const next = mirroredRanking(prev, { order, pins, ties, pinMeta, tieMeta, log: callLog, snapshots, compareId, note }, source.label, localDate(), nowIso());
+    if (!next) return;
+    setRankingsBlob({ ...b, rankings: { ...b.rankings, [activeKey]: next } });
   }, [order, pins, ties, pinMeta, tieMeta, callLog, snapshots, compareId, note, activeKey, source.kind, source.label]);
 
   // ── Pair Rank hand-off: a scanned order + calls arrives as a NEW saved basket with
@@ -710,17 +699,13 @@ export default function WeeklyRanks() {
   function dropCalls(gonePins: Array<[string, string]>, goneTies: Array<[string, string]>, src: CallSrc) {
     if (!gonePins.length && !goneTies.length) return;
     const { pinMeta: pm, tieMeta: tm } = callsRef.current;
-    const pk = new Set(gonePins.map(([a, b]) => pinKey(a, b)));
-    const tk = new Set(goneTies.map(([a, b]) => tieKey(a, b)));
+    const { pk, tk } = goneCallKeys(gonePins, goneTies);
     const at = nowIso();
-    setPins((p) => { const n = p.filter(([a, b]) => !pk.has(pinKey(a, b))); return n.length === p.length ? p : n; });
-    setTies((t) => { const n = t.filter(([a, b]) => !tk.has(tieKey(a, b))); return n.length === t.length ? t : n; });
-    setPinMeta((m) => { if (![...pk].some((k) => k in m)) return m; const n = { ...m }; pk.forEach((k) => delete n[k]); return n; });
-    setTieMeta((m) => { if (![...tk].some((k) => k in m)) return m; const n = { ...m }; tk.forEach((k) => delete n[k]); return n; });
-    setCallLog((l) => appendLog(l,
-      ...gonePins.map(([a, b]) => ({ at, kind: "pin" as const, a, b, op: "remove" as const, src, note: pm[pinKey(a, b)]?.note })),
-      ...goneTies.map(([a, b]) => ({ at, kind: "tie" as const, a, b, op: "remove" as const, src, note: tm[tieKey(a, b)]?.note })),
-    ));
+    setPins((p) => pinsWithout(p, pk));
+    setTies((t) => tiesWithout(t, tk));
+    setPinMeta((m) => metaWithout(m, pk));
+    setTieMeta((m) => metaWithout(m, tk));
+    setCallLog((l) => appendLog(l, ...removalEvents(gonePins, goneTies, pm, tm, src, at)));
   }
 
   /** Remove a name from the SOURCE (the saved basket, or its side of the Book). */
@@ -883,12 +868,8 @@ export default function WeeklyRanks() {
   };
   /** History › Load this order: replace the working order with a snapshot's (calls untouched). */
   const loadSnapshotOrder = (snap: Snapshot) => {
-    const inList = new Set(order);
-    // Names no longer in the list can't be ranked; names added since go to the tail.
-    const kept = snap.order.filter((t) => inList.has(t));
-    const keptSet = new Set(kept);
     touch();
-    setOrder([...kept, ...order.filter((t) => !keptSet.has(t))]);
+    setOrder(orderWithFirst(snap.order, order));
     setView("rank");
   };
   const deleteSnapshot = (id: string) => {

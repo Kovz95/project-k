@@ -156,7 +156,18 @@ Under way (2026-12-26), in the session that built B6 and C, so the other one can
    with it too, so its note is cut at 500 characters as the page's, not 200. A size or a note on a name was already
    `edit_list`. `restore_book` is marked destructive. The Rank Matrix's "Save a snapshot" needs nothing: the page
    saves one by itself after each finished run, and has no button for it.
-9. **What no page has** (2026-12-26): no page has a working button for the macro, rates, FINRA, RS ratings or ADV
+9. **Your own order on Weekly Ranks** (2026-12-26): `set_my_ranking` puts in the order of a saved list, the Book's
+   three, or an auto basket or a deleted list that already has a ranking, as the page does when rows are moved: the
+   ranking loaded, made to follow the group's names (newcomers at the end; leavers dropped with their pins and ties,
+   logged), the names given put first as History › Load this order puts an order in, then saved with today's order
+   in the automatic history. Those four moved as they stood out of `pages/WeeklyRanks.tsx` into `lib/rankingsModel.ts`
+   (`workingOf`, `reconciledOrder`, `callsOutside` and the drop's pieces, `orderWithFirst`, `mirroredRanking`), with
+   the call keys and the log's append into `lib/rankCalls.ts` (no imports, so the server reads them), run against the
+   old code on 4,000 random sets (32,000 checks: the same; 20 of 20 changes to it caught). It is marked destructive:
+   it replaces the order. A new auto basket's ranking is left to the page, which labels it from the classification's
+   names. A Weekly Ranks tab already open keeps its own copy until reloaded, and the tool says so. Pins and ties are
+   the next item.
+10. **What no page has** (2026-12-26): no page has a working button for the macro, rates, FINRA, RS ratings or ADV
    refresh (the Macro page's "Refresh All Data" is off, the others have none). Each is a scheduled job, the rates
    build a heavy one, so `run_now` doesn't take them: the connector starts no job a person can't start on a page.
    Nor does the Alerts page pause every alert a filter matches: it pauses one at a time, and `pause_alerts` already
@@ -763,7 +774,8 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Its nightly screen (`ranking`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 | **Weekly Ranks** `/weekly-ranks` | Your rankings against the models, and the models' record | ✅ `vs_models` |
 |  | Run the models again now | ✅ `run_now` |
-|  | Enter or change your own ranking of a group | ☐ A4 |
+|  | Enter or change your own order of a group | ✅ `set_my_ranking` |
+|  | Pin one name above another, or tie two, with a note | ☐ A4 |
 |  | The models' ranks for a group (seasonal, strength, levels, analogs, residual…), run on demand | ✅ `run_page`, `page_runs` |
 |  | Save a ranked group as a list | ✅ `save_list` |
 | **Daily Ranks** `/daily-ranks` | A list's newest ranks, with each name's own reading | ✅ `daily_ranks` |

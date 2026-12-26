@@ -18,7 +18,9 @@ import type { ResponseAnalogsData } from "../stockAlerts/actions/scanner-actions
 import type { QueueTaskData } from "../stockAlerts/actions/scheduler-actions";
 import type { DatabaseStatsData } from "../stockAlerts/actions/price-database-actions";
 import { computePeerDelta } from "@/lib/computePeerDelta";
-import { normalizeBlob } from "@/lib/rankingsModel";
+import {
+  BOOK_KEY_LABEL, basketIdOfKey, basketKey, callsOutside, isBookKey, mirroredRanking, normalizeBlob, orderWithFirst, reconciledOrder, withoutCalls, workingOf,
+} from "@/lib/rankingsModel";
 import { normalizeRunsBlob } from "@/lib/vsModels";
 import { planeBacktest, PLANE_BT_Q, type PlaneBacktestData } from "@/lib/planeBacktest";
 import {
@@ -3421,6 +3423,74 @@ export function siteWriteTools(k: Kit): void {
       restored: label, longs: view.longs.length, shorts: view.shorts.length,
       added: moved.added.map((x) => `${upper(x.t)} (${x.side})`), removed: moved.removed.map((x) => `${upper(x.t)} (${x.side})`), flipped: moved.flipped.map((x) => `${upper(x.t)} (${x.from} to ${x.to})`),
       saved_first: { id: before.id, date: before.date, note: before.note }, undo: "restore_book with that snapshot puts back the Book as it was",
+    };
+  }), true);
+
+  tool("set_my_ranking", {
+    title: "Put in your own order on Weekly Ranks",
+    description: [
+      "Your own ranking of a group on Weekly Ranks, best first, as the page's Rank view sets it when rows are moved: `ranking` is a saved list (its id or name), the Book (book, book:long, book:short), or an auto basket or a list deleted since that already has a ranking; `order` names the group's names in the order wanted at the top.",
+      "Those go first in that order and the group's other names follow in the order they had, as the page's History › Load this order puts an order in. Every name must be in the group: add one to its list first (edit_list).",
+      "As on the page, the ranking first follows the group (newcomers at the end; names that left dropped, with their pins and ties, logged), and today's order goes into its automatic history; pins, ties, notes and snapshots stay. vs_models reads it against the models.",
+      "It replaces the order the person had: say what will move, and set it only when they asked. A Weekly Ranks tab already open keeps its own copy: reload it first, or its next change writes over this one.",
+    ].join(" "),
+    inputSchema: { ranking: z.string().min(1).max(200), order: z.array(z.string().min(1).max(40)).min(1).max(2000) },
+    annotations: { ...DELETES, title: "Put in your own order on Weekly Ranks" },
+  }, (async (a: { ranking: string; order: string[] }) => {
+    const PATH = `/api/prefs/${encodeURIComponent("reit-viz:weekly-ranks:rankings")}`;
+    const blob = normalizeBlob(need(await api.get(PATH), "the saved rankings")?.value);
+    // The page's sources (pages/WeeklyRanks.tsx source): the Book's three, a saved list, an auto basket, or a ranking
+    // whose list was deleted.
+    const want = a.ranking.trim(), bookKey = want.toLowerCase() === "book" ? "book:all" : want.toLowerCase();
+    let key = "", label = "", members: string[] = [];
+    if (isBookKey(bookKey)) {
+      const b = need(await api.get(`/api/prefs/${encodeURIComponent(BOOK_PREF)}`), "the Book")?.value as BookBlob | null;
+      const longs = positions(b?.longs).map((x) => x.t), shorts = positions(b?.shorts).map((x) => x.t);
+      key = bookKey; label = BOOK_KEY_LABEL[bookKey]; members = bookKey === "book:long" ? longs : bookKey === "book:short" ? shorts : [...longs, ...shorts];
+    } else {
+      const ls = need(await api.get("/api/lists?symbols=0&auto=1"), "the saved lists") as { lists?: { id: string; name: string; tickers: string[] }[]; auto?: { id: string; name: string; tickers: string[] }[] };
+      const id = basketIdOfKey(want) ?? want;
+      const saved = ls.lists ?? [], auto = ls.auto ?? [];
+      const byId = saved.find((x) => x.id === id) ?? auto.find((x) => x.id === id);
+      const named = byId ? [byId] : [...saved, ...auto].filter((x) => same(x.name, want));
+      if (named.length > 1) throw new Error(`${named.length} lists are named "${want}": give its id (${named.map((x) => x.id).join(", ")})`);
+      const detached = !named.length ? Object.entries(blob.rankings).filter(([k, r]) => basketIdOfKey(k) && (k === want || same(r.label, want))) : [];
+      if (named.length) {
+        const l = named[0], isAuto = auto.includes(l);
+        key = basketKey(l.id); members = l.tickers.map(upper);
+        // An auto basket's label is made in the browser from the classification's names: one ranked there keeps it.
+        if (isAuto && !blob.rankings[key]) throw new Error(`the auto basket "${l.name}" has no ranking yet: rank it once on Weekly Ranks, then its order can be set here`);
+        label = isAuto ? "" : l.name;
+      } else if (detached.length === 1) {
+        key = detached[0][0]; label = detached[0][1].label || "Ranking"; members = detached[0][1].order;
+      } else {
+        throw new Error(detached.length > 1 ? `${detached.length} rankings are called "${want}": give its key (${detached.map(([k]) => k).join(", ")})` : `no list or ranking "${want}": give a saved list's id or name, or book, book:long, book:short`);
+      }
+    }
+    const asked = a.order.map(upper);
+    const twice = asked.filter((t, i) => asked.indexOf(t) !== i);
+    if (twice.length) throw new Error(`named more than once: ${[...new Set(twice)].join(", ")}`);
+    const inGroup = new Set(members), outside = asked.filter((t) => !inGroup.has(t));
+    if (outside.length) throw new Error(`not in ${label || key}: ${outside.join(", ")}. Add them to it first (edit_list), then set the order`);
+    const stored = blob.rankings[key];
+    // The page on opening the ranking: the stored one loaded, then made to follow the group's names.
+    const now = new Date().toISOString(), today = await zoneDay();
+    let w = workingOf(stored);
+    const before = w.order;
+    w = { ...w, order: reconciledOrder(w.order, members) };
+    const gone = callsOutside(w.pins, w.ties, members);
+    w = withoutCalls(w, gone.pins, gone.ties, "book", now);
+    const followed = w.order;
+    w = { ...w, order: orderWithFirst(asked, w.order) };
+    const next = mirroredRanking(stored, w, label, today, now);
+    if (next) need(await api.post(PATH, { value: { ...blob, rankings: { ...blob.rankings, [key]: next } } }), "saving the ranking");
+    const placeOf = new Map(before.map((t, i) => [t, i + 1]));
+    const leftGroup = before.filter((t) => !inGroup.has(t)).length, joined = followed.length - (before.length - leftGroup);
+    return {
+      ranking: next?.label || stored?.label || label, key, changed: !!next, names: w.order.length,
+      ...(joined || leftGroup || gone.pins.length || gone.ties.length ? { followed_group: { joined, left: leftGroup, pins_dropped: gone.pins.length, ties_dropped: gone.ties.length } } : {}),
+      top: w.order.slice(0, Math.max(asked.length, 10)).map((t, i) => ({ place: i + 1, ticker: t, was: placeOf.get(t) ?? null })),
+      ...(stored ? {} : { note: "a new ranking of this group" }),
     };
   }), true);
 
