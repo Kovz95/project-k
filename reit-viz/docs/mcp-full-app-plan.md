@@ -166,7 +166,8 @@ component (`buildBacktestResult`), so each moves first. For a condition the aler
 screen (`server/alerts/adapters.ts`, 43 kinds); what is missing is the page's spec builder as a pure module
 (the same one A3 needs). Under way (2026-12-26): `research_screen` (`server/mcp/researchScreen.ts`) takes a page,
 the names and one configuration, builds the spec the page's "Alert me" saves and tries the page's nightly kind. A
-page joins with one entry in `SCREENS`. Done: RSI Regime, Oscillators, Slow Stochastic, ROC, TVA, HARSI.
+page joins with one entry in `SCREENS`. Done: RSI Regime, Oscillators, Slow Stochastic, ROC, TVA, HARSI, Momentum,
+Z-Score, Combo, Dual MA.
 
 **B5. Widen each run**: pairs and ratios, a combined basket, a metric as the input series, the projected
 frequencies (W/D, M/D) and hourly bars, MA Cross's other signals (slope, combo, triple, indicator). Settings of
@@ -496,7 +497,8 @@ They are the connector's (`mcp-connector.md`) and they are why the numbers can b
 4. **B1**, the other optimizers, in the order step 0 gives (by use). Done (2026-12-26): all sixteen Research
    pages with an Optimize run through `research_optimize` (the table in §4 says what each run leaves for B5).
 5. **B4 and A3** together, page by page: Screen, and saving it as a nightly screen. Under way: `research_screen`
-   and `save_research_screen` take RSI Regime, Oscillators, Slow Stochastic, ROC, TVA and HARSI.
+   and `save_research_screen` take RSI Regime, Oscillators, Slow Stochastic, ROC, TVA, HARSI, Momentum, Z-Score, Combo
+   and Dual MA.
 6. **B3**, Evaluate on the pages `condition_history` can't answer.
 7. **B5**, widening.
 8. **A2 and A4**, the presets and the small saves, each beside the page it belongs to where a step above is
@@ -525,7 +527,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 239: 120 covered, 53 partly, 52 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 239: 125 covered, 48 partly, 52 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 34 covered, 0 partly, 6 to build, 9 off, 0 need none |
 | Server routes | 272: 173 covered, 0 partly, 38 to build, 41 off, 20 need none |
 | Alert section actions | 133: 70 covered, 0 partly, 14 to build, 47 off, 2 need none |
@@ -729,7 +731,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Its other signals (slope, combo, triple, indicator), pairs, a metric as input | ☐ B5 |
 | **Dual MA** `/dual-ma-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ☐ B3 |
-|  | Its nightly screen (`dual-ma-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Its nightly screen (`dual-ma-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 | **MA Slope** `/ma-slope` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ☐ B3 |
 |  | Screen | ◐ `run_screen`; the rest: B4 |
@@ -769,14 +771,14 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Save a scanner preset | ☐ A2 |
 | **Z-Score** `/z-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ☐ B3 |
-|  | Its nightly screen (`zscore-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Its nightly screen (`zscore-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 | **Momentum** `/momentum` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ☐ B3 |
-|  | Screen | ◐ `run_screen`; the rest: B4 |
-|  | Its nightly screen (`momentum-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Screen | ✅ `research_screen` |
+|  | Its nightly screen (`momentum-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 | **Combo** `/combo-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ☐ B3 |
-|  | Its nightly screen (`combo-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Its nightly screen (`combo-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 | **Range** `/range-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Screen | ◐ `run_screen`; the rest: B4 |
 |  | Its nightly screen (`range-bands`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |

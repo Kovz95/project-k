@@ -11,13 +11,10 @@ import type { ForwardReturnProfile, SignalSummary, CompositeScore } from "@/lib/
 import { expandWeeklyToDaily } from "@/lib/weeklyDownsample";
 import { getDailyIndexFromWeekly } from "@/lib/getDailyIndexFromWeekly";
 import { yieldMain } from "@/lib/yieldMain";
+import { MOMENTUM_HORIZONS } from "@/lib/momentumDefaults";
 
-export const MOMENTUM_HORIZONS = [
-  { days: 21,  label: "1M" },
-  { days: 63,  label: "3M" },
-  { days: 126, label: "6M" },
-  { days: 252, label: "1Y" },
-];
+// The look-backs the page offers: lib/momentumDefaults (moved there as they stood, 2026-12-26).
+export { MOMENTUM_HORIZONS };
 
 export const REVISION_HORIZONS = [
   { days: 21,  label: "1M" },
