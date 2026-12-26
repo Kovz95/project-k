@@ -84,6 +84,10 @@ g.fetch = async (u: any, init?: RequestInit) => {
     const legs = (JSON.parse(String(init?.body ?? "{}")).basket?.tickers ?? []).map((x: string) => series[x]).filter(Boolean);
     return json(axis.map((date, i) => { const c = legs.reduce((a: number, l: number[]) => a + l[i], 0) / legs.length; return { date, open: c, high: c * 1.01, low: c * 0.99, close: c, volume: 3e6 }; }));
   }
+  // Price action's calendars: each workbook name's quarterly reports, and the macro prints.
+  const eh = /^\/api\/earnings-history\/([A-Z0-9]+)$/.exec(p)?.[1];
+  if (eh) return json({ rows: (series[eh] ? axis.filter((_, i) => i % 63 === 30) : []).map((date) => ({ date, time: "bmo", epsActual: 1, epsEstimated: 1, revenueActual: null, revenueEstimated: null })) });
+  if (p === "/api/events") return json({ __macro__: { CPI: axis.filter((_, i) => i % 21 === 9) } });
   const t = /^\/api\/ticker\/([A-Z0-9]+)$/.exec(p)?.[1];
   if (t && series[t]) {
     const c = series[t];
@@ -555,4 +559,117 @@ test("research-sigma-snapshot: period mode, weekly bars, a metric, pairs, names 
   await assert.rejects(run({ sort: "nope" }), /sort is one of absSigmaMove/);
   await assert.rejects(run({ tickers: ["UP1"], metric: "Nope Metric" }), /no name here has a Nope Metric series/);
   await assert.rejects(run({ pairs: ["UP1"] }), /a pair is two names with a slash/);
+});
+
+const STUDY = { conditions: [] as any[], combinator: "AND" as const, barMode: "daily" as const, outcome: null };
+test("research-price-action: the page's study on its own code, its defaults, and the page reads the same module", async () => {
+  const page = fs.readFileSync("client/src/pages/eventlab/StudyFamily.tsx", "utf8");
+  assert.match(page, /from "@\/lib\/priceActionRun"/);
+  for (const call of [/loadStudySeries\(symbol, dates, baskets as any\[\]\)/, /await loadSingleInputs\(runConfig, loadAnySeries\)/, /singleStudy\(runConfig, \{ \.\.\.singleData, series: singleData\.series \}\)/,
+    /await loadPairInputs\(runConfig as StudyAsk/, /pairStudy\(runConfig, \{ \.\.\.pairsData/, /await runCrossRows\(cfg, dates, /, /await runPairSetRows\(cfg, dates, loadAnySeries, /,
+    /sortCrossRows\(filteredCrossResults, sortKey, sortDir, effRankHorizon\)/, /crossAggregateOf\(crossResults, horizons\)/]) {
+    assert.match(page, call, `the page calls ${call}`);
+  }
+  for (const gone of [/interface CrossTickerResult \{/, /function ratioBundle\(/, /async function fetchMetricInputs\(/, /const withEvents = crossResults\.filter/, /for \(let i = 0; i < wbTickers\.length; i \+= batchSize\)/]) {
+    assert.ok(!gone.test(page), `moved out of the page: ${gone}`);
+  }
+  // The condition vocabulary is pure (the connector's settings read it) and lib/eventSources still gives every name.
+  const sc = fs.readFileSync("client/src/lib/studyConditions.ts", "utf8");
+  assert.ok(!/^import (?!type )/m.test(sc), "studyConditions imports types only");
+  assert.match(fs.readFileSync("client/src/lib/eventSources.ts", "utf8"), /export \* from "\.\/studyConditions"/);
+  const C = await import("@/lib/studyConditions");
+  const picker = page.slice(page.indexOf('data-testid="select-condition-type"'), page.indexOf("</SelectContent>", page.indexOf('data-testid="select-condition-type"')));
+  assert.deepEqual(C.STUDY_CONDITION_TYPES, [...picker.matchAll(/<SelectItem value="([^"]+)"/g)].map((m) => m[1]), "the list is the page's Type picker, in its order");
+
+  writes.length = 0;
+  const run = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-price-action"];
+  const R = await import("@/lib/priceActionRun");
+  const out = await run({ ticker: "UP1" });
+  assert.deepEqual([out.subject, out.mode, out.bars, out.combine, out.outcome], ["UP1", "single", "daily", "AND", "price"]);
+  assert.deepEqual(out.horizons, ["1d", "5d", "20d", "60d"]);
+  assert.equal(out.conditions.length, 1, "the page's new condition: an N-σ move");
+  // The module's own study, on the page's new sigma condition.
+  const ask = { ...STUDY, symbol: "UP1", conditions: [{ ...C.newStudyCondition("sigma"), id: "c1" }] };
+  const load = (s: string) => R.loadStudySeries(s, axis, []);
+  const inp = await R.loadSingleInputs(ask, load);
+  const ref = R.singleStudy(ask, { ...inp, series: inp.series! });
+  const six = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : +v.toPrecision(6));
+  assert.equal(out.events, ref.events.length);
+  assert.ok(out.events >= 5, "events to read");
+  assert.deepEqual(out.stats.map((r: any) => [r.events, r.mean, r.median, r.share_up, r.baseline_mean]), ref.stats.map((st, i) => [st.count, six(st.mean), six(st.median), six(st.pUp), six(ref.baseline[i].mean)]));
+  assert.deepEqual(out.recent_events.map((e: any) => e.date), ref.events.slice(-50).reverse().map((e) => e.date), "newest first, the 50 newest");
+  assert.equal(out.more_events ?? 0, Math.max(0, ref.events.length - 50));
+  // A calendar condition and a metric condition fire as the module's do.
+  const earn = await run({ ticker: "UP1", conditions: [{ type: "earnings" }] });
+  const eAsk = { ...STUDY, symbol: "UP1", conditions: [{ ...C.newStudyCondition("earnings"), id: "c1" }] };
+  const eIn = await R.loadSingleInputs(eAsk, load);
+  assert.equal(earn.events, R.singleStudy(eAsk, { ...eIn, series: eIn.series! }).events.length);
+  assert.ok(earn.events >= 10, "the reports fire");
+  const mc = { type: "metric", mcMetric: "P/FFO (FY1)", mcOp: "zLte", mcK: 1, mcWindow: 126 };
+  const met = await run({ ticker: "UP1", conditions: [mc], combine: "OR" });
+  const mAsk = { ...STUDY, combinator: "OR" as const, symbol: "UP1", conditions: [{ ...C.newStudyCondition("metric"), ...mc, id: "c1" } as any] };
+  const mIn = await R.loadSingleInputs(mAsk, load);
+  assert.equal(met.events, R.singleStudy(mAsk, { ...mIn, series: mIn.series! }).events.length);
+  assert.equal(met.combine, "OR");
+  assert.deepEqual(writes, []);
+});
+
+test("research-price-action: a group in the page's order, a pair, a set of pairs, other bars, an outcome, and the page's refusals", async () => {
+  writes.length = 0;
+  const run = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-price-action"];
+  const R = await import("@/lib/priceActionRun");
+  const C = await import("@/lib/studyConditions");
+  const cond = [{ ...C.newStudyCondition("sigma"), sigma: 1.5, id: "c1" }];
+  // The whole workbook: each name's study, the page's table by edge at 20 bars, the pooled summary.
+  const all = await run({ conditions: [{ type: "sigma", sigma: 1.5 }] });
+  assert.deepEqual([all.mode, all.ranked_at, all.names], ["group", "20d", Object.keys(series).length]);
+  assert.deepEqual(all.sort, { by: "edge", dir: "desc" });
+  const tickers = Object.keys(series).map((ticker) => ({ ticker, name: ticker }));
+  const rows = (await R.runCrossRows({ tickers, conditions: cond, combinator: "AND", barMode: "daily" }, axis, { stale: () => false, crossStopRef: { current: false }, setCrossProgress: () => {}, setGroupLoad: () => {} }))!;
+  assert.deepEqual(all.rows.map((r: any) => r.ticker), R.sortCrossRows(rows, "edge", "desc", 20).map((r) => r.ticker));
+  const pooled = R.crossAggregateOf(rows, [1, 5, 20, 60])!;
+  const six = (v: number) => (Number.isFinite(v) ? +v.toPrecision(6) : null);
+  assert.deepEqual(all.pooled.map((p: any) => [p.names, p.average_mean, p.average_edge]), pooled.map((p) => [p.nTickers, six(p.avgMean), six(p.avgEdge)]));
+  // Names off the workbook: the price store's bars, or why not.
+  const off3 = await run({ tickers: ["UP1", "OFF1", "GONE"] });
+  assert.deepEqual(off3.rows.map((r: any) => r.ticker).sort(), ["OFF1", "UP1"]);
+  assert.deepEqual(off3.no_prices, ["GONE"]);
+  const offE = await run({ tickers: ["UP1", "OFF1"], conditions: [{ type: "earnings" }] });
+  assert.deepEqual(offE.rows.map((r: any) => r.ticker), ["UP1"]);
+  assert.match(offE.off_workbook_left_out, /^1: "earnings" conditions need workbook data/);
+  // A saved list is its names; a sort and a horizon of the page's.
+  const byMean = await run({ list: { name: "Scratch", tickers: ["UP1", "MID", "DN1"] }, sort: "mean", dir: "asc", horizon: 5 });
+  assert.deepEqual([byMean.names, byMean.ranked_at], [3, "5d"]);
+  const means = byMean.rows.map((r: any) => r.mean).filter((v: any) => v != null);
+  assert.deepEqual(means, [...means].sort((a, b) => a - b));
+  // A pair's ratio, a set of pairs (one it can't load is skipped), weekly bars.
+  const pair = await run({ ticker: "UP1", pairB: "DN1" });
+  assert.deepEqual([pair.subject, pair.mode], ["UP1/DN1", "pair"]);
+  const set = await run({ pairs: ["UP1/DN1", "UP2/OFF1", "MID/GONE"] });
+  assert.equal(set.mode, "pairs");
+  assert.deepEqual(set.rows.map((r: any) => r.pair).sort(), ["UP1/DN1", "UP2/OFF1"]);
+  assert.deepEqual(set.skipped, ["MID/GONE"]);
+  const wk = await run({ ticker: "UP1", bars: "weekly" });
+  assert.deepEqual(wk.horizons, ["1w", "4w", "13w", "26w"]);
+  assert.equal((await run({ tickers: ["UP1", "DN1"], bars: "monthly" })).ranked_at, "6mo", "20 isn't a monthly horizon: the page's third");
+  // An outcome metric: its change, not price.
+  const o = await run({ ticker: "UP1", outcome: "P/FFO (FY1)" });
+  assert.equal(o.outcome, "P/FFO (FY1) (% change)", "the page's own label");
+  assert.ok(o.events > 0);
+  assert.deepEqual(writes, []);
+  // The page's refusals.
+  await assert.rejects(run({ ticker: "UP1", outcome: "P/FFO (FY1)", conditions: [{ type: "gap" }] }), /opening-gap trigger needs price opens/);
+  await assert.rejects(run({ ticker: "UP1", pairB: "DN1", outcome: "P/FFO (FY1)" }), /a pair stays on its ratio's price/);
+  await assert.rejects(run({ ticker: "UP1", pairB: "UP1" }), /a pair is two different names/);
+  await assert.rejects(run({ ticker: "GONE" }), /no prices for GONE/);
+  await assert.rejects(run({ conditions: [{ type: "nope" }] }), /condition 1: type is one of sigma, high52/);
+  await assert.rejects(run({ conditions: [{ type: "sigma", sigmaDirection: "sideways" }] }), /condition 1: sigmaDirection is one of either, up, down/);
+  await assert.rejects(run({ conditions: [{ type: "fundamental", fundMeasure: "nope" }] }), /fundMeasure is one of level/);
+  await assert.rejects(run({ conditions: [{ type: "fundamental", fundConcept: "nope" }] }), /fundConcept "nope" is no concept/);
+  await assert.rejects(run({ conditions: [{ type: "sigma" }, { type: "month", month: 13 }] }), /condition 2: month is 1 to 12/);
+  await assert.rejects(run({ conditions: [{ type: "window", startMMDD: "1-1" }] }), /startMMDD is "MM-DD"/);
+  await assert.rejects(run({ combine: "XOR" }), /combine is AND or OR/);
+  await assert.rejects(run({ bars: "hourly" }), /bars is one of daily, weekly, monthly/);
+  await assert.rejects(run({ sort: "nope" }), /sort is one of ticker, name, events/);
+  await assert.rejects(run({ pairs: ["UP1/UP1"] }), /a pair is two different names with a slash/);
 });

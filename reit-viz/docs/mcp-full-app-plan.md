@@ -206,7 +206,13 @@ the two; Similar Setups and the Setups Screener, one search on two pages, in one
    `sigma_snapshot`, built 2026-12-26). `research-sigma-snapshot` is the page's Live and Period tables; what the
    component did to make them moved into `client/src/lib/sigmaRun.ts` as it stood, and its defaults and choices into
    `lib/sigmaDefaults.ts` (run against the old code on 311 settings: the same answer each time). Not in it: Earnings
-   mode, the index rows, the past-moves analogs. Price Action is next, in a PR of its own.
+   mode, the index rows, the past-moves analogs. **Price Action** (run `price_action`, built 2026-12-26).
+   `research-price-action` is the page's Run on a name, a pair, a group or a pair set; what the component did around
+   `computeStudy` (each name's series, its inputs, the group's and the pair set's loops, the table's order, the pooled
+   summary) moved into `client/src/lib/priceActionRun.ts` as it stood, and the condition vocabulary out of
+   `lib/eventSources.ts` into the pure `lib/studyConditions.ts`, which `eventSources` re-exports (run against the old
+   code on 582 studies with 61,693 events, 690 group rows and 162 pair-set rows: the same answer each time). Not in
+   it: the column filters, Price Action's presets and its CSV.
 6. Weekly Ranks' models and Rank Matrix.
 7. PCA.
 
@@ -265,7 +271,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 235: 73 covered, 70 partly, 78 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 235: 74 covered, 69 partly, 78 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
 | Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
 | Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
@@ -422,7 +428,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Guidance walk and the drivers regression as the page lays them out | ☐ B6 |
 |  | Its nightly screen (`earnings-reaction`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 |  | Its nightly screen (`fundamentals-print`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
-| **Event Lab › Price action and Sigma move** `/price-action` `/sigma-move` | What followed a move of a given size | ◐ `condition_history`, `cohort_backtest`; the rest: B6 |
+| **Event Lab › Price action and Sigma move** `/price-action` `/sigma-move` | What followed each time a set of conditions fired, for a name, a pair, a group or a set of pairs | ✅ `run_page`, `page_runs`, `condition_history`, `cohort_backtest` |
 |  | Today's move in sigmas across names, with the live session | ✅ `run_page`, `page_runs` |
 
 ### Macro

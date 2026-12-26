@@ -14,6 +14,7 @@ import { SIMILAR_SETUPS_CHOICES as SS_CHOICES, SIMILAR_SETUPS_DEFAULTS as SS } f
 import { SETUPS_SCREEN_CHOICES as ST_CHOICES, SETUPS_SCREEN_DEFAULTS as ST } from "@/lib/setupsScreenDefaults";
 import { algoKeys, defaultFeatures as SS_FEATURES, featureKeys, featurePresets, timeFeatureMeta } from "@/lib/similarSetupsAlgorithms";
 import * as SG from "@/lib/sigmaDefaults";
+import { FUND_CONDITION_KINDS, METRIC_COND_OPS, STUDY_CONDITION_TYPES } from "@/lib/studyConditions";
 import { tryKit, type Kit } from "./siteTools";
 import type { Ctx } from "./tools";
 
@@ -92,6 +93,20 @@ const VALIDATE_CAUTION = "A walk-forward over past rebalance dates: each date's 
   + "The page lights |t| ≥ 2. Many judges and settings can be tried, so one that held before is one result among many: the site has not shown that any judge predicts returns.";
 
 // ── Correlation (/correlation): its Pairwise, Matrix and Dislocations tabs ──
+/** A Price Action condition, in the page's own field names (lib/studyConditions); left out = the page's new one's. */
+const STUDY_CONDITION = z.object({
+  type: z.enum(STUDY_CONDITION_TYPES as [string, ...string[]]).describe("sigma = an N-σ move; high52 / low52; gap; earnings, ex_dividend, CPI, NFP, FOMC, GDP; month; window; fundamental; metric"),
+  sigma: z.number().optional(), sigmaMax: z.number().optional(), sigmaWindow: z.number().int().min(2).optional(),
+  sigmaDirection: z.enum(["either", "up", "down"]).optional(), sigmaBasis: z.enum(["rolling", "full"]).optional(),
+  gapPct: z.number().optional(), gapDirection: z.enum(["either", "up", "down"]).optional(),
+  month: z.number().int().min(1).max(12).optional(), startMMDD: z.string().regex(/^\d{2}-\d{2}$/).optional(),
+  fundKind: z.enum(FUND_CONDITION_KINDS as [string, ...string[]]).optional(), fundOp: z.enum(["gte", "lte", "any"]).optional(), fundThreshold: z.number().optional(),
+  fundConcept: z.string().max(60).optional(), fundMeasure: z.string().max(20).optional(),
+  mcMetric: z.string().max(80).optional(), mcOp: z.enum(METRIC_COND_OPS as [string, ...string[]]).optional(), mcThreshold: z.number().optional(), mcK: z.number().optional(),
+  mcWindow: z.number().int().min(10).optional(), mcDirection: z.enum(["either", "up", "down"]).optional(), mcCooldown: z.number().int().min(0).optional(),
+  withinBars: z.number().int().min(0).optional(),
+}).strict();
+
 const SPEC = z.string().min(1).max(120).describe("TICKER (its close), TICKER:metric, or MACRO:id");
 function specsOf(k: Kit, xs: string[], max: number, ctx: Ctx) {
   const out = [...new Set(xs.map((x) => x.trim()).filter(Boolean))];
@@ -450,6 +465,54 @@ export const PAGE_TOOLS: PageTool[] = [
         freq: a.bars, lookback: a.lookback, horizon: a.horizon, period: a.period, metric: a.metric, change: a.change, sort: a.sort, dir: a.dir, top: a.top,
       };
       const t = await tryRun("research-sigma-snapshot", spec, fresh, ctx);
+      if (t.status === "running") return running(t);
+      return { ...(t.data as Row), ...(list ? { list: list.name } : {}), data_to: t.dataDate };
+    },
+  }),
+
+  page({
+    run: "price_action", page: "Price action", at: "/price-action",
+    does: "what followed each time conditions fired",
+    about: [
+      "Event Lab's Price action by its own code: every bar where the conditions fired (all of them, or any with combine OR), what followed at each horizon",
+      "(mean, median, share up, quartiles, worst, best) and an ordinary bar's (baseline; edge = mean less the baseline's). Conditions are the page's, in its own field",
+      "names; what is left out is the page's new condition's (sigma: 2σ either way on a 60-bar window). The subject is a ticker, a pair (pair_with: its ratio), pairs",
+      "\"A/B\", tickers or a saved list (each name's own study, the page's table by edge at its 20-bar horizon, pooled over the names); none = the whole workbook.",
+      "outcome measures a workbook metric's change instead of price. Nothing here says a pattern will repeat: read the edge against how many events there were.",
+    ].join(" "),
+    settings: {
+      ticker: z.string().min(1).max(40).optional(), pair_with: z.string().min(1).max(40).optional().describe("the page's Pairs mode: ticker ÷ this"),
+      pairs: z.array(z.string().regex(/^[^/\s]+\/[^/\s]+$/)).min(1).max(200).optional().describe("\"A/B\": each pair's ratio, the page's pair set"),
+      tickers: z.array(z.string().min(1).max(40)).min(1).max(1000).optional(),
+      list: z.string().min(1).max(120).optional().describe("a saved list's name: its names"),
+      conditions: z.array(STUDY_CONDITION).min(1).max(8).optional(),
+      combine: z.enum(["AND", "OR"]).default("AND"), bars: z.enum(["daily", "weekly", "monthly"]).default("daily"),
+      outcome: z.string().min(1).max(80).optional().describe("a workbook metric instead of price"),
+      change: z.enum(["pct", "level"]).optional().describe("the outcome's change: % or in its unit"),
+      horizon: z.number().int().min(1).optional().describe("the group table's horizon (20; weekly and monthly: their third)"),
+      sort: z.enum(["edge", "mean", "median", "pUp", "baseMean", "events", "ticker", "name"]).default("edge"), dir: z.enum(["asc", "desc"]).default("desc"),
+      events: z.number().int().min(0).max(2000).default(50).describe("one subject's newest events listed"),
+      top: z.number().int().min(1).max(2000).default(100).describe("group rows listed"),
+    },
+    async go(a, { k, tryRun, ctx, fresh }) {
+      const subjects = [a.ticker, a.pairs, a.tickers, a.list].filter((x) => x !== undefined).length;
+      if (subjects > 1) throw new Error("one subject: ticker (with pair_with for a pair), pairs, tickers or list");
+      if (a.pair_with && !a.ticker) throw new Error("pair_with goes with ticker");
+      if (a.change && !a.outcome) throw new Error("change is for an outcome metric: price moves are % changes");
+      if (a.outcome && (a.pair_with || a.pairs)) throw new Error("a pair stays on its ratio's price (the page's rule): leave outcome out");
+      for (const t of [a.ticker, a.pair_with]) if (t && !k.okTicker(t)) throw new Error(`not a ticker: ${t}`);
+      const pairs = a.pairs?.map((p) => k.upper(p));
+      const badLeg = (pairs ?? []).flatMap((p) => p.split("/")).filter((l) => !k.okTicker(l));
+      if (badLeg.length) throw new Error(`not a ticker: ${badLeg.slice(0, 5).join(", ")}`);
+      const tickers = a.tickers?.length ? k.tickersOf(a.tickers, 1000, ctx) : undefined;
+      const list = a.list ? await k.basket(k.api, a.list) : undefined;
+      const spec = {
+        ticker: a.ticker ? k.upper(a.ticker) : undefined, pairB: a.pair_with ? k.upper(a.pair_with) : undefined, pairs, tickers,
+        list: list ? { name: list.name, tickers: k.tickersOf(list.tickers, 1000, ctx) } : undefined,
+        conditions: a.conditions, combine: a.combine, bars: a.bars, outcome: a.outcome, change: a.change,
+        horizon: a.horizon, sort: a.sort, dir: a.dir, events: a.events, top: a.top,
+      };
+      const t = await tryRun("research-price-action", spec, fresh, ctx);
       if (t.status === "running") return running(t);
       return { ...(t.data as Row), ...(list ? { list: list.name } : {}), data_to: t.dataDate };
     },

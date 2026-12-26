@@ -682,6 +682,151 @@ const sigmaSnapshot: ResearchRun = async (spec) => {
   };
 };
 
+// ── Price Action (/price-action): what followed each time a set of conditions fired, on the page's own code
+// (lib/priceActionRun, lib/eventStudyRun's computeStudy): one name, a pair's ratio, a group (each name's own study, the
+// page's table in its order, and the pooled summary) or a set of pairs. A condition is the page's new one of its type
+// (newStudyCondition) with what was asked laid over it, in the page's own field names.
+const priceAction: ResearchRun = async (spec) => {
+  const [R, C, ES, EV, ST, MV, DS, FS, FC, WP] = await Promise.all([
+    import("@/lib/priceActionRun"), import("@/lib/studyConditions"), import("@/lib/eventStudy"), import("@/lib/eventSources"), import("@/lib/eventStudyRun"),
+    import("@/lib/metricView"), import("@/lib/dataService"), import("@/lib/fundamentalSignals"), import("@shared/fundamentalConcepts"), import("@/lib/wallPairs"),
+  ]);
+  const barMode = String(spec.bars ?? "daily") as import("@/lib/eventStudy").StudyBarMode;
+  if (!(barMode in ES.HORIZONS_BY_BAR_MODE)) throw new Error(`bars is one of ${Object.keys(ES.HORIZONS_BY_BAR_MODE).join(", ")}`);
+  const combinator = String(spec.combine ?? "AND");
+  if (combinator !== "AND" && combinator !== "OR") throw new Error(`combine is AND or OR`);
+  const oneOf = (name: string, v: unknown, opts: readonly unknown[]) => {
+    if (v !== undefined && !opts.includes(v)) throw new Error(`${name} is one of ${opts.join(", ")}`);
+  };
+  const asked: Record<string, unknown>[] = Array.isArray(spec.conditions) && spec.conditions.length ? spec.conditions : [{ type: "sigma" }];
+  const conditions = asked.map((c, i) => {
+    const type = String(c.type ?? "") as import("@/lib/studyConditions").StudyConditionType;
+    if (!C.STUDY_CONDITION_TYPES.includes(type)) throw new Error(`condition ${i + 1}: type is one of ${C.STUDY_CONDITION_TYPES.join(", ")}`);
+    const at = `condition ${i + 1}`;
+    oneOf(`${at}: sigmaDirection`, c.sigmaDirection, ["either", "up", "down"]);
+    oneOf(`${at}: sigmaBasis`, c.sigmaBasis, ["rolling", "full"]);
+    oneOf(`${at}: gapDirection`, c.gapDirection, ["either", "up", "down"]);
+    oneOf(`${at}: fundKind`, c.fundKind, C.FUND_CONDITION_KINDS);
+    oneOf(`${at}: fundOp`, c.fundOp, ["gte", "lte", "any"]);
+    oneOf(`${at}: fundMeasure`, c.fundMeasure, FS.FUND_MEASURES);
+    oneOf(`${at}: mcOp`, c.mcOp, C.METRIC_COND_OPS);
+    oneOf(`${at}: mcDirection`, c.mcDirection, ["either", "up", "down"]);
+    if (c.fundConcept !== undefined && !FC.CONCEPT_BY_ID[String(c.fundConcept)]) throw new Error(`${at}: fundConcept "${c.fundConcept}" is no concept (its ids: ${Object.keys(FC.CONCEPT_BY_ID).slice(0, 12).join(", ")}, …)`);
+    if (c.month !== undefined && !(Number.isInteger(c.month) && (c.month as number) >= 1 && (c.month as number) <= 12)) throw new Error(`${at}: month is 1 to 12`);
+    if (c.startMMDD !== undefined && !/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(String(c.startMMDD))) throw new Error(`${at}: startMMDD is "MM-DD"`);
+    return { ...C.newStudyCondition(type), ...c, type, id: `c${i + 1}` } as import("@/lib/studyConditions").StudyCondition;
+  });
+
+  // The subject: one name, a pair (ticker ÷ pairB), a set of pairs, or a group (the names asked, a list's members, or
+  // the whole workbook when nothing is asked: the page's group mode).
+  const ticker = spec.ticker ? upper(spec.ticker) : "", pairB = spec.pairB ? upper(spec.pairB) : "";
+  const pairs: string[] = Array.isArray(spec.pairs) ? [...new Set<string>(spec.pairs.map(upper).filter(Boolean))] : [];
+  const mode = pairs.length ? "pairset" : pairB ? "pairs" : ticker ? "single" : "cross";
+  const outView = spec.outcome == null ? null : MV.metricView(String(spec.outcome), spec.change == null ? undefined : (String(spec.change) as "pct" | "level"));
+  if (spec.change != null && spec.change !== "pct" && spec.change !== "level") throw new Error(`change is pct or level`);
+  if (outView && (mode === "pairs" || mode === "pairset")) throw new Error(`a pair stays on its ratio's price (the page's rule): leave outcome out`);
+  const outcome = outView ? R.outcomeOf(outView) : null;
+  const refusal = ST.metricOutcomeRefusal(conditions, outcome);
+  if (refusal) throw new Error(refusal);
+  const view = outView ?? MV.metricView("close");
+  const horizons = ES.HORIZONS_BY_BAR_MODE[barMode];
+  const unit = ES.BAR_UNIT[barMode];
+  const movesIn = view.isPrice || view.unit === "%" ? "percent (1.2 = 1.2%); edge in percentage points" : `${view.unit || "the metric's own units"}`;
+  const dates = await DS.getDates();
+  const ask = { conditions, combinator: combinator as "AND" | "OR", barMode, outcome };
+  const head = {
+    bars: barMode, combine: combinator, conditions: conditions.map((c) => EV.studyConditionLabel(c)),
+    outcome: outcome ? view.label : "price", moves_in: movesIn, horizons: horizons.map((h) => `${h}${unit}`),
+  };
+  const statRows = (r: import("@/lib/eventStudyRun").StudyRunResult) => r.stats.map((st) => {
+    const b = r.baseline.find((x) => x.horizon === st.horizon);
+    const edge = b && Number.isFinite(st.mean) && Number.isFinite(b.mean) ? st.mean - b.mean : NaN;
+    return {
+      horizon: `${st.horizon}${unit}`, events: st.count, mean: six(st.mean), median: six(st.median), share_up: six(st.pUp), std: six(st.std),
+      win_loss: six(st.winLoss), p25: six(st.p25), p75: six(st.p75), worst: six(st.min), best: six(st.max),
+      baseline_mean: six(b?.mean), baseline_median: six(b?.median), baseline_share_up: six(b?.pUp), edge: six(edge),
+    };
+  });
+  const listN = Math.max(0, Math.min(2000, Number(spec.events ?? 50)));
+  const studyOut = (subject: string, r: import("@/lib/eventStudyRun").StudyRunResult) => {
+    const newest = r.events.slice(-listN).reverse();
+    return {
+      subject, mode: mode === "pairs" ? "pair" : "single", ...head, events: r.events.length,
+      ...(r.refused ? { refused: r.refused } : {}), ...(r.noOutcome ? { no_outcome: `no ${view.metric} series for ${subject}` } : {}),
+      ...(r.mcBlocked?.length ? { metric_condition_off: r.mcBlocked } : {}),
+      stats: statRows(r),
+      recent_events: newest.map((e) => ({ date: e.date, trigger: six(e.triggerValue), ...Object.fromEntries(horizons.map((h) => [`${h}${unit}`, six(e.fwd[h])])) })),
+      ...(r.events.length > newest.length ? { more_events: r.events.length - newest.length } : {}),
+    };
+  };
+  const loadAny = (s: string) => R.loadStudySeries(s, dates, []);
+  if (mode === "single") {
+    const inp = await R.loadSingleInputs({ symbol: ticker, ...ask }, loadAny);
+    if (!inp.series) throw new Error(`no prices for ${ticker}`);
+    return studyOut(ticker, R.singleStudy({ symbol: ticker, ...ask }, { ...inp, series: inp.series }));
+  }
+  if (mode === "pairs") {
+    if (ticker === pairB || !ticker) throw new Error(`a pair is two different names`);
+    const inp = await R.loadPairInputs({ symbol: ticker, symbolB: pairB, ...ask, outcome: null }, loadAny);
+    const missing = [inp.a ? null : ticker, inp.b ? null : pairB].filter(Boolean);
+    if (missing.length) throw new Error(`no prices for ${missing.join(" and ")}`);
+    return studyOut(`${ticker}/${pairB}`, R.pairStudy({ symbol: ticker, ...ask, outcome: null }, { ...inp, a: inp.a!, b: inp.b! }, dates));
+  }
+
+  // A group or a set of pairs: every name's (or pair's) own study, the page's table in its order, the pooled summary.
+  let results: import("@/lib/priceActionRun").CrossTickerResult[] = [], skipped: string[] = [];
+  let groupLoad: { total: number; loaded: number; missing: string[]; skippedWhy: string | null } | null = null;
+  const io = { stale: () => false, crossStopRef: { current: false }, setCrossProgress: () => {} };
+  if (mode === "pairset") {
+    const legsOf = pairs.map((k) => WP.splitPairKey(k));
+    const bad = pairs.filter((_, i) => !legsOf[i] || legsOf[i]![0] === legsOf[i]![1]);
+    if (bad.length) throw new Error(`a pair is two different names with a slash, like "AAA/BBB": ${bad.slice(0, 5).join(", ")}`);
+    const legs = [...new Set(legsOf.flatMap((ab) => ab ?? []))];
+    const done = await R.runPairSetRows({ pairs, legs, conditions, combinator: ask.combinator, barMode }, dates, loadAny, io);
+    results = done?.results ?? [];
+    skipped = done?.skipped ?? [];
+  } else {
+    const meta = await DS.getTickers();
+    const wbOrder = meta.map((t) => ({ ticker: t.ticker, name: t.name }));
+    const wb = new Set(meta.map((t) => t.ticker.toUpperCase()));
+    const names: string[] = [...new Set<string>([...(Array.isArray(spec.tickers) ? spec.tickers : []), ...(Array.isArray(spec.list?.tickers) ? spec.list.tickers : [])].map(upper).filter(Boolean))];
+    // As the page builds it: the workbook's names in its order, then the rest on the price store's bars.
+    const tickers = names.length
+      ? [...wbOrder.filter((t) => names.includes(t.ticker.toUpperCase())), ...names.filter((t) => !wb.has(t)).map((t) => ({ ticker: t, name: t, priceOnly: true }))]
+      : wbOrder;
+    results = (await R.runCrossRows({ tickers, ...ask }, dates, { ...io, setGroupLoad: (v) => { if (v) groupLoad = v; } })) ?? [];
+  }
+  const rankH = Number(spec.horizon ?? 20);
+  const effRank = horizons.includes(rankH) ? rankH : horizons[Math.min(2, horizons.length - 1)];
+  const sort = String(spec.sort ?? "edge"), dir = String(spec.dir ?? "desc");
+  const SORTS = ["ticker", "name", "events", "mean", "median", "pUp", "baseMean", "edge"];
+  if (!SORTS.includes(sort)) throw new Error(`sort is one of ${SORTS.join(", ")} (the page's columns)`);
+  if (dir !== "asc" && dir !== "desc") throw new Error(`dir is asc or desc`);
+  const sorted = R.sortCrossRows(results, sort, dir, effRank);
+  const top = Math.max(1, Math.min(2000, Number(spec.top ?? 100)));
+  const row = (r: import("@/lib/priceActionRun").CrossTickerResult) => {
+    const st = r.stats.find((x) => x.horizon === effRank), b = r.baseline.find((x) => x.horizon === effRank);
+    const edge = st && b && Number.isFinite(st.mean) && Number.isFinite(b.mean) ? st.mean - b.mean : NaN;
+    return {
+      [mode === "pairset" ? "pair" : "ticker"]: r.ticker, ...(mode === "pairset" ? {} : { name: r.name }), events: r.events,
+      mean: six(st?.mean), median: six(st?.median), share_up: six(st?.pUp), baseline_mean: six(b?.mean), edge: six(edge),
+      ...(r.noMetric ? { note: `no ${view.metric}` } : {}), ...(r.mcBlocked?.length ? { metric_condition_off: r.mcBlocked } : {}),
+    };
+  };
+  const pooled = R.crossAggregateOf(results, horizons);
+  const gl = groupLoad as { total: number; missing: string[]; skippedWhy: string | null } | null;
+  return {
+    mode: mode === "pairset" ? "pairs" : "group", ...head, ranked_at: `${effRank}${unit}`, sort: { by: sort, dir },
+    [mode === "pairset" ? "pairs" : "names"]: results.length, with_events: results.filter((r) => r.events > 0).length,
+    pooled: pooled?.map((p) => ({
+      horizon: `${p.horizon}${unit}`, names: p.nTickers, average_mean: six(p.avgMean), median_mean: six(p.medMean), average_share_up: six(p.avgPup),
+      average_edge: six(p.avgEdge), share_with_positive_edge: six(p.posEdgeFraction),
+    })) ?? null,
+    rows: sorted.slice(0, top).map(row), ...(sorted.length > top ? { more: sorted.length - top } : {}),
+    ...(skipped.length ? { skipped } : {}), ...(gl?.missing?.length ? { no_prices: gl.missing } : {}), ...(gl?.skippedWhy ? { off_workbook_left_out: `${gl.total}: ${gl.skippedWhy}` } : {}),
+  };
+};
+
 export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-pair-rank": pairRank,
   "research-pair-rank-validate": pairRankValidate,
@@ -692,4 +837,5 @@ export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-similar-setups": similarSetups,
   "research-setups-screen": setupsScreen,
   "research-sigma-snapshot": sigmaSnapshot,
+  "research-price-action": priceAction,
 };
