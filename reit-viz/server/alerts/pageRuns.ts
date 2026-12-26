@@ -1772,6 +1772,193 @@ const driverScan: ResearchRun = async (spec) => {
   };
 };
 
+// ── Pairs (/pairs), Compare: one pair as the page reads it, by its own code (lib/pairsDetail). A leg is a ticker or a
+// list (its "BASKET:<id>" leg: the list's series for that leg's metric), found by name or id as the page's lists hold
+// them (saved, then auto: useBaskets()); a leg the workbook doesn't hold compares close. Both runs below start here.
+async function pairsSetup(spec: Record<string, any>) {
+  const [PD, PF, DS, UB, AB, BU] = await Promise.all([
+    import("@/lib/pairsDetail"), import("@/lib/pairsDefaults"), import("@/lib/dataService"), import("@/lib/useBaskets"), import("@/lib/autoBaskets"), import("@/lib/basketUtils"),
+  ]);
+  const D = PF.PAIRS_DEFAULTS;
+  const tickers = await DS.getTickers();
+  let baskets: import("@/lib/useBaskets").Basket[] = [];
+  if (spec.listA != null || spec.listB != null) {
+    const saved = await UB.loadSavedBaskets();
+    await (await import("@/lib/tickerTags")).hydrateTags(true);
+    await AB.refreshAutoBaskets();
+    baskets = [...saved, ...AB.getAutoBaskets()];
+  }
+  const leg = (t: unknown, list: unknown, dflt: string, what: string) => {
+    if (t != null && list != null) throw new Error(`${what}: a ticker or a list, one of the two`);
+    if (list == null) return upper(t ?? dflt);
+    const b = UB.findBasketSync(String(list));
+    if (!b) throw new Error(`${what}: no list "${list}"`);
+    return `BASKET:${b.id}`; // lib/basketUtils' leg token
+  };
+  const tickerA = leg(spec.a, spec.listA, D.tickerA, "a"), tickerB = leg(spec.b, spec.listB, D.tickerB, "b");
+  const metricA = String(spec.metricA ?? D.metricA), metricB = String(spec.metricB ?? spec.metricA ?? D.metricB);
+  if (tickerA === tickerB && metricA === metricB) throw new Error("a pair needs two different names, or one name on two series");
+  const win = (name: string, v: unknown, dflt: number, min: number, max = 5000) => {
+    const n = v == null ? dflt : Number(v);
+    if (!Number.isInteger(n) || n < min || n > max) throw new Error(`${name} is a whole number from ${min} to ${max}`);
+    return n;
+  };
+  const zWindow = win("z_window", spec.zWindow, D.zWindow, PF.PAIRS_WINDOW_MIN.zWindow, PF.PAIRS_Z_MAX);
+  const betaLookback = win("beta_lookback", spec.betaLookback, D.betaLookback, PF.PAIRS_WINDOW_MIN.betaLookback);
+  const spreadZWindow = win("spread_z_window", spec.spreadZWindow, D.spreadZWindow, PF.PAIRS_WINDOW_MIN.spreadZWindow);
+  const olsResidWindow = win("ols_resid_window", spec.olsResidWindow, D.olsResidWindow, PF.PAIRS_WINDOW_MIN.olsResidWindow);
+  const statsFreq = String(spec.statsFreq ?? D.statsFreq) as "daily" | "weekly" | "monthly";
+  if (!["daily", "weekly", "monthly"].includes(statsFreq)) throw new Error("stats_on is daily, weekly, monthly");
+  // The page's rule: a leg off the workbook has price only, so the pair compares close.
+  const priceOnlyLegs = [tickerA, tickerB].filter((t) => PD.isPriceOnlyLeg(tickers, t));
+  const effMetricA = priceOnlyLegs.length ? "close" : metricA, effMetricB = priceOnlyLegs.length ? "close" : metricB;
+  const fetchCfg = { baskets, tickerA, tickerB, effMetricA, effMetricB, zWindow, betaLookback, spreadZWindow, olsResidWindow };
+  const daily = await PD.fetchPairsFor(fetchCfg, "daily");
+  const pairsData = statsFreq === "daily" ? daily : await PD.fetchPairsFor(fetchCfg, statsFreq);
+  if (!daily.ratio.length) throw new Error(`${tickerA}/${tickerB}: no day both carry ${effMetricA === effMetricB ? `"${effMetricA}"` : `"${effMetricA}" and "${effMetricB}"`} above zero`);
+  const dispA = BU.basketDisplayName(tickerA, baskets), dispB = BU.basketDisplayName(tickerB, baskets);
+  const legOf = (t: string, disp: string) => (BU.isBasketTicker(t) ? { list: disp, names: baskets.find((b) => b.id === BU.extractBasketId(t))?.tickers.length ?? 0 } : { ticker: t });
+  return {
+    PD, PF, DS, tickers, baskets, tickerA, tickerB, metricA, metricB, effMetricA, effMetricB, priceOnlyLegs, zWindow, betaLookback, spreadZWindow, olsResidWindow, statsFreq, daily, pairsData, dispA, dispB,
+    head: {
+      pair: `${dispA}/${dispB}`, a: legOf(tickerA, dispA), b: legOf(tickerB, dispB),
+      ...(effMetricA === effMetricB ? { metric: effMetricA } : { metric_a: effMetricA, metric_b: effMetricB }),
+      ...(priceOnlyLegs.length ? { price_only_legs: priceOnlyLegs, note: "A leg the workbook doesn't hold has price only, so the pair compares close." } : {}),
+    },
+  };
+}
+
+/** One value a week or month (each period's last, by the one period rule, shared/periodBars), over the last `years`. */
+async function thinned(series: { time: string; value: number }[], every: string, years: number | null) {
+  if (every === "none") return null;
+  if (every !== "week" && every !== "month") throw new Error("every is none, week, month");
+  const { periodNumber } = await import("@shared/periodBars");
+  const freq = every === "month" ? "monthly" : "weekly";
+  let pts = series;
+  if (years != null && pts.length) {
+    const cut = new Date(`${pts[pts.length - 1].time.slice(0, 10)}T00:00:00Z`);
+    cut.setUTCFullYear(cut.getUTCFullYear() - years);
+    const c = cut.toISOString().slice(0, 10);
+    pts = pts.filter((p) => p.time.slice(0, 10) >= c);
+  }
+  const out: { time: string; value: number }[] = [];
+  for (const p of pts) {
+    if (out.length && periodNumber(out[out.length - 1].time.slice(0, 10), freq) === periodNumber(p.time.slice(0, 10), freq)) out.pop();
+    out.push(p);
+  }
+  return out;
+}
+const lastVal = (xs: { value: number }[] | undefined) => (xs?.length ? six(xs[xs.length - 1].value) : null);
+
+// Pairs › Compare's stats strip, rolling β and R², the OLS residual, % Residence, the OLS fit of the returns and the
+// Return Distribution tile.
+const pairDetail: ResearchRun = async (spec) => {
+  const P = await pairsSetup(spec);
+  const { PD, PF, pairsData, daily } = P;
+  const dates = await P.DS.getDates();
+  const ends = PD.pairDataEndsOf(pairsData, P.metricA, P.metricB, dates);
+  const st = PD.pairStatsOf(pairsData, ends)!;
+  const rollingSpread = PD.rollingBetaAdjSpreadOf(pairsData, P.betaLookback);
+  const res = (basis: "zscore" | "percentile") => {
+    const r = PD.pairResidence(basis, pairsData.zScore, pairsData.percentileRank);
+    if (!r) return null;
+    const tail = (e: { count: number; medDur: number }) => ({ runs: e.count, median_bars: six(e.medDur) });
+    return {
+      bands: r.bands.map((b, i) => ({ band: b.label, share_pct: six(r.pct[i]), bars: r.counts[i] })), bars: r.n,
+      now: six(r.current), now_band: r.currentIdx >= 0 ? r.bands[r.currentIdx].label : null, low_tail: tail(r.lowEx), high_tail: tail(r.highEx),
+    };
+  };
+  const ols = PD.olsReturnFit(pairsData.priceA, pairsData.priceB);
+  const dWin = String(spec.distWindow ?? PF.RETURN_DIST_DEFAULTS.win);
+  if (!PF.RETURN_DIST_WINDOWS.some((w) => w.key === dWin)) throw new Error(`dist_window is ${PF.RETURN_DIST_WINDOWS.map((w) => w.key).join(", ")}`);
+  const bins = spec.distBins == null ? PF.RETURN_DIST_DEFAULTS.bins : Number(spec.distBins);
+  if (!Number.isInteger(bins) || bins < PF.RETURN_DIST_BINS.min || bins > PF.RETURN_DIST_BINS.max) throw new Error(`dist_bins is a whole number from ${PF.RETURN_DIST_BINS.min} to ${PF.RETURN_DIST_BINS.max}`);
+  const dBars = String(spec.distBars ?? P.statsFreq) as "daily" | "weekly" | "monthly";
+  if (!["daily", "weekly", "monthly"].includes(dBars)) throw new Error("dist_bars is daily, weekly, monthly");
+  const dist = PD.pairReturnDist(daily.ratio, dWin, bins, dBars, P.dispA, P.dispB);
+  const every = String(spec.every ?? "none"), years = spec.years == null ? null : Number(spec.years);
+  const hist = await thinned(pairsData.ratio, every, years);
+  const at = (xs: { time: string; value: number }[]) => { const m = new Map(xs.map((p) => [p.time, p.value])); return (t: string) => six(m.get(t)); };
+  const cs = st.cointStats;
+  return {
+    ...P.head, stats_on: P.statsFreq,
+    windows_bars: { z: P.zWindow, beta: P.betaLookback, spread_z: P.spreadZWindow, ols_resid: P.olsResidWindow },
+    as_of: pairsData.ratio.at(-1)?.time ?? null, data_ends: ends,
+    now: ends ? null : {
+      ratio: six(st.lastRatio), log_ratio: six(st.lastLogRatio), z: six(st.lastZScore), spread_z: six(st.lastSpreadZ), ols_resid_z: six(st.lastOlsResidZ),
+      correlation: six(st.lastCorr), rolling_beta: six(st.lastBeta), rolling_r2: six(st.lastR2), percentile: six(st.lastPctRank),
+      beta_adj_spread_rolling: lastVal(rollingSpread), beta_adj_spread_in_sample: lastVal(pairsData.betaAdjSpread),
+    },
+    ratio_stats: { mean: six(st.ratioMean), sd: six(st.ratioStd), low: six(st.ratioMin), high: six(st.ratioMax), points: st.dataPoints },
+    cointegration: cs ? { adf: six(cs.adfStat), p_value: six(cs.pValue), half_life_bars: six(cs.halfLife), hedge_ratio: six(cs.hedgeRatio) } : null,
+    residence: { zscore: res("zscore"), percentile: res("percentile") },
+    returns_fit: ols ? { alpha: six(ols.alpha), beta: six(ols.beta), r2: six(ols.r2), returns: ols.n, note: "A's log returns on B's, each bar both priced." } : null,
+    return_dist: dist ? {
+      window: dWin, bars: dBars, bins, returns: dist.n, mean: six(dist.mean), median: six(dist.median), p25: six(dist.p25), p75: six(dist.p75), sd: six(dist.stdev),
+      low: six(dist.min), high: six(dist.max), latest: six(dist.current), latest_percentile: six(dist.percentile), latest_z: six(dist.z),
+      tail: dist.tail ? Object.fromEntries(Object.entries(dist.tail).map(([k, v]) => [k, typeof v === "number" ? six(v) : v])) : null,
+      histogram: { edges: dist.binEdges.map(six), counts: dist.hist },
+    } : null,
+    ...(hist ? { history: {
+      every, dates: hist.map((p) => p.time), ratio: hist.map((p) => six(p.value)), z: hist.map((p) => at(pairsData.zScore)(p.time)),
+      spread_z: hist.map((p) => at(pairsData.spreadZ)(p.time)), ols_resid_z: hist.map((p) => at(pairsData.olsResidZ)(p.time)),
+      correlation: hist.map((p) => at(pairsData.correlation)(p.time)), rolling_beta: hist.map((p) => at(pairsData.rollingBeta)(p.time)),
+      rolling_r2: hist.map((p) => at(pairsData.rollingR2)(p.time)), percentile: hist.map((p) => at(pairsData.percentileRank)(p.time)),
+      beta_adj_spread_rolling: hist.map((p) => at(rollingSpread)(p.time)),
+    } } : {}),
+  };
+};
+
+// Pairs › Compare's Signal Analyzer (the pair's signals now and what followed each bucket of them, on the daily
+// rows) and the valuation lenses: Ratio Attribution (the ratio's trailing-1Y move, the multiple's part and the
+// estimates') and Premium vs Growth (on the universe's default valuation and growth metrics, as the page reads them).
+const pairSignals: ResearchRun = async (spec) => {
+  const P = await pairsSetup(spec);
+  const { PD, daily } = P;
+  const SA = await import("@/lib/pairSignalAnalyzer");
+  const signal = String(spec.signal ?? "raw_z");
+  const SIGNALS = ["raw_z", "ols_z", "spread_z", "pct"];
+  if (!SIGNALS.includes(signal)) throw new Error(`signal is ${SIGNALS.join(", ")}`);
+  const analogBars = String(spec.analogBars ?? "daily");
+  if (analogBars !== "daily" && analogBars !== "monthly") throw new Error("analog_bars is daily, monthly");
+  const an = PD.pairSignalAnalysis(daily.priceA, daily.priceB, P.dispA, P.dispB) as any;
+  const r = (o: Record<string, unknown> | null | undefined) => (o ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === "number" ? six(v) : v])) : null);
+  let signals: Record<string, unknown> | null = null;
+  if (an) {
+    const buckets = an.buckets[signal] as Record<string, any>[];
+    const current = an.currentSignals.find((s: any) => s.signal === signal)?.value;
+    const activeIdx = buckets.findIndex((b) => current != null && current >= b.low && current < b.high);
+    const analog = (analogBars === "monthly" ? an.analogsMonthly : an.analogs)[signal];
+    signals = {
+      from: an.firstDate, to: an.lastDate, days: an.n, half_life_days: six(an.halfLifeDays),
+      now: an.currentSignals.map((s: any) => ({ signal: s.signal, label: SA.signalLabel(s.signal), value: six(s.value) })),
+      best_now: an.bestNow ? { signal: an.bestNow.signal, label: SA.signalLabel(an.bestNow.signal), value: six(an.bestNow.currentSignalValue), bucket: an.bestNow.bucket.label,
+        direction: an.bestNow.direction, expected_move_20d_pct: six(an.bestNow.expectedMove20dPct), expected_ratio_20d: six(an.bestNow.expectedRatio20d),
+        a_if_b_holds_20d: six(an.bestNow.expectedAPrice20dIfBHolds), b_if_a_holds_20d: six(an.bestNow.expectedBPrice20dIfAHolds), rationale: an.bestNow.rationale } : null,
+      signal, buckets: buckets.map((b, i) => ({ ...r(b), now: i === activeIdx })),
+      analogs: analog ? { bars: analogBars, horizons: analog.horizonBars, today: six(analog.todayValue), expect_ratio_up: analog.isLong, matches: analog.matches.length,
+        candidates: analog.totalCandidates, dropped_by_gap: analog.droppedByGap, h1: r(analog.h5d), h2: r(analog.h20d), h3: r(analog.h60d) } : null,
+    };
+  }
+  const legsOk = P.tickerA !== P.tickerB && !P.priceOnlyLegs.length;
+  const { UNIVERSE_VAL_METRIC, UNIVERSE_GROWTH_METRIC } = await import("@/lib/pdDefaults");
+  const [attr, pg] = legsOk ? await Promise.all([PD.pairAttribution(P.tickerA, P.tickerB, P.baskets), PD.pairPremiumGrowth(P.tickerA, P.tickerB, P.baskets, UNIVERSE_VAL_METRIC, UNIVERSE_GROWTH_METRIC)]) : [null, null];
+  const every = String(spec.every ?? "none"), years = spec.years == null ? null : Number(spec.years);
+  const series = async (xs: { time: string; value: number }[]) => {
+    const h = await thinned(xs, every, years);
+    return { now: lastVal(xs), as_of: xs.at(-1)?.time ?? null, ...(h ? { history: { dates: h.map((p) => p.time), values: h.map((p) => six(p.value)) } } : {}) };
+  };
+  return {
+    ...P.head,
+    signals: signals ?? { note: "Need at least 200 overlapping trading days to run signal analysis." },
+    attribution: !legsOk ? { note: P.priceOnlyLegs.length ? "A leg off the workbook has no valuation." : "One name on two series has no attribution." }
+      : attr ? { basis: attr.basis, multiple_part: await series(attr.mult), estimates_part: await series(attr.est), note: "Trailing 1-year change in ln(A/B), split into the multiple's part and the estimates' (FY2), log-%." }
+      : { note: "No valuation basis both legs carry." },
+    premium_growth: !legsOk ? null : pg ? { valuation_metric: UNIVERSE_VAL_METRIC, growth_metric: UNIVERSE_GROWTH_METRIC, premium_pct: await series(pg.premium), growth_gap_pp: await series(pg.growth) } : null,
+    caution: "What followed each bucket in this pair's own history: a description of the past, not a forecast.",
+  };
+};
+
 export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-pair-rank": pairRank,
   "research-pair-rank-validate": pairRankValidate,
@@ -1792,4 +1979,6 @@ export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-pd-verdict": pdVerdict,
   "research-regression": regression,
   "research-driver-scan": driverScan,
+  "research-pair-detail": pairDetail,
+  "research-pair-signals": pairSignals,
 };

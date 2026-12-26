@@ -1580,3 +1580,104 @@ test("research-driver-scan: the Drivers tab's scan, on a name, on a list's close
   await refused({ ticker: "SHORT" }, /Insufficient data for SHORT with minObs=60/);
   await refused({ ticker: "NOPE" }, /No price data found for NOPE/);
 });
+
+// ── Pairs › Compare (research-pair-detail, research-pair-signals): the page's own code on one pair ──
+
+test("research-pair-detail: the stats strip, rolling beta and R², the OLS residual, % residence and the return distribution, by the page's code", async () => {
+  const R = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-pair-detail"];
+  const [PD, DS, UB, AB] = await Promise.all([import("@/lib/pairsDetail"), import("@/lib/dataService"), import("@/lib/useBaskets"), import("@/lib/autoBaskets")]);
+  const s6 = (v: number | null | undefined) => (typeof v === "number" && Number.isFinite(v) ? +v.toPrecision(6) : null);
+  const direct = async (A: string, B: string, mA: string, mB: string, freq: "daily" | "weekly" | "monthly", w = [60, 52, 8, 52], baskets: any[] = []) => {
+    const cfg = { baskets, tickerA: A, tickerB: B, effMetricA: mA, effMetricB: mB, zWindow: w[0], betaLookback: w[1], spreadZWindow: w[2], olsResidWindow: w[3] };
+    const daily = await PD.fetchPairsFor(cfg, "daily"), pd = freq === "daily" ? daily : await PD.fetchPairsFor(cfg, freq);
+    return { daily, pd, ends: PD.pairDataEndsOf(pd, mA, mB, await DS.getDates()) };
+  };
+  const out = await R({ a: "up1", b: "dn1" });
+  const d = await direct("UP1", "DN1", "close", "close", "daily");
+  const st = PD.pairStatsOf(d.pd, d.ends)!;
+  assert.equal(out.pair, "UP1/DN1");
+  assert.equal(out.metric, "close");
+  assert.deepEqual(out.windows_bars, { z: 60, beta: 52, spread_z: 8, ols_resid: 52 }, "the page's windows");
+  assert.equal(out.data_ends, null);
+  assert.deepEqual(out.now, {
+    ratio: s6(st.lastRatio), log_ratio: s6(st.lastLogRatio), z: s6(st.lastZScore), spread_z: s6(st.lastSpreadZ), ols_resid_z: s6(st.lastOlsResidZ),
+    correlation: s6(st.lastCorr), rolling_beta: s6(st.lastBeta), rolling_r2: s6(st.lastR2), percentile: s6(st.lastPctRank),
+    beta_adj_spread_rolling: s6(PD.rollingBetaAdjSpreadOf(d.pd, 52).at(-1)!.value), beta_adj_spread_in_sample: s6(d.pd.betaAdjSpread.at(-1)!.value),
+  });
+  assert.deepEqual(out.ratio_stats, { mean: s6(st.ratioMean), sd: s6(st.ratioStd), low: s6(st.ratioMin), high: s6(st.ratioMax), points: st.dataPoints });
+  assert.equal(out.cointegration.hedge_ratio, s6(st.cointStats!.hedgeRatio));
+  const rz = PD.pairResidence("zscore", d.pd.zScore, d.pd.percentileRank)!;
+  assert.deepEqual(out.residence.zscore.bands.map((b: any) => b.bars), rz.counts);
+  assert.equal(out.residence.zscore.now_band, rz.bands[rz.currentIdx].label);
+  assert.equal(out.residence.percentile.bars, PD.pairResidence("percentile", d.pd.zScore, d.pd.percentileRank)!.n);
+  const ols = PD.olsReturnFit(d.pd.priceA, d.pd.priceB)!;
+  assert.deepEqual(out.returns_fit, { alpha: s6(ols.alpha), beta: s6(ols.beta), r2: s6(ols.r2), returns: ols.n, note: "A's log returns on B's, each bar both priced." });
+  const dist = PD.pairReturnDist(d.daily.ratio, "all", 30, "daily", "UP1", "DN1")!;
+  assert.deepEqual([out.return_dist.returns, out.return_dist.sd, out.return_dist.histogram.counts], [dist.n, s6(dist.stdev), dist.hist]);
+  assert.equal(out.history, undefined, "no history unless asked");
+  // Weekly statistics, the tile on monthly bars over 3 years, and the history a month a value over the last year.
+  const wk = await R({ a: "UP1", b: "DN1", statsFreq: "weekly", zWindow: 20, betaLookback: 26, spreadZWindow: 4, olsResidWindow: 13, distWindow: "3y", distBins: 12, distBars: "monthly", every: "month", years: 1 });
+  const dw = await direct("UP1", "DN1", "close", "close", "weekly", [20, 26, 4, 13]);
+  assert.equal(wk.now.z, s6(dw.pd.zScore.at(-1)!.value));
+  assert.equal(wk.ratio_stats.points, dw.pd.ratio.length);
+  const dm = PD.pairReturnDist(dw.daily.ratio, "3y", 12, "monthly", "UP1", "DN1")!;
+  assert.deepEqual([wk.return_dist.returns, wk.return_dist.bins, wk.return_dist.histogram.counts.length], [dm.n, 12, 12]);
+  assert.ok(wk.history.dates.length >= 12 && wk.history.dates.length <= 14, "a value a month over a year");
+  assert.equal(wk.history.dates.at(-1), dw.pd.ratio.at(-1)!.time, "the newest bar closes the history");
+  assert.equal(wk.history.z.at(-1), wk.now.z);
+  // A list's leg (by name) and a leg off the workbook (close only).
+  const saved = await UB.loadSavedBaskets(); await AB.refreshAutoBaskets();
+  const lst = await R({ a: "UP1", listB: "Scratch", metricA: "P/FFO FY2" });
+  const dl = await direct("UP1", "BASKET:b-scratch", "P/FFO FY2", "P/FFO FY2", "daily", undefined, [...saved, ...AB.getAutoBaskets()]);
+  assert.deepEqual([lst.pair, lst.b, lst.metric, lst.now.ratio], ["UP1/Scratch", { list: "Scratch", names: 3 }, "P/FFO FY2", s6(dl.pd.ratio.at(-1)!.value)]);
+  const off = await R({ a: "UP1", b: "OFF1", metricA: "P/FFO FY2" });
+  assert.deepEqual([off.metric, off.price_only_legs], ["close", ["OFF1"]], "a leg off the workbook compares close");
+  // One name on two series.
+  const two = await R({ a: "UP1", b: "UP1", metricA: "close", metricB: "P/FFO FY2" });
+  assert.deepEqual([two.metric_a, two.metric_b], ["close", "P/FFO FY2"]);
+  // The page's refusals, and settings it doesn't offer.
+  const refused = async (sp: Record<string, unknown>, re: RegExp) => assert.rejects(() => R(sp), re, JSON.stringify(sp));
+  await refused({ a: "UP1", b: "UP1" }, /a pair needs two different names, or one name on two series/);
+  await refused({ a: "UP1", b: "DN1", listB: "Scratch" }, /b: a ticker or a list, one of the two/);
+  await refused({ a: "UP1", listB: "Nowhere" }, /b: no list "Nowhere"/);
+  await refused({ a: "UP1", b: "DN1", zWindow: 1 }, /z_window is a whole number from 2 to 1000/);
+  await refused({ a: "UP1", b: "DN1", betaLookback: 4 }, /beta_lookback is a whole number from 5/);
+  await refused({ a: "UP1", b: "DN1", statsFreq: "hourly" }, /stats_on is daily, weekly, monthly/);
+  await refused({ a: "UP1", b: "DN1", distWindow: "2y" }, /dist_window is 1y, 3y, 5y, all/);
+  await refused({ a: "UP1", b: "DN1", distBins: 5 }, /dist_bins is a whole number from 10 to 80/);
+  await refused({ a: "UP1", b: "DN1", every: "day" }, /every is none, week, month/);
+  await refused({ a: "UP1", b: "NOPE" }, /UP1\/NOPE: no day both carry "close" above zero|NOPE/);
+});
+
+test("research-pair-signals: the Signal Analyzer, Ratio Attribution and Premium vs Growth, by the page's code", async () => {
+  const R = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-pair-signals"];
+  const [PD, SA] = await Promise.all([import("@/lib/pairsDetail"), import("@/lib/pairSignalAnalyzer")]);
+  const s6 = (v: number | null | undefined) => (typeof v === "number" && Number.isFinite(v) ? +v.toPrecision(6) : null);
+  const daily = await PD.fetchPairsFor({ baskets: [], tickerA: "UP1", tickerB: "DN1", effMetricA: "close", effMetricB: "close", zWindow: 60, betaLookback: 52, spreadZWindow: 8, olsResidWindow: 52 }, "daily");
+  const an = PD.pairSignalAnalysis(daily.priceA, daily.priceB, "UP1", "DN1") as any;
+  for (const signal of ["raw_z", "ols_z", "spread_z", "pct"]) {
+    const out = await R({ a: "UP1", b: "DN1", signal });
+    assert.equal(out.signals.signal, signal);
+    assert.deepEqual(out.signals.now.map((s: any) => [s.signal, s.label, s.value]), an.currentSignals.map((s: any) => [s.signal, SA.signalLabel(s.signal), s6(s.value)]));
+    assert.deepEqual(out.signals.buckets.map((b: any) => [b.label, b.n]), an.buckets[signal].map((b: any) => [b.label, b.n]));
+    const cur = an.currentSignals.find((s: any) => s.signal === signal)?.value;
+    assert.deepEqual(out.signals.buckets.map((b: any) => b.now), an.buckets[signal].map((b: any) => cur != null && cur >= b.low && cur < b.high), "the page's active bucket");
+    assert.equal(out.signals.best_now?.signal ?? null, an.bestNow?.signal ?? null);
+    assert.equal(out.signals.analogs.matches, an.analogs[signal].matches.length);
+  }
+  const mo = await R({ a: "UP1", b: "DN1", signal: "ols_z", analogBars: "monthly", every: "month", years: 1 });
+  assert.deepEqual(mo.signals.analogs.horizons, an.analogsMonthly.ols_z.horizonBars);
+  const attr = (await PD.pairAttribution("UP1", "DN1", []))!;
+  assert.deepEqual([mo.attribution.basis, mo.attribution.multiple_part.now, mo.attribution.estimates_part.now], [attr.basis, s6(attr.mult.at(-1)!.value), s6(attr.est.at(-1)!.value)]);
+  assert.ok(mo.attribution.multiple_part.history.dates.length >= 12);
+  const pg = (await PD.pairPremiumGrowth("UP1", "DN1", [], "P/FFO FY2", "FY2 FFO Growth"))!;
+  assert.deepEqual([mo.premium_growth.valuation_metric, mo.premium_growth.premium_pct.now, mo.premium_growth.growth_gap_pp.now], ["P/FFO FY2", s6(pg.premium.at(-1)!.value), s6(pg.growth.at(-1)!.value)]);
+  assert.match(mo.caution, /not a forecast/);
+  // A leg off the workbook has no valuation; a pair under 200 days has no signal analysis.
+  const off = await R({ a: "UP1", b: "OFF1" });
+  assert.deepEqual([off.attribution, off.premium_growth], [{ note: "A leg off the workbook has no valuation." }, null]);
+  const short = await R({ a: "SHORT", b: "UP1" });
+  assert.deepEqual(short.signals, { note: "Need at least 200 overlapping trading days to run signal analysis." });
+  await assert.rejects(() => R({ a: "UP1", b: "DN1", signal: "rsi" }), /signal is raw_z, ols_z, spread_z, pct/);
+  await assert.rejects(() => R({ a: "UP1", b: "DN1", analogBars: "weekly" }), /analog_bars is daily, monthly/);
+});

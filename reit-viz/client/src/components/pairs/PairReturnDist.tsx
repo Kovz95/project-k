@@ -5,17 +5,12 @@
 import { useMemo, useState } from "react";
 import { BarChart3, Maximize2, Minimize2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { computeReturnDist, ReturnDistCard } from "@/components/valuation/DistributionViews";
+import { ReturnDistCard } from "@/components/valuation/DistributionViews";
+import { pairReturnDist } from "@/lib/pairsDetail";
+import { RETURN_DIST_BINS, RETURN_DIST_DEFAULTS, RETURN_DIST_WINDOWS as WINDOWS } from "@/lib/pairsDefaults";
 import { isCrossCalendar } from "@/lib/tickerMarket";
-import { BARS_PER_YEAR, resampleSeries, type BarMode } from "@shared/barMode";
+import type { BarMode } from "@shared/barMode";
 
-/** Lookbacks in calendar years (the cut is a date, so it means the same on D / W / M returns). */
-const WINDOWS: { key: string; label: string; years: number | null }[] = [
-  { key: "1y", label: "1Y", years: 1 },
-  { key: "3y", label: "3Y", years: 3 },
-  { key: "5y", label: "5Y", years: 5 },
-  { key: "all", label: "All", years: null },
-];
 
 export function PairReturnDistTile({ ratio, tickerA, tickerB, isMaximized, onMaximize, initialBars = "daily" }: {
   /** The ratio's DAILY joint rows; weekly / monthly returns are built here. */
@@ -27,26 +22,12 @@ export function PairReturnDistTile({ ratio, tickerA, tickerB, isMaximized, onMax
   /** Starting return bars (the page's Stats-on); the tile's own D/W/M then rules. */
   initialBars?: BarMode;
 }) {
-  const [win, setWin] = useState("all");
-  const [bins, setBins] = useState(30);
+  const [win, setWin] = useState(RETURN_DIST_DEFAULTS.win);
+  const [bins, setBins] = useState(RETURN_DIST_DEFAULTS.bins);
   // Weekly / monthly returns: each period's last close (frequency plan F3 #5). Weekly also lines
   // up a cross-calendar pair, whose daily ratio is non-synchronous.
   const [bars, setBars] = useState<BarMode>(initialBars);
-  const dist = useMemo(() => {
-    const years = WINDOWS.find((w) => w.key === win)?.years ?? null;
-    let pts = ratio.filter((p) => Number.isFinite(p.value));
-    if (years && pts.length) {
-      const last = new Date(`${pts[pts.length - 1].time.slice(0, 10)}T00:00:00Z`);
-      last.setUTCFullYear(last.getUTCFullYear() - years);
-      const cut = last.toISOString().slice(0, 10);
-      // Keep the close at the cut too, so the first return spans it.
-      const i0 = pts.findIndex((p) => p.time >= cut);
-      pts = pts.slice(Math.max(0, i0 - 1));
-    }
-    const rs = resampleSeries(pts.map((p) => p.time), pts.map((p) => p.value), bars);
-    const vals = rs.values.filter((v): v is number => v != null && Number.isFinite(v));
-    return computeReturnDist(`${tickerA}/${tickerB}`, vals, bins, 1, BARS_PER_YEAR[bars]);
-  }, [ratio, win, bins, bars, tickerA, tickerB]);
+  const dist = useMemo(() => pairReturnDist(ratio, win, bins, bars, tickerA, tickerB), [ratio, win, bins, bars, tickerA, tickerB]);
   const asOf = ratio.length ? ratio[ratio.length - 1].time : undefined;
   const crossCal = isCrossCalendar(tickerA, tickerB);
   return (
@@ -86,7 +67,7 @@ export function PairReturnDistTile({ ratio, tickerA, tickerB, isMaximized, onMax
         </div>
         <label className="flex items-center gap-1 ml-2 text-[9px] text-muted-foreground" onClick={(e) => e.stopPropagation()}>
           bins
-          <input type="range" min={10} max={80} step={1} value={bins} onChange={(e) => setBins(Number(e.target.value))} className="w-16" />
+          <input type="range" min={RETURN_DIST_BINS.min} max={RETURN_DIST_BINS.max} step={1} value={bins} onChange={(e) => setBins(Number(e.target.value))} className="w-16" />
           <span className="font-mono w-5 text-right">{bins}</span>
         </label>
         <div className="flex-1" />

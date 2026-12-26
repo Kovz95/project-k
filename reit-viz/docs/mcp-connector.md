@@ -118,7 +118,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `research_pages` | none: `shared/mcpCoverage.json` and `server/mcp/researchTools.ts` | the Research hub's pages, the verbs each has and the tool that runs each; with a page, what its Optimize sweeps and its own settings with their defaults |
 | `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`, `research-harsi`, `research-zscore`, `research-momentum`, `research-combo`, `research-ma-slope`, `research-range`, `research-pair-opt`, `research-auto-trendline`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI, Z-Score, Momentum, Combo, MA Slope, Range, Pair Optimizer, Fractal Trendline backtest): each name's best configurations, what followed their signals (Dual MA: a trade backtest; Pair Optimizer: pairs, not names), and where the name stands today |
 | `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs, Similar Setups, the Setups Screener, Sigma Snapshot, Price action, Rank Matrix and its Pairs tab, Ranking, Re-rate and Residence, the Valuation Workbench's Bull / Bear, Attribution and the verdict's track record): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
-| `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`, `-rank-matrix-pairs`, `-ranking`, `-val-rerate`, `-bull-bear`, `-attribution`, `-pd-verdict`, `-regression`, `-driver-scan`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
+| `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`, `-rank-matrix-pairs`, `-ranking`, `-val-rerate`, `-bull-bear`, `-attribution`, `-pd-verdict`, `-regression`, `-driver-scan`, `-pair-detail`, `-pair-signals`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
 | `alert_history` | `audit-actions.getDashboardStatsFromServer`, `getTriggerCountByDayFromServer`, `getAlertHistory`, `alert-actions.getTopTriggeredAlerts`, `alert-history-actions.getTriggerHistoryByTicker` | the dashboard's counts and fires a day, a stock's fires, an alert's checks |
 | `alert_monitoring` | `scheduler-actions.getSchedulerStatus`, `getExchangeSchedule`, `audit-actions.getPerformanceMetrics`, `getFailedPriceData`, `getAuditLog` | whether the checker ran: the scheduler's state, the checks and their errors, the alerts whose prices failed, each exchange's last run |
@@ -756,6 +756,31 @@ With `viz:write`:
   - The run moved as it stood out of the page into `client/src/lib/driverScanRun.ts`; the defaults into the pure
     `lib/driverScanDefaults.ts`. Run against the old code on 36 scans (3 refused alike), 75 rows and 78 progress
     calls: the same.
+  - Tests: `page-runs` (the real engine) and `mcp.test.ts`.
+- **`pair_detail`** (2026-12-26) is Pairs › Compare (`/pairs`) on one pair: `a` / `b` tickers or `list_a` / `list_b`
+  (a saved list or auto basket by name or id: its series for the leg's metric), on `metric` (default close) or one name
+  on two (`metric_b`); a leg the workbook doesn't hold compares close (`price_only_legs`).
+  - The stats strip now: the ratio, its log, its z over `z_window` bars, the spread z on a `beta_lookback`-bar beta
+    over `spread_z_window`, the OLS residual z over `ols_resid_window`, correlation, rolling beta and R², the percentile
+    rank, the beta-adjusted spread rolling and in sample; the ratio's mean, σ, low and high; the cointegration test
+    (ADF, p-value, half-life, hedge ratio). A stale pair has no readings now (`data_ends`).
+  - % Residence on both bases (each band's share and bars, the band now, each tail's runs and their median length),
+    the OLS fit of A's log returns on B's, and the Return Distribution tile (`dist_window` 1y, 3y, 5y or all,
+    `dist_bins`, `dist_bars`): its histogram, mean, median, quartiles, σ, tail statistics and where the latest return
+    stands. `stats_on` puts every statistic on weekly or monthly bars, each window counting those bars.
+  - `every` (week or month) adds each line's history, one value a period, over the last `years`.
+  - The page's code moved as it stood into `client/src/lib/pairsDetail.ts`, its settings into the pure
+    `lib/pairsDefaults.ts`, and the Return Distribution's statistics into `lib/distStats.ts`. Run against the old blocks
+    on 81 loads (9 refused alike), 72 stat reads, 288 distributions, 8 signal analyses and 7 lens pairs: the same.
+  - Not in it: the charts, quick pairs, templates, Open in Charts.
+- **`pair_signals`** (2026-12-26) is Pairs › Compare's Signal Analyzer and valuation lenses, same legs. On the pair's
+  daily rows (200 days at least): each signal now (ratio z, OLS residual z, spread z, percentile), the best one now with
+  its direction, expected 20-day move and the prices it implies, and one `signal`'s buckets (the ratio's average move
+  and hit rate 5, 10, 20 and 60 days after, the bucket now marked) with its closest past analogs (`analog_bars` daily,
+  or monthly at 1, 3 and 6 months). Then Ratio Attribution (the ratio's trailing 1-year move: the multiple's part and
+  the FY2 estimates') and Premium vs Growth (A's premium to B on `P/FFO FY2`, the growth gap on `FY2 FFO Growth`, the
+  universe's metrics), for two workbook names; `every` adds their history. What followed in the pair's own past, not
+  a forecast.
   - Tests: `page-runs` (the real engine) and `mcp.test.ts`.
 - **`run_screen`** (2026-12-25) is a read: a try (`server/alerts/tryRun.ts`) runs one adapter in the Nightly
   Screens' own worker and stores nothing: no run row, no hit, no "seen" key, no Inbox card, so a nightly run's

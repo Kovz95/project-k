@@ -301,6 +301,17 @@ the two; Similar Setups and the Setups Screener, one search on two pages, in one
    price or returns over the page's windows and lags. Its run moved out of the panel into `lib/driverScanRun.ts`, its
    defaults into the pure `lib/driverScanDefaults.ts` (36 scans, 3 refused alike, 75 rows and 78 progress calls: the
    same). Not in either: the charts, the CSV, the scope picker's nations and exchanges.
+14. **Pairs › Compare** (runs `pair_detail` and `pair_signals`, built 2026-12-26). A leg is a ticker or a list (its
+   `BASKET:<id>` leg), on one metric or one name on two; a leg off the workbook compares close, as the page does.
+   `research-pair-detail` is the stats strip, rolling beta and R², the OLS residual, % Residence, the OLS fit of the
+   returns and the Return Distribution tile, on daily, weekly or monthly bars with the page's windows.
+   `research-pair-signals` is the Signal Analyzer (each signal now, the best one, a signal's buckets with the active one
+   marked, its daily or month-end analogs) and the two valuation lenses (Ratio Attribution, Premium vs Growth on the
+   universe's metrics). The page's load, statistics, residence, fit, signals and lenses moved as they stood into
+   `client/src/lib/pairsDetail.ts`, its settings into the pure `lib/pairsDefaults.ts`, and the Return Distribution's
+   statistics out of `components/valuation/DistributionViews.tsx` into `lib/distStats.ts` (which it re-exports). Run
+   against the old blocks on 81 loads (9 refused alike), 72 stat reads, 288 distributions, 8 signal analyses and 7 lens
+   pairs: the same each time. Not in either: the charts, quick pairs, templates, Open in Charts.
 
 ### C. Read what is still unread
 
@@ -357,7 +368,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 237: 94 covered, 68 partly, 61 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 237: 96 covered, 68 partly, 59 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
 | Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
 | Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
@@ -483,8 +494,8 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |---|---|---|
 | **Pairs** `/pairs` | One pair on any metric: the ratio's history and statistics | ✅ `metric_pair`, `formula_series` |
 |  | The pair as the alert engine reads it, with any indicator | ✅ `pair_readings`, `condition_history` |
-|  | Rolling beta and R², the OLS residual, return distribution | ☐ B6 |
-|  | Predictive signals and ratio attribution | ☐ B6 |
+|  | Rolling beta and R², the OLS residual, % residence, return distribution | ✅ `run_page`, `page_runs` |
+|  | Predictive signals, ratio attribution, premium vs growth | ✅ `run_page`, `page_runs` |
 |  | Quick pairs, templates, Open in Charts | view only |
 | **Pair Screener** `/pair-screener` | Every pair of a group: stretch, correlation, cointegration, half-life | ✅ `pairs_screen` |
 |  | Save a pair screen preset | ☐ A2 |

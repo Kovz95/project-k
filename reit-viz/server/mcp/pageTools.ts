@@ -24,6 +24,7 @@ import { PD_DEFAULTS as PD, PD_BANDS, PD_COMPARE_MODES, PD_LEVELS, PD_AGGREGATIO
 import { ATTR_DEFAULTS as ATTR, ATTR_FREQS, ATTR_SORT_KEYS, BASIS_FAMILIES, BASIS_PERIODS, WINDOW_OPTIONS as ATTR_WINDOWS } from "@/lib/attributionDefaults";
 import { BANDS as BB_BANDS, BB_PEER_LEVELS, BB_PERIODS, BEAR_WIDENS, DEFAULT_UI as BB, HORIZONS as BB_HORIZONS, LOOKBACKS as BB_LOOKBACKS, SHOCKS } from "@/lib/bullBearDefaults";
 import { DRIVER_DEFAULTS, DRIVER_MIN_OBS_FLOOR, DRIVER_TARGET_MODES } from "@/lib/driverScanDefaults";
+import { PAIRS_DEFAULTS, PAIRS_WINDOW_MIN, PAIRS_Z_MAX, RETURN_DIST_BINS, RETURN_DIST_DEFAULTS, RETURN_DIST_WINDOWS } from "@/lib/pairsDefaults";
 import { DEFAULT_REGRESSION as REG, REG_LAGS, REG_SIDES, REG_TRIMS, REG_WINDOWS, REG_YEARS } from "@/lib/regressionDefaults";
 import { tryKit, type Kit } from "./siteTools";
 import type { Ctx } from "./tools";
@@ -137,6 +138,27 @@ const CONDITION = z.object({
 }).strict();
 
 /** Every run, in the order page_runs lists them. Exported for the tests. */
+/** Pairs › Compare's legs: a ticker or a list on each side (a list's leg is its series for the leg's metric), and the
+ *  metric each is read on (a leg off the workbook compares close). Both Pairs runs take them. */
+const PAIR_LEGS = {
+  a: z.string().min(1).max(40).optional().describe(`leg A's ticker (default ${PAIRS_DEFAULTS.tickerA})`),
+  b: z.string().min(1).max(40).optional().describe(`leg B's ticker (default ${PAIRS_DEFAULTS.tickerB})`),
+  list_a: z.string().min(1).max(120).optional().describe("leg A: a saved list or auto basket (name or id)"),
+  list_b: z.string().min(1).max(120).optional().describe("leg B: a saved list or auto basket (name or id)"),
+  metric: z.string().min(1).max(120).default(PAIRS_DEFAULTS.metricA).describe("close or a workbook metric"),
+  metric_b: z.string().min(1).max(120).optional().describe("leg B on another series (default: metric)"),
+  every: z.enum(["none", "week", "month"]).default("none").describe("adds the history, one value a period"),
+  years: z.number().min(0.25).max(30).optional().describe("the history's span (default all)"),
+};
+const pairLegSpec = (a: { a?: string; b?: string; list_a?: string; list_b?: string; metric: string; metric_b?: string; every: string; years?: number }) => {
+  if (a.a && a.list_a) throw new Error("leg A: a ticker or a list, one of the two");
+  if (a.b && a.list_b) throw new Error("leg B: a ticker or a list, one of the two");
+  return {
+    ...(a.list_a ? { listA: a.list_a } : a.a ? { a: a.a } : {}), ...(a.list_b ? { listB: a.list_b } : a.b ? { b: a.b } : {}),
+    metricA: a.metric, ...(a.metric_b ? { metricB: a.metric_b } : {}), every: a.every, ...(a.years != null ? { years: a.years } : {}),
+  };
+};
+
 export const PAGE_TOOLS: PageTool[] = [
   page({
     run: "pair_rank", page: "Pair Rank", at: "/pair-rank",
@@ -913,6 +935,59 @@ export const PAGE_TOOLS: PageTool[] = [
         targetMode: a.target, includeMacro: a.include_macro, includeBaskets: a.include_lists, minObs: a.min_obs, top: a.top,
       };
       const t = await tryRun("research-driver-scan", spec, fresh, ctx);
+      if (t.status === "running") return running(t);
+      return { ...(t.data as Row), data_to: t.dataDate };
+    },
+  }),
+  page({
+    run: "pair_detail", page: "Pairs", at: "/pairs",
+    does: "one pair's stats strip, rolling beta and R², OLS residual, % residence and return distribution",
+    about: [
+      "Pairs › Compare by its own code on one pair (two tickers, a ticker and a list, or one name on two series): the stats strip now (ratio,",
+      "log ratio, its z over z_window bars, the spread z on a beta_lookback-bar beta, the OLS residual z over ols_resid_window bars, correlation,",
+      "rolling beta and R², percentile rank, the beta-adjusted spread rolling and in sample), the ratio's mean, σ, low and high, the",
+      "cointegration test, % Residence (the share of its history in each z and percentile band, its tails' runs), the OLS fit of A's returns on",
+      "B's, and the Return Distribution tile (the ratio's log returns over a lookback: histogram and tail statistics). stats_on recomputes it on",
+      "weekly or monthly bars, every window counting those bars. A stale pair has no readings now (data_ends).",
+    ].join(" "),
+    settings: {
+      ...PAIR_LEGS,
+      z_window: z.number().int().min(PAIRS_WINDOW_MIN.zWindow).max(PAIRS_Z_MAX).default(PAIRS_DEFAULTS.zWindow),
+      beta_lookback: z.number().int().min(PAIRS_WINDOW_MIN.betaLookback).max(5000).default(PAIRS_DEFAULTS.betaLookback),
+      spread_z_window: z.number().int().min(PAIRS_WINDOW_MIN.spreadZWindow).max(5000).default(PAIRS_DEFAULTS.spreadZWindow),
+      ols_resid_window: z.number().int().min(PAIRS_WINDOW_MIN.olsResidWindow).max(5000).default(PAIRS_DEFAULTS.olsResidWindow),
+      stats_on: z.enum(["daily", "weekly", "monthly"]).default(PAIRS_DEFAULTS.statsFreq).describe("the bars the statistics run on"),
+      dist_window: z.enum(RETURN_DIST_WINDOWS.map((w) => w.key) as [string, ...string[]]).default(RETURN_DIST_DEFAULTS.win).describe("the Return Distribution's lookback"),
+      dist_bins: z.number().int().min(RETURN_DIST_BINS.min).max(RETURN_DIST_BINS.max).default(RETURN_DIST_DEFAULTS.bins),
+      dist_bars: z.enum(["daily", "weekly", "monthly"]).optional().describe("the Return Distribution's bars (default stats_on)"),
+    },
+    async go(a, { tryRun, ctx, fresh }) {
+      const spec = {
+        ...pairLegSpec(a), zWindow: a.z_window, betaLookback: a.beta_lookback, spreadZWindow: a.spread_z_window, olsResidWindow: a.ols_resid_window,
+        statsFreq: a.stats_on, distWindow: a.dist_window, distBins: a.dist_bins, ...(a.dist_bars ? { distBars: a.dist_bars } : {}),
+      };
+      const t = await tryRun("research-pair-detail", spec, fresh, ctx);
+      if (t.status === "running") return running(t);
+      return { ...(t.data as Row), data_to: t.dataDate };
+    },
+  }),
+  page({
+    run: "pair_signals", page: "Pairs", at: "/pairs",
+    does: "one pair's signals now, what followed each bucket of them, and its ratio attribution",
+    about: [
+      "Pairs › Compare's Signal Analyzer and valuation lenses by their own code on one pair's daily rows: each signal now (ratio z, OLS residual z,",
+      "spread z, percentile), the best one now with its direction and expected 20-day move, one signal's buckets (`signal`) with the ratio's",
+      "average move and hit rate 5, 10, 20 and 60 days after, and its closest past analogs (daily, or month-end with 1, 3, 6-month horizons).",
+      "Then Ratio Attribution (the ratio's trailing 1-year move, the multiple's part and the estimates') and Premium vs Growth (A's premium to B",
+      "on the universe's valuation metric and the growth gap). What followed in the pair's own past, not a forecast.",
+    ].join(" "),
+    settings: {
+      ...PAIR_LEGS,
+      signal: z.enum(["raw_z", "ols_z", "spread_z", "pct"]).default("raw_z").describe("whose buckets and analogs to list"),
+      analog_bars: z.enum(["daily", "monthly"]).default("daily"),
+    },
+    async go(a, { tryRun, ctx, fresh }) {
+      const t = await tryRun("research-pair-signals", { ...pairLegSpec(a), signal: a.signal, analogBars: a.analog_bars }, fresh, ctx);
       if (t.status === "running") return running(t);
       return { ...(t.data as Row), data_to: t.dataDate };
     },
