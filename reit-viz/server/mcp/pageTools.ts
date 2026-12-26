@@ -35,12 +35,16 @@ import { LOOKBACK_OPTIONS as RATIO_LOOKBACKS, PAIR_RATIOS_DEFAULTS as PRD, RATIO
 import { SR_HORIZONS, SR_LIMITS as SRL, SR_PANEL_DEFAULTS as SRP } from "@/lib/signalRankDefaults";
 import { FAMILIES as GUIDANCE_FAMILIES } from "@/lib/guidanceDefaults";
 import { BENCHMARKS as DRIVER_BENCHMARKS, DEFAULT_DRIVER_CFG, DRIVER_HORIZONS, DRIVER_MEASURES } from "@/lib/driverChoices";
+import { PATTERN_BOUNDS, PATTERN_LIST, TIMEFRAMES as PATTERN_TIMEFRAMES, defaultPatternSettings } from "@/lib/patternChoices";
 import { CHART_SIMILAR_DEFAULTS, SIGNAL_KEYS as SIMILAR_SIGNAL_KEYS, SIMILAR_EXCLUDE, SIMILAR_TOP_NS } from "@/lib/chartSimilarDefaults";
 // Its columns only: lib/driversRun takes the kernel's types, not the kernel.
 import { DRIVER_COLUMNS } from "@/lib/driversRun";
 import { DEFAULT_REGRESSION as REG, REG_LAGS, REG_SIDES, REG_TRIMS, REG_WINDOWS, REG_YEARS } from "@/lib/regressionDefaults";
 import { tryKit, type Kit } from "./siteTools";
 import type { Ctx } from "./tools";
+
+/** The Patterns panel's settings as it opens (lib/patternChoices). */
+const PATTERN_DEFAULTS = defaultPatternSettings();
 
 type Row = Record<string, any>;
 type TryRun = ReturnType<typeof tryKit>["tryRun"];
@@ -1256,6 +1260,33 @@ export const PAGE_TOOLS: PageTool[] = [
     },
     async go(a, { tryRun, ctx, fresh }) {
       const t = await tryRun("research-chart-similar-setups", Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined)), fresh, ctx);
+      if (t.status === "running") return running(t);
+      return { ...(t.data as Row), data_to: t.dataDate };
+    },
+  }),
+  page({
+    run: "chart_patterns", page: "Charts › Patterns panel", at: "/",
+    does: "the chart patterns a daily chart of a name finds, and the most relevant",
+    about: [
+      "Charts' Patterns panel by its own code, on the name's daily candles: the triangles, wedges, rectangles, head and",
+      "shoulders, double and triple tops and bottoms, cups and flags the detector finds with the panel's `sensitivity`,",
+      "`max_patterns`, `lookback_bars` and `timeframe`, what the chart draws (Main lines only: the two key ones), their",
+      "trigger and target, and the panel's most relevant five. Read with hindsight (the detector reads later bars): what",
+      "the chart shows now, not a signal.",
+    ].join(" "),
+    settings: {
+      ticker: z.string().min(1).max(40).describe("the name on the chart"),
+      timeframe: z.enum(PATTERN_TIMEFRAMES.map((t) => t.key) as [string, ...string[]]).default(PATTERN_DEFAULTS.timeframe).describe("the bars the detector reads: daily, or the daily bars made weekly or monthly; both reads daily, as Charts does"),
+      sensitivity: z.number().int().min(PATTERN_BOUNDS.sensitivity.min).max(PATTERN_BOUNDS.sensitivity.max).default(PATTERN_DEFAULTS.sensitivity).describe("0 strict … 100 loose"),
+      max_patterns: z.number().int().min(PATTERN_BOUNDS.maxPatterns.min).max(PATTERN_BOUNDS.maxPatterns.max).default(PATTERN_DEFAULTS.maxPatterns).describe("0 = no limit"),
+      lookback_bars: z.number().int().min(PATTERN_BOUNDS.lookbackBars.min).max(PATTERN_BOUNDS.lookbackBars.max).multipleOf(PATTERN_BOUNDS.lookbackBars.step).default(PATTERN_DEFAULTS.lookbackBars).describe("0 = all history"),
+      patterns: z.array(z.enum(PATTERN_LIST.map((p) => p.key) as [string, ...string[]])).min(1).max(PATTERN_LIST.length).optional().describe("the patterns looked for; left out, all"),
+      most_relevant: z.boolean().default(PATTERN_DEFAULTS.showMostRelevant),
+      main_lines_only: z.boolean().default(true).describe("Charts' Main lines only (on by default): only the two key patterns drawn"),
+      key_lookback: z.number().int().min(1).max(500).optional().describe("Main lines only's \"Breaks in last\" bars; left out, Charts' default"),
+    },
+    async go(a, { tryRun, ctx, fresh }) {
+      const t = await tryRun("research-chart-patterns", Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined)), fresh, ctx);
       if (t.status === "running") return running(t);
       return { ...(t.data as Row), data_to: t.dataDate };
     },

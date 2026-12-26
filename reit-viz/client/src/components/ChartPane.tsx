@@ -88,7 +88,6 @@ import {
   isOverlaySource, sourceBaseId, overlayDepth, MAX_OVERLAY_DEPTH,
   type PublishedSource,
 } from "@/lib/indicatorLines";
-import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { downsampleSeries, downsampleOhlc, isPriceLine, splitFormingOhlc, splitFormingSeries, splitPaneForming, formingTitle, withLiveBar, type FormingPoint } from "@/lib/chartFrequency";
 import { finishRuleFor } from "@shared/formingPeriod";
 import { useLiveBar } from "@/lib/liveBar";
@@ -109,7 +108,7 @@ import { IchimokuCloudPrimitive, type CloudPoint } from "@/lib/ichimokuCloudPrim
 import { LookbackWindowPrimitive, type LookbackEntry } from "@/lib/lookbackWindowPrimitive";
 import { detectTrendlines, detectTrendlinesAsOf, TrendlinesPanel as TRENDLINE_CFG, type TrendlineResult } from "@/lib/trendlines";
 import { d as detectSRLevels, D as DEFAULT_SR_CFG } from "@/components/SupportResistance";
-import { detectChartPatterns, rankRelevance } from "@/lib/detectChartPatterns";
+import { detectPanePatterns, patternBarsOf } from "@/lib/chartPatternsRun";
 import { KEY_DEFAULTS, selectKeyDiagonals, selectKeyLevels, selectKeyPatterns, lastCross, lineBreak, trendlineValueAt } from "@/lib/keyTechnicals";
 import { getPatternSettings } from "@/lib/patternSettings";
 import ExportMenu from "@/components/ExportMenu";
@@ -3016,75 +3015,10 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     };
   }, [patternsKey]);
 
-  const patternBars = useMemo(() => {
-    if (!Array.isArray(ohlcData) || ohlcData.length === 0) {
-      // Close-only fallback (Correlation / Wall / value-metric panes): the
-      // geometric detector runs on closes with open = high = low = close.
-      const primary =
-        paneSeries.find((s: any) => s?.metric === "close" || s?.metric === "ratio") ??
-        paneSeries.find((s: any) => Array.isArray(s?.data) && s.data.length > 0);
-      return ((Array.isArray(primary?.data) ? primary!.data : []) as any[])
-        .filter((d) => d && typeof d.time === "string" && typeof d.value === "number" && Number.isFinite(d.value))
-        .map((d) => ({ time: d.time as string, open: d.value as number, high: d.value as number, low: d.value as number, close: d.value as number }));
-    }
-    return (ohlcData as any[])
-      .filter((b) => b && typeof b.time === "string")
-      .map((b) => ({ time: b.time as string, open: Number(b.open), high: Number(b.high), low: Number(b.low), close: Number(b.close) }));
-  }, [ohlcData, paneSeries]);
+  const patternBars = useMemo(() => patternBarsOf(ohlcData, paneSeries), [ohlcData, paneSeries]);
 
-  const patternResults = useMemo(() => {
-    const s = getPatternSettings(patternsKey);
-    const empty = { patterns: [] as ReturnType<typeof detectChartPatterns>, relevant: [] as any[], bars: patternBars, detected: 0 };
-    if (!s.enabled) return empty;
-    // Resample to the selected timeframe before detection. The downsampled bars
-    // keep real daily dates (each bucket's last trading day), so pattern lines
-    // drawn by time land correctly on the daily chart.
-    let detectionBars = patternBars;
-    const tf = s.timeframe;
-    if ((tf === "weekly" || tf === "monthly") && patternBars.length > 0) {
-      try {
-        const ds = weeklyDownsample(
-          {
-            dates: patternBars.map((b) => b.time),
-            closes: patternBars.map((b) => b.close),
-            adjCloses: patternBars.map((b) => b.close),
-            highs: patternBars.map((b) => b.high),
-            lows: patternBars.map((b) => b.low),
-            opens: patternBars.map((b) => b.open),
-          },
-          tf,
-        );
-        detectionBars = ds.dates.map((d: string, i: number) => ({
-          time: d, open: ds.opens[i], high: ds.highs[i], low: ds.lows[i], close: ds.closes[i],
-        }));
-      } catch { detectionBars = patternBars; }
-    }
-    if (detectionBars.length < 40) return { ...empty, bars: detectionBars };
-    let patterns: ReturnType<typeof detectChartPatterns> = [];
-    try {
-      patterns = detectChartPatterns(detectionBars, {
-        sensitivity: s.sensitivity, lookbackBars: s.lookbackBars, maxPatterns: s.maxPatterns, perPattern: s.perPattern,
-      });
-    } catch { patterns = []; }
-    const relevant = s.showMostRelevant
-      ? rankRelevance(patterns, detectionBars, s.lookbackBars).slice(0, 5).map((p) => ({
-          id: `${p.key}-${p.endIdx}`,
-          label: p.label,
-          direction: p.direction,
-          relevance: p.relevance ?? 0,
-          components: p.components ?? { confidence: 0, recency: 0, proximity: 0 },
-        }))
-      : [];
-    // Main-lines mode: only the 2 key patterns (recent, best first) are drawn.
-    // `detected` keeps the full count so the panel badge doesn't read
-    // "0 detected" above a most-relevant list of patterns that were found.
-    const detected = patterns.length;
-    if (keyLinesOnly) {
-      patterns = selectKeyPatterns(patterns, detectionBars.map((b) => b.close), { lookbackBars: keyLb }).map((x) => x.pattern);
-    }
-    return { patterns, relevant, bars: detectionBars, detected };
-    // patternNonce forces re-read of localStorage settings.
-  }, [patternBars, patternsKey, patternNonce, keyLinesOnly, keyLb]);
+  // patternNonce forces re-read of localStorage settings (lib/chartPatternsRun).
+  const patternResults = useMemo(() => detectPanePatterns(patternBars, getPatternSettings(patternsKey), { keyLinesOnly, keyLb }), [patternBars, patternsKey, patternNonce, keyLinesOnly, keyLb]);
 
   // ▲/▼ markers where price closed through a drawn line / level / pattern trigger
   // within the recent window (main-lines mode only).

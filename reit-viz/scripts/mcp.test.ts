@@ -3580,6 +3580,36 @@ test("guidance_walk: Event Lab's Guidance walk through a try, the page as it ope
   await c.close();
 });
 
+test("chart_patterns: Charts' Patterns panel through a try, the panel as it opens; its refusals", async () => {
+  const { tokens } = await connect(await login());
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "run_page", arguments: pageArgs("chart_patterns", args) }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 200, data: { ticker: "AAA", detected: 3, drawn: [{ pattern: "double_top" }] } };
+  const out = (await call({ ticker: "AAA" })).data;
+  assert.deepEqual(site.tryPosts[0], {
+    screenId: "research-chart-patterns", fresh: false,
+    spec: { ticker: "AAA", timeframe: "daily", sensitivity: 60, max_patterns: 12, lookback_bars: 0, most_relevant: true, main_lines_only: true },
+  }, "the panel's settings as it opens (lib/patternChoices) and Charts' Main lines only");
+  assert.equal(out.drawn[0].pattern, "double_top");
+  assert.ok(out.data_to);
+  await call({ ticker: "AAA", timeframe: "weekly", sensitivity: 80, max_patterns: 0, lookback_bars: 250, patterns: ["cup_handle", "bull_flag"], most_relevant: false, main_lines_only: false, key_lookback: 40 });
+  assert.deepEqual((site.tryPosts[1] as { spec: unknown }).spec, { ticker: "AAA", timeframe: "weekly", sensitivity: 80, max_patterns: 0, lookback_bars: 250, patterns: ["cup_handle", "bull_flag"], most_relevant: false, main_lines_only: false, key_lookback: 40 }, "every setting given reaches the run");
+  const posts = site.tryPosts.length;
+  assert.match((await call({})).error!, /ticker/);
+  assert.match((await call({ ticker: "AAA", timeframe: "hourly" })).error!, /timeframe/);
+  assert.match((await call({ ticker: "AAA", sensitivity: 101 })).error!, /sensitivity/);
+  assert.match((await call({ ticker: "AAA", lookback_bars: 15 })).error!, /lookback_bars/);
+  assert.match((await call({ ticker: "AAA", patterns: ["luck"] })).error!, /patterns/);
+  assert.match((await call({ ticker: "AAA", key_lookback: 501 })).error!, /key_lookback/);
+  assert.equal(site.tryPosts.length, posts, "nothing refused reaches the worker");
+  await c.close();
+});
+
 test("chart_similar_setups: Charts' Similar Setups panel through a try, the panel as it opens; its refusals", async () => {
   const { tokens } = await connect(await login());
   const c = new Client({ name: "test", version: "1" });
@@ -3732,7 +3762,7 @@ test("page_runs and run_page: one set for the pages outside Research, each run's
     return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
   };
   const list = (await json("page_runs", {})).data;
-  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups", "setups_screen", "sigma_snapshot", "price_action", "rank_matrix", "rank_matrix_pairs", "ranking", "val_rerate", "bull_bear", "attribution", "rv_track_record", "metric_regression", "driver_scan", "pair_detail", "pair_signals", "book_matrix", "basket_performance", "rates_forward", "macro_regime", "signal_rank", "pair_ratios", "guidance_walk", "fundamental_drivers", "chart_similar_setups"]);
+  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups", "setups_screen", "sigma_snapshot", "price_action", "rank_matrix", "rank_matrix_pairs", "ranking", "val_rerate", "bull_bear", "attribution", "rv_track_record", "metric_regression", "driver_scan", "pair_detail", "pair_signals", "book_matrix", "basket_performance", "rates_forward", "macro_regime", "signal_rank", "pair_ratios", "guidance_walk", "fundamental_drivers", "chart_similar_setups", "chart_patterns"]);
   assert.deepEqual(list.runs[0], { run: "pair_rank", page: "Pair Rank", at: "/pair-rank", does: PAGE_TOOLS[0].does });
   // A run's settings: their limits, choices and defaults are the schema's, which holds the page's.
   const pr = (await json("page_runs", { run: "PAIR_RANK" })).data;
@@ -3792,7 +3822,7 @@ test("page_runs and run_page: one set for the pages outside Research, each run's
   const desc = tools.find((t) => t.name === "run_page")!.description!;
   assert.ok(desc.includes(`The runs, by page: ${runsByPage()}.`), "run_page names every run by its page");
   assert.ok(runsByPage().startsWith("Pair Rank (pair_rank, pair_rank_validate, pair_ratios); Correlation (pair_correlation, correlation_matrix, dislocation_scan, metric_regression, driver_scan); "));
-  assert.ok(runsByPage().endsWith("; Valuation Workbench (bull_bear, attribution, rv_track_record); Pairs (pair_detail, pair_signals); Long/Short Book (book_matrix); Basket Performance (basket_performance); Rates Forward (rates_forward); Macro Regime (macro_regime); Universal Hit-Rate (signal_rank); Event Lab (guidance_walk, fundamental_drivers); Charts (chart_similar_setups)"));
+  assert.ok(runsByPage().endsWith("; Valuation Workbench (bull_bear, attribution, rv_track_record); Pairs (pair_detail, pair_signals); Long/Short Book (book_matrix); Basket Performance (basket_performance); Rates Forward (rates_forward); Macro Regime (macro_regime); Universal Hit-Rate (signal_rank); Event Lab (guidance_walk, fundamental_drivers); Charts (chart_similar_setups, chart_patterns)"));
   for (const r of PAGE_TOOLS) assert.ok(new RegExp(`[(, ]${r.run}[,)]`).test(desc), `run_page names ${r.run}`);
   for (const [i, r] of PAGE_TOOLS.entries()) assert.equal(list.runs[i].does, r.does, `page_runs says what ${r.run} answers`);
   await c.close();

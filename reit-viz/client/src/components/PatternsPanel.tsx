@@ -15,6 +15,7 @@ import {
   notifyPatternsSettingsChanged,
   type RelevantPattern,
 } from "@/lib/patternSettings";
+import { PATTERN_BOUNDS, PATTERN_LIST, TIMEFRAMES } from "@/lib/patternChoices";
 
 interface PatternsPanelProps {
   /** Charts tab uses numeric pane ids; the Pairs (Compare) tab keys its
@@ -22,39 +23,7 @@ interface PatternsPanelProps {
   paneId: number | string;
 }
 
-const PATTERN_LIST: { key: string; label: string }[] = [
-  { key: "asc_triangle", label: "Ascending Triangle" },
-  { key: "desc_triangle", label: "Descending Triangle" },
-  { key: "sym_triangle", label: "Symmetrical Triangle" },
-  { key: "rising_wedge", label: "Rising Wedge" },
-  { key: "falling_wedge", label: "Falling Wedge" },
-  { key: "rectangle", label: "Rectangle / Channel" },
-  { key: "head_shoulders", label: "Head & Shoulders" },
-  { key: "inv_head_shoulders", label: "Inverse Head & Shoulders" },
-  { key: "double_top", label: "Double Top" },
-  { key: "double_bottom", label: "Double Bottom" },
-  { key: "triple_top", label: "Triple Top" },
-  { key: "triple_bottom", label: "Triple Bottom" },
-  { key: "cup_handle", label: "Cup & Handle" },
-  { key: "inv_cup_handle", label: "Inverse Cup & Handle" },
-  { key: "bull_flag", label: "Bull Flag" },
-  { key: "bear_flag", label: "Bear Flag" },
-  { key: "bull_pennant", label: "Bull Pennant" },
-  { key: "bear_pennant", label: "Bear Pennant" },
-  // Only keys emitted by lib/detectChartPatterns belong here; rounding
-  // tops/bottoms are not implemented by the engine.
-];
 
-const TIMEFRAMES: {
-  key: "daily" | "weekly" | "monthly" | "both";
-  label: string;
-  desc: string;
-}[] = [
-  { key: "daily", label: "Daily", desc: "Detect on daily bars" },
-  { key: "weekly", label: "Weekly", desc: "Detect on weekly bars (overlaid on chart)" },
-  { key: "monthly", label: "Monthly", desc: "Detect on monthly bars (overlaid on chart)" },
-  { key: "both", label: "Both", desc: "Daily (solid) + Weekly (dashed, thicker)" },
-];
 
 export default function PatternsPanel({ paneId }: PatternsPanelProps) {
   const [settings, update] = usePatternSettings(paneId);
@@ -149,9 +118,9 @@ export default function PatternsPanel({ paneId }: PatternsPanelProps) {
               </span>
             </div>
             <Slider
-              min={0}
-              max={100}
-              step={1}
+              min={PATTERN_BOUNDS.sensitivity.min}
+              max={PATTERN_BOUNDS.sensitivity.max}
+              step={PATTERN_BOUNDS.sensitivity.step}
               value={[settings.sensitivity]}
               onValueChange={(v) => change({ sensitivity: v[0] ?? 60 })}
               data-testid="patterns-sensitivity-slider"
@@ -171,9 +140,9 @@ export default function PatternsPanel({ paneId }: PatternsPanelProps) {
               </span>
             </div>
             <Slider
-              min={0}
-              max={50}
-              step={1}
+              min={PATTERN_BOUNDS.maxPatterns.min}
+              max={PATTERN_BOUNDS.maxPatterns.max}
+              step={PATTERN_BOUNDS.maxPatterns.step}
               value={[settings.maxPatterns]}
               onValueChange={(v) => change({ maxPatterns: v[0] ?? 12 })}
               data-testid="patterns-maxpatterns-slider"
@@ -193,9 +162,9 @@ export default function PatternsPanel({ paneId }: PatternsPanelProps) {
               </span>
             </div>
             <Slider
-              min={0}
-              max={1000}
-              step={10}
+              min={PATTERN_BOUNDS.lookbackBars.min}
+              max={PATTERN_BOUNDS.lookbackBars.max}
+              step={PATTERN_BOUNDS.lookbackBars.step}
               value={[settings.lookbackBars]}
               onValueChange={(v) => change({ lookbackBars: v[0] ?? 0 })}
               data-testid="patterns-lookback-slider"

@@ -5,11 +5,8 @@ import { allMetricsAvailable, isMetricUnavailable } from "@/lib/metricCategories
 import { DATA_MODE_LABEL } from "@/lib/dataMode";
 import { BOOT_DATA_MODE } from "@/lib/dataModeBoot";
 import { getTickers, getOhlcData, getMetricSeries, getPairsData } from "@/lib/dataService";
-import { fetchChartBars } from "@/lib/chartBars";
+import { chartOhlc } from "@/lib/chartOhlc";
 
-/** A name's candles on Charts: its own bars over its whole history from the store (lib/chartBars.ts), else the
- *  workbook axis's (a held workbook name, or no answer). */
-const chartOhlc = async (tk: string, slim?: boolean) => (await fetchChartBars(tk)) ?? getOhlcData(tk, slim ? { slim: true } : undefined);
 import type { PairsData } from "@/lib/dataService";
 import { emptyClassFilters, applyClassFilters, type ClassFilters } from "@/components/ClassificationFilters";
 import { CLASSIFICATION_KEYS } from "@/lib/classificationKeys";

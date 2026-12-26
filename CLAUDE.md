@@ -707,7 +707,8 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   (Pair Rank's Ratios: `lib/pairRatiosRun.ts`, the pure `lib/pairRatiosDefaults.ts`), `guidance_walk` (Event Lab's
   Guidance walk: `lib/guidanceWalkRun.ts`, the pure `lib/guidanceDefaults.ts`), `fundamental_drivers` (Event Lab's
   Fundamental drivers: `lib/driversRun.ts`, the pure `lib/driverChoices.ts`), `chart_similar_setups` (Charts' Similar
-  Setups panel: `lib/chartSimilarSetups.ts`, the pure `lib/chartSimilarDefaults.ts`). `run_page`'s description names its runs by page (`runsByPage`) and stays under
+  Setups panel: `lib/chartSimilarSetups.ts`, the pure `lib/chartSimilarDefaults.ts`), `chart_patterns` (Charts' Patterns
+  panel: `lib/chartPatternsRun.ts`, `lib/chartOhlc.ts`, the pure `lib/patternChoices.ts`). `run_page`'s description names its runs by page (`runsByPage`) and stays under
   1,200 characters; page_runs says what each answers. A
   server thread running the client's code never posts a server pref's local copy back (`__vizServerThread`, set by
   `browserStandIns.ts`): `loadServerPref`'s one-time migration would save a deleted value again. Each page
