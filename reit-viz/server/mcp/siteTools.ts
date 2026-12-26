@@ -7,7 +7,9 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { isAutoListId, normalizePair, type ListPair } from "@shared/lists";
 import { monthNumber, weekNumber } from "@shared/periodBars";
-import { verdictHorizon } from "@shared/signalStats";
+import { MAIN_HORIZONS, verdictHorizon } from "@shared/signalStats";
+import { cellValue, DASHBOARD_EDGE_DAYS, MIN_STOCK_FIRES, NAME_BREAKDOWN_MIN, STOCK_SORTS, breakdownEnough, statAt, stockRowsView, stockSortDesc, thinStocks } from "@/stock-alerts/viz/signals/signalViews";
+import type { BreakdownRow, DashboardSignals, LastSignal, StockRow } from "../stockAlerts/vizActions/signal-actions";
 import { computePeerDelta } from "@/lib/computePeerDelta";
 import { normalizeBlob } from "@/lib/rankingsModel";
 import { normalizeRunsBlob } from "@/lib/vsModels";
@@ -391,7 +393,8 @@ export function siteReadTools(k: Kit): void {
     title: "Signal Performance",
     description: [
       "How each alert signal has done since it fired, as the site's Signal Performance page scores it: a signal is a timeframe, a test and one side (1D RSI(14) under 30). Each row has how often it fired, on how many names, its verdict (working, backwards, none, early, watch) and the record the verdict rests on.",
-      "Returns and edges are fractions (0.01 = 1%); an edge is the return beyond the stock's country and sector group and its usual lead over it. `record`: live (real alerts) or replay (today's signals over past prices). `signal` (an id or label from the table) answers one signal's record by horizon and year with its newest fires.",
+      "Returns and edges are fractions (0.01 = 1%); an edge is the return beyond the stock's country and sector group and its usual lead over it. `record`: live (real alerts) or replay (today's signals over past prices). `signal` (an id or label from the table) answers one signal's record by horizon and year, the names it worked on and its newest fires.",
+      "`view`: by_stock (the By stock tab: each name's record over the signals in view), today (the Dashboard's signals: fired today and this week, the newest fires; `time_zone`, else the site's), last (each name's newest signal; `symbols`).",
       "The verdict rule is the site's own and fixed: don't re-judge it from a filtered window.",
     ].join(" "),
     inputSchema: {
@@ -401,11 +404,77 @@ export function siteReadTools(k: Kit): void {
       window_days: z.number().int().min(1).max(10000).optional().describe("Calendar days back. Left out: everything."),
       names: z.string().max(80).default("all").describe("all, stocks, pairs, or a property type (a sub-industry)."),
       top: z.number().int().min(1).max(500).default(100),
+      view: z.enum(["signals", "by_stock", "today", "last"]).default("signals"),
+      horizon: z.union(MAIN_HORIZONS.map((n) => z.literal(n)) as unknown as [z.ZodLiteral<number>, z.ZodLiteral<number>, ...z.ZodLiteral<number>[]]).default(10).describe("by_stock: trading days after each fire"),
+      include_thin: z.boolean().default(false).describe(`by_stock: also names with under ${MIN_STOCK_FIRES} fires`),
+      sort_by: z.enum(Object.keys(STOCK_SORTS) as [string, ...string[]]).default("edge"),
+      sort_dir: z.enum(["asc", "desc"]).optional(),
+      find: z.string().max(80).optional().describe("by_stock: names whose ticker, name or property type holds this"),
+      symbols: z.array(z.string().min(1).max(40)).min(1).max(200).optional().describe("last: the names (a pair as A/B); left out, the newest"),
+      time_zone: z.string().max(60).optional(),
     },
     annotations: { ...READ_ONLY, title: "Signal Performance" },
-  }, (async (a: { signal?: string; timeframe: string; record: "live" | "replay"; window_days?: number; names: string; top: number }, ctx: Ctx) => {
+  }, (async (a: {
+    signal?: string; timeframe: string; record: "live" | "replay"; window_days?: number; names: string; top: number; view: "signals" | "by_stock" | "today" | "last";
+    horizon: number; include_thin: boolean; sort_by: string; sort_dir?: "asc" | "desc"; find?: string; symbols?: string[]; time_zone?: string;
+  }, ctx: Ctx) => {
     const query = { source: a.record, windowDays: a.window_days ?? null, names: a.names, timeframe: a.timeframe };
     const stat = (h: Record<string, any> | null | undefined) => (h ? { days: h.days, fires: h.nEdge, edge: round(h.edge, 4), ret: round(h.ret, 4), beat: round(h.beat, 3), t: round(h.t, 3), weeks: h.weeks } : null);
+    if (a.signal && a.view !== "signals") throw new Error("`signal` reads one signal's record: leave `view` out (or signals)");
+    if (a.view === "by_stock") {
+      // Signal Performance › By stock (StocksPanel), by its own rules (signalViews).
+      const data = await sa<StockRow[]>(api, "signal-actions", "getSignalStocks", [query, a.horizon], ctx);
+      const rows = stockRowsView(data, { by: a.sort_by, desc: a.sort_dir ? a.sort_dir === "desc" : stockSortDesc(a.sort_by) }, a.find ?? "", a.include_thin);
+      return {
+        view: "by_stock", record: a.record, timeframe: a.timeframe, window_days: a.window_days ?? null, names: a.names, horizon_days: a.horizon,
+        names_fired: data.length, ...(a.include_thin ? {} : { left_out: `${thinStocks(data)} with under ${MIN_STOCK_FIRES} fires` }), shown: Math.min(a.top, rows.length),
+        rows: rows.slice(0, a.top).map((r) => ({
+          name: r.symbol, ...(r.name ? { company: r.name } : {}), type: r.type, fired: r.fired, judged: stat(r.stats),
+          most_fired: r.bySignal.slice(0, 5).map((x) => ({ signal: x.label, fires: x.n, edge: round(x.edge, 4) })),
+        })),
+      };
+    }
+    if (a.view === "today") {
+      // The Dashboard's signal parts (useDashboardSignals): its table, and its Recent triggers. "Today" is the day in
+      // the zone the site was set to (shared/timeZonePref), as the Dashboard reads it in the zone picked there.
+      const saved = a.time_zone?.trim() ? null : (await api.get(`/api/prefs/${encodeURIComponent(ZONE_PREF)}`)).body?.value;
+      const zone = a.time_zone?.trim() || (typeof saved === "string" && saved && saved !== "auto" ? saved : "UTC");
+      const dash = await sa<DashboardSignals>(api, "signal-actions", "getDashboardSignals", [zone], ctx);
+      const at = (ms: number | null) => (ms ? new Date(ms).toISOString() : null);
+      return {
+        view: "today", time_zone: zone, today: dayIn(zone), prices_to: dash.pricesTo, headline: dash.headline,
+        signals: dash.rows.map((r) => ({
+          id: r.id, label: r.label, timeframe: r.timeframe, read: r.read, verdict: r.verdict, verdict_from: r.from,
+          ...Object.fromEntries(DASHBOARD_EDGE_DAYS.map((n) => { const h = statAt(r, n); return [`edge_${n}d`, h ? round(cellValue(h), 4) : null]; })),
+          fired_today: r.today, fired_7d: r.week, last_fired: r.lastDay, ...(r.retired ? { retired: true } : {}),
+        })),
+        recent: dash.recent.map((t) => ({
+          name: t.symbol, ...(t.name ? { company: t.name } : {}), signal: t.signalLabel, on: t.day, at: at(t.firedAtMs), read: t.reading,
+          ret_5d: round(t.ret5, 4), ret_20d: round(t.ret20, 4), ret_since: round(t.since, 4), beyond_group_5d: round(t.excess5, 4), beyond_group_20d: round(t.excess20, 4),
+        })),
+      };
+    }
+    if (a.view === "last") {
+      // What fired last on each name (lastSignals), as Direction Ranks shows beside a direction.
+      const all = await sa<Record<string, LastSignal>>(api, "signal-actions", "getLastSignals", [], ctx);
+      const one = (name: string, s: LastSignal) => ({ name, signal: s.label, id: s.id, read: s.read, at: new Date(s.atMs).toISOString() });
+      if (!a.symbols?.length) {
+        const rows = Object.entries(all).sort((x, y) => y[1].atMs - x[1].atMs || x[0].localeCompare(y[0]));
+        return { view: "last", names_fired: rows.length, shown: Math.min(a.top, rows.length), rows: rows.slice(0, a.top).map(([k, s]) => one(k, s)) };
+      }
+      // A name as the alert database spells it, else the site's ticker turned into that spelling (a pair leg by leg).
+      const held = new Map(Object.keys(all).map((k) => [k.toUpperCase(), k]));
+      const asked = a.symbols.map((x) => x.trim());
+      const legs = [...new Set(asked.flatMap((x) => (held.has(x.toUpperCase()) ? [] : x.split("/").map((l) => upper(l)))))];
+      const { symbol } = legs.length ? await alertSymbols(api, legs, ctx) : { symbol: new Map<string, string>() };
+      const rows: ReturnType<typeof one>[] = [], none: string[] = [];
+      for (const x of asked) {
+        const k = held.get(x.toUpperCase()) ?? held.get(x.split("/").map((l) => symbol.get(upper(l)) ?? upper(l)).join("/").toUpperCase());
+        if (k) rows.push({ ...one(k, all[k]), ...(k.toUpperCase() !== x.toUpperCase() ? { asked: x } : {}) });
+        else none.push(x);
+      }
+      return { view: "last", rows, ...(none.length ? { no_signal: none } : {}) };
+    }
     const table = await sa<{ rows: Record<string, any>[]; headline: { text: string; detail: string }; firstDay: unknown; pricesTo: string; replayReady: boolean; total: Record<string, any> }>(api, "signal-actions", "getSignalTable", [query], ctx);
     const row = (r: Record<string, any>) => ({
       id: r.id, label: r.label, timeframe: r.timeframe, read: r.read, verdict: r.verdict, verdict_from: r.from, judged: stat(r.judged),
@@ -425,6 +494,11 @@ export function siteReadTools(k: Kit): void {
     return {
       ...frame, signal: row(hit), horizon_days: horizon, live: (detail.live ?? []).map(stat), replay: (detail.replay ?? []).map(stat),
       by_year: (detail.byYear ?? []).slice(0, 30), by_type: (detail.byType ?? []).slice(0, 30),
+      // The names behind it: the detail's Name breakdown, best first, from the fires it shows a name from.
+      by_name: ((rows: BreakdownRow[]) => {
+        const enough = breakdownEnough(rows, NAME_BREAKDOWN_MIN);
+        return { names: rows.length, left_out: `${rows.length - enough.length} with under ${NAME_BREAKDOWN_MIN} fires`, rows: enough.slice(0, a.top).map((r) => ({ name: r.label, judged: stat(r.stats) })) };
+      })((detail.byStock ?? []) as BreakdownRow[]),
       fires: detail.totalTriggers ?? (detail.triggers ?? []).length,
       newest_fires: ((detail.triggers ?? []) as Record<string, any>[]).slice(0, 25).map((t) => ({ name: t.symbol, on: t.day, read: t.reading, ret_5d: round(t.ret5, 4), ret_20d: round(t.ret20, 4) })),
     };

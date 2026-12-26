@@ -439,6 +439,12 @@ Under way (2026-12-26), in the session that built B6, so the other one can leave
 tool that already reads beside it (live quotes on `price_bars`, the names behind a signal on `signal_performance`,
 In-App Channels' rules on `alert_inbox`, the queue on `alert_monitoring`, the Price Database's counts on
 `data_health`), so the tool count stays where it is (B2). One pull request a page.
+1. **Signal Performance and the Dashboard's signals** (2026-12-26): `signal_performance` takes `view`: `by_stock`
+   (the By stock tab), `today` (the Dashboard's signal table and Recent triggers) and `last` (each name's newest
+   signal), and a signal's detail adds the names behind it (`by_name`, its Name breakdown). The pages' rules (By
+   stock's 5-fire floor and sorts, the breakdown's floor, a cell's value, the Dashboard's horizons) moved as they
+   stood into `stock-alerts/viz/signals/signalViews.ts`. Run against the old pages' code on 400 random sets
+   (56,000 By stock views, 445,172 rows; 1,200 breakdowns; 23,158 cells): the same.
 
 ## 5. Rules that stay
 
@@ -489,9 +495,9 @@ view only: a way of looking that an answer in words replaces.
 | What | Count |
 |---|---|
 | Things a person does on viz's pages | 239: 119 covered, 53 partly, 53 to build, 3 off, 11 need none |
-| Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
+| Things a person does in the alert section | 49: 30 covered, 0 partly, 10 to build, 9 off, 0 need none |
 | Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
-| Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
+| Alert section actions | 133: 60 covered, 0 partly, 24 to build, 47 off, 2 need none |
 
 Steps: **A1** a chart, a view, a wall or a workspace saved to open; **A2** presets that hold a page's own state
 (Stock Screener, Scanner, MTF setup, saved scans); **A3** a nightly screen saved from any Research page; **A4** the
@@ -808,7 +814,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | Page | What a person does there | Through the connector |
 |---|---|---|
 | **Dashboard** `/stock-alerts` | Which alerts fired, when and how often | ✅ `alert_history`, `list_alerts` |
-|  | Today's signals on the dashboard | ☐ C |
+|  | Today's signals on the dashboard | ✅ `signal_performance` |
 | **Alerts** `/stock-alerts/alerts` `/stock-alerts/alerts/:id/edit` `/stock-alerts/alerts/history` `/stock-alerts/alerts/health` | Find alerts by name, list, condition or state | ✅ `list_alerts` |
 |  | Change, pause, resume or delete alerts | ✅ `edit_alert`, `pause_alerts`, `delete_alerts` |
 |  | Pause every alert a filter matches in one press | ☐ A4 |
@@ -823,7 +829,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Clear the audit data | ✕ off: deletes the record |
 | **Signal Performance** `/stock-alerts/alerts/performance` | Each signal's record and verdict | ✅ `signal_performance` |
 |  | Which way a signal is read | ✅ `set_signal_read` |
-|  | The names behind a signal; each name's last signals | ☐ C |
+|  | The names behind a signal; each name's last signals | ✅ `signal_performance` |
 | **Delete Alerts** `/stock-alerts/alerts/delete` | Delete alerts by id, never unless asked | ✅ `delete_alerts` |
 | **Lists** `/stock-alerts/lists` `/stock-alerts/portfolios` | Every saved list and the Book's three, with their alert symbols | ✅ `saved_lists` |
 |  | Change members and pairs; make or delete a list | ✅ `edit_list`, `save_list`, `delete_list` |
@@ -891,11 +897,11 @@ Actions:
   `inbox-actions.deleteInboxChannel`, `inbox-actions.reorderInboxChannels`, `inbox-actions.setChannelRules`,
   `inbox-actions.setInboxRoute`, `inbox-actions.updateInboxChannel`,
   `scanner-template-actions.deleteScannerTemplate`
-- **C** (13): `inbox-actions.getInboxTimeframeCounts`, `inbox-actions.getRouteMatrix`,
+- **C** (10): `inbox-actions.getInboxTimeframeCounts`, `inbox-actions.getRouteMatrix`,
   `inbox-actions.listChannelRules`, `inbox-actions.listInboxChannels`, `inbox-actions.previewInboxRouting`,
   `price-database-actions.getDatabaseStats`, `scanner-actions.getResponseAnalogs`,
-  `scheduler-actions.listQueueTasks`, `signal-actions.getDashboardSignals`, `signal-actions.getLastSignals`,
-  `signal-actions.getSignalStocks`, `valuation-actions.getValuationKeys`, `valuation-actions.getWorkbookValuations`
+  `scheduler-actions.listQueueTasks`, `valuation-actions.getValuationKeys`,
+  `valuation-actions.getWorkbookValuations`
 
 Off, by reason: Discord: a secret, or a way to message people (34); a way to break the data (26); data upkeep, run
 on its schedule or from Data Management (5); a phone's own sign-up for notifications (5); starts or stops the alert

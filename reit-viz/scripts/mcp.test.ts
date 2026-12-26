@@ -845,7 +845,9 @@ function mountSite(app: express.Express) {
       }),
       "signal-actions.getSignalDetail": () => ({
         signal: { ...signal, verdict: "early", from: "replay", judged: stat(10) }, horizon: args[2], path: [], spread: [], live: [stat(10)], replay: [stat(10), stat(20)], byTrend: [],
-        byYear: [{ label: "2026", n: 12, edge: 0.003 }], byType: [], byStock: [], totalTriggers: 12,
+        byYear: [{ label: "2026", n: 12, edge: 0.003 }], byType: [], totalTriggers: 12,
+        // The Name breakdown, best first: CCC counts from its fires with a price (nothing compared), BBB has too few.
+        byStock: [{ key: "AAA.X", label: "AAA.X", stats: { ...stat(10), nEdge: 8 } }, { key: "CCC", label: "CCC", stats: { ...stat(10), nEdge: 0, n: 6, edge: null } }, { key: "BBB", label: "BBB", stats: { ...stat(10), nEdge: 3, n: 4 } }],
         triggers: [{ signal: signal.id, signalLabel: signal.label, symbol: "AAA.X", name: "Alpha Realty", day: "2026-12-22", firedAtMs: 1, reading: "RSI(14)=28.4", alertId: "a1", read: "up", ret5: 0.0123456789, ret20: null, since: 0.02 }],
       }),
       "breadth-actions.getBreadth": () => ({
@@ -859,6 +861,26 @@ function mountSite(app: express.Express) {
       "inbox-actions.starInboxNotification": () => (args[0] === 404 ? { ok: false, error: "notification not found" } : { ok: true }),
       "inbox-actions.markInboxRead": () => ({ ok: true }),
       "signal-actions.setSignalRead": () => undefined,
+      "signal-actions.getSignalStocks": () => {
+        const row = (symbol: string, name: string, type: string, nEdge: number, edge: number | null) => ({
+          symbol, name, type, fired: nEdge + 1, stats: { ...stat(args[1]), nEdge, edge }, bySignal: [{ label: signal.label, n: nEdge, edge }, { label: "1W MACD cross up", n: 1, edge: null }],
+        });
+        return [row("BBB", "Beta", "Office", 3, 0.05), row("AAA.X", "Alpha Realty", "Office", 8, 0.0212345), row("CCC", "", "Retail", 6, null), row("DDD", "Delta", "Retail", 12, -0.01)];
+      },
+      "signal-actions.getDashboardSignals": () => {
+        if (a === "Mars/Base") throw new Error("Unknown time zone Mars/Base");
+        const at = Date.parse("2026-12-24T15:00:00Z");
+        return {
+          rows: [{ ...signal, verdict: "early", from: "replay", judged: stat(10), today: 2, week: 5, lastMs: at, lastDay: "2026-12-24", stats: [stat(1), stat(5), stat(10), { ...stat(20), nEdge: 0 }], statsFrom: "replay" }],
+          activity: [], activitySignals: [], sides: {}, headline: { text: "1 signal", detail: "too early to judge" }, pricesTo: "2026-12-23", computedAtMs: 1,
+          recent: [{ signal: signal.id, signalLabel: signal.label, symbol: "AAA.X", name: "Alpha Realty", day: "2026-12-24", firedAtMs: at, reading: "RSI(14)=28.4", alertId: "a1", ret5: null, ret20: null, since: 0.0123456, excess5: null, excess20: null, excessSince: 0.002, read: "up" }],
+        };
+      },
+      "signal-actions.getLastSignals": () => ({
+        "AAA.X": { id: signal.id, label: signal.label, read: "up", atMs: Date.parse("2026-12-24T15:00:00Z") },
+        "AAA.X/BBB": { id: "weekly|macd", label: "1W MACD cross up", read: "down", atMs: Date.parse("2026-12-19T21:00:00Z") },
+        CCC: { id: signal.id, label: signal.label, read: "up", atMs: Date.parse("2026-12-24T15:00:00Z") },
+      }),
       "direction-actions.followDirectionRanks": () => ({ key: a, label: args[1] || "Names with alerts", data: null, record: null, last: null, running: true, queued: false, behind: true, nextAt: null }),
       "condition-history-actions.getConditionHistory": () => {
         if (a.ticker === "CCC") throw new Error("CCC: only 12 bars");
@@ -1409,6 +1431,64 @@ test("signal_performance: the page's table and one signal's record, verdicts as 
   assert.deepEqual([one.signal.verdict, one.horizon_days, one.fires, one.replay.length], ["early", 10, 12, 2]);
   assert.deepEqual(one.newest_fires, [{ name: "AAA.X", on: "2026-12-22", read: "RSI(14)=28.4", ret_5d: 0.01235, ret_20d: null }]);
   assert.match((await call("signal_performance", { signal: "nope" })).error!, /no signal "nope" in this view/);
+  assert.ok(!saCalls.some((c) => c.key.endsWith("setSignalRead")), "nothing here changes how a signal is read");
+});
+
+test("signal_performance's views: By stock by the page's rules, the Dashboard's signals, each name's last signal, the names behind a signal", async () => {
+  saCalls.length = 0;
+  const sent = (k: string) => saCalls.filter((c) => c.key === `signal-actions.${k}`);
+  // By stock: the thin out, the best edge first, no edge last (StocksPanel's rules, signalViews).
+  const bs = (await call("signal_performance", { view: "by_stock", record: "replay", horizon: 20 })).data;
+  assert.deepEqual(sent("getSignalStocks")[0].args, [{ source: "replay", windowDays: null, names: "all", timeframe: "all" }, 20]);
+  assert.equal(sent("getSignalTable").length, 0, "By stock reads only its own action");
+  assert.deepEqual([bs.view, bs.horizon_days, bs.names_fired, bs.left_out, bs.shown], ["by_stock", 20, 4, "1 with under 5 fires", 3]);
+  assert.deepEqual(bs.rows.map((r: any) => r.name), ["AAA.X", "DDD", "CCC"]);
+  assert.deepEqual(bs.rows[0], {
+    name: "AAA.X", company: "Alpha Realty", type: "Office", fired: 9, judged: { days: 20, fires: 8, edge: 0.02123, ret: 0.01235, beat: 0.551, t: 1.23, weeks: 30 },
+    most_fired: [{ signal: "1D RSI(14) under 30", fires: 8, edge: 0.02123 }, { signal: "1W MACD cross up", fires: 1, edge: null }],
+  });
+  assert.ok(!("company" in bs.rows[2]), "a name without a company name says none");
+  const thin = (await call("signal_performance", { view: "by_stock", include_thin: true })).data;
+  assert.deepEqual([thin.rows.map((r: any) => r.name), "left_out" in thin, sent("getSignalStocks")[1].args[1]], [["BBB", "AAA.X", "DDD", "CCC"], false, 10]);
+  assert.deepEqual((await call("signal_performance", { view: "by_stock", sort_by: "symbol" })).data.rows.map((r: any) => r.name), ["AAA.X", "CCC", "DDD"], "the name sorts up first, as the page's");
+  assert.deepEqual((await call("signal_performance", { view: "by_stock", sort_by: "fired", sort_dir: "asc", find: "retail" })).data.rows.map((r: any) => r.name), ["CCC", "DDD"]);
+  assert.match((await call("signal_performance", { view: "by_stock", horizon: 7 })).error!, /horizon/);
+  assert.match((await call("signal_performance", { view: "by_stock", signal: "x" })).error!, /leave `view` out/);
+
+  // Today: the Dashboard's table and its Recent triggers, "today" in the site's zone, else the one given.
+  const savedZone = site.prefs.get("stock-alerts:time-zone:v1");
+  site.prefs.set("stock-alerts:time-zone:v1", "Europe/London");
+  const today = (await call("signal_performance", { view: "today" })).data;
+  assert.equal(sent("getDashboardSignals").at(-1)!.arg, "Europe/London");
+  assert.deepEqual([today.time_zone, today.prices_to, today.headline.text, today.recent.length], ["Europe/London", "2026-12-23", "1 signal", 1]);
+  assert.deepEqual(today.signals[0], {
+    id: "daily|rsi(14)[-1] < 30", label: "1D RSI(14) under 30", timeframe: "daily", read: "up", verdict: "early", verdict_from: "replay",
+    edge_5d: 0.003123, edge_20d: null, fired_today: 2, fired_7d: 5, last_fired: "2026-12-24",
+  }, "the 20-day edge is blank, as the Dashboard's cell is, with no fire compared");
+  assert.deepEqual(today.recent[0], {
+    name: "AAA.X", company: "Alpha Realty", signal: "1D RSI(14) under 30", on: "2026-12-24", at: "2026-12-24T15:00:00.000Z", read: "RSI(14)=28.4",
+    ret_5d: null, ret_20d: null, ret_since: 0.01235, beyond_group_5d: null, beyond_group_20d: null,
+  });
+  site.prefs.set("stock-alerts:time-zone:v1", "auto");
+  assert.equal((await call("signal_performance", { view: "today" })).data.time_zone, "UTC", "the device's zone, which a connector hasn't, reads UTC");
+  assert.equal((await call("signal_performance", { view: "today", time_zone: "America/New_York" })).data.time_zone, "America/New_York");
+  assert.match((await call("signal_performance", { view: "today", time_zone: "Mars/Base" })).error!, /Unknown time zone Mars\/Base/);
+  site.prefs.set("stock-alerts:time-zone:v1", savedZone);
+
+  // Last: the newest first; names by the alert database's spelling in any case, or the site's ticker (AAA is AAA.X;
+  // `asked` says what was asked), a pair leg by leg.
+  const last = (await call("signal_performance", { view: "last", top: 2 })).data;
+  assert.deepEqual([last.names_fired, last.shown, last.rows.map((r: any) => r.name)], [3, 2, ["AAA.X", "CCC"]]);
+  const some = (await call("signal_performance", { view: "last", symbols: ["aaa", "AAA/BBB", "ccc", "NOPE"] })).data;
+  assert.deepEqual(some, { view: "last", rows: [
+    { name: "AAA.X", signal: "1D RSI(14) under 30", id: "daily|rsi(14)[-1] < 30", read: "up", at: "2026-12-24T15:00:00.000Z", asked: "aaa" },
+    { name: "AAA.X/BBB", signal: "1W MACD cross up", id: "weekly|macd", read: "down", at: "2026-12-19T21:00:00.000Z", asked: "AAA/BBB" },
+    { name: "CCC", signal: "1D RSI(14) under 30", id: "daily|rsi(14)[-1] < 30", read: "up", at: "2026-12-24T15:00:00.000Z" },
+  ], no_signal: ["NOPE"] });
+
+  // One signal's detail: the Name breakdown with the names it counts (signalViews' floor), best first.
+  const one = (await call("signal_performance", { signal: "1D RSI(14) under 30" })).data;
+  assert.deepEqual([one.by_name.names, one.by_name.left_out, one.by_name.rows.map((r: any) => r.name)], [3, "1 with under 5 fires", ["AAA.X", "CCC"]]);
   assert.ok(!saCalls.some((c) => c.key.endsWith("setSignalRead")), "nothing here changes how a signal is read");
 });
 

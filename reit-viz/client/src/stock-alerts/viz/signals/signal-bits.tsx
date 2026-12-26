@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import { formatCalendarDay, formatMoment, type TimeView } from "@/lib/timeFormat";
 import { VERDICT_LABEL, VERDICT_RULES, type HorizonStats, type SignalRead, type Verdict } from "@shared/signalStats";
 import { setSignalRead, type SignalInfo, type SignalSource, type SignalVerdict } from "./signal-actions";
+import { cellValue } from "./signalViews";
 
 /** Every query made from the scored fires; one change of "read as" refreshes them all. */
 export const SIGNALS_KEY = ["signals"] as const;
@@ -115,8 +116,8 @@ function shade(h: HorizonStats): React.CSSProperties | undefined {
 
 /** How far it beat its group by more than usual, in the direction it is read; or the plain return. */
 export function EdgeCell({ h, plain, className }: { h: HorizonStats; plain?: boolean; className?: string }) {
-  const n = plain ? h.n : h.nEdge, v = plain ? h.ret : h.edge;
-  if (!n || v == null) {
+  const n = plain ? h.n : h.nEdge, v = cellValue(h, plain);
+  if (v == null) {
     return <td className={cn("text-right text-muted-foreground", className)} title={h.n ? "Nothing to compare: no direction is set, its group is too small, or its prices don't go back far enough" : `No fire is ${h.days} trading days old yet`}>—</td>;
   }
   return (

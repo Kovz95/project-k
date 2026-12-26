@@ -16,6 +16,7 @@ import { MAIN_HORIZONS, verdictHorizon } from "@shared/signalStats";
 import { getSignalDetail, type BreakdownRow, type HorizonStats, type SignalDetail, type SignalQuery, type SignalTrigger, type TrendSplit } from "./signal-actions";
 import { csvPct, downloadCsv, EdgeCell, reading, ReadPicker, SERIES_VARS, share, signed, SIGNALS_KEY, SOURCE_NAME, tone, VerdictBadge, verdictReason } from "./signal-bits";
 import { PathChart, SpreadChart } from "./SignalCharts";
+import { breakdownEnough, NAME_BREAKDOWN_MIN } from "./signalViews";
 
 export function HorizonPicker({ value, onChange }: { value: number; onChange: (days: number) => void }) {
   return (
@@ -125,8 +126,8 @@ function Body({ d, source, horizon, onHorizon, dim }: { d: SignalDetail; source:
           <HorizonPicker value={horizon} onChange={onHorizon} />
         </div>
         <Breakdown title="Year" rows={d.byYear} />
-        <Breakdown title="Property type" rows={d.byType} min={5} />
-        <Breakdown title="Name" rows={d.byStock} min={5} ends />
+        <Breakdown title="Property type" rows={d.byType} min={NAME_BREAKDOWN_MIN} />
+        <Breakdown title="Name" rows={d.byStock} min={NAME_BREAKDOWN_MIN} ends />
       </section>
 
       <Triggers d={d} source={source} />
@@ -179,7 +180,7 @@ function TrendSplits({ d, source }: { d: SignalDetail; source: SignalQuery["sour
 function Breakdown({ title, rows, min = 1, ends }: { title: string; rows: BreakdownRow[]; min?: number; ends?: boolean }) {
   const [all, setAll] = React.useState(false);
   const [thin, setThin] = React.useState(false);
-  const enough = rows.filter((r) => (r.stats.nEdge || r.stats.n) >= min);
+  const enough = breakdownEnough(rows, min);
   const usable = thin ? rows : enough;
   const left = rows.length - enough.length;
   const cut = ends && !all && usable.length > 12;
