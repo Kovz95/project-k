@@ -52,7 +52,7 @@
   ] },
   { "group": "Universe", "page": "Universe › Basket Performance", "at": ["/basket-performance"], "does": [
     {"what": "A list's index against others and against its members", "is": "tool", "tools": ["basket_index", "performance"]},
-    {"what": "Its correlation table and saved comparisons", "is": "todo", "step": "B6"}
+    {"what": "Its table of every basket (returns by period, breadth, spread, Move z), a basket's members, its presets", "is": "tool", "tools": ["run_page", "page_runs"]}
   ] },
   { "group": "Ranks", "page": "Ranking", "at": ["/ranking", "/factor-backtest", "/relative-strength", "/ranker", "/spread"], "does": [
     {"what": "Any metrics side by side across names, with own-history and peer readings", "is": "tool", "tools": ["metric_cross_section", "valuation_snapshot", "estimate_revisions", "performance", "rs_ratings"]},

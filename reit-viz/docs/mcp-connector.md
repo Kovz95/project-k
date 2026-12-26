@@ -119,7 +119,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`, `research-harsi`, `research-zscore`, `research-momentum`, `research-combo`, `research-ma-slope`, `research-range`, `research-pair-opt`, `research-auto-trendline`, `research-pca`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI, Z-Score, Momentum, Combo, MA Slope, Range, Pair Optimizer, Fractal Trendline backtest, PCA): each name's best configurations, what followed their signals (Dual MA: a trade backtest; Pair Optimizer: pairs, not names; PCA: the group as one), and where the name stands today |
 | `research_screen` | `POST /api/alerts/try` with the page's nightly kind (`rsi-regime-signal`), `GET /api/alerts/try/:key` | which of the names given are firing one configuration of a Research page now (RSI Regime so far), each with its side and the bar it fired on; nothing saved |
 | `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs, Similar Setups, the Setups Screener, Sigma Snapshot, Price action, Rank Matrix and its Pairs tab, Ranking, Re-rate and Residence, the Valuation Workbench's Bull / Bear, Attribution and the verdict's track record): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
-| `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`, `-rank-matrix-pairs`, `-ranking`, `-val-rerate`, `-bull-bear`, `-attribution`, `-pd-verdict`, `-regression`, `-driver-scan`, `-pair-detail`, `-pair-signals`, `-book-matrix`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
+| `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`, `-rank-matrix-pairs`, `-ranking`, `-val-rerate`, `-bull-bear`, `-attribution`, `-pd-verdict`, `-regression`, `-driver-scan`, `-pair-detail`, `-pair-signals`, `-book-matrix`, `-basket-performance`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
 | `alert_history` | `audit-actions.getDashboardStatsFromServer`, `getTriggerCountByDayFromServer`, `getAlertHistory`, `alert-actions.getTopTriggeredAlerts`, `alert-history-actions.getTriggerHistoryByTicker` | the dashboard's counts and fires a day, a stock's fires, an alert's checks |
 | `alert_monitoring` | `scheduler-actions.getSchedulerStatus`, `getExchangeSchedule`, `audit-actions.getPerformanceMetrics`, `getFailedPriceData`, `getAuditLog` | whether the checker ran: the scheduler's state, the checks and their errors, the alerts whose prices failed, each exchange's last run |
@@ -835,6 +835,20 @@ With `viz:write`:
     against the old blocks on 24 scope restores, 360 rule sets, 216 runs, 144 matrices and 36 pair lists: the same.
   - The live Book only: not a snapshot or a past date, an open tab's Universe filter, the Matrix's other views, Ratios
     or Find. How they moved, not what comes next.
+- **`basket_performance`** (2026-12-26) is Basket Performance (`/basket-performance`), the page's table:
+  - every basket of the `sets` switched on (Economy … Tags, by key or label, and My baskets; `splits` adds the
+    subindustries by country and exchange; `search` narrows by name or member);
+  - its returns over 1D … 12M, YTD and `custom_start`, by its own index or (`weighting` equal) its members' plain
+    average, and how far it is from the `bench` (the universe cap-weighted or equal, VNQ, SPY, or a list);
+  - its members' breadth, spread, best and worst five on the sort `period`, and its Move z, in the page's sort
+    (`sort_by`, `dir`) under each set, `limit` rows a set;
+  - `basket`: its member table, each member's returns, z in the basket, vs the basket, and its valuation on `metric`
+    (the value, its z against the basket's peers, its percentile against its own 5 years);
+  - `preset`: one of the page's presets first (ready-made, or saved on the page: another data mode's says so), then
+    the settings given. Only the settings given reach the run, so a preset's stand.
+  - The page's code moved as it stood into `client/src/lib/basketPerfRun.ts`, the settings and presets into the pure
+    `lib/basketPerfDefaults.ts`. Run against the old blocks: the same.
+  - Not in it: the sparklines, the heat colours, Group by. What happened, not what comes next.
 - **`run_screen`** (2026-12-25) is a read: a try (`server/alerts/tryRun.ts`) runs one adapter in the Nightly
   Screens' own worker and stores nothing: no run row, no hit, no "seen" key, no Inbox card, so a nightly run's
   "new since last time" is what it would have been.

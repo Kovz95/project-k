@@ -62,6 +62,12 @@ const SAVED_RANKINGS = [{ id: 7, label: "Cheap and yielding", metrics: '["P/FFO 
 const writes: string[] = [];
 /** The Long/Short Book as the server holds it (lib/bookStore's pref); a test sets it before a run. */
 let BOOK: Record<string, unknown> | null = null;
+/** Basket Performance's presets saved on the page (components/PagePresets' server pref). */
+const BP_PRESETS = [
+  { id: "p1", name: "Mine weekly", config: { sets: ["mine", "Auto Sect"], sortPeriod: "1W", sortCol: "breadth", sortDir: "asc", weighting: "equal", bench: "b-scratch", customStart: "", metric: "P/AFFO FY2", search: "zzz" } },
+  { id: "p2", name: "Old FactSet", dataMode: "factset", config: { sets: ["Auto Sect"], sortPeriod: "6M" } },
+  { id: "p3", name: "Bad start", config: { customStart: "soon" } },
+];
 /** Names off the workbook the hub holds (Sigma Snapshot's custom names and a list's outsiders). */
 const off: Record<string, number[]> = { OFF1: walk(0.0003), OFF2: walk(-0.0002, 700) };
 /** POSTs that only read: the batch of a metric's series, the bulk bars, the live quotes. */
@@ -99,6 +105,7 @@ g.fetch = async (u: any, init?: RequestInit) => {
   if (/^\/api\/prefs\/reit-viz:pair-rank:snapshots(@\w+)?$/.test(decodeURIComponent(p))) return init?.method === "POST" ? json({ ok: true }) : json({ value: pairSnaps }); // mode-scoped
   if (/^\/api\/prefs\/reit-viz:bullbear:targets(@\w+)?$/.test(decodeURIComponent(p))) return json({ value: BB_TARGETS }); // mode-scoped
   if (decodeURIComponent(p) === "/api/prefs/reit-viz:book" && (!init?.method || init.method === "GET")) return json({ value: BOOK });
+  if (decodeURIComponent(p) === "/api/prefs/reit-viz:basket-performance:presets" && (!init?.method || init.method === "GET")) return json({ value: BP_PRESETS });
   if (p === "/api/excluded-tickers/global") return json({ tickers: [] });
   if (p.startsWith("/api/prefs") || p.startsWith("/api/kv")) return json({ value: null });
   // One macro series, for Analogs' regime split and its macro conditions.
@@ -1760,4 +1767,84 @@ test("research-book-matrix: the saved Book against its scope, each long against 
   BOOK = { ...BOOK, longs: [], shorts: [] };
   await refused({ shape: "all" }, /the Book is empty/);
   BOOK = null;
+});
+
+// ── Basket Performance (research-basket-performance): the page's baskets, load, table, sort, presets, member table ──
+
+test("research-basket-performance: the page's table under each set, its sort, a preset, a basket's members", async () => {
+  const R = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-basket-performance"];
+  const [BD, BP, BPf, DS, UB, AB] = await Promise.all([import("@/lib/basketPerfDefaults"), import("@/lib/basketPerfRun"), import("@/lib/basketPerf"), import("@/lib/dataService"), import("@/lib/useBaskets"), import("@/lib/autoBaskets")]);
+  const pc = (v: number | undefined) => (v == null || !Number.isFinite(v) ? null : +(v * 100).toFixed(2));
+  const saved = await UB.loadSavedBaskets();
+  const allTickers = await DS.getTickers();
+  await (await import("@/lib/tickerTags")).hydrateTags(true);
+  await AB.refreshAutoBaskets();
+  const baskets = [...saved, ...AB.getAutoBaskets()];
+  /** The page's own load and table for these settings, straight through lib/basketPerfRun. */
+  const direct = async (st: typeof BD.BASKET_PERF_DEFAULTS) => {
+    const shown = BP.shownBasketsOf(BP.basketSetsOf(baskets), st.sets, st.splits, st.search), benchBasket = BP.benchBasketOf(st.bench, allTickers, baskets), memberSyms = BP.memberSymsOf(shown, benchBasket, st.bench);
+    const seriesCache = new Map(), indexes = new Map();
+    await BP.loadBasketPerf({ memberSyms, shown, benchBasket, customStart: st.customStart, workbookSet: new Set(allTickers.map((t) => t.ticker.toUpperCase())) }, { seriesCache, indexCache: new Map(), indexes });
+    return BP.basketPerfTable({ shown, memberSyms, seriesCache, indexes, customStart: st.customStart, sortPeriod: st.sortPeriod, weighting: st.weighting, bench: st.bench, benchBasket });
+  };
+  // As the page opens: sectors, subindustries, tags and your lists, on 3M, by each basket's own index, vs the universe.
+  const out = await R({});
+  const T = await direct(BD.BASKET_PERF_DEFAULTS);
+  assert.deepEqual([out.as_of, out.period, out.sorted_by, out.baskets], [BPf.dayToIso(T.asOfDay), "3M", "return descending", T.rows.length]);
+  assert.deepEqual(out.sets.map((x: any) => x.set), BP.bySetOf(T.rows).map(([k]) => BD.SET_SHORT[k] ?? k));
+  const scratch = T.rows.find((r) => r.b.id === "b-scratch")!;
+  const row = out.sets.find((x: any) => x.set === "My baskets").rows[0];
+  assert.deepEqual(row.returns_pct, Object.fromEntries(T.periods.map((p) => [p, pc(scratch.rets[p])])), "its own index's returns");
+  assert.deepEqual([row.members, row.priced, row.breadth_pct, row.spread_pct, row.move_z], [3, scratch.summary.priced, Math.round(scratch.summary.breadth * 100), pc(scratch.summary.spread), +scratch.moveZ.toFixed(2)]);
+  assert.deepEqual(row.best, scratch.summary.top.map((m) => ({ ticker: m.t, return_pct: pc(m.ret) })));
+  assert.ok(Number.isFinite(scratch.rets["3M"]) && Number.isFinite(scratch.moveZ), "the fake's index is a real one");
+  assert.match(out.note, /not what comes next/);
+  // Equal weights, against a list, sorted by breadth ascending, with a custom start: the page's own numbers and order.
+  const st2 = { ...BD.BASKET_PERF_DEFAULTS, sets: ["Auto Sect", "mine"], weighting: "equal" as const, bench: "b-scratch", customStart: "2026-06-01", sortPeriod: "custom" as const, sortCol: "breadth", sortDir: "asc" as const };
+  const eq = await R({ sets: ["Sector", "My baskets"], weighting: "equal", bench: "Scratch", custom_start: "2026-06-01", period: "custom", sort_by: "breadth", dir: "asc" });
+  const T2 = await direct(st2);
+  assert.deepEqual([eq.period, eq.custom_start, eq.bench.name, eq.sorted_by], ["custom", "2026-06-01", "Scratch", "breadth ascending"]);
+  assert.deepEqual(eq.bench.returns_pct, Object.fromEntries(T2.periods.map((p) => [p, pc(T2.benchRets[p])])), "the list as the benchmark");
+  for (const [k, list] of BP.bySetOf(T2.rows)) {
+    const got = eq.sets.find((x: any) => x.set === (BD.SET_SHORT[k] ?? k));
+    assert.deepEqual(got.rows.map((r: any) => r.id), BP.sortBasketRows(list, "breadth", "asc", T2.activeSort).map((r) => r.b.id));
+    assert.deepEqual(got.rows.map((r: any) => r.vs_bench_pct), BP.sortBasketRows(list, "breadth", "asc", T2.activeSort).map((r) => pc(r.vsBench)));
+  }
+  assert.ok(eq.sets[0].rows[0].returns_pct.custom != null, "a Since column");
+  // A basket's member table: as it opens (the period's return, highest first), with its valuation against its peers.
+  const mem = await R({ sets: ["My baskets"], basket: "scratch", metric: "P/AFFO FY2", period: "6M" });
+  const T3 = await direct({ ...BD.BASKET_PERF_DEFAULTS, sets: ["mine"], sortPeriod: "6M" });
+  const r3 = T3.rows[0], tickers = ["UP1", "MID", "DN1"];
+  const val = await BP.memberValuation(tickers, "P/AFFO FY2", BPf.dayToIso(T3.asOfDay)), vz = BP.memberValZ(val, tickers);
+  const order = BP.sortMemberRows(tickers, "6M", "desc", { memberRet: T3.memberRet, summary: r3.summary, activeSort: "6M", basketRets: r3.rets, val, valZ: vz });
+  assert.deepEqual(mem.members.rows.map((m: any) => m.ticker), order);
+  const up1 = mem.members.rows.find((m: any) => m.ticker === "UP1");
+  assert.deepEqual([up1.value, up1.value_z_vs_peers, up1.own_5y_percentile, up1.z_in_basket], [+val.v.get("UP1")!.toPrecision(6), +vz.get("UP1")!.toFixed(2), Math.round(val.pct.get("UP1")! * 100), +r3.summary.z.get("UP1")!.toFixed(2)]);
+  assert.equal(up1.vs_basket_pct, pc(T3.memberRet("UP1", "6M") - r3.rets["6M"]));
+  // A search narrows the baskets; limit caps a set and says how many more.
+  const one = await R({ sets: ["My baskets", "Sector"], search: "UP1", limit: 1 });
+  assert.ok(one.sets.every((x: any) => x.rows.length <= 1));
+  assert.equal(one.search, "UP1");
+  // A ready-made preset sets what it sets (sets, period, sort); the settings given go on top.
+  const pre = await R({ preset: "year to date", sets: ["My baskets"] });
+  assert.deepEqual([pre.preset, pre.period, pre.sets.map((x: any) => x.set)], [{ name: "Year to date", kind: "ready-made" }, "YTD", ["My baskets"]]);
+  // A preset saved on the page: its settings, the search cleared, the benchmark a list; another data mode's says so.
+  const mine = await R({ preset: "Mine weekly" });
+  assert.deepEqual([mine.preset.kind, mine.period, mine.sorted_by, mine.weighting.startsWith("equal"), mine.bench.name, mine.search], ["saved on the page", "1W", "breadth ascending", true, "Scratch", undefined]);
+  assert.equal((await R({ preset: "Old FactSet" })).preset.saved_in, "FactSet data");
+  // The page's refusals, and a preset's start that isn't a date.
+  const refused = async (sp: Record<string, unknown>, re: RegExp) => assert.rejects(() => R(sp), re, JSON.stringify(sp));
+  await refused({ preset: "nope" }, /no preset "nope" \(presets: Sector leaders/);
+  await refused({ preset: "Bad start" }, /custom start "soon" is not a date/);
+  await refused({ sets: ["Planets"] }, /no basket set "Planets" \(sets: .*Subindustry/);
+  await refused({ sets: [] }, /sets is a list/);
+  await refused({ period: "2Y" }, /period is 1D, 1W/);
+  await refused({ period: "custom" }, /needs custom_start/);
+  await refused({ custom_start: "26-1-1" }, /custom_start is a date/);
+  await refused({ weighting: "cap" }, /weighting is basket, equal/);
+  await refused({ bench: "nowhere" }, /no list "nowhere"/);
+  await refused({ sort_by: "alpha" }, /sort_by is return/);
+  await refused({ dir: "up" }, /dir is asc, desc/);
+  await refused({ limit: 0 }, /limit is a whole number/);
+  await refused({ sets: ["Sector"], basket: "Scratch" }, /not among the baskets shown/);
 });
