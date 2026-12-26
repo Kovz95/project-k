@@ -2,17 +2,15 @@
 // scannerEngine's app imports.
 import { analyzePairSignals } from "@/lib/pairSignalAnalyzer";
 import { tradeHitOf } from "@/lib/tradeEdge";
+import { SCANNER_PAIR_ALERT, type ScannerPairAlertRule } from "@/lib/scannerDefaults";
 
 export { tradeHitOf };
 
 export type ScannerPoint = { time: string; value: number };
 
-/** What a Scanner pair alert needs before it fires. Picked on real groups: a
- *  bucket with a direction and enough samples passes about 97% of pairs. 20-day
- *  windows overlap, so n overstates the evidence and the bar on it is high. The
- *  nightly list is the strongest `top` that clear the bar. */
-export const SCANNER_PAIR_ALERT = { minN: 100, minTradeHit: 75, minMovePct: 3, top: 25 };
-export type ScannerPairAlertRule = typeof SCANNER_PAIR_ALERT;
+// The pair alert's rule lives with the page's other settings (lib/scannerDefaults), which the connector reads too.
+export { SCANNER_PAIR_ALERT };
+export type { ScannerPairAlertRule };
 
 /** Strength of a pair row for an alert, or null when it doesn't qualify. */
 export function scannerPairAlertScore(

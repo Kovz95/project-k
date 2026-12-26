@@ -39,6 +39,7 @@ import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { alertUniverseOfScope } from "@/lib/scopeResolve";
 import { useGroupScope } from "@/lib/useGroupScope";
+import { SCANNER_DEFAULTS, scannerScreenLabel, scannerScreenSpec, scannerScreenSummary } from "@/lib/scannerDefaults";
 import { hasScopeFilters, type ScopeRow } from "@/lib/groupScope";
 import { GroupScopeControl } from "@/components/GroupScopeControl";
 import { TableWindow, SpacerRow, type RowWindow } from "@/components/TableWindow";
@@ -614,9 +615,9 @@ export default function Scanner() {
   const group = useGroupScope(workbookRows, "scanner");
   const universePin = useUniversePin();
   const [skipped, setSkipped] = useState<SkippedName[]>([]);
-  const [scanMode, setScanMode] = useState<ScanMode>("singles");
+  const [scanMode, setScanMode] = useState<ScanMode>(SCANNER_DEFAULTS.scanMode);
   // Singles on daily or weekly bars (frequency plan F3 low); pairs + replay stay daily.
-  const [scanBars, setScanBars] = useState<"daily" | "weekly">("daily");
+  const [scanBars, setScanBars] = useState<"daily" | "weekly">(SCANNER_DEFAULTS.scanBars);
   const effScanBars: "daily" | "weekly" = scanMode === "singles" ? scanBars : "daily";
   /** The bars the shown singles rows were scanned on (the drill-down follows them). */
   const [lastRunBars, setLastRunBars] = useState<"daily" | "weekly">("daily");
@@ -630,7 +631,7 @@ export default function Scanner() {
   const [drillPair, setDrillPair] = useState<{ a: string; b: string } | null>(null);
   const [singleSort, setSingleSort] = usePersistedSort<SortState>("scanner-single", { key: "quality", dir: -1 });
   const [pairSort, setPairSort] = usePersistedSort<SortState>("scanner-pair", { key: "quality", dir: -1 });
-  const [minN, setMinN] = useState(20);
+  const [minN, setMinN] = useState(SCANNER_DEFAULTS.minN);
   // What a pair alert needs to fire. Only alerts use it; the table isn't filtered.
   const [pairRule, setPairRule] = useState(SCANNER_PAIR_ALERT);
   // Replay: singles have no alert rule, so they get their own. Rows stay in
@@ -1091,15 +1092,18 @@ export default function Scanner() {
             screenId="signal-scanner"
             route="/scanner"
             presetKey="reit-viz:scanner:presets"
-            defaultName={`Reversion Scanner · ${scanMode} · ${activeTickers.length} names`}
+            defaultName={`Reversion Scanner · ${scannerScreenLabel(scanMode, activeTickers.length)}`}
             getSpec={() => {
               if (activeTickers.length === 0 || (scanMode === "pairs" && activeTickers.length < 2)) return { error: "Universe is empty — pick a basket / classification with tickers." };
               if (asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
               return {
                 // A Global group stays live: the alert follows it. Otherwise the names are frozen.
                 // A metric (singles only; absent = price): the signals read it, returns stay on price.
-                spec: { tickers: activeTickers, mode: scanMode, minN, pairRule, universe: universeMode === "classification" && !universePin.exact ? alertUniverseOfScope(group.serialize()) : { kind: "list" }, ...(scanMode === "singles" && !isPriceMetric(metric) ? { metric } : {}), ...(effScanBars === "weekly" ? { bars: "weekly" } : {}) },
-                summary: `Every night: scan ${scanMode === "pairs" ? `${(activeTickers.length * (activeTickers.length - 1)) / 2} pairs` : `${activeTickers.length} names${!isPriceMetric(metric) ? ` with the signal on ${metric} (returns on price)` : ""}`} and report ${scanMode === "pairs" ? "pairs" : "names"} that newly enter a long/short signal bucket (n ≥ ${minN}).${scanMode === "pairs" ? ` Pairs need ${pairRule.minN}+ samples, ${pairRule.minTradeHit}%+ worked and a ${pairRule.minMovePct}%+ move; the strongest ${pairRule.top} are kept.` : ""}`,
+                spec: scannerScreenSpec({
+                  tickers: activeTickers, mode: scanMode, minN, pairRule, universe: universeMode === "classification" && !universePin.exact ? alertUniverseOfScope(group.serialize()) : { kind: "list" },
+                  metric: isPriceMetric(metric) ? null : metric, bars: effScanBars,
+                }),
+                summary: scannerScreenSummary({ names: activeTickers.length, mode: scanMode, minN, pairRule, metric: isPriceMetric(metric) ? null : metric }),
               };
             }}
             getConfig={serializeWorkspace}

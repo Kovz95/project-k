@@ -53,3 +53,30 @@ export function parseNList(raw: string): number[] {
   }
   return result.length > 0 ? result : [10];
 }
+
+/** The table's "Live only" switch and its window, as the page opens: a cross within this many bars is live. The
+ *  nightly screen reads the window whether the switch is on or not. */
+export const ATL_SCREEN_DEFAULTS = { liveOnly: false, liveMaxBars: 20 };
+
+/** The screen's name on a saved alert, after "Fractal TL · ". */
+export const atlScreenLabel = (a: { sweepMode: boolean; nValues: number[]; n: number; timeframe: string }) =>
+  `${a.sweepMode ? `n ${a.nValues.join(",")}` : `n ${a.n}`} · ${a.timeframe}`;
+
+/** What the page's "Alert me" saves (server/alerts/adapters.ts autoTrendline reads it): the run list, the scan's
+ *  settings, the table's column filters where any are set, and the window a cross is live in. */
+export function atlScreenSpec(a: {
+  tickers: Array<Record<string, any>>; baskets: unknown[];
+  settings: { minBars: number; nValues: number[]; minSignals: number; enabledKinds: Iterable<string>; timeframe: string; scopeMode: string; inputSelection: unknown };
+  colFilters: unknown | null; primaryHorizon: string; firingBars: number; metric?: unknown;
+}) {
+  const { minBars, nValues, minSignals, enabledKinds, timeframe, scopeMode, inputSelection } = a.settings;
+  return {
+    tickers: a.tickers.map((t) => (t.priceOnly ? { ticker: t.ticker, name: t.name } : t)), baskets: a.baskets,
+    settings: { minBars, nValues, minSignals, enabledKinds: [...enabledKinds], timeframe, scopeMode, inputSelection },
+    colFilters: a.colFilters, primaryHorizon: a.primaryHorizon, firingBars: a.firingBars,
+    ...(a.metric ? { metric: a.metric } : {}),
+  };
+}
+/** The line under "Alert me". */
+export const atlScreenSummary = (a: { rows: number; pairs: boolean; firingBars: number; filters: number }) =>
+  `Every night: rerun the Fractal Trendlines scan on ${a.rows} ${a.pairs ? "pairs" : "names"} and report each new trendline cross (within ${a.firingBars} bars)${a.filters ? ` on rows passing ${a.filters} column filter${a.filters === 1 ? "" : "s"}` : ""}.`;

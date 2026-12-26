@@ -5599,6 +5599,60 @@ test("research_screen, MA Cross, Gap Fill, Fibonacci and MA Slope: each page's o
   await c.close();
 });
 
+test("research_screen, the Reversion Scanner and Fractal Trendline: each page's own saved spec for what was asked", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (page: string, args: Record<string, unknown>) => {
+    const { tickers, frequency, period, fired, within_bars, ...settings } = args;
+    const r = await c.callTool({ name: "research_screen", arguments: { page, tickers: tickers ?? ["AAA", "GLOB"], ...(frequency ? { frequency } : {}), ...(period ? { period } : {}), ...(fired ? { fired } : {}),
+      ...(within_bars != null ? { within_bars } : {}), ...(Object.keys(settings).length ? { settings } : {}) } }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
+  const last = () => site.tryPosts.at(-1) as Post;
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 800, hits: [{ key: "k", subject: "AAA", label: "▲ LONG · price_z in < -2", direction: 1, detail: "exp 20d 2.10% · worked 71% of the time · n 44" }] };
+
+  // ── The Reversion Scanner: the names as a fixed list, singles or every pair, the pair rule.
+  const sc = (await call("scanner", {})).data;
+  assert.deepEqual([last().screenId, last().spec, sc.asked, sc.configuration, sc.rows, /showed no edge over the next 20 days/.test(sc.caution)], ["signal-scanner",
+    { tickers: ["AAA", "GLOB"], mode: "singles", minN: 20, pairRule: { minN: 100, minTradeHit: 75, minMovePct: 3, top: 25 }, universe: { kind: "list" } },
+    { page: "scanner", names: 2, frequency: "daily", mode: "singles", min_n: 20 }, "singles · 2 names", [{ ticker: "AAA", side: "long", found: "▲ LONG · price_z in < -2", detail: "exp 20d 2.10% · worked 71% of the time · n 44" }], true]);
+  const wk = (await call("scanner", { frequency: "weekly", min_n: 40, tickers: ["AAA", "BBB", "GLOB"] })).data;
+  assert.deepEqual([last().spec.bars, last().spec.minN, wk.configuration], ["weekly", 40, "singles · 3 names"]);
+  const pr = (await call("scanner", { mode: "pairs", pair_min_samples: 60, pair_min_worked_pct: 65, pair_min_move_pct: 2, pair_top: 10, tickers: ["AAA", "BBB", "GLOB"] })).data;
+  assert.deepEqual([last().spec, pr.asked, pr.configuration], [{ tickers: ["AAA", "BBB", "GLOB"], mode: "pairs", minN: 20, pairRule: { minN: 60, minTradeHit: 65, minMovePct: 2, top: 10 }, universe: { kind: "list" } },
+    { page: "scanner", names: 3, frequency: "daily", mode: "pairs", min_n: 20, pair_min_samples: 60, pair_min_worked_pct: 65, pair_min_move_pct: 2, pair_top: 10 }, "pairs · 3 names"]);
+  const tries = site.tryPosts.length;
+  for (const [args, why] of [[{ mode: "pairs", frequency: "weekly" }, /pairs are scanned on daily bars/], [{ mode: "pairs", tickers: ["AAA"] }, /pairs need at least two names/],
+    [{ mode: "pairs", tickers: Array.from({ length: 81 }, (_, k) => `N${k}`) }, /at most 80 names \(3160 pairs\) a call/], [{ frequency: "monthly" }, /scanner has no monthly frequency/], [{ period: "5y" }, /scanner takes no period/],
+    [{ within_bars: 3 }, /scanner takes no fired or within_bars: it lists the names whose best bucket has a direction now/]] as [Record<string, unknown>, RegExp][]) assert.match((await call("scanner", args)).error ?? "", why, JSON.stringify(args));
+  assert.equal(site.tryPosts.length, tries);
+  // Eighty names is still a pairs run.
+  assert.equal((await call("scanner", { mode: "pairs", tickers: Array.from({ length: 80 }, (_, k) => `N${k}`) })).data.configuration, "pairs · 80 names");
+
+  // ── Fractal Trendline: the page's list scope on the price, one length or a sweep, the kinds switched on, the
+  // window a cross is live in.
+  const tl = (await call("autotl", {})).data;
+  assert.deepEqual([last().screenId, Object.keys(last().spec), last().spec.tickers.map((x: { ticker: string }) => x.ticker), last().spec.tickers[0].subindustry, last().spec.baskets, last().spec.settings, last().spec.colFilters, last().spec.primaryHorizon, last().spec.firingBars], [
+    "auto-trendline", ["tickers", "baskets", "settings", "colFilters", "primaryHorizon", "firingBars"], ["AAA", "GLOB"], "Office REITs", [],
+    { minBars: 252, nValues: [10], minSignals: 5, enabledKinds: ["cross_above_upper", "cross_above_lower", "cross_below_upper", "cross_below_lower"], timeframe: "daily", scopeMode: "basket", inputSelection: { kind: "close", series: "close" } }, null, "1M", 20]);
+  assert.deepEqual([tl.asked, tl.configuration], [{ page: "autotl", names: 2, frequency: "daily", length: 10, crosses: ["breakout", "bounce", "rejection", "breakdown"], min_crosses: 5, min_bars: 252, horizon: "1M", fired: "recent", within_bars: 20 }, "n 10 · daily"]);
+  const sw = (await call("autotl", { frequency: "monthly", within_bars: 3, sweep: true, lengths: "5 8 8 60", bounce: false, breakdown: false, min_crosses: 2, min_bars: 500, horizon: "3M" })).data;
+  assert.deepEqual([last().spec.settings.nValues, last().spec.settings.enabledKinds, last().spec.settings.timeframe, last().spec.settings.minSignals, last().spec.settings.minBars, last().spec.primaryHorizon, last().spec.firingBars, sw.configuration, sw.asked.lengths, sw.asked.crosses, sw.asked.within_bars],
+    [[5, 8, 50], ["cross_above_upper", "cross_below_upper"], "monthly", 2, 500, "3M", 3, "n 5,8,50 · monthly", [5, 8, 50], ["breakout", "rejection"], 3]);
+  for (const [args, why] of [[{ fired: "latest_bar" }, /autotl has no latest_bar: the page's window starts at one bar: within_bars: 1/], [{ within_bars: 0 }, /autotl has no latest_bar/], [{ period: "5y" }, /autotl takes no period/],
+    [{ breakout: false, bounce: false, rejection: false, breakdown: false }, /no kind of cross is switched on/], [{ horizon: "9M" }, /horizon/], [{ length: 1 }, /length/]] as [Record<string, unknown>, RegExp][]) assert.match((await call("autotl", args)).error ?? "", why, JSON.stringify(args));
+
+  const pg = async (page: string) => JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page } })) as { content: { text: string }[] }).content[0].text).screen;
+  const ap = await pg("autotl"), sp = await pg("scanner");
+  assert.deepEqual([ap.every_run.fired, ap.every_run.within_bars, ap.every_run.fired_choices, ap.every_run.period], ["recent", 20, ["recent"], "none: the page has no date range: it reads every bar a name has"]);
+  assert.deepEqual([sp.every_run.fired, sp.every_run.frequencies, Object.keys(sp.settings)], ["none: it lists the names whose best bucket has a direction now", ["daily", "weekly"], ["mode", "min_n", "pair_min_samples", "pair_min_worked_pct", "pair_min_move_pct", "pair_top"]]);
+  await c.close();
+});
+
 test("save_research_screen: what each page's Alert me posts for a screen that has run, and nothing for one that hasn't", async () => {
   const cookie = await login();
   const { tokens } = await connect(cookie, "ticked");
@@ -5647,6 +5701,12 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
     ["maslope", { frequency: "weekly" }, { ma_type: "SMA", length: 100, horizon: "3m" }, { kind: "ma-slope", route: "/ma-slope", presetKey: "reit-viz:ma-slope:presets", name: "MA Slope · SMA 100 · weekly",
       config: { settings: { scanKind: "fixed", fixedType: "SMA", fixedPeriod: 100, autoTypes: ["SMA", "EMA", "HMA", "KAMA"], autoPeriods: [10, 20, 50, 100, 150, 200], det: { ...MA_SLOPE_DET_DEFAULTS }, freshBars: 3, minEvents: 10, holdoutPct: 30,
         freq: "weekly", asOf: "", scanScope: "list", listText: "BBB, GLOB" }, primaryH: 13, tab: "scan" } }],
+    ["scanner", {}, {}, { kind: "signal-scanner", route: "/scanner", presetKey: "reit-viz:scanner:presets", name: "Reversion Scanner · singles · 2 names", config: { universeMode: "classification", groupScope: typed, scanMode: "singles", minN: 20, asOf: "" } }],
+    ["scanner", {}, { mode: "pairs", min_n: 30, pair_top: 5 }, { kind: "signal-scanner", route: "/scanner", presetKey: "reit-viz:scanner:presets", name: "Reversion Scanner · pairs · 2 names",
+      config: { universeMode: "classification", groupScope: typed, scanMode: "pairs", minN: 30, asOf: "" } }],
+    ["autotl", { frequency: "weekly", within_bars: 8 }, { sweep: true, lengths: "5, 10", rejection: false }, { kind: "auto-trendline", route: "/auto-trendline-backtest", presetKey: "page:auto-trendline", name: "Fractal TL · n 5,10 · weekly",
+      config: { n: 10, sweepMode: true, nList: "5, 10", scopeMode: "basket", basketTickers: names, timeframe: "weekly", minSignals: 5, minBars: 252, enabledKinds: ["cross_above_upper", "cross_above_lower", "cross_below_lower"], primaryHorizon: "1M",
+        liveOnly: true, liveMaxBars: 8, inputSelection: { kind: "close", series: "close" }, universePin: null } }],
   ];
   for (const [page, ask, settings, want] of pages) {
     const tries = site.tryPosts.length;
@@ -5666,13 +5726,13 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
   const src = (f: string) => fs.readFileSync(f, "utf8");
   assert.ok(src("client/src/lib/alerts.ts").includes("export const alertPresetKey = (kind: string) => `optimizer:${kind}`;"));
   const files: Record<string, string> = { rsi: "RSIRegimeOptimizer", oscillators: "Oscillators", slowstoch: "SlowStochOptimizer", roc: "ROCOptimizer", tva: "TVAOptimizer", harsi: "HarsiOptimizer",
-    momentum: "MomentumOptimizer", z: "ZScoreOptimizer", combo: "ComboOptimizer", dualma: "DualMAOptimizer", macross: "MACrossoverOptimizer", gapfill: "GapFillScreener", fib: "FibScreener", maslope: "MaSlope" };
+    momentum: "MomentumOptimizer", z: "ZScoreOptimizer", combo: "ComboOptimizer", dualma: "DualMAOptimizer", macross: "MACrossoverOptimizer", gapfill: "GapFillScreener", fib: "FibScreener", maslope: "MaSlope", scanner: "Scanner", autotl: "AutoTrendlineBacktest" };
   assert.deepEqual(Object.keys(files).sort(), SCREENS.map((x) => x.key).sort(), "every page a screen runs on");
   for (const x of SCREENS) {
     const page = src(`client/src/pages/${files[x.key]}.tsx`);
     for (const line of [`screenId="${x.kind}"`, x.presetKey ? `presetKey="${x.presetKey}"` : `presetKey={alertPresetKey("${x.preset}")}`, `route="${x.route}"`]) assert.ok(page.includes(line), `${x.key}: ${line}`);
     // The page's own name for a saved screen: its title, then the configuration's name.
-    assert.match(page, new RegExp("defaultName=\\{`" + x.title + " · \\$\\{(lastScreen\\.label|screenMeta\\.label|paramsLabel\\(screenCfg\\.params\\)|maCrossScreenName\\(screenCfg\\)|gapFillScreenLabel\\(\\{ bars, dirFilter, minGapPct \\}\\)|fibScreenLabel\\(\\{ mode, freq, maxAbsDistPct \\}\\)|maSlopeScreenLabel\\(settings, freq\\))\\}`\\}"), `${x.key}: its name`);
+    assert.match(page, new RegExp("defaultName=\\{`" + x.title + " · \\$\\{(lastScreen\\.label|screenMeta\\.label|paramsLabel\\(screenCfg\\.params\\)|maCrossScreenName\\(screenCfg\\)|gapFillScreenLabel\\(\\{ bars, dirFilter, minGapPct \\}\\)|fibScreenLabel\\(\\{ mode, freq, maxAbsDistPct \\}\\)|maSlopeScreenLabel\\(settings, freq\\)|scannerScreenLabel\\(scanMode, activeTickers\\.length\\)|atlScreenLabel\\(\\{ sweepMode, nValues, n, timeframe \\}\\))\\}`\\}"), `${x.key}: its name`);
     // A scanner page's state is its own (below): the rest is an optimizer's picked list.
     if (x.config) continue;
     // What a reopen restores: each key is one the page's restore reads, and the values ones it takes.
@@ -5714,6 +5774,20 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
   assert.deepEqual(Object.keys(slopeCfg).sort(), ["primaryH", "settings", "tab"]);
   const slopeFields = slopePage.slice(slopePage.indexOf("interface PageSettings {"), slopePage.indexOf("function defaultSettings()"));
   for (const k of Object.keys(slopeCfg.settings)) assert.match(slopeFields, new RegExp(`\\n  ${k}\\??: `), `MA Slope's settings hold ${k}`);
+  // The Reversion Scanner's templates apply the scope, the mode and the sample floor; Fractal Trendline restores its
+  // whole state, each key by its own guard.
+  const scanPage = src("client/src/pages/Scanner.tsx"), atlPage = src("client/src/pages/AutoTrendlineBacktest.tsx");
+  const scanApply = scanPage.slice(scanPage.indexOf('storageKey="reit-viz:scanner:presets"'), scanPage.indexOf("universe={() => activeTickers}"));
+  assert.deepEqual(Object.keys(cfgOf("scanner")).sort(), ["asOf", "groupScope", "minN", "scanMode", "universeMode"]);
+  for (const guard of ['if (c?.universeMode === "workbook" || c?.universeMode === "basket" || c?.universeMode === "classification") setUniverseMode(c.universeMode);', "restoreGroup(c);", 'if (c?.scanMode === "singles" || c?.scanMode === "pairs") setScanMode(c.scanMode);',
+    "if (Number.isFinite(c?.minN)) setMinN(c.minN);", 'if (typeof c?.asOf === "string") setAsOf(c.asOf);']) assert.ok(scanApply.includes(guard), guard);
+  assert.ok(scanPage.includes("if (c?.groupScope) group.hydrate(c.groupScope);") && scanPage.includes("return groupPicked ? group.members.map(scopeSymbol) : [];"), "a group of typed names is the scan's names");
+  assert.ok(!/scanBars|pairRule/.test(scanApply), "the template apply restores neither the bars nor the pair rule: the tool says so");
+  assert.ok(atlPage.includes('useAlertApply("page:auto-trendline", hydrateState);'));
+  for (const k of Object.keys(cfgOf("autotl"))) assert.ok(k === "universePin" ? atlPage.includes('if (state && "universePin" in state) universePin.hydrate(state.universePin);') : new RegExp(`\\bstate\\??\\.${k}\\b`).test(atlPage), `autotl restores ${k}`);
+  for (const guard of ['state?.scopeMode === "basket"', "if (Array.isArray(state?.basketTickers)) setBasketTickers(state.basketTickers);", 'if (state?.timeframe === "daily" || state?.timeframe === "weekly" || state?.timeframe === "monthly") setTimeframe(state.timeframe);',
+    'if (typeof state?.liveOnly === "boolean") setLiveOnly(state.liveOnly);', 'if (typeof state?.liveMaxBars === "number") setLiveMaxBars(state.liveMaxBars);', 'if (typeof state?.nList === "string") setNList(state.nList);',
+    "setEnabledKinds(new Set(state.enabledKinds.filter((k: string) => (ALL_CROSS_KINDS as readonly string[]).includes(k)) as CrossKind[]));", "onChange={(e) => setLiveMaxBars(Math.max(1, Number(e.target.value) || 20))}"]) assert.ok(atlPage.includes(guard), guard);
   // MA Cross: the state its restore takes.
   for (const guard of ["if (s.signalType) setSignalType(s.signalType);", 'if (typeof s.minHold === "number") setMinHold(s.minHold);', 'if (s.optimizerMaScope === "all" || (MA_TYPES as readonly string[]).includes(s.optimizerMaScope)) setOptimizerMaScope(s.optimizerMaScope);'])
     assert.ok(src("client/src/pages/MACrossoverOptimizer.tsx").includes(guard), guard);
