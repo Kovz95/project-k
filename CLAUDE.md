@@ -690,7 +690,8 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   Book's Matrix on the saved Book: `lib/bookRun.ts`, `lib/bookMatrix.ts`, the pure `lib/bookDefaults.ts`),
   `basket_performance` (Basket Performance's table, a basket's members and its presets: `lib/basketPerfRun.ts`, the
   pure `lib/basketPerfDefaults.ts`), `rates_forward` (Rates Forward's curve, cuts, term premium and convexity score:
-  `lib/ratesForward.ts`, the pure `lib/ratesForwardDefaults.ts`). `run_page`'s description names its runs by page (`runsByPage`) and stays under
+  `lib/ratesForward.ts`, the pure `lib/ratesForwardDefaults.ts`), `macro_regime` (Macro Regime's quadrants and each
+  name's figures in each: `lib/macroRegime.ts`, the pure `lib/macroRegimeDefaults.ts`). `run_page`'s description names its runs by page (`runsByPage`) and stays under
   1,200 characters; page_runs says what each answers. A
   server thread running the client's code never posts a server pref's local copy back (`__vizServerThread`, set by
   `browserStandIns.ts`): `loadServerPref`'s one-time migration would save a deleted value again. Each page

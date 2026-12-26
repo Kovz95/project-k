@@ -183,7 +183,7 @@
     {"what": "Panes, overlays, templates", "is": "view"}
   ] },
   { "group": "Macro", "page": "Macro Regime", "at": ["/regime"], "does": [
-    {"what": "The growth and inflation quadrants over time, and how names did in each", "is": "part", "tools": ["macro_series", "macro_regimes"], "step": "B6"}
+    {"what": "The growth and inflation quadrants over time, and how names did in each", "is": "tool", "tools": ["run_page", "page_runs", "macro_series", "macro_regimes"]}
   ] },
   { "group": "Macro", "page": "Rates Forward", "at": ["/rates-forward"], "does": [
     {"what": "The forward path, term premium and convexity score", "is": "tool", "tools": ["run_page", "page_runs", "macro_series"]}

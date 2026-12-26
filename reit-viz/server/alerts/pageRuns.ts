@@ -2230,6 +2230,120 @@ const ratesForward: ResearchRun = async (spec) => {
   };
 };
 
+// ── Macro Regime (/regime): the page's own code (lib/macroRegime) on FRED's GDP (with GDPNow after the last print)
+// and CPI: each month's growth × inflation regime and tier, smoothed by the page's confirmation months, the episodes,
+// the moves that would change the regime, the market's latest readings, and each name's return (or a metric's change)
+// in each regime with their averages. Names: a saved list or auto basket (a level's group is its auto basket), typed
+// tickers, or every workbook name as the page opens (hidden names out); names off the workbook read their closes.
+const macroRegime: ResearchRun = async (spec) => {
+  const [MR, MD, MV, DS, WB, UB, AB] = await Promise.all([
+    import("@/lib/macroRegime"), import("@/lib/macroRegimeDefaults"), import("@/lib/metricView"), import("@/lib/dataService"),
+    import("@/lib/fetchWorkbookTickers"), import("@/lib/useBaskets"), import("@/lib/autoBaskets"),
+  ]);
+  const d = MD.MACRO_REGIME_DEFAULTS;
+  const confirm = spec.confirm_months == null ? d.confirmMonths : Number(spec.confirm_months);
+  if (!(MD.CONFIRM_MONTHS as readonly number[]).includes(confirm)) throw new Error(`confirm_months is ${MD.CONFIRM_MONTHS.join(", ")} (the page's choices)`);
+  const change = spec.change == null ? undefined : String(spec.change);
+  if (change !== undefined && change !== "pct" && change !== "level") throw new Error("change is pct or level");
+  if (change !== undefined && spec.metric == null) throw new Error("change is for a metric: price moves are % changes");
+  const mv = MV.metricView(spec.metric == null ? d.metric : String(spec.metric), change as "pct" | "level" | undefined);
+  const text = MR.regimeStatText(mv);
+  const SORTS: Record<string, string> = { name: "ticker", goldilocks: "GOLDILOCKS", reflation: "REFLATION", stagflation: "STAGFLATION", deflation: "DEFLATION" };
+  const STATS: Record<string, string> = { return: "annReturn", up_months: "hitRate", sharpe: "sharpe" };
+  const [dRegime, dStat] = d.sortColumn.split(":");
+  const sortBy = String(spec.sort_by ?? Object.keys(SORTS).find((k) => SORTS[k] === dRegime));
+  if (!(sortBy in SORTS)) throw new Error(`sort_by is ${Object.keys(SORTS).join(", ")}`);
+  const stat = String(spec.stat ?? Object.keys(STATS).find((k) => STATS[k] === dStat));
+  if (!(stat in STATS)) throw new Error(`stat is ${Object.keys(STATS).join(", ")}`);
+  if (stat === "sharpe" && !text.sharpe) throw new Error("a level change has no Sharpe (the page leaves the column out)");
+  const sortColumn = sortBy === "name" ? "ticker" : `${SORTS[sortBy]}:${STATS[stat]}`;
+  const dir = spec.dir == null ? (sortColumn === "ticker" ? "asc" : d.sortDir) : String(spec.dir);
+  if (dir !== "asc" && dir !== "desc") throw new Error("dir is asc or desc");
+  const limit = spec.limit == null ? 25 : Number(spec.limit);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new Error("limit is a whole number from 1 to 500");
+  const nEpisodes = spec.episodes == null ? 12 : Number(spec.episodes);
+  if (!Number.isInteger(nEpisodes) || nEpisodes < 0 || nEpisodes > 200) throw new Error("episodes is a whole number from 0 to 200");
+  // The names, as the page's tickers and yahooTickers: the workbook's (hidden names out) in the scope, and the scope's
+  // names off the workbook, which read their closes (price only).
+  if (spec.list != null && Array.isArray(spec.tickers) && spec.tickers.length) throw new Error("names: a list or tickers, one of the two");
+  const [all, visible] = await Promise.all([DS.getTickers(), WB.fetchWorkbookTickers()]);
+  const wbAll = new Set((all as { ticker: string }[]).map((t) => String(t.ticker).toUpperCase()));
+  let members: Set<string> | null = null, scope = "every workbook name";
+  if (spec.list != null) {
+    // findBasketSync reads the saved lists and the auto baskets these load.
+    await UB.loadSavedBaskets();
+    await (await import("@/lib/tickerTags")).hydrateTags(true);
+    await AB.refreshAutoBaskets();
+    const b = UB.findBasketSync(String(spec.list));
+    if (!b) throw new Error(`no list "${spec.list}"`);
+    members = new Set(b.tickers.map((t) => t.toUpperCase()));
+    scope = `the list ${b.name}`;
+  } else if (Array.isArray(spec.tickers) && spec.tickers.length) {
+    members = new Set(spec.tickers.map(upper).filter(Boolean));
+    scope = "the names given";
+  }
+  const tickers = visible.map((t) => String(t.ticker)).filter((t) => !members || members.has(t.toUpperCase()));
+  const yahooTickers = members ? [...members].filter((t) => !wbAll.has(t)) : [];
+  const shown = new Set(tickers.map((t) => t.toUpperCase()));
+  const hidden = members ? [...members].filter((t) => wbAll.has(t) && !shown.has(t)) : [];
+  const { result: r, latestMacro } = await MR.loadMacroRegime(confirm);
+  if (!r.classifications.length) throw new Error("no regimes: FRED's GDP and CPI didn't load");
+  let groupLoad: import("@/lib/macroRegime").RegimeGroupLoad | null = null, skips: import("@/lib/macroRegime").RegimeMetricSkips | null = null;
+  const stats = !tickers.length && !yahooTickers.length ? [] : (await MR.loadRegimeStats({ tickers, yahooTickers, classifications: r.classifications, mv }, {
+    isCancelled: () => false, isStopped: () => false, onGroupLoad: (v) => { groupLoad = v; }, onMetricSkips: (v) => { skips = v; },
+  })) ?? [];
+  const agg = MR.aggregateByRegime(stats);
+  const last = r.classifications[r.classifications.length - 1];
+  const rows = MR.sortRegimeRows(MR.regimeRowsOf(stats), sortColumn, dir);
+  const n2 = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : +v.toFixed(2));
+  const label = (k: string) => (MR.COARSE_META as Record<string, { label: string }>)[k]?.label ?? (MR.GRANULAR_META as Record<string, { label: string }>)[k]?.label ?? k;
+  const monthsIn = (ep: { start: string; end: string }) => r.classifications.filter((c) => c.month >= ep.start && c.month <= ep.end).length;
+  const nowEp = r.episodes[r.episodes.length - 1], nowTier = r.granularEpisodes[r.granularEpisodes.length - 1];
+  const statNames = mv.isPrice ? { annReturn: "ann_return_pct", hitRate: "up_months_pct", sharpe: "sharpe" }
+    : mv.mode === "level" ? { annReturn: "avg_monthly_change", hitRate: "up_months_pct", sharpe: null }
+    : { annReturn: "ann_change_pct", hitRate: "up_months_pct", sharpe: "sharpe" };
+  const statsOf = (s: import("@/lib/macroRegimeStats").TickerRegimeStat | undefined) => s ? {
+    months: s.monthsObserved, [statNames.annReturn]: n2(s.annualizedReturn), [statNames.hitRate]: n2(s.hitRate),
+    ...(statNames.sharpe ? { [statNames.sharpe]: n2(s.sharpe) } : {}),
+  } : null;
+  const latest = (p: { value: number; date: string } | null) => (p ? { pct: n2(p.value), date: p.date } : null);
+  const gl = groupLoad as import("@/lib/macroRegime").RegimeGroupLoad | null, sk = skips as import("@/lib/macroRegime").RegimeMetricSkips | null;
+  return {
+    as_of: last.month, confirm_months: confirm,
+    regime: {
+      now: label(last.smoothedRegime), tier: label(last.smoothedGranular), since: nowEp?.start ?? null, months: nowEp ? monthsIn(nowEp) : null,
+      tier_since: nowTier?.start ?? null, unconfirmed_reading: label(last.rawGranular),
+    },
+    growth: { gdp_yoy_pct: n2(last.growthYoY), change_6m_pp: n2(last.growthDelta) },
+    inflation: { cpi_yoy_pct: n2(last.inflationYoY), change_6m_pp: n2(last.inflationDelta) },
+    intensity_pp: n2(last.intensity), strong_from_pp: n2(r.intensityCutoff),
+    gdp: { last_print: r.lastOfficialGDPDate ?? null, nowcast: r.nowcast ? { date: r.nowcast.date, gdpnow_saar_pct: n2(r.nowcast.valueSAAR) } : null },
+    latest: { ten_year: latest(latestMacro.ust10y), fed_funds: latest(latestMacro.fedFunds), hy_spread: latest(latestMacro.hyOAS), ig_spread: latest(latestMacro.igOAS), cpi_yoy: latest(latestMacro.cpiYoY) },
+    to_change: MR.transitionsOf(last).map((t) => ({ to: label(t.to), growth_move_pp: n2(t.growthMove), inflation_move_pp: n2(t.inflationMove), smallest_pp: n2(t.minMove), by: t.driver })),
+    history: {
+      since: r.classifications[0].month, months: r.classifications.length,
+      share_pct: Object.fromEntries(MR.COARSE_ORDER.map((k) => [label(k), n2((r.classifications.filter((c) => c.smoothedRegime === k).length / r.classifications.length) * 100)])),
+      episodes: r.episodes.length,
+      recent: r.episodes.slice(-nEpisodes).map((e) => ({ regime: label(e.regime), from: e.start, to: e.end, months: monthsIn(e) })),
+    },
+    trajectory: r.classifications.slice(-24).map((c) => ({ month: c.month, growth_change_pp: n2(c.growthDelta), inflation_change_pp: n2(c.inflationDelta), tier: label(c.smoothedGranular) })),
+    reads: mv.isPrice ? "price" : mv.label, stat_labels: text.label,
+    by_regime: MR.COARSE_ORDER.map((k) => ({
+      regime: label(k), names: agg[k].nTickers, [`avg_${statNames.annReturn}`]: n2(agg[k].avgAnnReturn), [`avg_${statNames.hitRate}`]: n2(agg[k].avgHitRate),
+      ...(statNames.sharpe ? { [`avg_${statNames.sharpe}`]: n2(agg[k].avgSharpe) } : {}),
+    })),
+    names: {
+      scope, read: rows.length, sorted_by: sortColumn === "ticker" ? `name ${dir}` : `${label(sortColumn.split(":")[0])} ${text.label[sortColumn.split(":")[1] as "annReturn"]} ${dir}`,
+      rows: rows.slice(0, limit).map((row) => ({ ticker: row.ticker, ...Object.fromEntries(MR.COARSE_ORDER.map((k) => [label(k), statsOf(row.byR[k])])) })),
+      more: Math.max(0, rows.length - limit),
+      ...(hidden.length ? { hidden_on_the_workbook: hidden } : {}),
+      ...(sk ? { not_read: { no_series: sk.missing, too_sparse: sk.sparse } } : {}),
+      ...(gl?.missing.length ? { no_prices: gl.missing } : {}),
+    },
+    note: "A month's regime is where GDP's and CPI's year-on-year growth moved over 6 months (up or down each), confirmed after the page's months in a row; a name's figures use only the months spent in each regime. What happened, not a forecast. A metric run leaves out names off the workbook.",
+  };
+};
+
 export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-pair-rank": pairRank,
   "research-pair-rank-validate": pairRankValidate,
@@ -2255,4 +2369,5 @@ export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-book-matrix": bookMatrix,
   "research-basket-performance": basketPerformance,
   "research-rates-forward": ratesForward,
+  "research-macro-regime": macroRegime,
 };
