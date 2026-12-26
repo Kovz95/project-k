@@ -654,9 +654,13 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
     so the tool builds the spec the page's "Alert me" saves and tries that kind, saving nothing. A page joins with
     one entry in `SCREENS`; its spec builder is a pure function in the page's defaults module, which the page's
     "Alert me" calls too (`rsiRegimeDefaults.ts` `rsiScreenSpec`, `oscillatorsDefaults.ts` `oscScreenSpec`,
-    `slowStochDefaults.ts` `slowStochScreenSpec`), beside the configuration's name by the rule the page's sweep
-    uses. What the optimizer pages share is `lib/screenAlertDefaults.ts`; the input they open on is
-    `lib/optimizerInputDefaults.ts`. A defaults module loads types and other defaults modules only.
+    `slowStochDefaults.ts` `slowStochScreenSpec`, `rocDefaults.ts` `rocScreenSpec`, `tvaDefaults.ts`
+    `tvaScreenSpec`, `harsiDefaults.ts` `harsiScreenSpec`), beside the configuration's name by the rule the page's
+    sweep uses. What the optimizer pages share is `lib/screenAlertDefaults.ts`; the input they open on is
+    `lib/optimizerInputDefaults.ts`. A defaults module loads types, other defaults modules and
+    `lib/forwardReturns` (which loads nothing) only. A page's setting never takes a word the tool's own arguments
+    use (`period` is the date range: ROC's is `roc_period`). What a page gets wrong is said with the answer
+    (`caution`), not changed here.
   - Tests: `research-run` (the real engine) and `mcp.test.ts`.
 - **Pages outside Research** (the plan's B6) are one set too (`server/mcp/pageTools.ts`): `page_runs` (each run, its
   page and its settings with the page's defaults) and `run_page` (a run and its settings). A run joins with one entry

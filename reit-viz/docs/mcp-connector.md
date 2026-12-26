@@ -117,7 +117,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `run_screen` | `/api/alerts`, `POST /api/alerts/:id/try`, `POST /api/alerts/try`, `GET /api/alerts/try/:key` | one screen run now by its page's code, everything that passes; saves and posts nothing |
 | `research_pages` | none: `shared/mcpCoverage.json` and `server/mcp/researchTools.ts` | the Research hub's pages, the verbs each has and the tool that runs each; with a page, what its Optimize sweeps and its own settings with their defaults |
 | `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`, `research-harsi`, `research-zscore`, `research-momentum`, `research-combo`, `research-ma-slope`, `research-range`, `research-pair-opt`, `research-auto-trendline`, `research-pca`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI, Z-Score, Momentum, Combo, MA Slope, Range, Pair Optimizer, Fractal Trendline backtest, PCA): each name's best configurations, what followed their signals (Dual MA: a trade backtest; Pair Optimizer: pairs, not names; PCA: the group as one), and where the name stands today |
-| `research_screen` | `POST /api/alerts/try` with the page's nightly kind (`rsi-regime-signal`, `oscillators-signal`, `slow-stoch-signal`), `GET /api/alerts/try/:key` | which of the names given are firing one configuration of a Research page now (RSI Regime, Oscillators, Slow Stochastic so far), each with its side and the bar it fired on; nothing saved |
+| `research_screen` | `POST /api/alerts/try` with the page's nightly kind (`rsi-regime-signal`, `oscillators-signal`, `slow-stoch-signal`, `roc-signal`, `tva-signal`, `harsi-signal`), `GET /api/alerts/try/:key` | which of the names given are firing one configuration of a Research page now (RSI Regime, Oscillators, Slow Stochastic, ROC, TVA, HARSI so far), each with its side and the bar it fired on; nothing saved |
 | `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs, Similar Setups, the Setups Screener, Sigma Snapshot, Price action, Rank Matrix and its Pairs tab, Ranking, Re-rate and Residence, the Valuation Workbench's Bull / Bear, Attribution and the verdict's track record): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
 | `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`, `-rank-matrix-pairs`, `-ranking`, `-val-rerate`, `-bull-bear`, `-attribution`, `-pd-verdict`, `-regression`, `-driver-scan`, `-pair-detail`, `-pair-signals`, `-book-matrix`, `-basket-performance`, `-rates-forward`, `-macro-regime`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
@@ -410,6 +410,24 @@ With `viz:write`:
   - A defaults module may load other defaults modules, and nothing else: `mcp.test.ts` follows the chain.
   - Checked on the real adapters: %K's crossings of the two levels counted again from the test site's bars for both
     pages (names, dates, sides, bars ago), and the other signals and the EWO held to each page's own firing.
+  - **ROC, TVA and HARSI** (2026-12-26) joined the same way: `rocScreenSpec`, `tvaScreenSpec`, `harsiScreenSpec`
+    in the pages' defaults modules, each beside the configuration's name by the sweep's rule (`buildConfigLabel`,
+    `tvaCfgLabel`, `harsiCfgName`, which the sweeps call) and the configuration of what was asked (`rocConfigOf`,
+    `tvaParamsOf`; HARSI's is the page's own parser, `parseHarsiConfig`, moved as it stood, on the grid the page
+    opens with). Old lines against new on 20,000 inputs: the same specs, names, keys and parses.
+    - ROC's period is `roc_period`: `period` is the date range, for every page. A test keeps a page's setting from
+      taking a word the tool's own arguments use.
+    - A defaults module may also load `lib/forwardReturns` (ROC's names use its percent format), which loads
+      nothing itself: the test holds it to that.
+    - Checked on the real adapters: ROC's zero crosses, level crosses and reversions counted again from the closes;
+      TVA's regime flips and HARSI's level crosses counted again from the engine's lines; the other signals, weekly
+      and monthly bars held to each page's own firing.
+    - Two faults of the pages found on the way, said with the answer (`caution`) and not changed:
+      - ROC's Screen (lib/rocSweep's grid lists, which its nightly alert reads too) puts the two reversion signals
+        on the other side from the Optimize table's (lib/rocSignalDetect): the fall back inside +threshold counts
+        as long, the bounce back inside −threshold as short. Which names fire is the same.
+      - TVA's "Bull / Bear Divergence" can't fire: bull pressure is the smoothed oscillator plus the multiplier ×
+        its deviation, bear pressure the same minus it, so they don't cross. Its sweep finds no signals.
   - Saving a screen as a nightly one (A3) is next: it needs the page's preset capture as well, so that opening the
     saved screen from Nightly Screens restores the page.
   - `horizon_bars` is in bars of the series searched: on weekly bars 21 is 21 weeks, as the page's own hint says.

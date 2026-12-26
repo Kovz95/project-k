@@ -3,6 +3,7 @@
 // doubling as the main-thread fallback. Pure compute: no React, no fetching.
 import { computeROC, ROC_SIGNAL_HANDLERS, detectSignals, SIGNAL_META } from "@/lib/rocSignalDetect";
 import { computeForwardProfile, summarizeSignals, computeCompositeScore, pctSigned } from "@/lib/forwardReturns";
+import { buildConfigLabel } from "@/lib/rocDefaults";
 import { mapWeeklyIndexToDaily } from "@/lib/weeklyDownsample";
 import { yieldMain } from "@/lib/yieldMain";
 
@@ -56,22 +57,9 @@ export interface ConfigResult {
 }
 
 
-export function buildConfigLabel(cfg: RocConfig): string {
-  switch (cfg.signalType) {
-    case "zero_cross":
-      return `ROC(${cfg.period}) cross 0`;
-    case "threshold_cross":
-      return `ROC(${cfg.period}) cross ±${pctSigned(cfg.threshold ?? 0.05)}`;
-    case "threshold_reversion":
-      return `ROC(${cfg.period}) ±${pctSigned(cfg.threshold ?? 0.05)} reversion`;
-    case "fast_slow_cross":
-      return `ROC fast=${cfg.period} vs slow=${cfg.slowPeriod ?? 0}`;
-    case "slope_curvature":
-      return `ROC(${cfg.period}) slope/curv lkb=${cfg.slopeLookback ?? 5}`;
-    default:
-      return `ROC(${cfg.period})`;
-  }
-}
+// A configuration's name: lib/rocDefaults (moved there as it stood, 2026-12-26), so that a screen made off the page
+// names a configuration as the sweep does.
+export { buildConfigLabel };
 
 /** First bar a config may signal on: the ROC lookback (`p`, in signal-timeframe bars) plus a
  *  half-year warm-up, in the bars the signals are detected on. W/D + M/D detect on DAILY bars
