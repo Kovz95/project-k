@@ -532,6 +532,16 @@ In-App Channels' rules on `alert_inbox`, the queue on `alert_monitoring`, the Pr
     `sanitizePairCfg`, `pairOptsOf`) and its windows moved as they stood into `lib/liquidityCapacity.ts` and
     `lib/liquidityPairs.ts`; run against the page's old code on 200,000 rows and 20,000 settings. A name with no live
     reading isn't sized: the page's Global mode falls back to the FactSet snapshot's ADV, which the tool doesn't read.
+13. **Daily Ranks' Sizes tab** (2026-12-26): `daily_ranks` takes `view: "sizes"`: the newest list turned into position
+    sizes with the list's saved settings (or `sizes` to try, never saved), the Book's sides and sizes, and the fund's
+    volume limits (`fund`, as `liquidity` takes it: the page keeps them in the browser). The volumes are read as the tab
+    reads them (the nightly figures, then a direct read of the rest, on 63 days). The answer is the tab's: each line's
+    suggested size, change, Do, tier and what held it down; the totals against the targets; the notes under them, word
+    for word; where it leans; what moves together; how many sizes "Copy to my Book" would change (the page's button,
+    never the tool's). The tab's derivations (`components/dailyRanks/SizesTab.tsx`), the Today rows it reads
+    (`TodayTab.tsx`) and the Book's position rule (`lib/bookStore.ts`, as `lib/bookPositions.ts`) moved as they stood
+    into `lib/dailySizesView.ts`; run against the old code on 8,000 random lists, Books and volumes, the notes and side
+    notes rendered from the old JSX.
 
 ## 5. Rules that stay
 
@@ -584,7 +594,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 241: 158 covered, 20 partly, 49 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 241: 159 covered, 20 partly, 48 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 34 covered, 0 partly, 6 to build, 9 off, 0 need none |
 | Server routes | 272: 177 covered, 0 partly, 34 to build, 41 off, 20 need none |
 | Alert section actions | 133: 70 covered, 0 partly, 14 to build, 47 off, 2 need none |
@@ -654,7 +664,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Save a ranked group as a list | ✅ `save_list` |
 | **Daily Ranks** `/daily-ranks` | A list's newest ranks, with each name's own reading | ✅ `daily_ranks` |
 |  | The list's Track record and Over time tabs | ✅ `daily_ranks` |
-|  | Sizes from the ranks | ☐ C |
+|  | Sizes from the ranks | ✅ `daily_ranks` |
 |  | Save or change a list; rank it now | ✅ `save_daily_ranks_list`, `run_now` |
 |  | Delete a Daily Ranks list | ☐ A4 |
 | **Pair Rank** `/pair-rank` `/pair-ratios` | Rank a group by comparing every pair, with any judges | ✅ `run_page`, `page_runs` |

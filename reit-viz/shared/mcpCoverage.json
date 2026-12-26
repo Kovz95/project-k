@@ -74,7 +74,7 @@
   { "group": "Ranks", "page": "Daily Ranks", "at": ["/daily-ranks"], "does": [
     {"what": "A list's newest ranks, with each name's own reading", "is": "tool", "tools": ["daily_ranks"]},
     {"what": "The list's Track record and Over time tabs", "is": "tool", "tools": ["daily_ranks"]},
-    {"what": "Sizes from the ranks", "is": "todo", "step": "C"},
+    {"what": "Sizes from the ranks", "is": "tool", "tools": ["daily_ranks"]},
     {"what": "Save or change a list; rank it now", "is": "tool", "tools": ["save_daily_ranks_list", "run_now"]},
     {"what": "Delete a Daily Ranks list", "is": "todo", "step": "A4"}
   ] },

@@ -44,7 +44,12 @@ import { Timeframe } from "../stockAlerts/gen/price/v1/price";
 import { decisionLabel, drawnOnLabel, lasting, unitsLabel, workbookPriceNames, type WorkbookPricesAnswer } from "@/lib/workbookPricesView";
 import { STALE_DAYS, daysAgo, formatBytes, isStale } from "@/lib/uploadsView";
 import { AHEAD, apart, historyRows, recordLines, testLines, verdictWord, type Line as RecordLine } from "@/lib/dailyRanksViews";
-import { listProof, proofOf, testSentence } from "@/lib/dailyRanksWords";
+import { listProof, proofOf, sizingSentence, testSentence } from "@/lib/dailyRanksWords";
+import { ACT, ADV_WINDOW as SIZES_ADV, heldOf, noVolText, offText, sideLimitText, sideWord, sizeBalanceOf, sizeLinesOf, sizePlanOf, sizesAdv, sizeSummaryOf, sizeTiltsOf, skippedText, todayRowsOf, UNSIZED_TEXT, VOLUME_FAILED_TEXT } from "@/lib/dailySizesView";
+import { DEFAULT_SIZES, movesTogether, normalizeSizes } from "@/lib/dailySizing";
+import { bookSides } from "@/lib/bookPositions";
+import type { DailyLatest } from "@/lib/dailyRanksApi";
+import type { AdvEntry, AdvMap } from "@/lib/workbookAdv";
 import { JUDGE_AFTER, type DailyRecord, type DailyTest } from "@/lib/dailyRankRecord";
 import { READING_LABEL, readingOf } from "@/lib/dailyRankReading";
 import { sortRowsBy } from "@/lib/tableSortRows";
@@ -102,6 +107,23 @@ export const BREADTH_MAS = [
 /** Direction Ranks' charts, in the order its lists hold them (client/src/lib/directionRank.ts DIR_TFS). */
 export const DIRECTION_CHARTS = ["hourly", "daily", "weekly"] as const;
 
+/** The Liquidity and Capacity page's sizing settings, as the tools take them. The page keeps them in the browser that set
+ *  them, so a tool takes them as input, each the page's default when not given. */
+const FUND_INPUT = z.object({
+  aum_mm: z.number().positive().optional(), tiers: z.array(z.object({ label: z.string().min(1).max(20), pct: z.number().positive().max(100) })).min(1).max(6).optional(),
+  build_days: z.number().positive().max(250).optional(), participation_pct: z.number().positive().max(100).optional(), size_for_exit: z.boolean().optional(),
+  exit_days: z.number().positive().max(250).optional(), exit_participation_pct: z.number().positive().max(100).optional(),
+  stress_haircut_pct: z.number().min(0).max(90).optional(), adv_basis: z.enum(["median", "mean", "p25"]).optional(),
+}).optional().describe("the page's sizing settings, each its default when not given: a $3,000 million book, tiers Core 5%, Standard 2.5%, Starter 1.5%, built over 5 days at 15% of volume, and exitable in 2 days at 20%, on the median ADV, no stress haircut");
+/** The settings given, sanitised as the page sanitises what it stores. */
+const fundConfig = (f?: Record<string, any>) => sanitizeConfig({
+  aumMM: f?.aum_mm, tiers: f?.tiers, buildDays: f?.build_days, participationPct: f?.participation_pct, sizeForExit: f?.size_for_exit,
+  exitDays: f?.exit_days, exitParticipationPct: f?.exit_participation_pct, stressHaircutPct: f?.stress_haircut_pct, advBasis: f?.adv_basis,
+});
+const fundEcho = (cfg: ReturnType<typeof fundConfig>) => ({
+  aum_mm: cfg.aumMM, build_days: cfg.buildDays, participation_pct: cfg.participationPct, size_for_exit: cfg.sizeForExit,
+  exit_days: cfg.exitDays, exit_participation_pct: cfg.exitParticipationPct, stress_haircut_pct: cfg.stressHaircutPct, adv_basis: cfg.advBasis,
+});
 const NOT_A_FORECAST = "The site says none of this has been shown to predict returns: it describes the charts as they stand.";
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -333,16 +355,23 @@ export function siteReadTools(k: Kit): void {
     description: [
       "The site's Daily Ranks: saved groups ranked 1…N every trading night by comparing every pair of names. Without `list`: the saved lists, how each is judged and its newest day.",
       "With `list` (a name or id): its newest ranking. Each row has the place (1 = beats the others by the most), the average margin over its pairs (-100…+100), its own reading against cash (-100 down…+100 up), pairs won, lost and too close to call, and its place the session before and a week ago.",
-      "`view: \"record\"`: its Track record tab: per horizon (1 week, 1 month, 3 months) how the top fifth did against the bottom fifth and how well the order matched what came next, and each stock's up and down calls, with the page's Reading (promising, could be luck, mixed, worked backwards, not a test); a t only where the tab shows one. Also its ten-year test (today's members ranked at each month-end: survivors only) and the days filled in later, never judged. `view: \"over_time\"`: its Over time tab: each name's place now and 20 saved days back, best, worst, average and share of days in the top fifth.",
+      "`view` reads the list's other tabs: Track record (how the top fifth did against the bottom, and each stock's up and down calls, with the page's Reading), Over time (each name's place on 20 saved days), and Sizes (the list turned into position sizes beside the Book's, with the page's totals, notes and leans).",
       NOT_A_FORECAST,
     ].join(" "),
     inputSchema: {
       list: z.string().max(120).optional(),
       top: z.number().int().min(1).max(1000).default(50),
-      view: z.enum(["today", "record", "over_time"]).default("today").describe("with `list`: today's ranking (the default), its Track record tab, or its Over time tab"),
+      view: z.enum(["today", "record", "over_time", "sizes"]).default("today").describe("with `list`: today's ranking (the default), or a tab. record: per horizon (1 week, 1 month, 3 months) how the top fifth did against the bottom fifth and how well the order matched what came next, and each stock's up and down calls, with the page's Reading (promising, could be luck, mixed, worked backwards, not a test), a t only where the tab shows one; its ten-year test (today's members ranked at each month-end: survivors only) and the days filled in later, never judged. over_time: each name's place now and 20 saved days back, best, worst, average and share of days in the top fifth. sizes: the list's saved sizing settings (or `sizes`), the Book's sides and sizes, and `fund`'s volume limits"),
+      fund: FUND_INPUT,
+      sizes: z.object({
+        long_pct: z.number().min(0).max(500).optional(), short_pct: z.number().min(0).max(500).optional(), max_pct: z.number().min(0.1).max(100).optional(),
+        band_pct: z.number().min(0).optional(), use_own_reading: z.boolean().optional(), use_volatility: z.boolean().optional(), use_volume: z.boolean().optional(),
+        held_only: z.boolean().optional(),
+      }).optional().describe("with view sizes: settings to try instead of the list's saved ones (each one not given stays the saved one; nothing is saved): the long and short targets and the largest position (% of the book), changes ignored under band_pct, smaller when its own reading disagrees, smaller when it's jumpy, limited by trading volume, only names in the Book"),
     },
     annotations: { ...READ_ONLY, title: "Daily Ranks" },
-  }, (async ({ list, top, view }: { list?: string; top: number; view: "today" | "record" | "over_time" }) => {
+  }, (async ({ list, top, view, fund, sizes }: { list?: string; top: number; view: "today" | "record" | "over_time" | "sizes"; fund?: Record<string, any>; sizes?: Record<string, any> }) => {
+    if ((fund || sizes) && view !== "sizes") throw new Error("`fund` and `sizes` are for view \"sizes\"");
     const all = need(await api.get("/api/daily-ranks"), "Daily Ranks");
     const setups: Record<string, any>[] = all.setups ?? [];
     const head = (s: Record<string, any>) => ({
@@ -361,6 +390,7 @@ export function siteReadTools(k: Kit): void {
     if (!run) return { ...head(hit), note: "no ranking yet: its first run hasn't finished" };
     if (view === "record") return { ...head(hit), view, ...dailyRecord(hit, latest.record ?? null, latest.test ?? null), note: NOT_A_FORECAST };
     if (view === "over_time") return { ...head(hit), view, ...(await dailyOverTime(hit.id, run, top)), note: NOT_A_FORECAST };
+    if (view === "sizes") return { ...head(hit), view, ...(await dailySizes(hit, latest as DailyLatest, fund, sizes, top)) };
     const rows = [...run.names].sort((a, b) => a.r - b.r);
     return {
       ...head(hit), as_of: run.date, made: run.kind, computed_at: run.computedAt, names: rows.length, pairs: run.pairs, cash_place: run.cash,
@@ -375,6 +405,79 @@ export function siteReadTools(k: Kit): void {
       note: NOT_A_FORECAST,
     };
   }));
+
+  /** Daily Ranks' Sizes tab (lib/dailySizesView, lib/dailySizing): the newest list sized with the list's saved settings
+   *  (or the ones given, not saved), the Book's sides and sizes, and the fund's trading-volume limits, read as the tab
+   *  reads them: the nightly dollar volumes first, then a direct read of the rest. */
+  async function dailySizes(setup: Record<string, any>, latest: DailyLatest, f: Record<string, any> | undefined, so: Record<string, any> | undefined, top: number) {
+    const run = latest.run!;
+    const saved = normalizeSizes(setup.spec?.sizes ?? DEFAULT_SIZES);
+    const tried = so ? Object.fromEntries(Object.entries({ longPct: so.long_pct, shortPct: so.short_pct, maxPct: so.max_pct, band: so.band_pct, useAbs: so.use_own_reading, useVol: so.use_volatility, useCap: so.use_volume, heldOnly: so.held_only }).filter(([, v]) => v !== undefined)) : null;
+    const o = tried ? normalizeSizes({ ...saved, ...tried }) : saved;
+    const cfg = fundConfig(f), tiers = tierThresholds(cfg).map((t) => t.tier), tau = setup.spec?.judging?.tau;
+    const blob = need(await api.get(`/api/prefs/${encodeURIComponent(BOOK_PREF)}`), "the Book")?.value;
+    // The Book's sides as its store reads them; the day a position was added isn't read here.
+    const book = blob && typeof blob === "object" ? bookSides(blob, () => "") : { longs: [], shorts: [] };
+    const held = heldOf(book), rows = todayRowsOf(latest, book), info = new Map(rows.map((r) => [r.t, r]));
+    const names = run.names.map((x) => x.t);
+    const adv = o.useCap && names.length ? await sizesAdv(names, bulkAdv, advRead) : { map: null, failed: false };
+    const plan = sizePlanOf(run, held, adv.map, cfg, o, tau), lines = sizeLinesOf(plan, info, tiers, tau);
+    const sum = sizeSummaryOf(lines, run, held, info, o, adv.map), bal = sizeBalanceOf(plan, o, sum.now, sum.sized);
+    const together = latest.detail?.near ? movesTogether(lines, latest.detail.near) : null;
+    const notes = [
+      ...([1, -1] as const).map((side) => sideLimitText(plan, lines, side)),
+      sum.off.length > 0 ? offText(sum.off.length, sum.offPct) : null,
+      sum.anyHeld && !sum.sized ? UNSIZED_TEXT : null,
+      plan.skipped.length > 0 ? skippedText(plan.skipped) : null,
+      adv.failed ? VOLUME_FAILED_TEXT : sum.noVol > 0 ? noVolText(sum.noVol) : null,
+    ].filter((x): x is string => !!x);
+    const tilts = sizeTiltsOf(lines), shown = [...lines].sort((a, b) => a.rank - b.rank);
+    return {
+      as_of: run.date, sizing_test: sizingSentence(latest.test ?? null, run.names.length).text,
+      settings: { long_pct: o.longPct, short_pct: o.shortPct, max_pct: o.maxPct, band_pct: o.band, use_own_reading: o.useAbs, use_volatility: o.useVol, use_volume: o.useCap, held_only: o.heldOnly, saved: !tried },
+      fund: fundEcho(cfg),
+      totals: bal.totals.map(([k, a, b, c]) => ({ side: k, in_book_now_pct: sum.sized ? round(a, 4) : null, suggested_pct: round(b, 4), target_pct: c })),
+      notes,
+      ...(bal.evened ? { to_bring_the_net_back: { long_pct: bal.evened.longPct, short_pct: bal.evened.shortPct } } : {}),
+      ...(bal.canMatch ? { book_totals: { long_pct: bal.match.longPct, short_pct: bal.match.shortPct } } : {}),
+      leans: tilts.slice(0, 8).map((x) => ({ group: x.k, long_pct: round(x.long, 4), short_pct: round(x.short, 4), net_pct: round(x.net, 4) })),
+      ...(tilts.length > 8 ? { leans_not_shown: tilts.length - 8 } : {}),
+      moving_together: together == null ? "comes with the next run" : together.slice(0, 6).map((g) => ({
+        side: sideWord(g.side), size_pct: round(g.size, 4), names: g.names.slice(0, 10), ...(g.names.length > 10 ? { more: g.names.length - 10 } : {}),
+        correlation: g.lo === g.hi ? round(g.lo, 2) : [round(g.lo, 2), round(g.hi, 2)],
+      })),
+      sized: lines.length, shown: Math.min(top, shown.length),
+      rows: shown.slice(0, top).map((l) => ({
+        rank: l.rank, ticker: l.t, name: l.name, group: l.kind || null, side: sideWord(l.side), in_book: l.held != null, ...(l.against ? { book_side_against_the_list: true } : {}),
+        now_pct: l.held == null ? null : l.now, suggested_pct: round(l.size, 4), suggested_usd_mm: round((l.size / 100) * cfg.aumMM, 4),
+        change_pct: l.change == null || l.held == null ? null : round(l.change, 4), do: ACT[l.act], tier: l.tier || null, held_down_by: l.cappedBy,
+        rank_score: Math.round(100 * l.conviction),
+        own_reading: o.useAbs && l.a != null ? { times: round(l.absMult, 3), reads: READING_LABEL[readingOf(l.a)] } : null,
+        volatility: o.useVol && l.v != null ? { times: round(l.volMult, 3), yearly_pct: Math.round(100 * l.v) } : null,
+        volume_limit_pct: !o.useCap || l.capPct == null ? null : l.capPct >= 100 ? "none" : round(l.capPct, 3),
+      })),
+      book_changes: sum.changes.length,
+      note: `Sizes for the closes of ${run.date}. Suggestions only: nothing trades, and the Book changes only when they are copied on the page. The book size and volume rules are the Liquidity and Capacity page's, which it keeps in the browser that set them: give \`fund\` for yours. ${NOT_A_FORECAST}`,
+    };
+  }
+
+  /** The nightly dollar volumes the Sizes tab reads first (GET /api/liquidity/adv-bulk); none when the route can't answer. */
+  async function bulkAdv(): Promise<AdvMap> {
+    const map: AdvMap = new Map();
+    const r = await api.get(`/api/liquidity/adv-bulk?window=${SIZES_ADV}`, JOB_CALL_MS).catch(() => null);
+    if (!r?.ok || !r.body || typeof r.body !== "object") return map;
+    for (const [t, e] of Object.entries((r.body.results ?? {}) as Record<string, AdvEntry | null>)) if (e) map.set(t.toUpperCase(), e);
+    return map;
+  }
+  /** Then a direct read of the rest, 500 names a call as the page asks (POST /api/liquidity/adv). */
+  async function advRead(names: string[]): Promise<AdvMap> {
+    const map: AdvMap = new Map();
+    for (let i = 0; i < names.length; i += 500) {
+      const body = need(await api.post("/api/liquidity/adv", { tickers: names.slice(i, i + 500), window: SIZES_ADV, refresh: false }, JOB_CALL_MS), "the trading volumes");
+      for (const [t, e] of Object.entries((body?.results ?? {}) as Record<string, AdvEntry | null>)) if (e) map.set(t.toUpperCase(), e);
+    }
+    return map;
+  }
 
   /** Daily Ranks' Track record tab, by its rules (lib/dailyRanksViews, lib/dailyRanksWords): each table's rows with the
    *  page's Reading, a t only where the tab shows one. */
@@ -1682,12 +1785,7 @@ export function siteReadTools(k: Kit): void {
     inputSchema: {
       tickers: z.array(z.string()).max(1000).optional(), basket: z.string().max(120).optional(), book: z.boolean().default(false),
       window_days: z.number().int().min(5).max(504).optional().describe("trading days; 90 by default, the page's 63 with `fund` or `pairs`"),
-      fund: z.object({
-        aum_mm: z.number().positive().optional(), tiers: z.array(z.object({ label: z.string().min(1).max(20), pct: z.number().positive().max(100) })).min(1).max(6).optional(),
-        build_days: z.number().positive().max(250).optional(), participation_pct: z.number().positive().max(100).optional(), size_for_exit: z.boolean().optional(),
-        exit_days: z.number().positive().max(250).optional(), exit_participation_pct: z.number().positive().max(100).optional(),
-        stress_haircut_pct: z.number().min(0).max(90).optional(), adv_basis: z.enum(["median", "mean", "p25"]).optional(),
-      }).optional().describe("the page's sizing settings, each its default when not given: a $3,000 million book, tiers Core 5%, Standard 2.5%, Starter 1.5%, built over 5 days at 15% of volume, and exitable in 2 days at 20%, on the median ADV, no stress haircut"),
+      fund: FUND_INPUT,
       pairs: z.object({
         level: z.enum(["subindustry", "industry", "industryGroup", "subsector", "sector", "economy"]).optional(), same_bucket_only: z.boolean().optional(),
         min_adv_ratio_pct: z.number().min(0).max(100).optional(), max_tier: z.number().int().min(0).optional(),
@@ -1722,10 +1820,7 @@ export function siteReadTools(k: Kit): void {
   /** The Liquidity and Capacity page's sizing (lib/liquidityCapacity) and Pairs view (lib/liquidityPairs) on the names
    *  read, with its settings (each sanitised as the page sanitises what it stores). Adds `capacity` to each name. */
   async function liquiditySizing(list: string[], results: Record<string, Record<string, any> | null>, names: Record<string, Record<string, unknown>>, f?: Record<string, any>, p?: Record<string, any>) {
-    const cfg = sanitizeConfig({
-      aumMM: f?.aum_mm, tiers: f?.tiers, buildDays: f?.build_days, participationPct: f?.participation_pct, sizeForExit: f?.size_for_exit,
-      exitDays: f?.exit_days, exitParticipationPct: f?.exit_participation_pct, stressHaircutPct: f?.stress_haircut_pct, advBasis: f?.adv_basis,
-    });
+    const cfg = fundConfig(f);
     const th = tierThresholds(cfg);
     const rows = list.map((t) => ({ t, c: capacityOf(cfg, th, (results[t] ?? results[upper(t)] ?? undefined) as Parameters<typeof capacityOf>[2], null, cfg.advBasis) }));
     for (const { t, c } of rows) {
@@ -1736,8 +1831,7 @@ export function siteReadTools(k: Kit): void {
       };
     }
     const fund = {
-      aum_mm: cfg.aumMM, build_days: cfg.buildDays, participation_pct: cfg.participationPct, size_for_exit: cfg.sizeForExit,
-      exit_days: cfg.exitDays, exit_participation_pct: cfg.exitParticipationPct, stress_haircut_pct: cfg.stressHaircutPct, adv_basis: cfg.advBasis,
+      ...fundEcho(cfg),
       tiers: th.map((x) => ({ tier: x.tier.label, pct: x.tier.pct, position_usd_mm: round((x.tier.pct / 100) * cfg.aumMM, 6), needs_adv_usd_mm: round(x.requiredAdvMM, 4) })),
     };
     if (!p) return { fund };

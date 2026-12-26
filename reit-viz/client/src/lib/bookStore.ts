@@ -7,6 +7,7 @@
 // (id sys-book, Long / Short) this module publishes, so any filter row, ticker picker
 // or tag-aware table can filter by the book without visiting /book.
 import { dayInZone } from "@/lib/timeFormat";
+import { bookSides, type BookPosition } from "@/lib/bookPositions";
 import { currentTimeZone } from "@/lib/timeZone";
 import { useSyncExternalStore } from "react";
 import { loadServerPref, saveServerPref } from "@/lib/serverPrefs";
@@ -24,15 +25,7 @@ export const BOOK_TAG_COLUMN_NAME = "Book";
 export type BookSide = "long" | "short";
 export type BookFreq = "daily" | "weekly";
 
-export interface BookPosition {
-  /** Upper-case symbol (workbook ticker, Global price symbol or any Yahoo symbol). */
-  t: string;
-  /** Size in % of capital; null = not set. */
-  w: number | null;
-  note: string;
-  /** Date added (local YYYY-MM-DD) — the since-added return starts at that day's close. */
-  at: string;
-}
+export type { BookPosition } from "@/lib/bookPositions";
 
 export interface BookBlob {
   v: 1;
@@ -57,34 +50,14 @@ export function bookToday(): string {
   return dayInZone(new Date(), currentTimeZone());
 }
 
-function normPositions(v: unknown): BookPosition[] {
-  if (!Array.isArray(v)) return [];
-  const out: BookPosition[] = [];
-  const seen = new Set<string>();
-  for (const p of v as any[]) {
-    const t = String(p?.t ?? "").trim().toUpperCase();
-    if (!t || seen.has(t)) continue;
-    seen.add(t);
-    const w = Number(p?.w);
-    out.push({
-      t,
-      w: p?.w === null || p?.w === undefined || p?.w === "" || !Number.isFinite(w) ? null : w,
-      note: typeof p?.note === "string" ? p.note : "",
-      at: typeof p?.at === "string" && /^\d{4}-\d{2}-\d{2}$/.test(p.at) ? p.at : bookToday(),
-    });
-  }
-  return out;
-}
-
 /** Any stored value → a valid blob (old blobs' mirrorTags / tagCol are dropped). */
 export function normalizeBook(v: any): BookBlob {
   if (!v || typeof v !== "object") return { ...BOOK_DEFAULTS };
-  const longs = normPositions(v.longs);
-  const longSet = new Set(longs.map((p) => p.t));
+  const { longs, shorts } = bookSides(v, bookToday);
   return {
     v: 1,
     longs,
-    shorts: normPositions(v.shorts).filter((p) => !longSet.has(p.t)), // a name sits on one side only
+    shorts,
     window: (BOOK_WINDOWS as readonly number[]).includes(v.window) ? v.window : BOOK_DEFAULTS.window,
     freq: v.freq === "weekly" ? "weekly" : "daily",
     topK: (BOOK_TOPKS as readonly number[]).includes(v.topK) ? v.topK : BOOK_DEFAULTS.topK,

@@ -10,8 +10,9 @@ import { Hinted } from "@/components/Hinted";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { useTableSort } from "@/lib/useTableSort";
 import { useBook } from "@/lib/bookStore";
-import { READING_LABEL, aloneRanks, readingOf, type DailyRow } from "@/lib/dailyRank";
-import { CALL_AT, expectedMove } from "@/lib/dailyRankRecord";
+import { READING_LABEL, readingOf } from "@/lib/dailyRank";
+import { CALL_AT } from "@/lib/dailyRankRecord";
+import { todayRowsOf, type TodayRow } from "@/lib/dailySizesView";
 import type { DailyLatest, DailySetupInfo } from "@/lib/dailyRanksApi";
 import { closeDay, pct, useDailyHistory } from "@/lib/dailyRanksClient";
 import { DR_COLUMNS, DR_GROUP_BY_HINT } from "@/lib/hints/dailyRanks";
@@ -25,9 +26,7 @@ import { RankLineChart, type ChartSeries } from "@/pages/weeklyRanks/rankCharts"
 import { CentreBar, MoveCell, ReadingBadge, ReadingMix, READINGS } from "./parts";
 import { RankScatter } from "./RankScatter";
 
-export interface TodayRow extends DailyRow {
-  name: string; kind: string; side: "Long" | "Short" | ""; d1: number | null; w1: number | null; own: number | null; exp: number | null;
-}
+export type { TodayRow };
 
 const fin = (x: number | null | undefined): number | null => (typeof x === "number" && Number.isFinite(x) ? x : null);
 /** What a group header averages (each name counting the same), keyed like the table's sort columns. */
@@ -39,15 +38,7 @@ const GROUP_SUMS: Record<string, (r: TodayRow) => number | null> = {
 /** The table's rows: the list joined with names, your Book, earlier places and the absolute order. */
 export function useTodayRows(d: DailyLatest): TodayRow[] {
   const book = useBook();
-  return useMemo(() => {
-    const own = aloneRanks(d.run?.names ?? []), L = new Set(book.longs.map((p) => p.t.toUpperCase())), S = new Set(book.shorts.map((p) => p.t.toUpperCase()));
-    const model = d.test?.h21.model ?? null;
-    return (d.run?.names ?? []).map((r) => ({
-      ...r, name: d.labels[r.t] ?? r.t, kind: r.g ?? d.kinds[r.t] ?? "", side: L.has(r.t) ? "Long" as const : S.has(r.t) ? "Short" as const : "" as const,
-      d1: d.prev?.places[r.t] === undefined ? null : d.prev.places[r.t] - r.r, w1: d.week?.places[r.t] === undefined ? null : d.week.places[r.t] - r.r,
-      own: own.get(r.t) ?? null, exp: model && model.per100 > 0 && r.a != null ? expectedMove(model, r.a) : null,
-    }));
-  }, [d, book]);
+  return useMemo(() => todayRowsOf(d, book), [d, book]);
 }
 
 function Detail({ row, d, setup, nameOf }: { row: TodayRow; d: DailyLatest; setup: DailySetupInfo; nameOf: (t: string) => string }) {
