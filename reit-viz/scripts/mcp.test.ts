@@ -3313,6 +3313,42 @@ test("attribution: the Workbench's Attribution through a try, the page's setting
   await c.close();
 });
 
+test("rv_track_record: the Premium / Discount lens's verdict through a try, the page's settings, its refusals", async () => {
+  const { tokens } = await connect(await login());
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "run_page", arguments: pageArgs("rv_track_record", args) }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 300, data: { verdict: "Neutral", track_record: null } };
+  const out = (await call({ ticker: "aaa" })).data;
+  assert.deepEqual(site.tryPosts[0], { screenId: "research-pd-verdict", fresh: false, spec: {
+    compare: "peer", ticker: "AAA", level: "subindustry", weighting: "capWeighted", valMetric: "P/FFO FY2", growthMetric: "FY2 FFO Growth", band: 0.2,
+  } }, "the lens's defaults");
+  assert.equal(out.verdict, "Neutral");
+  await call({ compare: "ticker", ticker: "aaa", vs: "bbb", band: 0.35, val_metric: "P/AFFO FY2", growth_metric: "FY1 FFO Growth" });
+  assert.deepEqual((site.tryPosts[1] as { spec: unknown }).spec, {
+    compare: "ticker", ticker: "AAA", level: "subindustry", vs: "BBB", weighting: "capWeighted", valMetric: "P/AFFO FY2", growthMetric: "FY1 FFO Growth", band: 0.35,
+  });
+  await call({ compare: "basket", ticker: "aaa", list: "my office", level: "sector", peer_value: "Office" });
+  const s2 = (site.tryPosts[2] as { spec: { list: unknown; level: string; peerValue: string } }).spec;
+  assert.deepEqual([s2.list, s2.level, s2.peerValue], [{ name: "My Office", tickers: ["AAA", "BBB"] }, "sector", "Office"], "the run refuses peer_value off compare: peer");
+  await call({ compare: "group", group_a: { level: "sector", name: "Office" }, group_b: { list: "my office" } });
+  const s3 = (site.tryPosts[3] as { spec: { groupA: unknown; groupB: unknown } }).spec;
+  assert.deepEqual([s3.groupA, s3.groupB], [{ level: "sector", name: "Office" }, { list: { name: "My Office", tickers: ["AAA", "BBB"] } }]);
+  const posts = site.tryPosts.length;
+  assert.match((await call({ compare: "pairs" })).error!, /compare/);
+  assert.match((await call({ band: 0.3 })).error!, /band/);
+  assert.match((await call({ level: "country" })).error!, /level/);
+  assert.match((await call({ weighting: "mean" })).error!, /weighting/);
+  assert.match((await call({ compare: "group", group_a: { level: "sector", list: "my office" } })).error!, /a level and name, or a list: not both/);
+  assert.match((await call({ compare: "group", group_a: { tickers: ["AAA"] } })).error!, /group_a/);
+  assert.equal(site.tryPosts.length, posts, "nothing refused reaches the worker");
+  await c.close();
+});
+
 test("page_runs and run_page: one set for the pages outside Research, each run's settings read off its own schema", async () => {
   const { tokens } = await connect(await login());
   const c = new Client({ name: "test", version: "1" });
@@ -3322,7 +3358,7 @@ test("page_runs and run_page: one set for the pages outside Research, each run's
     return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
   };
   const list = (await json("page_runs", {})).data;
-  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups", "setups_screen", "sigma_snapshot", "price_action", "rank_matrix", "rank_matrix_pairs", "ranking", "val_rerate", "bull_bear", "attribution"]);
+  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups", "setups_screen", "sigma_snapshot", "price_action", "rank_matrix", "rank_matrix_pairs", "ranking", "val_rerate", "bull_bear", "attribution", "rv_track_record"]);
   assert.deepEqual(list.runs[0], { run: "pair_rank", page: "Pair Rank", at: "/pair-rank", does: PAGE_TOOLS[0].does });
   // A run's settings: their limits, choices and defaults are the schema's, which holds the page's.
   const pr = (await json("page_runs", { run: "PAIR_RANK" })).data;
@@ -3382,7 +3418,7 @@ test("page_runs and run_page: one set for the pages outside Research, each run's
   const desc = tools.find((t) => t.name === "run_page")!.description!;
   assert.ok(desc.includes(`The runs, by page: ${runsByPage()}.`), "run_page names every run by its page");
   assert.ok(runsByPage().startsWith("Pair Rank (pair_rank, pair_rank_validate); Correlation (pair_correlation, correlation_matrix, dislocation_scan); "));
-  assert.ok(runsByPage().endsWith("; Valuation Workbench (bull_bear, attribution)"));
+  assert.ok(runsByPage().endsWith("; Valuation Workbench (bull_bear, attribution, rv_track_record)"));
   for (const r of PAGE_TOOLS) assert.ok(new RegExp(`[(, ]${r.run}[,)]`).test(desc), `run_page names ${r.run}`);
   for (const [i, r] of PAGE_TOOLS.entries()) assert.equal(list.runs[i].does, r.does, `page_runs says what ${r.run} answers`);
   await c.close();

@@ -273,6 +273,19 @@ the two; Similar Setups and the Setups Screener, one search on two pages, in one
    (run against the old code on 4,050 views and contexts, 4,030 takeaways, 200 aggregates and 3,200 sorts: the same each
    time). `run_page`'s description now names its runs by page, and page_runs says what each answers. Not in it: the
    charts, the Runs panel, a basket as one symbol (its names go in as the Table, whose average is the strip's), the CSV.
+12. **The verdict's track record** (run `rv_track_record`, built 2026-12-26). `research-pd-verdict` is the Premium /
+   Discount lens's own relative-value verdict (not `relative_value`'s, which is the screeners'): today's premium on the
+   valuation metric against the premiums history paid at a growth gap like today's, and the growth gap against the
+   gaps at a premium like today's, with both samples; then its track record, the verdict recomputed every 5 trading
+   days from earlier data only against the subject's 1-year return less the comparison's, per verdict. The lens's four
+   compare modes: the ticker's peers at a level, another name, a saved list (cap-weighted) and group against group
+   (each side a level and name, or a list). The verdict and the track record moved out of the lens's memos into
+   `client/src/lib/pdVerdictCore.ts`, its four modes' loaders out of its effects into `lib/pdLoad.ts`, and its
+   defaults and band choices into the pure `lib/pdDefaults.ts`, each as it stood (run against the old code on 58 loads
+   across the modes and weightings, 960 verdicts and 960 track records: the same each time). A list's **median** is
+   refused: the lens's own median path pairs a series by date index with a dated one, so every premium comes out empty
+   and the lens fails on it; that is a bug of the page's, to fix on its own. Not in it: the charts, the universe scope
+   and the peer filter (the run reads the whole workbook), the similar-days panel.
 
 ### C. Read what is still unread
 
@@ -329,7 +342,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 236: 89 covered, 68 partly, 65 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 236: 90 covered, 68 partly, 64 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
 | Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
 | Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
@@ -434,7 +447,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Its nightly screen (`val-rerate`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 |  | Box, violin, small multiples, overlays | view only |
 | **Valuation Workbench** `/valuation-workbench` `/premium-discount` `/attribution` | Premium or discount to peers, and whether it is unusual for the name (the verdict) | ✅ `relative_value` |
-|  | The verdict's track record | ☐ B6 |
+|  | The verdict's track record | ✅ `run_page`, `page_runs` |
 |  | Attribution: a price move split into multiple and earnings | ✅ `run_page`, `page_runs` |
 |  | Bull and bear: your own target multiples, and the prices they give | ✅ `run_page`, `page_runs` |
 | **Valuation Screener** `/valuation-screener` `/pd-screener` `/attribution-screener` | Evaluate | ☐ B3 |

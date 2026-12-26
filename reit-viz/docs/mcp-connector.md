@@ -117,8 +117,8 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `run_screen` | `/api/alerts`, `POST /api/alerts/:id/try`, `POST /api/alerts/try`, `GET /api/alerts/try/:key` | one screen run now by its page's code, everything that passes; saves and posts nothing |
 | `research_pages` | none: `shared/mcpCoverage.json` and `server/mcp/researchTools.ts` | the Research hub's pages, the verbs each has and the tool that runs each; with a page, what its Optimize sweeps and its own settings with their defaults |
 | `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`, `research-harsi`, `research-zscore`, `research-momentum`, `research-combo`, `research-ma-slope`, `research-range`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI, Z-Score, Momentum, Combo, MA Slope, Range): each name's best configurations, what followed their signals (Dual MA: a trade backtest), and where the name stands today |
-| `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs, Similar Setups, the Setups Screener, Sigma Snapshot, Price action, Rank Matrix and its Pairs tab, Ranking, Re-rate and Residence, the Valuation Workbench's Bull / Bear and Attribution): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
-| `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`, `-rank-matrix-pairs`, `-ranking`, `-val-rerate`, `-bull-bear`, `-attribution`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
+| `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs, Similar Setups, the Setups Screener, Sigma Snapshot, Price action, Rank Matrix and its Pairs tab, Ranking, Re-rate and Residence, the Valuation Workbench's Bull / Bear, Attribution and the verdict's track record): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
+| `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`, `-rank-matrix-pairs`, `-ranking`, `-val-rerate`, `-bull-bear`, `-attribution`, `-pd-verdict`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
 | `alert_history` | `audit-actions.getDashboardStatsFromServer`, `getTriggerCountByDayFromServer`, `getAlertHistory`, `alert-actions.getTopTriggeredAlerts`, `alert-history-actions.getTriggerHistoryByTicker` | the dashboard's counts and fires a day, a stock's fires, an alert's checks |
 | `alert_monitoring` | `scheduler-actions.getSchedulerStatus`, `getExchangeSchedule`, `audit-actions.getPerformanceMetrics`, `getFailedPriceData`, `getAuditLog` | whether the checker ran: the scheduler's state, the checks and their errors, the alerts whose prices failed, each exchange's last run |
@@ -677,6 +677,23 @@ With `viz:write`:
     4,050 views and contexts, 4,030 takeaways, 200 aggregates and 3,200 sorts: the same each time.
   - Not in it: the charts, the Runs panel, a basket as one symbol (give its names: the Table's average is its strip),
     the CSV.
+  - Tests: `page-runs` (the real engine) and `mcp.test.ts`.
+- **`rv_track_record`** (2026-12-26) is the Valuation Workbench's Premium / Discount lens (`/premium-discount`): its own
+  relative-value verdict on a name (Attractive, Neutral or Expensive: today's premium against the premiums history paid
+  at a growth gap like today's, and the gap against the gaps at a premium like today's, with both samples), and the
+  verdict's track record (recomputed every 5 trading days from earlier data only, against the subject's 1-year return
+  less the comparison's after each day: per verdict the samples, the median and the share called right). Verdicts lean
+  long with drift, so Attractive's share is read against the Neutral row. This is the lens's verdict; `relative_value`
+  gives the screeners' (`shared/rvVerdict.ts`).
+  - `compare`: `peer` (the ticker's group at `level`, or `peer_value`), `ticker` (`vs` another name), `basket` (a saved
+    `list`, cap-weighted) or `group` (`group_a` against `group_b`, each a level and name or a list; All REITs by name).
+  - A list's median is refused: the lens's median path gives a series by date index, which it pairs with a dated one,
+    so every premium is empty and the lens fails on it. A test notices when that is fixed.
+  - The page's code moved as it stood: the verdict and the track record into `client/src/lib/pdVerdictCore.ts`, the
+    four modes' loaders into `lib/pdLoad.ts`, the defaults and band choices into the pure `lib/pdDefaults.ts` (the
+    universe defaults' two metrics live there too). Run against the old code on 58 loads, 960 verdicts and 960 track
+    records: the same each time.
+  - Not in it: the charts, the universe scope and the peer filter (the whole workbook is read), the similar-days panel.
   - Tests: `page-runs` (the real engine) and `mcp.test.ts`.
 - **`run_screen`** (2026-12-25) is a read: a try (`server/alerts/tryRun.ts`) runs one adapter in the Nightly
   Screens' own worker and stores nothing: no run row, no hit, no "seen" key, no Inbox card, so a nightly run's

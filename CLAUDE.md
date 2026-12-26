@@ -673,7 +673,9 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   `bullBearUniverse`, `lib/bullBearTable.ts`; `ticker` = the One name view; your multiples read, never written; its
   settings the pure `lib/bullBearDefaults.ts`), `attribution` (the Workbench's Attribution: `symbol` = the Single
   view, `lib/attributionView.ts`; else the Table, `lib/attributionTable.ts`; its settings the pure
-  `lib/attributionDefaults.ts`). `run_page`'s description names its runs by page (`runsByPage`) and stays under
+  `lib/attributionDefaults.ts`), `rv_track_record` (the Premium / Discount lens's own verdict and its walk-forward
+  track record, its four compare modes: `lib/pdVerdictCore.ts`, `lib/pdLoad.ts`, the pure `lib/pdDefaults.ts`; a list's
+  median is refused, the lens's median path being broken). `run_page`'s description names its runs by page (`runsByPage`) and stays under
   1,200 characters; page_runs says what each answers. A
   server thread running the client's code never posts a server pref's local copy back (`__vizServerThread`, set by
   `browserStandIns.ts`): `loadServerPref`'s one-time migration would save a deleted value again. Each page
