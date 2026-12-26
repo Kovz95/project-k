@@ -11,6 +11,7 @@ import {
 } from "./pairRank";
 
 import { normalizeSizes, type SizeSettings } from "./dailySizing";
+export { LARGE_NAMES, READING_LABEL, readingOf, type Reading } from "./dailyRankReading";
 import { HARSI_MAX_NAMES, HARSI_METHOD_ID, harsiRecipeKey } from "./dailyHarsi";
 
 /** Judges that mean nothing without a second name: a multiple's level or a volatility is never
@@ -153,8 +154,6 @@ export interface DailySetupSpec {
 
 export const MAX_NAMES = 1000;
 export const MIN_NAMES = 3;
-/** Above this, past days are filled in weekly and the 10-year test covers fewer months. */
-export const LARGE_NAMES = 200;
 export const MIN_BARS = 252;
 export const DEFAULT_SMOOTH = 5;
 export const FILL_DAYS = 60;
@@ -345,11 +344,7 @@ export function poolGroups(groups: Array<{ label: string; rows: DailyRow[]; deta
   return { rows, detail: { judges: groups[0]?.detail.judges ?? [], names: Object.assign({}, ...groups.map((g) => g.detail.names)) } };
 }
 
-// ── The absolute reading in words ───────────────────────────────────────────
-
-export type Reading = "up" | "leanUp" | "flat" | "leanDown" | "down";
-export const READING_LABEL: Record<Reading, string> = { up: "Up", leanUp: "Lean up", flat: "Flat", leanDown: "Lean down", down: "Down" };
-export const readingOf = (a: number): Reading => (a >= 50 ? "up" : a >= 20 ? "leanUp" : a > -20 ? "flat" : a > -50 ? "leanDown" : "down");
+// ── The absolute reading in words: lib/dailyRankReading.ts (pure: the connector reads it without the engine) ──
 
 /** Place on the absolute list, 1 = the most up; ties share the better place. */
 export function aloneRanks(rows: DailyRow[]): Map<string, number> {

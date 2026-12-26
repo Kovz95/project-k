@@ -485,6 +485,16 @@ In-App Channels' rules on `alert_inbox`, the queue on `alert_monitoring`, the Pr
    `lib/workbookPricesView.ts` and `lib/uploadsView.ts`, run against the old ones on 20,000 random panels (75,496
    names, each decision cell rendered both ways) and 20,000 uploads: the same. `/api/bars/status` and `/api/bars/source`
    are the checks' (no page reads them) and stay `api_get`'s.
+8. **Daily Ranks' Track record and Over time** (2026-12-26): `daily_ranks` takes `view` with a `list`: `record`, the
+   Track record tab (the live lists' rows per horizon with the page's Reading and a t only where the lists are six
+   stretches apart, the ten-year test's sentence and rows, the days filled in later, never judged), and `over_time`,
+   the Over time tab's table (each name's place now and 20 saved days back, best, worst, average, share of days in
+   the top fifth, own reading), sorted as it opens. The tabs' rules moved as they stood into `lib/dailyRanksViews.ts`,
+   the page's words out of `lib/dailyRanksClient.ts` (which imports react-query) into `lib/dailyRanksWords.ts`, and
+   the tables' sort out of `lib/useTableSort.tsx` into `lib/tableSortRows.ts`, and the own reading's words out of
+   `lib/dailyRank.ts` into `lib/dailyRankReading.ts` (so the tool doesn't load Pair Rank and the engine); each old
+   file re-exports what left it. Run against the old code on 20,000 random records and histories (656,460 Reading cells rendered both ways,
+   320,000 sorts): the same. Sizes needs the Book, ADV and the capacity settings, and is its own line.
 
 ## 5. Rules that stay
 
@@ -537,7 +547,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 239: 140 covered, 33 partly, 52 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 240: 141 covered, 33 partly, 52 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 34 covered, 0 partly, 6 to build, 9 off, 0 need none |
 | Server routes | 272: 173 covered, 0 partly, 38 to build, 41 off, 20 need none |
 | Alert section actions | 133: 70 covered, 0 partly, 14 to build, 47 off, 2 need none |
@@ -606,7 +616,8 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | The models' ranks for a group (seasonal, strength, levels, analogs, residual…), run on demand | ✅ `run_page`, `page_runs` |
 |  | Save a ranked group as a list | ✅ `save_list` |
 | **Daily Ranks** `/daily-ranks` | A list's newest ranks, with each name's own reading | ✅ `daily_ranks` |
-|  | Sizes from the ranks; the list's record over time | ☐ C |
+|  | The list's Track record and Over time tabs | ✅ `daily_ranks` |
+|  | Sizes from the ranks | ☐ C |
 |  | Save or change a list; rank it now | ✅ `save_daily_ranks_list`, `run_now` |
 |  | Delete a Daily Ranks list | ☐ A4 |
 | **Pair Rank** `/pair-rank` `/pair-ratios` | Rank a group by comparing every pair, with any judges | ✅ `run_page`, `page_runs` |
@@ -926,10 +937,10 @@ Routes:
   `POST /api/macro/refresh`, `DELETE /api/ranking-templates/:id`, `POST /api/ranking-templates/:id/delete`, `POST
   /api/rs-ratings/run`, `POST /api/setups-log/:id/delete`, `POST /api/setups-log/:id/update`, `POST
   /api/ticker-labels/columns/:id`, `POST /api/ticker-labels/columns/:id/delete`, `POST /api/yc/refresh`
-- **C** (10): `POST /api/basket/ohlc`, `GET /api/daily-ranks/setups/:id/history`, `GET
-  /api/fundamentals/:ticker/revisions`, `POST /api/performance/group`, `POST /api/performance/regimes/sensitivity`,
-  `POST /api/performance/regimes/validate`, `POST /api/performance/seasonal-course-study`, `GET
-  /api/performance/seasonal-path`, `GET /api/yc/dashboard`, `GET /api/yc/spread-ta`
+- **C** (9): `POST /api/basket/ohlc`, `GET /api/fundamentals/:ticker/revisions`, `POST /api/performance/group`,
+  `POST /api/performance/regimes/sensitivity`, `POST /api/performance/regimes/validate`, `POST
+  /api/performance/seasonal-course-study`, `GET /api/performance/seasonal-path`, `GET /api/yc/dashboard`, `GET
+  /api/yc/spread-ta`
 
 Actions:
 

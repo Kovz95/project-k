@@ -4,7 +4,7 @@
 // as scripts/daily-ranks-evidence.ts (the P0 test): equal on its planted-signal data, 2026-12-09.
 //
 // Entry is the close AFTER the ranking, so a list is never credited with the move that made it.
-import { neweyWestT, spearman } from "./pairRank";
+import { neweyWestT, spearman } from "./pairRankStats";
 import { DEFAULT_SIZES, absCheck, suggestSizes, type SizeInput } from "./dailySizing";
 
 /** Sessions ahead: a week, a month, three months. */

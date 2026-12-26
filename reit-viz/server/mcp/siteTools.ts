@@ -30,6 +30,11 @@ import { AFTER_H, AFTER_LABEL, DRIVERS, REGIME_PRESETS, driverOf, normalizeSpec 
 import { Timeframe } from "../stockAlerts/gen/price/v1/price";
 import { decisionLabel, drawnOnLabel, lasting, unitsLabel, workbookPriceNames, type WorkbookPricesAnswer } from "@/lib/workbookPricesView";
 import { STALE_DAYS, daysAgo, formatBytes, isStale } from "@/lib/uploadsView";
+import { AHEAD, apart, historyRows, recordLines, testLines, verdictWord, type Line as RecordLine } from "@/lib/dailyRanksViews";
+import { listProof, proofOf, testSentence } from "@/lib/dailyRanksWords";
+import { JUDGE_AFTER, type DailyRecord, type DailyTest } from "@/lib/dailyRankRecord";
+import { READING_LABEL, readingOf } from "@/lib/dailyRankReading";
+import { sortRowsBy } from "@/lib/tableSortRows";
 import type { Api, ApiAnswer, Bars, Ctx, OwnHistory, ToolDef, ToolDeps } from "./tools";
 
 /** What tools.ts lends: its `tool` (which registers one) and the helpers its own tools use. */
@@ -315,11 +320,16 @@ export function siteReadTools(k: Kit): void {
     description: [
       "The site's Daily Ranks: saved groups ranked 1…N every trading night by comparing every pair of names. Without `list`: the saved lists, how each is judged and its newest day.",
       "With `list` (a name or id): its newest ranking. Each row has the place (1 = beats the others by the most), the average margin over its pairs (-100…+100), its own reading against cash (-100 down…+100 up), pairs won, lost and too close to call, and its place the session before and a week ago.",
+      "`view: \"record\"`: its Track record tab: per horizon (1 week, 1 month, 3 months) how the top fifth did against the bottom fifth and how well the order matched what came next, and each stock's up and down calls, with the page's Reading (promising, could be luck, mixed, worked backwards, not a test); a t only where the tab shows one. Also its ten-year test (today's members ranked at each month-end: survivors only) and the days filled in later, never judged. `view: \"over_time\"`: its Over time tab: each name's place now and 20 saved days back, best, worst, average and share of days in the top fifth.",
       NOT_A_FORECAST,
     ].join(" "),
-    inputSchema: { list: z.string().max(120).optional(), top: z.number().int().min(1).max(1000).default(50) },
+    inputSchema: {
+      list: z.string().max(120).optional(),
+      top: z.number().int().min(1).max(1000).default(50),
+      view: z.enum(["today", "record", "over_time"]).default("today").describe("with `list`: today's ranking (the default), its Track record tab, or its Over time tab"),
+    },
     annotations: { ...READ_ONLY, title: "Daily Ranks" },
-  }, (async ({ list, top }: { list?: string; top: number }) => {
+  }, (async ({ list, top, view }: { list?: string; top: number; view: "today" | "record" | "over_time" }) => {
     const all = need(await api.get("/api/daily-ranks"), "Daily Ranks");
     const setups: Record<string, any>[] = all.setups ?? [];
     const head = (s: Record<string, any>) => ({
@@ -327,12 +337,17 @@ export function siteReadTools(k: Kit): void {
       on: !!s.enabled, newest: s.date ?? null, days_held: s.lists ?? 0, days_live: s.live ?? 0,
       last_run: s.last ? { at: s.last.at, ok: !!s.last.ok, status: s.last.status } : null,
     });
-    if (!list) return { lists: setups.map(head), running: all.state?.running ?? null, next_run: all.state?.nextScheduledAt ?? null };
+    if (!list) {
+      if (view !== "today") throw new Error(`view "${view}" is one list's: give \`list\``);
+      return { lists: setups.map(head), running: all.state?.running ?? null, next_run: all.state?.nextScheduledAt ?? null };
+    }
     const hit = setups.find((s) => String(s.id) === list.trim() || same(String(s.name), list));
     if (!hit) throw new Error(`no Daily Ranks list "${list}" (there are: ${listed(setups as { name: string }[])})`);
     const latest = need(await api.get(`/api/daily-ranks/setups/${hit.id}/latest`), String(hit.name));
     const run = latest.run as { date: string; kind: string; computedAt: string; cash: number | null; pairs: number; names: Record<string, any>[] } | null;
     if (!run) return { ...head(hit), note: "no ranking yet: its first run hasn't finished" };
+    if (view === "record") return { ...head(hit), view, ...dailyRecord(hit, latest.record ?? null, latest.test ?? null), note: NOT_A_FORECAST };
+    if (view === "over_time") return { ...head(hit), view, ...(await dailyOverTime(hit.id, run, top)), note: NOT_A_FORECAST };
     const rows = [...run.names].sort((a, b) => a.r - b.r);
     return {
       ...head(hit), as_of: run.date, made: run.kind, computed_at: run.computedAt, names: rows.length, pairs: run.pairs, cash_place: run.cash,
@@ -347,6 +362,71 @@ export function siteReadTools(k: Kit): void {
       note: NOT_A_FORECAST,
     };
   }));
+
+  /** Daily Ranks' Track record tab, by its rules (lib/dailyRanksViews, lib/dailyRanksWords): each table's rows with the
+   *  page's Reading, a t only where the tab shows one. */
+  function dailyRecord(setup: Record<string, any>, record: DailyRecord | null, test: DailyTest | null) {
+    const pctOf = (x: number | null | undefined) => (x == null || !Number.isFinite(x) ? null : round(100 * x, 4));
+    const tables = (lines: RecordLine[], unit: string, judged: (l: RecordLine) => boolean) => {
+      const alone = lines.some((l) => l.alone.all.n > 0);
+      return lines.map((l) => ({
+        over_the_next: AHEAD[l.h], [unit]: l.pair.ic.n,
+        the_list: {
+          top_minus_bottom_fifth_pct: pctOf(l.pair.fifths.v), rank_match: l.pair.ic.v == null ? null : round(l.pair.ic.v, 3),
+          t: judged(l) && l.pair.ic.t != null ? round(l.pair.ic.t, 2) : null, reading: verdictWord(judged(l) ? l.pair.ic.t : null, l.pair.ic.n, listProof(l.pair)),
+        },
+        ...(alone ? {
+          each_stock: {
+            up_calls_rose_pct: l.alone.up.rose == null ? null : Math.round(100 * l.alone.up.rose), up_calls_mean_pct: l.alone.up.rose == null ? null : pctOf(l.alone.up.mean),
+            down_calls_rose_pct: l.alone.down.rose == null ? null : Math.round(100 * l.alone.down.rose), down_calls_mean_pct: l.alone.down.rose == null ? null : pctOf(l.alone.down.mean),
+            all_names_rose_pct: l.alone.all.rose == null ? null : Math.round(100 * l.alone.all.rose), all_names_mean_pct: l.alone.all.rose == null ? null : pctOf(l.alone.all.mean),
+            up_minus_down_same_day_pct: pctOf(l.alone.diff.v), t: judged(l) && l.alone.diff.t != null ? round(l.alone.diff.t, 2) : null,
+            reading: verdictWord(judged(l) ? l.alone.diff.t : null, l.alone.all.n, proofOf(l.alone.diff.t)),
+          },
+        } : {}),
+      }));
+    };
+    const live = recordLines(record, "live"), rebuilt = recordLines(record, "rebuilt");
+    const sentence = test ? testSentence(test) : null;
+    return {
+      live_lists: {
+        days: setup.live ?? 0, judge_after: JUDGE_AFTER,
+        ...((setup.live ?? 0) < JUDGE_AFTER ? { too_early: `Too early to judge: ${setup.live ?? 0} of ${JUDGE_AFTER} live days (about six months).` } : {}),
+        ...(record?.liveFrom ? { since: record.liveFrom } : {}),
+        ...(live.some((l) => l.n > 0) ? { rows: tables(live, "days", apart) } : {}),
+      },
+      ten_year_test: test && sentence ? {
+        sentence: sentence.text, names: test.names, from: test.from, to: test.to,
+        rows: tables(testLines(test), "month_ends", () => true),
+        note: "today's members ranked at each month-end, bought at the next close, dividends included: companies that failed or left are missing",
+      } : { note: "Not run yet. It runs with the first list." },
+      ...(rebuilt.some((l) => l.n > 0) ? {
+        filled_in_later: { rows: tables(rebuilt, "days", () => false), note: "recent days ranked after the fact; neighbouring days share most of their results, so no t is read from them" },
+      } : {}),
+    };
+  }
+
+  /** Daily Ranks' Over time tab: every name's place on each saved day, as its table (lib/dailyRanksViews' historyRows,
+   *  sorted by the rank now as the table opens). */
+  async function dailyOverTime(id: number, run: { names: Record<string, any>[] }, top: number) {
+    const h = need(await api.get(`/api/daily-ranks/setups/${id}/history`), "the list's saved days");
+    if (!h.dates?.length) return { saved_days: 0, note: "no saved days yet" };
+    const order = run.names.map((x) => String(x.t));
+    const canAlone = run.names.some((x) => x.a != null);
+    const rows = sortRowsBy(historyRows(h, order), (r, k) => (r as any)[k], "now", "asc");
+    const live = (h.kinds as string[]).filter((k) => k === "live").length, firstLive = (h.kinds as string[]).indexOf("live");
+    return {
+      saved_days: h.dates.length, from: h.dates[0], to: h.dates[h.dates.length - 1], ranked_live: live, filled_in_later: h.dates.length - live,
+      ...(firstLive > 0 ? { first_day_ranked_live: h.dates[firstLive] } : {}),
+      shown: Math.min(top, rows.length),
+      rows: rows.slice(0, top).map((r) => ({
+        ticker: r.t, rank_now: Number.isFinite(r.now) ? r.now : null, rank_20_days_ago: r.back20,
+        best: Number.isFinite(r.best) ? r.best : null, worst: Number.isFinite(r.worst) ? r.worst : null, average: Number.isFinite(r.avg) ? round(r.avg, 3) : null,
+        top_fifth_pct: Math.round(100 * r.top), days_ranked: r.days,
+        ...(canAlone ? { own: r.a, own_reading: r.a == null ? null : READING_LABEL[readingOf(r.a)] } : {}),
+      })),
+    };
+  }
 
   /** A group as Direction Ranks keys it; a basket, portfolio or Daily Ranks list may be given by its name. */
   const directionKey = (group: string, ctx: Ctx) => directionKeyOf(k, group, ctx);

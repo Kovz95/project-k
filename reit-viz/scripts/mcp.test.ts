@@ -276,6 +276,8 @@ const site = {
   overrides: { overrides: { HELD: { subindustry: "Office REITs" } } } as { overrides: Record<string, Record<string, string>> } | null,
   /** The data mode /api/vs-models/state answers: the job's stores carry it in their keys. */
   vsMode: "factset",
+  /** Daily Ranks list 1's record and ten-year test (the /latest answer's), null as a list that has none yet. */
+  dailyRecord: null as { record: Record<string, any>; test: Record<string, any> } | null,
   /** What GET /api/workbook-prices answers ("down": it answers 500). Held: BBB (a step, kept by you), CCC (another
    *  scale, no shared day), DDD (no listing, moved to FMP's by you: not possible). On FMP's: AAA (pence, a step's levels), ZED. */
   workbookPrices: {
@@ -397,7 +399,13 @@ function mountSite(app: express.Express) {
       { t: "BBB", r: 2, s: -10.5, lo: 2, hi: 3, w: 1, l: 1, c: 0, a: -20, v: 0.31234567 }, { t: "AAA", r: 1, s: 40, lo: 1, hi: 1, w: 2, l: 0, c: 0, a: 55, v: 0.2 },
       { t: "CCC", r: 3, s: -29.5, lo: 2, hi: 3, w: 0, l: 2, c: 0, a: null, v: null },
     ] },
-    prev: { date: "2026-12-22", places: { AAA: 2, BBB: 1, CCC: 3 } }, week: null, detail: null, dropped: [{ t: "HELD", why: "no prices" }], labels: { AAA: "Alpha Realty" }, kinds: {}, test: null, record: null,
+    prev: { date: "2026-12-22", places: { AAA: 2, BBB: 1, CCC: 3 } }, week: null, detail: null, dropped: [{ t: "HELD", why: "no prices" }], labels: { AAA: "Alpha Realty" }, kinds: {},
+    test: site.dailyRecord?.test ?? null, record: site.dailyRecord?.record ?? null,
+  })));
+  // Its saved days (Over time): one filled in later, then three live.
+  app.get("/api/daily-ranks/setups/:id/history", (req, res) => (req.params.id !== "1" ? void res.status(404).json({ error: "unknown setup" }) : void res.json({
+    dates: ["2026-12-18", "2026-12-21", "2026-12-22", "2026-12-23"], kinds: ["rebuilt", "live", "live", "live"], counts: [3, 3, 3, 3],
+    r: { AAA: [2, 1, 1, 1], BBB: [1, 2, 2, 2], CCC: [3, 3, 3, 3] }, a: { AAA: [10, 20, 30, 55], BBB: [-5, -10, -15, -20], CCC: [null, null, null, null] },
   })));
   app.get("/api/huge", (_req, res) => void res.json({ rows: Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`K${i}`, "y".repeat(5000)])) }));
   // The route's own shape (server/routes.ts): the map under `overrides`. `site.overrides` lets a test break it.
@@ -1660,6 +1668,70 @@ test("daily_ranks: the saved lists, and one list's newest ranking by place", asy
   assert.match(one.note, /predict returns/);
   assert.equal((await call("daily_ranks", { list: "1" })).data.rows[2].own, null, "found by its id too; a name no judge reads alone has no own reading");
   assert.match((await call("daily_ranks", { list: "nope" })).error!, /no Daily Ranks list "nope" \(there are: Office\)/);
+});
+
+test("daily_ranks' record and over_time: the Track record and Over time tabs, by their rules", async () => {
+  const st = (v: number | null, t: number | null, n: number) => ({ v, t, n });
+  const side = (n: number, rose: number | null, mean: number | null) => ({ n, rose, mean });
+  const alone = { up: side(300, 0.56, 0.0042), down: side(200, 0.48, -0.001), all: side(500, 0.53, 0.002), diff: st(0.0052, -2.4, 60) };
+  const none = { up: side(0, null, null), down: side(0, null, null), all: side(0, null, null), diff: st(null, null, 0) };
+  site.dailyRecord = {
+    record: {
+      at: "2026-12-23T23:10:00Z", hash: "h", liveFrom: "2026-06-01",
+      live: {
+        5: { days: 60, pair: { ic: st(0.0412345, 2.5, 60), fifths: st(0.0123456, 1.1, 60) }, alone },
+        21: { days: 60, pair: { ic: st(-0.02, -1, 60), fifths: st(null, null, 0) }, alone },
+        63: { days: 0, pair: { ic: st(null, null, 0), fifths: st(null, null, 0) }, alone: none },
+      },
+      rebuilt: {
+        5: { days: 30, pair: { ic: st(0.05, 3, 30), fifths: st(0.01, 2, 30) }, alone: none },
+        21: { days: 0, pair: { ic: st(null, null, 0), fifths: st(null, null, 0) }, alone: none },
+        63: { days: 0, pair: { ic: st(null, null, 0), fifths: st(null, null, 0) }, alone: none },
+      },
+    },
+    test: {
+      at: "2026-12-23T23:10:00Z", hash: "h", names: 40, from: "2016-12-30", to: "2026-11-30", months: 119, sizing: null,
+      h21: { pair: { ic: st(0.03, 2.2, 119), fifths: st(0.004, 2.1, 119) }, alone: none, model: null },
+      h63: { pair: { ic: st(0.01, 0.5, 119), fifths: st(-0.002, -0.3, 119) }, alone: none, model: null },
+    },
+  };
+  try {
+    const r = (await call("daily_ranks", { list: "office", view: "record" })).data;
+    const list = (o: Record<string, unknown>) => o.the_list;
+    assert.deepEqual(r.live_lists.rows[0], {
+      over_the_next: "1 week", days: 60,
+      the_list: { top_minus_bottom_fifth_pct: 1.235, rank_match: 0.0412, t: 2.5, reading: "promising" },
+      each_stock: { up_calls_rose_pct: 56, up_calls_mean_pct: 0.42, down_calls_rose_pct: 48, down_calls_mean_pct: -0.1, all_names_rose_pct: 53, all_names_mean_pct: 0.2, up_minus_down_same_day_pct: 0.52, t: -2.4, reading: "worked backwards" },
+    }, "a week's lists on 60 days are six stretches apart: judged");
+    assert.deepEqual(r.live_lists.rows.slice(1).map(list), [
+      { top_minus_bottom_fifth_pct: null, rank_match: -0.02, t: null, reading: "not a test" },
+      { top_minus_bottom_fifth_pct: null, rank_match: null, t: null, reading: "no results yet" },
+    ], "a month on 60 days isn't six stretches: no t, as the tab shows none");
+    assert.deepEqual([r.live_lists.days, r.live_lists.judge_after, r.live_lists.too_early, r.live_lists.since], [12, 126, "Too early to judge: 12 of 126 live days (about six months).", "2026-06-01"]);
+    assert.match(r.ten_year_test.sentence, /^Over 119 month-ends since Dec 2016, the top fifth beat the bottom fifth by 0\.40% a month, and the order as a whole matched what came next better than chance \(t = 2\.2\)\./);
+    assert.deepEqual(r.ten_year_test.rows.map((x: Record<string, any>) => [x.over_the_next, x.month_ends, x.the_list.t, x.the_list.reading, "each_stock" in x]), [["1 month", 119, 2.2, "promising", false], ["3 months", 119, 0.5, "could be luck", false]]);
+    assert.deepEqual(r.filled_in_later.rows.map((x: Record<string, any>) => [x.days, x.the_list.t, x.the_list.reading]), [[30, null, "not a test"], [0, null, "no results yet"], [0, null, "no results yet"]], "never judged");
+    assert.match(r.note, /predict returns/);
+    site.dailyRecord = null;
+    const empty = (await call("daily_ranks", { list: "office", view: "record" })).data;
+    assert.deepEqual([empty.live_lists.rows, empty.ten_year_test, "filled_in_later" in empty], [undefined, { note: "Not run yet. It runs with the first list." }, false]);
+  } finally {
+    site.dailyRecord = null;
+  }
+  // Over time: by the rank now, as the table opens; the share of days in the top fifth; the own reading's word.
+  const o = (await call("daily_ranks", { list: "1", view: "over_time" })).data;
+  assert.deepEqual({ ...o, note: undefined }, {
+    id: 1, name: "Office", group: "Office REITs", judging: "Trend", on: true, newest: "2026-12-23", days_held: 40, days_live: 12,
+    last_run: { at: "2026-12-23T23:06:00Z", ok: true, status: "ranked 3" }, view: "over_time", note: undefined,
+    saved_days: 4, from: "2026-12-18", to: "2026-12-23", ranked_live: 3, filled_in_later: 1, first_day_ranked_live: "2026-12-21", shown: 3,
+    rows: [
+      { ticker: "AAA", rank_now: 1, rank_20_days_ago: null, best: 1, worst: 2, average: 1.25, top_fifth_pct: 75, days_ranked: 4, own: 55, own_reading: "Up" },
+      { ticker: "BBB", rank_now: 2, rank_20_days_ago: null, best: 1, worst: 2, average: 1.75, top_fifth_pct: 25, days_ranked: 4, own: -20, own_reading: "Lean down" },
+      { ticker: "CCC", rank_now: 3, rank_20_days_ago: null, best: 3, worst: 3, average: 3, top_fifth_pct: 0, days_ranked: 4, own: null, own_reading: null },
+    ],
+  });
+  assert.equal((await call("daily_ranks", { list: "1", view: "over_time", top: 1 })).data.rows.length, 1);
+  assert.match((await call("daily_ranks", { view: "record" })).error!, /view "record" is one list's: give `list`/);
 });
 
 test("direction_ranks: a group by its name, each chart's score, the page's average, and the strongest pairs", async () => {
