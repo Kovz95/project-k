@@ -50,6 +50,9 @@ import {
 import {
   LOOKBACKS as MACRO_LOOKBACKS, MACRO_SENS_DEFAULTS, MACRO_SENS_FREQS, MACRO_SENS_HI_PCTILE, MACRO_SENS_LO_PCTILE, macroSensEffective, macroSensScreenLabel, macroSensScreenSpec,
 } from "@/lib/macroSensDefaults";
+import {
+  LEVELS_DEFAULTS, LEVELS_DONCHIAN_NS, LEVELS_MA_PERIODS, levelsDetectors, levelsMacdSrConfig, levelsScreenName, levelsScreenSpec, levelsSrConfig, levelsTrendlineConfig, levelsUniverseLabel,
+} from "@/lib/levelsDefaults";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
 
@@ -108,8 +111,11 @@ export interface ScreenPage {
   noLatestBar?: string;
   /** Each row says what was found (the nightly hit's own line), where the configuration's name doesn't say it. */
   says?: true;
-  /** The whole key the page's presets are kept under, where it isn't an optimizer's (`optimizer:<preset>`). */
-  presetKey?: string;
+  /** The whole key the page's presets are kept under, where it isn't an optimizer's (`optimizer:<preset>`). null:
+   *  the page's "Alert me" keeps none, so a saved screen opens the page as it is, with no state of its own. */
+  presetKey?: string | null;
+  /** The configuration's name is the saved screen's whole name: the page puts no title before it. */
+  ownName?: true;
   /** The page's state a saved screen reopens with, where the names aren't an optimizer's picked list (scopePreset):
    *  the keys the page's own restore reads. */
   config?(names: string[], c: ScreenAsk, s: Row): Row;
@@ -218,6 +224,24 @@ const macroMenus = (s: Row, frequency: string) => {
   };
   return { menus, factorMeta: (s.factor_meta ?? null) as never, ...macroSensEffective({ ...menus, factorMeta: s.factor_meta ?? null }) };
 };
+
+/** Levels & Trendlines: the page's state from the settings (its own keys), and what a run derives from it. A list
+ *  of whole numbers is given as text. */
+const levelsNumbers = (raw: unknown): number[] => [...new Set(String(raw).split(/[,\s]+/).filter(Boolean).map(Number))].sort((a, b) => a - b);
+const levelsState = (s: Row) => {
+  const st = {
+    scanHorizontal: s.horizontal as boolean, scanMA: s.ma_levels as boolean, scanFib: s.fib_levels as boolean, scanTrendlines: s.trendlines as boolean, scanDonchian: s.donchian as boolean,
+    donchianNs: levelsNumbers(s.donchian_lengths), scanSqueeze: s.squeeze as boolean, squeezePctile: s.squeeze_pctile as number, scanPatterns: s.patterns as boolean, patternSens: s.pattern_sensitivity as number,
+    scanMacdSr: s.macd_levels as boolean, macdSrFast: s.macd_fast as number, macdSrSlow: s.macd_slow as number, macdSrSignal: s.macd_signal as number, macdSrOscMa: s.macd_osc_ma as "EMA", macdSrSigMa: s.macd_signal_ma as "EMA",
+    macdSrBreakRule: s.macd_break as "wick", breakPctUi: s.break_pct as number, minScore: s.min_score as number, topN: s.top_lines as number,
+    srTolerancePct: s.sr_tolerance_pct as number, srBounceThresholdPct: s.sr_bounce_pct as number, srBounceLookahead: s.sr_bounce_lookahead as number, srHoldBars: s.sr_hold_bars as number, srMinTouches: s.sr_min_touches as number,
+    srPivotLeft: s.sr_pivot_left as number, srPivotRight: s.sr_pivot_right as number, maTypesList: [...(s.ma_types as string[])], maPeriodsList: levelsNumbers(s.ma_periods),
+    tlTvPeriod: s.line_pivot_period as number, tlTvCount: s.line_pivot_count as number, tlTvTolPct: s.line_tolerance_pct as number, tlFilterBroken: s.hide_broken_lines as boolean,
+  };
+  return { st, ...levelsDetectors(st) };
+};
+/** The window a break counts in: the page's Lookback, where 1 is the newest bar alone. */
+const levelsLookback = (c: ScreenAsk) => (c.firingFilter === "today" ? 1 : c.firingBars);
 
 /** The Pattern Screener: the detectors' settings as the page holds them (lib/patternScreenDefaults), with what was
  *  asked, and a comma list of whole numbers. */
@@ -732,6 +756,114 @@ export const SCREENS: ScreenPage[] = [
     caution: (s) => (s.factor_meta && s.factor_meta.freq && s.factor_meta.freq !== "D" ? `${s.factor} prints ${({ W: "weekly", M: "monthly", Q: "quarterly" } as Record<string, string>)[s.factor_meta.freq] ?? s.factor_meta.freq}: bars shorter than that are read on its own, as the page does (the configuration's name says which)` : undefined),
   },
   {
+    key: "levels", kind: "levels-breakouts",
+    // The page's "Alert me" keeps no preset: its nightly screen's cards open the page as it stands.
+    route: "/levels", title: "Levels", preset: "", presetKey: null, ownName: true,
+    what: "The Levels & Trendlines screen: each name's support and resistance (horizontal levels, moving averages, Fibonacci levels), its Trendlines v2 lines, N-bar highs and lows, volatility squeezes, chart patterns and, when switched on, MACD-cross levels, over the period, and which of them broke. A name is listed once for each break (or failed pattern) within the window: up through resistance is the long side, down through support the short. Levels still intact and patterns still forming are never listed.",
+    defaults: { frequency: LEVELS_DEFAULTS.timeframe, datePreset: LEVELS_DEFAULTS.datePreset, firingBars: LEVELS_DEFAULTS.lookback },
+    frequencies: ["daily", "weekly", "monthly"], periods: SCAN_DATE_PRESETS,
+    settings: z.object({
+      horizontal: z.boolean().default(LEVELS_DEFAULTS.scanHorizontal),
+      ma_levels: z.boolean().default(LEVELS_DEFAULTS.scanMA),
+      fib_levels: z.boolean().default(LEVELS_DEFAULTS.scanFib),
+      trendlines: z.boolean().default(LEVELS_DEFAULTS.scanTrendlines),
+      donchian: z.boolean().default(LEVELS_DEFAULTS.scanDonchian),
+      donchian_lengths: z.string().max(40).default(LEVELS_DEFAULTS.donchianNs.join(",")),
+      squeeze: z.boolean().default(LEVELS_DEFAULTS.scanSqueeze),
+      squeeze_pctile: z.number().int().min(1).max(50).default(LEVELS_DEFAULTS.squeezePctile),
+      patterns: z.boolean().default(LEVELS_DEFAULTS.scanPatterns),
+      pattern_sensitivity: z.number().int().min(0).max(100).default(LEVELS_DEFAULTS.patternSens),
+      macd_levels: z.boolean().default(LEVELS_DEFAULTS.scanMacdSr),
+      macd_fast: z.number().int().min(1).max(200).default(LEVELS_DEFAULTS.macdSrFast),
+      macd_slow: z.number().int().min(1).max(400).default(LEVELS_DEFAULTS.macdSrSlow),
+      macd_signal: z.number().int().min(1).max(100).default(LEVELS_DEFAULTS.macdSrSignal),
+      macd_osc_ma: z.enum(["EMA", "SMA"]).default(LEVELS_DEFAULTS.macdSrOscMa),
+      macd_signal_ma: z.enum(["EMA", "SMA"]).default(LEVELS_DEFAULTS.macdSrSigMa),
+      macd_break: z.enum(["wick", "close"]).default(LEVELS_DEFAULTS.macdSrBreakRule),
+      break_pct: z.number().min(0).max(10).default(LEVELS_DEFAULTS.breakPctUi),
+      min_score: z.number().min(0).max(1).default(LEVELS_DEFAULTS.minScore),
+      top_lines: z.number().int().min(1).max(20).default(LEVELS_DEFAULTS.topN),
+      sr_tolerance_pct: z.number().min(0.1).max(5).default(LEVELS_DEFAULTS.srTolerancePct),
+      sr_bounce_pct: z.number().min(0.5).max(10).default(LEVELS_DEFAULTS.srBounceThresholdPct),
+      sr_bounce_lookahead: z.number().int().min(1).max(20).default(LEVELS_DEFAULTS.srBounceLookahead),
+      sr_hold_bars: z.number().int().min(1).max(20).default(LEVELS_DEFAULTS.srHoldBars),
+      sr_min_touches: z.number().int().min(1).max(10).default(LEVELS_DEFAULTS.srMinTouches),
+      sr_pivot_left: z.number().int().min(1).max(50).default(LEVELS_DEFAULTS.srPivotLeft),
+      sr_pivot_right: z.number().int().min(1).max(50).default(LEVELS_DEFAULTS.srPivotRight),
+      ma_types: z.array(z.enum(MA_TYPES)).min(1).max(MA_TYPES.length).default([...LEVELS_DEFAULTS.maTypesList] as (typeof MA_TYPES)[number][]),
+      ma_periods: z.string().max(60).default(LEVELS_DEFAULTS.maPeriodsList.join(",")),
+      line_pivot_period: z.number().int().min(2).max(100).default(LEVELS_DEFAULTS.tlTvPeriod),
+      line_pivot_count: z.number().int().min(2).max(6).default(LEVELS_DEFAULTS.tlTvCount),
+      line_tolerance_pct: z.number().min(0).max(5).default(LEVELS_DEFAULTS.tlTvTolPct),
+      hide_broken_lines: z.boolean().default(LEVELS_DEFAULTS.tlFilterBroken),
+    }).strict(),
+    doc: {
+      horizontal: "horizontal support and resistance levels",
+      ma_levels: "moving averages as levels (`ma_types`, `ma_periods`)",
+      fib_levels: "Fibonacci levels of the last year's swing",
+      trendlines: "Trendlines v2 lines (support lines broken down, resistance lines broken up)",
+      donchian: "N-bar high and low breakouts (`donchian_lengths`)",
+      donchian_lengths: `the N-bar lengths, as text: any of ${LEVELS_DONCHIAN_NS.join(", ")}`,
+      squeeze: "breakouts out of a volatility squeeze",
+      squeeze_pctile: "a squeeze is a Bollinger width at or under this percentile of its own history",
+      patterns: "chart-pattern breakouts and failures",
+      pattern_sensitivity: "0 to 100, as Charts' Pattern panel",
+      macd_levels: "MACD-cross anchored levels and their breaks (off on the page until switched on)",
+      macd_fast: "MACD levels: the fast length", macd_slow: "the slow length", macd_signal: "the signal length",
+      macd_osc_ma: "the MACD line's averages: EMA or SMA", macd_signal_ma: "the signal line's average",
+      macd_break: "a MACD level breaks on a wick through it, or only on a close",
+      break_pct: "a break needs a close at least this percent beyond the line",
+      min_score: "the least strength, 0 to 1, a level or line needs",
+      top_lines: "trendlines kept a side",
+      sr_tolerance_pct: "how near a bar counts as touching a level, in percent",
+      sr_bounce_pct: "the move off a level that counts as a bounce, in percent",
+      sr_bounce_lookahead: "bars a bounce may take", sr_hold_bars: "bars a level has to hold",
+      sr_min_touches: "the fewest touches a horizontal level needs",
+      sr_pivot_left: "bars to the left a pivot has to top or bottom", sr_pivot_right: "bars to the right",
+      ma_types: "the averages read as levels",
+      ma_periods: `their lengths, as text: any of ${LEVELS_MA_PERIODS.join(", ")}`,
+      line_pivot_period: "Trendlines v2: a pivot is the extreme of this many bars on each side",
+      line_pivot_count: "lines run between the last so many pivots a side",
+      line_tolerance_pct: "how far past a line a close may go before the line counts as broken, in percent",
+      hide_broken_lines: "leave lines already broken out of the detector's list",
+    },
+    classified: false,
+    refuse: (s) => {
+      const d = levelsState(s);
+      if (!d.anyDetector) return "no detector is switched on";
+      const lens = levelsNumbers(s.donchian_lengths), periods = levelsNumbers(s.ma_periods);
+      if (lens.some((n) => !(LEVELS_DONCHIAN_NS as readonly number[]).includes(n))) return `donchian_lengths: any of ${LEVELS_DONCHIAN_NS.join(", ")}, as text ("20,55")`;
+      if (!periods.length || periods.some((n) => !LEVELS_MA_PERIODS.includes(n))) return `ma_periods: any of ${LEVELS_MA_PERIODS.join(", ")}, as text ("50,200")`;
+      return s.macd_fast >= s.macd_slow ? "macd_fast has to be under macd_slow" : undefined;
+    },
+    // The page's Lookback counts from 1 (the newest bar alone), which is `fired: latest_bar`.
+    refuseAsk: (_s, c) => (c.firingFilter === "recent" && c.firingBars < 1 ? "within_bars counts from 1 here (the newest bar alone, which is fired: latest_bar)" : undefined),
+    // The alert's own name on the page: what breaks it reports, then the Universe scope and how many names.
+    label: (s, _c, names) => levelsScreenName(levelsState(s), levelsUniverseLabel([], names)),
+    says: true,
+    // pages/LevelsAndTrendlines.tsx "Alert me" getSpec (lib/levelsDefaults levelsScreenSpec): the page's state,
+    // here its defaults with what was asked, on the Universe scope as a frozen list of the names.
+    spec: (c, s, tickers) => {
+      const d = levelsState(s);
+      return levelsScreenSpec({
+        items: tickers.map((t) => ({ ticker: t.ticker, name: t.name })), universe: { kind: "list" }, datePreset: c.period, dateRange: null,
+        anyLevelScan: d.anyLevelScan, scanTrendlines: d.st.scanTrendlines, scanDonchian: d.st.scanDonchian, donchianNs: d.st.donchianNs, scanSqueeze: d.st.scanSqueeze, squeezePctile: d.st.squeezePctile,
+        scanPatterns: d.st.scanPatterns, patternSens: d.st.patternSens, breakPctUi: d.st.breakPctUi, scanHorizontal: d.st.scanHorizontal, scanMacdSr: d.st.scanMacdSr, macdSrConfig: levelsMacdSrConfig(d.st),
+        lookback: levelsLookback(c), timeframe: c.frequency, srConfig: levelsSrConfig(d.st), trendlineConfig: levelsTrendlineConfig(d.st), topN: d.st.topN, minScore: d.st.minScore, source: LEVELS_DEFAULTS.source, metric: null,
+      });
+    },
+    asked: (s) => {
+      const on = ["horizontal", "ma_levels", "fib_levels", "trendlines", "donchian", "squeeze", "patterns", "macd_levels"].filter((key) => s[key]);
+      return {
+        detectors: on, break_pct: s.break_pct, min_score: s.min_score,
+        ...(s.donchian ? { donchian_lengths: levelsNumbers(s.donchian_lengths) } : {}), ...(s.squeeze ? { squeeze_pctile: s.squeeze_pctile } : {}), ...(s.patterns ? { pattern_sensitivity: s.pattern_sensitivity } : {}),
+        ...(s.ma_levels ? { ma_types: s.ma_types, ma_periods: levelsNumbers(s.ma_periods) } : {}), ...(s.trendlines ? { top_lines: s.top_lines } : {}),
+        ...(s.macd_levels ? { macd: `${s.macd_fast}/${s.macd_slow}/${s.macd_signal}, ${s.macd_break}` } : {}),
+      };
+    },
+    notOffered: "the detector's tables (every level and line with its strength, intact or broken), Level Proximity Rank, pairs and pair combos, a basket or a class as a scope that follows its members, a custom date range, an as-of date and a metric in place of the price: the page itself shows those",
+  },
+  {
     key: "macross", kind: "ma-cross-signal",
     route: "/ma-crossover", title: "MA Cross", preset: "ma",
     reopen: (s) => ({ signalType: s.signal, minHold: s.min_hold_bars, optimizerMaScope: maScopeOf(s) }),
@@ -1239,7 +1371,7 @@ export function researchScreenSaveTool(k: Kit): void {
       "Save one configuration of a Research page as a nightly screen, as the page's own \"Alert me\" does after \"Screen this config\": the site then runs it every night after the close on the names given and posts the ones firing to the Inbox, never to Discord.",
       "It takes what research_screen takes (`page`, `settings`, `tickers` or a saved `list` as its names are today, `frequency`, `period`, `fired` and `within_bars`), and runs that screen once first: nothing is saved unless it runs. Read the screen with research_screen before saving it.",
       "By default it posts only names that newly fire (its first run only notes who fires already); `every_run` posts every firing name every night. `name` is the screen's name on Nightly Screens (the page's own, \"<page> · <configuration>\", unless given).",
-      "It shows on Nightly Screens, where it can be switched off (set_nightly_scan) or deleted (delete_nightly_scan); its Inbox cards reopen the page on these names and bars. Up to 300 names.",
+      "It shows on Nightly Screens, where it can be switched off (set_nightly_scan) or deleted (delete_nightly_scan); its Inbox cards reopen the page on these names and bars (Levels & Trendlines keeps no state for a screen, and opens as it stands). Up to 300 names.",
     ].join(" "),
     inputSchema: {
       page: z.enum(SCREEN_KEYS), tickers: z.array(z.string()).max(3000).optional(), list: z.string().max(120).optional(),
@@ -1253,7 +1385,7 @@ export function researchScreenSaveTool(k: Kit): void {
     const { p, s, c, names, metas, fired } = await readAsk(a, ctx);
     const head = headOf(p, s, c, names, fired);
     // The page's own name for it (its "Alert me" defaultName), unless one was given.
-    const name = (a.name?.trim() || `${p.title} · ${head.configuration}`).slice(0, 120);
+    const name = (a.name?.trim() || (p.ownName ? head.configuration : `${p.title} · ${head.configuration}`)).slice(0, 120);
     const existing: Row[] = k.need(await k.api.get("/api/alerts"), "the nightly screens")?.alerts ?? [];
     const twin = existing.find((x) => x.screenId === p.kind && same(x.name, name));
     if (twin) return { saved: false, already_there: { id: twin.id, name: twin.name, on: !!twin.enabled }, note: "a nightly screen of this page has this name: give another `name`, or delete that one first" };
@@ -1265,14 +1397,17 @@ export function researchScreenSaveTool(k: Kit): void {
     // What the page's "Alert me" posts (components/AlertMeButton): the nightly kind, the page to reopen, the spec
     // the nightly run repeats, and the page's state to reopen it with.
     const made = k.need(await k.api.post("/api/alerts", {
-      name, screenId: p.kind, route: p.route, presetKey: p.presetKey ?? `optimizer:${p.preset}`,
-      config: p.config ? p.config(names, c, s) : { ...scopePreset(p, names, c.frequency), ...p.reopen?.(s) }, spec, mode: a.every_run ? "every" : "new",
+      name, screenId: p.kind, route: p.route, presetKey: p.presetKey === null ? null : p.presetKey ?? `optimizer:${p.preset}`,
+      // A page whose "Alert me" keeps no preset posts no state either (components/AlertMeButton).
+      config: p.presetKey === null ? null : p.config ? p.config(names, c, s) : { ...scopePreset(p, names, c.frequency), ...p.reopen?.(s) }, spec, mode: a.every_run ? "every" : "new",
     }), "saving the nightly screen")?.alert as { id: number; name: string } | undefined;
     if (!made) throw new Error("the site didn't answer with the saved screen");
     return {
       saved: true, id: made.id, name: made.name, ...head, firing_now: firing,
       runs: a.every_run ? "every night after the close, posting every name that fires" : "every night after the close; the first run only notes who fires already, then it posts the names that newly fire",
-      reopens: `its Inbox cards and its row on Nightly Screens open ${p.route} on these ${names.length} names and ${c.frequency} bars; the configuration is in its name`,
+      reopens: p.presetKey === null
+        ? `its Inbox cards and its row on Nightly Screens open ${p.route} as the page stands: this page's nightly screens carry no state to reopen with, so the detectors asked for are in the saved screen alone`
+        : `its Inbox cards and its row on Nightly Screens open ${p.route} on these ${names.length} names and ${c.frequency} bars; the configuration is in its name`,
     };
   }), true);
 }

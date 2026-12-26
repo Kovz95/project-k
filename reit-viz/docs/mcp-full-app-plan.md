@@ -507,7 +507,7 @@ They are the connector's (`mcp-connector.md`) and they are why the numbers can b
 5. **B4 and A3** together, page by page: Screen, and saving it as a nightly screen. Under way: `research_screen`
    and `save_research_screen` take RSI Regime, Oscillators, Slow Stochastic, ROC, TVA, HARSI, Momentum, Z-Score, Combo,
    Dual MA, MA Cross, Gap Fill, Fibonacci, MA Slope, the Reversion Scanner, Fractal Trendline, the Pattern
-   Screener, Range and Macro Sensitivity. Left: Levels & Trendlines, Universal Hit-Rate, the Stock Screener and the
+   Screener, Range, Macro Sensitivity and Levels & Trendlines. Left: Universal Hit-Rate, the Stock Screener and the
    Valuation Screener.
 6. **B3**, Evaluate on the pages `condition_history` can't answer.
 7. **B5**, widening.
@@ -537,7 +537,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 239: 144 covered, 29 partly, 52 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 239: 146 covered, 27 partly, 52 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 34 covered, 0 partly, 6 to build, 9 off, 0 need none |
 | Server routes | 272: 173 covered, 0 partly, 38 to build, 41 off, 20 need none |
 | Alert section actions | 133: 70 covered, 0 partly, 14 to build, 47 off, 2 need none |
@@ -798,8 +798,8 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Pattern Screener** `/pattern-screener` | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`pattern-screener`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 | **Levels and Trendlines** `/levels` | Evaluate | ☐ B3 |
-|  | Screen | ◐ `run_screen`; the rest: B4 |
-|  | Its nightly screen (`levels-breakouts`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Screen | ✅ `research_screen` |
+|  | Its nightly screen (`levels-breakouts`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 | **Fractal Trendline backtest** `/auto-trendline-backtest` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ☐ B3 |
 |  | Screen | ✅ `research_screen` |

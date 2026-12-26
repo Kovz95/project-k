@@ -2610,3 +2610,144 @@ test("research_screen, Macro Sensitivity: the names whose rolling β stands in t
   await assert.rejects(() => screenHits("macrosens", { frequency: "quarterly", period: "1y" }, { factor: "RATE", market_control: "none" }, list), /A 1Y lookback holds too few quarterly periods for a regression\. Choose a longer lookback\./);
   await assert.rejects(() => screenHits("macrosens", {}, { factor: "NOPE", market_control: "none" }, list), /Factor series has no usable data\./);
 });
+
+// ── Levels & Trendlines' nightly screen (server/alerts/adapters.ts "levels-breakouts"; lib/levelsDefaults) ──
+import * as LEVELS_PURE from "@/lib/levelsDefaults";
+import { KEY_DEFAULTS as ENGINE_KEY_DEFAULTS } from "@/lib/keyTechnicals";
+import { DEFAULT_SR_CONFIG as ENGINE_SR_CONFIG } from "@/lib/srLevels";
+import { D as COMPONENT_SR_CONFIG } from "@/components/SupportResistance";
+import { D as ENGINE_TL_CONFIG, TrendlinesPanel as ENGINE_TL_PANEL } from "@/lib/trendlines";
+import { MA_TYPES as ENGINE_MA_TYPES } from "@/lib/maEngine";
+import { scanLevelsItem } from "@/lib/levelsScreenEngine";
+import { getDateRangeFromPreset as levelsDateRange } from "@/lib/datePresets";
+
+test("the Levels & Trendlines page builds its detectors' configs and saves its screen through the module a screen elsewhere reads", () => {
+  const page = fs.readFileSync("client/src/pages/LevelsAndTrendlines.tsx", "utf8");
+  for (const line of ["const { anyLevelScan, anyBreakoutScan, anyDetector, trendlinesOnly, levelsOnly, macdSrOnly } = levelsDetectors({ scanHorizontal, scanMA, scanFib, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, scanPatterns, scanMacdSr });",
+    "() => levelsSrConfig({ srTolerancePct, srBounceThresholdPct, srBounceLookahead, srHoldBars, srMinTouches, srPivotLeft, srPivotRight, scanHorizontal, scanMA, scanFib, maTypesList, maPeriodsList }),",
+    "() => levelsTrendlineConfig({ tlTvPeriod, tlTvCount, tlTvTolPct, topN, tlFilterBroken }),", "useMemo(() => levelsMacdSrConfig({ macdSrFast, macdSrSlow, macdSrSignal, macdSrOscMa, macdSrSigMa, macdSrBreakRule }), [",
+    "return levelsUniverseLabel(chips, queuedCount);", "defaultName={levelsScreenName({ trendlinesOnly, levelsOnly, macdSrOnly }, scopeLabel)}", "spec: levelsScreenSpec({",
+    'items: alertUniverse.kind === "pairCombo" ? [] : [...iterRunItems()],', "universe: alertUniverse,", "datePreset, dateRange,\n                      anyLevelScan, scanTrendlines, scanDonchian, donchianNs, scanSqueeze, squeezePctile, scanPatterns, patternSens, breakPctUi,", "scanHorizontal, scanMacdSr, macdSrConfig, lookback, timeframe, srConfig, trendlineConfig, topN, minScore, source,",
+    "metric: metricSel || null,", "summary: levelsScreenSummary({ trendlinesOnly, levelsOnly, universeKind: alertUniverse.kind, queuedCount, scopeLabel, lookback }),", "const ALL_MA_PERIODS = LEVELS_MA_PERIODS;", "{LEVELS_DONCHIAN_NS.map((n) => ({ n, lbl:",
+    "const ALL_MA_TYPES: string[] = [...MA_TYPES];", "useState(LEVELS_DEFAULTS.source)", "useState(LEVELS_DEFAULTS.datePreset)", "useState(() => getDateRangeFromPreset(LEVELS_DEFAULTS.datePreset))", "useState(LEVELS_DEFAULTS.timeframe)",
+    ...["scanHorizontal", "scanMA", "scanFib", "scanTrendlines", "scanDonchian", "squeezePctile", "scanSqueeze", "scanPatterns", "patternSens", "scanMacdSr", "macdSrFast", "macdSrSlow", "macdSrSignal", "lookback", "breakPctUi", "minScore", "topN",
+      "srTolerancePct", "srBounceThresholdPct", "srBounceLookahead", "srHoldBars", "srMinTouches", "srPivotLeft", "srPivotRight", "tlTvPeriod", "tlTvCount", "tlTvTolPct", "tlFilterBroken"].map((key) => `useState(LEVELS_DEFAULTS.${key})`),
+    "useState<number[]>(LEVELS_DEFAULTS.donchianNs)", "useState<string[]>(LEVELS_DEFAULTS.maTypesList)", "useState<number[]>(LEVELS_DEFAULTS.maPeriodsList)", 'useState<"EMA" | "SMA">(LEVELS_DEFAULTS.macdSrOscMa)', 'useState<"EMA" | "SMA">(LEVELS_DEFAULTS.macdSrSigMa)',
+    'useState<"wick" | "close">(LEVELS_DEFAULTS.macdSrBreakRule)',
+    // The page's "Alert me" keeps no preset: a saved screen carries no state to reopen with.
+    'screenId="levels-breakouts"\n              route="/levels"\n              defaultName=']) assert.ok(page.includes(line), line);
+  assert.ok(!/screenId="levels-breakouts"[^]{0,400}(presetKey|getConfig)=/.test(page), "no preset key and no state on the page's Alert me");
+  // The detectors hand on the module's own opening configs, so the page, the scan and a screen made elsewhere build one thing.
+  assert.ok(ENGINE_KEY_DEFAULTS === LEVELS_PURE.KEY_DEFAULTS && ENGINE_SR_CONFIG === LEVELS_PURE.DEFAULT_SR_CONFIG && COMPONENT_SR_CONFIG === LEVELS_PURE.DEFAULT_SR_CONFIG && ENGINE_TL_CONFIG === LEVELS_PURE.TrendlinesPanel && ENGINE_TL_PANEL === LEVELS_PURE.TrendlinesPanel);
+  assert.deepEqual([LEVELS_PURE.KEY_DEFAULTS, LEVELS_PURE.TrendlinesPanel, Object.keys(LEVELS_PURE.DEFAULT_SR_CONFIG).length, LEVELS_PURE.DEFAULT_SR_CONFIG.maTypes, LEVELS_PURE.DEFAULT_SR_CONFIG.maPeriods, LEVELS_PURE.DEFAULT_SR_CONFIG.fibLookbackBars, LEVELS_PURE.DEFAULT_SR_CONFIG.pivotClusterPct], [
+    { maxDiagonals: 3, levelsPerSide: 2, maxPatterns: 2, lookbackBars: 20, patternSensitivity: 60, maxLevelDistPct: 0.15, patternMaxAgeBars: 120, breakPct: 0.005 },
+    { tvPivotPeriod: 20, tvPivotCount: 3, tvMaxLines: 3, tvTolPct: 0, tvKeepBrokenBars: 250, topN: 10, filterBrokenLines: false }, 17, ["SMA", "EMA", "WMA", "HMA", "KAMA", "FRAMA", "T3", "ALMA", "LSMA", "SLSMA"], [20, 50, 100, 200], 252, 0.01]);
+  assert.deepEqual([...ENGINE_MA_TYPES].sort(), [...MA_TYPES].sort(), "the page's MA types are the ones a screen's setting is held to");
+  const D9 = LEVELS_PURE.LEVELS_DEFAULTS;
+  assert.deepEqual(D9, { source: "universe", datePreset: "3y", timeframe: "daily", scanHorizontal: true, scanMA: true, scanFib: true, scanTrendlines: true, scanDonchian: true, donchianNs: [20, 55, 252], scanSqueeze: true, squeezePctile: 20,
+    scanPatterns: true, patternSens: 60, scanMacdSr: false, macdSrFast: 12, macdSrSlow: 26, macdSrSignal: 9, macdSrOscMa: "EMA", macdSrSigMa: "EMA", macdSrBreakRule: "wick", lookback: 20, breakPctUi: 0.5, minScore: 0, topN: 3,
+    srTolerancePct: 0.5, srBounceThresholdPct: 1.5, srBounceLookahead: 5, srHoldBars: 5, srMinTouches: 3, srPivotLeft: 5, srPivotRight: 5, maTypesList: LEVELS_PURE.DEFAULT_SR_CONFIG.maTypes, maPeriodsList: [20, 50, 100, 200],
+    tlTvPeriod: 20, tlTvCount: 3, tlTvTolPct: 0, tlFilterBroken: false });
+  assert.deepEqual([[...LEVELS_PURE.LEVELS_DONCHIAN_NS], LEVELS_PURE.LEVELS_MA_PERIODS], [[20, 55, 252], [10, 20, 50, 100, 150, 200]]);
+  // The builders: percents typed become fractions, the switches become the detector's, the rest is the opening config.
+  const sr = LEVELS_PURE.levelsSrConfig({ ...D9, srTolerancePct: 1.25, srBounceThresholdPct: 3, srBounceLookahead: 8, srHoldBars: 4, srMinTouches: 2, srPivotLeft: 7, srPivotRight: 6, scanMA: false, maTypesList: ["EMA"], maPeriodsList: [50] });
+  assert.deepEqual(sr, { ...LEVELS_PURE.DEFAULT_SR_CONFIG, tolerancePct: 0.0125, bounceThresholdPct: 0.03, bounceLookahead: 8, holdBars: 4, minTouches: 2, pivotLeft: 7, pivotRight: 6, enableHorizontal: true, enableMA: false, enableFib: true, maTypes: ["EMA"], maPeriods: [50] });
+  assert.deepEqual(LEVELS_PURE.levelsTrendlineConfig({ tlTvPeriod: 10, tlTvCount: 4, tlTvTolPct: 0.5, topN: 5, tlFilterBroken: true }), { tvPivotPeriod: 10, tvPivotCount: 4, tvMaxLines: 3, tvTolPct: 0.005, tvKeepBrokenBars: 250, topN: 5, filterBrokenLines: true });
+  assert.deepEqual(LEVELS_PURE.levelsMacdSrConfig({ macdSrFast: 8, macdSrSlow: 21, macdSrSignal: 5, macdSrOscMa: "SMA", macdSrSigMa: "EMA", macdSrBreakRule: "close" }), { fast: 8, slow: 21, signal: 5, oscMa: "SMA", sigMa: "EMA", breakRule: "close" });
+  const off = { scanHorizontal: false, scanMA: false, scanFib: false, scanTrendlines: false, scanDonchian: false, donchianNs: [20], scanSqueeze: false, scanPatterns: false, scanMacdSr: false };
+  const det = (over: Record<string, unknown>) => { const d = LEVELS_PURE.levelsDetectors({ ...off, ...over } as never); return [d.anyLevelScan, d.anyBreakoutScan, d.anyDetector, d.trendlinesOnly, d.levelsOnly, d.macdSrOnly]; };
+  assert.deepEqual([det({}), det({ scanTrendlines: true }), det({ scanHorizontal: true }), det({ scanMacdSr: true }), det({ scanDonchian: true, donchianNs: [] }), det({ scanDonchian: true }), det({ scanHorizontal: true, scanFib: true }), det({ scanTrendlines: true, scanSqueeze: true }), det({ scanMacdSr: true, scanMA: true }), det({ scanTrendlines: true, scanFib: true })], [
+    [false, false, false, false, false, false], [false, false, true, true, false, false], [true, false, true, false, true, false], [false, false, true, false, false, true], [false, false, false, false, false, false],
+    [false, true, true, false, false, false], [true, false, true, false, false, false], [false, true, true, false, false, false], [true, false, true, false, false, false], [true, false, true, false, false, false]]);
+  assert.deepEqual([LEVELS_PURE.levelsUniverseLabel([], 6), LEVELS_PURE.levelsUniverseLabel(["Office"], 1), LEVELS_PURE.levelsUniverseLabel(["Office", "Retail", "Lab", "Hotel"], 40)], ["universe (6)", "Office (1)", "Office, Retail +2 (40)"]);
+  const none = { trendlinesOnly: false, levelsOnly: false, macdSrOnly: false };
+  assert.deepEqual([LEVELS_PURE.levelsScreenName({ ...none, trendlinesOnly: true }, "x"), LEVELS_PURE.levelsScreenName({ ...none, levelsOnly: true }, "x"), LEVELS_PURE.levelsScreenName({ ...none, macdSrOnly: true }, "x"), LEVELS_PURE.levelsScreenName(none, "x")],
+    ["Trendline breaks · x", "Level breaks · x", "MACD S/R breaks · x", "Levels breakouts · x"]);
+  const sum = (over: Record<string, unknown>) => LEVELS_PURE.levelsScreenSummary({ trendlinesOnly: false, levelsOnly: false, universeKind: "list", queuedCount: 2, scopeLabel: "universe (2)", lookback: 20, ...over } as never);
+  assert.deepEqual([sum({}), sum({ trendlinesOnly: true, queuedCount: 1, lookback: 1 }), sum({ levelsOnly: true, universeKind: "basket" }), sum({ universeKind: "pairCombo" })], [
+    "Every night: run these detectors on 2 names and report NEW breaks (levels, trendlines, Donchian / squeeze breakouts, pattern breakouts) within 20 bars.",
+    "Every night: re-draw the Trendlines v2 lines on 1 name and report NEW breaks — support lines broken down, resistance lines broken up — within 1 bar.",
+    "Every night: re-detect the horizontal support / resistance levels on universe (2) (live membership, 2 today) and report NEW breaks — support broken down, resistance broken up — within 20 bars.",
+    "Every night: run these detectors on universe (2) (legs re-filtered nightly, 2 today) and report NEW breaks (levels, trendlines, Donchian / squeeze breakouts, pattern breakouts) within 20 bars."]);
+  // The spec: a custom range is kept, a preset is measured again each night; a metric is written only when one is read.
+  const specOf = (over: Record<string, unknown>) => LEVELS_PURE.levelsScreenSpec({ items: [{ ticker: "A", name: "A" }], universe: { kind: "list" }, datePreset: "3y", dateRange: { start: "2020-01-01", end: "2021-01-01" }, anyLevelScan: true, scanTrendlines: false,
+    scanDonchian: true, donchianNs: [20], scanSqueeze: false, squeezePctile: 15, scanPatterns: false, patternSens: 40, breakPctUi: 1, scanHorizontal: true, scanMacdSr: false, macdSrConfig: { fast: 1 }, lookback: 5, timeframe: "weekly", srConfig: { a: 1 },
+    trendlineConfig: { b: 2 }, topN: 4, minScore: 0.2, source: "universe", metric: null, ...over } as never);
+  assert.equal(JSON.stringify(specOf({})), JSON.stringify({ items: [{ ticker: "A", name: "A" }], universe: { kind: "list" }, datePreset: "3y", dateRange: null, params: { anyLevelScan: true, scanTrendlines: false, scanDonchian: true, donchianNs: [20],
+    scanSqueeze: false, squeezePctile: 15, scanPatterns: false, patternSens: 40, breakPctUi: 1, includeCurrent: false, scanHorizontal: true, scanMacdSr: false, macdSrConfig: { fast: 1 }, lookback: 5, timeframe: "weekly", srConfig: { a: 1 }, trendlineConfig: { b: 2 },
+    topN: 4, minScore: 0.2, source: "universe" } }));
+  assert.deepEqual([specOf({ datePreset: "custom" }).dateRange, specOf({ metric: "P/FFO" }).params.metric], [{ start: "2020-01-01", end: "2021-01-01" }, "P/FFO"]);
+});
+
+test("research_screen, Levels & Trendlines: the breaks the page's own scan finds in the window, and N-bar highs and lows counted again from the bars", async () => {
+  const list = ["AAA", "BBB", "T1", "SOLO", "NOVOL", "NEW"].map((ticker) => ({ ticker, name: ticker }));
+  const ohlcv = (await import("@/lib/fetchTickerOHLCV")).fetchTickerOHLCV;
+  const D9 = LEVELS_PURE.LEVELS_DEFAULTS;
+  let found = 0;
+  const kinds = new Set<string>();
+  for (const [ask, settings] of [[{}, {}], [{ firingFilter: "today" }, {}], [{ frequency: "weekly", firingBars: 8 }, { macd_levels: true }], [{ frequency: "monthly", period: "10y", firingBars: 6 }, {}],
+    [{ firingBars: 40 }, { horizontal: false, ma_levels: false, fib_levels: false, donchian: false, squeeze: false, patterns: false }],
+    [{ firingBars: 60 }, { horizontal: false, fib_levels: false, trendlines: false, donchian: false, squeeze: false, patterns: false, ma_types: ["SMA", "EMA"], ma_periods: "50, 20", break_pct: 1 }],
+    [{ firingBars: 30 }, { ma_levels: false, fib_levels: false, trendlines: false, donchian: false, squeeze: false, patterns: false, sr_min_touches: 2, sr_tolerance_pct: 1, min_score: 0.3 }],
+    [{ firingBars: 30, period: "5y" }, { horizontal: false, ma_levels: false, fib_levels: false, trendlines: false, donchian: false, squeeze: false, patterns: false, macd_levels: true, macd_fast: 8, macd_slow: 21, macd_break: "close" }],
+  ] as [Partial<ScreenAsk>, Record<string, any>][]) {
+    const { hits, spec } = await screenHits("levels", ask, settings, list);
+    const p9 = spec.params, lookback = ask.firingFilter === "today" ? 1 : ask.firingBars ?? 20, bars = ask.frequency ?? "daily", on = (key: string, def: boolean) => settings[key] ?? def;
+    assert.deepEqual([spec.items, spec.universe, spec.datePreset, spec.dateRange, p9.lookback, p9.timeframe, p9.source, p9.includeCurrent, "metric" in p9, p9.scanHorizontal, p9.srConfig.enableMA, p9.srConfig.enableFib, p9.scanTrendlines, p9.scanDonchian, p9.scanSqueeze,
+      p9.scanPatterns, p9.scanMacdSr, p9.anyLevelScan, p9.breakPctUi, p9.minScore, p9.srConfig.minTouches, p9.srConfig.tolerancePct, p9.srConfig.maTypes, p9.srConfig.maPeriods, p9.macdSrConfig, p9.topN, p9.trendlineConfig.topN],
+    [list, { kind: "list" }, ask.period ?? "3y", null, lookback, bars, "universe", false, false, on("horizontal", true), on("ma_levels", true), on("fib_levels", true), on("trendlines", true), on("donchian", true), on("squeeze", true),
+      on("patterns", true), on("macd_levels", false), on("horizontal", true) || on("ma_levels", true) || on("fib_levels", true), settings.break_pct ?? 0.5, settings.min_score ?? 0, settings.sr_min_touches ?? 3, (settings.sr_tolerance_pct ?? 0.5) / 100,
+      settings.ma_types ?? D9.maTypesList, settings.ma_periods ? [20, 50] : [20, 50, 100, 200], { fast: settings.macd_fast ?? 12, slow: settings.macd_slow ?? 26, signal: 9, oscMa: "EMA", sigMa: "EMA", breakRule: settings.macd_break ?? "wick" }, 3, 3],
+    JSON.stringify([ask, settings]));
+    // The page's own scan of each name on the page's own settings object, built here from the page's opening
+    // values, without what is still in play (as the page's alert asks): every break inside the window is listed,
+    // and nothing else is.
+    const st = { ...D9, scanHorizontal: on("horizontal", true), scanMA: on("ma_levels", true), scanFib: on("fib_levels", true), scanTrendlines: on("trendlines", true), scanDonchian: on("donchian", true), scanSqueeze: on("squeeze", true),
+      scanPatterns: on("patterns", true), scanMacdSr: on("macd_levels", false), macdSrFast: settings.macd_fast ?? 12, macdSrSlow: settings.macd_slow ?? 26, macdSrBreakRule: settings.macd_break ?? "wick", breakPctUi: settings.break_pct ?? 0.5,
+      minScore: settings.min_score ?? 0, srMinTouches: settings.sr_min_touches ?? 3, srTolerancePct: settings.sr_tolerance_pct ?? 0.5, maTypesList: settings.ma_types ?? D9.maTypesList, maPeriodsList: settings.ma_periods ? [20, 50] : D9.maPeriodsList };
+    const want: string[] = [];
+    for (const item of list) {
+      const r = await scanLevelsItem(item as never, { anyLevelScan: st.scanHorizontal || st.scanMA || st.scanFib, scanTrendlines: st.scanTrendlines, scanDonchian: st.scanDonchian, donchianNs: st.donchianNs, scanSqueeze: st.scanSqueeze, squeezePctile: st.squeezePctile,
+        scanPatterns: st.scanPatterns, patternSens: st.patternSens, breakPctUi: st.breakPctUi, includeCurrent: false, scanHorizontal: st.scanHorizontal, scanMacdSr: st.scanMacdSr, macdSrConfig: LEVELS_PURE.levelsMacdSrConfig(st), lookback,
+        dateRange: levelsDateRange(ask.period ?? "3y"), timeframe: bars, srConfig: LEVELS_PURE.levelsSrConfig(st), trendlineConfig: LEVELS_PURE.levelsTrendlineConfig(st), topN: st.topN, minScore: st.minScore, source: "universe" }, { globalDates: [], baskets: [] });
+      for (const x of r.crossRows) if ((x.status === "broke" || x.status === "failed") && x.crossDate && (x.candlesAgo ?? 0) <= lookback) want.push(`${item.ticker}|${x.kind}|${x.subtype}|${x.direction}|${x.crossDate}`);
+    }
+    // (Two levels broken on one bar are two rows of one kind.)
+    assert.deepEqual(hits.map((h) => h.key).sort(), want.sort(), `levels ${JSON.stringify([ask, settings])}`);
+    for (const h of hits) {
+      const [, kind, , dir] = h.key.split("|");
+      kinds.add(kind);
+      assert.ok(h.direction === (dir === "up" ? 1 : dir === "down" ? -1 : 0) && h.label.startsWith(dir === "up" ? "▲ " : dir === "down" ? "▼ " : "• ") && /^(line|level) /.test(h.detail), h.label);
+      if (settings.trendlines !== false && settings.horizontal === false && !settings.macd_levels && !settings.ma_types) assert.equal(kind, "trendline", "trendlines alone");
+      if (settings.ma_types) assert.match(h.label, /^[▲▼] MA: (SMA|EMA)\((20|50)\) break$/, "only the averages asked for");
+      if (settings.macd_fast) assert.match(h.label, /^[▲▼] MACD (support|resistance) break$/, "MACD levels alone");
+      if (settings.sr_min_touches) assert.match(h.label, /^[▲▼] Horizontal break$/, "horizontal levels alone");
+    }
+    found += hits.length;
+  }
+  assert.ok(found >= 40 && ["level", "breakout", "pattern", "trendline"].every((key) => kinds.has(key)), `${found} found, kinds ${[...kinds]}`);
+
+  // N-bar highs and lows alone, counted again from the bars: the newest bar in the window whose close is beyond the
+  // N bars before it, where the bar before wasn't beyond its own.
+  for (const [firingBars, lengths] of [[20, "20,55,252"], [90, "55, 20"], [250, "252"]] as [number, string][]) {
+    const { hits } = await screenHits("levels", { firingBars }, { horizontal: false, ma_levels: false, fib_levels: false, trendlines: false, squeeze: false, patterns: false, donchian_lengths: lengths }, list);
+    const again: string[] = [];
+    for (const t of list.map((x) => x.ticker)) {
+      const o = await ohlcv(t) as any, from = (levelsDateRange("3y").start as Date).toISOString().slice(0, 10);
+      const idx = o.dates.map((d: string, i: number) => i).filter((i: number) => o.dates[i] >= from);
+      const c = idx.map((i: number) => o.closes[i]), hi = idx.map((i: number) => o.highs[i]), lo = idx.map((i: number) => o.lows[i]), dates = idx.map((i: number) => o.dates[i]), n = c.length;
+      for (const N of lengths.split(",").map(Number)) {
+        if (n <= N + 1) continue;
+        const top = (t0: number) => Math.max(...hi.slice(t0 - N, t0)), bottom = (t0: number) => Math.min(...lo.slice(t0 - N, t0));
+        for (let lb = 0; lb < firingBars; lb++) {
+          const at = n - 1 - lb;
+          if (at < N + 1) break;
+          if (c[at] > top(at) && c[at - 1] <= top(at - 1)) { again.push(`${t}|breakout|New ${N}d High|up|${dates[at]}`); break; }
+          if (c[at] < bottom(at) && c[at - 1] >= bottom(at - 1)) { again.push(`${t}|breakout|New ${N}d Low|down|${dates[at]}`); break; }
+        }
+      }
+    }
+    assert.deepEqual(hits.map((h) => h.key).sort(), again.sort(), `N-bar highs and lows within ${firingBars} bars of ${lengths}`);
+    assert.ok(firingBars === 20 || hits.length >= 3, `${hits.length} highs and lows within ${firingBars} bars`);
+  }
+});

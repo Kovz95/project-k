@@ -3,31 +3,9 @@
 // can detect critical levels on any numeric series (pass highs=lows=closes).
 import { computeAllMAs } from "@/lib/maUtils";
 
-const DEFAULT_SR_CONFIG = {
-  tolerancePct: 0.005,
-  bounceLookahead: 5,
-  bounceThresholdPct: 0.015,
-  holdBars: 5,
-  pivotLeft: 5,
-  pivotRight: 5,
-  pivotClusterPct: 0.01,
-  enableHorizontal: true,
-  enableMA: true,
-  enableFib: true,
-  maTypes: ["SMA", "EMA", "WMA", "HMA", "KAMA", "FRAMA", "T3", "ALMA", "LSMA", "SLSMA"],
-  maPeriods: [20, 50, 100, 200],
-  fibLookbackBars: 252,
-  minTouches: 3,
-  // Opt-in touch-counting fixes used by evaluateTouches (horizontal + fib
-  // levels, and Fib Analysis). Off by default so Levels & Trendlines, Charts
-  // S/R, Level Proximity, walls, etc. keep their existing numbers.
-  /** Count a run of consecutive near-level bars as ONE touch (the run's first bar). */
-  mergeTouchRuns: false,
-  /** Include touches whose best move went through the level (negative) in avgBounceMagnitudePct. */
-  includeNegativeBounces: false,
-  /** Date (YYYY-MM-DD) recency / daysSinceLastTouch are measured from; "" = today. */
-  asOfDate: "" as string,
-};
+// The detector's opening config lives with the Levels page's other settings (lib/levelsDefaults), which the
+// connector reads too.
+import { DEFAULT_SR_CONFIG } from "@/lib/levelsDefaults";
 
 // ── Math helpers ───────────────────────────────────────────────────────────────
 
