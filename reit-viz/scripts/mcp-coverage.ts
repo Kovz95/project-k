@@ -109,7 +109,7 @@ export function bridgeActions(): string[] {
 }
 
 /** The connector's own source, for checking that a tool named for a route or an action does name it. */
-export const toolSource = () => ["server/mcp/tools.ts", "server/mcp/siteTools.ts", "server/mcp/researchTools.ts"].map(read).join("\n");
+export const toolSource = () => ["server/mcp/tools.ts", "server/mcp/siteTools.ts", "server/mcp/researchTools.ts", "server/mcp/inboxChannels.ts"].map(read).join("\n");
 
 /** What a tool's source has to contain to be calling a route: its address up to the first parameter, and each fixed
  *  part after it ("/api/alerts" and "/try" for /api/alerts/:id/try). */

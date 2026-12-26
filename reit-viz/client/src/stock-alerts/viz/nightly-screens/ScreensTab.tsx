@@ -17,6 +17,7 @@ import { useCreateInboxChannel, useSetChannelRules } from "@/stock-alerts/lib/ho
 import type { ChannelRuleData } from "@/stock-alerts/actions/inbox-actions";
 import { ChannelSelect, ErrorState } from "@/stock-alerts/app/inbox/channels/_components/channel-ui";
 import { RulesByChannel, useRuleEditor } from "@/stock-alerts/app/inbox/channels/_components/rules-shared";
+import { screenRuleName } from "@/stock-alerts/app/inbox/channels/_components/channelText";
 
 /** Radix Select can't hold an empty value. */
 const EVERY = "every";
@@ -34,11 +35,7 @@ export function ScreensTab() {
   if (editor.error) return <ErrorState error={editor.error} />;
   const busy = editor.isSaving || createChannel.isPending || setRules.isPending;
 
-  const nameOf = (value: string) => {
-    if (!value) return "Every nightly screen";
-    const s = screens.find((a) => String(a.id) === value);
-    return s ? `${s.name} (${screenKindLabel(s.screenId)})` : screensQ.isSuccess ? "A screen that has been deleted" : `Screen ${value}`;
-  };
+  const nameOf = (value: string) => screenRuleName(value, screens, screensQ.isSuccess, screenKindLabel);
 
   async function addRule() {
     const ok = await editor.add(channelId, [{ kind: "screen", value: screen === EVERY ? "" : screen, timeframes: [] }], "Nightly screens will go to this channel.");

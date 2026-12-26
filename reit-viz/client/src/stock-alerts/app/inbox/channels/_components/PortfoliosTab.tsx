@@ -11,6 +11,7 @@ import { usePortfoliosList } from "@/stock-alerts/lib/hooks/usePortfolios";
 import type { ChannelRuleData, InboxChannelData } from "@/stock-alerts/actions/inbox-actions";
 import { ChannelDot, ChannelSelect, EmptyState, ErrorState, timeframesLabel } from "@/stock-alerts/app/inbox/channels/_components/channel-ui";
 import { useRuleEditor } from "@/stock-alerts/app/inbox/channels/_components/rules-shared";
+import { orphanedRules } from "@/stock-alerts/app/inbox/channels/_components/channelText";
 
 export function PortfoliosTab() {
   const editor = useRuleEditor(["portfolio"]);
@@ -27,8 +28,7 @@ export function PortfoliosTab() {
 
   const portfolios = [...(portfoliosQ.data ?? [])].sort((a, b) => a.name.localeCompare(b.name));
   const byId = new Map(editor.channels.map((c) => [c.id, c]));
-  const known = new Set(portfolios.map((p) => p.portfolioId));
-  const orphaned = editor.rules.filter((r) => !known.has(r.value));
+  const orphaned = orphanedRules(editor.rules, portfolios.map((p) => p.portfolioId));
 
   const rulesFor = (portfolioId: string) => editor.rules.filter((r) => r.value === portfolioId);
 

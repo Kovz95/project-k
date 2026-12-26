@@ -877,6 +877,34 @@ function mountSite(app: express.Express) {
       "portfolio-actions.listPortfolios": () => [site.portfolio, ...site.copies],
       "inbox-actions.starInboxNotification": () => (args[0] === 404 ? { ok: false, error: "notification not found" } : { ok: true }),
       "inbox-actions.markInboxRead": () => ({ ok: true }),
+      // In-App Channels (alert_inbox's channels and where views): two categories and one without, a rule of every kind,
+      // a rule on a portfolio and a screen since deleted, and one on a channel since deleted (the page lists none).
+      "inbox-actions.listInboxChannels": () => ({ allUnreadCount: 12, starredCount: 2, channels: [
+        { id: "c3", name: "Loose", description: "", category: "", color: "gray", position: 0, enabled: true, muted: false, createdAt: null, updatedAt: null, unreadCount: 0, ruleCount: 0, routeCount: 0, webhookUrl: "https://discord.com/api/webhooks/1/stray" },
+        { id: "c2", name: "Office", description: "office names", category: "Sectors", color: "blue", position: 2, enabled: false, muted: true, createdAt: null, updatedAt: null, unreadCount: 3, ruleCount: 2, routeCount: 1 },
+        { id: "c1", name: "Daily", description: "", category: "Sectors", color: "green", position: 1, enabled: true, muted: false, createdAt: null, updatedAt: null, unreadCount: 5, ruleCount: 5, routeCount: 2 },
+        { id: "c4", name: "Ops", description: "", category: "Admin", color: "red", position: 0, enabled: true, muted: false, createdAt: null, updatedAt: null, unreadCount: 1, ruleCount: 2, routeCount: 0 },
+      ] }),
+      "inbox-actions.listChannelRules": () => [
+        { channelId: "c1", kind: "all", value: "", timeframes: [] },
+        { channelId: "c1", kind: "condition", value: "price_level", timeframes: ["daily"] },
+        { channelId: "c1", kind: "condition", value: "rsi(14)[-1] < 30", timeframes: ["daily", "weekly"] },
+        { channelId: "c1", kind: "portfolio", value: "p1", timeframes: [] },
+        { channelId: "c1", kind: "portfolio", value: "gone", timeframes: [] },
+        { channelId: "c2", kind: "ticker", value: "AAA", timeframes: [] },
+        { channelId: "c2", kind: "screen", value: "3", timeframes: [] },
+        { channelId: "c4", kind: "system", value: "warning", timeframes: [] },
+        { channelId: "c4", kind: "screen", value: "99", timeframes: [] },
+        { channelId: "zz", kind: "ticker", value: "BBB", timeframes: [] },
+      ],
+      "inbox-actions.getRouteMatrix": () => ({ routeKeys: ["Finance", "ETFs", "Pairs", "General", "Mining"], timeframes: ["hourly", "daily"], routes: [
+        { routeKey: "Finance", timeframe: "daily", channelId: "c1" }, { routeKey: "General", timeframe: "hourly", channelId: "c2" }, { routeKey: "Mining", timeframe: "daily", channelId: "gone" },
+      ] }),
+      "inbox-actions.previewInboxRouting": () => (a.ticker === "ZZZ" ? { ok: false, error: "no such ticker" } : { ok: true, data: {
+        economy: a.ticker ? "Finance" : "", isEtf: false, routeKey: a.pair ? "Pairs" : "Finance",
+        matches: a.ticker === "NONE" ? [] : [{ channelId: "c1", channelName: "Daily", reasons: ["economy route Finance · daily"] }],
+      } }),
+      "inbox-actions.getInboxTimeframeCounts": () => ({ counts: { daily: 4, hourly: 1 }, newestId: 9 }),
       "signal-actions.setSignalRead": () => undefined,
       "signal-actions.getSignalStocks": () => {
         const row = (symbol: string, name: string, type: string, nEdge: number, edge: number | null) => ({
@@ -1387,11 +1415,71 @@ test("estimate_revisions, performance, alert_inbox and list_alerts", async () =>
   assert.equal(i.alerts[1].unread, false);
   assert.deepEqual(i.older, { before_id: 7 });
   assert.ok(!saCalls.some((c) => /markInboxRead|star/.test(c.key)), "reading the inbox marks nothing read");
+  assert.deepEqual([i.unread_by_timeframe, saCalls.find((c) => c.key === "inbox-actions.getInboxTimeframeCounts")!.args], [{ daily: 4, hourly: 1 }, ["", 8]],
+    "the timeframe filter's numbers, from the All alerts view's read position");
+  assert.ok(!("unread_by_timeframe" in (await call("alert_inbox", { starred: true })).data), "Starred shows no unread numbers");
   const l = (await call("list_alerts", { search: "rsi" })).data;
   assert.deepEqual([l.total, l.more, l.alerts[0].id, l.alerts[0].on, l.alerts[0].timeframe], [1, false, "a1", "AAA", "1d"]);
   assert.ok(!("paused" in l.alerts[0]), "a running alert carries no paused mark");
   const lp = (await call("list_alerts", { state: "paused" })).data;
   assert.deepEqual([saCalls.filter((c) => c.key === "alert-actions.searchAlerts").at(-1)!.args[0], lp.alerts[0].paused], [{ pausedFilter: "paused" }, true], "the state filter is the site's own, and a paused alert says so");
+});
+
+test("alert_inbox's channels and where: the In-App Channels page, its rules named as its tabs name them, and its Test tab", async () => {
+  saCalls.length = 0;
+  const c = (await call("alert_inbox", { view: "channels" })).data;
+  const all = (tf = "all timeframes") => ({ timeframes: tf });
+  assert.deepEqual(c, {
+    view: "channels", unread: { all_alerts: 12, starred: 2 },
+    groups: [
+      { category: "Admin", channels: [{ id: "c4", name: "Ops", enabled: true, unread: 1, routes: 0, rules: [
+        { kind: "system", rule: "Skipped and failed", shows: "jobs that were skipped (e.g. prices not published yet) or failed", ...all() },
+        { kind: "screen", rule: "A screen that has been deleted" },
+      ] }] },
+      { category: "Sectors", channels: [
+        { id: "c1", name: "Daily", enabled: true, unread: 5, routes: 2, rules: [
+          { kind: "all", rule: "Every alert", ...all() },
+          { kind: "condition", rule: "Any price-level condition", ...all("daily") },
+          { kind: "condition", rule: "rsi(14)[-1] < 30", ...all("daily, weekly") },
+          { kind: "portfolio", rule: "Core", ...all() },
+          { kind: "portfolio", rule: "gone", ...all(), never_matches: "points at a portfolio that no longer exists, so it never matches" },
+        ] },
+        { id: "c2", name: "Office", description: "office names", enabled: false, muted: true, unread: 3, routes: 1, rules: [
+          { kind: "ticker", rule: "AAA", ...all() },
+          { kind: "screen", rule: "Slope turns (MA Slope)" },
+        ] },
+      ] },
+      { category: "Uncategorized", channels: [{ id: "c3", name: "Loose", enabled: true, unread: 0, routes: 0, rules: [] }] },
+    ],
+    routing: {
+      how: c.routing.how, timeframes: ["hourly", "daily"],
+      rows: [
+        { route: "Finance", channels: { daily: "Daily" } },
+        { route: "ETFs", means: "ETF tickers", channels: {} },
+        { route: "Pairs", means: "ratio alerts", channels: {} },
+        { route: "General", means: "fallback when an alert's own row has no channel", channels: { hourly: "Office" } },
+        { route: "Mining", unused: "no ticker has this economy any more", channels: { daily: "unknown channel" } },
+      ],
+    },
+  }, "the page's order (categories alphabetical, Uncategorized last, then position), and a rule on a deleted channel left out as the page leaves it");
+  assert.match(c.routing.how, /General catches it/);
+  assert.deepEqual(saCalls.map((x) => x.key).sort(), ["inbox-actions.getRouteMatrix", "inbox-actions.listChannelRules", "inbox-actions.listInboxChannels", "portfolio-actions.listPortfolios"]);
+  assert.deepEqual(saCalls.find((x) => x.key === "inbox-actions.listChannelRules")!.args, [""], "every channel's rules");
+  assert.ok(!JSON.stringify(c).includes("discord.com/api/webhooks"), "the answer names its fields: a stray webhook on a channel never reaches it");
+
+  saCalls.length = 0;
+  const w = (await call("alert_inbox", { view: "where", where: { ticker: " AAA ", conditions: [" rsi(14)[-1] < 30 ", ""] } })).data;
+  const asked = { ticker: "AAA", pair: "", timeframe: "daily", conditions: ["rsi(14)[-1] < 30"] };
+  assert.deepEqual(w, { view: "where", asked, economy: "Finance", route: "Finance", channels: [{ channel: "Daily", why: ["economy route Finance · daily"] }] });
+  assert.deepEqual(saCalls.map((x) => [x.key, x.args]), [["inbox-actions.previewInboxRouting", [asked]]], "what the Test tab sends, and nothing else");
+  const none = (await call("alert_inbox", { view: "where", where: { ticker: "NONE", timeframe: "weekly" } })).data;
+  assert.deepEqual([none.channels, none.note], [[], "No channel would receive it. It would still appear under All alerts."]);
+  const pair = (await call("alert_inbox", { view: "where", where: { pair: "AAA/BBB" } })).data;
+  assert.deepEqual([pair.economy, pair.route], ["unknown", "Pairs"]);
+  assert.match((await call("alert_inbox", { view: "where", where: { ticker: "ZZZ" } })).error!, /the alert engine: no such ticker/);
+  assert.match((await call("alert_inbox", { view: "where", where: { ticker: " " } })).error!, /a ticker or a pair/);
+  assert.match((await call("alert_inbox", { view: "where" })).error!, /needs `where`/);
+  assert.match((await call("alert_inbox", { where: { ticker: "AAA" } })).error!, /for view "where"/);
 });
 
 test("daily_ranks: the saved lists, and one list's newest ranking by place", async () => {

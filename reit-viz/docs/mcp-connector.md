@@ -84,7 +84,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `screen` | `alert-scan-actions.scanTickers` | which names of a list, basket or universe pass a set of engine tests |
 | `estimate_revisions` | `/api/batch-revision-momentum` | an estimate now and its 30, 60 and 90 day change |
 | `performance` | `/api/batch-performance` | price returns over the Performance page's periods |
-| `alert_inbox` | `inbox-actions.listInboxNotifications` | the alerts that fired (marks nothing read) |
+| `alert_inbox` | `inbox-actions.listInboxNotifications`, `getInboxTimeframeCounts`, `listInboxChannels`, `listChannelRules`, `getRouteMatrix`, `previewInboxRouting` | the alerts that fired (marks nothing read), with the unread on each timeframe; `view: "channels"`, the In-App Channels page (each channel's rules, the routing table); `view: "where"`, its Test tab |
 | `list_alerts` | `alert-actions.searchAlerts` | the saved alerts |
 | `daily_ranks` | `/api/daily-ranks`, `/api/daily-ranks/setups/:id/latest` | the saved lists; one list's newest ranking by place, with each name's margin, own reading and place a session and a week before |
 | `direction_ranks` | `direction-actions.getDirectionRanks` | each name's hourly, daily and weekly score, the page's average, and the strongest pairs |

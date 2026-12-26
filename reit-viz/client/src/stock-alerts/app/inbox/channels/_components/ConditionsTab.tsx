@@ -10,15 +10,10 @@ import { TIMEFRAME_OPTIONS, TimeframeCheckboxes } from "@/stock-alerts/component
 import type { ChannelRuleData } from "@/stock-alerts/actions/inbox-actions";
 import { ChannelSelect, EmptyState, ErrorState, normalizeTimeframes } from "@/stock-alerts/app/inbox/channels/_components/channel-ui";
 import { RulesByChannel, useRuleEditor } from "@/stock-alerts/app/inbox/channels/_components/rules-shared";
-
-const KEYWORD_LABELS: Record<string, string> = {
-  price_level: "Any price-level condition",
-  multi_timeframe: "Any multi-timeframe condition",
-};
+import { CONDITION_KEYWORD_LABELS, conditionRuleLabel } from "@/stock-alerts/app/inbox/channels/_components/channelText";
 
 function RuleValue({ rule }: { rule: ChannelRuleData }) {
-  if (rule.kind === "all") return <span className="font-medium">Every alert</span>;
-  if (KEYWORD_LABELS[rule.value]) return <span className="font-medium">{KEYWORD_LABELS[rule.value]}</span>;
+  if (rule.kind === "all" || CONDITION_KEYWORD_LABELS[rule.value]) return <span className="font-medium">{conditionRuleLabel(rule)}</span>;
   return <code className="block break-all rounded bg-muted px-2 py-1 font-mono text-xs">{rule.value}</code>;
 }
 
