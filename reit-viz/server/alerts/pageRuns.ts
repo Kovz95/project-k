@@ -2193,6 +2193,43 @@ const basketPerformance: ResearchRun = async (spec) => {
   return out;
 };
 
+// ── Rates Forward (/rates-forward): the page's own readings (lib/ratesForward) on the Treasury curve: its forward
+// path today, 30 and 90 days back, the cuts it prices, the 2-year, the 10-year split into expectations and term
+// premium, the 2s10s, and the convexity score now with its parts and where it stands in its last 10 years (on daily,
+// weekly or monthly points, the page's switch); `history` adds the score's line.
+const ratesForward: ResearchRun = async (spec) => {
+  const [RF, RD] = await Promise.all([import("@/lib/ratesForward"), import("@/lib/ratesForwardDefaults")]);
+  const freq = String(spec.score_freq ?? RD.SCORE_FREQ_DEFAULT);
+  if (!(RD.SCORE_FREQS as readonly string[]).includes(freq)) throw new Error(`score_freq is ${RD.SCORE_FREQS.join(", ")}`);
+  const d = await RF.loadRatesForward();
+  const r = RF.ratesForwardReadings(d, freq as import("@/lib/ratesForward").ScoreFreq);
+  if (!r.latestDate) throw new Error("no Treasury yields: the FRED series didn't load");
+  const pct = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : +v.toFixed(3));
+  const bp = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : Math.round(v * 100));
+  const one = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : +v.toFixed(1));
+  const curve = (c: { date: string; curve: import("@/lib/ratesForward").CurvePoint[] }) => ({ date: c.date, forward_pct: c.curve.map((p) => pct(p.forward)), zero_pct: c.curve.map((p) => pct(p.spot)) });
+  const f = r.forwardScenarios;
+  const st = r.scoreStats;
+  return {
+    as_of: r.latestDate,
+    spot_curve: RF.getSpotRates(d.allSeries, r.latestDate).map((t) => ({ tenor: t.tenor.label, years: +t.tenor.years.toFixed(4), pct: pct(t.rate) })),
+    forward_curve: f ? { horizons_years: f.today.curve.map((p) => p.years), today: curve(f.today), "30_days_ago": curve(f.d30), "90_days_ago": curve(f.d90) } : null,
+    three_month_bill_pct: pct(r.spot3m),
+    cuts_priced: r.cutImplied ? { by_12_months: r.cutImplied.cuts12 == null ? null : +r.cutImplied.cuts12.toFixed(2), by_24_months: +r.cutImplied.cuts24.toFixed(2), drop_12_months_bp: one(r.cutImplied.drop12bp), drop_24_months_bp: one(r.cutImplied.drop24bp), cut_bp: RF.BASIS_POINTS_PER_CUT } : null,
+    two_year: r.twoYearInfo ? { pct: pct(r.twoYearInfo.latest), date: r.twoYearInfo.time, change_30d_bp: bp(r.twoYearInfo.d30), change_90d_bp: bp(r.twoYearInfo.d90) } : null,
+    ten_year: {
+      pct: pct(r.tenDecompInfo.ten?.value), date: r.tenDecompInfo.ten?.time ?? null,
+      term_premium_pct: pct(r.tenDecompInfo.tp?.value), expectations_pct: pct(r.tenDecompInfo.exp?.value), fitted_pct: pct(r.tenDecompInfo.fitted?.value),
+      parts_date: r.tenDecompInfo.tp?.time ?? null, term_premium_change_30d_bp: bp(r.tenDecompInfo.tp30), expectations_change_30d_bp: bp(r.tenDecompInfo.exp30),
+    },
+    two_ten: r.twoTenInfo ? { pct: pct(r.twoTenInfo.latest), date: r.twoTenInfo.time, change_30d_bp: bp(r.twoTenInfo.d30), change_90d_bp: bp(r.twoTenInfo.d90) } : null,
+    convexity: { score: one(r.convexityScore.score), regime: r.convexityScore.regime, parts: r.convexityScore.components.map((c) => ({ part: c.label, score: one(c.score), reading: c.reason })) },
+    score_history: st ? { points: freq, count: st.points, since: st.startDate, low: one(st.min), p25: one(st.p25), median: one(st.p50), p75: one(st.p75), high: one(st.max), today: one(st.today), percentile: one(st.percentile) } : null,
+    ...(spec.history ? { score_line: { points: freq, dates: r.scoreHistory.map((p) => p.time), score: r.scoreHistory.map((p) => p.value) } } : {}),
+    note: "The forward curve is what the Treasury curve prices, bootstrapped as the page does; the convexity score is the page's reading of four parts (forward path, 2-year direction, term premium, 2s10s), each −100 to 100. What is priced now, not a forecast. The 30- and 90-day changes are the page's: they look back 44 and 131 calendar days (its 1.45 × the days); the score's history looks back 30.",
+  };
+};
+
 export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-pair-rank": pairRank,
   "research-pair-rank-validate": pairRankValidate,
@@ -2217,4 +2254,5 @@ export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-pair-signals": pairSignals,
   "research-book-matrix": bookMatrix,
   "research-basket-performance": basketPerformance,
+  "research-rates-forward": ratesForward,
 };

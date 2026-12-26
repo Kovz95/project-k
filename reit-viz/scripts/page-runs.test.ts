@@ -68,6 +68,11 @@ const BP_PRESETS = [
   { id: "p2", name: "Old FactSet", dataMode: "factset", config: { sets: ["Auto Sect"], sortPeriod: "6M" } },
   { id: "p3", name: "Bad start", config: { customStart: "soon" } },
 ];
+/** Rates Forward: FRED's Treasury tenors (the 10-year is DGS10 above; the curve under it inverted, by a changing amount)
+ *  and the 10-year's parts. The 7-year misses a day a week (the page reads a tenor as of a day). RF_OFF: ids left out. */
+const RF_OFF = new Set<string>();
+const RF_TENOR: Record<string, number> = { DGS1MO: 1 / 12, DGS3MO: 0.25, DGS6MO: 0.5, DGS1: 1, DGS2: 2, DGS3: 3, DGS5: 5, DGS7: 7 };
+const tenorAt = (y: number, i: number) => 3 + Math.sin(i / 90) + (1 - y / 10) * (0.8 + 0.5 * Math.cos(i / 120));
 /** Names off the workbook the hub holds (Sigma Snapshot's custom names and a list's outsiders). */
 const off: Record<string, number[]> = { OFF1: walk(0.0003), OFF2: walk(-0.0002, 700) };
 /** POSTs that only read: the batch of a metric's series, the bulk bars, the live quotes. */
@@ -110,6 +115,12 @@ g.fetch = async (u: any, init?: RequestInit) => {
   if (p.startsWith("/api/prefs") || p.startsWith("/api/kv")) return json({ value: null });
   // One macro series, for Analogs' regime split and its macro conditions.
   if (p === "/data/macro/catalog.json") return json([{ id: "DGS10", label: "10-Year Treasury", category: "Rates", unit: "%", freq: "daily", cached: true }]);
+  const fred = /^\/data\/macro\/(\w+)\.json$/.exec(p)?.[1];
+  if (fred && RF_OFF.has(fred)) return json({ error: "left out" }, 404);
+  if (fred && fred in RF_TENOR) return json(axis.flatMap((time, i) => (fred === "DGS7" && i % 5 === 3 ? [] : [{ time, value: +tenorAt(RF_TENOR[fred], i).toFixed(2) }])));
+  if (fred === "THREEFYTP10") return json(axis.map((time, i) => ({ time, value: +(0.5 + 0.4 * Math.sin(i / 60)).toFixed(4) })));
+  if (fred === "THREEFY10") return json(axis.map((time, i) => ({ time, value: +(2.5 + Math.sin(i / 90) - 0.4 * Math.sin(i / 60)).toFixed(4) })));
+  if (fred === "THREEFF10") return json(axis.map((time, i) => ({ time, value: +(3 + Math.sin(i / 90) + 0.01 * Math.sin(i / 7)).toFixed(4) })));
   if (p === "/data/macro/DGS10.json") return json(axis.map((time, i) => ({ time, value: 3 + Math.sin(i / 90) })));
   // SPY, Similar Setups' benchmark (off the workbook: its price cache), a saved list and that list's index.
   if (p === "/api/yahoo-prices/SPY") return json({ dates: axis, closes: spy });
@@ -1847,4 +1858,65 @@ test("research-basket-performance: the page's table under each set, its sort, a 
   await refused({ dir: "up" }, /dir is asc, desc/);
   await refused({ limit: 0 }, /limit is a whole number/);
   await refused({ sets: ["Sector"], basket: "Scratch" }, /not among the baskets shown/);
+});
+
+test("research-rates-forward: the page's curve, the cuts it prices, the 10-year's parts and the convexity score, on each of its points", async () => {
+  const R = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-rates-forward"];
+  const RF = await import("@/lib/ratesForward");
+  const d = await RF.loadRatesForward();
+  const one = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : +v.toFixed(1));
+  const pct = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : +v.toFixed(3));
+  // As the page opens: weekly points, held to the page's own readings.
+  const out = await R({});
+  const r = RF.ratesForwardReadings(d, "weekly");
+  assert.equal(out.as_of, axis.at(-1));
+  assert.equal(out.as_of, r.latestDate);
+  assert.deepEqual(out.spot_curve.map((t: any) => t.tenor), ["1M", "3M", "6M", "1Y", "2Y", "3Y", "5Y", "7Y", "10Y"]);
+  assert.equal(out.spot_curve.at(-1).pct, pct(3 + Math.sin((axis.length - 1) / 90)), "the 10-year is DGS10's last");
+  assert.deepEqual(out.forward_curve.horizons_years, [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5, 7, 10]);
+  assert.deepEqual(out.forward_curve.today.forward_pct, r.forwardScenarios!.today.curve.map((p) => pct(p.forward)));
+  assert.deepEqual(out.forward_curve["90_days_ago"].zero_pct, r.forwardScenarios!.d90.curve.map((p) => pct(p.spot)));
+  assert.equal(out.forward_curve["30_days_ago"].date, RF.subtractDays(r.latestDate!, 30));
+  assert.ok(out.cuts_priced.by_24_months > 0, "an inverted curve prices cuts");
+  assert.equal(out.cuts_priced.by_24_months, +r.cutImplied!.cuts24.toFixed(2));
+  assert.equal(out.cuts_priced.drop_12_months_bp, one(r.cutImplied!.drop12bp));
+  assert.equal(out.two_year.change_30d_bp, Math.round(r.twoYearInfo!.d30! * 100));
+  assert.equal(out.ten_year.term_premium_pct, pct(r.tenDecompInfo.tp!.value));
+  assert.equal(out.ten_year.expectations_change_30d_bp, Math.round(r.tenDecompInfo.exp30! * 100));
+  assert.equal(out.two_ten.pct, pct(r.twoTenInfo!.latest));
+  assert.equal(out.convexity.score, one(r.convexityScore.score));
+  assert.equal(out.convexity.regime, r.convexityScore.regime);
+  assert.deepEqual(out.convexity.parts.map((c: any) => c.part), ["Forward Path", "2Y Direction", "Term Premium", "2s10s Slope"]);
+  assert.deepEqual(out.convexity.parts.map((c: any) => c.reading), r.convexityScore.components.map((c) => c.reason));
+  assert.match(out.convexity.parts[0].reading, /cuts priced by 24m/);
+  assert.equal(out.score_history.points, "weekly");
+  assert.equal(out.score_history.count, r.scoreHistory.length);
+  assert.equal(out.score_history.percentile, one(r.scoreStats!.percentile));
+  assert.equal(out.score_history.median, one(r.scoreStats!.p50));
+  assert.equal(out.score_line, undefined, "the line only when asked");
+  // Each of the page's points, with the line: a day, the last day of each week, of each month.
+  const daily = await R({ score_freq: "daily", history: true });
+  const monthly = await R({ score_freq: "monthly", history: true });
+  const rd = RF.ratesForwardReadings(d, "daily"), rm = RF.ratesForwardReadings(d, "monthly");
+  assert.deepEqual(daily.score_line.score, rd.scoreHistory.map((p) => p.value));
+  assert.deepEqual(monthly.score_line.dates, rm.scoreHistory.map((p) => p.time));
+  assert.ok(daily.score_history.count > out.score_history.count && out.score_history.count > monthly.score_history.count);
+  assert.equal(daily.score_line.dates.at(-1), axis.at(-1));
+  assert.equal(daily.convexity.score, out.convexity.score, "the score now doesn't depend on the points");
+  // Without the term premium the page has no score history, and that part reads nothing.
+  RF_OFF.add("THREEFYTP10");
+  try {
+    const noTp = await R({});
+    assert.equal(noTp.score_history, null);
+    assert.equal(noTp.ten_year.term_premium_pct, null);
+    assert.deepEqual(noTp.convexity.parts[2], { part: "Term Premium", score: 0, reading: "—" });
+  } finally { RF_OFF.delete("THREEFYTP10"); }
+  // No tenor at all: refused, as the page shows nothing.
+  for (const id of [...Object.keys(RF_TENOR), "DGS10"]) RF_OFF.add(id);
+  try { await assert.rejects(() => R({}), /no Treasury yields/); } finally { RF_OFF.clear(); }
+  await assert.rejects(() => R({ score_freq: "hourly" }), /score_freq is daily, weekly, monthly/);
+  // The page calls the module its code moved into.
+  const page = fs.readFileSync("client/src/pages/RatesForward.tsx", "utf8");
+  for (const call of [/from "@\/lib\/ratesForward"/, /await loadRatesForward\(\)/, /scoreHistoryOf\(allSeries, expSeries, tpSeries, twoTenSpread, scoreFreq\)/, /convexityNowOf\(forwardScenarios, spot3m/]) assert.match(page, call);
+  for (const gone of [/function bootstrapForwardCurve\(/, /function computeConvexityScore\(/, /fetchFredSeries\(/]) assert.ok(!gone.test(page), `moved out of the page: ${gone}`);
 });

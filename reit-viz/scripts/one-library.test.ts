@@ -65,7 +65,7 @@ const ALLOWED: Record<string, { kinds: Kind[]; why: string }> = {
   "client/src/lib/eventStudy.ts": { kinds: ["RSI's averages"], why: "avgLoss is a study's average losing return, not an RSI" },
   "client/src/lib/priceVariant.ts": { kinds: ["Heikin-Ashi's close"], why: "the OHLC/4 price an input can read, not a candle" },
   "client/src/lib/inputSeriesSelector.tsx": { kinds: ["Heikin-Ashi's close"], why: "the OHLC/4 price an input can read, not a candle" },
-  "client/src/pages/RatesForward.tsx": { kinds: ["Heikin-Ashi's close"], why: "an average of four rates" },
+  "client/src/lib/ratesForward.ts": { kinds: ["Heikin-Ashi's close"], why: "the convexity score: the average of its four parts (moved from pages/RatesForward.tsx)" },
   "client/src/lib/hints/maCrossover.ts": { kinds: ["an EMA's smoothing factor"], why: "help text: says how an EMA weighs its bars" },
   "client/src/lib/hints/harsiOptimizer.ts": { kinds: ["Heikin-Ashi's close"], why: "help text: says how a Heikin-Ashi candle is made" },
 };

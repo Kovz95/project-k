@@ -338,6 +338,14 @@ the two; Similar Setups and the Setups Screener, one search on two pages, in one
    settings, presets and their reading into the pure `lib/basketPerfDefaults.ts`. Run against the old blocks on 22
    setting applies, 100 loads (their progress too), 225 tables, 7,200 sorts, 225 member valuations and 6,000 member
    sorts: the same each time. Not in it: the sparklines, the heat colours, the member table's Group by.
+17. **Rates Forward** (run `rates_forward`, built 2026-12-26). The page's readings on FRED's Treasury yields: the spot
+   curve, the forward curve bootstrapped from it today and 30 and 90 days back, the cuts it prices by 12 and 24 months
+   from the 3-month bill, the 2-year and the 2s10s with their changes, the 10-year split into expectations and term
+   premium, and the convexity score (its four parts, each with the page's reading) with where it stands in its last 10
+   years on the page's daily, weekly or monthly points (`history` adds the line). The page's maths, load and readings
+   moved as they stood into `client/src/lib/ratesForward.ts`, its points switch into the pure
+   `lib/ratesForwardDefaults.ts`. Run against the old code on 20 loads (one refused alike: a series that fails), 60
+   reading sets and 14 first choices of the points: the same each time. Not in it: the charts and their indicators.
 
 ### C. Read what is still unread
 
@@ -394,7 +402,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 237: 102 covered, 65 partly, 56 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 237: 103 covered, 64 partly, 56 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
 | Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
 | Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
@@ -564,7 +572,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Refresh the macro data now | ☐ A4 |
 |  | Panes, overlays, templates | view only |
 | **Macro Regime** `/regime` | The growth and inflation quadrants over time, and how names did in each | ◐ `macro_series`, `macro_regimes`; the rest: B6 |
-| **Rates Forward** `/rates-forward` | The forward path, term premium and convexity score | ◐ `macro_series`; the rest: B6 |
+| **Rates Forward** `/rates-forward` | The forward path, term premium and convexity score | ✅ `run_page`, `page_runs`, `macro_series` |
 | **Yield Correlation** `/yield-correlation` | Sensitivity to rates and the curve, by name and sector | ✅ `yield_sensitivity` |
 |  | Its dashboard and the spread's technicals | ◐ `api_get`; the rest: C |
 |  | Refresh the rates data now | ☐ A4 |
