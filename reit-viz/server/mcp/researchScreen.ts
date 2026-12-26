@@ -19,6 +19,12 @@ import { SLOW_STOCH_DEFAULTS, SLOW_STOCH_KIND_LABELS, SLOW_STOCH_SCREEN_DEFAULTS
 import { ROC_DEFAULTS, ROC_SCREEN_DEFAULTS, ROC_SIGNAL_TYPES, rocConfigOf, rocScreenOf, rocScreenSpec, rocTimeframe } from "@/lib/rocDefaults";
 import { TVA_DEFAULTS, TVA_FREQS, TVA_SCREEN_DEFAULTS, TVA_SIGNAL_KEYS, TVA_SIGNAL_TYPES, tvaParamsOf, tvaResample, tvaScreenOf, tvaScreenSpec } from "@/lib/tvaDefaults";
 import { GRID_PRESETS as HARSI_GRIDS, HARSI_DEFAULTS, HARSI_SCREEN_DEFAULTS, SIGNAL_KINDS as HARSI_SIGNAL_KINDS, harsiCfgName, harsiResample, harsiScreenSpec, parseHarsiConfig } from "@/lib/harsiDefaults";
+import { MOMENTUM_DEFAULTS, MOM_SCREEN_DEFAULTS, momEvalCfg, momFreqKey, momScreenLabel } from "@/lib/momentumDefaults";
+import { ZSCORE_DEFAULTS, Z_SCREEN_DEFAULTS, Z_SIGNAL_TYPES, Z_TRANSFORMS, zEvalCfg, zFreqKey, zScreenLabel } from "@/lib/zscoreDefaults";
+import { COMBO_DEFAULTS, COMBO_SCREEN_DEFAULTS, buildFilters, buildTriggers, comboEvalCfg, comboScreenLabel } from "@/lib/comboDefaults";
+import { DUAL_MA_DEFAULT_CFG, DUAL_MA_FREQS, DUAL_MA_FREQUENCY, DUAL_MA_SCREEN_DEFAULTS, SLOPE_METHODS, dualMaParamsOf, dualMaScreenSpec, paramsLabel } from "@/lib/dualMaDefaults";
+import { MA_TYPES } from "@/lib/maCrossDefaults";
+import { evalScreenSpec } from "@/lib/screenAlertDefaults";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
 
@@ -60,8 +66,10 @@ export interface ScreenPage {
   classified: boolean;
   /** The settings that have to make sense together: a reason, or nothing. */
   refuse?(s: Row): string | undefined;
-  /** The configuration's name, as the page names it. */
-  label(s: Row): string;
+  /** The configuration's name, as the page names it (Z-Score's carries the bars it is read on). */
+  label(s: Row, c: ScreenAsk): string;
+  /** The page has no date range: why. A `period` is refused for it. */
+  noPeriod?: string;
   /** What the page's "Alert me" saves for this screen: the nightly kind's spec. */
   spec(c: ScreenAsk, s: Row, tickers: Meta[]): Row;
   /** The configuration as the answer repeats it. */
@@ -99,6 +107,24 @@ const HARSI_READS: Record<string, string[]> = {
   ha_flip: ["candle_length", "candle_smoothing", "confirmation"],
   composite: ["candle_length", "rsi_length", "stoch_length", "smooth_k", "smooth_d", "overbought", "oversold", "lookback", "candle_smoothing"],
 };
+
+/** The Evaluate inputs of the Momentum page as the configuration its Screen runs. */
+const momCfgOf = (s: Row) => momEvalCfg({ signalMode: s.mode, lookback: s.lookback_days, threshold: s.threshold_pct / 100, side: s.signal_side, revMetric: s.rev_metric, revLookback: s.rev_lookback_days }, MOMENTUM_DEFAULTS.rollAdjust);
+
+/** The Z-Score page's. */
+const zCfgOf = (s: Row) => zEvalCfg({ window: s.window, threshold: s.level, signalType: s.signal, side: s.signal_side, transform: s.transform, fracDiffD: s.frac_diff_d });
+
+/** The Combo page's triggers and filters, by the names the page shows. */
+const COMBO_TRIGGERS = buildTriggers(), COMBO_FILTERS = buildFilters().map((f) => f.label);
+const COMBO_TRIGGER_NAMES = COMBO_TRIGGERS.map((t) => t.label) as [string, ...string[]];
+/** The Combo page's configuration: the side is the trigger's own (a buy is long), as a row's Screen sets it, unless given. */
+const comboCfgOf = (s: Row) => comboEvalCfg(s.trigger, [...(s.filters as string[])], s.signal_side ?? (COMBO_TRIGGERS.find((t) => t.label === s.trigger)!.direction === "buy" ? "long" : "short"));
+
+/** The Dual MA page's. The floor on the slope is given in percent. */
+const dualMaCfgOf = (s: Row) => dualMaParamsOf({
+  biasMAType: s.bias_type, biasLen: s.bias_length, triggerMAType: s.trigger_type, triggerLen: s.trigger_length,
+  slopeMethod: s.slope, slopeLookback: s.slope_lookback, slopeMinPct: s.slope_min_pct / 100, allowShort: s.allow_short,
+});
 
 /** The pages a tool runs Screen on. Exported for the tests and for research_pages. */
 export const SCREENS: ScreenPage[] = [
@@ -365,19 +391,167 @@ export const SCREENS: ScreenPage[] = [
     asked: (s) => ({ signal: s.signal, ...Object.fromEntries(HARSI_READS[s.signal].map((key) => [key, s[key]])) }),
     notOffered: "hourly bars, pairs, a combined basket, a metric as the input series, and the page's unsmoothed RSI and Stochastic fit: the page itself runs those",
   },
+  {
+    key: "momentum", kind: "momentum-signal",
+    route: "/momentum", title: "Momentum", preset: "momentum",
+    scope: { input: false },
+    what: "One reading of the Momentum page's Evaluate tab crossing a level. `mode: momentum`: the return over `lookback_days` crossing `threshold_pct`. `mode: revision`: the change in an estimate (`rev_metric`) over `rev_lookback_days` crossing `threshold_pct`; a name without that estimate isn't listed. `mode: percentile`: the return's place in its own last year crossing the `threshold_pct`-th percentile. `signal_side: long` reads the crossing up, `short` the crossing down. On weekly and monthly bars the look-backs are turned into bars. A name fires when the last crossing is recent enough.",
+    defaults: { frequency: MOMENTUM_DEFAULTS.frequency, datePreset: MOMENTUM_DEFAULTS.datePreset, firingBars: MOM_SCREEN_DEFAULTS.firingN },
+    settings: z.object({
+      mode: z.enum(["momentum", "revision", "percentile"]).default(MOM_SCREEN_DEFAULTS.signalMode),
+      lookback_days: z.number().int().min(1).max(756).default(MOM_SCREEN_DEFAULTS.lookback),
+      threshold_pct: z.number().min(-100).max(100).default(MOM_SCREEN_DEFAULTS.threshold * 100),
+      signal_side: z.enum(["long", "short"]).default(MOM_SCREEN_DEFAULTS.side),
+      rev_metric: z.string().min(1).max(80).default(MOM_SCREEN_DEFAULTS.revMetric),
+      rev_lookback_days: z.number().int().min(1).max(756).default(MOM_SCREEN_DEFAULTS.revLookback),
+    }).strict(),
+    doc: {
+      mode: "momentum (the return itself), revision (an estimate's change) or percentile (the return's place in its own last year)",
+      lookback_days: "trading days the return is read over (the page offers 21, 63, 126 and 252); momentum and percentile",
+      threshold_pct: "the level crossed, in percent (a percentile in percentile mode)",
+      signal_side: "long (the crossing up) or short (the crossing down)",
+      rev_metric: "the estimate whose change is read (list_metrics has the names); revision only",
+      rev_lookback_days: "trading days the estimate's change is read over; revision only",
+    },
+    classified: false,
+    label: (s) => momScreenLabel(momCfgOf(s)),
+    // pages/MomentumOptimizer.tsx "Alert me" getSpec (lib/screenAlertDefaults evalScreenSpec) with the page's
+    // momScreenSettings: here the page's defaults with what was asked.
+    spec: (c, s, tickers) => evalScreenSpec({
+      tickers: tickers.map((t) => t.ticker), cfg: momCfgOf(s), label: momScreenLabel(momCfgOf(s)), range: { datePreset: c.period, rollingEnd: false },
+      settings: { dateRange: createDateRangeFromPreset(c.period), inputSelection: MOMENTUM_DEFAULTS.inputSelection, frequency: c.frequency, freqKey: momFreqKey(c.frequency) },
+      firingMode: c.firingFilter, firingN: c.firingBars,
+    }),
+    asked: (s) => ({
+      mode: s.mode, ...(s.mode === "revision" ? { rev_metric: s.rev_metric, rev_lookback_days: s.rev_lookback_days } : { lookback_days: s.lookback_days }),
+      threshold_pct: s.threshold_pct, signal_side: s.signal_side,
+    }),
+    notOffered: "pairs, a combined basket, a metric as the input series, and a percentile crossing read against its side (a row's Screen on the page): the page itself runs those",
+  },
+  {
+    key: "z", kind: "zscore-signal",
+    route: "/z-optimizer", title: "Z-Score", preset: "zscore",
+    scope: { input: false },
+    reopen: (s) => ({ selectedMetric: s.metric }),
+    what: "One z-score reading of a metric crossing a level: the `metric` (a valuation multiple, a yield, an estimate, or the close), standardized by `transform` over `window` bars, against ±`level`. `signal: breakout` reads the z-score going beyond the level, `reversion` coming back inside it, `both` either; `signal_side` is the side read (long or short). A name fires when the last such crossing is recent enough; a name without the metric isn't listed.",
+    defaults: { frequency: ZSCORE_DEFAULTS.frequency, datePreset: ZSCORE_DEFAULTS.datePreset, firingBars: Z_SCREEN_DEFAULTS.firingN },
+    settings: z.object({
+      metric: z.string().min(1).max(80).default(ZSCORE_DEFAULTS.selectedMetric),
+      transform: z.enum(Z_TRANSFORMS).default(ZSCORE_DEFAULTS.transform as "none"),
+      window: z.number().int().min(5).max(2520).default(Z_SCREEN_DEFAULTS.window),
+      level: z.number().min(0.1).max(10).default(Z_SCREEN_DEFAULTS.threshold),
+      signal: z.enum(Z_SIGNAL_TYPES).default(Z_SCREEN_DEFAULTS.signalType),
+      signal_side: z.enum(["long", "short"]).default(Z_SCREEN_DEFAULTS.side),
+      frac_diff_d: z.number().min(0.05).max(1).default(Z_SCREEN_DEFAULTS.fracDiffD),
+    }).strict(),
+    doc: {
+      metric: "the series the z-score is read on (list_metrics has the names; close is the price)",
+      transform: "how the metric is standardized: none is the plain z-score",
+      window: "bars the z-score looks back over (the page sweeps 21 to 1,260)",
+      level: "the level in standard deviations, read on both sides",
+      signal: "breakout (going beyond the level), reversion (coming back inside it) or both",
+      signal_side: "long or short: the side whose crossings are read",
+      frac_diff_d: "the fractional-difference order; transform fracdiff only",
+    },
+    classified: false,
+    label: (s, c) => zScreenLabel({ transform: s.transform, frequency: c.frequency, metric: s.metric }, s.window, s.transform === "fracdiff" ? s.frac_diff_d : undefined, s.level, s.signal, s.signal_side),
+    // pages/ZScoreOptimizer.tsx "Alert me" getSpec (evalScreenSpec) with the page's zScreenSettings.
+    spec: (c, s, tickers) => evalScreenSpec({
+      tickers: tickers.map((t) => t.ticker), cfg: zCfgOf(s),
+      label: zScreenLabel({ transform: s.transform, frequency: c.frequency, metric: s.metric }, s.window, s.transform === "fracdiff" ? s.frac_diff_d : undefined, s.level, s.signal, s.signal_side),
+      range: { datePreset: c.period, rollingEnd: false },
+      settings: { selectedMetric: s.metric, dateRange: createDateRangeFromPreset(c.period), freqKey: zFreqKey(c.frequency), frequency: c.frequency },
+      firingMode: c.firingFilter, firingN: c.firingBars,
+    }),
+    asked: (s) => ({ metric: s.metric, transform: s.transform, window: s.window, level: s.level, signal: s.signal, signal_side: s.signal_side, ...(s.transform === "fracdiff" ? { frac_diff_d: s.frac_diff_d } : {}) }),
+    notOffered: "pairs and a combined basket: the page itself runs those",
+  },
+  {
+    key: "combo", kind: "combo-signal",
+    route: "/combo-optimizer", title: "Combo", preset: "combo",
+    what: `One trigger with up to a few filters, as the Combo page's Evaluate tab reads it: the trigger is an event (${COMBO_TRIGGER_NAMES.join(", ")}), and it counts only on bars where every filter holds (${COMBO_FILTERS.join(", ")}). A name fires when the trigger last fired, with its filters, recently enough. \`signal_side\` is the side the signal is read as: the trigger's own unless given.`,
+    defaults: { frequency: COMBO_DEFAULTS.frequency, datePreset: COMBO_DEFAULTS.datePreset, firingBars: COMBO_SCREEN_DEFAULTS.firingN },
+    settings: z.object({
+      trigger: z.enum(COMBO_TRIGGER_NAMES),
+      filters: z.array(z.string()).max(4).default([]),
+      signal_side: z.enum(["long", "short"]).optional(),
+    }).strict(),
+    doc: {
+      trigger: "the event, by the page's own name for it (no default: the page opens with none picked)",
+      filters: `the conditions that have to hold on the trigger's bar, by the page's names: ${COMBO_FILTERS.join(", ")}`,
+      signal_side: "long or short; left out, a buy trigger is long and a sell trigger short",
+    },
+    classified: false,
+    refuse: (s) => {
+      const unknown = (s.filters as string[]).filter((f) => !COMBO_FILTERS.includes(f));
+      return unknown.length ? `no filter ${unknown.map((f) => `"${f}"`).join(", ")}: the filters are ${COMBO_FILTERS.join(", ")}` : undefined;
+    },
+    label: (s) => comboScreenLabel(comboCfgOf(s)),
+    // pages/ComboOptimizer.tsx "Alert me" getSpec (evalScreenSpec) with the page's comboScreenSettings.
+    spec: (c, s, tickers) => evalScreenSpec({
+      tickers: tickers.map((t) => t.ticker), cfg: comboCfgOf(s), label: comboScreenLabel(comboCfgOf(s)), range: { datePreset: c.period, rollingEnd: false },
+      settings: { inputSelection: defaultInputSelection, dateRange: createDateRangeFromPreset(c.period), frequency: c.frequency },
+      firingMode: c.firingFilter, firingN: c.firingBars,
+    }),
+    asked: (s) => ({ trigger: s.trigger, filters: s.filters, signal_side: comboCfgOf(s).direction }),
+    notOffered: "pairs, a combined basket and a metric as the input series: the page itself runs those",
+  },
+  {
+    key: "dualma", kind: "dual-ma-signal",
+    route: "/dual-ma-optimizer", title: "Dual MA", preset: "dualma",
+    noPeriod: "the page has no date range: it reads every bar since 2000",
+    frequencies: DUAL_MA_FREQS,
+    what: "One Dual MA configuration: a bias average and a shorter trigger average. The bias is up when the price is above the bias average and that average slopes up (read by `slope` over `slope_lookback` bars), down the other way; a long is entered when the bias is up and the price crosses above the trigger average, a short the other way when `allow_short` is on. A name fires when its last entry is recent enough; the detail says whether it is still in the position.",
+    defaults: { frequency: DUAL_MA_FREQUENCY, datePreset: "", firingBars: DUAL_MA_SCREEN_DEFAULTS.firingBars },
+    settings: z.object({
+      bias_type: z.enum(MA_TYPES).default(DUAL_MA_DEFAULT_CFG.biasMAType as "EMA"),
+      bias_length: z.number().int().min(2).max(500).default(DUAL_MA_DEFAULT_CFG.biasLen),
+      trigger_type: z.enum(MA_TYPES).default(DUAL_MA_DEFAULT_CFG.triggerMAType as "WMA"),
+      trigger_length: z.number().int().min(1).max(400).default(DUAL_MA_DEFAULT_CFG.triggerLen),
+      slope: z.enum(Object.keys(SLOPE_METHODS) as [string, ...string[]]).default(DUAL_MA_DEFAULT_CFG.slopeMethod),
+      slope_lookback: z.number().int().min(1).max(120).default(DUAL_MA_DEFAULT_CFG.slopeLookback),
+      slope_min_pct: z.number().min(0).max(20).default(DUAL_MA_DEFAULT_CFG.slopeMinPct * 100),
+      allow_short: z.boolean().default(DUAL_MA_DEFAULT_CFG.allowShort),
+    }).strict(),
+    doc: {
+      bias_type: "the bias average's type",
+      bias_length: "the bias average's length in bars",
+      trigger_type: "the trigger average's type",
+      trigger_length: "the trigger average's length, under the bias length",
+      slope: `how the bias average's slope is read: ${Object.entries(SLOPE_METHODS).map(([key, name]) => `${key} (${name})`).join(", ")}`,
+      slope_lookback: "bars the slope is read over",
+      slope_min_pct: "the least slope that counts, in percent; diff_pct only",
+      allow_short: "also enter shorts",
+    },
+    classified: false,
+    // lib/dualMaSweep: a configuration whose trigger isn't shorter than its bias isn't traded.
+    refuse: (s) => (s.trigger_length >= s.bias_length ? "trigger_length has to be under bias_length" : undefined),
+    label: (s) => paramsLabel(dualMaCfgOf(s)),
+    // pages/DualMAOptimizer.tsx "Alert me" getSpec (lib/dualMaDefaults dualMaScreenSpec): the page's state, here
+    // its defaults with what was asked. The page's "within" is the tool's "recent".
+    spec: (c, s, tickers) => dualMaScreenSpec({
+      list: tickers.map((t) => ({ ticker: t.ticker, name: t.name })), params: dualMaCfgOf(s), label: paramsLabel(dualMaCfgOf(s)),
+      inputSelection: defaultInputSelection, frequency: c.frequency, firingFilter: c.firingFilter === "today" ? "today" : "within", firingBars: c.firingBars,
+    }),
+    asked: (s) => ({
+      bias_type: s.bias_type, bias_length: s.bias_length, trigger_type: s.trigger_type, trigger_length: s.trigger_length, slope: s.slope, slope_lookback: s.slope_lookback,
+      ...(s.slope === "diff_pct" ? { slope_min_pct: s.slope_min_pct } : {}), allow_short: s.allow_short,
+    }),
+    notOffered: "pairs, a combined basket and a metric as the input series: the page itself runs those",
+  },
 ];
 
 export const SCREEN_KEYS = SCREENS.map((p) => p.key) as [string, ...string[]];
 
 /** What a page's entry says of itself, for research_pages. */
 export const screenEveryRun = (p: ScreenPage) => ({
-  frequency: p.defaults.frequency, period: p.defaults.datePreset, fired: "recent", within_bars: p.defaults.firingBars,
-  frequencies: p.frequencies ?? FREQUENCIES, periods: PERIODS, fired_choices: ["recent", "latest_bar"],
+  frequency: p.defaults.frequency, ...(p.noPeriod ? { period: `none: ${p.noPeriod}` } : { period: p.defaults.datePreset, periods: PERIODS }), fired: "recent", within_bars: p.defaults.firingBars,
+  frequencies: p.frequencies ?? FREQUENCIES, fired_choices: ["recent", "latest_bar"],
 });
 
 /** What research_screen and save_research_screen both take. */
 interface ScreenArgs {
-  page: string; tickers?: string[]; list?: string; frequency?: string; period?: string; settings?: Record<string, string | number | boolean>;
+  page: string; tickers?: string[]; list?: string; frequency?: string; period?: string; settings?: Record<string, string | number | boolean | string[]>;
   fired: "recent" | "latest_bar"; within_bars?: number;
 }
 
@@ -411,6 +585,7 @@ function screenKit(k: Kit) {
     if (a.frequency && p.frequencies && !p.frequencies.includes(a.frequency)) throw new Error(`${a.page} has no ${a.frequency} frequency: the page offers ${p.frequencies.join(" and ")}`);
     // "Within N bars" belongs to `recent`: with latest_bar it would be taken and quietly dropped.
     if (a.fired === "latest_bar" && a.within_bars != null) throw new Error("within_bars goes with fired: recent; latest_bar is the newest bar alone");
+    if (a.period && p.noPeriod) throw new Error(`${a.page} takes no period: ${p.noPeriod}`);
     const c: ScreenAsk = {
       frequency: a.frequency ?? p.defaults.frequency, period: a.period ?? p.defaults.datePreset,
       firingFilter: a.fired === "latest_bar" ? "today" : "recent", firingBars: a.within_bars ?? p.defaults.firingBars,
@@ -424,11 +599,11 @@ function screenKit(k: Kit) {
   /** The answer's `asked`, its configuration and what to know of it. */
   const headOf = (p: ScreenPage, s: Row, c: ScreenAsk, names: string[], fired: "recent" | "latest_bar") => {
     const asked = {
-      page: p.key, names: names.length, frequency: c.frequency, period: c.period, ...p.asked(s),
+      page: p.key, names: names.length, frequency: c.frequency, ...(p.noPeriod ? {} : { period: c.period }), ...p.asked(s),
       fired, ...(fired === "recent" ? { within_bars: c.firingBars } : {}),
     };
     const caution = p.caution?.(s);
-    return { asked, configuration: p.label(s), ...(caution ? { caution } : {}) };
+    return { asked, configuration: p.label(s, c), ...(caution ? { caution } : {}) };
   };
 
   return { readAsk, headOf, tryRun };
@@ -449,7 +624,7 @@ export function researchScreenTool(k: Kit): void {
     inputSchema: {
       page: z.enum(SCREEN_KEYS), tickers: z.array(z.string()).max(3000).optional(), list: z.string().max(120).optional(),
       frequency: z.enum(FREQUENCIES).optional(), period: z.enum(PERIODS).optional(),
-      settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+      settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string()).max(12)])).optional(),
       fired: z.enum(["recent", "latest_bar"]).default("recent"), within_bars: z.number().int().min(0).max(252).optional(),
       fresh: z.boolean().default(false), side: z.enum(["long", "short"]).optional(), limit: z.number().int().min(1).max(1000).default(200),
     },
@@ -491,7 +666,7 @@ export function researchScreenSaveTool(k: Kit): void {
     inputSchema: {
       page: z.enum(SCREEN_KEYS), tickers: z.array(z.string()).max(3000).optional(), list: z.string().max(120).optional(),
       frequency: z.enum(FREQUENCIES).optional(), period: z.enum(PERIODS).optional(),
-      settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+      settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string()).max(12)])).optional(),
       fired: z.enum(["recent", "latest_bar"]).default("recent"), within_bars: z.number().int().min(0).max(252).optional(),
       name: z.string().min(1).max(120).optional(), every_run: z.boolean().default(false),
     },

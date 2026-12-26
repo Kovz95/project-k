@@ -5246,7 +5246,11 @@ test("research_screen, RSI Regime: the page's own saved spec for one configurati
   assert.deepEqual(all.screen_runs_on, SCREENS.map((x) => x.key));
   // The registry and the coverage list say the same, each page's kind is a nightly screen, and the tool's own
   // thread reads only defaults modules.
-  assert.deepEqual(Object.entries(coverage.research).filter(([, x]) => x.screen?.is === "tool" && x.screen.tools.includes("research_screen")).map(([key]) => key).sort(), SCREENS.map((x) => x.key).sort());
+  // The hub lists no Screen for Dual MA, Z-Score and Combo (theirs is on the Evaluate tab), so the coverage list
+  // has no Screen line for them: their nightly kinds say it.
+  const EVAL_ONLY = ["combo", "dualma", "z"];
+  assert.deepEqual(Object.entries(coverage.research).filter(([, x]) => x.screen?.is === "tool" && x.screen.tools.includes("research_screen")).map(([key]) => key).sort(), SCREENS.map((x) => x.key).filter((key) => !EVAL_ONLY.includes(key)).sort());
+  for (const key of EVAL_ONLY) assert.ok(SCREENS.some((x) => x.key === key) && !coverage.research[key].screen, key);
   const adapters = fs.readFileSync("server/alerts/adapters.ts", "utf8");
   for (const x of SCREENS) {
     assert.ok(adapters.includes(`"${x.kind}": `), `${x.kind} is a nightly screen`);
@@ -5462,6 +5466,7 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
   // Names no earlier test screened: a try of the same spec is kept, and this one has to run.
   const names = ["BBB", "GLOB"];
   const scope = (frequency: string) => ({ mode: "basket", basketTickers: names, basketMode: "stocks", frequency, inputSelection: { kind: "close", series: "close" } });
+  const noInput = (frequency: string) => ({ mode: "basket", basketTickers: names, basketMode: "stocks", frequency });
   // Oscillators names "the names one by one" its own way, and keeps an input in its state only when it is a metric.
   const oscScope = (frequency: string) => ({ mode: "basket", basketTickers: names, basketRunMode: "stocks", frequency });
 
@@ -5475,6 +5480,10 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
     ["roc", { frequency: "monthly" }, { signal: "fast_slow_cross", roc_period: 10, slow_period: 30 }, { kind: "roc-signal", route: "/roc-optimizer", presetKey: "optimizer:roc", name: "ROC · ROC fast=10 vs slow=30", config: { ...scope("monthly"), signalType: "fast_slow_cross", minHold: 1 } }],
     ["tva", {}, {}, { kind: "tva-signal", route: "/tva-optimizer", presetKey: "optimizer:tva", name: "TVA · Regime Flip · L=20 smo=5 m=5", config: scope("daily") }],
     ["harsi", {}, { signal: "ha_flip" }, { kind: "harsi-signal", route: "/harsi-optimizer", presetKey: "optimizer:harsi", name: "HARSI · CL14 Smooth1 Confirm0 · ha_flip", config: { ...scope("daily"), signalKind: "ha_flip" } }],
+    ["momentum", {}, {}, { kind: "momentum-signal", route: "/momentum", presetKey: "optimizer:momentum", name: "Momentum · Mom 3M >5% cross [long]", config: noInput("daily") }],
+    ["z", { frequency: "weekly" }, { metric: "Dividend Yield" }, { kind: "zscore-signal", route: "/z-optimizer", presetKey: "optimizer:zscore", name: "Z-Score · Z-Score 63w (1.2Y) breakout ±2.0σ [long] on Dividend Yield", config: { ...noInput("weekly"), selectedMetric: "Dividend Yield" } }],
+    ["combo", {}, { trigger: "Death 20/50", filters: ["RSI>70"] }, { kind: "combo-signal", route: "/combo-optimizer", presetKey: "optimizer:combo", name: "Combo · Death 20/50 ∧ RSI>70 [short]", config: scope("daily") }],
+    ["dualma", {}, { bias_length: 100 }, { kind: "dual-ma-signal", route: "/dual-ma-optimizer", presetKey: "optimizer:dualma", name: "Dual MA · EMA100/WMA20 · Lookback Diff(5)", config: scope("daily") }],
   ];
   for (const [page, ask, settings, want] of pages) {
     const tries = site.tryPosts.length;
@@ -5493,26 +5502,31 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
   // The registry's page facts are the pages' own: each page's "Alert me" names the same kind, address and presets.
   const src = (f: string) => fs.readFileSync(f, "utf8");
   assert.ok(src("client/src/lib/alerts.ts").includes("export const alertPresetKey = (kind: string) => `optimizer:${kind}`;"));
-  const files: Record<string, string> = { rsi: "RSIRegimeOptimizer", oscillators: "Oscillators", slowstoch: "SlowStochOptimizer", roc: "ROCOptimizer", tva: "TVAOptimizer", harsi: "HarsiOptimizer" };
+  const files: Record<string, string> = { rsi: "RSIRegimeOptimizer", oscillators: "Oscillators", slowstoch: "SlowStochOptimizer", roc: "ROCOptimizer", tva: "TVAOptimizer", harsi: "HarsiOptimizer",
+    momentum: "MomentumOptimizer", z: "ZScoreOptimizer", combo: "ComboOptimizer", dualma: "DualMAOptimizer" };
   assert.deepEqual(Object.keys(files).sort(), SCREENS.map((x) => x.key).sort(), "every page a screen runs on");
   for (const x of SCREENS) {
     const page = src(`client/src/pages/${files[x.key]}.tsx`);
-    for (const line of [`screenId="${x.kind}"`, `presetKey={alertPresetKey("${x.preset}")}`, `route="${x.route}"`, "defaultName={`" + x.title + " · ${lastScreen.label}`}"]) assert.ok(page.includes(line), `${x.key}: ${line}`);
+    for (const line of [`screenId="${x.kind}"`, `presetKey={alertPresetKey("${x.preset}")}`, `route="${x.route}"`]) assert.ok(page.includes(line), `${x.key}: ${line}`);
+    // The page's own name for a saved screen: its title, then the configuration's name.
+    assert.match(page, new RegExp("defaultName=\\{`" + x.title + " · \\$\\{(lastScreen\\.label|screenMeta\\.label|paramsLabel\\(screenCfg\\.params\\))\\}`\\}"), `${x.key}: its name`);
     // What a reopen restores: each key is one the page's restore reads, and the values ones it takes.
-    const sample = x.settings.parse(x.key === "oscillators" || x.key === "slowstoch" ? { close_only: true } : {});
+    const sample = x.settings.parse(x.key === "oscillators" || x.key === "slowstoch" ? { close_only: true } : x.key === "combo" ? { trigger: "Golden 10/50" } : {});
     const config = { ...scopePreset(x, names, "daily"), ...x.reopen?.(sample) };
     for (const key of Object.keys(config)) assert.match(page, new RegExp(`\\b(state|saved|data)\\.${key}\\b`), `${x.key} restores ${key}`);
     const takes = x.key === "oscillators"
       ? ['if (["single", "universe", "pair", "pairCombo", "basket"].includes(saved.mode)) setMode(saved.mode);', 'if (saved.basketRunMode === "stocks" || saved.basketRunMode === "combined") setBasketRunMode(saved.basketRunMode);', "if (isValidFrequency(saved.frequency)) {",
         "if (Array.isArray(saved.basketTickers)) setBasketTickers(", "const sel = parseInputSelection(saved.inputSelection);\n    setInputSelection(sel && inputMetricOf(sel) ? { kind: \"workbook\", metric: inputMetricOf(sel) as string } : PRICE_INPUT);"]
-      : [/\.mode === "basket"/, /\.basketMode === "stocks"/, /\.frequency === "daily"/, /\.frequency === "weekly"/, /\.frequency === "monthly"/, /Array\.isArray\((state|saved|data)\.basketTickers\)/, /parseInputSelection\((state|saved|data)\.inputSelection\)/];
+      : [/\.mode === "basket"|"basket"\]\.includes\((state|saved|data)\.mode\)/, /\.basketMode === "stocks"/, /\.frequency === "daily"/, /\.frequency === "weekly"/, /\.frequency === "monthly"/, /Array\.isArray\((state|saved|data)\.basketTickers\)/,
+        // Momentum and Z-Score keep no price input in a preset: a saved screen sets none.
+        ...(x.scope?.input === false ? [] : [/parseInputSelection\((state|saved|data)\.inputSelection\)/])];
     for (const t of takes) assert.ok(typeof t === "string" ? page.includes(t) : t.test(page), `${x.key} ${t}`);
-    assert.deepEqual(["basketMode" in config, "basketRunMode" in config, "inputSelection" in config], x.key === "oscillators" ? [false, true, false] : [true, false, true], x.key);
+    assert.deepEqual(["basketMode" in config, "basketRunMode" in config, "inputSelection" in config], x.key === "oscillators" ? [false, true, false] : [true, false, x.scope?.input !== false], x.key);
   }
   for (const [page, key, value] of [["Oscillators", "subMode", "ewo"], ["Oscillators", "stochSignalMode", "k_crosses_d_in_zone"]] as const) assert.ok(src(`client/src/pages/${page}.tsx`).includes(`if (saved.${key}) set`), `${key} ${value}`);
   for (const [page, guard] of [["SlowStochOptimizer", "if (ALL_SIGNAL_KINDS.includes(saved.signalKind)) setSignalKind(saved.signalKind);"], ["SlowStochOptimizer", 'if (typeof saved.minHold === "number") setMinHold(saved.minHold);'], ["SlowStochOptimizer", "setStochCloseOnly(saved.stochCloseOnly === true);"],
     ["Oscillators", "setStochCloseOnly(saved.stochCloseOnly === true);"], ["ROCOptimizer", "if (data.signalType) setSignalType(data.signalType);"], ["ROCOptimizer", 'if (typeof data.minHold === "number") setMinHold(data.minHold);'],
-    ["HarsiOptimizer", "if (SIGNAL_KINDS.includes(state.signalKind)) setSignalKind(state.signalKind);"]] as const) assert.ok(src(`client/src/pages/${page}.tsx`).includes(guard), guard);
+    ["HarsiOptimizer", "if (SIGNAL_KINDS.includes(state.signalKind)) setSignalKind(state.signalKind);"], ["ZScoreOptimizer", "if (saved.selectedMetric) setSelectedMetric(saved.selectedMetric);"]] as const) assert.ok(src(`client/src/pages/${page}.tsx`).includes(guard), guard);
 
   // A name of one's own, every firing name every night, a saved list, the newest bar alone.
   const own = (await run("save_research_screen", { page: "rsi", list: "My Office", name: "  Office washouts  ", every_run: true, fired: "latest_bar", settings: { signal: "oversold", oversold: 25 } })).data;
@@ -5561,6 +5575,92 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
   const listed = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page: "roc" } })) as { content: { text: string }[] }).content[0].text);
   assert.equal(listed.screen.save_nightly_with, "save_research_screen");
   site.screens = site.screens.filter((x) => x.id < 4 + before);
+  site.tryOutcome = { ok: true, ms: 1, hits: [] };
+  await c.close();
+});
+
+test("research_screen, Momentum, Z-Score, Combo and Dual MA: each page's own saved spec for the configuration asked for", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (page: string, args: Record<string, unknown>) => {
+    const { tickers, frequency, period, fired, within_bars, side_kept, ...settings } = args;
+    const r = await c.callTool({ name: "research_screen", arguments: { page, tickers: tickers ?? ["AAA", "GLOB"], ...(frequency ? { frequency } : {}), ...(period ? { period } : {}), ...(fired ? { fired } : {}),
+      ...(within_bars != null ? { within_bars } : {}), ...(side_kept ? { side: side_kept } : {}), ...(Object.keys(settings).length ? { settings } : {}) } }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
+  const last = () => site.tryPosts.at(-1) as Post;
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 800, hits: [{ key: "k", subject: "AAA", label: "▲ x", direction: 1, date: "2026-12-23", detail: "fired 1 bar ago" }] };
+  const isRange = (r: unknown) => assert.ok(r && typeof r === "object" && typeof (r as { end?: unknown }).end === "string");
+
+  // ── Momentum: the page's defaults, then a revision and a percentile reading.
+  const mom = (await call("momentum", {})).data;
+  const { dateRange: momRange, ...momSettings } = last().spec.settings;
+  isRange(momRange);
+  assert.deepEqual([last().screenId, Object.keys(last().spec), last().spec.tickers, last().spec.cfg, last().spec.label, momSettings, last().spec.firingMode, last().spec.firingN, last().spec.datePreset, last().spec.rollingEnd], [
+    "momentum-signal", ["tickers", "cfg", "label", "datePreset", "rollingEnd", "settings", "firingMode", "firingN"], ["AAA", "GLOB"],
+    { signalMode: "momentum", lookback: 63, threshold: 0.05, side: "long", revMetric: "FFO FY2", revLookback: 63, rollAdjust: MOMENTUM_DEFAULTS.rollAdjust }, "Mom 3M >5% cross [long]",
+    { inputSelection: MOMENTUM_DEFAULTS.inputSelection, frequency: "daily", freqKey: "daily" }, "recent", 5, "10y", false]);
+  assert.deepEqual([mom.asked, mom.configuration, mom.firing, mom.rows], [{ page: "momentum", names: 2, frequency: "daily", period: "10y", mode: "momentum", lookback_days: 63, threshold_pct: 5, signal_side: "long", fired: "recent", within_bars: 5 }, "Mom 3M >5% cross [long]", 1,
+    [{ ticker: "AAA", side: "long", fired_on: "2026-12-23", detail: "fired 1 bar ago" }]]);
+  const rev = (await call("momentum", { mode: "revision", rev_metric: "EPS FY1", rev_lookback_days: 21, threshold_pct: -2, signal_side: "short", frequency: "weekly", fired: "latest_bar" })).data;
+  assert.deepEqual([last().spec.cfg, last().spec.label, last().spec.settings.freqKey, last().spec.firingMode, rev.asked], [
+    { signalMode: "revision", lookback: 63, threshold: -0.02, side: "short", revMetric: "EPS FY1", revLookback: 21, rollAdjust: MOMENTUM_DEFAULTS.rollAdjust }, "Rev 21d >-2% cross (EPS FY1) [short]", "weekly", "today",
+    { page: "momentum", names: 2, frequency: "weekly", period: "10y", mode: "revision", rev_metric: "EPS FY1", rev_lookback_days: 21, threshold_pct: -2, signal_side: "short", fired: "latest_bar" }]);
+  assert.equal((await call("momentum", { mode: "percentile", lookback_days: 252, threshold_pct: 80 })).data.configuration, "Pctile 1Y ↑80th cross [long]");
+
+  // ── Z-Score: the page's defaults, then another metric, transform and bars.
+  const zs = (await call("z", {})).data;
+  const { dateRange: zRange, ...zSettings } = last().spec.settings;
+  isRange(zRange);
+  assert.deepEqual([last().screenId, last().spec.cfg, last().spec.label, zSettings, zs.asked], [
+    "zscore-signal", { window: 63, threshold: 2, signalType: "breakout", side: "long", transform: "none", fracDiffD: 0.4 }, "Z-Score 63d (3M) breakout ±2.0σ [long] on P/FFO LTM",
+    { selectedMetric: "P/FFO LTM", freqKey: "daily", frequency: "daily" }, { page: "z", names: 2, frequency: "daily", period: "10y", metric: "P/FFO LTM", transform: "none", window: 63, level: 2, signal: "breakout", signal_side: "long", fired: "recent", within_bars: 5 }]);
+  const zf = (await call("z", { metric: "close", transform: "fracdiff", frac_diff_d: 0.3, window: 12, level: 1.5, signal: "reversion", signal_side: "short", frequency: "monthly", period: "all" })).data;
+  assert.deepEqual([last().spec.cfg, zf.configuration, last().spec.settings.selectedMetric, last().spec.settings.freqKey, last().spec.datePreset, zf.asked.frac_diff_d],
+    [{ window: 12, threshold: 1.5, signalType: "reversion", side: "short", transform: "fracdiff", fracDiffD: 0.3 }, "Frac-Diff→Z 12mo (1Y) d=0.3 reversion ±1.5σ [short] on close", "close", "monthly", "all", 0.3]);
+
+  // ── Combo: a trigger has to be named; its side is the trigger's own unless given; filters by the page's names.
+  const co = (await call("combo", { trigger: "Golden 20/50", filters: ["RSI<40", "Px>MA200"] })).data;
+  const { dateRange: coRange, ...coSettings } = last().spec.settings;
+  isRange(coRange);
+  assert.deepEqual([last().screenId, last().spec.cfg, last().spec.label, coSettings, co.asked], [
+    "combo-signal", { triggerKey: "Golden 20/50", filterKeys: ["RSI<40", "Px>MA200"], direction: "long" }, "Golden 20/50 ∧ RSI<40 ∧ Px>MA200 [long]", { inputSelection: { kind: "close", series: "close" }, frequency: "daily" },
+    { page: "combo", names: 2, frequency: "daily", period: "10y", trigger: "Golden 20/50", filters: ["RSI<40", "Px>MA200"], signal_side: "long", fired: "recent", within_bars: 5 }]);
+  assert.deepEqual([(await call("combo", { trigger: "Death 20/50" })).data.asked.signal_side, (await call("combo", { trigger: "Death 20/50", signal_side: "long" })).data.configuration], ["short", "Death 20/50 [long]"]);
+
+  // ── Dual MA: the page's defaults; no date range; the page's "within" is the tool's "recent".
+  const du = (await call("dualma", {})).data;
+  assert.deepEqual([last().screenId, Object.keys(last().spec), last().spec.list, last().spec.params, last().spec.label, last().spec.settings, last().spec.firingFilter, last().spec.firingBars], [
+    "dual-ma-signal", ["list", "params", "label", "settings", "firingFilter", "firingBars"], [{ ticker: "AAA", name: "Alpha Realty" }, { ticker: "GLOB", name: "GLOB" }],
+    { biasMAType: "EMA", biasLen: 50, triggerMAType: "WMA", triggerLen: 20, slopeMethod: "diff", slopeLookback: 5, slopeMinPct: 0.001, allowShort: true }, "EMA50/WMA20 · Lookback Diff(5)",
+    { inputSelection: { kind: "close", series: "close" }, frequency: "daily" }, "within", 5]);
+  assert.deepEqual(du.asked, { page: "dualma", names: 2, frequency: "daily", bias_type: "EMA", bias_length: 50, trigger_type: "WMA", trigger_length: 20, slope: "diff", slope_lookback: 5, allow_short: true, fired: "recent", within_bars: 5 });
+  const du2 = (await call("dualma", { bias_type: "SMA", bias_length: 200, trigger_type: "HMA", trigger_length: 50, slope: "diff_pct", slope_min_pct: 0.25, allow_short: false, frequency: "weekly", fired: "latest_bar" })).data;
+  assert.deepEqual([last().spec.params.slopeMinPct, du2.configuration, last().spec.firingFilter, last().spec.settings.frequency, du2.asked.slope_min_pct], [0.0025, "SMA200/HMA50 · Diff + Magnitude(5, 0.25%) · long-only", "today", "weekly", 0.25]);
+
+  // The tool's own `side` keeps one side of the hits; the configuration's side is another thing, with its own word.
+  const kept = (await call("momentum", { signal_side: "short", side_kept: "long" })).data;
+  assert.deepEqual([kept.asked.signal_side, last().spec.cfg.side, kept.firing, kept.rows.length], ["short", "short", 1, 1]);
+  // What a page can't run is refused before anything runs.
+  const before = site.tryPosts.length;
+  for (const [page, bad, why] of [
+    ["momentum", { mode: "breakout" }, /momentum's settings: mode: /], ["momentum", { lookback: 63 }, /momentum's settings: no setting "lookback"/], ["z", { transform: "zscore" }, /z's settings: transform: /], ["z", { window: 2 }, /z's settings: window: /],
+    ["combo", {}, /combo's settings: trigger: /], ["combo", { trigger: "Golden cross" }, /combo's settings: trigger: /], ["combo", { trigger: "Golden 10/50", filters: ["RSI under 30"] }, /combo's settings: no filter "RSI under 30": the filters are /],
+    ["dualma", { bias_length: 20, trigger_length: 20 }, /dualma's settings: trigger_length has to be under bias_length/], ["dualma", { bias_type: "VWMA" }, /dualma's settings: bias_type: /], ["dualma", { period: "5y" }, /dualma takes no period: the page has no date range/],
+  ] as const) assert.match((await call(page, bad)).error!, why);
+  assert.equal(site.tryPosts.length, before, "nothing reached the worker");
+  // research_pages: each page's Screen with its settings; Dual MA has no period, Combo's trigger no default.
+  const pagesOf = async (page: string) => JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page } })) as { content: { text: string }[] }).content[0].text);
+  const [pm, pz, pc, pd] = [await pagesOf("momentum"), await pagesOf("z"), await pagesOf("combo"), await pagesOf("dualma")];
+  assert.deepEqual([Object.keys(pm.screen.settings), Object.keys(pz.screen.settings), Object.keys(pc.screen.settings), Object.keys(pd.screen.settings)], [
+    ["mode", "lookback_days", "threshold_pct", "signal_side", "rev_metric", "rev_lookback_days"], ["metric", "transform", "window", "level", "signal", "signal_side", "frac_diff_d"], ["trigger", "filters", "signal_side"],
+    ["bias_type", "bias_length", "trigger_type", "trigger_length", "slope", "slope_lookback", "slope_min_pct", "allow_short"]]);
+  assert.deepEqual([pc.screen.settings.trigger.default, pc.screen.settings.trigger.choices.length, pc.screen.settings.filters, pc.screen.settings.signal_side.choices, pd.screen.every_run.period, "periods" in pd.screen.every_run, pm.screen.every_run.period, pd.screen.settings.slope_min_pct.default], [
+    undefined, 26, { default: [], type: "a list of text", what: pc.screen.settings.filters.what }, ["long", "short"], "none: the page has no date range: it reads every bar since 2000", false, "10y", 0.1]);
   site.tryOutcome = { ok: true, ms: 1, hits: [] };
   await c.close();
 });

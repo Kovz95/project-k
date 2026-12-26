@@ -7,6 +7,7 @@ import { computeROC as rocComputeROC } from "@/lib/rocSignalDetect";
 import { weeklyDownsamplePrices as weeklyDownsamplePricesFn, expandWeeklyToDaily as expandWeeklyToDailyFn } from "@/lib/weeklyDownsample";
 import { getDailyIndexFromWeekly as getDailyIndexFromWeeklyFn } from "@/lib/getDailyIndexFromWeekly";
 import { yieldMain } from "@/lib/yieldMain";
+import { buildFilters, buildTriggers } from "@/lib/comboDefaults";
 import { smaSeries, wilderRSI } from "@/lib/engine/charts";
 
 const getDailyIndexFromWeekly = getDailyIndexFromWeeklyFn as any;
@@ -95,52 +96,9 @@ export function computeMASlope(ma: (number | null)[], slopeLookback: number): (n
   return result;
 }
 
-/** Build all trigger definitions */
-export function buildTriggers(): TriggerDef[] {
-  const triggers: TriggerDef[] = [];
-  for (const [fast, slow] of [[10, 50], [20, 50], [50, 200]] as [number, number][]) {
-    triggers.push({ kind: "golden_cross", label: `Golden ${fast}/${slow}`, direction: "buy", fastPeriod: fast, slowPeriod: slow });
-    triggers.push({ kind: "death_cross",  label: `Death ${fast}/${slow}`,  direction: "sell", fastPeriod: fast, slowPeriod: slow });
-  }
-  for (const period of [20, 50, 200]) {
-    triggers.push({ kind: "price_above", label: `Px↑MA${period}`, direction: "buy",  maPeriod: period });
-    triggers.push({ kind: "price_below", label: `Px↓MA${period}`, direction: "sell", maPeriod: period });
-  }
-  for (const period of [20, 50, 200]) {
-    triggers.push({ kind: "roc_above_thresh", label: `ROC(${period})↑+5%`, direction: "buy",  rocPeriod: period, threshold: 0.05 });
-    triggers.push({ kind: "roc_below_thresh", label: `ROC(${period})↓-5%`, direction: "sell", rocPeriod: period, threshold: 0.05 });
-    triggers.push({ kind: "roc_zero_up",      label: `ROC(${period})↑0`,   direction: "buy",  rocPeriod: period });
-    triggers.push({ kind: "roc_zero_down",    label: `ROC(${period})↓0`,   direction: "sell", rocPeriod: period });
-  }
-  triggers.push({ kind: "rsi_cross_up_lo",   label: "RSI(14)↑30", direction: "buy" });
-  triggers.push({ kind: "rsi_cross_down_hi", label: "RSI(14)↓70", direction: "sell" });
-  return triggers;
-}
 
-/** Build all filter definitions */
-export function buildFilters(): FilterDef[] {
-  const filters: FilterDef[] = [];
-  for (const period of [20, 50]) {
-    filters.push({ kind: "roc_above", label: `ROC(${period})>+5%`,  period, threshold: 0.05 });
-    filters.push({ kind: "roc_above", label: `ROC(${period})>+10%`, period, threshold: 0.10 });
-    filters.push({ kind: "roc_below", label: `ROC(${period})<-5%`,  period, threshold: 0.05 });
-    filters.push({ kind: "roc_below", label: `ROC(${period})<-10%`, period, threshold: 0.10 });
-  }
-  filters.push({ kind: "rsi_below", label: "RSI<30", threshold: 30 });
-  filters.push({ kind: "rsi_below", label: "RSI<40", threshold: 40 });
-  filters.push({ kind: "rsi_above", label: "RSI>60", threshold: 60 });
-  filters.push({ kind: "rsi_above", label: "RSI>70", threshold: 70 });
-  filters.push({ kind: "rsi_band",  label: "RSI∈[40,60]", bandLow: 40, bandHigh: 60 });
-  for (const period of [50, 200]) {
-    filters.push({ kind: "price_above_ma", label: `Px>MA${period}`, period });
-    filters.push({ kind: "price_below_ma", label: `Px<MA${period}`, period });
-  }
-  for (const period of [50, 200]) {
-    filters.push({ kind: "ma_slope_up",   label: `MA${period}↗`, period, slopeLookback: 5 });
-    filters.push({ kind: "ma_slope_down", label: `MA${period}↘`, period, slopeLookback: 5 });
-  }
-  return filters;
-}
+// The triggers and the filters: lib/comboDefaults (moved there as they stood, 2026-12-26).
+export { buildTriggers, buildFilters };
 
 /** Precompute all indicators for a price series */
 export function computeIndicators(prices: number[]): IndicatorCache {

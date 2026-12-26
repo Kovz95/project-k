@@ -89,7 +89,8 @@ import "@/lib/hints/momentumOptimizer";
 import { MOM_COL, MOM_PLOT_ROW } from "@/lib/hints/momentumOptimizer";
 import { evalMomScreenTicker, firingPass, signalOntoAxis, runMomentumItem, type FiringMode, type ScreenCfg, type SeriesData, type MomScreenSettings, type MomOptimizeSettings } from "@/lib/momentumEngine";
 import { loadRevisionValues, revisionChartMetric } from "@/lib/revisionSeries";
-import { MOMENTUM_DEFAULTS, MOM_BUY_CATEGORIES, momConfigLabel, momFreqKey } from "@/lib/momentumDefaults";
+import { MOMENTUM_DEFAULTS, MOM_BUY_CATEGORIES, MOM_SCREEN_DEFAULTS, momConfigLabel, momEvalCfg, momFreqKey, momScreenLabel } from "@/lib/momentumDefaults";
+import { evalScreenSpec, firingScreenSummary } from "@/lib/screenAlertDefaults";
 import { useRollAdjust } from "@/lib/useRollAdjust";
 import { inputMetricOf, isMetricInput, loadSignalSeries, signalNote, metricHandoffSeries } from "@/lib/signalSeries";
 import { AlertMeButton } from "@/components/AlertMeButton";
@@ -281,7 +282,7 @@ export default function MomentumOptimizer() {
   const runTokenRef = useRef(0);
   const tickerSetRef = useRef(false);
   const [activeTab, setActiveTab] = useState<"optimize" | "evaluate">("optimize");
-  const [evalSide, setEvalSide] = useState<"long" | "short">("long");
+  const [evalSide, setEvalSide] = useState<"long" | "short">(MOM_SCREEN_DEFAULTS.side);
   const [evalResult, setEvalResult] = usePersistedState<any>("mom:evalResult", null);
   // Plot-freshness guard: the plot-input key captured when the last Evaluate
   // STARTED (null after a persisted restore → Plot disabled until re-run).
@@ -289,11 +290,11 @@ export default function MomentumOptimizer() {
   const evalPlotKeyRef = useRef<string>("");
   const [evalPriceContext, setEvalPriceContext] = useState<any>(null);
   const [evalRunning, setEvalRunning] = useState(false);
-  const [signalMode, setSignalMode] = useState<SignalMode>("momentum");
-  const [momentumLookback, setMomentumLookback] = useState(MOMENTUM_HORIZONS[1].days);
-  const [evalThreshold, setEvalThreshold] = useState(0.05);
-  const [evalRevMetric, setEvalRevMetric] = useState("FFO FY2");
-  const [evalRevLookback, setEvalRevLookback] = useState(63);
+  const [signalMode, setSignalMode] = useState<SignalMode>(MOM_SCREEN_DEFAULTS.signalMode);
+  const [momentumLookback, setMomentumLookback] = useState(MOM_SCREEN_DEFAULTS.lookback);
+  const [evalThreshold, setEvalThreshold] = useState(MOM_SCREEN_DEFAULTS.threshold);
+  const [evalRevMetric, setEvalRevMetric] = useState(MOM_SCREEN_DEFAULTS.revMetric);
+  const [evalRevLookback, setEvalRevLookback] = useState(MOM_SCREEN_DEFAULTS.revLookback);
   const { universeTickers, isFiltered } = useUniverse();
   // Universe-filtered base (drops trash-excluded tickers) seeds both the
   // universe-scan class filter and the pair-combo picker.
@@ -623,7 +624,7 @@ export default function MomentumOptimizer() {
   // basket stocks / single). Filter + last screen persist (small) across the
   // Charts round-trip.
   const [firingMode, setFiringMode] = usePersistedState<FiringMode>("mom:firing-mode", "all");
-  const [firingN, setFiringN] = usePersistedState<number>("mom:firing-n", 5);
+  const [firingN, setFiringN] = usePersistedState<number>("mom:firing-n", MOM_SCREEN_DEFAULTS.firingN);
   const [screenRows, setScreenRows] = usePersistedState<ScreenRow[] | null>("mom:screenRows", null);
   const [screenMeta, setScreenMeta] = usePersistedState<ScreenMeta | null>("mom:screenMeta", null);
   const [screening, setScreening] = useState(false);
@@ -644,13 +645,8 @@ export default function MomentumOptimizer() {
     return null;
   }, [runMode, basketMode, basketTickers, selectedTicker, filteredTickers]);
 
-  const momConfigLabel = useCallback((cfg: ScreenCfg) => {
-    const hLabel = MOMENTUM_HORIZONS.find(h => h.days === cfg.lookback)?.label ?? `${cfg.lookback}d`;
-    if (cfg.signalMode === "momentum") return `Mom ${hLabel} >${(cfg.threshold * 100).toFixed(0)}% cross [${cfg.side}]`;
-    if (cfg.signalMode === "revision") return `Rev ${cfg.revLookback}d >${(cfg.threshold * 100).toFixed(0)}% cross (${cfg.revMetric}) [${cfg.side}]`;
-    const up = (cfg.cross ?? (cfg.side === "long" ? "up" : "down")) === "up";
-    return `Pctile ${hLabel} ${up ? "↑" : "↓"}${(cfg.threshold * 100).toFixed(0)}th cross [${cfg.side}]`;
-  }, []);
+  // A screened configuration's name: lib/momentumDefaults (moved there as it stood).
+  const momConfigLabel = momScreenLabel;
 
   const momScreenSettings = useMemo((): MomScreenSettings => ({ dateRange, inputSelection, frequency: frequency as string, freqKey }), [dateRange, inputSelection, frequency, freqKey]);
   const evalOneTicker = useCallback((t: string, globalDates: string[], cfg: ScreenCfg) => evalMomScreenTicker(t, globalDates, cfg, momScreenSettings), [momScreenSettings]);
@@ -706,7 +702,7 @@ export default function MomentumOptimizer() {
     }
   }, [evalOneTicker, targetReturn, minHold, momConfigLabel, frequency, setScreenRows, setScreenMeta]);
 
-  const currentEvalCfg = useMemo((): ScreenCfg => ({ signalMode, lookback: momentumLookback, threshold: evalThreshold, side: evalSide, revMetric: evalRevMetric, revLookback: evalRevLookback, rollAdjust: rollAdj }),
+  const currentEvalCfg = useMemo((): ScreenCfg => momEvalCfg({ signalMode, lookback: momentumLookback, threshold: evalThreshold, side: evalSide, revMetric: evalRevMetric, revLookback: evalRevLookback }, rollAdj),
     [signalMode, momentumLookback, evalThreshold, evalSide, evalRevMetric, evalRevLookback, rollAdj]);
 
   const bestConfigOf = (r: MomentumTickerResult) => r.configs.reduce((a, b) => ((a.bestRank ?? a.bestScore) > (b.bestRank ?? b.bestScore) ? a : b), r.configs[0]);
@@ -1403,13 +1399,11 @@ export default function MomentumOptimizer() {
                         if (!screenScope || screenScope.label !== screenMeta.scope) return { error: "The scope changed since this screen ran — re-run the screen first." };
                         if (screenMeta.frequency !== frequency) return { error: "The frequency changed since this screen ran — re-run the screen first." };
                         return {
-                          spec: {
-                            tickers: screenScope.tickers, cfg: screenMeta.cfg, label: screenMeta.label, ...alertRange(dateRange, datePreset, createDateRangeFromPreset as any),
-                            settings: momScreenSettings,
-                            ...(inputMetricOf(inputSelection) ? { metric: inputMetricOf(inputSelection) } : {}),
-                            firingMode: firingMode === "all" ? "recent" : firingMode, firingN,
-                          },
-                          summary: `Every night: check ${screenScope.tickers.length} name${screenScope.tickers.length === 1 ? "" : "s"} for ${screenMeta.label} firing ${firingMode === "today" ? "on the latest bar" : `within ${firingN} bars`}.`,
+                          spec: evalScreenSpec({
+                            tickers: screenScope.tickers, cfg: screenMeta.cfg, label: screenMeta.label, range: alertRange(dateRange, datePreset, createDateRangeFromPreset as any),
+                            settings: momScreenSettings, metric: inputMetricOf(inputSelection), firingMode, firingN,
+                          }),
+                          summary: firingScreenSummary(screenScope.tickers.length, screenMeta.label, firingMode, firingN),
                         };
                       }}
                       testIdPrefix="mom-screen-alert"
