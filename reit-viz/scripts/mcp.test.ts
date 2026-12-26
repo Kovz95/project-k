@@ -3350,6 +3350,76 @@ test("rv_track_record: the Premium / Discount lens's verdict through a try, the 
   await c.close();
 });
 
+test("metric_regression: Correlation's Regression tab through a try, the page's settings, its refusals", async () => {
+  const { tokens } = await connect(await login());
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "run_page", arguments: pageArgs("metric_regression", args) }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 300, data: { verdict: "The link isn't distinguishable from zero here.", names: [] } };
+  const out = (await call({})).data;
+  assert.deepEqual(site.tryPosts[0], { screenId: "research-regression", fresh: false, spec: {
+    xKind: "metric", xMetric: "FFO FY2", xMacro: "DGS10", xTicker: "SPY", xTickerMetric: "close", yMetric: "P/FFO FY2", move: 1, names: "group",
+    window: 1, lag: 0, peers: true, trim: 0.02, side: "all", fromYear: null, roll: true, top: 50,
+  } }, "the panel's defaults");
+  assert.equal(out.verdict, "The link isn't distinguishable from zero here.");
+  assert.ok(out.data_to);
+  await call({ x_kind: "macro", x_macro: "DGS10", y_metric: "close", move: 0.25, group: { level: "sector", name: "Office" }, focus: "aaa", window: 3, lag: -1, outliers: 0.05, side: "down", history: 10, vs_peers: false, roll: false, top: 5 });
+  assert.deepEqual((site.tryPosts[1] as { spec: unknown }).spec, {
+    xKind: "macro", xMetric: "FFO FY2", xMacro: "DGS10", xTicker: "SPY", xTickerMetric: "close", yMetric: "close", move: 0.25, names: "group", focus: "aaa",
+    group: { level: "sector", value: "Office" }, window: 3, lag: -1, peers: false, trim: 0.05, side: "down", fromYear: 10, roll: false, top: 5,
+  });
+  const onList = (await call({ list: "my office", x_change: "level", y_change: "pct" })).data;
+  const s2 = (site.tryPosts[2] as { spec: { group: unknown; xChange: string; yChange: string } }).spec;
+  assert.deepEqual([s2.group, s2.xChange, s2.yChange], [{ tickers: ["AAA", "BBB"] }, "level", "pct"]);
+  assert.equal(onList.list, "My Office");
+  await call({ tickers: ["aaa", "bbb", "ccc"] });
+  assert.deepEqual((site.tryPosts[3] as { spec: { group: unknown } }).spec.group, { tickers: ["AAA", "BBB", "CCC"] });
+  await call({ names: "one", focus: "bbb", x_kind: "ticker", x_ticker: "QQQ", x_ticker_metric: "close", x_ticker_change: "pct" });
+  const s4 = (site.tryPosts[4] as { spec: Record<string, unknown> }).spec;
+  assert.deepEqual([s4.names, s4.focus, s4.group, s4.xKind, s4.xTicker, s4.xTickerChange], ["one", "bbb", undefined, "ticker", "QQQ", "pct"]);
+  const posts = site.tryPosts.length;
+  assert.match((await call({ window: 2 })).error!, /window/);
+  assert.match((await call({ lag: 4 })).error!, /lag/);
+  assert.match((await call({ outliers: 0.03 })).error!, /outliers/);
+  assert.match((await call({ side: "both" })).error!, /side/);
+  assert.match((await call({ history: 7 })).error!, /history/);
+  assert.match((await call({ x_kind: "basket" })).error!, /x_kind/);
+  assert.match((await call({ list: "my office", tickers: ["AAA"] })).error!, /one group: tickers, list or group/);
+  assert.match((await call({ names: "one", focus: "AAA", group: { level: "sector", name: "Office" } })).error!, /names: one reads focus alone/);
+  assert.match((await call({ group: { level: "country", name: "US" } })).error!, /level/);
+  assert.equal(site.tryPosts.length, posts, "nothing refused reaches the worker");
+  await c.close();
+});
+
+test("driver_scan: Correlation's Drivers tab through a try, the page's settings, its refusals", async () => {
+  const { tokens } = await connect(await login());
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "run_page", arguments: pageArgs("driver_scan", args) }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 300, data: { factors: 3, rows: [] } };
+  const out = (await call({})).data;
+  assert.deepEqual(site.tryPosts[0], { screenId: "research-driver-scan", fresh: false, spec: { ticker: "SPG", targetMode: "1d", includeMacro: true, includeBaskets: false, minObs: 60, top: 30 } }, "the page's defaults");
+  assert.equal(out.factors, 3);
+  await call({ ticker: "aaa", target: "21d", include_lists: true, include_macro: false, min_obs: 120, top: 5 });
+  assert.deepEqual((site.tryPosts[1] as { spec: unknown }).spec, { ticker: "aaa", targetMode: "21d", includeMacro: false, includeBaskets: true, minObs: 120, top: 5 });
+  await call({ list: "My Office", target: "price" });
+  assert.deepEqual((site.tryPosts[2] as { spec: unknown }).spec, { basket: "My Office", targetMode: "price", includeMacro: true, includeBaskets: false, minObs: 60, top: 30 }, "a list by its name or id: the run looks it up as the page does");
+  const posts = site.tryPosts.length;
+  assert.match((await call({ ticker: "AAA", list: "My Office" })).error!, /a ticker or a list, one of the two/);
+  assert.match((await call({ target: "2d" })).error!, /target/);
+  assert.match((await call({ min_obs: 5 })).error!, /min_obs/);
+  assert.equal(site.tryPosts.length, posts, "nothing refused reaches the worker");
+  await c.close();
+});
+
 test("page_runs and run_page: one set for the pages outside Research, each run's settings read off its own schema", async () => {
   const { tokens } = await connect(await login());
   const c = new Client({ name: "test", version: "1" });
@@ -3359,7 +3429,7 @@ test("page_runs and run_page: one set for the pages outside Research, each run's
     return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
   };
   const list = (await json("page_runs", {})).data;
-  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups", "setups_screen", "sigma_snapshot", "price_action", "rank_matrix", "rank_matrix_pairs", "ranking", "val_rerate", "bull_bear", "attribution", "rv_track_record"]);
+  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups", "setups_screen", "sigma_snapshot", "price_action", "rank_matrix", "rank_matrix_pairs", "ranking", "val_rerate", "bull_bear", "attribution", "rv_track_record", "metric_regression", "driver_scan"]);
   assert.deepEqual(list.runs[0], { run: "pair_rank", page: "Pair Rank", at: "/pair-rank", does: PAGE_TOOLS[0].does });
   // A run's settings: their limits, choices and defaults are the schema's, which holds the page's.
   const pr = (await json("page_runs", { run: "PAIR_RANK" })).data;
@@ -3418,7 +3488,7 @@ test("page_runs and run_page: one set for the pages outside Research, each run's
   const { tools } = await c.listTools();
   const desc = tools.find((t) => t.name === "run_page")!.description!;
   assert.ok(desc.includes(`The runs, by page: ${runsByPage()}.`), "run_page names every run by its page");
-  assert.ok(runsByPage().startsWith("Pair Rank (pair_rank, pair_rank_validate); Correlation (pair_correlation, correlation_matrix, dislocation_scan); "));
+  assert.ok(runsByPage().startsWith("Pair Rank (pair_rank, pair_rank_validate); Correlation (pair_correlation, correlation_matrix, dislocation_scan, metric_regression, driver_scan); "));
   assert.ok(runsByPage().endsWith("; Valuation Workbench (bull_bear, attribution, rv_track_record)"));
   for (const r of PAGE_TOOLS) assert.ok(new RegExp(`[(, ]${r.run}[,)]`).test(desc), `run_page names ${r.run}`);
   for (const [i, r] of PAGE_TOOLS.entries()) assert.equal(list.runs[i].does, r.does, `page_runs says what ${r.run} answers`);

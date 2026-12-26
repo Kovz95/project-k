@@ -288,6 +288,18 @@ the two; Similar Setups and the Setups Screener, one search on two pages, in one
    the cap-weighted branch does (the same numbers on 56 calls), and the run takes `weighting: median` for a list (fixed
    2026-12-26, its own PR after step 12). Not in it: the charts, the universe scope and the peer filter (the run reads
    the whole workbook), the similar-days panel.
+13. **Correlation's Regression and Drivers** (runs `metric_regression` and `driver_scan`, built 2026-12-26).
+   `research-regression` is the Regression tab: Y's move for a typed move in X (each name's own metric, a macro series
+   or one ticker's metric), fitted over non-overlapping windows on one name or pooled over a group (a level's value,
+   typed names or a list), with the arithmetic part where Y is built from X, the page's verdict, past moves of about
+   the size, the cuts, a placebo, timing and move-size slopes and each name's own and pulled slope. The panel's
+   members, spec, fit settings, readings and cuts moved into `client/src/lib/regressionRun.ts` and its settings and
+   choices into the pure `lib/regressionDefaults.ts`, as they stood (run against the old blocks on 30 member sets, 30
+   fits, 180 readings and 120 window checks: the same each time). `research-driver-scan` is the Drivers tab: every
+   cached macro series, and with `include_lists` every saved list and auto basket, correlated with a name's or a list's
+   price or returns over the page's windows and lags. Its run moved out of the panel into `lib/driverScanRun.ts`, its
+   defaults into the pure `lib/driverScanDefaults.ts` (36 scans, 3 refused alike, 75 rows and 78 progress calls: the
+   same). Not in either: the charts, the CSV, the scope picker's nations and exchanges.
 
 ### C. Read what is still unread
 
@@ -344,7 +356,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 236: 91 covered, 68 partly, 63 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 237: 93 covered, 68 partly, 62 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
 | Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
 | Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
@@ -478,7 +490,8 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Its nightly screen (`pair-screener`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 | **Correlation** `/correlation` | Correlation matrix of a group, clusters and HRP weights | ✅ `run_page`, `page_runs` |
 |  | Pairwise: rolling correlation, beta, lag, across timeframes | ✅ `run_page`, `page_runs` |
-|  | Regression of a name on drivers | ☐ B6 |
+|  | Regression: how much one metric moves for a move in another, on a name or pooled over a group | ✅ `run_page`, `page_runs` |
+|  | Drivers: which macro series or lists move with a name or a list's close | ✅ `run_page`, `page_runs` |
 |  | Dislocation scan: pairs that have come apart | ✅ `run_page`, `page_runs` |
 |  | Its nightly screen (`corr-dislocation`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 |  | Save a matrix list, a pair template, a scan preset | ☐ A2 |

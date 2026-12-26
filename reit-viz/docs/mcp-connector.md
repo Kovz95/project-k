@@ -118,7 +118,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `research_pages` | none: `shared/mcpCoverage.json` and `server/mcp/researchTools.ts` | the Research hub's pages, the verbs each has and the tool that runs each; with a page, what its Optimize sweeps and its own settings with their defaults |
 | `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`, `research-harsi`, `research-zscore`, `research-momentum`, `research-combo`, `research-ma-slope`, `research-range`, `research-pair-opt`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI, Z-Score, Momentum, Combo, MA Slope, Range, Pair Optimizer): each name's best configurations, what followed their signals (Dual MA: a trade backtest; Pair Optimizer: pairs, not names), and where the name stands today |
 | `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs, Similar Setups, the Setups Screener, Sigma Snapshot, Price action, Rank Matrix and its Pairs tab, Ranking, Re-rate and Residence, the Valuation Workbench's Bull / Bear, Attribution and the verdict's track record): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
-| `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`, `-rank-matrix-pairs`, `-ranking`, `-val-rerate`, `-bull-bear`, `-attribution`, `-pd-verdict`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
+| `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`, `-rank-matrix-pairs`, `-ranking`, `-val-rerate`, `-bull-bear`, `-attribution`, `-pd-verdict`, `-regression`, `-driver-scan`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
 | `alert_history` | `audit-actions.getDashboardStatsFromServer`, `getTriggerCountByDayFromServer`, `getAlertHistory`, `alert-actions.getTopTriggeredAlerts`, `alert-history-actions.getTriggerHistoryByTicker` | the dashboard's counts and fires a day, a stock's fires, an alert's checks |
 | `alert_monitoring` | `scheduler-actions.getSchedulerStatus`, `getExchangeSchedule`, `audit-actions.getPerformanceMetrics`, `getFailedPriceData`, `getAuditLog` | whether the checker ran: the scheduler's state, the checks and their errors, the alerts whose prices failed, each exchange's last run |
@@ -716,6 +716,34 @@ With `viz:write`:
     universe defaults' two metrics live there too). Run against the old code on 58 loads, 960 verdicts and 960 track
     records: the same each time.
   - Not in it: the charts, the universe scope and the peer filter (the whole workbook is read), the similar-days panel.
+  - Tests: `page-runs` (the real engine) and `mcp.test.ts`.
+- **`metric_regression`** (2026-12-26) is Correlation's Regression tab (`/correlation`): if X moves this much, how much
+  does Y move, on one name (`names: one`, `focus`) or pooled over a group (`group` a level and name, `tickers` or a
+  `list`; none = every workbook name), each name against its group that window when `vs_peers`.
+  - X is each name's own metric (`x_metric`), a macro series (`x_macro`) or one ticker's metric (`x_ticker`,
+    `x_ticker_metric`); `% or level` change each (default the metric's own). `window` 1, 3, 6 or 12 months, `lag`
+    −3 to 3 windows, `outliers` the share of the biggest X moves dropped, `side`, `history` (all or the last 15, 10, 5
+    years), `roll` (a fiscal-year roll's step removed).
+  - The answer and its likely range; where Y is built from X, the arithmetic part and the rest; the page's verdict and
+    warning; past moves of about this size; the cuts (rises, falls, earlier and later halves, the arithmetic and the
+    rest) with each fit's slope per step, range, t, p, R² and counts; far-off points counted less, the placebo and the
+    dates slid; slopes by timing and by move size; each name's own and pulled slope (by the pulled slope, `top`).
+    Slopes are per the page's step of X (+1%, +100bp, +1pp, +1 unit). How two moved together, not cause.
+  - The panel's code moved as it stood into `client/src/lib/regressionRun.ts`; the settings and choices into the pure
+    `lib/regressionDefaults.ts`. Run against the old blocks on 30 member sets, 30 fits, 180 readings and 120 window
+    checks: the same each time.
+  - Not in it: the scatter and the charts, the CSV, the scope picker's nations and exchanges.
+  - Tests: `page-runs` (the real engine) and `mcp.test.ts`.
+- **`driver_scan`** (2026-12-26) is Correlation's Drivers tab: every cached macro series (and, with `include_lists`,
+  every saved list and auto basket, as the page's list holds them) correlated with a name's or a list's aggregate close
+  (`list`, by name or id) as its price or its 1, 5, 21 or 63-day returns (`target`), over windows of 30 to 756 bars
+  and leads / lags of −60 to +60 bars (+ = the factor leads).
+  - Per factor, strongest first: its best |correlation| and sign, rank correlation, window, lag, steadiness across
+    windows, observations, p-value and its best per window. Each row is the best of every window and lag tried, so its
+    p-value is smaller than one test's.
+  - The run moved as it stood out of the page into `client/src/lib/driverScanRun.ts`; the defaults into the pure
+    `lib/driverScanDefaults.ts`. Run against the old code on 36 scans (3 refused alike), 75 rows and 78 progress
+    calls: the same.
   - Tests: `page-runs` (the real engine) and `mcp.test.ts`.
 - **`run_screen`** (2026-12-25) is a read: a try (`server/alerts/tryRun.ts`) runs one adapter in the Nightly
   Screens' own worker and stores nothing: no run row, no hit, no "seen" key, no Inbox card, so a nightly run's

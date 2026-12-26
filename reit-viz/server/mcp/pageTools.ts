@@ -23,6 +23,8 @@ import { MA_TYPES } from "@/lib/maEngine";
 import { PD_DEFAULTS as PD, PD_BANDS, PD_COMPARE_MODES, PD_LEVELS, PD_AGGREGATIONS, UNIVERSE_VAL_METRIC, UNIVERSE_GROWTH_METRIC } from "@/lib/pdDefaults";
 import { ATTR_DEFAULTS as ATTR, ATTR_FREQS, ATTR_SORT_KEYS, BASIS_FAMILIES, BASIS_PERIODS, WINDOW_OPTIONS as ATTR_WINDOWS } from "@/lib/attributionDefaults";
 import { BANDS as BB_BANDS, BB_PEER_LEVELS, BB_PERIODS, BEAR_WIDENS, DEFAULT_UI as BB, HORIZONS as BB_HORIZONS, LOOKBACKS as BB_LOOKBACKS, SHOCKS } from "@/lib/bullBearDefaults";
+import { DRIVER_DEFAULTS, DRIVER_MIN_OBS_FLOOR, DRIVER_TARGET_MODES } from "@/lib/driverScanDefaults";
+import { DEFAULT_REGRESSION as REG, REG_LAGS, REG_SIDES, REG_TRIMS, REG_WINDOWS, REG_YEARS } from "@/lib/regressionDefaults";
 import { tryKit, type Kit } from "./siteTools";
 import type { Ctx } from "./tools";
 
@@ -830,6 +832,87 @@ export const PAGE_TOOLS: PageTool[] = [
         groupA: await sideOf(a.group_a), groupB: await sideOf(a.group_b), valMetric: a.val_metric, growthMetric: a.growth_metric, band: a.band,
       };
       const t = await tryRun("research-pd-verdict", spec, fresh, ctx);
+      if (t.status === "running") return running(t);
+      return { ...(t.data as Row), data_to: t.dataDate };
+    },
+  }),
+  page({
+    run: "metric_regression", page: "Correlation › Regression", at: "/correlation",
+    does: "if one metric moves this much, how much another moves, on a name or pooled over a group",
+    about: [
+      "Correlation's Regression tab by its own code: Y's move for a typed move in X, fitted over non-overlapping windows (1, 3, 6 or 12 months)",
+      "with errors clustered by window and by name, on one name or pooled over a group (each against the group that window when vs_peers).",
+      "X is each name's own metric, a macro series (x_macro, a MACRO id) or one ticker's metric. The answer with its likely range; where Y is",
+      "built from X (a multiple from its estimate) the arithmetic part and the rest; the page's verdict; past moves of about this size; the cuts",
+      "(rises, falls, earlier and later halves), outliers counted less, a placebo and dates slid out of line; slopes by timing and by move size;",
+      "each name's own and pulled slope. Slopes are per the page's step of X (+1%, +100bp, +1pp or +1 unit). How two moved together, not cause.",
+    ].join(" "),
+    settings: {
+      x_kind: z.enum(["metric", "macro", "ticker"]).default(REG.xKind),
+      x_metric: z.string().min(1).max(120).default(REG.xMetric).describe("x_kind metric: each name's own"),
+      x_change: z.enum(["pct", "level"]).optional().describe("% change or level change (default: the metric's own)"),
+      x_macro: z.string().min(1).max(80).default(REG.xMacro).describe("x_kind macro: a macro series id"),
+      x_ticker: z.string().min(1).max(40).default(REG.xTicker).describe("x_kind ticker"),
+      x_ticker_metric: z.string().min(1).max(120).default(REG.xTickerMetric),
+      x_ticker_change: z.enum(["pct", "level"]).optional(),
+      y_metric: z.string().min(1).max(120).default(REG.yMetric),
+      y_change: z.enum(["pct", "level"]).optional(),
+      move: z.number().finite().default(REG.move).describe("the move in X, in X's units"),
+      names: z.enum(["group", "one"]).default(REG.names).describe("pool a group, or one name only (focus)"),
+      focus: z.string().min(1).max(40).optional().describe("the name (names: one), or one to read out of the group"),
+      tickers: z.array(z.string().min(1).max(40)).min(1).max(3000).optional().describe("the group: these names"),
+      list: z.string().min(1).max(120).optional().describe("the group: a saved list's names"),
+      group: z.object({ level: z.enum(LEVELS), name: z.string().min(1).max(120) }).strict().optional().describe("the group: one classification group (none: every workbook name)"),
+      window: z.union(REG_WINDOWS.map((w) => z.literal(w.v)) as unknown as [z.ZodLiteral<1>, z.ZodLiteral<3>, z.ZodLiteral<6>, z.ZodLiteral<12>]).default(REG.window).describe("months"),
+      lag: z.number().int().min(REG_LAGS[0]).max(REG_LAGS[REG_LAGS.length - 1]).default(REG.lag).describe("windows X leads Y by"),
+      vs_peers: z.boolean().default(REG.peers).describe("each name against the group that window (a group, X its own metric)"),
+      outliers: z.union(REG_TRIMS.map((t) => z.literal(t.v)) as unknown as [z.ZodLiteral<number>, z.ZodLiteral<number>, ...z.ZodLiteral<number>[]]).default(REG.trim).describe("share of the biggest X moves dropped"),
+      side: z.enum(REG_SIDES.map((x) => x.v) as [string, ...string[]]).default(REG.side),
+      history: z.union([z.literal("all"), ...REG_YEARS.filter((y) => y.v != null).map((y) => z.literal(y.v as number))] as unknown as [z.ZodLiteral<"all">, z.ZodLiteral<number>, ...z.ZodLiteral<number>[]]).default("all").describe("all years, or the last N"),
+      roll: z.boolean().default(REG.roll).describe("remove a fiscal-year roll's step"),
+      top: z.number().int().min(1).max(500).default(50).describe("names listed"),
+    },
+    async go(a, { k, tryRun, ctx, fresh }) {
+      if ([a.tickers, a.list, a.group].filter(Boolean).length > 1) throw new Error("one group: tickers, list or group");
+      if (a.names === "one" && (a.tickers || a.list || a.group)) throw new Error("names: one reads focus alone");
+      const list = a.list ? await k.basket(k.api, a.list) : undefined;
+      const typed = a.tickers?.length ? k.tickersOf(a.tickers, 3000, ctx) : list ? k.tickersOf(list.tickers, 3000, ctx) : undefined;
+      const spec = {
+        xKind: a.x_kind, xMetric: a.x_metric, xChange: a.x_change, xMacro: a.x_macro, xTicker: a.x_ticker, xTickerMetric: a.x_ticker_metric,
+        xTickerChange: a.x_ticker_change, yMetric: a.y_metric, yChange: a.y_change, move: a.move, names: a.names, focus: a.focus,
+        group: a.names === "one" ? undefined : typed ? { tickers: typed } : a.group ? { level: a.group.level, value: a.group.name } : undefined,
+        window: a.window, lag: a.lag, peers: a.vs_peers, trim: a.outliers, side: a.side, fromYear: a.history === "all" ? null : a.history, roll: a.roll, top: a.top,
+      };
+      const t = await tryRun("research-regression", spec, fresh, ctx);
+      if (t.status === "running") return running(t);
+      return { ...(t.data as Row), ...(list ? { list: list.name } : {}), data_to: t.dataDate };
+    },
+  }),
+  page({
+    run: "driver_scan", page: "Correlation › Drivers", at: "/correlation",
+    does: "which macro series, or which lists, move with a name or a list's close",
+    about: [
+      "Correlation's Drivers tab by its own code: every cached macro series (and, with include_lists, every saved list and auto basket's",
+      "aggregate close) correlated with a name's or a list's price or its 1, 5, 21 or 63-day returns, over windows of 30 to 756 bars and",
+      "leads / lags of -60 to +60 bars (+ = the factor leads). Each factor's best |correlation|, its sign, rank correlation, window, lag,",
+      "how steady it is across windows, observations and p-value, strongest first. Each row is its best of every window and lag tried.",
+    ].join(" "),
+    settings: {
+      ticker: z.string().min(1).max(40).optional().describe(`the target name (default ${DRIVER_DEFAULTS.ticker} when no list)`),
+      list: z.string().min(1).max(120).optional().describe("the target: a saved list's or auto basket's aggregate close (its name or id)"),
+      target: z.enum(DRIVER_TARGET_MODES.map((m) => m.value) as [string, ...string[]]).default(DRIVER_DEFAULTS.targetMode).describe("the price, or its returns over 1, 5, 21 or 63 days"),
+      include_macro: z.boolean().default(DRIVER_DEFAULTS.includeMacro),
+      include_lists: z.boolean().default(DRIVER_DEFAULTS.includeBaskets).describe("every saved list and auto basket as a factor"),
+      min_obs: z.number().int().min(DRIVER_MIN_OBS_FLOOR).max(5000).default(DRIVER_DEFAULTS.minObs),
+      top: z.number().int().min(1).max(500).default(30).describe("rows listed (the page shows 30)"),
+    },
+    async go(a, { tryRun, ctx, fresh }) {
+      if (a.ticker && a.list) throw new Error("the target is a ticker or a list, one of the two");
+      const spec = {
+        ...(a.list ? { basket: a.list } : { ticker: a.ticker ?? DRIVER_DEFAULTS.ticker }),
+        targetMode: a.target, includeMacro: a.include_macro, includeBaskets: a.include_lists, minObs: a.min_obs, top: a.top,
+      };
+      const t = await tryRun("research-driver-scan", spec, fresh, ctx);
       if (t.status === "running") return running(t);
       return { ...(t.data as Row), data_to: t.dataDate };
     },
