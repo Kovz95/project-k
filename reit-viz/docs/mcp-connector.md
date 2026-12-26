@@ -153,6 +153,9 @@ With `viz:write`:
 | `set_tag` | `/api/ticker-labels`, `/columns`, `/values`, `/values/_bulk`, `/api/global-universe/live` | a tag of yours on names, or cleared; makes the column when asked |
 | `set_classification` | `/api/tickers`, `/api/classification-overrides`, `/:ticker`, `/:ticker/delete` | a workbook name's classification, the person's own; `reset` drops it |
 | `add_chart_note` | `/api/annotations` | a dated note on a chart |
+| `delete_saved` | `POST /api/ranking-templates/:id/delete`, `scanner-template-actions.deleteScannerTemplate`, `DELETE /api/daily-ranks/setups/:id`, `/api/setups-log/:id/delete` | one thing a page saved deleted by its page's own delete, by id or exact label (a ranking template, a Scanner template you saved, a Daily Ranks list with its saved days, a Setups log with its month-ends); without one, the kind's saved ones listed |
+| `mark_nightly_read` | `/api/alerts/hits/read`, `/api/alerts/hits` | the Nightly Screens' finds marked read, as the page's presses do: some by id, the ones a filter matches, or all |
+| `set_setups_log` | `/api/setups-log`, `/api/setups-log/:id/update` | a Setups log paused, resumed or renamed, as the page's Pause and Resume do (resuming starts it again from today) |
 | `edit_chart_note` | `/api/annotations`, `/api/annotations/:id/update`, `/:id/delete` | a chart's notes listed; one changed (Charts' own update: the text, day and colour whole) or removed |
 | `exclude_names` | `/api/excluded-tickers/:namespace`, `/_bulk`, `/:ticker`, `/:ticker/delete` | hides names from the lists, or puts them back |
 | `book_snapshot` | the prefs `reit-viz:book` and `reit-viz:book:snapshots` | the Book as it stands, kept under a day |
