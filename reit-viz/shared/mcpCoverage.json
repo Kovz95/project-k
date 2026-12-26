@@ -28,7 +28,7 @@
     {"what": "The session as it stands saved as a named workspace; the saved workspaces", "is": "todo", "step": "A1"},
     {"what": "Live quote and the session so far", "is": "todo", "step": "C"},
     {"what": "The Similar Setups panel: the past bars most like today, and what followed", "is": "tool", "tools": ["run_page", "page_runs"]},
-    {"what": "The Patterns panel: the chart patterns found, and the most relevant", "is": "todo", "step": "B6"},
+    {"what": "The Patterns panel: the chart patterns found, and the most relevant", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"what": "Drawings, zoom, colours, layout grid, PNG and CSV", "is": "view"}
   ] },
   { "group": "Universe", "page": "Universe › Workbook", "at": ["/universe"], "does": [

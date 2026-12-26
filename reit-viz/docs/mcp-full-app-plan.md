@@ -414,7 +414,19 @@ the two; Similar Setups and the Setups Screener, one search on two pages, in one
    into `lib/chartSimilarSetups.ts`, its signals and choices into the pure `lib/chartSimilarDefaults.ts`, as they
    stood. Run against the old panel on 120 random price histories (60 to 5,200 bars, frozen and zero closes) on every
    bar size, N and exclusion with random signal sets (7,200 runs, 134,589 matches, 94,948 sorts): the same each time.
-   The Patterns panel, the other half of that line, is still to build.
+   The Patterns panel, the other half of that line, is step 24.
+24. **Charts' Patterns panel** (run `chart_patterns`, built 2026-12-26). The chart patterns a daily Charts pane finds on
+   a name's candles (Charts' own bars over the name's whole history, else the workbook axis's) with the panel's
+   settings (sensitivity, max patterns, lookback, timeframe, which patterns): what the chart draws (with "Main lines
+   only", Charts' default, the two key ones; else every one found), each with its dates, confidence, trigger and
+   target, how many were found, and the panel's most relevant five. The panel's Both detects on daily bars, as Charts
+   does, and the run says so. It also says, from the catalog's `patterns` entry, what in the detector reads later bars.
+   ChartPane's two memos (the candles as the detector reads them, and the detection) moved into
+   `lib/chartPatternsRun.ts`, Charts' `chartOhlc` out of `pages/Dashboard.tsx` into `lib/chartOhlc.ts`, and the panel's
+   lists, sliders and the settings' defaults into the pure `lib/patternChoices.ts`, as they stood. Run against the old
+   code on 160 random panes (25 to 4,000 bars, bad fields, close-only panes) with 24 random settings each (3,840
+   detections, 19,979 patterns found, 10,195 drawn, 5,456 most relevant): the same each time. After it, B6's lines are
+   all built but PCA, the other session's.
 
 ### C. Read what is still unread
 
@@ -476,7 +488,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 239: 118 covered, 53 partly, 54 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 239: 119 covered, 53 partly, 53 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
 | Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
 | Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
@@ -504,7 +516,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | The session as it stands saved as a named workspace; the saved workspaces | ☐ A1 |
 |  | Live quote and the session so far | ☐ C |
 |  | The Similar Setups panel: the past bars most like today, and what followed | ✅ `run_page`, `page_runs` |
-|  | The Patterns panel: the chart patterns found, and the most relevant | ☐ B6 |
+|  | The Patterns panel: the chart patterns found, and the most relevant | ✅ `run_page`, `page_runs` |
 |  | Drawings, zoom, colours, layout grid, PNG and CSV | view only |
 
 ### Universe

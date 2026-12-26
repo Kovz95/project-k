@@ -2289,6 +2289,68 @@ const guidanceWalk: ResearchRun = async (spec) => {
   };
 };
 
+// ── Charts › Patterns panel: the pane's own code (lib/chartPatternsRun; the detector lib/detectChartPatterns; the
+// panel's choices lib/patternChoices). The chart patterns a daily Charts pane finds on the name's candles with the
+// panel's settings: what it draws (in "Main lines only", Charts' default, the two key ones), how many it found, and
+// the panel's most relevant five. Read with hindsight: the catalog's `patterns` entry says what in it reads later bars.
+const chartPatterns: ResearchRun = async (spec) => {
+  const [PC, PR, CO, KT, CAT] = await Promise.all([
+    import("@/lib/patternChoices"), import("@/lib/chartPatternsRun"), import("@/lib/chartOhlc"), import("@/lib/keyTechnicals"),
+    import("@shared/indicatorCatalog.json"),
+  ]);
+  const ticker = upper(spec.ticker);
+  if (!ticker) throw new Error("ticker: the name on the chart");
+  const D = PC.defaultPatternSettings();
+  const timeframe = spec.timeframe == null ? D.timeframe : String(spec.timeframe);
+  if (!PC.TIMEFRAMES.some((t) => t.key === timeframe)) throw new Error(`timeframe is ${PC.TIMEFRAMES.map((t) => t.key).join(", ")}`);
+  const num = (v: unknown, d: number, b: { min: number; max: number; step: number }, name: string) => {
+    const n = v == null ? d : Number(v);
+    if (!Number.isInteger(n) || n < b.min || n > b.max || (n - b.min) % b.step) throw new Error(`${name} is a whole number from ${b.min} to ${b.max}${b.step > 1 ? ` in steps of ${b.step}` : ""} (the panel's slider)`);
+    return n;
+  };
+  const sensitivity = num(spec.sensitivity, D.sensitivity, PC.PATTERN_BOUNDS.sensitivity, "sensitivity");
+  const maxPatterns = num(spec.max_patterns, D.maxPatterns, PC.PATTERN_BOUNDS.maxPatterns, "max_patterns");
+  const lookbackBars = num(spec.lookback_bars, D.lookbackBars, PC.PATTERN_BOUNDS.lookbackBars, "lookback_bars");
+  const keys = PC.PATTERN_LIST.map((p) => p.key);
+  let perPattern: Record<string, boolean> | undefined;
+  if (spec.patterns != null) {
+    const want = [...new Set((spec.patterns as unknown[]).map(String))];
+    const bad = want.filter((k) => !keys.includes(k));
+    if (bad.length) throw new Error(`patterns are ${keys.join(", ")}: not ${bad.join(", ")}`);
+    if (!want.length) throw new Error("patterns: at least one");
+    perPattern = Object.fromEntries(keys.map((k) => [k, want.includes(k)]));
+  }
+  const keyLinesOnly = spec.main_lines_only !== false;
+  const keyLb = spec.key_lookback == null ? Math.max(1, Math.floor(KT.KEY_DEFAULTS.lookbackBars)) : Number(spec.key_lookback);
+  if (!Number.isInteger(keyLb) || keyLb < 1 || keyLb > 500) throw new Error("key_lookback is a whole number from 1 to 500 (Charts' \"Breaks in last\")");
+  const s = { ...D, enabled: true, sensitivity, maxPatterns, lookbackBars, timeframe: timeframe as typeof D.timeframe, showMostRelevant: spec.most_relevant !== false, ...(perPattern ? { perPattern } : {}) };
+  // A daily Charts pane's candles: the name's own bars over its whole history, else the workbook axis's.
+  const ohlc = await CO.chartOhlc(ticker);
+  const r = PR.detectPanePatterns(PR.patternBarsOf(ohlc, []), s, { keyLinesOnly, keyLb });
+  if (!r.bars.length) throw new Error(`${ticker}: no bars`);
+  const at = (i: number) => r.bars[Math.max(0, Math.min(r.bars.length - 1, i))]?.time ?? null;
+  const side = (d: number) => (d > 0 ? "bullish" : d < 0 ? "bearish" : "neutral");
+  const catalog = ((CAT as { default?: unknown }).default ?? CAT) as { entries: Array<{ id: string; looksAhead?: string; instead?: string[] }> };
+  const entry = catalog.entries.find((e) => e.id === "patterns") ?? null;
+  return {
+    ticker, as_of: r.bars.at(-1)!.time, timeframe, bars: r.bars.length,
+    settings: { sensitivity, max_patterns: maxPatterns, lookback_bars: lookbackBars, main_lines_only: keyLinesOnly, ...(keyLinesOnly ? { key_lookback: keyLb } : {}), ...(perPattern ? { patterns: keys.filter((k) => perPattern![k]) } : {}) },
+    detected: r.detected,
+    ...(r.bars.length < 40 ? { too_few: `the detector needs 40 ${timeframe === "weekly" ? "weeks" : timeframe === "monthly" ? "months" : "bars"}; there are ${r.bars.length}` } : {}),
+    drawn: r.patterns.map((p) => ({
+      pattern: p.key, label: p.label, direction: side(p.direction), confidence: six(p.confidence), start: at(p.startIdx), end: at(p.endIdx),
+      ...(p.neckline != null && Number.isFinite(p.neckline) ? { trigger: six(p.neckline) } : {}), ...(p.target != null && Number.isFinite(p.target) ? { target: six(p.target) } : {}),
+    })),
+    ...(s.showMostRelevant ? { most_relevant: r.relevant.map((x: any) => ({ label: x.label, direction: side(x.direction), relevance: six(x.relevance), confidence: six(x.components.confidence), recency: six(x.components.recency), proximity: six(x.components.proximity) })) } : {}),
+    note: [
+      timeframe === "both" ? "Both detects on daily bars, as Charts does (no weekly pass is drawn)." : "",
+      keyLinesOnly ? "drawn: the two key patterns Charts' \"Main lines only\" draws (main_lines_only: false lists every one found)." : "drawn: every pattern found, as Charts draws them with \"Main lines only\" off.",
+      `Read with hindsight, never by an alert: ${entry?.looksAhead ?? "the detector reads later bars"}`,
+      entry?.instead?.length ? `For a reading as of each bar, see the alert engine's ${entry.instead.join(" and ")}.` : "",
+    ].filter(Boolean).join(" "),
+  };
+};
+
 // ── Charts › Similar Setups panel: the panel's own code (lib/chartSimilarSetups; its choices lib/chartSimilarDefaults).
 // Today's six signals on a name (distance from its 50- and 200-bar averages, 1M and 3M return, 30-day volatility, RSI),
 // each z-scored against the name's own history; the past bars nearest them, and what followed: the matches' forward
@@ -2780,4 +2842,5 @@ export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-guidance-walk": guidanceWalk,
   "research-fundamental-drivers": fundamentalDrivers,
   "research-chart-similar-setups": chartSimilarSetups,
+  "research-chart-patterns": chartPatterns,
 };

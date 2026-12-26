@@ -116,6 +116,21 @@ const DRIVE_PERIODS = Object.fromEntries(DRIVE_NAMES.map((t) => [t, {
   Q: REPORTS.map((d, k) => ({ label: `P${k + 1}`, end: QUARTER_END[k], reported: d, print: d })),
   FY: [],
 }]));
+/** Charts' own bars over a name's whole history (/api/chart-bars, lib/chartBars): UP2 only, seven years of weekday
+ *  candles from a seeded walk of its own (the shared `rnd` keeps its sequence); any other name is held (404), so its
+ *  chart falls back to the workbook axis's bars, as Charts does. */
+const CHART_BARS: Record<string, { dates: string[]; opens: number[]; highs: number[]; lows: number[]; closes: number[] }> = (() => {
+  let z = 97; const r = () => (z = (z * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  const dates: string[] = [], opens: number[] = [], highs: number[] = [], lows: number[] = [], closes: number[] = [];
+  let px = 40;
+  for (const d = new Date(Date.parse(axis.at(-1)!) - 7 * 365.25 * 86_400_000); d.toISOString().slice(0, 10) <= axis.at(-1)!; d.setUTCDate(d.getUTCDate() + 1)) {
+    if (!(d.getUTCDay() % 6)) continue;
+    const o = px; px *= 1 + Math.sin(dates.length / 90) * 0.004 + (r() - 0.5) * 0.03;
+    dates.push(d.toISOString().slice(0, 10)); opens.push(o); closes.push(px);
+    highs.push(Math.max(o, px) * (1 + r() * 0.01)); lows.push(Math.min(o, px) * (1 - r() * 0.01));
+  }
+  return { UP2: { dates, opens, highs, lows, closes } };
+})();
 /** Ranking's metrics, the ones the workbook holds (each name's `metrics`): a stored yield is a decimal. */
 const RANK_SERIES: Record<string, (t: string) => number[]> = {
   "P/FFO FY2": (t) => series[t].map((v, i) => 12 + v / 40 + Math.cos(i / 30 + t.charCodeAt(1))),
@@ -174,6 +189,8 @@ g.fetch = async (u: any, init?: RequestInit) => {
   if (p === "/api/excluded-tickers/workbook") return json({ tickers: hiddenWb });
   if (p === "/api/global-universe/live") return json({ basis: "live", records: [{ ticker: "OFF1 GR", fdsTicker: "OFF1", subindustry: "Office", industry: "Office REITs", sector: "REIT" }, { ticker: "OFF2", subindustry: "Retail", sector: "REIT", listed: false }, { ticker: "OFF3", subindustry: "Office", sector: "REIT" }] });
   if (p === "/api/dates") return json(axis);
+  const cbars = /^\/api\/chart-bars\/([^/]+)$/.exec(p)?.[1];
+  if (cbars) return CHART_BARS[decodeURIComponent(cbars)] ? json(CHART_BARS[decodeURIComponent(cbars)]) : json({ error: "held on the workbook" }, 404);
   if (p === "/api/data/status") return json({ lastDate: axis.at(-1) });
   if (g.__guidance && p === "/api/metric-catalog") return json(GUIDE_CATALOG);
   if (g.__drivers && p === "/api/metric-catalog") return json(DRIVE_CATALOG);
@@ -2445,4 +2462,84 @@ test("research-chart-similar-setups: a name's past bars most like today, and wha
   assert.match(pg, /computeSimilarSetups\(\{ ticker, ohlc, topN, excludeLast, enabledSignals, simBars \}\)/);
   assert.match(pg, /sort\.apply\(filteredMatches, \(match, key\) => similarMatchValue\(result, match, key\)\)/);
   for (const gone of [/function zScore/, /const SIM_PARAMS/, /function forwardStats/, /useState\(20\)/, /<option value=\{63\}>/]) assert.doesNotMatch(pg, gone);
+});
+
+// ── Charts › Patterns panel: the pane's own code (lib/chartPatternsRun; the panel's choices lib/patternChoices) ──
+
+test("research-chart-patterns: the chart patterns a daily chart finds, and the most relevant, by the pane's own code", async () => {
+  const [PC, PR, CO, KT, { PAGE_RUNS }] = await Promise.all([
+    import("@/lib/patternChoices"), import("@/lib/chartPatternsRun"), import("@/lib/chartOhlc"), import("@/lib/keyTechnicals"), import("../server/alerts/pageRuns"),
+  ]);
+  const run = PAGE_RUNS["research-chart-patterns"] as (s: any) => Promise<any>;
+  const six = (v: number) => +v.toPrecision(6);
+  const D = PC.defaultPatternSettings();
+  /** The pane's own path for these settings. */
+  const pane = async (t: string, o: Partial<typeof D> = {}, keyLinesOnly = true, keyLb = KT.KEY_DEFAULTS.lookbackBars) =>
+    PR.detectPanePatterns(PR.patternBarsOf(await CO.chartOhlc(t), []), { ...D, enabled: true, ...o }, { keyLinesOnly, keyLb });
+  const ofPane = (r: Awaited<ReturnType<typeof pane>>) => r.patterns.map((p) => [p.key, six(p.confidence), r.bars[p.startIdx].time, r.bars[p.endIdx].time]);
+  const ofRun = (x: any) => x.drawn.map((p: any) => [p.pattern, p.confidence, p.start, p.end]);
+
+  // As the panel opens, on a name Charts draws on its own whole history.
+  const open = await run({ ticker: "up2" });
+  const p1 = await pane("UP2");
+  assert.equal(p1.bars.length, CHART_BARS.UP2.dates.length, "Charts' own bars, not the workbook axis");
+  assert.ok(p1.detected >= 3, `patterns to compare (${p1.detected})`);
+  assert.deepEqual([open.ticker, open.timeframe, open.bars, open.as_of, open.detected], ["UP2", "daily", p1.bars.length, CHART_BARS.UP2.dates.at(-1), p1.detected]);
+  assert.deepEqual(open.settings, { sensitivity: 60, max_patterns: 12, lookback_bars: 0, main_lines_only: true, key_lookback: KT.KEY_DEFAULTS.lookbackBars });
+  assert.deepEqual(ofRun(open), ofPane(p1));
+  assert.ok(open.drawn.length <= 2, "Main lines only draws the two key patterns");
+  assert.deepEqual(open.most_relevant.map((x: any) => [x.label, x.relevance]), p1.relevant.map((x: any) => [x.label, six(x.relevance)]));
+  const catalog = JSON.parse(fs.readFileSync("shared/indicatorCatalog.json", "utf8")).entries.find((e: { id: string }) => e.id === "patterns");
+  assert.ok(open.note.includes(catalog.looksAhead), "it says what in it reads later bars, from the catalog");
+
+  // Every pattern found, a looser and shorter search, a set of patterns, weekly bars, and Both (daily, as Charts does).
+  const all = await run({ ticker: "UP2", main_lines_only: false });
+  const p2 = await pane("UP2", {}, false);
+  assert.deepEqual([ofRun(all), all.drawn.length], [ofPane(p2), p2.detected]);
+  // By hand: the patterns whose side is fixed (tops, head and shoulders, flags, cups) read that way; triangles, wedges and
+  // rectangles take theirs from the breakout's side.
+  const BEAR = ["double_top", "triple_top", "head_shoulders", "inv_cup_handle", "bear_flag", "bear_pennant"];
+  const BULL = ["double_bottom", "triple_bottom", "inv_head_shoulders", "cup_handle", "bull_flag", "bull_pennant"];
+  const keyOf = (label: string) => PC.PATTERN_LIST.find((x) => x.label === label)?.key ?? "";
+  const sided = [...all.drawn.map((d: any) => [d.pattern, d.direction]), ...open.most_relevant.map((d: any) => [keyOf(d.label), d.direction])];
+  assert.ok(sided.some(([k]: string[]) => BEAR.includes(k) || BULL.includes(k)), "a pattern with a fixed side to check");
+  for (const [k, dir] of sided) if (BEAR.includes(k) || BULL.includes(k)) assert.equal(dir, BEAR.includes(k) ? "bearish" : "bullish", k);
+  const loose = await run({ ticker: "UP2", sensitivity: 100, max_patterns: 3, lookback_bars: 400, main_lines_only: false, most_relevant: false });
+  assert.deepEqual(ofRun(loose), ofPane(await pane("UP2", { sensitivity: 100, maxPatterns: 3, lookbackBars: 400 }, false)));
+  assert.ok(loose.drawn.length <= 3 && !("most_relevant" in loose));
+  const some = await run({ ticker: "UP2", patterns: ["double_top", "double_bottom", "double_top"], main_lines_only: false, sensitivity: 100 });
+  assert.deepEqual(ofRun(some), ofPane(await pane("UP2", { sensitivity: 100, perPattern: Object.fromEntries(PC.PATTERN_LIST.map((x) => [x.key, x.key === "double_top" || x.key === "double_bottom"])) }, false)));
+  assert.ok(some.drawn.every((p: any) => p.pattern === "double_top" || p.pattern === "double_bottom"));
+  const wk = await run({ ticker: "UP2", timeframe: "weekly", key_lookback: 8 });
+  const p3 = await pane("UP2", { timeframe: "weekly" }, true, 8);
+  assert.deepEqual([ofRun(wk), wk.bars, wk.settings.key_lookback], [ofPane(p3), p3.bars.length, 8]);
+  assert.ok(p3.bars.length < p1.bars.length / 4.5);
+  const both = await run({ ticker: "UP2", timeframe: "both" });
+  assert.deepEqual([ofRun(both), both.bars], [ofRun(open), open.bars]);
+  assert.match(both.note, /Both detects on daily bars, as Charts does/);
+
+  // A name Charts holds on the workbook's prices: the workbook axis's bars. Too few weeks: nothing found, and why.
+  const held = await run({ ticker: "UP1" });
+  assert.equal(held.bars, axis.length);
+  const short = await run({ ticker: "SHORT", timeframe: "weekly" });
+  assert.deepEqual([short.detected, short.drawn, short.too_few], [0, [], `the detector needs 40 weeks; there are ${short.bars}`]);
+
+  // Refusals: settings the panel doesn't offer.
+  for (const [bad, why] of [
+    [{}, /ticker/], [{ ticker: "UP2", timeframe: "hourly" }, /timeframe is daily, weekly, monthly, both/], [{ ticker: "UP2", sensitivity: 101 }, /sensitivity is a whole number from 0 to 100/],
+    [{ ticker: "UP2", lookback_bars: 15 }, /lookback_bars is a whole number from 0 to 1000 in steps of 10/], [{ ticker: "UP2", max_patterns: 51 }, /max_patterns/],
+    [{ ticker: "UP2", patterns: ["luck"] }, /not luck/], [{ ticker: "UP2", patterns: [] }, /at least one/], [{ ticker: "UP2", key_lookback: 0 }, /key_lookback/],
+  ] as const) await assert.rejects(run(bad), why as RegExp);
+
+  // The pane, the panel and Charts call the modules their code moved into.
+  const cp = fs.readFileSync("client/src/components/ChartPane.tsx", "utf8");
+  assert.match(cp, /useMemo\(\(\) => patternBarsOf\(ohlcData, paneSeries\), \[ohlcData, paneSeries\]\)/);
+  assert.match(cp, /detectPanePatterns\(patternBars, getPatternSettings\(patternsKey\), \{ keyLinesOnly, keyLb \}\)/);
+  assert.doesNotMatch(cp, /rankRelevance\(patterns, detectionBars/);
+  const pp = fs.readFileSync("client/src/components/PatternsPanel.tsx", "utf8");
+  assert.match(pp, /from "@\/lib\/patternChoices"/);
+  assert.doesNotMatch(pp, /const PATTERN_LIST|const TIMEFRAMES|max=\{1000\}/);
+  const db = fs.readFileSync("client/src/pages/Dashboard.tsx", "utf8");
+  assert.match(db, /import \{ chartOhlc \} from "@\/lib\/chartOhlc"/);
+  assert.doesNotMatch(db, /const chartOhlc = /);
 });

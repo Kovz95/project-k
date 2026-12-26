@@ -1,16 +1,9 @@
 // Reconstructed from recovered-bundle/index-CsG73Aq_.js on 2026-06-17
 import { useState, useEffect } from "react";
+import { defaultPatternSettings, type PatternSettings } from "@/lib/patternChoices";
+// The settings' shape and defaults live in the pure ./patternChoices (the connector's tool reads them).
+export { defaultPatternSettings, type PatternSettings } from "@/lib/patternChoices";
 
-export interface PatternSettings {
-  enabled: boolean;
-  sensitivity: number;
-  autoRescan: boolean;
-  maxPatterns: number;
-  lookbackBars: number;
-  timeframe: "daily" | "weekly" | "monthly" | "both";
-  showMostRelevant: boolean;
-  perPattern?: Record<string, boolean>;
-}
 
 export interface RelevantPattern {
   id: string;
@@ -26,17 +19,6 @@ export interface RelevantPattern {
 
 const STORAGE_KEY = "reit-viz.patterns.v1";
 
-export function defaultPatternSettings(): PatternSettings {
-  return {
-    enabled: false,
-    sensitivity: 60,
-    autoRescan: true,
-    maxPatterns: 12,
-    lookbackBars: 0,
-    timeframe: "daily",
-    showMostRelevant: true,
-  };
-}
 
 const subscribers = new Set<() => void>();
 
