@@ -12,29 +12,13 @@ import { ComposedChart, Area, Line, Scatter, XAxis, YAxis, Tooltip, ResponsiveCo
 import { useChartTheme, guardLine, legendText } from "@/lib/chartTheme";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Target } from "lucide-react";
-import { getTickers, getMetricSeries, formatMetricDisplay, type TickerMeta } from "@/lib/dataService";
-import { useMetricCatalog, conceptRowFor } from "@/lib/metricCatalog";
-import { loadFundamentalPeriods, periodOfPrint, type AllPeriods } from "@/lib/fundamentalPeriods";
-import { fetchMetricSeries, type MetricSeriesPoint } from "@/lib/fetchMetricSeries";
-import { buildGuidanceWalk, guidancePrintsFrom, type FyWalk } from "@shared/guidanceWalk";
+import { getTickers, formatMetricDisplay, type TickerMeta } from "@/lib/dataService";
+import { useMetricCatalog } from "@/lib/metricCatalog";
+import { guidedCompanies, guidedFamilies, loadWalk, walkCounts, walkYears, type Loaded } from "@/lib/guidanceWalkRun";
 import { REPORTED_GUIDANCE } from "@shared/derivedMetrics";
 import { Hinted } from "@/components/Hinted";
 import type { Hint } from "@/lib/hints/types";
 
-interface Family { key: string; label: string; actual: string; mid: string; low: string; high: string; fy1: string }
-/** The guidance families (same ids as shared/derivedMetrics REPORTED_GUIDANCE) + the workbook's FY1 consensus series. */
-const FAMILIES: Family[] = [
-  { key: "FFO/share", label: "FFO / share", actual: "ffo_ps", mid: "guidance_ffo_ps_mid", low: "guidance_ffo_ps_low", high: "guidance_ffo_ps_high", fy1: "FFO FY1" },
-  { key: "AFFO/share", label: "AFFO / share", actual: "affo_ps", mid: "guidance_affo_ps_mid", low: "guidance_affo_ps_low", high: "guidance_affo_ps_high", fy1: "AFFO FY1" },
-  { key: "EPS", label: "EPS", actual: "eps", mid: "guidance_eps_mid", low: "guidance_eps_low", high: "guidance_eps_high", fy1: "EPS FY1" },
-  { key: "Revenue", label: "Revenue", actual: "revenue", mid: "guidance_revenue_mid", low: "guidance_revenue_low", high: "guidance_revenue_high", fy1: "Sales FY1" },
-  { key: "EBITDA", label: "EBITDA", actual: "ebitda", mid: "guidance_ebitda_mid", low: "guidance_ebitda_low", high: "guidance_ebitda_high", fy1: "EBITDA FY1" },
-];
-const guided = (t: string, f: Family) => !!conceptRowFor(t, f.mid) || (!!conceptRowFor(t, f.low) && !!conceptRowFor(t, f.high));
-
-const yyyymmdd = (iso: string): number => Number(iso.slice(0, 10).replace(/-/g, ""));
-const fyLabel = (fyEnd: number): string => `FY${String(Math.floor(fyEnd / 10000)).slice(2)}`;
-const shiftDays = (d: string, days: number): string => new Date(Date.parse(d) + days * 86400000).toISOString().slice(0, 10);
 // Per-year table headers (docs/plain-english-headers-plan.md §D10 "Mid vs initial").
 // All "%" columns are a / |b| − 1 (shared/guidanceWalk pct); mids are the midpoints.
 const GUIDANCE_HEADS: { col: string; label: string; hint: Hint }[] = [
@@ -53,64 +37,16 @@ const GUIDANCE_HEADS: { col: string; label: string; hint: Hint }[] = [
 const pctText =(v: number | null | undefined, d = 1): string => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${(v * 100).toFixed(d)}%`);
 const signCls = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? "text-muted-foreground" : v > 0 ? "text-green-400" : v < 0 ? "text-red-400" : "");
 
-interface Loaded {
-  ticker: string; family: Family; periods: AllPeriods | null;
-  /** the series name of the mapped rows (for formatting) */
-  valueMetric: string;
-  rows: Array<{ date: string; label: string; low: number | null; high: number | null; mid: number | null; band: [number, number] | null; street: number | null; actual: number | null; actualLabel?: string }>;
-  walk: FyWalk[];
-  /** Street FY1 ~30 calendar days after a date (after the fiscal-year roll that follows a Q4 print) */
-  streetAfter: (date: string) => number | null;
-  fyeMonth: number;
-  /** guidance print dates by print idx (GuidancePrint.idx indexes this) */
-  dates: string[];
-}
-
-async function loadWalk(ticker: string, f: Family): Promise<Loaded | null> {
-  const t = ticker.toUpperCase();
-  const row = (id: string, cad: "Q" | "FY") => { const r = conceptRowFor(t, id); return r ? `${t} · ${r} (${cad})` : null; };
-  const midN = row(f.mid, "Q"), lowN = row(f.low, "Q"), highN = row(f.high, "Q"), actN = row(f.actual, "FY");
-  if (!midN && !(lowN && highN)) return null;
-  // Slim: a few concept series, not the whole ~5 MB record (slim == full, checked on prod).
-  const get = (n: string | null) => (n ? getMetricSeries(t, n, { slim: true }).catch(() => [] as MetricSeriesPoint[]) : Promise.resolve([] as MetricSeriesPoint[]));
-  const [mid, low, high, act, street, periods] = await Promise.all([get(midN), get(lowN), get(highN), get(actN), fetchMetricSeries(t, f.fy1).catch(() => [] as MetricSeriesPoint[]), loadFundamentalPeriods().catch(() => null)]);
-  const dates = [...new Set([...mid, ...low, ...high].map((p) => p.time.slice(0, 10)))].sort();
-  const idxOf = new Map(dates.map((d, i) => [d, i]));
-  const asPairs = (pts: MetricSeriesPoint[]): [number, number][] => pts.map((p) => [idxOf.get(p.time.slice(0, 10))!, p.value] as [number, number]).filter(([i]) => i !== undefined).sort((a, b) => a[0] - b[0]);
-  const endAt = (i: number) => { const d = dates[i]; const p = d ? periodOfPrint(periods, t, "Q", d) : null; const end = p ? periods?.[t]?.Q.find((q) => q.label === p.label)?.end : null; return end ? yyyymmdd(end) : undefined; };
-  const prints = guidancePrintsFrom(endAt, asPairs(mid), asPairs(low), asPairs(high));
-  const fyeMonth = periods?.[t]?.fiscalYearEndMonth ?? 12;
-  // FY actuals: index them past the guidance dates (identity only), period end from the periods feed
-  const actuals = act.map((p, k) => { const d = p.time.slice(0, 10); const lab = periodOfPrint(periods, t, "FY", d)?.label; const end = lab ? periods?.[t]?.FY.find((x) => x.label === lab)?.end : null; return end ? { idx: dates.length + k, periodEnd: yyyymmdd(end), value: p.value, date: d, label: lab! } : null; }).filter((x): x is NonNullable<typeof x> => !!x);
-  const walk = buildGuidanceWalk(prints, actuals, fyeMonth);
-  const streetSorted = [...street].sort((a, b) => (a.time < b.time ? -1 : 1));
-  const streetAt = (d: string): number | null => { let v: number | null = null; for (const p of streetSorted) { if (p.time.slice(0, 10) <= d) v = p.value; else break; } return v; };
-  const rows: Loaded["rows"] = prints.map((p) => {
-    const d = dates[p.idx];
-    return { date: d, label: periodOfPrint(periods, t, "Q", d)?.label ?? d, low: p.low, high: p.high, mid: p.mid, band: p.low != null && p.high != null ? [p.low, p.high] : null, street: streetAt(d), actual: null };
-  });
-  for (const a of actuals) {
-    const hit = rows.find((r) => r.date === a.date);
-    if (hit) { hit.actual = a.value; hit.actualLabel = a.label; }
-    else rows.push({ date: a.date, label: a.label, low: null, high: null, mid: null, band: null, street: streetAt(a.date), actual: a.value, actualLabel: a.label });
-  }
-  rows.sort((a, b) => (a.date < b.date ? -1 : 1));
-  return { ticker: t, family: f, periods, valueMetric: actN ?? midN ?? lowN!, rows, walk, streetAfter: (d) => streetAt(shiftDays(d, 30)), fyeMonth, dates };
-}
 
 export default function GuidanceFamily({ initialTicker }: { initialTicker?: string }) {
   const { data: allTickers = [] } = useQuery({ queryKey: ["/api/tickers"], queryFn: () => getTickers() });
   const catalog = useMetricCatalog();
   const ct = useChartTheme();
-  const companies = useMemo(() => {
-    const covered = Object.keys(catalog?.concepts ?? {}).filter((t) => FAMILIES.some((f) => guided(t, f)));
-    const nameOf = new Map((allTickers as TickerMeta[]).map((t) => [t.ticker, t.name]));
-    return covered.sort().map((t) => ({ ticker: t, name: nameOf.get(t) ?? "" }));
-  }, [catalog, allTickers]);
+  const companies = useMemo(() => guidedCompanies(catalog, allTickers as TickerMeta[]), [catalog, allTickers]);
   const [ticker, setTicker] = useState<string>(initialTicker?.toUpperCase() ?? "");
   const [familyKey, setFamilyKey] = useState<string>("");
   useEffect(() => { if (!ticker && companies.length) setTicker(companies[0].ticker); }, [companies, ticker]);
-  const families = useMemo(() => (ticker ? FAMILIES.filter((f) => guided(ticker, f)) : []), [ticker, catalog]);
+  const families = useMemo(() => guidedFamilies(ticker), [ticker, catalog]);
   useEffect(() => { if (families.length && !families.some((f) => f.key === familyKey)) setFamilyKey(families[0].key); }, [families, familyKey]);
   const family = families.find((f) => f.key === familyKey) ?? null;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -126,7 +62,8 @@ export default function GuidanceFamily({ initialTicker }: { initialTicker?: stri
 
   const fmt = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? "—" : loaded ? formatMetricDisplay(v, loaded.valueMetric) : String(v));
   const selectCls = "h-7 rounded border border-border bg-background px-1.5 text-[11px]";
-  const walkRows = loaded ? [...loaded.walk].sort((a, b) => b.fyEnd - a.fyEnd) : [];
+  const years = loaded ? walkYears(loaded) : [];
+  const counts = loaded ? walkCounts(loaded) : null;
 
   return (
     <div className="h-full overflow-y-auto p-3 space-y-3" data-testid="guidance-walk-page">
@@ -147,7 +84,7 @@ export default function GuidanceFamily({ initialTicker }: { initialTicker?: stri
               <select className={selectCls} value={familyKey} onChange={(e) => setFamilyKey(e.target.value)} data-testid="guidance-family" disabled={!families.length}>
                 {families.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}
               </select></label>
-            {loaded && <span className="text-[10px] text-muted-foreground" data-testid="guidance-source">{loaded.rows.filter((r) => r.mid != null).length} guidance prints · {loaded.walk.filter((w) => w.actual).length} fiscal years with an actual · FYE month {loaded.fyeMonth} · Street = {loaded.family.fy1}</span>}
+            {loaded && counts && <span className="text-[10px] text-muted-foreground" data-testid="guidance-source">{counts.prints} guidance prints · {counts.yearsWithActual} fiscal years with an actual · FYE month {loaded.fyeMonth} · Street = {loaded.family.fy1}</span>}
           </div>
           {!companies.length && <div className="text-xs text-muted-foreground" data-testid="guidance-empty">No uploaded fundamentals carry guidance rows yet. Upload a workbook with "… guidance, low / high (/ midpoint)" rows (Data Management → Fundamentals) and map them under Guidance in the concept editor.</div>}
           {busy && <div className="text-xs text-muted-foreground">Loading…</div>}
@@ -168,7 +105,7 @@ export default function GuidanceFamily({ initialTicker }: { initialTicker?: stri
               </ResponsiveContainer>
             </div>
           )}
-          {loaded && walkRows.length > 0 && (
+          {loaded && years.length > 0 && (
             <div data-scroll-table="" className="overflow-auto max-h-[70vh]">
               <table className="w-full text-[11px] border-collapse" data-testid="guidance-table">
                 <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card"><tr className="text-left text-muted-foreground border-b border-border">
@@ -179,23 +116,20 @@ export default function GuidanceFamily({ initialTicker }: { initialTicker?: stri
                   ))}
                 </tr></thead>
                 <tbody>
-                  {walkRows.map((w) => {
-                    const initialDate = loaded.dates[w.initial.idx] ?? null;
-                    const street = initialDate ? loaded.streetAfter(initialDate) : null;
+                  {years.map(({ w, fy, street, initialAt, latestAt, actualVsStreet }) => {
                     const range = (p: typeof w.initial) => (p.low != null && p.high != null ? `${fmt(p.low)} – ${fmt(p.high)} (mid ${fmt(p.mid)})` : fmt(p.mid));
-                    const rowLabel = (p: typeof w.initial) => loaded.rows.find((r) => r.date === loaded.dates[p.idx])?.label ?? "";
                     return (
-                      <tr key={w.fyEnd} className="border-b border-border/40" data-testid={`guidance-fy-${fyLabel(w.fyEnd)}`}>
-                        <td className="py-1 pr-2 font-semibold">{fyLabel(w.fyEnd)}</td>
-                        <td className="py-1 pr-2">{range(w.initial)} <span className="text-muted-foreground">@ {rowLabel(w.initial)}{w.initialIsTrue ? "" : " (first in-data print)"}</span></td>
-                        <td className="py-1 pr-2">{w.prints.length > 1 ? <>{range(w.latest)} <span className="text-muted-foreground">@ {rowLabel(w.latest)}</span></> : <span className="text-muted-foreground">—</span>}</td>
-                        <td className={`py-1 pr-2 ${signCls(w.midVsInitial)}`} data-testid={`guidance-fy-${fyLabel(w.fyEnd)}-midvsinitial`}>{pctText(w.midVsInitial)}</td>
+                      <tr key={w.fyEnd} className="border-b border-border/40" data-testid={`guidance-fy-${fy}`}>
+                        <td className="py-1 pr-2 font-semibold">{fy}</td>
+                        <td className="py-1 pr-2">{range(w.initial)} <span className="text-muted-foreground">@ {initialAt}{w.initialIsTrue ? "" : " (first in-data print)"}</span></td>
+                        <td className="py-1 pr-2">{w.prints.length > 1 ? <>{range(w.latest)} <span className="text-muted-foreground">@ {latestAt}</span></> : <span className="text-muted-foreground">—</span>}</td>
+                        <td className={`py-1 pr-2 ${signCls(w.midVsInitial)}`} data-testid={`guidance-fy-${fy}-midvsinitial`}>{pctText(w.midVsInitial)}</td>
                         <td className="py-1 pr-2"><span className="text-green-400">{w.raises}</span> / <span className="text-red-400">{w.cuts}</span></td>
                         <td className="py-1 pr-2">{fmt(street)}</td>
-                        <td className="py-1 pr-2 font-semibold" data-testid={`guidance-fy-${fyLabel(w.fyEnd)}-actual`}>{w.actual ? fmt(w.actual.value) : <span className="text-muted-foreground">pending</span>}</td>
-                        <td className={`py-1 pr-2 font-semibold ${signCls(w.actualVsInitial)}`} data-testid={`guidance-fy-${fyLabel(w.fyEnd)}-vsinitial`} title={w.initialIsTrue ? undefined : "vs the first print on file, not the year's issuance (the prior Q4 print is not in the sheet) — not part of the 'actual vs initial guidance' metric"}>{pctText(w.actualVsInitial)}{w.initialIsTrue || w.actualVsInitial == null ? "" : " †"}</td>
+                        <td className="py-1 pr-2 font-semibold" data-testid={`guidance-fy-${fy}-actual`}>{w.actual ? fmt(w.actual.value) : <span className="text-muted-foreground">pending</span>}</td>
+                        <td className={`py-1 pr-2 font-semibold ${signCls(w.actualVsInitial)}`} data-testid={`guidance-fy-${fy}-vsinitial`} title={w.initialIsTrue ? undefined : "vs the first print on file, not the year's issuance (the prior Q4 print is not in the sheet) — not part of the 'actual vs initial guidance' metric"}>{pctText(w.actualVsInitial)}{w.initialIsTrue || w.actualVsInitial == null ? "" : " †"}</td>
                         <td className={`py-1 pr-2 ${signCls(w.actualVsLatest)}`}>{pctText(w.actualVsLatest)}</td>
-                        <td className={`py-1 pr-2 ${signCls(w.actual && street ? w.actual.value / Math.abs(street) - 1 : null)}`}>{w.actual && street ? pctText(w.actual.value / Math.abs(street) - 1) : "—"}</td>
+                        <td className={`py-1 pr-2 ${signCls(actualVsStreet)}`}>{actualVsStreet != null ? pctText(actualVsStreet) : "—"}</td>
                       </tr>
                     );
                   })}

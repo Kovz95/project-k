@@ -385,6 +385,15 @@ the two; Similar Setups and the Setups Screener, one search on two pages, in one
    the per-name path without the batch route), 830 row sets (five lookbacks, both basket switches), 132,800 tables and
    219,120 searches: the same each time (three loads answered in another order, every value the same; the screen reads
    them in the legs' order). Not in it: the column header filters and sorts, the detail charts, the CSV.
+21. **Event Lab's Guidance walk** (run `guidance_walk`, built 2026-12-26). One company's guidance for one metric family
+   print by print from the uploaded fundamentals (the low–high band and midpoint, the Street's FY1 at each print, the
+   fiscal-year actual), and the per-year table: initial guide → latest, raises and cuts, latest mid vs initial, the
+   Street at issuance, and the actual against the initial, the latest and the Street. With no company it opens as the
+   page does, on the first one, and lists every company covered with its families. The page's families moved into the
+   pure `lib/guidanceDefaults.ts`; its load, pickers and per-year table into `client/src/lib/guidanceWalkRun.ts`, as
+   they stood. Run against the old code on 400 random sheets (866 companies, 1,666 walks, 15,260 prints, 6,264 years,
+   2,730 of them starting mid-year and 4,330 not yet reported, and the Street on 114,364 days): the same each time.
+   Not in it: the chart itself. The Fundamental Drivers regression is still to build.
 
 ### C. Read what is still unread
 
@@ -442,7 +451,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 237: 115 covered, 53 partly, 55 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 238: 116 covered, 53 partly, 55 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
 | Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
 | Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
@@ -598,7 +607,8 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Event Lab › Earnings calendar** `/earnings-calendar` | Who reports when | ✅ `earnings_calendar` |
 | **Event Lab › Earnings reaction, Guidance walk, Fundamental drivers** `/earnings-reaction` `/guidance-walk` `/fundamental-drivers` | Past reports, surprises and the moves around them | ✅ `earnings_history`, `event_returns` |
 |  | Reported and estimated fundamentals, with revisions | ✅ `fundamentals`, `estimate_revisions`, `dividends` |
-|  | Guidance walk and the drivers regression as the page lays them out | ☐ B6 |
+|  | Guidance walk as the page lays it out: print by print, and each fiscal year's table | ✅ `run_page`, `page_runs`, `fundamentals` |
+|  | The drivers regression as the page lays it out | ☐ B6 |
 |  | Its nightly screen (`earnings-reaction`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 |  | Its nightly screen (`fundamentals-print`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 | **Event Lab › Price action and Sigma move** `/price-action` `/sigma-move` | What followed each time a set of conditions fired, for a name, a pair, a group or a set of pairs | ✅ `run_page`, `page_runs`, `condition_history`, `cohort_backtest` |

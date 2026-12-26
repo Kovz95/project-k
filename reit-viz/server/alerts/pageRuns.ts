@@ -2230,6 +2230,65 @@ const ratesForward: ResearchRun = async (spec) => {
   };
 };
 
+// ── Event Lab › Guidance walk (/guidance-walk): the page's own code (lib/guidanceWalkRun; the walk shared/guidanceWalk).
+// One company's guidance for one metric family print by print (the low–high band and midpoint), the Street's FY1 at
+// those prints and the fiscal-year actual, and the per-year table: initial guide → latest, raises and cuts, actual vs
+// initial, latest and the Street at issuance. From the uploaded fundamentals, through the concept map.
+const guidanceWalk: ResearchRun = async (spec) => {
+  const [GW, GD, MC, DS] = await Promise.all([
+    import("@/lib/guidanceWalkRun"), import("@/lib/guidanceDefaults"), import("@/lib/metricCatalog"), import("@/lib/dataService"),
+  ]);
+  const [catalog, tickers] = await Promise.all([MC.loadMetricCatalog(), DS.getTickers()]);
+  const companies = GW.guidedCompanies(catalog, tickers as import("@/lib/dataService").TickerMeta[]);
+  const fam = spec.family == null ? null : String(spec.family);
+  if (fam != null && !GD.FAMILIES.some((f) => f.key === fam)) throw new Error(`family is ${GD.FAMILIES.map((f) => f.key).join(", ")}`);
+  const pct = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : +(v * 100).toFixed(2));
+  if (!companies.length) {
+    return { companies: [], note: "No uploaded fundamentals carry guidance rows yet (Data Management › Fundamentals, mapped under Guidance in the concept editor)." };
+  }
+  // As the page opens: the first company A→Z, its first guided family.
+  const ticker = spec.ticker == null ? companies[0].ticker : upper(spec.ticker);
+  const company = companies.find((c) => c.ticker === ticker);
+  if (!company) throw new Error(`${ticker}'s fundamentals map no guidance rows: ${companies.length} names' do (run with no ticker for the list)`);
+  const families = GW.guidedFamilies(ticker);
+  const family = fam == null ? families[0] : families.find((f) => f.key === fam);
+  if (!family) throw new Error(`${ticker} is guided on ${families.map((f) => f.key).join(", ")}, not ${fam}`);
+  const loaded = await GW.loadWalk(ticker, family);
+  const list = spec.ticker == null ? { companies: companies.map((c) => ({ ticker: c.ticker, name: c.name, families: GW.guidedFamilies(c.ticker).map((f) => f.key) })) } : {};
+  if (!loaded || !loaded.rows.length) {
+    return { company, family: family.key, families: families.map((f) => f.key), prints: [], years: [], ...list, note: `No guidance prints for ${ticker} on this metric.` };
+  }
+  const counts = GW.walkCounts(loaded);
+  const band = (p: import("@shared/guidanceWalk").GuidancePrint, at: string) => ({ low: six(p.low), high: six(p.high), mid: six(p.mid), at });
+  return {
+    as_of: loaded.rows.at(-1)?.date ?? null,
+    company, family: family.key, label: family.label, street: family.fy1, series: loaded.valueMetric,
+    families: families.map((f) => f.key), fye_month: loaded.fyeMonth,
+    guidance_prints: counts.prints, years_with_actual: counts.yearsWithActual,
+    ...(spec.prints === false ? {} : {
+      prints: loaded.rows.map((r) => ({
+        date: r.date, quarter: r.label, low: six(r.low), high: six(r.high), mid: six(r.mid), street: six(r.street), actual: six(r.actual),
+        ...(r.actualLabel ? { actual_for: r.actualLabel } : {}),
+      })),
+    }),
+    years: GW.walkYears(loaded).map(({ w, fy, street, initialAt, latestAt, actualVsStreet }) => ({
+      fy,
+      initial: { ...band(w.initial, initialAt), ...(w.initialIsTrue ? {} : { first_on_file: true }) },
+      latest: w.prints.length > 1 ? band(w.latest, latestAt) : null,
+      mid_vs_initial_pct: pct(w.midVsInitial), raises: w.raises, cuts: w.cuts,
+      street_at_issuance: six(street),
+      actual: w.actual ? six(w.actual.value) : null, ...(w.actual ? {} : { pending: true }),
+      actual_vs_initial_pct: pct(w.actualVsInitial), actual_vs_latest_pct: pct(w.actualVsLatest), actual_vs_street_pct: pct(actualVsStreet),
+    })),
+    ...list,
+    note: [
+      "A year's initial guide is the print issued with the prior fourth quarter; later prints are its updates.",
+      "first_on_file: the sheet starts mid-year, so the initial is only the first print on file, and its actual vs initial is not part of the metric.",
+      "The Street is the workbook's FY1 consensus about 30 calendar days after the initial guide. What guidance did, not a forecast.",
+    ].join(" "),
+  };
+};
+
 // ── Pair Rank › Ratios (/pair-rank's Ratios tab, /pair-ratios): the tab's own code (lib/pairRatiosRun; the screen
 // lib/pairRatios). Every pair of the legs on one metric: the ratio now, its z against its own lookback, its mean and
 // spread, and its 30- and 90-day changes, with the tab's filters, sort and search. Legs: a saved list or auto basket,
@@ -2566,4 +2625,5 @@ export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-macro-regime": macroRegime,
   "research-signal-rank": signalRank,
   "research-pair-ratios": pairRatios,
+  "research-guidance-walk": guidanceWalk,
 };
