@@ -38,6 +38,15 @@ export interface ScreenPage {
   key: string;
   /** The nightly screen that runs it (server/alerts/adapters.ts ADAPTERS). */
   kind: string;
+  /** The page's address, its name on a saved screen ("<title> · <configuration>"), and the kind of its presets
+   *  (lib/alerts alertPresetKey): what the page's "Alert me" saves a screen with. */
+  route: string; title: string; preset: string;
+  /** The page's own state a saved screen reopens with, beside the names and the bars (scopePreset): the keys the
+   *  page's restore reads. */
+  reopen?(s: Row): Row;
+  /** Where the page's restore differs on the names and the bars: its own key for "the names one by one", and
+   *  whether it keeps the price input in its state (Oscillators keeps an input only when it is a metric). */
+  scope?: { basketModeKey?: string; input?: false };
   /** What one configuration is and when a name counts as firing it. */
   what: string;
   /** The page's own defaults for what every screen is asked. */
@@ -95,6 +104,7 @@ const HARSI_READS: Record<string, string[]> = {
 export const SCREENS: ScreenPage[] = [
   {
     key: "rsi", kind: "rsi-regime-signal",
+    route: "/rsi-regime", title: "RSI Regime", preset: "rsi-regime",
     what: "One RSI configuration (a period, an oversold and an overbought level) and one `signal`: a zone the RSI enters (oversold, neutral_low, neutral, neutral_high, overbought: neutral is within five points of the two levels' midpoint) or a crossing of a level (enter_oversold, exit_oversold, enter_overbought, exit_overbought). A name fires when that signal's last occurrence is recent enough. The overbought zone and both overbought crossings are read as sells, the rest as buys.",
     defaults: { frequency: RSI_REGIME_DEFAULTS.frequency, datePreset: RSI_REGIME_DEFAULTS.datePreset, firingBars: RSI_SCREEN_DEFAULTS.firingBars },
     settings: z.object({
@@ -129,6 +139,9 @@ export const SCREENS: ScreenPage[] = [
   },
   {
     key: "oscillators", kind: "oscillators-signal",
+    route: "/oscillators", title: "Oscillators", preset: "osc",
+    scope: { basketModeKey: "basketRunMode", input: false },
+    reopen: (s) => ({ subMode: s.family, ...(s.family === "stoch" ? { stochSignalMode: s.stoch_signals, ...(s.close_only ? { stochCloseOnly: true } : {}) } : {}) }),
     what: "One configuration of the slow Stochastic (`family: stoch`: a period, the %K and %D smoothings, an oversold and an overbought level) or of the Elliott Wave Oscillator (`family: ewo`: a fast and a slow length and a threshold in percent). The Stochastic's signal is `stoch_signals`: %K crossing up out of oversold (a buy) or down out of overbought (a sell), or %K crossing %D while both sit in the zone. A name fires when the configuration's last signal, either side, is recent enough; `side` keeps one.",
     defaults: { frequency: OSCILLATORS_DEFAULTS.frequency, datePreset: OSCILLATORS_DEFAULTS.datePreset, firingBars: OSC_SCREEN_DEFAULTS.firingBars },
     settings: z.object({
@@ -174,6 +187,8 @@ export const SCREENS: ScreenPage[] = [
   },
   {
     key: "slowstoch", kind: "slow-stoch-signal",
+    route: "/slow-stoch-optimizer", title: "Slow Stoch", preset: "slowstoch",
+    reopen: (s) => ({ signalKind: s.signal, minHold: s.min_hold_bars, ...(s.close_only ? { stochCloseOnly: true } : {}) }),
     what: `One Slow Stochastic configuration (a %K length, the %K and %D smoothings, an overbought and an oversold level) and one \`signal\`: ${SLOW_STOCH_SIGNAL_KINDS.map((k) => `${k} (${SLOW_STOCH_KIND_LABELS[k]})`).join(", ")}. A K-D cross reads no levels, and a K threshold cross no %D smoothing. A name fires when the configuration's last signal, either side, is recent enough; \`side\` keeps one.`,
     defaults: { frequency: SLOW_STOCH_DEFAULTS.frequency, datePreset: SLOW_STOCH_DEFAULTS.datePreset, firingBars: SLOW_STOCH_SCREEN_DEFAULTS.firingBars },
     settings: z.object({
@@ -215,6 +230,8 @@ export const SCREENS: ScreenPage[] = [
   },
   {
     key: "roc", kind: "roc-signal",
+    route: "/roc-optimizer", title: "ROC", preset: "roc",
+    reopen: (s) => ({ signalType: s.signal, minHold: s.min_hold_bars }),
     what: "One rate-of-change configuration: a `signal` type and what it reads. zero_cross: the ROC over `roc_period` bars crossing 0 (up is the long side). threshold_cross: crossing up through +`threshold_pct` (long) or down through −`threshold_pct` (short). threshold_reversion: coming back inside a level it was beyond. fast_slow_cross: the ROC over `roc_period` crossing the ROC over `slow_period`. slope_curvature: the ROC's change over `slope_lookback` bars, or the change of that, turning up or down. A name fires when the configuration's last signal, either side, is recent enough; `side` keeps one.",
     defaults: { frequency: ROC_DEFAULTS.frequency, datePreset: ROC_DEFAULTS.datePreset, firingBars: ROC_SCREEN_DEFAULTS.firingBars },
     settings: z.object({
@@ -265,6 +282,7 @@ export const SCREENS: ScreenPage[] = [
   },
   {
     key: "tva", kind: "tva-signal",
+    route: "/tva-optimizer", title: "TVA", preset: "tva",
     what: `One Trend / Volume / Amplitude configuration (a length, a smoothing, a multiplier) and one \`signal\`: ${TVA_SIGNAL_TYPES.map((t) => `${t.key} (${t.label})`).join(", ")}. regime: the oscillator crossing 0, up is the long side. threshold_cross: bull pressure crossing up through \`threshold\` × the envelope is long, bear pressure doing so is short. divergence: bull pressure crossing bear pressure. A name fires when the configuration's last signal, either side, is recent enough; \`side\` keeps one. The page keeps only names its sweep of that signal type gives a result for, so a name with too little history or too few signals isn't listed.`,
     defaults: { frequency: TVA_DEFAULTS.frequency, datePreset: TVA_DEFAULTS.datePreset, firingBars: TVA_SCREEN_DEFAULTS.firingBars },
     frequencies: TVA_FREQS,
@@ -301,6 +319,8 @@ export const SCREENS: ScreenPage[] = [
   },
   {
     key: "harsi", kind: "harsi-signal",
+    route: "/harsi-optimizer", title: "HARSI", preset: "harsi",
+    reopen: (s) => ({ signalKind: s.signal }),
     what: "One Heikin-Ashi RSI configuration and one `signal`. The RSI is centred on 0 (−50 to 50), so the levels are around ±20. rsi_threshold: the RSI coming back up through `oversold` is the long side, back down through `overbought` the short side. stoch_kd_cross: the Stochastic of it, %K crossing up through %D with both under `oversold` (long), or down with both over `overbought` (short). ha_flip: the Heikin-Ashi candle changing colour and holding it for `confirmation` bars. composite: the RSI at or under `oversold` while %K was under %D within `lookback` bars is long, at or over `overbought` while %K was over %D is short, once a change of state. A name fires when the configuration's last signal, either side, is recent enough; `side` keeps one.",
     defaults: { frequency: HARSI_DEFAULTS.frequency, datePreset: HARSI_DEFAULTS.datePreset, firingBars: HARSI_SCREEN_DEFAULTS.firingBars },
     settings: z.object({
@@ -355,31 +375,28 @@ export const screenEveryRun = (p: ScreenPage) => ({
   frequencies: p.frequencies ?? FREQUENCIES, periods: PERIODS, fired_choices: ["recent", "latest_bar"],
 });
 
-export function researchScreenTool(k: Kit): void {
-  const { tool, upper, workbook, READ_ONLY } = k;
+/** What research_screen and save_research_screen both take. */
+interface ScreenArgs {
+  page: string; tickers?: string[]; list?: string; frequency?: string; period?: string; settings?: Record<string, string | number | boolean>;
+  fired: "recent" | "latest_bar"; within_bars?: number;
+}
+
+/** The names and the bars a saved screen reopens its page on, in the keys the page's restore reads: a list picked
+ *  on the page, run name by name, on the price itself. */
+export const scopePreset = (p: ScreenPage, names: string[], frequency: string): Row => ({
+  mode: "basket", basketTickers: names, [p.scope?.basketModeKey ?? "basketMode"]: "stocks", frequency,
+  ...(p.scope?.input === false ? {} : { inputSelection: defaultInputSelection }),
+});
+
+/** What the screen and the save share: one reading of what was asked, and the try. */
+function screenKit(k: Kit) {
+  const { upper, workbook } = k;
   const { tryRun } = tryKit(k);
   const byKey = new Map(SCREENS.map((p) => [p.key, p]));
 
-  tool("research_screen", {
-    title: "Research: screen",
-    description: [
-      "Which of the names given are firing one configuration of a Research page now: the page's own Screen (\"Screen this config\"), run by the page's code as its nightly screen runs it. Nothing is saved, recorded or posted.",
-      "`page` and `settings` name the configuration; research_pages lists each page's settings, and anything left out is the page's own default. research_optimize says which configuration was best on a name's past; this says who is firing one today.",
-      "`fired: recent` (the default) keeps the names whose signal fired within `within_bars` bars (the page's own count unless given); `latest_bar` only those firing on the newest bar. The answer lists the names that fired, each with its side, the bar it fired on and how long ago; a name that isn't listed did not fire or has too little history.",
-      "Up to 300 names a call (`tickers`, or a saved `list`). If it answers `running`, call again with the same arguments.",
-    ].join(" "),
-    inputSchema: {
-      page: z.enum(SCREEN_KEYS), tickers: z.array(z.string()).max(3000).optional(), list: z.string().max(120).optional(),
-      frequency: z.enum(FREQUENCIES).optional(), period: z.enum(PERIODS).optional(),
-      settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
-      fired: z.enum(["recent", "latest_bar"]).default("recent"), within_bars: z.number().int().min(0).max(252).optional(),
-      fresh: z.boolean().default(false), side: z.enum(["long", "short"]).optional(), limit: z.number().int().min(1).max(1000).default(200),
-    },
-    annotations: { ...READ_ONLY, title: "Research: screen" },
-  }, (async (a: {
-    page: string; tickers?: string[]; list?: string; frequency?: string; period?: string; settings?: Record<string, string | number | boolean>;
-    fired: "recent" | "latest_bar"; within_bars?: number; fresh: boolean; side?: "long" | "short"; limit: number;
-  }, ctx: Ctx) => {
+  /** What a call asks for, read once for the screen and for the save: the page, its settings, the bars and the
+   *  window, and the names as the page's run list. */
+  const readAsk = async (a: ScreenArgs, ctx: Ctx) => {
     const p = byKey.get(a.page);
     if (!p) throw new Error(`no Screen run for "${a.page}": one of ${SCREEN_KEYS.join(", ")}`);
     if (!!a.list === !!a.tickers?.length) throw new Error("give tickers or a saved list, one of the two");
@@ -402,13 +419,45 @@ export function researchScreenTool(k: Kit): void {
     const book = new Map((await workbook(k.api)).map((n) => [upper(n.ticker), n]));
     // The page's run list: a workbook name with its classification where the run reads it, any other by its symbol.
     const metas: Meta[] = names.map((t) => (p.classified ? (book.get(t) as Meta | undefined) ?? { ticker: t, name: t } : { ticker: t, name: book.get(t)?.name ?? t }));
-    const t = await tryRun(p.kind, p.spec(c, s, metas), a.fresh, ctx);
+    return { p, s, c, names, metas };
+  };
+  /** The answer's `asked`, its configuration and what to know of it. */
+  const headOf = (p: ScreenPage, s: Row, c: ScreenAsk, names: string[], fired: "recent" | "latest_bar") => {
     const asked = {
       page: p.key, names: names.length, frequency: c.frequency, period: c.period, ...p.asked(s),
-      fired: a.fired, ...(a.fired === "recent" ? { within_bars: c.firingBars } : {}),
+      fired, ...(fired === "recent" ? { within_bars: c.firingBars } : {}),
     };
     const caution = p.caution?.(s);
-    const head = { asked, configuration: p.label(s), ...(caution ? { caution } : {}) };
+    return { asked, configuration: p.label(s), ...(caution ? { caution } : {}) };
+  };
+
+  return { readAsk, headOf, tryRun };
+}
+
+export function researchScreenTool(k: Kit): void {
+  const { tool, READ_ONLY } = k;
+  const { readAsk, headOf, tryRun } = screenKit(k);
+
+  tool("research_screen", {
+    title: "Research: screen",
+    description: [
+      "Which of the names given are firing one configuration of a Research page now: the page's own Screen (\"Screen this config\"), run by the page's code as its nightly screen runs it. Nothing is saved, recorded or posted.",
+      "`page` and `settings` name the configuration; research_pages lists each page's settings, and anything left out is the page's own default. research_optimize says which configuration was best on a name's past; this says who is firing one today.",
+      "`fired: recent` (the default) keeps the names whose signal fired within `within_bars` bars (the page's own count unless given); `latest_bar` only those firing on the newest bar. The answer lists the names that fired, each with its side, the bar it fired on and how long ago; a name that isn't listed did not fire or has too little history.",
+      "Up to 300 names a call (`tickers`, or a saved `list`). If it answers `running`, call again with the same arguments.",
+    ].join(" "),
+    inputSchema: {
+      page: z.enum(SCREEN_KEYS), tickers: z.array(z.string()).max(3000).optional(), list: z.string().max(120).optional(),
+      frequency: z.enum(FREQUENCIES).optional(), period: z.enum(PERIODS).optional(),
+      settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+      fired: z.enum(["recent", "latest_bar"]).default("recent"), within_bars: z.number().int().min(0).max(252).optional(),
+      fresh: z.boolean().default(false), side: z.enum(["long", "short"]).optional(), limit: z.number().int().min(1).max(1000).default(200),
+    },
+    annotations: { ...READ_ONLY, title: "Research: screen" },
+  }, (async (a: ScreenArgs & { fresh: boolean; side?: "long" | "short"; limit: number }, ctx: Ctx) => {
+    const { p, s, c, names, metas } = await readAsk(a, ctx);
+    const t = await tryRun(p.kind, p.spec(c, s, metas), a.fresh, ctx);
+    const head = headOf(p, s, c, names, a.fired);
     if (t.status === "running") return { ...head, running: true, seconds_so_far: Math.round(t.ms / 1000), note: "still running, and it carries on: call research_screen again with the same arguments to read it (or start_job, which waits)" };
     const all = (t.hits ?? []) as Row[];
     const kept = all.filter((h) => !a.side || h.direction === (a.side === "long" ? 1 : -1));
@@ -420,4 +469,57 @@ export function researchScreenTool(k: Kit): void {
       saved: "nothing: no nightly screen was made, and the Inbox is as it was",
     };
   }));
+
+}
+
+/** A3: the same screen, saved to run every night (the page's "Alert me"). It changes something, so it is
+ *  registered only for a connection allowed to (tools.ts, with the other `writes` tools). */
+export function researchScreenSaveTool(k: Kit): void {
+  const { tool } = k;
+  const { readAsk, headOf, tryRun } = screenKit(k);
+  const CHANGES = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
+  const same = (x: unknown, y: string) => String(x ?? "").trim().toLowerCase() === y.trim().toLowerCase();
+
+  tool("save_research_screen", {
+    title: "Research: save a screen to run nightly",
+    description: [
+      "Save one configuration of a Research page as a nightly screen, as the page's own \"Alert me\" does after \"Screen this config\": the site then runs it every night after the close on the names given and posts the ones firing to the Inbox, never to Discord.",
+      "It takes what research_screen takes (`page`, `settings`, `tickers` or a saved `list` as its names are today, `frequency`, `period`, `fired` and `within_bars`), and runs that screen once first: nothing is saved unless it runs. Read the screen with research_screen before saving it.",
+      "By default it posts only names that newly fire (its first run only notes who fires already); `every_run` posts every firing name every night. `name` is the screen's name on Nightly Screens (the page's own, \"<page> · <configuration>\", unless given).",
+      "It shows on Nightly Screens, where it can be switched off (set_nightly_scan) or deleted (delete_nightly_scan); its Inbox cards reopen the page on these names and bars. Up to 300 names.",
+    ].join(" "),
+    inputSchema: {
+      page: z.enum(SCREEN_KEYS), tickers: z.array(z.string()).max(3000).optional(), list: z.string().max(120).optional(),
+      frequency: z.enum(FREQUENCIES).optional(), period: z.enum(PERIODS).optional(),
+      settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+      fired: z.enum(["recent", "latest_bar"]).default("recent"), within_bars: z.number().int().min(0).max(252).optional(),
+      name: z.string().min(1).max(120).optional(), every_run: z.boolean().default(false),
+    },
+    annotations: { ...CHANGES, title: "Research: save a screen to run nightly" },
+  }, (async (a: ScreenArgs & { name?: string; every_run: boolean }, ctx: Ctx) => {
+    const { p, s, c, names, metas } = await readAsk(a, ctx);
+    const head = headOf(p, s, c, names, a.fired);
+    // The page's own name for it (its "Alert me" defaultName), unless one was given.
+    const name = (a.name?.trim() || `${p.title} · ${head.configuration}`).slice(0, 120);
+    const existing: Row[] = k.need(await k.api.get("/api/alerts"), "the nightly screens")?.alerts ?? [];
+    const twin = existing.find((x) => x.screenId === p.kind && same(x.name, name));
+    if (twin) return { saved: false, already_there: { id: twin.id, name: twin.name, on: !!twin.enabled }, note: "a nightly screen of this page has this name: give another `name`, or delete that one first" };
+    // The page offers "Alert me" only on a screen that has run: so here. A screen that can't run is never saved.
+    const spec = p.spec(c, s, metas);
+    const t = await tryRun(p.kind, spec, false, ctx);
+    if (t.status === "running") return { ...head, saved: false, running: true, seconds_so_far: Math.round(t.ms / 1000), note: "the screen is still on its first run, and nothing is saved until it has run: call save_research_screen again with the same arguments" };
+    const firing = ((t.hits ?? []) as Row[]).length;
+    // What the page's "Alert me" posts (components/AlertMeButton): the nightly kind, the page to reopen, the spec
+    // the nightly run repeats, and the page's state to reopen it with.
+    const made = k.need(await k.api.post("/api/alerts", {
+      name, screenId: p.kind, route: p.route, presetKey: `optimizer:${p.preset}`,
+      config: { ...scopePreset(p, names, c.frequency), ...p.reopen?.(s) }, spec, mode: a.every_run ? "every" : "new",
+    }), "saving the nightly screen")?.alert as { id: number; name: string } | undefined;
+    if (!made) throw new Error("the site didn't answer with the saved screen");
+    return {
+      saved: true, id: made.id, name: made.name, ...head, firing_now: firing,
+      runs: a.every_run ? "every night after the close, posting every name that fires" : "every night after the close; the first run only notes who fires already, then it posts the names that newly fire",
+      reopens: `its Inbox cards and its row on Nightly Screens open ${p.route} on these ${names.length} names and ${c.frequency} bars; the configuration is in its name`,
+    };
+  }), true);
 }

@@ -140,6 +140,7 @@ With `viz:write`:
 | `pause_alerts` | `alert-actions.getAlert`, `setAlertsPaused` | pauses or resumes alerts by id: kept, not checked |
 | `delete_alerts` | `alert-actions.getAlert`, `bulkDeleteAlerts` | deletes alerts by id (50 a call) and names what it deleted |
 | `save_nightly_scan` | `/api/alerts` (POST), `alert-scan-actions.scanTickers` | the Scanner's nightly scan alert over a list of names or pairs |
+| `save_research_screen` | `POST /api/alerts/try` (the screen runs once first), `/api/alerts` (GET, POST) | one configuration of a Research page saved as its nightly screen, as the page's "Alert me" saves it (RSI Regime, Oscillators, Slow Stochastic, ROC, TVA, HARSI) |
 | `set_nightly_scan` | `/api/alerts/:id/update` | a Nightly Screen off or on (the site's pause), or renamed |
 | `delete_nightly_scan` | `/api/alerts/:id/delete` | deletes a Nightly Screen with its history |
 | `edit_list` | `/api/prefs/reit-viz:book`, `/api/baskets`, `portfolio-actions.addStocksToPortfolio` / `removeStocksFromPortfolio` | adds or removes names in the Book or a saved list (or a portfolio not imported yet) |
@@ -428,8 +429,23 @@ With `viz:write`:
         as long, the bounce back inside −threshold as short. Which names fire is the same.
       - TVA's "Bull / Bear Divergence" can't fire: bull pressure is the smoothed oscillator plus the multiplier ×
         its deviation, bear pressure the same minus it, so they don't cross. Its sweep finds no signals.
-  - Saving a screen as a nightly one (A3) is next: it needs the page's preset capture as well, so that opening the
-    saved screen from Nightly Screens restores the page.
+  - **`save_research_screen`** (A3, 2026-12-26) saves that screen to run every night: what the page's "Alert me"
+    posts after "Screen this config" (`components/AlertMeButton`).
+    - It reads what was asked exactly as `research_screen` does (one function, `readAsk`), so the saved spec is the
+      one the screen runs.
+    - The page offers "Alert me" only on a screen that has run, so the tool runs it once first (a try): a screen
+      that fails, or is still running, is not saved.
+    - It posts the page's nightly kind, its address, its preset key (`optimizer:<kind>`), the spec, and the page's
+      state to reopen with (`config`): a list of these names run one by one, the bars, and the signal the page's
+      own restore takes (`scopePreset`, a page's `reopen`). Oscillators names the list mode `basketRunMode` and
+      keeps an input in its state only when it is a metric; the registry says so (`scope`).
+    - The name is the page's own ("<page> · <configuration>") unless given. A screen of the same page and name is
+      not saved twice.
+    - A write: behind `viz:write` (the consent page's "save, switch off and delete nightly screens"), never as a
+      job. `set_nightly_scan` and `delete_nightly_scan` switch it off or delete it by its id.
+    - The test holds each page's kind, address, preset key and name to the page's own "Alert me", and each key of
+      `config` to a line of the page's restore.
+    - Not checked: the reopened page in a browser.
   - `horizon_bars` is in bars of the series searched: on weekly bars 21 is 21 weeks, as the page's own hint says.
   - A name with no prices or too little history carries the page's own message (`skipped`).
   - Well under a second a name. `research-run` counts the baseline again from the name's closes.
