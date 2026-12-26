@@ -19,9 +19,9 @@ keeps its state there.
   fundamentals, macro, the Book and the lists, the alert section, the data's health (`mcp-tools-sweep-plan.md` §2).
 - **Save** what has a route: alerts, nightly scans, lists, Daily Ranks lists, tags, classifications, chart notes,
   Book snapshots, Scanner templates, ranking templates, the Setups log (§3 there), and a chart built to open.
-- **Run** a page's own computation where it lives in the browser: fourteen Research pages so far, their Optimize
+- **Run** a page's own computation where it lives in the browser: fifteen Research pages so far, their Optimize
   mode (`research_optimize` on MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI,
-  Z-Score, Momentum, Combo, MA Slope, Range and Pair Optimizer; `research_pages` lists the pages and each one's settings), the pages outside Research the
+  Z-Score, Momentum, Combo, MA Slope, Range, Pair Optimizer and the Fractal Trendline backtest; `research_pages` lists the pages and each one's settings), the pages outside Research the
   same way (`run_page` on Pair Rank and its validation, Correlation's three tabs and Analogs; `page_runs` lists the
   runs and each one's settings), and one Nightly Screen now (`run_screen`).
 
@@ -138,7 +138,8 @@ of job (a move first), not the MA Cross kind.
 | MA Slope | `maSlopeSweep` | Done: its deep dive. The sweep and the loader were modules already; the grid rule moved (`deepDiveGrid`). |
 | Range | `rangeEngine`, `rangeSearch` | Done: its Single mode. The single run was inline in the page: moved (`rangeSingleRun`). Pool and Basket are B5. |
 | Pair Optimizer | `pairOptEngine`, `pairSweep` | Done: its scan inside groups and its one pair. The pair analysis and the scan's pair list were inline in the page: moved (`runPairAnalysis`, `scanPairsOf`). A saved list as a leg and the band measure are B5. |
-| Fractal Trendline backtest, PCA | `autoTrendlineEngine`; the PCA worker (partial Optimize on both) | Not read yet. |
+| Fractal Trendline backtest | `autoTrendlineEngine` | Done: names on their own price. The scan of one name was a module already (`atlScanItem`); the length-list rule moved (`parseNList`). Pairs, saved lists as one series and a metric as the input are B5. |
+| PCA | the PCA worker (partial Optimize) | Not read yet. |
 
 What each page's run still keeps in its component (the per-name load, the payload) is read before it is built;
 where it is inline it moves as the Oscillators sweep did: line for line, and run against the old block before the
@@ -356,7 +357,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 237: 93 covered, 68 partly, 62 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 237: 94 covered, 68 partly, 61 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
 | Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
 | Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
@@ -617,7 +618,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Levels and Trendlines** `/levels` | Evaluate | ☐ B3 |
 |  | Screen | ◐ `run_screen`; the rest: B4 |
 |  | Its nightly screen (`levels-breakouts`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
-| **Fractal Trendline backtest** `/auto-trendline-backtest` | Optimize | ☐ B1 |
+| **Fractal Trendline backtest** `/auto-trendline-backtest` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ☐ B3 |
 |  | Screen | ◐ `run_screen`; the rest: B4 |
 |  | Its nightly screen (`auto-trendline`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |

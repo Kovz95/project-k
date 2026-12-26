@@ -27,6 +27,7 @@ import { COMBO_DEFAULTS } from "../client/src/lib/comboDefaults";
 import { MA_SLOPE_DEFAULTS, MA_SLOPE_DET_DEFAULTS } from "../client/src/lib/maSlopeDefaults";
 import { RANGE_DEFAULTS } from "../client/src/lib/rangeDefaults";
 import { PAIR_OPT_DEFAULTS } from "../client/src/lib/pairOptDefaults";
+import { ATL_DEFAULTS } from "../client/src/lib/autoTrendlineDefaults";
 import { OPTIMIZE } from "../server/mcp/researchTools";
 import { FORWARD_HORIZONS } from "../client/src/lib/forwardReturns";
 import http from "node:http";
@@ -4421,6 +4422,70 @@ test("research_optimize, Pair Optimizer: the page's scan and its one pair, each 
     [{ max_pairs: 500 }, /pairopt's settings: max_pairs: /], [{ band_min: 5 }, /pairopt's settings: no setting "band_min"/],
     [{ pairs: "pair", tickers: ["AAA", "BBB", "GLOB"] }, /pairopt: one pair is two names, A then B, and 3 were given/], [{ pairs: "pair", tickers: ["AAA"] }, /pairopt: one pair is two names, A then B, and 1 was given/],
   ] as const) assert.match((await call({ tickers: ["AAA", "BBB"], ...bad })).error!, why);
+  assert.equal(site.tryPosts.length, before, "nothing reached the worker");
+  site.tryOutcome = { ok: true, ms: 1, hits: [] };
+  await c.close();
+});
+
+test("research_optimize, Fractal Trendline backtest: the page's scan settings, a name's rows by length and kind of cross, and why a name is skipped", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "research_optimize", arguments: optimizeArgs("autotl", args) }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
+  const per = (a: number, b: number) => ({ "1W": a, "2W": a, "1M": b, "2M": a, "3M": a, "6M": a });
+  const line = (over: Record<string, unknown> = {}) => ({ n: 10, kind: "cross_above_upper", direction: "long", count: 64, nUsed: per(64, 63), hitRate: per(0.484375, 0.609375), avgReturn: per(0.00163746, 0.0144283), medReturn: per(-0.000399032, 0.0183933), lastSignalDate: "2025-04-15", barsSinceLast: 443, ...over });
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 700, data: { asked: 2, rows: [
+    { ticker: "AAA", swept: 4, found: 4, horizon: "1M", lines: [line(), line({ kind: "cross_below_lower", direction: "short", count: 49, nUsed: per(49, 49), hitRate: per(0.5, 0.55102), avgReturn: per(0.001, -0.00645892), medReturn: per(0.005, 0.00728066), lastSignalDate: "2026-01-21", barsSinceLast: 242 })] },
+    { ticker: "GLOB", none: true, why: "only 120 bars" },
+  ] } };
+  const got = (await call({ tickers: ["aaa", "GLOB"], top: 2 })).data;
+  const D = ATL_DEFAULTS;
+  const post = site.tryPosts[0] as Post;
+  assert.deepEqual([post.screenId, post.spec.top, post.spec.datePreset, post.spec.primaryHorizon], ["research-auto-trendline", 2, undefined, D.primaryHorizon]);
+  assert.deepEqual(post.spec.settings, { minBars: D.minBars, nValues: [D.n], minSignals: D.minSignals, enabledKinds: ["cross_above_upper", "cross_above_lower", "cross_below_upper", "cross_below_lower"], timeframe: D.timeframe, scopeMode: D.scopeMode });
+  // The settings a run is sent are what the page hands its scan, less the input series, which the worker adds.
+  const fields = /export interface AtlScanSettings \{([\s\S]+?)\n\}/.exec(fs.readFileSync("client/src/lib/autoTrendlineEngine.ts", "utf8"))![1];
+  assert.deepEqual(Object.keys(post.spec.settings).sort(), [...fields.matchAll(/(\w+): /g)].map((m) => m[1]).filter((f) => f !== "inputSelection").sort());
+  const worker = fs.readFileSync("server/alerts/research.ts", "utf8");
+  assert.ok(worker.includes("const st = { ...spec.settings, inputSelection: input.DEFAULT_INPUT_SELECTION };"), "the worker adds the input the page opens on");
+  assert.ok(worker.includes("eng.atlScanItem({ ticker: meta.ticker, name: meta.name }, st, { globalDates: [], baskets: [] })"), "and runs the page's scan of one name");
+  assert.deepEqual(got, {
+    asked: { page: "autotl", names: 2, frequency: "daily", length: 10, min_crosses: 5, min_bars: 252, horizon: "1M", crosses: ["breakout", "bounce", "rejection", "breakdown"] },
+    data_to: "2026-12-24", seconds: 1,
+    rows: [{ ticker: "AAA", configurations_swept: 4, rows_found: 4, best: [
+      { length: 10, cross: "breakout", reads: "long", crosses: 64, horizon: "1M", crosses_with_an_outcome: 63, went_its_way_pct: 60.9, average_return_pct: 1.443, median_return_pct: 1.839, last_cross: "2025-04-15", bars_since: 443 },
+      { length: 10, cross: "breakdown", reads: "short", crosses: 49, horizon: "1M", crosses_with_an_outcome: 49, went_its_way_pct: 55.1, average_return_pct: -0.6459, median_return_pct: 0.7281, last_cross: "2026-01-21", bars_since: 242 },
+    ] }],
+    skipped: [{ ticker: "GLOB", why: "only 120 bars" }],
+    caution: "one length and one kind of cross on a name's own past, the best listed first, picked after the fact: with few crosses a share is an anecdote, and crosses close together share most of their forward window, so they aren't independent",
+  });
+  // A sweep reads the list's lengths by the page's rule; kinds switched off aren't read; the rest is sent as asked.
+  site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 700, data: { asked: 1, rows: [{ ticker: "AAA", swept: 6, found: 5, horizon: "3M", lines: [line({ n: 20 })] }] } };
+  const sw = (await call({ list: "My Office", sweep: true, lengths: "8, 20 8,70", rejection: false, breakdown: false, min_crosses: 12, min_bars: 500, horizon: "3M", frequency: "weekly", top: 1, horizons: true })).data;
+  const p2 = site.tryPosts[0] as Post;
+  assert.deepEqual([p2.spec.settings, p2.spec.primaryHorizon, p2.spec.top], [{ minBars: 500, nValues: [8, 20, 50], minSignals: 12, enabledKinds: ["cross_above_upper", "cross_above_lower"], timeframe: "weekly", scopeMode: D.scopeMode }, "3M", 1]);
+  assert.deepEqual(sw.asked, { page: "autotl", names: 2, frequency: "weekly", lengths: [8, 20, 50], min_crosses: 12, min_bars: 500, horizon: "3M", crosses: ["breakout", "bounce"] });
+  assert.deepEqual([sw.rows[0].best[0].length, sw.rows[0].best[0].horizon, sw.rows[0].best[0].went_its_way_pct, Object.keys(sw.rows[0].best[0].horizons), sw.rows[0].best[0].horizons["1M"]],
+    [20, "3M", 48.4, ["1W", "2W", "1M", "2M", "3M", "6M"], { crosses_with_an_outcome: 63, went_its_way_pct: 60.9, average_return_pct: 1.443, median_return_pct: 1.839 }]);
+  // Every name skipped: the note points at the reasons.
+  site.tryOutcome = { ok: true, ms: 100, data: { asked: 1, rows: [{ ticker: "AAA", none: true, why: "no kind of cross came 400 times or more" }] } };
+  const none = (await call({ tickers: ["AAA"], min_crosses: 400 })).data;
+  assert.deepEqual([none.rows, none.skipped, none.note_on_names], [[], [{ ticker: "AAA", why: "no kind of cross came 400 times or more" }], "nothing to list for any name asked for: `skipped` says why for each"]);
+  // What the page doesn't have isn't taken, and what it can't run is refused before anything runs.
+  const before = site.tryPosts.length;
+  for (const [bad, why] of [
+    [{ period: "5y" }, /autotl takes no period: the page has no date range: it reads every bar a name has/], [{ target_return_pct: 5 }, /autotl takes no target return: a cross is judged by whether the price then went the trade's way/],
+    [{ breakout: false, bounce: false, rejection: false, breakdown: false }, /autotl's settings: no kind of cross is switched on/],
+    [{ length: 1 }, /autotl's settings: length: /], [{ length: 51 }, /autotl's settings: length: /], [{ horizon: "1Y" }, /autotl's settings: horizon: /], [{ min_bars: 10 }, /autotl's settings: min_bars: /],
+    [{ min_crosses: 0 }, /autotl's settings: min_crosses: /], [{ kinds: "breakout" }, /autotl's settings: no setting "kinds"/],
+  ] as const) assert.match((await call({ tickers: ["AAA"], ...bad })).error!, why);
   assert.equal(site.tryPosts.length, before, "nothing reached the worker");
   site.tryOutcome = { ok: true, ms: 1, hits: [] };
   await c.close();

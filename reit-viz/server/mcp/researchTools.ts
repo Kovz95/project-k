@@ -23,6 +23,7 @@ import { MOMENTUM_DEFAULTS, momFreqKey } from "@/lib/momentumDefaults";
 import { COMBO_DEFAULTS, COMBO_DIRECTIONS, COMBO_HORIZONS, COMBO_RANK_BY, comboResample } from "@/lib/comboDefaults";
 import { RANGE_BINS, RANGE_COMBO_SIZES, RANGE_DEFAULTS, RANGE_HORIZONS, rangeFreqMode } from "@/lib/rangeDefaults";
 import { GROUP_BY_OPTIONS, PAIR_OPT_DEFAULTS, PAIR_SIGNALS, PAIR_SPREADS } from "@/lib/pairOptDefaults";
+import { ATL_CROSS_KINDS, ATL_DEFAULTS, ATL_HORIZONS, ATL_N_MAX, ATL_N_MIN, parseNList } from "@/lib/autoTrendlineDefaults";
 import { MA_SLOPE_DEFAULTS, MA_SLOPE_DET_DEFAULTS, MA_SLOPE_HOLDOUT_PCTS, MA_SLOPE_MEASURES, MA_SLOPE_NORMALIZATIONS, MA_SLOPE_THRESHOLD_MODES, MA_SLOPE_TREND_FILTERS, SLOPE_HORIZONS } from "@/lib/maSlopeDefaults";
 import { FORWARD_HORIZONS } from "@/lib/forwardReturns";
 import type { Ctx } from "./tools";
@@ -84,6 +85,9 @@ const listOf = (v: unknown, own: string): string[] => (String(v).trim().toLowerC
 const MIN_HOLD = (dflt: number) => z.number().int().min(0).max(250).default(dflt);
 
 /** The pages a tool runs Optimize on. Exported for the tests, which hold it to the coverage list. */
+/** The Fractal Trendline backtest's cross kinds by the page's own word for each (lib/crossKindLabels). */
+const ATL_KIND_SETTING = { cross_above_upper: "breakout", cross_above_lower: "bounce", cross_below_upper: "rejection", cross_below_lower: "breakdown" } as const;
+
 export const OPTIMIZE: OptimizePage[] = [
   {
     key: "macross", kind: "research-ma-cross",
@@ -652,6 +656,68 @@ export const OPTIMIZE: OptimizePage[] = [
       sides: (r.sides as Row[]).filter((x) => x.signals > 0).map(side),
     }),
   },
+  {
+    key: "autotl", kind: "research-auto-trendline",
+    sweeps: "Fractal trendlines drawn from a name's swing highs and lows (`length` bars each side of a swing), and the four ways the close crosses them: up through the upper line (`breakout`), up through the lower (`bounce`), down through the upper (`rejection`), down through the lower (`breakdown`). The first two are read as longs, the other two as shorts. Each row is one length and one kind: how many crosses there were, and at each horizon the share after which the price was the trade's side of its entry, with the average and median return signed to the trade. `sweep: true` reads each of `lengths` in place of the one `length`. Horizons are daily trading days after the cross bar's close on every frequency. A name's rows come in the page's opening order: the share that went the trade's way at `horizon`, highest first.",
+    defaults: { frequency: ATL_DEFAULTS.timeframe },
+    noPeriod: "the page has no date range: it reads every bar a name has",
+    noTarget: "a cross is judged by whether the price then went the trade's way, not against a target return",
+    caution: "one length and one kind of cross on a name's own past, the best listed first, picked after the fact: with few crosses a share is an anecdote, and crosses close together share most of their forward window, so they aren't independent",
+    settings: z.object({
+      length: z.number().int().min(ATL_N_MIN).max(ATL_N_MAX).default(ATL_DEFAULTS.n),
+      sweep: z.boolean().default(ATL_DEFAULTS.sweepMode),
+      lengths: z.string().min(1).max(80).default(ATL_DEFAULTS.nList),
+      min_crosses: z.number().int().min(1).max(500).default(ATL_DEFAULTS.minSignals),
+      min_bars: z.number().int().min(50).max(5000).default(ATL_DEFAULTS.minBars),
+      horizon: z.enum(ATL_HORIZONS.map((h) => h.label) as [string, ...string[]]).default(ATL_DEFAULTS.primaryHorizon),
+      breakout: z.boolean().default(true),
+      bounce: z.boolean().default(true),
+      rejection: z.boolean().default(true),
+      breakdown: z.boolean().default(true),
+    }).strict(),
+    doc: {
+      length: `bars each side of a swing high or low (${ATL_N_MIN} to ${ATL_N_MAX}); read when sweep is off`,
+      sweep: "read each of `lengths` in place of the one `length`",
+      lengths: `the lengths a sweep reads, as a comma list (each ${ATL_N_MIN} to ${ATL_N_MAX})`,
+      min_crosses: "a kind of cross with fewer crosses than this on a name isn't listed",
+      min_bars: "daily bars a name needs (a fifth of it in weekly bars, a twenty-first in monthly, with floors of 30 and 24)",
+      horizon: "the horizon a name's rows are ordered and summarised at",
+      breakout: "read closes crossing up through the upper line (a long)",
+      bounce: "read closes crossing up through the lower line (a long)",
+      rejection: "read closes crossing down through the upper line (a short)",
+      breakdown: "read closes crossing down through the lower line (a short)",
+    },
+    classified: false,
+    notOffered: "a pair, a set of pairs or a saved list as one series, a metric in place of the price, and the table's own filters: the page itself runs those",
+    refuse: (s) => (s.breakout || s.bounce || s.rejection || s.breakdown ? undefined : "no kind of cross is switched on: one of breakout, bounce, rejection, breakdown has to be true"),
+    // What pages/AutoTrendlineBacktest.tsx handleRunScan hands atlScanItem, here the page's defaults
+    // (lib/autoTrendlineDefaults) with what was asked; the worker adds the input series the page opens on.
+    spec: (c, s) => ({
+      settings: {
+        minBars: s.min_bars, nValues: s.sweep ? parseNList(String(s.lengths)) : [s.length], minSignals: s.min_crosses,
+        enabledKinds: ATL_CROSS_KINDS.filter((k) => s[ATL_KIND_SETTING[k]]), timeframe: c.frequency, scopeMode: ATL_DEFAULTS.scopeMode,
+      },
+      primaryHorizon: s.horizon,
+    }),
+    asked: (s) => ({
+      ...(s.sweep ? { lengths: parseNList(String(s.lengths)) } : { length: s.length }), min_crosses: s.min_crosses, min_bars: s.min_bars, horizon: s.horizon,
+      crosses: ATL_CROSS_KINDS.filter((k) => s[ATL_KIND_SETTING[k]]).map((k) => ATL_KIND_SETTING[k]),
+    }),
+    allSkipped: () => "nothing to list for any name asked for: `skipped` says why for each",
+    row: (r, _side, o) => ({
+      rows_found: r.found,
+      best: (r.lines as Row[]).map((x) => {
+        const h = String(r.horizon ?? "");
+        const at = (label: string) => ({ crosses_with_an_outcome: x.nUsed?.[label] ?? 0, went_its_way_pct: pct(x.hitRate?.[label], 3), average_return_pct: pct(x.avgReturn?.[label]), median_return_pct: pct(x.medReturn?.[label]) });
+        return {
+          length: x.n, cross: ATL_KIND_SETTING[x.kind as keyof typeof ATL_KIND_SETTING] ?? x.kind, reads: x.direction, crosses: x.count,
+          ...(h ? { horizon: h, ...at(h) } : {}),
+          last_cross: x.lastSignalDate, bars_since: x.barsSinceLast,
+          ...(o.horizons ? { horizons: Object.fromEntries(ATL_HORIZONS.map((z) => [z.label, at(z.label)])) } : {}),
+        };
+      }),
+    }),
+  },
 ];
 
 const sig = (v: unknown, n: number) => (typeof v === "number" && Number.isFinite(v) ? +v.toPrecision(n) : null);
@@ -745,7 +811,7 @@ export function researchTools(k: Kit): void {
     title: "Research: optimize",
     description: [
       "A Research page's Optimize run on names given, by the page's own code: every configuration the page sweeps over each name's own history, and what followed. research_pages says what each `page` sweeps and lists its `settings`; anything left out is the page's own default.",
-      "Most pages read signals against a target: each name's best configurations by the page's 0–100 score, each with its sides (a cross up and down, a buy and a sell): signals, and at the score's best horizon the share that reached the target at any point, the average and median return to its end and the share that went the side's way (`horizons: true`: every horizon). Returns are in percent. `reads` is the way a side is read: `sell` means its target is a fall. Some answer differently: dualma is a trade backtest, combo reads a trigger with filters against the trigger alone, maslope is an event study with a holdout, range lists ranges of indicator readings, pairopt reads pairs. `now` is where the name stands today.",
+      "Most pages read signals against a target: each name's best configurations by the page's 0–100 score, each with its sides (a cross up and down, a buy and a sell): signals, and at the score's best horizon the share that reached the target at any point, the average and median return to its end and the share that went the side's way (`horizons: true`: every horizon). Returns are in percent. `reads` is the way a side is read: `sell` means its target is a fall. Some answer differently: dualma is a trade backtest, combo reads a trigger with filters against the trigger alone, maslope is an event study, range lists ranges of indicator readings, pairopt reads pairs, autotl trendline crosses. `now` is where the name stands today.",
       "Up to 40 names a call (`tickers`, or a saved `list`); more go through start_job. The best of many configurations is picked after the fact. If it answers `running`, call again with the same arguments.",
     ].join(" "),
     inputSchema: {

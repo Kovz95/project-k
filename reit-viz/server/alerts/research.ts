@@ -538,6 +538,38 @@ const pairOpt: ResearchRun = async (spec) => {
   return { rows, asked: list.length, summary: { pairs: pairs.length, read: read.length, scored: kept.length, groupBy: manual ? null : st.groupBy } };
 };
 
+// ── Fractal Trendline backtest (/auto-trendline-backtest): lib/autoTrendlineEngine atlScanItem, the page's own
+// scan of one name (the nightly screen's adapter calls it too). spec: { list, settings: what the page hands
+// atlScanItem less the input series, primaryHorizon, top }. A row is one fractal length and one kind of cross.
+const autoTrendlineBt: ResearchRun = async (spec) => {
+  const [eng, input] = await Promise.all([import("@/lib/autoTrendlineEngine"), import("@/lib/inputSeriesSelector")]);
+  const top = Math.max(1, Math.min(50, Number(spec.top) || 3));
+  const h = String(spec.primaryHorizon);
+  // The input the page opens on: the name's own price.
+  const st = { ...spec.settings, inputSelection: input.DEFAULT_INPUT_SELECTION };
+  // The page's opening order: the share that went the trade's way at the horizon, highest first. A row with no
+  // completed outcome there goes last; equal rows keep the scan's order (lengths as given, kinds in the page's).
+  const rate = (r: any) => (Number.isFinite(r.hitRate?.[h]) ? r.hitRate[h] : -Infinity);
+  const rows = await boundedMap(spec.list as any[], async (meta) => {
+    let r: Awaited<ReturnType<typeof eng.atlScanItem>>;
+    // As the page: a name it can't scan is skipped with the scan's own reason.
+    try { r = await eng.atlScanItem({ ticker: meta.ticker, name: meta.name }, st, { globalDates: [], baskets: [] }); } catch (e: any) { return { ticker: meta.ticker, none: true, why: String(e?.message ?? "error") }; }
+    if ("skip" in r) return { ticker: meta.ticker, none: true, why: r.skip };
+    // The page lists nothing for a name none of whose cross kinds came often enough, and doesn't say so.
+    if (!r.rows.length) return { ticker: meta.ticker, none: true, why: `no kind of cross came ${st.minSignals} times or more` };
+    const ranked = r.rows.map((x, i) => ({ x, i })).sort((p, q) => rate(q.x) - rate(p.x) || p.i - q.i).map((p) => p.x);
+    const per = (v: Record<string, number>) => Object.fromEntries(eng.HORIZONS.map((z) => [z.label, six(v?.[z.label])]));
+    return {
+      ticker: meta.ticker, swept: st.nValues.length * st.enabledKinds.length, found: r.rows.length, horizon: h,
+      lines: ranked.slice(0, top).map((x) => ({
+        n: x.n, kind: x.kind, direction: x.direction, count: x.count, nUsed: x.nUsed, hitRate: per(x.hitRate), avgReturn: per(x.avgReturn), medReturn: per(x.medReturn),
+        lastSignalDate: x.lastSignalDate || null, barsSinceLast: x.barsSinceLast,
+      })),
+    };
+  }, { concurrency: SWEEP_LANES });
+  return { rows, asked: (spec.list as any[]).length };
+};
+
 export const RESEARCH: Record<string, ResearchRun> = {
   "research-ma-cross": maCross,
   "research-rsi-regime": rsiRegime,
@@ -553,5 +585,6 @@ export const RESEARCH: Record<string, ResearchRun> = {
   "research-ma-slope": maSlope,
   "research-range": range,
   "research-pair-opt": pairOpt,
+  "research-auto-trendline": autoTrendlineBt,
   "research-chart-state": chartState,
 };

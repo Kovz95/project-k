@@ -28,6 +28,7 @@ import { navigateToTicker } from "@/lib/navigateToTicker";
 import { Button } from "@/components/ui/button";
 import { Download } from "lucide-react";
 import { CROSS_KIND_LABELS } from "@/lib/crossKindLabels";
+import { ATL_DEFAULTS, ATL_FREQS, parseNList } from "@/lib/autoTrendlineDefaults";
 import { InputSeriesSelector } from "@/lib/inputSeriesSelector";
 import { inputMetricOf, signalNote, primeSignalMetric } from "@/lib/signalSeries";
 import { ChevronRight } from "lucide-react";
@@ -67,20 +68,6 @@ interface SkippedEntry {
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-function parseNList(raw: string): number[] {
-  const result: number[] = [];
-  const seen = new Set<number>();
-  for (const part of raw.split(/[,\s]+/)) {
-    const num = Number(part);
-    if (!Number.isFinite(num)) continue;
-    const clamped = Math.max(2, Math.min(50, Math.round(num)));
-    if (!seen.has(clamped)) {
-      seen.add(clamped);
-      result.push(clamped);
-    }
-  }
-  return result.length > 0 ? result : [10];
-}
 
 function formatHitRate(val: number | null | undefined): string {
   return val == null || !Number.isFinite(val)
@@ -138,10 +125,10 @@ export default function AutoTrendlineBacktest() {
   }, []);
 
   // ── Controls ──
-  const [n, setN] = useState(10);
-  const [sweepMode, setSweepMode] = useState(false);
-  const [nList, setNList] = useState("5,8,10,15,20");
-  const [scopeMode, setScopeMode] = useState<"single" | "pair" | "pairCombo" | "basket" | "universe">("universe");
+  const [n, setN] = useState(ATL_DEFAULTS.n);
+  const [sweepMode, setSweepMode] = useState(ATL_DEFAULTS.sweepMode);
+  const [nList, setNList] = useState(ATL_DEFAULTS.nList);
+  const [scopeMode, setScopeMode] = useState<"single" | "pair" | "pairCombo" | "basket" | "universe">(ATL_DEFAULTS.scopeMode);
   const [singleTicker, setSingleTicker] = useState("ABR");
   const { baskets } = useBaskets();
   const [inputSelection, setInputSelection] = usePersistedState(
@@ -151,17 +138,17 @@ export default function AutoTrendlineBacktest() {
   const [pairTickerA, setPairTickerA] = useState("NEE");
   const [pairTickerB, setPairTickerB] = useState("SO");
   const [basketTickers, setBasketTickers] = useState<string[]>([]);
-  const [timeframe, setTimeframe] = useState<"daily" | "weekly" | "monthly">("daily");
+  const [timeframe, setTimeframe] = useState<"daily" | "weekly" | "monthly">(ATL_DEFAULTS.timeframe);
   const pairCombo = usePairComboPicker(allTickers, scopeMode === "pairCombo", "atl-paircombo");
   const universePin = useUniversePin();
-  const [minSignals, setMinSignals] = useState(5);
-  const [minBars, setMinBars] = useState(252);
+  const [minSignals, setMinSignals] = useState(ATL_DEFAULTS.minSignals);
+  const [minBars, setMinBars] = useState(ATL_DEFAULTS.minBars);
   const [enabledKinds, setEnabledKinds] = useState<Set<CrossKind>>(
     () => new Set(ALL_CROSS_KINDS as unknown as CrossKind[])
   );
-  const [primaryHorizon, setPrimaryHorizon] = useState("1M");
-  const [sortKey, setSortKey] = useState("hitRate");
-  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+  const [primaryHorizon, setPrimaryHorizon] = useState(ATL_DEFAULTS.primaryHorizon);
+  const [sortKey, setSortKey] = useState(ATL_DEFAULTS.sortKey);
+  const [sortDir, setSortDir] = useState<"asc" | "desc">(ATL_DEFAULTS.sortDir);
   const [liveOnly, setLiveOnly] = useState(false);
   const [liveMaxBars, setLiveMaxBars] = useState(20);
 
@@ -697,7 +684,7 @@ export default function AutoTrendlineBacktest() {
               Timeframe
             </label>
             <div className="flex gap-1">
-              {(["daily", "weekly", "monthly"] as const).map((tf) => (
+              {ATL_FREQS.map((tf) => (
                 <button
                   key={tf}
                   onClick={() => setTimeframe(tf)}

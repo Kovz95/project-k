@@ -1243,3 +1243,92 @@ test("research-pair-opt: a scan's pairs inside each group, the one pair of manua
   }
 
 });
+
+// ── Fractal Trendline backtest (server/alerts/research.ts "research-auto-trendline"; lib/autoTrendlineEngine) ──
+import { ATL_CROSS_KINDS, ATL_DEFAULTS as AD, ATL_FREQS, ATL_HORIZONS, ATL_N_MAX, ATL_N_MIN, parseNList } from "@/lib/autoTrendlineDefaults";
+import { ALL_CROSS_KINDS, HORIZONS as ATL_ENGINE_HORIZONS, atlScanItem } from "@/lib/autoTrendlineEngine";
+import { computeFractalCrosses } from "@/lib/engine/charts";
+import { TRENDLINE_DIRECTION_MAP } from "@/lib/trendlineDirectionMap";
+
+const atlSpec = (over: { settings?: Record<string, unknown>; primaryHorizon?: string; top?: number } = {}) => ({
+  settings: { minBars: AD.minBars, nValues: [AD.n], minSignals: AD.minSignals, enabledKinds: [...ATL_CROSS_KINDS] as string[], timeframe: AD.timeframe as string, scopeMode: AD.scopeMode, ...over.settings },
+  primaryHorizon: over.primaryHorizon ?? AD.primaryHorizon, top: over.top ?? 20,
+});
+
+test("the Fractal Trendline backtest page reads its settings and its length list from the module a run elsewhere reads", () => {
+  const page = fs.readFileSync("client/src/pages/AutoTrendlineBacktest.tsx", "utf8");
+  for (const from of ["useState(ATL_DEFAULTS.n)", "useState(ATL_DEFAULTS.sweepMode)", "useState(ATL_DEFAULTS.nList)", "(ATL_DEFAULTS.scopeMode)", "(ATL_DEFAULTS.timeframe)", "useState(ATL_DEFAULTS.minSignals)", "useState(ATL_DEFAULTS.minBars)",
+    "useState(ATL_DEFAULTS.primaryHorizon)", "useState(ATL_DEFAULTS.sortKey)", "(ATL_DEFAULTS.sortDir)", "ATL_FREQS.map((tf) =>", "sweepMode ? parseNList(nList) : [n]"]) assert.ok(page.includes(from), from);
+  assert.ok(!page.includes("function parseNList"), "the page's own copy is gone");
+  // What the page hands its scan of one name.
+  assert.ok(page.includes("await atlScanItem(row, { minBars, nValues, minSignals, enabledKinds, timeframe, scopeMode, inputSelection }, { globalDates, baskets, isCancelled: () => cancelRef.current });"));
+  // The values themselves, as the page had them before they moved.
+  assert.deepEqual([AD.n, AD.sweepMode, AD.nList, AD.scopeMode, AD.timeframe, AD.minSignals, AD.minBars, AD.primaryHorizon, AD.sortKey, AD.sortDir], [10, false, "5,8,10,15,20", "universe", "daily", 5, 252, "1M", "hitRate", "desc"]);
+  assert.deepEqual([[...ATL_FREQS], ATL_N_MIN, ATL_N_MAX], [["daily", "weekly", "monthly"], 2, 50]);
+  assert.deepEqual(ATL_HORIZONS, [{ days: 5, label: "1W" }, { days: 10, label: "2W" }, { days: 21, label: "1M" }, { days: 42, label: "2M" }, { days: 63, label: "3M" }, { days: 126, label: "6M" }]);
+  assert.deepEqual([...ATL_CROSS_KINDS], ["cross_above_upper", "cross_above_lower", "cross_below_upper", "cross_below_lower"]);
+  // The engine's horizons and kinds are the module's, and the page's inputs clamp to the module's limits.
+  assert.equal(ATL_ENGINE_HORIZONS, ATL_HORIZONS);
+  assert.equal(ALL_CROSS_KINDS, ATL_CROSS_KINDS);
+  assert.ok(page.includes("setN(Math.max(2, Math.min(50, Number(e.target.value) || 10)))"));
+  // The list rule, as the page had it: whole numbers inside the limits, each once, in the order typed; nothing usable is 10.
+  assert.deepEqual([parseNList("5,8,10,15,20"), parseNList("8 8, 3.6\n70,x,1"), parseNList("abc"), parseNList("")], [[5, 8, 10, 15, 20], [8, 4, 50, 2], [10], [2]]);
+});
+
+test("research-auto-trendline: the page's scan of each name, its rows in the page's opening order, and a row counted again", async () => {
+  const runA = (await import("../server/alerts/research")).RESEARCH["research-auto-trendline"] as (spec: any) => Promise<any>;
+  const list = [{ ticker: "AAA", name: "Alpha" }, { ticker: "NEW", name: "New" }, { ticker: "ZZZ", name: "Gone" }];
+  const out = await runA({ list, ...atlSpec() });
+  assert.equal(out.asked, 3);
+  // A name the page's scan skips carries the scan's own reason.
+  assert.deepEqual(out.rows.slice(1), [{ ticker: "NEW", none: true, why: "only 120 bars" }, { ticker: "ZZZ", none: true, why: "only 0 bars" }]);
+  const a = out.rows[0];
+  assert.deepEqual([a.ticker, a.swept, a.found, a.horizon, a.lines.length], ["AAA", 4, 4, "1M", 4]);
+  // The page's opening order: the share that went the trade's way at the horizon, highest first.
+  assert.deepEqual(a.lines.map((x: any) => x.hitRate["1M"]), [...a.lines.map((x: any) => x.hitRate["1M"])].sort((p, q) => q - p));
+  for (const x of a.lines) assert.equal(x.direction, TRENDLINE_DIRECTION_MAP[x.kind]);
+  // The rows are the page's own scan of that name.
+  const direct = await atlScanItem({ ticker: "AAA", name: "Alpha" }, { ...atlSpec().settings, inputSelection: DEFAULT_INPUT_SELECTION }, { globalDates: [], baskets: [] }) as { rows: any[] };
+  for (const x of a.lines) {
+    const d = direct.rows.find((r) => r.kind === x.kind && r.n === x.n)!;
+    assert.deepEqual([x.count, x.nUsed, x.lastSignalDate, x.barsSinceLast], [d.count, d.nUsed, d.lastSignalDate, d.barsSinceLast]);
+    for (const h of ATL_HORIZONS) for (const k of ["hitRate", "avgReturn", "medReturn"] as const) assert.ok(Math.abs(x[k][h.label] - d[k][h.label]) <= 1e-6 * Math.max(1, Math.abs(d[k][h.label])), `${x.kind} ${k} ${h.label}`);
+  }
+
+  // Counted again from the test site's bars: the crosses of each kind, and what the close did a month after each.
+  const near = (x: number, y: number) => assert.ok(Math.abs(x - y) <= 1e-6 * Math.max(1, Math.abs(y)), `${x} against ${y}`);
+  const c = series.AAA;
+  const crosses = computeFractalCrosses(c.map((v) => ({ high: v * 1.01, low: v * 0.99, close: v })), AD.n);
+  for (const x of a.lines) {
+    const mine = crosses.filter((k) => k.kind === x.kind);
+    assert.equal(x.count, mine.length, `${x.kind}: every cross of the kind`);
+    const rets = mine.filter((k) => k.barIdx + 21 < c.length).map((k) => c[k.barIdx + 21] / c[k.barIdx] - 1);
+    const sign = x.direction === "short" ? -1 : 1;
+    assert.equal(x.nUsed["1M"], rets.length, "crosses with a month after them");
+    near(x.hitRate["1M"], rets.filter((r) => sign * r > 0).length / rets.length);
+    near(x.avgReturn["1M"], sign * rets.reduce((p, q) => p + q, 0) / rets.length);
+    assert.equal(x.lastSignalDate, axis[mine.at(-1)!.barIdx]);
+    assert.equal(x.barsSinceLast, c.length - 1 - mine.at(-1)!.barIdx);
+  }
+
+  // What was asked changes the run: a sweep's lengths, the kinds read, the horizon the rows are ordered at, the top, the bars.
+  const sweep = (await runA({ list: list.slice(0, 1), ...atlSpec({ settings: { nValues: [5, 20] }, top: 50 }) })).rows[0];
+  assert.deepEqual([sweep.swept, sweep.found, [...new Set(sweep.lines.map((x: any) => x.n))].sort((p: number, q: number) => p - q)], [8, 8, [5, 20]]);
+  const longs = (await runA({ list: list.slice(0, 1), ...atlSpec({ settings: { enabledKinds: ["cross_above_upper", "cross_above_lower"] } }) })).rows[0];
+  assert.deepEqual([longs.swept, longs.lines.map((x: any) => x.direction)], [2, ["long", "long"]]);
+  const six6 = (await runA({ list: list.slice(0, 1), ...atlSpec({ primaryHorizon: "1W", top: 2 }) })).rows[0];
+  assert.deepEqual([six6.horizon, six6.lines.length, six6.found], ["1W", 2, 4]);
+  assert.deepEqual(six6.lines.map((x: any) => x.hitRate["1W"]), [...a.lines.map((x: any) => x.hitRate["1W"])].sort((p, q) => q - p).slice(0, 2));
+  const weekly = (await runA({ list: list.slice(0, 1), ...atlSpec({ settings: { timeframe: "weekly" } }) })).rows[0];
+  assert.notDeepEqual(weekly.lines.map((x: any) => x.count), a.lines.map((x: any) => x.count));
+  // A name none of whose kinds came often enough, which the page lists nothing for, says so; a short history the page takes when asked to.
+  const rare = (await runA({ list: list.slice(0, 2), ...atlSpec({ settings: { minSignals: 400, minBars: 100 } }) })).rows;
+  assert.deepEqual(rare, [{ ticker: "AAA", none: true, why: "no kind of cross came 400 times or more" }, { ticker: "NEW", none: true, why: "no kind of cross came 400 times or more" }]);
+  const short = (await runA({ list: [list[1]], ...atlSpec({ settings: { minSignals: 1, minBars: 100, nValues: [3] }, primaryHorizon: "6M" }) })).rows[0];
+  assert.ok(short.lines?.length > 0, "120 bars are enough when 100 are asked for");
+  // Every cross is counted, with or without an outcome: none of these has six months after it.
+  const young = computeFractalCrosses(series.NEW.map((v) => ({ high: v * 1.01, low: v * 0.99, close: v })), 3);
+  for (const x of short.lines) assert.deepEqual([x.count, x.nUsed["6M"], x.hitRate["6M"]], [young.filter((k) => k.kind === x.kind).length, 0, null]);
+  // With no outcome to order by, the rows keep the scan's order: the page's kinds in its order.
+  assert.deepEqual(short.lines.map((x: any) => x.kind), ATL_CROSS_KINDS.filter((k) => young.some((y) => y.kind === k)));
+});

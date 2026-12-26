@@ -464,7 +464,7 @@
   "pairopt": {"label": "Pair Opt", "optimize": {"is": "tool", "tools": ["research_optimize"]}},
   "pattern": {"label": "Pattern Screener", "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
   "levels": {"label": "Levels & Trendlines", "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
-  "autotl": {"label": "Fractal Trendline BT", "optimize": {"is": "todo", "step": "B1"}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
+  "autotl": {"label": "Fractal Trendline BT", "optimize": {"is": "tool", "tools": ["research_optimize"]}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
   "fib": {"label": "Fibonacci", "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
   "gapfill": {"label": "Gap Analysis", "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
   "universal": {"label": "Universal Hit-Rate", "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
