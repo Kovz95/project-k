@@ -30,6 +30,8 @@ import { BASKET_PERF_DEFAULTS, BASKET_PERF_PRESETS, DEFAULT_SETS, SET_SHORT } fr
 import { PERIODS as BASKET_PERIODS } from "@/lib/basketPerf";
 import { SCORE_FREQ_DEFAULT, SCORE_FREQS } from "@/lib/ratesForwardDefaults";
 import { MACRO_REGIME_DEFAULTS } from "@/lib/macroRegimeDefaults";
+import { SR_DEFAULTS, SR_RANK_BY } from "@/lib/signalRank";
+import { SR_HORIZONS, SR_LIMITS as SRL, SR_PANEL_DEFAULTS as SRP } from "@/lib/signalRankDefaults";
 import { DEFAULT_REGRESSION as REG, REG_LAGS, REG_SIDES, REG_TRIMS, REG_WINDOWS, REG_YEARS } from "@/lib/regressionDefaults";
 import { tryKit, type Kit } from "./siteTools";
 import type { Ctx } from "./tools";
@@ -1101,6 +1103,40 @@ export const PAGE_TOOLS: PageTool[] = [
       if (a.list && a.tickers?.length) throw new Error("names: a list or tickers, one of the two");
       if (a.change && !a.metric) throw new Error("change is for a metric: price moves are % changes");
       const t = await tryRun("research-macro-regime", Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined)), fresh, ctx);
+      if (t.status === "running") return running(t);
+      return { ...(t.data as Row), data_to: t.dataDate };
+    },
+  }),
+  page({
+    run: "signal_rank", page: "Universal Hit-Rate › Live Signal Rank", at: "/universal-screener",
+    does: "stocks with a live signal today, ranked by how that stock's past picks did",
+    about: [
+      "Live Signal Rank by its own code: at every month-end each stock's live signals (fired within `live_bars` trading days)",
+      "are scored on the trades finished by then, and the best is that month's pick. Today's stocks with a live pick, ranked by",
+      "their past picks' record (`rank_by`), and Validate's test of that record across the stocks, with its verdict. Signals: the",
+      "screener's enabled price/volume ones (its defaults unless `signals`). Names: a saved list or auto basket, `tickers`, or",
+      "every workbook name. A long run: start it as a job.",
+    ].join(" "),
+    settings: {
+      list: z.string().min(1).max(200).optional().describe("a saved list or auto basket, by id or name"),
+      tickers: z.array(z.string().min(1).max(40)).min(1).max(1000).optional(),
+      signals: z.array(z.string().min(1).max(80)).min(1).max(200).optional().describe("signal ids (default: the screener's enabled ones)"),
+      bars: z.enum(["daily", "weekly"]).default(SR_DEFAULTS.bars ?? "daily").describe("weekly: completed weeks, the day settings in weeks"),
+      horizon: z.union(SR_HORIZONS.map((h) => z.literal(h)) as unknown as [z.ZodLiteral<number>, z.ZodLiteral<number>, ...z.ZodLiteral<number>[]])
+        .default(SR_DEFAULTS.h).describe("trading days a pick is held"),
+      live_bars: z.number().int().min(SRL.liveBars[0]).max(SRL.liveBars[1]).default(SR_DEFAULTS.liveBars).describe("live: fired within this many trading days"),
+      min_trades: z.number().int().min(SRL.minOcc[0]).max(SRL.minOcc[1]).default(SR_DEFAULTS.minOcc).describe("fewest finished training trades"),
+      max_per_year: z.number().int().min(SRL.maxPerYear[0]).max(SRL.maxPerYear[1]).default(SR_DEFAULTS.maxPerYear).describe("a setting firing more often is dropped"),
+      min_t: z.number().min(SRL.minT[0]).max(SRL.minT[1]).default(SR_DEFAULTS.minT).describe("least training t to be picked"),
+      rank_by: z.enum(SR_RANK_BY.map((b) => b.v) as [string, ...string[]]).default(SRP.by),
+      min_picks: z.number().int().min(SRL.minRec[0]).max(SRL.minRec[1]).default(SRP.minRec).describe("fewest past picks to be scored"),
+      years: z.number().int().min(SRL.years[0]).max(SRL.years[1]).default(SRP.years).describe("Validate's years"),
+      limit: z.number().int().min(1).max(500).default(25),
+      picks: z.boolean().default(false).describe("each row's recent month-end picks and what followed"),
+    },
+    async go(a, { tryRun, ctx, fresh }) {
+      if (a.list && a.tickers?.length) throw new Error("names: a list or tickers, one of the two");
+      const t = await tryRun("research-signal-rank", Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined)), fresh, ctx);
       if (t.status === "running") return running(t);
       return { ...(t.data as Row), data_to: t.dataDate };
     },

@@ -119,7 +119,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`, `research-harsi`, `research-zscore`, `research-momentum`, `research-combo`, `research-ma-slope`, `research-range`, `research-pair-opt`, `research-auto-trendline`, `research-pca`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI, Z-Score, Momentum, Combo, MA Slope, Range, Pair Optimizer, Fractal Trendline backtest, PCA): each name's best configurations, what followed their signals (Dual MA: a trade backtest; Pair Optimizer: pairs, not names; PCA: the group as one), and where the name stands today |
 | `research_screen` | `POST /api/alerts/try` with the page's nightly kind (`rsi-regime-signal`, `oscillators-signal`, `slow-stoch-signal`, `roc-signal`, `tva-signal`, `harsi-signal`), `GET /api/alerts/try/:key` | which of the names given are firing one configuration of a Research page now (RSI Regime, Oscillators, Slow Stochastic, ROC, TVA, HARSI so far), each with its side and the bar it fired on; nothing saved |
 | `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs, Similar Setups, the Setups Screener, Sigma Snapshot, Price action, Rank Matrix and its Pairs tab, Ranking, Re-rate and Residence, the Valuation Workbench's Bull / Bear, Attribution and the verdict's track record): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
-| `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`, `-rank-matrix-pairs`, `-ranking`, `-val-rerate`, `-bull-bear`, `-attribution`, `-pd-verdict`, `-regression`, `-driver-scan`, `-pair-detail`, `-pair-signals`, `-book-matrix`, `-basket-performance`, `-rates-forward`, `-macro-regime`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
+| `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`, `-rank-matrix-pairs`, `-ranking`, `-val-rerate`, `-bull-bear`, `-attribution`, `-pd-verdict`, `-regression`, `-driver-scan`, `-pair-detail`, `-pair-signals`, `-book-matrix`, `-basket-performance`, `-rates-forward`, `-macro-regime`, `-signal-rank`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
 | `alert_history` | `audit-actions.getDashboardStatsFromServer`, `getTriggerCountByDayFromServer`, `getAlertHistory`, `alert-actions.getTopTriggeredAlerts`, `alert-history-actions.getTriggerHistoryByTicker` | the dashboard's counts and fires a day, a stock's fires, an alert's checks |
 | `alert_monitoring` | `scheduler-actions.getSchedulerStatus`, `getExchangeSchedule`, `audit-actions.getPerformanceMetrics`, `getFailedPriceData`, `getAuditLog` | whether the checker ran: the scheduler's state, the checks and their errors, the alerts whose prices failed, each exchange's last run |
@@ -913,6 +913,18 @@ With `viz:write`:
     workbook read their closes, and a metric run says it can't read them.
   - The page's code moved as it stood into `client/src/lib/macroRegime.ts`, its choices into the pure
     `lib/macroRegimeDefaults.ts`. Run against the old code: the same. What happened, not a forecast.
+- **`signal_rank`** (2026-12-26) is the Universal Hit-Rate screener's Live Signal Rank (`/universal-screener`, its Rank
+  view):
+  - at every month-end each stock's live signals (fired within `live_bars` trading days) are scored on the trades
+    finished by then, and the best is that month's pick;
+  - today's stocks with a live pick, ranked by their past picks' record (`rank_by`, scored from `min_picks`), each with
+    its training and walk-forward figures (`picks` adds its recent month-end picks and what followed);
+  - Validate's test of the record across the stocks over `years`, with the panel's verdict;
+  - signals: the screener's enabled price/volume ones (its defaults unless `signals`); `bars` daily or weekly
+    (completed weeks); names: a `list`, `tickers`, or every workbook name (hidden names out).
+  - The panel's scan, list and verdict moved as they stood into `client/src/lib/signalRankScan.ts`, its choices into
+    the pure `lib/signalRankDefaults.ts`. Run against the old code: the same. A long run: start it as a job. Chart says'
+    column is `chart_says`.
 - **`run_screen`** (2026-12-25) is a read: a try (`server/alerts/tryRun.ts`) runs one adapter in the Nightly
   Screens' own worker and stores nothing: no run row, no hit, no "seen" key, no Inbox card, so a nightly run's
   "new since last time" is what it would have been.

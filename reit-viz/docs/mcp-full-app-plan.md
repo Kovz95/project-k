@@ -361,6 +361,19 @@ the two; Similar Setups and the Setups Screener, one search on two pages, in one
    the print, junk rows, flat growth, falling prices), 234 transition reads, 200 stats loads (five metric views, five
    name sets, run, cancelled at once or later, stopped) with their averages and rows, and 5,200 sorts: the same each
    time. Not in it: the charts, the Global group scope, an open tab's universe filter, the column filters.
+19. **The Universal Hit-Rate screener's Live Signal Rank** (run `signal_rank`, built 2026-12-26). At every month-end
+   each stock's live signals (fired within the panel's few trading days) are scored on the trades finished by then,
+   and the best is that month's pick; today's stocks with a live pick ranked by their past picks' record, with each
+   one's training and walk-forward figures (and, asked for, its recent picks), and Validate's test of the record across
+   the stocks with the panel's verdict. Daily or weekly (completed weeks), on the screener's enabled price/volume
+   signals (its defaults unless given). Names: a saved list or auto basket, typed tickers, or every workbook name as
+   the screener opens (hidden names out). The panel's run loop, list and verdict moved as they stood into
+   `client/src/lib/signalRankScan.ts`, its choices into the pure `lib/signalRankDefaults.ts`; on the server the pool has
+   no worker and runs each stock inline, as the panel does where a worker won't start. Run against the old code on 7
+   id sets, 17 runs (seven settings, a mix of names on and off the workbook and nowhere, every signal, none, too little
+   history, no names, cancelled at once or later, a state call that throws at the start or on a stock), every state
+   call compared in order, and the list and verdict on each run's rows (350 lists, 3,150 verdicts): the same each time.
+   Not in it: the Chart says column (`chart_says`), the CSV.
 
 ### C. Read what is still unread
 
@@ -418,7 +431,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 237: 113 covered, 54 partly, 56 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 237: 114 covered, 54 partly, 55 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
 | Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
 | Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
@@ -692,7 +705,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Universal Hit-Rate** `/universal-screener` | Evaluate | ☐ B3 |
 |  | Screen | ◐ `run_screen`; the rest: B4 |
 |  | Its nightly screen (`universal-screener`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
-|  | Live signal rank | ☐ B6 |
+|  | Live signal rank | ✅ `run_page`, `page_runs` |
 |  | Save a screen | ☐ A2 |
 | **Stock Screener** `/screener` | Screen | ◐ `screen`, `run_screen`; the rest: B4 |
 |  | Its nightly screen (`stock-screener`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |

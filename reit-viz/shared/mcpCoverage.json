@@ -309,7 +309,7 @@
   { "group": "Research", "page": "Universal Hit-Rate", "at": ["/universal-screener"], "does": [
     {"research": "universal"},
     {"nightly": "universal-screener"},
-    {"what": "Live signal rank", "is": "todo", "step": "B6"},
+    {"what": "Live signal rank", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"what": "Save a screen", "is": "todo", "step": "A2"}
   ] },
   { "group": "Research", "page": "Stock Screener", "at": ["/screener"], "does": [
