@@ -177,7 +177,8 @@ func TestAuditExchangeHours(t *testing.T) {
 		t.Logf("%-22s %-22s  local %s-%s  ET %s-%s", ex, h.Timezone, h.OpenLocal, h.CloseLocal, h.OpenET, h.CloseET)
 		oh, om := RegularSessionOpen[ex].H, RegularSessionOpen[ex].M
 		ch, cm := RegularSessionClose[ex].H, RegularSessionClose[ex].M
-		if oh*60+om >= ch*60+cm {
+		// Futures open the evening before (futures.go).
+		if ex != ExchangeFutures && oh*60+om >= ch*60+cm {
 			t.Errorf("%s: local open %02d:%02d is not before close %02d:%02d", ex, oh, om, ch, cm)
 		}
 	}

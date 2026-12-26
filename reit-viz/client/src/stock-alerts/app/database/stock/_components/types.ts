@@ -1,7 +1,7 @@
 // Ported from stockalert/apps/ui/web/app/database/stock/_components/types.ts (the Next UI, deleted in P8 Step 5).
 import type { FullStockMetadataRow } from "@/stock-alerts/actions/stock-database-actions";
 
-export type AssetTypeFilter = "All" | "Stocks" | "ETFs";
+export type AssetTypeFilter = "All" | "Stocks" | "ETFs" | "Futures";
 
 export type StockDatabaseFiltersState = {
   countries: string[];
@@ -53,6 +53,8 @@ export function applyStockDatabaseFilters(
     out = out.filter((r) => r.assetType === "Stock");
   } else if (filters.assetType === "ETFs") {
     out = out.filter((r) => r.assetType === "ETF" || !!r.etfIssuer);
+  } else if (filters.assetType === "Futures") {
+    out = out.filter((r) => r.assetType === "Future");
   }
 
   if (filters.assetType === "All" || filters.assetType === "Stocks") {

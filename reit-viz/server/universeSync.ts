@@ -25,6 +25,7 @@
 import fs from "fs";
 import path from "path";
 import { fdsToAlertSymbols, fdsOnFmp } from "@shared/alertSymbols";
+import { FUTURE_ASSET_TYPE } from "@shared/futures";
 import type { DataMode } from "./dataMode";
 
 export interface UniverseRow {
@@ -196,7 +197,7 @@ export function joinUniverse(fileRows: UniverseRow[], listings: AlertListing[], 
   const rbics = mode === "factset";
   for (const l of listings) {
     const sym = l.symbol.toUpperCase();
-    if (used.has(sym) || l.assetType === "ETF") continue;
+    if (used.has(sym) || l.assetType === "ETF" || l.assetType === FUTURE_ASSET_TYPE) continue; // companies only
     const price = l.closingPrice ?? null;
     const adv = l.avgDailyVolume ?? null;
     const add = (r: UniverseRow) => records.push(priced && !priced(sym) ? unpriced(r) : r);

@@ -126,7 +126,7 @@ func assertAligned(t *testing.T, label string, got, want []float64) {
 }
 
 // Hourly primary, daily other (checker stamps). A daily bar is complete only at
-// 21:00 UTC on its date, so the hourly bars of its own session never see it.
+// 22:00 UTC on its date, so the hourly bars of its own session never see it.
 func TestAlignSeriesIntradayPrimaryNoLookAhead(t *testing.T) {
 	daily := []string{"2024-01-09 00:00:00", "2024-01-10 00:00:00"}
 	vals := []float64{9, 10}
@@ -135,10 +135,18 @@ func TestAlignSeriesIntradayPrimaryNoLookAhead(t *testing.T) {
 		hours := []string{
 			"2024-01-10 14:30:00", // first bar of Jan 10 → Jan 9's close
 			"2024-01-10 20:30:00", // last bar of Jan 10 → still Jan 9
-			"2024-01-10 21:00:00", // after the close (extended hours) → Jan 10
+			"2024-01-10 22:00:00", // after the close (extended hours) → Jan 10
 			"2024-01-11 14:30:00", // next session → Jan 10
 		}
 		assertAligned(t, "US", alignSeries(daily, vals, hours), []float64{9, 9, 10, 10})
+	})
+
+	t.Run("futures, 18:00 to 17:00 New York in winter", func(t *testing.T) {
+		hours := []string{
+			"2024-01-10 21:00:00", // 16:00, the last hour of Jan 10's session → Jan 9
+			"2024-01-10 23:00:00", // 18:00, Jan 11's session opens → Jan 10
+		}
+		assertAligned(t, "futures", alignSeries(daily, vals, hours), []float64{9, 10})
 	})
 
 	t.Run("Tokyo opens at 00:00 UTC", func(t *testing.T) {
@@ -148,28 +156,27 @@ func TestAlignSeriesIntradayPrimaryNoLookAhead(t *testing.T) {
 	})
 
 	t.Run("sessions that open the evening before in UTC", func(t *testing.T) {
-		// ASX local Jan 11 opens 10:00 AEDT = Jan 10 23:00 UTC (NZX, if added,
-		// 10:00 NZDT = Jan 10 21:00 UTC, the boundary). Both see Jan 10
+		// ASX local Jan 11 opens 10:00 AEDT = Jan 10 23:00 UTC, and sees Jan 10
 		// (complete); local Jan 10's own bars (Jan 10 00:00–05:00 UTC) see Jan 9.
 		hours := []string{
 			"2024-01-10 02:00:00", // local Jan 10 session → Jan 9
-			"2024-01-10 21:00:00", // rollover boundary → Jan 10
+			"2024-01-10 22:00:00", // rollover boundary → Jan 10
 			"2024-01-10 23:00:00", // ASX local Jan 11 → Jan 10
 			"2024-01-11 03:00:00", // still local Jan 11 → Jan 10
 		}
-		assertAligned(t, "NZ/AU", alignSeries(daily, vals, hours), []float64{9, 10, 10, 10})
+		assertAligned(t, "AU", alignSeries(daily, vals, hours), []float64{9, 10, 10, 10})
 	})
 
 	t.Run("scanner stamps", func(t *testing.T) {
 		// Scanner: daily "YYYY-MM-DD", hourly RFC3339.
-		hours := []string{"2024-01-10T14:30:00Z", "2024-01-10T21:00:00Z"}
+		hours := []string{"2024-01-10T14:30:00Z", "2024-01-10T22:00:00Z"}
 		got := alignSeries([]string{"2024-01-09", "2024-01-10"}, vals, hours)
 		assertAligned(t, "scanner", got, []float64{9, 10})
 	})
 }
 
 // Daily primary, hourly other: the daily bar dated D includes its whole
-// session, i.e. every hourly bar that opened before D 21:00 UTC.
+// session, i.e. every hourly bar that opened before D 22:00 UTC.
 func TestAlignSeriesDatePrimarySeesWholeSession(t *testing.T) {
 	hours := []string{
 		"2024-01-09 23:00:00", // ASX local Jan 10, first bar
@@ -192,7 +199,7 @@ func TestAlignSeriesDailyWeeklyUnchanged(t *testing.T) {
 
 func TestVisibleCounts(t *testing.T) {
 	daily := []string{"2024-01-09 00:00:00", "2024-01-10 00:00:00"}
-	hours := []string{"2024-01-08 15:00:00", "2024-01-10 15:00:00", "2024-01-10 21:00:00"}
+	hours := []string{"2024-01-08 15:00:00", "2024-01-10 15:00:00", "2024-01-10 22:00:00"}
 	got := VisibleCounts(daily, hours)
 	want := []int{0, 1, 2}
 	for i := range want {

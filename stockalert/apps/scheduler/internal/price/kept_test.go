@@ -58,6 +58,8 @@ func (s *keptFakeStore) MarkKeptMiss(_ context.Context, sym string, _ time.Time)
 	return nil
 }
 
+func (s *keptFakeStore) SeedFutures(context.Context, time.Time) (int64, error) { return 0, nil }
+
 func (s *keptFakeStore) UpsertAppDocument(_ context.Context, arg db.UpsertAppDocumentParams) error {
 	s.doc = arg.Payload
 	return nil

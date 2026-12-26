@@ -144,7 +144,7 @@ func TestKeepAnswers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "VOD-GB=held:VOD.L: HEDEF-TR=none:HEDEF.IS: NOPE=none:: SPYG=kept:SPYG:NYSE ^FTSE=kept:^FTSE:LONDON GC=F=none:GCUSD:ANYDAY empty=none::"
+	want := "VOD-GB=held:VOD.L: HEDEF-TR=none:HEDEF.IS: NOPE=none:: SPYG=kept:SPYG:NYSE ^FTSE=kept:^FTSE:LONDON GC=F=none:GCUSD:FUTURES empty=none::"
 	if got := answersOf(resp); got != want {
 		t.Fatalf("answers\n%s\nwant\n%s", got, want)
 	}
@@ -165,7 +165,7 @@ func TestKeepAnswers(t *testing.T) {
 	// A week on, the name without bars is asked about again.
 	now = now.Add(keepMissRetry)
 	resp, _ = k.answer(context.Background(), keepReq(0, []string{"GC=F", "GCUSD"}))
-	if got := answersOf(resp); got != "GC=F=pending:GCUSD:"+calendar.ExchangeAnyDay {
+	if got := answersOf(resp); got != "GC=F=pending:GCUSD:"+calendar.ExchangeFutures {
 		t.Fatalf("a week on: %s", got)
 	}
 }

@@ -40,6 +40,9 @@ const (
 	// An hourly alert that may fire again within the day (alerts.repeat_within_day)
 	// is held to once a bar: it already fired on the newest bar.
 	SkipAlreadyTriggeredBar = "already_triggered_this_bar"
+	// Its contract didn't trade in the hour that just closed, so its newest candle is one an earlier run has
+	// already checked (the worker's hourly futures runs, WithSkip).
+	SkipNoNewBar = "no_new_bar"
 )
 
 // CheckStats aggregates results across all alerts in a run.
@@ -157,6 +160,9 @@ type Checker struct {
 	// state like the deferred collections, so it is only touched under runMu.
 	precheck func(*db.Alert) error
 
+	// skip is the current run's WithSkip hook, under runMu like precheck.
+	skip func(*db.Alert) string
+
 	// Deferred collections — flushed after all alerts complete.
 	mu              sync.Mutex
 	deferredAudits  []DeferredAudit
@@ -188,6 +194,14 @@ type CheckOption func(*checkOptions)
 
 type checkOptions struct {
 	precheck func(*db.Alert) error
+	skip     func(*db.Alert) string
+}
+
+// WithSkip runs f on each alert that is neither disabled nor already triggered,
+// before any price is read. A non-empty answer is the reason the check isn't
+// made: the alert counts as skipped, not as failed.
+func WithSkip(f func(*db.Alert) string) CheckOption {
+	return func(o *checkOptions) { o.skip = f }
 }
 
 // WithPrecheck runs f on each alert that is neither disabled nor already
@@ -227,8 +241,8 @@ func (ch *Checker) CheckAlerts(
 	for _, opt := range opts {
 		opt(&o)
 	}
-	ch.precheck = o.precheck
-	defer func() { ch.precheck = nil }()
+	ch.precheck, ch.skip = o.precheck, o.skip
+	defer func() { ch.precheck, ch.skip = nil, nil }()
 
 	// Reset deferred collections
 	ch.mu.Lock()
@@ -606,6 +620,15 @@ func (ch *Checker) checkSingleAlert(ctx context.Context, alert *db.Alert, normal
 		result.SkipReason = SkipAlreadyTriggered
 		audit.TriggerReason = SkipAlreadyTriggered
 		return result
+	}
+
+	if ch.skip != nil {
+		if reason := ch.skip(alert); reason != "" {
+			result.Skipped = true
+			result.SkipReason = reason
+			audit.TriggerReason = reason
+			return result
+		}
 	}
 
 	if ch.precheck != nil {

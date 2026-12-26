@@ -1694,7 +1694,7 @@ test("research-driver-scan: the Drivers tab's scan, on a name, on a list's close
   assert.ok(!onList.rows.some((r: any) => r.spec === `${DR.BASKET_SPEC_PREFIX}b-scratch`));
   assert.equal(onList.lists_scanned, withLists.lists_scanned - 1);
   // An auto basket as the target (one without SHORT, whose 60 days the fake's list close can't average in).
-  const auto = all.find((b) => b.id.startsWith("auto:") && b.tickers.length > 1 && !b.tickers.includes("SHORT"))!;
+  const auto = all.find((b) => b.id.startsWith("auto:") && !b.id.startsWith("auto:futures:") && b.tickers.length > 1 && !b.tickers.includes("SHORT"))!;
   const onAuto = await R({ basket: auto.id });
   same(onAuto, await direct({ isBasketTarget: true, targetBasket: auto, baskets: all }), "auto target");
   // top, and the page's refusals.

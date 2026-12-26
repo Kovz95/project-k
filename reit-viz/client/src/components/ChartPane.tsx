@@ -90,6 +90,7 @@ import {
 } from "@/lib/indicatorLines";
 import { downsampleSeries, downsampleOhlc, isPriceLine, splitFormingOhlc, splitFormingSeries, splitPaneForming, formingTitle, withLiveBar, type FormingPoint } from "@/lib/chartFrequency";
 import { finishRuleFor } from "@shared/formingPeriod";
+import { rollMarks } from "@shared/futures";
 import { useLiveBar } from "@/lib/liveBar";
 import { inferMacroFreq, isMacroSeries, macroPeriodLabel, type MacroFreq } from "@/lib/macroOverlay";
 import { useIndicatorColors } from "@/lib/indicatorColorsContext";
@@ -2524,6 +2525,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   const quarterShadingCleanupRef = useRef<(() => void) | null>(null);
   const regimeShadingCleanupRef = useRef<(() => void) | null>(null);
   const markersPluginRef = useRef<any>(null);
+  const rollMarkersRef = useRef<{ detach: () => void } | null>(null);
   const haSignalsPluginRef = useRef<any>(null);
   const vertLinePrimitivesRef = useRef<VerticalLinePrimitive[]>([]);
   // Keep a stable ref to onCrosshairMove so the subscription closure never goes stale
@@ -5675,6 +5677,31 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
           text: m.text,
         })) as SeriesMarker<Time>[]);
       } catch {}
+    }
+
+    // ── A future's contract rolls (shared/futures.ts): a small grey dot under the first bar of each new contract ──
+    // Estimated days, never in any indicator. The newest but one says what they are (at the newest the words can run
+    // off the edge). None on monthly bars, where a contract that rolls every month would mark every bar.
+    if (rollMarkersRef.current) {
+      try { rollMarkersRef.current.detach(); } catch {}
+      rollMarkersRef.current = null;
+    }
+    const rollPs = closePs ?? transformedPaneSeries.find((ps) => closeRatioPair(ps));
+    if (rollPs?.visible && rollPs.data.length > 0 && (seriesFreqEff(rollPs) ?? hostPeriod) !== "monthly") {
+      const target = (candleOn && rollPs === closePs ? seriesMapRef.current.get(`${activeTicker}:ohlc`) : undefined) ?? seriesMapRef.current.get(rollPs.id);
+      const marks = target ? rollMarks(closeRatioPair(rollPs) ?? rollPs.ticker, rollPs.data.map((d: { time: string | number }) => d.time)) : [];
+      if (marks.length) {
+        try {
+          rollMarkersRef.current = createSeriesMarkers(target!, marks.map((m, i) => ({
+            time: m.time as Time,
+            position: "belowBar",
+            color: "#94a3b8",
+            shape: "circle",
+            size: 0.35,
+            ...(i === Math.max(0, marks.length - 2) ? { text: "roll (est.)" } : {}),
+          })) as SeriesMarker<Time>[]);
+        } catch {}
+      }
     }
 
     // ── Clean up previous primitives (quarter shading + vertical lines) ──

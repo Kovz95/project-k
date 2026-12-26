@@ -14,7 +14,7 @@ function isStockDatabaseFiltersState(value: unknown): value is StockDatabaseFilt
   return (
     Array.isArray(o.countries) &&
     Array.isArray(o.exchanges) &&
-    (o.assetType === "All" || o.assetType === "Stocks" || o.assetType === "ETFs") &&
+    (o.assetType === "All" || o.assetType === "Stocks" || o.assetType === "ETFs" || o.assetType === "Futures") &&
     Array.isArray(o.economies) &&
     Array.isArray(o.sectors) &&
     Array.isArray(o.subsectors) &&

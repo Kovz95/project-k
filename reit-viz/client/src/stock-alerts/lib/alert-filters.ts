@@ -327,7 +327,9 @@ export function toServerFilters(
         ? ["Stock"]
         : filters.assetType === "ETFs"
           ? ["ETF"]
-          : undefined,
+          : filters.assetType === "Futures"
+            ? ["Future"]
+            : undefined,
     economies: list(filters.economies),
     sectors: list(filters.sectors),
     subsectors: list(filters.subsectors),

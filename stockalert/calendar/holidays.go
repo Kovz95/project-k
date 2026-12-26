@@ -53,6 +53,10 @@ const dateLayout = "2006-01-02"
 // exchanges not in exchange_calendars (listed in holidays_generated.go) — so
 // callers gracefully fall back to weekday-only logic.
 func isHoliday(exchange, localDate string) bool {
+	if exchange == ExchangeFutures {
+		d, err := time.Parse(dateLayout, localDate)
+		return err == nil && futuresHoliday(d)
+	}
 	if days, ok := ExchangeHolidays[exchange]; ok {
 		return days[localDate]
 	}

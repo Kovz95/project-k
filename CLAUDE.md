@@ -578,6 +578,21 @@ first line still names the Next file they came from. How it fits together:
   phone's sign-up). Actions in `vizActions/push-actions.ts`. Tests:
   `npx tsx --test reit-viz/scripts/push.test.ts` and `phone-app.test.ts`.
 
+## Futures
+
+`reit-viz/docs/futures-plan.md`. FMP's 40 continuous front-month futures are listings on an exchange of their own,
+`FUTURES` (`stockalert/calendar/futures.go`; migration 036, `asset_type` `Future`), so jobs, alerts and the Scanner take
+them like any listing. viz's copy of the table is `shared/futures.ts`; `stockalert/calendar/testdata/futures.json` holds
+the two together (`UPDATE_FUTURES=1 go test ./calendar`).
+- The session opens at 18:00 New York the evening before its day: code that asks for an open, a candle's day or a
+  session goes through `calendar` (or `futuresSessionDay`), never `RegularSessionOpen` on the same date.
+- `RTYUSD`, `MGCUSD`, `SILUSD` and `ALIUSD` look like exchange rates, and `USX` is US cents: ask `isFuture` / `FutureOf`
+  before a pattern on the symbol.
+- They are in no list of companies (`universeSync.ts`), and have no dollar volume.
+- Prices are raw. Roll days are estimated (`futuresRollDays`), marked on Charts and noted on alerts; say "estimated".
+- Hourly alerts are checked only on an hour the contract traded (skip reason `no_new_bar`).
+- Tests: `futures`, `go test ./calendar`.
+
 ## The MCP connector
 
 `reit-viz/docs/mcp-connector.md`. Claude reads the site as a custom connector at `POST /mcp` (`server/mcp/`): valuations

@@ -20,6 +20,10 @@ var closedDayBars = map[string]map[string]bool{
 
 // ClosedDayBar reports whether a daily bar dated date (its calendar day) is one
 // FMP holds for a day the exchange was closed (closedDayBars).
+// Futures' are worked out by rule: every holiday but Good Friday (futures.go).
 func ClosedDayBar(exchange string, date time.Time) bool {
+	if exchange == ExchangeFutures {
+		return futuresHoliday(date) && !isGoodFriday(date)
+	}
 	return closedDayBars[exchange][date.Format("2006-01-02")]
 }

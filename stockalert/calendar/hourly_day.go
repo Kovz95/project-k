@@ -9,7 +9,12 @@ import "time"
 // the day its daily bar ends: FX's at 17:00 New York, so a candle from 17:00 is
 // the next day's (the Sunday-evening candles are Monday's); crypto's at midnight
 // UTC (reit-viz/docs/one-price-source-plan.md step 7 part 3).
+// Futures' session opens at 18:00 New York the evening before its day, and a
+// holiday's morning is the next session's, but Good Friday's (futures.go).
 func HourlyBarDay(exchange string, open time.Time) string {
+	if exchange == ExchangeFutures {
+		return futuresBarDay(open.In(LocationFor(exchange))).Format(dateLayout)
+	}
 	if c, ok := seriesCloses[exchange]; ok {
 		loc, err := time.LoadLocation(c.TZ)
 		if err != nil {

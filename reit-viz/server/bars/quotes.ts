@@ -5,6 +5,7 @@
 // own session table (shared/marketHours.ts) for the quote's exchange, FX's week (Sunday to Friday 17:00 New York) and
 // crypto's every day, and left out for an exchange the table lacks.
 import { EXCHANGES, dateInZone, statusAt, timeInZone, weekdayOf, type HolidayMap } from "../../shared/marketHours";
+import { futuresOpen, futuresSessionDay } from "../../shared/futures";
 
 /** One name's live quote, as Event Lab's Sigma and Earnings pages and Charts' forming day read it. */
 export interface LiveQuote {
@@ -50,6 +51,7 @@ const STATE: Record<string, string> = { open: "REGULAR", auction: "REGULAR", lun
 export function marketStateOf(fmpExchange: string, nowUtc: number, holidays?: HolidayMap): string | null {
   const ex = String(fmpExchange || "").toUpperCase();
   if (ex === "CRYPTO") return "REGULAR";
+  if (ex === "COMMODITY") return futuresOpen(nowUtc) ? "REGULAR" : "CLOSED";
   if (ex === "FOREX") {
     // Sunday 17:00 to Friday 17:00, New York.
     const NY = "America/New_York";
@@ -69,6 +71,7 @@ export function quoteDayOf(fmpExchange: string, timestampSec: unknown): string |
   if (typeof timestampSec !== "number" || !Number.isFinite(timestampSec) || timestampSec <= 0) return null;
   const ex = String(fmpExchange || "").toUpperCase();
   if (ex === "CRYPTO") return new Date(timestampSec * 1000).toISOString().slice(0, 10);
+  if (ex === "COMMODITY") return futuresSessionDay(timestampSec * 1000); // from 18:00 New York, the next day's
   const def = EXCHANGES.find((e) => e.id === FMP_EXCHANGE[ex]);
   return def ? dateInZone(timestampSec * 1000, def.tz) : null;
 }

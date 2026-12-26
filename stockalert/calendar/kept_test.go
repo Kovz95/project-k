@@ -22,8 +22,9 @@ func TestKeptSeriesExchange(t *testing.T) {
 		{"^GSPC", "INDEX", ExchangeNYSE},
 		{"2222.SR", "SAU", ExchangeAnyDay},
 		{"600519.SS", "SHH", ExchangeAnyDay},
-		{"GCUSD", "COMMODITY", ExchangeAnyDay},
-		{"BRK.B", "NYSE", ExchangeNYSE}, // a US class with a dot
+		{"GCUSD", "COMMODITY", ExchangeFutures},
+		{"SILUSD", "COMMODITY", ExchangeFutures}, // not a dollar rate,
+		{"BRK.B", "NYSE", ExchangeNYSE},          // a US class with a dot
 	}
 	for _, c := range cases {
 		if got := KeptSeriesExchange(c.sym, c.fmp); got != c.want {

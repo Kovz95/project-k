@@ -14,6 +14,8 @@ export const AUDIT_SKIP_REASONS: Record<string, string> = {
   already_triggered_today: "already fired that day",
   // An hourly alert that may fire again within the day is held to once a bar (alerts.repeat_within_day).
   already_triggered_this_bar: "already fired on this bar",
+  // An hourly alert on a future whose contract didn't trade in the hour that closed.
+  no_new_bar: "no new candle: it didn't trade this hour",
   disabled: "alert is off",
 };
 
