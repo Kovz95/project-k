@@ -1006,6 +1006,174 @@ const rankMatrixPairs: ResearchRun = async (spec) => {
   return out;
 };
 
+// ── Ranking: the Table's composite rank (each name's cross-sectional z per metric, weighted and signed, with its
+// group and own-history readings) and the Validate tab's walk forward, whose ridge fit is the Ridge Ranker's weights.
+// The page's own code: lib/rankingTemplates, lib/rankingTable and lib/rankingValidateRun.
+const RANK_READINGS: Record<string, string> = { value: "val", z: "z", own_percentile: "hp", own_z: "hz", group_percentile: "gp", group_z: "gz" };
+const ranking: ResearchRun = async (spec) => {
+  const [TM, T, V, VD, DS, CT, MC, AR] = await Promise.all([
+    import("@/lib/rankingTemplates"), import("@/lib/rankingTable"), import("@/lib/rankingValidateRun"), import("@/lib/rankingValidateDefaults"),
+    import("@/lib/dataService"), import("@/lib/classTaxonomy"), import("@/lib/metricCategories"), import("@/lib/apiRequest"),
+  ]);
+  await DS.getTickers(); // the workbook's names, levels and metrics, loaded before the page's first template
+  // What to rank: a template (one of the page's, or one saved on it), or metrics with weights and signs of their own.
+  let metrics: string[] = [], weights: Record<string, number> = {}, dirs: Record<string, number> = {};
+  let order: { sortCol: string; sortDir: "asc" | "desc" } = { sortCol: "compositeZ", sortDir: "asc" }, lookback = 250, template: string | null = null;
+  if (spec.template != null) {
+    const want = String(spec.template).trim().toLowerCase();
+    const built = TM.RANKING_TEMPLATES.find((t) => t.label.toLowerCase() === want);
+    if (built) {
+      metrics = built.metrics.filter((m) => !MC.isMetricUnavailable(m));
+      weights = built.metricWeights ?? {}; dirs = built.metricDirections ?? {}; order = TM.templateOrder(built);
+      if (built.sparklineLookback) lookback = built.sparklineLookback;
+      template = built.label;
+    } else {
+      const saved = TM.customTemplatesFrom(await (await AR.apiRequest("GET", "/api/ranking-templates")).json());
+      const ct = saved.find((t) => t.label.toLowerCase() === want);
+      if (!ct) throw new Error(`no template "${spec.template}": the page's are ${TM.RANKING_TEMPLATES.map((t) => t.label).join(", ")}${saved.length ? `; saved: ${saved.map((t) => t.label).join(", ")}` : ""}`);
+      metrics = ct.metrics; weights = ct.metricWeights ?? {}; dirs = ct.metricDirections ?? {};
+      template = `${ct.label} (saved)`;
+    }
+  }
+  if (Array.isArray(spec.metrics) && spec.metrics.length) {
+    metrics = [...new Set<string>(spec.metrics.map((m: unknown) => String(m).trim()).filter(Boolean))];
+    const off = metrics.filter((m) => MC.isMetricUnavailable(m));
+    if (off.length) throw new Error(`the workbook holds no ${off.join(", ")} (the page offers only the metrics it holds)`);
+  }
+  if (!metrics.length) throw new Error(template ? `none of ${template}'s metrics is held by the workbook` : "give a template or metrics");
+  if (spec.weights) for (const [m, w] of Object.entries(spec.weights as Record<string, unknown>)) {
+    if (!metrics.includes(m)) throw new Error(`a weight for ${m}, which isn't ranked`);
+    if (typeof w !== "number" || !Number.isFinite(w) || w < 0) throw new Error(`${m}'s weight is a number of 0 or more`);
+    weights = { ...weights, [m]: w };
+  }
+  if (spec.lowerIsBetter) for (const m of spec.lowerIsBetter as string[]) {
+    if (!metrics.includes(m)) throw new Error(`${m} is in lower_is_better but isn't ranked`);
+    dirs = { ...dirs, [m]: -1 };
+  }
+  if (spec.higherIsBetter) for (const m of spec.higherIsBetter as string[]) {
+    if (!metrics.includes(m)) throw new Error(`${m} is in higher_is_better but isn't ranked`);
+    dirs = { ...dirs, [m]: 1 };
+  }
+  const asOf = spec.asOf == null ? "" : String(spec.asOf);
+  if (asOf && !/^\d{4}-\d{2}-\d{2}$/.test(asOf)) throw new Error("as_of is a date, YYYY-MM-DD");
+  const avgDays = Number(spec.avgDays ?? 0);
+  if (!Number.isInteger(avgDays) || avgDays < 0) throw new Error("avg_days is a whole number of days, 0 for the day's own value");
+  if (spec.history != null) {
+    lookback = Number(spec.history);
+    if (!Number.isInteger(lookback) || lookback < 2) throw new Error("history is a whole number of days, 2 or more");
+  }
+  const levels = CT.visibleLevelsOf(T.CLASS_LEVELS);
+  const level = String(spec.level ?? "subindustry");
+  if (!levels.some((l) => l.key === level)) throw new Error(`level is one of ${levels.map((l) => l.key).join(", ")}`);
+  // The order: the template's (the composite unless it names another), or a metric's reading.
+  if (spec.sort != null && spec.sort !== "composite") {
+    const m = String(spec.sort), kind = RANK_READINGS[String(spec.reading ?? "value")];
+    if (!metrics.includes(m)) throw new Error(`sort is composite or a ranked metric (${metrics.join(", ")})`);
+    if (!kind) throw new Error(`reading is one of ${Object.keys(RANK_READINGS).join(", ")}`);
+    order = { sortCol: `sub:${kind}:${kind === "gp" || kind === "gz" ? level : ""}:${m}`, sortDir: order.sortDir };
+  } else if (spec.sort === "composite") order = { sortCol: "compositeZ", sortDir: order.sortDir };
+  if (spec.dir != null) {
+    if (spec.dir !== "asc" && spec.dir !== "desc") throw new Error("dir is asc or desc");
+    order = { ...order, sortDir: spec.dir };
+  }
+
+  // The Table: every workbook name's row (the z's are over all of them, as on the page), then the names asked for.
+  const rawRows = await DS.getMultiMetricForAllTickers(metrics, asOf || undefined, avgDays);
+  const trails = await T.loadRankingTrails(rawRows, metrics, lookback, asOf);
+  const all = T.compositeRowsOf(rawRows, metrics, trails, weights, dirs);
+  const asked: string[] = [...new Set<string>([...(Array.isArray(spec.tickers) ? spec.tickers : []), ...(Array.isArray(spec.list?.tickers) ? spec.list.tickers : [])].map(upper).filter(Boolean))];
+  const inScope = asked.length ? new Set(asked) : null;
+  const base = all.filter((r) => metrics.some((m) => r.values[m] !== null) && (!inScope || inScope.has(r.ticker)));
+  const sorted = T.sortRankingRows(base, order.sortCol, order.sortDir, {});
+  const top = Math.max(1, Math.min(2000, Number(spec.top ?? 100)));
+  const lvKey = level as import("@/lib/rankingTable").ClassLevelKey;
+  const one = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : +v.toFixed(1));
+  const out: Record<string, unknown> = {
+    ...(template ? { template } : {}),
+    metrics: metrics.map((m) => ({ metric: m, weight: weights[m] !== undefined ? weights[m] : 1, sign: dirs[m] === -1 ? "lower is better" : "higher is better" })),
+    as_of: asOf || "latest", avg_days: avgDays, history_days: lookback, group_level: level,
+    sort: { by: order.sortCol, dir: order.sortDir },
+    ranked: base.length, ...(inScope ? { not_ranked: asked.filter((t) => !base.some((r) => r.ticker === t)) } : {}),
+    rows: sorted.slice(0, top).map((r, i) => ({
+      place: i + 1, ticker: r.ticker, name: r.name, group: (r as unknown as Record<string, string>)[level] || null, composite: six(r.compositeZ),
+      metrics: Object.fromEntries(metrics.map((m) => [m, {
+        value: six(r.values[m]), z: six(r.zScores[m]),
+        own_percentile: one(r.histPctile[m]), own_z: six(r.histZScore[m]),
+        group_percentile: one(r.groupPctile[m]?.[lvKey]), group_z: six(r.groupZScore[m]?.[lvKey]),
+      }])),
+    })),
+    ...(sorted.length > top ? { more: sorted.length - top } : {}),
+  };
+  // Validate: the tab's walk forward on the same names, metrics, weights and signs.
+  if (spec.validate) {
+    const vo = (typeof spec.validate === "object" ? spec.validate : {}) as Record<string, unknown>;
+    const c: import("@/lib/rankingValidateRun").ValCfg = { ...V.DEFAULT_VAL_CFG };
+    const range = (k: string, [lo, hi]: readonly [number, number], int: boolean) => {
+      if (vo[k] == null) return undefined;
+      const v = Number(vo[k]);
+      if (!Number.isFinite(v) || v < lo || v > hi || (int && !Number.isInteger(v))) throw new Error(`validate.${k} is ${int ? "a whole number" : "a number"} from ${lo} to ${hi} (the tab's range)`);
+      return v;
+    };
+    c.years = range("years", VD.VAL_LIMITS.years, true) ?? c.years;
+    c.alpha = range("alpha", VD.VAL_LIMITS.alpha, false) ?? c.alpha;
+    c.tsWindow = range("tsWindow", VD.VAL_LIMITS.tsWindow, true) ?? c.tsWindow;
+    c.nBuckets = range("buckets", VD.VAL_LIMITS.nBuckets, true) ?? c.nBuckets;
+    if (vo.every != null) {
+      const e = VD.VAL_EVERY.find((x) => x.key === vo.every);
+      if (!e) throw new Error(`validate.every is one of ${VD.VAL_EVERY.map((x) => x.key).join(", ")}`);
+      c.every = e.every; if ("cadence" in e) c.cadence = e.cadence; else delete c.cadence;
+    }
+    if (vo.within != null) {
+      if (!levels.some((l) => l.key === vo.within)) throw new Error(`validate.within is one of ${levels.map((l) => l.key).join(", ")}`);
+      c.scope = String(vo.within);
+    }
+    const tickers = base.map((r) => r.ticker);
+    const refused = V.validateRefusal(metrics, tickers);
+    if (refused) out.validate = { not_run: refused };
+    else {
+      const byT = new Map(all.map((r) => [r.ticker, r]));
+      const groupOf = (t: string, lv: string) => (byT.get(t) as unknown as Record<string, string> | undefined)?.[lv];
+      const weightsArr = V.validateWeights(metrics, weights), dirsArr = V.validateDirs(metrics, dirs);
+      const scopeLevel = levels.find((l) => l.key === c.scope);
+      let got: Awaited<ReturnType<typeof V.runRankingValidate>>;
+      try { got = await V.runRankingValidate({ tickers, metrics, weightsArr, dirsArr, c, scopeLevel, groupOf }, { progress: () => {}, isCancelled: () => false }); }
+      catch (e) { got = null; out.validate = { not_run: String((e as Error)?.message ?? e) }; }
+      if (got) {
+        const { result: r, meta, note } = got;
+        const p1 = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? null : +(v * 100).toFixed(1));
+        const sum = (s: import("@/lib/rankValidate").RvHorizonSummary) => ({
+          forward: s.label, rebalances: s.n, rank_correlation: six(s.icMean), rank_correlation_t: six(s.icT), rank_correlation_positive_pct: p1(s.icHit),
+          best_minus_worst_pct: p1(s.lsMean), best_minus_worst_t: six(s.lsT), best_wins_pct: p1(s.lsHit),
+        });
+        const f = r.fit;
+        const fitted = f && metrics.length >= 2 ? V.fittedWeights(f, meta) : null;
+        const lastEq = r.equity.at(-1);
+        out.validate = {
+          names: meta.n, ...(meta.dropped ? { dropped_without_a_year_of_closes: meta.dropped } : {}), scope: meta.scopeLabel,
+          rebalances: r.rows.length, from: r.rows[0]?.date ?? null, to: r.rows.at(-1)?.date ?? null,
+          every: VD.VAL_EVERY.find((x) => (c.cadence === "weekly" ? "cadence" in x : !("cadence" in x) && x.every === c.every))?.key ?? null,
+          years: c.years, buckets: c.nBuckets, alpha: c.alpha, ...(c.alpha < 1 ? { ts_window: c.tsWindow } : {}),
+          sign: "a higher composite should do better: a composite that puts a multiple on + reads a negative correlation",
+          horizons: r.summaries.map(sum),
+          buckets_by_horizon: r.labels.map((label) => ({ forward: label, buckets: r.buckets.filter((b) => b.label === label).map((b) => ({ bucket: b.bucket + 1, periods: b.n, mean_pct: p1(b.mean), median_pct: p1(b.median), positive_pct: p1(b.hit) })) })),
+          ...(lastEq ? { compounded: { through: lastEq.date, best_bucket: six(lastEq.long), worst_bucket: six(lastEq.short), best_minus_worst: six(lastEq.ls) } } : {}),
+          members: r.byMember.map((mb) => ({ metric: mb.metric, weight: mb.weight, sign: mb.dir, [r.labels[0]]: sum(mb.summaries[0]) })),
+          ...(f && fitted ? { fitted_weights: {
+            how: `walk-forward ridge (lambda ${f.lambda}) of ${r.labels[0]} forward returns on the members' scores, each date fitted on earlier dates only`,
+            out_of_sample_rank_correlation: six(f.oosIc), out_of_sample_t: six(f.oosT), out_of_sample_periods: f.oosPeriods, in_sample_rank_correlation: six(f.inIc),
+            name_dates: f.rows, dates: f.dates, beats_noise: V.fitBeatsNoise(f),
+            proposed: metrics.map((m, k) => ({ metric: m, weight_now: meta.weights[k], weight: fitted.w[m], flip: f.signs[k] < 0, sign: fitted.d[m] === -1 ? "lower is better" : "higher is better" })),
+            ...(V.fitBeatsNoise(f) ? {} : { caution: "the fitted composite does not beat noise out of sample (|t| < 2): on these names the weights would fit noise (the tab's words)" }),
+          } } : {}),
+          ...(r.latest ? { latest: { date: r.latest.date, best: r.latest.scores.slice(0, 10).map((x) => ({ ticker: x.ticker, score: six(x.score) })), worst: r.latest.scores.slice(-10).reverse().map((x) => ({ ticker: x.ticker, score: six(x.score) })) } } : {}),
+          ...(note ? { note } : {}),
+        };
+      }
+    }
+  }
+  return out;
+};
+
 export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-pair-rank": pairRank,
   "research-pair-rank-validate": pairRankValidate,
@@ -1019,4 +1187,5 @@ export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-price-action": priceAction,
   "research-rank-matrix": rankMatrix,
   "research-rank-matrix-pairs": rankMatrixPairs,
+  "research-ranking": ranking,
 };

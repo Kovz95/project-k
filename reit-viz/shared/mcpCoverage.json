@@ -58,8 +58,8 @@
     {"what": "Any metrics side by side across names, with own-history and peer readings", "is": "tool", "tools": ["metric_cross_section", "valuation_snapshot", "estimate_revisions", "performance", "rs_ratings"]},
     {"what": "Save a ranking template", "is": "tool", "tools": ["save_ranking_template"]},
     {"what": "Delete a ranking template", "is": "todo", "step": "A4"},
-    {"what": "Validate: what sorting on a metric or a weighted score would have earned", "is": "part", "tools": ["quintile_backtest", "cohort_backtest"], "step": "B6"},
-    {"what": "The weighted composite rank and the Ridge Ranker", "is": "todo", "step": "B6"},
+    {"what": "Validate: what sorting on a metric or a weighted score would have earned", "is": "tool", "tools": ["run_page", "page_runs", "quintile_backtest", "cohort_backtest"]},
+    {"what": "The weighted composite rank and the Ridge Ranker", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"what": "Grouping, columns, the wall of charts, CSV", "is": "view"},
     {"nightly": "ranking"}
   ] },

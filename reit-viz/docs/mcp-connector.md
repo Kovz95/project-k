@@ -117,8 +117,8 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `run_screen` | `/api/alerts`, `POST /api/alerts/:id/try`, `POST /api/alerts/try`, `GET /api/alerts/try/:key` | one screen run now by its page's code, everything that passes; saves and posts nothing |
 | `research_pages` | none: `shared/mcpCoverage.json` and `server/mcp/researchTools.ts` | the Research hub's pages, the verbs each has and the tool that runs each; with a page, what its Optimize sweeps and its own settings with their defaults |
 | `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`, `research-harsi`, `research-zscore`, `research-momentum`, `research-combo`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI, Z-Score, Momentum, Combo): each name's best configurations, what followed their signals (Dual MA: a trade backtest), and where the name stands today |
-| `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs, Similar Setups, the Setups Screener, Sigma Snapshot, Price action, Rank Matrix and its Pairs tab): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
-| `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`, `-rank-matrix-pairs`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
+| `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs, Similar Setups, the Setups Screener, Sigma Snapshot, Price action, Rank Matrix and its Pairs tab, Ranking): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
+| `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`, `-rank-matrix-pairs`, `-ranking`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
 | `alert_history` | `audit-actions.getDashboardStatsFromServer`, `getTriggerCountByDayFromServer`, `getAlertHistory`, `alert-actions.getTopTriggeredAlerts`, `alert-history-actions.getTriggerHistoryByTicker` | the dashboard's counts and fires a day, a stock's fires, an alert's checks |
 | `alert_monitoring` | `scheduler-actions.getSchedulerStatus`, `getExchangeSchedule`, `audit-actions.getPerformanceMetrics`, `getFailedPriceData`, `getAuditLog` | whether the checker ran: the scheduler's state, the checks and their errors, the alerts whose prices failed, each exchange's last run |
@@ -576,6 +576,24 @@ With `viz:write`:
     server no longer has reads as none; the copy is still the answer when the server can't be reached.
   - Not in it: the Chart says column and sort (the browser's own direction reader) and the CSV.
   - Tests: `page-runs` (the real engine; the migration guard proved by turning the flag off) and `mcp.test.ts`.
+- **`ranking`** (2026-12-26) is Ranking's Table and its Validate tab: each name's cross-sectional z of every metric
+  (over the whole workbook, as on the page), the composite (the signed, weighted mean of the z's), and each metric's
+  value in the page's units with its percentile and z in its own history and in its group.
+  - What is ranked: a template from the page's menu (only the metrics the workbook holds, as `applyTemplate` keeps
+    them), one saved on the page (`/api/ranking-templates`), or metrics given; weights and signs given replace the
+    template's. The order is the template's (`templateOrder`) unless `sort` names a metric and a reading.
+  - Validate (`validate: true`, or the tab's settings: years, rebalance, within a level, the cross-section's share,
+    buckets) is the tab's own run on the names ranked: rank correlation and best less worst bucket by horizon, the
+    buckets, each metric alone, the compounded buckets, and with two metrics or more the ridge fit (the Ridge
+    Ranker): its out-of-sample rank correlation and t, `beats_noise` (the tab's rule) and the weights "Apply to
+    Weights" would set.
+  - The page's code moved as it stood: the templates into `client/src/lib/rankingTemplates.ts`, the composite rows,
+    trails and order into `lib/rankingTable.ts`, the tab's run into `lib/rankingValidateRun.ts`, its settings into
+    the pure `lib/rankingValidateDefaults.ts` (which the tool reads: `rankingTemplates` reaches the engine door, so
+    the tool names its templates in prose and the run's refusal lists them). Run against the old code on 17
+    templates, 120 tables, 12,840 sorts and 10 validations: the same each time.
+  - Not in it: the revision, attribution and Chart says columns, Validate's two-metric quadrant, and the CSV.
+  - Tests: `page-runs` (the real engine) and `mcp.test.ts`.
 - **`run_screen`** (2026-12-25) is a read: a try (`server/alerts/tryRun.ts`) runs one adapter in the Nightly
   Screens' own worker and stores nothing: no run row, no hit, no "seen" key, no Inbox card, so a nightly run's
   "new since last time" is what it would have been.
