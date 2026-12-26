@@ -10,6 +10,9 @@ import { monthNumber, weekNumber } from "@shared/periodBars";
 import { MAIN_HORIZONS, verdictHorizon } from "@shared/signalStats";
 import { cellValue, DASHBOARD_EDGE_DAYS, MIN_STOCK_FIRES, NAME_BREAKDOWN_MIN, STOCK_SORTS, breakdownEnough, statAt, stockRowsView, stockSortDesc, thinStocks } from "@/stock-alerts/viz/signals/signalViews";
 import type { BreakdownRow, DashboardSignals, LastSignal, StockRow } from "../stockAlerts/vizActions/signal-actions";
+import { queueBreakdown, tasksFor } from "@/stock-alerts/app/scheduler/_components/queueView";
+import type { QueueTaskData } from "../stockAlerts/actions/scheduler-actions";
+import type { DatabaseStatsData } from "../stockAlerts/actions/price-database-actions";
 import { computePeerDelta } from "@/lib/computePeerDelta";
 import { normalizeBlob } from "@/lib/rankingsModel";
 import { normalizeRunsBlob } from "@/lib/vsModels";
@@ -1646,7 +1649,7 @@ export function siteReadTools(k: Kit): void {
     title: "Is the alert checker running",
     description: [
       "Whether the alert checker ran and what it couldn't read: the scheduler's state (its heartbeat, the job running now, its last run and last error, its queue, any cadence that is stopped), the checks of the last `days` (how many, the share that got prices, the errors), the alerts whose prices failed most, and each exchange's last run on a `timeframe` beside how many names it priced of those it expected.",
-      "`errors` lists that many of the newest failed checks with their messages. Times are UTC. It reads only: starting, stopping or running the scheduler stays on the site.",
+      "`errors` lists that many of the newest failed checks with their messages. `queue_tasks`: the `timeframe`'s tasks in the queue as the Scheduler page lists them (each exchange's job, waiting, ready or running). Times are UTC. It reads only: starting, stopping or running the scheduler stays on the site.",
     ].join(" "),
     inputSchema: {
       days: z.number().int().min(1).max(90).default(7), timeframe: z.enum(["hourly", "daily", "weekly"]).default("daily"), errors: z.number().int().min(0).max(100).default(10),
@@ -1686,6 +1689,11 @@ export function siteReadTools(k: Kit): void {
         })),
       },
       ...(log ? { failed_checks: { in_days: a.days, total: log.totalCount, shown: log.rows.length, rows: log.rows.map(auditRow) } } : {}),
+      // The Scheduler page's queue card for this timeframe's tab, by its own rules (queueView).
+      queue_tasks: ((tf: QueueTaskData[]) => ({
+        timeframe: a.timeframe, ...queueBreakdown(tf), shown: Math.min(tf.length, 100),
+        tasks: tf.slice(0, 100).map((t) => ({ exchange: t.exchange, state: t.state, job: t.type, next_at: t.nextProcessAt })),
+      }))(tasksFor(await sa<QueueTaskData[]>(api, "scheduler-actions", "listQueueTasks", [""], ctx), a.timeframe)),
     };
   }));
 
@@ -1920,7 +1928,7 @@ export function siteReadTools(k: Kit): void {
     title: "How fresh and whole the data is",
     description: [
       "The site's own checks of its data, in one answer: the workbook (its last upload day, the day prices were extended to, names left out); the outside sources (macro series overdue, short interest, earnings dates, dollar volume, the rate-sensitivity build); the series audit (names and series that stopped updating, the EV series held at the upload, macro calendars that need new dates); and the price check of Charts' bars against the alert database's (names that agree, differ by over 1%, or are flagged for units, scale, a step or a stop).",
-      "`metric` lists the names where that series stopped, with each one's last day. Read it before trusting a number that looks stale.",
+      "`metric` lists the names where that series stopped, with each one's last day. `price_database`: the alert price database's bars as its Price Database page counts them (bars, names, first and last, by bar size). Read it before trusting a number that looks stale.",
     ].join(" "),
     inputSchema: { metric: z.string().max(80).optional() },
     annotations: { ...READ_ONLY, title: "How fresh and whole the data is" },
@@ -1936,6 +1944,18 @@ export function siteReadTools(k: Kit): void {
     const src = need(await api.get("/api/source-health", wait), "the sources' health") as Record<string, any>;
     const px = need(await api.get("/api/price-sources"), "the price check") as { running?: unknown; report?: Record<string, any> | null };
     const byNames = Object.entries(stale).map(([metric, rows]) => ({ metric, names: rows.length })).sort((x, y) => y.names - x.names);
+    // The Price Database page's cards (DatabaseStatsCards): hourly times are moments, the rest bar days. The alert stack
+    // being down is said here, not a reason to answer nothing about the rest; an answer with no counts says so.
+    const priceDatabase = async () => {
+      try {
+        const db = await sa<DatabaseStatsData>(api, "price-database-actions", "getDatabaseStats", [], ctx);
+        const size = (k: "hourly" | "daily" | "weekly" | "monthly") => ({ bars: db[`${k}Records`], names: db[`${k}Tickers`], first: db[`${k}Min`], last: db[`${k}Max`] });
+        const out = { hourly: size("hourly"), daily: size("daily"), weekly: size("weekly"), monthly: size("monthly") };
+        return Object.values(out).every((x) => !x.bars && x.first == null) ? { ...out, note: "the database answered no counts" } : out;
+      } catch (e) {
+        return { error: String((e as Error)?.message ?? e) };
+      }
+    };
     const si = src.finraShortInterest, c = px.report?.counts;
     return {
       workbook: {
@@ -1965,6 +1985,7 @@ export function siteReadTools(k: Kit): void {
         flags: c?.flags ?? null, in_alert_database_only: c?.alertOnly, no_shared_days: c?.noOverlap,
         with_an_issue: ((px.report.rows ?? []) as Record<string, any>[]).slice(0, 50).map((r) => ({ ticker: r.ticker, prices: r.charts, shared_days: r.shared, days_over_1pct: r.over1, worst: r.worst ?? null })),
       } : { note: "no price check has run yet" },
+      price_database: await priceDatabase(),
     };
   }));
 

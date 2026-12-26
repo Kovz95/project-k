@@ -251,6 +251,8 @@ const site = {
     { id: "b1", name: "My Office", tickers: ["AAA", "BBB"] },
     { id: "b2", name: "Scratch", tickers: ["AAA", "CCC"], weighting: "custom", customWeights: { AAA: 0.6, CCC: 0.4 }, pairs: [{ a: "AAA", b: "CCC" }], alerts: { enabled: true } },
   ] as Record<string, any>[],
+  /** What the alert price database's counts answer: as stored, nothing stored (the action's zeros), or the stack down. */
+  dbStats: "ok" as "ok" | "empty" | "down",
   prefs: new Map<string, unknown>([
     ["reit-viz:book", { v: 1, longs: [{ t: "AAA", w: 5, note: "core", at: "2026-11-02" }], shorts: [{ t: "BBB", w: null, note: "", at: "2026-12-01" }], window: 120, freq: "daily", topK: 3, hideBook: false, scope: null }],
     ["stock-alerts:time-zone:v1", "Europe/London"],
@@ -812,6 +814,21 @@ function mountSite(app: express.Express) {
       "scheduler-actions.getSchedulerStatus": () => ({ status: "running", heartbeat: "2026-12-25T07:20:00.000Z", currentJob: null, lastRun: { exchange: "NYSE", timeframe: "daily", completedAt: "2026-12-24T21:20:00.000Z" }, lastError: null, queueSize: 3, activeWorkers: 1, workerProcesses: 1, queueBreakdown: { pending: 1, scheduled: 2, active: 0, retry: 0, archived: 0 }, queuePaused: false, hourlyPaused: true, dailyPaused: false, weeklyPaused: false, monthlyPaused: false }),
       "audit-actions.getPerformanceMetrics": () => ({ totalChecks: 400, successfulPricePulls: 390, successRate: 97.512345, cacheHitRate: 12.5, avgExecutionTimeMs: 41.23456, totalErrors: 10, errorRate: 2.5, analysisPeriodDays: a }),
       "audit-actions.getFailedPriceData": () => toWire({ rows: [{ alertId: "a9", ticker: "ZZZ.L", stockName: "Zed", exchange: "LSE", timeframe: "daily", assetType: "Stock", failureCount: 7, lastFailure: new Date("2026-12-24T21:05:00.000Z"), avgExecutionTime: 3 }], totalFailedAlerts: 1, totalFailures: 7, failureRate: 1.75, assetTypeBreakdown: [{ assetType: "Stock", failedAlerts: 1, failureCount: 7 }], exchangeBreakdown: [{ exchange: "LSE", failedAlerts: 1, failureCount: 7 }] }),
+      "scheduler-actions.listQueueTasks": () => [
+        { state: "scheduled", type: "alerts:check", exchange: "NYSE", timeframe: "daily", nextProcessAt: "2026-12-26T21:40:00.000Z", id: "t1" },
+        { state: "active", type: "alerts:check", exchange: "LSE", timeframe: "daily", nextProcessAt: null, id: "t2" },
+        { state: "pending", type: "alerts:check", exchange: "ASX", timeframe: "hourly", nextProcessAt: null, id: "t3" },
+        { state: "scheduled", type: "alerts:check", exchange: "TSE", timeframe: "weekly", nextProcessAt: "2026-12-28T07:40:00.000Z", id: "t4" },
+      ],
+      "price-database-actions.getDatabaseStats": () => {
+        if (site.dbStats === "down") throw new Error("14 UNAVAILABLE");
+        const n = site.dbStats === "empty" ? 0 : 1;
+        return {
+          hourlyRecords: 1200000 * n, dailyRecords: 9000000 * n, weeklyRecords: 1800000 * n, monthlyRecords: 420000 * n, hourlyTickers: 900 * n, dailyTickers: 9600 * n, weeklyTickers: 9600 * n, monthlyTickers: 9600 * n,
+          hourlyMin: n ? "2021-12-27T14:30:00.000Z" : null, hourlyMax: n ? "2026-12-24T20:30:00.000Z" : null, dailyMin: n ? "2003-01-02" : null, dailyMax: n ? "2026-12-24" : null,
+          weeklyMin: n ? "2003-01-03" : null, weeklyMax: n ? "2026-12-19" : null, monthlyMin: n ? "2003-01-31" : null, monthlyMax: n ? "2026-11-30" : null,
+        };
+      },
       "scheduler-actions.getExchangeSchedule": () => ({ unscheduledAlerts: 1, rows: [
         { exchange: "New York Stock Exchange", symbol: "NYSE", alertsTied: 9, lastRunDate: "2026-12-24", lastRunEnd: "2026-12-24T21:20:00Z", stocksExpected: 3000, stocksPriced: 2990, nextRunUnix: 1798200000, isOpen: false },
         { exchange: "LSE", alertsTied: 1, lastRunDate: "", lastRunEnd: "", stocksExpected: 900, stocksPriced: -1, nextRunUnix: 0, isOpen: true },
@@ -2625,7 +2642,7 @@ test("alert_history: the dashboard's counts, a stock's fires, an alert's checks"
 test("alert_monitoring: whether the checker ran, and what it couldn't read", async () => {
   saCalls.length = 0;
   const m = (await call("alert_monitoring", { errors: 1 })).data;
-  assert.deepEqual(saCalls.map((c) => c.key), ["scheduler-actions.getSchedulerStatus", "audit-actions.getPerformanceMetrics", "audit-actions.getFailedPriceData", "scheduler-actions.getExchangeSchedule", "audit-actions.getAuditLog"], "reads only: nothing that starts, stops or runs the scheduler");
+  assert.deepEqual(saCalls.map((c) => c.key), ["scheduler-actions.getSchedulerStatus", "audit-actions.getPerformanceMetrics", "audit-actions.getFailedPriceData", "scheduler-actions.getExchangeSchedule", "audit-actions.getAuditLog", "scheduler-actions.listQueueTasks"], "reads only: nothing that starts, stops or runs the scheduler");
   assert.deepEqual(saCalls[4].arg, { days: 7, page: 1, pageSize: 1, sortField: "timestamp", sortDirection: "desc", statusFilter: "error" }, "the Errors tab's own ask");
   assert.deepEqual([m.checker.status, m.checker.heartbeat, m.checker.last_run.exchange, m.checker.stopped], ["running", "2026-12-25T07:20:00.000Z", "NYSE", ["hourly"]]);
   assert.deepEqual(m.checker.queue, { size: 3, pending: 1, scheduled: 2, active: 0, retry: 0, archived: 0 });
@@ -2639,7 +2656,14 @@ test("alert_monitoring: whether the checker ran, and what it couldn't read", asy
   assert.deepEqual([m.failed_checks.total, m.failed_checks.rows[0].error, m.failed_checks.rows[0].at], [10, "No data available", "2026-12-24T21:05:00.000Z"]);
   saCalls.length = 0;
   const quiet = (await call("alert_monitoring", { days: 30, timeframe: "weekly", errors: 0 })).data;
-  assert.deepEqual([saCalls.length, saCalls[1].arg, saCalls[3].arg, "failed_checks" in quiet], [4, 30, "weekly", false]);
+  assert.deepEqual([saCalls.length, saCalls[1].arg, saCalls[3].arg, "failed_checks" in quiet], [5, 30, "weekly", false]);
+  // The queue card's tab: that timeframe's tasks, counted by state (queueView), in the queue's order.
+  assert.deepEqual(m.queue_tasks, {
+    timeframe: "daily", scheduled: 1, pending: 0, active: 1, shown: 2,
+    tasks: [{ exchange: "NYSE", state: "scheduled", job: "alerts:check", next_at: "2026-12-26T21:40:00.000Z" }, { exchange: "LSE", state: "active", job: "alerts:check", next_at: null }],
+  });
+  assert.deepEqual([quiet.queue_tasks.timeframe, quiet.queue_tasks.scheduled, quiet.queue_tasks.tasks.map((t: any) => t.exchange)], ["weekly", 1, ["TSE"]]);
+  assert.equal(saCalls.at(-1)!.arg, "", "every queue, as the page asks");
 });
 
 test("setups_log: the logs, and one month-end's ranking and calls as the model wrote them", async () => {
@@ -2751,6 +2775,17 @@ test("data_health: the site's own checks of its data in one answer", async () =>
   site.priceReport = null;
   assert.deepEqual((await call("data_health", {})).data.price_check, { note: "no price check has run yet" });
   site.priceReport = report;
+  // The alert price database's cards: hourly times are moments, the rest bar days; no counts, or the stack down, said so.
+  assert.deepEqual(d.price_database, {
+    hourly: { bars: 1200000, names: 900, first: "2021-12-27T14:30:00.000Z", last: "2026-12-24T20:30:00.000Z" }, daily: { bars: 9000000, names: 9600, first: "2003-01-02", last: "2026-12-24" },
+    weekly: { bars: 1800000, names: 9600, first: "2003-01-03", last: "2026-12-19" }, monthly: { bars: 420000, names: 9600, first: "2003-01-31", last: "2026-11-30" },
+  });
+  site.dbStats = "empty";
+  assert.equal((await call("data_health", {})).data.price_database.note, "the database answered no counts");
+  site.dbStats = "down";
+  const down = (await call("data_health", {})).data;
+  assert.deepEqual([down.price_database, down.workbook.names], [{ error: "the alert engine: 14 UNAVAILABLE" }, 4], "the rest still answers");
+  site.dbStats = "ok";
 });
 
 test("trying a screen: one run at a time, kept a quarter of an hour, nothing but its hits", async () => {

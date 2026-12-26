@@ -11,6 +11,7 @@ import {
   useExchangeSchedule,
 } from "@/stock-alerts/lib/hooks/useScheduler";
 import type { Timeframe } from "@/stock-alerts/lib/hooks/useScheduler";
+import { activeTasks, queueBreakdown, tasksFor } from "./queueView";
 import type { SchedulerStatusData } from "@/stock-alerts/actions/scheduler-actions";
 import { formatRunAt } from "@/lib/timeFormat";
 import { useTimeView } from "@/lib/timeZone";
@@ -63,21 +64,16 @@ export function SchedulerStatusCard({ timeframe }: { timeframe: Timeframe }) {
 
   const enqueuedForTimeframe = useMemo(() => {
     if (!queueTasks) return [];
-    return queueTasks.filter((t) => t.timeframe === timeframe);
+    return tasksFor(queueTasks, timeframe);
   }, [queueTasks, timeframe]);
 
   // Per-timeframe queue breakdown (scheduled / pending / active) from the task list
-  const queueBreakdownByTimeframe = useMemo(() => {
-    const scheduled = enqueuedForTimeframe.filter((t) => t.state === "scheduled").length;
-    const pending = enqueuedForTimeframe.filter((t) => t.state === "pending").length;
-    const active = enqueuedForTimeframe.filter((t) => t.state === "active").length;
-    return { scheduled, pending, active };
-  }, [enqueuedForTimeframe]);
+  const queueBreakdownByTimeframe = useMemo(() => queueBreakdown(enqueuedForTimeframe), [enqueuedForTimeframe]);
 
   // The specific tasks currently being processed (Asynq "active" state), so the
   // card can list which exchanges are running, not just a count.
   const activeForTimeframe = useMemo(
-    () => enqueuedForTimeframe.filter((t) => t.state === "active"),
+    () => activeTasks(enqueuedForTimeframe),
     [enqueuedForTimeframe]
   );
 

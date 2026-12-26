@@ -445,6 +445,11 @@ In-App Channels' rules on `alert_inbox`, the queue on `alert_monitoring`, the Pr
    stock's 5-fire floor and sorts, the breakdown's floor, a cell's value, the Dashboard's horizons) moved as they
    stood into `stock-alerts/viz/signals/signalViews.ts`. Run against the old pages' code on 400 random sets
    (56,000 By stock views, 445,172 rows; 1,200 breakdowns; 23,158 cells): the same.
+2. **The Scheduler's queue and the Price Database's counts** (2026-12-26): `alert_monitoring` adds `queue_tasks`, the
+   Scheduler page's queue card for the `timeframe`'s tab (its tasks, and how many wait, are ready and run), whose
+   rules moved as they stood into `app/scheduler/_components/queueView.ts` (run against the old card on 3,000 random queues, 15,000 tabs: the same).
+   `data_health` adds `price_database`, the Price Database page's cards (bars, names, first and last, by bar size); the
+   alert stack being down is said there and the rest still answers.
 
 ## 5. Rules that stay
 
@@ -495,9 +500,9 @@ view only: a way of looking that an answer in words replaces.
 | What | Count |
 |---|---|
 | Things a person does on viz's pages | 239: 119 covered, 53 partly, 53 to build, 3 off, 11 need none |
-| Things a person does in the alert section | 49: 30 covered, 0 partly, 10 to build, 9 off, 0 need none |
+| Things a person does in the alert section | 49: 32 covered, 0 partly, 8 to build, 9 off, 0 need none |
 | Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
-| Alert section actions | 133: 60 covered, 0 partly, 24 to build, 47 off, 2 need none |
+| Alert section actions | 133: 62 covered, 0 partly, 22 to build, 47 off, 2 need none |
 
 Steps: **A1** a chart, a view, a wall or a workspace saved to open; **A2** presets that hold a page's own state
 (Stock Screener, Scanner, MTF setup, saved scans); **A3** a nightly screen saved from any Research page; **A4** the
@@ -854,12 +859,12 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Direction Ranks** `/stock-alerts/direction` | Which way every stock and pair of a group points | ✅ `direction_ranks` |
 |  | Follow a group; run now | ✅ `run_now` |
 | **Price Database** `/stock-alerts/price-database` | A name's stored bars; what the database lists | ✅ `price_bars`, `listings` |
-|  | The database's counts and freshness as the page shows them | ☐ C |
+|  | The database's counts and freshness as the page shows them | ✅ `data_health` |
 |  | Update prices now | ✕ off: data upkeep, run by the scheduler |
 | **Stock** `/stock-alerts/database/stock` | A listing's details | ✅ `listings` |
 |  | Delete a ticker | ✕ off: a way to break the data |
 | **Scheduler Status** `/stock-alerts/scheduler` | Whether the scheduler is running, and each exchange's schedule | ✅ `alert_monitoring` |
-|  | The queue's tasks | ☐ C |
+|  | The queue's tasks | ✅ `alert_monitoring` |
 |  | Start, stop, run an exchange's job | ✕ off: runs the alert checker, which messages people |
 | **Exchange Hours** `/stock-alerts/exchange-hours` | Each exchange's hours | ✅ `listings`, `alert_monitoring` |
 
@@ -897,10 +902,9 @@ Actions:
   `inbox-actions.deleteInboxChannel`, `inbox-actions.reorderInboxChannels`, `inbox-actions.setChannelRules`,
   `inbox-actions.setInboxRoute`, `inbox-actions.updateInboxChannel`,
   `scanner-template-actions.deleteScannerTemplate`
-- **C** (10): `inbox-actions.getInboxTimeframeCounts`, `inbox-actions.getRouteMatrix`,
+- **C** (8): `inbox-actions.getInboxTimeframeCounts`, `inbox-actions.getRouteMatrix`,
   `inbox-actions.listChannelRules`, `inbox-actions.listInboxChannels`, `inbox-actions.previewInboxRouting`,
-  `price-database-actions.getDatabaseStats`, `scanner-actions.getResponseAnalogs`,
-  `scheduler-actions.listQueueTasks`, `valuation-actions.getValuationKeys`,
+  `scanner-actions.getResponseAnalogs`, `valuation-actions.getValuationKeys`,
   `valuation-actions.getWorkbookValuations`
 
 Off, by reason: Discord: a secret, or a way to message people (34); a way to break the data (26); data upkeep, run
