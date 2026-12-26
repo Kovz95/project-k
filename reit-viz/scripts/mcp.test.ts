@@ -227,6 +227,22 @@ let clock = 1_800_000_000;
 const seriesCalls: { expression: string; n: number; last: string }[] = [];
 const saCalls: { key: string; arg: any; args: any[] }[] = [];
 /** What the stand-in site holds and the tools that change something write to. */
+/** The import lines of the defaults modules given, and of the defaults modules those load, that load anything else:
+ *  a defaults module is read on the server's own thread, so it may load types and other defaults modules, nothing more. */
+function impureDefaults(mods: string[]): string[] {
+  const bad: string[] = [], seen = new Set<string>(), todo = [...mods];
+  while (todo.length) {
+    const mod = todo.pop()!;
+    if (seen.has(mod)) continue;
+    seen.add(mod);
+    for (const line of fs.readFileSync(`client/src/lib/${mod}.ts`, "utf8").split("\n").filter((l) => /^(import|export)\b.*\bfrom\b/.test(l) && !/^import type\b/.test(l))) {
+      const from = /from "@\/lib\/(\w+Defaults)"/.exec(line)?.[1];
+      if (from) todo.push(from); else bad.push(`${mod}: ${line}`);
+    }
+  }
+  return bad;
+}
+
 const site = {
   baskets: [
     { id: "b1", name: "My Office", tickers: ["AAA", "BBB"] },
@@ -4735,10 +4751,71 @@ test("research_screen, RSI Regime: the page's own saved spec for one configurati
   const src = fs.readFileSync("server/mcp/researchScreen.ts", "utf8");
   const mods = [...src.matchAll(/from "@\/lib\/(\w+)"/g)].map((m) => m[1]);
   assert.deepEqual(mods.filter((m) => !/Defaults$/.test(m)), ["forwardReturns"], "the tool reads no client module but defaults and the date presets");
-  for (const mod of mods.filter((m) => /Defaults$/.test(m))) {
-    const imports = fs.readFileSync(`client/src/lib/${mod}.ts`, "utf8").split("\n").filter((l) => /^import\b/.test(l));
-    assert.deepEqual(imports.filter((l) => !/^import type\b/.test(l)), [], `${mod} imports types only`);
-  }
+  assert.deepEqual(impureDefaults(mods.filter((m) => /Defaults$/.test(m))), [], "each defaults module loads types and other defaults modules only");
+  site.tryOutcome = { ok: true, ms: 1, hits: [] };
+  await c.close();
+});
+
+test("research_screen, Oscillators and Slow Stochastic: each page's own saved spec for the configuration asked for", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (page: string, args: Record<string, unknown>) => {
+    const { tickers, frequency, period, fired, within_bars, side, ...settings } = args;
+    const r = await c.callTool({ name: "research_screen", arguments: { page, tickers: tickers ?? ["AAA", "GLOB"], ...(frequency ? { frequency } : {}), ...(period ? { period } : {}), ...(fired ? { fired } : {}),
+      ...(within_bars != null ? { within_bars } : {}), ...(side ? { side } : {}), ...(Object.keys(settings).length ? { settings } : {}) } }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
+  const last = () => site.tryPosts.at(-1) as Post;
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 800, hits: [{ key: "k", subject: "AAA", label: "▼ x", direction: -1, date: "2026-12-23", detail: "fired 1 bar ago" }] };
+
+  // Oscillators, the Stochastic: the page's defaults.
+  const st = (await call("oscillators", {})).data;
+  const { dateRange, ...oscSpec } = last().spec;
+  assert.deepEqual([last().screenId, oscSpec], ["oscillators-signal", {
+    tickerList: [{ ticker: "AAA", name: "Alpha Realty" }, { ticker: "GLOB", name: "GLOB" }], combinedBasket: null, datePreset: "10y", rollingEnd: false, pairTickerA: "", pairTickerB: "",
+    frequency: "daily", stochSignalMode: "cross_out_of_band", screen: { family: "stoch", kLen: 14, sk: 3, sd: 3, os: 20, ob: 80, label: "Stoch(14,3,3) 20/80" }, firingFilter: "recent", firingBars: 5,
+  }]);
+  assert.ok(dateRange && typeof dateRange === "object");
+  assert.deepEqual([st.asked, st.configuration, st.firing, st.short, st.rows], [
+    { page: "oscillators", names: 2, frequency: "daily", period: "10y", family: "stoch", k_period: 14, smooth_k: 3, smooth_d: 3, oversold: 20, overbought: 80, stoch_signals: "cross_out_of_band", fired: "recent", within_bars: 5 },
+    "Stoch(14,3,3) 20/80", 1, 1, [{ ticker: "AAA", side: "short", fired_on: "2026-12-23", detail: "fired 1 bar ago" }]]);
+  // Closes alone, the other signal, weekly, the newest bar.
+  await call("oscillators", { k_period: 5, smooth_k: 1, smooth_d: 5, oversold: 25, overbought: 75, stoch_signals: "k_crosses_d_in_zone", close_only: true, frequency: "weekly", fired: "latest_bar" });
+  assert.deepEqual([last().spec.screen, last().spec.stochSignalMode, last().spec.closeOnly, last().spec.frequency, last().spec.firingFilter],
+    [{ family: "stoch", kLen: 5, sk: 1, sd: 5, os: 25, ob: 75, label: "Stoch close-only(5,1,5) 25/75" }, "k_crosses_d_in_zone", true, "weekly", "today"]);
+  // The EWO: its own configuration, and no close-only switch saved for it.
+  const ewo = (await call("oscillators", { family: "ewo", ewo_fast: 10, ewo_slow: 50, ewo_threshold_pct: 0.5, close_only: true, within_bars: 12 })).data;
+  assert.deepEqual([last().spec.screen, last().spec.closeOnly, last().spec.firingBars, ewo.asked, ewo.configuration], [
+    { family: "ewo", fast: 10, slow: 50, thr: 0.5, label: "EWO(10,50) thr 0.5%" }, undefined, 12,
+    { page: "oscillators", names: 2, frequency: "daily", period: "10y", family: "ewo", ewo_fast: 10, ewo_slow: 50, ewo_threshold_pct: 0.5, fired: "recent", within_bars: 12 }, "EWO(10,50) thr 0.5%"]);
+
+  // Slow Stochastic: the page's defaults, with the grid of one the page sweeps to record firing.
+  const D = SLOW_STOCH_DEFAULTS;
+  const ss = (await call("slowstoch", {})).data;
+  const { dateRange: ssRange, ...ssSettings } = last().spec.settings;
+  assert.deepEqual([last().screenId, Object.keys(last().spec), ssSettings, last().spec.screen, last().spec.opts, last().spec.firingFilter, last().spec.firingBars, last().spec.basketObj], [
+    "slow-stoch-signal", ["tickerList", "basketObj", "datePreset", "rollingEnd", "settings", "screen", "opts", "firingFilter", "firingBars"],
+    { mode: "basket", frequency: "daily", freqKey: "daily", pairTickerA: "", pairTickerB: "", variant: null },
+    { kind: "kd_cross_in_zone", params: { kLength: 14, smoothK: 3, smoothD: 3, obThreshold: 80, osThreshold: 20 }, label: "KD Zone(14,3,3) OB80/OS20 · K-D Cross in Zone" },
+    { kind: "kd_cross_in_zone", grid: { kLength: [14], smoothK: [3], smoothD: [3], obThresholds: [80], osThresholds: [20] }, targetReturn: D.targetReturn, returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, minHold: D.minHold },
+    "recent", 5, null]);
+  assert.ok(ssRange && typeof ssRange === "object");
+  assert.deepEqual([ss.asked, ss.configuration], [{ page: "slowstoch", names: 2, frequency: "daily", period: "10y", signal: "kd_cross_in_zone", k_length: 14, smooth_k: 3, smooth_d: 3, overbought: 80, oversold: 20, min_hold_bars: 1, fired: "recent", within_bars: 5 }, "KD Zone(14,3,3) OB80/OS20 · K-D Cross in Zone"]);
+  await call("slowstoch", { signal: "k_threshold", k_length: 21, smooth_k: 5, overbought: 75, oversold: 25, close_only: true, min_hold_bars: 3, frequency: "monthly", period: "all" });
+  assert.deepEqual([last().spec.screen.label, last().spec.opts.kind, last().spec.opts.minHold, last().spec.settings.closeOnly, last().spec.settings.freqKey, last().spec.datePreset],
+    ["K Thr(21,5) OB75/OS25 · K OB/OS Cross", "k_threshold", 3, true, "monthly", "all"]);
+  // What a page can't run is refused before anything runs.
+  const before = site.tryPosts.length;
+  for (const [page, bad, why] of [
+    ["oscillators", { family: "ewo", ewo_fast: 50, ewo_slow: 34 }, /oscillators's settings: ewo_fast has to be under ewo_slow/], ["oscillators", { family: "macd" }, /oscillators's settings: family: /],
+    ["oscillators", { k_period: 1 }, /oscillators's settings: k_period: /], ["oscillators", { signal: "kd_cross" }, /oscillators's settings: no setting "signal"/],
+    ["slowstoch", { signal: "cross_out_of_band" }, /slowstoch's settings: signal: /], ["slowstoch", { overbought: 40 }, /slowstoch's settings: overbought: /], ["slowstoch", { family: "stoch" }, /slowstoch's settings: no setting "family"/],
+  ] as const) assert.match((await call(page, bad)).error!, why);
+  assert.equal(site.tryPosts.length, before, "nothing reached the worker");
   site.tryOutcome = { ok: true, ms: 1, hits: [] };
   await c.close();
 });
@@ -4768,15 +4845,13 @@ test("research_pages: the hub's pages and verbs from the coverage list, and a pa
   assert.deepEqual([byPage.get("roc").optimize, byPage.get("macross").evaluate, byPage.get("trendtemplate").screen], [
     { run_with: ["research_optimize"] }, { run_with: null, note: "not built yet: the page itself runs it" }, { run_with: ["run_screen"] },
   ]);
-  // A page's defaults module is read on the server's own thread: it imports types only, so it can't bring a page's
-  // engine and the browser's data layer with it (the Z-Score one did, through a constant, until it was caught).
+  // A page's defaults module is read on the server's own thread: it loads types and other defaults modules only, so
+  // it can't bring a page's engine and the browser's data layer with it (the Z-Score one did, through a constant,
+  // until it was caught).
   const tools = fs.readFileSync("server/mcp/researchTools.ts", "utf8");
   const defaultsModules = [...tools.matchAll(/from "@\/lib\/(\w+Defaults)"/g)].map((m) => m[1]);
   assert.ok(defaultsModules.length >= OPTIMIZE.length, "each page reads a defaults module");
-  for (const mod of defaultsModules) {
-    const imports = fs.readFileSync(`client/src/lib/${mod}.ts`, "utf8").split("\n").filter((l) => /^import\b/.test(l));
-    assert.deepEqual(imports.filter((l) => !/^import type\b/.test(l)), [], `${mod} imports types only`);
-  }
+  assert.deepEqual(impureDefaults(defaultsModules), [], "each defaults module loads types and other defaults modules only");
   assert.deepEqual([...tools.matchAll(/from "@\/lib\/(\w+)"/g)].map((m) => m[1]).filter((m) => !/Defaults$/.test(m)), ["forwardReturns"], "and the tools read no other client module but the horizons' labels");
   // A run's kind is one the worker has, and no two pages share one.
   assert.deepEqual(OPTIMIZE.map((p) => p.kind).filter((kind) => !RESEARCH[kind]), []);
