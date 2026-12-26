@@ -9,6 +9,7 @@ import {
 } from "@/lib/forwardReturns";
 import type { ForwardReturnProfile, SignalSummary, CompositeScore } from "@/lib/forwardReturns";
 import { stochSeries } from "@/lib/engine/charts";
+import { slowStochCfgLabel } from "@/lib/slowStochDefaults";
 
 // ── Types ──
 
@@ -241,7 +242,7 @@ export async function runStochOptimizer(
         for (const sd of grid.smoothD) {
           const { slowK, slowD } = getStoch(kLen, sk, sd);
           const signals = kdCrossSignals(slowK, slowD, warmup);
-          processSignals(signals, `K-D Cross(${kLen},${sk},${sd})`, `kd_${kLen}_${sk}_${sd}`, "kd_cross", { kLength: kLen, smoothK: sk, smoothD: sd, obThreshold: 80, osThreshold: 20 });
+          { const prm = { kLength: kLen, smoothK: sk, smoothD: sd, obThreshold: 80, osThreshold: 20 }; processSignals(signals, slowStochCfgLabel("kd_cross", prm), `kd_${kLen}_${sk}_${sd}`, "kd_cross", prm); }
           await tick();
         }
   } else if (opts.kind === "k_threshold") {
@@ -252,7 +253,7 @@ export async function runStochOptimizer(
         for (const ob of grid.obThresholds)
           for (const os of grid.osThresholds) {
             const signals = kThresholdSignals(slowK, ob, os, warmup);
-            processSignals(signals, `K Thr(${kLen},${sk}) OB${ob}/OS${os}`, `kthr_${kLen}_${sk}_${ob}_${os}`, "k_threshold", { kLength: kLen, smoothK: sk, smoothD: sd, obThreshold: ob, osThreshold: os });
+            { const prm = { kLength: kLen, smoothK: sk, smoothD: sd, obThreshold: ob, osThreshold: os }; processSignals(signals, slowStochCfgLabel("k_threshold", prm), `kthr_${kLen}_${sk}_${ob}_${os}`, "k_threshold", prm); }
             await tick();
           }
       }
@@ -264,7 +265,7 @@ export async function runStochOptimizer(
           for (const ob of grid.obThresholds)
             for (const os of grid.osThresholds) {
               const signals = kdCrossInZoneSignals(slowK, slowD, ob, os, warmup);
-              processSignals(signals, `KD Zone(${kLen},${sk},${sd}) OB${ob}/OS${os}`, `kdzone_${kLen}_${sk}_${sd}_${ob}_${os}`, "kd_cross_in_zone", { kLength: kLen, smoothK: sk, smoothD: sd, obThreshold: ob, osThreshold: os });
+              { const prm = { kLength: kLen, smoothK: sk, smoothD: sd, obThreshold: ob, osThreshold: os }; processSignals(signals, slowStochCfgLabel("kd_cross_in_zone", prm), `kdzone_${kLen}_${sk}_${sd}_${ob}_${os}`, "kd_cross_in_zone", prm); }
               await tick();
             }
         }

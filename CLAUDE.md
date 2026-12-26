@@ -653,8 +653,10 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
     now. No run is written for it: the nightly screens already run every page's screen (`server/alerts/adapters.ts`),
     so the tool builds the spec the page's "Alert me" saves and tries that kind, saving nothing. A page joins with
     one entry in `SCREENS`; its spec builder is a pure function in the page's defaults module, which the page's
-    "Alert me" calls too (`rsiRegimeDefaults.ts` `rsiScreenSpec`, `rsiScreenOf`). The input the optimizers open on
-    is `lib/optimizerInputDefaults.ts`.
+    "Alert me" calls too (`rsiRegimeDefaults.ts` `rsiScreenSpec`, `oscillatorsDefaults.ts` `oscScreenSpec`,
+    `slowStochDefaults.ts` `slowStochScreenSpec`), beside the configuration's name by the rule the page's sweep
+    uses. What the optimizer pages share is `lib/screenAlertDefaults.ts`; the input they open on is
+    `lib/optimizerInputDefaults.ts`. A defaults module loads types and other defaults modules only.
   - Tests: `research-run` (the real engine) and `mcp.test.ts`.
 - **Pages outside Research** (the plan's B6) are one set too (`server/mcp/pageTools.ts`): `page_runs` (each run, its
   page and its settings with the page's defaults) and `run_page` (a run and its settings). A run joins with one entry

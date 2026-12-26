@@ -4,6 +4,7 @@
 // rsi_regime, through server/alerts/research.ts), so a run asked for elsewhere is the page's run with the same
 // settings. No imports that load an engine: the server reads this file too.
 import type { Frequency } from "@/lib/useFrequency";
+import { firingScreenSummary } from "@/lib/screenAlertDefaults";
 
 export const RSI_REGIME_DEFAULTS = {
   returnMode: "threshold", targetReturn: 0.05, bandMin: 0.05, bandMax: 0.1,
@@ -116,6 +117,5 @@ export function rsiScreenSpec(a: {
   };
 }
 
-/** The line the save dialog shows. */
-export const rsiScreenSummary = (names: number, label: string, firingFilter: RsiFiringFilter, firingBars: number): string =>
-  `Every night: check ${names} name${names === 1 ? "" : "s"} for ${label} firing ${firingFilter === "today" ? "on the latest bar" : `within ${firingBars} bars`}.`;
+/** The line the save dialog shows (lib/screenAlertDefaults: the optimizer pages share it). */
+export const rsiScreenSummary = firingScreenSummary;

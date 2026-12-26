@@ -17,7 +17,7 @@ import { getDailyIndexFromWeekly } from "@/lib/getDailyIndexFromWeekly";
 import { HOURLY_BARS_PER_DAY } from "@/lib/hourlyBars";
 import { buildFiringInfo, tradePricesOf, type FiringInfo, type OscPriceData } from "@/lib/oscillatorsEngine";
 import type { EwoTask, EwoCoarseTask } from "@/lib/workerPool";
-import { STOCH_GRID, EWO_GRID, type StochGrid, type EwoGrid } from "@/lib/oscillatorsDefaults";
+import { STOCH_GRID, EWO_GRID, stochCfgLabel, type StochGrid, type EwoGrid } from "@/lib/oscillatorsDefaults";
 
 const Kt = computeForwardProfileOsc as any;
 const wo = summarizeSignalsOsc as any;
@@ -43,8 +43,8 @@ export const SIGNAL_LABELS = {
 };
 
 /** Config label for a stochastic run: close-only gets its own name so it's never read as the classic H/L one. */
-export const stochCfgLabel = (closeOnly: boolean, kLen: number, sk: number, sd: number, os: number, ob: number) =>
-  `${closeOnly ? "Stoch close-only" : "Stoch"}(${kLen},${sk},${sd}) ${os}/${ob}`;
+// The label rule lives with the page's defaults (no imports there: the server reads it too).
+export { stochCfgLabel };
 
 /** What a run reads of the page's settings. */
 export interface OscRunSettings {

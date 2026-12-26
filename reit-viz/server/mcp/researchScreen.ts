@@ -14,6 +14,8 @@ import { MA_CROSS_PRESETS } from "@/lib/maCrossDefaults";
 import { createDateRangeFromPreset } from "@/lib/forwardReturns";
 import { defaultInputSelection } from "@/lib/optimizerInputDefaults";
 import { RSI_CATEGORIES, RSI_REGIME_DEFAULTS, RSI_SCREEN_DEFAULTS, rsiRegimeResample, rsiScreenOf, rsiScreenSpec } from "@/lib/rsiRegimeDefaults";
+import { OSCILLATORS_DEFAULTS, OSC_FAMILIES, OSC_SCREEN_DEFAULTS, STOCH_SIGNAL_MODES, ewoCfgLabel, oscScreenSpec, stochCfgLabel, type OscScreen } from "@/lib/oscillatorsDefaults";
+import { SLOW_STOCH_DEFAULTS, SLOW_STOCH_KIND_LABELS, SLOW_STOCH_SCREEN_DEFAULTS, SLOW_STOCH_SIGNAL_KINDS, slowStochFreqKey, slowStochScreenOf, slowStochScreenSpec } from "@/lib/slowStochDefaults";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
 
@@ -56,6 +58,14 @@ export interface ScreenPage {
   notOffered: string;
 }
 
+/** The Oscillators page's screen of what was asked, named as its sweep names the configuration. */
+const oscScreenOfSettings = (s: Row): OscScreen => (s.family === "ewo"
+  ? { family: "ewo", fast: s.ewo_fast, slow: s.ewo_slow, thr: s.ewo_threshold_pct, label: ewoCfgLabel(s.ewo_fast, s.ewo_slow, s.ewo_threshold_pct) }
+  : { family: "stoch", kLen: s.k_period, sk: s.smooth_k, sd: s.smooth_d, os: s.oversold, ob: s.overbought, label: stochCfgLabel(s.close_only, s.k_period, s.smooth_k, s.smooth_d, s.oversold, s.overbought) });
+
+/** The Slow Stochastic page's screen of what was asked. */
+const slowStochScreenOfSettings = (s: Row) => slowStochScreenOf(s.signal, { kLength: s.k_length, smoothK: s.smooth_k, smoothD: s.smooth_d, obThreshold: s.overbought, osThreshold: s.oversold });
+
 /** The pages a tool runs Screen on. Exported for the tests and for research_pages. */
 export const SCREENS: ScreenPage[] = [
   {
@@ -90,6 +100,92 @@ export const SCREENS: ScreenPage[] = [
       });
     },
     asked: (s) => ({ rsi_period: s.rsi_period, oversold: s.oversold, overbought: s.overbought, signal: s.signal }),
+    notOffered: "hourly bars, pairs, a combined basket and a metric as the input series: the page itself runs those",
+  },
+  {
+    key: "oscillators", kind: "oscillators-signal",
+    what: "One configuration of the slow Stochastic (`family: stoch`: a period, the %K and %D smoothings, an oversold and an overbought level) or of the Elliott Wave Oscillator (`family: ewo`: a fast and a slow length and a threshold in percent). The Stochastic's signal is `stoch_signals`: %K crossing up out of oversold (a buy) or down out of overbought (a sell), or %K crossing %D while both sit in the zone. A name fires when the configuration's last signal, either side, is recent enough; `side` keeps one.",
+    defaults: { frequency: OSCILLATORS_DEFAULTS.frequency, datePreset: OSCILLATORS_DEFAULTS.datePreset, firingBars: OSC_SCREEN_DEFAULTS.firingBars },
+    settings: z.object({
+      family: z.enum(OSC_FAMILIES).default(OSCILLATORS_DEFAULTS.subMode as "stoch"),
+      k_period: z.number().int().min(2).max(200).default(OSC_SCREEN_DEFAULTS.stochK),
+      smooth_k: z.number().int().min(1).max(50).default(OSC_SCREEN_DEFAULTS.stochSmoothK),
+      smooth_d: z.number().int().min(1).max(50).default(OSC_SCREEN_DEFAULTS.stochSmoothD),
+      oversold: z.number().min(1).max(49).default(OSC_SCREEN_DEFAULTS.stochOS),
+      overbought: z.number().min(51).max(99).default(OSC_SCREEN_DEFAULTS.stochOB),
+      stoch_signals: z.enum(STOCH_SIGNAL_MODES).default(OSCILLATORS_DEFAULTS.stochSignalMode as "cross_out_of_band"),
+      close_only: z.boolean().default(false),
+      ewo_fast: z.number().int().min(1).max(200).default(OSC_SCREEN_DEFAULTS.ewoFast),
+      ewo_slow: z.number().int().min(2).max(400).default(OSC_SCREEN_DEFAULTS.ewoSlow),
+      ewo_threshold_pct: z.number().min(0).max(20).default(OSC_SCREEN_DEFAULTS.ewoThreshPct),
+    }).strict(),
+    doc: {
+      family: "stoch (the slow Stochastic) or ewo (the Elliott Wave Oscillator)",
+      k_period: "the Stochastic's period in bars (the sweep reads 5, 14 and 21)",
+      smooth_k: "the %K smoothing (the sweep reads 1, 3 and 5)",
+      smooth_d: "the %D smoothing (the sweep reads 3 and 5)",
+      oversold: "the Stochastic's oversold level (the sweep reads 15 to 25)",
+      overbought: "the Stochastic's overbought level (the sweep reads 75 to 85)",
+      stoch_signals: "cross_out_of_band (%K crossing up through oversold is a buy, down through overbought a sell) or k_crosses_d_in_zone (%K crossing %D while both sit in the zone); the Stochastic only",
+      close_only: "read the Stochastic on closes alone",
+      ewo_fast: "the EWO's fast length (the sweep reads 2 to 100)",
+      ewo_slow: "the EWO's slow length, over the fast one (the sweep reads 4 to 200)",
+      ewo_threshold_pct: "the EWO's threshold, in percent of price (the sweep reads 0 to 2)",
+    },
+    classified: false,
+    refuse: (s) => (s.family === "ewo" && s.ewo_fast >= s.ewo_slow ? "ewo_fast has to be under ewo_slow" : undefined),
+    label: (s) => oscScreenOfSettings(s).label,
+    // pages/Oscillators.tsx "Alert me" getSpec (lib/oscillatorsDefaults oscScreenSpec): the page's state, here its
+    // defaults with what was asked.
+    spec: (c, s, tickers) => oscScreenSpec({
+      tickerList: tickers, combinedBasket: null, range: { datePreset: c.period, rollingEnd: false }, dateRange: createDateRangeFromPreset(c.period),
+      pairTickerA: "", pairTickerB: "", frequency: c.frequency, stochSignalMode: s.stoch_signals, screen: oscScreenOfSettings(s),
+      firingFilter: c.firingFilter, firingBars: c.firingBars, closeOnly: s.family === "stoch" && s.close_only,
+    }),
+    asked: (s) => (s.family === "ewo"
+      ? { family: "ewo", ewo_fast: s.ewo_fast, ewo_slow: s.ewo_slow, ewo_threshold_pct: s.ewo_threshold_pct }
+      : { family: "stoch", k_period: s.k_period, smooth_k: s.smooth_k, smooth_d: s.smooth_d, oversold: s.oversold, overbought: s.overbought, stoch_signals: s.stoch_signals, ...(s.close_only ? { close_only: true } : {}) }),
+    notOffered: "hourly bars, pairs, a combined basket and a metric as the input series: the page itself runs those",
+  },
+  {
+    key: "slowstoch", kind: "slow-stoch-signal",
+    what: `One Slow Stochastic configuration (a %K length, the %K and %D smoothings, an overbought and an oversold level) and one \`signal\`: ${SLOW_STOCH_SIGNAL_KINDS.map((k) => `${k} (${SLOW_STOCH_KIND_LABELS[k]})`).join(", ")}. A K-D cross reads no levels, and a K threshold cross no %D smoothing. A name fires when the configuration's last signal, either side, is recent enough; \`side\` keeps one.`,
+    defaults: { frequency: SLOW_STOCH_DEFAULTS.frequency, datePreset: SLOW_STOCH_DEFAULTS.datePreset, firingBars: SLOW_STOCH_SCREEN_DEFAULTS.firingBars },
+    settings: z.object({
+      signal: z.enum(SLOW_STOCH_SIGNAL_KINDS).default(SLOW_STOCH_SCREEN_DEFAULTS.signalKind as "kd_cross_in_zone"),
+      k_length: z.number().int().min(2).max(200).default(SLOW_STOCH_SCREEN_DEFAULTS.kLength),
+      smooth_k: z.number().int().min(1).max(50).default(SLOW_STOCH_SCREEN_DEFAULTS.smoothK),
+      smooth_d: z.number().int().min(1).max(50).default(SLOW_STOCH_SCREEN_DEFAULTS.smoothD),
+      overbought: z.number().min(51).max(99).default(SLOW_STOCH_SCREEN_DEFAULTS.obThreshold),
+      oversold: z.number().min(1).max(49).default(SLOW_STOCH_SCREEN_DEFAULTS.osThreshold),
+      close_only: z.boolean().default(SLOW_STOCH_DEFAULTS.closeOnly),
+      min_hold_bars: z.number().int().min(0).max(250).default(SLOW_STOCH_DEFAULTS.minHold),
+    }).strict(),
+    doc: {
+      signal: "kd_cross (%K crossing %D), k_threshold (%K crossing the overbought or oversold level) or kd_cross_in_zone (%K crossing %D inside a zone)",
+      k_length: "the %K length in bars",
+      smooth_k: "the %K smoothing",
+      smooth_d: "the %D smoothing (a K threshold cross reads none)",
+      overbought: "the overbought level (a K-D cross reads none)",
+      oversold: "the oversold level (a K-D cross reads none)",
+      close_only: "read the Stochastic on closes alone",
+      min_hold_bars: "bars a signal must stand before the opposite one counts",
+    },
+    classified: false,
+    label: (s) => slowStochScreenOfSettings(s).label,
+    // pages/SlowStochOptimizer.tsx "Alert me" getSpec (lib/slowStochDefaults slowStochScreenSpec): the page's state,
+    // here its defaults with what was asked. The input is the price itself (no variant).
+    spec: (c, s, tickers) => {
+      const D = SLOW_STOCH_DEFAULTS;
+      return slowStochScreenSpec({
+        tickerList: tickers, basketObj: null, range: { datePreset: c.period, rollingEnd: false },
+        state: { mode: "basket", frequency: c.frequency, freqKey: slowStochFreqKey(c.frequency), dateRange: createDateRangeFromPreset(c.period), pairTickerA: "", pairTickerB: "" },
+        variant: null, closeOnly: s.close_only, screen: slowStochScreenOfSettings(s),
+        sweep: { targetReturn: D.targetReturn, returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, minHold: s.min_hold_bars },
+        firingFilter: c.firingFilter, firingBars: c.firingBars,
+      });
+    },
+    asked: (s) => ({ signal: s.signal, k_length: s.k_length, smooth_k: s.smooth_k, smooth_d: s.smooth_d, overbought: s.overbought, oversold: s.oversold, ...(s.close_only ? { close_only: true } : {}), min_hold_bars: s.min_hold_bars }),
     notOffered: "hourly bars, pairs, a combined basket and a metric as the input series: the page itself runs those",
   },
 ];

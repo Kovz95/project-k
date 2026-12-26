@@ -15,6 +15,7 @@ import {
 } from "@/lib/forwardReturns";
 import { weeklyDownsample, weeklyDownsamplePrices, expandWeeklyToDaily } from "@/lib/weeklyDownsample";
 import { getDailyIndexFromWeekly } from "@/lib/getDailyIndexFromWeekly";
+import { ewoCfgLabel } from "@/lib/oscillatorsDefaults";
 
 export interface WorkerPoolOptions {
   size?: number;
@@ -151,7 +152,7 @@ export async function runEwoDailyScan(task: EwoTask, isCancelled: () => boolean)
         ];
         const best = cats.reduce((a, b) => (a.composite.score > b.composite.score ? a : b), cats[0]);
         configs.push({
-          configLabel: `EWO(${fast},${slow}) thr ${thr}%`,
+          configLabel: ewoCfgLabel(fast, slow, thr),
           configKey: `${fast}_${slow}_${thr}`,
           categories: cats,
           bestCategory: best.category,
@@ -260,7 +261,7 @@ export async function runEwoCoarseScan(task: EwoCoarseTask, isCancelled: () => b
     ];
     const best = cats.reduce((a, b) => (a.composite.score > b.composite.score ? a : b), cats[0]);
     configs.push({
-      configLabel: `EWO(${fast},${slow}) thr ${thr}%`,
+      configLabel: ewoCfgLabel(fast, slow, thr),
       configKey: `${fast}_${slow}_${thr}`,
       categories: cats,
       bestCategory: best.category,
