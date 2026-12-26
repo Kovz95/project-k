@@ -2345,3 +2345,55 @@ test("research_screen, the Reversion Scanner and Fractal Trendline: what each pa
   }
   assert.ok(found >= 15, `${found} found`);
 });
+
+// ── Screen: the Pattern Screener (B4) ──────────────────────────────────────────────────────────────────────────
+import { PATTERN_DEFS as PURE_PATTERNS, PATTERN_SCREEN_CONFIG, PATTERN_DIRECTIONS, patternNameItem, patternScreenSpec } from "@/lib/patternScreenDefaults";
+import { PATTERN_DEFS as ENGINE_PATTERNS, matchesDirectionFilter } from "@/lib/patternScreenEngine";
+
+test("the Pattern Screener page saves its screen through the module a screen elsewhere reads", () => {
+  const page = fs.readFileSync("client/src/pages/PatternScreener.tsx", "utf8");
+  for (const line of ["const CHANNEL_TYPES: ChannelTypeDef[] = PATTERN_CHANNEL_TYPES;", "const DEFAULT_CONFIG: ScreenerConfig = { ...PATTERN_SCREEN_CONFIG, patternEnabled: { ...PATTERN_SCREEN_CONFIG.patternEnabled }, channelLookbacks: [...PATTERN_SCREEN_CONFIG.channelLookbacks], channelTypes: { ...PATTERN_SCREEN_CONFIG.channelTypes } };",
+    "useState(PATTERN_SCREEN_DEFAULTS.scope)", "useState(PATTERN_SCREEN_DEFAULTS.displayMode)", "spec: patternScreenSpec(workItems, config, displayMode),", "summary: patternScreenSummary(workItems.length, config),",
+    "getConfig={() => ({ ...config, colFilters: cf.filters })}", "onClick={() => setConfig({ ...DEFAULT_CONFIG })}"]) assert.ok(page.includes(line), line);
+  assert.ok(ENGINE_PATTERNS === PURE_PATTERNS, "the engine's pattern list is the module's");
+  assert.deepEqual([PURE_PATTERNS.length, Object.keys(PATTERN_SCREEN_CONFIG.patternEnabled), Object.values(PATTERN_SCREEN_CONFIG.patternEnabled).every(Boolean), PATTERN_SCREEN_CONFIG.channelTypes],
+    [18, PURE_PATTERNS.map((p) => p.id), true, { regression: true, parallel: true, "log-regression": false }]);
+  // The builders, on what a page can hold that a screen made elsewhere doesn't send: a label that isn't the key.
+  assert.equal(JSON.stringify(patternScreenSpec([{ key: "K", label: "L", source: { kind: "pair", a: "A", b: "B" }, extra: 1 } as any], { minConfidence: 0.5 }, "all")),
+    JSON.stringify({ items: [{ key: "K", label: "L", source: { kind: "pair", a: "A", b: "B" } }], config: { minConfidence: 0.5 }, displayMode: "all" }));
+  assert.deepEqual(patternNameItem("T", "T US"), { key: "T", label: "T US", source: { kind: "ticker", ticker: "T" } });
+  // The direction filter's words are the ones the engine reads.
+  assert.deepEqual(PATTERN_DIRECTIONS.map((f) => [1, -1, 0].filter((d) => matchesDirectionFilter(d, f))), [[1, -1, 0], [1], [-1], [0]]);
+});
+
+test("research_screen, the Pattern Screener: what the page's own detectors find now", async () => {
+  const list = ["AAA", "BBB", "T1", "SOLO", "NOVOL", "NEW"].map((ticker) => ({ ticker, name: ticker }));
+  const eng = await import("@/lib/patternScreenEngine");
+  let found = 0;
+  for (const [ask, settings] of [[{}, { max_age_bars: 60, min_confidence_pct: 30 }], [{}, { display: "all", max_age_bars: 120, min_confidence_pct: 20 }], [{}, { display: "all", max_age_bars: 120, min_confidence_pct: 20, direction: "bull" }],
+    [{}, { display: "all", max_age_bars: 120, min_confidence_pct: 20, channels: false }], [{}, { display: "all", max_age_bars: 120, min_confidence_pct: 20, patterns: false, channel_types: ["regression"] }],
+    [{ frequency: "weekly" }, { display: "all", max_age_bars: 40, min_confidence_pct: 20 }], [{}, { display: "all", max_age_bars: 120, min_confidence_pct: 20, pattern_types: ["sym_triangle", "rectangle"], channels: false }]] as [Partial<ScreenAsk>, Record<string, any>][]) {
+    const { hits, spec } = await screenHits("pattern", ask, settings, list);
+    // The page's own scan of each item and its table filters: every hit listed is one of those.
+    const patternOpts = eng.buildPatternOptions(spec.config), channelOpts = eng.buildChannelOptions(spec.config), pass = new Set<string>();
+    for (const item of spec.items) {
+      let loaded;
+      try { loaded = await eng.loadPatternItem(item.source); } catch { continue; }
+      const res = eng.scanPatternItem(item.key, item.label, loaded, spec.config, patternOpts, channelOpts);
+      if (res.status !== "ok") continue;
+      for (const h of spec.displayMode === "all" ? res.hits : res.hits.slice(0, 1)) if (eng.passesHitFilters(h, spec.config)) pass.add(h.kind === "pattern" ? `${item.key}|pattern|${h.type}|${h.startTime}` : `${item.key}|channel|${h.label}`);
+    }
+    assert.ok(hits.every((h) => pass.has(h.key)), `pattern ${JSON.stringify([ask, settings])}: each hit is one the page's table would show`);
+    // Nothing the page's table shows from the newest bars is left out: a hit that ended inside the window is listed.
+    assert.ok(hits.length <= pass.size && (pass.size === 0 || hits.length > 0 || settings.max_age_bars < 60), `${hits.length} of ${pass.size}`);
+    if (spec.displayMode === "latest") assert.equal(new Set(hits.map((h) => h.subject)).size, hits.length, "one hit a name");
+    if (settings.direction === "bull") assert.ok(hits.every((h) => h.direction === 1), "only hits that lean up");
+    if (settings.channels === false) assert.ok(hits.every((h) => !h.label.endsWith(" channel")), "no channels");
+    if (settings.patterns === false) assert.ok(hits.every((h) => h.label.endsWith(" channel")), "channels only");
+    if (settings.pattern_types) assert.ok(hits.every((h) => ["Sym Triangle", "Rectangle"].some((n) => h.label.includes(n))), "only the patterns asked for");
+    assert.ok(hits.every((h) => Number(/conf (\d+)%/.exec(h.detail)![1]) >= settings.min_confidence_pct - 1), "the confidence asked for");
+    assert.deepEqual([spec.config.timeframe, spec.config.maxAgeBars, spec.config.minConfidence, spec.items.length, spec.items[0], spec.displayMode], [ask.frequency ?? "daily", settings.max_age_bars, settings.min_confidence_pct / 100, 6, { key: "AAA", label: "AAA", source: { kind: "ticker", ticker: "AAA" } }, settings.display ?? "latest"]);
+    found += hits.length;
+  }
+  assert.ok(found >= 10, `${found} found`);
+});

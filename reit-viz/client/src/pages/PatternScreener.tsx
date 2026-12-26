@@ -1,5 +1,6 @@
 // Reconstructed from recovered-bundle/PatternScreener-BVupFpw-.js on 2026-06-11
 import { useState, useRef, useEffect, useMemo, useCallback } from "react";
+import { PATTERN_CHANNEL_TYPES, PATTERN_SCREEN_CONFIG, PATTERN_SCREEN_DEFAULTS, patternNameItem, patternScreenLabel, patternScreenSpec, patternScreenSummary } from "@/lib/patternScreenDefaults";
 import { CreateAlertButton } from "@/stock-alerts/viz/create-alert";
 import { yieldMain } from "@/lib/yieldMain";
 import { splitPairSymbol } from "@/lib/pairSymbol";
@@ -78,37 +79,11 @@ interface ScreenerRow {
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
-const CHANNEL_TYPES: ChannelTypeDef[] = [
-  { id: "regression", label: "Regression" },
-  { id: "parallel", label: "Parallel" },
-  { id: "log-regression", label: "Log Regression" },
-];
+const CHANNEL_TYPES: ChannelTypeDef[] = PATTERN_CHANNEL_TYPES;
 
 const CONFIG_STORAGE_KEY = "reit-viz.patternScreener.config.v1";
 
-const DEFAULT_CONFIG: ScreenerConfig = {
-  timeframe: "daily",
-  patternsEnabled: true,
-  patternPivotLookback: 5,
-  patternMinR2: 0.6,
-  patternSensitivity: 60,
-  patternMinTouches: 4,
-  patternMinBars: 15,
-  patternMaxBars: 120,
-  patternLookbackBars: 500,
-  patternEnabled: Object.fromEntries(PATTERN_DEFS.map((p) => [p.id, true])),
-  channelsEnabled: true,
-  channelMinR2: 0.4,
-  channelMinContainment: 0.9,
-  channelMinTouches: 4,
-  channelStdevMult: 2,
-  channelMaxChannels: 4,
-  channelLookbacks: [60, 120, 250, 500],
-  channelTypes: { regression: true, parallel: true, "log-regression": false },
-  minConfidence: 0.5,
-  maxAgeBars: 20,
-  directionFilter: "any",
-};
+const DEFAULT_CONFIG: ScreenerConfig = { ...PATTERN_SCREEN_CONFIG, patternEnabled: { ...PATTERN_SCREEN_CONFIG.patternEnabled }, channelLookbacks: [...PATTERN_SCREEN_CONFIG.channelLookbacks], channelTypes: { ...PATTERN_SCREEN_CONFIG.channelTypes } };
 
 // ---------------------------------------------------------------------------
 // Config persistence helpers
@@ -190,8 +165,8 @@ const HIT_COLUMNS: FilterColumn<ScreenerHit>[] = [
 // ---------------------------------------------------------------------------
 export default function PatternScreener() {
   const [allTickers, setAllTickers] = useState<{ ticker: string }[]>([]);
-  const [scope, setScope] = useState("universe");
-  const [displayMode, setDisplayMode] = useState("latest");
+  const [scope, setScope] = useState(PATTERN_SCREEN_DEFAULTS.scope);
+  const [displayMode, setDisplayMode] = useState(PATTERN_SCREEN_DEFAULTS.displayMode);
   const [config, setConfig] = useState<ScreenerConfig>(() => loadConfig());
   const [singleTicker, setSingleTicker] = useState("");
   const [pairTickerA, setPairTickerA] = useState("");
@@ -280,7 +255,7 @@ export default function PatternScreener() {
       ];
     }
     if (scope === "universe") {
-      return universeFilteredTickers.map((t: any) => ({ key: t.ticker, label: displaySymbolOf(t), source: { kind: "ticker", ticker: t.ticker } as PatternItemSource }));
+      return universeFilteredTickers.map((t: any) => patternNameItem(t.ticker, displaySymbolOf(t)) as { key: string; label: string; source: PatternItemSource });
     }
     if (scope === "pair") {
       if (!pairTickerA || !pairTickerB) return [];
@@ -599,12 +574,12 @@ export default function PatternScreener() {
             screenId="pattern-screener"
             route="/pattern-screener"
             presetKey="reit-viz:pattern-screener:presets"
-            defaultName={`Patterns · ${scope === "basket" ? "basket" : scope === "universe" ? `${workItems.length} names` : workItems[0]?.label ?? scope}`}
+            defaultName={`Patterns · ${patternScreenLabel(scope, workItems)}`}
             getSpec={() => workItems.length === 0 || asOf
               ? { error: workItems.length === 0 ? "No items in the selected scope." : "Clear the as-of date first — a nightly alert runs on each night's data." }
               : {
-                  spec: { items: workItems.map((w: any) => ({ key: w.key, label: w.label, source: w.source })), config, displayMode },
-                  summary: `Every night: run the pattern + channel detectors on these ${workItems.length} item${workItems.length === 1 ? "" : "s"} and report new hits (confidence ≥ ${Math.round(config.minConfidence * 100)}%, ${config.directionFilter === "any" ? "any direction" : config.directionFilter}).`,
+                  spec: patternScreenSpec(workItems, config, displayMode),
+                  summary: patternScreenSummary(workItems.length, config),
                 }}
             getConfig={() => ({ ...config, colFilters: cf.filters })}
             testIdPrefix="pattern-alert"

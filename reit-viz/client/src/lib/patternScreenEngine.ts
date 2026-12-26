@@ -7,12 +7,9 @@ import { finishRuleForDates, splitForming } from "@shared/formingPeriod";
 import { getYahooPairsRatio, type PairRatioData } from "@/lib/yahooPairsRatio";
 import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
 import { detectPatterns, getDefaultPatternOptions, detectChannels, getDefaultChannelOptions } from "@/lib/computeAutoTrendlines";
+import { PATTERN_DEFS, type PatternDef } from "@/lib/patternScreenDefaults";
 
-export interface PatternDef {
-  id: string;
-  label: string;
-  dir: 1 | -1 | 0;
-}
+export type { PatternDef };
 
 export interface ScreenerConfig {
   /** Bars the detectors run on (Charts' pattern panel offers the same). */
@@ -77,28 +74,8 @@ export interface OHLCBar {
   close: number;
 }
 
-export const PATTERN_DEFS: PatternDef[] = [
-  { id: "asc_triangle", label: "Asc Triangle", dir: 1 },
-  { id: "desc_triangle", label: "Desc Triangle", dir: -1 },
-  { id: "sym_triangle", label: "Sym Triangle", dir: 0 },
-  { id: "rising_wedge", label: "Rising Wedge", dir: -1 },
-  { id: "falling_wedge", label: "Falling Wedge", dir: 1 },
-  { id: "rectangle", label: "Rectangle", dir: 0 },
-  { id: "head_shoulders", label: "H&S", dir: -1 },
-  { id: "inv_head_shoulders", label: "Inverse H&S", dir: 1 },
-  { id: "double_top", label: "Double Top", dir: -1 },
-  { id: "double_bottom", label: "Double Bottom", dir: 1 },
-  { id: "triple_top", label: "Triple Top", dir: -1 },
-  { id: "triple_bottom", label: "Triple Bottom", dir: 1 },
-  { id: "cup_handle", label: "Cup & Handle", dir: 1 },
-  { id: "inv_cup_handle", label: "Inv Cup & Handle", dir: -1 },
-  { id: "bull_flag", label: "Bull Flag", dir: 1 },
-  { id: "bear_flag", label: "Bear Flag", dir: -1 },
-  { id: "bull_pennant", label: "Bull Pennant", dir: 1 },
-  { id: "bear_pennant", label: "Bear Pennant", dir: -1 },
-  // Only keys emitted by lib/detectChartPatterns (via detectPatterns) belong
-  // here; rounding tops/bottoms are not implemented.
-];
+// The pattern list lives with the page's other settings (lib/patternScreenDefaults), which the connector reads too.
+export { PATTERN_DEFS };
 
 export function getPatternLabel(id: string): string {
   return PATTERN_DEFS.find((p) => p.id === id)?.label ?? id;

@@ -25,6 +25,7 @@ import { ZSCORE_DEFAULTS } from "../client/src/lib/zscoreDefaults";
 import { MOMENTUM_DEFAULTS } from "../client/src/lib/momentumDefaults";
 import { COMBO_DEFAULTS } from "../client/src/lib/comboDefaults";
 import { MA_SLOPE_DEFAULTS, MA_SLOPE_DET_DEFAULTS } from "../client/src/lib/maSlopeDefaults";
+import { PATTERN_DEFS, PATTERN_SCREEN_CONFIG } from "../client/src/lib/patternScreenDefaults";
 import { RANGE_DEFAULTS } from "../client/src/lib/rangeDefaults";
 import { PAIR_OPT_DEFAULTS } from "../client/src/lib/pairOptDefaults";
 import { ATL_DEFAULTS } from "../client/src/lib/autoTrendlineDefaults";
@@ -5709,6 +5710,47 @@ test("research_screen, the Reversion Scanner and Fractal Trendline: each page's 
   await c.close();
 });
 
+test("research_screen, the Pattern Screener: the page's own saved spec for the detectors asked for", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const { tickers, frequency, period, fired, within_bars, ...settings } = args;
+    const r = await c.callTool({ name: "research_screen", arguments: { page: "pattern", tickers: tickers ?? ["AAA", "GLOB"], ...(frequency ? { frequency } : {}), ...(period ? { period } : {}), ...(fired ? { fired } : {}),
+      ...(within_bars != null ? { within_bars } : {}), ...(Object.keys(settings).length ? { settings } : {}) } }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
+  const last = () => site.tryPosts.at(-1) as Post;
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 800, hits: [{ key: "k", subject: "AAA", label: "▲ Bull Flag", direction: 1, date: "2026-12-22", detail: "conf 71%  · R² 0.82 · 5 touches · since 2026-11-20" }, { key: "k2", subject: "GLOB", label: "• Regression channel", direction: 0, date: "2026-12-24", detail: "conf 60%" }] };
+
+  // The page's defaults: every pattern, the two channel types it opens with, the best hit a name.
+  const d = (await call({})).data;
+  assert.deepEqual([last().screenId, last().spec], ["pattern-screener", { items: [{ key: "AAA", label: "AAA", source: { kind: "ticker", ticker: "AAA" } }, { key: "GLOB", label: "GLOB", source: { kind: "ticker", ticker: "GLOB" } }], config: PATTERN_SCREEN_CONFIG, displayMode: "latest" }]);
+  assert.deepEqual([d.asked, d.configuration, d.firing, d.long, d.short, d.rows], [
+    { page: "pattern", names: 2, frequency: "daily", display: "latest", min_confidence_pct: 50, max_age_bars: 20, direction: "any", patterns: true, channels: true, sensitivity: 60 }, "2 names", 2, 1, 0,
+    [{ ticker: "AAA", side: "long", date: "2026-12-22", found: "▲ Bull Flag", detail: "conf 71%  · R² 0.82 · 5 touches · since 2026-11-20" }, { ticker: "GLOB", date: "2026-12-24", found: "• Regression channel", detail: "conf 60%" }]]);
+  // What was asked becomes the page's config: the bars, the patterns switched on, the channels, the table's filters.
+  const q = (await call({ frequency: "monthly", display: "all", min_confidence_pct: 72.5, max_age_bars: 6, direction: "bear", pattern_types: ["head_shoulders", "double_top"], channel_types: ["log-regression"], sensitivity: 40, pivot_lookback: 3,
+    pattern_min_r2: 0.7, pattern_min_touches: 5, pattern_min_bars: 10, pattern_max_bars: 60, pattern_lookback_bars: 240, channel_min_r2: 0.5, channel_min_containment: 0.85, channel_min_touches: 3, channel_stdev: 2.5, channel_max: 2, channel_lookbacks: "24, 60" })).data;
+  assert.deepEqual([last().spec.config, last().spec.displayMode, q.asked.pattern_types, q.asked.channel_types], [{
+    timeframe: "monthly", patternsEnabled: true, patternPivotLookback: 3, patternMinR2: 0.7, patternSensitivity: 40, patternMinTouches: 5, patternMinBars: 10, patternMaxBars: 60, patternLookbackBars: 240,
+    patternEnabled: Object.fromEntries(PATTERN_DEFS.map((p) => [p.id, p.id === "head_shoulders" || p.id === "double_top"])), channelsEnabled: true, channelMinR2: 0.5, channelMinContainment: 0.85, channelMinTouches: 3, channelStdevMult: 2.5,
+    channelMaxChannels: 2, channelLookbacks: [24, 60], channelTypes: { regression: false, parallel: false, "log-regression": true }, minConfidence: 0.725, maxAgeBars: 6, directionFilter: "bear" }, "all", ["head_shoulders", "double_top"], ["log-regression"]]);
+  assert.deepEqual([(await call({ patterns: false })).data.asked.patterns, last().spec.config.patternsEnabled, last().spec.config.channelsEnabled], [false, false, true]);
+  const tries = site.tryPosts.length;
+  for (const [args, why] of [[{ pattern_types: ["bull_flag", "rounding_top"] }, /no pattern "rounding_top"/], [{ channel_types: ["curved"] }, /no channel "curved"/], [{ channel_lookbacks: "60, x" }, /channel_lookbacks: whole numbers of bars/],
+    [{ patterns: false, channels: false }, /neither detector is on/], [{ pattern_min_bars: 200 }, /pattern_min_bars has to be under pattern_max_bars/], [{ max_age_bars: 0 }, /max_age_bars/], [{ direction: "up" }, /direction/],
+    [{ period: "5y" }, /pattern takes no period: the page has no date range/], [{ within_bars: 5 }, /pattern takes no fired or within_bars: its window is the scan's own: settings.max_age_bars/]] as [Record<string, unknown>, RegExp][])
+    assert.match((await call(args)).error ?? "", why, JSON.stringify(args));
+  assert.equal(site.tryPosts.length, tries);
+  const pg = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page: "pattern" } })) as { content: { text: string }[] }).content[0].text).screen;
+  assert.deepEqual([pg.run_with, pg.every_run.fired, pg.settings.pattern_types.type, pg.settings.direction.choices, pg.settings.channel_lookbacks.default], ["research_screen", "none: its window is the scan's own: settings.max_age_bars", "a list of text", ["any", "bull", "bear", "neutral"], "60,120,250,500"]);
+  await c.close();
+});
+
 test("save_research_screen: what each page's Alert me posts for a screen that has run, and nothing for one that hasn't", async () => {
   const cookie = await login();
   const { tokens } = await connect(cookie, "ticked");
@@ -5763,6 +5805,9 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
     ["autotl", { frequency: "weekly", within_bars: 8 }, { sweep: true, lengths: "5, 10", rejection: false }, { kind: "auto-trendline", route: "/auto-trendline-backtest", presetKey: "page:auto-trendline", name: "Fractal TL · n 5,10 · weekly",
       config: { n: 10, sweepMode: true, nList: "5, 10", scopeMode: "basket", basketTickers: names, timeframe: "weekly", minSignals: 5, minBars: 252, enabledKinds: ["cross_above_upper", "cross_above_lower", "cross_below_lower"], primaryHorizon: "1M",
         liveOnly: true, liveMaxBars: 8, inputSelection: { kind: "close", series: "close" }, universePin: null } }],
+    ["pattern", { frequency: "weekly" }, { display: "all", min_confidence_pct: 65, direction: "bull", pattern_types: ["bull_flag", "cup_handle"], channels: false }, { kind: "pattern-screener", route: "/pattern-screener", presetKey: "reit-viz:pattern-screener:presets",
+      name: "Patterns · 2 names", config: { ...PATTERN_SCREEN_CONFIG, timeframe: "weekly", minConfidence: 0.65, directionFilter: "bull", channelsEnabled: false,
+        patternEnabled: Object.fromEntries(PATTERN_DEFS.map((d) => [d.id, d.id === "bull_flag" || d.id === "cup_handle"])), scopeDef: { scope: "universe", universePin: { name: "Nightly screen", tickers: names, savedAt: "", mode: "exact" } } } }],
   ];
   for (const [page, ask, settings, want] of pages) {
     const tries = site.tryPosts.length;
@@ -5782,13 +5827,13 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
   const src = (f: string) => fs.readFileSync(f, "utf8");
   assert.ok(src("client/src/lib/alerts.ts").includes("export const alertPresetKey = (kind: string) => `optimizer:${kind}`;"));
   const files: Record<string, string> = { rsi: "RSIRegimeOptimizer", oscillators: "Oscillators", slowstoch: "SlowStochOptimizer", roc: "ROCOptimizer", tva: "TVAOptimizer", harsi: "HarsiOptimizer",
-    momentum: "MomentumOptimizer", z: "ZScoreOptimizer", combo: "ComboOptimizer", dualma: "DualMAOptimizer", macross: "MACrossoverOptimizer", gapfill: "GapFillScreener", fib: "FibScreener", maslope: "MaSlope", scanner: "Scanner", autotl: "AutoTrendlineBacktest" };
+    momentum: "MomentumOptimizer", z: "ZScoreOptimizer", combo: "ComboOptimizer", dualma: "DualMAOptimizer", macross: "MACrossoverOptimizer", gapfill: "GapFillScreener", fib: "FibScreener", maslope: "MaSlope", scanner: "Scanner", autotl: "AutoTrendlineBacktest", pattern: "PatternScreener" };
   assert.deepEqual(Object.keys(files).sort(), SCREENS.map((x) => x.key).sort(), "every page a screen runs on");
   for (const x of SCREENS) {
     const page = src(`client/src/pages/${files[x.key]}.tsx`);
     for (const line of [`screenId="${x.kind}"`, x.presetKey ? `presetKey="${x.presetKey}"` : `presetKey={alertPresetKey("${x.preset}")}`, `route="${x.route}"`]) assert.ok(page.includes(line), `${x.key}: ${line}`);
     // The page's own name for a saved screen: its title, then the configuration's name.
-    assert.match(page, new RegExp("defaultName=\\{`" + x.title + " · \\$\\{(lastScreen\\.label|screenMeta\\.label|paramsLabel\\(screenCfg\\.params\\)|maCrossScreenName\\(screenCfg\\)|gapFillScreenLabel\\(\\{ bars, dirFilter, minGapPct \\}\\)|fibScreenLabel\\(\\{ mode, freq, maxAbsDistPct \\}\\)|maSlopeScreenLabel\\(settings, freq\\)|scannerScreenLabel\\(scanMode, activeTickers\\.length\\)|atlScreenLabel\\(\\{ sweepMode, nValues, n, timeframe \\}\\))\\}`\\}"), `${x.key}: its name`);
+    assert.match(page, new RegExp("defaultName=\\{`" + x.title + " · \\$\\{(lastScreen\\.label|screenMeta\\.label|paramsLabel\\(screenCfg\\.params\\)|maCrossScreenName\\(screenCfg\\)|gapFillScreenLabel\\(\\{ bars, dirFilter, minGapPct \\}\\)|fibScreenLabel\\(\\{ mode, freq, maxAbsDistPct \\}\\)|maSlopeScreenLabel\\(settings, freq\\)|scannerScreenLabel\\(scanMode, activeTickers\\.length\\)|atlScreenLabel\\(\\{ sweepMode, nValues, n, timeframe \\}\\)|patternScreenLabel\\(scope, workItems\\))\\}`\\}"), `${x.key}: its name`);
     // A scanner page's state is its own (below): the rest is an optimizer's picked list.
     if (x.config) continue;
     // What a reopen restores: each key is one the page's restore reads, and the values ones it takes.
@@ -5844,6 +5889,15 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
   for (const guard of ['state?.scopeMode === "basket"', "if (Array.isArray(state?.basketTickers)) setBasketTickers(state.basketTickers);", 'if (state?.timeframe === "daily" || state?.timeframe === "weekly" || state?.timeframe === "monthly") setTimeframe(state.timeframe);',
     'if (typeof state?.liveOnly === "boolean") setLiveOnly(state.liveOnly);', 'if (typeof state?.liveMaxBars === "number") setLiveMaxBars(state.liveMaxBars);', 'if (typeof state?.nList === "string") setNList(state.nList);',
     "setEnabledKinds(new Set(state.enabledKinds.filter((k: string) => (ALL_CROSS_KINDS as readonly string[]).includes(k)) as CrossKind[]));", "onChange={(e) => setLiveMaxBars(Math.max(1, Number(e.target.value) || 20))}"]) assert.ok(atlPage.includes(guard), guard);
+  // The Pattern Screener's templates take the detectors' settings flat and the universe as scopeDef, which the
+  // workspace restore reads: the Universe scope, pinned to exactly the names.
+  const patPage = src("client/src/pages/PatternScreener.tsx"), patEngine = src("client/src/lib/patternScreenEngine.ts");
+  for (const guard of ["const { colFilters, scopeDef, ...rest } = (cfg ?? {}) as any;", "setConfig((prev) => ({ ...prev, ...rest }));", 'if (scopeDef && typeof scopeDef === "object") restoreWorkspace(scopeDef);',
+    'if (["single", "universe", "pair", "pairCombo", "basket"].includes(s.scope)) setScope(s.scope);', 'if ("universePin" in s) universePin.hydrate(s.universePin);',
+    "() => (universePin.exact ? universePin.pick(universePool, (t: any) => t.ticker) : liveUniverseTickers),", "return universeFilteredTickers.map((t: any) => patternNameItem(t.ticker, displaySymbolOf(t))"]) assert.ok(patPage.includes(guard), guard);
+  const patCfg = cfgOf("pattern") as Record<string, any>, patFields = patEngine.slice(patEngine.indexOf("export interface ScreenerConfig {"), patEngine.indexOf("export interface HitLine"));
+  for (const k of Object.keys(patCfg)) assert.ok(k === "scopeDef" || new RegExp(`\\n  ${k}: `).test(patFields), `the screener's config holds ${k}`);
+  assert.deepEqual([Object.keys(patCfg.scopeDef), patCfg.scopeDef.universePin.mode, Object.keys(patCfg).length], [["scope", "universePin"], "exact", Object.keys(PATTERN_SCREEN_CONFIG).length + 1]);
   // MA Cross: the state its restore takes.
   for (const guard of ["if (s.signalType) setSignalType(s.signalType);", 'if (typeof s.minHold === "number") setMinHold(s.minHold);', 'if (s.optimizerMaScope === "all" || (MA_TYPES as readonly string[]).includes(s.optimizerMaScope)) setOptimizerMaScope(s.optimizerMaScope);'])
     assert.ok(src("client/src/pages/MACrossoverOptimizer.tsx").includes(guard), guard);
@@ -5871,7 +5925,7 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
   const [count2, tries2] = [site.screens.length, site.tryPosts.length];
   for (const [bad, why] of [
     [{ page: "roc", tickers: names, settings: { signal: "fast_slow_cross", roc_period: 60 } }, /roc_period has to be under slow_period/], [{ page: "tva", tickers: names, settings: { mult: 5 } }, /no setting "mult"/],
-    [{ page: "rsi", tickers: names, fired: "latest_bar", within_bars: 3 }, /within_bars goes with fired: recent/], [{ page: "rsi" }, /give tickers or a saved list/], [{ page: "pattern", tickers: names }, /page/],
+    [{ page: "rsi", tickers: names, fired: "latest_bar", within_bars: 3 }, /within_bars goes with fired: recent/], [{ page: "rsi" }, /give tickers or a saved list/], [{ page: "universal", tickers: names }, /page/],
     [{ page: "tva", tickers: names, frequency: "hourly" }, /frequency/],
   ] as [Record<string, unknown>, RegExp][]) assert.match((await run("save_research_screen", bad)).error!, why);
   assert.deepEqual([site.screens.length, site.tryPosts.length], [count2, tries2], "nothing ran and nothing was saved");
