@@ -51,8 +51,12 @@ g.fetch = async (u: any) => {
       "P/FFO LTM": c.map((v, k) => 14 + Math.sin(k / 55) * 4 + (v % 7) / 5), "Dividend Yield": c.map((v, k) => 0.04 + Math.sin(k / 70) * 0.012 + (v % 5) / 900), "FFO FY2": c.map((v, k) => 5 + Math.sin(k / 45) * 0.8 + (v % 3) / 40),
       Volume: c.map((v, k) => (t === "NOVOL" ? 0 : Math.round(1e6 * (1 + 0.6 * Math.sin(k / 9) + 0.3 * Math.sin(v))))) } });
   }
+  // The macro catalog's series (lib/macroStatic fetchMacroSeries), filled by the test that reads them.
+  if (p === "/api/macro/catalog") return json(Object.values(macroSeries).map((x) => x.meta));
+  if (p === "/api/macro/series") return json(Object.fromEntries(String(url.searchParams.get("ids")).split(",").filter((id) => macroSeries[id]).map((id) => [id, macroSeries[id]])));
   return json({ error: "not stubbed" }, 404);
 };
+const macroSeries: Record<string, { data: { time: string; value: number }[]; meta: Record<string, unknown> }> = {};
 
 /** The settings the connector's research_optimize sends for MA Cross (server/mcp/researchTools.ts): the page's defaults with what was asked. */
 const settingsFor = (over: Record<string, unknown> = {}) => ({
@@ -1456,10 +1460,11 @@ import { defaultInputSelection as PURE_INPUT } from "@/lib/optimizerInputDefault
 import { wilderRSI } from "@/lib/engine/charts";
 
 /** The spec the connector's research_screen sends for a page, after the wire (JSON), run by the nightly adapter. */
-const screenHits = async (page: string, ask: Partial<ScreenAsk>, settings: Record<string, unknown>, tickers: { ticker: string; name: string }[]) => {
+const screenHits = async (page: string, ask: Partial<ScreenAsk>, settings: Record<string, unknown>, tickers: { ticker: string; name: string }[], joined: Record<string, unknown> = {}) => {
   const p = SCREENS.find((x) => x.key === page)!;
   const c: ScreenAsk = { frequency: p.defaults.frequency, period: p.defaults.datePreset, firingFilter: "recent", firingBars: p.defaults.firingBars, ...ask };
-  const spec = JSON.parse(JSON.stringify(p.spec(c, p.settings.parse(settings), tickers)));
+  // `joined`: what the page's `prepare` reads off the site and joins to the settings (a catalog's entry).
+  const spec = JSON.parse(JSON.stringify(p.spec(c, { ...p.settings.parse(settings), ...joined }, tickers)));
   return { spec, hits: await ADAPTERS[p.kind](spec) };
 };
 
@@ -2411,4 +2416,197 @@ test("research_screen, the Pattern Screener: what the page's own detectors find 
     found += hits.length;
   }
   assert.ok(found >= 10, `${found} found`);
+});
+
+// ── Range's nightly screen (server/alerts/adapters.ts "range-bands"; lib/rangeDefaults, moved out of the engine) ──
+import * as RANGE_PURE from "@/lib/rangeDefaults";
+import * as RANGE_ENGINE from "@/lib/rangeEngine";
+
+test("the Range page saves its screen through the module a screen elsewhere reads", () => {
+  const page = fs.readFileSync("client/src/pages/RangeOptimizer.tsx", "utf8");
+  for (const line of ["defaultName={`Range · ${rangeScreenLabel(activeIndicators, horizonDays)}`}", "summary: rangeScreenSummary(tickers.length),",
+    "spec: rangeScreenSpec({ tickers, inputSelection, freqMode, activeIndicators, metric: inputMetricOf(inputSelection), horizonDays, bins, comboSize, minHits, minLiftPct }),",
+    "useState<Indicator[]>(() => defaultIndicators())", "getConfig={() => captureInputs()}"]) assert.ok(page.includes(line), line);
+  // The engine hands on the module's own indicator pieces, so the page, the engine and a screen made elsewhere build one thing.
+  for (const name of ["DEFAULT_HARSI_OPTS", "createIndicator", "defaultIndicators", "genId", "getFmtType", "getIndicatorLabel", "getMaLabel", "harsiIndicatorLabel"] as const) assert.ok(RANGE_ENGINE[name] === RANGE_PURE[name], name);
+  assert.deepEqual(RANGE_PURE.RANGE_INPUT_SELECTION, DEFAULT_INPUT_SELECTION, "the input the page opens on");
+  // The indicators the page opens with, under ids that are the same on every build.
+  const open = RANGE_PURE.rangeOpeningIndicators(), fresh = defaultIndicators();
+  assert.deepEqual(open.map(({ id: _id, ...rest }) => rest), fresh.map(({ id: _id, ...rest }) => rest));
+  assert.deepEqual([open.map((i) => i.id), JSON.stringify(open) === JSON.stringify(RANGE_PURE.rangeOpeningIndicators())], [["open-1", "open-2", "open-3", "open-4", "open-5", "open-6"], true]);
+  assert.deepEqual(open.map((i) => [i.label, i.fmt]), [["RSI(14)", "num0"], ["ROC(20)", "pct"], ["Stoch %K(14,3)", "num0"], ["EMA(50) slope(5)", "pct"], ["Px vs SMA(200)", "pct"], ["SMA(50) / SMA(200) spread", "pct"]]);
+  // The labels and defaults of the kinds the opening list doesn't hold, as the engine had them.
+  assert.deepEqual(["stoch_d", "stoch_kd", "ma_spread", "harsi_rsi", "harsi_stoch_kd", "price_vs_ma"].map((kind) => RANGE_PURE.createIndicator(kind as "rsi").label),
+    ["Stoch %D(14,3)", "Stoch %K−%D(14,3)", "EMA(20) / EMA(50) spread", "HARSI rsi (rsi 7, stoch 14)", "HARSI stoch_kd (rsi 7, stoch 14)", "Px vs SMA(50)"]);
+  assert.deepEqual([RANGE_PURE.getIndicatorLabel({ ...open[0], timeframe: "weekly" }), RANGE_PURE.getIndicatorLabel({ ...open[1], timeframe: "monthly" }), RANGE_PURE.createIndicator("roc").period, RANGE_PURE.createIndicator("ma_slope").slopeLookback],
+    ["RSI(14) [W]", "ROC(20) [M]", 10, 5]);
+  // The builders, on what the page can hold that a screen made elsewhere doesn't send: a metric, two indicators.
+  const two = open.slice(0, 2);
+  assert.equal(JSON.stringify(RANGE_PURE.rangeScreenSpec({ tickers: ["A", "B"], inputSelection: { kind: "workbook", metric: "M" }, freqMode: "weekly", activeIndicators: two, metric: "M", horizonDays: 10, bins: 4, comboSize: 2, minHits: 12, minLiftPct: 2.5 })),
+    JSON.stringify({ tickers: ["A", "B"], inputSelection: { kind: "workbook", metric: "M" }, freqMode: "weekly", activeIndicators: two, metric: "M", payload: { features: two, horizonDays: 10, bins: 4, comboSize: 2, minHits: 12, minLift: 0.025 }, topBands: 25 }));
+  assert.ok(!("metric" in RANGE_PURE.rangeScreenSpec({ tickers: [], inputSelection: null, freqMode: "daily", activeIndicators: two, metric: null, horizonDays: 5, bins: 3, comboSize: 2, minHits: 5, minLiftPct: 0 })));
+  assert.deepEqual([RANGE_PURE.rangeScreenLabel(two, 10), RANGE_PURE.rangeScreenLabel(open, 21), RANGE_PURE.rangeScreenSummary(7)],
+    ["RSI(14) + ROC(20) · 10d", "RSI(14) + ROC(20) + Stoch %K(14,3) + EMA(50) slope(5) + Px v · 21d", "Every night: rerun this range search on 7 names and report names that newly sit in one of the top 25 long or short bands."]);
+});
+
+test("research_screen, Range: the names sitting in one of the pool's strongest bands now, each bucket counted again from the name's own readings", async () => {
+  // A pool wide enough that some name sits in a top band today: twelve more walks, for this test only.
+  const more = new Array(12).fill(0).map((_, i) => `RG${String(i + 1).padStart(2, "0")}`);
+  for (const t of more) series[t] = walk();
+  const HELD = ["AAA", "BBB", "T1", "SOLO", "NOVOL", ...more];
+  const list = [...HELD, "NEW"].map((ticker) => ({ ticker, name: ticker }));
+  let found = 0;
+  const counts: number[] = [];
+  try {
+  for (const [ask, settings] of [[{}, {}], [{}, { min_lift_pct: 0, min_hits: 1500 }], [{}, { combo_size: 3, bins: 3, min_lift_pct: 0, min_hits: 1500 }], [{}, { horizon_bars: 63, min_hits: 1000, min_lift_pct: 0.5 }],
+    [{ frequency: "weekly" }, { min_hits: 300, min_lift_pct: 0 }], [{}, { bins: 10, min_hits: 300, min_lift_pct: 0.2 }], [{ frequency: "monthly" }, { min_hits: 60, min_lift_pct: 0, bins: 3 }]] as [Partial<ScreenAsk>, Record<string, number>][]) {
+    const { hits, spec } = await screenHits("range", ask, settings, list);
+    const bins = settings.bins ?? 5, combo = settings.combo_size ?? 2, horizon = settings.horizon_bars ?? 21, freq = ask.frequency ?? "daily";
+    assert.deepEqual([spec.tickers, spec.freqMode, spec.inputSelection, spec.topBands, spec.payload.horizonDays, spec.payload.bins, spec.payload.comboSize, spec.payload.minHits, spec.payload.minLift, spec.activeIndicators.length, spec.payload.features.length, "metric" in spec],
+      [list.map((t) => t.ticker), freq, { kind: "ohlcv", series: "close" }, 25, horizon, bins, combo, settings.min_hits ?? 30, (settings.min_lift_pct ?? 1.5) / 100, 6, 6, false]);
+    // The pool as the page builds it, asked directly: the same bands, and who sits in each now.
+    const pool = (await Promise.all(spec.tickers.map((t: string) => RANGE_ENGINE.rangePoolItem(t, { inputSelection: spec.inputSelection, freqMode: spec.freqMode, activeIndicators: spec.activeIndicators })))).filter(Boolean) as NonNullable<Awaited<ReturnType<typeof RANGE_ENGINE.rangePoolItem>>>[];
+    assert.deepEqual(pool.map((d) => d.ticker), HELD, "a name with too little history is left out of the pool, as on the page");
+    const res = runRangeSearch({ mode: "pool", ...spec.payload, warmupBars: rangeWarmup(freq), pool });
+    const want: string[] = [];
+    for (const [side, bands, by] of [["long", res.longs, res.longsByTicker], ["short", res.shorts, res.shortsByTicker]] as const) {
+      for (const [i, names] of by ?? []) if (i < 25) for (const t of names) want.push(`${t}|${side}|${bands[i].parts.map((x) => x.display).join(" ∧ ")}`);
+    }
+    assert.deepEqual(hits.map((h) => h.key).sort(), want.sort(), `range ${JSON.stringify([ask, settings])}: the names in the top 25 bands of each side`);
+    // Each hit, counted again from the name's own readings: its newest reading of each indicator in the band falls
+    // in the bucket the band names, by its rank among that name's eligible bars.
+    const labels = spec.activeIndicators.map((i: { label: string }) => i.label);
+    for (const h of hits) {
+      const d = pool.find((x) => x.ticker === h.subject)!;
+      const parts = h.key.split("|")[2].split(" ∧ ");
+      assert.equal(parts.length, combo);
+      assert.ok(h.direction === (h.key.split("|")[1] === "long" ? 1 : -1) && h.label.includes(` in ${h.key.split("|")[1]} band #`) && h.detail.startsWith(`${horizon}d mean `), h.label);
+      for (const part of parts) {
+        const m = /^(.*) Q(\d+)\/(\d+) \(per-ticker\)$/.exec(part)!;
+        const fi = labels.indexOf(m[1]), q = Number(m[2]);
+        assert.ok(fi >= 0 && Number(m[3]) === bins, part);
+        const at = (t: number) => d.featureSeriesFlat[fi * d.featureSeriesLen + t];
+        const sample: number[] = [];
+        for (let t = rangeWarmup(freq); t < d.featureSeriesLen - horizon; t++) if (Number.isFinite(at(t))) sample.push(at(t));
+        const now = at(d.featureSeriesLen - 1), below = sample.filter((v) => v <= now).length / sample.length;
+        assert.ok(below >= (q - 1) / bins - 0.01 && below <= q / bins + 0.01, `${h.subject} ${part}: ${(below * 100).toFixed(1)}% of its readings are at or under today's`);
+      }
+    }
+    // A name sits in one bucket of each combination, so in no more bands a side than there are combinations.
+    const combos = combo === 2 ? 15 : 20;
+    for (const t of pool.map((d) => d.ticker)) assert.ok(hits.filter((h) => h.subject === t).length <= combos, t);
+    found += hits.length; counts.push(hits.length);
+  }
+  } finally { for (const t of more) delete series[t]; }
+  assert.ok(found >= 100 && counts.filter(Boolean).length >= 5, `${counts} found`);
+  // No name with enough history: the page's own message.
+  await assert.rejects(() => screenHits("range", {}, {}, [{ ticker: "NEW", name: "NEW" }]), /No tickers had sufficient history\./);
+});
+
+// ── Macro Sensitivity's nightly screen (server/alerts/adapters.ts "macro-sensitivity"; lib/macroSensDefaults) ──
+import * as MACRO_PURE from "@/lib/macroSensDefaults";
+import { LOOKBACKS as ENGINE_LOOKBACKS, loadMacroSensInputs, macroSensRow } from "@/lib/macroSensEngine";
+import { FREQ_ORDER as SENS_FREQ_ORDER } from "@/lib/macroSensitivity";
+
+test("the Macro Sensitivity page resolves its menus and saves its screen through the module a screen elsewhere reads", () => {
+  const page = fs.readFileSync("client/src/pages/MacroSensitivity.tsx", "utf8");
+  for (const line of ["const { nativeFreq, effFreq, effRoll, effRegime, marketSym } = macroSensEffective({ factorSource, factorMeta, freq, rollWindow, regimeWindow, marketCtrl, customMarket });",
+    "defaultName={`Macro Sens · ${macroSensScreenLabel(factorSource, macroId, factorTicker, effFreq)}`}", "const factorName = macroSensFactorName(factorSource, macroId, factorTicker);",
+    "spec: macroSensScreenSpec({ targets, factorSource, macroId, factorTicker, factorMeta, effFreq, marketSym, lag, lookback, effRoll, effRegime, ySettings }),",
+    "summary: macroSensScreenSummary(targets.length, factorName, marketSym, yMv.isPrice ? null : yMv.label),",
+    "useState<FactorSource>(MACRO_SENS_DEFAULTS.factorSource)", "useState(MACRO_SENS_DEFAULTS.macroId)", "useState(MACRO_SENS_DEFAULTS.factorTicker)", "useState<SensFreq>(MACRO_SENS_DEFAULTS.freq)", "useState(MACRO_SENS_DEFAULTS.lookback)",
+    "useState<MarketCtrl>(MACRO_SENS_DEFAULTS.marketCtrl)", "useState(MACRO_SENS_DEFAULTS.customMarket)", "useState(MACRO_SENS_DEFAULTS.lag)", "useState<number | null>(MACRO_SENS_DEFAULTS.rollWindow)", "useState<number | null>(MACRO_SENS_DEFAULTS.regimeWindow)",
+    "placeholder={String(ROLL_DEFAULT[effFreq])}", "placeholder={String(REGIME_DEFAULT[effFreq])}", "() => (universePin.exact && universePin.tickers ? universePin.tickers : liveTargets),"]) assert.ok(page.includes(line), line);
+  assert.ok(ENGINE_LOOKBACKS === MACRO_PURE.LOOKBACKS, "the engine's lookbacks are the module's");
+  assert.deepEqual([MACRO_PURE.MACRO_SENS_FREQS, MACRO_PURE.LOOKBACKS.map((l) => [l.key, l.years]), MACRO_PURE.MACRO_SENS_DEFAULTS, MACRO_PURE.MACRO_SENS_HI_PCTILE, MACRO_PURE.MACRO_SENS_LO_PCTILE],
+    [SENS_FREQ_ORDER, [["1y", 1], ["3y", 3], ["5y", 5], ["10y", 10], ["all", null]], { factorSource: "macro", macroId: "DGS10", factorTicker: "TLT", freq: "weekly", lookback: "5y", marketCtrl: "SPY", customMarket: "RSP", lag: 0, rollWindow: null, regimeWindow: null }, 90, 10]);
+  // The bars are never shorter than the factor prints on; a typed window stands; the control is the menu's or the typed symbol.
+  const eff = (over: Record<string, unknown> = {}) => MACRO_PURE.macroSensEffective({ factorSource: "macro", factorMeta: null, freq: "weekly", rollWindow: null, regimeWindow: null, marketCtrl: "SPY", customMarket: "RSP", ...over } as never);
+  assert.deepEqual(eff(), { nativeFreq: "daily", effFreq: "weekly", effRoll: 52, effRegime: 26, marketSym: "SPY" });
+  assert.deepEqual(eff({ factorMeta: { freq: "M" }, freq: "daily" }), { nativeFreq: "monthly", effFreq: "monthly", effRoll: 36, effRegime: 6, marketSym: "SPY" });
+  assert.deepEqual(eff({ factorMeta: { freq: "W" }, freq: "quarterly", rollWindow: 20, regimeWindow: 3 }), { nativeFreq: "weekly", effFreq: "quarterly", effRoll: 20, effRegime: 3, marketSym: "SPY" });
+  assert.deepEqual(eff({ factorMeta: { freq: "Q" }, factorSource: "ticker", freq: "daily" }), { nativeFreq: "daily", effFreq: "daily", effRoll: 252, effRegime: 126, marketSym: "SPY" }, "a ticker factor is daily, whatever the catalog entry left over says");
+  assert.deepEqual([eff({ marketCtrl: "none" }).marketSym, eff({ marketCtrl: "VNQ" }).marketSym, eff({ marketCtrl: "custom", customMarket: " iwm " }).marketSym, eff({ marketCtrl: "custom", customMarket: "  " }).marketSym], [null, "VNQ", "IWM", null]);
+  assert.deepEqual([MACRO_PURE.macroSensFactorName("macro", "DGS2", " tlt "), MACRO_PURE.macroSensFactorName("ticker", "DGS2", " tlt "), MACRO_PURE.macroSensScreenLabel("ticker", "DGS2", "hyg", "monthly")], ["DGS2", "TLT", "HYG · monthly"]);
+  assert.equal(JSON.stringify(MACRO_PURE.macroSensScreenSpec({ targets: ["A"], factorSource: "ticker", macroId: "DGS10", factorTicker: " tlt ", factorMeta: undefined, effFreq: "daily", marketSym: null, lag: 2, lookback: "all", effRoll: 252, effRegime: 126, ySettings: { yMetric: "P/FFO", yChange: "level" } })),
+    JSON.stringify({ targets: ["A"], settings: { factorSource: "ticker", macroId: "DGS10", factorTicker: " tlt ", factorMeta: null, effFreq: "daily", marketSym: null, lag: 2, lookback: "all", effRoll: 252, effRegime: 126, yMetric: "P/FFO", yChange: "level" }, factorName: "TLT", hiPctile: 90, loPctile: 10 }));
+  assert.deepEqual([MACRO_PURE.macroSensScreenSummary(3, "DGS10", "SPY", null), MACRO_PURE.macroSensScreenSummary(1, "TLT", null, "P/FFO (level)")],
+    ["Every night: re-run this regression on 3 symbols and report names whose rolling β to DGS10 (controlling for SPY) enters the top or bottom 10% of its own history.",
+      "Every night: re-run this regression on 1 symbols (Y = change in P/FFO (level)) and report names whose rolling β to TLT enters the top or bottom 10% of its own history."]);
+});
+
+test("research_screen, Macro Sensitivity: the names whose rolling β stands in the top or bottom tenth of its own history, counted again from the closes", async () => {
+  // A daily rate and a monthly index, on the site's own days (their own generator: the walks above stay as they are).
+  let ms = 4242;
+  const mr = () => (ms = (ms * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  let rate = 4;
+  macroSeries.RATE = { data: axis.map((time, i) => ({ time, value: (rate += Math.sin(i / 120) * 0.004 + (mr() - 0.5) * 0.08) })), meta: { id: "RATE", label: "A rate", category: "Rates", unit: "%", freq: "D" } };
+  let level = 250;
+  macroSeries.INDEXM = { data: axis.filter((d, i) => i === 0 || d.slice(0, 7) !== axis[i - 1].slice(0, 7)).map((time) => ({ time, value: (level *= 1 + (mr() - 0.45) * 0.01) })), meta: { id: "INDEXM", label: "A monthly index", category: "Inflation", unit: "index", freq: "M" } };
+  // Twelve more walks, for this test only: enough names that some stand at an extreme today.
+  const more = new Array(12).fill(0).map((_, i) => `MS${String(i + 1).padStart(2, "0")}`);
+  for (const t of more) series[t] = walk();
+  const HELD = ["AAA", "T1", "SOLO", "NOVOL", ...more];
+  const list = [...HELD, "NEW"].map((ticker) => ({ ticker, name: ticker }));
+  const metaOf = (id: string) => macroSeries[id].meta;
+  const ohlcv = (await import("@/lib/fetchTickerOHLCV")).fetchTickerOHLCV;
+  const { periodKey } = await import("@/lib/macroSensitivity");
+  let found = 0;
+  const counts: number[] = [];
+  try {
+    for (const [ask, settings] of [
+      [{}, { factor: "RATE", market_control: "none" }], [{ frequency: "daily", period: "3y" }, { factor: "RATE", market_control: "none", roll_window: 120 }],
+      [{ frequency: "monthly", period: "all" }, { factor: "RATE", market_control: "none", lag: 1 }], [{}, { factor: "RATE", market_control: "BBB" }],
+      [{}, { factor: "INDEXM", market_control: "none" }], [{ frequency: "quarterly", period: "10y" }, { factor: "RATE", market_control: "none" }],
+      [{ period: "10y" }, { factor_ticker: "bbb", market_control: "none", roll_window: 40 }]] as [Partial<ScreenAsk>, Record<string, any>][]) {
+      const { hits, spec } = await screenHits("macrosens", ask, settings, list, settings.factor_ticker ? {} : { factor_meta: metaOf(settings.factor) });
+      const st = spec.settings, monthlyFactor = settings.factor === "INDEXM";
+      const bars = monthlyFactor ? "monthly" : ask.frequency ?? "weekly";
+      assert.deepEqual([spec.targets, st.factorSource, st.macroId, st.factorTicker, st.factorMeta, st.effFreq, st.marketSym, st.lag, st.lookback, st.effRoll, st.effRegime, spec.factorName, spec.hiPctile, spec.loPctile, "yMetric" in st],
+        [list.map((t) => t.ticker), settings.factor_ticker ? "ticker" : "macro", settings.factor ?? "DGS10", settings.factor_ticker ? "BBB" : "TLT", settings.factor_ticker ? null : metaOf(settings.factor), bars, settings.market_control === "BBB" ? "BBB" : null,
+          settings.lag ?? 0, ask.period ?? "5y", settings.roll_window ?? MACRO_PURE.ROLL_DEFAULT[bars as "weekly"], MACRO_PURE.REGIME_DEFAULT[bars as "weekly"], settings.factor_ticker ? "BBB" : settings.factor, 90, 10, false], JSON.stringify([ask, settings]));
+      // The page's own row of each name: every hit is one whose rolling β stands at an extreme, and none is left out.
+      const inp = await loadMacroSensInputs(st);
+      assert.ok(!("error" in inp));
+      const want: string[] = [];
+      for (const t of spec.targets) {
+        const r = await macroSensRow(t, inp as never) as any;
+        if (t === "NEW") assert.ok(!r || "skip" in r, "a name with too little history is skipped");
+        if (!r || "skip" in r || r.rollPctile == null) continue;
+        if (r.rollPctile >= 90) want.push(`${t}|hi`); else if (r.rollPctile <= 10) want.push(`${t}|lo`);
+      }
+      assert.deepEqual(hits.map((h) => h.key).sort(), want.sort(), `macrosens ${JSON.stringify([ask, settings])}`);
+      assert.ok(hits.every((h) => h.direction === (h.key.endsWith("|hi") ? 1 : -1) && h.label.includes(` rolling β to ${spec.factorName} at ${h.key.endsWith("|hi") ? "a high" : "a low"} (`) && h.detail.startsWith("rolling β ")
+        && h.detail.endsWith(st.marketSym ? " · ctrl BBB" : ")")), "each hit's side, line and detail");
+      // Counted again from the closes, where no market control stands beside the factor: the rolling slope of the
+      // name's log returns on the factor's changes over each window of bars, and where the newest stands among them.
+      if (!st.marketSym) {
+        const factor = settings.factor_ticker ? await ohlcv("BBB").then((o: any) => o.dates.map((time: string, i: number) => ({ time, value: Math.log(o.adjCloses[i]) }))) : macroSeries[settings.factor].data.map((d) => ({ time: d.time, value: monthlyFactor ? Math.log(d.value) : d.value }));
+        const last = (dates: string[], values: number[]) => { const m = new Map<string, number>(); dates.forEach((d, i) => m.set(periodKey(d, bars as "weekly"), values[i])); return m; };
+        const f = last(factor.map((d: { time: string }) => d.time), factor.map((d: { value: number }) => d.value));
+        const again: string[] = [];
+        for (const t of HELD) {
+          const o = await ohlcv(t) as any, y = last(o.dates, o.adjCloses.map((v: number) => Math.log(v)));
+          const keys = [...y.keys()].filter((key) => f.has(key)).sort();
+          const lag = st.lag as number, W = st.effRoll as number, xs: number[] = [], ys: number[] = [];
+          for (let i = 1 + lag; i < keys.length; i++) { ys.push(y.get(keys[i])! - y.get(keys[i - 1])!); xs.push(f.get(keys[i - lag])! - f.get(keys[i - lag - 1])!); }
+          const slopes: number[] = [];
+          for (let end = W; end <= xs.length; end++) {
+            const x = xs.slice(end - W, end), yy = ys.slice(end - W, end), mx = x.reduce((a, b) => a + b, 0) / W, my = yy.reduce((a, b) => a + b, 0) / W;
+            let sxy = 0, sxx = 0;
+            for (let q = 0; q < W; q++) { sxy += (x[q] - mx) * (yy[q] - my); sxx += (x[q] - mx) ** 2; }
+            slopes.push(sxy / sxx);
+          }
+          const now = slopes.at(-1)!, pct = slopes.filter((v) => v <= now + 1e-12 * Math.abs(now)).length / slopes.length * 100;
+          if (pct >= 90) again.push(`${t}|hi`); else if (pct <= 10) again.push(`${t}|lo`);
+        }
+        assert.deepEqual(hits.map((h) => h.key).sort(), again.sort(), `macrosens ${JSON.stringify([ask, settings])}: counted again`);
+      }
+      found += hits.length; counts.push(hits.length);
+    }
+  } finally { for (const t of more) delete series[t]; delete macroSeries.RATE; delete macroSeries.INDEXM; }
+  assert.ok(found >= 12 && counts.filter(Boolean).length >= 5, `${counts} found`);
+  // What the page refuses, the screen refuses in the page's words.
+  await assert.rejects(() => screenHits("macrosens", { frequency: "quarterly", period: "1y" }, { factor: "RATE", market_control: "none" }, list), /A 1Y lookback holds too few quarterly periods for a regression\. Choose a longer lookback\./);
+  await assert.rejects(() => screenHits("macrosens", {}, { factor: "NOPE", market_control: "none" }, list), /Factor series has no usable data\./);
 });
