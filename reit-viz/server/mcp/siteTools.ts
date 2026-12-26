@@ -39,6 +39,7 @@ import { groupRows } from "./perfGroup";
 import { ADV_WINDOW, ADV_WINDOWS, capacityOf, capacityRowClass, sanitizeConfig, tierThresholds } from "@/lib/liquidityCapacity";
 import { buildLiquidityPairs, PAIR_LEVELS, pairOptsOf, sanitizePairCfg, type PairLeg } from "@/lib/liquidityPairs";
 import { computeClassTaxonomy } from "@/lib/classTaxonomy";
+import { ABOVE_LINE, BELOW_LINE, bandHalfWidth, confBandOf, fitLabel, groupFitLabel, groupFitsOf, loessOf, outliersOf, overallFitOf, REGRESSION_LEVEL_OPTIONS, residualsOf, transformPoints } from "@/lib/scatterFit";
 import { sensIsOne, sensLuck, sensThin, sensValue, validateVerdict } from "@/lib/regimeChecks";
 import { Timeframe } from "../stockAlerts/gen/price/v1/price";
 import { decisionLabel, drawnOnLabel, lasting, unitsLabel, workbookPriceNames, type WorkbookPricesAnswer } from "@/lib/workbookPricesView";
@@ -93,6 +94,8 @@ export const BOOK_PREF = "reit-viz:book";
 export const BOOK_SNAPSHOTS_PREF = "reit-viz:book:snapshots";
 /** The saved time zone (shared/timeZonePref.ts TIME_ZONE_KEY): the Book dates a position in it. */
 const ZONE_PREF = "stock-alerts:time-zone:v1";
+/** The Scatter page's group levels for its fit (its "Regression" choice but "All (universe)"). */
+const FIT_LEVELS = REGRESSION_LEVEL_OPTIONS.filter((o) => o.key !== "none").map((o) => o.key) as [string, ...string[]];
 /** A nightly scan alert as the Scanner's "Create alerts…" dialog saves one (ScanToAlertDialog.tsx, scan-alert-reopen.tsx). */
 export const NIGHTLY_SCAN = { screenId: "alert-scanner", route: "/stock-alerts/scanner", presetKey: "stock-alerts-scanner" } as const;
 /** The Scanner's "no filter" (defaultStockDatabaseFilters): a nightly scan saved here reads a list, not filters. */
@@ -1226,20 +1229,63 @@ export function siteReadTools(k: Kit): void {
     };
   }));
 
+  /** metric_cross_section's `fit`: the Scatter page's fit (lib/scatterFit) of Y on X over the names with both. */
+  const scatterFitOf = async (f: { log_x: boolean; log_y: boolean; by?: string; band_pct: number; loess_span?: number }, metrics: string[], kept: Record<string, any>[], valuesOf: (r: any) => (number | null | undefined)[]) => {
+    if (f.by) {
+      const tax = computeClassTaxonomy((await workbook(api)) as never);
+      if (!tax.isVisible(f.by)) throw new Error(`fit: this workbook's classification has no ${f.by} level (the page offers ${FIT_LEVELS.filter((l) => tax.isVisible(l)).join(", ")})`);
+    }
+    // The page's points: both values on the day (its filteredPoints), then its log axes (transformedPoints).
+    const both = kept.flatMap((r) => {
+      const [x, y] = valuesOf(r);
+      return typeof x === "number" && Number.isFinite(x) && typeof y === "number" && Number.isFinite(y) ? [{ ...r, ticker: String(r.ticker), x, y }] : [];
+    });
+    const pts = transformPoints(both, f.log_x, f.log_y);
+    const level = f.by ?? "none";
+    const drawn = overallFitOf(pts, true, level), every = overallFitOf(pts, true, "none");
+    const out = outliersOf(pts, drawn, true), band = confBandOf(pts, drawn, true, f.band_pct);
+    const groups = groupFitsOf(pts, true, level), loess = f.loess_span != null ? loessOf(pts, true, f.loess_span) : null;
+    const residuals = new Map((every ? residualsOf(pts, every) : []).map((r) => [upper(r.ticker), r.residual] as const));
+    const xs = pts.map((p) => p.x), lo = Math.min(...xs), hi = Math.max(...xs);
+    const line = (r: { slope: number; intercept: number; rSquared: number }) => ({ slope: round(r.slope), intercept: round(r.intercept), r_squared: round(r.rSquared) });
+    return {
+      residuals,
+      fit: {
+        x: metrics[0], y: metrics[1], ...(f.log_x ? { log_x: true } : {}), ...(f.log_y ? { log_y: true } : {}),
+        names: pts.length,
+        ...(both.length > pts.length ? { left_out_on_the_log_axis: both.length - pts.length } : {}),
+        ...(f.by ? {} : drawn ? { line: { ...line(drawn), label: fitLabel(drawn), reading: `${ABOVE_LINE}; ${BELOW_LINE}` } } : { line: null, line_note: "fewer than 3 names: the page draws no line" }),
+        ...(f.by ? { by: f.by, groups: groups.map((g) => ({ group: g.group, names: g.points.length, ...line(g.reg), label: groupFitLabel(g.group, g.reg, g.points.length) })) } : {}),
+        ...(out.above.length ? { expensive: out.above, cheap: out.below } : { outliers_note: "fewer than 5 names: the page marks no outliers" }),
+        ...(band ? { band: { level_pct: f.band_pct, residual_se: round(band.se), t: round(band.t), at: [0, 0.25, 0.5, 0.75, 1].map((q) => { const x = lo + (hi - lo) * q, y = band.slope * x + band.intercept, h = bandHalfWidth(band, x); return { x: round(x), fitted: round(y), low: round(y - h), high: round(y + h) }; }) } } : {}),
+        ...(f.loess_span != null ? { loess: loess ? loess.map((p) => ({ x: round(p.x), y: round(p.y) })) : null, ...(loess ? {} : { loess_note: "fewer than 6 names: the page draws no curve" }) } : {}),
+      },
+    };
+  };
+
   tool("metric_cross_section", {
     title: "Metrics across names",
     description: [
       "Up to three workbook metrics for every workbook name on one day, side by side with each name's sub-industry: the data behind the site's scatter and cross-section pages (a multiple against growth, a yield against leverage).",
       "`date` reads an earlier day (the closest day on or before it); `avg_days` averages each value over that many days. Narrow with `tickers` or a saved `basket`. Metric names from list_metrics.",
       "`as_of` is the day read. A value the site carried from an earlier day (an estimate or a fundamental between its prints) is dated in its row's `value_dates`; a metric's `note` says when the series isn't kept up at all.",
+      "`fit` adds the Scatter page's fit of the second metric on the first: its line, each name's residual, the names furthest above and below, the band and the curve.",
     ].join(" "),
     inputSchema: {
       metrics: z.array(z.string().min(1).max(80)).min(1).max(3), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), avg_days: z.number().int().min(0).max(252).default(0),
       tickers: z.array(z.string()).max(1000).optional(), basket: z.string().max(120).optional(),
+      fit: z.object({
+        log_x: z.boolean().default(false).describe("the page's Log X: a value at or below 0 is left out, the rest are read as log10, and the fit, residuals and band are in log10"),
+        log_y: z.boolean().default(false).describe("the page's Log Y, the same way"),
+        by: z.enum(FIT_LEVELS).optional().describe("one line a group at this classification level, as the page's Regression choice draws them: groups of 3 names or more, a name without one is Other. The page then draws no line over every name and no band; the residuals, expensive and cheap are still read from that line"),
+        band_pct: z.number().min(50).max(99.9).default(95).describe("the confidence band's level (the page's Conf %)"),
+        loess_span: z.number().min(0.1).max(1).optional().describe("adds the page's LOESS curve with this span (the page's default is 0.5)"),
+      }).optional().describe("Scatter's fit of the second metric (Y) on the first (X), over the names with both on the day, as the page computes it. `line` is the page's (from 3 names; `label` is what it writes on the plot, and `reading` its words beside the line); each row's `residual` is its distance above (+) or below (−) that line; `expensive` and `cheap` are the page's Outliers, the three furthest above and below (from 5 names); `band` is the mean response's confidence band (from 4 names) at five points across the names' X; `loess` the curve's 64 points. The page draws no path over time: metric_history on each metric reads a name's"),
     },
     annotations: { ...READ_ONLY, title: "Metrics across names" },
-  }, (async (a: { metrics: string[]; date?: string; avg_days: number; tickers?: string[]; basket?: string }, ctx: Ctx) => {
+  }, (async (a: { metrics: string[]; date?: string; avg_days: number; tickers?: string[]; basket?: string; fit?: { log_x: boolean; log_y: boolean; by?: string; band_pct: number; loess_span?: number } }, ctx: Ctx) => {
     const metrics = [...new Set(a.metrics.map((m) => m.trim()))];
+    if (a.fit && metrics.length < 2) throw new Error("fit: give two metrics, X then Y (the page fits Y on X)");
     const only = await groupOf(a, 500, ctx);
     const when = { date: a.date, avgDays: a.avg_days > 1 ? a.avg_days : undefined };
     type Row = { ticker: string; name: string; subindustry: string; x?: number | null; y?: number | null; z?: number | null };
@@ -1273,6 +1319,7 @@ export function siteReadTools(k: Kit): void {
     const kept = rows.filter((r) => !want || want.has(upper(r.ticker)));
     const withAny = kept.filter((r) => valuesOf(r).some((v) => typeof v === "number" && Number.isFinite(v)));
     const found = new Set(kept.map((r) => upper(r.ticker)));
+    const fitted = a.fit ? await scatterFitOf(a.fit, metrics, kept, valuesOf) : null;
     return {
       metrics: metrics.map((m) => ({ metric: m, ...(cheaperWhen(m) ? { cheaper_when: cheaperWhen(m) } : {}), ...(seriesNote(m) ? { note: seriesNote(m) } : {}) })),
       ...(resolved ? { as_of: resolved } : a.date ? { on_or_before: a.date } : {}), ...(a.avg_days > 1 ? { averaged_over_days: a.avg_days } : {}),
@@ -1280,7 +1327,9 @@ export function siteReadTools(k: Kit): void {
       rows: withAny.map((r) => ({
         ticker: r.ticker, name: r.name, subindustry: r.subindustry || null, ...Object.fromEntries(metrics.map((m, i) => [m, round(valuesOf(r)[i])])),
         ...(datesOf(r) ? { value_dates: datesOf(r) } : {}),
+        ...(fitted?.residuals.has(upper(r.ticker)) ? { residual: round(fitted.residuals.get(upper(r.ticker))) } : {}),
       })),
+      ...(fitted ? { fit: fitted.fit } : {}),
       ...(kept.length > withAny.length ? { no_values: kept.filter((r) => !withAny.includes(r)).map((r) => r.ticker) } : {}),
       ...(only && only.some((t) => !found.has(t)) ? { not_in_workbook: only.filter((t) => !found.has(t)) } : {}),
     };
