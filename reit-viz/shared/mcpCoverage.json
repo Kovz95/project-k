@@ -460,7 +460,7 @@
   "range": {"label": "Range Opt", "optimize": {"is": "tool", "tools": ["research_optimize"]}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
   "pca": {"label": "PCA", "optimize": {"is": "todo", "step": "B1"}},
   "macrosens": {"label": "Macro Sensitivity", "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
-  "pairopt": {"label": "Pair Opt", "optimize": {"is": "todo", "step": "B1"}},
+  "pairopt": {"label": "Pair Opt", "optimize": {"is": "tool", "tools": ["research_optimize"]}},
   "pattern": {"label": "Pattern Screener", "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
   "levels": {"label": "Levels & Trendlines", "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
   "autotl": {"label": "Fractal Trendline BT", "optimize": {"is": "todo", "step": "B1"}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},

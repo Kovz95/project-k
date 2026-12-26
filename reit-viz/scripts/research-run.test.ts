@@ -1139,3 +1139,107 @@ test("research-range: each name's long and short ranges as the page's Single run
   assert.ok(wk.bars > 660 && wk.bars < 690 && wk.baselineN < 700);
   assert.match((await one({ freqMode: "monthly" }, 3, "NEW")).why, /^Insufficient history for NEW \(need ≥24 monthly bars\)\.$/);
 });
+
+// ── Pair optimizer (server/alerts/research.ts "research-pair-opt"; lib/pairOptEngine, moved out of the page) ──
+import { GROUP_BY_OPTIONS, PAIR_MODES, PAIR_OPT_DEFAULTS as PD, PAIR_SIGNALS, PAIR_SPREADS } from "@/lib/pairOptDefaults";
+import { runPairAnalysis, scanPairsOf } from "@/lib/pairOptEngine";
+import { Z_SCORE_WINDOWS, rollingZScore, runPairSweep } from "@/lib/pairSweep";
+import { fetchWorkbookData } from "@/lib/fetchWorkbookData";
+
+const pairSettings = (over: Record<string, unknown> = {}) => ({
+  mode: PD.mode as string, groupBy: PD.groupBy, selectedMetric: PD.selectedMetric, targetReturn: PD.targetReturn, buyThreshold: PD.buyThreshold, sellThreshold: PD.sellThreshold,
+  returnMode: PD.returnMode, bandMin: PD.bandMin, bandMax: PD.bandMax, spreadMethod: PD.spreadMethod as string, signalType: PD.signalType as string, frequency: PD.frequency as string, ...over,
+});
+
+test("the Pair optimizer page reads its settings, its pair analysis and its scan's pairs from the modules a run elsewhere reads", () => {
+  const page = fs.readFileSync("client/src/pages/PairOptimizer.tsx", "utf8");
+  assert.match(page, /\): Promise<PairResult \| null> => runPairAnalysis\(\s+\/\/[^\n]*\n\s+\{ baskets: baskets as any\[\], sweep: \(payload\) => pool\.run<PairResult>\(\{ type: "run", payload \}, async \(\) => runPairSweep\(payload\)\) \},\s+tA, tB, metric, dates, tgtReturn, buyZ, sellZ, bandParam, spread, sig, freq,\s+\), \[baskets\]\);/, "the page's analysis is the module's");
+  assert.ok(page.includes("const pairs = scanPairsOf(effectiveTickers, groupBy);"), "and its scan's pairs");
+  for (const gone of ["const resolveLeg", "fetchWorkbookData(", "getMetricScalar(", "const groupMap", "const payload: PairSweepPayload", "const GROUP_BY_OPTIONS"]) assert.ok(!page.includes(gone), gone);
+  for (const from of ["useState(PAIR_OPT_DEFAULTS.selectedMetric)", "useState(PAIR_OPT_DEFAULTS.returnMode)", "useState(PAIR_OPT_DEFAULTS.targetReturn)", "useState(PAIR_OPT_DEFAULTS.buyThreshold)", "useState(PAIR_OPT_DEFAULTS.sellThreshold)", "useState<string>(PAIR_OPT_DEFAULTS.signalType)", "useState<string>(PAIR_OPT_DEFAULTS.mode)", "useState(PAIR_OPT_DEFAULTS.groupBy)", "useState<string>(PAIR_OPT_DEFAULTS.spreadMethod)", 'useFrequency("pair", PAIR_OPT_DEFAULTS.frequency', "PAIR_SPREADS.map((m) =>", "PAIR_SIGNALS.map((s) =>"]) assert.ok(page.includes(from), from);
+  // The values themselves, as the page had them before they moved.
+  assert.deepEqual([PD.selectedMetric, PD.returnMode, PD.targetReturn, PD.bandMin, PD.bandMax, PD.buyThreshold, PD.sellThreshold, PD.signalType, PD.mode, PD.groupBy, PD.spreadMethod, PD.frequency], ["P/FFO LTM", "threshold", 0.05, 0.05, 0.1, -2, 2, "breakout", "scan", "subsector", "ratio", "daily"]);
+  assert.deepEqual([[...PAIR_SPREADS], [...PAIR_SIGNALS], [...PAIR_MODES], GROUP_BY_OPTIONS.map((o) => o.key)], [["ratio", "difference"], ["breakout", "reversion", "both"], ["scan", "manual"], ["economy", "sector", "subsector", "industryGroup", "industry", "subindustry"]]);
+  // What the tool says is swept is what the kernel sweeps.
+  assert.deepEqual([Z_SCORE_WINDOWS[0], Z_SCORE_WINDOWS.at(-1)], [21, 504]);
+});
+
+test("research-pair-opt: a scan's pairs inside each group, the one pair of manual mode, and a pair's signals counted again", async () => {
+  const runP = (await import("../server/alerts/research")).RESEARCH["research-pair-opt"] as (spec: any) => Promise<any>;
+  const metas = [{ ticker: "AAA", name: "Alpha", subsector: "Office", sector: "REIT" }, { ticker: "BBB", name: "Beta", subsector: "Office", sector: "REIT" }, { ticker: "T1", name: "Twin 1", subsector: "Twins", sector: "REIT" }, { ticker: "SOLO", name: "Solo", subsector: "Alone", sector: "REIT" }, { ticker: "NEW", name: "New", subsector: "Office", sector: "REIT" }];
+  const out = await runP({ list: metas, settings: pairSettings(), maxPairs: 20 });
+  // The scan: every two names that share the group, in the list's order; the pairs that scored, best first.
+  assert.deepEqual(out.summary, { pairs: 3, read: 3, scored: out.rows.length, groupBy: "subsector" });
+  assert.deepEqual(scanPairsOf(metas, "subsector"), [["AAA", "BBB"], ["AAA", "NEW"], ["BBB", "NEW"]]);
+  // A name with no value at that level is in the page's "Other" group, with the others like it.
+  assert.deepEqual(scanPairsOf([{ ticker: "P" }, { ticker: "Q", subsector: "" }, { ticker: "R", subsector: "Other" }, { ticker: "S", subsector: "Office" }], "subsector"), [["P", "Q"], ["P", "R"], ["Q", "R"]]);
+  assert.equal(out.asked, 5);
+  assert.ok(out.rows.length >= 2 && out.rows.every((r: any) => r.score > 0), "a scan keeps the pairs that scored");
+  assert.deepEqual(out.rows.map((r: any) => r.score), [...out.rows.map((r: any) => r.score)].sort((a, b) => b - a), "best first");
+  for (const r of out.rows) {
+    assert.equal(r.ticker, `${r.legA}/${r.legB}`);
+    assert.ok(Z_SCORE_WINDOWS.includes(r.bestWindow));
+    assert.deepEqual(r.sides.map((x: any) => [x.side, x.direction]), [["buy_breakout", "buy"], ["sell_breakout", "sell"]]);
+  }
+  // Each row is the module's own answer for that pair, the sweep on this thread.
+  const dates = axis;
+  const direct = await runPairAnalysis({ baskets: [], sweep: async (p) => runPairSweep(p) }, "AAA", "BBB", PD.selectedMetric, dates, PD.targetReturn, PD.buyThreshold, PD.sellThreshold, null, PD.spreadMethod, PD.signalType, PD.frequency);
+  const ab = out.rows.find((r: any) => r.ticker === "AAA/BBB");
+  assert.ok(direct && ab);
+  assert.deepEqual([ab.score, ab.bestWindow, ab.bestHorizon, ab.halfLife, ab.hurst, ab.sides[0].signals, ab.sides[1].signals], [direct!.compositeScore, direct!.bestWindow, direct!.bestHorizon, direct!.halfLife, direct!.hurstExponent, direct!.buySummary!.count, direct!.sellSummary!.count]);
+
+  // Counted again from the test site's own series: the ratio of the two metrics, its z-score over the bars before
+  // each bar, the crossings out through each level, and what a week did to long AAA, short BBB.
+  const metric = (c: number[]) => c.map((v, k) => 14 + Math.sin(k / 55) * 4 + (v % 7) / 5);
+  const [mA, mB] = [metric(series.AAA), metric(series.BBB)];
+  const ratio = mA.map((v, k) => v / mB[k]);
+  const zAt = (k: number, win: number) => {
+    const w = ratio.slice(Math.max(0, k - win), k);
+    if (w.length < 2) return null;
+    const mean = w.reduce((a, b) => a + b, 0) / w.length, sd = Math.sqrt(Math.max(0, w.reduce((a, b) => a + b * b, 0) / w.length - mean * mean));
+    return sd > 0 ? (ratio[k] - mean) / sd : null;
+  };
+  const hedge = series.AAA.map((v, k) => v / series.AAA[0] - series.BBB[k] / series.BBB[0] + 1);
+  const buys: number[] = [], sells: number[] = [];
+  for (let k = 1; k < ratio.length; k++) {
+    const [p, z] = [zAt(k - 1, ab.bestWindow), zAt(k, ab.bestWindow)];
+    if (p === null || z === null) continue;
+    if (p >= PD.buyThreshold && z < PD.buyThreshold) buys.push(k);
+    if (p <= PD.sellThreshold && z > PD.sellThreshold) sells.push(k);
+  }
+  assert.equal(ab.sides[0].signals, buys.length, "buy signals: the z-score going down through the buy level");
+  assert.equal(ab.sides[1].signals, sells.length, "sell signals: up through the sell level");
+  // A horizon that runs past the newest bar is read to the newest bar, as the page's kernel reads it; a sell's
+  // return is the hedged price's fall.
+  const wk = (at: number[], sign: number) => at.map((k) => { const x = Math.min(k + 5, hedge.length - 1); return sign * (hedge[x] - hedge[k]) / Math.abs(hedge[k]); }).reduce((a, b) => a + b, 0) / at.length;
+  const near = (a: number, b: number) => assert.ok(Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(b)), `${a} against ${b}`);
+  near(ab.sides[0].summary.avgReturn["1W"], wk(buys, 1));
+  near(ab.sides[1].summary.avgReturn["1W"], wk(sells, -1));
+
+  // Manual mode: the two names as one pair in the order given, kept whatever it scored; three names are refused.
+  const one = await runP({ list: [metas[1], metas[0]], settings: pairSettings({ mode: "manual" }), maxPairs: 20 });
+  assert.deepEqual([one.summary, one.rows.map((r: any) => r.ticker)], [{ pairs: 1, read: 1, scored: 1, groupBy: null }, ["BBB/AAA"]]);
+  await assert.rejects(runP({ list: metas.slice(0, 3), settings: pairSettings({ mode: "manual" }), maxPairs: 20 }), /one pair is two names, and 3 were given/);
+  // A pair the page has no result for says so (here a leg the site doesn't hold).
+  const none = await runP({ list: [metas[0], { ticker: "ZZZ", name: "Gone", subsector: "Office" }], settings: pairSettings({ mode: "manual" }), maxPairs: 20 });
+  assert.deepEqual([none.summary.scored, none.rows.length, none.rows[0].ticker, none.rows[0].none], [0, 1, "AAA/ZZZ", true]);
+  assert.match(none.rows[0].why, /no result for this pair on P\/FFO LTM/);
+
+  // What was asked changes the run.
+  const both = await runP({ list: metas, settings: pairSettings({ signalType: "both" }), maxPairs: 20 });
+  assert.deepEqual(both.rows[0].sides.map((x: any) => x.side), ["buy_breakout", "sell_breakout", "buy_reversion", "sell_reversion"]);
+  const rev = await runP({ list: metas.slice(0, 2), settings: pairSettings({ mode: "manual", signalType: "reversion" }), maxPairs: 20 });
+  assert.deepEqual(rev.rows[0].sides.map((x: any) => x.side), ["buy_reversion", "sell_reversion"]);
+  assert.notEqual(rev.rows[0].sides[0].signals + rev.rows[0].sides[1].signals, 0);
+  const sector = await runP({ list: metas, settings: pairSettings({ groupBy: "sector" }), maxPairs: 4 });
+  assert.deepEqual([sector.summary.pairs, sector.summary.groupBy, sector.rows.length], [10, "sector", 4], "one sector: every two of the five, the best four listed");
+  assert.ok(sector.summary.scored > 4);
+  const lone = await runP({ list: [metas[0], metas[3]], settings: pairSettings(), maxPairs: 20 });
+  assert.deepEqual([lone.summary, lone.rows], [{ pairs: 0, read: 0, scored: 0, groupBy: "subsector" }, []], "no two names share a sub-sector");
+  const base = JSON.stringify(ab);
+  for (const over of [{ spreadMethod: "difference" }, { frequency: "weekly" }, { selectedMetric: "Dividend Yield" }, { buyThreshold: -1, sellThreshold: 1 }, { targetReturn: 0.1 }]) {
+    const o = await runP({ list: metas.slice(0, 2), settings: pairSettings({ mode: "manual", ...over }), maxPairs: 20 });
+    assert.notEqual(JSON.stringify(o.rows[0]), base, JSON.stringify(over));
+  }
+
+});

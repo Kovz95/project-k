@@ -501,6 +501,43 @@ const range: ResearchRun = async (spec) => {
   return { rows, asked: (spec.list as any[]).length };
 };
 
+// ── Pair optimizer (/pair-optimizer): lib/pairOptEngine runPairAnalysis (the page's own analysis of one pair) +
+// lib/pairSweep runPairSweep, over the pairs the page's scan reads (scanPairsOf) or the one pair of its manual mode.
+// spec: { list: metas with their classification, settings: the page's state a run reads, maxPairs }.
+// A pair's "buy" is long the first leg and short the second: outcomes are read on that hedged price.
+const pairOpt: ResearchRun = async (spec) => {
+  const [eng, sw, gd] = await Promise.all([import("@/lib/pairOptEngine"), import("@/lib/pairSweep"), import("@/lib/fetchGlobalDates")]);
+  const dates = await gd.fetchGlobalDates();
+  const st = spec.settings, list = spec.list as any[];
+  const keep = Math.max(1, Math.min(100, Number(spec.maxPairs) || 20));
+  const manual = st.mode === "manual";
+  if (manual && list.length !== 2) throw new Error(`one pair is two names, and ${list.length} were given`);
+  const pairs: [string, string][] = manual ? [[list[0].ticker, list[1].ticker]] : eng.scanPairsOf(list, st.groupBy);
+  // No saved basket is a leg here; the sweep runs on this thread.
+  const ctx = { baskets: [] as any[], sweep: async (p: any) => sw.runPairSweep(p) };
+  const band = st.returnMode === "band" ? { minReturn: st.bandMin, maxReturn: st.bandMax } : null;
+  const read = await boundedMap(pairs, async ([a, b]) => ({
+    a, b, r: await eng.runPairAnalysis(ctx, a, b, st.selectedMetric, dates, st.targetReturn, st.buyThreshold, st.sellThreshold, band, st.spreadMethod, st.signalType, st.frequency),
+  }), { concurrency: SWEEP_LANES });
+  // As the page: a scan keeps the pairs that scored, the one pair of manual mode is kept whatever it scored; best first.
+  const kept = read.filter((x) => x.r && (manual || x.r.compositeScore > 0)).map((x, i) => ({ x, i }))
+    .sort((p, q) => q.x.r!.compositeScore - p.x.r!.compositeScore || p.i - q.i).map((p) => p.x);
+  const way = st.signalType === "reversion" ? "reversion" : "breakout";
+  const side = (category: string, label: string, summary: any, direction: string) => ({ ...sideOf({ category, label, summary, composite: { score: summary?.score ?? 0, bestHorizon: summary?.bestHorizon ?? null } }), direction });
+  const rows: any[] = kept.slice(0, keep).map(({ a, b, r }) => ({
+    ticker: `${a}/${b}`, legA: a, legB: b, score: r!.compositeScore, bestWindow: r!.bestWindow, bestHorizon: r!.bestHorizon,
+    halfLife: six(r!.halfLife), adfPValue: six(r!.adfPValue), hurst: six(r!.hurstExponent),
+    sides: [
+      side(`buy_${way}`, `Buy (${way})`, r!.buySummary, "buy"), side(`sell_${way}`, `Sell (${way})`, r!.sellSummary, "sell"),
+      ...(r!.buyRevSummary ? [side("buy_reversion", "Buy (reversion)", r!.buyRevSummary, "buy")] : []),
+      ...(r!.sellRevSummary ? [side("sell_reversion", "Sell (reversion)", r!.sellRevSummary, "sell")] : []),
+    ],
+  }));
+  // The page shows nothing for a pair it can't read, and doesn't say which of its reasons it was.
+  if (manual && !kept.length) rows.push({ ticker: `${pairs[0][0]}/${pairs[0][1]}`, none: true, why: `the page has no result for this pair on ${st.selectedMetric}: a leg without the metric or prices, under 100 days both legs have, or too few bars for any window` });
+  return { rows, asked: list.length, summary: { pairs: pairs.length, read: read.length, scored: kept.length, groupBy: manual ? null : st.groupBy } };
+};
+
 export const RESEARCH: Record<string, ResearchRun> = {
   "research-ma-cross": maCross,
   "research-rsi-regime": rsiRegime,
@@ -515,5 +552,6 @@ export const RESEARCH: Record<string, ResearchRun> = {
   "research-combo": combo,
   "research-ma-slope": maSlope,
   "research-range": range,
+  "research-pair-opt": pairOpt,
   "research-chart-state": chartState,
 };

@@ -116,7 +116,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `macro_regimes` | `/api/performance/regimes` | names' returns in each state of a macro regime (a page preset, or a driver read by direction, level or percentile), today's state, luck, what followed a state's start |
 | `run_screen` | `/api/alerts`, `POST /api/alerts/:id/try`, `POST /api/alerts/try`, `GET /api/alerts/try/:key` | one screen run now by its page's code, everything that passes; saves and posts nothing |
 | `research_pages` | none: `shared/mcpCoverage.json` and `server/mcp/researchTools.ts` | the Research hub's pages, the verbs each has and the tool that runs each; with a page, what its Optimize sweeps and its own settings with their defaults |
-| `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`, `research-harsi`, `research-zscore`, `research-momentum`, `research-combo`, `research-ma-slope`, `research-range`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI, Z-Score, Momentum, Combo, MA Slope, Range): each name's best configurations, what followed their signals (Dual MA: a trade backtest), and where the name stands today |
+| `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`, `research-harsi`, `research-zscore`, `research-momentum`, `research-combo`, `research-ma-slope`, `research-range`, `research-pair-opt`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI, Z-Score, Momentum, Combo, MA Slope, Range, Pair Optimizer): each name's best configurations, what followed their signals (Dual MA: a trade backtest; Pair Optimizer: pairs, not names), and where the name stands today |
 | `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs, Similar Setups, the Setups Screener, Sigma Snapshot, Price action, Rank Matrix and its Pairs tab, Ranking, Re-rate and Residence, the Valuation Workbench's Bull / Bear, Attribution and the verdict's track record): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
 | `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`, `-rank-matrix-pairs`, `-ranking`, `-val-rerate`, `-bull-bear`, `-attribution`, `-pd-verdict`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
@@ -330,6 +330,27 @@ With `viz:write`:
     bars in it, its mean and median return, the lift over every bar's mean, when the name was last in it and whether
     it is in it now. With walk-forward each range is read again on the bars it wasn't found on (`unseen`).
   - No date range and no target. The indicators are the six the page opens with; others are for B5.
+  - `last_in_it` is the last bar in the range that already has an outcome, so it can be months old while
+    `in_it_now` is true: the tool's text says so.
+- **Pair Optimizer** (2026-12-26) is the fourteenth page, and the first whose rows are pairs. Its analysis of one
+  pair was inline in the page: it is `runPairAnalysis` in `client/src/lib/pairOptEngine.ts` (only its exits changed:
+  the page hands it its saved lists and its worker pool's sweep), and the scan's pair list is `scanPairsOf` there.
+  The page's settings and choices are `pairOptDefaults.ts`. Old lines against new on 1,215 pair analyses (three bar
+  sizes, both spreads, the three signal words, two metrics, names with and without history) and 12,000 pair lists:
+  the same answers.
+  - `pairs: groups` is the page's scan: every two of the names given that share a `group_by` value, the pairs that
+    scored kept, best first, `max_pairs` of them listed (the page lists all). `pairs: pair` is its manual mode:
+    exactly two names, A then B, kept whatever it scored. The answer says how many pairs were read and how many
+    scored (`pairs_read`, `pairs_with_a_score`).
+  - A row is a pair: its score, best z-score window, half-life (in the run's bars), ADF p-value, Hurst exponent, and
+    each side that had signals. A buy is long A and short B, read on the page's hedged price (A's price less B's,
+    each set to 1 on the first day both have, plus 1); a horizon past the newest bar is read to the newest bar.
+  - No date range. Not offered: a saved list as one leg, the band return measure, the W/D and M/D frequencies.
+  - Found on the way, the page's and not changed: the hedged price nears zero where the second leg has far outrun
+    the first over a long history, and a mean return on it is then huge. The tool's caution says to read the
+    medians first.
+  - `OPTIMIZE` entries can add what a run says of itself as a whole (`summary`), and `refuse` is asked again with
+    the names (one pair that isn't two names never reaches the worker).
   - `horizon_bars` is in bars of the series searched: on weekly bars 21 is 21 weeks, as the page's own hint says.
   - A name with no prices or too little history carries the page's own message (`skipped`).
   - Well under a second a name. `research-run` counts the baseline again from the name's closes.
