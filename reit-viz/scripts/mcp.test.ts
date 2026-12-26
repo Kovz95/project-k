@@ -23,6 +23,7 @@ import { DUAL_MA_DEFAULT_CFG } from "../client/src/lib/dualMaDefaults";
 import { HARSI_DEFAULTS } from "../client/src/lib/harsiDefaults";
 import { ZSCORE_DEFAULTS } from "../client/src/lib/zscoreDefaults";
 import { MOMENTUM_DEFAULTS } from "../client/src/lib/momentumDefaults";
+import { COMBO_DEFAULTS } from "../client/src/lib/comboDefaults";
 import { OPTIMIZE } from "../server/mcp/researchTools";
 import { FORWARD_HORIZONS } from "../client/src/lib/forwardReturns";
 import http from "node:http";
@@ -3838,6 +3839,82 @@ test("research_optimize, HARSI, Z-Score and Momentum: each page's own run settin
   await c.close();
 });
 
+test("research_optimize, Combo: the page's own run settings, each combination against its trigger alone, and why a name had none", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "research_optimize", arguments: optimizeArgs("combo", args) }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  const H = FORWARD_HORIZONS.map((h) => h.label);
+  const each = (v: number[]) => Object.fromEntries(H.map((h, i) => [h, v[i]]));
+  const summary = (count: number) => ({ count, hitRate: each([0.1, 0.2, 0.4, 0.55, 0.625, 0.75]), avgReturn: each([0.01, 0.02, 0.03, 0.04, 0.05, 0.06]), medianReturn: each([0.004, 0.008, 0.012, 0.016, 0.02, 0.024]),
+    winRate: each([0.5, 0.52, 0.6, 0.61, 0.7, 0.72]), avgPeak: each([0.02, 0.03, 0.05, 0.07, 0.09, 0.14]), avgTrough: each([-0.01, -0.02, -0.03, -0.04, -0.05, -0.06]) });
+  type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 1400, data: { asked: 3, rows: [
+    { ticker: "AAA", horizon: "3M", triggerSignals: 778, kept: 10, bars: 2513, from: "2016-12-27", to: "2026-12-24", combos: [
+      { trigger: "Golden 20/50", kind: "golden_cross", direction: "buy", filters: ["RSI<40", "MA200↗"], signals: 17, baselineHitRate: 0.5, baselineSignals: 41, profitFactor: 2.3456, summary: summary(17) },
+      { trigger: "Px↓MA50", kind: "price_below", direction: "sell", filters: [], signals: 64, baselineHitRate: 0.625, baselineSignals: 64, profitFactor: 99, summary: summary(64) },
+    ] },
+    { ticker: "BBB", none: true, why: "no trigger, alone or filtered, had 15 signals with an outcome at 3M" },
+    { ticker: "GLOB", none: true },
+  ] } };
+  const got = (await call({ tickers: ["aaa", "BBB", "GLOB"] })).data;
+  const D = COMBO_DEFAULTS;
+  const post = site.tryPosts[0] as Post;
+  assert.deepEqual([post.screenId, post.spec.datePreset, post.spec.rankBy, post.spec.top], ["research-combo", D.datePreset, D.rankBy, 3]);
+  assert.deepEqual(post.spec.settings, {
+    runMode: "basket", pairTickerA: "", pairTickerB: "", frequency: D.frequency, resampleMode: "daily",
+    direction: D.direction, minSignals: D.minSignals, maxFilters: D.maxFilters, minLift: D.minLift, topN: D.topN, horizon: D.horizon, targetReturn: D.targetReturn, minHold: D.minHold,
+  });
+  // The settings a run is sent are the page's run settings, less what the worker adds on its own thread.
+  const body = /export interface ComboOptimizeSettings \{([\s\S]+?)\n\}/.exec(fs.readFileSync("client/src/lib/comboEngine.ts", "utf8"))![1];
+  const fields = [...body.matchAll(/(\w+): /g)].map((m) => m[1]).sort();
+  const added = ["allFilters", "allTriggers", "dateRange", "inputSelection", "scoreWeights"];
+  assert.deepEqual(Object.keys(post.spec.settings).sort(), fields.filter((f) => !added.includes(f)));
+  const pageSettings = /const runSettings: ComboOptimizeSettings = \{([^}]+)\}/.exec(fs.readFileSync("client/src/pages/ComboOptimizer.tsx", "utf8"))![1].split(",").map((x) => x.trim().split(":")[0].trim()).filter(Boolean).sort();
+  assert.deepEqual(pageSettings, fields, "the page builds the same object");
+  const worker = fs.readFileSync("server/alerts/research.ts", "utf8");
+  const made = worker.slice(worker.indexOf("const combo: ResearchRun"), worker.indexOf("const horizon = settings.horizon"));
+  for (const f of added) assert.ok(new RegExp(`\\b${f}: `).test(made), `the worker adds ${f}`);
+  const read = { reached_target_pct: 62.5, average_return_pct: 5, median_return_pct: 2, went_its_way_pct: 70 };
+  assert.deepEqual(got, {
+    asked: { page: "combo", names: 3, frequency: "daily", period: "10y", target_return_pct: 5, direction: "both", max_filters: 2, horizon: "3M", min_signals: 15, min_lift_pct: 0, min_hold_bars: 1, rank_by: "composite" },
+    data_to: "2026-12-24", seconds: 1,
+    rows: [{
+      ticker: "AAA", bars: 2513, from: "2016-12-27", to: "2026-12-24", horizon: "3M", trigger_signals: 778, combinations_kept: 10,
+      best: [
+        { trigger: "Golden 20/50", filters: ["RSI<40", "MA200↗"], reads: "buy", signals: 17, ...read, trigger_alone_reached_target_pct: 50, trigger_alone_signals: 41, lift_points: 12.5, profit_factor: 2.35 },
+        { trigger: "Px↓MA50", filters: [], reads: "sell", signals: 64, ...read, trigger_alone_reached_target_pct: 62.5, trigger_alone_signals: 64, lift_points: 0, profit_factor: "no losing signal" },
+      ],
+    }],
+    too_little_history: ["GLOB"],
+    skipped: [{ ticker: "BBB", why: "no trigger, alone or filtered, had 15 signals with an outcome at 3M" }],
+    caution: "the best of many configurations on one name's own past: a score on few signals is an anecdote",
+  });
+  // With every horizon: the page's horizon stays the one a combination is judged at.
+  const wide = (await call({ tickers: ["AAA"], horizons: true })).data.rows[0].best[0];
+  assert.deepEqual([Object.keys(wide.horizons), wide.horizons["6M"].reached_target_pct, wide.reached_target_pct], [H, 75, 62.5]);
+  // What was asked reaches the run, in the page's units.
+  site.tryPosts.length = 0;
+  await call({ list: "My Office", direction: "sell", max_filters: 1, horizon: "1M", min_signals: 30, min_lift_pct: 5, min_hold_bars: 0, rank_by: "profitFactor", frequency: "weekly", period: "all", target_return_pct: 8, top: 20 });
+  const p2 = site.tryPosts[0] as Post;
+  assert.deepEqual([p2.spec.settings.direction, p2.spec.settings.maxFilters, p2.spec.settings.horizon, p2.spec.settings.minSignals, p2.spec.settings.minLift, p2.spec.settings.minHold, p2.spec.rankBy, p2.spec.settings.frequency, p2.spec.settings.resampleMode, p2.spec.datePreset, p2.spec.settings.targetReturn, p2.spec.settings.topN, p2.spec.top],
+    ["sell", 1, "1M", 30, 5, 0, "profitFactor", "weekly", "weekly", "all", 0.08, D.topN, 20]);
+  // Every name skipped: the likely reason is said.
+  site.tryOutcome = { ok: true, ms: 200, data: { asked: 1, rows: [{ ticker: "AAA", none: true, why: "no trigger, alone or filtered, had 400 signals with an outcome at 3M" }] } };
+  const empty = (await call({ tickers: ["AAA"], min_signals: 400 })).data;
+  assert.deepEqual([empty.rows, empty.skipped.length, empty.note_on_names], [[], 1, "no combination on any name asked for had 400 signals: a lower min_signals, a longer period or fewer filters keeps more"]);
+  for (const [bad, why] of [[{ horizon: "1W" }, /combo's settings: horizon: /], [{ max_filters: 3 }, /combo's settings: max_filters: /], [{ rank_by: "sharpe" }, /combo's settings: rank_by: /], [{ grid: "deep" }, /combo's settings: no setting "grid"/]] as const) {
+    assert.match((await call({ tickers: ["AAA"], ...bad })).error!, why);
+  }
+  site.tryOutcome = { ok: true, ms: 1, hits: [] };
+  await c.close();
+});
+
 test("research_pages: the hub's pages and verbs from the coverage list, and a page's settings from its own schema", async () => {
   const cookie = await login();
   const { tokens } = await connect(cookie);
@@ -3860,7 +3937,7 @@ test("research_pages: the hub's pages and verbs from the coverage list, and a pa
   assert.deepEqual(all.optimize_runs_on, runs);
   assert.deepEqual(Object.entries(coverage.research).filter(([, p]) => p.optimize?.is === "tool" && p.optimize.tools.includes("research_optimize")).map(([key]) => key).sort(), [...runs].sort());
   const byPage = new Map((all.pages as Record<string, any>[]).map((p) => [p.page, p]));
-  assert.deepEqual([byPage.get("roc").optimize, byPage.get("combo").optimize, byPage.get("trendtemplate").screen], [
+  assert.deepEqual([byPage.get("roc").optimize, byPage.get("range").optimize, byPage.get("trendtemplate").screen], [
     { run_with: ["research_optimize"] }, { run_with: null, note: "not built yet: the page itself runs it" }, { run_with: ["run_screen"] },
   ]);
   // A page's defaults module is read on the server's own thread: it imports types only, so it can't bring a page's
@@ -3891,13 +3968,18 @@ test("research_pages: the hub's pages and verbs from the coverage list, and a pa
     assert.deepEqual(Object.keys(got).sort(), Object.keys(p.doc).sort(), `${p.key}: a line for every setting and no other`);
   }
   assert.equal((await call({ page: "macross" })).data.optimize.settings.min_hold_bars.default, MA_CROSS_DEFAULTS.minHold);
-  const none = (await call({ page: "combo" })).data;
+  const none = (await call({ page: "range" })).data;
   assert.deepEqual([none.optimize, none.note], [{ run_with: null, note: "not built yet: the page itself runs it" }, "no tool runs this page's Optimize yet"]);
   // A page with no date range and no target says so in place of a default.
   const dual = (await call({ page: "dualma" })).data.optimize;
   assert.deepEqual(dual.every_run, { frequency: "daily", frequencies: ["daily", "weekly", "monthly"], period: "none: the page has no date range: it reads every bar since 2000", target_return_pct: "none: it is a trade backtest: nothing is read against a target return" });
   assert.deepEqual(dual.settings.grid, { default: DUAL_MA_DEFAULT_CFG.gridSize, choices: ["quick", "standard", "deep"], type: "choice", what: "quick, standard or deep: how many average types, lengths and slope readings are searched" });
   assert.deepEqual((await call({ page: "tva" })).data.optimize.settings.regime, { default: true, type: "true or false", what: "sweep the regime flips (the oscillator crossing 0)" });
+  // What a run here leaves to the page is said for the page: the Z-Score page's input is its metric, and Combo
+  // has two frequencies of its own.
+  assert.doesNotMatch((await call({ page: "z" })).data.optimize.not_offered, /a metric as the input series/);
+  assert.match((await call({ page: "combo" })).data.optimize.not_offered, /W\/D and M\/D/);
+  assert.match((await call({ page: "roc" })).data.optimize.not_offered, /^hourly bars, pairs, a combined basket and a metric as the input series/);
   assert.match((await call({ page: "nonesuch" })).error!, /no Research page "nonesuch"/);
   await c.close();
 });

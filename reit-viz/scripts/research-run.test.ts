@@ -832,3 +832,126 @@ test("research-momentum: each name's classes by look-back, with and without the 
   assert.ok(wk.swept === 12 && all(wk) < all(full), "weekly bars: fewer entries");
   assert.ok((await one({}, "all")).bars > full.bars, "all = the whole history");
 });
+
+// ── Combo (server/alerts/research.ts "research-combo"; lib/comboEngine runComboItem, moved out of the page) ──
+import { COMBO_DEFAULTS as CD, COMBO_DIRECTIONS, COMBO_HORIZONS, COMBO_MAX_FILTERS, COMBO_RANK_BY, comboResample } from "@/lib/comboDefaults";
+import { buildTriggers, buildFilters, computeIndicators, detectTriggerSignals, evalFilterCondition, runComboSweep } from "@/lib/comboSweep";
+import { comboScoreWeights, loadComboInput, runComboItem } from "@/lib/comboEngine";
+import { RANK_BY_OPTIONS, getScoreWeights } from "@/lib/forwardReturns";
+import { clipArraysByDateRange } from "@/lib/clipArraysByDateRange";
+import { defaultInputSelection } from "@/lib/optimizerInputSeries";
+
+const comboSettings = (over: Record<string, unknown> = {}) => ({
+  runMode: "basket", pairTickerA: "", pairTickerB: "", frequency: CD.frequency as string, resampleMode: comboResample(CD.frequency),
+  direction: CD.direction as string, minSignals: CD.minSignals, maxFilters: CD.maxFilters, minLift: CD.minLift, topN: CD.topN,
+  horizon: CD.horizon as string, targetReturn: CD.targetReturn, minHold: CD.minHold, ...over,
+});
+
+test("the Combo page reads its settings and its per-name run from the modules a run elsewhere reads", () => {
+  const page = fs.readFileSync("client/src/pages/ComboOptimizer.tsx", "utf8");
+  assert.match(page, /const row = await runComboItem\(tickerList\[idx\], runSettings, \{/, "the page's Optimize run is the module's");
+  assert.match(page, /sweep: \(payload\) => sweepPool\.run<ComboSweepResult>\(\{ type: "run", payload \}, \(\) => runComboSweep\(payload\)\)/);
+  const optimize = page.slice(page.indexOf("const handleRun = useCallback"), page.indexOf("useOptimizerRunAll(handleRun)"));
+  for (const gone of ["loadComboInput(", "getYahooPairsRatio(", "getBasketOhlc(", "weeklyDownsample(", "const payload: ComboSweepPayload", "clipArraysByDateRange("]) assert.ok(!optimize.includes(gone), gone);
+  for (const from of ["(COMBO_DEFAULTS.horizon)", "useState(COMBO_DEFAULTS.rankBy)", "(COMBO_DEFAULTS.direction)", "useState(COMBO_DEFAULTS.maxFilters)", "useState(COMBO_DEFAULTS.targetReturn)", "useState(COMBO_DEFAULTS.minSignals)", "useState(COMBO_DEFAULTS.minLift)", "useState(COMBO_DEFAULTS.minHold)", "useState(COMBO_DEFAULTS.topN)", "useState(COMBO_DEFAULTS.datePreset)", 'useFrequency("combo", COMBO_DEFAULTS.frequency', "const resampleMode = comboResample(frequency);", "useMemo(() => comboScoreWeights(rankBy), [rankBy])", "COMBO_DIRECTIONS.map(d =>", "COMBO_HORIZONS.map(h =>", "COMBO_MAX_FILTERS.map(n =>"]) assert.ok(page.includes(from), from);
+  // The choices are the page's, and the order of combinations its Rank by's.
+  assert.deepEqual([[...COMBO_DIRECTIONS], [...COMBO_HORIZONS], [...COMBO_MAX_FILTERS], [...COMBO_RANK_BY].sort()], [["both", "buy", "sell"], ["1M", "2M", "3M", "6M"], [0, 1, 2], RANK_BY_OPTIONS.map((o) => o.value).sort()]);
+  for (const r of COMBO_RANK_BY) assert.deepEqual(comboScoreWeights(r), { ...getScoreWeights(r), minSignals: 0 });
+  assert.deepEqual([comboResample("weekly"), comboResample("monthly"), comboResample("weekly_on_daily"), comboResample("daily")], ["weekly", "monthly", "daily", "daily"]);
+  assert.deepEqual([CD.horizon, CD.direction, CD.maxFilters, CD.minSignals, CD.minLift, CD.minHold, CD.topN, CD.targetReturn], ["3M", "both", 2, 15, 0, 1, 10, 0.05]);
+  // What the tool says is swept is what the sweep builds.
+  const T = buildTriggers(), F = buildFilters(), buys = T.filter((t) => t.direction === "buy").length;
+  const told = fs.readFileSync("server/mcp/researchTools.ts", "utf8");
+  for (const said of [`${T.length} of them, ${buys} read as buys and ${T.length - buys} as sells`, `${F.length} of them`, `up to ${(T.length * (1 + F.length + (F.length * (F.length - 1)) / 2)).toLocaleString("en-US")} combinations a name`]) assert.ok(told.includes(said), said);
+});
+
+test("research-combo: each name's best combinations in the page's order, counted again from the bars, against the trigger alone", async () => {
+  const runC = (await import("../server/alerts/research")).RESEARCH["research-combo"] as (spec: any) => Promise<any>;
+  const list = [{ ticker: "AAA", name: "Alpha" }, { ticker: "NEW", name: "Newly listed" }, { ticker: "GONE", name: "No prices" }, { ticker: "BBB", name: "Beta" }];
+  const out = await runC({ list, settings: comboSettings(), rankBy: CD.rankBy, datePreset: "10y", top: 3 });
+  assert.deepEqual([out.asked, out.rows.map((r: any) => [r.ticker, !!r.none, r.why ?? null])], [4, [["AAA", false, null], ["NEW", true, null], ["GONE", true, null], ["BBB", false, null]]]);
+  const a = out.rows[0];
+  assert.ok(a.bars > 2590 && a.bars < 2625 && a.to === axis.at(-1) && a.horizon === "3M");
+  assert.ok(a.combos.length === 3 && a.kept === CD.topN && a.triggerSignals > 100);
+  assert.ok(JSON.stringify(out).length < 30_000);
+  for (const c of a.combos) assert.ok(c.profiles === undefined && c.signalIndices === undefined, "no per-signal profiles or indices");
+
+  // The page's own run, asked directly: the same combinations in the same order.
+  const T = buildTriggers(), F = buildFilters(), globalDates = axis;
+  const direct = async (ticker: string, over: Record<string, unknown> = {}, rankBy = CD.rankBy, preset = "10y") => runComboItem({ ticker }, {
+    ...comboSettings(over), dateRange: createDateRangeFromPreset(preset), inputSelection: defaultInputSelection, allTriggers: T, allFilters: F, scoreWeights: comboScoreWeights(rankBy),
+  } as any, { globalDates, combinedBasket: null, sweep: async (p) => runComboSweep(p) });
+  const one = async (over: Record<string, unknown> = {}, rankBy = CD.rankBy, preset = "10y", ticker = "AAA", top = 50) => (await runC({ list: [{ ticker, name: ticker }], settings: comboSettings(over), rankBy, datePreset: preset, top })).rows[0];
+  const key = (c: any) => `${c.trigger ?? c.triggerLabel} | ${(c.filters ?? c.filterLabels).join(" & ")}`;
+  const page = (await direct("AAA"))!;
+  assert.deepEqual(a.combos.map(key), page.topCombos.slice(0, 3).map(key));
+  assert.deepEqual([a.triggerSignals, a.kept], [page.triggerCount, page.topCombos.length]);
+  // A longer list starts with the page's ten (the sweep cuts after it has ordered them).
+  const long = await one();
+  assert.ok(long.combos.length > CD.topN && long.combos.length <= 50);
+  assert.deepEqual(long.combos.slice(0, CD.topN).map(key), page.topCombos.map(key));
+
+  // Each combination, counted again from the bars: the trigger's events that pass every filter and have an outcome
+  // at the horizon, and its trigger alone as the baseline.
+  const ohlcv = (await loadComboInput("AAA", globalDates, defaultInputSelection as any))!;
+  const prices: number[] = (clipArraysByDateRange as any)(ohlcv.priceDates, createDateRangeFromPreset("10y"), ohlcv.closes).arrays[0];
+  const ind = computeIndicators(prices), days = FORWARD_HORIZONS.find((h) => h.label === "3M")!.days;
+  const count = (trigger: string, filters: string[]) => {
+    const t = T.find((x) => x.label === trigger)!;
+    return detectTriggerSignals(t, prices, ind).filter((i) => filters.every((f) => evalFilterCondition(F.find((x) => x.label === f)!, i, prices, ind) === true)).filter((i) => i + days < prices.length).length;
+  };
+  let filtered = 0;
+  for (const c of long.combos) {
+    const t = T.find((x) => x.label === c.trigger)!;
+    assert.ok(t && c.direction === t.direction && c.kind === t.kind, c.trigger);
+    assert.ok(c.filters.length <= CD.maxFilters && c.filters.every((f: string) => F.some((x) => x.label === f)));
+    assert.equal(c.signals, count(c.trigger, c.filters), key(c));
+    assert.equal(c.baselineSignals, count(c.trigger, []), `${key(c)}: its trigger alone`);
+    assert.ok(c.signals >= CD.minSignals && c.summary.count === c.signals);
+    if (c.filters.length) { filtered++; assert.ok(c.summary.hitRate["3M"] - c.baselineHitRate >= CD.minLift / 100 - 1e-9, "a filtered combination is no worse than its trigger"); }
+    else assert.equal(c.summary.hitRate["3M"], c.baselineHitRate, "a trigger alone is its own baseline");
+    for (const k of ["hitRate", "avgReturn", "medianReturn", "winRate"]) assert.equal(Object.keys(c.summary[k]).length, FORWARD_HORIZONS.length);
+  }
+  assert.ok(filtered > 5, "filters made the list");
+
+  // Every filter the page sweeps reaches a list somewhere, and most triggers: none is dropped on the way to the run.
+  const seenT = new Set<string>(), seenF = new Set<string>();
+  for (const ticker of ["AAA", "BBB", "T1", "SOLO"]) for (const rankBy of ["avgReturn", "profitFactor", "hitRate"]) for (const direction of ["buy", "sell"]) {
+    for (const c of (await one({ direction, minSignals: 3, minLift: -100 }, rankBy, "all", ticker)).combos) { seenT.add(c.trigger); for (const f of c.filters) seenF.add(f); }
+  }
+  assert.deepEqual([...seenF].sort(), F.map((f) => f.label).sort(), "every filter the sweep builds is run");
+  assert.ok(seenT.size >= 20 && [...seenT].every((t) => T.some((x) => x.label === t)));
+
+  // What was asked changes the run.
+  const alone = await one({ maxFilters: 0 });
+  assert.ok(alone.combos.length > 0 && alone.combos.every((c: any) => c.filters.length === 0), "no filters: triggers alone");
+  const buys = await one({ direction: "buy" }), sells = await one({ direction: "sell" });
+  assert.ok(buys.combos.every((c: any) => c.direction === "buy") && sells.combos.every((c: any) => c.direction === "sell"));
+  assert.ok(buys.triggerSignals + sells.triggerSignals === long.triggerSignals, "the two directions are the whole");
+  const strict = await one({ minSignals: 60 });
+  assert.ok(strict.combos.every((c: any) => c.signals >= 60) && strict.combos.length < long.combos.length);
+  const lifted = await one({ minLift: 10 });
+  assert.ok(lifted.combos.every((c: any) => !c.filters.length || c.summary.hitRate["3M"] - c.baselineHitRate >= 0.1 - 1e-9));
+  const m1 = await one({ horizon: "1M" });
+  assert.ok(m1.horizon === "1M" && m1.combos[0].baselineHitRate != null && m1.combos.map(key).join() !== long.combos.map(key).join(), "another horizon judges differently");
+  for (const rankBy of ["hitRate", "profitFactor"]) {
+    const r = await one({}, rankBy), d = (await direct("AAA", { topN: 50 }, rankBy))!;
+    assert.deepEqual(r.combos.map(key), d.topCombos.map(key), `rank by ${rankBy}: the page's order`);
+  }
+  // A combination has no blended score, so the page's "composite" is the mean share that reached the target: the
+  // same order as hitRate. The other two order differently.
+  assert.equal((await one({}, "hitRate")).combos.map(key).join(), long.combos.map(key).join(), "composite is hitRate's order on this page");
+  for (const rankBy of ["avgReturn", "profitFactor"]) assert.notEqual((await one({}, rankBy)).combos.map(key).join(), long.combos.map(key).join(), `${rankBy} orders differently`);
+  const tgt = await one({ targetReturn: 0.2 });
+  assert.ok(tgt.combos[0].summary.hitRate["3M"] < long.combos[0].summary.hitRate["3M"], "a higher target is reached less often");
+  // Weekly bars: far fewer events, so fewer than the page's 15 a combination on these series (said, not dropped).
+  const wk = await one({ frequency: "weekly", resampleMode: "weekly", minSignals: 3 });
+  assert.ok(wk.bars > 500 && wk.bars < 540 && wk.triggerSignals < long.triggerSignals / 3 && wk.combos.every((c: any) => c.signals >= 3), "weekly bars: fewer events");
+  assert.match((await one({ frequency: "weekly", resampleMode: "weekly" })).why, /^no trigger, alone or filtered, had 15 signals/);
+  const mo = await one({ frequency: "monthly", resampleMode: "monthly", minSignals: 3 });
+  assert.ok(mo.bars > 115 && mo.bars < 125);
+  assert.ok((await one({}, CD.rankBy, "all")).bars > long.bars, "all = the whole history");
+  // No combination with enough signals: the name is skipped, and says that was why (a short history says nothing).
+  const none = (await runC({ list: list.slice(0, 2), settings: comboSettings({ minSignals: 400 }), rankBy: CD.rankBy, datePreset: "10y", top: 3 })).rows;
+  assert.deepEqual(none.map((r: any) => [r.ticker, r.none, r.why ?? null]), [["AAA", true, "no trigger, alone or filtered, had 400 signals with an outcome at 3M"], ["NEW", true, null]]);
+});
