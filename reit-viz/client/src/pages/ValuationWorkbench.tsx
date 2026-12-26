@@ -32,6 +32,8 @@ import { useBaskets } from "@/lib/useBaskets";
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
 import { WINDOW_OPTIONS, BASIS_FAMILIES, BASIS_PERIODS, getBasisDef, loadBasisAligned, loadBasisAlignedAny, parseAttributionPair, computeAttributionRow, type BasisMode, type BasisFamily, type BasisPeriod, type AlignedData, type AttributionRow } from "@/lib/attribution";
 import { useRollAdjust, ROLL_ADJUST_HELP } from "@/lib/useRollAdjust";
+// The table's run over names, its equal-weight aggregate and its order: lib/attributionTable (the connector's run reads them).
+import { attributionRows, attributionAggregate, sortAttributionRows } from "@/lib/attributionTable";
 import {
   SinglePanel, RunsPanel, TablePanel, deriveAttributionView, readChartHeights, isValidChartHeights,
   CHART_HEIGHTS_KEY, ATTR_HEIGHTS_CHANGED_EVENT, ATTR_HEIGHTS_APPLY_EVENT, ATTR_AUTOSIZE_EVENT, ROLLING_OPTIONS,
@@ -379,26 +381,7 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
     const token = { cancelled: false };
     cancelRef.current = token;
     setLoadingTable(true); setTableRows([]); setTableProgress({ done: 0, total: list.length });
-    const results: AttributionRow[] = [];
-    const CONCURRENCY = 8;
-    let idx = 0, done = 0;
-    async function worker() {
-      for (;;) {
-        if (token.cancelled) return;
-        const i = idx++;
-        if (i >= list.length) return;
-        const ticker = list[i];
-        try {
-          const res = await loadBasisAligned(ticker, basisMode, basisPeriod);
-          if (!res) { done++; setTableProgress({ done, total: list.length }); continue; }
-          const row = computeAttributionRow(ticker, `${res.basis} ${basisPeriod}`, res.aligned, windowDays);
-          if (row) results.push(row);
-        } catch { /* skip */ }
-        done++;
-        if (!token.cancelled) setTableProgress({ done, total: list.length });
-      }
-    }
-    await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
+    const results = await attributionRows(list, basisMode, basisPeriod, windowDays, token, (done, total) => setTableProgress({ done, total }));
     if (!token.cancelled) { setTableRows(results); setLoadingTable(false); setTableProgress(null); }
   }, [windowDays, basisMode, basisPeriod, rollAdj]);
 
@@ -412,19 +395,7 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
   // Equal-weight aggregate across the computed rows (basket summary strip).
   // Column filters on top of the computed rows (tableRows = baseRows).
   const filteredTableRows = useMemo(() => cf.apply(tableRows), [cf.apply, tableRows]);
-  const aggregate = useMemo(() => {
-    if (!filteredTableRows.length) return null;
-    const mean = (f: (r: AttributionRow) => number) => filteredTableRows.reduce((s, r) => s + f(r), 0) / filteredTableRows.length;
-    const mult = mean(r => r.multiplePct), est = mean(r => r.estimatePct);
-    const sumAbs = Math.abs(mult) + Math.abs(est);
-    return {
-      n: filteredTableRows.length,
-      total: mean(r => r.totalPct),
-      mult, est,
-      multShare: sumAbs > 0 ? Math.abs(mult) / sumAbs : 0,
-      estShare: sumAbs > 0 ? Math.abs(est) / sumAbs : 0,
-    };
-  }, [filteredTableRows]);
+  const aggregate = useMemo(() => attributionAggregate(filteredTableRows), [filteredTableRows]);
 
   // Derived paths. Weekly frequency: sample the aligned data to one point per
   // ISO week (identity survives pointwise) and convert the calendar window
@@ -440,24 +411,7 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
   );
 
   // Sort table rows
-  const sortedRows = useMemo(() => {
-    const arr = [...filteredTableRows];
-    arr.sort((a, b) => {
-      let va: number | string, vb: number | string;
-      switch (sortKey) {
-        case "ticker": va = a.ticker; vb = b.ticker; break;
-        case "basis": va = a.basis; vb = b.basis; break;
-        case "direction": va = a.sameDirection ? 1 : 0; vb = b.sameDirection ? 1 : 0; break;
-        case "totalPct": va = a.totalPct; vb = b.totalPct; break;
-        case "multiplePct": va = a.multiplePct; vb = b.multiplePct; break;
-        case "estimatePct": va = a.estimatePct; vb = b.estimatePct; break;
-        default: va = a.multipleShare; vb = b.multipleShare; break;
-      }
-      if (typeof va === "string" && typeof vb === "string") return sortDir === "asc" ? va.localeCompare(vb) : vb.localeCompare(va);
-      return sortDir === "asc" ? (va as number) - (vb as number) : (vb as number) - (va as number);
-    });
-    return arr;
-  }, [filteredTableRows, sortKey, sortDir]);
+  const sortedRows = useMemo(() => sortAttributionRows(filteredTableRows, sortKey, sortDir), [filteredTableRows, sortKey, sortDir]);
 
   function handleSort(k: string) {
     if (k === sortKey) setSortDir(d => d === "asc" ? "desc" : "asc");

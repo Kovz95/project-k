@@ -117,8 +117,8 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `run_screen` | `/api/alerts`, `POST /api/alerts/:id/try`, `POST /api/alerts/try`, `GET /api/alerts/try/:key` | one screen run now by its page's code, everything that passes; saves and posts nothing |
 | `research_pages` | none: `shared/mcpCoverage.json` and `server/mcp/researchTools.ts` | the Research hub's pages, the verbs each has and the tool that runs each; with a page, what its Optimize sweeps and its own settings with their defaults |
 | `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`, `research-harsi`, `research-zscore`, `research-momentum`, `research-combo`, `research-ma-slope`, `research-range`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI, Z-Score, Momentum, Combo, MA Slope, Range): each name's best configurations, what followed their signals (Dual MA: a trade backtest), and where the name stands today |
-| `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs, Similar Setups, the Setups Screener, Sigma Snapshot, Price action, Rank Matrix and its Pairs tab, Ranking, Re-rate and Residence, the Valuation Workbench's Bull / Bear): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
-| `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`, `-rank-matrix-pairs`, `-ranking`, `-val-rerate`, `-bull-bear`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
+| `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs, Similar Setups, the Setups Screener, Sigma Snapshot, Price action, Rank Matrix and its Pairs tab, Ranking, Re-rate and Residence, the Valuation Workbench's Bull / Bear and Attribution): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
+| `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`, `-rank-matrix-pairs`, `-ranking`, `-val-rerate`, `-bull-bear`, `-attribution`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
 | `alert_history` | `audit-actions.getDashboardStatsFromServer`, `getTriggerCountByDayFromServer`, `getAlertHistory`, `alert-actions.getTopTriggeredAlerts`, `alert-history-actions.getTriggerHistoryByTicker` | the dashboard's counts and fires a day, a stock's fires, an alert's checks |
 | `alert_monitoring` | `scheduler-actions.getSchedulerStatus`, `getExchangeSchedule`, `audit-actions.getPerformanceMetrics`, `getFailedPriceData`, `getAuditLog` | whether the checker ran: the scheduler's state, the checks and their errors, the alerts whose prices failed, each exchange's last run |
@@ -660,6 +660,23 @@ With `viz:write`:
     view's (`bullBearUniverse`), whose Web Worker a Node thread lacks, so it takes its own inline path. Run against the
     old code on 180 tables, 7,560 sorts and 240 peer pools: the same each time.
   - Not in it: the charts, saving a multiple of yours, the CSV and the Valuation Screener's Bull / Bear tab.
+  - Tests: `page-runs` (the real engine) and `mcp.test.ts`.
+- **`attribution`** (2026-12-26) is the Valuation Workbench's Attribution lens (`/valuation-workbench`): a price move over a
+  window split into re-rating (the multiple) and revisions (the estimate), Δln(P) = Δln(M) + Δln(E), with each one's
+  share and whether they agree. The price move is a simple %, the two parts log %, as on the page (`columns` says so in
+  the page's words), so they don't add up exactly.
+  - `symbol` (a ticker or a pair A/B) is the Single view: the split, the page's one-line takeaway, where the multiple
+    sits against its own last 5 years (rich or cheap), and the cumulative and rolling paths at month ends, on daily,
+    weekly or monthly bars. Else the Table: each name's split (names, a saved list or a group; none = the whole
+    workbook) in the page's order, with their equal-weight average.
+  - `basis` auto is the page's: FFO, then EPRA, then EPS. `roll_adjust` is the page's FY roll switch, which books a
+    fiscal-year roll's step to the multiple; the run sets it in the worker's own memory only.
+  - The page's code moved as it stood: the view, paths, shares and takeaway into `client/src/lib/attributionView.ts`,
+    the context helpers into `lib/attributionContext.ts`, the Workbench's run over names, aggregate and order into
+    `lib/attributionTable.ts`, the settings into the pure `lib/attributionDefaults.ts`. Run against the old code on
+    4,050 views and contexts, 4,030 takeaways, 200 aggregates and 3,200 sorts: the same each time.
+  - Not in it: the charts, the Runs panel, a basket as one symbol (give its names: the Table's average is its strip),
+    the CSV.
   - Tests: `page-runs` (the real engine) and `mcp.test.ts`.
 - **`run_screen`** (2026-12-25) is a read: a try (`server/alerts/tryRun.ts`) runs one adapter in the Nightly
   Screens' own worker and stores nothing: no run row, no hit, no "seen" key, no Inbox card, so a nightly run's

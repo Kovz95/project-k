@@ -1416,6 +1416,114 @@ const bullBear: ResearchRun = async (spec) => {
   };
 };
 
+// ── Price Attribution (the Valuation Workbench's Attribution lens) ──
+// The Single view: one symbol (a ticker or a pair) on the page's own loader, view and takeaway (lib/attributionView),
+// with where its multiple sits (lib/attributionContext). The Table: the page's own run over names, its equal-weight
+// aggregate and its order (lib/attributionTable). The app-wide FY roll switch is the page's (`roll_adjust`).
+const attribution: ResearchRun = async (spec) => {
+  const [A, AD, AV, AC, AT, CO, { fetchWorkbookTickers }] = await Promise.all([
+    import("@/lib/attribution"), import("@/lib/attributionDefaults"), import("@/lib/attributionView"), import("@/lib/attributionContext"),
+    import("@/lib/attributionTable"), import("@/lib/attributionColumns"), import("@/lib/fetchWorkbookTickers"),
+  ]);
+  const d = AD.ATTR_DEFAULTS;
+  const oneOf = <K extends string>(v: unknown, ok: readonly K[], def: K, what: string): K => {
+    if (v == null) return def;
+    if (!ok.includes(v as K)) throw new Error(`${what} is ${ok.join(", ")}`);
+    return v as K;
+  };
+  const basisMode = oneOf(spec.basis, ["auto", ...AD.BASIS_FAMILIES] as const, d.basisMode, "basis");
+  const basisPeriod = oneOf(spec.period, AD.BASIS_PERIODS, d.basisPeriod, "period");
+  let windowDays = d.windowDays;
+  if (spec.window != null) {
+    const preset = AD.WINDOW_OPTIONS.find((o) => o.label.toLowerCase() === String(spec.window).trim().toLowerCase());
+    windowDays = preset ? preset.days : Number(spec.window);
+    if (!Number.isInteger(windowDays) || (windowDays < 2 && !preset)) throw new Error(`window is ${AD.WINDOW_OPTIONS.map((o) => o.label).join(", ")} or a number of trading days from 2`);
+  }
+  const windowLabel = windowDays === 0 ? "YTD" : (AD.WINDOW_OPTIONS.find((o) => o.days === windowDays)?.label ?? `${windowDays}d`);
+  const rollAdjust = spec.rollAdjust == null ? true : spec.rollAdjust === true;
+  // The page's switch (lib/attribution's getRollAdjust): its loaders read it on each call.
+  A.setRollAdjust(rollAdjust);
+  const pct = (v: number) => six(v);
+
+  // ── One symbol: the Single view ──
+  if (spec.symbol != null) {
+    if (spec.tickers || spec.list || spec.group) throw new Error("symbol is the Single view; tickers, a list or a group the Table: not both");
+    const sym = String(spec.symbol).trim();
+    const pair = A.parseAttributionPair(sym);
+    const symbol = pair ? `${pair.a}/${pair.b}` : sym.toUpperCase();
+    if (symbol.includes("BASKET:")) throw new Error("a basket: give its names as tickers for the Table (its aggregate is the basket's)");
+    if (!pair && symbol.includes("/")) throw new Error("a pair is written A/B");
+    const freq = oneOf(spec.frequency, AD.ATTR_FREQS, d.attrFreq, "frequency");
+    const rollingDays = spec.rolling == null ? d.rollingDays : Number(spec.rolling);
+    if (!Number.isInteger(rollingDays) || rollingDays < 2) throw new Error("rolling is a whole number of bars, 2 or more");
+    const res = await A.loadBasisAlignedAny(symbol, basisMode, basisPeriod, undefined, () => undefined);
+    if (!res) throw new Error(`${symbol}: no price, multiple and estimate on ${basisMode === "auto" ? "any basis" : `the ${basisMode} basis`} for ${basisPeriod}`);
+    const v = AV.deriveAttributionView(res.aligned, freq, windowDays, rollingDays);
+    const ctx = AC.multipleContext(v.alignedView, v.start, freq, AC.multipleName(A.getBasisDef(res.basis, basisPeriod).label, basisPeriod));
+    const s = v.summary;
+    const monthEnd = <P extends { date: string }>(pts: P[]) => pts.filter((p, i) => i === pts.length - 1 || pts[i + 1].date.slice(0, 7) !== p.date.slice(0, 7));
+    return {
+      view: "single", symbol, basis: `${res.basis} ${basisPeriod}`, window: windowLabel, frequency: freq, roll_adjust: rollAdjust,
+      ...(s ? {
+        start: s.startDate, end: s.endDate,
+        price_move_pct: pct(s.totalSimple), price_move_log_pct: pct(s.total), rerating_log_pct: pct(s.mult), revisions_log_pct: pct(s.est),
+        share_from_rerating: pct(s.multShare * 100), share_from_revisions: pct(s.estShare * 100), residual_log_pct: pct(s.total - s.mult - s.est),
+        takeaway: v.cumPath.length ? AV.attributionTakeaway(symbol, AV.windowPhrase(windowDays), v.cumPath, s, ctx) : null,
+      } : { note: "too few bars in the window" }),
+      multiple: ctx ? { name: ctx.name, now: six(ctx.now), at_start: six(ctx.atStart), average: six(ctx.mean), sd: six(ctx.sd), z: six(ctx.z), percentile: six(ctx.pct),
+        min: six(ctx.min), max: six(ctx.max), since: ctx.since, years: six(ctx.years), reads: AC.richCheap(ctx.z).label, lookback: AC.lookbackLabel(ctx) } : null,
+      cumulative_month_ends: monthEnd(v.cumPath).map((p) => ({ date: p.date, total: pct(p.total), multiple: pct(p.mult), estimate: pct(p.est) })),
+      rolling: { bars: rollingDays, month_ends: monthEnd(v.rollingPath).map((p) => ({ date: p.date, total: pct(p.total), multiple: pct(p.mult), estimate: pct(p.est) })) },
+    };
+  }
+
+  // ── Names: the Table ──
+  if (spec.frequency != null || spec.rolling != null) throw new Error("frequency and rolling are the Single view's: give a symbol");
+  const all = await fetchWorkbookTickers();
+  let names = all;
+  if (spec.group) {
+    const lv = String(spec.group.level ?? ""), nm = String(spec.group.name ?? "").trim().toLowerCase();
+    if (!VRR_GROUP_LEVELS.includes(lv)) throw new Error(`group.level is ${VRR_GROUP_LEVELS.join(", ")}`);
+    names = names.filter((t) => String((t as any)[lv] ?? "").toLowerCase() === nm);
+    if (!names.length) throw new Error(`no workbook name has ${lv} "${spec.group.name}"`);
+  }
+  const asked: string[] = [...new Set<string>([...(Array.isArray(spec.tickers) ? spec.tickers : []), ...(Array.isArray(spec.list?.tickers) ? spec.list.tickers : [])].map(upper).filter(Boolean))];
+  const notInWorkbook = asked.filter((t) => !all.some((x) => x.ticker.toUpperCase() === t));
+  if (asked.length) names = names.filter((t) => asked.includes(t.ticker.toUpperCase()));
+  if (!names.length) throw new Error(asked.length ? `none of the names asked is a workbook name${spec.group ? " in that group" : ""}` : "no names");
+  const sortKey = String(spec.sort ?? d.sortKey);
+  if (!(AD.ATTR_SORT_KEYS as readonly string[]).includes(sortKey)) throw new Error(`sort is one of ${AD.ATTR_SORT_KEYS.join(", ")}`);
+  const dir = oneOf(spec.dir, ["asc", "desc"] as const, d.sortDir, "dir");
+  const rows = await AT.attributionRows(names.map((t) => t.ticker), basisMode, basisPeriod, windowDays);
+  const sorted = AT.sortAttributionRows(rows, sortKey, dir);
+  const agg = AT.attributionAggregate(rows);
+  const top = Math.max(1, Math.min(2000, Number(spec.top ?? 100)));
+  const nameOf = new Map(all.map((t) => [t.ticker, t.name]));
+  const help = (h: { does: string; read?: string }) => [h.does, h.read].filter(Boolean).join(" ");
+  const have = new Set(rows.map((r) => r.ticker));
+  return {
+    view: "table", basis: basisMode === "auto" ? `auto (FFO, then EPRA, then EPS) ${basisPeriod}` : `${basisMode} ${basisPeriod}`, window: windowLabel, roll_adjust: rollAdjust,
+    columns: {
+      price_move_pct: `${CO.ATTR_HEAD.priceMoveSimple(windowLabel)}. ${help(CO.ATTR_HELP.priceMoveSimple(windowLabel))}`,
+      rerating_log_pct: `${CO.ATTR_HEAD.rerating}. ${help(CO.ATTR_HELP.rerating(windowLabel))}`,
+      revisions_log_pct: `${CO.ATTR_HEAD.revisions}. ${help(CO.ATTR_HELP.revisions(windowLabel))}`,
+      share_from_rerating: `${CO.ATTR_HEAD.shareFromRerating}. ${help(CO.ATTR_HELP.shareFromRerating())}`,
+      drivers: `${CO.ATTR_HEAD.driversAgree}. ${help(CO.ATTR_HELP.driversAgree())}`,
+    },
+    names: names.length, rows_with_reading: rows.length,
+    no_basis: names.length > rows.length ? names.filter((t) => !have.has(t.ticker)).map((t) => t.ticker) : undefined,
+    not_in_workbook: notInWorkbook.length ? notInWorkbook : undefined,
+    equal_weight: agg ? { n: agg.n, rerating_log_pct: pct(agg.mult), revisions_log_pct: pct(agg.est), price_move_pct: pct(agg.total),
+      share_from_rerating: pct(agg.multShare * 100), share_from_revisions: pct(agg.estShare * 100) } : null,
+    sort: { by: sortKey, dir },
+    rows: sorted.slice(0, top).map((r) => ({
+      ticker: r.ticker, name: nameOf.get(r.ticker), basis: r.basis, price_move_pct: pct(r.totalPct), rerating_log_pct: pct(r.multiplePct), revisions_log_pct: pct(r.estimatePct),
+      share_from_rerating: pct(r.multipleShare * 100), drivers: r.sameDirection ? "aligned" : "offsetting",
+    })),
+    more: sorted.length > top ? sorted.length - top : undefined,
+  };
+};
+
 export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-pair-rank": pairRank,
   "research-pair-rank-validate": pairRankValidate,
@@ -1432,4 +1540,5 @@ export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-ranking": ranking,
   "research-val-rerate": valRerate,
   "research-bull-bear": bullBear,
+  "research-attribution": attribution,
 };

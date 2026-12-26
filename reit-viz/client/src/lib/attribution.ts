@@ -13,15 +13,9 @@ import { computeBasketWeights } from "./basketWeights";
 import { weightedMemberAverage } from "./basketMetricSeries";
 import { getTickerEvents, getMetricSeries } from "./dataService";
 
-export type BasisFamily = "FFO" | "AFFO" | "EPS" | "EPRA" | "Default";
-/** FY0 / FY1 / FY2 / LTM = consensus vintages from the market workbook; ACT = the company's REPORTED trailing-twelve-month
- *  per-share figure from the parsed fundamentals (docs/fundamentals-integration-plan.md, Phase B / P8), a step series that
- *  moves only at prints — so Δln(E) is the print and Δln(M) everything between prints. */
-export type BasisPeriod = "FY0" | "FY1" | "FY2" | "LTM" | "ACT";
-export type BasisMode = "auto" | BasisFamily;
-
-export const BASIS_FAMILIES: BasisFamily[] = ["FFO", "AFFO", "EPS", "EPRA", "Default"];
-export const BASIS_PERIODS: BasisPeriod[] = ["FY0", "FY1", "FY2", "LTM", "ACT"];
+// The bases, periods and windows: lib/attributionDefaults (no imports, so the connector's tool reads them too).
+import { BASIS_FAMILIES, BASIS_PERIODS, WINDOW_OPTIONS, type BasisFamily, type BasisPeriod, type BasisMode } from "./attributionDefaults";
+export { BASIS_FAMILIES, BASIS_PERIODS, WINDOW_OPTIONS, type BasisFamily, type BasisPeriod, type BasisMode };
 
 export interface BasisDef {
   // Stored multiple series to try, in order. FY1 multiples are stored under
@@ -131,12 +125,6 @@ export function getBasisDef(family: BasisFamily, period: BasisPeriod): BasisDef 
     label: estimate ? `${FAMILY_PREFIX[family]} × ${estimate}` : `${FAMILY_PREFIX[family]} ${period} (unavailable)`,
   };
 }
-
-export const WINDOW_OPTIONS = [
-  { label: "1M", days: 21 }, { label: "3M", days: 63 }, { label: "6M", days: 126 },
-  { label: "YTD", days: 0 }, { label: "1Y", days: 252 }, { label: "2Y", days: 504 },
-  { label: "3Y", days: 756 }, { label: "5Y", days: 1260 },
-];
 
 // Inner-join close/multiple/estimate on their common dates, dropping non-finite
 // or non-positive points (logs require > 0).
