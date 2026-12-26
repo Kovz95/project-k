@@ -1534,3 +1534,397 @@ test("research_screen, RSI Regime: the names firing one configuration, as the ni
   assert.deepEqual([one.hits[0].date, one.hits.length], [direct!.firing!.lastDate, 1]);
 
 });
+
+// ── Screen: Oscillators and Slow Stochastic (their nightly screens' own adapters) ──
+import { OSC_SCREEN_DEFAULTS, ewoCfgLabel, oscScreenSpec, stochCfgLabel as PURE_STOCH_LABEL } from "@/lib/oscillatorsDefaults";
+import { stochCfgLabel as RUN_STOCH_LABEL } from "@/lib/oscillatorsRun";
+import { SLOW_STOCH_KIND_LABELS, SLOW_STOCH_SCREEN_DEFAULTS, slowStochCfgLabel, slowStochScreenOf, slowStochScreenSpec } from "@/lib/slowStochDefaults";
+import { rsiScreenSpec } from "@/lib/rsiRegimeDefaults";
+import { firingScreenSummary, savedFiringFilter } from "@/lib/screenAlertDefaults";
+import { stochSeries } from "@/lib/engine/charts";
+
+test("the Oscillators and Slow Stochastic pages name and save a screened configuration through the modules a screen elsewhere reads", () => {
+  const osc = fs.readFileSync("client/src/pages/Oscillators.tsx", "utf8");
+  assert.match(osc, /spec: oscScreenSpec\(\{\s+tickerList, combinedBasket, range: alertRange\(dateRange, datePreset, createDateRangeFromPreset as any\), dateRange, pairTickerA, pairTickerB,\s+frequency, stochSignalMode, screen: lastScreen, firingFilter, firingBars, metric: runMetric, closeOnly: stochCloseOnly,\s+\}\),\s+summary: firingScreenSummary\(tickerList\.length, lastScreen\.label, firingFilter, firingBars\),/);
+  for (const from of ["useState(OSC_SCREEN_DEFAULTS.stochK)", "useState(OSC_SCREEN_DEFAULTS.stochSmoothK)", "useState(OSC_SCREEN_DEFAULTS.stochSmoothD)", "useState(OSC_SCREEN_DEFAULTS.stochOS)", "useState(OSC_SCREEN_DEFAULTS.stochOB)",
+    "useState(OSC_SCREEN_DEFAULTS.ewoFast)", "useState(OSC_SCREEN_DEFAULTS.ewoSlow)", "useState(OSC_SCREEN_DEFAULTS.ewoThreshPct)", "useState(OSC_SCREEN_DEFAULTS.firingBars)"]) assert.ok(osc.includes(from), from);
+  assert.deepEqual(OSC_SCREEN_DEFAULTS, { stochK: 14, stochSmoothK: 3, stochSmoothD: 3, stochOS: 20, stochOB: 80, ewoFast: 5, ewoSlow: 34, ewoThreshPct: 0, firingBars: 5 }, "as the page had them");
+  // Both sweeps name a configuration by the module's rules.
+  assert.equal(RUN_STOCH_LABEL, PURE_STOCH_LABEL);
+  assert.equal(fs.readFileSync("client/src/lib/workerPool.ts", "utf8").split("configLabel: ewoCfgLabel(fast, slow, thr),").length - 1, 2);
+  assert.deepEqual([PURE_STOCH_LABEL(false, 14, 3, 3, 20, 80), PURE_STOCH_LABEL(true, 5, 1, 3, 15, 85), ewoCfgLabel(5, 34, 0.25)], ["Stoch(14,3,3) 20/80", "Stoch close-only(5,1,3) 15/85", "EWO(5,34) thr 0.25%"]);
+
+  const ss = fs.readFileSync("client/src/pages/SlowStochOptimizer.tsx", "utf8");
+  assert.ok(ss.includes("screenRef.current = slowStochScreenOf(cfg.kind, p);"), "Screen this config");
+  assert.match(ss, /spec: slowStochScreenSpec\(\{\s+tickerList, basketObj, range: alertRange\(dateRange, datePreset, createDateRangeFromPreset as any\),\s+state: \{ mode, frequency, freqKey, dateRange, pairTickerA, pairTickerB \}, variant: priceVariantOf\(inputSelection\), closeOnly: stochCloseOnly,\s+screen: lastScreen, sweep: \{ targetReturn, returnMode, bandMin, bandMax, minHold \}, firingFilter, firingBars, metric: runMetric,\s+\}\),\s+summary: firingScreenSummary\(tickerList\.length, lastScreen\.label, firingFilter, firingBars\),/);
+  for (const from of ["useState<SignalKind>(SLOW_STOCH_SCREEN_DEFAULTS.signalKind)", "useState(SLOW_STOCH_SCREEN_DEFAULTS.kLength)", "useState(SLOW_STOCH_SCREEN_DEFAULTS.smoothK)", "useState(SLOW_STOCH_SCREEN_DEFAULTS.smoothD)",
+    "useState(SLOW_STOCH_SCREEN_DEFAULTS.obThreshold)", "useState(SLOW_STOCH_SCREEN_DEFAULTS.osThreshold)", "useState(SLOW_STOCH_SCREEN_DEFAULTS.firingBars)", "const SIGNAL_KIND_LABELS = SLOW_STOCH_KIND_LABELS;"]) assert.ok(ss.includes(from), from);
+  assert.deepEqual(SLOW_STOCH_SCREEN_DEFAULTS, { signalKind: "kd_cross_in_zone", kLength: 14, smoothK: 3, smoothD: 3, obThreshold: 80, osThreshold: 20, firingBars: 5 }, "as the page had them");
+  assert.deepEqual(SLOW_STOCH_KIND_LABELS, { kd_cross: "K-D Cross", k_threshold: "K OB/OS Cross", kd_cross_in_zone: "K-D Cross in Zone" });
+  const sweep = fs.readFileSync("client/src/lib/slowStochSweep.ts", "utf8");
+  for (const kind of ["kd_cross", "k_threshold", "kd_cross_in_zone"]) assert.ok(sweep.includes(`processSignals(signals, slowStochCfgLabel("${kind}", prm), `), `${kind}: the sweep names it by the module's rule`);
+  const prm = { kLength: 14, smoothK: 3, smoothD: 5, obThreshold: 80, osThreshold: 20 };
+  assert.deepEqual([slowStochCfgLabel("kd_cross", prm), slowStochCfgLabel("k_threshold", prm), slowStochCfgLabel("kd_cross_in_zone", prm), slowStochScreenOf("k_threshold", prm).label],
+    ["K-D Cross(14,3,5)", "K Thr(14,3) OB80/OS20", "KD Zone(14,3,5) OB80/OS20", "K Thr(14,3) OB80/OS20 · K OB/OS Cross"]);
+  // What each page saves, key for key (the nightly screens read these specs): a saved screen never keeps "all",
+  // a metric and closes-alone are saved only when asked for.
+  const range = { datePreset: "custom", rollingEnd: true }, dr = { start: "2020-01-01", end: "2026-12-26" };
+  const oscScreen = { family: "stoch" as const, kLen: 14, sk: 3, sd: 3, os: 20, ob: 80, label: "Stoch(14,3,3) 20/80" };
+  assert.equal(JSON.stringify(oscScreenSpec({ tickerList: [{ ticker: "A" }], combinedBasket: null, range, dateRange: dr, pairTickerA: "A", pairTickerB: "B", frequency: "weekly", stochSignalMode: "k_crosses_d_in_zone", screen: oscScreen, firingFilter: "all", firingBars: 7, metric: "P/FFO LTM", closeOnly: true })),
+    JSON.stringify({ tickerList: [{ ticker: "A" }], combinedBasket: null, datePreset: "custom", rollingEnd: true, dateRange: dr, pairTickerA: "A", pairTickerB: "B", frequency: "weekly", stochSignalMode: "k_crosses_d_in_zone", screen: oscScreen, firingFilter: "recent", firingBars: 7, metric: "P/FFO LTM", closeOnly: true }));
+  assert.deepEqual(Object.keys(oscScreenSpec({ tickerList: [], combinedBasket: null, range, dateRange: dr, pairTickerA: "", pairTickerB: "", frequency: "daily", stochSignalMode: "cross_out_of_band", screen: oscScreen, firingFilter: "today", firingBars: 5, metric: null, closeOnly: false })),
+    ["tickerList", "combinedBasket", "datePreset", "rollingEnd", "dateRange", "pairTickerA", "pairTickerB", "frequency", "stochSignalMode", "screen", "firingFilter", "firingBars"]);
+  const ssScreen = slowStochScreenOf("k_threshold", prm);
+  assert.equal(JSON.stringify(slowStochScreenSpec({ tickerList: [{ ticker: "A" }], basketObj: null, range, state: { mode: "single", frequency: "weekly", freqKey: "weekly", dateRange: dr, pairTickerA: "A", pairTickerB: "B" }, variant: "hl2", closeOnly: true,
+    screen: ssScreen, sweep: { targetReturn: 0.07, returnMode: "band", bandMin: 0.02, bandMax: 0.09, minHold: 2 }, firingFilter: "all", firingBars: 9, metric: "Dividend Yield" })),
+    JSON.stringify({ tickerList: [{ ticker: "A" }], basketObj: null, datePreset: "custom", rollingEnd: true, settings: { mode: "single", frequency: "weekly", freqKey: "weekly", dateRange: dr, pairTickerA: "A", pairTickerB: "B", variant: "hl2", closeOnly: true },
+      screen: ssScreen, opts: { kind: "k_threshold", grid: { kLength: [14], smoothK: [3], smoothD: [5], obThresholds: [80], osThresholds: [20] }, targetReturn: 0.07, returnMode: "band", bandMin: 0.02, bandMax: 0.09, minHold: 2 },
+      firingFilter: "recent", firingBars: 9, metric: "Dividend Yield" }));
+  const rsiState = { runMode: "single", pairTickerA: "A", pairTickerB: "B", dateRange: dr, inputSelection: { kind: "close", series: "close" }, frequency: "weekly", resampleMode: "weekly", returnMode: "band", bandMin: 0.02, bandMax: 0.09, targetReturn: 0.07 };
+  assert.equal(JSON.stringify(rsiScreenSpec({ tickers: [{ ticker: "A" }], combinedBasket: null, range, state: rsiState, screen: rsiScreenOf(7, 25, 75, "enter_overbought"), firingFilter: "all", firingBars: 9, metric: "Dividend Yield" })),
+    JSON.stringify({ tickers: [{ ticker: "A" }], combinedBasket: null, datePreset: "custom", rollingEnd: true, settings: { ...rsiState, runSignalMode: "transition" }, screen: rsiScreenOf(7, 25, 75, "enter_overbought"), firingFilter: "recent", firingBars: 9, metric: "Dividend Yield" }));
+  // The firing rule and the save dialog's line, shared by the optimizer pages.
+  assert.deepEqual([savedFiringFilter("all"), savedFiringFilter("today"), savedFiringFilter("recent"), firingScreenSummary(2, "X", "all", 4)], ["recent", "today", "recent", "Every night: check 2 names for X firing within 4 bars."]);
+});
+
+test("research_screen, Oscillators and Slow Stochastic: the names firing one configuration, counted again from the bars", async () => {
+  const list = ["AAA", "BBB", "T1", "SOLO", "NOVOL", "NEW"].map((ticker) => ({ ticker, name: ticker }));
+  // %K crossing up out of oversold is a buy, down out of overbought a sell: the last such bar, and its side.
+  const lastCross = (ticker: string, k: number, sk: number, sd: number, os: number, ob: number, closeOnly = false) => {
+    const c = series[ticker], h = closeOnly ? c : c.map((v) => v * 1.01), l = closeOnly ? c : c.map((v) => v * 0.99);
+    const line = stochSeries(h, l, c, k, sd, sk).k;
+    let last: { at: number; dir: number } | null = null;
+    for (let i = 1; i < c.length; i++) {
+      const [cur, prev] = [line[i], line[i - 1]];
+      if (cur == null || prev == null) continue;
+      if (prev <= os && cur > os) last = { at: i, dir: 1 }; else if (prev >= ob && cur < ob) last = { at: i, dir: -1 };
+    }
+    return last;
+  };
+  const check = (hits: any[], within: number, cfg: [number, number, number, number, number, boolean?], what: string) => {
+    const want = list.filter((m) => m.ticker !== "NEW").map((m) => ({ t: m.ticker, x: lastCross(m.ticker, ...cfg) })).filter((w) => w.x && series[w.t].length - 1 - w.x.at <= within);
+    assert.deepEqual(hits.map((h) => h.subject).sort(), want.map((w) => w.t).sort(), what);
+    for (const h of hits) {
+      const w = want.find((y) => y.t === h.subject)!, ago = series[w.t].length - 1 - w.x!.at;
+      assert.deepEqual([h.date, h.direction, h.detail], [axis[w.x!.at], w.x!.dir, ago === 0 ? "fired on the latest bar" : `fired ${ago} bar${ago === 1 ? "" : "s"} ago`], `${what} ${h.subject}`);
+    }
+    return hits.length;
+  };
+  let fired = 0;
+  // Oscillators, the Stochastic.
+  for (const [settings, bars, cfg] of [
+    [{}, 10, [14, 3, 3, 20, 80]], [{ k_period: 5, smooth_k: 1, smooth_d: 3, oversold: 25, overbought: 75 }, 3, [5, 1, 3, 25, 75]], [{ k_period: 21, smooth_k: 5, close_only: true }, 30, [21, 5, 3, 20, 80, true]],
+  ] as [Record<string, any>, number, [number, number, number, number, number, boolean?]][]) {
+    const { hits, spec } = await screenHits("oscillators", { firingBars: bars }, settings, list);
+    fired += check(hits, bars, cfg, `oscillators ${JSON.stringify(settings)}`);
+    assert.deepEqual([spec.screen.label, spec.screen.family, spec.stochSignalMode, spec.firingFilter, spec.firingBars, spec.datePreset, spec.closeOnly ?? false],
+      [PURE_STOCH_LABEL(!!settings.close_only, cfg[0], cfg[1], cfg[2], cfg[3], cfg[4]), "stoch", "cross_out_of_band", "recent", bars, "10y", !!settings.close_only]);
+  }
+  // Slow Stochastic, %K crossing a level: the same crossings.
+  for (const [settings, bars, cfg] of [
+    [{ signal: "k_threshold" }, 10, [14, 3, 3, 20, 80]], [{ signal: "k_threshold", k_length: 5, smooth_k: 1, overbought: 75, oversold: 25 }, 3, [5, 1, 3, 25, 75]],
+  ] as [Record<string, any>, number, [number, number, number, number, number, boolean?]][]) {
+    const { hits, spec } = await screenHits("slowstoch", { firingBars: bars }, settings, list);
+    fired += check(hits, bars, cfg, `slowstoch ${JSON.stringify(settings)}`);
+    assert.deepEqual([spec.screen.kind, spec.opts.kind, spec.opts.grid, spec.settings.mode, spec.settings.variant],
+      ["k_threshold", "k_threshold", { kLength: [cfg[0]], smoothK: [cfg[1]], smoothD: [cfg[2]], obThresholds: [cfg[4]], osThresholds: [cfg[3]] }, "basket", null]);
+    assert.deepEqual(spec.screen, slowStochScreenOf("k_threshold", { kLength: cfg[0], smoothK: cfg[1], smoothD: cfg[2], obThreshold: cfg[4], osThreshold: cfg[3] }), "the screen asked for, unchanged");
+  }
+  assert.ok(fired >= 6, `${fired} fired`);
+  // The other signals and the EWO: each is the page's own firing for the configuration, name by name.
+  const eng = await import("@/lib/oscillatorsEngine"), ss = await import("@/lib/slowStochEngine"), sf = await import("@/lib/screenFiring");
+  const full = list.slice(0, 5);
+  for (const settings of [{ stoch_signals: "k_crosses_d_in_zone" }, { family: "ewo" }, { family: "ewo", ewo_fast: 10, ewo_slow: 50, ewo_threshold_pct: 1 }] as Record<string, any>[]) {
+    const { hits, spec } = await screenHits("oscillators", { firingBars: 40 }, settings, full);
+    const want: string[] = [];
+    for (const m of full) {
+      const data = await eng.fetchOscTickerData(m.ticker, axis, { pairTickerA: "", pairTickerB: "", dateRange: createDateRangeFromPreset("10y") });
+      const info = data && eng.oscScreenFiring(spec.screen, data, { frequency: "daily", stochSignalMode: spec.stochSignalMode });
+      if (info && eng.firingMatches(info, false, "recent", 40)) want.push(`${m.ticker}|${info.lastDate}`);
+    }
+    assert.deepEqual(hits.map((h) => `${h.subject}|${h.date}`).sort(), want.sort(), JSON.stringify(settings));
+    assert.equal(spec.screen.family, settings.family ?? "stoch");
+    if (settings.family === "ewo") assert.equal(spec.screen.label, ewoCfgLabel(settings.ewo_fast ?? 5, settings.ewo_slow ?? 34, settings.ewo_threshold_pct ?? 0));
+  }
+  const zone = await screenHits("oscillators", { firingBars: 40 }, { stoch_signals: "k_crosses_d_in_zone" }, full), band = await screenHits("oscillators", { firingBars: 40 }, {}, full);
+  assert.notDeepEqual(zone.hits.map((h) => h.date), band.hits.map((h) => h.date), "the two Stochastic signals fire on different bars");
+  for (const settings of [{ signal: "kd_cross" }, { signal: "kd_cross_in_zone" }, { signal: "kd_cross_in_zone", close_only: true }] as Record<string, any>[]) {
+    const { hits, spec } = await screenHits("slowstoch", { firingBars: 15 }, settings, full);
+    const want: string[] = [];
+    for (const m of full) {
+      const data = await ss.loadSlowStochSeries(m, { ...spec.settings, dateRange: createDateRangeFromPreset("10y") }, { globalDates: axis, basketObj: null });
+      const info = data && ss.slowStochFiring(data, spec.screen);
+      if (info && sf.firingMatches(info, false, "recent", 15)) want.push(`${m.ticker}|${info.lastDate}`);
+    }
+    assert.deepEqual(hits.map((h) => `${h.subject}|${h.date}`).sort(), want.sort(), JSON.stringify(settings));
+    assert.ok(hits.length > 0, `${JSON.stringify(settings)} fires on the test site`);
+    assert.equal(spec.settings.closeOnly, settings.close_only ? true : undefined);
+  }
+  // Oscillators on weekly bars: the page's own firing on weeks, which daily bars don't give.
+  const oscWk = await screenHits("oscillators", { frequency: "weekly", firingBars: 12 }, {}, full), oscDay = await screenHits("oscillators", { firingBars: 12 }, {}, full);
+  const wantWk: string[] = [];
+  for (const m of full) {
+    const data = await eng.fetchOscTickerData(m.ticker, axis, { pairTickerA: "", pairTickerB: "", dateRange: createDateRangeFromPreset("10y") });
+    const info = data && eng.oscScreenFiring(oscWk.spec.screen, data, { frequency: "weekly", stochSignalMode: "cross_out_of_band" });
+    if (info && eng.firingMatches(info, false, "recent", 12)) wantWk.push(`${m.ticker}|${info.lastDate}`);
+  }
+  assert.deepEqual([oscWk.spec.frequency, oscWk.hits.map((h) => `${h.subject}|${h.date}`).sort()], ["weekly", wantWk.sort()]);
+  assert.notDeepEqual(oscWk.hits.map((h) => h.date), oscDay.hits.map((h) => h.date));
+  assert.deepEqual(JSON.parse(JSON.stringify(createDateRangeFromPreset("10y"))), oscDay.spec.dateRange, "the preset's range, as the page's state holds it");
+  // Weekly bars, and the newest bar alone.
+  const wk = await screenHits("slowstoch", { frequency: "weekly", firingFilter: "today" }, { signal: "kd_cross" }, full);
+  assert.deepEqual([wk.spec.settings.freqKey, wk.spec.firingFilter, wk.hits.every((h) => h.detail === "fired on the latest bar")], ["weekly", "today", true]);
+});
+
+// ── research_screen, the next three pages: ROC, TVA and HARSI (server/mcp/researchScreen.ts SCREENS) ──
+import { ROC_SCREEN_DEFAULTS, buildConfigLabel as PURE_ROC_LABEL, rocConfigOf, rocScreenOf, rocScreenSpec } from "@/lib/rocDefaults";
+import { BEAR_CATEGORIES as ROC_BEAR, BULL_CATEGORIES as ROC_BULL, buildConfigLabel as SWEEP_ROC_LABEL } from "@/lib/rocSweep";
+import { TVA_SCREEN_DEFAULTS, TVA_SIGNAL_TYPES, tvaCfgLabel, tvaParamsOf, tvaScreenOf, tvaScreenSpec } from "@/lib/tvaDefaults";
+import { HARSI_SCREEN_DEFAULTS, harsiCfgName, harsiScreenSpec, parseHarsiConfig } from "@/lib/harsiDefaults";
+import { harsiCompute as doorHarsi, tvaCompute as doorTva } from "@/lib/engine/charts";
+
+test("the ROC, TVA and HARSI pages name and save a screened configuration through the modules a screen elsewhere reads", async () => {
+  const src = (f: string) => fs.readFileSync(f, "utf8");
+  const [rocPage, tvaPage, harsiPage] = [src("client/src/pages/ROCOptimizer.tsx"), src("client/src/pages/TVAOptimizer.tsx"), src("client/src/pages/HarsiOptimizer.tsx")];
+  // Each page's "Alert me" saves the module's spec, with the shared line.
+  assert.match(rocPage, /spec: rocScreenSpec\(\{\s+tickersToRun, combinedBasket, range: alertRange\(dateRange, datePreset, createDateRangeFromPreset as any\),\s+state: \{ mode, pairTickerA, pairTickerB, dateRange, inputSelection, timeframeMode, frequency: frequency as string, returnBasis, peerLevel \},\s+screen: lastScreen, sweep: \{ returnMode, bandMin, bandMax, targetReturn, minHold \},\s+firingFilter, firingBars, metric: inputMetric,\s+\}\),\s+summary: firingScreenSummary\(tickersToRun\.length, lastScreen\.label, firingFilter, firingBars\),/);
+  assert.match(tvaPage, /spec: tvaScreenSpec\(\{\s+tickerEntries, combinedBasketDef, range: alertRange\(dateRange, datePreset, createDateRangeFromPreset as any\),\s+state: \{ runMode, resampleMode, frequency: frequency as string, dateRange, pairTickerA, pairTickerB \},\s+variant: priceVariantOf\(inputSelection\), screen: lastScreen, targetReturn, firingFilter, firingBars,\s+\}\),\s+summary: firingScreenSummary\(tickerEntries\.length, lastScreen\.label, firingFilter, firingBars\),/);
+  assert.match(harsiPage, /spec: harsiScreenSpec\(\{\s+tickerList, combinedBasket, range: alertRange\(dateRange, datePreset, createDateRangeFromPreset as any\),\s+state: \{ runMode, frequency: frequency as string, resampleMode, dateRange, pairTickerA, pairTickerB \},\s+variant: priceVariantOf\(inputSelection\), screen: lastScreen, firing: \{ candleSmoothing, rsiSmoothed, stochFit \},\s+firingFilter, firingBars, metric: runMetric,\s+\}\),\s+summary: firingScreenSummary\(tickerList\.length, lastScreen\.label, firingFilter, firingBars\),/);
+  for (const page of [rocPage, tvaPage, harsiPage]) for (const gone of ['firingFilter === "all" ? "recent"', "Every night: check"]) assert.ok(!page.includes(gone), gone);
+  // The Evaluate inputs and the firing window open on the modules' values, which are the pages' old ones.
+  assert.ok(rocPage.includes("useState(ROC_SCREEN_DEFAULTS.firingBars)"));
+  for (const from of ["signalType", "length", "smo", "mult", "threshold", "firingBars"]) assert.ok(tvaPage.includes(`useState(TVA_SCREEN_DEFAULTS.${from})`), from);
+  for (const from of ["signalKind", "candleLength", "rsiLength", "stochLength", "smoothK", "smoothD", "ob", "os", "confirmation", "lookback", "firingBars"]) assert.ok(harsiPage.includes(`useState(HARSI_SCREEN_DEFAULTS.${from})`), from);
+  assert.deepEqual([ROC_SCREEN_DEFAULTS, TVA_SCREEN_DEFAULTS, HARSI_SCREEN_DEFAULTS], [
+    { firingBars: 5 }, { signalType: "regime", length: 20, smo: 5, mult: 5, threshold: 0.5, firingBars: 5 },
+    { signalKind: "rsi_threshold", candleLength: 14, rsiLength: 14, stochLength: 14, smoothK: 3, smoothD: 3, ob: 20, os: -20, confirmation: 0, lookback: 5, firingBars: 5 },
+  ], "as the pages had them");
+  // The pages screen a row's configuration under the name its sweep gave it; the sweeps name by the modules.
+  assert.ok(rocPage.includes("screenRef.current = { config: { ...c }, label: cfg.configLabel };"));
+  assert.ok(tvaPage.includes("screenRef.current = { params: p, label: cfg.configLabel ??"));
+  assert.ok(harsiPage.includes("const spec = parseHarsiConfig(cfg, GRID_PRESETS[gridSize]);") && !harsiPage.includes("function parseHarsiConfig"), "the page's parser is the module's");
+  assert.equal(SWEEP_ROC_LABEL, PURE_ROC_LABEL, "one function");
+  assert.ok(src("client/src/lib/rocSweep.ts").includes("configLabel: buildConfigLabel(cfg),"));
+  assert.ok(src("client/src/lib/tvaSweep.ts").includes("const label = tvaCfgLabel(params);"));
+  assert.equal(TVA_TYPES, TVA_SIGNAL_TYPES, "one list");
+  const hSweep = src("client/src/lib/harsiSweep.ts");
+  for (const call of ['...harsiCfgName("rsi_threshold", { cl, rl, ob, os }),', '...harsiCfgName("stoch_kd_cross", { cl, rl, sl, sk, sd, ob, os }),', '...harsiCfgName("ha_flip", { cl, cs, conf }),', '...harsiCfgName("composite", { cl, rl, sl, sk, sd, ob, os, lb }),']) assert.ok(hSweep.includes(call), call);
+  assert.ok(!/label: `CL|key: `\$\{cl\}/.test(hSweep), "the sweep keeps no name of its own");
+
+  // On the real sweeps: every configuration a sweep makes is the one the module makes from its values, under the
+  // same name. So a screen made off the page is the one a click on that row would make.
+  const research = (await import("../server/alerts/research")).RESEARCH as Record<string, (spec: any) => Promise<any>>;
+  const one = [{ ticker: "AAA", name: "Alpha" }];
+  let seen = 0;
+  for (const signalType of ROC_SIGNAL_TYPES) {
+    const out = await research["research-roc"]({ list: one, settings: rocSettings({ signalType }), datePreset: "10y", top: 50 });
+    for (const c of out.rows[0].configs as any[]) {
+      const made = rocConfigOf(c.config.signalType, { period: c.config.period, slowPeriod: c.config.slowPeriod ?? 999, threshold: c.config.threshold ?? 9, slopeLookback: c.config.slopeLookback ?? 99 });
+      assert.deepEqual(rocScreenOf(made), { config: c.config, label: c.label }, c.label);
+      seen++;
+    }
+  }
+  // (On these bars no divergence configuration has enough signals: the sweep has no result for that type.)
+  const tvaTypes: string[] = [];
+  for (const type of TVA_SIGNAL_TYPES.map((t) => t.key)) {
+    const row = (await research["research-tva"]({ ...tvaSpec({ enabledSignalTypes: [type] }), list: one, datePreset: "10y", top: 50 })).rows[0];
+    if (row.none) continue;
+    tvaTypes.push(type);
+    for (const c of row.configs as any[]) {
+      assert.deepEqual(tvaScreenOf(tvaParamsOf(c.config.signalType, { ...c.config, threshold: type === "threshold_cross" ? c.config.threshold : 0.5 })), { params: c.config, label: c.label }, c.label);
+      assert.deepEqual([tvaCfgLabel(c.config), c.config.signalType, type === "threshold_cross" ? c.config.threshold > 0 : c.config.threshold === 0], [c.label, type, true]);
+      seen++;
+    }
+  }
+  assert.deepEqual(tvaTypes, ["regime", "threshold_cross"]);
+  const [hEng, hSw, ds] = await Promise.all([import("@/lib/harsiEngine"), import("@/lib/harsiSweep"), import("@/lib/dataService")]);
+  const data = (await hEng.loadHarsiItemData(one[0] as any, { runMode: "basket", frequency: "daily", resampleMode: "daily", pairTickerA: "", pairTickerB: "", dateRange: createDateRangeFromPreset("10y"), variant: null } as any, { dates: await ds.getDates(), combinedBasket: null }))!;
+  for (const kind of HARSI_KINDS) {
+    const grid = HARSI_GRIDS.quick;
+    const r = hSw.runHarsiSweep({ type: "run", ticker: "AAA", name: "AAA", closes: data.closes, highs: data.highs, lows: data.lows, params: { ...harsiSpec({ params: { kind } }).params, grid }, frequency: "daily", timeframe: "daily" } as any) as any;
+    assert.ok(r.configs.length > 0, kind);
+    for (const c of r.configs as any[]) {
+      const spec = parseHarsiConfig(c, grid)!;
+      assert.equal(spec.label, `${c.configLabel} · ${kind}`);
+      assert.deepEqual(harsiCfgName(kind, { cl: spec.candleLength, rl: spec.rsiLength, sl: spec.stochLength, sk: spec.smoothK, sd: spec.smoothD, ob: spec.ob, os: spec.os, cs: spec.candleSmoothing ?? undefined, conf: spec.confirmation, lb: spec.lookback }),
+        { label: c.configLabel, key: c.configKey }, `${kind} ${c.configKey}`);
+      seen++;
+    }
+  }
+  assert.ok(seen > 60, `${seen} configurations`);
+
+  // What each page saves, key for key (the nightly screens read these specs).
+  const range = { datePreset: "custom", rollingEnd: true }, dr = { start: "2020-01-01", end: "2026-12-26" };
+  const rocScreen = rocScreenOf({ signalType: "threshold_cross", period: 20, threshold: 0.1 });
+  assert.equal(JSON.stringify(rocScreenSpec({ tickersToRun: [{ ticker: "A" }], combinedBasket: null, range, state: { mode: "single", pairTickerA: "A", pairTickerB: "B", dateRange: dr, inputSelection: { kind: "close", series: "close" }, timeframeMode: "weekly", frequency: "weekly", returnBasis: "relative", peerLevel: "sector" },
+    screen: rocScreen, sweep: { returnMode: "band", bandMin: 0.02, bandMax: 0.09, targetReturn: 0.07, minHold: 2 }, firingFilter: "all", firingBars: 9, metric: "Dividend Yield" })),
+    JSON.stringify({ tickersToRun: [{ ticker: "A" }], combinedBasket: null, datePreset: "custom", rollingEnd: true, settings: { mode: "single", pairTickerA: "A", pairTickerB: "B", dateRange: dr, inputSelection: { kind: "close", series: "close" }, timeframeMode: "weekly", frequency: "weekly", returnBasis: "relative", peerLevel: "sector" },
+      screen: { config: { signalType: "threshold_cross", period: 20, threshold: 0.1 }, label: "ROC(20) cross ±+10.0%" }, sweep: { returnMode: "band", bandMin: 0.02, bandMax: 0.09, targetReturn: 0.07, minHold: 2 }, firingFilter: "recent", firingBars: 9, metric: "Dividend Yield" }));
+  const tvaScreen = tvaScreenOf(tvaParamsOf("threshold_cross", { length: 30, smo: 3, mult: 7, threshold: 0.7 }));
+  assert.equal(JSON.stringify(tvaScreenSpec({ tickerEntries: [{ ticker: "A" }], combinedBasketDef: null, range, state: { runMode: "single", resampleMode: "weekly", frequency: "weekly", dateRange: dr, pairTickerA: "A", pairTickerB: "B" }, variant: "hl2", screen: tvaScreen, targetReturn: 0.07, firingFilter: "today", firingBars: 9 })),
+    JSON.stringify({ tickerEntries: [{ ticker: "A" }], combinedBasketDef: null, datePreset: "custom", rollingEnd: true, settings: { runMode: "single", resampleMode: "weekly", frequency: "weekly", dateRange: dr, pairTickerA: "A", pairTickerB: "B", variant: "hl2" },
+      screen: { params: { length: 30, smo: 3, mult: 7, threshold: 0.7, signalType: "threshold_cross" }, label: "Threshold Cross · L=30 smo=3 m=7 k=0.7" }, targetReturn: 0.07, firingFilter: "today", firingBars: 9 }));
+  const hScreen = parseHarsiConfig({ kind: "ha_flip", ...(({ key, label }) => ({ configKey: key, configLabel: label }))(harsiCfgName("ha_flip", { cl: 21, cs: 4, conf: 2 })) }, HARSI_GRIDS.deep)!;
+  assert.equal(JSON.stringify(harsiScreenSpec({ tickerList: [{ ticker: "A" }], combinedBasket: null, range, state: { runMode: "single", frequency: "weekly", resampleMode: "weekly", dateRange: dr, pairTickerA: "A", pairTickerB: "B" }, variant: "hl2", screen: hScreen, firing: { candleSmoothing: 4, rsiSmoothed: false, stochFit: 100 }, firingFilter: "all", firingBars: 9, metric: "Dividend Yield" })),
+    JSON.stringify({ tickerList: [{ ticker: "A" }], combinedBasket: null, datePreset: "custom", rollingEnd: true, settings: { runMode: "single", frequency: "weekly", resampleMode: "weekly", dateRange: dr, pairTickerA: "A", pairTickerB: "B", variant: "hl2" },
+      screen: hScreen, firing: { candleSmoothing: 4, rsiSmoothed: false, stochFit: 100 }, firingFilter: "recent", firingBars: 9, metric: "Dividend Yield" }));
+  assert.deepEqual([hScreen.label, hScreen.candleLength, hScreen.candleSmoothing, hScreen.confirmation, hScreen.rsiLength, hScreen.grid.candleSmoothing], ["CL21 Smooth4 Confirm2 · ha_flip", 21, 4, 2, 5, [4]]);
+  for (const spec of [rocScreenSpec({ tickersToRun: [], combinedBasket: null, range, state: { mode: "basket", pairTickerA: "", pairTickerB: "", dateRange: dr, inputSelection: null, timeframeMode: "daily", frequency: "daily", returnBasis: "absolute", peerLevel: "subsector" }, screen: rocScreen, sweep: { returnMode: "threshold", bandMin: 0, bandMax: 0, targetReturn: 0.05, minHold: 1 }, firingFilter: "recent", firingBars: 5, metric: null }),
+    harsiScreenSpec({ tickerList: [], combinedBasket: null, range, state: { runMode: "basket", frequency: "daily", resampleMode: "daily", dateRange: dr, pairTickerA: "", pairTickerB: "" }, variant: null, screen: hScreen, firing: { candleSmoothing: 1, rsiSmoothed: true, stochFit: 80 }, firingFilter: "recent", firingBars: 5, metric: null })]) assert.ok(!("metric" in spec), "a metric is saved only when the run was on one");
+});
+
+test("research_screen, ROC, TVA and HARSI: the names firing one configuration, counted again from the bars", async () => {
+  const list = ["AAA", "BBB", "T1", "SOLO", "NOVOL", "NEW"].map((ticker) => ({ ticker, name: ticker }));
+  const agoText = (ago: number) => (ago === 0 ? "fired on the latest bar" : `fired ${ago} bar${ago === 1 ? "" : "s"} ago`);
+  // A page's hits against the last signal counted here: the names, the bar, the side, how long ago.
+  const held = (hits: any[], want: { t: string; at: number; dir: number; n: number }[], within: number, what: string) => {
+    const firing = want.filter((w) => w.n - 1 - w.at <= within);
+    assert.deepEqual(hits.map((h) => h.subject).sort(), firing.map((w) => w.t).sort(), what);
+    for (const h of hits) {
+      const w = firing.find((y) => y.t === h.subject)!;
+      assert.deepEqual([h.date, h.direction, h.detail], [axis[axis.length - w.n + w.at], w.dir, agoText(w.n - 1 - w.at)], `${what} ${h.subject}`);
+    }
+    return hits.length;
+  };
+  let fired = 0;
+
+  // ── ROC, from the closes: the rate of change over n bars in percent, and the last bar it crossed, either way.
+  // The bars are the ten years the screen reads; a signal needs the period and 126 bars before it.
+  const tenY = createDateRangeFromPreset("10y").start as string, from = axis.findIndex((d) => d >= tenY);
+  const rocLast = (ticker: string, n: number, up: (prev: number, cur: number) => boolean, down: (prev: number, cur: number) => boolean) => {
+    const c = series[ticker].slice(from);
+    const roc = c.map((v, i) => (i >= n ? ((v - c[i - n]) / c[i - n]) * 100 : null));
+    let last: { at: number; dir: number } | null = null;
+    for (let i = Math.max(1, n + 126); i < c.length; i++) {
+      const [cur, prev] = [roc[i], roc[i - 1]];
+      if (cur == null || prev == null) continue;
+      if (up(prev, cur)) last = { at: i, dir: 1 };
+      if (down(prev, cur)) last = last && last.at === i ? last : { at: i, dir: -1 };
+    }
+    return last && { ...last, n: c.length };
+  };
+  const rocNames = list.filter((m) => m.ticker !== "NEW");
+  for (const [settings, bars, n, up, down] of [
+    [{}, 15, 14, (p: number, c: number) => p <= 0 && c > 0, (p: number, c: number) => p >= 0 && c < 0],
+    [{ roc_period: 50 }, 40, 50, (p: number, c: number) => p <= 0 && c > 0, (p: number, c: number) => p >= 0 && c < 0],
+    [{ signal: "threshold_cross", roc_period: 10, threshold_pct: 2 }, 30, 10, (p: number, c: number) => p <= 2 && c > 2, (p: number, c: number) => p >= -2 && c < -2],
+    // A reversion's sides as the page's Screen has them: falling back inside the upper level is its long side.
+    [{ signal: "threshold_reversion", roc_period: 10, threshold_pct: 2 }, 30, 10, (p: number, c: number) => p >= 2 && c < 2, (p: number, c: number) => p <= -2 && c > -2],
+  ] as [Record<string, any>, number, number, (p: number, c: number) => boolean, (p: number, c: number) => boolean][]) {
+    const { hits, spec } = await screenHits("roc", { firingBars: bars }, settings, list);
+    const want = rocNames.map((m) => ({ t: m.ticker, x: rocLast(m.ticker, n, up, down) })).filter((w) => w.x).map((w) => ({ t: w.t, ...w.x! }));
+    fired += held(hits, want, bars, `roc ${JSON.stringify(settings)}`);
+    assert.deepEqual([spec.screen, spec.settings.mode, spec.settings.returnBasis, spec.settings.timeframeMode, spec.sweep.minHold, spec.firingFilter, spec.firingBars, spec.datePreset],
+      [rocScreenOf(rocConfigOf(settings.signal ?? "zero_cross", { period: n, slowPeriod: 50, threshold: (settings.threshold_pct ?? 5) / 100, slopeLookback: 5 })), "basket", "absolute", "daily", 1, "recent", bars, "10y"]);
+  }
+  // The caution's claim, from the page's own lists: the two reversion signals sit on the other side from their own words.
+  assert.deepEqual([ROC_BULL.includes("roc_thresh_down_rev"), ROC_BEAR.includes("roc_thresh_up_rev"), SIGNAL_META.roc_thresh_down_rev.direction, SIGNAL_META.roc_thresh_up_rev.direction], [true, true, "sell", "buy"]);
+  const rocPage = SCREENS.find((p) => p.key === "roc")!;
+  assert.match(rocPage.caution!(rocPage.settings.parse({ signal: "threshold_reversion" }))!, /the reverse of its Optimize table's/);
+  assert.equal(rocPage.caution!(rocPage.settings.parse({ signal: "threshold_cross" })), undefined);
+  // The other two signal types, weekly bars and a longer hold: each is the page's own grid of one, name by name.
+  const [rEng, rSw] = await Promise.all([import("@/lib/rocEngine"), import("@/lib/rocSweep")]);
+  for (const [ask, settings] of [[{ firingBars: 30 }, { signal: "fast_slow_cross", roc_period: 10, slow_period: 30 }], [{ firingBars: 10 }, { signal: "slope_curvature", roc_period: 20, slope_lookback: 3 }],
+    [{ frequency: "weekly", firingBars: 48 }, {}], [{ frequency: "monthly", period: "all", firingBars: 12 }, { roc_period: 5 }], [{ firingBars: 60 }, { min_hold_bars: 40, roc_period: 5 }]] as [Partial<ScreenAsk>, Record<string, any>][]) {
+    const { hits, spec } = await screenHits("roc", ask, settings, rocNames);
+    const want: string[] = [];
+    for (const m of rocNames) {
+      const w = await rEng.loadRocWork(m, { ...spec.settings, dateRange: createDateRangeFromPreset(spec.datePreset) }, { dates: axis, combinedBasket: null });
+      if (!w) continue;
+      const info = rEng.rocScreenFiring(await rSw.runRocGridSweep({ ...w, frequency: spec.settings.frequency, gridConfigs: [spec.screen.config], ...spec.sweep } as any, () => {}), w.workingDates);
+      if (rEng.firingMatches(info, false, spec.firingFilter, spec.firingBars)) want.push(`${m.ticker}|${info.lastDate}|${info.signals.at(-1)?.direction === "down" ? -1 : 1}`);
+    }
+    assert.deepEqual(hits.map((h) => `${h.subject}|${h.date}|${h.direction}`).sort(), want.sort(), `roc ${JSON.stringify([ask, settings])}`);
+    assert.ok(want.length > 0, `some name fires ${JSON.stringify(settings)}`);
+    fired += hits.length;
+  }
+  const hold1 = await screenHits("roc", { firingBars: 2500 }, { roc_period: 5 }, [list[0]]), hold40 = await screenHits("roc", { firingBars: 2500 }, { roc_period: 5, min_hold_bars: 40 }, [list[0]]);
+  assert.deepEqual([hold1.spec.sweep.minHold, hold40.spec.sweep.minHold, hold1.hits.length, hold40.hits.length], [1, 40, 1, 1]);
+
+  // ── TVA, the regime flip: the oscillator's line from the engine, its crossings of 0 counted here, on the bars
+  // the page loads. A name without volume has no reading, and the page keeps a name only when its sweep has a result.
+  const [tEng, tSw, sf] = await Promise.all([import("@/lib/tvaEngine"), import("@/lib/tvaSweep"), import("@/lib/screenFiring")]);
+  const tvaWork = async (ticker: string, frequency = "daily") => tEng.loadTvaWork({ ticker, name: ticker }, { runMode: "basket", resampleMode: tvaResample(frequency), frequency, dateRange: createDateRangeFromPreset("10y"), pairTickerA: "", pairTickerB: "", variant: null } as any, { globalDates: [], combinedBasketDef: null });
+  for (const [settings, bars, cfg] of [[{}, 20, [20, 5, 5]], [{ length: 10, smoothing: 3, multiplier: 7 }, 8, [10, 3, 7]]] as [Record<string, any>, number, [number, number, number]][]) {
+    const { hits, spec } = await screenHits("tva", { firingBars: bars }, settings, list);
+    const want: { t: string; at: number; dir: number; n: number }[] = [];
+    for (const m of list) {
+      const w = await tvaWork(m.ticker);
+      if ("skip" in w) continue;
+      const os = doorTva(w.workPrices, w.workVolumes, cfg[0], cfg[1], cfg[2]).os as number[];
+      let last: { at: number; dir: number } | null = null;
+      for (let x = Math.max(cfg[0], cfg[1]) + 1; x < os.length; x++) {
+        if (!Number.isFinite(os[x - 1]) || !Number.isFinite(os[x])) continue;
+        if (os[x - 1] <= 0 && os[x] > 0) last = { at: x, dir: 1 }; else if (os[x - 1] >= 0 && os[x] < 0) last = { at: x, dir: -1 };
+      }
+      if (last) want.push({ t: m.ticker, ...last, n: os.length });
+    }
+    assert.deepEqual(want.map((w) => w.t), ["AAA", "BBB", "T1", "SOLO"], "the names with volume and history");
+    fired += held(hits, want, bars, `tva ${JSON.stringify(settings)}`);
+    assert.deepEqual([spec.screen, spec.settings, spec.targetReturn, spec.firingFilter, spec.firingBars, spec.datePreset], [
+      { params: { length: cfg[0], smo: cfg[1], mult: cfg[2], threshold: 0, signalType: "regime" }, label: `Regime Flip · L=${cfg[0]} smo=${cfg[1]} m=${cfg[2]}` },
+      { runMode: "basket", resampleMode: "daily", frequency: "daily", dateRange: JSON.parse(JSON.stringify(createDateRangeFromPreset("10y"))), pairTickerA: "", pairTickerB: "", variant: null }, TD.targetReturn, "recent", bars, "10y"]);
+  }
+  // The other two signals and weekly bars: the page's own firing for the configuration, name by name.
+  for (const [ask, settings] of [[{ firingBars: 30 }, { signal: "threshold_cross", threshold: 0.7 }], [{ firingBars: 30 }, { signal: "divergence", length: 30 }], [{ frequency: "weekly", firingBars: 12 }, {}], [{ frequency: "weekly", firingFilter: "today" }, { signal: "divergence" }]] as [Partial<ScreenAsk>, Record<string, any>][]) {
+    const { hits, spec } = await screenHits("tva", ask, settings, list);
+    const want: string[] = [];
+    for (const m of list) {
+      const w = await tvaWork(m.ticker, spec.settings.frequency);
+      if ("skip" in w) continue;
+      const sweep = await tSw.runTvaSweep({ workPrices: w.workPrices, workVolumes: w.workVolumes, dailyPrices: w.dailyPrices, weeklyResult: w.weeklyResult, weeklyResampled: w.weeklyResampled, frequency: spec.settings.frequency, freq: w.freq, enabledSignalTypes: [spec.screen.params.signalType], targetReturn: spec.targetReturn } as any);
+      if (!sweep) continue;
+      const info = tEng.tvaScreenFiring(w, spec.screen.params);
+      if (sf.firingMatches(info, false, spec.firingFilter, spec.firingBars)) want.push(`${m.ticker}|${info.lastDate}|${info.signals.at(-1)?.direction === "down" ? -1 : 1}`);
+    }
+    assert.deepEqual(hits.map((h) => `${h.subject}|${h.date}|${h.direction}`).sort(), want.sort(), `tva ${JSON.stringify([ask, settings])}`);
+    if (settings.signal === "threshold_cross") assert.deepEqual([spec.screen.params.threshold, spec.screen.label], [0.7, "Threshold Cross · L=20 smo=5 m=5 k=0.7"]);
+    fired += hits.length;
+  }
+
+  // ── HARSI, the RSI's levels: the centred RSI line from the engine, its crossings back through the two levels
+  // counted here, on the bars the page loads.
+  const [hEng, ds] = await Promise.all([import("@/lib/harsiEngine"), import("@/lib/dataService")]);
+  const dates = await ds.getDates();
+  const harsiData = async (ticker: string, frequency = "daily") => hEng.loadHarsiItemData({ ticker, name: ticker } as any, { runMode: "basket", frequency, resampleMode: harsiResample(frequency), pairTickerA: "", pairTickerB: "", dateRange: createDateRangeFromPreset("10y"), variant: null } as any, { dates, combinedBasket: null });
+  const deep = HARSI_GRIDS.deep;
+  for (const [settings, bars, cfg] of [[{}, 15, [14, 14, 20, -20]], [{ candle_length: 8, rsi_length: 7, overbought: 15, oversold: -15 }, 6, [8, 7, 15, -15]], [{ rsi_length: 21, overbought: 25, oversold: -25, candle_smoothing: 3 }, 40, [14, 21, 25, -25]]] as [Record<string, any>, number, [number, number, number, number]][]) {
+    const { hits, spec } = await screenHits("harsi", { firingBars: bars }, settings, list);
+    const want: { t: string; at: number; dir: number; n: number }[] = [];
+    for (const m of list) {
+      const d = await harsiData(m.ticker);
+      if (!d) continue;
+      // What the signal doesn't read is the deep grid's first value (the page's parser), which sets the warm-up.
+      const rsi = doorHarsi(d.closes, d.highs, d.lows, { candleLength: cfg[0], candleSmoothing: settings.candle_smoothing ?? 1, rsiLength: cfg[1], rsiSmoothed: HD.rsiSmoothed, stochLength: deep.stochLength[0], smoothK: deep.smoothK[0], smoothD: deep.smoothD[0], stochFit: HD.stochFit }).rsi as (number | null)[];
+      let last: { at: number; dir: number } | null = null;
+      for (let i = Math.max(1, Math.max(cfg[0], cfg[1], deep.stochLength[0]) + 30); i < rsi.length; i++) {
+        const [cur, prev] = [rsi[i], rsi[i - 1]];
+        if (cur == null || prev == null) continue;
+        if (prev <= cfg[3] && cur > cfg[3]) last = { at: i, dir: 1 }; else if (prev >= cfg[2] && cur < cfg[2]) last = { at: i, dir: -1 };
+      }
+      if (last) want.push({ t: m.ticker, ...last, n: rsi.length });
+    }
+    assert.ok(want.length >= 4, "the names with history");
+    fired += held(hits, want, bars, `harsi ${JSON.stringify(settings)}`);
+    assert.deepEqual([spec.screen.kind, spec.screen.label, spec.screen.candleLength, spec.screen.rsiLength, spec.screen.ob, spec.screen.os, spec.screen.candleSmoothing, spec.screen.stochLength, spec.firing, spec.settings.runMode, spec.settings.variant],
+      ["rsi_threshold", `CL${cfg[0]} RSI${cfg[1]} OB${cfg[2]}/OS${cfg[3]} · rsi_threshold`, cfg[0], cfg[1], cfg[2], cfg[3], null, deep.stochLength[0], { candleSmoothing: settings.candle_smoothing ?? 1, rsiSmoothed: true, stochFit: 80 }, "basket", null]);
+  }
+  // The other signals and weekly bars: the page's own firing for the configuration, name by name.
+  for (const [ask, settings] of [[{ firingBars: 40 }, { signal: "stoch_kd_cross" }], [{ firingBars: 60 }, { signal: "stoch_kd_cross", stoch_length: 21, smooth_k: 5, smooth_d: 2 }], [{ firingBars: 10 }, { signal: "ha_flip", candle_smoothing: 3, confirmation: 1 }], [{ firingBars: 10 }, { signal: "ha_flip" }], [{ firingBars: 60 }, { signal: "composite", lookback: 8 }],
+    [{ frequency: "weekly", firingBars: 12 }, {}], [{ frequency: "weekly", firingFilter: "today" }, { signal: "ha_flip" }]] as [Partial<ScreenAsk>, Record<string, any>][]) {
+    const { hits, spec } = await screenHits("harsi", ask, settings, list);
+    const want: string[] = [];
+    for (const m of list) {
+      const d = await harsiData(m.ticker, spec.settings.frequency);
+      const info = d && await hEng.harsiScreenFiring(spec.screen, d, spec.firing);
+      if (info && sf.firingMatches(info, false, spec.firingFilter, spec.firingBars)) want.push(`${m.ticker}|${info.lastDate}|${info.signals.at(-1)?.direction === "down" ? -1 : 1}`);
+    }
+    assert.deepEqual(hits.map((h) => `${h.subject}|${h.date}|${h.direction}`).sort(), want.sort(), `harsi ${JSON.stringify([ask, settings])}`);
+    if (settings.signal === "stoch_kd_cross") assert.deepEqual([spec.screen.stochLength, spec.screen.smoothK, spec.screen.smoothD, spec.screen.label], [settings.stoch_length ?? 14, settings.smooth_k ?? 3, settings.smooth_d ?? 3, `CL14 RSI14 Stoch${settings.stoch_length ?? 14} K${settings.smooth_k ?? 3}/D${settings.smooth_d ?? 3} OB20/OS-20 · stoch_kd_cross`]);
+    if (settings.signal === "ha_flip") assert.deepEqual([spec.screen.candleSmoothing, spec.firing.candleSmoothing, spec.screen.confirmation], [settings.candle_smoothing ?? 1, settings.candle_smoothing ?? 1, settings.confirmation ?? 0]);
+    fired += hits.length;
+  }
+  const flip = await screenHits("harsi", { firingBars: 10 }, { signal: "ha_flip" }, list), smooth = await screenHits("harsi", { firingBars: 10 }, { signal: "ha_flip", candle_smoothing: 5, confirmation: 2 }, list);
+  assert.notDeepEqual(flip.hits.map((h) => `${h.subject}|${h.date}`), smooth.hits.map((h) => `${h.subject}|${h.date}`), "the smoothing and the confirmation move the flips");
+  assert.ok(fired >= 30, `${fired} fired`);
+});

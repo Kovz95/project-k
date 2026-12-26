@@ -38,7 +38,8 @@ import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency, type Frequency } from "@/lib/useFrequency";
-import { TVA_DEFAULTS, TVA_FREQS, tvaEnabledSignalTypes, tvaResample } from "@/lib/tvaDefaults";
+import { TVA_DEFAULTS, TVA_FREQS, TVA_SCREEN_DEFAULTS, tvaEnabledSignalTypes, tvaResample, tvaScreenSpec } from "@/lib/tvaDefaults";
+import { firingScreenSummary } from "@/lib/screenAlertDefaults";
 import { UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import DateInput from "@/components/DateInput";
 import { Hinted, HintExplainer } from "@/components/Hinted";
@@ -213,11 +214,11 @@ export default function TVAOptimizer() {
   const [evaluating, setEvaluating] = useState(false);
   // Why an Evaluate produced nothing (silent early-returns looked like a dead button).
   const [evalNote, setEvalNote] = useState("");
-  const [signalType, setSignalType] = useState("regime");
-  const [length, setLength] = useState(20);
-  const [smo, setSmo] = useState(5);
-  const [mult, setMult] = useState(5);
-  const [threshold, setThreshold] = useState(0.5);
+  const [signalType, setSignalType] = useState(TVA_SCREEN_DEFAULTS.signalType);
+  const [length, setLength] = useState(TVA_SCREEN_DEFAULTS.length);
+  const [smo, setSmo] = useState(TVA_SCREEN_DEFAULTS.smo);
+  const [mult, setMult] = useState(TVA_SCREEN_DEFAULTS.mult);
+  const [threshold, setThreshold] = useState(TVA_SCREEN_DEFAULTS.threshold);
   const [minHold, setMinHold] = useState(0);
   // Screen-this-config: pending spec + per-ticker firing info (in-memory).
   const screenRef = useRef<{ params: TvaParams; label: string } | null>(null);
@@ -228,7 +229,7 @@ export default function TVAOptimizer() {
   const [screenFiring, setScreenFiring] = useState<Map<string, FiringInfo>>(new Map());
   const [screenLabel, setScreenLabel] = useState<string | null>(null);
   const [firingFilter, setFiringFilter] = useState<FiringFilter>("all");
-  const [firingBars, setFiringBars] = useState(5);
+  const [firingBars, setFiringBars] = useState(TVA_SCREEN_DEFAULTS.firingBars);
 
   const cancelRef = useRef(false);
   const tickerInitRef = useRef(false);
@@ -1223,13 +1224,12 @@ export default function TVAOptimizer() {
                         if (!tickerEntries.length) return { error: "Nothing in scope to screen." };
                         if (lastScreenFreqRef.current && lastScreenFreqRef.current !== String(frequency)) return { error: "The frequency changed since this screen ran — re-run the screen first." };
                         return {
-                          spec: {
-                            tickerEntries, combinedBasketDef, ...alertRange(dateRange, datePreset, createDateRangeFromPreset as any),
-                            settings: { runMode, resampleMode, frequency: frequency as string, dateRange, pairTickerA, pairTickerB, variant: priceVariantOf(inputSelection) },
-                            screen: lastScreen, targetReturn,
-                            firingFilter: firingFilter === "all" ? "recent" : firingFilter, firingBars,
-                          },
-                          summary: `Every night: check ${tickerEntries.length} name${tickerEntries.length === 1 ? "" : "s"} for ${lastScreen.label} firing ${firingFilter === "today" ? "on the latest bar" : `within ${firingBars} bars`}.`,
+                          spec: tvaScreenSpec({
+                            tickerEntries, combinedBasketDef, range: alertRange(dateRange, datePreset, createDateRangeFromPreset as any),
+                            state: { runMode, resampleMode, frequency: frequency as string, dateRange, pairTickerA, pairTickerB },
+                            variant: priceVariantOf(inputSelection), screen: lastScreen, targetReturn, firingFilter, firingBars,
+                          }),
+                          summary: firingScreenSummary(tickerEntries.length, lastScreen.label, firingFilter, firingBars),
                         };
                       }}
                       testIdPrefix="tva-screen-alert"

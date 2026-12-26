@@ -4,6 +4,7 @@
 // One list, read by the page's own state and by anything that runs the page's Optimize for it (the connector's
 // `oscillators`, through server/alerts/research.ts). No imports that load an engine: the server reads this file too.
 import type { Frequency } from "@/lib/useFrequency";
+import { savedFiringFilter, type ScreenFiringFilter } from "@/lib/screenAlertDefaults";
 
 export const OSCILLATORS_DEFAULTS = {
   /** "stoch" (the slow Stochastic) or "ewo" (the Elliott Wave Oscillator). */
@@ -45,3 +46,39 @@ export const EWO_THRESH_PCT = [0, 0.25, 0.5, 1, 1.5, 2];
 
 export interface EwoGrid { fast: number[]; slow: number[]; thr: number[] }
 export const EWO_GRID: EwoGrid = { fast: EWO_FAST_PARAMS, slow: EWO_SLOW_PARAMS, thr: EWO_THRESH_PCT };
+
+// ── Screen: which names fire one configuration now ──
+
+/** A configuration's name, as each sweep writes it. */
+export const stochCfgLabel = (closeOnly: boolean, kLen: number, sk: number, sd: number, os: number, ob: number) =>
+  `${closeOnly ? "Stoch close-only" : "Stoch"}(${kLen},${sk},${sd}) ${os}/${ob}`;
+export const ewoCfgLabel = (fast: number, slow: number, thr: number) => `EWO(${fast},${slow}) thr ${thr}%`;
+
+/** One configuration, as "Screen this config" hands it to a run and "Alert me" saves it. */
+export type OscScreen =
+  | { family: "stoch"; kLen: number; sk: number; sd: number; os: number; ob: number; label: string }
+  | { family: "ewo"; fast: number; slow: number; thr: number; label: string };
+
+/** The configurations the page's Evaluate opens on, and the bars "fired recently" opens with. */
+export const OSC_SCREEN_DEFAULTS = {
+  stochK: 14, stochSmoothK: 3, stochSmoothD: 3, stochOS: 20, stochOB: 80,
+  ewoFast: 5, ewoSlow: 34, ewoThreshPct: 0,
+  firingBars: 5,
+};
+
+/** What "Alert me" saves for a screened configuration: the nightly screen `oscillators-signal` reads it
+ *  (server/alerts/adapters.ts). `range` is lib/alerts alertRange's answer. */
+export function oscScreenSpec(a: {
+  tickerList: unknown[]; combinedBasket: unknown; range: { datePreset: string; rollingEnd: boolean }; dateRange: unknown;
+  pairTickerA: string; pairTickerB: string; frequency: unknown; stochSignalMode: string; screen: OscScreen;
+  firingFilter: ScreenFiringFilter; firingBars: number; metric?: unknown; closeOnly?: boolean;
+}) {
+  return {
+    tickerList: a.tickerList, combinedBasket: a.combinedBasket, ...a.range, dateRange: a.dateRange, pairTickerA: a.pairTickerA, pairTickerB: a.pairTickerB,
+    frequency: a.frequency, stochSignalMode: a.stochSignalMode, screen: a.screen,
+    firingFilter: savedFiringFilter(a.firingFilter), firingBars: a.firingBars,
+    // Optional, only when not the default (absent = price / classic H/L).
+    ...(a.metric ? { metric: a.metric } : {}),
+    ...(a.closeOnly ? { closeOnly: true } : {}),
+  };
+}

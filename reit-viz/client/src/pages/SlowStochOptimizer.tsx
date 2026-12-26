@@ -106,7 +106,8 @@ import {
   type OptimizerOptions,
 } from "@/lib/slowStochSweep";
 import { createSweepPool } from "@/lib/sweepPool";
-import { SLOW_STOCH_DEFAULTS, slowStochFreqKey } from "@/lib/slowStochDefaults";
+import { SLOW_STOCH_DEFAULTS, slowStochFreqKey, SLOW_STOCH_KIND_LABELS, SLOW_STOCH_SCREEN_DEFAULTS, slowStochScreenOf, slowStochScreenSpec } from "@/lib/slowStochDefaults";
+import { firingScreenSummary } from "@/lib/screenAlertDefaults";
 import { buildFiringInfo, firingMatches, type FiringInfo, type FiringFilter } from "@/lib/screenFiring";
 import { fetchTickerSeries, fetchPairSeries, fetchMetricSeries, loadSlowStochSeries, loadSlowStochHourly, slowStochFiring, slowStochRunMetric, type SeriesData } from "@/lib/slowStochEngine";
 import { inputMetricOf, primeSignalMetric, metricHandoffSeries, closeOnlyBars } from "@/lib/signalSeries";
@@ -129,11 +130,7 @@ interface PriceContext {
 
 // ── Signal kind labels / descriptions ──
 
-const SIGNAL_KIND_LABELS: Record<SignalKind, string> = {
-  kd_cross: "K-D Cross",
-  k_threshold: "K OB/OS Cross",
-  kd_cross_in_zone: "K-D Cross in Zone",
-};
+const SIGNAL_KIND_LABELS = SLOW_STOCH_KIND_LABELS;
 
 // Signal-kind descriptions moved to the hint catalog (lib/hints/slowStochOptimizer.ts).
 
@@ -276,12 +273,12 @@ export default function SlowStochOptimizer() {
   const evalPlotKeyRef = useRef<string>("");
   const [evalPriceContext, setEvalPriceContext] = useState<PriceContext | null>(null);
   const [evaluating, setEvaluating] = useState(false);
-  const [evalSignalKind, setEvalSignalKind] = useState<SignalKind>("kd_cross_in_zone");
-  const [evalKLength, setEvalKLength] = useState(14);
-  const [evalSmoothK, setEvalSmoothK] = useState(3);
-  const [evalSmoothD, setEvalSmoothD] = useState(3);
-  const [evalOBThr, setEvalOBThr] = useState(80);
-  const [evalOSThr, setEvalOSThr] = useState(20);
+  const [evalSignalKind, setEvalSignalKind] = useState<SignalKind>(SLOW_STOCH_SCREEN_DEFAULTS.signalKind);
+  const [evalKLength, setEvalKLength] = useState(SLOW_STOCH_SCREEN_DEFAULTS.kLength);
+  const [evalSmoothK, setEvalSmoothK] = useState(SLOW_STOCH_SCREEN_DEFAULTS.smoothK);
+  const [evalSmoothD, setEvalSmoothD] = useState(SLOW_STOCH_SCREEN_DEFAULTS.smoothD);
+  const [evalOBThr, setEvalOBThr] = useState(SLOW_STOCH_SCREEN_DEFAULTS.obThreshold);
+  const [evalOSThr, setEvalOSThr] = useState(SLOW_STOCH_SCREEN_DEFAULTS.osThreshold);
   // Screen-this-config: pending one-config sweep + per-ticker firing info (in-memory).
   const screenRef = useRef<{ kind: SignalKind; params: StochParams; label: string } | null>(null);
   // The screen spec of the latest run (screenRef is consumed at run start) — what "Alert me" stores.
@@ -291,7 +288,7 @@ export default function SlowStochOptimizer() {
   const [screenFiring, setScreenFiring] = useState<Map<string, FiringInfo>>(new Map());
   const [screenLabel, setScreenLabel] = useState<string | null>(null);
   const [firingFilter, setFiringFilter] = useState<FiringFilter>("all");
-  const [firingBars, setFiringBars] = useState(5);
+  const [firingBars, setFiringBars] = useState(SLOW_STOCH_SCREEN_DEFAULTS.firingBars);
   const cancelRef = useRef(false);
   /** The metric this run's signal is computed on (null = price; pairs / combined baskets stay on price). */
   const runMetric = slowStochRunMetric({ mode, inputSelection }, mode === "basket" && basketMode === "combined");
@@ -600,7 +597,7 @@ export default function SlowStochOptimizer() {
     setEvalKLength(p.kLength); setEvalSmoothK(p.smoothK); setEvalSmoothD(p.smoothD);
     setEvalOBThr(p.obThreshold); setEvalOSThr(p.osThreshold);
     setFiringFilter("recent");
-    screenRef.current = { kind: cfg.kind, params: { ...p }, label: `${cfg.configLabel} · ${SIGNAL_KIND_LABELS[cfg.kind]}` };
+    screenRef.current = slowStochScreenOf(cfg.kind, p);
     void handleRun();
   }, [running, handleRun]);
 
@@ -1293,19 +1290,13 @@ export default function SlowStochOptimizer() {
                       if (!tickerList.length) return { error: "Nothing in scope to screen." };
                       if (hourlyRun) return { error: "Hourly runs aren't available as nightly alerts — use a daily, weekly or monthly frequency." };
                       if (lastScreenFreqRef.current && lastScreenFreqRef.current !== String(frequency)) return { error: "The frequency changed since this screen ran — re-run the screen first." };
-                      const p = lastScreen.params;
                       return {
-                        spec: {
-                          tickerList, basketObj, ...alertRange(dateRange, datePreset, createDateRangeFromPreset as any),
-                          settings: { mode, frequency, freqKey, dateRange, pairTickerA, pairTickerB, variant: priceVariantOf(inputSelection), ...(stochCloseOnly ? { closeOnly: true } : {}) },
-                          screen: lastScreen,
-                          // The page records firing only for names the grid-of-one sweep returns a row for.
-                          opts: { kind: lastScreen.kind, grid: { kLength: [p.kLength], smoothK: [p.smoothK], smoothD: [p.smoothD], obThresholds: [p.obThreshold], osThresholds: [p.osThreshold] }, targetReturn, returnMode, bandMin, bandMax, minHold },
-                          firingFilter: firingFilter === "all" ? "recent" : firingFilter, firingBars,
-                          // Optional signal metric (absent = price): the close-only stochastic on the metric.
-                          ...(runMetric ? { metric: runMetric } : {}),
-                        },
-                        summary: `Every night: check ${tickerList.length} name${tickerList.length === 1 ? "" : "s"} for ${lastScreen.label} firing ${firingFilter === "today" ? "on the latest bar" : `within ${firingBars} bars`}.`,
+                        spec: slowStochScreenSpec({
+                          tickerList, basketObj, range: alertRange(dateRange, datePreset, createDateRangeFromPreset as any),
+                          state: { mode, frequency, freqKey, dateRange, pairTickerA, pairTickerB }, variant: priceVariantOf(inputSelection), closeOnly: stochCloseOnly,
+                          screen: lastScreen, sweep: { targetReturn, returnMode, bandMin, bandMax, minHold }, firingFilter, firingBars, metric: runMetric,
+                        }),
+                        summary: firingScreenSummary(tickerList.length, lastScreen.label, firingFilter, firingBars),
                       };
                     }}
                     testIdPrefix="ss-screen-alert"

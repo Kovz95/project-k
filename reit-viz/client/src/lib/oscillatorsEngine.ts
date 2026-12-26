@@ -13,6 +13,8 @@ import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { weeklyDownsample, weeklyDownsamplePrices, expandWeeklyToDaily } from "@/lib/weeklyDownsample";
 import { loadSignalSeries } from "@/lib/signalSeries";
+import type { OscScreen } from "@/lib/oscillatorsDefaults";
+import type { ScreenFiringFilter } from "@/lib/screenAlertDefaults";
 
 const at = stochOscillator as any;
 const Ft = detectSignals as any;
@@ -27,10 +29,8 @@ export type FiringInfo = {
   lastDate: string | null;
   signals: { date: string; direction: "up" | "down" }[];
 };
-export type FiringFilter = "all" | "today" | "recent";
-export type ScreenSpec =
-  | { family: "stoch"; kLen: number; sk: number; sd: number; os: number; ob: number; label: string }
-  | { family: "ewo"; fast: number; slow: number; thr: number; label: string };
+export type FiringFilter = ScreenFiringFilter;
+export type ScreenSpec = OscScreen;
 export const MAX_HANDOFF_SIGNALS = 300;
 export function buildFiringInfo(sigs: { index: number; direction: string }[], dates: string[]): FiringInfo {
   const sorted = [...sigs].filter((s) => s.index >= 0 && s.index < dates.length).sort((a, b) => a.index - b.index);

@@ -117,7 +117,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `run_screen` | `/api/alerts`, `POST /api/alerts/:id/try`, `POST /api/alerts/try`, `GET /api/alerts/try/:key` | one screen run now by its page's code, everything that passes; saves and posts nothing |
 | `research_pages` | none: `shared/mcpCoverage.json` and `server/mcp/researchTools.ts` | the Research hub's pages, the verbs each has and the tool that runs each; with a page, what its Optimize sweeps and its own settings with their defaults |
 | `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`, `research-harsi`, `research-zscore`, `research-momentum`, `research-combo`, `research-ma-slope`, `research-range`, `research-pair-opt`, `research-auto-trendline`, `research-pca`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI, Z-Score, Momentum, Combo, MA Slope, Range, Pair Optimizer, Fractal Trendline backtest, PCA): each name's best configurations, what followed their signals (Dual MA: a trade backtest; Pair Optimizer: pairs, not names; PCA: the group as one), and where the name stands today |
-| `research_screen` | `POST /api/alerts/try` with the page's nightly kind (`rsi-regime-signal`), `GET /api/alerts/try/:key` | which of the names given are firing one configuration of a Research page now (RSI Regime so far), each with its side and the bar it fired on; nothing saved |
+| `research_screen` | `POST /api/alerts/try` with the page's nightly kind (`rsi-regime-signal`, `oscillators-signal`, `slow-stoch-signal`, `roc-signal`, `tva-signal`, `harsi-signal`), `GET /api/alerts/try/:key` | which of the names given are firing one configuration of a Research page now (RSI Regime, Oscillators, Slow Stochastic, ROC, TVA, HARSI so far), each with its side and the bar it fired on; nothing saved |
 | `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs, Similar Setups, the Setups Screener, Sigma Snapshot, Price action, Rank Matrix and its Pairs tab, Ranking, Re-rate and Residence, the Valuation Workbench's Bull / Bear, Attribution and the verdict's track record): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
 | `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`, `-rank-matrix-pairs`, `-ranking`, `-val-rerate`, `-bull-bear`, `-attribution`, `-pd-verdict`, `-regression`, `-driver-scan`, `-pair-detail`, `-pair-signals`, `-book-matrix`, `-basket-performance`, `-rates-forward`, `-macro-regime`, `-signal-rank`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
@@ -140,6 +140,7 @@ With `viz:write`:
 | `pause_alerts` | `alert-actions.getAlert`, `setAlertsPaused` | pauses or resumes alerts by id: kept, not checked |
 | `delete_alerts` | `alert-actions.getAlert`, `bulkDeleteAlerts` | deletes alerts by id (50 a call) and names what it deleted |
 | `save_nightly_scan` | `/api/alerts` (POST), `alert-scan-actions.scanTickers` | the Scanner's nightly scan alert over a list of names or pairs |
+| `save_research_screen` | `POST /api/alerts/try` (the screen runs once first), `/api/alerts` (GET, POST) | one configuration of a Research page saved as its nightly screen, as the page's "Alert me" saves it (RSI Regime, Oscillators, Slow Stochastic, ROC, TVA, HARSI) |
 | `set_nightly_scan` | `/api/alerts/:id/update` | a Nightly Screen off or on (the site's pause), or renamed |
 | `delete_nightly_scan` | `/api/alerts/:id/delete` | deletes a Nightly Screen with its history |
 | `edit_list` | `/api/prefs/reit-viz:book`, `/api/baskets`, `portfolio-actions.addStocksToPortfolio` / `removeStocksFromPortfolio` | adds or removes names in the Book or a saved list (or a portfolio not imported yet) |
@@ -400,8 +401,51 @@ With `viz:write`:
     is asked, its settings), and `screen_runs_on` names the pages.
   - Checked on the real adapter: seven configurations' hits, dates and bars-ago counted again from the test site's
     closes (the RSI, the signal's last occurrence).
-  - Saving a screen as a nightly one (A3) is next: it needs the page's preset capture as well, so that opening the
-    saved screen from Nightly Screens restores the page.
+  - **Oscillators and Slow Stochastic** (2026-12-26) joined the same way. Each page's "Alert me" spec is a pure
+    function in its defaults module (`oscScreenSpec`, `slowStochScreenSpec`), with the configuration's name by the
+    rule its sweep uses (`stochCfgLabel`, `ewoCfgLabel`, `slowStochCfgLabel`: the sweeps call them) and the screen
+    of a configuration (`slowStochScreenOf`). Old lines against new on 20,000 inputs: the same specs, labels and
+    lines. Oscillators takes both families (the Stochastic's two signals, closes alone; the EWO).
+  - What the optimizer pages share is `lib/screenAlertDefaults.ts`: a saved screen never keeps "all rows" (it is
+    saved as fired recently), and the save dialog's line.
+  - A defaults module may load other defaults modules, and nothing else: `mcp.test.ts` follows the chain.
+  - Checked on the real adapters: %K's crossings of the two levels counted again from the test site's bars for both
+    pages (names, dates, sides, bars ago), and the other signals and the EWO held to each page's own firing.
+  - **ROC, TVA and HARSI** (2026-12-26) joined the same way: `rocScreenSpec`, `tvaScreenSpec`, `harsiScreenSpec`
+    in the pages' defaults modules, each beside the configuration's name by the sweep's rule (`buildConfigLabel`,
+    `tvaCfgLabel`, `harsiCfgName`, which the sweeps call) and the configuration of what was asked (`rocConfigOf`,
+    `tvaParamsOf`; HARSI's is the page's own parser, `parseHarsiConfig`, moved as it stood, on the grid the page
+    opens with). Old lines against new on 20,000 inputs: the same specs, names, keys and parses.
+    - ROC's period is `roc_period`: `period` is the date range, for every page. A test keeps a page's setting from
+      taking a word the tool's own arguments use.
+    - A defaults module may also load `lib/forwardReturns` (ROC's names use its percent format), which loads
+      nothing itself: the test holds it to that.
+    - Checked on the real adapters: ROC's zero crosses, level crosses and reversions counted again from the closes;
+      TVA's regime flips and HARSI's level crosses counted again from the engine's lines; the other signals, weekly
+      and monthly bars held to each page's own firing.
+    - Two faults of the pages found on the way, said with the answer (`caution`) and not changed:
+      - ROC's Screen (lib/rocSweep's grid lists, which its nightly alert reads too) puts the two reversion signals
+        on the other side from the Optimize table's (lib/rocSignalDetect): the fall back inside +threshold counts
+        as long, the bounce back inside −threshold as short. Which names fire is the same.
+      - TVA's "Bull / Bear Divergence" can't fire: bull pressure is the smoothed oscillator plus the multiplier ×
+        its deviation, bear pressure the same minus it, so they don't cross. Its sweep finds no signals.
+  - **`save_research_screen`** (A3, 2026-12-26) saves that screen to run every night: what the page's "Alert me"
+    posts after "Screen this config" (`components/AlertMeButton`).
+    - It reads what was asked exactly as `research_screen` does (one function, `readAsk`), so the saved spec is the
+      one the screen runs.
+    - The page offers "Alert me" only on a screen that has run, so the tool runs it once first (a try): a screen
+      that fails, or is still running, is not saved.
+    - It posts the page's nightly kind, its address, its preset key (`optimizer:<kind>`), the spec, and the page's
+      state to reopen with (`config`): a list of these names run one by one, the bars, and the signal the page's
+      own restore takes (`scopePreset`, a page's `reopen`). Oscillators names the list mode `basketRunMode` and
+      keeps an input in its state only when it is a metric; the registry says so (`scope`).
+    - The name is the page's own ("<page> · <configuration>") unless given. A screen of the same page and name is
+      not saved twice.
+    - A write: behind `viz:write` (the consent page's "save, switch off and delete nightly screens"), never as a
+      job. `set_nightly_scan` and `delete_nightly_scan` switch it off or delete it by its id.
+    - The test holds each page's kind, address, preset key and name to the page's own "Alert me", and each key of
+      `config` to a line of the page's restore.
+    - Not checked: the reopened page in a browser.
   - `horizon_bars` is in bars of the series searched: on weekly bars 21 is 21 weeks, as the page's own hint says.
   - A name with no prices or too little history carries the page's own message (`skipped`).
   - Well under a second a name. `research-run` counts the baseline again from the name's closes.
