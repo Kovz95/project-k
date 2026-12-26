@@ -127,6 +127,26 @@ export interface TailStats {
   annVol: number;    // annualised σ = per-period population sd × √(periods a year: 252 / 52 / 12)
 }
 
+// Period-over-period LOG returns of a series. Only defined on a strictly positive
+// scale (prices, multiples, yields) — for anything that can cross zero we return []
+// so the caller marks it n/a in Returns basis.
+export function computeReturns(vals: number[], stride = 1): number[] {
+  if (!vals.every((v) => v > 0)) return [];
+  // Weekly / monthly: every `stride`-th value counted back from the latest (the series carries
+  // no dates; 5 / 21 trading days ≈ a week / month), oldest first.
+  if (stride > 1) {
+    const s: number[] = [];
+    for (let i = vals.length - 1; i >= 0; i -= stride) s.push(vals[i]);
+    vals = s.reverse();
+  }
+  const out: number[] = [];
+  for (let i = 1; i < vals.length; i++) {
+    const a = vals[i - 1], b = vals[i];
+    if (a > 0 && b > 0 && Number.isFinite(a) && Number.isFinite(b)) out.push(Math.log(b / a));
+  }
+  return out;
+}
+
 export function computeTailStats(returns: number[], perYear = 252): TailStats {
   const n = returns.length;
   const mean = returns.reduce((s, v) => s + v, 0) / n;

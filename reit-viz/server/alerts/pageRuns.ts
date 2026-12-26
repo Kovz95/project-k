@@ -1174,6 +1174,145 @@ const ranking: ResearchRun = async (spec) => {
   return out;
 };
 
+// ── Re-rate + Residence (/valuation): each name's metrics against their own history (where each sits now, a scenario
+// move, the moves to its median and its ends, the time spent in each richness band and what followed a tail), or
+// every pair of the names as a ratio, in the page's order with its Cheap / Fair / Rich counts. The page's own code:
+// lib/vrrTable over lib/rerateEngine; the column words are lib/vrrColumns'.
+const VRR_FAMILIES = ["level", "tails", "rerate", "time"] as const;
+const VRR_GROUP_LEVELS = ["economy", "sector", "subsector", "industryGroup", "industry", "subindustry"];
+const valRerate: ResearchRun = async (spec) => {
+  const [T, D, VC, PR, ME, PV, { fetchWorkbookTickers }] = await Promise.all([
+    import("@/lib/vrrTable"), import("@/lib/vrrDefaults"), import("@/lib/vrrColumns"), import("@/lib/percentileResidence"),
+    import("@/lib/maEngine"), import("@/lib/pairValuation"), import("@/lib/fetchWorkbookTickers"),
+  ]);
+  const d = D.VRR_DEFAULTS;
+  const oneOf = <K extends string>(v: unknown, ok: readonly K[], def: K, what: string): K => {
+    if (v == null) return def;
+    if (!ok.includes(v as K)) throw new Error(`${what} is ${ok.join(", ")}`);
+    return v as K;
+  };
+  const metricKeys: string[] = Array.isArray(spec.metrics) && spec.metrics.length
+    ? [...new Set<string>(spec.metrics.map((m: unknown) => String(m).trim()).filter(Boolean))] : d.metricKeys;
+  const levelMode = oneOf(spec.anchor, D.VRR_LEVEL_MODES, d.levelMode, "anchor");
+  const pctMove = Number(spec.move ?? d.pctMove);
+  if (!Number.isFinite(pctMove) || pctMove <= -100) throw new Error("move is a % above −100");
+  const indMaType = oneOf(spec.maType, ME.MA_TYPES, d.indMaType as any, "ma_type");
+  const indMaPeriod = Number(spec.maPeriod ?? d.indMaPeriod);
+  if (!Number.isInteger(indMaPeriod) || indMaPeriod < 2) throw new Error("ma_period is a whole number of bars, 2 or more");
+  const indBasis = oneOf(spec.maOn, D.VRR_IND_BASES, d.indBasis, "ma_on");
+  const basis = oneOf(spec.basis, D.VRR_BASES, d.basis, "basis");
+  let lookbackDays = d.lookbackDays;
+  if (spec.lookback != null) {
+    const preset = D.LOOKBACKS.find((l) => l.label.toLowerCase() === String(spec.lookback).trim().toLowerCase());
+    lookbackDays = preset ? preset.days : Number(spec.lookback);
+    if (!Number.isInteger(lookbackDays) || lookbackDays < 20) throw new Error(`lookback is ${D.LOOKBACKS.map((l) => l.label).join(", ")} or a number of days from 20`);
+  }
+  const hz = spec.horizon == null ? D.HORIZONS.find((h) => h.days === d.horizon)! : D.HORIZONS.find((h) => h.label.toLowerCase() === String(spec.horizon).toLowerCase() || h.days === Number(spec.horizon));
+  if (!hz) throw new Error(`horizon is ${D.HORIZONS.map((h) => h.label).join(", ")}`);
+  const horizon = hz.days;
+  const retBars = oneOf(spec.tailBars, D.VRR_RET_BARS, d.retBars, "tail_bars");
+  const families = new Set<string>(Array.isArray(spec.families) ? spec.families.map(String) : ["rerate", "time"]);
+  const badFam = [...families].filter((f) => !(VRR_FAMILIES as readonly string[]).includes(f));
+  if (badFam.length) throw new Error(`families are ${VRR_FAMILIES.join(", ")}: not ${badFam.join(", ")}`);
+  const show = { level: families.has("level"), tails: families.has("tails"), rerate: families.has("rerate"), time: families.has("time") };
+  const pairMode = spec.pairs === true;
+  const pairBasis = oneOf(spec.pairBasis, D.VRR_PAIR_BASES, d.pairBasis, "pair_basis");
+  const pinned: string[] = [...new Set<string>((Array.isArray(spec.pinned) ? spec.pinned : []).map((x: unknown) => upper(x).replace(/\s+/g, "")))];
+  const badPin = pinned.filter((x) => !/^[^/]+\/[^/]+$/.test(x));
+  if (badPin.length) throw new Error(`a pinned pair is written A/B: not ${badPin.join(", ")}`);
+  if (pairMode && pinned.length) throw new Error("pinned pairs are rows of the names table: leave pairs off to pin them");
+
+  // The names: the workbook's without the hidden ones (the page with no universe filter), then the group and the
+  // names or list asked for (the page's basket scope).
+  const all = (await fetchWorkbookTickers()).map((t) => ({
+    ticker: t.ticker, name: t.name, economy: t.economy, sector: t.sector, subsector: t.subsector,
+    industryGroup: t.industryGroup, industry: t.industry, subindustry: t.subindustry,
+  })) as import("@/lib/rerateEngine").TickerMetaLite[];
+  let names = all;
+  if (spec.group) {
+    const lv = String(spec.group.level ?? ""), nm = String(spec.group.name ?? "").trim().toLowerCase();
+    if (!VRR_GROUP_LEVELS.includes(lv)) throw new Error(`group.level is ${VRR_GROUP_LEVELS.join(", ")}`);
+    names = names.filter((t) => String((t as any)[lv] ?? "").toLowerCase() === nm);
+    if (!names.length) throw new Error(`no workbook name has ${lv} "${spec.group.name}"`);
+  }
+  const asked: string[] = [...new Set<string>([...(Array.isArray(spec.tickers) ? spec.tickers : []), ...(Array.isArray(spec.list?.tickers) ? spec.list.tickers : [])].map(upper).filter(Boolean))];
+  const notInWorkbook = asked.filter((t) => !all.some((x) => x.ticker.toUpperCase() === t));
+  if (asked.length) names = names.filter((t) => asked.includes(t.ticker.toUpperCase()));
+  if (!names.length && !pinned.length) throw new Error(asked.length ? `none of the names asked is a workbook name${spec.group ? " in that group" : ""}` : "no names");
+  const legs = [...names].sort((a, b) => a.ticker.localeCompare(b.ticker));
+  const pairCount = (legs.length * (legs.length - 1)) / 2;
+  if (pairMode && legs.length < 2) throw new Error("pairs need two names or more");
+  if (pairMode && pairCount > D.PAIR_CONFIRM_ABOVE) throw new Error(`${pairCount} pairs: the page asks before running more than ${D.PAIR_CONFIRM_ABOVE} (${legs.length} names); give fewer names or a group`);
+
+  const settings = { basis, lookbackDays, pctMove, levelMode, indMaType, indMaPeriod, indBasis };
+  const { metrics, pairRatioMetric } = T.vrrMetricsOf(metricKeys, pairBasis);
+  const sortMetric = spec.sortMetric == null ? null : String(spec.sortMetric);
+  if (sortMetric != null && !pairMode && !metricKeys.includes(sortMetric)) throw new Error(`sort_metric is one of the metrics: ${metricKeys.join(", ")}`);
+  const { effMetrics, effMetricKeys, effSortMetric } = T.vrrShown(metrics, pairRatioMetric, metricKeys, pairMode, sortMetric);
+  const rows = pairMode
+    ? await T.vrrPairRows(legs, pairBasis, metricKeys[0], settings, { aborted: false })
+    : await T.vrrSingleRows(names, metricKeys, settings);
+  const custom = !pairMode && pinned.length ? await T.vrrCustomPairRows(pinned, all, metricKeys, settings) : [];
+  const base = pairMode ? rows : [...custom, ...rows];
+  const { retStride, retPerYear } = D.retBarsOf(retBars);
+  const tailsByKey = show.tails ? T.vrrTails(base, retStride, retPerYear) : new Map();
+  const indicatorMode = levelMode === "indicator", criticalMode = levelMode === "critical";
+  const ctx = { effMetrics, effMetricKeys, tailsByKey, horizon, indicatorMode, criticalMode };
+  const colCtx = T.vrrColCtx({ horizon, pctMove, indLabel: `${indMaType}${indMaPeriod}`, indBasis, indicatorMode, criticalMode, basis, lookbackDays });
+  const cols = VC.vrrColumns(colCtx, show).filter((c) => c.col);
+  const keys = cols.map((c) => c.col as import("@/lib/vrrTable").SortCol);
+  const sortCol = String(spec.sort ?? d.sortCol) as import("@/lib/vrrTable").SortCol;
+  if (sortCol !== "ticker" && !keys.includes(sortCol)) throw new Error(`sort is ticker or a column shown: ${keys.join(", ")}`);
+  const dir = oneOf(spec.dir, ["asc", "desc"] as const, d.sortDir, "dir");
+  const sorted = T.vrrSortRows(base, sortCol, dir, effSortMetric, ctx);
+  const z = T.vrrZSummary(base, effSortMetric, effMetrics[effMetricKeys.indexOf(effSortMetric)] ?? effMetrics[0]);
+  const top = Math.max(1, Math.min(2000, Number(spec.top ?? 100)));
+  const outKey = (mk: string) => (mk === PV.PAIR_RATIO_METRIC.key ? "ratio" : mk);
+  const reading = (r: import("@/lib/vrrTable").MultiRow, mk: string) => {
+    const c = r.byMetric[mk];
+    if (!c) return null;
+    const o: Record<string, unknown> = Object.fromEntries(keys.map((k) => [k, six(T.vrrCellValue(r, k, mk, ctx))]));
+    if (indicatorMode && c.indAnchor) o.ma = { label: c.indAnchor.label, level: six(c.indAnchor.level), move_pct: six(c.indAnchor.move) };
+    if (criticalMode) {
+      const lvl = (x: import("@/lib/valuationRerate").CriticalLevel | null | undefined) => (x ? { label: x.label, level: six(x.price), move_pct: six(x.move), richness: six(x.rich) } : null);
+      o.levels = { support: lvl(c.rr?.critical?.support), resistance: lvl(c.rr?.critical?.resistance) };
+    }
+    if (!indicatorMode && !criticalMode && c.res?.proFormaUnprecedented) o.richer_than_ever_after_move = true;
+    if (show.time && c.res) {
+      const f = c.res.fwd[horizon];
+      o.bands_pct_of_time = Object.fromEntries(PR.RESIDENCE_BAND_LABELS.map((l, i) => [l, six(c.res!.residence[i])]));
+      o.rich_spell_median_days = six(c.res.richMedDur); o.cheap_spell_median_days = six(c.res.cheapMedDur);
+      if (f) o.tail_days = { rich: f.rich.n, cheap: f.cheap.n, all: f.base.n, thin_below: T.MIN_TAIL_N };
+    }
+    return o;
+  };
+  const withReading = new Set(rows.map((r) => r.meta.ticker));
+  return {
+    mode: pairMode ? "pairs" : "names",
+    metrics: pairMode
+      ? [{ metric: pairRatioMetric.label, ...(pairBasis === "multiple" ? { of: metricKeys[0] } : {}), ...(metricKeys.length > 1 && pairBasis === "multiple" ? { note: "pairs read the first metric only (the page's rule)" } : {}) }]
+      : metrics.map((m) => ({ metric: m.key, label: m.label, low_is_cheap: m.lowIsCheap, names_with_reading: rows.filter((r) => r.byMetric[m.key]).length })),
+    settings: {
+      anchor: levelMode, ...(levelMode === "percent" ? { move_pct: pctMove } : levelMode === "indicator" ? { ma: `${indMaType}${indMaPeriod}`, ma_on: indBasis } : {}),
+      lookback: lookbackDays >= 100000 ? "Max" : D.LOOKBACKS.find((l) => l.days === lookbackDays)?.label ?? `${lookbackDays} days`, basis, horizon: hz.label,
+      ...(show.tails ? { tail_bars: retBars } : {}), families: VRR_FAMILIES.filter((f) => show[f]),
+    },
+    columns: Object.fromEntries(cols.map((c) => [c.col, `${c.header}: ${c.does}${c.read ? ` ${c.read}` : ""}`])),
+    names: pairMode ? legs.length : names.length, ...(pairMode ? { pairs: pairCount } : {}), rows_with_reading: base.length,
+    ...(!pairMode && names.length > withReading.size ? { no_reading: names.filter((t) => !withReading.has(t.ticker)).map((t) => t.ticker), no_reading_why: "too little history, or the series stopped printing (the page's freshness rule)" } : {}),
+    ...(pinned.length ? { pinned: { asked: pinned.length, with_reading: custom.length } } : {}),
+    ...(notInWorkbook.length ? { not_in_workbook: notInWorkbook } : {}),
+    ...(z ? { cheap_fair_rich: { on: outKey(effSortMetric), cheap: z.cheap, fair: z.fair, rich: z.rich, median_z: six(z.medianZ), names: z.n, rule: "z beyond ±1 on its own history, by the metric's orientation" } } : {}),
+    sort: { by: sortCol, ...(sortCol !== "ticker" ? { metric: outKey(effSortMetric) } : {}), dir, ...(T.FWD_COLS.has(sortCol) ? { note: `rows with ${T.MIN_TAIL_N}+ tail days first` } : {}) },
+    rows: sorted.slice(0, top).map((r) => ({
+      ticker: r.meta.ticker, name: r.meta.name, ...(r.meta.legA ? { legs: [r.meta.legA, r.meta.legB], pinned: !pairMode } : {}),
+      sector: r.meta.sector, subindustry: r.meta.subindustry,
+      readings: Object.fromEntries(effMetricKeys.map((mk) => [outKey(mk), reading(r, mk)]).filter(([, v]) => v)),
+    })),
+    ...(sorted.length > top ? { more: sorted.length - top } : {}),
+  };
+};
+
 export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-pair-rank": pairRank,
   "research-pair-rank-validate": pairRankValidate,
@@ -1188,4 +1327,5 @@ export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-rank-matrix": rankMatrix,
   "research-rank-matrix-pairs": rankMatrixPairs,
   "research-ranking": ranking,
+  "research-val-rerate": valRerate,
 };

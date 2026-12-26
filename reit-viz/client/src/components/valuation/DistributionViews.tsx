@@ -15,7 +15,7 @@ import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods"
 import PeriodChip from "@/components/PeriodChip";
 import { Hinted } from "@/components/Hinted";
 import { getRerateMetric } from "@/lib/valuationRerate";
-import { quantile, distStats, percentileRank, zScore, computeTailStats, type TailStats, ownHistorySample } from "@/lib/valuationContext";
+import { quantile, distStats, percentileRank, zScore, computeTailStats, computeReturns, type TailStats, ownHistorySample } from "@/lib/valuationContext";
 
 export interface DistResult {
   ticker: string;
@@ -105,25 +105,8 @@ export function computeLevelDist(label: string, values: number[], current: numbe
   return computeDistStats(label, values, current, bins, [quantile(sv, 0.01), quantile(sv, 0.99)]);
 }
 
-// Period-over-period LOG returns of a series. Only defined on a strictly positive
-// scale (prices, multiples, yields) — for anything that can cross zero we return []
-// so the caller marks it n/a in Returns basis.
-export function computeReturns(vals: number[], stride = 1): number[] {
-  if (!vals.every((v) => v > 0)) return [];
-  // Weekly / monthly: every `stride`-th value counted back from the latest (the series carries
-  // no dates; 5 / 21 trading days ≈ a week / month), oldest first.
-  if (stride > 1) {
-    const s: number[] = [];
-    for (let i = vals.length - 1; i >= 0; i -= stride) s.push(vals[i]);
-    vals = s.reverse();
-  }
-  const out: number[] = [];
-  for (let i = 1; i < vals.length; i++) {
-    const a = vals[i - 1], b = vals[i];
-    if (a > 0 && b > 0 && Number.isFinite(a) && Number.isFinite(b)) out.push(Math.log(b / a));
-  }
-  return out;
-}
+// Period-over-period log returns: lib/valuationContext (the Re-rate run reads it there too).
+export { computeReturns };
 
 // ── formatting ───────────────────────────────────────────────────────────────
 function hashStr(s: string): number {

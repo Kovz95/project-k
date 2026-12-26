@@ -102,8 +102,8 @@
   ] },
   { "group": "Valuation", "page": "Valuation, Distributions, Re-rate and Residence", "at": ["/valuation", "/distributions", "/val-rerate", "/val-residence"], "does": [
     {"what": "A name's valuation against its own history and its peers", "is": "tool", "tools": ["valuation_snapshot", "metric_history"]},
-    {"what": "Re-rate: what followed when a name was this cheap or rich", "is": "todo", "step": "B6"},
-    {"what": "Residence: time spent in the tails, by name and by pair", "is": "todo", "step": "B6"},
+    {"what": "Re-rate: what followed when a name was this cheap or rich", "is": "tool", "tools": ["run_page", "page_runs"]},
+    {"what": "Residence: time spent in the tails, by name and by pair", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"nightly": "val-rerate"},
     {"what": "Box, violin, small multiples, overlays", "is": "view"}
   ] },

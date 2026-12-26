@@ -667,7 +667,9 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   its Run on each ranking's defaults, Agreement, Split, the order and Validate, `lib/rankMatrixTable.ts`),
   `rank_matrix_pairs` (its Pairs tab, `lib/pairMatrixTable.ts`; the group as the page builds it, `matrixNames`),
   `ranking` (Ranking's Table composite and its Validate tab with the Ridge Ranker's fit: `lib/rankingTemplates.ts`,
-  `lib/rankingTable.ts`, `lib/rankingValidateRun.ts`; the tab's settings the pure `lib/rankingValidateDefaults.ts`). A
+  `lib/rankingTable.ts`, `lib/rankingValidateRun.ts`; the tab's settings the pure `lib/rankingValidateDefaults.ts`),
+  `val_rerate` (Re-rate and Residence's table, its pairs mode and pinned pairs: `lib/vrrTable.ts`; its settings the
+  pure `lib/vrrDefaults.ts`). A
   server thread running the client's code never posts a server pref's local copy back (`__vizServerThread`, set by
   `browserStandIns.ts`): `loadServerPref`'s one-time migration would save a deleted value again. Each page
   calls the module its code moved into. Tests:

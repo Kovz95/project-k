@@ -7,11 +7,8 @@ import { buildRerateRow, impliedMoveToMultiple, type RerateRow, type RerateMetri
 import { computeAllMAs } from "@/lib/maUtils";
 import { buildResidence, type ResidenceResult, type PctBasis } from "@/lib/percentileResidence";
 
-export const HORIZONS = [
-  { days: 21, label: "1M" },
-  { days: 63, label: "3M" },
-  { days: 126, label: "6M" },
-];
+import { HORIZONS } from "@/lib/vrrDefaults";
+export { HORIZONS };
 
 export type TickerMetaLite = {
   ticker: string; name: string;

@@ -3198,6 +3198,46 @@ test("ranking: Ranking's Table and Validate through a try, the page's settings, 
   await c.close();
 });
 
+test("val_rerate: Re-rate and Residence's table through a try, the page's settings, its refusals", async () => {
+  const { tokens } = await connect(await login());
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "run_page", arguments: pageArgs("val_rerate", args) }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 300, data: { mode: "names", rows: [] } };
+  const out = (await call({})).data;
+  assert.deepEqual(site.tryPosts[0], { screenId: "research-val-rerate", fresh: false, spec: {
+    metrics: ["P/FFO FY2"], anchor: "percent", move: 20, maType: "EMA", maPeriod: 200, maOn: "price", lookback: "5Y", basis: "trailing", horizon: "3M",
+    families: ["rerate", "time"], tailBars: "daily", pairs: false, pairBasis: "price", sort: "rich", dir: "desc", top: 100,
+  } }, "the page's defaults");
+  assert.equal(out.mode, "names");
+  await call({ metrics: ["P/FFO FY2", "Dividend Yield"], anchor: "indicator", ma_type: "HMA", ma_period: 50, ma_on: "metric", lookback: 900, basis: "expanding", horizon: "6M",
+    families: ["level", "tails"], tail_bars: "monthly", pinned: ["A1/B2"], list: "my office", group: { level: "sector", name: "Office" }, sort: "z", sort_metric: "Dividend Yield", dir: "asc", top: 7 });
+  assert.deepEqual((site.tryPosts[1] as { spec: unknown }).spec, {
+    metrics: ["P/FFO FY2", "Dividend Yield"], anchor: "indicator", move: 20, maType: "HMA", maPeriod: 50, maOn: "metric", lookback: 900, basis: "expanding", horizon: "6M",
+    families: ["level", "tails"], tailBars: "monthly", pairs: false, pairBasis: "price", pinned: ["A1/B2"],
+    list: { name: "My Office", tickers: ["AAA", "BBB"] }, group: { level: "sector", name: "Office" }, sort: "z", sortMetric: "Dividend Yield", dir: "asc", top: 7,
+  }, "the page's settings by name");
+  await call({ pairs: true, pair_basis: "multiple", tickers: ["a1", "b2"] });
+  assert.deepEqual((site.tryPosts[2] as { spec: { pairs: boolean; tickers: string[] } }).spec.tickers, ["A1", "B2"]);
+  const posts = site.tryPosts.length;
+  assert.match((await call({ tickers: ["A1"], list: "my office" })).error!, /one group/);
+  assert.match((await call({ anchor: "levels" })).error!, /anchor/);
+  assert.match((await call({ lookback: "4Y" })).error!, /lookback/);
+  assert.match((await call({ lookback: 10 })).error!, /lookback/);
+  assert.match((await call({ horizon: "2M" })).error!, /horizon/);
+  assert.match((await call({ ma_type: "XMA" })).error!, /ma_type/);
+  assert.match((await call({ families: ["bogus"] })).error!, /families/);
+  assert.match((await call({ pinned: ["A1"] })).error!, /pinned/);
+  assert.match((await call({ group: { level: "country", name: "US" } })).error!, /group/);
+  assert.match((await call({ move: -100 })).error!, /move/);
+  assert.equal(site.tryPosts.length, posts, "nothing refused reaches the worker");
+  await c.close();
+});
+
 test("page_runs and run_page: one set for the pages outside Research, each run's settings read off its own schema", async () => {
   const { tokens } = await connect(await login());
   const c = new Client({ name: "test", version: "1" });
@@ -3207,7 +3247,7 @@ test("page_runs and run_page: one set for the pages outside Research, each run's
     return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
   };
   const list = (await json("page_runs", {})).data;
-  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups", "setups_screen", "sigma_snapshot", "price_action", "rank_matrix", "rank_matrix_pairs", "ranking"]);
+  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups", "setups_screen", "sigma_snapshot", "price_action", "rank_matrix", "rank_matrix_pairs", "ranking", "val_rerate"]);
   assert.deepEqual(list.runs[0], { run: "pair_rank", page: "Pair Rank", at: "/pair-rank", does: PAGE_TOOLS[0].does });
   // A run's settings: their limits, choices and defaults are the schema's, which holds the page's.
   const pr = (await json("page_runs", { run: "PAIR_RANK" })).data;
@@ -3242,6 +3282,11 @@ test("page_runs and run_page: one set for the pages outside Research, each run's
   assert.deepEqual(rk.settings.validate.options[1].fields.every, { type: "choice", choices: ["weekly", "monthly", "quarterly", "semi-annual", "annual"], default: "monthly", what: "how often it rebalances" }, "the tab's rebalance menu");
   assert.deepEqual(rk.settings.validate.options[1].fields.years, { type: "whole number", min: 1, max: 15, default: 5 }, "the tab's range and default");
   assert.deepEqual(rk.settings.reading.choices, ["value", "z", "own_percentile", "own_z", "group_percentile", "group_z"]);
+  const vr = (await json("page_runs", { run: "val_rerate" })).data;
+  assert.deepEqual(vr.settings.horizon, { type: "choice", choices: ["1M", "3M", "6M"], default: "3M", what: "the forward return after a tail" }, "the page's horizons and default");
+  assert.equal(vr.settings.lookback.type, "one of");
+  assert.equal(vr.settings.lookback.default, "5Y", "the page's 1,260 days");
+  assert.deepEqual(vr.settings.anchor.choices, ["percent", "critical", "indicator"]);
   assert.match((await json("page_runs", { run: "nope" })).error!, /no run "nope": one of pair_rank, pair_rank_validate, .*analogs/);
   // run_page refuses what a run doesn't take, naming the run's own settings, before anything reaches the worker.
   site.tryPosts.length = 0;

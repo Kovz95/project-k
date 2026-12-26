@@ -22,7 +22,7 @@ import { useState, useMemo, useCallback, useEffect, Fragment } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
-import { getMetricSeries, formatMetricDisplay, getDates, prefetchMetricSeries } from "@/lib/dataService";
+import { getMetricSeries, formatMetricDisplay } from "@/lib/dataService";
 
 // Every name × a few series: slim records (only the series read), never the
 // ~5 MB full record per ticker. Loops prime one record per name first.
@@ -39,7 +39,7 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { navigateToPairs } from "@/lib/navigateToPairs";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import {
-  PAIR_RATIO_METRIC, ratioSeries, unorderedPairs, type PairBasis,
+  PAIR_RATIO_METRIC, ratioSeries, type PairBasis,
 } from "@/lib/pairValuation";
 import RerateMetricPicker from "@/components/RerateMetricPicker";
 import { useBasketScope, BasketScopeSelect, BasketLeftOutNote } from "@/components/BasketScopeSelect";
@@ -76,7 +76,9 @@ import {
   buildResidence, RESIDENCE_BAND_LABELS, type ResidenceResult, type PctBasis,
 } from "@/lib/percentileResidence";
 import { fixedNoNegZero } from "@/lib/dataService";
-import { HORIZONS, richOf, computeRerateCell, rerateCellRich, type TickerMetaLite, type IndAnchor, type Cell, type RerateCellSettings } from "@/lib/rerateEngine";
+import { HORIZONS, rerateCellRich, type TickerMetaLite, type IndAnchor, type Cell, type RerateCellSettings } from "@/lib/rerateEngine";
+import { VRR_DEFAULTS, PAIR_CONFIRM_ABOVE, retBarsOf } from "@/lib/vrrDefaults";
+import { vrrMetricsOf, vrrShown, vrrTails, vrrZSummary, vrrSingleRows, vrrPairRows, vrrCustomPairRows, vrrCellValue, vrrSortRows, vrrColCtx, fmtMove, cellPfRich, premOf, rrOf, critRatio, MIN_TAIL_N, type MultiRow, type SortCol, type VrrSortCtx } from "@/lib/vrrTable";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useAlertApply } from "@/lib/alerts";
 import { ValuationAsOfChip, ValuationRowMark } from "@/components/ValuationAsOf";
@@ -99,11 +101,7 @@ function initialClassFilters(): Record<string, string[]> {
 
 // Pair runs above this wait for a click. It is the most the old 90-leg cap
 // allowed; nothing is dropped past it.
-const PAIR_CONFIRM_ABOVE = 4005;
 
-// One table row per ticker; per metric it carries BOTH stat families computed
-// from the same series (either may be null on thin history).
-type MultiRow = { meta: TickerMetaLite; byMetric: Record<string, Cell> };
 
 // ── formatting / color helpers ─────────────────────────────────────────────
 // Metric levels (getMetricSeries → display units) use the shared metric
@@ -116,7 +114,6 @@ const fmtVal = (v: number | undefined, metricKey: string | null) => {
 /** Metric key for level formatting — null on pair (A/B ratio) rows. */
 const valKey = (meta: TickerMetaLite, m: { key: string }): string | null => (meta.legA ? null : m.key);
 const fmtPct = (v: number | undefined) => (v !== undefined && Number.isFinite(v) ? fixedNoNegZero(v, 0) : "—");
-const fmtMove = (v: number | undefined) => (v !== undefined && Number.isFinite(v) ? `${v >= 0 ? "+" : ""}${fixedNoNegZero(v, 0)}%` : "—");
 const fmtZ = (v: number | undefined) => (v !== undefined && Number.isFinite(v) ? `${v >= 0 ? "+" : ""}${v.toFixed(2)}` : "—");
 const fmtRet = (v: number | undefined) => (v !== undefined && Number.isFinite(v) ? `${v >= 0 ? "+" : ""}${fixedNoNegZero(v, 1)}%` : "—");
 const fmtNum = (v: number | undefined) => (v !== undefined && Number.isFinite(v) ? v.toFixed(0) : "—");
@@ -128,10 +125,6 @@ const moveColor = (v: number | undefined) =>
   v === undefined || !Number.isFinite(v) ? "text-muted-foreground" : v > 0 ? "text-emerald-400" : v < 0 ? "text-red-400" : "text-muted-foreground";
 const retColor = moveColor;
 
-// Level family (the retired Valuation page): % premium / discount of the
-// current value vs the lookback mean.
-const premOf = (rr: RerateRow | null): number =>
-  rr && rr.stats.mean !== 0 ? ((rr.m0 - rr.stats.mean) / rr.stats.mean) * 100 : NaN;
 
 /** z-band quick filter (bounds inclusive; null = open) — written into the
  *  per-column filter of the sort metric's z column. */
@@ -160,18 +153,9 @@ const parseZBand = (expr: unknown): ZBand => {
 };
 const sameBand = (a: ZBand, b: ZBand) => a.zMin === b.zMin && a.zMax === b.zMax;
 
-const rrOf = (rr: RerateRow | null): number =>
-  rr && Math.abs(rr.toCheap) > 0 && Number.isFinite(rr.toRich) ? rr.toRich / Math.abs(rr.toCheap) : NaN;
-
-// Critical-mode reward:risk = upside room to resistance ÷ downside room to support.
-const critRatio = (rr: RerateRow | null): number => {
-  const s = rr?.critical?.support?.move, r = rr?.critical?.resistance?.move;
-  return s !== undefined && r !== undefined && Math.abs(s) > 1e-6 && Number.isFinite(r) ? Math.abs(r) / Math.abs(s) : NaN;
-};
 const critTitle = (lvl: CriticalLevel | null | undefined, side: string, metricKey: string | null): string =>
   lvl ? `${side}: ${lvl.label} @ ${fmtVal(lvl.price, metricKey)} · ${fmtMove(lvl.move)} away · rich ${fmtPct(lvl.rich)}%` : `No ${side.toLowerCase()} level detected`;
 
-const MIN_TAIL_N = 60;
 const BAND_COLORS = ["#34d399", "#6ee7b7", "#fcd34d", "#fbbf24", "#f87171", "#ef4444"];
 function OccupancyBar({ residence, wide = false }: { residence: number[]; wide?: boolean }) {
   return (
@@ -186,8 +170,6 @@ function OccupancyBar({ residence, wide = false }: { residence: number[]; wide?:
 }
 
 // Per-metric columns live in lib/vrrColumns (headers, hovers, filter/CSV labels).
-type SortCol = "ticker" | VrrSortCol;
-const FWD_COLS = new Set<SortCol>(["fwdRich", "fwdCheap", "edge", "cheapEdge"]);
 
 type DistView = "table" | "small" | "overlay" | "box" | "peers";
 const DIST_VIEWS: { key: DistView; label: string }[] = [
@@ -201,22 +183,22 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
   const [, setLocation] = useLocation();
   const { filteredTickersList } = useUniverse();
   // View-defining controls persist across reloads.
-  const [metricKeys, setMetricKeys] = usePersistedState<string[]>("reit-viz:vrr:metricKeys", ["P/FFO FY2"]);
-  const [pctMove, setPctMove] = usePersistedState("reit-viz:vrr:pctMove", 20);
+  const [metricKeys, setMetricKeys] = usePersistedState<string[]>("reit-viz:vrr:metricKeys", VRR_DEFAULTS.metricKeys);
+  const [pctMove, setPctMove] = usePersistedState("reit-viz:vrr:pctMove", VRR_DEFAULTS.pctMove);
   // Scenario anchor: a fixed % move, the nearest critical levels (support /
   // resistance), or a specific indicator level (e.g. EMA 200 / Hull 50) computed
   // on price or the multiple.
-  const [levelMode, setLevelMode] = usePersistedState<"percent" | "critical" | "indicator">("reit-viz:vrr:levelMode", "percent");
+  const [levelMode, setLevelMode] = usePersistedState<"percent" | "critical" | "indicator">("reit-viz:vrr:levelMode", VRR_DEFAULTS.levelMode);
   const criticalMode = levelMode === "critical";
   const indicatorMode = levelMode === "indicator";
   // Indicator anchor config.
-  const [indMaType, setIndMaType] = usePersistedState("reit-viz:vrr:indMaType", "EMA");
-  const [indMaPeriod, setIndMaPeriod] = usePersistedState("reit-viz:vrr:indMaPeriod", 200);
-  const [indBasis, setIndBasis] = usePersistedState<"price" | "metric">("reit-viz:vrr:indBasis", "price");
+  const [indMaType, setIndMaType] = usePersistedState("reit-viz:vrr:indMaType", VRR_DEFAULTS.indMaType);
+  const [indMaPeriod, setIndMaPeriod] = usePersistedState("reit-viz:vrr:indMaPeriod", VRR_DEFAULTS.indMaPeriod);
+  const [indBasis, setIndBasis] = usePersistedState<"price" | "metric">("reit-viz:vrr:indBasis", VRR_DEFAULTS.indBasis);
   const indLabel = `${indMaType}${indMaPeriod}`;
-  const [lookbackDays, setLookbackDays] = usePersistedState("reit-viz:vrr:lookbackDays", 1260);
-  const [basis, setBasis] = usePersistedState<PctBasis>("reit-viz:vrr:basis", "trailing");
-  const [horizon, setHorizon] = usePersistedState("reit-viz:vrr:horizon", 63);
+  const [lookbackDays, setLookbackDays] = usePersistedState("reit-viz:vrr:lookbackDays", VRR_DEFAULTS.lookbackDays);
+  const [basis, setBasis] = usePersistedState<PctBasis>("reit-viz:vrr:basis", VRR_DEFAULTS.basis);
+  const [horizon, setHorizon] = usePersistedState("reit-viz:vrr:horizon", VRR_DEFAULTS.horizon);
   const [showLevel, setShowLevel] = usePersistedState("reit-viz:vrr:showLevel", false);
   const [showTails, setShowTails] = usePersistedState("reit-viz:vrr:showTails", false);
   // Distribution views (the retired Distributions page) over the sort metric.
@@ -225,9 +207,8 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
   const [distBasis, setDistBasis] = usePersistedState<"level" | "returns">("reit-viz:vrr:distBasis", "level");
   // Return bars for Tails + the Returns basis: daily, weekly (every 5 trading days) or monthly
   // (every 21). Weekly / monthly VaR, skew and σ are the usual risk read; σ annualises on √52 / √12.
-  const [retBars, setRetBars] = usePersistedState<"daily" | "weekly" | "monthly">("reit-viz:vrr:retBars", "daily");
-  const retStride = retBars === "weekly" ? 5 : retBars === "monthly" ? 21 : 1;
-  const retPerYear = retBars === "weekly" ? 52 : retBars === "monthly" ? 12 : 252;
+  const [retBars, setRetBars] = usePersistedState<"daily" | "weekly" | "monthly">("reit-viz:vrr:retBars", VRR_DEFAULTS.retBars);
+  const { retStride, retPerYear } = retBarsOf(retBars);
   const [peerGroup, setPeerGroup] = usePersistedState<"all" | "subind">("reit-viz:vrr:peerGroup", "all");
   const [hoverTicker, setHoverTicker] = useState<string | null>(null);
   const [showRerate, setShowRerate] = usePersistedState("reit-viz:vrr:showRerate", true);
@@ -237,7 +218,7 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
   const grpCollapse = useCollapsedGroups("reit-viz:vrr:collapsed-v1");
   const [search, setSearch] = useState("");
   const [pairMode, setPairMode] = usePersistedState("reit-viz:vrr:pairMode", false);
-  const [pairBasis, setPairBasis] = usePersistedState<PairBasis>("reit-viz:vrr:pairBasis", "price");
+  const [pairBasis, setPairBasis] = usePersistedState<PairBasis>("reit-viz:vrr:pairBasis", VRR_DEFAULTS.pairBasis);
   // User-pinned pair rows ("A/B") shown alongside single-ticker rows: per
   // selected metric, the A÷B ratio of the two names' MULTIPLES runs through the
   // same rerate/residence math, with forward returns on the A/B PRICE ratio.
@@ -252,9 +233,9 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
   const [classFiltersRaw, setClassFiltersRaw] = usePersistedState<Record<string, string[]>>("reit-viz:vrr:class-filters-v2", initialClassFilters());
   const classFilters = useMemo(() => deserializeClassFilters(classFiltersRaw), [classFiltersRaw]);
   const setClassFilters = useCallback((f: ClassFilters) => setClassFiltersRaw(serializeClassFilters(f)), [setClassFiltersRaw]);
-  const [sortCol, setSortCol] = useState<SortCol>("rich");
+  const [sortCol, setSortCol] = useState<SortCol>(VRR_DEFAULTS.sortCol as SortCol);
   const [sortMetric, setSortMetric] = useState<string | null>(null);
-  const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">(VRR_DEFAULTS.sortDir);
   const [detail, setDetail] = useState<{ meta: TickerMetaLite; cell: Cell; metric: RerateMetric } | null>(null);
   // Modal's "Chart + Indicators" (pair rows): series overlay + persisted picks.
   const [detailCharts, setDetailCharts] = useState(false);
@@ -347,16 +328,8 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
   const setMetrics = (keys: string[]) => setMetricKeys(keys.length ? keys : metricKeys);
   const removeMetric = (key: string) =>
     setMetricKeys(metricKeys.length > 1 ? metricKeys.filter((k) => k !== key) : metricKeys);
-  const metrics = useMemo(() => metricKeys.map((k) => getRerateMetric(k)), [metricKeys]);
-  const pairRatioMetric: RerateMetric = useMemo(
-    () => ({ ...PAIR_RATIO_METRIC, label: pairBasis === "price" ? "A/B Price Ratio" : `A/B ${metricKeys[0]} Ratio` }),
-    [pairBasis, metricKeys],
-  );
-  const effMetrics = pairMode ? [pairRatioMetric] : metrics;
-  const effMetricKeys = pairMode ? [PAIR_RATIO_METRIC.key] : metricKeys;
-  const effSortMetric = pairMode
-    ? PAIR_RATIO_METRIC.key
-    : (sortMetric && metricKeys.includes(sortMetric) ? sortMetric : metricKeys[0]);
+  const { metrics, pairRatioMetric } = useMemo(() => vrrMetricsOf(metricKeys, pairBasis), [metricKeys, pairBasis]);
+  const { effMetrics, effMetricKeys, effSortMetric } = vrrShown(metrics, pairRatioMetric, metricKeys, pairMode, sortMetric);
 
   const tickers = useMemo(
     () => filteredTickersList.map((t) => ({
@@ -379,40 +352,11 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
 
   // Both stat families from ONE series fetch per ticker × metric.
   const rerateSettings: RerateCellSettings = { basis, lookbackDays, pctMove, levelMode, indMaType, indMaPeriod, indBasis };
-  const computeCell = (
-    meta: { ticker: string; name: string } & Partial<TickerMetaLite>,
-    series: { time: string; value: number }[],
-    close: { time: string; value: number }[],
-    metric: RerateMetric,
-    axis: string[],
-    freshKey: string = metric.key,
-  ): Cell | null => computeRerateCell(meta, series, close, metric, axis, rerateSettings, freshKey);
 
   const metricsSig = metricKeys.join("|");
   const { data: singleRows = [], isLoading: singleLoading } = useQuery({
     queryKey: ["vrr-single", metricsSig, basis, lookbackDays, pctMove, levelMode, indMaType, indMaPeriod, indBasis, tickerKey],
-    queryFn: async () => {
-      const out: MultiRow[] = [];
-      const axis = await getDates().catch(() => [] as string[]);
-      const batchSize = 12;
-      for (let b = 0; b < tickers.length; b += batchSize) {
-        const batch = tickers.slice(b, b + batchSize);
-        const results = await Promise.all(batch.map(async (t) => {
-          await prefetchMetricSeries(t.ticker, ["close", ...metricKeys]);
-          const close = await slimSeries(t.ticker, "close").catch(() => []);
-          const byMetric: Record<string, Cell> = {};
-          for (const mk of metricKeys) {
-            const m = getRerateMetric(mk);
-            const series = await slimSeries(t.ticker, mk).catch(() => []);
-            const cell = computeCell(t, series, close, m, axis);
-            if (cell) byMetric[mk] = cell;
-          }
-          return Object.keys(byMetric).length ? { meta: t, byMetric } : null;
-        }));
-        for (const r of results) if (r) out.push(r);
-      }
-      return out;
-    },
+    queryFn: () => vrrSingleRows(tickers, metricKeys, rerateSettings),
     enabled: !pairMode && tickers.length > 0 && metricKeys.length > 0,
   });
 
@@ -442,40 +386,7 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
 
   const { data: pairRows = [], isLoading: pairLoading } = useQuery({
     queryKey: ["vrr-pairs", pairBasis, pairMetricKey, basis, lookbackDays, pctMove, levelMode, indMaType, indMaPeriod, indBasis, pairLegKey],
-    queryFn: async ({ signal }) => {
-      const seriesKey = pairBasis === "price" ? "close" : pairMetricKey;
-      const seriesByTicker = new Map<string, { time: string; value: number }[]>();
-      const batchSize = 12;
-      for (let b = 0; b < pairLegs.length; b += batchSize) {
-        const batch = pairLegs.slice(b, b + batchSize);
-        await Promise.all(batch.map(async (t) => {
-          seriesByTicker.set(t.ticker, await slimSeries(t.ticker, seriesKey).catch(() => []));
-        }));
-      }
-      const out: MultiRow[] = [];
-      const axis = await getDates().catch(() => [] as string[]);
-      const pairs = unorderedPairs(pairLegs);
-      for (let i = 0; i < pairs.length; i++) {
-        const [A, B] = pairs[i];
-        const ratio = ratioSeries(seriesByTicker.get(A.ticker) || [], seriesByTicker.get(B.ticker) || []);
-        if (ratio.length < 30) continue;
-        const meta: TickerMetaLite = {
-          ticker: `${A.ticker}/${B.ticker}`, name: `${A.name} / ${B.name}`,
-          economy: A.economy, sector: A.sector, subsector: A.subsector,
-          industryGroup: A.industryGroup, industry: A.industry, subindustry: A.subindustry,
-          legA: A.ticker, legB: B.ticker,
-        };
-        // Forward returns are the ratio's own (pass ratio as the "close").
-        const cell = computeCell(meta, ratio, ratio, PAIR_RATIO_METRIC, axis, seriesKey);
-        if (cell) out.push({ meta, byMetric: { [PAIR_RATIO_METRIC.key]: cell } });
-        if (i % 200 === 199) {
-          await new Promise((r) => setTimeout(r));
-          // A long run stops when its filters change or the page closes.
-          if (signal.aborted) throw new DOMException("Pair run replaced", "AbortError");
-        }
-      }
-      return out;
-    },
+    queryFn: ({ signal }) => vrrPairRows(pairLegs, pairBasis, pairMetricKey, rerateSettings, signal),
     enabled: pairMode && !pairRunWaiting && pairLegs.length >= 2 && (pairBasis === "price" || !!pairMetricKey),
   });
 
@@ -485,44 +396,7 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
   const customPairsSig = customPairs.join("|");
   const { data: customPairRows = [] } = useQuery({
     queryKey: ["vrr-custom-pairs", metricsSig, basis, lookbackDays, pctMove, levelMode, indMaType, indMaPeriod, indBasis, customPairsSig, tickerKey],
-    queryFn: async () => {
-      const out: MultiRow[] = [];
-      const axis = await getDates().catch(() => [] as string[]);
-      for (const pairKey of customPairs) {
-        const [a, b] = pairKey.split("/");
-        await Promise.all([a, b].map((leg) => prefetchMetricSeries(leg, ["close", ...metricKeys])));
-        const [closeA, closeB] = await Promise.all([
-          slimSeries(a, "close").catch(() => []),
-          slimSeries(b, "close").catch(() => []),
-        ]);
-        const priceRatio = ratioSeries(closeA, closeB);
-        if (priceRatio.length < 30) continue;
-        const A = tickers.find((t) => t.ticker === a), B = tickers.find((t) => t.ticker === b);
-        const meta: TickerMetaLite = {
-          ticker: pairKey, name: `${A?.name ?? a} / ${B?.name ?? b}`,
-          economy: A?.economy ?? "", sector: A?.sector ?? "", subsector: A?.subsector ?? "",
-          industryGroup: A?.industryGroup ?? "", industry: A?.industry ?? "", subindustry: A?.subindustry ?? "",
-          legA: a, legB: b,
-        };
-        const byMetric: Record<string, Cell> = {};
-        for (const mk of metricKeys) {
-          const m = getRerateMetric(mk);
-          const [sA, sB] = await Promise.all([
-            slimSeries(a, mk).catch(() => []),
-            slimSeries(b, mk).catch(() => []),
-          ]);
-          if (!sA.length || !sB.length) continue;
-          const mulRatio = ratioSeries(sA, sB);
-          if (mulRatio.length < 30) continue;
-          // Same orientation as the underlying metric: for direct multiples a
-          // LOW ratio = A cheap vs B; for yields the reading inverts with it.
-          const cell = computeCell(meta, mulRatio, priceRatio, m, axis);
-          if (cell) byMetric[mk] = cell;
-        }
-        if (Object.keys(byMetric).length) out.push({ meta, byMetric });
-      }
-      return out;
-    },
+    queryFn: () => vrrCustomPairRows(customPairs, tickers, metricKeys, rerateSettings),
     enabled: !pairMode && customPairs.length > 0 && metricKeys.length > 0,
   });
 
@@ -532,94 +406,25 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
   // Unified richness for a cell (residence's as-of value wins; falls back to the
   // re-rate percentile converted to the richness orientation).
   const cellRich = rerateCellRich;
-  const cellPfRich = (c: Cell | undefined, m: RerateMetric): number =>
-    c?.res ? c.res.proFormaRich : c?.rr ? richOf(c.rr.proFormaPctile, m.lowIsCheap) : NaN;
-
-  const tailReliable = (c: Cell | undefined, col: SortCol): boolean => {
-    const f = c?.res?.fwd[horizon];
-    if (!f) return false;
-    return (col === "fwdCheap" || col === "cheapEdge" ? f.cheap.n : f.rich.n) >= MIN_TAIL_N;
-  };
-
-  // Indicator anchor sorts only when the pro-forma multiple is defined — matches
-  // the cell render (a "—" trio must sort as absent, not by its residual move/rich).
-  const indSortOk = (c: Cell) => !!c.indAnchor && Number.isFinite(c.rr?.proForma);
-
-  const sortValue = (row: MultiRow, col: SortCol): number | string => {
-    if (col === "ticker") return row.meta.ticker;
-    return cellValue(row, col, effSortMetric) ?? -Infinity;
-  };
+  const sortCtx: VrrSortCtx = { effMetrics, effMetricKeys, tailsByKey: new Map(), horizon, indicatorMode, criticalMode };
 
   // Tails family: shape of each cell's daily log-returns over the lookback
   // (lib/valuationContext.computeTailStats), computed once per cell when shown.
   const tailsByKey = useMemo(() => {
-    const m = new Map<string, TailStats>();
-    if (!showTails && !(view !== "table" && distBasis === "returns")) return m;
-    for (const r of [...rows, ...customPairRows]) {
-      for (const [mk, c] of Object.entries(r.byMetric)) {
-        const rets = computeReturns((c.trailing ?? []).filter(Number.isFinite), retStride);
-        if (rets.length >= 5) m.set(`${r.meta.ticker}|${mk}`, computeTailStats(rets, retPerYear));
-      }
-    }
-    return m;
+    if (!showTails && !(view !== "table" && distBasis === "returns")) return new Map<string, TailStats>();
+    return vrrTails([...rows, ...customPairRows], retStride, retPerYear);
   }, [rows, customPairRows, showTails, view, distBasis, retStride, retPerYear]);
 
   // Raw value of one (column, metric) cell — shared by the sort and the column
   // filters (null = absent; the sort maps that to −Infinity).
-  const cellValue = (row: MultiRow, col: SortCol, metricKey: string): number | null => {
-    const c = row.byMetric[metricKey];
-    if (!c) return null;
-    const m = effMetrics[effMetricKeys.indexOf(metricKey)] ?? effMetrics[0];
-    let v: number;
-    switch (col) {
-      case "m0": v = c.rr?.m0 ?? c.res?.m0 ?? NaN; break;
-      case "rich": v = cellRich(c, m); break;
-      case "z": v = c.rr?.nowZ ?? NaN; break;
-      case "mean": v = c.rr?.stats.mean ?? NaN; break;
-      case "std": v = c.rr?.stats.std ?? NaN; break;
-      case "pctile": v = c.rr?.nowPctile ?? NaN; break;
-      case "prem": v = premOf(c.rr); break;
-      case "annVol": v = tailsByKey.get(`${row.meta.ticker}|${metricKey}`)?.annVol ?? NaN; break;
-      case "skew": v = tailsByKey.get(`${row.meta.ticker}|${metricKey}`)?.skew ?? NaN; break;
-      case "exKurt": v = tailsByKey.get(`${row.meta.ticker}|${metricKey}`)?.exKurt ?? NaN; break;
-      case "var5": v = tailsByKey.get(`${row.meta.ticker}|${metricKey}`)?.var5 ?? NaN; break;
-      case "cvar5": v = tailsByKey.get(`${row.meta.ticker}|${metricKey}`)?.cvar5 ?? NaN; break;
-      case "proForma": v = indicatorMode ? (indSortOk(c) ? (c.rr?.proForma ?? NaN) : NaN) : criticalMode ? (c.rr?.critical?.support?.move ?? NaN) : (c.rr?.proForma ?? NaN); break;
-      case "pfRich": v = indicatorMode ? (indSortOk(c) ? cellPfRich(c, m) : NaN) : criticalMode ? (c.rr?.critical?.resistance?.move ?? NaN) : cellPfRich(c, m); break;
-      case "seen": v = indicatorMode ? (indSortOk(c) ? (c.indAnchor?.move ?? NaN) : NaN) : criticalMode ? critRatio(c.rr) : (c.res?.proFormaFreqRicher ?? NaN); break;
-      case "toMedian": v = c.rr?.toMedian ?? NaN; break;
-      case "toRich": v = c.rr?.toRich ?? NaN; break;
-      case "toCheap": v = c.rr?.toCheap ?? NaN; break;
-      case "rr": v = rrOf(c.rr); break;
-      case "richPctTime": v = c.res?.richPctTime ?? NaN; break;
-      case "cheapPctTime": v = c.res?.cheapPctTime ?? NaN; break;
-      case "richCount": v = c.res?.richCount ?? NaN; break;
-      case "cheapCount": v = c.res?.cheapCount ?? NaN; break;
-      case "fwdRich": v = c.res?.fwd[horizon]?.rich.median ?? NaN; break;
-      case "fwdCheap": v = c.res?.fwd[horizon]?.cheap.median ?? NaN; break;
-      case "edge": {
-        const f = c.res?.fwd[horizon];
-        v = f ? f.rich.median - f.base.median : NaN; break;
-      }
-      case "cheapEdge": {
-        const f = c.res?.fwd[horizon];
-        v = f ? f.cheap.median - f.base.median : NaN; break;
-      }
-      default: v = NaN;
-    }
-    return Number.isFinite(v) ? v : null;
-  };
+  const cellValue = (row: MultiRow, col: SortCol, metricKey: string): number | null => vrrCellValue(row, col, metricKey, { ...sortCtx, tailsByKey });
 
   // Per-column filters. Keys mirror the sort: "ticker", else `${col}:${metricKey}`
   // for every (column, metric) currently shown — filters on hidden columns
   // (other mode / section / metric) are kept but ignored.
-  const vrrCtx = useMemo<VrrColCtx>(() => ({
-    horizon: HORIZONS.find((h) => h.days === horizon)?.label ?? "",
-    move: fmtMove(pctMove), ind: indLabel, indBasis,
-    anchor: indicatorMode ? "indicator" : criticalMode ? "levels" : "pct",
-    lookback: basis === "trailing" ? `trailing ${lookbackLabel(lookbackDays)} history` : "full (expanding) history",
-    minTailN: MIN_TAIL_N,
-  }), [horizon, pctMove, indLabel, indBasis, indicatorMode, criticalMode, basis, lookbackDays]);
+  const vrrCtx = useMemo<VrrColCtx>(
+    () => vrrColCtx({ horizon, pctMove, indLabel, indBasis, indicatorMode, criticalMode, basis, lookbackDays }),
+    [horizon, pctMove, indLabel, indBasis, indicatorMode, criticalMode, basis, lookbackDays]);
   const vrrCols = useMemo(
     () => vrrColumns(vrrCtx, { level: showLevel, tails: showTails, rerate: showRerate, time: showResidence }),
     [vrrCtx, showLevel, showTails, showRerate, showResidence]);
@@ -732,16 +537,7 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
   }, [rows, customPairRows, search, classFilters, geo.matchesGeo, basketScope.members, pairMode, universePin.set]);
 
   const visible = useMemo(() => {
-    const r = cf.apply(baseRows).slice().sort((a, b) => {
-      if (FWD_COLS.has(sortCol)) {
-        const ra = tailReliable(a.byMetric[effSortMetric], sortCol), rb = tailReliable(b.byMetric[effSortMetric], sortCol);
-        if (ra !== rb) return ra ? -1 : 1;
-      }
-      const av = sortValue(a, sortCol), bv = sortValue(b, sortCol);
-      const cmp = typeof av === "string" || typeof bv === "string"
-        ? String(av).localeCompare(String(bv)) : (av as number) - (bv as number);
-      return sortDir === "asc" ? cmp : -cmp;
-    });
+    const r = vrrSortRows(cf.apply(baseRows), sortCol, sortDir, effSortMetric, { ...sortCtx, tailsByKey });
     return r;
   }, [baseRows, cf.apply, sortCol, effSortMetric, sortDir, horizon]);
 
@@ -750,17 +546,7 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
   // aware: for a yield a LOW z is the rich side.
   const sortMetricDef = effMetrics[effMetricKeys.indexOf(effSortMetric)] ?? effMetrics[0];
   const zSummary = useMemo(() => {
-    const zs = baseRows.map((r) => r.byMetric[effSortMetric]?.rr?.nowZ).filter((z): z is number => typeof z === "number" && Number.isFinite(z));
-    if (!zs.length) return null;
-    const low = zs.filter((z) => z <= -1).length, high = zs.filter((z) => z >= 1).length;
-    const lowIsCheap = sortMetricDef?.lowIsCheap ?? true;
-    const sorted = [...zs].sort((a, b) => a - b);
-    return {
-      cheap: lowIsCheap ? low : high, rich: lowIsCheap ? high : low, fair: zs.length - low - high,
-      cheapBand: lowIsCheap ? { zMin: null, zMax: -1 } : { zMin: 1, zMax: null },
-      richBand: lowIsCheap ? { zMin: 1, zMax: null } : { zMin: null, zMax: -1 },
-      medianZ: sorted[Math.floor(sorted.length / 2)], n: zs.length,
-    };
+    return vrrZSummary(baseRows, effSortMetric, sortMetricDef);
   }, [baseRows, effSortMetric, sortMetricDef]);
 
   // Distribution views over the visible rows' sort-metric series (Level =
