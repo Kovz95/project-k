@@ -3,6 +3,7 @@
 import { type ClassKey } from "@/lib/classTaxonomy";
 import { activeFilterKeys, filterValueOf, matchesFilterKeys } from "@/lib/tickerTagsCore";
 import { displaySymbolOf, priceSymbolOf } from "@shared/priceSymbol";
+import { deserializeClassFilters, emptyClassFilters, type ClassFilters } from "@/lib/classFilterCore";
 
 export type ScopeSource = "workbook" | "global";
 
@@ -51,6 +52,39 @@ export function restoredScopeStart(s: { start?: unknown; source?: unknown } | nu
   if (s.start === "blank" || s.start === "all") return s.start;
   if (s.source === "workbook" || s.source === "global") return "all";
   return null;
+}
+
+/** A page's scope as lib/useGroupScope holds it, without React (a server run rebuilds a saved scope with it). */
+export interface ScopeState {
+  source: ScopeSource;
+  filters: ClassFilters;
+  nations: Set<string>;
+  exchanges: Set<string>;
+  manual: Set<string>;
+  limit: number | null;
+  start: ScopeStart;
+}
+
+/** Where useGroupScope starts, before anything is restored. */
+export function initialScopeState(): ScopeState {
+  return { source: "workbook", filters: emptyClassFilters(), nations: new Set(), exchanges: new Set(), manual: new Set(), limit: null, start: defaultScopeStart("workbook") };
+}
+
+/** What restoring a saved scope sets (useGroupScope's hydrate): each field the save carries, read its way; a field it
+ *  lacks isn't in the answer and stays as it was. */
+export function savedScopeFields(s: { source?: unknown; filters?: unknown; nations?: unknown; exchanges?: unknown; manual?: unknown; limit?: number | null; start?: unknown }): Partial<ScopeState> {
+  const out: Partial<ScopeState> = {};
+  if (s.source === "workbook" || s.source === "global") out.source = s.source;
+  if (s.filters !== undefined) out.filters = deserializeClassFilters(s.filters as any);
+  if (Array.isArray(s.nations)) out.nations = new Set(s.nations);
+  if (Array.isArray(s.exchanges)) out.exchanges = new Set(s.exchanges);
+  if (Array.isArray(s.manual)) out.manual = new Set(s.manual);
+  if (s.limit !== undefined) out.limit = s.limit;
+  // Saves from before blank starts showed "everything" when nothing was picked:
+  // restore those as "all" so no saved view changes what it shows (plan D3).
+  const restored = restoredScopeStart(s);
+  if (restored) out.start = restored;
+  return out;
 }
 
 /** The pool for a source. Workbook classification and names win on overlap; a

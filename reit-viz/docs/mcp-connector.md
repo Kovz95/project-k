@@ -118,7 +118,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `research_pages` | none: `shared/mcpCoverage.json` and `server/mcp/researchTools.ts` | the Research hub's pages, the verbs each has and the tool that runs each; with a page, what its Optimize sweeps and its own settings with their defaults |
 | `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`, `research-harsi`, `research-zscore`, `research-momentum`, `research-combo`, `research-ma-slope`, `research-range`, `research-pair-opt`, `research-auto-trendline`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI, Z-Score, Momentum, Combo, MA Slope, Range, Pair Optimizer, Fractal Trendline backtest): each name's best configurations, what followed their signals (Dual MA: a trade backtest; Pair Optimizer: pairs, not names), and where the name stands today |
 | `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs, Similar Setups, the Setups Screener, Sigma Snapshot, Price action, Rank Matrix and its Pairs tab, Ranking, Re-rate and Residence, the Valuation Workbench's Bull / Bear, Attribution and the verdict's track record): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
-| `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`, `-rank-matrix-pairs`, `-ranking`, `-val-rerate`, `-bull-bear`, `-attribution`, `-pd-verdict`, `-regression`, `-driver-scan`, `-pair-detail`, `-pair-signals`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
+| `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`, `-rank-matrix-pairs`, `-ranking`, `-val-rerate`, `-bull-bear`, `-attribution`, `-pd-verdict`, `-regression`, `-driver-scan`, `-pair-detail`, `-pair-signals`, `-book-matrix`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
 | `alert_history` | `audit-actions.getDashboardStatsFromServer`, `getTriggerCountByDayFromServer`, `getAlertHistory`, `alert-actions.getTopTriggeredAlerts`, `alert-history-actions.getTriggerHistoryByTicker` | the dashboard's counts and fires a day, a stock's fires, an alert's checks |
 | `alert_monitoring` | `scheduler-actions.getSchedulerStatus`, `getExchangeSchedule`, `audit-actions.getPerformanceMetrics`, `getFailedPriceData`, `getAuditLog` | whether the checker ran: the scheduler's state, the checks and their errors, the alerts whose prices failed, each exchange's last run |
@@ -782,6 +782,20 @@ With `viz:write`:
   universe's metrics), for two workbook names; `every` adds their history. What followed in the pair's own past, not
   a forecast.
   - Tests: `page-runs` (the real engine) and `mcp.test.ts`.
+- **`book_matrix`** (2026-12-26) is the Long/Short Book's Matrix (`/book`), its Correlation view, on the person's saved
+  Book, as the page runs it:
+  - the Book's window and bars, or `window` (60, 120, 252, 504 trading days) and `freq` (daily, weekly);
+  - its saved scope as the pool: the kernel's dates are every series' days, so the pool moves the window;
+  - each long against each short with `pairWords`' reading, each row's and column's average and each long's best short
+    (`shape` all: every name against every other, with its average to the other side and to its own);
+  - the averages by size where every position has one (`weighting`), in book order or most hedged first (`order`);
+  - the overall long-vs-short ρ, the Hedged tile, and the long leg against the short leg: ρ, the longs' beta on the
+    shorts, the rolling ρ now, lowest and highest (`every` adds its line).
+  - The page's run moved as it stood into `client/src/lib/bookRun.ts`, the Matrix's block into `lib/bookMatrix.ts`, the
+    scope's restore into `lib/groupScope.ts` (`savedScopeFields`), the choices into the pure `lib/bookDefaults.ts`. Run
+    against the old blocks on 24 scope restores, 360 rule sets, 216 runs, 144 matrices and 36 pair lists: the same.
+  - The live Book only: not a snapshot or a past date, an open tab's Universe filter, the Matrix's other views, Ratios
+    or Find. How they moved, not what comes next.
 - **`run_screen`** (2026-12-25) is a read: a try (`server/alerts/tryRun.ts`) runs one adapter in the Nightly
   Screens' own worker and stores nothing: no run row, no hit, no "seen" key, no Inbox card, so a nightly run's
   "new since last time" is what it would have been.

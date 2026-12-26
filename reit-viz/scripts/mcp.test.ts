@@ -3457,6 +3457,32 @@ test("pair_detail and pair_signals: Pairs › Compare through a try, the page's 
   await c.close();
 });
 
+test("book_matrix: the Book's Matrix through a try, the page's settings, its refusals", async () => {
+  const { tokens } = await connect(await login());
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "run_page", arguments: pageArgs("book_matrix", args) }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 300, data: { longs: 2, shorts: 2, overall_long_vs_short: 0.41 } };
+  const out = (await call({})).data;
+  assert.deepEqual(site.tryPosts[0], { screenId: "research-book-matrix", fresh: false, spec: { shape: "ls", order: "book", weighting: "size", every: "none" } }, "the Matrix's view as it opens; the window and bars are the Book's own");
+  assert.equal(out.overall_long_vs_short, 0.41);
+  assert.ok(out.data_to);
+  await call({ window: 504, freq: "weekly", shape: "all", order: "hedged", weighting: "equal", every: "month" });
+  assert.deepEqual((site.tryPosts[1] as { spec: unknown }).spec, { window: 504, freq: "weekly", shape: "all", order: "hedged", weighting: "equal", every: "month" });
+  const posts = site.tryPosts.length;
+  assert.match((await call({ window: 90 })).error!, /window/);
+  assert.match((await call({ freq: "monthly" })).error!, /freq/);
+  assert.match((await call({ shape: "grid" })).error!, /shape/);
+  assert.match((await call({ order: "alpha" })).error!, /order/);
+  assert.match((await call({ weighting: "cap" })).error!, /weighting/);
+  assert.equal(site.tryPosts.length, posts, "nothing refused reaches the worker");
+  await c.close();
+});
+
 test("page_runs and run_page: one set for the pages outside Research, each run's settings read off its own schema", async () => {
   const { tokens } = await connect(await login());
   const c = new Client({ name: "test", version: "1" });
@@ -3466,7 +3492,7 @@ test("page_runs and run_page: one set for the pages outside Research, each run's
     return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
   };
   const list = (await json("page_runs", {})).data;
-  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups", "setups_screen", "sigma_snapshot", "price_action", "rank_matrix", "rank_matrix_pairs", "ranking", "val_rerate", "bull_bear", "attribution", "rv_track_record", "metric_regression", "driver_scan", "pair_detail", "pair_signals"]);
+  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups", "setups_screen", "sigma_snapshot", "price_action", "rank_matrix", "rank_matrix_pairs", "ranking", "val_rerate", "bull_bear", "attribution", "rv_track_record", "metric_regression", "driver_scan", "pair_detail", "pair_signals", "book_matrix"]);
   assert.deepEqual(list.runs[0], { run: "pair_rank", page: "Pair Rank", at: "/pair-rank", does: PAGE_TOOLS[0].does });
   // A run's settings: their limits, choices and defaults are the schema's, which holds the page's.
   const pr = (await json("page_runs", { run: "PAIR_RANK" })).data;
@@ -3526,7 +3552,7 @@ test("page_runs and run_page: one set for the pages outside Research, each run's
   const desc = tools.find((t) => t.name === "run_page")!.description!;
   assert.ok(desc.includes(`The runs, by page: ${runsByPage()}.`), "run_page names every run by its page");
   assert.ok(runsByPage().startsWith("Pair Rank (pair_rank, pair_rank_validate); Correlation (pair_correlation, correlation_matrix, dislocation_scan, metric_regression, driver_scan); "));
-  assert.ok(runsByPage().endsWith("; Valuation Workbench (bull_bear, attribution, rv_track_record); Pairs (pair_detail, pair_signals)"));
+  assert.ok(runsByPage().endsWith("; Valuation Workbench (bull_bear, attribution, rv_track_record); Pairs (pair_detail, pair_signals); Long/Short Book (book_matrix)"));
   for (const r of PAGE_TOOLS) assert.ok(new RegExp(`[(, ]${r.run}[,)]`).test(desc), `run_page names ${r.run}`);
   for (const [i, r] of PAGE_TOOLS.entries()) assert.equal(list.runs[i].does, r.does, `page_runs says what ${r.run} answers`);
   await c.close();

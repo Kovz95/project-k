@@ -66,6 +66,9 @@ function refresh(namespace: string): Promise<Set<string>> {
   return p;
 }
 
+/** The excluded set for a namespace outside React (a server run's pool): the hook's own read. */
+export const loadExcludedTickers = (namespace: string): Promise<Set<string>> => refresh(namespace);
+
 /** Hook returning the current excluded set for a namespace (reactive). */
 export function useExcludedTickers(namespace: string): Set<string> {
   return useExcludedTickersState(namespace).excluded;

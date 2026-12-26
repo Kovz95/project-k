@@ -25,6 +25,7 @@ import { ATTR_DEFAULTS as ATTR, ATTR_FREQS, ATTR_SORT_KEYS, BASIS_FAMILIES, BASI
 import { BANDS as BB_BANDS, BB_PEER_LEVELS, BB_PERIODS, BEAR_WIDENS, DEFAULT_UI as BB, HORIZONS as BB_HORIZONS, LOOKBACKS as BB_LOOKBACKS, SHOCKS } from "@/lib/bullBearDefaults";
 import { DRIVER_DEFAULTS, DRIVER_MIN_OBS_FLOOR, DRIVER_TARGET_MODES } from "@/lib/driverScanDefaults";
 import { PAIRS_DEFAULTS, PAIRS_WINDOW_MIN, PAIRS_Z_MAX, RETURN_DIST_BINS, RETURN_DIST_DEFAULTS, RETURN_DIST_WINDOWS } from "@/lib/pairsDefaults";
+import { BOOK_FREQS, BOOK_WINDOWS, MATRIX_CORR_DEFAULTS, MATRIX_ORDERS, MATRIX_SHAPES, MATRIX_WEIGHTINGS } from "@/lib/bookDefaults";
 import { DEFAULT_REGRESSION as REG, REG_LAGS, REG_SIDES, REG_TRIMS, REG_WINDOWS, REG_YEARS } from "@/lib/regressionDefaults";
 import { tryKit, type Kit } from "./siteTools";
 import type { Ctx } from "./tools";
@@ -988,6 +989,32 @@ export const PAGE_TOOLS: PageTool[] = [
     },
     async go(a, { tryRun, ctx, fresh }) {
       const t = await tryRun("research-pair-signals", { ...pairLegSpec(a), signal: a.signal, analogBars: a.analog_bars }, fresh, ctx);
+      if (t.status === "running") return running(t);
+      return { ...(t.data as Row), data_to: t.dataDate };
+    },
+  }),
+  page({
+    run: "book_matrix", page: "Long/Short Book › Matrix", at: "/book",
+    does: "the Book's longs × shorts correlation, each name's average to the other side, most hedged first",
+    about: [
+      "The Long/Short Book's Matrix (Correlation view) by its own code on the person's saved Book: its names correlated over the Book's",
+      "window and bars, against its saved scope as the pool, as the page runs them. Each long against each short (or the whole book, `shape`",
+      "all: every name against every other, with its average to the other side and to its own), each row's and column's average, weighted by",
+      "size where every position has one (`weighting`), in book order or most hedged first (`order`), the overall long-vs-short ρ and the",
+      "Hedged tile, and the long leg against the short leg: ρ, beta of the longs on the shorts and the rolling ρ (`every` adds its line). A",
+      "long and a short that move together hedge each other; how they moved, not what comes next. The live Book only, not a snapshot.",
+    ].join(" "),
+    settings: {
+      window: z.union(BOOK_WINDOWS.map((w) => z.literal(w)) as unknown as [z.ZodLiteral<number>, z.ZodLiteral<number>, ...z.ZodLiteral<number>[]]).optional().describe(`trading days (${BOOK_WINDOWS.join(", ")}; default the Book's own)`),
+      freq: z.enum(BOOK_FREQS).optional().describe("the bars (default the Book's own)"),
+      shape: z.enum(MATRIX_SHAPES).default(MATRIX_CORR_DEFAULTS.shape).describe("ls = longs × shorts, all = the whole book"),
+      order: z.enum(MATRIX_ORDERS).default(MATRIX_CORR_DEFAULTS.order).describe("book order, or most hedged first"),
+      weighting: z.enum(MATRIX_WEIGHTINGS).default(MATRIX_CORR_DEFAULTS.weighting).describe("averages by size (every position needs one) or equal"),
+      every: z.enum(["none", "week", "month"]).default("none").describe("adds the rolling ρ's line, one value a period"),
+    },
+    async go(a, { tryRun, ctx, fresh }) {
+      const spec = { ...(a.window != null ? { window: a.window } : {}), ...(a.freq ? { freq: a.freq } : {}), shape: a.shape, order: a.order, weighting: a.weighting, every: a.every };
+      const t = await tryRun("research-book-matrix", spec, fresh, ctx);
       if (t.status === "running") return running(t);
       return { ...(t.data as Row), data_to: t.dataDate };
     },

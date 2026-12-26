@@ -16,7 +16,9 @@ import { usePersistedState } from "@/lib/persistedState";
 import { useChartTheme } from "@/lib/chartTheme";
 import { heatCellStyle } from "@/lib/corrHeat";
 import { navigateToPairs } from "@/lib/navigateToPairs";
-import { dayToIso, focusPairRho, legReturns, legStats, type BookCorrResult } from "@/lib/bookCorr";
+import { dayToIso, type BookCorrResult } from "@/lib/bookCorr";
+import { bestAgainst, bookMatrixOf, pairWords } from "@/lib/bookMatrix";
+import { MATRIX_CORR_DEFAULTS } from "@/lib/bookDefaults";
 import type { BookFreq, BookPosition, BookSide } from "@/lib/bookStore";
 import { DEFAULT_PASS, DEFAULT_RATIO_JUDGE, type RatioLegInput } from "@/lib/bookRatios";
 import { BookRatioGrid, type RatioView } from "@/components/book/BookRatioGrid";
@@ -27,26 +29,12 @@ type Order = "book" | "hedged";
 type Weighting = "equal" | "size";
 type Metric = "corr" | "charts";
 interface MatrixView extends RatioView { metric: Metric; shape: Shape; order: Order; weighting: Weighting }
-const VIEW_DEFAULT: MatrixView = { metric: "charts", shape: "ls", order: "book", weighting: "size", judge: DEFAULT_RATIO_JUDGE, tf: "daily", pass: DEFAULT_PASS, ratioOrder: "book", wholeOrder: "rank", wholeRows: "all" };
+const VIEW_DEFAULT: MatrixView = { metric: "charts", ...MATRIX_CORR_DEFAULTS, judge: DEFAULT_RATIO_JUDGE, tf: "daily", pass: DEFAULT_PASS, ratioOrder: "book", wholeOrder: "rank", wholeRows: "all" };
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const fmtRho = (r: number) => (Number.isFinite(r) ? r.toFixed(2).replace(/^(-?)0\./, "$1.") : "—");
 const rhoText = (r: number) =>
   !Number.isFinite(r) ? "text-muted-foreground" : r >= 0.6 ? "text-emerald-400" : r >= 0.3 ? "text-foreground" : r >= 0 ? "text-muted-foreground" : "text-rose-400";
-
-/** Plain words for a pair's ρ: cover for long vs short, overlap for the same side. */
-function pairWords(rho: number, hedge: boolean): string {
-  if (!Number.isFinite(rho)) return "";
-  if (hedge) {
-    if (rho >= 0.6) return "a good hedge";
-    if (rho >= 0.3) return "a partial hedge";
-    if (rho >= 0) return "little hedge";
-    return "moves against it: adds to the risk";
-  }
-  if (rho >= 0.6) return "largely the same bet";
-  if (rho >= 0.3) return "partly the same bet";
-  return "different bets";
-}
 
 function SideTag({ side }: { side: BookSide }) {
   return (
@@ -104,66 +92,9 @@ export function BookMatrixPanel({ result, longs, shorts, nameOf, freq, hasResult
   const set = (patch: Partial<MatrixView>) => setView({ ...v, ...patch });
   const ct = useChartTheme();
 
-  const all = useMemo(() => [...longs, ...shorts], [longs, shorts]);
-  const allSized = all.length > 0 && all.every((p) => p.w != null && p.w > 0);
-  const bySize = allSized && v.weighting === "size";
-  const weightOf = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const p of all) m.set(p.t, bySize ? Math.abs(p.w as number) : 1);
-    return (t: string) => m.get(t) ?? 1;
-  }, [all, bySize]);
-  const have = useMemo(() => new Set(result?.focusLabels ?? []), [result]);
-  const side = useMemo(() => {
-    const m = new Map<string, BookSide>();
-    for (const p of longs) m.set(p.t, "long");
-    for (const p of shorts) m.set(p.t, "short");
-    return m;
-  }, [longs, shorts]);
-
-  const rho = (a: string, b: string): { rho: number; n: number } =>
-    !result ? { rho: NaN, n: 0 } : a === b ? { rho: 1, n: result.observations } : focusPairRho(result, a, b);
-  /** Weighted average ρ of `t` against `others` (itself left out; pairs without a ρ skipped). */
-  const avgOf = (t: string, others: string[]): number => {
-    let s = 0, w = 0;
-    for (const o of others) {
-      if (o === t) continue;
-      const r = rho(t, o).rho;
-      if (!Number.isFinite(r)) continue;
-      s += weightOf(o) * r; w += weightOf(o);
-    }
-    return w > 0 ? s / w : NaN;
-  };
-
-  const L = longs.map((p) => p.t), S = shorts.map((p) => p.t);
-  const sortBy = (xs: string[], others: string[]) =>
-    v.order === "book" ? xs : [...xs].sort((a, b) => {
-      const x = avgOf(a, others), y = avgOf(b, others);
-      if (!Number.isFinite(x)) return Number.isFinite(y) ? 1 : 0;
-      if (!Number.isFinite(y)) return -1;
-      return y - x;
-    });
-  const rowsL = sortBy(L, S), colsS = sortBy(S, L);
-
-  // Overall long-vs-short average: each pair counts by the two sizes multiplied
-  // (equal weights → the plain mean, the same number as the Hedged tile).
-  const overall = (() => {
-    let s = 0, w = 0;
-    for (const a of L) for (const b of S) {
-      const r = rho(a, b).rho;
-      if (!Number.isFinite(r)) continue;
-      const ww = weightOf(a) * weightOf(b);
-      s += ww * r; w += ww;
-    }
-    return w > 0 ? s / w : NaN;
-  })();
-
-  // Long leg vs short leg.
-  const legs = useMemo(() => {
-    if (!result || !result.focusReturns?.length || !longs.length || !shorts.length) return null;
-    const ll = legReturns(result, longs.map((p) => ({ label: p.t, weight: weightOf(p.t) })));
-    const sl = legReturns(result, shorts.map((p) => ({ label: p.t, weight: weightOf(p.t) })));
-    return legStats(result.axisDays, ll, sl, result.freq === "weekly" ? 13 : 63);
-  }, [result, longs, shorts, weightOf]);
+  // The numbers: lib/bookMatrix (the connector's run reads them with the same code).
+  const m = useMemo(() => bookMatrixOf(result, longs, shorts, v.weighting, v.order), [result, longs, shorts, v.weighting, v.order]);
+  const { all, allSized, bySize, weightOf, have, side, rho, avgOf, L, S, rowsL, colsS, overall, legs } = m;
   const rollData = useMemo(
     () => (legs ? legs.rolling.map((p) => ({ date: dayToIso(p.day), rho: Number.isFinite(p.rho) ? p.rho : null })) : []),
     [legs],
@@ -339,8 +270,7 @@ export function BookMatrixPanel({ result, longs, shorts, nameOf, freq, hasResult
                 </thead>
                 <tbody>
                   {rowsL.map((r) => {
-                    let best = "", bestRho = -Infinity;
-                    for (const c of S) { const x = rho(r, c).rho; if (Number.isFinite(x) && x > bestRho) { bestRho = x; best = c; } }
+                    const { best, bestRho } = bestAgainst(rho, r, S);
                     const a = avgOf(r, S);
                     return (
                       <tr key={r} data-testid={`book-matrix-row-${r}`}>

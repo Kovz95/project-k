@@ -60,6 +60,8 @@ const rankAt = (vals: number[], idx: number, n: number) => {
 /** Templates saved on the Ranking page, as /api/ranking-templates answers them. */
 const SAVED_RANKINGS = [{ id: 7, label: "Cheap and yielding", metrics: '["P/FFO FY2","Dividend Yield"]', showRevisions: 0, revMetric: "", metricWeights: '{"P/FFO FY2":2}', metricDirections: '{"P/FFO FY2":-1}' }];
 const writes: string[] = [];
+/** The Long/Short Book as the server holds it (lib/bookStore's pref); a test sets it before a run. */
+let BOOK: Record<string, unknown> | null = null;
 /** Names off the workbook the hub holds (Sigma Snapshot's custom names and a list's outsiders). */
 const off: Record<string, number[]> = { OFF1: walk(0.0003), OFF2: walk(-0.0002, 700) };
 /** POSTs that only read: the batch of a metric's series, the bulk bars, the live quotes. */
@@ -96,6 +98,8 @@ g.fetch = async (u: any, init?: RequestInit) => {
   if (p === "/api/ranking-templates") return json(SAVED_RANKINGS);
   if (/^\/api\/prefs\/reit-viz:pair-rank:snapshots(@\w+)?$/.test(decodeURIComponent(p))) return init?.method === "POST" ? json({ ok: true }) : json({ value: pairSnaps }); // mode-scoped
   if (/^\/api\/prefs\/reit-viz:bullbear:targets(@\w+)?$/.test(decodeURIComponent(p))) return json({ value: BB_TARGETS }); // mode-scoped
+  if (decodeURIComponent(p) === "/api/prefs/reit-viz:book" && (!init?.method || init.method === "GET")) return json({ value: BOOK });
+  if (p === "/api/excluded-tickers/global") return json({ tickers: [] });
   if (p.startsWith("/api/prefs") || p.startsWith("/api/kv")) return json({ value: null });
   // One macro series, for Analogs' regime split and its macro conditions.
   if (p === "/data/macro/catalog.json") return json([{ id: "DGS10", label: "10-Year Treasury", category: "Rates", unit: "%", freq: "daily", cached: true }]);
@@ -1680,4 +1684,80 @@ test("research-pair-signals: the Signal Analyzer, Ratio Attribution and Premium 
   assert.deepEqual(short.signals, { note: "Need at least 200 overlapping trading days to run signal analysis." });
   await assert.rejects(() => R({ a: "UP1", b: "DN1", signal: "rsi" }), /signal is raw_z, ols_z, spread_z, pct/);
   await assert.rejects(() => R({ a: "UP1", b: "DN1", analogBars: "weekly" }), /analog_bars is daily, monthly/);
+});
+
+// ── The Long/Short Book's Matrix (research-book-matrix): the saved Book, its scope, the page's run and numbers ──
+
+test("research-book-matrix: the saved Book against its scope, each long against each short, most hedged first, the legs", async () => {
+  const R = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-book-matrix"];
+  const [BR, BM, DS, GS] = await Promise.all([import("@/lib/bookRun"), import("@/lib/bookMatrix"), import("@/lib/dataService"), import("@/lib/groupScope")]);
+  const s6 = (v: number | null | undefined) => (typeof v === "number" && Number.isFinite(v) ? +v.toPrecision(6) : null);
+  const pos = (t: string, w: number | null, at = "2026-06-01") => ({ t, w, note: "", at });
+  const wbRows = await DS.getTickers();
+  /** The page's run on the same Book, straight through lib/bookRun. */
+  const direct = async (longs: any[], shorts: any[], members: any[], windowDays: number, freq: "daily" | "weekly") => {
+    const syms = [...longs, ...shorts].map((p) => p.t);
+    return (await BR.bookCorrRun({ focus: BR.bookFocus(syms, ""), candidates: BR.bookCandidates(members, syms), bars: BR.bookWindowBars(windowDays, freq), freq, k: BR.bookKernelK(5, syms.length), earliest: BR.bookEarliestAt(longs, shorts), asOf: "", find: false },
+      { workbookSet: new Set(wbRows.map((t) => t.ticker.toUpperCase())), cache: new Map() }))!.result;
+  };
+  const longs = [pos("UP1", 10), pos("UP2", 5)], shorts = [pos("DN1", 8), pos("MID", 6)];
+  BOOK = { v: 1, longs, shorts, window: 252, freq: "daily", topK: 5, hideBook: false, scope: null };
+  const out = await R({});
+  const r = await direct(longs, shorts, wbRows, 252, "daily");
+  const M = BM.bookMatrixOf(r, longs, shorts, "size", "book");
+  assert.deepEqual([out.longs, out.shorts, out.freq, out.window_days, out.window_bars, out.returns, out.from, out.to], [2, 2, "daily", 252, 252, r.observations, r.dateRange.from, r.dateRange.to], "the Book's own window and bars");
+  assert.deepEqual(out.scope, { source: "workbook", names: wbRows.length }, "no saved scope: the whole workbook, as the page starts");
+  assert.equal(out.weighting, "by size");
+  assert.deepEqual(out.matrix.map((x: any) => x.long), M.rowsL);
+  assert.deepEqual(out.matrix[0].rho, { DN1: s6(M.rho("UP1", "DN1").rho), MID: s6(M.rho("UP1", "MID").rho) });
+  assert.deepEqual(out.matrix.map((x: any) => x.avg_vs_shorts), M.rowsL.map((l) => s6(M.avgOf(l, M.S))));
+  assert.deepEqual(out.shorts_avg_vs_longs, Object.fromEntries(M.colsS.map((c) => [c, s6(M.avgOf(c, M.L))])));
+  assert.equal(out.matrix[0].best_short.ticker, BM.bestAgainst(M.rho, "UP1", M.S).best);
+  assert.equal(out.overall_long_vs_short, s6(M.overall));
+  const pairs = BM.bookPairsOf(r, longs, shorts), avg = BM.avgRhoOf(pairs);
+  assert.deepEqual(out.hedged, { avg_hedge_rho: s6(avg.hedge), hedge_pairs: 4, avg_same_side_rho: s6(avg.same), same_side_pairs: 2 }, "the Hedged tile");
+  assert.deepEqual([out.legs.rho, out.legs.beta_longs_on_shorts, out.legs.returns, out.legs.rolling_window_bars], [s6(M.legs!.rho), s6(M.legs!.beta), M.legs!.n, 63]);
+  assert.equal(out.legs.rolling, undefined, "no line unless asked");
+  assert.match(out.note, /not what comes next/);
+  // Equal weights and most hedged first: the rows by their average to the shorts, highest first.
+  const eq = await R({ weighting: "equal", order: "hedged" });
+  const Me = BM.bookMatrixOf(r, longs, shorts, "equal", "hedged");
+  assert.deepEqual([eq.weighting, eq.order, eq.matrix.map((x: any) => x.long), Object.keys(eq.shorts_avg_vs_longs)], ["equal", "most hedged first", Me.rowsL, Me.colsS]);
+  assert.equal(eq.overall_long_vs_short, s6(avg.hedge), "equal weights: the overall is the Hedged tile");
+  // The whole book on weekly bars over two years, with the rolling line a month a value.
+  const wk = await R({ shape: "all", freq: "weekly", window: 504, every: "month" });
+  const rw = await direct(longs, shorts, wbRows, 504, "weekly"), Mw = BM.bookMatrixOf(rw, longs, shorts, "size", "book");
+  assert.deepEqual([wk.window_bars, wk.returns, wk.legs.rolling_window_bars], [101, rw.observations, 13]);
+  assert.deepEqual(wk.whole_book.map((x: any) => [x.ticker, x.side]), [["UP1", "long"], ["UP2", "long"], ["DN1", "short"], ["MID", "short"]]);
+  assert.deepEqual(wk.whole_book[0], { ticker: "UP1", side: "long", avg_vs_other_side: s6(Mw.avgOf("UP1", Mw.S)), avg_vs_same_side: s6(Mw.avgOf("UP1", Mw.L)), rho: { UP2: s6(Mw.rho("UP1", "UP2").rho), DN1: s6(Mw.rho("UP1", "DN1").rho), MID: s6(Mw.rho("UP1", "MID").rho) } });
+  assert.equal(wk.matrix, undefined);
+  assert.ok(wk.legs.rolling.dates.length >= 18 && wk.legs.rolling.dates.at(-1) === rw.dateRange.to);
+  // A saved scope moves the pool: one subsector and a typed name off the workbook; and an unsized position means equal weights.
+  const scope = { source: "workbook", filters: { subsector: ["Office"] }, nations: [], exchanges: [], manual: ["OFF1"], limit: null, start: "all" };
+  BOOK = { ...BOOK, longs: [pos("UP1", 10), pos("UP2", null)], scope };
+  const sc = await R({});
+  const st = { ...GS.initialScopeState(), ...GS.savedScopeFields(scope) };
+  const members = GS.applyScope(GS.mergeScopePool("workbook", wbRows as any, []), { filters: st.filters as any, nations: st.nations, exchanges: st.exchanges, manual: st.manual, limit: st.limit, start: st.start });
+  assert.equal(sc.scope.names, members.length);
+  const rs = await direct([pos("UP1", 10), pos("UP2", null)], shorts, members, 252, "daily");
+  assert.deepEqual([sc.pool, sc.weighting, sc.weighting_note], [rs.candidateCount, "equal", "By size needs a size on every position: equal weights."]);
+  assert.equal(sc.matrix[0].rho.DN1, s6(BM.bookMatrixOf(rs, [pos("UP1", 10), pos("UP2", null)], shorts, "size", "book").rho("UP1", "DN1").rho));
+  // The Book is read again each run, and a name without enough history is named.
+  BOOK = { ...BOOK, longs: [pos("UP1", 1), pos("SHORT", 1)], shorts: [pos("DN1", 1)], scope: null };
+  const th = await R({});
+  assert.deepEqual([th.longs, th.too_little_history], [2, ["SHORT"]]);
+  // The page's refusals.
+  const refused = async (sp: Record<string, unknown>, re: RegExp) => assert.rejects(() => R(sp), re, JSON.stringify(sp));
+  await refused({ window: 90 }, /window is 60, 120, 252, 504 days/);
+  await refused({ freq: "monthly" }, /freq is daily, weekly/);
+  await refused({ weighting: "cap" }, /weighting is equal, size/);
+  await refused({ order: "alpha" }, /order is book, hedged/);
+  await refused({ shape: "grid" }, /shape is ls, all/);
+  await refused({ every: "day" }, /every is none, week, month/);
+  BOOK = { ...BOOK, longs: [pos("UP1", 1), pos("UP2", 1)], shorts: [] };
+  await refused({}, /needs at least one long and one short/);
+  assert.equal((await R({ shape: "all" })).whole_book.length, 2, "the whole book needs no short");
+  BOOK = { ...BOOK, longs: [], shorts: [] };
+  await refused({ shape: "all" }, /the Book is empty/);
+  BOOK = null;
 });
