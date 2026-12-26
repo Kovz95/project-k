@@ -316,7 +316,7 @@ func (s *Server) GetTopTriggeredAlerts(ctx context.Context, req *alertv1.GetTopT
 			a.timeframe, a.exchange, a.country, a.ratio, a.is_ratio,
 			a.multi_timeframe_params,
 			a.mixed_timeframe_params, a.raw_payload, a.created_at, a.updated_at,
-			a.trigger_on_change, a.paused
+			a.trigger_on_change, a.paused, a.repeat_within_day
 		FROM alerts a
 		INNER JOIN top ON top.alert_id::uuid = a.alert_id
 		ORDER BY top.trigger_count DESC
@@ -355,6 +355,7 @@ func (s *Server) GetTopTriggeredAlerts(ctx context.Context, req *alertv1.GetTopT
 			&a.UpdatedAt,
 			&a.TriggerOnChange,
 			&a.Paused,
+			&a.RepeatWithinDay,
 		)
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "scan top triggered alert: %v", err)

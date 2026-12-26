@@ -362,6 +362,7 @@ func (s *Server) CreateAlert(ctx context.Context, req *alertv1.CreateAlertReques
 		MixedTimeframeParams: structToJSON(req.GetMixedTimeframeParams()),
 		RawPayload:           structToJSON(req.GetRawPayload()),
 		TriggerOnChange:      req.GetTriggerOnChange(),
+		RepeatWithinDay:      req.GetRepeatWithinDay(),
 	}
 
 	alert, err := db.New(conn).CreateAlert(ctx, params)
@@ -420,6 +421,8 @@ func (s *Server) UpdateAlert(ctx context.Context, req *alertv1.UpdateAlertReques
 		// Optional field: absent → NULL → the query keeps the stored value, so
 		// a client that doesn't send it can't reset alert-once mode.
 		TriggerOnChange: optionalBool(req.TriggerOnChange),
+		// Likewise: absent keeps an hourly alert's choice to fire again within the day.
+		RepeatWithinDay: optionalBool(req.RepeatWithinDay),
 	}
 
 	alert, err := db.New(conn).UpdateAlert(ctx, params)
@@ -640,6 +643,7 @@ func dbAlertToProto(a db.Alert) *alertv1.Alert {
 		IsRatio:          a.IsRatio.Bool,
 		TriggerOnChange:  a.TriggerOnChange,
 		Paused:           a.Paused,
+		RepeatWithinDay:  a.RepeatWithinDay,
 	}
 
 	if a.LastTriggered.Valid {

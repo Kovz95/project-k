@@ -1014,6 +1014,9 @@ function mountSite(app: express.Express) {
       "alert-actions.updateAlert": () => {
         const old = site.alerts.get(a.alertId)!;
         const next = { ...a, action: "", lastTriggered: old.lastTriggered, createdAt: old.createdAt, updatedAt: null, triggerOnChange: a.triggerOnChange ?? old.triggerOnChange, paused: !!old.paused };
+        // "May fire again within the day" has presence too: not sent, the stored choice stays.
+        const repeat = a.repeatWithinDay ?? old.repeatWithinDay;
+        if (repeat === undefined) delete next.repeatWithinDay; else next.repeatWithinDay = repeat;
         site.alerts.set(a.alertId, next);
         return next;
       },
@@ -2373,6 +2376,20 @@ test("the tools that change something: only with the box ticked, each as the sit
   assert.deepEqual([relEdit.changed, sent("alert-actions.updateAlert")[0].arg.ticker2], [["conditions"], "DDD"]);
   site.alerts.delete("r1");
   assert.match((await run("edit_alert", { alert_id: "zz", name: "x" })).error!, /no alert zz/);
+  // once_a_day is the edit page's "At most once a day" box, stored the other way round (repeatWithinDay): only an
+  // hourly alert can untick it, what isn't sent keeps the stored choice, and an alert moved off hourly gets the cap back.
+  assert.match((await run("edit_alert", { alert_id: "a1", once_a_day: false })).error!, /only an hourly alert can fire more than once a day/);
+  assert.match((await run("edit_alert", { alert_id: "a1", once_a_day: true })).error!, /nothing to change/);
+  const capOff = (await run("edit_alert", { alert_id: "a1", timeframe: "hourly", once_a_day: false })).data;
+  assert.deepEqual([capOff.changed, capOff.alert.timeframe, capOff.alert.once_a_day], [["timeframe", "once_a_day"], "1h", false]);
+  assert.equal(sent("alert-actions.updateAlert").at(-1)!.arg.repeatWithinDay, true);
+  await run("edit_alert", { alert_id: "a1", name: "RSI washout, hourly" });
+  assert.ok(!("repeatWithinDay" in sent("alert-actions.updateAlert").at(-1)!.arg) && site.alerts.get("a1")!.repeatWithinDay === true, "a rename doesn't send it, so the choice stays");
+  const capOn = (await run("edit_alert", { alert_id: "a1", once_a_day: true })).data;
+  assert.deepEqual([capOn.changed, sent("alert-actions.updateAlert").at(-1)!.arg.repeatWithinDay, "once_a_day" in capOn.alert], [["once_a_day"], false, false]);
+  await run("edit_alert", { alert_id: "a1", once_a_day: false });
+  const capBack = (await run("edit_alert", { alert_id: "a1", name: "RSI washout", timeframe: "weekly" })).data;
+  assert.deepEqual([capBack.changed, sent("alert-actions.updateAlert").at(-1)!.arg.repeatWithinDay, "once_a_day" in capBack.alert, capBack.alert.timeframe], [["name", "timeframe"], false, false, "1wk"]);
 
   // ── pause_alerts: the Alerts page's own call, only for the alerts whose state changes ──
   const pausesBefore = sent("alert-actions.setAlertsPaused").length;
@@ -2873,6 +2890,24 @@ test("nightly_hits: what the nightly screens found, narrowed as the Inbox narrow
   assert.deepEqual(site.asked[2].q, { limit: "100", alertId: "77" }, "or by its id");
   assert.match((await call("nightly_hits", { screen: "nope" })).error!, /no nightly screen "nope" \(there are: .*Hits Test/);
   site.screens.pop();
+});
+
+test("at most once a day: one rule for Add Alert, the edit page and edit_alert", async () => {
+  const { isHourlyTimeframe, repeatWithinDayFor } = await import("../client/src/stock-alerts/viz/once-a-day/once-a-day");
+  assert.deepEqual(["1h", "hourly", " 1H ", "60m", "1d", "daily", "1wk", "1mo", "", null, undefined].map(isHourlyTimeframe), [true, true, true, true, false, false, false, false, false, false, false]);
+  // Stored the other way round: true only for an hourly alert whose box is unticked. Another timeframe never stores it.
+  assert.deepEqual([repeatWithinDayFor("1h", true), repeatWithinDayFor("1h", false), repeatWithinDayFor("1d", false), repeatWithinDayFor("1wk", true)], [false, true, false, false]);
+  const read = (p: string) => fs.readFileSync(path.join(import.meta.dirname, p), "utf8");
+  const form = read("../client/src/stock-alerts/app/alerts/add/_components/AddAlertForm.tsx"), edit = read("../client/src/stock-alerts/app/alerts/[id]/edit/page.tsx");
+  // Both pages show the box (hourly only: the component hides itself) and send what the rule says for the timeframe picked.
+  assert.match(form, /<OnceADayCheckbox timeframe=\{timeframe\} checked=\{oncePerDay\} onChange=\{setOncePerDay\}/);
+  assert.match(form, /repeatWithinDay: repeatWithinDayFor\(timeframe, store\.get\(addAlertOncePerDayAtom\)\)/);
+  assert.match(edit, /React\.useState\(!alert\.repeatWithinDay\)/);
+  assert.match(edit, /<OnceADayCheckbox timeframe=\{timeframe\} checked=\{oncePerDay\} onChange=\{setOncePerDay\}/);
+  assert.match(edit, /repeatWithinDay: repeatWithinDayFor\(timeframe, oncePerDay\)/);
+  assert.match(read("../client/src/stock-alerts/viz/once-a-day/OnceADayCheckbox.tsx"), /if \(!isHourlyTimeframe\(timeframe\)\) return null;/);
+  // A new alert keeps the cap unless the box is unticked.
+  assert.match(read("../client/src/stock-alerts/lib/store/add-alert.ts"), /addAlertOncePerDayAtom = atom<boolean>\(true\)/);
 });
 
 test("alert_history: the dashboard's counts, a stock's fires, an alert's checks", async () => {

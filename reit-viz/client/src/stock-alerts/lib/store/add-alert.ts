@@ -28,6 +28,9 @@ export const addAlertAssetTypeAtom = atom<AssetType>("All");
 // Alert once per setup (alerts.trigger_on_change): fire only on the bar the
 // conditions first become true. The pullback preset switches it on.
 export const addAlertTriggerOnChangeAtom = atom<boolean>(false);
+// At most once a day (alerts.repeat_within_day, stored the other way round): an hourly alert's box, ticked
+// unless the alert may fire again within the day (viz/once-a-day/once-a-day.ts).
+export const addAlertOncePerDayAtom = atom<boolean>(true);
 
 // ─── Filters ─────────────────────────────────────────────────────────────────
 export const addAlertIndustryFiltersAtom = atom<IndustryFilters>(emptyIndustryFilters);

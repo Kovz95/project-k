@@ -38,6 +38,11 @@ message Alert {
   // is sent, until it is resumed. Set by SetAlertsPaused only: CreateAlert
   // makes a running alert and UpdateAlert leaves it as it is.
   bool paused = 24;
+  // An alert fires at most once a day on its exchange's calendar. True lifts
+  // that cap for an hourly alert: it is held to once a bar instead, so it can
+  // fire on every hourly candle its conditions hold on. Read on hourly runs
+  // only. Default false = at most once a day (the original behaviour).
+  bool repeat_within_day = 25;
 }
 
 // ListAlerts (paginated)
@@ -169,6 +174,7 @@ message CreateAlertRequest {
   google.protobuf.Struct mixed_timeframe_params = 17;
   google.protobuf.Struct raw_payload = 18;
   bool trigger_on_change = 19; // see Alert.trigger_on_change
+  bool repeat_within_day = 20; // see Alert.repeat_within_day
 }
 
 message CreateAlertResponse {
@@ -199,6 +205,8 @@ message UpdateAlertRequest {
   // replaces the whole row: an absent field keeps the stored value instead of
   // resetting it to false.
   optional bool trigger_on_change = 20;
+  // See Alert.repeat_within_day. Optional for the same reason.
+  optional bool repeat_within_day = 21;
 }
 
 message UpdateAlertResponse {

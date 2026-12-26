@@ -18,6 +18,8 @@ import { Input } from "@/stock-alerts/components/ui/input";
 import { Label } from "@/stock-alerts/components/ui/label";
 import { Button } from "@/stock-alerts/components/ui/button";
 import { Checkbox } from "@/stock-alerts/components/ui/checkbox";
+import { OnceADayCheckbox } from "@/stock-alerts/viz/once-a-day/OnceADayCheckbox";
+import { repeatWithinDayFor } from "@/stock-alerts/viz/once-a-day/once-a-day";
 import { Skeleton } from "@/stock-alerts/components/ui/skeleton";
 import {
   Select,
@@ -56,6 +58,7 @@ function EditAlertForm({ alert }: { alert: AlertData }) {
   const [exchange, setExchange] = React.useState(alert.exchange || "All");
   const [country, setCountry] = React.useState(alert.country || "All");
   const [triggerOnChange, setTriggerOnChange] = React.useState(alert.triggerOnChange);
+  const [oncePerDay, setOncePerDay] = React.useState(!alert.repeatWithinDay);
 
   const conditions = React.useMemo(() => getConditionStrings(alert.conditions), [alert.conditions]);
   const timeframeOptions = withCurrent(TIMEFRAMES.map((t) => t.value), timeframe);
@@ -89,6 +92,8 @@ function EditAlertForm({ alert }: { alert: AlertData }) {
         mixedTimeframeParams: alert.mixedTimeframeParams,
         rawPayload: alert.rawPayload,
         triggerOnChange,
+        // Only an hourly alert keeps the choice: on another timeframe the cap is put back.
+        repeatWithinDay: repeatWithinDayFor(timeframe, oncePerDay),
       });
       toast.success("Alert updated");
       router.push("/alerts");
@@ -177,6 +182,8 @@ function EditAlertForm({ alert }: { alert: AlertData }) {
               </p>
             </div>
           </div>
+
+          <OnceADayCheckbox timeframe={timeframe} checked={oncePerDay} onChange={setOncePerDay} />
         </CardContent>
       </Card>
 

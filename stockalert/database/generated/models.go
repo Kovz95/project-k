@@ -31,6 +31,7 @@ type Alert struct {
 	UpdatedAt            pgtype.Timestamptz
 	TriggerOnChange      bool
 	Paused               bool
+	RepeatWithinDay      bool
 }
 
 type AlertAudit struct {
