@@ -116,6 +116,7 @@ delete a tag column; mark a night's finds read; restore a Book snapshot and a no
 Ranks; Pair Rank's judges and snapshots; In-App Channels' routing; "lists that look the same"; and the refresh
 buttons (macro, rates, FINRA, RS ratings, ADV) as more of `run_now`. Each wraps a route or action that is already
 there. A delete or an overwrite still takes a yes each time.
+Under way (2026-12-26), in the session that built B6 and C, so the other one can leave it: one pull request a page.
 
 ### B. Run what the pages compute (in progress)
 
