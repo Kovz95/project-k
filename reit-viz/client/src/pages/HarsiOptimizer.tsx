@@ -69,7 +69,8 @@ const weeklyDownsampleD = weeklyDownsamplePrices as any;
 import { fetchWorkbookSeriesForTicker as fetchWorkbookSeriesForTickerFn } from "@/lib/fetchWorkbookSeriesForTicker";
 const fetchWorkbookSeriesForTicker = fetchWorkbookSeriesForTickerFn as any;
 const LOAD_LANES = 8;
-import { GRID_PRESETS, GRID_SIZES, HARSI_DEFAULTS, SIGNAL_KINDS, countCombos, harsiResample } from "@/lib/harsiDefaults";
+import { GRID_PRESETS, GRID_SIZES, HARSI_DEFAULTS, HARSI_SCREEN_DEFAULTS, SIGNAL_KINDS, countCombos, harsiResample, harsiScreenSpec, parseHarsiConfig } from "@/lib/harsiDefaults";
+import { firingScreenSummary } from "@/lib/screenAlertDefaults";
 import { P as PresetBar } from "@/components/PresetBar";
 import { useUniversePin } from "@/lib/universePin";
 import { useBasketModePin } from "@/lib/basketModePin";
@@ -102,31 +103,7 @@ import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 // can be filtered to names firing now. In-memory only.
 // Firing helpers: lib/screenFiring.ts; data load, detectors and the exact-config
 // firing pass: lib/harsiEngine.ts (both shared with the nightly alert).
-/** Parse a HARSI config's configKey (per-kind axis order from the worker) into a grid-of-one spec. */
-function parseHarsiConfig(cfg: { kind: string; configKey: string; configLabel: string } | null | undefined, preset: any): HarsiScreenSpec | null {
-  if (!cfg) return null;
-  const p = String(cfg.configKey ?? "").split("_").map(Number);
-  if (p.length === 0 || p.some((n) => !Number.isFinite(n))) return null;
-  const first = (arr: any, fallback: number) => (Array.isArray(arr) && arr.length ? arr[0] : fallback);
-  const base = {
-    kind: cfg.kind, label: `${cfg.configLabel} · ${cfg.kind}`,
-    candleLength: 14, candleSmoothing: null as number | null, rsiLength: first(preset?.rsiLength, 14), stochLength: first(preset?.stochLength, 14),
-    smoothK: first(preset?.smoothK, 3), smoothD: first(preset?.smoothD, 3), ob: first(preset?.obThresholds, 20), os: first(preset?.osThresholds, -20),
-    confirmation: first(preset?.confirmation, 0), lookback: first(preset?.compositeLookback, 5),
-  };
-  let spec: HarsiScreenSpec;
-  if (cfg.kind === "rsi_threshold" && p.length === 4) spec = { ...base, candleLength: p[0], rsiLength: p[1], ob: p[2], os: p[3] };
-  else if (cfg.kind === "stoch_kd_cross" && p.length === 7) spec = { ...base, candleLength: p[0], rsiLength: p[1], stochLength: p[2], smoothK: p[3], smoothD: p[4], ob: p[5], os: p[6] };
-  else if (cfg.kind === "ha_flip" && p.length === 3) spec = { ...base, candleLength: p[0], candleSmoothing: p[1], confirmation: p[2] };
-  else if (cfg.kind === "composite" && p.length === 8) spec = { ...base, candleLength: p[0], rsiLength: p[1], stochLength: p[2], smoothK: p[3], smoothD: p[4], ob: p[5], os: p[6], lookback: p[7] };
-  else return null;
-  spec.grid = {
-    candleLength: [spec.candleLength], candleSmoothing: [spec.candleSmoothing ?? first(preset?.candleSmoothing, 1)],
-    rsiLength: [spec.rsiLength], stochLength: [spec.stochLength], smoothK: [spec.smoothK], smoothD: [spec.smoothD],
-    obThresholds: [spec.ob], osThresholds: [spec.os], confirmation: [spec.confirmation], compositeLookback: [spec.lookback],
-  };
-  return spec;
-}
+// parseHarsiConfig (a row's configuration → the screen's grid-of-one spec): lib/harsiDefaults, moved as it stood.
 // Hover text for Plot / Screen lives in lib/hints/harsiOptimizer.ts.
 // Plot opens the Charts research view: a single ticker's price or a pair's
 // A/B ratio. Combined baskets (and pairs with basket legs) have no chartable series.
@@ -618,16 +595,16 @@ export default function HarsiOptimizer() {
   const evalPlotKeyRef = useRef<string>("");
   const [evalPriceContext, setEvalPriceContext] = useState<any>(null);
   const [evaluating, setEvaluating] = useState(false);
-  const [evalSignalKind, setEvalSignalKind] = useState("rsi_threshold");
-  const [evalCandleLen, setEvalCandleLen] = useState(14);
-  const [evalRsiLen, setEvalRsiLen] = useState(14);
-  const [evalStochLen, setEvalStochLen] = useState(14);
-  const [evalSmoothK, setEvalSmoothK] = useState(3);
-  const [evalSmoothD, setEvalSmoothD] = useState(3);
-  const [evalObThreshold, setEvalObThreshold] = useState(20);
-  const [evalOsThreshold, setEvalOsThreshold] = useState(-20);
-  const [evalConfirmation, setEvalConfirmation] = useState(0);
-  const [evalCompositeLookback, setEvalCompositeLookback] = useState(5);
+  const [evalSignalKind, setEvalSignalKind] = useState(HARSI_SCREEN_DEFAULTS.signalKind);
+  const [evalCandleLen, setEvalCandleLen] = useState(HARSI_SCREEN_DEFAULTS.candleLength);
+  const [evalRsiLen, setEvalRsiLen] = useState(HARSI_SCREEN_DEFAULTS.rsiLength);
+  const [evalStochLen, setEvalStochLen] = useState(HARSI_SCREEN_DEFAULTS.stochLength);
+  const [evalSmoothK, setEvalSmoothK] = useState(HARSI_SCREEN_DEFAULTS.smoothK);
+  const [evalSmoothD, setEvalSmoothD] = useState(HARSI_SCREEN_DEFAULTS.smoothD);
+  const [evalObThreshold, setEvalObThreshold] = useState(HARSI_SCREEN_DEFAULTS.ob);
+  const [evalOsThreshold, setEvalOsThreshold] = useState(HARSI_SCREEN_DEFAULTS.os);
+  const [evalConfirmation, setEvalConfirmation] = useState(HARSI_SCREEN_DEFAULTS.confirmation);
+  const [evalCompositeLookback, setEvalCompositeLookback] = useState(HARSI_SCREEN_DEFAULTS.lookback);
   // Screen-this-config: pending one-config spec + per-ticker firing info (in-memory).
   const screenRef = useRef<HarsiScreenSpec | null>(null);
   // The screen spec of the latest run (screenRef is consumed at run start) — what "Alert me" stores.
@@ -637,7 +614,7 @@ export default function HarsiOptimizer() {
   const [screenFiring, setScreenFiring] = useState<Map<string, FiringInfo>>(new Map());
   const [screenLabel, setScreenLabel] = useState<string | null>(null);
   const [firingFilter, setFiringFilter] = useState<FiringFilter>("all");
-  const [firingBars, setFiringBars] = useState(5);
+  const [firingBars, setFiringBars] = useState(HARSI_SCREEN_DEFAULTS.firingBars);
 
   const cancelRef = useRef(false);
   const tickerInitRef = useRef(false);
@@ -2594,15 +2571,13 @@ export default function HarsiOptimizer() {
                         if (hourlyRun) return { error: "Hourly runs aren't available as nightly alerts — use a daily, weekly or monthly frequency." };
                         if (lastScreenFreqRef.current && lastScreenFreqRef.current !== String(frequency)) return { error: "The frequency changed since this screen ran — re-run the screen first." };
                         return {
-                          spec: {
-                            tickerList, combinedBasket, ...alertRange(dateRange, datePreset, createDateRangeFromPreset as any),
-                            settings: { runMode, frequency: frequency as string, resampleMode, dateRange, pairTickerA, pairTickerB, variant: priceVariantOf(inputSelection) },
-                            screen: lastScreen, firing: { candleSmoothing, rsiSmoothed, stochFit },
-                            firingFilter: firingFilter === "all" ? "recent" : firingFilter, firingBars,
-                            // Optional signal metric (absent = price): HA-RSI on the metric.
-                            ...(runMetric ? { metric: runMetric } : {}),
-                          },
-                          summary: `Every night: check ${tickerList.length} name${tickerList.length === 1 ? "" : "s"} for ${lastScreen.label} firing ${firingFilter === "today" ? "on the latest bar" : `within ${firingBars} bars`}.`,
+                          spec: harsiScreenSpec({
+                            tickerList, combinedBasket, range: alertRange(dateRange, datePreset, createDateRangeFromPreset as any),
+                            state: { runMode, frequency: frequency as string, resampleMode, dateRange, pairTickerA, pairTickerB },
+                            variant: priceVariantOf(inputSelection), screen: lastScreen, firing: { candleSmoothing, rsiSmoothed, stochFit },
+                            firingFilter, firingBars, metric: runMetric,
+                          }),
+                          summary: firingScreenSummary(tickerList.length, lastScreen.label, firingFilter, firingBars),
                         };
                       }}
                       testIdPrefix="harsi-screen-alert"

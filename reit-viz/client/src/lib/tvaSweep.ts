@@ -2,6 +2,7 @@
 // can run in a Web Worker (workers/tvaSweep.worker.ts) with the same function
 // doubling as the main-thread fallback. Pure compute.
 import { tvaCompute } from "@/lib/engine/charts";
+import { TVA_SIGNAL_TYPES, tvaCfgLabel } from "@/lib/tvaDefaults";
 import { computeForwardProfile, summarizeSignals, computeCompositeScore } from "@/lib/forwardReturns";
 import type { ForwardReturnProfile, SignalSummary, CompositeScore } from "@/lib/forwardReturns";
 import { getDailyIndexFromWeekly } from "@/lib/getDailyIndexFromWeekly";
@@ -11,23 +12,8 @@ const computeTva = tvaCompute as any;
 
 // ── Constants ──────────────────────────────────────────────────────────────────
 
-export const SIGNAL_TYPES = [
-  {
-    key: "regime",
-    label: "Regime Flip",
-    description: "os crosses 0 (WMA-SMA trend oscillator)",
-  },
-  {
-    key: "threshold_cross",
-    label: "Threshold Cross",
-    description: "bull/bear pressure crosses k × |envelope|",
-  },
-  {
-    key: "divergence",
-    label: "Bull / Bear Divergence",
-    description: "bullPressure crosses bearPressure",
-  },
-];
+// The signal types and a configuration's name: lib/tvaDefaults (moved there as they stood, 2026-12-26).
+export const SIGNAL_TYPES = TVA_SIGNAL_TYPES;
 
 export const LENGTH_OPTIONS = [10, 15, 20, 30, 50];
 export const SMO_OPTIONS = [3, 5, 10];
@@ -241,9 +227,7 @@ export async function runTvaSweep(pl: TvaSweepPayload): Promise<TvaSweepResult |
               }
               if (dirResults.length === 0) continue;
               const best = dirResults.reduce((a, b) => a.composite.score >= b.composite.score ? a : b);
-              const label = sigType === "threshold_cross"
-                ? `${SIGNAL_TYPES.find(s => s.key === sigType)!.label} · L=${len} smo=${smoV} m=${multV} k=${thresh}`
-                : `${SIGNAL_TYPES.find(s => s.key === sigType)!.label} · L=${len} smo=${smoV} m=${multV}`;
+              const label = tvaCfgLabel(params);
               configs.push({ ...params, configLabel: label, directions: dirResults, bestDirection: best.direction, bestScore: best.composite.score });
             }
           }

@@ -164,7 +164,7 @@ component (`buildBacktestResult`), so each moves first. For a condition the aler
 screen (`server/alerts/adapters.ts`, 43 kinds); what is missing is the page's spec builder as a pure module
 (the same one A3 needs). Under way (2026-12-26): `research_screen` (`server/mcp/researchScreen.ts`) takes a page,
 the names and one configuration, builds the spec the page's "Alert me" saves and tries the page's nightly kind. A
-page joins with one entry in `SCREENS`. Done: RSI Regime, Oscillators, Slow Stochastic.
+page joins with one entry in `SCREENS`. Done: RSI Regime, Oscillators, Slow Stochastic, ROC, TVA, HARSI.
 
 **B5. Widen each run**: pairs and ratios, a combined basket, a metric as the input series, the projected
 frequencies (W/D, M/D) and hourly bars, MA Cross's other signals (slope, combo, triple, indicator). Settings of
@@ -402,7 +402,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 237: 103 covered, 64 partly, 56 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 237: 106 covered, 61 partly, 56 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
 | Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
 | Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
@@ -626,17 +626,17 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Its nightly screen (`slow-stoch-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 | **HARSI** `/harsi-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ☐ B3 |
-|  | Screen | ◐ `run_screen`; the rest: B4 |
+|  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`harsi-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 |  | Its nightly screen (`harsi-deciles`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 |  | The pullback setup on a name or a pair | ✅ `harsi_setup` |
 | **TVA** `/tva-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ☐ B3 |
-|  | Screen | ◐ `run_screen`; the rest: B4 |
+|  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`tva-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 | **ROC** `/roc-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ☐ B3 |
-|  | Screen | ◐ `run_screen`; the rest: B4 |
+|  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`roc-signal`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 | **Reversion Scanner** `/scanner` | Evaluate | ☐ B3 |
 |  | Screen | ◐ `run_screen`; the rest: B4 |
