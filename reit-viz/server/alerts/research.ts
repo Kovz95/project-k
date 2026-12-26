@@ -388,6 +388,47 @@ const momentum: ResearchRun = async (spec) => {
 // spec: lib/savedChart SavedChartSpec.
 const chartState: ResearchRun = async (spec) => (await import("@/lib/savedChart")).buildSavedChart(spec);
 
+// ── Combo optimizer (/combo-optimizer), Optimize: lib/comboEngine runComboItem + lib/comboSweep runComboSweep, the
+// page's own per-name run and sweep. spec: { list: metas, settings: ComboOptimizeSettings without dateRange,
+// inputSelection, the triggers, the filters and the weights, rankBy, datePreset, top }.
+// A combination is one trigger alone or with one or two filters, read at one horizon against its trigger alone.
+const combo: ResearchRun = async (spec) => {
+  const [eng, sw, ds, fr, input] = await Promise.all([
+    import("@/lib/comboEngine"), import("@/lib/comboSweep"), import("@/lib/dataService"), import("@/lib/forwardReturns"), import("@/lib/optimizerInputSeries"),
+  ]);
+  const globalDates = await ds.getDates();
+  const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
+  const settings = {
+    ...spec.settings, dateRange: fr.createDateRangeFromPreset(spec.datePreset), inputSelection: input.defaultInputSelection,
+    allTriggers: sw.buildTriggers(), allFilters: sw.buildFilters(), scoreWeights: eng.comboScoreWeights(spec.rankBy),
+    // The sweep keeps its best `topN`, cut after it has ordered them: a longer list starts with the shorter one.
+    topN: Math.max(Number(spec.settings.topN) || 0, top),
+  };
+  const horizon = settings.horizon as string;
+  const rows = await boundedMap(spec.list as any[], async (meta) => {
+    // The sweep answers nothing when no combination has enough signals; the page skips the name without saying
+    // which of its reasons it was, so the sweep is watched here.
+    let swept = false, found = false;
+    let slot: Awaited<ReturnType<typeof eng.runComboItem>> = null;
+    // As the page's own catch: a name whose load fails is skipped.
+    try {
+      slot = await eng.runComboItem(meta, settings, { globalDates, combinedBasket: null, sweep: async (p) => { swept = true; const r = await sw.runComboSweep(p); found = !!r; return r; } });
+    } catch { slot = null; }
+    if (!slot) return { ticker: meta.ticker, none: true, ...(swept && !found ? { why: `no trigger, alone or filtered, had ${settings.minSignals} signals with an outcome at ${horizon}` } : {}) };
+    return {
+      ticker: slot.ticker, horizon, triggerSignals: slot.triggerCount, kept: slot.topCombos.length,
+      bars: slot.priceContext?.prices?.length ?? null, from: slot.priceContext?.dates?.[0] ?? null, to: slot.priceContext?.dates?.at?.(-1) ?? null,
+      combos: slot.topCombos.slice(0, top).map((c) => ({
+        trigger: c.triggerLabel, kind: c.triggerKind, direction: c.direction, filters: c.filterLabels,
+        signals: c.summary?.count ?? 0, baselineHitRate: six(c.baselineHitRate), baselineSignals: c.baselineCount,
+        profitFactor: six(c.summary?.profitFactor?.[horizon]),
+        summary: { count: c.summary?.count ?? 0, ...Object.fromEntries(SIDE_STATS.map((k) => [k, Object.fromEntries(Object.entries(c.summary?.[k] ?? {}).map(([h, v]) => [h, six(v)]))])) },
+      })),
+    };
+  }, { concurrency: SWEEP_LANES });
+  return { rows, asked: (spec.list as any[]).length };
+};
+
 export const RESEARCH: Record<string, ResearchRun> = {
   "research-ma-cross": maCross,
   "research-rsi-regime": rsiRegime,
@@ -399,5 +440,6 @@ export const RESEARCH: Record<string, ResearchRun> = {
   "research-harsi": harsi,
   "research-zscore": zscore,
   "research-momentum": momentum,
+  "research-combo": combo,
   "research-chart-state": chartState,
 };

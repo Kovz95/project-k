@@ -116,7 +116,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `macro_regimes` | `/api/performance/regimes` | names' returns in each state of a macro regime (a page preset, or a driver read by direction, level or percentile), today's state, luck, what followed a state's start |
 | `run_screen` | `/api/alerts`, `POST /api/alerts/:id/try`, `POST /api/alerts/try`, `GET /api/alerts/try/:key` | one screen run now by its page's code, everything that passes; saves and posts nothing |
 | `research_pages` | none: `shared/mcpCoverage.json` and `server/mcp/researchTools.ts` | the Research hub's pages, the verbs each has and the tool that runs each; with a page, what its Optimize sweeps and its own settings with their defaults |
-| `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`, `research-harsi`, `research-zscore`, `research-momentum`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI, Z-Score, Momentum): each name's best configurations, what followed their signals (Dual MA: a trade backtest), and where the name stands today |
+| `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`, `research-harsi`, `research-zscore`, `research-momentum`, `research-combo`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI, Z-Score, Momentum, Combo): each name's best configurations, what followed their signals (Dual MA: a trade backtest), and where the name stands today |
 | `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs, Similar Setups, the Setups Screener, Sigma Snapshot, Price action, Rank Matrix and its Pairs tab): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
 | `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`, `-rank-matrix-pairs`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
@@ -320,6 +320,26 @@ With `viz:write`:
     run read every bar there was until a preset was pressed, and a nightly screen saved then was saved as a custom
     range. Each opens on its lit preset's range now. `research-run` reads every page that has a date preset and
     fails on one whose opening range isn't that preset's.
+- **Combo** (2026-12-26) is the eleventh page. Its per-name run was inline in the page: it is `runComboItem` in
+  `client/src/lib/comboEngine.ts` (only its exits changed), with the page's settings in `comboDefaults.ts` and its
+  ordering weights as `comboScoreWeights`. Old block against new on 304 runs (five frequencies, the close, another
+  price series and a metric as input, the three directions, 0 to 2 filters, the four horizons and the four ways of
+  ordering, names inside and outside the workbook, pairs): the same answer each time.
+  - A combination is a trigger alone or with one or two filters, judged at one `horizon` against its trigger alone.
+    The row is not a configuration with sides: each combination has its signals, the share that reached the target,
+    its trigger's own share and signals, the lift in points, and the profit factor (the page's 99, "no losing
+    signal"). No score and no "now": the page has neither.
+  - `direction`, `max_filters`, `horizon`, `min_signals`, `min_lift_pct`, `min_hold_bars`, `rank_by`. The sweep keeps
+    the page's ten, or as many as `top` asks: it cuts after ordering, so a longer list starts with the shorter.
+  - The page's "composite" order is `hitRate`'s: a combination has no blended score, so what is left of the blend
+    is the mean share that reached the target. `research-run` holds the two to the same order.
+  - A name with no combination that has `min_signals` signals is skipped by the page without a reason; the run
+    watches the sweep and says so (`skipped`), apart from a name with too little history. On weekly bars ten years
+    seldom give a trigger 15 events.
+  - `research-run` counts each combination's signals again from the bars (the trigger's events that pass every
+    filter and have an outcome at the horizon) and checks that every filter the sweep builds is run.
+  - `research_pages`' `not_offered` is a page's own where the usual list is wrong for it (`notOffered`): Combo's W/D
+    and M/D, and the Z-Score page, whose input is its metric.
 - **HARSI, Z-Score and Momentum** (2026-12-25) are the eighth, ninth and tenth pages. Each kept part of its run
   outside a shared module, so each moved first, as it stood, and was run against what it replaced.
   - **HARSI**: the sweep's kernel was written inside the page's worker file. It is `runHarsiSweep` in

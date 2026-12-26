@@ -7,13 +7,17 @@ import { defaultInputSelection, type InputSelection } from "@/lib/optimizerInput
 import { clipArraysByDateRange as clipArraysByDateRangeFn } from "@/lib/clipArraysByDateRange";
 import { weeklyDownsample as weeklyDownsampleFn, weeklyDownsamplePrices as weeklyDownsamplePricesFn, expandWeeklyToDaily as expandWeeklyToDailyRaw } from "@/lib/weeklyDownsample";
 import { fetchWorkbookSeriesForTicker as fetchWorkbookSeriesForTickerFn } from "@/lib/fetchWorkbookSeriesForTicker";
-import { buildTriggers, buildFilters, computeIndicators, detectTriggerSignals, evalFilterCondition, type IndicatorCache, type TriggerDef, type FilterDef } from "@/lib/comboSweep";
+import { buildTriggers, buildFilters, computeIndicators, detectTriggerSignals, evalFilterCondition, type IndicatorCache, type TriggerDef, type FilterDef, type ComboEntry, type ComboSweepPayload, type ComboSweepResult } from "@/lib/comboSweep";
+import { getBasketOhlc as getBasketOhlcFn } from "@/lib/basketOhlc";
+import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { isMetricInput, loadSignalSeries } from "@/lib/signalSeries";
+import { getScoreWeights } from "@/lib/forwardReturns";
 
 const weeklyDownsample = weeklyDownsampleFn as any;
 const expandWeeklyToDailyFn = expandWeeklyToDailyRaw as any;
 const fetchWorkbookSeriesForTickerX = fetchWorkbookSeriesForTickerFn as any;
 const clipArraysByDateRange = clipArraysByDateRangeFn as any;
+const getBasketOhlc = getBasketOhlcFn as any;
 let triggers: TriggerDef[] | null = null, filters: FilterDef[] | null = null;
 const TRIGGERS = () => (triggers ??= buildTriggers());
 const FILTERS = () => (filters ??= buildFilters());
@@ -142,4 +146,183 @@ export async function evalComboScreenTicker(t: string, globalDates: string[], cf
   const activeFilters = allFilters.filter(f => cfg.filterKeys.includes(f.label));
   const filtered = signalIndices.filter(si => activeFilters.every(filt => evalFilterCondition(filt, si, prices, indCache) === true));
   return { prices: traded ?? prices, dates, signalIndices: filtered };
+}
+
+/** How the page orders combinations for a "Rank by" (it was the page's own line): Combo filters by its own Min
+ *  signals control, so no extra Rank by sample rule here. */
+export const comboScoreWeights = (rankBy: string) => ({ ...getScoreWeights(rankBy), minSignals: 0 });
+
+/** The page state the Optimize run reads (pages/ComboOptimizer.tsx handleRun's `runSettings`). */
+export interface ComboOptimizeSettings {
+  runMode: string; pairTickerA: string; pairTickerB: string; dateRange: any; inputSelection: any; frequency: string; resampleMode: string;
+  direction: string; allTriggers: TriggerDef[]; allFilters: FilterDef[];
+  minSignals: number; maxFilters: number; minLift: number; topN: number; horizon: string; targetReturn: number; minHold: number; scoreWeights: any;
+}
+
+/** A run's price context (the hit-conditions panel reads it). */
+export interface ComboPriceContext {
+  prices: number[]; highs: number[]; lows: number[]; volumes: number[] | null; dates: string[]; globalIndices: number[];
+  benchmarkPrices: null; mode: "pair" | "single"; pairLegA?: string; pairLegB?: string;
+}
+
+/** One name's optimizer row, or null where the page skips it (under a year of bars, no prices, no combination with
+ *  enough signals). Moved out of pages/ComboOptimizer.tsx handleRun's runItem as it stood: only its exits changed
+ *  (the page's `return;` is `return null`, its `slots[idx] = …` is `return …`, and the sweep is handed in). */
+export async function runComboItem(
+  tickerEntry: { ticker: string; name?: string; pairA?: any; pairB?: any },
+  st: ComboOptimizeSettings,
+  ctx: { globalDates: string[]; combinedBasket: any; sweep: (payload: ComboSweepPayload) => Promise<ComboSweepResult | null | undefined> },
+): Promise<{ ticker: string; name?: string; topCombos: ComboEntry[]; bestHitRate: number; triggerCount: number; priceContext: ComboPriceContext } | null> {
+  const { runMode, pairTickerA, pairTickerB, dateRange, inputSelection, frequency, resampleMode, direction, allTriggers, allFilters,
+    minSignals, maxFilters, minLift, topN, horizon, targetReturn, minHold, scoreWeights } = st;
+  const { globalDates, combinedBasket } = ctx;
+    // Resolve prices, highs, lows, dates, globalIndices
+    let prices: number[], highs: number[], lows: number[], dates: string[];
+    let rawPrices: number[] | null = null;
+    let volumes: number[] | null = null;
+    /** Metric runs (P9): the traded price on the daily / resampled bars. */
+    let outcomeRaw: number[] | null = null;
+    let outcomePrices: number[] | null = null;
+    let globalIndices: number[];
+    let resampledResult: any = null;
+
+    const pairA = runMode === "pairCombo" ? tickerEntry.pairA : pairTickerA;
+    const pairB = runMode === "pairCombo" ? tickerEntry.pairB : pairTickerB;
+
+    if (runMode === "pair" || runMode === "pairCombo") {
+      const pairData = await getYahooPairsRatio(pairA, pairB, globalDates);
+      if (!pairData || pairData.indices.length < 252) return null;
+      const pairDates = pairData.indices.map((i: number) => globalDates[i] || "");
+      const pairIndices = pairData.indices.slice();
+      const clipped = clipArraysByDateRange(pairDates, dateRange, pairData.prices, pairIndices);
+      const clippedPrices = clipped.arrays[0];
+      const clippedIndices = clipped.arrays[1];
+      if (clippedPrices.length < 252) return null;
+      prices = clippedPrices;
+      highs = prices.slice();
+      lows  = prices.slice();
+      dates = clipped.dates;
+      globalIndices = clippedIndices;
+    } else if (combinedBasket && runMode === "basket") {
+      const basketData = await getBasketOhlc(combinedBasket, dateRange);
+      if (!basketData || basketData.closes.length < 252) return null;
+      rawPrices = basketData.closes;
+      volumes   = basketData.volumes;
+      const dateIndexMap = new Map<string, number>();
+      for (let i = 0; i < globalDates.length; i++) dateIndexMap.set(globalDates[i], i);
+
+      if ((frequency as string).endsWith("_on_daily")) {
+        prices = rawPrices ?? [];
+        highs  = basketData.highs;
+        lows   = basketData.lows;
+        dates  = basketData.priceDates;
+        globalIndices = dates.map((d: string) => dateIndexMap.get(d) ?? -1);
+        if (prices.length < 252) return null;
+      } else {
+        const resampled = weeklyDownsample({ dates: basketData.priceDates, closes: rawPrices, adjCloses: rawPrices, highs: basketData.highs, lows: basketData.lows }, resampleMode);
+        resampledResult = resampled;
+        if ((resampleMode === "weekly" || resampleMode === "monthly") && volumes) {
+          const weeklyVols = new Array(resampled.dailyIndexMap.length);
+          let prevIdx = -1;
+          for (let k = 0; k < resampled.dailyIndexMap.length; k++) {
+            const di = resampled.dailyIndexMap[k];
+            let sum = 0;
+            for (let j = prevIdx + 1; j <= di; j++) sum += volumes[j] || 0;
+            weeklyVols[k] = sum;
+            prevIdx = di;
+          }
+          volumes = weeklyVols;
+        }
+        prices = resampled.adjCloses;
+        highs  = resampled.highs;
+        lows   = resampled.lows;
+        dates  = resampled.dates;
+        globalIndices = dates.map((d: string) => dateIndexMap.get(d) ?? -1);
+        const minLen = resampleMode === "weekly" ? 52 : resampleMode === "monthly" ? 24 : 252;
+        if (prices.length < minLen) return null;
+      }
+    } else {
+      const ohlcv = await loadComboInput(tickerEntry.ticker, globalDates, inputSelection as any);
+      if (!ohlcv || ohlcv.closes.length < 252) return null;
+      const clipped = clipArraysByDateRange(ohlcv.priceDates, dateRange, ohlcv.closes, ohlcv.highs, ohlcv.lows, ohlcv.volumes, ...(ohlcv.price ? [ohlcv.price] : []));
+      rawPrices = clipped.arrays[0];
+      const clippedHighs = clipped.arrays[1];
+      const clippedLows  = clipped.arrays[2];
+      volumes   = clipped.arrays[3];
+      const clippedDates = clipped.dates;
+      // Metric run (P9): legs read the metric; outcomes and the hit-conditions context read price.
+      if (ohlcv.price) outcomeRaw = clipped.arrays[4];
+      if ((rawPrices ?? []).length < 252) return null;
+
+      const dateIndexMap = new Map<string, number>();
+      for (let i = 0; i < globalDates.length; i++) dateIndexMap.set(globalDates[i], i);
+
+      if ((frequency as string).endsWith("_on_daily")) {
+        prices = rawPrices ?? [];
+        highs  = clippedHighs;
+        lows   = clippedLows;
+        dates  = clippedDates;
+        globalIndices = dates.map((d: string) => dateIndexMap.get(d) ?? -1);
+        if (prices.length < 252) return null;
+      } else {
+        const resampled = weeklyDownsample({ dates: clippedDates, closes: rawPrices, adjCloses: rawPrices, highs: clippedHighs, lows: clippedLows }, resampleMode);
+        resampledResult = resampled;
+        if ((resampleMode === "weekly" || resampleMode === "monthly") && volumes) {
+          const weeklyVols = new Array(resampled.dailyIndexMap.length);
+          let prevIdx = -1;
+          for (let k = 0; k < resampled.dailyIndexMap.length; k++) {
+            const di = resampled.dailyIndexMap[k];
+            let sum = 0;
+            for (let j = prevIdx + 1; j <= di; j++) sum += volumes[j] || 0;
+            weeklyVols[k] = sum;
+            prevIdx = di;
+          }
+          volumes = weeklyVols;
+        }
+        prices = resampled.adjCloses;
+        highs  = resampled.highs;
+        lows   = resampled.lows;
+        if (outcomeRaw) outcomePrices = weeklyDownsample({ dates: clippedDates, closes: outcomeRaw, adjCloses: outcomeRaw, highs: outcomeRaw, lows: outcomeRaw }, resampleMode).adjCloses;
+        dates  = resampled.dates;
+        const dateMap2 = new Map<string, number>();
+        for (let i = 0; i < globalDates.length; i++) dateMap2.set(globalDates[i], i);
+        globalIndices = dates.map((d: string) => dateMap2.get(d) ?? -1);
+        const minLen = resampleMode === "weekly" ? 52 : resampleMode === "monthly" ? 24 : 252;
+        if (prices.length < minLen) return null;
+      }
+    }
+
+    const payload: ComboSweepPayload = {
+      frequency: frequency as string, resampleMode, rawPrices, prices, dates,
+      resampledResult, direction, allTriggers, allFilters,
+      minSignals, maxFilters, minLift, topN, horizon, targetReturn, minHold, scoreWeights,
+      ...(outcomeRaw ? { outcomeRaw, outcomePrices: outcomePrices ?? outcomeRaw } : {}),
+    };
+    const sweep = await ctx.sweep(payload);
+    if (!sweep) return null;
+    const { topCombos, bestHitRate, totalTriggerCount } = sweep;
+
+    // A metric run's context is the traded price (close-only), on the same bars.
+    const ctxPrices = outcomeRaw ? (outcomePrices ?? outcomeRaw) : null;
+    const priceContext: ComboPriceContext = {
+      prices: ctxPrices ?? prices,
+      highs: ctxPrices ? ctxPrices.slice() : highs,
+      lows: ctxPrices ? ctxPrices.slice() : lows,
+      volumes,
+      dates,
+      globalIndices,
+      benchmarkPrices: null,
+      mode: runMode === "pair" || runMode === "pairCombo" ? "pair" : "single",
+      pairLegA: runMode === "pair" || runMode === "pairCombo" ? pairA : undefined,
+      pairLegB: runMode === "pair" || runMode === "pairCombo" ? pairB : undefined,
+    };
+
+    return {
+      ticker: tickerEntry.ticker,
+      name: tickerEntry.name,
+      topCombos,
+      bestHitRate,
+      triggerCount: totalTriggerCount,
+      priceContext,
+    };
 }

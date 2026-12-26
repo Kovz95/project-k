@@ -11,7 +11,7 @@ import React, { useState, useRef, useMemo, useCallback, useEffect } from "react"
 import { usePersistedState } from "@/lib/persistedState";
 import { useRunResultsState, slimOptimizerRows } from "@/lib/runResultsState";
 import { useBaskets } from "@/lib/useBaskets";
-import { getScoreWeights, createDateRangeFromPreset, pct, hitRateColor, pctSigned,
+import { createDateRangeFromPreset, pct, hitRateColor, pctSigned,
   profitFactorColor, RANK_BY_OPTIONS, DATE_PRESETS, summarizeSignals, pickBestByRankMode } from "@/lib/forwardReturns";
 import { computeROC as rocComputeROC } from "@/lib/rocSignalDetect";
 import { clipArraysByDateRange as clipArraysByDateRangeFn } from "@/lib/clipArraysByDateRange";
@@ -71,11 +71,11 @@ import {
   type FilterDef,
   type IndicatorCache,
   type ComboEntry,
-  type ComboSweepPayload,
   type ComboSweepResult,
 } from "@/lib/comboSweep";
 import { createSweepPool } from "@/lib/sweepPool";
-import { evalComboScreenTicker, buildEvalIndicatorCache, loadTickerData, loadComboInput, firingPass, type FiringMode, type ScreenCfg, type ComboScreenSettings } from "@/lib/comboEngine";
+import { evalComboScreenTicker, buildEvalIndicatorCache, loadTickerData, loadComboInput, firingPass, runComboItem, comboScoreWeights, type FiringMode, type ScreenCfg, type ComboScreenSettings, type ComboOptimizeSettings } from "@/lib/comboEngine";
+import { COMBO_DEFAULTS, COMBO_DIRECTIONS, COMBO_HORIZONS, COMBO_MAX_FILTERS, comboResample } from "@/lib/comboDefaults";
 import { inputMetricOf, signalNote, primeSignalMetric } from "@/lib/signalSeries";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { alertRange, alertPresetKey } from "@/lib/alerts";
@@ -183,8 +183,6 @@ const SCREEN_FILTER_COLUMNS: FilterColumn<ScreenRow>[] = [
   { key: "avg", type: "num", label: optFilterLabel("avg"), get: (r) => (r.avg == null || !Number.isFinite(r.avg) ? null : r.avg) }, // kernel avg is already percent
 ];
 
-/** The preset the page opens on: its button is lit, and the range read is that preset's. */
-const OPEN_PRESET = "10y";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -241,21 +239,21 @@ export default function ComboOptimizer() {
   const [basketSourceId, setBasketSourceId] = useState("");
   const [basketMode, setBasketMode] = useState<"stocks" | "combined">("stocks");
   const { baskets } = useBaskets();
-  const [horizon, setHorizon] = useState<"1M" | "2M" | "3M" | "6M">("3M");
-  const [rankBy, setRankBy] = useState("composite");
+  const [horizon, setHorizon] = useState<"1M" | "2M" | "3M" | "6M">(COMBO_DEFAULTS.horizon);
+  const [rankBy, setRankBy] = useState(COMBO_DEFAULTS.rankBy);
   // Combo filters by its own Min signals control, so no extra Rank by sample rule here.
-  const scoreWeights = useMemo(() => ({ ...getScoreWeights(rankBy), minSignals: 0 }), [rankBy]);
-  const [direction, setDirection] = useState<"both" | "buy" | "sell">("both");
-  const [maxFilters, setMaxFilters] = useState(2);
-  const [targetReturn, setTargetReturn] = useState(0.05);
-  const [minSignals, setMinSignals] = useState(15);
-  const [minLift, setMinLift] = useState(0);
-  const [minHold, setMinHold] = useState(1);
-  const [topN, setTopN] = useState(10);
-  const [datePreset, setDatePreset] = useState(OPEN_PRESET);
+  const scoreWeights = useMemo(() => comboScoreWeights(rankBy), [rankBy]);
+  const [direction, setDirection] = useState<"both" | "buy" | "sell">(COMBO_DEFAULTS.direction);
+  const [maxFilters, setMaxFilters] = useState(COMBO_DEFAULTS.maxFilters);
+  const [targetReturn, setTargetReturn] = useState(COMBO_DEFAULTS.targetReturn);
+  const [minSignals, setMinSignals] = useState(COMBO_DEFAULTS.minSignals);
+  const [minLift, setMinLift] = useState(COMBO_DEFAULTS.minLift);
+  const [minHold, setMinHold] = useState(COMBO_DEFAULTS.minHold);
+  const [topN, setTopN] = useState(COMBO_DEFAULTS.topN);
+  const [datePreset, setDatePreset] = useState(COMBO_DEFAULTS.datePreset);
   // The range of the preset the buttons show as picked. Until 2026-12-25 the page opened with 10Y lit and a range
   // from 2000 to today (createDateRange's own default), so a first run read every bar there was until a preset was pressed.
-  const [dateRange, setDateRange] = useState<DateRange>(() => createDateRangeFromPreset(OPEN_PRESET) as any);
+  const [dateRange, setDateRange] = useState<DateRange>(() => createDateRangeFromPreset(COMBO_DEFAULTS.datePreset) as any);
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState({ current: 0, total: 0 });
   const { results, setResults, persistResults, persistedSnapshot } = useRunResultsState<ComboResult>("combo:results", (r) => slimOptimizerRows(r as any[], { maxConfigs: 24 }) as ComboResult[]);
@@ -286,7 +284,7 @@ export default function ComboOptimizer() {
   const initRef = useRef(false);
 
   // Pair modes run on daily bars (the grid forces it); a hidden leftover W used to reach Evaluate.
-  const { frequency, setFrequency, frequencyUI } = useFrequency("combo", "daily", running,
+  const { frequency, setFrequency, frequencyUI } = useFrequency("combo", COMBO_DEFAULTS.frequency, running,
     runMode === "pair" || runMode === "pairCombo" ? ["daily"] : undefined);
 
   // Column filters — results grid (judged on each ticker's best combo; expanded
@@ -294,7 +292,7 @@ export default function ComboOptimizer() {
   const comboColumns = useMemo(() => comboFilterColumns(horizon), [horizon]);
   const cfResults = useColumnFilters(comboColumns, { persistKey: "combo-opt-results" });
   const cfScreen = useColumnFilters(SCREEN_FILTER_COLUMNS, { persistKey: "combo-opt-screen" });
-  const resampleMode = frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
+  const resampleMode = comboResample(frequency);
 
   // captureInputs: snapshot of persistent/UI state (excludes ephemeral per-run state)
   const captureInputs = useCallback(() => {
@@ -368,8 +366,8 @@ export default function ComboOptimizer() {
     if (Array.isArray(state.basketTickers)) setBasketTickers(state.basketTickers.filter((t: any) => typeof t === "string"));
     if (typeof state.basketSourceId === "string") setBasketSourceId(state.basketSourceId);
     if (state.basketMode === "stocks" || state.basketMode === "combined") setBasketMode(state.basketMode);
-    if (["1M", "2M", "3M", "6M"].includes(state.horizon)) setHorizon(state.horizon);
-    if (["both", "buy", "sell"].includes(state.direction)) setDirection(state.direction);
+    if ((COMBO_HORIZONS as readonly string[]).includes(state.horizon)) setHorizon(state.horizon);
+    if ((COMBO_DIRECTIONS as readonly string[]).includes(state.direction)) setDirection(state.direction);
     if (typeof state.maxFilters === "number") setMaxFilters(state.maxFilters);
     if (typeof state.targetReturn === "number") setTargetReturn(state.targetReturn);
     if (typeof state.minSignals === "number") setMinSignals(state.minSignals);
@@ -503,162 +501,18 @@ export default function ComboOptimizer() {
     let completed = 0;
     const flush = () => { if (runToken === runTokenRef.current) setResults(slots.filter((r): r is ComboResult => r != null)); };
 
+    // The page's state the run reads (lib/comboEngine ComboOptimizeSettings); each name's run is runComboItem.
+    const runSettings: ComboOptimizeSettings = {
+      runMode, pairTickerA, pairTickerB, dateRange, inputSelection, frequency: frequency as string, resampleMode,
+      direction, allTriggers, allFilters, minSignals, maxFilters, minLift, topN, horizon, targetReturn, minHold, scoreWeights,
+    };
     const runItem = async (idx: number) => {
-      const tickerEntry = tickerList[idx];
-
       try {
-        // Resolve prices, highs, lows, dates, globalIndices
-        let prices: number[], highs: number[], lows: number[], dates: string[];
-        let rawPrices: number[] | null = null;
-        let volumes: number[] | null = null;
-        /** Metric runs (P9): the traded price on the daily / resampled bars. */
-        let outcomeRaw: number[] | null = null;
-        let outcomePrices: number[] | null = null;
-        let globalIndices: number[];
-        let resampledResult: any = null;
-
-        const pairA = runMode === "pairCombo" ? tickerEntry.pairA : pairTickerA;
-        const pairB = runMode === "pairCombo" ? tickerEntry.pairB : pairTickerB;
-
-        if (runMode === "pair" || runMode === "pairCombo") {
-          const pairData = await getYahooPairsRatio(pairA, pairB, globalDates);
-          if (!pairData || pairData.indices.length < 252) return;
-          const pairDates = pairData.indices.map((i: number) => globalDates[i] || "");
-          const pairIndices = pairData.indices.slice();
-          const clipped = clipArraysByDateRange(pairDates, dateRange, pairData.prices, pairIndices);
-          const clippedPrices = clipped.arrays[0];
-          const clippedIndices = clipped.arrays[1];
-          if (clippedPrices.length < 252) return;
-          prices = clippedPrices;
-          highs = prices.slice();
-          lows  = prices.slice();
-          dates = clipped.dates;
-          globalIndices = clippedIndices;
-        } else if (combinedBasket && runMode === "basket") {
-          const basketData = await getBasketOhlc(combinedBasket, dateRange);
-          if (!basketData || basketData.closes.length < 252) return;
-          rawPrices = basketData.closes;
-          volumes   = basketData.volumes;
-          const dateIndexMap = new Map<string, number>();
-          for (let i = 0; i < globalDates.length; i++) dateIndexMap.set(globalDates[i], i);
-
-          if ((frequency as string).endsWith("_on_daily")) {
-            prices = rawPrices ?? [];
-            highs  = basketData.highs;
-            lows   = basketData.lows;
-            dates  = basketData.priceDates;
-            globalIndices = dates.map((d: string) => dateIndexMap.get(d) ?? -1);
-            if (prices.length < 252) return;
-          } else {
-            const resampled = weeklyDownsample({ dates: basketData.priceDates, closes: rawPrices, adjCloses: rawPrices, highs: basketData.highs, lows: basketData.lows }, resampleMode);
-            resampledResult = resampled;
-            if ((resampleMode === "weekly" || resampleMode === "monthly") && volumes) {
-              const weeklyVols = new Array(resampled.dailyIndexMap.length);
-              let prevIdx = -1;
-              for (let k = 0; k < resampled.dailyIndexMap.length; k++) {
-                const di = resampled.dailyIndexMap[k];
-                let sum = 0;
-                for (let j = prevIdx + 1; j <= di; j++) sum += volumes[j] || 0;
-                weeklyVols[k] = sum;
-                prevIdx = di;
-              }
-              volumes = weeklyVols;
-            }
-            prices = resampled.adjCloses;
-            highs  = resampled.highs;
-            lows   = resampled.lows;
-            dates  = resampled.dates;
-            globalIndices = dates.map((d: string) => dateIndexMap.get(d) ?? -1);
-            const minLen = resampleMode === "weekly" ? 52 : resampleMode === "monthly" ? 24 : 252;
-            if (prices.length < minLen) return;
-          }
-        } else {
-          const ohlcv = await loadComboInput(tickerEntry.ticker, globalDates, inputSelection as any);
-          if (!ohlcv || ohlcv.closes.length < 252) return;
-          const clipped = clipArraysByDateRange(ohlcv.priceDates, dateRange, ohlcv.closes, ohlcv.highs, ohlcv.lows, ohlcv.volumes, ...(ohlcv.price ? [ohlcv.price] : []));
-          rawPrices = clipped.arrays[0];
-          const clippedHighs = clipped.arrays[1];
-          const clippedLows  = clipped.arrays[2];
-          volumes   = clipped.arrays[3];
-          const clippedDates = clipped.dates;
-          // Metric run (P9): legs read the metric; outcomes and the hit-conditions context read price.
-          if (ohlcv.price) outcomeRaw = clipped.arrays[4];
-          if ((rawPrices ?? []).length < 252) return;
-
-          const dateIndexMap = new Map<string, number>();
-          for (let i = 0; i < globalDates.length; i++) dateIndexMap.set(globalDates[i], i);
-
-          if ((frequency as string).endsWith("_on_daily")) {
-            prices = rawPrices ?? [];
-            highs  = clippedHighs;
-            lows   = clippedLows;
-            dates  = clippedDates;
-            globalIndices = dates.map((d: string) => dateIndexMap.get(d) ?? -1);
-            if (prices.length < 252) return;
-          } else {
-            const resampled = weeklyDownsample({ dates: clippedDates, closes: rawPrices, adjCloses: rawPrices, highs: clippedHighs, lows: clippedLows }, resampleMode);
-            resampledResult = resampled;
-            if ((resampleMode === "weekly" || resampleMode === "monthly") && volumes) {
-              const weeklyVols = new Array(resampled.dailyIndexMap.length);
-              let prevIdx = -1;
-              for (let k = 0; k < resampled.dailyIndexMap.length; k++) {
-                const di = resampled.dailyIndexMap[k];
-                let sum = 0;
-                for (let j = prevIdx + 1; j <= di; j++) sum += volumes[j] || 0;
-                weeklyVols[k] = sum;
-                prevIdx = di;
-              }
-              volumes = weeklyVols;
-            }
-            prices = resampled.adjCloses;
-            highs  = resampled.highs;
-            lows   = resampled.lows;
-            if (outcomeRaw) outcomePrices = weeklyDownsample({ dates: clippedDates, closes: outcomeRaw, adjCloses: outcomeRaw, highs: outcomeRaw, lows: outcomeRaw }, resampleMode).adjCloses;
-            dates  = resampled.dates;
-            const dateMap2 = new Map<string, number>();
-            for (let i = 0; i < globalDates.length; i++) dateMap2.set(globalDates[i], i);
-            globalIndices = dates.map((d: string) => dateMap2.get(d) ?? -1);
-            const minLen = resampleMode === "weekly" ? 52 : resampleMode === "monthly" ? 24 : 252;
-            if (prices.length < minLen) return;
-          }
-        }
-
-        const payload: ComboSweepPayload = {
-          frequency: frequency as string, resampleMode, rawPrices, prices, dates,
-          resampledResult, direction, allTriggers, allFilters,
-          minSignals, maxFilters, minLift, topN, horizon, targetReturn, minHold, scoreWeights,
-          ...(outcomeRaw ? { outcomeRaw, outcomePrices: outcomePrices ?? outcomeRaw } : {}),
-        };
-        const sweep = await sweepPool.run<ComboSweepResult>(
-          { type: "run", payload },
-          () => runComboSweep(payload),
-        );
-        if (!sweep) return;
-        const { topCombos, bestHitRate, totalTriggerCount } = sweep;
-
-        // A metric run's context is the traded price (close-only), on the same bars.
-        const ctxPrices = outcomeRaw ? (outcomePrices ?? outcomeRaw) : null;
-        const priceContext: PriceContext = {
-          prices: ctxPrices ?? prices,
-          highs: ctxPrices ? ctxPrices.slice() : highs,
-          lows: ctxPrices ? ctxPrices.slice() : lows,
-          volumes,
-          dates,
-          globalIndices,
-          benchmarkPrices: null,
-          mode: runMode === "pair" || runMode === "pairCombo" ? "pair" : "single",
-          pairLegA: runMode === "pair" || runMode === "pairCombo" ? pairA : undefined,
-          pairLegB: runMode === "pair" || runMode === "pairCombo" ? pairB : undefined,
-        };
-
-        slots[idx] = {
-          ticker: tickerEntry.ticker,
-          name: tickerEntry.name,
-          topCombos,
-          bestHitRate,
-          triggerCount: totalTriggerCount,
-          priceContext,
-        };
+        const row = await runComboItem(tickerList[idx], runSettings, {
+          globalDates, combinedBasket,
+          sweep: (payload) => sweepPool.run<ComboSweepResult>({ type: "run", payload }, () => runComboSweep(payload)),
+        });
+        if (row) slots[idx] = row;
       } catch { /* skip ticker on error */ } finally {
         completed++;
         setProgress({ current: completed, total: tickerList.length });
@@ -1348,7 +1202,7 @@ export default function ComboOptimizer() {
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Direction</label>
                 <div className="flex gap-px">
-                  {(["both", "buy", "sell"] as const).map(d => (
+                  {COMBO_DIRECTIONS.map(d => (
                     <Hinted key={d} id={`combo-dir-${d}`}><button
                      
                       data-testid={`combo-dir-${d}`}
@@ -1364,7 +1218,7 @@ export default function ComboOptimizer() {
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Horizon</label>
                 <div className="flex gap-px">
-                  {(["1M", "2M", "3M", "6M"] as const).map(h => (
+                  {COMBO_HORIZONS.map(h => (
                     <Hinted key={h} id={`combo-horizon-${h}`}><button
                      
                       className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${horizon === h ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
@@ -1394,7 +1248,7 @@ export default function ComboOptimizer() {
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Max Filters</label>
                 <div className="flex gap-px">
-                  {([0, 1, 2] as const).map(n => (
+                  {COMBO_MAX_FILTERS.map(n => (
                     <Hinted key={n} id={`combo-max-filters-${n}`}><button
                      
                       className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${maxFilters === n ? "bg-primary text-primary-foreground" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
