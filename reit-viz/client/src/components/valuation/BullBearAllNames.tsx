@@ -12,74 +12,20 @@ import { Hinted } from "@/components/Hinted";
 import { ColHead } from "@/components/ColHead";
 import { ScrollTable, STICKY_HEAD, HEAD_CELL, STICKY_COL, STICKY_CORNER } from "@/components/ScrollTable";
 import { ValuationRowMark } from "@/components/ValuationAsOf";
-import { GH } from "@/lib/columns/glossary";
 import { usePersistedSort } from "@/lib/useTableSort";
 import { useDataRev } from "@/lib/dataRefresh";
 import { quantile } from "@/lib/valuationContext";
 import { asOfCsvCols, useValuationAsOf } from "@/lib/valuationAsOf";
 import { downloadCsv } from "@/components/valuation/AttributionLens";
 import { ANCHOR_KEYS, ANCHOR_LABELS, type BBRow, type BBTickerInput } from "@/lib/bullBearMultiple";
-import { HORIZONS, fin, fx, fpct, fusd, move, type BBUiSettings } from "@/components/valuation/bullBearControls";
+import { HORIZONS, fin, fx, fpct, fusd, type BBUiSettings } from "@/components/valuation/bullBearControls";
+// The columns, rows, sort and counts: lib/bullBearTable (the connector's run reads them too).
+import { columns, bbAllRows, bbSortRows, bbCounts, TEXT_KEYS, GROUPS, type AllRow, type Col } from "@/lib/bullBearTable";
 import { runBullBearUniverse } from "@/components/valuation/bullBearUniverse";
 import { ChartBox, FootballField, HistoryChart, RangeBar } from "@/components/valuation/bullBearCharts";
 
 export interface BBUniverseName { ticker: string; name?: string; subindustry?: string; industry?: string; industryGroup?: string; sector?: string }
 
-interface AllRow {
-  t: string; name: string; sub: string; r: BBRow;
-  midPrice: number; yours: number; yoursMove: number;
-}
-
-type Hint = { does: string; read?: string; note?: string };
-/** `group`: the section header the column sits under (its own label is then short). */
-type Group = "mult" | "move" | "price";
-interface Col { k: string; label: string; right?: boolean; group?: Group; get?: (x: AllRow) => number | string | null; hint: Hint }
-
-const RR_HINT: Hint = {
-  does: "Upside to the bull case ÷ |downside to the bear case|, with the downside floored at 2% (called Up ÷ down on the Valuation Screener).",
-  read: "1.5 or more = green, 0.67 or less = red. \"all ↑\" = the bear case is above today's multiple; below 0 = even the bull case is under today's price.",
-  note: "Did not predict 12-month returns (rank corr. −0.04, t −1.3, validated 2026-11-13): use it for framing, not timing.",
-};
-
-const GROUPS: Record<Group, { label: (period: string) => string; hint: Hint }> = {
-  mult: { label: (p) => `Blended P/FFO ${p}`, hint: { does: "The blended bear / mid / bull multiples: the median of the used anchors' bear, mid and bull.", read: "The bear is widened by the Widen bear setting (×1.5 by default)." } },
-  move: { label: () => "Price move to it (%)", hint: { does: "% price move from today's multiple to the blended bear, mid and bull (estimate held flat)." } },
-  price: { label: () => "Implied price ($)", hint: { does: "The blended bear / mid / bull P/FFO × today's consensus estimate (estimate held flat)." } },
-};
-
-function columns(period: string): Col[] {
-  return [
-    { k: "ticker", label: "Ticker", get: (x) => x.t, hint: { does: "Ticker. Click the row to open its charts; Open = the One name view." } },
-    { k: "name", label: "Name", get: (x) => x.name, hint: { does: "Company name." } },
-    { k: "sub", label: "Sub-industry", get: (x) => x.sub || null, hint: { does: "Sub-industry. Hover a cell for the peer count and the peer level actually used." } },
-    { k: "close", label: "Price ($)", right: true, get: (x) => x.r.close, hint: { does: "Last close." } },
-    {
-      k: "est", label: period === "LTM" ? "FFO LTM ($)" : `FFO ${period} est ($)`, right: true, get: (x) => x.r.est,
-      hint: {
-        does: `${period === "LTM" ? "FFO per share over the last twelve months" : `Consensus FFO per share for ${period === "FY1" ? "this" : "next"} fiscal year`}: the denominator of P/FFO ${period}. Price ÷ P/FFO now.`,
-        read: "Held flat: every implied price is a P/FFO × this number, so the bear and bull moves are re-rating only.",
-        note: "Estimates stay at the workbook's date between uploads (the mark next to the ticker shows it). From a company's Q4 report until the next upload, FY1 is the next year's estimate.",
-      },
-    },
-    { k: "m0", label: `P/FFO ${period} now`, right: true, get: (x) => x.r.m0, hint: { does: `Today's P/FFO on the ${period} basis.` } },
-    { k: "pct", label: "Richness (0–100)", right: true, get: (x) => x.r.pct, hint: { ...GH.richness("own history (constant-maturity NTM P/FFO, over the lookback window)"), read: "100 = the most expensive it has been in that history, 0 = the cheapest." } },
-    { k: "range", label: "Range: bear → bull (% move)", hint: { does: "The price move to the blended bear case (red) and bull case (green), on one scale shared by every row. Black tick = mid, amber line = today, dashed blue = your P/FFO.", read: "A long green part and a short red part = more room up than down. ◂ / ▸ = the bar runs past the axis." } },
-    { k: "rr", label: "R/R (up ÷ down)", right: true, get: (x) => x.r.skew, hint: RR_HINT },
-    { k: "bear", label: "Bear", right: true, group: "mult", get: (x) => x.r.bear, hint: { does: "Blended bear P/FFO: the median of the used anchors' bear multiples, widened by the Widen bear setting." } },
-    { k: "mid", label: "Mid", right: true, group: "mult", get: (x) => x.r.mid, hint: { does: "Blended mid P/FFO: the median of the used anchors' mid multiples." } },
-    { k: "bull", label: "Bull", right: true, group: "mult", get: (x) => x.r.bull, hint: { does: "Blended bull P/FFO: the median of the used anchors' bull multiples." } },
-    { k: "down", label: "Bear", right: true, group: "move", get: (x) => x.r.down, hint: { does: "% price move from today's multiple to the blended bear case (usually negative)." } },
-    { k: "toMid", label: "Mid", right: true, group: "move", get: (x) => x.r.toMid, hint: { does: "% price move from today's multiple to the blended mid." } },
-    { k: "up", label: "Bull", right: true, group: "move", get: (x) => x.r.up, hint: { does: "% price move from today's multiple to the blended bull case." } },
-    { k: "bearPrice", label: "Bear", right: true, group: "price", get: (x) => x.r.bearPrice, hint: { does: "Bear P/FFO × today's consensus estimate (estimate held flat)." } },
-    { k: "midPrice", label: "Mid", right: true, group: "price", get: (x) => x.midPrice, hint: { does: "Mid P/FFO × today's consensus estimate (estimate held flat)." } },
-    { k: "bullPrice", label: "Bull", right: true, group: "price", get: (x) => x.r.bullPrice, hint: { does: "Bull P/FFO × today's consensus estimate (estimate held flat)." } },
-    { k: "spread", label: "Anchor spread (%)", right: true, get: (x) => (x.r.nOk > 0 ? x.r.spread * 100 : NaN), hint: { does: "How far apart the used anchors' mid multiples are, as % of today's multiple. Hover a cell for how many of the 4 anchors are in the blend.", read: "Above 25% (amber) = the anchors disagree: read the range with care." } },
-    { k: "yours", label: "Your P/FFO", right: true, get: (x) => x.yours, hint: { does: "Your own P/FFO for this name and basis (set in the One name view), and the price move to it." } },
-  ];
-}
-
-const TEXT_KEYS = new Set(["ticker", "name", "sub"]);
 
 export function BullBearAllNames({ active, subjects, universe, ui, targets, axis, onOpen }: {
   /** Visible: runs only while shown. */
@@ -137,23 +83,8 @@ export function BullBearAllNames({ active, subjects, universe, ui, targets, axis
   // "Your P/FFO" only when you have set one for a name in the table (saves width for the range bar).
   const anyYours = useMemo(() => rows.some((r) => fin(targets[`${r.ticker}|${period}`])), [rows, targets, period]);
   const cols = useMemo(() => columns(period).filter((c) => c.k !== "yours" || anyYours), [period, anyYours]);
-  const all: AllRow[] = useMemo(() => rows.map((r) => {
-    const u = nameOf.get(r.ticker);
-    const y = targets[`${r.ticker}|${period}`];
-    return { t: r.ticker, name: u?.name ?? r.ticker, sub: u?.subindustry ?? "", r, midPrice: fin(r.mid) ? r.mid * r.est : NaN, yours: fin(y) ? y : NaN, yoursMove: fin(y) ? move(r.m0, y) : NaN };
-  }), [rows, nameOf, targets, period]);
-  const sorted = useMemo(() => {
-    const col = cols.find((c) => c.k === sort.key) ?? cols.find((c) => c.k === "rr")!;
-    const get = col.get ?? (() => null);
-    return [...all].sort((a, b) => {
-      const va = get(a), vb = get(b);
-      const na = va === null || va === undefined || (typeof va === "number" && !Number.isFinite(va));
-      const nb = vb === null || vb === undefined || (typeof vb === "number" && !Number.isFinite(vb));
-      if (na || nb) return na === nb ? 0 : na ? 1 : -1; // blanks last either way
-      if (typeof va === "string" || typeof vb === "string") return String(va).localeCompare(String(vb)) * sort.dir;
-      return ((va as number) - (vb as number)) * sort.dir;
-    });
-  }, [all, cols, sort]);
+  const all: AllRow[] = useMemo(() => bbAllRows(rows, nameOf, targets, period), [rows, nameOf, targets, period]);
+  const sorted = useMemo(() => bbSortRows(all, cols, sort), [all, cols, sort]);
   const onSort = (k: string) => setSort((s) => (s.key === k ? { key: k, dir: (s.dir * -1) as 1 | -1 } : { key: k, dir: TEXT_KEYS.has(k) ? 1 : -1 }));
 
   // One % axis for every row's range bar: robust ends (3rd / 97th percentile), rounded to 5%.
@@ -166,10 +97,7 @@ export function BullBearAllNames({ active, subjects, universe, ui, targets, axis
   }, [rows]);
   const pcAx = (v: number) => ((v - axLo) / (axHi - axLo || 1)) * 100;
 
-  const counts = useMemo(() => {
-    const rr = rows.map((r) => r.skew).filter(fin).sort((a, b) => a - b);
-    return { up: rr.filter((v) => v >= 1.5).length, down: rr.filter((v) => v <= 0.67).length, dis: rows.filter((r) => r.disagree).length, med: rr.length ? quantile(rr, 0.5) : NaN };
-  }, [rows]);
+  const counts = useMemo(() => bbCounts(rows), [rows]);
 
   const allOpen = sorted.length > 0 && sorted.every((x) => expanded.has(x.t));
   const toggle = (t: string) => setExpanded((p) => { const n = new Set(p); if (n.has(t)) n.delete(t); else n.add(t); return n; });

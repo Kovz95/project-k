@@ -6,7 +6,8 @@
 import { loadBullBearInputs, loadTenYear, type BBPeriod } from "@/lib/bullBearData";
 import { buildContext, bullBearAt, type BBMeta, type BBRow, type BBTickerInput } from "@/lib/bullBearMultiple";
 import { runBullBearRows, type BBRunPayload } from "@/lib/bullBearRun";
-import { peerPool, settingsFrom, type BBUiSettings } from "@/components/valuation/bullBearControls";
+import { peerPool, settingsFrom } from "@/lib/bullBearUi";
+import type { BBUiSettings } from "@/lib/bullBearDefaults";
 
 /** Rows take < 1 s in the worker; a silent worker past this is stuck (seen on the Vite dev
  *  server: module fetches queued behind the peer loads) and the main-thread fallback runs. */

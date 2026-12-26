@@ -21,12 +21,9 @@ import { ntmEstimate, type BBTickerInput, type RateSeries } from "./bullBearMult
 import { onDataCleared } from "@/lib/dataCaches";
 import { sameYearFrom } from "@shared/fyRoll";
 
-export type BBPeriod = "FY1" | "FY2" | "LTM";
-export const BB_PERIODS: { key: BBPeriod; label: string }[] = [
-  { key: "FY1", label: "P/FFO FY1" },
-  { key: "FY2", label: "P/FFO FY2" },
-  { key: "LTM", label: "P/FFO LTM" },
-];
+// The periods: lib/bullBearDefaults (no imports, so the connector's tool reads them too).
+import { BB_PERIODS, type BBPeriod } from "./bullBearDefaults";
+export { BB_PERIODS, type BBPeriod };
 
 // Session cache: settings changes re-run the engine, never the loads. Keyed by
 // period + ticker; a data-mode switch reloads the page (boot mode), so no mode key.

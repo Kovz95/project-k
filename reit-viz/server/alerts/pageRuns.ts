@@ -1313,6 +1313,109 @@ const valRerate: ResearchRun = async (spec) => {
   };
 };
 
+// ── Bull / Bear (the Valuation Workbench's lens, components/valuation/BullBearLens.tsx) ──
+// The All names view's own run (components/valuation/bullBearUniverse: the names, their peer pool from the whole
+// universe, the session-cached loads, then lib/bullBearMultiple's rows; with no Web Worker in this thread it takes its
+// own inline path), its table (lib/bullBearTable: rows, sort, counts) and your multiples (the page's server pref, read
+// only). One `ticker` is the One name view: that name's row with its four anchors.
+const bullBear: ResearchRun = async (spec) => {
+  const [BD, BU, BT, BR, BM, { fetchWorkbookTickers }, { loadServerPref }] = await Promise.all([
+    import("@/lib/bullBearDefaults"), import("@/lib/bullBearUi"), import("@/lib/bullBearTable"),
+    import("@/components/valuation/bullBearUniverse"), import("@/lib/bullBearMultiple"),
+    import("@/lib/fetchWorkbookTickers"), import("@/lib/serverPrefs"),
+  ]);
+  const u = BD.DEFAULT_UI;
+  const pick = <T,>(v: unknown, opts: readonly { k: T; label: string }[], def: T, what: string): T => {
+    if (v == null) return def;
+    const o = opts.find((x) => x.k === v || x.label.toLowerCase() === String(v).trim().toLowerCase() || String(x.k) === String(v).trim().toLowerCase());
+    if (!o) throw new Error(`${what} is ${opts.map((x) => x.label).join(", ")}`);
+    return o.k;
+  };
+  const period = pick(spec.period, BD.BB_PERIODS.map((x) => ({ k: x.key, label: x.key })), u.period, "period");
+  const band = pick(spec.band, BD.BANDS, u.band as 10 | 20 | 25, "band");
+  const horizon = pick(spec.horizon, BD.HORIZONS, u.horizon as 63 | 126 | 252, "horizon");
+  const lookback = pick(spec.lookback, BD.LOOKBACKS, u.lookback as 1260 | 2520 | 100000, "lookback");
+  const peerLevel = pick(spec.peers, BD.BB_PEER_LEVELS.map((k) => ({ k, label: k })), u.peerLevel, "peers");
+  const shock = pick(spec.rateMove, BD.SHOCKS, u.shock, "rate_move");
+  const bearWiden = pick(spec.widenBear, BD.BEAR_WIDENS, u.bearWiden as 1 | 1.25 | 1.5, "widen_bear");
+  const ui = { period, band, horizon, lookback, peerLevel, shock, bearWiden };
+
+  // The universe: the workbook's names without the hidden ones (the page's with no universe filter); the rows are the
+  // Workbench's scope (every name with none), a group, the names or list asked for, or one ticker.
+  const all = (await fetchWorkbookTickers()).map((t) => ({
+    ticker: t.ticker, name: t.name, subindustry: t.subindustry, industry: t.industry, industryGroup: t.industryGroup, sector: t.sector,
+  }));
+  const one = spec.ticker == null ? null : upper(spec.ticker);
+  const asked: string[] = [...new Set<string>([...(Array.isArray(spec.tickers) ? spec.tickers : []), ...(Array.isArray(spec.list?.tickers) ? spec.list.tickers : [])].map(upper).filter(Boolean))];
+  if (one != null && (asked.length || spec.group)) throw new Error("ticker is the One name view; tickers, a list or a group the All names table: not both");
+  if (one != null && (one.includes("/") || one.startsWith("BASKET:"))) throw new Error("Bull / Bear works on single names: pairs and baskets have no P/FFO consensus of their own");
+  const inBook = (t: string) => all.find((x) => x.ticker.toUpperCase() === t);
+  if (one != null && !inBook(one)) throw new Error(`${one} is not a workbook name`);
+  let names = all;
+  if (spec.group) {
+    const lv = String(spec.group.level ?? ""), nm = String(spec.group.name ?? "").trim().toLowerCase();
+    if (!VRR_GROUP_LEVELS.includes(lv)) throw new Error(`group.level is ${VRR_GROUP_LEVELS.join(", ")}`);
+    names = (await fetchWorkbookTickers()).filter((t) => String((t as any)[lv] ?? "").toLowerCase() === nm).map((t) => inBook(t.ticker.toUpperCase())!).filter(Boolean);
+    if (!names.length) throw new Error(`no workbook name has ${lv} "${spec.group.name}"`);
+  }
+  const notInWorkbook = asked.filter((t) => !inBook(t));
+  if (asked.length) names = names.filter((t) => asked.includes(t.ticker.toUpperCase()));
+  const subjects = one != null ? [inBook(one)!.ticker] : names.map((t) => t.ticker);
+  if (!subjects.length) throw new Error(asked.length ? `none of the names asked is a workbook name${spec.group ? " in that group" : ""}` : "no names");
+
+  const cols = BT.columns(period);
+  const keys = cols.filter((c) => c.get).map((c) => c.k);
+  const sortKey = String(spec.sort ?? "rr");
+  if (!keys.includes(sortKey)) throw new Error(`sort is one of ${keys.join(", ")}`);
+  const dir = spec.dir == null ? (BT.TEXT_KEYS.has(sortKey) ? 1 : -1) : spec.dir === "asc" ? 1 : spec.dir === "desc" ? -1 : null;
+  if (dir == null) throw new Error("dir is asc or desc");
+
+  const res = await BR.runBullBearUniverse({ subjects, all, ui });
+  if (!res) throw new Error("the run stopped");
+  if (one != null && !res.rows.length) throw new Error(`${subjects[0]} has no positive P/FFO ${period} history — names without FFO (or with negative FFO) are left out.`);
+  const targets = (await loadServerPref<Record<string, number>>(BD.TARGETS_KEY)) ?? {};
+  const nameOf = new Map(all.map((t) => [t.ticker, t]));
+  const sorted = BT.bbSortRows(BT.bbAllRows(res.rows, nameOf, targets, period), cols, { key: sortKey, dir: dir as 1 | -1 });
+  const counts = BT.bbCounts(res.rows);
+  const top = Math.max(1, Math.min(2000, Number(spec.top ?? 100)));
+  const withAnchors = one != null || spec.anchors === true;
+  const label = <T,>(opts: readonly { k: T; label: string }[], k: T) => opts.find((o) => o.k === k)?.label ?? String(k);
+  const hintOf = (c: (typeof cols)[number]) => [c.hint.does, c.hint.read, c.hint.note].filter(Boolean).join(" ");
+  const groupOf = (c: (typeof cols)[number]) => (c.group ? `${BT.GROUPS[c.group].label(period)}: ` : "");
+  return {
+    view: one != null ? "one name" : "all names",
+    settings: { period: `P/FFO ${period}`, band: label(BD.BANDS, band), horizon: label(BD.HORIZONS, horizon), lookback: label(BD.LOOKBACKS, lookback),
+      peers: peerLevel, rate_move: label(BD.SHOCKS, shock), widen_bear: label(BD.BEAR_WIDENS, bearWiden) },
+    columns: Object.fromEntries(cols.filter((c) => c.get || c.k === "range").map((c) => [c.k, `${groupOf(c)}${c.label}. ${hintOf(c)}`])),
+    names: subjects.length, rows_with_reading: res.rows.length,
+    no_positive_pffo: res.skipped.length ? res.skipped : undefined,
+    not_in_workbook: notInWorkbook.length ? notInWorkbook : undefined,
+    summary: { rr_at_least_1_5: counts.up, rr_at_most_0_67: counts.down, anchors_disagree: counts.dis, median_rr: six(counts.med) },
+    your_multiples: res.rows.filter((r) => BU.fin(targets[`${r.ticker}|${period}`])).length,
+    sort: { by: sortKey, dir: dir === 1 ? "asc" : "desc" },
+    rows: sorted.slice(0, top).map((x) => {
+      const r = x.r;
+      return {
+        ticker: x.t, name: x.name, subindustry: x.sub || undefined, date: r.date, close: six(r.close), est: six(r.est), m0: six(r.m0), pct: six(r.pct),
+        rr: BU.fin(r.down) && r.down >= 0 ? "all ↑" : six(r.skew),
+        bear: six(r.bear), mid: six(r.mid), bull: six(r.bull), ...(bearWiden !== 1 && BU.fin(r.bearRaw) && r.bearRaw !== r.bear ? { bear_before_widening: six(r.bearRaw) } : {}),
+        down: six(r.down), toMid: six(r.toMid), up: six(r.up),
+        bearPrice: six(r.bearPrice), midPrice: six(x.midPrice), bullPrice: six(r.bullPrice),
+        spread: r.nOk > 0 ? six(r.spread * 100) : null, anchors_disagree: r.disagree, anchors_used: r.nOk, peers: { n: r.peers.length, level: r.peerLevel },
+        ...(BU.fin(x.yours) ? { yours: { multiple: six(x.yours), price: six(x.yours * r.est), move_pct: six(x.yoursMove),
+          where: BU.fin(r.bear) && BU.fin(r.bull) ? (x.yours < r.bear ? "below the bear case" : x.yours > r.bull ? "above the bull case" : "inside the blended range") : null } } : {}),
+        ...(withAnchors ? { anchors: BM.ANCHOR_KEYS.map((k) => {
+          const a = r.anchors[k];
+          return { anchor: BM.ANCHOR_LABELS[k], used: a.ok, bear: six(a.bear), mid: six(a.mid), bull: six(a.bull), bear_price: six(a.bear * r.est), bull_price: six(a.bull * r.est),
+            down_pct: six(BU.move(r.m0, a.bear)), up_pct: six(BU.move(r.m0, a.bull)),
+            ...(BU.fin(x.yours) ? { your_percentile: six(BU.quantileOf(a.samples, x.yours)) } : {}), n: a.n || null, note: a.note };
+        }) } : {}),
+      };
+    }),
+    more: sorted.length > top ? sorted.length - top : undefined,
+  };
+};
+
 export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-pair-rank": pairRank,
   "research-pair-rank-validate": pairRankValidate,
@@ -1328,4 +1431,5 @@ export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-rank-matrix-pairs": rankMatrixPairs,
   "research-ranking": ranking,
   "research-val-rerate": valRerate,
+  "research-bull-bear": bullBear,
 };

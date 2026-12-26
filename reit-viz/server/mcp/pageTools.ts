@@ -20,6 +20,7 @@ import { PM_COLUMNS } from "@/lib/pairMatrix";
 import { DEFAULT_VAL_CFG, VAL_EVERY, VAL_LIMITS } from "@/lib/rankingValidateDefaults";
 import { VRR_DEFAULTS as VRR, VRR_BASES, VRR_IND_BASES, VRR_LEVEL_MODES, VRR_PAIR_BASES, VRR_RET_BARS, HORIZONS as VRR_HORIZONS, LOOKBACKS as VRR_LOOKBACKS } from "@/lib/vrrDefaults";
 import { MA_TYPES } from "@/lib/maEngine";
+import { BANDS as BB_BANDS, BB_PEER_LEVELS, BB_PERIODS, BEAR_WIDENS, DEFAULT_UI as BB, HORIZONS as BB_HORIZONS, LOOKBACKS as BB_LOOKBACKS, SHOCKS } from "@/lib/bullBearDefaults";
 import { tryKit, type Kit } from "./siteTools";
 import type { Ctx } from "./tools";
 
@@ -700,6 +701,50 @@ export const PAGE_TOOLS: PageTool[] = [
       return { ...(t.data as Row), ...(list ? { list: list.name } : {}), data_to: t.dataDate };
     },
   }),
+  page({
+    run: "bull_bear", page: "Valuation Workbench › Bull / Bear", at: "/valuation-workbench",
+    does: "bear and bull multiples and prices",
+    about: [
+      "The Workbench's Bull / Bear lens by its own code: for each name, a bear, mid and bull P/FFO from four anchors (its own history, its peers, the",
+      "growth its peers are paid for, the 10-year rate), the blend of the ones that hold, the price each gives (the estimate held flat), the moves to them",
+      "and R/R (up ÷ down; the page: it did not predict 12-month returns). Your own multiple for a name (saved on the page) is shown with its price.",
+      "ticker = the One name view, with its four anchors; else the All names table: tickers, a saved list or a group, none = the whole workbook.",
+      "Names without a positive P/FFO history are left out.",
+    ].join(" "),
+    settings: {
+      period: z.enum(BB_PERIODS.map((p) => p.key) as [string, ...string[]]).default(BB.period).describe("the P/FFO: this year's estimate, next year's, or the last twelve months"),
+      band: z.enum(BB_BANDS.map((b) => b.label) as [string, ...string[]]).default(BB_BANDS.find((b) => b.k === BB.band)!.label).describe("each anchor's bear and bull percentiles"),
+      horizon: z.enum(BB_HORIZONS.map((h) => h.label) as [string, ...string[]]).default(BB_HORIZONS.find((h) => h.k === BB.horizon)!.label).describe("how far ahead"),
+      lookback: z.enum(BB_LOOKBACKS.map((l) => l.label) as [string, ...string[]]).default(BB_LOOKBACKS.find((l) => l.k === BB.lookback)!.label).describe("the history each anchor reads"),
+      peers: z.enum(BB_PEER_LEVELS).default(BB.peerLevel).describe("the peer level to start from (it steps up until there are 5)"),
+      rate_move: z.union(SHOCKS.map((x) => z.literal(x.k)) as unknown as [z.ZodLiteral<"hist">, z.ZodLiteral<number>, ...z.ZodLiteral<number>[]]).default(BB.shock)
+        .describe("the rates anchor's 10-year move: hist = its usual move over the horizon, or ± basis points"),
+      widen_bear: z.union(BEAR_WIDENS.map((x) => z.literal(x.k)) as unknown as [z.ZodLiteral<number>, z.ZodLiteral<number>, ...z.ZodLiteral<number>[]]).default(BB.bearWiden)
+        .describe("the blend's bear case widened (1 = off)"),
+      ticker: z.string().min(1).max(40).optional().describe("one name: the One name view"),
+      tickers: z.array(z.string().min(1).max(40)).min(1).max(1500).optional(),
+      list: z.string().min(1).max(120).optional().describe("a saved list's name: its names"),
+      group: z.object({ level: z.enum(LEVELS), name: z.string().min(1).max(120) }).strict().optional().describe("only the workbook names of one group"),
+      anchors: z.boolean().default(false).describe("each row's four anchors (always with ticker)"),
+      sort: z.string().min(1).max(40).default("rr").describe("a column (the answer's columns)"),
+      dir: z.enum(["asc", "desc"]).optional().describe("default: desc, asc for a text column"),
+      top: z.number().int().min(1).max(2000).default(100).describe("rows listed"),
+    },
+    async go(a, { k, tryRun, ctx, fresh }) {
+      if ([a.ticker, a.tickers, a.list].filter(Boolean).length > 1) throw new Error("one group: ticker, tickers or list");
+      const tickers = a.tickers?.length ? k.tickersOf(a.tickers, 1500, ctx) : undefined;
+      const list = a.list ? await k.basket(k.api, a.list) : undefined;
+      const spec = {
+        period: a.period, band: a.band, horizon: a.horizon, lookback: a.lookback, peers: a.peers, rateMove: a.rate_move, widenBear: a.widen_bear,
+        ticker: a.ticker, // the run checks it against the workbook, and refuses a pair or a basket in the page's words
+        tickers, list: list ? { name: list.name, tickers: k.tickersOf(list.tickers, 1500, ctx) } : undefined, group: a.group,
+        anchors: a.anchors, sort: a.sort, dir: a.dir, top: a.top,
+      };
+      const t = await tryRun("research-bull-bear", spec, fresh, ctx);
+      if (t.status === "running") return running(t);
+      return { ...(t.data as Row), ...(list ? { list: list.name } : {}), data_to: t.dataDate };
+    },
+  }),
 ];
 
 /** A setting as page_runs shows it, read off its schema (never a second copy of a default or a choice). */
@@ -763,7 +808,7 @@ export function pageTools(k: Kit): void {
     description: [
       "Runs a page outside Research on its own code with its own `settings` (page_runs lists them). Nothing is saved.",
       `The runs: ${PAGE_TOOLS.map((t) => `${t.run}, ${t.does}`).join("; ")}.`,
-      "An unknown setting is refused. `running`: call again with the same arguments (or start_job).",
+      "An unknown setting is refused. `running`: call again the same way (or start_job).",
     ].join(" "),
     inputSchema: {
       run: z.enum(RUNS), settings: z.record(z.string(), z.unknown()).optional(), fresh: z.boolean().default(false),

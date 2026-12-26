@@ -669,7 +669,9 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   `ranking` (Ranking's Table composite and its Validate tab with the Ridge Ranker's fit: `lib/rankingTemplates.ts`,
   `lib/rankingTable.ts`, `lib/rankingValidateRun.ts`; the tab's settings the pure `lib/rankingValidateDefaults.ts`),
   `val_rerate` (Re-rate and Residence's table, its pairs mode and pinned pairs: `lib/vrrTable.ts`; its settings the
-  pure `lib/vrrDefaults.ts`). A
+  pure `lib/vrrDefaults.ts`), `bull_bear` (the Valuation Workbench's Bull / Bear: the All names run
+  `bullBearUniverse`, `lib/bullBearTable.ts`; `ticker` = the One name view; your multiples read, never written; its
+  settings the pure `lib/bullBearDefaults.ts`). `run_page`'s description is at its 1,200-character cap. A
   server thread running the client's code never posts a server pref's local copy back (`__vizServerThread`, set by
   `browserStandIns.ts`): `loadServerPref`'s one-time migration would save a deleted value again. Each page
   calls the module its code moved into. Tests:
