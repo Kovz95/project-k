@@ -72,9 +72,10 @@ export function computeROC(values: number[], period: number): (number | null)[] 
 //   • direct index access [cat]
 //   • .key / .label metadata
 //
-// Category naming from ROCOptimizer-BRhXmIfg.js lines 85-89 (Zr / Qr constants):
-//   BULL: roc_zero_up, roc_thresh_up, roc_thresh_down_rev, roc_fast_above, roc_slope_up, roc_curv_up
-//   BEAR: roc_zero_down, roc_thresh_down, roc_thresh_up_rev, roc_fast_below, roc_slope_down, roc_curv_down
+// Category naming from ROCOptimizer-BRhXmIfg.js lines 85-89 (Zr / Qr constants). The sides are SIGNAL_META's
+// directions below (lib/rocSweep BULL_CATEGORIES / BEAR_CATEGORIES list them):
+//   BULL: roc_zero_up, roc_thresh_up, roc_thresh_up_rev, roc_fast_above, roc_slope_up, roc_curv_up
+//   BEAR: roc_zero_down, roc_thresh_down, roc_thresh_down_rev, roc_fast_below, roc_slope_down, roc_curv_down
 
 function makeHandler(key: string, label: string, categories: string[]): string[] & RocSignalHandler {
   const arr = [...categories] as string[] & RocSignalHandler;

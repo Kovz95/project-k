@@ -429,12 +429,15 @@ With `viz:write`:
     - Checked on the real adapters: ROC's zero crosses, level crosses and reversions counted again from the closes;
       TVA's regime flips and HARSI's level crosses counted again from the engine's lines; the other signals, weekly
       and monthly bars held to each page's own firing.
-    - Two faults of the pages found on the way, said with the answer (`caution`) and not changed:
-      - ROC's Screen (lib/rocSweep's grid lists, which its nightly alert reads too) puts the two reversion signals
-        on the other side from the Optimize table's (lib/rocSignalDetect): the fall back inside +threshold counts
-        as long, the bounce back inside −threshold as short. Which names fire is the same.
-      - TVA's "Bull / Bear Divergence" can't fire: bull pressure is the smoothed oscillator plus the multiplier ×
-        its deviation, bear pressure the same minus it, so they don't cross. Its sweep finds no signals.
+    - Two faults of the pages found on the way were fixed on 2026-12-26, on the pages themselves:
+      - ROC's two reversion signals sat on the other side in lib/rocSweep's lists (which the Long / Short rows, the
+        Grid Search, the Screen and its nightly alert read) from the one their detector and label give them
+        (lib/rocSignalDetect). The lists follow the detector now: the bounce back inside −threshold is long, the
+        fall back inside +threshold short. Which names fire didn't change; a saved screen's arrows on a reversion
+        did, and its Inbox keys (name, configuration, date) didn't, so nothing is posted twice.
+      - TVA's "Bull / Bear Divergence" could not fire (bull pressure is the smoothed oscillator plus the multiplier ×
+        its deviation, bear pressure the same minus it, so they don't cross). The type is gone from the page, the
+        sweep and both tools; a saved run or screen that names it finds no signals, as before.
   - **Momentum, Z-Score, Combo and Dual MA** (2026-12-26): the Screen on their Evaluate tabs.
     - Momentum, Z-Score and Combo save one shape (`lib/screenAlertDefaults` `evalScreenSpec`: names, one
       configuration, its name, the page's run settings, the firing window), which one nightly adapter reads. Each
@@ -471,6 +474,9 @@ With `viz:write`:
       state (`config`): a group scope of the names typed (`typedNamesScope`: a blank start, nothing picked, each
       name typed), or MA Slope's "Ticker list" scope. The page's own basket narrowing is kept apart from that state
       and still applies when the page opens.
+    - MA Cross's nightly kind wrote its signal's figures, an object, straight into the hit's detail, which read
+      "[object Object]" on the Inbox card. Fixed on 2026-12-26: the page's table, its Screen and the nightly kind
+      word them with one function (`lib/maCrossDefaults` `maSignalDetailText`).
     - Checked on the real adapters: MA Cross's sides and fresh crosses counted again from the closes on simple
       averages; Gap Fill's open gaps counted again from the bars of a name with jumps in it; Fibonacci held to the
       page's scan and table filter; MA Slope's hits held to the fresh turns of the page's scan.
@@ -481,9 +487,9 @@ With `viz:write`:
       bars and how many names were asked for); weekly bars are singles'. Its name carries how many names
       (`label` is handed the count). The page's own note that its rankings showed no edge is said with every
       answer (`caution`).
-    - Its saved screen reopens the page on the names as a group scope with the mode and the sample floor: the
-      page's template apply restores neither weekly bars nor a pair rule (the workspace restore does), so the page
-      reopens on daily bars with its own rule. Said in `not_offered`; the page's, not changed.
+    - Its saved screen reopens the page on the names as a group scope with the mode, the bars (written only when
+      weekly, as the page saves them), the sample floor and the pair rule. The page's template apply restored
+      neither the bars nor the pair rule until 2026-12-26 (the workspace restore did): fixed on the page.
     - Fractal Trendline (`lib/autoTrendlineDefaults` `atlScreenSpec`) keeps "fired within N bars": the table's
       "Live only" window. That window starts at one bar on the page, so `fired: latest_bar` isn't offered
       (`noLatestBar`). The names run as the page's list scope, on the price, without column filters; the saved

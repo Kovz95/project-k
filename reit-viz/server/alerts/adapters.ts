@@ -443,8 +443,8 @@ function withSpecMetric(sel: any, metric: string): any {
 // reads it (direction + "firing now" freshness, its firing filter). Identity =
 // name + config + direction: a signal that keeps firing alerts once.
 const maCrossSignal: Adapter = async (spec) => {
-  const [eng, { runMaSweep }, ds, fr] = await Promise.all([
-    import("@/lib/maCrossEngine"), import("@/lib/maSweep"), import("@/lib/dataService"), import("@/lib/forwardReturns"),
+  const [eng, { runMaSweep }, ds, fr, { maSignalDetailText }] = await Promise.all([
+    import("@/lib/maCrossEngine"), import("@/lib/maSweep"), import("@/lib/dataService"), import("@/lib/forwardReturns"), import("@/lib/maCrossDefaults"),
   ]);
   const dates = await ds.getDates();
   const settings = { ...spec.settings, dateRange: rangeOf(spec, spec.settings.dateRange, fr.createDateRangeFromPreset) };
@@ -469,7 +469,9 @@ const maCrossSignal: Adapter = async (spec) => {
       subject: meta.pairA && meta.pairB ? `${meta.pairA}/${meta.pairB}` : meta.ticker,
       label: `${dir === "buy" ? "▲" : "▼"} ${sig}`,
       direction: dir === "buy" ? 1 : -1,
-      detail: `${label}${metric ? ` on ${metric}` : ""}${slot?.currentDetailByConfig?.[label] ? ` · ${slot.currentDetailByConfig[label]}` : ""}`,
+      // The signal's own figures, worded as the page's table words them (they are an object: until 2026-12-26 the
+      // card read "[object Object]" here).
+      detail: `${label}${metric ? ` on ${metric}` : ""}${(() => { const d = maSignalDetailText(slot?.currentDetailByConfig?.[label], !metric); return d ? ` · ${d}` : ""; })()}`,
     } as AlertHit;
   }, { concurrency: SWEEP_LANES });
 };
