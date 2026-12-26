@@ -282,10 +282,12 @@ the two; Similar Setups and the Setups Screener, one search on two pages, in one
    (each side a level and name, or a list). The verdict and the track record moved out of the lens's memos into
    `client/src/lib/pdVerdictCore.ts`, its four modes' loaders out of its effects into `lib/pdLoad.ts`, and its
    defaults and band choices into the pure `lib/pdDefaults.ts`, each as it stood (run against the old code on 58 loads
-   across the modes and weightings, 960 verdicts and 960 track records: the same each time). A list's **median** is
-   refused: the lens's own median path pairs a series by date index with a dated one, so every premium comes out empty
-   and the lens fails on it; that is a bug of the page's, to fix on its own. Not in it: the charts, the universe scope
-   and the peer filter (the run reads the whole workbook), the similar-days panel.
+   across the modes and weightings, 960 verdicts and 960 track records: the same each time). A list's **median** failed
+   on the lens and on Charts' P/D subplots: `getGroupMedianSeries` gave its aggregate by date index, which
+   `computePremiumDiff` can't pair with a dated series, so every premium came out empty. It now gives dated points, as
+   the cap-weighted branch does (the same numbers on 56 calls), and the run takes `weighting: median` for a list (fixed
+   2026-12-26, its own PR after step 12). Not in it: the charts, the universe scope and the peer filter (the run reads
+   the whole workbook), the similar-days panel.
 
 ### C. Read what is still unread
 
