@@ -67,7 +67,7 @@
     {"what": "Your rankings against the models, and the models' record", "is": "tool", "tools": ["vs_models"]},
     {"what": "Run the models again now", "is": "tool", "tools": ["run_now"]},
     {"what": "Enter or change your own ranking of a group", "is": "todo", "step": "A4"},
-    {"what": "The models' ranks for a group (seasonal, strength, levels, analogs, residual…), run on demand", "is": "todo", "step": "B6"},
+    {"what": "The models' ranks for a group (seasonal, strength, levels, analogs, residual…), run on demand", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"what": "Save a ranked group as a list", "is": "tool", "tools": ["save_list"]}
   ] },
   { "group": "Ranks", "page": "Daily Ranks", "at": ["/daily-ranks"], "does": [
@@ -86,7 +86,8 @@
     {"nightly": "pair-rank"}
   ] },
   { "group": "Ranks", "page": "Rank Matrix", "at": ["/rank-matrix"], "does": [
-    {"what": "Every rank of a group side by side, and where they disagree", "is": "todo", "step": "B6"},
+    {"what": "Every rank of a group side by side, and where they disagree, with the page's Validate", "is": "tool", "tools": ["run_page", "page_runs"]},
+    {"what": "The Pairs tab: the pair rankings side by side", "is": "todo", "step": "B6"},
     {"what": "Save a snapshot", "is": "todo", "step": "A4"}
   ] },
   { "group": "Book", "page": "Long/Short Book", "at": ["/book"], "does": [

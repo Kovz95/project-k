@@ -213,7 +213,15 @@ the two; Similar Setups and the Setups Screener, one search on two pages, in one
    `lib/eventSources.ts` into the pure `lib/studyConditions.ts`, which `eventSources` re-exports (run against the old
    code on 582 studies with 61,693 events, 690 group rows and 162 pair-set rows: the same answer each time). Not in
    it: the column filters, Price Action's presets and its CSV.
-6. Weekly Ranks' models and Rank Matrix.
+6. Weekly Ranks' models and Rank Matrix. **Rank Matrix's Stocks tab** (run `rank_matrix`, built 2026-12-26), which
+   is also the models' ranks Weekly Ranks compares with (its Vs models reads the same columns). `research-rank-matrix`
+   is the tab's Run on each ranking's defaults (the pages' saved settings live in the browser), Agreement, Split, the
+   table's order and Validate. What the component did with the columns moved into `client/src/lib/rankMatrixTable.ts`
+   as it stood, the page's own copy of `peerGroups` gave way to `lib/vsModelsCompute`'s (the same text), and the
+   analogs history Validate reads runs its worker's kernel inline where there are no Web Workers, as the other columns
+   did (run against the old code on 4 runs, 3,888 sorts and 16 validations: the same answer each time). Not in it:
+   the course, chart and snapshot columns (other loaders, and a snapshot is saved), the column correlations, and the
+   Pairs tab, next in a PR of its own.
 7. PCA.
 
 ### C. Read what is still unread
@@ -271,7 +279,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 235: 74 covered, 69 partly, 78 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 236: 76 covered, 69 partly, 77 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
 | Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
 | Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
@@ -336,7 +344,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Weekly Ranks** `/weekly-ranks` | Your rankings against the models, and the models' record | ✅ `vs_models` |
 |  | Run the models again now | ✅ `run_now` |
 |  | Enter or change your own ranking of a group | ☐ A4 |
-|  | The models' ranks for a group (seasonal, strength, levels, analogs, residual…), run on demand | ☐ B6 |
+|  | The models' ranks for a group (seasonal, strength, levels, analogs, residual…), run on demand | ✅ `run_page`, `page_runs` |
 |  | Save a ranked group as a list | ✅ `save_list` |
 | **Daily Ranks** `/daily-ranks` | A list's newest ranks, with each name's own reading | ✅ `daily_ranks` |
 |  | Sizes from the ranks; the list's record over time | ☐ C |
@@ -349,7 +357,8 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | The Setups log: start one, read it, run it now | ✅ `setups_log`, `log_setup`, `run_now` |
 |  | Change or delete a Setups log | ☐ A4 |
 |  | Its nightly screen (`pair-rank`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
-| **Rank Matrix** `/rank-matrix` | Every rank of a group side by side, and where they disagree | ☐ B6 |
+| **Rank Matrix** `/rank-matrix` | Every rank of a group side by side, and where they disagree, with the page's Validate | ✅ `run_page`, `page_runs` |
+|  | The Pairs tab: the pair rankings side by side | ☐ B6 |
 |  | Save a snapshot | ☐ A4 |
 
 ### Book

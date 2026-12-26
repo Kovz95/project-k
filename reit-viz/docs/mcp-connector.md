@@ -117,8 +117,8 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `run_screen` | `/api/alerts`, `POST /api/alerts/:id/try`, `POST /api/alerts/try`, `GET /api/alerts/try/:key` | one screen run now by its page's code, everything that passes; saves and posts nothing |
 | `research_pages` | none: `shared/mcpCoverage.json` and `server/mcp/researchTools.ts` | the Research hub's pages, the verbs each has and the tool that runs each; with a page, what its Optimize sweeps and its own settings with their defaults |
 | `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA): each name's best configurations, what followed their signals (Dual MA: a trade backtest), and where the name stands today |
-| `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs, Similar Setups, the Setups Screener, Sigma Snapshot, Price action): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
-| `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
+| `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs, Similar Setups, the Setups Screener, Sigma Snapshot, Price action, Rank Matrix): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
+| `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
 | `alert_history` | `audit-actions.getDashboardStatsFromServer`, `getTriggerCountByDayFromServer`, `getAlertHistory`, `alert-actions.getTopTriggeredAlerts`, `alert-history-actions.getTriggerHistoryByTicker` | the dashboard's counts and fires a day, a stock's fires, an alert's checks |
 | `alert_monitoring` | `scheduler-actions.getSchedulerStatus`, `getExchangeSchedule`, `audit-actions.getPerformanceMetrics`, `getFailedPriceData`, `getAuditLog` | whether the checker ran: the scheduler's state, the checks and their errors, the alerts whose prices failed, each exchange's last run |
@@ -484,6 +484,23 @@ With `viz:write`:
     in the page's order (edge at 20 bars, or a weekly or monthly study's third horizon) and the pooled summary, with
     the names it couldn't load or left out and why.
   - Not in it: the column filters, the presets and the CSV.
+  - Tests: `page-runs` (the real engine) and `mcp.test.ts`.
+- **`rank_matrix`** (2026-12-26) is Rank Matrix's Stocks tab: every ranking of a group as a column of oriented
+  percentiles (Technical strength, Earnings momentum, PCA cheapness, Seasonal, Analogs, Live signal, Macro regime,
+  Near support, and the HARSI pullback, shown but never counted), Agreement (their mean over at least `min_have`
+  counted columns), Split (best less worst), and Validate if asked. These are the models Weekly Ranks' Vs models
+  compares a ranking with, so it is also the models' ranks for any group on demand. The columns were already
+  `lib/rankMatrixRun`'s; what the component did with them (the Run on one load of prices, which columns count, the
+  table's filter and order, Validate's extra histories and its test) moved into `client/src/lib/rankMatrixTable.ts`
+  as it stood. The analogs history Validate reads now runs its worker's kernel inline where there are no Web Workers,
+  as the other columns already did. Before the move the old code and the module were run against each other on 4 runs
+  (all nine columns, seven, three, and seven with every history), 3,888 sorts and 16 validations: the same each time.
+  - It runs on each ranking's defaults (the page's "defaults" settings mode): the pages' saved settings live in the
+    browser. 8 names or more, as on the page; none is the whole workbook.
+  - The answer: each column (what ranks high, how many readings, its own validate t), the rows in the page's order
+    with each column's percentile, rank and reading, and Validate's rank correlations and top-minus-bottom returns
+    with the page's warning about many tests.
+  - Not in it: the course, chart and snapshot columns, the column correlations, and the Pairs tab.
   - Tests: `page-runs` (the real engine) and `mcp.test.ts`.
 - **`run_screen`** (2026-12-25) is a read: a try (`server/alerts/tryRun.ts`) runs one adapter in the Nightly
   Screens' own worker and stores nothing: no run row, no hit, no "seen" key, no Inbox card, so a nightly run's

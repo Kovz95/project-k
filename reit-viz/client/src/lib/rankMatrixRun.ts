@@ -17,7 +17,7 @@ import { computeTicker, srSignalIds } from "@/lib/signalRankRun";
 import { SR_DEFAULTS, srScore, validateSignalRank, type SRTicker } from "@/lib/signalRank";
 import { rankSeasonal, rankSeasonalMany, packBars, type SRInput } from "@/lib/seasonalRankRun";
 import { SR_DEFAULTS as SEASONAL_DEFAULTS } from "@shared/seasonalRank";
-import { rankName, rankableConditions, scoreOf as analogScore, type AnalogRankRow, type RankName } from "@/lib/analogRank";
+import { analogScorePanels, rankName, rankableConditions, scoreOf as analogScore, type AnalogRankRow, type RankName } from "@/lib/analogRank";
 import { monthEndIdx } from "@/lib/signalRank";
 import { THIN_N, type AnalogCondition } from "@/lib/analogEngine";
 import { MEASURE_BY_ID, defaultParams } from "@/lib/analogMeasures";
@@ -374,12 +374,18 @@ export async function histSeasonal(px: Map<string, RMOhlc>, groupOf: Map<string,
 export async function histAnalogs(px: Map<string, RMOhlc>, years: number, onProgress: RMProgress, cancelled: () => boolean, S: RMSettings = resolveSettings(false)): Promise<Map<string, Map<string, number>>> {
   const conditions = S.analogs.conditions;
   const names: RankName[] = [...px].map(([t, o]) => ({ id: t, label: t, bars: o.dates.map((time, i): OhlcBar => ({ time, open: o.opens[i], high: o.highs[i], low: o.lows[i], close: o.closes[i] })), prices: o.adj }));
+  const cfg = { h: S.analogs.h, years, every: 1, by: S.analogs.by, minN: S.analogs.minN, gap: 3 };
   const out = await new Promise<{ dates: string[]; ends: number[]; real: Float64Array[] }>((resolve, reject) => {
-    const w = new Worker(new URL("../workers/analogs.worker.ts", import.meta.url), { type: "module" });
+    let w: Worker;
+    // No Web Workers (a server job runs this in a Node worker thread): the worker's own kernel inline.
+    try { w = new Worker(new URL("../workers/analogs.worker.ts", import.meta.url), { type: "module" }); } catch {
+      try { const p = analogScorePanels(names, conditions, cfg, (d, t) => onProgress("analogs", d, t)); resolve({ dates: p.dates, ends: p.ends, real: p.real }); } catch (e: any) { reject(e); }
+      return;
+    }
     const stop = setInterval(() => { if (cancelled()) { clearInterval(stop); w.terminate(); reject(new Error("cancelled")); } }, 500);
     w.onmessage = (e) => { const m = e.data; if (m.type === "progress") onProgress("analogs", m.done, m.total); else { clearInterval(stop); w.terminate(); if (m.type === "result") resolve(m.result); else reject(new Error(m.error)); } };
     w.onerror = (e) => { clearInterval(stop); w.terminate(); reject(new Error(e.message || "worker failed")); };
-    w.postMessage({ type: "rankPanels", names, conditions, cfg: { h: S.analogs.h, years, every: 1, by: S.analogs.by, minN: S.analogs.minN, gap: 3 } });
+    w.postMessage({ type: "rankPanels", names, conditions, cfg });
   });
   const hist = new Map<string, Map<string, number>>();
   for (const e of out.ends) {
