@@ -12,58 +12,14 @@ import { getDailyIndexFromWeekly as getDailyIndexFromWeeklyFn } from "@/lib/getD
 import { expandWeeklyToDaily } from "@/lib/weeklyDownsample";
 import { yieldMain } from "@/lib/yieldMain";
 import { wilderRSI } from "@/lib/engine/charts";
+import { RSI_CATEGORIES, rsiConfigLabel } from "@/lib/rsiRegimeDefaults";
 
 const getDailyIndexFromWeekly = getDailyIndexFromWeeklyFn as any;
 
 // ── RSI Categories ──
 
-export const RSI_CATEGORIES = {
-  oversold: {
-    label: "Oversold Zone",
-    description: "RSI in oversold territory — historically cheap momentum, potential bounce",
-    direction: "buy",
-  },
-  neutral_low: {
-    label: "Neutral Low",
-    description: "RSI between oversold and midpoint — recovering from weakness",
-    direction: "buy",
-  },
-  neutral: {
-    label: "Neutral",
-    description: "RSI in the middle zone — no strong directional signal",
-    direction: "buy",
-  },
-  neutral_high: {
-    label: "Neutral High",
-    description: "RSI between midpoint and overbought — strong but not extreme",
-    direction: "buy",
-  },
-  overbought: {
-    label: "Overbought Zone",
-    description: "RSI in overbought territory — potentially overextended, risk of pullback",
-    direction: "sell",
-  },
-  enter_oversold: {
-    label: "Enter Oversold",
-    description: "RSI crosses below oversold threshold — transition into weakness",
-    direction: "buy",
-  },
-  exit_oversold: {
-    label: "Exit Oversold",
-    description: "RSI crosses above oversold threshold — recovery signal",
-    direction: "buy",
-  },
-  enter_overbought: {
-    label: "Enter Overbought",
-    description: "RSI crosses above overbought threshold — momentum peak",
-    direction: "sell",
-  },
-  exit_overbought: {
-    label: "Exit Overbought",
-    description: "RSI crosses below overbought threshold — momentum fading",
-    direction: "sell",
-  },
-} as const;
+// The categories live with the page's defaults (no imports there: the server reads them too).
+export { RSI_CATEGORIES };
 
 export const RSI_PERIODS = [7, 14, 21];
 
@@ -249,7 +205,7 @@ export async function runRsiRegimeSweep(p: RsiSweepPayload): Promise<RsiSweepRes
           );
           configs.push({
             config: { rsiPeriod: period, oversoldLevel: osLevel, overboughtLevel: obLevel },
-            configLabel: `RSI(${period}) ${osLevel}/${obLevel}`,
+            configLabel: rsiConfigLabel(period, osLevel, obLevel),
             categories: categoryResults,
             bestCategory: bestCat.category,
             bestScore: bestCat.composite.score,
@@ -316,7 +272,7 @@ export async function runRsiRegimeSweep(p: RsiSweepPayload): Promise<RsiSweepRes
           );
           configs.push({
             config: { rsiPeriod: period, oversoldLevel: osLevel, overboughtLevel: obLevel },
-            configLabel: `RSI(${period}) ${osLevel}/${obLevel}`,
+            configLabel: rsiConfigLabel(period, osLevel, obLevel),
             categories: categoryResults,
             bestCategory: bestCat.category,
             bestScore: bestCat.composite.score,

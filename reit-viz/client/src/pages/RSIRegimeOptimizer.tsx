@@ -54,7 +54,7 @@ import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency } from "@/lib/useFrequency";
-import { RSI_REGIME_DEFAULTS, rsiRegimeResample } from "@/lib/rsiRegimeDefaults";
+import { RSI_REGIME_DEFAULTS, RSI_SCREEN_DEFAULTS, rsiRegimeResample, rsiScreenOf, rsiScreenSpec, rsiScreenSummary } from "@/lib/rsiRegimeDefaults";
 import { HOURLY_MAX_NAMES } from "@/lib/hourlyRsiData";
 import { HOURLY_PLOT_HINT } from "@/lib/hourlyBars";
 import { weeklyDownsample as resampleWeekly, weeklyDownsamplePrices, expandWeeklyToDaily } from "@/lib/weeklyDownsample";
@@ -276,10 +276,10 @@ export default function RSIRegimeOptimizer() {
   const evalPlotKeyRef = useRef<string>("");
   const [evalPriceContext, setEvalPriceContext] = useState<any>(null);
   const [evaluating, setEvaluating] = useState(false);
-  const [evalSignalMode, setEvalSignalMode] = useState("exit_oversold");
-  const [evalRsiPeriod, setEvalRsiPeriod] = useState(14);
-  const [evalOsLevel, setEvalOsLevel] = useState(30);
-  const [evalObLevel, setEvalObLevel] = useState(70);
+  const [evalSignalMode, setEvalSignalMode] = useState(RSI_SCREEN_DEFAULTS.category);
+  const [evalRsiPeriod, setEvalRsiPeriod] = useState(RSI_SCREEN_DEFAULTS.period);
+  const [evalOsLevel, setEvalOsLevel] = useState(RSI_SCREEN_DEFAULTS.os);
+  const [evalObLevel, setEvalObLevel] = useState(RSI_SCREEN_DEFAULTS.ob);
   const [minHold, setMinHold] = useState(0);
   // Screen-this-config: pending spec + per-ticker firing info (in-memory).
   const screenRef = useRef<{ period: number; os: number; ob: number; category: string; label: string } | null>(null);
@@ -290,7 +290,7 @@ export default function RSIRegimeOptimizer() {
   const [screenFiring, setScreenFiring] = useState<Map<string, FiringInfo>>(new Map());
   const [screenLabel, setScreenLabel] = useState<string | null>(null);
   const [firingFilter, setFiringFilter] = useState<FiringFilter>("all");
-  const [firingBars, setFiringBars] = useState(5);
+  const [firingBars, setFiringBars] = useState(RSI_SCREEN_DEFAULTS.firingBars);
 
   const { universeTickers, isFiltered } = useUniverse();
   const filteredByUniverse = useMemo(
@@ -528,8 +528,7 @@ export default function RSIRegimeOptimizer() {
     setEvalSignalMode(cfg.bestCategory);
     setEvalRsiPeriod(rsiPeriod); setEvalOsLevel(oversoldLevel); setEvalObLevel(overboughtLevel);
     setFiringFilter("recent");
-    const catLabel = RSI_CATEGORIES[cfg.bestCategory as keyof typeof RSI_CATEGORIES]?.label ?? cfg.bestCategory;
-    screenRef.current = { period: rsiPeriod, os: oversoldLevel, ob: overboughtLevel, category: cfg.bestCategory, label: `${cfg.configLabel} · ${catLabel}` };
+    screenRef.current = rsiScreenOf(rsiPeriod, oversoldLevel, overboughtLevel, cfg.bestCategory);
     void handleRunOptimizer();
   }, [running, handleRunOptimizer]);
 
@@ -1922,17 +1921,12 @@ export default function RSIRegimeOptimizer() {
                             if (hourlyRun) return { error: "Hourly runs (the pilot) aren't available as nightly alerts — use a daily, weekly or monthly frequency." };
                             if (lastScreenFreqRef.current && lastScreenFreqRef.current !== String(frequency)) return { error: "The frequency changed since this screen ran — re-run the screen first." };
                             return {
-                              spec: {
-                                tickers, combinedBasket, ...alertRange(dateRange, datePreset, (createDateRangeFromPreset as any)),
-                                settings: {
-                                  runMode, pairTickerA, pairTickerB, dateRange, inputSelection, frequency, resampleMode, returnMode, bandMin, bandMax, targetReturn,
-                                  runSignalMode: RSI_TRANSITIONS.includes(lastScreen.category) ? "transition" : "zone",
-                                },
-                                screen: lastScreen,
-                                firingFilter: firingFilter === "all" ? "recent" : firingFilter, firingBars,
-                                ...(inputMetricOf(inputSelection) ? { metric: inputMetricOf(inputSelection) } : {}),
-                              },
-                              summary: `Every night: check ${tickers.length} name${tickers.length === 1 ? "" : "s"} for ${lastScreen.label} firing ${firingFilter === "today" ? "on the latest bar" : `within ${firingBars} bars`}.`,
+                              spec: rsiScreenSpec({
+                                tickers, combinedBasket, range: alertRange(dateRange, datePreset, (createDateRangeFromPreset as any)),
+                                state: { runMode, pairTickerA, pairTickerB, dateRange, inputSelection, frequency, resampleMode, returnMode, bandMin, bandMax, targetReturn },
+                                screen: lastScreen, firingFilter, firingBars, metric: inputMetricOf(inputSelection),
+                              }),
+                              summary: rsiScreenSummary(tickers.length, lastScreen.label, firingFilter, firingBars),
                             };
                           }}
                           testIdPrefix="rsi-screen-alert"

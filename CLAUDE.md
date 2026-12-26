@@ -649,6 +649,12 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
     or no target says so (`noPeriod`, `noTarget`) and the tool refuses them for it, as it does a frequency the page
     doesn't offer (`frequencies`). An entry can add what a run says of itself as a whole (`summary`: a scan's pairs,
     PCA's group). No tool a page.
+  - **Screen** (`server/mcp/researchScreen.ts`, `research_screen`): which names fire one configuration of a page
+    now. No run is written for it: the nightly screens already run every page's screen (`server/alerts/adapters.ts`),
+    so the tool builds the spec the page's "Alert me" saves and tries that kind, saving nothing. A page joins with
+    one entry in `SCREENS`; its spec builder is a pure function in the page's defaults module, which the page's
+    "Alert me" calls too (`rsiRegimeDefaults.ts` `rsiScreenSpec`, `rsiScreenOf`). The input the optimizers open on
+    is `lib/optimizerInputDefaults.ts`.
   - Tests: `research-run` (the real engine) and `mcp.test.ts`.
 - **Pages outside Research** (the plan's B6) are one set too (`server/mcp/pageTools.ts`): `page_runs` (each run, its
   page and its settings with the page's defaults) and `run_page` (a run and its settings). A run joins with one entry
