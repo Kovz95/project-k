@@ -469,6 +469,38 @@ const maSlope: ResearchRun = async (spec) => {
   return { rows, asked: (spec.list as any[]).length };
 };
 
+// ── Range optimizer (/range-optimizer), its Single mode a name: lib/rangeEngine rangeSingleRun (the name's bars, its
+// indicator features and the search's payload, as the page builds them) + lib/rangeSearch runRangeSearch. spec:
+// { list: metas, settings: RangeSingleSettings without the input series and the indicators, top }.
+// The indicators are the six the page opens with (lib/rangeEngine defaultIndicators); the input is the close.
+const range: ResearchRun = async (spec) => {
+  const [eng, search, input] = await Promise.all([import("@/lib/rangeEngine"), import("@/lib/rangeSearch"), import("@/lib/inputSeriesSelector")]);
+  const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
+  const activeIndicators = eng.defaultIndicators();
+  const settings = { ...spec.settings, inputSelection: input.DEFAULT_INPUT_SELECTION, activeIndicators };
+  const band = (b: any) => ({
+    parts: (b.parts as any[]).map((x) => x.display), hits: b.hits, winRate: six(b.winRate), meanReturn: six(b.meanReturn), medianReturn: six(b.medianReturn),
+    lift: six(b.lift), tStat: six(b.tStat), lastDate: b.lastDate ?? null, currentlyIn: !!b.currentlyIn,
+    ...(b.oosHits != null ? { oosHits: b.oosHits, oosMean: six(b.oosMean), oosLift: six(b.oosLift), oosWinRate: six(b.oosWinRate) } : {}),
+  });
+  // One name at a time: a search is CPU on this thread.
+  const rows = await boundedMap(spec.list as any[], async (meta) => {
+    let run: Awaited<ReturnType<typeof eng.rangeSingleRun>>;
+    // The page's own message for a name with no prices or too little history.
+    try { run = await eng.rangeSingleRun(meta.ticker, settings); } catch (e: any) { return { ticker: meta.ticker, none: true, why: String(e?.message ?? e) }; }
+    const r = search.runRangeSearch(run.payload);
+    return {
+      ticker: meta.ticker, bars: run.dates.length, from: run.dates[0] ?? null, to: run.dates.at(-1) ?? null,
+      features: activeIndicators.map((i) => i.label), swept: r.totalBuckets,
+      baselineMean: six(r.baselineMean), baselineN: r.baselineN, walkForward: !!r.walkForward,
+      ...(r.walkForward ? { oosBaselineMean: six(r.oosBaselineMean), oosBaselineN: r.oosBaselineN ?? null } : {}),
+      longsFound: r.longs.length, shortsFound: r.shorts.length,
+      longs: r.longs.slice(0, top).map(band), shorts: r.shorts.slice(0, top).map(band),
+    };
+  }, { concurrency: 1 });
+  return { rows, asked: (spec.list as any[]).length };
+};
+
 export const RESEARCH: Record<string, ResearchRun> = {
   "research-ma-cross": maCross,
   "research-rsi-regime": rsiRegime,
@@ -482,5 +514,6 @@ export const RESEARCH: Record<string, ResearchRun> = {
   "research-momentum": momentum,
   "research-combo": combo,
   "research-ma-slope": maSlope,
+  "research-range": range,
   "research-chart-state": chartState,
 };

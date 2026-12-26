@@ -7,7 +7,8 @@ import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import { MA_TYPES, type MaType } from "@/lib/maEngine";
 import { computeMaByType, harsiCompute, stochSeries, wilderRSI } from "@/lib/engine/charts";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
-import { isMetricInput, loadSignalSeries } from "@/lib/signalSeries";
+import { inputMetricOf, isMetricInput, loadSignalSeries } from "@/lib/signalSeries";
+import { RANGE_HORIZONS } from "@/lib/rangeDefaults";
 
 // HARSI feature series. The reconstructed page used to call window.__harsiCompute /
 // __harsiLabel, which nothing ever assigned — every harsi_* indicator kind silently
@@ -197,14 +198,8 @@ export interface ProgressState {
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
-export const HORIZON_OPTIONS = [
-  { days: 5, label: "1W" },
-  { days: 10, label: "2W" },
-  { days: 21, label: "1M" },
-  { days: 42, label: "2M" },
-  { days: 63, label: "3M" },
-  { days: 126, label: "6M" },
-];
+// The horizons live with the page's other settings (lib/rangeDefaults), which the connector reads too.
+export const HORIZON_OPTIONS = RANGE_HORIZONS;
 
 export const INDICATOR_KINDS: { kind: IndicatorKind; group: string; label: string }[] = [
   { kind: "rsi", group: "Oscillators", label: "RSI" },
@@ -552,4 +547,92 @@ export function rangeSplitDataset(
 /** Warm-up bars per frequency (pool / basket stock-by-stock runs). */
 export function rangeWarmup(freqMode: string): number {
   return freqMode === "weekly" ? 52 : freqMode === "monthly" ? 24 : 252;
+}
+
+/** The page state a single-name run reads (pages/RangeOptimizer.tsx runSingle). */
+export interface RangeSingleSettings {
+  inputSelection: any; freqMode: string; activeIndicators: Indicator[];
+  horizonDays: number; bins: number; comboSize: number; minHits: number; minLiftPct: number; walkForwardEnabled: boolean; trainPct: number;
+}
+
+/** One name's search as the page's Single mode builds it: the name's bars, its indicator features and the payload
+ *  lib/rangeSearch takes. Moved out of pages/RangeOptimizer.tsx runSingle as it stood: only its exits changed (the
+ *  page's progress line is `ctx.onCompute`, and what it handed its worker is returned). It throws the page's own
+ *  messages for a name with no prices or too little history. */
+export async function rangeSingleRun(
+  selectedTicker: string,
+  st: RangeSingleSettings,
+  ctx: { onCompute?: () => void } = {},
+): Promise<{ dates: string[]; payload: any; transfers: ArrayBuffer[] }> {
+  const { inputSelection, freqMode, activeIndicators, horizonDays, bins, comboSize, minHits, minLiftPct, walkForwardEnabled, trainPct } = st;
+  if (inputMetricOf(inputSelection)) {
+    // Features on the metric, forward returns on price (docs/metric-expansion-plan.md M5).
+    const item = await rangePoolItem(selectedTicker, { inputSelection, freqMode, activeIndicators });
+    if (!item) throw new Error(`No ${inputMetricOf(inputSelection)} history for ${selectedTicker} (need ≥${rangeWarmup(freqMode)} ${freqMode} bars).`);
+    ctx.onCompute?.();
+    return { dates: item.dates, payload: {
+      mode: "single", features: activeIndicators, horizonDays, bins, comboSize, minHits, minLift: minLiftPct / 100,
+      warmupBars: rangeWarmup(freqMode),
+      walkForward: walkForwardEnabled ? { enabled: true, trainPct: trainPct / 100 } : undefined,
+      single: { closes: item.closes, dates: item.dates, featureSeriesFlat: item.featureSeriesFlat, featureSeriesLen: item.featureSeriesLen },
+    }, transfers: [item.featureSeriesFlat.buffer] };
+  }
+  const raw = withPriceVariant(await (fetchTickerOHLCV as any)(selectedTicker), priceVariantOf(inputSelection));
+  if (!raw) throw new Error(`No price data for ${selectedTicker}.`);
+
+  const n = raw.adjCloses.length;
+  const adjHighs = new Array(n);
+  const adjLows = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const c = raw.closes[i];
+    const ac = raw.adjCloses[i];
+    const ratio = Number.isFinite(c) && c > 0 && Number.isFinite(ac) ? ac / c : 1;
+    adjHighs[i] = raw.highs[i] * ratio;
+    adjLows[i] = raw.lows[i] * ratio;
+  }
+
+  const ds = weeklyDownsampleObj(
+    {
+      dates: raw.dates,
+      opens: raw.opens,
+      highs: adjHighs,
+      lows: adjLows,
+      closes: raw.adjCloses,
+      adjCloses: raw.adjCloses,
+      volumes: raw.volumes,
+    },
+    freqMode
+  );
+
+  const warmup = freqMode === "weekly" ? 52 : freqMode === "monthly" ? 24 : 252;
+  if (ds.adjCloses.length < warmup) {
+    throw new Error(`Insufficient history for ${selectedTicker} (need ≥${warmup} ${freqMode} bars).`);
+  }
+
+  ctx.onCompute?.();
+
+  const cache = makeCache();
+  const seriesList = activeIndicators.map((ind) =>
+    computeIndicatorSeries(ind, ds.adjCloses, ds.highs, ds.lows, cache, ds.dates)
+  );
+  const flat = flattenFeatureMatrix(seriesList, ds.adjCloses.length);
+
+  const payload = {
+    mode: "single",
+    features: activeIndicators,
+    horizonDays,
+    bins,
+    comboSize,
+    minHits,
+    minLift: minLiftPct / 100,
+    warmupBars: warmup,
+    walkForward: walkForwardEnabled ? { enabled: true, trainPct: trainPct / 100 } : undefined,
+    single: {
+      closes: ds.adjCloses,
+      dates: ds.dates,
+      featureSeriesFlat: flat,
+      featureSeriesLen: ds.adjCloses.length,
+    },
+  };
+  return { dates: ds.dates, payload, transfers: [flat.buffer] };
 }

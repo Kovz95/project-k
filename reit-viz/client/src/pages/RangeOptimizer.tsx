@@ -9,8 +9,7 @@ import { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import { useUniverse } from "@/lib/universeContext";
 import { getTickers } from "@/lib/dataService";
 import { getDates } from "@/lib/dataService";
-import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
-import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
+import { priceVariantOf } from "@/lib/priceVariant";
 import { usePersistedState } from "@/lib/persistedState";
 import { useBaskets } from "@/lib/basketContext";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -54,7 +53,8 @@ import {
 } from "lucide-react";
 import { sendConfigToCharts, toChartMaType, registryMaTypeParam, type HandoffIndicator, type HandoffFreq } from "@/lib/chartIndicatorHandoff";
 
-import { computeHarsi, harsiIndicatorLabel, computeAllMAs, getMaLabel, weeklyDownsampleObj, isBasketTicker, computeRSI, computeROC, computeStoch, computeMaSlope, computePriceVsMa, computeMaSpread, HORIZON_OPTIONS, INDICATOR_KINDS, getFmtType, getIndicatorLabel, _idCounter, genId, DEFAULT_HARSI_OPTS, createIndicator, defaultIndicators, makeCache, computeIndicatorSeries, flattenFeatureMatrix, type IndicatorKind, type HarsiOpts, type Indicator, type RunMode, type BandPart, type Band, type RangeResult, type PoolExtras, type ProgressState, type MaCache, rangePoolItem, rangeWarmup } from "@/lib/rangeEngine";
+import { rangeSingleRun, computeHarsi, harsiIndicatorLabel, computeAllMAs, getMaLabel, isBasketTicker, computeRSI, computeROC, computeStoch, computeMaSlope, computePriceVsMa, computeMaSpread, HORIZON_OPTIONS, INDICATOR_KINDS, getFmtType, getIndicatorLabel, _idCounter, genId, DEFAULT_HARSI_OPTS, createIndicator, defaultIndicators, makeCache, computeIndicatorSeries, flattenFeatureMatrix, type IndicatorKind, type HarsiOpts, type Indicator, type RunMode, type BandPart, type Band, type RangeResult, type PoolExtras, type ProgressState, type MaCache, rangePoolItem } from "@/lib/rangeEngine";
+import { RANGE_BINS, RANGE_COMBO_SIZES, RANGE_DEFAULTS, rangeFreqMode } from "@/lib/rangeDefaults";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { alertPresetKey } from "@/lib/alerts";
 
@@ -1484,11 +1484,11 @@ export default function RangeOptimizer() {
   }, []);
 
   // Search params
-  const [comboSize, setComboSize] = useState(2);
-  const [bins, setBins] = useState(5);
-  const [horizonDays, setHorizonDays] = useState(21);
-  const [minHits, setMinHits] = useState(30);
-  const [minLiftPct, setMinLiftPct] = useState(1.5);
+  const [comboSize, setComboSize] = useState<number>(RANGE_DEFAULTS.comboSize);
+  const [bins, setBins] = useState<number>(RANGE_DEFAULTS.bins);
+  const [horizonDays, setHorizonDays] = useState(RANGE_DEFAULTS.horizonDays);
+  const [minHits, setMinHits] = useState(RANGE_DEFAULTS.minHits);
+  const [minLiftPct, setMinLiftPct] = useState(RANGE_DEFAULTS.minLiftPct);
   // Optional user setting; empty means every name in the pool.
   const [maxPoolTickers, setMaxPoolTickers] = useState<number | null>(null);
   const runPoolTickers = useMemo(() => {
@@ -1496,16 +1496,16 @@ export default function RangeOptimizer() {
     return classFilter.isGlobal ? topByMarketCap(poolTickers, maxPoolTickers) : poolTickers.slice(0, maxPoolTickers);
   }, [poolTickers, maxPoolTickers, classFilter.isGlobal]);
   const [poolDone, setPoolDone] = useState<{ ticker: string }[]>([]);
-  const [walkForwardEnabled, setWalkForwardEnabled] = useState(false);
-  const [trainPct, setTrainPct] = useState(70);
+  const [walkForwardEnabled, setWalkForwardEnabled] = useState(RANGE_DEFAULTS.walkForwardEnabled);
+  const [trainPct, setTrainPct] = useState(RANGE_DEFAULTS.trainPct);
 
   // Frequency
   const [isRunning, setIsRunning] = useState(false);
-  const { frequency, setFrequency, frequencyUI } = useFrequency("range", "daily", isRunning,
+  const { frequency, setFrequency, frequencyUI } = useFrequency("range", RANGE_DEFAULTS.frequency, isRunning,
     // The range search has no W/D or M/D path (it builds features on the bars
     // it searches) — offer only D/W/M so a run matches the picker.
     ["daily", "weekly", "monthly"]);
-  const freqMode = frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
+  const freqMode = rangeFreqMode(frequency);
 
   // Progress
   const [progress, setProgress] = useState<ProgressState>({
@@ -1834,79 +1834,12 @@ export default function RangeOptimizer() {
       setErrorMsg("Select a ticker.");
       return;
     }
-    if (inputMetricOf(inputSelection)) {
-      // Features on the metric, forward returns on price (docs/metric-expansion-plan.md M5).
-      const item = await rangePoolItem(selectedTicker, { inputSelection, freqMode, activeIndicators });
-      if (!item) throw new Error(`No ${inputMetricOf(inputSelection)} history for ${selectedTicker} (need ≥${rangeWarmup(freqMode)} ${freqMode} bars).`);
-      setProgress({ current: 0, total: 0, stage: "compute", fetched: 1, fetchTotal: 1 });
-      captureRunMeta(selectedTicker, item.dates);
-      await dispatchWorker({
-        mode: "single", features: activeIndicators, horizonDays, bins, comboSize, minHits, minLift: minLiftPct / 100,
-        warmupBars: rangeWarmup(freqMode),
-        walkForward: walkForwardEnabled ? { enabled: true, trainPct: trainPct / 100 } : undefined,
-        single: { closes: item.closes, dates: item.dates, featureSeriesFlat: item.featureSeriesFlat, featureSeriesLen: item.featureSeriesLen },
-      }, [item.featureSeriesFlat.buffer]);
-      return;
-    }
-    const raw = withPriceVariant(await (fetchTickerOHLCV as any)(selectedTicker), priceVariantOf(inputSelection));
-    if (!raw) throw new Error(`No price data for ${selectedTicker}.`);
-
-    const n = raw.adjCloses.length;
-    const adjHighs = new Array(n);
-    const adjLows = new Array(n);
-    for (let i = 0; i < n; i++) {
-      const c = raw.closes[i];
-      const ac = raw.adjCloses[i];
-      const ratio = Number.isFinite(c) && c > 0 && Number.isFinite(ac) ? ac / c : 1;
-      adjHighs[i] = raw.highs[i] * ratio;
-      adjLows[i] = raw.lows[i] * ratio;
-    }
-
-    const ds = weeklyDownsampleObj(
-      {
-        dates: raw.dates,
-        opens: raw.opens,
-        highs: adjHighs,
-        lows: adjLows,
-        closes: raw.adjCloses,
-        adjCloses: raw.adjCloses,
-        volumes: raw.volumes,
-      },
-      freqMode
-    );
-
-    const warmup = freqMode === "weekly" ? 52 : freqMode === "monthly" ? 24 : 252;
-    if (ds.adjCloses.length < warmup) {
-      throw new Error(`Insufficient history for ${selectedTicker} (need ≥${warmup} ${freqMode} bars).`);
-    }
-
-    setProgress({ current: 0, total: 0, stage: "compute", fetched: 1, fetchTotal: 1 });
-
-    const cache = makeCache();
-    const seriesList = activeIndicators.map((ind) =>
-      computeIndicatorSeries(ind, ds.adjCloses, ds.highs, ds.lows, cache, ds.dates)
-    );
-    const flat = flattenFeatureMatrix(seriesList, ds.adjCloses.length);
-
-    const payload = {
-      mode: "single",
-      features: activeIndicators,
-      horizonDays,
-      bins,
-      comboSize,
-      minHits,
-      minLift: minLiftPct / 100,
-      warmupBars: warmup,
-      walkForward: walkForwardEnabled ? { enabled: true, trainPct: trainPct / 100 } : undefined,
-      single: {
-        closes: ds.adjCloses,
-        dates: ds.dates,
-        featureSeriesFlat: flat,
-        featureSeriesLen: ds.adjCloses.length,
-      },
-    };
-    captureRunMeta(selectedTicker, ds.dates);
-    await dispatchWorker(payload, [flat.buffer]);
+    // The name's bars, features and the search's payload (lib/rangeEngine rangeSingleRun).
+    const run = await rangeSingleRun(selectedTicker, {
+      inputSelection, freqMode, activeIndicators, horizonDays, bins, comboSize, minHits, minLiftPct, walkForwardEnabled, trainPct,
+    }, { onCompute: () => setProgress({ current: 0, total: 0, stage: "compute", fetched: 1, fetchTotal: 1 }) });
+    captureRunMeta(selectedTicker, run.dates);
+    await dispatchWorker(run.payload, run.transfers);
   };
 
   const runPair = async () => {
@@ -2422,8 +2355,7 @@ export default function RangeOptimizer() {
             onChange={(e) => setComboSize(parseInt(e.target.value, 10))}
             disabled={isRunning}
           >
-            <option value={2}>2 indicators</option>
-            <option value={3}>3 indicators</option>
+            {RANGE_COMBO_SIZES.map((n) => <option key={n} value={n}>{n} indicators</option>)}
           </select></Hinted>
         </div>
 
@@ -2439,10 +2371,7 @@ export default function RangeOptimizer() {
             onChange={(e) => setBins(parseInt(e.target.value, 10))}
             disabled={isRunning}
           >
-            <option value={3}>3 (terciles)</option>
-            <option value={4}>4 (quartiles)</option>
-            <option value={5}>5 (quintiles)</option>
-            <option value={10}>10 (deciles)</option>
+            {RANGE_BINS.map((n) => <option key={n} value={n}>{n} ({({ 3: "terciles", 4: "quartiles", 5: "quintiles", 10: "deciles" } as Record<number, string>)[n]})</option>)}
           </select></Hinted>
         </div>
 
