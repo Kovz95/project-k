@@ -18,6 +18,8 @@ import { FUND_CONDITION_KINDS, METRIC_COND_OPS, STUDY_CONDITION_TYPES } from "@/
 import { RM_COLUMNS } from "@/lib/rankMatrix";
 import { PM_COLUMNS } from "@/lib/pairMatrix";
 import { DEFAULT_VAL_CFG, VAL_EVERY, VAL_LIMITS } from "@/lib/rankingValidateDefaults";
+import { VRR_DEFAULTS as VRR, VRR_BASES, VRR_IND_BASES, VRR_LEVEL_MODES, VRR_PAIR_BASES, VRR_RET_BARS, HORIZONS as VRR_HORIZONS, LOOKBACKS as VRR_LOOKBACKS } from "@/lib/vrrDefaults";
+import { MA_TYPES } from "@/lib/maEngine";
 import { tryKit, type Kit } from "./siteTools";
 import type { Ctx } from "./tools";
 
@@ -647,6 +649,57 @@ export const PAGE_TOOLS: PageTool[] = [
       return { ...(t.data as Row), ...(list ? { list: list.name } : {}), data_to: t.dataDate };
     },
   }),
+  page({
+    run: "val_rerate", page: "Re-rate and Residence", at: "/valuation",
+    does: "metrics against their own history",
+    about: [
+      "Re-rate and Residence's table by its own code: for each name and metric (the page's units), where it sits in its own history now (richness 0-100,",
+      "100 = the richest it has been, by the metric's orientation; z), a scenario (a % move, the nearest support and resistance on its own history, or a moving",
+      "average of the price or the metric), the moves to its median and its ends (rerate), the time spent in each richness band, its tail spells and the median",
+      "return over the horizon after days in a tail (time), its average and premium (level) and the shape of its daily changes (tails). columns says what each is.",
+      "pairs: every pair of the names as a ratio (price, or the first metric), up to the page's 4,005; pinned adds chosen pairs to the names table.",
+      "The names are tickers, a saved list or a group; none = the whole workbook. A tail return with few days is luck as often as not; none of this is shown to predict.",
+    ].join(" "),
+    settings: {
+      metrics: z.array(z.string().min(1).max(120)).min(1).max(12).default(VRR.metricKeys).describe("metrics by the page's names (any the workbook holds)"),
+      anchor: z.enum(VRR_LEVEL_MODES).default(VRR.levelMode).describe("the scenario: a fixed % move, the nearest critical levels, or a moving average"),
+      move: z.number().gt(-100).default(VRR.pctMove).describe("the % move, for anchor percent (a price move for a valuation multiple)"),
+      ma_type: z.enum(MA_TYPES as [string, ...string[]]).default(VRR.indMaType).describe("for anchor indicator"),
+      ma_period: z.number().int().min(2).default(VRR.indMaPeriod).describe("bars, for anchor indicator"),
+      ma_on: z.enum(VRR_IND_BASES).default(VRR.indBasis).describe("the average of the price or of the metric itself"),
+      lookback: z.union([z.enum(VRR_LOOKBACKS.map((l) => l.label) as [string, ...string[]]), z.number().int().min(20)])
+        .default(VRR_LOOKBACKS.find((l) => l.days === VRR.lookbackDays)!.label).describe("the history judged against: a preset or days"),
+      basis: z.enum(VRR_BASES).default(VRR.basis).describe("each day against the lookback before it, or against all history before it"),
+      horizon: z.enum(VRR_HORIZONS.map((h) => h.label) as [string, ...string[]]).default(VRR_HORIZONS.find((h) => h.days === VRR.horizon)!.label).describe("the forward return after a tail"),
+      families: z.array(z.enum(["level", "tails", "rerate", "time"])).default(["rerate", "time"]).describe("the page's column groups shown (now, richness, z and the scenario always)"),
+      tail_bars: z.enum(VRR_RET_BARS).default(VRR.retBars).describe("for tails: daily changes, or every 5th or 21st bar's"),
+      pairs: z.boolean().default(false).describe("every pair of the names as a ratio, in place of the names"),
+      pair_basis: z.enum(VRR_PAIR_BASES).default(VRR.pairBasis).describe("for pairs: the price ratio, or the first metric's"),
+      pinned: z.array(z.string().regex(/^[^/\s]+\/[^/\s]+$/)).max(50).optional().describe("pairs added to the names table, A/B"),
+      tickers: z.array(z.string().min(1).max(40)).min(1).max(1500).optional(),
+      list: z.string().min(1).max(120).optional().describe("a saved list's name: its names"),
+      group: z.object({ level: z.enum(LEVELS), name: z.string().min(1).max(120) }).strict().optional().describe("only the workbook names of one group"),
+      sort: z.string().min(1).max(40).default(VRR.sortCol).describe("ticker, or a column shown (the answer's columns)"),
+      sort_metric: z.string().min(1).max(120).optional().describe("the metric sort reads (default the first)"),
+      dir: z.enum(["asc", "desc"]).default(VRR.sortDir),
+      top: z.number().int().min(1).max(2000).default(100).describe("rows listed"),
+    },
+    async go(a, { k, tryRun, ctx, fresh }) {
+      if (a.tickers && a.list) throw new Error("one group: tickers or list");
+      const tickers = a.tickers?.length ? k.tickersOf(a.tickers, 1500, ctx) : undefined;
+      const list = a.list ? await k.basket(k.api, a.list) : undefined;
+      const spec = {
+        metrics: a.metrics, anchor: a.anchor, move: a.move, maType: a.ma_type, maPeriod: a.ma_period, maOn: a.ma_on,
+        lookback: a.lookback, basis: a.basis, horizon: a.horizon, families: a.families, tailBars: a.tail_bars,
+        pairs: a.pairs, pairBasis: a.pair_basis, pinned: a.pinned,
+        tickers, list: list ? { name: list.name, tickers: k.tickersOf(list.tickers, 1500, ctx) } : undefined, group: a.group,
+        sort: a.sort, sortMetric: a.sort_metric, dir: a.dir, top: a.top,
+      };
+      const t = await tryRun("research-val-rerate", spec, fresh, ctx);
+      if (t.status === "running") return running(t);
+      return { ...(t.data as Row), ...(list ? { list: list.name } : {}), data_to: t.dataDate };
+    },
+  }),
 ];
 
 /** A setting as page_runs shows it, read off its schema (never a second copy of a default or a choice). */
@@ -708,9 +761,9 @@ export function pageTools(k: Kit): void {
   tool("run_page", {
     title: "Run a page",
     description: [
-      "Runs a page outside Research on its own code; `settings` are the page's own (page_runs lists them, with defaults). Nothing is saved.",
+      "Runs a page outside Research on its own code with its own `settings` (page_runs lists them). Nothing is saved.",
       `The runs: ${PAGE_TOOLS.map((t) => `${t.run}, ${t.does}`).join("; ")}.`,
-      "An unknown setting is refused with the list. `running`: call again with the same arguments (or start_job, which waits).",
+      "An unknown setting is refused. `running`: call again with the same arguments (or start_job).",
     ].join(" "),
     inputSchema: {
       run: z.enum(RUNS), settings: z.record(z.string(), z.unknown()).optional(), fresh: z.boolean().default(false),

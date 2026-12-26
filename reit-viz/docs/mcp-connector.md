@@ -117,8 +117,8 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `run_screen` | `/api/alerts`, `POST /api/alerts/:id/try`, `POST /api/alerts/try`, `GET /api/alerts/try/:key` | one screen run now by its page's code, everything that passes; saves and posts nothing |
 | `research_pages` | none: `shared/mcpCoverage.json` and `server/mcp/researchTools.ts` | the Research hub's pages, the verbs each has and the tool that runs each; with a page, what its Optimize sweeps and its own settings with their defaults |
 | `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`, `research-harsi`, `research-zscore`, `research-momentum`, `research-combo`, `research-ma-slope`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI, Z-Score, Momentum, Combo, MA Slope): each name's best configurations, what followed their signals (Dual MA: a trade backtest), and where the name stands today |
-| `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs, Similar Setups, the Setups Screener, Sigma Snapshot, Price action, Rank Matrix and its Pairs tab, Ranking): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
-| `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`, `-rank-matrix-pairs`, `-ranking`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
+| `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs, Similar Setups, the Setups Screener, Sigma Snapshot, Price action, Rank Matrix and its Pairs tab, Ranking, Re-rate and Residence): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
+| `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`, `-rank-matrix-pairs`, `-ranking`, `-val-rerate`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
 | `alert_history` | `audit-actions.getDashboardStatsFromServer`, `getTriggerCountByDayFromServer`, `getAlertHistory`, `alert-actions.getTopTriggeredAlerts`, `alert-history-actions.getTriggerHistoryByTicker` | the dashboard's counts and fires a day, a stock's fires, an alert's checks |
 | `alert_monitoring` | `scheduler-actions.getSchedulerStatus`, `getExchangeSchedule`, `audit-actions.getPerformanceMetrics`, `getFailedPriceData`, `getAuditLog` | whether the checker ran: the scheduler's state, the checks and their errors, the alerts whose prices failed, each exchange's last run |
@@ -610,6 +610,26 @@ With `viz:write`:
     the tool names its templates in prose and the run's refusal lists them). Run against the old code on 17
     templates, 120 tables, 12,840 sorts and 10 validations: the same each time.
   - Not in it: the revision, attribution and Chart says columns, Validate's two-metric quadrant, and the CSV.
+  - Tests: `page-runs` (the real engine) and `mcp.test.ts`.
+- **`val_rerate`** (2026-12-26) is Re-rate and Residence's table (`/valuation`): for each name and metric (the page's
+  units), where it sits in its own history now (richness 0–100 by the metric's orientation, so 100 is always rich; z),
+  the scenario, the moves to its median and its ends, the time spent in each richness band with its tail spells and the
+  median return over the horizon after days in a tail. `columns` gives each column in the page's own words.
+  - The scenario is the page's Anchor: a % move (for a valuation multiple a price move), the nearest support and
+    resistance found on the metric's own history, or a moving average of the price or the metric. The lookback is a
+    preset or days; each day is judged against the lookback before it, or all history before it (`basis`).
+  - `families` are the page's column groups: rerate and time (its defaults), level (average, spread, premium) and
+    tails (the shape of the daily changes, or every 5th or 21st bar's).
+  - `pairs` is the page's pairs mode, every pair of the names as a ratio (the price's, or the first metric's), up to
+    the page's 4,005; `pinned` adds chosen pairs to the names table as the page's pinned rows. A name whose series is
+    too short or stopped printing has no reading (the page's freshness rule), and the answer lists it.
+  - The page's code moved as it stood: its rows (each name's cells, the pairs, the pinned pairs), a cell's reading
+    under each column, the tails, the Cheap / Fair / Rich counts and the order into `client/src/lib/vrrTable.ts`; its
+    defaults, choices, horizons and lookback presets into the pure `lib/vrrDefaults.ts` (`rerateEngine` and
+    `valuationRerate` re-export them); `computeReturns` out of a component into `lib/valuationContext.ts`. Run against
+    the old code on 108 runs, 99,144 cells and 16,128 sorts: the same each time.
+  - Not in it: the distribution views (small multiples, overlay, box, peers now), the grouping, the column filters and
+    the CSV.
   - Tests: `page-runs` (the real engine) and `mcp.test.ts`.
 - **`run_screen`** (2026-12-25) is a read: a try (`server/alerts/tryRun.ts`) runs one adapter in the Nightly
   Screens' own worker and stores nothing: no run row, no hit, no "seen" key, no Inbox card, so a nightly run's

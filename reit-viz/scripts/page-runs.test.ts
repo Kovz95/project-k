@@ -124,7 +124,9 @@ g.fetch = async (u: any, init?: RequestInit) => {
   const t = /^\/api\/ticker\/([A-Z0-9]+)$/.exec(p)?.[1];
   if (t && series[t]) {
     const c = series[t];
-    return json({ dates: axis.slice(-c.length), metrics: { close: c, Close: c, Open: c, High: c.map((v) => v * 1.01), Low: c.map((v) => v * 0.99), Volume: c.map(() => 1e6), "P/FFO (FY1)": pfo[t].slice(-c.length) } });
+    // Re-rate's metrics too (a name's slim record: every metric it holds).
+    const rerate = Object.fromEntries(Object.entries(RANK_SERIES).map(([m, f]) => [m, f(t)]));
+    return json({ dates: axis.slice(-c.length), metrics: { close: c, Close: c, Open: c, High: c.map((v) => v * 1.01), Low: c.map((v) => v * 0.99), Volume: c.map(() => 1e6), "P/FFO (FY1)": pfo[t].slice(-c.length), ...rerate } });
   }
   return json({ error: "not stubbed" }, 404);
 };
@@ -978,4 +980,125 @@ test("research-ranking: Validate on the tab's own run, its fitted weights, the t
   await assert.rejects(R({ ...ask, validate: { years: 20 } }), /validate.years is a whole number from 1 to 15 \(the tab's range\)/);
   await assert.rejects(R({ ...ask, validate: { every: "daily" } }), /validate.every is one of weekly, monthly, quarterly, semi-annual, annual/);
   await assert.rejects(R({ ...ask, validate: { within: "country" } }), /validate.within is one of/);
+});
+
+// ── Re-rate and Residence ──
+const VRR_BASE = { basis: "trailing", lookbackDays: 1260, pctMove: 20, levelMode: "percent", indMaType: "EMA", indMaPeriod: 200, indBasis: "price" };
+const vrrPage = async (keys: string[], over: Record<string, unknown> = {}, sort = "rich", dir: "asc" | "desc" = "desc", horizon = 63) => {
+  const [T, { fetchWorkbookTickers }] = await Promise.all([import("@/lib/vrrTable"), import("@/lib/fetchWorkbookTickers")]);
+  const names = (await fetchWorkbookTickers()).map((t) => ({ ticker: t.ticker, name: t.name, economy: t.economy, sector: t.sector, subsector: t.subsector, industryGroup: t.industryGroup, industry: t.industry, subindustry: t.subindustry })) as any[];
+  const st = { ...VRR_BASE, ...over } as any;
+  const rows = await T.vrrSingleRows(names, keys, st);
+  const { metrics, pairRatioMetric } = T.vrrMetricsOf(keys, "price");
+  const shown = T.vrrShown(metrics, pairRatioMetric, keys, false, null);
+  const ctx = { ...shown, tailsByKey: new Map(), horizon, indicatorMode: st.levelMode === "indicator", criticalMode: st.levelMode === "critical" };
+  return { T, names, rows, ctx, shown, sorted: T.vrrSortRows(rows, sort as any, dir, shown.effSortMetric, ctx) };
+};
+test("research-val-rerate: the page's table on its own code, its defaults, and the page reads the same module", async () => {
+  const R = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-val-rerate"] as typeof run;
+  const [D, VC] = await Promise.all([import("@/lib/vrrDefaults"), import("@/lib/vrrColumns")]);
+  writes.length = 0;
+  const out = await R({});
+  assert.equal(out.mode, "names");
+  assert.deepEqual(out.settings, { anchor: "percent", move_pct: D.VRR_DEFAULTS.pctMove, lookback: "5Y", basis: "trailing", horizon: "3M", families: ["rerate", "time"] }, "the page's defaults");
+  assert.deepEqual(out.metrics.map((m: { metric: string }) => m.metric), D.VRR_DEFAULTS.metricKeys);
+  const { T, names, rows, ctx, sorted } = await vrrPage(D.VRR_DEFAULTS.metricKeys);
+  assert.equal(out.names, names.length);
+  assert.ok(rows.length >= 5 && rows.length < names.length, "SHORT has too little history");
+  assert.deepEqual(out.no_reading, names.filter((t) => !rows.some((r) => r.meta.ticker === t.ticker)).map((t) => t.ticker));
+  assert.deepEqual(out.rows.map((r: { ticker: string }) => r.ticker), sorted.map((r) => r.meta.ticker), "the page's order: richest first");
+  const mk = D.VRR_DEFAULTS.metricKeys[0];
+  const cols = VC.vrrColumns(T.vrrColCtx({ horizon: 63, pctMove: 20, indLabel: "EMA200", indBasis: "price", indicatorMode: false, criticalMode: false, basis: "trailing", lookbackDays: 1260 }), { level: false, tails: false, rerate: true, time: true }).filter((c) => c.col);
+  assert.deepEqual(Object.keys(out.columns), cols.map((c) => c.col), "the page's columns for these families");
+  assert.ok(out.columns.fwdRich.startsWith("Fwd 3M when rich: "), "the page's own words");
+  for (const [i, r] of sorted.entries()) for (const c of cols) {
+    const v = T.vrrCellValue(r, c.col!, mk, ctx);
+    assert.equal(out.rows[i].readings[mk][c.col!], v == null ? null : +v.toPrecision(6), `${r.meta.ticker} ${c.col}`);
+  }
+  const first = out.rows[0].readings[mk], cell = sorted[0].byMetric[mk];
+  assert.equal(Object.values(first.bands_pct_of_time).reduce((a: number, b: any) => a + b, 0) > 99, true, "the bands cover the history");
+  assert.deepEqual(first.tail_days, { rich: cell.res!.fwd[63].rich.n, cheap: cell.res!.fwd[63].cheap.n, all: cell.res!.fwd[63].base.n, thin_below: 60 });
+  const z = T.vrrZSummary(rows, mk, ctx.effMetrics[0])!;
+  assert.deepEqual(out.cheap_fair_rich, { on: mk, cheap: z.cheap, fair: z.fair, rich: z.rich, median_z: +z.medianZ.toPrecision(6), names: z.n, rule: "z beyond ±1 on its own history, by the metric's orientation" });
+  assert.deepEqual(out.sort, { by: "rich", metric: mk, dir: "desc" });
+  assert.deepEqual(writes, [], "a read");
+  // The page reads these modules.
+  const page = fs.readFileSync("client/src/pages/ValuationRerateResidence.tsx", "utf8");
+  for (const f of ["vrrSingleRows(", "vrrPairRows(", "vrrCustomPairRows(", "vrrSortRows(", "vrrCellValue(", "vrrTails(", "vrrZSummary(", "vrrColCtx(", "vrrMetricsOf(", "vrrShown(", "retBarsOf(", "VRR_DEFAULTS.pctMove", "VRR_DEFAULTS.lookbackDays", "PAIR_CONFIRM_ABOVE"]) assert.ok(page.includes(f), f);
+});
+
+test("research-val-rerate: two metrics, the other anchors, the level and tails families, a sort, a group, pinned pairs, a list", async () => {
+  const R = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-val-rerate"] as typeof run;
+  const keys = ["P/FFO FY2", "Dividend Yield"];
+  const two = await R({ metrics: keys, families: ["level", "tails"], tailBars: "weekly", sort: "z", sortMetric: "Dividend Yield", dir: "asc" });
+  assert.deepEqual(two.metrics.map((m: { metric: string; low_is_cheap: boolean }) => [m.metric, m.low_is_cheap]), [["P/FFO FY2", true], ["Dividend Yield", false]], "a yield reads the other way");
+  const { T, rows, ctx } = await vrrPage(keys, {}, "z", "asc");
+  const tails = T.vrrTails(rows, 5, 52);
+  const ctx2 = { ...ctx, tailsByKey: tails };
+  const sorted = T.vrrSortRows(rows, "z", "asc", "Dividend Yield", ctx2);
+  assert.deepEqual(two.rows.map((r: { ticker: string }) => r.ticker), sorted.map((r) => r.meta.ticker), "sorted on the second metric's z");
+  assert.ok("mean" in two.columns && "annVol" in two.columns && !("fwdRich" in two.columns));
+  const r0 = sorted[0];
+  assert.equal(two.rows[0].readings["Dividend Yield"].annVol, +T.vrrCellValue(r0, "annVol", "Dividend Yield", ctx2)!.toPrecision(6), "the tails on weekly bars");
+  assert.equal(two.rows[0].readings["Dividend Yield"].m0, +r0.byMetric["Dividend Yield"].rr!.m0.toPrecision(6));
+  assert.ok(two.rows[0].readings["Dividend Yield"].m0 > 1, "a yield in the page's units (percent)");
+  assert.equal(two.cheap_fair_rich.on, "Dividend Yield");
+  // Critical levels, and a moving average of the metric.
+  const crit = await R({ anchor: "critical" });
+  assert.ok(crit.rows.some((r: any) => r.readings["P/FFO FY2"].levels?.support || r.readings["P/FFO FY2"].levels?.resistance), "levels found on the metric's own history");
+  assert.ok(crit.columns.proForma.startsWith("To support"));
+  const ma = await R({ anchor: "indicator", maType: "SMA", maPeriod: 50, maOn: "metric", horizon: "1M", lookback: "2Y", basis: "expanding" });
+  assert.deepEqual(ma.settings, { anchor: "indicator", ma: "SMA50", ma_on: "metric", lookback: "2Y", basis: "expanding", horizon: "1M", families: ["rerate", "time"] });
+  const m = await vrrPage(["P/FFO FY2"], { levelMode: "indicator", indMaType: "SMA", indMaPeriod: 50, indBasis: "metric", lookbackDays: 500, basis: "expanding" }, "rich", "desc", 21);
+  assert.deepEqual(ma.rows.map((r: { ticker: string }) => r.ticker), m.sorted.map((r) => r.meta.ticker));
+  const a0 = m.sorted[0].byMetric["P/FFO FY2"].indAnchor!;
+  assert.deepEqual(ma.rows[0].readings["P/FFO FY2"].ma, { label: a0.label, level: +a0.level.toPrecision(6), move_pct: +a0.move.toPrecision(6) });
+  assert.ok("fwdRich" in ma.columns && ma.columns.fwdRich.startsWith("Fwd 1M"));
+  // A group, names, a list, and pinned pairs (rows of the names table, its order).
+  const grp = await R({ group: { level: "subsector", name: "retail" } });
+  assert.deepEqual(grp.rows.map((r: { ticker: string }) => r.ticker).sort(), ["DN2", "UP2"]);
+  const pin = await R({ tickers: ["UP1", "DN1", "NOPE"], pinned: ["up1/dn2"], sort: "ticker", dir: "asc" });
+  assert.deepEqual(pin.rows.map((r: { ticker: string }) => r.ticker), ["DN1", "UP1", "UP1/DN2"], "a pinned pair stays in whatever the names");
+  assert.deepEqual(pin.rows[2].legs, ["UP1", "DN2"]);
+  assert.equal(pin.rows[2].pinned, true);
+  assert.deepEqual(pin.not_in_workbook, ["NOPE"]);
+  assert.deepEqual(pin.pinned, { asked: 1, with_reading: 1 });
+  const fwd = await R({ sort: "fwdCheap" });
+  assert.match(fwd.sort.note, /tail days first/);
+});
+
+test("research-val-rerate: pairs as ratios, on the price or a metric, and the page's refusals", async () => {
+  const R = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-val-rerate"] as typeof run;
+  const T = await import("@/lib/vrrTable");
+  const legs = ["UP1", "UP2", "MID", "DN1"];
+  const out = await R({ pairs: true, tickers: legs, top: 3 });
+  assert.equal(out.mode, "pairs");
+  assert.equal(out.pairs, 6);
+  assert.deepEqual(out.metrics, [{ metric: "A/B Price Ratio" }]);
+  const { fetchWorkbookTickers } = await import("@/lib/fetchWorkbookTickers");
+  const names = (await fetchWorkbookTickers()).filter((t) => legs.includes(t.ticker)).sort((a, b) => a.ticker.localeCompare(b.ticker)) as any[];
+  const rows = await T.vrrPairRows(names, "price", "P/FFO FY2", VRR_BASE as any, { aborted: false });
+  const { metrics, pairRatioMetric } = T.vrrMetricsOf(["P/FFO FY2"], "price");
+  const shown = T.vrrShown(metrics, pairRatioMetric, ["P/FFO FY2"], true, null);
+  const sorted = T.vrrSortRows(rows, "rich", "desc", shown.effSortMetric, { ...shown, tailsByKey: new Map(), horizon: 63, indicatorMode: false, criticalMode: false });
+  assert.deepEqual(out.rows.map((r: { ticker: string }) => r.ticker), sorted.slice(0, 3).map((r) => r.meta.ticker), "every pair of the names, A before B by ticker, in the page's order");
+  assert.equal(out.more, sorted.length - 3);
+  assert.ok(out.rows[0].readings.ratio && "rich" in out.rows[0].readings.ratio);
+  assert.equal(out.cheap_fair_rich.on, "ratio");
+  const mul = await R({ pairs: true, tickers: legs, pairBasis: "multiple", metrics: ["P/FFO FY2", "Dividend Yield"] });
+  assert.deepEqual(mul.metrics, [{ metric: "A/B P/FFO FY2 Ratio", of: "P/FFO FY2", note: "pairs read the first metric only (the page's rule)" }]);
+  const refused = async (spec: object, re: RegExp) => assert.rejects(R(spec), re);
+  await refused({ anchor: "levels" }, /anchor is percent, critical, indicator/);
+  await refused({ lookback: 5 }, /lookback is 1Y, .* or a number of days from 20/);
+  await refused({ horizon: "2M" }, /horizon is 1M, 3M, 6M/);
+  await refused({ maType: "XMA" }, /ma_type is SMA/);
+  await refused({ families: ["rerate", "bogus"] }, /families are .*: not bogus/);
+  await refused({ sort: "mean" }, /sort is ticker or a column shown/);
+  await refused({ sortMetric: "P/AFFO FY2" }, /sort_metric is one of the metrics/);
+  await refused({ pairs: true, pinned: ["UP1/DN1"] }, /leave pairs off to pin them/);
+  await refused({ pinned: ["UP1"] }, /written A\/B/);
+  await refused({ pairs: true, tickers: ["UP1"] }, /two names or more/);
+  await refused({ group: { level: "sector", name: "Nope" } }, /no workbook name has sector "Nope"/);
+  await refused({ tickers: ["NOPE"] }, /none of the names asked is a workbook name/);
+  await refused({ move: -100 }, /move is a % above/);
 });

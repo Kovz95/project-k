@@ -238,6 +238,17 @@ the two; Similar Setups and the Setups Screener, one search on two pages, in one
    ranges and rebalance choices into the pure `lib/rankingValidateDefaults.ts`, as they stood (run against the old
    code on 17 templates, 120 tables, 12,840 sorts and 10 validations: the same each time). Not in it: the revision,
    attribution and Chart says columns (loaders of their own), Validate's two-metric quadrant, and the CSV.
+9. **Re-rate and Residence** (run `val_rerate`, built 2026-12-26). `research-val-rerate` is the page's table: for each
+   name and metric, where it sits in its own history now, the scenario (a % move, the nearest critical levels or a
+   moving average), the moves to its median and its ends, the time spent in each richness band and the forward return
+   after a tail, with the Level and Tails columns when asked; or every pair of the names as a ratio (its pairs mode, up
+   to the page's 4,005 pairs), and pinned pairs in the names table; the Cheap / Fair / Rich counts and the table's
+   order. What the component did to make its rows (each name's cells, the pairs, the pinned pairs), a cell's reading
+   under each column, the tails, the counts and the order moved into `client/src/lib/vrrTable.ts` as it stood, its
+   defaults, choices, horizons and lookback presets into the pure `lib/vrrDefaults.ts` (`rerateEngine` and
+   `valuationRerate` re-export them), and `computeReturns` out of a component into `lib/valuationContext.ts` (run
+   against the old code on 108 runs, 99,144 cells and 16,128 sorts: the same each time). Not in it: the distribution
+   views (small multiples, overlay, box, peers now), the grouping, the column filters and the CSV.
 
 ### C. Read what is still unread
 
@@ -294,7 +305,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 236: 84 covered, 68 partly, 70 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 236: 86 covered, 68 partly, 68 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 28 covered, 0 partly, 12 to build, 9 off, 0 need none |
 | Server routes | 272: 172 covered, 0 partly, 39 to build, 41 off, 20 need none |
 | Alert section actions | 133: 57 covered, 0 partly, 27 to build, 47 off, 2 need none |
@@ -394,8 +405,8 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | Page | What a person does there | Through the connector |
 |---|---|---|
 | **Valuation, Distributions, Re-rate and Residence** `/valuation` `/distributions` `/val-rerate` `/val-residence` | A name's valuation against its own history and its peers | ✅ `valuation_snapshot`, `metric_history` |
-|  | Re-rate: what followed when a name was this cheap or rich | ☐ B6 |
-|  | Residence: time spent in the tails, by name and by pair | ☐ B6 |
+|  | Re-rate: what followed when a name was this cheap or rich | ✅ `run_page`, `page_runs` |
+|  | Residence: time spent in the tails, by name and by pair | ✅ `run_page`, `page_runs` |
 |  | Its nightly screen (`val-rerate`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 |  | Box, violin, small multiples, overlays | view only |
 | **Valuation Workbench** `/valuation-workbench` `/premium-discount` `/attribution` | Premium or discount to peers, and whether it is unusual for the name (the verdict) | ✅ `relative_value` |
