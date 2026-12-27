@@ -348,7 +348,8 @@
   { "group": "Setups", "page": "MTF Setups", "at": ["/mtf-setups"], "does": [
     {"what": "Names meeting a set of tests on several timeframes", "is": "todo", "step": "B4"},
     {"nightly": "mtf-setups"},
-    {"what": "Save an MTF setup; bookmark a name", "is": "todo", "step": "A2"}
+    {"what": "Save an MTF setup on its Templates bar", "is": "todo", "step": "A2"},
+    {"what": "Bookmark a name", "is": "off", "why": "kept in the browser alone (localStorage), so nothing on the server can read or write it"}
   ] },
   { "group": "Setups", "page": "Analogs", "at": ["/analogs"], "does": [
     {"what": "Past stretches most like a name's now, ranked, and what followed", "is": "tool", "tools": ["run_page", "page_runs"]},
@@ -384,7 +385,8 @@
   { "page": "Add Alert", "at": ["/alerts/add"], "does": [
     {"what": "Create alerts: any condition, a ratio, timeframe groups, a valuation", "is": "tool", "tools": ["create_alerts", "list_indicators"]},
     {"what": "How did this do before?", "is": "tool", "tools": ["condition_history"]},
-    {"what": "Indicator Response's past legs", "is": "tool", "tools": ["condition_history"]}
+    {"what": "Indicator Response's past legs", "is": "tool", "tools": ["condition_history"]},
+    {"what": "Save a Pullback in trend setup by name, or delete one (its builder, here and on the Scanner)", "is": "tool", "tools": ["save_pullback_setup", "delete_saved"]}
   ] },
   { "page": "Nightly Screens", "at": ["/alerts/screens"], "does": [
     {"what": "What the screens found, night by night", "is": "tool", "tools": ["nightly_hits", "list_nightly_scans"]},
@@ -886,9 +888,9 @@
   "inbox-actions.setInboxRoute": {"is": "tool", "tools": ["route_inbox"]},
   "inbox-actions.starInboxNotification": {"is": "tool", "tools": ["mark_inbox"]},
   "inbox-actions.updateInboxChannel": {"is": "tool", "tools": ["edit_inbox_channel"]},
-  "mtf-setup-actions.deleteMtfSetup": {"is": "todo", "step": "A2"},
-  "mtf-setup-actions.listMtfSetups": {"is": "todo", "step": "A2"},
-  "mtf-setup-actions.saveMtfSetup": {"is": "todo", "step": "A2"},
+  "mtf-setup-actions.deleteMtfSetup": {"is": "tool", "tools": ["delete_saved"]},
+  "mtf-setup-actions.listMtfSetups": {"is": "tool", "tools": ["save_pullback_setup", "delete_saved"]},
+  "mtf-setup-actions.saveMtfSetup": {"is": "tool", "tools": ["save_pullback_setup"]},
   "portfolio-actions.addStocksToPortfolio": {"is": "tool", "tools": ["edit_list"]},
   "portfolio-actions.listPortfolios": {"is": "tool", "tools": ["saved_lists", "edit_list"]},
   "portfolio-actions.removeStocksFromPortfolio": {"is": "tool", "tools": ["edit_list"]},

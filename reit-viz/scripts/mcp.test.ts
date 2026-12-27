@@ -65,6 +65,9 @@ import { SCANNER_OPENS, scannerPresetOf } from "../client/src/stock-alerts/lib/s
 import { presetsWithSaved, type PagePreset } from "../client/src/lib/pagePresetList";
 import { isModeScopedKey } from "../client/src/lib/dataModeBoot";
 import { TEMPLATE_PAGES } from "../server/mcp/pageTemplateKeys";
+import { DEFAULT_PULLBACK_SETUP, applySetupTemplate, chooseSetupTrend, chooseSetupTrigger, pullbackAlertName, pullbackExpressions, type PullbackSetup } from "../client/src/stock-alerts/app/alerts/add/_components/pullbackPreset";
+import { SETUP_TEMPLATES } from "../client/src/stock-alerts/app/alerts/add/_components/setupRules";
+import { toSavedMtfSetup, type SavedMtfSetup } from "../client/src/stock-alerts/lib/mtf-setup-types";
 import type { SavedPreset } from "../client/src/stock-alerts/lib/store/scanner";
 import { TIME_ZONE_KEY } from "../shared/timeZonePref";
 import { toWire } from "../shared/stockAlertsWire";
@@ -338,6 +341,8 @@ const site = {
   screenerPresets: [{ id: 1, label: "Cheap offices", conditions: JSON.stringify([{ leftMetric: "P/FFO FY2", operator: "<", rightType: "value", rightValue: 15 }]), createdAt: "2026-12-01T00:00:00.000Z" }] as { id: number; label: string; conditions: string; createdAt: string }[],
   excluded: { workbook: ["CCC"], global: [] } as Record<string, string[]>,
   scanPresets: [] as Record<string, any>[],
+  /** The Pullback in trend builder's saved setups (mtf-setup-actions). */
+  mtfSetups: [] as SavedMtfSetup[],
   scanTemplates: [{ kind: "template", name: "Washout", conditions: ["rsi(14) < 30"], savedAt: "2026-12-01T00:00:00.000Z" }] as Record<string, any>[],
   /** Charts' saved charts, as the store answers them (the state a string, the columns in snake case). One the person
    *  made by hand: a price with an RSI set the old way and a line drawn on it. */
@@ -1144,6 +1149,10 @@ function mountSite(app: express.Express) {
       "scanner-preset-actions.listScannerPresets": () => site.scanPresets,
       "scanner-preset-actions.saveScannerPreset": () => { site.scanPresets = [...site.scanPresets.filter((p) => p.name !== a.name), a]; },
       "scanner-preset-actions.deleteScannerPreset": () => { site.scanPresets = site.scanPresets.filter((p) => p.name !== a); },
+      // As the real actions: listed by name, saved or written over under the trimmed name, deleted by it.
+      "mtf-setup-actions.listMtfSetups": () => [...site.mtfSetups].sort((x, y) => x.name.localeCompare(y.name)),
+      "mtf-setup-actions.saveMtfSetup": () => { site.mtfSetups = [...site.mtfSetups.filter((p) => p.name !== a.name.trim()), { ...a, name: a.name.trim() }]; },
+      "mtf-setup-actions.deleteMtfSetup": () => { site.mtfSetups = site.mtfSetups.filter((p) => p.name !== String(a).trim()); },
       "scanner-template-actions.listScannerTemplates": () => site.scanTemplates,
       "scanner-template-actions.saveScannerTemplate": () => { site.scanTemplates = [...site.scanTemplates.filter((t) => t.name !== a.name), a]; },
       "scanner-template-actions.deleteScannerTemplate": () => { site.scanTemplates = site.scanTemplates.filter((t) => t.name !== a); },
@@ -2854,10 +2863,10 @@ test("the tools that change something: only with the box ticked, each as the sit
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
     return c;
   };
-  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "restore_book", "route_inbox", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_page_template", "save_pair_composite", "save_pair_judge", "save_ranking_template", "save_research_screen", "save_scan_setup", "save_scanner_preset", "save_screener_preset", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
+  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "restore_book", "route_inbox", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pullback_setup", "save_ranking_template", "save_research_screen", "save_scan_setup", "save_scanner_preset", "save_screener_preset", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
   // The consent page says what the box covers; without it none of these tools is there to call.
   const asked = await connect(cookie, "asked");
-  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner template or preset, a ranking template, a Stock Screener preset or a template on a Research page's Templates bar \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
+  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner template or preset, a ranking template, a Stock Screener preset, a template on a Research page's Templates bar or a Pullback in trend setup \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
   assert.match((await connect(cookie)).html, /It can't change or delete what you've saved, send messages, or create alerts\./);
   const reader = await open(asked.tokens);
   assert.ok(!(await reader.listTools()).tools.some((t) => WRITES.includes(t.name)));
@@ -2867,7 +2876,7 @@ test("the tools that change something: only with the box ticked, each as the sit
   const writer = await open((await connect(cookie, "ticked")).tokens);
   const tools = (await writer.listTools()).tools;
   assert.deepEqual(tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name).sort(), WRITES);
-  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "edit_inbox_channel", "merge_lists", "restore_book", "route_inbox", "save_page_template", "save_pair_composite", "save_pair_judge", "save_scanner_preset", "set_my_ranking", "set_rank_calls", "set_tag_column"], "a tool that can delete for good says so");
+  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "edit_inbox_channel", "merge_lists", "restore_book", "route_inbox", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pullback_setup", "save_scanner_preset", "set_my_ranking", "set_rank_calls", "set_tag_column"], "a tool that can delete for good says so");
   for (const t of tools) assert.ok((t.description ?? "").length > 40 && (t.description ?? "").length < 1200, t.name);
   const run = async (name: string, args: Record<string, unknown>) => {
     const r = await writer.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
@@ -3703,6 +3712,73 @@ test("the tools that change something: only with the box ticked, each as the sit
   const barSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "client/src/components/PagePresets.tsx"), "utf8").replace(/\r\n/g, "\n");
   assert.match(barSrc, /const nm = presetSaveName\(presets, name\);[\s\S]{0,600}?const next = presetsWithSaved\(presets, nm, config, BOOT_DATA_MODE, snap, Date\.now\(\)\);\s+setPresets\(next\);\s+saveServerPref\(storageKey, next\);/);
   assert.match(barSrc, /const next = presetsWithout\(presets, id\);\s+setPresets\(next\);\s+saveServerPref\(storageKey, next\);/);
+
+  // save_pullback_setup: the Pullback in trend builder's Save (PullbackPresetBuilder handleSave → toSavedMtfSetup →
+  // mtf-setup-actions.saveMtfSetup), on the builder's own setup from its opening state.
+  site.mtfSetups = [];
+  const pbSaves = () => sent("mtf-setup-actions.saveMtfSetup").map((c) => c.arg as SavedMtfSetup);
+  // As stored: the builder's payload goes to the site as JSON (a template row's `period: undefined` doesn't).
+  const noTime = (x: SavedMtfSetup) => JSON.parse(JSON.stringify({ ...x, savedAt: "T" }));
+  const pbOf = (over: Partial<PullbackSetup>) => noTime(toSavedMtfSetup({ ...DEFAULT_PULLBACK_SETUP, ...over }));
+  const closeOverEma = { left: { kind: "close", tf: "higher" }, op: ">", right: { kind: "operand", operand: { kind: "ema", tf: "higher", period: 20 } } };
+  const rsiUnder = { left: { kind: "rsi", tf: "lower", period: 14 }, op: "<", right: { kind: "number", value: 35 } };
+  assert.match((await run("save_pullback_setup", {})).error!, /give the setup a `name`: the builder saves only a named setup/);
+  assert.match((await run("save_pullback_setup", { name: "X", trend_rows: [closeOverEma] })).error!, /trend_rows are a custom trend's/);
+  assert.match((await run("save_pullback_setup", { name: "X", trigger_rows: [rsiUnder] })).error!, /trigger_rows are a custom trigger's/);
+  assert.match((await run("save_pullback_setup", { template: SETUP_TEMPLATES[0].id, direction: "short" })).error!, /a template fills the direction and both lists, as the builder's Templates do: leave out direction/);
+  assert.match((await run("save_pullback_setup", { name: "X", trend_rule: "custom", trend_rows: [] })).error!, /^Trend: add at least one rule, or pick a built-in rule\.$/);
+  assert.match((await run("save_pullback_setup", { name: "X", pullback_rule: "ema_touch", level: 3 })).error!, /takes no level/);
+  assert.match((await run("save_pullback_setup", { name: "X", pullback_rule: "custom", trigger_rows: [rsiUnder], level: 30 })).error!, /a custom trigger has no threshold/);
+  assert.match((await run("save_pullback_setup", { name: "X", trend_rule: "custom", trend_rows: [{ ...closeOverEma, left: { kind: "close", tf: "higher", period: 5 } }] })).error!, /Close takes no period/);
+  assert.match((await run("save_pullback_setup", { name: "X", trend_rule: "custom", trend_rows: [{ ...closeOverEma, right: { kind: "operand", operand: { kind: "sma", tf: "higher", period: 501 } } }] })).error!, /^Trend rule 1: /);
+  assert.match((await run("save_pullback_setup", { name: "X", pullback_rule: "stoch", level: Number.NaN })).error!, /level|number/i);
+  assert.equal(pbSaves().length, 0, "nothing refused is saved");
+  const dip = (await run("save_pullback_setup", { name: "  Dip buys ", pullback_rule: "stoch" })).data;
+  assert.deepEqual(noTime(pbSaves().at(-1)!), pbOf({ name: "  Dip buys ", pullbackRule: "stoch", level: 20 }), "the builder's payload: a built-in rule at its default for the direction");
+  const dipSetup = { ...DEFAULT_PULLBACK_SETUP, name: "  Dip buys ", pullbackRule: "stoch" as const, level: 20 };
+  assert.deepEqual([dip.saved, dip.name, dip.direction, dip.trend, dip.trigger, dip.level, dip.on, dip.conditions, dip.alert_name, dip.setups_now],
+    [true, "Dip buys", "long", "ema", "stoch", 20, "Weekly→Daily", pullbackExpressions(dipSetup), pullbackAlertName(dipSetup), 1]);
+  assert.ok(dip.conditions.length > 0);
+  await run("save_pullback_setup", { name: "Rips", direction: "short", pullback_rule: "off_extreme", level: 7 });
+  assert.deepEqual(noTime(pbSaves().at(-1)!), pbOf({ name: "Rips", direction: "short", pullbackRule: "off_extreme", level: 7 }));
+  await run("save_pullback_setup", { name: "Fades", direction: "short" });
+  assert.equal(pbSaves().at(-1)!.level, 60, "short RSI's default, as the builder resets it");
+  const t0 = SETUP_TEMPLATES[0];
+  const tpl = (await run("save_pullback_setup", { template: t0.id, pair: "daily_hourly" })).data;
+  assert.deepEqual(noTime(pbSaves().at(-1)!), noTime(toSavedMtfSetup(applySetupTemplate({ ...DEFAULT_PULLBACK_SETUP, pair: "daily_hourly" }, t0))), "a template's rows, direction and name on that pair");
+  assert.deepEqual([tpl.on, tpl.name, "pair" in pbSaves().at(-1)!], ["Daily→Hourly", t0.name("daily", "hourly"), false]);
+  const own = (await run("save_pullback_setup", { name: "Mine", trend_rule: "custom", trend_rows: [closeOverEma], pullback_rule: "custom", trigger_rows: [rsiUnder] })).data;
+  assert.deepEqual(noTime(pbSaves().at(-1)!), pbOf({ name: "Mine", trendRule: "custom", pullbackRule: "custom", trendRows: [closeOverEma] as PullbackSetup["trendRows"], triggerRows: [rsiUnder] as PullbackSetup["triggerRows"], level: 40 }));
+  assert.deepEqual([own.trend, own.trigger, "level" in own], ["custom: 1 rule", "custom: 1 rule", false]);
+  // Custom with no rows starts from the built-in's rows, as the builder's lists do.
+  await run("save_pullback_setup", { name: "From built-ins", direction: "short", trend_rule: "custom", pullback_rule: "custom" });
+  const fromBuiltins = chooseSetupTrigger(chooseSetupTrend({ ...DEFAULT_PULLBACK_SETUP, direction: "short", level: 60, name: "From built-ins" }, "custom"), "custom");
+  assert.deepEqual(noTime(pbSaves().at(-1)!), noTime(toSavedMtfSetup(fromBuiltins)));
+  assert.ok(fromBuiltins.trendRows.length > 0 && fromBuiltins.triggerRows.length > 0 && fromBuiltins.trendRows[0].op === "<");
+  site.mtfSetups = site.mtfSetups.filter((x) => x.name !== "From built-ins");
+  const savesSoFar = pbSaves().length;
+  const twinPb = (await run("save_pullback_setup", { name: "Dip buys", pullback_rule: "rsi" })).data;
+  assert.deepEqual([twinPb.saved, twinPb.already_there.name, pbSaves().length], [false, "Dip buys", savesSoFar], "a twin is kept unless replace");
+  const pbOver = (await run("save_pullback_setup", { name: "Dip buys", pullback_rule: "rsi", level: 35, replace: true })).data;
+  assert.deepEqual([pbOver.saved, pbOver.replaced, pbOver.level, site.mtfSetups.filter((x) => x.name === "Dip buys").map((x) => x.level)], [true, true, 35, [35]]);
+  const pbSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "client/src/stock-alerts/app/alerts/add/_components/PullbackPresetBuilder.tsx"), "utf8").replace(/\r\n/g, "\n");
+  for (const bit of [
+    "const [setup, setSetup] = useState<PullbackSetup>(DEFAULT_PULLBACK_SETUP);", "const error = validateSetup(setup);",
+    "const nameIsSaved = savedList.some((x) => x.name === trimmedName);", "const payload = toSavedMtfSetup(setup);\n    saveSetup.mutate(payload,",
+    "disabled={!trimmedName || error !== null || saveSetup.isPending}",
+    "const update = (patch: Partial<PullbackSetup>) => setSetup((prev) => updateSetup(prev, patch));",
+    "const chooseTrend = (value: string) => setSetup((prev) => chooseSetupTrend(prev, value));",
+    "const chooseTrigger = (value: string) => setSetup((prev) => chooseSetupTrigger(prev, value));",
+    "onValueChange={(v) => update({ pair: v as PullbackPair })}", "onClick={() => update({ direction: d })}",
+    "onChange={(trendRows) => setSetup((prev) => ({ ...prev, trendRows }))}", "onChange={(triggerRows) => setSetup((prev) => ({ ...prev, triggerRows }))}",
+    "onClick={() => setSetup((prev) => applySetupTemplate(prev, t))}", "const name = trimmedName;\n    deleteSetup.mutate(name,",
+  ]) assert.ok(pbSrc.includes(bit), bit);
+  const pbList = (await run("delete_saved", { kind: "pullback_setup" })).data;
+  assert.deepEqual(pbList.saved.map((x: Record<string, unknown>) => x.name), ["Dip buys", "Fades", "Mine", "Rips", t0.name("daily", "hourly")].sort((x, y) => x.localeCompare(y)));
+  const pbGone = (await run("delete_saved", { kind: "pullback_setup", which: "rips" })).data;
+  assert.deepEqual([pbGone.deleted, pbGone.was.name, pbGone.was.direction, pbGone.left], [true, "Rips", "short", 4]);
+  assert.deepEqual(sent("mtf-setup-actions.deleteMtfSetup").map((c) => c.arg), ["Rips"], "the stored name, as the builder sends it");
+  site.mtfSetups = [];
 
   // save_ranking_template: the Ranking page's own body.
   fresh();

@@ -73,6 +73,7 @@ import type { Api, ApiAnswer, Bars, Ctx, OwnHistory, ToolDef, ToolDeps } from ".
 import { inboxChannelEdit, inboxRouteEdit, type ChannelEdit, type RouteEdit } from "./inboxChannels";
 import { SCANNER_OPENS, scannerPresetOf } from "@/stock-alerts/lib/scanner-preset";
 import { presetsWithout } from "@/lib/pagePresetList";
+import type { SavedMtfSetup } from "@/stock-alerts/lib/mtf-setup-types";
 import { TEMPLATE_PAGES, storedTemplates, templateId, templatePrefPath } from "./pageTemplateKeys";
 import type { SavedPreset, ScannerTimeframe } from "@/stock-alerts/lib/store/scanner";
 import { applyStockDatabaseFilters, type AssetTypeFilter, type StockDatabaseFiltersState } from "@/stock-alerts/app/database/stock/_components/types";
@@ -4323,6 +4324,16 @@ export function siteWriteTools(k: Kit): void {
         return { id: x.id, name: x.label, page: x.page, names: Array.isArray(kept) ? kept.length : null, ...(x.dataMode && x.dataMode !== "bloomberg" ? { data_source: x.dataMode } : {}) };
       },
     },
+    // The Pullback in trend builder's Delete (PullbackPresetBuilder → mtf-setup-actions.deleteMtfSetup), by its name.
+    pullback_setup: {
+      what: "a Pullback in trend setup (Add Alert's and the Scanner's builder: its saved setups)",
+      list: async () => (await sa<SavedMtfSetup[]>(api, "mtf-setup-actions", "listMtfSetups", [])).map((x) => ({ ...x, id: x.name, label: x.name })),
+      del: async (id) => sa<void>(api, "mtf-setup-actions", "deleteMtfSetup", [String(id)]),
+      shown: (x) => {
+        const s = x as unknown as SavedMtfSetup;
+        return { name: s.name, direction: s.direction, trend: s.trendRule, trigger: s.pullbackRule, rules: s.trendRows.length + s.triggerRows.length, saved_at: s.savedAt ?? null };
+      },
+    },
     // Daily Ranks' Remove (pages/DailyRanks.tsx → lib/dailyRanksClient deleteSetup): a DELETE. Its saved days go with it,
     // as the page's question says.
     daily_ranks_list: {
@@ -4345,7 +4356,7 @@ export function siteWriteTools(k: Kit): void {
   };
   tool("delete_saved", {
     title: "Delete something a page saved",
-    description: "Delete one thing a page saved, as that page's own delete does, for good: `kind` says what (a ranking template, a Scanner template or preset, a Stock Screener preset, a Research page's template, a Daily Ranks list, a Setups log, a snapshot of the Book, a Pair Rank composite, one of your judges from Pair Rank's judge builder), `which` is its id or its exact label. Without `which` the kind's saved ones are listed and nothing changes. Only when the person asked for that one to go: there is no undo. Two of one label are told apart by id.",
+    description: "Delete one thing a page saved, as that page's own delete does, for good: `kind` says what (a ranking template, a Scanner template or preset, a Stock Screener preset, a Research page's template, a Pullback in trend setup, a Daily Ranks list, a Setups log, a snapshot of the Book, a Pair Rank composite, one of your judges from Pair Rank's judge builder), `which` is its id or its exact label. Without `which` the kind's saved ones are listed and nothing changes. Only when the person asked for that one to go: there is no undo. Two of one label are told apart by id.",
     inputSchema: {
       kind: z.enum(Object.keys(SAVED_KINDS) as [string, ...string[]]).describe(Object.entries(SAVED_KINDS).map(([k, v]) => `${k}: ${v.what}`).join("; ")),
       which: z.union([z.number().int().min(1), z.string().min(1).max(120)]).optional().describe("its id, or its exact label (case aside); left out, the kind's saved ones are listed"),

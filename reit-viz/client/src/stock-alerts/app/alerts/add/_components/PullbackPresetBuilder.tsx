@@ -28,6 +28,8 @@ import {
   PULLBACK_RULES,
   PULLBACK_TREND_RULES,
   applySetupTemplate,
+  chooseSetupTrend,
+  chooseSetupTrigger,
   defaultSetupName,
   isCustomSetup,
   mirrorSetup,
@@ -37,19 +39,15 @@ import {
   pullbackPair,
   pullbackRuleInfo,
   readsHigherTimeframe,
-  renameForPair,
+  updateSetup,
   validateSetup,
   type PullbackDirection,
   type PullbackPair,
-  type PullbackRule,
   type PullbackSetup,
-  type PullbackTrendRule,
 } from "@/stock-alerts/app/alerts/add/_components/pullbackPreset";
 import {
   PAIR_HISTORY_BARS,
   SETUP_TEMPLATES,
-  builtinTrendRules,
-  builtinTriggerRules,
   type SetupRule,
 } from "@/stock-alerts/app/alerts/add/_components/setupRules";
 import { SetupRuleList } from "@/stock-alerts/app/alerts/add/_components/SetupRuleRow";
@@ -121,48 +119,14 @@ export function PullbackPresetBuilder({
     setConfirmDelete(false);
   };
 
-  // A new direction or built-in pullback rule resets that rule's threshold to
-  // its default for the direction (RSI 40 long / 60 short, etc.). A new pair
-  // renames a template's setup ("Strong weekly, …" → "Strong daily, …").
-  const update = (patch: Partial<PullbackSetup>) =>
-    setSetup((prev) => {
-      const next = { ...prev, ...patch };
-      if ((patch.direction !== undefined || patch.pullbackRule !== undefined) && next.pullbackRule !== "custom") {
-        next.level = pullbackRuleInfo(next.pullbackRule).defaultLevel[next.direction];
-      }
-      if (patch.pair !== undefined && patch.pair !== prev.pair) {
-        next.name = renameForPair(prev.name, prev.pair, patch.pair);
-      }
-      return next;
-    });
+  // The builder's choices (pullbackPreset updateSetup, chooseSetupTrend, chooseSetupTrigger; the connector's
+  // save_pullback_setup makes the same): a new direction or built-in pullback rule resets that rule's threshold to
+  // its default for the direction, a new pair renames a template's setup, and Custom starts from the built-in.
+  const update = (patch: Partial<PullbackSetup>) => setSetup((prev) => updateSetup(prev, patch));
 
-  const chooseTrend = (value: string) =>
-    setSetup((prev) =>
-      value === "custom"
-        ? {
-            ...prev,
-            trendRule: "custom",
-            trendRows: prev.trendRule === "custom" ? prev.trendRows : builtinTrendRules(prev.trendRule, prev.direction),
-          }
-        : { ...prev, trendRule: value as PullbackTrendRule }
-    );
+  const chooseTrend = (value: string) => setSetup((prev) => chooseSetupTrend(prev, value));
 
-  const chooseTrigger = (value: string) => {
-    if (value !== "custom") {
-      update({ pullbackRule: value as PullbackRule });
-      return;
-    }
-    setSetup((prev) => {
-      if (prev.pullbackRule === "custom") return prev;
-      const info = pullbackRuleInfo(prev.pullbackRule);
-      const level = Number.isFinite(prev.level) ? prev.level : info.defaultLevel[prev.direction];
-      return {
-        ...prev,
-        pullbackRule: "custom",
-        triggerRows: builtinTriggerRules(prev.pullbackRule, prev.direction, level),
-      };
-    });
-  };
+  const chooseTrigger = (value: string) => setSetup((prev) => chooseSetupTrigger(prev, value));
 
   const newTrendRow = (): SetupRule => ({
     left: { kind: "rsi", tf: "higher" },

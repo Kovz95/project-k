@@ -137,6 +137,17 @@ of A1 above, one pull request a page, after A4's judge builder.
    `TEMPLATE_PAGES` (`server/mcp/pageTemplateKeys.ts`), whose key `mcp.test` holds to its Screen entry's and to one
    pref for both data sources; the Reversion Scanner is the first. The moved code was run against the old on two
    seeds (24,756 and 24,763 checks: the same; 23 of 23 changes caught).
+4. **Saved Pullback in trend setups** (2026-12-27): `save_pullback_setup` saves a setup by name as the "Pullback in
+   trend" builder's Save does on Add Alert and on the Scanner (`mtf-setup-actions.saveMtfSetup`, with the builder's
+   own payload, `toSavedMtfSetup`). The setup is made from the builder's opening state by its own choices
+   (`updateSetup`, `chooseSetupTrend` and `chooseSetupTrigger` in `pullbackPreset`, moved out of the component as
+   they stood): so Custom with no rows starts from the built-in's rows, and a direction or built-in rule resets the
+   threshold, as there. It is checked by the builder's `validateSetup` against the pair given (not saved: a setup
+   loads onto either pair). A setup of the same name is kept unless `replace`; `delete_saved` takes
+   `pullback_setup`. The coverage list had these actions under MTF Setups. They are the builder's; MTF Setups' own
+   saves are its Templates bar (still to do: the page has no Screen entry yet) and its bookmarks, kept in the
+   browser alone. The moved code was run against the old on two seeds (24,000 checks each: the same; 17 of 17
+   changes caught).
 
 **A3. A nightly screen from any Research page.** `save_nightly_scan` saves the Scanner's kind only. Each Research
 page's "Alert me" builds a spec inside its component; as phase B moves those builders out, the same tool saves
@@ -803,10 +814,10 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 260: 207 covered, 18 partly, 16 to build, 6 off, 13 need none |
-| Things a person does in the alert section | 49: 38 covered, 0 partly, 1 to build, 9 off, 1 need none |
+| Things a person does on viz's pages | 261: 207 covered, 18 partly, 16 to build, 7 off, 13 need none |
+| Things a person does in the alert section | 50: 39 covered, 0 partly, 1 to build, 9 off, 1 need none |
 | Server routes | 272: 194 covered, 0 partly, 12 to build, 46 off, 20 need none |
-| Alert section actions | 133: 81 covered, 0 partly, 3 to build, 47 off, 2 need none |
+| Alert section actions | 133: 84 covered, 0 partly, 0 to build, 47 off, 2 need none |
 
 Steps: **A1** a chart, a view, a wall or a workspace saved to open; **A2** presets that hold a page's own state
 (Stock Screener, Scanner, MTF setup, saved scans); **A3** a nightly screen saved from any Research page; **A4** the
@@ -1115,7 +1126,8 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Similar Setups** `/similar-setups` | Past moments most like a name's chart now, and what followed | ✅ `run_page`, `page_runs` |
 | **MTF Setups** `/mtf-setups` | Names meeting a set of tests on several timeframes | ☐ B4 |
 |  | Its nightly screen (`mtf-setups`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
-|  | Save an MTF setup; bookmark a name | ☐ A2 |
+|  | Save an MTF setup on its Templates bar | ☐ A2 |
+|  | Bookmark a name | ✕ off: kept in the browser alone (localStorage), so nothing on the server can read or write it |
 | **Analogs** `/analogs` | Past stretches most like a name's now, ranked, and what followed | ✅ `run_page`, `page_runs` |
 |  | Its nightly screen (`analogs`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 
@@ -1151,6 +1163,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Add Alert** `/stock-alerts/alerts/add` | Create alerts: any condition, a ratio, timeframe groups, a valuation | ✅ `create_alerts`, `list_indicators` |
 |  | How did this do before? | ✅ `condition_history` |
 |  | Indicator Response's past legs | ✅ `condition_history` |
+|  | Save a Pullback in trend setup by name, or delete one (its builder, here and on the Scanner) | ✅ `save_pullback_setup`, `delete_saved` |
 | **Nightly Screens** `/stock-alerts/alerts/screens` | What the screens found, night by night | ✅ `nightly_hits`, `list_nightly_scans` |
 |  | Run one now and read everything that passes | ✅ `run_screen` |
 |  | Save, pause or delete a nightly scan alert; run them all now | ✅ `save_nightly_scan`, `set_nightly_scan`, `delete_nightly_scan`, `run_now` |
@@ -1208,8 +1221,6 @@ Routes:
 
 Actions:
 
-- **A2** (3): `mtf-setup-actions.deleteMtfSetup`, `mtf-setup-actions.listMtfSetups`,
-  `mtf-setup-actions.saveMtfSetup`
 
 Off, by reason: Discord: a secret, or a way to message people (34); a way to break the data (26); data upkeep, run
 on its schedule or from Data Management (5); a scheduled job no page starts: the connector starts no job a person
