@@ -4688,9 +4688,9 @@ test("MA Cross's signals, families, sides and limits are one module the page and
   // The tool's entry: every signal, the settings each reads, the three-average sets counted in its words.
   const p = OPT[0];
   assert.deepEqual([p.key, Object.keys(p.settings.shape), (p.settings.shape.signal as any)._def.innerType.options, p.sweeps.includes(`${TRIPLE_PERIODS.length} sets of lengths`)],
-    ["macross", ["signal", "ma_types", "min_hold_bars", "basis", "peers_by", "family", "slope_lookback", "indicator", "indicator_period", "leg_a", "leg_b", "frama_fc", "frama_sc", "t3_vf", "alma_offset", "alma_sigma"], [...MA_SIGNAL_TYPES], true]);
+    ["macross", ["signal", "ma_types", "min_hold_bars", "basis", "peers_by", "metric", "family", "slope_lookback", "indicator", "indicator_period", "leg_a", "leg_b", "frama_fc", "frama_sc", "t3_vf", "alma_offset", "alma_sigma"], [...MA_SIGNAL_TYPES], true]);
   const dflt = p.settings.parse({}) as Record<string, unknown>;
-  assert.deepEqual(dflt, { signal: "crossover", ma_types: "all", min_hold_bars: 0, basis: "absolute", peers_by: "subsector", family: "slope", slope_lookback: 5, indicator: "roc", indicator_period: 12,
+  assert.deepEqual(dflt, { signal: "crossover", ma_types: "all", min_hold_bars: 0, basis: "absolute", peers_by: "subsector", metric: "close", family: "slope", slope_lookback: 5, indicator: "roc", indicator_period: 12,
     leg_a: "Px > SMA50", leg_b: "SMA50 > SMA200", frama_fc: 1, frama_sc: 198, t3_vf: 0.7, alma_offset: 0.85, alma_sigma: 6 });
   // Asked of nothing, the spec is the page's own state.
   assert.deepEqual(p.spec({ frequency: "daily", period: "10y", target_return_pct: 5 }, dflt).settings, settingsFor({ scopeTypes: [...MA_TYPES] }));
@@ -5106,4 +5106,146 @@ test("research_evaluate, MA Cross's other signals: every turn to the side asked 
   const dayRow = (await evalRun({}, { signal: "triple_price", lengths: "5/20/50" }, ["AAA"])).row("AAA");
   const wk = (await evalRun({ frequency: "weekly" }, { signal: "triple_price", lengths: "5/20/50" }, ["AAA"])).row("AAA"), ema = (await evalRun({}, { signal: "triple_price", lengths: "5/20/50", ma_type: "EMA" }, ["AAA"])).row("AAA");
   assert.ok(wk.bars < dayRow.bars / 4 && wk.signals >= 3 && ema.signals >= 5 && JSON.stringify(ema.record.map((x: any) => x.date)) !== JSON.stringify(dayRow.record.map((x: any) => x.date)), `${wk.signals} weekly and ${ema.signals} EMA signals`);
+});
+
+test("MA Cross on a metric and on projected bars: signals read on the metric, or against weekly averages carried onto the days, and what followed on the price", async () => {
+  const e = EVALUATE.find((x) => x.key === "macross")!, sc = SCREENS.find((x) => x.key === "macross")!, op = OPT[0];
+  const tenY = createDateRangeFromPreset("10y").start as string, from = axis.findIndex((d) => d >= tenY), dates = axis.slice(from);
+  const metricOf = (t: string) => series[t].map((v, k) => 14 + Math.sin(k / 55) * 4 + (v % 7) / 5).slice(from), priceOf = (t: string) => series[t].slice(from);
+  const evalRun = async (ask: Record<string, any>, settings: Record<string, unknown>, names: string[]) => {
+    const c = { frequency: e.defaults.frequency, period: e.defaults.datePreset, side: e.defaults.side, targetPct: e.defaults.targetPct, minHold: e.defaults.minHold, ...ask };
+    const s = sc.settings.parse(settings);
+    assert.equal(sc.refuse?.(s), undefined, JSON.stringify(settings));
+    const data = await RESEARCH[e.kind]({ list: names.map((ticker) => ({ ticker, name: ticker })), datePreset: c.period, settings: e.settings(c, s) }) as { rows: any[] };
+    return { c, s, row: (t: string) => data.rows.find((r) => r.ticker === t) };
+  };
+  const optRun = async (frequency: string, settings: Record<string, unknown>, ticker = "AAA", top = 200) => {
+    const s = op.settings.parse(settings) as Record<string, unknown>;
+    assert.equal(op.refuse?.(s as never), undefined, JSON.stringify(settings));
+    const spec = JSON.parse(JSON.stringify(op.spec({ frequency, period: "10y", target_return_pct: 5 }, s as never)));
+    return (await run({ ...spec, list: [{ ticker, name: ticker }], datePreset: "10y", top })).rows[0];
+  };
+  /** The bars a series changes side of its average, from `start` on: [to above, to below]. */
+  const sidesAt = (x: number[], ma: (number | null)[], start: number) => {
+    const up: number[] = [], down: number[] = [];
+    let prev: boolean | null = null;
+    for (let i = start; i < x.length; i++) { if (ma[i] == null) continue; const above = x[i] > ma[i]!; if (prev !== null && above !== prev) (above ? up : down).push(i); prev = above; }
+    return [up, down];
+  };
+  const mean = (xs: number[]) => xs.reduce((p, q) => p + q, 0) / xs.length;
+  const names = ["AAA", "BBB", "T1"];
+
+  // ── A metric as the input series. Evaluate: each bar the metric crossed its own average, and the price's return after it.
+  let onMetric = 0;
+  for (const [ask, settings] of [[{}, { signal: "price_cross", length: 20, metric: "P/FFO LTM" }], [{ side: "short", minHold: 5 }, { signal: "price_cross", length: 50, metric: "P/FFO LTM" }], [{}, { fast: 10, slow: 50, metric: "P/FFO LTM" }]] as [Record<string, any>, Record<string, any>][]) {
+    const r = await evalRun(ask, settings, names);
+    for (const t of names) {
+      const m = metricOf(t), px = priceOf(t), cross = settings.signal === "price_cross";
+      const fast = cross ? m : plainSma(m, r.s.fast).map((v) => v ?? NaN), slow = plainSma(m, cross ? r.s.length : r.s.slow), [up, down] = sidesAt(fast, slow.map((v, i) => (Number.isFinite(fast[i]) ? v : null)), (cross ? r.s.length : r.s.slow) + 5);
+      holdRecord(r.row(t), recountRecord(px, dates, r.c.side === "long" ? up : down, r.c.side, r.c.targetPct, r.c.minHold), `macross on a metric ${JSON.stringify([ask, settings])} ${t}`);
+      onMetric += r.row(t).signals;
+    }
+    // Not the price's own crossings: the same configuration on the price is another record.
+    const { metric: _m, ...onPrice } = settings;
+    assert.notDeepEqual((await evalRun(ask, onPrice, ["AAA"])).row("AAA").record.map((x: any) => x.date), r.row("AAA").record.map((x: any) => x.date));
+  }
+  assert.ok(onMetric >= 150, `${onMetric} crossings of a metric counted again`);
+  // The price by any of its names is the price; another metric is another record.
+  const closeDates = async (metric?: string) => (await evalRun({}, { signal: "price_cross", length: 20, ...(metric ? { metric } : {}) }, ["AAA"])).row("AAA").record.map((x: any) => x.date);
+  assert.deepEqual([await closeDates("close"), await closeDates("Close"), await closeDates("price")], [await closeDates(), await closeDates(), await closeDates()]);
+  assert.notDeepEqual(await closeDates("Dividend Yield"), await closeDates("P/FFO LTM"));
+  // A name that doesn't carry the metric has no record.
+  assert.deepEqual((await evalRun({}, { signal: "price_cross", metric: "No Such Metric" }, ["AAA"])).row("AAA").none, true);
+
+  // Optimize on the metric: each configuration's crossings from its length and 126 bars on, and a side's average
+  // return to a month on: the price's, 21 bars after the bar the metric crossed.
+  const om = await optRun("daily", { signal: "price_cross", ma_types: "SMA", metric: "P/FFO LTM" });
+  assert.equal(om.swept, 100);
+  let checked = 0;
+  for (const c of om.configs.filter((_: any, k: number) => k % 9 === 0)) {
+    const len = Number(/^Price × SMA (\d+)$/.exec(c.label)![1]), m = metricOf("AAA"), px = priceOf("AAA"), [up, down] = sidesAt(m, plainSma(m, len), len + 126);
+    assert.deepEqual(c.sides.map((x: any) => [x.side, x.signals]), [["price_above", up.length], ["price_below", down.length]], c.label);
+    for (const [k, at] of [up, down].entries()) {
+      const after = at.filter((i) => i + 21 < px.length).map((i) => px[i + 21] / px[i] - 1);
+      if (after.length) { near(c.sides[k].summary.avgReturn["1M"], mean(after), `${c.label} ${c.sides[k].side}: the price's return a month on`); checked++; }
+    }
+  }
+  assert.ok(checked >= 10, `${checked} sides' returns held to the price`);
+  const noMetric = await optRun("daily", { signal: "price_cross", ma_types: "SMA", metric: "No Such Metric" });
+  assert.deepEqual([noMetric.none, noMetric.why], [true, 'no "No Such Metric" on this name, or under a year of it']);
+  assert.match(op.allSkipped!(op.settings.parse({ metric: "No Such Metric" })), /^no name asked for could be read on "No Such Metric"/);
+  // On the price a name with too little history is just that: no reason about a metric.
+  const young = await optRun("daily", { signal: "price_cross", ma_types: "SMA" }, "NEW");
+  assert.deepEqual([young.none, "why" in young], [true, false]);
+
+  // Screen on the metric: where the metric stands against its average now; the card says which series it read.
+  const list = ["AAA", "BBB", "T1", "SOLO", "NOVOL"].map((ticker) => ({ ticker, name: ticker }));
+  for (const len of [20, 100]) {
+    const want = Object.fromEntries(list.map((x) => { const m = metricOf(x.ticker), ma = plainSma(m, len); return [x.ticker, m.at(-1)! > ma.at(-1)! ? "long" : "short"]; }));
+    for (const side of ["long", "short"] as const) {
+      const { hits, spec } = await screenHits("macross", {}, { signal: "price_cross", length: len, metric: "P/FFO LTM", signal_side: side, cross: "standing" }, list);
+      assert.deepEqual(hits.map((h) => h.subject).sort(), list.map((x) => x.ticker).filter((t) => want[t] === side).sort(), `P/FFO LTM against its ${len}-bar average, ${side}`);
+      assert.ok(hits.every((h) => h.detail.startsWith(`Price × SMA ${len} on P/FFO LTM · `) && !h.detail.includes("$") && h.key.startsWith("P/FFO LTM|")), hits[0]?.detail);
+      assert.deepEqual([spec.metric, spec.settings.inputSelection], ["P/FFO LTM", { kind: "workbook", metric: "P/FFO LTM" }]);
+    }
+  }
+  const plain = (await screenHits("macross", {}, { signal: "price_cross", length: 20, cross: "standing" }, list)).spec;
+  assert.deepEqual(["metric" in plain, plain.settings.inputSelection], [false, { kind: "close", series: "close" }]);
+
+  // ── Projected bars. The averages are read on finished weeks' closes and carried onto the days from each week's
+  // last bar on; the signal is the daily close against that. A week counts once no weekday is left in it.
+  const weekOf = (d: string) => { const t = Date.parse(`${d}T00:00:00Z`) / 864e5; return Math.floor((t + 3) / 7); };
+  const weekEnds = (ds: string[]) => {
+    const ends: number[] = [];
+    for (let i = 0; i < ds.length; i++) if (i === ds.length - 1 || weekOf(ds[i + 1]) !== weekOf(ds[i])) ends.push(i);
+    const last = ds.at(-1)!, today = new Date().toISOString().slice(0, 10);
+    if (weekOf(today) === weekOf(last) && new Date(`${last}T00:00:00Z`).getUTCDay() !== 5) ends.pop();
+    return ends;
+  };
+  assert.equal(weekOf("2026-12-21"), weekOf("2026-12-27"), "a week runs Monday to Sunday"); assert.notEqual(weekOf("2026-12-27"), weekOf("2026-12-28"));
+  const projected = (px: number[], len: number) => {
+    const ends = weekEnds(dates), wk = ends.map((i) => px[i]), ma = plainSma(wk, len), out: (number | null)[] = px.map(() => null);
+    let k = -1;
+    for (let a = 0; a < px.length; a++) { while (k + 1 < ends.length && ends[k + 1] <= a) k++; if (k >= 0) out[a] = ma[k]; }
+    return out;
+  };
+  let onWeeks = 0;
+  for (const [ask, settings] of [[{}, { signal: "price_cross", length: 10 }], [{ side: "short", minHold: 5 }, { signal: "price_cross", length: 30 }], [{}, { signal: "price_cross", length: 4 }]] as [Record<string, any>, Record<string, any>][]) {
+    const r = await evalRun({ ...ask, frequency: "weekly_on_daily" }, settings, names);
+    for (const t of names) {
+      const px = priceOf(t), [up, down] = sidesAt(px, projected(px, r.s.length), r.s.length + 5);
+      assert.equal(r.row(t).bars, px.length, "daily bars");
+      holdRecord(r.row(t), recountRecord(px, dates, r.c.side === "long" ? up : down, r.c.side, r.c.targetPct, r.c.minHold), `macross W/D ${JSON.stringify([ask, settings])} ${t}`);
+      onWeeks += r.row(t).signals;
+    }
+  }
+  assert.ok(onWeeks >= 150, `${onWeeks} crossings of a weekly average on daily bars counted again`);
+  // Optimize: a length is in weeks, and a configuration starts five days a week of it (21 at least) and 126 bars in.
+  const ow = await optRun("weekly_on_daily", { signal: "price_cross", ma_types: "SMA" });
+  let sweptW = 0;
+  for (const c of ow.configs.filter((_: any, k: number) => k % 7 === 0)) {
+    const len = Number(/^Price × SMA (\d+)$/.exec(c.label)![1]), px = priceOf("AAA"), [up, down] = sidesAt(px, projected(px, len), Math.max(len * 5, 21) + 126);
+    assert.deepEqual(c.sides.map((x: any) => [x.side, x.signals]), [["price_above", up.length], ["price_below", down.length]], `W/D ${c.label}`);
+    sweptW++;
+  }
+  assert.ok(sweptW >= 6 && ow.bars === priceOf("AAA").length, `${sweptW} configurations on ${ow.bars} daily bars`);
+  // Other bars are other runs: weekly averages carried onto days are neither the daily nor the weekly run, nor the monthly projection.
+  const first = (r: any) => JSON.stringify(r.configs.map((c: any) => [c.label, c.sides.map((x: any) => x.signals)]).sort());
+  const od = await optRun("daily", { signal: "price_cross", ma_types: "SMA" }), owk = await optRun("weekly", { signal: "price_cross", ma_types: "SMA" }), omd = await optRun("monthly_on_daily", { signal: "price_cross", ma_types: "SMA" });
+  assert.equal(new Set([first(ow), first(od), first(owk), first(omd)]).size, 4);
+  assert.ok(omd.bars === od.bars && owk.bars < od.bars / 4, "projected runs keep the daily bars");
+  // Screen: where the close stands against the newest finished week's average.
+  for (const len of [10, 40]) {
+    const want = Object.fromEntries(list.map((x) => { const px = priceOf(x.ticker), ma = projected(px, len); return [x.ticker, px.at(-1)! > ma.at(-1)! ? "long" : "short"]; }));
+    for (const side of ["long", "short"] as const) {
+      const { hits, spec } = await screenHits("macross", { frequency: "weekly_on_daily" }, { signal: "price_cross", length: len, signal_side: side, cross: "standing" }, list);
+      assert.deepEqual(hits.map((h) => h.subject).sort(), list.map((x) => x.ticker).filter((t) => want[t] === side).sort(), `W/D against a ${len}-week average, ${side}`);
+      assert.ok(hits.every((h) => h.detail.endsWith(" · weekly→daily")), hits[0]?.detail);
+      assert.deepEqual([spec.settings.frequency, spec.settings.timeframeMode], ["weekly_on_daily", "daily"]);
+    }
+  }
+  // The bars each entry offers are the page's Frequency buttons, in their order.
+  const page = fs.readFileSync("client/src/pages/MACrossoverOptimizer.tsx", "utf8");
+  assert.ok(page.includes('{["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"].map((t) => ('));
+  assert.deepEqual([op.frequencies, sc.frequencies], [["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"], ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"]]);
 });

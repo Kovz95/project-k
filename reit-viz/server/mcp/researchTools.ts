@@ -11,7 +11,7 @@
 import { z } from "zod";
 import coverage from "@shared/mcpCoverage.json";
 import { PD_LEVELS } from "@/lib/pdDefaults";
-import { MA_SHARED_DOC, MA_SHARED_READ_BY, MA_SHARED_SHAPE, maLegOf, maLegText, maIndicatorSlopeFault, maLegsRefuse, maParamsAsked, maSharedAsked, maSharedState, maStray } from "./maCrossSettings";
+import { MA_FREQUENCIES, MA_SHARED_DOC, MA_SHARED_READ_BY, MA_SHARED_SHAPE, maLegOf, maMetricOf, maLegText, maIndicatorSlopeFault, maLegsRefuse, maParamsAsked, maSharedAsked, maSharedState, maStray } from "./maCrossSettings";
 import { MA_CROSS_DEFAULTS, MA_CROSS_PRESETS, MA_SIGNAL_TYPES, MA_TRIPLE_PERIODS, MA_TYPES, maCrossTimeframe } from "@/lib/maCrossDefaults";
 import { RSI_REGIME_DEFAULTS, RSI_SIGNAL_MODES, rsiRegimeResample } from "@/lib/rsiRegimeDefaults";
 import { OSCILLATORS_DEFAULTS, OSC_FAMILIES, STOCH_SIGNAL_MODES } from "@/lib/oscillatorsDefaults";
@@ -43,6 +43,9 @@ interface Common { frequency: string; period?: string; target_return_pct?: numbe
 /** The date ranges a run can read (lib/forwardReturns createDateRangeFromPreset reads the same words). */
 export const RESEARCH_PERIODS = MA_CROSS_PRESETS;
 const FREQUENCIES = ["daily", "weekly", "monthly"] as const;
+/** The bars a call can ask for: the three every page reads, and the two projected ones a page lists when its run takes them. */
+const PROJECTED = ["weekly_on_daily", "monthly_on_daily"] as const;
+const ASK_FREQUENCIES = [...FREQUENCIES, ...PROJECTED] as const;
 
 const RESEARCH_CAUTION = "the best of many configurations on one name's own past: a score on few signals is an anecdote";
 
@@ -141,6 +144,8 @@ export const OPTIMIZE: OptimizePage[] = [
       return maLegsRefuse(s);
     },
     pageFault: maIndicatorSlopeFault,
+    frequencies: MA_FREQUENCIES,
+    allSkipped: (s) => (maMetricOf(s) ? `no name asked for could be read on "${maMetricOf(s)}": a name needs the metric and a year of it (list_metrics has the names)` : "no name asked for has a year of prices"),
     // pages/MACrossoverOptimizer.tsx runOptimizer: the page's state, here its defaults (lib/maCrossDefaults) with what was asked.
     spec: (c, s) => {
       const D = MA_CROSS_DEFAULTS;
@@ -149,7 +154,7 @@ export const OPTIMIZE: OptimizePage[] = [
         returnBasis: s.basis, peerLevel: s.peers_by, scopeTypes: s.ma_types === "all" ? [...MA_TYPES] : [s.ma_types],
         signalType: s.signal, ...maSharedState(s), maType: D.maType,
         returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: c.target_return_pct! / 100, minHold: s.min_hold_bars,
-      } };
+      }, ...(maMetricOf(s) ? { metric: maMetricOf(s) } : {}) };
     },
     // What the signal asked for reads, and an average's own parameter only where it was moved.
     asked: (s) => {
@@ -162,7 +167,7 @@ export const OPTIMIZE: OptimizePage[] = [
     row: (r, side) => ({
       best: (r.configs as Row[]).map((c) => ({ configuration: c.label, score: three(c.score), now: c.now ?? null, sides: (c.sides as Row[]).map(side) })),
     }),
-    notOffered: "pairs and ratios, the names as one basket, a metric or another price series as the input, the bars projected onto daily ones (W/D, M/D), a return band in place of a target, a custom date range, the Hit Conditions and the ranking across names: the page itself has those",
+    notOffered: "pairs and ratios, the names as one basket, another price series (the open, a high) as the input, a return band in place of a target, a custom date range, the Hit Conditions and the ranking across names: the page itself has those",
   },
   {
     key: "rsi", kind: "research-rsi-regime",
@@ -920,7 +925,7 @@ export function researchTools(k: Kit): void {
     ].join(" "),
     inputSchema: {
       page: z.enum(KEYS), tickers: z.array(z.string()).max(400).optional(), list: z.string().max(120).optional(),
-      frequency: z.enum(FREQUENCIES).optional(), period: z.enum(RESEARCH_PERIODS).optional(), target_return_pct: z.number().min(0.1).max(200).optional(),
+      frequency: z.enum(ASK_FREQUENCIES).optional(), period: z.enum(RESEARCH_PERIODS).optional(), target_return_pct: z.number().min(0.1).max(200).optional(),
       settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
       top: z.number().int().min(1).max(20).default(3), horizons: z.boolean().default(false), fresh: z.boolean().default(false),
     },
@@ -942,6 +947,8 @@ export function researchTools(k: Kit): void {
     if (no) throw new Error(`${a.page}'s settings: ${no}`);
     // What the page doesn't have isn't taken and quietly dropped.
     if (a.frequency && p.frequencies && !p.frequencies.includes(a.frequency)) throw new Error(`${a.page} has no ${a.frequency} frequency: the page offers ${p.frequencies.join(" and ")}`);
+    // The projected bars are a page's own run: taken where its entry lists them.
+    if (a.frequency && !p.frequencies && (PROJECTED as readonly string[]).includes(a.frequency)) throw new Error(`${a.page} doesn't take ${a.frequency} here: ${FREQUENCIES.join(", ")} (the projected bars run on ${OPTIMIZE.filter((x) => x.frequencies?.includes(a.frequency!)).map((x) => x.key).join(", ")})`);
     if (a.period && !p.defaults.datePreset) throw new Error(`${a.page} takes no period: ${p.noPeriod}`);
     if (a.target_return_pct != null && p.defaults.targetReturn == null) throw new Error(`${a.page} takes no target return: ${p.noTarget}`);
     const D = commonOf(p);
