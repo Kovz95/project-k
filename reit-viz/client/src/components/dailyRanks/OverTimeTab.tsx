@@ -8,22 +8,13 @@ import { useTableSort } from "@/lib/useTableSort";
 import { RankLineChart, RANK_PALETTE, type ChartSeries } from "@/pages/weeklyRanks/rankCharts";
 import type { DailyHistory, DailyLatest, DailySetupInfo } from "@/lib/dailyRanksApi";
 import { closeDay, useDailyHistory } from "@/lib/dailyRanksClient";
+import { historyRows, type HistoryRow } from "@/lib/dailyRanksViews";
 import { READING_LABEL, readingOf } from "@/lib/dailyRank";
 import { DR_HISTORY_COLUMNS } from "@/lib/hints/dailyRanks";
 import { MoveCell, ReadingBadge } from "./parts";
 
 const FAINT = 120, LINES = 8;
-interface Row { t: string; now: number; best: number; worst: number; avg: number; back20: number | null; top: number; a: number | null; days: number }
-
-export function historyRows(h: DailyHistory, order: string[]): Row[] {
-  const D = h.dates.length;
-  return order.map((t) => {
-    const v = h.r[t] ?? [], x = v.filter((q): q is number => q != null), last = h.a[t]?.[D - 1] ?? null;
-    // In the top fifth of the list as it was that day.
-    let top = 0; v.forEach((q, d) => { if (q != null && q <= Math.max(1, Math.floor(h.counts[d] / 5))) top++; });
-    return { t, now: v[D - 1] ?? NaN, best: Math.min(...x), worst: Math.max(...x), avg: x.reduce((p, q) => p + q, 0) / x.length, back20: v[D - 21] ?? null, top: x.length ? top / x.length : 0, a: last, days: x.length };
-  });
-}
+type Row = HistoryRow;
 
 export function OverTimeTab({ d, setup }: { d: DailyLatest; setup: DailySetupInfo }) {
   const q = useDailyHistory(setup);

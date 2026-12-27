@@ -73,7 +73,8 @@
   ] },
   { "group": "Ranks", "page": "Daily Ranks", "at": ["/daily-ranks"], "does": [
     {"what": "A list's newest ranks, with each name's own reading", "is": "tool", "tools": ["daily_ranks"]},
-    {"what": "Sizes from the ranks; the list's record over time", "is": "todo", "step": "C"},
+    {"what": "The list's Track record and Over time tabs", "is": "tool", "tools": ["daily_ranks"]},
+    {"what": "Sizes from the ranks", "is": "todo", "step": "C"},
     {"what": "Save or change a list; rank it now", "is": "tool", "tools": ["save_daily_ranks_list", "run_now"]},
     {"what": "Delete a Daily Ranks list", "is": "todo", "step": "A4"}
   ] },
@@ -591,7 +592,7 @@
   "POST /api/daily-ranks/setups": {"is": "tool", "tools": ["save_daily_ranks_list"]},
   "DELETE /api/daily-ranks/setups/:id": {"is": "todo", "step": "A4"},
   "POST /api/daily-ranks/setups/:id": {"is": "tool", "tools": ["save_daily_ranks_list"]},
-  "GET /api/daily-ranks/setups/:id/history": {"is": "raw", "step": "C"},
+  "GET /api/daily-ranks/setups/:id/history": {"is": "tool", "tools": ["daily_ranks"]},
   "GET /api/daily-ranks/setups/:id/latest": {"is": "tool", "tools": ["daily_ranks"]},
   "POST /api/daily-ranks/setups/:id/run": {"is": "tool", "tools": ["run_now"]},
   "GET /api/data-mode": {"is": "raw"},
