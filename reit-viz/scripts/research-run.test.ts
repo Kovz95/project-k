@@ -3165,7 +3165,8 @@ test("research_screen, Universal Hit-Rate: the library is the page's own sweep o
   for (const r of data.rows) {
     const floor = r.family === "valuation" ? D.valuationFreqFloorPerYear : r.family === "fundamental" ? Math.min(D.valuationFreqFloorPerYear, 0.3) : D.freqFloorPerYear;
     assert.ok(r.hitRate > D.hitRateThreshold && r.occurrences >= D.minOccurrences && r.freqPerYear >= floor - 1e-9 && r.horizon === "3M" && r.mode === "single", `${r.key}: qualified`);
-    assert.equal(r.firingNow, r.lastSignalBarsAgo != null && r.lastSignalBarsAgo <= D.firingLookbackBars, `${r.key}: firing now`);
+    // The page's rule (universalSweep.ts): firing within N bars is a signal on one of the last N, 0 to N - 1 bars ago.
+    assert.equal(r.firingNow, r.lastSignalBarsAgo != null && r.lastSignalBarsAgo < D.firingLookbackBars, `${r.key}: firing now`);
     if (r.lastSignalBarsAgo != null) assert.equal(r.lastSignalDate, axis[axis.length - 1 - r.lastSignalBarsAgo], `${r.key}: the bar it last fired on`);
     assert.deepEqual([r.allHorizons, r.recentSignalDates, r.key], [[], [], `${r.subject}|${r.signalId}|${r.presetId}|${r.direction}`]);
   }
