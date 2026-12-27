@@ -472,7 +472,7 @@
   "gapfill": {"label": "Gap Analysis", "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "tool", "tools": ["research_screen"]}},
   "universal": {"label": "Universal Hit-Rate", "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
   "stock": {"label": "Stock Screener", "screen": {"is": "part", "tools": ["screen", "run_screen"], "step": "B4"}},
-  "valscreen": {"label": "Valuation Screener", "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}}
+  "valscreen": {"label": "Valuation Screener", "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "tool", "tools": ["research_screen"]}}
  },
  "nightly": {
   "alert-scanner": {"save": {"is": "tool", "tools": ["save_nightly_scan"]}},
@@ -485,7 +485,7 @@
   "universal-screener": {"save": {"is": "todo", "step": "A3"}},
   "fundamentals-print": {"save": {"is": "todo", "step": "A3"}},
   "setups-screener": {"save": {"is": "todo", "step": "A3"}},
-  "pd-screener": {"save": {"is": "todo", "step": "A3"}},
+  "pd-screener": {"save": {"is": "tool", "tools": ["save_research_screen"]}},
   "ratings": {"save": {"is": "todo", "step": "A3"}},
   "short-interest": {"save": {"is": "todo", "step": "A3"}},
   "gap-fill": {"save": {"is": "tool", "tools": ["save_research_screen"]}},
@@ -512,7 +512,7 @@
   "rsi-regime-signal": {"save": {"is": "tool", "tools": ["save_research_screen"]}},
   "ma-cross-signal": {"save": {"is": "tool", "tools": ["save_research_screen"]}},
   "levels-breakouts": {"save": {"is": "tool", "tools": ["save_research_screen"]}},
-  "attribution-screener": {"save": {"is": "todo", "step": "A3"}},
+  "attribution-screener": {"save": {"is": "tool", "tools": ["save_research_screen"]}},
   "pattern-screener": {"save": {"is": "tool", "tools": ["save_research_screen"]}},
   "ma-slope": {"save": {"is": "tool", "tools": ["save_research_screen"]}},
   "wall-scan": {"save": {"is": "todo", "step": "A3"}},

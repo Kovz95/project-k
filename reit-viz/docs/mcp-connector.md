@@ -117,7 +117,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `run_screen` | `/api/alerts`, `POST /api/alerts/:id/try`, `POST /api/alerts/try`, `GET /api/alerts/try/:key` | one screen run now by its page's code, everything that passes; saves and posts nothing |
 | `research_pages` | none: `shared/mcpCoverage.json` and `server/mcp/researchTools.ts` | the Research hub's pages, the verbs each has and the tool that runs each; with a page, what its Optimize sweeps and its own settings with their defaults |
 | `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`, `research-harsi`, `research-zscore`, `research-momentum`, `research-combo`, `research-ma-slope`, `research-range`, `research-pair-opt`, `research-auto-trendline`, `research-pca`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI, Z-Score, Momentum, Combo, MA Slope, Range, Pair Optimizer, Fractal Trendline backtest, PCA): each name's best configurations, what followed their signals (Dual MA: a trade backtest; Pair Optimizer: pairs, not names; PCA: the group as one), and where the name stands today |
-| `research_screen` | `POST /api/alerts/try` with the page's nightly kind (`rsi-regime-signal`, `oscillators-signal`, `slow-stoch-signal`, `roc-signal`, `tva-signal`, `harsi-signal`, `momentum-signal`, `zscore-signal`, `combo-signal`, `dual-ma-signal`, `ma-cross-signal`, `gap-fill`, `fib-levels`, `ma-slope`, `signal-scanner`, `auto-trendline`, `pattern-screener`, `range-bands`, `macro-sensitivity`, `levels-breakouts`), `GET /api/alerts/try/:key` | which of the names given are firing one configuration of a Research page now (RSI Regime, Oscillators, Slow Stochastic, ROC, TVA, HARSI, Momentum, Z-Score, Combo, Dual MA, MA Cross so far), each with its side and the bar it fired on, or what a scanner page's scan finds now (Gap Fill, Fibonacci, MA Slope, the Reversion Scanner, Fractal Trendline, the Pattern Screener, Range's pool search, Macro Sensitivity, Levels & Trendlines' breaks); nothing saved |
+| `research_screen` | `POST /api/alerts/try` with the page's nightly kind (`rsi-regime-signal`, `oscillators-signal`, `slow-stoch-signal`, `roc-signal`, `tva-signal`, `harsi-signal`, `momentum-signal`, `zscore-signal`, `combo-signal`, `dual-ma-signal`, `ma-cross-signal`, `gap-fill`, `fib-levels`, `ma-slope`, `signal-scanner`, `auto-trendline`, `pattern-screener`, `range-bands`, `macro-sensitivity`, `levels-breakouts`, `pd-screener`, `attribution-screener`), `GET /api/alerts/try/:key` | which of the names given are firing one configuration of a Research page now (RSI Regime, Oscillators, Slow Stochastic, ROC, TVA, HARSI, Momentum, Z-Score, Combo, Dual MA, MA Cross so far), each with its side and the bar it fired on, or what a scanner page's scan finds now (Gap Fill, Fibonacci, MA Slope, the Reversion Scanner, Fractal Trendline, the Pattern Screener, Range's pool search, Macro Sensitivity, Levels & Trendlines' breaks, the Valuation Screener's two tabs); nothing saved |
 | `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs, Similar Setups, the Setups Screener, Sigma Snapshot, Price action, Rank Matrix and its Pairs tab, Ranking, Re-rate and Residence, the Valuation Workbench's Bull / Bear, Attribution and the verdict's track record): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
 | `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`, `-rank-matrix-pairs`, `-ranking`, `-val-rerate`, `-bull-bear`, `-attribution`, `-pd-verdict`, `-regression`, `-driver-scan`, `-pair-detail`, `-pair-signals`, `-book-matrix`, `-basket-performance`, `-rates-forward`, `-macro-regime`, `-signal-rank`, `-pair-ratios`, `-guidance-walk`, `-fundamental-drivers`, `-chart-similar-setups`, `-chart-patterns`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
@@ -531,11 +531,30 @@ With `viz:write`:
       the knobs as typed, which detectors are on, the alert's name and its summary.
     - It keeps "fired within N bars": the page's Lookback, which counts from 1, so `fired: latest_bar` is a
       Lookback of 1 and `within_bars: 0` is refused. `period` is the page's date preset.
-    - The page's "Alert me" passes no preset key and no state, so a saved screen has none either (`presetKey: null`
-      on the registry entry): its cards open the page as it stands, and the answer says so. The screen's name is the
-      page's own, which carries no page title (`ownName`): "Level breaks · universe (N)" and the like.
+    - The page's "Alert me" passed no preset key and no state until 2026-12-26, so its nightly screens opened the
+      page as it stood. It now passes the page's templates' key and the page's saved settings without the date
+      range's two days (`levelsAlertConfig`), and the page's restore measures a preset's range from the day when a
+      state carries the preset alone. A screen saved here reopens the page on the names as a group of typed names,
+      with the bars, the preset, the window and every detector's knobs. The screen's name is the page's own, which
+      carries no page title (`ownName`): "Level breaks · universe (N)" and the like.
     - Checked on the real adapter: the hits equal the breaks of the page's own scan on a settings object built
       from the page's opening values, and N-bar highs and lows are counted again from the bars.
+  - **The Valuation Screener** (2026-12-26): two tabs, two nightly kinds, one hub page. A registry entry can be a
+    tab of a hub page (`hub`): `valscreen` is the Premium ÷ Discount tab and `valattr` the Attribution tab, each its
+    own `page` for both tools; `research_pages` shows the tab under its page (`screen_tabs`), by either key.
+    - Premium ÷ Discount (`lib/pdDefaults` `pdScreenSpec`): each name goes with its peer class off its workbook row
+      (reclassifications applied), so a name off the workbook has no verdict. The two metrics are checked against
+      the workbook before anything runs (`prepare`): the tab's opening growth metric isn't in every data source.
+    - Attribution (`lib/attributionScreenDefaults` `attrScreenSpec`; the states, fields, measures and presets moved
+      there from `lib/attributionBacktest` and `lib/attributionScreen`, which re-export their own): the condition
+      is one of the tab's presets, `period` is its Lookback, and a hit is a name that entered a state within 5 bars.
+      Its rows carry no side: the nightly kind gives none.
+    - Neither tab can be reopened on exactly the names: the Valuation Screener's scope is a class filter (with
+      names added by hand, never a list alone), and a template's exact list isn't part of what its apply reads. A
+      saved screen reopens the tab with its settings, and the save's answer says the scope stays (`reopenNote`).
+    - Checked on the real adapters: the P/D hits equal the tab's own row of each name, and each name's premium is
+      counted again from the series; the Attribution hits' state, days in it and condition are counted again from
+      the price, multiple and estimate the tab loads, for every name where the condition reads only the split.
   - **`save_research_screen`** (A3, 2026-12-26) saves that screen to run every night: what the page's "Alert me"
     posts after "Screen this config" (`components/AlertMeButton`).
     - It reads what was asked exactly as `research_screen` does (one function, `readAsk`), so the saved spec is the

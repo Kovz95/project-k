@@ -22,3 +22,31 @@ export const PD_DEFAULTS = {
 } as const;
 /** The track record's walk: a verdict every 5 trading days from the 60th, against the 252-day relative return after. */
 export const PD_TRACK = { horizonDays: 252, stepDays: 5 } as const;
+
+// ─── The Valuation Screener's Premium ÷ Discount tab (components/valuation/PremiumDiscountScreenerTab.tsx) ──────
+
+export const PD_SCREEN_DEFAULTS = { peerDimension: "subindustry", sigmaFactor: 0.2, verdictFilter: "all" };
+/** The tab's Verdict filter. "all" on a nightly screen is the two verdicts worth a card. */
+export const PD_SCREEN_VERDICTS = ["all", "Attractive", "Neutral", "Expensive"] as const;
+/** The smallest σ band the tab's input takes. */
+export const PD_SCREEN_MIN_BAND = 0.05;
+
+/** The screen's name on a saved alert, after "P/D · ". */
+export const pdScreenLabel = (valuationMetricSel: string, growthMetricSel: string, verdictFilter: string) =>
+  `${valuationMetricSel} vs ${growthMetricSel} · ${verdictFilter === "all" ? "Attractive/Expensive" : verdictFilter}`;
+
+/** What the tab's "Alert me" saves (server/alerts/adapters.ts pdScreener reads it): each name with its peer class,
+ *  the verdict's settings, the verdicts to report and the table's column filters. `rowOf`: a name's workbook row. */
+export function pdScreenSpec(a: {
+  tickers: string[]; rowOf: (ticker: string) => any; peerDimension: string; valuationMetricSel: string; growthMetricSel: string; sigmaFactor: number; verdictFilter: string; colFilters: unknown;
+}) {
+  return {
+    items: a.tickers.map((t: string) => { const m: any = a.rowOf(t); return { ticker: t, name: m?.name, [a.peerDimension]: m?.[a.peerDimension] }; }),
+    settings: { peerDimension: a.peerDimension, valuationMetricSel: a.valuationMetricSel, growthMetricSel: a.growthMetricSel, sigmaFactor: a.sigmaFactor },
+    verdicts: a.verdictFilter === "all" ? ["Attractive", "Expensive"] : [a.verdictFilter],
+    colFilters: a.colFilters,
+  };
+}
+/** The line under "Alert me". `activeFilters`: how many column filters are on. */
+export const pdScreenSummary = (names: number, verdictFilter: string, activeFilters: number) =>
+  `Every night: rerun the screen on ${names} names and report names whose verdict newly becomes ${verdictFilter === "all" ? "Attractive or Expensive" : verdictFilter}${activeFilters ? ` (and pass ${activeFilters} column filter${activeFilters === 1 ? "" : "s"})` : ""}.`;

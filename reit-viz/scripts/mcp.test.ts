@@ -28,6 +28,7 @@ import { MA_SLOPE_DEFAULTS, MA_SLOPE_DET_DEFAULTS } from "../client/src/lib/maSl
 import { PATTERN_DEFS, PATTERN_SCREEN_CONFIG } from "../client/src/lib/patternScreenDefaults";
 import { RANGE_DEFAULTS, rangeOpeningIndicators } from "../client/src/lib/rangeDefaults";
 import { DEFAULT_SR_CONFIG as LEVELS_SR_CONFIG } from "../client/src/lib/levelsDefaults";
+import { ATTR_PRESETS } from "../client/src/lib/attributionScreenDefaults";
 import { PAIR_OPT_DEFAULTS } from "../client/src/lib/pairOptDefaults";
 import { ATL_DEFAULTS } from "../client/src/lib/autoTrendlineDefaults";
 import { PCA_DEFAULTS, pcaMinObsEff } from "../client/src/lib/pcaDefaults";
@@ -5490,7 +5491,7 @@ test("research_screen, RSI Regime: the page's own saved spec for one configurati
   // The hub lists no Screen for Dual MA, Z-Score and Combo (theirs is on the Evaluate tab), so the coverage list
   // has no Screen line for them: their nightly kinds say it.
   const EVAL_ONLY = ["combo", "dualma", "z"];
-  assert.deepEqual(Object.entries(coverage.research).filter(([, x]) => x.screen?.is === "tool" && x.screen.tools.includes("research_screen")).map(([key]) => key).sort(), SCREENS.map((x) => x.key).filter((key) => !EVAL_ONLY.includes(key)).sort());
+  assert.deepEqual(Object.entries(coverage.research).filter(([, x]) => x.screen?.is === "tool" && x.screen.tools.includes("research_screen")).map(([key]) => key).sort(), [...new Set(SCREENS.map((x) => x.hub ?? x.key))].filter((key) => !EVAL_ONLY.includes(key)).sort());
   for (const key of EVAL_ONLY) assert.ok(SCREENS.some((x) => x.key === key) && !coverage.research[key].screen, key);
   const adapters = fs.readFileSync("server/alerts/adapters.ts", "utf8");
   for (const x of SCREENS) {
@@ -6039,6 +6040,73 @@ test("research_screen, Levels & Trendlines: the page's own saved spec for the de
   await c.close();
 });
 
+test("research_screen, the Valuation Screener: each tab's own saved spec, the names with their peer class, and a tab under its page", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (page: string, args: Record<string, unknown>) => {
+    const { tickers, frequency, period, fired, within_bars, side, ...settings } = args;
+    const r = await c.callTool({ name: "research_screen", arguments: { page, tickers: tickers ?? ["AAA", "HELD", "GLOB"], ...(frequency ? { frequency } : {}), ...(period ? { period } : {}), ...(fired ? { fired } : {}), ...(side ? { side } : {}),
+      ...(within_bars != null ? { within_bars } : {}), ...(Object.keys(settings).length ? { settings } : {}) } }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
+  const last = () => site.tryPosts.at(-1) as Post;
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+
+  // ── Premium ÷ Discount: each name with its peer class off its workbook row; a name off the workbook has none.
+  site.tryOutcome = { ok: true, ms: 900, hits: [
+    { key: "AAA|Attractive", subject: "AAA", label: "Attractive vs Office REITs (P/FFO FY2 vs Dividend Yield)", direction: 1, detail: "premium gap -6.2 · growth gap 0.4 · score 1.31 · premium low for its growth gap" },
+    { key: "HELD|Expensive", subject: "HELD", label: "Expensive vs Retail REITs (P/FFO FY2 vs Dividend Yield)", direction: -1, detail: "premium gap 8.0 · growth gap -0.2 · score -1.10 · premium high for its growth gap" }] };
+  const d = (await call("valscreen", { growth_metric: "Dividend Yield" })).data;
+  assert.deepEqual([last().screenId, last().spec], ["pd-screener", {
+    // HELD's class is the one it was reclassified to (the saved override), as the tab reads it.
+    items: [{ ticker: "AAA", name: "Alpha Realty", subindustry: "Office REITs" }, { ticker: "HELD", name: "Held On Workbook", subindustry: "Office REITs" }, { ticker: "GLOB", name: "GLOB" }],
+    settings: { peerDimension: "subindustry", valuationMetricSel: "P/FFO FY2", growthMetricSel: "Dividend Yield", sigmaFactor: 0.2 }, verdicts: ["Attractive", "Expensive"], colFilters: {} }]);
+  assert.deepEqual([d.asked, d.configuration, d.firing, d.long, d.short, d.rows[0], d.rows[1].side], [
+    { page: "valscreen", names: 3, frequency: "daily", valuation_metric: "P/FFO FY2", growth_metric: "Dividend Yield", peers_by: "subindustry", band: 0.2, verdict: "all" }, "P/FFO FY2 vs Dividend Yield · Attractive/Expensive", 2, 1, 1,
+    { ticker: "AAA", side: "long", found: "Attractive vs Office REITs (P/FFO FY2 vs Dividend Yield)", detail: "premium gap -6.2 · growth gap 0.4 · score 1.31 · premium low for its growth gap" }, "short"]);
+  const q = (await call("valscreen", { valuation_metric: "Dividend Yield", growth_metric: "P/FFO FY2", peers_by: "sector", band: 0.5, verdict: "Neutral" })).data;
+  assert.deepEqual([last().spec.settings, last().spec.verdicts, last().spec.items[0], q.configuration], [{ peerDimension: "sector", valuationMetricSel: "Dividend Yield", growthMetricSel: "P/FFO FY2", sigmaFactor: 0.5 }, ["Neutral"],
+    { ticker: "AAA", name: "Alpha Realty", sector: "Real Estate" }, "Dividend Yield vs P/FFO FY2 · Neutral"]);
+  let tries = site.tryPosts.length;
+  // The growth metric the tab opens on isn't in this workbook: the screen says so and runs nothing.
+  for (const [args, why] of [[{}, /growth_metric: no workbook name carries "FY2 FFO Growth" \(list_metrics gives the exact names\)/], [{ valuation_metric: "P/E", growth_metric: "Dividend Yield" }, /valuation_metric: no workbook name carries "P\/E"/],
+    [{ growth_metric: "Dividend Yield", band: 0.01 }, /band/], [{ growth_metric: "Dividend Yield", verdict: "Cheap" }, /verdict/], [{ growth_metric: "Dividend Yield", peers_by: "country" }, /peers_by/],
+    [{ growth_metric: "Dividend Yield", period: "5y" }, /valscreen takes no period: the tab has no date range/], [{ growth_metric: "Dividend Yield", frequency: "weekly" }, /valscreen has no weekly frequency: the page offers daily/],
+    [{ growth_metric: "Dividend Yield", fired: "latest_bar" }, /valscreen takes no fired or within_bars: it lists the names whose verdict now is one asked for/]] as [Record<string, unknown>, RegExp][])
+    assert.match((await call("valscreen", args)).error ?? "", why, JSON.stringify(args));
+  assert.equal(site.tryPosts.length, tries);
+
+  // ── Attribution: the preset's condition, the tab's settings, the names as a frozen list.
+  site.tryOutcome = { ok: true, ms: 1500, hits: [{ key: "AAA|compression|2026-12-21", subject: "AAA", label: "entered Compression", direction: 0, date: "2026-12-21", detail: "FFO FY2 · mult -6.1% · est 1.8% · own hist 14× median 2.2%" }] };
+  const a = (await call("valattr", {})).data;
+  assert.deepEqual([last().screenId, last().spec], ["attribution-screener", { targets: ["AAA", "HELD", "GLOB"], universe: { kind: "list" }, groupField: "subindustry", basisMode: "auto", basisPeriod: "FY2", windowDays: 63, threshold: 0.6, horizon: 63,
+    measure: "peers", lookbackYears: null, cond: ATTR_PRESETS[0].cond, enterDays: 5 }]);
+  assert.deepEqual([a.asked, a.configuration, a.firing, a.long, a.short, a.rows], [
+    { page: "valattr", names: 3, frequency: "daily", period: "all", preset: "compression", basis: "auto", basis_period: "FY2", window_days: 63, threshold: 0.6, horizon_days: 63, measure: "peers", group_by: "subindustry" }, "Compression", 1, 0, 0,
+    [{ ticker: "AAA", date: "2026-12-21", found: "entered Compression", detail: "FFO FY2 · mult -6.1% · est 1.8% · own hist 14× median 2.2%" }]]);
+  const b = (await call("valattr", { preset: "xderate", basis: "EPRA", basis_period: "LTM", window_days: 252, threshold: 0.8, horizon_days: 126, measure: "drift", group_by: "industry", period: "5y" })).data;
+  assert.deepEqual([last().spec, b.configuration, b.asked.period], [{ targets: ["AAA", "HELD", "GLOB"], universe: { kind: "list" }, groupField: "industry", basisMode: "EPRA", basisPeriod: "LTM", windowDays: 252, threshold: 0.8, horizon: 126, measure: "drift",
+    lookbackYears: 5, cond: ATTR_PRESETS.find((x) => x.key === "xderate")!.cond, enterDays: 5 }, "Extreme de-rating", "5y"]);
+  tries = site.tryPosts.length;
+  for (const [args, why] of [[{ preset: "custom" }, /preset/], [{ window_days: 30 }, /window_days: one of 21, 63, 126, 252/], [{ horizon_days: 5 }, /horizon_days: one of 21, 63, 126, 252/], [{ threshold: 1 }, /threshold/], [{ basis: "NAV" }, /basis/],
+    [{ measure: "sector" }, /measure/], [{ period: "3y" }, /valattr has no "3y" period: one of 5y, 10y, all/], [{ frequency: "weekly" }, /valattr has no weekly frequency: the page offers daily/], [{ within_bars: 3 }, /valattr takes no fired or within_bars: it lists the names that entered a state within 5 bars/],
+    [{ states: ["compression"] }, /no setting "states"/]] as [Record<string, unknown>, RegExp][]) assert.match((await call("valattr", args)).error ?? "", why, JSON.stringify(args));
+  assert.equal(site.tryPosts.length, tries);
+
+  // research_pages shows the page's two screens: its own, and the tab, by either key.
+  const pages = async (page: string) => JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page } })) as { content: { text: string }[] }).content[0].text);
+  const pg = await pages("valscreen"), viaTab = await pages("valattr");
+  assert.deepEqual([pg.page, pg.screen.page, pg.screen.run_with, Object.keys(pg.screen.settings), pg.screen.every_run.frequencies, pg.screen_tabs.map((t: { page: string }) => t.page), pg.screen_tabs[0].name, Object.keys(pg.screen_tabs[0].settings),
+    pg.screen_tabs[0].every_run.periods, pg.screen_tabs[0].settings.preset.default, viaTab.page, viaTab.screen_tabs[0].page], [
+    "valscreen", "valscreen", "research_screen", ["valuation_metric", "growth_metric", "peers_by", "band", "verdict"], ["daily"], ["valattr"], "Attribution",
+    ["preset", "basis", "basis_period", "window_days", "threshold", "horizon_days", "measure", "group_by"], ["5y", "10y", "all"], "compression", "valscreen", "valattr"]);
+  assert.equal((await pages("rsi")).screen_tabs, undefined, "a page with one screen lists no tabs");
+  await c.close();
+});
+
 test("save_research_screen: what each page's Alert me posts for a screen that has run, and nothing for one that hasn't", async () => {
   const cookie = await login();
   const { tokens } = await connect(cookie, "ticked");
@@ -6065,7 +6133,7 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
 
   // Each page: its nightly kind, its address, its preset kind, the page's own name for the screen, the spec the
   // screen itself ran, and the page's state to reopen with.
-  const pages: [string, Record<string, unknown>, Record<string, unknown>, { kind: string; route: string; presetKey: string | null; name: string; config: Record<string, unknown> | null }][] = [
+  const pages: [string, Record<string, unknown>, Record<string, unknown>, { kind: string; route: string; presetKey: string; name: string; config: Record<string, unknown> }][] = [
     ["rsi", {}, {}, { kind: "rsi-regime-signal", route: "/rsi-regime", presetKey: "optimizer:rsi-regime", name: "RSI Regime · RSI(14) 30/70 · Exit Oversold", config: scope("daily") }],
     ["oscillators", { frequency: "weekly" }, { close_only: true }, { kind: "oscillators-signal", route: "/oscillators", presetKey: "optimizer:osc", name: "Oscillators · Stoch close-only(14,3,3) 20/80", config: { ...oscScope("weekly"), subMode: "stoch", stochSignalMode: "cross_out_of_band", stochCloseOnly: true } }],
     ["oscillators", {}, { family: "ewo", close_only: true }, { kind: "oscillators-signal", route: "/oscillators", presetKey: "optimizer:osc", name: "Oscillators · EWO(5,34) thr 0%", config: { ...oscScope("daily"), subMode: "ewo" } }],
@@ -6099,8 +6167,18 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
     ["macrosens", { frequency: "monthly", period: "10y" }, { factor: "cpiaucsl", market_control: "iwm", lag: 1, roll_window: 24 }, { kind: "macro-sensitivity", route: "/macro-sensitivity", presetKey: "reit-viz:macro-sens:presets",
       name: "Macro Sens · CPIAUCSL · monthly", config: { search: "", manualTickers: [], extraSymbols: "", factorSource: "macro", macroId: "CPIAUCSL", factorTicker: "TLT", freq: "monthly", marketCtrl: "custom", customMarket: "IWM", lag: 1, rollWindow: 24, regimeWindow: null,
         lookback: "10y", universePin: { name: "Nightly screen", tickers: names, savedAt: "", mode: "exact" } } }],
-    // Levels & Trendlines' "Alert me" keeps no preset and no state: the saved screen carries none, and its name is the page's own.
-    ["levels", { frequency: "weekly", within_bars: 8 }, { ma_levels: false, fib_levels: false, trendlines: false, donchian: false, squeeze: false, patterns: false }, { kind: "levels-breakouts", route: "/levels", presetKey: null, name: "Level breaks · universe (2)", config: null }],
+    // The Valuation Screener's two tabs reopen with their settings; their scope is the page's class filter, which can't hold a list of names.
+    ["valscreen", {}, { growth_metric: "Dividend Yield", peers_by: "industry", band: 0.35, verdict: "Expensive" }, { kind: "pd-screener", route: "/pd-screener", presetKey: "reit-viz:pd-screener:presets", name: "P/D · P/FFO FY2 vs Dividend Yield · Expensive",
+      config: { peerDimension: "industry", valuationMetricSel: "P/FFO FY2", growthMetricSel: "Dividend Yield", sigmaFactor: 0.35, verdictFilter: "Expensive" } }],
+    ["valattr", { period: "10y" }, { preset: "revsell", basis: "EPS", basis_period: "FY1", window_days: 126, threshold: 0.7, horizon_days: 21, measure: "abs", group_by: "sector" }, { kind: "attribution-screener", route: "/attribution-screener",
+      presetKey: "reit-viz:attr-screener:presets", name: "Attribution · Revision-led selloff", config: { basisMode: "EPS", basisPeriod: "FY1", windowDays: 126, threshold: 0.7, horizon: 21, measure: "abs", lookback: "10y", groupField: "sector", tab: "screen",
+        cond: { states: ["rev-selloff"], clauses: [{ field: "est", op: "lte", value: -2 }] }, condLabel: "Revision-led selloff" } }],
+    // Levels & Trendlines names its screen itself (no page title), and reopens on the names as a group of typed names.
+    ["levels", { frequency: "weekly", within_bars: 8, period: "5y" }, { ma_levels: false, fib_levels: false, trendlines: false, donchian: false, squeeze: false, patterns: false, sr_min_touches: 2, break_pct: 1 }, { kind: "levels-breakouts", route: "/levels",
+      presetKey: "reit-viz:levels:presets", name: "Level breaks · universe (2)", config: { source: "universe", groupScope: typed, universePin: null, datePreset: "5y", asOfDate: "", timeframe: "weekly", scanHorizontal: true, scanMA: false, scanFib: false,
+        scanTrendlines: false, scanDonchian: false, donchianNs: [20, 55, 252], scanSqueeze: false, squeezePctile: 20, scanPatterns: false, patternSens: 60, scanMacdSr: false, macdSrFast: 12, macdSrSlow: 26, macdSrSignal: 9, macdSrOscMa: "EMA", macdSrSigMa: "EMA",
+        macdSrBreakRule: "wick", breakPctUi: 1, minScore: 0, topN: 3, srTolerancePct: 0.5, srBounceThresholdPct: 1.5, srBounceLookahead: 5, srHoldBars: 5, srMinTouches: 2, srPivotLeft: 5, srPivotRight: 5, maTypesList: LEVELS_SR_CONFIG.maTypes,
+        maPeriodsList: [20, 50, 100, 200], tlTvPeriod: 20, tlTvCount: 3, tlTvTolPct: 0, tlFilterBroken: false, lookback: 8 } }],
     ["pattern", { frequency: "weekly" }, { display: "all", min_confidence_pct: 65, direction: "bull", pattern_types: ["bull_flag", "cup_handle"], channels: false }, { kind: "pattern-screener", route: "/pattern-screener", presetKey: "reit-viz:pattern-screener:presets",
       name: "Patterns · 2 names", config: { ...PATTERN_SCREEN_CONFIG, timeframe: "weekly", minConfidence: 0.65, directionFilter: "bull", channelsEnabled: false,
         patternEnabled: Object.fromEntries(PATTERN_DEFS.map((d) => [d.id, d.id === "bull_flag" || d.id === "cup_handle"])), scopeDef: { scope: "universe", universePin: { name: "Nightly screen", tickers: names, savedAt: "", mode: "exact" } } } }],
@@ -6112,9 +6190,10 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
     assert.deepEqual([site.tryPosts.length, tried.screenId, tried.fresh], [tries + 1, want.kind, false], `${page}: the screen ran once first`);
     assert.deepEqual([made.screenId, made.route, made.presetKey, made.name, made.mode, made.config], [want.kind, want.route, want.presetKey, want.name, "new", want.config], page);
     assert.equal(JSON.stringify(made.spec), JSON.stringify(tried.spec), `${page}: the saved spec is the one that ran`);
+    // Where a page can't reopen on exactly the names, the answer says what it reopens with.
+    assert.equal(/its scope stays as the page has it/.test(out.reopens), page === "valscreen" || page === "valattr", `${page}: what a reopen brings back`);
     assert.deepEqual([out.saved, out.id, out.name, out.asked.page, out.asked.names, out.configuration, out.firing_now, /first run only notes who fires already/.test(out.runs), out.reopens.includes(want.route)],
       [true, made.id, want.name, page, 2, SCREENS.find((x) => x.key === page)!.ownName ? want.name : want.name.slice(want.name.indexOf(" · ") + 3), 2, true, true], page);
-    assert.equal(/carry no state to reopen with/.test(out.reopens), want.presetKey === null, `${page}: what a reopen brings back`);
     // The screen tool, asked the same, tries the same spec: one reading of what was asked.
     await run("research_screen", { page, tickers: ["bbb", "GLOB"], ...ask, ...(Object.keys(settings).length ? { settings } : {}) });
     assert.equal(JSON.stringify((site.tryPosts.at(-1) as { spec: unknown }).spec), JSON.stringify(made.spec), `${page}: research_screen's spec`);
@@ -6124,19 +6203,16 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
   const src = (f: string) => fs.readFileSync(f, "utf8");
   assert.ok(src("client/src/lib/alerts.ts").includes("export const alertPresetKey = (kind: string) => `optimizer:${kind}`;"));
   const files: Record<string, string> = { rsi: "RSIRegimeOptimizer", oscillators: "Oscillators", slowstoch: "SlowStochOptimizer", roc: "ROCOptimizer", tva: "TVAOptimizer", harsi: "HarsiOptimizer",
-    momentum: "MomentumOptimizer", z: "ZScoreOptimizer", combo: "ComboOptimizer", dualma: "DualMAOptimizer", macross: "MACrossoverOptimizer", gapfill: "GapFillScreener", fib: "FibScreener", maslope: "MaSlope", scanner: "Scanner", autotl: "AutoTrendlineBacktest", pattern: "PatternScreener", range: "RangeOptimizer", macrosens: "MacroSensitivity", levels: "LevelsAndTrendlines" };
+    momentum: "MomentumOptimizer", z: "ZScoreOptimizer", combo: "ComboOptimizer", dualma: "DualMAOptimizer", macross: "MACrossoverOptimizer", gapfill: "GapFillScreener", fib: "FibScreener", maslope: "MaSlope", scanner: "Scanner", autotl: "AutoTrendlineBacktest", pattern: "PatternScreener", range: "RangeOptimizer", macrosens: "MacroSensitivity", levels: "LevelsAndTrendlines",
+    valscreen: "../components/valuation/PremiumDiscountScreenerTab", valattr: "../components/valuation/AttributionScreenerTab" };
   assert.deepEqual(Object.keys(files).sort(), SCREENS.map((x) => x.key).sort(), "every page a screen runs on");
   for (const x of SCREENS) {
     const page = src(`client/src/pages/${files[x.key]}.tsx`);
-    for (const line of [`screenId="${x.kind}"`, ...(x.presetKey === null ? [] : [x.presetKey ? `presetKey="${x.presetKey}"` : `presetKey={alertPresetKey("${x.preset}")}`]), `route="${x.route}"`]) assert.ok(page.includes(line), `${x.key}: ${line}`);
-    // A page whose "Alert me" keeps no preset passes neither a key nor a state, and names the screen itself.
-    if (x.presetKey === null) {
-      const button = page.slice(page.indexOf(`screenId="${x.kind}"`), page.indexOf("testIdPrefix=", page.indexOf(`screenId="${x.kind}"`)));
-      assert.ok(!/presetKey=|getConfig=/.test(button) && x.ownName && button.includes("defaultName={levelsScreenName({ trendlinesOnly, levelsOnly, macdSrOnly }, scopeLabel)}"), `${x.key}: no preset on the page`);
-      continue;
-    }
+    for (const line of [`screenId="${x.kind}"`, x.presetKey ? `presetKey="${x.presetKey}"` : `presetKey={alertPresetKey("${x.preset}")}`, `route="${x.route}"`]) assert.ok(page.includes(line), `${x.key}: ${line}`);
+    // A page that names the screen itself, with no page title before the name.
+    if (x.ownName) { assert.ok(page.includes("defaultName={levelsScreenName({ trendlinesOnly, levelsOnly, macdSrOnly }, scopeLabel)}"), `${x.key}: its own name`); continue; }
     // The page's own name for a saved screen: its title, then the configuration's name.
-    assert.match(page, new RegExp("defaultName=\\{`" + x.title + " · \\$\\{(lastScreen\\.label|screenMeta\\.label|paramsLabel\\(screenCfg\\.params\\)|maCrossScreenName\\(screenCfg\\)|gapFillScreenLabel\\(\\{ bars, dirFilter, minGapPct \\}\\)|fibScreenLabel\\(\\{ mode, freq, maxAbsDistPct \\}\\)|maSlopeScreenLabel\\(settings, freq\\)|scannerScreenLabel\\(scanMode, activeTickers\\.length\\)|atlScreenLabel\\(\\{ sweepMode, nValues, n, timeframe \\}\\)|patternScreenLabel\\(scope, workItems\\)|rangeScreenLabel\\(activeIndicators, horizonDays\\)|macroSensScreenLabel\\(factorSource, macroId, factorTicker, effFreq\\))\\}`\\}"), `${x.key}: its name`);
+    assert.match(page, new RegExp("defaultName=\\{`" + x.title + " · \\$\\{(lastScreen\\.label|screenMeta\\.label|paramsLabel\\(screenCfg\\.params\\)|maCrossScreenName\\(screenCfg\\)|gapFillScreenLabel\\(\\{ bars, dirFilter, minGapPct \\}\\)|fibScreenLabel\\(\\{ mode, freq, maxAbsDistPct \\}\\)|maSlopeScreenLabel\\(settings, freq\\)|scannerScreenLabel\\(scanMode, activeTickers\\.length\\)|atlScreenLabel\\(\\{ sweepMode, nValues, n, timeframe \\}\\)|patternScreenLabel\\(scope, workItems\\)|rangeScreenLabel\\(activeIndicators, horizonDays\\)|macroSensScreenLabel\\(factorSource, macroId, factorTicker, effFreq\\)|pdScreenLabel\\(valuationMetricSel, growthMetricSel, verdictFilter\\)|attrScreenLabel\\(condLabel\\))\\}`\\}"), `${x.key}: its name`);
     // A scanner page's state is its own (below): the rest is an optimizer's picked list.
     if (x.config) continue;
     // What a reopen restores: each key is one the page's restore reads, and the values ones it takes.
@@ -6230,6 +6306,34 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
     'if ("universePin" in state) universePin.hydrate(state.universePin);', "() => (universePin.exact && universePin.tickers ? universePin.tickers : liveTargets),",
     // Absent = the price: a screen saved here regresses the price, and sends no metric.
     "setYMetric(normalizeMetricParam(state.yMetric));"]) assert.ok(msPage.includes(guard), guard);
+  // Levels & Trendlines: a nightly screen reopens through the page's templates, whose apply is the page's own
+  // restore; every key sent is one that restore reads, and the date range is measured from the preset on the day.
+  const lvPage = src("client/src/pages/LevelsAndTrendlines.tsx");
+  const lvCfg = cfgOf("levels") as Record<string, unknown>;
+  for (const k of Object.keys(lvCfg)) assert.ok(k === "universePin" ? lvPage.includes('if ("universePin" in state) universePin.hydrate(state.universePin);') : new RegExp(`\\bstate\\.${k}\\b`).test(lvPage), `levels restores ${k}`);
+  assert.equal("dateRange" in lvCfg, false, "the range's two days aren't sent");
+  for (const guard of ['<PagePresets storageKey="reit-viz:levels:presets" capture={serializeWorkspace} apply={restoreWorkspace}', "getConfig={() => levelsAlertConfig(serializeWorkspace())}", "hydrateState(settings);",
+    'if (typeof state.source === "string") setSource(state.source);', "if (state.groupScope) group.hydrate(state.groupScope);", 'if (typeof state.datePreset === "string") setDatePreset(state.datePreset);',
+    'else if (typeof state.datePreset === "string" && DATE_PRESETS.some((p: any) => p.key === state.datePreset)) setDateRange(getDateRangeFromPreset(state.datePreset));', 'if (typeof state.asOfDate === "string") setAsOfDate(state.asOfDate);',
+    "if (state.timeframe) setTimeframe(state.timeframe);", 'if (typeof state.lookback === "number") setLookback(state.lookback);', "if (Array.isArray(state.donchianNs)) setDonchianNs(state.donchianNs.filter((n: any) => typeof n === \"number\"));",
+    "if (Array.isArray(state.maTypesList)) setMaTypesList(state.maTypesList);", "if (Array.isArray(state.maPeriodsList)) setMaPeriodsList(state.maPeriodsList);", 'if (state.macdSrBreakRule === "wick" || state.macdSrBreakRule === "close") setMacdSrBreakRule(state.macdSrBreakRule);',
+    // Absent = the price: a screen saved here reads the price.
+    "setLevelsMetric(normalizeMetricParam(state.levelsMetric));", "return scopeTargets(group.members, { inScope: () => true, manual: group.manual });"]) assert.ok(lvPage.includes(guard), guard);
+  // The Valuation Screener's tabs: every key sent is one the tab's template apply reads, each by its own guard.
+  const pdTab = src("client/src/components/valuation/PremiumDiscountScreenerTab.tsx"), atTab = src("client/src/components/valuation/AttributionScreenerTab.tsx");
+  for (const k of Object.keys(cfgOf("valscreen", { growth_metric: "Dividend Yield" }))) assert.match(pdTab, new RegExp(`typeof cfg\\?\\.${k} === "(string|number)"`), `the P/D tab restores ${k}`);
+  for (const guard of ['if (typeof cfg?.peerDimension === "string") setPeerDimension(cfg.peerDimension);', 'if (typeof cfg?.valuationMetricSel === "string") { valLockedRef.current = true; setValuationMetricSel(cfg.valuationMetricSel); }',
+    'if (typeof cfg?.growthMetricSel === "string") { growthLockedRef.current = true; setGrowthMetricSel(cfg.growthMetricSel); }', 'if (typeof cfg?.sigmaFactor === "number") setSigmaFactor(cfg.sigmaFactor);',
+    'if (typeof cfg?.verdictFilter === "string") setVerdictFilter(cfg.verdictFilter);',
+    // The scope a template restores is the class filter and the names added to it by hand, never a list alone.
+    "if (cfg?.classFilters) setClassFilters(deserializeClassFilters(cfg.classFilters));", "if (Array.isArray(cfg?.manualTickers)) setManualTickers(new Set(cfg.manualTickers));"]) assert.ok(pdTab.includes(guard), guard);
+  const atCfg = cfgOf("valattr") as Record<string, any>;
+  for (const k of Object.keys(atCfg)) assert.match(atTab, new RegExp(`\\bs\\.${k}\\b`), `the Attribution tab restores ${k}`);
+  for (const guard of ["apply={hydrateConfig}", 'if (s.basisMode === "auto" || BASIS_FAMILIES.includes(s.basisMode)) setBasisMode(s.basisMode);', "if (PERIODS.includes(s.basisPeriod)) setBasisPeriod(s.basisPeriod);",
+    "if (num(s.windowDays) && s.windowDays >= 5) setWindowDays(s.windowDays);", "if (num(s.threshold) && s.threshold >= 0.5 && s.threshold < 1) setThreshold(s.threshold);", "if (num(s.horizon) && s.horizon >= 1) setHorizon(s.horizon);",
+    "if (ATTR_MEASURES.some((m) => m.key === s.measure)) setMeasure(s.measure);", "if (LOOKBACKS.some((l) => l.key === s.lookback)) setLookback(s.lookback);", "if (ALL_CLASS_KEYS.includes(s.groupField)) setGroupField(s.groupField);",
+    'if (s.tab === "screen" || s.tab === "study") setTab(s.tab);', "const c = sanitizeCond(s.cond);", 'if (typeof s.condLabel === "string") setCondLabel(s.condLabel);']) assert.ok(atTab.includes(guard), guard);
+  assert.deepEqual([atCfg.cond, atCfg.condLabel, atCfg.lookback, atCfg.tab], [ATTR_PRESETS[0].cond, "Compression", "all", "screen"]);
   // MA Cross: the state its restore takes.
   for (const guard of ["if (s.signalType) setSignalType(s.signalType);", 'if (typeof s.minHold === "number") setMinHold(s.minHold);', 'if (s.optimizerMaScope === "all" || (MA_TYPES as readonly string[]).includes(s.optimizerMaScope)) setOptimizerMaScope(s.optimizerMaScope);'])
     assert.ok(src("client/src/pages/MACrossoverOptimizer.tsx").includes(guard), guard);

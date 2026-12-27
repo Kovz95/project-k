@@ -46,6 +46,7 @@ import { ColHead } from "@/components/ColHead";
 import type { Hint } from "@/lib/hints/types";
 import { G, GH } from "@/lib/columns/glossary";
 import { PagePresets } from "@/components/PagePresets";
+import { ATTR_SCREEN_DEFAULTS, ATTR_SCREEN_HORIZONS, ATTR_SCREEN_LOOKBACKS, ATTR_SCREEN_WINDOWS, attrScreenLabel, attrScreenSpec, attrScreenSummary } from "@/lib/attributionScreenDefaults";
 import { useUniversePin } from "@/lib/universePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { AlertMeButton } from "@/components/AlertMeButton";
@@ -66,15 +67,9 @@ export const ATTR_HANDOFF_KEY = "reit-viz:attr-handoff";
 type GroupField = ClassKey;
 type Tab = "screen" | "study";
 
-const WINDOWS = [
-  { days: 21, label: "1M" }, { days: 63, label: "3M" }, { days: 126, label: "6M" }, { days: 252, label: "1Y" },
-];
-const HORIZONS = [
-  { days: 21, label: "1M" }, { days: 63, label: "3M" }, { days: 126, label: "6M" }, { days: 252, label: "1Y" },
-];
-const LOOKBACKS = [
-  { key: "5y", label: "5Y", years: 5 }, { key: "10y", label: "10Y", years: 10 }, { key: "all", label: "All", years: null as number | null },
-];
+const WINDOWS = ATTR_SCREEN_WINDOWS;
+const HORIZONS = ATTR_SCREEN_HORIZONS;
+const LOOKBACKS = ATTR_SCREEN_LOOKBACKS;
 const PERIODS = BASIS_PERIODS;
 const winLabel = (d: number) => WINDOWS.find((w) => w.days === d)?.label ?? `${d}d`;
 const horLabel = (d: number) => HORIZONS.find((w) => w.days === d)?.label ?? `${d}d`;
@@ -257,20 +252,20 @@ export function AttributionScreenerTab({ scope }: { scope: ScreenerScope }) {
   const metaByTicker = useMemo(() => new Map(allTickers.map((t) => [t.ticker, t])), [allTickers]);
 
   // ── Config
-  const [basisMode, setBasisMode] = useState<BasisMode>("auto");
-  const [basisPeriod, setBasisPeriod] = useState<BasisPeriod>("FY2");
+  const [basisMode, setBasisMode] = useState<BasisMode>(ATTR_SCREEN_DEFAULTS.basisMode);
+  const [basisPeriod, setBasisPeriod] = useState<BasisPeriod>(ATTR_SCREEN_DEFAULTS.basisPeriod);
   const basisFamilies = useBasisFamilies();
   const [rollAdj, setRollAdj] = useRollAdjust();
-  const [windowDays, setWindowDays] = useState(63);
-  const [threshold, setThreshold] = useState(0.6);
-  const [horizon, setHorizon] = useState(63);
-  const [measure, setMeasure] = useState<AttrMeasure>("peers");
-  const [lookback, setLookback] = useState("all");
-  const [groupField, setGroupField] = useState<GroupField>("subindustry");
+  const [windowDays, setWindowDays] = useState(ATTR_SCREEN_DEFAULTS.windowDays);
+  const [threshold, setThreshold] = useState(ATTR_SCREEN_DEFAULTS.threshold);
+  const [horizon, setHorizon] = useState(ATTR_SCREEN_DEFAULTS.horizon);
+  const [measure, setMeasure] = useState<AttrMeasure>(ATTR_SCREEN_DEFAULTS.measure);
+  const [lookback, setLookback] = useState(ATTR_SCREEN_DEFAULTS.lookback);
+  const [groupField, setGroupField] = useState<GroupField>(ATTR_SCREEN_DEFAULTS.groupField as GroupField);
   const [tab, setTab] = useState<Tab>("screen");
   const [screenPreset, setScreenPreset] = useState("");
-  const [cond, setCond] = useState<AttrCondition>(ATTR_PRESETS[0].cond);
-  const [condLabel, setCondLabel] = useState(ATTR_PRESETS[0].label);
+  const [cond, setCond] = useState<AttrCondition>(ATTR_SCREEN_DEFAULTS.cond);
+  const [condLabel, setCondLabel] = useState(ATTR_SCREEN_DEFAULTS.condLabel);
   const [cooldown, setCooldown] = useState(21);
   const [edgeOnly, setEdgeOnly] = useState(true);
   const [breakdownTab, setBreakdownTab] = useState<"group" | "ticker" | "year">("group");
@@ -602,19 +597,14 @@ export function AttributionScreenerTab({ scope }: { scope: ScreenerScope }) {
             screenId="attribution-screener"
             route="/attribution-screener"
             presetKey="reit-viz:attr-screener:presets"
-            defaultName={`Attribution · ${condLabel || "state entries"}`}
+            defaultName={`Attribution · ${attrScreenLabel(condLabel)}`}
             getSpec={() => {
               if (!targets.length) return { error: "No names in scope." };
               // A plain basket scope follows the basket; any narrowing keeps today's names.
               const live = !universePin.exact && !!basketScope.basketId && !!basketScope.members && targets.length === basketScope.members.size;
               return {
-                spec: {
-                  targets, universe: live ? { kind: "basket", id: basketScope.basketId } : { kind: "list" },
-                  groupField, basisMode, basisPeriod, windowDays, threshold, horizon, measure,
-                  lookbackYears: LOOKBACKS.find((l) => l.key === lookback)?.years ?? null,
-                  cond, enterDays: 5,
-                },
-                summary: `Every night: screen these ${targets.length} names and report the ones that ENTERED ${cond.states.length ? cond.states.map((s) => ATTR_STATE_LABELS[s]?.label ?? s).join(" / ") : "any state"}${cond.clauses.length ? " (matching the condition's clauses)" : ""} in the last 5 days.`,
+                spec: attrScreenSpec({ targets, universe: live ? { kind: "basket", id: basketScope.basketId } : { kind: "list" }, groupField, basisMode, basisPeriod, windowDays, threshold, horizon, measure, lookback, cond }),
+                summary: attrScreenSummary(targets.length, cond),
               };
             }}
             getConfig={configState}

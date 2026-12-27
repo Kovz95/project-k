@@ -53,6 +53,11 @@ import {
 import {
   LEVELS_DEFAULTS, LEVELS_DONCHIAN_NS, LEVELS_MA_PERIODS, levelsDetectors, levelsMacdSrConfig, levelsScreenName, levelsScreenSpec, levelsSrConfig, levelsTrendlineConfig, levelsUniverseLabel,
 } from "@/lib/levelsDefaults";
+import { PD_LEVELS, PD_SCREEN_DEFAULTS, PD_SCREEN_MIN_BAND, PD_SCREEN_VERDICTS, UNIVERSE_GROWTH_METRIC, UNIVERSE_VAL_METRIC, pdScreenLabel, pdScreenSpec } from "@/lib/pdDefaults";
+import { BASIS_FAMILIES, BASIS_PERIODS } from "@/lib/attributionDefaults";
+import {
+  ATTR_MEASURES, ATTR_PRESETS, ATTR_SCREEN_DEFAULTS, ATTR_SCREEN_ENTER_DAYS, ATTR_SCREEN_HORIZONS, ATTR_SCREEN_LOOKBACKS, ATTR_SCREEN_WINDOWS, ATTR_STATE_LABELS, attrScreenLabel, attrScreenSpec,
+} from "@/lib/attributionScreenDefaults";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
 
@@ -72,6 +77,11 @@ export interface ScreenAsk { frequency: string; period: string; firingFilter: "t
 export interface ScreenPage {
   /** The page's key in the Research hub, which shared/mcpCoverage.json lists it under. */
   key: string;
+  /** A tab of a hub page that has more than one screen: the hub page's key (the Valuation Screener's Attribution
+   *  tab is `valattr` under `valscreen`). research_pages shows it with its page. */
+  hub?: string;
+  /** Where a saved screen can't reopen its page on exactly the names: what it reopens with, said with the save. */
+  reopenNote?: string;
   /** The nightly screen that runs it (server/alerts/adapters.ts ADAPTERS). */
   kind: string;
   /** The page's address, its name on a saved screen ("<title> · <configuration>"), and the kind of its presets
@@ -111,9 +121,8 @@ export interface ScreenPage {
   noLatestBar?: string;
   /** Each row says what was found (the nightly hit's own line), where the configuration's name doesn't say it. */
   says?: true;
-  /** The whole key the page's presets are kept under, where it isn't an optimizer's (`optimizer:<preset>`). null:
-   *  the page's "Alert me" keeps none, so a saved screen opens the page as it is, with no state of its own. */
-  presetKey?: string | null;
+  /** The whole key the page's presets are kept under, where it isn't an optimizer's (`optimizer:<preset>`). */
+  presetKey?: string;
   /** The configuration's name is the saved screen's whole name: the page puts no title before it. */
   ownName?: true;
   /** The page's state a saved screen reopens with, where the names aren't an optimizer's picked list (scopePreset):
@@ -242,6 +251,14 @@ const levelsState = (s: Row) => {
 };
 /** The window a break counts in: the page's Lookback, where 1 is the newest bar alone. */
 const levelsLookback = (c: ScreenAsk) => (c.firingFilter === "today" ? 1 : c.firingBars);
+
+/** The Valuation Screener's Attribution tab: the preset asked for (its condition and name, as picking it on the tab sets them). */
+const attrPresetOf = (s: Row) => ATTR_PRESETS.find((p) => p.key === s.preset)!;
+/** A metric a workbook name carries, or a refusal that says where the names are listed. */
+const workbookMetric = async (k: Kit, page: string, setting: string, metric: string): Promise<void> => {
+  const names = await k.workbook(k.api);
+  if (!names.some((n) => (n.metrics ?? []).includes(metric))) throw new Error(`${page}'s settings: ${setting}: no workbook name carries "${metric}" (list_metrics gives the exact names)`);
+};
 
 /** The Pattern Screener: the detectors' settings as the page holds them (lib/patternScreenDefaults), with what was
  *  asked, and a comma list of whole numbers. */
@@ -757,8 +774,13 @@ export const SCREENS: ScreenPage[] = [
   },
   {
     key: "levels", kind: "levels-breakouts",
-    // The page's "Alert me" keeps no preset: its nightly screen's cards open the page as it stands.
-    route: "/levels", title: "Levels", preset: "", presetKey: null, ownName: true,
+    route: "/levels", title: "Levels", preset: "", presetKey: "reit-viz:levels:presets", ownName: true,
+    // The page's template apply is its own restore: the Universe scope on the names as a group of typed names, the
+    // bars, the date preset (its range is measured when the page reopens), the window and every detector's knobs
+    // by the page's own keys.
+    config: (names, c, s) => ({
+      source: LEVELS_DEFAULTS.source, groupScope: typedNamesScope(names), universePin: null, datePreset: c.period, asOfDate: "", timeframe: c.frequency, ...levelsState(s).st, lookback: levelsLookback(c),
+    }),
     what: "The Levels & Trendlines screen: each name's support and resistance (horizontal levels, moving averages, Fibonacci levels), its Trendlines v2 lines, N-bar highs and lows, volatility squeezes, chart patterns and, when switched on, MACD-cross levels, over the period, and which of them broke. A name is listed once for each break (or failed pattern) within the window: up through resistance is the long side, down through support the short. Levels still intact and patterns still forming are never listed.",
     defaults: { frequency: LEVELS_DEFAULTS.timeframe, datePreset: LEVELS_DEFAULTS.datePreset, firingBars: LEVELS_DEFAULTS.lookback },
     frequencies: ["daily", "weekly", "monthly"], periods: SCAN_DATE_PRESETS,
@@ -862,6 +884,90 @@ export const SCREENS: ScreenPage[] = [
       };
     },
     notOffered: "the detector's tables (every level and line with its strength, intact or broken), Level Proximity Rank, pairs and pair combos, a basket or a class as a scope that follows its members, a custom date range, an as-of date and a metric in place of the price: the page itself shows those",
+  },
+  {
+    key: "valscreen", kind: "pd-screener",
+    route: "/pd-screener", title: "P/D", preset: "", presetKey: "reit-viz:pd-screener:presets",
+    // The tab's template apply reads the verdict's settings by these keys. Its scope is the Valuation Screener's
+    // shared class filter, which can't hold a list of names: a reopen leaves the scope as it stands.
+    config: (_names, _c, s) => ({ peerDimension: s.peers_by, valuationMetricSel: s.valuation_metric, growthMetricSel: s.growth_metric, sigmaFactor: s.band, verdictFilter: s.verdict }),
+    reopenNote: "with the metrics, the peer group, the band and the verdict filter; its scope stays as the page has it (the Valuation Screener's scope is a class filter, which can't hold a list of names)",
+    what: "The Valuation Screener's Premium ÷ Discount tab, on workbook names: each name's premium to its peers on a valuation metric, against its growth gap to them, read against the name's own history of the two. Attractive is a premium low for its growth gap (the long side), Expensive the reverse (the short side), Neutral neither. A name is listed when its verdict now is one asked for: Attractive or Expensive unless `verdict` names one. A name outside the workbook, or with no peer class, has no verdict.",
+    defaults: { frequency: "daily", datePreset: "", firingBars: 0 },
+    frequencies: ["daily"],
+    noPeriod: "the tab has no date range: a verdict reads the name's whole history against its peers",
+    settings: z.object({
+      valuation_metric: z.string().min(1).max(80).default(UNIVERSE_VAL_METRIC),
+      growth_metric: z.string().min(1).max(80).default(UNIVERSE_GROWTH_METRIC),
+      peers_by: z.enum(PD_LEVELS).default(PD_SCREEN_DEFAULTS.peerDimension as "subindustry"),
+      band: z.number().min(PD_SCREEN_MIN_BAND).max(3).default(PD_SCREEN_DEFAULTS.sigmaFactor),
+      verdict: z.enum(PD_SCREEN_VERDICTS).default(PD_SCREEN_DEFAULTS.verdictFilter as "all"),
+    }).strict(),
+    doc: {
+      valuation_metric: "the valuation metric the premium is read on (list_metrics gives the exact names)",
+      growth_metric: "the growth metric the growth gap is read on: a growth rate, not an estimate's level",
+      peers_by: "the classification level a name's peers share",
+      band: "how near a past day's growth gap must be to today's to count as comparable, in σ",
+      verdict: "all (Attractive and Expensive), or one verdict alone",
+    },
+    classified: true,
+    prepare: async (s, k) => { await workbookMetric(k, "valscreen", "valuation_metric", s.valuation_metric); await workbookMetric(k, "valscreen", "growth_metric", s.growth_metric); return {}; },
+    label: (s) => pdScreenLabel(s.valuation_metric, s.growth_metric, s.verdict),
+    noFired: "it lists the names whose verdict now is one asked for",
+    says: true,
+    // components/valuation/PremiumDiscountScreenerTab.tsx "Alert me" getSpec (lib/pdDefaults pdScreenSpec): each
+    // name with its peer class off its workbook row, the tab's settings, and no column filters.
+    spec: (_c, s, tickers) => {
+      const rows = new Map(tickers.map((t) => [t.ticker, t]));
+      return pdScreenSpec({ tickers: tickers.map((t) => t.ticker), rowOf: (t) => rows.get(t), peerDimension: s.peers_by, valuationMetricSel: s.valuation_metric, growthMetricSel: s.growth_metric, sigmaFactor: s.band, verdictFilter: s.verdict, colFilters: {} });
+    },
+    asked: (s) => ({ valuation_metric: s.valuation_metric, growth_metric: s.growth_metric, peers_by: s.peers_by, band: s.band, verdict: s.verdict }),
+    notOffered: "the table's column filters, the growth slot's default pseudo-metrics, a basket or a class as a scope that follows its members, and the whole table (every name's premium, growth gap and score): the page itself shows those; relative_value and rv_track_record read one name's verdict in depth",
+  },
+  {
+    key: "valattr", hub: "valscreen", kind: "attribution-screener",
+    route: "/attribution-screener", title: "Attribution", preset: "", presetKey: "reit-viz:attr-screener:presets",
+    // The tab's template apply reads these keys; the condition and its name are what picking the preset sets.
+    config: (_names, c, s) => ({
+      basisMode: s.basis, basisPeriod: s.basis_period, windowDays: s.window_days, threshold: s.threshold, horizon: s.horizon_days, measure: s.measure, lookback: c.period, groupField: s.group_by,
+      tab: "screen", cond: attrPresetOf(s).cond, condLabel: attrPresetOf(s).label,
+    }),
+    reopenNote: "with the basis, the window, the measure, the lookback and the condition; its scope stays as the page has it (the Valuation Screener's scope is a class filter, which can't hold a list of names)",
+    what: `The Valuation Screener's Attribution tab, on workbook names: each name's price move over a window split into the change in its multiple (re-rating) and the change in its estimate (revisions), and the state that split puts it in (${Object.values(ATTR_STATE_LABELS).map((x) => x.label).join(", ")}). A name is listed when it entered a state within ${ATTR_SCREEN_ENTER_DAYS} bars and meets the preset's condition. A row has no side: the state is named, with the re-rating and the revision behind it.`,
+    defaults: { frequency: "daily", datePreset: ATTR_SCREEN_DEFAULTS.lookback, firingBars: 0 },
+    frequencies: ["daily"], periods: ATTR_SCREEN_LOOKBACKS.map((l) => l.key),
+    settings: z.object({
+      preset: z.enum(ATTR_PRESETS.map((p) => p.key) as [string, ...string[]]).default(ATTR_PRESETS[0].key),
+      basis: z.enum(["auto", ...BASIS_FAMILIES] as [string, ...string[]]).default(ATTR_SCREEN_DEFAULTS.basisMode),
+      basis_period: z.enum(BASIS_PERIODS as [string, ...string[]]).default(ATTR_SCREEN_DEFAULTS.basisPeriod),
+      window_days: z.number().int().refine((v) => ATTR_SCREEN_WINDOWS.some((w) => w.days === v), { message: `one of ${ATTR_SCREEN_WINDOWS.map((w) => w.days).join(", ")}` }).default(ATTR_SCREEN_DEFAULTS.windowDays),
+      threshold: z.number().min(0.5).max(0.99).default(ATTR_SCREEN_DEFAULTS.threshold),
+      horizon_days: z.number().int().refine((v) => ATTR_SCREEN_HORIZONS.some((w) => w.days === v), { message: `one of ${ATTR_SCREEN_HORIZONS.map((w) => w.days).join(", ")}` }).default(ATTR_SCREEN_DEFAULTS.horizon),
+      measure: z.enum(ATTR_MEASURES.map((m) => m.key) as [string, ...string[]]).default(ATTR_SCREEN_DEFAULTS.measure),
+      group_by: z.enum(PD_LEVELS).default(ATTR_SCREEN_DEFAULTS.groupField as "subindustry"),
+    }).strict(),
+    doc: {
+      preset: `the condition: ${ATTR_PRESETS.map((p) => `${p.key} (${p.label}: ${p.blurb})`).join("; ")}`,
+      basis: "which estimate the multiple is built on: auto is FFO, then EPRA, then EPS, per name",
+      basis_period: "the estimate's period: FY0, FY1, FY2, LTM, or ACT (the reported trailing twelve months)",
+      window_days: `trading days the move is split over: ${ATTR_SCREEN_WINDOWS.map((w) => `${w.days} (${w.label})`).join(", ")}`,
+      threshold: "the share of a move one driver needs to dominate it, 0.5 to under 1",
+      horizon_days: `trading days ahead a state's record is read: ${ATTR_SCREEN_HORIZONS.map((w) => `${w.days} (${w.label})`).join(", ")}`,
+      measure: `what a forward return is read against: ${ATTR_MEASURES.map((m) => `${m.key} (${m.label})`).join(", ")}`,
+      group_by: "the classification level that makes a name's peers",
+    },
+    classified: false,
+    label: (s) => attrScreenLabel(attrPresetOf(s).label),
+    noFired: `it lists the names that entered a state within ${ATTR_SCREEN_ENTER_DAYS} bars`,
+    says: true,
+    // components/valuation/AttributionScreenerTab.tsx "Alert me" getSpec (lib/attributionScreenDefaults
+    // attrScreenSpec): the tab's state, here its defaults with what was asked, on a frozen list of the names.
+    spec: (c, s, tickers) => attrScreenSpec({
+      targets: tickers.map((t) => t.ticker), universe: { kind: "list" }, groupField: s.group_by, basisMode: s.basis, basisPeriod: s.basis_period, windowDays: s.window_days, threshold: s.threshold,
+      horizon: s.horizon_days, measure: s.measure, lookback: c.period, cond: attrPresetOf(s).cond,
+    }),
+    asked: (s) => ({ preset: s.preset, basis: s.basis, basis_period: s.basis_period, window_days: s.window_days, threshold: s.threshold, horizon_days: s.horizon_days, measure: s.measure, group_by: s.group_by }),
+    notOffered: "a condition built clause by clause, the Study tab (every past date a condition was met and what followed), the table's column filters and a basket as a scope that follows its members: the page itself shows those; run_page's attribution reads one name's split in depth",
   },
   {
     key: "macross", kind: "ma-cross-signal",
@@ -1371,7 +1477,7 @@ export function researchScreenSaveTool(k: Kit): void {
       "Save one configuration of a Research page as a nightly screen, as the page's own \"Alert me\" does after \"Screen this config\": the site then runs it every night after the close on the names given and posts the ones firing to the Inbox, never to Discord.",
       "It takes what research_screen takes (`page`, `settings`, `tickers` or a saved `list` as its names are today, `frequency`, `period`, `fired` and `within_bars`), and runs that screen once first: nothing is saved unless it runs. Read the screen with research_screen before saving it.",
       "By default it posts only names that newly fire (its first run only notes who fires already); `every_run` posts every firing name every night. `name` is the screen's name on Nightly Screens (the page's own, \"<page> · <configuration>\", unless given).",
-      "It shows on Nightly Screens, where it can be switched off (set_nightly_scan) or deleted (delete_nightly_scan); its Inbox cards reopen the page on these names and bars (Levels & Trendlines keeps no state for a screen, and opens as it stands). Up to 300 names.",
+      "It shows on Nightly Screens, where it can be switched off (set_nightly_scan) or deleted (delete_nightly_scan); its Inbox cards reopen the page on these names and bars (the answer says where a page can't). Up to 300 names.",
     ].join(" "),
     inputSchema: {
       page: z.enum(SCREEN_KEYS), tickers: z.array(z.string()).max(3000).optional(), list: z.string().max(120).optional(),
@@ -1397,16 +1503,14 @@ export function researchScreenSaveTool(k: Kit): void {
     // What the page's "Alert me" posts (components/AlertMeButton): the nightly kind, the page to reopen, the spec
     // the nightly run repeats, and the page's state to reopen it with.
     const made = k.need(await k.api.post("/api/alerts", {
-      name, screenId: p.kind, route: p.route, presetKey: p.presetKey === null ? null : p.presetKey ?? `optimizer:${p.preset}`,
-      // A page whose "Alert me" keeps no preset posts no state either (components/AlertMeButton).
-      config: p.presetKey === null ? null : p.config ? p.config(names, c, s) : { ...scopePreset(p, names, c.frequency), ...p.reopen?.(s) }, spec, mode: a.every_run ? "every" : "new",
+      name, screenId: p.kind, route: p.route, presetKey: p.presetKey ?? `optimizer:${p.preset}`,
+      config: p.config ? p.config(names, c, s) : { ...scopePreset(p, names, c.frequency), ...p.reopen?.(s) }, spec, mode: a.every_run ? "every" : "new",
     }), "saving the nightly screen")?.alert as { id: number; name: string } | undefined;
     if (!made) throw new Error("the site didn't answer with the saved screen");
     return {
       saved: true, id: made.id, name: made.name, ...head, firing_now: firing,
       runs: a.every_run ? "every night after the close, posting every name that fires" : "every night after the close; the first run only notes who fires already, then it posts the names that newly fire",
-      reopens: p.presetKey === null
-        ? `its Inbox cards and its row on Nightly Screens open ${p.route} as the page stands: this page's nightly screens carry no state to reopen with, so the detectors asked for are in the saved screen alone`
+      reopens: p.reopenNote ? `its Inbox cards and its row on Nightly Screens open ${p.route} ${p.reopenNote}`
         : `its Inbox cards and its row on Nightly Screens open ${p.route} on these ${names.length} names and ${c.frequency} bars; the configuration is in its name`,
     };
   }), true);
