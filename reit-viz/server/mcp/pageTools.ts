@@ -45,6 +45,9 @@ import { SPREADS, SPREAD_MAS, SPREAD_TA_DEFAULTS } from "@/lib/spreadTaChoices";
 import { DEFAULT_SI_BT as SI_DAILY } from "@/lib/siBacktest";
 import { MONTHLY_SI_BT as SI_MONTHLY } from "@/lib/siVerdict";
 import { SI_SOURCES } from "@shared/shortInterestSources";
+import { GLOBAL_DEFAULTS, REPORTED_WITHIN_DAYS } from "@/lib/globalUniverseChoices";
+import { GLOBAL_COLS } from "@/lib/universeColumns";
+import { ALL_CLASS_KEYS } from "@/lib/classTaxonomy";
 import { tryKit, type Kit } from "./siteTools";
 import type { Ctx } from "./tools";
 
@@ -1369,6 +1372,37 @@ export const PAGE_TOOLS: PageTool[] = [
     },
     async go(a, { tryRun, ctx, fresh }) {
       const t = await tryRun("research-spread-technicals", Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined)), fresh, ctx);
+      if (t.status === "running") return running(t);
+      return t.data as Row;
+    },
+  }),
+  page({
+    run: "global_universe", page: "Universe › Global", at: "/global-universe",
+    does: "the Global Universe's table: every listing with its classification, size, next earnings and last report",
+    about: [
+      "Universe › Global by its own code: the listings the alert database keeps (less the names hidden on the page), with",
+      "the reclassifications, each with its levels, price, market cap, sales, volume, P/E, next earnings and last report;",
+      "the page's level filters, search, pasted tickers, \"Reported in the last\" filter and sort, and with `group_by` its",
+      "group headers (count, and total market cap, sales and $ ADV). The column funnels and tag columns stay the page's.",
+    ].join(" "),
+    settings: {
+      filters: z.object(Object.fromEntries(ALL_CLASS_KEYS.map((k) => [k, z.array(z.string().min(1).max(200)).max(500).optional()]))).strict().optional()
+        .describe("the level filters: a level's list keeps a row with any of its values (as written in the table), and every level given must match"),
+      search: z.string().max(200).optional().describe("the page's search: a ticker, name or tag value containing this text"),
+      tickers: z.array(z.string().min(1).max(40)).max(2000).optional().describe("the pasted tickers, added back to the rows whatever the filters"),
+      reported_within_days: z.union(REPORTED_WITHIN_DAYS.map((d) => z.literal(d)) as unknown as [z.ZodLiteral<number>, z.ZodLiteral<number>, ...z.ZodLiteral<number>[]]).optional()
+        .describe("\"Reported only\": names whose last report is within this many days (0 = any report on record); left out, off"),
+      sort: z.enum([...ALL_CLASS_KEYS, ...Object.keys(GLOBAL_COLS)] as [string, ...string[]]).default(GLOBAL_DEFAULTS.sort.key)
+        .describe("the column sorted on, blanks last either way; reported sorts by the print's day"),
+      dir: z.enum(["asc", "desc"]).optional().describe(`left out, ${GLOBAL_DEFAULTS.sort.dir} for the page's own sort (${GLOBAL_DEFAULTS.sort.key}), else asc as a header's first click`),
+      group_by: z.enum(["none", ...ALL_CLASS_KEYS] as [string, ...string[]]).default("none").describe("Group by: the group headers at this level, in the table's sort"),
+      nested: z.boolean().default(true).describe("Nested: every level from the top down to group_by's; false, that level only"),
+      limit: z.number().int().min(0).max(5000).default(50).describe("the first this many rows in the table's order"),
+    },
+    async go(a, { tryRun, ctx, fresh }) {
+      const { reported_within_days, group_by, ...rest } = a as Row;
+      const spec = { ...rest, reportedWithinDays: reported_within_days, groupBy: group_by };
+      const t = await tryRun("research-global-universe", Object.fromEntries(Object.entries(spec).filter(([, v]) => v !== undefined)), fresh, ctx);
       if (t.status === "running") return running(t);
       return t.data as Row;
     },

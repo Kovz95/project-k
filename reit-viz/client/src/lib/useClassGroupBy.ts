@@ -7,7 +7,8 @@ import { useMemo } from "react";
 import { usePersistedState } from "@/lib/persistedState";
 import { useCollapsedGroups } from "@/lib/useCollapsedGroups";
 import { useWorkspaceSync } from "@/lib/workspaceContext";
-import { ALL_CLASS_KEYS, visibleClassKey, type ClassTaxonomy } from "@/lib/classTaxonomy";
+import type { ClassTaxonomy } from "@/lib/classTaxonomy";
+import { classGroupLevels, visibleGroupBy } from "@/lib/universeGroups";
 
 export function useClassGroupBy(pageKey: string, tax: ClassTaxonomy, opts: { workspace?: boolean } = {}) {
   const [groupByRaw, setGroupBy] = usePersistedState<string>(`reit-viz:${pageKey}:groupBy`, "none");
@@ -21,15 +22,9 @@ export function useClassGroupBy(pageKey: string, tax: ClassTaxonomy, opts: { wor
     isDefault: (v) => v === true,
   });
   // A saved level the data hides (Subsector under BICS) shows as its visible twin.
-  const groupBy: string =
-    groupByRaw === "none" || !(ALL_CLASS_KEYS as string[]).includes(groupByRaw) ? "none" : visibleClassKey(groupByRaw, tax);
+  const groupBy: string = visibleGroupBy(groupByRaw, tax);
   // Nested = every level from the top down to the picked one; off = that level only.
-  const groupLevels = useMemo<string[]>(() => {
-    if (groupBy === "none") return [];
-    const at = tax.keys.indexOf(groupBy as (typeof tax.keys)[number]);
-    if (at < 0) return [];
-    return groupNested ? tax.keys.slice(0, at + 1) : [groupBy];
-  }, [groupBy, groupNested, tax]);
+  const groupLevels = useMemo<string[]>(() => classGroupLevels(groupBy, groupNested, tax), [groupBy, groupNested, tax]);
   const groups = useCollapsedGroups(`reit-viz:${pageKey}:collapsed-v1`);
   /** The picked level is the top one, where Nested changes nothing. */
   const atTopLevel = groupBy !== "none" && tax.keys.indexOf(groupBy as (typeof tax.keys)[number]) === 0;

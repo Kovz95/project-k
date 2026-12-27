@@ -10,7 +10,23 @@
 //   is drawn once ("Equity REITs › Equity REITs" → "Equity REITs").
 // - Names with no value at a level go in the "—" group, listed last.
 
+import { ALL_CLASS_KEYS, visibleClassKey, type ClassTaxonomy } from "@/lib/classTaxonomy";
+
 export const BLANK_GROUP = "—";
+
+/** A saved "Group by" level as the table reads it: "none", or the level shown (a level the data hides, Subsector under
+ *  BICS, as its visible twin). */
+export function visibleGroupBy(groupByRaw: string, tax: ClassTaxonomy): string {
+  return groupByRaw === "none" || !(ALL_CLASS_KEYS as string[]).includes(groupByRaw) ? "none" : visibleClassKey(groupByRaw, tax);
+}
+
+/** The levels a table groups by: Nested = every level from the top down to the picked one; off = that level only. */
+export function classGroupLevels(groupBy: string, groupNested: boolean, tax: ClassTaxonomy): string[] {
+  if (groupBy === "none") return [];
+  const at = tax.keys.indexOf(groupBy as (typeof tax.keys)[number]);
+  if (at < 0) return [];
+  return groupNested ? tax.keys.slice(0, at + 1) : [groupBy];
+}
 
 export interface GroupSum {
   /** Sum of the known values. */

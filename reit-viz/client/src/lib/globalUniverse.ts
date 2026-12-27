@@ -161,6 +161,13 @@ function useRawWorkbookRows(): { ticker: string; [k: string]: any }[] {
   return rows;
 }
 
+/** The rows shown, and the ones hidden through the trash / Exclusions panel (`excluded`: upper-case tickers). */
+export function splitHidden<T extends { ticker: string }>(effective: T[], excluded: Set<string>): { records: T[]; hidden: T[] } {
+  const records = effective.filter((r) => !excluded.has(String(r.ticker).toUpperCase()));
+  const hidden = effective.filter((r) => excluded.has(String(r.ticker).toUpperCase()));
+  return { records, hidden };
+}
+
 export function useGlobalUniverse(): GlobalUniverseState {
   const [state, setState] = useState<GlobalUniverseState>({
     records: [],
@@ -212,8 +219,7 @@ export function useGlobalUniverse(): GlobalUniverseState {
     const rawRecords = state.delisted?.length ? [...state.records, ...state.delisted] : state.records;
     const base = { ...state, rawRecords, rawWorkbook };
     if (excluded.size === 0) return { ...base, records: effective, metas: effective };
-    const records = effective.filter((r) => !excluded.has(String(r.ticker).toUpperCase()));
-    const hidden = effective.filter((r) => excluded.has(String(r.ticker).toUpperCase()));
+    const { records, hidden } = splitHidden(effective, excluded);
     return { ...base, records, metas: records, hidden };
   }, [state, excluded, effective, rawWorkbook]);
 }

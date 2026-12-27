@@ -73,6 +73,12 @@ if (typeof document !== "undefined") {
   setInterval(() => { if (document.visibilityState === "visible" && loaded && listeners.size) void load(true); }, 60 * 60 * 1000);
 }
 
+/** The latest prints, loaded once (outside React: the MCP connector's page run reads what the column shows). */
+export async function loadLastReported(): Promise<LastReportedData | null> {
+  await load();
+  return loaded;
+}
+
 export function useLastReported(): LastReportedData | null {
   const v = useSyncExternalStore(
     (cb) => { listeners.add(cb); return () => { listeners.delete(cb); }; },
