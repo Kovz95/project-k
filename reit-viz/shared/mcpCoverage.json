@@ -208,7 +208,8 @@
   ] },
   { "group": "Macro", "page": "Macro Sensitivity", "at": ["/macro-sensitivity"], "does": [
     {"research": "macrosens"},
-    {"nightly": "macro-sensitivity"}
+    {"nightly": "macro-sensitivity"},
+    {"what": "Save a template on its Templates bar, or delete one", "is": "tool", "tools": ["save_page_template", "delete_saved"]}
   ] },
   { "group": "Macro", "page": "Market Hours", "at": ["/market-hours"], "does": [
     {"what": "Each exchange's hours and whether it is open", "is": "tool", "tools": ["listings", "alert_monitoring"]},
@@ -240,6 +241,7 @@
   { "group": "Research", "page": "MA Slope", "at": ["/ma-slope"], "does": [
     {"research": "maslope"},
     {"nightly": "ma-slope"},
+    {"what": "Save a template on its Templates bar, or delete one", "is": "tool", "tools": ["save_page_template", "delete_saved"]},
     {"what": "Shootout between configurations", "is": "todo", "step": "B5"}
   ] },
   { "group": "Research", "page": "Trend Template", "at": ["/trend-template"], "does": [
@@ -311,11 +313,13 @@
   ] },
   { "group": "Research", "page": "Pattern Screener", "at": ["/pattern-screener"], "does": [
     {"research": "pattern"},
-    {"nightly": "pattern-screener"}
+    {"nightly": "pattern-screener"},
+    {"what": "Save a template on its Templates bar, or delete one", "is": "tool", "tools": ["save_page_template", "delete_saved"]}
   ] },
   { "group": "Research", "page": "Levels and Trendlines", "at": ["/levels"], "does": [
     {"research": "levels"},
-    {"nightly": "levels-breakouts"}
+    {"nightly": "levels-breakouts"},
+    {"what": "Save a template on its Templates bar, or delete one", "is": "tool", "tools": ["save_page_template", "delete_saved"]}
   ] },
   { "group": "Research", "page": "Fractal Trendline backtest", "at": ["/auto-trendline-backtest"], "does": [
     {"research": "autotl"},
@@ -323,11 +327,13 @@
   ] },
   { "group": "Research", "page": "Fibonacci", "at": ["/fib-analysis"], "does": [
     {"research": "fib"},
-    {"nightly": "fib-levels"}
+    {"nightly": "fib-levels"},
+    {"what": "Save a template on its Templates bar, or delete one", "is": "tool", "tools": ["save_page_template", "delete_saved"]}
   ] },
   { "group": "Research", "page": "Gap Analysis", "at": ["/gap-analysis", "/gap-fill"], "does": [
     {"research": "gapfill"},
-    {"nightly": "gap-fill"}
+    {"nightly": "gap-fill"},
+    {"what": "Save a template on Open gaps' Templates bar (/gap-fill), or delete one", "is": "tool", "tools": ["save_page_template", "delete_saved"]}
   ] },
   { "group": "Research", "page": "Universal Hit-Rate", "at": ["/universal-screener"], "does": [
     {"research": "universal"},
@@ -338,7 +344,8 @@
   { "group": "Research", "page": "Stock Screener", "at": ["/screener"], "does": [
     {"research": "stock"},
     {"nightly": "stock-screener"},
-    {"what": "Save a screener preset, or delete one", "is": "tool", "tools": ["save_screener_preset", "delete_saved"]}
+    {"what": "Save a screener preset, or delete one", "is": "tool", "tools": ["save_screener_preset", "delete_saved"]},
+    {"what": "Save a template on its Templates bar, or delete one", "is": "tool", "tools": ["save_page_template", "delete_saved"]}
   ] },
   { "group": "Setups", "page": "Setups Screener", "at": ["/setups", "/setups-screener"], "does": [
     {"what": "Names whose setup today looks like a chosen one", "is": "tool", "tools": ["run_page", "page_runs"]},

@@ -247,6 +247,12 @@ const PASSWORD = "correct horse battery staple";
 const ENV = { VIZ_LOGIN_HASH: hashPassword(PASSWORD), VIZ_SESSION_SECRET: "s".repeat(40), NODE_ENV: "test" } as NodeJS.ProcessEnv;
 const CALLBACK = CLAUDE_REDIRECTS[0];
 let base = "";
+/** The site's macro catalog (/api/macro/catalog). */
+const MACRO_CATALOG = [
+  { id: "DGS10", label: "10-Year Treasury Yield", category: "Rates", unit: "%", freq: "D", cached: true, lastUpdate: "2026-12-25T02:41:35.639Z", lastObs: "2026-12-22" },
+  { id: "SPREAD_10Y_2Y", label: "10Y-2Y Spread", category: "Spreads", unit: "%", seriesA: "DGS10", seriesB: "DGS2", computed: true, cached: true, lastUpdate: null, lastObs: "2026-12-22" },
+  { id: "CPIAUCSL", label: "Consumer Price Index", category: "Inflation", unit: "index", freq: "M", cached: true, lastUpdate: null, lastObs: "2026-11-01" },
+];
 let server: http.Server;
 let dataDir = "";
 let clock = 1_800_000_000;
@@ -381,14 +387,17 @@ const tryRuns = new TryRuns<unknown>(async (job) => {
   return site.tryOutcome;
 });
 
+/** The workbook's names (/api/tickers). */
+const WORKBOOK = [
+  { ticker: "AAA", name: "Alpha Realty", sector: "Real Estate", industry: "Equity REITs", subindustry: "Office REITs", metrics: ["close", "P/FFO FY2", "Dividend Yield", "EV/EBITDA FY2"] },
+  { ticker: "BBB", name: "Beta Office Trust", sector: "Real Estate", industry: "Equity REITs", subindustry: "Office REITs", metrics: ["close", "P/FFO FY2", "Dividend Yield", "Short Interest% (FINRA)"] },
+  { ticker: "CCC", name: "Gamma Towers", sector: "Real Estate", industry: "Equity REITs", subindustry: "Office REITs", metrics: ["close", "P/FFO FY2"] },
+  { ticker: "HELD", name: "Held On Workbook", sector: "Real Estate", industry: "Equity REITs", subindustry: "Retail REITs", metrics: ["close", "P/FFO FY2"] },
+];
+
 /** A stand-in for the routes the tools read, with small fixed data. */
 function mountSite(app: express.Express) {
-  const names = [
-    { ticker: "AAA", name: "Alpha Realty", sector: "Real Estate", industry: "Equity REITs", subindustry: "Office REITs", metrics: ["close", "P/FFO FY2", "Dividend Yield", "EV/EBITDA FY2"] },
-    { ticker: "BBB", name: "Beta Office Trust", sector: "Real Estate", industry: "Equity REITs", subindustry: "Office REITs", metrics: ["close", "P/FFO FY2", "Dividend Yield", "Short Interest% (FINRA)"] },
-    { ticker: "CCC", name: "Gamma Towers", sector: "Real Estate", industry: "Equity REITs", subindustry: "Office REITs", metrics: ["close", "P/FFO FY2"] },
-    { ticker: "HELD", name: "Held On Workbook", sector: "Real Estate", industry: "Equity REITs", subindustry: "Retail REITs", metrics: ["close", "P/FFO FY2"] },
-  ];
+  const names = WORKBOOK;
   const days = (n: number) => Array.from({ length: n }, (_, i) => new Date(Date.UTC(2024, 0, 1) + i * 86_400_000).toISOString().slice(0, 10))
     .filter((d) => ![0, 6].includes(new Date(`${d}T00:00:00Z`).getUTCDay()));
   app.get("/api/tickers", (_req, res) => void res.json(names));
@@ -626,11 +635,7 @@ function mountSite(app: express.Express) {
       median: Object.fromEntries(windows.map((w) => [w, n.ticker === "CCC" ? null : w / 20])),
     })));
   });
-  app.get("/api/macro/catalog", (_req, res) => void res.json([
-    { id: "DGS10", label: "10-Year Treasury Yield", category: "Rates", unit: "%", freq: "D", cached: true, lastUpdate: "2026-12-25T02:41:35.639Z", lastObs: "2026-12-22" },
-    { id: "SPREAD_10Y_2Y", label: "10Y-2Y Spread", category: "Spreads", unit: "%", seriesA: "DGS10", seriesB: "DGS2", computed: true, cached: true, lastUpdate: null, lastObs: "2026-12-22" },
-    { id: "CPIAUCSL", label: "Consumer Price Index", category: "Inflation", unit: "index", freq: "M", cached: true, lastUpdate: null, lastObs: "2026-11-01" },
-  ]));
+  app.get("/api/macro/catalog", (_req, res) => void res.json(MACRO_CATALOG));
   app.get("/api/macro/series", (req, res) => {
     note(req);
     res.json(Object.fromEntries(String(req.query.ids).split(",").map((id) => [id, id === "DGS10" ? { data: line(60, (i) => 4 + i / 100), meta: { id, label: "10-Year Treasury Yield", unit: "%" } } : id === "EMPTY" ? { data: [], meta: { id, label: "Not fetched yet" } } : { data: [], meta: { id, label: id, error: "Unknown series" } }])));
@@ -3708,8 +3713,47 @@ test("the tools that change something: only with the box ticked, each as the sit
     assert.equal(SCREENS.find((q) => q.key === page)?.presetKey, T.key, page);
     assert.equal(isModeScopedKey(T.key), false, `${page}: one pref for both data sources`);
   }
-  const reversionSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "client/src/pages/Scanner.tsx"), "utf8").replace(/\r\n/g, "\n");
-  assert.match(reversionSrc, /<PagePresets\s+storageKey="reit-viz:scanner:presets"[\s\S]{0,3000}?universe=\{\(\) => activeTickers\}/);
+  // Each page's bar, read from its source: its pref, the apply its saved screens reopen through (the bar itself takes
+  // a nightly screen's state, takeAlertApply(storageKey)), and the names it keeps once that state is applied.
+  const BARS: Record<string, [string, RegExp]> = {
+    scanner: ["pages/Scanner.tsx", /universe=\{\(\) => activeTickers\}/],
+    fib: ["pages/FibScreener.tsx", /universe=\{\(\) => scanPool\.map\(\(t\) => t\.ticker\)\}/],
+    gapfill: ["pages/GapFillScreener.tsx", /universe=\{\(\) => scanPool\.map\(\(t\) => t\.ticker\)\}/],
+    levels: ["pages/LevelsAndTrendlines.tsx", /universe=\{\(\) => \(source === "pairCombo" \? pcLegs : source === "universe" \|\| source === "basket" \? tickerList\.map\(\(t\) => t\.ticker\) : \[\]\)\}/],
+    maslope: ["pages/MaSlope.tsx", /universe=\{\(\) => \(scanScope === "universe" \? universe : \[\]\)\}/],
+    macrosens: ["pages/MacroSensitivity.tsx", /universe=\{\(\) => targets\}/],
+    pattern: ["pages/PatternScreener.tsx", /universe=\{\(\) => \(scope === "universe" \? universeFilteredTickers\.map\(\(t: any\) => t\.ticker\) : null\)\}/],
+    stock: ["pages/Screener.tsx", /universe=\{screenMode !== "coint" \? \(\) => scopedTickers\.map\(\(t\) => t\.ticker\) : undefined\}/],
+  };
+  assert.deepEqual(Object.keys(BARS).sort(), Object.keys(TEMPLATE_PAGES).sort(), "every page on the registry has its bar read here");
+  for (const [page, [file, universe]] of Object.entries(BARS)) {
+    const src = fs.readFileSync(path.join(import.meta.dirname, "..", "client/src", file), "utf8").replace(/\r\n/g, "\n");
+    const bars = [...src.matchAll(/<PagePresets\b[\s\S]*?\/>/g)].map((m) => m[0]).filter((b) => b.includes(`storageKey="${TEMPLATE_PAGES[page].key}"`));
+    assert.equal(bars.length, 1, `${page}: one Templates bar on its pref`);
+    assert.match(bars[0], universe, `${page}: the names its bar keeps`);
+    assert.match(bars[0], /pin=\{/, `${page}: the bar offers the saved names`);
+  }
+  // A template saved on each page: the page's reopen state, the names with it where the bar keeps them.
+  for (const [page, T] of Object.entries(TEMPLATE_PAGES)) {
+    const stash = site.prefs.get(T.key);
+    site.prefs.delete(T.key);
+    const p = SCREENS.find((q) => q.key === page)!;
+    // The Stock Screener takes conditions or one of its ready-made screens: its first.
+    const own = page === "stock" ? { template: SCREENER_TEMPLATES[0].name } : {};
+    const got = (await run("save_page_template", { page, name: "Each page", tickers: ["aaa", "BBB"], settings: own })).data;
+    const stored = site.prefs.get(T.key) as PagePreset[];
+    const made = stored[0];
+    const s0 = p.settings.parse(own) as Record<string, unknown>;
+    // What the page needs of the site first (prepare), from the same stand-in: the macro catalog, the workbook.
+    const siteKit = { need: (x: { body: unknown }) => x.body, upper: (x: string) => x.toUpperCase(), workbook: async () => WORKBOOK, api: { get: async () => ({ ok: true, status: 200, body: MACRO_CATALOG }) } };
+    if (p.prepare) Object.assign(s0, await p.prepare(s0, siteKit as never));
+    const c0 = { frequency: p.defaults.frequency, period: p.defaults.datePreset, firingFilter: "recent" as const, firingBars: p.defaults.firingBars };
+    assert.deepEqual(stored, presetsWithSaved([], "Each page", reopenConfig(p, ["AAA", "BBB"], c0, s0), "bloomberg",
+      T.universe ? { tickers: ["AAA", "BBB"], savedAt: made.universe!.savedAt } : undefined, Number(made.id.slice(3))), page);
+    assert.deepEqual([got.saved, got.page, got.id, "universe" in made], [true, T.title, `${page}:${made.id}`, T.universe], page);
+    if (page === "maslope") assert.equal((made.config as { settings: { scanScope: string } }).settings.scanScope, "list", "MA Slope reopens on a typed list: its bar keeps no names there");
+    if (stash === undefined) site.prefs.delete(T.key); else site.prefs.set(T.key, stash);
+  }
   const barSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "client/src/components/PagePresets.tsx"), "utf8").replace(/\r\n/g, "\n");
   assert.match(barSrc, /const nm = presetSaveName\(presets, name\);[\s\S]{0,600}?const next = presetsWithSaved\(presets, nm, config, BOOT_DATA_MODE, snap, Date\.now\(\)\);\s+setPresets\(next\);\s+saveServerPref\(storageKey, next\);/);
   assert.match(barSrc, /const next = presetsWithout\(presets, id\);\s+setPresets\(next\);\s+saveServerPref\(storageKey, next\);/);

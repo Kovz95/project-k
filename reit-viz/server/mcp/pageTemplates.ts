@@ -24,8 +24,8 @@ export function pageTemplateTool(k: Kit): void {
     description: [
       "Save one configuration of a Research page as a template on the page's own Templates bar, as its Save there does: the page lists it, and applying it sets the page to these settings on these names and bars.",
       "It takes what research_screen takes for the page (`page`, `settings`, `tickers` or a saved `list` as its names are today, `frequency`, `period`), and nothing is run. The template holds what the page's saved screens reopen it with; the bar's own Save keeps the whole page, so applying this one leaves the rest of the page (sorts, column filters) as it stands.",
-      "The names are kept with it, as the bar keeps them, for its \"As defined (live)\" or \"Exact saved list\" choice. It is saved in the site's data source now, where the bar shows it.",
-      "A template of this `name` is replaced only with `replace: true` (the bar's Save replaces it). delete_saved (`page_template`) deletes one. Pages so far: the Reversion Scanner (`scanner`).",
+      "The names are kept with it where the bar keeps them, for its \"As defined (live)\" or \"Exact saved list\" choice. It is saved in the site's data source now, where the bar shows it.",
+      `A template of this \`name\` is replaced only with \`replace: true\` (the bar's Save replaces it). delete_saved (\`page_template\`) deletes one. Pages: ${Object.entries(TEMPLATE_PAGES).map(([k, T]) => `${T.title} (\`${k}\`)`).join(", ")}.`,
     ].join(" "),
     inputSchema: {
       page: z.enum(PAGES), name: z.string().min(1).max(80),

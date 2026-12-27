@@ -158,6 +158,14 @@ of A1 above, one pull request a page, after A4's judge builder.
    they stand (its layout and its indicators' state would have to come out of the page first), and a scan preset
    is what the Dislocations panel's nightly screen reopens with, which A3 builds (`corr-dislocation`). The moved
    code was run against the old on two seeds (47,066 and 47,149 checks: the same; 20 of 20 changes caught).
+6. **The other Templates bars** (2026-12-27): `save_page_template` takes seven more pages, each the bar of a page
+   whose saved screens reopen through it (its Screen entry's preset key is the bar's pref): Fibonacci Analysis, Gap
+   Fill (Open gaps), Levels & Trendlines, MA Slope Inflections, Macro Sensitivity, the Pattern Screener and the
+   Stock Screener. Each keeps the names where its bar keeps them once the template's state is applied; MA Slope's
+   bar keeps none on a typed list, which is what a reopened screen is. The Valuation Screener's two tabs stay out:
+   their reopen state can't hold names (their scope is a class filter) while their bars keep the names the scope
+   gives. The pages whose Templates bar no saved screen reopens through (Pair Rank, Similar Setups, the Setups
+   Screener, PCA, Event Lab's tabs and the rest) need the page's own state built first, page by page.
 
 **A3. A nightly screen from any Research page.** `save_nightly_scan` saves the Scanner's kind only. Each Research
 page's "Alert me" builds a spec inside its component; as phase B moves those builders out, the same tool saves
@@ -824,7 +832,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 263: 208 covered, 18 partly, 17 to build, 7 off, 13 need none |
+| Things a person does on viz's pages | 270: 215 covered, 18 partly, 17 to build, 7 off, 13 need none |
 | Things a person does in the alert section | 50: 39 covered, 0 partly, 1 to build, 9 off, 1 need none |
 | Server routes | 272: 194 covered, 0 partly, 12 to build, 46 off, 20 need none |
 | Alert section actions | 133: 84 covered, 0 partly, 0 to build, 47 off, 2 need none |
@@ -1013,6 +1021,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Refresh the rates data now | ✕ off: no page starts it: the rates build runs every night (for 40 minutes or more), and the connector starts no job a person can't |
 | **Macro Sensitivity** `/macro-sensitivity` | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`macro-sensitivity`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
+|  | Save a template on its Templates bar, or delete one | ✅ `save_page_template`, `delete_saved` |
 | **Market Hours** `/market-hours` | Each exchange's hours and whether it is open | ✅ `listings`, `alert_monitoring` |
 |  | Market holidays | ✅ `api_get` |
 
@@ -1047,6 +1056,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`ma-slope`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
+|  | Save a template on its Templates bar, or delete one | ✅ `save_page_template`, `delete_saved` |
 |  | Shootout between configurations | ☐ B5 |
 | **Trend Template** `/trend-template` | Screen | ✅ `run_screen` |
 |  | Its nightly screen (`trend-template`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
@@ -1107,9 +1117,11 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Pair Optimizer** `/pair-optimizer` | Optimize | ✅ `research_optimize` |
 | **Pattern Screener** `/pattern-screener` | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`pattern-screener`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
+|  | Save a template on its Templates bar, or delete one | ✅ `save_page_template`, `delete_saved` |
 | **Levels and Trendlines** `/levels` | Evaluate | ✅ `research_screen` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`levels-breakouts`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
+|  | Save a template on its Templates bar, or delete one | ✅ `save_page_template`, `delete_saved` |
 | **Fractal Trendline backtest** `/auto-trendline-backtest` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ✅ `research_optimize` |
 |  | Screen | ✅ `research_screen` |
@@ -1117,9 +1129,11 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Fibonacci** `/fib-analysis` | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`fib-levels`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
+|  | Save a template on its Templates bar, or delete one | ✅ `save_page_template`, `delete_saved` |
 | **Gap Analysis** `/gap-analysis` `/gap-fill` | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`gap-fill`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
+|  | Save a template on Open gaps' Templates bar (/gap-fill), or delete one | ✅ `save_page_template`, `delete_saved` |
 | **Universal Hit-Rate** `/universal-screener` | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`universal-screener`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
@@ -1128,6 +1142,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Stock Screener** `/screener` | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`stock-screener`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 |  | Save a screener preset, or delete one | ✅ `save_screener_preset`, `delete_saved` |
+|  | Save a template on its Templates bar, or delete one | ✅ `save_page_template`, `delete_saved` |
 
 ### Setups
 
