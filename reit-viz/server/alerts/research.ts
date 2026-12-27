@@ -591,6 +591,59 @@ const fibEvaluate: ResearchRun = async (spec) => {
   return { rows, asked: (spec.targets as any[]).length };
 };
 
+// ── Gap Analysis (/gap-analysis): the page's Run on the names given (lib/gapAnalysisRun gapAnalysisRun, with the
+// engine's own detectGaps where the page uses its worker pool), then what its tabs read of the run: the Summary's
+// three groups, the timeline, the size buckets, the conditions and By name, each the page's own function on the
+// gaps its view filters leave (filterGapEvents). spec: { list: metas, settings: the page's run settings (what is
+// left out is the page's default), view: the page's view settings }.
+const gapAnalysis: ResearchRun = async (spec) => {
+  const [G, R, D] = await Promise.all([import("@/lib/gapAnalysis"), import("@/lib/gapAnalysisRun"), import("@/lib/gapAnalysisDefaults")]);
+  const s: import("@/lib/gapAnalysisDefaults").GapSettings = { ...D.GAP_DEFAULT_SETTINGS, ...(spec.settings ?? {}), asOf: "" };
+  const v: import("@/lib/gapAnalysisDefaults").GapViewSettings = { ...D.GAP_DEFAULT_VIEW, ...(spec.view ?? {}) };
+  const out: import("@/lib/gapAnalysisRun").GapRun = { events: [], metas: [], skipped: [], truncated: false };
+  await R.gapAnalysisRun({
+    targets: (spec.list as any[]).map((m) => ({ ticker: String(m.ticker), name: String(m.name ?? m.ticker) })), s, out, cancel: { current: false }, lanes: SWEEP_LANES,
+    detect: async (sym, bars, opts) => G.detectGaps(sym, bars, opts),
+  });
+  out.metas.sort((a, b) => a.sym.localeCompare(b.sym));
+  // pages/GapAnalysis.tsx: the horizon picked, clamped to the bars' four; the gaps the tabs read; the size edges.
+  const horizons = D.GAP_HORIZONS[s.freq], hIdx = Math.min(Math.max(0, v.hIdx), horizons.length - 1), h = horizons[hIdx];
+  const label = (bars: number) => `${bars}${D.BAR_UNIT[s.freq]}`;
+  const filtered = R.filterGapEvents(out.events, v, null, null);
+  const edges = D.parseGapEdges(v.unit === "pct" ? v.pctEdges : v.atrEdges);
+  const num = (x: unknown) => six(x);
+  const rates = (rs: { h: number; rate: number | null; n: number }[]) => rs.map((r) => ({ h: label(r.h), rate: num(r.rate), n: r.n }));
+  const bySym = new Map<string, typeof filtered>();
+  for (const e of filtered) bySym.set(e.sym, [...(bySym.get(e.sym) ?? []), e]);
+  const metaOf = new Map(out.metas.map((m) => [m.sym, m]));
+  const rows = [
+    ...G.byName(filtered, out.metas, horizons).map((r) => {
+      const m = metaOf.get(r.sym)!;
+      return {
+        ticker: r.sym, bars: m.bars, from: m.firstDate, to: m.lastKey, lastClose: num(m.lastClose), n: r.n, up: r.up, down: r.down, rates: rates(r.rates), everRate: num(r.everRate), medianBars: num(r.medianBars),
+        openNow: r.openNow, nearestPct: num(r.nearestPct), avgSize: num(r.avgSize),
+        // The Gap log's rows for the name, newest first (the tool shows 500 at most).
+        log: [...(bySym.get(r.sym) ?? [])].sort((x, y) => (x.key < y.key ? 1 : x.key > y.key ? -1 : 0)).slice(0, 500).map((e) => ({
+          date: e.key, dir: e.dir, sizePct: num(e.sizePct), sizeAtr: num(e.sizeAtr), fillLevel: num(e.fillLevel), filled: e.filled, barsToFill: e.barsToFill, fillKey: e.fillKey, maxFillPct: num(e.maxFillPct), maePct: num(e.maePct),
+          fwd: Object.fromEntries(horizons.map((hz, k) => [label(hz), num(e.fwd[k])])), closedWith: e.closedWith, earnings: e.earnings,
+        })),
+      };
+    }),
+    ...out.skipped.map((x) => ({ ticker: x.ticker, none: true, why: x.reason })),
+  ];
+  const cond = G.analyzeConditions(filtered, h, s.freq);
+  return {
+    rows, asked: (spec.list as any[]).length, truncated: out.truncated, horizon: label(h), horizons: horizons.map(label), gaps: filtered.length, gapsBeforeView: out.events.length,
+    summary: R.gapSummaryGroups(filtered, horizons).map((g) => ({ key: g.key, n: g.s.n, filledEver: g.s.filledEver, everRate: num(g.s.everRate), sameBarRate: num(g.s.sameBarRate), rates: rates(g.s.rates), medianBars: num(g.s.medianBars), open: g.s.open, avgSize: num(g.s.avgSize) })),
+    timeline: G.timeline(filtered, h).map((r) => ({ ...r, rate: num(r.rate) })),
+    bySize: G.bucketTable(filtered, G.makeBuckets(edges, v.unit), v.unit, horizons, v.splitDir).map((b) => ({
+      label: b.label, dir: b.dir, n: b.n, rates: rates(b.rates), everRate: num(b.everRate), medianBars: num(b.medianBars), avgMaxFill: num(b.avgMaxFill), avgMae: num(b.avgMae),
+      avgFwd: Object.fromEntries(horizons.map((hz, k) => [label(hz), num(b.avgFwd[k])])), ladder: b.ladder ? b.ladder.map(num) : null,
+    })),
+    conditions: { baseline: num(cond.baseline), baseN: cond.baseN, results: cond.results.map((c) => ({ key: c.def.key, label: c.def.label, gapBar: !!c.def.gapBar, rows: c.rows.map((r) => ({ ...r, rate: num(r.rate), lift: num(r.lift), medianBars: num(r.medianBars) })) })) },
+  };
+};
+
 // ── Range optimizer (/range-optimizer), its Single mode a name: lib/rangeEngine rangeSingleRun (the name's bars, its
 // indicator features and the search's payload, as the page builds them) + lib/rangeSearch runRangeSearch. spec:
 // { list: metas, settings: RangeSingleSettings without the input series and the indicators, top }.
@@ -970,6 +1023,7 @@ export const RESEARCH: Record<string, ResearchRun> = {
   "research-ma-slope-evaluate": maSlopeEvaluate,
   "research-scanner-evaluate": scannerEvaluate,
   "research-fib-evaluate": fibEvaluate,
+  "research-gap-evaluate": gapAnalysis,
   "research-range": range,
   "research-pair-opt": pairOpt,
   "research-auto-trendline": autoTrendlineBt,

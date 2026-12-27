@@ -17,24 +17,16 @@
 
 import { atrSeries, computeBollingerPctB, highestSeries, lowestSeries, onSeries, wilderRSI, smaSeries, trendTemplateHistory } from "@/lib/engine/charts";
 import { type TrendFrame } from "@/lib/trendTemplate";
+import { GAP_HORIZONS, BAR_UNIT, DEFAULT_PCT_EDGES, DEFAULT_ATR_EDGES } from "@/lib/gapAnalysisDefaults";
 
 export type GapType = "open" | "full";
 export type GapFreq = "hourly" | "daily" | "weekly" | "monthly";
 export type GapDir = "up" | "down";
 export type GapSizeUnit = "pct" | "atr";
 
-export const GAP_HORIZONS: Record<GapFreq, number[]> = {
-  hourly: [1, 3, 7, 35],      // 1h, ~half day, ~1 day, ~1 week
-  daily: [1, 5, 20, 60],
-  weekly: [1, 4, 13, 26],
-  monthly: [1, 3, 6, 12],
-};
-export const BAR_UNIT: Record<GapFreq, string> = { hourly: "h", daily: "d", weekly: "w", monthly: "mo" };
+// The horizons, the bar units and the default size edges live in lib/gapAnalysisDefaults (pure).
+export { GAP_HORIZONS, BAR_UNIT, DEFAULT_PCT_EDGES, DEFAULT_ATR_EDGES };
 export const BARS_PER_YEAR: Record<GapFreq, number> = { hourly: 252 * 7, daily: 252, weekly: 52, monthly: 12 };
-
-/** Default size buckets (D5): % edges, and ATR-unit edges. */
-export const DEFAULT_PCT_EDGES = [0.5, 1, 2, 3, 5];
-export const DEFAULT_ATR_EDGES = [0.25, 0.5, 1, 2];
 
 export interface GapBars {
   freq: GapFreq;

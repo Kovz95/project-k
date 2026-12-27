@@ -173,10 +173,9 @@ event study: the Deep Dive's panel for one configuration, each side's table and 
 Fractal Trendline backtest (its one Run with the sweep off, which `research_optimize` already runs), and Universal
 Hit-Rate (its Run's table of qualified setups, whole), the Reversion Scanner (a name's Signal Analyzer: every bucket
 of each of the four readings, with what followed it) and Fibonacci (a name's ladder: each level's touches, bounces
-and holds). Levels & Trendlines has no Evaluate of its own: its break score comes with `research_screen`'s rows.
-Left, each its own shape:
-- Gap Analysis: the gap study itself (every gap and how often and how fast it filled, by size, by name, by what
-  came before), which is a page of its own beside the Open gaps screen;
+and holds), and Gap Analysis (the gap study itself, pooled and name by name, on settings of its own: it is a page
+beside the Open gaps screen). Levels & Trendlines has no Evaluate of its own: its break score comes with
+`research_screen`'s rows. Left:
 - Valuation Screener: the Attribution tab's "Study this setup" (an event study of a valuation state across names).
 
 **B4. Screen** (21 pages): which names meet one configuration now. The nightly adapters already run every page's
@@ -653,7 +652,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 243: 183 covered, 18 partly, 28 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 243: 184 covered, 18 partly, 27 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 34 covered, 0 partly, 6 to build, 9 off, 0 need none |
 | Server routes | 272: 181 covered, 0 partly, 30 to build, 41 off, 20 need none |
 | Alert section actions | 133: 70 covered, 0 partly, 14 to build, 47 off, 2 need none |
@@ -927,7 +926,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Fibonacci** `/fib-analysis` | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`fib-levels`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
-| **Gap Analysis** `/gap-analysis` `/gap-fill` | Evaluate | ☐ B3 |
+| **Gap Analysis** `/gap-analysis` `/gap-fill` | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`gap-fill`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 | **Universal Hit-Rate** `/universal-screener` | Evaluate | ✅ `research_evaluate` |

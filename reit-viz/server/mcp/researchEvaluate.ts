@@ -10,6 +10,7 @@ import { z } from "zod";
 import { MA_CROSS_DEFAULTS, MA_CROSS_EVAL_DEFAULTS, MA_CROSS_PRESETS } from "@/lib/maCrossDefaults";
 import { DUAL_MA_FREQUENCY } from "@/lib/dualMaDefaults";
 import { MA_SLOPE_DEFAULTS } from "@/lib/maSlopeDefaults";
+import { BAR_UNIT, GAP_DEFAULT_SETTINGS, GAP_DEFAULT_VIEW, GAP_HORIZONS, GAP_RANGE_KEYS, parseGapEdges } from "@/lib/gapAnalysisDefaults";
 import { RSI_EVAL_DEFAULTS, RSI_REGIME_DEFAULTS } from "@/lib/rsiRegimeDefaults";
 import { SLOW_STOCH_DEFAULTS, SLOW_STOCH_EVAL_DEFAULTS, slowStochFreqKey } from "@/lib/slowStochDefaults";
 import { TVA_DEFAULTS, TVA_EVAL_DEFAULTS, tvaResample } from "@/lib/tvaDefaults";
@@ -63,8 +64,13 @@ export interface EvaluatePage {
     why: string;
     spec(x: { c: EvaluateAsk; s: Row; metas: { ticker: string; name: string }[]; screenAsk: ScreenAsk; sc: ScreenPage }): Row;
     row(r: Row, a: { signals: number }): Row;
+    /** What the run says of the names as a whole (a pooled study), beside its rows. */
+    summary?(data: Row, a: { signals: number }): Row;
     caution: string;
   };
+  /** The page's Evaluate has settings of its own, not its Screen's (Gap Analysis is a page of its own beside the
+   *  Open gaps screen): read in place of the Screen entry's. */
+  own?: Pick<ScreenPage, "settings" | "doc" | "asked"> & Partial<Pick<ScreenPage, "refuse" | "refuseAsk" | "prepare" | "frequencies" | "periods" | "noPeriod">>;
   notOffered: string;
 }
 
@@ -274,31 +280,126 @@ export const EVALUATE: EvaluatePage[] = [
     },
     notOffered: "pairs (the ratio's levels), a metric in place of the price and the as-of replay: the page itself has those",
   },
+  {
+    // Gap Analysis is a page of its own beside the Open gaps screen (the hub's Screen): its settings are its own.
+    key: "gapfill", kind: "research-gap-evaluate",
+    what: "Gap Analysis on the names given, pooled and name by name: every price gap in the period (an `open` gap is an open beyond the prior close; a `full` gap a bar wholly beyond the prior bar) and whether and how fast the price came back to fill it. Pooled: how many gaps, the share ever filled, filled on the gap bar, and filled within each horizon (of the gaps old enough to say), the median bars to a fill and the gaps still open, for all gaps and for gaps up and down; the same by year, by gap size, and by what was true before the gap (the conditions, each bucket's fill rate at `horizon` against the baseline). Each name: its own counts and rates, its open gaps and the nearest one, and its gaps newest first (`signals` the most shown).",
+    defaults: { frequency: GAP_DEFAULT_SETTINGS.freq, datePreset: GAP_DEFAULT_SETTINGS.datePreset, side: "long", targetPct: 0, minHold: 0 },
+    settings: () => ({}),
+    own: {
+      frequencies: ["daily", "weekly", "monthly"], periods: GAP_RANGE_KEYS,
+      settings: z.object({
+        gap: z.enum(["open", "full"]).default(GAP_DEFAULT_SETTINGS.type),
+        min_gap_pct: z.number().min(0).max(50).default(GAP_DEFAULT_SETTINGS.minPct),
+        min_gap_atr: z.number().min(0).max(20).default(GAP_DEFAULT_SETTINGS.minAtr),
+        benchmark: z.string().max(12).default(GAP_DEFAULT_SETTINGS.bench),
+        direction: z.enum(["both", "up", "down"]).default(GAP_DEFAULT_VIEW.dir),
+        earnings: z.enum(["all", "only", "exclude"]).default(GAP_DEFAULT_VIEW.earnings),
+        size_unit: z.enum(["pct", "atr"]).default(GAP_DEFAULT_VIEW.unit),
+        size_edges: z.string().min(1).max(80).default("default"),
+        horizon: z.number().int().min(1).max(4).default(GAP_DEFAULT_VIEW.hIdx + 1),
+        split_by_direction: z.boolean().default(GAP_DEFAULT_VIEW.splitDir),
+      }).strict(),
+      doc: {
+        gap: "open (the open against the prior close; the gap bar itself can fill it) or full (the whole bar beyond the prior bar; only a later bar can fill it)",
+        min_gap_pct: "the smallest gap counted, in percent (0 = any)",
+        min_gap_atr: "the smallest gap counted, in ATR(14) units (0 = off)",
+        benchmark: "the symbol whose own gap that bar the 'benchmark gapped' condition reads; empty for none",
+        direction: "the gaps the tables read: both, up or down",
+        earnings: "all gaps, only gaps on an earnings date, or all but those",
+        size_unit: "what the size buckets are in: pct or atr",
+        size_edges: `the size buckets' edges as text ("0.5, 1, 2"); default = ${GAP_DEFAULT_VIEW.pctEdges} percent, or ${GAP_DEFAULT_VIEW.atrEdges} ATR`,
+        horizon: `which of the bars' four horizons the timeline and the conditions read, 1 to 4 (${Object.entries(GAP_HORIZONS).filter(([f]) => f !== "hourly").map(([f, hs]) => `${f} ${hs.map((h) => `${h}${BAR_UNIT[f as "daily"]}`).join(", ")}`).join("; ")})`,
+        split_by_direction: "size buckets for gaps up and gaps down apart, or together",
+      },
+      refuse: (s) => (s.size_edges !== "default" && !parseGapEdges(String(s.size_edges)).length ? 'size_edges: positive numbers as text ("0.5, 1, 2"), or default' : undefined),
+      asked: (s) => ({
+        gap: s.gap, min_gap_pct: s.min_gap_pct, ...(s.min_gap_atr ? { min_gap_atr: s.min_gap_atr } : {}), benchmark: s.benchmark || null, direction: s.direction, earnings: s.earnings, size_unit: s.size_unit,
+        size_edges: s.size_edges === "default" ? parseGapEdges(s.size_unit === "pct" ? GAP_DEFAULT_VIEW.pctEdges : GAP_DEFAULT_VIEW.atrEdges) : parseGapEdges(String(s.size_edges)), horizon: s.horizon, split_by_direction: s.split_by_direction,
+      }),
+    },
+    detail: {
+      why: "Gap Analysis counts fills of every gap, both ways and at the bars' fixed horizons",
+      // pages/GapAnalysis.tsx: the run's settings and the tabs' view settings, what isn't asked being the page's default.
+      spec: ({ c, s, metas }) => ({
+        list: metas,
+        settings: { freq: c.frequency, type: s.gap, minPct: s.min_gap_pct, minAtr: s.min_gap_atr, datePreset: c.period, bench: s.benchmark },
+        view: { dir: s.direction, earnings: s.earnings, unit: s.size_unit, ...(s.size_edges === "default" ? {} : { [s.size_unit === "pct" ? "pctEdges" : "atrEdges"]: String(s.size_edges) }), hIdx: s.horizon - 1, splitDir: s.split_by_direction },
+      }),
+      summary: (data) => {
+        const within = (rs: Row[]) => Object.fromEntries((rs ?? []).map((r) => [r.h, { pct: sig(r.rate, 3), of: r.n }]));
+        return {
+          gaps: data.gaps, ...(data.truncated ? { stopped_early: "the run stopped collecting at its cap of gaps: raise min_gap_pct or ask for fewer names" } : {}),
+          horizon: data.horizon, horizons: data.horizons,
+          // The Summary tab: all gaps, gaps up, gaps down.
+          summary: Object.fromEntries(((data.summary as Row[]) ?? []).map((g) => [g.key, {
+            gaps: g.n, filled_ever_pct: sig(g.everRate, 3), filled_on_gap_bar_pct: sig(g.sameBarRate, 3), filled_within: within(g.rates), median_bars_to_fill: sig(g.medianBars, 3), still_open: g.open, avg_size_pct: sig(g.avgSize, 3),
+          }])),
+          by_period: ((data.timeline as Row[]) ?? []).map((r) => ({ period: r.period, gaps: r.n, up: r.up, down: r.down, filled_within_horizon_pct: sig(r.rate, 3), of: r.eligible })),
+          by_size: ((data.bySize as Row[]) ?? []).map((b) => ({
+            size: b.label, ...(b.dir === "all" ? {} : { direction: b.dir }), gaps: b.n, filled_ever_pct: sig(b.everRate, 3), filled_within: within(b.rates), median_bars_to_fill: sig(b.medianBars, 3),
+            avg_deepest_fill_pct: sig(b.avgMaxFill, 3), avg_worst_move_away_pct: sig(b.avgMae, 3),
+            // Signed with the gap: positive is the gap's own direction carrying on.
+            avg_return_with_gap_pct: Object.fromEntries(Object.entries((b.avgFwd as Row) ?? {}).map(([h, x]) => [h, sig(x, 3)])),
+            ...(b.ladder ? { reached_pct_of_gap: { "25": sig(b.ladder[0], 3), "50": sig(b.ladder[1], 3), "75": sig(b.ladder[2], 3), "100": sig(b.ladder[3], 3) } } : {}),
+          })),
+          conditions: {
+            baseline_filled_within_horizon_pct: sig(data.conditions?.baseline, 3), of: data.conditions?.baseN ?? 0,
+            by: ((data.conditions?.results as Row[]) ?? []).map((cd) => ({
+              condition: cd.label, ...(cd.gapBar ? { read_on: "the gap bar itself" } : {}),
+              buckets: (cd.rows as Row[]).map((r) => ({ bucket: r.bucket, gaps: r.total, filled_within_horizon_pct: sig(r.rate, 3), of: r.n, against_baseline_points: sig(r.lift, 3), median_bars_to_fill: sig(r.medianBars, 3) })),
+            })),
+          },
+        };
+      },
+      row: (r, a) => ({
+        bars: r.bars, from: r.from, to: r.to, gaps: r.n, up: r.up, down: r.down, filled_ever_pct: sig(r.everRate, 3),
+        filled_within: Object.fromEntries(((r.rates as Row[]) ?? []).map((x) => [x.h, { pct: sig(x.rate, 3), of: x.n }])), median_bars_to_fill: sig(r.medianBars, 3),
+        still_open: r.openNow, ...(r.nearestPct != null ? { nearest_open_fill_vs_price_pct: sig(r.nearestPct, 3) } : {}), avg_size_pct: sig(r.avgSize, 3),
+        ...(a.signals > 0 ? {
+          record: ((r.log as Row[]) ?? []).slice(0, a.signals).map((e) => ({
+            date: e.date, direction: e.dir, size_pct: sig(e.sizePct, 3), ...(e.sizeAtr != null ? { size_atr: sig(e.sizeAtr, 3) } : {}), fill_level: sig(e.fillLevel, 6),
+            ...(e.filled ? { filled_on: e.fillKey, bars_to_fill: e.barsToFill } : { still_open: true }), deepest_fill_pct: sig(e.maxFillPct, 3), worst_move_away_pct: sig(e.maePct, 3),
+            return_with_gap_pct: Object.fromEntries(Object.entries((e.fwd as Row) ?? {}).map(([h, x]) => [h, sig(x, 3)])), ...(e.earnings ? { earnings: true } : {}),
+          })),
+          ...(((r.log as Row[]) ?? []).length > a.signals ? { record_shown: a.signals } : {}),
+        } : {}),
+      }),
+      caution: "A fill rate within a horizon is over the gaps old enough to say, so recent gaps are missing from it. Gaps that come close together aren't independent, a condition's bucket is a slice of the same few gaps, and many conditions are read at once: one that stands out may be chance.",
+    },
+    notOffered: "hourly bars, pairs and pair combos, the as-of replay, the threshold and time-to-fill curves, and the tabs narrowed to one name or one condition's bucket: the page itself has those. The gaps still open now, with their fill odds, are research_screen's (page gapfill)",
+  },
 ];
 export const EVALUATE_KEYS = EVALUATE.map((p) => p.key) as [string, ...string[]];
 
+/** The configuration a page's Evaluate reads: its Screen's, or its own where the entry gives one. */
+const configOf = (p: EvaluatePage): ScreenPage => {
+  const sc = screenOf(p.key);
+  return p.own ? { ...sc, ...p.own, refuse: p.own.refuse, refuseAsk: p.own.refuseAsk, prepare: p.own.prepare, frequencies: p.own.frequencies, periods: p.own.periods, noPeriod: p.own.noPeriod } as ScreenPage : sc;
+};
+
 /** The bars a page's Evaluate can be asked for: the page's own, of the three this tool reads. */
-const offeredOf = (p: EvaluatePage): readonly string[] => { const own: readonly string[] | undefined = screenOf(p.key).frequencies; return own ? FREQUENCIES.filter((f) => own.includes(f)) : FREQUENCIES; };
+const offeredOf = (p: EvaluatePage): readonly string[] => { const own: readonly string[] | undefined = configOf(p).frequencies; return own ? FREQUENCIES.filter((f) => own.includes(f)) : FREQUENCIES; };
 /** A page whose Screen already takes `min_hold_bars` has one wait for both (the page's one Min Hold). */
-const ownHold = (p: EvaluatePage): boolean => "min_hold_bars" in (screenOf(p.key).settings as z.ZodObject<z.ZodRawShape>).shape;
+const ownHold = (p: EvaluatePage): boolean => "min_hold_bars" in (configOf(p).settings as z.ZodObject<z.ZodRawShape>).shape;
 
 /** A page whose Screen already takes `signal_side` reads one side for both (the Evaluate tab's Side). */
-const ownSide = (p: EvaluatePage): boolean => "signal_side" in (screenOf(p.key).settings as z.ZodObject<z.ZodRawShape>).shape;
+const ownSide = (p: EvaluatePage): boolean => "signal_side" in (configOf(p).settings as z.ZodObject<z.ZodRawShape>).shape;
 
 /** What a page's entry says of itself, for research_pages. */
 export const evaluateEveryRun = (p: EvaluatePage) => (p.detail ? {
   frequency: p.defaults.frequency, frequencies: offeredOf(p),
-  ...(screenOf(p.key).noPeriod ? { period: null, period_note: screenOf(p.key).noPeriod } : { period: p.defaults.datePreset, periods: screenOf(p.key).periods ?? PERIODS }),
+  ...(configOf(p).noPeriod ? { period: null, period_note: configOf(p).noPeriod } : { period: p.defaults.datePreset, periods: configOf(p).periods ?? PERIODS }),
   no_side_target_or_wait: p.detail.why,
 } : p.trades ?? p.study ?? p.table ? {
-  frequency: p.defaults.frequency, frequencies: offeredOf(p), period: null, period_note: screenOf(p.key).noPeriod ?? null, no_side_target_or_wait: p.trades ?? p.study ?? p.table,
+  frequency: p.defaults.frequency, frequencies: offeredOf(p), period: null, period_note: configOf(p).noPeriod ?? null, no_side_target_or_wait: p.trades ?? p.study ?? p.table,
 } : {
   frequency: p.defaults.frequency, frequencies: offeredOf(p), period: p.defaults.datePreset, periods: PERIODS,
   side: p.defaults.side, ...(ownSide(p) ? { side_is: "the configuration's signal_side: either word sets it" } : {}), target_return_pct: p.defaults.targetPct, min_hold_bars: p.defaults.minHold,
 });
 /** The settings an Evaluate reads: its Screen's, less the ones that are the Screen's alone. */
 export const evaluateSettings = (p: EvaluatePage) => {
-  const sc = screenOf(p.key), drop = Object.keys(p.screenOnly ?? {});
+  const sc = configOf(p), drop = Object.keys(p.screenOnly ?? {});
   return drop.length ? { ...sc, settings: (sc.settings as z.ZodObject<z.ZodRawShape>).omit(Object.fromEntries(drop.map((k) => [k, true])) as { [k: string]: true }), doc: Object.fromEntries(Object.entries(sc.doc).filter(([k]) => !drop.includes(k))) } : sc;
 };
 
@@ -375,9 +476,9 @@ export function researchEvaluateTool(k: Kit): void {
   tool("research_evaluate", {
     title: "Research: evaluate",
     description: [
-      "One configuration of a Research page on the names given, signal by signal: the page's own Evaluate. For each name: how often the signal fired; at each horizon (1W to 1Y) the share that reached the target, the share that ended the right way, the average and median return, its t and the average worst move against; then the signals, newest first, each with its returns. Some pages answer a view of their own, with no side, target or wait: dualma a backtest, maslope an event study, universal its setups, scanner a name's buckets, fib its ladder.",
-      "`page` and `settings` name the configuration, the same one research_screen takes (research_pages lists them; the rest is the page's default). `side` is the way each signal is traded (the page's own unless given; a configuration's `signal_side` is the same thing), `target_return_pct` the move that counts as a hit, `min_hold_bars` the bars a new signal waits after the last.",
-      "Returns are the price's own move in percent, so a short wins on a negative one. research_optimize says which configuration was best; this is one's whole record.",
+      "One configuration of a Research page on the names given, signal by signal: the page's own Evaluate. For each name: how often the signal fired; at each horizon (1W to 1Y) the share that reached the target, the share that ended the right way, the average and median return, its t and the average worst move against; then the signals, newest first, each with its returns. Some pages answer their own view, with no side, target or wait: dualma a backtest, maslope an event study, universal its setups, scanner a name's buckets, fib its ladder, gapfill its gaps.",
+      "`page` and `settings` name the configuration, the same one research_screen takes (research_pages lists them; the rest is the page's own). `side` is the way each signal is traded (the page's own unless given; a configuration's `signal_side` is the same thing), `target_return_pct` the move that counts as a hit, `min_hold_bars` the bars a new signal waits after the last.",
+      "Returns are the price's own move in percent, so a short wins on a negative one. research_optimize finds the best configuration; this is one's whole record.",
       "Up to 20 names a call (`tickers`, or a saved `list`). If it answers `running`, call again with the same arguments.",
     ].join(" "),
     inputSchema: {
@@ -396,7 +497,7 @@ export function researchEvaluateTool(k: Kit): void {
     if (!p) throw new Error(`no Evaluate run for "${a.page}": one of ${EVALUATE_KEYS.join(", ")}`);
     if (!!a.list === !!a.tickers?.length) throw new Error("give tickers or a saved list, one of the two");
     // The configuration is the page's Screen's: its settings, its refusals, its name.
-    const sc = screenOf(p.key);
+    const sc = configOf(p);
     // A setting that is the Screen's alone, and what a backtest has none of: said before anything runs.
     for (const [key, why] of Object.entries(p.screenOnly ?? {})) if (a.settings?.[key] != null) throw new Error(`${a.page}'s Evaluate doesn't read ${key}: ${why}`);
     const own = p.trades ?? p.study ?? p.table ?? p.detail?.why;
@@ -444,6 +545,7 @@ export function researchEvaluateTool(k: Kit): void {
       const rows = ((t.data as { rows?: Row[] })?.rows ?? []);
       return {
         asked, data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.note ? { note: t.note } : {}),
+        ...(d.summary ? d.summary(t.data as Row, a) : {}),
         rows: rows.filter((r) => !r.none).map((r) => ({ ticker: r.ticker, ...d.row(r, a) })),
         ...(rows.some((r) => r.none && !r.why) ? { too_little_history: rows.filter((r) => r.none && !r.why).map((r) => r.ticker) } : {}),
         ...(rows.some((r) => r.why) ? { not_evaluated: rows.filter((r) => r.why).map((r) => ({ ticker: r.ticker, why: r.why })) } : {}),
