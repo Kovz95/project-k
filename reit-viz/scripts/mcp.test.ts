@@ -31,6 +31,7 @@ import { PATTERN_DEFS, PATTERN_SCREEN_CONFIG } from "../client/src/lib/patternSc
 import { RANGE_DEFAULTS, rangeOpeningIndicators } from "../client/src/lib/rangeDefaults";
 import { DEFAULT_SR_CONFIG as LEVELS_SR_CONFIG } from "../client/src/lib/levelsDefaults";
 import { ATTR_PRESETS } from "../client/src/lib/attributionScreenDefaults";
+import { EVALUATE } from "../server/mcp/researchEvaluate";
 import { DEFAULT_SWEEP_SETTINGS as UNIVERSAL_SETTINGS } from "../client/src/lib/universalSweepDefaults";
 import { PAIR_OPT_DEFAULTS } from "../client/src/lib/pairOptDefaults";
 import { ATL_DEFAULTS } from "../client/src/lib/autoTrendlineDefaults";
@@ -1393,7 +1394,7 @@ test("an MCP client lists the tools, every one read-only", async () => {
     "direction_ranks", "dividends", "earnings_calendar", "earnings_history", "estimate_revisions", "event_returns", "formula_series", "fundamentals", "harsi_setup", "indicator_readings",
     "job_result", "job_status", "liquidity", "list_alerts", "list_charts", "list_indicators", "list_metrics", "list_names", "list_nightly_scans", "listings", "macro_regimes", "macro_series",
     "metric_cross_section", "metric_history", "metric_pair", "nightly_hits", "page_runs", "pair_readings", "pairs_screen", "performance", "price_bars", "quintile_backtest", "relative_value",
-    "research_optimize", "research_pages", "research_screen", "rs_ratings", "run_page", "run_screen", "saved_lists", "screen", "search_symbols", "seasonality", "setups_log", "short_interest",
+    "research_evaluate", "research_optimize", "research_pages", "research_screen", "rs_ratings", "run_page", "run_screen", "saved_lists", "screen", "search_symbols", "seasonality", "setups_log", "short_interest",
     "signal_performance", "start_job", "tags", "valuation_snapshot", "vs_models", "yield_sensitivity",
   ], "none of the tools that change something: this connection reads only");
   for (const t of tools) {
@@ -6467,6 +6468,109 @@ test("research_screen, Universal Hit-Rate: the page's Run builds the library fir
   assert.deepEqual([pg.page, pg.screen.run_with, Object.keys(pg.screen.settings), pg.screen.settings.horizon.choices, pg.screen.settings.hit_rate_pct.default, pg.screen.settings.families.type, pg.screen.every_run.period],
     ["universal", "research_screen", ["horizon", "hit_rate_pct", "target_pct", "min_occurrences", "min_per_year", "firing_within_bars", "families", "signals"], ["1W", "2W", "1M", "3M", "6M", "1Y"], 50, "a list of text",
       "none: a setup's record is read over each name's whole history"]);
+  await c.close();
+});
+
+test("research_evaluate: a page's Evaluate on the configuration its Screen takes, each name's record shaped from the run's own", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "research_evaluate", arguments: { page: "rsi", tickers: ["aaa", "GLOB", "CCC"], ...args } }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
+  const last = () => site.tryPosts.at(-1) as Post;
+  const tool = (await c.listTools()).tools.find((x) => x.name === "research_evaluate")!;
+  assert.deepEqual([tool.annotations?.readOnlyHint, (tool.description ?? "").length >= 40 && (tool.description ?? "").length <= 1200], [true, true]);
+  // The run's answer as the worker gives it: fractions for the rates, percent for the returns, every signal oldest first.
+  const horizon = (h: string, count: number) => ({ horizon: h, count, hitRate: 0.6666666, winRate: 0.5, avgReturn: 2.123456, medianReturn: 1.5, stdReturn: 4.25, tStat: 1.23456, avgTrough: -3.14159 });
+  const signal = (n: number, date: string) => ({ n, date, entry: 41.123456, returns: { "1W": 1.234567, "2W": -0.5, "1M": 3, "3M": n === 3 ? null : 7.5, "6M": null, "1Y": null }, hit: { "1W": false, "2W": false, "1M": true, "3M": n !== 3, "6M": false, "1Y": false } });
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryData["research-rsi-evaluate"] = { asked: 3, rows: [
+    { ticker: "AAA", bars: 2515, from: "2016-12-27", to: "2026-12-24", signals: 3, first: "2019-03-04", last: "2026-11-30", horizons: ["1W", "2W", "1M", "3M", "6M", "1Y"].map((h, i) => horizon(h, 3 - Math.floor(i / 2))),
+      record: [signal(1, "2019-03-04"), signal(2, "2022-06-17"), signal(3, "2026-11-30")], total: 15.000001, totalOver: 2 },
+    { ticker: "GLOB", none: true },
+    { ticker: "CCC", bars: 2515, from: "2016-12-27", to: "2026-12-24", signals: 0, first: null, last: null, horizons: ["1W", "2W", "1M", "3M", "6M", "1Y"].map((h) => ({ ...horizon(h, 0), hitRate: 0, winRate: 0, avgReturn: 0, medianReturn: 0, stdReturn: 0, tStat: 0, avgTrough: 0 })),
+      record: [], total: null, totalOver: 0 }] };
+  try {
+    // The page's own defaults: its Screen's configuration, the Evaluate tab's side, target and wait.
+    const d = (await call({})).data;
+    assert.deepEqual([last().screenId, last().fresh === true, last().spec], ["research-rsi-evaluate", false, {
+      list: [{ ticker: "AAA", name: "Alpha Realty" }, { ticker: "GLOB", name: "GLOB" }, { ticker: "CCC", name: "Gamma Towers" }], datePreset: "10y",
+      settings: { frequency: "daily", evalSignalMode: "exit_oversold", evalRsiPeriod: 14, evalOsLevel: 30, evalObLevel: 70, evalSide: "long", targetReturn: 0.05, minHold: 0 } }]);
+    assert.deepEqual([d.asked, d.configuration, d.too_little_history, d.rows.map((r: { ticker: string }) => r.ticker)], [
+      { page: "rsi", names: 3, frequency: "daily", period: "10y", side: "long", target_return_pct: 5, min_hold_bars: 0, rsi_period: 14, oversold: 30, overbought: 70, signal: "exit_oversold" },
+      (await c.callTool({ name: "research_screen", arguments: { page: "rsi", tickers: ["AAA"] } }).then((r) => JSON.parse((r as { content: { text: string }[] }).content[0].text).configuration)), ["GLOB"], ["AAA", "CCC"]]);
+    const row = d.rows[0];
+    assert.deepEqual([row.bars, row.from, row.to, row.signals, row.first_signal, row.last_signal, row.total_3m_pct, row.total_over_signals], [2515, "2016-12-27", "2026-12-24", 3, "2019-03-04", "2026-11-30", 15, 2]);
+    // Rates in percent, returns as they are, four figures.
+    assert.deepEqual(row.horizons[0], { horizon: "1W", signals: 3, hit_rate_pct: 66.67, win_rate_pct: 50, avg_return_pct: 2.123, median_return_pct: 1.5, std_pct: 4.25, t_stat: 1.23, avg_worst_against_pct: -3.142 });
+    assert.deepEqual(row.horizons.map((h: { horizon: string; signals: number }) => [h.horizon, h.signals]), [["1W", 3], ["2W", 3], ["1M", 2], ["3M", 2], ["6M", 1], ["1Y", 1]]);
+    // The signals newest first, each with the horizons it hit; one too young for a horizon has no return there.
+    assert.deepEqual(row.record, [
+      { n: 3, date: "2026-11-30", entry: 41.123456, return_pct: { "1W": 1.235, "2W": -0.5, "1M": 3, "3M": null, "6M": null, "1Y": null }, hit: ["1M"] },
+      { n: 2, date: "2022-06-17", entry: 41.123456, return_pct: { "1W": 1.235, "2W": -0.5, "1M": 3, "3M": 7.5, "6M": null, "1Y": null }, hit: ["1M", "3M"] },
+      { n: 1, date: "2019-03-04", entry: 41.123456, return_pct: { "1W": 1.235, "2W": -0.5, "1M": 3, "3M": 7.5, "6M": null, "1Y": null }, hit: ["1M", "3M"] }]);
+    assert.deepEqual([row.record_shown, d.rows[1].signals, d.rows[1].record, d.rows[1].total_3m_pct], [undefined, 0, [], null]);
+    // Fewer signals shown: the newest, and the answer says how many; none: the table alone.
+    const two = (await call({ signals: 2 })).data.rows[0];
+    assert.deepEqual([two.record.map((x: { n: number }) => x.n), two.record_shown, two.signals], [[3, 2], 2, 3]);
+    const three = (await call({ signals: 3 })).data.rows[0];
+    assert.deepEqual([three.record.length, three.record_shown], [3, undefined], "every signal shown: nothing to say of a limit");
+    assert.equal((await call({ signals: 0 })).data.rows[0].record, undefined);
+
+    // What was asked reaches the page's state, each in its own units; the configuration is the Screen's.
+    await call({ frequency: "weekly", period: "5y", side: "short", target_return_pct: 7.5, min_hold_bars: 10, fresh: true, settings: { signal: "overbought", rsi_period: 21, oversold: 25, overbought: 80 } });
+    assert.deepEqual([last().fresh, last().spec.datePreset, last().spec.settings], [true, "5y", { frequency: "weekly", evalSignalMode: "overbought", evalRsiPeriod: 21, evalOsLevel: 25, evalObLevel: 80, evalSide: "short", targetReturn: 0.075, minHold: 10 }]);
+
+    // Refused before anything runs.
+    const tries = site.tryPosts.length;
+    // A configuration the page's Screen refuses is refused here in the Screen's words (RSI Regime has none of its own: one is lent to it).
+    const lent = SCREENS.find((x) => x.key === "rsi")!;
+    lent.refuse = (v) => (v.oversold === 33 ? "an oversold level of 33 is not one the page reads" : undefined);
+    try {
+      assert.match((await call({ settings: { oversold: 33 } })).error ?? "", /rsi's settings: an oversold level of 33 is not one the page reads/);
+      assert.ok(!(await call({ settings: { oversold: 32 } })).error);
+    } finally { delete lent.refuse; }
+    assert.equal(site.tryPosts.length, tries + 1);
+    site.tryPosts.length = tries;
+    for (const [args, why] of [[{ settings: { signal: "nope" } }, /rsi's settings: signal/], [{ settings: { fast: 5 } }, /no setting "fast"\. Its settings are rsi_period, oversold, overbought, signal/], [{ tickers: [] }, /give tickers or a saved list/],
+      [{ list: "My Office" }, /give tickers or a saved list/], [{ page: "universal" }, /page/], [{ frequency: "quarterly" }, /frequency/], [{ period: "7y" }, /period/], [{ side: "flat" }, /side/], [{ target_return_pct: 0 }, /target_return_pct/],
+      [{ min_hold_bars: -1 }, /min_hold_bars/], [{ tickers: new Array(21).fill(0).map((_, i) => `T${i}`) }, /20/]] as [Record<string, unknown>, RegExp][]) assert.match((await call(args)).error ?? "", why, JSON.stringify(args));
+    assert.equal(site.tryPosts.length, tries);
+    // A saved list's members.
+    await c.callTool({ name: "research_evaluate", arguments: { page: "rsi", list: "My Office" } });
+    assert.deepEqual(last().spec.list.map((m: { ticker: string }) => m.ticker), ["AAA", "BBB"]);
+
+    // Still running: the answer says so.
+    delete site.tryData["research-rsi-evaluate"];
+    let open!: () => void;
+    site.tryGate = new Promise<void>((r) => { open = r; });
+    const going = (await call({ tickers: ["BBB"], min_hold_bars: 3 })).data;
+    assert.deepEqual([going.running, going.rows, /call research_evaluate again with the same arguments/.test(going.note), going.asked.min_hold_bars], [true, undefined, true, 3]);
+    open(); site.tryGate = null;
+  } finally { delete site.tryData["research-rsi-evaluate"]; site.tryGate = null; }
+
+  // research_pages: the page's Evaluate with the Screen's settings and the tab's own opening values.
+  const pg = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page: "rsi" } })) as { content: { text: string }[] }).content[0].text);
+  assert.deepEqual([pg.evaluate.run_with, Object.keys(pg.evaluate.settings), pg.evaluate.settings.signal.default, pg.evaluate.every_run, JSON.stringify(pg.evaluate.settings) === JSON.stringify(pg.screen.settings)], [
+    "research_evaluate", ["rsi_period", "oversold", "overbought", "signal"], "exit_oversold",
+    { frequency: "daily", frequencies: ["daily", "weekly", "monthly"], period: "10y", periods: ["1y", "3y", "5y", "10y", "20y", "all"], side: "long", target_return_pct: 5, min_hold_bars: 0 }, true]);
+  // A page with no Evaluate through the connector yet says so.
+  const other = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page: "roc" } })) as { content: { text: string }[] }).content[0].text);
+  assert.deepEqual(other.evaluate, { run_with: null, note: "not built yet: the page itself runs it" });
+
+  // The registry and the lists agree: a page is in EVALUATE exactly when the coverage list names the tool for it, its
+  // run is one the worker has, and its configuration is a Screen entry's.
+  const research = (JSON.parse(fs.readFileSync("shared/mcpCoverage.json", "utf8")) as { research: Record<string, { evaluate?: { is: string; tools?: string[] } }> }).research;
+  assert.deepEqual(Object.entries(research).filter(([, v]) => v.evaluate?.tools?.includes("research_evaluate")).map(([key]) => key).sort(), EVALUATE.map((x) => x.key).sort());
+  for (const x of EVALUATE) assert.ok(RESEARCH[x.kind] && SCREENS.some((q) => q.key === x.key) && /^research-[a-z-]+-evaluate$/.test(x.kind), x.key);
+  const src = fs.readFileSync("server/mcp/researchEvaluate.ts", "utf8");
+  const mods = [...src.matchAll(/from "@\/lib\/(\w+)"/g)].map((m) => m[1]);
+  assert.deepEqual(mods.filter((m) => !/Defaults$/.test(m)), [], "the tool reads no client module but defaults");
+  assert.deepEqual(impureDefaults(mods), [], "each defaults module loads types and other defaults modules only");
   await c.close();
 });
 
