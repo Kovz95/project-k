@@ -160,7 +160,7 @@ const SERVER_PATHS: Record<string, string> = {
   "server/alerts/research.ts": "only server/alerts/worker.ts imports it: a worker entry",
   "server/alerts/pageRuns.ts": "only server/alerts/worker.ts imports it: a worker entry",
   "server/dailyRanks/index.ts": "the schedule and routes: setupHash and the list's shape; the lists are made in its worker",
-  "server/mcp/siteTools.ts": "daily_ranks' Sizes view: aloneRanks (lib/dailyRank, through lib/dailySizesView) orders the list's stored own readings, and Pair Rank's composites (lib/pairRankComposites) name and check judges by the judges' table; it reads no indicator",
+  "server/mcp/siteTools.ts": "daily_ranks' Sizes view: aloneRanks (lib/dailyRank, through lib/dailySizesView) orders the list's stored own readings, and Pair Rank's composites (lib/pairRankComposites) name and check judges by the judges' table; the judge builder's tools (judgeBuilder) await engineOnNode() before reading the builder's indicators (lib/indicatorCompute's catalog, whose undeclared lines are read off synthetic bars, as the builder reads them; asserted above). No tool reads an indicator on a name's bars",
   "server/dailyRanks/worker.ts": "a worker entry",
   "server/directionRanks/index.ts": "the schedule and routes: the specs and keys; the runs are made in its worker",
   "server/directionRanks/worker.ts": "a worker entry",
@@ -177,6 +177,7 @@ test("the server's own thread turns the engine on, and each of its paths to the 
   assert.match(read("server/routes.ts"), /await engineOnNode\(\);\s*\n\s*const results = await screenPairMaps\(/);
   assert.match(read("server/stockAlerts/signals/source.ts"), /await engineOnNode\(\)/);
   assert.match(read("server/harsiSetup.ts"), /await engineOnNode\(\)/);
+  assert.match(read("server/mcp/siteTools.ts"), /if \(!\(await engineOnNode\(\)\)\) throw new Error\("the indicator engine didn't start on the server: the judge builder's indicators can't be read"\);\s*\n\s*return \{ catalog: IC\.computeCatalog\(\)/);
   const server: string[] = [];
   (function walkServer(d: string) {
     for (const e of fs.readdirSync(path.resolve(ROOT, d), { withFileTypes: true })) {

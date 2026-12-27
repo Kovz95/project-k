@@ -62,7 +62,7 @@ import { stashWeeklyRanksImport, type WeeklyRanksImport } from "@/lib/pairRankHa
 import { createWallFromTickers } from "@/lib/walls";
 import { LayoutGrid as WallIcon } from "lucide-react";
 import { catalogJudges, catalogJudgeCandidates, CATALOG_JUDGE_PREFIX, catalogSignalOf, catalogPresetParams } from "@/lib/pairRankCatalog";
-import { pipeJudgesFor, isLegPipeMetric, pipeSpec, resolvePipeSpecs, sourceLabel, STARTER_JUDGES, type IndicatorPipe, type PipeJudgeDef } from "@/lib/pairRankPipe";
+import { pipeJudgesFor, isLegPipeMetric, resolvePipeSpecs, sourceLabel, STARTER_JUDGES, type IndicatorPipe, type PipeJudgeDef } from "@/lib/pairRankPipe";
 import { loadLegPipeCloses } from "@/lib/pairRankPipeLoad";
 import {
   PAIR_RANK_DEFAULTS, judgeExtras, presetPatch, presetSpecs, pairingOf, scopeOf, confMinOf, basisModeOf, combineOf, ladderOf, freqOf, canRunOf,
@@ -74,7 +74,8 @@ import {
   judgeExtrasIfNeeded, bestEntry, type ValidationEntry,
 } from "@/lib/pairRankValidate";
 import { takeBuilderPipe, PAIR_RANK_BUILDER_EVENT } from "@/lib/pairRankChartsHandoff";
-import { JudgeBuilder, type SavedJudge, type PreviewData } from "@/components/pairRank/JudgeBuilder";
+import { JudgeBuilder, type PreviewData } from "@/components/pairRank/JudgeBuilder";
+import { pipeJudgeSpec, withLibJudge, withoutLibJudge, type SavedJudge } from "@/lib/pairRankJudgeBuild";
 import {
   JUDGES, JUDGE_PRESETS, getPreset, getJudge, buildPanel, pairCount, pairAt, scorePairChunk, assembleMatrix, applyOverrides,
   aggregate, orderByScore, nameStats, triangleCensus, orderConflicts, strongestCalls, judgeHash, scopeHash,
@@ -1533,8 +1534,8 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     return () => { cancelled = true; };
   }, []);
   useEffect(() => { if (libHydrated.current) saveServerPref(JUDGES_LIB_KEY, { judges: judgeLib }); }, [judgeLib]);
-  const saveLibJudge = (j: SavedJudge) => setJudgeLib((prev) => { const i = prev.findIndex((x) => x.name === j.name); return i >= 0 ? prev.map((x, k) => (k === i ? { ...j, id: x.id } : x)) : [...prev, j]; });
-  const deleteLibJudge = (name: string) => setJudgeLib((prev) => prev.filter((x) => x.name !== name));
+  const saveLibJudge = (j: SavedJudge) => setJudgeLib((prev) => withLibJudge(prev, j));
+  const deleteLibJudge = (name: string) => setJudgeLib((prev) => withoutLibJudge(prev, name));
   const [builderOpen, setBuilderOpen] = useState(false);
   const [builderEdit, setBuilderEdit] = useState<{ k: number; pipe: IndicatorPipe; sign: 1 | -1 } | null>(null);
   /** A pipe handed over from Charts (chip menu › Use as Pair Rank judge) — opens the builder as a NEW judge. */
@@ -1555,7 +1556,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   };
   const addPipeSpec = (pipe: IndicatorPipe, sign: 1 | -1, k: number | null = null) => {
     const prev = k === null ? null : activeSpecs[k];
-    const spec = pipeSpec(pipe, { sign, weight: prev?.weight ?? 1, gateTo: prev?.gateTo, veto: prev?.veto });
+    const spec = pipeJudgeSpec(pipe, sign, prev);
     patch({ presetId: "custom", customSpecs: k === null ? [...activeSpecs, spec] : activeSpecs.map((s, i) => (i === k ? spec : s)) });
     setShowJudgeEditor(true);
   };

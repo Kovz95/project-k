@@ -10,12 +10,16 @@ import { Hinted } from "@/components/Hinted";
 import { X, Plus, Trash2, Loader2, AlertTriangle, Check } from "lucide-react";
 import { computeCatalog, computeIndicator, indicatorParams, type ComputeIndicator } from "@/lib/indicatorCompute";
 import {
-  defaultRuleFor, detectPipeParity, normalizePipe, pipeLabel, previewPipe, sourceLabel, stepsLabel,
+  detectPipeParity, normalizePipe, pipeLabel, previewPipe, sourceLabel, stepsLabel,
   MAX_PIPE_STEPS, RULE_HINTS, RULE_LABELS, STARTER_JUDGES, DEFAULT_STRENGTH,
-  type IndicatorPipe, type PipeRule, type PipeRuleKind, type PipeStep, type PipeSourceMode, type PipeDirection,
+  type IndicatorPipe, type PipeRule, type PipeRuleKind, type PipeStep, type PipeSourceMode,
 } from "@/lib/pairRankPipe";
+// The builder's new judge, what its controls do and its library entry (moved out for the connector's save_pair_judge).
+import {
+  NEW_PIPE, ruleDefaults, refsOf, withStepInd, withAddedStep, withMode, withUse, directionDefault, libraryEntry, type SavedJudge,
+} from "@/lib/pairRankJudgeBuild";
 
-export interface SavedJudge { id: string; name: string; pipe: IndicatorPipe; sign: 1 | -1; savedAt: string }
+export type { SavedJudge };
 
 export interface PreviewData {
   /** The pair series the judge scores (log ratio, spread, or per-leg difference). */
@@ -44,29 +48,6 @@ interface Props {
   onSave: (pipe: IndicatorPipe, sign: 1 | -1) => void;
   onClose: () => void;
   metricLabel: (m: string) => string;
-}
-
-const NEW_PIPE: IndicatorPipe = { source: { metric: null, mode: "ratio" }, steps: [{ ind: "rsi" }], use: "vote", rule: { kind: "level", mid: 50, scale: 50 } };
-
-function ruleDefaults(kind: PipeRuleKind, ind: string | undefined, mode: PipeSourceMode): PipeRule {
-  const d = defaultRuleFor(ind, mode);
-  if (d.kind === kind) return d;
-  switch (kind) {
-    case "level": return { kind, mid: mode === "legs" ? 0 : 50, scale: mode === "legs" ? 20 : 50 };
-    case "zone": return mode === "legs" ? { kind, lo: -20, hi: 20 } : { kind, lo: 20, hi: 80 };
-    case "cross": return mode === "legs" ? { kind, lo: -20, hi: 20, tau: 5 } : { kind, lo: 30, hi: 70, tau: 5 };
-    case "pctile": return { kind, win: 252, lo: 0, hi: 100 };
-    case "z": return { kind, win: 252, zMax: 2 };
-    case "slope": return { kind, len: 10 };
-    case "lines": { const ci = ind ? computeIndicator(ind) : undefined; return { kind, a: ci?.outputs[0]?.key ?? "src", b: ci?.outputs[1]?.key ?? "src", win: 126 }; }
-  }
-}
-
-/** Threshold lines drawn on the last step's chart. */
-function refsOf(p: IndicatorPipe): number[] {
-  if (p.use !== "vote") return p.strength ? [p.strength.at] : [];
-  const r = p.rule;
-  return r.kind === "level" ? [r.mid] : r.kind === "zone" || r.kind === "cross" ? [r.lo, r.hi] : [];
 }
 
 function Spark({ data, refs = [], height = 46, domain, color = "#60a5fa", testId }: { data: Float64Array; refs?: number[]; height?: number; domain?: [number, number]; color?: string; testId?: string }) {
@@ -127,14 +108,10 @@ export function JudgeBuilder(props: Props) {
 
   const set = (p: Partial<IndicatorPipe>) => setPipe((cur) => ({ ...cur, ...p }));
   const setStep = (k: number, st: Partial<PipeStep>) => setPipe((cur) => ({ ...cur, steps: cur.steps.map((s, i) => (i === k ? { ...s, ...st } : s)) }));
-  const changeInd = (k: number, ind: string) => setPipe((cur) => {
-    const steps = cur.steps.map((s, i) => (i === k ? { ind, params: undefined, line: computeIndicator(ind)?.primary } : s));
-    const isLast = k === steps.length - 1;
-    return { ...cur, steps, ...(isLast && cur.use === "vote" ? { rule: defaultRuleFor(ind, cur.source.mode) } : {}) };
-  });
-  const addStep = () => setPipe((cur) => (cur.steps.length >= MAX_PIPE_STEPS ? cur : { ...cur, steps: [...cur.steps, { ind: "rsi" }], ...(cur.use === "vote" ? { rule: defaultRuleFor("rsi", cur.source.mode) } : {}) }));
+  const changeInd = (k: number, ind: string) => setPipe((cur) => withStepInd(cur, k, ind));
+  const addStep = () => setPipe(withAddedStep);
   const removeStep = (k: number) => setPipe((cur) => ({ ...cur, steps: cur.steps.filter((_, i) => i !== k) }));
-  const setMode = (m: PipeSourceMode) => setPipe((cur) => ({ ...cur, source: { ...cur.source, mode: m, ohlc: m === "legs" ? cur.source.ohlc : undefined }, steps: cur.steps.map((s) => (m === "legs" ? s : { ...s, freq: undefined })), rule: defaultRuleFor(cur.steps[cur.steps.length - 1]?.ind, m) }));
+  const setMode = (m: PipeSourceMode) => setPipe((cur) => withMode(cur, m));
 
   // Preview: load the sample pair for this source, recompute the chart on any change.
   const previewKey = JSON.stringify({ a: pairA, b: pairB, src: pipe.source, steps: mode === "legs" ? pipe.steps : null });
@@ -156,7 +133,7 @@ export function JudgeBuilder(props: Props) {
   if (!open) return null;
   const normalized = normalizePipe(pipe);
   const lean = parity?.lean;
-  const saveLib = () => { const nm = name.trim(); if (!nm) return; onSaveLibrary({ id: `jdg-${Date.now().toString(36)}`, name: nm, pipe: { ...pipe, name: nm }, sign, savedAt: new Date().toISOString() }); };
+  const saveLib = () => { const nm = name.trim(); if (!nm) return; onSaveLibrary(libraryEntry(nm, pipe, sign, Date.now())); };
   const loadFrom = (p: IndicatorPipe, sg: 1 | -1, nm?: string) => { setPipe(p); setSign(sg); setName(nm ?? p.name ?? ""); };
 
   return (
@@ -260,7 +237,7 @@ export function JudgeBuilder(props: Props) {
               <div className="font-semibold text-[11px] uppercase tracking-wide text-muted-foreground">3 · How it judges</div>
               <div className="flex items-center gap-1">
                 {(["vote", "gate", "direction"] as const).map((u) => (
-                  <Hinted key={u} id={`prk-jb-use-${u}`}><button onClick={() => set({ use: u, ...(u !== "vote" && !pipe.strength ? { strength: { ...DEFAULT_STRENGTH, at: refsOf(pipe)[0] ?? DEFAULT_STRENGTH.at } } : {}), ...(u === "direction" && !pipe.direction ? { direction: { kind: "mom", len: 63 } as PipeDirection } : {}) })}
+                  <Hinted key={u} id={`prk-jb-use-${u}`}><button onClick={() => setPipe((cur) => withUse(cur, u))}
                     className={`h-6 px-2 rounded border text-[11px] ${pipe.use === u ? "border-primary bg-primary/15 text-foreground" : "border-border text-muted-foreground"}`} data-testid={`prk-jb-use-${u}`}>
                     {u === "vote" ? "Vote" : u === "gate" ? "Gate (confidence)" : "Strength × direction"}
                   </button></Hinted>
@@ -292,7 +269,7 @@ export function JudgeBuilder(props: Props) {
               {pipe.use === "direction" && (
                 <div className="flex items-center gap-1 flex-wrap">
                   <span className="text-muted-foreground">× the side favoured by</span>
-                  <select value={pipe.direction?.kind ?? "mom"} onChange={(e) => set({ direction: e.target.value === "mom" ? { kind: "mom", len: 63 } : { kind: "line", step: 0, a: computeIndicator(pipe.steps[0]?.ind ?? "")?.outputs[0]?.key ?? "src", b: computeIndicator(pipe.steps[0]?.ind ?? "")?.outputs[1]?.key } })} className="h-6 bg-background border border-border rounded px-1 text-[11px]" data-testid="prk-jb-dir">
+                  <select value={pipe.direction?.kind ?? "mom"} onChange={(e) => set({ direction: directionDefault(e.target.value === "mom" ? "mom" : "line", pipe) })} className="h-6 bg-background border border-border rounded px-1 text-[11px]" data-testid="prk-jb-dir">
                     <option value="mom">ratio momentum</option>
                     {mode !== "legs" && pipe.steps.length > 0 && <option value="line">a step's lines</option>}
                   </select>

@@ -119,7 +119,7 @@ Ranks; Pair Rank's judges and snapshots; In-App Channels' routing; "lists that l
 buttons (macro, rates, FINRA, RS ratings, ADV) as more of `run_now`. Each wraps a route or action that is already
 there. A delete or an overwrite still takes a yes each time.
 Under way (2026-12-26), in the session that built B6 and C, so the other one can leave it: one pull request a page.
-Items 1 to 12 are live (2026-12-27, #286 to #299); the judge builder is next, in the same session.
+Items 1 to 11 and 13 are live (2026-12-27, #286 to #299); 12, the judge builder, is the last.
 1. **A chart's notes** (2026-12-26): `edit_chart_note` lists a chart's notes and changes or removes one, as Charts' own
    edit and delete do (the update sends the text, day and colour whole). A note on another chart is refused; it is
    marked destructive, and deletes only when the person asked for that note to go.
@@ -185,8 +185,20 @@ Items 1 to 12 are live (2026-12-27, #286 to #299); the judge builder is next, in
    moved as they stood into `lib/pairRankComposites.ts`, which loads only `lib/pairRank` (the server's own thread has
    it already, through `lib/dailyRank`), run against the old code on 4,000 random runs on two seeds (56,316 and 55,980
    checks: the same; 22 of 22 changes caught). Marked destructive: a save can replace a composite of that name. The
-   judge builder's own judges are still to do.
-12. **What no page has** (2026-12-26): no page has a working button for the macro, rates, FINRA, RS ratings or ADV
+   judge builder's own judges are item 12.
+12. **Your own judge** (2026-12-27): `save_pair_judge` builds a judge with Pair Rank's judge builder and saves it to
+   "My judges", as its Save to library does: from a starter, one of yours or the builder's new judge, then the source,
+   the indicators, the use, the rule, strength and direction, each pressed as the builder's controls press it. Those
+   are `lib/pairRankJudgeBuild`, moved out of the builder and the page as they stood: the new judge, the rule picker's
+   numbers, the controls, the library's save and delete, and a judge added to a run. A judge the controls couldn't make
+   is refused with why (`pipeProblems`: an indicator, setting, line or number they don't offer). The indicators are the
+   builder's own list (`lib/indicatorCompute`'s catalog), read with the engine on in the server's thread. `delete_saved`
+   takes `pair_judge`, and `save_pair_composite` takes yours (`saved`) or a starter (`starter`) as the page's
+   "+ starter / my judges…" adds them, so `pair_rank` and Daily Ranks run them in a composite. The moved code was run
+   against the old on random judges and chains of presses on two seeds (49,315 and 49,286 checks: the same; 34 of 34
+   changes caught). The builder's direction badge and preview are drawn on charts and aren't in the answer. Marked
+   destructive: a save can replace a judge of that name.
+13. **What no page has** (2026-12-26): no page has a working button for the macro, rates, FINRA, RS ratings or ADV
    refresh (the Macro page's "Refresh All Data" is off, the others have none). Each is a scheduled job, the rates
    build a heavy one, so `run_now` doesn't take them: the connector starts no job a person can't start on a page.
    Nor does the Alerts page pause every alert a filter matches: it pauses one at a time, and `pause_alerts` already
@@ -731,7 +743,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 251: 198 covered, 18 partly, 16 to build, 6 off, 13 need none |
+| Things a person does on viz's pages | 251: 199 covered, 18 partly, 15 to build, 6 off, 13 need none |
 | Things a person does in the alert section | 49: 37 covered, 0 partly, 2 to build, 9 off, 1 need none |
 | Server routes | 272: 191 covered, 0 partly, 15 to build, 46 off, 20 need none |
 | Alert section actions | 133: 78 covered, 0 partly, 6 to build, 47 off, 2 need none |
@@ -809,7 +821,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Validate the judges (walk-forward) | ✅ `run_page`, `page_runs` |
 |  | Save a composite of judges, or delete one | ✅ `save_pair_composite`, `delete_saved` |
 |  | Load a saved composite and run it | ✅ `run_page`, `page_runs` |
-|  | Build a judge of your own (the judge builder) and save it | ☐ A4 |
+|  | Build a judge of your own (the judge builder) and save it, delete it, or put it in a composite | ✅ `save_pair_judge`, `delete_saved`, `save_pair_composite` |
 |  | Save a snapshot of a ranking | – the page has no such press: it saves one by itself after each finished run (one a day for each group and judges), and a connector run is a try, which stores nothing |
 |  | Ratios: every pair of a group on a metric | ✅ `run_page`, `page_runs`, `pairs_screen`, `metric_pair` |
 |  | The Setups log: start one, read it, run it now | ✅ `setups_log`, `log_setup`, `run_now` |

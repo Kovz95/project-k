@@ -17,6 +17,8 @@ import { MA_CROSS_DEFAULTS, MA_INDICATOR_SOURCES, MA_SIGNAL_FAMILIES, MA_SIGNAL_
 import { RSI_REGIME_DEFAULTS } from "../client/src/lib/rsiRegimeDefaults";
 import { OSCILLATORS_DEFAULTS } from "../client/src/lib/oscillatorsDefaults";
 import { JUDGE_PRESETS } from "../client/src/lib/pairRankPresets";
+import { NEW_PIPE, pipeJudgeSpec, withAddedStep, withStepInd, withUse } from "../client/src/lib/pairRankJudgeBuild";
+import { STARTER_JUDGES } from "../client/src/lib/pairRankPipe";
 import { PAGE_TOOLS, runsByPage } from "../server/mcp/pageTools";
 import { ROC_DEFAULTS, ROC_SIGNAL_TYPES } from "../client/src/lib/rocDefaults";
 import { SLOW_STOCH_DEFAULTS } from "../client/src/lib/slowStochDefaults";
@@ -63,7 +65,7 @@ import { EVENT_WINDOWS, EVENT_WINDOWS_POST, eventHasPreWindows, fillEventStats, 
 import { planeBacktest, type PlaneBacktestData } from "../client/src/lib/planeBacktest";
 import { alertTimeframe, runSavedScan, scanAlertConditions, scanReadsValuation, withoutUnchecked } from "../client/src/stock-alerts/viz/scan-alerts";
 import { addPair, newList } from "../client/src/stock-alerts/viz/lists/lists-model";
-import { engineFile } from "../server/engine";
+import { engineFile, engineOnNode } from "../server/engine";
 
 /** The stand-in path panel's ten finished years: each a straight line with one of these slopes (% a day). */
 const SLOPES = [0.5, 0.3, -0.2, 0.4, 0.6, -0.1, 0.2, 0.5, 0.3, 0.1];
@@ -2819,10 +2821,10 @@ test("the tools that change something: only with the box ticked, each as the sit
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
     return c;
   };
-  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "restore_book", "route_inbox", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_pair_composite", "save_ranking_template", "save_research_screen", "save_scan_setup", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
+  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "restore_book", "route_inbox", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_pair_composite", "save_pair_judge", "save_ranking_template", "save_research_screen", "save_scan_setup", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
   // The consent page says what the box covers; without it none of these tools is there to call.
   const asked = await connect(cookie, "asked");
-  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges \(or one deleted\), a Scanner or ranking template \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
+  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner or ranking template \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
   assert.match((await connect(cookie)).html, /It can't change or delete what you've saved, send messages, or create alerts\./);
   const reader = await open(asked.tokens);
   assert.ok(!(await reader.listTools()).tools.some((t) => WRITES.includes(t.name)));
@@ -2832,7 +2834,7 @@ test("the tools that change something: only with the box ticked, each as the sit
   const writer = await open((await connect(cookie, "ticked")).tokens);
   const tools = (await writer.listTools()).tools;
   assert.deepEqual(tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name).sort(), WRITES);
-  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "edit_inbox_channel", "merge_lists", "restore_book", "route_inbox", "save_pair_composite", "set_my_ranking", "set_rank_calls", "set_tag_column"], "a tool that can delete for good says so");
+  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "edit_inbox_channel", "merge_lists", "restore_book", "route_inbox", "save_pair_composite", "save_pair_judge", "set_my_ranking", "set_rank_calls", "set_tag_column"], "a tool that can delete for good says so");
   for (const t of tools) assert.ok((t.description ?? "").length > 40 && (t.description ?? "").length < 1200, t.name);
   const run = async (name: string, args: Record<string, unknown>) => {
     const r = await writer.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
@@ -3114,6 +3116,85 @@ test("the tools that change something: only with the box ticked, each as the sit
   assert.deepEqual([compGone.deleted, compGone.was.name, compGone.left], [true, "Fade", 1]);
   assert.deepEqual((site.prefs.get(COMPS) as any).composites.map((x: { name: string }) => x.name), ["Mix"]);
   if (compsStash === undefined) site.prefs.delete(COMPS); else site.prefs.set(COMPS, compsStash);
+
+  // ── save_pair_judge, delete_saved's pair_judge, and a composite with one (the judge builder's Save to library, the
+  // library's delete, and the page's "+ starter / my judges…") ──
+  await engineOnNode();
+  const JUDGES = "reit-viz:pair-rank:judges", judgesStash = site.prefs.get(JUDGES), comps2Stash = site.prefs.get(COMPS);
+  site.prefs.delete(JUDGES); site.prefs.delete(COMPS);
+  const judgeErr = async (args: Record<string, unknown>) => (await run("save_pair_judge", { name: "J", ...args })).error!;
+  assert.match((await run("save_pair_judge", { name: "  " })).error!, /give the judge a name/);
+  assert.match(await judgeErr({ start: "nope" }), /nothing to start from called "nope": the starters are pct8020 \(Percentile 80\/20 fade\)/);
+  assert.match(await judgeErr({ steps: [{ ind: "nope" }] }), /the builder can't make that judge: indicator 1 \(nope\): the builder has no indicator "nope"; its indicators are rsi, /);
+  assert.match(await judgeErr({ steps: [{ ind: "rsi", params: { zz: 1 } }] }), /indicator 1 \(rsi\): RSI has no setting zz; its settings are period \(14\)/);
+  assert.match(await judgeErr({ steps: [{ ind: "rsi", params: { period: 1 } }] }), /period runs from 2 to 200/);
+  assert.match(await judgeErr({ steps: [{ ind: "rsi", line: "nope" }] }), /RSI draws rsi, not "nope"/);
+  assert.match(await judgeErr({ steps: [{ ind: "rsi", freq: "weekly" }] }), /a weekly or monthly indicator is per leg only/);
+  assert.match(await judgeErr({ strength: { at: 40 } }), /strength is a gate's or a strength × direction judge's/);
+  assert.match(await judgeErr({ use: "gate", direction: { kind: "mom" } }), /direction is a strength × direction judge's/);
+  assert.match(await judgeErr({ rule: { kind: "z", win: 3 } }), /a z rule needs a window of 5 bars or more/);
+  assert.match(await judgeErr({ rule: { kind: "slope", mid: 1 } }), /a slope rule has no mid: its settings are len/);
+  assert.match(await judgeErr({ source: { ohlc: true } }), /real OHLC bars are per leg on the price only/);
+  assert.match(await judgeErr({ use: "direction", direction: { kind: "line", step: 3 } }), /a direction reads one of the 1 indicators/);
+  assert.equal(site.prefs.has(JUDGES), false, "nothing saved on a refusal");
+
+  // The builder pressed by hand: the RSI removed, + indicator picked as ADX, + indicator (an RSI on it), ADX's period,
+  // Gate, then the strength's level.
+  const plain = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+  let byHand = withStepInd(withAddedStep({ ...NEW_PIPE, steps: [] }), 0, "adx");
+  byHand = withStepInd(withAddedStep(byHand), 1, "rsi");
+  byHand = { ...byHand, steps: byHand.steps.map((st, i) => (i === 0 ? { ...st, params: { period: 20 } } : st)) };
+  byHand = withUse(byHand, "gate");
+  byHand = { ...byHand, strength: { ...byHand.strength!, at: 55 } };
+  const j1 = (await run("save_pair_judge", { name: " Trend gate ", steps: [{ ind: "adx", params: { period: 20 } }, { ind: "rsi" }], use: "gate", strength: { at: 55 } })).data;
+  const js1 = site.prefs.get(JUDGES) as { judges: Record<string, any>[] };
+  assert.deepEqual(Object.keys(js1), ["judges"], "the pref as the page writes it");
+  assert.match(js1.judges[0].id, /^jdg-[0-9a-z]+$/);
+  assert.deepEqual([js1.judges.length, js1.judges[0].name, js1.judges[0].pipe, js1.judges[0].sign, typeof js1.judges[0].savedAt],
+    [1, "Trend gate", plain({ ...byHand, name: "Trend gate" }), 1, "string"], "what the builder makes pressed by hand, saved as its Save to library saves it");
+  assert.deepEqual([j1.saved, j1.judge, j1.id, j1.replaced, j1.started_from, j1.use, j1.strength, j1.yours],
+    [true, "Trend gate", js1.judges[0].id, false, "a new judge", "gate", { when: "above", at: 55, soft: 10 }, ["Trend gate"]]);
+  assert.deepEqual(j1.steps.map((st: { ind: string; settings: Record<string, number> }) => [st.ind, st.settings.period]), [["adx", 20], ["rsi", 14]]);
+
+  // Start from a starter, by its label, and change its rule's hi.
+  const fade = STARTER_JUDGES.find((x) => x.id === "pct8020")!;
+  const j2 = (await run("save_pair_judge", { name: "Fade", start: "percentile 80/20 fade", rule: { kind: "zone", hi: 85 } })).data;
+  assert.equal(j2.started_from, 'the starter "Percentile 80/20 fade"');
+  const fadeSaved = (site.prefs.get(JUDGES) as { judges: Record<string, any>[] }).judges[1];
+  assert.deepEqual([fadeSaved.pipe, fadeSaved.sign], [plain({ ...fade.pipe, rule: { kind: "zone", lo: 20, hi: 85 }, name: "Fade" }), -1], "the starter's judge and sign, the rule's hi changed");
+  // One of yours, started from and saved again under its own name: replaced, keeping its id.
+  const j3 = (await run("save_pair_judge", { name: "Trend gate", start: "trend gate", sign: -1 })).data;
+  assert.deepEqual([j3.replaced, j3.id, j3.started_from, j3.sign, j3.yours], [true, j1.id, 'your judge "Trend gate"', -1, ["Trend gate", "Fade"]]);
+  assert.deepEqual((site.prefs.get(JUDGES) as { judges: Record<string, any>[] }).judges[0].pipe, plain({ ...byHand, name: "Trend gate" }));
+
+  // A composite with them, as "+ starter / my judges…" adds them: its own name and sign, weight 1 unless given.
+  assert.match((await run("save_pair_composite", { name: "Mine", judges: [{ saved: "nope" }] })).error!, /no judge of yours called "nope": yours are Trend gate \(jdg-[0-9a-z]+\), Fade/);
+  assert.match((await run("save_pair_composite", { name: "Mine", judges: [{ id: "mom", saved: "Fade" }] })).error!, /each judge is one of: id \(a built-in judge\), saved \(one of yours\), starter/);
+  assert.match((await run("save_pair_composite", { name: "Mine", judges: [{ saved: "Fade", params: { l1: 2 } }] })).error!, /params go with a built-in judge/);
+  assert.match((await run("save_pair_composite", { name: "Mine", judges: [{ starter: "nope" }] })).error!, /no starter "nope": the starters are pct8020 \(Percentile 80\/20 fade\)/);
+  const legs = STARTER_JUDGES.find((x) => x.id === "adxLegs")!;
+  const ownComp = (await run("save_pair_composite", { name: "Mine", judges: [{ id: "mom" }, { saved: "trend gate", weight: 2 }, { starter: "adxLegs" }] })).data;
+  const mineSpecs = (site.prefs.get(COMPS) as any).composites[0].specs;
+  assert.deepEqual(mineSpecs[1], plain({ ...pipeJudgeSpec({ ...byHand, name: "Trend gate" }, -1), weight: 2 }), "your judge with its sign, the weight given");
+  assert.deepEqual(mineSpecs[2], plain(pipeJudgeSpec({ ...legs.pipe, name: legs.label }, legs.sign)), "a starter with its label and sign");
+  assert.deepEqual(ownComp.judges.map((j: { label: string }) => j.label), ["Ratio momentum", "Trend gate", legs.label]);
+
+  // delete_saved's pair_judge: the library's delete.
+  const judgesListed = (await run("delete_saved", { kind: "pair_judge" })).data;
+  assert.deepEqual(judgesListed.saved.map((x: Record<string, unknown>) => [x.name, x.use, x.source, x.indicators, x.sign]),
+    [["Trend gate", "gate", "ratio", ["adx", "rsi"], -1], ["Fade", "vote", "ratio", ["pctrank"], -1]]);
+  const judgeGone = (await run("delete_saved", { kind: "pair_judge", which: "fade" })).data;
+  assert.deepEqual([judgeGone.deleted, judgeGone.was.name, judgeGone.left], [true, "Fade", 1]);
+  assert.deepEqual((site.prefs.get(JUDGES) as { judges: { name: string }[] }).judges.map((x) => x.name), ["Trend gate"]);
+  if (judgesStash === undefined) site.prefs.delete(JUDGES); else site.prefs.set(JUDGES, judgesStash);
+  if (comps2Stash === undefined) site.prefs.delete(COMPS); else site.prefs.set(COMPS, comps2Stash);
+  // The builder and the page do all of this through the module the tool uses (lib/pairRankJudgeBuild).
+  const builderSrc = fs.readFileSync("client/src/components/pairRank/JudgeBuilder.tsx", "utf8"), pairRankSrc = fs.readFileSync("client/src/pages/PairRank.tsx", "utf8");
+  for (const call of [/useState<IndicatorPipe>\(initial\?\.pipe \?\? NEW_PIPE\)/, /setPipe\(\(cur\) => withStepInd\(cur, k, ind\)\)/, /setPipe\(withAddedStep\)/, /setPipe\(\(cur\) => withMode\(cur, m\)\)/,
+    /setPipe\(\(cur\) => withUse\(cur, u\)\)/, /set\(\{ rule: ruleDefaults\(/, /directionDefault\(e\.target\.value === "mom" \? "mom" : "line", pipe\)/, /onSaveLibrary\(libraryEntry\(nm, pipe, sign, Date\.now\(\)\)\)/]) assert.match(builderSrc, call);
+  assert.doesNotMatch(builderSrc, /function ruleDefaults\(|const NEW_PIPE|interface SavedJudge/, "the builder no longer writes them itself");
+  for (const call of [/setJudgeLib\(\(prev\) => withLibJudge\(prev, j\)\)/, /setJudgeLib\(\(prev\) => withoutLibJudge\(prev, name\)\)/, /const spec = pipeJudgeSpec\(pipe, sign, prev\);/,
+    /addPipeSpec\(\{ \.\.\.st\.pipe, name: st\.label \}, st\.sign\)/, /addPipeSpec\(\{ \.\.\.lb\.pipe, name: lb\.name \}, lb\.sign\)/]) assert.match(pairRankSrc, call);
 
   // ── delete_list: by name, and it says what went ──
   const gone = (await run("delete_list", { name: "watchlist" })).data;

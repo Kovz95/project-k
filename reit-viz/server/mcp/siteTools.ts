@@ -26,6 +26,8 @@ import { analyzeConviction } from "@/lib/convictionGraph";
 import { DEFAULT_COMBINE, getJudge, type CombineCfg } from "@/lib/pairRank";
 import { JUDGE_PRESETS } from "@/lib/pairRankPresets";
 import { askedJudges, compositeEntry, compositeJudging, offeredComposites, withComposite, withoutComposite, type SavedComposite } from "@/lib/pairRankComposites";
+import type { JudgeAsk, SavedJudge } from "@/lib/pairRankJudgeBuild";
+import type { IndicatorPipe } from "@/lib/pairRankPipe";
 import { normalizeRunsBlob } from "@/lib/vsModels";
 import { planeBacktest, PLANE_BT_Q, type PlaneBacktestData } from "@/lib/planeBacktest";
 import {
@@ -361,6 +363,21 @@ export function savedChartSummary(c: SavedChartRow): Record<string, unknown> & {
  *  save_chart share these. */
 // ── Pair Rank's saved composites (pages/PairRank.tsx), in the pref reit-viz:pair-rank:composites as { composites }. ──
 const COMPOSITES_PATH = `/api/prefs/${encodeURIComponent("reit-viz:pair-rank:composites")}`;
+/** The judge builder's "My judges" (pages/PairRank.tsx, as { judges }). */
+const JUDGES_PATH = `/api/prefs/${encodeURIComponent("reit-viz:pair-rank:judges")}`;
+/** Your judges as the page loads them. */
+async function storedJudgesOf(k: Pick<Kit, "api" | "need">): Promise<SavedJudge[]> {
+  const v = k.need(await k.api.get(JUDGES_PATH), "your judges on Pair Rank")?.value;
+  return v && Array.isArray(v.judges) ? v.judges : [];
+}
+/** The judge builder's own modules, loaded when a tool needs them (they bring Charts' indicator registry), and its
+ *  indicators: lib/indicatorCompute's catalog, each one's settings and lines, the lines a registry entry doesn't
+ *  declare read once off synthetic bars as the builder reads them. That needs the engine on in this thread. */
+async function judgeBuilder() {
+  const [{ engineOnNode }, IC, JB, PP] = await Promise.all([import("../engine"), import("@/lib/indicatorCompute"), import("@/lib/pairRankJudgeBuild"), import("@/lib/pairRankPipe")]);
+  if (!(await engineOnNode())) throw new Error("the indicator engine didn't start on the server: the judge builder's indicators can't be read");
+  return { catalog: IC.computeCatalog(), JB, PP };
+}
 /** The saved composites as the page loads them. */
 async function storedCompositesOf(k: Pick<Kit, "api" | "need">): Promise<SavedComposite[]> {
   const v = k.need(await k.api.get(COMPOSITES_PATH), "Pair Rank's composites")?.value;
@@ -3224,13 +3241,14 @@ export function siteWriteTools(k: Kit): void {
 
   // ── Pair Rank's composites (pages/PairRank.tsx Save, Delete and Load; lib/pairRankComposites). ──
   const storedComposites = () => storedCompositesOf({ api, need });
-  const judgesShown = (specs: SavedComposite["specs"]) => specs.map((sp) => ({ id: sp.id, label: getJudge(sp.id)?.label ?? sp.id, weight: sp.weight, sign: sp.sign, ...(sp.params ? { params: sp.params } : {}), ...(sp.series ? { series: sp.series } : {}) }));
+  const storedJudges = () => storedJudgesOf({ api, need });
+  const judgesShown = (specs: SavedComposite["specs"]) => specs.map((sp) => ({ id: sp.id, label: sp.pipe?.name?.trim() || getJudge(sp.id)?.label || sp.id, weight: sp.weight, sign: sp.sign, ...(sp.params ? { params: sp.params } : {}), ...(sp.series ? { series: sp.series } : {}) }));
 
   tool("save_pair_composite", {
     title: "Save a composite of judges on Pair Rank",
     description: [
       "Saves a composite of Pair Rank's judges under a name, as the page's Save does: the judges with their weights, signs and settings, and how their votes combine.",
-      "Give `preset` (one of the page's presets: its judges as they stand) or `judges` (the page's built-in judges by id, as pair_rank takes them), and `combine` (rule mean, vote, geo or rankMean; min_agree and vote_tau 0 to 1; the page's default is mean, 0, 0.1).",
+      "Give `preset` (one of the page's presets: its judges as they stand) or `judges` (the page's built-in judges by id, as pair_rank takes them; or one of your own judges, `saved`, or a judge builder starter, `starter`, as the page's \"+ starter / my judges…\" adds them), and `combine` (rule mean, vote, geo or rankMean; min_agree and vote_tau 0 to 1; the page's default is mean, 0, 0.1).",
       "A name already saved is replaced, keeping its id; a Daily Ranks list judged by it keeps its own copy. pair_rank runs one (`composite`), save_daily_ranks_list judges a list by one, and delete_saved deletes one.",
       "A Pair Rank tab already open keeps its own copy: reload it first. Saving one shows nothing about whether it predicts returns: the site has not shown that any judge does.",
     ].join(" "),
@@ -3238,18 +3256,45 @@ export function siteWriteTools(k: Kit): void {
       name: z.string().min(1).max(120),
       preset: z.enum(JUDGE_PRESETS.map((p) => p.id) as [string, ...string[]]).optional(),
       judges: z.array(z.object({
-        id: z.string().min(1).max(40), weight: z.number().min(0).max(10).optional(), sign: z.union([z.literal(1), z.literal(-1)]).optional(),
+        id: z.string().min(1).max(40).optional(), saved: z.string().min(1).max(120).optional().describe("one of your judges (save_pair_judge), by name or id"),
+        starter: z.string().min(1).max(40).optional().describe("one of the judge builder's starters, by id"),
+        weight: z.number().min(0).max(10).optional(), sign: z.union([z.literal(1), z.literal(-1)]).optional(),
         params: z.record(z.number()).optional(),
       }).strict()).min(1).max(12).optional(),
       combine: z.object({ rule: z.enum(["mean", "vote", "geo", "rankMean"]).optional(), min_agree: z.number().min(0).max(1).optional(), vote_tau: z.number().min(0).max(1).optional() }).strict().optional(),
     },
     annotations: { ...DELETES, title: "Save a composite of judges on Pair Rank" },
-  }, (async (a: { name: string; preset?: string; judges?: Array<{ id: string; weight?: number; sign?: 1 | -1; params?: Record<string, number> }>; combine?: { rule?: CombineCfg["rule"]; min_agree?: number; vote_tau?: number } }) => {
+  }, (async (a: { name: string; preset?: string; judges?: Array<{ id?: string; saved?: string; starter?: string; weight?: number; sign?: 1 | -1; params?: Record<string, number> }>; combine?: { rule?: CombineCfg["rule"]; min_agree?: number; vote_tau?: number } }) => {
     if (!!a.preset === !!a.judges) throw new Error("give a preset or judges, one of the two");
     const name = a.name.trim();
     if (!name) throw new Error("give the composite a name");
-    // The page's activeSpecs: a preset's judges, or the custom ones (built-in judges, whose series need no resolving).
-    const specs = a.preset ? JUDGE_PRESETS.find((p) => p.id === a.preset)!.specs : askedJudges(a.judges!);
+    // The page's activeSpecs: a preset's judges, or the custom ones: built-in judges (whose series need no resolving),
+    // and a builder judge as "+ starter / my judges…" adds it (with its own name and sign; the run resolves its series),
+    // each row's weight and sign as given.
+    for (const j of a.judges ?? []) {
+      if ([j.id, j.saved, j.starter].filter(Boolean).length !== 1) throw new Error("each judge is one of: id (a built-in judge), saved (one of yours), starter (a builder starter)");
+      if (j.params && !j.id) throw new Error("params go with a built-in judge: a builder judge carries its own settings (save_pair_judge changes them)");
+    }
+    const builder = a.judges?.some((j) => !j.id) ? await judgeBuilder() : null;
+    const mine = a.judges?.some((j) => j.saved) ? await storedJudges() : [];
+    const specs = a.preset ? JUDGE_PRESETS.find((p) => p.id === a.preset)!.specs : a.judges!.map((j) => {
+      if (j.id) return askedJudges([j as { id: string }])[0];
+      const { JB, PP } = builder!;
+      let pipe: IndicatorPipe, sign: 1 | -1;
+      if (j.starter) {
+        const st = PP.STARTER_JUDGES.find((x) => x.id === j.starter);
+        if (!st) throw new Error(`no starter "${j.starter}": the starters are ${PP.STARTER_JUDGES.map((x) => `${x.id} (${x.label})`).join(", ")}`);
+        pipe = { ...st.pipe, name: st.label }; sign = st.sign;
+      } else {
+        const w = j.saved!.trim();
+        const hits = mine.filter((x) => x.id === w).length ? mine.filter((x) => x.id === w) : mine.filter((x) => x.name === w).length ? mine.filter((x) => x.name === w) : mine.filter((x) => same(x.name, w));
+        if (hits.length > 1) throw new Error(`${hits.length} of your judges are named "${w}": give its id (${hits.map((x) => x.id).join(", ")})`);
+        if (!hits.length) throw new Error(`no judge of yours called "${w}": ${mine.length ? `yours are ${mine.map((x) => `${x.name} (${x.id})`).join(", ")}` : "none is saved"} (save_pair_judge saves one)`);
+        pipe = { ...hits[0].pipe, name: hits[0].name }; sign = hits[0].sign;
+      }
+      const sp = JB.pipeJudgeSpec(pipe, j.sign ?? sign);
+      return j.weight === undefined ? sp : { ...sp, weight: j.weight };
+    });
     const combine: CombineCfg = {
       ...DEFAULT_COMBINE, ...(a.combine?.rule ? { rule: a.combine.rule } : {}),
       ...(a.combine?.min_agree !== undefined ? { minAgree: a.combine.min_agree } : {}), ...(a.combine?.vote_tau !== undefined ? { voteTau: a.combine.vote_tau } : {}),
@@ -3260,6 +3305,61 @@ export function siteWriteTools(k: Kit): void {
     need(await api.post(COMPOSITES_PATH, { value: { composites: next } }), "saving the composite");
     const saved = next.find((c) => c.name === name)!;
     return { saved: true, composite: name, id: saved.id, replaced, judges: judgesShown(saved.specs), combine, composites: next.map((c) => c.name) };
+  }), true);
+
+  // ── The judge builder's "My judges" (components/pairRank/JudgeBuilder's Save to library; lib/pairRankJudgeBuild). ──
+  const shownPipe = (pipe: IndicatorPipe, sign: 1 | -1, PP: { stepsLabel: (s: IndicatorPipe["steps"]) => string; sourceLabel: (p: IndicatorPipe, b?: string) => string }, JB: { stepSettings: (st: IndicatorPipe["steps"][number]) => Record<string, number> }) => ({
+    reads: `${PP.stepsLabel(pipe.steps)} · ${PP.sourceLabel(pipe)}`, source: { metric: pipe.source.metric ?? "the run's basis", mode: pipe.source.mode, ...(pipe.source.ohlc ? { ohlc: true } : {}) },
+    steps: pipe.steps.map((st) => ({ ind: st.ind, settings: JB.stepSettings(st), ...(st.line ? { line: st.line } : {}), ...(st.freq && st.freq !== "chart" ? { freq: st.freq } : {}) })),
+    use: pipe.use, ...(pipe.use === "vote" ? { rule: pipe.rule } : { strength: pipe.strength }), ...(pipe.use === "direction" ? { direction: pipe.direction } : {}),
+    sign, ...(pipe.parity === "off" ? { parity: "off" } : {}),
+  });
+  const RULE_KINDS = ["level", "zone", "cross", "pctile", "z", "slope", "lines"] as const;
+
+  tool("save_pair_judge", {
+    title: "Build a judge of your own on Pair Rank and save it",
+    description: [
+      "Build a judge with Pair Rank's judge builder and save it to your judges, as its \"Save to library\" does: a source line, up to 4 indicators each on the line above it, and how the last line judges a pair.",
+      "`start` is the builder's \"start from…\"; left out, its new judge (RSI(14) of the run's basis as the A/B ratio, a vote at 50 ± 50). Only what you give changes, in the builder's order: picking `steps` starts a vote's rule again at the last one's, and a new rule kind starts at its numbers.",
+      "A name already saved is replaced, keeping its id. Use one in a composite (save_pair_composite's `saved`), which pair_rank and save_daily_ranks_list run; delete_saved deletes it.",
+      "The builder's direction badge isn't here: a line that reads the same either way round (ADX) votes 0, and belongs in a gate. Real OHLC and price indicators are checked as on the price, the basis Pair Rank opens on. Reload an open Pair Rank tab first.",
+      "Saving one shows nothing about whether it predicts returns: the site has not shown that any judge does.",
+    ].join(" "),
+    inputSchema: {
+      name: z.string().min(1).max(120),
+      start: z.string().min(1).max(120).optional().describe("a starter (pct8020, rsiAdxGate, harsiAdxGate, rsiAdxDir, adxLegs, seasonalLegs) or one of your judges, by name or id"),
+      source: z.object({ metric: z.string().max(60).nullable().optional(), mode: z.enum(["ratio", "spread", "legs"]).optional(), ohlc: z.boolean().optional() }).strict().optional()
+        .describe("metric: a workbook series (null: the run's basis); mode: ratio (A/B), spread (A − B) or legs (each name's own line, scored f(A) − f(B)); ohlc: per leg on the price, real highs and lows"),
+      steps: z.array(z.object({
+        ind: z.string().min(1).max(40), params: z.record(z.number()).optional(), line: z.string().min(1).max(40).optional(), freq: z.enum(["chart", "weekly", "monthly"]).optional(),
+      }).strict()).max(4).optional().describe("the builder's indicators by id (a wrong one is answered with the list), each with its settings, the line it hands on, and per leg a weekly or monthly bar"),
+      use: z.enum(["vote", "gate", "direction"]).optional().describe("vote: the rule votes for A or B; gate: the line scales the other judges' confidence (strength); direction: strength times a side"),
+      rule: z.object({
+        kind: z.enum(RULE_KINDS), mid: z.number().optional(), scale: z.number().optional(), lo: z.number().optional(), hi: z.number().optional(), tau: z.number().optional(),
+        win: z.number().optional(), zMax: z.number().optional(), len: z.number().optional(), a: z.string().min(1).max(40).optional(), b: z.string().min(1).max(40).optional(),
+      }).strict().optional().describe("level (mid, scale), zone (lo, hi), cross (lo, hi, tau), pctile (win, lo, hi), z (win, zMax), slope (len) or lines (a, b, win: two of the last indicator's lines, or src)"),
+      strength: z.object({ when: z.enum(["above", "below"]).optional(), at: z.number().optional(), soft: z.number().optional() }).strict().optional()
+        .describe("a gate's or a direction's: on when the line is above or below `at`, ramped over `soft`"),
+      direction: z.object({
+        kind: z.enum(["mom", "line"]), len: z.number().optional(), step: z.number().optional(), a: z.string().min(1).max(40).optional(), b: z.string().min(1).max(40).optional(), mid: z.number().optional(),
+      }).strict().optional().describe("mom: the ratio's momentum over `len` bars; line: step `step`'s line `a` above `b`, or above the level `mid`"),
+      parity: z.enum(["auto", "off"]).optional().describe("auto (the default) makes it read a pair the other way round as the opposite; off trusts the raw reading"),
+      sign: z.union([z.literal(1), z.literal(-1)]).optional().describe("-1 flips its reading"),
+    },
+    annotations: { ...DELETES, title: "Build a judge of your own on Pair Rank and save it" },
+  }, (async (a: JudgeAsk & { name: string }) => {
+    const name = a.name.trim();
+    if (!name) throw new Error("give the judge a name");
+    const [{ catalog, JB, PP }, have] = await Promise.all([judgeBuilder(), storedJudges()]);
+    const { pipe, sign, from } = JB.builtJudge(a, have);
+    // The run basis Pair Rank opens on is the price (lib/pairRankSettings' PAIR_RANK_DEFAULTS).
+    const problems = JB.pipeProblems(pipe, true, catalog);
+    if (problems.length) throw new Error(`the builder can't make that judge: ${problems.join("; ")}`);
+    const replaced = have.some((j) => j.name === name);
+    const next = JB.withLibJudge(have, JB.libraryEntry(name, pipe, sign, Date.now()));
+    need(await api.post(JUDGES_PATH, { value: { judges: next } }), "saving the judge");
+    const saved = next.find((j) => j.name === name)!;
+    return { saved: true, judge: name, id: saved.id, replaced, started_from: from, ...shownPipe(saved.pipe, saved.sign, PP, JB), yours: next.map((j) => j.name) };
   }), true);
 
   tool("save_daily_ranks_list", {
@@ -4022,6 +4122,21 @@ export function siteWriteTools(k: Kit): void {
       },
       shown: (x) => ({ id: x.id, name: x.label, judges: Array.isArray(x.specs) ? x.specs.length : null, combine: (x.combine as CombineCfg | undefined)?.rule ?? "mean", saved: x.savedAt ?? null }),
     },
+    // The judge builder's library delete (pages/PairRank.tsx deleteLibJudge): every judge of that name.
+    pair_judge: {
+      what: "one of your judges saved from Pair Rank's judge builder",
+      list: async () => (await storedJudges()).map((j) => ({ ...j, label: j.name })),
+      del: async (id) => {
+        const have = await storedJudges(), hit = have.find((j) => j.id === id);
+        if (!hit) return null;
+        const { withoutLibJudge } = await import("@/lib/pairRankJudgeBuild");
+        return need(await api.post(JUDGES_PATH, { value: { judges: withoutLibJudge(have, hit.name) } }), "deleting the judge");
+      },
+      shown: (x) => {
+        const pipe = x.pipe as IndicatorPipe | undefined;
+        return { id: x.id, name: x.label, use: pipe?.use ?? null, source: pipe?.source?.mode ?? null, indicators: pipe?.steps?.map((st) => st.ind) ?? [], sign: x.sign ?? 1, saved: x.savedAt ?? null };
+      },
+    },
     book_snapshot: {
       what: "a snapshot of the Long/Short Book (its label is its day)",
       list: async () => normalizeSnapshots(need(await api.get(`/api/prefs/${encodeURIComponent(BOOK_SNAPSHOTS_PREF)}`), "the Book's snapshots")?.value)
@@ -4071,7 +4186,7 @@ export function siteWriteTools(k: Kit): void {
   };
   tool("delete_saved", {
     title: "Delete something a page saved",
-    description: "Delete one thing a page saved, as that page's own delete does, for good: `kind` says what (a ranking template, a Scanner template, a Daily Ranks list, a Setups log, a snapshot of the Book, a Pair Rank composite), `which` is its id or its exact label. Without `which` the kind's saved ones are listed and nothing changes. Only when the person asked for that one to go: there is no undo. Two of one label are told apart by id.",
+    description: "Delete one thing a page saved, as that page's own delete does, for good: `kind` says what (a ranking template, a Scanner template, a Daily Ranks list, a Setups log, a snapshot of the Book, a Pair Rank composite, one of your judges from Pair Rank's judge builder), `which` is its id or its exact label. Without `which` the kind's saved ones are listed and nothing changes. Only when the person asked for that one to go: there is no undo. Two of one label are told apart by id.",
     inputSchema: {
       kind: z.enum(Object.keys(SAVED_KINDS) as [string, ...string[]]).describe(Object.entries(SAVED_KINDS).map(([k, v]) => `${k}: ${v.what}`).join("; ")),
       which: z.union([z.number().int().min(1), z.string().min(1).max(120)]).optional().describe("its id, or its exact label (case aside); left out, the kind's saved ones are listed"),
