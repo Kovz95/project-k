@@ -4831,6 +4831,7 @@ test("research-ma-cross, an average's own turns and an indicator against its ave
   let same = 0;
   for (const c of onPrice.configs) { const m = /^Price × SMA(\d+) Price Cross$/.exec(c.label); assert.ok(m, c.label); if (byLen.has(Number(m![1]))) { assert.deepEqual(c.sides.map((x: any) => x.signals), byLen.get(Number(m![1])), c.label); same++; } }
   assert.ok(same > 20, `${same} averages read both ways`);
+  let moved = 0;
   // On a rate of change, counted again: the indicator, its average over the bars it has, and the crossings.
   const roc = await go({ signal: "indicator_cross", ma_types: "SMA", indicator: "roc", indicator_period: 12, family: "price_cross" });
   const ind = px.map((v, i) => (i < 12 ? NaN : v / px[i - 12] - 1));
@@ -4843,6 +4844,22 @@ test("research-ma-cross, an average's own turns and an indicator against its ave
     assert.deepEqual(c.sides.map((x: any) => x.signals), [up, down], c.label);
   }
   // Another indicator, another period and another family are other runs.
+  // Its average's slope and curvature turns, read on the average's plain change over the look-back (the average
+  // crosses nought, where a ratio is the wrong way round: fixed 2026-12-27).
+  for (const [fam, sides] of [["slope", ["slope_up", "slope_down"]], ["curvature", ["accel_up", "accel_down"]]] as [string, string[]][]) {
+    const r = await go({ signal: "indicator_cross", ma_types: "SMA", indicator: "roc", indicator_period: 12, family: fam });
+    assert.ok(r.configs.length >= 12);
+    for (const c of r.configs.slice(0, 12)) {
+      const len = Number(/^ROC\(12\) × SMA(\d+) /.exec(c.label)![1]);
+      const ma = ind.map((_, i) => (i < 12 + len - 1 ? null : ind.slice(i - len + 1, i + 1).reduce((a, b) => a + b, 0) / len));
+      const d = ma.map((v, i) => (i < 5 || v == null || ma[i - 5] == null ? NaN : v - ma[i - 5]!));
+      const [up, down] = turns(fam === "slope" ? d : curveOf(d), len + 126 + 12);
+      assert.deepEqual(c.sides.map((x: any) => [x.side, x.signals]), [[sides[0], up], [sides[1], down]], c.label);
+      // Not the ratio's turns, which the page counted before.
+      if (fam === "slope") { const [rUp, rDown] = turns(slopeOf(ma, 5), len + 126 + 12); assert.ok(rUp + rDown > 0); if (rUp !== up || rDown !== down) moved++; }
+    }
+  }
+  assert.ok(moved >= 6, `${moved} of 12 lengths counted other turns on the ratio`);
   const rsi = await go({ signal: "indicator_cross", ma_types: "SMA", indicator: "rsi", indicator_period: 14, family: "slope" }), mom = await go({ signal: "indicator_cross", ma_types: "SMA", indicator: "momentum", indicator_period: 20, family: "all" });
   assert.ok(rsi.configs.every((c: any) => /^RSI\(14\) × SMA\d+ Slope$/.test(c.label) && c.sides.length === 2) && mom.configs.every((c: any) => /^Momentum\(20\) × SMA\d+ All$/.test(c.label) && c.sides.length === 6));
   // An average's own parameters reach it: a FRAMA with other constants and an ALMA with another offset turn elsewhere.
@@ -4941,12 +4958,28 @@ test("research_screen, MA Cross's other signals: each name's line now counted ag
     for (const r of [a, b, d]) { assert.deepEqual(Object.keys(r.want).sort(), ["AAA", "BBB", "NOVOL", "SOLO", "T1"], `${len}: the names with the bars`); slopes += r.hits; }
   }
   assert.ok(slopes >= 100, `${slopes} listings of a slope, a curvature or the price's side`);
+  // The line is the newest bar's: a name whose average's slope turns on that very bar is listed on the side it turned to.
+  {
+    const c = series.BBB.slice(), n = c.length, ma = plainSma(c, 20), before = ma[n - 2]! - ma[n - 7]!, sum19 = c.slice(n - 20, n - 1).reduce((p, q) => p + q, 0);
+    // The newest close that puts the average just past where it stood five bars before, against the way it was going.
+    c[n - 1] = 20 * ma[n - 6]! * (before > 0 ? 0.999 : 1.001) - sum19;
+    assert.ok(c[n - 1] > 0 && before !== 0);
+    series.TURN = c;
+    const turned = plainSma(c, 20), now = turned[n - 1]! / turned[n - 6]! - 1;
+    assert.notEqual(Math.sign(now), Math.sign(before), "the slope changed side on the newest bar");
+    for (const side of ["long", "short"] as const) {
+      const { hits } = await screenHits("macross", {}, { signal: "slope_curvature", length: 20, family: "slope", signal_side: side }, [{ ticker: "TURN", name: "TURN" }]);
+      assert.deepEqual(hits.map((h) => `${h.subject} ${h.label}`), (now > 0) === (side === "long") ? [`TURN ${now > 0 ? "▲ Slope Up" : "▼ Slope Down"}`] : [], `the newest bar's slope, ${side}`);
+    }
+    delete series.TURN;
+  }
 
   // ── An indicator against its own average: the rate of change over 12 bars, a momentum, and the price itself.
   const ind = { roc: (c: number[], p: number) => c.map((v, i) => (i < p ? NaN : v / c[i - p] - 1)), momentum: (c: number[], p: number) => c.map((v, i) => (i < p ? NaN : v - c[i - p])), price: (c: number[]) => c.slice() };
   // The average starts at the indicator's first value.
   const avgOf = (x: number[], len: number, burn: number) => x.map((_, i) => (i < burn + len - 1 ? null : x.slice(i - len + 1, i + 1).reduce((p, q) => p + q, 0) / len));
-  const turnsOnRatio = (ma: (number | null)[], look: number, start: number) => zero(ratio(ma, look), start);
+  // An indicator's average is read by its plain change over the look-back, in its turns as in its line now.
+  const change = (ma: (number | null)[], look: number) => ma.map((v, i) => (i < look || v == null || ma[i - look] == null ? NaN : v - ma[i - look]!));
   for (const [kind, period, len, look, name] of [["roc", 12, 50, 5, "ROC(12)"], ["momentum", 10, 20, 3, "Momentum(10)"], ["price", 12, 34, 5, "Price"]] as ["roc" | "momentum" | "price", number, number, number, string][]) {
     const burn = kind === "price" ? 0 : period, base = { signal: "indicator_cross", ma_type: "SMA", length: len, slope_lookback: look, indicator: kind, ...(kind === "price" ? {} : { indicator_period: period }) };
     const parts = (c: number[]) => { const x = ind[kind](c, period), ma = avgOf(x, len, burn); return { x, ma, last: c.length - 1, start: len + 126 + burn, ok: c.length > len + 126 + burn + 5 }; };
@@ -4954,10 +4987,10 @@ test("research_screen, MA Cross's other signals: each name's line now counted ag
     const a = await hold({ ...base, family: "price_cross" }, (c) => { const q = parts(c); return q.ok && flips(q.x, q.ma, q.start) >= 3 ? { side: q.x[q.last] > q.ma[q.last]! ? 1 : -1, fresh: false } : null; },
       `${name} × SMA${len} Price Cross`, new RegExp(`^[▲▼] ${tag} (Above|Below) MA$`), false);
     // The line on the last bar is the average's plain change over the look-back, and its change's change.
-    const b = await hold({ ...base, family: "slope" }, (c) => { const q = parts(c); return q.ok && turnsOnRatio(q.ma, look, q.start) >= 3 ? { side: q.ma[q.last]! - q.ma[q.last - look]! > 0 ? 1 : -1, fresh: false } : null; },
+    const b = await hold({ ...base, family: "slope" }, (c) => { const q = parts(c); return q.ok && zero(change(q.ma, look), q.start) >= 3 ? { side: q.ma[q.last]! - q.ma[q.last - look]! > 0 ? 1 : -1, fresh: false } : null; },
       `${name} × SMA${len} Slope`, /^[▲▼] Slope (Up|Down)$/, false);
     const d = await hold({ ...base, family: "curvature" }, (c) => { const q = parts(c), now = q.ma[q.last]! - q.ma[q.last - look]!, before = q.ma[q.last - 1]! - q.ma[q.last - 1 - look]!;
-      return q.ok && zero(step(ratio(q.ma, look)), q.start) >= 3 ? { side: now - before > 0 ? 1 : -1, fresh: false } : null; }, `${name} × SMA${len} Curvature`, /^[▲▼] Curvature (Up|Down)$/, false);
+      return q.ok && zero(step(change(q.ma, look)), q.start) >= 3 ? { side: now - before > 0 ? 1 : -1, fresh: false } : null; }, `${name} × SMA${len} Curvature`, /^[▲▼] Curvature (Up|Down)$/, false);
     for (const r of [a, b, d]) assert.deepEqual(Object.keys(r.want).sort(), ["AAA", "BBB", "NOVOL", "SOLO", "T1"], `${name}: the names with the bars`);
   }
   // All three readings under one name: each name stands long or short on whichever scored best on it, never both; and the answer says so.
@@ -5048,8 +5081,10 @@ test("research_evaluate, MA Cross's other signals: every turn to the side asked 
   const zeroAt = (xs: number[], start: number, up: boolean) => { const out: number[] = []; let prev = NaN; for (let i = 0; i < xs.length; i++) { const v = xs[i]; if (!Number.isFinite(v)) continue; if (Number.isFinite(prev) && i >= start && (up ? prev <= 0 && v > 0 : prev >= 0 && v < 0)) out.push(i); prev = v; } return out; };
   const flipAt = (x: number[], ma: (number | null)[], start: number, up: boolean) => { const out: number[] = []; let prev: boolean | null = null; for (let i = start; i < x.length; i++) { if (ma[i] == null) continue; const above: boolean = x[i] > ma[i]! ? true : x[i] < ma[i]! ? false : prev ?? true; if (prev !== null && above !== prev && above === up) out.push(i); prev = above; } return out; };
   const merged = (...lists: number[][]) => [...new Set(lists.flat())].sort((p, q) => p - q);
-  const family = (x: number[], ma: (number | null)[], look: number, start: number, fam: string, side: "long" | "short") => {
-    const up = side === "long", sl = ratio(ma, look);
+  // An indicator's average is read by its plain change (it crosses nought, where a ratio means nothing).
+  const change = (ma: (number | null)[], look: number) => ma.map((v, i) => (i < look || v == null || ma[i - look] == null ? NaN : v - ma[i - look]!));
+  const family = (x: number[], ma: (number | null)[], look: number, start: number, fam: string, side: "long" | "short", slope: (ma: (number | null)[], look: number) => number[] = ratio) => {
+    const up = side === "long", sl = slope(ma, look);
     return merged(fam === "price_cross" || fam === "all" ? flipAt(x, ma, start, up) : [], fam === "slope" || fam === "all" ? zeroAt(sl, start, up) : [], fam === "curvature" || fam === "all" ? zeroAt(step(sl), start, up) : []);
   };
   for (const [ask, settings] of [
@@ -5075,30 +5110,34 @@ test("research_evaluate, MA Cross's other signals: every turn to the side asked 
     [{}, { signal: "indicator_cross", family: "price_cross" }, roc], [{ side: "short" as const }, { signal: "indicator_cross", family: "price_cross", length: 20, indicator_period: 20 }, roc],
     [{ period: "5y" }, { signal: "indicator_cross", family: "price_cross", indicator: "momentum", indicator_period: 10, length: 34 }, mom], [{}, { signal: "indicator_cross" }, roc],
     [{ side: "short" as const, minHold: 5 }, { signal: "indicator_cross", family: "curvature", indicator: "momentum", indicator_period: 10, length: 20, slope_lookback: 3 }, mom], [{}, { signal: "indicator_cross", family: "all", length: 20 }, roc],
+    [{ side: "short" as const }, { signal: "indicator_cross", family: "slope", length: 100, slope_lookback: 10 }, roc], [{}, { signal: "indicator_cross", family: "slope", indicator: "momentum", indicator_period: 20, length: 34 }, mom], [{}, { signal: "indicator_cross", family: "curvature", length: 50 }, roc],
   ] as [Ask, Record<string, any>, (c: number[], p: number) => number[]][]) {
     const s = sc.settings.parse(settings) as Record<string, any>;
-    await check(ask, settings, (c, side) => { const x = of(c, s.indicator_period); return family(x, avgOf(x, s.length, s.indicator_period), s.slope_lookback, s.length + s.indicator_period + 5, s.family, side); });
+    await check(ask, settings, (c, side) => { const x = of(c, s.indicator_period); return family(x, avgOf(x, s.length, s.indicator_period), s.slope_lookback, s.length + s.indicator_period + 5, s.family, side, change); });
   }
-  // On the price itself an indicator's average is the price's own: the same signals as the average's own turns.
-  for (const fam of ["price_cross", "slope", "all"]) {
+  // On the price itself an indicator's average is the price's own: the same crossings and the same slope turns as the
+  // average's own (a ratio and a change turn on the same bars above nought). Its curvature is the change's change.
+  for (const fam of ["price_cross", "slope"]) {
     const own = (await evalRun({}, { signal: "slope_curvature", length: 34, family: fam }, ["AAA"])).row("AAA"), onPrice = (await evalRun({}, { signal: "indicator_cross", indicator: "price", length: 34, family: fam }, ["AAA"])).row("AAA");
     assert.deepEqual(onPrice.record.map((x: any) => x.date), own.record.map((x: any) => x.date), fam);
+    assert.ok(own.signals > 10);
   }
-  assert.ok(counted >= 1500, `${counted} signals counted again`);
+  await check({}, { signal: "indicator_cross", indicator: "price", length: 34, family: "curvature" }, (c, side) => family(c, plainSma(c, 34), 5, 34 + 5, "curvature", side, change));
+  assert.ok(counted >= 1800, `${counted} signals counted again`);
 
-  // The page's fault, as the answers say it: the slope of a rate of change's average is read as a ratio, which is the
-  // wrong way round where the average is under nought. On these closes the turns it counts are not the turns of the
-  // average's plain change, and under nought the two readings disagree on every bar.
+  // Why an indicator's slope is its plain change (fixed 2026-12-27: it was read as a ratio, the average over the
+  // average some bars before, less one). Under nought a ratio is the wrong way round: on these closes a rate of
+  // change's average is under nought on hundreds of bars, and on each of them the two readings disagree, so the
+  // ratio's turns were not the average's.
   {
-    const { closes: c } = inRange("AAA", "10y"), x = roc(c, 12), ma = avgOf(x, 50, 12), byRatio = ratio(ma, 5), plain = ma.map((v, i) => (i < 5 || v == null || ma[i - 5] == null ? NaN : v - ma[i - 5]!));
+    const { closes: c } = inRange("AAA", "10y"), x = roc(c, 12), ma = avgOf(x, 50, 12), byRatio = ratio(ma, 5), plain = change(ma, 5);
     const under = ma.map((v, i) => (v != null && v < 0 && ma[i - 5] != null && ma[i - 5]! < 0 && plain[i] !== 0 ? i : -1)).filter((i) => i >= 0);
-    assert.ok(under.length > 200 && under.every((i) => Math.sign(byRatio[i]) === -Math.sign(plain[i])), `${under.length} bars under nought, each read the other way`);
+    assert.ok(under.length > 200 && under.every((i) => Math.sign(byRatio[i]) === -Math.sign(plain[i])), `${under.length} bars under nought, each read the other way by a ratio`);
     assert.notDeepEqual(zeroAt(byRatio, 67, true), zeroAt(plain, 67, true));
-    const said = (settings: Record<string, any>) => e.pageFault?.(sc.settings.parse(settings));
-    assert.match(said({ signal: "indicator_cross" })!, /^the page reads the slope of the rate of change's average as a ratio .* wrong way round wherever that average is under nought/);
-    assert.match(said({ signal: "indicator_cross", indicator: "momentum", family: "all" })!, /^the page reads the slope of the momentum's average as a ratio/);
-    assert.deepEqual([said({ signal: "indicator_cross", family: "price_cross" }), said({ signal: "indicator_cross", indicator: "rsi" }), said({ signal: "indicator_cross", indicator: "price", family: "all" }), said({ signal: "slope_curvature" }), said({})], [undefined, undefined, undefined, undefined, undefined]);
-    assert.equal(OPT[0].pageFault, e.pageFault, "Optimize says the same of its sweep");
+    // The run's turns are the plain change's (held figure for figure above), and not the ratio's.
+    const row = (await evalRun({}, { signal: "indicator_cross", family: "slope" }, ["AAA"])).row("AAA"), dates = inRange("AAA", "10y").dates;
+    assert.deepEqual(row.record.map((r: any) => r.date), zeroAt(plain, 67, true).map((i) => dates[i]));
+    assert.notDeepEqual(row.record.map((r: any) => r.date), zeroAt(byRatio, 67, true).map((i) => dates[i]));
   }
   // A name with too little history has no record; weekly bars and another type are other records.
   const short = await evalRun({}, { signal: "triple_price" }, ["AAA", "NEW"]);
@@ -5248,4 +5287,42 @@ test("MA Cross on a metric and on projected bars: signals read on the metric, or
   const page = fs.readFileSync("client/src/pages/MACrossoverOptimizer.tsx", "utf8");
   assert.ok(page.includes('{["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"].map((t) => ('));
   assert.deepEqual([op.frequencies, sc.frequencies], [["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"], ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"]]);
+});
+
+test("an average's slope: the ratio less one above nought as it always was, the right way round under nought, and an indicator's average by its plain change", async () => {
+  const sw = await import("@/lib/maSweep");
+  // Above nought, where a price's average is: the old ratio to the bit, on every bar.
+  const px = series.AAA.slice(-600), ma = plainSma(px, 20);
+  for (const look of [1, 5, 12]) assert.deepEqual(sw.slopeSeries(ma, look, "relative"), sw.rocSeries(ma, look), `look-back ${look}`);
+  assert.deepEqual(sw.detectSlopeCurvatureSignals(px, ma, 5, ["slope_up", "slope_down", "accel_up", "accel_down"], 30), sw.detectSlopeCurvatureSignals(px, ma, 5, ["slope_up", "slope_down", "accel_up", "accel_down"], 30, "relative"), "relative is what is read unless asked");
+  // Under nought: a rising average has a rising slope. The plain ratio said the opposite on every bar.
+  const neg = [-10, -9, -8, -9, -10, -8, -8, -7];
+  assert.deepEqual(sw.slopeSeries(neg, 1, "relative").map(Math.sign), [NaN, 1, 1, -1, -1, 1, 0, 1]);
+  assert.deepEqual(sw.rocSeries(neg, 1).map(Math.sign), [NaN, -1, -1, 1, 1, -1, 0, -1]);
+  assert.deepEqual(sw.slopeSeries(neg, 1, "change"), [NaN, 1, 1, -1, -1, 2, 0, 1]);
+  near(sw.slopeAt(neg, 1, 1, "relative"), 0.1, "a tenth up from ten under"); near(sw.slopeAt([10, 11], 1, 1, "relative"), 0.1, "a tenth up from ten over");
+  // No reading from a missing value, before the look-back, or (relative) from nought; a change from nought is a change.
+  assert.deepEqual([sw.slopeAt([null, 5], 1, 1, "relative"), sw.slopeAt([5, null], 1, 1, "change"), sw.slopeAt([5, 6], 0, 1, "change"), sw.slopeAt([0, 6], 1, 1, "relative"), sw.slopeAt([0, 6], 1, 1, "change"), sw.slopeAt([NaN, 6], 1, 1, "change")], [NaN, NaN, NaN, NaN, 6, NaN]);
+  assert.deepEqual(sw.slopeSeries(neg, 0, "change").every(Number.isNaN), true);
+  // The turns of an average that crosses nought, as an indicator's does: counted on its plain change. It turns up
+  // at bar 3 (under nought) and down at bar 6 (over it); a ratio put a down turn at 3 and an up turn at 8, where it falls.
+  const wave = [-0.03, -0.04, -0.05, -0.04, -0.01, 0.02, 0.01, -0.01, -0.03];
+  const turnsOf = (measure: "relative" | "change") => { const d = sw.detectSlopeCurvatureSignals(wave, wave, 1, ["slope_up", "slope_down"], 0, measure); return [d.slope_up, d.slope_down]; };
+  assert.deepEqual(turnsOf("change"), [[3], [6]]);
+  assert.deepEqual(turnsOf("relative"), [[3], [6]], "the relative measure carries the earlier value's sign, so it turns on the same bars here");
+  assert.deepEqual([sw.findZeroCrossings(sw.rocSeries(wave, 1), "up"), sw.findZeroCrossings(sw.rocSeries(wave, 1), "down")], [[8], [3]], "what the ratio counted");
+  // Curvature on the change is the change's change; a start bar is kept.
+  const acc = sw.detectSlopeCurvatureSignals(wave, wave, 1, ["accel_up", "accel_down"], 0, "change");
+  const dd = wave.map((v, i) => (i < 2 ? NaN : v - 2 * wave[i - 1] + wave[i - 2]));
+  const ups: number[] = [], downs: number[] = []; let prev = NaN;
+  for (let i = 0; i < dd.length; i++) { const v = dd[i]; if (!Number.isFinite(v)) continue; if (Number.isFinite(prev)) { if (prev <= 0 && v > 0) ups.push(i); if (prev >= 0 && v < 0) downs.push(i); } prev = v; }
+  assert.deepEqual([acc.accel_up, acc.accel_down], [ups, downs]);
+  assert.ok(ups.length + downs.length >= 2);
+  assert.deepEqual(sw.detectSlopeCurvatureSignals(wave, wave, 1, ["slope_up", "slope_down"], 4, "change").slope_up, []);
+  // Each reader names its measure: an indicator's turns (the sweep and Evaluate) on the change, like its line now.
+  const sweep = fs.readFileSync("client/src/lib/maSweep.ts", "utf8"), ev = fs.readFileSync("client/src/lib/maCrossEvaluate.ts", "utf8");
+  for (const [src, line] of [[sweep, 'detectSlopeCurvatureSignals(indSeries, maArr, slopeLookback, famSignals, start, "change");'], [ev, 'detectSlopeCurvatureSignals(indSeries, indMA, slopeLookback, famSignals, start, "change");'],
+    [sweep, 'const d = slopeAt(indMA, last, slopeLookback, "change");'], [sweep, 'const s = slopeAt(maArr, last, slopeLookback, "relative");'], [sweep, 'const d1 = slopeAt(indMA, last, slopeLookback, "change");'], [sweep, 'const d2 = slopeAt(indMA, last - 1, slopeLookback, "change");'],
+    [sweep, 'const s1 = slopeAt(maArr, last, slopeLookback, "relative");'], [sweep, 'const s2 = slopeAt(maArr, last - 1, slopeLookback, "relative");'], [sweep, "detectSlopeCurvatureSignals(sigPrices, maArr, slopeLookback, famSignals, start);"], [ev, "detectSlopeCurvatureSignals(workClose, maArr, slopeLookback, famSignals, start);"],
+    [sweep, "const slope = slopeSeries(ma, slopeLookback, measure);"]] as [string, string][]) assert.ok(src.includes(line), line);
 });

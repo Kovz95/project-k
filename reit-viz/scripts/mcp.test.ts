@@ -5421,12 +5421,8 @@ test("research_optimize, MA Cross's other signals: three averages, a stack, a co
     assert.deepEqual(combo.asked, { page: "macross", names: 1, frequency: "daily", period: "10y", target_return_pct: 5, signal: "combo", leg_a: "Px < EMA20", leg_b: "T350 > SLSMA200", min_hold_bars: 5, basis: "absolute" });
     const comboOwn = (await call({ signal: "combo" })).data;
     assert.deepEqual([sent().legA, sent().legB, comboOwn.asked.leg_a, comboOwn.asked.leg_b], [D.legA, D.legB, "Px > SMA50", "SMA50 > SMA200"]);
-    // A fault of the page's that an answer inherits is said with it, and only with the configurations it touches.
-    const faulty = async (settings: Record<string, unknown>) => (await call(settings)).data.page_fault as string | undefined;
-    assert.match((await faulty({ signal: "indicator_cross" }))!, /^the page reads the slope of the rate of change's average as a ratio .* wrong way round wherever that average is under nought/);
-    assert.match((await faulty({ signal: "indicator_cross", indicator: "momentum", family: "all" }))!, /^the page reads the slope of the momentum's average as a ratio/);
-    assert.deepEqual([await faulty({ signal: "indicator_cross", family: "price_cross" }), await faulty({ signal: "indicator_cross", indicator: "rsi" }), await faulty({ signal: "indicator_cross", indicator: "price" }), await faulty({ signal: "slope_curvature" }), await faulty({}), triple.page_fault],
-      [undefined, undefined, undefined, undefined, undefined, undefined]);
+    // No answer carries a note of a page fault: the indicator's slope is read by its plain change now (lib/maSweep).
+    for (const settings of [{ signal: "indicator_cross" }, { signal: "indicator_cross", indicator: "momentum", family: "all" }]) assert.equal("page_fault" in (await call(settings)).data, false);
     // An average's own turns: the family and the bars its slope is measured over.
     const slope = (await call({ signal: "slope_curvature", ma_types: "HMA", family: "all", slope_lookback: 12 })).data;
     assert.deepEqual([sent().signalType, sent().scopeTypes, sent().signalFamily, sent().slopeLookback], ["slope_curvature", ["HMA"], "all", 12]);
@@ -7666,13 +7662,9 @@ test("research_evaluate, MA Cross and Dual MA: MA Cross on its Screen's configur
     ] as [Record<string, unknown>, Record<string, unknown>, string][]) {
       const got = (await call({ page: "macross", settings })).data;
       assert.deepEqual([last().spec.settings, got.configuration], [maState(over), configuration], configuration);
-      // The page's fault with an indicator's slope: said with the record it touches (an indicator on its slope here is none of these).
       assert.equal("page_fault" in got, false, configuration);
     }
-    const evFault = async (settings: Record<string, unknown>) => (await call({ page: "macross", settings })).data.page_fault as string | undefined;
-    assert.match((await evFault({ signal: "indicator_cross" }))!, /^the page reads the slope of the rate of change's average as a ratio .* The price_cross family isn't touched, nor is rsi or price as the indicator$/);
-    assert.match((await evFault({ signal: "indicator_cross", indicator: "momentum", family: "curvature" }))!, /momentum's average/);
-    assert.deepEqual([await evFault({ signal: "indicator_cross", indicator: "rsi" }), await evFault({ signal: "indicator_cross", indicator: "price", family: "all" }), await evFault({})], [undefined, undefined, undefined]);
+    assert.equal("page_fault" in (await call({ page: "macross", settings: { signal: "indicator_cross" } })).data, false);
     // The tab's state holds every key the page's own Evaluate hands its run.
     const evalPage = fs.readFileSync("client/src/pages/MACrossoverOptimizer.tsx", "utf8");
     const handed = /maCrossEvaluateRun\(\{ ([^}]+) \}\)/.exec(evalPage)![1].split(", ");

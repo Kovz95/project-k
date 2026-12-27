@@ -668,8 +668,9 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
     doesn't (MA Cross's seven signals, B5: `MA_SIGNAL_TYPES` and the rest in `maCrossDefaults.ts`; a combo leg is
     written as the page labels one, `maLegOf`). What MA Cross's four tools share (the settings its signals read,
     which signal reads which, a configuration's name as the sweep names it, the input series) is
-    `server/mcp/maCrossSettings.ts`. A fault of a page's own that an answer inherits is said with it (`pageFault` →
-    `page_fault`), not changed. A workbook metric as the input series is a page's `metric` setting (signals on
+    `server/mcp/maCrossSettings.ts`. MA Cross measures a slope by `lib/maSweep` `slopeAt`: an average's own
+    relative to its earlier value (the earlier value's sign kept, so it is right under nought), an indicator
+    average's by its plain change (it crosses nought), in the turns as in the line for "now". A workbook metric as the input series is a page's `metric` setting (signals on
     the metric, what followed on the price); the projected bars (`weekly_on_daily`, `monthly_on_daily`) are taken
     by a page whose entry lists them in `frequencies` (MA Cross so far).
   - **Screen** (`server/mcp/researchScreen.ts`, `research_screen`): which names fire one configuration of a page

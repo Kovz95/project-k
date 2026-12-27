@@ -11,7 +11,7 @@
 import { z } from "zod";
 import coverage from "@shared/mcpCoverage.json";
 import { PD_LEVELS } from "@/lib/pdDefaults";
-import { MA_FREQUENCIES, MA_SHARED_DOC, MA_SHARED_READ_BY, MA_SHARED_SHAPE, maLegOf, maMetricOf, maLegText, maIndicatorSlopeFault, maLegsRefuse, maParamsAsked, maSharedAsked, maSharedState, maStray } from "./maCrossSettings";
+import { MA_FREQUENCIES, MA_SHARED_DOC, MA_SHARED_READ_BY, MA_SHARED_SHAPE, maLegOf, maMetricOf, maLegText, maLegsRefuse, maParamsAsked, maSharedAsked, maSharedState, maStray } from "./maCrossSettings";
 import { MA_CROSS_DEFAULTS, MA_CROSS_PRESETS, MA_SIGNAL_TYPES, MA_TRIPLE_PERIODS, MA_TYPES, maCrossTimeframe } from "@/lib/maCrossDefaults";
 import { RSI_REGIME_DEFAULTS, RSI_SIGNAL_MODES, rsiRegimeResample } from "@/lib/rsiRegimeDefaults";
 import { OSCILLATORS_DEFAULTS, OSC_FAMILIES, STOCH_SIGNAL_MODES } from "@/lib/oscillatorsDefaults";
@@ -66,8 +66,6 @@ interface OptimizePage {
   frequencies?: readonly string[];
   /** What to keep in mind reading the answer, where it isn't the usual. */
   caution?: string;
-  /** A fault of the page's own that this configuration's answer inherits: said with it, or nothing. */
-  pageFault?(s: Row): string | undefined;
   /** The page's own settings: a strict object, each default the page's. */
   settings: z.ZodObject<z.ZodRawShape>;
   /** A line a setting, for research_pages. */
@@ -143,7 +141,6 @@ export const OPTIMIZE: OptimizePage[] = [
       if (s.signal === "combo" && s.ma_types !== D.ma_types) return "ma_types isn't read by combo: each leg names its own average";
       return maLegsRefuse(s);
     },
-    pageFault: maIndicatorSlopeFault,
     frequencies: MA_FREQUENCIES,
     allSkipped: (s) => (maMetricOf(s) ? `no name asked for could be read on "${maMetricOf(s)}": a name needs the metric and a year of it (list_metrics has the names)` : "no name asked for has a year of prices"),
     // pages/MACrossoverOptimizer.tsx runOptimizer: the page's state, here its defaults (lib/maCrossDefaults) with what was asked.
@@ -975,7 +972,6 @@ export function researchTools(k: Kit): void {
       ...(done.some((r) => r.peers === false) ? { no_peer_group: done.filter((r) => r.peers === false).map((r) => r.ticker) } : {}),
       ...(p.summary && (t.data as { summary?: Row })?.summary ? p.summary((t.data as { summary: Row }).summary, s) : {}),
       ...(rows.length && !done.length && p.allSkipped ? { note_on_names: p.allSkipped(s) } : {}),
-      ...(p.pageFault?.(s) ? { page_fault: p.pageFault(s) } : {}),
       caution: p.caution ?? RESEARCH_CAUTION,
     };
   }));

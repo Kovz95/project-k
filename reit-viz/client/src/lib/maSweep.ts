@@ -119,12 +119,40 @@ export function findZeroCrossings(arr: number[], dir: "up" | "down"): number[] {
   return out;
 }
 
+/** How an average's slope is measured over the look-back.
+ *  - "relative": the average over the average `lookback` bars before, less one, carrying the sign of that earlier
+ *    value, so that it rises when the average rises also where the average is under nought (a metric's can be).
+ *    Above nought, where a price's average always is, this is the ratio less one to the bit, as it always was.
+ *  - "change": the plain change. An indicator's average crosses nought (a rate of change's, a momentum's), where a
+ *    ratio is the wrong way round under it and without meaning near it; the page's current line has always read
+ *    an indicator's slope this way. */
+export type SlopeMeasure = "relative" | "change";
+
+/** An average's slope at one bar, or NaN where it has none. */
+export function slopeAt(ma: (number | null)[], i: number, lookback: number, measure: SlopeMeasure): number {
+  const x = ma[i], y = ma[i - lookback];
+  if (x === null || y === null || x === undefined || y === undefined || !Number.isFinite(x) || !Number.isFinite(y)) return NaN;
+  if (measure === "change") return x - y;
+  if (y === 0) return NaN;
+  const r = x / y - 1;
+  return y < 0 ? 0 - r : r; // (0 - r: no change is 0, not -0)
+}
+
+/** An average's slope on every bar (NaN where it has none). */
+export function slopeSeries(ma: (number | null)[], lookback: number, measure: SlopeMeasure): number[] {
+  const out = new Array(ma.length).fill(NaN);
+  if (lookback < 1) return out;
+  for (let i = lookback; i < ma.length; i++) out[i] = slopeAt(ma, i, lookback, measure);
+  return out;
+}
+
 export function detectSlopeCurvatureSignals(
   prices: number[],
   ma: (number | null)[],
   slopeLookback: number,
   signals: string[],
-  startIdx: number
+  startIdx: number,
+  measure: SlopeMeasure = "relative"
 ): Record<string, number[]> {
   const out: Record<string, number[]> = {
     price_above: [],
@@ -152,7 +180,7 @@ export function detectSlopeCurvatureSignals(
   const wantSlope = signals.includes("slope_up") || signals.includes("slope_down");
   const wantCurv = signals.includes("accel_up") || signals.includes("accel_down");
   if (wantSlope || wantCurv) {
-    const slope = rocSeries(ma, slopeLookback);
+    const slope = slopeSeries(ma, slopeLookback, measure);
     if (wantSlope) {
       const ups = findZeroCrossings(slope, "up");
       const downs = findZeroCrossings(slope, "down");
@@ -806,7 +834,7 @@ export async function runMaSweep(pl: MaSweepPayload): Promise<MaSweepResult | nu
           const maArr = ma(type, period);
           const start = burnIn(period) + burn;
           if (workClose.length <= start + 5) continue;
-          const detected = detectSlopeCurvatureSignals(indSeries, maArr, slopeLookback, famSignals, start);
+          const detected = detectSlopeCurvatureSignals(indSeries, maArr, slopeLookback, famSignals, start, "change");
           const cats: any[] = [];
           let total = 0;
           for (const sig of famSignals) {
@@ -987,21 +1015,12 @@ export async function runMaSweep(pl: MaSweepPayload): Promise<MaSweepResult | nu
             sig = sigPrices[last] > (maArr[last] as number) ? "Above MA" : "Below MA";
             if ((maArr[last] as number) !== 0) value = sigPrices[last] / (maArr[last] as number) - 1;
           } else if (fam === "slope" && last > slopeLookback) {
-            const s =
-              maArr[last] !== null && maArr[last - slopeLookback] !== null && (maArr[last - slopeLookback] as number) !== 0
-                ? (maArr[last] as number) / (maArr[last - slopeLookback] as number) - 1
-                : NaN;
+            const s = slopeAt(maArr, last, slopeLookback, "relative");
             sig = Number.isFinite(s) ? (s > 0 ? "Slope Up" : "Slope Down") : "None";
             if (Number.isFinite(s)) value = s;
           } else if (fam === "curvature" && last > slopeLookback + 1) {
-            const s1 =
-              maArr[last] !== null && maArr[last - slopeLookback] !== null && (maArr[last - slopeLookback] as number) !== 0
-                ? (maArr[last] as number) / (maArr[last - slopeLookback] as number) - 1
-                : NaN;
-            const s2 =
-              maArr[last - 1] !== null && maArr[last - 1 - slopeLookback] !== null && (maArr[last - 1 - slopeLookback] as number) !== 0
-                ? (maArr[last - 1] as number) / (maArr[last - 1 - slopeLookback] as number) - 1
-                : NaN;
+            const s1 = slopeAt(maArr, last, slopeLookback, "relative");
+            const s2 = slopeAt(maArr, last - 1, slopeLookback, "relative");
             const c = Number.isFinite(s1) && Number.isFinite(s2) ? s1 - s2 : NaN;
             sig = Number.isFinite(c) ? (c > 0 ? "Curvature Up" : "Curvature Down") : "None";
             if (Number.isFinite(c)) value = c;
@@ -1052,12 +1071,12 @@ export async function runMaSweep(pl: MaSweepPayload): Promise<MaSweepResult | nu
             sig = indVal > (indMA[last] as number) ? `${sl} Above MA` : `${sl} Below MA`;
             value = indVal - (indMA[last] as number);
           } else if (fam === "slope" && last > slopeLookback) {
-            const d = indMA[last] !== null && indMA[last - slopeLookback] !== null ? (indMA[last] as number) - (indMA[last - slopeLookback] as number) : NaN;
+            const d = slopeAt(indMA, last, slopeLookback, "change");
             sig = Number.isFinite(d) ? (d > 0 ? "Slope Up" : "Slope Down") : "None";
             if (Number.isFinite(d)) value = d;
           } else if (fam === "curvature" && last > slopeLookback + 1) {
-            const d1 = indMA[last] !== null && indMA[last - slopeLookback] !== null ? (indMA[last] as number) - (indMA[last - slopeLookback] as number) : NaN;
-            const d2 = indMA[last - 1] !== null && indMA[last - 1 - slopeLookback] !== null ? (indMA[last - 1] as number) - (indMA[last - 1 - slopeLookback] as number) : NaN;
+            const d1 = slopeAt(indMA, last, slopeLookback, "change");
+            const d2 = slopeAt(indMA, last - 1, slopeLookback, "change");
             const c = Number.isFinite(d1) && Number.isFinite(d2) ? d1 - d2 : NaN;
             sig = Number.isFinite(c) ? (c > 0 ? "Curvature Up" : "Curvature Down") : "None";
             if (Number.isFinite(c)) value = c;
