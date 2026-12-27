@@ -164,6 +164,7 @@ With `viz:write`:
 | `exclude_names` | `/api/excluded-tickers/:namespace`, `/_bulk`, `/:ticker`, `/:ticker/delete` | hides names from the lists, or puts them back |
 | `book_snapshot` | the prefs `reit-viz:book` and `reit-viz:book:snapshots` | the Book as it stands, kept under a day |
 | `set_my_ranking` | the pref `reit-viz:weekly-ranks:rankings` | your own order of a group on Weekly Ranks, the group followed and today's order in its history, as the page saves it |
+| `set_rank_calls` | the pref `reit-viz:weekly-ranks:rankings` | your pins and ties on a Weekly Ranks ranking made, removed or noted, each logged, as the page's rows and note editor do |
 | `restore_book` | the prefs `reit-viz:book` and `reit-viz:book:snapshots` | a snapshot, or the Book on a past day, put back as the Book, the Book as it stood saved first as a snapshot |
 | `save_scan_setup` | `scanner-template-actions.listScannerTemplates`, `saveScannerTemplate`, `alert-scan-actions.scanTickers` | a Scanner template: the tests, their logic, timeframe and look-back |
 | `save_ranking_template` | `/api/ranking-templates` | a Ranking page template: its metrics, which rank low first, weights |

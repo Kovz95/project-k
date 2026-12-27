@@ -68,7 +68,7 @@
     {"what": "Your rankings against the models, and the models' record", "is": "tool", "tools": ["vs_models"]},
     {"what": "Run the models again now", "is": "tool", "tools": ["run_now"]},
     {"what": "Enter or change your own order of a group", "is": "tool", "tools": ["set_my_ranking"]},
-    {"what": "Pin one name above another, or tie two, with a note", "is": "todo", "step": "A4"},
+    {"what": "Pin one name above another, or tie two, with a note", "is": "tool", "tools": ["set_rank_calls"]},
     {"what": "The models' ranks for a group (seasonal, strength, levels, analogs, residual…), run on demand", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"what": "Save a ranked group as a list", "is": "tool", "tools": ["save_list"]}
   ] },
@@ -705,7 +705,7 @@
   "GET /api/performance/seasonal-patterns": {"is": "tool", "tools": ["seasonality"]},
   "GET /api/prefs": {"is": "raw"},
   "GET /api/prefs/:key": {"is": "tool", "tools": ["book", "vs_models", "liquidity"]},
-  "POST /api/prefs/:key": {"is": "tool", "tools": ["book_snapshot", "edit_list", "restore_book", "set_my_ranking", "set_signal_read"]},
+  "POST /api/prefs/:key": {"is": "tool", "tools": ["book_snapshot", "edit_list", "restore_book", "set_my_ranking", "set_rank_calls", "set_signal_read"]},
   "POST /api/prefs/:key/delete": {"is": "none", "why": "no page setting is deleted through the connector"},
   "GET /api/prewarm-status": {"is": "raw"},
   "GET /api/price-extension": {"is": "raw"},

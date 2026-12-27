@@ -165,9 +165,16 @@ Under way (2026-12-26), in the session that built B6 and C, so the other one can
    the call keys and the log's append into `lib/rankCalls.ts` (no imports, so the server reads them), run against the
    old code on 4,000 random sets (32,000 checks: the same; 20 of 20 changes to it caught). It is marked destructive:
    it replaces the order. A new auto basket's ranking is left to the page, which labels it from the classification's
-   names. A Weekly Ranks tab already open keeps its own copy until reloaded, and the tool says so. Pins and ties are
-   the next item.
-10. **What no page has** (2026-12-26): no page has a working button for the macro, rates, FINRA, RS ratings or ADV
+   names. A Weekly Ranks tab already open keeps its own copy until reloaded, and the tool says so.
+10. **Pins and ties on Weekly Ranks** (2026-12-26): `set_rank_calls` makes and removes the page's calls on a ranking
+   (a pin, a tie, a removal, a call's note) as its rows and note editor do, the ranking opened as `set_my_ranking`
+   opens it; the order stays, as a call moves no row. The handlers' pieces moved as they stood into
+   `lib/rankingsModel.ts` (`pinIsNew`, `pinsWith`, `tieIsNew`, `tiesWith`, `callAdded`, `tiesOf`, `metaWithNote`; the
+   page applies each to its own state), with `noteLastAdd` and `sameTie` into `lib/rankCalls.ts`, run against the old
+   handlers on 4,000 random runs of six presses (55,865 checks: the same; 17 of 17 changes caught). A removal of a pin
+   that isn't there is answered "not there" and logs nothing (the page only offers it on a pin that stands). Marked
+   destructive: a removal drops a call the person made.
+11. **What no page has** (2026-12-26): no page has a working button for the macro, rates, FINRA, RS ratings or ADV
    refresh (the Macro page's "Refresh All Data" is off, the others have none). Each is a scheduled job, the rates
    build a heavy one, so `run_now` doesn't take them: the connector starts no job a person can't start on a page.
    Nor does the Alerts page pause every alert a filter matches: it pauses one at a time, and `pause_alerts` already
@@ -712,7 +719,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 248: 195 covered, 18 partly, 17 to build, 6 off, 12 need none |
+| Things a person does on viz's pages | 248: 196 covered, 18 partly, 16 to build, 6 off, 12 need none |
 | Things a person does in the alert section | 49: 37 covered, 0 partly, 2 to build, 9 off, 1 need none |
 | Server routes | 272: 191 covered, 0 partly, 15 to build, 46 off, 20 need none |
 | Alert section actions | 133: 78 covered, 0 partly, 6 to build, 47 off, 2 need none |
@@ -778,7 +785,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Weekly Ranks** `/weekly-ranks` | Your rankings against the models, and the models' record | ✅ `vs_models` |
 |  | Run the models again now | ✅ `run_now` |
 |  | Enter or change your own order of a group | ✅ `set_my_ranking` |
-|  | Pin one name above another, or tie two, with a note | ☐ A4 |
+|  | Pin one name above another, or tie two, with a note | ✅ `set_rank_calls` |
 |  | The models' ranks for a group (seasonal, strength, levels, analogs, residual…), run on demand | ✅ `run_page`, `page_runs` |
 |  | Save a ranked group as a list | ✅ `save_list` |
 | **Daily Ranks** `/daily-ranks` | A list's newest ranks, with each name's own reading | ✅ `daily_ranks` |

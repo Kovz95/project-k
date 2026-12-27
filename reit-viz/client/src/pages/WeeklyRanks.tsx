@@ -36,6 +36,7 @@ import { hydrateRankings, getRankingsBlob, setRankingsBlob, useRankingsBlob, use
 import {
   basketKey, basketIdOfKey, isBookKey, BOOK_KEY_LABEL, emptyRanking, uniqueName, rankingHasContent, type Ranking,
   workingOf, reconciledOrder, callsOutside, goneCallKeys, pinsWithout, tiesWithout, metaWithout, removalEvents, orderWithFirst, mirroredRanking,
+  pinIsNew, pinsWith, tieIsNew, tiesWith, callAdded, tiesOf, metaWithNote,
 } from "@/lib/rankingsModel";
 import { mergeChartPoints, pointOnOrBefore, daysBefore, rankSeries } from "@/lib/rankTrends";
 import { RankSourcePicker } from "@/pages/weeklyRanks/RankSourcePicker";
@@ -729,21 +730,21 @@ export default function WeeklyRanks() {
 
   /** Make a call: stamp it with now and log it. Returns false when it already stood. */
   const addTie = (a: string, b: string, src: CallSrc = "row"): boolean => {
-    if (a === b || ties.some(([x, y]) => pairKey(x, y) === pairKey(a, b))) return false;
+    if (!tieIsNew(ties, a, b)) return false;
     const at = nowIso();
-    setTies((t) => (t.some(([x, y]) => pairKey(x, y) === pairKey(a, b)) ? t : [...t, [a, b]]));
+    setTies((t) => tiesWith(t, a, b));
     setTieMeta((m) => ({ ...m, [tieKey(a, b)]: { at } }));
-    setCallLog((l) => appendLog(l, { at, kind: "tie", a, b, op: "add", src }));
+    setCallLog((l) => appendLog(l, callAdded("tie", a, b, src, at)));
     return true;
   };
-  const delTie = (a: string, b: string) => dropCalls([], ties.filter(([x, y]) => pairKey(x, y) === pairKey(a, b)), "row");
+  const delTie = (a: string, b: string) => dropCalls([], tiesOf(ties, a, b), "row");
 
   const addPin = (winner: string, loser: string, src: CallSrc = "row"): boolean => {
-    if (winner === loser || pins.some(([a, b]) => a === winner && b === loser)) return false;
+    if (!pinIsNew(pins, winner, loser)) return false;
     const at = nowIso();
-    setPins((p) => (p.some(([a, b]) => a === winner && b === loser) ? p : [...p, [winner, loser]]));
+    setPins((p) => pinsWith(p, winner, loser));
     setPinMeta((m) => ({ ...m, [pinKey(winner, loser)]: { at } }));
-    setCallLog((l) => appendLog(l, { at, kind: "pin", a: winner, b: loser, op: "add", src }));
+    setCallLog((l) => appendLog(l, callAdded("pin", winner, loser, src, at)));
     return true;
   };
   const delPin = (winner: string, loser: string) => dropCalls([[winner, loser]], [], "row");
@@ -752,10 +753,7 @@ export default function WeeklyRanks() {
   const setCallNote = (kind: "pin" | "tie", a: string, b: string, note: string) => {
     const k = kind === "pin" ? pinKey(a, b) : tieKey(a, b);
     const txt = note.trim();
-    const upd = (m: Record<string, CallMeta>) => {
-      const cur = m[k] ?? { at: "" }; // a legacy call has no stamp; the note alone is fine
-      return { ...m, [k]: { ...cur, note: txt || undefined } };
-    };
+    const upd = (m: Record<string, CallMeta>) => metaWithNote(m, k, txt);
     if (kind === "pin") setPinMeta(upd); else setTieMeta(upd);
     setCallLog((l) => noteLastAdd(l, kind, a, b, txt));
   };
