@@ -103,6 +103,8 @@ What a person would otherwise click together, left saved for them to open.
 **A2. Saves that were left on their pages** (`mcp-tools-sweep-plan.md` §5): a Stock Screener preset, a Scanner
 preset (its list and filters), a multi-timeframe setup. Each needs the page's builder as a pure module first, the
 same move as A1.
+Under way (2026-12-27), in the session that built B6, C and A4, so the other one can leave it: A2, and what is left
+of A1 above, one pull request a page, after A4's judge builder.
 
 **A3. A nightly screen from any Research page.** `save_nightly_scan` saves the Scanner's kind only. Each Research
 page's "Alert me" builds a spec inside its component; as phase B moves those builders out, the same tool saves
@@ -117,6 +119,7 @@ Ranks; Pair Rank's judges and snapshots; In-App Channels' routing; "lists that l
 buttons (macro, rates, FINRA, RS ratings, ADV) as more of `run_now`. Each wraps a route or action that is already
 there. A delete or an overwrite still takes a yes each time.
 Under way (2026-12-26), in the session that built B6 and C, so the other one can leave it: one pull request a page.
+Items 1 to 12 are live (2026-12-27, #286 to #299); the judge builder is next, in the same session.
 1. **A chart's notes** (2026-12-26): `edit_chart_note` lists a chart's notes and changes or removes one, as Charts' own
    edit and delete do (the update sends the text, day and colour whole). A note on another chart is refused; it is
    marked destructive, and deletes only when the person asked for that note to go.
