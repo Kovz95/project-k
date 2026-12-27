@@ -8,7 +8,7 @@
 // wait after a signal, each the page's own unless given.
 import { z } from "zod";
 import { MA_CROSS_DEFAULTS, MA_CROSS_EVAL_DEFAULTS, MA_CROSS_PRESETS } from "@/lib/maCrossDefaults";
-import { maConfigEval, maMetricOf, maSharedState } from "./maCrossSettings";
+import { MA_SUBJECTS, maConfigEval, maMetricOf, maSharedState } from "./maCrossSettings";
 import { DUAL_MA_FREQUENCY } from "@/lib/dualMaDefaults";
 import { MA_SLOPE_DEFAULTS } from "@/lib/maSlopeDefaults";
 import { BAR_UNIT, GAP_DEFAULT_SETTINGS, GAP_DEFAULT_VIEW, GAP_HORIZONS, GAP_RANGE_KEYS, parseGapEdges } from "@/lib/gapAnalysisDefaults";
@@ -23,6 +23,7 @@ import { MOMENTUM_DEFAULTS, MOM_SCREEN_DEFAULTS, momFreqKey } from "@/lib/moment
 import { COMBO_DEFAULTS, COMBO_SCREEN_DEFAULTS } from "@/lib/comboDefaults";
 import { ATTR_FIELDS, ATTR_PRESETS, ATTR_SCREEN_DEFAULTS, ATTR_STATES, ATTR_STATE_LABELS, ATTR_STUDY_DEFAULTS, type AttrClause, type AttrCondition } from "@/lib/attributionScreenDefaults";
 import { tryKit, type Kit } from "./siteTools";
+import { SUBJECT_IN, readSubject, subjectAsked, subjectCount, subjectMetas, subjectNote, subjectRefusal, subjectTakers, type SubjectArgs, type SubjectsTaken } from "./researchSubject";
 import { SCREENS, slopeHorizonBars, slopeScanSettings, type ScreenAsk, type ScreenPage } from "./researchScreen";
 
 type Row = Record<string, any>;
@@ -49,6 +50,9 @@ export interface EvaluatePage {
   defaults: { frequency: string; datePreset: string; side: "long" | "short"; targetPct: number; minHold: number };
   /** The page's own state for the run, from what was asked. */
   settings(c: EvaluateAsk, s: Row): Row;
+  /** Pairs, or the names as one basket, where the page's Evaluate takes them (./researchSubject): each with what it
+   *  doesn't go with. The run gets a pair as its row (pairA, pairB) and a basket as `combinedBasket`. */
+  subjects?: SubjectsTaken<EvaluateAsk>;
   /** Settings of the page's Screen its Evaluate doesn't read, each with why: refused when given, and not listed. */
   screenOnly?: Record<string, string>;
   /** The page's Evaluate is a backtest, trade by trade: it has no side, target or wait of its own, and the answer is
@@ -199,8 +203,9 @@ export const EVALUATE: EvaluatePage[] = [
         evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold, inputMetric: maMetricOf(s),
       };
     },
+    subjects: MA_SUBJECTS,
     screenOnly: { cross: "an Evaluate reads every crossing; fresh or standing is the Screen's question" },
-    notOffered: "returns relative to peers, hourly bars, pairs, a combined basket, another price series (the open, a high) as the input and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
+    notOffered: "returns relative to peers, hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs, another price series (the open, a high) as the input and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
   },
   {
     key: "dualma", kind: "research-dual-ma-evaluate",
@@ -528,6 +533,7 @@ export function researchEvaluateTool(k: Kit): void {
   const { tool, READ_ONLY } = k;
   const { tryRun } = tryKit(k);
   const byKey = new Map(EVALUATE.map((p) => [p.key, p]));
+  const TAKERS = subjectTakers(EVALUATE);
 
   /** A page whose Evaluate is its Run's table: the run its Screen builds its library with, asked for whole, and each
    *  name's setups in the page's opening order (the hit rate at the horizon, highest first). */
@@ -576,20 +582,19 @@ export function researchEvaluateTool(k: Kit): void {
       "Up to 20 names a call (`tickers` or a saved `list`). If it answers `running`, call again with the same arguments.",
     ].join(" "),
     inputSchema: {
-      page: z.enum(EVALUATE_KEYS), tickers: z.array(z.string()).max(200).optional(), list: z.string().max(120).optional(),
+      page: z.enum(EVALUATE_KEYS), tickers: z.array(z.string()).max(300).optional(), list: z.string().max(120).optional(), ...SUBJECT_IN,
       frequency: z.enum(ASK_FREQUENCIES).optional(), period: z.enum(ALL_PERIODS).optional(),
       settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string()).max(24)])).optional(),
       side: z.enum(SIDES).optional(), target_return_pct: z.number().min(0.1).max(200).optional(), min_hold_bars: z.number().int().min(0).max(252).optional(),
       signals: z.number().int().min(0).max(500).default(20), fresh: z.boolean().default(false),
     },
     annotations: { ...READ_ONLY, title: "Research: evaluate" },
-  }, (async (a: {
-    page: string; tickers?: string[]; list?: string; frequency?: string; period?: string; settings?: Record<string, string | number | boolean | string[]>;
+  }, (async (a: SubjectArgs & {
+    page: string; frequency?: string; period?: string; settings?: Record<string, string | number | boolean | string[]>;
     side?: "long" | "short"; target_return_pct?: number; min_hold_bars?: number; signals: number; fresh: boolean;
   }, ctx: Ctx) => {
     const p = byKey.get(a.page);
     if (!p) throw new Error(`no Evaluate run for "${a.page}": one of ${EVALUATE_KEYS.join(", ")}`);
-    if (!!a.list === !!a.tickers?.length) throw new Error("give tickers or a saved list, one of the two");
     // The configuration is the page's Screen's: its settings, its refusals, its name.
     const sc = configOf(p);
     // A setting that is the Screen's alone, and what a backtest has none of: said before anything runs.
@@ -622,14 +627,18 @@ export function researchEvaluateTool(k: Kit): void {
     if (a.frequency && !offered.includes(a.frequency)) throw new Error(`${a.page} has no ${a.frequency} frequency: the page offers ${offered.join(" and ")}`);
     const D = p.defaults;
     const c: EvaluateAsk = { frequency: a.frequency ?? D.frequency, period: a.period ?? D.datePreset, side: sided ? sc.asked(s).signal_side : a.side ?? D.side, targetPct: a.target_return_pct ?? D.targetPct, minHold: hold ? s.min_hold_bars : a.min_hold_bars ?? D.minHold };
-    const names = k.tickersOf(a.list ? (await k.basket(k.api, a.list)).tickers : a.tickers!, 20, ctx);
+    // Names each on their own, pairs, or the names as one basket (./researchSubject).
+    const { subject, names } = await readSubject(k, a, a.page, p.subjects, TAKERS, 20, ctx);
+    const noSubject = subjectRefusal(p.subjects, subject, c, s);
+    if (noSubject) throw new Error(`${a.page}: ${noSubject}`);
     // What the configuration needs of the site, and what the bars asked for rule out: the Screen's own.
     const screenAsk = { frequency: c.frequency, period: c.period, firingFilter: "recent" as const, firingBars: 0 };
     if (sc.prepare) Object.assign(s, await sc.prepare(s, k));
-    const noAsk = sc.refuseAsk?.(s, screenAsk, names.length);
+    const noAsk = sc.refuseAsk?.(s, screenAsk, subjectCount(subject, names));
     if (noAsk) throw new Error(`${a.page}: ${noAsk}`);
-    const book = new Map((await k.workbook(k.api)).map((n) => [k.upper(n.ticker), n]));
-    const metas = names.map((t) => ({ ticker: t, name: book.get(t)?.name ?? t }));
+    const book = subject.kind === "names" ? new Map((await k.workbook(k.api)).map((n) => [k.upper(n.ticker), n])) : new Map<string, { ticker: string; name?: string }>();
+    // A pair by its label with its legs, a basket as one row: the page's own run list for them.
+    const metas = subjectMetas(subject) ?? names.map((t) => ({ ticker: t, name: book.get(t)?.name ?? t }));
     if (p.table) return tableOf(p, sc, a, c, s, names, metas, screenAsk, ctx);
     if (p.detail) {
       // A view of the page's own on each name: the run's rows, each shaped by the page's entry.
@@ -647,11 +656,12 @@ export function researchEvaluateTool(k: Kit): void {
         caution: d.caution,
       };
     }
-    const t = await tryRun(p.kind, p.study ? { list: metas, ...p.settings(c, s) } : p.trades ? { list: metas, settings: p.settings(c, s) } : { list: metas, datePreset: c.period, settings: p.settings(c, s) }, a.fresh, ctx);
+    const t = await tryRun(p.kind, p.study ? { list: metas, ...p.settings(c, s) } : p.trades ? { list: metas, settings: p.settings(c, s) }
+      : { list: metas, datePreset: c.period, settings: p.settings(c, s), ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}) }, a.fresh, ctx);
     const config = Object.fromEntries(Object.entries(sc.asked(s)).filter(([key]) => !(key in (p.screenOnly ?? {}))));
     const asked = own ? { page: p.key, names: names.length, frequency: c.frequency, ...config }
-      : { page: p.key, names: names.length, frequency: c.frequency, period: c.period, side: c.side, target_return_pct: c.targetPct, min_hold_bars: c.minHold, ...config };
-    const configuration = sc.label(s, screenAsk, names.length);
+      : { page: p.key, ...subjectAsked(subject, names), frequency: c.frequency, period: c.period, side: c.side, target_return_pct: c.targetPct, min_hold_bars: c.minHold, ...config };
+    const configuration = sc.label(s, screenAsk, subjectCount(subject, names));
     if (t.status === "running") return { asked, configuration, running: true, seconds_so_far: Math.round(t.ms / 1000), note: "still running, and it carries on: call research_evaluate again with the same arguments to read it (or start_job, which waits)" };
     const rows = ((t.data as { rows?: Row[] })?.rows ?? []);
     const done = rows.filter((r) => !r.none);
@@ -706,7 +716,7 @@ export function researchEvaluateTool(k: Kit): void {
       caution: "One configuration's past on each name: a handful of trades proves little, and a configuration picked for its record flatters itself. The last trade may still be open: it is closed at the newest bar.",
     };
     return {
-      asked, configuration, data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.note ? { note: t.note } : {}),
+      asked, configuration, ...subjectNote(subject), data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.note ? { note: t.note } : {}),
       rows: done.map((r) => {
         const record = (r.record as Row[]) ?? [];
         return {

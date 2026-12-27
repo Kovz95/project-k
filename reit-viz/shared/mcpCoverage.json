@@ -229,7 +229,7 @@
   { "group": "Research", "page": "MA Cross", "at": ["/ma-crossover"], "does": [
     {"research": "macross"},
     {"nightly": "ma-cross-signal"},
-    {"what": "Its other signals optimized, screened, saved as a nightly screen and evaluated: three averages, a stack, a two-leg combo, an average's slope and curvature, an indicator against its average", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen", "research_evaluate"]}, {"what": "A metric as the input series, and the bars projected onto daily ones (W/D, M/D), on all four", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen", "research_evaluate"]}, {"what": "Pairs, and the names as one basket", "is": "todo", "step": "B5"}
+    {"what": "Its other signals optimized, screened, saved as a nightly screen and evaluated: three averages, a stack, a two-leg combo, an average's slope and curvature, an indicator against its average", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen", "research_evaluate"]}, {"what": "A metric as the input series, and the bars projected onto daily ones (W/D, M/D), on all four", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen", "research_evaluate"]}, {"what": "Pairs (each the price of one name over another, the page's Pair Combo) and the names as one basket (its Basket on combined), on all four", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen", "research_evaluate"]}
   ] },
   { "group": "Research", "page": "Dual MA", "at": ["/dual-ma-optimizer"], "does": [
     {"research": "dualma"},

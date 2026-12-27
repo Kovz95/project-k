@@ -46,6 +46,24 @@ export const MA_FREQUENCIES = ["daily", "weekly", "monthly", "weekly_on_daily", 
 /** The series the signals are read on, as the page's Input Series holds it: the price, or a workbook metric
  *  (lib/signalSeries inputMetricOf: a price's name is no metric). What followed is read on the price either way. */
 export const maMetricOf = (s: Row): string | null => (isPriceMetric(s.metric) ? null : String(s.metric).trim());
+/** MA Cross on pairs, and on the names as one basket (pages/MACrossoverOptimizer.tsx buildRunList: its Pair Combo
+ *  mode, and its Basket mode on "combined"): what each doesn't go with. A pair runs on daily bars alone (the page
+ *  offers no other frequency in its pair modes), both run on the price (the page's runOnPriceMode: a metric is
+ *  ignored there, so here it is refused), and neither has a peer group (the relative basis reads a name's class). */
+const maSubjectRefuse = (kind: "pairs" | "basket") => (c: { frequency: string }, s: Row): string | undefined => {
+  const what = kind === "pairs" ? "pairs run" : "a basket runs";
+  if (kind === "pairs" && c.frequency !== "daily") return `pairs run on daily bars: the page offers no other frequency for them (asked for ${c.frequency})`;
+  if (maMetricOf(s)) return `${what} on the price: no metric with ${kind === "pairs" ? "them" : "it"} (the page ignores one there)`;
+  if (s.basis === "relative") return `${what} on its own returns: basis relative reads a name's workbook peers, and ${kind === "pairs" ? "a pair" : "a basket"} has none`;
+  return undefined;
+};
+export const MA_SUBJECTS = {
+  pairs: { limits: "daily bars only, on the price (no metric) and its own returns (no relative basis)", refuse: maSubjectRefuse("pairs") },
+  basket: { limits: "any of the page's bars, on the price (no metric) and its own returns (no relative basis)", refuse: maSubjectRefuse("basket") },
+};
+/** The page's mode for what a run is asked about: its Pair Combo list, or its Basket (each name, or combined). */
+export const maModeOf = (kind: "names" | "pairs" | "basket"): string => (kind === "pairs" ? "pairCombo" : "basket");
+
 export const maInputOf = (s: Row) => { const metric = maMetricOf(s); return metric ? { kind: "workbook", metric } : defaultInputSelection; };
 
 /** The settings every MA Cross tool takes beside its own: the input series, what the slope and indicator signals

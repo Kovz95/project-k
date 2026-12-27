@@ -287,9 +287,14 @@ Under way (2026-12-27): MA Cross's Optimize, Screen, saved screen and Evaluate t
 (three averages, a stack, a two-leg combo, an average's slope and curvature, an indicator against its average),
 each with the settings it reads (`server/mcp/maCrossSettings.ts`, one module for the four tools), on a workbook
 metric as the input series (`metric`) and on the projected bars (`frequency: weekly_on_daily` or
-`monthly_on_daily`, which a page's entry lists once its runs take them). Next: pairs and the names as one basket
-on MA Cross, then the metric and the projected bars on the other optimizer pages (twelve pages have the
-projected bars).
+`monthly_on_daily`, which a page's entry lists once its runs take them), and on pairs and on the names as one
+basket. Those two are arguments of the four tools themselves (`pairs: ["A/B", …]` in place of names, or
+`as_basket: true` with them), read once in `server/mcp/researchSubject.ts`; a page takes them where its entry
+says so (`subjects`), with what each runs on there, and a page that doesn't says which does. On MA Cross a pair
+is the page's Pair Combo row (daily bars, the price, its own returns) and a basket its Basket on "combined" (the
+site's own index of the names, equal weights at its start). A saved screen reopens the page in that mode. Next:
+the metric and the projected bars on the other optimizer pages (eleven more have the projected bars), then pairs
+and a basket on them.
 
 **B6. The pages outside Research that compute in the browser**: Weekly Ranks, Pair Rank, Rank Matrix,
 Correlation, PCA, Similar Setups, Analogs, Sigma move, Price Action, the walls. Each needs its own run in a worker
@@ -754,7 +759,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 251: 200 covered, 18 partly, 14 to build, 6 off, 13 need none |
+| Things a person does on viz's pages | 251: 201 covered, 18 partly, 13 to build, 6 off, 13 need none |
 | Things a person does in the alert section | 49: 37 covered, 0 partly, 2 to build, 9 off, 1 need none |
 | Server routes | 272: 194 covered, 0 partly, 12 to build, 46 off, 20 need none |
 | Alert section actions | 133: 78 covered, 0 partly, 6 to build, 47 off, 2 need none |
@@ -967,7 +972,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Its nightly screen (`ma-cross-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 |  | Its other signals optimized, screened, saved as a nightly screen and evaluated: three averages, a stack, a two-leg combo, an average's slope and curvature, an indicator against its average | ✅ `research_optimize`, `research_screen`, `save_research_screen`, `research_evaluate` |
 |  | A metric as the input series, and the bars projected onto daily ones (W/D, M/D), on all four | ✅ `research_optimize`, `research_screen`, `save_research_screen`, `research_evaluate` |
-|  | Pairs, and the names as one basket | ☐ B5 |
+|  | Pairs (each the price of one name over another, the page's Pair Combo) and the names as one basket (its Basket on combined), on all four | ✅ `research_optimize`, `research_screen`, `save_research_screen`, `research_evaluate` |
 | **Dual MA** `/dual-ma-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ✅ `research_evaluate` |
 |  | Its nightly screen (`dual-ma-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |

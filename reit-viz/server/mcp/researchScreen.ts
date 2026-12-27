@@ -15,7 +15,7 @@
 // The run is a try (server/alerts/tryRun.ts): nothing is saved, recorded or posted.
 import { z } from "zod";
 import { MA_CROSS_DEFAULTS, MA_CROSS_PRESETS, MA_CROSS_SCREEN_DEFAULTS, maCrossScreenName, maCrossScreenSpec, maCrossTimeframe } from "@/lib/maCrossDefaults";
-import { MA_CONFIG_DOC, MA_CONFIG_READ_BY, MA_CONFIG_SHAPE, MA_FREQUENCIES, maConfigAsked, maConfigLabel, maConfigScope, maHasFresh, maInputOf, maMetricOf, maLegsRefuse, maParamsAsked, maSharedState, maStray } from "./maCrossSettings";
+import { MA_CONFIG_DOC, MA_CONFIG_READ_BY, MA_CONFIG_SHAPE, MA_FREQUENCIES, MA_SUBJECTS, maModeOf, maConfigAsked, maConfigLabel, maConfigScope, maHasFresh, maInputOf, maMetricOf, maLegsRefuse, maParamsAsked, maSharedState, maStray } from "./maCrossSettings";
 import { SCAN_DATE_PRESETS, typedNamesScope } from "@/lib/scanScopeDefaults";
 import { GAP_FILL_DEFAULTS, gapFillScreenLabel, gapFillScreenSpec } from "@/lib/gapFillDefaults";
 import { SCANNER_DEFAULTS, SCANNER_PAIR_ALERT, scannerScreenLabel, scannerScreenSpec } from "@/lib/scannerDefaults";
@@ -65,6 +65,7 @@ import {
 } from "@/lib/attributionScreenDefaults";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
+import { SUBJECT_IN, readSubject, subjectAsked, subjectCount, subjectMetas, subjectNote, subjectRefusal, subjectTakers, type Subject, type SubjectArgs, type SubjectsTaken } from "./researchSubject";
 
 type Row = Record<string, any>;
 type Meta = { ticker: string; name: string } & Record<string, unknown>;
@@ -142,8 +143,12 @@ export interface ScreenPage {
   /** What the configuration needs of the site before its spec can be built (a catalog's entry), read once a call
    *  and joined to the settings: a refusal where the site doesn't have it. */
   prepare?(s: Row, k: Kit): Promise<Row>;
-  /** What the page's "Alert me" saves for this screen: the nightly kind's spec. */
-  spec(c: ScreenAsk, s: Row, tickers: Meta[]): Row;
+  /** Pairs, or the names as one basket, where the page's screen takes them (./researchSubject): each with what it
+   *  doesn't go with. */
+  subjects?: SubjectsTaken<ScreenAsk>;
+  /** What the page's "Alert me" saves for this screen: the nightly kind's spec. `tickers` is the page's run list:
+   *  for pairs each pair's row, for a basket its one row. */
+  spec(c: ScreenAsk, s: Row, tickers: Meta[], subject?: Subject): Row;
   /** The configuration as the answer repeats it. */
   asked(s: Row): Row;
   /** What the page does that a screen here doesn't. */
@@ -1183,12 +1188,13 @@ export const SCREENS: ScreenPage[] = [
     // pages/MACrossoverOptimizer.tsx "Alert me" getSpec (lib/maCrossDefaults maCrossScreenSpec): the optimizer's run
     // as the page holds it, here its defaults with what was asked, and the configuration to read out of it. The
     // nightly kind runs the sweep again for each name and looks the configuration up by its name.
-    spec: (c, s, tickers) => {
+    subjects: MA_SUBJECTS,
+    spec: (c, s, tickers, subject = { kind: "names" }) => {
       const D = MA_CROSS_DEFAULTS;
       return maCrossScreenSpec({
-        list: tickers, combinedBasket: null, range: { datePreset: c.period, rollingEnd: false },
+        list: tickers, combinedBasket: subject.kind === "basket" ? subject.def : null, range: { datePreset: c.period, rollingEnd: false },
         state: {
-          mode: "basket", pairTickerA: "", pairTickerB: "", dateRange: createDateRangeFromPreset(c.period), inputSelection: maInputOf(s),
+          mode: maModeOf(subject.kind), pairTickerA: "", pairTickerB: "", dateRange: createDateRangeFromPreset(c.period), inputSelection: maInputOf(s),
           timeframeMode: maCrossTimeframe(c.frequency), frequency: c.frequency, returnBasis: D.returnBasis, peerLevel: D.peerLevel,
           signalType: s.signal, ...maSharedState(s), maType: D.maType,
           returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: D.targetReturn, minHold: s.min_hold_bars,
@@ -1210,7 +1216,7 @@ export const SCREENS: ScreenPage[] = [
       // lib/maCrossDefaults maSignalDetailText words every signal's figures as prices, as the page's table does.
       s.signal === "indicator_cross" && s.indicator !== "price" ? "a row's detail gives the indicator and its average with a $, as the page's table writes them: they are the indicator's values, not prices" : null,
     ].filter(Boolean).join("; ") || undefined,
-    notOffered: "hourly bars, pairs, a combined basket and another price series (the open, a high) as the input: the page itself runs those",
+    notOffered: "hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs and another price series (the open, a high) as the input: the page itself runs those",
   },
   {
     key: "gapfill", kind: "gap-fill",
@@ -1546,15 +1552,19 @@ export const screenEveryRun = (p: ScreenPage) => ({
  *  conditions) a list of small objects. Each page's own schema then reads them strictly. */
 const SETTING_OBJECT = z.record(z.string(), z.union([z.string(), z.number(), z.boolean()]));
 const SETTINGS_IN = z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string()).max(24), z.array(SETTING_OBJECT).max(12)])).optional();
-interface ScreenArgs {
-  page: string; tickers?: string[]; list?: string; frequency?: string; period?: string; settings?: Record<string, string | number | boolean | string[] | Record<string, string | number | boolean>[]>;
+interface ScreenArgs extends SubjectArgs {
+  page: string; frequency?: string; period?: string; settings?: Record<string, string | number | boolean | string[] | Record<string, string | number | boolean>[]>;
   fired?: "recent" | "latest_bar"; within_bars?: number;
 }
 
 /** The names and the bars a saved screen reopens its page on, in the keys the page's restore reads: a list picked
- *  on the page, run name by name, on the price itself. */
-export const scopePreset = (p: ScreenPage, names: string[], frequency: string): Row => ({
-  mode: "basket", basketTickers: names, [p.scope?.basketModeKey ?? "basketMode"]: "stocks", frequency,
+ *  on the page, run name by name, on the price itself. On the names as one basket, the same list on the page's
+ *  "combined"; on pairs, the page's Pair Combo mode with the pairs as its picker's own (lib/usePairComboPicker
+ *  hydrate: explicit pairs stand before the legs' combinations, and the legs kept in the browser are left alone). */
+export const scopePreset = (p: ScreenPage, names: string[], frequency: string, subject: Subject = { kind: "names" }): Row => ({
+  ...(subject.kind === "pairs" ? { mode: "pairCombo", pairCombo: { pairs: subject.pairs.map((x) => ({ a: x.a, b: x.b })) } }
+    : { mode: "basket", basketTickers: names, [p.scope?.basketModeKey ?? "basketMode"]: subject.kind === "basket" ? "combined" : "stocks" }),
+  frequency,
   ...(p.scope?.input === false ? {} : { inputSelection: defaultInputSelection }),
 });
 
@@ -1563,13 +1573,13 @@ function screenKit(k: Kit) {
   const { upper, workbook } = k;
   const { tryRun } = tryKit(k);
   const byKey = new Map(SCREENS.map((p) => [p.key, p]));
+  const TAKERS = subjectTakers(SCREENS);
 
   /** What a call asks for, read once for the screen and for the save: the page, its settings, the bars and the
    *  window, and the names as the page's run list. */
   const readAsk = async (a: ScreenArgs, ctx: Ctx) => {
     const p = byKey.get(a.page);
     if (!p) throw new Error(`no Screen run for "${a.page}": one of ${SCREEN_KEYS.join(", ")}`);
-    if (!!a.list === !!a.tickers?.length) throw new Error("give tickers or a saved list, one of the two");
     const parsed = p.settings.safeParse(a.settings ?? {});
     if (!parsed.success) {
       const why = parsed.error.issues.map((i) => (i.code === "unrecognized_keys" ? `no setting ${(i as { keys: string[] }).keys.map((x) => `"${x}"`).join(", ")}` : `${i.path.join(".") || "settings"}: ${i.message}`)).join("; ");
@@ -1595,22 +1605,26 @@ function screenKit(k: Kit) {
       frequency: a.frequency ?? p.defaults.frequency, period: a.period ?? p.defaults.datePreset,
       firingFilter: a.fired === "latest_bar" ? "today" : "recent", firingBars: a.within_bars ?? p.defaults.firingBars,
     };
-    const names = k.tickersOf(a.list ? (await k.basket(k.api, a.list)).tickers : a.tickers!, 300, ctx);
-    const noAsk = p.refuseAsk?.(s, c, names.length);
+    // Names each on their own, pairs, or the names as one basket (./researchSubject).
+    const { subject, names } = await readSubject(k, a, a.page, p.subjects, TAKERS, 300, ctx);
+    const noSubject = subjectRefusal(p.subjects, subject, c, s);
+    if (noSubject) throw new Error(`${a.page}: ${noSubject}`);
+    const noAsk = p.refuseAsk?.(s, c, subjectCount(subject, names));
     if (noAsk) throw new Error(`${a.page}: ${noAsk}`);
-    const book = new Map((await workbook(k.api)).map((n) => [upper(n.ticker), n]));
-    // The page's run list: a workbook name with its classification where the run reads it, any other by its symbol.
-    const metas: Meta[] = names.map((t) => (p.classified ? (book.get(t) as Meta | undefined) ?? { ticker: t, name: t } : { ticker: t, name: book.get(t)?.name ?? t }));
-    return { p, s, c, names, metas, fired: a.fired ?? "recent" };
+    const book = subject.kind === "names" ? new Map((await workbook(k.api)).map((n) => [upper(n.ticker), n])) : new Map<string, { ticker: string; name?: string }>();
+    // The page's run list: a workbook name with its classification where the run reads it, any other by its symbol;
+    // a pair by its label with its legs, a basket as one row.
+    const metas: Meta[] = subjectMetas(subject) ?? names.map((t) => (p.classified ? (book.get(t) as Meta | undefined) ?? { ticker: t, name: t } : { ticker: t, name: book.get(t)?.name ?? t }));
+    return { p, s, c, names, metas, subject, fired: a.fired ?? "recent" };
   };
   /** The answer's `asked`, its configuration and what to know of it. */
-  const headOf = (p: ScreenPage, s: Row, c: ScreenAsk, names: string[], fired: "recent" | "latest_bar") => {
+  const headOf = (p: ScreenPage, s: Row, c: ScreenAsk, names: string[], fired: "recent" | "latest_bar", subject: Subject = { kind: "names" }) => {
     const asked = {
-      page: p.key, names: names.length, frequency: c.frequency, ...(p.noPeriod ? {} : { period: c.period }), ...p.asked(s),
+      page: p.key, ...subjectAsked(subject, names), frequency: c.frequency, ...(p.noPeriod ? {} : { period: c.period }), ...p.asked(s),
       ...(p.noFired ? {} : { fired, ...(fired === "recent" ? { within_bars: c.firingBars } : {}) }),
     };
     const caution = p.caution?.(s);
-    return { asked, configuration: p.label(s, c, names.length), ...(caution ? { caution } : {}) };
+    return { asked, configuration: p.label(s, c, subjectCount(subject, names)), ...subjectNote(subject), ...(caution ? { caution } : {}) };
   };
 
   /** A page that reads a library: the run that builds it first, joined to the settings. Answers the run while it is
@@ -1639,7 +1653,7 @@ export function researchScreenTool(k: Kit): void {
       "Up to 300 names a call (`tickers`, or a saved `list`). If it answers `running`, call again with the same arguments.",
     ].join(" "),
     inputSchema: {
-      page: z.enum(SCREEN_KEYS), tickers: z.array(z.string()).max(3000).optional(), list: z.string().max(120).optional(),
+      page: z.enum(SCREEN_KEYS), tickers: z.array(z.string()).max(3000).optional(), list: z.string().max(120).optional(), ...SUBJECT_IN,
       frequency: z.enum(ASK_FREQUENCIES).optional(), period: z.string().min(2).max(8).optional(),
       settings: SETTINGS_IN,
       fired: z.enum(["recent", "latest_bar"]).optional(), within_bars: z.number().int().min(0).max(252).optional(),
@@ -1647,11 +1661,11 @@ export function researchScreenTool(k: Kit): void {
     },
     annotations: { ...READ_ONLY, title: "Research: screen" },
   }, (async (a: ScreenArgs & { fresh: boolean; side?: "long" | "short"; limit: number }, ctx: Ctx) => {
-    const { p, s, c, names, metas, fired } = await readAsk(a, ctx);
+    const { p, s, c, names, metas, subject, fired } = await readAsk(a, ctx);
     const building = await library(p, c, s, metas, a.fresh, ctx);
-    if (building) return { ...headOf(p, s, c, names, fired), running: true, seconds_so_far: Math.round(building.ms / 1000), note: "the page's library is still being built, and it carries on: call research_screen again with the same arguments to read it (or start_job, which waits)" };
-    const t = await tryRun(p.kind, p.spec(c, s, metas), a.fresh, ctx);
-    const head = headOf(p, s, c, names, fired);
+    if (building) return { ...headOf(p, s, c, names, fired, subject), running: true, seconds_so_far: Math.round(building.ms / 1000), note: "the page's library is still being built, and it carries on: call research_screen again with the same arguments to read it (or start_job, which waits)" };
+    const t = await tryRun(p.kind, p.spec(c, s, metas, subject), a.fresh, ctx);
+    const head = headOf(p, s, c, names, fired, subject);
     if (t.status === "running") return { ...head, running: true, seconds_so_far: Math.round(t.ms / 1000), note: "still running, and it carries on: call research_screen again with the same arguments to read it (or start_job, which waits)" };
     const all = (t.hits ?? []) as Row[];
     const kept = all.filter((h) => !a.side || h.direction === (a.side === "long" ? 1 : -1));
@@ -1683,7 +1697,7 @@ export function researchScreenSaveTool(k: Kit): void {
       "It shows on Nightly Screens, where it can be switched off (set_nightly_scan) or deleted (delete_nightly_scan); its Inbox cards reopen the page on these names and bars (the answer says where a page can't). Up to 300 names.",
     ].join(" "),
     inputSchema: {
-      page: z.enum(SCREEN_KEYS), tickers: z.array(z.string()).max(3000).optional(), list: z.string().max(120).optional(),
+      page: z.enum(SCREEN_KEYS), tickers: z.array(z.string()).max(3000).optional(), list: z.string().max(120).optional(), ...SUBJECT_IN,
       frequency: z.enum(ASK_FREQUENCIES).optional(), period: z.string().min(2).max(8).optional(),
       settings: SETTINGS_IN,
       fired: z.enum(["recent", "latest_bar"]).optional(), within_bars: z.number().int().min(0).max(252).optional(),
@@ -1691,17 +1705,17 @@ export function researchScreenSaveTool(k: Kit): void {
     },
     annotations: { ...CHANGES, title: "Research: save a screen to run nightly" },
   }, (async (a: ScreenArgs & { name?: string; every_run: boolean }, ctx: Ctx) => {
-    const { p, s, c, names, metas, fired } = await readAsk(a, ctx);
+    const { p, s, c, names, metas, subject, fired } = await readAsk(a, ctx);
     const building = await library(p, c, s, metas, false, ctx);
-    if (building) return { ...headOf(p, s, c, names, fired), saved: false, running: true, seconds_so_far: Math.round(building.ms / 1000), note: "the page's library is still being built, and nothing is saved until the screen has run: call save_research_screen again with the same arguments" };
-    const head = headOf(p, s, c, names, fired);
+    if (building) return { ...headOf(p, s, c, names, fired, subject), saved: false, running: true, seconds_so_far: Math.round(building.ms / 1000), note: "the page's library is still being built, and nothing is saved until the screen has run: call save_research_screen again with the same arguments" };
+    const head = headOf(p, s, c, names, fired, subject);
     // The page's own name for it (its "Alert me" defaultName), unless one was given.
     const name = (a.name?.trim() || (p.ownName ? head.configuration : `${p.title} · ${head.configuration}`)).slice(0, 120);
     const existing: Row[] = k.need(await k.api.get("/api/alerts"), "the nightly screens")?.alerts ?? [];
     const twin = existing.find((x) => x.screenId === p.kind && same(x.name, name));
     if (twin) return { saved: false, already_there: { id: twin.id, name: twin.name, on: !!twin.enabled }, note: "a nightly screen of this page has this name: give another `name`, or delete that one first" };
     // The page offers "Alert me" only on a screen that has run: so here. A screen that can't run is never saved.
-    const spec = p.spec(c, s, metas);
+    const spec = p.spec(c, s, metas, subject);
     const t = await tryRun(p.kind, spec, false, ctx);
     if (t.status === "running") return { ...head, saved: false, running: true, seconds_so_far: Math.round(t.ms / 1000), note: "the screen is still on its first run, and nothing is saved until it has run: call save_research_screen again with the same arguments" };
     const firing = ((t.hits ?? []) as Row[]).length;
@@ -1709,7 +1723,7 @@ export function researchScreenSaveTool(k: Kit): void {
     // the nightly run repeats, and the page's state to reopen it with.
     const made = k.need(await k.api.post("/api/alerts", {
       name, screenId: p.kind, route: p.route, presetKey: p.presetKey === null ? null : p.presetKey ?? `optimizer:${p.preset}`,
-      config: p.presetKey === null ? null : p.config ? p.config(names, c, s) : { ...scopePreset(p, names, c.frequency), ...p.reopen?.(s) }, spec, mode: a.every_run ? "every" : "new",
+      config: p.presetKey === null ? null : p.config ? p.config(names, c, s) : { ...scopePreset(p, names, c.frequency, subject), ...p.reopen?.(s) }, spec, mode: a.every_run ? "every" : "new",
     }), "saving the nightly screen")?.alert as { id: number; name: string } | undefined;
     if (!made) throw new Error("the site didn't answer with the saved screen");
     return {
@@ -1717,6 +1731,8 @@ export function researchScreenSaveTool(k: Kit): void {
       runs: a.every_run ? "every night after the close, posting every name that fires" : "every night after the close; the first run only notes who fires already, then it posts the names that newly fire",
       reopens: p.presetKey === null ? `its Inbox cards and its row on Nightly Screens open ${p.route} as the page stands: the page's own saved screens carry no state either`
         : p.reopenNote ? `its Inbox cards and its row on Nightly Screens open ${p.route} ${p.reopenNote}`
+        : subject.kind === "pairs" ? `its Inbox cards and its row on Nightly Screens open ${p.route} in its Pair Combo mode on these ${subject.pairs.length} pairs and ${c.frequency} bars; the configuration is in its name`
+        : subject.kind === "basket" ? `its Inbox cards and its row on Nightly Screens open ${p.route} on these ${names.length} names as one combined basket and ${c.frequency} bars; the configuration is in its name`
         : `its Inbox cards and its row on Nightly Screens open ${p.route} on these ${names.length} names and ${c.frequency} bars; the configuration is in its name`,
     };
   }), true);

@@ -11,7 +11,7 @@
 import { z } from "zod";
 import coverage from "@shared/mcpCoverage.json";
 import { PD_LEVELS } from "@/lib/pdDefaults";
-import { MA_FREQUENCIES, MA_SHARED_DOC, MA_SHARED_READ_BY, MA_SHARED_SHAPE, maLegOf, maMetricOf, maLegText, maLegsRefuse, maParamsAsked, maSharedAsked, maSharedState, maStray } from "./maCrossSettings";
+import { MA_FREQUENCIES, MA_SUBJECTS, maModeOf, MA_SHARED_DOC, MA_SHARED_READ_BY, MA_SHARED_SHAPE, maLegOf, maMetricOf, maLegText, maLegsRefuse, maParamsAsked, maSharedAsked, maSharedState, maStray } from "./maCrossSettings";
 import { MA_CROSS_DEFAULTS, MA_CROSS_PRESETS, MA_SIGNAL_TYPES, MA_TRIPLE_PERIODS, MA_TYPES, maCrossTimeframe } from "@/lib/maCrossDefaults";
 import { RSI_REGIME_DEFAULTS, RSI_SIGNAL_MODES, rsiRegimeResample } from "@/lib/rsiRegimeDefaults";
 import { OSCILLATORS_DEFAULTS, OSC_FAMILIES, STOCH_SIGNAL_MODES } from "@/lib/oscillatorsDefaults";
@@ -31,6 +31,7 @@ import { MA_SLOPE_DEFAULTS, MA_SLOPE_DET_DEFAULTS, MA_SLOPE_HOLDOUT_PCTS, MA_SLO
 import { FORWARD_HORIZONS } from "@/lib/forwardReturns";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
+import { SUBJECT_IN, readSubject, subjectAsked, subjectMetas, subjectNote, subjectRefusal, subjectTakers, subjectsOffered, type Subject, type SubjectArgs, type SubjectsTaken } from "./researchSubject";
 import { ATL_KIND_SETTING, SCREENS, researchScreenTool, screenEveryRun } from "./researchScreen";
 import { EVALUATE, evaluateEveryRun, evaluateSettings, researchEvaluateTool, slopeConfigRow } from "./researchEvaluate";
 
@@ -72,8 +73,11 @@ interface OptimizePage {
   doc: Record<string, string>;
   /** Whether the run reads a name's classification (the relative basis reads its peers). */
   classified: boolean;
+  /** Pairs, or the names as one basket, where the page's run takes them (./researchSubject): each with what it
+   *  doesn't go with. */
+  subjects?: SubjectsTaken<Common>;
   /** The try's spec without its names: the page's run settings, from its defaults with what was asked. */
-  spec(c: Common, s: Row): Row;
+  spec(c: Common, s: Row, subject?: Subject): Row;
   /** What was asked of the page's own settings, as the answer repeats it. */
   asked(s: Row): Row;
   /** One name's row. */
@@ -144,14 +148,15 @@ export const OPTIMIZE: OptimizePage[] = [
     frequencies: MA_FREQUENCIES,
     allSkipped: (s) => (maMetricOf(s) ? `no name asked for could be read on "${maMetricOf(s)}": a name needs the metric and a year of it (list_metrics has the names)` : "no name asked for has a year of prices"),
     // pages/MACrossoverOptimizer.tsx runOptimizer: the page's state, here its defaults (lib/maCrossDefaults) with what was asked.
-    spec: (c, s) => {
+    subjects: MA_SUBJECTS,
+    spec: (c, s, subject = { kind: "names" }) => {
       const D = MA_CROSS_DEFAULTS;
       return { settings: {
-        mode: "basket", pairTickerA: "", pairTickerB: "", timeframeMode: maCrossTimeframe(c.frequency), frequency: c.frequency,
+        mode: maModeOf(subject.kind), pairTickerA: "", pairTickerB: "", timeframeMode: maCrossTimeframe(c.frequency), frequency: c.frequency,
         returnBasis: s.basis, peerLevel: s.peers_by, scopeTypes: s.ma_types === "all" ? [...MA_TYPES] : [s.ma_types],
         signalType: s.signal, ...maSharedState(s), maType: D.maType,
         returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: c.target_return_pct! / 100, minHold: s.min_hold_bars,
-      }, ...(maMetricOf(s) ? { metric: maMetricOf(s) } : {}) };
+      }, ...(maMetricOf(s) ? { metric: maMetricOf(s) } : {}), ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}) };
     },
     // What the signal asked for reads, and an average's own parameter only where it was moved.
     asked: (s) => {
@@ -164,7 +169,7 @@ export const OPTIMIZE: OptimizePage[] = [
     row: (r, side) => ({
       best: (r.configs as Row[]).map((c) => ({ configuration: c.label, score: three(c.score), now: c.now ?? null, sides: (c.sides as Row[]).map(side) })),
     }),
-    notOffered: "pairs and ratios, the names as one basket, another price series (the open, a high) as the input, a return band in place of a target, a custom date range, the Hit Conditions and the ranking across names: the page itself has those",
+    notOffered: "a weighted or rebalanced basket, weekly or monthly bars on pairs, another price series (the open, a high) as the input, a return band in place of a target, a custom date range, the Hit Conditions and the ranking across names: the page itself has those",
   },
   {
     key: "rsi", kind: "research-rsi-regime",
@@ -856,6 +861,7 @@ export function researchTools(k: Kit): void {
   const screenByKey = new Map(SCREENS.map((x) => [x.key, x]));
   const byKey = new Map(OPTIMIZE.map((p) => [p.key, p]));
   const KEYS = OPTIMIZE.map((p) => p.key) as [string, ...string[]];
+  const TAKERS = subjectTakers(OPTIMIZE);
   const commonOf = (p: OptimizePage): Common => ({
     frequency: p.defaults.frequency,
     ...(p.defaults.datePreset ? { period: p.defaults.datePreset } : {}),
@@ -867,6 +873,7 @@ export function researchTools(k: Kit): void {
     description: [
       "The Research hub's pages (the optimizers, screeners and evaluators), and what each does through this connector. Without `page`: every page with its address and its verbs (screen = which names meet a condition now, optimize = which configuration was best on a name's own past, evaluate = how one configuration did), each verb with the tool that runs it or a note that it isn't built yet.",
       "With `page`: what that page's Optimize sweeps and its own settings for research_optimize, what one configuration of its Screen is with its settings for research_screen, and its Evaluate (the same configuration's record) for research_evaluate, each with its default (the page's own) and its choices. Read a page here before running it with settings other than its defaults.",
+      "A run reads names each on their own; where a page also takes `pairs` (each a price ratio, A/B) or the names as one basket (`as_basket`), its `also_takes` says what each runs on, and the list names those pages.",
     ].join(" "),
     inputSchema: { page: z.string().max(40).optional() },
     annotations: { ...READ_ONLY, title: "Research pages" },
@@ -878,7 +885,10 @@ export function researchTools(k: Kit): void {
           page: key, name: p.label, at: HUB_AT.get(key) ?? null,
           ...Object.fromEntries(VERBS.filter((v) => p[v]).map((v) => [v, verbOut(p[v]!)])),
         })),
-        optimize_runs_on: KEYS, screen_runs_on: SCREENS.map((x) => x.key), note: "research_pages with `page` lists a page's settings",
+        optimize_runs_on: KEYS, screen_runs_on: SCREENS.map((x) => x.key),
+        // Beside names each on their own: the pages whose runs take `pairs`, or the names as one basket (`as_basket`).
+        pairs_run_on: [...new Set([TAKERS, subjectTakers(SCREENS), subjectTakers(EVALUATE)].flatMap((t) => t.pairs))], baskets_run_on: [...new Set([TAKERS, subjectTakers(SCREENS), subjectTakers(EVALUATE)].flatMap((t) => t.basket))],
+        note: "research_pages with `page` lists a page's settings",
       };
     }
     // By its key, by a tab's key (a hub page with more than one screen), or by its name as the hub shows it.
@@ -892,9 +902,9 @@ export function researchTools(k: Kit): void {
     const head = {
       page: key, name: hub.label, at: HUB_AT.get(key) ?? null, ...Object.fromEntries(VERBS.filter((v) => hub[v]).map((v) => [v, verbOut(hub[v]!)])),
       // Screen: one configuration, and the names firing it now.
-      ...(sc ? { screen: { run_with: "research_screen", save_nightly_with: "save_research_screen", ...(tabs.length ? { page: sc.key } : {}), what: sc.what, every_run: screenEveryRun(sc), settings: settingsOf(sc), not_offered: sc.notOffered } } : {}),
+      ...(sc ? { screen: { run_with: "research_screen", save_nightly_with: "save_research_screen", ...(tabs.length ? { page: sc.key } : {}), what: sc.what, every_run: screenEveryRun(sc), ...subjectsOffered(sc.subjects), settings: settingsOf(sc), not_offered: sc.notOffered } } : {}),
       // Evaluate: the same configuration's record, signal by signal.
-      ...(ev ? { evaluate: { run_with: "research_evaluate", ...(ev.key !== key ? { page: ev.key } : {}), what: ev.what, every_run: evaluateEveryRun(ev), settings: settingsOf(evaluateSettings(ev)), not_offered: ev.notOffered } } : {}),
+      ...(ev ? { evaluate: { run_with: "research_evaluate", ...(ev.key !== key ? { page: ev.key } : {}), what: ev.what, every_run: evaluateEveryRun(ev), ...subjectsOffered(ev.subjects), settings: settingsOf(evaluateSettings(ev)), not_offered: ev.notOffered } } : {}),
       // The page's other tabs that screen: each is its own `page` for research_screen.
       ...(tabs.length ? { screen_tabs: tabs.map((t) => ({ page: t.key, name: t.title, run_with: "research_screen", save_nightly_with: "save_research_screen", what: t.what, every_run: screenEveryRun(t), settings: settingsOf(t), not_offered: t.notOffered })) } : {}),
     };
@@ -907,6 +917,7 @@ export function researchTools(k: Kit): void {
           ...(p.defaults.datePreset ? { periods: RESEARCH_PERIODS } : { period: `none: ${p.noPeriod}` }),
           ...(p.defaults.targetReturn != null ? {} : { target_return_pct: `none: ${p.noTarget}` }),
         },
+        ...subjectsOffered(p.subjects),
         settings: settingsOf(p),
         not_offered: p.notOffered ?? "hourly bars, pairs, a combined basket and a metric as the input series: the page itself runs those",
       },
@@ -921,19 +932,18 @@ export function researchTools(k: Kit): void {
       "Up to 40 names a call (`tickers`, or a saved `list`); more go through start_job. The best of many configurations is picked after the fact. If it answers `running`, call again with the same arguments.",
     ].join(" "),
     inputSchema: {
-      page: z.enum(KEYS), tickers: z.array(z.string()).max(400).optional(), list: z.string().max(120).optional(),
+      page: z.enum(KEYS), tickers: z.array(z.string()).max(400).optional(), list: z.string().max(120).optional(), ...SUBJECT_IN,
       frequency: z.enum(ASK_FREQUENCIES).optional(), period: z.enum(RESEARCH_PERIODS).optional(), target_return_pct: z.number().min(0.1).max(200).optional(),
       settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
       top: z.number().int().min(1).max(20).default(3), horizons: z.boolean().default(false), fresh: z.boolean().default(false),
     },
     annotations: { ...READ_ONLY, title: "Research: optimize" },
-  }, (async (a: {
-    page: string; tickers?: string[]; list?: string; frequency?: string; period?: string; target_return_pct?: number;
+  }, (async (a: SubjectArgs & {
+    page: string; frequency?: string; period?: string; target_return_pct?: number;
     settings?: Record<string, string | number | boolean>; top: number; horizons: boolean; fresh: boolean;
   }, ctx: Ctx) => {
     const p = byKey.get(a.page);
     if (!p) throw new Error(`no Optimize run for "${a.page}": one of ${KEYS.join(", ")}`);
-    if (!!a.list === !!a.tickers?.length) throw new Error("give tickers or a saved list, one of the two");
     const parsed = p.settings.safeParse(a.settings ?? {});
     if (!parsed.success) {
       const why = parsed.error.issues.map((i) => (i.code === "unrecognized_keys" ? `no setting ${(i as { keys: string[] }).keys.map((x) => `"${x}"`).join(", ")}` : `${i.path.join(".") || "settings"}: ${i.message}`)).join("; ");
@@ -950,20 +960,24 @@ export function researchTools(k: Kit): void {
     if (a.target_return_pct != null && p.defaults.targetReturn == null) throw new Error(`${a.page} takes no target return: ${p.noTarget}`);
     const D = commonOf(p);
     const c: Common = { frequency: a.frequency ?? D.frequency, ...(D.period ? { period: a.period ?? D.period } : {}), ...(D.target_return_pct != null ? { target_return_pct: a.target_return_pct ?? D.target_return_pct } : {}) };
-    const names = k.tickersOf(a.list ? (await k.basket(api, a.list)).tickers : a.tickers!, 40, ctx);
+    // Names each on their own, pairs, or the names as one basket (./researchSubject).
+    const { subject, names } = await readSubject(k, a, a.page, p.subjects, TAKERS, 40, ctx);
+    const noSubject = subjectRefusal(p.subjects, subject, c, s);
+    if (noSubject) throw new Error(`${a.page}: ${noSubject}`);
     const noNames = p.refuse?.(s, names);
     if (noNames) throw new Error(`${a.page}: ${noNames}`);
-    const book = new Map((await workbook(api)).map((n) => [upper(n.ticker), n]));
-    // The page's run list: a workbook name with its classification where the run reads it, any other by its symbol.
-    const metas: Meta[] = names.map((t) => (p.classified ? (book.get(t) as Meta | undefined) ?? { ticker: t, name: t } : { ticker: t, name: book.get(t)?.name ?? t }));
-    const t = await tryRun(p.kind, { ...p.spec(c, s), list: metas, ...(c.period ? { datePreset: c.period } : {}), top: a.top }, a.fresh, ctx);
-    const asked = { page: p.key, names: names.length, ...c, ...p.asked(s) };
+    const book = subject.kind === "names" ? new Map((await workbook(api)).map((n) => [upper(n.ticker), n])) : new Map<string, { ticker: string; name?: string }>();
+    // The page's run list: a workbook name with its classification where the run reads it, any other by its symbol;
+    // a pair by its label with its legs, a basket as one row.
+    const metas: Meta[] = subjectMetas(subject) ?? names.map((t) => (p.classified ? (book.get(t) as Meta | undefined) ?? { ticker: t, name: t } : { ticker: t, name: book.get(t)?.name ?? t }));
+    const t = await tryRun(p.kind, { ...p.spec(c, s, subject), list: metas, ...(c.period ? { datePreset: c.period } : {}), top: a.top }, a.fresh, ctx);
+    const asked = { page: p.key, ...subjectAsked(subject, names), ...c, ...p.asked(s) };
     if (t.status === "running") return { asked, running: true, seconds_so_far: Math.round(t.ms / 1000), note: "still running, and it carries on: call research_optimize again with the same arguments to read it (or start_job, which waits)" };
     const rows = ((t.data as { rows?: Row[] })?.rows ?? []);
     const done = rows.filter((r) => !r.none);
     const side = (x: Row) => sideOut(x, a.horizons);
     return {
-      asked, data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.partial ? { partial: true } : {}), ...(t.note ? { note: t.note } : {}),
+      asked, ...subjectNote(subject), data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.partial ? { partial: true } : {}), ...(t.note ? { note: t.note } : {}),
       rows: done.map((r) => ({ ticker: r.ticker, bars: r.bars, from: r.from, to: r.to, ...(r.swept != null ? { configurations_swept: r.swept } : {}), ...p.row(r, side, { horizons: a.horizons }) })),
       // A name the page skips: with the page's reason where it gives one, else too little history or no prices.
       ...(rows.some((r) => r.none && !r.why) ? { too_little_history: rows.filter((r) => r.none && !r.why).map((r) => r.ticker) } : {}),
@@ -971,7 +985,9 @@ export function researchTools(k: Kit): void {
       // Asked for the relative basis, but the name has no peer group in the workbook: its returns are its own.
       ...(done.some((r) => r.peers === false) ? { no_peer_group: done.filter((r) => r.peers === false).map((r) => r.ticker) } : {}),
       ...(p.summary && (t.data as { summary?: Row })?.summary ? p.summary((t.data as { summary: Row }).summary, s) : {}),
-      ...(rows.length && !done.length && p.allSkipped ? { note_on_names: p.allSkipped(s) } : {}),
+      ...(rows.length && !done.length && subject.kind === "pairs" ? { note_on_names: "no pair asked for has a year of days on which both legs have a price" }
+        : rows.length && !done.length && subject.kind === "basket" ? { note_on_names: "the basket has under a year of bars" }
+        : rows.length && !done.length && p.allSkipped ? { note_on_names: p.allSkipped(s) } : {}),
       caution: p.caution ?? RESEARCH_CAUTION,
     };
   }));
