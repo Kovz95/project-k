@@ -42,100 +42,14 @@ import {
   type SignalFamily,
 } from "@/lib/universalSignalCatalog";
 
-export interface SweepSettings {
-  mode: "single" | "pair" | "both";
-  /** Bar frequency the whole sweep runs on. Weekly/monthly resample every
-   *  bundle (price + valuation series) to period-end bars before detection,
-   *  and horizons are measured in bars of that frequency via the bar-agnostic
-   *  MTF kernel (the shared daily kernel's horizons are hardwired). */
-  barMode?: "daily" | "weekly" | "monthly";
-  /** HORIZONS label the qualification reads (1W/2W/1M/3M/6M/1Y). */
-  horizon: string;
-  /** Strict > threshold on the horizon hit rate. */
-  hitRateThreshold: number;
-  minOccurrences: number;
-  /** Signals must have fired at least this often per year of series span. */
-  freqFloorPerYear: number;
-  /**
-   * Family override: valuation extremes (±1.5–2σ multiple z-scores) rarely
-   * fire quarterly per ticker, so they get their own, lower floor.
-   */
-  valuationFreqFloorPerYear: number;
-  /**
-   * Target favorable excursion in PERCENT units for the UI (5 = +5%); the
-   * sweep converts to the kernel's fraction convention (0.05) at the call.
-   * A "hit" = the trade saw a ≥ targetPct% favorable move within the horizon.
-   */
-  targetPct: number;
-  cooldown: number;
-  /** "Firing now" = last signal within this many bars of the series end. */
-  firingLookbackBars: number;
-  /** As-of replay (YYYY-MM-DD): every subject's series is cut after this date
-   *  before detection, so hit rates and "firing now" are what they were that day. */
-  asOf?: string;
-  families: SignalFamily[];
-  enabledSignalIds: string[];
-  /** The metric "Valuation z (any metric)" (val.any_z) runs on; absent = P/FFO FY2.
-   *  Left unset at the default so existing scope hashes are unchanged. */
-  valAnyMetric?: string;
-  /** Technical signals on a METRIC (docs/metric-expansion-partial-plan.md P14): the close-only
-   *  technical-family signals detect on this workbook metric instead of price; forward returns
-   *  stay on price. Absent = price, so existing scope hashes are unchanged. */
-  techSource?: string;
-  /** "none" = every pair in the universe (capped), no shared-classification requirement. */
-  pairCohortDim: PeerGroupKey | "none";
-  /**
-   * Where the pair list comes from: all within-cohort combinations, or the
-   * cointegration screen's survivors (/api/pairs-screen, isCointegrated ===
-   * true, ranked by ADF p-value; resolved at Run time).
-   */
-  pairSource: "cohort" | "cointegration";
-  maxPairs: number;
-  /** Global scope only. Null runs every pair, because pages never trim a group. */
-  maxPairsGlobal?: number | null;
-  minYearsData: number;
-}
-
-/**
- * Bar-denominated knobs per bar mode. The daily defaults are impossible on
- * coarser bars — a 10-bar cooldown is 10 MONTHS in monthly mode, capping
- * accepted signal frequency at ~1.2/yr, below the 4/yr floor, so a monthly
- * sweep could never qualify anything. The UI swaps these on bar-mode change
- * when the current values still sit at the old mode's defaults.
- */
-export const BAR_MODE_DEFAULTS: Record<
-  "daily" | "weekly" | "monthly",
-  Pick<SweepSettings, "cooldown" | "firingLookbackBars" | "freqFloorPerYear" | "valuationFreqFloorPerYear" | "minOccurrences">
-> = {
-  daily: { cooldown: 10, firingLookbackBars: 5, freqFloorPerYear: 4, valuationFreqFloorPerYear: 2, minOccurrences: 8 },
-  weekly: { cooldown: 2, firingLookbackBars: 2, freqFloorPerYear: 2, valuationFreqFloorPerYear: 1, minOccurrences: 8 },
-  // Monthly floors are deliberately loose — even on 30-year tickers only a
-  // couple dozen combos ever fire on monthly bars, at ~0.25-0.7/yr.
-  monthly: { cooldown: 1, firingLookbackBars: 2, freqFloorPerYear: 0.25, valuationFreqFloorPerYear: 0.25, minOccurrences: 5 },
-};
+// The sweep's settings, their per-bar defaults and the page's opening values are lib/universalSweepDefaults (pure:
+// the connector reads them too); they are re-exported here, where they used to be.
+import { BAR_MODE_DEFAULTS, DEFAULT_SWEEP_SETTINGS, type SweepSettings } from "@/lib/universalSweepDefaults";
+export { BAR_MODE_DEFAULTS, DEFAULT_SWEEP_SETTINGS, type SweepSettings };
 
 /** Guidance print-grain signals fire only a few times a year — their
  *  frequency floor caps well below the valuation family's. */
 const FUND_FREQ_FLOOR = 0.3;
-
-export const DEFAULT_SWEEP_SETTINGS: SweepSettings = {
-  mode: "single",
-  barMode: "daily",
-  horizon: "3M",
-  hitRateThreshold: 0.5,
-  minOccurrences: 8,
-  freqFloorPerYear: 4,
-  valuationFreqFloorPerYear: 2,
-  targetPct: 5,
-  cooldown: 10,
-  firingLookbackBars: 5,
-  families: ["technical", "event", "valuation", "fundamental", "pair"],
-  enabledSignalIds: [],
-  pairCohortDim: "subindustry",
-  pairSource: "cohort",
-  maxPairs: 400,
-  minYearsData: 2,
-};
 
 export interface SweepProgress {
   done: number;

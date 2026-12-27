@@ -31,6 +31,7 @@ import { PATTERN_DEFS, PATTERN_SCREEN_CONFIG } from "../client/src/lib/patternSc
 import { RANGE_DEFAULTS, rangeOpeningIndicators } from "../client/src/lib/rangeDefaults";
 import { DEFAULT_SR_CONFIG as LEVELS_SR_CONFIG } from "../client/src/lib/levelsDefaults";
 import { ATTR_PRESETS } from "../client/src/lib/attributionScreenDefaults";
+import { DEFAULT_SWEEP_SETTINGS as UNIVERSAL_SETTINGS } from "../client/src/lib/universalSweepDefaults";
 import { PAIR_OPT_DEFAULTS } from "../client/src/lib/pairOptDefaults";
 import { ATL_DEFAULTS } from "../client/src/lib/autoTrendlineDefaults";
 import { PCA_DEFAULTS, pcaMinObsEff } from "../client/src/lib/pcaDefaults";
@@ -332,6 +333,8 @@ const site = {
   groupPosts: [] as Record<string, any>[],
   tryJobs: [] as unknown[],
   tryPosts: [] as unknown[],
+  /** What a research run answers as its data, by kind: a stand-in for the worker's run. */
+  tryData: {} as Record<string, unknown>,
   /** Rows the Global Universe lists beside its fixed four. */
   universeExtra: [] as Record<string, any>[],
   /** The alert engine not answering its dashboard counts. */
@@ -347,6 +350,7 @@ const tryRuns = new TryRuns<unknown>(async (job) => {
   // A chart's state is built by the worker's own run (server/alerts/research.ts), as on the site.
   const j = job as { screenId?: string; spec?: unknown };
   if (j.screenId === "research-chart-state") return { ok: true, ms: 1, data: await RESEARCH[j.screenId](j.spec) };
+  if (j.screenId && site.tryData[j.screenId] !== undefined) return { ok: true, ms: 2000, data: site.tryData[j.screenId] };
   return site.tryOutcome;
 });
 
@@ -6359,6 +6363,92 @@ test("research_screen, the Stock Screener: conditions as the editor row builds t
   await c.close();
 });
 
+test("research_screen, Universal Hit-Rate: the page's Run builds the library first, then the setups firing now are read from it", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const { tickers, frequency, period, fired, within_bars, ...settings } = args;
+    const r = await c.callTool({ name: "research_screen", arguments: { page: "universal", tickers: tickers ?? ["AAA", "CCC", "GLOB"], ...(frequency ? { frequency } : {}), ...(period ? { period } : {}), ...(fired ? { fired } : {}),
+      ...(within_bars != null ? { within_bars } : {}), ...(Object.keys(settings).length ? { settings } : {}) } }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
+  const setup = (subject: string, signalId: string, direction: string, firingNow = true) => ({ key: `${subject}|${signalId}|p|${direction}`, subject, mode: "single", family: "technical", signalId, signalLabel: "RSI oversold", presetId: "p", paramsLabel: "(14, 30)",
+    direction, horizon: "3M", hitRate: 0.7, winRate: 0.6, avgReturn: 4.2, medianReturn: 3.9, tStat: 2.4, occurrences: 31, freqPerYear: 4.4, firstSignalDate: "2015-03-02", lastSignalDate: "2026-12-22", lastSignalBarsAgo: 2, firingNow,
+    allHorizons: [], recentSignalDates: [] });
+  const lib = [setup("AAA", "tech.rsi_os", "long"), setup("AAA", "tech.macd_x", "short", false), setup("CCC", "tech.rsi_os", "long"), setup("GLOB", "tech.rsi_os", "long", false)];
+  const resolved = { ...UNIVERSAL_SETTINGS, enabledSignalIds: ["tech.rsi_os", "tech.macd_x"] };
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryData["research-universal-sweep"] = { rows: lib, settings: resolved, names: 3, signals: 2 };
+  site.tryOutcome = { ok: true, ms: 1200, hits: [
+    { key: "AAA|tech.rsi_os|p|long|2026-12-22", subject: "AAA", label: "▲ RSI oversold (14, 30) (long)", direction: 1, date: "2026-12-22", detail: "3M hit 70% · avg 4.20% · t 2.4 · 31 times · 2 bars ago" },
+    { key: "CCC|tech.rsi_os|p|long|2026-12-22", subject: "CCC", label: "▲ RSI oversold (14, 30) (long)", direction: 1, date: "2026-12-22", detail: "3M hit 70% · avg 4.20% · t 2.4 · 31 times · 2 bars ago" }] };
+  try {
+    // The page's opening settings: the sweep on the names (the one off the workbook as price-only), then the nightly
+    // kind on the library it answered, slim, with the settings the rows were built with.
+    const d = (await call({})).data;
+    const [sweep, screen] = site.tryPosts as Post[];
+    assert.deepEqual([site.tryPosts.length, sweep.screenId, sweep.spec, screen.screenId, screen.spec], [2, "research-universal-sweep", { tickers: ["AAA", "CCC", "GLOB"], priceOnly: ["GLOB"], settings: UNIVERSAL_SETTINGS },
+      "universal-screener", { rows: lib, settings: resolved }]);
+    assert.deepEqual([d.asked, d.configuration, d.firing, d.long, d.short, d.rows[0]], [
+      { page: "universal", names: 3, frequency: "daily", horizon: "3M", hit_rate_pct: 50, target_pct: 5, qualified_setups: 4, names_with_one: 3 }, "4 setups", 2, 2, 0,
+      { ticker: "AAA", side: "long", date: "2026-12-22", found: "▲ RSI oversold (14, 30) (long)", detail: "3M hit 70% · avg 4.20% · t 2.4 · 31 times · 2 bars ago" }]);
+
+    // Neither run is forced again unless asked: `fresh` goes to the library's run and to the screen's.
+    assert.deepEqual([sweep.fresh === true, screen.fresh === true], [false, false]);
+    site.tryPosts.length = 0;
+    await c.callTool({ name: "research_screen", arguments: { page: "universal", tickers: ["AAA", "CCC", "GLOB"], fresh: true } });
+    assert.deepEqual((site.tryPosts as Post[]).map((x) => [x.screenId, x.fresh]), [["research-universal-sweep", true], ["universal-screener", true]]);
+
+    // Weekly bars take the page's weekly knobs (its own switch), and each value given is set as the page's inputs set it.
+    site.tryPosts.length = 0;
+    await call({ frequency: "weekly", horizon: "6M", hit_rate_pct: 62.5, target_pct: 8, min_occurrences: 12, firing_within_bars: 3, families: ["technical", "valuation"], signals: ["tech.rsi_os"] });
+    assert.deepEqual((site.tryPosts[0] as Post).spec.settings, { ...UNIVERSAL_SETTINGS, barMode: "weekly", cooldown: 2, firingLookbackBars: 3, freqFloorPerYear: 2, valuationFreqFloorPerYear: 1, minOccurrences: 12,
+      horizon: "6M", hitRateThreshold: 0.625, targetPct: 8, families: ["technical", "valuation"], enabledSignalIds: ["tech.rsi_os"] });
+    site.tryPosts.length = 0;
+    await call({ frequency: "monthly", horizon: "1M", min_per_year: 0.5 });
+    assert.deepEqual((site.tryPosts[0] as Post).spec.settings, { ...UNIVERSAL_SETTINGS, barMode: "monthly", cooldown: 1, firingLookbackBars: 2, freqFloorPerYear: 0.5, valuationFreqFloorPerYear: 0.25, minOccurrences: 5, horizon: "1M" });
+
+    // What the page wouldn't run is refused before anything does.
+    let tries = site.tryPosts.length;
+    for (const [args, why] of [[{ frequency: "monthly", horizon: "2W" }, /monthly bars have no 2W horizon: 1M or longer/], [{ frequency: "monthly" }, null], [{ horizon: "2M" }, /horizon/], [{ hit_rate_pct: 120 }, /hit_rate_pct/],
+      [{ families: ["pair"] }, /families: one or more of technical, event, valuation, fundamental/], [{ families: [] }, /families/], [{ firing_within_bars: 0 }, /firing_within_bars/], [{ min_occurrences: 0 }, /min_occurrences/],
+      [{ period: "5y" }, /universal takes no period: a setup's record is read over each name's whole history/], [{ fired: "latest_bar" }, /universal takes no fired or within_bars: firing_within_bars says/], [{ mode: "pair" }, /no setting "mode"/],
+      [{ frequency: "quarterly" }, /universal has no quarterly frequency/]] as [Record<string, unknown>, RegExp | null][]) {
+      const r = await call(args);
+      if (why) { assert.match(r.error ?? "", why, JSON.stringify(args)); assert.equal(site.tryPosts.length, tries, JSON.stringify(args)); }
+      else { assert.equal(r.error, null); tries = site.tryPosts.length; }
+    }
+
+    // A library that can't be screened: nothing qualified, or more setups than a screen re-detects. The screen isn't tried.
+    for (const [rows, why] of [[[], /no setup qualified on these names: lower hit_rate_pct, min_occurrences or min_per_year, or read more signals/],
+      [new Array(10001).fill(0).map((_, i) => ({ ...lib[0], key: `k${i}` })), /10001 setups qualified, over the 10000 a screen re-detects/]] as [unknown[], RegExp][]) {
+      site.tryData["research-universal-sweep"] = { rows, settings: resolved };
+      const before = site.tryPosts.length;
+      assert.match((await call({ tickers: ["AAA", "BBB"], hit_rate_pct: rows.length ? 51 : 52 })).error ?? "", why);
+      assert.deepEqual((site.tryPosts.slice(before) as Post[]).map((x) => x.screenId), ["research-universal-sweep"]);
+    }
+
+    // The library still being built: the answer says so, and the screen waits for it.
+    delete site.tryData["research-universal-sweep"];
+    let open!: () => void;
+    site.tryGate = new Promise<void>((r) => { open = r; });
+    const posts = site.tryPosts.length;
+    const going = (await call({ tickers: ["AAA"], hit_rate_pct: 77 })).data;
+    assert.deepEqual([going.running, going.configuration, /library is still being built/.test(going.note), going.rows, (site.tryPosts.slice(posts) as Post[]).map((x) => x.screenId)], [true, "its library is still being built", true, undefined, ["research-universal-sweep"]]);
+    open(); site.tryGate = null;
+  } finally { delete site.tryData["research-universal-sweep"]; site.tryGate = null; site.tryOutcome = { ok: true, ms: 1, hits: [] }; }
+
+  // research_pages: the page's Screen, and that its library is built first.
+  const pg = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page: "universal" } })) as { content: { text: string }[] }).content[0].text);
+  assert.deepEqual([pg.page, pg.screen.run_with, Object.keys(pg.screen.settings), pg.screen.settings.horizon.choices, pg.screen.settings.hit_rate_pct.default, pg.screen.settings.families.type, pg.screen.every_run.period],
+    ["universal", "research_screen", ["horizon", "hit_rate_pct", "target_pct", "min_occurrences", "min_per_year", "firing_within_bars", "families", "signals"], ["1W", "2W", "1M", "3M", "6M", "1Y"], 50, "a list of text",
+      "none: a setup's record is read over each name's whole history"]);
+  await c.close();
+});
+
 test("save_research_screen: what each page's Alert me posts for a screen that has run, and nothing for one that hasn't", async () => {
   const cookie = await login();
   const { tokens } = await connect(cookie, "ticked");
@@ -6457,16 +6547,40 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
     assert.equal(JSON.stringify((site.tryPosts.at(-1) as { spec: unknown }).spec), JSON.stringify(made.spec), `${page}: research_screen's spec`);
   }
   assert.equal(site.screens.length, before + pages.length);
+
+  // Universal Hit-Rate: the library is built first (the page's Run), then the screen runs once on it, then it is saved
+  // with no preset key and no state, as the page's "Alert me" saves it.
+  const setup = (subject: string, signalId: string, direction: string) => ({ key: `${subject}|${signalId}|p|${direction}`, subject, mode: "single", family: "technical", signalId, signalLabel: signalId, presetId: "p", paramsLabel: "(14)", direction,
+    horizon: "3M", hitRate: 0.7, winRate: 0.6, avgReturn: 4.2, medianReturn: 3.9, tStat: 2.4, occurrences: 31, freqPerYear: 4.4, firstSignalDate: "2015-03-02", lastSignalDate: "2026-12-22", lastSignalBarsAgo: 2, firingNow: true, allHorizons: [], recentSignalDates: [] });
+  const libSettings = { ...UNIVERSAL_SETTINGS, enabledSignalIds: ["tech.rsi_os", "tech.macd_x"] };
+  site.tryData["research-universal-sweep"] = { rows: [setup("BBB", "tech.rsi_os", "long"), setup("BBB", "tech.macd_x", "short"), setup("GLOB", "tech.rsi_os", "long")], settings: libSettings, names: 2, signals: 2 };
+  const triesU = site.tryPosts.length;
+  const u = (await run("save_research_screen", { page: "universal", tickers: ["bbb", "GLOB"], every_run: true })).data;
+  const [sweepPost, screenPost] = site.tryPosts.slice(triesU) as { screenId: string; spec: Record<string, any> }[];
+  const savedU = site.screens.at(-1) as Saved;
+  assert.deepEqual([site.tryPosts.length - triesU, sweepPost.screenId, screenPost.screenId], [2, "research-universal-sweep", "universal-screener"]);
+  assert.deepEqual(sweepPost.spec, { tickers: ["BBB", "GLOB"], priceOnly: ["GLOB"], settings: UNIVERSAL_SETTINGS });
+  assert.deepEqual([savedU.screenId, savedU.route, savedU.presetKey, savedU.config, savedU.name, savedU.mode, JSON.stringify(savedU.spec) === JSON.stringify(screenPost.spec), savedU.spec.rows.length, savedU.spec.settings],
+    ["universal-screener", "/universal-screener", null, null, "Universal · 3 setups", "every", true, 3, libSettings]);
+  assert.deepEqual([u.saved, u.name, u.configuration, u.asked.qualified_setups, u.asked.names_with_one, /as the page stands/.test(u.reopens), /posting every name that fires/.test(u.runs)], [true, "Universal · 3 setups", "3 setups", 3, 2, true, true]);
+  delete site.tryData["research-universal-sweep"];
   // The registry's page facts are the pages' own: each page's "Alert me" names the same kind, address and presets.
   const src = (f: string) => fs.readFileSync(f, "utf8");
   assert.ok(src("client/src/lib/alerts.ts").includes("export const alertPresetKey = (kind: string) => `optimizer:${kind}`;"));
   const files: Record<string, string> = { rsi: "RSIRegimeOptimizer", oscillators: "Oscillators", slowstoch: "SlowStochOptimizer", roc: "ROCOptimizer", tva: "TVAOptimizer", harsi: "HarsiOptimizer",
     momentum: "MomentumOptimizer", z: "ZScoreOptimizer", combo: "ComboOptimizer", dualma: "DualMAOptimizer", macross: "MACrossoverOptimizer", gapfill: "GapFillScreener", fib: "FibScreener", maslope: "MaSlope", scanner: "Scanner", autotl: "AutoTrendlineBacktest", pattern: "PatternScreener", range: "RangeOptimizer", macrosens: "MacroSensitivity", levels: "LevelsAndTrendlines",
-    valscreen: "../components/valuation/PremiumDiscountScreenerTab", valattr: "../components/valuation/AttributionScreenerTab", stock: "Screener" };
+    valscreen: "../components/valuation/PremiumDiscountScreenerTab", valattr: "../components/valuation/AttributionScreenerTab", stock: "Screener", universal: "UniversalScreener" };
   assert.deepEqual(Object.keys(files).sort(), SCREENS.map((x) => x.key).sort(), "every page a screen runs on");
   for (const x of SCREENS) {
     const page = src(`client/src/pages/${files[x.key]}.tsx`);
-    for (const line of [`screenId="${x.kind}"`, x.presetKey ? `presetKey="${x.presetKey}"` : `presetKey={alertPresetKey("${x.preset}")}`, `route="${x.route}"`]) assert.ok(page.includes(line), `${x.key}: ${line}`);
+    for (const line of [`screenId="${x.kind}"`, ...(x.presetKey === null ? [] : [x.presetKey ? `presetKey="${x.presetKey}"` : `presetKey={alertPresetKey("${x.preset}")}`]), `route="${x.route}"`]) assert.ok(page.includes(line), `${x.key}: ${line}`);
+    // A page whose "Alert me" passes no preset key and no state: a saved screen has none either.
+    if (x.presetKey === null) {
+      const button = page.slice(page.indexOf(`screenId="${x.kind}"`), page.indexOf("/>", page.indexOf(`screenId="${x.kind}"`)));
+      assert.ok(!/presetKey=|getConfig=/.test(button), `${x.key}: the page keeps no state for a saved screen`);
+      assert.ok(page.includes("defaultName={`Universal · ${universalScreenLabel(cf.apply(rows).length, cf.active.length > 0)}`}"), `${x.key}: its name`);
+      continue;
+    }
     // A page that names the screen itself, with no page title before the name.
     if (x.ownName) { assert.ok(page.includes("defaultName={levelsScreenName({ trendlinesOnly, levelsOnly, macdSrOnly }, scopeLabel)}"), `${x.key}: its own name`); continue; }
     // The page's own name for a saved screen: its title, then the configuration's name.
@@ -6628,7 +6742,7 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
   const [count2, tries2] = [site.screens.length, site.tryPosts.length];
   for (const [bad, why] of [
     [{ page: "roc", tickers: names, settings: { signal: "fast_slow_cross", roc_period: 60 } }, /roc_period has to be under slow_period/], [{ page: "tva", tickers: names, settings: { mult: 5 } }, /no setting "mult"/],
-    [{ page: "rsi", tickers: names, fired: "latest_bar", within_bars: 3 }, /within_bars goes with fired: recent/], [{ page: "rsi" }, /give tickers or a saved list/], [{ page: "universal", tickers: names }, /page/],
+    [{ page: "rsi", tickers: names, fired: "latest_bar", within_bars: 3 }, /within_bars goes with fired: recent/], [{ page: "rsi" }, /give tickers or a saved list/], [{ page: "nosuchpage", tickers: names }, /page/],
     [{ page: "tva", tickers: names, frequency: "hourly" }, /frequency/],
   ] as [Record<string, unknown>, RegExp][]) assert.match((await run("save_research_screen", bad)).error!, why);
   assert.deepEqual([site.screens.length, site.tryPosts.length], [count2, tries2], "nothing ran and nothing was saved");

@@ -696,7 +696,10 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
     hold a list of names, so a saved screen reopens the tab's settings only (`reopenNote`). The Stock Screener (`stock`)
     takes its conditions as a list of small objects, each built as the page's editor row builds one
     (`stockScreenerDefaults.ts` `stockScreenCondition`, `stockScreenSpec`; the condition model lives there, and
-    `lib/stockScreenerEngine` re-exports it). What a page needs of the bars or of how many names were asked for is `refuseAsk` (the Reversion
+    `lib/stockScreenerEngine` re-exports it). Universal Hit-Rate (`universal`) screens a library its own Run builds, so
+    its entry has a `library`: a research run built first (`research-universal-sweep`), whose rows join the settings
+    before the spec is built (`universalSweepDefaults.ts` `universalSweepSettings`, `universalScreenSpec`); its
+    "Alert me" keeps no state, so `presetKey: null`. What a page needs of the bars or of how many names were asked for is `refuseAsk` (the Reversion
     Scanner's pairs: daily bars, 80 names at most); a window that starts at one bar is `noLatestBar` (Fractal Trendline).
   - **Saving it** (`save_research_screen`, A3): the same registry. The tool reads what was asked as
     `research_screen` does (`readAsk`), runs the screen once (a screen that hasn't run is never saved), and posts

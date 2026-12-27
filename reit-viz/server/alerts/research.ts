@@ -626,7 +626,30 @@ const pcaRun: ResearchRun = async (spec) => {
   };
 };
 
+// ── Universal Hit-Rate (/universal-screener): the page's Run on single names, lib/universalSweep runUniversalSweep,
+// with the settings as the page resolves them (none picked = its default signals). The answer is the library the
+// page would then hold, slim as its "Alert me" keeps it (the nightly re-detection reads these fields). No worker
+// here: the sweep's pool runs each name on this thread, as the page's does where a worker won't start.
+const universalSweep: ResearchRun = async (spec) => {
+  const [US, CAT] = await Promise.all([import("@/lib/universalSweep"), import("@/lib/universalSignalCatalog")]);
+  const tickers: string[] = Array.isArray(spec.tickers) ? spec.tickers.map(String) : [];
+  if (!tickers.length) throw new Error("no names to sweep");
+  const st = spec.settings as import("@/lib/universalSweepDefaults").SweepSettings;
+  if (st.mode !== "single") throw new Error("the sweep here is single names: pairs run on the page");
+  const known = new Set(CAT.UNIVERSAL_SIGNAL_CATALOG.map((x) => x.id));
+  const bad = st.enabledSignalIds.filter((id) => !known.has(id));
+  if (bad.length) throw new Error(`not a signal the screener has: ${bad.slice(0, 5).join(", ")}; its signals are ${[...known].join(", ")}`);
+  // pages/UniversalScreener.tsx resolvedSettings.
+  const settings = { ...st, enabledSignalIds: st.enabledSignalIds.length > 0 ? st.enabledSignalIds : CAT.defaultEnabledSignalIds() };
+  const rows = await US.runUniversalSweep({
+    tickers, pairList: [], settings, onProgress: () => {}, onRows: () => {}, cancelRef: { current: false },
+    priceOnly: new Set<string>(Array.isArray(spec.priceOnly) ? spec.priceOnly.map(String) : []),
+  });
+  return { rows: rows.map((r) => ({ ...r, allHorizons: [], recentSignalDates: [] })), settings, names: tickers.length, signals: settings.enabledSignalIds.length };
+};
+
 export const RESEARCH: Record<string, ResearchRun> = {
+  "research-universal-sweep": universalSweep,
   "research-ma-cross": maCross,
   "research-rsi-regime": rsiRegime,
   "research-oscillators": oscillators,

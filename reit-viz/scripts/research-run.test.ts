@@ -3091,3 +3091,125 @@ test("research_screen, the Stock Screener: the names passing each condition, cou
     assert.ok(found >= 4, `${found} hits in all`);
   } finally { for (const t of more) { delete series[t]; delete SUBSECTOR[t]; } }
 });
+
+// ─── Universal Hit-Rate (pages/UniversalScreener.tsx, kind universal-screener; its library: research-universal-sweep) ──
+import * as UNI_PURE from "@/lib/universalSweepDefaults";
+import * as UNI_ENGINE from "@/lib/universalSweep";
+import { UNIVERSAL_SIGNAL_CATALOG, defaultEnabledSignalIds } from "@/lib/universalSignalCatalog";
+import { HORIZONS as SIGNAL_HORIZONS } from "@/lib/signalUtils";
+import { RESEARCH } from "../server/alerts/research";
+
+test("the Universal Hit-Rate page saves its screen and switches bars through the module a screen elsewhere reads", () => {
+  const page = fs.readFileSync("client/src/pages/UniversalScreener.tsx", "utf8"), engine = fs.readFileSync("client/src/lib/universalSweep.ts", "utf8");
+  for (const line of ["setSettings((prev) => universalBarModeSettings(prev, next));", "defaultName={`Universal · ${universalScreenLabel(cf.apply(rows).length, cf.active.length > 0)}`}",
+    "return { spec: universalScreenSpec(lib, built), summary: universalScreenSummary(lib, built) };", "if (lib.length > UNIVERSAL_MAX_SETUPS) return { error:", "const lib = cf.apply(rows);", "const built = rowsSettings();",
+    // The page's Run, which the sweep's research run repeats: the settings with its default signals when none is picked.
+    "settings.enabledSignalIds.length > 0 ? settings.enabledSignalIds : defaultEnabledSignalIds(),", "settings: resolvedSettings,", "priceOnly,",
+    // The inputs the settings built outside the page repeat.
+    'set("hitRateThreshold", (parseFloat(e.target.value) || 0) / 100)', 'set("targetPct", parseFloat(e.target.value) || 0)', 'set("minOccurrences", Math.max(1, Math.round(parseFloat(e.target.value) || 1)))',
+    'set("freqFloorPerYear", parseFloat(e.target.value) || 0)', 'set("firingLookbackBars", Math.max(1, Math.round(parseFloat(e.target.value) || 1)))',
+    '(settings.barMode === "monthly" ? HORIZONS.filter((h) => !["1W", "2W"].includes(h.label)) : HORIZONS)']) assert.ok(page.includes(line), line);
+  assert.ok(engine.includes('export { BAR_MODE_DEFAULTS, DEFAULT_SWEEP_SETTINGS, type SweepSettings };') && UNI_ENGINE.DEFAULT_SWEEP_SETTINGS === UNI_PURE.DEFAULT_SWEEP_SETTINGS && UNI_ENGINE.BAR_MODE_DEFAULTS === UNI_PURE.BAR_MODE_DEFAULTS);
+  assert.deepEqual([[...UNI_PURE.UNIVERSAL_HORIZONS], UNI_PURE.UNIVERSAL_SUB_MONTH_HORIZONS, UNI_PURE.UNIVERSAL_MAX_SETUPS, [...UNI_PURE.UNIVERSAL_SINGLE_FAMILIES, "pair"]],
+    [SIGNAL_HORIZONS.map((h) => h.label), ["1W", "2W"], 10000, UNI_PURE.DEFAULT_SWEEP_SETTINGS.families]);
+  const D = UNI_PURE.DEFAULT_SWEEP_SETTINGS, B = UNI_PURE.BAR_MODE_DEFAULTS;
+  assert.deepEqual(D, { mode: "single", barMode: "daily", horizon: "3M", hitRateThreshold: 0.5, minOccurrences: 8, freqFloorPerYear: 4, valuationFreqFloorPerYear: 2, targetPct: 5, cooldown: 10, firingLookbackBars: 5,
+    families: ["technical", "event", "valuation", "fundamental", "pair"], enabledSignalIds: [], pairCohortDim: "subindustry", pairSource: "cohort", maxPairs: 400, minYearsData: 2 });
+  // The bar switch: the knobs at the old bars' defaults move, a customized one stays, and monthly has no sub-month horizon.
+  assert.deepEqual(UNI_PURE.universalBarModeSettings(D, "weekly"), { ...D, barMode: "weekly", ...B.weekly });
+  assert.deepEqual(UNI_PURE.universalBarModeSettings({ ...D, cooldown: 7, horizon: "2W" }, "monthly"), { ...D, barMode: "monthly", ...B.monthly, cooldown: 7, horizon: "1M" });
+  assert.equal(UNI_PURE.universalBarModeSettings(D, "daily"), D);
+  // Settings built outside the page: the opening settings on the bars asked for, then what was given.
+  assert.deepEqual(UNI_PURE.universalSweepSettings({ barMode: "daily" }), D);
+  assert.deepEqual(UNI_PURE.universalSweepSettings({ barMode: "weekly", horizon: "1M", hitRatePct: 65, targetPct: 3, minOccurrences: 12.4, minPerYear: 1.5, firingBars: 0, families: ["technical"], signals: ["a", "b"] }),
+    { ...D, barMode: "weekly", ...B.weekly, horizon: "1M", hitRateThreshold: 0.65, targetPct: 3, minOccurrences: 12, freqFloorPerYear: 1.5, firingLookbackBars: 1, families: ["technical"], enabledSignalIds: ["a", "b"] });
+  // What "Alert me" saves: the library slim, the settings its rows were built with.
+  const lib = [{ key: "k", subject: "A", allHorizons: [1], recentSignalDates: ["d"], hitRate: 0.6 }, { key: "j", subject: "A", allHorizons: [2], recentSignalDates: [], hitRate: 0.7 }];
+  assert.deepEqual(UNI_PURE.universalScreenSpec(lib, D), { rows: [{ key: "k", subject: "A", allHorizons: [], recentSignalDates: [], hitRate: 0.6 }, { key: "j", subject: "A", allHorizons: [], recentSignalDates: [], hitRate: 0.7 }], settings: D });
+  assert.deepEqual([UNI_PURE.universalScreenLabel(2, false), UNI_PURE.universalScreenLabel(1, true), UNI_PURE.universalScreenSummary(lib, { ...D, barMode: undefined }), UNI_PURE.universalScreenSummary(lib.slice(0, 1), { ...D, barMode: "weekly", firingLookbackBars: 2 })],
+    ["2 setups", "1 setups (filtered)", "Every night: re-detect 2 qualified setups across 1 subjects on daily bars and report each new firing (within 5 bars).",
+      "Every night: re-detect 1 qualified setup across 1 subjects on weekly bars and report each new firing (within 2 bars)."]);
+});
+
+test("research_screen, Universal Hit-Rate: the library is the page's own sweep of each name, and the screen lists its setups firing now", async () => {
+  const names = ["AAA", "BBB", "T1", "T2", "SOLO"];
+  const list = names.map((t) => ({ ticker: t, name: t }));
+  const p = SCREENS.find((x) => x.key === "universal")!;
+  const slim = <T extends object>(r: T) => ({ ...r, allHorizons: [], recentSignalDates: [] });
+  const libraryOf = async (ask: Partial<ScreenAsk>, settings: Record<string, unknown>) => {
+    const c: ScreenAsk = { frequency: "daily", period: "", firingFilter: "recent", firingBars: 0, ...ask };
+    const s = { ...p.settings.parse(settings), workbook_names: names.filter((t) => t !== "T2") } as Record<string, any>;
+    const spec = JSON.parse(JSON.stringify(p.library!.spec(c, s, list)));
+    const data = await RESEARCH[p.library!.kind](spec) as { rows: any[]; settings: UNI_PURE.SweepSettings; names: number; signals: number };
+    return { c, s, spec, data };
+  };
+
+  // The page's opening settings.
+  const { c, s, spec, data } = await libraryOf({}, {});
+  assert.deepEqual([spec.tickers, spec.priceOnly, spec.settings], [names, ["T2"], UNI_PURE.DEFAULT_SWEEP_SETTINGS]);
+  // None picked = the screener's default signals, as the page resolves them.
+  assert.deepEqual([data.settings, data.names, data.signals], [{ ...UNI_PURE.DEFAULT_SWEEP_SETTINGS, enabledSignalIds: defaultEnabledSignalIds() }, 5, defaultEnabledSignalIds().length]);
+  assert.ok(data.rows.length >= 30, `${data.rows.length} qualified setups`);
+  // Each name's rows are what the page's own kernel gives for it: its bundle, evaluated on the resolved settings.
+  for (const t of names) {
+    const bundle = await UNI_ENGINE.buildSingleBundle(t, Math.round(data.settings.minYearsData * 252), []);
+    const own = bundle ? await UNI_ENGINE.evaluateBundle(bundle, data.settings, async () => {}) : [];
+    const got = data.rows.filter((r) => r.subject === t);
+    // The valuation family reads series the bundle above wasn't given: held on the rest.
+    const rest = (rows: any[]) => rows.filter((r) => r.family !== "valuation" && r.family !== "fundamental").map(slim).sort((x, y) => x.key.localeCompare(y.key));
+    assert.deepEqual(JSON.parse(JSON.stringify(rest(got))), JSON.parse(JSON.stringify(rest(own))), `${t}: the sweep's rows`);
+  }
+  // What qualifying means, counted on each row: over the hit rate, enough signals, enough a year, and firing now is a
+  // signal within the stretch, on the bar its date says.
+  const D = data.settings;
+  for (const r of data.rows) {
+    const floor = r.family === "valuation" ? D.valuationFreqFloorPerYear : r.family === "fundamental" ? Math.min(D.valuationFreqFloorPerYear, 0.3) : D.freqFloorPerYear;
+    assert.ok(r.hitRate > D.hitRateThreshold && r.occurrences >= D.minOccurrences && r.freqPerYear >= floor - 1e-9 && r.horizon === "3M" && r.mode === "single", `${r.key}: qualified`);
+    assert.equal(r.firingNow, r.lastSignalBarsAgo != null && r.lastSignalBarsAgo <= D.firingLookbackBars, `${r.key}: firing now`);
+    if (r.lastSignalBarsAgo != null) assert.equal(r.lastSignalDate, axis[axis.length - 1 - r.lastSignalBarsAgo], `${r.key}: the bar it last fired on`);
+    assert.deepEqual([r.allHorizons, r.recentSignalDates, r.key], [[], [], `${r.subject}|${r.signalId}|${r.presetId}|${r.direction}`]);
+  }
+  const firing = data.rows.filter((r) => r.firingNow);
+  assert.ok(firing.length >= 3 && firing.length < data.rows.length, `${firing.length} of ${data.rows.length} firing now`);
+
+  // The screen on that library: the nightly kind re-detects each setup, and lists the ones firing, each once.
+  Object.assign(s, p.library!.join(data));
+  const screenSpec = JSON.parse(JSON.stringify(p.spec(c, s, list)));
+  assert.deepEqual([screenSpec.rows.length, screenSpec.settings, p.label(s, c, names.length)], [data.rows.length, JSON.parse(JSON.stringify(data.settings)), `${data.rows.length} setups`]);
+  const hits = await ADAPTERS[p.kind](screenSpec);
+  assert.deepEqual(hits.map((h) => h.key).sort(), firing.map((r) => `${r.key}|${r.lastSignalDate}`).sort(), "the firing setups");
+  for (const h of hits) {
+    const r = firing.find((x) => `${x.key}|${x.lastSignalDate}` === h.key)!;
+    assert.deepEqual([h.subject, h.direction, h.date, h.label.endsWith(` ${r.signalLabel} ${r.paramsLabel} (${r.direction})`), (h.detail ?? "").includes(`${r.occurrences} times · ${r.lastSignalBarsAgo} bars ago`)],
+      [r.subject, r.direction === "short" ? -1 : 1, r.lastSignalDate, true, true], h.key);
+  }
+
+  // A higher bar keeps a subset; one signal alone reads only that signal, with the same record for it.
+  const strict = await libraryOf({}, { hit_rate_pct: 75, min_occurrences: 20 });
+  const base = new Map(data.rows.map((r) => [r.key, r]));
+  assert.ok(strict.data.rows.length >= 1 && strict.data.rows.length < data.rows.length, `${strict.data.rows.length} at 75% and 20 signals`);
+  for (const r of strict.data.rows) { assert.ok(r.hitRate > 0.75 && r.occurrences >= 20, r.key); assert.deepEqual(r, base.get(r.key), `${r.key}: the same record`); }
+  assert.deepEqual(strict.data.rows.map((r) => r.key).sort(), data.rows.filter((r) => r.hitRate > 0.75 && r.occurrences >= 20).map((r) => r.key).sort());
+  const one = data.rows[0].signalId as string;
+  const only = await libraryOf({}, { signals: [one] });
+  assert.deepEqual([only.spec.settings.enabledSignalIds, only.data.signals, only.data.rows.map((r) => r.key).sort()], [[one], 1, data.rows.filter((r) => r.signalId === one).map((r) => r.key).sort()]);
+  // A family switched off reads none of its signals.
+  const fam = await libraryOf({}, { families: ["event"] });
+  assert.ok(fam.data.rows.length >= 1 && fam.data.rows.every((r) => r.family === "event"));
+  assert.deepEqual(fam.data.rows.map((r) => r.key).sort(), data.rows.filter((r) => r.family === "event").map((r) => r.key).sort());
+  // Weekly bars: the page's weekly knobs, rows on weekly bars' own horizons.
+  const weekly = await libraryOf({ frequency: "weekly" }, { families: ["technical"] });
+  assert.deepEqual([weekly.spec.settings.barMode, weekly.spec.settings.cooldown, weekly.spec.settings.firingLookbackBars, weekly.spec.settings.minOccurrences], ["weekly", 2, 2, 8]);
+  assert.ok(weekly.data.rows.length >= 1 && weekly.data.rows.every((r) => r.family === "technical" && r.occurrences >= 8));
+
+  // What the run refuses: an unknown signal (with the list of them), pairs, no names.
+  await assert.rejects(libraryOf({}, { signals: ["tech.nope"] }), new RegExp(`not a signal the screener has: tech\\.nope; its signals are ${UNIVERSAL_SIGNAL_CATALOG[0].id.replace(".", "\\.")}`));
+  await assert.rejects(RESEARCH[p.library!.kind]({ tickers: ["AAA"], settings: { ...UNI_PURE.DEFAULT_SWEEP_SETTINGS, mode: "pair" } }), /single names: pairs run on the page/);
+  await assert.rejects(RESEARCH[p.library!.kind]({ tickers: [], settings: UNI_PURE.DEFAULT_SWEEP_SETTINGS }), /no names to sweep/);
+  // The spec keeps a library slim whatever the run answered: the page's own builder.
+  const fat = { ...p.settings.parse({}), ...p.library!.join({ rows: [{ key: "k", subject: "AAA", allHorizons: [{ label: "3M" }], recentSignalDates: ["2026-01-02"] }], settings: UNI_PURE.DEFAULT_SWEEP_SETTINGS }) };
+  assert.deepEqual(p.spec(c, fat, list), { rows: [{ key: "k", subject: "AAA", allHorizons: [], recentSignalDates: [] }], settings: UNI_PURE.DEFAULT_SWEEP_SETTINGS });
+  // A library that can't be screened.
+  assert.throws(() => p.library!.join({ rows: [] }), /no setup qualified on these names/);
+  assert.throws(() => p.library!.join({ rows: new Array(UNI_PURE.UNIVERSAL_MAX_SETUPS + 1).fill({}) }), /10001 setups qualified, over the 10000 a screen re-detects/);
+});
