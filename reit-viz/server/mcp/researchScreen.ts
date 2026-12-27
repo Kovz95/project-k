@@ -74,7 +74,7 @@ type Meta = { ticker: string; name: string } & Record<string, unknown>;
 const FREQUENCIES = ["daily", "weekly", "monthly"] as const;
 /** The bars a call can ask for: the optimizers' three, and the quarters one page reads (a page says which it offers). */
 const PROJECTED = ["weekly_on_daily", "monthly_on_daily"] as const;
-const ASK_FREQUENCIES = [...FREQUENCIES, "quarterly", ...PROJECTED] as const;
+export const ASK_FREQUENCIES = [...FREQUENCIES, "quarterly", ...PROJECTED] as const;
 /** The date ranges a screen can read (lib/forwardReturns createDateRangeFromPreset reads the same words). */
 const PERIODS = MA_CROSS_PRESETS;
 
@@ -1572,8 +1572,8 @@ export const screenEveryRun = (p: ScreenPage) => ({
 /** A page's settings as a call gives them: a word, a number, a switch, a list of words, or (the Stock Screener's
  *  conditions) a list of small objects. Each page's own schema then reads them strictly. */
 const SETTING_OBJECT = z.record(z.string(), z.union([z.string(), z.number(), z.boolean()]));
-const SETTINGS_IN = z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string()).max(24), z.array(SETTING_OBJECT).max(12)])).optional();
-interface ScreenArgs extends SubjectArgs {
+export const SETTINGS_IN = z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string()).max(24), z.array(SETTING_OBJECT).max(12)])).optional();
+export interface ScreenArgs extends SubjectArgs {
   page: string; frequency?: string; period?: string; settings?: Record<string, string | number | boolean | string[] | Record<string, string | number | boolean>[]>;
   fired?: "recent" | "latest_bar"; within_bars?: number;
 }
@@ -1589,8 +1589,13 @@ export const scopePreset = (p: ScreenPage, names: string[], frequency: string, s
   ...(p.scope?.input === false ? {} : { inputSelection: defaultInputSelection }),
 });
 
+/** The state a saved screen reopens its page with (what its "Alert me" posts as `config`), which the page's
+ *  Templates bar applies too: null where the page's saved screens carry none. */
+export const reopenConfig = (p: ScreenPage, names: string[], c: ScreenAsk, s: Row, subject: Subject = { kind: "names" }): Row | null =>
+  p.presetKey === null ? null : p.config ? p.config(names, c, s) : { ...scopePreset(p, names, c.frequency, subject), ...p.reopen?.(s) };
+
 /** What the screen and the save share: one reading of what was asked, and the try. */
-function screenKit(k: Kit) {
+export function screenKit(k: Kit) {
   const { upper, workbook } = k;
   const { tryRun } = tryKit(k);
   const byKey = new Map(SCREENS.map((p) => [p.key, p]));
@@ -1744,7 +1749,7 @@ export function researchScreenSaveTool(k: Kit): void {
     // the nightly run repeats, and the page's state to reopen it with.
     const made = k.need(await k.api.post("/api/alerts", {
       name, screenId: p.kind, route: p.route, presetKey: p.presetKey === null ? null : p.presetKey ?? `optimizer:${p.preset}`,
-      config: p.presetKey === null ? null : p.config ? p.config(names, c, s) : { ...scopePreset(p, names, c.frequency, subject), ...p.reopen?.(s) }, spec, mode: a.every_run ? "every" : "new",
+      config: reopenConfig(p, names, c, s, subject), spec, mode: a.every_run ? "every" : "new",
     }), "saving the nightly screen")?.alert as { id: number; name: string } | undefined;
     if (!made) throw new Error("the site didn't answer with the saved screen");
     return {

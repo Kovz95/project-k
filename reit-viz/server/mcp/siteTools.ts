@@ -72,6 +72,8 @@ import type { YcDashboard } from "@/pages/yieldcorr/shared";
 import type { Api, ApiAnswer, Bars, Ctx, OwnHistory, ToolDef, ToolDeps } from "./tools";
 import { inboxChannelEdit, inboxRouteEdit, type ChannelEdit, type RouteEdit } from "./inboxChannels";
 import { SCANNER_OPENS, scannerPresetOf } from "@/stock-alerts/lib/scanner-preset";
+import { presetsWithout } from "@/lib/pagePresetList";
+import { TEMPLATE_PAGES, storedTemplates, templateId, templatePrefPath } from "./pageTemplateKeys";
 import type { SavedPreset, ScannerTimeframe } from "@/stock-alerts/lib/store/scanner";
 import { applyStockDatabaseFilters, type AssetTypeFilter, type StockDatabaseFiltersState } from "@/stock-alerts/app/database/stock/_components/types";
 import type { FullStockMetadataRow } from "../stockAlerts/actions/stock-database-actions";
@@ -4305,6 +4307,22 @@ export function siteWriteTools(k: Kit): void {
       del: async (id) => sa<void>(api, "scanner-preset-actions", "deleteScannerPreset", [String(id)]),
       shown: (x) => ({ name: x.label, tests: Array.isArray(x.conditions) ? x.conditions.length : null, timeframe: x.timeframe ?? null, scans: presetScans(x as Partial<SavedPreset>), saved_at: x.savedAt ?? null }),
     },
+    // A Research page's Templates bar (components/PagePresets remove → lib/pagePresetList presetsWithout): the list
+    // without it, written back to the page's pref. Its id is the page's key and the template's own.
+    page_template: {
+      what: `a template on a Research page's Templates bar (${Object.values(TEMPLATE_PAGES).map((T) => T.title).join(", ")})`,
+      list: async () => (await Promise.all(Object.entries(TEMPLATE_PAGES).map(async ([page, T]) =>
+        (await storedTemplates(api, need, T)).map((x) => ({ ...x, id: templateId(page, x.id), label: x.name, page: T.title }))))).flat(),
+      del: async (id) => {
+        const [page, ...own] = String(id).split(":");
+        const T = TEMPLATE_PAGES[page];
+        need(await api.post(templatePrefPath(T.key), { value: presetsWithout(await storedTemplates(api, need, T), own.join(":")) }), "deleting the template");
+      },
+      shown: (x) => {
+        const kept = (x.universe as { tickers?: unknown } | undefined)?.tickers;
+        return { id: x.id, name: x.label, page: x.page, names: Array.isArray(kept) ? kept.length : null, ...(x.dataMode && x.dataMode !== "bloomberg" ? { data_source: x.dataMode } : {}) };
+      },
+    },
     // Daily Ranks' Remove (pages/DailyRanks.tsx → lib/dailyRanksClient deleteSetup): a DELETE. Its saved days go with it,
     // as the page's question says.
     daily_ranks_list: {
@@ -4327,7 +4345,7 @@ export function siteWriteTools(k: Kit): void {
   };
   tool("delete_saved", {
     title: "Delete something a page saved",
-    description: "Delete one thing a page saved, as that page's own delete does, for good: `kind` says what (a ranking template, a Scanner template or preset, a Stock Screener preset, a Daily Ranks list, a Setups log, a snapshot of the Book, a Pair Rank composite, one of your judges from Pair Rank's judge builder), `which` is its id or its exact label. Without `which` the kind's saved ones are listed and nothing changes. Only when the person asked for that one to go: there is no undo. Two of one label are told apart by id.",
+    description: "Delete one thing a page saved, as that page's own delete does, for good: `kind` says what (a ranking template, a Scanner template or preset, a Stock Screener preset, a Research page's template, a Daily Ranks list, a Setups log, a snapshot of the Book, a Pair Rank composite, one of your judges from Pair Rank's judge builder), `which` is its id or its exact label. Without `which` the kind's saved ones are listed and nothing changes. Only when the person asked for that one to go: there is no undo. Two of one label are told apart by id.",
     inputSchema: {
       kind: z.enum(Object.keys(SAVED_KINDS) as [string, ...string[]]).describe(Object.entries(SAVED_KINDS).map(([k, v]) => `${k}: ${v.what}`).join("; ")),
       which: z.union([z.number().int().min(1), z.string().min(1).max(120)]).optional().describe("its id, or its exact label (case aside); left out, the kind's saved ones are listed"),

@@ -276,7 +276,7 @@
   { "group": "Research", "page": "Reversion Scanner", "at": ["/scanner"], "does": [
     {"research": "scanner"},
     {"nightly": "signal-scanner"},
-    {"what": "Save a scanner preset", "is": "todo", "step": "A2"}
+    {"what": "Save a template on its Templates bar, or delete one", "is": "tool", "tools": ["save_page_template", "delete_saved"]}
   ] },
   { "group": "Research", "page": "Z-Score", "at": ["/z-optimizer"], "does": [
     {"research": "z"},

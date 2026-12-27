@@ -14,13 +14,10 @@
 //   <UniversePinBanner pin={pin} liveTickers={liveRows.map((r) => r.ticker)} available={poolRows.map((r) => r.ticker)} />
 //   serialize: { …, universePin: pin.serialize() }   hydrate: pin.hydrate(s.universePin)
 import { useCallback, useMemo, useState } from "react";
+import type { TemplateUniverse } from "@/lib/templateUniverse";
 
-/** The run list stored on a template next to its config. */
-export interface TemplateUniverse {
-  tickers: string[];
-  /** ISO timestamp of the save. */
-  savedAt: string;
-}
+// The stored run list lives in lib/templateUniverse (no React), for the server too.
+export { isTemplateUniverse, makeTemplateUniverse, type TemplateUniverse } from "@/lib/templateUniverse";
 
 export type PinMode = "exact" | "live";
 
@@ -48,25 +45,6 @@ export interface UniversePin {
   tickers: string[] | null;
   serialize: () => UniversePinState | null;
   hydrate: (s: unknown) => void;
-}
-
-export function isTemplateUniverse(u: unknown): u is TemplateUniverse {
-  return !!u && typeof u === "object" && Array.isArray((u as any).tickers) && (u as any).tickers.length > 0;
-}
-
-/** Build the stored snapshot from the page's current run list (dedup, keep order). */
-export function makeTemplateUniverse(tickers: readonly (string | null | undefined)[] | null | undefined): TemplateUniverse | undefined {
-  if (!tickers) return undefined;
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const t of tickers) {
-    if (typeof t !== "string") continue;
-    const s = t.trim();
-    if (!s || seen.has(s.toUpperCase())) continue;
-    seen.add(s.toUpperCase());
-    out.push(s);
-  }
-  return out.length ? { tickers: out, savedAt: new Date().toISOString() } : undefined;
 }
 
 /** Saved vs live: names the live definition now adds / no longer has. */

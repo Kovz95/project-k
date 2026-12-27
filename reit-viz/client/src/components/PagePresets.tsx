@@ -18,16 +18,9 @@ import { ModeChip, OtherModeToggle, useModeItemFilter } from "@/components/ModeT
 import { Hinted } from "@/components/Hinted";
 import { SHARED_WIDGET_HINTS } from "@/lib/hints/sharedWidgets";
 import { isTemplateUniverse, makeTemplateUniverse, type TemplateUniverse, type UniversePin } from "@/lib/universePin";
+import { presetSaveName, presetsWithSaved, presetsWithout, type PagePreset } from "@/lib/pagePresetList";
 
-export interface PagePreset {
-  id: string;
-  name: string;
-  config: any;
-  /** Data mode it was saved in (absent = before data modes = Bloomberg). */
-  dataMode?: string;
-  /** Exact tickers the page was running on at save (absent on older saves / pages without a universe). */
-  universe?: TemplateUniverse;
-}
+export type { PagePreset } from "@/lib/pagePresetList";
 
 function loadLocal(storageKey: string): PagePreset[] {
   try {
@@ -102,14 +95,13 @@ export function PagePresets({
   }, [storageKey]);
 
   const save = () => {
-    const nm = name.trim() || `Preset ${presets.length + 1}`;
+    const nm = presetSaveName(presets, name);
     let config: any;
     try { config = capture(); } catch { return; }
-    // The pin is page state, not part of a template's definition.
-    if (config && typeof config === "object" && "universePin" in config) { const { universePin: _p, ...rest } = config; config = rest; }
     let snap: TemplateUniverse | undefined;
     try { snap = universe ? makeTemplateUniverse(universe()) : undefined; } catch { snap = undefined; }
-    const next = [...presets.filter((p) => p.name !== nm), { id: `pp-${Date.now()}`, name: nm, config, dataMode: BOOT_DATA_MODE, ...(snap ? { universe: snap } : {}) }];
+    // The list the save makes (lib/pagePresetList; the connector's save_page_template writes the same).
+    const next = presetsWithSaved(presets, nm, config, BOOT_DATA_MODE, snap, Date.now());
     setPresets(next);
     saveServerPref(storageKey, next);
     setName("");
@@ -124,7 +116,7 @@ export function PagePresets({
     setOpen(false);
   };
   const remove = (id: string) => {
-    const next = presets.filter((p) => p.id !== id);
+    const next = presetsWithout(presets, id);
     setPresets(next);
     saveServerPref(storageKey, next);
   };

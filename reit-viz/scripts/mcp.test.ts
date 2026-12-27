@@ -39,7 +39,7 @@ import { DEFAULT_SWEEP_SETTINGS as UNIVERSAL_SETTINGS } from "../client/src/lib/
 import { PAIR_OPT_DEFAULTS } from "../client/src/lib/pairOptDefaults";
 import { ATL_DEFAULTS } from "../client/src/lib/autoTrendlineDefaults";
 import { PCA_DEFAULTS, pcaMinObsEff } from "../client/src/lib/pcaDefaults";
-import { SCREENS, scopePreset } from "../server/mcp/researchScreen";
+import { SCREENS, reopenConfig, scopePreset } from "../server/mcp/researchScreen";
 import { subjectAsked, subjectCount, subjectPeriod, subjectPeriodRefusal, subjectTakers, type Subject } from "../server/mcp/researchSubject";
 import { optimizerSubjects } from "../server/mcp/researchInput";
 import { createDateRangeFromPreset } from "../client/src/lib/forwardReturns";
@@ -61,6 +61,9 @@ import { DIR_PARTS } from "../client/src/lib/absDirection";
 import { DIR_TFS } from "../client/src/lib/directionRank";
 import { defaultStockDatabaseFilters } from "../client/src/stock-alerts/app/database/stock/_components/types";
 import { SCANNER_OPENS, scannerPresetOf } from "../client/src/stock-alerts/lib/scanner-preset";
+import { presetsWithSaved, type PagePreset } from "../client/src/lib/pagePresetList";
+import { isModeScopedKey } from "../client/src/lib/dataModeBoot";
+import { TEMPLATE_PAGES } from "../server/mcp/pageTemplateKeys";
 import type { SavedPreset } from "../client/src/stock-alerts/lib/store/scanner";
 import { TIME_ZONE_KEY } from "../shared/timeZonePref";
 import { toWire } from "../shared/stockAlertsWire";
@@ -275,6 +278,8 @@ const site = {
   dbStats: "ok" as "ok" | "empty" | "down",
   /** The queries Yield Correlation's dashboard was asked. */
   ycAsked: [] as string[],
+  /** GET /api/data-mode's active source. */
+  activeMode: "bloomberg",
   prefs: new Map<string, unknown>([
     ["reit-viz:book", { v: 1, longs: [{ t: "AAA", w: 5, note: "core", at: "2026-11-02" }], shorts: [{ t: "BBB", w: null, note: "", at: "2026-12-01" }], window: 120, freq: "daily", topK: 3, hideBook: false, scope: null }],
     ["stock-alerts:time-zone:v1", "Europe/London"],
@@ -678,6 +683,7 @@ function mountSite(app: express.Express) {
   app.post("/api/abs-direction/run", (req, res) => { site.runs.push({ path: req.path, body: req.body }); res.json({ started: true }); });
   app.post("/api/setups-log/run", (req, res) => { site.runs.push({ path: req.path, body: req.body }); res.json({ started: false, state: { running: true } }); });
   app.post("/api/vs-models/run", (req, res) => { site.runs.push({ path: req.path, body: req.body }); res.json({ started: true, state: { running: true } }); });
+  app.get("/api/data-mode", (_req, res) => void res.json({ active: site.activeMode, modes: {} }));
   app.get("/api/prefs/:key", (req, res) => void res.json({ key: req.params.key, value: site.prefs.get(req.params.key) ?? null }));
   app.post("/api/prefs/:key", (req, res) => { site.prefs.set(req.params.key, req.body.value); res.json({ ok: true, key: req.params.key }); });
   // Batch 4's routes. A list as an index (server/routes.ts /api/basket/series, /weights): what was posted is kept.
@@ -2847,10 +2853,10 @@ test("the tools that change something: only with the box ticked, each as the sit
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
     return c;
   };
-  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "restore_book", "route_inbox", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_pair_composite", "save_pair_judge", "save_ranking_template", "save_research_screen", "save_scan_setup", "save_scanner_preset", "save_screener_preset", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
+  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "restore_book", "route_inbox", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_page_template", "save_pair_composite", "save_pair_judge", "save_ranking_template", "save_research_screen", "save_scan_setup", "save_scanner_preset", "save_screener_preset", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
   // The consent page says what the box covers; without it none of these tools is there to call.
   const asked = await connect(cookie, "asked");
-  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner template or preset, a ranking template or a Stock Screener preset \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
+  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner template or preset, a ranking template, a Stock Screener preset or a template on a Research page's Templates bar \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
   assert.match((await connect(cookie)).html, /It can't change or delete what you've saved, send messages, or create alerts\./);
   const reader = await open(asked.tokens);
   assert.ok(!(await reader.listTools()).tools.some((t) => WRITES.includes(t.name)));
@@ -2860,7 +2866,7 @@ test("the tools that change something: only with the box ticked, each as the sit
   const writer = await open((await connect(cookie, "ticked")).tokens);
   const tools = (await writer.listTools()).tools;
   assert.deepEqual(tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name).sort(), WRITES);
-  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "edit_inbox_channel", "merge_lists", "restore_book", "route_inbox", "save_pair_composite", "save_pair_judge", "save_scanner_preset", "set_my_ranking", "set_rank_calls", "set_tag_column"], "a tool that can delete for good says so");
+  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "edit_inbox_channel", "merge_lists", "restore_book", "route_inbox", "save_page_template", "save_pair_composite", "save_pair_judge", "save_scanner_preset", "set_my_ranking", "set_rank_calls", "set_tag_column"], "a tool that can delete for good says so");
   for (const t of tools) assert.ok((t.description ?? "").length > 40 && (t.description ?? "").length < 1200, t.name);
   const run = async (name: string, args: Record<string, unknown>) => {
     const r = await writer.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
@@ -3645,6 +3651,57 @@ test("the tools that change something: only with the box ticked, each as the sit
   assert.deepEqual([scanGone.deleted, scanGone.was.name, scanGone.left], [true, "Washouts", 4]);
   assert.deepEqual(sent("scanner-preset-actions.deleteScannerPreset").map((c) => c.arg), ["Washouts"], "the stored name, as the Scanner sends it");
   site.scanPresets = [];
+
+  // save_page_template: a Research page's Templates bar gets the list its own Save makes (lib/pagePresetList), the
+  // template holding what the page's saved screens reopen it with (researchScreen reopenConfig).
+  const TPL = TEMPLATE_PAGES.scanner.key, tplStash = site.prefs.get(TPL);
+  const tplOld: PagePreset = { id: "pp-1", name: "Old one", config: { minN: 5 }, dataMode: "bloomberg" };
+  site.prefs.set(TPL, [tplOld]);
+  const tplOf = () => site.prefs.get(TPL) as PagePreset[];
+  assert.match((await run("save_page_template", { page: "scanner", name: "  ", tickers: ["AAA"] })).error!, /the name is empty/);
+  assert.match((await run("save_page_template", { page: "scanner", name: "X" })).error!, /give tickers or a saved list/);
+  assert.match((await run("save_page_template", { page: "scanner", name: "X", tickers: ["AAA"], settings: { nope: 1 } })).error!, /no setting "nope"/);
+  assert.match((await run("save_page_template", { page: "scanner", name: "X", tickers: ["AAA", "BBB"], frequency: "weekly", settings: { mode: "pairs" } })).error!, /pairs are scanned on daily bars/);
+  assert.match((await run("save_page_template", { page: "scanner", name: "X", tickers: ["AAA"], period: "5Y" })).error!, /takes no period/);
+  assert.deepEqual(tplOf(), [tplOld], "nothing written on a refusal");
+  const scanPage = SCREENS.find((q) => q.key === "scanner")!;
+  const ask = { frequency: "weekly", period: "", firingFilter: "recent" as const, firingBars: 0 };
+  const t1 = (await run("save_page_template", { page: "scanner", name: " Office reversion ", tickers: ["aaa", "BBB", "AAA"], frequency: "weekly", settings: { min_n: 30 } })).data;
+  const made1 = tplOf()[1];
+  assert.deepEqual(tplOf(), presetsWithSaved([tplOld], "Office reversion", reopenConfig(scanPage, ["AAA", "BBB"], ask, scanPage.settings.parse({ min_n: 30 })), "bloomberg",
+    { tickers: ["AAA", "BBB"], savedAt: made1.universe!.savedAt }, Number(made1.id.slice(3))), "the list the bar's Save makes, the names kept with it");
+  assert.deepEqual(made1.config, { universeMode: "classification", groupScope: { source: "workbook", filters: {}, nations: [], exchanges: [], manual: ["AAA", "BBB"], limit: null, start: "blank" }, scanMode: "singles", scanBars: "weekly", minN: 30, pairRule: made1.config.pairRule, asOf: "" });
+  assert.deepEqual([t1.saved, t1.page, t1.name, t1.id, t1.templates_now, t1.asked, t1.configuration, "replaced" in t1, "data_source" in t1],
+    [true, "Reversion Scanner", "Office reversion", `scanner:${made1.id}`, 2, { page: "scanner", names: 2, frequency: "weekly", mode: "singles", min_n: 30 }, "singles · 2 names", false, false]);
+  const tplTwin = (await run("save_page_template", { page: "scanner", name: "Office reversion", list: "My Office" })).data;
+  assert.deepEqual([tplTwin.saved, tplTwin.already_there.id, tplOf().length], [false, `scanner:${made1.id}`, 2], "a twin is kept unless replace");
+  // Another data source: the bar saves in the one the site runs, and writes over a twin of any source.
+  site.activeMode = "factset";
+  const t2 = (await run("save_page_template", { page: "scanner", name: "Office reversion", list: "My Office", replace: true, settings: { mode: "pairs" } })).data;
+  site.activeMode = "bloomberg";
+  const made2 = tplOf()[1];
+  assert.deepEqual([t2.saved, t2.replaced, t2.data_source, tplOf().length, tplOf()[0], made2.name, made2.dataMode, made2.config.scanMode, "scanBars" in made2.config, made2.universe!.tickers.length > 0],
+    [true, `scanner:${made1.id}`, "factset", 2, tplOld, "Office reversion", "factset", "pairs", false, true]);
+  // delete_saved: the bar's own remove, by name or by id.
+  const tplList = (await run("delete_saved", { kind: "page_template" })).data;
+  assert.deepEqual(tplList.saved.map((x: Record<string, unknown>) => [x.id, x.name, x.page, x.data_source ?? null]), [["scanner:pp-1", "Old one", "Reversion Scanner", null], [`scanner:${made2.id}`, "Office reversion", "Reversion Scanner", "factset"]]);
+  const tplGone = (await run("delete_saved", { kind: "page_template", which: "old one" })).data;
+  assert.deepEqual([tplGone.deleted, tplGone.was.name, tplGone.left, tplOf().map((x) => x.id)], [true, "Old one", 1, [made2.id]]);
+  await run("delete_saved", { kind: "page_template", which: `scanner:${made2.id}` });
+  assert.deepEqual(tplOf(), []);
+  site.prefs.set(TPL, { not: "a list" });
+  assert.match((await run("save_page_template", { page: "scanner", name: "Y", tickers: ["AAA"] })).error!, /templates aren't a list: left as they are/);
+  if (tplStash === undefined) site.prefs.delete(TPL); else site.prefs.set(TPL, tplStash);
+  // Each page's entry is its bar's: the same pref, kept for both data sources, and the names kept where the bar keeps them.
+  for (const [page, T] of Object.entries(TEMPLATE_PAGES)) {
+    assert.equal(SCREENS.find((q) => q.key === page)?.presetKey, T.key, page);
+    assert.equal(isModeScopedKey(T.key), false, `${page}: one pref for both data sources`);
+  }
+  const reversionSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "client/src/pages/Scanner.tsx"), "utf8").replace(/\r\n/g, "\n");
+  assert.match(reversionSrc, /<PagePresets\s+storageKey="reit-viz:scanner:presets"[\s\S]{0,3000}?universe=\{\(\) => activeTickers\}/);
+  const barSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "client/src/components/PagePresets.tsx"), "utf8").replace(/\r\n/g, "\n");
+  assert.match(barSrc, /const nm = presetSaveName\(presets, name\);[\s\S]{0,600}?const next = presetsWithSaved\(presets, nm, config, BOOT_DATA_MODE, snap, Date\.now\(\)\);\s+setPresets\(next\);\s+saveServerPref\(storageKey, next\);/);
+  assert.match(barSrc, /const next = presetsWithout\(presets, id\);\s+setPresets\(next\);\s+saveServerPref\(storageKey, next\);/);
 
   // save_ranking_template: the Ranking page's own body.
   fresh();
