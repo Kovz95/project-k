@@ -261,6 +261,8 @@ const site = {
     { id: "b1", name: "My Office", tickers: ["AAA", "BBB"] },
     { id: "b2", name: "Scratch", tickers: ["AAA", "CCC"], weighting: "custom", customWeights: { AAA: 0.6, CCC: 0.4 }, pairs: [{ a: "AAA", b: "CCC" }], alerts: { enabled: true } },
   ] as Record<string, any>[],
+  /** The auto baskets /api/lists?auto=1 builds (server/lists/auto.ts). */
+  autoLists: [{ id: "auto:sub:office", name: "Auto Sub: Office", tickers: ["AAA", "BBB", "CCC"] }] as Record<string, any>[],
   /** What the alert price database's counts answer: as stored, nothing stored (the action's zeros), or the stack down. */
   dbStats: "ok" as "ok" | "empty" | "down",
   /** The queries Yield Correlation's dashboard was asked. */
@@ -439,7 +441,11 @@ function mountSite(app: express.Express) {
   app.get("/api/lists/similar", (_req, res) => void res.json({ pairs: [{ imported: "b2", other: "b1", shared: 1, importedSize: 2, otherSize: 2, overlap: 0.5 }], over: 0.8 }));
   app.post("/api/lists/merge", (req, res) => { kept(req); res.json({ list: { id: req.body.imported, name: req.body.name, tickers: ["AAA", "BBB", "CCC"] } }); });
   app.post("/api/lists/keep-both", (req, res) => { kept(req); res.json({}); });
-  app.get("/api/lists", (req, res) => void res.json({ lists: site.baskets.map((b) => ({ pairs: [], alerts: { enabled: false }, kind: "list", ...b })), symbolsError: req.query.symbols === "0" ? undefined : null }));
+  app.get("/api/lists", (req, res) => void res.json({
+    lists: site.baskets.map((b) => ({ pairs: [], alerts: { enabled: false }, kind: "list", ...b })),
+    ...(req.query.auto === "1" ? { auto: site.autoLists.map((b) => ({ pairs: [], alerts: { enabled: false }, kind: "auto", ...b })), autoError: null } : {}),
+    symbolsError: req.query.symbols === "0" ? undefined : null,
+  }));
   // The Lists page's own saves (server/lists/index.ts): an upsert by id, and a delete.
   app.post("/api/lists", (req, res) => {
     const b = req.body as Record<string, any>;
@@ -2813,10 +2819,10 @@ test("the tools that change something: only with the box ticked, each as the sit
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
     return c;
   };
-  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "restore_book", "route_inbox", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_ranking_template", "save_research_screen", "save_scan_setup", "set_classification", "set_nightly_scan", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
+  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "restore_book", "route_inbox", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_ranking_template", "save_research_screen", "save_scan_setup", "set_classification", "set_my_ranking", "set_nightly_scan", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
   // The consent page says what the box covers; without it none of these tools is there to call.
   const asked = await connect(cookie, "asked");
-  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), a Scanner or ranking template \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
+  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks, a Scanner or ranking template \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
   assert.match((await connect(cookie)).html, /It can't change or delete what you've saved, send messages, or create alerts\./);
   const reader = await open(asked.tokens);
   assert.ok(!(await reader.listTools()).tools.some((t) => WRITES.includes(t.name)));
@@ -2826,7 +2832,7 @@ test("the tools that change something: only with the box ticked, each as the sit
   const writer = await open((await connect(cookie, "ticked")).tokens);
   const tools = (await writer.listTools()).tools;
   assert.deepEqual(tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name).sort(), WRITES);
-  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "edit_inbox_channel", "merge_lists", "restore_book", "route_inbox", "set_tag_column"], "a tool that can delete for good says so");
+  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "edit_inbox_channel", "merge_lists", "restore_book", "route_inbox", "set_my_ranking", "set_tag_column"], "a tool that can delete for good says so");
   for (const t of tools) assert.ok((t.description ?? "").length > 40 && (t.description ?? "").length < 1200, t.name);
   const run = async (name: string, args: Record<string, unknown>) => {
     const r = await writer.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
@@ -3361,6 +3367,45 @@ test("the tools that change something: only with the box ticked, each as the sit
   assert.ok(!(site.prefs.get(SNAPS) as Record<string, any>[]).some((x) => x.id === "s_old"), "the page's delete: the list without it");
   site.prefs.set("reit-viz:book", bookStash);
   site.prefs.delete(SNAPS);
+
+  // set_my_ranking: Weekly Ranks' own order, as the page loads, follows the group, puts an order in and saves it.
+  fresh();
+  const RANKS = "reit-viz:weekly-ranks:rankings";
+  const ranksStash = site.prefs.get(RANKS);
+  const oldMine = { label: "My Office", order: ["BBB", "AAA", "ZZZ"], pins: [["ZZZ", "AAA"], ["BBB", "AAA"]], ties: [], pinMeta: { "ZZZ>AAA": { at: "2026-12-01T00:00:00.000Z", note: "old" }, "BBB>AAA": { at: "2026-12-02T00:00:00.000Z" } }, tieMeta: {},
+    log: [], snapshots: [], compareId: "", history: [{ date: "2026-12-20", order: ["BBB", "AAA", "ZZZ"] }], updatedAt: "2026-12-20T00:00:00.000Z" };
+  const oldGone = { label: "Old list", order: ["AAA", "DDD"], pins: [], ties: [], pinMeta: {}, tieMeta: {}, log: [], snapshots: [], compareId: "", history: [] };
+  site.prefs.set(RANKS, { v: 2, activeKey: "basket:b2", rankings: { "basket:b1": oldMine, "basket:gone1": oldGone }, migrated: { bloomberg: "2026-11-01T00:00:00.000Z" } });
+  assert.match((await run("set_my_ranking", { ranking: "My Office", order: ["CCC"] })).error!, /not in My Office: CCC\. Add them to it first \(edit_list\)/);
+  assert.match((await run("set_my_ranking", { ranking: "My Office", order: ["AAA", "aaa"] })).error!, /named more than once: AAA/);
+  assert.match((await run("set_my_ranking", { ranking: "Nope", order: ["AAA"] })).error!, /no list or ranking "Nope"/);
+  assert.match((await run("set_my_ranking", { ranking: "Auto Sub: Office", order: ["AAA"] })).error!, /the auto basket "Auto Sub: Office" has no ranking yet: rank it once on Weekly Ranks/);
+  assert.equal(JSON.stringify((site.prefs.get(RANKS) as Record<string, any>).rankings["basket:b1"]), JSON.stringify(oldMine), "nothing refused is written");
+  const myRanked = (await run("set_my_ranking", { ranking: "My Office", order: ["aaa"] })).data;
+  assert.deepEqual(myRanked, { ranking: "My Office", key: "basket:b1", changed: true, names: 2, followed_group: { joined: 0, left: 1, pins_dropped: 1, ties_dropped: 0 },
+    top: [{ place: 1, ticker: "AAA", was: 2 }, { place: 2, ticker: "BBB", was: 1 }] });
+  const rb = site.prefs.get(RANKS) as Record<string, any>;
+  const mine = rb.rankings["basket:b1"];
+  assert.deepEqual([mine.order, mine.pins, Object.keys(mine.pinMeta), mine.history.map((p: { date: string }) => p.date)], [["AAA", "BBB"], [["BBB", "AAA"]], ["BBB>AAA"], ["2026-12-20", "2026-12-24"]],
+    "the group followed (ZZZ and its pin gone), the order put in, today's order in the history");
+  assert.deepEqual(mine.log.map((e: Record<string, any>) => [e.kind, e.a, e.b, e.op, e.src, e.note]), [["pin", "ZZZ", "AAA", "remove", "book", "old"]], "the dropped pin logged as the page logs it");
+  assert.ok(mine.updatedAt > oldMine.updatedAt);
+  assert.deepEqual([rb.activeKey, rb.migrated, rb.rankings["basket:gone1"]], ["basket:b2", { bloomberg: "2026-11-01T00:00:00.000Z" }, oldGone], "the rest of the store as it was");
+  const myAgain = (await run("set_my_ranking", { ranking: "b1", order: ["AAA"] })).data;
+  assert.deepEqual([myAgain.changed, JSON.stringify((site.prefs.get(RANKS) as Record<string, any>).rankings["basket:b1"])], [false, JSON.stringify(mine)], "the same order again: nothing to save, as on the page");
+  const bookNow = site.prefs.get("reit-viz:book");
+  site.prefs.set("reit-viz:book", { v: 1, longs: [{ t: "AAA", w: 5, note: "", at: "2026-11-02" }], shorts: [{ t: "BBB", w: null, note: "", at: "2026-12-01" }] });
+  const shorts = (await run("set_my_ranking", { ranking: "book:short", order: ["BBB"] })).data;
+  site.prefs.set("reit-viz:book", bookNow);
+  assert.deepEqual([shorts.ranking, shorts.note, shorts.names], ["Long/Short Book · Shorts", "a new ranking of this group", 1]);
+  const bs = (site.prefs.get(RANKS) as Record<string, any>).rankings["book:short"];
+  assert.deepEqual([bs.label, bs.order, bs.pins, bs.history], ["Long/Short Book · Shorts", ["BBB"], [], [{ date: "2026-12-24", order: ["BBB"] }]]);
+  const myGone = (await run("set_my_ranking", { ranking: "Old list", order: ["DDD"] })).data;
+  assert.deepEqual([myGone.key, myGone.ranking, (site.prefs.get(RANKS) as Record<string, any>).rankings["basket:gone1"].order], ["basket:gone1", "Old list", ["DDD", "AAA"]], "a ranking whose list went: its own names");
+  (site.prefs.get(RANKS) as Record<string, any>).rankings["basket:auto:sub:office"] = { ...oldGone, label: "Subindustry: Office", order: ["CCC", "BBB"] };
+  const autoR = (await run("set_my_ranking", { ranking: "auto:sub:office", order: ["AAA"] })).data;
+  assert.deepEqual([autoR.ranking, (site.prefs.get(RANKS) as Record<string, any>).rankings["basket:auto:sub:office"].order], ["Subindustry: Office", ["AAA", "CCC", "BBB"]], "an auto basket myRanked before keeps the label the page gave it");
+  if (ranksStash === undefined) site.prefs.delete(RANKS); else site.prefs.set(RANKS, ranksStash);
 
   // save_scan_setup: the Scanner page's own template, its tests read by the engine first.
   fresh();

@@ -10,6 +10,10 @@
 
 import { dayInZone } from "@/lib/timeFormat";
 import { currentTimeZone } from "@/lib/timeZone";
+import { LOG_CAP, appendLog, pinKey, tieKey } from "./rankCalls";
+
+// The call keys and the log's append live in ./rankCalls (no imports), which the server's tools read too.
+export { LOG_CAP, appendLog, pinKey, tieKey };
 
 export interface CallMeta {
   /** ISO datetime the call was made. */
@@ -46,11 +50,6 @@ export interface HistSnapshot {
   tieMeta?: Record<string, CallMeta>;
 }
 
-/** Newest events kept per list. */
-export const LOG_CAP = 5000;
-
-export function pinKey(a: string, b: string): string { return `${a}>${b}`; }
-export function tieKey(a: string, b: string): string { return a < b ? `${a}≈${b}` : `${b}≈${a}`; }
 
 /** Calendar date (YYYY-MM-DD) of a Date in the app's time zone — never the UTC date. */
 export function localDate(d: Date = new Date()): string {
@@ -109,11 +108,6 @@ export function callDate(kind: "pin" | "tie", a: string, b: string, meta: CallMe
   return { date: seen, inferred: seen != null };
 }
 
-/** Append an event, keeping the newest LOG_CAP. */
-export function appendLog(log: CallEvent[], ...evs: CallEvent[]): CallEvent[] {
-  const next = [...log, ...evs];
-  return next.length > LOG_CAP ? next.slice(next.length - LOG_CAP) : next;
-}
 
 /** Drop the most recent `add` of this call (duel Undo: the mis-click never happened). */
 export function dropLastAdd(log: CallEvent[], kind: "pin" | "tie", a: string, b: string): CallEvent[] {
