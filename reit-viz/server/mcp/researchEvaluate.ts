@@ -7,7 +7,8 @@
 // "save this" speak of one thing. What an Evaluate adds is how each signal is traded: the side, the target and the
 // wait after a signal, each the page's own unless given.
 import { z } from "zod";
-import { MA_CROSS_PRESETS } from "@/lib/maCrossDefaults";
+import { MA_CROSS_DEFAULTS, MA_CROSS_EVAL_DEFAULTS, MA_CROSS_PRESETS } from "@/lib/maCrossDefaults";
+import { DUAL_MA_FREQUENCY } from "@/lib/dualMaDefaults";
 import { RSI_EVAL_DEFAULTS, RSI_REGIME_DEFAULTS } from "@/lib/rsiRegimeDefaults";
 import { SLOW_STOCH_DEFAULTS, SLOW_STOCH_EVAL_DEFAULTS, slowStochFreqKey } from "@/lib/slowStochDefaults";
 import { TVA_DEFAULTS, TVA_EVAL_DEFAULTS, tvaResample } from "@/lib/tvaDefaults";
@@ -39,6 +40,11 @@ export interface EvaluatePage {
   defaults: { frequency: string; datePreset: string; side: "long" | "short"; targetPct: number; minHold: number };
   /** The page's own state for the run, from what was asked. */
   settings(c: EvaluateAsk, s: Row): Row;
+  /** Settings of the page's Screen its Evaluate doesn't read, each with why: refused when given, and not listed. */
+  screenOnly?: Record<string, string>;
+  /** The page's Evaluate is a backtest, trade by trade: it has no side, target or wait of its own, and the answer is
+   *  its statistics and its trades. Why, for the refusal. */
+  trades?: string;
   notOffered: string;
 }
 
@@ -134,6 +140,34 @@ export const EVALUATE: EvaluatePage[] = [
     settings: (c, s) => ({ evalTriggerKey: s.trigger, evalFilterKeys: s.filters, evalDirection: c.side, frequency: c.frequency, targetReturn: c.targetPct / 100, minHold: c.minHold, horizon: COMBO_DEFAULTS.horizon }),
     notOffered: NOT_OFFERED,
   },
+  {
+    key: "macross", kind: "research-ma-cross-evaluate",
+    what: "MA Cross's Evaluate: every time a fast average crossed a slow one (or the price crossed an average) on a name, up for long and down for short (`signal_side`, or `side`: the same thing), and what the price did after each.",
+    defaults: { frequency: MA_CROSS_DEFAULTS.frequency, datePreset: MA_CROSS_DEFAULTS.datePreset, side: MA_CROSS_EVAL_DEFAULTS.side, targetPct: MA_CROSS_DEFAULTS.targetReturn * 100, minHold: MA_CROSS_DEFAULTS.minHold },
+    // pages/MACrossoverOptimizer.tsx runEvaluate (lib/maCrossEvaluate maCrossEvaluateRun): the Evaluate tab's state.
+    // The inputs its other signal types read (three averages, a slope, an indicator, two legs) are the page's own.
+    settings: (c, s) => {
+      const D = MA_CROSS_DEFAULTS, E = MA_CROSS_EVAL_DEFAULTS;
+      return {
+        frequency: c.frequency, returnBasis: D.returnBasis, peerLevel: D.peerLevel, signalType: s.signal, maType: s.ma_type, evalSlowMaType: s.slow_type ?? s.ma_type,
+        evalFastPeriod: s.signal === "crossover" ? s.fast : s.length, evalSlowPeriod: s.slow, evalMidPeriod: E.midPeriod, evalWithPrice: E.withPrice, legA: D.legA, legB: D.legB,
+        signalFamily: D.signalFamily, slopeLookback: D.slopeLookback, indicatorSource: D.indicatorSource, indicatorSourcePeriod: D.indicatorSourcePeriod,
+        framaFC: D.framaFC, framaSC: D.framaSC, t3Vf: D.t3Vf, almaOffset: D.almaOffset, almaSigma: D.almaSigma, evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold,
+      };
+    },
+    screenOnly: { cross: "an Evaluate reads every crossing; fresh or standing is the Screen's question" },
+    notOffered: `the page's other signal types (three averages, an average's slope, an indicator against its average, two-leg combos), returns relative to peers, hourly bars, ${NOT_OFFERED}`,
+  },
+  {
+    key: "dualma", kind: "research-dual-ma-evaluate",
+    what: "Dual MA's Evaluate: one configuration's backtest on a name, trade by trade: its statistics (trades, win rate, average trade, profit factor, total and annual return, volatility, Sharpe, the deepest drawdown, time in the market, and buy and hold beside them) and each trade's side, entry, exit, bars and return.",
+    defaults: { frequency: DUAL_MA_FREQUENCY, datePreset: "", side: "long", targetPct: 0, minHold: 0 },
+    // pages/DualMAOptimizer.tsx handleEvaluate (lib/dualMaEvaluate dualMaEvaluateRun): the Evaluate tab's state.
+    settings: (c, s) => ({ frequency: c.frequency, biasMAType: s.bias_type, biasLen: s.bias_length, triggerMAType: s.trigger_type, triggerLen: s.trigger_length, slopeMethod: s.slope, slopeLookback: s.slope_lookback,
+      slopeMinPct: s.slope_min_pct / 100, allowShort: s.allow_short }),
+    trades: "Dual MA's Evaluate is a backtest of the configuration's own entries and exits: longs, and shorts where allow_short is on",
+    notOffered: "pairs, a combined basket, a metric as the input series, the projected frequencies (W/D, M/D) and the equity curve: the page itself has those",
+  },
 ];
 export const EVALUATE_KEYS = EVALUATE.map((p) => p.key) as [string, ...string[]];
 
@@ -146,11 +180,17 @@ const ownHold = (p: EvaluatePage): boolean => "min_hold_bars" in (screenOf(p.key
 const ownSide = (p: EvaluatePage): boolean => "signal_side" in (screenOf(p.key).settings as z.ZodObject<z.ZodRawShape>).shape;
 
 /** What a page's entry says of itself, for research_pages. */
-export const evaluateEveryRun = (p: EvaluatePage) => ({
+export const evaluateEveryRun = (p: EvaluatePage) => (p.trades ? {
+  frequency: p.defaults.frequency, frequencies: offeredOf(p), period: null, period_note: screenOf(p.key).noPeriod ?? null, no_side_target_or_wait: p.trades,
+} : {
   frequency: p.defaults.frequency, frequencies: offeredOf(p), period: p.defaults.datePreset, periods: PERIODS,
   side: p.defaults.side, ...(ownSide(p) ? { side_is: "the configuration's signal_side: either word sets it" } : {}), target_return_pct: p.defaults.targetPct, min_hold_bars: p.defaults.minHold,
 });
-export const evaluateSettings = (p: EvaluatePage) => screenOf(p.key);
+/** The settings an Evaluate reads: its Screen's, less the ones that are the Screen's alone. */
+export const evaluateSettings = (p: EvaluatePage) => {
+  const sc = screenOf(p.key), drop = Object.keys(p.screenOnly ?? {});
+  return drop.length ? { ...sc, settings: (sc.settings as z.ZodObject<z.ZodRawShape>).omit(Object.fromEntries(drop.map((k) => [k, true])) as { [k: string]: true }), doc: Object.fromEntries(Object.entries(sc.doc).filter(([k]) => !drop.includes(k))) } : sc;
+};
 
 const sig = (v: unknown, n: number) => (typeof v === "number" && Number.isFinite(v) ? +v.toPrecision(n) : null);
 const pct = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? sig(v * 100, 4) : null);
@@ -163,9 +203,9 @@ export function researchEvaluateTool(k: Kit): void {
   tool("research_evaluate", {
     title: "Research: evaluate",
     description: [
-      "One configuration of a Research page on the names given, signal by signal: the page's own Evaluate. For each name: how many times the signal fired, and at each horizon (1W to 1Y) the share that reached the target, the share that ended the right way, the average and median return, its t-statistic and the average worst move against it; then the signals themselves, newest first, each with its date, entry price and return at every horizon.",
-      "`page` and `settings` name the configuration, the same one research_screen takes (research_pages lists each page's settings; anything left out is the page's own default). `side` is the way each signal is traded (the page's own unless given; the same thing as a configuration's `signal_side`), `target_return_pct` the move that counts as a hit, `min_hold_bars` the bars a new signal waits after the last.",
-      "Returns are the price's own move in percent, so a short wins on a negative one. research_optimize says which configuration was best; this is one configuration's whole record, and one picked for its record flatters itself.",
+      "One configuration of a Research page on the names given, signal by signal: the page's own Evaluate. For each name: how many times the signal fired, and at each horizon (1W to 1Y) the share that reached the target, the share that ended the right way, the average and median return, its t-statistic and the average worst move against; then the signals, newest first, with date, entry and each horizon's return. dualma is a backtest: its statistics and trades, with no side, target or wait.",
+      "`page` and `settings` name the configuration, the same one research_screen takes (research_pages lists them; anything left out is the page's default). `side` is the way each signal is traded (the page's own unless given; the same thing as a configuration's `signal_side`), `target_return_pct` the move that counts as a hit, `min_hold_bars` the bars a new signal waits after the last.",
+      "Returns are the price's own move in percent, so a short wins on a negative one. research_optimize says which configuration was best; this is one's whole record, and one picked for its record flatters itself.",
       "Up to 20 names a call (`tickers`, or a saved `list`). If it answers `running`, call again with the same arguments.",
     ].join(" "),
     inputSchema: {
@@ -185,6 +225,13 @@ export function researchEvaluateTool(k: Kit): void {
     if (!!a.list === !!a.tickers?.length) throw new Error("give tickers or a saved list, one of the two");
     // The configuration is the page's Screen's: its settings, its refusals, its name.
     const sc = screenOf(p.key);
+    // A setting that is the Screen's alone, and what a backtest has none of: said before anything runs.
+    for (const [key, why] of Object.entries(p.screenOnly ?? {})) if (a.settings?.[key] != null) throw new Error(`${a.page}'s Evaluate doesn't read ${key}: ${why}`);
+    if (p.trades) {
+      const given = [["side", a.side], ["target_return_pct", a.target_return_pct], ["min_hold_bars", a.min_hold_bars]].filter(([, v]) => v != null).map(([k]) => k);
+      if (given.length) throw new Error(`${a.page} has no ${given.join(", ")}: ${p.trades}`);
+      if (a.period && sc.noPeriod) throw new Error(`${a.page} has no period: ${sc.noPeriod}`);
+    }
     // The page's one Min Hold: where its Screen takes it as a setting, either word sets it.
     const hold = ownHold(p);
     if (hold && a.min_hold_bars != null && a.settings?.min_hold_bars != null && a.settings.min_hold_bars !== a.min_hold_bars) throw new Error(`${a.page} has one wait, and min_hold_bars was given twice with two values: give it once`);
@@ -206,12 +253,32 @@ export function researchEvaluateTool(k: Kit): void {
     const names = k.tickersOf(a.list ? (await k.basket(k.api, a.list)).tickers : a.tickers!, 20, ctx);
     const book = new Map((await k.workbook(k.api)).map((n) => [k.upper(n.ticker), n]));
     const metas = names.map((t) => ({ ticker: t, name: book.get(t)?.name ?? t }));
-    const t = await tryRun(p.kind, { list: metas, datePreset: c.period, settings: p.settings(c, s) }, a.fresh, ctx);
-    const asked = { page: p.key, names: names.length, frequency: c.frequency, period: c.period, side: c.side, target_return_pct: c.targetPct, min_hold_bars: c.minHold, ...sc.asked(s) };
+    const t = await tryRun(p.kind, p.trades ? { list: metas, settings: p.settings(c, s) } : { list: metas, datePreset: c.period, settings: p.settings(c, s) }, a.fresh, ctx);
+    const asked = p.trades ? { page: p.key, names: names.length, frequency: c.frequency, ...sc.asked(s) }
+      : { page: p.key, names: names.length, frequency: c.frequency, period: c.period, side: c.side, target_return_pct: c.targetPct, min_hold_bars: c.minHold, ...Object.fromEntries(Object.entries(sc.asked(s)).filter(([key]) => !(key in (p.screenOnly ?? {})))) };
     const configuration = sc.label(s, { frequency: c.frequency, period: c.period, firingFilter: "recent", firingBars: 0 }, names.length);
     if (t.status === "running") return { asked, configuration, running: true, seconds_so_far: Math.round(t.ms / 1000), note: "still running, and it carries on: call research_evaluate again with the same arguments to read it (or start_job, which waits)" };
     const rows = ((t.data as { rows?: Row[] })?.rows ?? []);
     const done = rows.filter((r) => !r.none);
+    // A backtest: its statistics in percent, and its trades newest first.
+    if (p.trades) return {
+      asked, configuration, data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.note ? { note: t.note } : {}),
+      rows: done.map((r) => {
+        const st = r.stats as Row, trades = (r.trades as Row[]) ?? [];
+        return {
+          ticker: r.ticker, bars: r.bars, from: r.from, to: r.to,
+          trades: st.nTrades, wins: st.nWins, win_rate_pct: pct(st.hitRate), avg_trade_pct: pct(st.meanRet), median_trade_pct: pct(st.medianRet), avg_win_pct: pct(st.winRet), avg_loss_pct: pct(st.lossRet),
+          profit_factor: sig(st.profitFactor, 4), total_return_pct: pct(st.totalReturn), buy_hold_return_pct: pct(st.buyHoldReturn), annual_return_pct: pct(st.annualReturn), annual_vol_pct: pct(st.annualVol),
+          sharpe: sig(st.sharpe, 3), max_drawdown_pct: pct(st.maxDD), time_in_market_pct: pct(st.timeInMarket),
+          ...(a.signals > 0 ? {
+            record: trades.slice(-a.signals).reverse().map((x) => ({ n: x.n, side: x.side, entry: x.entry, exit: x.exit, bars: x.bars, entry_price: x.entryPrice, exit_price: x.exitPrice, return_pct: pct(x.ret) })),
+            ...(trades.length > a.signals ? { record_shown: a.signals } : {}),
+          } : {}),
+        };
+      }),
+      ...(rows.some((r) => r.none) ? { too_little_history: rows.filter((r) => r.none).map((r) => r.ticker) } : {}),
+      caution: "One configuration's past on each name: a handful of trades proves little, and a configuration picked for its record flatters itself. The last trade may still be open: it is closed at the newest bar.",
+    };
     return {
       asked, configuration, data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.note ? { note: t.note } : {}),
       rows: done.map((r) => {

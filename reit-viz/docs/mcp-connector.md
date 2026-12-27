@@ -118,7 +118,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `research_pages` | none: `shared/mcpCoverage.json` and `server/mcp/researchTools.ts` | the Research hub's pages, the verbs each has and the tool that runs each; with a page, what its Optimize sweeps and its own settings with their defaults |
 | `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`, `research-harsi`, `research-zscore`, `research-momentum`, `research-combo`, `research-ma-slope`, `research-range`, `research-pair-opt`, `research-auto-trendline`, `research-pca`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI, Z-Score, Momentum, Combo, MA Slope, Range, Pair Optimizer, Fractal Trendline backtest, PCA): each name's best configurations, what followed their signals (Dual MA: a trade backtest; Pair Optimizer: pairs, not names; PCA: the group as one), and where the name stands today |
 | `research_screen` | `POST /api/alerts/try` with the page's nightly kind (`rsi-regime-signal`, `oscillators-signal`, `slow-stoch-signal`, `roc-signal`, `tva-signal`, `harsi-signal`, `momentum-signal`, `zscore-signal`, `combo-signal`, `dual-ma-signal`, `ma-cross-signal`, `gap-fill`, `fib-levels`, `ma-slope`, `signal-scanner`, `auto-trendline`, `pattern-screener`, `range-bands`, `macro-sensitivity`, `levels-breakouts`, `pd-screener`, `attribution-screener`, `stock-screener`, `universal-screener`), `GET /api/alerts/try/:key` | which of the names given are firing one configuration of a Research page now (RSI Regime, Oscillators, Slow Stochastic, ROC, TVA, HARSI, Momentum, Z-Score, Combo, Dual MA, MA Cross so far), each with its side and the bar it fired on, or what a scanner page's scan finds now (Gap Fill, Fibonacci, MA Slope, the Reversion Scanner, Fractal Trendline, the Pattern Screener, Range's pool search, Macro Sensitivity, Levels & Trendlines' breaks, the Valuation Screener's two tabs, the Stock Screener's conditions, the Universal Hit-Rate screener's setups firing now); nothing saved |
-| `research_evaluate` | `POST /api/alerts/try` (`research-<page>-evaluate`), `GET /api/alerts/try/:key`, `/api/tickers`, `/api/classification-overrides`, `/api/baskets` | one configuration of a Research page on names given, signal by signal: the page's own Evaluate (RSI Regime, Slow Stochastic, TVA, Oscillators, ROC, HARSI, Z-Score, Momentum and Combo so far); nothing saved |
+| `research_evaluate` | `POST /api/alerts/try` (`research-<page>-evaluate`), `GET /api/alerts/try/:key`, `/api/tickers`, `/api/classification-overrides`, `/api/baskets` | one configuration of a Research page on names given, signal by signal: the page's own Evaluate (RSI Regime, Slow Stochastic, TVA, Oscillators, ROC, HARSI, Z-Score, Momentum, Combo, MA Cross and Dual MA so far); nothing saved |
 | `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs, Similar Setups, the Setups Screener, Sigma Snapshot, Price action, Rank Matrix and its Pairs tab, Ranking, Re-rate and Residence, the Valuation Workbench's Bull / Bear, Attribution and the verdict's track record): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
 | `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`, `-rank-matrix-pairs`, `-ranking`, `-val-rerate`, `-bull-bear`, `-attribution`, `-pd-verdict`, `-regression`, `-driver-scan`, `-pair-detail`, `-pair-signals`, `-book-matrix`, `-basket-performance`, `-rates-forward`, `-macro-regime`, `-signal-rank`, `-pair-ratios`, `-guidance-walk`, `-fundamental-drivers`, `-chart-similar-setups`, `-chart-patterns`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
@@ -658,6 +658,27 @@ With `viz:write`:
         population σ of the window before the bar) on a multiple, a yield and the close, the momentum return and
         its percentile written out, and Combo against the signals its nightly Screen's own pass finds
         (`evalComboScreenTicker`), on daily and weekly bars.
+    - **MA Cross and Dual MA** (2026-12-27): `lib/maCrossEvaluate` `maCrossEvaluateRun` and `lib/dualMaEvaluate`
+      `dualMaEvaluateRun`. Every optimizer page's Evaluate runs through the connector now.
+      - **MA Cross** reads the configuration its Screen takes: a crossover's two lengths and types, or a price
+        cross's one. The Screen's `cross` (fresh or standing) is the Screen's question alone: an entry names such
+        settings (`screenOnly`), the tool refuses them and research_pages doesn't list them under Evaluate. The
+        tab's other inputs (the three-average signals' middle length, the slope, the indicator, the two legs) are
+        the page's opening values (`MA_CROSS_EVAL_DEFAULTS`, which the page's state reads), and the returns are the
+        name's own (the page's Relative basis stays the page's). Its side and wait are the Screen's `signal_side`
+        and `min_hold_bars`.
+      - **Dual MA's Evaluate is a backtest**, not a record of signals: an entry says so (`trades`), the tool
+        refuses a side, a target, a wait and a date range for it (the page reads every bar since 2000), and the
+        answer is the backtest's statistics in percent (trades, win rate, average and median trade, average win
+        and loss, profit factor, total and annual return, volatility, Sharpe, the deepest drawdown, time in the
+        market, buy and hold) and its trades newest first (side, entry, exit, bars, prices, return). The module
+        also hands back the bars' dates, which the page didn't keep. The page swallowed an error and showed
+        nothing; the run answers such a name as having no record.
+      - Old handler bodies against the modules on the engine: 300 random page states a page (MA Cross on all
+        seven of its signal types), 7,759 signals and 16,512 trades, every answer equal. On the real engine MA
+        Cross's crossings are counted again from averages written out in the test, and each Dual MA trade is held
+        to its bars: the prices on its dates, its return from them, one position at a time, the statistics
+        counted from the trades, and the whole against the page's Screen's own pass.
   - **`save_research_screen`** (A3, 2026-12-26) saves that screen to run every night: what the page's "Alert me"
     posts after "Screen this config" (`components/AlertMeButton`).
     - It reads what was asked exactly as `research_screen` does (one function, `readAsk`), so the saved spec is the
