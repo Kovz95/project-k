@@ -35,7 +35,9 @@ import { RANGE_DEFAULTS, rangeOpeningIndicators } from "../client/src/lib/rangeD
 import { DEFAULT_SR_CONFIG as LEVELS_SR_CONFIG } from "../client/src/lib/levelsDefaults";
 import { ATTR_PRESETS } from "../client/src/lib/attributionScreenDefaults";
 import { EVALUATE } from "../server/mcp/researchEvaluate";
-import { DEFAULT_SWEEP_SETTINGS as UNIVERSAL_SETTINGS } from "../client/src/lib/universalSweepDefaults";
+import { DEFAULT_SWEEP_SETTINGS as UNIVERSAL_SETTINGS, universalSweepSettings } from "../client/src/lib/universalSweepDefaults";
+import { SAVED_SCREENS_KEY, savedScreenOf, type SavedScreen } from "../client/src/lib/universalSavedScreens";
+import { emptyClassFilters } from "../client/src/lib/classFilterCore";
 import { PAIR_OPT_DEFAULTS } from "../client/src/lib/pairOptDefaults";
 import { ATL_DEFAULTS } from "../client/src/lib/autoTrendlineDefaults";
 import { PCA_DEFAULTS, pcaMinObsEff } from "../client/src/lib/pcaDefaults";
@@ -2953,10 +2955,10 @@ test("the tools that change something: only with the box ticked, each as the sit
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
     return c;
   };
-  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "edit_workspace", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "rename_chart", "restore_book", "route_inbox", "run_now", "save_chart", "save_chart_view", "save_daily_ranks_list", "save_list", "save_matrix_list", "save_nightly_scan", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pair_template", "save_pullback_setup", "save_ranking_template", "save_research_screen", "save_scan_setup", "save_scanner_preset", "save_screener_preset", "save_wall", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
+  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "edit_workspace", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "rename_chart", "restore_book", "route_inbox", "run_now", "save_chart", "save_chart_view", "save_daily_ranks_list", "save_list", "save_matrix_list", "save_nightly_scan", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pair_template", "save_pullback_setup", "save_ranking_template", "save_research_screen", "save_scan_setup", "save_scanner_preset", "save_screener_preset", "save_universal_screen", "save_wall", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
   // The consent page says what the box covers; without it none of these tools is there to call.
   const asked = await connect(cookie, "asked");
-  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one renamed or deleted\), a view on Charts' view menu \(or one deleted\), a saved workspace renamed, filed in a folder or deleted \(or a folder renamed or cleared\), a chart wall made from a list \(or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner template or preset, a ranking template, a Stock Screener preset, a template on a Research page's Templates bar, a Pullback in trend setup, a list of series on Correlation's Matrix tab or a template on its Pairwise tab \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
+  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one renamed or deleted\), a view on Charts' view menu \(or one deleted\), a saved workspace renamed, filed in a folder or deleted \(or a folder renamed or cleared\), a chart wall made from a list \(or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner template or preset, a ranking template, a Stock Screener preset, a template on a Research page's Templates bar, a screen on the Universal Hit-Rate screener's Saved screens, a Pullback in trend setup, a list of series on Correlation's Matrix tab or a template on its Pairwise tab \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
   assert.match((await connect(cookie)).html, /It can't change or delete what you've saved, send messages, or create alerts\./);
   const reader = await open(asked.tokens);
   assert.ok(!(await reader.listTools()).tools.some((t) => WRITES.includes(t.name)));
@@ -2966,7 +2968,7 @@ test("the tools that change something: only with the box ticked, each as the sit
   const writer = await open((await connect(cookie, "ticked")).tokens);
   const tools = (await writer.listTools()).tools;
   assert.deepEqual(tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name).sort(), WRITES);
-  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "edit_inbox_channel", "merge_lists", "restore_book", "route_inbox", "save_chart_view", "save_matrix_list", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pair_template", "save_pullback_setup", "save_scanner_preset", "set_my_ranking", "set_rank_calls", "set_tag_column"], "a tool that can delete for good says so");
+  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "edit_inbox_channel", "merge_lists", "restore_book", "route_inbox", "save_chart_view", "save_matrix_list", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pair_template", "save_pullback_setup", "save_scanner_preset", "save_universal_screen", "set_my_ranking", "set_rank_calls", "set_tag_column"], "a tool that can delete for good says so");
   for (const t of tools) assert.ok((t.description ?? "").length > 40 && (t.description ?? "").length < 1200, t.name);
   const run = async (name: string, args: Record<string, unknown>) => {
     const r = await writer.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
@@ -4200,6 +4202,63 @@ test("the tools that change something: only with the box ticked, each as the sit
     assert.deepEqual(PAIRWISE_VIEW_OPENING, { visibleWindows: [60, 252], customWindow: "90", corrLayout: "2x2", corrPanesVisible: 4, corrTimeRange: "1Y" }, "as the page opened before they moved");
     assert.match(fs.readFileSync(path.join(import.meta.dirname, "..", "client/src/lib/corrPairTemplates.ts"), "utf8"), /const BASKET_LEG_PREFIX = "BASKET:";/, "lib/driverScanRun's BASKET_SPEC_PREFIX");
     assert.equal(isModeScopedKey(PAIR_TEMPLATES_KEY), false, "one list for both data sources");
+  }
+
+  // save_universal_screen: the Universal Hit-Rate screener's "Save screen" (pages/UniversalScreener.tsx saveScreen →
+  // lib/universalSavedScreens), on research_screen's reading of the page's settings; nothing runs.
+  const usHad = site.prefs.get(SAVED_SCREENS_KEY);
+  site.prefs.delete(SAVED_SCREENS_KEY);
+  const usStored = () => site.prefs.get(SAVED_SCREENS_KEY) as SavedScreen[];
+  const usRuns = site.tryPosts.length;
+  const usUntimed = (x: SavedScreen) => ({ ...x, universe: x.universe ? { ...x.universe, savedAt: "" } : x.universe });
+  assert.match((await run("save_universal_screen", { name: " ", tickers: ["AAA"] })).error!, /the screen needs a name/);
+  assert.match((await run("save_universal_screen", { name: "X", tickers: ["AAA"], settings: { signals: ["rsi"] } })).error!, /signals isn't taken here/);
+  assert.match((await run("save_universal_screen", { name: "X", tickers: ["AAA"], settings: { families: ["pair"] } })).error!, /families: one or more of technical/);
+  assert.match((await run("save_universal_screen", { name: "X", tickers: ["AAA"], settings: { nope: 1 } })).error!, /no setting "nope"/);
+  assert.match((await run("save_universal_screen", { name: "X", tickers: ["AAA"], frequency: "monthly", settings: { horizon: "1W" } })).error!, /monthly bars have no 1W horizon/);
+  assert.equal(site.prefs.get(SAVED_SCREENS_KEY), undefined, "nothing refused is saved");
+  const usFirst = (await run("save_universal_screen", { name: " Weekly hits ", tickers: ["aaa", "BBB", "ccc", "AAA"], frequency: "weekly", settings: { horizon: "3M", hit_rate_pct: 65, families: ["technical", "valuation"] } })).data;
+  const usRow = usStored()[0];
+  const usAt = Number(usRow.id.slice("scr-".length));
+  assert.ok(Number.isInteger(usAt) && usAt > 1.7e12, "scr-<the time>, the page's id");
+  assert.match(usRow.universe!.savedAt, /^\d{4}-\d\d-\d\dT/);
+  assert.deepEqual(usStored().map(usUntimed), [usUntimed(savedScreenOf({
+    settings: universalSweepSettings({ barMode: "weekly", horizon: "3M", hitRatePct: 65, targetPct: UNIVERSAL_SETTINGS.targetPct, families: ["technical", "valuation"] }),
+    universeMode: "global", classifyDim: "sector", classifyVal: "", basketId: "", globalDim: "sector", globalDimVal: "", globalStart: "blank",
+    classFilters: emptyClassFilters(), classSearch: "", manualTickers: ["AAA", "BBB", "CCC"], geoNations: [], geoExchanges: [], colFilters: {}, universeTickers: ["AAA", "BBB", "CCC"],
+  }, "Weekly hits", usAt))], "the page's own Save: the names typed on its Global scope from blank, and pinned");
+  assert.deepEqual([usFirst.saved, usFirst.screen.names, usFirst.screen.bars, usFirst.screen.scope, usFirst.bars, usFirst.settings.hit_rate_pct, usFirst.screens_now], [true, 3, "weekly", "global", "weekly", 65, 1]);
+  assert.equal(site.tryPosts.length, usRuns, "nothing ran");
+  const usPlain = (await run("save_universal_screen", { name: "Office", list: "My Office" })).data;
+  const usPlainRow = usStored()[1];
+  assert.deepEqual([usPlain.saved, usPlainRow.settings.barMode, usPlainRow.settings.horizon, usPlainRow.manualTickers, usPlainRow.universe!.tickers],
+    [true, "daily", UNIVERSAL_SETTINGS.horizon, site.baskets.find((b) => b.name === "My Office")!.tickers, site.baskets.find((b) => b.name === "My Office")!.tickers], "a list's names as they are today, on the page's opening settings");
+  const usTwin = (await run("save_universal_screen", { name: "Office", tickers: ["AAA"] })).data;
+  assert.deepEqual([usTwin.saved, usTwin.already_there.id, usStored().length], [false, usPlainRow.id, 2], "the same name is kept unless replace");
+  const usOver = (await run("save_universal_screen", { name: "Office", tickers: ["DDD"], replace: true })).data;
+  assert.deepEqual([usOver.saved, usOver.replaced.id, usStored().map((x) => x.name), usStored()[1].manualTickers], [true, usPlainRow.id, ["Weekly hits", "Office"], ["DDD"]], "replaced, and last, as the page's Save leaves it");
+  assert.notEqual(usStored()[1].id, usPlainRow.id);
+  const usKept = usStored();
+  site.prefs.set(SAVED_SCREENS_KEY, { not: "a list" });
+  assert.match((await run("save_universal_screen", { name: "Y", tickers: ["AAA"] })).error!, /aren't a list: left as they are/);
+  assert.match((await run("delete_saved", { kind: "universal_screen" })).error!, /aren't a list: left as they are/);
+  site.prefs.set(SAVED_SCREENS_KEY, usKept);
+  // delete_saved, kind universal_screen: the page's ×.
+  assert.deepEqual((await run("delete_saved", { kind: "universal_screen" })).data.saved.map((x: { name: string; names: number }) => [x.name, x.names]), [["Weekly hits", 3], ["Office", 1]]);
+  const usGone = (await run("delete_saved", { kind: "universal_screen", which: "weekly hits" })).data;
+  assert.deepEqual([usGone.deleted, usGone.was.id, usGone.left, usStored().map((x) => x.name)], [true, usRow.id, 1, ["Office"]]);
+  if (usHad === undefined) site.prefs.delete(SAVED_SCREENS_KEY); else site.prefs.set(SAVED_SCREENS_KEY, usHad);
+  {
+    const uni = fs.readFileSync(path.join(import.meta.dirname, "..", "client/src/pages/UniversalScreener.tsx"), "utf8").replace(/\r\n/g, "\n");
+    for (const bit of [
+      "const snap = savedScreenOf({", "}, name, Date.now());", "const next = withSavedScreen(savedScreens, snap);", "const next = savedScreensWithout(prev, id);", "saveServerPref(SAVED_SCREENS_KEY, list);",
+      "const [classifyDim, setClassifyDim] = useState(UNIVERSAL_SCOPE_OPENING.classifyDim);", "const [globalDim, setGlobalDim] = useState(UNIVERSAL_SCOPE_OPENING.globalDim);",
+      // Typed names on Global from blank are exactly the names (lib/classFilterCore's blank rule), and the pin keeps them.
+      "const blankGlobal = universeMode === \"global\" && globalStart === \"blank\" && !globalDimVal;", "if (isTemplateUniverse(s.universe)) universePin.use(s.name, s.universe, mode ?? \"live\");",
+      "setManualTickers(new Set(Array.isArray(s.manualTickers) ? s.manualTickers : []));",
+    ]) assert.ok(uni.includes(bit), bit);
+    assert.match(fs.readFileSync(path.join(import.meta.dirname, "..", "client/src/lib/classFilterCore.ts"), "utf8"), /if \(opts\?\.blank && !hasClassFilters\(filters\) && !search && !opts\.geoActive\) \{\r?\n\s+return manualTickers\.size \? rows\.filter\(\(r\) => manualTickers\.has\(r\.ticker\)\) : \[\];/);
+    assert.equal(isModeScopedKey(SAVED_SCREENS_KEY), false, "one list for both data sources");
   }
 
   // save_ranking_template: the Ranking page's own body.

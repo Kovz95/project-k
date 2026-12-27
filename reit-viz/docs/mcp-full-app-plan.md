@@ -196,6 +196,16 @@ of A1 above, one pull request a page, after A4's judge builder.
    measure is its metric's default. A template of the same name (exactly, the tab's rule) is replaced only with
    `replace`; `delete_saved` takes `pair_template`. The scan preset still waits for A3's `corr-dislocation`. The moved
    code was run against the old on two seeds (15,003 checks each: the same; 20 of 20 changes caught).
+8. **The Universal Hit-Rate screener's saved screens** (2026-12-27): `save_universal_screen` saves a screen in the
+   page's Saved screens, as its "Save screen" does: the snapshot it makes of the page's state and the list a save or
+   a delete leaves (`lib/universalSavedScreens`, moved out of the page as they stood, with the level its scopes open
+   on). It reads what `research_screen` reads for the page, and the sweep's settings are the ones its Run builds
+   from them (its Screen entry's library spec); nothing runs. The names are typed on the page's Global scope from
+   blank, the page's only scope of typed names, and kept as the exact list, so both of the page's choices on
+   applying it give them. `signals` isn't taken: the screener's signal ids are checked only by a run, and their
+   catalog loads the indicator code. A screen of the same name (exactly, the page's rule) is replaced only with
+   `replace`; `delete_saved` takes `universal_screen`. The moved code was run against the old on two seeds (10,002
+   checks each: the same; 15 of 16 changes caught, the last a name trimmed again, which both callers trim first).
 
 **A3. A nightly screen from any Research page.** `save_nightly_scan` saves the Scanner's kind only. Each Research
 page's "Alert me" builds a spec inside its component; as phase B moves those builders out, the same tool saves
@@ -862,7 +872,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 273: 220 covered, 18 partly, 14 to build, 8 off, 13 need none |
+| Things a person does on viz's pages | 273: 221 covered, 18 partly, 13 to build, 8 off, 13 need none |
 | Things a person does in the alert section | 50: 39 covered, 0 partly, 1 to build, 9 off, 1 need none |
 | Server routes | 272: 205 covered, 0 partly, 0 to build, 47 off, 20 need none |
 | Alert section actions | 133: 84 covered, 0 partly, 0 to build, 47 off, 2 need none |
@@ -1170,7 +1180,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`universal-screener`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 |  | Live signal rank | ✅ `run_page`, `page_runs` |
-|  | Save a screen | ☐ A2 |
+|  | Save a screen (its Saved screens: the settings and names, applied in one click), or delete one | ✅ `save_universal_screen`, `delete_saved` |
 | **Stock Screener** `/screener` | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`stock-screener`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 |  | Save a screener preset, or delete one | ✅ `save_screener_preset`, `delete_saved` |

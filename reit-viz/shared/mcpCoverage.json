@@ -341,7 +341,7 @@
     {"research": "universal"},
     {"nightly": "universal-screener"},
     {"what": "Live signal rank", "is": "tool", "tools": ["run_page", "page_runs"]},
-    {"what": "Save a screen", "is": "todo", "step": "A2"}
+    {"what": "Save a screen (its Saved screens: the settings and names, applied in one click), or delete one", "is": "tool", "tools": ["save_universal_screen", "delete_saved"]}
   ] },
   { "group": "Research", "page": "Stock Screener", "at": ["/screener"], "does": [
     {"research": "stock"},
