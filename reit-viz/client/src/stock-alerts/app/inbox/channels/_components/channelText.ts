@@ -1,11 +1,53 @@
 // In-App Channels' own words for what its tabs list (Conditions, System, Routing, Screens and the rules lists), moved
 // as they stood out of the components so the connector's `alert_inbox` (server/mcp/siteTools.ts) names a rule, a
 // level and a routing row as the page does. Pure: types only from the actions.
-import type { ChannelRuleData, InboxChannelData, InboxSystemLevel } from "@/stock-alerts/actions/inbox-actions";
+import type { ChannelRuleData, InboxChannelData, InboxRuleKind, InboxSystemLevel } from "@/stock-alerts/actions/inbox-actions";
 import { groupChannels } from "@/stock-alerts/components/inbox/channel-groups";
 
 /** The timeframes a ticker channel can route. Order matches the worker/handlers. */
 export const TIMEFRAME_OPTIONS = ["hourly", "daily", "weekly", "monthly"] as const;
+
+/** The server's empty-means-all convention, from a set of checkboxes. */
+export function normalizeTimeframes(selected: string[]): string[] {
+  return selected.length === 4 ? [] : selected;
+}
+
+/** The kinds each rules tab edits (rules-shared's useRuleEditor): a save replaces the channel's rules of these
+ *  kinds, so a tab's kinds always go together. Never an empty list: the server reads that as every kind. */
+export const RULE_TAB_KINDS = {
+  conditions: ["condition", "all"],
+  tickers: ["ticker", "pair"],
+  portfolios: ["portfolio"],
+  system: ["system"],
+  screens: ["screen"],
+} as const satisfies Record<string, readonly InboxRuleKind[]>;
+
+export type NewRule = { kind: InboxRuleKind; value: string; timeframes: string[] };
+
+export const sameRule = (a: NewRule, b: NewRule) =>
+  a.kind === b.kind && a.value === b.value && a.timeframes.join(",") === b.timeframes.join(",");
+
+/** One channel's rules of some kinds, as a save sends them. */
+export function channelRulesOf(rules: readonly ChannelRuleData[], kinds: readonly InboxRuleKind[], channelId: string): NewRule[] {
+  const kindSet = new Set(kinds);
+  return rules
+    .filter((r) => kindSet.has(r.kind))
+    .filter((r) => r.channelId === channelId)
+    .map(({ kind, value, timeframes }) => ({ kind, value, timeframes }));
+}
+
+/** What a save sends to add rules to a channel: its rules of the tab's kinds, then the new ones (the server drops
+ *  one it already has). */
+export const rulesWithAdded = (current: NewRule[], added: NewRule[]): NewRule[] => [...current, ...added];
+
+/** What a save sends to remove one rule: the channel's rules of the tab's kinds but that one. */
+export const rulesWithout = (current: NewRule[], rule: NewRule): NewRule[] => {
+  const target: NewRule = { kind: rule.kind, value: rule.value, timeframes: rule.timeframes };
+  return current.filter((r) => !sameRule(r, target));
+};
+
+/** A category's channels in their new order, as the Channels tab's drag saves them. */
+export const channelPlacements = (ids: readonly string[], category: string) => ids.map((id, position) => ({ id, category, position }));
 
 /** The Conditions tab's keyword rules: a kind of condition, not one condition. */
 export const CONDITION_KEYWORD_LABELS: Record<string, string> = {

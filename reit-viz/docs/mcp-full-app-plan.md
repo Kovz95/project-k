@@ -136,7 +136,18 @@ Under way (2026-12-26), in the session that built B6 and C, so the other one can
 6. **A tag column renamed or deleted** (2026-12-26): `set_tag_column` sends the column menu's Rename and Delete (its
    values go with it; the server keeps a copy first), and leaves a built-in column and the Book's alone. There is no
    tag rule on the page: its "Tag the N rows shown…" is `set_tag` on the names a filter gives.
-7. **What no page has** (2026-12-26): no page has a working button for the macro, rates, FINRA, RS ratings or ADV
+7. **In-App Channels** (2026-12-26): `edit_inbox_channel` is the Channels tab (New channel; the Edit dialog, sending
+   only what differs, with the row's On and Mute switches; a drag within a category, as the category's whole order;
+   Delete), and `route_inbox` the Routing tab (a cell, Copy column) and the rules tabs. Each rules save sends the
+   channel's whole list of its tab's kinds with the rule added or taken out, as the page does: which kinds a tab saves
+   together, the add and the remove, the timeframe rule and a drag's order moved as they stood into
+   `channelText.ts` (`RULE_TAB_KINDS`, `channelRulesOf`, `rulesWithAdded`, `rulesWithout`, `normalizeTimeframes`,
+   `channelPlacements`), run against the old code on 4,000 random sets (24,000 checks: the same; 12 of 12 changes to
+   it caught). A ticker becomes the alert app's spelling; a removal also matches it as typed, and a rule on a list or
+   screen deleted since by its stored value, as the page's Remove does. An add beside a rule on a deleted list is
+   refused before sending: the page's save would carry that rule too, and the alert app refuses it. Both tools are
+   marked destructive.
+8. **What no page has** (2026-12-26): no page has a working button for the macro, rates, FINRA, RS ratings or ADV
    refresh (the Macro page's "Refresh All Data" is off, the others have none). Each is a scheduled job, the rates
    build a heavy one, so `run_now` doesn't take them: the connector starts no job a person can't start on a page.
    Nor does the Alerts page pause every alert a filter matches: it pauses one at a time, and `pause_alerts` already
@@ -675,9 +686,9 @@ view only: a way of looking that an answer in words replaces.
 | What | Count |
 |---|---|
 | Things a person does on viz's pages | 243: 189 covered, 18 partly, 19 to build, 6 off, 11 need none |
-| Things a person does in the alert section | 49: 36 covered, 0 partly, 3 to build, 9 off, 1 need none |
+| Things a person does in the alert section | 49: 37 covered, 0 partly, 2 to build, 9 off, 1 need none |
 | Server routes | 272: 191 covered, 0 partly, 15 to build, 46 off, 20 need none |
-| Alert section actions | 133: 71 covered, 0 partly, 13 to build, 47 off, 2 need none |
+| Alert section actions | 133: 78 covered, 0 partly, 6 to build, 47 off, 2 need none |
 
 Steps: **A1** a chart, a view, a wall or a workspace saved to open; **A2** presets that hold a page's own state
 (Stock Screener, Scanner, MTF setup, saved scans); **A3** a nightly screen saved from any Research page; **A4** the
@@ -1022,7 +1033,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Inbox** `/stock-alerts/inbox` | The inbox | ✅ `alert_inbox` |
 |  | Mark read, star | ✅ `mark_inbox` |
 | **In-App Channels** `/stock-alerts/inbox/channels` | Read the channels and their rules | ✅ `alert_inbox` |
-|  | Make a channel, change which alerts go to it | ☐ A4 |
+|  | Make a channel, change which alerts go to it | ✅ `edit_inbox_channel`, `route_inbox` |
 |  | Test notification; import from Discord | ✕ off: sends a message; reads Discord's set-up |
 | **Discord Channels** `/stock-alerts/discord` | Channels, webhooks, test sends, the on/off switches | ✕ off: secrets, and a way to message people |
 | **Custom Channels** `/stock-alerts/discord/custom` | Custom channels | ✕ off: secrets, and a way to message people |
@@ -1067,9 +1078,6 @@ Actions:
 - **A2** (6): `mtf-setup-actions.deleteMtfSetup`, `mtf-setup-actions.listMtfSetups`,
   `mtf-setup-actions.saveMtfSetup`, `scanner-preset-actions.deleteScannerPreset`,
   `scanner-preset-actions.listScannerPresets`, `scanner-preset-actions.saveScannerPreset`
-- **A4** (7): `inbox-actions.copyInboxRoutes`, `inbox-actions.createInboxChannel`,
-  `inbox-actions.deleteInboxChannel`, `inbox-actions.reorderInboxChannels`, `inbox-actions.setChannelRules`,
-  `inbox-actions.setInboxRoute`, `inbox-actions.updateInboxChannel`
 
 Off, by reason: Discord: a secret, or a way to message people (34); a way to break the data (26); data upkeep, run
 on its schedule or from Data Management (5); a scheduled job no page starts: the connector starts no job a person

@@ -12,7 +12,7 @@ import { useCreateInboxChannel, useSetChannelRules } from "@/stock-alerts/lib/ho
 import type { ChannelRuleData, InboxSystemLevel } from "@/stock-alerts/actions/inbox-actions";
 import { ChannelSelect, ErrorState, normalizeTimeframes } from "@/stock-alerts/app/inbox/channels/_components/channel-ui";
 import { RulesByChannel, useRuleEditor } from "@/stock-alerts/app/inbox/channels/_components/rules-shared";
-import { SYSTEM_LEVELS, systemLevelLabel } from "@/stock-alerts/app/inbox/channels/_components/channelText";
+import { RULE_TAB_KINDS, SYSTEM_LEVELS, systemLevelLabel } from "@/stock-alerts/app/inbox/channels/_components/channelText";
 
 const LEVELS = SYSTEM_LEVELS;
 const levelLabel = systemLevelLabel;
@@ -23,7 +23,7 @@ const levelLabel = systemLevelLabel;
  * with a rule here, and never shown under All alerts.
  */
 export function SystemTab() {
-  const editor = useRuleEditor(["system"]);
+  const editor = useRuleEditor(RULE_TAB_KINDS.system);
   const createChannel = useCreateInboxChannel();
   const setRules = useSetChannelRules();
   const [channelId, setChannelId] = React.useState("");

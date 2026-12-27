@@ -17,13 +17,13 @@ import { useCreateInboxChannel, useSetChannelRules } from "@/stock-alerts/lib/ho
 import type { ChannelRuleData } from "@/stock-alerts/actions/inbox-actions";
 import { ChannelSelect, ErrorState } from "@/stock-alerts/app/inbox/channels/_components/channel-ui";
 import { RulesByChannel, useRuleEditor } from "@/stock-alerts/app/inbox/channels/_components/rules-shared";
-import { screenRuleName } from "@/stock-alerts/app/inbox/channels/_components/channelText";
+import { RULE_TAB_KINDS, screenRuleName } from "@/stock-alerts/app/inbox/channels/_components/channelText";
 
 /** Radix Select can't hold an empty value. */
 const EVERY = "every";
 
 export function ScreensTab() {
-  const editor = useRuleEditor(["screen"]);
+  const editor = useRuleEditor(RULE_TAB_KINDS.screens);
   const createChannel = useCreateInboxChannel();
   const setRules = useSetChannelRules();
   const screensQ = useQuery({ queryKey: ["viz", "nightly-screens"], queryFn: listAlerts, staleTime: 30_000 });

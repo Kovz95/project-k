@@ -75,12 +75,7 @@ export function ChannelSelect({
   );
 }
 
-export { timeframesLabel } from "@/stock-alerts/app/inbox/channels/_components/channelText";
-
-/** The server's empty-means-all convention, from a set of checkboxes. */
-export function normalizeTimeframes(selected: string[]): string[] {
-  return selected.length === 4 ? [] : selected;
-}
+export { normalizeTimeframes, timeframesLabel } from "@/stock-alerts/app/inbox/channels/_components/channelText";
 
 export function EmptyState({ children }: { children: React.ReactNode }) {
   return <p className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">{children}</p>;
