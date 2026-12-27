@@ -114,3 +114,7 @@ export function maSignalDetailText(d: Record<string, any> | null | undefined, mo
     ? `${fmt(d.price)} · ${fq}`
     : null;
 }
+
+// ── Evaluate: one configuration's record on one series ──
+/** What the Evaluate tab opens on: the side, and the configuration's own inputs (the three-average signals read `midPeriod` and `withPrice`). */
+export const MA_CROSS_EVAL_DEFAULTS = { side: "long" as "long" | "short", fastPeriod: 50, slowPeriod: 200, midPeriod: 100, withPrice: false, slowMaType: "SMA" };

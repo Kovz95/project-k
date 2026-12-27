@@ -759,6 +759,44 @@ const comboEvaluate: ResearchRun = async (spec) => {
   }));
 };
 
+// MA Cross (/ma-crossover), Evaluate: lib/maCrossEvaluate maCrossEvaluateRun, on the price itself and its own returns
+// (the page's Relative basis reads the workbook's classes: it stays the page's). Same spec.
+const maCrossEvaluate: ResearchRun = async (spec) => {
+  const [ev, input] = await Promise.all([import("@/lib/maCrossEvaluate"), import("@/lib/optimizerInputSeries")]);
+  const s = spec.settings;
+  return evaluateEach(spec, (ticker, dateRange) => ev.maCrossEvaluateRun({
+    mode: "single", pairTickerA: "", pairTickerB: "", selectedTicker: ticker, tickers: [], basketTickers: [], basketMode: "separate", baskets: [],
+    inputSelection: input.defaultInputSelection, dateRange, frequency: s.frequency, returnBasis: s.returnBasis, peerLevel: s.peerLevel,
+    signalType: s.signalType, maType: s.maType, evalSlowMaType: s.evalSlowMaType, evalFastPeriod: s.evalFastPeriod, evalSlowPeriod: s.evalSlowPeriod, evalMidPeriod: s.evalMidPeriod, evalWithPrice: s.evalWithPrice,
+    legA: s.legA, legB: s.legB, signalFamily: s.signalFamily, slopeLookback: s.slopeLookback, indicatorSource: s.indicatorSource, indicatorSourcePeriod: s.indicatorSourcePeriod,
+    framaFC: s.framaFC, framaSC: s.framaSC, t3Vf: s.t3Vf, almaOffset: s.almaOffset, almaSigma: s.almaSigma, evalSide: s.evalSide, targetReturn: s.targetReturn, minHold: s.minHold,
+  }));
+};
+
+// Dual MA (/dual-ma-optimizer), Evaluate: lib/dualMaEvaluate dualMaEvaluateRun, a backtest trade by trade, on the page's
+// own date range (every bar since 2000). spec: { list: metas, settings: the Evaluate tab's state }. The page shows
+// nothing where the run fails on a name: so here.
+const dualMaEvaluate: ResearchRun = async (spec) => {
+  const [ev, input] = await Promise.all([import("@/lib/dualMaEvaluate"), import("@/lib/optimizerInputSeries")]);
+  const s = spec.settings, dateRange = (input as any).createDateRange();
+  const rows = await boundedMap(spec.list as any[], async (meta) => {
+    const out = await ev.dualMaEvaluateRun({
+      mode: "single", evalTicker: "", selectedTicker: meta.ticker, filteredTickers: [], basketTickers: [], basketMode: "separate", baskets: [],
+      inputSelection: input.defaultInputSelection, dateRange, frequency: s.frequency,
+      biasMAType: s.biasMAType, biasLen: s.biasLen, triggerMAType: s.triggerMAType, triggerLen: s.triggerLen, slopeMethod: s.slopeMethod, slopeLookback: s.slopeLookback, slopeMinPct: s.slopeMinPct, allowShort: s.allowShort,
+    }).catch(() => null);
+    if (!out) return { ticker: meta.ticker, none: true };
+    const d = out.dates, st = out.result.stats;
+    return {
+      ticker: meta.ticker, bars: d.length, from: d[0] ?? null, to: d[d.length - 1] ?? null,
+      stats: Object.fromEntries(Object.entries(st).map(([k, v]) => [k, typeof v === "number" && Number.isFinite(v) ? six(v) : null])),
+      // The trades oldest first, each on its bars' own dates. Returns are fractions, as the page holds them.
+      trades: out.result.trades.map((t, i) => ({ n: i + 1, side: t.side, entry: d[t.entryIdx] ?? null, exit: d[t.exitIdx] ?? null, entryPrice: six(t.entryPrice), exitPrice: six(t.exitPrice), bars: t.bars, ret: six(t.ret) })),
+    };
+  }, { concurrency: SWEEP_LANES });
+  return { rows, asked: (spec.list as any[]).length };
+};
+
 // ── Universal Hit-Rate (/universal-screener): the page's Run on single names, lib/universalSweep runUniversalSweep,
 // with the settings as the page resolves them (none picked = its default signals). The answer is the library the
 // page would then hold, slim as its "Alert me" keeps it (the nightly re-detection reads these fields). No worker
@@ -791,6 +829,8 @@ export const RESEARCH: Record<string, ResearchRun> = {
   "research-zscore-evaluate": zEvaluate,
   "research-momentum-evaluate": momEvaluate,
   "research-combo-evaluate": comboEvaluate,
+  "research-ma-cross-evaluate": maCrossEvaluate,
+  "research-dual-ma-evaluate": dualMaEvaluate,
   "research-universal-sweep": universalSweep,
   "research-ma-cross": maCross,
   "research-rsi-regime": rsiRegime,

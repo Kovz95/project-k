@@ -6617,7 +6617,7 @@ test("research_evaluate: a page's Evaluate on the configuration its Screen takes
     "research_evaluate", ["rsi_period", "oversold", "overbought", "signal"], "exit_oversold",
     { frequency: "daily", frequencies: ["daily", "weekly", "monthly"], period: "10y", periods: ["1y", "3y", "5y", "10y", "20y", "all"], side: "long", target_return_pct: 5, min_hold_bars: 0 }, true]);
   // A page with no Evaluate through the connector yet says so.
-  const other = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page: "dualma" } })) as { content: { text: string }[] }).content[0].text);
+  const other = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page: "fib" } })) as { content: { text: string }[] }).content[0].text);
   assert.deepEqual(other.evaluate, { run_with: null, note: "not built yet: the page itself runs it" });
 
   // The registry and the lists agree: a page is in EVALUATE exactly when the coverage list names the tool for it, its
@@ -6715,7 +6715,7 @@ test("research_evaluate, Slow Stochastic, TVA, Oscillators and ROC: each page's 
   }
   // The tool's own imports stay the pages' pure defaults modules.
   const src = fs.readFileSync("server/mcp/researchEvaluate.ts", "utf8");
-  assert.deepEqual([...src.matchAll(/from "(@\/lib\/[^"]+)"/g)].map((m) => m[1]).sort(), ["@/lib/comboDefaults", "@/lib/harsiDefaults", "@/lib/maCrossDefaults", "@/lib/momentumDefaults", "@/lib/oscillatorsDefaults", "@/lib/rocDefaults", "@/lib/rsiRegimeDefaults", "@/lib/slowStochDefaults", "@/lib/tvaDefaults", "@/lib/zscoreDefaults"]);
+  assert.deepEqual([...src.matchAll(/from "(@\/lib\/[^"]+)"/g)].map((m) => m[1]).sort(), ["@/lib/comboDefaults", "@/lib/dualMaDefaults", "@/lib/harsiDefaults", "@/lib/maCrossDefaults", "@/lib/momentumDefaults", "@/lib/oscillatorsDefaults", "@/lib/rocDefaults", "@/lib/rsiRegimeDefaults", "@/lib/slowStochDefaults", "@/lib/tvaDefaults", "@/lib/zscoreDefaults"]);
 });
 
 test("research_evaluate, HARSI, Z-Score, Momentum and Combo: each page's Evaluate tab's state from what was asked, and one side where the page's Screen already reads one", async () => {
@@ -6788,6 +6788,87 @@ test("research_evaluate, HARSI, Z-Score, Momentum and Combo: each page's Evaluat
     assert.deepEqual([pg.evaluate.run_with, pg.evaluate.every_run.side, pg.evaluate.every_run.side_is, pg.evaluate.every_run.min_hold_bars, pg.evaluate.every_run.target_return_pct, JSON.stringify(pg.evaluate.settings) === JSON.stringify(pg.screen.settings)],
       ["research_evaluate", "long", sided ? "the configuration's signal_side: either word sets it" : undefined, hold, 5, true], page);
   }
+});
+
+test("research_evaluate, MA Cross and Dual MA: MA Cross on its Screen's configuration less what is the Screen's alone, and Dual MA's backtest with no side, target or wait", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "research_evaluate", arguments: { tickers: ["AAA"], ...args } }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
+  const last = () => site.tryPosts.at(-1) as Post;
+  const row = { ticker: "AAA", bars: 2515, from: "2016-12-27", to: "2026-12-24", signals: 0, first: null, last: null, horizons: [], record: [], total: null, totalOver: 0 };
+  const legA = { kind: "price_cross", maType: "SMA", fastPeriod: 50, slowPeriod: 200, polarity: "above" }, legB = { kind: "ma_cross", maType: "SMA", fastPeriod: 50, slowPeriod: 200, polarity: "above" };
+  const maState = (over: Record<string, unknown>) => ({ frequency: "daily", returnBasis: "absolute", peerLevel: "subsector", signalType: "crossover", maType: "SMA", evalSlowMaType: "SMA", evalFastPeriod: 50, evalSlowPeriod: 200, evalMidPeriod: 100, evalWithPrice: false,
+    legA, legB, signalFamily: "slope", slopeLookback: 5, indicatorSource: "roc", indicatorSourcePeriod: 12, framaFC: 1, framaSC: 198, t3Vf: 0.7, almaOffset: 0.85, almaSigma: 6, evalSide: "long", targetReturn: 0.05, minHold: 0, ...over });
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryData["research-ma-cross-evaluate"] = { asked: 1, rows: [row] };
+  try {
+    // MA Cross's defaults: the Evaluate tab as it opens, on the page's own returns.
+    const d = (await call({ page: "macross" })).data;
+    assert.deepEqual([last().screenId, last().spec], ["research-ma-cross-evaluate", { list: [{ ticker: "AAA", name: "Alpha Realty" }], datePreset: "10y", settings: maState({}) }]);
+    assert.deepEqual([d.asked.side, d.asked.signal_side, d.asked.min_hold_bars, "cross" in d.asked, d.configuration], ["long", "long", 0, false, "SMA 50/200 [long]"]);
+    // What was asked reaches the tab's state: a crossover's two lengths and types, a price cross's one length.
+    await call({ page: "macross", frequency: "weekly", period: "5y", side: "short", target_return_pct: 8, min_hold_bars: 6, settings: { ma_type: "EMA", slow_type: "SMA", fast: 20, slow: 100 } });
+    assert.deepEqual([last().spec.datePreset, last().spec.settings], ["5y", maState({ frequency: "weekly", maType: "EMA", evalSlowMaType: "SMA", evalFastPeriod: 20, evalSlowPeriod: 100, evalSide: "short", targetReturn: 0.08, minHold: 6 })]);
+    await call({ page: "macross", settings: { signal: "price_cross", ma_type: "HMA", length: 34, signal_side: "short", min_hold_bars: 3 } });
+    assert.deepEqual(last().spec.settings, maState({ signalType: "price_cross", maType: "HMA", evalSlowMaType: "HMA", evalFastPeriod: 34, evalSide: "short", minHold: 3 }));
+    const tries = site.tryPosts.length;
+    for (const [args, why] of [
+      // The Screen's own question is refused, not ignored.
+      [{ page: "macross", settings: { cross: "standing" } }, /macross's Evaluate doesn't read cross: an Evaluate reads every crossing; fresh or standing is the Screen's question/],
+      [{ page: "macross", settings: { cross: "fresh" } }, /doesn't read cross/],
+      [{ page: "macross", settings: { fast: 50, slow: 50 } }, /macross's settings: fast has to be under slow/], [{ page: "macross", settings: { fast: 15 } }, /macross's settings: fast: one of 10, 20, 50/],
+      [{ page: "macross", side: "long", settings: { signal_side: "short" } }, /macross reads one side/], [{ page: "macross", min_hold_bars: 2, settings: { min_hold_bars: 4 } }, /macross has one wait/],
+    ] as [Record<string, unknown>, RegExp][]) assert.match((await call(args)).error ?? "", why, JSON.stringify(args));
+    assert.equal(site.tryPosts.length, tries, "refused before anything runs");
+
+    // Dual MA: a backtest. No date range in the spec (the page reads every bar since 2000), and no side, target or wait.
+    const stats = { nTrades: 3, nWins: 2, hitRate: 0.666667, meanRet: 0.0412345, medianRet: 0.03, winRet: 0.08, lossRet: -0.036, profitFactor: 4.44444, totalReturn: 0.1287654, annualReturn: 0.0123456, annualVol: 0.2, sharpe: 0.61728,
+      maxDD: -0.223456, timeInMarket: 0.456789, buyHoldReturn: 1.5 };
+    const trade = (n: number, side: string, entry: string, exit: string, ret: number) => ({ n, side, entry, exit, entryPrice: 40.123456, exitPrice: 42.5, bars: 30 + n, ret });
+    site.tryData["research-dual-ma-evaluate"] = { asked: 3, rows: [
+      { ticker: "AAA", bars: 6780, from: "2000-01-03", to: "2026-12-24", stats, trades: [trade(1, "long", "2003-03-10", "2003-05-01", 0.08), trade(2, "short", "2011-08-04", "2011-09-20", -0.036), trade(3, "long", "2026-11-02", "2026-12-24", 0.0812345)] },
+      { ticker: "GLOB", none: true },
+      { ticker: "CCC", bars: 6780, from: "2000-01-03", to: "2026-12-24", stats: { ...stats, nTrades: 0, nWins: 0, hitRate: null, meanRet: null, medianRet: null, winRet: null, lossRet: null, profitFactor: null, totalReturn: 0, sharpe: null, annualVol: null }, trades: [] }] };
+    const dm = (await call({ page: "dualma", tickers: ["AAA", "GLOB", "CCC"] })).data;
+    assert.deepEqual([last().screenId, last().spec], ["research-dual-ma-evaluate", { list: [{ ticker: "AAA", name: "Alpha Realty" }, { ticker: "GLOB", name: "GLOB" }, { ticker: "CCC", name: "Gamma Towers" }],
+      settings: { frequency: "daily", biasMAType: "EMA", biasLen: 50, triggerMAType: "WMA", triggerLen: 20, slopeMethod: "diff", slopeLookback: 5, slopeMinPct: 0.001, allowShort: true } }]);
+    assert.deepEqual(dm.asked, { page: "dualma", names: 3, frequency: "daily", bias_type: "EMA", bias_length: 50, trigger_type: "WMA", trigger_length: 20, slope: "diff", slope_lookback: 5, allow_short: true });
+    assert.deepEqual([dm.rows.map((r: { ticker: string }) => r.ticker), dm.too_little_history, /closed at the newest bar/.test(dm.caution)], [["AAA", "CCC"], ["GLOB"], true]);
+    // The statistics in percent, the trades newest first.
+    assert.deepEqual(dm.rows[0], { ticker: "AAA", bars: 6780, from: "2000-01-03", to: "2026-12-24", trades: 3, wins: 2, win_rate_pct: 66.67, avg_trade_pct: 4.123, median_trade_pct: 3, avg_win_pct: 8, avg_loss_pct: -3.6, profit_factor: 4.444,
+      total_return_pct: 12.88, buy_hold_return_pct: 150, annual_return_pct: 1.235, annual_vol_pct: 20, sharpe: 0.617, max_drawdown_pct: -22.35, time_in_market_pct: 45.68,
+      record: [{ n: 3, side: "long", entry: "2026-11-02", exit: "2026-12-24", bars: 33, entry_price: 40.123456, exit_price: 42.5, return_pct: 8.123 }, { n: 2, side: "short", entry: "2011-08-04", exit: "2011-09-20", bars: 32, entry_price: 40.123456, exit_price: 42.5, return_pct: -3.6 },
+        { n: 1, side: "long", entry: "2003-03-10", exit: "2003-05-01", bars: 31, entry_price: 40.123456, exit_price: 42.5, return_pct: 8 }] });
+    assert.deepEqual([dm.rows[1].trades, dm.rows[1].win_rate_pct, dm.rows[1].record], [0, null, []]);
+    const one = (await call({ page: "dualma", signals: 1 })).data.rows[0];
+    assert.deepEqual([one.record.map((x: { n: number }) => x.n), one.record_shown], [[3], 1]);
+    const all = (await call({ page: "dualma", signals: 3 })).data.rows[0];
+    assert.deepEqual([all.record.length, all.record_shown], [3, undefined], "every trade shown: nothing to say of a limit");
+    assert.equal((await call({ page: "dualma", signals: 0 })).data.rows[0].record, undefined);
+    // What was asked reaches the tab's state: the slope floor from percent, and the bars.
+    await call({ page: "dualma", frequency: "weekly", fresh: true, settings: { bias_type: "SMA", bias_length: 100, trigger_type: "EMA", trigger_length: 10, slope: "diff_pct", slope_lookback: 10, slope_min_pct: 0.5, allow_short: false } });
+    assert.deepEqual([last().fresh, last().spec.settings], [true, { frequency: "weekly", biasMAType: "SMA", biasLen: 100, triggerMAType: "EMA", triggerLen: 10, slopeMethod: "diff_pct", slopeLookback: 10, slopeMinPct: 0.005, allowShort: false }]);
+    const before = site.tryPosts.length;
+    for (const [args, why] of [
+      [{ page: "dualma", side: "short" }, /dualma has no side: Dual MA's Evaluate is a backtest of the configuration's own entries and exits/], [{ page: "dualma", target_return_pct: 5, min_hold_bars: 3 }, /dualma has no target_return_pct, min_hold_bars: /],
+      [{ page: "dualma", period: "5y" }, /dualma has no period: the page has no date range: it reads every bar since 2000/], [{ page: "dualma", settings: { bias_length: 20, trigger_length: 20 } }, /dualma's settings: trigger_length has to be under bias_length/],
+    ] as [Record<string, unknown>, RegExp][]) assert.match((await call(args)).error ?? "", why, JSON.stringify(args));
+    assert.equal(site.tryPosts.length, before, "refused before anything runs");
+  } finally { delete site.tryData["research-ma-cross-evaluate"]; delete site.tryData["research-dual-ma-evaluate"]; }
+
+  // research_pages: MA Cross lists its Screen's settings less `cross`; Dual MA says it has no side, target or wait.
+  const pageOf = async (page: string) => JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page } })) as { content: { text: string }[] }).content[0].text);
+  const ma = await pageOf("macross"), dual = await pageOf("dualma");
+  assert.deepEqual([Object.keys(ma.evaluate.settings), Object.keys(ma.screen.settings).includes("cross"), ma.evaluate.every_run.side_is, ma.evaluate.every_run.min_hold_bars],
+    [["signal", "ma_type", "slow_type", "fast", "slow", "length", "signal_side", "min_hold_bars"], true, "the configuration's signal_side: either word sets it", 0]);
+  assert.deepEqual([dual.evaluate.every_run, JSON.stringify(dual.evaluate.settings) === JSON.stringify(dual.screen.settings)],
+    [{ frequency: "daily", frequencies: ["daily", "weekly", "monthly"], period: null, period_note: "the page has no date range: it reads every bar since 2000", no_side_target_or_wait: "Dual MA's Evaluate is a backtest of the configuration's own entries and exits: longs, and shorts where allow_short is on" }, true]);
 });
 
 test("save_research_screen: what each page's Alert me posts for a screen that has run, and nothing for one that hasn't", async () => {
@@ -7223,8 +7304,9 @@ test("research_pages: the hub's pages and verbs from the coverage list, and a pa
   assert.deepEqual(all.optimize_runs_on, runs);
   assert.deepEqual(Object.entries(coverage.research).filter(([, p]) => p.optimize?.is === "tool" && p.optimize.tools.includes("research_optimize")).map(([key]) => key).sort(), [...runs].sort());
   const byPage = new Map((all.pages as Record<string, any>[]).map((p) => [p.page, p]));
-  assert.deepEqual([byPage.get("roc").optimize, byPage.get("macross").evaluate, byPage.get("trendtemplate").screen], [
+  assert.deepEqual([byPage.get("roc").optimize, byPage.get("maslope").evaluate, byPage.get("trendtemplate").screen, byPage.get("macross").evaluate], [
     { run_with: ["research_optimize"] }, { run_with: null, note: "not built yet: the page itself runs it" }, { run_with: ["run_screen"] },
+    { run_with: ["research_evaluate"] },
   ]);
   // A page's defaults module is read on the server's own thread: it loads types and other defaults modules only, so
   // it can't bring a page's engine and the browser's data layer with it (the Z-Score one did, through a constant,
