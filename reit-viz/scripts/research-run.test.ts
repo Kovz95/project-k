@@ -4091,7 +4091,7 @@ test("research_evaluate, Universal Hit-Rate: the page's table whole, each setup 
   const names = ["AAA", "BBB", "T1", "T2", "SOLO"], list = names.map((t) => ({ ticker: t, name: t }));
   const e = EVALUATE.find((x) => x.key === "universal")!, sc = SCREENS.find((x) => x.key === "universal")!;
   assert.deepEqual([e.kind, sc.library!.kind, typeof e.table, e.trades, e.study, e.screenOnly, e.defaults.frequency], ["research-universal-sweep", "research-universal-sweep", "string", undefined, undefined, undefined, "daily"]);
-  assert.deepEqual(EVALUATE.map((x) => x.key).slice(11), ["maslope", "universal"]);
+  assert.deepEqual(EVALUATE.map((x) => x.key).slice(11, 13), ["maslope", "universal"]);
   const run = async (frequency: string, settings: Record<string, unknown>, full: boolean) => {
     const c: ScreenAsk = { frequency, period: "", firingFilter: "recent", firingBars: 0 };
     const s = { ...sc.settings.parse(settings), workbook_names: names.filter((t) => t !== "T2") } as Record<string, any>;
@@ -4129,4 +4129,138 @@ test("research_evaluate, Universal Hit-Rate: the page's table whole, each setup 
   // Weekly bars: the weekly bars' own horizons.
   const wk = await run("weekly", { families: ["technical"] }, true);
   assert.ok(wk.rows.length >= 1 && wk.rows.every((r) => r.allHorizons.length === 6 && r.allHorizons.some((h: any) => h.horizon === r.horizon)));
+});
+
+// ── The Reversion Scanner's Signal Analyzer and Fibonacci's ladder: a name's own view ──
+test("the Reversion Scanner and Fibonacci pages read their name views' pieces from the libraries the connector's runs call", () => {
+  const read = (p: string) => fs.readFileSync(p, "utf8");
+  const sc = read("client/src/pages/Scanner.tsx"), fb = read("client/src/pages/FibScreener.tsx");
+  assert.ok(sc.includes("const activeBucketIdx = scannerActiveBucket(buckets, curVal);") && !/buckets\.findIndex\(b => curVal != null/.test(sc));
+  assert.ok(fb.includes("{fibLadder(row).map(({ level: l, nearest }) => (") && fb.includes('className={nearest ? "font-bold" : ""}') && !/\[\.\.\.row\.levels\]\.sort\(\(a, b\) => b\.price - a\.price\)\.map/.test(fb));
+  assert.ok(read("client/src/lib/scannerSingle.ts").includes("return buckets.findIndex(b => curVal != null && curVal >= b.low && curVal < b.high);"));
+  assert.ok(read("client/src/lib/fibScreenEngine.ts").includes("return [...row.levels].sort((a, b) => b.price - a.price).map((l) => ({ level: l, nearest: Math.abs(l.distancePct) === row.absDist }));"));
+  const e = Object.fromEntries(EVALUATE.map((x) => [x.key, x]));
+  assert.deepEqual([e.scanner.kind, typeof e.scanner.detail?.why, Object.keys(e.scanner.screenOnly ?? {}), e.scanner.defaults.frequency, e.scanner.defaults.datePreset],
+    ["research-scanner-evaluate", "string", ["mode", "min_n", "pair_min_samples", "pair_min_worked_pct", "pair_min_move_pct", "pair_top"], "daily", ""]);
+  assert.deepEqual([e.fib.kind, typeof e.fib.detail?.why, Object.keys(e.fib.screenOnly ?? {}), e.fib.defaults.frequency, e.fib.defaults.datePreset], ["research-fib-evaluate", "string", ["within_pct", "min_touches", "only_recent_bounces"], "daily", "5y"]);
+  assert.deepEqual(EVALUATE.map((x) => x.key).slice(13), ["scanner", "fib"]);
+});
+
+test("research_evaluate, the Reversion Scanner: a name's buckets counted again from its closes", async () => {
+  const eng = await import("@/lib/scannerEngine"), single = await import("@/lib/scannerSingle");
+  const e = EVALUATE.find((x) => x.key === "scanner")!, sc = SCREENS.find((x) => x.key === "scanner")!;
+  const run = async (frequency: string, names: string[]) => {
+    const metas = names.map((ticker) => ({ ticker, name: ticker })), c = { frequency, period: "", side: "long" as const, targetPct: 0, minHold: 0 };
+    const spec = e.detail!.spec({ c, s: sc.settings.parse({}), metas, screenAsk: { frequency, period: "", firingFilter: "recent", firingBars: 0 }, sc });
+    assert.deepEqual(spec, { list: metas, bars: frequency });
+    const data = await RESEARCH[e.kind](spec) as { rows: any[]; asked: number };
+    return { data, row: (t: string) => data.rows.find((r) => r.ticker === t) };
+  };
+  const close = (x: number | null, y: number, what: string) => assert.ok(x != null && Math.abs(x - y) <= 6e-6 * Math.abs(y) + 1e-12, `${what}: ${x} against ${y}`);
+  const mean = (xs: number[]) => xs.reduce((p, q) => p + q, 0) / xs.length;
+  const out = await run("daily", ["AAA", "BBB", "NEW", "GONE"]);
+  // A name with under 250 bars, or none, has no analysis: said, not made up.
+  assert.deepEqual([out.data.asked, out.data.rows.map((r) => [r.ticker, !!r.none])], [4, [["AAA", false], ["BBB", false], ["NEW", true], ["GONE", true]]]);
+  let counted = 0;
+  for (const t of ["AAA", "BBB"]) {
+    const a = out.row(t), prices = (await eng.loadScannerPrices(t))!, direct = eng.analyzeTicker(prices, t, undefined, "daily")!;
+    const v = prices.map((p) => p.value), n = v.length;
+    assert.deepEqual([a.n, a.from, a.to, a.price, a.over, a.halfLife], [n, prices[0].time, prices.at(-1)!.time, +v.at(-1)!.toPrecision(6), "20d", direct.halfLifeDays == null ? null : +direct.halfLifeDays.toPrecision(6)]);
+    assert.deepEqual(a.signals.map((s: any) => s.signal), ["price_z", "dist_200ma", "rsi14", "pct"]);
+    for (const s of a.signals) {
+      const mine = direct.buckets[s.signal as "pct"], value = direct.currentSignals.find((x) => x.signal === s.signal)!.value;
+      assert.deepEqual([s.buckets.map((b: any) => [b.label, b.n]), s.active, s.label], [mine.map((b) => [b.label, b.n]), mine.findIndex((b) => value != null && value >= b.low && value < b.high), eng.signalLabel(s.signal)]);
+      // Every day with a reading is in one bucket and no more.
+      assert.ok(s.active >= 0 && s.buckets.reduce((k: number, b: any) => k + b.n, 0) <= n && s.buckets.every((b: any) => b.fwd.map((f: any) => f.h).join() === "5d,10d,20d,60d"), `${t} ${s.signal}`);
+    }
+    // One reading by hand: the distance from the 200-day average, bucket by bucket.
+    const dist = v.map((x, i) => (i >= 199 ? (x - mean(v.slice(i - 199, i + 1))) / mean(v.slice(i - 199, i + 1)) * 100 : null));
+    const got = a.signals.find((s: any) => s.signal === "dist_200ma");
+    close(got.value, dist.at(-1)!, `${t} distance now`);
+    single.DIST200_BINS.forEach(([lo, hi, label], k) => {
+      const days = dist.map((d, i) => (d != null && d >= lo && d < hi ? i : -1)).filter((i) => i >= 0), b = got.buckets[k];
+      assert.deepEqual([b.label, b.n], [label, days.length], `${t} ${label}: its days`);
+      // A bucket above the average reverts by falling, one below by rising; a day with no change counts for neither.
+      const above = (lo === -Infinity ? hi - 5 : hi === Infinity ? lo + 5 : (lo + hi) / 2) > 0;
+      for (const [slot, h] of [["5d", 5], ["10d", 10], ["20d", 20], ["60d", 60]] as [string, number][]) {
+        const rets = days.filter((i) => i + h < n).map((i) => (v[i + h] - v[i]) / v[i] * 100), f = b.fwd.find((x: any) => x.h === slot);
+        if (!rets.length) { assert.deepEqual([f.avg, f.hit], [null, null], `${t} ${label} ${slot}: no day old enough`); continue; }
+        const moved = rets.filter((r) => r !== 0);
+        close(f.avg, mean(rets), `${t} ${label} ${slot} average`);
+        close(f.hit, moved.filter((r) => (above ? r < 0 : r > 0)).length / moved.length * 100, `${t} ${label} ${slot} reverted`);
+        counted += rets.length;
+      }
+      // Quality: the 20-day average's size, the reverted share over a coin toss, more days counting for more; none under 20 days.
+      const f20 = b.fwd.find((x: any) => x.h === "20d");
+      // (From the answer's own six-figure numbers, so to five figures.)
+      if (b.n >= 20 && f20.avg != null && f20.hit != null) { const q = Math.abs(f20.avg) * (f20.hit - 50) * Math.log10(b.n + 1) / 100; assert.ok(Math.abs(b.quality - q) <= 1e-4 * Math.abs(q) + 1e-9, `${t} ${label} quality: ${b.quality} against ${q}`); } else assert.equal(b.quality, 0);
+      // The prices a bucket maps to today: the average's level moved by the bucket's edges.
+      const ma = mean(v.slice(n - 200));
+      close(b.priceLow, ma * (1 + (lo === -Infinity ? -50 : lo) / 100), `${t} ${label} low price`); close(b.priceHigh, ma * (1 + (hi === Infinity ? 60 : hi) / 100), `${t} ${label} high price`);
+    });
+    // The best reading now is the analyzer's own pick, with its own words.
+    if (direct.bestNow) assert.deepEqual([a.best.signal, a.best.bucket, a.best.direction, a.best.n, a.best.rationale, a.best.expectedMove], [direct.bestNow.signal, direct.bestNow.bucket.label, direct.bestNow.direction, direct.bestNow.bucket.n, direct.bestNow.rationale, +direct.bestNow.expectedMove20dPct.toPrecision(6)]);
+    else assert.equal(a.best, null);
+  }
+  assert.ok(counted > 20_000, `${counted} returns counted again`);
+  // Weekly bars: completed weeks, the weekly windows and the weekly horizons.
+  const wk = (await run("weekly", ["AAA"])).row("AAA"), w = eng.analyzeTicker((await eng.loadScannerPrices("AAA"))!, "AAA", undefined, "weekly")!;
+  assert.deepEqual([wk.n, wk.over, wk.signals[0].buckets[0].fwd.map((f: any) => f.h), wk.signals.map((s: any) => s.buckets.map((b: any) => b.n))], [w.n, "4w", ["1w", "2w", "4w", "12w"], eng.SIGNAL_TYPES_LIST.map((s) => w.buckets[s].map((b) => b.n))]);
+  assert.ok(wk.n > 660 && wk.n < 690);
+});
+
+test("research_evaluate, Fibonacci: a name's ladder is the page's own, every level, with the nearest of the kind asked for", async () => {
+  const fibEng = await import("@/lib/fibScreenEngine"), dp = await import("@/lib/datePresets");
+  const e = EVALUATE.find((x) => x.key === "fib")!, sc = SCREENS.find((x) => x.key === "fib")!;
+  const run = async (ask: { frequency?: string; period?: string }, settings: Record<string, unknown>, names: string[]) => {
+    const metas = names.map((ticker) => ({ ticker, name: ticker })), frequency = ask.frequency ?? e.defaults.frequency, period = ask.period ?? e.defaults.datePreset;
+    const spec = JSON.parse(JSON.stringify(e.detail!.spec({ c: { frequency, period, side: "long", targetPct: 0, minHold: 0 }, s: sc.settings.parse(settings), metas, screenAsk: { frequency, period, firingFilter: "recent", firingBars: 0 }, sc })));
+    const data = await RESEARCH[e.kind](spec) as { rows: any[]; asked: number };
+    return { spec, data, row: (t: string) => data.rows.find((r) => r.ticker === t) };
+  };
+  const close = (x: number | null, y: number, what: string) => assert.ok(x != null && Math.abs(x - y) <= 6e-6 * Math.abs(y) + 1e-12, `${what}: ${x} against ${y}`);
+  const names = ["AAA", "BBB", "T1", "GONE"];
+  let levels = 0, touched = 0;
+  for (const [ask, settings] of [[{}, {}], [{ period: "2y" }, { levels: "retracement", lookback_bars: 120 }], [{ frequency: "weekly", period: "10y" }, { levels: "extension", tolerance_pct: 1.5 }], [{ frequency: "monthly", period: "10y" }, { lookback_bars: 36, bounce_pct: 4 }]] as [any, any][]) {
+    const { spec, data, row } = await run(ask, settings, names);
+    // The page's own spec for these names: the swing's settings as the engine reads them (percents as fractions).
+    assert.deepEqual([spec.targets.map((t: any) => t.key), spec.freq, spec.datePreset, spec.fibCfg.lookbackBars, spec.filters.levelKind], [names, ask.frequency ?? "daily", ask.period ?? "5y", settings.lookback_bars ?? 252, settings.levels ?? "all"]);
+    assert.equal(data.asked, 4);
+    const gone = row("GONE");
+    assert.ok(gone.none && typeof gone.why === "string" && gone.why.length > 3, "a name with no prices carries the page's own reason");
+    for (const t of ["AAA", "BBB", "T1"]) {
+      const a = row(t), r = await fibEng.fibScanItem({ key: t, ticker: t, name: t }, { dateRange: dp.getDateRangeFromPreset(spec.datePreset), freq: spec.freq, fibCfg: spec.fibCfg, metric: null }, { globalDates: [] }) as { row: any };
+      assert.ok(!a.none && r.row, `${t} ${JSON.stringify([ask, settings])}`);
+      // Every level of the page's row, none filtered out, the highest price first.
+      assert.equal(a.levels.length, r.row.levels.length);
+      assert.ok(a.levels.every((l: any, k: number) => k === 0 || l.price <= a.levels[k - 1].price), "highest price first");
+      assert.deepEqual(a.levels.map((l: any) => [l.ratio, l.kind, l.touchCount, l.lastTouchDate, l.recentBounce]).sort(), r.row.levels.map((l: any) => [l.ratio, l.kind, l.touchCount, l.lastTouchDate, l.recentBounce]).sort());
+      // Each level's own record, field for field: the shares, the average bounce and the score.
+      const six = (v: number) => +v.toPrecision(6), byLevel = (ls: any[]) => [...ls].sort((x, y) => x.ratio - y.ratio || String(x.kind).localeCompare(y.kind));
+      assert.deepEqual(byLevel(a.levels).map((l: any) => [l.bounceReverseRate, l.holdRate, l.avgBounceMagnitudePct, l.compositeScore, l.recentBounceDate]),
+        byLevel(r.row.levels).map((l: any) => [six(l.bounceReverseRate), six(l.holdRate), six(l.avgBounceMagnitudePct), six(l.compositeScore), l.recentBounceDate]), `${t}: each level's record`);
+      assert.deepEqual([a.price, a.swingDirection, a.swingHighDate, a.swingLowDate], [+r.row.currentPrice.toPrecision(6), r.row.swingDirection, r.row.swingHighDate, r.row.swingLowDate]);
+      // The swing by hand: the highest high and the lowest low of the window's last bars, and which came last.
+      assert.ok(a.swingHigh > a.swingLow && a.price > 0 && (a.swingDirection === "up") === (a.swingHighDate > a.swingLowDate), `${t}: an up swing ends at its high`);
+      for (const l of a.levels) {
+        // How far the price is from a level, by hand; shares are shares; a level never touched has no record.
+        // (From the answer's own six-figure prices, so to their precision.)
+        { const d = (a.price - l.price) / l.price * 100; assert.ok(Math.abs(l.distancePct - d) <= 2e-4 + 1e-4 * Math.abs(d), `${t} ${l.ratio} ${l.kind}: price against level: ${l.distancePct} against ${d}`); }
+        assert.ok(l.bounceReverseRate >= 0 && l.bounceReverseRate <= 1 && l.holdRate >= 0 && l.holdRate <= 1 && l.touchCount >= 0);
+        if (l.touchCount === 0) assert.deepEqual([l.bounceReverseRate, l.holdRate, l.lastTouchDate, l.recentBounce], [0, 0, null, false]);
+        else touched++;
+        // Inside the swing a retracement, beyond it an extension.
+        assert.equal(l.kind, l.price <= a.swingHigh * (1 + 1e-9) && l.price >= a.swingLow * (1 - 1e-9) ? "retracement" : "extension", `${t} ${l.ratio}: ${l.kind} at ${l.price} against ${a.swingLow}–${a.swingHigh}`);
+        levels++;
+      }
+      // One nearest: the level of the kind asked for that the price is closest to, however far.
+      const pool = a.levels.filter((l: any) => (settings.levels ?? "all") === "all" || l.kind === settings.levels), nearest = a.levels.filter((l: any) => l.nearest);
+      const least = Math.min(...pool.map((l: any) => Math.abs(l.distancePct)));
+      assert.ok(nearest.length >= 1 && nearest.every((l: any) => Math.abs(l.distancePct) === least), `${t}: the nearest ${settings.levels ?? "level"}`);
+    }
+  }
+  assert.ok(levels > 100 && touched > 20, `${levels} levels, ${touched} of them touched`);
+  // The shares differ on some touched level, so one read for the other would show.
+  const seen = (await run({}, {}, ["AAA", "BBB", "T1"])).data.rows.flatMap((r: any) => r.levels);
+  assert.ok(seen.some((l: any) => l.touchCount > 0 && l.holdRate !== l.bounceReverseRate), "a level whose held share isn't its bounced share");
 });

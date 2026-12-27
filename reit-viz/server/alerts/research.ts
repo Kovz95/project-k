@@ -525,6 +525,72 @@ const maSlopeEvaluate: ResearchRun = async (spec) => {
   return { rows, asked: (spec.list as any[]).length };
 };
 
+// ── The Reversion Scanner's Signal Analyzer for a name (the page's drill-down, pages/Scanner.tsx
+// SingleSignalAnalyzer): lib/scannerEngine analyzeTicker on the prices the scan itself reads (a workbook name's
+// from the workbook, any other's from the store), each of the four readings with every bucket of its history and
+// the bucket today's reading is in. spec: { list: metas, bars: "daily" | "weekly" }.
+const scannerEvaluate: ResearchRun = async (spec) => {
+  const eng = await import("@/lib/scannerEngine");
+  const inBook = new Set((await (await import("@/lib/dataService")).getTickers()).map((m: any) => String(m.ticker).toUpperCase()));
+  const bars = spec.bars === "weekly" ? "weekly" : "daily";
+  const num = (v: unknown) => six(v);
+  const rows = await boundedMap(spec.list as any[], async (meta) => {
+    const t = String(meta.ticker);
+    let prices: Array<{ time: string; value: number }> | null = null;
+    try { prices = inBook.has(t.toUpperCase()) ? await eng.loadScannerPrices(t) : await eng.loadYahooScannerPrices(t); } catch { prices = null; }
+    if (!prices) return { ticker: t, none: true };
+    let r: ReturnType<typeof eng.analyzeTicker> = null;
+    try { r = eng.analyzeTicker(prices, t, undefined, bars); } catch { r = null; }
+    if (!r) return { ticker: t, none: true };
+    const best = r.bestNow;
+    return {
+      ticker: t, n: r.n, from: r.firstDate, to: r.lastDate, price: num(r.currentPrice), halfLife: num(r.halfLifeDays), over: eng.scannerHorizonLabel(20, bars),
+      best: best ? {
+        signal: best.signal, label: eng.signalLabel(best.signal), value: num(best.currentSignalValue), shown: eng.signalValueFormat(best.signal, best.currentSignalValue), bucket: best.bucket.label, n: best.bucket.n,
+        quality: num(best.bucket.quality), direction: best.direction, expectedMove: num(best.expectedMove20dPct), expectedPrice: num(best.expectedPrice20d), rationale: best.rationale,
+      } : null,
+      signals: eng.SIGNAL_TYPES_LIST.map((sg) => {
+        const value = r!.currentSignals.find((x) => x.signal === sg)?.value ?? null, buckets = r!.buckets[sg];
+        return {
+          signal: sg, label: eng.signalLabel(sg), value: num(value), shown: value == null ? null : eng.signalValueFormat(sg, value), active: eng.scannerActiveBucket(buckets, value),
+          buckets: buckets.map((b) => ({
+            label: b.label, n: b.n, quality: num(b.quality), priceLow: num(b.priceLevelLow), priceHigh: num(b.priceLevelHigh),
+            // Each horizon slot by its label on these bars (5d / 10d / 20d / 60d, or 1w / 2w / 4w / 12w).
+            fwd: eng.HORIZON_LABELS.map((h) => ({ h: eng.scannerHorizonLabel(Number(h.key.replace("d", "")), bars), avg: num((b as any)[`avg_${h.key}`]), hit: num((b as any)[`hit_${h.key}`]) })),
+          })),
+        };
+      }),
+    };
+  }, { concurrency: SWEEP_LANES });
+  return { rows, asked: (spec.list as any[]).length };
+};
+
+// ── Fibonacci's ladder for a name (the page's expanded row, pages/FibScreener.tsx): lib/fibScreenEngine fibScanItem,
+// as the page's Run and the nightly screen call it, then fibLadder: every level, with no table filter, and the
+// nearest of the kind asked for. spec: what the page's "Alert me" saves (lib/fibDefaults fibScreenSpec), names mode,
+// on the price; only its filters' levelKind is read.
+const fibEvaluate: ResearchRun = async (spec) => {
+  const [eng, dp] = await Promise.all([import("@/lib/fibScreenEngine"), import("@/lib/datePresets")]);
+  const dateRange = dp.getDateRangeFromPreset(spec.datePreset);
+  const num = (v: unknown) => six(v);
+  const rows = await boundedMap(spec.targets as any[], async (item) => {
+    let r: Awaited<ReturnType<typeof eng.fibScanItem>>;
+    try { r = await eng.fibScanItem(item, { dateRange, freq: spec.freq, fibCfg: spec.fibCfg, metric: null }, { globalDates: [] }); } catch (e: any) { return { ticker: item.key, none: true, why: String(e?.message ?? e) }; }
+    if ("skip" in r) return { ticker: item.key, none: true, why: r.skip };
+    const row = r.row;
+    // The nearest level of the kind asked for, however far: the table's own pick with its distance and touch filters open.
+    const shown = eng.fibDisplayRow(row, { levelKind: spec.filters?.levelKind ?? "all", maxAbsDistPct: Infinity, minTouchesFilter: 0, onlyRecentBounces: false });
+    return {
+      ticker: row.key, freq: row.freq, price: num(row.currentPrice), swingHigh: num(row.swingHigh), swingLow: num(row.swingLow), swingHighDate: row.swingHighDate, swingLowDate: row.swingLowDate, swingDirection: row.swingDirection,
+      levels: eng.fibLadder(shown ?? { levels: row.levels, absDist: Number.NaN }).map(({ level: l, nearest }) => ({
+        ratio: l.ratio, kind: l.kind, price: num(l.price), distancePct: num(l.distancePct), touchCount: l.touchCount, bounceReverseRate: num(l.bounceReverseRate), avgBounceMagnitudePct: num(l.avgBounceMagnitudePct),
+        holdRate: num(l.holdRate), lastTouchDate: l.lastTouchDate, compositeScore: num(l.compositeScore), recentBounce: l.recentBounce, recentBounceDate: l.recentBounceDate, nearest,
+      })),
+    };
+  }, { concurrency: SWEEP_LANES });
+  return { rows, asked: (spec.targets as any[]).length };
+};
+
 // ── Range optimizer (/range-optimizer), its Single mode a name: lib/rangeEngine rangeSingleRun (the name's bars, its
 // indicator features and the search's payload, as the page builds them) + lib/rangeSearch runRangeSearch. spec:
 // { list: metas, settings: RangeSingleSettings without the input series and the indicators, top }.
@@ -902,6 +968,8 @@ export const RESEARCH: Record<string, ResearchRun> = {
   "research-combo": combo,
   "research-ma-slope": maSlope,
   "research-ma-slope-evaluate": maSlopeEvaluate,
+  "research-scanner-evaluate": scannerEvaluate,
+  "research-fib-evaluate": fibEvaluate,
   "research-range": range,
   "research-pair-opt": pairOpt,
   "research-auto-trendline": autoTrendlineBt,

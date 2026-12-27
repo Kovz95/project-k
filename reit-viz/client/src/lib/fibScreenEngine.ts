@@ -52,6 +52,12 @@ export interface FibDisplayRow extends FibRow {
   absDist: number;
 }
 
+/** A name's ladder as the page's expanded row lists it: every level, the highest price first, and which one is the
+ *  nearest the table read (the bold row). Moved out of pages/FibScreener.tsx as it stood. */
+export function fibLadder(row: Pick<FibDisplayRow, "levels" | "absDist">): { level: FibRowLevel; nearest: boolean }[] {
+  return [...row.levels].sort((a, b) => b.price - a.price).map((l) => ({ level: l, nearest: Math.abs(l.distancePct) === row.absDist }));
+}
+
 export interface ScanTarget { key: string; ticker: string; name: string; pairA?: string; pairB?: string; }
 
 /** One name's fib row (or why it was skipped), exactly as handleRun builds it. */

@@ -40,7 +40,7 @@ import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { PairSeriesDetailOverlay } from "@/components/pairs/PairDetailCharts";
 import { computeFibAnalysis, type FibConfig } from "@/lib/fibAnalysis";
-import { fibScanItem, fibDisplayRow, MIN_BARS, type FibRowLevel, type FibRow, type FibDisplayRow, type ScanTarget, type FibFreq } from "@/lib/fibScreenEngine";
+import { fibScanItem, fibDisplayRow, fibLadder, MIN_BARS, type FibRowLevel, type FibRow, type FibDisplayRow, type ScanTarget, type FibFreq } from "@/lib/fibScreenEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { pairKeyOf } from "@/lib/seedPane";
 import MetricChangeControl from "@/components/MetricChangeControl";
@@ -833,8 +833,8 @@ export default function FibScreener() {
                                 </tr>
                               </thead>
                               <tbody>
-                                {[...row.levels].sort((a, b) => b.price - a.price).map((l) => (
-                                  <tr key={`${row.key}-${l.kind}-${l.ratio}`} className={Math.abs(l.distancePct) === row.absDist ? "font-bold" : ""}>
+                                {fibLadder(row).map(({ level: l, nearest }) => (
+                                  <tr key={`${row.key}-${l.kind}-${l.ratio}`} className={nearest ? "font-bold" : ""}>
                                     <td className="pr-4">
                                       <span className={l.kind === "extension" ? "text-purple-300" : "text-amber-300"}>
                                         {fmtRatio(l.ratio)} {l.kind === "extension" ? "X" : "R"}

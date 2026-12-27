@@ -6767,7 +6767,7 @@ test("research_evaluate: a page's Evaluate on the configuration its Screen takes
     "research_evaluate", ["rsi_period", "oversold", "overbought", "signal"], "exit_oversold",
     { frequency: "daily", frequencies: ["daily", "weekly", "monthly"], period: "10y", periods: ["1y", "3y", "5y", "10y", "20y", "all"], side: "long", target_return_pct: 5, min_hold_bars: 0 }, true]);
   // A page with no Evaluate through the connector yet says so.
-  const other = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page: "fib" } })) as { content: { text: string }[] }).content[0].text);
+  const other = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page: "gapfill" } })) as { content: { text: string }[] }).content[0].text);
   assert.deepEqual(other.evaluate, { run_with: null, note: "not built yet: the page itself runs it" });
 
   // The registry and the lists agree: a page is in EVALUATE exactly when the coverage list names the tool for it, its
@@ -7205,6 +7205,105 @@ test("research_evaluate, Universal Hit-Rate: the page's table from the run its S
   assert.deepEqual((hub.pages as Record<string, any>[]).find((x) => x.page === "universal")!.evaluate, { run_with: ["research_evaluate"] });
 });
 
+test("research_evaluate, the Reversion Scanner and Fibonacci: a name's own view from the page's run, with no side, target or wait", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "research_evaluate", arguments: { tickers: ["AAA", "GLOB", "CCC"], ...args } }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
+  const last = () => site.tryPosts.at(-1) as Post;
+  const metas = [{ ticker: "AAA", name: "Alpha Realty" }, { ticker: "GLOB", name: "GLOB" }, { ticker: "CCC", name: "Gamma Towers" }];
+  const fwd = (avg: number | null, hit: number | null) => ["5d", "10d", "20d", "60d"].map((h) => ({ h, avg, hit }));
+  const bucket = (label: string, n: number, avg: number | null, hit: number | null, quality: number, lo: number | null = null, hi: number | null = null) => ({ label, n, quality, priceLow: lo, priceHigh: hi, fwd: fwd(avg, hit) });
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryData["research-scanner-evaluate"] = { asked: 3, rows: [{
+    ticker: "AAA", n: 3391, from: "2013-12-27", to: "2026-12-24", price: 41.23456, halfLife: 37.123456, over: "20d",
+    best: { signal: "rsi14", label: "RSI(14)", value: 27.123456, shown: "27.1", bucket: "20–30", n: 143, quality: 1.234567, direction: "long", expectedMove: 2.345678, expectedPrice: 42.201789, rationale: "RSI(14) = 27.1 sits in the bucket." },
+    signals: [
+      { signal: "price_z", label: "Z-Score (60d)", value: -1.234567, shown: "-1.23σ", active: 1, buckets: [bucket("≤ −2σ", 12, -0.512345, 41.666667, 0, 30.123456, 33.987654), bucket("−2σ to −1σ", 240, 1.234567, 61.234567, 0.3312345, 33.987654, 37.5), bucket("≥ +2σ", 0, null, null, 0)] },
+      { signal: "rsi14", label: "RSI(14)", value: null, shown: null, active: -1, buckets: [bucket("20–30", 143, 2.345678, 66.6, 1.234567)] },
+    ],
+  }, { ticker: "GLOB", none: true }, { ticker: "CCC", none: true }] };
+  const level = (ratio: number, kind: string, price: number, distancePct: number, over: Record<string, unknown> = {}) => ({ ratio, kind, price, distancePct, touchCount: 4, bounceReverseRate: 0.75, avgBounceMagnitudePct: 2.345678, holdRate: 0.5, lastTouchDate: "2026-11-03",
+    compositeScore: 0.612345, recentBounce: false, recentBounceDate: null, nearest: false, ...over });
+  site.tryData["research-fib-evaluate"] = { asked: 3, rows: [{
+    ticker: "AAA", freq: "daily", price: 41.23456, swingHigh: 48.123456, swingLow: 33.5, swingHighDate: "2026-09-14", swingLowDate: "2026-04-07", swingDirection: "up",
+    levels: [level(1.272, "extension", 52.101234, -20.857, { touchCount: 0, bounceReverseRate: 0, avgBounceMagnitudePct: 0, holdRate: 0, lastTouchDate: null, compositeScore: 0 }), level(0.382, "retracement", 42.537, -3.0621),
+      level(0.5, "retracement", 40.811728, 1.03606, { nearest: true, recentBounce: true, recentBounceDate: "2026-12-18" })],
+  }, { ticker: "GLOB", none: true, why: "no price data" }, { ticker: "CCC", none: true, why: "only 40 bars (need 60)" }] };
+  try {
+    // The Reversion Scanner: the names and the bars, nothing else; the analyzer's own numbers, each bucket once.
+    const d = (await call({ page: "scanner" })).data;
+    assert.deepEqual([last().screenId, last().spec], ["research-scanner-evaluate", { list: metas, bars: "daily" }]);
+    assert.deepEqual([d.asked, d.too_little_history, d.not_evaluated, "configuration" in d, /showed no edge over the next 20 days/.test(d.caution)], [{ page: "scanner", names: 3, frequency: "daily" }, ["GLOB", "CCC"], undefined, false, true]);
+    assert.deepEqual(d.rows, [{
+      ticker: "AAA", bars: 3391, from: "2013-12-27", to: "2026-12-24", price: 41.2346, half_life_days: 37.1,
+      best_now: { reading: "RSI(14)", value: "27.1", bucket: "20–30", side: "long", days_in_bucket: 143, quality: 1.23, expected_move_pct: 2.35, over: "20d", expected_price: 42.202, why: "RSI(14) = 27.1 sits in the bucket." },
+      readings: [
+        { reading: "Z-Score (60d)", now: "-1.23σ", bucket_now: "−2σ to −1σ", buckets: [
+          { bucket: "≤ −2σ", days: 12, after: Object.fromEntries(["5d", "10d", "20d", "60d"].map((h) => [h, { avg_pct: -0.512, reverted_pct: 41.7 }])), price_range: [30.123, 33.988], quality: 0 },
+          { bucket: "−2σ to −1σ", days: 240, now: true, after: Object.fromEntries(["5d", "10d", "20d", "60d"].map((h) => [h, { avg_pct: 1.23, reverted_pct: 61.2 }])), price_range: [33.988, 37.5], quality: 0.331 },
+          { bucket: "≥ +2σ", days: 0, after: Object.fromEntries(["5d", "10d", "20d", "60d"].map((h) => [h, { avg_pct: null, reverted_pct: null }])), quality: 0 }] },
+        { reading: "RSI(14)", now: null, bucket_now: null, buckets: [{ bucket: "20–30", days: 143, after: Object.fromEntries(["5d", "10d", "20d", "60d"].map((h) => [h, { avg_pct: 2.35, reverted_pct: 66.6 }])), quality: 1.23 }] },
+      ],
+    }]);
+    // `signals: 0`: each reading's bucket now, alone (a reading with none has no bucket).
+    const light = (await call({ page: "scanner", signals: 0 })).data.rows[0];
+    assert.deepEqual(light.readings.map((x: any) => [x.bucket_now, x.buckets.map((b: any) => [b.bucket, b.now])]), [["−2σ to −1σ", [["−2σ to −1σ", true]]], [null, []]]);
+    await call({ page: "scanner", frequency: "weekly", fresh: true });
+    assert.deepEqual([last().fresh, last().spec.bars], [true, "weekly"]);
+
+    // Fibonacci: the spec the page's "Alert me" saves for these names; every level, the nearest marked.
+    const f = (await call({ page: "fib" })).data;
+    assert.equal(last().screenId, "research-fib-evaluate");
+    assert.deepEqual([last().spec.targets, last().spec.freq, last().spec.datePreset, last().spec.fibCfg.lookbackBars, last().spec.fibCfg.tolerancePct, last().spec.filters.levelKind, "metric" in last().spec],
+      [metas.map((m) => ({ key: m.ticker, ticker: m.ticker, name: m.name })), "daily", "5y", 252, 0.005, "all", false]);
+    assert.deepEqual(f.asked, { page: "fib", names: 3, frequency: "daily", period: "5y", levels: "all", lookback_bars: 252, tolerance_pct: 0.5, bounce_pct: 1.5, bounce_lookahead: 5, hold_bars: 5, recent_bounce_bars: 10 });
+    assert.deepEqual([f.too_little_history, f.not_evaluated], [undefined, [{ ticker: "GLOB", why: "no price data" }, { ticker: "CCC", why: "only 40 bars (need 60)" }]]);
+    assert.deepEqual(f.rows, [{
+      ticker: "AAA", price: 41.2346, swing: { direction: "up", high: 48.1235, high_on: "2026-09-14", low: 33.5, low_on: "2026-04-07" },
+      levels: [
+        { level: "127.2% extension", price: 52.1012, price_vs_level_pct: -20.9, touches: 0, bounced_pct: 0, avg_bounce_pct: 0, held_pct: 0, last_touch: null, score: 0 },
+        { level: "38.2% retracement", price: 42.537, price_vs_level_pct: -3.06, touches: 4, bounced_pct: 75, avg_bounce_pct: 2.35, held_pct: 50, last_touch: "2026-11-03", score: 0.612 },
+        { level: "50% retracement", price: 40.8117, price_vs_level_pct: 1.04, nearest: true, touches: 4, bounced_pct: 75, avg_bounce_pct: 2.35, held_pct: 50, last_touch: "2026-11-03", bounced_on: "2026-12-18", score: 0.612 },
+      ],
+    }]);
+    assert.deepEqual((await call({ page: "fib", signals: 0 })).data.rows[0].levels.map((l: any) => [l.level, l.nearest]), [["50% retracement", true]]);
+    // What was asked reaches the page's settings: the bars, the page's own date range, the swing and the touch rules.
+    await call({ page: "fib", frequency: "weekly", period: "2y", settings: { levels: "extension", lookback_bars: 60, tolerance_pct: 1, bounce_pct: 3, bounce_lookahead: 8, hold_bars: 4, recent_bounce_bars: 6 } });
+    assert.deepEqual([last().spec.freq, last().spec.datePreset, last().spec.filters.levelKind, last().spec.fibCfg], ["weekly", "2y", "extension", { lookbackBars: 60, tolerancePct: 0.01, bounceThresholdPct: 0.03, bounceLookahead: 8, holdBars: 4, recentBounceBars: 6 }]);
+    const before = site.tryPosts.length;
+    for (const [args, why] of [
+      [{ page: "scanner", side: "long" }, /scanner has no side: the Signal Analyzer reads each bucket of a name's own history/], [{ page: "scanner", target_return_pct: 5 }, /scanner has no target_return_pct/],
+      [{ page: "scanner", period: "5y" }, /scanner has no period: the page has no date range/], [{ page: "scanner", settings: { mode: "pairs" } }, /scanner's Evaluate doesn't read mode: the analyzer here is a single name's/],
+      [{ page: "scanner", settings: { min_n: 30 } }, /scanner's Evaluate doesn't read min_n/], [{ page: "scanner", settings: { pair_top: 5 } }, /doesn't read pair_top: the pair rule is the Screen's/], [{ page: "scanner", frequency: "monthly" }, /scanner has no monthly frequency: the page offers daily and weekly/],
+      [{ page: "fib", side: "short" }, /fib has no side: the ladder is each level's own record/], [{ page: "fib", min_hold_bars: 3 }, /fib has no min_hold_bars/],
+      [{ page: "fib", settings: { within_pct: 5 } }, /fib's Evaluate doesn't read within_pct: the ladder lists every level, however far/], [{ page: "fib", settings: { min_touches: 2 } }, /doesn't read min_touches/],
+      [{ page: "fib", settings: { only_recent_bounces: true } }, /doesn't read only_recent_bounces/],
+      // The date ranges are each page's own: Fibonacci has no 20y or all, an optimizer no 6m.
+      [{ page: "fib", period: "all" }, /fib has no "all" period: one of 3m, 6m, 1y, 2y, 3y, 5y, 10y/], [{ page: "rsi", tickers: ["AAA"], period: "6m" }, /rsi has no "6m" period: one of 1y, 3y, 5y, 10y, 20y, all/],
+      [{ page: "fib", settings: { lookback_bars: 5 } }, /fib's settings: lookback_bars/],
+    ] as [Record<string, unknown>, RegExp][]) assert.match((await call(args)).error ?? "", why, JSON.stringify(args));
+    assert.equal(site.tryPosts.length, before, "refused before anything runs");
+  } finally { delete site.tryData["research-scanner-evaluate"]; delete site.tryData["research-fib-evaluate"]; }
+
+  // research_pages: the scanner's Evaluate has no settings of its own; Fibonacci's are the swing's; Levels & Trendlines'
+  // break score comes with its Screen's rows.
+  const pageOf = async (page?: string) => JSON.parse(((await c.callTool({ name: "research_pages", arguments: page ? { page } : {} })) as { content: { text: string }[] }).content[0].text);
+  const sp = await pageOf("scanner"), fp = await pageOf("fib"), hub = await pageOf();
+  assert.deepEqual([Object.keys(sp.evaluate.settings), sp.evaluate.every_run], [[], { frequency: "daily", frequencies: ["daily", "weekly"], period: null, period_note: "the page has no date range: it reads every bar a name has",
+    no_side_target_or_wait: "the Signal Analyzer reads each bucket of a name's own history, both ways and at fixed horizons" }]);
+  assert.deepEqual([Object.keys(fp.evaluate.settings), fp.evaluate.every_run.period, fp.evaluate.every_run.periods, fp.evaluate.every_run.frequencies],
+    [["levels", "lookback_bars", "tolerance_pct", "bounce_pct", "bounce_lookahead", "hold_bars", "recent_bounce_bars"], "5y", ["3m", "6m", "1y", "2y", "3y", "5y", "10y"], fp.screen.every_run.frequencies]);
+  assert.match(sp.screen.not_offered, /research_evaluate answers the drill-down into a name's buckets/);
+  const byPage = new Map((hub.pages as Record<string, any>[]).map((p) => [p.page, p]));
+  assert.deepEqual([byPage.get("scanner").evaluate, byPage.get("fib").evaluate, byPage.get("levels").evaluate], [{ run_with: ["research_evaluate"] }, { run_with: ["research_evaluate"] }, { run_with: ["research_screen"] }]);
+});
+
 test("save_research_screen: what each page's Alert me posts for a screen that has run, and nothing for one that hasn't", async () => {
   const cookie = await login();
   const { tokens } = await connect(cookie, "ticked");
@@ -7638,7 +7737,7 @@ test("research_pages: the hub's pages and verbs from the coverage list, and a pa
   assert.deepEqual(all.optimize_runs_on, runs);
   assert.deepEqual(Object.entries(coverage.research).filter(([, p]) => p.optimize?.is === "tool" && p.optimize.tools.includes("research_optimize")).map(([key]) => key).sort(), [...runs].sort());
   const byPage = new Map((all.pages as Record<string, any>[]).map((p) => [p.page, p]));
-  assert.deepEqual([byPage.get("roc").optimize, byPage.get("fib").evaluate, byPage.get("trendtemplate").screen, byPage.get("macross").evaluate], [
+  assert.deepEqual([byPage.get("roc").optimize, byPage.get("gapfill").evaluate, byPage.get("trendtemplate").screen, byPage.get("macross").evaluate], [
     { run_with: ["research_optimize"] }, { run_with: null, note: "not built yet: the page itself runs it" }, { run_with: ["run_screen"] },
     { run_with: ["research_evaluate"] },
   ]);

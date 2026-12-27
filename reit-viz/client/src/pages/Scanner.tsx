@@ -34,7 +34,7 @@ import {
   analyzePairSignals,
 } from "@/lib/pairSignalAnalyzer";
 
-import { analyzeTicker, signalLabel, signalLabelOn, scannerMetricOpts, signalSideWord, loadScannerSignal, type ScannerMetricOpts, reversionDir, signalValueFormat, SIGNAL_TYPES_LIST, HORIZON_LABELS, fmtAvg, fmtHit, fmtPrice, colorAvg, colorHit, loadScannerPrices, loadYahooScannerPrices, yahooScannerPoints, cutScannerPricesAsOf, scannerSingleRow, scannerRowShown, SCANNER_PAIR_ALERT, type UniverseMode, type ScanMode, type SingleResult, type PairResult, type SignalType, type BucketRow, type SingleSignalResult } from "@/lib/scannerEngine";
+import { analyzeTicker, scannerActiveBucket, signalLabel, signalLabelOn, scannerMetricOpts, signalSideWord, loadScannerSignal, type ScannerMetricOpts, reversionDir, signalValueFormat, SIGNAL_TYPES_LIST, HORIZON_LABELS, fmtAvg, fmtHit, fmtPrice, colorAvg, colorHit, loadScannerPrices, loadYahooScannerPrices, yahooScannerPoints, cutScannerPricesAsOf, scannerSingleRow, scannerRowShown, SCANNER_PAIR_ALERT, type UniverseMode, type ScanMode, type SingleResult, type PairResult, type SignalType, type BucketRow, type SingleSignalResult } from "@/lib/scannerEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { alertUniverseOfScope } from "@/lib/scopeResolve";
@@ -200,7 +200,7 @@ function SignalAnalysisPanel({ result, activeSignal, setActiveSignal, mo = null 
   const best = result.bestNow;
   const buckets = result.buckets[activeSignal];
   const curVal = result.currentSignals.find(s => s.signal === activeSignal)?.value;
-  const activeBucketIdx = buckets.findIndex(b => curVal != null && curVal >= b.low && curVal < b.high);
+  const activeBucketIdx = scannerActiveBucket(buckets, curVal);
 
   return (
     <>
