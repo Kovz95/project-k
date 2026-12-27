@@ -104,8 +104,14 @@ What a person would otherwise click together, left saved for them to open.
   tables, so a name a built-in view has is refused: the saved one would stand in for it in the menu's lookup). Each
   series is checked to be one a workbook name stores. `replace` saves the new one, then deletes the old;
   `delete_saved` (kind `chart_view`) deletes one.
+- **Saved workspaces** (2026-12-27): `list_workspaces` is the Workspaces menu's list (no state), and
+  `edit_workspace` its rename, move into a folder, folder rename and folder delete (its workspaces unfiled), each
+  the manager's own post; `delete_saved` (kind `workspace`) its delete. The app's autosave row (`__autosave__`,
+  which the app finds its last session by at start-up) is never listed or touched, and no workspace is given its
+  name. Saving the session as it stands, writing over a workspace, and opening one stay off: a workspace is every
+  page's state in the browser's tab, which the server never sees, and opening one reloads the app there.
 - **Still to build under A1** (§8): a pair's chart, two names compared, indicators on a metric pane; a wall saved
-  from a list; the session saved as a named workspace. And a link that opens a saved chart
+  from a list. And a link that opens a saved chart
   directly (`?chart=<id>`), which needs a change to the page that has to be checked in a browser.
 
 **A2. Saves that were left on their pages** (`mcp-tools-sweep-plan.md` §5): a Stock Screener preset, a Scanner
@@ -840,9 +846,9 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 271: 217 covered, 18 partly, 16 to build, 7 off, 13 need none |
+| Things a person does on viz's pages | 272: 218 covered, 18 partly, 15 to build, 8 off, 13 need none |
 | Things a person does in the alert section | 50: 39 covered, 0 partly, 1 to build, 9 off, 1 need none |
-| Server routes | 272: 198 covered, 0 partly, 8 to build, 46 off, 20 need none |
+| Server routes | 272: 205 covered, 0 partly, 0 to build, 47 off, 20 need none |
 | Alert section actions | 133: 84 covered, 0 partly, 0 to build, 47 off, 2 need none |
 
 Steps: **A1** a chart, a view, a wall or a workspace saved to open; **A2** presets that hold a page's own state
@@ -866,7 +872,8 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | A saved chart of a pair, of two names compared, or with indicators on a metric pane | ☐ A1 |
 |  | Rename a saved chart | ✅ `rename_chart` |
 |  | A view template (label and metric panes), saved or deleted | ✅ `save_chart_view`, `delete_saved` |
-|  | The session as it stands saved as a named workspace; the saved workspaces | ☐ A1 |
+|  | The session as it stands saved as a named workspace, written over one, or opened | ✕ off: a workspace is every page's state in the browser's tab, which the server never sees: the Workspaces menu saves it, and opening one reloads the app there |
+|  | The saved workspaces listed, renamed, filed in folders (a folder renamed or cleared) or deleted | ✅ `list_workspaces`, `edit_workspace`, `delete_saved` |
 |  | Live quote and the session so far | ✅ `price_bars` |
 |  | The Similar Setups panel: the past bars most like today, and what followed | ✅ `run_page`, `page_runs` |
 |  | The Patterns panel: the chart patterns found, and the most relevant | ✅ `run_page`, `page_runs` |
@@ -1248,9 +1255,6 @@ Every route and action is in the file with its line; these are the ones a step s
 
 Routes:
 
-- **A1** (10): `POST /api/workspace-folders/delete`, `POST /api/workspace-folders/rename`, `GET /api/workspaces`,
-  `POST /api/workspaces`, `DELETE /api/workspaces/:id`, `GET /api/workspaces/:id`, `PUT /api/workspaces/:id`, `POST
-  /api/workspaces/:id/delete`, `POST /api/workspaces/:id/move`, `POST /api/workspaces/:id/update`
 
 Actions:
 
@@ -1261,5 +1265,6 @@ can't (5); a phone's own sign-up for notifications (5); starts or stops the aler
 (4); the connector's own grants (2); the price-source switch (1); replaces every override in one press (1); clears
 every override (1); the data-mode switch (1); clears every hidden name in one press (1); data set-up: which
 reported line is which concept (1); ran once on 2026-12-25; nothing is left to import (1); the workbook-price
-decisions (1); deletes the record (1); reads Discord's set-up (1); sends a message (1); data upkeep, run by the
-scheduler (1).
+decisions (1); a workspace is every page's state in the browser's tab, which the server never sees: the Workspaces
+menu saves it, and opening one reloads the app there (1); deletes the record (1); reads Discord's set-up (1); sends
+a message (1); data upkeep, run by the scheduler (1).

@@ -355,6 +355,15 @@ const site = {
   /** Charts' saved charts, as the store answers them (the state a string, the columns in snake case). One the person
    *  made by hand: a price with an RSI set the old way and a line drawn on it. */
   charts: [{ id: 7, name: "Office watch", state: JSON.stringify({ plottedSeries: [{ id: "BBB:close:1", ticker: "BBB", metric: "close", paneIndex: 1 }], panes: [{ id: 1, label: "BBB — Price", ticker: "BBB" }], activeTicker: "BBB", chartConfig: { chartType: "line", showVolume: false, frequency: "weekly" }, layoutMode: "1x1", indicatorsMap: { 1: { rsi: 14, ema: 21, fibLevels: true } } }), created_at: "2026-12-01T00:00:00.000Z", updated_at: "2026-12-02T00:00:00.000Z", data_mode: "factset", dataMode: "factset" }] as Record<string, any>[],
+  /** The saved workspaces, as the store keeps them: the app's autosave (one per data mode; the route lists the active
+   *  mode's, "factset" here), two in a folder and one unfiled. */
+  workspaces: [
+    { id: 10, name: "__autosave__", folder: null, dataMode: "bloomberg", state: "{\"v\":1}", createdAt: "2026-11-01T00:00:00.000Z", updatedAt: "2026-11-01T00:00:00.000Z" },
+    { id: 11, name: "__autosave__", folder: null, dataMode: "factset", state: "{\"v\":1}", createdAt: "2026-11-02T00:00:00.000Z", updatedAt: "2026-12-04T00:00:00.000Z" },
+    { id: 12, name: "Morning", folder: "Daily", dataMode: "factset", state: "{\"v\":2}", createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-03T00:00:00.000Z" },
+    { id: 13, name: "Office deep dive", folder: "Daily", dataMode: "bloomberg", state: "{\"v\":3}", createdAt: "2026-12-02T00:00:00.000Z", updatedAt: "2026-12-02T00:00:00.000Z" },
+    { id: 14, name: "Scratch", folder: null, dataMode: "factset", state: "{\"v\":4}", createdAt: "2026-12-03T00:00:00.000Z", updatedAt: "2026-12-03T00:00:00.000Z" },
+  ] as Record<string, any>[],
   /** Charts' saved views, as GET /api/chart-view-templates answers them (metrics as JSON text): a plain one, and one
    *  saved with derived series, the route's other shape. */
   views: [
@@ -840,6 +849,46 @@ function mountSite(app: express.Express) {
     if (req.body.name !== undefined) chart.name = req.body.name;
     if (req.body.state !== undefined) chart.state = JSON.stringify(req.body.state);
     res.json(chart);
+  });
+  // The saved workspaces: the routes' own shapes and checks (server/routes.ts "Workspaces").
+  const wsMeta = (w: Record<string, any>) => ({ id: w.id, name: w.name, folder: w.folder ?? null, dataMode: w.dataMode, createdAt: w.createdAt, updatedAt: w.updatedAt });
+  app.get("/api/workspaces", (_req, res) => void res.json(site.workspaces.filter((w) => w.name !== "__autosave__" || w.dataMode === "factset").map(wsMeta)));
+  app.post("/api/workspaces/:id/update", (req, res) => {
+    kept(req);
+    const w = site.workspaces.find((x) => x.id === Number(req.params.id));
+    if (!w) return void res.status(404).json({ error: "Workspace not found" });
+    if (req.body.name) w.name = req.body.name;
+    if (req.body.state) { w.state = typeof req.body.state === "string" ? req.body.state : JSON.stringify(req.body.state); w.dataMode = "factset"; }
+    if (req.body.folder !== undefined) w.folder = req.body.folder || null;
+    res.json(wsMeta(w));
+  });
+  app.post("/api/workspaces/:id/move", (req, res) => {
+    kept(req);
+    const w = site.workspaces.find((x) => x.id === Number(req.params.id));
+    if (!w) return void res.status(404).json({ error: "Workspace not found" });
+    w.folder = req.body.folder || null; w.updatedAt = "moved";
+    res.json(wsMeta(w));
+  });
+  app.post("/api/workspace-folders/rename", (req, res) => {
+    kept(req);
+    const { oldName, newName } = req.body;
+    if (!oldName || !newName) return void res.status(400).json({ error: "oldName and newName are required" });
+    let count = 0;
+    for (const w of site.workspaces) if (w.folder === oldName) { w.folder = newName; count++; }
+    res.json({ ok: true, renamed: count });
+  });
+  app.post("/api/workspace-folders/delete", (req, res) => {
+    kept(req);
+    if (!req.body.name) return void res.status(400).json({ error: "name is required" });
+    let count = 0;
+    for (const w of site.workspaces) if (w.folder === req.body.name) { w.folder = null; count++; }
+    res.json({ ok: true, unfiled: count });
+  });
+  app.post("/api/workspaces/:id/delete", (req, res) => {
+    kept(req);
+    if (!site.workspaces.some((w) => w.id === Number(req.params.id))) return void res.status(404).json({ error: "Workspace not found" });
+    site.workspaces = site.workspaces.filter((w) => w.id !== Number(req.params.id));
+    res.json({ ok: true });
   });
   // Charts' saved views: the routes' own shapes and checks (server/routes.ts "Custom Chart View Templates").
   app.get("/api/chart-view-templates", (_req, res) => void res.json(site.views));
@@ -2901,10 +2950,10 @@ test("the tools that change something: only with the box ticked, each as the sit
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
     return c;
   };
-  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "rename_chart", "restore_book", "route_inbox", "run_now", "save_chart", "save_chart_view", "save_daily_ranks_list", "save_list", "save_matrix_list", "save_nightly_scan", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pullback_setup", "save_ranking_template", "save_research_screen", "save_scan_setup", "save_scanner_preset", "save_screener_preset", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
+  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "edit_workspace", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "rename_chart", "restore_book", "route_inbox", "run_now", "save_chart", "save_chart_view", "save_daily_ranks_list", "save_list", "save_matrix_list", "save_nightly_scan", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pullback_setup", "save_ranking_template", "save_research_screen", "save_scan_setup", "save_scanner_preset", "save_screener_preset", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
   // The consent page says what the box covers; without it none of these tools is there to call.
   const asked = await connect(cookie, "asked");
-  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one renamed or deleted\), a view on Charts' view menu \(or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner template or preset, a ranking template, a Stock Screener preset, a template on a Research page's Templates bar, a Pullback in trend setup or a list of series on Correlation's Matrix tab \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
+  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one renamed or deleted\), a view on Charts' view menu \(or one deleted\), a saved workspace renamed, filed in a folder or deleted \(or a folder renamed or cleared\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner template or preset, a ranking template, a Stock Screener preset, a template on a Research page's Templates bar, a Pullback in trend setup or a list of series on Correlation's Matrix tab \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
   assert.match((await connect(cookie)).html, /It can't change or delete what you've saved, send messages, or create alerts\./);
   const reader = await open(asked.tokens);
   assert.ok(!(await reader.listTools()).tools.some((t) => WRITES.includes(t.name)));
@@ -3531,6 +3580,72 @@ test("the tools that change something: only with the box ticked, each as the sit
     assert.ok(dash.includes('import { PRESET_VIEWS, FUNDAMENTAL_VIEWS, INTERVIEW_VIEWS } from "@/lib/chartViews";') && !/const (PRESET|FUNDAMENTAL|INTERVIEW)_VIEWS/.test(dash), "Dashboard's built-in views are lib/chartViews'");
     assert.ok(dash.includes("const merged: Record<string, string[]> = { ...PRESET_VIEWS, ...FUNDAMENTAL_VIEWS, ...INTERVIEW_VIEWS };"), "the menu's lookup: a saved view of a built-in's name stands in for it");
     assert.deepEqual(BUILT_IN_VIEW_LABELS, Object.keys({ ...PRESET_VIEWS, ...FUNDAMENTAL_VIEWS, ...INTERVIEW_VIEWS }));
+  }
+
+  // list_workspaces and edit_workspace: the Workspaces menu's list and its rename, move and folder posts
+  // (components/WorkspaceManager); never the app's autosave, which the app finds its last session by.
+  fresh();
+  const wsBefore = structuredClone(site.workspaces);
+  const wsList = (await run("list_workspaces", {})).data;
+  assert.deepEqual([wsList.saved, wsList.workspaces.map((w: { id: number }) => w.id), wsList.folders, wsList.unfiled], [3, [12, 13, 14], [{ name: "Daily", workspaces: 2 }], 1]);
+  assert.deepEqual(wsList.workspaces[1], { id: 13, name: "Office deep dive", folder: "Daily", data_source: "bloomberg", created: "2026-12-02T00:00:00.000Z", updated: "2026-12-02T00:00:00.000Z" });
+  assert.ok(!JSON.stringify(wsList).includes("__autosave__") && !JSON.stringify(wsList).includes("\"v\""), "no autosave, no state");
+  assert.deepEqual((await run("list_workspaces", { folder: "" })).data.workspaces.map((w: { id: number }) => w.id), [14]);
+  assert.deepEqual((await run("list_workspaces", { folder: "DAILY" })).data.workspaces.map((w: { id: number }) => w.id), [12, 13]);
+  assert.deepEqual((await run("list_workspaces", { search: "office" })).data.workspaces.map((w: { id: number }) => w.id), [13]);
+  assert.match((await run("edit_workspace", { action: "rename", workspace: 11, name: "Mine" })).error!, /no saved workspace has id 11/, "the autosave can't be reached");
+  assert.match((await run("edit_workspace", { action: "rename", workspace: "__autosave__", name: "Mine" })).error!, /no saved workspace is called "__autosave__"/);
+  assert.match((await run("edit_workspace", { action: "rename", workspace: "Scratch", name: " __AutoSave__ " })).error!, /"__autosave__" is the app's own name for its last session/);
+  assert.match((await run("edit_workspace", { action: "rename", workspace: "Scratch", name: "morning" })).error!, /another saved workspace is called "Morning" \(id 12\)/);
+  assert.match((await run("edit_workspace", { action: "rename", workspace: "Scratch" })).error!, /rename needs the new `name`/);
+  assert.match((await run("edit_workspace", { action: "rename", name: "x" })).error!, /rename needs `workspace`/);
+  assert.match((await run("edit_workspace", { action: "move", workspace: 14 })).error!, /move needs `folder`/);
+  assert.match((await run("edit_workspace", { action: "rename_folder", workspace: 14, folder: "Daily", name: "x" })).error!, /works on a folder: give `folder`, not `workspace`/);
+  assert.match((await run("edit_workspace", { action: "rename_folder", folder: "Nope", name: "x" })).error!, /no saved workspace is in a folder called "Nope": the folders are "Daily"/);
+  assert.match((await run("edit_workspace", { action: "unfile_folder" })).error!, /unfile_folder needs `folder`: one of "Daily"/);
+  assert.equal((await run("edit_workspace", { action: "rename", workspace: "scratch", name: "Scratch" })).data.changed, false);
+  assert.equal((await run("edit_workspace", { action: "move", workspace: 12, folder: "daily" })).data.changed, false, "already in it, in its own spelling");
+  assert.equal(site.runs.length, 0, "nothing posted for a refusal or no change");
+  const wsRenamed = (await run("edit_workspace", { action: "rename", workspace: "SCRATCH", name: "  Scratch pad " })).data;
+  assert.deepEqual(site.runs, [{ path: "/api/workspaces/14/update", body: { name: "Scratch pad" } }], "the manager's rename: the name alone");
+  assert.deepEqual([wsRenamed.changed, wsRenamed.was, wsRenamed.workspace.name, wsRenamed.workspace.id], [true, "Scratch", "Scratch pad", 14]);
+  assert.equal(site.workspaces.find((w) => w.id === 14)!.state, "{\"v\":4}", "its state is left as saved");
+  fresh();
+  const wsMoved = (await run("edit_workspace", { action: "move", workspace: 14, folder: " daily " })).data;
+  assert.deepEqual(site.runs, [{ path: "/api/workspaces/14/move", body: { folder: "Daily" } }], "into the folder as the menu spells it");
+  assert.deepEqual([wsMoved.changed, wsMoved.from, wsMoved.workspace.folder], [true, null, "Daily"]);
+  fresh();
+  await run("edit_workspace", { action: "move", workspace: "Morning", folder: "" });
+  await run("edit_workspace", { action: "move", workspace: "Office deep dive", folder: "Research" });
+  assert.deepEqual(site.runs, [{ path: "/api/workspaces/12/move", body: { folder: null } }, { path: "/api/workspaces/13/move", body: { folder: "Research" } }]);
+  fresh();
+  const folderRenamed = (await run("edit_workspace", { action: "rename_folder", folder: "research", name: " Daily " })).data;
+  assert.deepEqual(site.runs, [{ path: "/api/workspace-folders/rename", body: { oldName: "Research", newName: "Daily" } }]);
+  assert.deepEqual([folderRenamed.changed, folderRenamed.folder, folderRenamed.was, folderRenamed.moved, folderRenamed.merged], [true, "Daily", "Research", 1, "\"Daily\" already held 1: the two are one folder now"]);
+  assert.equal((await run("edit_workspace", { action: "rename_folder", folder: "Daily", name: "Daily" })).data.changed, false);
+  fresh();
+  const folderCleared = (await run("edit_workspace", { action: "unfile_folder", folder: "daily" })).data;
+  assert.deepEqual(site.runs, [{ path: "/api/workspace-folders/delete", body: { name: "Daily" } }]);
+  assert.deepEqual([folderCleared.changed, folderCleared.unfiled], [true, 2]);
+  assert.deepEqual(site.workspaces.map((w) => [w.id, w.name, w.folder]), [[10, "__autosave__", null], [11, "__autosave__", null], [12, "Morning", null], [13, "Office deep dive", null], [14, "Scratch pad", null]]);
+  // delete_saved, kind workspace: the menu's delete, by id or name; never the autosave.
+  fresh();
+  assert.deepEqual((await run("delete_saved", { kind: "workspace" })).data.saved.map((w: { id: number }) => w.id), [12, 13, 14]);
+  assert.match((await run("delete_saved", { kind: "workspace", which: 11 })).error!, /no workspace with id 11/);
+  const wsGone = (await run("delete_saved", { kind: "workspace", which: "office DEEP dive" })).data;
+  assert.deepEqual([posted("/api/workspaces/13/delete").length, wsGone.deleted, wsGone.was.name, wsGone.left], [1, true, "Office deep dive", 2]);
+  assert.deepEqual(site.workspaces.map((w) => w.id), [10, 11, 12, 14]);
+  site.workspaces = wsBefore;
+  // The manager's own posts, read from its source: what the tool sends is what they send.
+  {
+    const wm = fs.readFileSync("client/src/components/WorkspaceManager.tsx", "utf8").replace(/\r\n/g, "\n"), auto = fs.readFileSync("client/src/components/AutoSaveManager.tsx", "utf8").replace(/\r\n/g, "\n");
+    for (const line of [
+      'const name = window.prompt("Rename workspace", ws.name)?.trim();', "if (!name || name === ws.name) return;", "await apiRequest(\"POST\", `/api/workspaces/${ws.id}/update`, { name });",
+      "await apiRequest(\"POST\", `/api/workspaces/${ws.id}/move`, { folder });", "if (!newNameValue.trim() || newNameValue.trim() === oldName) {",
+      'await apiRequest("POST", "/api/workspace-folders/rename", {\n          oldName,\n          newName: newNameValue.trim(),', 'await apiRequest("POST", "/api/workspace-folders/delete", { name });',
+      "await apiRequest(\"POST\", `/api/workspaces/${ws.id}/delete`);", 'setWorkspaces(data.filter((w: WorkspaceMeta) => w.name !== "__autosave__"));',
+    ]) assert.ok(wm.includes(line), line);
+    assert.ok(auto.includes('const autosave = workspaces.find((w) => w.name === "__autosave__");'), "the app finds its last session by the autosave's name");
   }
 
   // delete_chart: one chart, by id or exact name, through Charts' own delete.
