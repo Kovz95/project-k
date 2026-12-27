@@ -115,6 +115,7 @@ import { useTimeView } from "@/lib/timeZone";
 import { AlertConditionEditor, AlertScanNote } from "@/stock-alerts/viz/alert-scan/alert-condition";
 import { ALERT_TIMEFRAME_LABELS, conditionsProblem, hasMatchDate, isAlertCondition, newAlertTests, CONDITION_FREQS, condFreqOf, conditionNeedsWorkbook, isPriceField, DEFAULT_METRIC, INDICATOR_TYPES, ENGINE_MA_TYPES, INDICATOR_DEFAULTS, SOURCE_TYPES, OPERATORS, OPERATOR_LABELS, LOOKBACK_OPTIONS, LOOKBACK_PRESETS, CONDITION_UNITS_VERSION, isUnitsV2RescaledMetric, LEVEL_INDICATORS, SCALE_LINEAR_INDICATORS, leftRescaledInV2, migrateConditionUnits, newCondition, SCREENER_TEMPLATES, applyIndicator, screenerIndicatorHandoff, screenerChartConfig, resolveSourceSeries, percentileRank, compareOp, getLookbackRange, cutDatesAsOf, evaluateCondition, conditionLabel, fmtValue, INDICATOR_GROUPS, type IndicatorType, type SourceType, type Operator, type RightType, type IndicatorConfig, type LookbackMode, type ScreenerCondition, type RvVerdict, type ScreenerResult, type ScreenerTemplate, screenTicker } from "@/lib/stockScreenerEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { STOCK_SCREEN_RV_DEFAULTS, stockScreenTemplateConditions, stockScreenLabel, stockScreenNames, stockScreenSpec, stockScreenSummary, type StockScreenRvFilter } from "@/lib/stockScreenerDefaults";
 import { useClassTaxonomy, visibleClassKey } from "@/lib/classLevels";
 import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
 import PeriodChip from "@/components/PeriodChip";
@@ -869,12 +870,12 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
   // Pairs screening state
   const [screenMode, setScreenMode] = useState<ScreenerMode>("single");
   // RV (relative-value) verdict filter — applied after other conditions (single mode)
-  const [rvFilter, setRvFilter] = useState<"all" | "attractive" | "expensive" | "neutral">("all");
+  const [rvFilter, setRvFilter] = useState<StockScreenRvFilter>(STOCK_SCREEN_RV_DEFAULTS.filter);
   const classTax = useClassTaxonomy();
-  const [rvDimension, setRvDimension] = useState<string>("subindustry");
-  const [rvValMetric, setRvValMetric] = useState("P/FFO FY2");
-  const [rvGrowthMetric, setRvGrowthMetric] = useState("FY2 FFO Growth");
-  const [rvBand, setRvBand] = useState(0.5);
+  const [rvDimension, setRvDimension] = useState<string>(STOCK_SCREEN_RV_DEFAULTS.dimension);
+  const [rvValMetric, setRvValMetric] = useState(STOCK_SCREEN_RV_DEFAULTS.valMetric);
+  const [rvGrowthMetric, setRvGrowthMetric] = useState(STOCK_SCREEN_RV_DEFAULTS.growthMetric);
+  const [rvBand, setRvBand] = useState(STOCK_SCREEN_RV_DEFAULTS.band);
   const [lastRunConditions, setLastRunConditions] = useState<ScreenerCondition[] | null>(null);
   // "As of": every mode screens the data up to this date (what the screen
   // showed that day). Empty = latest. Alerts can't take it (they run nightly).
@@ -1348,11 +1349,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
 
   // ── Load template ──
   function loadTemplate(tpl: ScreenerTemplate) {
-    const newConds = tpl.conditions.map((c) => ({
-      ...c,
-      id: Math.random().toString(36).slice(2),
-      unitsV: CONDITION_UNITS_VERSION, // built-in templates are in current units
-    })) as ScreenerCondition[];
+    const newConds = stockScreenTemplateConditions(tpl, () => Math.random().toString(36).slice(2));
     setConditions(newConds);
     setResults([]);
     setHasRun(false);
@@ -2004,22 +2001,18 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
             screenId="stock-screener"
             route="/screener"
             presetKey="reit-viz:screener:presets"
-            defaultName={`Screener · ${conditions.map(conditionLabel).join(" ∧ ").slice(0, 80)}`}
+            defaultName={`Screener · ${stockScreenLabel(conditions)}`}
             getSpec={() => {
               if (conditions.length === 0) return { error: "Add at least one condition." };
               const problem = conditionsProblem(conditions);
               if (problem) return { error: problem };
               // Same names the run takes: a workbook-only condition leaves price-only names out.
-              const alertNames = conditions.some(conditionNeedsWorkbook) ? scopedTickers.filter((t) => !t.priceOnly) : scopedTickers;
+              const alertNames = stockScreenNames(conditions, scopedTickers);
               if (alertNames.length === 0) return { error: "Nothing in scope to screen." };
               if (asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
               return {
-                spec: {
-                  tickers: alertNames.map((t: any) => ({ ticker: t.ticker, [rvDimension]: t[rvDimension], ...(t.priceOnly ? { priceOnly: true } : {}) })),
-                  conditions, labels: conditions.map(conditionLabel),
-                  rv: rvFilter === "all" ? null : { filter: rvFilter, dimension: rvDimension, valMetric: rvValMetric, growthMetric: rvGrowthMetric, band: rvBand },
-                },
-                summary: `Every night: screen ${alertNames.length} names and report names that newly match all ${conditions.length} condition${conditions.length === 1 ? "" : "s"}${rvFilter === "all" ? "" : ` and are RV-${rvFilter}`}.`,
+                spec: stockScreenSpec({ names: alertNames, conditions, rvFilter, rvDimension, rvValMetric, rvGrowthMetric, rvBand }),
+                summary: stockScreenSummary(alertNames.length, conditions.length, rvFilter),
               };
             }}
             getConfig={() => { const { results: _r, hasRun: _h, ...cfg } = serialize() as any; return cfg; }}
