@@ -4851,3 +4851,259 @@ test("research-ma-cross, an average's own turns and an indicator against its ave
   assert.notEqual(turnsOf(await go({ signal: "slope_curvature", ma_types: "ALMA" })), turnsOf(await go({ signal: "slope_curvature", ma_types: "ALMA", alma_offset: 0.5, alma_sigma: 3 })));
   assert.notEqual(turnsOf(await go({ signal: "slope_curvature", ma_types: "T3" })), turnsOf(await go({ signal: "slope_curvature", ma_types: "T3", t3_vf: 0.3 })));
 });
+
+// ── MA Cross's other five signals on Screen and Evaluate (the plan's B5) ──
+/** A simple average written out: none before it has its bars. */
+const plainSma = (c: number[], n: number) => c.map((_, i) => (i < n - 1 ? null : c.slice(i - n + 1, i + 1).reduce((a, b) => a + b, 0) / n));
+
+test("research_screen, MA Cross's other signals: each name's line now counted again from the closes, fresh or standing", async () => {
+  const list = ["AAA", "BBB", "T1", "SOLO", "NOVOL", "NEW"].map((ticker) => ({ ticker, name: ticker }));
+  const tenY = createDateRangeFromPreset("10y").start as string, from = axis.findIndex((d) => d >= tenY);
+  type Line = { side: 1 | -1 | 0; fresh: boolean };
+  /** What a screen should list, from each name's line. */
+  const hold = async (settings: Record<string, any>, lineOf: (c: number[]) => Line | null, label: string, found: RegExp, hasFresh = true) => {
+    const want: Record<string, Line> = {};
+    for (const m of list) { const line = lineOf(series[m.ticker].slice(from)); if (line) want[m.ticker] = line; }
+    let hitsSeen = 0;
+    for (const side of ["long", "short"] as const) for (const cross of ["fresh", "standing"] as const) {
+      const { hits, spec } = await screenHits("macross", {}, { ...settings, signal_side: side, cross }, list);
+      const names = Object.keys(want).filter((t) => want[t].side === (side === "long" ? 1 : -1) && (cross === "standing" || !hasFresh || want[t].fresh)).sort();
+      assert.deepEqual(hits.map((h) => h.subject).sort(), names, `${label} ${side} ${cross}`);
+      assert.ok(hits.every((h) => h.direction === (side === "long" ? 1 : -1) && found.test(h.label) && h.detail.startsWith(label)), `${label}: ${hits.map((h) => `${h.label} | ${h.detail}`).join("; ")}`);
+      assert.deepEqual([spec.screen, spec.firingFilter], [{ label, side, signalType: settings.signal }, cross === "standing" ? "state" : "fresh"]);
+      hitsSeen += hits.length;
+    }
+    return { want, hits: hitsSeen };
+  };
+  /** Whether the state on the last bar was entered within the engine's 63 bars. */
+  const entered = (st: (i: number) => number | null, last: number) => {
+    const cur = st(last);
+    for (let i = last; i > Math.max(0, last - 63); i--) { const s = st(i), ps = st(i - 1); if (s === null || ps === null) continue; if (s !== cur) return false; if (ps !== cur) return true; }
+    return false;
+  };
+  let lines = 0, freshSeen = 0, standingOnly = 0;
+  const tally = (r: { want: Record<string, Line> }) => { for (const v of Object.values(r.want)) { if (v.side !== 0) { lines++; if (v.fresh) freshSeen++; else standingOnly++; } } };
+
+  // ── The price against three averages: over all three is long, under all three short, between them neither.
+  for (const trip of [[50, 100, 200], [5, 20, 50], [10, 50, 100]]) {
+    const r = await hold({ signal: "triple_price", lengths: trip.join("/") }, (c) => {
+      const [A, B, C] = trip.map((n) => plainSma(c, n)), last = c.length - 1;
+      const st = (i: number) => (i < 0 || A[i] == null || B[i] == null || C[i] == null ? null : c[i] > Math.max(A[i]!, B[i]!, C[i]!) ? 1 : c[i] < Math.min(A[i]!, B[i]!, C[i]!) ? -1 : 0);
+      const cur = st(last);
+      return cur === null ? null : { side: cur as 1 | -1 | 0, fresh: cur !== 0 && entered(st, last) };
+    }, `Px vs SMA ${trip.join("/")}`, /^[▲▼] (Turned (Above|Below) 3 MAs|(Above|Below) All 3 MAs)$/);
+    assert.ok(Object.keys(r.want).length >= 5);
+    tally(r);
+  }
+  // ── Three averages lined up, shortest on top (long) or on the bottom (short); with the price beyond them where asked.
+  for (const [trip, withPrice] of [[[50, 100, 200], false], [[5, 20, 50], false], [[10, 20, 50], true], [[20, 50, 100], true]] as [number[], boolean][]) {
+    const r = await hold({ signal: "ma_stack", lengths: trip.join("/"), with_price: withPrice }, (c) => {
+      const [A, B, C] = trip.map((n) => plainSma(c, n)), last = c.length - 1;
+      const st = (i: number) => (i < 0 || A[i] == null || B[i] == null || C[i] == null ? null
+        : A[i]! > B[i]! && B[i]! > C[i]! ? (!withPrice || c[i] > A[i]! ? 1 : 0) : A[i]! < B[i]! && B[i]! < C[i]! ? (!withPrice || c[i] < A[i]! ? -1 : 0) : 0);
+      const cur = st(last);
+      return cur === null ? null : { side: cur as 1 | -1 | 0, fresh: cur !== 0 && entered(st, last) };
+    }, `SMA ${trip.join("/")} stack${withPrice ? " +Px" : ""}`, /^[▲▼] (Bullish|Bearish) Stack( Formed)?$/);
+    tally(r);
+  }
+  // ── A combo: long while both legs hold, short while they don't; fresh where that changed within 63 bars.
+  for (const [legA, legB, on] of [
+    ["Px > SMA50", "SMA50 > SMA200", (c: number[], i: number, m: (n: number) => (number | null)[]) => (m(50)[i] == null || m(200)[i] == null ? null : c[i] > m(50)[i]! && m(50)[i]! > m(200)[i]!)],
+    ["Px < SMA20", "SMA10 > SMA50", (c: number[], i: number, m: (n: number) => (number | null)[]) => (m(20)[i] == null || m(10)[i] == null || m(50)[i] == null ? null : !(c[i] > m(20)[i]!) && m(10)[i]! > m(50)[i]!)],
+    ["SMA20 < SMA100", "Px > SMA10", (c: number[], i: number, m: (n: number) => (number | null)[]) => (m(20)[i] == null || m(100)[i] == null || m(10)[i] == null ? null : !(m(20)[i]! > m(100)[i]!) && c[i] > m(10)[i]!)],
+  ] as [string, string, (c: number[], i: number, m: (n: number) => (number | null)[]) => boolean | null][]) {
+    const r = await hold({ signal: "combo", leg_a: legA, leg_b: legB }, (c) => {
+      const kept = new Map<number, (number | null)[]>(), m = (n: number) => kept.get(n) ?? (kept.set(n, plainSma(c, n)), kept.get(n)!), last = c.length - 1;
+      const now = on(c, last, m);
+      if (now === null) return null;
+      let fresh = false;
+      for (let i = last; i > Math.max(0, last - 63); i--) { const a = on(c, i, m), b = i >= 1 ? on(c, i - 1, m) : null; if (a === null || b === null) continue; if (a !== b) { fresh = true; break; } }
+      return { side: now ? 1 : -1, fresh };
+    }, `${legA} ∧ ${legB}`, /^[▲▼] Combo (Bull|Bear|On|Off)$/);
+    assert.ok(Object.values(r.want).every((v) => v.side !== 0), "a combo is on or off");
+    tally(r);
+  }
+  assert.ok(lines >= 30 && freshSeen >= 5 && standingOnly >= 5, `${lines} lines counted again, ${freshSeen} fresh and ${standingOnly} standing only`);
+
+  // ── An average's own reading. No fresh cross: a name is listed wherever it stands, on either `cross`. The sweep
+  // keeps a configuration with three turns from the length and 126 bars on, on a name with five bars past that.
+  const zero = (xs: number[], start: number) => { let prev = NaN, k = 0; for (let i = 0; i < xs.length; i++) { const v = xs[i]; if (!Number.isFinite(v)) continue; if (Number.isFinite(prev) && i >= start && ((prev <= 0 && v > 0) || (prev >= 0 && v < 0))) k++; prev = v; } return k; };
+  const ratio = (ma: (number | null)[], look: number) => ma.map((v, i) => (i < look || v == null || ma[i - look] == null || ma[i - look] === 0 ? NaN : v / ma[i - look]! - 1));
+  const step = (xs: number[]) => xs.map((v, i) => (i < 1 || !Number.isFinite(v) || !Number.isFinite(xs[i - 1]) ? NaN : v - xs[i - 1]));
+  const flips = (x: number[], ma: (number | null)[], start: number) => { let prev: boolean | null = null, k = 0; for (let i = start; i < x.length; i++) { if (ma[i] == null) continue; const above: boolean = x[i] > ma[i]! ? true : x[i] < ma[i]! ? false : prev ?? true; if (prev !== null && above !== prev) k++; prev = above; } return k; };
+  let slopes = 0;
+  for (const [len, look] of [[50, 5], [20, 5], [100, 12], [200, 5]]) {
+    const base = { signal: "slope_curvature", length: len, slope_lookback: look };
+    const kept = (c: number[]) => c.length > len + 126 + 5;
+    const a = await hold({ ...base, family: "price_cross" }, (c) => { const ma = plainSma(c, len), last = c.length - 1; return kept(c) && flips(c, ma, len + 126) >= 3 ? { side: c[last] > ma[last]! ? 1 : -1, fresh: false } : null; }, `SMA(${len}) Price Cross`, /^[▲▼] (Above|Below) MA$/, false);
+    const b = await hold({ ...base, family: "slope" }, (c) => { const sl = ratio(plainSma(c, len), look), last = c.length - 1; return kept(c) && zero(sl, len + 126) >= 3 ? { side: sl[last] > 0 ? 1 : -1, fresh: false } : null; }, `SMA(${len}) Slope`, /^[▲▼] Slope (Up|Down)$/, false);
+    const d = await hold({ ...base, family: "curvature" }, (c) => { const cv = step(ratio(plainSma(c, len), look)), last = c.length - 1; return kept(c) && zero(cv, len + 126) >= 3 ? { side: cv[last] > 0 ? 1 : -1, fresh: false } : null; }, `SMA(${len}) Curvature`, /^[▲▼] Curvature (Up|Down)$/, false);
+    for (const r of [a, b, d]) { assert.deepEqual(Object.keys(r.want).sort(), ["AAA", "BBB", "NOVOL", "SOLO", "T1"], `${len}: the names with the bars`); slopes += r.hits; }
+  }
+  assert.ok(slopes >= 100, `${slopes} listings of a slope, a curvature or the price's side`);
+
+  // ── An indicator against its own average: the rate of change over 12 bars, a momentum, and the price itself.
+  const ind = { roc: (c: number[], p: number) => c.map((v, i) => (i < p ? NaN : v / c[i - p] - 1)), momentum: (c: number[], p: number) => c.map((v, i) => (i < p ? NaN : v - c[i - p])), price: (c: number[]) => c.slice() };
+  // The average starts at the indicator's first value.
+  const avgOf = (x: number[], len: number, burn: number) => x.map((_, i) => (i < burn + len - 1 ? null : x.slice(i - len + 1, i + 1).reduce((p, q) => p + q, 0) / len));
+  const turnsOnRatio = (ma: (number | null)[], look: number, start: number) => zero(ratio(ma, look), start);
+  for (const [kind, period, len, look, name] of [["roc", 12, 50, 5, "ROC(12)"], ["momentum", 10, 20, 3, "Momentum(10)"], ["price", 12, 34, 5, "Price"]] as ["roc" | "momentum" | "price", number, number, number, string][]) {
+    const burn = kind === "price" ? 0 : period, base = { signal: "indicator_cross", ma_type: "SMA", length: len, slope_lookback: look, indicator: kind, ...(kind === "price" ? {} : { indicator_period: period }) };
+    const parts = (c: number[]) => { const x = ind[kind](c, period), ma = avgOf(x, len, burn); return { x, ma, last: c.length - 1, start: len + 126 + burn, ok: c.length > len + 126 + burn + 5 }; };
+    const tag = kind === "roc" ? "ROC12" : kind === "momentum" ? "MOM10" : "Px";
+    const a = await hold({ ...base, family: "price_cross" }, (c) => { const q = parts(c); return q.ok && flips(q.x, q.ma, q.start) >= 3 ? { side: q.x[q.last] > q.ma[q.last]! ? 1 : -1, fresh: false } : null; },
+      `${name} × SMA${len} Price Cross`, new RegExp(`^[▲▼] ${tag} (Above|Below) MA$`), false);
+    // The line on the last bar is the average's plain change over the look-back, and its change's change.
+    const b = await hold({ ...base, family: "slope" }, (c) => { const q = parts(c); return q.ok && turnsOnRatio(q.ma, look, q.start) >= 3 ? { side: q.ma[q.last]! - q.ma[q.last - look]! > 0 ? 1 : -1, fresh: false } : null; },
+      `${name} × SMA${len} Slope`, /^[▲▼] Slope (Up|Down)$/, false);
+    const d = await hold({ ...base, family: "curvature" }, (c) => { const q = parts(c), now = q.ma[q.last]! - q.ma[q.last - look]!, before = q.ma[q.last - 1]! - q.ma[q.last - 1 - look]!;
+      return q.ok && zero(step(ratio(q.ma, look)), q.start) >= 3 ? { side: now - before > 0 ? 1 : -1, fresh: false } : null; }, `${name} × SMA${len} Curvature`, /^[▲▼] Curvature (Up|Down)$/, false);
+    for (const r of [a, b, d]) assert.deepEqual(Object.keys(r.want).sort(), ["AAA", "BBB", "NOVOL", "SOLO", "T1"], `${name}: the names with the bars`);
+  }
+  // All three readings under one name: each name stands long or short on whichever scored best on it, never both; and the answer says so.
+  for (const settings of [{ signal: "slope_curvature", family: "all" }, { signal: "indicator_cross", family: "all", indicator: "rsi", indicator_period: 14 }]) {
+    const long = (await screenHits("macross", {}, { ...settings, signal_side: "long" }, list)).hits, short = (await screenHits("macross", {}, { ...settings, signal_side: "short" }, list)).hits;
+    assert.deepEqual([...long, ...short].map((h) => h.subject).sort(), ["AAA", "BBB", "NOVOL", "SOLO", "T1"], JSON.stringify(settings));
+    assert.ok([...long, ...short].every((h) => / (Above|Below) MA$|^[▲▼] (Slope|Curvature) (Up|Down)$/.test(h.label)));
+    const sc = SCREENS.find((x) => x.key === "macross")!;
+    assert.match(sc.caution!(sc.settings.parse(settings))!, /^family all: each name's line is one of three readings/);
+    // An indicator's figures come worded as prices, as the page's table words them: said with the answer too.
+    assert.deepEqual([sc.caution!(sc.settings.parse({ ...settings, family: "slope" })), / they are the indicator's values, not prices$/.test(sc.caution!(sc.settings.parse(settings))!)],
+      settings.signal === "indicator_cross" ? ["a row's detail gives the indicator and its average with a $, as the page's table writes them: they are the indicator's values, not prices", true] : [undefined, false]);
+    if (settings.signal === "indicator_cross") assert.ok([...long, ...short].every((h) => /^RSI\(14\) × SMA50 All · \$[\d.]+ vs SMA50 \$[\d.]+ · daily$/.test(h.detail)), long[0]?.detail ?? short[0]?.detail);
+  }
+  assert.equal(SCREENS.find((x) => x.key === "macross")!.caution!(SCREENS.find((x) => x.key === "macross")!.settings.parse({ signal: "indicator_cross", indicator: "price" })), undefined, "on the price they are prices");
+  assert.equal(SCREENS.find((x) => x.key === "macross")!.caution!(SCREENS.find((x) => x.key === "macross")!.settings.parse({})), undefined);
+  // Another type of average and weekly bars: other lines than the plain one on days.
+  const sides = async (ask: Partial<ScreenAsk>, settings: Record<string, any>) => Object.fromEntries((await Promise.all((["long", "short"] as const).map(async (side) => (await screenHits("macross", ask, { ...settings, signal_side: side, cross: "standing" }, list)).hits.map((h) => [h.subject, `${side} ${h.detail}`])))).flat());
+  const day = await sides({}, { signal: "triple_price", lengths: "10/50/100" });
+  for (const [ask, settings] of [[{}, { signal: "triple_price", lengths: "10/50/100", ma_type: "HMA" }], [{ frequency: "weekly" }, { signal: "triple_price", lengths: "10/50/100" }], [{}, { signal: "ma_stack", lengths: "10/50/100" }]] as [Partial<ScreenAsk>, Record<string, any>][])
+    assert.notDeepEqual(await sides(ask, settings), day, JSON.stringify([ask, settings]));
+});
+
+test("research_evaluate, MA Cross's other signals: every turn to the side asked counted again from the closes, and each record held to its bars", async () => {
+  type Ask = Partial<{ frequency: string; period: string; side: "long" | "short"; targetPct: number; minHold: number }>;
+  const e = EVALUATE.find((x) => x.key === "macross")!, sc = SCREENS.find((x) => x.key === "macross")!;
+  const evalRun = async (ask: Ask, settings: Record<string, unknown>, names: string[]) => {
+    const c = { frequency: e.defaults.frequency, period: e.defaults.datePreset, side: e.defaults.side, targetPct: e.defaults.targetPct, minHold: e.defaults.minHold, ...ask };
+    const s = sc.settings.parse(settings);
+    assert.equal(sc.refuse?.(s), undefined, JSON.stringify(settings));
+    const data = await RESEARCH[e.kind]({ list: names.map((ticker) => ({ ticker, name: ticker })), datePreset: c.period, settings: e.settings(c, s) }) as { rows: any[] };
+    return { c, s, data, row: (t: string) => data.rows.find((r) => r.ticker === t) };
+  };
+  const inRange = (t: string, preset: string) => { const start = createDateRangeFromPreset(preset).start, from = start ? axis.findIndex((d) => d >= start) : 0; return { closes: series[t].slice(from), dates: axis.slice(from) }; };
+  const full = ["AAA", "BBB", "T1"];
+  let counted = 0;
+  const check = async (ask: Ask, settings: Record<string, any>, firedOf: (c: number[], side: "long" | "short") => number[], names = full) => {
+    const r = await evalRun(ask, settings, names);
+    for (const t of names) {
+      const { closes: c, dates } = inRange(t, r.c.period), fired = firedOf(c, r.c.side);
+      holdRecord(r.row(t), recountRecord(c, dates, fired, r.c.side, r.c.targetPct, r.c.minHold), `macross ${JSON.stringify([ask, settings])} ${t}`);
+      counted += r.row(t).signals;
+    }
+    return r;
+  };
+  // ── Three averages. A signal is the bar the state turns to the side asked, from the longest length and 5 bars on.
+  const turnsTo = (st: (i: number) => number | null, n: number, start: number, side: "long" | "short") => {
+    const out: number[] = [];
+    let prev: number | null = null;
+    for (let i = start; i < n; i++) { const s = st(i); if (s === null) continue; if (prev !== null && s !== prev && s === (side === "long" ? 1 : -1)) out.push(i); prev = s; }
+    return out;
+  };
+  for (const [ask, settings, trip] of [
+    [{}, { signal: "triple_price" }, [50, 100, 200]], [{ side: "short" as const }, { signal: "triple_price", lengths: "5/20/50" }, [5, 20, 50]], [{ period: "5y", minHold: 15, targetPct: 3 }, { signal: "triple_price", lengths: "10/50/100" }, [10, 50, 100]],
+  ] as [Ask, Record<string, any>, number[]][])
+    await check(ask, settings, (c, side) => { const [A, B, C] = trip.map((n) => plainSma(c, n)); return turnsTo((i) => (A[i] == null || B[i] == null || C[i] == null ? null : c[i] > Math.max(A[i]!, B[i]!, C[i]!) ? 1 : c[i] < Math.min(A[i]!, B[i]!, C[i]!) ? -1 : 0), c.length, trip[2] + 5, side); });
+  for (const [ask, settings, trip, withPrice] of [
+    [{}, { signal: "ma_stack" }, [50, 100, 200], false], [{ side: "short" as const }, { signal: "ma_stack", lengths: "5/20/50", with_price: true }, [5, 20, 50], true], [{ period: "all" }, { signal: "ma_stack", lengths: "10/20/50", with_price: true }, [10, 20, 50], true],
+    [{ minHold: 10 }, { signal: "ma_stack", lengths: "20/50/100" }, [20, 50, 100], false],
+  ] as [Ask, Record<string, any>, number[], boolean][])
+    await check(ask, settings, (c, side) => { const [A, B, C] = trip.map((n) => plainSma(c, n));
+      return turnsTo((i) => (A[i] == null || B[i] == null || C[i] == null ? null : A[i]! > B[i]! && B[i]! > C[i]! ? (!withPrice || c[i] > A[i]! ? 1 : 0) : A[i]! < B[i]! && B[i]! < C[i]! ? (!withPrice || c[i] < A[i]! ? -1 : 0) : 0), c.length, trip[2] + 5, side); });
+  // With the price asked beyond the averages there are other signals than without.
+  const stackDates = async (with_price: boolean) => JSON.stringify((await evalRun({}, { signal: "ma_stack", lengths: "5/20/50", with_price }, ["AAA"])).row("AAA").record.map((x: any) => x.date));
+  assert.notEqual(await stackDates(true), await stackDates(false));
+
+  // ── A combo: long is the bar both legs become true, short the bar they stop being. A leg's burn-in is its
+  // longest length × 1.25 and its square root; a signal needs the longer leg's and 5 bars.
+  const burn = (len: number) => Math.ceil(len * 1.25) + Math.ceil(Math.sqrt(len));
+  const onOff = (on: (i: number) => boolean | null, n: number, start: number, side: "long" | "short") => {
+    const out: number[] = [];
+    let prev: boolean | null = null;
+    for (let i = start; i < n; i++) { const now = on(i); if (now === null) continue; if (prev !== null && now !== prev && (side === "long" ? now : !now)) out.push(i); prev = now; }
+    return out;
+  };
+  for (const [ask, settings, longest, on] of [
+    [{}, { signal: "combo" }, 200, (c: number[], m: (n: number) => (number | null)[]) => (i: number) => (m(50)[i] == null || m(200)[i] == null ? null : c[i] > m(50)[i]! && m(50)[i]! > m(200)[i]!)],
+    [{ side: "short" as const }, { signal: "combo" }, 200, (c: number[], m: (n: number) => (number | null)[]) => (i: number) => (m(50)[i] == null || m(200)[i] == null ? null : c[i] > m(50)[i]! && m(50)[i]! > m(200)[i]!)],
+    [{ period: "5y", minHold: 8 }, { signal: "combo", leg_a: "Px < SMA20", leg_b: "SMA10 > SMA50" }, 50, (c: number[], m: (n: number) => (number | null)[]) => (i: number) => (m(20)[i] == null || m(10)[i] == null || m(50)[i] == null ? null : !(c[i] > m(20)[i]!) && m(10)[i]! > m(50)[i]!)],
+    [{ side: "short" as const, targetPct: 8 }, { signal: "combo", leg_a: "SMA20 < SMA100", leg_b: "Px > SMA10" }, 100, (c: number[], m: (n: number) => (number | null)[]) => (i: number) => (m(20)[i] == null || m(100)[i] == null || m(10)[i] == null ? null : !(m(20)[i]! > m(100)[i]!) && c[i] > m(10)[i]!)],
+  ] as [Ask, Record<string, any>, number, (c: number[], m: (n: number) => (number | null)[]) => (i: number) => boolean | null][])
+    await check(ask, settings, (c, side) => { const kept = new Map<number, (number | null)[]>(), m = (n: number) => kept.get(n) ?? (kept.set(n, plainSma(c, n)), kept.get(n)!); return onOff(on(c, m), c.length, burn(longest) + 5, side); });
+
+  // ── An average's own turns, from its length and 5 bars on: the price crossing it, its slope turning (the average
+  // over the average `slope_lookback` bars before, less one, going over or under nought), and that slope's change turning.
+  const ratio = (ma: (number | null)[], look: number) => ma.map((v, i) => (i < look || v == null || ma[i - look] == null || ma[i - look] === 0 ? NaN : v / ma[i - look]! - 1));
+  const step = (xs: number[]) => xs.map((v, i) => (i < 1 || !Number.isFinite(v) || !Number.isFinite(xs[i - 1]) ? NaN : v - xs[i - 1]));
+  const zeroAt = (xs: number[], start: number, up: boolean) => { const out: number[] = []; let prev = NaN; for (let i = 0; i < xs.length; i++) { const v = xs[i]; if (!Number.isFinite(v)) continue; if (Number.isFinite(prev) && i >= start && (up ? prev <= 0 && v > 0 : prev >= 0 && v < 0)) out.push(i); prev = v; } return out; };
+  const flipAt = (x: number[], ma: (number | null)[], start: number, up: boolean) => { const out: number[] = []; let prev: boolean | null = null; for (let i = start; i < x.length; i++) { if (ma[i] == null) continue; const above: boolean = x[i] > ma[i]! ? true : x[i] < ma[i]! ? false : prev ?? true; if (prev !== null && above !== prev && above === up) out.push(i); prev = above; } return out; };
+  const merged = (...lists: number[][]) => [...new Set(lists.flat())].sort((p, q) => p - q);
+  const family = (x: number[], ma: (number | null)[], look: number, start: number, fam: string, side: "long" | "short") => {
+    const up = side === "long", sl = ratio(ma, look);
+    return merged(fam === "price_cross" || fam === "all" ? flipAt(x, ma, start, up) : [], fam === "slope" || fam === "all" ? zeroAt(sl, start, up) : [], fam === "curvature" || fam === "all" ? zeroAt(step(sl), start, up) : []);
+  };
+  for (const [ask, settings] of [
+    [{}, { signal: "slope_curvature" }], [{ side: "short" as const }, { signal: "slope_curvature", length: 20, family: "slope", slope_lookback: 12 }], [{ period: "5y" }, { signal: "slope_curvature", length: 100, family: "curvature" }],
+    [{ side: "short" as const, minHold: 5 }, { signal: "slope_curvature", length: 34, family: "price_cross" }], [{ minHold: 10 }, { signal: "slope_curvature", length: 50, family: "all" }], [{ side: "short" as const }, { signal: "slope_curvature", length: 20, family: "all", slope_lookback: 3 }],
+  ] as [Ask, Record<string, any>][]) {
+    const s = sc.settings.parse(settings) as Record<string, any>;
+    await check(ask, settings, (c, side) => family(c, plainSma(c, s.length), s.slope_lookback, s.length + 5, s.family, side));
+  }
+  // All is the three families' turns together, each bar once.
+  {
+    const one = async (fam: string) => (await evalRun({}, { signal: "slope_curvature", length: 50, family: fam }, ["AAA"])).row("AAA").record.map((x: any) => x.date) as string[];
+    const [all, a, b, d] = await Promise.all(["all", "price_cross", "slope", "curvature"].map(one));
+    assert.deepEqual(all, [...new Set([...a, ...b, ...d])].sort());
+    assert.ok(all.length > Math.max(a.length, b.length, d.length) && a.length > 5 && b.length > 5 && d.length > 5);
+  }
+
+  // ── An indicator against its own average (which starts at the indicator's first value), from the average's
+  // length, the indicator's period and 5 bars on.
+  const roc = (c: number[], p: number) => c.map((v, i) => (i < p ? NaN : v / c[i - p] - 1)), mom = (c: number[], p: number) => c.map((v, i) => (i < p ? NaN : v - c[i - p]));
+  const avgOf = (x: number[], len: number, burnIn: number) => x.map((_, i) => (i < burnIn + len - 1 ? null : x.slice(i - len + 1, i + 1).reduce((p, q) => p + q, 0) / len));
+  for (const [ask, settings, of] of [
+    [{}, { signal: "indicator_cross", family: "price_cross" }, roc], [{ side: "short" as const }, { signal: "indicator_cross", family: "price_cross", length: 20, indicator_period: 20 }, roc],
+    [{ period: "5y" }, { signal: "indicator_cross", family: "price_cross", indicator: "momentum", indicator_period: 10, length: 34 }, mom], [{}, { signal: "indicator_cross" }, roc],
+    [{ side: "short" as const, minHold: 5 }, { signal: "indicator_cross", family: "curvature", indicator: "momentum", indicator_period: 10, length: 20, slope_lookback: 3 }, mom], [{}, { signal: "indicator_cross", family: "all", length: 20 }, roc],
+  ] as [Ask, Record<string, any>, (c: number[], p: number) => number[]][]) {
+    const s = sc.settings.parse(settings) as Record<string, any>;
+    await check(ask, settings, (c, side) => { const x = of(c, s.indicator_period); return family(x, avgOf(x, s.length, s.indicator_period), s.slope_lookback, s.length + s.indicator_period + 5, s.family, side); });
+  }
+  // On the price itself an indicator's average is the price's own: the same signals as the average's own turns.
+  for (const fam of ["price_cross", "slope", "all"]) {
+    const own = (await evalRun({}, { signal: "slope_curvature", length: 34, family: fam }, ["AAA"])).row("AAA"), onPrice = (await evalRun({}, { signal: "indicator_cross", indicator: "price", length: 34, family: fam }, ["AAA"])).row("AAA");
+    assert.deepEqual(onPrice.record.map((x: any) => x.date), own.record.map((x: any) => x.date), fam);
+  }
+  assert.ok(counted >= 1500, `${counted} signals counted again`);
+
+  // The page's fault, as the answers say it: the slope of a rate of change's average is read as a ratio, which is the
+  // wrong way round where the average is under nought. On these closes the turns it counts are not the turns of the
+  // average's plain change, and under nought the two readings disagree on every bar.
+  {
+    const { closes: c } = inRange("AAA", "10y"), x = roc(c, 12), ma = avgOf(x, 50, 12), byRatio = ratio(ma, 5), plain = ma.map((v, i) => (i < 5 || v == null || ma[i - 5] == null ? NaN : v - ma[i - 5]!));
+    const under = ma.map((v, i) => (v != null && v < 0 && ma[i - 5] != null && ma[i - 5]! < 0 && plain[i] !== 0 ? i : -1)).filter((i) => i >= 0);
+    assert.ok(under.length > 200 && under.every((i) => Math.sign(byRatio[i]) === -Math.sign(plain[i])), `${under.length} bars under nought, each read the other way`);
+    assert.notDeepEqual(zeroAt(byRatio, 67, true), zeroAt(plain, 67, true));
+    const said = (settings: Record<string, any>) => e.pageFault?.(sc.settings.parse(settings));
+    assert.match(said({ signal: "indicator_cross" })!, /^the page reads the slope of the rate of change's average as a ratio .* wrong way round wherever that average is under nought/);
+    assert.match(said({ signal: "indicator_cross", indicator: "momentum", family: "all" })!, /^the page reads the slope of the momentum's average as a ratio/);
+    assert.deepEqual([said({ signal: "indicator_cross", family: "price_cross" }), said({ signal: "indicator_cross", indicator: "rsi" }), said({ signal: "indicator_cross", indicator: "price", family: "all" }), said({ signal: "slope_curvature" }), said({})], [undefined, undefined, undefined, undefined, undefined]);
+    assert.equal(OPT[0].pageFault, e.pageFault, "Optimize says the same of its sweep");
+  }
+  // A name with too little history has no record; weekly bars and another type are other records.
+  const short = await evalRun({}, { signal: "triple_price" }, ["AAA", "NEW"]);
+  assert.deepEqual(short.data.rows.filter((x) => x.none).map((x) => x.ticker), ["NEW"]);
+  const dayRow = (await evalRun({}, { signal: "triple_price", lengths: "5/20/50" }, ["AAA"])).row("AAA");
+  const wk = (await evalRun({ frequency: "weekly" }, { signal: "triple_price", lengths: "5/20/50" }, ["AAA"])).row("AAA"), ema = (await evalRun({}, { signal: "triple_price", lengths: "5/20/50", ma_type: "EMA" }, ["AAA"])).row("AAA");
+  assert.ok(wk.bars < dayRow.bars / 4 && wk.signals >= 3 && ema.signals >= 5 && JSON.stringify(ema.record.map((x: any) => x.date)) !== JSON.stringify(dayRow.record.map((x: any) => x.date)), `${wk.signals} weekly and ${ema.signals} EMA signals`);
+});

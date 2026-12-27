@@ -666,7 +666,9 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
     doesn't offer (`frequencies`). An entry can add what a run says of itself as a whole (`summary`: a scan's pairs,
     PCA's group). No tool a page. A setting only some of a page's signals read is refused with a signal that
     doesn't (MA Cross's seven signals, B5: `MA_SIGNAL_TYPES` and the rest in `maCrossDefaults.ts`; a combo leg is
-    written as the page labels one, `maLegOf`).
+    written as the page labels one, `maLegOf`). What MA Cross's four tools share (the settings its signals read,
+    which signal reads which, a configuration's name as the sweep names it) is `server/mcp/maCrossSettings.ts`. A
+    fault of a page's own that an answer inherits is said with it (`pageFault` → `page_fault`), not changed.
   - **Screen** (`server/mcp/researchScreen.ts`, `research_screen`): which names fire one configuration of a page
     now. No run is written for it: the nightly screens already run every page's screen (`server/alerts/adapters.ts`),
     so the tool builds the spec the page's "Alert me" saves and tries that kind, saving nothing. A page joins with

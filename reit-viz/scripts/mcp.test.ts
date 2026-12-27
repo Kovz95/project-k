@@ -13,7 +13,7 @@ import { summarizeSeasonalPaths } from "../shared/seasonalScan";
 import { SEASONAL_SETTINGS_DEFAULTS } from "../client/src/lib/seasonalSettings";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import { MA_CROSS_DEFAULTS, MA_TYPES } from "../client/src/lib/maCrossDefaults";
+import { MA_CROSS_DEFAULTS, MA_INDICATOR_SOURCES, MA_SIGNAL_FAMILIES, MA_SIGNAL_TYPES, MA_TRIPLE_PERIODS, MA_TYPES } from "../client/src/lib/maCrossDefaults";
 import { RSI_REGIME_DEFAULTS } from "../client/src/lib/rsiRegimeDefaults";
 import { OSCILLATORS_DEFAULTS } from "../client/src/lib/oscillatorsDefaults";
 import { JUDGE_PRESETS } from "../client/src/lib/pairRankPresets";
@@ -5302,6 +5302,12 @@ test("research_optimize, MA Cross's other signals: three averages, a stack, a co
     assert.deepEqual(combo.asked, { page: "macross", names: 1, frequency: "daily", period: "10y", target_return_pct: 5, signal: "combo", leg_a: "Px < EMA20", leg_b: "T350 > SLSMA200", min_hold_bars: 5, basis: "absolute" });
     const comboOwn = (await call({ signal: "combo" })).data;
     assert.deepEqual([sent().legA, sent().legB, comboOwn.asked.leg_a, comboOwn.asked.leg_b], [D.legA, D.legB, "Px > SMA50", "SMA50 > SMA200"]);
+    // A fault of the page's that an answer inherits is said with it, and only with the configurations it touches.
+    const faulty = async (settings: Record<string, unknown>) => (await call(settings)).data.page_fault as string | undefined;
+    assert.match((await faulty({ signal: "indicator_cross" }))!, /^the page reads the slope of the rate of change's average as a ratio .* wrong way round wherever that average is under nought/);
+    assert.match((await faulty({ signal: "indicator_cross", indicator: "momentum", family: "all" }))!, /^the page reads the slope of the momentum's average as a ratio/);
+    assert.deepEqual([await faulty({ signal: "indicator_cross", family: "price_cross" }), await faulty({ signal: "indicator_cross", indicator: "rsi" }), await faulty({ signal: "indicator_cross", indicator: "price" }), await faulty({ signal: "slope_curvature" }), await faulty({}), triple.page_fault],
+      [undefined, undefined, undefined, undefined, undefined, undefined]);
     // An average's own turns: the family and the bars its slope is measured over.
     const slope = (await call({ signal: "slope_curvature", ma_types: "HMA", family: "all", slope_lookback: 12 })).data;
     assert.deepEqual([sent().signalType, sent().scopeTypes, sent().signalFamily, sent().slopeLookback], ["slope_curvature", ["HMA"], "all", 12]);
@@ -6604,11 +6610,60 @@ test("research_screen, MA Cross, Gap Fill, Fibonacci and MA Slope: each page's o
   const px = (await call("macross", { signal: "price_cross", ma_type: "HMA", length: 34, min_hold_bars: 3 })).data;
   assert.deepEqual([last().spec.screen, last().spec.settings.signalType, last().spec.settings.scopeTypes, last().spec.settings.minHold, px.configuration, px.asked.length, "fast" in px.asked],
     [{ label: "Price × HMA 34", side: "long", signalType: "price_cross" }, "price_cross", ["HMA"], 3, "Price × HMA 34 [long]", 34, false]);
+  // The page's other five signals: each configuration by the name the sweep gives it, on the settings its signal reads.
+  const shared = (over: Record<string, unknown> = {}) => ({ signalFamily: D.signalFamily, slopeLookback: D.slopeLookback, indicatorSource: D.indicatorSource, indicatorSourcePeriod: D.indicatorSourcePeriod, legA: D.legA, legB: D.legB,
+    framaFC: D.framaFC, framaSC: D.framaSC, t3Vf: D.t3Vf, almaOffset: D.almaOffset, almaSigma: D.almaSigma, ...over });
+  const sharedOf = (st: Record<string, unknown>) => Object.fromEntries(Object.keys(shared()).map((key) => [key, st[key]]));
+  const others: [Record<string, unknown>, string, string[], Record<string, unknown>, Record<string, unknown>][] = [
+    [{ signal: "triple_price" }, "Px vs SMA 50/100/200", ["SMA"], shared(), { signal: "triple_price", ma_type: "SMA", lengths: "50/100/200", signal_side: "long", cross: "fresh", min_hold_bars: 0 }],
+    [{ signal: "triple_price", ma_type: "EMA", lengths: "10/50/200", signal_side: "short" }, "Px vs EMA 10/50/200", ["EMA"], shared(), { signal: "triple_price", ma_type: "EMA", lengths: "10/50/200", signal_side: "short", cross: "fresh", min_hold_bars: 0 }],
+    [{ signal: "ma_stack", lengths: "5/20/50", cross: "standing" }, "SMA 5/20/50 stack", ["SMA"], shared(), { signal: "ma_stack", ma_type: "SMA", lengths: "5/20/50", with_price: false, signal_side: "long", cross: "standing", min_hold_bars: 0 }],
+    [{ signal: "ma_stack", ma_type: "WMA", with_price: true }, "WMA 50/100/200 stack +Px", ["WMA"], shared(), { signal: "ma_stack", ma_type: "WMA", lengths: "50/100/200", with_price: true, signal_side: "long", cross: "fresh", min_hold_bars: 0 }],
+    [{ signal: "combo" }, "Px > SMA50 ∧ SMA50 > SMA200", [...MA_TYPES], shared(), { signal: "combo", leg_a: "Px > SMA50", leg_b: "SMA50 > SMA200", signal_side: "long", cross: "fresh", min_hold_bars: 0 }],
+    [{ signal: "combo", leg_a: "px<EMA20", leg_b: "T350 > SLSMA200", signal_side: "short" }, "Px < EMA20 ∧ T350 > SLSMA200", [...MA_TYPES],
+      shared({ legA: { kind: "price_cross", maType: "EMA", fastPeriod: 20, slowPeriod: 200, polarity: "below" }, legB: { kind: "ma_cross", maType: "T3", slowMaType: "SLSMA", fastPeriod: 50, slowPeriod: 200, polarity: "above" } }),
+      { signal: "combo", leg_a: "Px < EMA20", leg_b: "T350 > SLSMA200", signal_side: "short", cross: "fresh", min_hold_bars: 0 }],
+    // A slope or an indicator has no fresh cross: the spec is the page's, and the answer says it is read as standing.
+    [{ signal: "slope_curvature" }, "SMA(50) Slope", ["SMA"], shared(), { signal: "slope_curvature", ma_type: "SMA", length: 50, family: "slope", slope_lookback: 5, signal_side: "long", cross: "standing", min_hold_bars: 0 }],
+    [{ signal: "slope_curvature", ma_type: "HMA", length: 34, family: "curvature", slope_lookback: 8, t3_vf: 0.5 }, "HMA(34) Curvature", ["HMA"], shared({ signalFamily: "curvature", slopeLookback: 8, t3Vf: 0.5 }),
+      { signal: "slope_curvature", ma_type: "HMA", length: 34, family: "curvature", slope_lookback: 8, signal_side: "long", cross: "standing", min_hold_bars: 0, t3_vf: 0.5 }],
+    [{ signal: "indicator_cross" }, "ROC(12) × SMA50 Slope", ["SMA"], shared(), { signal: "indicator_cross", ma_type: "SMA", length: 50, family: "slope", slope_lookback: 5, indicator: "roc", indicator_period: 12, signal_side: "long", cross: "standing", min_hold_bars: 0 }],
+    [{ signal: "indicator_cross", ma_type: "EMA", length: 20, family: "price_cross", indicator: "rsi", indicator_period: 9, cross: "standing" }, "RSI(9) × EMA20 Price Cross", ["EMA"], shared({ signalFamily: "price_cross", indicatorSource: "rsi", indicatorSourcePeriod: 9 }),
+      { signal: "indicator_cross", ma_type: "EMA", length: 20, family: "price_cross", slope_lookback: 5, indicator: "rsi", indicator_period: 9, signal_side: "long", cross: "standing", min_hold_bars: 0 }],
+    // On the price the indicator's period isn't read, and isn't said back.
+    [{ signal: "indicator_cross", indicator: "price", family: "all" }, "Price × SMA50 All", ["SMA"], shared({ signalFamily: "all", indicatorSource: "price" }),
+      { signal: "indicator_cross", ma_type: "SMA", length: 50, family: "all", slope_lookback: 5, indicator: "price", signal_side: "long", cross: "standing", min_hold_bars: 0 }],
+  ];
+  for (const [settings, label, scopeTypes, state, asked] of others) {
+    const got = (await call("macross", settings)).data;
+    const st = last().spec.settings, side = (settings.signal_side as string) ?? "long";
+    assert.deepEqual([last().spec.screen, st.signalType, st.scopeTypes, sharedOf(st), st.maType, last().spec.firingFilter, got.configuration, got.asked],
+      [{ label, side, signalType: settings.signal }, settings.signal, scopeTypes, state, D.maType, settings.cross === "standing" ? "state" : "fresh", `${label} [${side}]`, { page: "macross", names: 2, frequency: "daily", period: "10y", ...asked }], label);
+    // Three readings under one name: said with the answer, and only there.
+    assert.equal(/family all: each name's line is one of three readings/.test(got.caution ?? ""), settings.family === "all", label);
+  }
+  // Every name is one the sweep gives a configuration (lib/maSweep reads the same builders).
+  const sweepSrc = fs.readFileSync("client/src/lib/maSweep.ts", "utf8");
+  for (const call of ["configLabel: maComboLabel(legA, legB),", "configLabel: tripleConfigLabel(signalType, t, trip, withPrice),", "configLabel: maSlopeLabel(type, period, signalFamily),", "configLabel: maIndicatorCrossLabel(indLabel, type, period, signalFamily),",
+    "export const tripleConfigLabel = maTripleLabel;", "const indLabel = indicatorLabel(spec);", "export const indicatorLabel = maIndicatorName;", "for (const trip of TRIPLE_PERIODS)", "export const TRIPLE_PERIODS = MA_TRIPLE_PERIODS;",
+    "const variants = isStack ? [false, true] : [false];"]) assert.ok(sweepSrc.includes(call), call);
+  assert.equal((sweepSrc.match(/for \(const period of PRICE_CROSS_PERIODS\)/g) ?? []).length, 3, "a price cross, a slope and an indicator sweep the same lengths");
+  // What MA Cross's four tools share loads the page's defaults module and nothing else of the client.
+  assert.deepEqual([...fs.readFileSync("server/mcp/maCrossSettings.ts", "utf8").matchAll(/from "([^"]+)"/g)].map((m) => m[1]), ["zod", "@/lib/maCrossDefaults"]);
+  for (const [file, uses] of [["researchTools", "MA_SHARED_SHAPE"], ["researchScreen", "MA_CONFIG_SHAPE"], ["researchEvaluate", "maConfigEval"]]) assert.ok(fs.readFileSync(`server/mcp/${file}.ts`, "utf8").includes(uses), `${file} reads ${uses}`);
   // What the sweep doesn't read is refused before anything runs.
   const tries = site.tryPosts.length;
   for (const [args, why] of [[{ fast: 50, slow: 50 }, /fast has to be under slow/], [{ fast: 15 }, /fast: one of 10, 20, 50/], [{ slow: 150 }, /slow: one of 50, 100, 200/], [{ signal: "price_cross", length: 33 }, /an even length from 2 to 200/],
     [{ fired: "latest_bar" }, /macross takes no fired or within_bars: it reads each name's current signal/], [{ within_bars: 5 }, /takes no fired or within_bars/], [{ period: "2y" }, /macross has no "2y" period: one of 1y, 3y, 5y, 10y, 20y, all/],
-    [{ side: "long" }, /no setting "side"/]] as [Record<string, unknown>, RegExp][]) assert.match((await call("macross", args)).error ?? "", why, JSON.stringify(args));
+    [{ side: "long" }, /no setting "side"/],
+    // A setting moved off the page's default has to be one the signal reads.
+    [{ length: 34 }, /length: not read by crossover \(length is price_cross and slope_curvature and indicator_cross's\)/], [{ signal: "price_cross", fast: 20 }, /fast: not read by price_cross \(fast is crossover's\)/],
+    [{ signal: "price_cross", slow_type: "EMA" }, /slow_type: not read by price_cross/], [{ signal: "triple_price", with_price: true }, /with_price: not read by triple_price \(with_price is ma_stack's\)/],
+    [{ signal: "ma_stack", length: 20 }, /length: not read by ma_stack/], [{ signal: "combo", ma_type: "EMA" }, /ma_type: not read by combo/], [{ lengths: "5/20/50" }, /lengths: not read by crossover \(lengths is triple_price and ma_stack's\)/],
+    [{ family: "curvature" }, /family: not read by crossover \(family is slope_curvature and indicator_cross's\)/], [{ signal: "slope_curvature", indicator: "rsi" }, /indicator: not read by slope_curvature \(indicator is indicator_cross's\)/],
+    [{ signal: "slope_curvature", leg_a: "Px > SMA20", indicator_period: 9 }, /indicator_period, leg_a: not read by slope_curvature/], [{ signal: "triple_price", lengths: "5/10/20" }, /lengths/],
+    [{ signal: "combo", leg_a: "SMA50 = SMA200" }, /leg_a: write a leg as the page does, "Px > SMA50" or "SMA50 > SMA200"/], [{ signal: "combo", leg_b: "Px > SMA401" }, /leg_b: write a leg as the page does/],
+    [{ signal: "slope_curvature", length: 33 }, /an even length from 2 to 200/], [{ signal: "wave" }, /signal/]] as [Record<string, unknown>, RegExp][]) assert.match((await call("macross", args)).error ?? "", why, JSON.stringify(args));
   assert.equal(site.tryPosts.length, tries);
 
   // ── Gap Fill: the names and the scan's settings; its own date presets; daily or weekly.
@@ -6649,6 +6704,8 @@ test("research_screen, MA Cross, Gap Fill, Fibonacci and MA Slope: each page's o
   assert.deepEqual([gp.run_with, gp.save_nightly_with, gp.every_run, Object.keys(gp.settings)], ["research_screen", "save_research_screen",
     { frequency: "daily", period: "1y", periods: ["3m", "6m", "1y", "2y", "3y", "5y", "10y"], fired: "none: it lists the gaps still open in the period, each with its date", frequencies: ["daily", "weekly"] }, ["min_gap_pct", "direction"]]);
   assert.deepEqual([mp.every_run.fired, "within_bars" in mp.every_run, "fired_choices" in mp.every_run, mp.settings.slow_type.default ?? null, mp.settings.cross.choices], ["none: it reads each name's current signal, fresh or standing: settings.cross", false, false, null, ["fresh", "standing"]]);
+  assert.deepEqual([mp.settings.signal.choices, mp.settings.lengths.choices, mp.settings.lengths.default, mp.settings.with_price.default, mp.settings.family.choices, mp.settings.leg_a.default, mp.settings.leg_b.default, mp.settings.indicator.choices],
+    [[...MA_SIGNAL_TYPES], MA_TRIPLE_PERIODS.map((x) => x.join("/")), "50/100/200", false, [...MA_SIGNAL_FAMILIES], "Px > SMA50", "SMA50 > SMA200", [...MA_INDICATOR_SOURCES]]);
   assert.deepEqual([sp.every_run.period, sp.every_run.fired], ["none: the page has no date range: it reads every bar the name has", "none: its window is the scan's own: settings.fresh_bars"]);
   assert.deepEqual([rp.every_run.fired, rp.every_run.fired_choices, rp.every_run.periods], ["recent", ["recent", "latest_bar"], ["1y", "3y", "5y", "10y", "20y", "all"]]);
   await c.close();
@@ -7448,6 +7505,28 @@ test("research_evaluate, MA Cross and Dual MA: MA Cross on its Screen's configur
     assert.deepEqual([last().spec.datePreset, last().spec.settings], ["5y", maState({ frequency: "weekly", maType: "EMA", evalSlowMaType: "SMA", evalFastPeriod: 20, evalSlowPeriod: 100, evalSide: "short", targetReturn: 0.08, minHold: 6 })]);
     await call({ page: "macross", settings: { signal: "price_cross", ma_type: "HMA", length: 34, signal_side: "short", min_hold_bars: 3 } });
     assert.deepEqual(last().spec.settings, maState({ signalType: "price_cross", maType: "HMA", evalSlowMaType: "HMA", evalFastPeriod: 34, evalSide: "short", minHold: 3 }));
+    // The other five signals: three averages' lengths, a stack's price, a combo's legs, a slope's and an indicator's own.
+    for (const [settings, over, configuration] of [
+      [{ signal: "triple_price", ma_type: "EMA", lengths: "10/50/200" }, { signalType: "triple_price", maType: "EMA", evalSlowMaType: "EMA", evalFastPeriod: 10, evalMidPeriod: 50, evalSlowPeriod: 200 }, "Px vs EMA 10/50/200 [long]"],
+      [{ signal: "ma_stack", lengths: "5/20/50", with_price: true, signal_side: "short" }, { signalType: "ma_stack", evalFastPeriod: 5, evalMidPeriod: 20, evalSlowPeriod: 50, evalWithPrice: true, evalSide: "short" }, "SMA 5/20/50 stack +Px [short]"],
+      [{ signal: "combo", leg_a: "Px < EMA20", leg_b: "T350 > SLSMA200" }, { signalType: "combo", legA: { kind: "price_cross", maType: "EMA", fastPeriod: 20, slowPeriod: 200, polarity: "below" }, legB: { kind: "ma_cross", maType: "T3", slowMaType: "SLSMA", fastPeriod: 50, slowPeriod: 200, polarity: "above" } }, "Px < EMA20 ∧ T350 > SLSMA200 [long]"],
+      [{ signal: "slope_curvature", ma_type: "HMA", length: 34, family: "all", slope_lookback: 8, alma_sigma: 4 }, { signalType: "slope_curvature", maType: "HMA", evalSlowMaType: "HMA", evalFastPeriod: 34, signalFamily: "all", slopeLookback: 8, almaSigma: 4 }, "HMA(34) All [long]"],
+      [{ signal: "indicator_cross", length: 20, family: "price_cross", indicator: "momentum", indicator_period: 10 }, { signalType: "indicator_cross", evalFastPeriod: 20, signalFamily: "price_cross", indicatorSource: "momentum", indicatorSourcePeriod: 10 }, "Momentum(10) × SMA20 Price Cross [long]"],
+    ] as [Record<string, unknown>, Record<string, unknown>, string][]) {
+      const got = (await call({ page: "macross", settings })).data;
+      assert.deepEqual([last().spec.settings, got.configuration], [maState(over), configuration], configuration);
+      // The page's fault with an indicator's slope: said with the record it touches (an indicator on its slope here is none of these).
+      assert.equal("page_fault" in got, false, configuration);
+    }
+    const evFault = async (settings: Record<string, unknown>) => (await call({ page: "macross", settings })).data.page_fault as string | undefined;
+    assert.match((await evFault({ signal: "indicator_cross" }))!, /^the page reads the slope of the rate of change's average as a ratio .* The price_cross family isn't touched, nor is rsi or price as the indicator$/);
+    assert.match((await evFault({ signal: "indicator_cross", indicator: "momentum", family: "curvature" }))!, /momentum's average/);
+    assert.deepEqual([await evFault({ signal: "indicator_cross", indicator: "rsi" }), await evFault({ signal: "indicator_cross", indicator: "price", family: "all" }), await evFault({})], [undefined, undefined, undefined]);
+    // The tab's state holds every key the page's own Evaluate hands its run.
+    const evalPage = fs.readFileSync("client/src/pages/MACrossoverOptimizer.tsx", "utf8");
+    const handed = /maCrossEvaluateRun\(\{ ([^}]+) \}\)/.exec(evalPage)![1].split(", ");
+    assert.deepEqual(handed.filter((key) => !(key in maState({})) && !["mode", "pairTickerA", "pairTickerB", "selectedTicker", "tickers", "basketTickers", "basketMode", "baskets", "inputSelection", "dateRange"].includes(key)), []);
+    assert.deepEqual(Object.keys(maState({})).filter((key) => !handed.includes(key)), []);
     const tries = site.tryPosts.length;
     for (const [args, why] of [
       // The Screen's own question is refused, not ignored.
@@ -7455,6 +7534,8 @@ test("research_evaluate, MA Cross and Dual MA: MA Cross on its Screen's configur
       [{ page: "macross", settings: { cross: "fresh" } }, /doesn't read cross/],
       [{ page: "macross", settings: { fast: 50, slow: 50 } }, /macross's settings: fast has to be under slow/], [{ page: "macross", settings: { fast: 15 } }, /macross's settings: fast: one of 10, 20, 50/],
       [{ page: "macross", side: "long", settings: { signal_side: "short" } }, /macross reads one side/], [{ page: "macross", min_hold_bars: 2, settings: { min_hold_bars: 4 } }, /macross has one wait/],
+      [{ page: "macross", settings: { signal: "ma_stack", fast: 20 } }, /macross's settings: fast: not read by ma_stack/], [{ page: "macross", settings: { signal: "combo", leg_a: "Px > Px" } }, /macross's settings: leg_a: write a leg as the page does/],
+      [{ page: "macross", settings: { signal: "indicator_cross", with_price: true } }, /with_price: not read by indicator_cross/],
     ] as [Record<string, unknown>, RegExp][]) assert.match((await call(args)).error ?? "", why, JSON.stringify(args));
     assert.equal(site.tryPosts.length, tries, "refused before anything runs");
 
@@ -7497,7 +7578,7 @@ test("research_evaluate, MA Cross and Dual MA: MA Cross on its Screen's configur
   const pageOf = async (page: string) => JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page } })) as { content: { text: string }[] }).content[0].text);
   const ma = await pageOf("macross"), dual = await pageOf("dualma");
   assert.deepEqual([Object.keys(ma.evaluate.settings), Object.keys(ma.screen.settings).includes("cross"), ma.evaluate.every_run.side_is, ma.evaluate.every_run.min_hold_bars],
-    [["signal", "ma_type", "slow_type", "fast", "slow", "length", "signal_side", "min_hold_bars"], true, "the configuration's signal_side: either word sets it", 0]);
+    [["signal", "ma_type", "slow_type", "fast", "slow", "length", "lengths", "with_price", "family", "slope_lookback", "indicator", "indicator_period", "leg_a", "leg_b", "frama_fc", "frama_sc", "t3_vf", "alma_offset", "alma_sigma", "signal_side", "min_hold_bars"], true, "the configuration's signal_side: either word sets it", 0]);
   assert.deepEqual([dual.evaluate.every_run, JSON.stringify(dual.evaluate.settings) === JSON.stringify(dual.screen.settings)],
     [{ frequency: "daily", frequencies: ["daily", "weekly", "monthly"], period: null, period_note: "the page has no date range: it reads every bar since 2000", no_side_target_or_wait: "Dual MA's Evaluate is a backtest of the configuration's own entries and exits: longs, and shorts where allow_short is on" }, true]);
 });
@@ -8005,6 +8086,9 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
   const names = ["BBB", "GLOB"];
   const scope = (frequency: string) => ({ mode: "basket", basketTickers: names, basketMode: "stocks", frequency, inputSelection: { kind: "close", series: "close" } });
   const noInput = (frequency: string) => ({ mode: "basket", basketTickers: names, basketMode: "stocks", frequency });
+  // MA Cross's reopen state: what its signals read, as the page's state holds it.
+  const maReopen = (over: Record<string, unknown> = {}) => ({ signalFamily: MA_CROSS_DEFAULTS.signalFamily, slopeLookback: MA_CROSS_DEFAULTS.slopeLookback, indicatorSource: MA_CROSS_DEFAULTS.indicatorSource, indicatorSourcePeriod: MA_CROSS_DEFAULTS.indicatorSourcePeriod,
+    legA: MA_CROSS_DEFAULTS.legA, legB: MA_CROSS_DEFAULTS.legB, framaFC: MA_CROSS_DEFAULTS.framaFC, framaSC: MA_CROSS_DEFAULTS.framaSC, t3Vf: MA_CROSS_DEFAULTS.t3Vf, almaOffset: MA_CROSS_DEFAULTS.almaOffset, almaSigma: MA_CROSS_DEFAULTS.almaSigma, ...over });
   // Oscillators names "the names one by one" its own way, and keeps an input in its state only when it is a metric.
   const oscScope = (frequency: string) => ({ mode: "basket", basketTickers: names, basketRunMode: "stocks", frequency });
   // A scanner page reopens on a group scope of typed names.
@@ -8024,8 +8108,14 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
     ["z", { frequency: "weekly" }, { metric: "Dividend Yield" }, { kind: "zscore-signal", route: "/z-optimizer", presetKey: "optimizer:zscore", name: "Z-Score · Z-Score 63w (1.2Y) breakout ±2.0σ [long] on Dividend Yield", config: { ...noInput("weekly"), selectedMetric: "Dividend Yield" } }],
     ["combo", {}, { trigger: "Death 20/50", filters: ["RSI>70"] }, { kind: "combo-signal", route: "/combo-optimizer", presetKey: "optimizer:combo", name: "Combo · Death 20/50 ∧ RSI>70 [short]", config: scope("daily") }],
     ["dualma", {}, { bias_length: 100 }, { kind: "dual-ma-signal", route: "/dual-ma-optimizer", presetKey: "optimizer:dualma", name: "Dual MA · EMA100/WMA20 · Lookback Diff(5)", config: scope("daily") }],
-    ["macross", {}, {}, { kind: "ma-cross-signal", route: "/ma-crossover", presetKey: "optimizer:ma", name: "MA Cross · SMA 50/200 [long]", config: { ...scope("daily"), signalType: "crossover", minHold: 0, optimizerMaScope: "SMA" } }],
-    ["macross", { frequency: "weekly" }, { signal: "price_cross", ma_type: "EMA", length: 20, signal_side: "short", cross: "standing", min_hold_bars: 2 }, { kind: "ma-cross-signal", route: "/ma-crossover", presetKey: "optimizer:ma", name: "MA Cross · Price × EMA 20 [short]", config: { ...scope("weekly"), signalType: "price_cross", minHold: 2, optimizerMaScope: "EMA" } }],
+    ["macross", {}, {}, { kind: "ma-cross-signal", route: "/ma-crossover", presetKey: "optimizer:ma", name: "MA Cross · SMA 50/200 [long]", config: { ...scope("daily"), signalType: "crossover", minHold: 0, optimizerMaScope: "SMA", ...maReopen() } }],
+    ["macross", { frequency: "weekly" }, { signal: "price_cross", ma_type: "EMA", length: 20, signal_side: "short", cross: "standing", min_hold_bars: 2 }, { kind: "ma-cross-signal", route: "/ma-crossover", presetKey: "optimizer:ma", name: "MA Cross · Price × EMA 20 [short]", config: { ...scope("weekly"), signalType: "price_cross", minHold: 2, optimizerMaScope: "EMA", ...maReopen() } }],
+    // The page's other signals reopen on what they read: a stack's type, a combo's legs, an indicator's family and source.
+    ["macross", {}, { signal: "ma_stack", ma_type: "WMA", lengths: "10/50/100", with_price: true }, { kind: "ma-cross-signal", route: "/ma-crossover", presetKey: "optimizer:ma", name: "MA Cross · WMA 10/50/100 stack +Px [long]", config: { ...scope("daily"), signalType: "ma_stack", minHold: 0, optimizerMaScope: "WMA", ...maReopen() } }],
+    ["macross", {}, { signal: "combo", leg_a: "Px < EMA20", leg_b: "EMA20 > SMA100", signal_side: "short" }, { kind: "ma-cross-signal", route: "/ma-crossover", presetKey: "optimizer:ma", name: "MA Cross · Px < EMA20 ∧ EMA20 > SMA100 [short]",
+      config: { ...scope("daily"), signalType: "combo", minHold: 0, optimizerMaScope: "all", ...maReopen({ legA: { kind: "price_cross", maType: "EMA", fastPeriod: 20, slowPeriod: 200, polarity: "below" }, legB: { kind: "ma_cross", maType: "EMA", slowMaType: "SMA", fastPeriod: 20, slowPeriod: 100, polarity: "above" } }) } }],
+    ["macross", {}, { signal: "indicator_cross", ma_type: "EMA", length: 20, family: "curvature", slope_lookback: 3, indicator: "rsi", indicator_period: 9, frama_sc: 100 }, { kind: "ma-cross-signal", route: "/ma-crossover", presetKey: "optimizer:ma", name: "MA Cross · RSI(9) × EMA20 Curvature [long]",
+      config: { ...scope("daily"), signalType: "indicator_cross", minHold: 0, optimizerMaScope: "EMA", ...maReopen({ signalFamily: "curvature", slopeLookback: 3, indicatorSource: "rsi", indicatorSourcePeriod: 9, framaSC: 100 }) } }],
     ["gapfill", { frequency: "weekly", period: "2y" }, { min_gap_pct: 2, direction: "up" }, { kind: "gap-fill", route: "/gap-fill", presetKey: "reit-viz:gap-fill:presets", name: "Gap Fill · weekly up gaps ≥ 2%",
       config: { groupScope: typed, search: "", universePin: null, datePreset: "2y", asOf: "", minGapPct: 2, dirFilter: "up", includeFilled: false, bars: "weekly" } }],
     ["fib", {}, { within_pct: 1.5, levels: "retracement" }, { kind: "fib-levels", route: "/fib-analysis", presetKey: "reit-viz:fib:presets", name: "Fib · names · daily · within 1.5%",
@@ -8253,7 +8343,12 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
   const stockSaved = stockPage.slice(stockPage.indexOf("const serialize = useCallback(() => ({"), stockPage.indexOf("const restore = useCallback("));
   assert.ok(stockSaved.includes("conditions,") && !/\brv[A-Z]\w*\b/.test(stockSaved.slice(0, stockSaved.indexOf("}), ["))), "the page's saved state holds no verdict filter");
   // MA Cross: the state its restore takes.
-  for (const guard of ["if (s.signalType) setSignalType(s.signalType);", 'if (typeof s.minHold === "number") setMinHold(s.minHold);', 'if (s.optimizerMaScope === "all" || (MA_TYPES as readonly string[]).includes(s.optimizerMaScope)) setOptimizerMaScope(s.optimizerMaScope);'])
+  for (const guard of ["if (s.signalType) setSignalType(s.signalType);", 'if (typeof s.minHold === "number") setMinHold(s.minHold);', 'if (s.optimizerMaScope === "all" || (MA_TYPES as readonly string[]).includes(s.optimizerMaScope)) setOptimizerMaScope(s.optimizerMaScope);',
+    'if (s.signalFamily === "slope" || s.signalFamily === "curvature" || s.signalFamily === "all" || s.signalFamily === "price_cross") setSignalFamily(s.signalFamily);', 'if (typeof s.slopeLookback === "number") setSlopeLookback(s.slopeLookback);',
+    "if (s.legA) setLegA(s.legA);", "if (s.legB) setLegB(s.legB);", 'if (typeof s.framaFC === "number" && s.framaFC >= 1) setFramaFC(s.framaFC);', 'if (typeof s.framaSC === "number" && s.framaSC > 1) setFramaSC(s.framaSC);',
+    'if (typeof s.t3Vf === "number" && s.t3Vf >= 0 && s.t3Vf <= 1) setT3Vf(s.t3Vf);', 'if (typeof s.almaOffset === "number" && s.almaOffset >= 0 && s.almaOffset <= 1) setAlmaOffset(s.almaOffset);', 'if (typeof s.almaSigma === "number" && s.almaSigma > 0) setAlmaSigma(s.almaSigma);',
+    'if (s.indicatorSource === "price" || s.indicatorSource === "roc" || s.indicatorSource === "rsi" || s.indicatorSource === "momentum") setIndicatorSource(s.indicatorSource);',
+    'if (typeof s.indicatorSourcePeriod === "number" && s.indicatorSourcePeriod >= 1) setIndicatorSourcePeriod(s.indicatorSourcePeriod);'])
     assert.ok(src("client/src/pages/MACrossoverOptimizer.tsx").includes(guard), guard);
   for (const [page, key, value] of [["Oscillators", "subMode", "ewo"], ["Oscillators", "stochSignalMode", "k_crosses_d_in_zone"]] as const) assert.ok(src(`client/src/pages/${page}.tsx`).includes(`if (saved.${key}) set`), `${key} ${value}`);
   for (const [page, guard] of [["SlowStochOptimizer", "if (ALL_SIGNAL_KINDS.includes(saved.signalKind)) setSignalKind(saved.signalKind);"], ["SlowStochOptimizer", 'if (typeof saved.minHold === "number") setMinHold(saved.minHold);'], ["SlowStochOptimizer", "setStochCloseOnly(saved.stochCloseOnly === true);"],
