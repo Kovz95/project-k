@@ -312,7 +312,7 @@ export async function maCrossEvaluateRun(a: MaCrossEvaluateInput): Promise<MaCro
     })();
     const start = evalFastPeriod + indicatorBurn(spec) + 5;
     const famSignals = FAMILY_SIGNALS[signalFamily];
-    const detected = detectSlopeCurvatureSignals(indSeries, indMA, slopeLookback, famSignals, start);
+    const detected = detectSlopeCurvatureSignals(indSeries, indMA, slopeLookback, famSignals, start, "change");
     const dir = wantLong ? "buy" : "sell";
     const seen = new Set<number>();
     for (const sig of famSignals)

@@ -925,12 +925,19 @@ With `viz:write`:
     - Evaluate hands the tab's state what the page's own does: three lengths as `evalFastPeriod`, `evalMidPeriod`
       and `evalSlowPeriod`, `evalWithPrice`, the legs, the family, the indicator. With `family: all` a record is
       the three readings' turns together, each bar once.
-    - **A fault of the page's, said and not changed** (`page_fault` on `research_optimize` and
-      `research_evaluate`): an indicator's slope and curvature turns are read from the ratio of its average to the
-      average `slope_lookback` bars before (`lib/maSweep` `detectSlopeCurvatureSignals`, `rocSeries`), which is the
-      wrong way round wherever that average is under nought, as a rate of change's or a momentum's often is. The
-      price-cross family, RSI and the price aren't touched, and a name's current line reads the plain difference,
-      so a Screen isn't either.
+    - **An indicator's slope, fixed on the page** (2026-12-27). An indicator's slope and curvature turns were read
+      from the ratio of its average to the average `slope_lookback` bars before, which is the wrong way round
+      wherever that average is under nought, as a rate of change's or a momentum's often is, and means nothing near
+      it. They are read on the average's plain change now (`lib/maSweep` `slopeAt`, `slopeSeries`, measure
+      `change`), in the sweep and in Evaluate, as the page's line for "now" always read it. An average's own slope
+      (`slope_curvature`) keeps the ratio less one, carrying the earlier value's sign (measure `relative`): to the
+      bit what it was above nought, where a price's average is, and the right way round for a metric under it.
+      - What moved: a rate of change's and a momentum's slope and curvature turns. On an RSI or the price as the
+        indicator the slope turns are the same bars and the curvature turns move a little (the change's change in
+        place of the ratio's). Nothing else: an average's own turns on the price or a metric above nought, the
+        price-cross family, the other five signals and every line for "now" came out equal, old against new, on
+        89 sweeps and 20 Evaluates.
+      - The answers' `page_fault` note that said this (and the entries' `pageFault` hook) went with the fault.
     - Evaluate starts counting a signal's length and 5 bars in, where the sweep starts its length and 126 bars in:
       an Evaluate can count a few early signals an Optimize of the same configuration doesn't. The page's, as it is.
     - Checked on the real adapter and run: each name's line (side, fresh or standing) on three sets of three

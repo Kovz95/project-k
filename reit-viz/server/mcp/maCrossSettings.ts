@@ -171,13 +171,6 @@ export const maConfigAsked = (s: Row, defaults: Row) => ({
   ...(s.signal === "ma_stack" ? { with_price: s.with_price } : {}),
   ...maSharedAsked(s, defaults),
 });
-/** A fault of the page's own that an indicator's slope and curvature turns inherit (lib/maSweep
- *  detectSlopeCurvatureSignals reads an average's slope as a ratio, right for a price's average, which stays above
- *  nought). Said with the answer, not changed here. A name's current line reads the plain difference, so a Screen
- *  isn't touched by it. */
-export const maIndicatorSlopeFault = (s: Row): string | undefined => (s.signal === "indicator_cross" && s.family !== "price_cross" && (s.indicator === "roc" || s.indicator === "momentum")
-  ? `the page reads the slope of the ${s.indicator === "roc" ? "rate of change" : "momentum"}'s average as a ratio (the average now over the average slope_lookback bars before, less one), which comes out the wrong way round wherever that average is under nought, as it often is: the slope and curvature turns counted here are not all turns of the average. The price_cross family isn't touched, nor is rsi or price as the indicator`
-  : undefined);
 /** Whether a signal's current line says a fresh cross from a standing one (the engine's own list): an average's slope
  *  and an indicator against its average don't. */
 export const maHasFresh = (signal: string): boolean => MA_FRESH_SIGNAL_TYPES.includes(signal);

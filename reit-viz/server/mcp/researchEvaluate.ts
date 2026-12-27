@@ -8,7 +8,7 @@
 // wait after a signal, each the page's own unless given.
 import { z } from "zod";
 import { MA_CROSS_DEFAULTS, MA_CROSS_EVAL_DEFAULTS, MA_CROSS_PRESETS } from "@/lib/maCrossDefaults";
-import { maConfigEval, maIndicatorSlopeFault, maMetricOf, maSharedState } from "./maCrossSettings";
+import { maConfigEval, maMetricOf, maSharedState } from "./maCrossSettings";
 import { DUAL_MA_FREQUENCY } from "@/lib/dualMaDefaults";
 import { MA_SLOPE_DEFAULTS } from "@/lib/maSlopeDefaults";
 import { BAR_UNIT, GAP_DEFAULT_SETTINGS, GAP_DEFAULT_VIEW, GAP_HORIZONS, GAP_RANGE_KEYS, parseGapEdges } from "@/lib/gapAnalysisDefaults";
@@ -51,8 +51,6 @@ export interface EvaluatePage {
   settings(c: EvaluateAsk, s: Row): Row;
   /** Settings of the page's Screen its Evaluate doesn't read, each with why: refused when given, and not listed. */
   screenOnly?: Record<string, string>;
-  /** A fault of the page's own that this configuration's record inherits: said with it, or nothing. */
-  pageFault?(s: Row): string | undefined;
   /** The page's Evaluate is a backtest, trade by trade: it has no side, target or wait of its own, and the answer is
    *  its statistics and its trades. Why, for the refusal. */
   trades?: string;
@@ -202,7 +200,6 @@ export const EVALUATE: EvaluatePage[] = [
       };
     },
     screenOnly: { cross: "an Evaluate reads every crossing; fresh or standing is the Screen's question" },
-    pageFault: maIndicatorSlopeFault,
     notOffered: "returns relative to peers, hourly bars, pairs, a combined basket, another price series (the open, a high) as the input and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
   },
   {
@@ -729,7 +726,6 @@ export function researchEvaluateTool(k: Kit): void {
       ...(rows.some((r) => r.none && !r.why) ? { too_little_history: rows.filter((r) => r.none && !r.why).map((r) => r.ticker) } : {}),
       // The page's own note where it wrote one in place of a record.
       ...(rows.some((r) => r.why) ? { not_evaluated: rows.filter((r) => r.why).map((r) => ({ ticker: r.ticker, why: r.why })) } : {}),
-      ...(p.pageFault?.(s) ? { page_fault: p.pageFault(s) } : {}),
       caution: "One configuration's past on each name: a handful of signals proves little, and a configuration picked for its record flatters itself.",
     };
   }));
