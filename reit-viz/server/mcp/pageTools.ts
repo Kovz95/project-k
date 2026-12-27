@@ -48,7 +48,7 @@ import { SI_SOURCES } from "@shared/shortInterestSources";
 import { GLOBAL_DEFAULTS, REPORTED_WITHIN_DAYS } from "@/lib/globalUniverseChoices";
 import { GLOBAL_COLS } from "@/lib/universeColumns";
 import { ALL_CLASS_KEYS } from "@/lib/classTaxonomy";
-import { tryKit, type Kit } from "./siteTools";
+import { pairComposite, tryKit, type Kit } from "./siteTools";
 import type { Ctx } from "./tools";
 
 /** The Patterns panel's settings as it opens (lib/patternChoices). */
@@ -100,29 +100,33 @@ const PAIR_INPUTS = {
     id: z.string().min(1).max(40), weight: z.number().min(0).max(10).optional(), sign: z.union([z.literal(1), z.literal(-1)]).optional(),
     params: z.record(z.number()).optional(),
   }).strict()).min(1).max(12).optional(),
+  composite: z.string().min(1).max(120).optional().describe("a composite saved on Pair Rank (save_pair_composite), by name or id: its judges and how they combine"),
   basis: z.string().min(1).max(60).optional(), frequency: z.enum(FREQS).optional(),
   within: z.enum(LEVELS).optional(), min_group: z.number().int().min(2).max(50).optional(),
   aggregation: z.enum(["mean", "copeland", "bt"]).optional(), min_bars: z.number().int().min(20).max(5000).optional(),
 };
 interface PairArgs {
-  tickers?: string[]; list?: string; preset?: string; judges?: Array<{ id: string; weight?: number; sign?: 1 | -1; params?: Record<string, number> }>;
+  tickers?: string[]; list?: string; preset?: string; judges?: Array<{ id: string; weight?: number; sign?: 1 | -1; params?: Record<string, number> }>; composite?: string;
   basis?: string; frequency?: (typeof FREQS)[number]; within?: (typeof LEVELS)[number]; min_group?: number; aggregation?: "mean" | "copeland" | "bt"; min_bars?: number;
 }
 /** The names asked for, the settings in the page's own names (server/alerts/pageRuns.ts PairRankAsk), and what to echo. */
 async function pairAsk(k: Kit, a: PairArgs, ctx: Ctx, least: number) {
   if (!!a.list === !!a.tickers?.length) throw new Error("give tickers or a saved list, one of the two");
-  if (a.preset && a.judges) throw new Error("give a preset or judges, one of the two");
+  if ([a.preset, a.judges, a.composite].filter(Boolean).length > 1) throw new Error("give a preset, judges or a composite, one of them");
   if (a.min_group && !a.within) throw new Error("min_group goes with within");
   const names = k.tickersOf(a.list ? (await k.basket(k.api, a.list)).tickers : a.tickers!, 100, ctx);
   if (names.length < least) throw new Error(least === 5 ? "Need at least 5 legs to validate." : "Pair Rank needs at least 3 names");
-  // pages/PairRank.tsx: the page's settings (lib/pairRankSettings), its defaults where nothing was asked.
+  // pages/PairRank.tsx: the page's settings (lib/pairRankSettings), its defaults where nothing was asked; a saved
+  // composite as the page's Load sets it.
+  const composite = a.composite ? await pairComposite(k, a.composite) : null;
   const cfg = {
     ...(a.preset ? { presetId: a.preset } : {}), ...(a.judges ? { judges: a.judges } : {}),
+    ...(composite ? { composite: { specs: composite.specs, ...(composite.combine ? { combine: composite.combine } : {}) } } : {}),
     ...(a.basis ? { basis: a.basis } : {}), ...(a.frequency ? { freq: a.frequency } : {}), ...(a.aggregation ? { aggregation: a.aggregation } : {}),
     ...(a.min_bars ? { minBars: a.min_bars } : {}),
     ...(a.within ? { within: { level: a.within, minGroup: a.min_group ?? 2 } } : {}),
   };
-  const asked = { names: names.length, ...(a.preset ? { preset: a.preset } : {}), ...(a.judges ? { judges: a.judges.length } : {}), ...(a.within ? { within: a.within } : {}) };
+  const asked = { names: names.length, ...(a.preset ? { preset: a.preset } : {}), ...(a.judges ? { judges: a.judges.length } : {}), ...(composite ? { composite: composite.name } : {}), ...(a.within ? { within: a.within } : {}) };
   return { names, cfg, asked };
 }
 const VALIDATE_CAUTION = "A walk-forward over past rebalance dates: each date's ranking from the bars up to it, held to the returns that followed. "
@@ -190,7 +194,7 @@ export const PAGE_TOOLS: PageTool[] = [
     does: "names ranked 1…N by judging every pair's charts",
     about: [
       "Pair Rank run on names by the page's own code: every pair is judged on the chart of one against the other, and the verdicts add up to a ranking 1…N. Nothing is saved.",
-      `Judged by a \`preset\` (${JUDGE_PRESETS.map((p) => `${p.id}: ${p.label.toLowerCase()}`).join("; ")}; default ${JUDGE_PRESETS[0].id}), or \`judges\`, the page's built-in judges by id with weight, sign and settings (a wrong one is answered with the list).`,
+      `Judged by a \`preset\` (${JUDGE_PRESETS.map((p) => `${p.id}: ${p.label.toLowerCase()}`).join("; ")}; default ${JUDGE_PRESETS[0].id}), or \`judges\`, the page's built-in judges by id with weight, sign and settings (a wrong one is answered with the list), or a saved \`composite\`.`,
       "relval reads P/FFO (FY1) unless `basis` names another multiple. `ladder` reads two or more bar sizes top-down; `within` ranks only pairs sharing a classification value, each group apart.",
       "Each row: place (in its group with `within`), score, pairs won, lost and too close, average margin, agreement with the order, best and worst pair. `calls`: the strongest decided pairs.",
       "`consistency`: 1 = no cycles (A over B over C over A). Names under `min_bars` bars are listed, not ranked; a name off the workbook has prices only and no group.",

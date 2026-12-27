@@ -17,8 +17,9 @@ import { useBook } from "@/lib/bookStore";
 import { useUniverse } from "@/lib/universeContext";
 import { loadServerPref } from "@/lib/serverPrefs";
 import { BOOK_KEY_LABEL, isBookKey } from "@/lib/rankingsModel";
-import { getJudge, partitionLegs, type CombineCfg, type JudgeSpec } from "@/lib/pairRank";
+import { getJudge, partitionLegs } from "@/lib/pairRank";
 import { resolveDailyGroup, type GroupMember } from "@/lib/dailyGroup";
+import { compositeJudging, offeredComposites, type SavedComposite } from "@/lib/pairRankComposites";
 import {
   DAILY_METHODS, DEFAULT_METHOD, DEFAULT_SMOOTH, GROUP_LEVELS, GROUP_LEVEL_LABEL, MAX_NAMES, MIN_NAMES, judgingOf, maxNamesOf, setupHash,
   type DailyGroup, type DailyJudging, type DailySetupSpec, type GroupLevel,
@@ -26,7 +27,6 @@ import {
 import type { DailySetupInfo } from "@/lib/dailyRanksApi";
 import { groupOfKey, keyOfGroup, saveSetup, useWorkbookCount } from "@/lib/dailyRanksClient";
 
-interface SavedComposite { id: string; name: string; specs: JudgeSpec[]; combine?: CombineCfg }
 const fmt = (n: number) => n.toLocaleString("en-US");
 const seg = (on: boolean) => `px-2.5 h-7 text-xs ${on ? "bg-primary text-primary-foreground" : "bg-card text-muted-foreground hover:text-foreground"}`;
 
@@ -74,7 +74,7 @@ export function SetupEditor({ setup, onClose, onSaved }: { setup: DailySetupInfo
   useEffect(() => { if (scope.start !== "blank") scope.setStart("blank"); }, [scope.start, scope.setStart]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [composites, setComposites] = useState<SavedComposite[]>([]);
-  useEffect(() => { let off = false; void loadServerPref<{ composites: SavedComposite[] }>("reit-viz:pair-rank:composites").then((v) => { if (!off && Array.isArray(v?.composites)) setComposites(v!.composites.filter((c) => c.specs?.length)); }); return () => { off = true; }; }, []);
+  useEffect(() => { let off = false; void loadServerPref<{ composites: SavedComposite[] }>("reit-viz:pair-rank:composites").then((v) => { if (!off && Array.isArray(v?.composites)) setComposites(offeredComposites(v)); }); return () => { off = true; }; }, []);
 
   const group = useMemo<DailyGroup | null>(() => {
     if (how === "pick") return groupOfKey(pickKey);
@@ -99,7 +99,7 @@ export function SetupEditor({ setup, onClose, onSaved }: { setup: DailySetupInfo
   const judging = useMemo<DailyJudging>(() => {
     if (method === "kept" && was) return was.judging;
     const c = method.startsWith("comp:") ? composites.find((x) => `comp:${x.id}` === method) : null;
-    if (c) return { id: "saved", label: c.name, specs: c.specs, ...(c.combine ? { combine: c.combine } : {}), confMin: 0.5, tau: 0.1 };
+    if (c) return compositeJudging(c);
     return judgingOf(DAILY_METHODS.find((m) => m.id === method) ?? DEFAULT_METHOD);
   }, [method, composites, was]);
   const autoName = groupLabel ? `${groupLabel}${judging.id === DEFAULT_METHOD.id ? "" : ` · ${judging.label}`}` : "";

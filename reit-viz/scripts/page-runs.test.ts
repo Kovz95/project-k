@@ -414,6 +414,11 @@ test("research-pair-rank: presets, judges and ladders as the page takes them, an
   const custom = await run({ legs: ["UP1", "UP2", "MID", "DN1"], cfg: { judges: [{ id: "mom", params: { l1: 21 } }, { id: "rsi", sign: -1, weight: 0.5 }] } });
   assert.equal(custom.presetLabel, "Custom composite");
   assert.deepEqual(custom.judges.map((j: any) => [j.id, j.weight, j.sign, j.params ?? null]), [["mom", 1, 1, { l1: 21 }], ["rsi", 0.5, -1, null]]);
+  // A saved composite, as the page's Load sets it: its judges as the custom ones, its combine over the defaults.
+  const comp = await run({ legs: ["UP1", "UP2", "MID", "DN1"], cfg: { composite: { specs: [{ id: "mom", weight: 2, sign: -1, params: { l1: 21 } }, { id: "rsi", weight: 1, sign: 1 }], combine: { rule: "vote", minAgree: 0.5 } } } });
+  assert.equal(comp.presetLabel, "Custom composite");
+  assert.deepEqual(comp.judges.map((j: any) => [j.id, j.weight, j.sign, j.params ?? null]), [["mom", 2, -1, { l1: 21 }], ["rsi", 1, 1, null]]);
+  assert.deepEqual(comp.settings.combine, { rule: "vote", minAgree: 0.5, voteTau: 0.1 });
   const lad = await run({ legs: ["UP1", "UP2", "MID", "DN1"], cfg: { ladder: { rungs: ["daily", "weekly"] } } });
   assert.equal(lad.rungCount, 2);
   assert.deepEqual(lad.settings.ladder.rungs, ["weekly", "daily"]);
