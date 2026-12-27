@@ -38,8 +38,8 @@ const sideOf = (cat: any) => ({
 // runMaSweep, the page's own per-name run and sweep. spec: { list: metas, settings: MaCrossRunSettings without
 // dateRange / inputSelection, datePreset, top }.
 const maCross: ResearchRun = async (spec) => {
-  const [eng, { runMaSweep }, ds, fr, input] = await Promise.all([
-    import("@/lib/maCrossEngine"), import("@/lib/maSweep"), import("@/lib/dataService"), import("@/lib/forwardReturns"), import("@/lib/optimizerInputSeries"),
+  const [eng, { runMaSweep }, ds, fr, input, D] = await Promise.all([
+    import("@/lib/maCrossEngine"), import("@/lib/maSweep"), import("@/lib/dataService"), import("@/lib/forwardReturns"), import("@/lib/optimizerInputSeries"), import("@/lib/maCrossDefaults"),
   ]);
   const dates = await ds.getDates();
   const settings = { ...spec.settings, dateRange: fr.createDateRangeFromPreset(spec.datePreset), inputSelection: input.defaultInputSelection };
@@ -56,7 +56,8 @@ const maCross: ResearchRun = async (spec) => {
       ...(settings.returnBasis === "relative" ? { peers: ((slot.priceContext?.benchmarkPrices ?? []) as number[]).some((v) => Number.isFinite(v)) } : {}),
       configs: configs.slice(0, top).map((c) => ({
         label: c.configLabel, config: c.config, best: c.bestCategory, score: c.bestScore,
-        sides: (c.categories as any[]).map(sideOf),
+        // Which way a side reads is the page's own list of its short sides: a short side's target is a fall.
+        sides: (c.categories as any[]).map((k) => ({ ...sideOf(k), direction: D.MA_BEAR_CATEGORIES.includes(k.category) ? "sell" : "buy" })),
         now: slot.currentSignalByConfig?.[c.configLabel] ?? null, nowDetail: slot.currentDetailByConfig?.[c.configLabel] ?? null,
       })),
     };

@@ -230,6 +230,10 @@ Z-Score, Combo, Dual MA.
 **B5. Widen each run**: pairs and ratios, a combined basket, a metric as the input series, the projected
 frequencies (W/D, M/D) and hourly bars, MA Cross's other signals (slope, combo, triple, indicator). Settings of
 runs that exist, added page by page after B1.
+Under way (2026-12-27): MA Cross's Optimize takes the page's seven signals (three averages, a stack, a two-leg
+combo, an average's slope and curvature, an indicator against its average), each with the settings it reads. Next
+on MA Cross: the same signals on Screen and Evaluate, then pairs, the names as one basket, a metric as the input
+and the projected bars, as arguments every page's run can take.
 
 **B6. The pages outside Research that compute in the browser**: Weekly Ranks, Pair Rank, Rank Matrix,
 Correlation, PCA, Similar Setups, Analogs, Sigma move, Price Action, the walls. Each needs its own run in a worker
@@ -694,7 +698,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 245: 192 covered, 18 partly, 17 to build, 6 off, 12 need none |
+| Things a person does on viz's pages | 246: 193 covered, 18 partly, 17 to build, 6 off, 12 need none |
 | Things a person does in the alert section | 49: 37 covered, 0 partly, 2 to build, 9 off, 1 need none |
 | Server routes | 272: 191 covered, 0 partly, 15 to build, 46 off, 20 need none |
 | Alert section actions | 133: 78 covered, 0 partly, 6 to build, 47 off, 2 need none |
@@ -901,7 +905,8 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`ma-cross-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
-|  | Its other signals (slope, combo, triple, indicator), pairs, a metric as input | ☐ B5 |
+|  | Optimize on its other signals: three averages, a stack, a two-leg combo, an average's slope and curvature, an indicator against its average | ✅ `research_optimize` |
+|  | Those signals screened and evaluated; pairs, the names as one basket, a metric as input, W/D and M/D bars | ☐ B5 |
 | **Dual MA** `/dual-ma-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ✅ `research_evaluate` |
 |  | Its nightly screen (`dual-ma-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |

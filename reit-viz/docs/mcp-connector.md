@@ -879,6 +879,25 @@ With `viz:write`:
     stepped a preset's trading-day count back in calendar days: 2,520 days, about 6.9 years.) The tool answers the
     dates read.
   - A research run can't be saved as a Nightly Screen (`POST /api/alerts` refuses a `research-` kind).
+  - **The page's other five signals** (2026-12-27, the plan's B5): `signal` takes all seven of the page's Signal
+    buttons. The engine already ran them; what was missing was the settings each reads.
+    - `triple_price` and `ma_stack` sweep the page's eight sets of three lengths for each type; `slope_curvature`
+      one average of 2 to 200 bars and what `family` reads of it over `slope_lookback` bars; `indicator_cross` the
+      same on `indicator` (ROC, RSI or momentum of `indicator_period`, or the price) against its own average;
+      `combo` is one configuration of two legs.
+    - A combo leg is written as the page labels one (`lib/maSweep` `legLabel`): "Px > SMA50", "SMA50 > SMA200".
+      `maLegOf` reads it into the page's leg object, and `research-run` holds the two together for every type.
+    - `peers_by` is the peers' level on the relative basis, and `frama_fc`, `frama_sc`, `t3_vf`, `alma_offset` and
+      `alma_sigma` each average's own parameters, with the page's inputs' limits (`MA_CROSS_LIMITS`).
+    - A setting moved off the page's default has to be one the signal reads, or the run is refused: nothing
+      asked for is quietly dropped.
+    - A side says which way it reads (`reads: buy` or `sell`) from the page's own list of its short sides.
+    - The signals, families, indicator sources, sides and limits moved into `lib/maCrossDefaults`, which the page's
+      buttons read.
+    - Checked on the engine: the three-average entries, the stacks, two combos, an average's slope and curvature
+      turns, the price crossing it, and a rate of change against its average, each counted again from the closes.
+    - Still the page's: Screen and Evaluate on these signals, pairs, the names as one basket, a metric as the
+      input, W/D and M/D bars.
   - **`basis: relative`** works since 2026-12-25. Until then the page's "Relative to peers" changed nothing in
     Optimize: the run loaded the peers' median and `computeForwardProfile` (`lib/forwardReturns`) never read it
     (found on production: the same numbers either way). Now the return to a horizon's end is less the peers'
