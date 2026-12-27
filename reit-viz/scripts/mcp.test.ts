@@ -7993,6 +7993,14 @@ test("research tools on pairs and on the names as one basket: MA Cross's four to
     // The picker takes explicit pairs by `a` and `b`, reads them before its legs' combinations, and leaves its legs alone when none are given.
     for (const line of ["if (Array.isArray(s?.legs)) {", ".filter((p: any) => p && (p.tickerA || p.a) && (p.tickerB || p.b))", ".map((p: any) => normalizePair(p.tickerA ?? p.a, p.tickerB ?? p.b))", "? manualPairs.length > 0\n      ? manualPairs\n      : comboPairs"]) assert.ok(picker.includes(line), line);
     assert.deepEqual(["legs" in sv.config.pairCombo, "basketTickers" in sv.config, "basketMode" in sv.config], [false, false, false], "the legs and the basket the browser keeps are left as they are");
+    // The page's own saved state carries its pair list too, in that mode alone (until 2026-12-27 it saved none, and
+    // a screen saved on the page reopened on whatever legs the browser held): the picker's legs and its explicit pairs.
+    assert.ok(page.includes('...(mode === "pairCombo" ? { pairCombo: pairCombo.serialize() } : {}),'), "the page saves its pair list in Pair Combo mode");
+    assert.match(page, /universePin\.serialize, basketSourceId,\n\s+pairCombo\.serialize,\n\s+\]\n\s+\);\n\n\s+const restoreState = useCallback\(/, "and the saved state follows the list");
+    assert.ok(picker.includes("() => ({ legs, pairs: manualPairs }),"), "what the picker saves is what its hydrate reads");
+    // "Alert me" and the preset bar save that state less what belongs to a session: the pair list stays in.
+    const presetInputs = page.slice(page.indexOf("const capturePresetInputs = useCallback(() => {"), page.indexOf("const applyPresetInputs"));
+    assert.ok(presetInputs.includes("const all = captureState();") && !presetInputs.includes("pairCombo"), "the preset keeps the pair list");
     // The reopen state on names each on their own is what it was.
     const x = SCREENS.find((q) => q.key === "macross")!;
     assert.deepEqual(scopePreset(x, ["AAA", "BBB"], "daily"), { mode: "basket", basketTickers: ["AAA", "BBB"], basketMode: "stocks", frequency: "daily", inputSelection: { kind: "close", series: "close" } });

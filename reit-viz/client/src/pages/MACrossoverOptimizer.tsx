@@ -953,6 +953,10 @@ export default function MACrossoverOptimizer() {
       colFiltersGridLong: cfGridLong.filters,
       colFiltersGridShort: cfGridShort.filters,
       universePin: universePin.serialize(),
+      // Pair Combo's own list (its legs, and any pairs set one by one): a saved screen, preset or workspace made in
+      // that mode reopens on these pairs, not on whatever legs this browser last held. Only in that mode: a state
+      // saved in another one leaves the picker as it is.
+      ...(mode === "pairCombo" ? { pairCombo: pairCombo.serialize() } : {}),
     }),
     [
       selectedTicker, targetReturn, signalType, maType, mode, results, expandedTicker, sortBy, runSort,
@@ -961,6 +965,7 @@ export default function MACrossoverOptimizer() {
       framaSC, t3Vf, almaOffset, almaSigma, optimizerMaScope, pairTickerA, pairTickerB, basketTickers,
       basketMode, indicatorSource, indicatorSourcePeriod, inputSelection,
       cf.filters, cfScreen.filters, cfGridLong.filters, cfGridShort.filters, universePin.serialize, basketSourceId,
+      pairCombo.serialize,
     ]
   );
 

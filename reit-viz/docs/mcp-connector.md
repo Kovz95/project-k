@@ -979,9 +979,10 @@ With `viz:write`:
       `pairCombo: { pairs: [{ a, b }] }`, which the page's restore hands its picker (`hydrate`: explicit pairs
       stand before the legs' combinations, and with no `legs` given the legs the browser keeps are left alone); or
       `basketMode: "combined"` with the names.
-    - The page's own "Alert me" on Pair Combo saves no pair list with its state (`captureState` has no
-      `pairCombo`, though its restore reads one): a screen saved on the page reopens on whatever legs the browser
-      holds. The page's, as it is.
+    - The page's own saved state carries its pair list too, in Pair Combo mode alone (`captureState`:
+      `pairCombo: pairCombo.serialize()`, the picker's legs and its explicit pairs), since 2026-12-27. Until then it
+      saved none, though its restore read one: a screen, preset or workspace saved on the page in that mode
+      reopened on whatever legs the browser held. Ones saved before the fix still do.
     - Checked on the real runs: Optimize's counts and a side's average return a month on, the Screen's side now
       and every Evaluate signal, each counted again on the ratio of the two closes and on the index, with a leg
       that has too little history, a pair's reverse, and a basket on weekly bars.
