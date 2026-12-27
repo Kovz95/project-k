@@ -6748,7 +6748,7 @@ test("research_evaluate, Slow Stochastic, TVA, Oscillators and ROC: each page's 
   }
   // The tool's own imports stay the pages' pure defaults modules.
   const src = fs.readFileSync("server/mcp/researchEvaluate.ts", "utf8");
-  assert.deepEqual([...src.matchAll(/from "(@\/lib\/[^"]+)"/g)].map((m) => m[1]).sort(), ["@/lib/comboDefaults", "@/lib/dualMaDefaults", "@/lib/harsiDefaults", "@/lib/maCrossDefaults", "@/lib/momentumDefaults", "@/lib/oscillatorsDefaults", "@/lib/rocDefaults", "@/lib/rsiRegimeDefaults", "@/lib/slowStochDefaults", "@/lib/tvaDefaults", "@/lib/zscoreDefaults"]);
+  assert.deepEqual([...src.matchAll(/from "(@\/lib\/[^"]+)"/g)].map((m) => m[1]).sort(), ["@/lib/comboDefaults", "@/lib/dualMaDefaults", "@/lib/harsiDefaults", "@/lib/maCrossDefaults", "@/lib/maSlopeDefaults", "@/lib/momentumDefaults", "@/lib/oscillatorsDefaults", "@/lib/rocDefaults", "@/lib/rsiRegimeDefaults", "@/lib/slowStochDefaults", "@/lib/tvaDefaults", "@/lib/zscoreDefaults"]);
 });
 
 test("research_evaluate, HARSI, Z-Score, Momentum and Combo: each page's Evaluate tab's state from what was asked, and one side where the page's Screen already reads one", async () => {
@@ -6902,6 +6902,116 @@ test("research_evaluate, MA Cross and Dual MA: MA Cross on its Screen's configur
     [["signal", "ma_type", "slow_type", "fast", "slow", "length", "signal_side", "min_hold_bars"], true, "the configuration's signal_side: either word sets it", 0]);
   assert.deepEqual([dual.evaluate.every_run, JSON.stringify(dual.evaluate.settings) === JSON.stringify(dual.screen.settings)],
     [{ frequency: "daily", frequencies: ["daily", "weekly", "monthly"], period: null, period_note: "the page has no date range: it reads every bar since 2000", no_side_target_or_wait: "Dual MA's Evaluate is a backtest of the configuration's own entries and exits: longs, and shorts where allow_short is on" }, true]);
+});
+
+test("research_evaluate, MA Slope: the deep dive on one configuration, each side's table and turns, and the conditioners; no side, target, wait or date range", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "research_evaluate", arguments: { page: "maslope", tickers: ["AAA"], ...args } }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
+  const last = () => site.tryPosts.at(-1) as Post;
+  const det = { slopeLookback: 3, measure: "diff", normalization: "ma", thresholdMode: "mad", thresholdK: 0.3, tCrit: 2, confirmBars: 1, minBarsBetween: 5, detectCurvature: true, trendFilter: "off" };
+  const hz = (horizon: string, count: number, mean: number | null) => ({ horizon, count, mean, median: mean == null ? null : mean / 2, pUp: mean == null ? null : 0.6123456, p25: mean == null ? null : -1.23456, p75: mean == null ? null : 3.45678, base: 0.812345, edge: mean == null ? null : mean - 0.812345, t: mean == null ? null : 1.987654 });
+  const turn = (date: string, slope: number) => ({ date, slope, fwd: { "1W": 1.234567, "1M": -2.345678, "6M": null } });
+  const split = (n: number, hit: number | null, mean: number | null) => ({ n, hit, mean });
+  const row = {
+    ticker: "AAA", bars: 3391, from: "2013-12-27", to: "2026-12-24", horizon: "1M", label: "EMA 50", maType: "EMA", period: 50, side: "down",
+    edge: 1.049583, tStat: 0.674931, score: 0.497896, insufficient: false, rankN: 9, rankPUp: 0.444444, rankMean: -0.23456, rankWindow: "train", nUp: 11, nDown: 12, eventsPerYear: 1.709876,
+    holdout: { splitDate: "2022-11-04", trainN: 9, hoN: 3, hoEdge: -0.5123456, hoT: -0.345678, confirmed: false }, last: { direction: "up", date: "2026-01-26", barsSince: 230 },
+    studies: [
+      { side: "up", events: 3, horizons: [hz("1W", 3, 0.512345), hz("1M", 3, 1.98765), hz("6M", 0, null)], log: [turn("2026-01-26", 12.34567), turn("2021-03-01", 8.1), turn("2015-06-10", 3.3)] },
+      { side: "down", events: 1, horizons: [hz("1W", 1, -0.7)], log: [turn("2024-08-05", -6.54321)] },
+      { side: "curvUp", events: 0, horizons: [hz("1W", 0, null)], log: [] },
+    ],
+    conditioners: [
+      { side: "up", nTrain: 9, nHoldout: 2, rows: [
+        { id: "trend-agree", label: "Long-MA slope agrees (with-trend entry)", on: split(5, 0.8, 2.123456), off: split(5, 0.4, -0.5), upliftMean: 2.623456, upliftHit: 40, oosUplift: -1.234567, confirmed: false },
+        { id: "low-vol", label: "Quiet regime (20d vol below trailing median)", on: split(2, 0.5, 1), off: split(7, 0.571429, 0.2), upliftMean: null, upliftHit: null, oosUplift: null, confirmed: null }] },
+      { side: "down", nTrain: 10, nHoldout: 0, rows: [] },
+    ],
+  };
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryData["research-ma-slope-evaluate"] = { asked: 3, rows: [row, { ticker: "GLOB", none: true, why: "no price data" }, { ticker: "CCC", none: true }] };
+  try {
+    // The page's defaults: the deep dive's grid is the one configuration, on the price, at the page's opening horizon.
+    const d = (await call({ tickers: ["AAA", "GLOB", "CCC"] })).data;
+    assert.deepEqual([last().screenId, last().spec], ["research-ma-slope-evaluate", { list: [{ ticker: "AAA", name: "Alpha Realty" }, { ticker: "GLOB", name: "GLOB" }, { ticker: "CCC", name: "Gamma Towers" }],
+      freq: "daily", metric: "close", primaryH: 21, settings: { ddTypes: ["EMA"], ddPeriods: [50], det, minEvents: 10, holdoutPct: 30 } }]);
+    assert.deepEqual(d.asked, { page: "maslope", names: 3, frequency: "daily", ma_type: "EMA", length: 50, horizon: "1M", min_events: 10, holdout_pct: 30, slope_lookback: 3, measure: "diff", normalization: "ma", threshold_mode: "mad", threshold_k: 0.3,
+      confirm_bars: 1, min_bars_between: 5, curvature: true, trend_filter: "off" });
+    assert.deepEqual([d.configuration, d.too_little_history, d.not_evaluated, d.rows.length, /picked for its record flatters itself/.test(d.caution), /holdout/.test(d.caution)], ["EMA 50 · daily", ["CCC"], [{ ticker: "GLOB", why: "no price data" }], 1, true, true]);
+    // The summary in research_optimize's own words, then the sides and the conditioners.
+    assert.deepEqual(d.rows[0], {
+      ticker: "AAA", bars: 3391, from: "2013-12-27", to: "2026-12-24", horizon: "1M",
+      turn: "down", reads: "sell", score: 0.498, turns: 9, edge_points: 1.05, t: 0.675, mean_return_pct: -0.235, went_up_pct: 44.4, read_on: "the bars before the holdout",
+      holdout: { from: "2022-11-04", turns: 3, edge_points: -0.512, t: -0.346, held: false }, up_turns: 11, down_turns: 12, turns_a_year: 1.71, last_turn: { direction: "up", date: "2026-01-26", bars_ago: 230 },
+      sides: {
+        up: { turns: 3,
+          horizons: [{ horizon: "1W", turns: 3, mean_return_pct: 0.512, median_return_pct: 0.256, went_up_pct: 61.2, p25_pct: -1.23, p75_pct: 3.46, every_bar_mean_pct: 0.812, edge_points: -0.3, t: 1.99 },
+            { horizon: "1M", turns: 3, mean_return_pct: 1.99, median_return_pct: 0.994, went_up_pct: 61.2, p25_pct: -1.23, p75_pct: 3.46, every_bar_mean_pct: 0.812, edge_points: 1.18, t: 1.99 },
+            { horizon: "6M", turns: 0, mean_return_pct: null, median_return_pct: null, went_up_pct: null, p25_pct: null, p75_pct: null, every_bar_mean_pct: 0.812, edge_points: null, t: null }],
+          record: [{ date: "2026-01-26", slope_bps_per_bar: 12.3, return_pct: { "1W": 1.235, "1M": -2.346, "6M": null } }, { date: "2021-03-01", slope_bps_per_bar: 8.1, return_pct: { "1W": 1.235, "1M": -2.346, "6M": null } },
+            { date: "2015-06-10", slope_bps_per_bar: 3.3, return_pct: { "1W": 1.235, "1M": -2.346, "6M": null } }] },
+        down: { turns: 1, horizons: [{ horizon: "1W", turns: 1, mean_return_pct: -0.7, median_return_pct: -0.35, went_up_pct: 61.2, p25_pct: -1.23, p75_pct: 3.46, every_bar_mean_pct: 0.812, edge_points: -1.51, t: 1.99 }],
+          record: [{ date: "2024-08-05", slope_bps_per_bar: -6.54, return_pct: { "1W": 1.235, "1M": -2.346, "6M": null } }] },
+        curvature_up: { turns: 0, horizons: [{ horizon: "1W", turns: 0, mean_return_pct: null, median_return_pct: null, went_up_pct: null, p25_pct: null, p75_pct: null, every_bar_mean_pct: 0.812, edge_points: null, t: null }], record: [] },
+      },
+      conditioners: {
+        up: { turns_before_holdout: 9, holdout_turns: 2, rows: [
+          { condition: "Long-MA slope agrees (with-trend entry)", with: { turns: 5, right_pct: 80, avg_pct: 2.12 }, without: { turns: 5, right_pct: 40, avg_pct: -0.5 }, uplift_avg_points: 2.62, uplift_right_points: 40, holdout_uplift_points: -1.23, held: false },
+          { condition: "Quiet regime (20d vol below trailing median)", with: { turns: 2, right_pct: 50, avg_pct: 1 }, without: { turns: 7, right_pct: 57.1, avg_pct: 0.2 }, uplift_avg_points: null, uplift_right_points: null, holdout_uplift_points: null, held: "too thin to say" }] },
+        down: { turns_before_holdout: 10, holdout_turns: 0, rows: [] },
+      },
+    });
+    // The record's limit is a side's own; none asked for, none sent.
+    const two = (await call({ signals: 2 })).data.rows[0];
+    assert.deepEqual([two.sides.up.record.map((x: { date: string }) => x.date), two.sides.up.record_shown, two.sides.down.record.length, two.sides.down.record_shown], [["2026-01-26", "2021-03-01"], 2, 1, undefined]);
+    const three = (await call({ signals: 3 })).data.rows[0];
+    assert.deepEqual([three.sides.up.record.length, three.sides.up.record_shown], [3, undefined], "every turn shown: nothing to say of a limit");
+    const none = (await call({ signals: 0 })).data.rows[0];
+    assert.deepEqual([none.sides.up.record, none.sides.up.horizons.length, Object.keys(none.conditioners)], [undefined, 3, ["up", "down"]]);
+    // Too few turns to rank: said, with no score.
+    site.tryData["research-ma-slope-evaluate"] = { asked: 1, rows: [{ ...row, insufficient: true, score: null, holdout: null, rankWindow: "full", side: "up" }] };
+    const thin = (await call({ settings: { length: 51 } })).data.rows[0];
+    assert.deepEqual([thin.too_few_turns, "score" in thin, thin.read_on, "holdout" in thin, thin.turn, thin.reads], [true, false, "every bar", false, "up", "buy"]);
+    // What was asked reaches the page's own state: the type, the length, the detection settings, the bars' own horizon.
+    await call({ frequency: "monthly", fresh: true, settings: { ma_type: "HMA", length: 9, horizon: "1y", min_events: 4, holdout_pct: 0, slope_lookback: 7, measure: "regress", normalization: "atr", threshold_mode: "tstat", t_crit: 2.5, confirm_bars: 2, min_bars_between: 3, curvature: false, trend_filter: "counter" } });
+    assert.deepEqual([last().fresh, last().spec.freq, last().spec.primaryH, last().spec.settings], [true, "monthly", 12, { ddTypes: ["HMA"], ddPeriods: [9],
+      det: { slopeLookback: 7, measure: "regress", normalization: "atr", thresholdMode: "tstat", thresholdK: 0.3, tCrit: 2.5, confirmBars: 2, minBarsBetween: 3, detectCurvature: false, trendFilter: "counter" }, minEvents: 4, holdoutPct: 0 }]);
+    await call({ frequency: "weekly", settings: { horizon: "3M" } });
+    assert.deepEqual([last().spec.freq, last().spec.primaryH], ["weekly", 13]);
+    const before = site.tryPosts.length;
+    for (const [args, why] of [
+      // The Screen's own question is refused, not ignored; an event study has no side, target, wait or date range.
+      [{ settings: { fresh_bars: 5 } }, /maslope's Evaluate doesn't read fresh_bars: an Evaluate reads every turn; how recent the newest one is, is the Screen's question/],
+      [{ side: "short" }, /maslope has no side: MA Slope's Evaluate is an event study: what followed each turn against what followed every bar/], [{ target_return_pct: 5, min_hold_bars: 2 }, /maslope has no target_return_pct, min_hold_bars: /],
+      [{ period: "5y" }, /maslope has no period: the page has no date range: it reads every bar the name has/],
+      [{ settings: { horizon: "1Y" } }, /horizon: no "1Y" on daily bars/], [{ settings: { horizon: "9M" } }, /maslope's settings: horizon: no "9M"/], [{ settings: { ma_type: "XMA" } }, /maslope's settings: ma_type/],
+      [{ settings: { holdout_pct: 25 } }, /holdout_pct: one of 0, 20, 30, 40/], [{ settings: { metric: "P/FFO LTM" } }, /no setting "metric"/], [{ frequency: "hourly" }, /hourly|frequency/],
+    ] as [Record<string, unknown>, RegExp][]) assert.match((await call(args)).error ?? "", why, JSON.stringify(args));
+    assert.equal(site.tryPosts.length, before, "refused before anything runs");
+  } finally { delete site.tryData["research-ma-slope-evaluate"]; }
+
+  // research_pages: MA Slope's Evaluate lists its Screen's settings less fresh_bars, and says it has no side, target or
+  // wait; the Fractal Trendline backtest's Evaluate is its Optimize with the sweep off.
+  const pageOf = async (page: string) => JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page } })) as { content: { text: string }[] }).content[0].text);
+  const ms = await pageOf("maslope"), tl = await pageOf("autotl");
+  assert.deepEqual([Object.keys(ms.evaluate.settings).includes("fresh_bars"), Object.keys(ms.screen.settings).filter((k) => !(k in ms.evaluate.settings)), ms.evaluate.run_with, ms.evaluate.every_run],
+    [false, ["fresh_bars"], "research_evaluate", { frequency: "daily", frequencies: ["daily", "weekly", "monthly"], period: null, period_note: "the page has no date range: it reads every bar the name has",
+      no_side_target_or_wait: "MA Slope's Evaluate is an event study: what followed each turn against what followed every bar, at every horizon and on both sides at once" }]);
+  assert.match(ms.evaluate.not_offered, /hourly bars, pairs, a metric in place of the price/);
+  assert.match(tl.optimize.sweeps, /With `sweep` off \(as it opens\) it is the page's backtest of the one `length`, which is its Evaluate/);
+  const all = JSON.parse(((await c.callTool({ name: "research_pages", arguments: {} })) as { content: { text: string }[] }).content[0].text);
+  const byPage = new Map((all.pages as Record<string, any>[]).map((p) => [p.page, p]));
+  assert.deepEqual([byPage.get("maslope").evaluate, byPage.get("autotl").evaluate], [{ run_with: ["research_evaluate"] }, { run_with: ["research_optimize"] }]);
+  // One wording for a configuration: research_optimize's MA Slope rows are the same function's.
+  const tools = fs.readFileSync("server/mcp/researchTools.ts", "utf8");
+  assert.ok(tools.includes("best: (r.configs as Row[]).map((c) => slopeConfigRow(c, o.horizons)),"));
 });
 
 test("save_research_screen: what each page's Alert me posts for a screen that has run, and nothing for one that hasn't", async () => {
@@ -7337,7 +7447,7 @@ test("research_pages: the hub's pages and verbs from the coverage list, and a pa
   assert.deepEqual(all.optimize_runs_on, runs);
   assert.deepEqual(Object.entries(coverage.research).filter(([, p]) => p.optimize?.is === "tool" && p.optimize.tools.includes("research_optimize")).map(([key]) => key).sort(), [...runs].sort());
   const byPage = new Map((all.pages as Record<string, any>[]).map((p) => [p.page, p]));
-  assert.deepEqual([byPage.get("roc").optimize, byPage.get("maslope").evaluate, byPage.get("trendtemplate").screen, byPage.get("macross").evaluate], [
+  assert.deepEqual([byPage.get("roc").optimize, byPage.get("fib").evaluate, byPage.get("trendtemplate").screen, byPage.get("macross").evaluate], [
     { run_with: ["research_optimize"] }, { run_with: null, note: "not built yet: the page itself runs it" }, { run_with: ["run_screen"] },
     { run_with: ["research_evaluate"] },
   ]);

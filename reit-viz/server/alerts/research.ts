@@ -469,6 +469,62 @@ const maSlope: ResearchRun = async (spec) => {
   return { rows, asked: (spec.list as any[]).length };
 };
 
+// ── MA Slope's Evaluate: the Deep Dive's panel for one configuration (lib/maSlopeEvaluate, which the page's panel
+// calls too). The configuration is evaluated as the deep dive evaluates it, on a grid of one type and one length.
+// spec: { list: metas, freq, metric, settings: the page's { ddTypes: [type], ddPeriods: [length], det, minEvents,
+// holdoutPct }, primaryH (bars) }. A side's study is over the whole history; the summary's edge is on the bars before
+// the holdout when one is kept (ConfigEval.rankWindow).
+const maSlopeEvaluate: ResearchRun = async (spec) => {
+  const [load, sw, lbl, ev] = await Promise.all([import("@/lib/maSlopeData"), import("@/lib/maSlopeSweep"), import("@/lib/maSlope"), import("@/lib/maSlopeEvaluate")]);
+  const primaryH = Number(spec.primaryH);
+  const num = (v: unknown) => six(v);
+  const split = (x: { n: number; hit: number; mean: number }) => ({ n: x.n, hit: num(x.hit), mean: num(x.mean) });
+  const rows = await boundedMap(spec.list as any[], async (meta) => {
+    const got = await load.loadSlopeSeriesFor(meta.ticker, spec.freq, undefined, spec.metric);
+    if (!got.ok) return { ticker: meta.ticker, none: true, why: got.reason };
+    const data = got.data;
+    const e = (await sw.runDeepDiveSweep({ data, ...sw.deepDiveGrid(spec.settings, primaryH) }))[0];
+    if (!e) return { ticker: meta.ticker, none: true };
+    return {
+      ticker: meta.ticker, bars: data.closes.length, from: data.dailyDates[0] ?? null, to: data.dailyDates.at(-1) ?? null,
+      horizon: load.horizonLabel(spec.freq, primaryH), ...(data.signalMetric ? { metric: data.signalMetric } : {}),
+      label: lbl.configLabel(e.params), maType: e.maType, period: e.period, side: e.side,
+      edge: num(e.edge), tStat: num(e.tStat), score: num(e.score), insufficient: e.insufficient,
+      rankN: e.rankN, rankPUp: num(e.rankPUp), rankMean: num(e.rankMean), rankWindow: e.rankWindow,
+      nUp: e.nUp, nDown: e.nDown, eventsPerYear: num(e.eventsPerYear),
+      holdout: e.holdout ? { splitDate: e.holdout.splitDate, trainN: e.holdout.trainN, hoN: e.holdout.hoN, hoEdge: num(e.holdout.hoEdge), hoT: num(e.holdout.hoT), confirmed: e.holdout.confirmed } : null,
+      last: e.lastEvent ? { direction: e.lastEvent.direction, date: e.lastEvent.dailyDate, barsSince: e.barsSinceLast } : null,
+      // Each side the panel shows: its horizon table and its event log (newest first).
+      studies: ev.SLOPE_SIDES.flatMap((side) => {
+        const study = ev.slopeStudyOf(e, side);
+        if (!study) return [];
+        return [{
+          side, events: study.events.length,
+          horizons: ev.slopeHorizonRows(study).map(({ stats: st, base, edge, t }) => ({
+            horizon: load.horizonLabel(spec.freq, st.horizon), count: st.count, mean: num(st.mean), median: num(st.median), pUp: num(st.pUp),
+            p25: num(st.p25), p75: num(st.p75), base: num(base?.mean), edge: num(edge), t: num(t),
+          })),
+          // The tool shows at most 500 turns a side (its `signals`), so no more are sent; `events` counts them all.
+          log: ev.slopeEventLog(study).slice(0, 500).map((x) => ({
+            date: x.date, slope: num(x.triggerValue),
+            fwd: Object.fromEntries(Object.entries(x.fwd).map(([h, v]) => [load.horizonLabel(spec.freq, Number(h)), num(v)])),
+          })),
+        }];
+      }),
+      // What else was true when a turn worked: the slope's two sides.
+      conditioners: (["up", "down"] as const).flatMap((side) => {
+        const c = ev.slopeConditioners(data, e, side, primaryH, spec.settings.holdoutPct);
+        if (!c) return [];
+        return [{
+          side: c.side, nTrain: c.nTrain, nHoldout: c.nHoldout,
+          rows: c.rows.map((r) => ({ id: r.id, label: r.label, on: split(r.train.on), off: split(r.train.off), upliftMean: num(r.upliftMean), upliftHit: num(r.upliftHit), oosUplift: num(r.oosUplift), confirmed: r.confirmed })),
+        }];
+      }),
+    };
+  }, { concurrency: SWEEP_LANES });
+  return { rows, asked: (spec.list as any[]).length };
+};
+
 // ── Range optimizer (/range-optimizer), its Single mode a name: lib/rangeEngine rangeSingleRun (the name's bars, its
 // indicator features and the search's payload, as the page builds them) + lib/rangeSearch runRangeSearch. spec:
 // { list: metas, settings: RangeSingleSettings without the input series and the indicators, top }.
@@ -844,6 +900,7 @@ export const RESEARCH: Record<string, ResearchRun> = {
   "research-momentum": momentum,
   "research-combo": combo,
   "research-ma-slope": maSlope,
+  "research-ma-slope-evaluate": maSlopeEvaluate,
   "research-range": range,
   "research-pair-opt": pairOpt,
   "research-auto-trendline": autoTrendlineBt,

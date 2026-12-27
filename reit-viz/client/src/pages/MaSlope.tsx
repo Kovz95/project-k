@@ -56,10 +56,10 @@ import MetricChangeControl from "@/components/MetricChangeControl";
 import { Hinted } from "@/components/Hinted";
 import { isPriceMetric, normalizeMetricParam } from "@shared/metricChange";
 import "@/lib/hints/maSlope"; // registers the ma-slope-metric hint
-import { analyzeConditioners } from "@/lib/maSlopeConditioners";
+import { slopeConditioners, slopeEventLog, slopeHorizonRows, slopeStudyOf } from "@/lib/maSlopeEvaluate";
 import { pctFmt, buildHistogram, type StudyResult } from "@/lib/eventStudy";
 import {
-  runDeepDiveSweep, deepDiveGrid, runUniverseScan, runMethodologyShootout, tStatOf, statsAt,
+  runDeepDiveSweep, deepDiveGrid, runUniverseScan, runMethodologyShootout, statsAt,
   SHOOTOUT_COMBOS, type ConfigEval, type ScanRow, type ScanMode, type ShootoutResult,
 } from "@/lib/maSlopeSweep";
 
@@ -438,9 +438,7 @@ function HorizonTable({ study, freq }: { study: StudyResult; freq: SlopeFreq }) 
         </tr>
       </thead>
       <tbody>
-        {study.stats.map((s) => {
-          const base = study.baseline.find((b) => b.horizon === s.horizon);
-          const edge = s.count > 0 && base && Number.isFinite(base.mean) ? s.mean - base.mean : NaN;
+        {slopeHorizonRows(study).map(({ stats: s, base, edge, t }) => {
           return (
             <tr key={s.horizon} className="border-b border-border/40">
               <td className="pr-3 py-0.5">{horizonLabel(freq, s.horizon)}</td>
@@ -453,7 +451,7 @@ function HorizonTable({ study, freq }: { study: StudyResult; freq: SlopeFreq }) 
               <td className={`text-right pr-3 font-semibold ${edgeClass(edge)}`}>
                 {Number.isFinite(edge) ? `${edge > 0 ? "+" : ""}${edge.toFixed(2)}pp` : "—"}
               </td>
-              <td className="text-right pr-3">{fmtT(tStatOf(s))}</td>
+              <td className="text-right pr-3">{fmtT(t)}</td>
             </tr>
           );
         })}
@@ -963,12 +961,7 @@ export default function MaSlope() {
 
   const selectedStudy: StudyResult | null = useMemo(() => {
     if (!deepSelected) return null;
-    switch (ddSide) {
-      case "up": return deepSelected.upStudy;
-      case "down": return deepSelected.downStudy;
-      case "curvUp": return deepSelected.curvUpStudy;
-      case "curvDown": return deepSelected.curvDownStudy;
-    }
+    return slopeStudyOf(deepSelected, ddSide);
   }, [deepSelected, ddSide]);
 
   const histBins = useMemo(
@@ -1040,18 +1033,13 @@ export default function MaSlope() {
   }, [combo.hydrate, restoreGroup, scope.setBasketId, setDdTicker, cfScan.setAll, cfConfigs.setAll, cfEvents.setAll, sort.setSort, universePin.hydrate]);
   useWorkspaceTab("ma-slope", serializeWorkspace, restoreWorkspace);
 
-  const eventRowsAll = useMemo(() => (selectedStudy ? [...selectedStudy.events].reverse() : []), [selectedStudy]);
+  const eventRowsAll = useMemo(() => (selectedStudy ? slopeEventLog(selectedStudy) : []), [selectedStudy]);
   const eventRowsShown = useMemo(() => cfEvents.apply(eventRowsAll), [cfEvents.apply, eventRowsAll]);
 
-  const conditioners = useMemo(() => {
-    if (!deepSelected || !deepDataRef.current) return null;
-    if (ddSide !== "up" && ddSide !== "down") return null;
-    try {
-      return analyzeConditioners(deepDataRef.current, deepSelected.params, ddSide, primaryH, settings.holdoutPct / 100);
-    } catch {
-      return null;
-    }
-  }, [deepSelected, ddSide, primaryH, settings.holdoutPct]);
+  const conditioners = useMemo(
+    () => slopeConditioners(deepDataRef.current, deepSelected, ddSide, primaryH, settings.holdoutPct),
+    [deepSelected, ddSide, primaryH, settings.holdoutPct],
+  );
 
   const horizonOptions = SLOPE_HORIZONS[freq];
 
