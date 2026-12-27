@@ -168,10 +168,10 @@ entry in `EVALUATE` once its handler has moved to a module. Done: RSI Regime, Sl
 ROC, HARSI, Z-Score, Momentum, Combo, MA Cross, Dual MA (a trade backtest: its statistics and trades), MA Slope (an
 event study: the Deep Dive's panel for one configuration, each side's table and turns, and the conditioners) and the
 Fractal Trendline backtest (its one Run with the sweep off, which `research_optimize` already runs), and Universal
-Hit-Rate (its Run's table of qualified setups, whole). Left, each its own shape:
-- Reversion Scanner: a name's Signal Analyzer (every bucket of each of the four readings, with what followed it);
-- Fibonacci: a name's ladder (each level's touches, bounces and holds);
-- Levels & Trendlines: a name's levels and lines with their scores;
+Hit-Rate (its Run's table of qualified setups, whole), the Reversion Scanner (a name's Signal Analyzer: every bucket
+of each of the four readings, with what followed it) and Fibonacci (a name's ladder: each level's touches, bounces
+and holds). Levels & Trendlines has no Evaluate of its own: its break score comes with `research_screen`'s rows.
+Left, each its own shape:
 - Gap Analysis: the gap study itself (every gap and how often and how fast it filled, by size, by name, by what
   came before), which is a page of its own beside the Open gaps screen;
 - Valuation Screener: the Attribution tab's "Study this setup" (an event study of a valuation state across names).
@@ -645,7 +645,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 243: 178 covered, 19 partly, 32 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 243: 181 covered, 19 partly, 29 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 34 covered, 0 partly, 6 to build, 9 off, 0 need none |
 | Server routes | 272: 178 covered, 0 partly, 33 to build, 41 off, 20 need none |
 | Alert section actions | 133: 70 covered, 0 partly, 14 to build, 47 off, 2 need none |
@@ -887,7 +887,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`roc-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
-| **Reversion Scanner** `/scanner` | Evaluate | ☐ B3 |
+| **Reversion Scanner** `/scanner` | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`signal-scanner`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 |  | Save a scanner preset | ☐ A2 |
@@ -909,14 +909,14 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Pair Optimizer** `/pair-optimizer` | Optimize | ✅ `research_optimize` |
 | **Pattern Screener** `/pattern-screener` | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`pattern-screener`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
-| **Levels and Trendlines** `/levels` | Evaluate | ☐ B3 |
+| **Levels and Trendlines** `/levels` | Evaluate | ✅ `research_screen` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`levels-breakouts`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 | **Fractal Trendline backtest** `/auto-trendline-backtest` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ✅ `research_optimize` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`auto-trendline`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
-| **Fibonacci** `/fib-analysis` | Evaluate | ☐ B3 |
+| **Fibonacci** `/fib-analysis` | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`fib-levels`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 | **Gap Analysis** `/gap-analysis` `/gap-fill` | Evaluate | ☐ B3 |
