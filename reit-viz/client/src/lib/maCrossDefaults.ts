@@ -37,6 +37,22 @@ export const MA_CROSS_DEFAULTS = {
   frequency: "daily" as Frequency,
 };
 
+/** The optimizer's signals, in the order of the page's Signal buttons. */
+export const MA_SIGNAL_TYPES = ["crossover", "price_cross", "triple_price", "ma_stack", "combo", "slope_curvature", "indicator_cross"] as const;
+/** What a slope or an indicator signal reads of its average (the page's Family buttons). */
+export const MA_SIGNAL_FAMILIES = ["price_cross", "slope", "curvature", "all"] as const;
+/** What an indicator signal runs its average on (the page's Source menu). */
+export const MA_INDICATOR_SOURCES = ["roc", "rsi", "momentum", "price"] as const;
+/** A configuration's sides (lib/maSweep's categories): the long ones and the short ones. A short side's target is a fall. */
+export const MA_BULL_CATEGORIES = ["golden_cross", "price_above", "combo_bull", "slope_up", "accel_up", "px3_bull", "stack_bull"];
+export const MA_BEAR_CATEGORIES = ["death_cross", "price_below", "combo_bear", "slope_down", "accel_down", "px3_bear", "stack_bear"];
+/** The limits of the page's inputs: a combo leg's lengths, the slope's look-back, an indicator's period, and each
+ *  average's own parameters. */
+export const MA_CROSS_LIMITS = {
+  legPeriod: [2, 400], slopeLookback: [1, 100], indicatorPeriod: [1, 200],
+  framaFC: [1, 200], framaSC: [2, 500], t3Vf: [0, 1], almaOffset: [0, 1], almaSigma: [0.5, 50],
+} as const;
+
 /** The bars a frequency reads its prices on (the page's `timeframeMode`). */
 export const maCrossTimeframe = (frequency: string): "daily" | "weekly" | "monthly" =>
   frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
