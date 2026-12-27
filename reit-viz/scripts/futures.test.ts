@@ -60,6 +60,9 @@ test("chart marks: the first drawn bar of the roll's session, on daily, weekly a
   assert.deepEqual(rollMarks("NGUSD", hours), [{ time: hours[2], index: 2, day: "2026-10-28" }]);
   assert.deepEqual(rollMarks("AAPL/NGUSD", daily).map((m) => m.day), ["2026-10-28"]);
   assert.deepEqual(rollMarks("AAPL", daily), []);
+  // No roll day shows in FMP's bars for coffee, and before 2023 FMP rolled on other days: no mark rather than a wrong one.
+  assert.deepEqual(rollMarks("KCUSX", ["2026-01-05", "2026-06-30", "2026-12-24"]), []);
+  assert.deepEqual(rollMarks("ESUSD", ["2021-03-15", "2021-06-15", "2022-12-13"]), []);
   assert.deepEqual(rollMarks("NGUSD", []), []);
   assert.deepEqual(rollMarks("NGUSD", ["2026-01-05", "2026-10-28", "2026-12-28"]).map((m) => m.day), ["2026-10-28", "2026-12-24"], "December's, seen early; a roll with no bar near it is left out");
 });
