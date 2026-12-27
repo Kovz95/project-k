@@ -30,7 +30,7 @@ import { FORWARD_HORIZONS } from "@/lib/forwardReturns";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
 import { ATL_KIND_SETTING, SCREENS, researchScreenTool, screenEveryRun } from "./researchScreen";
-import { EVALUATE, evaluateEveryRun, evaluateSettings, researchEvaluateTool } from "./researchEvaluate";
+import { EVALUATE, evaluateEveryRun, evaluateSettings, researchEvaluateTool, slopeConfigRow } from "./researchEvaluate";
 
 type Row = Record<string, any>;
 type Meta = { ticker: string; name: string } & Record<string, unknown>;
@@ -541,21 +541,7 @@ export const OPTIMIZE: OptimizePage[] = [
     }),
     row: (r, _side, o) => ({
       horizon: r.horizon, configurations_ranked: r.ranked, ...(r.metric ? { turns_read_on: r.metric } : {}),
-      best: (r.configs as Row[]).map((c) => ({
-        configuration: c.label,
-        // The side the edge is on: after an up-turn the name beat its usual bar (a buy), after a down-turn it lagged it (a sell).
-        turn: c.side, reads: c.side === "up" ? "buy" : "sell",
-        ...(c.insufficient ? { too_few_turns: true } : { score: three(c.score) }),
-        turns: c.rankN, edge_points: three(c.edge), t: three(c.tStat),
-        mean_return_pct: three(c.rankMean), went_up_pct: pct(c.rankPUp, 3),
-        // Which bars those numbers are from: the earlier part when a holdout is kept, else every bar.
-        read_on: c.rankWindow === "train" ? "the bars before the holdout" : "every bar",
-        ...(c.holdout ? { holdout: { from: c.holdout.splitDate, turns: c.holdout.hoN, edge_points: three(c.holdout.hoEdge), t: three(c.holdout.hoT), held: c.holdout.confirmed ?? "too few turns to say" } } : {}),
-        up_turns: c.nUp, down_turns: c.nDown, turns_a_year: three(c.eventsPerYear),
-        ...(c.last ? { last_turn: { direction: c.last.direction, date: c.last.date, bars_ago: c.last.barsSince } } : {}),
-        // Every horizon, over the whole history, for the side read.
-        ...(o.horizons ? { horizons: Object.fromEntries((c.horizons as Row[]).map((h) => [h.horizon, { turns: h.count, mean_return_pct: three(h.mean), median_return_pct: three(h.median), went_up_pct: pct(h.pUp, 3), every_bar_mean_pct: three(h.base) }])) } : {}),
-      })),
+      best: (r.configs as Row[]).map((c) => slopeConfigRow(c, o.horizons)),
     }),
   },
   {
@@ -663,7 +649,7 @@ export const OPTIMIZE: OptimizePage[] = [
   },
   {
     key: "autotl", kind: "research-auto-trendline",
-    sweeps: "Fractal trendlines drawn from a name's swing highs and lows (`length` bars each side of a swing), and the four ways the close crosses them: up through the upper line (`breakout`), up through the lower (`bounce`), down through the upper (`rejection`), down through the lower (`breakdown`). The first two are read as longs, the other two as shorts. Each row is one length and one kind: how many crosses there were, and at each horizon the share after which the price was the trade's side of its entry, with the average and median return signed to the trade. `sweep: true` reads each of `lengths` in place of the one `length`. Horizons are daily trading days after the cross bar's close on every frequency. A name's rows come in the page's opening order: the share that went the trade's way at `horizon`, highest first.",
+    sweeps: "Fractal trendlines drawn from a name's swing highs and lows (`length` bars each side of a swing), and the four ways the close crosses them: up through the upper line (`breakout`), up through the lower (`bounce`), down through the upper (`rejection`), down through the lower (`breakdown`). The first two are read as longs, the other two as shorts. Each row is one length and one kind: how many crosses there were, and at each horizon the share after which the price was the trade's side of its entry, with the average and median return signed to the trade. With `sweep` off (as it opens) it is the page's backtest of the one `length`, which is its Evaluate; `sweep: true` reads each of `lengths` in place of it. Horizons are daily trading days after the cross bar's close on every frequency. A name's rows come in the page's opening order: the share that went the trade's way at `horizon`, highest first.",
     defaults: { frequency: ATL_DEFAULTS.timeframe },
     noPeriod: "the page has no date range: it reads every bar a name has",
     noTarget: "a cross is judged by whether the price then went the trade's way, not against a target return",

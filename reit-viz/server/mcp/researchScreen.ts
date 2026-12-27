@@ -206,7 +206,7 @@ const maCrossCfgLabel = (s: Row) => (s.signal === "price_cross" ? maPriceCrossLa
 const maScopeOf = (s: Row): string => (s.signal === "crossover" && (s.slow_type ?? s.ma_type) !== s.ma_type ? "all" : s.ma_type);
 
 /** MA Slope: the Scan's settings as the page holds them, on one fixed configuration, and a horizon's bars. */
-const slopeScanSettings = (s: Row) => ({
+export const slopeScanSettings = (s: Row) => ({
   scanKind: "fixed" as const, fixedType: s.ma_type as string, fixedPeriod: s.length as number,
   autoTypes: [...MA_SLOPE_SCAN_DEFAULTS.autoTypes], autoPeriods: [...MA_SLOPE_SCAN_DEFAULTS.autoPeriods],
   det: {
@@ -215,7 +215,7 @@ const slopeScanSettings = (s: Row) => ({
   },
   freshBars: s.fresh_bars as number, minEvents: s.min_events as number, holdoutPct: s.holdout_pct as number,
 });
-const slopeHorizonBars = (frequency: string, horizon: string): number => {
+export const slopeHorizonBars = (frequency: string, horizon: string): number => {
   const hs = SLOPE_HORIZONS[frequency as "daily" | "weekly" | "monthly"];
   const at = hs.find((h) => h.label === String(horizon).toUpperCase());
   if (!at) throw new Error(`maslope's settings: horizon: no "${horizon}" on ${frequency} bars (${hs.map((h) => h.label).join(", ")})`);

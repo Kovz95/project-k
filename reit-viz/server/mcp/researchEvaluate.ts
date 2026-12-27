@@ -9,6 +9,7 @@
 import { z } from "zod";
 import { MA_CROSS_DEFAULTS, MA_CROSS_EVAL_DEFAULTS, MA_CROSS_PRESETS } from "@/lib/maCrossDefaults";
 import { DUAL_MA_FREQUENCY } from "@/lib/dualMaDefaults";
+import { MA_SLOPE_DEFAULTS } from "@/lib/maSlopeDefaults";
 import { RSI_EVAL_DEFAULTS, RSI_REGIME_DEFAULTS } from "@/lib/rsiRegimeDefaults";
 import { SLOW_STOCH_DEFAULTS, SLOW_STOCH_EVAL_DEFAULTS, slowStochFreqKey } from "@/lib/slowStochDefaults";
 import { TVA_DEFAULTS, TVA_EVAL_DEFAULTS, tvaResample } from "@/lib/tvaDefaults";
@@ -19,7 +20,7 @@ import { ZSCORE_DEFAULTS, Z_EVAL_DEFAULTS, Z_SCREEN_DEFAULTS, zFreqKey } from "@
 import { MOMENTUM_DEFAULTS, MOM_SCREEN_DEFAULTS, momFreqKey } from "@/lib/momentumDefaults";
 import { COMBO_DEFAULTS, COMBO_SCREEN_DEFAULTS } from "@/lib/comboDefaults";
 import { tryKit, type Kit } from "./siteTools";
-import { SCREENS, type ScreenPage } from "./researchScreen";
+import { SCREENS, slopeHorizonBars, slopeScanSettings, type ScreenPage } from "./researchScreen";
 
 type Row = Record<string, any>;
 type Ctx = NonNullable<Parameters<Kit["tickersOf"]>[2]>;
@@ -45,6 +46,10 @@ export interface EvaluatePage {
   /** The page's Evaluate is a backtest, trade by trade: it has no side, target or wait of its own, and the answer is
    *  its statistics and its trades. Why, for the refusal. */
   trades?: string;
+  /** The page's Evaluate is an event study: what followed each of the configuration's events against what followed
+   *  every bar, at each horizon and on each side at once. No side, target, wait or date range; the answer is the
+   *  study. Why, for the refusal. Its `settings` answer the run's whole spec but the names. */
+  study?: string;
   notOffered: string;
 }
 
@@ -168,6 +173,23 @@ export const EVALUATE: EvaluatePage[] = [
     trades: "Dual MA's Evaluate is a backtest of the configuration's own entries and exits: longs, and shorts where allow_short is on",
     notOffered: "pairs, a combined basket, a metric as the input series, the projected frequencies (W/D, M/D) and the equity curve: the page itself has those",
   },
+  {
+    key: "maslope", kind: "research-ma-slope-evaluate",
+    what: "MA Slope's Evaluate, the Deep Dive's panel for one configuration (one average type and length, with the page's detection settings): the turns in the average's slope on each name. First the configuration as the deep dive ranks it: the side its edge is on, the edge at `horizon` (the mean return after its turns against the mean over every bar), its t, and the holdout's verdict when one is kept. Then each side (turns up, turns down, and the curvature's when `curvature` is on) with its table at every horizon and its turns, newest first, each with the slope at the turn and the return to each horizon. Then the conditioners: what else was true at a turn (the trend, RSI, volatility, how stretched the price was), and whether the turns with it did better.",
+    defaults: { frequency: MA_SLOPE_DEFAULTS.freq, datePreset: "", side: "long", targetPct: 0, minHold: 0 },
+    // pages/MaSlope.tsx runDeepDive on a grid of the one configuration (lib/maSlopeSweep deepDiveGrid), then the
+    // panel's own pieces (lib/maSlopeEvaluate). On the price, as the Screen's configuration is.
+    settings: (c, s) => {
+      const scan = slopeScanSettings(s);
+      return {
+        freq: c.frequency, metric: "close", primaryH: slopeHorizonBars(c.frequency, s.horizon),
+        settings: { ddTypes: [scan.fixedType.toUpperCase()], ddPeriods: [scan.fixedPeriod], det: scan.det, minEvents: scan.minEvents, holdoutPct: scan.holdoutPct },
+      };
+    },
+    screenOnly: { fresh_bars: "an Evaluate reads every turn; how recent the newest one is, is the Screen's question" },
+    study: "MA Slope's Evaluate is an event study: what followed each turn against what followed every bar, at every horizon and on both sides at once",
+    notOffered: "hourly bars, pairs, a metric in place of the price, the average-path and distribution charts and the as-of replay: the page itself has those",
+  },
 ];
 export const EVALUATE_KEYS = EVALUATE.map((p) => p.key) as [string, ...string[]];
 
@@ -180,8 +202,8 @@ const ownHold = (p: EvaluatePage): boolean => "min_hold_bars" in (screenOf(p.key
 const ownSide = (p: EvaluatePage): boolean => "signal_side" in (screenOf(p.key).settings as z.ZodObject<z.ZodRawShape>).shape;
 
 /** What a page's entry says of itself, for research_pages. */
-export const evaluateEveryRun = (p: EvaluatePage) => (p.trades ? {
-  frequency: p.defaults.frequency, frequencies: offeredOf(p), period: null, period_note: screenOf(p.key).noPeriod ?? null, no_side_target_or_wait: p.trades,
+export const evaluateEveryRun = (p: EvaluatePage) => (p.trades ?? p.study ? {
+  frequency: p.defaults.frequency, frequencies: offeredOf(p), period: null, period_note: screenOf(p.key).noPeriod ?? null, no_side_target_or_wait: p.trades ?? p.study,
 } : {
   frequency: p.defaults.frequency, frequencies: offeredOf(p), period: p.defaults.datePreset, periods: PERIODS,
   side: p.defaults.side, ...(ownSide(p) ? { side_is: "the configuration's signal_side: either word sets it" } : {}), target_return_pct: p.defaults.targetPct, min_hold_bars: p.defaults.minHold,
@@ -195,6 +217,30 @@ export const evaluateSettings = (p: EvaluatePage) => {
 const sig = (v: unknown, n: number) => (typeof v === "number" && Number.isFinite(v) ? +v.toPrecision(n) : null);
 const pct = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? sig(v * 100, 4) : null);
 
+/** MA Slope's sides by the names the answer gives them. */
+const STUDY_SIDES = { up: "up", down: "down", curvUp: "curvature_up", curvDown: "curvature_down" } as const;
+
+/** One MA Slope configuration as the deep dive ranks it (research_optimize's rows and research_evaluate's summary
+ *  are this, so the two speak of a configuration in the same words). `c` is the research run's row for it. */
+export function slopeConfigRow(c: Row, horizons: boolean): Row {
+  const three = (v: unknown) => sig(v, 3), pct3 = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? sig(v * 100, 3) : null);
+  return {
+    configuration: c.label,
+    // The side the edge is on: after an up-turn the name beat its usual bar (a buy), after a down-turn it lagged it (a sell).
+    turn: c.side, reads: c.side === "up" ? "buy" : "sell",
+    ...(c.insufficient ? { too_few_turns: true } : { score: three(c.score) }),
+    turns: c.rankN, edge_points: three(c.edge), t: three(c.tStat),
+    mean_return_pct: three(c.rankMean), went_up_pct: pct3(c.rankPUp),
+    // Which bars those numbers are from: the earlier part when a holdout is kept, else every bar.
+    read_on: c.rankWindow === "train" ? "the bars before the holdout" : "every bar",
+    ...(c.holdout ? { holdout: { from: c.holdout.splitDate, turns: c.holdout.hoN, edge_points: three(c.holdout.hoEdge), t: three(c.holdout.hoT), held: c.holdout.confirmed ?? "too few turns to say" } } : {}),
+    up_turns: c.nUp, down_turns: c.nDown, turns_a_year: three(c.eventsPerYear),
+    ...(c.last ? { last_turn: { direction: c.last.direction, date: c.last.date, bars_ago: c.last.barsSince } } : {}),
+    // Every horizon, over the whole history, for the side read.
+    ...(horizons ? { horizons: Object.fromEntries((c.horizons as Row[]).map((h) => [h.horizon, { turns: h.count, mean_return_pct: three(h.mean), median_return_pct: three(h.median), went_up_pct: pct3(h.pUp), every_bar_mean_pct: three(h.base) }])) } : {}),
+  };
+}
+
 export function researchEvaluateTool(k: Kit): void {
   const { tool, READ_ONLY } = k;
   const { tryRun } = tryKit(k);
@@ -203,8 +249,8 @@ export function researchEvaluateTool(k: Kit): void {
   tool("research_evaluate", {
     title: "Research: evaluate",
     description: [
-      "One configuration of a Research page on the names given, signal by signal: the page's own Evaluate. For each name: how many times the signal fired, and at each horizon (1W to 1Y) the share that reached the target, the share that ended the right way, the average and median return, its t-statistic and the average worst move against; then the signals, newest first, with date, entry and each horizon's return. dualma is a backtest: its statistics and trades, with no side, target or wait.",
-      "`page` and `settings` name the configuration, the same one research_screen takes (research_pages lists them; anything left out is the page's default). `side` is the way each signal is traded (the page's own unless given; the same thing as a configuration's `signal_side`), `target_return_pct` the move that counts as a hit, `min_hold_bars` the bars a new signal waits after the last.",
+      "One configuration of a Research page on the names given, signal by signal: the page's own Evaluate. For each name: how often the signal fired; at each horizon (1W to 1Y) the share that reached the target, the share that ended the right way, the average and median return, its t and the average worst move against; then the signals, newest first, each with its returns. No side, target or wait on dualma (a backtest: statistics and trades) or maslope (an event study: each side's table and turns).",
+      "`page` and `settings` name the configuration, the same one research_screen takes (research_pages lists them; the rest is the page's default). `side` is the way each signal is traded (the page's own unless given; a configuration's `signal_side` is the same thing), `target_return_pct` the move that counts as a hit, `min_hold_bars` the bars a new signal waits after the last.",
       "Returns are the price's own move in percent, so a short wins on a negative one. research_optimize says which configuration was best; this is one's whole record, and one picked for its record flatters itself.",
       "Up to 20 names a call (`tickers`, or a saved `list`). If it answers `running`, call again with the same arguments.",
     ].join(" "),
@@ -227,9 +273,10 @@ export function researchEvaluateTool(k: Kit): void {
     const sc = screenOf(p.key);
     // A setting that is the Screen's alone, and what a backtest has none of: said before anything runs.
     for (const [key, why] of Object.entries(p.screenOnly ?? {})) if (a.settings?.[key] != null) throw new Error(`${a.page}'s Evaluate doesn't read ${key}: ${why}`);
-    if (p.trades) {
+    const own = p.trades ?? p.study;
+    if (own) {
       const given = [["side", a.side], ["target_return_pct", a.target_return_pct], ["min_hold_bars", a.min_hold_bars]].filter(([, v]) => v != null).map(([k]) => k);
-      if (given.length) throw new Error(`${a.page} has no ${given.join(", ")}: ${p.trades}`);
+      if (given.length) throw new Error(`${a.page} has no ${given.join(", ")}: ${own}`);
       if (a.period && sc.noPeriod) throw new Error(`${a.page} has no period: ${sc.noPeriod}`);
     }
     // The page's one Min Hold: where its Screen takes it as a setting, either word sets it.
@@ -253,13 +300,44 @@ export function researchEvaluateTool(k: Kit): void {
     const names = k.tickersOf(a.list ? (await k.basket(k.api, a.list)).tickers : a.tickers!, 20, ctx);
     const book = new Map((await k.workbook(k.api)).map((n) => [k.upper(n.ticker), n]));
     const metas = names.map((t) => ({ ticker: t, name: book.get(t)?.name ?? t }));
-    const t = await tryRun(p.kind, p.trades ? { list: metas, settings: p.settings(c, s) } : { list: metas, datePreset: c.period, settings: p.settings(c, s) }, a.fresh, ctx);
-    const asked = p.trades ? { page: p.key, names: names.length, frequency: c.frequency, ...sc.asked(s) }
-      : { page: p.key, names: names.length, frequency: c.frequency, period: c.period, side: c.side, target_return_pct: c.targetPct, min_hold_bars: c.minHold, ...Object.fromEntries(Object.entries(sc.asked(s)).filter(([key]) => !(key in (p.screenOnly ?? {})))) };
+    const t = await tryRun(p.kind, p.study ? { list: metas, ...p.settings(c, s) } : p.trades ? { list: metas, settings: p.settings(c, s) } : { list: metas, datePreset: c.period, settings: p.settings(c, s) }, a.fresh, ctx);
+    const config = Object.fromEntries(Object.entries(sc.asked(s)).filter(([key]) => !(key in (p.screenOnly ?? {}))));
+    const asked = own ? { page: p.key, names: names.length, frequency: c.frequency, ...config }
+      : { page: p.key, names: names.length, frequency: c.frequency, period: c.period, side: c.side, target_return_pct: c.targetPct, min_hold_bars: c.minHold, ...config };
     const configuration = sc.label(s, { frequency: c.frequency, period: c.period, firingFilter: "recent", firingBars: 0 }, names.length);
     if (t.status === "running") return { asked, configuration, running: true, seconds_so_far: Math.round(t.ms / 1000), note: "still running, and it carries on: call research_evaluate again with the same arguments to read it (or start_job, which waits)" };
     const rows = ((t.data as { rows?: Row[] })?.rows ?? []);
     const done = rows.filter((r) => !r.none);
+    // An event study: the configuration's summary as the deep dive ranks it, then each side's horizon table and its
+    // events newest first, and what else was true when a turn worked.
+    if (p.study) return {
+      asked, configuration, data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.note ? { note: t.note } : {}),
+      rows: done.map((r) => {
+        const { configuration: _label, ...summary } = slopeConfigRow(r, false);
+        const split = (x: Row) => ({ turns: x.n, right_pct: sig(x.hit == null ? null : x.hit * 100, 3), avg_pct: sig(x.mean, 3) });
+        return {
+          ticker: r.ticker, bars: r.bars, from: r.from, to: r.to, ...(r.metric ? { turns_read_on: r.metric } : {}), horizon: r.horizon, ...summary,
+          sides: Object.fromEntries((r.studies as Row[]).map((st) => [STUDY_SIDES[st.side as keyof typeof STUDY_SIDES], {
+            turns: st.events,
+            // A horizon over the turns old enough to have reached it, against every bar's return over the same horizon.
+            horizons: (st.horizons as Row[]).map((h) => ({ horizon: h.horizon, turns: h.count, mean_return_pct: sig(h.mean, 3), median_return_pct: sig(h.median, 3), went_up_pct: sig(h.pUp == null ? null : h.pUp * 100, 3),
+              p25_pct: sig(h.p25, 3), p75_pct: sig(h.p75, 3), every_bar_mean_pct: sig(h.base, 3), edge_points: sig(h.edge, 3), t: sig(h.t, 3) })),
+            ...(a.signals > 0 ? {
+              record: (st.log as Row[]).slice(0, a.signals).map((x) => ({ date: x.date, slope_bps_per_bar: sig(x.slope, 3), return_pct: Object.fromEntries(Object.entries(x.fwd as Row).map(([h, v]) => [h, sig(v, 4)])) })),
+              ...((st.log as Row[]).length > a.signals ? { record_shown: a.signals } : {}),
+            } : {}),
+          }])),
+          conditioners: Object.fromEntries((r.conditioners as Row[]).map((cd) => [cd.side, {
+            turns_before_holdout: cd.nTrain, holdout_turns: cd.nHoldout,
+            rows: (cd.rows as Row[]).map((x) => ({ condition: x.label, with: split(x.on), without: split(x.off), uplift_avg_points: sig(x.upliftMean, 3), uplift_right_points: sig(x.upliftHit, 3),
+              holdout_uplift_points: sig(x.oosUplift, 3), held: x.confirmed ?? "too thin to say" })),
+          }])),
+        };
+      }),
+      ...(rows.some((r) => r.none && !r.why) ? { too_little_history: rows.filter((r) => r.none && !r.why).map((r) => r.ticker) } : {}),
+      ...(rows.some((r) => r.why) ? { not_evaluated: rows.filter((r) => r.why).map((r) => ({ ticker: r.ticker, why: r.why })) } : {}),
+      caution: "One configuration's past on each name: a handful of turns proves little, and a configuration picked for its record flatters itself. A side's table is over every bar; the summary's edge is on the bars before the holdout when one is kept. A conditioner is a split of few turns into fewer: trust one the holdout kept over one it didn't.",
+    };
     // A backtest: its statistics in percent, and its trades newest first.
     if (p.trades) return {
       asked, configuration, data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.note ? { note: t.note } : {}),
