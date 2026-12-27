@@ -3213,3 +3213,153 @@ test("research_screen, Universal Hit-Rate: the library is the page's own sweep o
   assert.throws(() => p.library!.join({ rows: [] }), /no setup qualified on these names/);
   assert.throws(() => p.library!.join({ rows: new Array(UNI_PURE.UNIVERSAL_MAX_SETUPS + 1).fill({}) }), /10001 setups qualified, over the 10000 a screen re-detects/);
 });
+
+// ─── Evaluate (B3): one configuration's record, signal by signal ──────────────────────────────────────────────
+import { EVALUATE } from "../server/mcp/researchEvaluate";
+import { RSI_EVAL_DEFAULTS as RSI_EVAL_D } from "@/lib/rsiRegimeDefaults";
+import { rsiWarmup as rsiWarmupOf } from "@/lib/rsiRegimeSweep";
+
+/** A record counted again from closes and the bars the signal fired on: each horizon's returns in percent, a hit as
+ *  the best close inside the window reaching the target (a short: the worst), and the page's table of them. */
+const HZ: [string, number][] = [["1W", 5], ["2W", 10], ["1M", 21], ["3M", 63], ["6M", 126], ["1Y", 252]];
+function recountRecord(closes: number[], dates: string[], fired: number[], side: "long" | "short", targetPct: number, minHold: number, barsOf: (days: number) => number = (d) => d) {
+  const kept: number[] = [];
+  for (const i of fired) if (!(minHold > 0 && kept.length && i < kept[kept.length - 1] + minHold)) kept.push(i);
+  const per = kept.map((i) => {
+    const returns: Record<string, number | null> = {}, hit: Record<string, boolean> = {}, worst: Record<string, number | null> = {};
+    for (const [h, days] of HZ) {
+      const steps = barsOf(days), exit = steps > 0 ? closes[i + steps] : NaN;
+      if (!(exit > 0)) { returns[h] = null; hit[h] = false; worst[h] = null; continue; }
+      returns[h] = (exit / closes[i] - 1) * 100;
+      const path = closes.slice(i + 1, i + steps + 1).map((p) => (p / closes[i] - 1) * 100), up = Math.max(...path), down = Math.min(...path);
+      hit[h] = (side === "long" ? up : -down) >= targetPct;
+      worst[h] = Math.min(0, side === "long" ? down : -up);
+    }
+    return { date: dates[i], entry: closes[i], returns, hit, worst };
+  });
+  const horizons = HZ.filter(([, days]) => barsOf(days) > 0).map(([h]) => {
+    const rets = per.map((x) => x.returns[h]).filter((v): v is number => v != null), n = rets.length;
+    if (!n) return { horizon: h, count: 0, hitRate: 0, winRate: 0, avgReturn: 0, medianReturn: 0, stdReturn: 0, tStat: 0, avgTrough: 0 };
+    const mean = rets.reduce((x, y) => x + y, 0) / n, std = n > 1 ? Math.sqrt(rets.reduce((x, y) => x + (y - mean) ** 2, 0) / (n - 1)) : 0;
+    const sorted = [...rets].sort((x, y) => x - y), median = n % 2 ? sorted[(n - 1) / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2;
+    const troughs = per.map((x) => x.worst[h]).filter((v): v is number => v != null);
+    return { horizon: h, count: n, hitRate: per.filter((x) => x.returns[h] != null && x.hit[h]).length / n, winRate: rets.filter((v) => (side === "long" ? v > 0 : v < 0)).length / n, avgReturn: mean, medianReturn: median,
+      stdReturn: std, tStat: n > 1 && std > 0 ? mean / (std / Math.sqrt(n)) : 0, avgTrough: troughs.length ? troughs.reduce((x, y) => x + y, 0) / troughs.length : 0 };
+  });
+  const threeMonth = per.map((x) => x.returns["3M"]).filter((v): v is number => v != null);
+  return { per, horizons, total: threeMonth.length ? threeMonth.reduce((x, y) => x + (side === "long" ? y : -y), 0) : null, totalOver: threeMonth.length };
+}
+const near = (got: unknown, want: number | null, what: string) => {
+  if (want == null) return assert.equal(got, null, what);
+  assert.ok(typeof got === "number" && Math.abs(got - want) <= 1e-5 * Math.max(1, Math.abs(want)), `${what}: ${got} against ${want}`);
+};
+/** A run's row held to a recount, figure for figure. */
+function holdRecord(row: Record<string, any>, want: ReturnType<typeof recountRecord>, what: string) {
+  assert.deepEqual([row.signals, row.first, row.last, row.totalOver], [want.per.length, want.per[0]?.date ?? null, want.per.at(-1)?.date ?? null, want.totalOver], `${what}: the signals`);
+  near(row.total, want.total, `${what}: the running total`);
+  assert.deepEqual(row.horizons.map((h: any) => [h.horizon, h.count]), want.horizons.map((h) => [h.horizon, h.count]), `${what}: the horizons`);
+  for (const [i, h] of want.horizons.entries()) for (const k of ["hitRate", "winRate", "avgReturn", "medianReturn", "stdReturn", "tStat", "avgTrough"] as const) near(row.horizons[i][k], h[k], `${what}: ${h.horizon} ${k}`);
+  assert.deepEqual(row.record.map((x: any) => [x.n, x.date]), want.per.map((x, i) => [i + 1, x.date]), `${what}: each signal's bar`);
+  for (const [i, x] of want.per.entries()) {
+    near(row.record[i].entry, x.entry, `${what}: signal ${i + 1}'s entry`);
+    for (const [h] of HZ) { near(row.record[i].returns[h] ?? null, x.returns[h], `${what}: signal ${i + 1} ${h}`); assert.equal(!!row.record[i].hit[h], x.hit[h], `${what}: signal ${i + 1} ${h} hit`); }
+  }
+}
+
+test("the RSI Regime page evaluates through the module the connector's run calls", () => {
+  const page = fs.readFileSync("client/src/pages/RSIRegimeOptimizer.tsx", "utf8"), mod = fs.readFileSync("client/src/lib/rsiRegimeEvaluate.ts", "utf8");
+  assert.match(page, /const out = await rsiEvaluateRun\(\{ runMode, pairTickerA, pairTickerB, selectedTicker, filteredByUniverse, basketTickers, basketMode, baskets, inputSelection, dateRange, frequency,\s+evalSignalMode, evalRsiPeriod, evalOsLevel, evalObLevel, evalSide, targetReturn, minHold \}\);\s+if \(!out\) return;\s+if \(evalToken !== runTokenRef\.current\) return;[^\n]*\s+setEvalResult\(out\.result\);\s+setEvalRanKey\(startKey\);\s+setEvalPriceContext\(out\.priceContext\);/);
+  for (const line of ['useState<"long" | "short">(RSI_EVAL_DEFAULTS.side)', "useState(RSI_EVAL_DEFAULTS.minHold)", "useState(RSI_SCREEN_DEFAULTS.category)", "useState(RSI_SCREEN_DEFAULTS.period)", "useState(RSI_SCREEN_DEFAULTS.os)", "useState(RSI_SCREEN_DEFAULTS.ob)",
+    "useState(RSI_REGIME_DEFAULTS.targetReturn)"]) assert.ok(page.includes(line), line);
+  // The page keeps no second copy of the handler's work: the RSI and the record are computed in the module alone.
+  const handler = page.slice(page.indexOf("const handleEvaluate = useCallback"), page.indexOf("const evalSetupLabel"));
+  assert.ok(!/computeRSI|evaluateSignals|fetchTickerOHLCV|getYahooPairsRatio/.test(handler) && mod.includes("const evalRes = evaluateSignals(") && mod.includes("rsiValues = computeRSI(prices, evalRsiPeriod);"));
+  assert.deepEqual(RSI_EVAL_D, { side: "long", minHold: 0 });
+  const e = EVALUATE.find((x) => x.key === "rsi")!;
+  assert.deepEqual([e.kind, e.defaults], ["research-rsi-evaluate", { frequency: "daily", datePreset: "10y", side: "long", targetPct: 5, minHold: 0 }]);
+});
+
+test("research_evaluate, RSI Regime: each name's record counted again from its closes, signal by signal", async () => {
+  const e = EVALUATE.find((x) => x.key === "rsi")!, sc = SCREENS.find((x) => x.key === "rsi")!;
+  const names = ["AAA", "BBB", "T1", "NEW"];
+  const run = async (ask: Partial<{ frequency: string; period: string; side: "long" | "short"; targetPct: number; minHold: number }>, settings: Record<string, unknown>) => {
+    const c = { frequency: e.defaults.frequency, period: e.defaults.datePreset, side: e.defaults.side, targetPct: e.defaults.targetPct, minHold: e.defaults.minHold, ...ask };
+    const s = sc.settings.parse(settings);
+    const data = await RESEARCH[e.kind]({ list: names.map((ticker) => ({ ticker, name: ticker })), datePreset: c.period, settings: e.settings(c, s) }) as { rows: any[]; asked: number };
+    return { c, s, data };
+  };
+  // The RSI by its definition (Wilder): the first average is the plain mean of the first `period` changes.
+  const rsiOf = (xs: number[], n: number): (number | null)[] => {
+    const out: (number | null)[] = xs.map(() => null);
+    let up = 0, down = 0;
+    for (let i = 1; i <= n; i++) { const ch = xs[i] - xs[i - 1]; up += Math.max(ch, 0) / n; down += Math.max(-ch, 0) / n; }
+    out[n] = down === 0 ? 100 : 100 - 100 / (1 + up / down);
+    for (let i = n + 1; i < xs.length; i++) { const ch = xs[i] - xs[i - 1]; up = (up * (n - 1) + Math.max(ch, 0)) / n; down = (down * (n - 1) + Math.max(-ch, 0)) / n; out[i] = down === 0 ? 100 : 100 - 100 / (1 + up / down); }
+    return out;
+  };
+  const inRange = (t: string, preset: string) => {
+    const start = createDateRangeFromPreset(preset).start, from = start ? axis.findIndex((d) => d >= start) : 0;
+    return { closes: series[t].slice(from), dates: axis.slice(from) };
+  };
+  const crossings = (rsi: (number | null)[], mode: string, os: number, ob: number, from: number) => {
+    const out: number[] = [];
+    for (let d = from + 1; d < rsi.length; d++) {
+      const cur = rsi[d], prev = rsi[d - 1];
+      if (cur == null || prev == null) continue;
+      if ((mode === "enter_oversold" && cur <= os && prev > os) || (mode === "exit_oversold" && cur > os && prev <= os) || (mode === "enter_overbought" && cur >= ob && prev < ob) || (mode === "exit_overbought" && cur < ob && prev >= ob)) out.push(d);
+    }
+    return out;
+  };
+  let signals = 0;
+  for (const [ask, settings] of [
+    [{}, { signal: "exit_oversold" }], [{ side: "short" as const, targetPct: 3 }, { signal: "enter_overbought", rsi_period: 7, overbought: 75 }], [{ minHold: 15, period: "5y" }, { signal: "enter_oversold", oversold: 35 }],
+    [{ period: "all", targetPct: 10 }, { signal: "exit_overbought", rsi_period: 21, overbought: 65 }],
+  ] as [Parameters<typeof run>[0], Record<string, any>][]) {
+    const { c, s, data } = await run(ask, settings);
+    assert.equal(data.asked, 4);
+    // NEW's bars are read as the axis's first days (the site's series carry no dates of their own): none in a dated range, and under a year of bars in all of it.
+    assert.deepEqual(data.rows.filter((r) => r.none).map((r) => r.ticker), ["NEW"], JSON.stringify(settings));
+    for (const t of ["AAA", "BBB", "T1"]) {
+      const row = data.rows.find((r) => r.ticker === t), { closes, dates } = inRange(t, c.period);
+      const rsi = rsiOf(closes, s.rsi_period), fired = crossings(rsi, s.signal, s.oversold, s.overbought, rsiWarmupOf(s.rsi_period, "daily", "daily"));
+      assert.deepEqual([row.bars, row.from, row.to], [closes.length, dates[0], dates.at(-1)], `${t}: the bars read`);
+      holdRecord(row, recountRecord(closes, dates, fired, c.side, c.targetPct, c.minHold), `${t} ${JSON.stringify({ ...ask, ...settings })}`);
+      signals += row.signals;
+    }
+  }
+  assert.ok(signals >= 150, `${signals} signals counted again`);
+
+  // A zone: the RSI entering it from another. Weekly bars: the last close of each week, horizons in weeks.
+  const zone = await run({ frequency: "weekly", targetPct: 5 }, { signal: "oversold" });
+  const wk = zone.data.rows.find((r) => r.ticker === "AAA");
+  assert.ok(wk.signals >= 3 && wk.bars < series.AAA.length / 4 && wk.horizons.length === 6, `${wk.signals} weekly signals on ${wk.bars} bars`);
+  const daily = (await run({}, { signal: "oversold" })).data.rows.find((r) => r.ticker === "AAA");
+  assert.ok(daily.signals > wk.signals, "more entries on daily bars than on weekly");
+  // Each zone on daily bars, counted again: a signal is the bar the RSI is first in the zone, never each bar it stays there.
+  const zoneOf = (v: number, os: number, ob: number) => (v <= os ? "oversold" : v >= ob ? "overbought" : v < (os + ob) / 2 - 5 ? "neutral_low" : v > (os + ob) / 2 + 5 ? "neutral_high" : "neutral");
+  let entries = 0, stays = 0;
+  for (const z of ["oversold", "neutral_low", "neutral", "neutral_high", "overbought"]) {
+    const { c, s, data } = await run({ period: "5y" }, { signal: z, rsi_period: 9, oversold: 32, overbought: 68 });
+    for (const t of ["AAA", "BBB", "T1"]) {
+      const { closes, dates } = inRange(t, c.period), rsi = rsiOf(closes, s.rsi_period), fired: number[] = [];
+      let prev: string | null = null;
+      for (let d = rsiWarmupOf(s.rsi_period, "daily", "daily"); d < rsi.length; d++) {
+        if (rsi[d] == null) continue;
+        const now = zoneOf(rsi[d]!, s.oversold, s.overbought);
+        if (prev !== null && now !== prev && now === z) fired.push(d);
+        if (prev !== null && now === z) stays++;
+        prev = now;
+      }
+      holdRecord(data.rows.find((r) => r.ticker === t), recountRecord(closes, dates, fired, c.side, c.targetPct, c.minHold), `${t} zone ${z}`);
+      entries += fired.length;
+    }
+  }
+  assert.ok(entries >= 100 && stays > entries * 2, `${entries} zone entries counted again, ${stays} bars spent in the zones`);
+  // Min hold thins the signals, and never adds one; the target only moves the hits.
+  const base = (await run({}, { signal: "exit_oversold" })).data.rows.find((r) => r.ticker === "AAA");
+  const held = (await run({ minHold: 40 }, { signal: "exit_oversold" })).data.rows.find((r) => r.ticker === "AAA");
+  const easy = (await run({ targetPct: 1 }, { signal: "exit_oversold" })).data.rows.find((r) => r.ticker === "AAA");
+  assert.ok(held.signals < base.signals && held.record.every((x: any) => base.record.some((y: any) => y.date === x.date)));
+  assert.deepEqual([easy.signals, easy.horizons.map((h: any) => h.avgReturn)], [base.signals, base.horizons.map((h: any) => h.avgReturn)]);
+  assert.ok(easy.horizons.every((h: any, i: number) => h.hitRate >= base.horizons[i].hitRate) && easy.horizons.some((h: any, i: number) => h.hitRate > base.horizons[i].hitRate), "an easier target is hit at least as often");
+});

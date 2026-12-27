@@ -14,6 +14,10 @@ export const RSI_REGIME_DEFAULTS = {
   datePreset: "10y", frequency: "daily" as Frequency,
 };
 
+/** What the Evaluate tab opens on beside the configuration (RSI_SCREEN_DEFAULTS): the side each signal is traded,
+ *  and the bars a new signal waits after the last (the page's "Min hold"). */
+export const RSI_EVAL_DEFAULTS = { side: "long" as "long" | "short", minHold: 0 };
+
 /** The two signal modes the page offers. */
 export const RSI_SIGNAL_MODES = ["zone", "transition"] as const;
 

@@ -30,6 +30,7 @@ import { FORWARD_HORIZONS } from "@/lib/forwardReturns";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
 import { ATL_KIND_SETTING, SCREENS, researchScreenTool, screenEveryRun } from "./researchScreen";
+import { EVALUATE, evaluateEveryRun, evaluateSettings, researchEvaluateTool } from "./researchEvaluate";
 
 type Row = Record<string, any>;
 type Meta = { ticker: string; name: string } & Record<string, unknown>;
@@ -842,7 +843,7 @@ export function researchTools(k: Kit): void {
     title: "Research pages",
     description: [
       "The Research hub's pages (the optimizers, screeners and evaluators), and what each does through this connector. Without `page`: every page with its address and its verbs (screen = which names meet a condition now, optimize = which configuration was best on a name's own past, evaluate = how one configuration did), each verb with the tool that runs it or a note that it isn't built yet.",
-      "With `page`: what that page's Optimize sweeps and its own settings for research_optimize, and what one configuration of its Screen is with its settings for research_screen, each with its default (the page's own) and its choices. Read a page here before running it with settings other than its defaults.",
+      "With `page`: what that page's Optimize sweeps and its own settings for research_optimize, what one configuration of its Screen is with its settings for research_screen, and its Evaluate (the same configuration's record) for research_evaluate, each with its default (the page's own) and its choices. Read a page here before running it with settings other than its defaults.",
     ].join(" "),
     inputSchema: { page: z.string().max(40).optional() },
     annotations: { ...READ_ONLY, title: "Research pages" },
@@ -861,12 +862,15 @@ export function researchTools(k: Kit): void {
     const key = HUB[want] ? want : screenByKey.get(want)?.hub ?? Object.entries(HUB).find(([, p]) => p.label.toLowerCase() === want)?.[0];
     if (!key) throw new Error(`no Research page "${a.page}": research_pages without a page lists them`);
     const hub = HUB[key], p = byKey.get(key), sc = screenByKey.get(key), tabs = SCREENS.filter((x) => x.hub === key);
+    const ev = EVALUATE.find((x) => x.key === key);
     const settingsOf = (x: { settings: z.ZodObject<z.ZodRawShape>; doc: Record<string, string> }) =>
       Object.fromEntries(Object.entries(x.settings.shape).map(([name, schema]) => [name, { ...settingOf(schema as z.ZodTypeAny), what: x.doc[name] }]));
     const head = {
       page: key, name: hub.label, at: HUB_AT.get(key) ?? null, ...Object.fromEntries(VERBS.filter((v) => hub[v]).map((v) => [v, verbOut(hub[v]!)])),
       // Screen: one configuration, and the names firing it now.
       ...(sc ? { screen: { run_with: "research_screen", save_nightly_with: "save_research_screen", ...(tabs.length ? { page: sc.key } : {}), what: sc.what, every_run: screenEveryRun(sc), settings: settingsOf(sc), not_offered: sc.notOffered } } : {}),
+      // Evaluate: the same configuration's record, signal by signal.
+      ...(ev ? { evaluate: { run_with: "research_evaluate", what: ev.what, every_run: evaluateEveryRun(ev), settings: settingsOf(evaluateSettings(ev)), not_offered: ev.notOffered } } : {}),
       // The page's other tabs that screen: each is its own `page` for research_screen.
       ...(tabs.length ? { screen_tabs: tabs.map((t) => ({ page: t.key, name: t.title, run_with: "research_screen", save_nightly_with: "save_research_screen", what: t.what, every_run: screenEveryRun(t), settings: settingsOf(t), not_offered: t.notOffered })) } : {}),
     };
@@ -948,4 +952,5 @@ export function researchTools(k: Kit): void {
 
   // Screen: which names fire one configuration now (./researchScreen.ts).
   researchScreenTool(k);
+  researchEvaluateTool(k);
 }

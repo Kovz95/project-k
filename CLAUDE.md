@@ -707,6 +707,12 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
     what the page's "Alert me" posts: the page's kind, address (`route`), preset key (`preset`), name (`title`),
     the spec, and the state the page reopens with (`scopePreset` and the page's `reopen`: keys the page's own
     restore reads; `mcp.test.ts` holds each to the page's source). A page that joins `SCREENS` gets both tools.
+  - **Evaluate** (`server/mcp/researchEvaluate.ts`, `research_evaluate`, B3): one configuration's record on each
+    name, signal by signal. A page's Evaluate handler moves out of its component as it stood (its exits answer
+    null) into a module the page calls (`lib/rsiRegimeEvaluate.ts` `rsiEvaluateRun`), and a research run
+    (`research-<page>-evaluate`) calls it per name. A page joins with one entry in `EVALUATE`; its configuration
+    is its `SCREENS` entry's (settings, refusals, name). Run the old handler's body against the module before the
+    old body goes.
   - Tests: `research-run` (the real engine) and `mcp.test.ts`.
 - **Pages outside Research** (the plan's B6) are one set too (`server/mcp/pageTools.ts`): `page_runs` (each run, its
   page and its settings with the page's defaults) and `run_page` (a run and its settings). A run joins with one entry

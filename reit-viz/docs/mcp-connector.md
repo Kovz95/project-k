@@ -118,6 +118,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `research_pages` | none: `shared/mcpCoverage.json` and `server/mcp/researchTools.ts` | the Research hub's pages, the verbs each has and the tool that runs each; with a page, what its Optimize sweeps and its own settings with their defaults |
 | `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`, `research-harsi`, `research-zscore`, `research-momentum`, `research-combo`, `research-ma-slope`, `research-range`, `research-pair-opt`, `research-auto-trendline`, `research-pca`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI, Z-Score, Momentum, Combo, MA Slope, Range, Pair Optimizer, Fractal Trendline backtest, PCA): each name's best configurations, what followed their signals (Dual MA: a trade backtest; Pair Optimizer: pairs, not names; PCA: the group as one), and where the name stands today |
 | `research_screen` | `POST /api/alerts/try` with the page's nightly kind (`rsi-regime-signal`, `oscillators-signal`, `slow-stoch-signal`, `roc-signal`, `tva-signal`, `harsi-signal`, `momentum-signal`, `zscore-signal`, `combo-signal`, `dual-ma-signal`, `ma-cross-signal`, `gap-fill`, `fib-levels`, `ma-slope`, `signal-scanner`, `auto-trendline`, `pattern-screener`, `range-bands`, `macro-sensitivity`, `levels-breakouts`, `pd-screener`, `attribution-screener`, `stock-screener`, `universal-screener`), `GET /api/alerts/try/:key` | which of the names given are firing one configuration of a Research page now (RSI Regime, Oscillators, Slow Stochastic, ROC, TVA, HARSI, Momentum, Z-Score, Combo, Dual MA, MA Cross so far), each with its side and the bar it fired on, or what a scanner page's scan finds now (Gap Fill, Fibonacci, MA Slope, the Reversion Scanner, Fractal Trendline, the Pattern Screener, Range's pool search, Macro Sensitivity, Levels & Trendlines' breaks, the Valuation Screener's two tabs, the Stock Screener's conditions, the Universal Hit-Rate screener's setups firing now); nothing saved |
+| `research_evaluate` | `POST /api/alerts/try` (`research-rsi-evaluate`), `GET /api/alerts/try/:key`, `/api/tickers`, `/api/classification-overrides`, `/api/baskets` | one configuration of a Research page on names given, signal by signal: the page's own Evaluate (RSI Regime so far); nothing saved |
 | `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs, Similar Setups, the Setups Screener, Sigma Snapshot, Price action, Rank Matrix and its Pairs tab, Ranking, Re-rate and Residence, the Valuation Workbench's Bull / Bear, Attribution and the verdict's track record): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
 | `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`, `-rank-matrix-pairs`, `-ranking`, `-val-rerate`, `-bull-bear`, `-attribution`, `-pd-verdict`, `-regression`, `-driver-scan`, `-pair-detail`, `-pair-signals`, `-book-matrix`, `-basket-performance`, `-rates-forward`, `-macro-regime`, `-signal-rank`, `-pair-ratios`, `-guidance-walk`, `-fundamental-drivers`, `-chart-similar-setups`, `-chart-patterns`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
@@ -597,6 +598,25 @@ With `viz:write`:
     - Checked on the real engine: each name's rows equal the page's own kernel on that name's bundle; every row
       meets the thresholds asked for; firing now is a signal within the stretch on the bar its date says; and the
       nightly kind on that library lists exactly the firing setups.
+  - **Evaluate** (B3, `server/mcp/researchEvaluate.ts`, `research_evaluate`, 2026-12-27): one configuration's
+    record on each name, signal by signal. A page's Evaluate was a handler inside its component, so each moves
+    first: its body goes to a module as it stood (only its exits change: where the page left the result empty and
+    returned, the module answers null), the page calls the module, and a research run in the screens' worker
+    (`research-<page>-evaluate`) calls it on each name as the page's single-name mode reads one.
+    - A page joins with one entry in `EVALUATE`: its worker kind, what the tab opens on (bars, range, side,
+      target, wait) and its state from what was asked. Its configuration is its Screen entry's (`SCREENS`: the
+      same settings, refusals and name), so "screen this", "evaluate this" and "save this" speak of one thing.
+    - The answer per name: the signals' count and first and last dates; each horizon's table (signals old enough
+      to reach it, hit rate, win rate, average, median, standard deviation, t-statistic, average worst move
+      against); the page's running total (each signal's 3M return, signed by the side); and the signals newest
+      first (`signals` of them, 20 unless given). Returns are the price's own move, so a short wins on a negative.
+    - RSI Regime first (`lib/rsiRegimeEvaluate` `rsiEvaluateRun`). The old handler's body was run against the
+      module on the engine: 400 random states (single, universe, basket, pair, a metric input, five frequencies),
+      179 records and 4,454 signals, each equal. On the real engine each name's record is counted again from its
+      closes with an RSI written out in the test: every signal's bar, entry and return at every horizon, each hit,
+      and the table's figures.
+    - A page fault seen on the way, not changed: on the "All" range the page's pair mode keeps no bar (its range
+      test compares a date with nothing), so a pair evaluates to nothing there. The tool doesn't offer pairs.
   - **`save_research_screen`** (A3, 2026-12-26) saves that screen to run every night: what the page's "Alert me"
     posts after "Screen this config" (`components/AlertMeButton`).
     - It reads what was asked exactly as `research_screen` does (one function, `readAsk`), so the saved spec is the
