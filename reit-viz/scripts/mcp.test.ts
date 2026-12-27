@@ -6594,7 +6594,7 @@ test("research_evaluate: a page's Evaluate on the configuration its Screen takes
     "research_evaluate", ["rsi_period", "oversold", "overbought", "signal"], "exit_oversold",
     { frequency: "daily", frequencies: ["daily", "weekly", "monthly"], period: "10y", periods: ["1y", "3y", "5y", "10y", "20y", "all"], side: "long", target_return_pct: 5, min_hold_bars: 0 }, true]);
   // A page with no Evaluate through the connector yet says so.
-  const other = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page: "roc" } })) as { content: { text: string }[] }).content[0].text);
+  const other = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page: "harsi" } })) as { content: { text: string }[] }).content[0].text);
   assert.deepEqual(other.evaluate, { run_with: null, note: "not built yet: the page itself runs it" });
 
   // The registry and the lists agree: a page is in EVALUATE exactly when the coverage list names the tool for it, its
@@ -6607,6 +6607,92 @@ test("research_evaluate: a page's Evaluate on the configuration its Screen takes
   assert.deepEqual(mods.filter((m) => !/Defaults$/.test(m)), [], "the tool reads no client module but defaults");
   assert.deepEqual(impureDefaults(mods), [], "each defaults module loads types and other defaults modules only");
   await c.close();
+});
+
+test("research_evaluate, Slow Stochastic, TVA, Oscillators and ROC: each page's Evaluate tab's state from what was asked, one wait where the page has one, and the page's own note for a name it couldn't read", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "research_evaluate", arguments: { tickers: ["AAA"], ...args } }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
+  const last = () => site.tryPosts.at(-1) as Post;
+  const kinds = ["research-slow-stoch-evaluate", "research-tva-evaluate", "research-oscillators-evaluate", "research-roc-evaluate"];
+  const row = { ticker: "AAA", bars: 2515, from: "2016-12-27", to: "2026-12-24", signals: 0, first: null, last: null, horizons: [], record: [], total: null, totalOver: 0 };
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  for (const k of kinds) site.tryData[k] = { asked: 1, rows: [row] };
+  try {
+    // Each page's defaults: its Screen's configuration with the Evaluate tab's side, the page's target and its wait.
+    for (const [page, kind, settings, configuration] of [
+      ["slowstoch", kinds[0], { freqKey: "daily", stochCloseOnly: false, evalSignalKind: "kd_cross_in_zone", evalKLength: 14, evalSmoothK: 3, evalSmoothD: 3, evalOBThr: 80, evalOSThr: 20, evalSide: "long", targetReturn: 0.05, minHold: 1 }, /^KD Zone\(14,3,3\) OB80\/OS20/],
+      ["tva", kinds[1], { resampleMode: "daily", signalType: "regime", length: 20, smo: 5, mult: 5, threshold: 0.5, evalSide: "long", targetReturn: 0.05, minHold: 0 }, /20/],
+      ["oscillators", kinds[2], { frequency: "daily", ht: "daily", closeOnlyRun: false, subMode: "stoch", stochSignalMode: "cross_out_of_band", stochK: 14, stochSmoothK: 3, stochSmoothD: 3, stochOS: 20, stochOB: 80,
+        ewoFast: 5, ewoSlow: 34, ewoThreshPct: 0, evalSide: "long", targetReturn: 0.05, minHold: 0 }, /14/],
+      ["roc", kinds[3], { frequency: "daily", timeframeMode: "daily", signalType: "zero_cross", period: 14, slowPeriod: 50, threshold: 0.05, slopeLookback: 5, evalSide: "long", targetReturn: 0.05, minHold: 1 }, /14/],
+    ] as [string, string, Record<string, unknown>, RegExp][]) {
+      const d = (await call({ page })).data;
+      assert.deepEqual([last().screenId, last().spec], [kind, { list: [{ ticker: "AAA", name: "Alpha Realty" }], datePreset: "10y", settings }], page);
+      assert.match(d.configuration, configuration, page);
+      assert.deepEqual([d.asked.page, d.asked.side, d.asked.target_return_pct, d.asked.min_hold_bars, d.rows.length], [page, "long", 5, settings.minHold, 1], page);
+    }
+    // What was asked reaches each page's state in the page's own words and units.
+    await call({ page: "slowstoch", frequency: "weekly", period: "5y", side: "short", target_return_pct: 8, settings: { signal: "k_threshold", k_length: 21, smooth_k: 5, smooth_d: 1, overbought: 75, oversold: 25, close_only: true } });
+    assert.deepEqual([last().spec.datePreset, last().spec.settings], ["5y", { freqKey: "weekly", stochCloseOnly: true, evalSignalKind: "k_threshold", evalKLength: 21, evalSmoothK: 5, evalSmoothD: 1, evalOBThr: 75, evalOSThr: 25, evalSide: "short", targetReturn: 0.08, minHold: 1 }]);
+    await call({ page: "tva", frequency: "monthly", side: "short", target_return_pct: 2.5, min_hold_bars: 4, settings: { signal: "threshold_cross", length: 30, smoothing: 10, multiplier: 7, threshold: 0.9 } });
+    assert.deepEqual(last().spec.settings, { resampleMode: "monthly", signalType: "threshold_cross", length: 30, smo: 10, mult: 7, threshold: 0.9, evalSide: "short", targetReturn: 0.025, minHold: 4 });
+    await call({ page: "oscillators", frequency: "weekly", side: "short", min_hold_bars: 6, settings: { family: "ewo", ewo_fast: 8, ewo_slow: 21, ewo_threshold_pct: 0.5, stoch_signals: "k_crosses_d_in_zone", close_only: true, k_period: 5 } });
+    assert.deepEqual(last().spec.settings, { frequency: "weekly", ht: "weekly", closeOnlyRun: true, subMode: "ewo", stochSignalMode: "k_crosses_d_in_zone", stochK: 5, stochSmoothK: 3, stochSmoothD: 3, stochOS: 20, stochOB: 80,
+      ewoFast: 8, ewoSlow: 21, ewoThreshPct: 0.5, evalSide: "short", targetReturn: 0.05, minHold: 6 });
+    await call({ page: "roc", frequency: "monthly", period: "all", settings: { signal: "fast_slow_cross", roc_period: 10, slow_period: 30, threshold_pct: 2, slope_lookback: 3 } });
+    assert.deepEqual([last().spec.datePreset, last().spec.settings], ["all", { frequency: "monthly", timeframeMode: "monthly", signalType: "fast_slow_cross", period: 10, slowPeriod: 30, threshold: 0.02, slopeLookback: 3, evalSide: "long", targetReturn: 0.05, minHold: 1 }]);
+
+    // One wait: where the page's Screen takes min_hold_bars as a setting (the page's one Min Hold), either word sets it.
+    for (const args of [{ min_hold_bars: 7 }, { settings: { min_hold_bars: 7 } }, { min_hold_bars: 7, settings: { min_hold_bars: 7 } }]) {
+      for (const page of ["slowstoch", "roc"]) {
+        const d = (await call({ page, ...args })).data;
+        assert.deepEqual([last().spec.settings.minHold, d.asked.min_hold_bars], [7, 7], `${page} ${JSON.stringify(args)}`);
+      }
+    }
+    const tries = site.tryPosts.length;
+    for (const [args, why] of [
+      [{ page: "slowstoch", min_hold_bars: 7, settings: { min_hold_bars: 9 } }, /slowstoch has one wait, and min_hold_bars was given twice with two values: give it once/],
+      [{ page: "roc", min_hold_bars: 0, settings: { min_hold_bars: 1 } }, /roc has one wait/],
+      // A page whose Screen has no such setting takes the wait as the tool's own word alone.
+      [{ page: "tva", settings: { min_hold_bars: 4 } }, /no setting "min_hold_bars"\. Its settings are signal, length, smoothing, multiplier, threshold/],
+      [{ page: "oscillators", settings: { min_hold_bars: 4 } }, /no setting "min_hold_bars"/],
+      // A configuration the page's Screen refuses is refused here in the Screen's words.
+      [{ page: "oscillators", settings: { family: "ewo", ewo_fast: 34, ewo_slow: 34 } }, /oscillators's settings: ewo_fast has to be under ewo_slow/],
+      [{ page: "roc", settings: { signal: "fast_slow_cross", roc_period: 50, slow_period: 50 } }, /roc's settings: roc_period has to be under slow_period/],
+      [{ page: "slowstoch", settings: { signal: "kd" } }, /slowstoch's settings: signal/], [{ page: "tva", frequency: "hourly" }, /frequency/],
+    ] as [Record<string, unknown>, RegExp][]) assert.match((await call(args)).error ?? "", why, JSON.stringify(args));
+    assert.equal(site.tryPosts.length, tries, "refused before anything runs");
+
+    // A name the page couldn't read: its own note where it wrote one, apart from a name with too little history.
+    site.tryData[kinds[1]] = { asked: 3, rows: [row, { ticker: "BBB", none: true, why: "No daily volume for BBB — TVA needs volume (neither the workbook nor the alert price store has any)." }, { ticker: "CCC", none: true }] };
+    const d = (await call({ page: "tva", tickers: ["AAA", "BBB", "CCC"] })).data;
+    assert.deepEqual([d.rows.map((r: { ticker: string }) => r.ticker), d.too_little_history, d.not_evaluated],
+      [["AAA"], ["CCC"], [{ ticker: "BBB", why: "No daily volume for BBB — TVA needs volume (neither the workbook nor the alert price store has any)." }]]);
+    site.tryData[kinds[1]] = { asked: 2, rows: [row, { ticker: "BBB", none: true, why: "Pick a ticker first." }] };
+    const noted = (await call({ page: "tva", tickers: ["AAA", "BBB"] })).data;
+    assert.deepEqual(["too_little_history" in noted, noted.not_evaluated], [false, [{ ticker: "BBB", why: "Pick a ticker first." }]]);
+    site.tryData[kinds[1]] = { asked: 1, rows: [row] };
+    const clean = (await call({ page: "tva" })).data;
+    assert.deepEqual(["too_little_history" in clean, "not_evaluated" in clean], [false, false]);
+  } finally { for (const k of kinds) delete site.tryData[k]; }
+
+  // research_pages: each page's Evaluate with its Screen's settings and the tab's own opening values.
+  const pageOf = async (page: string) => JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page } })) as { content: { text: string }[] }).content[0].text);
+  for (const [page, hold, frequencies] of [["slowstoch", 1, ["daily", "weekly", "monthly"]], ["tva", 0, ["daily", "weekly", "monthly"]], ["oscillators", 0, ["daily", "weekly", "monthly"]], ["roc", 1, ["daily", "weekly", "monthly"]]] as [string, number, string[]][]) {
+    const pg = await pageOf(page);
+    assert.deepEqual([pg.evaluate.run_with, pg.evaluate.every_run, JSON.stringify(pg.evaluate.settings) === JSON.stringify(pg.screen.settings), /Hit Conditions panel/.test(pg.evaluate.not_offered)],
+      ["research_evaluate", { frequency: "daily", frequencies, period: "10y", periods: ["1y", "3y", "5y", "10y", "20y", "all"], side: "long", target_return_pct: 5, min_hold_bars: hold }, true, true], page);
+  }
+  // The tool's own imports stay the pages' pure defaults modules.
+  const src = fs.readFileSync("server/mcp/researchEvaluate.ts", "utf8");
+  assert.deepEqual([...src.matchAll(/from "(@\/lib\/[^"]+)"/g)].map((m) => m[1]).sort(), ["@/lib/maCrossDefaults", "@/lib/oscillatorsDefaults", "@/lib/rocDefaults", "@/lib/rsiRegimeDefaults", "@/lib/slowStochDefaults", "@/lib/tvaDefaults"]);
 });
 
 test("save_research_screen: what each page's Alert me posts for a screen that has run, and nothing for one that hasn't", async () => {

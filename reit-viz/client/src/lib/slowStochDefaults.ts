@@ -80,3 +80,7 @@ export function slowStochScreenSpec(a: {
     ...(a.metric ? { metric: a.metric } : {}),
   };
 }
+
+// ── Evaluate: one configuration's record on one series ──
+/** What the Evaluate tab opens on beside the configuration (the wait is the page's one Min Hold, SLOW_STOCH_DEFAULTS.minHold). */
+export const SLOW_STOCH_EVAL_DEFAULTS = { side: "long" as "long" | "short" };

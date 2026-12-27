@@ -38,7 +38,7 @@ import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency, type Frequency } from "@/lib/useFrequency";
-import { TVA_DEFAULTS, TVA_FREQS, TVA_SCREEN_DEFAULTS, tvaEnabledSignalTypes, tvaResample, tvaScreenSpec } from "@/lib/tvaDefaults";
+import { TVA_DEFAULTS, TVA_EVAL_DEFAULTS, TVA_FREQS, TVA_SCREEN_DEFAULTS, tvaEnabledSignalTypes, tvaResample, tvaScreenSpec } from "@/lib/tvaDefaults";
 import { firingScreenSummary } from "@/lib/screenAlertDefaults";
 import { UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import DateInput from "@/components/DateInput";
@@ -122,6 +122,7 @@ const tvaRankExtract = (row: TvaTickerResult): RankEntry[] =>
 import { createSweepPool } from "@/lib/sweepPool";
 import { buildFiringInfo, firingMatches, type FiringInfo, type FiringFilter } from "@/lib/screenFiring";
 import { loadTvaWork, tvaScreenFiring, fetchYahooVolumesByDate } from "@/lib/tvaEngine";
+import { tvaEvaluateRun } from "@/lib/tvaEvaluate";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { MaPairRankingPanel } from "@/components/MaPairRankingPanel";
 import { useUniverseRanking } from "@/lib/useUniverseRanking";
@@ -203,7 +204,7 @@ export default function TVAOptimizer() {
   const [includeRegime, setIncludeRegime] = useState(TVA_DEFAULTS.includeRegime);
   const [includeThreshold, setIncludeThreshold] = useState(TVA_DEFAULTS.includeThreshold);
   const [view, setView] = useState<"optimize" | "evaluate">("optimize");
-  const [evalSide, setEvalSide] = useState<"long" | "short">("long");
+  const [evalSide, setEvalSide] = useState<"long" | "short">(TVA_EVAL_DEFAULTS.side);
   const [evalResult, setEvalResult] = usePersistedState<any>("tva:evalResult", null);
   // Plot-freshness guard: the plot-input key captured when the last Evaluate
   // STARTED (null after a persisted restore → Plot disabled until re-run).
@@ -218,7 +219,7 @@ export default function TVAOptimizer() {
   const [smo, setSmo] = useState(TVA_SCREEN_DEFAULTS.smo);
   const [mult, setMult] = useState(TVA_SCREEN_DEFAULTS.mult);
   const [threshold, setThreshold] = useState(TVA_SCREEN_DEFAULTS.threshold);
-  const [minHold, setMinHold] = useState(0);
+  const [minHold, setMinHold] = useState(TVA_EVAL_DEFAULTS.minHold);
   // Screen-this-config: pending spec + per-ticker firing info (in-memory).
   const screenRef = useRef<{ params: TvaParams; label: string } | null>(null);
   // The screen spec of the latest run (screenRef is consumed at run start) — what "Alert me" stores.
@@ -353,126 +354,13 @@ export default function TVAOptimizer() {
     const startKey = evalPlotKeyRef.current;
     setEvalPriceCtx(null);
     try {
-      if (runMode === "pair" && (!pairTickerA || !pairTickerB || pairTickerA === pairTickerB)) {
-        setEvaluating(false); return;
-      }
-      if (runMode === "single" && !selectedTicker) { setEvaluating(false); return; }
-
-      const globalDates = await (getDates as any)();
-      let prices: number[], volumes: number[], highs: number[], lows: number[], dates: string[], globalIndices: number[];
-      let rawVolumes: number[] | null = null;
-
-      if (runMode === "pair") {
-        const ratio = await getYahooPairsRatio(pairTickerA, pairTickerB, globalDates);
-        if (!ratio || ratio.indices.length < MIN_HISTORY_DAILY) { setEvaluating(false); return; }
-        const rawA = withPriceVariant(await (fetchTickerOHLCV as any)(pairTickerA), priceVariantOf(inputSelection));
-        if (!rawA) { setEvaluating(false); return; }
-        const filteredA = (filterByDateRange as any)(rawA, dateRange);
-        const volMap = new Map<string, number>();
-        for (let i = 0; i < filteredA.dates.length; i++) {
-          const v = filteredA.volumes[i];
-          if (Number.isFinite(v) && v > 0) volMap.set(filteredA.dates[i], v);
-        }
-        dates = ratio.indices.map((idx: number) => globalDates[idx] || "");
-        const volArr = dates.map((d: string) => volMap.get(d) ?? 0);
-        prices = ratio.prices.slice(); volumes = volArr;
-        highs = prices.slice(); lows = prices.slice(); globalIndices = ratio.indices.slice();
-      } else if (runMode === "basket") {
-        if (basketTickers.length === 0) { setEvaluating(false); return; }
-        if (basketMode === "combined") {
-          const def = (buildBasketOhlc as any)(basketTickers, baskets);
-          const data = await (getBasketOhlc as any)(def, dateRange);
-          if (!data || data.closes.length < MIN_HISTORY_DAILY) { setEvaluating(false); return; }
-          prices = data.closes; volumes = data.volumes; rawVolumes = data.volumes;
-          highs = data.highs; lows = data.lows; dates = data.priceDates;
-          const idxMap = new Map<string, number>();
-          for (let i = 0; i < globalDates.length; i++) idxMap.set(globalDates[i], i);
-          globalIndices = dates.map((d: string) => idxMap.get(d) ?? -1);
-        } else {
-          const raw = withPriceVariant(await (fetchTickerOHLCV as any)(basketTickers[0]), priceVariantOf(inputSelection));
-          if (!raw) { setEvaluating(false); return; }
-          const filtered = (filterByDateRange as any)(raw, dateRange);
-          if (filtered.adjCloses.length < MIN_HISTORY_DAILY) { setEvaluating(false); return; }
-          prices = filtered.adjCloses; volumes = filtered.volumes; rawVolumes = filtered.volumes;
-          highs = filtered.highs.map((h: number, i: number) => {
-            const c = filtered.closes[i], adj = filtered.adjCloses[i];
-            return c && c > 0 && Number.isFinite(c) && Number.isFinite(adj) ? h * (adj / c) : h;
-          });
-          lows = filtered.lows.map((lo: number, i: number) => {
-            const c = filtered.closes[i], adj = filtered.adjCloses[i];
-            return c && c > 0 && Number.isFinite(c) && Number.isFinite(adj) ? lo * (adj / c) : lo;
-          });
-          dates = filtered.dates.slice(0, filtered.adjCloses.length);
-          const idxMap = new Map<string, number>();
-          for (let i = 0; i < globalDates.length; i++) idxMap.set(globalDates[i], i);
-          globalIndices = dates.map((d: string) => idxMap.get(d) ?? -1);
-        }
-      } else {
-        const ticker = runMode === "single" ? selectedTicker : (filteredAllTickers[0]?.ticker ?? "");
-        if (!ticker) { setEvalNote("Pick a ticker first."); setEvaluating(false); return; }
-        const raw = withPriceVariant(await (fetchTickerOHLCV as any)(ticker), priceVariantOf(inputSelection));
-        if (!raw) { setEvalNote(`No price history for ${ticker}.`); setEvaluating(false); return; }
-        const filtered = (filterByDateRange as any)(raw, dateRange);
-        if (filtered.adjCloses.length < MIN_HISTORY_DAILY) { setEvalNote(`${ticker}: fewer than ${MIN_HISTORY_DAILY} daily bars in the selected range.`); setEvaluating(false); return; }
-        // Workbook OHLCV volume = "Volume (shares)" (Bloomberg); names without it fall back to Yahoo
-        // volumes by date (the scan path already does), and say so instead of
-        // returning silently when neither source has any.
-        const sumVol = (arr: number[]) => arr.reduce((a: number, v: number) => a + (Number.isFinite(v) ? v : 0), 0);
-        let vols: number[] = filtered.volumes;
-        if (sumVol(vols) <= 0) {
-          const ym = await fetchYahooVolumesByDate(ticker);
-          vols = (filtered.dates as string[]).map((d) => ym.get(String(d).slice(0, 10)) ?? 0);
-        }
-        if (sumVol(vols) <= 0) { setEvalNote(`No daily volume for ${ticker} — TVA needs volume (neither the workbook nor the alert price store has any).`); setEvaluating(false); return; }
-        prices = filtered.adjCloses; volumes = vols; rawVolumes = vols;
-        highs = filtered.highs.map((h: number, i: number) => {
-          const c = filtered.closes[i], adj = filtered.adjCloses[i];
-          return c && c > 0 && Number.isFinite(c) && Number.isFinite(adj) ? h * (adj / c) : h;
-        });
-        lows = filtered.lows.map((lo: number, i: number) => {
-          const c = filtered.closes[i], adj = filtered.adjCloses[i];
-          return c && c > 0 && Number.isFinite(c) && Number.isFinite(adj) ? lo * (adj / c) : lo;
-        });
-        dates = filtered.dates.slice(0, filtered.adjCloses.length);
-        const idxMap = new Map<string, number>();
-        for (let i = 0; i < globalDates.length; i++) idxMap.set(globalDates[i], i);
-        globalIndices = dates.map((d: string) => idxMap.get(d) ?? -1);
-      }
-
-      // Weekly / monthly: detect on coarse bars (summed volume), then score each signal at its
-      // week- / month-end DAILY close, the same way the grid does (tvaEngine.loadTvaWork).
-      // Pairs stay daily (the engine forces it).
-      let sigPrices = prices, sigVolumes = volumes;
-      let toDaily: number[] | null = null;
-      if ((resampleMode === "weekly" || resampleMode === "monthly") && runMode !== "pair") {
-        const ds = (weeklyDownsample as any)({ dates, closes: prices, adjCloses: prices, highs, lows, volumes }, resampleMode);
-        if (ds.adjCloses.length < (resampleMode === "monthly" ? 24 : MIN_HISTORY_WEEKLY)) {
-          setEvalNote(`Fewer than ${resampleMode === "monthly" ? 24 : MIN_HISTORY_WEEKLY} ${resampleMode} bars in the selected range.`);
-          setEvaluating(false); return;
-        }
-        sigPrices = ds.adjCloses; sigVolumes = ds.volumes; toDaily = ds.dailyIndexMap;
-      }
-      const signals = detectTvaSignals(sigPrices, sigVolumes, { length, smo, mult, threshold, signalType });
-      const side = evalSide === "long" ? "long" : "short";
-      const coarseIdx = evalSide === "long" ? signals.longIdx.slice() : signals.shortIdx.slice();
-      const signalIdx = toDaily ? coarseIdx.map((i: number) => toDaily![i] ?? -1).filter((i: number) => i >= 0) : coarseIdx;
-      signalIdx.sort((a: number, b: number) => a - b);
-
-      const evalRes = (buildEvalResult as any)(prices, dates, signalIdx, side, targetReturn, minHold, null, "3M");
-      setEvalResult(evalRes);
+      const out = await tvaEvaluateRun({ runMode, pairTickerA, pairTickerB, selectedTicker, filteredAllTickers, basketTickers, basketMode, baskets, inputSelection, dateRange, resampleMode,
+        length, smo, mult, threshold, signalType, evalSide, targetReturn, minHold });
+      if (!out) return;
+      if ("note" in out) { setEvalNote(out.note); return; }
+      setEvalResult(out.result);
       setEvalRanKey(startKey);
-      setEvalPriceCtx({
-        prices,
-        highs,
-        lows,
-        volumes: runMode === "pair" ? volumes : rawVolumes,
-        dates,
-        globalIndices,
-        benchmarkPrices: null,
-        mode: runMode === "pair" ? "pair" : "single",
-        pairLegA: runMode === "pair" ? pairTickerA : undefined,
-        pairLegB: runMode === "pair" ? pairTickerB : undefined,
-      });
+      setEvalPriceCtx(out.priceContext);
     } finally {
       setEvaluating(false);
     }

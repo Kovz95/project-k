@@ -118,7 +118,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `research_pages` | none: `shared/mcpCoverage.json` and `server/mcp/researchTools.ts` | the Research hub's pages, the verbs each has and the tool that runs each; with a page, what its Optimize sweeps and its own settings with their defaults |
 | `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`, `research-harsi`, `research-zscore`, `research-momentum`, `research-combo`, `research-ma-slope`, `research-range`, `research-pair-opt`, `research-auto-trendline`, `research-pca`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI, Z-Score, Momentum, Combo, MA Slope, Range, Pair Optimizer, Fractal Trendline backtest, PCA): each name's best configurations, what followed their signals (Dual MA: a trade backtest; Pair Optimizer: pairs, not names; PCA: the group as one), and where the name stands today |
 | `research_screen` | `POST /api/alerts/try` with the page's nightly kind (`rsi-regime-signal`, `oscillators-signal`, `slow-stoch-signal`, `roc-signal`, `tva-signal`, `harsi-signal`, `momentum-signal`, `zscore-signal`, `combo-signal`, `dual-ma-signal`, `ma-cross-signal`, `gap-fill`, `fib-levels`, `ma-slope`, `signal-scanner`, `auto-trendline`, `pattern-screener`, `range-bands`, `macro-sensitivity`, `levels-breakouts`, `pd-screener`, `attribution-screener`, `stock-screener`, `universal-screener`), `GET /api/alerts/try/:key` | which of the names given are firing one configuration of a Research page now (RSI Regime, Oscillators, Slow Stochastic, ROC, TVA, HARSI, Momentum, Z-Score, Combo, Dual MA, MA Cross so far), each with its side and the bar it fired on, or what a scanner page's scan finds now (Gap Fill, Fibonacci, MA Slope, the Reversion Scanner, Fractal Trendline, the Pattern Screener, Range's pool search, Macro Sensitivity, Levels & Trendlines' breaks, the Valuation Screener's two tabs, the Stock Screener's conditions, the Universal Hit-Rate screener's setups firing now); nothing saved |
-| `research_evaluate` | `POST /api/alerts/try` (`research-rsi-evaluate`), `GET /api/alerts/try/:key`, `/api/tickers`, `/api/classification-overrides`, `/api/baskets` | one configuration of a Research page on names given, signal by signal: the page's own Evaluate (RSI Regime so far); nothing saved |
+| `research_evaluate` | `POST /api/alerts/try` (`research-<page>-evaluate`), `GET /api/alerts/try/:key`, `/api/tickers`, `/api/classification-overrides`, `/api/baskets` | one configuration of a Research page on names given, signal by signal: the page's own Evaluate (RSI Regime, Slow Stochastic, TVA, Oscillators and ROC so far); nothing saved |
 | `page_runs` | none: `server/mcp/pageTools.ts` | the pages outside Research that run on demand (Pair Rank, its validation, Correlation's three tabs, Analogs, Similar Setups, the Setups Screener, Sigma Snapshot, Price action, Rank Matrix and its Pairs tab, Ranking, Re-rate and Residence, the Valuation Workbench's Bull / Bear, Attribution and the verdict's track record): each run, its page and what it answers; with a run, its settings with the page's defaults and choices |
 | `run_page` | `POST /api/alerts/try` (`research-pair-rank`, `-pair-rank-validate`, `-correlation-pair`, `-correlation-matrix`, `-correlation-dislocation`, `-analogs`, `-similar-setups`, `-setups-screen`, `-sigma-snapshot`, `-price-action`, `-rank-matrix`, `-rank-matrix-pairs`, `-ranking`, `-val-rerate`, `-bull-bear`, `-attribution`, `-pd-verdict`, `-regression`, `-driver-scan`, `-pair-detail`, `-pair-signals`, `-book-matrix`, `-basket-performance`, `-rates-forward`, `-macro-regime`, `-signal-rank`, `-pair-ratios`, `-guidance-walk`, `-fundamental-drivers`, `-chart-similar-setups`, `-chart-patterns`), `GET /api/alerts/try/:key` | one of those runs, by the page's own code, with its settings held to the page's |
 | `basket_index` | `/api/basket/series`, `/api/basket/weights`, `/api/baskets` | a saved list (or names, equal-weighted) as an index: its level against its own history, today's weights, when they were last set, what it could price; with a metric, the members' weighted average |
@@ -617,6 +617,28 @@ With `viz:write`:
       and the table's figures.
     - A page fault seen on the way, not changed: on the "All" range the page's pair mode keeps no bar (its range
       test compares a date with nothing), so a pair evaluates to nothing there. The tool doesn't offer pairs.
+    - **Slow Stochastic, TVA, Oscillators and ROC** (2026-12-27): `lib/slowStochEvaluate` `slowStochEvaluateRun`,
+      `lib/tvaEvaluate` `tvaEvaluateRun`, `lib/oscillatorsEvaluate` `oscEvaluateRun` (the page's per-name loader
+      moved with it, `oscFetchTickerData`) and `lib/rocEvaluate` `rocEvaluateRun`. One helper in the worker runs
+      any of them per name (`evaluateEach`).
+      - Where a page wrote a note in place of a result (TVA: no volume, too few bars; Oscillators: no usable
+        prices), the module answers `{ note }`, the page shows it as before, and the tool lists the name under
+        `not_evaluated` with the page's words. A name with too little history and no note stays under
+        `too_little_history`.
+      - **One wait.** Slow Stochastic and ROC have one Min Hold for the sweep, the Screen and Evaluate, and their
+        Screen entries already take it as the setting `min_hold_bars`. For those pages the tool's `min_hold_bars`
+        and the setting are one thing: either sets it, both with two values are refused. TVA and Oscillators take
+        it as the tool's word alone.
+      - What each Evaluate tab opens on beside its configuration is in its defaults module
+        (`SLOW_STOCH_EVAL_DEFAULTS`, `TVA_EVAL_DEFAULTS`, `OSC_EVAL_DEFAULTS`, `ROC_EVAL_DEFAULTS`), which the
+        page's state reads; `oscFreqKey` is the Oscillators page's bars for a frequency.
+      - ROC's check that the input series hadn't switched while it ran sat before the record was built; the page
+        now reads the module's answer and drops it, which shows the same.
+      - Old handler bodies against the modules on the engine: 300 random page states a page (single, universe,
+        basket, pair, a metric input, five frequencies), 26,645 signals in all, every answer equal. On the real
+        engine each name's record is counted again from its bars: the Stochastic's crossings (three signal kinds,
+        both pages), the EWO written out as two averages, the ROC written out, and TVA's flips from the engine's
+        line.
   - **`save_research_screen`** (A3, 2026-12-26) saves that screen to run every night: what the page's "Alert me"
     posts after "Screen this config" (`components/AlertMeButton`).
     - It reads what was asked exactly as `research_screen` does (one function, `readAsk`), so the saved spec is the

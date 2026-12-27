@@ -637,23 +637,77 @@ const recordOf = (r: import("@/lib/backtestResult").BacktestResult) => ({
   total: r.equityCurve.length ? six(r.equityCurve[r.equityCurve.length - 1].cumReturn) : null, totalOver: r.equityCurve.length,
 });
 
-// RSI Regime (/rsi-regime), Evaluate: lib/rsiRegimeEvaluate rsiEvaluateRun, the page's own handler moved out, on each
-// name as the page's single-name mode reads one. spec: { list: metas, datePreset, settings: the Evaluate tab's state }.
-const rsiEvaluate: ResearchRun = async (spec) => {
-  const [ev, fr, input] = await Promise.all([import("@/lib/rsiRegimeEvaluate"), import("@/lib/forwardReturns"), import("@/lib/optimizerInputSeries")]);
-  const s = spec.settings;
+/** An Evaluate run on each name of the list, as a page's single-name mode reads one: `one` is the page's moved
+ *  handler on a name. No record: the name is said with the page's own note where it wrote one. */
+const evaluateEach = async (spec: any, one: (ticker: string, dateRange: any) => Promise<{ result: import("@/lib/backtestResult").BacktestResult; priceContext: { dates: string[] } } | { note: string } | null>) => {
+  const fr = await import("@/lib/forwardReturns");
   const rows = await boundedMap(spec.list as any[], async (meta) => {
-    const out = await ev.rsiEvaluateRun({
-      runMode: "single", pairTickerA: "", pairTickerB: "", selectedTicker: meta.ticker, filteredByUniverse: [], basketTickers: [], basketMode: "separate", baskets: [],
-      inputSelection: input.defaultInputSelection, dateRange: fr.createDateRangeFromPreset(spec.datePreset), frequency: s.frequency,
-      evalSignalMode: s.evalSignalMode, evalRsiPeriod: s.evalRsiPeriod, evalOsLevel: s.evalOsLevel, evalObLevel: s.evalObLevel, evalSide: s.evalSide, targetReturn: s.targetReturn, minHold: s.minHold,
-    });
-    // Under a year of bars in the range, or no prices: said, not dropped.
+    const out = await one(meta.ticker, fr.createDateRangeFromPreset(spec.datePreset));
     if (!out) return { ticker: meta.ticker, none: true };
+    if ("note" in out) return { ticker: meta.ticker, none: true, why: out.note };
     const d = out.priceContext.dates;
     return { ticker: meta.ticker, bars: d.length, from: d[0] ?? null, to: d[d.length - 1] ?? null, ...recordOf(out.result) };
   }, { concurrency: SWEEP_LANES });
   return { rows, asked: (spec.list as any[]).length };
+};
+
+// RSI Regime (/rsi-regime), Evaluate: lib/rsiRegimeEvaluate rsiEvaluateRun, the page's own handler moved out, on each
+// name as the page's single-name mode reads one. spec: { list: metas, datePreset, settings: the Evaluate tab's state }.
+const rsiEvaluate: ResearchRun = async (spec) => {
+  const [ev, input] = await Promise.all([import("@/lib/rsiRegimeEvaluate"), import("@/lib/optimizerInputSeries")]);
+  const s = spec.settings;
+  return evaluateEach(spec, (ticker, dateRange) => ev.rsiEvaluateRun({
+    runMode: "single", pairTickerA: "", pairTickerB: "", selectedTicker: ticker, filteredByUniverse: [], basketTickers: [], basketMode: "separate", baskets: [],
+    inputSelection: input.defaultInputSelection, dateRange, frequency: s.frequency,
+    evalSignalMode: s.evalSignalMode, evalRsiPeriod: s.evalRsiPeriod, evalOsLevel: s.evalOsLevel, evalObLevel: s.evalObLevel, evalSide: s.evalSide, targetReturn: s.targetReturn, minHold: s.minHold,
+  }));
+};
+
+// Slow Stochastic (/slow-stoch-optimizer), Evaluate: lib/slowStochEvaluate slowStochEvaluateRun.
+// spec: { list: metas, datePreset, settings: the Evaluate tab's state }.
+const slowStochEvaluate: ResearchRun = async (spec) => {
+  const [ev, eng, input] = await Promise.all([import("@/lib/slowStochEvaluate"), import("@/lib/slowStochEngine"), import("@/lib/optimizerInputSeries")]);
+  const s = spec.settings, inputSelection = input.defaultInputSelection;
+  return evaluateEach(spec, (ticker, dateRange) => ev.slowStochEvaluateRun({
+    mode: "single", pairTickerA: "", pairTickerB: "", selectedTicker: ticker, filteredTickers: [], basketTickers: [], basketMode: "separate", baskets: [],
+    inputSelection, dateRange, freqKey: s.freqKey, hourlyRun: false, runMetric: eng.slowStochRunMetric({ mode: "single", inputSelection } as any, false), stochCloseOnly: s.stochCloseOnly,
+    evalSignalKind: s.evalSignalKind, evalKLength: s.evalKLength, evalSmoothK: s.evalSmoothK, evalSmoothD: s.evalSmoothD, evalOBThr: s.evalOBThr, evalOSThr: s.evalOSThr, evalSide: s.evalSide,
+    targetReturn: s.targetReturn, minHold: s.minHold,
+  }));
+};
+
+// TVA (/tva-optimizer), Evaluate: lib/tvaEvaluate tvaEvaluateRun. Same spec.
+const tvaEvaluate: ResearchRun = async (spec) => {
+  const [ev, input] = await Promise.all([import("@/lib/tvaEvaluate"), import("@/lib/optimizerInputSeries")]);
+  const s = spec.settings;
+  return evaluateEach(spec, (ticker, dateRange) => ev.tvaEvaluateRun({
+    runMode: "single", pairTickerA: "", pairTickerB: "", selectedTicker: ticker, filteredAllTickers: [], basketTickers: [], basketMode: "separate", baskets: [],
+    inputSelection: input.defaultInputSelection, dateRange, resampleMode: s.resampleMode,
+    length: s.length, smo: s.smo, mult: s.mult, threshold: s.threshold, signalType: s.signalType, evalSide: s.evalSide, targetReturn: s.targetReturn, minHold: s.minHold,
+  }));
+};
+
+// Oscillators (/oscillators), Evaluate: lib/oscillatorsEvaluate oscEvaluateRun, on the price itself (no metric). Same spec.
+const oscEvaluate: ResearchRun = async (spec) => {
+  const ev = await import("@/lib/oscillatorsEvaluate");
+  const s = spec.settings;
+  return evaluateEach(spec, (ticker, dateRange) => ev.oscEvaluateRun({
+    mode: "single", pairTickerA: "", pairTickerB: "", selectedTicker: ticker, filteredAllTickers: [],
+    dateRange, frequency: s.frequency, ht: s.ht, hourlyRun: false, runMetric: null, closeOnlyRun: s.closeOnlyRun,
+    subMode: s.subMode, stochSignalMode: s.stochSignalMode, stochK: s.stochK, stochSmoothK: s.stochSmoothK, stochSmoothD: s.stochSmoothD, stochOS: s.stochOS, stochOB: s.stochOB,
+    ewoFast: s.ewoFast, ewoSlow: s.ewoSlow, ewoThreshPct: s.ewoThreshPct, evalSide: s.evalSide, targetReturn: s.targetReturn, minHold: s.minHold,
+  }));
+};
+
+// ROC (/roc-optimizer), Evaluate: lib/rocEvaluate rocEvaluateRun. Same spec.
+const rocEvaluate: ResearchRun = async (spec) => {
+  const [ev, input] = await Promise.all([import("@/lib/rocEvaluate"), import("@/lib/optimizerInputSeries")]);
+  const s = spec.settings;
+  return evaluateEach(spec, (ticker, dateRange) => ev.rocEvaluateRun({
+    mode: "single", pairTickerA: "", pairTickerB: "", selectedTicker: ticker, filteredByUniverse: [], basketTickers: [], basketMode: "separate", userBaskets: [],
+    inputSelection: input.defaultInputSelection, dateRange, frequency: s.frequency, timeframeMode: s.timeframeMode, hourlyRun: false,
+    signalType: s.signalType, period: s.period, slowPeriod: s.slowPeriod, threshold: s.threshold, slopeLookback: s.slopeLookback, evalSide: s.evalSide, targetReturn: s.targetReturn, minHold: s.minHold,
+  }));
 };
 
 // ── Universal Hit-Rate (/universal-screener): the page's Run on single names, lib/universalSweep runUniversalSweep,
@@ -680,6 +734,10 @@ const universalSweep: ResearchRun = async (spec) => {
 
 export const RESEARCH: Record<string, ResearchRun> = {
   "research-rsi-evaluate": rsiEvaluate,
+  "research-slow-stoch-evaluate": slowStochEvaluate,
+  "research-tva-evaluate": tvaEvaluate,
+  "research-oscillators-evaluate": oscEvaluate,
+  "research-roc-evaluate": rocEvaluate,
   "research-universal-sweep": universalSweep,
   "research-ma-cross": maCross,
   "research-rsi-regime": rsiRegime,
