@@ -472,7 +472,7 @@
   "levels": {"label": "Levels & Trendlines", "evaluate": {"is": "tool", "tools": ["research_screen"]}, "screen": {"is": "tool", "tools": ["research_screen"]}},
   "autotl": {"label": "Fractal Trendline BT", "optimize": {"is": "tool", "tools": ["research_optimize"]}, "evaluate": {"is": "tool", "tools": ["research_optimize"]}, "screen": {"is": "tool", "tools": ["research_screen"]}},
   "fib": {"label": "Fibonacci", "evaluate": {"is": "tool", "tools": ["research_evaluate"]}, "screen": {"is": "tool", "tools": ["research_screen"]}},
-  "gapfill": {"label": "Gap Analysis", "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "tool", "tools": ["research_screen"]}},
+  "gapfill": {"label": "Gap Analysis", "evaluate": {"is": "tool", "tools": ["research_evaluate"]}, "screen": {"is": "tool", "tools": ["research_screen"]}},
   "universal": {"label": "Universal Hit-Rate", "evaluate": {"is": "tool", "tools": ["research_evaluate"]}, "screen": {"is": "tool", "tools": ["research_screen"]}},
   "stock": {"label": "Stock Screener", "screen": {"is": "tool", "tools": ["research_screen"]}},
   "valscreen": {"label": "Valuation Screener", "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "tool", "tools": ["research_screen"]}}

@@ -4143,7 +4143,7 @@ test("the Reversion Scanner and Fibonacci pages read their name views' pieces fr
   assert.deepEqual([e.scanner.kind, typeof e.scanner.detail?.why, Object.keys(e.scanner.screenOnly ?? {}), e.scanner.defaults.frequency, e.scanner.defaults.datePreset],
     ["research-scanner-evaluate", "string", ["mode", "min_n", "pair_min_samples", "pair_min_worked_pct", "pair_min_move_pct", "pair_top"], "daily", ""]);
   assert.deepEqual([e.fib.kind, typeof e.fib.detail?.why, Object.keys(e.fib.screenOnly ?? {}), e.fib.defaults.frequency, e.fib.defaults.datePreset], ["research-fib-evaluate", "string", ["within_pct", "min_touches", "only_recent_bounces"], "daily", "5y"]);
-  assert.deepEqual(EVALUATE.map((x) => x.key).slice(13), ["scanner", "fib"]);
+  assert.deepEqual(EVALUATE.map((x) => x.key).slice(13, 15), ["scanner", "fib"]);
 });
 
 test("research_evaluate, the Reversion Scanner: a name's buckets counted again from its closes", async () => {
@@ -4263,4 +4263,175 @@ test("research_evaluate, Fibonacci: a name's ladder is the page's own, every lev
   // The shares differ on some touched level, so one read for the other would show.
   const seen = (await run({}, {}, ["AAA", "BBB", "T1"])).data.rows.flatMap((r: any) => r.levels);
   assert.ok(seen.some((l: any) => l.touchCount > 0 && l.holdRate !== l.bounceReverseRate), "a level whose held share isn't its bounced share");
+});
+
+// ── Gap Analysis: the page's Run and its tabs ──
+import { dateRangeAsOf } from "@/lib/datePresets";
+import { filterGapEvents } from "@/lib/gapAnalysisRun";
+import { GAP_DEFAULT_SETTINGS as GAP_S, GAP_DEFAULT_VIEW as GAP_V, GAP_HORIZONS as GAP_HZ, GAP_RANGE_KEYS, GAP_MAX_EVENTS, parseGapEdges } from "@/lib/gapAnalysisDefaults";
+
+test("the Gap Analysis page runs and filters through the modules the connector's run calls", () => {
+  const read = (p: string) => fs.readFileSync(p, "utf8");
+  const page = read("client/src/pages/GapAnalysis.tsx"), views = read("client/src/components/gapAnalysis/GapViews.tsx"), mod = read("client/src/lib/gapAnalysisRun.ts"), lib = read("client/src/lib/gapAnalysis.ts");
+  for (const line of ["await gapAnalysisRun({", "targets, s, out, cancel: cancelRef, lanes: Math.max(RUN_LANES, pool.size),", "detect: (sym, bars, opts) => pool.run<GapEvent[]>({ type: \"detect\", sym, bars, opts }, async () => detectGaps(sym, bars, opts)),",
+    "const filtered = useMemo(() => filterGapEvents(events, v, symFilter, cond), [events, v.dir, v.earnings, symFilter, cond]);", "const DEFAULT_SETTINGS = GAP_DEFAULT_SETTINGS;", "const DEFAULT_VIEW = GAP_DEFAULT_VIEW;", "const parseEdges = parseGapEdges;",
+    "truncated: out.truncated, names: metaOut.length", "const RANGE_PRESETS = [...DATE_PRESETS.filter((p) => p.days >= 252), { label: \"All\", key: \"all\", days: 0 }];"]) assert.ok(page.includes(line), line);
+  // The page keeps no second copy of the run or the filter, and the Summary tab none of its three groups.
+  assert.ok(!/loadGapBars\(|benchGapDirs\(|forEachBounded\(|GAP_CONDITIONS\.find|MAX_EVENTS = /.test(page));
+  assert.ok(views.includes("const cols = useMemo(() => gapSummaryGroups(events, horizons), [events, horizons]);") && !/label: "All gaps"/.test(views));
+  for (const line of ["const fromDate = s.datePreset === \"all\" ? undefined : isoDay(dateRangeAsOf(getDateRangeFromPreset(s.datePreset), s.asOf || undefined).start);", "if (\"bars\" in b) bench = benchGapDirs(b.bars, s.type);",
+    "if (collected.length + evs.length > GAP_MAX_EVENTS) { out.truncated = true; a.cancel.current = true; return; }", "if (def && def.bucket(e) !== cond!.bucket) return false;", "{ key: \"all\", label: \"All gaps\", s: summarize(events, horizons), evs: events },"]) assert.ok(mod.includes(line), line);
+  // One table of horizons and edges: the engine re-exports the defaults module's.
+  assert.ok(lib.includes('export { GAP_HORIZONS, BAR_UNIT, DEFAULT_PCT_EDGES, DEFAULT_ATR_EDGES };') && !/export const GAP_HORIZONS/.test(lib));
+  assert.deepEqual([GAP_S, GAP_V, GAP_MAX_EVENTS], [{ scope: "single", single: "O", pairsText: "", freq: "daily", type: "open", minPct: 0.5, minAtr: 0, datePreset: "5y", asOf: "", hourlyMode: "session", pairFill: "close", includeExDiv: false, bench: "SPY" },
+    { dir: "both", earnings: "all", unit: "pct", pctEdges: "0.5, 1, 2, 3, 5", atrEdges: "0.25, 0.5, 1, 2", hIdx: 2, splitDir: true, bySize: false }, 150_000]);
+  // The date ranges the tool offers are the page's menu: a year or more, or every bar.
+  assert.deepEqual([...GAP_RANGE_KEYS], [...PAGE_DATE_PRESETS.filter((p) => p.days >= 252).map((p) => p.key), "all"]);
+  const e = EVALUATE.find((x) => x.key === "gapfill")!;
+  assert.deepEqual([e.kind, typeof e.detail?.why, typeof e.detail?.summary, Object.keys(e.own!.settings.shape), e.own!.frequencies, e.own!.periods, e.defaults.frequency, e.defaults.datePreset],
+    ["research-gap-evaluate", "string", "function", ["gap", "min_gap_pct", "min_gap_atr", "benchmark", "direction", "earnings", "size_unit", "size_edges", "horizon", "split_by_direction"], ["daily", "weekly", "monthly"], GAP_RANGE_KEYS, "daily", "5y"]);
+  assert.deepEqual(EVALUATE.map((x) => x.key).slice(15), ["gapfill"]);
+  // The tabs' filter, on gaps made by hand: the direction, the earnings days kept or left out, one name, one
+  // condition's bucket (the direction condition's own).
+  const ev = (sym: string, dir: "up" | "down", earnings: boolean) => ({ sym, dir, earnings }) as never;
+  const evs = [ev("A", "up", false), ev("A", "down", true), ev("B", "up", true), ev("B", "down", false), ev("B", "up", false)];
+  const kept = (v: { dir: "both" | "up" | "down"; earnings: "all" | "only" | "exclude" }, sym: string | null = null, cond: { key: string; bucket: string } | null = null) => filterGapEvents(evs, v, sym, cond).map((e) => evs.indexOf(e));
+  assert.deepEqual([kept({ dir: "both", earnings: "all" }), kept({ dir: "up", earnings: "all" }), kept({ dir: "down", earnings: "all" }), kept({ dir: "both", earnings: "only" }), kept({ dir: "both", earnings: "exclude" }), kept({ dir: "up", earnings: "exclude" }),
+    kept({ dir: "both", earnings: "all" }, "B"), kept({ dir: "both", earnings: "only" }, "B"), kept({ dir: "both", earnings: "all" }, null, { key: "dir", bucket: "Down" }), kept({ dir: "both", earnings: "all" }, null, { key: "no such condition", bucket: "x" })],
+    [[0, 1, 2, 3, 4], [0, 2, 4], [1, 3], [1, 2], [0, 3, 4], [0, 4], [2, 3, 4], [2], [1, 3], [0, 1, 2, 3, 4]]);
+});
+
+test("research_evaluate, Gap Analysis: every gap found again from the bars, and each table counted again from the gaps", async () => {
+  const G = await import("@/lib/gapAnalysis"), bars = await import("@/lib/gapBars");
+  const e = EVALUATE.find((x) => x.key === "gapfill")!, sc = SCREENS.find((x) => x.key === "gapfill")!;
+  const run = async (ask: { frequency?: string; period?: string }, settings: Record<string, unknown>, names: string[]) => {
+    const metas = names.map((ticker) => ({ ticker, name: ticker })), frequency = ask.frequency ?? e.defaults.frequency, period = ask.period ?? e.defaults.datePreset;
+    const s = e.own!.settings.parse(settings);
+    const spec = JSON.parse(JSON.stringify(e.detail!.spec({ c: { frequency, period, side: "long", targetPct: 0, minHold: 0 }, s, metas, screenAsk: { frequency, period, firingFilter: "recent", firingBars: 0 }, sc })));
+    const data = await RESEARCH[e.kind](spec) as Record<string, any>;
+    return { spec, data, row: (t: string) => data.rows.find((r: any) => r.ticker === t) };
+  };
+  const mean = (xs: number[]) => xs.reduce((p, q) => p + q, 0) / xs.length;
+  const close = (x: number | null, y: number, what: string) => assert.ok(x != null && Math.abs(x - y) <= 6e-6 * Math.abs(y) + 1e-12, `${what}: ${x} against ${y}`);
+  const names = ["T1", "AAA", "BBB", "GONE"];
+  // A gap smaller than a tenth of a percent counts, so that walks with small steps have gaps to count.
+  const { spec, data, row } = await run({}, { min_gap_pct: 0.1, benchmark: "" }, names);
+  assert.deepEqual([spec.settings, spec.view], [{ freq: "daily", type: "open", minPct: 0.1, minAtr: 0, datePreset: "5y", bench: "" }, { dir: "both", earnings: "all", unit: "pct", hIdx: 2, splitDir: true }]);
+  assert.deepEqual([data.asked, data.truncated, data.horizon, data.horizons, row("GONE").none, typeof row("GONE").why], [4, false, "20d", ["1d", "5d", "20d", "60d"], true, "string"]);
+  // Each name's gaps, found again from its bars: an open beyond the prior close by the least size, on or after the
+  // range's first day; filled when a bar from the gap bar on trades back to the prior close.
+  const hz = GAP_HZ.daily;
+  let total = 0, filledTotal = 0;
+  const all: { sym: string; dir: string; filled: boolean; barsToFill: number | null; avail: number; size: number; date: string }[] = [];
+  for (const t of names.slice(0, 3)) {
+    const a = row(t), got = await bars.loadGapBars(t, "daily", { pairFill: "close" }) as { bars: any; meta: any };
+    const b = got.bars, n = b.closes.length;
+    // The range's first day, as the page works it out.
+    const from = dateRangeAsOf(levelsDateRange("5y"), undefined).start.toISOString().slice(0, 10);
+    const mine: typeof all = [];
+    for (let i = 1; i < n; i++) {
+      const prev = b.closes[i - 1], o = b.opens[i];
+      const dir = o > prev ? "up" : o < prev ? "down" : null;
+      if (!dir) continue;
+      const size = Math.abs(o - prev) / prev * 100;
+      if (size < 0.1 || b.dates[i] < from) continue;
+      let fill: number | null = null;
+      for (let k = i; k < n; k++) if (dir === "up" ? b.lows[k] <= prev : b.highs[k] >= prev) { fill = k - i; break; }
+      mine.push({ sym: t, dir, filled: fill != null, barsToFill: fill, avail: n - 1 - i, size, date: b.dates[i] });
+    }
+    // The answer's log is the name's gaps, newest first, 500 at most; the counts are of them all.
+    const newest = [...mine].reverse().slice(0, 500);
+    assert.deepEqual(a.log.map((x: any) => [x.date, x.dir, x.filled, x.barsToFill]), newest.map((x) => [x.date, x.dir, x.filled, x.barsToFill]), `${t}: its gaps`);
+    a.log.forEach((x: any, k: number) => close(x.sizePct, newest[k].size, `${t} ${x.date} size`));
+    assert.ok(mine.length > 500 && a.log.length === 500, `${t}: ${mine.length} gaps, the newest 500 sent`);
+    assert.deepEqual([a.n, a.up, a.down, a.openNow, a.bars, a.to], [mine.length, mine.filter((x) => x.dir === "up").length, mine.filter((x) => x.dir === "down").length, mine.filter((x) => !x.filled).length, n, b.keys[n - 1]]);
+    // A fill within a horizon is decided for the gaps that filled inside it or have that many bars after them.
+    hz.forEach((h, k) => {
+      const decided = mine.filter((x) => (x.filled && x.barsToFill! <= h) || x.avail >= h), yes = decided.filter((x) => x.filled && x.barsToFill! <= h);
+      assert.deepEqual([a.rates[k].h, a.rates[k].n], [`${h}d`, decided.length], `${t} ${h}d: the gaps old enough to say`);
+      if (decided.length) close(a.rates[k].rate, yes.length / decided.length * 100, `${t} ${h}d fill rate`);
+    });
+    if (mine.length) close(a.everRate, mine.filter((x) => x.filled).length / mine.length * 100, `${t} ever filled`);
+    total += mine.length; filledTotal += mine.filter((x) => x.filled).length; all.push(...mine);
+  }
+  assert.ok(total > 300 && filledTotal > 100, `${total} gaps found again, ${filledTotal} of them filled`);
+  // The pooled Summary: all, up and down, counted from every name's gaps.
+  assert.deepEqual(data.summary.map((g: any) => [g.key, g.n, g.filledEver, g.open]), (["all", "up", "down"] as const).map((k) => { const xs = all.filter((x) => k === "all" || x.dir === k); return [k, xs.length, xs.filter((x) => x.filled).length, xs.filter((x) => !x.filled).length]; }));
+  const g0 = data.summary[0];
+  close(g0.everRate, filledTotal / total * 100, "pooled ever filled"); close(g0.sameBarRate, all.filter((x) => x.barsToFill === 0).length / total * 100, "pooled filled on the gap bar"); close(g0.avgSize, mean(all.map((x) => x.size)), "pooled average size");
+  assert.deepEqual([data.gaps, data.gapsBeforeView], [total, total]);
+  // By period: each year's gaps, and its fill rate at the horizon over the gaps old enough to say.
+  for (const r of data.timeline) {
+    const xs = all.filter((x) => x.date.startsWith(r.period)), decided = xs.filter((x) => (x.filled && x.barsToFill! <= 20) || x.avail >= 20);
+    assert.deepEqual([r.n, r.up, r.down, r.eligible], [xs.length, xs.filter((x) => x.dir === "up").length, xs.filter((x) => x.dir === "down").length, decided.length], `timeline ${r.period}`);
+    if (decided.length) close(r.rate, decided.filter((x) => x.filled && x.barsToFill! <= 20).length / decided.length * 100, `timeline ${r.period} rate`);
+  }
+  assert.equal(data.timeline.reduce((k: number, r: any) => k + r.n, 0), total);
+  // By size: each bucket's gaps, up and down apart, every gap in one bucket.
+  const edges = [0, ...parseGapEdges(GAP_V.pctEdges), Infinity];
+  for (const b of data.bySize) {
+    const k = data.bySize.filter((x: any) => x.dir === b.dir).indexOf(b);
+    assert.ok(k >= 0 && (b.dir === "up" || b.dir === "down"));
+    const lo = edges.find((_, i) => `${edges[i]}–${edges[i + 1]}%` === b.label || `${edges[i]}%+` === b.label)!, hi = edges[edges.indexOf(lo) + 1];
+    assert.equal(b.n, all.filter((x) => x.dir === b.dir && x.size >= lo && x.size < hi).length, `${b.dir} ${b.label}`);
+  }
+  assert.equal(data.bySize.reduce((k: number, b: any) => k + b.n, 0), total);
+  // The conditions: the baseline is the pooled fill rate at the horizon; a condition's buckets hold each gap once at most.
+  const decided20 = all.filter((x) => (x.filled && x.barsToFill! <= 20) || x.avail >= 20);
+  close(data.conditions.baseline, decided20.filter((x) => x.filled && x.barsToFill! <= 20).length / decided20.length * 100, "baseline");
+  assert.equal(data.conditions.baseN, decided20.length);
+  const dirCond = data.conditions.results.find((c: any) => c.key === "dir");
+  assert.deepEqual(dirCond.rows.map((r: any) => [r.bucket, r.total]), [["Up", all.filter((x) => x.dir === "up").length], ["Down", all.filter((x) => x.dir === "down").length]]);
+  for (const c of data.conditions.results) { assert.ok(c.rows.length >= 2 && c.rows.reduce((k: number, r: any) => k + r.total, 0) <= total, c.key); for (const r of c.rows) if (r.rate != null) assert.ok(Math.abs(r.lift - (r.rate - data.conditions.baseline)) <= 2e-4, `${c.key} ${r.bucket} against the baseline: ${r.lift}`); }
+  assert.ok(data.conditions.results.length >= 10 && !data.conditions.results.some((c: any) => c.key === "bench" || c.key === "hour"), "no benchmark asked for, daily bars: neither condition");
+
+  // What was asked changes the run: the view's filters, the gap's kind, the least size, the bars, the range.
+  const up = (await run({}, { min_gap_pct: 0.1, benchmark: "", direction: "up" }, names)).data;
+  assert.deepEqual([up.gaps, up.gapsBeforeView, up.summary[2].n], [all.filter((x) => x.dir === "up").length, total, 0]);
+  const big = (await run({}, { min_gap_pct: 1, benchmark: "" }, names)).data;
+  assert.equal(big.gaps, all.filter((x) => x.size >= 1).length);
+  const full = (await run({}, { min_gap_pct: 0.1, benchmark: "", gap: "full" }, names)).data;
+  assert.ok(full.gaps < total, "a full gap is rarer than an open one");
+  const together = (await run({}, { min_gap_pct: 0.1, benchmark: "", split_by_direction: false, size_edges: "1, 3" }, names)).data;
+  assert.deepEqual(together.bySize.map((b: any) => [b.label, b.dir, b.n]), [["0–1%", "all", all.filter((x) => x.size < 1).length], ["1–3%", "all", all.filter((x) => x.size >= 1 && x.size < 3).length], ["3%+", "all", all.filter((x) => x.size >= 3).length]].filter((x) => x[2]));
+  const h1 = (await run({}, { min_gap_pct: 0.1, benchmark: "", horizon: 1 }, names)).data;
+  assert.ok(h1.horizon === "1d" && h1.conditions.baseline < data.conditions.baseline, "a shorter horizon: fewer gaps filled inside it");
+  const wkRun = await run({ frequency: "weekly", period: "10y" }, { min_gap_pct: 0.1, benchmark: "" }, names), wk = wkRun.data;
+  assert.deepEqual([wk.horizons, wk.horizon], [["1w", "4w", "13w", "26w"], "13w"]);
+  // Weekly bars are the name's weeks, and a fill within a horizon is counted in weeks: found again from them.
+  for (const t of ["T1", "AAA"]) {
+    const a = wkRun.row(t), b = ((await bars.loadGapBars(t, "weekly", { pairFill: "close" })) as { bars: any }).bars, n = b.closes.length;
+    const from = dateRangeAsOf(levelsDateRange("10y"), undefined).start.toISOString().slice(0, 10);
+    const mine: { filled: boolean; barsToFill: number | null; avail: number; i: number; up: boolean }[] = [];
+    for (let i = 1; i < n; i++) {
+      const prev = b.closes[i - 1], o = b.opens[i];
+      if (o === prev || Math.abs(o - prev) / prev * 100 < 0.1 || b.dates[i] < from) continue;
+      let fill: number | null = null;
+      for (let k = i; k < n; k++) if (o > prev ? b.lows[k] <= prev : b.highs[k] >= prev) { fill = k - i; break; }
+      mine.push({ filled: fill != null, barsToFill: fill, avail: n - 1 - i, i, up: o > prev });
+    }
+    assert.ok(n < 700 && mine.length > 50, `${t}: ${n} weeks, ${mine.length} gaps`);
+    // The return with the gap, from the gap bar's close to the close each horizon's weeks on.
+    const newest = [...mine].reverse();
+    let fwdSeen = 0;
+    a.log.forEach((x: any, j: number) => GAP_HZ.weekly.forEach((h) => {
+      const g = newest[j], k = g.i + h;
+      assert.deepEqual(Object.keys(x.fwd), ["1w", "4w", "13w", "26w"]);
+      if (k >= n) return assert.equal(x.fwd[`${h}w`], null, `${t} ${x.date} ${h}w: not that many weeks yet`);
+      const r = (b.closes[k] / b.closes[g.i] - 1) * 100;
+      close(x.fwd[`${h}w`], g.up ? r : -r, `${t} ${x.date} ${h}w return with the gap`); fwdSeen++;
+    }));
+    assert.ok(fwdSeen > 150, `${fwdSeen} returns found again`);
+    assert.deepEqual([a.bars, a.n, a.openNow], [n, mine.length, mine.filter((x) => !x.filled).length], `${t} weekly`);
+    GAP_HZ.weekly.forEach((h, k) => {
+      const decided = mine.filter((x) => (x.filled && x.barsToFill! <= h) || x.avail >= h);
+      assert.deepEqual([a.rates[k].h, a.rates[k].n], [`${h}w`, decided.length], `${t} ${h}w: the gaps old enough to say`);
+      if (decided.length) close(a.rates[k].rate, decided.filter((x) => x.filled && x.barsToFill! <= h).length / decided.length * 100, `${t} ${h}w fill rate`);
+    });
+  }
+  const allBars = (await run({ period: "all" }, { min_gap_pct: 0.1, benchmark: "" }, names)).data;
+  assert.ok(allBars.gaps > total, "every bar holds more gaps than five years");
+  // A benchmark: its own gap that bar, as a condition.
+  const withBench = (await run({}, { min_gap_pct: 0.1, benchmark: "BBB" }, ["AAA", "T1"])).data;
+  assert.ok(withBench.conditions.results.some((c: any) => c.key === "bench"), "the benchmark condition");
 });

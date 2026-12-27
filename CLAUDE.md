@@ -723,7 +723,9 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
     says so (`table`: Universal Hit-Rate, the run its Screen's `library` names, asked `full`). A page whose Evaluate is
     a view it opens for one name says so (`detail`, with its own spec, row and caution: the Reversion Scanner's Signal
     Analyzer, `scannerActiveBucket`; Fibonacci's ladder, `fibLadder`). The date ranges are the page's own (its Screen
-    entry's `periods`). A page joins with one entry in `EVALUATE`; its configuration
+    entry's `periods`). A page whose Evaluate isn't its Screen's configuration gives settings of its own (`own`: Gap
+    Analysis, a page beside the Open gaps screen; its run is `lib/gapAnalysisRun.ts`, its defaults the pure
+    `lib/gapAnalysisDefaults.ts`), and a `detail` page can add what its run says of the names as a whole (`summary`). A page joins with one entry in `EVALUATE`; its configuration
     is its `SCREENS` entry's (settings, refusals, name). Run the old handler's body against the module before the
     old body goes.
   - Tests: `research-run` (the real engine) and `mcp.test.ts`.

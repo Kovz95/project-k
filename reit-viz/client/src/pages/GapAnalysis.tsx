@@ -24,9 +24,9 @@ import { GroupScopeControl } from "@/components/GroupScopeControl";
 import { useBasketScope, BasketScopeSelect, BasketPriceOnlyNote } from "@/components/BasketScopeSelect";
 import { useBasketOutsiders } from "@/lib/basketMembers";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
-import { forEachBounded, RUN_LANES, scopeTargets } from "@/lib/boundedRun";
+import { RUN_LANES, scopeTargets } from "@/lib/boundedRun";
 import { createSweepPool, type SweepPool } from "@/lib/sweepPool";
-import { DATE_PRESETS, getDateRangeFromPreset, dateRangeAsOf } from "@/lib/datePresets";
+import { DATE_PRESETS } from "@/lib/datePresets";
 import DateInput from "@/components/DateInput";
 import { PagePresets } from "@/components/PagePresets";
 import { useUniversePin } from "@/lib/universePin";
@@ -35,15 +35,17 @@ import { SkippedNames } from "@/components/SkippedNames";
 import { Hinted } from "@/components/Hinted";
 import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import {
-  detectGaps, benchGapDirs, GAP_HORIZONS, BAR_UNIT, DEFAULT_PCT_EDGES, DEFAULT_ATR_EDGES, GAP_CONDITIONS,
-  type GapEvent, type GapFreq, type GapType, type GapSizeUnit, type GapOpts, type NameMeta,
+  detectGaps, GAP_HORIZONS, BAR_UNIT,
+  type GapEvent, type GapFreq, type GapType, type NameMeta,
 } from "@/lib/gapAnalysis";
-import { loadGapBars, parsePair, type PairFill } from "@/lib/gapBars";
+import { GAP_DEFAULT_SETTINGS, GAP_DEFAULT_VIEW, GAP_MAX_EVENTS, parseGapEdges, type GapScope, type GapSettings, type GapViewSettings } from "@/lib/gapAnalysisDefaults";
+import { gapAnalysisRun, filterGapEvents, type GapRun } from "@/lib/gapAnalysisRun";
+import { parsePair } from "@/lib/gapBars";
 import { SummaryView, ThresholdsView, TimeToFillView, ConditionsView, GapLogView, ByNameView } from "@/components/gapAnalysis/GapViews";
 import GapFillScreener from "@/pages/GapFillScreener";
 import "@/lib/hints/gapAnalysis"; // registers the page's control hints
 
-type Scope = "single" | "universe" | "pairs" | "combos";
+type Scope = GapScope;
 type Tab = "summary" | "thresholds" | "ttf" | "conditions" | "log" | "names" | "open";
 
 const TABS: Array<{ key: Tab; label: string }> = [
@@ -66,45 +68,15 @@ const FREQS: Array<{ key: GapFreq; label: string }> = [
 ];
 const RANGE_PRESETS = [...DATE_PRESETS.filter((p) => p.days >= 252), { label: "All", key: "all", days: 0 }];
 
-/** Gap events kept in memory per run (roughly 60 MB); past it the run stops collecting. */
-const MAX_EVENTS = 150_000;
 /** Events kept in the reload copy. */
 const MAX_PERSIST_EVENTS = 20_000;
 
-interface Settings {
-  scope: Scope;
-  single: string;
-  pairsText: string;
-  freq: GapFreq;
-  type: GapType;
-  minPct: number;
-  minAtr: number;
-  datePreset: string;
-  asOf: string;
-  hourlyMode: "session" | "every";
-  pairFill: PairFill;
-  includeExDiv: boolean;
-  bench: string;
-}
-interface ViewSettings {
-  dir: "both" | "up" | "down";
-  earnings: "all" | "only" | "exclude";
-  unit: GapSizeUnit;
-  pctEdges: string;
-  atrEdges: string;
-  hIdx: number;
-  splitDir: boolean;
-  bySize: boolean;
-}
+type Settings = GapSettings;
+type ViewSettings = GapViewSettings;
 interface RunInfo { freq: GapFreq; type: GapType; hourlyMode: "session" | "every"; label: string; at: string; truncated: boolean; names: number }
 
-const DEFAULT_SETTINGS: Settings = {
-  scope: "single", single: "O", pairsText: "", freq: "daily", type: "open", minPct: 0.5, minAtr: 0,
-  datePreset: "5y", asOf: "", hourlyMode: "session", pairFill: "close", includeExDiv: false, bench: "SPY",
-};
-const DEFAULT_VIEW: ViewSettings = {
-  dir: "both", earnings: "all", unit: "pct", pctEdges: DEFAULT_PCT_EDGES.join(", "), atrEdges: DEFAULT_ATR_EDGES.join(", "), hIdx: 2, splitDir: true, bySize: false,
-};
+const DEFAULT_SETTINGS = GAP_DEFAULT_SETTINGS;
+const DEFAULT_VIEW = GAP_DEFAULT_VIEW;
 
 function parsePairs(text: string): string[] {
   const out: string[] = [];
@@ -114,9 +86,8 @@ function parsePairs(text: string): string[] {
   }
   return out;
 }
-const parseEdges = (s: string) => s.split(/[\s,;]+/).map(Number).filter((x) => Number.isFinite(x) && x > 0);
+const parseEdges = parseGapEdges;
 const slimEvents = (rows: GapEvent[]) => (rows.length <= MAX_PERSIST_EVENTS ? rows : []);
-const isoDay = (d: Date) => d.toISOString().slice(0, 10);
 
 export default function GapAnalysis({ initialTab }: { initialTab?: Tab } = {}) {
   const tv = useTimeView();
@@ -207,40 +178,17 @@ export default function GapAnalysis({ initialTab }: { initialTab?: Tab } = {}) {
     setEvents([]);
     setMetas([]);
     setProgress([0, targets.length]);
-    const collected: GapEvent[] = [];
-    const metaOut: NameMeta[] = [];
-    const skip: Array<{ ticker: string; reason: string }> = [];
-    let truncated = false;
+    // The run itself is lib/gapAnalysisRun (which the connector's run calls too); the detector here is the page's pool.
+    const out: GapRun = { events: [], metas: [], skipped: [], truncated: false };
+    const collected = out.events, metaOut = out.metas, skip = out.skipped;
     const pool = createSweepPool(() => new Worker(new URL("../workers/gapAnalysis.worker.ts", import.meta.url), { type: "module" }));
     poolRef.current = pool;
     try {
-      const fromDate = s.datePreset === "all" ? undefined : isoDay(dateRangeAsOf(getDateRangeFromPreset(s.datePreset), s.asOf || undefined).start);
-      let bench: Record<string, number> | undefined;
-      const benchSym = s.bench.trim().toUpperCase();
-      if (benchSym) {
-        const b = await loadGapBars(benchSym, s.freq, { asOf: s.asOf || undefined, pairFill: s.pairFill });
-        if ("bars" in b) bench = benchGapDirs(b.bars, s.type);
-      }
-      const opts: GapOpts = {
-        type: s.type, minPct: s.minPct, minAtr: s.minAtr, hourlyMode: s.hourlyMode, includeExDiv: s.includeExDiv,
-        horizons: GAP_HORIZONS[s.freq], fromDate, bench,
-      };
-      let done = 0;
-      await forEachBounded(targets, async (item) => {
-        try {
-          const r = await loadGapBars(item.ticker, s.freq, { asOf: s.asOf || undefined, pairFill: s.pairFill });
-          if ("skip" in r) { skip.push({ ticker: item.ticker, reason: r.skip }); return; }
-          const sym = r.meta.sym;
-          const evs = (await pool.run<GapEvent[]>({ type: "detect", sym, bars: r.bars, opts }, async () => detectGaps(sym, r.bars, opts))) ?? [];
-          metaOut.push({ ...r.meta, name: item.name || sym });
-          if (collected.length + evs.length > MAX_EVENTS) { truncated = true; cancelRef.current = true; return; }
-          for (const e of evs) collected.push(e);
-        } catch (err: any) {
-          skip.push({ ticker: item.ticker, reason: err?.message || "error" });
-        } finally {
-          setProgress([++done, targets.length]);
-        }
-      }, { lanes: Math.max(RUN_LANES, pool.size), isCancelled: () => cancelRef.current });
+      await gapAnalysisRun({
+        targets, s, out, cancel: cancelRef, lanes: Math.max(RUN_LANES, pool.size),
+        detect: (sym, bars, opts) => pool.run<GapEvent[]>({ type: "detect", sym, bars, opts }, async () => detectGaps(sym, bars, opts)),
+        onProgress: (done, total) => setProgress([done, total]),
+      });
     } catch (err: any) {
       setRunError(err?.message || String(err));
     } finally {
@@ -253,7 +201,7 @@ export default function GapAnalysis({ initialTab }: { initialTab?: Tab } = {}) {
       persistMetas(metaOut);
       setSkipped(skip);
       const label = s.scope === "single" ? (targets[0]?.ticker ?? "") : `${targets.length} ${s.scope === "universe" ? "names" : "pairs"}`;
-      setRunInfo({ freq: s.freq, type: s.type, hourlyMode: s.hourlyMode, label, at: new Date().toISOString(), truncated, names: metaOut.length });
+      setRunInfo({ freq: s.freq, type: s.type, hourlyMode: s.hourlyMode, label, at: new Date().toISOString(), truncated: out.truncated, names: metaOut.length });
       setRunning(false);
     }
   }, [running, targets, s, setEvents, setMetas, persistEvents, persistMetas, setRunInfo]);
@@ -265,17 +213,7 @@ export default function GapAnalysis({ initialTab }: { initialTab?: Tab } = {}) {
   const freq = runInfo?.freq ?? s.freq;
   const horizons = GAP_HORIZONS[freq];
   const hIdx = Math.min(Math.max(0, v.hIdx), horizons.length - 1);
-  const filtered = useMemo(() => {
-    const def = cond ? GAP_CONDITIONS.find((c) => c.key === cond.key) : null;
-    return events.filter((e) => {
-      if (v.dir !== "both" && e.dir !== v.dir) return false;
-      if (v.earnings === "only" && !e.earnings) return false;
-      if (v.earnings === "exclude" && e.earnings) return false;
-      if (symFilter && e.sym !== symFilter) return false;
-      if (def && def.bucket(e) !== cond!.bucket) return false;
-      return true;
-    });
-  }, [events, v.dir, v.earnings, symFilter, cond]);
+  const filtered = useMemo(() => filterGapEvents(events, v, symFilter, cond), [events, v.dir, v.earnings, symFilter, cond]);
   const edges = useMemo(() => parseEdges(v.unit === "pct" ? v.pctEdges : v.atrEdges), [v.unit, v.pctEdges, v.atrEdges]);
   const filteredMetas = useMemo(() => (symFilter ? metas.filter((m) => m.sym === symFilter) : metas), [metas, symFilter]);
 
@@ -513,7 +451,7 @@ export default function GapAnalysis({ initialTab }: { initialTab?: Tab } = {}) {
           {runInfo && !running && (
             <div className="text-[10px] text-muted-foreground" data-testid="gapan-run-info">
               Last run: {runInfo.label} · {runInfo.freq} · {runInfo.type === "open" ? "open gaps" : "full gaps"}{runInfo.freq === "hourly" ? ` (${runInfo.hourlyMode === "session" ? "session opens" : "every bar"})` : ""} · {events.length.toLocaleString()} gaps over {runInfo.names} {runInfo.names === 1 ? "series" : "series"} · {formatMoment(runInfo.at, tv)}
-              {runInfo.truncated && <span className="text-amber-400"> · stopped at {MAX_EVENTS.toLocaleString()} gaps: raise the minimum size or narrow the scope</span>}
+              {runInfo.truncated && <span className="text-amber-400"> · stopped at {GAP_MAX_EVENTS.toLocaleString()} gaps: raise the minimum size or narrow the scope</span>}
               {stale && <span className="text-amber-400"> · settings changed since: Run again</span>}
               {events.length > MAX_PERSIST_EVENTS && <span> · too many gaps to keep across a reload</span>}
             </div>
