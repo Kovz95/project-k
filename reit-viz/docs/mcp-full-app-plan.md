@@ -292,9 +292,21 @@ basket. Those two are arguments of the four tools themselves (`pairs: ["A/B", �
 `as_basket: true` with them), read once in `server/mcp/researchSubject.ts`; a page takes them where its entry
 says so (`subjects`), with what each runs on there, and a page that doesn't says which does. On MA Cross a pair
 is the page's Pair Combo row (daily bars, the price, its own returns) and a basket its Basket on "combined" (the
-site's own index of the names, equal weights at its start). A saved screen reopens the page in that mode. Next:
-the metric and the projected bars on the other optimizer pages (eleven more have the projected bars), then pairs
-and a basket on them.
+site's own index of the names, equal weights at its start). A saved screen reopens the page in that mode.
+RSI Regime's four tools take all four too (a metric, the projected bars, pairs, a basket): what the optimizer
+pages share is `server/mcp/researchInput.ts` (the `metric` setting, the five bars, the pages' rule for pairs and
+a combined basket), so the next page is its entries and its tests.
+
+Which pages have what, read off each page's own Frequency list and Input Series (2026-12-27; an earlier count
+of "twelve pages with projected bars" counted pages whose code names them but which don't offer them):
+- **Projected bars (W/D, M/D)**: MA Cross and RSI Regime (done), Oscillators, ROC, Z-Score, Momentum, Combo.
+  Slow Stochastic, HARSI, Dual MA, TVA and Range offer daily, weekly and monthly only.
+- **A metric as the input**: MA Cross and RSI Regime (done), Oscillators, ROC, Slow Stochastic, HARSI, Range
+  (their nightly kinds take `metric`); Z-Score already takes its own metric; Momentum has its own input.
+- **Pairs and a combined basket**: every optimizer page has the modes; MA Cross and RSI Regime are done.
+
+Next: ROC and Oscillators (all four), then Slow Stochastic and HARSI (a metric, pairs, a basket), then Z-Score,
+Momentum and Combo.
 
 **B6. The pages outside Research that compute in the browser**: Weekly Ranks, Pair Rank, Rank Matrix,
 Correlation, PCA, Similar Setups, Analogs, Sigma move, Price Action, the walls. Each needs its own run in a worker
@@ -759,7 +771,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 251: 201 covered, 18 partly, 13 to build, 6 off, 13 need none |
+| Things a person does on viz's pages | 252: 202 covered, 18 partly, 13 to build, 6 off, 13 need none |
 | Things a person does in the alert section | 49: 37 covered, 0 partly, 2 to build, 9 off, 1 need none |
 | Server routes | 272: 194 covered, 0 partly, 12 to build, 46 off, 20 need none |
 | Alert section actions | 133: 78 covered, 0 partly, 6 to build, 47 off, 2 need none |
@@ -987,6 +999,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`rsi-regime-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
+|  | A metric as the input series, the bars projected onto daily ones (W/D, M/D), pairs and the names as one basket, on Optimize, Screen, the saved screen and Evaluate | ✅ `research_optimize`, `research_screen`, `save_research_screen`, `research_evaluate` |
 | **Oscillators** `/oscillators` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |

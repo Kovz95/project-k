@@ -1005,6 +1005,23 @@ With `viz:write`:
   - Not in it: pairs, a metric as the input series, the hourly frequencies, Evaluate and Screen.
   - The page opened with 10Y lit and a range from 2000 to today, so a first run read every bar there was until a
     preset was pressed. It opens on the lit preset's range now.
+  - **A metric, projected bars, pairs and a basket** (2026-12-27, B5): on Optimize, Screen, the saved screen and
+    Evaluate, as on MA Cross and by the same shared pieces (`server/mcp/researchInput.ts`: the `metric` setting,
+    the page's five bars, and the pages' rule for pairs and a combined basket; `researchSubject.ts` for the two
+    arguments).
+    - `metric`: the RSI on a workbook metric, what followed on the price (the engine's `loadSignalSeries`). The
+      runs take it as the nightly kind does (`spec.metric`; Evaluate's run reads `inputMetric`).
+    - `frequency: weekly_on_daily` or `monthly_on_daily`: the RSI on finished weeks' (months') closes, carried onto
+      the days; a configuration starts its period × 5 (× 21) and 126 bars in (`rsiWarmup`).
+    - Pairs are the page's Pair Combo rows, on daily bars only; a basket its Basket on "combined", on any of the
+      five bars. Neither reads a metric ("Pairs and combined baskets run on price", the page's own note): refused.
+    - A saved screen reopens the page in that mode, on that Input Series and frequency; this page's own saved
+      state has always carried its pair list.
+    - `evaluateScope` (`server/alerts/research.ts`) is the one rule for how a page's Evaluate handler is told what
+      it reads: a pair's row is the page's Pair mode on its legs, a basket its Basket on "combined".
+    - Checked on the real runs: every Evaluate signal, the Screen's firing names and Optimize's counts for a
+      sample of configurations in both signal modes, each counted again from a Wilder RSI written out in the test,
+      on the metric, on the ratio, on the index and on weekly closes carried onto days.
 - **Oscillators** (2026-12-25, first as `oscillators`) is the third Research page, and the first whose sweep had to move.
   - The page's Stochastic sweep was written inside its component. It is `runStochSweep` in
     `client/src/lib/oscillatorsRun.ts` now, line for line, and the page calls it; the settings, grids and labels are

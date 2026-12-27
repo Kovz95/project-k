@@ -1,0 +1,46 @@
+// What the optimizer pages' runs share beside their own settings (the plan's B5): a workbook metric as the input
+// series (the pages' Input Series picker), and the bars projected onto daily ones (W/D, M/D). One definition for
+// every page whose entries take them.
+import { z } from "zod";
+import { defaultInputSelection } from "@/lib/optimizerInputDefaults";
+import { isPriceMetric } from "@shared/metricChange";
+
+type Row = Record<string, any>;
+
+/** The `metric` setting: the page's Input Series, the price unless a workbook metric is named. */
+export const METRIC_SHAPE = { metric: z.string().min(1).max(80).default(defaultInputSelection.series as string) };
+export const METRIC_DOC = {
+  metric: "the series the signals are read on: close (the price), or a workbook metric by its exact name from list_metrics (a multiple, a yield, an estimate), the page's Input Series; what followed a signal is read on the price either way",
+};
+/** The series the signals are read on, as the page's Input Series holds it: the price, or a workbook metric
+ *  (lib/signalSeries inputMetricOf: a price's name is no metric). What followed is read on the price either way. */
+export const metricOf = (s: Row): string | null => (isPriceMetric(s.metric) ? null : String(s.metric).trim());
+/** The page's Input Series state for it. */
+export const inputOf = (s: Row) => { const metric = metricOf(s); return metric ? { kind: "workbook", metric } : defaultInputSelection; };
+/** The metric as the answer says it back: only when one was asked for. */
+export const metricAsked = (s: Row): Row => (metricOf(s) ? { metric: metricOf(s) } : {});
+
+/** A page's five Frequency buttons where it offers the projected bars: the averages (or the indicator) on finished
+ *  weeks or months, carried onto the days. A page's entry lists them once its runs take them. */
+export const WITH_PROJECTED = ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"] as const;
+
+/** Pairs and the names as one basket on an optimizer page (its Pair Combo mode, and its Basket on "combined"): what
+ *  each doesn't go with, by the pages' own rule. A pair runs on daily bars alone (the pages offer no other
+ *  frequency in their pair modes), both run on the price (a metric is ignored there, so here it is refused), and
+ *  neither has a peer group (a relative basis reads a name's class). `relative`: whether the settings ask for one. */
+export const optimizerSubjects = (o: { relative?: (s: Row) => boolean; basketBars?: string } = {}) => {
+  const refuse = (kind: "pairs" | "basket") => (c: { frequency: string }, s: Row): string | undefined => {
+    const what = kind === "pairs" ? "pairs run" : "a basket runs";
+    if (kind === "pairs" && c.frequency !== "daily") return `pairs run on daily bars: the page offers no other frequency for them (asked for ${c.frequency})`;
+    if (metricOf(s)) return `${what} on the price: no metric with ${kind === "pairs" ? "them" : "it"} (the page ignores one there)`;
+    if (o.relative?.(s)) return `${what} on its own returns: basis relative reads a name's workbook peers, and ${kind === "pairs" ? "a pair" : "a basket"} has none`;
+    return undefined;
+  };
+  const tail = o.relative ? "on the price (no metric) and its own returns (no relative basis)" : "on the price (no metric)";
+  return {
+    pairs: { limits: `daily bars only, ${tail}`, refuse: refuse("pairs") },
+    basket: { limits: `${o.basketBars ?? "any of the page's bars"}, ${tail}`, refuse: refuse("basket") },
+  };
+};
+/** The page's mode for what a run is asked about: its Pair Combo list, or its Basket (each name, or combined). */
+export const modeOf = (kind: "names" | "pairs" | "basket"): string => (kind === "pairs" ? "pairCombo" : "basket");

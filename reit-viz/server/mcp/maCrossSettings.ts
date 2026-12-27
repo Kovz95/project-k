@@ -7,8 +7,7 @@ import {
   FAST_PERIODS, MA_CROSS_DEFAULTS as D, MA_CROSS_EVAL_DEFAULTS as E, MA_CROSS_LIMITS as L, MA_FRESH_SIGNAL_TYPES, MA_INDICATOR_SOURCES, MA_SIGNAL_FAMILIES, MA_SIGNAL_TYPES, MA_TRIPLE_PERIODS, MA_TYPES,
   PRICE_CROSS_PERIODS, SLOW_PERIODS, maComboLabel, maCrossLabel, maIndicatorCrossLabel, maIndicatorName, maLegLabel, maPriceCrossLabel, maSlopeLabel, maTripleLabel,
 } from "@/lib/maCrossDefaults";
-import { defaultInputSelection } from "@/lib/optimizerInputDefaults";
-import { isPriceMetric } from "@shared/metricChange";
+import { METRIC_DOC, METRIC_SHAPE, WITH_PROJECTED, inputOf, metricOf, modeOf, optimizerSubjects } from "./researchInput";
 
 type Row = Record<string, any>;
 /** A combo leg as the page holds one (lib/maSweep ComboLeg). */
@@ -41,35 +40,19 @@ const tripleOf = (text: unknown): [number, number, number] => String(text).split
 
 /** The bars the page offers: its three, and the two it projects (the averages on weekly or monthly bars, carried
  *  onto the daily bars, where the signals are read). The page's Frequency buttons. */
-export const MA_FREQUENCIES = ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"] as const;
+export const MA_FREQUENCIES = WITH_PROJECTED;
 
-/** The series the signals are read on, as the page's Input Series holds it: the price, or a workbook metric
- *  (lib/signalSeries inputMetricOf: a price's name is no metric). What followed is read on the price either way. */
-export const maMetricOf = (s: Row): string | null => (isPriceMetric(s.metric) ? null : String(s.metric).trim());
-/** MA Cross on pairs, and on the names as one basket (pages/MACrossoverOptimizer.tsx buildRunList: its Pair Combo
- *  mode, and its Basket mode on "combined"): what each doesn't go with. A pair runs on daily bars alone (the page
- *  offers no other frequency in its pair modes), both run on the price (the page's runOnPriceMode: a metric is
- *  ignored there, so here it is refused), and neither has a peer group (the relative basis reads a name's class). */
-const maSubjectRefuse = (kind: "pairs" | "basket") => (c: { frequency: string }, s: Row): string | undefined => {
-  const what = kind === "pairs" ? "pairs run" : "a basket runs";
-  if (kind === "pairs" && c.frequency !== "daily") return `pairs run on daily bars: the page offers no other frequency for them (asked for ${c.frequency})`;
-  if (maMetricOf(s)) return `${what} on the price: no metric with ${kind === "pairs" ? "them" : "it"} (the page ignores one there)`;
-  if (s.basis === "relative") return `${what} on its own returns: basis relative reads a name's workbook peers, and ${kind === "pairs" ? "a pair" : "a basket"} has none`;
-  return undefined;
-};
-export const MA_SUBJECTS = {
-  pairs: { limits: "daily bars only, on the price (no metric) and its own returns (no relative basis)", refuse: maSubjectRefuse("pairs") },
-  basket: { limits: "any of the page's bars, on the price (no metric) and its own returns (no relative basis)", refuse: maSubjectRefuse("basket") },
-};
-/** The page's mode for what a run is asked about: its Pair Combo list, or its Basket (each name, or combined). */
-export const maModeOf = (kind: "names" | "pairs" | "basket"): string => (kind === "pairs" ? "pairCombo" : "basket");
-
-export const maInputOf = (s: Row) => { const metric = maMetricOf(s); return metric ? { kind: "workbook", metric } : defaultInputSelection; };
+/** The input series, pairs and a basket: the optimizer pages' shared rules (./researchInput), under the names MA
+ *  Cross's entries use. On MA Cross pairs and a basket also have no relative basis. */
+export const maMetricOf = metricOf;
+export const maInputOf = inputOf;
+export const MA_SUBJECTS = optimizerSubjects({ relative: (s) => s.basis === "relative" });
+export const maModeOf = modeOf;
 
 /** The settings every MA Cross tool takes beside its own: the input series, what the slope and indicator signals
  *  read, a combo's two legs, and each average's own parameters. */
 export const MA_SHARED_SHAPE = {
-  metric: z.string().min(1).max(80).default(defaultInputSelection.series as string),
+  ...METRIC_SHAPE,
   family: z.enum(MA_SIGNAL_FAMILIES).default(D.signalFamily as "slope"),
   slope_lookback: z.number().int().min(L.slopeLookback[0]).max(L.slopeLookback[1]).default(D.slopeLookback),
   indicator: z.enum(MA_INDICATOR_SOURCES).default(D.indicatorSource as "roc"),
@@ -83,7 +66,7 @@ export const MA_SHARED_SHAPE = {
   alma_sigma: z.number().min(L.almaSigma[0]).max(L.almaSigma[1]).default(D.almaSigma),
 };
 export const MA_SHARED_DOC = {
-  metric: "the series the signals are read on: close (the price), or a workbook metric by its exact name from list_metrics (a multiple, a yield, an estimate), the page's Input Series; what followed a signal is read on the price either way",
+  ...METRIC_DOC,
   family: "slope_curvature and indicator_cross: price_cross (the price, or the indicator, crossing the average), slope (the average's slope turning), curvature (its curvature turning) or all (the three, six sides: on a sweep of every type about eight seconds a name, so name one type or few names)",
   slope_lookback: "slope_curvature and indicator_cross: the bars a slope is measured over",
   indicator: "indicator_cross: what the average runs on: roc, rsi, momentum, or price",
