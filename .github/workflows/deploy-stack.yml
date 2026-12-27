@@ -150,6 +150,7 @@ jobs:
           npx tsx --tsconfig tsconfig.json --test scripts/price-sources.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/bars-mirror.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/bars-read.test.ts
+          npx tsx --tsconfig tsconfig.json --test scripts/futures.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/chart-bars.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/one-source.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/yc-build.test.ts

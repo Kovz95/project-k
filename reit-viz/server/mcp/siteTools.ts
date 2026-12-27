@@ -2155,17 +2155,17 @@ export function siteReadTools(k: Kit): void {
     title: "The alert database's listings",
     description: [
       "What the alert price database lists, which is every name an alert, a screen or the Global Universe can read. `show: \"exchanges\"` (the default): each exchange with its listings, hours and whether it is open. `show: \"count\"`: how many listings pass the filters. `show: \"names\"`: those listings (symbol, name, exchange, country). `show: \"classes\"`: the RBICS values to filter by, each level narrowed by the levels chosen above it.",
-      "Filters are exact names: `exchanges` (as `show: \"exchanges\"` spells them), `country` (a two-letter code or the country's name), `asset_type` (Stocks or ETFs), and the RBICS levels `economies`, `sectors`, `subsectors`, `industry_groups`, `industries`, `subindustries`. The symbols are the alert database's spellings.",
+      "Filters are exact names: `exchanges` (as `show: \"exchanges\"` spells them), `country` (a two-letter code or the country's name), `asset_type` (Stocks, ETFs or Futures), and the RBICS levels `economies`, `sectors`, `subsectors`, `industry_groups`, `industries`, `subindustries`. The symbols are the alert database's spellings.",
     ].join(" "),
     inputSchema: {
       show: z.enum(["exchanges", "count", "names", "classes"]).default("exchanges"), exchanges: z.array(z.string().max(40)).max(60).optional(), country: z.string().max(60).optional(),
-      asset_type: z.enum(["Stocks", "ETFs"]).optional(), economies: z.array(z.string().max(80)).max(40).optional(), sectors: z.array(z.string().max(80)).max(40).optional(),
+      asset_type: z.enum(["Stocks", "ETFs", "Futures"]).optional(), economies: z.array(z.string().max(80)).max(40).optional(), sectors: z.array(z.string().max(80)).max(40).optional(),
       subsectors: z.array(z.string().max(80)).max(40).optional(), industry_groups: z.array(z.string().max(80)).max(40).optional(), industries: z.array(z.string().max(80)).max(40).optional(),
       subindustries: z.array(z.string().max(80)).max(40).optional(), limit: z.number().int().min(1).max(2000).default(200),
     },
     annotations: { ...READ_ONLY, title: "The alert database's listings" },
   }, (async (a: {
-    show: "exchanges" | "count" | "names" | "classes"; exchanges?: string[]; country?: string; asset_type?: "Stocks" | "ETFs"; economies?: string[]; sectors?: string[];
+    show: "exchanges" | "count" | "names" | "classes"; exchanges?: string[]; country?: string; asset_type?: "Stocks" | "ETFs" | "Futures"; economies?: string[]; sectors?: string[];
     subsectors?: string[]; industry_groups?: string[]; industries?: string[]; subindustries?: string[]; limit: number;
   }, ctx: Ctx) => {
     if (a.show === "exchanges") {

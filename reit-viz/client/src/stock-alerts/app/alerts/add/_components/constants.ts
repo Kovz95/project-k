@@ -64,6 +64,7 @@ export const EXCHANGES = [
   "SAO PAULO",
   "ISTANBUL",
   "JSE",
+  "FUTURES",
 ] as const;
 
 export const DEFAULT_EXCHANGE = "All";

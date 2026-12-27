@@ -82,6 +82,8 @@ func currencyMajor(c string) string {
 		return "ZAR"
 	case "ILA":
 		return "ILS"
+	case "USX": // US cents: grain, livestock and soft futures
+		return "USD"
 	}
 	u := strings.ToUpper(c)
 	if len(u) != 3 {

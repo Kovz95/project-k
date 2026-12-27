@@ -53,6 +53,8 @@ type KeptStore interface {
 	ActiveKept(ctx context.Context, since time.Time) ([]KeptName, error)
 	MarkKept(ctx context.Context, symbol string, at time.Time) error
 	MarkKeptMiss(ctx context.Context, symbol string, at time.Time) error
+	// SeedFutures queues every listed future that has no daily bar.
+	SeedFutures(ctx context.Context, now time.Time) (int64, error)
 }
 
 // keptDocStore writes the loop's document (*db.Queries).
@@ -125,6 +127,11 @@ func (k *KeptSeries) Run(ctx context.Context) {
 		return
 	}
 	k.state.Started = k.now().UTC()
+	if n, err := k.store.SeedFutures(ctx, k.now()); err != nil {
+		k.logger.Warn("kept series: queueing the futures failed", "error", err)
+	} else if n > 0 {
+		k.logger.Info("kept series: futures without bars queued", "count", n)
+	}
 	for {
 		k.step(ctx)
 		if !wait(keptPoll) {
@@ -323,4 +330,22 @@ func (s PgKeptStore) MarkKept(ctx context.Context, symbol string, at time.Time) 
 func (s PgKeptStore) MarkKeptMiss(ctx context.Context, symbol string, at time.Time) error {
 	_, err := s.Pool.Exec(ctx, `UPDATE kept_series SET status = 'none', miss_at = $2 WHERE symbol = $1 AND status = 'pending'`, symbol, at)
 	return err
+}
+
+// SeedFutures puts every listed future without a daily bar in the queue
+// (migration 036 lists them; reit-viz/docs/futures-plan.md), so its whole history
+// is there minutes after the worker starts rather than at the first 18:30 run.
+// It is done here, not in the migration, because the worker being replaced would
+// fill them on a calendar it doesn't know. Dated a year back: the daily job
+// keeps them after this, not the kept series' refresh, and they don't use up the
+// day's allowance of new names (price_service's keepNewPerDay).
+func (s PgKeptStore) SeedFutures(ctx context.Context, now time.Time) (int64, error) {
+	tag, err := s.Pool.Exec(ctx, `
+INSERT INTO kept_series (symbol, exchange, fmp_exchange, status, added_at, asked_at)
+SELECT m.symbol, m.exchange, 'COMMODITY', 'pending', $2, $2
+FROM stock_metadata m
+WHERE m.exchange = $1 AND NOT EXISTS (SELECT 1 FROM daily_prices d WHERE d.ticker = m.symbol)
+ON CONFLICT (symbol) DO UPDATE SET exchange = EXCLUDED.exchange, status = 'pending', miss_at = NULL`,
+		calendar.ExchangeFutures, now.AddDate(-1, 0, 0))
+	return tag.RowsAffected(), err
 }

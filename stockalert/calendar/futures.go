@@ -1,0 +1,396 @@
+package calendar
+
+import (
+	"sort"
+	"time"
+)
+
+// Futures (reit-viz/docs/futures-plan.md).
+//
+// FMP publishes 40 futures as commodity symbols (ESUSD, CLUSD, ZCUSX). Each is
+// one continuous front-month price series: no contract months, no roll dates.
+// They are listings on an exchange of their own, FUTURES, so the jobs, the
+// alerts and the scanner treat them like any other listing's. viz's copy of
+// this table and of the rolls is reit-viz/shared/futures.ts;
+// testdata/futures.json holds the two together.
+//
+// The session. Trading runs from 18:00 New York the evening before to 17:00,
+// Monday to Friday: Sunday evening is Monday's session. It is the one exchange
+// here whose open is on the day before its close, so what asks about an open
+// or a candle's day has a case for it (futuresSessionDay). The table takes the
+// longest hours, the index, Treasury, energy and metal contracts'. Grains,
+// livestock and softs trade fewer hours inside them; an hourly alert is checked
+// only on a candle its own contract traded (the worker's hourly precheck).
+//
+// The holidays are the NYSE's, worked out by rule (futuresHoliday), since the
+// stored history starts in 2003 and the generated list in 2026. Most contracts
+// do trade a morning on a holiday, but that trade belongs to the next session:
+// FMP gives crude and grains no bar for the day, and index futures a copy of
+// the next session's (2026-05-25, 06-19, 07-03 and 11-26 each equal the day
+// after). ClosedDayBar drops those. Good Friday is the exception: index futures
+// have a real short session's bar (2026-04-03), so it is kept, though no job
+// runs for that day.
+
+// ExchangeFutures is the exchange every future is listed on.
+const ExchangeFutures = "FUTURES"
+
+const (
+	futuresTZ        = "America/New_York"
+	futuresOpenHour  = 18 // the evening before the session's day
+	futuresCloseHour = 17
+)
+
+// rollKind is how a contract's estimated roll day is worked out from its
+// delivery month. A business day is a weekday that isn't an NYSE holiday.
+type rollKind string
+
+const (
+	rollBeforeMonth    rollKind = "before-month"    // N business days before the 1st of the month Back months earlier
+	rollCrude          rollKind = "crude"           // N business days before the 25th of the month before (its last business day if the 25th isn't one)
+	rollNthDay         rollKind = "nth-day"         // the delivery month's Nth business day
+	rollMonthEnd       rollKind = "month-end"       // the delivery month's last business day
+	rollLastThursday   rollKind = "last-thursday"   // the delivery month's last Thursday
+	rollThirdFriday    rollKind = "third-friday"    // N business days before the third Friday's expiry
+	rollThirdWednesday rollKind = "third-wednesday" // N business days before the third Wednesday
+	rollBeforeDay      rollKind = "before-day"      // N business days before the delivery month's day Day
+)
+
+// RollRule estimates when FMP's series moves from one contract to the next.
+type RollRule struct {
+	Kind rollKind `json:"kind"`
+	N    int      `json:"n,omitempty"`
+	Back int      `json:"back,omitempty"`
+	Day  int      `json:"day,omitempty"`
+	// Checked: the rule was held against a jump in FMP's own series
+	// (futures-plan.md §3). The others are the contract's usual first-notice or
+	// last-trade day, where FMP is assumed to roll.
+	Checked bool `json:"checked"`
+}
+
+// Future is one of FMP's continuous futures series.
+type Future struct {
+	Symbol   string `json:"symbol"`
+	Name     string `json:"name"`
+	Sector   string `json:"sector"`
+	Currency string `json:"currency"` // USX = US cents
+	// Months are the delivery months FMP's series is taken to hold, by their
+	// letters (F January … Z December).
+	Months string   `json:"months"`
+	Roll   RollRule `json:"roll"`
+}
+
+const everyMonth = "FGHJKMNQUVXZ"
+
+var (
+	rollIndex    = RollRule{Kind: rollThirdFriday, N: 3, Checked: true}
+	rollNotice   = RollRule{Kind: rollBeforeMonth, N: 1} // the last business day before the delivery month
+	rollCornLike = RollRule{Kind: rollBeforeMonth, N: 1, Checked: true}
+)
+
+// Futures are the futures FMP publishes, by sector.
+var Futures = []Future{
+	{"ESUSD", "E-Mini S&P 500", "Equity Index", "USD", "HMUZ", rollIndex},
+	{"NQUSD", "E-Mini Nasdaq 100", "Equity Index", "USD", "HMUZ", rollIndex},
+	{"YMUSD", "E-Mini Dow Jones", "Equity Index", "USD", "HMUZ", rollIndex},
+	{"RTYUSD", "E-Mini Russell 2000", "Equity Index", "USD", "HMUZ", rollIndex},
+
+	{"ZTUSD", "2-Year Treasury Note", "Rates", "USD", "HMUZ", rollNotice},
+	{"ZFUSD", "5-Year Treasury Note", "Rates", "USD", "HMUZ", rollNotice},
+	{"ZNUSD", "10-Year Treasury Note", "Rates", "USD", "HMUZ", rollNotice},
+	{"ZBUSD", "30-Year Treasury Bond", "Rates", "USD", "HMUZ", rollNotice},
+	{"ZQUSD", "30-Day Fed Funds", "Rates", "USD", everyMonth, RollRule{Kind: rollMonthEnd}},
+
+	{"DXUSD", "US Dollar Index", "Currency", "USD", "HMUZ", RollRule{Kind: rollThirdWednesday, N: 2}},
+
+	{"CLUSD", "Crude Oil WTI", "Energy", "USD", everyMonth, RollRule{Kind: rollCrude, N: 3, Checked: true}},
+	{"BZUSD", "Brent Crude Oil", "Energy", "USD", everyMonth, RollRule{Kind: rollBeforeMonth, N: 1, Back: 1}},
+	{"NGUSD", "Natural Gas", "Energy", "USD", everyMonth, RollRule{Kind: rollBeforeMonth, N: 3, Checked: true}},
+	{"RBUSD", "RBOB Gasoline", "Energy", "USD", everyMonth, rollNotice},
+	{"HOUSD", "Heating Oil", "Energy", "USD", everyMonth, rollNotice},
+
+	{"GCUSD", "Gold", "Metals", "USD", "GJMQZ", rollNotice},
+	{"MGCUSD", "Micro Gold", "Metals", "USD", "GJMQZ", rollNotice},
+	{"SIUSD", "Silver", "Metals", "USD", "HKNUZ", rollNotice},
+	{"SILUSD", "Micro Silver", "Metals", "USD", "HKNUZ", rollNotice},
+	{"HGUSD", "Copper", "Metals", "USD", "HKNUZ", rollNotice},
+	{"PLUSD", "Platinum", "Metals", "USD", "FJNV", rollNotice},
+	{"PAUSD", "Palladium", "Metals", "USD", "HMUZ", rollNotice},
+	{"ALIUSD", "Aluminum", "Metals", "USD", everyMonth, rollNotice},
+
+	{"ZCUSX", "Corn", "Grains", "USX", "HKNUZ", rollCornLike},
+	{"KEUSX", "KC Wheat", "Grains", "USX", "HKNUZ", rollNotice},
+	{"ZSUSX", "Soybeans", "Grains", "USX", "FHKNQUX", rollNotice},
+	{"ZMUSD", "Soybean Meal", "Grains", "USD", "FHKNQUVZ", rollNotice},
+	{"ZLUSX", "Soybean Oil", "Grains", "USX", "FHKNQUVZ", rollNotice},
+	{"ZOUSX", "Oats", "Grains", "USX", "HKNUZ", rollNotice},
+	{"ZRUSD", "Rough Rice", "Grains", "USD", "FHKNUX", rollNotice},
+
+	{"LEUSX", "Live Cattle", "Livestock", "USX", "GJMQVZ", RollRule{Kind: rollMonthEnd}},
+	{"GFUSX", "Feeder Cattle", "Livestock", "USX", "FHJKQUVX", RollRule{Kind: rollLastThursday}},
+	{"HEUSX", "Lean Hogs", "Livestock", "USX", "GJKMNQVZ", RollRule{Kind: rollNthDay, N: 10}},
+	{"DCUSD", "Class III Milk", "Livestock", "USD", everyMonth, RollRule{Kind: rollMonthEnd}},
+
+	{"KCUSX", "Coffee", "Softs", "USX", "HKNUZ", RollRule{Kind: rollBeforeMonth, N: 7}},
+	{"CCUSD", "Cocoa", "Softs", "USD", "HKNUZ", RollRule{Kind: rollBeforeMonth, N: 10}},
+	{"SBUSX", "Sugar", "Softs", "USX", "HKNV", rollNotice},
+	{"CTUSX", "Cotton", "Softs", "USX", "HKNZ", RollRule{Kind: rollBeforeMonth, N: 5}},
+	{"OJUSX", "Orange Juice", "Softs", "USX", "FHKNUX", RollRule{Kind: rollNthDay, N: 1}},
+	{"LBUSD", "Lumber", "Softs", "USD", "FHKNUX", RollRule{Kind: rollBeforeDay, N: 1, Day: 16}},
+}
+
+var futureBySymbol = func() map[string]Future {
+	m := make(map[string]Future, len(Futures))
+	for _, f := range Futures {
+		m[f.Symbol] = f
+	}
+	return m
+}()
+
+// FutureOf is the future FMP publishes under symbol, if it is one.
+func FutureOf(symbol string) (Future, bool) {
+	f, ok := futureBySymbol[symbol]
+	return f, ok
+}
+
+// The FUTURES exchange joins the calendar's tables here rather than in the
+// generated files: exchange_calendars has no session that spans two days in the
+// form these tables take.
+func init() {
+	ExchangeSchedules[ExchangeFutures] = ExchangeSchedule{
+		ESTCloseHour: 17, ESTCloseMinute: 40,
+		EDTCloseHour: 17, EDTCloseMinute: 40,
+		Name:     "Futures (CME, CBOT, NYMEX, COMEX, ICE)",
+		Notes:    "6:30 PM ET (5:00 PM close + 90 min delay)",
+		Timezone: futuresTZ,
+	}
+	RegularSessionClose[ExchangeFutures] = localClose{futuresTZ, futuresCloseHour, 0}
+	RegularSessionOpen[ExchangeFutures] = clockHM{futuresOpenHour, 0}
+	HourlyAlignment[ExchangeFutures] = "hour"
+	// Provisional: how soon FMP's bar settles isn't measured. Later is safe, as
+	// long as the run stays on the session's day.
+	lateDailyRunOffsets[ExchangeFutures] = 90 * time.Minute
+}
+
+// futuresSessionDay is the session a New York moment belongs to, as that local
+// day at the same clock: from 18:00 it is the next trading day's.
+func futuresSessionDay(local time.Time) time.Time {
+	day := local
+	if local.Hour() >= futuresOpenHour {
+		day = day.AddDate(0, 0, 1)
+	}
+	return nextTradingDayOnOrAfter(ExchangeFutures, day)
+}
+
+// futuresBarDay is the day of the daily bar a candle opening at a New York
+// moment is in: the session's, except that Good Friday's candles are Good
+// Friday's (index futures have a bar for it).
+func futuresBarDay(local time.Time) time.Time {
+	day := local
+	if local.Hour() >= futuresOpenHour {
+		day = day.AddDate(0, 0, 1)
+	}
+	if isGoodFriday(day) {
+		return day
+	}
+	return nextTradingDayOnOrAfter(ExchangeFutures, day)
+}
+
+// futuresOpenAt reports whether futures trade at a New York moment: from 18:00
+// the evening before a trading day until 17:00 on it. A holiday's morning
+// counts as closed.
+func futuresOpenAt(local time.Time) bool {
+	day := local
+	if h := local.Hour(); h >= futuresOpenHour {
+		day = local.AddDate(0, 0, 1)
+	} else if h >= futuresCloseHour {
+		return false
+	}
+	return isTradingDay(ExchangeFutures, day)
+}
+
+// nextFuturesOpen is the first session open after ref, UTC.
+func nextFuturesOpen(ref time.Time) time.Time {
+	loc := LocationFor(ExchangeFutures)
+	day := ref.In(loc)
+	for i := 0; i < 30; i++ {
+		eve := day.AddDate(0, 0, i)
+		open := time.Date(eve.Year(), eve.Month(), eve.Day(), futuresOpenHour, 0, 0, 0, loc)
+		if open.After(ref) && isTradingDay(ExchangeFutures, open.AddDate(0, 0, 1)) {
+			return open.UTC()
+		}
+	}
+	return time.Time{}
+}
+
+// futuresHoliday reports whether day (its calendar date) is an NYSE holiday, by
+// the exchange's standing rules: reit-viz/shared/usMarketCalendar.ts has the
+// same ones. One-off closures aren't here: futures traded through them.
+func futuresHoliday(day time.Time) bool {
+	y, m, d := day.Date()
+	on := func(mm time.Month, dd int, satToFri bool) bool {
+		h := time.Date(y, mm, dd, 0, 0, 0, 0, time.UTC)
+		switch h.Weekday() {
+		case time.Sunday:
+			h = h.AddDate(0, 0, 1)
+		case time.Saturday:
+			if !satToFri {
+				return false
+			}
+			h = h.AddDate(0, 0, -1)
+		}
+		return h.Month() == m && h.Day() == d
+	}
+	wd := civilDate(day).Weekday()
+	nth := (d-1)/7 + 1
+	switch {
+	case on(time.January, 1, false),
+		m == time.January && wd == time.Monday && nth == 3,
+		m == time.February && wd == time.Monday && nth == 3,
+		m == time.May && wd == time.Monday && d > 24,
+		y >= 2022 && on(time.June, 19, true),
+		on(time.July, 4, true),
+		m == time.September && wd == time.Monday && nth == 1,
+		m == time.November && wd == time.Thursday && nth == 4,
+		on(time.December, 25, true):
+		return true
+	}
+	return isGoodFriday(day)
+}
+
+func isGoodFriday(day time.Time) bool {
+	if civilDate(day).Weekday() != time.Friday {
+		return false
+	}
+	// The anonymous Gregorian algorithm for Easter Sunday.
+	y := day.Year()
+	a, b, c := y%19, y/100, y%100
+	h := (19*a + b - b/4 - (b-(b+8)/25+1)/3 + 15) % 30
+	l := (32 + 2*(b%4) + 2*(c/4) - h - c%4) % 7
+	n := h + l - 7*((a+11*h+22*l)/451) + 114
+	easter := time.Date(y, time.Month(n/31), n%31+1, 0, 0, 0, 0, time.UTC)
+	return civilDate(day).Equal(easter.AddDate(0, 0, -2))
+}
+
+// FuturesRollDays are the days from `from` to `to` (calendar dates, both
+// included) on which FMP's series is estimated to have moved to its next
+// contract, oldest first: that day's bar is the first of the new one. Empty for
+// a symbol that isn't a future.
+func FuturesRollDays(symbol string, from, to time.Time) []time.Time {
+	f, ok := FutureOf(symbol)
+	if !ok {
+		return nil
+	}
+	from, to = civilDate(from), civilDate(to)
+	var out []time.Time
+	// A roll falls in its delivery month or the two before it.
+	for m := time.Date(from.Year(), from.Month(), 1, 0, 0, 0, 0, time.UTC); !m.After(to.AddDate(0, 3, 0)); m = m.AddDate(0, 1, 0) {
+		if !containsByte(f.Months, everyMonth[m.Month()-1]) {
+			continue
+		}
+		if d := f.Roll.day(m); !d.Before(from) && !d.After(to) {
+			out = append(out, d)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Before(out[j]) })
+	return out
+}
+
+func containsByte(s string, b byte) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] == b {
+			return true
+		}
+	}
+	return false
+}
+
+// day is the rule's roll day for the contract delivered in the month starting at first.
+func (r RollRule) day(first time.Time) time.Time {
+	last := MonthEnd(first)
+	switch r.Kind {
+	case rollCrude:
+		day := first.AddDate(0, -1, 24)
+		if !businessDay(day) {
+			day = businessDaysBefore(day, 1)
+		}
+		return businessDaysBefore(day, r.N)
+	case rollNthDay:
+		day := first.AddDate(0, 0, -1)
+		for n := 0; n < r.N; {
+			if day = day.AddDate(0, 0, 1); businessDay(day) {
+				n++
+			}
+		}
+		return day
+	case rollMonthEnd:
+		return businessDaysBefore(last.AddDate(0, 0, 1), 1)
+	case rollLastThursday:
+		return onOrBefore(last.AddDate(0, 0, -int((last.Weekday()-time.Thursday+7)%7)))
+	case rollThirdFriday:
+		return businessDaysBefore(onOrBefore(thirdWeekday(first, time.Friday)), r.N)
+	case rollThirdWednesday:
+		return businessDaysBefore(thirdWeekday(first, time.Wednesday), r.N)
+	case rollBeforeDay:
+		return businessDaysBefore(first.AddDate(0, 0, r.Day-1), r.N)
+	default: // rollBeforeMonth
+		return businessDaysBefore(first.AddDate(0, -r.Back, 0), r.N)
+	}
+}
+
+func thirdWeekday(first time.Time, wd time.Weekday) time.Time {
+	return first.AddDate(0, 0, int((wd-first.Weekday()+7)%7)+14)
+}
+
+func businessDay(d time.Time) bool { return isTradingDay(ExchangeFutures, d) }
+
+// businessDaysBefore is the nth business day strictly before d.
+func businessDaysBefore(d time.Time, n int) time.Time {
+	for n > 0 {
+		if d = d.AddDate(0, 0, -1); businessDay(d) {
+			n--
+		}
+	}
+	return d
+}
+
+func onOrBefore(d time.Time) time.Time {
+	if businessDay(d) {
+		return d
+	}
+	return businessDaysBefore(d, 1)
+}
+
+// futuresRollRecent is how many sessions, the roll's own included, an alert's
+// message mentions it for: a jump is in a short indicator that long.
+const futuresRollRecent = 3
+
+// RecentRoll is the symbol's estimated roll day when it is one of the newest
+// three sessions as of now, the one trading now included.
+func RecentRoll(symbol string, now time.Time) (time.Time, bool) {
+	if _, ok := FutureOf(symbol); !ok {
+		return time.Time{}, false
+	}
+	session := civilDate(futuresSessionDay(now.In(LocationFor(ExchangeFutures))))
+	from := session
+	for i := 1; i < futuresRollRecent; i++ {
+		from = PreviousSession(ExchangeFutures, from)
+	}
+	days := FuturesRollDays(symbol, from, session)
+	if len(days) == 0 {
+		return time.Time{}, false
+	}
+	return days[len(days)-1], true
+}
+
+// RollNote is the line an alert's message carries when one of its tickers (both
+// legs of a ratio) has just rolled, or "".
+func RollNote(tickers []string, now time.Time) string {
+	for _, t := range tickers {
+		if d, ok := RecentRoll(t, now); ok {
+			f, _ := FutureOf(t)
+			return "Contract roll: " + f.Name + " moved to its next contract around " + d.Format("Mon 2 Jan") +
+				" (estimated), so part of a recent move may be the change of contract."
+		}
+	}
+	return ""
+}

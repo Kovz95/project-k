@@ -483,6 +483,7 @@ function CompactSettings() {
             <SelectItem value="All">All</SelectItem>
             <SelectItem value="Stocks">Stocks</SelectItem>
             <SelectItem value="ETFs">ETFs</SelectItem>
+            <SelectItem value="Futures">Futures</SelectItem>
           </SelectContent>
         </Select>
       </div>

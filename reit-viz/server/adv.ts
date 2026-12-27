@@ -7,6 +7,7 @@
 // (adv-cache.json) so warm loads are instant and we don't re-derive on every
 // request. The ADV figure only moves once a day, so a 20h TTL is plenty.
 import fs from "fs";
+import { isFuture } from "../shared/futures";
 import path from "path";
 import { fetchYahooPrices } from "./yahooPrices";
 
@@ -133,8 +134,8 @@ async function majorToUsd(major: string): Promise<number | null> {
 export function currencyUnit(currency: string | undefined): { major: string; per: number } {
   const raw = (currency ?? "USD").trim() || "USD";
   const upper = raw.toUpperCase();
-  const MINOR: Record<string, string> = { GBX: "GBP", GBP: "GBP", ZAC: "ZAR", ILA: "ILS" };
-  if (upper === "ILA" || upper === "GBX" || /^[A-Z]{2}[a-z]$/.test(raw)) return { major: MINOR[upper] ?? upper, per: 100 };
+  const MINOR: Record<string, string> = { GBX: "GBP", GBP: "GBP", ZAC: "ZAR", ILA: "ILS", USX: "USD" };
+  if (upper === "ILA" || upper === "GBX" || upper === "USX" || /^[A-Z]{2}[a-z]$/.test(raw)) return { major: MINOR[upper] ?? upper, per: 100 };
   return { major: upper, per: 1 };
 }
 
@@ -154,7 +155,8 @@ async function computeOne(ticker: string, window: number, forceRefresh: boolean)
   // (never a guess).
   const bars = await fetchYahooPrices(ticker, forceRefresh);
   // USD-per-price-unit for this listing (1 for US; GBPUSD/100 for UK pence; …).
-  const usdFactor = !bars.currency ? null : await currencyToUsd(bars.currency);
+  // A future's volume is contracts, and the price isn't what one is worth: no $ ADV without its multiplier.
+  const usdFactor = !bars.currency || isFuture(bars.ticker) || isFuture(ticker) ? null : await currencyToUsd(bars.currency);
   // Pair up close × volume for valid bars only, then take the last `window`.
   const valid: { close: number; vol: number; date: string }[] = [];
   for (let i = 0; i < bars.closes.length; i++) {

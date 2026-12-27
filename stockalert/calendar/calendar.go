@@ -318,6 +318,11 @@ func isExchangeOpenDetail(exchange string, t time.Time) (localStr, sessionStr st
 	// Normalize to UTC instant so wall clock is unambiguous, then convert to exchange local.
 	utc := t.UTC()
 	local := utc.In(loc)
+	if exchange == ExchangeFutures {
+		// Its session opens the evening before (futures.go).
+		return "utc=" + utc.Format(time.RFC3339) + " " + exchange + "_local=" + local.Format(time.RFC3339),
+			"session=" + fmtHHMM(openSpec.H, openSpec.M) + "(-1d)-" + fmtHHMM(closeSpec.H, closeSpec.M), futuresOpenAt(local)
+	}
 	wd := local.Weekday()
 	if wd == time.Saturday || wd == time.Sunday {
 		localStr := "utc=" + utc.Format(time.RFC3339) + " local=" + local.Format(time.RFC3339) + " weekday=" + wd.String()
@@ -508,6 +513,9 @@ func GetNextMonthlyRunTime(exchange string, ref time.Time) time.Time {
 // session, not the current one. Callers that want a "time until open" figure
 // should treat an already-open exchange as "open now" rather than counting down.
 func GetNextOpen(exchange string, ref time.Time) time.Time {
+	if exchange == ExchangeFutures {
+		return nextFuturesOpen(ref)
+	}
 	openSpec, ok := RegularSessionOpen[exchange]
 	if !ok {
 		return time.Time{}

@@ -21,14 +21,17 @@ import (
 
 // rolloverClock is the UTC time of day at which a date-only bar counts as
 // complete when compared with intraday bars. Every supported exchange's
-// sessions dated D lie inside the UTC window [D-1 21:00, D 21:00]: the
-// Americas close by 21:00 UTC, and the earliest Asia-Pacific open (ASX, 10:00
-// AEDT) is 23:00 UTC the evening before (New Zealand, if added, would open at
-// exactly 21:00 UTC under NZDT). So 21:00 UTC on D is at or after the close of
-// every session dated D and at or before the open of every session dated D+1,
-// whatever the exchange's time zone. calendar's TestSessionsFitRolloverWindow
+// sessions dated D lie inside the UTC window [D-1 22:00, D 22:00]: the
+// Americas' stocks close by 21:00 UTC, futures at 17:00 New York (21:00 or
+// 22:00 UTC) having opened at 18:00 the evening before (22:00 or 23:00 UTC), and
+// the earliest Asia-Pacific open (ASX, 10:00 AEDT) is 23:00 UTC the evening
+// before. So 22:00 UTC on D is at or after the close of every session dated D
+// and at or before the open of every session dated D+1, whatever the exchange's
+// time zone. It was 21:00 until futures were added; no exchange has an hourly
+// bar that opens between the two but futures. New Zealand, if added, would not
+// fit: it opens at 21:00 UTC under NZDT. calendar's TestSessionsFitRolloverWindow
 // checks this against the generated sessions.
-const rolloverClock = "21:00:00"
+const rolloverClock = "22:00:00"
 
 // stampDate returns the "YYYY-MM-DD" part of a bar stamp.
 func stampDate(s string) string {
@@ -77,7 +80,7 @@ func visibilityRule(otherDates, primaryDates []string) func(other, primary strin
 	switch {
 	case primaryIntraday && !otherIntraday:
 		// Hourly primary, daily/weekly/monthly other: the bar dated D completes
-		// at D 21:00 UTC, so it is visible to intraday bars opening at or after
+		// at D 22:00 UTC, so it is visible to intraday bars opening at or after
 		// that, and never to the intraday bars of its own session.
 		return func(o, p string) bool {
 			if c := strings.Compare(stampDate(o), stampDate(p)); c != 0 {
@@ -87,7 +90,7 @@ func visibilityRule(otherDates, primaryDates []string) func(other, primary strin
 		}
 	case !primaryIntraday && otherIntraday:
 		// Daily/weekly/monthly primary, hourly other: the bar dated D includes
-		// every intraday bar that opened before D 21:00 UTC (its whole session,
+		// every intraday bar that opened before D 22:00 UTC (its whole session,
 		// including Australia's evening-UTC bars, which carry the previous UTC
 		// date).
 		return func(o, p string) bool {

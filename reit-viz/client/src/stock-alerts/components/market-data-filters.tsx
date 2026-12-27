@@ -78,6 +78,7 @@ export function MarketDataFilters<T extends StockDatabaseFiltersState>({
   const typed = React.useMemo(() => {
     if (filters.assetType === "Stocks") return data.filter(isStock);
     if (filters.assetType === "ETFs") return data.filter(isEtf);
+    if (filters.assetType === "Futures") return data.filter((r) => r.assetType === "Future");
     return data;
   }, [data, filters.assetType]);
 
@@ -183,6 +184,7 @@ export function MarketDataFilters<T extends StockDatabaseFiltersState>({
             <SelectItem value="All">All</SelectItem>
             <SelectItem value="Stocks">Stocks</SelectItem>
             <SelectItem value="ETFs">ETFs</SelectItem>
+            <SelectItem value="Futures">Futures</SelectItem>
           </SelectContent>
         </Select>
       </div>

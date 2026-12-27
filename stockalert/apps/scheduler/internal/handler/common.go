@@ -299,6 +299,17 @@ func (c *Common) Execute(ctx context.Context, exchange, timeframe string, status
 		}
 	}
 
+	// Grains, livestock and softs trade part of the futures session: an alert is
+	// checked only on an hour its own contract traded (futures_hourly.go).
+	if timeframe == "hourly" && exchange == calendar.ExchangeFutures {
+		traded, terr := c.loadHourTraded(ctx, alerts, runTime)
+		if terr != nil {
+			logger.Warn("futures hourly candle check failed; evaluating without it", "error", terr)
+		} else {
+			checkOpts = append(checkOpts, alert.WithSkip(traded.skip))
+		}
+	}
+
 	// Pre-warm cache and evaluate
 	since := sinceDateForTimeframe(timeframe)
 	logger.Debug("pre-warming price cache", "since", since.Format("2006-01-02"))
@@ -434,6 +445,7 @@ func (c *Common) dispatchTriggered(ctx context.Context, a db.Alert, result alert
 		ISIN:       c.Router.GetISIN(ticker),
 		Conditions: conditions,
 		Values:     values,
+		Note:       calendar.RollNote(alertTickers(&a), time.Now()),
 	}
 	embed := discord.FormatAlertEmbed(info)
 

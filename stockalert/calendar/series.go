@@ -40,6 +40,10 @@ var ReferenceSeries = map[string][]string{
 // ReferenceSeries, or an FX rate (a dollar rate either way round: GBPUSD,
 // USDJPY), whose rates the worker keeps for the listings' currencies.
 func SeriesExchange(symbol string) (string, bool) {
+	// RTYUSD, MGCUSD, SILUSD and ALIUSD read as dollar rates.
+	if _, ok := FutureOf(symbol); ok {
+		return ExchangeFutures, true
+	}
 	for ex, syms := range ReferenceSeries {
 		for _, s := range syms {
 			if s == symbol {

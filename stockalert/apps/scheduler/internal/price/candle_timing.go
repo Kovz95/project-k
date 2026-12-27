@@ -78,6 +78,8 @@ var ExchangeRepresentativeTicker = map[string]string{
 	calendar.ExchangeBulgaria:  "GR6.BG",
 	calendar.ExchangeSpotlight: "PLEJD.ST",
 	calendar.ExchangeZagreb:    "KOEI.HR",
+
+	calendar.ExchangeFutures: "ESUSD",
 }
 
 // fmpCandleTimezone is the IANA timezone name used to interpret FMP candle
@@ -134,6 +136,7 @@ var fmpCandleTimezone = map[string]string{
 	calendar.ExchangeLjubljana:           "Europe/Ljubljana",
 	calendar.ExchangeSpotlight:           "Europe/Stockholm",
 	calendar.ExchangeZagreb:              "Europe/Zagreb",
+	calendar.ExchangeFutures:             "America/New_York",
 }
 
 // NextHourlyCandleEnd detects the true candle duration for the exchange by

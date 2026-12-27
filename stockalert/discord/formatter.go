@@ -47,6 +47,9 @@ type AlertInfo struct {
 	// Values[i] is what Conditions[i] evaluated to on the triggering bar, shown
 	// after it. It may be shorter than Conditions, or nil to show none.
 	Values []ConditionValues
+	// Note is a line under the conditions, when there is something the reader
+	// should know about the prices (a future's contract roll).
+	Note string
 }
 
 // FormatAlertEmbed creates a Discord embed for a triggered alert.
@@ -62,6 +65,10 @@ func FormatAlertEmbed(info AlertInfo) Embed {
 	condText := formatConditions(info.Conditions, info.Values, info.Timeframe, info.Name)
 	if n := displayAlertName(info.Name, info.Ticker, info.StockName); n != "" {
 		condText = "**" + n + "**\n\n" + condText
+	}
+	if info.Note != "" {
+		// Kept whole when long conditions are cut at the limit below.
+		condText = truncateRunes(condText, 4096-len([]rune(info.Note))-6) + "\n\n*" + info.Note + "*"
 	}
 	// Discord embed description limit is 4096 chars
 	condText = truncateRunes(condText, 4096)
