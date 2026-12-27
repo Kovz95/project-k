@@ -51,6 +51,19 @@ g.fetch = async (u: any) => {
       "P/FFO LTM": c.map((v, k) => 14 + Math.sin(k / 55) * 4 + (v % 7) / 5), "Dividend Yield": c.map((v, k) => 0.04 + Math.sin(k / 70) * 0.012 + (v % 5) / 900), "FFO FY2": c.map((v, k) => 5 + Math.sin(k / 45) * 0.8 + (v % 3) / 40),
       Volume: c.map((v, k) => (t === "NOVOL" ? 0 : Math.round(1e6 * (1 + 0.6 * Math.sin(k / 9) + 0.3 * Math.sin(v))))) } });
   }
+  // A name against its peers (server/routes.ts peerRelativeSeries): the name's series, and the median of the other
+  // names of its class on each day.
+  if (p === "/api/peer-relative") {
+    const q = url.searchParams, t9 = String(q.get("ticker")), dim = String(q.get("dimension")), cls = String(q.get("peerClass")), metric = String(q.get("metric"));
+    const of = (name: string): number[] | null => {
+      const c = series[name];
+      if (!c || c.length !== axis.length) return null;
+      return metric === "P/FFO LTM" ? c.map((v, k2) => 14 + Math.sin(k2 / 55) * 4 + (v % 7) / 5) : metric === "Dividend Yield" ? c.map((v, k2) => 0.04 + Math.sin(k2 / 70) * 0.012 + (v % 5) / 900) : null;
+    };
+    const peers = dim === "subsector" ? Object.keys(series).filter((name) => name !== t9 && SUBSECTOR[name] === cls).map(of).filter(Boolean) as number[][] : [];
+    const median = (xs: number[]) => { const o = [...xs].sort((a, b) => a - b), m = o.length; return m % 2 ? o[(m - 1) / 2] : (o[m / 2 - 1] + o[m / 2]) / 2; };
+    return json({ targetSeries: of(t9) ?? axis.map(() => null), groupSeries: axis.map((_, i) => (peers.length ? median(peers.map((x) => x[i])) : null)), dates: axis, peerClass: cls, n: peers.length });
+  }
   // The macro catalog's series (lib/macroStatic fetchMacroSeries), filled by the test that reads them.
   if (p === "/api/macro/catalog") return json(Object.values(macroSeries).map((x) => x.meta));
   if (p === "/api/macro/series") return json(Object.fromEntries(String(url.searchParams.get("ids")).split(",").filter((id) => macroSeries[id]).map((id) => [id, macroSeries[id]])));
@@ -2634,9 +2647,9 @@ test("the Levels & Trendlines page builds its detectors' configs and saves its s
       "srTolerancePct", "srBounceThresholdPct", "srBounceLookahead", "srHoldBars", "srMinTouches", "srPivotLeft", "srPivotRight", "tlTvPeriod", "tlTvCount", "tlTvTolPct", "tlFilterBroken"].map((key) => `useState(LEVELS_DEFAULTS.${key})`),
     "useState<number[]>(LEVELS_DEFAULTS.donchianNs)", "useState<string[]>(LEVELS_DEFAULTS.maTypesList)", "useState<number[]>(LEVELS_DEFAULTS.maPeriodsList)", 'useState<"EMA" | "SMA">(LEVELS_DEFAULTS.macdSrOscMa)', 'useState<"EMA" | "SMA">(LEVELS_DEFAULTS.macdSrSigMa)',
     'useState<"wick" | "close">(LEVELS_DEFAULTS.macdSrBreakRule)',
-    // The page's "Alert me" keeps no preset: a saved screen carries no state to reopen with.
-    'screenId="levels-breakouts"\n              route="/levels"\n              defaultName=']) assert.ok(page.includes(line), line);
-  assert.ok(!/screenId="levels-breakouts"[^]{0,400}(presetKey|getConfig)=/.test(page), "no preset key and no state on the page's Alert me");
+    // A nightly screen reopens through the page's templates, with the page's saved settings less the range's two days.
+    'screenId="levels-breakouts"\n              route="/levels"\n              presetKey="reit-viz:levels:presets"\n              getConfig={() => levelsAlertConfig(serializeWorkspace())}\n              defaultName=']) assert.ok(page.includes(line), line);
+  assert.deepEqual([LEVELS_PURE.levelsAlertConfig({ datePreset: "3y", dateRange: { start: "a", end: "b" }, lookback: 5 }), LEVELS_PURE.levelsAlertConfig({ source: "universe" })], [{ datePreset: "3y", lookback: 5 }, { source: "universe" }]);
   // The detectors hand on the module's own opening configs, so the page, the scan and a screen made elsewhere build one thing.
   assert.ok(ENGINE_KEY_DEFAULTS === LEVELS_PURE.KEY_DEFAULTS && ENGINE_SR_CONFIG === LEVELS_PURE.DEFAULT_SR_CONFIG && COMPONENT_SR_CONFIG === LEVELS_PURE.DEFAULT_SR_CONFIG && ENGINE_TL_CONFIG === LEVELS_PURE.TrendlinesPanel && ENGINE_TL_PANEL === LEVELS_PURE.TrendlinesPanel);
   assert.deepEqual([LEVELS_PURE.KEY_DEFAULTS, LEVELS_PURE.TrendlinesPanel, Object.keys(LEVELS_PURE.DEFAULT_SR_CONFIG).length, LEVELS_PURE.DEFAULT_SR_CONFIG.maTypes, LEVELS_PURE.DEFAULT_SR_CONFIG.maPeriods, LEVELS_PURE.DEFAULT_SR_CONFIG.fibLookbackBars, LEVELS_PURE.DEFAULT_SR_CONFIG.pivotClusterPct], [
@@ -2750,4 +2763,147 @@ test("research_screen, Levels & Trendlines: the breaks the page's own scan finds
     assert.deepEqual(hits.map((h) => h.key).sort(), again.sort(), `N-bar highs and lows within ${firingBars} bars of ${lengths}`);
     assert.ok(firingBars === 20 || hits.length >= 3, `${hits.length} highs and lows within ${firingBars} bars`);
   }
+});
+
+// ── The Valuation Screener's two nightly screens (server/alerts/adapters.ts "pd-screener", "attribution-screener") ──
+import * as PD_PURE from "@/lib/pdDefaults";
+import * as ATTR_PURE from "@/lib/attributionScreenDefaults";
+import { ATTR_STATES as BT_STATES, ATTR_STATE_LABELS as BT_LABELS, classifyAttrState } from "@/lib/attributionBacktest";
+import { ATTR_FIELDS as SC_FIELDS, ATTR_MEASURES as SC_MEASURES, ATTR_PRESETS as SC_PRESETS } from "@/lib/attributionScreen";
+import { pdScreenRow } from "@/lib/pdScreenEngine";
+import { BASIS_FAMILIES as ATTR_BASES, BASIS_PERIODS as ATTR_BASIS_PERIODS } from "@/lib/attributionDefaults";
+
+test("the Valuation Screener's tabs save their screens through the modules a screen elsewhere reads", () => {
+  const pd = fs.readFileSync("client/src/components/valuation/PremiumDiscountScreenerTab.tsx", "utf8"), at = fs.readFileSync("client/src/components/valuation/AttributionScreenerTab.tsx", "utf8");
+  for (const line of ["useState(PD_SCREEN_DEFAULTS.peerDimension)", "useState(PD_SCREEN_DEFAULTS.sigmaFactor)", "useState(PD_SCREEN_DEFAULTS.verdictFilter)", "{PD_SCREEN_VERDICTS.map(v => (",
+    "onChange={e => setSigmaFactor(Math.max(PD_SCREEN_MIN_BAND, parseFloat(e.target.value) || PD_SCREEN_DEFAULTS.sigmaFactor))}", "defaultName={`P/D · ${pdScreenLabel(valuationMetricSel, growthMetricSel, verdictFilter)}`}",
+    "spec: pdScreenSpec({ tickers: universeTickers, rowOf: (t) => byT.get(t), peerDimension, valuationMetricSel, growthMetricSel, sigmaFactor, verdictFilter, colFilters: cf.filters }),",
+    "summary: pdScreenSummary(universeTickers.length, verdictFilter, cf.active.length),", "const { available, valuationMetric, growthMetric } = useUniverseDefaults();", "useState(valuationMetric)", "useState(growthMetric)"]) assert.ok(pd.includes(line), line);
+  // The metrics the tab opens on are the universe defaults, which read the module's two names.
+  const ud = fs.readFileSync("client/src/lib/universeDefaults.ts", "utf8");
+  assert.ok(ud.includes("valuationMetric: UNIVERSE_VAL_METRIC,") && ud.includes("growthMetric:    UNIVERSE_GROWTH_METRIC,"));
+  for (const line of ["const WINDOWS = ATTR_SCREEN_WINDOWS;", "const HORIZONS = ATTR_SCREEN_HORIZONS;", "const LOOKBACKS = ATTR_SCREEN_LOOKBACKS;", "useState<BasisMode>(ATTR_SCREEN_DEFAULTS.basisMode)", "useState<BasisPeriod>(ATTR_SCREEN_DEFAULTS.basisPeriod)",
+    "useState(ATTR_SCREEN_DEFAULTS.windowDays)", "useState(ATTR_SCREEN_DEFAULTS.threshold)", "useState(ATTR_SCREEN_DEFAULTS.horizon)", "useState<AttrMeasure>(ATTR_SCREEN_DEFAULTS.measure)", "useState(ATTR_SCREEN_DEFAULTS.lookback)",
+    "useState<GroupField>(ATTR_SCREEN_DEFAULTS.groupField as GroupField)", "useState<AttrCondition>(ATTR_SCREEN_DEFAULTS.cond)", "useState(ATTR_SCREEN_DEFAULTS.condLabel)", "defaultName={`Attribution · ${attrScreenLabel(condLabel)}`}",
+    'spec: attrScreenSpec({ targets, universe: live ? { kind: "basket", id: basketScope.basketId } : { kind: "list" }, groupField, basisMode, basisPeriod, windowDays, threshold, horizon, measure, lookback, cond }),',
+    "summary: attrScreenSummary(targets.length, cond),", "if (p) { setCond(p.cond); setCondLabel(p.label); }"]) assert.ok(at.includes(line), line);
+  // The engines hand on the module's own vocabulary.
+  assert.ok(BT_STATES === ATTR_PURE.ATTR_STATES && BT_LABELS === ATTR_PURE.ATTR_STATE_LABELS && SC_FIELDS === ATTR_PURE.ATTR_FIELDS && SC_MEASURES === ATTR_PURE.ATTR_MEASURES && SC_PRESETS === ATTR_PURE.ATTR_PRESETS);
+  assert.deepEqual([ATTR_PURE.ATTR_STATES, ATTR_PURE.ATTR_PRESETS.map((x) => x.key), ATTR_PURE.ATTR_MEASURES.map((x) => x.key), ATTR_PURE.ATTR_FIELDS.map((x) => x.key), ATTR_PURE.ATTR_PRESETS[0].cond, ATTR_PURE.ATTR_PRESETS[3].cond], [
+    ["rev-rally", "compression", "rerate-rally", "derate-selloff", "rev-selloff", "mixed"], ["compression", "hollow", "revmom", "revsell", "xderate", "xrerate", "peerlag", "cheapimp"], ["peers", "scope", "drift", "abs"],
+    ["tot", "mult", "est", "multShare", "multPct", "estPct", "levelPct", "multVsPeers", "estVsPeers"], { states: ["compression"], clauses: [{ field: "est", op: "gte", value: 1 }] }, { states: ["rev-selloff"], clauses: [{ field: "est", op: "lte", value: -2 }] }]);
+  assert.deepEqual([ATTR_PURE.ATTR_SCREEN_DEFAULTS, ATTR_PURE.ATTR_SCREEN_WINDOWS.map((w) => w.days), ATTR_PURE.ATTR_SCREEN_HORIZONS.map((w) => w.days), ATTR_PURE.ATTR_SCREEN_LOOKBACKS.map((l) => [l.key, l.years]), ATTR_PURE.ATTR_SCREEN_ENTER_DAYS], [
+    { basisMode: "auto", basisPeriod: "FY2", windowDays: 63, threshold: 0.6, horizon: 63, measure: "peers", lookback: "all", groupField: "subindustry", cond: ATTR_PURE.ATTR_PRESETS[0].cond, condLabel: "Compression" },
+    [21, 63, 126, 252], [21, 63, 126, 252], [["5y", 5], ["10y", 10], ["all", null]], 5]);
+  assert.deepEqual([ATTR_PURE.attrScreenLabel("Custom"), ATTR_PURE.attrScreenLabel(""), ATTR_PURE.attrScreenSummary(3, { states: ["compression", "rev-rally"], clauses: [{ field: "est", op: "gte", value: 1 }] }), ATTR_PURE.attrScreenSummary(1, { states: [], clauses: [] })], [
+    "Custom", "state entries", "Every night: screen these 3 names and report the ones that ENTERED Compression / Revision-led rally (matching the condition's clauses) in the last 5 days.",
+    "Every night: screen these 1 names and report the ones that ENTERED any state in the last 5 days."]);
+  assert.equal(JSON.stringify(ATTR_PURE.attrScreenSpec({ targets: ["A"], universe: { kind: "basket", id: "b" }, groupField: "sector", basisMode: "EPS", basisPeriod: "FY1", windowDays: 21, threshold: 0.7, horizon: 126, measure: "abs", lookback: "10y", cond: { states: [], clauses: [] } })),
+    JSON.stringify({ targets: ["A"], universe: { kind: "basket", id: "b" }, groupField: "sector", basisMode: "EPS", basisPeriod: "FY1", windowDays: 21, threshold: 0.7, horizon: 126, measure: "abs", lookbackYears: 10, cond: { states: [], clauses: [] }, enterDays: 5 }));
+  assert.equal(ATTR_PURE.attrScreenSpec({ targets: [], universe: { kind: "list" }, groupField: "x", basisMode: "auto", basisPeriod: "FY2", windowDays: 63, threshold: 0.6, horizon: 63, measure: "peers", lookback: "all", cond: { states: [], clauses: [] } }).lookbackYears, null);
+  // P/D: "all" on a nightly screen is the two verdicts worth a card; a name without a row keeps its ticker.
+  assert.deepEqual([PD_PURE.PD_SCREEN_DEFAULTS, [...PD_PURE.PD_SCREEN_VERDICTS], PD_PURE.PD_SCREEN_MIN_BAND, PD_PURE.UNIVERSE_VAL_METRIC, PD_PURE.UNIVERSE_GROWTH_METRIC], [{ peerDimension: "subindustry", sigmaFactor: 0.2, verdictFilter: "all" }, ["all", "Attractive", "Neutral", "Expensive"], 0.05, "P/FFO FY2", "FY2 FFO Growth"]);
+  const rows = new Map<string, any>([["A", { ticker: "A", name: "Alpha", sector: "REIT", subindustry: "Office" }]]);
+  assert.equal(JSON.stringify(PD_PURE.pdScreenSpec({ tickers: ["A", "Q"], rowOf: (t) => rows.get(t), peerDimension: "sector", valuationMetricSel: "V", growthMetricSel: "G", sigmaFactor: 0.35, verdictFilter: "Neutral", colFilters: { verdict: ["Neutral"] } })),
+    JSON.stringify({ items: [{ ticker: "A", name: "Alpha", sector: "REIT" }, { ticker: "Q" }], settings: { peerDimension: "sector", valuationMetricSel: "V", growthMetricSel: "G", sigmaFactor: 0.35 }, verdicts: ["Neutral"], colFilters: { verdict: ["Neutral"] } }));
+  assert.deepEqual([PD_PURE.pdScreenSpec({ tickers: [], rowOf: () => null, peerDimension: "x", valuationMetricSel: "V", growthMetricSel: "G", sigmaFactor: 0.2, verdictFilter: "all", colFilters: {} }).verdicts, PD_PURE.pdScreenLabel("V", "G", "all"), PD_PURE.pdScreenLabel("V", "G", "Expensive"),
+    PD_PURE.pdScreenSummary(4, "all", 0), PD_PURE.pdScreenSummary(1, "Attractive", 1), PD_PURE.pdScreenSummary(2, "Neutral", 2)], [["Attractive", "Expensive"], "V vs G · Attractive/Expensive", "V vs G · Expensive",
+    "Every night: rerun the screen on 4 names and report names whose verdict newly becomes Attractive or Expensive.", "Every night: rerun the screen on 1 names and report names whose verdict newly becomes Attractive (and pass 1 column filter).",
+    "Every night: rerun the screen on 2 names and report names whose verdict newly becomes Neutral (and pass 2 column filters)."]);
+  assert.deepEqual([ATTR_BASES, ATTR_BASIS_PERIODS], [["FFO", "AFFO", "EPS", "EPRA", "Default"], ["FY0", "FY1", "FY2", "LTM", "ACT"]]);
+});
+
+test("research_screen, the Valuation Screener: each tab's hits as the tab's own rows give them, the premium and the state counted again from the series", async () => {
+  // A peer group wide enough for a verdict: ten more Office names, for this test only.
+  const more = new Array(10).fill(0).map((_, i) => `VS${String(i + 1).padStart(2, "0")}`);
+  for (const t of more) { series[t] = walk(); SUBSECTOR[t] = "Office"; }
+  const office = ["AAA", "BBB", ...more];
+  const metaOf = (t: string) => ({ ticker: t, name: t, subsector: SUBSECTOR[t] });
+  const list = [...office, "SOLO", "NEW"].map(metaOf);
+  let pdFound = 0, attrFound = 0;
+  const verdicts = new Set<string>(), states = new Set<string>();
+  try {
+    // ── Premium ÷ Discount
+    const valOf = (t: string) => series[t].map((v, i) => 14 + Math.sin(i / 55) * 4 + (v % 7) / 5);
+    for (const settings of [{ verdict: "all" }, { verdict: "Neutral" }, { verdict: "Attractive", band: 0.5 }, { verdict: "Expensive", band: 0.05 }] as Record<string, any>[]) {
+      const { hits, spec } = await screenHits("valscreen", {}, { valuation_metric: "P/FFO LTM", growth_metric: "Dividend Yield", peers_by: "subsector", ...settings }, list);
+      assert.deepEqual([spec.items, spec.settings, spec.verdicts, spec.colFilters], [list.map((m) => ({ ticker: m.ticker, name: m.name, subsector: m.subsector })),
+        { peerDimension: "subsector", valuationMetricSel: "P/FFO LTM", growthMetricSel: "Dividend Yield", sigmaFactor: settings.band ?? 0.2 }, settings.verdict === "all" ? ["Attractive", "Expensive"] : [settings.verdict], {}]);
+      // The tab's own row of each name, on the tab's own settings object: a hit is a name whose verdict is one asked for.
+      const want: string[] = [];
+      for (const m of list) {
+        const r = await pdScreenRow(m.ticker, m, { peerDimension: "subsector", valuationMetricSel: "P/FFO LTM", growthMetricSel: "Dividend Yield", sigmaFactor: settings.band ?? 0.2 });
+        verdicts.add(r.verdict);
+        if (spec.verdicts.includes(r.verdict)) want.push(`${m.ticker}|${r.verdict}`);
+        // SOLO has no peer and NEW too little history: neither has a verdict.
+        if (m.ticker === "SOLO" || m.ticker === "NEW") assert.equal(r.verdict, "—", `${m.ticker}: ${r.rationale}`);
+        // The premium today, counted again: the name's multiple over the median of the other Office names', less one.
+        if (office.includes(m.ticker)) {
+          const others = office.filter((x) => x !== m.ticker).map((x) => valOf(x).at(-1)!).sort((a, b) => a - b);
+          const med = (others[others.length / 2 - 1] + others[others.length / 2]) / 2 || others[(others.length - 1) / 2];
+          assert.ok(Math.abs(r.lastP - (valOf(m.ticker).at(-1)! / med - 1) * 100) < 1e-6, `${m.ticker}: premium ${r.lastP}`);
+        }
+      }
+      assert.deepEqual(hits.map((h) => h.key).sort(), want.sort(), `P/D ${JSON.stringify(settings)}`);
+      assert.ok(hits.every((h) => h.direction === (h.key.endsWith("|Attractive") ? 1 : h.key.endsWith("|Expensive") ? -1 : 0) && h.label.endsWith(" vs Office (P/FFO LTM vs Dividend Yield)") && h.detail.startsWith("premium gap ")), "each hit's side and line");
+      pdFound += hits.length;
+    }
+    assert.ok(pdFound >= 8 && verdicts.size >= 3, `${pdFound} P/D hits, verdicts ${[...verdicts]}`);
+
+    // ── Attribution: the newest state of each name, and how long it has held, counted again from the price, the
+    // multiple and the estimate the tab loads for the basis (its loader carries the estimate across fiscal-year
+    // rolls, which isn't what is counted here: the split, the state, its days and the condition are).
+    const names = [...office, "T1", "SOLO", "NOVOL", "NEW"].map(metaOf);
+    const { loadBasisAligned } = await import("@/lib/attribution");
+    const aligned = new Map<string, { dates: string[]; close: number[]; estimate: number[]; multiple: number[] }>();
+    for (const m of names) { const res = await loadBasisAligned(m.ticker, "auto", "FY2"); if (res) aligned.set(m.ticker, res.aligned as never); }
+    const splitOf = (t: string, w: number, thr: number) => {
+      const a = aligned.get(t)!;
+      return (i: number) => {
+        const tot = Math.log(a.close[i] / a.close[i - w]) * 100, est = Math.log(a.estimate[i] / a.estimate[i - w]) * 100, mult = Math.log(a.multiple[i] / a.multiple[i - w]) * 100;
+        return { tot, est, mult, multShare: Math.abs(mult) / (Math.abs(mult) + Math.abs(est)) * 100, state: classifyAttrState({ est, mult }, thr) };
+      };
+    };
+    for (const [ask, settings] of [[{}, {}], [{}, { preset: "revsell" }], [{}, { preset: "revmom", window_days: 21, group_by: "subsector" }], [{ period: "5y" }, { preset: "hollow", threshold: 0.75, window_days: 126 }], [{}, { preset: "cheapimp", window_days: 252 }],
+      [{}, { preset: "compression", window_days: 21, basis: "FFO" }], [{}, { preset: "revsell", window_days: 21 }], [{}, { preset: "compression", window_days: 21, threshold: 0.5 }], [{}, { preset: "revsell", window_days: 126, threshold: 0.5 }],
+      [{}, { preset: "hollow", window_days: 21 }]] as [Partial<ScreenAsk>, Record<string, any>][]) {
+      const { hits, spec } = await screenHits("valattr", ask, settings, names);
+      const preset = ATTR_PURE.ATTR_PRESETS.find((x) => x.key === (settings.preset ?? "compression"))!, w = settings.window_days ?? 63, thr = settings.threshold ?? 0.6;
+      assert.deepEqual(spec, { targets: names.map((m) => m.ticker), universe: { kind: "list" }, groupField: settings.group_by ?? "subindustry", basisMode: settings.basis ?? "auto", basisPeriod: "FY2", windowDays: w, threshold: thr, horizon: 63, measure: "peers",
+        lookbackYears: ask.period === "5y" ? 5 : null, cond: preset.cond, enterDays: 5 }, JSON.stringify([ask, settings]));
+      for (const h of hits) {
+        const [t, state, since] = h.key.split("|");
+        states.add(state);
+        const a = aligned.get(t)!, n = a.dates.length, at = splitOf(t, w, thr);
+        const now = at(n - 1);
+        assert.ok(Math.abs(now.tot - (now.mult + now.est)) < 1e-6, `${t}: the move is the re-rating plus the revision`);
+        assert.equal(now.state, state, `${t}: its state today`);
+        let days = 1;
+        while (days < 12 && at(n - 1 - days).state === state) days++;
+        assert.ok(days <= 5 && since === a.dates[n - days], `${t}: entered ${days} bars ago, on ${since}`);
+        if (preset.cond.states.length) assert.ok((preset.cond.states as string[]).includes(state));
+        // The preset's clauses on the move, the re-rating and the revision.
+        for (const cl of preset.cond.clauses) if (cl.field === "tot" || cl.field === "mult" || cl.field === "est") assert.ok(cl.op === "gte" ? now[cl.field] >= cl.value - 1e-6 : now[cl.field] <= cl.value + 1e-6, `${t}: ${cl.field} ${now[cl.field]}`);
+        assert.ok(h.direction === 0 && h.label === `entered ${ATTR_PURE.ATTR_STATE_LABELS[state as "mixed"].label}` && h.detail.startsWith("FFO FY2 · mult ") && h.date === since, h.label);
+      }
+      assert.equal(new Set(hits.map((h) => h.subject)).size, hits.length, "one state a name");
+      // Where the condition reads only the move's own split, every name is counted again: none is left out.
+      if (preset.cond.clauses.every((cl) => ["tot", "mult", "est", "multShare"].includes(cl.field))) {
+        const again: string[] = [];
+        for (const m of names) {
+          const a = aligned.get(m.ticker);
+          if (!a || a.dates.length <= w + 20) continue;
+          const n = a.dates.length, at = splitOf(m.ticker, w, thr), now = at(n - 1);
+          let days = 1;
+          while (days < 12 && n - 1 - days - w >= 0 && at(n - 1 - days).state === now.state) days++;
+          if (days > 5 || (preset.cond.states.length && !(preset.cond.states as string[]).includes(now.state))) continue;
+          if (!preset.cond.clauses.every((cl) => (cl.op === "gte" ? now[cl.field as "tot"] >= cl.value : now[cl.field as "tot"] <= cl.value))) continue;
+          again.push(`${m.ticker}|${now.state}|${a.dates[n - days]}`);
+        }
+        assert.deepEqual(hits.map((h) => h.key).sort(), again.sort(), `attribution ${JSON.stringify([ask, settings])}: counted again`);
+      }
+      attrFound += hits.length;
+    }
+    assert.ok(attrFound >= 3, `${attrFound} attribution hits, states ${[...states]}`);
+  } finally { for (const t of more) { delete series[t]; delete SUBSECTOR[t]; } }
 });

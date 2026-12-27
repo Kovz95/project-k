@@ -175,6 +175,14 @@ export function levelsScreenSpec(a: {
   };
 }
 
+/** The state a nightly screen reopens the page with: the page's saved settings without the date range's two days.
+ *  A preset's range is measured again on the day the screen is reopened, as the nightly run measures it; kept, it
+ *  would end on the day the screen was saved. */
+export function levelsAlertConfig<T extends { dateRange?: unknown }>(state: T): Omit<T, "dateRange"> {
+  const { dateRange: _range, ...rest } = state;
+  return rest;
+}
+
 /** The line under "Alert me". */
 export function levelsScreenSummary(a: { trendlinesOnly: boolean; levelsOnly: boolean; universeKind: AlertUniverse["kind"]; queuedCount: number; scopeLabel: string; lookback: number }): string {
   const { queuedCount, scopeLabel, lookback } = a;

@@ -78,7 +78,7 @@ import {
 } from "lightweight-charts";
 import { createThemedChart } from "@/lib/themedChart";
 import { PagePresets } from "@/components/PagePresets";
-import { LEVELS_DEFAULTS, LEVELS_DONCHIAN_NS, LEVELS_MA_PERIODS, levelsDetectors, levelsMacdSrConfig, levelsScreenName, levelsScreenSpec, levelsScreenSummary, levelsSrConfig, levelsTrendlineConfig, levelsUniverseLabel } from "@/lib/levelsDefaults";
+import { LEVELS_DEFAULTS, LEVELS_DONCHIAN_NS, LEVELS_MA_PERIODS, levelsAlertConfig, levelsDetectors, levelsMacdSrConfig, levelsScreenName, levelsScreenSpec, levelsScreenSummary, levelsSrConfig, levelsTrendlineConfig, levelsUniverseLabel } from "@/lib/levelsDefaults";
 import { useUniversePin } from "@/lib/universePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { BacktestInUniversalButton } from "@/components/BacktestInUniversalButton";
@@ -853,6 +853,8 @@ export default function LevelsAndTrendlines() {
     if ("universePin" in state) universePin.hydrate(state.universePin);
     if (typeof state.datePreset === "string") setDatePreset(state.datePreset);
     if (state.dateRange) setDateRange(state.dateRange);
+    // A nightly screen's state carries the preset alone: its range is measured from today.
+    else if (typeof state.datePreset === "string" && DATE_PRESETS.some((p: any) => p.key === state.datePreset)) setDateRange(getDateRangeFromPreset(state.datePreset));
     if (typeof state.asOfDate === "string") setAsOfDate(state.asOfDate);
     if (state.timeframe) setTimeframe(state.timeframe);
     if (typeof state.scanHorizontal === "boolean") setScanHorizontal(state.scanHorizontal);
@@ -1394,6 +1396,8 @@ export default function LevelsAndTrendlines() {
             <AlertMeButton
               screenId="levels-breakouts"
               route="/levels"
+              presetKey="reit-viz:levels:presets"
+              getConfig={() => levelsAlertConfig(serializeWorkspace())}
               defaultName={levelsScreenName({ trendlinesOnly, levelsOnly, macdSrOnly }, scopeLabel)}
               getSpec={() => (!anyDetector || queuedCount === 0 || asOfDate)
                 ? { error: !anyDetector ? "Select at least one detector method first." : asOfDate ? "Clear the as-of date first — a nightly alert runs on each night's data." : "No names in scope." }

@@ -12,22 +12,11 @@
 import { buildRollingPath, type AlignedData, type RollingPoint } from "./attribution";
 import { neweyWestT } from "./pairRankStats";
 
-export type AttrState =
-  | "rev-rally" | "rerate-rally" | "compression"
-  | "derate-selloff" | "rev-selloff" | "mixed";
-
-export const ATTR_STATES: AttrState[] = [
-  "rev-rally", "compression", "rerate-rally", "derate-selloff", "rev-selloff", "mixed",
-];
-
-export const ATTR_STATE_LABELS: Record<AttrState, { label: string; thesis: string }> = {
-  "rev-rally":      { label: "Revision-led rally",   thesis: "revisions ↑ dominant — momentum thesis (long)" },
-  "compression":    { label: "Compression",          thesis: "multiple ↓ against revisions ↑ — cheapening thesis (long)" },
-  "rerate-rally":   { label: "Pure re-rate rally",   thesis: "multiple ↑ dominant, estimates flat — fade thesis (short)" },
-  "derate-selloff": { label: "De-rate selloff",      thesis: "multiple ↓ dominant — no prior; data decides" },
-  "rev-selloff":    { label: "Revision-led selloff", thesis: "revisions ↓ dominant — momentum thesis (short)" },
-  "mixed":          { label: "Mixed",                thesis: "no dominant driver" },
-};
+// The states and their names live with the Attribution screener's other settings (lib/attributionScreenDefaults),
+// which the connector reads too.
+import { ATTR_STATES, ATTR_STATE_LABELS, type AttrState } from "./attributionScreenDefaults";
+export { ATTR_STATES, ATTR_STATE_LABELS };
+export type { AttrState };
 
 /** Mutually exclusive + exhaustive. estShare = |est| / (|est| + |mult|);
  *  a driver "dominates" at share ≥ threshold. Compression is the
