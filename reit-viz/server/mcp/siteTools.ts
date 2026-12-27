@@ -3102,6 +3102,44 @@ export function siteWriteTools(k: Kit): void {
     return { deleted: { id: hit.id, name: hit.name, names: (hit.tickers ?? []).length, pairs: (hit.pairs ?? []).length }, ...(ranked.length ? { daily_ranks_lists_now_without_names: ranked } : {}) };
   }), true);
 
+  tool("merge_lists", {
+    title: "Lists that look the same: merge, or keep both",
+    description: "The Lists page's \"Lists that look the same\": each list imported from the alert app beside a saved list that shares over 80% of the smaller one's names. With no `imported` and `other` it lists the pairs and changes nothing. With them, `do: \"merge\"` makes one list, as the page's Merge does: the imported list's id is kept (Inbox rules, Direction Ranks groups and nightly scans name it), `name` is either list's, `members` either list's or both, and the other list is deleted. `do: \"keep_both\"` keeps both, and the pair isn't offered again. A merge can't be undone: only when the person asked for it.",
+    inputSchema: {
+      imported: z.string().min(1).max(200).optional().describe("the imported list: its id or exact name"),
+      other: z.string().min(1).max(200).optional().describe("the saved list beside it: its id or exact name"),
+      do: z.enum(["merge", "keep_both"]).optional(),
+      name: z.enum(["imported", "other"]).default("imported").describe("which list's name the merged one takes (the page's default: the imported one's)"),
+      members: z.enum(["both", "imported", "other"]).default("both").describe("whose names it holds (the page's default: both lists')"),
+    },
+    annotations: { ...DELETES, title: "Lists that look the same: merge, or keep both" },
+  }, (async (a: { imported?: string; other?: string; do?: "merge" | "keep_both"; name: "imported" | "other"; members: "both" | "imported" | "other" }) => {
+    type L = { id: string; name: string; tickers: string[] };
+    const lists = (need(await api.get("/api/lists?symbols=0"), "the saved lists")?.lists ?? []) as L[];
+    const pairs = (need(await api.get("/api/lists/similar"), "the lists that look the same")?.pairs ?? []) as { imported: string; other: string; shared: number; importedSize: number; otherSize: number; overlap: number }[];
+    const nameOf = (id: string) => lists.find((l) => l.id === id)?.name ?? id;
+    const shown = pairs.map((p) => ({ imported: { id: p.imported, name: nameOf(p.imported), names: p.importedSize }, other: { id: p.other, name: nameOf(p.other), names: p.otherSize }, shared: p.shared, overlap: Math.round(p.overlap * 1000) / 1000 }));
+    if (!a.imported && !a.other) {
+      if (a.do) throw new Error("say which pair: `imported` and `other`");
+      return { pairs: shown, ...(shown.length ? {} : { note: "no lists look the same" }) };
+    }
+    if (!a.imported || !a.other) throw new Error("give both `imported` and `other`");
+    if (!a.do) throw new Error("say what to do: `merge` or `keep_both`");
+    const find = (w: string) => lists.find((l) => l.id === w.trim()) ?? lists.filter((l) => same(l.name, w)).at(0);
+    const imp = find(a.imported), oth = find(a.other);
+    if (!imp || !oth) throw new Error(`no saved list "${!imp ? a.imported : a.other}"`);
+    const pair = pairs.find((p) => p.imported === imp.id && p.other === oth.id);
+    if (!pair) throw new Error(`${imp.name} and ${oth.name} aren't a pair the page offers: ${shown.length ? `the pairs are ${shown.map((p) => `${p.imported.name} with ${p.other.name}`).join("; ")}` : "no lists look the same"}`);
+    if (a.do === "keep_both") {
+      need(await api.post("/api/lists/keep-both", { imported: imp.id, other: oth.id }), "keeping both");
+      return { kept_both: true, imported: { id: imp.id, name: imp.name }, other: { id: oth.id, name: oth.name }, note: "the pair isn't offered again" };
+    }
+    // The page's own body (ListsPage SimilarRow): one of the two names, and whose members.
+    const name = a.name === "imported" ? imp.name : oth.name;
+    const r = need(await api.post("/api/lists/merge", { imported: imp.id, other: oth.id, name, members: a.members }), "merging the lists")?.list as L | undefined;
+    return { merged: true, list: { id: r?.id ?? imp.id, name: r?.name ?? name, names: r?.tickers?.length ?? null }, deleted: { id: oth.id, name: oth.name }, members: a.members };
+  }), true);
+
   // ── Daily Ranks: save or change a list ──
 
   tool("save_daily_ranks_list", {
