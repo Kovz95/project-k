@@ -644,6 +644,11 @@ function mountSite(app: express.Express) {
     res.json({ window: req.body.window ?? 90, results: Object.fromEntries((req.body.tickers as string[]).map((t) => [t, t === "CCC" ? { ...none, stale: true } : t === "OFF" ? { ...none, asOf: null } : full])) });
   });
   // "Run now" on Daily Ranks, Nightly Screens, Chart says, the Setups log and Vs models: each answers at once.
+  app.delete("/api/daily-ranks/setups/:id", (req, res) => {
+    if (req.params.id !== "1") return void res.status(404).json({ error: "unknown setup" });
+    site.runs.push({ path: req.path, body: { method: req.method } });
+    res.json({ ok: true });
+  });
   app.post("/api/daily-ranks/setups/:id/run", (req, res) => {
     if (req.params.id !== "1") return void res.status(404).json({ error: "unknown setup" });
     site.runs.push({ path: req.path, body: req.body });
@@ -674,6 +679,7 @@ function mountSite(app: express.Express) {
       point: { date: "2026-01-01", reason: "start", weights: {}, basis: {} }, holdings: req.body.asOf ? { date: "2026-06-30", weights: { AAA: 0.55, CCC: 0.45 } } : latest, schedule: [], coverage: cover(["CCC"]),
     });
   });
+  app.post("/api/alerts/hits/read", (req, res) => { kept(req); res.json({ ok: true }); });
   app.get("/api/alerts/hits", (req, res) => {
     note(req);
     const hit = (id: number, subject: string, direction: number, readAt: string | null) => ({ id, alertId: 3, alertName: "Slope turns", screenId: "ma-slope", route: "/ma-slope", runAt: "2026-12-23T22:45:10.000Z", readAt, key: `${subject}|${direction}`, subject, label: direction > 0 ? "▲ slope flip · EMA 50" : "▼ slope flip · EMA 50", direction, date: "2026-12-23", detail: "slope 0.41" });
@@ -686,6 +692,16 @@ function mountSite(app: express.Express) {
     entries: [{ id: 1, asOf: "2026-10-30", loggedAt: "2026-10-30T21:49:00.000Z", late: false, manual: false, engine: "v1", legs: 3, ms: 10 }, { id: 2, asOf: "2026-11-30", loggedAt: "2026-12-01T09:00:00.000Z", late: true, manual: false, engine: "v1", legs: 3, ms: 12 }],
   };
   app.get("/api/setups-log", (_req, res) => void res.json({ logs: [setupsLog], state: { running: false, nextScheduledAt: "2026-12-25T22:35:00.000Z", lastSummary: null, lastFinishedAt: null, nextMonthEnd: "2026-12-31" } }));
+  // The page's Pause / Resume / rename and Delete, as server/setupsLog answers them.
+  app.post("/api/setups-log/:id/update", (req, res) => {
+    kept(req);
+    if (req.params.id !== String(setupsLog.id)) return void res.status(404).json({ error: "unknown log" });
+    // A changed copy: the read tests share the log as it is.
+    const log = { ...setupsLog, ...(typeof req.body.name === "string" && req.body.name.trim() ? { name: req.body.name.trim() } : {}) };
+    if (typeof req.body.active === "boolean" && req.body.active !== log.active) Object.assign(log, { active: req.body.active }, req.body.active ? { startFrom: "2026-12-26" } : {});
+    res.json({ log, state: {} });
+  });
+  app.post("/api/setups-log/:id/delete", (req, res) => { kept(req); res.json({ ok: true }); });
   app.get("/api/setups-log/:id/entries", (req, res) => {
     if (req.params.id !== "3") return void res.status(404).json({ error: "unknown log" });
     const payload = (asOf: string) => ({
@@ -770,6 +786,13 @@ function mountSite(app: express.Express) {
   app.post("/api/custom-charts/:id/delete", (req, res) => { kept(req); site.charts = site.charts.filter((c) => c.id !== Number(req.params.id)); res.json({ ok: true }); });
   app.get("/api/ranking-templates", (_req, res) => void res.json(site.templates));
   app.post("/api/ranking-templates", (req, res) => { kept(req); const t = { id: site.templates.length + 1, label: req.body.label }; site.templates.push(t); res.json(t); });
+  app.post("/api/ranking-templates/:id/delete", (req, res) => {
+    kept(req);
+    const i = site.templates.findIndex((t) => t.id === Number(req.params.id));
+    if (i < 0) return void res.status(404).json({ error: "Template not found" });
+    site.templates.splice(i, 1);
+    res.json({ ok: true });
+  });
   // server/setupsLog: the spec normalised (legs sorted, the default settings), a running twin answered and not started.
   app.post("/api/setups-log", (req, res) => {
     kept(req);
@@ -1065,6 +1088,7 @@ function mountSite(app: express.Express) {
       "stock-database-actions.getIndustryFilterOptions": () => ({ economies: ["Finance"], sectors: ["Real Estate"], subsectors: [], industryGroups: [], industries: ["Equity REITs"], subindustries: ["Office REITs", "Retail REITs"] }),
       "scanner-template-actions.listScannerTemplates": () => site.scanTemplates,
       "scanner-template-actions.saveScannerTemplate": () => { site.scanTemplates = [...site.scanTemplates.filter((t) => t.name !== a.name), a]; },
+      "scanner-template-actions.deleteScannerTemplate": () => { site.scanTemplates = site.scanTemplates.filter((t) => t.name !== a); },
       "scan-alert-actions.createScanAlerts": () => ({ created: (a as unknown[]).length - 1, skippedDuplicates: 1, failed: 0, errors: [] }),
       "direction-actions.getDirectionPortfolios": () => [{ id: "p1", name: "Core", count: 2, pairs: ["AAA.X/BBB"] }],
       "direction-actions.getDirectionRanks": () => (a !== "basket:b1" ? { key: a, label: a, data: null, record: null, last: null, running: false, queued: false, behind: true, nextAt: null } : {
@@ -2749,10 +2773,10 @@ test("the tools that change something: only with the box ticked, each as the sit
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
     return c;
   };
-  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "edit_alert", "edit_chart_note", "edit_list", "exclude_names", "log_setup", "mark_inbox", "pause_alerts", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_ranking_template", "save_research_screen", "save_scan_setup", "set_classification", "set_nightly_scan", "set_signal_read", "set_tag"];
+  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_list", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "pause_alerts", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_ranking_template", "save_research_screen", "save_scan_setup", "set_classification", "set_nightly_scan", "set_setups_log", "set_signal_read", "set_tag"];
   // The consent page says what the box covers; without it none of these tools is there to call.
   const asked = await connect(cookie, "asked");
-  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename or delete a list; save or change a Daily Ranks list; mark the Inbox read or star an alert; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name, a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one deleted\), names hidden from the lists, a snapshot of the Book, a Scanner or ranking template, a new Setups log\./);
+  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename or delete a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name, a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one deleted\), names hidden from the lists, a snapshot of the Book, a Scanner or ranking template \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
   assert.match((await connect(cookie)).html, /It can't change or delete what you've saved, send messages, or create alerts\./);
   const reader = await open(asked.tokens);
   assert.ok(!(await reader.listTools()).tools.some((t) => WRITES.includes(t.name)));
@@ -2762,7 +2786,7 @@ test("the tools that change something: only with the box ticked, each as the sit
   const writer = await open((await connect(cookie, "ticked")).tokens);
   const tools = (await writer.listTools()).tools;
   assert.deepEqual(tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name).sort(), WRITES);
-  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "edit_chart_note"], "a tool that can delete for good says so");
+  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note"], "a tool that can delete for good says so");
   for (const t of tools) assert.ok((t.description ?? "").length > 40 && (t.description ?? "").length < 1200, t.name);
   const run = async (name: string, args: Record<string, unknown>) => {
     const r = await writer.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
@@ -3264,6 +3288,72 @@ test("the tools that change something: only with the box ticked, each as the sit
   fresh();
   await run("save_ranking_template", { label: "Plain", metrics: ["P/FFO FY2"], weights: { "P/FFO FY2": 1 } });
   assert.deepEqual(posted("/api/ranking-templates"), [{ label: "Plain", metrics: ["P/FFO FY2"], showRevisions: false }], "all defaults: neither map is sent");
+
+  // delete_saved: the kind's saved ones listed, one deleted by its page's own delete, by id or exact label.
+  fresh();
+  const tlist = (await run("delete_saved", { kind: "ranking_template" })).data;
+  assert.deepEqual(tlist.saved.map((x: { id: number; label: string }) => [x.id, x.label]), [[1, "Cheap and growing"], [2, "Cheap yield"], [3, "Plain"]]);
+  assert.equal(site.runs.length, 0, "a list changes nothing");
+  assert.match((await run("delete_saved", { kind: "ranking_template", which: "nope" })).error!, /no ranking template "nope": the saved ones are Cheap and growing \(1\), Cheap yield \(2\), Plain \(3\)/);
+  assert.match((await run("delete_saved", { kind: "ranking_template", which: 9 })).error!, /no ranking template with id 9/);
+  assert.match((await run("delete_saved", { kind: "chart" })).error!, /kind/);
+  site.templates.push({ id: 4, label: "plain" });
+  assert.match((await run("delete_saved", { kind: "ranking_template", which: "PLAIN" })).error!, /2 are labelled "PLAIN": give its id \(3, 4\)/);
+  assert.equal(site.runs.length, 0, "nothing refused is sent");
+  const tGone = (await run("delete_saved", { kind: "ranking_template", which: 4 })).data;
+  assert.deepEqual([tGone.deleted, tGone.was.label, tGone.left], [true, "plain", 3]);
+  assert.deepEqual(site.runs.map((r) => r.path), ["/api/ranking-templates/4/delete"], "the Ranking page's own delete");
+  fresh();
+  assert.equal((await run("delete_saved", { kind: "ranking_template", which: "cheap yield" })).data.was.id, 2);
+  assert.deepEqual(site.runs.map((r) => r.path), ["/api/ranking-templates/2/delete"]);
+  // A Scanner template: the Scanner's own delete, by the stored name.
+  fresh();
+  assert.deepEqual((await run("delete_saved", { kind: "scanner_template" })).data.saved.map((x: { name: string; tests: number }) => [x.name, x.tests]), [["Oversold in an uptrend", 2], ["Washout", 1]]);
+  assert.match((await run("delete_saved", { kind: "scanner_template", which: 1 })).error!, /no scanner template with id 1/);
+  assert.equal(sent("scanner-template-actions.deleteScannerTemplate").length, 0);
+  const sGone = (await run("delete_saved", { kind: "scanner_template", which: "washout" })).data;
+  assert.deepEqual(sent("scanner-template-actions.deleteScannerTemplate").map((c) => c.arg), ["Washout"], "the stored name, as the Scanner sends it");
+  assert.deepEqual([sGone.was.name, sGone.left], ["Washout", 1]);
+  assert.deepEqual(site.scanTemplates.map((t) => t.name), ["Oversold in an uptrend"]);
+  // A Daily Ranks list: the page's own Remove, a DELETE, saying its saved days go with it.
+  fresh();
+  assert.deepEqual((await run("delete_saved", { kind: "daily_ranks_list" })).data.saved, [{ id: 1, name: "Office", group: "Office REITs", judging: "Trend", every_night: true, saved_days: 40, newest: "2026-12-23" }]);
+  const dGone = (await run("delete_saved", { kind: "daily_ranks_list", which: "office" })).data;
+  assert.deepEqual(site.runs, [{ path: "/api/daily-ranks/setups/1", body: { method: "DELETE" } }]);
+  assert.deepEqual([dGone.was.saved_days, dGone.left], [40, 0]);
+  // mark_nightly_read: the Nightly Screens page's three presses.
+  fresh();
+  assert.match((await run("mark_nightly_read", {})).error!, /give `hits`/);
+  assert.match((await run("mark_nightly_read", { hits: [11], all: true })).error!, /one of hits, a filter or all, not hits and all/);
+  assert.match((await run("mark_nightly_read", { all: true, direction: "long" })).error!, /not a filter and all/);
+  assert.match((await run("mark_nightly_read", { screen: "nope" })).error!, /no nightly screen "nope"/);
+  assert.equal(site.runs.length, 0, "nothing refused is sent");
+  assert.deepEqual((await run("mark_nightly_read", { hits: [11, 11, 12] })).data, { marked: "the 2 finds given", unread_left: 7 });
+  await run("mark_nightly_read", { all: true });
+  await run("mark_nightly_read", { screen: "3", direction: "short", search: " aaa " });
+  await run("mark_nightly_read", { direction: "long" });
+  assert.deepEqual(posted("/api/alerts/hits/read"), [{ ids: [11, 12] }, { all: true }, { filter: { alertId: 3, dir: "short", q: "aaa" } }, { filter: { dir: "long" } }], "the page's own bodies");
+
+  // A Setups log: the page's Delete, the log and its month-ends.
+  fresh();
+  assert.deepEqual((await run("delete_saved", { kind: "setups_log" })).data.saved, [{ id: 3, name: "Office setups", names: 3, on: true, month_ends: 2, from: "2026-10-19" }]);
+  assert.deepEqual([(await run("delete_saved", { kind: "setups_log", which: 3 })).data.was.month_ends], [2]);
+  assert.deepEqual(site.runs.map((r) => r.path), ["/api/setups-log/3/delete"]);
+
+  // set_setups_log: the page's Pause and Resume, and a new name, through its own update.
+  fresh();
+  assert.match((await run("set_setups_log", { log: 3 })).error!, /give `on` \(true or false\) or a new `name`/);
+  assert.match((await run("set_setups_log", { log: "nope", on: false })).error!, /no Setups log "nope": the logs are Office setups \(3\)/);
+  assert.match((await run("set_setups_log", { log: 9, on: false })).error!, /no Setups log 9/);
+  assert.match((await run("set_setups_log", { log: 3, name: "  " })).error!, /the new name is empty/);
+  assert.equal(site.runs.length, 0, "nothing refused is sent");
+  const paused = (await run("set_setups_log", { log: "office SETUPS", on: false })).data;
+  assert.deepEqual(posted("/api/setups-log/3/update"), [{ active: false }], "the page's Pause");
+  assert.deepEqual([paused.on, paused.was.on, paused.note], [false, true, undefined]);
+  fresh();
+  const logRenamed = (await run("set_setups_log", { log: 3, name: " Office, wider " })).data;
+  assert.deepEqual(posted("/api/setups-log/3/update"), [{ name: "Office, wider" }]);
+  assert.deepEqual([logRenamed.name, logRenamed.was.name, logRenamed.on], ["Office, wider", "Office setups", true]);
 
   // log_setup: the group to the Setups log's own route, which answers a running twin.
   fresh();

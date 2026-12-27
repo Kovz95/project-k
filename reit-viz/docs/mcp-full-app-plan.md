@@ -120,6 +120,21 @@ Under way (2026-12-26), in the session that built B6 and C, so the other one can
 1. **A chart's notes** (2026-12-26): `edit_chart_note` lists a chart's notes and changes or removes one, as Charts' own
    edit and delete do (the update sends the text, day and colour whole). A note on another chart is refused; it is
    marked destructive, and deletes only when the person asked for that note to go.
+2. **A ranking template deleted** (2026-12-26): the deletes left are one tool, `delete_saved`, whose `kind` says what
+   and which page's own delete it goes through (the Ranking page's template first). By id or exact label; two of one
+   label are told apart by id; without `which` the kind's saved ones are listed. A Scanner template you saved goes
+   through the Scanner's own delete, by its stored name (the ready-made ones aren't saved), and a Daily Ranks list
+   through the page's Remove, a DELETE (the loopback API gained `delete` for it), its saved days with it.
+3. **A Setups log changed or deleted** (2026-12-26): `set_setups_log` pauses, resumes or renames one through the
+   page's own update (resuming starts it again from today, so the paused stretch stays empty, as on the page), and
+   `delete_saved` deletes one with its month-ends, as the page's Delete does.
+4. **A night's finds read** (2026-12-26): `mark_nightly_read` sends the Nightly Screens page's three presses (a find
+   opened, "Mark filtered read" with nightly_hits' filters, "Mark all read") and says how many unread are left.
+5. **What no page has** (2026-12-26): no page has a working button for the macro, rates, FINRA, RS ratings or ADV
+   refresh (the Macro page's "Refresh All Data" is off, the others have none). Each is a scheduled job, the rates
+   build a heavy one, so `run_now` doesn't take them: the connector starts no job a person can't start on a page.
+   Nor does the Alerts page pause every alert a filter matches: it pauses one at a time, and `pause_alerts` already
+   takes 50 ids a call from `list_alerts`' filters, so that line needs nothing.
 
 ### B. Run what the pages compute (in progress)
 
@@ -652,10 +667,10 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 243: 184 covered, 18 partly, 27 to build, 3 off, 11 need none |
-| Things a person does in the alert section | 49: 34 covered, 0 partly, 6 to build, 9 off, 0 need none |
-| Server routes | 272: 181 covered, 0 partly, 30 to build, 41 off, 20 need none |
-| Alert section actions | 133: 70 covered, 0 partly, 14 to build, 47 off, 2 need none |
+| Things a person does on viz's pages | 243: 187 covered, 18 partly, 21 to build, 6 off, 11 need none |
+| Things a person does in the alert section | 49: 35 covered, 0 partly, 4 to build, 9 off, 1 need none |
+| Server routes | 272: 187 covered, 0 partly, 19 to build, 46 off, 20 need none |
+| Alert section actions | 133: 71 covered, 0 partly, 13 to build, 47 off, 2 need none |
 
 Steps: **A1** a chart, a view, a wall or a workspace saved to open; **A2** presets that hold a page's own state
 (Stock Screener, Scanner, MTF setup, saved scans); **A3** a nightly screen saved from any Research page; **A4** the
@@ -710,7 +725,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |---|---|---|
 | **Ranking** `/ranking` `/factor-backtest` `/relative-strength` `/ranker` `/spread` | Any metrics side by side across names, with own-history and peer readings | ✅ `metric_cross_section`, `valuation_snapshot`, `estimate_revisions`, `performance`, `rs_ratings` |
 |  | Save a ranking template | ✅ `save_ranking_template` |
-|  | Delete a ranking template | ☐ A4 |
+|  | Delete a ranking template | ✅ `delete_saved` |
 |  | Validate: what sorting on a metric or a weighted score would have earned | ✅ `run_page`, `page_runs`, `quintile_backtest`, `cohort_backtest` |
 |  | The weighted composite rank and the Ridge Ranker | ✅ `run_page`, `page_runs` |
 |  | Grouping, columns, the wall of charts, CSV | view only |
@@ -724,13 +739,13 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | The list's Track record and Over time tabs | ✅ `daily_ranks` |
 |  | Sizes from the ranks | ✅ `daily_ranks` |
 |  | Save or change a list; rank it now | ✅ `save_daily_ranks_list`, `run_now` |
-|  | Delete a Daily Ranks list | ☐ A4 |
+|  | Delete a Daily Ranks list | ✅ `delete_saved` |
 | **Pair Rank** `/pair-rank` `/pair-ratios` | Rank a group by comparing every pair, with any judges | ✅ `run_page`, `page_runs` |
 |  | Validate the judges (walk-forward) | ✅ `run_page`, `page_runs` |
 |  | Save judges, composites and a snapshot of a ranking | ☐ A4 |
 |  | Ratios: every pair of a group on a metric | ✅ `run_page`, `page_runs`, `pairs_screen`, `metric_pair` |
 |  | The Setups log: start one, read it, run it now | ✅ `setups_log`, `log_setup`, `run_now` |
-|  | Change or delete a Setups log | ☐ A4 |
+|  | Change or delete a Setups log | ✅ `set_setups_log`, `delete_saved` |
 |  | Its nightly screen (`pair-rank`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 | **Rank Matrix** `/rank-matrix` | Every rank of a group side by side, and where they disagree, with the page's Validate | ✅ `run_page`, `page_runs` |
 |  | The Pairs tab: the pair rankings side by side, with the tab's Validate | ✅ `run_page`, `page_runs` |
@@ -823,14 +838,14 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | Page | What a person does there | Through the connector |
 |---|---|---|
 | **Macro** `/macro` | Any macro series the site holds | ✅ `macro_series` |
-|  | Refresh the macro data now | ☐ A4 |
+|  | Refresh the macro data now | ✕ off: no page starts it (the Macro page's button is off): it runs on its own schedule, and the connector starts no job a person can't |
 |  | Panes, overlays, templates | view only |
 | **Macro Regime** `/regime` | The growth and inflation quadrants over time, and how names did in each | ✅ `run_page`, `page_runs`, `macro_series`, `macro_regimes` |
 | **Rates Forward** `/rates-forward` | The forward path, term premium and convexity score | ✅ `run_page`, `page_runs`, `macro_series` |
 | **Yield Correlation** `/yield-correlation` | Sensitivity to rates and the curve, by name and sector | ✅ `yield_sensitivity` |
 |  | One name's dashboard: the correlations, their significance, the rolling lines, the regimes | ✅ `yield_sensitivity` |
 |  | The spread's technicals (its moving averages, Bollinger, MACD, RSI) | ✅ `run_page`, `page_runs` |
-|  | Refresh the rates data now | ☐ A4 |
+|  | Refresh the rates data now | ✕ off: no page starts it: the rates build runs every night (for 40 minutes or more), and the connector starts no job a person can't |
 | **Macro Sensitivity** `/macro-sensitivity` | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`macro-sensitivity`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 | **Market Hours** `/market-hours` | Each exchange's hours and whether it is open | ✅ `listings`, `alert_monitoring` |
@@ -845,7 +860,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Its nightly screen (`ratings`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 | **Short Interest** `/short-interest` | Short interest and its history | ✅ `short_interest` |
 |  | A name's verdict backtest: short interest high or low, rising or falling, and what followed each (its Backtest) | ✅ `run_page`, `page_runs` |
-|  | Refresh the FINRA data now | ☐ A4 |
+|  | Refresh the FINRA data now | ✕ off: no page starts it: it runs on its own schedule, and the connector starts no job a person can't |
 |  | Its nightly screen (`short-interest`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 
 ### Research
@@ -979,14 +994,14 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Today's signals on the dashboard | ✅ `signal_performance` |
 | **Alerts** `/stock-alerts/alerts` `/stock-alerts/alerts/:id/edit` `/stock-alerts/alerts/history` `/stock-alerts/alerts/health` | Find alerts by name, list, condition or state | ✅ `list_alerts` |
 |  | Change, pause, resume or delete alerts | ✅ `edit_alert`, `pause_alerts`, `delete_alerts` |
-|  | Pause every alert a filter matches in one press | ☐ A4 |
+|  | Pause every alert a filter matches in one press | – the page has no such press: it pauses one alert at a time, and pause_alerts takes 50 ids a call from list_alerts' filters |
 | **Add Alert** `/stock-alerts/alerts/add` | Create alerts: any condition, a ratio, timeframe groups, a valuation | ✅ `create_alerts`, `list_indicators` |
 |  | How did this do before? | ✅ `condition_history` |
 |  | Indicator Response's past legs | ✅ `condition_history` |
 | **Nightly Screens** `/stock-alerts/alerts/screens` | What the screens found, night by night | ✅ `nightly_hits`, `list_nightly_scans` |
 |  | Run one now and read everything that passes | ✅ `run_screen` |
 |  | Save, pause or delete a nightly scan alert; run them all now | ✅ `save_nightly_scan`, `set_nightly_scan`, `delete_nightly_scan`, `run_now` |
-|  | Mark a night's finds read | ☐ A4 |
+|  | Mark a night's finds read | ✅ `mark_nightly_read` |
 | **Alert Monitoring** `/stock-alerts/alerts/audit` | Whether the checker ran, and what it couldn't read | ✅ `alert_monitoring` |
 |  | Clear the audit data | ✕ off: deletes the record |
 | **Signal Performance** `/stock-alerts/alerts/performance` | Each signal's record and verdict | ✅ `signal_performance` |
@@ -1008,7 +1023,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Indicator Library** `/stock-alerts/indicators` | Every indicator the engine has, with its settings | ✅ `list_indicators` |
 | **Scanner** `/stock-alerts/scanner` | A condition over a list, a basket or a whole universe; pairs too | ✅ `screen`, `pair_readings`, `start_job` |
 |  | Alerts from a scan; a nightly scan alert | ✅ `create_alerts`, `save_nightly_scan` |
-|  | Save a Scanner template | ✅ `save_scan_setup` |
+|  | Save a Scanner template, or delete one you saved | ✅ `save_scan_setup`, `delete_saved` |
 |  | Delete a template; a preset with its list and filters | ☐ A2 |
 |  | A scan's own view on Charts, saved to open | ☐ A1 |
 |  | Its nightly screen (`alert-scanner`) | ✅ run a saved one: `run_screen`; save one: `save_nightly_scan` |
@@ -1039,27 +1054,23 @@ Routes:
   /api/workspaces/:id/update`
 - **A2** (4): `GET /api/screener-presets`, `POST /api/screener-presets`, `DELETE /api/screener-presets/:id`, `POST
   /api/screener-presets/:id/delete`
-- **A4** (16): `POST /api/alerts/hits/read`, `DELETE /api/daily-ranks/setups/:id`, `POST /api/finra-si/refresh`,
-  `POST /api/liquidity/adv-nightly`, `POST /api/lists/keep-both`, `POST /api/lists/merge`, `GET
-  /api/lists/similar`, `POST /api/macro/refresh`, `DELETE /api/ranking-templates/:id`, `POST
-  /api/ranking-templates/:id/delete`, `POST /api/rs-ratings/run`, `POST /api/setups-log/:id/delete`, `POST
-  /api/setups-log/:id/update`, `POST /api/ticker-labels/columns/:id`, `POST /api/ticker-labels/columns/:id/delete`,
-  `POST /api/yc/refresh`
+- **A4** (5): `POST /api/lists/keep-both`, `POST /api/lists/merge`, `GET /api/lists/similar`, `POST
+  /api/ticker-labels/columns/:id`, `POST /api/ticker-labels/columns/:id/delete`
 
 Actions:
 
 - **A2** (6): `mtf-setup-actions.deleteMtfSetup`, `mtf-setup-actions.listMtfSetups`,
   `mtf-setup-actions.saveMtfSetup`, `scanner-preset-actions.deleteScannerPreset`,
   `scanner-preset-actions.listScannerPresets`, `scanner-preset-actions.saveScannerPreset`
-- **A4** (8): `inbox-actions.copyInboxRoutes`, `inbox-actions.createInboxChannel`,
+- **A4** (7): `inbox-actions.copyInboxRoutes`, `inbox-actions.createInboxChannel`,
   `inbox-actions.deleteInboxChannel`, `inbox-actions.reorderInboxChannels`, `inbox-actions.setChannelRules`,
-  `inbox-actions.setInboxRoute`, `inbox-actions.updateInboxChannel`,
-  `scanner-template-actions.deleteScannerTemplate`
+  `inbox-actions.setInboxRoute`, `inbox-actions.updateInboxChannel`
 
 Off, by reason: Discord: a secret, or a way to message people (34); a way to break the data (26); data upkeep, run
-on its schedule or from Data Management (5); a phone's own sign-up for notifications (5); starts or stops the alert
-checker, which messages people (4); the connector's own grants (2); the price-source switch (1); replaces every
-override in one press (1); clears every override (1); the data-mode switch (1); clears every hidden name in one
-press (1); data set-up: which reported line is which concept (1); ran once on 2026-12-25; nothing is left to import
-(1); the workbook-price decisions (1); deletes the record (1); reads Discord's set-up (1); sends a message (1);
-data upkeep, run by the scheduler (1).
+on its schedule or from Data Management (5); a scheduled job no page starts: the connector starts no job a person
+can't (5); a phone's own sign-up for notifications (5); starts or stops the alert checker, which messages people
+(4); the connector's own grants (2); the price-source switch (1); replaces every override in one press (1); clears
+every override (1); the data-mode switch (1); clears every hidden name in one press (1); data set-up: which
+reported line is which concept (1); ran once on 2026-12-25; nothing is left to import (1); the workbook-price
+decisions (1); deletes the record (1); reads Discord's set-up (1); sends a message (1); data upkeep, run by the
+scheduler (1).

@@ -58,7 +58,7 @@
   { "group": "Ranks", "page": "Ranking", "at": ["/ranking", "/factor-backtest", "/relative-strength", "/ranker", "/spread"], "does": [
     {"what": "Any metrics side by side across names, with own-history and peer readings", "is": "tool", "tools": ["metric_cross_section", "valuation_snapshot", "estimate_revisions", "performance", "rs_ratings"]},
     {"what": "Save a ranking template", "is": "tool", "tools": ["save_ranking_template"]},
-    {"what": "Delete a ranking template", "is": "todo", "step": "A4"},
+    {"what": "Delete a ranking template", "is": "tool", "tools": ["delete_saved"]},
     {"what": "Validate: what sorting on a metric or a weighted score would have earned", "is": "tool", "tools": ["run_page", "page_runs", "quintile_backtest", "cohort_backtest"]},
     {"what": "The weighted composite rank and the Ridge Ranker", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"what": "Grouping, columns, the wall of charts, CSV", "is": "view"},
@@ -76,7 +76,7 @@
     {"what": "The list's Track record and Over time tabs", "is": "tool", "tools": ["daily_ranks"]},
     {"what": "Sizes from the ranks", "is": "tool", "tools": ["daily_ranks"]},
     {"what": "Save or change a list; rank it now", "is": "tool", "tools": ["save_daily_ranks_list", "run_now"]},
-    {"what": "Delete a Daily Ranks list", "is": "todo", "step": "A4"}
+    {"what": "Delete a Daily Ranks list", "is": "tool", "tools": ["delete_saved"]}
   ] },
   { "group": "Ranks", "page": "Pair Rank", "at": ["/pair-rank", "/pair-ratios"], "does": [
     {"what": "Rank a group by comparing every pair, with any judges", "is": "tool", "tools": ["run_page", "page_runs"]},
@@ -84,7 +84,7 @@
     {"what": "Save judges, composites and a snapshot of a ranking", "is": "todo", "step": "A4"},
     {"what": "Ratios: every pair of a group on a metric", "is": "tool", "tools": ["run_page", "page_runs", "pairs_screen", "metric_pair"]},
     {"what": "The Setups log: start one, read it, run it now", "is": "tool", "tools": ["setups_log", "log_setup", "run_now"]},
-    {"what": "Change or delete a Setups log", "is": "todo", "step": "A4"},
+    {"what": "Change or delete a Setups log", "is": "tool", "tools": ["set_setups_log", "delete_saved"]},
     {"nightly": "pair-rank"}
   ] },
   { "group": "Ranks", "page": "Rank Matrix", "at": ["/rank-matrix"], "does": [
@@ -183,7 +183,7 @@
   ] },
   { "group": "Macro", "page": "Macro", "at": ["/macro"], "does": [
     {"what": "Any macro series the site holds", "is": "tool", "tools": ["macro_series"]},
-    {"what": "Refresh the macro data now", "is": "todo", "step": "A4"},
+    {"what": "Refresh the macro data now", "is": "off", "why": "no page starts it (the Macro page's button is off): it runs on its own schedule, and the connector starts no job a person can't"},
     {"what": "Panes, overlays, templates", "is": "view"}
   ] },
   { "group": "Macro", "page": "Macro Regime", "at": ["/regime"], "does": [
@@ -196,7 +196,7 @@
     {"what": "Sensitivity to rates and the curve, by name and sector", "is": "tool", "tools": ["yield_sensitivity"]},
     {"what": "One name's dashboard: the correlations, their significance, the rolling lines, the regimes", "is": "tool", "tools": ["yield_sensitivity"]},
     {"what": "The spread's technicals (its moving averages, Bollinger, MACD, RSI)", "is": "tool", "tools": ["run_page", "page_runs"]},
-    {"what": "Refresh the rates data now", "is": "todo", "step": "A4"}
+    {"what": "Refresh the rates data now", "is": "off", "why": "no page starts it: the rates build runs every night (for 40 minutes or more), and the connector starts no job a person can't"}
   ] },
   { "group": "Macro", "page": "Macro Sensitivity", "at": ["/macro-sensitivity"], "does": [
     {"research": "macrosens"},
@@ -214,7 +214,7 @@
   { "group": "Sentiment", "page": "Short Interest", "at": ["/short-interest"], "does": [
     {"what": "Short interest and its history", "is": "tool", "tools": ["short_interest"]},
     {"what": "A name's verdict backtest: short interest high or low, rising or falling, and what followed each (its Backtest)", "is": "tool", "tools": ["run_page", "page_runs"]},
-    {"what": "Refresh the FINRA data now", "is": "todo", "step": "A4"},
+    {"what": "Refresh the FINRA data now", "is": "off", "why": "no page starts it: it runs on its own schedule, and the connector starts no job a person can't"},
     {"nightly": "short-interest"}
   ] },
   { "group": "Research", "page": "Research hub", "at": ["/research", "/research/:family", "/research/:family/:verb", "/screeners", "/optimizers"], "does": [
@@ -364,7 +364,7 @@
   { "page": "Alerts", "at": ["/alerts", "/alerts/:id/edit", "/alerts/history", "/alerts/health"], "does": [
     {"what": "Find alerts by name, list, condition or state", "is": "tool", "tools": ["list_alerts"]},
     {"what": "Change, pause, resume or delete alerts", "is": "tool", "tools": ["edit_alert", "pause_alerts", "delete_alerts"]},
-    {"what": "Pause every alert a filter matches in one press", "is": "todo", "step": "A4"}
+    {"what": "Pause every alert a filter matches in one press", "is": "none", "why": "the page has no such press: it pauses one alert at a time, and pause_alerts takes 50 ids a call from list_alerts' filters"}
   ] },
   { "page": "Add Alert", "at": ["/alerts/add"], "does": [
     {"what": "Create alerts: any condition, a ratio, timeframe groups, a valuation", "is": "tool", "tools": ["create_alerts", "list_indicators"]},
@@ -375,7 +375,7 @@
     {"what": "What the screens found, night by night", "is": "tool", "tools": ["nightly_hits", "list_nightly_scans"]},
     {"what": "Run one now and read everything that passes", "is": "tool", "tools": ["run_screen"]},
     {"what": "Save, pause or delete a nightly scan alert; run them all now", "is": "tool", "tools": ["save_nightly_scan", "set_nightly_scan", "delete_nightly_scan", "run_now"]},
-    {"what": "Mark a night's finds read", "is": "todo", "step": "A4"}
+    {"what": "Mark a night's finds read", "is": "tool", "tools": ["mark_nightly_read"]}
   ] },
   { "page": "Alert Monitoring", "at": ["/alerts/audit"], "does": [
     {"what": "Whether the checker ran, and what it couldn't read", "is": "tool", "tools": ["alert_monitoring"]},
@@ -419,7 +419,7 @@
   { "page": "Scanner", "at": ["/scanner"], "does": [
     {"what": "A condition over a list, a basket or a whole universe; pairs too", "is": "tool", "tools": ["screen", "pair_readings", "start_job"]},
     {"what": "Alerts from a scan; a nightly scan alert", "is": "tool", "tools": ["create_alerts", "save_nightly_scan"]},
-    {"what": "Save a Scanner template", "is": "tool", "tools": ["save_scan_setup"]},
+    {"what": "Save a Scanner template, or delete one you saved", "is": "tool", "tools": ["save_scan_setup", "delete_saved"]},
     {"what": "Delete a template; a preset with its list and filters", "is": "todo", "step": "A2"},
     {"what": "A scan's own view on Charts, saved to open", "is": "todo", "step": "A1"},
     {"nightly": "alert-scanner"}
@@ -535,8 +535,8 @@
   "POST /api/alerts/:id/delete": {"is": "tool", "tools": ["delete_nightly_scan"]},
   "POST /api/alerts/:id/try": {"is": "tool", "tools": ["run_screen"]},
   "POST /api/alerts/:id/update": {"is": "tool", "tools": ["set_nightly_scan"]},
-  "GET /api/alerts/hits": {"is": "tool", "tools": ["nightly_hits"]},
-  "POST /api/alerts/hits/read": {"is": "todo", "step": "A4"},
+  "GET /api/alerts/hits": {"is": "tool", "tools": ["nightly_hits", "mark_nightly_read"]},
+  "POST /api/alerts/hits/read": {"is": "tool", "tools": ["mark_nightly_read"]},
   "POST /api/alerts/run": {"is": "tool", "tools": ["run_now"]},
   "GET /api/alerts/runs/:id": {"is": "raw"},
   "POST /api/alerts/try": {"is": "tool", "tools": ["run_screen", "research_optimize", "save_chart", "run_page"]},
@@ -593,7 +593,7 @@
   "GET /api/daily-ranks": {"is": "tool", "tools": ["daily_ranks"]},
   "GET /api/daily-ranks/places": {"is": "raw"},
   "POST /api/daily-ranks/setups": {"is": "tool", "tools": ["save_daily_ranks_list"]},
-  "DELETE /api/daily-ranks/setups/:id": {"is": "todo", "step": "A4"},
+  "DELETE /api/daily-ranks/setups/:id": {"is": "tool", "tools": ["delete_saved"]},
   "POST /api/daily-ranks/setups/:id": {"is": "tool", "tools": ["save_daily_ranks_list"]},
   "GET /api/daily-ranks/setups/:id/history": {"is": "tool", "tools": ["daily_ranks"]},
   "GET /api/daily-ranks/setups/:id/latest": {"is": "tool", "tools": ["daily_ranks"]},
@@ -641,7 +641,7 @@
   "POST /api/excluded-tickers/:namespace/_bulk": {"is": "tool", "tools": ["exclude_names"]},
   "POST /api/excluded-tickers/:namespace/_clear": {"is": "off", "why": "clears every hidden name in one press"},
   "GET /api/finra-si": {"is": "tool", "tools": ["short_interest"]},
-  "POST /api/finra-si/refresh": {"is": "todo", "step": "A4"},
+  "POST /api/finra-si/refresh": {"is": "off", "why": "a scheduled job no page starts: the connector starts no job a person can't"},
   "POST /api/formula": {"is": "tool", "tools": ["formula_series"]},
   "GET /api/fundamentals/:ticker": {"is": "tool", "tools": ["fundamentals"]},
   "GET /api/fundamentals/:ticker.xlsx": {"is": "none", "why": "a file download"},
@@ -661,7 +661,7 @@
   "POST /api/kv/:key/delete": {"is": "none", "why": "the same store as /api/prefs, under a second address"},
   "POST /api/liquidity/adv": {"is": "tool", "tools": ["liquidity"]},
   "GET /api/liquidity/adv-bulk": {"is": "raw"},
-  "POST /api/liquidity/adv-nightly": {"is": "todo", "step": "A4"},
+  "POST /api/liquidity/adv-nightly": {"is": "off", "why": "a scheduled job no page starts: the connector starts no job a person can't"},
   "GET /api/lists": {"is": "tool", "tools": ["saved_lists"]},
   "POST /api/lists": {"is": "tool", "tools": ["save_list"]},
   "POST /api/lists/:id/alerts": {"is": "off", "why": "Discord: a secret, or a way to message people"},
@@ -675,7 +675,7 @@
   "POST /api/lists/merge": {"is": "todo", "step": "A4"},
   "GET /api/lists/similar": {"is": "raw", "step": "A4"},
   "GET /api/macro/catalog": {"is": "tool", "tools": ["macro_series"]},
-  "POST /api/macro/refresh": {"is": "todo", "step": "A4"},
+  "POST /api/macro/refresh": {"is": "off", "why": "a scheduled job no page starts: the connector starts no job a person can't"},
   "GET /api/macro/series": {"is": "tool", "tools": ["macro_series"]},
   "GET /api/macro/status": {"is": "raw"},
   "GET /api/market-caps/status": {"is": "raw"},
@@ -714,10 +714,10 @@
   "POST /api/quotes/live": {"is": "tool", "tools": ["price_bars"]},
   "GET /api/ranking-templates": {"is": "tool", "tools": ["save_ranking_template"]},
   "POST /api/ranking-templates": {"is": "tool", "tools": ["save_ranking_template"]},
-  "DELETE /api/ranking-templates/:id": {"is": "todo", "step": "A4"},
-  "POST /api/ranking-templates/:id/delete": {"is": "todo", "step": "A4"},
+  "DELETE /api/ranking-templates/:id": {"is": "same", "tools": ["delete_saved"]},
+  "POST /api/ranking-templates/:id/delete": {"is": "tool", "tools": ["delete_saved"]},
   "GET /api/rs-ratings": {"is": "tool", "tools": ["rs_ratings"]},
-  "POST /api/rs-ratings/run": {"is": "todo", "step": "A4"},
+  "POST /api/rs-ratings/run": {"is": "off", "why": "a scheduled job no page starts: the connector starts no job a person can't"},
   "POST /api/rv-verdict-batch": {"is": "tool", "tools": ["relative_value"]},
   "POST /api/sa/:module/:fn": {"is": "none", "why": "the alert section's actions: each has its own line below"},
   "GET /api/sa/health": {"is": "none", "why": "whether the alert stack answers"},
@@ -729,11 +729,11 @@
   "DELETE /api/screener-presets/:id": {"is": "todo", "step": "A2"},
   "POST /api/screener-presets/:id/delete": {"is": "todo", "step": "A2"},
   "GET /api/series-audit": {"is": "tool", "tools": ["data_health"]},
-  "GET /api/setups-log": {"is": "tool", "tools": ["setups_log"]},
+  "GET /api/setups-log": {"is": "tool", "tools": ["setups_log", "set_setups_log", "delete_saved"]},
   "POST /api/setups-log": {"is": "tool", "tools": ["log_setup"]},
-  "POST /api/setups-log/:id/delete": {"is": "todo", "step": "A4"},
+  "POST /api/setups-log/:id/delete": {"is": "tool", "tools": ["delete_saved"]},
   "GET /api/setups-log/:id/entries": {"is": "tool", "tools": ["setups_log"]},
-  "POST /api/setups-log/:id/update": {"is": "todo", "step": "A4"},
+  "POST /api/setups-log/:id/update": {"is": "tool", "tools": ["set_setups_log"]},
   "POST /api/setups-log/run": {"is": "tool", "tools": ["run_now"]},
   "GET /api/source-health": {"is": "tool", "tools": ["data_health"]},
   "GET /api/stalls": {"is": "raw"},
@@ -785,7 +785,7 @@
   "GET /api/yc/dashboard": {"is": "tool", "tools": ["yield_sensitivity"]},
   "GET /api/yc/data-freshness": {"is": "raw"},
   "GET /api/yc/health": {"is": "tool", "tools": ["yield_sensitivity"]},
-  "POST /api/yc/refresh": {"is": "todo", "step": "A4"},
+  "POST /api/yc/refresh": {"is": "off", "why": "a scheduled job no page starts: the connector starts no job a person can't"},
   "GET /api/yc/sector-heatmap": {"is": "tool", "tools": ["yield_sensitivity"]},
   "GET /api/yc/spread-ta": {"is": "same", "tools": ["run_page"]},
   "GET /app": {"is": "none", "why": "opens the phone app"},
@@ -887,8 +887,8 @@
   "scanner-preset-actions.deleteScannerPreset": {"is": "todo", "step": "A2"},
   "scanner-preset-actions.listScannerPresets": {"is": "todo", "step": "A2"},
   "scanner-preset-actions.saveScannerPreset": {"is": "todo", "step": "A2"},
-  "scanner-template-actions.deleteScannerTemplate": {"is": "todo", "step": "A4"},
-  "scanner-template-actions.listScannerTemplates": {"is": "tool", "tools": ["save_scan_setup"]},
+  "scanner-template-actions.deleteScannerTemplate": {"is": "tool", "tools": ["delete_saved"]},
+  "scanner-template-actions.listScannerTemplates": {"is": "tool", "tools": ["save_scan_setup", "delete_saved"]},
   "scanner-template-actions.saveScannerTemplate": {"is": "tool", "tools": ["save_scan_setup"]},
   "scheduler-actions.evaluateExchange": {"is": "off", "why": "starts or stops the alert checker, which messages people"},
   "scheduler-actions.getExchangeSchedule": {"is": "tool", "tools": ["alert_monitoring"]},

@@ -64,7 +64,7 @@ export function publicOrigin(req: Request, env: NodeJS.ProcessEnv = process.env)
 
 /** This server's own API, called with the internal token (server/auth.ts): what a signed-in page could ask. */
 export function loopbackApi(port: number): Api {
-  const call = async (method: "GET" | "POST", p: string, body?: unknown, timeoutMs = 200_000) => {
+  const call = async (method: "GET" | "POST" | "DELETE", p: string, body?: unknown, timeoutMs = 200_000) => {
     const r = await fetch(`http://127.0.0.1:${port}${p}`, {
       method,
       redirect: "manual",
@@ -78,7 +78,7 @@ export function loopbackApi(port: number): Api {
     try { parsed = JSON.parse(raw); } catch { parsed = { error: r.ok ? "the site's answer wasn't JSON" : `the site answered ${r.status}` }; }
     return { status: r.status, ok: r.ok, body: parsed };
   };
-  return { get: (p, ms) => call("GET", p, undefined, ms), post: (p, body, ms) => call("POST", p, body, ms) };
+  return { get: (p, ms) => call("GET", p, undefined, ms), post: (p, body, ms) => call("POST", p, body, ms), delete: (p, ms) => call("DELETE", p, undefined, ms) };
 }
 
 /** An alert-engine expression on bars, on the server's own thread: Go's expr.ComputeLine, the Alert indicator's code. */

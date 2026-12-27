@@ -3157,6 +3157,41 @@ export function siteWriteTools(k: Kit): void {
 
   // ── The Inbox and the signals: what is read, what is starred, which way a signal is read ──
 
+  tool("mark_nightly_read", {
+    title: "Mark the nightly screens' finds read",
+    description: "Mark what the Nightly Screens found as read, as the page's own presses do: `hits` (ids from nightly_hits; opening a find on the page marks it), the ones a filter matches (`screen`, `direction`, `search`, as nightly_hits takes them: the page's \"Mark filtered read\"), or `all` (its \"Mark all read\"). Only the read mark changes: the finds are kept. Answers how many unread are left.",
+    inputSchema: {
+      hits: z.array(z.number().int().min(1)).min(1).max(500).optional(),
+      screen: z.string().max(120).optional().describe("a nightly screen's name or id"),
+      direction: z.enum(["long", "short"]).optional(), search: z.string().max(40).optional(),
+      all: z.boolean().optional().describe("every unread find, from every screen"),
+    },
+    annotations: { ...CHANGES, title: "Mark the nightly screens' finds read" },
+  }, (async (a: { hits?: number[]; screen?: string; direction?: "long" | "short"; search?: string; all?: boolean }) => {
+    const filtered = a.screen?.trim() || a.direction || a.search?.trim();
+    const ways = [a.hits ? "hits" : "", filtered ? "a filter" : "", a.all ? "all" : ""].filter(Boolean);
+    if (!ways.length) throw new Error("give `hits` (ids from nightly_hits), a filter (screen, direction, search) or `all: true`");
+    if (ways.length > 1) throw new Error(`one of hits, a filter or all, not ${ways.join(" and ")}`);
+    let body: Record<string, unknown>, marked: string;
+    if (a.hits) { body = { ids: [...new Set(a.hits)] }; marked = `the ${(body.ids as number[]).length} finds given`; }
+    else if (a.all) { body = { all: true }; marked = "every unread find"; }
+    else {
+      let alertId: number | undefined;
+      if (a.screen?.trim()) {
+        const screens = (need(await api.get("/api/alerts"), "the nightly screens").alerts ?? []) as { id: number; name: string }[];
+        const hit = screens.find((x) => String(x.id) === a.screen!.trim()) ?? screens.find((x) => same(x.name, a.screen!));
+        if (!hit) throw new Error(`no nightly screen "${a.screen}" (there are: ${screens.map((x) => x.name).slice(0, 30).join(", ") || "none"})`);
+        alertId = hit.id;
+      }
+      // The page's filter (NightlyScreensPage hitFilter); the route adds "unread" itself.
+      const filter = { ...(alertId ? { alertId } : {}), ...(a.direction ? { dir: a.direction } : {}), ...(a.search?.trim() ? { q: a.search.trim() } : {}) };
+      body = { filter }; marked = "every unread find the filter matches";
+    }
+    need(await api.post("/api/alerts/hits/read", body), "marking the finds read");
+    const left = need(await api.get("/api/alerts/hits?unread=1&limit=1"), "the unread finds")?.total ?? null;
+    return { marked, unread_left: left };
+  }), true);
+
   tool("mark_inbox", {
     title: "Mark the Inbox read, or star an alert",
     description: "Mark the Inbox read up to an alert (`read_up_to`: its id from alert_inbox, or 0 for everything so far), or star or unstar one alert (`star` or `unstar`: its id; a starred alert is kept past the Inbox's retention). The read position only moves forward and is shared with the site and the phone: their unread badges clear too.",
@@ -3516,7 +3551,7 @@ export function siteWriteTools(k: Kit): void {
     title: "Save a ranking template",
     description: [
       "Save a set of metrics as a template on the Ranking page, as its own \"Save template\" does: `label`, and the `metrics` it ranks on (exact names from list_metrics). `lower_is_better` names the metrics where a low value ranks first (a multiple); the rest rank high first. `weights` gives a metric a relative weight in the composite (equal unless given).",
-      "`revisions_metric` also turns on the estimate-revision columns for that series. A template of that label isn't saved twice. Templates are deleted on the Ranking page. The Stock Screener's presets are saved on its own page.",
+      "`revisions_metric` also turns on the estimate-revision columns for that series. A template of that label isn't saved twice; delete_saved deletes one. The Stock Screener's presets are saved on its own page.",
     ].join(" "),
     inputSchema: {
       label: z.string().min(1).max(80), metrics: z.array(z.string().min(1).max(80)).min(1).max(40), lower_is_better: z.array(z.string().max(80)).max(40).optional(),
@@ -3534,7 +3569,7 @@ export function siteWriteTools(k: Kit): void {
     if (outside.length) throw new Error(`a direction or a weight for a metric the template doesn't rank on: ${[...new Set(outside)].join(", ")}`);
     const have = (need(await api.get("/api/ranking-templates"), "the ranking templates") ?? []) as { id: number; label: string }[];
     const twin = have.find((x) => same(x.label, label));
-    if (twin) return { saved: false, already_there: { id: twin.id, label: twin.label }, note: "a template of this label exists: pick another label, or delete that one on the Ranking page first" };
+    if (twin) return { saved: false, already_there: { id: twin.id, label: twin.label }, note: "a template of this label exists: pick another label, or delete that one first (delete_saved)" };
     const low = new Set((a.lower_is_better ?? []).map((m) => m.trim()));
     // The page's own body (pages/Ranking.tsx handleSaveTemplate): only the metrics read lower-is-better (−1), and only
     // the weights that aren't 1; the rest are the page's defaults when it loads the template.
@@ -3547,11 +3582,99 @@ export function siteWriteTools(k: Kit): void {
     return { saved: true, id: made?.id ?? null, label, metrics, lower_is_better: metrics.filter((m) => low.has(m)), ...(Object.keys(weights).length ? { weights } : {}), ...(a.revisions_metric ? { revisions_metric: a.revisions_metric.trim() } : {}), templates_now: have.length + 1 };
   }), true);
 
+  // ── The small deletes (docs/mcp-full-app-plan.md A4): one tool, each kind through its page's own delete ──
+  type Saved = { id: number | string; label: string; [k: string]: unknown };
+  const setupsLogs = async (): Promise<Saved[]> => ((need(await api.get("/api/setups-log"), "the Setups log")?.logs ?? []) as { id: number; name: string }[]).map((l) => ({ ...l, label: l.name }));
+  const SAVED_KINDS: Record<string, { what: string; list: () => Promise<Saved[]>; del: (id: Saved["id"]) => Promise<unknown>; shown: (x: Saved) => Record<string, unknown> }> = {
+    // The Ranking page's delete (pages/Ranking.tsx deleteTemplateMut).
+    ranking_template: {
+      what: "a Ranking page template",
+      list: async () => (need(await api.get("/api/ranking-templates"), "the ranking templates") ?? []) as Saved[],
+      del: async (id) => need(await api.post(`/api/ranking-templates/${id}/delete`, {}), "deleting the template"),
+      shown: (x) => ({ id: x.id, label: x.label, metrics: typeof x.metrics === "string" ? (() => { try { return JSON.parse(x.metrics as string); } catch { return x.metrics; } })() : x.metrics ?? null }),
+    },
+    // The Scanner's delete (app/scanner/page.tsx handleDeleteTemplate → useDeleteScannerTemplate): keyed by the stored
+    // name, which is its id here. The ready-made templates aren't saved, so they aren't listed.
+    scanner_template: {
+      what: "a Scanner template you saved (its \"Load template…\" menu; the ready-made ones can't be deleted)",
+      list: async () => (await sa<{ name: string; conditions?: string[]; combinationLogic?: string; timeframe?: string; savedAt?: string }[]>(api, "scanner-template-actions", "listScannerTemplates", []))
+        .map((t) => ({ ...t, id: t.name, label: t.name })),
+      del: async (id) => sa<void>(api, "scanner-template-actions", "deleteScannerTemplate", [String(id)]),
+      shown: (x) => ({ name: x.label, tests: Array.isArray(x.conditions) ? x.conditions.length : null, logic: x.combinationLogic ?? null, timeframe: x.timeframe ?? null, saved_at: x.savedAt ?? null }),
+    },
+    // Daily Ranks' Remove (pages/DailyRanks.tsx → lib/dailyRanksClient deleteSetup): a DELETE. Its saved days go with it,
+    // as the page's question says.
+    daily_ranks_list: {
+      what: "a Daily Ranks list, with its saved days",
+      list: async () => ((need(await api.get("/api/daily-ranks"), "Daily Ranks")?.setups ?? []) as { id: number; name: string }[]).map((s) => ({ ...s, label: s.name })),
+      del: async (id) => need(await api.delete(`/api/daily-ranks/setups/${id}`), "removing the list"),
+      shown: (x) => {
+        const spec = (x.spec ?? {}) as { groupLabel?: string; judging?: { label?: string } };
+        return { id: x.id, name: x.label, group: spec.groupLabel ?? null, judging: spec.judging?.label ?? null, every_night: x.enabled ?? null, saved_days: x.lists ?? null, newest: x.date ?? null };
+      },
+    },
+    // The Setups page's Delete (components/pairRank/SetupsLogView.tsx → lib/setupsLogApi deleteSetupsLog): the log and
+    // every month-end it logged, as the page's question says.
+    setups_log: {
+      what: "a Setups log, with every month-end it logged",
+      list: setupsLogs,
+      del: async (id) => need(await api.post(`/api/setups-log/${id}/delete`, {}), "deleting the log"),
+      shown: (x) => ({ id: x.id, name: x.label, names: Array.isArray((x.spec as { legs?: unknown[] })?.legs) ? (x.spec as { legs: unknown[] }).legs.length : null, on: x.active ?? null, month_ends: Array.isArray(x.entries) ? x.entries.length : null, from: x.startFrom ?? null }),
+    },
+  };
+  tool("delete_saved", {
+    title: "Delete something a page saved",
+    description: "Delete one thing a page saved, as that page's own delete does, for good: `kind` says what (a ranking template, a Scanner template, a Daily Ranks list, a Setups log), `which` is its id or its exact label. Without `which` the kind's saved ones are listed and nothing changes. Only when the person asked for that one to go: there is no undo. Two of one label are told apart by id.",
+    inputSchema: {
+      kind: z.enum(Object.keys(SAVED_KINDS) as [string, ...string[]]).describe(Object.entries(SAVED_KINDS).map(([k, v]) => `${k}: ${v.what}`).join("; ")),
+      which: z.union([z.number().int().min(1), z.string().min(1).max(120)]).optional().describe("its id, or its exact label (case aside); left out, the kind's saved ones are listed"),
+    },
+    annotations: { ...DELETES, title: "Delete something a page saved" },
+  }, (async (a: { kind: string; which?: number | string }) => {
+    const K = SAVED_KINDS[a.kind];
+    const have = await K.list();
+    if (a.which == null) return { kind: a.kind, saved: have.map(K.shown) };
+    const w = a.which;
+    const hits = typeof w === "number" ? have.filter((x) => Number(x.id) === w) : have.filter((x) => same(String(x.label ?? ""), w)).length ? have.filter((x) => same(String(x.label ?? ""), w)) : have.filter((x) => String(x.id) === w.trim());
+    if (!hits.length) throw new Error(`no ${a.kind.replace(/_/g, " ")} ${typeof w === "number" ? `with id ${w}` : `"${w}"`}: ${have.length ? `the saved ones are ${have.map((x) => `${x.label} (${x.id})`).join(", ")}` : "none is saved"}`);
+    if (hits.length > 1) throw new Error(`${hits.length} are labelled "${w}": give its id (${hits.map((x) => x.id).join(", ")})`);
+    await K.del(hits[0].id);
+    return { deleted: true, kind: a.kind, was: K.shown(hits[0]), left: have.length - 1 };
+  }), true);
+
+  tool("set_setups_log", {
+    title: "Pause, resume or rename a Setups log",
+    description: "Pause or resume a Setups log, or rename it, as the Setups page's own Pause and Resume do (`log`: its id or exact name, from setups_log). A paused log writes nothing at its month-ends; resuming starts it again from today, so the paused stretch stays empty, as on the page. The month-ends it has logged are kept either way. delete_saved deletes a log.",
+    inputSchema: {
+      log: z.union([z.number().int().min(1), z.string().min(1).max(120)]),
+      on: z.boolean().optional().describe("false pauses it, true resumes it"),
+      name: z.string().min(1).max(120).optional(),
+    },
+    annotations: { ...CHANGES, title: "Pause, resume or rename a Setups log" },
+  }, (async (a: { log: number | string; on?: boolean; name?: string }) => {
+    if (a.on === undefined && a.name === undefined) throw new Error("give `on` (true or false) or a new `name`");
+    if (a.name !== undefined && !a.name.trim()) throw new Error("the new name is empty");
+    const logs = await setupsLogs();
+    const w = a.log;
+    const hits = typeof w === "number" ? logs.filter((l) => l.id === w) : logs.filter((l) => same(l.label, w));
+    if (!hits.length) throw new Error(`no Setups log ${typeof w === "number" ? w : `"${w}"`}: ${logs.length ? `the logs are ${logs.map((l) => `${l.label} (${l.id})`).join(", ")}` : "none is running"}`);
+    if (hits.length > 1) throw new Error(`${hits.length} logs are named "${w}": give its id (${hits.map((l) => l.id).join(", ")})`);
+    const was = hits[0];
+    const body = { ...(a.name === undefined ? {} : { name: a.name.trim() }), ...(a.on === undefined ? {} : { active: a.on }) };
+    const log = need(await api.post(`/api/setups-log/${was.id}/update`, body), "changing the log")?.log as Record<string, any> | undefined;
+    const resumed = a.on === true && was.active === false;
+    return {
+      id: was.id, name: log?.name ?? null, on: log?.active ?? null, from: log?.startFrom ?? null, month_ends: Array.isArray(log?.entries) ? log!.entries.length : null,
+      was: { name: was.label, on: was.active ?? null },
+      ...(resumed ? { note: "resumed: it starts again from today, and the paused stretch stays empty" } : {}),
+    };
+  }), true);
+
   tool("log_setup", {
     title: "Start a Setups log",
     description: [
       "Start a Setups log on a group, as the Setups page's own \"Log this\" does: from now on the site writes down the pairs model's ranking and calls for these names at every month-end, before the result is known, with the page's default settings (setups_log reads what it wrote).",
-      "The group is `tickers` or a saved `list`, 3 to 300 names. A log that is already running on the same names and settings is answered, not started twice. A log is paused, renamed or deleted on the site. Say which names it will follow before calling this.",
+      "The group is `tickers` or a saved `list`, 3 to 300 names. A log that is already running on the same names and settings is answered, not started twice. set_setups_log pauses, resumes or renames one; delete_saved deletes one. Say which names it will follow before calling this.",
     ].join(" "),
     inputSchema: { name: z.string().max(120).optional(), tickers: z.array(z.string()).max(300).optional(), list: z.string().max(120).optional() },
     annotations: { ...CHANGES, title: "Start a Setups log" },
