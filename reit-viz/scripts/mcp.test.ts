@@ -6594,7 +6594,7 @@ test("research_evaluate: a page's Evaluate on the configuration its Screen takes
     "research_evaluate", ["rsi_period", "oversold", "overbought", "signal"], "exit_oversold",
     { frequency: "daily", frequencies: ["daily", "weekly", "monthly"], period: "10y", periods: ["1y", "3y", "5y", "10y", "20y", "all"], side: "long", target_return_pct: 5, min_hold_bars: 0 }, true]);
   // A page with no Evaluate through the connector yet says so.
-  const other = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page: "harsi" } })) as { content: { text: string }[] }).content[0].text);
+  const other = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page: "dualma" } })) as { content: { text: string }[] }).content[0].text);
   assert.deepEqual(other.evaluate, { run_with: null, note: "not built yet: the page itself runs it" });
 
   // The registry and the lists agree: a page is in EVALUATE exactly when the coverage list names the tool for it, its
@@ -6692,7 +6692,79 @@ test("research_evaluate, Slow Stochastic, TVA, Oscillators and ROC: each page's 
   }
   // The tool's own imports stay the pages' pure defaults modules.
   const src = fs.readFileSync("server/mcp/researchEvaluate.ts", "utf8");
-  assert.deepEqual([...src.matchAll(/from "(@\/lib\/[^"]+)"/g)].map((m) => m[1]).sort(), ["@/lib/maCrossDefaults", "@/lib/oscillatorsDefaults", "@/lib/rocDefaults", "@/lib/rsiRegimeDefaults", "@/lib/slowStochDefaults", "@/lib/tvaDefaults"]);
+  assert.deepEqual([...src.matchAll(/from "(@\/lib\/[^"]+)"/g)].map((m) => m[1]).sort(), ["@/lib/comboDefaults", "@/lib/harsiDefaults", "@/lib/maCrossDefaults", "@/lib/momentumDefaults", "@/lib/oscillatorsDefaults", "@/lib/rocDefaults", "@/lib/rsiRegimeDefaults", "@/lib/slowStochDefaults", "@/lib/tvaDefaults", "@/lib/zscoreDefaults"]);
+});
+
+test("research_evaluate, HARSI, Z-Score, Momentum and Combo: each page's Evaluate tab's state from what was asked, and one side where the page's Screen already reads one", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "research_evaluate", arguments: { tickers: ["AAA"], ...args } }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
+  const last = () => site.tryPosts.at(-1) as Post;
+  const kinds = ["research-harsi-evaluate", "research-zscore-evaluate", "research-momentum-evaluate", "research-combo-evaluate"];
+  const row = { ticker: "AAA", bars: 2515, from: "2016-12-27", to: "2026-12-24", signals: 0, first: null, last: null, horizons: [], record: [], total: null, totalOver: 0 };
+  const combo = await import("@/lib/comboSweep");
+  const buy = combo.buildTriggers().find((t) => t.direction === "buy")!.label, sell = combo.buildTriggers().find((t) => t.direction === "sell")!.label, filters = combo.buildFilters().map((f) => f.label);
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  for (const k of kinds) site.tryData[k] = { asked: 1, rows: [row] };
+  try {
+    // Each page's defaults: its Screen's configuration with the Evaluate tab's side, the page's target and its wait.
+    for (const [page, kind, args, settings] of [
+      ["harsi", kinds[0], {}, { resampleMode: "daily", candleSmoothing: 1, rsiSmoothed: true, stochFit: 80, evalSignalKind: "rsi_threshold", evalCandleLen: 14, evalRsiLen: 14, evalStochLen: 14, evalSmoothK: 3, evalSmoothD: 3,
+        evalObThreshold: 20, evalOsThreshold: -20, evalConfirmation: 0, evalCompositeLookback: 5, evalSide: "long", targetReturn: 0.05, minHold: 1 }],
+      ["z", kinds[1], {}, { selectedMetric: "P/FFO LTM", frequency: "daily", freqKey: "daily", transform: "none", evalFracDiffD: 0.4, evalSignalType: "breakout", evalWindow: 63, evalThreshold: 2, evalSide: "long", targetReturn: 0.05, evalHold: 0 }],
+      ["momentum", kinds[2], {}, { frequency: "daily", freqKey: "daily", rollAdj: true, signalMode: "momentum", momentumLookback: 63, evalThreshold: 0.05, evalRevLookback: 63, evalRevMetric: "FFO FY2", evalSide: "long", targetReturn: 0.05, minHold: 0 }],
+      // Combo opens with no trigger picked: one has to be named, and its own side is the side read.
+      ["combo", kinds[3], { settings: { trigger: sell } }, { evalTriggerKey: sell, evalFilterKeys: [], evalDirection: "short", frequency: "daily", targetReturn: 0.05, minHold: 1, horizon: "3M" }],
+    ] as [string, string, Record<string, unknown>, Record<string, unknown>][]) {
+      const d = (await call({ page, ...args })).data;
+      assert.deepEqual([last().screenId, last().spec], [kind, { list: [{ ticker: "AAA", name: "Alpha Realty" }], datePreset: "10y", settings }], page);
+      assert.deepEqual([d.asked.page, d.asked.side, d.asked.min_hold_bars, d.rows.length, typeof d.configuration], [page, page === "combo" ? "short" : "long", page === "harsi" || page === "combo" ? 1 : 0, 1, "string"], page);
+    }
+    // What was asked reaches each page's state in the page's own words and units.
+    await call({ page: "harsi", frequency: "weekly", period: "5y", side: "short", target_return_pct: 8, min_hold_bars: 4, settings: { signal: "composite", candle_length: 28, rsi_length: 7, stoch_length: 21, smooth_k: 1, smooth_d: 5, overbought: 30, oversold: -15, candle_smoothing: 5, confirmation: 2, lookback: 10 } });
+    assert.deepEqual([last().spec.datePreset, last().spec.settings], ["5y", { resampleMode: "weekly", candleSmoothing: 5, rsiSmoothed: true, stochFit: 80, evalSignalKind: "composite", evalCandleLen: 28, evalRsiLen: 7, evalStochLen: 21, evalSmoothK: 1, evalSmoothD: 5,
+      evalObThreshold: 30, evalOsThreshold: -15, evalConfirmation: 2, evalCompositeLookback: 10, evalSide: "short", targetReturn: 0.08, minHold: 4 }]);
+    await call({ page: "z", frequency: "monthly", min_hold_bars: 3, settings: { metric: "Dividend Yield", transform: "fracdiff", frac_diff_d: 0.3, window: 126, level: 1.5, signal: "both", signal_side: "short" } });
+    assert.deepEqual(last().spec.settings, { selectedMetric: "Dividend Yield", frequency: "monthly", freqKey: "monthly", transform: "fracdiff", evalFracDiffD: 0.3, evalSignalType: "both", evalWindow: 126, evalThreshold: 1.5, evalSide: "short", targetReturn: 0.05, evalHold: 3 });
+    await call({ page: "momentum", frequency: "weekly", target_return_pct: 2.5, settings: { mode: "revision", lookback_days: 126, threshold_pct: -2, signal_side: "short", rev_metric: "FFO FY1", rev_lookback_days: 21 } });
+    assert.deepEqual(last().spec.settings, { frequency: "weekly", freqKey: "weekly", rollAdj: true, signalMode: "revision", momentumLookback: 126, evalThreshold: -0.02, evalRevLookback: 21, evalRevMetric: "FFO FY1", evalSide: "short", targetReturn: 0.025, minHold: 0 });
+    await call({ page: "combo", period: "all", min_hold_bars: 9, settings: { trigger: buy, filters: [filters[0], filters[3]] } });
+    assert.deepEqual([last().spec.datePreset, last().spec.settings], ["all", { evalTriggerKey: buy, evalFilterKeys: [filters[0], filters[3]], evalDirection: "long", frequency: "daily", targetReturn: 0.05, minHold: 9, horizon: "3M" }]);
+
+    // One side: where the page's Screen takes signal_side (the Evaluate tab's Side), `side` and it are one word.
+    for (const [page, state, extra] of [["z", "evalSide", {}], ["momentum", "evalSide", {}], ["combo", "evalDirection", { trigger: buy }]] as [string, string, Record<string, unknown>][]) {
+      for (const args of [{ side: "short", settings: { ...extra } }, { settings: { ...extra, signal_side: "short" } }, { side: "short", settings: { ...extra, signal_side: "short" } }]) {
+        const d = (await call({ page, ...args })).data;
+        assert.deepEqual([last().spec.settings[state], d.asked.side, d.asked.signal_side], ["short", "short", "short"], `${page} ${JSON.stringify(args)}`);
+      }
+    }
+    const tries = site.tryPosts.length;
+    for (const [args, why] of [
+      [{ page: "z", side: "long", settings: { signal_side: "short" } }, /z reads one side, and side and signal_side were given with two values: give it once/],
+      [{ page: "combo", side: "short", settings: { trigger: buy, signal_side: "long" } }, /combo reads one side/],
+      // A page whose Screen has no such setting takes the side as the tool's own word alone.
+      [{ page: "harsi", settings: { signal_side: "short" } }, /no setting "signal_side"/],
+      // A configuration the page's Screen refuses is refused here in the Screen's words.
+      [{ page: "combo" }, /combo's settings: trigger/], [{ page: "combo", settings: { trigger: "No Such Trigger" } }, /combo's settings: trigger/],
+      [{ page: "combo", settings: { trigger: buy, filters: ["No Such Filter"] } }, /combo's settings: no filter "No Such Filter": the filters are /],
+      [{ page: "z", settings: { transform: "sigmoid" } }, /z's settings: transform/], [{ page: "momentum", settings: { mode: "carry" } }, /momentum's settings: mode/],
+    ] as [Record<string, unknown>, RegExp][]) assert.match((await call(args)).error ?? "", why, JSON.stringify(args));
+    assert.equal(site.tryPosts.length, tries, "refused before anything runs");
+  } finally { for (const k of kinds) delete site.tryData[k]; }
+
+  // research_pages: each page's Evaluate with its Screen's settings; where the side is the configuration's, it says so.
+  const pageOf = async (page: string) => JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page } })) as { content: { text: string }[] }).content[0].text);
+  for (const [page, hold, sided] of [["harsi", 1, false], ["z", 0, true], ["momentum", 0, true], ["combo", 1, true]] as [string, number, boolean][]) {
+    const pg = await pageOf(page);
+    assert.deepEqual([pg.evaluate.run_with, pg.evaluate.every_run.side, pg.evaluate.every_run.side_is, pg.evaluate.every_run.min_hold_bars, pg.evaluate.every_run.target_return_pct, JSON.stringify(pg.evaluate.settings) === JSON.stringify(pg.screen.settings)],
+      ["research_evaluate", "long", sided ? "the configuration's signal_side: either word sets it" : undefined, hold, 5, true], page);
+  }
 });
 
 test("save_research_screen: what each page's Alert me posts for a screen that has run, and nothing for one that hasn't", async () => {

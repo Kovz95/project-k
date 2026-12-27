@@ -13,6 +13,10 @@ import { SLOW_STOCH_DEFAULTS, SLOW_STOCH_EVAL_DEFAULTS, slowStochFreqKey } from 
 import { TVA_DEFAULTS, TVA_EVAL_DEFAULTS, tvaResample } from "@/lib/tvaDefaults";
 import { OSCILLATORS_DEFAULTS, OSC_EVAL_DEFAULTS, oscFreqKey } from "@/lib/oscillatorsDefaults";
 import { ROC_DEFAULTS, ROC_EVAL_DEFAULTS, rocTimeframe } from "@/lib/rocDefaults";
+import { HARSI_DEFAULTS, HARSI_EVAL_DEFAULTS, harsiResample } from "@/lib/harsiDefaults";
+import { ZSCORE_DEFAULTS, Z_EVAL_DEFAULTS, Z_SCREEN_DEFAULTS, zFreqKey } from "@/lib/zscoreDefaults";
+import { MOMENTUM_DEFAULTS, MOM_SCREEN_DEFAULTS, momFreqKey } from "@/lib/momentumDefaults";
+import { COMBO_DEFAULTS, COMBO_SCREEN_DEFAULTS } from "@/lib/comboDefaults";
 import { tryKit, type Kit } from "./siteTools";
 import { SCREENS, type ScreenPage } from "./researchScreen";
 
@@ -91,6 +95,45 @@ export const EVALUATE: EvaluatePage[] = [
       evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold }),
     notOffered: `hourly bars, ${NOT_OFFERED}`,
   },
+  {
+    key: "harsi", kind: "research-harsi-evaluate",
+    what: "HARSI's Evaluate: every time one signal of one Heikin-Ashi RSI configuration fired on a name on the side asked for (a buy for long, a sell for short), and what the price did after each.",
+    defaults: { frequency: HARSI_DEFAULTS.frequency, datePreset: HARSI_DEFAULTS.datePreset, side: HARSI_EVAL_DEFAULTS.side, targetPct: HARSI_DEFAULTS.targetReturn * 100, minHold: HARSI_DEFAULTS.minHold },
+    // pages/HarsiOptimizer.tsx handleEvaluate (lib/harsiEvaluate harsiEvaluateRun): the Evaluate tab's state. The
+    // unsmoothed RSI and the Stochastic fit are the page's own switches, at what the page opens on.
+    settings: (c, s) => ({ resampleMode: harsiResample(c.frequency), candleSmoothing: s.candle_smoothing, rsiSmoothed: HARSI_DEFAULTS.rsiSmoothed, stochFit: HARSI_DEFAULTS.stochFit,
+      evalSignalKind: s.signal, evalCandleLen: s.candle_length, evalRsiLen: s.rsi_length, evalStochLen: s.stoch_length, evalSmoothK: s.smooth_k, evalSmoothD: s.smooth_d,
+      evalObThreshold: s.overbought, evalOsThreshold: s.oversold, evalConfirmation: s.confirmation, evalCompositeLookback: s.lookback, evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold }),
+    notOffered: `hourly bars, the page's unsmoothed RSI and Stochastic fit, ${NOT_OFFERED}`,
+  },
+  {
+    key: "z", kind: "research-zscore-evaluate",
+    what: "Z-Score's Evaluate: every time a metric's z-score crossed its level on a name, on the side the configuration reads (`signal_side`, or `side`: the same thing), and what the price did after each. The signal is read on the metric, the returns on the price.",
+    defaults: { frequency: ZSCORE_DEFAULTS.frequency, datePreset: ZSCORE_DEFAULTS.datePreset, side: Z_SCREEN_DEFAULTS.side, targetPct: ZSCORE_DEFAULTS.targetReturn * 100, minHold: Z_EVAL_DEFAULTS.minHold },
+    // pages/ZScoreOptimizer.tsx handleEvaluate (lib/zscoreEvaluate zEvaluateRun): the Evaluate tab's state.
+    settings: (c, s) => ({ selectedMetric: s.metric, frequency: c.frequency, freqKey: zFreqKey(c.frequency), transform: s.transform, evalFracDiffD: s.frac_diff_d, evalSignalType: s.signal, evalWindow: s.window,
+      evalThreshold: s.level, evalSide: c.side, targetReturn: c.targetPct / 100, evalHold: c.minHold }),
+    notOffered: "pairs, a combined basket, the projected frequencies (W/D, M/D) and the Hit Conditions panel: the page itself has those",
+  },
+  {
+    key: "momentum", kind: "research-momentum-evaluate",
+    what: "Momentum's Evaluate: every time one reading (the return, an estimate's revision, or the return's percentile) crossed its level on a name, up for long and down for short (`signal_side`, or `side`: the same thing), and what the price did after each.",
+    defaults: { frequency: MOMENTUM_DEFAULTS.frequency, datePreset: MOMENTUM_DEFAULTS.datePreset, side: MOM_SCREEN_DEFAULTS.side, targetPct: MOMENTUM_DEFAULTS.targetReturn * 100, minHold: MOMENTUM_DEFAULTS.minHold },
+    // pages/MomentumOptimizer.tsx runEvaluate (lib/momentumEvaluate momEvaluateRun): the Evaluate tab's state. Roll
+    // adjust is the app's own switch, at what the page's Screen reads it as.
+    settings: (c, s) => ({ frequency: c.frequency, freqKey: momFreqKey(c.frequency), rollAdj: MOMENTUM_DEFAULTS.rollAdjust, signalMode: s.mode, momentumLookback: s.lookback_days, evalThreshold: s.threshold_pct / 100,
+      evalRevLookback: s.rev_lookback_days, evalRevMetric: s.rev_metric, evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold }),
+    notOffered: NOT_OFFERED,
+  },
+  {
+    key: "combo", kind: "research-combo-evaluate",
+    what: "Combo's Evaluate: every time one trigger fired with its filters holding on a name, traded on the configuration's side (`signal_side`, or `side`: the same thing; left out, a buy trigger is long and a sell trigger short), and what the price did after each.",
+    defaults: { frequency: COMBO_DEFAULTS.frequency, datePreset: COMBO_DEFAULTS.datePreset, side: COMBO_SCREEN_DEFAULTS.direction, targetPct: COMBO_DEFAULTS.targetReturn * 100, minHold: COMBO_DEFAULTS.minHold },
+    // pages/ComboOptimizer.tsx handleEvaluate (lib/comboEvaluate comboEvaluateRun): the Evaluate tab's state. The
+    // running total is read at the page's own Horizon, 3M as the page opens.
+    settings: (c, s) => ({ evalTriggerKey: s.trigger, evalFilterKeys: s.filters, evalDirection: c.side, frequency: c.frequency, targetReturn: c.targetPct / 100, minHold: c.minHold, horizon: COMBO_DEFAULTS.horizon }),
+    notOffered: NOT_OFFERED,
+  },
 ];
 export const EVALUATE_KEYS = EVALUATE.map((p) => p.key) as [string, ...string[]];
 
@@ -99,10 +142,13 @@ const offeredOf = (p: EvaluatePage): readonly string[] => { const own: readonly 
 /** A page whose Screen already takes `min_hold_bars` has one wait for both (the page's one Min Hold). */
 const ownHold = (p: EvaluatePage): boolean => "min_hold_bars" in (screenOf(p.key).settings as z.ZodObject<z.ZodRawShape>).shape;
 
+/** A page whose Screen already takes `signal_side` reads one side for both (the Evaluate tab's Side). */
+const ownSide = (p: EvaluatePage): boolean => "signal_side" in (screenOf(p.key).settings as z.ZodObject<z.ZodRawShape>).shape;
+
 /** What a page's entry says of itself, for research_pages. */
 export const evaluateEveryRun = (p: EvaluatePage) => ({
   frequency: p.defaults.frequency, frequencies: offeredOf(p), period: p.defaults.datePreset, periods: PERIODS,
-  side: p.defaults.side, target_return_pct: p.defaults.targetPct, min_hold_bars: p.defaults.minHold,
+  side: p.defaults.side, ...(ownSide(p) ? { side_is: "the configuration's signal_side: either word sets it" } : {}), target_return_pct: p.defaults.targetPct, min_hold_bars: p.defaults.minHold,
 });
 export const evaluateSettings = (p: EvaluatePage) => screenOf(p.key);
 
@@ -117,8 +163,8 @@ export function researchEvaluateTool(k: Kit): void {
   tool("research_evaluate", {
     title: "Research: evaluate",
     description: [
-      "One configuration of a Research page on the names given, signal by signal: the page's own Evaluate, run by the page's code. For each name: how many times the signal fired, and at each horizon (1W to 1Y) the share that reached the target, the share that ended the right way, the average and median return, its t-statistic and the average worst move against it; then the signals themselves, newest first, each with its date, entry price and return at every horizon.",
-      "`page` and `settings` name the configuration, the same one research_screen takes (research_pages lists each page's settings; anything left out is the page's own default). `side` is the way each signal is traded (long unless given), `target_return_pct` the move that counts as a hit, `min_hold_bars` the bars a new signal waits after the last.",
+      "One configuration of a Research page on the names given, signal by signal: the page's own Evaluate. For each name: how many times the signal fired, and at each horizon (1W to 1Y) the share that reached the target, the share that ended the right way, the average and median return, its t-statistic and the average worst move against it; then the signals themselves, newest first, each with its date, entry price and return at every horizon.",
+      "`page` and `settings` name the configuration, the same one research_screen takes (research_pages lists each page's settings; anything left out is the page's own default). `side` is the way each signal is traded (the page's own unless given; the same thing as a configuration's `signal_side`), `target_return_pct` the move that counts as a hit, `min_hold_bars` the bars a new signal waits after the last.",
       "Returns are the price's own move in percent, so a short wins on a negative one. research_optimize says which configuration was best; this is one configuration's whole record, and one picked for its record flatters itself.",
       "Up to 20 names a call (`tickers`, or a saved `list`). If it answers `running`, call again with the same arguments.",
     ].join(" "),
@@ -142,7 +188,10 @@ export function researchEvaluateTool(k: Kit): void {
     // The page's one Min Hold: where its Screen takes it as a setting, either word sets it.
     const hold = ownHold(p);
     if (hold && a.min_hold_bars != null && a.settings?.min_hold_bars != null && a.settings.min_hold_bars !== a.min_hold_bars) throw new Error(`${a.page} has one wait, and min_hold_bars was given twice with two values: give it once`);
-    const parsed = sc.settings.safeParse({ ...(a.settings ?? {}), ...(hold && a.min_hold_bars != null ? { min_hold_bars: a.min_hold_bars } : {}) });
+    // The same for the side, where the page's Screen takes signal_side.
+    const sided = ownSide(p);
+    if (sided && a.side != null && a.settings?.signal_side != null && a.settings.signal_side !== a.side) throw new Error(`${a.page} reads one side, and side and signal_side were given with two values: give it once`);
+    const parsed = sc.settings.safeParse({ ...(a.settings ?? {}), ...(hold && a.min_hold_bars != null ? { min_hold_bars: a.min_hold_bars } : {}), ...(sided && a.side != null ? { signal_side: a.side } : {}) });
     if (!parsed.success) {
       const why = parsed.error.issues.map((i) => (i.code === "unrecognized_keys" ? `no setting ${(i as { keys: string[] }).keys.map((x) => `"${x}"`).join(", ")}` : `${i.path.join(".") || "settings"}: ${i.message}`)).join("; ");
       throw new Error(`${a.page}'s settings: ${why}. Its settings are ${Object.keys(sc.settings.shape).join(", ")} (research_pages page: "${a.page}")`);
@@ -153,7 +202,7 @@ export function researchEvaluateTool(k: Kit): void {
     const offered = offeredOf(p);
     if (a.frequency && !offered.includes(a.frequency)) throw new Error(`${a.page} has no ${a.frequency} frequency: the page offers ${offered.join(" and ")}`);
     const D = p.defaults;
-    const c: EvaluateAsk = { frequency: a.frequency ?? D.frequency, period: a.period ?? D.datePreset, side: a.side ?? D.side, targetPct: a.target_return_pct ?? D.targetPct, minHold: hold ? s.min_hold_bars : a.min_hold_bars ?? D.minHold };
+    const c: EvaluateAsk = { frequency: a.frequency ?? D.frequency, period: a.period ?? D.datePreset, side: sided ? sc.asked(s).signal_side : a.side ?? D.side, targetPct: a.target_return_pct ?? D.targetPct, minHold: hold ? s.min_hold_bars : a.min_hold_bars ?? D.minHold };
     const names = k.tickersOf(a.list ? (await k.basket(k.api, a.list)).tickers : a.tickers!, 20, ctx);
     const book = new Map((await k.workbook(k.api)).map((n) => [k.upper(n.ticker), n]));
     const metas = names.map((t) => ({ ticker: t, name: book.get(t)?.name ?? t }));

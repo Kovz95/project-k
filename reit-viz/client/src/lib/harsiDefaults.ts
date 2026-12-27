@@ -169,3 +169,7 @@ export function harsiScreenSpec(a: {
     ...(a.metric ? { metric: a.metric } : {}),
   };
 }
+
+// ── Evaluate: one configuration's record on one series ──
+/** What the Evaluate tab opens on beside the configuration (the wait is the page's one Min Hold, HARSI_DEFAULTS.minHold). */
+export const HARSI_EVAL_DEFAULTS = { side: "long" as "long" | "short" };

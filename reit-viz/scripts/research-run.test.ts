@@ -3403,7 +3403,7 @@ test("the Slow Stochastic, TVA, Oscillators and ROC pages evaluate through the m
   }
   assert.deepEqual([SS_EVAL_D, TVA_EVAL_D, OSC_EVAL_D, ROC_EVAL_D], [{ side: "long" }, { side: "long", minHold: 0 }, { side: "long" }, { side: "long" }]);
   assert.deepEqual(["daily", "weekly", "monthly", "weekly_on_daily", "60m"].map(oscFreqKey), ["daily", "weekly", "monthly", "daily", "daily"]);
-  assert.deepEqual(EVALUATE.map((e) => [e.key, e.kind, e.defaults]), [
+  assert.deepEqual(EVALUATE.slice(0, 5).map((e) => [e.key, e.kind, e.defaults]), [
     ["rsi", "research-rsi-evaluate", { frequency: "daily", datePreset: "10y", side: "long", targetPct: 5, minHold: 0 }],
     ["slowstoch", "research-slow-stoch-evaluate", { frequency: "daily", datePreset: "10y", side: "long", targetPct: 5, minHold: 1 }],
     ["tva", "research-tva-evaluate", { frequency: "daily", datePreset: "10y", side: "long", targetPct: 5, minHold: 0 }],
@@ -3558,4 +3558,233 @@ test("research_evaluate, Slow Stochastic, TVA, Oscillators and ROC: each name's 
   assert.ok(tvaWk.signals >= 2 && tvaWk.signals < tvaFlip.signals && tvaWk.bars === tvaFlip.bars, `${tvaWk.signals} weekly flips, scored on ${tvaWk.bars} daily bars`);
 
   assert.ok(tally.slowstoch >= 300 && tally.stoch >= 150 && tally.ewo >= 100 && tally.roc >= 150 && tally.tva >= 60, JSON.stringify(tally));
+});
+
+// ── research_evaluate, the next four pages: HARSI, Z-Score, Momentum and Combo ──
+import { HARSI_EVAL_DEFAULTS as HARSI_EVAL_D } from "@/lib/harsiDefaults";
+import { Z_EVAL_DEFAULTS as Z_EVAL_D } from "@/lib/zscoreDefaults";
+
+test("the HARSI, Z-Score, Momentum and Combo pages evaluate through the modules the connector's runs call", () => {
+  const read = (p: string) => fs.readFileSync(p, "utf8");
+  const pages = {
+    harsi: { page: read("client/src/pages/HarsiOptimizer.tsx"), mod: read("client/src/lib/harsiEvaluate.ts"), handler: "const handleEvaluate = useCallback", after: "const evalSetupLabel",
+      call: /const out = await harsiEvaluateRun\(\{ runMode, pairTickerA, pairTickerB, selectedTicker, filteredByUniverse, basketTickers, basketMode, baskets, inputSelection, dateRange, resampleMode, hourlyRun, runMetric, candleSmoothing, rsiSmoothed, stochFit, evalSignalKind, evalCandleLen, evalRsiLen, evalStochLen, evalSmoothK, evalSmoothD, evalObThreshold, evalOsThreshold, evalConfirmation, evalCompositeLookback, evalSide, targetReturn, minHold \}\);\s+if \(!out\) return;\s+if \(evalToken !== runTokenRef\.current\) return;[^\n]*\s+setEvalResult\(out\.result\);\s+setEvalRanKey\(startKey\);\s+setEvalPriceContext\(out\.priceContext\);/,
+      own: /harsiCompute|detectRsiThresholdSignals|detectHaFlip|evaluateSignals|loadTickerData\(/, kept: ["signals = detectHaFlip(indicators.haClose, indicators.haOpen, evalConfirmation, warmup);", "const warmup = Math.max(evalCandleLen, evalRsiLen, evalStochLen) + 30;", "return loadHarsiTickerData(ticker, freqMode, dates, dr, priceVariantOf(inputSelection));"],
+      state: ["useState<string>(HARSI_EVAL_DEFAULTS.side)", "useState(HARSI_DEFAULTS.minHold)", "useState(HARSI_DEFAULTS.targetReturn)", "useState(HARSI_SCREEN_DEFAULTS.candleLength)"] },
+    z: { page: read("client/src/pages/ZScoreOptimizer.tsx"), mod: read("client/src/lib/zscoreEvaluate.ts"), handler: "const handleEvaluate = useCallback", after: "const evalLabel = useMemo",
+      call: /const out = await zEvaluateRun\(\{ mode, pairTickerA, pairTickerB, selectedTicker, tickers, basketTickers, basketMode, baskets, selectedMetric, dateRange, frequency, freqKey, transform, evalFracDiffD, evalSignalType, evalWindow, evalThreshold, evalSide, targetReturn, evalHold \}\);\s+if \(!out\) return;\s+setEvalResult\(out\.result\);\s+setEvalRanKey\(startKey\);\s+setEvalPriceContext\(out\.priceContext\);/,
+      own: /standardizedSignal|evaluateSignals|getTickerSlim|priceOnlyZSeries/, kept: ["const zScores = standardizedSignal(metricVals, evalWindow, transform, evalFracDiffD);", "if (doBreakout && prevZ >= lo && z < lo) buyIdx.push(i);", "const result = evaluateSignals(priceVals, dates, signalIndices, evalSide, targetReturn, evalHold, undefined, \"3M\","],
+      state: ['useState<"long" | "short">(Z_SCREEN_DEFAULTS.side)', "useState(Z_EVAL_DEFAULTS.minHold)", "useState(ZSCORE_DEFAULTS.targetReturn)", "useState(Z_SCREEN_DEFAULTS.window)"] },
+    momentum: { page: read("client/src/pages/MomentumOptimizer.tsx"), mod: read("client/src/lib/momentumEvaluate.ts"), handler: "const runEvaluate = useCallback", after: "const setupLabel = useMemo",
+      call: /const out = await momEvaluateRun\(\{ runMode, pairTickerA, pairTickerB, selectedTicker, filteredByUniverse, basketTickers, basketMode, baskets, inputSelection, dateRange, frequency, freqKey, rollAdj, signalMode, momentumLookback, evalThreshold, evalRevLookback, evalRevMetric, evalSide, targetReturn, minHold \}\);\s+if \(!out\) return;\s+if \(token !== runTokenRef\.current\) return;[^\n]*\s+setEvalResult\(out\.result\);\s+setEvalRanKey\(startKey\);\s+setEvalPriceContext\(out\.priceContext\);/,
+      own: /computeMomentumReturn|computePercentileRank|evaluateSignals|fetchSeriesData/, kept: ["const fetchSeriesData = async (", "({ revValues, hasRevisions } = await loadRevisionValues(ticker, evalRevMetric, globalIndices, globalDates, rollAdj));", "const pctile = computePercentileRank(mom, i, window);"],
+      state: ['useState<"long" | "short">(MOM_SCREEN_DEFAULTS.side)', "useState(MOMENTUM_DEFAULTS.minHold)", "useState(MOMENTUM_DEFAULTS.targetReturn)", "useState(MOM_SCREEN_DEFAULTS.lookback)", "evalSide, targetReturn, minHold, filteredByUniverse, frequency, freqKey, rollAdj, inputSelection]);"] },
+    combo: { page: read("client/src/pages/ComboOptimizer.tsx"), mod: read("client/src/lib/comboEvaluate.ts"), handler: "const handleEvaluate = useCallback", after: "}, [allTriggers, allFilters, evalTriggerKey",
+      call: /const out = await comboEvaluateRun\(\{ allTriggers, allFilters, evalTriggerKey, evalFilterKeys, evalDirection, runMode, pairTickerA, pairTickerB, selectedTicker, filteredAllTickers, basketTickers, basketMode, baskets, inputSelection, dateRange, frequency, targetReturn, minHold, horizon \}\);\s+if \(!out\) return;\s+setEvalResult\(out\.result\);\s+setEvalRanKey\(startKey\);\s+setEvalPriceCtx\(out\.priceContext\);/,
+      own: /detectTriggerSignals|evalFilterCondition|evaluateSignals|loadComboInput/, kept: ["const signalIndices = detectTriggerSignals(trigger, workPrices, indCache);", "if (evalFilterCondition(filt, si, workPrices, indCache) !== true) { pass = false; break; }"],
+      state: ['useState<"long" | "short">(COMBO_SCREEN_DEFAULTS.direction)', "useState(COMBO_DEFAULTS.minHold)", "useState(COMBO_DEFAULTS.targetReturn)", 'useState<"1M" | "2M" | "3M" | "6M">(COMBO_DEFAULTS.horizon)'] },
+  };
+  for (const [key, p] of Object.entries(pages)) {
+    assert.match(p.page, p.call, `${key}: the page calls the module with its own state`);
+    for (const line of p.state) assert.ok(p.page.includes(line), `${key}: ${line}`);
+    const from = p.page.indexOf(p.handler), to = p.page.indexOf(p.after, from);
+    assert.ok(from > 0 && to > from, `${key}: the handler is where it was`);
+    assert.ok(!p.own.test(p.page.slice(from, to)), `${key}: the handler computes nothing itself`);
+    for (const line of p.kept) assert.ok(p.mod.includes(line), `${key}: ${line}`);
+  }
+  // Momentum's loader sat beside its handler, which alone called it: it went with it.
+  assert.ok(!pages.momentum.page.includes("fetchSeriesData"));
+  assert.deepEqual([HARSI_EVAL_D, Z_EVAL_D, CD.horizon], [{ side: "long" }, { minHold: 0 }, "3M"]);
+  assert.deepEqual(EVALUATE.slice(5).map((e) => [e.key, e.kind, e.defaults]), [
+    ["harsi", "research-harsi-evaluate", { frequency: "daily", datePreset: "10y", side: "long", targetPct: 5, minHold: 1 }],
+    ["z", "research-zscore-evaluate", { frequency: "daily", datePreset: "10y", side: "long", targetPct: 5, minHold: 0 }],
+    ["momentum", "research-momentum-evaluate", { frequency: "daily", datePreset: "10y", side: "long", targetPct: 5, minHold: 0 }],
+    ["combo", "research-combo-evaluate", { frequency: "daily", datePreset: "10y", side: "long", targetPct: 5, minHold: 1 }],
+  ]);
+});
+
+test("research_evaluate, HARSI, Z-Score, Momentum and Combo: each name's record counted again from its bars, signal by signal", async () => {
+  type Ask = Partial<{ frequency: string; period: string; side: "long" | "short"; targetPct: number; minHold: number }>;
+  const evalRun = async (key: string, ask: Ask, settings: Record<string, unknown>, names: string[]) => {
+    const e = EVALUATE.find((x) => x.key === key)!, sc = SCREENS.find((x) => x.key === key)!;
+    const c = { frequency: e.defaults.frequency, period: e.defaults.datePreset, side: e.defaults.side, targetPct: e.defaults.targetPct, minHold: e.defaults.minHold, ...ask };
+    const s = sc.settings.parse(settings);
+    const data = await RESEARCH[e.kind]({ list: names.map((ticker) => ({ ticker, name: ticker })), datePreset: c.period, settings: e.settings(c, s) }) as { rows: any[]; asked: number };
+    return { c, s, data, row: (t: string) => data.rows.find((r) => r.ticker === t) };
+  };
+  const inRange = (t: string, preset: string) => {
+    const start = createDateRangeFromPreset(preset).start, from = start ? axis.findIndex((d) => d >= start) : 0;
+    return { closes: series[t].slice(from), dates: axis.slice(from), from };
+  };
+  const names = ["AAA", "BBB", "T1", "NEW"], full = ["AAA", "BBB", "T1"];
+  const heldTo = (r: Awaited<ReturnType<typeof evalRun>>, t: string, fired: number[], what: string, bars?: { closes: number[]; dates: string[] }) => {
+    const { closes, dates } = bars ?? inRange(t, r.c.period), row = r.row(t);
+    assert.deepEqual([row.bars, row.from, row.to], [closes.length, dates[0], dates.at(-1)], `${what} ${t}: the bars read`);
+    holdRecord(row, recountRecord(closes, dates, fired, r.c.side, r.c.targetPct, r.c.minHold), `${what} ${t}`);
+    return row.signals as number;
+  };
+  const tally: Record<string, number> = {};
+
+  // ── HARSI, the RSI line coming back through a level: the line from the engine on the bars in the range, its
+  // crossings counted here. Back up through the oversold level is the long side. A signal needs the longest of the
+  // three lengths and 30 bars before it.
+  for (const [ask, settings] of [
+    [{}, {}], [{ side: "short" as const, targetPct: 3 }, { rsi_length: 7, overbought: 15, oversold: -15 }], [{ period: "5y", minHold: 10 }, { candle_length: 28, rsi_length: 5, overbought: 30, oversold: -30 }],
+    [{ side: "short" as const, period: "all" }, { candle_smoothing: 5 }],
+  ] as [Ask, Record<string, any>][]) {
+    const r = await evalRun("harsi", ask, settings, names);
+    assert.deepEqual(r.data.rows.filter((x) => x.none).map((x) => x.ticker), ["NEW"], JSON.stringify(settings));
+    for (const t of full) {
+      const { closes: c } = inRange(t, r.c.period);
+      const rsi = doorHarsi(c, c.map((v) => v * 1.01), c.map((v) => v * 0.99), { candleLength: r.s.candle_length, candleSmoothing: r.s.candle_smoothing, rsiLength: r.s.rsi_length, rsiSmoothed: HD.rsiSmoothed,
+        stochLength: r.s.stoch_length, smoothK: r.s.smooth_k, smoothD: r.s.smooth_d, stochFit: HD.stochFit }).rsi as (number | null)[];
+      const fired: number[] = [];
+      for (let i = Math.max(r.s.candle_length, r.s.rsi_length, r.s.stoch_length) + 30; i < rsi.length; i++) {
+        const cur = rsi[i], prev = rsi[i - 1];
+        if (cur == null || prev == null) continue;
+        const dir = prev <= r.s.oversold && cur > r.s.oversold ? 1 : prev >= r.s.overbought && cur < r.s.overbought ? -1 : 0;
+        if (dir === (r.c.side === "long" ? 1 : -1)) fired.push(i);
+      }
+      tally.harsi = (tally.harsi ?? 0) + heldTo(r, t, fired, `harsi ${JSON.stringify([ask, settings])}`);
+    }
+  }
+  // The other three signals run; a colour that has to hold longer flips no more often; weekly bars are weeks.
+  const hDay = (await evalRun("harsi", {}, {}, ["AAA"])).row("AAA");
+  const flip0 = (await evalRun("harsi", {}, { signal: "ha_flip" }, ["AAA"])).row("AAA"), flip3 = (await evalRun("harsi", {}, { signal: "ha_flip", confirmation: 3 }, ["AAA"])).row("AAA");
+  assert.ok(flip0.signals >= 20 && flip3.signals >= 5 && flip3.signals <= flip0.signals && flip0.signals !== hDay.signals, `${flip0.signals} flips, ${flip3.signals} held three bars`);
+  for (const signal of ["stoch_kd_cross", "composite"]) {
+    const row = (await evalRun("harsi", {}, { signal }, ["AAA"])).row("AAA");
+    assert.ok(row.signals >= 2 && row.record.length === row.signals && row.signals !== hDay.signals, `harsi ${signal}: ${row.signals} signals`);
+  }
+  const hWk = (await evalRun("harsi", { frequency: "weekly" }, {}, ["AAA"])).row("AAA");
+  assert.ok(hWk.bars < hDay.bars / 4 && hWk.signals >= 2 && hWk.signals < hDay.signals, `${hWk.signals} weekly signals on ${hWk.bars} bars`);
+  // On weekly bars a horizon is calendar time (1Y is fifty weeks, not 252 of them): a signal fourteen months old has its year.
+  const yearOld = (row: any) => row.record.filter((x: any) => Date.parse(row.to) - Date.parse(x.date) > 430 * 864e5);
+  assert.ok(yearOld(hWk).length >= 1 && yearOld(hWk).every((x: any) => x.returns["1Y"] != null) && hWk.horizons.at(-1).count === yearOld(hWk).length, "weekly horizons count weeks");
+
+  // ── Z-Score: the z-score by its definition (the value against the mean and the population σ of the `window`
+  // values before it), its crossings of ±level counted here. Going below −level is a long breakout, coming back
+  // above it a long reversion; the short side mirrors them at +level. Read on the metric, traded on the price.
+  const zOf = (xs: number[], w: number) => xs.map((v, i) => {
+    const sl = xs.slice(Math.max(0, i - w), i), n = sl.length;
+    if (n < 2) return null;
+    const mean = sl.reduce((p, q) => p + q, 0) / n, sd = Math.sqrt(Math.max(0, sl.reduce((p, q) => p + q * q, 0) / n - mean * mean));
+    return sd > 0 ? (v - mean) / sd : null;
+  });
+  const metricOf = (t: string, metric: string) => series[t].map((v, k) => (metric === "close" ? v : metric === "P/FFO LTM" ? 14 + Math.sin(k / 55) * 4 + (v % 7) / 5 : -(0.04 + Math.sin(k / 70) * 0.012 + (v % 5) / 900)));
+  for (const [ask, settings] of [
+    [{}, {}], [{ side: "short" as const, targetPct: 3 }, { metric: "close", window: 21, level: 1.5 }], [{ period: "5y", minHold: 10 }, { signal: "reversion", window: 126, level: 1 }],
+    [{ side: "short" as const, period: "all" }, { signal: "both", level: 1.5 }], [{}, { metric: "close", signal: "reversion", signal_side: "long", window: 252 }],
+    // A yield is read upside down (a high yield is cheap, as a low multiple is).
+    [{ targetPct: 3 }, { metric: "Dividend Yield", level: 1.5 }], [{ side: "short" as const }, { metric: "Dividend Yield", signal: "both", window: 126, level: 1.5 }],
+  ] as [Ask, Record<string, any>][]) {
+    const r = await evalRun("z", ask, settings, names);
+    assert.deepEqual(r.data.rows.filter((x) => x.none).map((x) => x.ticker), ["NEW"], JSON.stringify(settings));
+    for (const t of full) {
+      const { from } = inRange(t, r.c.period), z = zOf(metricOf(t, r.s.metric).slice(from), r.s.window), lo = -r.s.level, hi = r.s.level, fired: number[] = [];
+      let prev: number | null = null;
+      for (let i = 0; i < z.length; i++) {
+        const cur = z[i];
+        if (cur == null) { prev = null; continue; }
+        if (prev != null) {
+          const brk = r.s.signal !== "reversion", rev = r.s.signal !== "breakout";
+          const hit = r.c.side === "long" ? (brk && prev >= lo && cur < lo) || (rev && prev < lo && cur >= lo) : (brk && prev <= hi && cur > hi) || (rev && prev > hi && cur <= hi);
+          if (hit) fired.push(i);
+        }
+        prev = cur;
+      }
+      tally.z = (tally.z ?? 0) + heldTo(r, t, fired, `z ${JSON.stringify([ask, settings])}`);
+    }
+  }
+  // Another way of standardizing, and weekly bars: each runs, on other signals than the plain z-score on days.
+  const zDay = (await evalRun("z", {}, {}, ["AAA"])).row("AAA");
+  for (const [ask, settings] of [[{}, { transform: "robustz" }], [{}, { transform: "fracdiff", frac_diff_d: 0.3 }], [{ frequency: "weekly" }, {}], [{ frequency: "monthly", period: "all" }, { window: 21, level: 1 }]] as [Ask, Record<string, any>][]) {
+    const row = (await evalRun("z", ask, settings, ["AAA"])).row("AAA");
+    assert.ok(row.signals >= 1 && row.record.length === row.signals && (ask.frequency ? row.bars < zDay.bars / 4 : row.bars === zDay.bars), `z ${JSON.stringify([ask, settings])}: ${row.signals} signals on ${row.bars} bars`);
+  }
+
+  // ── Momentum: the return over the lookback crossing its level, counted here from the closes: up through it is the
+  // long side, down the short. The percentile is the share of the last year's returns below today's.
+  const retOf = (c: number[], L: number) => c.map((v, i) => (i >= L && c[i - L] > 0 ? (v - c[i - L]) / c[i - L] : null));
+  const crossed = (vals: (number | null)[], start: number, level: number, side: "long" | "short") => {
+    const out: number[] = [];
+    let prevAbove: boolean | null = null;
+    for (let i = start; i < vals.length; i++) {
+      const v = vals[i];
+      if (v == null) { prevAbove = null; continue; }
+      const above = v >= level;
+      if (prevAbove !== null && (side === "long" ? !prevAbove && above : prevAbove && !above)) out.push(i);
+      prevAbove = above;
+    }
+    return out;
+  };
+  for (const [ask, settings] of [
+    [{}, {}], [{ side: "short" as const, targetPct: 3 }, { lookback_days: 21, threshold_pct: 0 }], [{ period: "5y", minHold: 10 }, { lookback_days: 126, threshold_pct: -5 }], [{ side: "short" as const, period: "all" }, { lookback_days: 252, threshold_pct: 10 }],
+  ] as [Ask, Record<string, any>][]) {
+    const r = await evalRun("momentum", ask, settings, names);
+    assert.deepEqual(r.data.rows.filter((x) => x.none).map((x) => x.ticker), ["NEW"], JSON.stringify(settings));
+    for (const t of full) {
+      const { closes: c } = inRange(t, r.c.period);
+      tally.momentum = (tally.momentum ?? 0) + heldTo(r, t, crossed(retOf(c, r.s.lookback_days), r.s.lookback_days, r.s.threshold_pct / 100, r.c.side), `momentum ${JSON.stringify([ask, settings])}`);
+    }
+  }
+  for (const [ask, settings] of [[{}, { mode: "percentile", threshold_pct: 80 }], [{ side: "short" as const }, { mode: "percentile", lookback_days: 21, threshold_pct: 20 }]] as [Ask, Record<string, any>][]) {
+    const r = await evalRun("momentum", ask, settings, full);
+    for (const t of full) {
+      const { closes: c } = inRange(t, r.c.period), mom = retOf(c, r.s.lookback_days);
+      const pct = mom.map((cur, i) => {
+        const win = mom.slice(Math.max(0, i - 251), i + 1).filter((v): v is number => v != null);
+        return cur == null || win.length < 10 ? null : win.filter((v) => v < cur).length / win.length;
+      });
+      tally.percentile = (tally.percentile ?? 0) + heldTo(r, t, crossed(pct, r.s.lookback_days + 252, r.s.threshold_pct / 100, r.c.side), `momentum ${JSON.stringify([ask, settings])}`);
+    }
+  }
+  // An estimate's revision, and weekly bars.
+  const mDay = (await evalRun("momentum", {}, {}, ["AAA"])).row("AAA");
+  const mRev = (await evalRun("momentum", {}, { mode: "revision", rev_metric: "FFO FY2", threshold_pct: 0 }, ["AAA"])).row("AAA"), mWk = (await evalRun("momentum", { frequency: "weekly" }, {}, ["AAA"])).row("AAA");
+  assert.ok(mRev.signals >= 3 && mRev.signals !== mDay.signals && mRev.bars === mDay.bars, `${mRev.signals} revision crossings`);
+  // The revision by its definition: the estimate's change over the lookback as a share of where it stood, crossing its level.
+  const ffo = (t: string) => series[t].map((v, k) => 5 + Math.sin(k / 45) * 0.8 + (v % 3) / 40);
+  for (const [ask, settings] of [[{}, { mode: "revision", threshold_pct: 0 }], [{ side: "short" as const, period: "5y", minHold: 10 }, { mode: "revision", rev_lookback_days: 21, threshold_pct: 2 }]] as [Ask, Record<string, any>][]) {
+    const r = await evalRun("momentum", ask, settings, full);
+    for (const t of full) {
+      const { from } = inRange(t, r.c.period), x = ffo(t).slice(from), L = r.s.rev_lookback_days;
+      const rev = x.map((v, i) => (i >= L && Math.abs(x[i - L]) >= 1e-9 ? (v - x[i - L]) / Math.abs(x[i - L]) : null));
+      tally.revision = (tally.revision ?? 0) + heldTo(r, t, crossed(rev, L, r.s.threshold_pct / 100, r.c.side), `momentum ${JSON.stringify([ask, settings])}`);
+    }
+  }
+  assert.ok(mWk.bars < mDay.bars / 4 && mWk.signals >= 1, `${mWk.signals} weekly crossings on ${mWk.bars} bars`);
+  assert.equal((await evalRun("momentum", {}, { mode: "revision", rev_metric: "No Such Estimate" }, ["AAA"])).row("AAA").none, true, "a name without the estimate has no record");
+
+  // ── Combo: a trigger with its filters. The signals are the ones the page's Screen finds for the configuration
+  // (lib/comboEngine evalComboScreenTicker, the nightly screen's own pass), and the record is counted from them.
+  const cEng = await import("@/lib/comboEngine"), cSw = await import("@/lib/comboSweep");
+  const trig = cSw.buildTriggers(), filt = cSw.buildFilters();
+  const buy = trig.find((x) => x.direction === "buy")!, sell = trig.find((x) => x.direction === "sell")!, other = trig.filter((x) => x.direction === "buy")[3];
+  for (const [ask, settings] of [
+    [{}, { trigger: buy.label }], [{ targetPct: 3 }, { trigger: sell.label }], [{ period: "5y", minHold: 10 }, { trigger: other.label, filters: [filt[0].label] }],
+    [{ period: "all" }, { trigger: buy.label, filters: [filt[1].label, filt[4].label], signal_side: "short" }], [{ frequency: "weekly" }, { trigger: buy.label }],
+  ] as [Ask, Record<string, any>][]) {
+    const e = EVALUATE.find((x) => x.key === "combo")!, sc = SCREENS.find((x) => x.key === "combo")!;
+    const s = sc.settings.parse(settings), side = sc.asked(s).signal_side as "long" | "short";
+    const r = await evalRun("combo", { ...ask, side }, settings, names);
+    assert.equal(side, settings.signal_side ?? (trig.find((x) => x.label === settings.trigger)!.direction === "buy" ? "long" : "short"), "a trigger's own side unless one is given");
+    assert.deepEqual(r.data.rows.filter((x) => x.none).map((x) => x.ticker), ["NEW"], JSON.stringify(settings));
+    for (const t of full) {
+      const own = (await cEng.evalComboScreenTicker(t, axis, { triggerKey: s.trigger, filterKeys: s.filters, direction: side }, { inputSelection: defaultInputSelection, dateRange: createDateRangeFromPreset(r.c.period), frequency: r.c.frequency }))!;
+      if (r.c.frequency === "daily") assert.deepEqual([own.prices.length, own.dates[0]], [inRange(t, r.c.period).closes.length, inRange(t, r.c.period).dates[0]], "the Screen's bars are the range's");
+      // Weekly horizons count weeks: a horizon's trading days over five, rounded (1W is one bar, 1M four, 1Y fifty).
+      const want = r.c.frequency === "weekly"
+        ? recountRecord(own.prices, own.dates, own.signalIndices, side, r.c.targetPct, r.c.minHold, (d) => Math.round(d / 5))
+        : recountRecord(own.prices, own.dates, own.signalIndices, side, r.c.targetPct, r.c.minHold);
+      holdRecord(r.row(t), want, `combo ${JSON.stringify([ask, settings])} ${t}`);
+      tally.combo = (tally.combo ?? 0) + r.row(t).signals;
+    }
+    void e;
+  }
+  // A filter only ever takes signals away.
+  const bare = (await evalRun("combo", {}, { trigger: buy.label }, ["AAA"])).row("AAA"), filtered = (await evalRun("combo", {}, { trigger: buy.label, filters: [filt[0].label, filt[2].label] }, ["AAA"])).row("AAA");
+  assert.ok(filtered.signals <= bare.signals && filtered.record.every((x: any) => bare.record.some((y: any) => y.date === x.date)), `${filtered.signals} of ${bare.signals} pass the filters`);
+
+  assert.ok(tally.harsi >= 150 && tally.z >= 150 && tally.momentum >= 100 && tally.percentile >= 30 && tally.revision >= 30 && tally.combo >= 100, JSON.stringify(tally));
 });
