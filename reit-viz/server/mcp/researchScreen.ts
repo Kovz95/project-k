@@ -1397,7 +1397,7 @@ export const SCREENS: ScreenPage[] = [
       mode: s.mode, min_n: s.min_n,
       ...(s.mode === "pairs" ? { pair_min_samples: s.pair_min_samples, pair_min_worked_pct: s.pair_min_worked_pct, pair_min_move_pct: s.pair_min_move_pct, pair_top: s.pair_top } : {}),
     }),
-    notOffered: "a Global group followed live, a metric in place of the price, the as-of replay and the drill-down into a name's buckets: the page itself runs those",
+    notOffered: "a Global group followed live, a metric in place of the price and the as-of replay: the page itself runs those; research_evaluate answers the drill-down into a name's buckets",
     caution: () => "the page's own note: history only; replayed from 2013 on today's names, these rankings and labels showed no edge over the next 20 days",
   },
   {

@@ -214,6 +214,12 @@ export interface ScannerSignalInput {
   highMeansCheap?: boolean;
 }
 
+/** The bucket today's reading of a signal is in (the Signal Analyzer's ▶ row): the first whose range holds it,
+ *  -1 when there is no reading or none holds it. Moved out of pages/Scanner.tsx SignalAnalysisPanel as it stood. */
+export function scannerActiveBucket(buckets: BucketRow[], curVal: number | null | undefined): number {
+  return buckets.findIndex(b => curVal != null && curVal >= b.low && curVal < b.high);
+}
+
 export function analyzeTicker(prices: Array<{ time: string; value: number }>, ticker: string, sig?: ScannerSignalInput, bars: ScannerBars = "daily"): SingleSignalResult | null {
   if (bars === "weekly") {
     const w = weeklyScannerInput(prices, sig, holidayCalendarFor(ticker));
