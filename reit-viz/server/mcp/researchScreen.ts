@@ -65,6 +65,7 @@ import {
 } from "@/lib/attributionScreenDefaults";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
+import { METRIC_DOC, METRIC_SHAPE, WITH_PROJECTED, inputOf, metricAsked, metricOf, modeOf, optimizerSubjects } from "./researchInput";
 import { SUBJECT_IN, readSubject, subjectAsked, subjectCount, subjectMetas, subjectNote, subjectRefusal, subjectTakers, type Subject, type SubjectArgs, type SubjectsTaken } from "./researchSubject";
 
 type Row = Record<string, any>;
@@ -339,30 +340,40 @@ export const SCREENS: ScreenPage[] = [
       oversold: z.number().int().min(1).max(49).default(RSI_SCREEN_DEFAULTS.os),
       overbought: z.number().int().min(51).max(99).default(RSI_SCREEN_DEFAULTS.ob),
       signal: z.enum(Object.keys(RSI_CATEGORIES) as [string, ...string[]]).default(RSI_SCREEN_DEFAULTS.category),
+      ...METRIC_SHAPE,
     }).strict(),
     doc: {
+      ...METRIC_DOC,
       rsi_period: "the RSI's period in bars (the page's sweep reads 7, 14 and 21)",
       oversold: "the oversold level (the sweep reads 20 to 35)",
       overbought: "the overbought level (the sweep reads 65 to 80)",
       signal: `which signal of the configuration: ${Object.entries(RSI_CATEGORIES).map(([k, v]) => `${k} (${v.direction})`).join(", ")}`,
     },
     classified: true,
+    // The page's Frequency buttons for a list of names: its three, and the RSI on weeks or months carried onto the days.
+    frequencies: WITH_PROJECTED,
+    subjects: optimizerSubjects(),
+    // A metric has to be one the workbook carries.
+    prepare: async (s, k) => { if (metricOf(s)) await workbookMetric(k, "rsi", "metric", metricOf(s)!); return {}; },
+    // pages/RSIRegimeOptimizer.tsx: its restore reads the Input Series back.
+    reopen: (s) => (metricOf(s) ? { inputSelection: inputOf(s) } : {}),
     label: (s) => rsiScreenOf(s.rsi_period, s.oversold, s.overbought, s.signal).label,
     // pages/RSIRegimeOptimizer.tsx "Alert me" getSpec (lib/rsiRegimeDefaults rsiScreenSpec): the page's state, here
-    // its defaults with what was asked. The names run one by one, as a list picked on the page does.
-    spec: (c, s, tickers) => {
+    // its defaults with what was asked. The names run one by one, as a list picked on the page does; pairs are its
+    // Pair Combo rows, and a basket its Basket on "combined".
+    spec: (c, s, tickers, subject = { kind: "names" }) => {
       const D = RSI_REGIME_DEFAULTS;
       return rsiScreenSpec({
-        tickers, combinedBasket: null, range: { datePreset: c.period, rollingEnd: false },
+        tickers, combinedBasket: subject.kind === "basket" ? subject.def : null, range: { datePreset: c.period, rollingEnd: false },
         state: {
-          runMode: "basket", pairTickerA: "", pairTickerB: "", dateRange: createDateRangeFromPreset(c.period), inputSelection: defaultInputSelection,
+          runMode: modeOf(subject.kind), pairTickerA: "", pairTickerB: "", dateRange: createDateRangeFromPreset(c.period), inputSelection: inputOf(s),
           frequency: c.frequency, resampleMode: rsiRegimeResample(c.frequency), returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: D.targetReturn,
         },
-        screen: rsiScreenOf(s.rsi_period, s.oversold, s.overbought, s.signal), firingFilter: c.firingFilter, firingBars: c.firingBars,
+        screen: rsiScreenOf(s.rsi_period, s.oversold, s.overbought, s.signal), firingFilter: c.firingFilter, firingBars: c.firingBars, metric: metricOf(s),
       });
     },
-    asked: (s) => ({ rsi_period: s.rsi_period, oversold: s.oversold, overbought: s.overbought, signal: s.signal }),
-    notOffered: "hourly bars, pairs, a combined basket and a metric as the input series: the page itself runs those",
+    asked: (s) => ({ rsi_period: s.rsi_period, oversold: s.oversold, overbought: s.overbought, signal: s.signal, ...metricAsked(s) }),
+    notOffered: "hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs and another price series (the open, a high) as the input: the page itself runs those",
   },
   {
     key: "oscillators", kind: "oscillators-signal",

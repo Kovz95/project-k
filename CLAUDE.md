@@ -672,11 +672,14 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
     relative to its earlier value (the earlier value's sign kept, so it is right under nought), an indicator
     average's by its plain change (it crosses nought), in the turns as in the line for "now". A workbook metric as the input series is a page's `metric` setting (signals on
     the metric, what followed on the price); the projected bars (`weekly_on_daily`, `monthly_on_daily`) are taken
-    by a page whose entry lists them in `frequencies` (MA Cross so far). Pairs and the names as one basket are
+    by a page whose entry lists them in `frequencies` (MA Cross and RSI Regime so far). Pairs and the names as one basket are
     arguments of the four tools themselves (`pairs: ["A/B"]`, or `as_basket` with names), read once in
-    `server/mcp/researchSubject.ts`; a page takes them where its entry says so (`subjects`, MA Cross so far: its
-    Pair Combo rows on daily bars, and its Basket on "combined", the site's own equal-weighted index), and a
-    saved screen reopens the page in that mode (`scopePreset`).
+    `server/mcp/researchSubject.ts`; a page takes them where its entry says so (`subjects`, MA Cross and RSI
+    Regime so far: the page's Pair Combo rows on daily bars, and its Basket on "combined", the site's own
+    equal-weighted index), and a saved screen reopens the page in that mode (`scopePreset`). What the optimizer
+    pages share for all this is `server/mcp/researchInput.ts` (the `metric` setting, the five bars `WITH_PROJECTED`,
+    `optimizerSubjects`); the runs' side is `evaluateScope` in `server/alerts/research.ts`. Which pages offer the
+    projected bars is each page's own Frequency list, not whether its code names them (the plan's B5 lists them).
   - **Screen** (`server/mcp/researchScreen.ts`, `research_screen`): which names fire one configuration of a page
     now. No run is written for it: the nightly screens already run every page's screen (`server/alerts/adapters.ts`),
     so the tool builds the spec the page's "Alert me" saves and tries that kind, saving nothing. A page joins with

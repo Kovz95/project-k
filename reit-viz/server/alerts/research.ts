@@ -77,13 +77,17 @@ const rsiRegime: ResearchRun = async (spec) => {
     import("@/lib/rsiRegimeEngine"), import("@/lib/rsiRegimeSweep"), import("@/lib/dataService"), import("@/lib/forwardReturns"), import("@/lib/optimizerInputSeries"),
   ]);
   const dates = await ds.getDates();
-  const settings = { ...spec.settings, dateRange: fr.createDateRangeFromPreset(spec.datePreset), inputSelection: input.defaultInputSelection };
+  // `metric`: the page's Input Series on a workbook metric (the RSI on the metric, what followed on the price).
+  const metric = typeof spec.metric === "string" && spec.metric ? spec.metric : null;
+  const settings = { ...spec.settings, dateRange: fr.createDateRangeFromPreset(spec.datePreset), inputSelection: metric ? { kind: "workbook", metric } : input.defaultInputSelection };
   const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
   const directionOf = (cat: string) => (sw.RSI_CATEGORIES as Record<string, { direction: string }>)[cat]?.direction ?? null;
   const rows = await boundedMap(spec.list as any[], async (meta) => {
-    const r = await eng.runRsiRegimeItem(meta, settings, null, { dates, combinedBasket: null, sweep: async (p) => sw.runRsiRegimeSweep(p) });
+    // `combinedBasket`: the page's Basket › combined (the names as one index); a pair comes as its row (pairA, pairB).
+    const r = await eng.runRsiRegimeItem(meta, settings, null, { dates, combinedBasket: spec.combinedBasket ?? null, sweep: async (p) => sw.runRsiRegimeSweep(p) });
     const slot = r?.slot;
-    if (!slot) return { ticker: meta.ticker, none: true };
+    // Too little history or no prices: said, not dropped. On a metric, the name may not carry it.
+    if (!slot) return { ticker: meta.ticker, none: true, ...(metric ? { why: `no "${metric}" on this name, or under a year of it` } : {}) };
     const configs = ranked(slot.configs as any[]);
     return {
       ticker: slot.ticker, swept: configs.length, bestCategory: slot.bestCategory, bestScore: slot.bestScore,
@@ -874,6 +878,16 @@ const recordOf = (r: import("@/lib/backtestResult").BacktestResult) => ({
 
 /** An Evaluate run on each name of the list, as a page's single-name mode reads one: `one` is the page's moved
  *  handler on a name. No record: the name is said with the page's own note where it wrote one. */
+/** What an optimizer page's Evaluate handler is told it reads, in the page's own modes: a pair's row (pairA, pairB)
+ *  is its Pair mode on those legs, `combinedBasket` its Basket on "combined" (one row for the whole list), and any
+ *  other row one name. `modeKey` is the page's name for its mode. */
+const evaluateScope = (spec: any, ticker: string, meta: any, modeKey: string) => {
+  const basket: string[] | null = Array.isArray(spec.combinedBasket?.tickers) ? spec.combinedBasket.tickers : null;
+  return meta.pairA && meta.pairB ? { [modeKey]: "pair", pairTickerA: meta.pairA, pairTickerB: meta.pairB, selectedTicker: "", basketTickers: [], basketMode: "separate" }
+    : basket ? { [modeKey]: "basket", pairTickerA: "", pairTickerB: "", selectedTicker: "", basketTickers: basket, basketMode: "combined" }
+    : { [modeKey]: "single", pairTickerA: "", pairTickerB: "", selectedTicker: ticker, basketTickers: [], basketMode: "separate" };
+};
+
 const evaluateEach = async (spec: any, one: (ticker: string, dateRange: any, meta: any) => Promise<{ result: import("@/lib/backtestResult").BacktestResult; priceContext: { dates: string[] } } | { note: string } | null>) => {
   const fr = await import("@/lib/forwardReturns");
   const rows = await boundedMap(spec.list as any[], async (meta) => {
@@ -891,9 +905,11 @@ const evaluateEach = async (spec: any, one: (ticker: string, dateRange: any, met
 const rsiEvaluate: ResearchRun = async (spec) => {
   const [ev, input] = await Promise.all([import("@/lib/rsiRegimeEvaluate"), import("@/lib/optimizerInputSeries")]);
   const s = spec.settings;
-  return evaluateEach(spec, (ticker, dateRange) => ev.rsiEvaluateRun({
-    runMode: "single", pairTickerA: "", pairTickerB: "", selectedTicker: ticker, filteredByUniverse: [], basketTickers: [], basketMode: "separate", baskets: [],
-    inputSelection: input.defaultInputSelection, dateRange, frequency: s.frequency,
+  return evaluateEach(spec, (ticker, dateRange, meta) => ev.rsiEvaluateRun({
+    ...(evaluateScope(spec, ticker, meta, "runMode") as { runMode: string; pairTickerA: string; pairTickerB: string; selectedTicker: string; basketTickers: string[]; basketMode: string }),
+    filteredByUniverse: [], baskets: [],
+    // `inputMetric`: the page's Input Series on a workbook metric.
+    inputSelection: s.inputMetric ? { kind: "workbook", metric: s.inputMetric } : input.defaultInputSelection, dateRange, frequency: s.frequency,
     evalSignalMode: s.evalSignalMode, evalRsiPeriod: s.evalRsiPeriod, evalOsLevel: s.evalOsLevel, evalObLevel: s.evalObLevel, evalSide: s.evalSide, targetReturn: s.targetReturn, minHold: s.minHold,
   }));
 };
@@ -999,13 +1015,8 @@ const comboEvaluate: ResearchRun = async (spec) => {
 const maCrossEvaluate: ResearchRun = async (spec) => {
   const [ev, input] = await Promise.all([import("@/lib/maCrossEvaluate"), import("@/lib/optimizerInputSeries")]);
   const s = spec.settings;
-  // A pair comes as its row (pairA, pairB: the page's Pair mode on those legs); `combinedBasket` is the page's
-  // Basket › combined, whose one row stands for the whole list.
-  const basket: string[] | null = Array.isArray(spec.combinedBasket?.tickers) ? spec.combinedBasket.tickers : null;
   return evaluateEach(spec, (ticker, dateRange, meta) => ev.maCrossEvaluateRun({
-    ...(meta.pairA && meta.pairB ? { mode: "pair", pairTickerA: meta.pairA, pairTickerB: meta.pairB, selectedTicker: "", basketTickers: [], basketMode: "separate" }
-      : basket ? { mode: "basket", pairTickerA: "", pairTickerB: "", selectedTicker: "", basketTickers: basket, basketMode: "combined" }
-      : { mode: "single", pairTickerA: "", pairTickerB: "", selectedTicker: ticker, basketTickers: [], basketMode: "separate" }),
+    ...(evaluateScope(spec, ticker, meta, "mode") as { mode: string; pairTickerA: string; pairTickerB: string; selectedTicker: string; basketTickers: string[]; basketMode: string }),
     tickers: [], baskets: [],
     // `inputMetric`: the page's Input Series on a workbook metric.
     inputSelection: s.inputMetric ? { kind: "workbook", metric: s.inputMetric } : input.defaultInputSelection, dateRange, frequency: s.frequency, returnBasis: s.returnBasis, peerLevel: s.peerLevel,

@@ -31,6 +31,7 @@ import { MA_SLOPE_DEFAULTS, MA_SLOPE_DET_DEFAULTS, MA_SLOPE_HOLDOUT_PCTS, MA_SLO
 import { FORWARD_HORIZONS } from "@/lib/forwardReturns";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
+import { METRIC_DOC, METRIC_SHAPE, WITH_PROJECTED, metricAsked, metricOf, modeOf, optimizerSubjects } from "./researchInput";
 import { SUBJECT_IN, readSubject, subjectAsked, subjectMetas, subjectNote, subjectRefusal, subjectTakers, subjectsOffered, type Subject, type SubjectArgs, type SubjectsTaken } from "./researchSubject";
 import { ATL_KIND_SETTING, SCREENS, researchScreenTool, screenEveryRun } from "./researchScreen";
 import { EVALUATE, evaluateEveryRun, evaluateSettings, researchEvaluateTool, slopeConfigRow } from "./researchEvaluate";
@@ -175,18 +176,23 @@ export const OPTIMIZE: OptimizePage[] = [
     key: "rsi", kind: "research-rsi-regime",
     sweeps: "RSI periods 7, 14 and 21 against oversold levels 20 to 35 and overbought levels 65 to 80, 48 configurations. `signals: zone` reads the RSI entering each of five zones (oversold, neutral low, neutral, neutral high, overbought); `transition` reads it crossing the oversold or overbought level, into it and out of it. `now` is the RSI and where it stands today, on the name's best configuration. Returns are the price's own.",
     defaults: RSI_REGIME_DEFAULTS,
-    settings: z.object({ signals: z.enum(RSI_SIGNAL_MODES).default(RSI_REGIME_DEFAULTS.signalMode as "zone") }).strict(),
-    doc: { signals: "zone (the RSI entering each of five zones) or transition (crossing the oversold or overbought level, in and out)" },
+    settings: z.object({ signals: z.enum(RSI_SIGNAL_MODES).default(RSI_REGIME_DEFAULTS.signalMode as "zone"), ...METRIC_SHAPE }).strict(),
+    doc: { signals: "zone (the RSI entering each of five zones) or transition (crossing the oversold or overbought level, in and out)", ...METRIC_DOC },
     classified: true,
+    // The page's Frequency buttons for a list of names: its three, and the RSI on weeks or months carried onto the days.
+    frequencies: WITH_PROJECTED,
+    subjects: optimizerSubjects(),
+    allSkipped: (s) => (metricOf(s) ? `no name asked for could be read on "${metricOf(s)}": a name needs the metric and a year of it (list_metrics has the names)` : "no name asked for has a year of prices"),
     // pages/RSIRegimeOptimizer.tsx handleRunOptimizer: the page's state, here its defaults (lib/rsiRegimeDefaults) with what was asked.
-    spec: (c, s) => {
+    spec: (c, s, subject = { kind: "names" }) => {
       const D = RSI_REGIME_DEFAULTS;
       return { settings: {
-        runMode: "basket", pairTickerA: "", pairTickerB: "", frequency: c.frequency, resampleMode: rsiRegimeResample(c.frequency),
+        runMode: modeOf(subject.kind), pairTickerA: "", pairTickerB: "", frequency: c.frequency, resampleMode: rsiRegimeResample(c.frequency),
         returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: c.target_return_pct! / 100, runSignalMode: s.signals,
-      } };
+      }, ...metricAsked(s), ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}) };
     },
-    asked: (s) => ({ signals: s.signals }),
+    asked: (s) => ({ signals: s.signals, ...metricAsked(s) }),
+    notOffered: "hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs, another price series (the open, a high) as the input, a return band in place of a target and a custom date range: the page itself has those",
     row: (r, side) => ({
       now: { configuration: r.now?.config ?? null, rsi: four(r.now?.rsi), reading: r.now?.signal ?? null },
       // A side with no signal in the window says nothing: left out, the rest in the page's order.

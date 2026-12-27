@@ -246,7 +246,8 @@
   ] },
   { "group": "Research", "page": "RSI Regime", "at": ["/rsi-regime"], "does": [
     {"research": "rsi"},
-    {"nightly": "rsi-regime-signal"}
+    {"nightly": "rsi-regime-signal"},
+    {"what": "A metric as the input series, the bars projected onto daily ones (W/D, M/D), pairs and the names as one basket, on Optimize, Screen, the saved screen and Evaluate", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen", "research_evaluate"]}
   ] },
   { "group": "Research", "page": "Oscillators", "at": ["/oscillators"], "does": [
     {"research": "oscillators"},

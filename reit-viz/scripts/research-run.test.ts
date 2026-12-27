@@ -5487,3 +5487,208 @@ test("MA Cross on pairs and on the names as one basket: the ratio's and the inde
   }
   assert.ok(counted >= 150, `${counted} crossings of a ratio or an index counted again`);
 });
+
+test("RSI Regime on a metric, on projected bars, on pairs and on the names as one basket: the RSI of that series, each signal counted again", async () => {
+  const e = EVALUATE.find((x) => x.key === "rsi")!, sc = SCREENS.find((x) => x.key === "rsi")!, op = OPT.find((x) => x.key === "rsi")!;
+  const tenY = createDateRangeFromPreset("10y").start as string, from = axis.findIndex((d) => d >= tenY), dates = axis.slice(from);
+  const priceOf = (t: string) => series[t].slice(from), metricOf = (t: string) => series[t].map((v, k) => 14 + Math.sin(k / 55) * 4 + (v % 7) / 5).slice(from);
+  const ratioOf = (a: string, b: string) => priceOf(a).map((v, i) => v / priceOf(b)[i]), indexOf = (tickers: string[]) => basketIndex(tickers).slice(from);
+  const pairsOf = (...labels: string[]): Subject => ({ kind: "pairs", pairs: labels.map((label) => ({ a: label.split("/")[0], b: label.split("/")[1], label })) });
+  const basketOf = (...tickers: string[]): Subject => ({ kind: "basket", def: { name: tickers.join("+"), tickers } });
+  const BASKET = ["AAA", "BBB", "T1"], basketRow = "BASKET:AAA+BBB+T1";
+  // The RSI by its definition (Wilder): the first average is the plain mean of the first `period` changes.
+  const rsiOf = (xs: number[], n: number): (number | null)[] => {
+    const out: (number | null)[] = xs.map(() => null);
+    if (xs.length <= n) return out;
+    let up = 0, down = 0;
+    for (let i = 1; i <= n; i++) { const ch = xs[i] - xs[i - 1]; up += Math.max(ch, 0) / n; down += Math.max(-ch, 0) / n; }
+    out[n] = down === 0 ? 100 : 100 - 100 / (1 + up / down);
+    for (let i = n + 1; i < xs.length; i++) { const ch = xs[i] - xs[i - 1]; up = (up * (n - 1) + Math.max(ch, 0)) / n; down = (down * (n - 1) + Math.max(-ch, 0)) / n; out[i] = down === 0 ? 100 : 100 - 100 / (1 + up / down); }
+    return out;
+  };
+  // The bars a signal fires on, from `start` on: a crossing of a level, or the RSI entering a zone.
+  const zoneOf = (v: number, os: number, ob: number) => (v <= os ? "oversold" : v >= ob ? "overbought" : v < (os + ob) / 2 - 5 ? "neutral_low" : v > (os + ob) / 2 + 5 ? "neutral_high" : "neutral");
+  const firedOn = (rsi: (number | null)[], signal: string, os: number, ob: number, start: number) => {
+    const out: number[] = [];
+    if (RSI_TRANS.includes(signal)) {
+      for (let d = start + 1; d < rsi.length; d++) {
+        const cur = rsi[d], prev = rsi[d - 1];
+        if (cur == null || prev == null) continue;
+        if ((signal === "enter_oversold" && cur <= os && prev > os) || (signal === "exit_oversold" && cur > os && prev <= os) || (signal === "enter_overbought" && cur >= ob && prev < ob) || (signal === "exit_overbought" && cur < ob && prev >= ob)) out.push(d);
+      }
+      return out;
+    }
+    let prev: string | null = null;
+    for (let d = start; d < rsi.length; d++) {
+      if (rsi[d] == null) continue;
+      const now = zoneOf(rsi[d]!, os, ob);
+      if (prev !== null && now !== prev && now === signal) out.push(d);
+      prev = now;
+    }
+    return out;
+  };
+  // Projected bars: the RSI on finished weeks' closes, carried onto the days from each week's last bar on. A week
+  // counts once no weekday is left in it.
+  const weekOf = (d: string) => Math.floor((Date.parse(`${d}T00:00:00Z`) / 864e5 + 3) / 7);
+  const weekEnds = (ds: string[]) => {
+    const ends: number[] = [];
+    for (let i = 0; i < ds.length; i++) if (i === ds.length - 1 || weekOf(ds[i + 1]) !== weekOf(ds[i])) ends.push(i);
+    const last = ds.at(-1)!, today = new Date().toISOString().slice(0, 10);
+    if (weekOf(today) === weekOf(last) && new Date(`${last}T00:00:00Z`).getUTCDay() !== 5) ends.pop();
+    return ends;
+  };
+  const projectedRsi = (xs: number[], n: number) => {
+    const ends = weekEnds(dates), wk = rsiOf(ends.map((i) => xs[i]), n), out: (number | null)[] = xs.map(() => null);
+    let k = -1;
+    for (let a = 0; a < xs.length; a++) { while (k + 1 < ends.length && ends[k + 1] <= a) k++; if (k >= 0) out[a] = wk[k]; }
+    return out;
+  };
+
+  // ── Evaluate. The signal's bars on the series asked for, and what the price (or the ratio, or the index) did after.
+  const evalRun = async (subject: Subject, ask: Record<string, any>, settings: Record<string, unknown>) => {
+    const c = { frequency: e.defaults.frequency, period: e.defaults.datePreset, side: e.defaults.side, targetPct: e.defaults.targetPct, minHold: e.defaults.minHold, ...ask };
+    const s = sc.settings.parse(settings);
+    const list = subjectMetas(subject) ?? ["AAA", "BBB", "T1"].map((ticker) => ({ ticker, name: ticker }));
+    const data = await RESEARCH[e.kind]({ list, datePreset: c.period, settings: e.settings(c, s), ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}) }) as { rows: any[] };
+    return { c, s, rows: data.rows, row: (t: string) => data.rows.find((r) => r.ticker === t) };
+  };
+  const names: Subject = { kind: "names" };
+  let counted = 0;
+  for (const [ask, settings] of [[{}, { signal: "exit_oversold" }], [{ side: "short", targetPct: 3 }, { signal: "enter_overbought", rsi_period: 7, overbought: 75 }], [{ minHold: 10 }, { signal: "neutral", rsi_period: 9 }]] as [Record<string, any>, Record<string, any>][]) {
+    const start = (n: number) => rsiWarmupOf(n, "daily", "daily");
+    // A metric: the RSI of the metric, and the price's return after each signal.
+    const m = await evalRun(names, ask, { ...settings, metric: "P/FFO LTM" });
+    for (const t of ["AAA", "BBB", "T1"]) {
+      const fired = firedOn(rsiOf(metricOf(t), m.s.rsi_period), m.s.signal, m.s.oversold, m.s.overbought, start(m.s.rsi_period));
+      holdRecord(m.row(t), recountRecord(priceOf(t), dates, fired, m.c.side, m.c.targetPct, m.c.minHold), `rsi on a metric ${JSON.stringify([ask, settings])} ${t}`);
+      counted += m.row(t).signals;
+    }
+    // Not the price's own signals.
+    assert.notDeepEqual((await evalRun(names, ask, settings)).row("AAA").record.map((x: any) => x.date), m.row("AAA").record.map((x: any) => x.date));
+    // Pairs: the RSI of the ratio, and the ratio's own return.
+    const p = await evalRun(pairsOf("AAA/BBB", "T1/SOLO", "AAA/NEW"), ask, settings);
+    for (const label of ["AAA/BBB", "T1/SOLO"]) {
+      const [a, b] = label.split("/"), x = ratioOf(a, b), fired = firedOn(rsiOf(x, p.s.rsi_period), p.s.signal, p.s.oversold, p.s.overbought, start(p.s.rsi_period));
+      assert.equal(p.row(label).bars, x.length);
+      holdRecord(p.row(label), recountRecord(x, dates, fired, p.c.side, p.c.targetPct, p.c.minHold), `rsi on a pair ${JSON.stringify([ask, settings])} ${label}`);
+      counted += p.row(label).signals;
+    }
+    assert.equal(p.row("AAA/NEW").none, true, "a leg with under a year of days");
+    // A basket: the RSI of the index, and the index's own return.
+    const b = await evalRun(basketOf(...BASKET), ask, settings), idx = indexOf(BASKET);
+    assert.deepEqual(b.rows.map((y) => y.ticker), [basketRow]);
+    holdRecord(b.row(basketRow), recountRecord(idx, dates, firedOn(rsiOf(idx, b.s.rsi_period), b.s.signal, b.s.oversold, b.s.overbought, start(b.s.rsi_period)), b.c.side, b.c.targetPct, b.c.minHold), `rsi on a basket ${JSON.stringify([ask, settings])}`);
+    counted += b.row(basketRow).signals;
+    // Projected bars: the weekly RSI carried onto the days, the signals and the returns on the days.
+    const w = await evalRun(names, { ...ask, frequency: "weekly_on_daily" }, settings);
+    for (const t of ["AAA", "BBB", "T1"]) {
+      const px = priceOf(t), fired = firedOn(projectedRsi(px, w.s.rsi_period), w.s.signal, w.s.oversold, w.s.overbought, rsiWarmupOf(w.s.rsi_period, "weekly_on_daily", "daily"));
+      assert.equal(w.row(t).bars, px.length, "daily bars");
+      holdRecord(w.row(t), recountRecord(px, dates, fired, w.c.side, w.c.targetPct, w.c.minHold), `rsi W/D ${JSON.stringify([ask, settings])} ${t}`);
+      counted += w.row(t).signals;
+    }
+    // And a basket on projected bars: the index's weeks.
+    const bw = await evalRun(basketOf(...BASKET), { ...ask, frequency: "weekly_on_daily" }, settings);
+    holdRecord(bw.row(basketRow), recountRecord(idx, dates, firedOn(projectedRsi(idx, bw.s.rsi_period), bw.s.signal, bw.s.oversold, bw.s.overbought, rsiWarmupOf(bw.s.rsi_period, "weekly_on_daily", "daily")), bw.c.side, bw.c.targetPct, bw.c.minHold), `rsi W/D on a basket ${JSON.stringify([ask, settings])}`);
+  }
+  assert.ok(counted >= 200, `${counted} signals counted again`);
+  assert.deepEqual([rsiWarmupOf(14, "weekly_on_daily", "daily"), rsiWarmupOf(14, "monthly_on_daily", "daily"), rsiWarmupOf(14, "daily", "daily")], [14 * 5 + 126, 14 * 21 + 126, 14 + 126]);
+  // A name that doesn't carry the metric has no record; the price by any of its names is the price.
+  assert.equal((await evalRun(names, {}, { signal: "exit_oversold", metric: "No Such Metric" })).row("AAA").none, true);
+  const datesOf = async (metric?: string) => (await evalRun(names, {}, { signal: "exit_oversold", ...(metric ? { metric } : {}) })).row("AAA").record.map((x: any) => x.date);
+  assert.deepEqual([await datesOf("close"), await datesOf("price")], [await datesOf(), await datesOf()]);
+
+  // ── Screen. The names whose signal last fired within the window, on the series asked for.
+  const hitsOf = async (subject: Subject, ask: Partial<ScreenAsk>, settings: Record<string, unknown>, list?: { ticker: string; name: string }[]) => {
+    const c: ScreenAsk = { frequency: sc.defaults.frequency, period: sc.defaults.datePreset, firingFilter: "recent", firingBars: sc.defaults.firingBars, ...ask };
+    const spec = JSON.parse(JSON.stringify(sc.spec(c, sc.settings.parse(settings), subjectMetas(subject) ?? list!, subject)));
+    return { spec, hits: await ADAPTERS[sc.kind](spec) };
+  };
+  const agoOf = (rsi: (number | null)[], settings: Record<string, any>, start: number) => { const f = firedOn(rsi, settings.signal, settings.oversold ?? 30, settings.overbought ?? 70, start); return f.length ? rsi.length - 1 - f.at(-1)! : null; };
+  const five = ["AAA", "BBB", "T1", "SOLO", "NOVOL"].map((ticker) => ({ ticker, name: ticker }));
+  let screened = 0;
+  for (const [settings, within] of [[{ signal: "exit_oversold" }, 60], [{ signal: "neutral" }, 10], [{ signal: "enter_overbought", overbought: 65 }, 120]] as [Record<string, any>, number][]) {
+    const n = settings.rsi_period ?? 14;
+    // A metric.
+    const onMetric = await hitsOf(names, { firingBars: within }, { ...settings, metric: "P/FFO LTM" }, five);
+    const wantM = five.map((x) => x.ticker).filter((t) => { const ago = agoOf(rsiOf(metricOf(t), n), settings, rsiWarmupOf(n, "daily", "daily")); return ago != null && ago <= within; });
+    assert.deepEqual(onMetric.hits.map((h) => h.subject).sort(), wantM.sort(), `rsi screen on a metric ${JSON.stringify(settings)}`);
+    assert.deepEqual([onMetric.spec.metric, onMetric.spec.settings.inputSelection], ["P/FFO LTM", { kind: "workbook", metric: "P/FFO LTM" }]);
+    assert.ok(onMetric.hits.every((h) => h.key.startsWith("P/FFO LTM|") && h.label.endsWith(" on P/FFO LTM")), onMetric.hits[0]?.label);
+    // Pairs.
+    const labels = ["AAA/BBB", "BBB/AAA", "T1/SOLO", "SOLO/AAA", "AAA/NEW"];
+    const onPairs = await hitsOf(pairsOf(...labels), { firingBars: within }, settings);
+    const wantP = labels.filter((l) => l !== "AAA/NEW").filter((l) => { const [a, b] = l.split("/"), ago = agoOf(rsiOf(ratioOf(a, b), n), settings, rsiWarmupOf(n, "daily", "daily")); return ago != null && ago <= within; });
+    assert.deepEqual(onPairs.hits.map((h) => h.subject).sort(), wantP.sort(), `rsi screen on pairs ${JSON.stringify(settings)}`);
+    assert.deepEqual([onPairs.spec.settings.runMode, onPairs.spec.combinedBasket, onPairs.spec.tickers[0]], ["pairCombo", null, { ticker: "AAA/BBB", name: "AAA/BBB", pairA: "AAA", pairB: "BBB" }]);
+    // A basket.
+    const onBasket = await hitsOf(basketOf(...BASKET), { firingBars: within }, settings), agoB = agoOf(rsiOf(indexOf(BASKET), n), settings, rsiWarmupOf(n, "daily", "daily"));
+    assert.deepEqual(onBasket.hits.map((h) => h.subject), agoB != null && agoB <= within ? [basketRow] : [], `rsi screen on a basket ${JSON.stringify(settings)}`);
+    assert.deepEqual([onBasket.spec.settings.runMode, onBasket.spec.combinedBasket, onBasket.spec.tickers], ["basket", { name: "AAA+BBB+T1", tickers: BASKET }, [{ ticker: basketRow, name: basketRow }]]);
+    // Projected bars.
+    const onWeeks = await hitsOf(names, { firingBars: within, frequency: "weekly_on_daily" }, settings, five);
+    const wantW = five.map((x) => x.ticker).filter((t) => { const ago = agoOf(projectedRsi(priceOf(t), n), settings, rsiWarmupOf(n, "weekly_on_daily", "daily")); return ago != null && ago <= within; });
+    assert.deepEqual(onWeeks.hits.map((h) => h.subject).sort(), wantW.sort(), `rsi screen W/D ${JSON.stringify(settings)}`);
+    assert.deepEqual([onWeeks.spec.settings.frequency, onWeeks.spec.settings.resampleMode], ["weekly_on_daily", "daily"]);
+    screened += onMetric.hits.length + onPairs.hits.length + onBasket.hits.length + onWeeks.hits.length;
+  }
+  assert.ok(screened >= 8, `${screened} firing series held to the recount`);
+  const plain = (await hitsOf(names, {}, { signal: "exit_oversold" }, five)).spec;
+  assert.deepEqual(["metric" in plain, plain.settings.inputSelection, plain.settings.runMode, plain.combinedBasket], [false, { kind: "close", series: "close" }, "basket", null]);
+
+  // ── Optimize. A configuration's crossings on the series asked for, counted again from its warm-up on.
+  const run2 = RESEARCH[op.kind] as (spec: any) => Promise<any>;
+  const optRun = async (subject: Subject, frequency: string, settings: Record<string, unknown>, list?: { ticker: string; name: string }[]) => {
+    const spec = JSON.parse(JSON.stringify(op.spec({ frequency, period: "10y", target_return_pct: 5 }, op.settings.parse(settings) as never, subject)));
+    return { spec, rows: (await run2({ ...spec, list: subjectMetas(subject) ?? list, datePreset: "10y", top: 48 })).rows as any[] };
+  };
+  const holdSweep = (row: any, rsiFor: (n: number) => (number | null)[], startOf: (n: number) => number, what: string) => {
+    assert.equal(row.swept, 48, what);
+    let sides = 0;
+    for (const c of row.configs.filter((_: any, k: number) => k % 5 === 0)) {
+      const [, n, os, ob] = /^RSI\((\d+)\) (\d+)\/(\d+)$/.exec(c.label)!.map(Number), rsi = rsiFor(n);
+      for (const s of c.sides) { assert.equal(s.signals, firedOn(rsi, s.side, os, ob, startOf(n)).length, `${what} ${c.label} ${s.side}`); sides++; }
+    }
+    assert.ok(sides >= 30, `${what}: ${sides} sides counted again`);
+  };
+  const daily = (n: number) => rsiWarmupOf(n, "daily", "daily"), carried = (n: number) => rsiWarmupOf(n, "weekly_on_daily", "daily");
+  for (const signals of ["transition", "zone"]) {
+    const onNames = await optRun(names, "daily", { signals }, [{ ticker: "AAA", name: "AAA" }]);
+    holdSweep(onNames.rows[0], (n) => rsiOf(priceOf("AAA"), n), daily, `rsi ${signals} on a name`);
+    const onMetric = await optRun(names, "daily", { signals, metric: "P/FFO LTM" }, [{ ticker: "AAA", name: "AAA" }]);
+    assert.deepEqual([onMetric.spec.metric, onMetric.spec.settings.runMode], ["P/FFO LTM", "basket"]);
+    holdSweep(onMetric.rows[0], (n) => rsiOf(metricOf("AAA"), n), daily, `rsi ${signals} on a metric`);
+    const onPairs = await optRun(pairsOf("AAA/BBB", "T1/SOLO", "AAA/NEW"), "daily", { signals });
+    assert.deepEqual([onPairs.spec.settings.runMode, "combinedBasket" in onPairs.spec, onPairs.rows.map((r) => [r.ticker, !!r.none])], ["pairCombo", false, [["AAA/BBB", false], ["T1/SOLO", false], ["AAA/NEW", true]]]);
+    holdSweep(onPairs.rows[0], (n) => rsiOf(ratioOf("AAA", "BBB"), n), daily, `rsi ${signals} on a pair`);
+    holdSweep(onPairs.rows[1], (n) => rsiOf(ratioOf("T1", "SOLO"), n), daily, `rsi ${signals} on another pair`);
+    const onBasket = await optRun(basketOf(...BASKET), "daily", { signals });
+    assert.deepEqual([onBasket.spec.settings.runMode, onBasket.spec.combinedBasket, onBasket.rows.map((r) => r.ticker)], ["basket", { name: "AAA+BBB+T1", tickers: BASKET }, [basketRow]]);
+    holdSweep(onBasket.rows[0], (n) => rsiOf(indexOf(BASKET), n), daily, `rsi ${signals} on a basket`);
+    const onWeeks = await optRun(names, "weekly_on_daily", { signals }, [{ ticker: "AAA", name: "AAA" }]);
+    assert.deepEqual([onWeeks.spec.settings.frequency, onWeeks.spec.settings.resampleMode, onWeeks.rows[0].bars], ["weekly_on_daily", "daily", priceOf("AAA").length]);
+    holdSweep(onWeeks.rows[0], (n) => projectedRsi(priceOf("AAA"), n), carried, `rsi ${signals} W/D`);
+  }
+  // A side's average return a month on is the price's after a metric's signal, and the ratio's own on a pair.
+  const tr = await optRun(names, "daily", { signals: "transition", metric: "P/FFO LTM" }, [{ ticker: "AAA", name: "AAA" }]);
+  const mean = (xs: number[]) => xs.reduce((p, q) => p + q, 0) / xs.length;
+  let held = 0;
+  for (const c of tr.rows[0].configs.filter((_: any, k: number) => k % 7 === 0)) {
+    const [, n, os, ob] = /^RSI\((\d+)\) (\d+)\/(\d+)$/.exec(c.label)!.map(Number), px = priceOf("AAA");
+    for (const s of c.sides) {
+      const after = firedOn(rsiOf(metricOf("AAA"), n), s.side, os, ob, daily(n)).filter((i) => i + 21 < px.length).map((i) => px[i + 21] / px[i] - 1);
+      if (after.length) { near(s.summary.avgReturn["1M"], mean(after), `${c.label} ${s.side}: the price's return a month after the metric's signal`); held++; }
+    }
+  }
+  assert.ok(held >= 10, `${held} sides' returns held to the price`);
+  // A name without the metric says why; without one, too little history is just that.
+  const none = (await optRun(names, "daily", { metric: "No Such Metric" }, [{ ticker: "AAA", name: "AAA" }])).rows[0];
+  assert.deepEqual([none.none, none.why], [true, 'no "No Such Metric" on this name, or under a year of it']);
+  const young = (await optRun(names, "daily", {}, [{ ticker: "NEW", name: "NEW" }])).rows[0];
+  assert.deepEqual([young.none, "why" in young], [true, false]);
+  // The bars each entry offers are the page's Frequency buttons for a list of names, less the hourly ones.
+  const page = fs.readFileSync("client/src/pages/RSIRegimeOptimizer.tsx", "utf8");
+  assert.ok(page.includes(': runMode === "basket" ? ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"]'));
+  assert.ok(page.includes('runMode === "pair" || runMode === "pairCombo" ? ["daily"]') && page.includes(': runMode === "pair" || runMode === "pairCombo" || (runMode === "basket" && basketMode === "combined") ? "Pairs and combined baskets run on price"'));
+  assert.deepEqual([op.frequencies, sc.frequencies], [["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"], ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"]]);
+});
