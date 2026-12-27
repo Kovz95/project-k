@@ -88,6 +88,7 @@ import { PeriodChartsButton } from "@/components/PeriodChartsButton";
 import { calendarBands, openPeriodInCharts, rangeForYears } from "@/lib/periodCharts";
 import { usePersistedState } from "@/lib/persistedState";
 import { ScanSettingsSection, WindowsSection, SectionHeader, Badge, SEASONAL_SETTINGS_DEFAULTS, compositeChartSymbol, type SeasonalSettings } from "./SeasonalSections";
+import { SEASONAL_POOL } from "@/lib/seasonalSettings";
 import { SeasonalRankSection, SEASONAL_RANK_DEFAULTS, type SeasonalRankCfg } from "./SeasonalRankSection";
 import { RegimesSection, REGIME_CFG_DEFAULTS, REGIME_ALERT_KEY, hydrateRegimeCfg, type RegimeCfg, type RegimeComposite } from "./RegimesSection";
 import { usePerfSparks, pathDetailFor, useSeasonalSparksLive, type Spark, type PerfPathView } from "@/lib/perfPathsData";
@@ -130,8 +131,6 @@ function majorityGate(gates: GateResult[]): GateResult | null {
   return gates.find((g) => g.verdict === best) ?? gates[0];
 }
 const SEASONAL_ALERT_KEY = "page:seasonal-upcoming";
-/** Windows the server keeps per side for the page's filters to pick from. */
-const SEASONAL_POOL = 30;
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 

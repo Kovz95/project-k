@@ -30,6 +30,11 @@ import { SAVED_CHART_DEFAULTS, SAVED_CHART_FREQUENCIES, SAVED_CHART_HA_SMOOTH, S
 import type { BuiltSavedChart } from "@/lib/savedChart";
 import { AFTER_H, AFTER_LABEL, DRIVERS, MIN_EPISODES, REGIME_PRESETS, driverOf, normalizeSpec as normalizeRegimeSpec, specLabel, stateNames, type DriverId, type RankValidateResult, type RegimeCourse, type RegimeSpec, type SensAxes, type SensCell } from "@shared/macroRegimes";
 import { courseCounts } from "@/lib/courseColumns";
+import { courseStats, seasonalYearStats, summarizeSeasonalPaths, type SeasonalPaths } from "@shared/seasonalScan";
+import type { CourseCell, CourseStat } from "@shared/seasonalCourse";
+import { dayLabel, fifthDays, pathCourseCounts, pathShapeName, pathShapeSentence, pathTypicalWorst, yearWorked } from "@/lib/seasonalPathWords";
+import { verdictFor as courseVerdict } from "@/lib/courseStudyWords";
+import { SEASONAL_POOL, SEASONAL_SETTINGS_DEFAULTS } from "@/lib/seasonalSettings";
 import { sensIsOne, sensLuck, sensThin, sensValue, validateVerdict } from "@/lib/regimeChecks";
 import { Timeframe } from "../stockAlerts/gen/price/v1/price";
 import { decisionLabel, drawnOnLabel, lasting, unitsLabel, workbookPriceNames, type WorkbookPricesAnswer } from "@/lib/workbookPricesView";
@@ -1284,18 +1289,86 @@ export function siteReadTools(k: Kit): void {
   }));
 
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
+  type CourseAsk = { years: number; min_days?: number; max_days?: number; lengths?: number; starts?: "month" | "semimonth" | "week" | "3day"; min_years?: number; distinct?: boolean };
+
+  /** Seasonal Patterns' path panel: one window's path in every finished year and this one (GET
+   *  /api/performance/seasonal-path), read by shared/seasonalScan's summaries and the panel's words (lib/seasonalPathWords). */
+  async function seasonalPath(asked: string[], w: { from: string; days: number; side: "bullish" | "bearish" }, ctx: Ctx) {
+    const side = w.side === "bullish" ? "bull" : "bear", bull = side === "bull", names: Record<string, unknown> = {}, missing: Record<string, string> = {};
+    for (const t of asked) {
+      const r = await api.get(`/api/performance/seasonal-path?${query({ ticker: t, start: w.from, days: w.days })}`, ctx.big ? JOB_CALL_MS : undefined);
+      if (!r.ok) { if (r.status === 404) { missing[t] = String(r.body?.error ?? "no closes"); continue; } need(r, `the path for ${t}`); }
+      const data = r.body as SeasonalPaths & { ticker: string };
+      const summary = summarizeSeasonalPaths(data, side), course = courseStats(data, side), cur = data.current;
+      if (!summary) { names[t] = { finished_years: 0, note: "No finished years for this window." }; continue; }
+      const days = data.days, cc = course ? pathCourseCounts(course) : null;
+      const year = (y: SeasonalPaths["years"][number]) => { const st = seasonalYearStats(y, side); return { window_pct: round(y.final, 4), days_right_side_pct: Math.round(st.timeOnSide), worst_point_pct: round(st.worst, 3), best_point_pct: round(st.best, 3) }; };
+      names[t] = {
+        finished_years: data.years.length, prices_to: data.asOf ?? null,
+        ...(cur ? { this_year: { year: cur.year, day: cur.points.length - 1, of: days, so_far_pct: round(cur.final, 4) } } : {}),
+        shape: pathShapeName(summary.shape), shape_says: pathShapeSentence(summary),
+        where_the_average_move_happens: summary.fifths.map((f, i) => { const [from, to] = fifthDays(days, i); return { days: `${from}–${to}`, from: dayLabel(data.startMMDD, from), to: dayLabel(data.startMMDD, to), share_pct: Math.round(f) }; }),
+        time_on_right_side_pct: Math.round(summary.timeOnSide), half_the_move_by_day: summary.halfDay,
+        average_peak: { pct: round(summary.peakValue, 4), day: summary.peakDay }, average_at_end_pct: round(summary.mean[days], 4),
+        typical_worst_point_pct: round(pathTypicalWorst(summary, bull), 4), went_2pct_against: { years: summary.yearsAgainst2, of: summary.n },
+        ...(course && cc ? { today: {
+          going: course.against ? "against the pattern" : "on track", day: course.day, of: course.days, so_far_pct: round(course.soFar, 4),
+          years_like_it: cc.n, of_years: course.n, finished_the_patterns_way: cc.k, pct: cc.share == null ? null : Math.round(cc.share),
+          as_far_or_more: { years: course.nDeep, finished_the_patterns_way: course.deepFinished },
+          note: "this window was chosen because it worked most years, so these counts flatter it: course_study tests it out of sample",
+        } } : {}),
+        years: [...(cur ? [{ year: `${cur.year} (live)`, ...year(cur) }] : []), ...data.years.slice().reverse().map((y) => ({ year: y.year, went_the_patterns_way: yearWorked(y, bull), ...year(y) }))],
+      };
+    }
+    return { window: { from: w.from, days: w.days, side: w.side, from_label: dayLabel(w.from, 0), to_label: dayLabel(w.from, w.days) }, names, ...(Object.keys(missing).length ? { not_found: missing } : {}) };
+  }
+
+  /** Seasonal Rank › Windows' "Does it stay the course?" (POST /api/performance/seasonal-course-study, the panel's body:
+   *  this tool's scan settings, the names and the test years), with the panel's verdict at halfway (lib/courseStudyWords). */
+  async function courseStudy(asked: string[], c: CourseAsk, ctx: Ctx) {
+    const D = SEASONAL_SETTINGS_DEFAULTS, lo = c.min_days ?? D.minDays, hi = c.max_days ?? D.maxDays;
+    // The panel's body: the page's scan settings ({ ...scanOpts }, its pool of windows a side), the names and the test years.
+    const scan = { minYears: c.min_years ?? D.minYears, minDays: Math.min(lo, hi), maxDays: Math.max(lo, hi), steps: c.lengths ?? D.steps, grid: c.starts ?? D.grid, top: SEASONAL_POOL, distinct: c.distinct ?? D.distinct };
+    const r = need(await api.post("/api/performance/seasonal-course-study", { ...scan, tickers: asked, testYears: c.years }, ctx.big ? JOB_CALL_MS : undefined), "the course study") as { cells: CourseCell[]; names: number; windows: number; testYears: number[] };
+    const st = (x: CourseStat, pl: CourseStat, rest = false) => ({ windows: x.n, finished_the_patterns_way_pct: x.finished == null ? null : Math.round(x.finished), random_windows_pct: pl.finished == null ? null : Math.round(pl.finished),
+      ...(rest ? { rest_of_window_avg_pct: round(x.rest, 4), its_t: round(x.restT, 3), random_rest_avg_pct: round(pl.rest, 4) } : {}) });
+    return {
+      scan: { min_days: scan.minDays, max_days: scan.maxDays, lengths: scan.steps, starts: scan.grid, min_years: scan.minYears, distinct: scan.distinct },
+      names_read: r.names, of: asked.length, picked_windows: r.windows, test_years: r.testYears.length ? `${r.testYears[0]}–${r.testYears[r.testYears.length - 1]}` : null,
+      verdict: Object.fromEntries((["bull", "bear"] as const).map((side) => [side === "bull" ? "bullish_against_halfway" : "bearish_against_halfway", courseVerdict(r.cells.find((c) => c.side === side && c.at === 0.5))?.text ?? "too few cases to say"])),
+      rows: r.cells.map((c) => ({
+        window: `${c.side === "bull" ? "Bullish" : "Bearish"} · ${Math.round(c.at * 100)}% in`,
+        against_so_far: st(c.against, c.placeboAgainst, true), on_track_so_far: st(c.onTrack, c.placeboOnTrack),
+        all: { finished_the_patterns_way_pct: c.all.finished == null ? null : Math.round(c.all.finished), random_windows_pct: c.placeboAll.finished == null ? null : Math.round(c.placeboAll.finished) },
+      })),
+      note: "Each test year picks its windows from the years before it (the scan settings given), then checks them at 25, 50 and 75% of the way through. Random windows: the same length and side, a random start.",
+    };
+  }
+
   tool("seasonality", {
     title: "Calendar patterns",
     description: [
       "A workbook name's calendar habits in its own price history: for each month the average and median return, the share of years it rose, and its average against its sub-industry peers that month; and its strongest recurring windows of the year, bullish and bearish (from, to, average and median return, the share of years it went that way, the years counted, t-statistic). The site's Seasonality pages.",
       "Up to 10 names a call. `windows` is how many of each kind (0 = months only); `min_days` and `max_days` bound a window's length. A window found by searching the calendar describes the past: most don't repeat.",
+      "`window` (`from` MM-DD, `days`, `side`): that window's path, as the path panel draws it: its shape, where the average move happens, time on the right side, the typical worst point, how this year stands today and how years like it finished, and each year. `course_study`: the out-of-sample check of the windows the page's scan picks, whether a window that starts badly still finishes the pattern's way more often than a random one.",
     ].join(" "),
     inputSchema: {
       tickers: z.array(z.string()).min(1).max(100), windows: z.number().int().min(0).max(10).default(3),
       min_days: z.number().int().min(3).max(365).default(5), max_days: z.number().int().min(3).max(365).default(30), min_years: z.number().int().min(3).max(40).default(5),
+      window: z.object({
+        from: z.string().regex(/^\d{2}-\d{2}$/).describe("the window's first day, MM-DD"), days: z.number().int().min(1).max(366), side: z.enum(["bullish", "bearish"]).default("bullish"),
+      }).optional().describe("one window's path, as Seasonal Patterns' path panel draws it"),
+      course_study: z.object({
+        years: z.number().int().refine((y) => [5, 8, 10, 12].includes(y), "years is 5, 8, 10 or 12 (the panel's choices)").default(8),
+        min_days: z.number().int().min(3).max(365).optional(), max_days: z.number().int().min(3).max(365).optional(), lengths: z.number().int().min(1).max(12).optional(),
+        starts: z.enum(["month", "semimonth", "week", "3day"]).optional(), min_years: z.number().int().min(3).max(40).optional(), distinct: z.boolean().optional(),
+      }).optional().describe("Seasonal Rank's \"Does it stay the course?\" on the workbook names given: `years` tested, and the page's scan settings (each the page's own when not given: 30 to 180 days, 3 lengths, starts on the 1st and 15th, 5 years, distinct windows)"),
     },
     annotations: { ...READ_ONLY, title: "Calendar patterns" },
-  }, (async (a: { tickers: string[]; windows: number; min_days: number; max_days: number; min_years: number }, ctx: Ctx) => {
+  }, (async (a: { tickers: string[]; windows: number; min_days: number; max_days: number; min_years: number; window?: { from: string; days: number; side: "bullish" | "bearish" }; course_study?: CourseAsk }, ctx: Ctx) => {
+    if (a.window && a.course_study) throw new Error("give `window` or `course_study`, one of the two");
+    if (a.window) return seasonalPath(tickersOf(a.tickers, 10, ctx), a.window, ctx);
+    if (a.course_study) return courseStudy(tickersOf(a.tickers, 100, ctx), a.course_study, ctx);
     const asked = tickersOf(a.tickers, 10, ctx), wait = ctx.big ? JOB_CALL_MS : undefined;
     const monthly: Record<string, any>[] = need(await api.get("/api/performance/monthly-seasonality", wait), "monthly seasonality");
     const scan: Record<string, any>[] = a.windows

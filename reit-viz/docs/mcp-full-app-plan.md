@@ -504,6 +504,18 @@ In-App Channels' rules on `alert_inbox`, the queue on `alert_monitoring`, the Pr
    the page's Course column. The panels' rules moved as they stood into `lib/regimeChecks.ts`, and the course's
    counts out of `components/CourseBadge.tsx` into `lib/courseColumns.ts` (which the badge already re-exports); run
    against the old code on 200,000 random checks each: the same.
+10. **A seasonal window's path and "Does it stay the course?"** (2026-12-26): `seasonality` takes `window` (`from`
+    MM-DD, `days`, `side`), the path panel for each name: its shape and the sentence on it, where the average move
+    happens (each fifth's days and dates), time on the right side, half the move by, the average peak and end, the
+    typical worst point, the years 2% against, how this year stands today and how years like it finished (with the
+    panel's note that a window picked for working flatters those counts), and each year newest first. It also takes
+    `course_study`, Seasonal Rank's out-of-sample check on the workbook names given, posted as the panel posts it
+    (the page's scan settings as it opens, 30 to 180 days and distinct windows, each one settable, its pool of 30
+    windows a side and the test years), with the panel's verdict at halfway and its six rows. The panel's words moved
+    as they stood into `lib/seasonalPathWords.ts` and `lib/courseStudyWords.ts` (which the course panel re-exports),
+    and the page's scan defaults and pool into `lib/seasonalSettings.ts`; run against the old code on 200,000 random
+    cells, every summary of 4,000 random paths and every day label: the same. A group's table on its own calendar
+    is still open.
 
 ## 5. Rules that stay
 
@@ -556,9 +568,9 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 240: 153 covered, 22 partly, 51 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 241: 154 covered, 22 partly, 51 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 34 covered, 0 partly, 6 to build, 9 off, 0 need none |
-| Server routes | 272: 175 covered, 0 partly, 36 to build, 41 off, 20 need none |
+| Server routes | 272: 176 covered, 0 partly, 35 to build, 41 off, 20 need none |
 | Alert section actions | 133: 70 covered, 0 partly, 14 to build, 47 off, 2 need none |
 
 Steps: **A1** a chart, a view, a wall or a workspace saved to open; **A2** presets that hold a page's own state
@@ -706,7 +718,8 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |---|---|---|
 | **Event Lab › Performance** `/event-lab` `/performance` | Returns over any periods | ✅ `performance` |
 |  | Calendar patterns | ✅ `seasonality` |
-|  | A group's table on its own calendar; a seasonal window's path and its out-of-sample check | ☐ C |
+|  | A group's table on its own calendar | ☐ C |
+|  | A seasonal window's path, and the out-of-sample check ("Does it stay the course?") | ✅ `seasonality` |
 |  | How names did in each state of rates, the curve, inflation or credit | ✅ `macro_regimes` |
 |  | Two regimes crossed, the walk-forward check, the sensitivity grid | ✅ `macro_regimes` |
 |  | Its nightly screen (`macro-regime-flip`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
@@ -946,9 +959,8 @@ Routes:
   `POST /api/macro/refresh`, `DELETE /api/ranking-templates/:id`, `POST /api/ranking-templates/:id/delete`, `POST
   /api/rs-ratings/run`, `POST /api/setups-log/:id/delete`, `POST /api/setups-log/:id/update`, `POST
   /api/ticker-labels/columns/:id`, `POST /api/ticker-labels/columns/:id/delete`, `POST /api/yc/refresh`
-- **C** (7): `POST /api/basket/ohlc`, `GET /api/fundamentals/:ticker/revisions`, `POST /api/performance/group`,
-  `POST /api/performance/seasonal-course-study`, `GET /api/performance/seasonal-path`, `GET /api/yc/dashboard`,
-  `GET /api/yc/spread-ta`
+- **C** (5): `POST /api/basket/ohlc`, `GET /api/fundamentals/:ticker/revisions`, `POST /api/performance/group`,
+  `GET /api/yc/dashboard`, `GET /api/yc/spread-ta`
 
 Actions:
 
