@@ -932,7 +932,7 @@ With `viz:write`:
       an Evaluate can count a few early signals an Optimize of the same configuration doesn't. The page's, as it is.
     - Checked on the real adapter and run: each name's line (side, fresh or standing) on three sets of three
       averages, four stacks, three combos, four average lengths in each family and three indicators, and every
-      Evaluate signal on 29 configurations, counted again from the closes on simple averages.
+      Evaluate signal on 23 configurations, counted again from the closes on simple averages.
   - **`basis: relative`** works since 2026-12-25. Until then the page's "Relative to peers" changed nothing in
     Optimize: the run loaded the peers' median and `computeForwardProfile` (`lib/forwardReturns`) never read it
     (found on production: the same numbers either way). Now the return to a horizon's end is less the peers'
