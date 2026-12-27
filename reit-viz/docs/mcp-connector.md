@@ -934,6 +934,21 @@ With `viz:write`:
     - Checked on the real adapter and run: each name's line (side, fresh or standing) on three sets of three
       averages, four stacks, three combos, four average lengths in each family and three indicators, and every
       Evaluate signal on 23 configurations, counted again from the closes on simple averages.
+  - **A metric as the input, and projected bars** (2026-12-27, B5): on all four of MA Cross's tools.
+    - `metric` (a shared setting, the page's Input Series): `close` is the price; a workbook metric by its exact
+      name puts the signals on the metric and leaves what followed on the price. The run takes it as the nightly
+      kind does (`spec.metric`, and `inputSelection` on the workbook metric in the state); Evaluate's run reads
+      `inputMetric`. A price by any of its names (`isPriceMetric`) is no metric. A Screen refuses a metric no
+      workbook name carries; an Optimize row a name can't be read on says why; a saved screen reopens the page on
+      that Input Series.
+    - `frequency: weekly_on_daily` or `monthly_on_daily`: the averages on finished weeks' (months') closes, carried
+      onto the days from each period's last bar on, the signals and the forward returns on the days. A page's
+      entry lists them in `frequencies` once its runs take them (`MA_FREQUENCIES`, the page's five Frequency
+      buttons); asked of another page the refusal names the pages that take them.
+    - Checked on the real runs: every Evaluate signal of a metric crossing its own average with the price's
+      return after it, an Optimize side's average return a month on held to the price, a Screen's side on the
+      metric, and on W/D the weekly averages built here from each week's last close (a week counts once no weekday
+      is left in it) for Evaluate, Optimize's counts and the Screen's side.
   - **`basis: relative`** works since 2026-12-25. Until then the page's "Relative to peers" changed nothing in
     Optimize: the run loaded the peers' median and `computeForwardProfile` (`lib/forwardReturns`) never read it
     (found on production: the same numbers either way). Now the return to a horizon's end is less the peers'

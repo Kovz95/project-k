@@ -5385,18 +5385,34 @@ test("research_optimize, MA Cross's other signals: three averages, a stack, a co
       [{ frama_fc: 0 }, /frama_fc/], [{ frama_sc: 501 }, /frama_sc/], [{ t3_vf: 1.5 }, /t3_vf/], [{ alma_offset: -0.1 }, /alma_offset/], [{ alma_sigma: 0.2 }, /alma_sigma/], [{ basis: "relative", peers_by: "country" }, /peers_by/],
     ] as [Record<string, unknown>, RegExp][]) assert.match((await call(args)).error ?? "", why, JSON.stringify(args));
     assert.equal(site.tryPosts.length, before, "refused before anything runs");
+    // A metric as the input series goes with the run (the page's Input Series), and is said back; the price by any name is no metric.
+    const onMetric = (await call({ signal: "price_cross", ma_types: "SMA", metric: "Dividend Yield" })).data;
+    assert.deepEqual([(site.tryPosts.at(-1) as { spec: Record<string, unknown> }).spec.metric, onMetric.asked.metric, sent().signalType], ["Dividend Yield", "Dividend Yield", "price_cross"]);
+    for (const metric of ["close", "Close", "price"]) { const got = (await call({ metric })).data; assert.deepEqual(["metric" in (site.tryPosts.at(-1) as { spec: Record<string, unknown> }).spec, "metric" in got.asked], [false, false], metric); }
+    // Projected bars: the averages on weeks or months, the signals on days. The page's own pair of fields for it.
+    for (const [frequency, timeframeMode] of [["weekly_on_daily", "daily"], ["monthly_on_daily", "daily"], ["weekly", "weekly"], ["monthly", "monthly"]]) {
+      const got = (await c.callTool({ name: "research_optimize", arguments: { page: "macross", tickers: ["AAA"], frequency } }) as { content: { text: string }[] });
+      assert.deepEqual([sent().frequency, sent().timeframeMode, JSON.parse(got.content[0].text).asked.frequency], [frequency, timeframeMode, frequency]);
+    }
+    // A page whose run doesn't take them yet says which page does; a page without that frequency at all says what it offers.
+    const refused = async (page: string, frequency: string) => { const r = await c.callTool({ name: "research_optimize", arguments: { page, tickers: ["AAA", "BBB", "CCC"], frequency } }) as { content: { text: string }[]; isError?: boolean }; return r.isError ? r.content[0].text : ""; };
+    assert.match(await refused("roc", "weekly_on_daily"), /roc doesn't take weekly_on_daily here: daily, weekly, monthly \(the projected bars run on macross\)/);
+    assert.match(await refused("rsi", "monthly_on_daily"), /rsi doesn't take monthly_on_daily here: daily, weekly, monthly \(the projected bars run on macross\)/);
+    assert.match(await refused("pca", "weekly_on_daily"), /pca has no weekly_on_daily frequency: the page offers daily and weekly/);
   } finally { site.tryOutcome = { ok: true, ms: 1, hits: [] }; }
   // research_pages: every signal, each setting with the page's default and what reads it, and what stays the page's.
   const pg = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page: "macross" } })) as { content: { text: string }[] }).content[0].text).optimize;
   assert.deepEqual([Object.keys(pg.settings), pg.settings.signal.choices, pg.settings.signal.default, pg.settings.family.choices, pg.settings.family.default, pg.settings.indicator.choices, pg.settings.leg_a.default, pg.settings.leg_b.default,
     pg.settings.slope_lookback.default, pg.settings.indicator_period.default, pg.settings.peers_by.default, pg.settings.frama_sc.default, pg.settings.t3_vf.default],
-    [["signal", "ma_types", "min_hold_bars", "basis", "peers_by", "family", "slope_lookback", "indicator", "indicator_period", "leg_a", "leg_b", "frama_fc", "frama_sc", "t3_vf", "alma_offset", "alma_sigma"],
+    [["signal", "ma_types", "min_hold_bars", "basis", "peers_by", "metric", "family", "slope_lookback", "indicator", "indicator_period", "leg_a", "leg_b", "frama_fc", "frama_sc", "t3_vf", "alma_offset", "alma_sigma"],
       ["crossover", "price_cross", "triple_price", "ma_stack", "combo", "slope_curvature", "indicator_cross"], "crossover", ["price_cross", "slope", "curvature", "all"], "slope", ["roc", "rsi", "momentum", "price"], "Px > SMA50", "SMA50 > SMA200",
       5, 12, "subsector", 198, 0.7]);
+  assert.deepEqual([pg.settings.metric.default, pg.every_run.frequencies, /another price series \(the open, a high\) as the input/.test(pg.not_offered), /metric as the input|W\/D/.test(pg.not_offered)],
+    ["close", ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"], true, false]);
   assert.match(pg.sweeps, /triple_price: the price moving above or below three averages at once \(8 sets of lengths/);
   assert.match(pg.sweeps, /combo: no sweep, one configuration of two conditions/);
   assert.match(pg.settings.leg_a.what, /\("Px > SMA50", "Px < EMA20"\).*\("SMA50 > SMA200", "EMA20 < SMA100"\); lengths 2 to 400/);
-  assert.match(pg.not_offered, /^pairs and ratios, the names as one basket, a metric or another price series as the input, the bars projected onto daily ones \(W\/D, M\/D\)/);
+  assert.match(pg.not_offered, /^pairs and ratios, the names as one basket, another price series \(the open, a high\) as the input, a return band in place of a target/);
   await c.close();
 });
 
@@ -6694,7 +6710,18 @@ test("research_screen, MA Cross, Gap Fill, Fibonacci and MA Slope: each page's o
     "const variants = isStack ? [false, true] : [false];"]) assert.ok(sweepSrc.includes(call), call);
   assert.equal((sweepSrc.match(/for \(const period of PRICE_CROSS_PERIODS\)/g) ?? []).length, 3, "a price cross, a slope and an indicator sweep the same lengths");
   // What MA Cross's four tools share loads the page's defaults module and nothing else of the client.
-  assert.deepEqual([...fs.readFileSync("server/mcp/maCrossSettings.ts", "utf8").matchAll(/from "([^"]+)"/g)].map((m) => m[1]), ["zod", "@/lib/maCrossDefaults"]);
+  assert.deepEqual([...fs.readFileSync("server/mcp/maCrossSettings.ts", "utf8").matchAll(/from "([^"]+)"/g)].map((m) => m[1]), ["zod", "@/lib/maCrossDefaults", "@/lib/optimizerInputDefaults", "@shared/metricChange"]);
+  assert.deepEqual(impureDefaults(["optimizerInputDefaults"]), [], "the input the optimizers open on loads types only");
+  // A metric as the input series: the page's Input Series in the run's state, and the spec's own `metric`, as "Alert me" saves them.
+  const onYield = (await call("macross", { signal: "price_cross", length: 20, metric: "Dividend Yield" })).data;
+  assert.deepEqual([last().spec.metric, last().spec.settings.inputSelection, last().spec.screen, onYield.asked.metric, onYield.configuration], ["Dividend Yield", { kind: "workbook", metric: "Dividend Yield" }, { label: "Price × SMA 20", side: "long", signalType: "price_cross" }, "Dividend Yield", "Price × SMA 20 [long]"]);
+  for (const metric of ["close", "Close", "price"]) { const got = (await call("macross", { metric })).data; assert.deepEqual(["metric" in last().spec, last().spec.settings.inputSelection, "metric" in got.asked], [false, { kind: "close", series: "close" }, false], metric); }
+  assert.ok(fs.readFileSync("client/src/pages/MACrossoverOptimizer.tsx", "utf8").includes("maScope: optimizerMaScope, screen: screenCfg, firingFilter, metric: inputMetric,"), "the page saves its input metric with the screen");
+  // Projected bars: the page's frequency and the bars its prices are read on.
+  for (const [frequency, timeframeMode] of [["weekly_on_daily", "daily"], ["monthly_on_daily", "daily"]]) {
+    const got = (await call("macross", { frequency })).data;
+    assert.deepEqual([last().spec.settings.frequency, last().spec.settings.timeframeMode, got.asked.frequency], [frequency, timeframeMode, frequency]);
+  }
   for (const [file, uses] of [["researchTools", "MA_SHARED_SHAPE"], ["researchScreen", "MA_CONFIG_SHAPE"], ["researchEvaluate", "maConfigEval"]]) assert.ok(fs.readFileSync(`server/mcp/${file}.ts`, "utf8").includes(uses), `${file} reads ${uses}`);
   // What the sweep doesn't read is refused before anything runs.
   const tries = site.tryPosts.length;
@@ -6708,8 +6735,13 @@ test("research_screen, MA Cross, Gap Fill, Fibonacci and MA Slope: each page's o
     [{ family: "curvature" }, /family: not read by crossover \(family is slope_curvature and indicator_cross's\)/], [{ signal: "slope_curvature", indicator: "rsi" }, /indicator: not read by slope_curvature \(indicator is indicator_cross's\)/],
     [{ signal: "slope_curvature", leg_a: "Px > SMA20", indicator_period: 9 }, /indicator_period, leg_a: not read by slope_curvature/], [{ signal: "triple_price", lengths: "5/10/20" }, /lengths/],
     [{ signal: "combo", leg_a: "SMA50 = SMA200" }, /leg_a: write a leg as the page does, "Px > SMA50" or "SMA50 > SMA200"/], [{ signal: "combo", leg_b: "Px > SMA401" }, /leg_b: write a leg as the page does/],
-    [{ signal: "slope_curvature", length: 33 }, /an even length from 2 to 200/], [{ signal: "wave" }, /signal/]] as [Record<string, unknown>, RegExp][]) assert.match((await call("macross", args)).error ?? "", why, JSON.stringify(args));
+    [{ signal: "slope_curvature", length: 33 }, /an even length from 2 to 200/], [{ signal: "wave" }, /signal/],
+    // A metric no workbook name carries, and bars the page doesn't have.
+    [{ metric: "P/E" }, /macross's settings: metric: no workbook name carries "P\/E" \(list_metrics gives the exact names\)/], [{ frequency: "quarterly" }, /macross has no quarterly frequency: the page offers daily and weekly and monthly and weekly_on_daily and monthly_on_daily/]] as [Record<string, unknown>, RegExp][]) assert.match((await call("macross", args)).error ?? "", why, JSON.stringify(args));
   assert.equal(site.tryPosts.length, tries);
+  // A page whose screen doesn't take the projected bars yet says which does.
+  assert.match((await call("rsi", { frequency: "weekly_on_daily" })).error ?? "", /rsi doesn't take weekly_on_daily here: daily, weekly, monthly \(the projected bars run on macross\)/);
+  assert.match((await call("gapfill", { frequency: "monthly_on_daily" })).error ?? "", /gapfill doesn't take monthly_on_daily here: daily, weekly \(the projected bars run on macross\)/);
 
   // ── Gap Fill: the names and the scan's settings; its own date presets; daily or weekly.
   const gap = (await call("gapfill", {})).data;
@@ -7537,7 +7569,7 @@ test("research_evaluate, MA Cross and Dual MA: MA Cross on its Screen's configur
   const row = { ticker: "AAA", bars: 2515, from: "2016-12-27", to: "2026-12-24", signals: 0, first: null, last: null, horizons: [], record: [], total: null, totalOver: 0 };
   const legA = { kind: "price_cross", maType: "SMA", fastPeriod: 50, slowPeriod: 200, polarity: "above" }, legB = { kind: "ma_cross", maType: "SMA", fastPeriod: 50, slowPeriod: 200, polarity: "above" };
   const maState = (over: Record<string, unknown>) => ({ frequency: "daily", returnBasis: "absolute", peerLevel: "subsector", signalType: "crossover", maType: "SMA", evalSlowMaType: "SMA", evalFastPeriod: 50, evalSlowPeriod: 200, evalMidPeriod: 100, evalWithPrice: false,
-    legA, legB, signalFamily: "slope", slopeLookback: 5, indicatorSource: "roc", indicatorSourcePeriod: 12, framaFC: 1, framaSC: 198, t3Vf: 0.7, almaOffset: 0.85, almaSigma: 6, evalSide: "long", targetReturn: 0.05, minHold: 0, ...over });
+    legA, legB, signalFamily: "slope", slopeLookback: 5, indicatorSource: "roc", indicatorSourcePeriod: 12, framaFC: 1, framaSC: 198, t3Vf: 0.7, almaOffset: 0.85, almaSigma: 6, evalSide: "long", targetReturn: 0.05, minHold: 0, inputMetric: null, ...over });
   site.tryJobs.length = 0; site.tryPosts.length = 0;
   site.tryData["research-ma-cross-evaluate"] = { asked: 1, rows: [row] };
   try {
@@ -7571,7 +7603,14 @@ test("research_evaluate, MA Cross and Dual MA: MA Cross on its Screen's configur
     const evalPage = fs.readFileSync("client/src/pages/MACrossoverOptimizer.tsx", "utf8");
     const handed = /maCrossEvaluateRun\(\{ ([^}]+) \}\)/.exec(evalPage)![1].split(", ");
     assert.deepEqual(handed.filter((key) => !(key in maState({})) && !["mode", "pairTickerA", "pairTickerB", "selectedTicker", "tickers", "basketTickers", "basketMode", "baskets", "inputSelection", "dateRange"].includes(key)), []);
-    assert.deepEqual(Object.keys(maState({})).filter((key) => !handed.includes(key)), []);
+    // (`inputMetric` is the run's word for the page's `inputSelection` on a metric.)
+    assert.deepEqual(Object.keys(maState({})).filter((key) => !handed.includes(key)), ["inputMetric"]);
+    assert.ok(fs.readFileSync("server/alerts/research.ts", "utf8").includes('inputSelection: s.inputMetric ? { kind: "workbook", metric: s.inputMetric } : input.defaultInputSelection, dateRange, frequency: s.frequency,'));
+    // A metric as the input series, and the projected bars.
+    const evMetric = (await call({ page: "macross", frequency: "weekly_on_daily", settings: { signal: "price_cross", length: 20, metric: "Dividend Yield" } })).data;
+    assert.deepEqual([last().spec.settings, evMetric.asked.metric, evMetric.asked.frequency], [maState({ frequency: "weekly_on_daily", signalType: "price_cross", evalFastPeriod: 20, inputMetric: "Dividend Yield" }), "Dividend Yield", "weekly_on_daily"]);
+    await call({ page: "macross", frequency: "monthly_on_daily", settings: { metric: "Close" } });
+    assert.deepEqual(last().spec.settings, maState({ frequency: "monthly_on_daily" }));
     const tries = site.tryPosts.length;
     for (const [args, why] of [
       // The Screen's own question is refused, not ignored.
@@ -7581,6 +7620,7 @@ test("research_evaluate, MA Cross and Dual MA: MA Cross on its Screen's configur
       [{ page: "macross", side: "long", settings: { signal_side: "short" } }, /macross reads one side/], [{ page: "macross", min_hold_bars: 2, settings: { min_hold_bars: 4 } }, /macross has one wait/],
       [{ page: "macross", settings: { signal: "ma_stack", fast: 20 } }, /macross's settings: fast: not read by ma_stack/], [{ page: "macross", settings: { signal: "combo", leg_a: "Px > Px" } }, /macross's settings: leg_a: write a leg as the page does/],
       [{ page: "macross", settings: { signal: "indicator_cross", with_price: true } }, /with_price: not read by indicator_cross/],
+      [{ page: "macross", settings: { metric: "P/E" } }, /macross's settings: metric: no workbook name carries "P\/E"/], [{ page: "rsi", frequency: "weekly_on_daily" }, /rsi doesn't take weekly_on_daily here: daily, weekly, monthly \(the projected bars run on macross\)/],
     ] as [Record<string, unknown>, RegExp][]) assert.match((await call(args)).error ?? "", why, JSON.stringify(args));
     assert.equal(site.tryPosts.length, tries, "refused before anything runs");
 
@@ -7623,7 +7663,7 @@ test("research_evaluate, MA Cross and Dual MA: MA Cross on its Screen's configur
   const pageOf = async (page: string) => JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page } })) as { content: { text: string }[] }).content[0].text);
   const ma = await pageOf("macross"), dual = await pageOf("dualma");
   assert.deepEqual([Object.keys(ma.evaluate.settings), Object.keys(ma.screen.settings).includes("cross"), ma.evaluate.every_run.side_is, ma.evaluate.every_run.min_hold_bars],
-    [["signal", "ma_type", "slow_type", "fast", "slow", "length", "lengths", "with_price", "family", "slope_lookback", "indicator", "indicator_period", "leg_a", "leg_b", "frama_fc", "frama_sc", "t3_vf", "alma_offset", "alma_sigma", "signal_side", "min_hold_bars"], true, "the configuration's signal_side: either word sets it", 0]);
+    [["signal", "ma_type", "slow_type", "fast", "slow", "length", "lengths", "with_price", "metric", "family", "slope_lookback", "indicator", "indicator_period", "leg_a", "leg_b", "frama_fc", "frama_sc", "t3_vf", "alma_offset", "alma_sigma", "signal_side", "min_hold_bars"], true, "the configuration's signal_side: either word sets it", 0]);
   assert.deepEqual([dual.evaluate.every_run, JSON.stringify(dual.evaluate.settings) === JSON.stringify(dual.screen.settings)],
     [{ frequency: "daily", frequencies: ["daily", "weekly", "monthly"], period: null, period_note: "the page has no date range: it reads every bar since 2000", no_side_target_or_wait: "Dual MA's Evaluate is a backtest of the configuration's own entries and exits: longs, and shorts where allow_short is on" }, true]);
 });
@@ -8161,6 +8201,9 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
       config: { ...scope("daily"), signalType: "combo", minHold: 0, optimizerMaScope: "all", ...maReopen({ legA: { kind: "price_cross", maType: "EMA", fastPeriod: 20, slowPeriod: 200, polarity: "below" }, legB: { kind: "ma_cross", maType: "EMA", slowMaType: "SMA", fastPeriod: 20, slowPeriod: 100, polarity: "above" } }) } }],
     ["macross", {}, { signal: "indicator_cross", ma_type: "EMA", length: 20, family: "curvature", slope_lookback: 3, indicator: "rsi", indicator_period: 9, frama_sc: 100 }, { kind: "ma-cross-signal", route: "/ma-crossover", presetKey: "optimizer:ma", name: "MA Cross · RSI(9) × EMA20 Curvature [long]",
       config: { ...scope("daily"), signalType: "indicator_cross", minHold: 0, optimizerMaScope: "EMA", ...maReopen({ signalFamily: "curvature", slopeLookback: 3, indicatorSource: "rsi", indicatorSourcePeriod: 9, framaSC: 100 }) } }],
+    // On a metric and projected bars: the page reopens on that Input Series and that frequency.
+    ["macross", { frequency: "weekly_on_daily" }, { signal: "price_cross", length: 20, metric: "Dividend Yield" }, { kind: "ma-cross-signal", route: "/ma-crossover", presetKey: "optimizer:ma", name: "MA Cross · Price × SMA 20 [long]",
+      config: { ...scope("weekly_on_daily"), signalType: "price_cross", minHold: 0, optimizerMaScope: "SMA", ...maReopen(), inputSelection: { kind: "workbook", metric: "Dividend Yield" } } }],
     ["gapfill", { frequency: "weekly", period: "2y" }, { min_gap_pct: 2, direction: "up" }, { kind: "gap-fill", route: "/gap-fill", presetKey: "reit-viz:gap-fill:presets", name: "Gap Fill · weekly up gaps ≥ 2%",
       config: { groupScope: typed, search: "", universePin: null, datePreset: "2y", asOf: "", minGapPct: 2, dirFilter: "up", includeFilled: false, bars: "weekly" } }],
     ["fib", {}, { within_pct: 1.5, levels: "retracement" }, { kind: "fib-levels", route: "/fib-analysis", presetKey: "reit-viz:fib:presets", name: "Fib · names · daily · within 1.5%",

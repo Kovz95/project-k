@@ -243,9 +243,11 @@ frequencies (W/D, M/D) and hourly bars, MA Cross's other signals (slope, combo, 
 runs that exist, added page by page after B1.
 Under way (2026-12-27): MA Cross's Optimize, Screen, saved screen and Evaluate take the page's seven signals
 (three averages, a stack, a two-leg combo, an average's slope and curvature, an indicator against its average),
-each with the settings it reads (`server/mcp/maCrossSettings.ts`, one module for the four tools). Next on MA
-Cross: pairs, the names as one basket, a metric as the input and the projected bars, as arguments every page's
-run can take.
+each with the settings it reads (`server/mcp/maCrossSettings.ts`, one module for the four tools), on a workbook
+metric as the input series (`metric`) and on the projected bars (`frequency: weekly_on_daily` or
+`monthly_on_daily`, which a page's entry lists once its runs take them). Next: pairs and the names as one basket
+on MA Cross, then the metric and the projected bars on the other optimizer pages (twelve pages have the
+projected bars).
 
 **B6. The pages outside Research that compute in the browser**: Weekly Ranks, Pair Rank, Rank Matrix,
 Correlation, PCA, Similar Setups, Analogs, Sigma move, Price Action, the walls. Each needs its own run in a worker
@@ -919,7 +921,8 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`ma-cross-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 |  | Its other signals optimized, screened, saved as a nightly screen and evaluated: three averages, a stack, a two-leg combo, an average's slope and curvature, an indicator against its average | ✅ `research_optimize`, `research_screen`, `save_research_screen`, `research_evaluate` |
-|  | Pairs, the names as one basket, a metric as input, W/D and M/D bars | ☐ B5 |
+|  | A metric as the input series, and the bars projected onto daily ones (W/D, M/D), on all four | ✅ `research_optimize`, `research_screen`, `save_research_screen`, `research_evaluate` |
+|  | Pairs, and the names as one basket | ☐ B5 |
 | **Dual MA** `/dual-ma-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ✅ `research_evaluate` |
 |  | Its nightly screen (`dual-ma-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |

@@ -42,12 +42,14 @@ const maCross: ResearchRun = async (spec) => {
     import("@/lib/maCrossEngine"), import("@/lib/maSweep"), import("@/lib/dataService"), import("@/lib/forwardReturns"), import("@/lib/optimizerInputSeries"), import("@/lib/maCrossDefaults"),
   ]);
   const dates = await ds.getDates();
-  const settings = { ...spec.settings, dateRange: fr.createDateRangeFromPreset(spec.datePreset), inputSelection: input.defaultInputSelection };
+  // `metric`: the page's Input Series on a workbook metric (signals on the metric, what followed on the price).
+  const metric = typeof spec.metric === "string" && spec.metric ? spec.metric : null;
+  const settings = { ...spec.settings, dateRange: fr.createDateRangeFromPreset(spec.datePreset), inputSelection: metric ? { kind: "workbook", metric } : input.defaultInputSelection };
   const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
   const rows = await boundedMap(spec.list as any[], async (meta) => {
     const slot = await eng.runMaCrossItem(meta, settings, { dates, combinedBasket: null, sweep: async (p) => runMaSweep(p) });
-    // Too little history (under a year of bars) or no prices: said, not dropped.
-    if (!slot) return { ticker: meta.ticker, none: true };
+    // Too little history (under a year of bars) or no prices: said, not dropped. On a metric, the name may not carry it.
+    if (!slot) return { ticker: meta.ticker, none: true, ...(metric ? { why: `no "${metric}" on this name, or under a year of it` } : {}) };
     const configs = [...(slot.configs as any[])].sort((a, b) => (b?.bestScore ?? 0) - (a?.bestScore ?? 0));
     return {
       ticker: slot.ticker, swept: configs.length, bestCategory: slot.bestCategory, bestScore: slot.bestScore,
@@ -998,7 +1000,8 @@ const maCrossEvaluate: ResearchRun = async (spec) => {
   const s = spec.settings;
   return evaluateEach(spec, (ticker, dateRange) => ev.maCrossEvaluateRun({
     mode: "single", pairTickerA: "", pairTickerB: "", selectedTicker: ticker, tickers: [], basketTickers: [], basketMode: "separate", baskets: [],
-    inputSelection: input.defaultInputSelection, dateRange, frequency: s.frequency, returnBasis: s.returnBasis, peerLevel: s.peerLevel,
+    // `inputMetric`: the page's Input Series on a workbook metric.
+    inputSelection: s.inputMetric ? { kind: "workbook", metric: s.inputMetric } : input.defaultInputSelection, dateRange, frequency: s.frequency, returnBasis: s.returnBasis, peerLevel: s.peerLevel,
     signalType: s.signalType, maType: s.maType, evalSlowMaType: s.evalSlowMaType, evalFastPeriod: s.evalFastPeriod, evalSlowPeriod: s.evalSlowPeriod, evalMidPeriod: s.evalMidPeriod, evalWithPrice: s.evalWithPrice,
     legA: s.legA, legB: s.legB, signalFamily: s.signalFamily, slopeLookback: s.slopeLookback, indicatorSource: s.indicatorSource, indicatorSourcePeriod: s.indicatorSourcePeriod,
     framaFC: s.framaFC, framaSC: s.framaSC, t3Vf: s.t3Vf, almaOffset: s.almaOffset, almaSigma: s.almaSigma, evalSide: s.evalSide, targetReturn: s.targetReturn, minHold: s.minHold,

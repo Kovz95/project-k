@@ -8,7 +8,7 @@
 // wait after a signal, each the page's own unless given.
 import { z } from "zod";
 import { MA_CROSS_DEFAULTS, MA_CROSS_EVAL_DEFAULTS, MA_CROSS_PRESETS } from "@/lib/maCrossDefaults";
-import { maConfigEval, maIndicatorSlopeFault, maSharedState } from "./maCrossSettings";
+import { maConfigEval, maIndicatorSlopeFault, maMetricOf, maSharedState } from "./maCrossSettings";
 import { DUAL_MA_FREQUENCY } from "@/lib/dualMaDefaults";
 import { MA_SLOPE_DEFAULTS } from "@/lib/maSlopeDefaults";
 import { BAR_UNIT, GAP_DEFAULT_SETTINGS, GAP_DEFAULT_VIEW, GAP_HORIZONS, GAP_RANGE_KEYS, parseGapEdges } from "@/lib/gapAnalysisDefaults";
@@ -28,6 +28,9 @@ import { SCREENS, slopeHorizonBars, slopeScanSettings, type ScreenAsk, type Scre
 type Row = Record<string, any>;
 type Ctx = NonNullable<Parameters<Kit["tickersOf"]>[2]>;
 const FREQUENCIES = ["daily", "weekly", "monthly"] as const;
+/** The bars a call can ask for: the three every page reads, and the two projected ones a page's Screen entry lists when its runs take them. */
+const PROJECTED = ["weekly_on_daily", "monthly_on_daily"] as const;
+const ASK_FREQUENCIES = [...FREQUENCIES, ...PROJECTED] as const;
 const PERIODS = MA_CROSS_PRESETS;
 /** Every date range a page offers: the optimizers' own, and the scanner pages' (a page's Screen entry says which). */
 const ALL_PERIODS = [...new Set<string>([...PERIODS, ...SCREENS.flatMap((x) => [...(x.periods ?? [])])])] as [string, ...string[]];
@@ -195,12 +198,12 @@ export const EVALUATE: EvaluatePage[] = [
       const D = MA_CROSS_DEFAULTS;
       return {
         frequency: c.frequency, returnBasis: D.returnBasis, peerLevel: D.peerLevel, signalType: s.signal, ...maConfigEval(s), ...maSharedState(s),
-        evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold,
+        evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold, inputMetric: maMetricOf(s),
       };
     },
     screenOnly: { cross: "an Evaluate reads every crossing; fresh or standing is the Screen's question" },
     pageFault: maIndicatorSlopeFault,
-    notOffered: `returns relative to peers, hourly bars, ${NOT_OFFERED}`,
+    notOffered: "returns relative to peers, hourly bars, pairs, a combined basket, another price series (the open, a high) as the input and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
   },
   {
     key: "dualma", kind: "research-dual-ma-evaluate",
@@ -473,7 +476,7 @@ const configOf = (p: EvaluatePage): ScreenPage => {
 };
 
 /** The bars a page's Evaluate can be asked for: the page's own, of the three this tool reads. */
-const offeredOf = (p: EvaluatePage): readonly string[] => { const own: readonly string[] | undefined = configOf(p).frequencies; return own ? FREQUENCIES.filter((f) => own.includes(f)) : FREQUENCIES; };
+const offeredOf = (p: EvaluatePage): readonly string[] => { const own: readonly string[] | undefined = configOf(p).frequencies; return own ? ASK_FREQUENCIES.filter((f) => own.includes(f)) : FREQUENCIES; };
 /** A page whose Screen already takes `min_hold_bars` has one wait for both (the page's one Min Hold). */
 const ownHold = (p: EvaluatePage): boolean => "min_hold_bars" in (configOf(p).settings as z.ZodObject<z.ZodRawShape>).shape;
 
@@ -577,7 +580,7 @@ export function researchEvaluateTool(k: Kit): void {
     ].join(" "),
     inputSchema: {
       page: z.enum(EVALUATE_KEYS), tickers: z.array(z.string()).max(200).optional(), list: z.string().max(120).optional(),
-      frequency: z.enum(FREQUENCIES).optional(), period: z.enum(ALL_PERIODS).optional(),
+      frequency: z.enum(ASK_FREQUENCIES).optional(), period: z.enum(ALL_PERIODS).optional(),
       settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string()).max(24)])).optional(),
       side: z.enum(SIDES).optional(), target_return_pct: z.number().min(0.1).max(200).optional(), min_hold_bars: z.number().int().min(0).max(252).optional(),
       signals: z.number().int().min(0).max(500).default(20), fresh: z.boolean().default(false),
@@ -618,6 +621,7 @@ export function researchEvaluateTool(k: Kit): void {
     const no = sc.refuse?.(s);
     if (no) throw new Error(`${a.page}'s settings: ${no}`);
     const offered = offeredOf(p);
+    if (a.frequency && !offered.includes(a.frequency) && (PROJECTED as readonly string[]).includes(a.frequency)) throw new Error(`${a.page} doesn't take ${a.frequency} here: ${offered.join(", ")} (the projected bars run on ${EVALUATE.filter((x) => offeredOf(x).includes(a.frequency!)).map((x) => x.key).join(", ")})`);
     if (a.frequency && !offered.includes(a.frequency)) throw new Error(`${a.page} has no ${a.frequency} frequency: the page offers ${offered.join(" and ")}`);
     const D = p.defaults;
     const c: EvaluateAsk = { frequency: a.frequency ?? D.frequency, period: a.period ?? D.datePreset, side: sided ? sc.asked(s).signal_side : a.side ?? D.side, targetPct: a.target_return_pct ?? D.targetPct, minHold: hold ? s.min_hold_bars : a.min_hold_bars ?? D.minHold };

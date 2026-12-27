@@ -7,6 +7,8 @@ import {
   FAST_PERIODS, MA_CROSS_DEFAULTS as D, MA_CROSS_EVAL_DEFAULTS as E, MA_CROSS_LIMITS as L, MA_FRESH_SIGNAL_TYPES, MA_INDICATOR_SOURCES, MA_SIGNAL_FAMILIES, MA_SIGNAL_TYPES, MA_TRIPLE_PERIODS, MA_TYPES,
   PRICE_CROSS_PERIODS, SLOW_PERIODS, maComboLabel, maCrossLabel, maIndicatorCrossLabel, maIndicatorName, maLegLabel, maPriceCrossLabel, maSlopeLabel, maTripleLabel,
 } from "@/lib/maCrossDefaults";
+import { defaultInputSelection } from "@/lib/optimizerInputDefaults";
+import { isPriceMetric } from "@shared/metricChange";
 
 type Row = Record<string, any>;
 /** A combo leg as the page holds one (lib/maSweep ComboLeg). */
@@ -37,9 +39,19 @@ export const maLegText = (leg: MaLeg): string => maLegLabel(leg);
 export const MA_TRIPLE_SETS = MA_TRIPLE_PERIODS.map((p) => p.join("/")) as [string, ...string[]];
 const tripleOf = (text: unknown): [number, number, number] => String(text).split("/").map(Number) as [number, number, number];
 
-/** The settings every MA Cross tool takes beside its own: what the slope and indicator signals read, a combo's two
- *  legs, and each average's own parameters. */
+/** The bars the page offers: its three, and the two it projects (the averages on weekly or monthly bars, carried
+ *  onto the daily bars, where the signals are read). The page's Frequency buttons. */
+export const MA_FREQUENCIES = ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"] as const;
+
+/** The series the signals are read on, as the page's Input Series holds it: the price, or a workbook metric
+ *  (lib/signalSeries inputMetricOf: a price's name is no metric). What followed is read on the price either way. */
+export const maMetricOf = (s: Row): string | null => (isPriceMetric(s.metric) ? null : String(s.metric).trim());
+export const maInputOf = (s: Row) => { const metric = maMetricOf(s); return metric ? { kind: "workbook", metric } : defaultInputSelection; };
+
+/** The settings every MA Cross tool takes beside its own: the input series, what the slope and indicator signals
+ *  read, a combo's two legs, and each average's own parameters. */
 export const MA_SHARED_SHAPE = {
+  metric: z.string().min(1).max(80).default(defaultInputSelection.series as string),
   family: z.enum(MA_SIGNAL_FAMILIES).default(D.signalFamily as "slope"),
   slope_lookback: z.number().int().min(L.slopeLookback[0]).max(L.slopeLookback[1]).default(D.slopeLookback),
   indicator: z.enum(MA_INDICATOR_SOURCES).default(D.indicatorSource as "roc"),
@@ -53,6 +65,7 @@ export const MA_SHARED_SHAPE = {
   alma_sigma: z.number().min(L.almaSigma[0]).max(L.almaSigma[1]).default(D.almaSigma),
 };
 export const MA_SHARED_DOC = {
+  metric: "the series the signals are read on: close (the price), or a workbook metric by its exact name from list_metrics (a multiple, a yield, an estimate), the page's Input Series; what followed a signal is read on the price either way",
   family: "slope_curvature and indicator_cross: price_cross (the price, or the indicator, crossing the average), slope (the average's slope turning), curvature (its curvature turning) or all (the three, six sides: on a sweep of every type about eight seconds a name, so name one type or few names)",
   slope_lookback: "slope_curvature and indicator_cross: the bars a slope is measured over",
   indicator: "indicator_cross: what the average runs on: roc, rsi, momentum, or price",
@@ -100,7 +113,7 @@ export const maSharedAsked = (s: Row, defaults: Row) => ({
   ...(s.signal === "combo" ? { leg_a: maLegText(maLegOf(String(s.leg_a))!), leg_b: maLegText(maLegOf(String(s.leg_b))!) } : {}),
   ...Object.fromEntries(["family", "slope_lookback", "indicator", "indicator_period"].filter((key) => MA_SHARED_READ_BY[key].includes(s.signal) && !(key === "indicator_period" && s.indicator === "price")).map((key) => [key, s[key]])),
 });
-export const maParamsAsked = (s: Row, defaults: Row) => Object.fromEntries(PARAMS.filter((key) => s[key] !== defaults[key]).map((key) => [key, s[key]]));
+export const maParamsAsked = (s: Row, defaults: Row) => ({ ...(maMetricOf(s) ? { metric: maMetricOf(s) } : {}), ...Object.fromEntries(PARAMS.filter((key) => s[key] !== defaults[key]).map((key) => [key, s[key]])) });
 
 // ── One configuration (Screen, Evaluate, a saved screen) ──
 /** One configuration's own settings: which average or averages, by the lengths the sweep reads. */

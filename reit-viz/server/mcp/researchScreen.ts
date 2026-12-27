@@ -15,7 +15,7 @@
 // The run is a try (server/alerts/tryRun.ts): nothing is saved, recorded or posted.
 import { z } from "zod";
 import { MA_CROSS_DEFAULTS, MA_CROSS_PRESETS, MA_CROSS_SCREEN_DEFAULTS, maCrossScreenName, maCrossScreenSpec, maCrossTimeframe } from "@/lib/maCrossDefaults";
-import { MA_CONFIG_DOC, MA_CONFIG_READ_BY, MA_CONFIG_SHAPE, maConfigAsked, maConfigLabel, maConfigScope, maHasFresh, maLegsRefuse, maParamsAsked, maSharedState, maStray } from "./maCrossSettings";
+import { MA_CONFIG_DOC, MA_CONFIG_READ_BY, MA_CONFIG_SHAPE, MA_FREQUENCIES, maConfigAsked, maConfigLabel, maConfigScope, maHasFresh, maInputOf, maMetricOf, maLegsRefuse, maParamsAsked, maSharedState, maStray } from "./maCrossSettings";
 import { SCAN_DATE_PRESETS, typedNamesScope } from "@/lib/scanScopeDefaults";
 import { GAP_FILL_DEFAULTS, gapFillScreenLabel, gapFillScreenSpec } from "@/lib/gapFillDefaults";
 import { SCANNER_DEFAULTS, SCANNER_PAIR_ALERT, scannerScreenLabel, scannerScreenSpec } from "@/lib/scannerDefaults";
@@ -71,7 +71,8 @@ type Meta = { ticker: string; name: string } & Record<string, unknown>;
 
 const FREQUENCIES = ["daily", "weekly", "monthly"] as const;
 /** The bars a call can ask for: the optimizers' three, and the quarters one page reads (a page says which it offers). */
-const ASK_FREQUENCIES = [...FREQUENCIES, "quarterly"] as const;
+const PROJECTED = ["weekly_on_daily", "monthly_on_daily"] as const;
+const ASK_FREQUENCIES = [...FREQUENCIES, "quarterly", ...PROJECTED] as const;
 /** The date ranges a screen can read (lib/forwardReturns createDateRangeFromPreset reads the same words). */
 const PERIODS = MA_CROSS_PRESETS;
 
@@ -1155,7 +1156,10 @@ export const SCREENS: ScreenPage[] = [
     key: "macross", kind: "ma-cross-signal",
     route: "/ma-crossover", title: "MA Cross", preset: "ma",
     // pages/MACrossoverOptimizer.tsx: the keys its restore reads back (the signal, what it reads, the sweep's types).
-    reopen: (s) => ({ signalType: s.signal, minHold: s.min_hold_bars, optimizerMaScope: maConfigScope(s), ...maSharedState(s) }),
+    reopen: (s) => ({ signalType: s.signal, minHold: s.min_hold_bars, optimizerMaScope: maConfigScope(s), ...maSharedState(s), ...(maMetricOf(s) ? { inputSelection: maInputOf(s) } : {}) }),
+    frequencies: MA_FREQUENCIES,
+    // A metric has to be one the workbook carries.
+    prepare: async (s, k) => { if (maMetricOf(s)) await workbookMetric(k, "macross", "metric", maMetricOf(s)!); return {}; },
     what: "One MA Cross configuration out of the optimizer's sweep, and each name's current signal on it, on any of the page's seven signals. crossover: a fast average (`fast`: 10, 20 or 50 bars, of `ma_type`) against a slow one (`slow`: 50, 100 or 200, of `slow_type`); above is the long side (Golden), below the short (Death). price_cross: the price against one average (`length`, of `ma_type`). triple_price: the price above all three averages of `lengths` (long) or below all three (short). ma_stack: the three lined up, shortest on top (long) or on the bottom (short), with the price beyond them too where `with_price` is on. combo: `leg_a` and `leg_b` both true (long), or not (short). slope_curvature: one average's own reading by `family`: the price over it, its slope up, or its curvature up (long), and the reverse (short). indicator_cross: the same three readings of an indicator (`indicator`, `indicator_period`) against its own average. A name is listed when its signal is on `signal_side`: with `cross: fresh` only where it got there lately (within 63 bars for an average cross, three averages and a combo, 21 for a price cross: the engine's own windows), with `cross: standing` wherever it stands on that side. A slope or an indicator has no fresh cross: it is listed wherever it stands.",
     defaults: { frequency: MA_CROSS_DEFAULTS.frequency, datePreset: MA_CROSS_DEFAULTS.datePreset, firingBars: 0 },
     settings: z.object({
@@ -1184,13 +1188,13 @@ export const SCREENS: ScreenPage[] = [
       return maCrossScreenSpec({
         list: tickers, combinedBasket: null, range: { datePreset: c.period, rollingEnd: false },
         state: {
-          mode: "basket", pairTickerA: "", pairTickerB: "", dateRange: createDateRangeFromPreset(c.period), inputSelection: defaultInputSelection,
+          mode: "basket", pairTickerA: "", pairTickerB: "", dateRange: createDateRangeFromPreset(c.period), inputSelection: maInputOf(s),
           timeframeMode: maCrossTimeframe(c.frequency), frequency: c.frequency, returnBasis: D.returnBasis, peerLevel: D.peerLevel,
           signalType: s.signal, ...maSharedState(s), maType: D.maType,
           returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: D.targetReturn, minHold: s.min_hold_bars,
         },
         maScope: maConfigScope(s), screen: { label: maConfigLabel(s), side: s.signal_side, signalType: s.signal },
-        firingFilter: s.cross === "standing" ? "state" : "fresh",
+        firingFilter: s.cross === "standing" ? "state" : "fresh", metric: maMetricOf(s),
       });
     },
     asked: (s) => {
@@ -1206,7 +1210,7 @@ export const SCREENS: ScreenPage[] = [
       // lib/maCrossDefaults maSignalDetailText words every signal's figures as prices, as the page's table does.
       s.signal === "indicator_cross" && s.indicator !== "price" ? "a row's detail gives the indicator and its average with a $, as the page's table writes them: they are the indicator's values, not prices" : null,
     ].filter(Boolean).join("; ") || undefined,
-    notOffered: "hourly bars, pairs, a combined basket and a metric as the input series: the page itself runs those",
+    notOffered: "hourly bars, pairs, a combined basket and another price series (the open, a high) as the input: the page itself runs those",
   },
   {
     key: "gapfill", kind: "gap-fill",
@@ -1575,6 +1579,8 @@ function screenKit(k: Kit) {
     const no = p.refuse?.(s);
     if (no) throw new Error(`${a.page}'s settings: ${no}`);
     const offered: readonly string[] = p.frequencies ?? FREQUENCIES;
+    // The projected bars are a page's own run: taken where its entry lists them.
+    if (a.frequency && !offered.includes(a.frequency) && (PROJECTED as readonly string[]).includes(a.frequency)) throw new Error(`${a.page} doesn't take ${a.frequency} here: ${offered.join(", ")} (the projected bars run on ${SCREENS.filter((x) => x.frequencies?.includes(a.frequency!)).map((x) => x.key).join(", ")})`);
     if (a.frequency && !offered.includes(a.frequency)) throw new Error(`${a.page} has no ${a.frequency} frequency: the page offers ${offered.join(" and ")}`);
     // What the configuration needs of the site before its spec can be built.
     if (p.prepare) Object.assign(s, await p.prepare(s, k));
