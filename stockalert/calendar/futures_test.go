@@ -129,6 +129,13 @@ func TestFuturesRollsSeen(t *testing.T) {
 		{"CLUSD", "2020-04-21"},
 		{"ESUSD", "2026-06-15"}, // over the S&P 500: 3.5 → 72 points
 		{"ESUSD", "2026-12-15"}, // 7 → 66 points
+		{"BZUSD", "2026-10-29"}, // volume x2.2: the session before the last
+		{"BZUSD", "2025-12-29"}, // x2.4: in December the one before that, every year since 2021
+		{"HOUSD", "2026-02-27"},
+		{"NGUSD", "2025-12-29"}, // on its rule in every December before 2026
+		{"NGUSD", "2026-12-24"}, // three sessions early: 3.543 → 3.181
+		{"HOUSD", "2026-12-23"}, // early: volume x1.9
+		{"RBUSD", "2026-12-23"}, // early: x2.0
 		{"ZCUSX", "2026-11-30"}, // 445.75 → 462 over the weekend
 	} {
 		d := dateOf(t, c.day)
@@ -138,6 +145,24 @@ func TestFuturesRollsSeen(t *testing.T) {
 	}
 	if got := FuturesRollDays("AAPL", dateOf(t, "2026-01-01"), dateOf(t, "2026-12-31")); got != nil {
 		t.Errorf("a stock has rolls: %v", got)
+	}
+}
+
+func TestEmptyFuturesCandle(t *testing.T) {
+	for _, c := range []struct {
+		name          string
+		ex            string
+		o, h, l, c, v float64
+		want          bool
+	}{
+		{"corn on Christmas Day", ExchangeFutures, 446, 446, 446, 446, 0, true},
+		{"one trade", ExchangeFutures, 446, 446, 446, 446, 3, false},
+		{"moved, with no volume from FMP", ExchangeFutures, 105.7, 105.8, 105.7, 105.75, 0, false},
+		{"a stock's is left alone", ExchangeNYSE, 10, 10, 10, 10, 0, false},
+	} {
+		if got := EmptyFuturesCandle(c.ex, c.o, c.h, c.l, c.c, c.v); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
 	}
 }
 

@@ -215,7 +215,8 @@ func NextHourlyCandleEnd(ctx context.Context, exchange string, now time.Time, fe
 // shared rule in calendar.HourlyCandleClosed: FMP includes the candle in
 // progress, and a candle closes one duration after its open, or at the session
 // close if sooner (NYSE's 15:30 candle closes at 16:00). Rows whose date
-// doesn't parse are kept, as before. Order is preserved.
+// doesn't parse are kept, as before. A futures candle in which nothing traded
+// goes too (calendar.EmptyFuturesCandle). Order is preserved.
 func ClosedHourlyRows(rows []HourlyRow, exchange string, loc *time.Location, now time.Time) []HourlyRow {
 	if len(rows) == 0 {
 		return rows
@@ -235,6 +236,9 @@ func ClosedHourlyRows(rows []HourlyRow, exchange string, loc *time.Location, now
 	out := rows[:0:0]
 	for i, r := range rows {
 		if parsed[i] && !closed(opens[i]) {
+			continue
+		}
+		if calendar.EmptyFuturesCandle(exchange, r.Open, r.High, r.Low, r.Close, float64(r.Volume)) {
 			continue
 		}
 		out = append(out, r)

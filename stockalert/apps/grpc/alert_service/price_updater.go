@@ -323,6 +323,9 @@ func (u *priceUpdater) updateHourly(ctx context.Context, exchange string, ticker
 			if !t.IsZero() && !closed(t) {
 				continue
 			}
+			if calendar.EmptyFuturesCandle(exchange, r.Open, r.High, r.Low, r.Close, float64(r.Volume)) {
+				continue
+			}
 			allRows = append(allRows, db.CopyHourlyPricesParams{
 				Ticker:   ticker,
 				Datetime: pgtype.Timestamptz{Time: t.UTC(), Valid: true},

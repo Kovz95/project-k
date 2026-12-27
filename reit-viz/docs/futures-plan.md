@@ -49,7 +49,14 @@ its Inbox card.
 | Natural gas | last trading day | yes: 2.697 → 3.071 on 2026-10-28 |
 | Equity index | three sessions before expiry | yes, on ES: its gap over the S&P 500 went 3.5 → 72 on 2026-06-15, 7 → 66 on 12-15 |
 | Corn | last business day before the delivery month | yes: 445.75 → 462 on 2026-11-30 |
+| Brent | the session before the last one two months before delivery (the one before that in December) | yes: 50 of the 62 clear ones since 2021 |
+| Gasoline, heating oil | last business day before the delivery month | yes: 47 and 70 of the clear ones |
 | Everything else | the contract's usual notice or expiry day | no |
+
+The energy rules were held against every roll since 2021 (2026-12-27): the expiring contract's volume dries up and jumps
+on the day FMP switches. Natural gas was on its rule in 70 of 71, crude in 68 of 69, Decembers included. In December
+2026 FMP switched natural gas on 12-24 (rule: 12-29) and gasoline and heating oil on 12-23 (rule: 12-31); those three are
+listed by hand (`rollsSeen`). One like it can't be known ahead.
 
 `checked` in the table says which. The unchecked ones can be days off, or wrong if FMP rolls on volume.
 
@@ -59,6 +66,8 @@ its Inbox card.
 - Crude's negative close of 2020-04-20 is stored; Charts leaves a price that isn't above 0 out, and the weekly and
   monthly low takes the lowest low above 0.
 - Half days aren't known: the hourly job runs to 17:00, and finds no new candle.
+- FMP writes a few hourly candles with one price and no volume (corn, three on 2026-12-25). No writer stores them
+  (`calendar.EmptyFuturesCandle`), and migration 037 removed the stored ones.
 - A ratio of a future and a US stock has no hourly bars in common (:00 against :30). Daily works.
 - `MGCUSD` and `SILUSD` follow the same prices as `GCUSD` and `SIUSD`.
 

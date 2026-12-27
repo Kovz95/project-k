@@ -4,7 +4,7 @@
 // Pure: no DOM, no fs.
 import { isNyseTradingDay, nextNyseTradingDay, nyClock } from "./usMarketCalendar";
 
-export type RollKind = "before-month" | "crude" | "nth-day" | "month-end" | "last-thursday" | "third-friday" | "third-wednesday" | "before-day";
+export type RollKind = "before-month" | "crude" | "nth-day" | "month-end" | "last-thursday" | "third-friday" | "third-wednesday" | "before-day" | "brent";
 export interface RollRule {
   kind: RollKind;
   n?: number;
@@ -41,10 +41,10 @@ export const FUTURES: readonly Future[] = [
   { symbol: "ZQUSD", name: "30-Day Fed Funds", sector: "Rates", currency: "USD", months: "FGHJKMNQUVXZ", roll: { kind: "month-end", checked: false } },
   { symbol: "DXUSD", name: "US Dollar Index", sector: "Currency", currency: "USD", months: "HMUZ", roll: { kind: "third-wednesday", n: 2, checked: false } },
   { symbol: "CLUSD", name: "Crude Oil WTI", sector: "Energy", currency: "USD", months: "FGHJKMNQUVXZ", roll: { kind: "crude", n: 3, checked: true } },
-  { symbol: "BZUSD", name: "Brent Crude Oil", sector: "Energy", currency: "USD", months: "FGHJKMNQUVXZ", roll: { kind: "before-month", n: 1, back: 1, checked: false } },
+  { symbol: "BZUSD", name: "Brent Crude Oil", sector: "Energy", currency: "USD", months: "FGHJKMNQUVXZ", roll: { kind: "brent", checked: true } },
   { symbol: "NGUSD", name: "Natural Gas", sector: "Energy", currency: "USD", months: "FGHJKMNQUVXZ", roll: { kind: "before-month", n: 3, checked: true } },
-  { symbol: "RBUSD", name: "RBOB Gasoline", sector: "Energy", currency: "USD", months: "FGHJKMNQUVXZ", roll: { kind: "before-month", n: 1, checked: false } },
-  { symbol: "HOUSD", name: "Heating Oil", sector: "Energy", currency: "USD", months: "FGHJKMNQUVXZ", roll: { kind: "before-month", n: 1, checked: false } },
+  { symbol: "RBUSD", name: "RBOB Gasoline", sector: "Energy", currency: "USD", months: "FGHJKMNQUVXZ", roll: { kind: "before-month", n: 1, checked: true } },
+  { symbol: "HOUSD", name: "Heating Oil", sector: "Energy", currency: "USD", months: "FGHJKMNQUVXZ", roll: { kind: "before-month", n: 1, checked: true } },
   { symbol: "GCUSD", name: "Gold", sector: "Metals", currency: "USD", months: "GJMQZ", roll: { kind: "before-month", n: 1, checked: false } },
   { symbol: "MGCUSD", name: "Micro Gold", sector: "Metals", currency: "USD", months: "GJMQZ", roll: { kind: "before-month", n: 1, checked: false } },
   { symbol: "SIUSD", name: "Silver", sector: "Metals", currency: "USD", months: "HKNUZ", roll: { kind: "before-month", n: 1, checked: false } },
@@ -113,10 +113,18 @@ function rollDay(r: RollRule, y: number, m: number): string {
     }
     case "third-friday": return before(onOrBefore(third(5)), n);
     case "third-wednesday": return before(third(3), n);
+    case "brent": return before(at(m - 1, 1), new Date(Date.UTC(y, m - 1, 1)).getUTCMonth() === 0 ? 3 : 2);
     case "before-day": return before(at(m, r.day ?? 1), n);
     case "before-month": return before(at(m - (r.back ?? 0), 1), n);
   }
 }
+
+/** Rolls FMP made on another day than its rule gives, by symbol and the rule's day (futures.go rollsSeen). */
+const ROLLS_SEEN: Record<string, Record<string, string>> = {
+  NGUSD: { "2026-12-29": "2026-12-24" },
+  RBUSD: { "2026-12-31": "2026-12-23" },
+  HOUSD: { "2026-12-31": "2026-12-23" },
+};
 
 const LETTERS = "FGHJKMNQUVXZ";
 
@@ -130,7 +138,8 @@ export function futuresRollDays(symbol: string, from: string, to: string): strin
   const out: string[] = [];
   for (let k = 0; k <= count; k++) {
     if (!f.months.includes(LETTERS[(m0 + k) % 12])) continue;
-    const d = rollDay(f.roll, y0, m0 + k);
+    const rule = rollDay(f.roll, y0, m0 + k);
+    const d = ROLLS_SEEN[f.symbol]?.[rule] ?? rule;
     if (d >= from && d <= to) out.push(d);
   }
   return out.sort();

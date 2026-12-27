@@ -148,3 +148,15 @@ func TestNextHourlyCandleEnd(t *testing.T) {
 		t.Error("no candles: want an error")
 	}
 }
+
+// Corn on Christmas Day, as FMP sent it: one price, no volume. Nothing traded, so nothing is stored.
+func TestClosedHourlyRowsDropsEmptyFuturesCandles(t *testing.T) {
+	rows := []HourlyRow{
+		{Date: "2026-12-25 12:00:00", Open: 446, High: 446, Low: 446, Close: 446},
+		{Date: "2026-12-24 13:00:00", Open: 446, High: 446.5, Low: 445.75, Close: 445.75, Volume: 7886},
+	}
+	got := ClosedHourlyRows(rows, calendar.ExchangeFutures, calendar.LocationFor(calendar.ExchangeFutures), time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC))
+	if len(got) != 1 || got[0].Volume != 7886 {
+		t.Errorf("kept %+v, want only the 13:00 candle", got)
+	}
+}
