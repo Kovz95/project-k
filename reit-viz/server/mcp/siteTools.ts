@@ -21,7 +21,10 @@ import { computePeerDelta } from "@/lib/computePeerDelta";
 import { normalizeBlob } from "@/lib/rankingsModel";
 import { normalizeRunsBlob } from "@/lib/vsModels";
 import { planeBacktest, PLANE_BT_Q, type PlaneBacktestData } from "@/lib/planeBacktest";
-import { appendLog, diffBook, normalizeLog, normalizeSnapshots, seedLog, sortSnapshots, type BookLogEntry, type HistBook, type HistPosition } from "@/lib/bookHistory";
+import {
+  appendLog, bookChanges, bookSnapshotId, bookSnapshotOf, bookViewOf, diffBook, normalizeLog, normalizeSnapshots, seedLog, sortSnapshots,
+  type BookLogEntry, type BookSnapshot, type BookView, type BookViewing, type HistBook, type HistPosition,
+} from "@/lib/bookHistory";
 import { TAG_KEY_RE, isSystemTagColumn, tagKeyIndex, tagKeysBy } from "@/lib/tickerTagsCore";
 import { TREND_TEMPLATE_DEFAULTS, type TrendFrame, type TrendTemplateParams } from "@/lib/trendTemplate";
 import { getMaLines, MA_KEYS } from "@/lib/maLines";
@@ -266,9 +269,37 @@ export function changeBook(stored: unknown, c: BookChange, today: string, now: n
     have.w = w; have.note = note;
     updated.push(t);
   }
+  return { book: loggedBook(prev, next, today, now), added, updated, removed, not_changed };
+}
+
+/** `next` with the change log lib/bookStore's setBook keeps when it replaces `prev` (a book with no log yet is first
+ *  recorded as it stands, each name on its added date). */
+function loggedBook(prev: BookBlob, next: BookBlob, today: string, now: number): BookBlob {
   const log = normalizeLog(prev.log);
-  next.log = appendLog(log.length ? log : seedLog(prev, today, now - 1), diffBook(prev, next, today, now));
-  return { book: next, added, updated, removed, not_changed };
+  return { ...next, log: appendLog(log.length ? log : seedLog(prev, today, now - 1), diffBook(prev, next, today, now)) };
+}
+
+/** The Book after the page's "Restore as my book" (pages/Book.tsx restore): its longs and shorts become the restored
+ *  book's, each position copied; every other field (the page's window, scope…) is kept as stored. */
+export function restoreBook(stored: unknown, to: HistBook, today: string, now: number): BookBlob {
+  const prev: BookBlob = stored && typeof stored === "object" ? { ...(stored as BookBlob) } : { v: 1, longs: [], shorts: [] };
+  prev.longs = positions(prev.longs);
+  prev.shorts = positions(prev.shorts);
+  return loggedBook(prev, { ...prev, longs: to.longs.map((p) => ({ ...p })), shorts: to.shorts.map((p) => ({ ...p })) }, today, now);
+}
+
+/** The Book page's snapshot picker: the saved snapshots, newest first. */
+const snapshotList = (snaps: BookSnapshot[]) =>
+  sortSnapshots(snaps).map((s) => ({ id: s.id, date: s.date, ...(s.note ? { note: s.note } : {}), longs: s.longs.length, shorts: s.shorts.length }));
+
+/** The book the page shows for a snapshot or a day (lib/bookHistory bookViewOf), or why there is none. */
+function bookViewFor(stored: BookBlob | null, snaps: BookSnapshot[], a: { snapshot?: string; as_of?: string }, today: string): { view: BookView; label: string } {
+  if (a.snapshot && a.as_of) throw new Error("give a snapshot or a day (as_of), one of the two");
+  if (a.as_of && a.as_of > today) throw new Error(`${a.as_of} is after today (${today}): the Book has no record of a day still to come`);
+  const viewing: BookViewing = a.snapshot ? { kind: "snap", id: a.snapshot.trim() } : { kind: "date", date: a.as_of! };
+  const view = bookViewOf(viewing, snaps, { longs: positions(stored?.longs), shorts: positions(stored?.shorts), log: normalizeLog(stored?.log) }, today);
+  if (!view) throw new Error(`no snapshot "${a.snapshot}": ${snaps.length ? `the saved ones are ${snapshotList(snaps).map((s) => `${s.date}${s.note ? ` "${s.note}"` : ""} (${s.id})`).join(", ")}` : "none is saved"}`);
+  return { view, label: viewing.kind === "snap" ? `the ${view.asOf} snapshot` : `the book as of ${view.asOf}` };
 }
 
 // ─── The tools that read ─────────────────────────────────────────────────────────────────────────────────────────
@@ -917,14 +948,31 @@ export function siteReadTools(k: Kit): void {
 
   tool("book", {
     title: "The Long/Short Book",
-    description: "The person's Long/Short Book as the site holds it: each long and each short with its size in percent of capital (when one is set), its note and the day it was added. Read every long against every short with pair_readings; rank it with daily_ranks or direction_ranks (group book:all).",
-    inputSchema: {},
+    description: "The person's Long/Short Book as the site holds it: each long and each short with its size in percent of capital (when one is set), its note and the day it was added, and the snapshots saved of it (`snapshots`, when there are any). With `snapshot` (an id) or `as_of` (a day) it reads that book instead, as the page's view picker shows it: a day is the newest snapshot on or before it with the change log after it replayed. Read every long against every short with pair_readings; rank it with daily_ranks or direction_ranks (group book:all).",
+    inputSchema: {
+      snapshot: z.string().min(1).max(80).optional().describe("a saved snapshot's id (from `snapshots`): the Book as it holds it"),
+      as_of: z.string().regex(DAY).optional().describe("a day: the Book at the end of it, from the newest snapshot on or before it and the change log after, as the page's date view reads it"),
+    },
     annotations: { ...READ_ONLY, title: "The Long/Short Book" },
-  }, (async () => {
+  }, (async (a: { snapshot?: string; as_of?: string }) => {
     const v = need(await api.get(`/api/prefs/${encodeURIComponent(BOOK_PREF)}`), "the Book")?.value as BookBlob | null;
+    const snaps = normalizeSnapshots(need(await api.get(`/api/prefs/${encodeURIComponent(BOOK_SNAPSHOTS_PREF)}`), "the Book's snapshots")?.value);
     const side = (ps: unknown) => positions(ps).map((p) => ({ ticker: upper(p.t), size_pct: typeof p.w === "number" ? p.w : null, ...(p.note ? { note: p.note } : {}), added: p.at || null, ...chartUrl(d, upper(p.t)) }));
+    const snapshots = snapshotList(snaps);
+    if (a.snapshot || a.as_of) {
+      const zone = (await api.get(`/api/prefs/${encodeURIComponent(ZONE_PREF)}`)).body?.value;
+      const today = d.today?.() ?? dayIn(typeof zone === "string" && zone !== "auto" ? zone : "America/New_York");
+      const { view } = bookViewFor(v, snaps, a, today);
+      const longs = side(view.longs), shorts = side(view.shorts);
+      return {
+        viewing: a.snapshot ? "snapshot" : "day", as_of: view.asOf, ...(a.snapshot && view.snap?.note ? { note: view.snap.note } : {}),
+        ...(a.as_of ? { from: { snapshot: view.snap ? { id: view.snap.id, date: view.snap.date } : null, changes_replayed: view.changes, records_from: view.earliest || null } } : {}),
+        longs: longs.length, shorts: shorts.length, long: longs, short: shorts, ...(longs.length + shorts.length ? {} : { empty: "nothing was held then, by the records the Book keeps" }),
+        snapshots,
+      };
+    }
     const longs = side(v?.longs), shorts = side(v?.shorts);
-    return { longs: longs.length, shorts: shorts.length, long: longs, short: shorts, ...(longs.length + shorts.length ? {} : { note: "the Book is empty" }) };
+    return { longs: longs.length, shorts: shorts.length, long: longs, short: shorts, ...(longs.length + shorts.length ? {} : { note: "the Book is empty" }), ...(snapshots.length ? { snapshots } : {}) };
   }));
 
   tool("saved_lists", {
@@ -3316,7 +3364,7 @@ export function siteWriteTools(k: Kit): void {
       "Save a snapshot of the Long/Short Book, as the Book page's own \"Save snapshot\" does: every long and short with its size and note, kept under a day so the page can show the Book as it stood then. `date` is the day it stands for (today unless given; an earlier day is allowed, a later one isn't), `note` a line about why.",
       "When that day already has a snapshot, `replace: true` puts this one in its place, as the page's Replace does; otherwise this one is kept beside it. It changes nothing in the Book itself: edit_list adds and removes its names. Snapshots are deleted on the Book page. Say what will be saved before calling this.",
     ].join(" "),
-    inputSchema: { date: DAY_ARG.optional(), note: z.string().max(200).default(""), replace: z.boolean().default(false) },
+    inputSchema: { date: DAY_ARG.optional(), note: z.string().max(500).default(""), replace: z.boolean().default(false) },
     annotations: { ...CHANGES, title: "Save the Book as it stands" },
   }, (async (a: { date?: string; note: string; replace: boolean }) => {
     const book = need(await api.get(`/api/prefs/${encodeURIComponent(BOOK_PREF)}`), "the Book")?.value as (BookBlob & { window?: number; freq?: string; topK?: number }) | null;
@@ -3328,8 +3376,10 @@ export function siteWriteTools(k: Kit): void {
     if (date > today) throw new Error(`${date} is after today (${today}): a snapshot is of the Book as it stands, so its day can't be later`);
     // The page's "already a snapshot for this day": the first one of that day, newest first.
     const sameDay = saved.find((s) => s.date === date);
-    // lib/bookStore saveBookSnapshot: the Book's positions copied, with the page's window, frequency and top-K.
-    const snap = { id: newId("s"), date, savedAt: Date.now(), note: a.note.trim().slice(0, 200), longs: longs.map((p) => ({ ...p })), shorts: shorts.map((p) => ({ ...p })), window: book?.window, freq: book?.freq, topK: book?.topK };
+    // lib/bookStore saveBookSnapshot's own builder: the Book's positions copied, with the page's window, frequency and
+    // top-K, the note cut at 500 characters.
+    const now = Date.now();
+    const snap = bookSnapshotOf({ longs, shorts, window: book?.window as number, freq: book?.freq as BookSnapshot["freq"], topK: book?.topK as number }, date, a.note, bookSnapshotId(now), now);
     const next = normalizeSnapshots([...saved.filter((s) => !(a.replace && s.id === sameDay?.id)), snap]);
     const kept = next.find((s) => s.id === snap.id);
     if (!kept) throw new Error("the snapshot didn't pass the page's own check: nothing was saved");
@@ -3338,6 +3388,39 @@ export function siteWriteTools(k: Kit): void {
       saved: true, id: kept.id, date, longs: kept.longs.length, shorts: kept.shorts.length, ...(kept.note ? { note: kept.note } : {}),
       ...(sameDay ? { [a.replace ? "replaced" : "kept_beside"]: { id: sameDay.id, ...(sameDay.note ? { note: sameDay.note } : {}) } } : {}),
       snapshots_now: next.length,
+    };
+  }), true);
+
+  tool("restore_book", {
+    title: "Restore a snapshot as the Book",
+    description: [
+      "Put the Long/Short Book back as a saved snapshot holds it (`snapshot`: its id from book's `snapshots`) or as it stood at the end of a day (`as_of`), as the Book page's \"Restore as my book\" does.",
+      "The Book as it stands is saved as a snapshot first (\"Before restoring <day>\", dated today), so restoring that one undoes it. Then the longs and shorts become that book's, each name with its size, note and added day, and the change log records what moved; the page's window, frequency and top-K stay.",
+      "Read it first with book (`snapshot` or `as_of`), say what will change, and restore only when the person asked for it.",
+    ].join(" "),
+    inputSchema: { snapshot: z.string().min(1).max(80).optional(), as_of: DAY_ARG.optional() },
+    annotations: { ...DELETES, title: "Restore a snapshot as the Book" },
+  }, (async (a: { snapshot?: string; as_of?: string }) => {
+    if (!a.snapshot && !a.as_of) throw new Error("give a snapshot (its id, from book's snapshots) or a day (as_of)");
+    const bookPath = `/api/prefs/${encodeURIComponent(BOOK_PREF)}`, snapPath = `/api/prefs/${encodeURIComponent(BOOK_SNAPSHOTS_PREF)}`;
+    const stored = need(await api.get(bookPath), "the Book")?.value as (BookBlob & { window?: number; freq?: string; topK?: number }) | null;
+    const snaps = normalizeSnapshots(need(await api.get(snapPath), "the Book's snapshots")?.value);
+    const today = await zoneDay();
+    const { view, label } = bookViewFor(stored, snaps, a, today);
+    // The page's button is off when the book shown holds nothing.
+    if (!view.longs.length && !view.shorts.length) throw new Error(`${label} holds nothing: the page doesn't restore an empty book`);
+    const live = { longs: positions(stored?.longs), shorts: positions(stored?.shorts) };
+    // pages/Book.tsx restore: saveBookSnapshot({ date: bookToday(), note: `Before restoring ${asOf}`, from: getBook() }), then the
+    // positions copied in, which setBook logs.
+    const now = Date.now();
+    const before = bookSnapshotOf({ ...live, window: stored?.window as number, freq: stored?.freq as BookSnapshot["freq"], topK: stored?.topK as number }, today, `Before restoring ${view.asOf}`, bookSnapshotId(now), now);
+    need(await api.post(snapPath, { value: sortSnapshots([...snaps, before]) }), "saving the Book as it stands first");
+    need(await api.post(bookPath, { value: restoreBook(stored, view, today, now + 1) }), "restoring the Book");
+    const moved = bookChanges(live, view);
+    return {
+      restored: label, longs: view.longs.length, shorts: view.shorts.length,
+      added: moved.added.map((x) => `${upper(x.t)} (${x.side})`), removed: moved.removed.map((x) => `${upper(x.t)} (${x.side})`), flipped: moved.flipped.map((x) => `${upper(x.t)} (${x.from} to ${x.to})`),
+      saved_first: { id: before.id, date: before.date, note: before.note }, undo: "restore_book with that snapshot puts back the Book as it was",
     };
   }), true);
 
@@ -3700,6 +3783,18 @@ export function siteWriteTools(k: Kit): void {
   type Saved = { id: number | string; label: string; [k: string]: unknown };
   const setupsLogs = async (): Promise<Saved[]> => ((need(await api.get("/api/setups-log"), "the Setups log")?.logs ?? []) as { id: number; name: string }[]).map((l) => ({ ...l, label: l.name }));
   const SAVED_KINDS: Record<string, { what: string; list: () => Promise<Saved[]>; del: (id: Saved["id"]) => Promise<unknown>; shown: (x: Saved) => Record<string, unknown> }> = {
+    // The Book page's snapshot delete (lib/bookStore deleteBookSnapshot): the list without it, kept newest first.
+    book_snapshot: {
+      what: "a snapshot of the Long/Short Book (its label is its day)",
+      list: async () => normalizeSnapshots(need(await api.get(`/api/prefs/${encodeURIComponent(BOOK_SNAPSHOTS_PREF)}`), "the Book's snapshots")?.value)
+        .map((x) => ({ ...x, label: x.date })),
+      del: async (id) => {
+        const path = `/api/prefs/${encodeURIComponent(BOOK_SNAPSHOTS_PREF)}`;
+        const snaps = normalizeSnapshots(need(await api.get(path), "the Book's snapshots")?.value);
+        return need(await api.post(path, { value: sortSnapshots(snaps.filter((x) => x.id !== id)) }), "deleting the snapshot");
+      },
+      shown: (x) => ({ id: x.id, date: x.label, ...(x.note ? { note: x.note } : {}), longs: Array.isArray(x.longs) ? x.longs.length : null, shorts: Array.isArray(x.shorts) ? x.shorts.length : null }),
+    },
     // The Ranking page's delete (pages/Ranking.tsx deleteTemplateMut).
     ranking_template: {
       what: "a Ranking page template",
@@ -3738,7 +3833,7 @@ export function siteWriteTools(k: Kit): void {
   };
   tool("delete_saved", {
     title: "Delete something a page saved",
-    description: "Delete one thing a page saved, as that page's own delete does, for good: `kind` says what (a ranking template, a Scanner template, a Daily Ranks list, a Setups log), `which` is its id or its exact label. Without `which` the kind's saved ones are listed and nothing changes. Only when the person asked for that one to go: there is no undo. Two of one label are told apart by id.",
+    description: "Delete one thing a page saved, as that page's own delete does, for good: `kind` says what (a ranking template, a Scanner template, a Daily Ranks list, a Setups log, a snapshot of the Book), `which` is its id or its exact label. Without `which` the kind's saved ones are listed and nothing changes. Only when the person asked for that one to go: there is no undo. Two of one label are told apart by id.",
     inputSchema: {
       kind: z.enum(Object.keys(SAVED_KINDS) as [string, ...string[]]).describe(Object.entries(SAVED_KINDS).map(([k, v]) => `${k}: ${v.what}`).join("; ")),
       which: z.union([z.number().int().min(1), z.string().min(1).max(120)]).optional().describe("its id, or its exact label (case aside); left out, the kind's saved ones are listed"),
