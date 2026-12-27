@@ -113,8 +113,9 @@ of A1 above, one pull request a page, after A4's judge builder.
    (`stockScreenCondition`), or one of the page's ready-made screens as its Templates menu loads it; a metric no
    workbook name carries is refused. A label already saved is refused (the page would keep both). `delete_saved`
    takes `screener_preset`, the page's delete. The moved code was run against the old on two seeds (4,000 checks
-   each: the same; 7 of 7 changes caught). The page's Templates bar (its whole state, kept in the browser's
-   `PagePresets`) isn't a server save and stays the page's.
+   each: the same; 7 of 7 changes caught). The page's Templates bar is another save: the page's whole state, which
+   `PagePresets` keeps as a server pref (`reit-viz:screener:presets`), as it does on every Research page; that is a
+   later item.
 
 **A3. A nightly screen from any Research page.** `save_nightly_scan` saves the Scanner's kind only. Each Research
 page's "Alert me" builds a spec inside its component; as phase B moves those builders out, the same tool saves
