@@ -6800,7 +6800,7 @@ test("research_evaluate: a page's Evaluate on the configuration its Screen takes
     assert.equal(site.tryPosts.length, tries + 1);
     site.tryPosts.length = tries;
     for (const [args, why] of [[{ settings: { signal: "nope" } }, /rsi's settings: signal/], [{ settings: { fast: 5 } }, /no setting "fast"\. Its settings are rsi_period, oversold, overbought, signal/], [{ tickers: [] }, /give tickers or a saved list/],
-      [{ list: "My Office" }, /give tickers or a saved list/], [{ page: "gapfill" }, /page/], [{ frequency: "quarterly" }, /frequency/], [{ period: "7y" }, /period/], [{ side: "flat" }, /side/], [{ target_return_pct: 0 }, /target_return_pct/],
+      [{ list: "My Office" }, /give tickers or a saved list/], [{ page: "valscreen" }, /page/], [{ frequency: "quarterly" }, /frequency/], [{ period: "7y" }, /period/], [{ side: "flat" }, /side/], [{ target_return_pct: 0 }, /target_return_pct/],
       [{ min_hold_bars: -1 }, /min_hold_bars/], [{ tickers: new Array(21).fill(0).map((_, i) => `T${i}`) }, /20/]] as [Record<string, unknown>, RegExp][]) assert.match((await call(args)).error ?? "", why, JSON.stringify(args));
     assert.equal(site.tryPosts.length, tries);
     // A saved list's members.
@@ -6822,7 +6822,7 @@ test("research_evaluate: a page's Evaluate on the configuration its Screen takes
     "research_evaluate", ["rsi_period", "oversold", "overbought", "signal"], "exit_oversold",
     { frequency: "daily", frequencies: ["daily", "weekly", "monthly"], period: "10y", periods: ["1y", "3y", "5y", "10y", "20y", "all"], side: "long", target_return_pct: 5, min_hold_bars: 0 }, true]);
   // A page with no Evaluate through the connector yet says so.
-  const other = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page: "gapfill" } })) as { content: { text: string }[] }).content[0].text);
+  const other = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page: "valscreen" } })) as { content: { text: string }[] }).content[0].text);
   assert.deepEqual(other.evaluate, { run_with: null, note: "not built yet: the page itself runs it" });
 
   // The registry and the lists agree: a page is in EVALUATE exactly when the coverage list names the tool for it, its
@@ -6921,7 +6921,7 @@ test("research_evaluate, Slow Stochastic, TVA, Oscillators and ROC: each page's 
   }
   // The tool's own imports stay the pages' pure defaults modules.
   const src = fs.readFileSync("server/mcp/researchEvaluate.ts", "utf8");
-  assert.deepEqual([...src.matchAll(/from "(@\/lib\/[^"]+)"/g)].map((m) => m[1]).sort(), ["@/lib/comboDefaults", "@/lib/dualMaDefaults", "@/lib/harsiDefaults", "@/lib/maCrossDefaults", "@/lib/maSlopeDefaults", "@/lib/momentumDefaults", "@/lib/oscillatorsDefaults", "@/lib/rocDefaults", "@/lib/rsiRegimeDefaults", "@/lib/slowStochDefaults", "@/lib/tvaDefaults", "@/lib/zscoreDefaults"]);
+  assert.deepEqual([...src.matchAll(/from "(@\/lib\/[^"]+)"/g)].map((m) => m[1]).sort(), ["@/lib/comboDefaults", "@/lib/dualMaDefaults", "@/lib/gapAnalysisDefaults", "@/lib/harsiDefaults", "@/lib/maCrossDefaults", "@/lib/maSlopeDefaults", "@/lib/momentumDefaults", "@/lib/oscillatorsDefaults", "@/lib/rocDefaults", "@/lib/rsiRegimeDefaults", "@/lib/slowStochDefaults", "@/lib/tvaDefaults", "@/lib/zscoreDefaults"]);
 });
 
 test("research_evaluate, HARSI, Z-Score, Momentum and Combo: each page's Evaluate tab's state from what was asked, and one side where the page's Screen already reads one", async () => {
@@ -7359,6 +7359,92 @@ test("research_evaluate, the Reversion Scanner and Fibonacci: a name's own view 
   assert.deepEqual([byPage.get("scanner").evaluate, byPage.get("fib").evaluate, byPage.get("levels").evaluate], [{ run_with: ["research_evaluate"] }, { run_with: ["research_evaluate"] }, { run_with: ["research_screen"] }]);
 });
 
+test("research_evaluate, Gap Analysis: the page's run on settings of its own, the pooled tables and each name's gaps", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "research_evaluate", arguments: { page: "gapfill", tickers: ["AAA", "GLOB"], ...args } }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
+  const last = () => site.tryPosts.at(-1) as Post;
+  const rates = (rate: number | null, n: number) => ["1d", "5d", "20d", "60d"].map((h) => ({ h, rate, n }));
+  const gap = (date: string, dir: string, filled: boolean, over: Record<string, unknown> = {}) => ({ date, dir, sizePct: 1.234567, sizeAtr: 0.812345, fillLevel: 41.234567, filled, barsToFill: filled ? 3 : null, fillKey: filled ? "2026-12-08" : null,
+    maxFillPct: filled ? 100 : 41.23456, maePct: 2.345678, fwd: { "1d": 0.512345, "5d": -1.234567, "20d": null, "60d": null }, closedWith: true, earnings: false, ...over });
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryData["research-gap-evaluate"] = {
+    asked: 2, truncated: false, horizon: "20d", horizons: ["1d", "5d", "20d", "60d"], gaps: 3, gapsBeforeView: 5,
+    rows: [{ ticker: "AAA", bars: 1258, from: "2021-12-27", to: "2026-12-24", lastClose: 41.5, n: 3, up: 2, down: 1, rates: rates(66.666667, 3), everRate: 66.666667, medianBars: 2.5, openNow: 1, nearestPct: -3.456789, avgSize: 1.234567,
+      log: [gap("2026-12-15", "up", false, { sizeAtr: null }), gap("2026-12-03", "down", true, { earnings: true }), gap("2026-03-02", "up", true)] }, { ticker: "GLOB", none: true, why: "no price data" }],
+    summary: [{ key: "all", n: 3, filledEver: 2, everRate: 66.666667, sameBarRate: 33.333333, rates: rates(66.666667, 3), medianBars: 2.5, open: 1, avgSize: 1.234567 }, { key: "up", n: 2, filledEver: 1, everRate: 50, sameBarRate: 0, rates: rates(50, 2), medianBars: 3, open: 1, avgSize: 1.5 },
+      { key: "down", n: 0, filledEver: 0, everRate: null, sameBarRate: null, rates: rates(null, 0), medianBars: null, open: 0, avgSize: null }],
+    timeline: [{ period: "2026", up: 2, down: 1, n: 3, rate: 66.666667, eligible: 2 }],
+    bySize: [{ label: "1–2%", dir: "up", n: 2, rates: rates(50, 2), everRate: 50, medianBars: 3, avgMaxFill: 70.617284, avgMae: 2.345678, avgFwd: { "1d": 0.512345, "5d": -1.234567, "20d": null, "60d": null }, ladder: [100, 50, 50, 50] }],
+    conditions: { baseline: 66.666667, baseN: 2, results: [{ key: "rsi", label: "RSI(14)", gapBar: false, rows: [{ bucket: "<30", n: 1, total: 1, rate: 100, lift: 33.333333, medianBars: 3 }, { bucket: "50–70", n: 2, total: 2, rate: 50, lift: -16.666667, medianBars: 2 }] },
+      { key: "relVol", label: "Gap-bar relative volume", gapBar: true, rows: [{ bucket: "<1×", n: 0, total: 1, rate: null, lift: null, medianBars: null }, { bucket: "≥2×", n: 3, total: 3, rate: 66.666667, lift: 0, medianBars: 2.5 }] }] },
+  };
+  try {
+    // The page's own settings as the run reads them; what isn't asked is left to the page's defaults.
+    const d = (await call({})).data;
+    assert.deepEqual([last().screenId, last().spec], ["research-gap-evaluate", { list: [{ ticker: "AAA", name: "Alpha Realty" }, { ticker: "GLOB", name: "GLOB" }],
+      settings: { freq: "daily", type: "open", minPct: 0.5, minAtr: 0, datePreset: "5y", bench: "SPY" }, view: { dir: "both", earnings: "all", unit: "pct", hIdx: 2, splitDir: true } }]);
+    assert.deepEqual(d.asked, { page: "gapfill", names: 2, frequency: "daily", period: "5y", gap: "open", min_gap_pct: 0.5, benchmark: "SPY", direction: "both", earnings: "all", size_unit: "pct", size_edges: [0.5, 1, 2, 3, 5], horizon: 3, split_by_direction: true });
+    assert.deepEqual([d.gaps, d.horizon, d.horizons, d.stopped_early, d.not_evaluated, d.too_little_history, /old enough to say/.test(d.caution)], [3, "20d", ["1d", "5d", "20d", "60d"], undefined, [{ ticker: "GLOB", why: "no price data" }], undefined, true]);
+    const within = (pct: number | null, of: number) => Object.fromEntries(["1d", "5d", "20d", "60d"].map((h) => [h, { pct, of }]));
+    assert.deepEqual(d.summary, {
+      all: { gaps: 3, filled_ever_pct: 66.7, filled_on_gap_bar_pct: 33.3, filled_within: within(66.7, 3), median_bars_to_fill: 2.5, still_open: 1, avg_size_pct: 1.23 },
+      up: { gaps: 2, filled_ever_pct: 50, filled_on_gap_bar_pct: 0, filled_within: within(50, 2), median_bars_to_fill: 3, still_open: 1, avg_size_pct: 1.5 },
+      down: { gaps: 0, filled_ever_pct: null, filled_on_gap_bar_pct: null, filled_within: within(null, 0), median_bars_to_fill: null, still_open: 0, avg_size_pct: null },
+    });
+    // A rate is over the gaps old enough to say, not over every gap: the answer carries that count beside it.
+    assert.deepEqual(d.by_period, [{ period: "2026", gaps: 3, up: 2, down: 1, filled_within_horizon_pct: 66.7, of: 2 }]);
+    assert.deepEqual(d.by_size, [{ size: "1–2%", direction: "up", gaps: 2, filled_ever_pct: 50, filled_within: within(50, 2), median_bars_to_fill: 3, avg_deepest_fill_pct: 70.6, avg_worst_move_away_pct: 2.35,
+      avg_return_with_gap_pct: { "1d": 0.512, "5d": -1.23, "20d": null, "60d": null }, reached_pct_of_gap: { "25": 100, "50": 50, "75": 50, "100": 50 } }]);
+    assert.deepEqual(d.conditions, { baseline_filled_within_horizon_pct: 66.7, of: 2, by: [
+      { condition: "RSI(14)", buckets: [{ bucket: "<30", gaps: 1, filled_within_horizon_pct: 100, of: 1, against_baseline_points: 33.3, median_bars_to_fill: 3 }, { bucket: "50–70", gaps: 2, filled_within_horizon_pct: 50, of: 2, against_baseline_points: -16.7, median_bars_to_fill: 2 }] },
+      { condition: "Gap-bar relative volume", read_on: "the gap bar itself", buckets: [{ bucket: "<1×", gaps: 1, filled_within_horizon_pct: null, of: 0, against_baseline_points: null, median_bars_to_fill: null }, { bucket: "≥2×", gaps: 3, filled_within_horizon_pct: 66.7, of: 3, against_baseline_points: 0, median_bars_to_fill: 2.5 }] }] });
+    // A name: its own counts, and its gaps newest first.
+    assert.deepEqual(d.rows, [{ ticker: "AAA", bars: 1258, from: "2021-12-27", to: "2026-12-24", gaps: 3, up: 2, down: 1, filled_ever_pct: 66.7, filled_within: within(66.7, 3), median_bars_to_fill: 2.5, still_open: 1, nearest_open_fill_vs_price_pct: -3.46, avg_size_pct: 1.23,
+      record: [
+        { date: "2026-12-15", direction: "up", size_pct: 1.23, fill_level: 41.2346, still_open: true, deepest_fill_pct: 41.2, worst_move_away_pct: 2.35, return_with_gap_pct: { "1d": 0.512, "5d": -1.23, "20d": null, "60d": null } },
+        { date: "2026-12-03", direction: "down", size_pct: 1.23, size_atr: 0.812, fill_level: 41.2346, filled_on: "2026-12-08", bars_to_fill: 3, deepest_fill_pct: 100, worst_move_away_pct: 2.35, return_with_gap_pct: { "1d": 0.512, "5d": -1.23, "20d": null, "60d": null }, earnings: true },
+        { date: "2026-03-02", direction: "up", size_pct: 1.23, size_atr: 0.812, fill_level: 41.2346, filled_on: "2026-12-08", bars_to_fill: 3, deepest_fill_pct: 100, worst_move_away_pct: 2.35, return_with_gap_pct: { "1d": 0.512, "5d": -1.23, "20d": null, "60d": null } }] }]);
+    const two = (await call({ signals: 2 })).data.rows[0];
+    assert.deepEqual([two.record.map((x: any) => x.date), two.record_shown], [["2026-12-15", "2026-12-03"], 2]);
+    const three = (await call({ signals: 3 })).data.rows[0], none = (await call({ signals: 0 })).data;
+    assert.deepEqual([three.record.length, three.record_shown, none.rows[0].record, none.rows[0].gaps, Object.keys(none.summary)], [3, undefined, undefined, 3, ["all", "up", "down"]]);
+    // What was asked reaches the page's settings: the bars and its own date range, the gap's kind and least size, the
+    // view's filters, the buckets' unit and edges, and the horizon by its place among the bars' four.
+    await call({ frequency: "weekly", period: "all", fresh: true, settings: { gap: "full", min_gap_pct: 2, min_gap_atr: 0.5, benchmark: "", direction: "down", earnings: "exclude", size_unit: "atr", size_edges: "0.5 1.5", horizon: 1, split_by_direction: false } });
+    assert.deepEqual([last().fresh, last().spec.settings, last().spec.view], [true, { freq: "weekly", type: "full", minPct: 2, minAtr: 0.5, datePreset: "all", bench: "" }, { dir: "down", earnings: "exclude", unit: "atr", atrEdges: "0.5 1.5", hIdx: 0, splitDir: false }]);
+    const asked = (await call({ settings: { size_unit: "atr", benchmark: "", min_gap_atr: 0.25 } })).data.asked;
+    assert.deepEqual([asked.size_edges, asked.benchmark, asked.min_gap_atr], [[0.25, 0.5, 1, 2], null, 0.25]);
+    // A run that stopped at its cap says so.
+    site.tryData["research-gap-evaluate"] = { ...site.tryData["research-gap-evaluate"], truncated: true };
+    assert.match((await call({ settings: { min_gap_pct: 0 } })).data.stopped_early, /stopped collecting at its cap of gaps: raise min_gap_pct or ask for fewer names/);
+    const before = site.tryPosts.length;
+    for (const [args, why] of [
+      [{ side: "long" }, /gapfill has no side: Gap Analysis counts fills of every gap, both ways and at the bars' fixed horizons/], [{ target_return_pct: 5, min_hold_bars: 1 }, /gapfill has no target_return_pct, min_hold_bars/],
+      [{ period: "6m" }, /gapfill has no "6m" period: one of 1y, 2y, 3y, 5y, 10y, all/], [{ settings: { horizon: 5 } }, /gapfill's settings: horizon/], [{ settings: { gap: "island" } }, /gapfill's settings: gap/],
+      [{ settings: { size_edges: "small, big" } }, /gapfill's settings: size_edges: positive numbers as text/],
+      // The Open gaps screen's settings are that screen's, not this page's.
+      [{ settings: { fresh_bars: 3 } }, /no setting "fresh_bars"\. Its settings are gap, min_gap_pct, min_gap_atr, benchmark, direction, earnings, size_unit, size_edges, horizon, split_by_direction/],
+    ] as [Record<string, unknown>, RegExp][]) assert.match((await call(args)).error ?? "", why, JSON.stringify(args));
+    assert.equal(site.tryPosts.length, before, "refused before anything runs");
+  } finally { delete site.tryData["research-gap-evaluate"]; }
+
+  // research_pages: the page's Screen is Open gaps, on its own settings; its Evaluate is Gap Analysis, on its own.
+  const pageOf = async (page?: string) => JSON.parse(((await c.callTool({ name: "research_pages", arguments: page ? { page } : {} })) as { content: { text: string }[] }).content[0].text);
+  const gp = await pageOf("gapfill"), hub = await pageOf();
+  assert.deepEqual([Object.keys(gp.evaluate.settings), Object.keys(gp.screen.settings).join() === "min_gap_pct,direction" && !("gap" in gp.screen.settings), gp.evaluate.every_run.period, gp.evaluate.every_run.periods, gp.evaluate.every_run.frequencies],
+    [["gap", "min_gap_pct", "min_gap_atr", "benchmark", "direction", "earnings", "size_unit", "size_edges", "horizon", "split_by_direction"], true, "5y", ["1y", "2y", "3y", "5y", "10y", "all"], ["daily", "weekly", "monthly"]]);
+  assert.match(gp.evaluate.settings.horizon.what, /daily 1d, 5d, 20d, 60d; weekly 1w, 4w, 13w, 26w; monthly 1mo, 3mo, 6mo, 12mo/);
+  assert.match(gp.evaluate.not_offered, /The gaps still open now, with their fill odds, are research_screen's/);
+  assert.deepEqual((hub.pages as Record<string, any>[]).find((x) => x.page === "gapfill")!.evaluate, { run_with: ["research_evaluate"] });
+});
+
 test("save_research_screen: what each page's Alert me posts for a screen that has run, and nothing for one that hasn't", async () => {
   const cookie = await login();
   const { tokens } = await connect(cookie, "ticked");
@@ -7792,7 +7878,7 @@ test("research_pages: the hub's pages and verbs from the coverage list, and a pa
   assert.deepEqual(all.optimize_runs_on, runs);
   assert.deepEqual(Object.entries(coverage.research).filter(([, p]) => p.optimize?.is === "tool" && p.optimize.tools.includes("research_optimize")).map(([key]) => key).sort(), [...runs].sort());
   const byPage = new Map((all.pages as Record<string, any>[]).map((p) => [p.page, p]));
-  assert.deepEqual([byPage.get("roc").optimize, byPage.get("gapfill").evaluate, byPage.get("trendtemplate").screen, byPage.get("macross").evaluate], [
+  assert.deepEqual([byPage.get("roc").optimize, byPage.get("valscreen").evaluate, byPage.get("trendtemplate").screen, byPage.get("macross").evaluate], [
     { run_with: ["research_optimize"] }, { run_with: null, note: "not built yet: the page itself runs it" }, { run_with: ["run_screen"] },
     { run_with: ["research_evaluate"] },
   ]);

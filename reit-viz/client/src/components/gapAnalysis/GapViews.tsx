@@ -11,6 +11,7 @@ import {
   summarize, survivalCurve, makeBuckets, bucketTable, thresholdCurve, timeline, analyzeConditions, byName,
   BAR_UNIT, type GapEvent, type GapFreq, type GapSizeUnit, type NameMeta, type NameRow, type RateCell,
 } from "@/lib/gapAnalysis";
+import { gapSummaryGroups } from "@/lib/gapAnalysisRun";
 import { useTableSort } from "@/lib/useTableSort";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
@@ -71,11 +72,7 @@ export interface ViewProps {
 export function SummaryView({ events, freq, horizons, hIdx, hourlySession }: ViewProps & { hourlySession: boolean }) {
   const h = horizons[hIdx];
   const ch = useGapChrome();
-  const cols = useMemo(() => ([
-    { key: "all", label: "All gaps", s: summarize(events, horizons), evs: events },
-    { key: "up", label: "▲ Up", s: summarize(events.filter((e) => e.dir === "up"), horizons), evs: events.filter((e) => e.dir === "up") },
-    { key: "down", label: "▼ Down", s: summarize(events.filter((e) => e.dir === "down"), horizons), evs: events.filter((e) => e.dir === "down") },
-  ]), [events, horizons]);
+  const cols = useMemo(() => gapSummaryGroups(events, horizons), [events, horizons]);
   const tl = useMemo(() => timeline(events, h), [events, h]);
   const sameSession = (evs: GapEvent[]) => (evs.length ? (evs.filter((e) => e.sameSession).length / evs.length) * 100 : null);
   const rows: Array<{ label: string; title?: string; get: (c: (typeof cols)[number]) => React.ReactNode }> = [
