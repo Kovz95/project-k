@@ -549,7 +549,6 @@ In-App Channels' rules on `alert_inbox`, the queue on `alert_monitoring`, the Pr
     (`TodayTab.tsx`) and the Book's position rule (`lib/bookStore.ts`, as `lib/bookPositions.ts`) moved as they stood
     into `lib/dailySizesView.ts`; run against the old code on 8,000 random lists, Books and volumes, the notes and side
     notes rendered from the old JSX.
-<<<<<<< HEAD
 14. **Scatter's fit** (2026-12-26): `metric_cross_section` takes `fit` with two metrics: the page's fit of Y on X over
     the names with both on the day, on its log axes if asked. It answers the page's line (from 3 names) with the label
     it writes on the plot, or with `by` a line a group at a classification level (groups of 3 or more, as the page's
@@ -564,8 +563,6 @@ In-App Channels' rules on `alert_inbox`, the queue on `alert_monitoring`, the Pr
     /api/basket/ohlc`, which the charts read (`lib/basketOhlc.ts`), answers the same bars as rows that
     `/api/basket/series`, which the tool already read, answers as arrays (both run `computeBasketIndex` on the same
     spec), so the route is covered the same way and nothing moved.
-=======
->>>>>>> origin/main
 
 ## 5. Rules that stay
 
