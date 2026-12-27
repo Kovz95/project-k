@@ -89,6 +89,7 @@ import "@/lib/hints/momentumOptimizer";
 import { MOM_COL, MOM_PLOT_ROW } from "@/lib/hints/momentumOptimizer";
 import { evalMomScreenTicker, firingPass, signalOntoAxis, runMomentumItem, type FiringMode, type ScreenCfg, type SeriesData, type MomScreenSettings, type MomOptimizeSettings } from "@/lib/momentumEngine";
 import { loadRevisionValues, revisionChartMetric } from "@/lib/revisionSeries";
+import { momEvaluateRun } from "@/lib/momentumEvaluate";
 import { MOMENTUM_DEFAULTS, MOM_BUY_CATEGORIES, MOM_SCREEN_DEFAULTS, momConfigLabel, momEvalCfg, momFreqKey, momScreenLabel } from "@/lib/momentumDefaults";
 import { evalScreenSpec, firingScreenSummary } from "@/lib/screenAlertDefaults";
 import { useRollAdjust } from "@/lib/useRollAdjust";
@@ -374,77 +375,6 @@ export default function MomentumOptimizer() {
     }
   }, [filteredByUniverse, selectedTicker, tickers]);
 
-  const fetchSeriesData = useCallback(async (
-    ticker: string,
-    globalDates: string[]
-  ): Promise<SeriesData | null> => {
-    if (ticker === "__PAIR__") {
-      const ratio = await getYahooPairsRatio(pairTickerA, pairTickerB, globalDates);
-      if (!ratio || ratio.indices.length < 252) return null;
-      const priceDates = ratio.indices.map((idx: number) => globalDates[idx] ?? "");
-      return {
-        closes: ratio.prices,
-        priceDates,
-        globalIndices: ratio.indices.slice(),
-        revValues: new Array(ratio.prices.length).fill(NaN),
-        hasRevisions: false,
-      };
-    }
-
-    let globalIndices: number[] = [];
-    let closes: number[] = [];
-    // A price-only name keeps every bar on its own dates; `i` stands in for the axis index.
-    const priceOnly = await isPriceOnlyName(ticker);
-    let ownDates: string[] | null = null;
-    let priceCloses: number[] | undefined;
-
-    if (isMetricInput(inputSelection)) {
-      // Signal on the metric, outcomes on price (the old workbook path traded the metric).
-      const ss = await loadSignalSeries(ticker, inputSelection, { dateRange, minBars: 252 });
-      if (!ss) return null;
-      const ax = signalOntoAxis(ss, globalDates, priceOnly);
-      ({ globalIndices, closes, ownDates } = ax);
-      priceCloses = ax.priceCloses;
-      if (globalIndices.length < 252) return null;
-    } else if (inputSelection.kind === "workbook") {
-      const wb = await fetchWorkbookSeriesForTicker(ticker, inputSelection);
-      if (!wb || wb.closes.length < 252) return null;
-      const dateMap = new Map<string, number>();
-      for (let i = 0; i < globalDates.length; i++) dateMap.set(globalDates[i], i);
-      for (let i = 0; i < wb.closes.length; i++) {
-        const idx = priceOnly ? i : dateMap.get(wb.priceDates[i] ?? "");
-        if (idx != null && idx >= 0) { globalIndices.push(idx); closes.push(wb.closes[i]); }
-      }
-      if (priceOnly) ownDates = wb.priceDates.slice(0, closes.length) as string[];
-      if (globalIndices.length < 252) return null;
-    } else {
-      const raw = withPriceVariant(await (fetchTickerOHLCV as any)(ticker), priceVariantOf(inputSelection));
-      if (!raw || (raw as any).adjCloses.length < 252) return null;
-      const filtered = (filterByDateRange as any)(raw, dateRange);
-      const dates = filtered.dates.slice(0, filtered.adjCloses.length);
-      const dateMap = new Map<string, number>();
-      for (let i = 0; i < globalDates.length; i++) dateMap.set(globalDates[i], i);
-      for (let i = 0; i < filtered.adjCloses.length; i++) {
-        const idx = priceOnly ? i : dateMap.get(dates[i]);
-        if (idx != null && idx >= 0) { globalIndices.push(idx); closes.push(filtered.adjCloses[i]); }
-      }
-      if (priceOnly) ownDates = dates;
-      if (globalIndices.length < 252) return null;
-    }
-
-    let revValues = new Array(closes.length).fill(NaN);
-    let hasRevisions = false;
-    if (signalMode === "revision" && !priceOnly) {
-      try {
-        // Evaluate's own Rev Metric (it read the sweep's picker, so a different choice
-        // here was ignored); fiscal-year roll chain-linked out unless Roll adjust is off.
-        ({ revValues, hasRevisions } = await loadRevisionValues(ticker, evalRevMetric, globalIndices, globalDates, rollAdj));
-      } catch {}
-    }
-
-    const priceDates = ownDates ?? globalIndices.map(idx => globalDates[idx] || "");
-    return priceCloses ? { closes, priceDates, globalIndices, revValues, hasRevisions, priceCloses } : { closes, priceDates, globalIndices, revValues, hasRevisions };
-  }, [pairTickerA, pairTickerB, evalRevMetric, rollAdj, signalMode, dateRange, inputSelection]);
 
   const runEvaluate = useCallback(async () => {
     setEvalRunning(true);
@@ -454,155 +384,18 @@ export default function MomentumOptimizer() {
     const token = runTokenRef.current;
     setEvalPriceContext(null);
     try {
-      const globalDates = await getDates();
-      if (runMode === "pair" && (!pairTickerA || !pairTickerB || pairTickerA === pairTickerB)) {
-        setEvalRunning(false);
-        return;
-      }
-      let closes: number[], priceDates: string[], globalIndices: number[],
-        revValues: number[], hasRevisions: boolean;
-      // Metric input (M5): `closes` is the signal, `priceCloses` the outcome series.
-      let priceCloses: number[] | undefined;
-
-      if (runMode === "basket" && basketMode === "combined") {
-        if (basketTickers.length === 0) { setEvalRunning(false); return; }
-        const basket = (buildBasketOhlc as any)(basketTickers, baskets);
-        const basketData = await (getBasketOhlc as any)(basket, dateRange);
-        if (!basketData || basketData.closes.length < 252) { setEvalRunning(false); return; }
-        const dateMap = new Map<string, number>();
-        for (let i = 0; i < globalDates.length; i++) dateMap.set(globalDates[i], i);
-        globalIndices = [];
-        closes = [];
-        for (let i = 0; i < basketData.priceDates.length; i++) {
-          const idx = dateMap.get(basketData.priceDates[i]) ?? -1;
-          if (idx >= 0) { globalIndices.push(idx); closes.push(basketData.closes[i]); }
-        }
-        if (closes.length < 252) { setEvalRunning(false); return; }
-        priceDates = globalIndices.map(idx => globalDates[idx] || "");
-        revValues = new Array(closes.length).fill(NaN);
-        hasRevisions = false;
-      } else {
-        const ticker =
-          runMode === "pair" ? "__PAIR__" :
-          runMode === "basket" ? (basketTickers[0] ?? "") :
-          runMode === "single" ? selectedTicker :
-          filteredByUniverse[0]?.ticker ?? "";
-        if (!ticker) { setEvalRunning(false); return; }
-        const data = await fetchSeriesData(ticker, globalDates);
-        if (!data) { setEvalRunning(false); return; }
-        ({ closes, priceDates, globalIndices, revValues, hasRevisions, priceCloses } = data);
-      }
-
-      // Apply the frequency toggle (grid parity — Evaluate previously ignored
-      // it and always ran daily). W/M resample the series; W/D computes weekly
-      // momentum projected back onto daily bars (same as the grid path).
-      const evalFreqKey = runMode === "pair" ? "daily" : freqKey;
-      const evalActualFreq = (runMode === "pair" ? "daily" : frequency) as string;
-      let wodAgg: any = null;
-      if (evalFreqKey === "weekly" || evalFreqKey === "monthly") {
-        const ds = (weeklyDownsample as any)({ dates: priceDates, closes, adjCloses: closes }, evalFreqKey);
-        if ((ds.closes as number[]).length < (evalFreqKey === "monthly" ? 24 : 52)) { setEvalRunning(false); return; }
-        const map = ds.dailyIndexMap as number[];
-        revValues = map.map((di) => revValues[di]);
-        globalIndices = map.map((di) => globalIndices[di]);
-        if (priceCloses) { const pc = priceCloses; priceCloses = map.map((di) => pc[di]); }
-        closes = ds.closes as number[];
-        priceDates = ds.dates as string[];
-      } else if (evalActualFreq.endsWith("_on_daily") && (weeklyDownsample as any).aggregate) {
-        wodAgg = (weeklyDownsample as any).aggregate(closes, priceDates, evalActualFreq === "monthly_on_daily" ? "monthly" : undefined);
-      }
-      const evalOnDailyDiv = evalActualFreq === "monthly_on_daily" ? 21 : 5;
-      // Lookbacks are entered in trading days; on weekly / monthly bars they become bars
-      // (63d = 13 weeks / 3 months), exactly as the grid divides them (momentumSweep).
-      const coarseDiv = evalFreqKey === "weekly" ? 5 : evalFreqKey === "monthly" ? 21 : 1;
-      const toBars = (days: number) => (coarseDiv === 1 ? days : Math.max(1, Math.round(days / coarseDiv)));
-      const momFor = (lookback: number): (number | null)[] => {
-        if (wodAgg) {
-          const weeklyMom = computeMomentumReturn(wodAgg.prices, Math.max(1, Math.round(lookback / evalOnDailyDiv)));
-          return ((expandWeeklyToDaily as any)(
-            weeklyMom.map((v: number | null) => (v === null ? NaN : v)),
-            wodAgg.weekIndex,
-            closes.length
-          ) as number[]).map((v) => (Number.isNaN(v) ? null : v));
-        }
-        return computeMomentumReturn(closes, toBars(lookback));
-      };
-
-      const side = evalSide === "long" ? "buy" : "sell";
-      const signalIndices: number[] = [];
-
-      if (signalMode === "momentum") {
-        const mom = momFor(momentumLookback);
-        let prevAbove: boolean | null = null;
-        for (let i = toBars(momentumLookback); i < closes.length; i++) {
-          const val = mom[i];
-          if (val === null) { prevAbove = null; continue; }
-          const above = val >= evalThreshold;
-          if (prevAbove !== null) {
-            if (side === "buy" && !prevAbove && above) signalIndices.push(i);
-            if (side === "sell" && prevAbove && !above) signalIndices.push(i);
-          }
-          prevAbove = above;
-        }
-      } else if (signalMode === "revision") {
-        if (!hasRevisions) { setEvalRunning(false); return; }
-        const rev = computeRevisionMomentum(revValues, toBars(evalRevLookback));
-        let prevAbove: boolean | null = null;
-        for (let i = toBars(evalRevLookback); i < rev.length; i++) {
-          const val = rev[i];
-          if (val === null) { prevAbove = null; continue; }
-          const above = val >= evalThreshold;
-          if (prevAbove !== null) {
-            if (side === "buy" && !prevAbove && above) signalIndices.push(i);
-            if (side === "sell" && prevAbove && !above) signalIndices.push(i);
-          }
-          prevAbove = above;
-        }
-      } else {
-        const mom = momFor(momentumLookback);
-        // One year in the series' own bars (W/D + M/D are projected onto daily bars).
-        const window = evalFreqKey === "monthly" ? 12 : evalFreqKey === "weekly" ? 52 : 252;
-        const warmup = toBars(momentumLookback) + window;
-        let prevAbove: boolean | null = null;
-        for (let i = warmup; i < closes.length; i++) {
-          const pctile = computePercentileRank(mom, i, window);
-          if (pctile === null) { prevAbove = null; continue; }
-          const above = pctile >= evalThreshold;
-          if (prevAbove !== null) {
-            if (side === "buy" && !prevAbove && above) signalIndices.push(i);
-            if (side === "sell" && prevAbove && !above) signalIndices.push(i);
-          }
-          prevAbove = above;
-        }
-      }
-
-      signalIndices.sort((a, b) => a - b);
+      const out = await momEvaluateRun({ runMode, pairTickerA, pairTickerB, selectedTicker, filteredByUniverse, basketTickers, basketMode, baskets, inputSelection, dateRange, frequency, freqKey, rollAdj, signalMode, momentumLookback, evalThreshold, evalRevLookback, evalRevMetric, evalSide, targetReturn, minHold });
+      if (!out) return;
       if (token !== runTokenRef.current) return; // input switched mid-evaluate
-      // Outcomes (and the Hit Conditions price features) on PRICE; the signal ran on `closes`.
-      const outClose = priceCloses ?? closes;
-      // Horizons stay calendar time on weekly / monthly bars (1M = 4 weeks / 1 month).
-      const evalRes = (evaluateSignals as any)(outClose, priceDates, signalIndices, evalSide, targetReturn, minHold, null, "3M",
-        evalFreqKey === "weekly" || evalFreqKey === "monthly" ? evalFreqKey : null);
-      setEvalResult(evalRes);
+      setEvalResult(out.result);
       setEvalRanKey(startKey);
-      setEvalPriceContext({
-        prices: outClose,
-        highs: outClose.slice(),
-        lows: outClose.slice(),
-        volumes: null,
-        dates: priceDates,
-        globalIndices,
-        benchmarkPrices: null,
-        mode: runMode === "pair" ? "pair" : "single",
-        pairLegA: runMode === "pair" ? pairTickerA : undefined,
-        pairLegB: runMode === "pair" ? pairTickerB : undefined,
-      });
+      setEvalPriceContext(out.priceContext);
     } finally {
       setEvalRunning(false);
     }
   }, [runMode, selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode, baskets,
       dateRange, signalMode, momentumLookback, evalThreshold, evalRevLookback, evalRevMetric,
-      evalSide, targetReturn, minHold, fetchSeriesData, filteredByUniverse, frequency, freqKey]);
+      evalSide, targetReturn, minHold, filteredByUniverse, frequency, freqKey, rollAdj, inputSelection]);
 
   const setupLabel = useMemo(() => {
     const hLabel = MOMENTUM_HORIZONS.find(h => h.days === momentumLookback)?.label ?? `${momentumLookback}d`;

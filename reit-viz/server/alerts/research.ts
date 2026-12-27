@@ -710,6 +710,55 @@ const rocEvaluate: ResearchRun = async (spec) => {
   }));
 };
 
+// HARSI (/harsi-optimizer), Evaluate: lib/harsiEvaluate harsiEvaluateRun, on the price itself (no metric). Same spec.
+const harsiEvaluate: ResearchRun = async (spec) => {
+  const [ev, input] = await Promise.all([import("@/lib/harsiEvaluate"), import("@/lib/optimizerInputSeries")]);
+  const s = spec.settings;
+  return evaluateEach(spec, (ticker, dateRange) => ev.harsiEvaluateRun({
+    runMode: "single", pairTickerA: "", pairTickerB: "", selectedTicker: ticker, filteredByUniverse: [], basketTickers: [], basketMode: "separate", baskets: [],
+    inputSelection: input.defaultInputSelection, dateRange, resampleMode: s.resampleMode, hourlyRun: false, runMetric: null,
+    candleSmoothing: s.candleSmoothing, rsiSmoothed: s.rsiSmoothed, stochFit: s.stochFit,
+    evalSignalKind: s.evalSignalKind, evalCandleLen: s.evalCandleLen, evalRsiLen: s.evalRsiLen, evalStochLen: s.evalStochLen, evalSmoothK: s.evalSmoothK, evalSmoothD: s.evalSmoothD,
+    evalObThreshold: s.evalObThreshold, evalOsThreshold: s.evalOsThreshold, evalConfirmation: s.evalConfirmation, evalCompositeLookback: s.evalCompositeLookback, evalSide: s.evalSide,
+    targetReturn: s.targetReturn, minHold: s.minHold,
+  }));
+};
+
+// Z-Score (/z-optimizer), Evaluate: lib/zscoreEvaluate zEvaluateRun. Same spec.
+const zEvaluate: ResearchRun = async (spec) => {
+  const ev = await import("@/lib/zscoreEvaluate");
+  const s = spec.settings;
+  return evaluateEach(spec, (ticker, dateRange) => ev.zEvaluateRun({
+    mode: "single", pairTickerA: "", pairTickerB: "", selectedTicker: ticker, tickers: [], basketTickers: [], basketMode: "separate", baskets: [],
+    selectedMetric: s.selectedMetric, dateRange, frequency: s.frequency, freqKey: s.freqKey,
+    transform: s.transform, evalFracDiffD: s.evalFracDiffD, evalSignalType: s.evalSignalType, evalWindow: s.evalWindow, evalThreshold: s.evalThreshold, evalSide: s.evalSide,
+    targetReturn: s.targetReturn, evalHold: s.evalHold,
+  }));
+};
+
+// Momentum (/momentum), Evaluate: lib/momentumEvaluate momEvaluateRun, on the price itself. Same spec.
+const momEvaluate: ResearchRun = async (spec) => {
+  const [ev, input] = await Promise.all([import("@/lib/momentumEvaluate"), import("@/lib/optimizerInputSeries")]);
+  const s = spec.settings;
+  return evaluateEach(spec, (ticker, dateRange) => ev.momEvaluateRun({
+    runMode: "single", pairTickerA: "", pairTickerB: "", selectedTicker: ticker, filteredByUniverse: [], basketTickers: [], basketMode: "separate", baskets: [],
+    inputSelection: input.defaultInputSelection, dateRange, frequency: s.frequency, freqKey: s.freqKey, rollAdj: s.rollAdj,
+    signalMode: s.signalMode, momentumLookback: s.momentumLookback, evalThreshold: s.evalThreshold, evalRevLookback: s.evalRevLookback, evalRevMetric: s.evalRevMetric, evalSide: s.evalSide,
+    targetReturn: s.targetReturn, minHold: s.minHold,
+  }));
+};
+
+// Combo (/combo-optimizer), Evaluate: lib/comboEvaluate comboEvaluateRun, with the page's own triggers and filters. Same spec.
+const comboEvaluate: ResearchRun = async (spec) => {
+  const [ev, sw, input] = await Promise.all([import("@/lib/comboEvaluate"), import("@/lib/comboSweep"), import("@/lib/optimizerInputSeries")]);
+  const s = spec.settings, allTriggers = sw.buildTriggers(), allFilters = sw.buildFilters();
+  return evaluateEach(spec, (ticker, dateRange) => ev.comboEvaluateRun({
+    allTriggers, allFilters, evalTriggerKey: s.evalTriggerKey, evalFilterKeys: s.evalFilterKeys, evalDirection: s.evalDirection,
+    runMode: "single", pairTickerA: "", pairTickerB: "", selectedTicker: ticker, filteredAllTickers: [], basketTickers: [], basketMode: "separate", baskets: [],
+    inputSelection: input.defaultInputSelection, dateRange, frequency: s.frequency, targetReturn: s.targetReturn, minHold: s.minHold, horizon: s.horizon,
+  }));
+};
+
 // ── Universal Hit-Rate (/universal-screener): the page's Run on single names, lib/universalSweep runUniversalSweep,
 // with the settings as the page resolves them (none picked = its default signals). The answer is the library the
 // page would then hold, slim as its "Alert me" keeps it (the nightly re-detection reads these fields). No worker
@@ -738,6 +787,10 @@ export const RESEARCH: Record<string, ResearchRun> = {
   "research-tva-evaluate": tvaEvaluate,
   "research-oscillators-evaluate": oscEvaluate,
   "research-roc-evaluate": rocEvaluate,
+  "research-harsi-evaluate": harsiEvaluate,
+  "research-zscore-evaluate": zEvaluate,
+  "research-momentum-evaluate": momEvaluate,
+  "research-combo-evaluate": comboEvaluate,
   "research-universal-sweep": universalSweep,
   "research-ma-cross": maCross,
   "research-rsi-regime": rsiRegime,

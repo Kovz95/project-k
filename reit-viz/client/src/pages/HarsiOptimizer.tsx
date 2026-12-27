@@ -51,6 +51,7 @@ import {
   loadHarsiTickerData, loadHarsiPairData, loadHarsiItemData, loadHarsiMetricData, loadHarsiHourlyData, harsiRunMetric, harsiScreenFiring, type HarsiScreenSpec,
 } from "@/lib/harsiEngine";
 import { HOURLY_BARS_PER_DAY, HOURLY_MAX_NAMES, HOURLY_PLOT_HINT, isHourlyFrequency } from "@/lib/hourlyBars";
+import { harsiEvaluateRun } from "@/lib/harsiEvaluate";
 import { inputMetricOf, primeSignalMetric, metricHandoffSeries } from "@/lib/signalSeries";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
@@ -69,7 +70,7 @@ const weeklyDownsampleD = weeklyDownsamplePrices as any;
 import { fetchWorkbookSeriesForTicker as fetchWorkbookSeriesForTickerFn } from "@/lib/fetchWorkbookSeriesForTicker";
 const fetchWorkbookSeriesForTicker = fetchWorkbookSeriesForTickerFn as any;
 const LOAD_LANES = 8;
-import { GRID_PRESETS, GRID_SIZES, HARSI_DEFAULTS, HARSI_SCREEN_DEFAULTS, SIGNAL_KINDS, countCombos, harsiResample, harsiScreenSpec, parseHarsiConfig } from "@/lib/harsiDefaults";
+import { GRID_PRESETS, GRID_SIZES, HARSI_DEFAULTS, HARSI_EVAL_DEFAULTS, HARSI_SCREEN_DEFAULTS, SIGNAL_KINDS, countCombos, harsiResample, harsiScreenSpec, parseHarsiConfig } from "@/lib/harsiDefaults";
 import { firingScreenSummary } from "@/lib/screenAlertDefaults";
 import { P as PresetBar } from "@/components/PresetBar";
 import { useUniversePin } from "@/lib/universePin";
@@ -587,7 +588,7 @@ export default function HarsiOptimizer() {
   const [activeTab, setActiveTab] = useState("optimize");
   // MTF Deciles tab settings (persisted; in workspaces and presets).
   const [decilesCfg, setDecilesCfg] = usePersistedState<DecilesCfg>("harsi:deciles-cfg", DEFAULT_DECILES_CFG);
-  const [evalSide, setEvalSide] = useState("long");
+  const [evalSide, setEvalSide] = useState<string>(HARSI_EVAL_DEFAULTS.side);
   const [evalResult, setEvalResult] = usePersistedState<any>("harsi:evalResult", null);
   // Plot-freshness guard: the plot-input key captured when the last Evaluate
   // STARTED (null after a persisted restore → Plot disabled until re-run).
@@ -1079,137 +1080,12 @@ export default function HarsiOptimizer() {
     const evalToken = runTokenRef.current;
     setEvalPriceContext(null);
     try {
-      const dates = await getDates();
-      let data: any;
-      if (hourlyRun) {
-        const sym = runMode === "basket" ? (basketMode === "combined" ? "" : basketTickers[0] ?? "") : runMode === "single" ? selectedTicker : runMode === "pair" ? "" : filteredByUniverse[0]?.ticker ?? "";
-        data = sym ? await loadHarsiHourlyData(sym, dates, dateRange) : null;
-      } else if (runMetric) {
-        // HA-RSI on the metric, outcomes on price (data.priceCloses).
-        const sym = runMode === "basket" ? basketTickers[0] : runMode === "single" ? selectedTicker : filteredByUniverse[0]?.ticker ?? "";
-        data = sym ? await loadHarsiMetricData(sym, runMetric, resampleMode, dates, dateRange) : null;
-      } else if (runMode === "pair") {
-        if (!pairTickerA || !pairTickerB || pairTickerA === pairTickerB) {
-          setEvaluating(false);
-          return;
-        }
-        data = await loadPairData(pairTickerA, pairTickerB, dates, dateRange);
-      } else if (runMode === "basket") {
-        if (basketTickers.length === 0) {
-          setEvaluating(false);
-          return;
-        }
-        if (basketMode === "combined") {
-          const basket = buildBasketOhlc(basketTickers, baskets);
-          const bar = await getBasketOhlc(basket, dateRange);
-          if (!bar || bar.closes.length < 252) {
-            setEvaluating(false);
-            return;
-          }
-          const dateMap = new Map<string, number>();
-          for (let i = 0; i < dates.length; i++) dateMap.set(dates[i], i);
-          data = {
-            closes: bar.closes,
-            highs: bar.highs,
-            lows: bar.lows,
-            volumes: bar.volumes,
-            priceDates: bar.priceDates,
-            globalIndices: bar.priceDates.map((d: string) => dateMap.get(d) ?? -1),
-          };
-        } else {
-          const t0 = basketTickers[0];
-          data = await loadTickerData(t0, resampleMode, dates, dateRange);
-        }
-      } else {
-        const sym =
-          runMode === "single" ? selectedTicker : filteredByUniverse[0]?.ticker ?? "";
-        if (!sym) return;
-        data = await loadTickerData(sym, resampleMode, dates, dateRange);
-      }
-      if (!data) {
-        setEvaluating(false);
-        return;
-      }
-
-      // Compute HARSI indicators through the engine's door.
-      const { harsiCompute } = await import("@/lib/engine/charts");
-      const indicators = harsiCompute(data.closes, data.highs, data.lows, {
-        candleLength: evalCandleLen,
-        candleSmoothing,
-        rsiLength: evalRsiLen,
-        rsiSmoothed,
-        stochLength: evalStochLen,
-        smoothK: evalSmoothK,
-        smoothD: evalSmoothD,
-        stochFit,
-      });
-
-      const warmup = Math.max(evalCandleLen, evalRsiLen, evalStochLen) + 30;
-      const evalDir = evalSide === "long" ? "buy" : "sell";
-      let signals: { index: number; direction: string }[] = [];
-
-      if (evalSignalKind === "rsi_threshold") {
-        signals = detectRsiThresholdSignals(
-          indicators.rsi,
-          evalObThreshold,
-          evalOsThreshold,
-          warmup
-        );
-      } else if (evalSignalKind === "stoch_kd_cross") {
-        signals = detectStochKDCross(
-          indicators.stochK,
-          indicators.stochD,
-          evalObThreshold,
-          evalOsThreshold,
-          warmup
-        );
-      } else if (evalSignalKind === "ha_flip") {
-        signals = detectHaFlip(indicators.haClose, indicators.haOpen, evalConfirmation, warmup);
-      } else if (evalSignalKind === "composite") {
-        signals = detectComposite(
-          indicators.rsi,
-          indicators.stochK,
-          indicators.stochD,
-          evalObThreshold,
-          evalOsThreshold,
-          evalCompositeLookback,
-          warmup
-        );
-      }
-
-      const filteredIndices = signals
-        .filter((s) => s.direction === evalDir)
-        .map((s) => s.index)
-        .sort((a, b) => a - b);
-
-      // Outcomes on PRICE: on a metric run the metric only decides when a signal fires.
-      const px: number[] | undefined = data.priceCloses;
-      const evalRes = (evaluateSignals as any)(
-        px ?? data.closes,
-        data.priceDates,
-        filteredIndices,
-        evalSide,
-        targetReturn,
-        minHold,
-        null,
-        "3M",
-        resampleMode === "weekly" || resampleMode === "monthly" ? resampleMode : hourlyRun ? "hourly" : null // horizons stay calendar time on weekly / monthly / hourly bars
-      );
+      const out = await harsiEvaluateRun({ runMode, pairTickerA, pairTickerB, selectedTicker, filteredByUniverse, basketTickers, basketMode, baskets, inputSelection, dateRange, resampleMode, hourlyRun, runMetric, candleSmoothing, rsiSmoothed, stochFit, evalSignalKind, evalCandleLen, evalRsiLen, evalStochLen, evalSmoothK, evalSmoothD, evalObThreshold, evalOsThreshold, evalConfirmation, evalCompositeLookback, evalSide, targetReturn, minHold });
+      if (!out) return;
       if (evalToken !== runTokenRef.current) return; // Input Series switched: drop the stale result
-      setEvalResult(evalRes);
+      setEvalResult(out.result);
       setEvalRanKey(startKey);
-      setEvalPriceContext({
-        prices: px ?? data.closes,
-        highs: px ?? data.highs,
-        lows: px ?? data.lows,
-        volumes: data.volumes,
-        dates: data.priceDates,
-        globalIndices: data.globalIndices,
-        benchmarkPrices: null,
-        mode: runMode === "pair" ? "pair" : "single",
-        pairLegA: runMode === "pair" ? pairTickerA : undefined,
-        pairLegB: runMode === "pair" ? pairTickerB : undefined,
-      });
+      setEvalPriceContext(out.priceContext);
     } finally {
       setEvaluating(false);
     }
