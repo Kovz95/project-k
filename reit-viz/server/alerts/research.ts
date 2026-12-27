@@ -47,7 +47,8 @@ const maCross: ResearchRun = async (spec) => {
   const settings = { ...spec.settings, dateRange: fr.createDateRangeFromPreset(spec.datePreset), inputSelection: metric ? { kind: "workbook", metric } : input.defaultInputSelection };
   const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
   const rows = await boundedMap(spec.list as any[], async (meta) => {
-    const slot = await eng.runMaCrossItem(meta, settings, { dates, combinedBasket: null, sweep: async (p) => runMaSweep(p) });
+    // `combinedBasket`: the page's Basket › combined (the names as one index); a pair comes as its row (pairA, pairB).
+    const slot = await eng.runMaCrossItem(meta, settings, { dates, combinedBasket: spec.combinedBasket ?? null, sweep: async (p) => runMaSweep(p) });
     // Too little history (under a year of bars) or no prices: said, not dropped. On a metric, the name may not carry it.
     if (!slot) return { ticker: meta.ticker, none: true, ...(metric ? { why: `no "${metric}" on this name, or under a year of it` } : {}) };
     const configs = [...(slot.configs as any[])].sort((a, b) => (b?.bestScore ?? 0) - (a?.bestScore ?? 0));
@@ -873,10 +874,10 @@ const recordOf = (r: import("@/lib/backtestResult").BacktestResult) => ({
 
 /** An Evaluate run on each name of the list, as a page's single-name mode reads one: `one` is the page's moved
  *  handler on a name. No record: the name is said with the page's own note where it wrote one. */
-const evaluateEach = async (spec: any, one: (ticker: string, dateRange: any) => Promise<{ result: import("@/lib/backtestResult").BacktestResult; priceContext: { dates: string[] } } | { note: string } | null>) => {
+const evaluateEach = async (spec: any, one: (ticker: string, dateRange: any, meta: any) => Promise<{ result: import("@/lib/backtestResult").BacktestResult; priceContext: { dates: string[] } } | { note: string } | null>) => {
   const fr = await import("@/lib/forwardReturns");
   const rows = await boundedMap(spec.list as any[], async (meta) => {
-    const out = await one(meta.ticker, fr.createDateRangeFromPreset(spec.datePreset));
+    const out = await one(meta.ticker, fr.createDateRangeFromPreset(spec.datePreset), meta);
     if (!out) return { ticker: meta.ticker, none: true };
     if ("note" in out) return { ticker: meta.ticker, none: true, why: out.note };
     const d = out.priceContext.dates;
@@ -998,8 +999,14 @@ const comboEvaluate: ResearchRun = async (spec) => {
 const maCrossEvaluate: ResearchRun = async (spec) => {
   const [ev, input] = await Promise.all([import("@/lib/maCrossEvaluate"), import("@/lib/optimizerInputSeries")]);
   const s = spec.settings;
-  return evaluateEach(spec, (ticker, dateRange) => ev.maCrossEvaluateRun({
-    mode: "single", pairTickerA: "", pairTickerB: "", selectedTicker: ticker, tickers: [], basketTickers: [], basketMode: "separate", baskets: [],
+  // A pair comes as its row (pairA, pairB: the page's Pair mode on those legs); `combinedBasket` is the page's
+  // Basket › combined, whose one row stands for the whole list.
+  const basket: string[] | null = Array.isArray(spec.combinedBasket?.tickers) ? spec.combinedBasket.tickers : null;
+  return evaluateEach(spec, (ticker, dateRange, meta) => ev.maCrossEvaluateRun({
+    ...(meta.pairA && meta.pairB ? { mode: "pair", pairTickerA: meta.pairA, pairTickerB: meta.pairB, selectedTicker: "", basketTickers: [], basketMode: "separate" }
+      : basket ? { mode: "basket", pairTickerA: "", pairTickerB: "", selectedTicker: "", basketTickers: basket, basketMode: "combined" }
+      : { mode: "single", pairTickerA: "", pairTickerB: "", selectedTicker: ticker, basketTickers: [], basketMode: "separate" }),
+    tickers: [], baskets: [],
     // `inputMetric`: the page's Input Series on a workbook metric.
     inputSelection: s.inputMetric ? { kind: "workbook", metric: s.inputMetric } : input.defaultInputSelection, dateRange, frequency: s.frequency, returnBasis: s.returnBasis, peerLevel: s.peerLevel,
     signalType: s.signalType, maType: s.maType, evalSlowMaType: s.evalSlowMaType, evalFastPeriod: s.evalFastPeriod, evalSlowPeriod: s.evalSlowPeriod, evalMidPeriod: s.evalMidPeriod, evalWithPrice: s.evalWithPrice,

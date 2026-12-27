@@ -958,6 +958,33 @@ With `viz:write`:
       return after it, an Optimize side's average return a month on held to the price, a Screen's side on the
       metric, and on W/D the weekly averages built here from each week's last close (a week counts once no weekday
       is left in it) for Evaluate, Optimize's counts and the Screen's side.
+  - **Pairs, and the names as one basket** (2026-12-27, B5): on all four of MA Cross's tools.
+    - Two arguments of the tools themselves, read once for all four (`server/mcp/researchSubject.ts`,
+      `readSubject`): `pairs: ["A/B", …]` in place of `tickers` or a `list`, each pair one series, the price of A
+      over the price of B on the days both have one; `as_basket: true` with `tickers` or a `list`, the names as
+      one series. A page's entry takes them where it says so (`subjects`: what each runs on there, for
+      research_pages' `also_takes`, and what doesn't go with it); asked of another page the refusal names the
+      pages that take them.
+    - On MA Cross a pair is the page's Pair Combo row (`{ ticker: "A/B", pairA, pairB }`, mode `pairCombo`; the
+      Evaluate run reads it as the page's Pair mode on its legs) and a basket is its Basket on "combined": one
+      row `BASKET:<A+B+C>` and the definition the page builds with no weighting given (`combinedBasket`), which
+      the site's own index answers (`POST /api/basket/ohlc`, `server/basketIndex.ts`: equal weights at its start,
+      then held, a later listing bought in at its weight, from 100). A saved list's own weighting isn't read, as
+      the page's combined basket of a picked list doesn't read it.
+    - As the page has them: pairs on daily bars only (its pair modes offer no other frequency), both on the price
+      (a metric is refused; the page ignores one there) and on their own returns (the relative basis reads a
+      name's class: refused). A pair needs a year of days on which both legs have a price.
+    - The answer says what the series is (`read_on`): a level or an entry is the ratio's, or the index's.
+    - A saved screen reopens the page in that mode (`scopePreset`): `mode: "pairCombo"` with
+      `pairCombo: { pairs: [{ a, b }] }`, which the page's restore hands its picker (`hydrate`: explicit pairs
+      stand before the legs' combinations, and with no `legs` given the legs the browser keeps are left alone); or
+      `basketMode: "combined"` with the names.
+    - The page's own "Alert me" on Pair Combo saves no pair list with its state (`captureState` has no
+      `pairCombo`, though its restore reads one): a screen saved on the page reopens on whatever legs the browser
+      holds. The page's, as it is.
+    - Checked on the real runs: Optimize's counts and a side's average return a month on, the Screen's side now
+      and every Evaluate signal, each counted again on the ratio of the two closes and on the index, with a leg
+      that has too little history, a pair's reverse, and a basket on weekly bars.
   - **`basis: relative`** works since 2026-12-25. Until then the page's "Relative to peers" changed nothing in
     Optimize: the run loaded the peers' median and `computeForwardProfile` (`lib/forwardReturns`) never read it
     (found on production: the same numbers either way). Now the return to a horizon's end is less the peers'

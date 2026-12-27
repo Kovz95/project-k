@@ -35,10 +35,25 @@ series.NOVOL = walk();
 const SUBSECTOR: Record<string, string> = { AAA: "Office", BBB: "Office", T1: "Twins", T2: "Twins", SOLO: "Alone", NEW: "New", NOVOL: "Quiet" };
 const asked: string[] = [];
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json" } });
-g.fetch = async (u: any) => {
+/** A combined basket's index as the fake site answers it (the site's own is server/basketIndex.ts: equal weights at
+ *  the start, then held): 100 times the members' average growth since the first bar. Members are whole-history names. */
+const basketIndex = (tickers: string[]) => {
+  const members = tickers.map((t) => series[t]).filter((c) => c && c.length === axis.length);
+  return members.length ? axis.map((_, i) => (100 * members.reduce((sum, c) => sum + c[i] / c[0], 0)) / members.length) : [];
+};
+/** Each basket the site was asked for: its definition and the date range. */
+const basketAsks: { basket: Record<string, unknown>; dateRange?: { start: string | null; end: string | null } }[] = [];
+g.fetch = async (u: any, init?: { body?: unknown }) => {
   const url = new URL(String(u), `${BASE}/`);
   const p = url.pathname;
   asked.push(p);
+  // POST /api/basket/ohlc (server/routes.ts): the basket's bars inside the date range.
+  if (p === "/api/basket/ohlc") {
+    const body = JSON.parse(String(init?.body ?? "{}"));
+    basketAsks.push(body);
+    const index = basketIndex(body.basket?.tickers ?? []), start = body.dateRange?.start, end = body.dateRange?.end;
+    return json(index.map((close, i) => ({ date: axis[i], open: close, high: close * 1.01, low: close * 0.99, close, volume: 1e6 })).filter((b) => (!start || b.date >= start) && (!end || b.date <= end)));
+  }
   if (p === "/api/classification-overrides") return json({ overrides: {} });
   if (p === "/api/dates") return json(axis);
   // A name whose file is damaged (a series that isn't a list): a page's loader throws on it.
@@ -1466,6 +1481,8 @@ test("research-pca: the page's run on the group, a row a name, in each mode", as
 
 // ── Screen (server/mcp/researchScreen.ts): a page's "Screen this config", run by its nightly screen's own adapter ──
 import { ADAPTERS } from "../server/alerts/adapters";
+import { subjectMetas, type Subject } from "../server/mcp/researchSubject";
+import { buildBasketOhlc } from "../client/src/lib/basketOhlc";
 import { SCREENS, type ScreenAsk } from "../server/mcp/researchScreen";
 import { RSI_CATEGORIES as RSI_CATS, RSI_SCREEN_DEFAULTS, RSI_TRANSITIONS as RSI_TRANS, rsiConfigLabel, rsiScreenOf, rsiScreenSummary } from "@/lib/rsiRegimeDefaults";
 import { RSI_CATEGORIES as SWEEP_CATS } from "@/lib/rsiRegimeSweep";
@@ -5325,4 +5342,148 @@ test("an average's slope: the ratio less one above nought as it always was, the 
     [sweep, 'const d = slopeAt(indMA, last, slopeLookback, "change");'], [sweep, 'const s = slopeAt(maArr, last, slopeLookback, "relative");'], [sweep, 'const d1 = slopeAt(indMA, last, slopeLookback, "change");'], [sweep, 'const d2 = slopeAt(indMA, last - 1, slopeLookback, "change");'],
     [sweep, 'const s1 = slopeAt(maArr, last, slopeLookback, "relative");'], [sweep, 'const s2 = slopeAt(maArr, last - 1, slopeLookback, "relative");'], [sweep, "detectSlopeCurvatureSignals(sigPrices, maArr, slopeLookback, famSignals, start);"], [ev, "detectSlopeCurvatureSignals(workClose, maArr, slopeLookback, famSignals, start);"],
     [sweep, "const slope = slopeSeries(ma, slopeLookback, measure);"]] as [string, string][]) assert.ok(src.includes(line), line);
+});
+
+test("MA Cross on pairs and on the names as one basket: the ratio's and the index's own crossings counted again, on each of the four runs", async () => {
+  const e = EVALUATE.find((x) => x.key === "macross")!, sc = SCREENS.find((x) => x.key === "macross")!, op = OPT[0];
+  const tenY = createDateRangeFromPreset("10y").start as string, from = axis.findIndex((d) => d >= tenY), dates = axis.slice(from);
+  const priceOf = (t: string) => series[t].slice(from);
+  /** A pair as one series: the price of A over the price of B. */
+  const ratioOf = (a: string, b: string) => priceOf(a).map((v, i) => v / priceOf(b)[i]);
+  const indexOf = (tickers: string[]) => basketIndex(tickers).slice(from);
+  const sidesAt = (x: number[], ma: (number | null)[], start: number) => {
+    const up: number[] = [], down: number[] = [];
+    let prev: boolean | null = null;
+    for (let i = start; i < x.length; i++) { if (ma[i] == null) continue; const above = x[i] > ma[i]!; if (prev !== null && above !== prev) (above ? up : down).push(i); prev = above; }
+    return [up, down];
+  };
+  const mean = (xs: number[]) => xs.reduce((p, q) => p + q, 0) / xs.length;
+  const pairsOf = (...labels: string[]): Subject => ({ kind: "pairs", pairs: labels.map((label) => ({ a: label.split("/")[0], b: label.split("/")[1], label })) });
+  const basketOf = (...tickers: string[]): Subject => ({ kind: "basket", def: { name: tickers.join("+"), tickers } });
+  const BASKET = ["AAA", "BBB", "T1"], basketRow = "BASKET:AAA+BBB+T1";
+
+  // What a run is handed for each: a pair by its label with its legs, a basket as one row, as the page's own
+  // buildRunList makes them; and the page's basket definition with no weighting given.
+  assert.deepEqual(subjectMetas(pairsOf("AAA/BBB", "T1/SOLO")), [{ ticker: "AAA/BBB", name: "AAA/BBB", pairA: "AAA", pairB: "BBB" }, { ticker: "T1/SOLO", name: "T1/SOLO", pairA: "T1", pairB: "SOLO" }]);
+  assert.deepEqual(subjectMetas(basketOf(...BASKET)), [{ ticker: basketRow, name: basketRow }]);
+  assert.equal(subjectMetas({ kind: "names" }), null);
+  assert.deepEqual((basketOf(...BASKET) as { def: unknown }).def, buildBasketOhlc(BASKET, []), "the page's own definition of a combined basket");
+  const page = fs.readFileSync("client/src/pages/MACrossoverOptimizer.tsx", "utf8");
+  for (const line of ["list = pairCombo.pairs.map((d: any) => ({ ticker: d.label, name: d.label, pairA: d.a, pairB: d.b }));", "const def = buildBasketOhlc(basketTickers, baskets);", "list = [{ ticker: `BASKET:${def.name}`, name: `BASKET:${def.name}` }];",
+    'mode === "pair" || mode === "pairCombo" ? ["daily"] : undefined);', 'const runOnPriceMode = mode === "pair" || mode === "pairCombo" || (mode === "basket" && basketMode === "combined");']) assert.ok(page.includes(line), line);
+  assert.equal(fs.readFileSync("client/src/lib/usePairComboPicker.tsx", "utf8").includes("const label = `${a}/${b}`;"), true, "a pair's label on the page");
+
+  // ── Optimize. Each configuration's crossings of the series' own average, from its length and 126 bars on, and a
+  // side's average return a month on: the ratio's, or the index's.
+  const optRun = async (subject: Subject, settings: Record<string, unknown> = { signal: "price_cross", ma_types: "SMA" }) => {
+    const s = op.settings.parse(settings) as Record<string, unknown>;
+    assert.equal(op.refuse?.(s as never), undefined);
+    const spec = JSON.parse(JSON.stringify(op.spec({ frequency: "daily", period: "10y", target_return_pct: 5 }, s as never, subject)));
+    return { spec, rows: (await run({ ...spec, list: subjectMetas(subject), datePreset: "10y", top: 200 })).rows as any[] };
+  };
+  const holdSweep = (row: any, x: number[], what: string) => {
+    assert.deepEqual([row.swept, row.bars, row.from, row.to], [100, x.length, dates[0], dates.at(-1)], what);
+    let sides = 0;
+    for (const c of row.configs.filter((_: any, k: number) => k % 9 === 0)) {
+      const len = Number(/^Price × SMA (\d+)$/.exec(c.label)![1]), [up, down] = sidesAt(x, plainSma(x, len), len + 126);
+      assert.deepEqual(c.sides.map((y: any) => [y.side, y.signals]), [["price_above", up.length], ["price_below", down.length]], `${what} ${c.label}`);
+      for (const [k, at] of [up, down].entries()) {
+        const after = at.filter((i) => i + 21 < x.length).map((i) => x[i + 21] / x[i] - 1);
+        if (after.length) { near(c.sides[k].summary.avgReturn["1M"], mean(after), `${what} ${c.label} ${c.sides[k].side}: the series' own return a month on`); sides++; }
+      }
+    }
+    assert.ok(sides >= 10, `${what}: ${sides} sides' returns held to the series`);
+  };
+  const onPairs = await optRun(pairsOf("AAA/BBB", "BBB/AAA", "T1/SOLO", "AAA/NEW", "AAA/GONE", "T1/T2"));
+  assert.deepEqual([onPairs.spec.settings.mode, "combinedBasket" in onPairs.spec, onPairs.spec.settings.frequency], ["pairCombo", false, "daily"]);
+  assert.deepEqual(onPairs.rows.map((r) => [r.ticker, !!r.none]), [["AAA/BBB", false], ["BBB/AAA", false], ["T1/SOLO", false], ["AAA/NEW", true], ["AAA/GONE", true], ["T1/T2", false]], "a leg with under a year of days, or no prices, is no pair");
+  holdSweep(onPairs.rows[0], ratioOf("AAA", "BBB"), "AAA/BBB");
+  holdSweep(onPairs.rows[1], ratioOf("BBB", "AAA"), "BBB/AAA");
+  holdSweep(onPairs.rows[2], ratioOf("T1", "SOLO"), "T1/SOLO");
+  // The ratio, not either leg: neither leg's own run has the pair's crossings.
+  const legs = await run({ ...JSON.parse(JSON.stringify(op.spec({ frequency: "daily", period: "10y", target_return_pct: 5 }, op.settings.parse({ signal: "price_cross", ma_types: "SMA" }) as never))), list: [{ ticker: "AAA", name: "AAA" }, { ticker: "BBB", name: "BBB" }], datePreset: "10y", top: 200 });
+  const counts = (r: any) => JSON.stringify(r.configs.map((c: any) => [c.label, c.sides.map((y: any) => y.signals)]).sort());
+  assert.equal(new Set([counts(onPairs.rows[0]), counts(onPairs.rows[1]), counts(legs.rows[0]), counts(legs.rows[1])]).size, 4);
+  // A pair of two names with the same prices is a flat line at one: it never crosses its average.
+  assert.ok(onPairs.rows[5].configs.every((c: any) => c.sides.every((y: any) => y.signals === 0)), "T1/T2 is one throughout");
+  // The other signals read a pair too: a fast average against a slow one.
+  const crossed = (await optRun(pairsOf("AAA/BBB"), { signal: "crossover", ma_types: "SMA" })).rows[0];
+  const x0 = ratioOf("AAA", "BBB"), golden = sidesAt(plainSma(x0, 50).map((v) => v ?? NaN), plainSma(x0, 200), 200 + 126);
+  assert.deepEqual(crossed.configs.find((c: any) => c.label === "SMA 50/200").sides.map((y: any) => y.signals), [golden[0].length, golden[1].length], "SMA 50/200 on the ratio");
+
+  basketAsks.length = 0;
+  const onBasket = await optRun(basketOf(...BASKET));
+  assert.deepEqual([onBasket.spec.settings.mode, onBasket.spec.combinedBasket], ["basket", { name: "AAA+BBB+T1", tickers: BASKET }]);
+  assert.deepEqual(onBasket.rows.map((r) => r.ticker), [basketRow], "one row: the basket");
+  holdSweep(onBasket.rows[0], indexOf(BASKET), "the basket");
+  // The site was asked for the basket as the page asks: its definition and the run's date range.
+  assert.deepEqual(basketAsks, [{ basket: { name: "AAA+BBB+T1", tickers: BASKET }, dateRange: createDateRangeFromPreset("10y") }]);
+  // The index, not its members each on their own; and another basket is another index.
+  const other = await optRun(basketOf("AAA", "SOLO"));
+  assert.equal(new Set([counts(onBasket.rows[0]), counts(other.rows[0]), counts(legs.rows[0]), counts(legs.rows[1])]).size, 4);
+  holdSweep(other.rows[0], indexOf(["AAA", "SOLO"]), "another basket");
+  // A basket on weekly bars: the index's own weeks.
+  const sW = op.settings.parse({ signal: "price_cross", ma_types: "SMA" });
+  const weekly = (await run({ ...JSON.parse(JSON.stringify(op.spec({ frequency: "weekly", period: "10y", target_return_pct: 5 }, sW as never, basketOf(...BASKET)))), list: subjectMetas(basketOf(...BASKET)), datePreset: "10y", top: 5 })).rows[0];
+  assert.ok(weekly.bars > 400 && weekly.bars < indexOf(BASKET).length / 4, `${weekly.bars} weekly bars of the index`);
+  // A basket none of whose names has prices is no series.
+  assert.deepEqual((await optRun(basketOf("GONE", "NOPE"))).rows.map((r) => [r.ticker, r.none]), [["BASKET:GONE+NOPE", true]]);
+
+  // ── Screen. Where the series stands against its average now; the row is the pair, or the basket.
+  const hitsOf = async (subject: Subject, settings: Record<string, unknown>) => {
+    const c: ScreenAsk = { frequency: sc.defaults.frequency, period: sc.defaults.datePreset, firingFilter: "recent", firingBars: sc.defaults.firingBars };
+    const spec = JSON.parse(JSON.stringify(sc.spec(c, sc.settings.parse(settings), subjectMetas(subject)!, subject)));
+    return { spec, hits: await ADAPTERS[sc.kind](spec) };
+  };
+  const pairList = ["AAA/BBB", "BBB/AAA", "T1/SOLO", "SOLO/AAA", "AAA/NEW"];
+  const stood = new Set<string>();
+  for (const len of [20, 100]) {
+    const want = Object.fromEntries(pairList.filter((l) => l !== "AAA/NEW").map((l) => { const [a, b] = l.split("/"), x = ratioOf(a, b); return [l, x.at(-1)! > plainSma(x, len).at(-1)! ? "long" : "short"]; }));
+    for (const side of Object.values(want)) stood.add(side);
+    for (const side of ["long", "short"] as const) {
+      const { hits, spec } = await hitsOf(pairsOf(...pairList), { signal: "price_cross", length: len, signal_side: side, cross: "standing" });
+      assert.deepEqual(hits.map((h) => h.subject).sort(), Object.keys(want).filter((l) => want[l] === side).sort(), `pairs against their ${len}-bar average, ${side}`);
+      assert.deepEqual([spec.settings.mode, spec.combinedBasket, spec.list.length, spec.list[0]], ["pairCombo", null, 5, { ticker: "AAA/BBB", name: "AAA/BBB", pairA: "AAA", pairB: "BBB" }]);
+      assert.ok(hits.every((h) => h.key === `${h.subject}|Price × SMA ${len}|${side === "long" ? "buy" : "short"}`), hits[0]?.key);
+    }
+    const idx = indexOf(BASKET), wantB = idx.at(-1)! > plainSma(idx, len).at(-1)! ? "long" : "short";
+    for (const side of ["long", "short"] as const) {
+      const { hits, spec } = await hitsOf(basketOf(...BASKET), { signal: "price_cross", length: len, signal_side: side, cross: "standing" });
+      assert.deepEqual(hits.map((h) => h.subject), side === wantB ? [basketRow] : [], `the basket against its ${len}-bar average, ${side}`);
+      assert.deepEqual([spec.settings.mode, spec.combinedBasket, spec.list], ["basket", { name: "AAA+BBB+T1", tickers: BASKET }, [{ ticker: basketRow, name: basketRow }]]);
+    }
+  }
+  assert.deepEqual([...stood].sort(), ["long", "short"], "pairs stood on both sides");
+
+  // ── Evaluate. Every bar the series crossed its average to the side asked, and what the series did after each.
+  const evalRun = async (subject: Subject, ask: Record<string, any>, settings: Record<string, unknown>) => {
+    const c = { frequency: e.defaults.frequency, period: e.defaults.datePreset, side: e.defaults.side, targetPct: e.defaults.targetPct, minHold: e.defaults.minHold, ...ask };
+    const s = sc.settings.parse(settings);
+    const data = await RESEARCH[e.kind]({ list: subjectMetas(subject), datePreset: c.period, settings: e.settings(c, s), ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}) }) as { rows: any[] };
+    return { c, s, rows: data.rows, row: (t: string) => data.rows.find((r) => r.ticker === t) };
+  };
+  let counted = 0;
+  for (const [ask, settings] of [[{}, { signal: "price_cross", length: 20 }], [{ side: "short", minHold: 5 }, { signal: "price_cross", length: 50 }], [{ targetPct: 3 }, { fast: 10, slow: 50 }]] as [Record<string, any>, Record<string, any>][]) {
+    const cross = settings.signal === "price_cross";
+    const fired = (x: number[], side: string, s: Record<string, any>) => {
+      const fast = cross ? x : plainSma(x, s.fast).map((v) => v ?? NaN), slow = plainSma(x, cross ? s.length : s.slow), [up, down] = sidesAt(fast, slow.map((v, i) => (Number.isFinite(fast[i]) ? v : null)), (cross ? s.length : s.slow) + 5);
+      return side === "long" ? up : down;
+    };
+    const r = await evalRun(pairsOf("AAA/BBB", "T1/SOLO", "AAA/NEW"), ask, settings);
+    for (const label of ["AAA/BBB", "T1/SOLO"]) {
+      const [a, b] = label.split("/"), x = ratioOf(a, b);
+      assert.equal(r.row(label).bars, x.length);
+      holdRecord(r.row(label), recountRecord(x, dates, fired(x, r.c.side, r.s), r.c.side, r.c.targetPct, r.c.minHold), `macross on a pair ${JSON.stringify([ask, settings])} ${label}`);
+      counted += r.row(label).signals;
+    }
+    assert.equal(r.row("AAA/NEW").none, true, "a leg with under a year of days");
+    const rb = await evalRun(basketOf(...BASKET), ask, settings), idx = indexOf(BASKET);
+    assert.deepEqual(rb.rows.map((y) => y.ticker), [basketRow]);
+    holdRecord(rb.row(basketRow), recountRecord(idx, dates, fired(idx, rb.c.side, rb.s), rb.c.side, rb.c.targetPct, rb.c.minHold), `macross on a basket ${JSON.stringify([ask, settings])}`);
+    counted += rb.row(basketRow).signals;
+    // Not a member's own record, nor the pair's.
+    const alone = (await RESEARCH[e.kind]({ list: [{ ticker: "AAA", name: "AAA" }], datePreset: r.c.period, settings: e.settings(r.c, r.s) }) as { rows: any[] }).rows[0];
+    assert.equal(new Set([alone, r.row("AAA/BBB"), rb.row(basketRow)].map((y) => JSON.stringify(y.record.map((z: any) => z.date)))).size, 3);
+  }
+  assert.ok(counted >= 150, `${counted} crossings of a ratio or an index counted again`);
 });
