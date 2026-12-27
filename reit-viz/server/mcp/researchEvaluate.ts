@@ -20,7 +20,7 @@ import { ZSCORE_DEFAULTS, Z_EVAL_DEFAULTS, Z_SCREEN_DEFAULTS, zFreqKey } from "@
 import { MOMENTUM_DEFAULTS, MOM_SCREEN_DEFAULTS, momFreqKey } from "@/lib/momentumDefaults";
 import { COMBO_DEFAULTS, COMBO_SCREEN_DEFAULTS } from "@/lib/comboDefaults";
 import { tryKit, type Kit } from "./siteTools";
-import { SCREENS, slopeHorizonBars, slopeScanSettings, type ScreenPage } from "./researchScreen";
+import { SCREENS, slopeHorizonBars, slopeScanSettings, type ScreenAsk, type ScreenPage } from "./researchScreen";
 
 type Row = Record<string, any>;
 type Ctx = NonNullable<Parameters<Kit["tickersOf"]>[2]>;
@@ -50,6 +50,10 @@ export interface EvaluatePage {
    *  every bar, at each horizon and on each side at once. No side, target, wait or date range; the answer is the
    *  study. Why, for the refusal. Its `settings` answer the run's whole spec but the names. */
   study?: string;
+  /** The page's Evaluate is its Run's own table: every setup that qualified on each name, each with its record. The
+   *  run is the one its Screen builds its library with (the Screen entry's `library`), asked for whole. No side,
+   *  target, wait or date range. Why, for the refusal. */
+  table?: string;
   notOffered: string;
 }
 
@@ -190,6 +194,15 @@ export const EVALUATE: EvaluatePage[] = [
     study: "MA Slope's Evaluate is an event study: what followed each turn against what followed every bar, at every horizon and on both sides at once",
     notOffered: "hourly bars, pairs, a metric in place of the price, the average-path and distribution charts and the as-of replay: the page itself has those",
   },
+  {
+    // The run is the Screen entry's `library` (research-universal-sweep), asked for whole.
+    key: "universal", kind: "research-universal-sweep",
+    what: "The Universal Hit-Rate screener's own table on single names: every enabled signal, at each of its settings and on each side, backtested over each name's own history, and the setups that qualified (a hit rate at `horizon` over `hit_rate_pct`, with enough signals and enough a year). For each name: its qualified setups in the page's opening order (hit rate, highest first), each with its signals, how many a year, the hit and win rates, average and median return and t at the horizon, the first and last signal, whether it is firing now, every other horizon, and the latest signals its record counts (one inside another's cooldown isn't counted, so the last signal can be newer). `signals` is the most setups shown a name. The sweep can take minutes.",
+    defaults: { frequency: "daily", datePreset: "", side: "long", targetPct: 0, minHold: 0 },
+    settings: () => ({}),
+    table: "Universal Hit-Rate's Evaluate is its Run's table: every signal at each of its settings and on both sides, at the page's own target (settings.target_pct) and horizon, over each name's whole history",
+    notOffered: "pairs and the cointegration pair list, a metric as the technical signals' source, another metric for the valuation z-score, an as-of day and the table's column filters: the page itself has those",
+  },
 ];
 export const EVALUATE_KEYS = EVALUATE.map((p) => p.key) as [string, ...string[]];
 
@@ -202,8 +215,8 @@ const ownHold = (p: EvaluatePage): boolean => "min_hold_bars" in (screenOf(p.key
 const ownSide = (p: EvaluatePage): boolean => "signal_side" in (screenOf(p.key).settings as z.ZodObject<z.ZodRawShape>).shape;
 
 /** What a page's entry says of itself, for research_pages. */
-export const evaluateEveryRun = (p: EvaluatePage) => (p.trades ?? p.study ? {
-  frequency: p.defaults.frequency, frequencies: offeredOf(p), period: null, period_note: screenOf(p.key).noPeriod ?? null, no_side_target_or_wait: p.trades ?? p.study,
+export const evaluateEveryRun = (p: EvaluatePage) => (p.trades ?? p.study ?? p.table ? {
+  frequency: p.defaults.frequency, frequencies: offeredOf(p), period: null, period_note: screenOf(p.key).noPeriod ?? null, no_side_target_or_wait: p.trades ?? p.study ?? p.table,
 } : {
   frequency: p.defaults.frequency, frequencies: offeredOf(p), period: p.defaults.datePreset, periods: PERIODS,
   side: p.defaults.side, ...(ownSide(p) ? { side_is: "the configuration's signal_side: either word sets it" } : {}), target_return_pct: p.defaults.targetPct, min_hold_bars: p.defaults.minHold,
@@ -246,12 +259,50 @@ export function researchEvaluateTool(k: Kit): void {
   const { tryRun } = tryKit(k);
   const byKey = new Map(EVALUATE.map((p) => [p.key, p]));
 
+  /** A page whose Evaluate is its Run's table: the run its Screen builds its library with, asked for whole, and each
+   *  name's setups in the page's opening order (the hit rate at the horizon, highest first). */
+  const tableOf = async (p: EvaluatePage, sc: ScreenPage, a: { fresh: boolean; signals: number }, c: EvaluateAsk, s: Row, names: string[], metas: { ticker: string; name: string }[], screenAsk: ScreenAsk, ctx: Ctx) => {
+    if (!sc.library) throw new Error(`no library run for ${p.key}`);
+    const config = Object.fromEntries(Object.entries(sc.asked(s)).filter(([key]) => !(key in (p.screenOnly ?? {}))));
+    const asked = { page: p.key, names: names.length, frequency: c.frequency, ...config };
+    const t = await tryRun(sc.library.kind, { ...sc.library.spec(screenAsk, s, metas), full: true }, a.fresh, ctx);
+    if (t.status === "running") return { asked, running: true, seconds_so_far: Math.round(t.ms / 1000), note: "still running, and it carries on: call research_evaluate again with the same arguments to read it (or start_job, which waits)" };
+    const lib = ((t.data as { rows?: Row[] })?.rows ?? []);
+    const bySubject = new Map<string, Row[]>();
+    for (const r of lib) bySubject.set(k.upper(String(r.subject)), [...(bySubject.get(k.upper(String(r.subject))) ?? []), r]);
+    const setup = (r: Row) => ({
+      signal: r.signalLabel, id: r.signalId, family: r.family, setting: r.paramsLabel, side: r.direction, ...(r.source ? { read_on: r.source } : {}),
+      horizon: r.horizon, signals: r.occurrences, a_year: sig(r.freqPerYear, 3), hit_rate_pct: pct(r.hitRate), win_rate_pct: pct(r.winRate), avg_return_pct: sig(r.avgReturn, 4), median_return_pct: sig(r.medianReturn, 4), t_stat: sig(r.tStat, 3),
+      first_signal: r.firstSignalDate, last_signal: r.lastSignalDate, bars_since_last: r.lastSignalBarsAgo, firing_now: !!r.firingNow,
+      // Every horizon, as the page's expanded row has it.
+      horizons: Object.fromEntries(((r.allHorizons as Row[]) ?? []).map((h) => [h.horizon, { signals: h.count, hit_rate_pct: pct(h.hitRate), avg_return_pct: sig(h.avgReturn, 4), t_stat: sig(h.tStat, 3) }])),
+      // The signals the record counts, newest first: one inside another's cooldown isn't counted, so the last signal
+      // above can be newer than the newest of these.
+      ...(((r.recentSignalDates as string[]) ?? []).length ? { latest_counted: [...(r.recentSignalDates as string[])].reverse().slice(0, 5) } : {}),
+    });
+    const have = names.filter((n) => bySubject.has(n));
+    return {
+      asked, configuration: sc.label({ ...s, library_rows: lib }, screenAsk, names.length), data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.note ? { note: t.note } : {}),
+      qualified_setups: lib.length, names_with_one: have.length,
+      rows: have.map((n) => {
+        // The page's table as it opens: the hit rate at the horizon, highest first (a stable sort, as the page's).
+        const mine = bySubject.get(n)!.map((r, i) => ({ r, i })).sort((x, y) => (y.r.hitRate - x.r.hitRate) || x.i - y.i).map((x) => x.r);
+        return {
+          ticker: n, setups: mine.length, firing_now: mine.filter((r) => r.firingNow).length,
+          ...(a.signals > 0 ? { best: mine.slice(0, a.signals).map(setup), ...(mine.length > a.signals ? { best_shown: a.signals } : {}) } : {}),
+        };
+      }),
+      ...(have.length < names.length ? { no_setup_qualified: names.filter((n) => !bySubject.has(n)) } : {}),
+      caution: "Every signal, setting and side tried on each name's own past, and the ones that cleared the bar kept: the best of many is picked after the fact, so a high hit rate is no forecast, least of all on few signals. A name with no setup either cleared none or has no prices.",
+    };
+  };
+
   tool("research_evaluate", {
     title: "Research: evaluate",
     description: [
-      "One configuration of a Research page on the names given, signal by signal: the page's own Evaluate. For each name: how often the signal fired; at each horizon (1W to 1Y) the share that reached the target, the share that ended the right way, the average and median return, its t and the average worst move against; then the signals, newest first, each with its returns. No side, target or wait on dualma (a backtest: statistics and trades) or maslope (an event study: each side's table and turns).",
+      "One configuration of a Research page on the names given, signal by signal: the page's own Evaluate. For each name: how often the signal fired; at each horizon (1W to 1Y) the share that reached the target, the share that ended the right way, the average and median return, its t and the average worst move against; then the signals, newest first, each with its returns. No side, target or wait on dualma (a backtest: statistics and trades), maslope (an event study: each side's table and turns) or universal (its table of qualified setups).",
       "`page` and `settings` name the configuration, the same one research_screen takes (research_pages lists them; the rest is the page's default). `side` is the way each signal is traded (the page's own unless given; a configuration's `signal_side` is the same thing), `target_return_pct` the move that counts as a hit, `min_hold_bars` the bars a new signal waits after the last.",
-      "Returns are the price's own move in percent, so a short wins on a negative one. research_optimize says which configuration was best; this is one's whole record, and one picked for its record flatters itself.",
+      "Returns are the price's own move in percent, so a short wins on a negative one. research_optimize says which configuration was best; this is one's whole record.",
       "Up to 20 names a call (`tickers`, or a saved `list`). If it answers `running`, call again with the same arguments.",
     ].join(" "),
     inputSchema: {
@@ -273,7 +324,7 @@ export function researchEvaluateTool(k: Kit): void {
     const sc = screenOf(p.key);
     // A setting that is the Screen's alone, and what a backtest has none of: said before anything runs.
     for (const [key, why] of Object.entries(p.screenOnly ?? {})) if (a.settings?.[key] != null) throw new Error(`${a.page}'s Evaluate doesn't read ${key}: ${why}`);
-    const own = p.trades ?? p.study;
+    const own = p.trades ?? p.study ?? p.table;
     if (own) {
       const given = [["side", a.side], ["target_return_pct", a.target_return_pct], ["min_hold_bars", a.min_hold_bars]].filter(([, v]) => v != null).map(([k]) => k);
       if (given.length) throw new Error(`${a.page} has no ${given.join(", ")}: ${own}`);
@@ -298,13 +349,19 @@ export function researchEvaluateTool(k: Kit): void {
     const D = p.defaults;
     const c: EvaluateAsk = { frequency: a.frequency ?? D.frequency, period: a.period ?? D.datePreset, side: sided ? sc.asked(s).signal_side : a.side ?? D.side, targetPct: a.target_return_pct ?? D.targetPct, minHold: hold ? s.min_hold_bars : a.min_hold_bars ?? D.minHold };
     const names = k.tickersOf(a.list ? (await k.basket(k.api, a.list)).tickers : a.tickers!, 20, ctx);
+    // What the configuration needs of the site, and what the bars asked for rule out: the Screen's own.
+    const screenAsk = { frequency: c.frequency, period: c.period, firingFilter: "recent" as const, firingBars: 0 };
+    if (sc.prepare) Object.assign(s, await sc.prepare(s, k));
+    const noAsk = sc.refuseAsk?.(s, screenAsk, names.length);
+    if (noAsk) throw new Error(`${a.page}: ${noAsk}`);
     const book = new Map((await k.workbook(k.api)).map((n) => [k.upper(n.ticker), n]));
     const metas = names.map((t) => ({ ticker: t, name: book.get(t)?.name ?? t }));
+    if (p.table) return tableOf(p, sc, a, c, s, names, metas, screenAsk, ctx);
     const t = await tryRun(p.kind, p.study ? { list: metas, ...p.settings(c, s) } : p.trades ? { list: metas, settings: p.settings(c, s) } : { list: metas, datePreset: c.period, settings: p.settings(c, s) }, a.fresh, ctx);
     const config = Object.fromEntries(Object.entries(sc.asked(s)).filter(([key]) => !(key in (p.screenOnly ?? {}))));
     const asked = own ? { page: p.key, names: names.length, frequency: c.frequency, ...config }
       : { page: p.key, names: names.length, frequency: c.frequency, period: c.period, side: c.side, target_return_pct: c.targetPct, min_hold_bars: c.minHold, ...config };
-    const configuration = sc.label(s, { frequency: c.frequency, period: c.period, firingFilter: "recent", firingBars: 0 }, names.length);
+    const configuration = sc.label(s, screenAsk, names.length);
     if (t.status === "running") return { asked, configuration, running: true, seconds_so_far: Math.round(t.ms / 1000), note: "still running, and it carries on: call research_evaluate again with the same arguments to read it (or start_job, which waits)" };
     const rows = ((t.data as { rows?: Row[] })?.rows ?? []);
     const done = rows.filter((r) => !r.none);
@@ -320,8 +377,9 @@ export function researchEvaluateTool(k: Kit): void {
           sides: Object.fromEntries((r.studies as Row[]).map((st) => [STUDY_SIDES[st.side as keyof typeof STUDY_SIDES], {
             turns: st.events,
             // A horizon over the turns old enough to have reached it, against every bar's return over the same horizon.
+            // The page's table gives the t of the turns' mean return against nought, not of the edge: named for what it is.
             horizons: (st.horizons as Row[]).map((h) => ({ horizon: h.horizon, turns: h.count, mean_return_pct: sig(h.mean, 3), median_return_pct: sig(h.median, 3), went_up_pct: sig(h.pUp == null ? null : h.pUp * 100, 3),
-              p25_pct: sig(h.p25, 3), p75_pct: sig(h.p75, 3), every_bar_mean_pct: sig(h.base, 3), edge_points: sig(h.edge, 3), t: sig(h.t, 3) })),
+              p25_pct: sig(h.p25, 3), p75_pct: sig(h.p75, 3), every_bar_mean_pct: sig(h.base, 3), edge_points: sig(h.edge, 3), mean_t: sig(h.t, 3) })),
             ...(a.signals > 0 ? {
               record: (st.log as Row[]).slice(0, a.signals).map((x) => ({ date: x.date, slope_bps_per_bar: sig(x.slope, 3), return_pct: Object.fromEntries(Object.entries(x.fwd as Row).map(([h, v]) => [h, sig(v, 4)])) })),
               ...((st.log as Row[]).length > a.signals ? { record_shown: a.signals } : {}),
@@ -336,7 +394,7 @@ export function researchEvaluateTool(k: Kit): void {
       }),
       ...(rows.some((r) => r.none && !r.why) ? { too_little_history: rows.filter((r) => r.none && !r.why).map((r) => r.ticker) } : {}),
       ...(rows.some((r) => r.why) ? { not_evaluated: rows.filter((r) => r.why).map((r) => ({ ticker: r.ticker, why: r.why })) } : {}),
-      caution: "One configuration's past on each name: a handful of turns proves little, and a configuration picked for its record flatters itself. A side's table is over every bar; the summary's edge is on the bars before the holdout when one is kept. A conditioner is a split of few turns into fewer: trust one the holdout kept over one it didn't.",
+      caution: "One configuration's past on each name: a handful of turns proves little, and a configuration picked for its record flatters itself. A side's table is over every bar, and its mean_t is the t of the turns' mean return against nought, not of the edge; the summary's edge and t are on the bars before the holdout when one is kept. A conditioner is a split of few turns into fewer: trust one the holdout kept over one it didn't.",
     };
     // A backtest: its statistics in percent, and its trades newest first.
     if (p.trades) return {

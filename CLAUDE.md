@@ -719,7 +719,8 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
     (`trades`: Dual MA) and answers its statistics and trades, with no side, target, wait or date range. A page whose
     Evaluate is an event study says so too (`study`: MA Slope, the Deep Dive's panel for one configuration, whose
     pieces are `lib/maSlopeEvaluate.ts`; its summary is `slopeConfigRow`, research_optimize's own words). The Fractal
-    Trendline backtest's Evaluate is its Optimize with the sweep off. A page joins with one entry in `EVALUATE`; its configuration
+    Trendline backtest's Evaluate is its Optimize with the sweep off. A page whose Evaluate is its Run's own table
+    says so (`table`: Universal Hit-Rate, the run its Screen's `library` names, asked `full`). A page joins with one entry in `EVALUATE`; its configuration
     is its `SCREENS` entry's (settings, refusals, name). Run the old handler's body against the module before the
     old body goes.
   - Tests: `research-run` (the real engine) and `mcp.test.ts`.
