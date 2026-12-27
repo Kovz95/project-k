@@ -1,5 +1,6 @@
 import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { parsePairTicker } from "@/lib/pairSymbol";
+import { comparedOverlays, comparedPane, comparedSeries, indicatorsCopied, panesWithCompare } from "@/lib/comparedLayout";
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { allMetricsAvailable, isMetricUnavailable } from "@/lib/metricCategories";
@@ -1117,42 +1118,19 @@ export default function Dashboard() {
     const srcPaneId = mainPricePaneId();
     const srcPane = srcPaneId !== undefined ? panesRef.current.find((p) => p.id === srcPaneId) : undefined;
     // Overlay: onto the main price chart, which switches to Compare % (every line from 0% at the
-    // left edge of the view, one axis). Without a main price chart it goes below instead.
-    if (opts?.mode === "overlay" && srcPaneId !== undefined) {
-      const overlay: PlottedSeries = {
-        id: uniqueSeriesId(sym, "close"),
-        ticker: sym,
-        metric: "close",
-        color: getSeriesColor(plottedSeriesRef.current.length),
-        paneIndex: srcPaneId,
-        data,
-        visible: true,
-        label: `${tickerDisplayName(sym)} - close`,
-      };
+    // left edge of the view, one axis). Without a main price chart it goes below instead. The layout's
+    // pieces are lib/comparedLayout, which the connector's save_chart builds a compared chart with.
+    if (comparedOverlays(opts?.mode, srcPaneId)) {
+      const overlay = comparedSeries(sym, data, srcPaneId, uniqueSeriesId(sym, "close"), plottedSeriesRef.current.length, tickerDisplayName(sym));
       setPlottedSeries((prev) => [...prev, overlay]);
-      setPanes((prev) => prev.map((p) => (p.id === srcPaneId ? { ...p, compare: true } : p)));
+      setPanes((prev) => panesWithCompare(prev, srcPaneId));
       return;
     }
     const paneId = nextPaneId++;
-    const series: PlottedSeries = {
-      id: uniqueSeriesId(sym, "close"),
-      ticker: sym,
-      metric: "close",
-      color: getSeriesColor(plottedSeriesRef.current.length),
-      paneIndex: paneId,
-      data,
-      visible: true,
-      label: `${tickerDisplayName(sym)} - close`,
-    };
-    setPanes((prev) => [...prev, { id: paneId, label: `${stockLabel(sym)} — Price`, ticker: sym, freq: srcPane?.freq, log: srcPane?.log }]);
+    const series = comparedSeries(sym, data, paneId, uniqueSeriesId(sym, "close"), plottedSeriesRef.current.length, tickerDisplayName(sym));
+    setPanes((prev) => [...prev, comparedPane(paneId, sym, stockLabel(sym), srcPane)]);
     setPlottedSeries((prev) => [...prev, series]);
-    if (opts?.copyIndicators && srcPaneId !== undefined) {
-      setIndicatorsMap((prev) => {
-        const ind = prev[srcPaneId];
-        if (!ind) return prev;
-        try { return { ...prev, [paneId]: JSON.parse(JSON.stringify(ind)) }; } catch { return prev; }
-      });
-    }
+    if (opts?.copyIndicators && srcPaneId !== undefined) setIndicatorsMap((prev) => indicatorsCopied(prev, srcPaneId, paneId));
     setTimeout(() => document.querySelector(`[data-testid="chart-pane-${paneId}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }), 300);
   }, [resolveBasket, pushLayoutHistory, mainPricePaneId, stockLabel, tickerDisplayName, toast, warnNoData]);
 

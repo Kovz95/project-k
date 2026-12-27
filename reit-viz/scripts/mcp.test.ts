@@ -3521,6 +3521,23 @@ test("the tools that change something: only with the box ticked, each as the sit
   const dashSrc = fs.readFileSync("client/src/pages/Dashboard.tsx", "utf8");
   assert.ok(dashSrc.includes('import { parsePairTicker } from "@/lib/pairSymbol";') && dashSrc.includes("export { parsePairTicker };") && !dashSrc.includes("function parsePairTicker"));
 
+  // Names compared: Charts' + Add stock (lib/comparedLayout), after the rest. Each has prices at the chart's bar size;
+  // one below that copies the indicators has them checked on its own bars. Its label is the page's: with the name.
+  fresh();
+  seriesCalls.length = 0;
+  site.tryPosts.length = 0;
+  const cmp = (await run("save_chart", { name: "Compared", ticker: "AAA", indicators: ["rsi(14)"], compare: [{ ticker: " bbb ", copy_indicators: true }, { ticker: "OFFX", mode: "overlay" }] })).data;
+  assert.deepEqual(seriesCalls.map((c) => [c.expression, c.n]), [["rsi(14)", 86], ["rsi(14)", 86]], "on the chart's name, then on the one below that copies it");
+  const cmpPost = site.tryPosts.at(-1) as { spec: Record<string, any> };
+  assert.deepEqual(cmpPost.spec.compared, [{ ticker: "BBB", mode: "below", copyIndicators: true, label: "BBB \u00b7 Beta Office Trust" }, { ticker: "OFFX", mode: "overlay", copyIndicators: false, label: "OFFX" }]);
+  const [cmpMade] = posted("/api/custom-charts") as { name: string; state: Record<string, any> }[];
+  assert.deepEqual(cmpMade.state.panes, [{ id: 1, label: "AAA \u2014 Price", ticker: "AAA", compare: true }, { id: 2, label: "BBB \u00b7 Beta Office Trust \u2014 Price", ticker: "BBB" }]);
+  assert.deepEqual(cmpMade.state.plottedSeries.map((x: Record<string, any>) => [x.id, x.ticker, x.paneIndex, x.data]), [["AAA:close:1", "AAA", 1, []], ["BBB:close:2", "BBB", 2, []], ["OFFX:close:3", "OFFX", 1, []]]);
+  assert.deepEqual(cmpMade.state.indicatorsMap[2], cmpMade.state.indicatorsMap[1], "the price pane's indicators, copied");
+  assert.deepEqual(cmp.compared, [{ ticker: "BBB", mode: "below", indicators: "copied" }, { ticker: "OFFX", mode: "overlay" }]);
+  assert.deepEqual((await run("list_charts", { search: "Compared" })).data.charts[0].panes, [{ plots: ["price", "OFFX price"], indicators: ["rsi(14)"] }, { plots: ["BBB price"], indicators: ["rsi(14)"] }], "list_charts names each");
+  site.charts = site.charts.filter((c) => c.id !== cmp.id);
+
   // What can't be drawn is refused before anything is saved.
   fresh();
   for (const [args, why] of [
@@ -3538,6 +3555,12 @@ test("the tools that change something: only with the box ticked, each as the sit
     [{ ticker: "AAA/NOPE" }, /the site has no daily prices for AAA\/NOPE \(NOPE: no prices: FMP has none\)/],
     [{ ticker: "AAA/OFF", panes: ["P/FFO FY2"] }, /OFF isn't a workbook name: a pair's pane is A's series over B's/],
     [{ ticker: "AAA/CCC", panes: ["Dividend Yield"] }, /CCC has no series called "Dividend Yield"/],
+    [{ ticker: "AAA", compare: [{ ticker: "aaa" }] }, /AAA is already the main chart/],
+    [{ ticker: "AAA", compare: [{ ticker: "BBB" }, { ticker: "bbb", mode: "overlay" }] }, /BBB is in `compare` twice/],
+    [{ ticker: "AAA", compare: [{ ticker: "BBB/CCC" }] }, /"BBB\/CCC" in `compare` isn't a ticker/],
+    [{ ticker: "AAA", compare: [{ ticker: "BBB", mode: "overlay", copy_indicators: true }] }, /`copy_indicators` is for a name below/],
+    [{ ticker: "AAA", compare: [{ ticker: "NOPE" }] }, /the site has no daily prices for NOPE/],
+    [{ ticker: "AAA", indicators: ["volume_sma(5)"], compare: [{ ticker: "HELD", copy_indicators: true }] }, /the engine can't compute "volume_sma\(5\)" on HELD, which copies the chart's indicators: these bars have no volume/],
     [{ ticker: "OFF", panes: ["P/FFO FY2"] }, /OFF isn't a workbook name/],
     [{ ticker: "AAA", panes: ["P/Nothing"] }, /AAA has no series called "P\/Nothing"/],
   ] as [Record<string, unknown>, RegExp][]) assert.match((await run("save_chart", { name: "New one", ...args })).error!, why);

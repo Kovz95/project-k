@@ -128,3 +128,32 @@ test("the choices offered are Charts' own, and the worker's run is the builder",
   const defaults = read("client/src/lib/savedChartDefaults.ts");
   assert.deepEqual([...defaults.matchAll(/^import (type )?.* from "([^"]+)";$/gm)].filter((m) => !m[1]).map((m) => m[2]), ["@/lib/chartViewLayout"]);
 });
+
+test("names compared are added after the rest, as the page's + Add stock adds them (lib/comparedLayout)", () => {
+  const compared: NonNullable<SavedChartSpec["compared"]> = [
+    { ticker: " eee ", mode: "below", copyIndicators: true, label: "EEE · Echo" },
+    { ticker: "FFF", mode: "overlay", copyIndicators: false, label: "FFF" },
+    { ticker: "GGG", mode: "below", copyIndicators: false, label: "GGG" },
+  ];
+  const ask = { metrics: [PRICE_METRIC, "P/FFO FY2"], expressions: ["sma(200)"], log: true };
+  const base = buildSavedChart(spec(ask)).state, built = buildSavedChart(spec({ ...ask, compared })).state;
+  // What a chart's save carries is JSON: a pane's unset frequency is left out.
+  const json = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
+  assert.deepEqual(json(built.panes), [
+    { ...base.panes[0], compare: true }, base.panes[1],
+    { id: 3, label: "EEE · Echo \u2014 Price", ticker: "EEE", log: true }, { id: 4, label: "GGG \u2014 Price", ticker: "GGG", log: true },
+  ], "the overlay turns the price pane to Compare %; each name below gets the next pane, at the price pane's scale");
+  assert.deepEqual(built.plottedSeries.slice(0, 2), base.plottedSeries);
+  assert.deepEqual(built.plottedSeries.slice(2).map((x) => [x.id, x.ticker, x.metric, x.paneIndex, x.color, x.label, x.data, x.visible]), [
+    ["EEE:close:3", "EEE", "close", 3, getSeriesColor(2), "EEE - close", [], true],
+    ["FFF:close:4", "FFF", "close", 1, getSeriesColor(3), "FFF - close", [], true],
+    ["GGG:close:5", "GGG", "close", 4, getSeriesColor(4), "GGG - close", [], true],
+  ], "the next colour each, no data: Charts fetches it");
+  assert.deepEqual(Object.keys(built.indicatorsMap), ["1", "3"]);
+  assert.deepEqual([built.indicatorsMap[3], built.indicatorsMap[1]], [base.indicatorsMap[1], base.indicatorsMap[1]], "copied onto the first, whose pane copies them");
+  assert.notEqual(built.indicatorsMap[3], built.indicatorsMap[1], "a copy, not the same object");
+  // The page's own handler calls the same pieces.
+  const dash = read("client/src/pages/Dashboard.tsx");
+  for (const line of ["if (comparedOverlays(opts?.mode, srcPaneId)) {", "setPanes((prev) => panesWithCompare(prev, srcPaneId));",
+    "setPanes((prev) => [...prev, comparedPane(paneId, sym, stockLabel(sym), srcPane)]);", "setIndicatorsMap((prev) => indicatorsCopied(prev, srcPaneId, paneId));"]) assert.ok(dash.includes(line), line);
+});

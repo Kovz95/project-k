@@ -15,6 +15,7 @@ import { HA_SMOOTH_TYPES, type HandoffIndicator } from "@/lib/chartIndicatorHand
 import { CHART_CONFIG_DEFAULTS, LAYOUT_DEFAULT, PRICE_METRIC, viewLayout } from "@/lib/chartViewLayout";
 import type { SavedChartSpec } from "@/lib/savedChartDefaults";
 import { applyHandoffIndicators } from "@/lib/handoffApply";
+import { withComparedStock, type ComparedLayout } from "@/lib/comparedLayout";
 import { conditionIndicators } from "@/stock-alerts/viz/condition-indicators";
 
 export { SAVED_CHART_DEFAULTS, SAVED_CHART_FREQUENCIES, SAVED_CHART_HA_SMOOTH, SAVED_CHART_TYPES, type SavedChartSpec } from "@/lib/savedChartDefaults";
@@ -66,10 +67,23 @@ export function buildSavedChart(spec: SavedChartSpec): BuiltSavedChart {
 
   const read = conditionIndicators(spec.expressions);
   const applied = applyHandoffIndicators({}, [...switchIndicators(spec.switches), ...read.indicators]);
+  // Names compared, each as "+ Add stock" adds it to the chart as it stands, with the ids the page would hand out: the
+  // next pane id, and a series id no other series has (Dashboard uniqueSeriesId). The data is Charts' to fetch.
+  let layout: ComparedLayout = { panes, series, indicatorsMap: applied.applied ? { [pricePane.id]: applied.ind } : {} };
+  for (const c of spec.compared ?? []) {
+    const sym = c.ticker.trim().toUpperCase();
+    const ids = new Set(layout.series.map((s) => s.id));
+    let seq = layout.series.length + 1;
+    while (ids.has(`${sym}:close:${seq}`)) seq++;
+    layout = withComparedStock(layout, {
+      sym, data: [], mode: c.mode, copyIndicators: c.copyIndicators, srcPaneId: pricePane.id,
+      paneId: Math.max(...layout.panes.map((p) => p.id)) + 1, seriesId: `${sym}:close:${seq}`, displayName: sym, stockLabel: c.label,
+    });
+  }
   return {
     state: {
-      plottedSeries: series,
-      panes,
+      plottedSeries: layout.series,
+      panes: layout.panes,
       activeTicker: ticker,
       chartConfig: {
         ...CHART_CONFIG_DEFAULTS,
@@ -79,7 +93,7 @@ export function buildSavedChart(spec: SavedChartSpec): BuiltSavedChart {
         ...(spec.frequency !== "daily" ? { frequency: spec.frequency } : {}),
       },
       layoutMode: LAYOUT_DEFAULT,
-      indicatorsMap: applied.applied ? { [pricePane.id]: applied.ind } : {},
+      indicatorsMap: layout.indicatorsMap,
     },
     drawn: applied.labels,
     engine: read.engine,

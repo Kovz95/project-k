@@ -4006,9 +4006,9 @@ export function siteWriteTools(k: Kit): void {
   tool("save_chart", {
     title: "Save a chart",
     description: [
-      "Build a chart and save it on Charts for the person to open: it appears in Charts' My Charts menu under its ticker, laid out as the page lays one out. Nothing that is open changes. `name`, `ticker` (one name, or a pair as A/B, which Charts draws as A ÷ B; search_symbols has the spellings), `timeframe` (the bar size) and `chart_type`.",
-      "`indicators` are alert-engine calls drawn on the price, as indicator_readings takes them: sma(200), ema(50), rsi(14), bbands(20, 2), macd(12, 26, 9); list_indicators has them all. End one with _weekly or _monthly to compute it on those bars. Each is drawn as Charts' own indicator where the two give the same numbers, else as the engine's own line (`engine_lines`). One the engine can't compute on this name is refused, and nothing is saved.",
-      "Switches: `heikin_ashi` (true, or { smooth, period }), `vwap`, `fibonacci`, `trendlines`. `panes` adds a pane for each stored series of a workbook name (names from list_metrics), under the price; on a pair it is A's ÷ B's (A − B for a rate or a yield), so both need it. A chart of that name is kept unless `replace: true`, which overwrites it: pass that only when the person asked to replace that chart.",
+      "Build a chart and save it to Charts' My Charts menu, under its ticker, laid out as the page lays one out; nothing open changes. `ticker` is one name, or a pair as A/B (A ÷ B); search_symbols has the spellings. `timeframe` is the bar size.",
+      "`indicators` are alert-engine calls drawn on the price, as indicator_readings takes them (sma(200), rsi(14), bbands(20, 2); list_indicators has them all), with _weekly or _monthly at the end for those bars. Each is Charts' own indicator where the two agree, else the engine's line (`engine_lines`); one the engine can't compute here is refused, and nothing is saved.",
+      "Switches: `heikin_ashi` (true, or { smooth, period }), `vwap`, `fibonacci`, `trendlines`. `panes`: a pane for each stored series of a workbook name (list_metrics), under the price; on a pair A's ÷ B's (A − B for a rate or a yield), so both need it. `compare` adds names as Charts' + Add stock does: `below`, in a price pane of its own (`copy_indicators` copies the price's), or `overlay` on the price, which then reads as Compare %. A chart of that name is kept unless `replace: true`: only when the person asked to replace it.",
     ].join(" "),
     inputSchema: {
       name: z.string().min(1).max(80), ticker: z.string().min(1).max(40),
@@ -4017,13 +4017,14 @@ export function siteWriteTools(k: Kit): void {
       heikin_ashi: z.union([z.boolean(), z.object({ smooth: z.enum(SAVED_CHART_HA_SMOOTH), period: z.number().int().min(2).max(200) })]).default(false),
       vwap: z.boolean().default(false), fibonacci: z.boolean().default(false), trendlines: z.boolean().default(false),
       panes: z.array(z.string().min(1).max(80)).max(6).default([]), volume: z.boolean().default(SAVED_CHART_DEFAULTS.showVolume), log_scale: z.boolean().default(SAVED_CHART_DEFAULTS.log),
+      compare: z.array(z.object({ ticker: z.string().min(1).max(40), mode: z.enum(["below", "overlay"]).default("below"), copy_indicators: z.boolean().default(false) }).strict()).max(4).default([]),
       replace: z.boolean().default(false),
     },
     annotations: { ...CHANGES, title: "Save a chart" },
   }, (async (a: {
     name: string; ticker: string; timeframe: SavedChartSpec["frequency"]; chart_type: SavedChartSpec["chartType"]; indicators: string[];
     heikin_ashi: boolean | { smooth: (typeof SAVED_CHART_HA_SMOOTH)[number]; period: number }; vwap: boolean; fibonacci: boolean; trendlines: boolean;
-    panes: string[]; volume: boolean; log_scale: boolean; replace: boolean;
+    panes: string[]; volume: boolean; log_scale: boolean; compare: { ticker: string; mode: "below" | "overlay"; copy_indicators: boolean }[]; replace: boolean;
   }, ctx: Ctx) => {
     const name = a.name.trim();
     if (!name) throw new Error("the chart needs a name");
@@ -4070,6 +4071,31 @@ export function siteWriteTools(k: Kit): void {
       catch (e) { throw new Error(`the engine can't compute "${expression}" on ${t}: ${(e as Error).message}`); }
     }
 
+    // Names compared, as Charts' "+ Add stock" adds them (lib/comparedLayout): one name each, once, not the chart's
+    // own, with prices at the chart's bar size; one below that copies the indicators has them checked on its own bars.
+    const compared: NonNullable<SavedChartSpec["compared"]> = [];
+    if (a.compare.length) {
+      const wb = await workbook(api);
+      for (const c of a.compare) {
+        const sym = upper(c.ticker.trim());
+        if (sym.includes("/") || !okTicker(sym)) throw new Error(`"${c.ticker}" in \`compare\` isn't a ticker: each name compared is one name`);
+        if (sym === t) throw new Error(`${sym} is already the main chart: compare another name`);
+        if (compared.some((x) => x.ticker === sym)) throw new Error(`${sym} is in \`compare\` twice`);
+        if (c.mode === "overlay" && c.copy_indicators) throw new Error("`copy_indicators` is for a name below: an overlay is drawn on the price pane, among its indicators");
+        let own: Bars;
+        try { own = (await k.barsOn(sym, a.timeframe)).bars; }
+        catch (e) { throw new Error(`the site has no ${a.timeframe} prices for ${sym} (${(e as Error).message}): search_symbols finds a name's spelling`); }
+        if (c.copy_indicators) for (const expression of expressions) {
+          const { call, bars: on } = onBars(expression);
+          try { await d.series!(call, on ? (await k.barsOn(sym, on)).bars : own); }
+          catch (e) { throw new Error(`the engine can't compute "${expression}" on ${sym}, which copies the chart's indicators: ${(e as Error).message}`); }
+        }
+        // The page's label for the name (Dashboard stockLabel): with its name where the workbook has one.
+        const nm = wb.find((n) => upper(n.ticker) === sym)?.name;
+        compared.push({ ticker: sym, mode: c.mode, copyIndicators: c.copy_indicators, label: nm ? `${sym} · ${nm}` : sym });
+      }
+    }
+
     const have = (need(await api.get("/api/custom-charts"), "the saved charts") ?? []) as SavedChartRow[];
     const twin = have.find((c) => same(c.name, name));
     if (twin && !a.replace) return { saved: false, already_there: savedChartSummary(twin), note: "a chart of this name exists: pick another name, or pass replace: true if the person asked to replace it" };
@@ -4078,6 +4104,7 @@ export function siteWriteTools(k: Kit): void {
     const spec: SavedChartSpec = {
       ...SAVED_CHART_DEFAULTS, ticker: t, metrics: [PRICE_METRIC, ...extra], frequency: a.timeframe, chartType: a.chart_type, showVolume: a.volume, log: a.log_scale, expressions,
       switches: { ...(a.heikin_ashi ? { heikinAshi: a.heikin_ashi } : {}), ...(a.vwap ? { vwap: true as const } : {}), ...(a.fibonacci ? { fibLevels: true as const } : {}), ...(a.trendlines ? { autoTrendlines: true as const } : {}) },
+      ...(compared.length ? { compared } : {}),
     };
     const run = await tryRun("research-chart-state", spec, false, ctx);
     if (run.status === "running") return { saved: false, running: true, note: "the site is busy with another run: call save_chart again with the same arguments" };
@@ -4091,6 +4118,7 @@ export function siteWriteTools(k: Kit): void {
       saved: true, ...(twin ? { replaced: true } : {}), id: stored?.id ?? twin?.id ?? null, name: stored?.name ?? twin?.name ?? name, ticker: t, timeframe: a.timeframe,
       panes: spec.metrics.map((m) => (m === PRICE_METRIC ? "price" : m)), on_the_price: built.drawn,
       ...(built.engine.length ? { engine_lines: built.engine } : {}), ...(built.omitted.length ? { not_drawn: built.omitted } : {}),
+      ...(compared.length ? { compared: compared.map((c) => ({ ticker: c.ticker, mode: c.mode, ...(c.copyIndicators ? { indicators: "copied" } : {}) })) } : {}),
       open_it: `Charts, the My Charts menu: it is listed under ${t}`, saved_charts: have.length + (twin ? 0 : 1),
     };
   }), true);

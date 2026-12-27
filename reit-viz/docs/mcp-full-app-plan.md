@@ -125,8 +125,16 @@ What a person would otherwise click together, left saved for them to open.
   leg's own periods, the one still forming left out), from each leg's own bars. Refused: a basket leg, a name over
   itself, hourly bars (Charts builds a pair from daily ones) and VWAP (a ratio has no volume). Charts fetches both legs
   when the chart is opened, as it does for a pair saved there.
-- **Still to build under A1** (§8): two names compared, indicators on a metric pane; a wall's tiles and a pairs or
-  group wall. And a link that opens a saved chart
+- **Names compared** (2026-12-27): `save_chart`'s `compare` adds names as Charts' "+ Add stock" does, after the rest:
+  `below`, a price pane of its own at the price pane's frequency and scale (with the price pane's indicators,
+  copied, when `copy_indicators`), or `overlay` on the price pane, which turns to Compare %. The layout is the
+  page's (`lib/comparedLayout.ts`: the pieces of `Dashboard` addComparedStock, moved out as they stood, which the
+  page calls; run against the old on two seeds, about 16,100 checks each: the same; 15 of 15 changes caught), with
+  the ids the page hands out (the next pane, a series id no other series has). A name's label is the page's: with
+  its workbook name, else the ticker (the page also knows names searched on that device). Each name needs prices at
+  the chart's bar size; one below that copies the indicators has each checked on its own bars. Refused: the chart's
+  own name, a name twice, a pair, and `copy_indicators` on an overlay (the page offers it only below).
+- **Still to build under A1** (§8): indicators on a metric pane; a wall's tiles and a pairs or group wall. And a link that opens a saved chart
   directly (`?chart=<id>`), which needs a change to the page that has to be checked in a browser.
 
 **A2. Saves that were left on their pages** (`mcp-tools-sweep-plan.md` §5): a Stock Screener preset, a Scanner
@@ -881,7 +889,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 274: 222 covered, 18 partly, 13 to build, 8 off, 13 need none |
+| Things a person does on viz's pages | 275: 223 covered, 18 partly, 13 to build, 8 off, 13 need none |
 | Things a person does in the alert section | 50: 39 covered, 0 partly, 1 to build, 9 off, 1 need none |
 | Server routes | 272: 205 covered, 0 partly, 0 to build, 47 off, 20 need none |
 | Alert section actions | 133: 84 covered, 0 partly, 0 to build, 47 off, 2 need none |
@@ -905,7 +913,8 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Build a chart (a name, its bar size, indicators, Heikin-Ashi and the other switches, metric panes) and save it to My Charts to open | ✅ `save_chart` |
 |  | The saved charts; delete one | ✅ `list_charts`, `delete_chart` |
 |  | A saved chart of a pair (A ÷ B: its candles, its indicators and its series) | ✅ `save_chart` |
-|  | A saved chart of two names compared, or with indicators on a metric pane | ☐ A1 |
+|  | A saved chart of names compared (+ Add stock: a pane below, or overlaid as Compare %) | ✅ `save_chart` |
+|  | A saved chart with indicators on a metric pane | ☐ A1 |
 |  | Rename a saved chart | ✅ `rename_chart` |
 |  | A view template (label and metric panes), saved or deleted | ✅ `save_chart_view`, `delete_saved` |
 |  | The session as it stands saved as a named workspace, written over one, or opened | ✕ off: a workspace is every page's state in the browser's tab, which the server never sees: the Workspaces menu saves it, and opening one reloads the app there |

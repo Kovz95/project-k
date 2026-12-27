@@ -24,6 +24,10 @@ export interface SavedChartSpec {
   expressions: string[];
   /** Charts' switches for the price pane. `heikinAshi`: true, or smoothed by an average over a period. */
   switches: { heikinAshi?: true | { smooth: (typeof SAVED_CHART_HA_SMOOTH)[number]; period: number }; vwap?: true; fibLevels?: true; autoTrendlines?: true };
+  /** Other names, added after the rest as Charts' "+ Add stock" adds them (lib/comparedLayout): `below` in a price
+   *  pane of their own (with the price pane's indicators when `copyIndicators`), or `overlay` on the price pane, which
+   *  then reads as Compare %. `label` is the page's label for the name ("AAA · Its name"). None by default. */
+  compared?: { ticker: string; mode: "below" | "overlay"; copyIndicators: boolean; label: string }[];
 }
 
 /** A fresh Charts page's own settings, the price alone. */
