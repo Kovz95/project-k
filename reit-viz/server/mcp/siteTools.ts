@@ -4049,6 +4049,29 @@ export function siteWriteTools(k: Kit): void {
     };
   }), true);
 
+  // Charts' rename box on a saved chart (ChartArea → Dashboard renameCustomChartMut): the trimmed name, posted to its
+  // rename route, which changes the name and nothing else.
+  tool("rename_chart", {
+    title: "Rename a saved chart",
+    description: "Rename one of Charts' saved charts (its My Charts menu), as its rename box does: `chart` is its id or its exact name (list_charts has both), `name` the new name. Only the name changes: the chart, its data source and its place in the menu stay. A name another saved chart has is refused, so that each can still be found by name; two charts of one name are told apart by id.",
+    inputSchema: { chart: z.union([z.number().int().positive(), z.string().min(1).max(80)]), name: z.string().min(1).max(80) },
+    annotations: { ...CHANGES, title: "Rename a saved chart" },
+  }, (async (a: { chart: number | string; name: string }) => {
+    const name = a.name.trim();
+    if (!name) throw new Error("the new name is empty");
+    const have = (need(await api.get("/api/custom-charts"), "the saved charts") ?? []) as SavedChartRow[];
+    const hits = typeof a.chart === "number" ? have.filter((c) => c.id === a.chart) : have.filter((c) => same(c.name, a.chart as string));
+    if (!hits.length) throw new Error(`no saved chart ${typeof a.chart === "number" ? `has id ${a.chart}` : `is called "${a.chart}"`}: list_charts has them`);
+    if (hits.length > 1) throw new Error(`${hits.length} saved charts are called "${hits[0].name}" (ids ${hits.map((c) => c.id).join(", ")}): give the id`);
+    const chart = hits[0];
+    if (chart.name === name) return { renamed: false, chart: savedChartSummary(chart), note: "it already has this name" };
+    const taken = have.find((c) => c.id !== chart.id && same(c.name, name));
+    if (taken) throw new Error(`another saved chart is called "${taken.name}" (id ${taken.id}): give another name`);
+    const was = savedChartSummary(chart);
+    const now = need(await api.post(`/api/custom-charts/${chart.id}/rename`, { name }), "renaming the chart") as SavedChartRow;
+    return { renamed: true, id: chart.id, was: was.name, name: now?.name ?? name, chart: savedChartSummary({ ...chart, ...(now ?? {}), name: now?.name ?? name }) };
+  }), true);
+
   tool("delete_chart", {
     title: "Delete a saved chart",
     description: "Delete one of Charts' saved charts (its My Charts menu), by `chart`: its id, or its exact name (list_charts has both). Only when the person asked for that chart to be deleted: it can't be brought back. Two charts of one name are told apart by id.",

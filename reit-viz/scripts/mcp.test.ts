@@ -834,6 +834,14 @@ function mountSite(app: express.Express) {
     if (req.body.state !== undefined) chart.state = JSON.stringify(req.body.state);
     res.json(chart);
   });
+  app.post("/api/custom-charts/:id/rename", (req, res) => {
+    kept(req);
+    if (!req.body.name) return void res.status(400).json({ error: "name is required" });
+    const chart = site.charts.find((c) => c.id === Number(req.params.id));
+    if (!chart) return void res.status(404).json({ error: "Chart not found" });
+    chart.name = req.body.name;
+    res.json(chart);
+  });
   app.post("/api/custom-charts/:id/delete", (req, res) => { kept(req); site.charts = site.charts.filter((c) => c.id !== Number(req.params.id)); res.json({ ok: true }); });
   app.get("/api/ranking-templates", (_req, res) => void res.json(site.templates));
   app.post("/api/ranking-templates", (req, res) => { kept(req); const t = { id: site.templates.length + 1, label: req.body.label }; site.templates.push(t); res.json(t); });
@@ -2869,10 +2877,10 @@ test("the tools that change something: only with the box ticked, each as the sit
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
     return c;
   };
-  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "restore_book", "route_inbox", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_matrix_list", "save_nightly_scan", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pullback_setup", "save_ranking_template", "save_research_screen", "save_scan_setup", "save_scanner_preset", "save_screener_preset", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
+  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "rename_chart", "restore_book", "route_inbox", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_matrix_list", "save_nightly_scan", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pullback_setup", "save_ranking_template", "save_research_screen", "save_scan_setup", "save_scanner_preset", "save_screener_preset", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
   // The consent page says what the box covers; without it none of these tools is there to call.
   const asked = await connect(cookie, "asked");
-  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner template or preset, a ranking template, a Stock Screener preset, a template on a Research page's Templates bar, a Pullback in trend setup or a list of series on Correlation's Matrix tab \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
+  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one renamed or deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner template or preset, a ranking template, a Stock Screener preset, a template on a Research page's Templates bar, a Pullback in trend setup or a list of series on Correlation's Matrix tab \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
   assert.match((await connect(cookie)).html, /It can't change or delete what you've saved, send messages, or create alerts\./);
   const reader = await open(asked.tokens);
   assert.ok(!(await reader.listTools()).tools.some((t) => WRITES.includes(t.name)));
@@ -3441,6 +3449,25 @@ test("the tools that change something: only with the box ticked, each as the sit
   });
   assert.deepEqual((await run("list_charts", { ticker: "bbb" })).data.charts.map((c: { id: number }) => c.id), [7]);
   assert.deepEqual((await run("list_charts", { search: "TREND" })).data.matching, 1);
+
+  // rename_chart: Charts' rename box (ChartArea → Dashboard renameCustomChartMut): the trimmed name, posted to the
+  // rename route; nothing else of the chart changes.
+  fresh();
+  assert.match((await run("rename_chart", { chart: 99, name: "x" })).error!, /no saved chart has id 99/);
+  assert.match((await run("rename_chart", { chart: "office watch", name: "  " })).error!, /the new name is empty/);
+  assert.match((await run("rename_chart", { chart: "office watch", name: "TREND" })).error!, /another saved chart is called "Trend" \(id 8\): give another name/);
+  const sameName = (await run("rename_chart", { chart: 7, name: "Office watch" })).data;
+  assert.deepEqual([sameName.renamed, sameName.chart.id, sameName.note], [false, 7, "it already has this name"]);
+  assert.equal(site.runs.length, 0, "nothing posted for a refusal or the same name");
+  const stateBefore = site.charts.find((c) => c.id === 7)!.state;
+  const chartRenamed = (await run("rename_chart", { chart: "OFFICE WATCH", name: "  Office watch, weekly " })).data;
+  assert.deepEqual(posted("/api/custom-charts/7/rename"), [{ name: "Office watch, weekly" }]);
+  assert.equal(site.runs.length, 1);
+  assert.deepEqual([chartRenamed.renamed, chartRenamed.id, chartRenamed.was, chartRenamed.name, chartRenamed.chart.name, chartRenamed.chart.ticker], [true, 7, "Office watch", "Office watch, weekly", "Office watch, weekly", "BBB"]);
+  assert.equal(site.charts.find((c) => c.id === 7)!.state, stateBefore, "the chart itself is untouched");
+  const caseOnly = (await run("rename_chart", { chart: 7, name: "OFFICE WATCH, WEEKLY" })).data;
+  assert.deepEqual([caseOnly.renamed, caseOnly.name], [true, "OFFICE WATCH, WEEKLY"], "a change of case alone is a rename of its own chart, not a clash");
+  site.charts.find((c) => c.id === 7)!.name = "Office watch";
 
   // delete_chart: one chart, by id or exact name, through Charts' own delete.
   fresh();

@@ -96,9 +96,12 @@ What a person would otherwise click together, left saved for them to open.
   it will be drawn on. What Charts would refuse under the indicator's row is refused first, and nothing is saved.
 - **Never over what is there**: a chart of that name is kept unless `replace` is passed, and `delete_chart`
   deletes one chart by id or exact name, when asked.
-- **Still to build under A1** (§8): a pair's chart, two names compared, indicators on a metric pane, renaming a
-  chart; a view template; a wall saved from a list; the session saved as a named workspace. And a link that opens
-  a saved chart directly (`?chart=<id>`), which needs a change to the page that has to be checked in a browser.
+- **Renamed** (2026-12-27): `rename_chart` is Charts' rename box on a saved chart: the trimmed name posted to its
+  rename route, which changes nothing else. A name another saved chart has is refused, so that each can still be
+  found by name (the page itself doesn't refuse one).
+- **Still to build under A1** (§8): a pair's chart, two names compared, indicators on a metric pane; a view
+  template; a wall saved from a list; the session saved as a named workspace. And a link that opens a saved chart
+  directly (`?chart=<id>`), which needs a change to the page that has to be checked in a browser.
 
 **A2. Saves that were left on their pages** (`mcp-tools-sweep-plan.md` §5): a Stock Screener preset, a Scanner
 preset (its list and filters), a multi-timeframe setup. Each needs the page's builder as a pure module first, the
@@ -832,9 +835,9 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 270: 215 covered, 18 partly, 17 to build, 7 off, 13 need none |
+| Things a person does on viz's pages | 271: 216 covered, 18 partly, 17 to build, 7 off, 13 need none |
 | Things a person does in the alert section | 50: 39 covered, 0 partly, 1 to build, 9 off, 1 need none |
-| Server routes | 272: 194 covered, 0 partly, 12 to build, 46 off, 20 need none |
+| Server routes | 272: 195 covered, 0 partly, 11 to build, 46 off, 20 need none |
 | Alert section actions | 133: 84 covered, 0 partly, 0 to build, 47 off, 2 need none |
 
 Steps: **A1** a chart, a view, a wall or a workspace saved to open; **A2** presets that hold a page's own state
@@ -855,7 +858,8 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Create an alert from what is on the chart | ✅ `create_alerts` |
 |  | Build a chart (a name, its bar size, indicators, Heikin-Ashi and the other switches, metric panes) and save it to My Charts to open | ✅ `save_chart` |
 |  | The saved charts; delete one | ✅ `list_charts`, `delete_chart` |
-|  | A saved chart of a pair, of two names compared, or with indicators on a metric pane; rename one | ☐ A1 |
+|  | A saved chart of a pair, of two names compared, or with indicators on a metric pane | ☐ A1 |
+|  | Rename a saved chart | ✅ `rename_chart` |
 |  | A view template (label and metric panes) | ☐ A1 |
 |  | The session as it stands saved as a named workspace; the saved workspaces | ☐ A1 |
 |  | Live quote and the session so far | ✅ `price_bars` |
@@ -1239,12 +1243,11 @@ Every route and action is in the file with its line; these are the ones a step s
 
 Routes:
 
-- **A1** (15): `GET /api/chart-view-templates`, `POST /api/chart-view-templates`, `DELETE
+- **A1** (14): `GET /api/chart-view-templates`, `POST /api/chart-view-templates`, `DELETE
   /api/chart-view-templates/:id`, `POST /api/chart-view-templates/:id/delete`, `POST
-  /api/custom-charts/:id/rename`, `POST /api/workspace-folders/delete`, `POST /api/workspace-folders/rename`, `GET
-  /api/workspaces`, `POST /api/workspaces`, `DELETE /api/workspaces/:id`, `GET /api/workspaces/:id`, `PUT
-  /api/workspaces/:id`, `POST /api/workspaces/:id/delete`, `POST /api/workspaces/:id/move`, `POST
-  /api/workspaces/:id/update`
+  /api/workspace-folders/delete`, `POST /api/workspace-folders/rename`, `GET /api/workspaces`, `POST
+  /api/workspaces`, `DELETE /api/workspaces/:id`, `GET /api/workspaces/:id`, `PUT /api/workspaces/:id`, `POST
+  /api/workspaces/:id/delete`, `POST /api/workspaces/:id/move`, `POST /api/workspaces/:id/update`
 
 Actions:
 
