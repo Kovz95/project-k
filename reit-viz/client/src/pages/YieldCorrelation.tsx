@@ -24,15 +24,8 @@ import {
   RollingBeta, RollingCorr, RollingCurve, SectorMap, SpreadSensitivity, StatTests,
 } from "./yieldcorr/views";
 import SpreadTA from "./yieldcorr/SpreadTA";
+import { YC_DEFAULTS, YC_FREQS as FREQS, YC_WINDOWS as WINDOWS, type YcFreq } from "@/lib/ycChoices";
 
-const WINDOWS = [
-  { v: "63", l: "63d rolling (3mo)" }, { v: "126", l: "126d rolling (6mo)" }, { v: "252", l: "252d rolling (1yr)" },
-  { v: "504", l: "504d rolling (2yr)" }, { v: "756", l: "756d rolling (3yr)" },
-];
-// Return frequency: daily REIT closes and FRED constant-maturity yields aren't snapshotted at the
-// same moment, so daily rate betas are noisy; weekly (week-end to week-end) is the usual remedy.
-const FREQS = [{ v: "daily", l: "D" }, { v: "weekly", l: "W" }, { v: "monthly", l: "M" }] as const;
-type YcFreq = (typeof FREQS)[number]["v"];
 const TAB_GROUPS = [
   { id: "core", label: "Core Analysis", tabs: [["overlay", "Price Overlay"], ["curve", "Curve Overlay"], ["rolling", "Rolling Corr"], ["adjusted", "Adjusted Rolling"], ["matrix", "Corr Matrix"], ["stats", "Stat Tests"]] },
   { id: "advanced", label: "Advanced", tabs: [["rollingCurve", "Rolling Curve"], ["ranking", "Curve Ranking"], ["regime", "Regime"], ["beta", "Rolling Beta"], ["spread", "Spread"], ["sector", "Sector Map"], ["realrate", "Real Rate"], ["excess", "Excess Return"], ["spreadTA", "Spread TA"]] },
@@ -168,9 +161,9 @@ function FreshnessBadge({ f }: { f: YcFreshness }) {
 
 export default function YieldCorrelation() {
   const tv = useTimeView();
-  const [ticker, setTicker] = useState("VNQ");
-  const [win, setWin] = useState("252");
-  const [freq, setFreq] = useState<YcFreq>("daily");
+  const [ticker, setTicker] = useState(YC_DEFAULTS.ticker);
+  const [win, setWin] = useState(YC_DEFAULTS.window);
+  const [freq, setFreq] = useState<YcFreq>(YC_DEFAULTS.freq);
   const [tab, setTab] = useState("overlay");
   const getState = useCallback(() => ({ ticker, win, tab, freq }), [ticker, win, tab, freq]);
   const restore = useCallback((s: any) => {

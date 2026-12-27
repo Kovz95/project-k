@@ -55,6 +55,8 @@ import type { AdvEntry, AdvMap } from "@/lib/workbookAdv";
 import { JUDGE_AFTER, type DailyRecord, type DailyTest } from "@/lib/dailyRankRecord";
 import { READING_LABEL, readingOf } from "@/lib/dailyRankReading";
 import { sortRowsBy } from "@/lib/tableSortRows";
+import { YC_DEFAULTS, YC_FREQS, YC_WINDOWS } from "@/lib/ycChoices";
+import type { YcDashboard } from "@/pages/yieldcorr/shared";
 import type { Api, ApiAnswer, Bars, Ctx, OwnHistory, ToolDef, ToolDeps } from "./tools";
 
 /** What tools.ts lends: its `tool` (which registers one) and the helpers its own tools use. */
@@ -1784,18 +1786,90 @@ export function siteReadTools(k: Kit): void {
     };
   }));
 
+  /** Yield Correlation's dashboard for one name (GET /api/yc/dashboard, the page's own read), shaped: the full-period
+   *  correlations and their autocorrelation-adjusted significance, each rolling series' newest value and where it stands
+   *  in its own history, the regime table, and with `every` the rolling 10-year lines one value a period. */
+  const ycDashboard = async (a: { ticker?: string; window: number; bars: string; every: "none" | "week" | "month"; lookback_years: number }, through: { data_through: string | null }) => {
+    const ticker = upper(a.ticker ?? YC_DEFAULTS.ticker);
+    const res = await api.get(`/api/yc/dashboard?window=${a.window}&ticker=${encodeURIComponent(ticker)}${a.bars === "daily" ? "" : `&freq=${a.bars}`}`);
+    if (res.status === 404 && res.body?.error === "unknown ticker") throw new Error(`${ticker} is not one of the names Yield Correlation covers (yield_sensitivity's ranking lists them)`);
+    const d = need(res, "the yield correlations") as YcDashboard;
+    const r4 = (v: unknown) => (typeof v === "number" ? round(v, 4) : null);
+    const last = <T extends { date: string }>(rows: T[], key: keyof T) => { for (let i = rows.length - 1; i >= 0; i--) if (typeof rows[i][key] === "number") return rows[i]; return null; };
+    const from = (rows: { date: string }[]) => { const end = rows.at(-1)?.date; if (!end) return ""; const t = new Date(`${end}T00:00:00Z`); t.setUTCDate(t.getUTCDate() - Math.round(a.lookback_years * 365.25)); return t.toISOString().slice(0, 10); };
+    const stand = <T extends { date: string }>(rows: T[], key: keyof T) => {
+      const pts = rows.filter((r) => r.date >= from(rows) && typeof r[key] === "number").map((r) => r[key] as number);
+      const own = pts.length ? ownHistory(pts, pts[pts.length - 1]) : null;
+      return own ? { bars: own.n, pct: round(own.pct, 3), median: r4(own.median), low: r4(own.low), high: r4(own.high) } : null;
+    };
+    const m = d.correlationMatrix, md = d.metadata as YcDashboard["metadata"] & { bars?: number; windowBars?: number };
+    const rc = last(d.rollingCorrelations, "reit_vs_10y"), adj = last(d.adjustedRollingCorrelations, "sig_upper"), cc = last(d.rollingCurveCorr, "corr_10y2y");
+    const rb = last(d.rollingBeta, "beta_10y"), sp = last(d.spreadSensitivity, "corr_vs_spread"), rr = last(d.realRateSensitivity, "corr_vs_real");
+    const ex = d.earningsYieldSpread.at(-1) ?? null, ts = d.timeSeries.at(-1) ?? null, now = last(d.regimeCorrelations?.timeSeries ?? [], "yieldChange");
+    const rank = ((await api.get("/api/yc/curve-ranking")).body?.rankings ?? []) as { ticker: string; sector?: string }[];
+    const pts = (rows: { date: string }[], key: string): Pt[] => rows.filter((r) => r.date >= from(rows) && typeof (r as any)[key] === "number").map((r) => ({ time: r.date, value: (r as any)[key] }));
+    return {
+      ...through, ticker, ...(rank.find((x) => upper(x.ticker) === ticker)?.sector ? { group: rank.find((x) => upper(x.ticker) === ticker)!.sector } : {}),
+      window_days: a.window, bars: a.bars, ...(md.windowBars ? { window_bars: md.windowBars } : {}), observations: md.bars ?? md.dataPoints, from: md.startDate, to: md.endDate,
+      correlations: { vs_2y: r4(m.reit_vs_2y), vs_5y: r4(m.reit_vs_5y), vs_10y: r4(m.reit_vs_10y), y2_vs_y5: r4(m.yield2y_vs_5y), y2_vs_y10: r4(m.yield2y_vs_10y), y5_vs_y10: r4(m.yield5y_vs_10y) },
+      significance: d.autocorrelationAdjusted.map((x) => ({
+        pair: x.pair, r: r4(x.raw_correlation), observations: x.raw_n, effective_n: x.effective_n, se: r4(x.adjusted_se), t: round(x.t_stat, 3), p: round(x.p_value, 3),
+        ci_95: [r4(x.ci_lower), r4(x.ci_upper)], significant: x.significant,
+      })),
+      newest: {
+        rolling_corr: rc && { date: rc.date, vs_2y: r4(rc.reit_vs_2y), vs_5y: r4(rc.reit_vs_5y), vs_10y: r4(rc.reit_vs_10y), ...(adj ? { significant_beyond: r4(adj.sig_upper) } : {}), standing_10y: stand(d.rollingCorrelations, "reit_vs_10y") },
+        curve_corr: cc && { date: cc.date, vs_10y2y: r4(cc.corr_10y2y), vs_5y2y: r4(cc.corr_5y2y), vs_10y5y: r4(cc.corr_10y5y), standing_10y2y: stand(d.rollingCurveCorr, "corr_10y2y") },
+        beta_per_bp: rb && { date: rb.date, vs_2y: r4(rb.beta_2y), vs_5y: r4(rb.beta_5y), vs_10y: r4(rb.beta_10y), r2_2y: r4(rb.r2_2y), r2_5y: r4(rb.r2_5y), r2_10y: r4(rb.r2_10y), standing_10y: stand(d.rollingBeta, "beta_10y") },
+        spread: sp && { date: sp.date, corr_vs_10y2y: r4(sp.corr_vs_spread), spread_10y2y: r4(sp.spread) },
+        real_rates: rr && { date: rr.date, corr_vs_real: r4(rr.corr_vs_real), corr_vs_breakeven: r4(rr.corr_vs_breakeven), real_10y: r4(rr.realYield), breakeven_10y: r4(rr.breakeven) },
+        excess_vs_10y_treasury: ex && { date: ex.date, name_cum_pct: r4(ex.reitCumReturn), treasury_cum_pct: r4(ex.treasuryCumReturn), spread_pct: r4(ex.spread) },
+        yields: ts && { date: ts.date, y2: r4(ts.yield2y), y5: r4(ts.yield5y), y10: r4(ts.yield10y), real_10y: r4(ts.realYield10y), breakeven_10y: r4(ts.breakeven10y), price: r4(ts.reit) },
+      },
+      regimes: {
+        ...(now ? { now: { date: now.date, regime: now.regime, ten_year_change_126d_bp: r4(now.yieldChange) } } : {}),
+        rows: (d.regimeCorrelations?.correlations ?? []).map((x) => ({ regime: x.regime, observations: x.count, vs_2y: r4(x.r_vs_2y), vs_5y: r4(x.r_vs_5y), vs_10y: r4(x.r_vs_10y) })),
+      },
+      ...(a.every !== "none" ? {
+        every: a.every, lookback_years: a.lookback_years,
+        history: (() => {
+          // Each line's last value in each period, joined by the period (a line may end a period on another day).
+          const key = a.every === "month" ? monthNumber : weekNumber, every = a.every as "week" | "month";
+          const byPeriod = (rows: { date: string }[], k: string) => new Map(lastOfEach(pts(rows, k), every).map((p) => [key(p.time), p.value]));
+          const b10 = byPeriod(d.rollingBeta, "beta_10y"), cv = byPeriod(d.rollingCurveCorr, "corr_10y2y");
+          return lastOfEach(pts(d.rollingCorrelations, "reit_vs_10y"), every).map((p) => ({ date: p.time, corr_10y: r4(p.value), beta_10y: r4(b10.get(key(p.time))), curve_10y2y: r4(cv.get(key(p.time))) }));
+        })(),
+      } : {}),
+      reading: "correlations of the name's % returns with the change in each yield (bp) over the window; beta is the % return per 1bp; a regime is the 10-year's change over the last 126 days (rising above +50bp, falling below -50bp)",
+    };
+  };
+
   tool("yield_sensitivity", {
     title: "Sensitivity to rates",
     description: [
       "How each name's daily return has moved with Treasury yields, as the site's Yield Correlation pages rank it: its correlation with the daily change in the 2-, 5- and 10-year yield and in the 10y–2y spread over its whole history, with the spread over the last one and three years, its beta to the spread, and whether the spread correlation is distinguishable from none.",
       "`tickers` narrows it; `groups: true` answers each sub-industry's average instead. A negative correlation with the 10-year: the name has tended to fall on days yields rose.",
+      "`view: \"dashboard\"` is one `ticker`'s Yield Correlation page over a rolling `window` on daily, weekly or monthly `bars`: the full-period correlations and their autocorrelation-adjusted significance, the newest rolling correlations, betas and curve correlations with where each stands in its own history, the rate-regime table, and with `every` the rolling lines one value a period.",
     ].join(" "),
-    inputSchema: { tickers: z.array(z.string()).max(1000).optional(), groups: z.boolean().default(false), top: z.number().int().min(1).max(500).default(60) },
+    inputSchema: {
+      tickers: z.array(z.string()).max(1000).optional(), groups: z.boolean().default(false), top: z.number().int().min(1).max(500).default(60),
+      view: z.enum(["ranking", "dashboard"]).default("ranking").describe("ranking: every name (or each group) as above; dashboard: one name's Yield Correlation page"),
+      ticker: z.string().min(1).max(40).optional().describe(`the dashboard's name; left out, the page's (${YC_DEFAULTS.ticker})`),
+      window: z.number().int().refine((v) => YC_WINDOWS.some((w) => +w.v === v), { message: `window is one of ${YC_WINDOWS.map((w) => w.v).join(", ")} trading days (the page's)` })
+        .default(+YC_DEFAULTS.window).describe("the dashboard's rolling window in trading days, counted in the bars' own when weekly or monthly"),
+      bars: z.enum(YC_FREQS.map((f) => f.v) as [string, ...string[]]).default(YC_DEFAULTS.freq).describe("the dashboard's returns and yield changes: daily, week-end to week-end, or month-end to month-end"),
+      every: EVERY.default("none").describe("the dashboard's rolling 10-year correlation, beta and curve correlation, one value a week or a month"),
+      lookback_years: YEARS.describe("how far back the dashboard's own-history standing and `every` reach"),
+    },
     annotations: { ...READ_ONLY, title: "Sensitivity to rates" },
-  }, (async (a: { tickers?: string[]; groups: boolean; top: number }, ctx: Ctx) => {
+  }, (async (a: { tickers?: string[]; groups: boolean; top: number; view: "ranking" | "dashboard"; ticker?: string; window: number; bars: string; every: "none" | "week" | "month"; lookback_years: number }, ctx: Ctx) => {
     const health = (await api.get("/api/yc/health")).body as { endDate?: string | null; lastUpdated?: string | null } | undefined;
     const through = { data_through: health?.endDate ?? null };
     const r3 = (v: unknown) => (typeof v === "number" ? round(v, 3) : null);
+    if (a.view === "dashboard") {
+      if (a.tickers?.length || a.groups) throw new Error("the dashboard is one name's: ticker (tickers and groups are the ranking's)");
+      return ycDashboard(a, through);
+    }
+    if (a.ticker || a.every !== "none") throw new Error("ticker and every are the dashboard's (view: dashboard); the ranking takes tickers");
     if (a.groups) {
       const s = need(await api.get("/api/yc/sector-heatmap"), "the yield correlations")?.sectors as { sector: string; tickers: string[]; r_vs_2y: number | null; r_vs_5y: number | null; r_vs_10y: number | null; r_vs_spread: number | null }[];
       return { ...through, groups: (s ?? []).map((g) => ({ group: g.sector, names: g.tickers.length, vs_2y: r3(g.r_vs_2y), vs_5y: r3(g.r_vs_5y), vs_10y: r3(g.r_vs_10y), vs_spread: r3(g.r_vs_spread) })), reading: "each a group's average correlation of daily returns with the daily change in that yield, or in the 10y–2y spread" };

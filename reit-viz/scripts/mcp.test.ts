@@ -263,6 +263,8 @@ const site = {
   ] as Record<string, any>[],
   /** What the alert price database's counts answer: as stored, nothing stored (the action's zeros), or the stack down. */
   dbStats: "ok" as "ok" | "empty" | "down",
+  /** The queries Yield Correlation's dashboard was asked. */
+  ycAsked: [] as string[],
   prefs: new Map<string, unknown>([
     ["reit-viz:book", { v: 1, longs: [{ t: "AAA", w: 5, note: "core", at: "2026-11-02" }], shorts: [{ t: "BBB", w: null, note: "", at: "2026-12-01" }], window: 120, freq: "daily", topK: 3, hideBook: false, scope: null }],
     ["stock-alerts:time-zone:v1", "Europe/London"],
@@ -606,6 +608,33 @@ function mountSite(app: express.Express) {
     { ticker: "BBB", sector: "Office REITs", n_obs: 4000, corr_vs_2y: 0.0878026, corr_vs_5y: 0.137, corr_vs_10y: 0.1898187, corr_vs_spread: 0.1610047, r_vs_spread: 0.1610047, beta_vs_spread: 0.0874247, r2_spread: 0.02, annualized_vol: 32.4, corr_spread_1y: -0.1468, corr_spread_3y: null, significant: true, rank: 1 },
     { ticker: "AAA", sector: "Office REITs", n_obs: 3000, corr_vs_2y: -0.1, corr_vs_5y: -0.2, corr_vs_10y: -0.3123456, corr_vs_spread: -0.05, r_vs_spread: -0.05, beta_vs_spread: -0.01, r2_spread: 0.002, annualized_vol: 20, corr_spread_1y: 0.1, corr_spread_3y: 0.02, significant: false, rank: 2 },
   ] }));
+  // Yield Correlation's dashboard (server/yieldCorr.ts buildDashboard's shape): 300 days from 2025-10-01, the rolling
+  // lines empty for their first 60, the 10-year correlation rising by 0.001 a day, the regime rising after day 126.
+  app.get("/api/yc/dashboard", (req, res) => {
+    site.ycAsked.push(String(req.url).replace(/^[^?]*\?/, ""));
+    const t = String(req.query.ticker || "VNQ").toUpperCase();
+    if (!["AAA", "BBB", "VNQ"].includes(t)) return void res.status(404).json({ error: "unknown ticker", ticker: t });
+    const dates = Array.from({ length: 300 }, (_, i) => new Date(Date.UTC(2025, 9, 1) + i * 864e5).toISOString().slice(0, 10));
+    const on = (i: number, v: number) => (i < 60 ? null : v);
+    res.json({
+      metadata: { startDate: dates[0], endDate: dates[299], dataPoints: 300, lastUpdated: "2026-12-23T08:00:00Z", window: Number(req.query.window), ticker: t, ...(req.query.freq ? { bars: 60, windowBars: 50 } : {}) },
+      tickers: ["AAA", "BBB", "VNQ"],
+      timeSeries: dates.map((date, i) => ({ date, yield2y: 4 + i / 1000, yield5y: 4.1, yield10y: 4.2 + i / 3000, realYield10y: 1.9, breakeven10y: 2.3, reit: 100 + i })),
+      correlationMatrix: { reit_vs_2y: -0.1234567, reit_vs_5y: -0.2, reit_vs_10y: -0.3, yield2y_vs_5y: 0.9, yield2y_vs_10y: 0.8, yield5y_vs_10y: 0.95 },
+      autocorrelationAdjusted: [{ pair: `${t} vs 10Y`, raw_correlation: -0.3, raw_n: 299, effective_n: 280, adjusted_se: 0.0571234, t_stat: -5.2512, p_value: 0.0000012, ci_lower: -0.41, ci_upper: -0.19, significant: true }],
+      rollingCorrelations: dates.map((date, i) => ({ date, reit_vs_2y: on(i, -0.1), reit_vs_5y: on(i, -0.2), reit_vs_10y: on(i, -0.5 + i / 1000) })),
+      adjustedRollingCorrelations: dates.map((date, i) => ({ date, adj_r_2y: null, adj_r_5y: null, adj_r_10y: null, sig_upper: on(i, 0.12), sig_lower: on(i, -0.12) })),
+      rollingCurveCorr: dates.map((date, i) => ({ date, corr_10y2y: on(i, 0.05), corr_5y2y: 0.04, corr_10y5y: 0.03, sig_upper: null, sig_lower: null })),
+      rollingBeta: dates.map((date, i) => ({ date, beta_2y: -0.01, beta_5y: -0.02, beta_10y: on(i, -0.03 - i / 100000), r2_2y: 0.01, r2_5y: 0.02, r2_10y: 0.09 })),
+      spreadSensitivity: dates.map((date, i) => ({ date, corr_vs_spread: on(i, 0.07), spread: 0.45 })),
+      realRateSensitivity: dates.map((date, i) => ({ date, corr_vs_real: on(i, -0.25), corr_vs_breakeven: on(i, 0.1), realYield: 1.9, breakeven: 2.3 })),
+      earningsYieldSpread: [{ date: dates[299], reitCumReturn: 12.5, treasuryCumReturn: 3.25, spread: 9.25, yield10y: 4.35 }],
+      regimeCorrelations: {
+        correlations: [{ regime: "rising", count: 174, r_vs_2y: -0.2, r_vs_5y: -0.3, r_vs_10y: -0.4 }, { regime: "all", count: 300, r_vs_2y: -0.1, r_vs_5y: -0.2, r_vs_10y: -0.3 }],
+        timeSeries: dates.map((date, i) => ({ date, regime: i < 126 ? null : "rising", yieldChange: i < 126 ? null : 55 })),
+      },
+    });
+  });
   app.get("/api/yc/sector-heatmap", (_req, res) => void res.json({ sectors: [{ sector: "Office REITs", tickers: ["AAA", "BBB"], r_vs_2y: -0.0061, r_vs_5y: -0.0315, r_vs_10y: -0.0612634, r_vs_spread: 0.0555 }] }));
   app.get("/api/rs-ratings", (req, res) => void res.json({ frame: req.query.frame ?? "daily", computedAt: "2026-12-24T09:00:00Z", asOf: "2026-12-23", count: req.query.frame === "monthly" ? 0 : 4, ratings: req.query.frame === "monthly" ? null : { AAA: 91, BBB: 40, ZZZ: 99, YYY: 91 }, status: {} }));
   app.post("/api/liquidity/adv", (req, res) => {
@@ -2491,6 +2520,42 @@ test("yield_sensitivity, rs_ratings and liquidity", async () => {
   const all = (await call("yield_sensitivity", { top: 1 })).data;
   assert.deepEqual([all.names, all.shown, all.rows[0].ticker, all.rows[0].vs_spread_3y], [2, 1, "BBB", null]);
   assert.deepEqual((await call("yield_sensitivity", { groups: true })).data.groups, [{ group: "Office REITs", names: 2, vs_2y: -0.0061, vs_5y: -0.0315, vs_10y: -0.0613, vs_spread: 0.0555 }]);
+  // One name's dashboard: as the page opens (VNQ, 252 days, daily), then a name of the ranking on weekly bars.
+  const page = (await call("yield_sensitivity", { view: "dashboard" })).data;
+  assert.equal(site.ycAsked.at(-1), "window=252&ticker=VNQ", "the page's name, window and bars");
+  assert.deepEqual([page.ticker, page.window_days, page.bars, page.observations, page.from, page.to, page.group], ["VNQ", 252, "daily", 300, "2025-10-01", "2026-07-27", undefined]);
+  assert.deepEqual(page.correlations, { vs_2y: -0.1235, vs_5y: -0.2, vs_10y: -0.3, y2_vs_y5: 0.9, y2_vs_y10: 0.8, y5_vs_y10: 0.95 });
+  assert.deepEqual(page.significance, [{ pair: "VNQ vs 10Y", r: -0.3, observations: 299, effective_n: 280, se: 0.05712, t: -5.25, p: 0.0000012, ci_95: [-0.41, -0.19], significant: true }]);
+  // The newest rolling values; the 10-year correlation's is its highest of 240 (it rose every day).
+  assert.deepEqual(page.newest.rolling_corr, { date: "2026-07-27", vs_2y: -0.1, vs_5y: -0.2, vs_10y: -0.201, significant_beyond: 0.12, standing_10y: { bars: 240, pct: 99.8, median: -0.3205, low: -0.44, high: -0.201 } });
+  assert.deepEqual(page.newest.beta_per_bp, { date: "2026-07-27", vs_2y: -0.01, vs_5y: -0.02, vs_10y: -0.03299, r2_2y: 0.01, r2_5y: 0.02, r2_10y: 0.09, standing_10y: { bars: 240, pct: 0.208, median: -0.0318, low: -0.03299, high: -0.0306 } });
+  assert.deepEqual(page.newest.curve_corr.vs_10y2y, 0.05);
+  assert.deepEqual(page.newest.spread, { date: "2026-07-27", corr_vs_10y2y: 0.07, spread_10y2y: 0.45 });
+  assert.deepEqual(page.newest.real_rates, { date: "2026-07-27", corr_vs_real: -0.25, corr_vs_breakeven: 0.1, real_10y: 1.9, breakeven_10y: 2.3 });
+  assert.deepEqual(page.newest.excess_vs_10y_treasury, { date: "2026-07-27", name_cum_pct: 12.5, treasury_cum_pct: 3.25, spread_pct: 9.25 });
+  assert.deepEqual(page.newest.yields, { date: "2026-07-27", y2: 4.299, y5: 4.1, y10: 4.3, real_10y: 1.9, breakeven_10y: 2.3, price: 399 });
+  assert.deepEqual(page.regimes, { now: { date: "2026-07-27", regime: "rising", ten_year_change_126d_bp: 55 }, rows: [
+    { regime: "rising", observations: 174, vs_2y: -0.2, vs_5y: -0.3, vs_10y: -0.4 }, { regime: "all", observations: 300, vs_2y: -0.1, vs_5y: -0.2, vs_10y: -0.3 },
+  ] });
+  assert.equal(page.history, undefined, "no history unless asked");
+  const wk = (await call("yield_sensitivity", { view: "dashboard", ticker: "aaa", window: 504, bars: "weekly", every: "month" })).data;
+  assert.equal(site.ycAsked.at(-1), "window=504&ticker=AAA&freq=weekly");
+  assert.deepEqual([wk.ticker, wk.group, wk.window_days, wk.window_bars, wk.observations, wk.bars], ["AAA", "Office REITs", 504, 50, 60, "weekly"]);
+  // A month a row, from the first with a reading (2025-11-30) to the last day: each line's last value in the month.
+  assert.deepEqual(wk.history.map((h: { date: string }) => h.date), ["2025-11-30", "2025-12-31", "2026-01-31", "2026-02-28", "2026-03-31", "2026-04-30", "2026-05-31", "2026-06-30", "2026-07-27"]);
+  assert.deepEqual(wk.history[1], { date: "2025-12-31", corr_10y: -0.409, beta_10y: -0.03091, curve_10y2y: 0.05 });
+  assert.deepEqual(wk.history.at(-1), { date: "2026-07-27", corr_10y: -0.201, beta_10y: -0.03299, curve_10y2y: 0.05 });
+  const short = (await call("yield_sensitivity", { view: "dashboard", ticker: "BBB", every: "week", lookback_years: 0.25 })).data;
+  assert.ok(short.history.every((h: { date: string }) => h.date >= "2026-04-27"), "the look-back reaches back 0.25 years from the last day");
+  assert.equal(short.newest.rolling_corr.standing_10y.bars, 92);
+  const asked = site.ycAsked.length;
+  assert.match((await call("yield_sensitivity", { view: "dashboard", ticker: "ZZZ" })).error!, /ZZZ is not one of the names Yield Correlation covers/);
+  assert.match((await call("yield_sensitivity", { view: "dashboard", window: 300 })).error!, /window is one of 63, 126, 252, 504, 756/);
+  assert.match((await call("yield_sensitivity", { view: "dashboard", bars: "hourly" })).error!, /bars/);
+  assert.match((await call("yield_sensitivity", { view: "dashboard", tickers: ["AAA"] })).error!, /the dashboard is one name's/);
+  assert.match((await call("yield_sensitivity", { ticker: "AAA" })).error!, /ticker and every are the dashboard's/);
+  assert.match((await call("yield_sensitivity", { every: "month" })).error!, /ticker and every are the dashboard's/);
+  assert.equal(site.ycAsked.length, asked + 1, "only the unknown name reaches the route");
 
   assert.deepEqual((await call("rs_ratings", { tickers: ["bbb", "AAA", "OFF"] })).data, { frame: "daily", as_of: "2026-12-23", names_rated: 4, ratings: { AAA: 91, BBB: 40 }, not_rated: ["OFF"] });
   assert.deepEqual((await call("rs_ratings", { tickers: ["BBB", "AAA"], min_rating: 80 })).data.ratings, { AAA: 91 });

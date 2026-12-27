@@ -194,7 +194,8 @@
   ] },
   { "group": "Macro", "page": "Yield Correlation", "at": ["/yield-correlation"], "does": [
     {"what": "Sensitivity to rates and the curve, by name and sector", "is": "tool", "tools": ["yield_sensitivity"]},
-    {"what": "Its dashboard and the spread's technicals", "is": "part", "tools": ["api_get"], "step": "C"},
+    {"what": "One name's dashboard: the correlations, their significance, the rolling lines, the regimes", "is": "tool", "tools": ["yield_sensitivity"]},
+    {"what": "The spread's technicals (its moving averages, Bollinger, MACD, RSI)", "is": "part", "tools": ["api_get"], "step": "C"},
     {"what": "Refresh the rates data now", "is": "todo", "step": "A4"}
   ] },
   { "group": "Macro", "page": "Macro Sensitivity", "at": ["/macro-sensitivity"], "does": [
@@ -780,7 +781,7 @@
   "POST /api/yahoo-prices/closes": {"is": "same", "tools": ["price_bars"]},
   "GET /api/yahoo-search": {"is": "tool", "tools": ["search_symbols"]},
   "GET /api/yc/curve-ranking": {"is": "tool", "tools": ["yield_sensitivity"]},
-  "GET /api/yc/dashboard": {"is": "raw", "step": "C"},
+  "GET /api/yc/dashboard": {"is": "tool", "tools": ["yield_sensitivity"]},
   "GET /api/yc/data-freshness": {"is": "raw"},
   "GET /api/yc/health": {"is": "tool", "tools": ["yield_sensitivity"]},
   "POST /api/yc/refresh": {"is": "todo", "step": "A4"},
