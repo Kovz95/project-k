@@ -14,22 +14,17 @@ import { downloadCsv } from "@/lib/csvExport";
 import { READING_LABEL, readingOf } from "@/lib/dailyRank";
 import type { DailyLatest, DailySetupInfo } from "@/lib/dailyRanksApi";
 import { closeDay, saveSetup, sizingSentence } from "@/lib/dailyRanksClient";
-import { DEFAULT_SIZES, movesTogether, normalizeSizes, planSizes, type Side, type SizeLine, type SizeSettings } from "@/lib/dailySizing";
+import { DEFAULT_SIZES, movesTogether, normalizeSizes, type Side, type SizeSettings } from "@/lib/dailySizing";
+import { ACT, ADV_WINDOW, heldOf, noVolText, offText, p1, p2, plus, sideLimitText, skippedText, UNSIZED_TEXT, VOLUME_FAILED_TEXT, sideWord, sizeBalanceOf, sizeLinesOf, sizePlanOf, sizesAdv, sizeSummaryOf, sizeTiltsOf, type SizeRowView } from "@/lib/dailySizesView";
 import { DR_SIZE_COLUMNS } from "@/lib/hints/dailyRanks";
-import { CAPACITY_CONFIG_KEY, DEFAULT_CAPACITY_CONFIG, basisValue, effectiveAdvMM, maxPositionPct, sanitizeConfig, tierThresholds, type CapacityConfig } from "@/lib/liquidityCapacity";
+import { CAPACITY_CONFIG_KEY, DEFAULT_CAPACITY_CONFIG, sanitizeConfig, tierThresholds, type CapacityConfig } from "@/lib/liquidityCapacity";
 import { usePersistedState } from "@/lib/persistedState";
 import { useTableSort } from "@/lib/useTableSort";
 import { loadBulkAdv, loadWorkbookAdv, type AdvMap } from "@/lib/workbookAdv";
 import type { TodayRow } from "./TodayTab";
 import { READING_TEXT } from "./parts";
 
-const ADV_WINDOW = 63;
-const p2 = (x: number | null | undefined) => (x == null ? "—" : `${x.toFixed(2)}%`);
-const p1 = (x: number) => `${x.toFixed(1)}%`;
-const plus = (x: number, dp = 2) => { const s = Math.abs(x).toFixed(dp); return `${Number(s) === 0 ? "" : x > 0 ? "+" : "−"}${s}%`; };
-const sideWord = (s: Side) => (s > 0 ? "Long" : "Short");
 const sideText = (s: Side) => (s > 0 ? "text-emerald-700 dark:text-emerald-400" : "text-red-700 dark:text-red-400");
-const ACT: Record<SizeLine["act"], string> = { hold: "Hold", add: "Add", trim: "Trim", close: "Take to zero", open: "New", unsized: "No size in Book" };
 
 /** Daily dollar volume by name: the nightly figures, then a direct read for what they lack. */
 function useAdv(names: string[], on: boolean): { map: AdvMap | null; failed: boolean } {
@@ -38,11 +33,9 @@ function useAdv(names: string[], on: boolean): { map: AdvMap | null; failed: boo
   useEffect(() => {
     if (!on || !key) return;
     let off = false;
-    (async () => {
-      const want = key.split(","), bulk = (await loadBulkAdv(ADV_WINDOW)).map, missing = want.filter((t) => !bulk.has(t));
-      const more = missing.length ? await loadWorkbookAdv(missing, ADV_WINDOW).catch(() => null) : new Map();
-      if (!off) set({ map: new Map([...bulk, ...(more ?? [])]), failed: !more });
-    })().catch(() => { if (!off) set({ map: new Map(), failed: true }); });
+    sizesAdv(key.split(","), async () => (await loadBulkAdv(ADV_WINDOW)).map, (missing) => loadWorkbookAdv(missing, ADV_WINDOW))
+      .then((r) => { if (!off) set(r); })
+      .catch(() => { if (!off) set({ map: new Map(), failed: true }); });
     return () => { off = true; };
   }, [key, on]);
   return s;
@@ -63,7 +56,7 @@ function Check({ on, onChange, testId, children }: { on: boolean; onChange: (v: 
   return <Hinted id={testId} span><label className="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)} data-testid={testId} />{children}</label></Hinted>;
 }
 
-interface Row extends SizeLine { rank: number; name: string; kind: string; s: number; a: number | null; v: number | null; against: boolean; tier: string }
+type Row = SizeRowView;
 
 export function SizesTab({ d, setup, rows }: { d: DailyLatest; setup: DailySetupInfo; rows: TodayRow[] }) {
   const run = d.run!, book = useBook(), { toast } = useToast();
@@ -78,32 +71,14 @@ export function SizesTab({ d, setup, rows }: { d: DailyLatest; setup: DailySetup
   const tiers = useMemo(() => tierThresholds(cfg).map((t) => t.tier), [cfg]);
   const names = useMemo(() => run.names.map((x) => x.t), [run]);
   const adv = useAdv(names, o.useCap);
-  const held = useMemo(() => new Map<string, { side: Side; w: number | null }>([...book.shorts.map((p) => [p.t, { side: -1 as Side, w: p.w }] as const), ...book.longs.map((p) => [p.t, { side: 1 as Side, w: p.w }] as const)]), [book]);
+  const held = useMemo(() => heldOf(book), [book]);
 
-  const plan = useMemo(() => planSizes(run.names.map((x) => ({
-    t: x.t, s: x.s, place: x.gr ?? x.r, of: x.gn ?? run.names.length, a: x.a, v: x.v,
-    held: held.get(x.t)?.side ?? null, now: held.get(x.t)?.w ?? null,
-    capPct: adv.map ? maxPositionPct(cfg, effectiveAdvMM(cfg, basisValue(adv.map.get(x.t), cfg.advBasis))) : null,
-  })), o, setup.spec.judging.tau), [run, held, adv.map, cfg, o, setup]);
+  const plan = useMemo(() => sizePlanOf(run, held, adv.map, cfg, o, setup.spec.judging.tau), [run, held, adv.map, cfg, o, setup]);
   const info = useMemo(() => new Map(rows.map((r) => [r.t, r])), [rows]);
-  const lines = useMemo<Row[]>(() => plan.lines.map((l) => {
-    const r = info.get(l.t)!;
-    return { ...l, rank: r.r, name: r.name, kind: r.kind, s: r.s, a: r.a, v: r.v, against: l.held != null && r.s * l.side < -100 * setup.spec.judging.tau, tier: tiers.find((t) => l.size >= t.pct - 1e-9)?.label ?? (l.size > 0 ? "below" : "") };
-  }), [plan, info, tiers, setup]);
+  const lines = useMemo<Row[]>(() => sizeLinesOf(plan, info, tiers, setup.spec.judging.tau), [plan, info, tiers, setup]);
 
-  const sum = (side: Side, of: (l: Row) => number | null) => lines.filter((l) => l.side === side).reduce((a, l) => a + (of(l) ?? 0), 0);
-  const now = { long: sum(1, (l) => l.now), short: sum(-1, (l) => l.now) };
-  const sized = lines.some((l) => l.now != null), inBook = run.names.filter((x) => held.has(x.t)).length, anyHeld = inBook > 0;
-  // With names you don't hold on the list, part of the target goes to them.
-  const elsewhere = lines.filter((l) => l.held == null).reduce((a, l) => a + l.size, 0);
-  const off = [...held].filter(([t]) => !info.has(t)), offPct = off.reduce((a, [, p]) => a + (p.w ?? 0), 0);
-  const noVol = o.useCap && adv.map ? lines.filter((l) => l.capPct == null).length : 0;
-  const changes = lines.filter((l) => l.held != null && l.act !== "hold" && l.act !== "open");
-  const tilts = useMemo(() => {
-    const m = new Map<string, { long: number; short: number; n: number }>();
-    for (const l of lines) { const k = l.kind || "Not classified", x = m.get(k) ?? { long: 0, short: 0, n: 0 }; if (l.side > 0) x.long += l.size; else x.short += l.size; if (l.size > 0) x.n++; m.set(k, x); }
-    return [...m].map(([k, x]) => ({ k, ...x, net: x.long - x.short })).filter((x) => x.n).sort((a, b) => Math.abs(b.net) - Math.abs(a.net) || b.long + b.short - a.long - a.short);
-  }, [lines]);
+  const { now, sized, inBook, anyHeld, elsewhere, off, offPct, noVol, changes } = sizeSummaryOf(lines, run, held, info, o, adv.map);
+  const tilts = useMemo(() => sizeTiltsOf(lines), [lines]);
   const together = useMemo(() => (d.detail?.near ? movesTogether(lines, d.detail.near) : null), [lines, d.detail]);
   const proof = sizingSentence(d.test, run.names.length);
 
@@ -142,12 +117,7 @@ export function SizesTab({ d, setup, rows }: { d: DailyLatest; setup: DailySetup
   );
   const card = "rounded border border-border bg-card p-3 space-y-2", cell = "px-2 py-1", num = `${cell} text-right tabular-nums`;
   const mult = (x: number) => `× ${x.toFixed(2)}`;
-  const totals: Array<[string, number, number, number]> = [["Long", now.long, plan.longPct, o.longPct], ["Short", now.short, plan.shortPct, o.shortPct], ["Gross", now.long + now.short, plan.longPct + plan.shortPct, o.longPct + o.shortPct], ["Net", now.long - now.short, plan.longPct - plan.shortPct, o.longPct - o.shortPct]];
-  const match = { longPct: Math.round(10 * now.long) / 10, shortPct: Math.round(10 * now.short) / 10 };
-  // A side that can't fill leaves the book leaning. The other side, shrunk to keep the net you asked for:
-  const netAsked = o.longPct - o.shortPct, down1 = (x: number) => Math.floor(10 * x) / 10;
-  const bothFit = Math.min(plan.longPct, plan.shortPct + netAsked), evened = plan.short.length && bothFit > 0.1 && bothFit - netAsked > 0.1 && Math.abs(plan.longPct - plan.shortPct - netAsked) > 0.5 ? { longPct: down1(bothFit), shortPct: down1(bothFit - netAsked) } : null;
-  const canMatch = sized && match.longPct + match.shortPct >= 5 && (Math.abs(match.longPct - o.longPct) >= 1 || Math.abs(match.shortPct - o.shortPct) >= 1);
+  const { totals, match, evened, canMatch } = sizeBalanceOf(plan, o, now, sized);
 
   return (
     <div className="space-y-3 p-3" data-testid="dr-sizes">
@@ -174,19 +144,18 @@ export function SizesTab({ d, setup, rows }: { d: DailyLatest; setup: DailySetup
           </table>
           <div className="space-y-1 text-[11px] text-muted-foreground leading-snug">
             {([1, -1] as const).map((side) => {
-              const by = plan.short.find((x) => x.side === side)?.by ?? 0, full = plan.full.includes(side);
-              if (!by && !full) return null;
-              const on = lines.filter((l) => l.side === side && l.cappedBy), vol = on.filter((l) => l.cappedBy === "volume").length, word = side > 0 ? "long" : "short";
-              const why = !lines.some((l) => l.side === side) ? `No name is on the ${word} side` : full ? `Every ${word} is at its limit (${[vol ? `${vol} by trading volume` : "", on.length - vol ? `${on.length - vol} by the largest size allowed` : ""].filter(Boolean).join(", ")}), so the ranking isn't deciding sizes there` : "";
-              return <p key={side} className="text-amber-700 dark:text-amber-400" data-testid={`dr-size-limit-${word}`}>{why}{by ? `${why ? ", and the" : `The ${word}`} side stops ${p1(by)} short of its target` : ""}.</p>;
+              const text = sideLimitText(plan, lines, side);
+              if (text == null) return null;
+              const word = side > 0 ? "long" : "short";
+              return <p key={side} className="text-amber-700 dark:text-amber-400" data-testid={`dr-size-limit-${word}`}>{text}</p>;
             })}
             {evened && <p><Hinted id="dr-size-even"><button type="button" className="underline underline-offset-2 hover:text-foreground" onClick={() => patch(evened)} data-testid="dr-size-even">Set targets to {evened.longPct}% / {evened.shortPct}%</button></Hinted> to bring the net back to {plus(o.longPct - o.shortPct, 1)}.</p>}
             <p>Long and short count together, on a ${cfg.aumMM.toLocaleString("en-US")}M book. The book size and volume rules come from Liquidity Capacity.</p>
-            {off.length > 0 && <p data-testid="dr-size-off">{off.length} Book position{off.length === 1 ? " isn't" : "s aren't"} on this list{offPct > 0 ? ` (${p1(offPct)} of the book)` : ""} and {off.length === 1 ? "isn't" : "aren't"} counted here.</p>}
-            {anyHeld && !sized && <p>Your Book has no sizes yet, so there is nothing to compare with.</p>}
-            {plan.skipped.length > 0 && <p data-testid="dr-size-skipped">{plan.skipped.length} name{plan.skipped.length === 1 ? " is" : "s are"} too close to call, so {plan.skipped.length === 1 ? "it gets" : "they get"} no size: {plan.skipped.slice(0, 12).join(", ")}{plan.skipped.length > 12 ? ` and ${plan.skipped.length - 12} more` : ""}.</p>}
+            {off.length > 0 && <p data-testid="dr-size-off">{offText(off.length, offPct)}</p>}
+            {anyHeld && !sized && <p>{UNSIZED_TEXT}</p>}
+            {plan.skipped.length > 0 && <p data-testid="dr-size-skipped">{skippedText(plan.skipped)}</p>}
             {o.useCap && !adv.map && <p>Reading trading volume…</p>}
-            {adv.failed ? <p className="text-amber-700 dark:text-amber-400">Some trading volumes couldn't be read, so those sizes aren't limited by volume.</p> : noVol > 0 && <p>{noVol} name{noVol === 1 ? " has" : "s have"} no volume figure, so volume doesn't limit {noVol === 1 ? "it" : "them"}.</p>}
+            {adv.failed ? <p className="text-amber-700 dark:text-amber-400">{VOLUME_FAILED_TEXT}</p> : noVol > 0 && <p>{noVolText(noVol)}</p>}
           </div>
         </section>
         <section className={card}>

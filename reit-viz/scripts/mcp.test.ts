@@ -1851,6 +1851,41 @@ test("daily_ranks' record and over_time: the Track record and Over time tabs, by
   assert.match((await call("daily_ranks", { view: "record" })).error!, /view "record" is one list's: give `list`/);
 });
 
+test("daily_ranks: the Sizes tab, with the list's saved settings, the Book's sides and the fund's volume limits", async () => {
+  site.asked.length = 0;
+  const z = (await call("daily_ranks", { list: "1", view: "sizes" })).data;
+  // The nightly volumes first (the fake has none), then a direct read of every name, on the tab's 63 days.
+  assert.deepEqual(site.asked.filter((x) => x.path === "/api/liquidity/adv").map((x) => x.q), [{ tickers: ["BBB", "AAA", "CCC"], window: 63, refresh: false }]);
+  assert.deepEqual(z.settings, { long_pct: 50, short_pct: 50, max_pct: 5, band_pct: 0.25, use_own_reading: true, use_volatility: true, use_volume: true, held_only: false, saved: true });
+  assert.deepEqual(z.fund.aum_mm, 3000);
+  // The Book holds AAA long at 5% and BBB short with no size; CCC (−29.5) the list puts short. On a $3,000 million book
+  // a $100.5 million median holds AAA and BBB to 1.34%; CCC has no volume figure and stops at the 5% largest size.
+  assert.deepEqual(z.rows.map((r: Record<string, unknown>) => [r.ticker, r.side, r.in_book, r.now_pct, r.suggested_pct, r.do, r.tier, r.held_down_by, r.volume_limit_pct]), [
+    ["AAA", "Long", true, 5, 1.34, "Trim", "below", "volume", 1.34],
+    ["BBB", "Short", true, null, 1.34, "No size in Book", "below", "volume", 1.34],
+    ["CCC", "Short", false, null, 5, "New", "Core", "max", null],
+  ]);
+  assert.deepEqual([z.rows[0].suggested_usd_mm, z.rows[0].change_pct, z.rows[0].rank_score, z.rows[0].own_reading, z.rows[0].volatility], [40.2, -3.66, 100, { times: 1, reads: "Up" }, { times: 1.28, yearly_pct: 20 }]);
+  assert.deepEqual(z.totals.map((t: Record<string, unknown>) => [t.side, t.in_book_now_pct, t.suggested_pct, t.target_pct]), [["Long", 5, 1.34, 50], ["Short", 0, 6.34, 50], ["Gross", 5, 7.68, 100], ["Net", 5, -5, 0]]);
+  assert.deepEqual(z.notes, [
+    "The long side stops 48.7% short of its target.",
+    "Every short is at its limit (1 by trading volume, 1 by the largest size allowed), so the ranking isn't deciding sizes there, and the side stops 43.7% short of its target.",
+    "1 name has no volume figure, so volume doesn't limit it.",
+  ]);
+  assert.deepEqual([z.to_bring_the_net_back, z.book_totals, z.leans, z.moving_together, z.book_changes], [{ long_pct: 1.3, short_pct: 1.3 }, { long_pct: 5, short_pct: 0 }, [{ group: "Not classified", long_pct: 1.34, short_pct: 6.34, net_pct: -5 }], "comes with the next run", 2]);
+  assert.match(z.sizing_test, /Sizing by this list is untested/);
+  assert.match(z.note, /predict returns/);
+
+  // Settings to try (not saved), and a fund of $500 million: AAA's volume now allows 8.04%, so the 5% largest size holds it.
+  const t = (await call("daily_ranks", { list: "1", view: "sizes", sizes: { held_only: true, use_volatility: false }, fund: { aum_mm: 500 } })).data;
+  assert.deepEqual([t.settings.held_only, t.settings.use_volatility, t.settings.long_pct, t.settings.saved], [true, false, 50, false]);
+  assert.deepEqual(t.rows.map((r: Record<string, unknown>) => [r.ticker, r.suggested_pct, r.held_down_by, r.volatility]), [["AAA", 5, "max", null], ["BBB", 5, "max", null]]);
+  assert.equal(site.runs.filter((r) => r.path.startsWith("/api/daily-ranks/setups")).length, 0, "nothing is saved");
+  const off = (await call("daily_ranks", { list: "1", view: "sizes", sizes: { use_volume: false } })).data;
+  assert.deepEqual([off.rows[0].volume_limit_pct, off.notes.some((n: string) => /volume figure/.test(n))], [null, false]);
+  assert.match((await call("daily_ranks", { list: "1", fund: {} })).error!, /`fund` and `sizes` are for view "sizes"/);
+});
+
 test("direction_ranks: a group by its name, each chart's score, the page's average, and the strongest pairs", async () => {
   saCalls.length = 0;
   const d = (await call("direction_ranks", { group: "basket:my office" })).data;
