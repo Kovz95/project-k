@@ -93,7 +93,7 @@ import {
 } from "@/lib/forwardReturns";
 import { weeklyDownsample, mapWeeklyIndexToDaily } from "@/lib/weeklyDownsample";
 import { sliceDateRange } from "@/lib/datePresets";
-import { MA_CROSS_DEFAULTS, MA_CROSS_SCREEN_DEFAULTS, maCrossScreenName, maCrossScreenSpec, maCrossScreenSummary, maCrossTimeframe, maSignalDetailText, type MaFiringFilter } from "@/lib/maCrossDefaults";
+import { MA_CROSS_DEFAULTS, MA_CROSS_EVAL_DEFAULTS, MA_CROSS_SCREEN_DEFAULTS, maCrossScreenName, maCrossScreenSpec, maCrossScreenSummary, maCrossTimeframe, maSignalDetailText, type MaFiringFilter } from "@/lib/maCrossDefaults";
 import { benchmarkOnBars } from "@/lib/peerBenchmark";
 
 import { useUniverse } from "@/lib/universeContext";
@@ -152,6 +152,7 @@ import {
   type MaSweepResult,
 } from "@/lib/maSweep";
 import { tripleStateAt } from "@/lib/maSweep";
+import { maCrossEvaluateRun } from "@/lib/maCrossEvaluate";
 import { createSweepPool } from "@/lib/sweepPool";
 import { runMaCrossItem, maSignalDirection, isFreshSignal, hasFreshInfo, dateRangeBounds, isoWeekKey, weeklyHighLow, weeklyClose, fetchTickerPriceData } from "@/lib/maCrossEngine";
 
@@ -453,7 +454,7 @@ export default function MACrossoverOptimizer() {
   const { results: gridResults, setResults: setGridResults, persistResults: persistGridResults, persistedSnapshot: gridSnapshot } = useRunResultsState<any>("ma:gridResults", (r) => slimGridRows(r as any[]));
   const [expandedGridTicker, setExpandedGridTicker] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState("optimize");
-  const [evalSide, setEvalSide] = useState<"long" | "short">("long");
+  const [evalSide, setEvalSide] = useState<"long" | "short">(MA_CROSS_EVAL_DEFAULTS.side);
   const [evalResult, setEvalResult] = usePersistedState<any>("ma:evalResult", null);
   // Plot-freshness guard: the plot-input key captured when the last Evaluate
   // STARTED (null after a persisted restore → Plot disabled until re-run).
@@ -461,12 +462,12 @@ export default function MACrossoverOptimizer() {
   const evalPlotKeyRef = useRef<string>("");
   const [evalPriceContext, setEvalPriceContext] = useState<any>(null);
   const [evaluating, setEvaluating] = useState(false);
-  const [evalFastPeriod, setEvalFastPeriod] = useState(50);
-  const [evalSlowPeriod, setEvalSlowPeriod] = useState(200);
+  const [evalFastPeriod, setEvalFastPeriod] = useState(MA_CROSS_EVAL_DEFAULTS.fastPeriod);
+  const [evalSlowPeriod, setEvalSlowPeriod] = useState(MA_CROSS_EVAL_DEFAULTS.slowPeriod);
   // Three-MA Evaluate types (Px > 3 MAs / MA Stack): fast = evalFastPeriod,
   // slow = evalSlowPeriod, plus the middle line and the stack's "+Px" toggle.
-  const [evalMidPeriod, setEvalMidPeriod] = useState(100);
-  const [evalWithPrice, setEvalWithPrice] = useState(false);
+  const [evalMidPeriod, setEvalMidPeriod] = useState(MA_CROSS_EVAL_DEFAULTS.midPeriod);
+  const [evalWithPrice, setEvalWithPrice] = useState(MA_CROSS_EVAL_DEFAULTS.withPrice);
   const isTripleType = signalType === "triple_price" || signalType === "ma_stack";
   // Frequency-aware Evaluate defaults: an SMA(200) on MONTHLY bars needs
   // ~200 months of warmup (≈ the whole history) so 50/200 can never cross.
@@ -488,7 +489,7 @@ export default function MACrossoverOptimizer() {
     prevEvalFreqRef.current = frequency as string;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [frequency]);
-  const [evalSlowMaType, setEvalSlowMaType] = useState("SMA");
+  const [evalSlowMaType, setEvalSlowMaType] = useState(MA_CROSS_EVAL_DEFAULTS.slowMaType);
   // "Screen this config": one sweep config pinned across the last run's rows
   // (every row already carries currentSignalByConfig for every config).
   const [screenCfg, setScreenCfg] = usePersistedState<{ label: string; config: any; side: "long" | "short"; signalType: string } | null>("ma:screenConfig", null);
@@ -657,372 +658,12 @@ export default function MACrossoverOptimizer() {
     const startKey = evalPlotKeyRef.current;
     setEvalPriceContext(null);
     try {
-      const dates = await getDates();
-      let closes: number[], highs: number[], lows: number[];
-      let volumes: number[] | null = null;
-      let priceDates: string[];
-      let baseTicker = "";
-      let globalIndices: number[];
-      // Metric input (M5): traded price aligned with `closes` (the metric = the signal).
-      let px: number[] | null = null;
-      if (mode === "pair") {
-        if (!pairTickerA || !pairTickerB || pairTickerA === pairTickerB) {
-          setEvaluating(false);
-          return;
-        }
-        const ratio = await getYahooPairsRatio(pairTickerA, pairTickerB, dates);
-        if (!ratio || ratio.indices.length < 252) {
-          setEvaluating(false);
-          return;
-        }
-        const ratioDates = ratio.indices.map((z) => dates[z] ?? "");
-        const slice = dateRangeBounds(ratioDates, dateRange);
-        const keptIdx = slice ? ratio.indices.slice(slice.start, slice.end + 1) : [];
-        const keptPrices = slice ? ratio.prices.slice(slice.start, slice.end + 1) : [];
-        if (keptIdx.length < 252) {
-          setEvaluating(false);
-          return;
-        }
-        closes = keptPrices;
-        priceDates = keptIdx.map((z) => dates[z] ?? "");
-        highs = closes.slice();
-        lows = closes.slice();
-        baseTicker = pairTickerA;
-        globalIndices = keptIdx.slice();
-      } else if (mode === "basket") {
-        if (basketTickers.length === 0) {
-          setEvaluating(false);
-          return;
-        }
-        if (basketMode === "combined") {
-          const def = buildBasketOhlc(basketTickers, baskets);
-          const data = await getBasketOhlc(def, dateRange);
-          if (!data || data.closes.length < 252) {
-            setEvaluating(false);
-            return;
-          }
-          closes = data.closes;
-          priceDates = data.priceDates;
-          highs = data.highs;
-          lows = data.lows;
-          volumes = data.volumes;
-          baseTicker = basketTickers[0];
-          const idxMap = new Map<string, number>();
-          for (let a = 0; a < dates.length; a++) idxMap.set(dates[a], a);
-          globalIndices = data.priceDates.map((d) => idxMap.get(d) ?? -1);
-        } else {
-          const first = basketTickers[0];
-          const data = await fetchTickerPriceData(first, dates, dateRange, inputSelection);
-          if (!data || data.closes.length < 252) {
-            setEvaluating(false);
-            return;
-          }
-          closes = data.closes;
-          priceDates = data.priceDates;
-          highs = data.highs;
-          lows = data.lows;
-          volumes = data.volumes;
-          px = data.priceCloses ?? null;
-          baseTicker = first;
-          const idxMap = new Map<string, number>();
-          for (let a = 0; a < dates.length; a++) idxMap.set(dates[a], a);
-          globalIndices = data.priceDates.map((d) => idxMap.get(d) ?? -1);
-        }
-      } else {
-        const sym = mode === "single" ? selectedTicker : tickers[0]?.ticker ?? "";
-        if (!sym) {
-          setEvaluating(false);
-          return;
-        }
-        const data = await fetchTickerPriceData(sym, dates, dateRange, inputSelection);
-        if (!data || data.closes.length < 252) {
-          setEvaluating(false);
-          return;
-        }
-        closes = data.closes;
-        priceDates = data.priceDates;
-        highs = data.highs;
-        lows = data.lows;
-        volumes = data.volumes;
-        px = data.priceCloses ?? null;
-        baseTicker = sym;
-        const idxMap = new Map<string, number>();
-        for (let a = 0; a < dates.length; a++) idxMap.set(dates[a], a);
-        globalIndices = data.priceDates.map((d) => idxMap.get(d) ?? -1);
-      }
-
-      let workClose: number[],
-        workHigh: number[],
-        workLow: number[],
-        workVol: number[] | null = null,
-        workDates: string[],
-        workGlobal: number[];
-      let wodWeekly: any = null;
-      let wodHighLow: any = null;
-      let workPx: number[] | null = px;
-      if (frequency === "weekly" || frequency === "monthly") {
-        const wc = weeklyClose(closes, priceDates, frequency);
-        if (px) { const p0 = px; workPx = wc.weekIndex.map((r) => p0[r]); }
-        const whl = weeklyHighLow(highs, lows, priceDates, frequency);
-        if (wc.prices.length < (frequency === "monthly" ? 24 : 60)) {
-          setEvaluating(false);
-          return;
-        }
-        workClose = wc.prices;
-        workHigh = whl.highs;
-        workLow = whl.lows;
-        workDates = wc.weekIndex.map((r) => priceDates[r] ?? "");
-        workGlobal = wc.weekIndex.map((r) => globalIndices[r] ?? -1);
-        if (volumes) {
-          const wv = new Array(wc.weekIndex.length);
-          let prevIdx = -1;
-          for (let a = 0; a < wc.weekIndex.length; a++) {
-            const wi = wc.weekIndex[a];
-            let acc = 0;
-            for (let c = prevIdx + 1; c <= wi; c++) acc += volumes[c] || 0;
-            wv[a] = acc;
-            prevIdx = wi;
-          }
-          workVol = wv;
-        }
-      } else if (frequency.endsWith("_on_daily")) {
-        const wodMode = frequency === "monthly_on_daily" ? "monthly" : undefined;
-        wodWeekly = weeklyClose(closes, priceDates, wodMode);
-        wodHighLow = weeklyHighLow(highs, lows, priceDates, wodMode);
-        if (wodWeekly.prices.length < (wodMode ? 24 : 60)) {
-          setEvaluating(false);
-          return;
-        }
-        workClose = closes;
-        workHigh = highs;
-        workLow = lows;
-        workVol = volumes;
-        workDates = priceDates;
-        workGlobal = globalIndices;
-      } else {
-        workClose = closes;
-        workHigh = highs;
-        workLow = lows;
-        workVol = volumes;
-        workDates = priceDates;
-        workGlobal = globalIndices;
-      }
-
-      const maForWork = (type: string, period: number): (number | null)[] => {
-        if (frequency.endsWith("_on_daily") && wodWeekly) {
-          const weeklyMa = computeMA(wodWeekly.prices, period, type, {
-            highs: wodHighLow?.highs,
-            lows: wodHighLow?.lows,
-            framaFC,
-            framaSC,
-            t3VolumeFactor: t3Vf,
-            almaOffset,
-            almaSigma,
-          });
-          const projected: (number | null)[] = new Array(workClose.length).fill(null);
-          const wi = wodWeekly.weekIndex;
-          let k = -1;
-          for (let a = 0; a < workClose.length; a++) {
-            while (k + 1 < wi.length && wi[k + 1] <= a) k++;
-            if (k >= 0 && weeklyMa[k] !== null) projected[a] = weeklyMa[k];
-          }
-          return projected;
-        }
-        return computeMA(workClose, period, type, {
-          highs: workHigh,
-          lows: workLow,
-          framaFC,
-          framaSC,
-          t3VolumeFactor: t3Vf,
-          almaOffset,
-          almaSigma,
-        });
-      };
-      const legState = (leg: ComboLeg): (boolean | null)[] => {
-        const out: (boolean | null)[] = new Array(workClose.length).fill(null);
-        const fastMA = maForWork(leg.maType, leg.fastPeriod);
-        if (leg.kind === "price_cross")
-          for (let i = 0; i < workClose.length; i++) {
-            if (fastMA[i] === null) continue;
-            const above = workClose[i] > (fastMA[i] as number);
-            out[i] = leg.polarity === "above" ? above : !above;
-          }
-        else {
-          const slowMA = maForWork(legSlowMaType(leg), leg.slowPeriod);
-          for (let i = 0; i < workClose.length; i++) {
-            if (fastMA[i] === null || slowMA[i] === null) continue;
-            const above = (fastMA[i] as number) > (slowMA[i] as number);
-            out[i] = leg.polarity === "above" ? above : !above;
-          }
-        }
-        return out;
-      };
-
-      const signalIndices: number[] = [];
-      const wantLong = evalSide === "long";
-      if (signalType === "crossover") {
-        const fastMA = maForWork(maType, evalFastPeriod);
-        const slowMA = maForWork(evalSlowMaType, evalSlowPeriod);
-        const start = evalSlowPeriod + 5;
-        let prevAbove: boolean | null = null;
-        for (let i = start; i < workClose.length; i++) {
-          if (fastMA[i] === null || slowMA[i] === null) continue;
-          const above = (fastMA[i] as number) > (slowMA[i] as number);
-          if (prevAbove !== null && above !== prevAbove && ((wantLong && above) || (!wantLong && !above))) signalIndices.push(i);
-          prevAbove = above;
-        }
-      } else if (signalType === "price_cross") {
-        const maArr = maForWork(maType, evalFastPeriod);
-        const start = evalFastPeriod + 5;
-        let prevAbove: boolean | null = null;
-        for (let i = start; i < workClose.length; i++) {
-          if (maArr[i] === null) continue;
-          const above = workClose[i] > (maArr[i] as number);
-          if (prevAbove !== null && above !== prevAbove && ((wantLong && above) || (!wantLong && !above))) signalIndices.push(i);
-          prevAbove = above;
-        }
-      } else if (signalType === "triple_price" || signalType === "ma_stack") {
-        // Same state machine as the Optimize sweep (lib/maSweep tripleStateAt):
-        // an entry is the state TURNING bullish (long) / bearish (short).
-        const A = maForWork(maType, evalFastPeriod);
-        const B = maForWork(maType, evalMidPeriod);
-        const C = maForWork(maType, evalSlowPeriod);
-        const start = Math.max(evalFastPeriod, evalMidPeriod, evalSlowPeriod) + 5;
-        let prev: number | null = null;
-        for (let i = start; i < workClose.length; i++) {
-          const st = tripleStateAt(signalType, evalWithPrice, workClose[i], A[i], B[i], C[i]);
-          if (st === null) continue;
-          if (prev !== null && st !== prev && ((wantLong && st === 1) || (!wantLong && st === -1))) signalIndices.push(i);
-          prev = st;
-        }
-      } else if (signalType === "combo") {
-        const aState = legState(legA);
-        const bState = legState(legB);
-        const start = Math.max(legBurnIn(legA), legBurnIn(legB)) + 5;
-        let prevOn: boolean | null = null;
-        for (let i = start; i < workClose.length; i++) {
-          const a = aState[i];
-          const b = bState[i];
-          if (a === null || b === null) continue;
-          const on = a && b;
-          if (prevOn !== null && on !== prevOn && ((wantLong && on) || (!wantLong && !on))) signalIndices.push(i);
-          prevOn = on;
-        }
-      } else if (signalType === "slope_curvature") {
-        const maArr = maForWork(maType, evalFastPeriod);
-        const start = evalFastPeriod + 5;
-        const famSignals = FAMILY_SIGNALS[signalFamily];
-        const detected = detectSlopeCurvatureSignals(workClose, maArr, slopeLookback, famSignals, start);
-        const dir = wantLong ? "buy" : "sell";
-        const seen = new Set<number>();
-        for (const sig of famSignals)
-          if (SLOPE_SIGNAL_META[sig].direction === dir)
-            for (const idx of detected[sig]) if (!seen.has(idx)) (seen.add(idx), signalIndices.push(idx));
-      } else {
-        const spec: IndicatorSpec = { kind: indicatorSource, period: indicatorSourcePeriod };
-        const indSeries = applyIndicator(workClose, spec);
-        const wodInd = frequency.endsWith("_on_daily") && wodWeekly ? applyIndicator(wodWeekly.prices, spec) : null;
-        const indMA = (() => {
-          if (frequency.endsWith("_on_daily") && wodWeekly && wodInd) {
-            const weeklyMa = computeMA(wodInd, evalFastPeriod, maType, {
-              framaFC,
-              framaSC,
-              t3VolumeFactor: t3Vf,
-              almaOffset,
-              almaSigma,
-            });
-            const projected: (number | null)[] = new Array(workClose.length).fill(null);
-            const wi = wodWeekly.weekIndex;
-            let k = -1;
-            for (let a = 0; a < workClose.length; a++) {
-              while (k + 1 < wi.length && wi[k + 1] <= a) k++;
-              if (k >= 0 && weeklyMa[k] !== null) projected[a] = weeklyMa[k];
-            }
-            return projected;
-          }
-          return computeMA(indSeries, evalFastPeriod, maType, {
-            framaFC,
-            framaSC,
-            t3VolumeFactor: t3Vf,
-            almaOffset,
-            almaSigma,
-          });
-        })();
-        const start = evalFastPeriod + indicatorBurn(spec) + 5;
-        const famSignals = FAMILY_SIGNALS[signalFamily];
-        const detected = detectSlopeCurvatureSignals(indSeries, indMA, slopeLookback, famSignals, start);
-        const dir = wantLong ? "buy" : "sell";
-        const seen = new Set<number>();
-        for (const sig of famSignals)
-          if (SLOPE_SIGNAL_META[sig].direction === dir)
-            for (const idx of detected[sig]) if (!seen.has(idx)) (seen.add(idx), signalIndices.push(idx));
-      }
-      signalIndices.sort((a, b) => a - b);
-
-      let benchmark: number[] | null = null;
-      if (returnBasis === "relative" && baseTicker && mode !== "pair") {
-        const meta = tickers.find((t) => t.ticker === baseTicker);
-        const peerVal = meta ? meta[peerLevel] : "";
-        if (peerVal && peerVal.trim() !== "")
-          try {
-            const peerSeries = await getGroupMedianByIndex(peerLevel, peerVal, baseTicker, "median");
-            const aligned = globalIndices.map((z) => {
-              if (z < 0) return NaN;
-              const v = peerSeries[z];
-              return Number.isFinite(v) ? v : NaN;
-            });
-            let carry = NaN;
-            for (let z = 0; z < aligned.length; z++) if (Number.isFinite(aligned[z])) carry = aligned[z];
-              else aligned[z] = carry;
-            if (frequency === "weekly") {
-              const wk: number[] = [];
-              let cur = "";
-              let last = NaN;
-              let started = false;
-              for (let a = 0; a < aligned.length; a++) {
-                const key = isoWeekKey(priceDates[a]);
-                if (key !== cur) {
-                  if (started) wk.push(last);
-                  cur = key;
-                  started = true;
-                }
-                if (Number.isFinite(aligned[a])) last = aligned[a];
-              }
-              if (started) wk.push(last);
-              benchmark = wk;
-            } else benchmark = aligned;
-          } catch {
-            benchmark = null;
-          }
-      }
-
+      const out = await maCrossEvaluateRun({ mode, pairTickerA, pairTickerB, selectedTicker, tickers, basketTickers, basketMode, baskets, inputSelection, dateRange, frequency, returnBasis, peerLevel, signalType, maType, evalSlowMaType, evalFastPeriod, evalSlowPeriod, evalMidPeriod, evalWithPrice, legA, legB, signalFamily, slopeLookback, indicatorSource, indicatorSourcePeriod, framaFC, framaSC, t3Vf, almaOffset, almaSigma, evalSide, targetReturn, minHold });
+      if (!out) return;
       if (runToken !== inputRunRef.current) return; // metric switched mid-evaluate: stale
-      const result = buildBacktestResult(
-        // Signal on the metric, outcomes on price (M5); price runs: workClose as before.
-        workPx ?? workClose,
-        workDates,
-        signalIndices,
-        evalSide,
-        targetReturn,
-        minHold,
-        benchmark ?? undefined,
-        "3M",
-        frequency === "weekly" || frequency === "monthly" ? frequency : null // horizons stay calendar time on weekly / monthly bars
-      );
-      setEvalResult(result);
+      setEvalResult(out.result);
       setEvalRanKey(startKey);
-      setEvalPriceContext({
-        prices: workPx ?? workClose,
-        highs: workHigh,
-        lows: workLow,
-        volumes: workVol,
-        dates: workDates,
-        globalIndices: workGlobal,
-        benchmarkPrices: benchmark,
-        mode: mode === "pair" ? "pair" : "single",
-        pairLegA: mode === "pair" ? pairTickerA : undefined,
-        pairLegB: mode === "pair" ? pairTickerB : undefined,
-      });
+      setEvalPriceContext(out.priceContext);
     } finally {
       setEvaluating(false);
     }

@@ -448,8 +448,8 @@
   ] }
  ],
  "research": {
-  "macross": {"label": "MA Cross", "optimize": {"is": "tool", "tools": ["research_optimize"]}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "tool", "tools": ["research_screen"]}},
-  "dualma": {"label": "DualMA Opt", "optimize": {"is": "tool", "tools": ["research_optimize"]}, "evaluate": {"is": "todo", "step": "B3"}},
+  "macross": {"label": "MA Cross", "optimize": {"is": "tool", "tools": ["research_optimize"]}, "evaluate": {"is": "tool", "tools": ["research_evaluate"]}, "screen": {"is": "tool", "tools": ["research_screen"]}},
+  "dualma": {"label": "DualMA Opt", "optimize": {"is": "tool", "tools": ["research_optimize"]}, "evaluate": {"is": "tool", "tools": ["research_evaluate"]}},
   "maslope": {"label": "MA Slope", "optimize": {"is": "tool", "tools": ["research_optimize"]}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "tool", "tools": ["research_screen"]}},
   "trendtemplate": {"label": "Trend Template", "screen": {"is": "tool", "tools": ["run_screen"]}},
   "rsi": {"label": "RSI Regime", "optimize": {"is": "tool", "tools": ["research_optimize"]}, "evaluate": {"is": "tool", "tools": ["research_evaluate"]}, "screen": {"is": "tool", "tools": ["research_screen"]}},

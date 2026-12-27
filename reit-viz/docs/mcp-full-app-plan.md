@@ -165,9 +165,10 @@ component (`buildBacktestResult`), so each moves first. For a condition the aler
 Under way (2026-12-27): `research_evaluate` (`server/mcp/researchEvaluate.ts`) takes a page, the names, the
 configuration the page's Screen takes, and how each signal is traded (side, target, wait). A page joins with one
 entry in `EVALUATE` once its handler has moved to a module. Done: RSI Regime, Slow Stochastic, TVA, Oscillators,
-ROC, HARSI, Z-Score, Momentum, Combo. Left: MA Cross (the same record; its Evaluate tab has many more settings than
-its Screen takes), Dual MA (a trade backtest, so its answer has another shape), then MA Slope, the Fractal Trendline
-backtest and the scanner pages, whose Evaluate differs.
+ROC, HARSI, Z-Score, Momentum, Combo, MA Cross, Dual MA (a trade backtest: its statistics and trades): every optimizer
+page. Left: MA Slope, the Fractal Trendline backtest and the scanner pages (Reversion Scanner, Levels, Fibonacci, Gap
+Analysis, Universal, Valuation Screener), whose Evaluate isn't a configuration's record on a name and needs a look
+first.
 
 **B4. Screen** (21 pages): which names meet one configuration now. The nightly adapters already run every page's
 screen (`server/alerts/adapters.ts`, 43 kinds); what is missing is the page's spec builder as a pure module
@@ -548,6 +549,7 @@ In-App Channels' rules on `alert_inbox`, the queue on `alert_monitoring`, the Pr
     (`TodayTab.tsx`) and the Book's position rule (`lib/bookStore.ts`, as `lib/bookPositions.ts`) moved as they stood
     into `lib/dailySizesView.ts`; run against the old code on 8,000 random lists, Books and volumes, the notes and side
     notes rendered from the old JSX.
+<<<<<<< HEAD
 14. **Scatter's fit** (2026-12-26): `metric_cross_section` takes `fit` with two metrics: the page's fit of Y on X over
     the names with both on the day, on its log axes if asked. It answers the page's line (from 3 names) with the label
     it writes on the plot, or with `by` a line a group at a classification level (groups of 3 or more, as the page's
@@ -562,6 +564,8 @@ In-App Channels' rules on `alert_inbox`, the queue on `alert_monitoring`, the Pr
     /api/basket/ohlc`, which the charts read (`lib/basketOhlc.ts`), answers the same bars as rows that
     `/api/basket/series`, which the tool already read, answers as arrays (both run `computeBasketIndex` on the same
     spec), so the route is covered the same way and nothing moved.
+=======
+>>>>>>> origin/main
 
 ## 5. Rules that stay
 
@@ -614,7 +618,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 241: 169 covered, 20 partly, 38 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 241: 171 covered, 20 partly, 36 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 34 covered, 0 partly, 6 to build, 9 off, 0 need none |
 | Server routes | 272: 178 covered, 0 partly, 33 to build, 41 off, 20 need none |
 | Alert section actions | 133: 70 covered, 0 partly, 14 to build, 47 off, 2 need none |
@@ -814,12 +818,12 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |---|---|---|
 | **Research hub** `/research` `/research/:family` `/research/:family/:verb` `/screeners` `/optimizers` | The list of Research pages, their verbs and settings | ✅ `research_pages` |
 | **MA Cross** `/ma-crossover` | Optimize | ✅ `research_optimize` |
-|  | Evaluate | ☐ B3 |
+|  | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`ma-cross-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 |  | Its other signals (slope, combo, triple, indicator), pairs, a metric as input | ☐ B5 |
 | **Dual MA** `/dual-ma-optimizer` | Optimize | ✅ `research_optimize` |
-|  | Evaluate | ☐ B3 |
+|  | Evaluate | ✅ `research_evaluate` |
 |  | Its nightly screen (`dual-ma-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 | **MA Slope** `/ma-slope` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ☐ B3 |

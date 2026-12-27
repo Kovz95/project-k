@@ -23,6 +23,7 @@ import { useFrequency } from "@/lib/useFrequency";
 
 import { weeklyDownsamplePrices } from "@/lib/weeklyDownsample";
 import { loadDualMaSeries, dualMaScreenRow, resampleDualMaSeries, runDualMaItem, type DualMaOptimizeSettings } from "@/lib/dualMaEngine";
+import { dualMaEvaluateRun } from "@/lib/dualMaEvaluate";
 import { DUAL_MA_DEFAULT_CFG, DUAL_MA_FREQS, DUAL_MA_FREQUENCY, DUAL_MA_SCREEN_DEFAULTS, dualMaScreenSpec, dualMaScreenSummary } from "@/lib/dualMaDefaults";
 import { inputMetricOf, isMetricInput, loadSignalSeries, signalNote, metricHandoffSeries } from "@/lib/signalSeries";
 import { AlertMeButton } from "@/components/AlertMeButton";
@@ -509,86 +510,13 @@ export default function DualMAOptimizer() {
     const startKey = evalPlotKeyRef.current;
     const token = runTokenRef.current;
     try {
-      let prices: number[];
-      let priceDates: string[];
-      // Metric input (M5): `prices` is the signal, `tradePrices` what the backtest trades.
-      let tradePrices: number[] | null = null;
-      // Symbol the run is on (for the Charts hand-off); "" when not plottable.
-      let usedTicker = "";
-
-      if (mode === "basket") {
-        if (basketTickers.length === 0) { setEvaluating(false); return; }
-        if (basketMode === "combined") {
-          const bkt = buildBasketOhlc(basketTickers, baskets);
-          const ohlc = await getBasketOhlc(bkt, dateRange);
-          if (!ohlc || ohlc.closes.length < 50) { setEvaluating(false); return; }
-          prices = ohlc.closes;
-          priceDates = ohlc.dates;
-        } else {
-          const first = basketTickers[0];
-          usedTicker = first;
-          const ss = isMetricInput(inputSelection) ? await loadSignalSeries(first, inputSelection, { dateRange, minBars: 50 }) : null;
-          if (isMetricInput(inputSelection)) {
-            if (!ss) { setEvaluating(false); return; }
-            prices = ss.signal; priceDates = ss.dates; tradePrices = ss.price;
-          } else {
-            const raw = withPriceVariant(await (fetchTickerOHLCV as any)(first), priceVariantOf(inputSelection));
-            if (!raw || raw.adjCloses.length < 50) { setEvaluating(false); return; }
-            const filtered = filterByDateRange(raw, dateRange);
-            prices = filtered.adjCloses;
-            priceDates = filtered.dates;
-          }
-        }
-      } else {
-        const ticker = evalTicker || selectedTicker || filteredTickers[0]?.ticker;
-        if (!ticker) { setEvaluating(false); return; }
-        usedTicker = ticker;
-        if (isMetricInput(inputSelection)) {
-          const ss = await loadSignalSeries(ticker, inputSelection, { dateRange, minBars: 50 });
-          if (!ss) { setEvaluating(false); return; }
-          prices = ss.signal; priceDates = ss.dates; tradePrices = ss.price;
-        } else if (inputSelection.kind === "workbook") {
-          const ws = await getWorkbookSeries(ticker, inputSelection, { dateRange });
-          if (!ws || ws.closes.length < 50) { setEvaluating(false); return; }
-          prices = ws.closes;
-          priceDates = ws.dates;
-        } else {
-          const raw = withPriceVariant(await (fetchTickerOHLCV as any)(ticker), priceVariantOf(inputSelection));
-          if (!raw || raw.adjCloses.length < 50) { setEvaluating(false); return; }
-          const filtered = filterByDateRange(raw, dateRange);
-          prices = filtered.adjCloses;
-          priceDates = filtered.dates;
-        }
-      }
-
-      // Bar-aligned dates of the resampled series (entry indices → dates).
-      let evalDates: string[] = priceDates;
-      if (tradePrices) {
-        const r = resampleDualMaSeries(prices, priceDates, frequency as string, tradePrices);
-        prices = r.prices; evalDates = r.dates; tradePrices = r.tradePrices ?? null;
-      } else if (frequency === "weekly" || frequency === "monthly") {
-        const rs = resampleWeekly({ dates: priceDates, closes: prices, adjCloses: prices }, frequency);
-        prices = rs.closes;
-        evalDates = Array.isArray(rs.dates) ? rs.dates : priceDates;
-      } else if (frequency.endsWith("_on_daily")) {
-        const ds = weeklyDownsamplePrices(prices, priceDates, frequency === "monthly_on_daily" ? "monthly" : undefined);
-        prices = ds.prices;
-        evalDates = ds.weekIndex.map((i) => priceDates[i] ?? "");
-      }
-
-      if (prices.length < (frequency.startsWith("monthly") ? 24 : 50)) { setEvaluating(false); return; }
-
-      const result = runBacktest(prices, {
-        biasMAType, biasLen, triggerMAType, triggerLen,
-        slopeMethod, slopeLookback, slopeMinPct, allowShort,
-      }, barsPerYearFor(frequency), tradePrices);
+      const out = await dualMaEvaluateRun({ mode, evalTicker, selectedTicker, filteredTickers, basketTickers, basketMode, baskets, inputSelection, dateRange, frequency,
+        biasMAType, biasLen, triggerMAType, triggerLen, slopeMethod, slopeLookback, slopeMinPct, allowShort });
+      if (!out) return;
       if (token !== runTokenRef.current) return; // input switched mid-evaluate
-      setEvalResult(result);
+      setEvalResult(out.result);
       setEvalRanKey(startKey);
-      setEvalEntries({
-        ticker: usedTicker,
-        entries: result.trades.map((t) => ({ date: evalDates[t.entryIdx] ?? "", side: t.side })).filter((e) => !!e.date),
-      });
+      setEvalEntries(out.entries);
     } catch {} finally {
       setEvaluating(false);
     }

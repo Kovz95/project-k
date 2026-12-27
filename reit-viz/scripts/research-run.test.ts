@@ -3595,7 +3595,7 @@ test("the HARSI, Z-Score, Momentum and Combo pages evaluate through the modules 
   // Momentum's loader sat beside its handler, which alone called it: it went with it.
   assert.ok(!pages.momentum.page.includes("fetchSeriesData"));
   assert.deepEqual([HARSI_EVAL_D, Z_EVAL_D, CD.horizon], [{ side: "long" }, { minHold: 0 }, "3M"]);
-  assert.deepEqual(EVALUATE.slice(5).map((e) => [e.key, e.kind, e.defaults]), [
+  assert.deepEqual(EVALUATE.slice(5, 9).map((e) => [e.key, e.kind, e.defaults]), [
     ["harsi", "research-harsi-evaluate", { frequency: "daily", datePreset: "10y", side: "long", targetPct: 5, minHold: 1 }],
     ["z", "research-zscore-evaluate", { frequency: "daily", datePreset: "10y", side: "long", targetPct: 5, minHold: 0 }],
     ["momentum", "research-momentum-evaluate", { frequency: "daily", datePreset: "10y", side: "long", targetPct: 5, minHold: 0 }],
@@ -3787,4 +3787,146 @@ test("research_evaluate, HARSI, Z-Score, Momentum and Combo: each name's record 
   assert.ok(filtered.signals <= bare.signals && filtered.record.every((x: any) => bare.record.some((y: any) => y.date === x.date)), `${filtered.signals} of ${bare.signals} pass the filters`);
 
   assert.ok(tally.harsi >= 150 && tally.z >= 150 && tally.momentum >= 100 && tally.percentile >= 30 && tally.revision >= 30 && tally.combo >= 100, JSON.stringify(tally));
+});
+
+// ── research_evaluate, MA Cross and Dual MA ──
+import { MA_CROSS_EVAL_DEFAULTS as MA_EVAL_D } from "@/lib/maCrossDefaults";
+
+test("the MA Cross and Dual MA pages evaluate through the modules the connector's runs call", () => {
+  const read = (p: string) => fs.readFileSync(p, "utf8");
+  const ma = read("client/src/pages/MACrossoverOptimizer.tsx"), maMod = read("client/src/lib/maCrossEvaluate.ts"), dm = read("client/src/pages/DualMAOptimizer.tsx"), dmMod = read("client/src/lib/dualMaEvaluate.ts");
+  assert.match(ma, /const out = await maCrossEvaluateRun\(\{ mode, pairTickerA, pairTickerB, selectedTicker, tickers, basketTickers, basketMode, baskets, inputSelection, dateRange, frequency, returnBasis, peerLevel, signalType, maType, evalSlowMaType, evalFastPeriod, evalSlowPeriod, evalMidPeriod, evalWithPrice, legA, legB, signalFamily, slopeLookback, indicatorSource, indicatorSourcePeriod, framaFC, framaSC, t3Vf, almaOffset, almaSigma, evalSide, targetReturn, minHold \}\);\s+if \(!out\) return;\s+if \(runToken !== inputRunRef\.current\) return;[^\n]*\s+setEvalResult\(out\.result\);\s+setEvalRanKey\(startKey\);\s+setEvalPriceContext\(out\.priceContext\);/);
+  assert.match(dm, /const out = await dualMaEvaluateRun\(\{ mode, evalTicker, selectedTicker, filteredTickers, basketTickers, basketMode, baskets, inputSelection, dateRange, frequency,\s+biasMAType, biasLen, triggerMAType, triggerLen, slopeMethod, slopeLookback, slopeMinPct, allowShort \}\);\s+if \(!out\) return;\s+if \(token !== runTokenRef\.current\) return;[^\n]*\s+setEvalResult\(out\.result\);\s+setEvalRanKey\(startKey\);\s+setEvalEntries\(out\.entries\);\s+\} catch \{\} finally \{/);
+  for (const line of ['useState<"long" | "short">(MA_CROSS_EVAL_DEFAULTS.side)', "useState(MA_CROSS_EVAL_DEFAULTS.fastPeriod)", "useState(MA_CROSS_EVAL_DEFAULTS.slowPeriod)", "useState(MA_CROSS_EVAL_DEFAULTS.midPeriod)", "useState(MA_CROSS_EVAL_DEFAULTS.withPrice)",
+    "useState(MA_CROSS_EVAL_DEFAULTS.slowMaType)", "useState(MA_CROSS_DEFAULTS.minHold)", "useState(MA_CROSS_DEFAULTS.targetReturn)"]) assert.ok(ma.includes(line), line);
+  // Neither page keeps a second copy of its handler's work.
+  const maHandler = ma.slice(ma.indexOf("const runEvaluate = useCallback"), ma.indexOf("const setupLabel = useMemo")), dmHandler = dm.slice(dm.indexOf("const handleEvaluate = useCallback"), dm.indexOf('// ── "Screen this config"'));
+  assert.ok(maHandler.length > 300 && !/computeMA\(|tripleStateAt|buildBacktestResult\(|fetchTickerPriceData\(|detectSlopeCurvatureSignals/.test(maHandler));
+  assert.ok(dmHandler.length > 300 && !/runBacktest\(|loadSignalSeries\(|fetchTickerOHLCV|resampleDualMaSeries/.test(dmHandler));
+  for (const line of ["const result = buildBacktestResult(", "const st = tripleStateAt(signalType, evalWithPrice, workClose[i], A[i], B[i], C[i]);", "const start = evalSlowPeriod + 5;"]) assert.ok(maMod.includes(line), line);
+  for (const line of ["const result = runBacktest(prices, {", "}, barsPerYearFor(frequency), tradePrices);", "return { result, dates: evalDates, entries: {"]) assert.ok(dmMod.includes(line), line);
+  assert.deepEqual(MA_EVAL_D, { side: "long", fastPeriod: 50, slowPeriod: 200, midPeriod: 100, withPrice: false, slowMaType: "SMA" });
+  const e = Object.fromEntries(EVALUATE.map((x) => [x.key, x]));
+  assert.deepEqual([e.macross.kind, e.macross.defaults, Object.keys(e.macross.screenOnly ?? {}), e.macross.trades], ["research-ma-cross-evaluate", { frequency: "daily", datePreset: "10y", side: "long", targetPct: 5, minHold: 0 }, ["cross"], undefined]);
+  assert.deepEqual([e.dualma.kind, e.dualma.defaults.frequency, typeof e.dualma.trades, e.dualma.screenOnly], ["research-dual-ma-evaluate", "daily", "string", undefined]);
+  assert.equal(EVALUATE.length, 11);
+});
+
+test("research_evaluate, MA Cross and Dual MA: the crossings counted again from the closes, and each trade held to its bars", async () => {
+  type Ask = Partial<{ frequency: string; period: string; side: "long" | "short"; targetPct: number; minHold: number }>;
+  const evalRun = async (key: string, ask: Ask, settings: Record<string, unknown>, names: string[]) => {
+    const e = EVALUATE.find((x) => x.key === key)!, sc = SCREENS.find((x) => x.key === key)!;
+    const c = { frequency: e.defaults.frequency, period: e.defaults.datePreset, side: e.defaults.side, targetPct: e.defaults.targetPct, minHold: e.defaults.minHold, ...ask };
+    const s = sc.settings.parse(settings);
+    const spec = e.trades ? { list: names.map((ticker) => ({ ticker, name: ticker })), settings: e.settings(c, s) } : { list: names.map((ticker) => ({ ticker, name: ticker })), datePreset: c.period, settings: e.settings(c, s) };
+    const data = await RESEARCH[e.kind](spec) as { rows: any[]; asked: number };
+    return { c, s, data, row: (t: string) => data.rows.find((r) => r.ticker === t) };
+  };
+  const inRange = (t: string, preset: string) => {
+    const start = createDateRangeFromPreset(preset).start, from = start ? axis.findIndex((d) => d >= start) : 0;
+    return { closes: series[t].slice(from), dates: axis.slice(from) };
+  };
+  const names = ["AAA", "BBB", "T1", "NEW"], full = ["AAA", "BBB", "T1"];
+  const sma = (xs: number[], n: number) => xs.map((_, i) => (i >= n - 1 ? xs.slice(i - n + 1, i + 1).reduce((p, q) => p + q, 0) / n : null));
+  /** The bars where `above` turns to the side asked for, from `start` on. */
+  const turns = (above: (boolean | null)[], start: number, side: "long" | "short") => {
+    const out: number[] = [];
+    let prev: boolean | null = null;
+    for (let i = start; i < above.length; i++) {
+      const cur = above[i];
+      if (cur == null) continue;
+      if (prev !== null && cur !== prev && (side === "long" ? cur : !cur)) out.push(i);
+      prev = cur;
+    }
+    return out;
+  };
+  let crossings = 0;
+  // A fast average against a slow one, both written out here: the fast above the slow is the long side. A signal
+  // needs the slow length and 5 bars before it.
+  for (const [ask, settings] of [
+    [{}, {}], [{ side: "short" as const, targetPct: 3 }, { fast: 10, slow: 50 }], [{ period: "5y", minHold: 20 }, { fast: 20, slow: 100 }], [{ period: "all", side: "short" as const }, { fast: 20, slow: 50 }],
+  ] as [Ask, Record<string, any>][]) {
+    const r = await evalRun("macross", ask, settings, names);
+    assert.deepEqual(r.data.rows.filter((x) => x.none).map((x) => x.ticker), ["NEW"], JSON.stringify(settings));
+    for (const t of full) {
+      const { closes: c, dates } = inRange(t, r.c.period), fast = sma(c, r.s.fast), slow = sma(c, r.s.slow), row = r.row(t);
+      const fired = turns(c.map((_, i) => (fast[i] == null || slow[i] == null ? null : fast[i]! > slow[i]!)), r.s.slow + 5, r.c.side);
+      assert.deepEqual([row.bars, row.from, row.to], [c.length, dates[0], dates.at(-1)], `macross ${t}: the bars read`);
+      holdRecord(row, recountRecord(c, dates, fired, r.c.side, r.c.targetPct, r.c.minHold), `macross ${JSON.stringify([ask, settings])} ${t}`);
+      crossings += row.signals;
+    }
+  }
+  // The price against one average.
+  for (const [ask, settings] of [[{}, { signal: "price_cross" }], [{ side: "short" as const, minHold: 5 }, { signal: "price_cross", length: 20 }], [{ period: "5y" }, { signal: "price_cross", length: 100 }]] as [Ask, Record<string, any>][]) {
+    const r = await evalRun("macross", ask, settings, full);
+    for (const t of full) {
+      const { closes: c, dates } = inRange(t, r.c.period), ma = sma(c, r.s.length);
+      const fired = turns(c.map((v, i) => (ma[i] == null ? null : v > ma[i]!)), r.s.length + 5, r.c.side);
+      holdRecord(r.row(t), recountRecord(c, dates, fired, r.c.side, r.c.targetPct, r.c.minHold), `macross ${JSON.stringify([ask, settings])} ${t}`);
+      crossings += r.row(t).signals;
+    }
+  }
+  assert.ok(crossings >= 250, `${crossings} crossings counted again`);
+  // Another type of average, two types, and weekly bars: other signals than the plain one on days; weekly horizons count weeks.
+  const maDay = (await evalRun("macross", {}, { fast: 20, slow: 50 }, ["AAA"])).row("AAA");
+  for (const settings of [{ fast: 20, slow: 50, ma_type: "EMA" }, { fast: 20, slow: 50, ma_type: "EMA", slow_type: "SMA" }, { fast: 20, slow: 50, ma_type: "HMA" }] as Record<string, any>[]) {
+    const row = (await evalRun("macross", {}, settings, ["AAA"])).row("AAA");
+    assert.ok(row.signals >= 5 && row.bars === maDay.bars && JSON.stringify(row.record.map((x: any) => x.date)) !== JSON.stringify(maDay.record.map((x: any) => x.date)), `macross ${JSON.stringify(settings)}: ${row.signals} signals`);
+  }
+  // Two types: the fast average of one (the page's own line for it), the slow of the other, written out here.
+  {
+    const maSw = await import("@/lib/maSweep");
+    const r = await evalRun("macross", { period: "5y" }, { fast: 20, slow: 50, ma_type: "EMA", slow_type: "SMA" }, full);
+    for (const t of full) {
+      const { closes: c, dates } = inRange(t, "5y"), fast = maSw.computeMA(c, 20, "EMA", {}), slow = sma(c, 50);
+      holdRecord(r.row(t), recountRecord(c, dates, turns(c.map((_, i) => (fast[i] == null || slow[i] == null ? null : fast[i]! > slow[i]!)), 55, "long"), "long", 5, 0), `macross EMA 20 over SMA 50 ${t}`);
+    }
+  }
+  const maWk = (await evalRun("macross", { frequency: "weekly" }, { fast: 10, slow: 50 }, ["AAA"])).row("AAA");
+  const yearOld = (row: any) => row.record.filter((x: any) => Date.parse(row.to) - Date.parse(x.date) > 430 * 864e5);
+  assert.ok(maWk.bars < maDay.bars / 4 && maWk.signals >= 2 && yearOld(maWk).length >= 1 && yearOld(maWk).every((x: any) => x.returns["1Y"] != null), `${maWk.signals} weekly crossings on ${maWk.bars} bars`);
+
+  // ── Dual MA: a backtest. Its trades are the page's own backtest of the configuration on the name's closes since
+  // 2000 (lib/dualMaSweep runBacktest, which the Screen's pass runs too), and each is held to its bars here: the
+  // prices on its dates, its return from them, one position at a time, and the statistics counted from the trades.
+  const dSw = await import("@/lib/dualMaSweep"), dEng = await import("@/lib/dualMaEngine"), ois = await import("@/lib/optimizerInputSeries");
+  let trades = 0, shorts = 0;
+  for (const [ask, settings] of [
+    [{}, {}], [{}, { bias_type: "SMA", bias_length: 100, trigger_type: "EMA", trigger_length: 10, allow_short: false }], [{}, { slope: "diff_pct", slope_lookback: 10, slope_min_pct: 0.5, bias_length: 30, trigger_length: 5 }],
+    [{ frequency: "weekly" }, { bias_length: 30, trigger_length: 10 }],
+  ] as [Ask, Record<string, any>][]) {
+    const r = await evalRun("dualma", ask, settings, names);
+    const params = { biasMAType: r.s.bias_type, biasLen: r.s.bias_length, triggerMAType: r.s.trigger_type, triggerLen: r.s.trigger_length, slopeMethod: r.s.slope, slopeLookback: r.s.slope_lookback, slopeMinPct: r.s.slope_min_pct / 100, allowShort: r.s.allow_short };
+    for (const t of full) {
+      const row = r.row(t), what = `dualma ${JSON.stringify([ask, settings])} ${t}`;
+      // The page's Screen reads the same series and runs the same backtest: its statistics are the run's.
+      const own = (await dEng.loadDualMaSeries(t, { inputSelection: defaultInputSelection, dateRange: (ois as any).createDateRange(), frequency: r.c.frequency } as any))!;
+      const screen = dEng.dualMaScreenRow(own, params as any, dSw.barsPerYearFor(r.c.frequency as any));
+      assert.deepEqual([row.bars, row.from, row.to, row.stats.nTrades, row.trades.length], [own.prices.length, own.dates[0], own.dates.at(-1), screen.stats.nTrades, screen.stats.nTrades], `${what}: the Screen's bars and trades`);
+      for (const k of ["hitRate", "meanRet", "totalReturn", "sharpe", "maxDD", "timeInMarket", "buyHoldReturn"] as const) near(row.stats[k], Number.isFinite(screen.stats[k]) ? screen.stats[k] : null, `${what}: ${k}`);
+      if (r.c.frequency === "daily") assert.deepEqual([row.bars, row.from], [series[t].length, axis[0]], `${what}: every bar the site holds`);
+      // Each trade on its bars.
+      const at = new Map(own.dates.map((d, i) => [d, i] as const));
+      let lastExit = -1;
+      for (const x of row.trades) {
+        const i = at.get(x.entry)!, j = at.get(x.exit)!;
+        assert.ok(i != null && j != null && j >= i && i >= lastExit && x.bars === j - i, `${what}: trade ${x.n} on its bars, after the one before`);
+        near(x.entryPrice, own.prices[i], `${what}: trade ${x.n} entry`); near(x.exitPrice, own.prices[j], `${what}: trade ${x.n} exit`);
+        near(x.ret, x.side === "long" ? (own.prices[j] - own.prices[i]) / own.prices[i] : (own.prices[i] - own.prices[j]) / own.prices[i], `${what}: trade ${x.n} return`);
+        lastExit = j;
+      }
+      // The statistics, from the trades.
+      const rets = row.trades.map((x: any) => x.ret as number), wins = rets.filter((v: number) => v > 0);
+      assert.equal(row.stats.nWins, wins.length, `${what}: wins`);
+      if (rets.length) { near(row.stats.hitRate, wins.length / rets.length, `${what}: win rate`); near(row.stats.meanRet, rets.reduce((p: number, q: number) => p + q, 0) / rets.length, `${what}: average trade`); near(row.stats.totalReturn, rets.reduce((p: number, q: number) => p * (1 + q), 1) - 1, `${what}: total return`); }
+      near(row.stats.buyHoldReturn, own.prices.at(-1)! / own.prices[0] - 1, `${what}: buy and hold`);
+      if (!r.s.allow_short) assert.ok(row.trades.every((x: any) => x.side === "long"), `${what}: no shorts`);
+      trades += row.trades.length; shorts += row.trades.filter((x: any) => x.side === "short").length;
+    }
+    assert.deepEqual(r.data.rows.filter((x) => x.none).map((x) => x.ticker), ask.frequency === "weekly" ? ["NEW"] : [], `${JSON.stringify(settings)}: 120 bars are enough for days, not for weeks`);
+  }
+  assert.ok(trades >= 150 && shorts >= 30, `${trades} trades held to their bars, ${shorts} of them short`);
+  // The entries are the bias turning with the price crossing the trigger average: a longer bias trades less.
+  const quick = (await evalRun("dualma", {}, { bias_length: 20, trigger_length: 5 }, ["AAA"])).row("AAA"), slow = (await evalRun("dualma", {}, { bias_length: 200, trigger_length: 50 }, ["AAA"])).row("AAA");
+  assert.ok(quick.trades.length > slow.trades.length && slow.trades.length >= 3, `${quick.trades.length} trades on 20/5, ${slow.trades.length} on 200/50`);
 });
