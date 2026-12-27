@@ -564,6 +564,11 @@ In-App Channels' rules on `alert_inbox`, the queue on `alert_monitoring`, the Pr
     /api/basket/ohlc`, which the charts read (`lib/basketOhlc.ts`), answers the same bars as rows that
     `/api/basket/series`, which the tool already read, answers as arrays (both run `computeBasketIndex` on the same
     spec), so the route is covered the same way and nothing moved.
+16. **Fundamentals' revisions** (2026-12-26): `fundamentals` takes `revisions`: the cells a later upload overwrote, as
+    the Data Explorer's Revisions toggle underlines them. With the row names it says how many the name has and on
+    which rows; with values, each shown cell's revisions (both, oldest first, for a cell revised twice), old and new,
+    with the upload's time and workbook. The table's rule for finding a cell's revisions (by row, cadence and period
+    end) moved as it stood from `components/FundamentalsTable.tsx` into `lib/fundamentalRevisions.ts`.
 
 ## 5. Rules that stay
 
@@ -1007,7 +1012,7 @@ Routes:
   `POST /api/macro/refresh`, `DELETE /api/ranking-templates/:id`, `POST /api/ranking-templates/:id/delete`, `POST
   /api/rs-ratings/run`, `POST /api/setups-log/:id/delete`, `POST /api/setups-log/:id/update`, `POST
   /api/ticker-labels/columns/:id`, `POST /api/ticker-labels/columns/:id/delete`, `POST /api/yc/refresh`
-- **C** (3): `GET /api/fundamentals/:ticker/revisions`, `GET /api/yc/dashboard`, `GET /api/yc/spread-ta`
+- **C** (2): `GET /api/yc/dashboard`, `GET /api/yc/spread-ta`
 
 Actions:
 

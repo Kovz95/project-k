@@ -16,6 +16,7 @@ import { ChevronDown, ChevronRight, Download, FileSpreadsheet, History } from "l
 import { API_BASE } from "@/lib/queryClient";
 import { formatMetricValue } from "@/lib/dataService";
 import { hasFundamentals } from "@/lib/fundamentalPeriods";
+import { revisionCellKey, revisionsByCell, type Revision } from "@/lib/fundamentalRevisions";
 
 interface Period { label: string; end: string; reported: string | null; stamp: string | null }
 interface Table {
@@ -25,7 +26,7 @@ interface Table {
   metricMeta: Record<string, { unit: string; unitLabel: string; source: string; category: string; subcategory: string }>;
   order: string[];
 }
-export interface Revision { row: string; cadence: "Q" | "FY"; period: string; end: string; old: number; new: number; uploadedAt: string; workbook: string }
+export type { Revision };
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const REVISIONS_KEY = "reit-viz:fundamentals:show-revisions";
@@ -75,11 +76,7 @@ export default function FundamentalsTable({ ticker }: { ticker: string }) {
   }, [table]);
 
   // revisions by cell (the latest first; a cell revised twice lists both)
-  const revByCell = useMemo(() => {
-    const m = new Map<string, Revision[]>();
-    for (const r of revisions) { const k = `${r.row}|${r.cadence}|${r.end}`; m.set(k, [...(m.get(k) ?? []), r]); }
-    return m;
-  }, [revisions]);
+  const revByCell = useMemo(() => revisionsByCell(revisions), [revisions]);
 
   if (!table) return null;
   const q = table.periods.Q, fy = table.periods.FY;
@@ -168,7 +165,7 @@ export default function FundamentalsTable({ ticker }: { ticker: string }) {
                 // the stored series is per company: "<TICKER> · <row> (Q)"
                 const fmt = (x: number | null, cad: "Q" | "FY") => (x == null ? "" : formatMetricValue(x, `${table.ticker} · ${name} (${cad})`));
                 const cell = (x: number | null, cad: "Q" | "FY", p: Period, k: number) => {
-                  const revs = showRevisions ? revByCell.get(`${name}|${cad}|${p.end}`) : undefined;
+                  const revs = showRevisions ? revByCell.get(revisionCellKey(name, cad, p.end)) : undefined;
                   const revised = !!revs?.length;
                   const title = revised ? revs!.map((rv) => `${fmt(rv.old, cad)} → ${fmt(rv.new, cad)} on ${fmtWhen(rv.uploadedAt)} (${rv.workbook})`).join("\n") : undefined;
                   return (

@@ -871,6 +871,18 @@ function mountSite(app: express.Express) {
   app.get("/api/dividend-history/:symbol", (req, res) => void res.json({ symbol: req.params.symbol, fmpSymbol: req.params.symbol, fetchedAt: 1, ...(req.params.symbol === "NOKEY" ? { noKey: true } : {}), rows: req.params.symbol !== "AAA" ? [] : [
     { date: "2026-09-12", dividend: 0.55, frequency: "Quarterly" }, { date: "2026-06-12", dividend: 0.5, frequency: "Quarterly" }, { date: "2026-12-12", dividend: 1.2345678, frequency: "Special" },
   ] }));
+  // The cells later uploads overwrote, oldest first (server/fundamentals/routes.ts): Q2 2026's revenue twice.
+  app.get("/api/fundamentals/:ticker/revisions", (req, res) => {
+    if (req.params.ticker !== "AAA") return void res.status(404).json({ error: `No fundamentals for ${req.params.ticker}` });
+    const rv = (row: string, cadence: string, period: string, end: string, old: number, nu: number, at: string) => ({ row, cadence, period, end, old, new: nu, uploadedAt: at, workbook: `book-${at.slice(0, 10)}.xlsx` });
+    res.json({ ticker: "AAA", revisions: [
+      rv("Revenue", "Q", "Q1 2024", "2024-03-30", 99, 100.123456789012, "2026-03-01T10:00:00Z"),
+      rv("Revenue", "Q", "Q2 2026", "2026-06-30", 1, 2, "2026-08-01T10:00:00Z"),
+      rv("Same-store NOI growth", "FY", "FY2025", "2025-12-31", 0.5, 1, "2026-09-01T10:00:00Z"),
+      rv("Revenue", "Q", "Q2 2026", "2026-06-30", 2, 109.123456789012, "2026-11-01T10:00:00Z"),
+      rv("Revenue", "FY", "FY2025", "2025-12-31", 0.9, 1, "2026-11-01T10:00:00Z"),
+    ] });
+  });
   app.get("/api/fundamentals/:ticker", (req, res) => {
     if (req.params.ticker !== "AAA") return void res.status(404).json({ error: `No fundamentals for ${req.params.ticker}` });
     const q = Array.from({ length: 10 }, (_, i) => ({ label: `Q${(i % 4) + 1} ${2024 + Math.floor(i / 4)}`, fiscalYear: 2024 + Math.floor(i / 4), fiscalQuarter: (i % 4) + 1, end: `${2024 + Math.floor(i / 4)}-${String(3 * ((i % 4) + 1)).padStart(2, "0")}-30`, reported: i === 9 ? null : "2026-01-01", stamp: null }));
@@ -2047,7 +2059,19 @@ test("fundamentals: a name's own rows to pick from, then their values by fiscal 
   assert.deepEqual([y.periods.map((p: { label: string }) => p.label), y.rows.Revenue.values, y.not_found], [["FY2024", "FY2025"], [0, 1], ["Nope"]]);
   assert.match((await call("fundamentals", { ticker: "ZZZ" })).error!, /No fundamentals for ZZZ/);
   assert.match((await call("fundamentals", { ticker: "AAA", filter: "zzz" })).error!, /no fundamentals row matching "zzz"/);
+  assert.equal("revisions" in f, false, "revisions only when asked");
+  // The cells a later upload overwrote, found as the Data Explorer finds them: by row, cadence and period end.
+  const rn = (await call("fundamentals", { ticker: "AAA", revisions: true })).data;
+  assert.deepEqual(rn.revisions, { total: 5, by_row: { Revenue: 4, "Same-store NOI growth": 1 } });
+  const rq = (await call("fundamentals", { ticker: "AAA", rows: ["Revenue", "Same-store NOI growth"], periods: 2, revisions: true })).data;
+  assert.deepEqual(rq.revisions, { all_cells: 5, shown: [
+    { row: "Revenue", period: "Q2 2026", end: "2026-06-30", old: 1, new: 2, uploaded_at: "2026-08-01T10:00:00Z", workbook: "book-2026-08-01.xlsx" },
+    { row: "Revenue", period: "Q2 2026", end: "2026-06-30", old: 2, new: 109.123457, uploaded_at: "2026-11-01T10:00:00Z", workbook: "book-2026-11-01.xlsx" },
+  ] }, "a cell revised twice lists both, oldest first; a revision outside the periods shown, or of the other cadence, isn't shown");
+  const ry = (await call("fundamentals", { ticker: "AAA", rows: ["Same-store NOI growth", "Revenue"], cadence: "FY", revisions: true })).data;
+  assert.deepEqual(ry.revisions.shown.map((x: { row: string; period: string }) => `${x.row} ${x.period}`), ["Revenue FY2025", "Same-store NOI growth FY2025"], "in the table's row order");
 });
+
 
 test("short_interest: the workbook's own series, now, a month earlier and against its history", async () => {
   const s = (await call("short_interest", { tickers: ["BBB", "aaa", "OFF"] })).data;
