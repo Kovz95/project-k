@@ -66,6 +66,7 @@ import { presetsWithSaved, type PagePreset } from "../client/src/lib/pagePresetL
 import { isModeScopedKey } from "../client/src/lib/dataModeBoot";
 import { TEMPLATE_PAGES } from "../server/mcp/pageTemplateKeys";
 import { MATRIX_LISTS_KEY, matrixListsWithSaved, type MatrixList } from "../client/src/lib/matrixLists";
+import { BUILT_IN_VIEW_LABELS, FUNDAMENTAL_VIEWS, INTERVIEW_VIEWS, PRESET_VIEWS, chartViewToSave } from "../client/src/lib/chartViews";
 import { DEFAULT_PULLBACK_SETUP, applySetupTemplate, chooseSetupTrend, chooseSetupTrigger, pullbackAlertName, pullbackExpressions, type PullbackSetup } from "../client/src/stock-alerts/app/alerts/add/_components/pullbackPreset";
 import { SETUP_TEMPLATES } from "../client/src/stock-alerts/app/alerts/add/_components/setupRules";
 import { toSavedMtfSetup, type SavedMtfSetup } from "../client/src/stock-alerts/lib/mtf-setup-types";
@@ -354,6 +355,12 @@ const site = {
   /** Charts' saved charts, as the store answers them (the state a string, the columns in snake case). One the person
    *  made by hand: a price with an RSI set the old way and a line drawn on it. */
   charts: [{ id: 7, name: "Office watch", state: JSON.stringify({ plottedSeries: [{ id: "BBB:close:1", ticker: "BBB", metric: "close", paneIndex: 1 }], panes: [{ id: 1, label: "BBB — Price", ticker: "BBB" }], activeTicker: "BBB", chartConfig: { chartType: "line", showVolume: false, frequency: "weekly" }, layoutMode: "1x1", indicatorsMap: { 1: { rsi: 14, ema: 21, fibLevels: true } } }), created_at: "2026-12-01T00:00:00.000Z", updated_at: "2026-12-02T00:00:00.000Z", data_mode: "factset", dataMode: "factset" }] as Record<string, any>[],
+  /** Charts' saved views, as GET /api/chart-view-templates answers them (metrics as JSON text): a plain one, and one
+   *  saved with derived series, the route's other shape. */
+  views: [
+    { id: 3, label: "Yield watch", metrics: JSON.stringify(["close", "Dividend Yield"]), dataMode: "factset", createdAt: "2026-12-01T00:00:00.000Z" },
+    { id: 4, label: "Pair look", metrics: JSON.stringify({ plain: ["close"], derived: [{ id: "x" }] }), dataMode: "bloomberg", createdAt: "2026-12-02T00:00:00.000Z" },
+  ] as Record<string, any>[],
   /** Trying a screen: what the stand-in worker answers, a gate that holds it, and what the tool posted. */
   tryOutcome: { ok: true, ms: 4200, hits: [] } as TryOutcome,
   tryGate: null as Promise<void> | null,
@@ -833,6 +840,23 @@ function mountSite(app: express.Express) {
     if (req.body.name !== undefined) chart.name = req.body.name;
     if (req.body.state !== undefined) chart.state = JSON.stringify(req.body.state);
     res.json(chart);
+  });
+  // Charts' saved views: the routes' own shapes and checks (server/routes.ts "Custom Chart View Templates").
+  app.get("/api/chart-view-templates", (_req, res) => void res.json(site.views));
+  app.post("/api/chart-view-templates", (req, res) => {
+    kept(req);
+    const { label, metrics } = req.body;
+    const isLegacy = Array.isArray(metrics) && metrics.length > 0, isStructured = metrics && typeof metrics === "object" && !Array.isArray(metrics) && Array.isArray(metrics.plain);
+    if (!label || (!isLegacy && !isStructured)) return void res.status(400).json({ error: "label and metrics (array or {plain,derived}) are required" });
+    const view = { id: Math.max(0, ...site.views.map((v) => v.id)) + 1, label, metrics: JSON.stringify(metrics), dataMode: "factset", createdAt: "t" };
+    site.views.push(view);
+    res.json(view);
+  });
+  app.post("/api/chart-view-templates/:id/delete", (req, res) => {
+    kept(req);
+    if (!site.views.some((v) => v.id === Number(req.params.id))) return void res.status(404).json({ error: "Template not found" });
+    site.views = site.views.filter((v) => v.id !== Number(req.params.id));
+    res.json({ ok: true });
   });
   app.post("/api/custom-charts/:id/rename", (req, res) => {
     kept(req);
@@ -2877,10 +2901,10 @@ test("the tools that change something: only with the box ticked, each as the sit
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
     return c;
   };
-  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "rename_chart", "restore_book", "route_inbox", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_matrix_list", "save_nightly_scan", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pullback_setup", "save_ranking_template", "save_research_screen", "save_scan_setup", "save_scanner_preset", "save_screener_preset", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
+  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "rename_chart", "restore_book", "route_inbox", "run_now", "save_chart", "save_chart_view", "save_daily_ranks_list", "save_list", "save_matrix_list", "save_nightly_scan", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pullback_setup", "save_ranking_template", "save_research_screen", "save_scan_setup", "save_scanner_preset", "save_screener_preset", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
   // The consent page says what the box covers; without it none of these tools is there to call.
   const asked = await connect(cookie, "asked");
-  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one renamed or deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner template or preset, a ranking template, a Stock Screener preset, a template on a Research page's Templates bar, a Pullback in trend setup or a list of series on Correlation's Matrix tab \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
+  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one renamed or deleted\), a view on Charts' view menu \(or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner template or preset, a ranking template, a Stock Screener preset, a template on a Research page's Templates bar, a Pullback in trend setup or a list of series on Correlation's Matrix tab \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
   assert.match((await connect(cookie)).html, /It can't change or delete what you've saved, send messages, or create alerts\./);
   const reader = await open(asked.tokens);
   assert.ok(!(await reader.listTools()).tools.some((t) => WRITES.includes(t.name)));
@@ -2890,7 +2914,7 @@ test("the tools that change something: only with the box ticked, each as the sit
   const writer = await open((await connect(cookie, "ticked")).tokens);
   const tools = (await writer.listTools()).tools;
   assert.deepEqual(tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name).sort(), WRITES);
-  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "edit_inbox_channel", "merge_lists", "restore_book", "route_inbox", "save_matrix_list", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pullback_setup", "save_scanner_preset", "set_my_ranking", "set_rank_calls", "set_tag_column"], "a tool that can delete for good says so");
+  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "edit_inbox_channel", "merge_lists", "restore_book", "route_inbox", "save_chart_view", "save_matrix_list", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pullback_setup", "save_scanner_preset", "set_my_ranking", "set_rank_calls", "set_tag_column"], "a tool that can delete for good says so");
   for (const t of tools) assert.ok((t.description ?? "").length > 40 && (t.description ?? "").length < 1200, t.name);
   const run = async (name: string, args: Record<string, unknown>) => {
     const r = await writer.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
@@ -3468,6 +3492,46 @@ test("the tools that change something: only with the box ticked, each as the sit
   const caseOnly = (await run("rename_chart", { chart: 7, name: "OFFICE WATCH, WEEKLY" })).data;
   assert.deepEqual([caseOnly.renamed, caseOnly.name], [true, "OFFICE WATCH, WEEKLY"], "a change of case alone is a rename of its own chart, not a clash");
   site.charts.find((c) => c.id === 7)!.name = "Office watch";
+
+  // save_chart_view: the view menu's "Save view" (lib/chartViews chartViewToSave, which ChartArea's handler calls),
+  // its post the page's own { label, metrics }.
+  fresh();
+  const viewsBefore = structuredClone(site.views);
+  assert.match((await run("save_chart_view", { label: "  ", metrics: ["close"] })).error!, /the view needs a name/);
+  assert.match((await run("save_chart_view", { label: "x", metrics: ["  "] })).error!, /the view needs at least one series/);
+  assert.match((await run("save_chart_view", { label: " price only ", metrics: ["close"] })).error!, /Charts has a built-in view called "Price Only": a saved view of that name would stand in for it/);
+  assert.match((await run("save_chart_view", { label: "Full valuation stack", metrics: ["close"] })).error!, /built-in view called "Full Valuation Stack"/, "the Interview Prep group's names too");
+  assert.match((await run("save_chart_view", { label: "Mine", metrics: ["close", "P/FFO FY2", "FFO FY9", "Nope"] })).error!, /no workbook name has a series called "FFO FY9", "Nope": list_metrics has the exact names/);
+  const viewTwin = (await run("save_chart_view", { label: "YIELD WATCH", metrics: ["close"] })).data;
+  assert.deepEqual(viewTwin.already_there, [{ id: 3, label: "Yield watch", metrics: ["close", "Dividend Yield"], data_source: "factset" }]);
+  assert.equal(viewTwin.saved, false);
+  assert.equal(site.runs.length, 0, "nothing posted for a refusal or a twin");
+  const viewMade = (await run("save_chart_view", { label: " Office multiples ", metrics: ["Price", "P/FFO FY2", "EV/EBITDA FY2", "P/FFO FY2", "Short Interest% (FINRA)"] })).data;
+  assert.deepEqual(posted("/api/chart-view-templates"), [{ label: "Office multiples", metrics: ["close", "P/FFO FY2", "EV/EBITDA FY2", "Short Interest% (FINRA)"] }]);
+  assert.deepEqual(chartViewToSave(" Office multiples ", ["close", "P/FFO FY2", "EV/EBITDA FY2", "P/FFO FY2", "Short Interest% (FINRA)"]), posted("/api/chart-view-templates")[0], "the page's own rule");
+  assert.deepEqual([viewMade.saved, viewMade.id, viewMade.label, viewMade.data_source, viewMade.views_now], [true, 5, "Office multiples", "factset", 3]);
+  fresh();
+  const viewReplaced = (await run("save_chart_view", { label: "yield watch", metrics: ["Dividend Yield"], replace: true })).data;
+  assert.deepEqual(site.runs.map((r) => r.path), ["/api/chart-view-templates", "/api/chart-view-templates/3/delete"], "the new one saved first, then the old one deleted");
+  assert.deepEqual([viewReplaced.saved, viewReplaced.id, viewReplaced.label, viewReplaced.replaced, viewReplaced.views_now], [true, 6, "yield watch", [{ id: 3, label: "Yield watch", metrics: ["close", "Dividend Yield"], data_source: "factset" }], 3]);
+  // delete_saved, kind chart_view: the view menu's delete.
+  fresh();
+  assert.deepEqual((await run("delete_saved", { kind: "chart_view" })).data.saved, [
+    { id: 4, label: "Pair look", metrics: ["close"], derived: 1, data_source: "bloomberg" },
+    { id: 5, label: "Office multiples", metrics: ["close", "P/FFO FY2", "EV/EBITDA FY2", "Short Interest% (FINRA)"], data_source: "factset" },
+    { id: 6, label: "yield watch", metrics: ["Dividend Yield"], data_source: "factset" },
+  ]);
+  const viewGone = (await run("delete_saved", { kind: "chart_view", which: "office MULTIPLES" })).data;
+  assert.deepEqual([posted("/api/chart-view-templates/5/delete").length, viewGone.deleted, viewGone.was.label, viewGone.left], [1, true, "Office multiples", 2]);
+  site.views = viewsBefore;
+  // The page saves through the same rule, and the built-in views it checks names against are the page's own.
+  {
+    const area = fs.readFileSync("client/src/components/ChartArea.tsx", "utf8").replace(/\r\n/g, "\n"), dash = fs.readFileSync("client/src/pages/Dashboard.tsx", "utf8").replace(/\r\n/g, "\n");
+    assert.ok(area.includes("const view = chartViewToSave(newViewName, currentMetrics);\n    if (!view) return;\n    onSaveCustomView(view.label, view.metrics);"), "ChartArea's Save view calls chartViewToSave");
+    assert.ok(dash.includes('import { PRESET_VIEWS, FUNDAMENTAL_VIEWS, INTERVIEW_VIEWS } from "@/lib/chartViews";') && !/const (PRESET|FUNDAMENTAL|INTERVIEW)_VIEWS/.test(dash), "Dashboard's built-in views are lib/chartViews'");
+    assert.ok(dash.includes("const merged: Record<string, string[]> = { ...PRESET_VIEWS, ...FUNDAMENTAL_VIEWS, ...INTERVIEW_VIEWS };"), "the menu's lookup: a saved view of a built-in's name stands in for it");
+    assert.deepEqual(BUILT_IN_VIEW_LABELS, Object.keys({ ...PRESET_VIEWS, ...FUNDAMENTAL_VIEWS, ...INTERVIEW_VIEWS }));
+  }
 
   // delete_chart: one chart, by id or exact name, through Charts' own delete.
   fresh();

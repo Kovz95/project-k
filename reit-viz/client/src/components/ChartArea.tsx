@@ -1,4 +1,5 @@
 import { formatEventTime } from "@/lib/timeFormat";
+import { chartViewToSave } from "@/lib/chartViews";
 import { useTimeView } from "@/lib/timeZone";
 import { useGridSplits } from "@/lib/useGridSplits";
 import { useClassTaxonomy } from "@/lib/classLevels";
@@ -508,11 +509,9 @@ export default function ChartArea({
   }, [pendingPairsPreset, pendingRelValPreset, onLoadPairsPreset, onLoadRelativeValuePreset]);
 
   const handleSaveView = useCallback(() => {
-    const name = newViewName.trim();
-    if (!name || currentMetrics.length === 0) return;
-    // Deduplicate metrics while preserving order
-    const unique = [...new Set(currentMetrics)];
-    onSaveCustomView(name, unique);
+    const view = chartViewToSave(newViewName, currentMetrics);
+    if (!view) return;
+    onSaveCustomView(view.label, view.metrics);
     setNewViewName("");
     setShowViewSaveInput(false);
   }, [newViewName, currentMetrics, onSaveCustomView]);

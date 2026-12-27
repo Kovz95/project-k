@@ -38,6 +38,7 @@ import { TAG_KEY_RE, isSystemTagColumn, tagKeyIndex, tagKeysBy } from "@/lib/tic
 import { TREND_TEMPLATE_DEFAULTS, type TrendFrame, type TrendTemplateParams } from "@/lib/trendTemplate";
 import { getMaLines, MA_KEYS } from "@/lib/maLines";
 import { PRICE_METRIC } from "@/lib/chartViewLayout";
+import { BUILT_IN_VIEW_LABELS, chartViewToSave } from "@/lib/chartViews";
 import { SAVED_CHART_DEFAULTS, SAVED_CHART_FREQUENCIES, SAVED_CHART_HA_SMOOTH, SAVED_CHART_TYPES, type SavedChartSpec } from "@/lib/savedChartDefaults";
 import type { BuiltSavedChart } from "@/lib/savedChart";
 import { AFTER_H, AFTER_LABEL, DRIVERS, MIN_EPISODES, REGIME_PRESETS, driverOf, normalizeSpec as normalizeRegimeSpec, specLabel, stateNames, type DriverId, type RankValidateResult, type RegimeCourse, type RegimeSpec, type SensAxes, type SensCell } from "@shared/macroRegimes";
@@ -359,6 +360,18 @@ function paneIndicatorNames(ind: Record<string, any> | null | undefined): string
 
 /** A saved chart as Charts' My Charts menu knows it: its name, ticker and bar size, what each pane plots and the
  *  indicators on it, read from the state the page saved (pages/Dashboard.tsx buildCustomChartSnapshot). */
+/** Charts' saved views as GET /api/chart-view-templates answers them: their metrics stored as JSON text. */
+export interface SavedView { id: number; label: string; metrics: unknown; dataMode?: string }
+export const savedViews = (rows: unknown): SavedView[] => (Array.isArray(rows) ? rows : []).map((t: any) => ({
+  id: Number(t?.id), label: String(t?.label ?? ""), dataMode: t?.dataMode,
+  metrics: typeof t?.metrics === "string" ? (() => { try { return JSON.parse(t.metrics); } catch { return t.metrics; } })() : t?.metrics,
+}));
+/** A saved view as the connector shows it: a plain list of metrics, or a view with derived series (pairs, formulas). */
+export const viewShown = (v: SavedView): Record<string, unknown> => {
+  const m = v.metrics as any;
+  return { id: v.id, label: v.label, ...(Array.isArray(m) ? { metrics: m } : m && Array.isArray(m.plain) ? { metrics: m.plain, derived: Array.isArray(m.derived) ? m.derived.length : 0 } : {}), ...(v.dataMode ? { data_source: v.dataMode } : {}) };
+};
+
 export function savedChartSummary(c: SavedChartRow): Record<string, unknown> & { name: string; ticker: string | null } {
   let s: Record<string, any> | null = null;
   try { const raw = typeof c.state === "string" ? JSON.parse(c.state) : c.state; s = raw && typeof raw === "object" ? raw : null; } catch { /* unreadable: listed by name */ }
@@ -4072,6 +4085,36 @@ export function siteWriteTools(k: Kit): void {
     return { renamed: true, id: chart.id, was: was.name, name: now?.name ?? name, chart: savedChartSummary({ ...chart, ...(now ?? {}), name: now?.name ?? name }) };
   }), true);
 
+  // Charts' "Save view" (ChartArea handleSaveView → Dashboard saveChartViewMut): a name and the series' metrics, in
+  // pane order, posted to the view templates' route, which stamps the data mode. Picking it in the view menu's Custom
+  // Views lays the active name out with one pane a metric.
+  tool("save_chart_view", {
+    title: "Save a view on Charts",
+    description: "Save a view on Charts, as its view menu's \"Save view\" does: a name and the series it lays out, one pane each in order, for whichever name is active when it is picked (the menu's Custom Views). `metrics` are stored series by their exact names (list_metrics has them), with `close` (or `price`) for the price; each is kept once. A view is the same for every name, so it holds no ticker: save_chart saves one name's chart. A name a built-in view has is refused, since the saved one would stand in for it. A saved view of the name is kept unless `replace: true`, which saves the new one and then deletes the old. delete_saved (kind `chart_view`) deletes one.",
+    inputSchema: { label: z.string().min(1).max(80), metrics: z.array(z.string().min(1).max(80)).min(1).max(12), replace: z.boolean().default(false) },
+    annotations: { ...DELETES, title: "Save a view on Charts" },
+  }, (async (a: { label: string; metrics: string[]; replace: boolean }) => {
+    const asked = a.metrics.map((m) => (/^\s*price\s*$/i.test(m) ? PRICE_METRIC : m.trim()));
+    const view = chartViewToSave(a.label, asked.filter(Boolean));
+    if (!view) throw new Error(a.label.trim() ? "the view needs at least one series" : "the view needs a name");
+    const builtIn = BUILT_IN_VIEW_LABELS.find((l) => same(l, view.label));
+    if (builtIn) throw new Error(`Charts has a built-in view called "${builtIn}": a saved view of that name would stand in for it, so give another name`);
+    const held = new Set<string>([PRICE_METRIC]);
+    for (const n of await workbook(api)) for (const m of n.metrics ?? []) held.add(m);
+    const missing = view.metrics.filter((m) => !held.has(m));
+    if (missing.length) throw new Error(`no workbook name has a series called ${missing.map((m) => `"${m}"`).join(", ")}: list_metrics has the exact names`);
+    const have = savedViews(need(await api.get("/api/chart-view-templates"), "the saved views"));
+    const twins = have.filter((v) => same(v.label, view.label));
+    if (twins.length && !a.replace) return { saved: false, already_there: twins.map(viewShown), note: "a view of this name is saved: pick another name, or pass replace: true if the person asked to replace it" };
+    // The page's own post: { label, metrics }.
+    const stored = need(await api.post("/api/chart-view-templates", view), "saving the view") as { id?: number; label?: string; dataMode?: string };
+    for (const old of twins) need(await api.post(`/api/chart-view-templates/${old.id}/delete`, {}), "deleting the view it replaces");
+    return {
+      saved: true, ...(twins.length ? { replaced: twins.map(viewShown) } : {}), id: stored?.id ?? null, label: stored?.label ?? view.label, metrics: view.metrics,
+      ...(stored?.dataMode ? { data_source: stored.dataMode } : {}), open_it: "Charts, the view menu's Custom Views: picking it lays out the active name", views_now: have.length - twins.length + 1,
+    };
+  }), true);
+
   tool("delete_chart", {
     title: "Delete a saved chart",
     description: "Delete one of Charts' saved charts (its My Charts menu), by `chart`: its id, or its exact name (list_charts has both). Only when the person asked for that chart to be deleted: it can't be brought back. Two charts of one name are told apart by id.",
@@ -4303,6 +4346,13 @@ export function siteWriteTools(k: Kit): void {
       },
       shown: (x) => ({ id: x.id, date: x.label, ...(x.note ? { note: x.note } : {}), longs: Array.isArray(x.longs) ? x.longs.length : null, shorts: Array.isArray(x.shorts) ? x.shorts.length : null }),
     },
+    // Charts' view menu's delete (ChartArea → Dashboard deleteChartViewMut): one view, by its id.
+    chart_view: {
+      what: "a view saved on Charts (its view menu's Custom Views)",
+      list: async () => savedViews(need(await api.get("/api/chart-view-templates"), "the saved views")).map((v) => ({ ...v })),
+      del: async (id) => need(await api.post(`/api/chart-view-templates/${id}/delete`, {}), "deleting the view"),
+      shown: (x) => viewShown(x as unknown as SavedView),
+    },
     // The Stock Screener's delete (pages/Screener.tsx deletePresetMut): one preset, by its id.
     screener_preset: {
       what: "a Stock Screener preset",
@@ -4389,7 +4439,7 @@ export function siteWriteTools(k: Kit): void {
   };
   tool("delete_saved", {
     title: "Delete something a page saved",
-    description: "Delete one thing a page saved, as that page's own delete does, for good: `kind` says what (a ranking template, a Scanner template or preset, a Stock Screener preset, a Research page's template, a Pullback in trend setup, a list of series on Correlation's Matrix tab, a Daily Ranks list, a Setups log, a snapshot of the Book, a Pair Rank composite, one of your judges from Pair Rank's judge builder), `which` is its id or its exact label. Without `which` the kind's saved ones are listed and nothing changes. Only when the person asked for that one to go: there is no undo. Two of one label are told apart by id.",
+    description: "Delete one thing a page saved, as that page's own delete does, for good: `kind` says what (a ranking template, a Scanner template or preset, a Stock Screener preset, a view on Charts, a Research page's template, a Pullback in trend setup, a list of series on Correlation's Matrix tab, a Daily Ranks list, a Setups log, a snapshot of the Book, a Pair Rank composite, one of your judges from Pair Rank's judge builder), `which` is its id or its exact label. Without `which` the kind's saved ones are listed and nothing changes. Only when the person asked for that one to go: there is no undo. Two of one label are told apart by id.",
     inputSchema: {
       kind: z.enum(Object.keys(SAVED_KINDS) as [string, ...string[]]).describe(Object.entries(SAVED_KINDS).map(([k, v]) => `${k}: ${v.what}`).join("; ")),
       which: z.union([z.number().int().min(1), z.string().min(1).max(120)]).optional().describe("its id, or its exact label (case aside); left out, the kind's saved ones are listed"),
