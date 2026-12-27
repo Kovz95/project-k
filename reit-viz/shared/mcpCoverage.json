@@ -159,7 +159,7 @@
     {"what": "Dislocation scan: pairs that have come apart", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"nightly": "corr-dislocation"},
     {"what": "Save a matrix list (its series, by name), or update or delete one", "is": "tool", "tools": ["save_matrix_list", "delete_saved"]},
-    {"what": "Save a pair template", "is": "todo", "step": "A2"},
+    {"what": "Save a pair template (what the Pairwise tab puts on the pair that is open), or delete one", "is": "tool", "tools": ["save_pair_template", "delete_saved"]},
     {"what": "Save a scan preset", "is": "todo", "step": "A2"}
   ] },
   { "group": "Pairs", "page": "Liquidity and Capacity", "at": ["/liquidity-capacity"], "does": [

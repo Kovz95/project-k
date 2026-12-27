@@ -186,6 +186,16 @@ of A1 above, one pull request a page, after A4's judge builder.
    their reopen state can't hold names (their scope is a class filter) while their bars keep the names the scope
    gives. The pages whose Templates bar no saved screen reopens through (Pair Rank, Similar Setups, the Setups
    Screener, PCA, Event Lab's tabs and the rest) need the page's own state built first, page by page.
+7. **Correlation's pair templates** (2026-12-27): `save_pair_template` saves a template on the Pairwise tab, as its
+   Templates Save does: what the template keeps, how the Save makes one of the tab's state and the list a save or a
+   delete leaves (`lib/corrPairTemplates`, moved out of the page as they stood, with the tab's opening chart
+   choices, which the page's own state now starts from). It takes the legs and settings `run_page`'s
+   `pair_correlation` takes, and a transform per leg; of a stock leg only the metric is kept (it must be a stored
+   series or a bar's price), a macro leg whole, a basket leg not at all (applying it leaves the open pair's leg).
+   The tab's charts, panes, layout and time range are as it opens, with no indicators, and each leg's sensitivity
+   measure is its metric's default. A template of the same name (exactly, the tab's rule) is replaced only with
+   `replace`; `delete_saved` takes `pair_template`. The scan preset still waits for A3's `corr-dislocation`. The moved
+   code was run against the old on two seeds (15,003 checks each: the same; 20 of 20 changes caught).
 
 **A3. A nightly screen from any Research page.** `save_nightly_scan` saves the Scanner's kind only. Each Research
 page's "Alert me" builds a spec inside its component; as phase B moves those builders out, the same tool saves
@@ -852,7 +862,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 273: 219 covered, 18 partly, 15 to build, 8 off, 13 need none |
+| Things a person does on viz's pages | 273: 220 covered, 18 partly, 14 to build, 8 off, 13 need none |
 | Things a person does in the alert section | 50: 39 covered, 0 partly, 1 to build, 9 off, 1 need none |
 | Server routes | 272: 205 covered, 0 partly, 0 to build, 47 off, 20 need none |
 | Alert section actions | 133: 84 covered, 0 partly, 0 to build, 47 off, 2 need none |
@@ -1001,7 +1011,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Dislocation scan: pairs that have come apart | ✅ `run_page`, `page_runs` |
 |  | Its nightly screen (`corr-dislocation`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 |  | Save a matrix list (its series, by name), or update or delete one | ✅ `save_matrix_list`, `delete_saved` |
-|  | Save a pair template | ☐ A2 |
+|  | Save a pair template (what the Pairwise tab puts on the pair that is open), or delete one | ✅ `save_pair_template`, `delete_saved` |
 |  | Save a scan preset | ☐ A2 |
 | **Liquidity and Capacity** `/liquidity-capacity` | Dollar volume a name trades | ✅ `liquidity` |
 |  | Largest position and days to exit for a fund size; the same for a pair | ✅ `liquidity` |

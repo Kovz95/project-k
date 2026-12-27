@@ -66,6 +66,7 @@ import { presetsWithSaved, type PagePreset } from "../client/src/lib/pagePresetL
 import { isModeScopedKey } from "../client/src/lib/dataModeBoot";
 import { TEMPLATE_PAGES } from "../server/mcp/pageTemplateKeys";
 import { MATRIX_LISTS_KEY, matrixListsWithSaved, type MatrixList } from "../client/src/lib/matrixLists";
+import { CHART_KEYS, PAIRWISE_VIEW_OPENING, PAIR_TEMPLATES_KEY, pairTemplateOf, type PairTemplate } from "../client/src/lib/corrPairTemplates";
 import { BUILT_IN_VIEW_LABELS, FUNDAMENTAL_VIEWS, INTERVIEW_VIEWS, PRESET_VIEWS, chartViewToSave } from "../client/src/lib/chartViews";
 import { WALLS_PREF_KEY, seedWalls, wallFromTickers, withUpsertedWall } from "../client/src/lib/wallDefs";
 import { WALL_LAYOUTS } from "../server/mcp/wallTools";
@@ -2952,10 +2953,10 @@ test("the tools that change something: only with the box ticked, each as the sit
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
     return c;
   };
-  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "edit_workspace", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "rename_chart", "restore_book", "route_inbox", "run_now", "save_chart", "save_chart_view", "save_daily_ranks_list", "save_list", "save_matrix_list", "save_nightly_scan", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pullback_setup", "save_ranking_template", "save_research_screen", "save_scan_setup", "save_scanner_preset", "save_screener_preset", "save_wall", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
+  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "edit_workspace", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "rename_chart", "restore_book", "route_inbox", "run_now", "save_chart", "save_chart_view", "save_daily_ranks_list", "save_list", "save_matrix_list", "save_nightly_scan", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pair_template", "save_pullback_setup", "save_ranking_template", "save_research_screen", "save_scan_setup", "save_scanner_preset", "save_screener_preset", "save_wall", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
   // The consent page says what the box covers; without it none of these tools is there to call.
   const asked = await connect(cookie, "asked");
-  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one renamed or deleted\), a view on Charts' view menu \(or one deleted\), a saved workspace renamed, filed in a folder or deleted \(or a folder renamed or cleared\), a chart wall made from a list \(or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner template or preset, a ranking template, a Stock Screener preset, a template on a Research page's Templates bar, a Pullback in trend setup or a list of series on Correlation's Matrix tab \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
+  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one renamed or deleted\), a view on Charts' view menu \(or one deleted\), a saved workspace renamed, filed in a folder or deleted \(or a folder renamed or cleared\), a chart wall made from a list \(or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner template or preset, a ranking template, a Stock Screener preset, a template on a Research page's Templates bar, a Pullback in trend setup, a list of series on Correlation's Matrix tab or a template on its Pairwise tab \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
   assert.match((await connect(cookie)).html, /It can't change or delete what you've saved, send messages, or create alerts\./);
   const reader = await open(asked.tokens);
   assert.ok(!(await reader.listTools()).tools.some((t) => WRITES.includes(t.name)));
@@ -2965,7 +2966,7 @@ test("the tools that change something: only with the box ticked, each as the sit
   const writer = await open((await connect(cookie, "ticked")).tokens);
   const tools = (await writer.listTools()).tools;
   assert.deepEqual(tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name).sort(), WRITES);
-  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "edit_inbox_channel", "merge_lists", "restore_book", "route_inbox", "save_chart_view", "save_matrix_list", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pullback_setup", "save_scanner_preset", "set_my_ranking", "set_rank_calls", "set_tag_column"], "a tool that can delete for good says so");
+  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "edit_inbox_channel", "merge_lists", "restore_book", "route_inbox", "save_chart_view", "save_matrix_list", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pair_template", "save_pullback_setup", "save_scanner_preset", "set_my_ranking", "set_rank_calls", "set_tag_column"], "a tool that can delete for good says so");
   for (const t of tools) assert.ok((t.description ?? "").length > 40 && (t.description ?? "").length < 1200, t.name);
   const run = async (name: string, args: Record<string, unknown>) => {
     const r = await writer.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
@@ -4132,6 +4133,74 @@ test("the tools that change something: only with the box ticked, each as the sit
   assert.match(fs.readFileSync(path.join(import.meta.dirname, "..", "client/src/lib/driverScanRun.ts"), "utf8"), /export const BASKET_SPEC_PREFIX = "BASKET:";/);
   assert.equal(isModeScopedKey(MATRIX_LISTS_KEY), false, "one list for both data sources");
   site.prefs.delete(MATRIX_LISTS_KEY);
+
+  // save_pair_template: Correlation › Pairwise's Templates Save (pages/Correlation.tsx saveCurrentTemplate →
+  // lib/corrPairTemplates): the template the tab's own Save makes of its opening state, with what was asked.
+  const ptHad = site.prefs.get(PAIR_TEMPLATES_KEY);
+  site.prefs.delete(PAIR_TEMPLATES_KEY);
+  const ptStored = () => site.prefs.get(PAIR_TEMPLATES_KEY) as PairTemplate[];
+  assert.match((await run("save_pair_template", { name: " ", a: "AAA", b: "MACRO:DGS10" })).error!, /the template needs a name/);
+  assert.match((await run("save_pair_template", { name: "X", a: "AAA:Made Up", b: "MACRO:DGS10" })).error!, /leg a: no workbook name has a series called "Made Up"/);
+  assert.match((await run("save_pair_template", { name: "X", a: "AAA", b: "BBB:Nope" })).error!, /leg b: no workbook name/);
+  assert.match((await run("save_pair_template", { name: "X", a: "AAA", b: "MACRO:NOPE" })).error!, /no macro series "NOPE" in the site's catalog/);
+  assert.match((await run("save_pair_template", { name: "X", a: "BASKET:zz", b: "AAA" })).error!, /no saved basket "zz"/);
+  assert.match((await run("save_pair_template", { name: "X", a: "A/B", b: "AAA" })).error!, /not a series: A\/B/);
+  assert.ok((await run("save_pair_template", { name: "X", a: "AAA", b: "BBB", transform_a: { kind: "macd", period: 12 } })).error, "a transform the tab doesn't offer");
+  assert.ok((await run("save_pair_template", { name: "X", a: "AAA", b: "BBB", transform_b: { kind: "rsi", period: 1 } })).error, "a period the tab doesn't take");
+  assert.equal(site.prefs.get(PAIR_TEMPLATES_KEY), undefined, "nothing refused is saved");
+  const ptFirst = (await run("save_pair_template", {
+    name: " Yield vs rates ", a: "aaa:Dividend Yield", b: "macro:DGS10", transform_a: { kind: "zscore", period: 60 }, mode: "levels", frequency: "weekly", window: 52, lag: 3, sample: "5y", extra_window: 26,
+  })).data;
+  const ptAt = Number(ptStored()[0].id.slice("tpl-".length));
+  assert.ok(Number.isInteger(ptAt) && ptAt > 1.7e12, "tpl-<the time>, the tab's id");
+  assert.deepEqual(ptStored(), [pairTemplateOf({
+    specA: "AAA:Dividend Yield", specB: "MACRO:DGS10", corrTransformA: { kind: "zscore", period: 60 }, corrTransformB: null, corrMode: "levels", corrFreq: "weekly", corrWindow: "52", corrLag: "3",
+    visibleWindows: new Set([60, 252]), customWindow: "26", customWindowOn: true, visibleCorrCharts: new Set(CHART_KEYS), corrLayout: "2x2", corrPanesVisible: 4, corrTimeRange: "1Y",
+    corrSample: "5y", corrChange: {}, indicatorsMap: {},
+  }, "Yield vs rates", ptAt)], "the tab's own Save, on its opening chart choices");
+  assert.deepEqual([ptStored()[0].metricA, ptStored()[0].macroA, ptStored()[0].metricB, ptStored()[0].macroB], ["Dividend Yield", null, null, "MACRO:DGS10"], "a stock leg keeps its metric, a macro leg itself");
+  assert.deepEqual([ptFirst.saved, ptFirst.template.a, ptFirst.template.b, ptFirst.template.transform_a, ptFirst.template.extra_window, ptFirst.templates_now], [true, "Dividend Yield", "MACRO:DGS10", "zscore(60)", "26", 1]);
+  const ptPlain = (await run("save_pair_template", { name: "Plain", a: "BBB", b: "basket:my office" })).data;
+  const ptPlainRow = ptStored()[1];
+  assert.deepEqual(
+    [ptPlainRow.metricA, ptPlainRow.macroA, ptPlainRow.metricB, ptPlainRow.macroB, ptPlainRow.corrMode, ptPlainRow.corrFreq, ptPlainRow.corrWindow, ptPlainRow.corrLag, ptPlainRow.corrSample, ptPlainRow.customWindow, ptPlainRow.customWindowOn, ptPlainRow.transformA, ptPlainRow.transformB, ptPlainRow.indicators, ptPlainRow.corrChange],
+    ["close", null, null, null, "returns", "daily", "60", "0", "all", "90", false, null, null, {}, {}],
+    "the tab as it opens (PAIRWISE_DEFAULTS), a bare ticker its close, a basket leg left as the open pair's",
+  );
+  assert.equal(ptPlain.template.b, "the pair's own leg (a basket)");
+  const ptTwin = (await run("save_pair_template", { name: "Plain", a: "CCC", b: "DDD" })).data;
+  assert.deepEqual([ptTwin.saved, ptTwin.already_there.id, ptStored().length], [false, ptPlainRow.id, 2], "the same name is kept unless replace");
+  const ptCase = (await run("save_pair_template", { name: "PLAIN", a: "CCC", b: "DDD" })).data;
+  assert.deepEqual([ptCase.saved, ptStored().length], [true, 3], "another case is another name, as the tab matches them");
+  assert.equal(new Set(ptStored().map((t) => t.id)).size, 3, "each its own id");
+  const ptOver = (await run("save_pair_template", { name: "Plain", a: "CCC:P/FFO FY2", b: "DDD", lag: 900 })).error;
+  assert.ok(ptOver, "a lag past the tab's 500 is refused");
+  const ptReplaced = (await run("save_pair_template", { name: "Plain", a: "CCC:P/FFO FY2", b: "DDD", lag: -500, replace: true })).data;
+  assert.deepEqual([ptReplaced.saved, ptReplaced.replaced.id, ptStored().map((t) => t.name), ptStored()[2].metricA, ptStored()[2].corrLag], [true, ptPlainRow.id, ["Yield vs rates", "PLAIN", "Plain"], "P/FFO FY2", "-500"], "replaced, and last, as the tab's Save leaves it");
+  const ptKept = ptStored();
+  site.prefs.set(PAIR_TEMPLATES_KEY, { not: "a list" });
+  assert.match((await run("save_pair_template", { name: "Y", a: "AAA", b: "BBB" })).error!, /aren't a list: left as they are/);
+  assert.match((await run("delete_saved", { kind: "pair_template" })).error!, /aren't a list: left as they are/);
+  site.prefs.set(PAIR_TEMPLATES_KEY, ptKept);
+  // delete_saved, kind pair_template: the tab's ×.
+  assert.deepEqual((await run("delete_saved", { kind: "pair_template" })).data.saved.map((t: { name: string }) => t.name), ["Yield vs rates", "PLAIN", "Plain"]);
+  assert.ok((await run("delete_saved", { kind: "pair_template", which: "plain" })).error, "two of one label (case aside): the id tells them apart");
+  const ptGone = (await run("delete_saved", { kind: "pair_template", which: ptKept[0].id })).data;
+  assert.deepEqual([ptGone.deleted, ptGone.was.name, ptGone.was.a, ptGone.left, ptStored().map((t) => t.name)], [true, "Yield vs rates", "Dividend Yield", 2, ["PLAIN", "Plain"]]);
+  if (ptHad === undefined) site.prefs.delete(PAIR_TEMPLATES_KEY); else site.prefs.set(PAIR_TEMPLATES_KEY, ptHad);
+  {
+    const corr = fs.readFileSync(path.join(import.meta.dirname, "..", "client/src/pages/Correlation.tsx"), "utf8").replace(/\r\n/g, "\n");
+    for (const bit of [
+      "const tpl = pairTemplateOf({", "}, name, Date.now());", "const next = withPairTemplate(pairTemplates, tpl);", "const next = pairTemplatesWithout(prev, id);", "saveServerPref(PAIR_TEMPLATES_KEY, list);",
+      "useState<Set<number>>(new Set(PAIRWISE_VIEW_OPENING.visibleWindows));", "useState<Set<string>>(() => new Set(CHART_KEYS));", "useState<GridLayout>(PAIRWISE_VIEW_OPENING.corrLayout);",
+      "useState<number | \"all\">(PAIRWISE_VIEW_OPENING.corrPanesVisible);", "initialHandoff?.timeRange ?? PAIRWISE_VIEW_OPENING.corrTimeRange", "handoffCustom ?? PAIRWISE_VIEW_OPENING.customWindow",
+      "const [corrTransformA, setCorrTransformA] = useState<LegTransform | null>(null);", "const [indicatorsMap, setIndicatorsMap] = useState<Record<number, ActiveIndicators>>({});",
+      "return metric ? { a: { metric, mode: h!.changeA! } } : {};", "{ value: \"hourly\", label: \"1H\" },", "{ value: \"quarterly\", label: \"Q\" },",
+    ]) assert.ok(corr.includes(bit), bit);
+    assert.deepEqual(PAIRWISE_VIEW_OPENING, { visibleWindows: [60, 252], customWindow: "90", corrLayout: "2x2", corrPanesVisible: 4, corrTimeRange: "1Y" }, "as the page opened before they moved");
+    assert.match(fs.readFileSync(path.join(import.meta.dirname, "..", "client/src/lib/corrPairTemplates.ts"), "utf8"), /const BASKET_LEG_PREFIX = "BASKET:";/, "lib/driverScanRun's BASKET_SPEC_PREFIX");
+    assert.equal(isModeScopedKey(PAIR_TEMPLATES_KEY), false, "one list for both data sources");
+  }
 
   // save_ranking_template: the Ranking page's own body.
   fresh();

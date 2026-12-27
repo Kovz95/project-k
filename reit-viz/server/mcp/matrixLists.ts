@@ -22,7 +22,7 @@ export async function storedMatrixLists(api: Api, need: (a: ApiAnswer, what: str
 }
 
 export function matrixListTool(k: Kit): void {
-  const { tool, api, need, upper, okTicker } = k;
+  const { tool, api, need } = k;
   // A list of the same name is written over, as the tab's Save does: so it takes a yes.
   const DELETES = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false } as const;
 
@@ -44,7 +44,7 @@ export function matrixListTool(k: Kit): void {
     if (!!a.list === !!a.series?.length) throw new Error("give series or a saved list, one of the two");
     if (a.metric && !a.list) throw new Error("metric goes with a list: write a series as TICKER:metric");
     const asked = a.list ? (await k.basket(api, a.list)).tickers.map((t) => `${t}:${a.metric ?? MATRIX_DEFAULTS.metric}`) : a.series!;
-    const specs = await pageSpecs(asked.map((x) => x.trim()).filter(Boolean));
+    const specs = await pickerSpecs(k, asked.map((x) => x.trim()).filter(Boolean));
     if (!specs.length) throw new Error("no series to save");
     const have = await storedMatrixLists(api, need);
     const twin = matrixListNamed(have, a.name.trim());
@@ -59,32 +59,34 @@ export function matrixListTool(k: Kit): void {
       opens: "on /correlation, Matrix tab: under Saved lists, one click loads these as the matrix's series; run_page correlation_matrix reads them as they are",
     };
   }), true);
+}
 
-  /** Each asked series in the picker's own spelling, the first of each kept: the page adds a series only once. */
-  async function pageSpecs(xs: string[]): Promise<string[]> {
-    let macros: Set<string> | null = null, baskets: { id: string; name: string }[] | null = null;
-    const out: string[] = [];
-    for (const x of xs) {
-      let spec: string;
-      if (/^MACRO:/i.test(x)) {
-        const id = x.slice("MACRO:".length).trim();
-        macros ??= new Set((need(await api.get("/api/macro/catalog"), "the macro catalog") as { id: string }[]).map((s) => s.id));
-        if (!macros.has(id)) throw new Error(`no macro series "${id}" in the site's catalog (macro_series lists it)`);
-        spec = `MACRO:${id}`;
-      } else if (x.toUpperCase().startsWith(BASKET_PREFIX)) {
-        const want = x.slice(BASKET_PREFIX.length).trim();
-        baskets ??= (need(await api.get("/api/baskets"), "the baskets")?.baskets ?? []) as { id: string; name: string }[];
-        const b = baskets.find((y) => y.id === want) ?? baskets.find((y) => y.name.trim().toLowerCase() === want.toLowerCase());
-        if (!b) throw new Error(`no saved basket "${want}"`);
-        spec = `${BASKET_PREFIX}${b.id}`;
-      } else {
-        const [t, ...rest] = x.split(":");
-        const ticker = upper(t.trim());
-        if (!okTicker(ticker)) throw new Error(`not a series: ${x}`);
-        spec = `${ticker}:${rest.join(":").trim() || "close"}`;
-      }
-      if (!out.includes(spec)) out.push(spec);
+/** Each asked series in Correlation's picker's own spelling, the first of each kept: the page adds a series only once.
+ *  A macro series must be in the site's catalog and a basket must be saved. */
+export async function pickerSpecs(k: Pick<Kit, "api" | "need" | "upper" | "okTicker">, xs: string[]): Promise<string[]> {
+  const { api, need, upper, okTicker } = k;
+  let macros: Set<string> | null = null, baskets: { id: string; name: string }[] | null = null;
+  const out: string[] = [];
+  for (const x of xs) {
+    let spec: string;
+    if (/^MACRO:/i.test(x)) {
+      const id = x.slice("MACRO:".length).trim();
+      macros ??= new Set((need(await api.get("/api/macro/catalog"), "the macro catalog") as { id: string }[]).map((s) => s.id));
+      if (!macros.has(id)) throw new Error(`no macro series "${id}" in the site's catalog (macro_series lists it)`);
+      spec = `MACRO:${id}`;
+    } else if (x.toUpperCase().startsWith(BASKET_PREFIX)) {
+      const want = x.slice(BASKET_PREFIX.length).trim();
+      baskets ??= (need(await api.get("/api/baskets"), "the baskets")?.baskets ?? []) as { id: string; name: string }[];
+      const b = baskets.find((y) => y.id === want) ?? baskets.find((y) => y.name.trim().toLowerCase() === want.toLowerCase());
+      if (!b) throw new Error(`no saved basket "${want}"`);
+      spec = `${BASKET_PREFIX}${b.id}`;
+    } else {
+      const [t, ...rest] = x.split(":");
+      const ticker = upper(t.trim());
+      if (!okTicker(ticker)) throw new Error(`not a series: ${x}`);
+      spec = `${ticker}:${rest.join(":").trim() || "close"}`;
     }
-    return out;
+    if (!out.includes(spec)) out.push(spec);
   }
+  return out;
 }
