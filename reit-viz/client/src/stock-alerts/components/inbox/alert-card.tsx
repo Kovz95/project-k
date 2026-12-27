@@ -29,7 +29,8 @@ import {
   formatRelative,
   groupConditions,
 } from "@/stock-alerts/lib/inbox-format";
-import { formatEventTime, formatFull, localizeJobLine } from "@/lib/timeFormat";
+import { formatCalendarDay, formatEventTime, formatFull, localizeJobLine } from "@/lib/timeFormat";
+import { futureOf, recentRoll } from "@shared/futures";
 import { currentTimeView, useTimeView } from "@/lib/timeZone";
 import type { InboxNotificationData } from "@/stock-alerts/actions/inbox-actions";
 import { ChannelDot, channelColorFill } from "@/stock-alerts/components/inbox/channel-color";
@@ -263,12 +264,25 @@ export function AlertCard(props: CardProps) {
   return <TriggerCard {...props} />;
 }
 
+/** The line under an alert on a future that had just rolled (either leg of a ratio), as its Discord message carries
+ *  (stockalert/calendar RollNote). Worked out from the card's own time, so nothing is stored. */
+function rollNote(symbol: string, createdAt: string | null): string | null {
+  const at = createdAt ? Date.parse(createdAt) : NaN;
+  if (!Number.isFinite(at)) return null;
+  for (const leg of symbol.split("/")) {
+    const day = recentRoll(leg, at);
+    if (day) return `Contract roll: ${futureOf(leg)!.name} moved to its next contract around ${formatCalendarDay(day)} (estimated), so part of a recent move may be the change of contract.`;
+  }
+  return null;
+}
+
 function TriggerCard({ notification: n, channels, accentChannelId, showChannels, onToggleStar, selected }: CardProps) {
   const by = useAtomValue(inboxCardColorAtom);
   const name = displayAlertName(n.alertName, n.ticker, n.stockName);
   const groups = groupConditions(n);
   const symbol = n.pair || n.ticker;
   const delivered = n.channelIds.map((id) => channels.get(id)).filter(Boolean) as CardChannel[];
+  const roll = rollNote(symbol, n.createdAt);
 
   return (
     <article className={cardClass(selected)} data-inbox-card={n.id} tabIndex={-1} aria-current={selected || undefined}>
@@ -321,6 +335,8 @@ function TriggerCard({ notification: n, channels, accentChannelId, showChannels,
           </div>
         ))}
       </div>
+
+      {roll && <p className="mt-2 text-xs text-muted-foreground" data-viz-only>{roll}</p>}
 
       <footer className="mt-3 flex flex-wrap items-center gap-1.5">
         {n.exchange && <Badge variant="outline">{n.exchange}</Badge>}

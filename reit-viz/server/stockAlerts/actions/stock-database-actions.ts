@@ -186,7 +186,7 @@ export type EtfFilterValues = {
 export type CountSymbolsFilters = {
   exchanges?: string[];
   country?: string;
-  assetType?: "All" | "Stocks" | "ETFs";
+  assetType?: "All" | "Stocks" | "ETFs" | "Futures";
   industry?: IndustryFilterValues;
   etf?: EtfFilterValues;
 };
@@ -261,12 +261,14 @@ function applyBaseFilters(
   if (filters.assetType && filters.assetType !== "All") {
     if (filters.assetType === "Stocks") {
       filtered = filtered.filter(
-        (item) => !item.assetType || item.assetType.toLowerCase() !== "etf"
+        (item) => !item.assetType || !["etf", "future"].includes(item.assetType.toLowerCase())
       );
     } else if (filters.assetType === "ETFs") {
       filtered = filtered.filter(
         (item) => item.assetType && item.assetType.toLowerCase() === "etf"
       );
+    } else if (filters.assetType === "Futures") {
+      filtered = filtered.filter((item) => item.assetType === "Future");
     }
   }
 

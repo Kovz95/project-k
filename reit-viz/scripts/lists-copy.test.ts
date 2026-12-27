@@ -359,7 +359,11 @@ test("the copy with the auto baskets: sent last as kind auto; a switch turned on
   const sent = fake.calls[0].lists;
   const autos = sent.filter((l) => l.kind === "auto");
   assert.deepEqual(sent.slice(0, 5).map((l) => l.id), ["b1", "b2", "book:all", "book:long", "book:short"]);
-  assert.deepEqual(autos.map((l) => l.id), ["auto:industry:Industrial REITs", "auto:industry:Retail REITs", "auto:sector:REITs", "auto:subindustry:Industrial", "auto:subindustry:Net Lease"]);
+  // The futures' groups come with every universe (docs/futures-plan.md); this one's listings don't hold them.
+  const futures = autos.filter((l) => l.id.startsWith("auto:futures:"));
+  assert.equal(futures.length, 9);
+  assert.ok(futures.every((l) => l.tickers.length === 0));
+  assert.deepEqual(autos.filter((l) => !futures.includes(l)).map((l) => l.id), ["auto:industry:Industrial REITs", "auto:industry:Retail REITs", "auto:sector:REITs", "auto:subindustry:Industrial", "auto:subindustry:Net Lease"]);
   assert.ok(autos.every((l) => !l.enabled));
   // As alert symbols: PLD has no listing here, so it is left out.
   assert.deepEqual(autos.find((l) => l.id === "auto:sector:REITs")?.tickers, ["O", "NNN", "BBOX.L"]);
@@ -374,10 +378,10 @@ test("the copy with the auto baskets: sent last as kind auto; a switch turned on
   assert.deepEqual(fake.calls[2].lists.map((l) => l.id), ["book:all", "book:short"]);
   assert.ok(fake.calls[2].keepIds.includes("auto:sector:REITs"));
   assert.equal(copy.lastWrite?.deleted, 0);
-  assert.equal([...fake.rows.keys()].filter((id) => id.startsWith("auto:")).length, 5);
+  assert.equal([...fake.rows.keys()].filter((id) => id.startsWith("auto:")).length, 14);
   assert.equal(logs.filter((l) => /auto baskets weren't built/.test(l)).length, 1);
   const st = await copy.status(true) as { viz: { auto: number; autoError: string | null }; alert: { auto: number }; differing: number };
-  assert.deepEqual([st.viz.auto, st.viz.autoError, st.alert.auto, st.differing], [0, "tickers.json isn't JSON", 5, 0]);
+  assert.deepEqual([st.viz.auto, st.viz.autoError, st.alert.auto, st.differing], [0, "tickers.json isn't JSON", 14, 0]);
   // Built again, with a value gone: that one is deleted there.
   autoUp = true;
   fake.calls.length = 0;

@@ -46,6 +46,7 @@ export const AUTO_BASKET_GROUP_ORDER = [
   "Auto Sub",
   "Auto Ctry",
   "Auto Exch",
+  "Auto Fut",
 ];
 
 const AUTO_GROUP_LEVEL: Record<string, string> = {
@@ -56,7 +57,7 @@ const AUTO_GROUP_LEVEL: Record<string, string> = {
   "Auto Ind": "industry",
   "Auto Sub": "subindustry",
 };
-const AUTO_GROUP_OTHER: Record<string, string> = { "Auto Ctry": "Country", "Auto Exch": "Exchange", "Auto Tag": "Your tags" };
+const AUTO_GROUP_OTHER: Record<string, string> = { "Auto Ctry": "Country", "Auto Exch": "Exchange", "Auto Tag": "Your tags", "Auto Fut": "Futures" };
 
 /** Group heading per auto-basket kind, in the loaded data's level names
  *  (Bloomberg: "Sub-Industry"; FactSet: "Subindustry"). */
@@ -123,7 +124,8 @@ function mkBasket(id: string, name: string, tickers: string[]): Basket {
     // timestamp would churn memoized consumers on every rebuild.
     createdAt: 0,
     updatedAt: 0,
-    weighting: "market_cap",
+    // A future has no market cap (docs/futures-plan.md).
+    weighting: id.startsWith("auto:futures:") ? "equal" : "market_cap",
     rebalance: "monthly",
     customWeights: {},
     volLookback: 60,

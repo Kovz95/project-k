@@ -34,8 +34,12 @@ function isEtf(item: FullStockMetadataRow) {
   return item.assetType.toLowerCase() === "etf";
 }
 
+function isFuture(item: FullStockMetadataRow) {
+  return item.assetType === "Future";
+}
+
 function isStock(item: FullStockMetadataRow) {
-  return !isEtf(item);
+  return !isEtf(item) && !isFuture(item);
 }
 
 /** Base ticker with any exchange suffix (after the first "-") stripped. */
@@ -68,7 +72,7 @@ function applyAssetUniverseFilters(
   filters: {
     exchanges: string[];
     country: string;
-    assetType: "All" | "Stocks" | "ETFs";
+    assetType: "All" | "Stocks" | "ETFs" | "Futures";
     industry: {
       economies: string[];
       sectors: string[];
@@ -97,13 +101,17 @@ function applyAssetUniverseFilters(
     }
 
     const itemIsStock = isStock(item);
-    const itemIsEtf = !itemIsStock;
+    const itemIsEtf = isEtf(item);
 
     if (filters.assetType === "Stocks" && !itemIsStock) {
       return false;
     }
 
     if (filters.assetType === "ETFs" && !itemIsEtf) {
+      return false;
+    }
+
+    if (filters.assetType === "Futures" && !isFuture(item)) {
       return false;
     }
 

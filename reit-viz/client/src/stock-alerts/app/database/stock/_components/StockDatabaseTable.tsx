@@ -109,7 +109,7 @@ const etfColumns: ColumnDef<FullStockMetadataRow>[] = [
 
 type StockDatabaseTableProps = {
   data: FullStockMetadataRow[];
-  assetTypeFilter: "All" | "Stocks" | "ETFs";
+  assetTypeFilter: "All" | "Stocks" | "ETFs" | "Futures";
   /** When provided, use controlled search. When omitted, use stock database store (searchInputAtom). */
   searchTerm?: string;
   onSearchChange?: (v: string) => void;

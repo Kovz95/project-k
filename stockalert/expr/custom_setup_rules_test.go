@@ -150,7 +150,7 @@ func TestCustomSetupRuleBarsAgoReadsHigherBars(t *testing.T) {
 
 // The same on Daily→Hourly: on an hourly alert mid-session, change(x, N)_daily
 // counts days back from yesterday's bar. Today's daily bar is stored here too
-// (as a mid-session manual run would), and stays invisible until 21:00 UTC.
+// (as a mid-session manual run would), and stays invisible until 22:00 UTC.
 func TestCustomSetupRuleBarsAgoReadsDailyBarsOnHourly(t *testing.T) {
 	eval := NewEvaluator(indicator.NewDefaultRegistry())
 	days := weekdayStamps(60)

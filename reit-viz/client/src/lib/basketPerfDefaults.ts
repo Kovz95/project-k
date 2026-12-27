@@ -9,7 +9,7 @@ export const MINE = "mine";
 export const DEFAULT_SETS = ["Auto Sect", "Auto Sub", "Auto Tag", MINE];
 export const SET_SHORT: Record<string, string> = {
   "Auto Econ": "Economy", "Auto Sect": "Sector", "Auto Subsect": "Subsector", "Auto IndGrp": "Ind. group",
-  "Auto Ind": "Industry", "Auto Sub": "Subindustry", "Auto Ctry": "Country", "Auto Exch": "Exchange", "Auto Tag": "Tags", [MINE]: "My baskets",
+  "Auto Ind": "Industry", "Auto Sub": "Subindustry", "Auto Ctry": "Country", "Auto Exch": "Exchange", "Auto Tag": "Tags", "Auto Fut": "Futures", [MINE]: "My baskets",
 };
 
 /** Ready-made starting points (partial settings; anything left out keeps its current value). */

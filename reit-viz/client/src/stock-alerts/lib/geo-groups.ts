@@ -35,7 +35,7 @@ export const REGION_ORDER: Region[] = [
 ];
 
 const EXCHANGE_GROUPS: Record<Exclude<Region, "Other">, string[]> = {
-  "North America": ["NASDAQ", "NYSE", "NYSE AMERICAN", "NYSE ARCA", "CBOE BZX", "US", "TORONTO"],
+  "North America": ["NASDAQ", "NYSE", "NYSE AMERICAN", "NYSE ARCA", "CBOE BZX", "US", "TORONTO", "FUTURES"],
   "Latin America": ["SAO PAULO", "MEXICO", "BUENOS AIRES", "SANTIAGO", "COLOMBIA"],
   Europe: [
     "LONDON", "XETRA", "FRANKFURT",

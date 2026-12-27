@@ -191,6 +191,9 @@ row with the reason in `trigger_reason`.
 - Tests: `TestSkippedCheckSaysWhy` (`alert/skip_audit_test.go`), `TestAuditSkippedIntegration`
   (`apps/grpc/alert_service`, in `stockalert-ci.yml`), and viz's `mcp.test.ts`.
 
+A third reason, `alert.SkipNoNewBar`: an hourly alert on a future whose contract didn't trade in the hour that closed
+(`apps/scheduler/internal/handler/futures_hourly.go`; futures: `calendar/futures.go`, `reit-viz/docs/futures-plan.md`).
+
 **Once a day, or once a bar** (migration 035, `alerts.repeat_within_day`): an hourly alert can lift the once-a-day
 cap. It is then held to once a bar (`firedOnNewestBar`, `alert/checker.go`): skipped only when it last fired at or
 after the newest bar's close, so a second run on the same candle sends nothing twice (`alert.SkipAlreadyTriggeredBar`,

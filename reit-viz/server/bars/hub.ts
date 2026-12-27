@@ -16,6 +16,7 @@
 import { HISTORY_START, type YahooPriceData } from "../yahooPrices";
 import { storePricesOfSymbol, storeSymbolOf, type StorePriceData } from "./read";
 import { keptSymbolOf } from "./keep";
+import { isFuture } from "../../shared/futures";
 import type { BarStore } from "./store";
 
 /** How the hub's asks went since the server started. */
@@ -55,7 +56,8 @@ const CRYPTO = new Set(["BTC", "ETH"]);
 /** Whether a store symbol is one of the series the worker keeps that aren't listings (price/reference.go): an index
  *  (`^VIX`), VXX, an FX rate (`GBPUSD`, `USDJPY`) or a crypto (`BTCUSD`). */
 export const isReferenceSeries = (symbol: string): boolean =>
-  symbol.startsWith("^") || symbol === "VXX" || /^[A-Z]{3}USD$/.test(symbol) || /^USD[A-Z]{3}$/.test(symbol);
+  // RTYUSD, MGCUSD, SILUSD and ALIUSD are futures (listings), not dollar rates.
+  !isFuture(symbol) && (symbol.startsWith("^") || symbol === "VXX" || /^[A-Z]{3}USD$/.test(symbol) || /^USD[A-Z]{3}$/.test(symbol));
 
 /** Yahoo's own spelling of a reference series: `GBPUSD` → `GBPUSD=X`, `USDJPY` → `JPY=X`, `BTCUSD` → `BTC-USD`. */
 export function yahooSpelling(symbol: string): string {

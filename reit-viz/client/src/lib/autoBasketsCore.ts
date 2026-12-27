@@ -8,6 +8,8 @@
 //     `auto:subindustry:<value>:country:<nation>`, "Auto Sub: <value> (<nation>)";
 //   - one per value of each tag column: `auto:tag:<column id>:<value>`, "Auto Tag: <column> › <value>"; workbook names
 //     join by their workbook ticker, tagged Global-only names by their price symbol.
+//   - one for the futures and one per sector of them: `auto:futures:<sector>`, "Auto Fut: Energy".
+import { FUTURES } from "@shared/futures";
 import type { TagStore } from "@/lib/tickerTagsCore";
 import { priceSymbolOf } from "@shared/priceSymbol";
 
@@ -147,6 +149,12 @@ export function buildAutoBasketDefs(i: AutoBasketInputs): AutoBasketDef[] {
       for (const [v, tickers] of groups) out.push({ id: `auto:tag:${col.id}:${v}`, name: `Auto Tag: ${col.name} › ${v}`, tickers });
     }
   }
+
+  // The futures, all and by sector (docs/futures-plan.md): the store's 40 series, which no universe holds.
+  out.push({ id: "auto:futures:All futures", name: "Auto Fut: All futures", tickers: FUTURES.map((f) => f.symbol) });
+  const bySector = new Map<string, string[]>();
+  for (const f of FUTURES) push(bySector, f.sector, f.symbol);
+  for (const [s, tickers] of bySector) out.push({ id: `auto:futures:${s}`, name: `Auto Fut: ${s}`, tickers });
 
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }

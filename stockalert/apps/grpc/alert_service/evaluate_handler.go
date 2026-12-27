@@ -111,6 +111,7 @@ func (s *Server) EvaluateExchange(ctx context.Context, req *alertv1.EvaluateExch
 			ISIN:       s.router.GetISIN(ticker),
 			Conditions: conditions,
 			Values:     values,
+			Note:       calendar.RollNote([]string{ticker, pgText(a.Ticker2)}, time.Now()),
 		}
 		s.accum.Add(webhookURL, discord.FormatAlertEmbed(info))
 

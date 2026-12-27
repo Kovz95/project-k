@@ -3914,7 +3914,7 @@ export const emptyEtfFilters: EtfFilters = {
   etfNiches: [],
 };
 
-export type AssetType = "All" | "Stocks" | "ETFs";
+export type AssetType = "All" | "Stocks" | "ETFs" | "Futures";
 
 export interface TimeframeGroup {
   id: string;
