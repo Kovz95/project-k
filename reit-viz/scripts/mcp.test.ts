@@ -6628,7 +6628,7 @@ test("research_evaluate: a page's Evaluate on the configuration its Screen takes
     assert.equal(site.tryPosts.length, tries + 1);
     site.tryPosts.length = tries;
     for (const [args, why] of [[{ settings: { signal: "nope" } }, /rsi's settings: signal/], [{ settings: { fast: 5 } }, /no setting "fast"\. Its settings are rsi_period, oversold, overbought, signal/], [{ tickers: [] }, /give tickers or a saved list/],
-      [{ list: "My Office" }, /give tickers or a saved list/], [{ page: "universal" }, /page/], [{ frequency: "quarterly" }, /frequency/], [{ period: "7y" }, /period/], [{ side: "flat" }, /side/], [{ target_return_pct: 0 }, /target_return_pct/],
+      [{ list: "My Office" }, /give tickers or a saved list/], [{ page: "gapfill" }, /page/], [{ frequency: "quarterly" }, /frequency/], [{ period: "7y" }, /period/], [{ side: "flat" }, /side/], [{ target_return_pct: 0 }, /target_return_pct/],
       [{ min_hold_bars: -1 }, /min_hold_bars/], [{ tickers: new Array(21).fill(0).map((_, i) => `T${i}`) }, /20/]] as [Record<string, unknown>, RegExp][]) assert.match((await call(args)).error ?? "", why, JSON.stringify(args));
     assert.equal(site.tryPosts.length, tries);
     // A saved list's members.
@@ -6657,7 +6657,8 @@ test("research_evaluate: a page's Evaluate on the configuration its Screen takes
   // run is one the worker has, and its configuration is a Screen entry's.
   const research = (JSON.parse(fs.readFileSync("shared/mcpCoverage.json", "utf8")) as { research: Record<string, { evaluate?: { is: string; tools?: string[] } }> }).research;
   assert.deepEqual(Object.entries(research).filter(([, v]) => v.evaluate?.tools?.includes("research_evaluate")).map(([key]) => key).sort(), EVALUATE.map((x) => x.key).sort());
-  for (const x of EVALUATE) assert.ok(RESEARCH[x.kind] && SCREENS.some((q) => q.key === x.key) && /^research-[a-z-]+-evaluate$/.test(x.kind), x.key);
+  // A run of its own for each, but a page whose Evaluate is its Run's table: that one is its Screen's library run.
+  for (const x of EVALUATE) assert.ok(RESEARCH[x.kind] && SCREENS.some((q) => q.key === x.key) && (x.table ? SCREENS.find((q) => q.key === x.key)!.library?.kind === x.kind : /^research-[a-z-]+-evaluate$/.test(x.kind)), x.key);
   const src = fs.readFileSync("server/mcp/researchEvaluate.ts", "utf8");
   const mods = [...src.matchAll(/from "@\/lib\/(\w+)"/g)].map((m) => m[1]);
   assert.deepEqual(mods.filter((m) => !/Defaults$/.test(m)), [], "the tool reads no client module but defaults");
@@ -6952,14 +6953,14 @@ test("research_evaluate, MA Slope: the deep dive on one configuration, each side
       holdout: { from: "2022-11-04", turns: 3, edge_points: -0.512, t: -0.346, held: false }, up_turns: 11, down_turns: 12, turns_a_year: 1.71, last_turn: { direction: "up", date: "2026-01-26", bars_ago: 230 },
       sides: {
         up: { turns: 3,
-          horizons: [{ horizon: "1W", turns: 3, mean_return_pct: 0.512, median_return_pct: 0.256, went_up_pct: 61.2, p25_pct: -1.23, p75_pct: 3.46, every_bar_mean_pct: 0.812, edge_points: -0.3, t: 1.99 },
-            { horizon: "1M", turns: 3, mean_return_pct: 1.99, median_return_pct: 0.994, went_up_pct: 61.2, p25_pct: -1.23, p75_pct: 3.46, every_bar_mean_pct: 0.812, edge_points: 1.18, t: 1.99 },
-            { horizon: "6M", turns: 0, mean_return_pct: null, median_return_pct: null, went_up_pct: null, p25_pct: null, p75_pct: null, every_bar_mean_pct: 0.812, edge_points: null, t: null }],
+          horizons: [{ horizon: "1W", turns: 3, mean_return_pct: 0.512, median_return_pct: 0.256, went_up_pct: 61.2, p25_pct: -1.23, p75_pct: 3.46, every_bar_mean_pct: 0.812, edge_points: -0.3, mean_t: 1.99 },
+            { horizon: "1M", turns: 3, mean_return_pct: 1.99, median_return_pct: 0.994, went_up_pct: 61.2, p25_pct: -1.23, p75_pct: 3.46, every_bar_mean_pct: 0.812, edge_points: 1.18, mean_t: 1.99 },
+            { horizon: "6M", turns: 0, mean_return_pct: null, median_return_pct: null, went_up_pct: null, p25_pct: null, p75_pct: null, every_bar_mean_pct: 0.812, edge_points: null, mean_t: null }],
           record: [{ date: "2026-01-26", slope_bps_per_bar: 12.3, return_pct: { "1W": 1.235, "1M": -2.346, "6M": null } }, { date: "2021-03-01", slope_bps_per_bar: 8.1, return_pct: { "1W": 1.235, "1M": -2.346, "6M": null } },
             { date: "2015-06-10", slope_bps_per_bar: 3.3, return_pct: { "1W": 1.235, "1M": -2.346, "6M": null } }] },
-        down: { turns: 1, horizons: [{ horizon: "1W", turns: 1, mean_return_pct: -0.7, median_return_pct: -0.35, went_up_pct: 61.2, p25_pct: -1.23, p75_pct: 3.46, every_bar_mean_pct: 0.812, edge_points: -1.51, t: 1.99 }],
+        down: { turns: 1, horizons: [{ horizon: "1W", turns: 1, mean_return_pct: -0.7, median_return_pct: -0.35, went_up_pct: 61.2, p25_pct: -1.23, p75_pct: 3.46, every_bar_mean_pct: 0.812, edge_points: -1.51, mean_t: 1.99 }],
           record: [{ date: "2024-08-05", slope_bps_per_bar: -6.54, return_pct: { "1W": 1.235, "1M": -2.346, "6M": null } }] },
-        curvature_up: { turns: 0, horizons: [{ horizon: "1W", turns: 0, mean_return_pct: null, median_return_pct: null, went_up_pct: null, p25_pct: null, p75_pct: null, every_bar_mean_pct: 0.812, edge_points: null, t: null }], record: [] },
+        curvature_up: { turns: 0, horizons: [{ horizon: "1W", turns: 0, mean_return_pct: null, median_return_pct: null, went_up_pct: null, p25_pct: null, p75_pct: null, every_bar_mean_pct: 0.812, edge_points: null, mean_t: null }], record: [] },
       },
       conditioners: {
         up: { turns_before_holdout: 9, holdout_turns: 2, rows: [
@@ -7012,6 +7013,79 @@ test("research_evaluate, MA Slope: the deep dive on one configuration, each side
   // One wording for a configuration: research_optimize's MA Slope rows are the same function's.
   const tools = fs.readFileSync("server/mcp/researchTools.ts", "utf8");
   assert.ok(tools.includes("best: (r.configs as Row[]).map((c) => slopeConfigRow(c, o.horizons)),"));
+});
+
+test("research_evaluate, Universal Hit-Rate: the page's table from the run its Screen builds its library with, each name's setups in the page's order", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "research_evaluate", arguments: { page: "universal", tickers: ["AAA", "GLOB", "CCC"], ...args } }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
+  const last = () => site.tryPosts.at(-1) as Post;
+  const hz = (horizon: string, count: number, hitRate: number) => ({ horizon, count, hitRate, winRate: 0.5, avgReturn: 1.234567, medianReturn: 1, stdReturn: 4, tStat: 2.345678, avgTrough: -3 });
+  const setup = (subject: string, id: string, dir: string, hitRate: number, over: Record<string, unknown> = {}) => ({
+    key: `${subject}|${id}|p1|${dir}`, subject, mode: "single", family: "technical", signalId: id, signalLabel: `Signal ${id}`, presetId: "p1", paramsLabel: "14 / 30", direction: dir, horizon: "3M",
+    hitRate, winRate: 0.612345, avgReturn: 4.123456, medianReturn: 3.5, tStat: 2.71828, occurrences: 24, freqPerYear: 1.846154, firstSignalDate: "2014-03-03", lastSignalDate: "2026-12-17", lastSignalBarsAgo: 4, firingNow: false,
+    allHorizons: [hz("1M", 24, 0.5), hz("3M", 23, hitRate)], recentSignalDates: ["2025-01-10", "2025-06-02", "2025-09-15", "2026-02-02", "2026-05-11", "2026-09-01", "2026-12-04"], ...over,
+  });
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryData["research-universal-sweep"] = { names: 3, signals: 9, settings: {}, rows: [
+    setup("AAA", "tech.a", "long", 0.7), setup("CCC", "tech.a", "short", 0.66, { firingNow: true, lastSignalBarsAgo: 0 }), setup("AAA", "tech.b", "short", 0.8123456, { firingNow: true, source: "P/FFO LTM" }),
+    setup("AAA", "tech.c", "long", 0.7, { recentSignalDates: [], allHorizons: [] }), setup("AAA", "val.z", "long", 0.9, { family: "valuation" })] };
+  try {
+    const d = (await call({})).data;
+    // The Screen's own library run on the page's settings, asked for whole; a name off the workbook reads no valuation series.
+    assert.equal(last().screenId, "research-universal-sweep");
+    assert.deepEqual([last().spec.tickers, last().spec.priceOnly, last().spec.full, last().spec.settings.barMode, last().spec.settings.horizon, last().spec.settings.hitRateThreshold, last().spec.settings.mode], [["AAA", "GLOB", "CCC"], ["GLOB"], true, "daily", "3M", 0.5, "single"]);
+    assert.deepEqual(d.asked, { page: "universal", names: 3, frequency: "daily", horizon: "3M", hit_rate_pct: 50, target_pct: 5 });
+    assert.deepEqual([d.configuration, d.qualified_setups, d.names_with_one, d.no_setup_qualified, /picked after the fact/.test(d.caution)], ["5 setups", 5, 2, ["GLOB"], true]);
+    // Each name in the order asked, its setups by hit rate, highest first, equal ones as the run gave them.
+    assert.deepEqual(d.rows.map((r: any) => [r.ticker, r.setups, r.firing_now, r.best.map((x: any) => x.id), r.best_shown]), [["AAA", 4, 1, ["val.z", "tech.b", "tech.a", "tech.c"], undefined], ["CCC", 1, 1, ["tech.a"], undefined]]);
+    assert.deepEqual(d.rows[0].best[1], {
+      signal: "Signal tech.b", id: "tech.b", family: "technical", setting: "14 / 30", side: "short", read_on: "P/FFO LTM", horizon: "3M", signals: 24, a_year: 1.85, hit_rate_pct: 81.23, win_rate_pct: 61.23, avg_return_pct: 4.123, median_return_pct: 3.5,
+      t_stat: 2.72, first_signal: "2014-03-03", last_signal: "2026-12-17", bars_since_last: 4, firing_now: true,
+      horizons: { "1M": { signals: 24, hit_rate_pct: 50, avg_return_pct: 1.235, t_stat: 2.35 }, "3M": { signals: 23, hit_rate_pct: 81.23, avg_return_pct: 1.235, t_stat: 2.35 } },
+      latest_counted: ["2026-12-04", "2026-09-01", "2026-05-11", "2026-02-02", "2025-09-15"],
+    });
+    assert.deepEqual([d.rows[0].best[3].horizons, "latest_counted" in d.rows[0].best[3], "read_on" in d.rows[0].best[0]], [{}, false, false]);
+    // `signals` is the most setups a name; none asked for, the counts alone.
+    const two = (await call({ signals: 2 })).data.rows[0];
+    assert.deepEqual([two.best.map((x: any) => x.id), two.best_shown, two.setups], [["val.z", "tech.b"], 2, 4]);
+    const four = (await call({ signals: 4 })).data.rows[0];
+    assert.deepEqual([four.best.length, four.best_shown], [4, undefined]);
+    const none = (await call({ signals: 0 })).data;
+    assert.deepEqual([none.rows[0].best, none.rows[0].setups, none.qualified_setups], [undefined, 4, 5]);
+    // The names in the order asked, not the run's or the alphabet's.
+    assert.deepEqual((await call({ tickers: ["CCC", "AAA"], signals: 0 })).data.rows.map((r: any) => r.ticker), ["CCC", "AAA"]);
+    // What was asked reaches the page's settings, as the Screen's does.
+    await call({ frequency: "weekly", fresh: true, settings: { horizon: "6M", hit_rate_pct: 70, target_pct: 8, min_occurrences: 12, min_per_year: 0.5, firing_within_bars: 3, families: ["technical", "event"], signals: ["tech.a"] } });
+    const st = last().spec.settings;
+    assert.deepEqual([last().fresh, last().spec.full, st.barMode, st.horizon, st.hitRateThreshold, st.targetPct, st.minOccurrences, st.freqFloorPerYear, st.firingLookbackBars, st.enabledSignalIds], [true, true, "weekly", "6M", 0.7, 8, 12, 0.5, 3, ["tech.a"]]);
+    // No setup at all: said, not an error (the Screen has nothing to screen; the table is just empty).
+    site.tryData["research-universal-sweep"] = { names: 3, signals: 9, settings: {}, rows: [] };
+    const empty = (await call({ settings: { hit_rate_pct: 95 } })).data;
+    assert.deepEqual([empty.rows, empty.qualified_setups, empty.no_setup_qualified, empty.configuration], [[], 0, ["AAA", "GLOB", "CCC"], "0 setups"]);
+    const before = site.tryPosts.length;
+    for (const [args, why] of [
+      [{ side: "long" }, /universal has no side: Universal Hit-Rate's Evaluate is its Run's table: every signal at each of its settings and on both sides/], [{ target_return_pct: 5 }, /universal has no target_return_pct: .*settings\.target_pct/],
+      [{ min_hold_bars: 2 }, /universal has no min_hold_bars/], [{ period: "5y" }, /universal has no period: a setup's record is read over each name's whole history/],
+      [{ frequency: "monthly", settings: { horizon: "1W" } }, /universal: monthly bars have no 1W horizon: 1M or longer/], [{ settings: { families: ["nope"] } }, /universal's settings: families: one or more of/],
+      [{ settings: { horizon: "9M" } }, /universal's settings: horizon/], [{ settings: { cooldown: 5 } }, /no setting "cooldown"/],
+    ] as [Record<string, unknown>, RegExp][]) assert.match((await call(args)).error ?? "", why, JSON.stringify(args));
+    assert.equal(site.tryPosts.length, before, "refused before anything runs");
+  } finally { delete site.tryData["research-universal-sweep"]; }
+
+  // research_pages: the same settings as the page's Screen, no side, target or wait, and the Screen's note points here.
+  const pg = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page: "universal" } })) as { content: { text: string }[] }).content[0].text);
+  assert.deepEqual([JSON.stringify(pg.evaluate.settings) === JSON.stringify(pg.screen.settings), pg.evaluate.run_with, pg.evaluate.every_run.period, pg.evaluate.every_run.frequencies, /its Run's table/.test(pg.evaluate.every_run.no_side_target_or_wait)],
+    [true, "research_evaluate", null, ["daily", "weekly", "monthly"], true]);
+  assert.match(pg.screen.not_offered, /research_evaluate answers the library's whole table \(every qualified setup, firing or not\)/);
+  const hub = JSON.parse(((await c.callTool({ name: "research_pages", arguments: {} })) as { content: { text: string }[] }).content[0].text);
+  assert.deepEqual((hub.pages as Record<string, any>[]).find((x) => x.page === "universal")!.evaluate, { run_with: ["research_evaluate"] });
 });
 
 test("save_research_screen: what each page's Alert me posts for a screen that has run, and nothing for one that hasn't", async () => {

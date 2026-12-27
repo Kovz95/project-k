@@ -1151,7 +1151,7 @@ export const SCREENS: ScreenPage[] = [
       ...(s.firing_within_bars != null ? { firing_within_bars: s.firing_within_bars } : {}), ...(s.families ? { families: s.families } : {}), ...(s.signals ? { signals: s.signals } : {}),
       ...(s.library_rows ? { qualified_setups: (s.library_rows as Row[]).length, names_with_one: new Set((s.library_rows as Row[]).map((r) => r.subject)).size } : {}),
     }),
-    notOffered: "pairs and the cointegration pair list, a metric as the technical signals' source, another metric for the valuation z-score, an as-of day, the table's column filters, and the library's whole table (every qualified setup, firing or not): the page itself has those; run_page's signal_rank ranks names by their live signals' past picks",
+    notOffered: "pairs and the cointegration pair list, a metric as the technical signals' source, another metric for the valuation z-score, an as-of day and the table's column filters: the page itself has those; research_evaluate answers the library's whole table (every qualified setup, firing or not), and run_page's signal_rank ranks names by their live signals' past picks",
   },
   {
     key: "macross", kind: "ma-cross-signal",

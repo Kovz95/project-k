@@ -855,8 +855,9 @@ const dualMaEvaluate: ResearchRun = async (spec) => {
 
 // ── Universal Hit-Rate (/universal-screener): the page's Run on single names, lib/universalSweep runUniversalSweep,
 // with the settings as the page resolves them (none picked = its default signals). The answer is the library the
-// page would then hold, slim as its "Alert me" keeps it (the nightly re-detection reads these fields). No worker
-// here: the sweep's pool runs each name on this thread, as the page's does where a worker won't start.
+// page would then hold, slim as its "Alert me" keeps it (the nightly re-detection reads these fields); `full` keeps
+// each setup's every horizon and its recent signal dates, which the page's table shows (the hub's Evaluate). No
+// worker here: the sweep's pool runs each name on this thread, as the page's does where a worker won't start.
 const universalSweep: ResearchRun = async (spec) => {
   const [US, CAT] = await Promise.all([import("@/lib/universalSweep"), import("@/lib/universalSignalCatalog")]);
   const tickers: string[] = Array.isArray(spec.tickers) ? spec.tickers.map(String) : [];
@@ -872,7 +873,7 @@ const universalSweep: ResearchRun = async (spec) => {
     tickers, pairList: [], settings, onProgress: () => {}, onRows: () => {}, cancelRef: { current: false },
     priceOnly: new Set<string>(Array.isArray(spec.priceOnly) ? spec.priceOnly.map(String) : []),
   });
-  return { rows: rows.map((r) => ({ ...r, allHorizons: [], recentSignalDates: [] })), settings, names: tickers.length, signals: settings.enabledSignalIds.length };
+  return { rows: spec.full ? rows : rows.map((r) => ({ ...r, allHorizons: [], recentSignalDates: [] })), settings, names: tickers.length, signals: settings.enabledSignalIds.length };
 };
 
 export const RESEARCH: Record<string, ResearchRun> = {
