@@ -115,7 +115,7 @@ import { useTimeView } from "@/lib/timeZone";
 import { AlertConditionEditor, AlertScanNote } from "@/stock-alerts/viz/alert-scan/alert-condition";
 import { ALERT_TIMEFRAME_LABELS, conditionsProblem, hasMatchDate, isAlertCondition, newAlertTests, CONDITION_FREQS, condFreqOf, conditionNeedsWorkbook, isPriceField, DEFAULT_METRIC, INDICATOR_TYPES, ENGINE_MA_TYPES, INDICATOR_DEFAULTS, SOURCE_TYPES, OPERATORS, OPERATOR_LABELS, LOOKBACK_OPTIONS, LOOKBACK_PRESETS, CONDITION_UNITS_VERSION, isUnitsV2RescaledMetric, LEVEL_INDICATORS, SCALE_LINEAR_INDICATORS, leftRescaledInV2, migrateConditionUnits, newCondition, SCREENER_TEMPLATES, applyIndicator, screenerIndicatorHandoff, screenerChartConfig, resolveSourceSeries, percentileRank, compareOp, getLookbackRange, cutDatesAsOf, evaluateCondition, conditionLabel, fmtValue, INDICATOR_GROUPS, type IndicatorType, type SourceType, type Operator, type RightType, type IndicatorConfig, type LookbackMode, type ScreenerCondition, type RvVerdict, type ScreenerResult, type ScreenerTemplate, screenTicker } from "@/lib/stockScreenerEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
-import { STOCK_SCREEN_RV_DEFAULTS, stockScreenTemplateConditions, stockScreenLabel, stockScreenNames, stockScreenSpec, stockScreenSummary, type StockScreenRvFilter } from "@/lib/stockScreenerDefaults";
+import { STOCK_SCREEN_RV_DEFAULTS, screenerPresetBody, stockScreenTemplateConditions, stockScreenLabel, stockScreenNames, stockScreenSpec, stockScreenSummary, type StockScreenRvFilter } from "@/lib/stockScreenerDefaults";
 import { useClassTaxonomy, visibleClassKey } from "@/lib/classLevels";
 import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
 import PeriodChip from "@/components/PeriodChip";
@@ -920,7 +920,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
   });
 
   const savePresetMut = useMutation({
-    mutationFn: async (payload: { label: string; conditions: ScreenerCondition[] }) => {
+    mutationFn: async (payload: { label: string; conditions: Omit<ScreenerCondition, "id">[] }) => {
       const res = await apiRequest("POST", "/api/screener-presets", payload);
       return res.json();
     },
@@ -941,11 +941,11 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
   });
 
   function handleSavePreset() {
-    const name = saveName.trim();
-    if (!name || conditions.length === 0) return;
-    // Strip runtime id from conditions before saving — we'll regenerate on load
-    const cleaned = conditions.map(({ id, ...rest }) => rest);
-    savePresetMut.mutate({ label: name, conditions: cleaned as any });
+    // The name and the conditions without their ids (lib/stockScreenerDefaults; the connector's save_screener_preset
+    // sends the same).
+    const body = screenerPresetBody(saveName, conditions);
+    if (!body) return;
+    savePresetMut.mutate(body);
   }
 
   function loadPreset(preset: ScreenerPreset) {

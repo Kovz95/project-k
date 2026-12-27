@@ -106,6 +106,16 @@ same move as A1.
 Under way (2026-12-27), in the session that built B6, C and A4, so the other one can leave it: A2, and what is left
 of A1 above, one pull request a page, after A4's judge builder.
 
+1. **The Stock Screener's presets** (2026-12-27): `save_screener_preset` saves a set of conditions as the page's
+   "Save preset" does (`POST /api/screener-presets`, its label and the conditions without their ids:
+   `screenerPresetBody` in `lib/stockScreenerDefaults`, moved out of the page as it stood and called by it). The
+   conditions are research_screen's for the Stock Screener, each built as the editor row builds one
+   (`stockScreenCondition`), or one of the page's ready-made screens as its Templates menu loads it; a metric no
+   workbook name carries is refused. A label already saved is refused (the page would keep both). `delete_saved`
+   takes `screener_preset`, the page's delete. The moved code was run against the old on two seeds (4,000 checks
+   each: the same; 7 of 7 changes caught). The page's Templates bar (its whole state, kept in the browser's
+   `PagePresets`) isn't a server save and stays the page's.
+
 **A3. A nightly screen from any Research page.** `save_nightly_scan` saves the Scanner's kind only. Each Research
 page's "Alert me" builds a spec inside its component; as phase B moves those builders out, the same tool saves
 that page's kind. There are 43 kinds; `run_screen` already runs any one saved on its page.
@@ -743,9 +753,9 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 251: 199 covered, 18 partly, 15 to build, 6 off, 13 need none |
+| Things a person does on viz's pages | 251: 200 covered, 18 partly, 14 to build, 6 off, 13 need none |
 | Things a person does in the alert section | 49: 37 covered, 0 partly, 2 to build, 9 off, 1 need none |
-| Server routes | 272: 191 covered, 0 partly, 15 to build, 46 off, 20 need none |
+| Server routes | 272: 194 covered, 0 partly, 12 to build, 46 off, 20 need none |
 | Alert section actions | 133: 78 covered, 0 partly, 6 to build, 47 off, 2 need none |
 
 Steps: **A1** a chart, a view, a wall or a workspace saved to open; **A2** presets that hold a page's own state
@@ -1035,7 +1045,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Save a screen | ☐ A2 |
 | **Stock Screener** `/screener` | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`stock-screener`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
-|  | Save a screener preset | ☐ A2 |
+|  | Save a screener preset, or delete one | ✅ `save_screener_preset`, `delete_saved` |
 
 ### Setups
 
@@ -1136,8 +1146,6 @@ Routes:
   /api/workspaces`, `POST /api/workspaces`, `DELETE /api/workspaces/:id`, `GET /api/workspaces/:id`, `PUT
   /api/workspaces/:id`, `POST /api/workspaces/:id/delete`, `POST /api/workspaces/:id/move`, `POST
   /api/workspaces/:id/update`
-- **A2** (4): `GET /api/screener-presets`, `POST /api/screener-presets`, `DELETE /api/screener-presets/:id`, `POST
-  /api/screener-presets/:id/delete`
 
 Actions:
 

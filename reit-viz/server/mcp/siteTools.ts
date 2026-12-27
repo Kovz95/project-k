@@ -75,6 +75,12 @@ import { RULE_TAB_KINDS, TIMEFRAME_OPTIONS } from "@/stock-alerts/app/inbox/chan
 import type { InboxRuleKind } from "../stockAlerts/actions/inbox-actions";
 
 /** What tools.ts lends: its `tool` (which registers one) and the helpers its own tools use. */
+/** How many conditions a stored Stock Screener preset holds (GET /api/screener-presets keeps them as JSON), or null
+ *  where it doesn't read as a list. */
+export const presetConditionCount = (x: { conditions?: unknown }): number | null => {
+  try { const c = typeof x.conditions === "string" ? JSON.parse(x.conditions) : x.conditions; return Array.isArray(c) ? c.length : null; } catch { return null; }
+};
+
 export interface Kit {
   tool: (name: string, config: ToolDef["config"], fn: ToolDef["fn"], writes?: boolean) => void;
   d: ToolDeps;
@@ -4076,7 +4082,7 @@ export function siteWriteTools(k: Kit): void {
     title: "Save a ranking template",
     description: [
       "Save a set of metrics as a template on the Ranking page, as its own \"Save template\" does: `label`, and the `metrics` it ranks on (exact names from list_metrics). `lower_is_better` names the metrics where a low value ranks first (a multiple); the rest rank high first. `weights` gives a metric a relative weight in the composite (equal unless given).",
-      "`revisions_metric` also turns on the estimate-revision columns for that series. A template of that label isn't saved twice; delete_saved deletes one. The Stock Screener's presets are saved on its own page.",
+      "`revisions_metric` also turns on the estimate-revision columns for that series. A template of that label isn't saved twice; delete_saved deletes one. save_screener_preset saves a Stock Screener preset.",
     ].join(" "),
     inputSchema: {
       label: z.string().min(1).max(80), metrics: z.array(z.string().min(1).max(80)).min(1).max(40), lower_is_better: z.array(z.string().max(80)).max(40).optional(),
@@ -4148,6 +4154,13 @@ export function siteWriteTools(k: Kit): void {
       },
       shown: (x) => ({ id: x.id, date: x.label, ...(x.note ? { note: x.note } : {}), longs: Array.isArray(x.longs) ? x.longs.length : null, shorts: Array.isArray(x.shorts) ? x.shorts.length : null }),
     },
+    // The Stock Screener's delete (pages/Screener.tsx deletePresetMut): one preset, by its id.
+    screener_preset: {
+      what: "a Stock Screener preset",
+      list: async () => (need(await api.get("/api/screener-presets"), "the screener presets") ?? []) as Saved[],
+      del: async (id) => need(await api.post(`/api/screener-presets/${id}/delete`, {}), "deleting the preset"),
+      shown: (x) => ({ id: x.id, label: x.label, conditions: presetConditionCount({ conditions: x.conditions }), saved: x.createdAt ?? null }),
+    },
     // The Ranking page's delete (pages/Ranking.tsx deleteTemplateMut).
     ranking_template: {
       what: "a Ranking page template",
@@ -4186,7 +4199,7 @@ export function siteWriteTools(k: Kit): void {
   };
   tool("delete_saved", {
     title: "Delete something a page saved",
-    description: "Delete one thing a page saved, as that page's own delete does, for good: `kind` says what (a ranking template, a Scanner template, a Daily Ranks list, a Setups log, a snapshot of the Book, a Pair Rank composite, one of your judges from Pair Rank's judge builder), `which` is its id or its exact label. Without `which` the kind's saved ones are listed and nothing changes. Only when the person asked for that one to go: there is no undo. Two of one label are told apart by id.",
+    description: "Delete one thing a page saved, as that page's own delete does, for good: `kind` says what (a ranking template, a Scanner template, a Stock Screener preset, a Daily Ranks list, a Setups log, a snapshot of the Book, a Pair Rank composite, one of your judges from Pair Rank's judge builder), `which` is its id or its exact label. Without `which` the kind's saved ones are listed and nothing changes. Only when the person asked for that one to go: there is no undo. Two of one label are told apart by id.",
     inputSchema: {
       kind: z.enum(Object.keys(SAVED_KINDS) as [string, ...string[]]).describe(Object.entries(SAVED_KINDS).map(([k, v]) => `${k}: ${v.what}`).join("; ")),
       which: z.union([z.number().int().min(1), z.string().min(1).max(120)]).optional().describe("its id, or its exact label (case aside); left out, the kind's saved ones are listed"),

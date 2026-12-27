@@ -340,6 +340,19 @@ export const stockScreenTemplateConditions = (tpl: ScreenerTemplate, idOf: (i: n
     unitsV: CONDITION_UNITS_VERSION, // built-in templates are in current units
   })) as ScreenerCondition[];
 
+// ─── What the page's "Save preset" saves ──────────────────────────────────────────────────────────
+
+/** The page's "Save preset" (pages/Screener.tsx handleSavePreset) for POST /api/screener-presets: the name trimmed,
+ *  and the conditions without their runtime ids (the page makes new ones when it loads a preset). Nothing without a
+ *  name or a condition. */
+export function screenerPresetBody(saveName: string, conditions: ScreenerCondition[]): { label: string; conditions: Omit<ScreenerCondition, "id">[] } | null {
+  const name = saveName.trim();
+  if (!name || conditions.length === 0) return null;
+  // Strip runtime id from conditions before saving — we'll regenerate on load
+  const cleaned = conditions.map(({ id, ...rest }) => rest);
+  return { label: name, conditions: cleaned };
+}
+
 // ─── What the page's "Alert me" saves ─────────────────────────────────────────────────────────────────────────
 
 /** The relative-value verdict filter the page opens on (applied after the conditions), and its choices. */

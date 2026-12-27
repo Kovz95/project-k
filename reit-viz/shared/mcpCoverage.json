@@ -327,7 +327,7 @@
   { "group": "Research", "page": "Stock Screener", "at": ["/screener"], "does": [
     {"research": "stock"},
     {"nightly": "stock-screener"},
-    {"what": "Save a screener preset", "is": "todo", "step": "A2"}
+    {"what": "Save a screener preset, or delete one", "is": "tool", "tools": ["save_screener_preset", "delete_saved"]}
   ] },
   { "group": "Setups", "page": "Setups Screener", "at": ["/setups", "/setups-screener"], "does": [
     {"what": "Names whose setup today looks like a chosen one", "is": "tool", "tools": ["run_page", "page_runs"]},
@@ -730,10 +730,10 @@
   "GET /api/sa/inbox/stream": {"is": "none", "why": "a live stream; alert_inbox reads the inbox"},
   "GET /api/scatter": {"is": "tool", "tools": ["metric_cross_section"]},
   "GET /api/scatter-backtest": {"is": "tool", "tools": ["quintile_backtest"]},
-  "GET /api/screener-presets": {"is": "raw", "step": "A2"},
-  "POST /api/screener-presets": {"is": "todo", "step": "A2"},
-  "DELETE /api/screener-presets/:id": {"is": "todo", "step": "A2"},
-  "POST /api/screener-presets/:id/delete": {"is": "todo", "step": "A2"},
+  "GET /api/screener-presets": {"is": "tool", "tools": ["save_screener_preset", "delete_saved"]},
+  "POST /api/screener-presets": {"is": "tool", "tools": ["save_screener_preset"]},
+  "DELETE /api/screener-presets/:id": {"is": "same", "tools": ["delete_saved"]},
+  "POST /api/screener-presets/:id/delete": {"is": "tool", "tools": ["delete_saved"]},
   "GET /api/series-audit": {"is": "tool", "tools": ["data_health"]},
   "GET /api/setups-log": {"is": "tool", "tools": ["setups_log", "set_setups_log", "delete_saved"]},
   "POST /api/setups-log": {"is": "tool", "tools": ["log_setup"]},

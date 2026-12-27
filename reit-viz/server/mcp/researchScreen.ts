@@ -272,9 +272,9 @@ const workbookMetric = async (k: Kit, page: string, setting: string, metric: str
 };
 
 /** The Stock Screener: a condition as the tool takes it, each field one of the editor row's own. */
-const STOCK_FREQS = CONDITION_FREQS.map((f) => f.value) as [string, ...string[]];
+export const STOCK_FREQS = CONDITION_FREQS.map((f) => f.value) as [string, ...string[]];
 const oneOf = (xs: number[], what: string) => z.number().refine((v) => xs.includes(v), { message: `one of ${xs.join(", ")}${what}` });
-const STOCK_CONDITION = z.object({
+export const STOCK_CONDITION = z.object({
   metric: z.string().min(1).max(80),
   indicator: z.enum(STOCK_SCREEN_INDICATORS as [string, ...string[]]).optional(), indicator_period: z.number().int().min(1).max(2000).optional(),
   is: z.enum(OPERATORS),
@@ -285,9 +285,9 @@ const STOCK_CONDITION = z.object({
   any_within_days: oneOf(LOOKBACK_PRESETS.map((o) => o.days), " (99999 is the whole history)").optional(),
   bars: z.enum(STOCK_FREQS).optional(),
 }).strict();
-type StockCond = z.infer<typeof STOCK_CONDITION>;
+export type StockCond = z.infer<typeof STOCK_CONDITION>;
 /** Why a condition can't be read as the row would hold it, or nothing. */
-const stockCondProblem = (x: StockCond, i: number): string | undefined => {
+export const stockCondProblem = (x: StockCond, i: number): string | undefined => {
   const at = `conditions[${i}]`, rights = [x.value != null, x.versus_metric != null, x.percentile != null].filter(Boolean).length;
   if (rights !== 1) return `${at}: give one right side: value, versus_metric or percentile`;
   if (x.indicator_period != null && !x.indicator) return `${at}: indicator_period goes with indicator`;
@@ -298,7 +298,7 @@ const stockCondProblem = (x: StockCond, i: number): string | undefined => {
 };
 /** The screen's conditions: the template's as the page loads it, or each one as the editor row builds it; on the
  *  call's bars unless a condition names its own. Ids are c1, c2, …, so the same ask gives the same spec. */
-const stockConditions = (s: Row, frequency: string): ScreenerCondition[] => {
+export const stockConditions = (s: Row, frequency: string): ScreenerCondition[] => {
   const onBars = (c: ScreenerCondition): ScreenerCondition => (frequency === "daily" || c.freq ? c : { ...c, freq: frequency as "weekly" });
   if (s.template) return stockScreenTemplateConditions(SCREENER_TEMPLATES.find((t) => t.name === s.template)!, (i) => `c${i + 1}`).map(onBars);
   return (s.conditions as StockCond[]).map((x, i) => stockScreenCondition(`c${i + 1}`, {
