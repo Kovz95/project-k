@@ -674,8 +674,11 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
     one pool, on the page's opening indicators under fixed ids), `macroSensDefaults.ts` `macroSensScreenSpec`. What a
     page needs of the site before its spec can be built is `prepare` (Macro Sensitivity: the factor's entry in the
     macro catalog), and quarters are that page's alone. `levelsDefaults.ts` `levelsScreenSpec` is Levels & Trendlines'
-    (the detectors' opening configs live there too); that page's "Alert me" keeps no preset, so its entry has
-    `presetKey: null` (a saved screen carries no state) and `ownName` (the page's name for the screen has no title). What a page needs of the bars or of how many names were asked for is `refuseAsk` (the Reversion
+    (the detectors' opening configs live there too); its entry has `ownName` (the page's name for the screen has no
+    title), and its nightly screens reopen through the page's templates (`levelsAlertConfig`). The Valuation
+    Screener's two tabs are two entries, the second a tab of the first's hub page (`hub`: `valattr` under
+    `valscreen`; `pdDefaults.ts` `pdScreenSpec`, `attributionScreenDefaults.ts` `attrScreenSpec`); their scope can't
+    hold a list of names, so a saved screen reopens the tab's settings only (`reopenNote`). What a page needs of the bars or of how many names were asked for is `refuseAsk` (the Reversion
     Scanner's pairs: daily bars, 80 names at most); a window that starts at one bar is `noLatestBar` (Fractal Trendline).
   - **Saving it** (`save_research_screen`, A3): the same registry. The tool reads what was asked as
     `research_screen` does (`readAsk`), runs the screen once (a screen that hasn't run is never saved), and posts

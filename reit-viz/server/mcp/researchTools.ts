@@ -851,16 +851,18 @@ export function researchTools(k: Kit): void {
         optimize_runs_on: KEYS, screen_runs_on: SCREENS.map((x) => x.key), note: "research_pages with `page` lists a page's settings",
       };
     }
-    // By its key, or by its name as the hub shows it.
-    const key = HUB[want] ? want : Object.entries(HUB).find(([, p]) => p.label.toLowerCase() === want)?.[0];
+    // By its key, by a tab's key (a hub page with more than one screen), or by its name as the hub shows it.
+    const key = HUB[want] ? want : screenByKey.get(want)?.hub ?? Object.entries(HUB).find(([, p]) => p.label.toLowerCase() === want)?.[0];
     if (!key) throw new Error(`no Research page "${a.page}": research_pages without a page lists them`);
-    const hub = HUB[key], p = byKey.get(key), sc = screenByKey.get(key);
+    const hub = HUB[key], p = byKey.get(key), sc = screenByKey.get(key), tabs = SCREENS.filter((x) => x.hub === key);
     const settingsOf = (x: { settings: z.ZodObject<z.ZodRawShape>; doc: Record<string, string> }) =>
       Object.fromEntries(Object.entries(x.settings.shape).map(([name, schema]) => [name, { ...settingOf(schema as z.ZodTypeAny), what: x.doc[name] }]));
     const head = {
       page: key, name: hub.label, at: HUB_AT.get(key) ?? null, ...Object.fromEntries(VERBS.filter((v) => hub[v]).map((v) => [v, verbOut(hub[v]!)])),
       // Screen: one configuration, and the names firing it now.
-      ...(sc ? { screen: { run_with: "research_screen", save_nightly_with: "save_research_screen", what: sc.what, every_run: screenEveryRun(sc), settings: settingsOf(sc), not_offered: sc.notOffered } } : {}),
+      ...(sc ? { screen: { run_with: "research_screen", save_nightly_with: "save_research_screen", ...(tabs.length ? { page: sc.key } : {}), what: sc.what, every_run: screenEveryRun(sc), settings: settingsOf(sc), not_offered: sc.notOffered } } : {}),
+      // The page's other tabs that screen: each is its own `page` for research_screen.
+      ...(tabs.length ? { screen_tabs: tabs.map((t) => ({ page: t.key, name: t.title, run_with: "research_screen", save_nightly_with: "save_research_screen", what: t.what, every_run: screenEveryRun(t), settings: settingsOf(t), not_offered: t.notOffered })) } : {}),
     };
     if (!p) return { ...head, note: hub.optimize ? "no tool runs this page's Optimize yet" : "this page has no Optimize: what it has is listed above" };
     return {

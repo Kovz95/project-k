@@ -34,6 +34,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { P as PlayIcon } from "@/lib/play";
 import { PagePresets } from "@/components/PagePresets";
+import { PD_SCREEN_DEFAULTS, PD_SCREEN_MIN_BAND, PD_SCREEN_VERDICTS, pdScreenLabel, pdScreenSpec, pdScreenSummary } from "@/lib/pdDefaults";
 import { useColumnFilters } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 
@@ -82,13 +83,13 @@ export function PremiumDiscountScreenerTab({ scope }: { scope: ScreenerScope }) 
   const { allTickers, filteredPool, classFilters, setClassFilters, search: classSearch, setSearch: setClassSearch, manualTickers, setManualTickers, geo } = scope;
   const loading = !scope.loaded;
   const universePin = useUniversePin();
-  const [peerDimension, setPeerDimension] = useState("subindustry");
+  const [peerDimension, setPeerDimension] = useState(PD_SCREEN_DEFAULTS.peerDimension);
   const [valuationMetricSel, setValuationMetricSel] = useState(valuationMetric);
   const [growthMetricSel, setGrowthMetricSel] = useState(growthMetric);
   const valLockedRef = useRef(false);
   const growthLockedRef = useRef(false);
-  const [sigmaFactor, setSigmaFactor] = useState(0.2);
-  const [verdictFilter, setVerdictFilter] = useState("all");
+  const [sigmaFactor, setSigmaFactor] = useState(PD_SCREEN_DEFAULTS.sigmaFactor);
+  const [verdictFilter, setVerdictFilter] = useState(PD_SCREEN_DEFAULTS.verdictFilter);
   const [searchText, setSearchText] = useState("");
   const [sortState, setSortState] = useState({ key: "score", dir: -1 });
   const cf = useColumnFilters(PD_COLUMNS, { persistKey: "pd-screener" });
@@ -332,7 +333,7 @@ export function PremiumDiscountScreenerTab({ scope }: { scope: ScreenerScope }) 
           <span className="text-muted-foreground">σ band</span>
           <Input
             type="number" step="0.05" value={sigmaFactor}
-            onChange={e => setSigmaFactor(Math.max(0.05, parseFloat(e.target.value) || 0.2))}
+            onChange={e => setSigmaFactor(Math.max(PD_SCREEN_MIN_BAND, parseFloat(e.target.value) || PD_SCREEN_DEFAULTS.sigmaFactor))}
             className="h-7 w-16 shrink-0 px-1.5 text-[11px]"
           />
           <div className="flex-1" />
@@ -349,18 +350,13 @@ export function PremiumDiscountScreenerTab({ scope }: { scope: ScreenerScope }) 
             screenId="pd-screener"
             route="/pd-screener"
             presetKey="reit-viz:pd-screener:presets"
-            defaultName={`P/D · ${valuationMetricSel} vs ${growthMetricSel} · ${verdictFilter === "all" ? "Attractive/Expensive" : verdictFilter}`}
+            defaultName={`P/D · ${pdScreenLabel(valuationMetricSel, growthMetricSel, verdictFilter)}`}
             getSpec={() => {
               if (universeTickers.length === 0) return { error: "Scope is empty — widen the classification / basket scope above." };
               const byT = new Map(allTickers.map((t: any) => [t.ticker, t]));
               return {
-                spec: {
-                  items: universeTickers.map((t: string) => { const m: any = byT.get(t); return { ticker: t, name: m?.name, [peerDimension]: m?.[peerDimension] }; }),
-                  settings: { peerDimension, valuationMetricSel, growthMetricSel, sigmaFactor },
-                  verdicts: verdictFilter === "all" ? ["Attractive", "Expensive"] : [verdictFilter],
-                  colFilters: cf.filters,
-                },
-                summary: `Every night: rerun the screen on ${universeTickers.length} names and report names whose verdict newly becomes ${verdictFilter === "all" ? "Attractive or Expensive" : verdictFilter}${cf.active.length ? ` (and pass ${cf.active.length} column filter${cf.active.length === 1 ? "" : "s"})` : ""}.`,
+                spec: pdScreenSpec({ tickers: universeTickers, rowOf: (t) => byT.get(t), peerDimension, valuationMetricSel, growthMetricSel, sigmaFactor, verdictFilter, colFilters: cf.filters }),
+                summary: pdScreenSummary(universeTickers.length, verdictFilter, cf.active.length),
               };
             }}
             getConfig={() => ({
@@ -407,7 +403,7 @@ export function PremiumDiscountScreenerTab({ scope }: { scope: ScreenerScope }) 
         {results.length > 0 && (
           <div className="px-3 pb-2 flex items-center gap-2 flex-wrap text-[11px] border-t border-border/50 pt-2">
             <span className="text-muted-foreground">Verdict</span>
-            {["all", "Attractive", "Neutral", "Expensive"].map(v => (
+            {PD_SCREEN_VERDICTS.map(v => (
               <button
                 key={v}
                 onClick={() => setVerdictFilter(v)}
