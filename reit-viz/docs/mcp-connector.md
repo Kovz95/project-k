@@ -113,7 +113,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `liquidity` | `/api/liquidity/adv` | trailing dollar volume (median, mean, a thin day) for sizing |
 | `list_nightly_scans` | `/api/alerts` | the Nightly Screens: on or off, last run, hits |
 | `nightly_hits` | `/api/alerts/hits`, `/api/alerts` | what the Nightly Screens found, run by run, with the Inbox's own filters; marks nothing read |
-| `macro_regimes` | `/api/performance/regimes` | names' returns in each state of a macro regime (a page preset, or a driver read by direction, level or percentile), today's state, luck, what followed a state's start |
+| `macro_regimes` | `/api/performance/regimes`, `/api/performance/regimes/validate`, `/api/performance/regimes/sensitivity` | names' returns in each state of a macro regime (a page preset, or a driver read by direction, level or percentile), today's state and how today's spell is going, luck, what followed a state's start; two regimes crossed; `view: "validate"` the walk-forward check, `"sensitivity"` the grid |
 | `run_screen` | `/api/alerts`, `POST /api/alerts/:id/try`, `POST /api/alerts/try`, `GET /api/alerts/try/:key` | one screen run now by its page's code, everything that passes; saves and posts nothing |
 | `research_pages` | none: `shared/mcpCoverage.json` and `server/mcp/researchTools.ts` | the Research hub's pages, the verbs each has and the tool that runs each; with a page, what its Optimize sweeps and its own settings with their defaults |
 | `research_optimize` | `POST /api/alerts/try` (`research-ma-cross`, `research-rsi-regime`, `research-oscillators`, `research-roc`, `research-slow-stoch`, `research-tva`, `research-dual-ma`, `research-harsi`, `research-zscore`, `research-momentum`, `research-combo`, `research-ma-slope`, `research-range`, `research-pair-opt`, `research-auto-trendline`, `research-pca`), `GET /api/alerts/try/:key` | a Research page's Optimize run on names (MA Cross, RSI Regime, Oscillators, ROC, Slow Stochastic, TVA, Dual MA, HARSI, Z-Score, Momentum, Combo, MA Slope, Range, Pair Optimizer, Fractal Trendline backtest, PCA): each name's best configurations, what followed their signals (Dual MA: a trade backtest; Pair Optimizer: pairs, not names; PCA: the group as one), and where the name stands today |
@@ -266,8 +266,10 @@ With `viz:write`:
 - **`macro_regimes`** (2026-12-25) sends the page's own spec: a preset from `REGIME_PRESETS` or a driver's
   defaults through `normalizeSpec` (`shared/macroRegimes.ts`), with the settings given on top, so a regime read
   here is the one the page would draw. Without names it lists the presets and drivers and asks the site nothing.
-  The route answers every workbook name; the tool keeps the names asked for and only the states that can occur.
-  Not in it: two regimes crossed, the walk-forward check of the rank, the sensitivity grid.
+  The route answers every workbook name; the tool keeps the names asked for and the states the page shows (those that
+  can occur and have days). `cross` sends a second regime as the page's Cross does (`spec2`), and the crossed table
+  opens as the page's does, by today's spell at +1M; Validate and Sensitivity send the page's bodies and read their
+  answers by the panels' rules (`lib/regimeChecks.ts`, step C 9).
 - **`research_optimize` and `research_pages`** (2026-12-25) are the Research hub's tools: one set for every page,
   not a tool a page (`docs/mcp-full-app-plan.md`, B2). They took the place of `ma_cross`, `rsi_regime` and
   `oscillators`, whose runs, settings and answers they keep, and added the ROC optimizer.

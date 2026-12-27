@@ -321,6 +321,8 @@ const site = {
   /** While set, a tool's wait between two looks at a try holds here (a look is otherwise instant in these tests). */
   lookHold: null as Promise<void> | null,
   regimeSpecs: [] as Record<string, any>[],
+  /** What the Regimes checks were sent (validate, sensitivity), in order. */
+  regimePosts: [] as { path: string; body: Record<string, any> }[],
   tryJobs: [] as unknown[],
   tryPosts: [] as unknown[],
   /** Rows the Global Universe lists beside its fixed four. */
@@ -707,7 +709,11 @@ function mountSite(app: express.Express) {
   app.get("/api/performance/regimes", (req, res) => {
     const spec = JSON.parse(String(req.query.spec));
     site.regimeSpecs.push(spec);
+    const spec2 = req.query.spec2 ? JSON.parse(String(req.query.spec2)) : null;
+    if (spec2) site.regimeSpecs.push(spec2);
     const three = spec.mode === "direction";
+    // Today's spell, per horizon and basis (shared/macroRegimes regimeCourseAll): AAA on track, BBB against its usual way.
+    const course = (against: boolean, n: number, k: number, rest: number) => ({ day: 20, days: 21, soFar: 1, against, n: 9, nAgainst: against ? n : 3, recovered: against ? k : 1, nOnTrack: against ? 6 : n, held: against ? 4 : k, restMean: rest, restMedian: rest, nDeep: 2, deepFinished: 1, deepRestMean: null, dir: 1 });
     const row = (ticker: string, subindustry: string, up: number, down: number) => ({
       ticker, name: ticker, subindustry, lastClose: 10,
       spread: up - down, spreadRel: (up - down) / 2, luck: 0.04, luckRel: 0.5,
@@ -715,11 +721,45 @@ function mountSite(app: express.Express) {
       rankScore: 1.23456, rankAvg: 0.812345, rankBlocks: 40, rankScoreRel: -0.5, rankAvgRel: -0.1, rankBlocksRel: 40,
       a0Starts: 7, a0h5Avg: 0.5, a0h5Win: 57.1, a0h5N: 7, a0h5Edge: 0.2, a0h21Avg: 1.5, a0h21Win: 71.4, a0h21N: 7, a0h21Edge: 0.9, a0h63Avg: 4, a0h63Win: 66.7, a0h63N: 6, a0h63Edge: 1.1, a0h126Avg: null, a0h126Win: null, a0h126N: 0, a0h126Edge: null,
       a1Starts: 6, a1h21Avg: -2, a1h21Win: 33.3, a1h21N: 6, a1h21Edge: -2.5,
+      ...(ticker === "AAA" ? { course: { 21: { abs: course(false, 5, 4, 1.234567), rel: null } } } : ticker === "BBB" ? { course: { 21: { abs: course(true, 4, 4, -0.5), rel: null }, 63: { abs: course(true, 2, 0, -3), rel: null } } } : {}),
+      // Crossed: each pair of states (k = a × 3 + b).
+      ...(spec2 ? { s3Ann: up - 1, s3AnnRel: 0, s3Days: 500, s3Ep: 4, s4Ann: down + 1, s4AnnRel: 0, s4Days: 300, s4Ep: 3, s6Ann: 1, s6AnnRel: 0, s6Days: 200, s6Ep: 2 } : {}),
     });
+    if (spec2) {
+      const ab = (a: string) => ["≥ 0%", "< 0%", "—"].map((b) => `${a} / ${b}`);
+      return void res.json({
+        spec, spec2, names: [...ab("Rising"), ...ab("Falling"), ...ab("Flat")], nStates: 9, valid: [0, 1, 3, 4, 6, 7], cross: { n1: 3, n2: 3 }, asOf: "2026-12-24",
+        summary: { today: 0, since: "2026-11-03", daysIn: 51, value: 4.31, metric: 38.5, share: [0.3, 0.2, 0, 0.25, 0.15, 0, 0.1, 0, 0], episodes: [4, 3, 0, 4, 3, 0, 2, 0, 0] },
+        rows: [row("AAA", "Office REITs", 12.345678, -4.2), row("BBB", "Office REITs", 2, 9.5), row("HELD", "Retail REITs", 1, 1)],
+      });
+    }
     res.json({
       spec, spec2: null, names: three ? ["Rising", "Falling", "Flat"] : ["≥ 0%", "< 0%", "—"], nStates: 3, valid: three ? [0, 1, 2] : [0, 1], cross: null, asOf: "2026-12-24",
       summary: { today: 0, since: "2026-11-03", daysIn: 51, value: 4.31, metric: 38.5, share: [0.45, 0.4, 0.15], episodes: [7, 6, 9] },
       rows: [row("AAA", "Office REITs", 12.345678, -4.2), row("BBB", "Office REITs", 2, 9.5), row("HELD", "Retail REITs", 1, 1)],
+    });
+  });
+  // Regimes' two checks (server/routes.ts): the walk forward needs 10 names; the grid is 2 × 2 here.
+  app.post("/api/performance/regimes/validate", (req, res) => {
+    site.regimePosts.push({ path: "validate", body: req.body });
+    const n = (req.body.tickers as string[]).length, rel = req.body.basis !== "abs";
+    if (n < 10) return void res.status(400).json({ error: `Need at least 10 names${rel ? " with subindustry peers" : ""} in scope (have ${n})` });
+    res.json({
+      real: [{ h: 21, dates: 119, icMean: 0.0412345, icT: 2.6, icHit: 58.8235, lsMean: 0.6123456, lsT: 2.1 }, { h: 63, dates: 117, icMean: 0.01, icT: 0.4, icHit: 51.3, lsMean: 0.2, lsT: 0.3 }],
+      placebo: [], placeboMedAbsT: [1.1, null], names: n, rebalances: 120, from: "2016-12-30", to: "2026-11-30", basis: rel ? "rel" : "abs", ms: 1234,
+    });
+  });
+  app.post("/api/performance/regimes/sensitivity", (req, res) => {
+    site.regimePosts.push({ path: "sensitivity", body: req.body });
+    const one = typeof req.body.ticker === "string" && (req.body.tickers as string[]).includes(req.body.ticker);
+    const cell = (i: number, j: number, ok: boolean, eps: [number, number], med: number | null, current = false) => ({
+      i, j, current, ok, episodes: eps, share: [0.456789, 0.4], medSpread: med, medSpreadRel: med == null ? null : med / 2, posShare: 66.6667, posShareRel: 50, names: 2,
+      ...(one ? { one: { spread: med == null ? null : med * 10, spreadRel: null, luck: 0.0312, luckRel: null } } : {}),
+    });
+    res.json({
+      spec: req.body.spec, names: (req.body.tickers as string[]).length, ticker: one ? req.body.ticker : null,
+      axes: { rowLabel: "Look-back", colLabel: "Band", rows: [{ label: "63d", patch: { lookbackDays: 63 } }, { label: "91d", patch: { lookbackDays: 91 } }], cols: [{ label: "±15bp", patch: { band: 15 } }, { label: "±25bp", patch: { band: 25 } }] },
+      cells: [cell(0, 0, true, [2, 5], 4.12345), cell(0, 1, true, [7, 6], -1.5), cell(1, 0, false, [0, 0], null), cell(1, 1, true, [7, 6], 2.5, true)],
     });
   });
   // Trying a screen: the site's own store (server/alerts/tryRun.ts) on a stand-in for the worker.
@@ -6575,9 +6615,16 @@ test("macro_regimes: the page's regimes, and names read in one, by the page's ow
     prices_to: "2026-12-24", basis: "each name's own return", names: 2, shown: 2,
     rows: [
       { ticker: "AAA", subindustry: "Office REITs", annualised_pct: { Rising: 12.35, Falling: -4.2, Flat: 3.21 }, days: { Rising: 900, Falling: 800, Flat: 300 }, spells: { Rising: 7, Falling: 6, Flat: 9 },
-        gap_first_minus_second: 16.55, luck: 0.04, in_todays_state: { average_month_pct: 0.8123, months: 40, score: 1.23 } },
+        gap_first_minus_second: 16.55, luck: 0.04,
+        todays_spell: { "1M": { going: "its usual way", like_it_before: 5, finished_the_usual_way: 4, pct: 80, rest_of_horizon_avg_pct: 1.235 } },
+        in_todays_state: { average_month_pct: 0.8123, months: 40, score: 1.23 } },
       { ticker: "BBB", subindustry: "Office REITs", annualised_pct: { Rising: 2, Falling: 9.5, Flat: 3.21 }, days: { Rising: 900, Falling: 800, Flat: 300 }, spells: { Rising: 7, Falling: 6, Flat: 9 },
-        gap_first_minus_second: -7.5, luck: 0.04, in_todays_state: { average_month_pct: 0.8123, months: 40, score: 1.23 } },
+        gap_first_minus_second: -7.5, luck: 0.04,
+        todays_spell: {
+          "1M": { going: "against its usual way", like_it_before: 4, finished_the_usual_way: 4, pct: 100, rest_of_horizon_avg_pct: -0.5 },
+          "3M": { going: "against its usual way", like_it_before: 2, finished_the_usual_way: 0, pct: 0, rest_of_horizon_avg_pct: -3 },
+        },
+        in_todays_state: { average_month_pct: 0.8123, months: 40, score: 1.23 } },
     ],
     not_workbook_names: ["GLOB"],
   });
@@ -6595,5 +6642,54 @@ test("macro_regimes: the page's regimes, and names read in one, by the page's ow
   assert.deepEqual(Object.keys(custom.rows[0].annualised_pct), ["≥ 0%", "< 0%"], "only the states that can occur");
   await call({ preset: "cpi-trend", transform: "ann3m", confirm_days: 30, tickers: ["AAA"] });
   assert.deepEqual(site.regimeSpecs[1], { ...REGIME_PRESETS.find((p) => p.key === "cpi-trend")!.spec, transform: "ann3m", confirmDays: 30 }, "a preset with two settings changed");
+  assert.equal((await call({ preset: "10y-dir", tickers: ["AAA"], basis: "rel" })).data.rows[0].todays_spell, undefined, "a basis the spell isn't read on has none");
+
+  // Crossed: every pair of states that has days, sorted by today's spell at +1M (the table's opening sort), no gap.
+  site.regimeSpecs.length = 0;
+  const x = (await call({ preset: "10y-dir", cross: { preset: "curve-inv" }, tickers: ["AAA", "BBB"] })).data;
+  assert.deepEqual(site.regimeSpecs, [REGIME_PRESETS[0].spec, REGIME_PRESETS.find((p) => p.key === "curve-inv")!.spec], "both regimes as the page sends them");
+  assert.deepEqual([x.crossed_with, x.states], ["Curve 10Y − 2Y · level 0/0%", ["Rising / ≥ 0%", "Rising / < 0%", "Falling / ≥ 0%", "Falling / < 0%", "Flat / ≥ 0%"]]);
+  assert.deepEqual(x.rows.map((r: Record<string, any>) => [r.ticker, r.todays_spell["1M"].pct, "gap_first_minus_second" in r, "luck" in r]), [["BBB", 100, false, false], ["AAA", 80, false, false]]);
+  assert.deepEqual(x.rows[1].annualised_pct, { "Rising / ≥ 0%": 12.35, "Rising / < 0%": -4.2, "Falling / ≥ 0%": 11.35, "Falling / < 0%": -3.2, "Flat / ≥ 0%": 1 });
+  assert.equal(x.history_share_pct["Flat / ≥ 0%"], 10);
+  assert.match((await call({ preset: "10y-dir", cross: {}, tickers: ["AAA"] })).error!, /cross: give the second regime's preset or driver/);
+
+  // Validate: the page's body, its verdict and table.
+  site.regimePosts.length = 0;
+  const ten = ["AAA", "BBB", "C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8"];
+  const v = (await call({ preset: "10y-dir", cross: { preset: "curve-inv" }, tickers: ten, basis: "rel", view: "validate", years: 5 })).data;
+  assert.deepEqual(site.regimePosts[0], { path: "validate", body: { spec: REGIME_PRESETS[0].spec, spec2: REGIME_PRESETS.find((p) => p.key === "curve-inv")!.spec, tickers: ten, years: 5, basis: "rel" } });
+  assert.deepEqual({ ...v, note: undefined }, {
+    regime: "10Y Treasury yield · 91d change ±25bp", crossed_with: "Curve 10Y − 2Y · level 0/0%", view: "validate", years: 5, basis: "each name minus its sub-industry",
+    verdict: "Has ranked names in the right order before, beyond what shifted regimes give", names: 10, month_ends: 120, from: "2016-12-30", to: "2026-11-30",
+    rows: [
+      { over_the_next: "1M", dates: 119, rank_corr: 0.0412, rank_corr_t: 2.6, positive_pct: 58.8, top_minus_bottom_fifth: 0.6123, top_minus_bottom_t: 2.1, chance_abs_t: 1.1 },
+      { over_the_next: "3M", dates: 117, rank_corr: 0.01, rank_corr_t: 0.4, positive_pct: 51.3, top_minus_bottom_fifth: 0.2, top_minus_bottom_t: 0.3, chance_abs_t: null },
+    ],
+    note: undefined,
+  });
+  assert.equal((await call({ preset: "10y-dir", tickers: ten, view: "validate" })).data.years, 10, "the page's 10 years");
+  assert.equal(site.regimePosts[1].body.spec2, null);
+  assert.match((await call({ preset: "10y-dir", tickers: ["AAA"], view: "validate" })).error!, /Need at least 10 names in scope \(have 1\)/);
+  assert.match((await call({ preset: "10y-dir", tickers: ten, view: "validate", years: 3 })).error!, /years is 5, 8, 10, or 0/);
+
+  // Sensitivity: the median of the names, or one name's; cells by the panel's rules.
+  site.regimePosts.length = 0;
+  const g = (await call({ preset: "10y-dir", tickers: ["AAA", "BBB"], view: "sensitivity" })).data;
+  assert.deepEqual(site.regimePosts[0], { path: "sensitivity", body: { spec: REGIME_PRESETS[0].spec, tickers: ["AAA", "BBB"] } });
+  assert.deepEqual([g.for, g.reads, g.rows_are, g.columns_are], ["median of the 2 names", "Rising − Falling spread (%/yr, while in the regime)", "Look-back", "Band"]);
+  assert.deepEqual(g.grid[0], { "Look-back": "63d", cells: [
+    { Band: "±15bp", value: 4.123, thin: true, spells: { Rising: 2, Falling: 5 }, share_of_days_pct: { Rising: 45.7, Falling: 40 }, names_positive_pct: 66.7, names: 2, settings: { lookbackDays: 63, band: 15 } },
+    { Band: "±25bp", value: -1.5, spells: { Rising: 7, Falling: 6 }, share_of_days_pct: { Rising: 45.7, Falling: 40 }, names_positive_pct: 66.7, names: 2, settings: { lookbackDays: 63, band: 25 } },
+  ] });
+  assert.deepEqual(g.grid[1].cells.map((c: Record<string, unknown>) => [c.ok, c.current, c.value]), [[false, undefined, undefined], [undefined, true, 2.5]]);
+  const relG = (await call({ preset: "10y-dir", tickers: ["AAA", "BBB"], view: "sensitivity", basis: "rel" })).data;
+  assert.deepEqual([relG.reads, relG.grid[0].cells[0].value, relG.grid[0].cells[0].names_positive_pct], ["Rising − Falling spread vs sub-industry (%/yr, while in the regime)", 2.062, 50]);
+  const one = (await call({ preset: "10y-dir", tickers: ["AAA", "BBB"], view: "sensitivity", ticker: "aaa" })).data;
+  assert.equal(site.regimePosts.at(-1)!.body.ticker, "AAA");
+  assert.deepEqual([one.for, one.grid[0].cells[0].value, one.grid[0].cells[0].luck, "names" in one.grid[0].cells[0]], ["AAA", 41.23, 0.0312, false]);
+  assert.match((await call({ preset: "10y-dir", tickers: ["AAA"], view: "sensitivity", ticker: "ZZZ" })).error!, /ZZZ isn't a workbook name among the names given/);
+  assert.match((await call({ preset: "10y-dir", cross: { preset: "curve-inv" }, tickers: ["AAA"], view: "sensitivity" })).error!, /works on a single regime/);
+  assert.match((await call({ preset: "10y-dir", tickers: ["AAA"], ticker: "AAA" })).error!, /`ticker` is the sensitivity grid's/);
   await c.close();
 });

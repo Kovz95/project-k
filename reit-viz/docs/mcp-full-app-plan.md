@@ -495,6 +495,15 @@ In-App Channels' rules on `alert_inbox`, the queue on `alert_monitoring`, the Pr
    `lib/dailyRank.ts` into `lib/dailyRankReading.ts` (so the tool doesn't load Pair Rank and the engine); each old
    file re-exports what left it. Run against the old code on 20,000 random records and histories (656,460 Reading cells rendered both ways,
    320,000 sorts): the same. Sizes needs the Book, ADV and the capacity settings, and is its own line.
+9. **Performance › Regimes' Cross, Validate and Sensitivity** (2026-12-26): `macro_regimes` takes `cross`, a second
+   regime given as the first is, and answers every pair of states as the page's Cross does (no gap or luck, sorted by
+   today's spell at +1M as the table opens); `view: "validate"`, the walk-forward check of today's-state rank
+   (`years` 5, 8, 10 or all), with the panel's verdict and its table; and `view: "sensitivity"`, the grid (the
+   median of the names, or one `ticker`), each cell's value, spells, thin and current marks and settings. Every row
+   also carries today's spell (`todays_spell`: going its usual way or against it, and how such spells finished),
+   the page's Course column. The panels' rules moved as they stood into `lib/regimeChecks.ts`, and the course's
+   counts out of `components/CourseBadge.tsx` into `lib/courseColumns.ts` (which the badge already re-exports); run
+   against the old code on 200,000 random checks each: the same.
 
 ## 5. Rules that stay
 
@@ -547,9 +556,9 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 240: 150 covered, 24 partly, 52 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 240: 151 covered, 24 partly, 51 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 34 covered, 0 partly, 6 to build, 9 off, 0 need none |
-| Server routes | 272: 173 covered, 0 partly, 38 to build, 41 off, 20 need none |
+| Server routes | 272: 175 covered, 0 partly, 36 to build, 41 off, 20 need none |
 | Alert section actions | 133: 70 covered, 0 partly, 14 to build, 47 off, 2 need none |
 
 Steps: **A1** a chart, a view, a wall or a workspace saved to open; **A2** presets that hold a page's own state
@@ -699,7 +708,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Calendar patterns | ✅ `seasonality` |
 |  | A group's table on its own calendar; a seasonal window's path and its out-of-sample check | ☐ C |
 |  | How names did in each state of rates, the curve, inflation or credit | ✅ `macro_regimes` |
-|  | Two regimes crossed, the walk-forward check, the sensitivity grid | ☐ C |
+|  | Two regimes crossed, the walk-forward check, the sensitivity grid | ✅ `macro_regimes` |
 |  | Its nightly screen (`macro-regime-flip`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 |  | Its nightly screen (`seasonal-upcoming`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 | **Event Lab › Earnings calendar** `/earnings-calendar` | Who reports when | ✅ `earnings_calendar` |
@@ -937,10 +946,9 @@ Routes:
   `POST /api/macro/refresh`, `DELETE /api/ranking-templates/:id`, `POST /api/ranking-templates/:id/delete`, `POST
   /api/rs-ratings/run`, `POST /api/setups-log/:id/delete`, `POST /api/setups-log/:id/update`, `POST
   /api/ticker-labels/columns/:id`, `POST /api/ticker-labels/columns/:id/delete`, `POST /api/yc/refresh`
-- **C** (9): `POST /api/basket/ohlc`, `GET /api/fundamentals/:ticker/revisions`, `POST /api/performance/group`,
-  `POST /api/performance/regimes/sensitivity`, `POST /api/performance/regimes/validate`, `POST
-  /api/performance/seasonal-course-study`, `GET /api/performance/seasonal-path`, `GET /api/yc/dashboard`, `GET
-  /api/yc/spread-ta`
+- **C** (7): `POST /api/basket/ohlc`, `GET /api/fundamentals/:ticker/revisions`, `POST /api/performance/group`,
+  `POST /api/performance/seasonal-course-study`, `GET /api/performance/seasonal-path`, `GET /api/yc/dashboard`,
+  `GET /api/yc/spread-ta`
 
 Actions:
 
