@@ -116,6 +116,16 @@ of A1 above, one pull request a page, after A4's judge builder.
    each: the same; 7 of 7 changes caught). The page's Templates bar is another save: the page's whole state, which
    `PagePresets` keeps as a server pref (`reit-viz:screener:presets`), as it does on every Research page; that is a
    later item.
+2. **The Scanner's presets** (2026-12-27): `save_scanner_preset` saves a scan as the alert Scanner's "Save preset"
+   does (`scanner-preset-actions.saveScannerPreset`): its tests, logic, timeframe and look-back, and what it scans,
+   as the page holds it: a symbol list, a list from its list picker (a saved list, the Book's or an auto basket),
+   narrowed or not by its filters (each value one the listings hold), the listings by filters alone, a ratio group,
+   or a list's own pairs. The object is `scannerPresetOf` in `stock-alerts/lib/scanner-preset`, moved out of the page
+   as it stood, and what isn't given is `SCANNER_OPENS`, the Scanner's atoms' first values, which the store now
+   reads from there. A name already saved is kept unless `replace` (the page writes over it), so the tool is marked
+   destructive. `delete_saved` takes `scanner_preset`, the page's delete by name. The moved code was run against the
+   old on two seeds (8,830 and 8,814 checks: the same; 22 of 22 changes caught). The Reversion Scanner's presets are
+   its Templates bar, a later item.
 
 **A3. A nightly screen from any Research page.** `save_nightly_scan` saves the Scanner's kind only. Each Research
 page's "Alert me" builds a spec inside its component; as phase B moves those builders out, the same tool saves
@@ -778,9 +788,9 @@ view only: a way of looking that an answer in words replaces.
 | What | Count |
 |---|---|
 | Things a person does on viz's pages | 254: 203 covered, 18 partly, 14 to build, 6 off, 13 need none |
-| Things a person does in the alert section | 49: 37 covered, 0 partly, 2 to build, 9 off, 1 need none |
+| Things a person does in the alert section | 49: 38 covered, 0 partly, 1 to build, 9 off, 1 need none |
 | Server routes | 272: 194 covered, 0 partly, 12 to build, 46 off, 20 need none |
-| Alert section actions | 133: 78 covered, 0 partly, 6 to build, 47 off, 2 need none |
+| Alert section actions | 133: 81 covered, 0 partly, 3 to build, 47 off, 2 need none |
 
 Steps: **A1** a chart, a view, a wall or a workspace saved to open; **A2** presets that hold a page's own state
 (Stock Screener, Scanner, MTF setup, saved scans); **A3** a nightly screen saved from any Research page; **A4** the
@@ -1145,7 +1155,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Scanner** `/stock-alerts/scanner` | A condition over a list, a basket or a whole universe; pairs too | ✅ `screen`, `pair_readings`, `start_job` |
 |  | Alerts from a scan; a nightly scan alert | ✅ `create_alerts`, `save_nightly_scan` |
 |  | Save a Scanner template, or delete one you saved | ✅ `save_scan_setup`, `delete_saved` |
-|  | Delete a template; a preset with its list and filters | ☐ A2 |
+|  | Save a preset with its list and filters, or delete one | ✅ `save_scanner_preset`, `delete_saved` |
 |  | A scan's own view on Charts, saved to open | ☐ A1 |
 |  | Its nightly screen (`alert-scanner`) | ✅ run a saved one: `run_screen`; save one: `save_nightly_scan` |
 | **Breadth** `/stock-alerts/breadth` | Share of each group above its averages, and what followed | ✅ `breadth` |
@@ -1176,9 +1186,8 @@ Routes:
 
 Actions:
 
-- **A2** (6): `mtf-setup-actions.deleteMtfSetup`, `mtf-setup-actions.listMtfSetups`,
-  `mtf-setup-actions.saveMtfSetup`, `scanner-preset-actions.deleteScannerPreset`,
-  `scanner-preset-actions.listScannerPresets`, `scanner-preset-actions.saveScannerPreset`
+- **A2** (3): `mtf-setup-actions.deleteMtfSetup`, `mtf-setup-actions.listMtfSetups`,
+  `mtf-setup-actions.saveMtfSetup`
 
 Off, by reason: Discord: a secret, or a way to message people (34); a way to break the data (26); data upkeep, run
 on its schedule or from Data Management (5); a scheduled job no page starts: the connector starts no job a person

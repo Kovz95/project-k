@@ -1,12 +1,10 @@
 // Ported from stockalert/apps/ui/web/lib/store/scanner.ts (the Next UI, deleted in P8 Step 5).
 import { atom } from "jotai";
 import type { ScanMatch } from "../../../../../server/stockAlerts/gen/price/v1/price";
-import {
-  defaultStockDatabaseFilters,
-  type StockDatabaseFiltersState,
-} from "@/stock-alerts/app/database/stock/_components";
+import type { StockDatabaseFiltersState } from "@/stock-alerts/app/database/stock/_components";
 import type { TimeframeGroup } from "@/stock-alerts/app/alerts/add/_components/types";
 import type { ScanQuestion, ScanUniverse } from "@/stock-alerts/viz/scan-alerts";
+import { SCANNER_OPENS } from "@/stock-alerts/lib/scanner-preset";
 
 /**
  * localStorage key the scanner used to persist presets in before they moved to
@@ -83,40 +81,41 @@ export function normalizeSavedPreset(value: unknown): SavedPreset | null {
 }
 
 // ─── Filter & portfolio ─────────────────────────────────────────────────────
-export const scannerFiltersAtom = atom<StockDatabaseFiltersState>(defaultStockDatabaseFilters);
-export const scannerPortfolioIdAtom = atom<string>("All");
+// The first values a preset keeps are lib/scanner-preset.ts SCANNER_OPENS (the connector saves presets from them).
+export const scannerFiltersAtom = atom<StockDatabaseFiltersState>(SCANNER_OPENS.filters);
+export const scannerPortfolioIdAtom = atom<string>(SCANNER_OPENS.portfolioId);
 
 // ─── Conditions ──────────────────────────────────────────────────────────────
-export const scannerConditionsAtom = atom<string[]>([]);
-export const scannerCombinationLogicAtom = atom<string>("AND");
-export const scannerEnableMixedTimeframeAtom = atom<boolean>(false);
-export const scannerTimeframeGroupsAtom = atom<TimeframeGroup[]>([]);
-export const scannerInterGroupLogicAtom = atom<"AND" | "OR">("AND");
+export const scannerConditionsAtom = atom<string[]>(SCANNER_OPENS.conditions);
+export const scannerCombinationLogicAtom = atom<string>(SCANNER_OPENS.combinationLogic);
+export const scannerEnableMixedTimeframeAtom = atom<boolean>(SCANNER_OPENS.enableMixedTimeframe);
+export const scannerTimeframeGroupsAtom = atom<TimeframeGroup[]>(SCANNER_OPENS.timeframeGroups);
+export const scannerInterGroupLogicAtom = atom<"AND" | "OR">(SCANNER_OPENS.interGroupLogic);
 
 // ─── Scan mode ───────────────────────────────────────────────────────────────
 // false = scan single symbols (the filtered universe); true = scan ratio pairs.
-export const scannerPairModeAtom = atom<boolean>(false);
+export const scannerPairModeAtom = atom<boolean>(SCANNER_OPENS.pairMode);
 
 // Single-symbol universe source: "filters" = the sidebar filters + portfolio;
 // "symbols" = an explicit ticker list (search-and-add or bulk paste);
 // "universe" = one of viz's own lists, narrowed by the same filters.
 export type ScannerUniverseSource = "filters" | "symbols" | "universe";
-export const scannerUniverseKeyAtom = atom<string>("");
-export const scannerUniverseSourceAtom = atom<ScannerUniverseSource>("filters");
+export const scannerUniverseKeyAtom = atom<string>(SCANNER_OPENS.universeKey);
+export const scannerUniverseSourceAtom = atom<ScannerUniverseSource>(SCANNER_OPENS.universeSource);
 // Free-text symbol list for the "symbols" universe source (comma/space/newline).
-export const scannerSymbolListAtom = atom<string>("");
+export const scannerSymbolListAtom = atom<string>(SCANNER_OPENS.symbolList);
 
 // Where the pairs come from in pair mode: "group" = a ticker list expanded into
 // all unordered pairs (mirrors the Add Alerts ratio-group); "portfolio" = the
 // selected portfolio's saved pairs.
 export type ScannerPairSource = "group" | "portfolio";
-export const scannerPairSourceAtom = atom<ScannerPairSource>("group");
+export const scannerPairSourceAtom = atom<ScannerPairSource>(SCANNER_OPENS.pairSource);
 // Free-text ticker list for the ratio-group source (comma/space/newline).
-export const scannerRatioGroupTickersAtom = atom<string>("");
+export const scannerRatioGroupTickersAtom = atom<string>(SCANNER_OPENS.ratioGroupTickers);
 
 // ─── Scan params ─────────────────────────────────────────────────────────────
-export const scannerTimeframeAtom = atom<ScannerTimeframe>("1d");
-export const scannerLookbackDaysAtom = atom<number>(0);
+export const scannerTimeframeAtom = atom<ScannerTimeframe>(SCANNER_OPENS.timeframe);
+export const scannerLookbackDaysAtom = atom<number>(SCANNER_OPENS.lookbackDays);
 export const scannerLookbackInputAtom = atom<string>("0");
 
 // ─── Scan results (ephemeral) ─────────────────────────────────────────────────
