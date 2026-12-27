@@ -207,7 +207,7 @@
   ] },
   { "group": "Sentiment", "page": "Ratings", "at": ["/sentiment", "/ratings"], "does": [
     {"what": "Analyst ratings and their change across names", "is": "tool", "tools": ["metric_cross_section", "metric_history"]},
-    {"what": "The loved / unloved quadrants as the page sorts them", "is": "todo", "step": "C"},
+    {"what": "The loved / unloved quadrants: a name's Buy% states and what followed each (its Backtest)", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"nightly": "ratings"}
   ] },
   { "group": "Sentiment", "page": "Short Interest", "at": ["/short-interest"], "does": [

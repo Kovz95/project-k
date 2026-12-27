@@ -8,42 +8,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ColHead } from "@/components/ColHead";
 import { barHorizon, fsHead } from "@/lib/forwardStatsColumns";
-import { getMetricSeries } from "@/lib/dataService";
-import {
-  runSIVerdictBacktest, SI_STATES,
-  type SIBtParams, type SIState,
-} from "@/lib/siBacktest";
+import { SI_STATES, type SIBtParams } from "@/lib/siBacktest";
+import { DEFAULT_RATINGS_BT, MONTHLY_RATINGS_BT, RATINGS_STATE_LABELS, ratingsBacktest, type TV } from "@/lib/ratingsBacktest";
+import { loadRatingsBacktestData } from "@/lib/ratingsBacktestLoad";
 
 const fmtSigned = (v: number, dp = 2) => `${v >= 0 ? "+" : ""}${v.toFixed(dp)}`;
-
-// Ratings framing of the generic high/low × rising/falling states.
-const RATINGS_STATE_LABELS: Record<SIState, { label: string; thesis: string }> = {
-  "high-rising":  { label: "Loved & rising",     thesis: "upgrades into consensus love — momentum vs crowding fight" },
-  "high-falling": { label: "Loved & fading",     thesis: "downgrades from crowded love — de-rating risk (short)" },
-  "low-rising":   { label: "Unloved & improving", thesis: "upgrade cycle from a hated base — classic long setup" },
-  "low-falling":  { label: "Unloved & falling",  thesis: "capitulating coverage — no prior; data decides" },
-  "mid":          { label: "Mid / flat",         thesis: "no percentile extreme, or flat trend at one — baseline" },
-};
-
-// Buy% moves in chunks (one analyst flip on ~15 analysts ≈ 7pp), so the trend
-// window and deadband default wider than the short-interest equivalents.
-const DEFAULT_RATINGS_BT: SIBtParams = {
-  pctileWindow: 504, hiPctile: 70, loPctile: 30, trendLookback: 63, deadband: 2,
-  horizons: [21, 63, 126], stepDays: 5, minN: 8, primaryHorizon: 63,
-};
-
-import { downsampleSeries, finishedPeriods } from "@/lib/chartFrequency";
-
-/** Monthly-bar preset: windows/horizons in MONTHS (36mo pctile window, 1-bar
- *  step, 1/3/6-month horizons) — the kernel is bar-agnostic. */
-const MONTHLY_RATINGS_BT: SIBtParams = {
-  pctileWindow: 24, hiPctile: 70, loPctile: 30, trendLookback: 3, deadband: 2,
-  horizons: [1, 3, 6], stepDays: 1, minN: 8, primaryHorizon: 3,
-  // Monthly bars: the daily 120/60-bar floors would null every backtest.
-  minBars: 24, warmupBars: 12,
-};
-
-interface TV { time: string; value: number }
 
 export default function RatingsBacktestModal({ ticker, name, onClose }: { ticker: string; name: string; onClose: () => void }) {
   const [params, setParams] = useState<SIBtParams>(DEFAULT_RATINGS_BT);
@@ -60,36 +29,16 @@ export default function RatingsBacktestModal({ ticker, name, onClose }: { ticker
 
   useEffect(() => {
     let cancelled = false;
-    void Promise.all([
-      getMetricSeries(ticker, "Buy Ratings", { slim: true }),
-      getMetricSeries(ticker, "Hold Ratings", { slim: true }),
-      getMetricSeries(ticker, "Sell Ratings", { slim: true }),
-      getMetricSeries(ticker, "close", { slim: true }),
-    ]).then(([buy, hold, sell, close]) => {
+    void loadRatingsBacktestData(ticker).then((d) => {
       if (cancelled) return;
-      const hm = new Map(hold.map((p) => [p.time, p.value]));
-      const sm = new Map(sell.map((p) => [p.time, p.value]));
-      const buyPct: TV[] = [];
-      for (const p of buy) {
-        const hv = hm.get(p.time), sv = sm.get(p.time);
-        if (!Number.isFinite(p.value) || hv == null || sv == null || !Number.isFinite(hv) || !Number.isFinite(sv)) continue;
-        const tot = p.value + hv + sv;
-        if (tot > 0) buyPct.push({ time: p.time, value: (p.value / tot) * 100 });
-      }
-      setData({ buyPct, close });
+      setData(d);
     }).catch((e) => { if (!cancelled) setError(String(e?.message ?? e)); });
     return () => { cancelled = true; };
   }, [ticker]);
 
   const result = useMemo(() => {
     if (!data) return null;
-    try {
-      // Finished months only (F1): the month still forming is no month's reading yet (its "today" state is last month's).
-      const days = (data.close as TV[]).slice(-60).map((p) => String(p.time));
-      const sig = barMode === "monthly" ? (finishedPeriods(downsampleSeries(data.buyPct as any, "monthly"), "monthly", days) as TV[]) : data.buyPct;
-      const px = barMode === "monthly" ? (finishedPeriods(downsampleSeries(data.close as any, "monthly"), "monthly", days) as TV[]) : data.close;
-      return runSIVerdictBacktest(sig, px, params);
-    } catch { return null; }
+    return ratingsBacktest(data, params, barMode);
   }, [data, params, barMode]);
 
   const setNum = (key: keyof SIBtParams, v: number) => setParams(p => ({ ...p, [key]: v }));
