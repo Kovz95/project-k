@@ -472,7 +472,7 @@
   "fib": {"label": "Fibonacci", "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "tool", "tools": ["research_screen"]}},
   "gapfill": {"label": "Gap Analysis", "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "tool", "tools": ["research_screen"]}},
   "universal": {"label": "Universal Hit-Rate", "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "part", "tools": ["run_screen"], "step": "B4"}},
-  "stock": {"label": "Stock Screener", "screen": {"is": "part", "tools": ["screen", "run_screen"], "step": "B4"}},
+  "stock": {"label": "Stock Screener", "screen": {"is": "tool", "tools": ["research_screen"]}},
   "valscreen": {"label": "Valuation Screener", "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "tool", "tools": ["research_screen"]}}
  },
  "nightly": {
@@ -493,7 +493,7 @@
   "pair-screener": {"save": {"is": "todo", "step": "A3"}},
   "signal-scanner": {"save": {"is": "tool", "tools": ["save_research_screen"]}},
   "analogs": {"save": {"is": "todo", "step": "A3"}},
-  "stock-screener": {"save": {"is": "todo", "step": "A3"}},
+  "stock-screener": {"save": {"is": "tool", "tools": ["save_research_screen"]}},
   "mtf-setups": {"save": {"is": "todo", "step": "A3"}},
   "seasonal-upcoming": {"save": {"is": "todo", "step": "A3"}},
   "corr-dislocation": {"save": {"is": "todo", "step": "A3"}},

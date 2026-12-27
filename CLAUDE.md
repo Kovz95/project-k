@@ -678,7 +678,10 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
     title), and its nightly screens reopen through the page's templates (`levelsAlertConfig`). The Valuation
     Screener's two tabs are two entries, the second a tab of the first's hub page (`hub`: `valattr` under
     `valscreen`; `pdDefaults.ts` `pdScreenSpec`, `attributionScreenDefaults.ts` `attrScreenSpec`); their scope can't
-    hold a list of names, so a saved screen reopens the tab's settings only (`reopenNote`). What a page needs of the bars or of how many names were asked for is `refuseAsk` (the Reversion
+    hold a list of names, so a saved screen reopens the tab's settings only (`reopenNote`). The Stock Screener (`stock`)
+    takes its conditions as a list of small objects, each built as the page's editor row builds one
+    (`stockScreenerDefaults.ts` `stockScreenCondition`, `stockScreenSpec`; the condition model lives there, and
+    `lib/stockScreenerEngine` re-exports it). What a page needs of the bars or of how many names were asked for is `refuseAsk` (the Reversion
     Scanner's pairs: daily bars, 80 names at most); a window that starts at one bar is `noLatestBar` (Fractal Trendline).
   - **Saving it** (`save_research_screen`, A3): the same registry. The tool reads what was asked as
     `research_screen` does (`readAsk`), runs the screen once (a screen that hasn't run is never saved), and posts
