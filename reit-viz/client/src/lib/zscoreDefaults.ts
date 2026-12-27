@@ -58,3 +58,7 @@ export const Z_SCREEN_DEFAULTS = { window: 63, threshold: 2, signalType: "breako
 /** The Evaluate inputs as the configuration its Screen runs (it was the page's currentEvalCfg). */
 export const zEvalCfg = (v: ZScreenCfg): ZScreenCfg =>
   ({ window: v.window, threshold: v.threshold, signalType: v.signalType, side: v.side, transform: v.transform, fracDiffD: v.fracDiffD });
+
+// ── Evaluate: one configuration's record on one series ──
+/** What the Evaluate tab opens on beside the configuration (its side is the Screen's, Z_SCREEN_DEFAULTS.side). */
+export const Z_EVAL_DEFAULTS = { minHold: 0 };

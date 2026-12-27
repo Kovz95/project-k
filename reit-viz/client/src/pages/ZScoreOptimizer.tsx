@@ -71,7 +71,7 @@ import {
   type WindowResult,
 } from "@/lib/zscoreSweep";
 import { createSweepPool } from "@/lib/sweepPool";
-import { ZSCORE_DEFAULTS, Z_SCREEN_DEFAULTS, Z_TRANSFORM_LABELS, zEvalCfg, zFreqKey, zScreenLabel, zWindowLabel } from "@/lib/zscoreDefaults";
+import { ZSCORE_DEFAULTS, Z_EVAL_DEFAULTS, Z_SCREEN_DEFAULTS, Z_TRANSFORM_LABELS, zEvalCfg, zFreqKey, zScreenLabel, zWindowLabel } from "@/lib/zscoreDefaults";
 import { evalScreenSpec, firingScreenSummary } from "@/lib/screenAlertDefaults";
 import { Hinted, HintExplainer } from "@/components/Hinted";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
@@ -80,6 +80,7 @@ import { Z_COL, Z_PLOT_ROW, Z_EXPORT_CSV, Z_MODE_UNIVERSE } from "@/lib/hints/zs
 import type { Hint } from "@/lib/hints/types";
 import { evalZScreenTicker, priceOnlyZSeries, runZscoreItem, metricSign, DATE_PRESETS, DEFAULT_PRESET, createDateRangeFromPreset, firingPass, type FiringMode, type ScreenCfg, type ZScreenSettings, type ZOptimizeSettings } from "@/lib/zscoreEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { zEvaluateRun } from "@/lib/zscoreEvaluate";
 import { alertRange, alertPresetKey } from "@/lib/alerts";
 import { fixedNoNegZero } from "@/lib/dataService";
 import { ValuationAsOfChip } from "@/components/ValuationAsOf";
@@ -331,7 +332,7 @@ export default function ZScoreOptimizer() {
   const [evalSignalType, setEvalSignalType] = useState<"breakout" | "reversion" | "both">(Z_SCREEN_DEFAULTS.signalType);
   const [evalWindow, setEvalWindow] = useState(Z_SCREEN_DEFAULTS.window);
   const [evalThreshold, setEvalThreshold] = useState(Z_SCREEN_DEFAULTS.threshold);
-  const [evalHold, setEvalHold] = useState(0);
+  const [evalHold, setEvalHold] = useState(Z_EVAL_DEFAULTS.minHold);
 
   const { universeTickers: universeSet, isFiltered } = useUniverse();
   const tickers = useMemo(
@@ -483,161 +484,11 @@ export default function ZScoreOptimizer() {
     const startKey = evalPlotKeyRef.current;
     setEvalPriceContext(null);
     try {
-      const globalDates = await getDates();
-      const evalTickerStr = mode === "pair" ? "__PAIR__" : mode === "single" ? selectedTicker : tickers[0]?.ticker ?? "";
-      if (mode === "pair" && (!pairTickerA || !pairTickerB || pairTickerA === pairTickerB)) { setEvaluating(false); return; }
-      if (!evalTickerStr && mode !== "pair" && mode !== "basket") { setEvaluating(false); return; }
-
-      let indices: number[];
-      let metricVals: number[];
-      let priceVals: number[];
-      let dates: string[];
-
-      if (mode === "pair") {
-        const ratio = await getYahooPairsRatio(pairTickerA, pairTickerB, globalDates);
-        if (!ratio || ratio.indices.length < 50) { setEvaluating(false); return; }
-        indices = ratio.indices.slice();
-        priceVals = ratio.prices.slice();
-        metricVals = ratio.prices.slice();
-        dates = indices.map((g: number) => globalDates[g] || "");
-      } else if (mode === "basket") {
-        if (basketTickers.length === 0) { setEvaluating(false); return; }
-        if (basketMode === "combined") {
-          const bkt = buildBasketOhlc(basketTickers, baskets);
-          const ohlc = await getBasketOhlc(bkt, dateRange);
-          if (!ohlc || ohlc.closes.length < 252) { setEvaluating(false); return; }
-          const dmap = new Map<string, number>();
-          for (let i = 0; i < globalDates.length; i++) dmap.set(globalDates[i], i);
-          indices = [];
-          priceVals = [];
-          for (let i = 0; i < ohlc.priceDates.length; i++) {
-            const gi = dmap.get(ohlc.priceDates[i]) ?? -1;
-            if (gi >= 0) { indices.push(gi); priceVals.push(ohlc.closes[i]); }
-          }
-          metricVals = priceVals.slice();
-          dates = indices.map((i) => globalDates[i] || "");
-          if (indices.length < 50) { setEvaluating(false); return; }
-        } else {
-          const t = basketTickers[0];
-          if (!t) { setEvaluating(false); return; }
-          const own = await priceOnlyZSeries(t, selectedMetric, dateRange).catch(() => null);
-          if (own) {
-            ({ indices, metricVals, priceVals, dates } = own);
-          } else {
-          const raw = await getTickerSlim(t, [selectedMetric]);
-          const mult = metricMultiplier(selectedMetric);
-          const sign = metricSign(selectedMetric);
-          const metricPairs = raw[selectedMetric];
-          if (!metricPairs || metricPairs.length === 0) { setEvaluating(false); return; }
-          const metricMap = new Map<number, number>();
-          for (const [idx, val] of metricPairs as [number, number][]) metricMap.set(idx, val * mult * sign);
-          let ohlcRaw;
-          try { ohlcRaw = await fetchTickerOHLCV(t); } catch { setEvaluating(false); return; }
-          const ohlc = sliceDateRange(ohlcRaw, dateRange);
-          if (!ohlc || ohlc.adjCloses.length < 252) { setEvaluating(false); return; }
-          const ohlcDates = ohlc.dates.slice(0, ohlc.adjCloses.length);
-          const dmap = new Map<string, number>();
-          for (let i = 0; i < globalDates.length; i++) dmap.set(globalDates[i], i);
-          indices = [];
-          metricVals = [];
-          priceVals = [];
-          for (let i = 0; i < ohlc.adjCloses.length; i++) {
-            const gi = dmap.get(ohlcDates[i]);
-            if (gi != null && gi >= 0 && metricMap.has(gi)) {
-              indices.push(gi); metricVals.push(metricMap.get(gi)!); priceVals.push(ohlc.adjCloses[i]);
-            }
-          }
-          if (indices.length < 50) { setEvaluating(false); return; }
-          dates = indices.map((i) => globalDates[i] || "");
-          }
-        }
-      } else {
-        const t = mode === "single" ? selectedTicker : tickers[0]?.ticker ?? "";
-        if (!t) { setEvaluating(false); return; }
-        const own = await priceOnlyZSeries(t, selectedMetric, dateRange).catch(() => null);
-        if (own) {
-          ({ indices, metricVals, priceVals, dates } = own);
-        } else {
-        const raw = await getTickerSlim(t, [selectedMetric]);
-        const mult = metricMultiplier(selectedMetric);
-        const sign = metricSign(selectedMetric);
-        const metricPairs = raw[selectedMetric];
-        if (!metricPairs || metricPairs.length === 0) { setEvaluating(false); return; }
-        const metricMap = new Map<number, number>();
-        for (const [idx, val] of metricPairs as [number, number][]) metricMap.set(idx, val * mult * sign);
-        let ohlcRaw;
-        try { ohlcRaw = await fetchTickerOHLCV(t); } catch { setEvaluating(false); return; }
-        const ohlc = sliceDateRange(ohlcRaw, dateRange);
-        if (!ohlc || ohlc.adjCloses.length < 252) { setEvaluating(false); return; }
-        const ohlcDates = ohlc.dates.slice(0, ohlc.adjCloses.length);
-        const dmap = new Map<string, number>();
-        for (let i = 0; i < globalDates.length; i++) dmap.set(globalDates[i], i);
-        indices = [];
-        metricVals = [];
-        priceVals = [];
-        for (let i = 0; i < ohlc.adjCloses.length; i++) {
-          const gi = dmap.get(ohlcDates[i]);
-          if (gi != null && gi >= 0 && metricMap.has(gi)) {
-            indices.push(gi); metricVals.push(metricMap.get(gi)!); priceVals.push(ohlc.adjCloses[i]);
-          }
-        }
-        if (indices.length < 50) { setEvaluating(false); return; }
-        dates = indices.map((i) => globalDates[i] || "");
-        }
-      }
-
-      // Apply the frequency toggle (grid parity — Evaluate previously ignored
-      // it and always ran on daily bars regardless of the D/W/M/W-D setting).
-      const effEvalFreq = mode === "pair" ? "daily" : freqKey;
-      if (effEvalFreq === "weekly" || effEvalFreq === "monthly") {
-        const ds = resampleWeekly({ dates, closes: priceVals, adjCloses: priceVals }, effEvalFreq);
-        if ((ds.closes as number[]).length < (effEvalFreq === "monthly" ? 24 : 52)) { setEvaluating(false); return; }
-        const map = ds.dailyIndexMap as unknown as number[];
-        metricVals = map.map((di) => metricVals[di]);
-        indices = map.map((di) => indices[di]);
-        priceVals = ds.closes as number[];
-        dates = ds.dates as string[];
-      } else if (mode !== "pair" && (frequency.endsWith("_on_daily") || frequency === "monthly_on_daily")) {
-        const wk = weeklyDownsamplePrices(metricVals, dates, frequency === "monthly_on_daily" ? "monthly" : undefined);
-        metricVals = expandWeeklyToDaily(wk.prices, wk.weekIndex, metricVals.length).map((w) => (Number.isNaN(w) ? metricVals[0] : w));
-      }
-      const zScores = standardizedSignal(metricVals, evalWindow, transform, evalFracDiffD);
-      const doBreakout = evalSignalType === "breakout" || evalSignalType === "both";
-      const doReversion = evalSignalType === "reversion" || evalSignalType === "both";
-      const direction = evalSide === "long" ? "buy" : "sell";
-      const buyIdx: number[] = [];
-      const sellIdx: number[] = [];
-      const lo = -Math.abs(evalThreshold);
-      const hi = Math.abs(evalThreshold);
-      let prevZ: number | null = null;
-      for (let i = 0; i < zScores.length; i++) {
-        const z = zScores[i];
-        if (z === null) { prevZ = null; continue; }
-        if (prevZ !== null) {
-          if (doBreakout && prevZ >= lo && z < lo) buyIdx.push(i);
-          if (doBreakout && prevZ <= hi && z > hi) sellIdx.push(i);
-          if (doReversion && prevZ < lo && z >= lo) buyIdx.push(i);
-          if (doReversion && prevZ > hi && z <= hi) sellIdx.push(i);
-        }
-        prevZ = z;
-      }
-      const signalIndices = (direction === "buy" ? buyIdx : sellIdx).sort((a, b) => a - b);
-      const result = evaluateSignals(priceVals, dates, signalIndices, evalSide, targetReturn, evalHold, undefined, "3M",
-        effEvalFreq === "weekly" || effEvalFreq === "monthly" ? effEvalFreq : null); // horizons stay calendar time on weekly / monthly bars
-      setEvalResult(result);
+      const out = await zEvaluateRun({ mode, pairTickerA, pairTickerB, selectedTicker, tickers, basketTickers, basketMode, baskets, selectedMetric, dateRange, frequency, freqKey, transform, evalFracDiffD, evalSignalType, evalWindow, evalThreshold, evalSide, targetReturn, evalHold });
+      if (!out) return;
+      setEvalResult(out.result);
       setEvalRanKey(startKey);
-      setEvalPriceContext({
-        prices: priceVals,
-        highs: priceVals.slice(),
-        lows: priceVals.slice(),
-        volumes: null,
-        dates,
-        globalIndices: indices.slice(),
-        benchmarkPrices: null,
-        mode: mode === "pair" ? "pair" : "single",
-        pairLegA: mode === "pair" ? pairTickerA : undefined,
-        pairLegB: mode === "pair" ? pairTickerB : undefined,
-      });
+      setEvalPriceContext(out.priceContext);
     } finally {
       setEvaluating(false);
     }

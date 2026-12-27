@@ -710,9 +710,11 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   - **Evaluate** (`server/mcp/researchEvaluate.ts`, `research_evaluate`, B3): one configuration's record on each
     name, signal by signal. A page's Evaluate handler moves out of its component as it stood (its exits answer
     null) into a module the page calls (`lib/rsiRegimeEvaluate.ts` `rsiEvaluateRun`, `slowStochEvaluate.ts`,
-    `tvaEvaluate.ts`, `oscillatorsEvaluate.ts`, `rocEvaluate.ts`; a note the page wrote in place of a result is
+    `tvaEvaluate.ts`, `oscillatorsEvaluate.ts`, `rocEvaluate.ts`, `harsiEvaluate.ts`, `zscoreEvaluate.ts`,
+    `momentumEvaluate.ts`, `comboEvaluate.ts`; a note the page wrote in place of a result is
     answered as `{ note }`), and a research run (`research-<page>-evaluate`, through `evaluateEach`) calls it per
-    name. Where a page's Screen already takes `min_hold_bars`, that and the tool's `min_hold_bars` are one wait. A page joins with one entry in `EVALUATE`; its configuration
+    name. Where a page's Screen already takes `min_hold_bars`, that and the tool's `min_hold_bars` are one wait;
+    where it takes `signal_side`, that and the tool's `side` are one side. A page joins with one entry in `EVALUATE`; its configuration
     is its `SCREENS` entry's (settings, refusals, name). Run the old handler's body against the module before the
     old body goes.
   - Tests: `research-run` (the real engine) and `mcp.test.ts`.
