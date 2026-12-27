@@ -18,6 +18,12 @@ import { navigateToPairs } from "@/lib/navigateToPairs";
 import {
   buildLiquidityPairs,
   computePairStats,
+  DEFAULT_PAIR_CFG,
+  PAIR_LEVELS,
+  pairOptsOf,
+  sanitizePairCfg,
+  type PairCfg,
+  type PairLevel,
   type PairStat,
   type PairLeg,
   type LiquidityPair,
@@ -65,20 +71,16 @@ import { restoredScopeStart, type ScopeStart } from "@/lib/groupScope";
 import {
   CAPACITY_CONFIG_KEY,
   DEFAULT_CAPACITY_CONFIG,
-  basisValue,
+  ADV_WINDOW,
+  ADV_WINDOWS,
+  capacityOf,
+  capacityRowClass,
   sanitizeConfig,
   tierThresholds,
-  effectiveAdvMM,
-  maxPositionPct,
-  bucketIndex,
-  exitDaysFor,
   type CapacityConfig,
   type AdvBasis,
 } from "@/lib/liquidityCapacity";
 
-const ADV_WINDOW = 63; // trading days ≈ 3 months (pair stats; the default $ ADV window)
-/** $ ADV windows (frequency plan F3 low). Global mode reads the nightly 63-day job, so it stays on 3M. */
-const ADV_WINDOWS: { d: number; label: string }[] = [{ d: 21, label: "1M" }, { d: 63, label: "3M" }, { d: 126, label: "6M" }];
 /** A names-table column's label / hint on the chosen $ ADV window ("3M" / 63 sessions → the window). */
 const advCol = (c: { label: string; hint: Hint }, win: number, lbl: string): { label: string; hint: Hint } => {
   const sub = (s?: string) => (s == null ? s : s.replace(/ 3M /g, ` ${lbl} `).replace(/\b63 sessions\b/g, `${win} sessions`));
@@ -152,36 +154,6 @@ type LiqGroupBy = "bucket" | LiqClassGroup | "flat";
 const LIQ_CLASS_GROUPS: LiqClassGroup[] = ["economy", "sector", "subsector", "industryGroup", "industry", "subindustry"];
 const isLiqGroupBy = (g: unknown): g is LiqGroupBy => g === "bucket" || g === "flat" || LIQ_CLASS_GROUPS.includes(g as LiqClassGroup);
 
-type PairLevel = "economy" | "sector" | "subsector" | "industryGroup" | "industry" | "subindustry";
-const PAIR_LEVELS: Array<{ value: PairLevel; label: string }> = [
-  { value: "subindustry", label: "Subindustry" },
-  { value: "industry", label: "Industry" },
-  { value: "industryGroup", label: "Industry Group" },
-  { value: "subsector", label: "Subsector" },
-  { value: "sector", label: "Sector" },
-  { value: "economy", label: "Economy" },
-];
-
-interface PairCfg {
-  level: PairLevel;
-  sameBucketOnly: boolean;
-  /** Smaller leg's ADV must be ≥ this % of the larger leg's. */
-  minAdvRatioPct: number;
-  /** Highest tier index allowed (99 = any bucketed name). */
-  maxTier: number;
-}
-const DEFAULT_PAIR_CFG: PairCfg = { level: "subindustry", sameBucketOnly: true, minAdvRatioPct: 50, maxTier: 99 };
-
-function sanitizePairCfg(raw: any): PairCfg {
-  const d = DEFAULT_PAIR_CFG;
-  if (!raw || typeof raw !== "object") return d;
-  return {
-    level: PAIR_LEVELS.some((l) => l.value === raw.level) ? raw.level : d.level,
-    sameBucketOnly: typeof raw.sameBucketOnly === "boolean" ? raw.sameBucketOnly : d.sameBucketOnly,
-    minAdvRatioPct: Number.isFinite(raw.minAdvRatioPct) && raw.minAdvRatioPct >= 0 && raw.minAdvRatioPct <= 100 ? raw.minAdvRatioPct : d.minAdvRatioPct,
-    maxTier: Number.isFinite(raw.maxTier) && raw.maxTier >= 0 ? Math.floor(raw.maxTier) : d.maxTier,
-  };
-}
 
 // /api/yahoo-prices/closes answers up to 250 symbols a call.
 const CLOSES_PAGE = 200;
@@ -369,33 +341,22 @@ export default function LiquidityCapacity() {
       // A name that stopped trading (server-flagged stale ADV) has no current
       // liquidity — don't fall back to the old baked snapshot either.
       const snapshotMM = !entry?.stale && isGlobal && Number.isFinite(g.dollarVolMM as number) ? (g.dollarVolMM as number) : null;
-      const liveMM = entry ? basisValue(entry, effBasis) : null;
-      const basisMM = liveMM ?? snapshotMM;
-      const eff = effectiveAdvMM(cfg, basisMM);
-      const bucket = bucketIndex(thresholds, eff);
-      const tierPct = bucket >= 0 && bucket < thresholds.length ? thresholds[bucket].tier.pct : null;
-      const maxPct = maxPositionPct(cfg, eff);
+      const { liveMM, eff, bucket, maxPct, maxPosMM, exitDays } = capacityOf(cfg, thresholds, entry, snapshotMM, effBasis);
       const usName = !t.nation || t.nation === "UNITED STATES";
       return {
         ticker: t.ticker,
         display: isGlobal && !usName && g.fdsTicker ? g.fdsTicker : t.ticker,
         name: t.name || t.ticker,
         nation: t.nation || "",
-        economy: t.economy || "—",
-        sector: t.sector || "—",
-        // Bloomberg BICS: subsector only repeats the industry group — show the sub-industry.
-        subsector: (getClassTaxonomy().isVisible("subsector") ? t.subsector : t.subindustry) || "—",
-        industryGroup: t.industryGroup || "—",
-        industry: t.industry || "—",
-        subindustry: t.subindustry || "—",
+        ...capacityRowClass(t, getClassTaxonomy().isVisible("subsector")),
         medianMM: entry?.medianUsdMM ?? null,
         meanMM: entry?.advUsdMM ?? snapshotMM,
         p25MM: entry?.p25UsdMM ?? null,
         effAdvMM: eff,
         maxPosPct: maxPct,
-        maxPosMM: maxPct == null ? null : (maxPct / 100) * cfg.aumMM,
+        maxPosMM,
         bucket,
-        exitDays: tierPct == null ? null : exitDaysFor(cfg, tierPct, eff),
+        exitDays,
         delisted: entry?.delisted === true,
         advSource: liveMM != null ? "live" : snapshotMM != null ? "snapshot" : null,
       };
@@ -527,11 +488,7 @@ export default function LiquidityCapacity() {
     maxPosMM: r.maxPosMM,
     exitDays: r.exitDays,
   }))), [pageView, rows, pairCfg.level]);
-  const pairOpts = useMemo(() => ({
-    sameBucketOnly: pairCfg.sameBucketOnly,
-    minAdvRatio: pairCfg.minAdvRatioPct / 100,
-    maxTier: Math.min(pairCfg.maxTier, Math.max(0, thresholds.length - 1)),
-  }), [pairCfg.sameBucketOnly, pairCfg.minAdvRatioPct, pairCfg.maxTier, thresholds.length]);
+  const pairOpts = useMemo(() => pairOptsOf(pairCfg, thresholds.length), [pairCfg.sameBucketOnly, pairCfg.minAdvRatioPct, pairCfg.maxTier, thresholds.length]);
   // Workbook pairs follow the settings live. A global run is thousands of names,
   // so it waits for Run and works on a worker.
   const localPairs = useMemo(() => (pageView === "pairs" && !isGlobal ? buildLiquidityPairs(pairLegs, pairOpts) : null), [pageView, isGlobal, pairLegs, pairOpts]);

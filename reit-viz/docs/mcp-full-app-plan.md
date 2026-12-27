@@ -523,6 +523,15 @@ In-App Channels' rules on `alert_inbox`, the queue on `alert_monitoring`, the Pr
     out of `lib/perfGroupRows.ts` into `lib/perfGroupAsk.ts` (`askInChunks`), which the loader and the tools'
     `server/mcp/perfGroup.ts` both call; run against the old loader under 3,000 scripted interleavings (cold names,
     failed asks, aborts): the same asks in order and the same answers.
+12. **Liquidity and Capacity's sizing and pairs** (2026-12-26): `liquidity` takes `fund` (the page's sizing settings,
+    each its default when not given, sanitised as the page sanitises what it stores) and gives each name the page's
+    row: the ADV sized on, the tier it clears, the largest position (% and $) and the days to exit its tier, with each
+    tier's required ADV. `pairs` (the page's pair settings) runs the page's Pairs view (`buildLiquidityPairs`) on
+    those rows, grouped by the level asked as the page's table shows it. Either reads the page's 63-day window unless
+    asked for its 21 or 126. The page's row (`capacityOf`, `capacityRowClass`), its pair settings (`PairCfg`,
+    `sanitizePairCfg`, `pairOptsOf`) and its windows moved as they stood into `lib/liquidityCapacity.ts` and
+    `lib/liquidityPairs.ts`; run against the page's old code on 200,000 rows and 20,000 settings. A name with no live
+    reading isn't sized: the page's Global mode falls back to the FactSet snapshot's ADV, which the tool doesn't read.
 
 ## 5. Rules that stay
 
@@ -575,7 +584,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 241: 157 covered, 20 partly, 50 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 241: 158 covered, 20 partly, 49 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 34 covered, 0 partly, 6 to build, 9 off, 0 need none |
 | Server routes | 272: 177 covered, 0 partly, 34 to build, 41 off, 20 need none |
 | Alert section actions | 133: 70 covered, 0 partly, 14 to build, 47 off, 2 need none |
@@ -717,7 +726,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Its nightly screen (`corr-dislocation`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 |  | Save a matrix list, a pair template, a scan preset | ☐ A2 |
 | **Liquidity and Capacity** `/liquidity-capacity` | Dollar volume a name trades | ✅ `liquidity` |
-|  | Largest position and days to exit for a fund size; the same for a pair | ☐ C |
+|  | Largest position and days to exit for a fund size; the same for a pair | ✅ `liquidity` |
 
 ### Events
 

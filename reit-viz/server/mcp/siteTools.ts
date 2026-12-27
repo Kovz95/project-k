@@ -36,6 +36,9 @@ import { dayLabel, fifthDays, pathCourseCounts, pathShapeName, pathShapeSentence
 import { verdictFor as courseVerdict } from "@/lib/courseStudyWords";
 import { SEASONAL_POOL, SEASONAL_SETTINGS_DEFAULTS } from "@/lib/seasonalSettings";
 import { groupRows } from "./perfGroup";
+import { ADV_WINDOW, ADV_WINDOWS, capacityOf, capacityRowClass, sanitizeConfig, tierThresholds } from "@/lib/liquidityCapacity";
+import { buildLiquidityPairs, PAIR_LEVELS, pairOptsOf, sanitizePairCfg, type PairLeg } from "@/lib/liquidityPairs";
+import { computeClassTaxonomy } from "@/lib/classTaxonomy";
 import { sensIsOne, sensLuck, sensThin, sensValue, validateVerdict } from "@/lib/regimeChecks";
 import { Timeframe } from "../stockAlerts/gen/price/v1/price";
 import { decisionLabel, drawnOnLabel, lasting, unitsLabel, workbookPriceNames, type WorkbookPricesAnswer } from "@/lib/workbookPricesView";
@@ -1674,19 +1677,36 @@ export function siteReadTools(k: Kit): void {
     description: [
       "Each name's daily dollar volume over a trailing window of trading days, in $ millions, for sizing a position: the mean, the median (which an earnings-day spike doesn't move: the one to size on) and the 25th percentile (a thin day), with the average share volume, the newest close and its currency.",
       "Give `tickers` (up to 100 a call), a saved `basket`, or `book: true` for the Book's names.",
+      "`fund` sizes each name as the Liquidity and Capacity page does for a fund (the largest position, the tier it clears, the days to exit it); `pairs` adds the page's Pairs view, pairs of names alike in liquidity within a classification group, each sized by its smaller leg and exited at its slower one. Either reads the page's 63-day window unless `window_days` is 21 or 126.",
     ].join(" "),
-    inputSchema: { tickers: z.array(z.string()).max(1000).optional(), basket: z.string().max(120).optional(), book: z.boolean().default(false), window_days: z.number().int().min(5).max(504).default(90) },
+    inputSchema: {
+      tickers: z.array(z.string()).max(1000).optional(), basket: z.string().max(120).optional(), book: z.boolean().default(false),
+      window_days: z.number().int().min(5).max(504).optional().describe("trading days; 90 by default, the page's 63 with `fund` or `pairs`"),
+      fund: z.object({
+        aum_mm: z.number().positive().optional(), tiers: z.array(z.object({ label: z.string().min(1).max(20), pct: z.number().positive().max(100) })).min(1).max(6).optional(),
+        build_days: z.number().positive().max(250).optional(), participation_pct: z.number().positive().max(100).optional(), size_for_exit: z.boolean().optional(),
+        exit_days: z.number().positive().max(250).optional(), exit_participation_pct: z.number().positive().max(100).optional(),
+        stress_haircut_pct: z.number().min(0).max(90).optional(), adv_basis: z.enum(["median", "mean", "p25"]).optional(),
+      }).optional().describe("the page's sizing settings, each its default when not given: a $3,000 million book, tiers Core 5%, Standard 2.5%, Starter 1.5%, built over 5 days at 15% of volume, and exitable in 2 days at 20%, on the median ADV, no stress haircut"),
+      pairs: z.object({
+        level: z.enum(["subindustry", "industry", "industryGroup", "subsector", "sector", "economy"]).optional(), same_bucket_only: z.boolean().optional(),
+        min_adv_ratio_pct: z.number().min(0).max(100).optional(), max_tier: z.number().int().min(0).optional(),
+      }).optional().describe("the page's pair settings, each its default when not given: within a sub-industry, both legs clearing the same tier, the smaller leg's ADV at least 50% of the larger's, any tier"),
+    },
     annotations: { ...READ_ONLY, title: "Trading liquidity" },
-  }, (async (a: { tickers?: string[]; basket?: string; book: boolean; window_days: number }, ctx: Ctx) => {
+  }, (async (a: { tickers?: string[]; basket?: string; book: boolean; window_days?: number; fund?: Record<string, any>; pairs?: Record<string, any> }, ctx: Ctx) => {
     if ([!!a.tickers?.length, !!a.basket, a.book].filter(Boolean).length !== 1) throw new Error("give one of: tickers, basket, or book: true");
+    const sizing = !!(a.fund || a.pairs);
+    if (sizing && a.window_days != null && !ADV_WINDOWS.some((w) => w.d === a.window_days)) throw new Error(`with fund or pairs, window_days is one of the page's: ${ADV_WINDOWS.map((w) => w.d).join(", ")}`);
+    const window = a.window_days ?? (sizing ? ADV_WINDOW : 90);
     let list: string[];
     if (a.book) {
       const v = need(await api.get(`/api/prefs/${encodeURIComponent(BOOK_PREF)}`), "the Book")?.value as BookBlob | null;
       list = tickersOf([...positions(v?.longs), ...positions(v?.shorts)].map((p) => p.t), 100, ctx);
-      if (!list.length) return { window_days: a.window_days, names: {}, note: "the Book is empty" };
+      if (!list.length) return { window_days: window, names: {}, note: "the Book is empty" };
     } else list = (await groupOf(a, 100, ctx))!;
-    const r = need(await api.post("/api/liquidity/adv", { tickers: list, window: a.window_days }, ctx.big ? JOB_CALL_MS : undefined), "the liquidity read") as { window: number; results: Record<string, Record<string, any> | null> };
-    const names: Record<string, unknown> = {}, none: string[] = [];
+    const r = need(await api.post("/api/liquidity/adv", { tickers: list, window }, ctx.big ? JOB_CALL_MS : undefined), "the liquidity read") as { window: number; results: Record<string, Record<string, any> | null> };
+    const names: Record<string, Record<string, unknown>> = {}, none: string[] = [];
     for (const t of list) {
       const e = r.results?.[t] ?? r.results?.[upper(t)];
       if (!e || e.medianUsdMM == null) { none.push(e?.delisted ? `${t}: no longer listed` : e?.stale ? `${t}: stopped trading (last bar ${e.asOf})` : `${t}: no volume history`); continue; }
@@ -1695,8 +1715,58 @@ export function siteReadTools(k: Kit): void {
         last_close: round(e.lastClose), currency: e.currency ?? null, days: e.days, as_of: e.asOf,
       };
     }
-    return { window_days: r.window, names, ...(none.length ? { no_reading: none } : {}), reading: "dollar volume = close × shares traded, converted to US dollars; a listing without a known currency has no reading" };
+    const sized = sizing ? await liquiditySizing(list, r.results ?? {}, names, a.fund, a.pairs) : {};
+    return { window_days: r.window, names, ...(none.length ? { no_reading: none } : {}), ...sized, reading: "dollar volume = close × shares traded, converted to US dollars; a listing without a known currency has no reading" };
   }));
+
+  /** The Liquidity and Capacity page's sizing (lib/liquidityCapacity) and Pairs view (lib/liquidityPairs) on the names
+   *  read, with its settings (each sanitised as the page sanitises what it stores). Adds `capacity` to each name. */
+  async function liquiditySizing(list: string[], results: Record<string, Record<string, any> | null>, names: Record<string, Record<string, unknown>>, f?: Record<string, any>, p?: Record<string, any>) {
+    const cfg = sanitizeConfig({
+      aumMM: f?.aum_mm, tiers: f?.tiers, buildDays: f?.build_days, participationPct: f?.participation_pct, sizeForExit: f?.size_for_exit,
+      exitDays: f?.exit_days, exitParticipationPct: f?.exit_participation_pct, stressHaircutPct: f?.stress_haircut_pct, advBasis: f?.adv_basis,
+    });
+    const th = tierThresholds(cfg);
+    const rows = list.map((t) => ({ t, c: capacityOf(cfg, th, (results[t] ?? results[upper(t)] ?? undefined) as Parameters<typeof capacityOf>[2], null, cfg.advBasis) }));
+    for (const { t, c } of rows) {
+      if (!names[t] || c.bucket < 0) continue;
+      names[t].capacity = {
+        sized_on_usd_mm: round(c.eff, 4), tier: c.bucket < th.length ? th[c.bucket].tier.label : "below every tier",
+        max_position_pct: round(c.maxPct, 4), max_position_usd_mm: round(c.maxPosMM, 4), days_to_exit_its_tier: round(c.exitDays, 3),
+      };
+    }
+    const fund = {
+      aum_mm: cfg.aumMM, build_days: cfg.buildDays, participation_pct: cfg.participationPct, size_for_exit: cfg.sizeForExit,
+      exit_days: cfg.exitDays, exit_participation_pct: cfg.exitParticipationPct, stress_haircut_pct: cfg.stressHaircutPct, adv_basis: cfg.advBasis,
+      tiers: th.map((x) => ({ tier: x.tier.label, pct: x.tier.pct, position_usd_mm: round((x.tier.pct / 100) * cfg.aumMM, 6), needs_adv_usd_mm: round(x.requiredAdvMM, 4) })),
+    };
+    if (!p) return { fund };
+    const pc = sanitizePairCfg({ level: p.level, sameBucketOnly: p.same_bucket_only, minAdvRatioPct: p.min_adv_ratio_pct, maxTier: p.max_tier });
+    // Each name's classification as the page's rows read it: the workbook's (with the saved overrides), else the Global
+    // Universe's; the subsector level as the workbook's taxonomy shows it.
+    const wb = await workbook(api), tax = computeClassTaxonomy(wb as never);
+    if (!tax.isVisible(pc.level)) throw new Error(`pairs: this workbook's classification has no ${pc.level} level (the page offers ${PAIR_LEVELS.filter((l) => tax.isVisible(l.value)).map((l) => l.value).join(", ")})`);
+    const meta = new Map<string, Record<string, any>>(wb.map((n) => [upper(n.ticker), n as Record<string, any>]));
+    if (list.some((t) => !meta.has(upper(t)))) {
+      const g = need(await api.get("/api/global-universe/live", JOB_CALL_MS), "the global universe");
+      for (const row of (g.records ?? g.rows ?? []) as Record<string, any>[]) { const k = upper(String(row.ticker ?? "")); if (!meta.has(k)) meta.set(k, row); }
+    }
+    const legs: PairLeg[] = rows.map(({ t, c }) => ({
+      ticker: t, display: t, name: String(meta.get(upper(t))?.name ?? t), group: capacityRowClass(meta.get(upper(t)) ?? {}, tax.isVisible("subsector"))[pc.level] || "—",
+      bucket: c.bucket, effAdvMM: c.eff, maxPosPct: c.maxPct, maxPosMM: c.maxPosMM, exitDays: c.exitDays,
+    }));
+    const res = buildLiquidityPairs(legs, pairOptsOf(pc, th.length));
+    return {
+      fund,
+      pairs: {
+        level: pc.level, same_bucket_only: pc.sameBucketOnly, min_adv_ratio_pct: pc.minAdvRatioPct, max_tier: pc.maxTier, total: res.totalPairs,
+        groups: res.groups.map((g) => ({ group: g.label, pairs: g.pairs.map((x) => ({
+          a: x.a.ticker, b: x.b.ticker, adv_ratio: round(x.advRatio, 3), max_position_pct: round(x.pairMaxPosPct, 4), max_position_usd_mm: round(x.pairMaxPosMM, 4), exit_days: round(x.pairExitDays, 3),
+        })) })),
+        reading: "`a` is the leg with more ADV. Equal-sized legs: the pair's largest position is the smaller leg's, and its exit the slower leg's",
+      },
+    };
+  }
 
   tool("list_nightly_scans", {
     title: "Nightly screens",

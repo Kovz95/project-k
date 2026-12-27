@@ -110,7 +110,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `macro_series` | `/api/macro/catalog`, `/api/macro/series` | the macro catalog, or a series' newest value, standing and history |
 | `yield_sensitivity` | `/api/yc/curve-ranking`, `/api/yc/sector-heatmap`, `/api/yc/health` | each name's correlation with Treasury yields and the 10y–2y spread |
 | `rs_ratings` | `/api/rs-ratings` | the 1–99 relative-strength rating of names in the global universe |
-| `liquidity` | `/api/liquidity/adv` | trailing dollar volume (median, mean, a thin day) for sizing |
+| `liquidity` | `/api/liquidity/adv` | trailing dollar volume (median, mean, a thin day) for sizing; with `fund`, the Liquidity and Capacity page's largest position, tier and days to exit for a fund size; with `pairs`, its Pairs view |
 | `list_nightly_scans` | `/api/alerts` | the Nightly Screens: on or off, last run, hits |
 | `nightly_hits` | `/api/alerts/hits`, `/api/alerts` | what the Nightly Screens found, run by run, with the Inbox's own filters; marks nothing read |
 | `macro_regimes` | `/api/performance/regimes`, `/api/performance/regimes/validate`, `/api/performance/regimes/sensitivity` | names' returns in each state of a macro regime (a page preset, or a driver read by direction, level or percentile), today's state and how today's spell is going, luck, what followed a state's start; two regimes crossed; `view: "validate"` the walk-forward check, `"sensitivity"` the grid |
