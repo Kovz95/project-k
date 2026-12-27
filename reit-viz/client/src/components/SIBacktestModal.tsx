@@ -7,27 +7,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ColHead } from "@/components/ColHead";
 import { barHorizon, fsHead } from "@/lib/forwardStatsColumns";
-import { getMetricSeries } from "@/lib/dataService";
 import {
-  runSIVerdictBacktest, DEFAULT_SI_BT, SI_STATES, SI_STATE_LABELS,
+  DEFAULT_SI_BT, SI_STATES, SI_STATE_LABELS,
   type SIBtParams,
 } from "@/lib/siBacktest";
+import { MONTHLY_SI_BT, siVerdictBacktest, type TV } from "@/lib/siVerdict";
+import { loadSiVerdictData } from "@/lib/siVerdictLoad";
 
 const fmtSigned = (v: number, dp = 2) => `${v >= 0 ? "+" : ""}${v.toFixed(dp)}`;
-
-import { downsampleSeries, finishedPeriods } from "@/lib/chartFrequency";
-
-/** Monthly-bar preset: windows/horizons in MONTHS (36mo pctile window, 1-bar
- *  step, 1/3/6-month horizons) — the kernel is bar-agnostic. */
-const MONTHLY_SI_BT: SIBtParams = {
-  pctileWindow: 36, hiPctile: 70, loPctile: 30, trendLookback: 1, deadband: 0.1,
-  horizons: [1, 3, 6], stepDays: 1, minN: 8, primaryHorizon: 3,
-  // ~3y of SI history ≈ 36 monthly bars — the daily floors (120/60 bars)
-  // would null every monthly backtest.
-  minBars: 24, warmupBars: 12,
-};
-
-interface TV { time: string; value: number }
 
 /** `metric` = the SI level series to test (default the workbook's "Short Interest%"; the
  *  Short Interest tab passes "Short Interest% (FINRA)" under its FINRA source). */
@@ -46,23 +33,14 @@ export default function SIBacktestModal({ ticker, name, onClose, metric = "Short
 
   useEffect(() => {
     let cancelled = false;
-    void Promise.all([
-      getMetricSeries(ticker, metric, { slim: true }),
-      getMetricSeries(ticker, "close", { slim: true }),
-    ]).then(([si, close]) => { if (!cancelled) setData({ si, close }); })
+    void loadSiVerdictData(ticker, metric).then((d) => { if (!cancelled) setData(d); })
       .catch((e) => { if (!cancelled) setError(String(e?.message ?? e)); });
     return () => { cancelled = true; };
   }, [ticker, metric]);
 
   const result = useMemo(() => {
     if (!data) return null;
-    try {
-      // Finished months only (F1): the month still forming is no month's reading yet (its "today" state is last month's).
-      const days = (data.close as TV[]).slice(-60).map((p) => String(p.time));
-      const sig = barMode === "monthly" ? (finishedPeriods(downsampleSeries(data.si as any, "monthly"), "monthly", days) as TV[]) : data.si;
-      const px = barMode === "monthly" ? (finishedPeriods(downsampleSeries(data.close as any, "monthly"), "monthly", days) as TV[]) : data.close;
-      return runSIVerdictBacktest(sig, px, params);
-    } catch { return null; }
+    return siVerdictBacktest(data, params, barMode);
   }, [data, params, barMode]);
 
   const setNum = (key: keyof SIBtParams, v: number) => setParams(p => ({ ...p, [key]: v }));

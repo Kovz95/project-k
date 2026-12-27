@@ -213,6 +213,7 @@
   ] },
   { "group": "Sentiment", "page": "Short Interest", "at": ["/short-interest"], "does": [
     {"what": "Short interest and its history", "is": "tool", "tools": ["short_interest"]},
+    {"what": "A name's verdict backtest: short interest high or low, rising or falling, and what followed each (its Backtest)", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"what": "Refresh the FINRA data now", "is": "todo", "step": "A4"},
     {"nightly": "short-interest"}
   ] },

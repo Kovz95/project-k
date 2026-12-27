@@ -574,6 +574,25 @@ In-App Channels' rules on `alert_inbox`, the queue on `alert_monitoring`, the Pr
     which rows; with values, each shown cell's revisions (both, oldest first, for a cell revised twice), old and new,
     with the upload's time and workbook. The table's rule for finding a cell's revisions (by row, cadence and period
     end) moved as it stood from `components/FundamentalsTable.tsx` into `lib/fundamentalRevisions.ts`.
+17. **Ratings' loved / unloved quadrants** (2026-12-26): the page sorts a name's Buy% into them in its verdict backtest
+    (a name's Backtest button), so they are one more run on `run_page`, `ratings_verdict`, beside the page's other runs:
+    each state's dates and forward returns, the verdict, today's state and the analyst-follow correlation, on daily or
+    monthly bars with the modal's settings. The modal's code moved as it stood into `lib/ratingsBacktest.ts` and
+    `lib/ratingsBacktestLoad.ts`. The page's nightly screen is not part of it (its save is A3's).
+18. **Yield Correlation's dashboard** (2026-12-26): `yield_sensitivity` takes `view: "dashboard"`, one name's page as
+    `GET /api/yc/dashboard` answers it (the server computes it all): the full-period correlations and their
+    autocorrelation-adjusted significance, the newest rolling correlation, beta, curve, spread and real-rate readings
+    with where each stands in its own history, the excess return, the yields, the regime table and the regime now; with
+    `every`, the rolling 10-year lines a value a period. The page's windows, frequencies and opening choice moved as
+    they stood into `lib/ycChoices.ts`.
+19. **The yield-curve spread's technicals** (2026-12-26): the page's Spread TA tab computes them in the browser, so they
+    are one more run on `run_page`, `spread_technicals`: the spread with its RSI, MACD, Bollinger Bands and moving
+    averages, the newest reading of each and with `bars` the newest points. The tab's choices moved as they stood into
+    `lib/spreadTaChoices.ts`, its indicators into `lib/spreadTechnicals.ts`.
+20. **The Short Interest page's verdict backtest** (2026-12-26): the list hadn't named it. A name's Backtest button on
+    the page opens the same kernel as Ratings' (17), on short interest: one more run on `run_page`, `si_verdict`, with
+    the page's source switch (the workbook's or FINRA's). The modal's monthly preset and run moved as they stood into
+    `lib/siVerdict.ts`, its loading into `lib/siVerdictLoad.ts`. The page's nightly screen is not part of it (A3).
 
 ## 5. Rules that stay
 
@@ -626,7 +645,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 242: 180 covered, 19 partly, 29 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 243: 181 covered, 19 partly, 29 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 34 covered, 0 partly, 6 to build, 9 off, 0 need none |
 | Server routes | 272: 178 covered, 0 partly, 33 to build, 41 off, 20 need none |
 | Alert section actions | 133: 70 covered, 0 partly, 14 to build, 47 off, 2 need none |
@@ -818,6 +837,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | The loved / unloved quadrants: a name's Buy% states and what followed each (its Backtest) | ✅ `run_page`, `page_runs` |
 |  | Its nightly screen (`ratings`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 | **Short Interest** `/short-interest` | Short interest and its history | ✅ `short_interest` |
+|  | A name's verdict backtest: short interest high or low, rising or falling, and what followed each (its Backtest) | ✅ `run_page`, `page_runs` |
 |  | Refresh the FINRA data now | ☐ A4 |
 |  | Its nightly screen (`short-interest`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 

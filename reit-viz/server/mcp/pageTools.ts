@@ -42,6 +42,9 @@ import { DRIVER_COLUMNS } from "@/lib/driversRun";
 import { DEFAULT_RATINGS_BT as RATINGS_DAILY, MONTHLY_RATINGS_BT as RATINGS_MONTHLY } from "@/lib/ratingsBacktest";
 import { DEFAULT_REGRESSION as REG, REG_LAGS, REG_SIDES, REG_TRIMS, REG_WINDOWS, REG_YEARS } from "@/lib/regressionDefaults";
 import { SPREADS, SPREAD_MAS, SPREAD_TA_DEFAULTS } from "@/lib/spreadTaChoices";
+import { DEFAULT_SI_BT as SI_DAILY } from "@/lib/siBacktest";
+import { MONTHLY_SI_BT as SI_MONTHLY } from "@/lib/siVerdict";
+import { SI_SOURCES } from "@shared/shortInterestSources";
 import { tryKit, type Kit } from "./siteTools";
 import type { Ctx } from "./tools";
 
@@ -1316,6 +1319,35 @@ export const PAGE_TOOLS: PageTool[] = [
     },
     async go(a, { tryRun, ctx, fresh }) {
       const t = await tryRun("research-ratings-verdict", Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined)), fresh, ctx);
+      if (t.status === "running") return running(t);
+      return { ...(t.data as Row), data_to: t.dataDate };
+    },
+  }),
+  page({
+    run: "si_verdict", page: "Short Interest › Backtest", at: "/short-interest",
+    does: "one name's short interest read as high or low, rising or falling, and what the price did after each",
+    about: [
+      "The Short Interest page's verdict backtest (a name's Backtest button) by its own code: short interest (the",
+      "workbook's, or FINRA's with `source`) on each sampled date sorted into high / low × rising / falling (and mid)",
+      "against its own history, the forward returns after each state against all dates, the verdict at `horizon`, today's",
+      "state, and how the change in short interest has lined up with the return after it. Daily or monthly `bars`, each",
+      "with the modal's preset; the boxes it lets you change can be set. A record on past dates, not a forecast.",
+    ].join(" "),
+    settings: {
+      ticker: z.string().min(1).max(40).describe("the workbook name"),
+      source: z.enum(Object.keys(SI_SOURCES) as [string, ...string[]]).default("workbook")
+        .describe(`whose short interest: ${Object.entries(SI_SOURCES).map(([k, v]) => `${k} ("${v.level}")`).join(", ")}, as the page's source switch`),
+      bars: z.enum(["daily", "monthly"]).default("daily").describe("daily bars, or calendar months (finished ones): the bar counts below count months then"),
+      hi_pctile: z.number().min(50).max(100).optional().describe("short interest's own-history percentile at or above which it is high; left out, the bars' preset's"),
+      lo_pctile: z.number().min(1).max(100).optional().describe("the percentile at or below which it is low; left out, the preset's"),
+      trend: z.number().int().min(1).max(2000).optional().describe("bars over which its change is its trend; left out, the preset's"),
+      deadband: z.number().min(0).max(100).optional().describe("a change within this many points is flat; left out, the preset's"),
+      step: z.number().int().min(1).max(2000).optional().describe("sample every this many bars; left out, the preset's"),
+      horizon: z.number().int().min(1).optional().describe(`the verdict's horizon in bars, one of the bars' preset's (daily ${SI_DAILY.horizons.join(", ")}; monthly ${SI_MONTHLY.horizons.join(", ")}); left out, the preset's (${SI_DAILY.primaryHorizon} or ${SI_MONTHLY.primaryHorizon})`),
+      samples: z.number().int().min(0).max(5000).default(0).describe("the last this many sampled dates with their state and forward returns, as the modal's CSV"),
+    },
+    async go(a, { tryRun, ctx, fresh }) {
+      const t = await tryRun("research-si-verdict", Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined)), fresh, ctx);
       if (t.status === "running") return running(t);
       return { ...(t.data as Row), data_to: t.dataDate };
     },

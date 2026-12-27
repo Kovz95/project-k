@@ -312,8 +312,9 @@ test("every research page reads finished periods; Sigma keeps its period so far 
   for (const f of ["client/src/lib/mtfData.ts", "client/src/lib/maSlopeData.ts"]) assert.doesNotMatch(read(f), /getUTCDay\(\) (===|!==) 5/, f);
   for (const f of ["client/src/lib/patternScreenEngine.ts", "client/src/lib/fractalTrendlines.ts"]) assert.match(read(f), /splitForming\(out, /, f);
   for (const f of ["client/src/lib/levelRankRun.ts", "client/src/lib/rocEngine.ts", "client/src/lib/maCrossEngine.ts"]) assert.match(read(f), /formingCount\(/, f);
-  // The Ratings backtest's monthly readings are built in lib/ratingsBacktest.ts, moved out of its modal.
-  for (const f of ["client/src/workers/analogs.worker.ts", "client/src/lib/analogRankBuild.ts", "client/src/lib/analogsRun.ts", "client/src/lib/correlationDislocationScan.ts", "client/src/components/SIBacktestModal.tsx", "client/src/lib/ratingsBacktest.ts", "server/alerts/adapters.ts"]) {
+  // The Short Interest and Ratings backtests' monthly readings are built in lib/siVerdict.ts and
+  // lib/ratingsBacktest.ts, moved out of their modals.
+  for (const f of ["client/src/workers/analogs.worker.ts", "client/src/lib/analogRankBuild.ts", "client/src/lib/analogsRun.ts", "client/src/lib/correlationDislocationScan.ts", "client/src/lib/siVerdict.ts", "client/src/lib/ratingsBacktest.ts", "server/alerts/adapters.ts"]) {
     assert.match(read(f), /finishedPeriods\(/, f);
   }
 });
