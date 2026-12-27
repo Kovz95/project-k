@@ -53,6 +53,10 @@ import {
 import {
   LEVELS_DEFAULTS, LEVELS_DONCHIAN_NS, LEVELS_MA_PERIODS, levelsDetectors, levelsMacdSrConfig, levelsScreenName, levelsScreenSpec, levelsSrConfig, levelsTrendlineConfig, levelsUniverseLabel,
 } from "@/lib/levelsDefaults";
+import {
+  CONDITION_FREQS, LOOKBACK_OPTIONS, LOOKBACK_PRESETS, OPERATORS, SCREENER_TEMPLATES, STOCK_SCREEN_INDICATORS, STOCK_SCREEN_RV_BANDS, STOCK_SCREEN_RV_DEFAULTS, STOCK_SCREEN_RV_FILTERS, conditionNeedsWorkbook,
+  isPriceField, stockScreenCondition, stockScreenIndicator, stockScreenLabel, stockScreenNames, stockScreenSpec, stockScreenTemplateConditions, type ScreenerCondition,
+} from "@/lib/stockScreenerDefaults";
 import { PD_LEVELS, PD_SCREEN_DEFAULTS, PD_SCREEN_MIN_BAND, PD_SCREEN_VERDICTS, UNIVERSE_GROWTH_METRIC, UNIVERSE_VAL_METRIC, pdScreenLabel, pdScreenSpec } from "@/lib/pdDefaults";
 import { BASIS_FAMILIES, BASIS_PERIODS } from "@/lib/attributionDefaults";
 import {
@@ -258,6 +262,44 @@ const attrPresetOf = (s: Row) => ATTR_PRESETS.find((p) => p.key === s.preset)!;
 const workbookMetric = async (k: Kit, page: string, setting: string, metric: string): Promise<void> => {
   const names = await k.workbook(k.api);
   if (!names.some((n) => (n.metrics ?? []).includes(metric))) throw new Error(`${page}'s settings: ${setting}: no workbook name carries "${metric}" (list_metrics gives the exact names)`);
+};
+
+/** The Stock Screener: a condition as the tool takes it, each field one of the editor row's own. */
+const STOCK_FREQS = CONDITION_FREQS.map((f) => f.value) as [string, ...string[]];
+const oneOf = (xs: number[], what: string) => z.number().refine((v) => xs.includes(v), { message: `one of ${xs.join(", ")}${what}` });
+const STOCK_CONDITION = z.object({
+  metric: z.string().min(1).max(80),
+  indicator: z.enum(STOCK_SCREEN_INDICATORS as [string, ...string[]]).optional(), indicator_period: z.number().int().min(1).max(2000).optional(),
+  is: z.enum(OPERATORS),
+  value: z.number().optional(),
+  versus_metric: z.string().min(1).max(80).optional(),
+  versus_indicator: z.enum(STOCK_SCREEN_INDICATORS as [string, ...string[]]).optional(), versus_indicator_period: z.number().int().min(1).max(2000).optional(),
+  percentile: z.number().int().min(1).max(99).optional(), percentile_days: oneOf(LOOKBACK_OPTIONS.map((o) => o.value), "").optional(),
+  any_within_days: oneOf(LOOKBACK_PRESETS.map((o) => o.days), " (99999 is the whole history)").optional(),
+  bars: z.enum(STOCK_FREQS).optional(),
+}).strict();
+type StockCond = z.infer<typeof STOCK_CONDITION>;
+/** Why a condition can't be read as the row would hold it, or nothing. */
+const stockCondProblem = (x: StockCond, i: number): string | undefined => {
+  const at = `conditions[${i}]`, rights = [x.value != null, x.versus_metric != null, x.percentile != null].filter(Boolean).length;
+  if (rights !== 1) return `${at}: give one right side: value, versus_metric or percentile`;
+  if (x.indicator_period != null && !x.indicator) return `${at}: indicator_period goes with indicator`;
+  if ((x.versus_indicator || x.versus_indicator_period != null) && x.versus_metric == null) return `${at}: versus_indicator goes with versus_metric`;
+  if (x.versus_indicator_period != null && !x.versus_indicator) return `${at}: versus_indicator_period goes with versus_indicator`;
+  if (x.percentile_days != null && x.percentile == null) return `${at}: percentile_days goes with percentile`;
+  return undefined;
+};
+/** The screen's conditions: the template's as the page loads it, or each one as the editor row builds it; on the
+ *  call's bars unless a condition names its own. Ids are c1, c2, …, so the same ask gives the same spec. */
+const stockConditions = (s: Row, frequency: string): ScreenerCondition[] => {
+  const onBars = (c: ScreenerCondition): ScreenerCondition => (frequency === "daily" || c.freq ? c : { ...c, freq: frequency as "weekly" });
+  if (s.template) return stockScreenTemplateConditions(SCREENER_TEMPLATES.find((t) => t.name === s.template)!, (i) => `c${i + 1}`).map(onBars);
+  return (s.conditions as StockCond[]).map((x, i) => stockScreenCondition(`c${i + 1}`, {
+    metric: x.metric, operator: x.is, value: x.value, versusMetric: x.versus_metric, percentile: x.percentile, percentileDays: x.percentile_days, anyWithinDays: x.any_within_days,
+    indicator: x.indicator ? stockScreenIndicator(x.indicator as never, x.indicator_period) : undefined,
+    versusIndicator: x.versus_indicator ? stockScreenIndicator(x.versus_indicator as never, x.versus_indicator_period) : undefined,
+    freq: (x.bars ?? frequency) as "daily",
+  }));
 };
 
 /** The Pattern Screener: the detectors' settings as the page holds them (lib/patternScreenDefaults), with what was
@@ -970,6 +1012,74 @@ export const SCREENS: ScreenPage[] = [
     notOffered: "a condition built clause by clause, the Study tab (every past date a condition was met and what followed), the table's column filters and a basket as a scope that follows its members: the page itself shows those; run_page's attribution reads one name's split in depth",
   },
   {
+    key: "stock", kind: "stock-screener",
+    route: "/screener", title: "Screener", preset: "", presetKey: "reit-viz:screener:presets",
+    // The page's restore reads these keys: the conditions, the names as a group of typed names, single-name mode,
+    // no column filter, no as-of day and no pinned list.
+    config: (names, c, s) => ({ conditions: stockConditions(s, c.frequency), groupScope: typedNamesScope(names), screenMode: "single", colFilters: {}, asOf: "", universePin: null }),
+    reopenNote: "on these names with the conditions; the page's saved state doesn't keep its relative-value filter, so a screen saved with one reopens without it",
+    what: "The Stock Screener's single-name mode: the names that pass every condition (AND). A condition is a metric, or an indicator of one, against a value, another metric, or a percentile of its own history, on the latest bar or on any bar of a recent stretch. A workbook metric leaves names off the workbook out; price fields (close, volume) read any name. A relative-value filter can then keep one verdict.",
+    defaults: { frequency: "daily", datePreset: "", firingBars: 0 },
+    noPeriod: "a condition reads the latest bar, or any bar within its own any_within_days",
+    settings: z.object({
+      template: z.enum(SCREENER_TEMPLATES.map((t) => t.name) as [string, ...string[]]).optional(),
+      conditions: z.array(STOCK_CONDITION).min(1).max(8).optional(),
+      rv_filter: z.enum(STOCK_SCREEN_RV_FILTERS).default(STOCK_SCREEN_RV_DEFAULTS.filter),
+      rv_peers_by: z.enum(PD_LEVELS).default(STOCK_SCREEN_RV_DEFAULTS.dimension as "subindustry"),
+      rv_valuation_metric: z.string().min(1).max(80).default(STOCK_SCREEN_RV_DEFAULTS.valMetric),
+      rv_growth_metric: z.string().min(1).max(80).default(STOCK_SCREEN_RV_DEFAULTS.growthMetric),
+      rv_band: oneOf(STOCK_SCREEN_RV_BANDS, "").default(STOCK_SCREEN_RV_DEFAULTS.band),
+    }).strict(),
+    doc: {
+      template: `one of the page's ready-made screens, in place of conditions: ${SCREENER_TEMPLATES.map((t) => `${t.name} (${t.description})`).join("; ")}`,
+      conditions: `up to 8, all of which a name must pass. Each: metric (a workbook metric by its exact name from list_metrics, or close, open, high, low, volume); indicator and indicator_period to read it through one (${STOCK_SCREEN_INDICATORS.join(", ")}; the period opens on the indicator's own); is (${OPERATORS.join(", ")}); then one right side: value (yields and growth rates in percent), versus_metric (with versus_indicator and versus_indicator_period), or percentile 1 to 99 of the left side's own last percentile_days bars (${LOOKBACK_OPTIONS.map((o) => o.value).join(", ")}; 252 unless given); any_within_days to pass on any bar of that stretch (${LOOKBACK_PRESETS.map((o) => o.days).join(", ")}; the latest bar unless given); bars (${STOCK_FREQS.join(", ")}) where one condition reads other bars than the call's frequency`,
+      rv_filter: "all (no filter), or keep only names whose relative-value verdict against their peers is attractive, expensive or neutral; names off the workbook pass unjudged",
+      rv_peers_by: "the classification level a name's peers share, for the verdict",
+      rv_valuation_metric: "the valuation metric the verdict's premium is read on",
+      rv_growth_metric: "the growth metric the verdict's growth gap is read on",
+      rv_band: `how near a past day's growth gap must be to today's to count as comparable, in σ: ${STOCK_SCREEN_RV_BANDS.join(", ")}`,
+    },
+    classified: true,
+    refuse: (s) => {
+      if (!!s.template === !!s.conditions) return "give conditions, or a template, one of the two";
+      return ((s.conditions ?? []) as StockCond[]).map(stockCondProblem).find(Boolean);
+    },
+    // Each metric a condition or the verdict reads is a price field or one the workbook carries; and which of the
+    // names are workbook names (the page marks the others price-only).
+    prepare: async (s, k) => {
+      const book = await k.workbook(k.api), carried = new Set(book.flatMap((n) => n.metrics ?? []));
+      const check = (metric: string | undefined, where: string) => {
+        if (metric != null && !isPriceField(metric) && !carried.has(metric)) throw new Error(`stock's settings: ${where}: no workbook name carries "${metric}" (list_metrics gives the exact names; price fields are close, open, high, low, volume)`);
+      };
+      ((s.conditions ?? []) as StockCond[]).forEach((x, i) => { check(x.metric, `conditions[${i}].metric`); check(x.versus_metric, `conditions[${i}].versus_metric`); });
+      if (s.rv_filter !== "all") { check(s.rv_valuation_metric, "rv_valuation_metric"); check(s.rv_growth_metric, "rv_growth_metric"); }
+      return { workbook_names: book.map((n) => k.upper(n.ticker)) };
+    },
+    label: (s, c) => stockScreenLabel(stockConditions(s, c.frequency)),
+    noFired: "each condition says which bars it reads: the latest, or any within its own any_within_days",
+    says: true,
+    // pages/Screener.tsx "Alert me" getSpec (lib/stockScreenerDefaults stockScreenSpec): the names the run takes
+    // (a workbook-only condition leaves price-only names out), each with its peer class on the verdict's level.
+    spec: (c, s, tickers) => {
+      const conditions = stockConditions(s, c.frequency), inBook = new Set(s.workbook_names as string[]);
+      const scoped: (Meta & { priceOnly?: boolean })[] = tickers.map((t) => (inBook.has(t.ticker) ? t : { ...t, priceOnly: true }));
+      return stockScreenSpec({ names: stockScreenNames(conditions, scoped), conditions, rvFilter: s.rv_filter, rvDimension: s.rv_peers_by, rvValMetric: s.rv_valuation_metric, rvGrowthMetric: s.rv_growth_metric, rvBand: s.rv_band });
+    },
+    asked: (s) => ({
+      ...(s.template ? { template: s.template } : { conditions: s.conditions }), rv_filter: s.rv_filter,
+      ...(s.rv_filter === "all" ? {} : { rv_peers_by: s.rv_peers_by, rv_valuation_metric: s.rv_valuation_metric, rv_growth_metric: s.rv_growth_metric, rv_band: s.rv_band }),
+    }),
+    caution: (s) => {
+      const built = stockConditions(s, "daily");
+      return [
+        built.some(conditionNeedsWorkbook) ? "a condition here reads a workbook metric, so names off the workbook were left out before the screen ran, as the page leaves them out" : "",
+        // The page's "any in" a stretch reads a series' own last bars, with no freshness rule (its latest-bar test has one).
+        built.some((x) => (x.lookbackMode ?? "now") !== "now") ? "any_within_days reads a series' own last bars: a name whose series stopped is still read on them, so check a row's date" : "",
+      ].filter(Boolean).join("; ") || undefined;
+    },
+    notOffered: "a correlation or a derived pair series as a condition's left side, an alert-engine condition (screen asks the alert engine one), a custom date range to pass within, an as-of day, the table's column filters, and the pairs and cointegration modes (pairs_screen ranks pairs): the page itself has those",
+  },
+  {
     key: "macross", kind: "ma-cross-signal",
     route: "/ma-crossover", title: "MA Cross", preset: "ma",
     reopen: (s) => ({ signalType: s.signal, minHold: s.min_hold_bars, optimizerMaScope: maScopeOf(s) }),
@@ -1357,8 +1467,12 @@ export const screenEveryRun = (p: ScreenPage) => ({
 });
 
 /** What research_screen and save_research_screen both take. */
+/** A page's settings as a call gives them: a word, a number, a switch, a list of words, or (the Stock Screener's
+ *  conditions) a list of small objects. Each page's own schema then reads them strictly. */
+const SETTING_OBJECT = z.record(z.string(), z.union([z.string(), z.number(), z.boolean()]));
+const SETTINGS_IN = z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string()).max(24), z.array(SETTING_OBJECT).max(12)])).optional();
 interface ScreenArgs {
-  page: string; tickers?: string[]; list?: string; frequency?: string; period?: string; settings?: Record<string, string | number | boolean | string[]>;
+  page: string; tickers?: string[]; list?: string; frequency?: string; period?: string; settings?: Record<string, string | number | boolean | string[] | Record<string, string | number | boolean>[]>;
   fired?: "recent" | "latest_bar"; within_bars?: number;
 }
 
@@ -1440,7 +1554,7 @@ export function researchScreenTool(k: Kit): void {
     inputSchema: {
       page: z.enum(SCREEN_KEYS), tickers: z.array(z.string()).max(3000).optional(), list: z.string().max(120).optional(),
       frequency: z.enum(ASK_FREQUENCIES).optional(), period: z.string().min(2).max(8).optional(),
-      settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string()).max(24)])).optional(),
+      settings: SETTINGS_IN,
       fired: z.enum(["recent", "latest_bar"]).optional(), within_bars: z.number().int().min(0).max(252).optional(),
       fresh: z.boolean().default(false), side: z.enum(["long", "short"]).optional(), limit: z.number().int().min(1).max(1000).default(200),
     },
@@ -1482,7 +1596,7 @@ export function researchScreenSaveTool(k: Kit): void {
     inputSchema: {
       page: z.enum(SCREEN_KEYS), tickers: z.array(z.string()).max(3000).optional(), list: z.string().max(120).optional(),
       frequency: z.enum(ASK_FREQUENCIES).optional(), period: z.string().min(2).max(8).optional(),
-      settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.string()).max(24)])).optional(),
+      settings: SETTINGS_IN,
       fired: z.enum(["recent", "latest_bar"]).optional(), within_bars: z.number().int().min(0).max(252).optional(),
       name: z.string().min(1).max(120).optional(), every_run: z.boolean().default(false),
     },

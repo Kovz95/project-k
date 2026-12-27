@@ -14,15 +14,16 @@ import {
 } from "@/lib/pairMath";
 import { MA_TYPES, type MaType } from "@/lib/maEngine";
 import type { HandoffIndicator, HandoffSeries } from "@/lib/chartIndicatorHandoff";
-import { resampleSeries, isPeriodComplete, barKey, barsFor, type BarMode } from "@shared/barMode";
+import { resampleSeries, isPeriodComplete, barKey, barsFor } from "@shared/barMode";
 import { holidayCalendarFor, type HolidayFn } from "@shared/usMarketCalendar";
+import {
+  ALERT_TIMEFRAME_LABELS, CONDITION_FREQS, CONDITION_UNITS_VERSION, DEFAULT_METRIC, INDICATOR_DEFAULTS, INDICATOR_TYPES, LOOKBACK_OPTIONS, LOOKBACK_PRESETS, OPERATORS, OPERATOR_LABELS, SCREENER_TEMPLATES, SOURCE_TYPES, condFreqOf, conditionLabel, conditionNeedsWorkbook, conditionsProblem, hasMatchDate, isAlertCondition, isPriceField, newAlertTests, newCondition,
+  type AlertTests, type ConditionFreq, type IndicatorConfig, type IndicatorType, type LookbackMode, type Operator, type RightType, type ScreenerCondition, type ScreenerTemplate, type SourceType,
+} from "@/lib/stockScreenerDefaults";
+// The condition model, its checks, labels and templates are lib/stockScreenerDefaults (pure: the connector reads
+// them too); they are re-exported here, where they used to be.
+export * from "@/lib/stockScreenerDefaults";
 
-/** A condition's bar size: daily (default) or COMPLETED weekly / monthly bars. */
-export type ConditionFreq = BarMode;
-export const CONDITION_FREQS: { value: ConditionFreq; label: string }[] = [
-  { value: "daily", label: "D" }, { value: "weekly", label: "W" }, { value: "monthly", label: "M" },
-];
-export const condFreqOf = (c: { freq?: string }): ConditionFreq => (c.freq === "weekly" || c.freq === "monthly" ? c.freq : "daily");
 
 /** A daily series on completed weekly / monthly bars: the last value of each Mon–Sun week /
  *  calendar month, stamped on its last date; the still-forming period is dropped until it closes
@@ -36,139 +37,11 @@ export function seriesOnBars(series: DataPoint[], freq: ConditionFreq, cal?: Hol
   return out;
 }
 
-// Picker metric lists live in lib/metricUniverse (shared by every page).
-export const DEFAULT_METRIC = "P/FFO FY2";
-
-export const INDICATOR_TYPES = [
-  "None", "SMA", "EMA", "HMA", "WMA", "DEMA", "TEMA", "KAMA", "FRAMA", "T3", "ALMA", "LSMA", "SLSMA", "RSI", "ROC",
-  "MACD Line", "MACD Signal", "MACD Hist",
-  "BB Upper", "BB Basis", "BB Lower",
-  "ATR", "Stoch %K", "Stoch %D", "OBV",
-] as const;
-export type IndicatorType =
-  | "SMA" | "EMA" | "HMA" | "WMA" | "DEMA" | "TEMA" | "KAMA" | "FRAMA" | "T3" | "ALMA" | "LSMA" | "SLSMA" | "RSI" | "ROC"
-  | "MACD Line" | "MACD Signal" | "MACD Hist"
-  | "BB Upper" | "BB Basis" | "BB Lower"
-  | "ATR" | "Stoch %K" | "Stoch %D" | "OBV";
 
 // Every maEngine MA type, in the picker's "Moving Averages" group.
 export const ENGINE_MA_TYPES = MA_TYPES as IndicatorType[];
 
-// Default periods per indicator type
-export const INDICATOR_DEFAULTS: Partial<Record<IndicatorType, number>> = {
-  SMA: 20, EMA: 20, HMA: 20, WMA: 20, DEMA: 20, TEMA: 20, KAMA: 20, FRAMA: 20, T3: 20, ALMA: 20, LSMA: 20, SLSMA: 20, RSI: 14, ROC: 12,
-  "MACD Line": 26, "MACD Signal": 26, "MACD Hist": 26,
-  "BB Upper": 20, "BB Basis": 20, "BB Lower": 20,
-  ATR: 14, "Stoch %K": 14, "Stoch %D": 14, OBV: 1,
-};
 
-// Source type for the left side of a condition
-export type SourceType = "metric" | "correlation" | "derived" | "alert";
-
-export const SOURCE_TYPES: { value: SourceType; label: string }[] = [
-  { value: "metric", label: "Single Metric" },
-  { value: "correlation", label: "Correlation" },
-  { value: "derived", label: "Pairs / Derived" },
-  { value: "alert", label: "Alert condition" },
-];
-
-/** Tests the alert engine answers, on its own prices (lib/screenerAlertScan.ts):
- *  built with Add Alert's builder, so anything an alert can say works here. */
-export interface AlertTests {
-  timeframe: "1h" | "1d" | "1wk" | "1mo";
-  logic: "AND" | "OR";
-  /** 0 = its latest bar; n = any of its last n bars. */
-  lookbackBars: number;
-  tests: { expression: string; label: string }[];
-}
-export const ALERT_TIMEFRAME_LABELS: Record<AlertTests["timeframe"], string> = { "1h": "hourly", "1d": "daily", "1wk": "weekly", "1mo": "monthly" };
-export const newAlertTests = (): AlertTests => ({ timeframe: "1d", logic: "AND", lookbackBars: 0, tests: [] });
-export const isAlertCondition = (c: ScreenerCondition): boolean => c.sourceType === "alert";
-/** Its results carry the date it was true on, beside the value. */
-export const hasMatchDate = (c: ScreenerCondition): boolean => isAlertCondition(c) || (c.lookbackMode ?? "now") !== "now";
-/** Why the screen can't run as it stands, or null. */
-export function conditionsProblem(conds: ScreenerCondition[], asOf?: string): string | null {
-  if (!conds.some(isAlertCondition)) return null;
-  if (conds.some((c) => isAlertCondition(c) && !c.alert?.tests.length)) return "The alert condition has no test in it yet: press “Add test”, or remove the row.";
-  if (asOf) return "Alert conditions are only tested on the latest bars. Clear the as-of date, or remove them.";
-  return null;
-}
-
-export const OPERATORS = [">", "<", ">=", "<=", "crosses_above", "crosses_below"] as const;
-export type Operator = typeof OPERATORS[number];
-
-export const OPERATOR_LABELS: Record<Operator, string> = {
-  ">": ">",
-  "<": "<",
-  ">=": "≥",
-  "<=": "≤",
-  crosses_above: "crosses ↑",
-  crosses_below: "crosses ↓",
-};
-
-export const LOOKBACK_OPTIONS = [
-  { label: "1M", value: 21 },
-  { label: "3M", value: 63 },
-  { label: "6M", value: 126 },
-  { label: "1Y", value: 252 },
-  { label: "2Y", value: 504 },
-  { label: "5Y", value: 1260 },
-];
-
-// Lookback presets for the historical screener
-export const LOOKBACK_PRESETS = [
-  { label: "1M", days: 21 },
-  { label: "3M", days: 63 },
-  { label: "6M", days: 126 },
-  { label: "1Y", days: 252 },
-  { label: "2Y", days: 504 },
-  { label: "5Y", days: 1260 },
-  { label: "Max", days: 99999 },
-];
-
-export type RightType = "value" | "metric" | "percentile";
-
-export interface IndicatorConfig {
-  type: IndicatorType;
-  period: number;
-}
-
-export type LookbackMode = "now" | "preset" | "custom";
-
-export interface ScreenerCondition {
-  id: string;
-  // ── Source (left side) ──
-  sourceType?: SourceType;             // "metric" (default) | "correlation" | "derived"
-  leftMetric: string;
-  leftIndicator?: IndicatorConfig;
-  // For correlation / derived sources:
-  sourceTicker2?: string;              // second ticker
-  sourceMetric2?: string;              // metric for second ticker
-  derivedType?: DerivedType;           // which derived computation (ratio, zscore, etc.)
-  derivedWindow?: number;              // rolling window for corr / z-score etc.
-  /** sourceType "alert": everything below is unused. */
-  alert?: AlertTests;
-  // ── Operator ──
-  operator: Operator;
-  // ── Right side ──
-  rightType: RightType;
-  rightValue?: number;
-  rightMetric?: string;
-  rightIndicator?: IndicatorConfig;
-  rightPercentile?: number;
-  lookbackDays?: number;
-  // Lookback fields
-  lookbackMode?: LookbackMode;       // "now" = latest only (default), "preset" = use presetDays, "custom" = date range
-  lookbackPresetDays?: number;        // for preset mode (e.g. 252 = 1Y)
-  lookbackStartDate?: string;         // ISO date string for custom mode
-  lookbackEndDate?: string;           // ISO date string for custom mode
-  // Display-units version the thresholds were entered in (see
-  // migrateConditionUnits). Absent = saved before units v2.
-  unitsV?: number;
-  /** Bars this condition runs on (absent = daily): weekly / monthly use completed periods, the
-   *  indicator period counts those bars (SMA 40 = a 40-week MA) and day lookbacks convert. */
-  freq?: ConditionFreq;
-}
 
 // ─────────────────────────────────────────────
 // Saved-condition units migration
@@ -180,7 +53,6 @@ export interface ScreenerCondition {
 // (server presets store a bare condition array, so there is no state-level
 // slot), which makes the migration idempotent on every load path: workspace
 // restore, PagePresets templates (both via restore) and server presets.
-export const CONDITION_UNITS_VERSION = 2;
 export const isUnitsV2RescaledMetric = (m?: string) =>
   !!m && (/^FCF\/P\b/.test(m) || m.startsWith("Guidance vs consensus - "));
 
@@ -245,114 +117,7 @@ export interface ScreenerResult {
   rv?: RvVerdict; // relative-value verdict (attached when rvFilter !== "all")
 }
 
-const PRICE_FIELDS = new Set(["close", "open", "high", "low", "volume", "volume (shares)", "adj close", "adjclose"]);
-export const isPriceField = (metric: string | undefined): boolean => !metric || PRICE_FIELDS.has(metric.toLowerCase());
 
-/** True when a condition reads something a price-only name doesn't have. */
-export function conditionNeedsWorkbook(c: ScreenerCondition): boolean {
-  if (isAlertCondition(c)) return false;
-  if (!isPriceField(c.leftMetric)) return true;
-  if (c.sourceMetric2 && !isPriceField(c.sourceMetric2)) return true;
-  return c.rightType === "metric" && !isPriceField(c.rightMetric);
-}
-
-export function newCondition(): ScreenerCondition {
-  return {
-    id: Math.random().toString(36).slice(2),
-    leftMetric: DEFAULT_METRIC,
-    operator: "<",
-    rightType: "value",
-    rightValue: 15,
-    lookbackDays: 252,
-    unitsV: CONDITION_UNITS_VERSION,
-  };
-}
-
-// ─────────────────────────────────────────────
-// Screener Templates
-// ─────────────────────────────────────────────
-export interface ScreenerTemplate {
-  name: string;
-  description: string;
-  conditions: Omit<ScreenerCondition, "id">[];
-}
-
-export const SCREENER_TEMPLATES: ScreenerTemplate[] = [
-  {
-    name: "Cheap P/FFO",
-    description: "P/FFO FY2 < 15x",
-    conditions: [
-      { leftMetric: "P/FFO FY2", operator: "<", rightType: "value", rightValue: 15, lookbackDays: 252 },
-    ],
-  },
-  {
-    name: "Value + Yield",
-    description: "P/FFO FY2 < 14x AND Div Yield > 4%",
-    conditions: [
-      { leftMetric: "P/FFO FY2", operator: "<", rightType: "value", rightValue: 14, lookbackDays: 252 },
-      { leftMetric: "Dividend Yield", operator: ">", rightType: "value", rightValue: 4, lookbackDays: 252 },
-    ],
-  },
-  {
-    name: "High Yield",
-    description: "Dividend Yield > 5%",
-    conditions: [
-      { leftMetric: "Dividend Yield", operator: ">", rightType: "value", rightValue: 5, lookbackDays: 252 },
-    ],
-  },
-  {
-    name: "Growth at Reasonable Price",
-    description: "FY2 FFO Growth > 5% AND P/FFO FY2 < 18x",
-    conditions: [
-      { leftMetric: "FY2 FFO Growth", operator: ">", rightType: "value", rightValue: 5, lookbackDays: 252 },
-      { leftMetric: "P/FFO FY2", operator: "<", rightType: "value", rightValue: 18, lookbackDays: 252 },
-    ],
-  },
-  {
-    name: "Momentum",
-    description: "3M Price Chg > 10% AND 1M Price Chg > 0%",
-    conditions: [
-      { leftMetric: "3M Price Chg%", operator: ">", rightType: "value", rightValue: 10, lookbackDays: 252 },
-      { leftMetric: "1M Price Chg%", operator: ">", rightType: "value", rightValue: 0, lookbackDays: 252 },
-    ],
-  },
-  {
-    name: "Beaten Down",
-    description: "% off 52wk High < -25%",
-    conditions: [
-      { leftMetric: "% off 52wk High", operator: "<", rightType: "value", rightValue: -25, lookbackDays: 252 },
-    ],
-  },
-  {
-    name: "Historical Cheap",
-    description: "P/FFO FY2 below 20th percentile (1Y)",
-    conditions: [
-      { leftMetric: "P/FFO FY2", operator: "<", rightType: "percentile", rightPercentile: 20, lookbackDays: 252 },
-    ],
-  },
-  {
-    name: "Short Squeeze Candidates",
-    description: "Short Interest > 10% AND 1M Price Chg > 5%",
-    conditions: [
-      { leftMetric: "Short Interest%", operator: ">", rightType: "value", rightValue: 10, lookbackDays: 252 },
-      { leftMetric: "1M Price Chg%", operator: ">", rightType: "value", rightValue: 5, lookbackDays: 252 },
-    ],
-  },
-  {
-    name: "AFFO Yield > FFO Yield",
-    description: "AFFO Yield FY2 > FFO Yield FY2 (capital-light)",
-    conditions: [
-      { leftMetric: "AFFO Yield FY2", operator: ">", rightType: "metric", rightMetric: "FFO Yield FY2", lookbackDays: 252 },
-    ],
-  },
-  {
-    name: "RSI Oversold",
-    description: "RSI(14) of close < 30",
-    conditions: [
-      { leftMetric: "close", leftIndicator: { type: "RSI" as IndicatorType, period: 14 }, operator: "<", rightType: "value", rightValue: 30, lookbackDays: 252 },
-    ],
-  },
-];
 
 // ─────────────────────────────────────────────
 // Indicator computation helper (all ChartPane indicators)
@@ -715,54 +480,6 @@ export async function evaluateCondition(
 // ─────────────────────────────────────────────
 // Human-readable condition label
 // ─────────────────────────────────────────────
-export function conditionLabel(cond: ScreenerCondition): string {
-  if (isAlertCondition(cond)) {
-    const a = cond.alert ?? newAlertTests();
-    const tests = a.tests.map((t) => t.label).join(a.logic === "OR" ? " or " : " and ") || "no test yet";
-    return `Alert, ${ALERT_TIMEFRAME_LABELS[a.timeframe]}: ${tests}${a.lookbackBars ? ` (in its last ${a.lookbackBars} bars)` : ""}`;
-  }
-  const srcType = cond.sourceType ?? "metric";
-  let baseSource = cond.leftMetric;
-  if (srcType === "correlation") {
-    baseSource = `Corr(${cond.leftMetric} × ${cond.sourceTicker2 ?? "?"}:${cond.sourceMetric2 ?? "close"}, ${cond.derivedWindow ?? 60}d)`;
-  } else if (srcType === "derived") {
-    const dt = DERIVED_DEFS.find(d => d.type === cond.derivedType);
-    baseSource = `${dt?.label ?? cond.derivedType ?? "ratio"}(${cond.leftMetric} × ${cond.sourceTicker2 ?? "?"}:${cond.sourceMetric2 ?? "close"})`;
-  }
-  const leftStr = cond.leftIndicator
-    ? `${cond.leftIndicator.type}(${cond.leftIndicator.period}) of ${baseSource}`
-    : baseSource;
-
-  const opStr = OPERATOR_LABELS[cond.operator];
-
-  let rightStr = "";
-  if (cond.rightType === "value") {
-    rightStr = String(cond.rightValue ?? "");
-  } else if (cond.rightType === "metric") {
-    const rm = cond.rightMetric ?? DEFAULT_METRIC;
-    rightStr = cond.rightIndicator
-      ? `${cond.rightIndicator.type}(${cond.rightIndicator.period}) of ${rm}`
-      : rm;
-  } else {
-    const lb = LOOKBACK_OPTIONS.find((o) => o.value === (cond.lookbackDays ?? 252))?.label ?? "1Y";
-    rightStr = `${cond.rightPercentile ?? 50}th pctile (${lb})`;
-  }
-
-  // Add lookback suffix
-  const lbMode = cond.lookbackMode ?? "now";
-  let lbStr = "";
-  if (lbMode === "preset") {
-    const preset = LOOKBACK_PRESETS.find((p) => p.days === (cond.lookbackPresetDays ?? 21));
-    lbStr = ` (any in ${preset?.label ?? "1M"})`;
-  } else if (lbMode === "custom") {
-    const s = cond.lookbackStartDate ?? "...";
-    const e = cond.lookbackEndDate ?? "...";
-    lbStr = ` (any ${s} – ${e})`;
-  }
-
-  const fq = condFreqOf(cond);
-  return `${fq === "daily" ? "" : fq === "weekly" ? "[W] " : "[M] "}${leftStr} ${opStr} ${rightStr}${lbStr}`;
-}
 
 // ─────────────────────────────────────────────
 // Format value for display

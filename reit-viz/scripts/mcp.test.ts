@@ -6147,6 +6147,95 @@ test("research_screen, the Valuation Screener: each tab's own saved spec, the na
   await c.close();
 });
 
+test("research_screen, the Stock Screener: conditions as the editor row builds them, the names the run takes, and the verdict filter", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const { tickers, frequency, period, fired, within_bars, ...settings } = args;
+    const r = await c.callTool({ name: "research_screen", arguments: { page: "stock", tickers: tickers ?? ["AAA", "HELD", "GLOB"], ...(frequency ? { frequency } : {}), ...(period ? { period } : {}), ...(fired ? { fired } : {}),
+      ...(within_bars != null ? { within_bars } : {}), ...(Object.keys(settings).length ? { settings } : {}) } }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
+  const last = () => site.tryPosts.at(-1) as Post;
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 700, hits: [{ key: "AAA", subject: "AAA", label: "matches RSI(14) of close < 30", detail: "RSI(14) of close < 30: 27.41" }] };
+
+  // A price condition reads every name: the one off the workbook goes as price-only, as the page marks it.
+  const rsi = [{ metric: "close", indicator: "RSI", is: "<", value: 30 }];
+  const d = (await call({ conditions: rsi })).data;
+  const rsiCond = { id: "c1", leftMetric: "close", operator: "<", rightType: "value", rightValue: 30, lookbackDays: 252, unitsV: 2, leftIndicator: { type: "RSI", period: 14 } };
+  assert.deepEqual([last().screenId, last().spec], ["stock-screener", { tickers: [{ ticker: "AAA", subindustry: "Office REITs" }, { ticker: "HELD", subindustry: "Office REITs" }, { ticker: "GLOB", priceOnly: true }],
+    conditions: [rsiCond], labels: ["RSI(14) of close < 30"], rv: null }]);
+  assert.deepEqual([d.asked, d.configuration, d.caution, d.firing, d.long, d.short, d.rows], [{ page: "stock", names: 3, frequency: "daily", conditions: rsi, rv_filter: "all" }, "RSI(14) of close < 30", undefined, 1, 0, 0,
+    [{ ticker: "AAA", found: "matches RSI(14) of close < 30", detail: "RSI(14) of close < 30: 27.41" }]]);
+
+  // Every right side, "any in" a stretch, the call's bars with one condition on its own, and the verdict filter. A
+  // workbook metric leaves the name off the workbook out, and the answer says so.
+  const three = [{ metric: "P/FFO FY2", is: "<", percentile: 20, percentile_days: 504 },
+    { metric: "close", indicator: "SMA", indicator_period: 50, is: "crosses_above", versus_metric: "close", versus_indicator: "SMA", versus_indicator_period: 200, any_within_days: 63, bars: "daily" },
+    { metric: "Dividend Yield", is: ">=", value: 4.5 }];
+  const e = (await call({ conditions: three, frequency: "weekly", rv_filter: "attractive", rv_peers_by: "industry", rv_growth_metric: "Dividend Yield", rv_band: 0.25 })).data;
+  const labels = ["[W] P/FFO FY2 < 20th pctile (2Y)", "SMA(50) of close crosses ↑ SMA(200) of close (any in 3M)", "[W] Dividend Yield ≥ 4.5"];
+  assert.deepEqual(last().spec, { tickers: [{ ticker: "AAA", industry: "Equity REITs" }, { ticker: "HELD", industry: "Equity REITs" }],
+    conditions: [
+      // What an edit doesn't touch stays as a new condition has it (its value of 15).
+      { id: "c1", leftMetric: "P/FFO FY2", operator: "<", rightType: "percentile", rightValue: 15, lookbackDays: 504, unitsV: 2, rightPercentile: 20, freq: "weekly" },
+      { id: "c2", leftMetric: "close", operator: "crosses_above", rightType: "metric", rightValue: 15, lookbackDays: 252, unitsV: 2, leftIndicator: { type: "SMA", period: 50 }, rightMetric: "close", rightIndicator: { type: "SMA", period: 200 },
+        lookbackMode: "preset", lookbackPresetDays: 63 },
+      { id: "c3", leftMetric: "Dividend Yield", operator: ">=", rightType: "value", rightValue: 4.5, lookbackDays: 252, unitsV: 2, freq: "weekly" },
+    ], labels, rv: { filter: "attractive", dimension: "industry", valMetric: "P/FFO FY2", growthMetric: "Dividend Yield", band: 0.25 } });
+  assert.equal(e.caution, "a condition here reads a workbook metric, so names off the workbook were left out before the screen ran, as the page leaves them out; any_within_days reads a series' own last bars: a name whose series stopped is still read on them, so check a row's date");
+  assert.deepEqual([e.asked, e.configuration, /names off the workbook were left out/.test(e.caution)], [
+    { page: "stock", names: 3, frequency: "weekly", conditions: three, rv_filter: "attractive", rv_peers_by: "industry", rv_valuation_metric: "P/FFO FY2", rv_growth_metric: "Dividend Yield", rv_band: 0.25 }, labels.join(" ∧ ").slice(0, 80), true]);
+
+  // A template, as the page loads it, on the call's bars; an indicator's period opens on the indicator's own.
+  const t = (await call({ template: "RSI Oversold", frequency: "monthly" })).data;
+  assert.deepEqual([last().spec.conditions, last().spec.labels, last().spec.tickers.length, t.asked, t.configuration], [[{ ...rsiCond, freq: "monthly" }], ["[M] RSI(14) of close < 30"], 3,
+    { page: "stock", names: 3, frequency: "monthly", template: "RSI Oversold", rv_filter: "all" }, "[M] RSI(14) of close < 30"]);
+  assert.equal((await call({ template: "Value + Yield" })).data.caution, "a condition here reads a workbook metric, so names off the workbook were left out before the screen ran, as the page leaves them out");
+  assert.deepEqual([last().spec.conditions.map((x: { id: string; leftMetric: string; rightValue: number; unitsV: number }) => [x.id, x.leftMetric, x.rightValue, x.unitsV]), last().spec.tickers.map((x: { ticker: string }) => x.ticker)],
+    [[["c1", "P/FFO FY2", 14, 2], ["c2", "Dividend Yield", 4, 2]], ["AAA", "HELD"]]);
+  // A price field needs no workbook name to carry it.
+  assert.equal((await call({ conditions: [{ metric: "volume", is: ">", versus_metric: "Volume", versus_indicator: "SMA" }] })).error, null);
+  assert.deepEqual([last().spec.conditions[0].leftMetric, last().spec.conditions[0].rightMetric, last().spec.tickers.length], ["volume", "Volume", 3]);
+  await call({ conditions: [{ metric: "close", indicator: "ATR", is: ">", versus_metric: "close", versus_indicator: "BB Upper" }] });
+  assert.deepEqual([last().spec.conditions[0].leftIndicator, last().spec.conditions[0].rightIndicator], [{ type: "ATR", period: 14 }, { type: "BB Upper", period: 20 }]);
+
+  // What can't be read as a row would hold it is refused, and nothing runs.
+  const tries = site.tryPosts.length;
+  const ok = { metric: "close", is: "<", value: 1 };
+  for (const [args, why] of [
+    [{}, /give conditions, or a template, one of the two/], [{ conditions: [ok], template: "High Yield" }, /give conditions, or a template, one of the two/], [{ template: "Nope" }, /template/],
+    [{ conditions: [{ metric: "close", is: "<" }] }, /conditions\[0\]: give one right side: value, versus_metric or percentile/], [{ conditions: [ok, { ...ok, percentile: 20 }] }, /conditions\[1\]: give one right side/],
+    [{ conditions: [{ ...ok, indicator_period: 9 }] }, /conditions\[0\]: indicator_period goes with indicator/], [{ conditions: [{ ...ok, versus_indicator: "SMA" }] }, /versus_indicator goes with versus_metric/],
+    [{ conditions: [{ metric: "close", is: "<", versus_metric: "close", versus_indicator_period: 9 }] }, /versus_indicator_period goes with versus_indicator/], [{ conditions: [{ ...ok, percentile_days: 252 }] }, /percentile_days goes with percentile/],
+    [{ conditions: [{ metric: "close", is: "<", percentile: 20, percentile_days: 100 }] }, /conditions\.0\.percentile_days: one of 21, 63, 126, 252, 504, 1260/], [{ conditions: [{ ...ok, any_within_days: 30 }] }, /any_within_days: one of 21, 63, 126, 252, 504, 1260, 99999/],
+    [{ conditions: [{ ...ok, is: "==" }] }, /conditions\.0\.is/], [{ conditions: [{ ...ok, indicator: "None" }] }, /conditions\.0\.indicator/], [{ conditions: [{ ...ok, sourceType: "alert" }] }, /conditions/],
+    [{ conditions: [{ metric: "close", is: "<", percentile: 100 }] }, /percentile/], [{ conditions: Array.from({ length: 9 }, () => ok) }, /conditions/], [{ conditions: [] }, /conditions/],
+    [{ conditions: [{ ...ok, metric: "P/E" }] }, /conditions\[0\]\.metric: no workbook name carries "P\/E" \(list_metrics gives the exact names; price fields are close, open, high, low, volume\)/],
+    [{ conditions: [{ metric: "close", is: ">", versus_metric: "NAV" }] }, /conditions\[0\]\.versus_metric: no workbook name carries "NAV"/],
+    // The verdict's metrics are read only when the filter is on: its opening growth metric isn't in this workbook.
+    [{ conditions: [ok], rv_filter: "expensive" }, /rv_growth_metric: no workbook name carries "FY2 FFO Growth"/], [{ conditions: [ok], rv_band: 0.3 }, /rv_band: one of 0.25, 0.5, 0.75, 1/], [{ conditions: [ok], rv_filter: "cheap" }, /rv_filter/],
+    [{ conditions: [ok], period: "1y" }, /stock takes no period: a condition reads the latest bar, or any bar within its own any_within_days/], [{ conditions: [ok], fired: "latest_bar" }, /stock takes no fired or within_bars/],
+    [{ conditions: [ok], within_bars: 3 }, /stock takes no fired or within_bars/], [{ conditions: [ok], frequency: "quarterly" }, /stock has no quarterly frequency/],
+  ] as [Record<string, unknown>, RegExp][]) assert.match((await call(args)).error ?? "", why, JSON.stringify(args));
+  assert.equal(site.tryPosts.length, tries);
+
+  // research_pages lists a condition's fields, each by what it takes.
+  const pg = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page: "stock" } })) as { content: { text: string }[] }).content[0].text);
+  const each = pg.screen.settings.conditions.each;
+  assert.deepEqual([pg.page, pg.screen.run_with, Object.keys(pg.screen.settings), pg.screen.settings.conditions.type, Object.keys(each), each.is, each.value, each.indicator.choices.length, each.indicator.choices.includes("None"), each.percentile_days.type,
+    pg.screen.settings.rv_band, pg.screen.settings.template.choices.length, pg.screen.every_run.period], [
+    "stock", "research_screen", ["template", "conditions", "rv_filter", "rv_peers_by", "rv_valuation_metric", "rv_growth_metric", "rv_band"], "a list of objects",
+    ["metric", "indicator", "indicator_period", "is", "value", "versus_metric", "versus_indicator", "versus_indicator_period", "percentile", "percentile_days", "any_within_days", "bars"],
+    { choices: [">", "<", ">=", "<=", "crosses_above", "crosses_below"], type: "choice" }, { type: "number" }, 24, false, "number",
+    { default: 0.5, type: "number", what: pg.screen.settings.rv_band.what }, 10, "none: a condition reads the latest bar, or any bar within its own any_within_days"]);
+  await c.close();
+});
+
 test("save_research_screen: what each page's Alert me posts for a screen that has run, and nothing for one that hasn't", async () => {
   const cookie = await login();
   const { tokens } = await connect(cookie, "ticked");
@@ -6213,6 +6302,11 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
     ["valattr", { period: "10y" }, { preset: "revsell", basis: "EPS", basis_period: "FY1", window_days: 126, threshold: 0.7, horizon_days: 21, measure: "abs", group_by: "sector" }, { kind: "attribution-screener", route: "/attribution-screener",
       presetKey: "reit-viz:attr-screener:presets", name: "Attribution · Revision-led selloff", config: { basisMode: "EPS", basisPeriod: "FY1", windowDays: 126, threshold: 0.7, horizon: 21, measure: "abs", lookback: "10y", groupField: "sector", tab: "screen",
         cond: { states: ["rev-selloff"], clauses: [{ field: "est", op: "lte", value: -2 }] }, condLabel: "Revision-led selloff" } }],
+    // The Stock Screener: the conditions and the names as a group of typed names. The name off the workbook is left out of the run (a workbook metric).
+    ["stock", { frequency: "weekly" }, { conditions: [{ metric: "close", indicator: "RSI", is: "<", value: 30 }, { metric: "P/FFO FY2", is: "<", percentile: 20, percentile_days: 504, bars: "daily" }], rv_filter: "attractive", rv_growth_metric: "Dividend Yield" },
+      { kind: "stock-screener", route: "/screener", presetKey: "reit-viz:screener:presets", name: "Screener · [W] RSI(14) of close < 30 ∧ P/FFO FY2 < 20th pctile (2Y)", config: { conditions: [
+        { id: "c1", leftMetric: "close", operator: "<", rightType: "value", rightValue: 30, lookbackDays: 252, unitsV: 2, leftIndicator: { type: "RSI", period: 14 }, freq: "weekly" },
+        { id: "c2", leftMetric: "P/FFO FY2", operator: "<", rightType: "percentile", rightValue: 15, lookbackDays: 504, unitsV: 2, rightPercentile: 20 }], groupScope: typed, screenMode: "single", colFilters: {}, asOf: "", universePin: null } }],
     // Levels & Trendlines names its screen itself (no page title), and reopens on the names as a group of typed names.
     ["levels", { frequency: "weekly", within_bars: 8, period: "5y" }, { ma_levels: false, fib_levels: false, trendlines: false, donchian: false, squeeze: false, patterns: false, sr_min_touches: 2, break_pct: 1 }, { kind: "levels-breakouts", route: "/levels",
       presetKey: "reit-viz:levels:presets", name: "Level breaks · universe (2)", config: { source: "universe", groupScope: typed, universePin: null, datePreset: "5y", asOfDate: "", timeframe: "weekly", scanHorizontal: true, scanMA: false, scanFib: false,
@@ -6232,6 +6326,7 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
     assert.equal(JSON.stringify(made.spec), JSON.stringify(tried.spec), `${page}: the saved spec is the one that ran`);
     // Where a page can't reopen on exactly the names, the answer says what it reopens with.
     assert.equal(/its scope stays as the page has it/.test(out.reopens), page === "valscreen" || page === "valattr", `${page}: what a reopen brings back`);
+    assert.equal(/doesn't keep its relative-value filter/.test(out.reopens), page === "stock", `${page}: what a reopen leaves out`);
     assert.deepEqual([out.saved, out.id, out.name, out.asked.page, out.asked.names, out.configuration, out.firing_now, /first run only notes who fires already/.test(out.runs), out.reopens.includes(want.route)],
       [true, made.id, want.name, page, 2, SCREENS.find((x) => x.key === page)!.ownName ? want.name : want.name.slice(want.name.indexOf(" · ") + 3), 2, true, true], page);
     // The screen tool, asked the same, tries the same spec: one reading of what was asked.
@@ -6244,7 +6339,7 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
   assert.ok(src("client/src/lib/alerts.ts").includes("export const alertPresetKey = (kind: string) => `optimizer:${kind}`;"));
   const files: Record<string, string> = { rsi: "RSIRegimeOptimizer", oscillators: "Oscillators", slowstoch: "SlowStochOptimizer", roc: "ROCOptimizer", tva: "TVAOptimizer", harsi: "HarsiOptimizer",
     momentum: "MomentumOptimizer", z: "ZScoreOptimizer", combo: "ComboOptimizer", dualma: "DualMAOptimizer", macross: "MACrossoverOptimizer", gapfill: "GapFillScreener", fib: "FibScreener", maslope: "MaSlope", scanner: "Scanner", autotl: "AutoTrendlineBacktest", pattern: "PatternScreener", range: "RangeOptimizer", macrosens: "MacroSensitivity", levels: "LevelsAndTrendlines",
-    valscreen: "../components/valuation/PremiumDiscountScreenerTab", valattr: "../components/valuation/AttributionScreenerTab" };
+    valscreen: "../components/valuation/PremiumDiscountScreenerTab", valattr: "../components/valuation/AttributionScreenerTab", stock: "Screener" };
   assert.deepEqual(Object.keys(files).sort(), SCREENS.map((x) => x.key).sort(), "every page a screen runs on");
   for (const x of SCREENS) {
     const page = src(`client/src/pages/${files[x.key]}.tsx`);
@@ -6252,7 +6347,7 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
     // A page that names the screen itself, with no page title before the name.
     if (x.ownName) { assert.ok(page.includes("defaultName={levelsScreenName({ trendlinesOnly, levelsOnly, macdSrOnly }, scopeLabel)}"), `${x.key}: its own name`); continue; }
     // The page's own name for a saved screen: its title, then the configuration's name.
-    assert.match(page, new RegExp("defaultName=\\{`" + x.title + " · \\$\\{(lastScreen\\.label|screenMeta\\.label|paramsLabel\\(screenCfg\\.params\\)|maCrossScreenName\\(screenCfg\\)|gapFillScreenLabel\\(\\{ bars, dirFilter, minGapPct \\}\\)|fibScreenLabel\\(\\{ mode, freq, maxAbsDistPct \\}\\)|maSlopeScreenLabel\\(settings, freq\\)|scannerScreenLabel\\(scanMode, activeTickers\\.length\\)|atlScreenLabel\\(\\{ sweepMode, nValues, n, timeframe \\}\\)|patternScreenLabel\\(scope, workItems\\)|rangeScreenLabel\\(activeIndicators, horizonDays\\)|macroSensScreenLabel\\(factorSource, macroId, factorTicker, effFreq\\)|pdScreenLabel\\(valuationMetricSel, growthMetricSel, verdictFilter\\)|attrScreenLabel\\(condLabel\\))\\}`\\}"), `${x.key}: its name`);
+    assert.match(page, new RegExp("defaultName=\\{`" + x.title + " · \\$\\{(lastScreen\\.label|screenMeta\\.label|paramsLabel\\(screenCfg\\.params\\)|maCrossScreenName\\(screenCfg\\)|gapFillScreenLabel\\(\\{ bars, dirFilter, minGapPct \\}\\)|fibScreenLabel\\(\\{ mode, freq, maxAbsDistPct \\}\\)|maSlopeScreenLabel\\(settings, freq\\)|scannerScreenLabel\\(scanMode, activeTickers\\.length\\)|atlScreenLabel\\(\\{ sweepMode, nValues, n, timeframe \\}\\)|patternScreenLabel\\(scope, workItems\\)|rangeScreenLabel\\(activeIndicators, horizonDays\\)|macroSensScreenLabel\\(factorSource, macroId, factorTicker, effFreq\\)|pdScreenLabel\\(valuationMetricSel, growthMetricSel, verdictFilter\\)|attrScreenLabel\\(condLabel\\)|stockScreenLabel\\(conditions\\))\\}`\\}"), `${x.key}: its name`);
     // A scanner page's state is its own (below): the rest is an optimizer's picked list.
     if (x.config) continue;
     // What a reopen restores: each key is one the page's restore reads, and the values ones it takes.
@@ -6374,6 +6469,15 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
     "if (ATTR_MEASURES.some((m) => m.key === s.measure)) setMeasure(s.measure);", "if (LOOKBACKS.some((l) => l.key === s.lookback)) setLookback(s.lookback);", "if (ALL_CLASS_KEYS.includes(s.groupField)) setGroupField(s.groupField);",
     'if (s.tab === "screen" || s.tab === "study") setTab(s.tab);', "const c = sanitizeCond(s.cond);", 'if (typeof s.condLabel === "string") setCondLabel(s.condLabel);']) assert.ok(atTab.includes(guard), guard);
   assert.deepEqual([atCfg.cond, atCfg.condLabel, atCfg.lookback, atCfg.tab], [ATTR_PRESETS[0].cond, "Compression", "all", "screen"]);
+  // The Stock Screener: every key sent is one the page's restore reads, each by its own guard; the verdict filter is
+  // no part of the page's saved state, which is why the answer says a reopen leaves it out.
+  const stockPage = src("client/src/pages/Screener.tsx");
+  assert.deepEqual(Object.keys(cfgOf("stock", { template: "High Yield" })), ["conditions", "groupScope", "screenMode", "colFilters", "asOf", "universePin"]);
+  for (const guard of ["migrateConditionUnits(Array.isArray(saved.conditions) ? saved.conditions : []);", "if (restoredConditions.length > 0) setConditions(restoredConditions);", "group.hydrate(saved.groupScope);",
+    "if (saved.screenMode) setScreenMode(saved.screenMode);", "if (saved.colFilters !== undefined) cf.setAll(saved.colFilters);", 'if (typeof saved.asOf === "string") { setAsOf(saved.asOf); setLastRunAsOf(saved.asOf); }',
+    'if ("universePin" in saved) universePin.hydrate(saved.universePin);', "getConfig={() => { const { results: _r, hasRun: _h, ...cfg } = serialize() as any; return cfg; }}"]) assert.ok(stockPage.includes(guard), guard);
+  const stockSaved = stockPage.slice(stockPage.indexOf("const serialize = useCallback(() => ({"), stockPage.indexOf("const restore = useCallback("));
+  assert.ok(stockSaved.includes("conditions,") && !/\brv[A-Z]\w*\b/.test(stockSaved.slice(0, stockSaved.indexOf("}), ["))), "the page's saved state holds no verdict filter");
   // MA Cross: the state its restore takes.
   for (const guard of ["if (s.signalType) setSignalType(s.signalType);", 'if (typeof s.minHold === "number") setMinHold(s.minHold);', 'if (s.optimizerMaScope === "all" || (MA_TYPES as readonly string[]).includes(s.optimizerMaScope)) setOptimizerMaScope(s.optimizerMaScope);'])
     assert.ok(src("client/src/pages/MACrossoverOptimizer.tsx").includes(guard), guard);

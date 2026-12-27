@@ -799,11 +799,17 @@ const sideOut = (s: Row, horizons: boolean) => {
 };
 
 /** A setting's default and choices, read off its schema (research_pages shows them: never a second copy). */
-function settingOf(schema: z.ZodTypeAny): { default: unknown; choices?: string[]; type: string } {
+function settingOf(schema: z.ZodTypeAny): { default: unknown; choices?: string[]; type: string; each?: Record<string, unknown> } {
   const dflt = schema instanceof z.ZodDefault ? schema._def.defaultValue() : undefined;
   const bare = schema instanceof z.ZodDefault ? schema._def.innerType : schema;
   // A setting that may be left out (Combo's side) is listed by what it takes.
-  const inner = bare instanceof z.ZodOptional ? bare.unwrap() : bare;
+  const plain = bare instanceof z.ZodOptional ? bare.unwrap() : bare;
+  // A number held to a few values (a refine) is still a number.
+  const inner = plain instanceof z.ZodEffects ? plain.innerType() : plain;
+  // A list of small objects (the Stock Screener's conditions): each field by what it takes.
+  if (inner instanceof z.ZodArray && inner.element instanceof z.ZodObject) {
+    return { default: dflt, type: "a list of objects", each: Object.fromEntries(Object.entries((inner.element as z.ZodObject<z.ZodRawShape>).shape).map(([name, f]) => { const { default: _d, ...rest } = settingOf(f as z.ZodTypeAny); return [name, rest]; })) };
+  }
   return inner instanceof z.ZodEnum ? { default: dflt, choices: [...inner.options], type: "choice" }
     : { default: dflt, type: inner instanceof z.ZodBoolean ? "true or false" : inner instanceof z.ZodNumber ? "number" : inner instanceof z.ZodArray ? "a list of text" : "text" };
 }

@@ -2907,3 +2907,187 @@ test("research_screen, the Valuation Screener: each tab's hits as the tab's own 
     assert.ok(attrFound >= 3, `${attrFound} attribution hits, states ${[...states]}`);
   } finally { for (const t of more) { delete series[t]; delete SUBSECTOR[t]; } }
 });
+
+// ─── The Stock Screener (pages/Screener.tsx, kind stock-screener) ─────────────────────────────────────────────
+import * as STOCK_PURE from "@/lib/stockScreenerDefaults";
+import * as STOCK_ENGINE from "@/lib/stockScreenerEngine";
+import * as PAIR_MATH from "@/lib/pairMath";
+import * as DERIVED_PURE from "@/lib/derivedDefaults";
+import { computeRvVerdictBatch } from "@/lib/rvVerdict";
+
+test("the Stock Screener page saves its screen through the module a screen elsewhere reads", () => {
+  const page = fs.readFileSync("client/src/pages/Screener.tsx", "utf8");
+  for (const line of ["useState<StockScreenRvFilter>(STOCK_SCREEN_RV_DEFAULTS.filter)", "useState<string>(STOCK_SCREEN_RV_DEFAULTS.dimension)", "useState(STOCK_SCREEN_RV_DEFAULTS.valMetric)", "useState(STOCK_SCREEN_RV_DEFAULTS.growthMetric)",
+    "useState(STOCK_SCREEN_RV_DEFAULTS.band)", "defaultName={`Screener · ${stockScreenLabel(conditions)}`}", "const alertNames = stockScreenNames(conditions, scopedTickers);",
+    "spec: stockScreenSpec({ names: alertNames, conditions, rvFilter, rvDimension, rvValMetric, rvGrowthMetric, rvBand }),", "summary: stockScreenSummary(alertNames.length, conditions.length, rvFilter),",
+    "const newConds = stockScreenTemplateConditions(tpl, () => Math.random().toString(36).slice(2));", "useState<ScreenerCondition[]>([newCondition()])",
+    // The page still refuses what the tool has no way to send: no condition, a broken alert condition, an empty scope, an as-of day.
+    'if (conditions.length === 0) return { error: "Add at least one condition." };', "const problem = conditionsProblem(conditions);", 'if (alertNames.length === 0) return { error: "Nothing in scope to screen." };',
+    // The editor row's own edits, which a condition built outside the page repeats (stockScreenCondition).
+    "onChange({ ...c, ...partial });", "patch({ leftMetric: v })", "patch({ leftIndicator: v })", "patch({ operator: v as Operator })", "patch({ rightType: rt })", "patch({ rightValue: parseFloat(e.target.value) || 0 })", "patch({ rightMetric: v })",
+    "patch({ rightIndicator: v })", "patch({ rightPercentile: Math.max(1, Math.min(99, parseInt(e.target.value) || 50)) })", "patch({ lookbackDays: parseInt(v) })", 'patch({ lookbackMode: "preset", lookbackPresetDays: c.lookbackPresetDays ?? 21 })',
+    "patch({ lookbackPresetDays: p.days })", 'patch({ freq: f.value === "daily" ? undefined : f.value })', "onChange({ type: t, period: value?.period ?? INDICATOR_DEFAULTS[t] ?? 20 });", "onChange({ type: value.type, period: Math.max(1, p) });",
+    '<SelectItem value="0.25">±0.25σ (tight)</SelectItem>', '<SelectItem value="0.5">±0.50σ</SelectItem>', '<SelectItem value="0.75">±0.75σ</SelectItem>', '<SelectItem value="1">±1.00σ (wide)</SelectItem>',
+  ]) assert.ok(page.includes(line), line);
+  assert.equal((page.match(/<SelectItem value="[\d.]+">±/g) ?? []).length, STOCK_PURE.STOCK_SCREEN_RV_BANDS.length, "the band menu's choices");
+  assert.deepEqual([STOCK_PURE.STOCK_SCREEN_RV_DEFAULTS, STOCK_PURE.STOCK_SCREEN_RV_BANDS, [...STOCK_PURE.STOCK_SCREEN_RV_FILTERS]], [{ filter: "all", dimension: "subindustry", valMetric: "P/FFO FY2", growthMetric: "FY2 FFO Growth", band: 0.5 },
+    [0.25, 0.5, 0.75, 1], ["all", "attractive", "expensive", "neutral"]]);
+  // The engine and the pair maths hand on what moved out of them: one object each, not a copy.
+  const engine = fs.readFileSync("client/src/lib/stockScreenerEngine.ts", "utf8");
+  assert.ok(engine.includes('export * from "@/lib/stockScreenerDefaults";') && !/^export (function|const) (conditionLabel|newCondition|conditionNeedsWorkbook|conditionsProblem)\b/m.test(engine));
+  for (const name of Object.keys(STOCK_PURE)) assert.ok((STOCK_ENGINE as Record<string, unknown>)[name] === (STOCK_PURE as Record<string, unknown>)[name], name);
+  assert.ok(PAIR_MATH.DERIVED_DEFS === DERIVED_PURE.DERIVED_DEFS && PAIR_MATH.DERIVED_GROUPS === DERIVED_PURE.DERIVED_GROUPS && DERIVED_PURE.DERIVED_DEFS.length === 11);
+  // A condition built outside the page: a new condition with the row's edits on it, and nothing else changed.
+  const fresh = STOCK_PURE.newCondition();
+  assert.deepEqual({ ...fresh, id: "" }, { id: "", leftMetric: "P/FFO FY2", operator: "<", rightType: "value", rightValue: 15, lookbackDays: 252, unitsV: 2 });
+  assert.deepEqual(STOCK_PURE.stockScreenCondition("c1", { metric: "close", operator: ">", value: 12.5 }), { ...fresh, id: "c1", leftMetric: "close", operator: ">", rightValue: 12.5 });
+  // A value left empty is the editor's 0, not a new condition's 15.
+  assert.equal(STOCK_PURE.stockScreenCondition("c0", { metric: "close", operator: ">" }).rightValue, 0);
+  assert.deepEqual(STOCK_PURE.stockScreenCondition("c2", { metric: "close", operator: ">", versusMetric: "Open", versusIndicator: { type: "EMA", period: 9 }, indicator: { type: "RSI", period: 14 }, freq: "weekly", anyWithinDays: 21 }),
+    { ...fresh, id: "c2", leftMetric: "close", operator: ">", rightType: "metric", rightMetric: "Open", rightIndicator: { type: "EMA", period: 9 }, leftIndicator: { type: "RSI", period: 14 }, freq: "weekly", lookbackMode: "preset", lookbackPresetDays: 21 });
+  assert.deepEqual(STOCK_PURE.stockScreenCondition("c3", { metric: "close", operator: "<", percentile: 150, percentileDays: 63, freq: "daily" }), { ...fresh, id: "c3", leftMetric: "close", rightType: "percentile", rightPercentile: 99, lookbackDays: 63 });
+  assert.deepEqual([STOCK_PURE.stockScreenIndicator("RSI"), STOCK_PURE.stockScreenIndicator("OBV"), STOCK_PURE.stockScreenIndicator("SMA", 0), STOCK_PURE.STOCK_SCREEN_INDICATORS.length, STOCK_PURE.STOCK_SCREEN_INDICATORS.includes("None" as never)],
+    [{ type: "RSI", period: 14 }, { type: "OBV", period: 1 }, { type: "SMA", period: 1 }, STOCK_PURE.INDICATOR_TYPES.length - 1, false]);
+  assert.deepEqual(STOCK_PURE.stockScreenTemplateConditions(STOCK_PURE.SCREENER_TEMPLATES[1], (i) => `t${i}`), [
+    { leftMetric: "P/FFO FY2", operator: "<", rightType: "value", rightValue: 14, lookbackDays: 252, id: "t0", unitsV: 2 }, { leftMetric: "Dividend Yield", operator: ">", rightType: "value", rightValue: 4, lookbackDays: 252, id: "t1", unitsV: 2 }]);
+  // The name, the names a run takes and the line under "Alert me".
+  const wb = STOCK_PURE.stockScreenCondition("a", { metric: "P/FFO FY2", operator: "<", value: 15 }), px = STOCK_PURE.stockScreenCondition("b", { metric: "close", operator: ">", value: 1 });
+  const scoped = [{ ticker: "A", sector: "S" }, { ticker: "B", sector: "T", priceOnly: true }];
+  assert.deepEqual([STOCK_PURE.stockScreenNames([px], scoped), STOCK_PURE.stockScreenNames([px, wb], scoped), STOCK_PURE.stockScreenLabel([wb, px]), STOCK_PURE.stockScreenLabel(new Array(9).fill(wb)).length],
+    [scoped, [scoped[0]], "P/FFO FY2 < 15 ∧ close > 1", 80]);
+  assert.deepEqual(STOCK_PURE.stockScreenSpec({ names: scoped, conditions: [px], rvFilter: "neutral", rvDimension: "sector", rvValMetric: "V", rvGrowthMetric: "G", rvBand: 0.75 }), {
+    tickers: [{ ticker: "A", sector: "S" }, { ticker: "B", sector: "T", priceOnly: true }], conditions: [px], labels: ["close > 1"], rv: { filter: "neutral", dimension: "sector", valMetric: "V", growthMetric: "G", band: 0.75 } });
+  assert.equal(STOCK_PURE.stockScreenSpec({ names: scoped, conditions: [px], rvFilter: "all", rvDimension: "sector", rvValMetric: "V", rvGrowthMetric: "G", rvBand: 0.75 }).rv, null);
+  assert.deepEqual([STOCK_PURE.stockScreenSummary(12, 1, "all"), STOCK_PURE.stockScreenSummary(3, 2, "expensive")],
+    ["Every night: screen 12 names and report names that newly match all 1 condition.", "Every night: screen 3 names and report names that newly match all 2 conditions and are RV-expensive."]);
+});
+
+test("research_screen, the Stock Screener: the names passing each condition, counted again from the series", async () => {
+  // More names for this test only: twelve Office walks.
+  const more = new Array(12).fill(0).map((_, i) => `SS${String(i + 1).padStart(2, "0")}`);
+  for (const t of more) { series[t] = walk(); SUBSECTOR[t] = "Office"; }
+  // Whatever the walks did: one name ends well above its 50-bar average and one well below.
+  series.SS12 = series.SS12.map((v, i2, xs) => (i2 >= xs.length - 10 ? v * 1.3 : v));
+  series.SS11 = series.SS11.map((v, i2, xs) => (i2 >= xs.length - 10 ? v * 0.7 : v));
+  const names = ["AAA", "BBB", "T1", "T2", "SOLO", "NEW", ...more];
+  const list = names.map((t) => ({ ticker: t, name: t, subsector: SUBSECTOR[t] }));
+  const closes = (t: string) => series[t];
+  const sma = (xs: number[], n: number, at = xs.length - 1) => (at + 1 < n ? null : xs.slice(at + 1 - n, at + 1).reduce((a, b) => a + b, 0) / n);
+  // Two names are off the workbook, price-only on the page: T2, and SS12, which the first condition passes.
+  const off = new Set(["T2", "SS12"]), joined = { workbook_names: names.filter((t) => !off.has(t)) };
+  const pffo = (t: string) => series[t].map((v, i2) => 14 + Math.sin(i2 / 55) * 4 + (v % 7) / 5);
+  // NEW's 120 bars are read as the date axis's first 120 days (the site's series carry no dates of their own), so its
+  // newest value is years old: by the page's freshness rule it has no reading now, and passes nothing.
+  const current = names.filter((t) => t !== "NEW");
+  const keys = (hits: { key: string }[]) => hits.map((h) => h.key).sort();
+  let found = 0;
+  try {
+    // The fake site's P/FFO series of a name, read the way the test rebuilds it.
+    const probe = await STOCK_ENGINE.evaluateCondition("AAA", STOCK_PURE.stockScreenCondition("p", { metric: "P/FFO LTM", operator: ">", value: 0 }));
+    assert.ok(Math.abs(probe.leftVal! - pffo("AAA").at(-1)!) < 1e-9, "the multiple the screen reads is the series' newest value");
+
+    // 1. Close above its own 50-bar average: a price condition, so every name is read, the two off the workbook as price-only.
+    const a = await screenHits("stock", {}, { conditions: [{ metric: "close", is: ">", versus_metric: "close", versus_indicator: "SMA", versus_indicator_period: 50 }] }, list, joined);
+    assert.deepEqual(a.spec.tickers, list.map((m) => ({ ticker: m.ticker, subindustry: undefined, ...(off.has(m.ticker) ? { priceOnly: true } : {}) })).map((x) => JSON.parse(JSON.stringify(x))));
+    const wantA = current.filter((t) => closes(t).at(-1)! > sma(closes(t), 50)!);
+    assert.deepEqual(await STOCK_ENGINE.evaluateCondition("NEW", a.spec.conditions[0]), { leftVal: null, pass: false, matchDate: null }, "a stale series has no reading");
+    assert.deepEqual(keys(a.hits), [...wantA].sort(), "close > SMA(50)");
+    assert.ok(wantA.includes("SS12") && !wantA.includes("SS11"), `${wantA.length} of ${current.length} above their average`);
+    assert.ok(a.hits.every((h) => h.subject === h.key && h.label === "matches close > SMA(50) of close" && /^close > SMA\(50\) of close: [\d,.]+$/.test(h.detail ?? "")), "each hit's line");
+    found += a.hits.length;
+
+    // 2. A multiple under the 30th percentile of its own last 252 bars: a workbook metric, so the price-only names are left out.
+    const b = await screenHits("stock", {}, { conditions: [{ metric: "P/FFO LTM", is: "<", percentile: 30, percentile_days: 252 }] }, list, joined);
+    assert.deepEqual(b.spec.tickers.map((x: { ticker: string }) => x.ticker), names.filter((t) => !off.has(t)));
+    const pctl = (xs: number[], pct: number, days: number) => { const w = xs.slice(-days).sort((x, y) => x - y); return w[Math.max(0, Math.min(w.length - 1, Math.round((pct / 100) * (w.length - 1))))]; };
+    const wantB = current.filter((t) => !off.has(t) && pffo(t).at(-1)! < pctl(pffo(t), 30, 252));
+    assert.deepEqual(keys(b.hits), [...wantB].sort(), "P/FFO under its 30th percentile");
+    found += b.hits.length;
+    // The percentile is the window's value at the rounded rank (the page's rule), on a short window where rounding
+    // and cutting the rank differ: each name's pass counted again, for a spread of percentiles.
+    let reads = 0, roundMatters = 0;
+    for (const t of current.filter((x) => !off.has(x))) for (const pct of [8, 13, 18, 23, 28, 33, 38, 43, 48, 53, 58, 63, 68, 73, 78, 83, 88, 93]) {
+      const got = await STOCK_ENGINE.evaluateCondition(t, STOCK_PURE.stockScreenCondition("q", { metric: "P/FFO LTM", operator: "<", percentile: pct, percentileDays: 21 }));
+      const w = pffo(t).slice(-21).sort((x, y) => x - y), last = pffo(t).at(-1)!;
+      assert.equal(got.pass, last < w[Math.round((pct / 100) * 20)], `${t} under its ${pct}th percentile of 21 bars`);
+      reads++;
+      if ((last < w[Math.round((pct / 100) * 20)]) !== (last < w[Math.floor((pct / 100) * 20)])) roundMatters++;
+    }
+    assert.ok(reads >= 250 && roundMatters >= 1, `${roundMatters} of ${reads} readings turn on the rank's rounding`);
+
+    // 3. A yield at or over a value: the value is in percent, as the page shows a yield.
+    const yields = current.filter((t) => !off.has(t)).map((t) => [t, (0.04 + Math.sin((axis.length - 1) / 70) * 0.012 + (closes(t).at(-1)! % 5) / 900) * 100] as const);
+    const cut = Math.round([...yields].sort((x, y) => x[1] - y[1])[Math.floor(yields.length / 2)][1] * 100) / 100;
+    const cHits = await screenHits("stock", {}, { conditions: [{ metric: "Dividend Yield", is: ">=", value: cut }] }, list, joined);
+    assert.deepEqual(keys(cHits.hits), yields.filter(([, y]) => y >= cut).map(([t]) => t).sort(), `yield ≥ ${cut}%`);
+    assert.ok(cHits.hits.length >= 1 && cHits.hits.length < yields.length, `${cHits.hits.length} of ${yields.length} over the cut`);
+
+    // 4. A 20-bar average crossing above the 50-bar one on any of the last 63 bars; the hit's date is the newest such bar.
+    const d = await screenHits("stock", {}, { conditions: [{ metric: "close", indicator: "SMA", indicator_period: 20, is: "crosses_above", versus_metric: "close", versus_indicator: "SMA", versus_indicator_period: 50, any_within_days: 63 }] }, list, joined);
+    const crossOn = (t: string): string | null => {
+      // A short series is read as the axis's first days (above).
+      const xs = closes(t), dates = axis.slice(0, xs.length);
+      // The left side is the 20-bar average's own series (it starts at bar 20), and "any in 63" is its last 63 bars.
+      const left = xs.map((_, i2) => sma(xs, 20, i2)).map((v, i2) => ({ v, i: i2 })).filter((p) => p.v != null);
+      for (let j = left.length - 1; j >= Math.max(0, left.length - 63); j--) {
+        const i2 = left[j].i, r = sma(xs, 50, i2), rPrev = sma(xs, 50, i2 - 1), l = left[j].v!, lPrev = j > 0 ? left[j - 1].v : null;
+        if (r == null) continue;
+        // The right side's bar before: its own previous bar, or itself where it has none.
+        if (lPrev != null && lPrev <= (rPrev ?? r) && l > r) return dates[i2];
+      }
+      return null;
+    };
+    // "Any in" a stretch reads a series' own last bars and has no freshness rule: NEW's 2014 bars count, with their
+    // date (the page does the same; noted, not changed here).
+    const wantD = names.filter((t) => crossOn(t));
+    assert.ok(wantD.includes("NEW") && crossOn("NEW")! < "2015", "a stale series still passes on its own last bars");
+    assert.deepEqual(keys(d.hits), [...wantD].sort(), "SMA(20) crossed above SMA(50) within 63 bars");
+    for (const h of d.hits) assert.equal(h.date, crossOn(h.key), `${h.key}: the bar it crossed on`);
+    assert.ok(wantD.length >= 1, `${wantD.length} crossed`);
+    // The stretch's edge, bar for bar: a name whose newest cross is A bars back passes "any in A" and not "any in A − 1".
+    const crossCond = (days: number) => ({ ...d.spec.conditions[0], lookbackPresetDays: days });
+    let edges = 0;
+    for (const t of current) {
+      const xs = closes(t), left = xs.map((_, i2) => sma(xs, 20, i2)).map((v, i2) => ({ v, i: i2 })).filter((p) => p.v != null);
+      let age: number | null = null;
+      for (let j = left.length - 1; j >= 1 && age == null; j--) {
+        const i2 = left[j].i, r = sma(xs, 50, i2), rPrev = sma(xs, 50, i2 - 1);
+        if (r != null && left[j - 1].v! <= (rPrev ?? r) && left[j].v! > r) age = left.length - j;
+      }
+      if (age == null || age < 2) continue;
+      const [inside, outside] = [await STOCK_ENGINE.evaluateCondition(t, crossCond(age)), await STOCK_ENGINE.evaluateCondition(t, crossCond(age - 1))];
+      assert.deepEqual([inside.pass, outside.pass], [true, false], `${t}: its newest cross is ${age} bars back`);
+      edges++;
+    }
+    assert.ok(edges >= 8, `${edges} names' edges read`);
+    found += d.hits.length;
+
+    // 5. Two conditions: a name passes both or isn't listed; the workbook one leaves the price-only names out.
+    const both = await screenHits("stock", {}, { conditions: [{ metric: "close", is: ">", versus_metric: "close", versus_indicator: "SMA", versus_indicator_period: 50 }, { metric: "Dividend Yield", is: ">=", value: cut }] }, list, joined);
+    assert.deepEqual(keys(both.hits), wantA.filter((t) => !off.has(t) && yields.find(([y]) => y === t)![1] >= cut).sort(), "both conditions");
+    assert.ok(both.hits.every((h) => h.label === "matches all 2 conditions"));
+
+    // 6. Weekly bars: the same condition on each name's completed weeks (the engine's own weeks), the average counted here.
+    const w = await screenHits("stock", { frequency: "weekly" }, { conditions: [{ metric: "close", is: ">", versus_metric: "close", versus_indicator: "SMA", versus_indicator_period: 30 }] }, list, joined);
+    assert.equal(w.spec.conditions[0].freq, "weekly");
+    const weekly = (t: string) => STOCK_ENGINE.seriesOnBars(closes(t).map((value, i2) => ({ time: axis.slice(-closes(t).length)[i2], value })), "weekly").map((p) => p.value);
+    const wantW = current.filter((t) => { const xs = weekly(t), m = sma(xs, 30); return m != null && xs.at(-1)! > m; });
+    assert.deepEqual(keys(w.hits), [...wantW].sort(), "weekly close > its 30-week average");
+    assert.ok(weekly("AAA").length < closes("AAA").length / 4, "weeks, not days");
+
+    // 7. The verdict filter: of the names passing, the workbook ones whose verdict is the one asked for; a price-only name passes unjudged.
+    for (const filter of ["attractive", "expensive", "neutral"] as const) {
+      const r = await screenHits("stock", {}, { conditions: [{ metric: "close", is: ">", versus_metric: "close", versus_indicator: "SMA", versus_indicator_period: 50 }], rv_filter: filter, rv_peers_by: "subsector", rv_valuation_metric: "P/FFO LTM",
+        rv_growth_metric: "Dividend Yield", rv_band: 0.5 }, list, joined);
+      assert.deepEqual([r.spec.rv, r.spec.tickers.find((x: { ticker: string }) => x.ticker === "AAA")], [{ filter, dimension: "subsector", valMetric: "P/FFO LTM", growthMetric: "Dividend Yield", band: 0.5 }, { ticker: "AAA", subsector: "Office" }]);
+      const judged = await computeRvVerdictBatch(wantA.filter((t) => !off.has(t)).map((t) => ({ ticker: t, peerClass: SUBSECTOR[t] })), "subsector", "P/FFO LTM", "Dividend Yield", 0.5);
+      const label = filter === "attractive" ? "Attractive" : filter === "expensive" ? "Expensive" : "Neutral";
+      const wantR = [...wantA.filter((t) => off.has(t)), ...judged.filter((v) => v.label === label).map((v) => v.ticker)];
+      assert.deepEqual(keys(r.hits), wantR.sort(), `RV ${filter}`);
+      assert.ok(r.hits.every((h) => off.has(h.key) ? !/RV/.test(h.label) : h.label.endsWith(` · RV ${label}`)), "a judged name's line says its verdict");
+      assert.ok(keys(r.hits).includes("SS12"), "the price-only name passes unjudged");
+      found += r.hits.length;
+    }
+    assert.ok(found >= 4, `${found} hits in all`);
+  } finally { for (const t of more) { delete series[t]; delete SUBSECTOR[t]; } }
+});
