@@ -1,7 +1,7 @@
 // The MA Crossover optimizer's settings as the page opens with them (pages/MACrossoverOptimizer.tsx), in one
 // place: the page's state starts here, and a run made off the page (the connector's `ma_cross`, through
 // server/alerts/research.ts) starts from the same values, so "the page's defaults" can't drift apart.
-import type { ComboLeg } from "@/lib/maSweep";
+import type { ComboLeg, IndicatorSpec } from "@/lib/maSweep";
 import type { Frequency } from "@/lib/useFrequency";
 
 /** The moving-average types the optimizer sweeps (re-exported by lib/maSweep.ts, where the sweep reads them). */
@@ -67,6 +67,54 @@ export const maCrossLabel = (fastType: string, slowType: string, fast: number, s
   (fastType === slowType ? `${fastType} ${fast}/${slow}` : `${fastType}${fast}/${slowType}${slow}`);
 /** A price-cross configuration's name. */
 export const maPriceCrossLabel = (type: string, period: number) => `Price × ${type} ${period}`;
+
+// The other signals' names, moved from lib/maSweep as they stood (it re-exports them under its own names): the sweep
+// names a configuration with them, and a screen made off the page looks it up by the same name.
+/** The sets of three lengths the three-average signals sweep. One MA type per configuration (all three lines share
+ *  it): mixing types across three lines would be 12³ type combos per period triple, too heavy to sweep per name. */
+export const MA_TRIPLE_PERIODS: [number, number, number][] = [
+  [5, 20, 50], [10, 20, 50], [10, 50, 100], [10, 50, 200],
+  [20, 50, 100], [20, 50, 200], [20, 100, 200], [50, 100, 200],
+];
+/** A three-average configuration's name. Side-neutral: each config is scored for BOTH long and short. */
+export function maTripleLabel(signalType: string, maType: string, p: [number, number, number], withPrice: boolean): string {
+  return signalType === "triple_price"
+    ? `Px vs ${maType} ${p[0]}/${p[1]}/${p[2]}`
+    : `${maType} ${p[0]}/${p[1]}/${p[2]} stack${withPrice ? " +Px" : ""}`;
+}
+export const MA_FAMILY_LABELS: Record<string, string> = {
+  price_cross: "Price Cross",
+  slope: "Slope",
+  curvature: "Curvature",
+  all: "All",
+};
+/** The slow average's type of a combo leg: its own, or the fast one's. */
+export function maLegSlowType(leg: ComboLeg): string {
+  return leg.slowMaType ?? leg.maType;
+}
+/** A combo leg in the page's words. */
+export function maLegLabel(leg: ComboLeg): string {
+  const op = leg.polarity === "above" ? ">" : "<";
+  return leg.kind === "price_cross"
+    ? `Px ${op} ${leg.maType}${leg.fastPeriod}`
+    : `${leg.maType}${leg.fastPeriod} ${op} ${maLegSlowType(leg)}${leg.slowPeriod}`;
+}
+/** An indicator's name. */
+export function maIndicatorName(spec: IndicatorSpec): string {
+  if (spec.kind === "price") return "Price";
+  const p = spec.period ?? 14;
+  return spec.kind === "roc"
+    ? `ROC(${p})`
+    : spec.kind === "rsi"
+    ? `RSI(${p})`
+    : spec.kind === "momentum"
+    ? `Momentum(${p})`
+    : "Price";
+}
+/** A combo's name, a slope configuration's and an indicator configuration's. */
+export const maComboLabel = (legA: ComboLeg, legB: ComboLeg) => `${maLegLabel(legA)} ∧ ${maLegLabel(legB)}`;
+export const maSlopeLabel = (type: string, period: number, family: string) => `${type}(${period}) ${MA_FAMILY_LABELS[family]}`;
+export const maIndicatorCrossLabel = (indicatorName: string, type: string, period: number, family: string) => `${indicatorName} × ${type}${period} ${MA_FAMILY_LABELS[family]}`;
 
 /** The Screen's "Firing now" choices: every name with a signal, a fresh cross on the screen's side, or standing on it. */
 export type MaFiringFilter = "all" | "fresh" | "state";

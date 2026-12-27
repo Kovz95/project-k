@@ -5,7 +5,10 @@ import { computeForwardProfile, summarizeSignals, computeCompositeScore } from "
 import type { ForwardReturnProfile, ReturnBand } from "@/lib/forwardReturns";
 import { mapWeeklyIndexToDaily } from "@/lib/weeklyDownsample";
 import { yieldMain } from "@/lib/yieldMain";
-import { MA_TYPES, FAST_PERIODS, SLOW_PERIODS, PRICE_CROSS_PERIODS, maCrossLabel, maPriceCrossLabel } from "@/lib/maCrossDefaults";
+import {
+  MA_TYPES, FAST_PERIODS, SLOW_PERIODS, PRICE_CROSS_PERIODS, MA_FAMILY_LABELS, MA_TRIPLE_PERIODS, maCrossLabel, maPriceCrossLabel,
+  maComboLabel, maIndicatorCrossLabel, maIndicatorName, maLegLabel, maLegSlowType, maSlopeLabel, maTripleLabel,
+} from "@/lib/maCrossDefaults";
 import { type MaType, type MaOptions } from "@/lib/maEngine";
 import { smaSeries, emaSeries, hmaSeries, wmaSeries, kamaSeries, framaSeries, t3Series, almaSeries, lsmaSeries, slsmaSeries, computeMaByType, wilderRSI } from "@/lib/engine/charts";
 
@@ -218,17 +221,8 @@ export function applyIndicator(arr: number[], spec: IndicatorSpec): number[] {
     : arr.slice();
 }
 
-export function indicatorLabel(spec: IndicatorSpec): string {
-  if (spec.kind === "price") return "Price";
-  const p = spec.period ?? 14;
-  return spec.kind === "roc"
-    ? `ROC(${p})`
-    : spec.kind === "rsi"
-    ? `RSI(${p})`
-    : spec.kind === "momentum"
-    ? `Momentum(${p})`
-    : "Price";
-}
+// The names of indicators, families, legs and three-average sets live in lib/maCrossDefaults (pure), under these names here.
+export const indicatorLabel = maIndicatorName;
 
 export function indicatorShortLabel(spec: IndicatorSpec): string {
   if (spec.kind === "price") return "Px";
@@ -251,12 +245,7 @@ export function indicatorBurn(spec: IndicatorSpec): number {
 // The list itself is in lib/maCrossDefaults.ts, which loads no engine, so the server's connector can read it.
 export { MA_TYPES };
 
-export const FAMILY_LABELS: Record<string, string> = {
-  price_cross: "Price Cross",
-  slope: "Slope",
-  curvature: "Curvature",
-  all: "All",
-};
+export const FAMILY_LABELS = MA_FAMILY_LABELS;
 
 export const FAMILY_DESCRIPTIONS: Record<string, string> = {
   price_cross: "Price crosses above/below the MA",
@@ -274,9 +263,7 @@ export interface ComboLeg {
   polarity: "above" | "below";
 }
 
-export function legSlowMaType(leg: ComboLeg): string {
-  return leg.slowMaType ?? leg.maType;
-}
+export const legSlowMaType = maLegSlowType;
 
 export const CROSSOVER_DEFS: Record<string, { label: string; description: string }> = {
   golden_cross: {
@@ -312,12 +299,7 @@ export const COMBO_DEFS: Record<string, { label: string; description: string }> 
 };
 
 // ── Three-MA signal types ("Px > 3 MAs" and "MA Stack") ──
-// One MA type per config (all three lines share it): mixing types across three
-// lines would be 12³ type combos per period triple, too heavy to sweep per name.
-export const TRIPLE_PERIODS: [number, number, number][] = [
-  [5, 20, 50], [10, 20, 50], [10, 50, 100], [10, 50, 200],
-  [20, 50, 100], [20, 50, 200], [20, 100, 200], [50, 100, 200],
-];
+export const TRIPLE_PERIODS = MA_TRIPLE_PERIODS;
 
 export const TRIPLE_DEFS: Record<string, { label: string; description: string }> = {
   px3_bull: { label: "Price > 3 MAs", description: "Price closes above all three MAs (it wasn't above all three the bar before)" },
@@ -341,12 +323,7 @@ export function tripleStateAt(
   return 0;
 }
 
-export function tripleConfigLabel(signalType: string, maType: string, p: [number, number, number], withPrice: boolean): string {
-  // Side-neutral: each config is scored for BOTH long and short.
-  return signalType === "triple_price"
-    ? `Px vs ${maType} ${p[0]}/${p[1]}/${p[2]}`
-    : `${maType} ${p[0]}/${p[1]}/${p[2]} stack${withPrice ? " +Px" : ""}`;
-}
+export const tripleConfigLabel = maTripleLabel;
 
 export { FAST_PERIODS, SLOW_PERIODS, PRICE_CROSS_PERIODS };
 
@@ -375,12 +352,7 @@ export function computeMA(prices: number[], period: number, type: string, opts?:
   return computeMaByType(prices, period, ((MA_TYPES as readonly string[]).includes(type) ? type : "FRAMA") as MaType, opts);
 }
 
-export function legLabel(leg: ComboLeg): string {
-  const op = leg.polarity === "above" ? ">" : "<";
-  return leg.kind === "price_cross"
-    ? `Px ${op} ${leg.maType}${leg.fastPeriod}`
-    : `${leg.maType}${leg.fastPeriod} ${op} ${legSlowMaType(leg)}${leg.slowPeriod}`;
-}
+export const legLabel = maLegLabel;
 
 export function maBurnFactor(type: string): number {
   return type === "SLSMA" ? 2 : 1.25;
@@ -674,7 +646,7 @@ export async function runMaSweep(pl: MaSweepPayload): Promise<MaSweepResult | nu
       const best = cats.reduce((a, b) => (a.composite.score > b.composite.score ? a : b), cats[0]);
       configs.push({
         config: { signalType: "combo", maType, fastPeriod: 0, slowPeriod: 0, legA, legB },
-        configLabel: `${legLabel(legA)} ∧ ${legLabel(legB)}`,
+        configLabel: maComboLabel(legA, legB),
         categories: cats,
         bestCategory: best.category,
         bestScore: best.composite.score,
@@ -778,7 +750,7 @@ export async function runMaSweep(pl: MaSweepPayload): Promise<MaSweepResult | nu
           const best = cats.reduce((a, b) => (a.composite.score > b.composite.score ? a : b), cats[0]);
           configs.push({
             config: { signalType: "slope_curvature", maType: type, fastPeriod: period, slowPeriod: 0 },
-            configLabel: `${type}(${period}) ${FAMILY_LABELS[signalFamily]}`,
+            configLabel: maSlopeLabel(type, period, signalFamily),
             categories: cats,
             bestCategory: best.category,
             bestScore: best.composite.score,
@@ -865,7 +837,7 @@ export async function runMaSweep(pl: MaSweepPayload): Promise<MaSweepResult | nu
           const best = cats.reduce((a, b) => (a.composite.score > b.composite.score ? a : b), cats[0]);
           configs.push({
             config: { signalType: "indicator_cross", maType: type, fastPeriod: period, slowPeriod: 0 },
-            configLabel: `${indLabel} × ${type}${period} ${FAMILY_LABELS[signalFamily]}`,
+            configLabel: maIndicatorCrossLabel(indLabel, type, period, signalFamily),
             categories: cats,
             bestCategory: best.category,
             bestScore: best.composite.score,

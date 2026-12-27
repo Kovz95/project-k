@@ -14,10 +14,8 @@
 // own spec builder (a pure module the page's "Alert me" calls too) from the page's defaults and what was asked.
 // The run is a try (server/alerts/tryRun.ts): nothing is saved, recorded or posted.
 import { z } from "zod";
-import {
-  FAST_PERIODS, MA_CROSS_DEFAULTS, MA_CROSS_PRESETS, MA_CROSS_SCREEN_DEFAULTS, PRICE_CROSS_PERIODS, SLOW_PERIODS,
-  maCrossLabel, maCrossScreenName, maCrossScreenSpec, maCrossTimeframe, maPriceCrossLabel,
-} from "@/lib/maCrossDefaults";
+import { MA_CROSS_DEFAULTS, MA_CROSS_PRESETS, MA_CROSS_SCREEN_DEFAULTS, maCrossScreenName, maCrossScreenSpec, maCrossTimeframe } from "@/lib/maCrossDefaults";
+import { MA_CONFIG_DOC, MA_CONFIG_READ_BY, MA_CONFIG_SHAPE, maConfigAsked, maConfigLabel, maConfigScope, maHasFresh, maLegsRefuse, maParamsAsked, maSharedState, maStray } from "./maCrossSettings";
 import { SCAN_DATE_PRESETS, typedNamesScope } from "@/lib/scanScopeDefaults";
 import { GAP_FILL_DEFAULTS, gapFillScreenLabel, gapFillScreenSpec } from "@/lib/gapFillDefaults";
 import { SCANNER_DEFAULTS, SCANNER_PAIR_ALERT, scannerScreenLabel, scannerScreenSpec } from "@/lib/scannerDefaults";
@@ -202,8 +200,8 @@ const dualMaCfgOf = (s: Row) => dualMaParamsOf({
 /** The pages a tool runs Screen on. Exported for the tests and for research_pages. */
 /** MA Cross: the configuration's name as the sweep names it, and the sweep's scope that holds it (one type, or
  *  every type against every other when the two averages differ). */
-const maCrossCfgLabel = (s: Row) => (s.signal === "price_cross" ? maPriceCrossLabel(s.ma_type, s.length) : maCrossLabel(s.ma_type, s.slow_type ?? s.ma_type, s.fast, s.slow));
-const maScopeOf = (s: Row): string => (s.signal === "crossover" && (s.slow_type ?? s.ma_type) !== s.ma_type ? "all" : s.ma_type);
+/** MA Cross's screen settings as they stand when nothing is asked. */
+const maScreenDefaults = (): Row => SCREENS.find((p) => p.key === "macross")!.settings.parse({}) as Row;
 
 /** MA Slope: the Scan's settings as the page holds them, on one fixed configuration, and a horizon's bars. */
 export const slopeScanSettings = (s: Row) => ({
@@ -1156,34 +1154,26 @@ export const SCREENS: ScreenPage[] = [
   {
     key: "macross", kind: "ma-cross-signal",
     route: "/ma-crossover", title: "MA Cross", preset: "ma",
-    reopen: (s) => ({ signalType: s.signal, minHold: s.min_hold_bars, optimizerMaScope: maScopeOf(s) }),
-    what: "One MA Cross configuration out of the optimizer's sweep, and each name's current signal on it. crossover: a fast average (`fast`: 10, 20 or 50 bars, of `ma_type`) against a slow one (`slow`: 50, 100 or 200, of `slow_type`); above is the long side (Golden), below the short (Death). price_cross: the price against one average (`length`, of `ma_type`). A name is listed when its signal is on `signal_side`: with `cross: fresh` only where it crossed lately (within 63 bars for an average cross, 21 for a price cross, the engine's own windows), with `cross: standing` wherever it stands on that side.",
+    // pages/MACrossoverOptimizer.tsx: the keys its restore reads back (the signal, what it reads, the sweep's types).
+    reopen: (s) => ({ signalType: s.signal, minHold: s.min_hold_bars, optimizerMaScope: maConfigScope(s), ...maSharedState(s) }),
+    what: "One MA Cross configuration out of the optimizer's sweep, and each name's current signal on it, on any of the page's seven signals. crossover: a fast average (`fast`: 10, 20 or 50 bars, of `ma_type`) against a slow one (`slow`: 50, 100 or 200, of `slow_type`); above is the long side (Golden), below the short (Death). price_cross: the price against one average (`length`, of `ma_type`). triple_price: the price above all three averages of `lengths` (long) or below all three (short). ma_stack: the three lined up, shortest on top (long) or on the bottom (short), with the price beyond them too where `with_price` is on. combo: `leg_a` and `leg_b` both true (long), or not (short). slope_curvature: one average's own reading by `family`: the price over it, its slope up, or its curvature up (long), and the reverse (short). indicator_cross: the same three readings of an indicator (`indicator`, `indicator_period`) against its own average. A name is listed when its signal is on `signal_side`: with `cross: fresh` only where it got there lately (within 63 bars for an average cross, three averages and a combo, 21 for a price cross: the engine's own windows), with `cross: standing` wherever it stands on that side. A slope or an indicator has no fresh cross: it is listed wherever it stands.",
     defaults: { frequency: MA_CROSS_DEFAULTS.frequency, datePreset: MA_CROSS_DEFAULTS.datePreset, firingBars: 0 },
     settings: z.object({
-      signal: z.enum(["crossover", "price_cross"]).default("crossover"),
-      ma_type: z.enum(MA_TYPES).default(MA_CROSS_DEFAULTS.maType as "SMA"),
-      slow_type: z.enum(MA_TYPES).optional(),
-      fast: z.number().int().refine((v) => FAST_PERIODS.includes(v), { message: `one of ${FAST_PERIODS.join(", ")}` }).default(MA_CROSS_DEFAULTS.legB.fastPeriod),
-      slow: z.number().int().refine((v) => SLOW_PERIODS.includes(v), { message: `one of ${SLOW_PERIODS.join(", ")}` }).default(MA_CROSS_DEFAULTS.legB.slowPeriod),
-      length: z.number().int().refine((v) => PRICE_CROSS_PERIODS.includes(v), { message: "an even length from 2 to 200" }).default(MA_CROSS_DEFAULTS.legA.fastPeriod),
+      ...MA_CONFIG_SHAPE,
       signal_side: z.enum(["long", "short"]).default(MA_CROSS_SCREEN_DEFAULTS.side),
       cross: z.enum(["fresh", "standing"]).default("fresh"),
       min_hold_bars: z.number().int().min(0).max(250).default(MA_CROSS_DEFAULTS.minHold),
     }).strict(),
     doc: {
-      signal: "crossover (a fast average against a slow one) or price_cross (the price against one average)",
-      ma_type: `the average's type: the fast one's in a crossover (${MA_TYPES.join(", ")})`,
-      slow_type: "the slow average's type in a crossover; the fast one's unless given (two types make the nightly run sweep every type against every other, about 1,300 configurations a name)",
-      fast: `the fast average's length, one the sweep reads: ${FAST_PERIODS.join(", ")}; crossover only`,
-      slow: `the slow average's length: ${SLOW_PERIODS.join(", ")}, over fast; crossover only`,
-      length: "the average's length, an even number from 2 to 200; price_cross only",
-      signal_side: "long (the fast average or the price above) or short (below)",
-      cross: "fresh (the page's \"firing now\": crossed within the engine's window) or standing (on that side now, however long)",
+      ...MA_CONFIG_DOC,
+      family: "slope_curvature and indicator_cross: which reading: price_cross (the price, or the indicator, against the average), slope (the average's slope) or curvature (its curvature); all reads whichever of the three scored best on each name's own past",
+      signal_side: "long (above, lined up, both legs true, slope or curvature up) or short (the reverse)",
+      cross: `fresh (the page's "firing now": got there within the engine's window) or standing (on that side now, however long); slope_curvature and indicator_cross have no fresh cross and are read as standing`,
       min_hold_bars: "bars a signal must stand before the opposite one counts, in the run's backtest",
     },
     classified: true,
-    refuse: (s) => (s.signal === "crossover" && s.fast >= s.slow ? "fast has to be under slow" : undefined),
-    label: (s) => maCrossScreenName({ label: maCrossCfgLabel(s), side: s.signal_side }),
+    refuse: (s) => maStray(s, maScreenDefaults(), MA_CONFIG_READ_BY) ?? (s.signal === "crossover" && s.fast >= s.slow ? "fast has to be under slow" : undefined) ?? maLegsRefuse(s),
+    label: (s) => maCrossScreenName({ label: maConfigLabel(s), side: s.signal_side }),
     noFired: "it reads each name's current signal, fresh or standing: settings.cross",
     says: true,
     // pages/MACrossoverOptimizer.tsx "Alert me" getSpec (lib/maCrossDefaults maCrossScreenSpec): the optimizer's run
@@ -1196,20 +1186,27 @@ export const SCREENS: ScreenPage[] = [
         state: {
           mode: "basket", pairTickerA: "", pairTickerB: "", dateRange: createDateRangeFromPreset(c.period), inputSelection: defaultInputSelection,
           timeframeMode: maCrossTimeframe(c.frequency), frequency: c.frequency, returnBasis: D.returnBasis, peerLevel: D.peerLevel,
-          signalType: s.signal, signalFamily: D.signalFamily, framaFC: D.framaFC, framaSC: D.framaSC, t3Vf: D.t3Vf, almaOffset: D.almaOffset, almaSigma: D.almaSigma,
-          slopeLookback: D.slopeLookback, indicatorSource: D.indicatorSource, indicatorSourcePeriod: D.indicatorSourcePeriod, maType: D.maType, legA: D.legA, legB: D.legB,
+          signalType: s.signal, ...maSharedState(s), maType: D.maType,
           returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: D.targetReturn, minHold: s.min_hold_bars,
         },
-        maScope: maScopeOf(s), screen: { label: maCrossCfgLabel(s), side: s.signal_side, signalType: s.signal },
+        maScope: maConfigScope(s), screen: { label: maConfigLabel(s), side: s.signal_side, signalType: s.signal },
         firingFilter: s.cross === "standing" ? "state" : "fresh",
       });
     },
-    asked: (s) => ({
-      signal: s.signal, ma_type: s.ma_type,
-      ...(s.signal === "crossover" ? { slow_type: s.slow_type ?? s.ma_type, fast: s.fast, slow: s.slow } : { length: s.length }),
-      signal_side: s.signal_side, cross: s.cross, min_hold_bars: s.min_hold_bars,
-    }),
-    notOffered: "the page's other signal types (three averages, an average's slope, an indicator against its average, two-leg combos), hourly bars, pairs, a combined basket and a metric as the input series: the page itself runs those",
+    asked: (s) => {
+      const D = maScreenDefaults();
+      return { ...maConfigAsked(s, D), signal_side: s.signal_side, cross: maHasFresh(s.signal) ? s.cross : "standing", min_hold_bars: s.min_hold_bars, ...maParamsAsked(s, D) };
+    },
+    // The sweep reads a slope's or an indicator's current line off whichever of the family's sides scored best.
+    caution: (s) => [
+      // Only a slope or an indicator reads `family`: on any other signal it can't be moved off the page's.
+      s.family === "all"
+        ? "family all: each name's line is one of three readings (the price against the average, its slope, its curvature), whichever scored best on that name's own past, so two names' lines can be different readings; name one family to read the same thing on every name"
+        : null,
+      // lib/maCrossDefaults maSignalDetailText words every signal's figures as prices, as the page's table does.
+      s.signal === "indicator_cross" && s.indicator !== "price" ? "a row's detail gives the indicator and its average with a $, as the page's table writes them: they are the indicator's values, not prices" : null,
+    ].filter(Boolean).join("; ") || undefined,
+    notOffered: "hourly bars, pairs, a combined basket and a metric as the input series: the page itself runs those",
   },
   {
     key: "gapfill", kind: "gap-fill",

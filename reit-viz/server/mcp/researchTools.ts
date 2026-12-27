@@ -11,7 +11,8 @@
 import { z } from "zod";
 import coverage from "@shared/mcpCoverage.json";
 import { PD_LEVELS } from "@/lib/pdDefaults";
-import { MA_CROSS_DEFAULTS, MA_CROSS_LIMITS, MA_CROSS_PRESETS, MA_INDICATOR_SOURCES, MA_SIGNAL_FAMILIES, MA_SIGNAL_TYPES, MA_TYPES, maCrossTimeframe } from "@/lib/maCrossDefaults";
+import { MA_SHARED_DOC, MA_SHARED_READ_BY, MA_SHARED_SHAPE, maLegOf, maLegText, maIndicatorSlopeFault, maLegsRefuse, maParamsAsked, maSharedAsked, maSharedState, maStray } from "./maCrossSettings";
+import { MA_CROSS_DEFAULTS, MA_CROSS_PRESETS, MA_SIGNAL_TYPES, MA_TRIPLE_PERIODS, MA_TYPES, maCrossTimeframe } from "@/lib/maCrossDefaults";
 import { RSI_REGIME_DEFAULTS, RSI_SIGNAL_MODES, rsiRegimeResample } from "@/lib/rsiRegimeDefaults";
 import { OSCILLATORS_DEFAULTS, OSC_FAMILIES, STOCH_SIGNAL_MODES } from "@/lib/oscillatorsDefaults";
 import { ROC_DEFAULTS, ROC_SIGNAL_TYPES, rocTimeframe } from "@/lib/rocDefaults";
@@ -62,6 +63,8 @@ interface OptimizePage {
   frequencies?: readonly string[];
   /** What to keep in mind reading the answer, where it isn't the usual. */
   caution?: string;
+  /** A fault of the page's own that this configuration's answer inherits: said with it, or nothing. */
+  pageFault?(s: Row): string | undefined;
   /** The page's own settings: a strict object, each default the page's. */
   settings: z.ZodObject<z.ZodRawShape>;
   /** A line a setting, for research_pages. */
@@ -95,40 +98,9 @@ const MIN_HOLD = (dflt: number) => z.number().int().min(0).max(250).default(dflt
 /** A name's first components, by their names: { PC1: …, PC2: … }. */
 const byPc = (v: unknown) => Object.fromEntries(((v as unknown[]) ?? []).map((x, i) => [`PC${i + 1}`, four(x)]));
 
-// ── MA Cross's wider settings ──
-type MaLeg = { kind: "price_cross" | "ma_cross"; maType: string; slowMaType?: string; fastPeriod: number; slowPeriod: number; polarity: "above" | "below" };
-/** How many sets of three lengths the three-average signals sweep (lib/maSweep TRIPLE_PERIODS; a test holds the two together). */
-const TRIPLE_COUNT = 8;
-/** An average written as the page writes it, type then length ("SMA50", "T350"): its type and length. */
-function maOf(text: string): { type: string; period: number } | null {
-  // No type's name starts another's, so the first that fits is the one.
-  const type = MA_TYPES.find((t) => text.startsWith(t) && /^\d+$/.test(text.slice(t.length)));
-  const period = type ? Number(text.slice(type.length)) : NaN;
-  return type && period >= MA_CROSS_LIMITS.legPeriod[0] && period <= MA_CROSS_LIMITS.legPeriod[1] ? { type, period } : null;
-}
-/** A combo leg from the page's own words for one (lib/maSweep legLabel): "Px > SMA50", "SMA50 > SMA200". */
-export function maLegOf(text: string): MaLeg | null {
-  const m = /^\s*(\S+)\s*([<>])\s*(\S+)\s*$/.exec(text);
-  if (!m) return null;
-  const polarity = m[2] === ">" ? "above" : "below", right = maOf(m[3]);
-  if (!right) return null;
-  // The price against one average: the leg's slow length isn't read, and stays the page's.
-  if (/^px$/i.test(m[1])) return { kind: "price_cross", maType: right.type, fastPeriod: right.period, slowPeriod: MA_CROSS_DEFAULTS.legA.slowPeriod, polarity };
-  const left = maOf(m[1]);
-  return left ? { kind: "ma_cross", maType: left.type, ...(right.type !== left.type ? { slowMaType: right.type } : {}), fastPeriod: left.period, slowPeriod: right.period, polarity } : null;
-}
-/** A leg in the page's words. */
-export const maLegText = (leg: MaLeg): string => {
-  const op = leg.polarity === "above" ? ">" : "<";
-  return leg.kind === "price_cross" ? `Px ${op} ${leg.maType}${leg.fastPeriod}` : `${leg.maType}${leg.fastPeriod} ${op} ${leg.slowMaType ?? leg.maType}${leg.slowPeriod}`;
-};
-/** The settings only some signals read, and which. */
-const MA_SETTING_READ_BY: Record<string, string[]> = {
-  family: ["slope_curvature", "indicator_cross"], slope_lookback: ["slope_curvature", "indicator_cross"],
-  indicator: ["indicator_cross"], indicator_period: ["indicator_cross"], leg_a: ["combo"], leg_b: ["combo"],
-};
 /** MA Cross's settings as they stand when nothing is asked. */
 const maCrossAskDefaults = (): Row => OPTIMIZE[0].settings.parse({}) as Row;
+export { maLegOf, maLegText };
 
 /** The pages a tool runs Optimize on. Exported for the tests, which hold it to the coverage list. */
 export const OPTIMIZE: OptimizePage[] = [
@@ -136,7 +108,7 @@ export const OPTIMIZE: OptimizePage[] = [
     key: "macross", kind: "research-ma-cross",
     sweeps: [
       "`signal` is one of the page's seven. crossover: a fast average (10, 20, 50) crossing a slow one (50, 100, 200). price_cross: the price crossing one average (2 to 200 bars).",
-      `triple_price: the price moving above or below three averages at once (${TRIPLE_COUNT} sets of lengths, 5/20/50 to 50/100/200). ma_stack: the three lining up fast over mid over slow or the reverse, with and without the price beyond them.`,
+      `triple_price: the price moving above or below three averages at once (${MA_TRIPLE_PERIODS.length} sets of lengths, 5/20/50 to 50/100/200). ma_stack: the three lining up fast over mid over slow or the reverse, with and without the price beyond them.`,
       "slope_curvature: one average (2 to 200 bars) and what `family` reads of it: the price crossing it, its slope turning (over `slope_lookback` bars), its curvature turning, or all three. indicator_cross: the same, on an indicator (`indicator`: ROC, RSI or momentum of `indicator_period` bars, or the price) against its own average.",
       "combo: no sweep, one configuration of two conditions (`leg_a` and `leg_b`), on when both hold: its bull side is the bar both turn true, its bear side the bar one drops.",
       "`ma_types` is the page's `all` (every type: about a thousand configurations a name on a crossover) or one type, e.g. EMA. A side that `reads: sell` has a fall as its target. `now` is each configuration's signal today.",
@@ -148,17 +120,7 @@ export const OPTIMIZE: OptimizePage[] = [
       min_hold_bars: MIN_HOLD(MA_CROSS_DEFAULTS.minHold),
       basis: z.enum(["absolute", "relative"]).default(MA_CROSS_DEFAULTS.returnBasis),
       peers_by: z.enum(PD_LEVELS).default(MA_CROSS_DEFAULTS.peerLevel as "subsector"),
-      family: z.enum(MA_SIGNAL_FAMILIES).default(MA_CROSS_DEFAULTS.signalFamily as "slope"),
-      slope_lookback: z.number().int().min(MA_CROSS_LIMITS.slopeLookback[0]).max(MA_CROSS_LIMITS.slopeLookback[1]).default(MA_CROSS_DEFAULTS.slopeLookback),
-      indicator: z.enum(MA_INDICATOR_SOURCES).default(MA_CROSS_DEFAULTS.indicatorSource as "roc"),
-      indicator_period: z.number().int().min(MA_CROSS_LIMITS.indicatorPeriod[0]).max(MA_CROSS_LIMITS.indicatorPeriod[1]).default(MA_CROSS_DEFAULTS.indicatorSourcePeriod),
-      leg_a: z.string().min(5).max(40).default(maLegText(MA_CROSS_DEFAULTS.legA)),
-      leg_b: z.string().min(5).max(40).default(maLegText(MA_CROSS_DEFAULTS.legB)),
-      frama_fc: z.number().int().min(MA_CROSS_LIMITS.framaFC[0]).max(MA_CROSS_LIMITS.framaFC[1]).default(MA_CROSS_DEFAULTS.framaFC),
-      frama_sc: z.number().int().min(MA_CROSS_LIMITS.framaSC[0]).max(MA_CROSS_LIMITS.framaSC[1]).default(MA_CROSS_DEFAULTS.framaSC),
-      t3_vf: z.number().min(MA_CROSS_LIMITS.t3Vf[0]).max(MA_CROSS_LIMITS.t3Vf[1]).default(MA_CROSS_DEFAULTS.t3Vf),
-      alma_offset: z.number().min(MA_CROSS_LIMITS.almaOffset[0]).max(MA_CROSS_LIMITS.almaOffset[1]).default(MA_CROSS_DEFAULTS.almaOffset),
-      alma_sigma: z.number().min(MA_CROSS_LIMITS.almaSigma[0]).max(MA_CROSS_LIMITS.almaSigma[1]).default(MA_CROSS_DEFAULTS.almaSigma),
+      ...MA_SHARED_SHAPE,
     }).strict(),
     doc: {
       signal: "crossover (a fast average crossing a slow one), price_cross (the price crossing one average), triple_price (the price against three averages), ma_stack (three averages lined up), combo (two conditions together), slope_curvature (one average's own turns) or indicator_cross (an indicator against its average)",
@@ -166,49 +128,35 @@ export const OPTIMIZE: OptimizePage[] = [
       min_hold_bars: "bars a signal must stand before the opposite one counts",
       basis: "absolute, or relative: the median of the name's workbook peers (`peers_by`) taken off each return to a horizon's end; the target and the path stay the name's own",
       peers_by: "the classification level that makes a name's peers on the relative basis",
-      family: "slope_curvature and indicator_cross: price_cross (the price, or the indicator, crossing the average), slope (the average's slope turning), curvature (its curvature turning) or all (the three, six sides: with every type about eight seconds a name, so name one type or few names)",
-      slope_lookback: "slope_curvature and indicator_cross: the bars a slope is measured over",
-      indicator: "indicator_cross: what the average runs on: roc, rsi, momentum, or price",
-      indicator_period: "indicator_cross: the indicator's own period (not read for price)",
-      leg_a: `combo: the first condition, as the page writes it: the price against an average ("Px > SMA50", "Px < EMA20") or a fast average against a slow one ("SMA50 > SMA200", "EMA20 < SMA100"); lengths ${MA_CROSS_LIMITS.legPeriod[0]} to ${MA_CROSS_LIMITS.legPeriod[1]}`,
-      leg_b: "combo: the second condition, written the same way",
-      frama_fc: "FRAMA's fast constant", frama_sc: "FRAMA's slow constant", t3_vf: "T3's volume factor", alma_offset: "ALMA's offset", alma_sigma: "ALMA's sigma",
+      ...MA_SHARED_DOC,
     },
     classified: true,
     // What a signal doesn't read isn't taken and quietly dropped: a setting moved off the page's default has to be one the signal reads.
     refuse: (s) => {
       const D = maCrossAskDefaults();
-      const reads = MA_SETTING_READ_BY;
-      const stray = Object.keys(reads).filter((key) => s[key] !== D[key] && !reads[key].includes(s.signal));
-      if (stray.length) return `${stray.join(", ")}: not read by ${s.signal} (${stray.map((key) => `${key} is ${reads[key].join(" and ")}'s`).join("; ")})`;
+      const stray = maStray(s, D, MA_SHARED_READ_BY);
+      if (stray) return stray;
       if (s.peers_by !== D.peers_by && s.basis !== "relative") return "peers_by is read on the relative basis: give basis relative with it";
-      if (s.signal === "combo") {
-        if (s.ma_types !== D.ma_types) return "ma_types isn't read by combo: each leg names its own average";
-        const bad = ["leg_a", "leg_b"].filter((key) => !maLegOf(String(s[key])));
-        if (bad.length) return `${bad.join(", ")}: write a leg as the page does, "Px > SMA50" or "SMA50 > SMA200" (a type of ${MA_TYPES.join(", ")}; lengths ${MA_CROSS_LIMITS.legPeriod[0]} to ${MA_CROSS_LIMITS.legPeriod[1]})`;
-      }
-      return undefined;
+      if (s.signal === "combo" && s.ma_types !== D.ma_types) return "ma_types isn't read by combo: each leg names its own average";
+      return maLegsRefuse(s);
     },
+    pageFault: maIndicatorSlopeFault,
     // pages/MACrossoverOptimizer.tsx runOptimizer: the page's state, here its defaults (lib/maCrossDefaults) with what was asked.
     spec: (c, s) => {
       const D = MA_CROSS_DEFAULTS;
       return { settings: {
         mode: "basket", pairTickerA: "", pairTickerB: "", timeframeMode: maCrossTimeframe(c.frequency), frequency: c.frequency,
         returnBasis: s.basis, peerLevel: s.peers_by, scopeTypes: s.ma_types === "all" ? [...MA_TYPES] : [s.ma_types],
-        signalType: s.signal, signalFamily: s.family, framaFC: s.frama_fc, framaSC: s.frama_sc, t3Vf: s.t3_vf, almaOffset: s.alma_offset, almaSigma: s.alma_sigma,
-        slopeLookback: s.slope_lookback, indicatorSource: s.indicator, indicatorSourcePeriod: s.indicator_period, maType: D.maType,
-        legA: maLegOf(String(s.leg_a)) ?? D.legA, legB: maLegOf(String(s.leg_b)) ?? D.legB,
+        signalType: s.signal, ...maSharedState(s), maType: D.maType,
         returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: c.target_return_pct! / 100, minHold: s.min_hold_bars,
       } };
     },
     // What the signal asked for reads, and an average's own parameter only where it was moved.
     asked: (s) => {
-      const D = maCrossAskDefaults(), reads = MA_SETTING_READ_BY;
+      const D = maCrossAskDefaults();
       return {
-        signal: s.signal, ...(s.signal === "combo" ? { leg_a: maLegText(maLegOf(String(s.leg_a))!), leg_b: maLegText(maLegOf(String(s.leg_b))!) } : { ma_types: s.ma_types }),
-        ...Object.fromEntries(["family", "slope_lookback", "indicator", "indicator_period"].filter((key) => reads[key].includes(s.signal) && !(key === "indicator_period" && s.indicator === "price")).map((key) => [key, s[key]])),
-        min_hold_bars: s.min_hold_bars, basis: s.basis, ...(s.basis === "relative" ? { peers_by: s.peers_by } : {}),
-        ...Object.fromEntries(["frama_fc", "frama_sc", "t3_vf", "alma_offset", "alma_sigma"].filter((key) => s[key] !== D[key]).map((key) => [key, s[key]])),
+        signal: s.signal, ...(s.signal === "combo" ? {} : { ma_types: s.ma_types }), ...maSharedAsked(s, D),
+        min_hold_bars: s.min_hold_bars, basis: s.basis, ...(s.basis === "relative" ? { peers_by: s.peers_by } : {}), ...maParamsAsked(s, D),
       };
     },
     row: (r, side) => ({
@@ -1020,6 +968,7 @@ export function researchTools(k: Kit): void {
       ...(done.some((r) => r.peers === false) ? { no_peer_group: done.filter((r) => r.peers === false).map((r) => r.ticker) } : {}),
       ...(p.summary && (t.data as { summary?: Row })?.summary ? p.summary((t.data as { summary: Row }).summary, s) : {}),
       ...(rows.length && !done.length && p.allSkipped ? { note_on_names: p.allSkipped(s) } : {}),
+      ...(p.pageFault?.(s) ? { page_fault: p.pageFault(s) } : {}),
       caution: p.caution ?? RESEARCH_CAUTION,
     };
   }));

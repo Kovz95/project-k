@@ -8,6 +8,7 @@
 // wait after a signal, each the page's own unless given.
 import { z } from "zod";
 import { MA_CROSS_DEFAULTS, MA_CROSS_EVAL_DEFAULTS, MA_CROSS_PRESETS } from "@/lib/maCrossDefaults";
+import { maConfigEval, maIndicatorSlopeFault, maSharedState } from "./maCrossSettings";
 import { DUAL_MA_FREQUENCY } from "@/lib/dualMaDefaults";
 import { MA_SLOPE_DEFAULTS } from "@/lib/maSlopeDefaults";
 import { BAR_UNIT, GAP_DEFAULT_SETTINGS, GAP_DEFAULT_VIEW, GAP_HORIZONS, GAP_RANGE_KEYS, parseGapEdges } from "@/lib/gapAnalysisDefaults";
@@ -47,6 +48,8 @@ export interface EvaluatePage {
   settings(c: EvaluateAsk, s: Row): Row;
   /** Settings of the page's Screen its Evaluate doesn't read, each with why: refused when given, and not listed. */
   screenOnly?: Record<string, string>;
+  /** A fault of the page's own that this configuration's record inherits: said with it, or nothing. */
+  pageFault?(s: Row): string | undefined;
   /** The page's Evaluate is a backtest, trade by trade: it has no side, target or wait of its own, and the answer is
    *  its statistics and its trades. Why, for the refusal. */
   trades?: string;
@@ -185,21 +188,19 @@ export const EVALUATE: EvaluatePage[] = [
   },
   {
     key: "macross", kind: "research-ma-cross-evaluate",
-    what: "MA Cross's Evaluate: every time a fast average crossed a slow one (or the price crossed an average) on a name, up for long and down for short (`signal_side`, or `side`: the same thing), and what the price did after each.",
+    what: "MA Cross's Evaluate, on any of the page's seven signals: every time the configuration turned to `signal_side` (or `side`: the same thing) on a name, and what the price did after each. A fast average crossing a slow one, the price crossing an average, the price moving beyond three averages or the three lining up, a combo's two legs becoming both true (long) or no longer both (short), and the turns of an average's or an indicator's `family` (with all, the three readings' turns together).",
     defaults: { frequency: MA_CROSS_DEFAULTS.frequency, datePreset: MA_CROSS_DEFAULTS.datePreset, side: MA_CROSS_EVAL_DEFAULTS.side, targetPct: MA_CROSS_DEFAULTS.targetReturn * 100, minHold: MA_CROSS_DEFAULTS.minHold },
     // pages/MACrossoverOptimizer.tsx runEvaluate (lib/maCrossEvaluate maCrossEvaluateRun): the Evaluate tab's state.
-    // The inputs its other signal types read (three averages, a slope, an indicator, two legs) are the page's own.
     settings: (c, s) => {
-      const D = MA_CROSS_DEFAULTS, E = MA_CROSS_EVAL_DEFAULTS;
+      const D = MA_CROSS_DEFAULTS;
       return {
-        frequency: c.frequency, returnBasis: D.returnBasis, peerLevel: D.peerLevel, signalType: s.signal, maType: s.ma_type, evalSlowMaType: s.slow_type ?? s.ma_type,
-        evalFastPeriod: s.signal === "crossover" ? s.fast : s.length, evalSlowPeriod: s.slow, evalMidPeriod: E.midPeriod, evalWithPrice: E.withPrice, legA: D.legA, legB: D.legB,
-        signalFamily: D.signalFamily, slopeLookback: D.slopeLookback, indicatorSource: D.indicatorSource, indicatorSourcePeriod: D.indicatorSourcePeriod,
-        framaFC: D.framaFC, framaSC: D.framaSC, t3Vf: D.t3Vf, almaOffset: D.almaOffset, almaSigma: D.almaSigma, evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold,
+        frequency: c.frequency, returnBasis: D.returnBasis, peerLevel: D.peerLevel, signalType: s.signal, ...maConfigEval(s), ...maSharedState(s),
+        evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold,
       };
     },
     screenOnly: { cross: "an Evaluate reads every crossing; fresh or standing is the Screen's question" },
-    notOffered: `the page's other signal types (three averages, an average's slope, an indicator against its average, two-leg combos), returns relative to peers, hourly bars, ${NOT_OFFERED}`,
+    pageFault: maIndicatorSlopeFault,
+    notOffered: `returns relative to peers, hourly bars, ${NOT_OFFERED}`,
   },
   {
     key: "dualma", kind: "research-dual-ma-evaluate",
@@ -724,6 +725,7 @@ export function researchEvaluateTool(k: Kit): void {
       ...(rows.some((r) => r.none && !r.why) ? { too_little_history: rows.filter((r) => r.none && !r.why).map((r) => r.ticker) } : {}),
       // The page's own note where it wrote one in place of a record.
       ...(rows.some((r) => r.why) ? { not_evaluated: rows.filter((r) => r.why).map((r) => ({ ticker: r.ticker, why: r.why })) } : {}),
+      ...(p.pageFault?.(s) ? { page_fault: p.pageFault(s) } : {}),
       caution: "One configuration's past on each name: a handful of signals proves little, and a configuration picked for its record flatters itself.",
     };
   }));
