@@ -3809,7 +3809,7 @@ test("the MA Cross and Dual MA pages evaluate through the modules the connector'
   const e = Object.fromEntries(EVALUATE.map((x) => [x.key, x]));
   assert.deepEqual([e.macross.kind, e.macross.defaults, Object.keys(e.macross.screenOnly ?? {}), e.macross.trades], ["research-ma-cross-evaluate", { frequency: "daily", datePreset: "10y", side: "long", targetPct: 5, minHold: 0 }, ["cross"], undefined]);
   assert.deepEqual([e.dualma.kind, e.dualma.defaults.frequency, typeof e.dualma.trades, e.dualma.screenOnly], ["research-dual-ma-evaluate", "daily", "string", undefined]);
-  assert.equal(EVALUATE.length, 11);
+  assert.deepEqual(EVALUATE.slice(9, 11).map((x) => x.key), ["macross", "dualma"]);
 });
 
 test("research_evaluate, MA Cross and Dual MA: the crossings counted again from the closes, and each trade held to its bars", async () => {
@@ -3929,4 +3929,160 @@ test("research_evaluate, MA Cross and Dual MA: the crossings counted again from 
   // The entries are the bias turning with the price crossing the trigger average: a longer bias trades less.
   const quick = (await evalRun("dualma", {}, { bias_length: 20, trigger_length: 5 }, ["AAA"])).row("AAA"), slow = (await evalRun("dualma", {}, { bias_length: 200, trigger_length: 50 }, ["AAA"])).row("AAA");
   assert.ok(quick.trades.length > slow.trades.length && slow.trades.length >= 3, `${quick.trades.length} trades on 20/5, ${slow.trades.length} on 200/50`);
+});
+
+// ── MA Slope's Evaluate: the Deep Dive's panel for one configuration ──
+import { SLOPE_SIDES, slopeConditioners, slopeEventLog, slopeHorizonRows, slopeStudyOf } from "@/lib/maSlopeEvaluate";
+
+test("the MA Slope page's panel reads its pieces from the module the connector's run calls", () => {
+  const read = (p: string) => fs.readFileSync(p, "utf8");
+  const page = read("client/src/pages/MaSlope.tsx"), mod = read("client/src/lib/maSlopeEvaluate.ts");
+  for (const line of ["return slopeStudyOf(deepSelected, ddSide);", "(selectedStudy ? slopeEventLog(selectedStudy) : [])",
+    "() => slopeConditioners(deepDataRef.current, deepSelected, ddSide, primaryH, settings.holdoutPct),", "{slopeHorizonRows(study).map(({ stats: s, base, edge, t }) => {", "<td className=\"text-right pr-3\">{fmtT(t)}</td>"]) assert.ok(page.includes(line), line);
+  // The page keeps no second copy of what the module does.
+  assert.ok(!/analyzeConditioners|study\.baseline\.find|tStatOf|\.events\]\.reverse\(\)|case "curvUp": return/.test(page));
+  for (const line of ["const edge = s.count > 0 && base && Number.isFinite(base.mean) ? s.mean - base.mean : NaN;", "return { stats: s, base, edge, t: tStatOf(s) };", "[...study.events].reverse()",
+    "if (side !== \"up\" && side !== \"down\") return null;", "return analyzeConditioners(data, e.params, side, primaryH, holdoutPct / 100);", "case \"curvDown\": return e.curvDownStudy;"]) assert.ok(mod.includes(line), line);
+  assert.deepEqual(SLOPE_SIDES, ["up", "down", "curvUp", "curvDown"]);
+  const e = EVALUATE.find((x) => x.key === "maslope")!;
+  assert.deepEqual([e.kind, e.defaults.frequency, typeof e.study, e.trades, Object.keys(e.screenOnly ?? {})], ["research-ma-slope-evaluate", MSD.freq, "string", undefined, ["fresh_bars"]]);
+  assert.equal(EVALUATE.length, 12);
+  // The run is the deep dive on a grid of the one configuration, on the price.
+  const sc = SCREENS.find((x) => x.key === "maslope")!;
+  assert.deepEqual(e.settings({ frequency: "daily", period: "", side: "long", targetPct: 0, minHold: 0 }, sc.settings.parse({})),
+    { freq: "daily", metric: "close", primaryH: defaultPrimaryHorizon("daily"), settings: { ddTypes: [MA_SLOPE_SCAN_DEFAULTS.fixedType], ddPeriods: [MA_SLOPE_SCAN_DEFAULTS.fixedPeriod], det: { ...SDET }, minEvents: MSD.minEvents, holdoutPct: MSD.holdoutPct } });
+  assert.deepEqual(e.settings({ frequency: "monthly", period: "", side: "long", targetPct: 0, minHold: 0 }, sc.settings.parse({ ma_type: "HMA", length: 9, horizon: "1y", holdout_pct: 0, min_events: 4, threshold_k: 0, curvature: false })),
+    { freq: "monthly", metric: "close", primaryH: 12, settings: { ddTypes: ["HMA"], ddPeriods: [9], det: { ...SDET, thresholdK: 0, detectCurvature: false }, minEvents: 4, holdoutPct: 0 } });
+});
+
+test("research_evaluate, MA Slope: each side's table counted again from its turns and the closes, and a conditioner split by hand", async () => {
+  const e = EVALUATE.find((x) => x.key === "maslope")!, sc = SCREENS.find((x) => x.key === "maslope")!;
+  const run = async (frequency: string, settings: Record<string, unknown>, names: string[]) => {
+    const spec = { list: names.map((ticker) => ({ ticker, name: ticker })), ...e.settings({ frequency, period: "", side: "long", targetPct: 0, minHold: 0 }, sc.settings.parse(settings)) };
+    const data = await RESEARCH[e.kind](spec) as { rows: any[]; asked: number };
+    return { spec, data, row: (t: string) => data.rows.find((r) => r.ticker === t) };
+  };
+  const mean = (xs: number[]) => xs.reduce((p, q) => p + q, 0) / xs.length;
+  const sd = (xs: number[]) => { const m = mean(xs); return Math.sqrt(xs.reduce((p, q) => p + (q - m) * (q - m), 0) / (xs.length - 1)); };
+  const med = (xs: number[]) => { const s = [...xs].sort((p, q) => p - q), k = (s.length - 1) / 2; return (s[Math.floor(k)] + s[Math.ceil(k)]) / 2; };
+  const close = (x: number | null, y: number, what: string) => assert.ok(x != null && Math.abs(x - y) <= 6e-6 * Math.abs(y) + 1e-12, `${what}: ${x} against ${y}`);
+
+  const out = await run("daily", { ma_type: "EMA", length: 10 }, ["AAA", "BBB", "GONE"]);
+  assert.deepEqual([out.data.asked, out.data.rows.map((r) => [r.ticker, !!r.none, r.why ?? null])], [3, [["AAA", false, null], ["BBB", false, null], ["GONE", true, "no price data"]]]);
+  let turnsCounted = 0, splits = 0;
+  for (const t of ["AAA", "BBB"]) {
+    const a = out.row(t), got = await loadSlopeSeriesFor(t, "daily", undefined, "close");
+    assert.ok(got.ok);
+    const data = (got as any).data, closes: number[] = data.closes, dates: string[] = data.dailyDates, n = closes.length;
+    // The summary is the configuration as the deep dive evaluates it: the same call the sweep makes.
+    const one = evalConfig(data, { ...SDET, maType: "EMA", period: 10 }, 21, MSD.minEvents, MSD.holdoutPct / 100);
+    assert.deepEqual([a.label, a.maType, a.period, a.horizon, a.bars, a.from, a.to], ["EMA 10", "EMA", 10, "1M", n, dates[0], dates.at(-1)]);
+    assert.deepEqual([a.side, a.edge, a.tStat, a.score, a.rankN, a.rankWindow, a.nUp, a.nDown, a.holdout.trainN, a.holdout.hoN, a.last.date],
+      [one.side, +one.edge.toPrecision(6), +one.tStat.toPrecision(6), Number.isFinite(one.score) ? +one.score.toPrecision(6) : null, one.rankN, "train", one.nUp, one.nDown, one.holdout!.trainN, one.holdout!.hoN, one.lastEvent!.dailyDate]);
+    // Four sides, curvature being on by default; each the panel's own pieces.
+    assert.deepEqual(a.studies.map((s: any) => s.side), ["up", "down", "curvUp", "curvDown"]);
+    assert.deepEqual([a.studies[0].events, a.studies[1].events], [a.nUp, a.nDown]);
+    for (const st of a.studies) {
+      const study = slopeStudyOf(one, st.side)!;
+      // The side's own study on the configuration, read off it by name: no side shows another's turns.
+      const own = { up: one.upStudy, down: one.downStudy, curvUp: one.curvUpStudy!, curvDown: one.curvDownStudy! }[st.side as "up"];
+      assert.deepEqual(st.log.map((x: any) => x.date), own.events.map((x) => x.date).reverse(), `${t} ${st.side}: its own turns, newest first`);
+      assert.deepEqual(st.log.map((x: any) => x.date), slopeEventLog(study).map((x) => x.date));
+      assert.deepEqual(st.horizons.map((h: any) => [h.horizon, h.count]), slopeHorizonRows(study).map((r, k) => [SLOPE_H.daily[k].label, r.stats.count]));
+      // Newest first, every turn once, each on a bar of the name.
+      assert.ok(st.log.length === Math.min(st.events, 500) && st.events < 500 && st.log.every((x: any, k: number) => k === 0 || x.date < st.log[k - 1].date) && st.log.every((x: any) => dates.includes(x.date)));
+      // Counted again: a turn's return to a horizon is the close that many bars on against the close at the turn, in
+      // percent; a turn too near the end has none. The table is over the turns that have one.
+      const at = st.log.map((x: any) => dates.indexOf(x.date));
+      for (const { label, bars } of SLOPE_H.daily) {
+        const fwd = at.map((i: number) => (i + bars < n ? (closes[i + bars] / closes[i] - 1) * 100 : null));
+        st.log.forEach((x: any, k: number) => (fwd[k] == null ? assert.equal(x.fwd[label], null, `${t} ${st.side} ${x.date} ${label}`) : close(x.fwd[label], fwd[k]!, `${t} ${st.side} ${x.date} ${label}`)));
+        const have = fwd.filter((v: number | null): v is number => v != null), h = st.horizons.find((z: any) => z.horizon === label);
+        assert.equal(h.count, have.length);
+        if (!have.length) continue;
+        // Every bar's return over the same horizon, on the bars that have every horizon ahead of them.
+        const every: number[] = [];
+        for (let i = 0; i + 126 < n; i++) every.push((closes[i + bars] / closes[i] - 1) * 100);
+        close(h.mean, mean(have), `${t} ${st.side} ${label} mean`); close(h.median, med(have), `${t} ${st.side} ${label} median`);
+        close(h.pUp, have.filter((v) => v > 0).length / have.length, `${t} ${st.side} ${label} share up`);
+        close(h.base, mean(every), `${t} ${st.side} ${label} every bar`); close(h.edge, mean(have) - mean(every), `${t} ${st.side} ${label} edge`);
+        if (have.length >= 2) close(h.t, mean(have) / (sd(have) / Math.sqrt(have.length)), `${t} ${st.side} ${label} t`);
+        assert.ok(h.p25 <= h.median && h.median <= h.p75);
+        turnsCounted += have.length;
+      }
+      assert.ok(st.log.every((x: any) => typeof x.slope === "number" && (st.side === "up" ? x.slope > 0 : st.side === "down" ? x.slope < 0 : true)), `${st.side}: the slope at a turn has the turn's sign`);
+    }
+    // The conditioners: the slope's two sides, each the module's own answer, strongest first.
+    assert.deepEqual(a.conditioners.map((c: any) => c.side), ["up", "down"]);
+    const sma200 = closes.map((_, i) => (i >= 199 ? mean(closes.slice(i - 199, i + 1)) : null));
+    const splitAt = Math.floor(n * (1 - MSD.holdoutPct / 100));
+    for (const cd of a.conditioners) {
+      const direct = slopeConditioners(data, one, cd.side, 21, MSD.holdoutPct)!;
+      assert.deepEqual([cd.nTrain, cd.nHoldout, cd.rows.map((r: any) => r.id)], [direct.nTrain, direct.nHoldout, direct.rows.map((r) => r.id)]);
+      assert.equal(cd.rows.length, 9);
+      const st = a.studies.find((s: any) => s.side === cd.side);
+      // Counted again from the side's turns: a turn is in the earlier part when it and its horizon end before the
+      // holdout begins, in the holdout when it falls there, and a return is read the trade's way.
+      const evs = st.log.map((x: any) => dates.indexOf(x.date)).filter((i: number) => i + 21 < n).map((i: number) => ({ i, fav: ((closes[i + 21] / closes[i] - 1) * 100) * (cd.side === "up" ? 1 : -1) }));
+      const train = evs.filter((x: any) => x.i < splitAt && x.i + 21 < splitAt), hold = evs.filter((x: any) => x.i >= splitAt);
+      assert.deepEqual([cd.nTrain, cd.nHoldout], [train.length, hold.length], `${t} ${cd.side}: the turns before the holdout and in it`);
+      // One conditioner by hand: the price above its 200-bar average at the turn.
+      const row = cd.rows.find((r: any) => r.id === "px-above-long");
+      // A turn before the average has a reading is in neither split.
+      const read = train.filter((x: any) => sma200[x.i] != null), on = read.filter((x: any) => closes[x.i] > sma200[x.i]!), off = read.filter((x: any) => !(closes[x.i] > sma200[x.i]!));
+      assert.deepEqual([row.on.n, row.off.n], [on.length, off.length], `${t} ${cd.side}: turns above and below the long average`);
+      for (const [got, want] of [[row.on, on], [row.off, off]] as [any, any[]][]) if (want.length) {
+        close(got.mean, mean(want.map((x) => x.fav)), `${t} ${cd.side} split mean`); close(got.hit, want.filter((x) => x.fav > 0).length / want.length, `${t} ${cd.side} split right`);
+      }
+      if (on.length >= 5 && off.length >= 5) {
+        close(row.upliftMean, mean(on.map((x: any) => x.fav)) - mean(off.map((x: any) => x.fav)), `${t} ${cd.side} uplift`);
+        close(row.upliftHit, (on.filter((x: any) => x.fav > 0).length / on.length - off.filter((x: any) => x.fav > 0).length / off.length) * 100, `${t} ${cd.side} uplift in right share`);
+        splits++;
+      } else assert.equal(row.upliftMean, null, "a split too thin has no uplift");
+      for (const r of cd.rows) {
+        assert.ok(r.on.n + r.off.n <= cd.nTrain && [true, false, null].includes(r.confirmed));
+        if (r.upliftMean != null && r.oosUplift != null) assert.equal(r.confirmed, Math.sign(r.oosUplift) === Math.sign(r.upliftMean) && r.upliftMean !== 0);
+        else assert.equal(r.confirmed, null);
+      }
+      const strength = cd.rows.map((r: any) => (r.upliftMean == null ? -1 : Math.abs(r.upliftMean)));
+      assert.ok(strength.every((v: number, k: number) => k === 0 || v <= strength[k - 1] + 1e-9), "strongest first, the unmeasured last");
+    }
+  }
+  assert.ok(turnsCounted > 1500 && splits >= 2, `${turnsCounted} returns counted again, ${splits} conditioner splits`);
+
+  // What was asked changes the run.
+  const base = out.row("AAA");
+  const slow = (await run("daily", { ma_type: "SMA", length: 50 }, ["AAA"])).row("AAA");
+  assert.ok(slow.label === "SMA 50" && slow.nUp + slow.nDown < base.nUp + base.nDown, "a longer average turns less often");
+  // Too few turns on the side read: said, with no score, and its tables still given.
+  const few = (await run("daily", { ma_type: "SMA", length: 50, min_events: 100 }, ["AAA"])).row("AAA");
+  assert.deepEqual([few.insufficient, few.score, few.studies.length, few.studies[0].events], [true, null, 4, slow.nUp]);
+  const noCurv = (await run("daily", { ma_type: "EMA", length: 10, curvature: false }, ["AAA"])).row("AAA");
+  assert.deepEqual([noCurv.studies.map((s: any) => s.side), noCurv.nUp, noCurv.nDown], [["up", "down"], base.nUp, base.nDown], "curvature off: the slope's two sides, the same turns");
+  const whole = (await run("daily", { ma_type: "EMA", length: 10, holdout_pct: 0 }, ["AAA"])).row("AAA");
+  assert.deepEqual([whole.rankWindow, whole.holdout, whole.conditioners.map((c: any) => c.nHoldout)], ["full", null, [0, 0]]);
+  assert.ok(whole.conditioners[0].nTrain > base.conditioners[0].nTrain && whole.conditioners[0].rows.every((r: any) => r.oosUplift === null && r.confirmed === null), "no holdout: every turn in the split, nothing to confirm on");
+  const h3 = (await run("daily", { ma_type: "EMA", length: 10, horizon: "3M" }, ["AAA"])).row("AAA");
+  assert.ok(h3.horizon === "3M" && h3.edge !== base.edge && h3.conditioners[0].nTrain < base.conditioners[0].nTrain, "a longer horizon: fewer turns reach it before the holdout");
+  assert.deepEqual(h3.studies[0].horizons, base.studies[0].horizons, "the sides' tables are every horizon either way");
+  const raw = (await run("daily", { ma_type: "EMA", length: 10, threshold_k: 0 }, ["AAA"])).row("AAA");
+  assert.ok(raw.nUp + raw.nDown > base.nUp + base.nDown, "no dead zone: a bare change of sign is a turn");
+  // A side with more than 500 turns: the newest 500 are sent, and the count and the table are of them all.
+  const busy = (await run("daily", { ma_type: "SMA", length: 2, slope_lookback: 1, threshold_k: 0, min_bars_between: 0 }, ["AAA"])).row("AAA");
+  const most = [...busy.studies].sort((p: any, q: any) => q.events - p.events)[0];
+  {
+    const d = ((await loadSlopeSeriesFor("AAA", "daily", undefined, "close")) as any).data;
+    const whole = slopeStudyOf(evalConfig(d, { ...SDET, slopeLookback: 1, thresholdK: 0, minBarsBetween: 0, maType: "SMA", period: 2 }, 21, MSD.minEvents, MSD.holdoutPct / 100), most.side)!.events.map((x) => x.date);
+    assert.deepEqual(most.log.map((x: any) => x.date), whole.reverse().slice(0, 500), "the newest 500, not the oldest");
+  }
+  assert.ok(most.events > 500 && most.log.length === 500 && most.horizons[0].count > 500 && most.log.every((x: any, k: number) => k === 0 || x.date < most.log[k - 1].date), `${busy.studies.map((x: any) => x.events)} turns a side`);
+  // Weekly and monthly bars: the horizons are those bars' own.
+  const wk = (await run("weekly", { ma_type: "EMA", length: 10 }, ["AAA"])).row("AAA");
+  assert.deepEqual([wk.horizon, wk.studies[0].horizons.map((h: any) => h.horizon), Object.keys(wk.studies[0].log[0].fwd)], ["1M", SLOPE_H.weekly.map((h) => h.label), SLOPE_H.weekly.map((h) => h.label)]);
+  assert.ok(wk.bars > 660 && wk.bars < 690);
+  const mo = (await run("monthly", { ma_type: "EMA", length: 5, min_events: 3 }, ["AAA"])).row("AAA");
+  assert.deepEqual([mo.horizon, mo.studies[0].horizons.map((h: any) => h.horizon)], ["1M", SLOPE_H.monthly.map((h) => h.label)]);
+  // A name with too few bars is the loader's own reason or a configuration with no ranking, never a made-up table.
+  const young = (await run("daily", { ma_type: "EMA", length: 10 }, ["NEW"])).row("NEW");
+  assert.ok(young.none ? typeof young.why === "string" || young.why === undefined : young.insufficient === true, JSON.stringify(young).slice(0, 200));
 });

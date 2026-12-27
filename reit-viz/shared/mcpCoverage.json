@@ -450,7 +450,7 @@
  "research": {
   "macross": {"label": "MA Cross", "optimize": {"is": "tool", "tools": ["research_optimize"]}, "evaluate": {"is": "tool", "tools": ["research_evaluate"]}, "screen": {"is": "tool", "tools": ["research_screen"]}},
   "dualma": {"label": "DualMA Opt", "optimize": {"is": "tool", "tools": ["research_optimize"]}, "evaluate": {"is": "tool", "tools": ["research_evaluate"]}},
-  "maslope": {"label": "MA Slope", "optimize": {"is": "tool", "tools": ["research_optimize"]}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "tool", "tools": ["research_screen"]}},
+  "maslope": {"label": "MA Slope", "optimize": {"is": "tool", "tools": ["research_optimize"]}, "evaluate": {"is": "tool", "tools": ["research_evaluate"]}, "screen": {"is": "tool", "tools": ["research_screen"]}},
   "trendtemplate": {"label": "Trend Template", "screen": {"is": "tool", "tools": ["run_screen"]}},
   "rsi": {"label": "RSI Regime", "optimize": {"is": "tool", "tools": ["research_optimize"]}, "evaluate": {"is": "tool", "tools": ["research_evaluate"]}, "screen": {"is": "tool", "tools": ["research_screen"]}},
   "oscillators": {"label": "Oscillators", "optimize": {"is": "tool", "tools": ["research_optimize"]}, "evaluate": {"is": "tool", "tools": ["research_evaluate"]}, "screen": {"is": "tool", "tools": ["research_screen"]}},
@@ -468,7 +468,7 @@
   "pairopt": {"label": "Pair Opt", "optimize": {"is": "tool", "tools": ["research_optimize"]}},
   "pattern": {"label": "Pattern Screener", "screen": {"is": "tool", "tools": ["research_screen"]}},
   "levels": {"label": "Levels & Trendlines", "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "tool", "tools": ["research_screen"]}},
-  "autotl": {"label": "Fractal Trendline BT", "optimize": {"is": "tool", "tools": ["research_optimize"]}, "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "tool", "tools": ["research_screen"]}},
+  "autotl": {"label": "Fractal Trendline BT", "optimize": {"is": "tool", "tools": ["research_optimize"]}, "evaluate": {"is": "tool", "tools": ["research_optimize"]}, "screen": {"is": "tool", "tools": ["research_screen"]}},
   "fib": {"label": "Fibonacci", "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "tool", "tools": ["research_screen"]}},
   "gapfill": {"label": "Gap Analysis", "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "tool", "tools": ["research_screen"]}},
   "universal": {"label": "Universal Hit-Rate", "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "tool", "tools": ["research_screen"]}},

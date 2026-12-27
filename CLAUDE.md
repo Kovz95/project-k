@@ -716,7 +716,10 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
     name. Where a page's Screen already takes `min_hold_bars`, that and the tool's `min_hold_bars` are one wait;
     where it takes `signal_side`, that and the tool's `side` are one side. A setting that is the Screen's alone is
     named in the entry and refused (`screenOnly`: MA Cross's `cross`); a page whose Evaluate is a backtest says so
-    (`trades`: Dual MA) and answers its statistics and trades, with no side, target, wait or date range. A page joins with one entry in `EVALUATE`; its configuration
+    (`trades`: Dual MA) and answers its statistics and trades, with no side, target, wait or date range. A page whose
+    Evaluate is an event study says so too (`study`: MA Slope, the Deep Dive's panel for one configuration, whose
+    pieces are `lib/maSlopeEvaluate.ts`; its summary is `slopeConfigRow`, research_optimize's own words). The Fractal
+    Trendline backtest's Evaluate is its Optimize with the sweep off. A page joins with one entry in `EVALUATE`; its configuration
     is its `SCREENS` entry's (settings, refusals, name). Run the old handler's body against the module before the
     old body goes.
   - Tests: `research-run` (the real engine) and `mcp.test.ts`.
