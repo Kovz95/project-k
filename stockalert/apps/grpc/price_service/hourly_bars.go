@@ -300,7 +300,8 @@ func parseHourly(exchange string, rows []hourlyRow) []hourlyCandle {
 	out := make([]hourlyCandle, 0, len(rows))
 	for _, r := range rows {
 		t, err := time.ParseInLocation("2006-01-02 15:04:05", r.Date, loc)
-		if err != nil || math.IsNaN(r.Close) || r.Close <= 0 || seen[t.Unix()] {
+		if err != nil || math.IsNaN(r.Close) || r.Close <= 0 || seen[t.Unix()] ||
+			calendar.EmptyFuturesCandle(exchange, r.Open, r.High, r.Low, r.Close, float64(r.Volume)) {
 			continue
 		}
 		seen[t.Unix()] = true

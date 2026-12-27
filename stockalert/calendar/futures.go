@@ -53,6 +53,7 @@ const (
 	rollThirdFriday    rollKind = "third-friday"    // N business days before the third Friday's expiry
 	rollThirdWednesday rollKind = "third-wednesday" // N business days before the third Wednesday
 	rollBeforeDay      rollKind = "before-day"      // N business days before the delivery month's day Day
+	rollBrent          rollKind = "brent"           // the second-last business day two months before delivery; in December, the third-last
 )
 
 // RollRule estimates when FMP's series moves from one contract to the next.
@@ -82,9 +83,9 @@ type Future struct {
 const everyMonth = "FGHJKMNQUVXZ"
 
 var (
-	rollIndex    = RollRule{Kind: rollThirdFriday, N: 3, Checked: true}
-	rollNotice   = RollRule{Kind: rollBeforeMonth, N: 1} // the last business day before the delivery month
-	rollCornLike = RollRule{Kind: rollBeforeMonth, N: 1, Checked: true}
+	rollIndex      = RollRule{Kind: rollThirdFriday, N: 3, Checked: true}
+	rollNotice     = RollRule{Kind: rollBeforeMonth, N: 1} // the last business day before the delivery month
+	rollNoticeSeen = RollRule{Kind: rollBeforeMonth, N: 1, Checked: true}
 )
 
 // Futures are the futures FMP publishes, by sector.
@@ -103,10 +104,10 @@ var Futures = []Future{
 	{"DXUSD", "US Dollar Index", "Currency", "USD", "HMUZ", RollRule{Kind: rollThirdWednesday, N: 2}},
 
 	{"CLUSD", "Crude Oil WTI", "Energy", "USD", everyMonth, RollRule{Kind: rollCrude, N: 3, Checked: true}},
-	{"BZUSD", "Brent Crude Oil", "Energy", "USD", everyMonth, RollRule{Kind: rollBeforeMonth, N: 1, Back: 1}},
+	{"BZUSD", "Brent Crude Oil", "Energy", "USD", everyMonth, RollRule{Kind: rollBrent, Checked: true}},
 	{"NGUSD", "Natural Gas", "Energy", "USD", everyMonth, RollRule{Kind: rollBeforeMonth, N: 3, Checked: true}},
-	{"RBUSD", "RBOB Gasoline", "Energy", "USD", everyMonth, rollNotice},
-	{"HOUSD", "Heating Oil", "Energy", "USD", everyMonth, rollNotice},
+	{"RBUSD", "RBOB Gasoline", "Energy", "USD", everyMonth, rollNoticeSeen},
+	{"HOUSD", "Heating Oil", "Energy", "USD", everyMonth, rollNoticeSeen},
 
 	{"GCUSD", "Gold", "Metals", "USD", "GJMQZ", rollNotice},
 	{"MGCUSD", "Micro Gold", "Metals", "USD", "GJMQZ", rollNotice},
@@ -117,7 +118,7 @@ var Futures = []Future{
 	{"PAUSD", "Palladium", "Metals", "USD", "HMUZ", rollNotice},
 	{"ALIUSD", "Aluminum", "Metals", "USD", everyMonth, rollNotice},
 
-	{"ZCUSX", "Corn", "Grains", "USX", "HKNUZ", rollCornLike},
+	{"ZCUSX", "Corn", "Grains", "USX", "HKNUZ", rollNoticeSeen},
 	{"KEUSX", "KC Wheat", "Grains", "USX", "HKNUZ", rollNotice},
 	{"ZSUSX", "Soybeans", "Grains", "USX", "FHKNQUX", rollNotice},
 	{"ZMUSD", "Soybean Meal", "Grains", "USD", "FHKNQUVZ", rollNotice},
@@ -145,6 +146,16 @@ var futureBySymbol = func() map[string]Future {
 	}
 	return m
 }()
+
+// rollsSeen are rolls FMP made on another day than its rule gives, by symbol and
+// the rule's day. In December 2026 it switched three energy contracts days
+// before they expired, which it hadn't in any December since 2020
+// (futures-plan.md §3).
+var rollsSeen = map[string]map[string]string{
+	"NGUSD": {"2026-12-29": "2026-12-24"},
+	"RBUSD": {"2026-12-31": "2026-12-23"},
+	"HOUSD": {"2026-12-31": "2026-12-23"},
+}
 
 // FutureOf is the future FMP publishes under symbol, if it is one.
 func FutureOf(symbol string) (Future, bool) {
@@ -287,7 +298,11 @@ func FuturesRollDays(symbol string, from, to time.Time) []time.Time {
 		if !containsByte(f.Months, everyMonth[m.Month()-1]) {
 			continue
 		}
-		if d := f.Roll.day(m); !d.Before(from) && !d.After(to) {
+		d := f.Roll.day(m)
+		if seen, err := time.Parse(dateLayout, rollsSeen[symbol][d.Format(dateLayout)]); err == nil {
+			d = seen
+		}
+		if !d.Before(from) && !d.After(to) {
 			out = append(out, d)
 		}
 	}
@@ -330,6 +345,12 @@ func (r RollRule) day(first time.Time) time.Time {
 		return businessDaysBefore(onOrBefore(thirdWeekday(first, time.Friday)), r.N)
 	case rollThirdWednesday:
 		return businessDaysBefore(thirdWeekday(first, time.Wednesday), r.N)
+	case rollBrent:
+		end := first.AddDate(0, -1, 0) // the 1st after the month it expires in
+		if end.Month() == time.January {
+			return businessDaysBefore(end, 3)
+		}
+		return businessDaysBefore(end, 2)
 	case rollBeforeDay:
 		return businessDaysBefore(first.AddDate(0, 0, r.Day-1), r.N)
 	default: // rollBeforeMonth
@@ -393,4 +414,12 @@ func RollNote(tickers []string, now time.Time) string {
 		}
 	}
 	return ""
+}
+
+// EmptyFuturesCandle reports a futures candle in which nothing traded: one price
+// and no volume. FMP writes a few for grains on days they are closed (three on
+// 2026-12-25). Every hourly writer drops them. A candle whose price moved is
+// kept whatever its volume: FMP has no volume for some contracts.
+func EmptyFuturesCandle(exchange string, open, high, low, close, volume float64) bool {
+	return exchange == ExchangeFutures && volume == 0 && open == close && high == close && low == close
 }
