@@ -13,6 +13,7 @@ import { useBaskets, type Basket } from "@/lib/useBaskets";
 import { getTickersRaw, type TickerMeta } from "@/lib/dataService";
 import { useExcludedTickers } from "@/lib/excludedTickers";
 import { fetchLatestValues } from "@/lib/wallData";
+import { DEFAULT_WALL_METRIC, WALLS_PREF_KEY, newWallId, seedWalls, wallFromTickers, wallsWithout, withUpsertedWall } from "@/lib/wallDefs";
 import { postWall, onWall } from "@/lib/wallChannel";
 import { normalizeLegs, pairKeysFromLegs, splitPairKey } from "@/lib/wallPairs";
 import { BOOT_DATA_MODE } from "@/lib/dataModeBoot";
@@ -207,26 +208,9 @@ export function summarizeIndicators(ind?: ActiveIndicators | null): string[] {
   return [...new Set(out)];
 }
 
-export const WALLS_PREF_KEY = "walls:v1";
-export const DEFAULT_WALL_METRIC = "P/FFO FY2";
-
-export function newWallId(): string {
-  return `w-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-}
-
-/** First-run seed: the whole workbook universe as P/FFO FY2, 4×2 per window. */
-export function seedWalls(): Wall[] {
-  const now = Date.now();
-  return [{
-    id: "coverage",
-    name: "Coverage · P/FFO FY2",
-    source: { kind: "universe" },
-    layout: "4x2",
-    template: { metrics: [DEFAULT_WALL_METRIC], sync: true },
-    createdAt: now,
-    updatedAt: now,
-  }];
-}
+// The store's key, the tile default, ids and the first-run seed live in lib/wallDefs (no React), which the
+// connector's save_wall builds a wall with too.
+export { WALLS_PREF_KEY, DEFAULT_WALL_METRIC, newWallId, seedWalls } from "@/lib/wallDefs";
 
 export function wallPageSize(wall: Wall): number {
   if (wall.pageSize && wall.pageSize > 0) return wall.pageSize;
@@ -442,17 +426,13 @@ export function applyWallsFromPeer(walls: Wall[]): void {
 }
 
 export function upsertWall(wall: Wall): Wall {
-  const cur = cache ?? [];
-  const idx = cur.findIndex((w) => w.id === wall.id);
-  const next = [...cur];
-  const stamped = { ...wall, updatedAt: Date.now(), dataMode: BOOT_DATA_MODE };
-  if (idx >= 0) next[idx] = stamped; else next.push(stamped);
+  const { next, stamped } = withUpsertedWall(cache ?? [], wall, Date.now(), BOOT_DATA_MODE);
   saveWalls(next);
   return stamped;
 }
 
 export function deleteWall(id: string): void {
-  saveWalls((cache ?? []).filter((w) => w.id !== id));
+  saveWalls(wallsWithout(cache ?? [], id));
 }
 
 export function duplicateWall(id: string): Wall | undefined {
@@ -470,15 +450,7 @@ export function createWallFromTickers(
   opts: { metric?: string; source?: WallSource; layout?: GridLayout } = {},
 ): Wall {
   const now = Date.now();
-  return upsertWall({
-    id: newWallId(),
-    name,
-    source: opts.source ?? { kind: "list", tickers: tickers.map((t) => t.toUpperCase()) },
-    layout: opts.layout ?? "4x2",
-    template: { metrics: [opts.metric ?? DEFAULT_WALL_METRIC], sync: true },
-    createdAt: now,
-    updatedAt: now,
-  });
+  return upsertWall(wallFromTickers(name, tickers, opts, now, newWallId()));
 }
 
 export function useWalls(): { walls: Wall[]; ready: boolean } {

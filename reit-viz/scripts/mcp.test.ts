@@ -67,6 +67,8 @@ import { isModeScopedKey } from "../client/src/lib/dataModeBoot";
 import { TEMPLATE_PAGES } from "../server/mcp/pageTemplateKeys";
 import { MATRIX_LISTS_KEY, matrixListsWithSaved, type MatrixList } from "../client/src/lib/matrixLists";
 import { BUILT_IN_VIEW_LABELS, FUNDAMENTAL_VIEWS, INTERVIEW_VIEWS, PRESET_VIEWS, chartViewToSave } from "../client/src/lib/chartViews";
+import { WALLS_PREF_KEY, seedWalls, wallFromTickers, withUpsertedWall } from "../client/src/lib/wallDefs";
+import { WALL_LAYOUTS } from "../server/mcp/wallTools";
 import { DEFAULT_PULLBACK_SETUP, applySetupTemplate, chooseSetupTrend, chooseSetupTrigger, pullbackAlertName, pullbackExpressions, type PullbackSetup } from "../client/src/stock-alerts/app/alerts/add/_components/pullbackPreset";
 import { SETUP_TEMPLATES } from "../client/src/stock-alerts/app/alerts/add/_components/setupRules";
 import { toSavedMtfSetup, type SavedMtfSetup } from "../client/src/stock-alerts/lib/mtf-setup-types";
@@ -2950,10 +2952,10 @@ test("the tools that change something: only with the box ticked, each as the sit
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
     return c;
   };
-  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "edit_workspace", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "rename_chart", "restore_book", "route_inbox", "run_now", "save_chart", "save_chart_view", "save_daily_ranks_list", "save_list", "save_matrix_list", "save_nightly_scan", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pullback_setup", "save_ranking_template", "save_research_screen", "save_scan_setup", "save_scanner_preset", "save_screener_preset", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
+  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "edit_workspace", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "rename_chart", "restore_book", "route_inbox", "run_now", "save_chart", "save_chart_view", "save_daily_ranks_list", "save_list", "save_matrix_list", "save_nightly_scan", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pullback_setup", "save_ranking_template", "save_research_screen", "save_scan_setup", "save_scanner_preset", "save_screener_preset", "save_wall", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
   // The consent page says what the box covers; without it none of these tools is there to call.
   const asked = await connect(cookie, "asked");
-  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one renamed or deleted\), a view on Charts' view menu \(or one deleted\), a saved workspace renamed, filed in a folder or deleted \(or a folder renamed or cleared\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner template or preset, a ranking template, a Stock Screener preset, a template on a Research page's Templates bar, a Pullback in trend setup or a list of series on Correlation's Matrix tab \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
+  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one renamed or deleted\), a view on Charts' view menu \(or one deleted\), a saved workspace renamed, filed in a folder or deleted \(or a folder renamed or cleared\), a chart wall made from a list \(or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner template or preset, a ranking template, a Stock Screener preset, a template on a Research page's Templates bar, a Pullback in trend setup or a list of series on Correlation's Matrix tab \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
   assert.match((await connect(cookie)).html, /It can't change or delete what you've saved, send messages, or create alerts\./);
   const reader = await open(asked.tokens);
   assert.ok(!(await reader.listTools()).tools.some((t) => WRITES.includes(t.name)));
@@ -3646,6 +3648,58 @@ test("the tools that change something: only with the box ticked, each as the sit
       "await apiRequest(\"POST\", `/api/workspaces/${ws.id}/delete`);", 'setWorkspaces(data.filter((w: WorkspaceMeta) => w.name !== "__autosave__"));',
     ]) assert.ok(wm.includes(line), line);
     assert.ok(auto.includes('const autosave = workspaces.find((w) => w.name === "__autosave__");'), "the app finds its last session by the autosave's name");
+  }
+
+  // save_wall: a wall as the pages' "wall" hand-offs make one (lib/wallDefs, which lib/walls calls), in the walls
+  // pref; the page's first-run seed when none is stored yet.
+  fresh();
+  const wallsKey = "walls:v1", wallsHad = site.prefs.get(wallsKey);
+  site.prefs.delete(wallsKey);
+  assert.match((await run("save_wall", { name: " ", tickers: ["AAA"] })).error!, /the wall needs a name/);
+  assert.match((await run("save_wall", { name: "W", tickers: ["AAA"], list: "My Office" })).error!, /give the names as `tickers` or a saved basket as `list` \(one of the two\)/);
+  assert.match((await run("save_wall", { name: "W" })).error!, /one of the two/);
+  assert.match((await run("save_wall", { name: "W", tickers: ["AAA"], metric: "FFO FY9" })).error!, /no workbook name has a series called "FFO FY9"/);
+  assert.match((await run("save_wall", { name: "W", list: "Nope" })).error!, /no saved basket is called "Nope"/);
+  assert.match((await run("save_wall", { name: "W", tickers: ["AAA", "a/b"] })).error!, /not tickers: A\/B/);
+  assert.equal(site.prefs.get(wallsKey), undefined, "nothing written for a refusal");
+  const wallMade = (await run("save_wall", { name: "Yields", tickers: ["aaa", "BBB", "aaa", "ccc"], metric: "Dividend Yield", layout: "2x2" })).data;
+  const wallsNow = (site.prefs.get(wallsKey) as { walls: Record<string, any>[] }).walls;
+  assert.equal(wallsNow.length, 2);
+  const untimed = (w: Record<string, any>) => ({ ...w, createdAt: 0, updatedAt: 0 });
+  assert.deepEqual(untimed(wallsNow[0]), untimed(seedWalls()[0]), "the page's first-run seed comes first, as the page would have saved it");
+  assert.match(wallsNow[1].id, /^w-[0-9a-z]+-[0-9a-z]{1,4}$/);
+  assert.deepEqual(wallsNow[1], withUpsertedWall([wallsNow[0] as never], wallFromTickers("Yields", ["AAA", "BBB", "CCC"], { metric: "Dividend Yield", layout: "2x2" }, wallsNow[1].createdAt, wallsNow[1].id), wallsNow[1].createdAt, "bloomberg").stamped, "the hand-off's wall, stamped as a save stamps it");
+  assert.deepEqual(wallsNow[1].source, { kind: "list", tickers: ["AAA", "BBB", "CCC"] });
+  assert.deepEqual([wallMade.saved, wallMade.id, wallMade.names, wallMade.tiles, wallMade.series, wallMade.without_the_series, wallMade.open_it, wallMade.walls_now], [true, wallsNow[1].id, 3, 3, "Dividend Yield", ["CCC"], `${base}/#/wall/${wallsNow[1].id}/overview`, 2]);
+  const wallTwin = (await run("save_wall", { name: "YIELDS", tickers: ["AAA"] })).data;
+  assert.deepEqual([wallTwin.saved, wallTwin.already_there.id], [false, wallsNow[1].id]);
+  assert.equal((site.prefs.get(wallsKey) as { walls: unknown[] }).walls.length, 2, "a twin writes nothing");
+  const basketWall = (await run("save_wall", { name: "Office wall", list: "my office", layout: "3x3" })).data;
+  const wallsThen = (site.prefs.get(wallsKey) as { walls: Record<string, any>[] }).walls;
+  assert.deepEqual([wallsThen.length, wallsThen[2].source, wallsThen[2].template, wallsThen[2].layout], [3, { kind: "basket", id: "b1" }, { metrics: ["P/FFO FY2"], sync: true }, "3x3"], "a basket's own button: the basket, live");
+  assert.deepEqual([basketWall.basket, basketWall.live, basketWall.tiles, basketWall.walls_now], ["My Office", true, 2, 3]);
+  site.prefs.set(wallsKey, { walls: "broken" });
+  assert.match((await run("save_wall", { name: "X", tickers: ["AAA"] })).error!, /the walls aren't a list: left as they are/);
+  site.prefs.set(wallsKey, { walls: wallsThen });
+  // delete_saved, kind wall: the Walls page's delete.
+  assert.deepEqual((await run("delete_saved", { kind: "wall" })).data.saved.map((w: { name: string }) => w.name), ["Coverage · P/FFO FY2", "Yields", "Office wall"]);
+  const wallGone = (await run("delete_saved", { kind: "wall", which: "yields" })).data;
+  assert.deepEqual([wallGone.deleted, wallGone.was.name, wallGone.was.source, wallGone.left], [true, "Yields", { list: 3 }, 2]);
+  assert.deepEqual((site.prefs.get(wallsKey) as { walls: Record<string, any>[] }).walls.map((w) => w.name), ["Coverage · P/FFO FY2", "Office wall"]);
+  if (wallsHad === undefined) site.prefs.delete(wallsKey); else site.prefs.set(wallsKey, wallsHad);
+  // What lib/walls and the hand-offs do, read from their source: the tool's wall is theirs.
+  {
+    const walls = fs.readFileSync("client/src/lib/walls.ts", "utf8").replace(/\r\n/g, "\n"), bm = fs.readFileSync("client/src/components/BasketManager.tsx", "utf8"), grid = fs.readFileSync("client/src/components/GridLayoutPicker.tsx", "utf8");
+    for (const line of [
+      "return upsertWall(wallFromTickers(name, tickers, opts, now, newWallId()));",
+      "const { next, stamped } = withUpsertedWall(cache ?? [], wall, Date.now(), BOOT_DATA_MODE);\n  saveWalls(next);",
+      "saveWalls(wallsWithout(cache ?? [], id));",
+      "const walls = stored?.walls?.length ? stored.walls : seedWalls();",
+      "saveServerPref(WALLS_PREF_KEY, { walls });",
+    ]) assert.ok(walls.includes(line), line);
+    assert.ok(bm.includes("{ source: { kind: \"basket\", id: basket.id } }"), "a basket's wall follows the basket");
+    assert.deepEqual([...WALL_LAYOUTS].sort(), [...new Set([...grid.matchAll(/layout: "(\d+x\d+)"/g)].map((m) => m[1]))].sort(), "the grids GridLayoutPicker offers");
+    assert.equal(WALLS_PREF_KEY, wallsKey);
   }
 
   // delete_chart: one chart, by id or exact name, through Charts' own delete.

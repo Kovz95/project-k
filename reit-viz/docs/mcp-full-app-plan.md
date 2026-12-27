@@ -110,8 +110,14 @@ What a person would otherwise click together, left saved for them to open.
   which the app finds its last session by at start-up) is never listed or touched, and no workspace is given its
   name. Saving the session as it stands, writing over a workspace, and opening one stay off: a workspace is every
   page's state in the browser's tab, which the server never sees, and opening one reloads the app there.
-- **Still to build under A1** (§8): a pair's chart, two names compared, indicators on a metric pane; a wall saved
-  from a list. And a link that opens a saved chart
+- **A wall** (2026-12-27): `save_wall` makes a wall from a list of names (frozen) or a saved basket (live), as the
+  pages' "wall" buttons do: the wall `createWallFromTickers` makes and the list `upsertWall` leaves, moved out of
+  `lib/walls` as they stood into `lib/wallDefs.ts` (with the first-run seed, which a first wall is saved beside, as
+  the page would have saved it), into the `walls:v1` pref. It opens at its overview. `delete_saved` (kind `wall`)
+  deletes one. A wall's tiles (arranged, sorted, overridden, given indicators) and a pairs or group wall are still
+  the page's.
+- **Still to build under A1** (§8): a pair's chart, two names compared, indicators on a metric pane; a wall's tiles
+  and a pairs or group wall. And a link that opens a saved chart
   directly (`?chart=<id>`), which needs a change to the page that has to be checked in a browser.
 
 **A2. Saves that were left on their pages** (`mcp-tools-sweep-plan.md` §5): a Stock Screener preset, a Scanner
@@ -846,7 +852,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 272: 218 covered, 18 partly, 15 to build, 8 off, 13 need none |
+| Things a person does on viz's pages | 273: 219 covered, 18 partly, 15 to build, 8 off, 13 need none |
 | Things a person does in the alert section | 50: 39 covered, 0 partly, 1 to build, 9 off, 1 need none |
 | Server routes | 272: 205 covered, 0 partly, 0 to build, 47 off, 20 need none |
 | Alert section actions | 133: 84 covered, 0 partly, 0 to build, 47 off, 2 need none |
@@ -1178,7 +1184,8 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 
 | Page | What a person does there | Through the connector |
 |---|---|---|
-| **Walls** `/walls` `/wall/:wallId/overview` `/wall/:wallId/:page` | Make a wall of charts from a list and save it to open | ☐ A1 |
+| **Walls** `/walls` `/wall/:wallId/overview` `/wall/:wallId/:page` | Make a wall of charts from a list or a basket and save it to open, or delete one | ✅ `save_wall`, `delete_saved` |
+|  | A wall's tiles arranged, sorted, overridden or given indicators; a pairs or group wall | ☐ A1 |
 |  | Scan a wall's names for a condition | ☐ B4 |
 |  | Its nightly screen (`wall-scan`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 |  | Arrange windows, sync tiles, pick a bar | view only |

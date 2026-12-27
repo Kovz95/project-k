@@ -367,7 +367,8 @@
     {"nightly": "analogs"}
   ] },
   { "group": "Walls", "page": "Walls", "at": ["/walls", "/wall/:wallId/overview", "/wall/:wallId/:page"], "does": [
-    {"what": "Make a wall of charts from a list and save it to open", "is": "todo", "step": "A1"},
+    {"what": "Make a wall of charts from a list or a basket and save it to open, or delete one", "is": "tool", "tools": ["save_wall", "delete_saved"]},
+    {"what": "A wall's tiles arranged, sorted, overridden or given indicators; a pairs or group wall", "is": "todo", "step": "A1"},
     {"what": "Scan a wall's names for a condition", "is": "todo", "step": "B4"},
     {"nightly": "wall-scan"},
     {"what": "Arrange windows, sync tiles, pick a bar", "is": "view"}

@@ -40,6 +40,7 @@ import { getMaLines, MA_KEYS } from "@/lib/maLines";
 import { PRICE_METRIC } from "@/lib/chartViewLayout";
 import { BUILT_IN_VIEW_LABELS, chartViewToSave } from "@/lib/chartViews";
 import { savedWorkspaces, workspaceShown, type WorkspaceRow } from "./workspaces";
+import { wallKind } from "./wallTools";
 import { SAVED_CHART_DEFAULTS, SAVED_CHART_FREQUENCIES, SAVED_CHART_HA_SMOOTH, SAVED_CHART_TYPES, type SavedChartSpec } from "@/lib/savedChartDefaults";
 import type { BuiltSavedChart } from "@/lib/savedChart";
 import { AFTER_H, AFTER_LABEL, DRIVERS, MIN_EPISODES, REGIME_PRESETS, driverOf, normalizeSpec as normalizeRegimeSpec, specLabel, stateNames, type DriverId, type RankValidateResult, type RegimeCourse, type RegimeSpec, type SensAxes, type SensCell } from "@shared/macroRegimes";
@@ -4347,6 +4348,7 @@ export function siteWriteTools(k: Kit): void {
       },
       shown: (x) => ({ id: x.id, date: x.label, ...(x.note ? { note: x.note } : {}), longs: Array.isArray(x.longs) ? x.longs.length : null, shorts: Array.isArray(x.shorts) ? x.shorts.length : null }),
     },
+    wall: wallKind(api, need),
     // The Workspaces menu's delete (WorkspaceManager handleDelete): one saved workspace, never the app's autosave.
     workspace: {
       what: "a workspace saved from the Workspaces menu (the whole app as it stood in a tab)",
@@ -4447,7 +4449,7 @@ export function siteWriteTools(k: Kit): void {
   };
   tool("delete_saved", {
     title: "Delete something a page saved",
-    description: "Delete one thing a page saved, as that page's own delete does, for good: `kind` says what (a ranking template, a Scanner template or preset, a Stock Screener preset, a view on Charts, a saved workspace, a Research page's template, a Pullback in trend setup, a list of series on Correlation's Matrix tab, a Daily Ranks list, a Setups log, a snapshot of the Book, a Pair Rank composite, one of your judges from Pair Rank's judge builder), `which` is its id or its exact label. Without `which` the kind's saved ones are listed and nothing changes. Only when the person asked for that one to go: there is no undo. Two of one label are told apart by id.",
+    description: "Delete one thing a page saved, as that page's own delete does, for good: `kind` says what (a ranking template, a Scanner template or preset, a Stock Screener preset, a view on Charts, a saved workspace, a chart wall, a Research page's template, a Pullback in trend setup, a list of series on Correlation's Matrix tab, a Daily Ranks list, a Setups log, a snapshot of the Book, a Pair Rank composite, one of your judges from Pair Rank's judge builder), `which` is its id or its exact label. Without `which` the kind's saved ones are listed and nothing changes. Only when the person asked for that one to go: there is no undo. Two of one label are told apart by id.",
     inputSchema: {
       kind: z.enum(Object.keys(SAVED_KINDS) as [string, ...string[]]).describe(Object.entries(SAVED_KINDS).map(([k, v]) => `${k}: ${v.what}`).join("; ")),
       which: z.union([z.number().int().min(1), z.string().min(1).max(120)]).optional().describe("its id, or its exact label (case aside); left out, the kind's saved ones are listed"),
