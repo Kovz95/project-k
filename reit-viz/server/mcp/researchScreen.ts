@@ -54,6 +54,9 @@ import {
   LEVELS_DEFAULTS, LEVELS_DONCHIAN_NS, LEVELS_MA_PERIODS, levelsDetectors, levelsMacdSrConfig, levelsScreenName, levelsScreenSpec, levelsSrConfig, levelsTrendlineConfig, levelsUniverseLabel,
 } from "@/lib/levelsDefaults";
 import {
+  BAR_MODE_DEFAULTS, DEFAULT_SWEEP_SETTINGS, UNIVERSAL_HORIZONS, UNIVERSAL_MAX_SETUPS, UNIVERSAL_SINGLE_FAMILIES, UNIVERSAL_SUB_MONTH_HORIZONS, universalScreenLabel, universalScreenSpec, universalSweepSettings,
+} from "@/lib/universalSweepDefaults";
+import {
   CONDITION_FREQS, LOOKBACK_OPTIONS, LOOKBACK_PRESETS, OPERATORS, SCREENER_TEMPLATES, STOCK_SCREEN_INDICATORS, STOCK_SCREEN_RV_BANDS, STOCK_SCREEN_RV_DEFAULTS, STOCK_SCREEN_RV_FILTERS, conditionNeedsWorkbook,
   isPriceField, stockScreenCondition, stockScreenIndicator, stockScreenLabel, stockScreenNames, stockScreenSpec, stockScreenTemplateConditions, type ScreenerCondition,
 } from "@/lib/stockScreenerDefaults";
@@ -125,8 +128,13 @@ export interface ScreenPage {
   noLatestBar?: string;
   /** Each row says what was found (the nightly hit's own line), where the configuration's name doesn't say it. */
   says?: true;
-  /** The whole key the page's presets are kept under, where it isn't an optimizer's (`optimizer:<preset>`). */
-  presetKey?: string;
+  /** The whole key the page's presets are kept under, where it isn't an optimizer's (`optimizer:<preset>`). Null:
+   *  the page's "Alert me" passes no key and no state, so a saved screen has none either. */
+  presetKey?: string | null;
+  /** A page whose screen reads a library built first (Universal Hit-Rate: the sweep's qualified setups): the
+   *  research run that builds it (server/alerts/research.ts), and what of its answer joins the settings before the
+   *  spec is built. `join` throws where the library can't be screened. */
+  library?: { kind: string; spec(c: ScreenAsk, s: Row, tickers: Meta[]): Row; join(data: Row): Row };
   /** The configuration's name is the saved screen's whole name: the page puts no title before it. */
   ownName?: true;
   /** The page's state a saved screen reopens with, where the names aren't an optimizer's picked list (scopePreset):
@@ -1080,6 +1088,72 @@ export const SCREENS: ScreenPage[] = [
     notOffered: "a correlation or a derived pair series as a condition's left side, an alert-engine condition (screen asks the alert engine one), a custom date range to pass within, an as-of day, the table's column filters, and the pairs and cointegration modes (pairs_screen ranks pairs): the page itself has those",
   },
   {
+    key: "universal", kind: "universal-screener",
+    // The page's "Alert me" passes no preset key and no state: a card opens the page as it stands.
+    route: "/universal-screener", title: "Universal", preset: "", presetKey: null,
+    what: "The Universal Hit-Rate screener on single names: every enabled signal, at each of its settings and each side, is backtested over each name's own history, and a setup (a name, a signal, a setting, a side) qualifies when its hit rate at the horizon is over the threshold with enough signals and enough a year. The screen lists the qualified setups firing now, each with its record. The sweep runs first and can take minutes on many names; the best of many setups is picked after the fact, so a high hit rate is no forecast.",
+    defaults: { frequency: "daily", datePreset: "", firingBars: 0 },
+    noPeriod: "a setup's record is read over each name's whole history",
+    settings: z.object({
+      horizon: z.enum(UNIVERSAL_HORIZONS).default(DEFAULT_SWEEP_SETTINGS.horizon as "3M"),
+      hit_rate_pct: z.number().min(0).max(100).default(DEFAULT_SWEEP_SETTINGS.hitRateThreshold * 100),
+      target_pct: z.number().min(0).max(100).default(DEFAULT_SWEEP_SETTINGS.targetPct),
+      min_occurrences: z.number().int().min(1).max(1000).optional(),
+      min_per_year: z.number().min(0).max(100).optional(),
+      firing_within_bars: z.number().int().min(1).max(252).optional(),
+      families: z.array(z.string()).min(1).max(4).optional(),
+      signals: z.array(z.string()).min(1).max(24).optional(),
+    }).strict(),
+    doc: {
+      horizon: "the horizon a setup's hit rate is read at; monthly bars have no 1W or 2W",
+      hit_rate_pct: "a setup qualifies with a hit rate over this, in percent",
+      target_pct: "a hit is a favourable move of at least this many percent within the horizon",
+      min_occurrences: `the fewest past signals a setup needs (the bars' own unless given: ${Object.entries(BAR_MODE_DEFAULTS).map(([m, v]) => `${m} ${v.minOccurrences}`).join(", ")})`,
+      min_per_year: `the fewest signals a year a setup needs (the bars' own unless given: ${Object.entries(BAR_MODE_DEFAULTS).map(([m, v]) => `${m} ${v.freqFloorPerYear}`).join(", ")}; valuation signals have a lower floor of their own)`,
+      firing_within_bars: `firing now is a signal within this many bars of the newest (the bars' own unless given: ${Object.entries(BAR_MODE_DEFAULTS).map(([m, v]) => `${m} ${v.firingLookbackBars}`).join(", ")})`,
+      families: `the signal families read, all unless given: ${UNIVERSAL_SINGLE_FAMILIES.join(", ")}`,
+      signals: "signal ids to read in place of the screener's default ones (an unknown id is refused with the list of them)",
+    },
+    classified: false,
+    refuse: (s) => {
+      const bad = ((s.families ?? []) as string[]).filter((f) => !(UNIVERSAL_SINGLE_FAMILIES as readonly string[]).includes(f));
+      return bad.length ? `families: one or more of ${UNIVERSAL_SINGLE_FAMILIES.join(", ")}` : undefined;
+    },
+    refuseAsk: (s, c) => (c.frequency === "monthly" && UNIVERSAL_SUB_MONTH_HORIZONS.includes(s.horizon) ? `monthly bars have no ${s.horizon} horizon: 1M or longer` : undefined),
+    // Which of the names are workbook names: the page reads no valuation series for the others.
+    prepare: async (_s, k) => ({ workbook_names: (await k.workbook(k.api)).map((n) => k.upper(n.ticker)) }),
+    // The page's Run first: its library of qualified setups, on the page's settings with what was asked.
+    library: {
+      kind: "research-universal-sweep",
+      spec: (c, s, tickers) => {
+        const inBook = new Set(s.workbook_names as string[]);
+        return {
+          tickers: tickers.map((t) => t.ticker), priceOnly: tickers.map((t) => t.ticker).filter((t) => !inBook.has(t)),
+          settings: universalSweepSettings({ barMode: c.frequency as "daily", horizon: s.horizon, hitRatePct: s.hit_rate_pct, targetPct: s.target_pct, minOccurrences: s.min_occurrences, minPerYear: s.min_per_year,
+            firingBars: s.firing_within_bars, families: s.families, signals: s.signals }),
+        };
+      },
+      join: (data) => {
+        const rows = (data?.rows ?? []) as Row[];
+        if (!rows.length) throw new Error("no setup qualified on these names: lower hit_rate_pct, min_occurrences or min_per_year, or read more signals");
+        if (rows.length > UNIVERSAL_MAX_SETUPS) throw new Error(`${rows.length} setups qualified, over the ${UNIVERSAL_MAX_SETUPS} a screen re-detects: raise hit_rate_pct or read fewer names or signals`);
+        return { library_rows: rows, library_settings: data.settings };
+      },
+    },
+    label: (s) => (s.library_rows ? universalScreenLabel((s.library_rows as Row[]).length, false) : "its library is still being built"),
+    noFired: "firing_within_bars says how recent a signal counts as firing now",
+    says: true,
+    // pages/UniversalScreener.tsx "Alert me" getSpec (lib/universalSweepDefaults universalScreenSpec): the library's
+    // slim rows and the settings they were built with.
+    spec: (_c, s) => universalScreenSpec(s.library_rows as Row[], s.library_settings),
+    asked: (s) => ({
+      horizon: s.horizon, hit_rate_pct: s.hit_rate_pct, target_pct: s.target_pct, ...(s.min_occurrences != null ? { min_occurrences: s.min_occurrences } : {}), ...(s.min_per_year != null ? { min_per_year: s.min_per_year } : {}),
+      ...(s.firing_within_bars != null ? { firing_within_bars: s.firing_within_bars } : {}), ...(s.families ? { families: s.families } : {}), ...(s.signals ? { signals: s.signals } : {}),
+      ...(s.library_rows ? { qualified_setups: (s.library_rows as Row[]).length, names_with_one: new Set((s.library_rows as Row[]).map((r) => r.subject)).size } : {}),
+    }),
+    notOffered: "pairs and the cointegration pair list, a metric as the technical signals' source, another metric for the valuation z-score, an as-of day, the table's column filters, and the library's whole table (every qualified setup, firing or not): the page itself has those; run_page's signal_rank ranks names by their live signals' past picks",
+  },
+  {
     key: "macross", kind: "ma-cross-signal",
     route: "/ma-crossover", title: "MA Cross", preset: "ma",
     reopen: (s) => ({ signalType: s.signal, minHold: s.min_hold_bars, optimizerMaScope: maScopeOf(s) }),
@@ -1536,12 +1610,22 @@ function screenKit(k: Kit) {
     return { asked, configuration: p.label(s, c, names.length), ...(caution ? { caution } : {}) };
   };
 
-  return { readAsk, headOf, tryRun };
+  /** A page that reads a library: the run that builds it first, joined to the settings. Answers the run while it is
+   *  still going, nothing once the library is in. */
+  const library = async (p: ScreenPage, c: ScreenAsk, s: Row, metas: Meta[], fresh: boolean, ctx: Ctx): Promise<Row | null> => {
+    if (!p.library) return null;
+    const t = await tryRun(p.library.kind, p.library.spec(c, s, metas), fresh, ctx);
+    if (t.status === "running") return t;
+    Object.assign(s, p.library.join(t.data as Row));
+    return null;
+  };
+
+  return { readAsk, headOf, tryRun, library };
 }
 
 export function researchScreenTool(k: Kit): void {
   const { tool, READ_ONLY } = k;
-  const { readAsk, headOf, tryRun } = screenKit(k);
+  const { readAsk, headOf, tryRun, library } = screenKit(k);
 
   tool("research_screen", {
     title: "Research: screen",
@@ -1561,6 +1645,8 @@ export function researchScreenTool(k: Kit): void {
     annotations: { ...READ_ONLY, title: "Research: screen" },
   }, (async (a: ScreenArgs & { fresh: boolean; side?: "long" | "short"; limit: number }, ctx: Ctx) => {
     const { p, s, c, names, metas, fired } = await readAsk(a, ctx);
+    const building = await library(p, c, s, metas, a.fresh, ctx);
+    if (building) return { ...headOf(p, s, c, names, fired), running: true, seconds_so_far: Math.round(building.ms / 1000), note: "the page's library is still being built, and it carries on: call research_screen again with the same arguments to read it (or start_job, which waits)" };
     const t = await tryRun(p.kind, p.spec(c, s, metas), a.fresh, ctx);
     const head = headOf(p, s, c, names, fired);
     if (t.status === "running") return { ...head, running: true, seconds_so_far: Math.round(t.ms / 1000), note: "still running, and it carries on: call research_screen again with the same arguments to read it (or start_job, which waits)" };
@@ -1581,7 +1667,7 @@ export function researchScreenTool(k: Kit): void {
  *  registered only for a connection allowed to (tools.ts, with the other `writes` tools). */
 export function researchScreenSaveTool(k: Kit): void {
   const { tool } = k;
-  const { readAsk, headOf, tryRun } = screenKit(k);
+  const { readAsk, headOf, tryRun, library } = screenKit(k);
   const CHANGES = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
   const same = (x: unknown, y: string) => String(x ?? "").trim().toLowerCase() === y.trim().toLowerCase();
 
@@ -1603,6 +1689,8 @@ export function researchScreenSaveTool(k: Kit): void {
     annotations: { ...CHANGES, title: "Research: save a screen to run nightly" },
   }, (async (a: ScreenArgs & { name?: string; every_run: boolean }, ctx: Ctx) => {
     const { p, s, c, names, metas, fired } = await readAsk(a, ctx);
+    const building = await library(p, c, s, metas, false, ctx);
+    if (building) return { ...headOf(p, s, c, names, fired), saved: false, running: true, seconds_so_far: Math.round(building.ms / 1000), note: "the page's library is still being built, and nothing is saved until the screen has run: call save_research_screen again with the same arguments" };
     const head = headOf(p, s, c, names, fired);
     // The page's own name for it (its "Alert me" defaultName), unless one was given.
     const name = (a.name?.trim() || (p.ownName ? head.configuration : `${p.title} · ${head.configuration}`)).slice(0, 120);
@@ -1617,14 +1705,15 @@ export function researchScreenSaveTool(k: Kit): void {
     // What the page's "Alert me" posts (components/AlertMeButton): the nightly kind, the page to reopen, the spec
     // the nightly run repeats, and the page's state to reopen it with.
     const made = k.need(await k.api.post("/api/alerts", {
-      name, screenId: p.kind, route: p.route, presetKey: p.presetKey ?? `optimizer:${p.preset}`,
-      config: p.config ? p.config(names, c, s) : { ...scopePreset(p, names, c.frequency), ...p.reopen?.(s) }, spec, mode: a.every_run ? "every" : "new",
+      name, screenId: p.kind, route: p.route, presetKey: p.presetKey === null ? null : p.presetKey ?? `optimizer:${p.preset}`,
+      config: p.presetKey === null ? null : p.config ? p.config(names, c, s) : { ...scopePreset(p, names, c.frequency), ...p.reopen?.(s) }, spec, mode: a.every_run ? "every" : "new",
     }), "saving the nightly screen")?.alert as { id: number; name: string } | undefined;
     if (!made) throw new Error("the site didn't answer with the saved screen");
     return {
       saved: true, id: made.id, name: made.name, ...head, firing_now: firing,
       runs: a.every_run ? "every night after the close, posting every name that fires" : "every night after the close; the first run only notes who fires already, then it posts the names that newly fire",
-      reopens: p.reopenNote ? `its Inbox cards and its row on Nightly Screens open ${p.route} ${p.reopenNote}`
+      reopens: p.presetKey === null ? `its Inbox cards and its row on Nightly Screens open ${p.route} as the page stands: the page's own saved screens carry no state either`
+        : p.reopenNote ? `its Inbox cards and its row on Nightly Screens open ${p.route} ${p.reopenNote}`
         : `its Inbox cards and its row on Nightly Screens open ${p.route} on these ${names.length} names and ${c.frequency} bars; the configuration is in its name`,
     };
   }), true);

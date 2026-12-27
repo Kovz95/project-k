@@ -81,6 +81,7 @@ import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import DateInput from "@/components/DateInput";
 import { universalChartConfig } from "@/lib/universalChartHandoff";
+import { UNIVERSAL_MAX_SETUPS, universalBarModeSettings, universalScreenLabel, universalScreenSpec, universalScreenSummary } from "@/lib/universalSweepDefaults";
 import { Play, Loader2, Flame, LineChart, ExternalLink, ChevronDown, ChevronRight, Bookmark } from "lucide-react";
 import { useAlertApply } from "@/lib/alerts";
 import { UNIVERSAL_SIGNALS_HANDOFF, type UniversalSignalsHandoff } from "@/lib/universalHandoff";
@@ -354,19 +355,7 @@ export default function UniversalScreener() {
   // user-customized value survives the switch (mirrors the MA Crossover
   // eval-defaults behavior).
   const changeBarMode = useCallback((next: NonNullable<SweepSettings["barMode"]>) => {
-    setSettings((prev) => {
-      const prevMode = prev.barMode ?? "daily";
-      if (prevMode === next) return prev;
-      const from = BAR_MODE_DEFAULTS[prevMode];
-      const to = BAR_MODE_DEFAULTS[next];
-      const out: SweepSettings = { ...prev, barMode: next };
-      for (const k of Object.keys(from) as (keyof typeof from)[]) {
-        if (prev[k] === from[k]) (out as any)[k] = to[k];
-      }
-      // Monthly mode has no sub-month horizons.
-      if (next === "monthly" && ["1W", "2W"].includes(out.horizon)) out.horizon = "1M";
-      return out;
-    });
+    setSettings((prev) => universalBarModeSettings(prev, next));
   }, []);
 
   const toggleFamily = (f: SignalFamily) => {
@@ -1371,22 +1360,15 @@ export default function UniversalScreener() {
             <AlertMeButton
               screenId="universal-screener"
               route="/universal-screener"
-              defaultName={`Universal · ${cf.apply(rows).length} setups${cf.active.length ? " (filtered)" : ""}`}
+              defaultName={`Universal · ${universalScreenLabel(cf.apply(rows).length, cf.active.length > 0)}`}
               getSpec={() => {
                 const lib = cf.apply(rows);
                 // The rows' own build settings (bar mode etc.), as Refresh uses.
                 const built = rowsSettings();
                 if (lib.length === 0) return { error: "No qualified setups in view — run the sweep (or loosen the column filters)." };
                 if (settings.asOf || built.asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
-                if (lib.length > 10000) return { error: `${lib.length} setups in view — narrow it to ≤ 10,000 with column filters first.` };
-                return {
-                  spec: {
-                    // Slim library: the fields refreshFiringStatus re-detects from + labels.
-                    rows: lib.map((r) => ({ ...r, allHorizons: [], recentSignalDates: [] })),
-                    settings: built,
-                  },
-                  summary: `Every night: re-detect ${lib.length} qualified setup${lib.length === 1 ? "" : "s"} across ${new Set(lib.map((r) => r.subject)).size} subjects on ${built.barMode ?? "daily"} bars and report each new firing (within ${built.firingLookbackBars} bars).`,
-                };
+                if (lib.length > UNIVERSAL_MAX_SETUPS) return { error: `${lib.length} setups in view — narrow it to ≤ 10,000 with column filters first.` };
+                return { spec: universalScreenSpec(lib, built), summary: universalScreenSummary(lib, built) };
               }}
               testIdPrefix="uhs-alert"
             />
