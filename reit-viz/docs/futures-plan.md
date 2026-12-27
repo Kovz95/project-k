@@ -39,26 +39,44 @@ alerts.
 
 ## 3. Rolls
 
-A roll day is **estimated** from the contract's expiry calendar. Charts put a small grey dot under the first bar of each
-new contract (daily, weekly and hourly bars). An alert that fires within three sessions of one says so, on Discord and on
-its Inbox card.
+A roll day is **estimated**: FMP gives none. Charts put a small grey dot under the first bar of each new contract (daily,
+weekly and hourly bars). An alert that fires within three sessions of one says so, on Discord and on its Inbox card.
 
-| Group | Rule | Held against FMP's series |
+**How the rules were found** (2026-12-27, on FMP's daily bars 2021-2026). On the day FMP moves to the next contract the
+open jumps from the last close by the two contracts' spread. For each contract every simple rule ("the nth business day
+before the delivery month", "n sessions before the third Friday" and so on) was scored by how the overnight gap on its day
+compares with that contract's usual one, and the best was taken. "Gap" is the median over the rolls since 2023, 1 being an
+ordinary night.
+
+| Contracts | Roll day (business days; "month" = the delivery month) | Gap |
 |---|---|---|
-| Crude (CL) | last trading day | yes: volume 113,794 → 499,595 on 2026-01-20, 113,408 → 351,351 on 02-20 |
-| Natural gas | last trading day | yes: 2.697 → 3.071 on 2026-10-28 |
-| Equity index | three sessions before expiry | yes, on ES: its gap over the S&P 500 went 3.5 → 72 on 2026-06-15, 7 → 66 on 12-15 |
-| Corn | last business day before the delivery month | yes: 445.75 → 462 on 2026-11-30 |
-| Brent | the session before the last one two months before delivery (the one before that in December) | yes: 50 of the 62 clear ones since 2021 |
-| Gasoline, heating oil | last business day before the delivery month | yes: 47 and 70 of the clear ones |
-| Everything else | the contract's usual notice or expiry day | no |
+| ES, NQ, YM | 3 before the third Friday | 13-15 |
+| Russell 2000 | 2 before the third Friday | 11 |
+| 2, 5, 10 and 30-year Treasuries | 2nd before the month | 15, 5, 5, 3 |
+| Fed funds | the first of each month | 13 |
+| Dollar index | 3 before the third Wednesday | 7 |
+| Crude | 2 before the 25th of the month before | 2.5 |
+| Brent | the last but one, two months before (December: the one before that) | 4 |
+| Natural gas | 3rd before the month | 10 |
+| Gasoline, heating oil | 2nd before the month | 4, 3 |
+| Gold, silver, copper and the micros | 2nd before the month | 7, 3, 5 |
+| Platinum; palladium | 3rd before the month; its first | 5; 4 |
+| Corn | the last before the month | 12 |
+| KC wheat, soybeans, meal, rice | 10th before the month | 16, 12, 8, 11 |
+| Oats | 5th before the month | 8 |
+| Soybean oil | the last before the 15th (from volume: 31 of 32) | |
+| Lean hogs (G J M Q V Z only) | 8th before the month | 34 |
+| Live cattle | 30th before the month's end | 7-13 |
+| Class III milk | the last before the month | 6 |
+| Sugar; cotton; lumber | the last before the month; 11th before it; 3rd before the 16th | 13; 36; 22 |
+| **Feeder cattle, coffee, cocoa, orange juice, aluminum** | **none: no day stands out, so none is marked** | |
 
-The energy rules were held against every roll since 2021 (2026-12-27): the expiring contract's volume dries up and jumps
-on the day FMP switches. Natural gas was on its rule in 70 of 71, crude in 68 of 69, Decembers included. In December
-2026 FMP switched natural gas on 12-24 (rule: 12-29) and gasoline and heating oil on 12-23 (rule: 12-31); those three are
-listed by hand (`rollsSeen`). One like it can't be known ahead.
-
-`checked` in the table says which. The unchecked ones can be days off, or wrong if FMP rolls on volume.
+- **Nothing before 2023** (`futuresRollsFrom`): FMP then moved most series near expiry, and these rules miss.
+- **They are estimates.** The biggest gap of the days around was on the rule's day in most rolls, not all (hogs 23 of 24, natural gas 37
+  of 47, crude 17 of 47, whose spread is small). Volume was a worse guide: for crude, gasoline and heating oil it moves
+  to the new contract a day away from the price.
+- **December 2026**: FMP moved four energy contracts days early, natural gas (12-24), Brent (12-23), gasoline and heating
+  oil (12-22). They are listed by hand (`rollsSeen`). One like it can't be known ahead.
 
 ## 4. Known limits
 
@@ -70,6 +88,10 @@ listed by hand (`rollsSeen`). One like it can't be known ahead.
   (`calendar.EmptyFuturesCandle`), and migration 037 removed the stored ones.
 - A ratio of a future and a US stock has no hourly bars in common (:00 against :30). Daily works.
 - `MGCUSD` and `SILUSD` follow the same prices as `GCUSD` and `SIUSD`.
+
+- **FMP's older cattle and cocoa bars mix contracts**: in 2021 and 2022 most Friday bars of live cattle (71 of 101) and
+  feeder cattle (83 of 101), and a third of cocoa's, are at another contract's price, 2-5% off the days around them.
+  From 2023 they aren't. An indicator that reads those years reads them.
 
 ## 5. Tests
 

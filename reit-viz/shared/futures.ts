@@ -4,14 +4,12 @@
 // Pure: no DOM, no fs.
 import { isNyseTradingDay, nextNyseTradingDay, nyClock } from "./usMarketCalendar";
 
-export type RollKind = "before-month" | "crude" | "nth-day" | "month-end" | "last-thursday" | "third-friday" | "third-wednesday" | "before-day" | "brent";
+export type RollKind = "none" | "before-month" | "crude" | "nth-day" | "month-end" | "last-thursday" | "third-friday" | "third-wednesday" | "before-day" | "brent";
 export interface RollRule {
   kind: RollKind;
   n?: number;
   back?: number;
   day?: number;
-  /** The rule was held against a jump in FMP's own series; the others are the contract's usual notice or expiry day. */
-  checked: boolean;
 }
 export interface Future {
   symbol: string;
@@ -30,46 +28,46 @@ export const FUTURES_EXCHANGE = "FUTURES";
 export const FUTURE_ASSET_TYPE = "Future";
 
 export const FUTURES: readonly Future[] = [
-  { symbol: "ESUSD", name: "E-Mini S&P 500", sector: "Equity Index", currency: "USD", months: "HMUZ", roll: { kind: "third-friday", n: 3, checked: true } },
-  { symbol: "NQUSD", name: "E-Mini Nasdaq 100", sector: "Equity Index", currency: "USD", months: "HMUZ", roll: { kind: "third-friday", n: 3, checked: true } },
-  { symbol: "YMUSD", name: "E-Mini Dow Jones", sector: "Equity Index", currency: "USD", months: "HMUZ", roll: { kind: "third-friday", n: 3, checked: true } },
-  { symbol: "RTYUSD", name: "E-Mini Russell 2000", sector: "Equity Index", currency: "USD", months: "HMUZ", roll: { kind: "third-friday", n: 3, checked: true } },
-  { symbol: "ZTUSD", name: "2-Year Treasury Note", sector: "Rates", currency: "USD", months: "HMUZ", roll: { kind: "before-month", n: 1, checked: false } },
-  { symbol: "ZFUSD", name: "5-Year Treasury Note", sector: "Rates", currency: "USD", months: "HMUZ", roll: { kind: "before-month", n: 1, checked: false } },
-  { symbol: "ZNUSD", name: "10-Year Treasury Note", sector: "Rates", currency: "USD", months: "HMUZ", roll: { kind: "before-month", n: 1, checked: false } },
-  { symbol: "ZBUSD", name: "30-Year Treasury Bond", sector: "Rates", currency: "USD", months: "HMUZ", roll: { kind: "before-month", n: 1, checked: false } },
-  { symbol: "ZQUSD", name: "30-Day Fed Funds", sector: "Rates", currency: "USD", months: "FGHJKMNQUVXZ", roll: { kind: "month-end", checked: false } },
-  { symbol: "DXUSD", name: "US Dollar Index", sector: "Currency", currency: "USD", months: "HMUZ", roll: { kind: "third-wednesday", n: 2, checked: false } },
-  { symbol: "CLUSD", name: "Crude Oil WTI", sector: "Energy", currency: "USD", months: "FGHJKMNQUVXZ", roll: { kind: "crude", n: 3, checked: true } },
-  { symbol: "BZUSD", name: "Brent Crude Oil", sector: "Energy", currency: "USD", months: "FGHJKMNQUVXZ", roll: { kind: "brent", checked: true } },
-  { symbol: "NGUSD", name: "Natural Gas", sector: "Energy", currency: "USD", months: "FGHJKMNQUVXZ", roll: { kind: "before-month", n: 3, checked: true } },
-  { symbol: "RBUSD", name: "RBOB Gasoline", sector: "Energy", currency: "USD", months: "FGHJKMNQUVXZ", roll: { kind: "before-month", n: 1, checked: true } },
-  { symbol: "HOUSD", name: "Heating Oil", sector: "Energy", currency: "USD", months: "FGHJKMNQUVXZ", roll: { kind: "before-month", n: 1, checked: true } },
-  { symbol: "GCUSD", name: "Gold", sector: "Metals", currency: "USD", months: "GJMQZ", roll: { kind: "before-month", n: 1, checked: false } },
-  { symbol: "MGCUSD", name: "Micro Gold", sector: "Metals", currency: "USD", months: "GJMQZ", roll: { kind: "before-month", n: 1, checked: false } },
-  { symbol: "SIUSD", name: "Silver", sector: "Metals", currency: "USD", months: "HKNUZ", roll: { kind: "before-month", n: 1, checked: false } },
-  { symbol: "SILUSD", name: "Micro Silver", sector: "Metals", currency: "USD", months: "HKNUZ", roll: { kind: "before-month", n: 1, checked: false } },
-  { symbol: "HGUSD", name: "Copper", sector: "Metals", currency: "USD", months: "HKNUZ", roll: { kind: "before-month", n: 1, checked: false } },
-  { symbol: "PLUSD", name: "Platinum", sector: "Metals", currency: "USD", months: "FJNV", roll: { kind: "before-month", n: 1, checked: false } },
-  { symbol: "PAUSD", name: "Palladium", sector: "Metals", currency: "USD", months: "HMUZ", roll: { kind: "before-month", n: 1, checked: false } },
-  { symbol: "ALIUSD", name: "Aluminum", sector: "Metals", currency: "USD", months: "FGHJKMNQUVXZ", roll: { kind: "before-month", n: 1, checked: false } },
-  { symbol: "ZCUSX", name: "Corn", sector: "Grains", currency: "USX", months: "HKNUZ", roll: { kind: "before-month", n: 1, checked: true } },
-  { symbol: "KEUSX", name: "KC Wheat", sector: "Grains", currency: "USX", months: "HKNUZ", roll: { kind: "before-month", n: 1, checked: false } },
-  { symbol: "ZSUSX", name: "Soybeans", sector: "Grains", currency: "USX", months: "FHKNQUX", roll: { kind: "before-month", n: 1, checked: false } },
-  { symbol: "ZMUSD", name: "Soybean Meal", sector: "Grains", currency: "USD", months: "FHKNQUVZ", roll: { kind: "before-month", n: 1, checked: false } },
-  { symbol: "ZLUSX", name: "Soybean Oil", sector: "Grains", currency: "USX", months: "FHKNQUVZ", roll: { kind: "before-month", n: 1, checked: false } },
-  { symbol: "ZOUSX", name: "Oats", sector: "Grains", currency: "USX", months: "HKNUZ", roll: { kind: "before-month", n: 1, checked: false } },
-  { symbol: "ZRUSD", name: "Rough Rice", sector: "Grains", currency: "USD", months: "FHKNUX", roll: { kind: "before-month", n: 1, checked: false } },
-  { symbol: "LEUSX", name: "Live Cattle", sector: "Livestock", currency: "USX", months: "GJMQVZ", roll: { kind: "month-end", checked: false } },
-  { symbol: "GFUSX", name: "Feeder Cattle", sector: "Livestock", currency: "USX", months: "FHJKQUVX", roll: { kind: "last-thursday", checked: false } },
-  { symbol: "HEUSX", name: "Lean Hogs", sector: "Livestock", currency: "USX", months: "GJKMNQVZ", roll: { kind: "nth-day", n: 10, checked: false } },
-  { symbol: "DCUSD", name: "Class III Milk", sector: "Livestock", currency: "USD", months: "FGHJKMNQUVXZ", roll: { kind: "month-end", checked: false } },
-  { symbol: "KCUSX", name: "Coffee", sector: "Softs", currency: "USX", months: "HKNUZ", roll: { kind: "before-month", n: 7, checked: false } },
-  { symbol: "CCUSD", name: "Cocoa", sector: "Softs", currency: "USD", months: "HKNUZ", roll: { kind: "before-month", n: 10, checked: false } },
-  { symbol: "SBUSX", name: "Sugar", sector: "Softs", currency: "USX", months: "HKNV", roll: { kind: "before-month", n: 1, checked: false } },
-  { symbol: "CTUSX", name: "Cotton", sector: "Softs", currency: "USX", months: "HKNZ", roll: { kind: "before-month", n: 5, checked: false } },
-  { symbol: "OJUSX", name: "Orange Juice", sector: "Softs", currency: "USX", months: "FHKNUX", roll: { kind: "nth-day", n: 1, checked: false } },
-  { symbol: "LBUSD", name: "Lumber", sector: "Softs", currency: "USD", months: "FHKNUX", roll: { kind: "before-day", n: 1, day: 16, checked: false } },
+  { symbol: "ESUSD", name: "E-Mini S&P 500", sector: "Equity Index", currency: "USD", months: "HMUZ", roll: { kind: "third-friday", n: 3 } },
+  { symbol: "NQUSD", name: "E-Mini Nasdaq 100", sector: "Equity Index", currency: "USD", months: "HMUZ", roll: { kind: "third-friday", n: 3 } },
+  { symbol: "YMUSD", name: "E-Mini Dow Jones", sector: "Equity Index", currency: "USD", months: "HMUZ", roll: { kind: "third-friday", n: 3 } },
+  { symbol: "RTYUSD", name: "E-Mini Russell 2000", sector: "Equity Index", currency: "USD", months: "HMUZ", roll: { kind: "third-friday", n: 2 } },
+  { symbol: "ZTUSD", name: "2-Year Treasury Note", sector: "Rates", currency: "USD", months: "HMUZ", roll: { kind: "before-month", n: 2 } },
+  { symbol: "ZFUSD", name: "5-Year Treasury Note", sector: "Rates", currency: "USD", months: "HMUZ", roll: { kind: "before-month", n: 2 } },
+  { symbol: "ZNUSD", name: "10-Year Treasury Note", sector: "Rates", currency: "USD", months: "HMUZ", roll: { kind: "before-month", n: 2 } },
+  { symbol: "ZBUSD", name: "30-Year Treasury Bond", sector: "Rates", currency: "USD", months: "HMUZ", roll: { kind: "before-month", n: 2 } },
+  { symbol: "ZQUSD", name: "30-Day Fed Funds", sector: "Rates", currency: "USD", months: "FGHJKMNQUVXZ", roll: { kind: "nth-day", n: 1 } },
+  { symbol: "DXUSD", name: "US Dollar Index", sector: "Currency", currency: "USD", months: "HMUZ", roll: { kind: "third-wednesday", n: 3 } },
+  { symbol: "CLUSD", name: "Crude Oil WTI", sector: "Energy", currency: "USD", months: "FGHJKMNQUVXZ", roll: { kind: "crude", n: 2 } },
+  { symbol: "BZUSD", name: "Brent Crude Oil", sector: "Energy", currency: "USD", months: "FGHJKMNQUVXZ", roll: { kind: "brent" } },
+  { symbol: "NGUSD", name: "Natural Gas", sector: "Energy", currency: "USD", months: "FGHJKMNQUVXZ", roll: { kind: "before-month", n: 3 } },
+  { symbol: "RBUSD", name: "RBOB Gasoline", sector: "Energy", currency: "USD", months: "FGHJKMNQUVXZ", roll: { kind: "before-month", n: 2 } },
+  { symbol: "HOUSD", name: "Heating Oil", sector: "Energy", currency: "USD", months: "FGHJKMNQUVXZ", roll: { kind: "before-month", n: 2 } },
+  { symbol: "GCUSD", name: "Gold", sector: "Metals", currency: "USD", months: "GJMQZ", roll: { kind: "before-month", n: 2 } },
+  { symbol: "MGCUSD", name: "Micro Gold", sector: "Metals", currency: "USD", months: "GJMQZ", roll: { kind: "before-month", n: 2 } },
+  { symbol: "SIUSD", name: "Silver", sector: "Metals", currency: "USD", months: "HKNUZ", roll: { kind: "before-month", n: 2 } },
+  { symbol: "SILUSD", name: "Micro Silver", sector: "Metals", currency: "USD", months: "HKNUZ", roll: { kind: "before-month", n: 2 } },
+  { symbol: "HGUSD", name: "Copper", sector: "Metals", currency: "USD", months: "HKNUZ", roll: { kind: "before-month", n: 2 } },
+  { symbol: "PLUSD", name: "Platinum", sector: "Metals", currency: "USD", months: "FJNV", roll: { kind: "before-month", n: 3 } },
+  { symbol: "PAUSD", name: "Palladium", sector: "Metals", currency: "USD", months: "HMUZ", roll: { kind: "nth-day", n: 1 } },
+  { symbol: "ALIUSD", name: "Aluminum", sector: "Metals", currency: "USD", months: "FGHJKMNQUVXZ", roll: { kind: "none" } },
+  { symbol: "ZCUSX", name: "Corn", sector: "Grains", currency: "USX", months: "HKNUZ", roll: { kind: "before-month", n: 1 } },
+  { symbol: "KEUSX", name: "KC Wheat", sector: "Grains", currency: "USX", months: "HKNUZ", roll: { kind: "before-month", n: 10 } },
+  { symbol: "ZSUSX", name: "Soybeans", sector: "Grains", currency: "USX", months: "FHKNQUX", roll: { kind: "before-month", n: 10 } },
+  { symbol: "ZMUSD", name: "Soybean Meal", sector: "Grains", currency: "USD", months: "FHKNQUVZ", roll: { kind: "before-month", n: 10 } },
+  { symbol: "ZLUSX", name: "Soybean Oil", sector: "Grains", currency: "USX", months: "FHKNQUVZ", roll: { kind: "before-day", n: 1, day: 15 } },
+  { symbol: "ZOUSX", name: "Oats", sector: "Grains", currency: "USX", months: "HKNUZ", roll: { kind: "before-month", n: 5 } },
+  { symbol: "ZRUSD", name: "Rough Rice", sector: "Grains", currency: "USD", months: "FHKNUX", roll: { kind: "before-month", n: 10 } },
+  { symbol: "LEUSX", name: "Live Cattle", sector: "Livestock", currency: "USX", months: "GJMQVZ", roll: { kind: "before-month", n: 30, back: -1 } },
+  { symbol: "GFUSX", name: "Feeder Cattle", sector: "Livestock", currency: "USX", months: "FHJKQUVX", roll: { kind: "none" } },
+  { symbol: "HEUSX", name: "Lean Hogs", sector: "Livestock", currency: "USX", months: "GJMQVZ", roll: { kind: "before-month", n: 8 } },
+  { symbol: "DCUSD", name: "Class III Milk", sector: "Livestock", currency: "USD", months: "FGHJKMNQUVXZ", roll: { kind: "before-month", n: 1 } },
+  { symbol: "KCUSX", name: "Coffee", sector: "Softs", currency: "USX", months: "HKNUZ", roll: { kind: "none" } },
+  { symbol: "CCUSD", name: "Cocoa", sector: "Softs", currency: "USD", months: "HKNUZ", roll: { kind: "none" } },
+  { symbol: "SBUSX", name: "Sugar", sector: "Softs", currency: "USX", months: "HKNV", roll: { kind: "before-month", n: 1 } },
+  { symbol: "CTUSX", name: "Cotton", sector: "Softs", currency: "USX", months: "HKNZ", roll: { kind: "before-month", n: 11 } },
+  { symbol: "OJUSX", name: "Orange Juice", sector: "Softs", currency: "USX", months: "FHKNUX", roll: { kind: "none" } },
+  { symbol: "LBUSD", name: "Lumber", sector: "Softs", currency: "USD", months: "FHKNUX", roll: { kind: "before-day", n: 3, day: 16 } },
 ];
 
 const BY_SYMBOL = new Map(FUTURES.map((f) => [f.symbol, f]));
@@ -100,6 +98,7 @@ function rollDay(r: RollRule, y: number, m: number): string {
   const third = (weekday: number) => at(m, 15 + ((weekday - new Date(Date.UTC(y, m, 1)).getUTCDay() + 7) % 7));
   const n = r.n ?? 0;
   switch (r.kind) {
+    case "none": return "";
     case "crude": return before(onOrBefore(at(m - 1, 25)), n);
     case "nth-day": {
       let t = Date.UTC(y, m, 1) - DAY_MS;
@@ -119,20 +118,25 @@ function rollDay(r: RollRule, y: number, m: number): string {
   }
 }
 
+/** The first day a roll is estimated for: before 2023 FMP moved most series on other days. */
+export const FUTURES_ROLLS_FROM = "2023-01-01";
 /** Rolls FMP made on another day than its rule gives, by symbol and the rule's day (futures.go rollsSeen). */
 const ROLLS_SEEN: Record<string, Record<string, string>> = {
   NGUSD: { "2026-12-29": "2026-12-24" },
-  RBUSD: { "2026-12-31": "2026-12-23" },
-  HOUSD: { "2026-12-31": "2026-12-23" },
+  BZUSD: { "2026-12-29": "2026-12-23" },
+  RBUSD: { "2026-12-30": "2026-12-22" },
+  HOUSD: { "2026-12-30": "2026-12-22" },
 };
 
 const LETTERS = "FGHJKMNQUVXZ";
 
 /** The days from `from` to `to` (YYYY-MM-DD, both included) on which FMP's series is estimated to have moved to its
- *  next contract, oldest first: that day's bar is the new one's first. Empty for a symbol that isn't a future. */
+ *  next contract, oldest first: that day's bar is the new one's first. Empty for a symbol that isn't a future or whose roll
+ *  day isn't known, and before FUTURES_ROLLS_FROM. */
 export function futuresRollDays(symbol: string, from: string, to: string): string[] {
   const f = futureOf(symbol);
-  if (!f || !(from <= to)) return [];
+  if (from < FUTURES_ROLLS_FROM) from = FUTURES_ROLLS_FROM;
+  if (!f || f.roll.kind === "none" || !(from <= to)) return [];
   const y0 = +from.slice(0, 4), m0 = +from.slice(5, 7) - 1;
   const count = (+to.slice(0, 4) - y0) * 12 + (+to.slice(5, 7) - 1 - m0) + 3; // a roll is in its month or the two before
   const out: string[] = [];

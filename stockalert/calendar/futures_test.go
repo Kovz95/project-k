@@ -124,24 +124,30 @@ func TestFuturesClosedDayBars(t *testing.T) {
 func TestFuturesRollsSeen(t *testing.T) {
 	for _, c := range []struct{ symbol, day string }{
 		{"NGUSD", "2026-10-28"}, // 2.697 → 3.071 overnight
-		{"CLUSD", "2026-01-20"}, // volume 113,794 → 499,595
-		{"CLUSD", "2026-02-20"}, // volume 113,408 → 351,351
-		{"CLUSD", "2020-04-21"},
+		{"NGUSD", "2025-12-29"},
+		{"NGUSD", "2026-12-24"}, // three sessions early: 3.543 → 3.181
+		{"CLUSD", "2026-01-21"},
+		{"BZUSD", "2026-10-29"},
+		{"BZUSD", "2026-12-23"}, // early: -2.6% overnight, crude unchanged
+		{"HOUSD", "2026-12-22"}, // early: +1.5% overnight
+		{"RBUSD", "2026-12-22"}, // early: +1.5%
 		{"ESUSD", "2026-06-15"}, // over the S&P 500: 3.5 → 72 points
 		{"ESUSD", "2026-12-15"}, // 7 → 66 points
-		{"BZUSD", "2026-10-29"}, // volume x2.2: the session before the last
-		{"BZUSD", "2025-12-29"}, // x2.4: in December the one before that, every year since 2021
-		{"HOUSD", "2026-02-27"},
-		{"NGUSD", "2025-12-29"}, // on its rule in every December before 2026
-		{"NGUSD", "2026-12-24"}, // three sessions early: 3.543 → 3.181
-		{"HOUSD", "2026-12-23"}, // early: volume x1.9
-		{"RBUSD", "2026-12-23"}, // early: x2.0
 		{"ZCUSX", "2026-11-30"}, // 445.75 → 462 over the weekend
+		{"HEUSX", "2024-03-19"}, // +18.3% overnight
+		{"LEUSX", "2024-03-19"},
+		{"LEUSX", "2025-07-21"},
 	} {
 		d := dateOf(t, c.day)
 		if got := FuturesRollDays(c.symbol, d.AddDate(0, 0, -8), d.AddDate(0, 0, 8)); len(got) != 1 || !got[0].Equal(d) {
 			t.Errorf("%s: rolls around %s = %v", c.symbol, c.day, got)
 		}
+	}
+	if got := FuturesRollDays("KCUSX", dateOf(t, "2023-01-01"), dateOf(t, "2026-12-31")); got != nil {
+		t.Errorf("coffee's roll day isn't known: %v", got)
+	}
+	if got := FuturesRollDays("ESUSD", dateOf(t, "2015-01-01"), dateOf(t, "2022-12-31")); got != nil {
+		t.Errorf("rolls before 2023: %v", got)
 	}
 	if got := FuturesRollDays("AAPL", dateOf(t, "2026-01-01"), dateOf(t, "2026-12-31")); got != nil {
 		t.Errorf("a stock has rolls: %v", got)
@@ -199,6 +205,9 @@ func TestFuturesTable(t *testing.T) {
 		if (f.Currency == "USX") != cents {
 			t.Errorf("%s: currency %s", f.Symbol, f.Currency)
 		}
+		if f.Roll.Kind == rollNone {
+			continue
+		}
 		rolls := FuturesRollDays(f.Symbol, dateOf(t, "2026-01-01"), dateOf(t, "2026-12-31"))
 		if n := len(rolls) - len(f.Months); n < -1 || n > 1 {
 			t.Errorf("%s: %d rolls in 2026 for %d contract months", f.Symbol, len(rolls), len(f.Months))
@@ -216,7 +225,7 @@ func TestFuturesFixture(t *testing.T) {
 	}
 	var out []entry
 	for _, f := range Futures {
-		e := entry{Future: f}
+		e := entry{Future: f, Rolls: []string{}}
 		for _, d := range FuturesRollDays(f.Symbol, dateOf(t, "2020-01-01"), dateOf(t, "2027-12-31")) {
 			e.Rolls = append(e.Rolls, d.Format(dateLayout))
 		}
