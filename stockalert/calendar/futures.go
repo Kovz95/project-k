@@ -45,7 +45,8 @@ const (
 type rollKind string
 
 const (
-	rollBeforeMonth    rollKind = "before-month"    // N business days before the 1st of the month Back months earlier
+	rollNone           rollKind = "none"            // FMP's bars show no roll day: none is estimated
+	rollBeforeMonth    rollKind = "before-month"    // N business days before the 1st of the month Back months earlier (-1: later)
 	rollCrude          rollKind = "crude"           // N business days before the 25th of the month before (its last business day if the 25th isn't one)
 	rollNthDay         rollKind = "nth-day"         // the delivery month's Nth business day
 	rollMonthEnd       rollKind = "month-end"       // the delivery month's last business day
@@ -56,16 +57,14 @@ const (
 	rollBrent          rollKind = "brent"           // the second-last business day two months before delivery; in December, the third-last
 )
 
-// RollRule estimates when FMP's series moves from one contract to the next.
+// RollRule estimates when FMP's prices move from one contract to the next. Every
+// rule was read off FMP's own bars (futures-plan.md §3): on a roll day the
+// overnight gap is several times its usual size.
 type RollRule struct {
 	Kind rollKind `json:"kind"`
 	N    int      `json:"n,omitempty"`
 	Back int      `json:"back,omitempty"`
 	Day  int      `json:"day,omitempty"`
-	// Checked: the rule was held against a jump in FMP's own series
-	// (futures-plan.md §3). The others are the contract's usual first-notice or
-	// last-trade day, where FMP is assumed to roll.
-	Checked bool `json:"checked"`
 }
 
 // Future is one of FMP's continuous futures series.
@@ -82,61 +81,58 @@ type Future struct {
 
 const everyMonth = "FGHJKMNQUVXZ"
 
-var (
-	rollIndex      = RollRule{Kind: rollThirdFriday, N: 3, Checked: true}
-	rollNotice     = RollRule{Kind: rollBeforeMonth, N: 1} // the last business day before the delivery month
-	rollNoticeSeen = RollRule{Kind: rollBeforeMonth, N: 1, Checked: true}
-)
+// beforeMonth rolls on the nth business day before the delivery month.
+func beforeMonth(n int) RollRule { return RollRule{Kind: rollBeforeMonth, N: n} }
 
 // Futures are the futures FMP publishes, by sector.
 var Futures = []Future{
-	{"ESUSD", "E-Mini S&P 500", "Equity Index", "USD", "HMUZ", rollIndex},
-	{"NQUSD", "E-Mini Nasdaq 100", "Equity Index", "USD", "HMUZ", rollIndex},
-	{"YMUSD", "E-Mini Dow Jones", "Equity Index", "USD", "HMUZ", rollIndex},
-	{"RTYUSD", "E-Mini Russell 2000", "Equity Index", "USD", "HMUZ", rollIndex},
+	{"ESUSD", "E-Mini S&P 500", "Equity Index", "USD", "HMUZ", RollRule{Kind: rollThirdFriday, N: 3}},
+	{"NQUSD", "E-Mini Nasdaq 100", "Equity Index", "USD", "HMUZ", RollRule{Kind: rollThirdFriday, N: 3}},
+	{"YMUSD", "E-Mini Dow Jones", "Equity Index", "USD", "HMUZ", RollRule{Kind: rollThirdFriday, N: 3}},
+	{"RTYUSD", "E-Mini Russell 2000", "Equity Index", "USD", "HMUZ", RollRule{Kind: rollThirdFriday, N: 2}},
 
-	{"ZTUSD", "2-Year Treasury Note", "Rates", "USD", "HMUZ", rollNotice},
-	{"ZFUSD", "5-Year Treasury Note", "Rates", "USD", "HMUZ", rollNotice},
-	{"ZNUSD", "10-Year Treasury Note", "Rates", "USD", "HMUZ", rollNotice},
-	{"ZBUSD", "30-Year Treasury Bond", "Rates", "USD", "HMUZ", rollNotice},
-	{"ZQUSD", "30-Day Fed Funds", "Rates", "USD", everyMonth, RollRule{Kind: rollMonthEnd}},
+	{"ZTUSD", "2-Year Treasury Note", "Rates", "USD", "HMUZ", beforeMonth(2)},
+	{"ZFUSD", "5-Year Treasury Note", "Rates", "USD", "HMUZ", beforeMonth(2)},
+	{"ZNUSD", "10-Year Treasury Note", "Rates", "USD", "HMUZ", beforeMonth(2)},
+	{"ZBUSD", "30-Year Treasury Bond", "Rates", "USD", "HMUZ", beforeMonth(2)},
+	{"ZQUSD", "30-Day Fed Funds", "Rates", "USD", everyMonth, RollRule{Kind: rollNthDay, N: 1}},
 
-	{"DXUSD", "US Dollar Index", "Currency", "USD", "HMUZ", RollRule{Kind: rollThirdWednesday, N: 2}},
+	{"DXUSD", "US Dollar Index", "Currency", "USD", "HMUZ", RollRule{Kind: rollThirdWednesday, N: 3}},
 
-	{"CLUSD", "Crude Oil WTI", "Energy", "USD", everyMonth, RollRule{Kind: rollCrude, N: 3, Checked: true}},
-	{"BZUSD", "Brent Crude Oil", "Energy", "USD", everyMonth, RollRule{Kind: rollBrent, Checked: true}},
-	{"NGUSD", "Natural Gas", "Energy", "USD", everyMonth, RollRule{Kind: rollBeforeMonth, N: 3, Checked: true}},
-	{"RBUSD", "RBOB Gasoline", "Energy", "USD", everyMonth, rollNoticeSeen},
-	{"HOUSD", "Heating Oil", "Energy", "USD", everyMonth, rollNoticeSeen},
+	{"CLUSD", "Crude Oil WTI", "Energy", "USD", everyMonth, RollRule{Kind: rollCrude, N: 2}},
+	{"BZUSD", "Brent Crude Oil", "Energy", "USD", everyMonth, RollRule{Kind: rollBrent}},
+	{"NGUSD", "Natural Gas", "Energy", "USD", everyMonth, beforeMonth(3)},
+	{"RBUSD", "RBOB Gasoline", "Energy", "USD", everyMonth, beforeMonth(2)},
+	{"HOUSD", "Heating Oil", "Energy", "USD", everyMonth, beforeMonth(2)},
 
-	{"GCUSD", "Gold", "Metals", "USD", "GJMQZ", rollNotice},
-	{"MGCUSD", "Micro Gold", "Metals", "USD", "GJMQZ", rollNotice},
-	{"SIUSD", "Silver", "Metals", "USD", "HKNUZ", rollNotice},
-	{"SILUSD", "Micro Silver", "Metals", "USD", "HKNUZ", rollNotice},
-	{"HGUSD", "Copper", "Metals", "USD", "HKNUZ", rollNotice},
-	{"PLUSD", "Platinum", "Metals", "USD", "FJNV", rollNotice},
-	{"PAUSD", "Palladium", "Metals", "USD", "HMUZ", rollNotice},
-	{"ALIUSD", "Aluminum", "Metals", "USD", everyMonth, rollNotice},
+	{"GCUSD", "Gold", "Metals", "USD", "GJMQZ", beforeMonth(2)},
+	{"MGCUSD", "Micro Gold", "Metals", "USD", "GJMQZ", beforeMonth(2)},
+	{"SIUSD", "Silver", "Metals", "USD", "HKNUZ", beforeMonth(2)},
+	{"SILUSD", "Micro Silver", "Metals", "USD", "HKNUZ", beforeMonth(2)},
+	{"HGUSD", "Copper", "Metals", "USD", "HKNUZ", beforeMonth(2)},
+	{"PLUSD", "Platinum", "Metals", "USD", "FJNV", beforeMonth(3)},
+	{"PAUSD", "Palladium", "Metals", "USD", "HMUZ", RollRule{Kind: rollNthDay, N: 1}},
+	{"ALIUSD", "Aluminum", "Metals", "USD", everyMonth, RollRule{Kind: rollNone}},
 
-	{"ZCUSX", "Corn", "Grains", "USX", "HKNUZ", rollNoticeSeen},
-	{"KEUSX", "KC Wheat", "Grains", "USX", "HKNUZ", rollNotice},
-	{"ZSUSX", "Soybeans", "Grains", "USX", "FHKNQUX", rollNotice},
-	{"ZMUSD", "Soybean Meal", "Grains", "USD", "FHKNQUVZ", rollNotice},
-	{"ZLUSX", "Soybean Oil", "Grains", "USX", "FHKNQUVZ", rollNotice},
-	{"ZOUSX", "Oats", "Grains", "USX", "HKNUZ", rollNotice},
-	{"ZRUSD", "Rough Rice", "Grains", "USD", "FHKNUX", rollNotice},
+	{"ZCUSX", "Corn", "Grains", "USX", "HKNUZ", beforeMonth(1)},
+	{"KEUSX", "KC Wheat", "Grains", "USX", "HKNUZ", beforeMonth(10)},
+	{"ZSUSX", "Soybeans", "Grains", "USX", "FHKNQUX", beforeMonth(10)},
+	{"ZMUSD", "Soybean Meal", "Grains", "USD", "FHKNQUVZ", beforeMonth(10)},
+	{"ZLUSX", "Soybean Oil", "Grains", "USX", "FHKNQUVZ", RollRule{Kind: rollBeforeDay, N: 1, Day: 15}},
+	{"ZOUSX", "Oats", "Grains", "USX", "HKNUZ", beforeMonth(5)},
+	{"ZRUSD", "Rough Rice", "Grains", "USD", "FHKNUX", beforeMonth(10)},
 
-	{"LEUSX", "Live Cattle", "Livestock", "USX", "GJMQVZ", RollRule{Kind: rollMonthEnd}},
-	{"GFUSX", "Feeder Cattle", "Livestock", "USX", "FHJKQUVX", RollRule{Kind: rollLastThursday}},
-	{"HEUSX", "Lean Hogs", "Livestock", "USX", "GJKMNQVZ", RollRule{Kind: rollNthDay, N: 10}},
-	{"DCUSD", "Class III Milk", "Livestock", "USD", everyMonth, RollRule{Kind: rollMonthEnd}},
+	{"LEUSX", "Live Cattle", "Livestock", "USX", "GJMQVZ", RollRule{Kind: rollBeforeMonth, N: 30, Back: -1}},
+	{"GFUSX", "Feeder Cattle", "Livestock", "USX", "FHJKQUVX", RollRule{Kind: rollNone}},
+	{"HEUSX", "Lean Hogs", "Livestock", "USX", "GJMQVZ", beforeMonth(8)},
+	{"DCUSD", "Class III Milk", "Livestock", "USD", everyMonth, beforeMonth(1)},
 
-	{"KCUSX", "Coffee", "Softs", "USX", "HKNUZ", RollRule{Kind: rollBeforeMonth, N: 7}},
-	{"CCUSD", "Cocoa", "Softs", "USD", "HKNUZ", RollRule{Kind: rollBeforeMonth, N: 10}},
-	{"SBUSX", "Sugar", "Softs", "USX", "HKNV", rollNotice},
-	{"CTUSX", "Cotton", "Softs", "USX", "HKNZ", RollRule{Kind: rollBeforeMonth, N: 5}},
-	{"OJUSX", "Orange Juice", "Softs", "USX", "FHKNUX", RollRule{Kind: rollNthDay, N: 1}},
-	{"LBUSD", "Lumber", "Softs", "USD", "FHKNUX", RollRule{Kind: rollBeforeDay, N: 1, Day: 16}},
+	{"KCUSX", "Coffee", "Softs", "USX", "HKNUZ", RollRule{Kind: rollNone}},
+	{"CCUSD", "Cocoa", "Softs", "USD", "HKNUZ", RollRule{Kind: rollNone}},
+	{"SBUSX", "Sugar", "Softs", "USX", "HKNV", beforeMonth(1)},
+	{"CTUSX", "Cotton", "Softs", "USX", "HKNZ", beforeMonth(11)},
+	{"OJUSX", "Orange Juice", "Softs", "USX", "FHKNUX", RollRule{Kind: rollNone}},
+	{"LBUSD", "Lumber", "Softs", "USD", "FHKNUX", RollRule{Kind: rollBeforeDay, N: 3, Day: 16}},
 }
 
 var futureBySymbol = func() map[string]Future {
@@ -147,14 +143,18 @@ var futureBySymbol = func() map[string]Future {
 	return m
 }()
 
+// futuresRollsFrom is the first day a roll is estimated for: before 2023 FMP
+// moved most series on other days, near the contract's expiry.
+const futuresRollsFrom = "2023-01-01"
+
 // rollsSeen are rolls FMP made on another day than its rule gives, by symbol and
-// the rule's day. In December 2026 it switched three energy contracts days
-// before they expired, which it hadn't in any December since 2020
-// (futures-plan.md §3).
+// the rule's day. In December 2026 it switched four energy contracts days early,
+// which it hadn't in the Decembers before.
 var rollsSeen = map[string]map[string]string{
 	"NGUSD": {"2026-12-29": "2026-12-24"},
-	"RBUSD": {"2026-12-31": "2026-12-23"},
-	"HOUSD": {"2026-12-31": "2026-12-23"},
+	"BZUSD": {"2026-12-29": "2026-12-23"},
+	"RBUSD": {"2026-12-30": "2026-12-22"},
+	"HOUSD": {"2026-12-30": "2026-12-22"},
 }
 
 // FutureOf is the future FMP publishes under symbol, if it is one.
@@ -285,13 +285,17 @@ func isGoodFriday(day time.Time) bool {
 // FuturesRollDays are the days from `from` to `to` (calendar dates, both
 // included) on which FMP's series is estimated to have moved to its next
 // contract, oldest first: that day's bar is the first of the new one. Empty for
-// a symbol that isn't a future.
+// a symbol that isn't a future or whose roll day
+// isn't known, and before futuresRollsFrom.
 func FuturesRollDays(symbol string, from, to time.Time) []time.Time {
 	f, ok := FutureOf(symbol)
-	if !ok {
+	if !ok || f.Roll.Kind == rollNone {
 		return nil
 	}
 	from, to = civilDate(from), civilDate(to)
+	if first, _ := time.Parse(dateLayout, futuresRollsFrom); from.Before(first) {
+		from = first
+	}
 	var out []time.Time
 	// A roll falls in its delivery month or the two before it.
 	for m := time.Date(from.Year(), from.Month(), 1, 0, 0, 0, 0, time.UTC); !m.After(to.AddDate(0, 3, 0)); m = m.AddDate(0, 1, 0) {

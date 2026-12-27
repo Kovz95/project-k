@@ -589,7 +589,8 @@ the two together (`UPDATE_FUTURES=1 go test ./calendar`).
 - `RTYUSD`, `MGCUSD`, `SILUSD` and `ALIUSD` look like exchange rates, and `USX` is US cents: ask `isFuture` / `FutureOf`
   before a pattern on the symbol.
 - They are in no list of companies (`universeSync.ts`), and have no dollar volume.
-- Prices are raw. Roll days are estimated (`futuresRollDays`), marked on Charts and noted on alerts; say "estimated".
+- Prices are raw. Roll days are estimated (`futuresRollDays`) by rules read off the overnight gap in FMP's bars (plan §3),
+  marked on Charts and noted on alerts; say "estimated". None before 2023, nor for five contracts that show none.
 - Hourly alerts are checked only on an hour the contract traded (skip reason `no_new_bar`).
 - Tests: `futures`, `go test ./calendar`.
 
