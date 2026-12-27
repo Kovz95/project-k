@@ -620,7 +620,7 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   `pause_alerts`, `mark_inbox`, `mark_nightly_read`, `edit_inbox_channel`, `route_inbox`, `set_signal_read`, `run_now`, and the pages' own saves `set_tag`, `set_tag_column`, `set_classification`,
   `add_chart_note`, `edit_chart_note`, `save_chart`, `delete_chart`, `exclude_names`, `book_snapshot`, `restore_book`, `set_my_ranking`, `set_rank_calls`, `save_pair_composite`, `save_pair_judge`, `save_scan_setup`,
   `save_scanner_preset`, `save_ranking_template`, `save_screener_preset`, `save_page_template`,
-  `save_pullback_setup`, `delete_saved`, `log_setup`, `set_setups_log`) are registered with `writes`: a connection has them only
+  `save_pullback_setup`, `save_matrix_list`, `delete_saved`, `log_setup`, `set_setups_log`) are registered with `writes`: a connection has them only
   when the box on the consent page was ticked (`viz:write`), and none runs as a job. Another one goes behind that
   scope too, and the consent page's box (`consentPage`) has to name what it does.
 - A tool that writes sends what the site's own page would (the alert update whole, the Scanner's nightly scan

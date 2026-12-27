@@ -141,6 +141,7 @@ import { useGlobalUniverse } from "@/lib/globalUniverse";
 import { CORR_PARTS, corrHint } from "@/lib/hints/correlation";
 import { getHint, type Hint } from "@/lib/hints/types";
 import { ValuationAsOfChip } from "@/components/ValuationAsOf";
+import { MATRIX_LISTS_KEY, matrixListsUpdated, matrixListsWithSaved, matrixListsWithout, sanitizeMatrixLists, type MatrixList } from "@/lib/matrixLists";
 
 // ── Types ──
 interface TickerMeta {
@@ -375,14 +376,8 @@ function persistPairTemplates(list: PairTemplate[]): void {
   saveServerPref(PAIR_TEMPLATES_KEY, list);
 }
 
-// Named custom lists for the Matrix tab's Custom scope (server-synced).
-interface MatrixList { id: string; name: string; specs: string[] }
-const MATRIX_LISTS_KEY = "reit-viz:corr-matrix-lists";
-function sanitizeMatrixLists(raw: any): MatrixList[] {
-  if (!Array.isArray(raw)) return [];
-  return raw.filter((l) => l && typeof l.id === "string" && typeof l.name === "string" && Array.isArray(l.specs))
-    .map((l) => ({ id: l.id, name: l.name, specs: l.specs.filter((s: any) => typeof s === "string") }));
-}
+// Named custom lists for the Matrix tab's Custom scope (server-synced): lib/matrixLists, which the connector's
+// save_matrix_list saves with.
 function loadMatrixLists(): MatrixList[] {
   try {
     return sanitizeMatrixLists(JSON.parse(localStorage.getItem(MATRIX_LISTS_KEY) || "[]"));
@@ -3357,19 +3352,14 @@ export default function Correlation() {
     setMatrixLists(next);
     saveServerPref(MATRIX_LISTS_KEY, next);
   }, []);
-  // Saving under an existing name overwrites that list (case-insensitive).
+  // Saving under an existing name overwrites that list (case-insensitive): lib/matrixLists.
   const saveMatrixList = useCallback(() => {
     if (matrixSpecs.length === 0) return;
-    const name = matrixListName.trim() || `List ${matrixLists.length + 1}`;
-    const existing = matrixLists.find((l) => l.name.toLowerCase() === name.toLowerCase());
-    const next = existing
-      ? matrixLists.map((l) => (l.id === existing.id ? { ...l, specs: [...matrixSpecs] } : l))
-      : [...matrixLists, { id: `ml_${Date.now().toString(36)}`, name, specs: [...matrixSpecs] }];
-    persistMatrixLists(next);
+    persistMatrixLists(matrixListsWithSaved(matrixLists, matrixListName, matrixSpecs, Date.now()));
     setMatrixListName("");
   }, [matrixSpecs, matrixListName, matrixLists, persistMatrixLists]);
   const deleteMatrixList = useCallback((id: string) => {
-    persistMatrixLists(matrixLists.filter((l) => l.id !== id));
+    persistMatrixLists(matrixListsWithout(matrixLists, id));
   }, [matrixLists, persistMatrixLists]);
 
   const toggleWindow = useCallback((w: number) => {
@@ -4487,7 +4477,7 @@ export default function Correlation() {
                         <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/85">{l.specs.length}</span>
                         <Hinted id="matrix-list-update"><button
                           className="opacity-0 group-hover:opacity-100 p-0.5 text-[9px] text-muted-foreground hover:text-primary"
-                          onClick={() => persistMatrixLists(matrixLists.map((x) => (x.id === l.id ? { ...x, specs: [...matrixSpecs] } : x)))}
+                          onClick={() => persistMatrixLists(matrixListsUpdated(matrixLists, l.id, matrixSpecs))}
                           disabled={matrixSpecs.length === 0}
                           data-testid={`matrix-list-update-${slug}`}
                         >

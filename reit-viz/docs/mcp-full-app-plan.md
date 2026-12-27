@@ -148,6 +148,16 @@ of A1 above, one pull request a page, after A4's judge builder.
    saves are its Templates bar (still to do: the page has no Screen entry yet) and its bookmarks, kept in the
    browser alone. The moved code was run against the old on two seeds (24,000 checks each: the same; 17 of 17
    changes caught).
+5. **Correlation's matrix lists** (2026-12-27): `save_matrix_list` saves a named list of series under the Matrix
+   tab's Saved lists, as its Save does (`lib/matrixLists`, the tab's Save, ↻ and × moved out of the page as they
+   stood), so one click there loads them. It takes `series` as `run_page`'s `correlation_matrix` does, or a saved
+   `list` with a `metric`, and keeps them in the series picker's own spelling (`TICKER:close` for a bare ticker, a
+   basket by its id), each once. A macro series must be in the catalog and a basket saved. A list of the same name
+   in any case is replaced only with `replace` (keeping its id and name, as the Save does); `delete_saved` takes
+   `matrix_list`. The tab's two other saves wait: a pair template is the Pairwise tab's charts and indicators as
+   they stand (its layout and its indicators' state would have to come out of the page first), and a scan preset
+   is what the Dislocations panel's nightly screen reopens with, which A3 builds (`corr-dislocation`). The moved
+   code was run against the old on two seeds (47,066 and 47,149 checks: the same; 20 of 20 changes caught).
 
 **A3. A nightly screen from any Research page.** `save_nightly_scan` saves the Scanner's kind only. Each Research
 page's "Alert me" builds a spec inside its component; as phase B moves those builders out, the same tool saves
@@ -814,7 +824,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 261: 207 covered, 18 partly, 16 to build, 7 off, 13 need none |
+| Things a person does on viz's pages | 263: 208 covered, 18 partly, 17 to build, 7 off, 13 need none |
 | Things a person does in the alert section | 50: 39 covered, 0 partly, 1 to build, 9 off, 1 need none |
 | Server routes | 272: 194 covered, 0 partly, 12 to build, 46 off, 20 need none |
 | Alert section actions | 133: 84 covered, 0 partly, 0 to build, 47 off, 2 need none |
@@ -960,7 +970,9 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Drivers: which macro series or lists move with a name or a list's close | ✅ `run_page`, `page_runs` |
 |  | Dislocation scan: pairs that have come apart | ✅ `run_page`, `page_runs` |
 |  | Its nightly screen (`corr-dislocation`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
-|  | Save a matrix list, a pair template, a scan preset | ☐ A2 |
+|  | Save a matrix list (its series, by name), or update or delete one | ✅ `save_matrix_list`, `delete_saved` |
+|  | Save a pair template | ☐ A2 |
+|  | Save a scan preset | ☐ A2 |
 | **Liquidity and Capacity** `/liquidity-capacity` | Dollar volume a name trades | ✅ `liquidity` |
 |  | Largest position and days to exit for a fund size; the same for a pair | ✅ `liquidity` |
 

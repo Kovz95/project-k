@@ -75,6 +75,8 @@ import { SCANNER_OPENS, scannerPresetOf } from "@/stock-alerts/lib/scanner-prese
 import { presetsWithout } from "@/lib/pagePresetList";
 import type { SavedMtfSetup } from "@/stock-alerts/lib/mtf-setup-types";
 import { TEMPLATE_PAGES, storedTemplates, templateId, templatePrefPath } from "./pageTemplateKeys";
+import { MATRIX_LISTS_KEY, matrixListsWithout } from "@/lib/matrixLists";
+import { storedMatrixLists } from "./matrixLists";
 import type { SavedPreset, ScannerTimeframe } from "@/stock-alerts/lib/store/scanner";
 import { applyStockDatabaseFilters, type AssetTypeFilter, type StockDatabaseFiltersState } from "@/stock-alerts/app/database/stock/_components/types";
 import type { FullStockMetadataRow } from "../stockAlerts/actions/stock-database-actions";
@@ -4334,6 +4336,14 @@ export function siteWriteTools(k: Kit): void {
         return { name: s.name, direction: s.direction, trend: s.trendRule, trigger: s.pullbackRule, rules: s.trendRows.length + s.triggerRows.length, saved_at: s.savedAt ?? null };
       },
     },
+    // Correlation › Matrix's saved list × (pages/Correlation.tsx deleteMatrixList → lib/matrixLists matrixListsWithout):
+    // the lists without it, written back to the tab's pref.
+    matrix_list: {
+      what: "a list of series on Correlation's Matrix tab (its Saved lists)",
+      list: async () => (await storedMatrixLists(api, need)).map((l) => ({ ...l, label: l.name })),
+      del: async (id) => need(await api.post(templatePrefPath(MATRIX_LISTS_KEY), { value: matrixListsWithout(await storedMatrixLists(api, need), String(id)) }), "deleting the matrix list"),
+      shown: (x) => ({ id: x.id, name: x.label, series: Array.isArray(x.specs) ? x.specs.length : null }),
+    },
     // Daily Ranks' Remove (pages/DailyRanks.tsx → lib/dailyRanksClient deleteSetup): a DELETE. Its saved days go with it,
     // as the page's question says.
     daily_ranks_list: {
@@ -4356,7 +4366,7 @@ export function siteWriteTools(k: Kit): void {
   };
   tool("delete_saved", {
     title: "Delete something a page saved",
-    description: "Delete one thing a page saved, as that page's own delete does, for good: `kind` says what (a ranking template, a Scanner template or preset, a Stock Screener preset, a Research page's template, a Pullback in trend setup, a Daily Ranks list, a Setups log, a snapshot of the Book, a Pair Rank composite, one of your judges from Pair Rank's judge builder), `which` is its id or its exact label. Without `which` the kind's saved ones are listed and nothing changes. Only when the person asked for that one to go: there is no undo. Two of one label are told apart by id.",
+    description: "Delete one thing a page saved, as that page's own delete does, for good: `kind` says what (a ranking template, a Scanner template or preset, a Stock Screener preset, a Research page's template, a Pullback in trend setup, a list of series on Correlation's Matrix tab, a Daily Ranks list, a Setups log, a snapshot of the Book, a Pair Rank composite, one of your judges from Pair Rank's judge builder), `which` is its id or its exact label. Without `which` the kind's saved ones are listed and nothing changes. Only when the person asked for that one to go: there is no undo. Two of one label are told apart by id.",
     inputSchema: {
       kind: z.enum(Object.keys(SAVED_KINDS) as [string, ...string[]]).describe(Object.entries(SAVED_KINDS).map(([k, v]) => `${k}: ${v.what}`).join("; ")),
       which: z.union([z.number().int().min(1), z.string().min(1).max(120)]).optional().describe("its id, or its exact label (case aside); left out, the kind's saved ones are listed"),

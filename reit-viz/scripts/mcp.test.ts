@@ -65,6 +65,7 @@ import { SCANNER_OPENS, scannerPresetOf } from "../client/src/stock-alerts/lib/s
 import { presetsWithSaved, type PagePreset } from "../client/src/lib/pagePresetList";
 import { isModeScopedKey } from "../client/src/lib/dataModeBoot";
 import { TEMPLATE_PAGES } from "../server/mcp/pageTemplateKeys";
+import { MATRIX_LISTS_KEY, matrixListsWithSaved, type MatrixList } from "../client/src/lib/matrixLists";
 import { DEFAULT_PULLBACK_SETUP, applySetupTemplate, chooseSetupTrend, chooseSetupTrigger, pullbackAlertName, pullbackExpressions, type PullbackSetup } from "../client/src/stock-alerts/app/alerts/add/_components/pullbackPreset";
 import { SETUP_TEMPLATES } from "../client/src/stock-alerts/app/alerts/add/_components/setupRules";
 import { toSavedMtfSetup, type SavedMtfSetup } from "../client/src/stock-alerts/lib/mtf-setup-types";
@@ -2863,10 +2864,10 @@ test("the tools that change something: only with the box ticked, each as the sit
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
     return c;
   };
-  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "restore_book", "route_inbox", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pullback_setup", "save_ranking_template", "save_research_screen", "save_scan_setup", "save_scanner_preset", "save_screener_preset", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
+  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "restore_book", "route_inbox", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_matrix_list", "save_nightly_scan", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pullback_setup", "save_ranking_template", "save_research_screen", "save_scan_setup", "save_scanner_preset", "save_screener_preset", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
   // The consent page says what the box covers; without it none of these tools is there to call.
   const asked = await connect(cookie, "asked");
-  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner template or preset, a ranking template, a Stock Screener preset, a template on a Research page's Templates bar or a Pullback in trend setup \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
+  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner template or preset, a ranking template, a Stock Screener preset, a template on a Research page's Templates bar, a Pullback in trend setup or a list of series on Correlation's Matrix tab \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
   assert.match((await connect(cookie)).html, /It can't change or delete what you've saved, send messages, or create alerts\./);
   const reader = await open(asked.tokens);
   assert.ok(!(await reader.listTools()).tools.some((t) => WRITES.includes(t.name)));
@@ -2876,7 +2877,7 @@ test("the tools that change something: only with the box ticked, each as the sit
   const writer = await open((await connect(cookie, "ticked")).tokens);
   const tools = (await writer.listTools()).tools;
   assert.deepEqual(tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name).sort(), WRITES);
-  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "edit_inbox_channel", "merge_lists", "restore_book", "route_inbox", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pullback_setup", "save_scanner_preset", "set_my_ranking", "set_rank_calls", "set_tag_column"], "a tool that can delete for good says so");
+  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "edit_inbox_channel", "merge_lists", "restore_book", "route_inbox", "save_matrix_list", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pullback_setup", "save_scanner_preset", "set_my_ranking", "set_rank_calls", "set_tag_column"], "a tool that can delete for good says so");
   for (const t of tools) assert.ok((t.description ?? "").length > 40 && (t.description ?? "").length < 1200, t.name);
   const run = async (name: string, args: Record<string, unknown>) => {
     const r = await writer.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
@@ -3779,6 +3780,54 @@ test("the tools that change something: only with the box ticked, each as the sit
   assert.deepEqual([pbGone.deleted, pbGone.was.name, pbGone.was.direction, pbGone.left], [true, "Rips", "short", 4]);
   assert.deepEqual(sent("mtf-setup-actions.deleteMtfSetup").map((c) => c.arg), ["Rips"], "the stored name, as the builder sends it");
   site.mtfSetups = [];
+
+  // save_matrix_list: Correlation › Matrix's Save (pages/Correlation.tsx saveMatrixList → lib/matrixLists), the list
+  // in the series picker's own spelling.
+  site.prefs.delete(MATRIX_LISTS_KEY);
+  const mlStored = () => site.prefs.get(MATRIX_LISTS_KEY) as MatrixList[];
+  assert.match((await run("save_matrix_list", { name: " ", series: ["AAA"] })).error!, /the name is empty/);
+  assert.match((await run("save_matrix_list", { name: "X" })).error!, /give series or a saved list, one of the two/);
+  assert.match((await run("save_matrix_list", { name: "X", series: ["AAA"], list: "My Office" })).error!, /one of the two/);
+  assert.match((await run("save_matrix_list", { name: "X", series: ["AAA"], metric: "p_ffo" })).error!, /metric goes with a list/);
+  assert.match((await run("save_matrix_list", { name: "X", series: ["MACRO:NOPE"] })).error!, /no macro series "NOPE" in the site's catalog/);
+  assert.match((await run("save_matrix_list", { name: "X", series: ["BASKET:zz"] })).error!, /no saved basket "zz"/);
+  assert.match((await run("save_matrix_list", { name: "X", series: ["A/B"] })).error!, /not a series: A\/B/);
+  assert.match((await run("save_matrix_list", { name: "X", list: "Nobody" })).error!, /no basket named "Nobody"/);
+  assert.equal(site.prefs.get(MATRIX_LISTS_KEY), undefined, "nothing refused is saved");
+  const mlFirst = (await run("save_matrix_list", { name: " Offices ", series: ["aaa", "BBB:p_ffo", "macro:DGS10", "basket:my office", "AAA:close", "BASKET:b2", " CCC: p_affo "] })).data;
+  const mlWant = ["AAA:close", "BBB:p_ffo", "MACRO:DGS10", "BASKET:b1", "BASKET:b2", "CCC:p_affo"];
+  assert.deepEqual([mlFirst.saved, mlFirst.name, mlFirst.series, mlFirst.lists_now], [true, "Offices", mlWant, 1], "the picker's spellings, each once, in order");
+  assert.deepEqual(mlStored(), matrixListsWithSaved([], " Offices ", mlWant, Number.parseInt(mlFirst.id.slice(3), 36)), "the list the tab's own Save makes");
+  assert.match(mlFirst.id, /^ml_[0-9a-z]+$/);
+  const mlTwo = (await run("save_matrix_list", { name: "Rates", list: "Scratch", metric: "p_ffo" })).data;
+  const members = (name: string) => site.baskets.find((b) => b.name === name)!.tickers as string[];
+  assert.deepEqual([mlTwo.series, mlTwo.lists_now], [members("Scratch").map((t) => `${t}:p_ffo`), 2], "a list's members on the metric");
+  assert.deepEqual((await run("save_matrix_list", { name: "Close only", list: "My Office" })).data.series, members("My Office").map((t) => `${t}:close`), "close by default, as correlation_matrix reads a list");
+  const mlTwin = (await run("save_matrix_list", { name: "OFFICES", series: ["DDD"] })).data;
+  assert.deepEqual([mlTwin.saved, mlTwin.already_there.id, mlTwin.already_there.name, mlStored().length], [false, mlFirst.id, "Offices", 3], "a twin in any case is kept unless replace");
+  const mlOver = (await run("save_matrix_list", { name: "OFFICES", series: ["DDD"], replace: true })).data;
+  assert.deepEqual([mlOver.saved, mlOver.replaced, mlOver.had, mlOver.id, mlOver.name, mlOver.series], [true, true, 6, mlFirst.id, "Offices", ["DDD:close"]], "its id and name kept, as the tab's Save keeps them");
+  assert.deepEqual(mlStored().map((l) => l.name), ["Offices", "Rates", "Close only"], "in place, not moved last");
+  site.prefs.set(MATRIX_LISTS_KEY, { not: "a list" });
+  assert.match((await run("save_matrix_list", { name: "Y", series: ["AAA"] })).error!, /aren't a list: left as they are/);
+  assert.match((await run("delete_saved", { kind: "matrix_list" })).error!, /aren't a list: left as they are/);
+  site.prefs.set(MATRIX_LISTS_KEY, [{ id: "ml_a", name: "Old", specs: ["AAA:close", 7] }, { bad: true }]);
+  const mlListed = (await run("delete_saved", { kind: "matrix_list" })).data;
+  assert.deepEqual(mlListed.saved, [{ id: "ml_a", name: "Old", series: 1 }], "read as the tab reads them (sanitizeMatrixLists)");
+  await run("save_matrix_list", { name: "New", series: ["BBB"] });
+  assert.deepEqual(mlStored().map((l) => [l.name, l.specs]), [["Old", ["AAA:close"]], ["New", ["BBB:close"]]], "a save writes what the tab holds: the bad entries gone, as the page's own next save drops them");
+  const mlGone = (await run("delete_saved", { kind: "matrix_list", which: "old" })).data;
+  assert.deepEqual([mlGone.deleted, mlGone.was.id, mlGone.left, mlStored().map((l) => l.name)], [true, "ml_a", 1, ["New"]]);
+  const corrSrc = fs.readFileSync(path.join(import.meta.dirname, "..", "client/src/pages/Correlation.tsx"), "utf8").replace(/\r\n/g, "\n");
+  for (const bit of [
+    "persistMatrixLists(matrixListsWithSaved(matrixLists, matrixListName, matrixSpecs, Date.now()));", "persistMatrixLists(matrixListsWithout(matrixLists, id));",
+    "onClick={() => persistMatrixLists(matrixListsUpdated(matrixLists, l.id, matrixSpecs))}", "if (!cancelled && srv) setMatrixLists(sanitizeMatrixLists(srv));",
+    "onClick={() => setMatrixSpecs([...l.specs])}", "if (spec && !matrixSpecs.includes(spec)) {", "saveServerPref(MATRIX_LISTS_KEY, next);",
+    "if (metric) onChange(`MACRO:${metric}`);", "if (basketId) onChange(`${BASKET_SPEC_PREFIX}${basketId}`);", "if (ticker) onChange(`${ticker}:${resolvedMetric}`);",
+  ]) assert.ok(corrSrc.includes(bit), bit);
+  assert.match(fs.readFileSync(path.join(import.meta.dirname, "..", "client/src/lib/driverScanRun.ts"), "utf8"), /export const BASKET_SPEC_PREFIX = "BASKET:";/);
+  assert.equal(isModeScopedKey(MATRIX_LISTS_KEY), false, "one list for both data sources");
+  site.prefs.delete(MATRIX_LISTS_KEY);
 
   // save_ranking_template: the Ranking page's own body.
   fresh();
