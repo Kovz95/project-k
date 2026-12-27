@@ -626,6 +626,36 @@ const pcaRun: ResearchRun = async (spec) => {
   };
 };
 
+// ── Evaluate: one configuration's record on each name, signal by signal ──────────────────────────────────────────
+/** A record as an Evaluate run answers it (lib/backtestResult BacktestResult): the horizons' table, every signal, and
+ *  the running total at the page's primary horizon. Returns are percent, hit and win rates fractions, as the page
+ *  holds them; the per-signal profiles the Hit Conditions panel reads stay out. */
+const recordOf = (r: import("@/lib/backtestResult").BacktestResult) => ({
+  signals: r.signalCount, first: r.firstSignalDate, last: r.lastSignalDate,
+  horizons: r.rows.map((h) => ({ horizon: h.horizon, count: h.count, hitRate: six(h.hitRate), winRate: six(h.winRate), avgReturn: six(h.avgReturn), medianReturn: six(h.medianReturn), stdReturn: six(h.stdReturn), tStat: six(h.tStat), avgTrough: six(h.avgTrough) })),
+  record: r.signals.map((x) => ({ n: x.num, date: x.date, entry: six(x.entryPrice), returns: Object.fromEntries(Object.entries(x.returns).map(([h, v]) => [h, six(v)])), hit: x.hitTarget })),
+  total: r.equityCurve.length ? six(r.equityCurve[r.equityCurve.length - 1].cumReturn) : null, totalOver: r.equityCurve.length,
+});
+
+// RSI Regime (/rsi-regime), Evaluate: lib/rsiRegimeEvaluate rsiEvaluateRun, the page's own handler moved out, on each
+// name as the page's single-name mode reads one. spec: { list: metas, datePreset, settings: the Evaluate tab's state }.
+const rsiEvaluate: ResearchRun = async (spec) => {
+  const [ev, fr, input] = await Promise.all([import("@/lib/rsiRegimeEvaluate"), import("@/lib/forwardReturns"), import("@/lib/optimizerInputSeries")]);
+  const s = spec.settings;
+  const rows = await boundedMap(spec.list as any[], async (meta) => {
+    const out = await ev.rsiEvaluateRun({
+      runMode: "single", pairTickerA: "", pairTickerB: "", selectedTicker: meta.ticker, filteredByUniverse: [], basketTickers: [], basketMode: "separate", baskets: [],
+      inputSelection: input.defaultInputSelection, dateRange: fr.createDateRangeFromPreset(spec.datePreset), frequency: s.frequency,
+      evalSignalMode: s.evalSignalMode, evalRsiPeriod: s.evalRsiPeriod, evalOsLevel: s.evalOsLevel, evalObLevel: s.evalObLevel, evalSide: s.evalSide, targetReturn: s.targetReturn, minHold: s.minHold,
+    });
+    // Under a year of bars in the range, or no prices: said, not dropped.
+    if (!out) return { ticker: meta.ticker, none: true };
+    const d = out.priceContext.dates;
+    return { ticker: meta.ticker, bars: d.length, from: d[0] ?? null, to: d[d.length - 1] ?? null, ...recordOf(out.result) };
+  }, { concurrency: SWEEP_LANES });
+  return { rows, asked: (spec.list as any[]).length };
+};
+
 // ── Universal Hit-Rate (/universal-screener): the page's Run on single names, lib/universalSweep runUniversalSweep,
 // with the settings as the page resolves them (none picked = its default signals). The answer is the library the
 // page would then hold, slim as its "Alert me" keeps it (the nightly re-detection reads these fields). No worker
@@ -649,6 +679,7 @@ const universalSweep: ResearchRun = async (spec) => {
 };
 
 export const RESEARCH: Record<string, ResearchRun> = {
+  "research-rsi-evaluate": rsiEvaluate,
   "research-universal-sweep": universalSweep,
   "research-ma-cross": maCross,
   "research-rsi-regime": rsiRegime,

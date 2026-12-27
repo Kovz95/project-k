@@ -54,7 +54,7 @@ import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency } from "@/lib/useFrequency";
-import { RSI_REGIME_DEFAULTS, RSI_SCREEN_DEFAULTS, rsiRegimeResample, rsiScreenOf, rsiScreenSpec, rsiScreenSummary } from "@/lib/rsiRegimeDefaults";
+import { RSI_EVAL_DEFAULTS, RSI_REGIME_DEFAULTS, RSI_SCREEN_DEFAULTS, rsiRegimeResample, rsiScreenOf, rsiScreenSpec, rsiScreenSummary } from "@/lib/rsiRegimeDefaults";
 import { HOURLY_MAX_NAMES } from "@/lib/hourlyRsiData";
 import { HOURLY_PLOT_HINT } from "@/lib/hourlyBars";
 import { weeklyDownsample as resampleWeekly, weeklyDownsamplePrices, expandWeeklyToDaily } from "@/lib/weeklyDownsample";
@@ -118,6 +118,7 @@ import {
 } from "@/lib/rsiRegimeSweep";
 import { createSweepPool } from "@/lib/sweepPool";
 import { isMetricInput, loadSignalSeries, inputMetricOf, signalNote, metricHandoffSeries } from "@/lib/signalSeries";
+import { rsiEvaluateRun } from "@/lib/rsiRegimeEvaluate";
 import { runRsiRegimeItem, buildFiringInfo, firingMatches, detectRsiCategorySignals, RSI_TRANSITIONS, getBasketOhlc, fetchWorkbookSeriesForTicker, type FiringInfo } from "@/lib/rsiRegimeEngine";
 
 
@@ -268,7 +269,7 @@ export default function RSIRegimeOptimizer() {
     : signalNote(inputSelection);
   const tickerInitRef = useRef(false);
   const [activeTab, setActiveTab] = useState("optimize");
-  const [evalSide, setEvalSide] = useState<"long" | "short">("long");
+  const [evalSide, setEvalSide] = useState<"long" | "short">(RSI_EVAL_DEFAULTS.side);
   const [evalResult, setEvalResult] = usePersistedState<any>("rsi:evalResult", null);
   // Plot-freshness guard: the plot-input key captured when the last Evaluate
   // STARTED (null after a persisted restore → Plot disabled until re-run).
@@ -280,7 +281,7 @@ export default function RSIRegimeOptimizer() {
   const [evalRsiPeriod, setEvalRsiPeriod] = useState(RSI_SCREEN_DEFAULTS.period);
   const [evalOsLevel, setEvalOsLevel] = useState(RSI_SCREEN_DEFAULTS.os);
   const [evalObLevel, setEvalObLevel] = useState(RSI_SCREEN_DEFAULTS.ob);
-  const [minHold, setMinHold] = useState(0);
+  const [minHold, setMinHold] = useState(RSI_EVAL_DEFAULTS.minHold);
   // Screen-this-config: pending spec + per-ticker firing info (in-memory).
   const screenRef = useRef<{ period: number; os: number; ob: number; category: string; label: string } | null>(null);
   // The screen spec of the latest run (screenRef is consumed at run start) — what "Alert me" stores.
@@ -576,260 +577,13 @@ export default function RSIRegimeOptimizer() {
     const evalToken = runTokenRef.current;
     setEvalPriceContext(null);
     try {
-      const dates = await getDates();
-      let prices: number[], globalIndices: number[];
-      // Metric runs (docs/metric-expansion-plan.md M5): `prices` hold the metric the RSI is
-      // computed on, `outcome` the traded price on the same bars. Null = price run.
-      let outcome = null as number[] | null;
-      const loadSplit = async (sym: string, dateMap: Map<string, number>): Promise<boolean> => {
-        const ss = await loadSignalSeries(sym, inputSelection, { dateRange, minBars: 252 });
-        if (!ss) return false;
-        const out: number[] = [];
-        for (let c = 0; c < ss.dates.length; c++) {
-          const idx = dateMap.get(ss.dates[c]);
-          if (idx != null && idx >= 0) {
-            globalIndices.push(idx);
-            prices.push(ss.signal[c]);
-            out.push(ss.price[c]);
-          }
-        }
-        outcome = out;
-        return true;
-      };
-
-      if (runMode === "pair") {
-        if (!pairTickerA || !pairTickerB || pairTickerA === pairTickerB) return;
-        const ratio = await getYahooPairsRatio(pairTickerA, pairTickerB, dates);
-        if (!ratio || ratio.indices.length < 252) return;
-        const filteredIdx: number[] = [];
-        const filteredPrices: number[] = [];
-        for (let c = 0; c < ratio.indices.length; c++) {
-          const d = dates[ratio.indices[c]] || "";
-          if (d >= dateRange.start && d <= dateRange.end) {
-            filteredIdx.push(ratio.indices[c]);
-            filteredPrices.push(ratio.prices[c]);
-          }
-        }
-        if (filteredIdx.length < 252) return;
-        globalIndices = filteredIdx;
-        prices = filteredPrices;
-      } else if (runMode === "basket") {
-        if (basketTickers.length === 0) {
-          setEvaluating(false);
-          return;
-        }
-        if (basketMode === "combined") {
-          const basket = buildBasketOhlc(basketTickers, baskets);
-          const bar = await getBasketOhlc(basket, dateRange);
-          if (!bar || (bar as any).closes.length < 252) {
-            setEvaluating(false);
-            return;
-          }
-          const dateMap = new Map<string, number>();
-          for (let c = 0; c < dates.length; c++) dateMap.set(dates[c], c);
-          globalIndices = [];
-          prices = [];
-          for (let c = 0; c < (bar as any).priceDates.length; c++) {
-            const idx = dateMap.get((bar as any).priceDates[c]) ?? -1;
-            if (idx >= 0) {
-              globalIndices.push(idx);
-              prices.push((bar as any).closes[c]);
-            }
-          }
-          if (globalIndices.length < 252) {
-            setEvaluating(false);
-            return;
-          }
-        } else {
-          const t0 = basketTickers[0];
-          if (!t0) {
-            setEvaluating(false);
-            return;
-          }
-          const dateMap = new Map<string, number>();
-          for (let l = 0; l < dates.length; l++) dateMap.set(dates[l], l);
-          globalIndices = [];
-          prices = [];
-          if (isMetricInput(inputSelection)) {
-            if (!(await loadSplit(t0, dateMap))) {
-              setEvaluating(false);
-              return;
-            }
-          } else if (inputSelection.kind === "workbook") {
-            const series = await fetchWorkbookSeriesForTicker(t0, inputSelection, { dateRange });
-            if (!series || (series as any).closes.length < 252) {
-              setEvaluating(false);
-              return;
-            }
-            for (let c = 0; c < (series as any).closes.length; c++) {
-              const idx = dateMap.get((series as any).priceDates[c] ?? "");
-              if (idx != null && idx >= 0) {
-                globalIndices.push(idx);
-                prices.push((series as any).closes[c]);
-              }
-            }
-          } else {
-            const raw = withPriceVariant(await (fetchTickerOHLCV as any)(t0), priceVariantOf(inputSelection));
-            if (!raw || (raw as any).adjCloses.length < 252) {
-              setEvaluating(false);
-              return;
-            }
-            const filtered = (filterByDateRange as any)(raw, dateRange);
-            if (!filtered || filtered.adjCloses.length < 252) {
-              setEvaluating(false);
-              return;
-            }
-            const filteredDates = filtered.dates.slice(0, filtered.adjCloses.length);
-            for (let p = 0; p < filtered.adjCloses.length; p++) {
-              const idx = dateMap.get(filteredDates[p]);
-              if (idx != null && idx >= 0) {
-                globalIndices.push(idx);
-                prices.push(filtered.adjCloses[p]);
-              }
-            }
-          }
-          if (globalIndices.length < 252) {
-            setEvaluating(false);
-            return;
-          }
-        }
-      } else {
-        const tickerSym =
-          runMode === "single" ? selectedTicker : filteredByUniverse[0]?.ticker ?? "";
-        if (!tickerSym) return;
-        const dateMap = new Map<string, number>();
-        for (let l = 0; l < dates.length; l++) dateMap.set(dates[l], l);
-        globalIndices = [];
-        prices = [];
-        if (isMetricInput(inputSelection)) {
-          if (!(await loadSplit(tickerSym, dateMap))) return;
-        } else if (inputSelection.kind === "workbook") {
-          const series = await fetchWorkbookSeriesForTicker(tickerSym, inputSelection, {
-            dateRange,
-          });
-          if (!series || (series as any).closes.length < 252) return;
-          for (let c = 0; c < (series as any).closes.length; c++) {
-            const idx = dateMap.get((series as any).priceDates[c] ?? "");
-            if (idx != null && idx >= 0) {
-              globalIndices.push(idx);
-              prices.push((series as any).closes[c]);
-            }
-          }
-        } else {
-          const raw = withPriceVariant(await (fetchTickerOHLCV as any)(tickerSym), priceVariantOf(inputSelection));
-          if (!raw || (raw as any).adjCloses.length < 252) return;
-          const filtered = (filterByDateRange as any)(raw, dateRange);
-          if (!filtered || filtered.adjCloses.length < 252) return;
-          const filteredDates = filtered.dates.slice(0, filtered.adjCloses.length);
-          for (let p = 0; p < filtered.adjCloses.length; p++) {
-            const idx = dateMap.get(filteredDates[p]);
-            if (idx != null && idx >= 0) {
-              globalIndices.push(idx);
-              prices.push(filtered.adjCloses[p]);
-            }
-          }
-        }
-        if (globalIndices.length < 252) return;
-      }
-
-      // Apply the frequency toggle (grid parity — Evaluate previously ignored
-      // it and always ran daily). Weekly/monthly resample the series; W/D
-      // computes weekly RSI projected back onto daily bars.
-      const evalFreq = runMode === "pair" ? "daily" : (frequency as string);
-      const dailyDates = globalIndices.map((idx) => dates[idx] || "");
-      if (evalFreq === "weekly" || evalFreq === "monthly") {
-        const ds = (resampleWeekly as any)(
-          { dates: dailyDates, closes: prices, adjCloses: prices },
-          evalFreq
-        ) as any;
-        if ((ds.closes as number[]).length < (evalFreq === "monthly" ? 24 : 52)) {
-          setEvaluating(false);
-          return;
-        }
-        const remapped = (ds.dailyIndexMap as number[]).map((di) => globalIndices[di]);
-        prices = ds.closes as number[];
-        globalIndices = remapped;
-        // Same index map for the traded price (step-held metric, last bar of each period).
-        const oc: number[] | null = outcome;
-        if (oc) outcome = (ds.dailyIndexMap as number[]).map((di) => oc[di]);
-      }
-      const tickerDates = globalIndices.map((idx) => dates[idx] || "");
-      let rsiValues: (number | null)[];
-      if (evalFreq.endsWith("_on_daily")) {
-        const wk = weeklyDownsamplePrices(prices, dailyDates, evalFreq === "monthly_on_daily" ? "monthly" : undefined);
-        const wRsi = computeRSI(wk.prices, evalRsiPeriod);
-        rsiValues = ((resampleWeekly as any).expandWeeklyToDaily(
-          wRsi.map((v: number | null) => (v === null ? NaN : v)),
-          wk.weekIndex,
-          prices.length
-        ) as number[]).map((v) => (Number.isNaN(v) ? null : v));
-      } else {
-        rsiValues = computeRSI(prices, evalRsiPeriod);
-      }
-      const signalIndices: number[] = [];
-      const isTransition =
-        evalSignalMode === "enter_oversold" ||
-        evalSignalMode === "exit_oversold" ||
-        evalSignalMode === "enter_overbought" ||
-        evalSignalMode === "exit_overbought";
-      const evalCoarse = evalFreq === "weekly" || evalFreq === "monthly" ? evalFreq : null;
-      const startIdx = rsiWarmup(evalRsiPeriod, evalFreq, evalCoarse ?? "daily");
-
-      if (isTransition) {
-        for (let d = startIdx + 1; d < prices.length; d++) {
-          if (rsiValues[d] === null || rsiValues[d - 1] === null) continue;
-          const cur = rsiValues[d]!;
-          const prev = rsiValues[d - 1]!;
-          const fired: string[] = [];
-          if (cur <= evalOsLevel && prev > evalOsLevel) fired.push("enter_oversold");
-          if (cur > evalOsLevel && prev <= evalOsLevel) fired.push("exit_oversold");
-          if (cur >= evalObLevel && prev < evalObLevel) fired.push("enter_overbought");
-          if (cur < evalObLevel && prev >= evalObLevel) fired.push("exit_overbought");
-          if (fired.includes(evalSignalMode)) signalIndices.push(d);
-        }
-      } else {
-        let prevZone: string | null = null;
-        for (let d = startIdx; d < prices.length; d++) {
-          if (rsiValues[d] === null) continue;
-          const zone = classifyRSIZone(rsiValues[d]!, evalOsLevel, evalObLevel);
-          if (prevZone === null) {
-            prevZone = zone;
-            continue;
-          }
-          if (zone !== prevZone && zone === evalSignalMode) signalIndices.push(d);
-          prevZone = zone;
-        }
-      }
-
-      signalIndices.sort((a, b) => a - b);
-      // Outcomes on PRICE: the metric only decides when a signal fires.
-      const tradePrices: number[] = outcome ?? prices;
-      const evalRes = evaluateSignals(
-        tradePrices,
-        tickerDates,
-        signalIndices,
-        evalSide,
-        targetReturn,
-        minHold,
-        undefined,
-        "3M",
-        evalCoarse // horizons stay calendar time on weekly / monthly bars
-      );
+      const out = await rsiEvaluateRun({ runMode, pairTickerA, pairTickerB, selectedTicker, filteredByUniverse, basketTickers, basketMode, baskets, inputSelection, dateRange, frequency,
+        evalSignalMode, evalRsiPeriod, evalOsLevel, evalObLevel, evalSide, targetReturn, minHold });
+      if (!out) return;
       if (evalToken !== runTokenRef.current) return; // input series switched: drop the stale result
-      setEvalResult(evalRes);
+      setEvalResult(out.result);
       setEvalRanKey(startKey);
-      setEvalPriceContext({
-        prices: tradePrices,
-        highs: tradePrices.slice(),
-        lows: tradePrices.slice(),
-        volumes: null,
-        dates: tickerDates,
-        globalIndices: globalIndices.slice(),
-        benchmarkPrices: null,
-        mode: runMode === "pair" ? "pair" : "single",
-        pairLegA: runMode === "pair" ? pairTickerA : undefined,
-        pairLegB: runMode === "pair" ? pairTickerB : undefined,
-      });
+      setEvalPriceContext(out.priceContext);
     } finally {
       setEvaluating(false);
     }
