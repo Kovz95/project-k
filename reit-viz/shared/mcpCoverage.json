@@ -159,7 +159,7 @@
   { "group": "Events", "page": "Event Lab › Performance", "at": ["/event-lab", "/performance"], "does": [
     {"what": "Returns over any periods", "is": "tool", "tools": ["performance"]},
     {"what": "Calendar patterns", "is": "tool", "tools": ["seasonality"]},
-    {"what": "A group's table on its own calendar", "is": "todo", "step": "C"},
+    {"what": "A group's table on its own calendar", "is": "tool", "tools": ["performance", "seasonality"]},
     {"what": "A seasonal window's path, and the out-of-sample check (\"Does it stay the course?\")", "is": "tool", "tools": ["seasonality"]},
     {"what": "How names did in each state of rates, the curve, inflation or credit", "is": "tool", "tools": ["macro_regimes"]},
     {"what": "Two regimes crossed, the walk-forward check, the sensitivity grid", "is": "tool", "tools": ["macro_regimes"]},
@@ -689,7 +689,7 @@
   "GET /api/peer-relative": {"is": "tool", "tools": ["relative_value"]},
   "GET /api/performance": {"is": "raw"},
   "GET /api/performance/event-returns": {"is": "tool", "tools": ["event_returns"]},
-  "POST /api/performance/group": {"is": "todo", "step": "C"},
+  "POST /api/performance/group": {"is": "tool", "tools": ["performance", "seasonality"]},
   "GET /api/performance/monthly-seasonality": {"is": "tool", "tools": ["seasonality"]},
   "GET /api/performance/regimes": {"is": "tool", "tools": ["macro_regimes"]},
   "GET /api/performance/regimes/known": {"is": "raw"},

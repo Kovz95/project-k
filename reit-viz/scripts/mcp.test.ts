@@ -329,6 +329,7 @@ const site = {
   /** What the Regimes checks were sent (validate, sensitivity), in order. */
   regimePosts: [] as { path: string; body: Record<string, any> }[],
   coursePosts: [] as Record<string, any>[],
+  groupPosts: [] as Record<string, any>[],
   tryJobs: [] as unknown[],
   tryPosts: [] as unknown[],
   /** Rows the Global Universe lists beside its fixed four. */
@@ -528,6 +529,24 @@ function mountSite(app: express.Express) {
     note(req);
     const w = (startLabel: string, endLabel: string, avgReturn: number) => ({ startLabel, endLabel, calendarDays: 20, avgReturn, medianReturn: avgReturn / 2, winRate: 83.3333, years: 12, tStat: avgReturn * 1.11111, startMMDD: "07-01", endMMDD: "07-20" });
     res.json(names.map((n) => ({ ticker: n.ticker, name: n.name, yearsOfData: 12, bullish: [w("Jul 1", "Jul 20", 3.5), w("Oct 3", "Oct 22", 2.5), w("Nov 1", "Nov 20", 2)], bearish: [w("Sep 5", "Sep 24", -2.1)] })));
+  });
+  // The Performance page's group table (POST /api/performance/group): GLOB is a listing outside the workbook the store
+  // prices, COLD one it is still filling (pending the first time it is asked for), and OFF one it has no closes for.
+  const groupAsked = new Map<string, number>();
+  app.post("/api/performance/group", (req, res) => {
+    site.groupPosts.push(req.body);
+    const rows: Record<string, unknown>[] = [], missing: string[] = [], pending: string[] = [];
+    for (const t of req.body.tickers as string[]) {
+      const n = (groupAsked.get(t) ?? 0) + 1; groupAsked.set(t, n);
+      if (t === "COLD" && n === 1) { pending.push(t); continue; }
+      if (t !== "GLOB" && t !== "COLD") { missing.push(t); continue; }
+      const row: Record<string, unknown> = { ticker: t, yearsOfData: 0 };
+      if (req.body.view === "periods") Object.assign(row, { "1W": 0.0123456, "1M": -0.02, "3M": null, "6M": 0.1, "12M": 0.25, custom: req.body.start ? 0.5 : null, Q1: null, Q2: null, Q3: null, Q4: null, lastClose: 12.345678 });
+      else if (req.body.view === "monthly") Object.assign(row, { yearsOfData: 8 }, Object.fromEntries(MONTHS.flatMap((m, k) => [[m, 0.5 + k], [`${m}Win`, 62.5], [`${m}Med`, 0.25 + k], [`${m}Rel`, null], [`${m}RelMed`, null], [`${m}Hit`, 40]])));
+      else Object.assign(row, { yearsOfData: 8, bullish: [{ startLabel: "Feb 1", endLabel: "Feb 20", calendarDays: 20, avgReturn: 4, medianReturn: 2, winRate: 75, years: 8, tStat: 2.5 }], bearish: [{ startLabel: "Aug 1", endLabel: "Aug 20", calendarDays: 20, avgReturn: -3, medianReturn: -1.5, winRate: 62.5, years: 8, tStat: -2 }] });
+      rows.push(row);
+    }
+    res.json({ rows, missing, pending });
   });
   // Seasonal Patterns' path panel (GET /api/performance/seasonal-path): ten finished years of a 10-day window, each a
   // straight line (the slopes below), and this year's first three days, against the pattern.
@@ -1621,10 +1640,21 @@ test("estimate_revisions, performance, alert_inbox and list_alerts", async () =>
   const r = (await call("estimate_revisions", { tickers: ["AAA", "BBB"], metric: "FFO FY2" })).data;
   assert.deepEqual(r.names.AAA, { estimate: 5.5, as_of: "2026-12-11", rev_30d_pct: 1.235, rev_60d_pct: -2, rev_90d_pct: null, fiscal_year_rolls_removed: ["2026-11-02"] });
   assert.deepEqual(r.no_estimate, ["BBB"]);
-  const p = (await call("performance", { tickers: ["AAA", "BBB", "OFF"], start: "2026-01-02", end: "2026-12-24" })).data;
+  site.groupPosts.length = 0;
+  const p = (await call("performance", { tickers: ["AAA", "BBB", "OFF", "glob", "COLD"], start: "2026-01-02", end: "2026-12-24" })).data;
   assert.deepEqual(p.names.AAA, { lastClose: 219, "1M": 0.0512346, YTD: -0.1, custom: 0.2 });
   assert.deepEqual(p.names.BBB, { lastClose: null });
-  assert.deepEqual(p.not_in_workbook, ["OFF"]);
+  // Names outside the workbook: the page's group table, its range, the cold one asked again (lib/perfGroupAsk).
+  assert.deepEqual(site.groupPosts, [
+    { view: "periods", tickers: ["OFF", "GLOB", "COLD"], start: "2026-01-02", end: "2026-12-24" },
+    { view: "periods", tickers: ["COLD"], start: "2026-01-02", end: "2026-12-24" },
+  ], "workbook names aren't sent; a cold name is asked for again");
+  assert.deepEqual(p.names.GLOB, { "1W": 0.0123456, "1M": -0.02, "3M": null, "6M": 0.1, "12M": 0.25, custom: 0.5, Q1: null, Q2: null, Q3: null, Q4: null, lastClose: 12.3457 }, "no years count: the periods view has none");
+  assert.deepEqual([Object.keys(p.names), p.own_calendar, p.not_read, "not_in_workbook" in p], [["AAA", "BBB", "GLOB", "COLD"], ["GLOB", "COLD"], ["OFF"], false]);
+  assert.match(p.own_calendar_reads, /own trading days from the price store/);
+  site.groupPosts.length = 0;
+  assert.equal("own_calendar" in (await call("performance", { tickers: ["AAA"] })).data, false);
+  assert.equal(site.groupPosts.length, 0, "all in the workbook: the group table isn't asked");
   saCalls.length = 0;
   const i = (await call("alert_inbox", { ticker: "aaa", limit: 5 })).data;
   assert.deepEqual(saCalls[0].arg, { channelId: "", beforeId: 0, limit: 5, timeframes: [], ticker: "AAA", starred: false });
@@ -2269,7 +2299,7 @@ test("seasonality and macro_series: a name's months and windows, and the site's 
   site.asked.length = 0;
   const s = (await call("seasonality", { tickers: ["aaa", "HELD", "OFF"], windows: 2, min_days: 40, max_days: 10 })).data;
   assert.deepEqual(site.asked.map((x) => [x.path, x.q]), [["/api/performance/monthly-seasonality", {}], ["/api/performance/seasonal-patterns", { minYears: "5", minDays: "10", maxDays: "40", top: "2" }]]);
-  assert.deepEqual([Object.keys(s.names), s.no_price_history, s.names.AAA.years], [["AAA"], ["HELD", "OFF"], 12]);
+  assert.deepEqual([Object.keys(s.names), s.no_price_history, s.names.AAA.years, "own_calendar" in s], [["AAA"], ["HELD", "OFF"], 12, false]);
   assert.deepEqual([Object.keys(s.names.AAA.months).length, s.names.AAA.months.Jan, s.names.AAA.months.Dec.avg_pct], [12, { avg_pct: 1.23, median_pct: 0.9, rose_pct: 58.3, vs_peers_pct: -0.4 }, 12.2]);
   assert.deepEqual(s.names.AAA.bullish_windows, [
     { from: "Jul 1", to: "Jul 20", days: 20, avg_pct: 3.5, median_pct: 1.75, went_that_way_pct: 83.3, years: 12, t: 3.89 },
@@ -2280,6 +2310,17 @@ test("seasonality and macro_series: a name's months and windows, and the site's 
   const months = (await call("seasonality", { tickers: ["AAA"], windows: 0 })).data;
   assert.deepEqual([site.asked.length, "bullish_windows" in months.names.AAA], [1, false], "months only: the window scan isn't run");
   assert.match((await call("seasonality", { tickers: Array.from({ length: 11 }, (_, i) => `T${i}`) })).error!, /at most 10 tickers a call/);
+  // A name outside the workbook: the page's group table, months then windows on the same scan settings, no peers.
+  site.groupPosts.length = 0;
+  const g = (await call("seasonality", { tickers: ["AAA", "glob", "OFF"], windows: 1, min_days: 10, max_days: 40 })).data;
+  assert.deepEqual(site.groupPosts, [
+    { view: "monthly", tickers: ["GLOB", "OFF"], touch: 3 },
+    { view: "seasonal", tickers: ["GLOB"], minYears: 5, minDays: 10, maxDays: 40, top: 1 },
+  ], "the page's touch, and the windows asked only for the names it read");
+  assert.deepEqual([Object.keys(g.names), g.no_price_history, g.own_calendar, g.names.GLOB.years], [["AAA", "GLOB"], ["OFF"], ["GLOB"], 8]);
+  assert.deepEqual(g.names.GLOB.months.Mar, { avg_pct: 2.5, median_pct: 2.25, rose_pct: 62.5, vs_peers_pct: null });
+  assert.deepEqual([g.names.GLOB.bullish_windows, g.names.GLOB.bearish_windows[0].avg_pct], [[{ from: "Feb 1", to: "Feb 20", days: 20, avg_pct: 4, median_pct: 2, went_that_way_pct: 75, years: 8, t: 2.5 }], -3]);
+  assert.match(g.own_calendar_reads, /no `vs_peers_pct`/);
 
   // One window's path, as the path panel reads it (shared/seasonalScan, lib/seasonalPathWords).
   site.asked.length = 0;

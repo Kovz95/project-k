@@ -514,8 +514,15 @@ In-App Channels' rules on `alert_inbox`, the queue on `alert_monitoring`, the Pr
     windows a side and the test years), with the panel's verdict at halfway and its six rows. The panel's words moved
     as they stood into `lib/seasonalPathWords.ts` and `lib/courseStudyWords.ts` (which the course panel re-exports),
     and the page's scan defaults and pool into `lib/seasonalSettings.ts`; run against the old code on 200,000 random
-    cells, every summary of 4,000 random paths and every day label: the same. A group's table on its own calendar
-    is still open.
+    cells, every summary of 4,000 random paths and every day label: the same.
+11. **A group's table on its own calendar** (2026-12-26): `performance` and `seasonality` read a name outside the
+    workbook as the page's group table does (`POST /api/performance/group`: periods with the range asked; months, and
+    windows on the tool's scan settings), on its own trading days from the price store, listed in `own_calendar` (no
+    peers in its months: the peer set is the workbook's sub-industries). They ask it as the page's loader asks, in
+    chunks of 100, three at once, the cold names asked again four times 4 seconds apart: that loop moved as it stood
+    out of `lib/perfGroupRows.ts` into `lib/perfGroupAsk.ts` (`askInChunks`), which the loader and the tools'
+    `server/mcp/perfGroup.ts` both call; run against the old loader under 3,000 scripted interleavings (cold names,
+    failed asks, aborts): the same asks in order and the same answers.
 
 ## 5. Rules that stay
 
@@ -568,9 +575,9 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 241: 154 covered, 22 partly, 51 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 241: 155 covered, 22 partly, 50 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 34 covered, 0 partly, 6 to build, 9 off, 0 need none |
-| Server routes | 272: 176 covered, 0 partly, 35 to build, 41 off, 20 need none |
+| Server routes | 272: 177 covered, 0 partly, 34 to build, 41 off, 20 need none |
 | Alert section actions | 133: 70 covered, 0 partly, 14 to build, 47 off, 2 need none |
 
 Steps: **A1** a chart, a view, a wall or a workspace saved to open; **A2** presets that hold a page's own state
@@ -718,7 +725,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |---|---|---|
 | **Event Lab › Performance** `/event-lab` `/performance` | Returns over any periods | ✅ `performance` |
 |  | Calendar patterns | ✅ `seasonality` |
-|  | A group's table on its own calendar | ☐ C |
+|  | A group's table on its own calendar | ✅ `performance`, `seasonality` |
 |  | A seasonal window's path, and the out-of-sample check ("Does it stay the course?") | ✅ `seasonality` |
 |  | How names did in each state of rates, the curve, inflation or credit | ✅ `macro_regimes` |
 |  | Two regimes crossed, the walk-forward check, the sensitivity grid | ✅ `macro_regimes` |
@@ -959,8 +966,8 @@ Routes:
   `POST /api/macro/refresh`, `DELETE /api/ranking-templates/:id`, `POST /api/ranking-templates/:id/delete`, `POST
   /api/rs-ratings/run`, `POST /api/setups-log/:id/delete`, `POST /api/setups-log/:id/update`, `POST
   /api/ticker-labels/columns/:id`, `POST /api/ticker-labels/columns/:id/delete`, `POST /api/yc/refresh`
-- **C** (5): `POST /api/basket/ohlc`, `GET /api/fundamentals/:ticker/revisions`, `POST /api/performance/group`,
-  `GET /api/yc/dashboard`, `GET /api/yc/spread-ta`
+- **C** (4): `POST /api/basket/ohlc`, `GET /api/fundamentals/:ticker/revisions`, `GET /api/yc/dashboard`, `GET
+  /api/yc/spread-ta`
 
 Actions:
 

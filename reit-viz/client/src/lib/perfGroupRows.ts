@@ -3,13 +3,10 @@
 // one request. Cold names come back `pending` and are asked for again.
 import { basketSymbolOf } from "@/lib/basketMembers";
 import type { ScopeRow } from "@/lib/groupScope";
+import { askInChunks } from "@/lib/perfGroupAsk";
 
 export type PerfGroupView = "periods" | "monthly" | "seasonal";
 
-const CHUNK = 100;
-const LANES = 3;
-const RETRY_ROUNDS = 4;
-const RETRY_WAIT_MS = 4_000;
 
 export interface PerfGroupResult {
   rows: any[];
@@ -38,8 +35,7 @@ export async function loadPerfGroupRows(
   const rows: any[] = [];
   const missing: string[] = [];
   const noMetric: string[] = [];
-  let pending: string[] = [];
-  const ask = async (chunk: string[]) => {
+  const ask = async (chunk: string[]): Promise<string[]> => {
     const res = await fetch("/api/performance/group", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -59,28 +55,12 @@ export async function loadPerfGroupRows(
       });
     }
     missing.push(...(body.missing ?? []));
-    pending.push(...(body.pending ?? []));
+    const pending: string[] = body.pending ?? [];
     if (Array.isArray(body.noMetric)) noMetric.push(...body.noMetric);
     onProgress?.(rows.length + missing.length, ids.length);
+    return pending;
   };
-  const chunks: string[][] = [];
-  for (let i = 0; i < ids.length; i += CHUNK) chunks.push(ids.slice(i, i + CHUNK));
-  let next = 0;
-  await Promise.all(Array.from({ length: Math.min(LANES, chunks.length) }, async () => {
-    while (next < chunks.length && !signal?.aborted) {
-      const c = chunks[next++];
-      try { await ask(c); } catch { pending.push(...c); }
-    }
-  }));
-  for (let round = 0; round < RETRY_ROUNDS && pending.length && !signal?.aborted; round++) {
-    const todo = pending;
-    pending = [];
-    await new Promise((r) => setTimeout(r, RETRY_WAIT_MS));
-    for (let i = 0; i < todo.length; i += CHUNK) {
-      const part = todo.slice(i, i + CHUNK);
-      try { await ask(part); } catch { pending.push(...part); }
-    }
-  }
+  const pending = await askInChunks(ids, ask, signal);
   const nm = noMetric.length ? { noMetric } : {};
   if (signal?.aborted) return { rows, missing, stopped: true, ...nm };
   missing.push(...pending);

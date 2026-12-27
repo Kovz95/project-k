@@ -83,7 +83,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `pair_readings` | `scanner-actions.getIndicatorSeries` (ticker ÷ ticker2), `/api/batch-trailing` | each long ÷ short ratio: its moves, engine readings on it, and the pair's relative valuation |
 | `screen` | `alert-scan-actions.scanTickers` | which names of a list, basket or universe pass a set of engine tests |
 | `estimate_revisions` | `/api/batch-revision-momentum` | an estimate now and its 30, 60 and 90 day change |
-| `performance` | `/api/batch-performance` | price returns over the Performance page's periods |
+| `performance` | `/api/batch-performance`, `/api/performance/group` | price returns over the Performance page's periods; a name outside the workbook as the page's group table reads it, on its own trading days |
 | `alert_inbox` | `inbox-actions.listInboxNotifications`, `getInboxTimeframeCounts`, `listInboxChannels`, `listChannelRules`, `getRouteMatrix`, `previewInboxRouting` | the alerts that fired (marks nothing read), with the unread on each timeframe; `view: "channels"`, the In-App Channels page (each channel's rules, the routing table); `view: "where"`, its Test tab |
 | `list_alerts` | `alert-actions.searchAlerts` | the saved alerts |
 | `daily_ranks` | `/api/daily-ranks`, `/api/daily-ranks/setups/:id/latest`, `/api/daily-ranks/setups/:id/history` | the saved lists; one list's newest ranking by place, with each name's margin, own reading and place a session and a week before; `view: "record"` its Track record tab, `"over_time"` its Over time tab |
@@ -105,7 +105,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `cohort_backtest` | `/api/cohort-backtest` | a group's forward returns from a start day beside the whole workbook's |
 | `quintile_backtest` | `/api/scatter-backtest` | names sorted into quintiles on a metric at each rebalance: each quintile's return, the top-minus-bottom spread, the IC |
 | `formula_series` | `/api/formula` | one series + − × ÷ another or a number, the newest value against its own history |
-| `seasonality` | `/api/performance/monthly-seasonality`, `/api/performance/seasonal-patterns`, `/api/performance/seasonal-path`, `/api/performance/seasonal-course-study` | a name's months and its strongest recurring windows; with `window`, that window's path as the path panel reads it; with `course_study`, Seasonal Rank's out-of-sample check, as its panel posts it |
+| `seasonality` | `/api/performance/monthly-seasonality`, `/api/performance/seasonal-patterns`, `/api/performance/group` (names outside the workbook), `/api/performance/seasonal-path`, `/api/performance/seasonal-course-study` | a name's months and its strongest recurring windows; with `window`, that window's path as the path panel reads it; with `course_study`, Seasonal Rank's out-of-sample check, as its panel posts it |
 | `event_returns` | `/api/performance/event-returns` | how a name moved around its earnings prints, ex-dividend dates or macro prints: average, median and share up per window |
 | `macro_series` | `/api/macro/catalog`, `/api/macro/series` | the macro catalog, or a series' newest value, standing and history |
 | `yield_sensitivity` | `/api/yc/curve-ranking`, `/api/yc/sector-heatmap`, `/api/yc/health` | each name's correlation with Treasury yields and the 10y–2y spread |
